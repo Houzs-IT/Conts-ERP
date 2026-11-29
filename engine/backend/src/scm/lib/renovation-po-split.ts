@@ -23,6 +23,7 @@ import { mintDocNo, refuse, todayKl, yymmOf, type RenoDb } from './renovation-db
 import { readContractHead, RENO_LIVE_STATUSES } from './renovation-so';
 import type { RenoActor } from './renovation-quotation';
 import { categoryGroupOf, siteGroupOf } from '../shared/renovation-catalog';
+import { effectiveNoPo, isInHouseServiceCode } from './in-house-service';
 import { lineCostSen, poInstalmentAmounts, parseMeasureMilli } from '../shared/renovation-money';
 
 export interface SplitLine {
@@ -66,7 +67,7 @@ interface CandidateRow {
   line_id: string; so_item_id: string; kind: 'ITEM' | 'CHILD'; item_code: string; description: string; qty: number; measure: string | null;
   measure_uom: string | null; uom: string | null; unit_cost_sen: number; supply_by_owner: boolean; supplier_id: string | null;
   supplier_code: string | null; supplier_name: string | null; category: string | null; sub_category?: string | null; item_description2: string | null; item_uom: string;
-  ordered_qty: number; no_po?: boolean; warehouse_id?: string | null;
+  ordered_qty: number; no_po?: boolean | null; warehouse_id?: string | null;
 }
 
 /** Whether a contract line is meant to get a PO at all (the same rules groupForPo applies, before quantity).
@@ -87,6 +88,7 @@ export function poPickerOffers(l: { itemCode: string | null; itemGroup: string |
   if (l.mainSupplierCode === 'CUSTOMER') return false;
   if (l.mainSupplierCode) return true;
   if (code.startsWith('RENO-') || code.startsWith('SVC-')) return false;
+  if (isInHouseServiceCode(code)) return false;
   const group = categoryGroupOf(l.itemGroup);
   if (group === 'WORKS') return false;
   /* A service is offered too (owner, 28 Nov 2026: "service 的也要可以开 PO 然后 PO convert SO 也是"). */
@@ -124,7 +126,10 @@ export function groupForPo(rows: CandidateRow[]): SplitPreview {
     };
     if (r.item_code.startsWith('RENO-')) continue;
     if (Number(r.ordered_qty) >= orderQty && orderQty > 0) { out.alreadyOrdered.push(line); continue; }
-    if (r.no_po) { out.skipped.push({ ...line, reason: 'Marked No PO on the PO tab' }); continue; }
+    if (effectiveNoPo(r.no_po, r.item_code)) {
+      out.skipped.push({ ...line, reason: r.no_po == null ? 'In-house service: no PO. Untick No PO on the PO tab to order it' : 'Marked No PO on the PO tab' });
+      continue;
+    }
     if (Number(r.ordered_qty) > 0) {
       line.qty = orderQty - Number(r.ordered_qty);
       line.amountSen = line.qty * line.unitCostSen;
@@ -161,7 +166,7 @@ async function candidates(db: RenoDb, docNo: string, companyId: number): Promise
             (select p.category::text from scm.mfg_products p where p.code = i.item_code and p.company_id = $2 order by (p.status = 'ACTIVE') desc limit 1) as category,
             (select p.sub_category from scm.mfg_products p where p.code = i.item_code and p.company_id = $2 order by (p.status = 'ACTIVE') desc limit 1) as sub_category,
             i.description2 as item_description2, i.uom as item_uom, i.warehouse_id,
-            coalesce((select lp.no_po from scm.reno_beta_line_plans lp where lp.so_item_id = l.so_item_id), false) as no_po,
+            (select lp.no_po from scm.reno_beta_line_plans lp where lp.so_item_id = l.so_item_id) as no_po,
             coalesce((select sum(pi.qty) from scm.purchase_order_items pi join scm.purchase_orders po on po.id = pi.purchase_order_id
                        where pi.so_item_id = l.so_item_id and po.status::text <> 'CANCELLED'), 0)::int as ordered_qty
        from scm.reno_doc_lines l

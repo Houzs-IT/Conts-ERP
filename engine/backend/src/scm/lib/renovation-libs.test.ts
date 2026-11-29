@@ -304,6 +304,11 @@ describe('groupForPo: contract line settings', () => {
     expect(r.groups).toEqual([]);
     expect(r.skipped[0]?.reason).toBe('Marked No PO on the PO tab');
   });
+  test('an in-house service is not ordered unless No PO is unticked', () => {
+    const pm = { item_code: 'RN-PROJECT_MGMT', category: 'SERVICE' };
+    expect(groupForPo([row({ ...pm, no_po: null })]).skipped[0]?.reason).toMatch(/^In-house service/);
+    expect(groupForPo([row({ ...pm, no_po: false })]).groups).toHaveLength(1);
+  });
   test('lines for two warehouses go on two POs', () => {
     const r = groupForPo([row({ warehouse_id: 'W1' }), row({ line_id: 'l2', so_item_id: 's2', warehouse_id: 'W2' })]);
     expect(r.groups.map((g) => g.warehouseId).sort()).toEqual(['W1', 'W2']);
