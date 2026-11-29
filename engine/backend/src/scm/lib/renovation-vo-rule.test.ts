@@ -35,7 +35,7 @@ describe('mergeLanesForVo', () => {
 });
 
 describe('poPickerOffers', () => {
-  it('does not offer an in-house service with no supplier (owner, 29 Nov 2026)', () => {
+  test('does not offer an in-house service with no supplier (owner, 29 Nov 2026)', () => {
     expect(poPickerOffers({ itemCode: 'RN-AIRBNB_SETUP', itemGroup: 'service', mainSupplierCode: null })).toBe(false);
   });
   test('never offers a customer-supplied line', () => {
