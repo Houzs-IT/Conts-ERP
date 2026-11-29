@@ -774,7 +774,7 @@ export async function carryToAddedLine(db: RenoDb, a: QuickAdd, to: string, grou
   }
   await db.q(
     `insert into scm.reno_beta_line_plans (so_item_id, company_id, order_on, deliver_on, no_po, updated_by, updated_at, from_sla)
-     select $1, company_id, order_on, deliver_on, no_po and $3, updated_by, now(), from_sla from scm.reno_beta_line_plans where so_item_id = $2
+     select $1, company_id, order_on, deliver_on, case when $3 then no_po end, updated_by, now(), from_sla from scm.reno_beta_line_plans where so_item_id = $2
      on conflict (so_item_id) do nothing`,
     [to, a.fromSoItemId, a.sameSku],
   );

@@ -13,7 +13,7 @@ const row = (so: Partial<NonNullable<DemandRow['so']>> = {}): DemandRow => ({
   },
 });
 
-const plan = (p: Partial<{ order_on: string | null; deliver_on: string | null; no_po: boolean }>) =>
+const plan = (p: Partial<{ order_on: string | null; deliver_on: string | null; no_po: boolean | null }>) =>
   ({ order_on: null, deliver_on: null, no_po: false, ...p });
 
 describe('which project lines are demand', () => {
@@ -50,5 +50,20 @@ describe('a service line in MRP (owner, 28 Nov 2026)', () => {
 
   test('a service on an order with no project (a Houzs fee line) stays out', () => {
     expect(isProjectService(row({ project_id: null }))).toBe(false);
+  });
+
+  test('an in-house service starts as No PO, and unticking No PO puts it back (owner, 29 Nov 2026)', () => {
+    const pm = { ...row(), item_code: 'RN-PROJECT_MGMT', item_group: 'service' };
+    expect(projectDemandLine(pm, undefined)).toEqual([]);
+    expect(projectDemandLine(pm, plan({ no_po: null }))).toEqual([]);
+    expect(projectDemandLine(pm, plan({ no_po: false }))).toHaveLength(1);
+  });
+
+  test('a bought service still needs a PO by default', () => {
+    expect(projectDemandLine({ ...row(), item_code: 'RN-CLEANING', item_group: 'service' }, plan({ no_po: null }))).toHaveLength(1);
+  });
+
+  test('the document rows (discount, lump sum) are never demand', () => {
+    expect(projectDemandLine({ ...row(), item_code: 'RENO-DISCOUNT', item_group: 'service' }, plan({ no_po: false }))).toEqual([]);
   });
 });

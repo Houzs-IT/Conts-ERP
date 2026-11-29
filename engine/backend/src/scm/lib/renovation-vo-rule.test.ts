@@ -35,6 +35,9 @@ describe('mergeLanesForVo', () => {
 });
 
 describe('poPickerOffers', () => {
+  test('does not offer an in-house service with no supplier (owner, 29 Nov 2026)', () => {
+    expect(poPickerOffers({ itemCode: 'RN-AIRBNB_SETUP', itemGroup: 'service', mainSupplierCode: null })).toBe(false);
+  });
   test('never offers a customer-supplied line', () => {
     expect(poPickerOffers({ itemCode: 'CUS-TILE', itemGroup: 'builtin', mainSupplierCode: 'CUSTOMER' })).toBe(false);
     // A CUS- code with no supplier is an ordinary line: the supplier decides (owner, 1 Nov 2026).

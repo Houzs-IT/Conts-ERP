@@ -98,6 +98,7 @@ import { isDefaultMrpView, readMrpSnapshot, refreshMrpSnapshot } from '../lib/mr
 import { allocSourceOf, allocSourceCoveringPo, type AllocSource } from '../shared/mrp-alloc-source';
 import { isHardBoundLine, HARD_BOUND_COMPANY_ID } from '../lib/so-stock-allocation';
 import { isUnitBoundCategory } from '../lib/unit-bound-sku';
+import { effectiveNoPo, isRenoSystemCode } from '../lib/in-house-service';
 import { customizedKey, isCustomizedLine } from '../lib/so-line-customized';
 import { isOnSiteWarehouse } from '../lib/non-selling-warehouse';
 import { isDocumentHeld } from '../lib/document-hold';
@@ -505,9 +506,10 @@ export function isProjectService(d: DemandRow): boolean {
 
 export function projectDemandLine(
   r: DemandRow,
-  plan: { order_on: string | null; deliver_on: string | null; no_po: boolean } | undefined,
+  plan: { order_on: string | null; deliver_on: string | null; no_po: boolean | null } | undefined,
 ): DemandRow[] {
-  if (plan?.no_po) return [];
+  if (isRenoSystemCode(r.item_code)) return [];
+  if (effectiveNoPo(plan?.no_po, r.item_code)) return [];
   /* The line's own processing date stands in for the order's (MRP's Processing Date column and date basis). */
   const so = r.so && plan?.order_on ? { ...r.so, processing_date: plan.order_on } : r.so;
   const line = plan?.deliver_on ? { ...r, so, line_delivery_date: plan.deliver_on, line_delivery_date_overridden: true } : { ...r, so };
@@ -857,7 +859,7 @@ export async function computeMrp(
      marks it "No PO". A processing date alone stays undated: counted, and shown only under Show no-date. Orders with
      no project keep the rule above. */
   const projectLineIds = demandOpen.filter((r) => r.so?.project_id != null).map((r) => r.id);
-  const { data: planRows, error: planErr } = await chunkIn<{ so_item_id: string; order_on: string | null; deliver_on: string | null; no_po: boolean; supplier_id: string | null }>(
+  const { data: planRows, error: planErr } = await chunkIn<{ so_item_id: string; order_on: string | null; deliver_on: string | null; no_po: boolean | null; supplier_id: string | null }>(
     projectLineIds,
     (batch, from, to) => scoped(sb.from('reno_beta_line_plans').select('so_item_id, order_on, deliver_on, no_po, supplier_id').in('so_item_id', batch))
       .order('so_item_id').range(from, to),
