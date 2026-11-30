@@ -76,6 +76,7 @@ import { todayMyt } from '../lib/my-time';
 import { paginateAll, chunkIn } from '../lib/paginate-all';
 import { netDeliveredBySoItem, readUnlinkedDoLines } from '../lib/do-unlinked-coverage';
 import { eager } from '../lib/concurrency';
+import { measureStep, type StepTimer } from '../lib/step-timer';
 import { buildDoListRows } from '../lib/do-list-rows';
 import { attachDoLines } from '../lib/do-list-lines';
 import {
@@ -2261,11 +2262,12 @@ type DeliverableLine = {
 export async function soDeliverableRemaining(
   sb: any,
   soDocNos: string[],
+  stepTimer?: StepTimer,
 ): Promise<Map<string, DeliverableLine>> {
   const out = new Map<string, DeliverableLine>();
   if (soDocNos.length === 0) return out;
-  const unlinkedDoLinesRead = readUnlinkedDoLines(sb, soDocNos);
-  const headersRead = eager(chunkIn<{ doc_no: string; debtor_code: string | null; debtor_name: string | null }>([...new Set(soDocNos)], (batch, from, to) => sb.from('mfg_sales_orders').select('doc_no, debtor_code, debtor_name').in('doc_no', batch).order('doc_no').range(from, to)));
+  const unlinkedDoLinesRead = measureStep(stepTimer, 'deliverable-unlinked', readUnlinkedDoLines(sb, soDocNos));
+  const headersRead = eager(measureStep(stepTimer, 'deliverable-headers', chunkIn<{ doc_no: string; debtor_code: string | null; debtor_name: string | null }>([...new Set(soDocNos)], (batch, from, to) => sb.from('mfg_sales_orders').select('doc_no, debtor_code, debtor_name').in('doc_no', batch).order('doc_no').range(from, to))));
 
   // 1. Load the non-cancelled SO lines of the requested SOs and re-derive
   //    each SO's listing order from the rows themselves (Loo 2026-06-12:
@@ -2275,7 +2277,7 @@ export async function soDeliverableRemaining(
   /* CHUNKED on doc_no — paginateAll bounds the ROWS back; the doc numbers go OUT in the URL
      unbounded. One SO's lines stay in one batch and the walk below re-derives their order
      regardless ("the walk MUST run per doc"), so the split is invisible downstream. */
-  const { data: soItems } = await chunkIn<Record<string, unknown>>([...new Set(soDocNos)], (batch, from, to) => sb.from('mfg_sales_order_items')
+  const { data: soItems } = await measureStep(stepTimer, 'deliverable-so-lines', chunkIn<Record<string, unknown>>([...new Set(soDocNos)], (batch, from, to) => sb.from('mfg_sales_order_items')
     .select(
       'id, doc_no, debtor_code, debtor_name, item_code, item_group, description, description2, ' +
       'uom, qty, unit_price_sen, unit_cost_sen, discount_sen, variants, ' +
@@ -2287,7 +2289,7 @@ export async function soDeliverableRemaining(
     .order('line_no', { ascending: true, nullsFirst: false })
     .order('created_at')
     .order('id')
-    .range(from, to));
+    .range(from, to)));
   /* A credit note's row is money on the order, not goods: nothing to deliver, and no SKU a DO could carry. */
   const rawLines = (soItems as Array<Record<string, unknown> & { id: string; doc_no: string; item_code: string; qty: number }>)
     .filter((l) => l.item_code !== 'RENO-CREDIT');
@@ -2334,7 +2336,7 @@ export async function soDeliverableRemaining(
         lib/do-unlinked-coverage.ts (moved out of here: this file is over its
         size ceiling, and a coverage engine is not a route). */
   const { deliveredBySoItem, doLineToSoItem } = await netDeliveredBySoItem(
-    sb, soDocNos, lines.map((l) => ({ id: l.id, docNo: l.doc_no, itemCode: l.item_code, qty: Number(l.qty ?? 0) })), unlinkedDoLinesRead,
+    sb, soDocNos, lines.map((l) => ({ id: l.id, docNo: l.doc_no, itemCode: l.item_code, qty: Number(l.qty ?? 0) })), unlinkedDoLinesRead, stepTimer,
   );
 
   // 3. Σ returned — DR lines whose do_item_id traces (via the active DO line)
@@ -2350,7 +2352,7 @@ export async function soDeliverableRemaining(
     /* CHUNKED + PAGED, mirroring the delivered hop: one DO-LINE uuid per shipped line of
        every order in the batch, all in one URL. Under-reading is the bad direction here —
        a dropped return leaves the order no longer asking for goods that came back. */
-    const { data: drLines } = await chunkIn<{ do_item_id: string | null; qty_returned: number; parent: { status: string | null } | null }>(activeDoLineIds, (batch, from, to) => sb.from('delivery_return_items').select('do_item_id, qty_returned, parent:delivery_returns(status)').in('do_item_id', batch).order('id').range(from, to));
+    const { data: drLines } = await measureStep(stepTimer, 'deliverable-returns', chunkIn<{ do_item_id: string | null; qty_returned: number; parent: { status: string | null } | null }>(activeDoLineIds, (batch, from, to) => sb.from('delivery_return_items').select('do_item_id, qty_returned, parent:delivery_returns(status)').in('do_item_id', batch).order('id').range(from, to)));
     for (const l of drLines) {
       if (!l.do_item_id || !l.parent) continue;
       if ((l.parent.status ?? '').toUpperCase() === 'CANCELLED') continue;

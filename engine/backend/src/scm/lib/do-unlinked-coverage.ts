@@ -41,6 +41,7 @@
 import { doCountsAsDelivered } from '../shared/do-shipped-states';
 import { chunkIn, paginateAll } from './paginate-all';
 import { readFailureError } from './read-failure';
+import { measureStep, type StepTimer } from './step-timer';
 
 /** Same normalisation so-line-relink.ts and the repair script match on, so all
  *  three agree about what "the same SKU" means. */
@@ -133,6 +134,7 @@ export async function netDeliveredBySoItem(
   soDocNos: string[],
   soLines: CoverageSoLine[],
   unlinkedDoLinesRead: Promise<UnlinkedDoLine[]> = soLines.length > 0 ? readUnlinkedDoLines(sb, soDocNos) : Promise.resolve([]),
+  stepTimer?: StepTimer,
 ): Promise<{ deliveredBySoItem: Map<string, number>; doLineToSoItem: Map<string, string> }> {
   type LinkedRow = { id: string; so_item_id: string | null; qty: number; parent: { status: string | null } | null };
   // Σ delivered — DO lines linked by so_item_id whose parent DO is NOT
@@ -170,12 +172,12 @@ export async function netDeliveredBySoItem(
      so_item_id and a DO-line → SO-line map — are order-independent, so a merged
      read and a single read produce byte-identical maps. */
   const soItemIds = [...new Set(soLines.map((l) => l.id))];
-  const { data: doLines, error: linkedErr } = await chunkIn<LinkedRow>(soItemIds, (batch, from, to) => sb
+  const { data: doLines, error: linkedErr } = await measureStep(stepTimer, 'deliverable-linked', chunkIn<LinkedRow>(soItemIds, (batch, from, to) => sb
     .from('delivery_order_items')
     .select('id, so_item_id, qty, parent:delivery_orders(status)')
     .in('so_item_id', batch)
     .order('id')
-    .range(from, to));
+    .range(from, to)));
   if (linkedErr) {
     throw readFailureError('delivered_sum', linkedErr, {
       table: 'delivery_order_items',
