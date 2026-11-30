@@ -81,7 +81,9 @@ export async function channelLetterFor(
     `${payment_source}:${doc_no}`. A Conts invoice payment's doc_no is its invoice number (receiptPaper); an older one
     may still hold the invoice's id, so both are looked up. Best-effort: a read that fails leaves the map short — a
     receipt prints without them rather than not at all. */
-export type ReceiptParty = { name: string | null; phone: string | null; addressLines: string[]; salesOrder: string | null; branding: string | null };
+export type ReceiptParty = { name: string | null; phone: string | null; addressLines: string[]; salesOrder: string | null; branding: string | null;
+  /** The order's building and unit, printed in the receipt's description (chew, 30 Nov 2026). */
+  building?: string | null; unitNo?: string | null };
 
 const textOf = (v: unknown): string | null => {
   const s = String(v ?? '').trim();
@@ -122,7 +124,7 @@ export async function loadReceiptParties(
     const orders = new Map<string, ReceiptParty>();
     if (soDocs.size > 0) {
       const so = await chunkIn<Record<string, unknown>>([...soDocs], (batch, lo, hi) => sb.from('mfg_sales_orders')
-        .select('doc_no, debtor_name, phone, address1, address2, city, postcode, customer_state, branding')
+        .select('doc_no, debtor_name, phone, address1, address2, city, postcode, customer_state, branding, building, unit_no')
         .eq('company_id', companyId).in('doc_no', batch).order('doc_no').range(lo, hi));
       if (so.error) throw new Error(`orders: ${so.error.message}`);
       for (const r of so.data) {
@@ -133,6 +135,8 @@ export async function loadReceiptParties(
           addressLines: [textOf(r.address1), textOf(r.address2), textOf(town), textOf(r.customer_state)].filter((x): x is string => x !== null),
           salesOrder: String(r.doc_no),
           branding: textOf(r.branding),
+          building: textOf(r.building),
+          unitNo: textOf(r.unit_no),
         });
       }
     }
@@ -145,7 +149,7 @@ export async function loadReceiptParties(
         const o = inv.soDocNo ? orders.get(inv.soDocNo) : undefined;
         out.set(`SIPAY:${doc}`, {
           name: inv.name ?? o?.name ?? null, phone: o?.phone ?? null, addressLines: o?.addressLines ?? [],
-          salesOrder: inv.soDocNo, branding: inv.branding ?? o?.branding ?? null,
+          salesOrder: inv.soDocNo, branding: inv.branding ?? o?.branding ?? null, building: o?.building ?? null, unitNo: o?.unitNo ?? null,
         });
       } else {
         const o = orders.get(doc);
@@ -163,7 +167,7 @@ export async function loadReceiptParties(
 export function withReceiptParty<T extends { payment_source?: unknown; doc_no?: unknown; customer_name?: unknown }>(
   r: T,
   parties: Map<string, ReceiptParty>,
-): T & { customer_name: string | null; phone: string | null; address_lines: string[]; sales_order: string | null; branding: string | null } {
+): T & { customer_name: string | null; phone: string | null; address_lines: string[]; sales_order: string | null; branding: string | null; building: string | null; unit_no: string | null } {
   const p = parties.get(`${String(r.payment_source ?? '')}:${String(r.doc_no ?? '')}`);
   return {
     ...r,
@@ -172,6 +176,8 @@ export function withReceiptParty<T extends { payment_source?: unknown; doc_no?: 
     address_lines: p?.addressLines ?? [],
     sales_order: p?.salesOrder ?? null,
     branding: p?.branding ?? null,
+    building: p?.building ?? null,
+    unit_no: p?.unitNo ?? null,
   };
 }
 

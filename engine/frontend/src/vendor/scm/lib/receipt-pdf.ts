@@ -58,6 +58,18 @@ export type ReceiptPdfData = {
       serve it as invoice_no or invoiceNo. */
   invoice_no?: string | null;
   invoiceNo?: string | null;
+  /** The order's building and unit, and the instalment the money is for ("4TH PAYMENT (5%)"), printed first in the
+      description (chew, 30 Nov 2026). */
+  building?: string | null;
+  unit_no?: string | null;
+  instalment?: string | null;
+};
+
+/** "ASTRUM R-16-22 · 4TH PAYMENT (5%) · Payment for sales order TC-SO-2611-044". */
+export const receiptDescription = (r: ReceiptPdfData, order: string | null, forLine: string | null): string => {
+  const place = [r.building, r.unit_no].map((x) => (x ?? '').trim()).filter(Boolean).join(' ');
+  const what = order ? `Payment for sales order ${forLine}` : forLine ? `Payment for ${forLine}` : 'Payment received';
+  return [place, (r.instalment ?? '').trim(), what].filter(Boolean).join(' · ');
 };
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -145,7 +157,7 @@ function renderReceiptInto(doc: JsPdf, autoTable: AutoTable, r: ReceiptPdfData, 
   autoTable(doc, {
     startY: y,
     head: [['#', 'Description', 'Amount (RM)']],
-    body: [['1', order ? `Payment for sales order ${forLine}` : forLine ? `Payment for ${forLine}` : 'Payment received', fmtRm(r.amount_sen)]],
+    body: [['1', receiptDescription(r, order, forLine), fmtRm(r.amount_sen)]],
     theme: 'plain',
     styles: { ...DOC_TABLE_STYLES, fontSize: 9 },
     headStyles: DOC_TABLE_HEAD_STYLES,

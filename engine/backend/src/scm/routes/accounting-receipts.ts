@@ -19,6 +19,7 @@ import { companyCodeById } from '../lib/doc-no';
 import { paginateAll } from '../lib/paginate-all';
 import { monthRange } from './accounting-receipts-check';
 import { fmtSen } from '../shared/format';
+import { withInstalments } from '../../acc/receipt-for';
 
 /* Receipts are a sales-side paper: the writer key covers recording payments,
    so it covers seeing and printing the receipt for one. */
@@ -52,7 +53,7 @@ export const receiptsList = async (c: any): Promise<Response> => {
   /* Each row carries its customer's name, phone, address, order and brand for the print (ported from Houzs, 2026-11-09). */
   const withParties = async (rows: Array<Record<string, unknown>>) => {
     const parties = await loadReceiptParties(sb, co.companyId, rows);
-    return rows.map((r) => withReceiptParty(r, parties));
+    return withInstalments(c.env, sb, co.companyId, rows.map((r) => withReceiptParty(r, parties)));
   };
   if (range) {
     const read = (cols: string) => paginateAll<Record<string, unknown>>((from, to) => scoped(sb.from('acc_official_receipts').select(cols)
@@ -95,7 +96,8 @@ export const receiptEnsure = async (c: any): Promise<Response> => {
   const { data: row, error: rowErr } = await sb.from('acc_official_receipts').select('*').eq('id', r.id).maybeSingle();
   if (rowErr || !row) return c.json({ error: 'ensure_failed', reason: rowErr?.message ?? 'receipt vanished after ensure' }, 500);
   /* RECEIVED FROM on the print: the order's phone and address, its name where the receipt has none, its brand. */
-  return c.json({ receipt: withReceiptParty(row as Record<string, unknown>, await loadReceiptParties(sb, co.companyId, [row as Record<string, unknown>])) });
+  const withParty = withReceiptParty(row as Record<string, unknown>, await loadReceiptParties(sb, co.companyId, [row as Record<string, unknown>]));
+  return c.json({ receipt: (await withInstalments(c.env, sb, co.companyId, [withParty]))[0] });
 };
 
 /* ── GET /accounting/receipts/banks ─────────────────────────────────────────
