@@ -74,7 +74,7 @@ import { maybeSendDeliveryOrderEmail } from '../lib/do-email';
 import { warehouseLabel } from '../lib/warehouse-label';
 import { todayMyt } from '../lib/my-time';
 import { paginateAll, chunkIn } from '../lib/paginate-all';
-import { netDeliveredBySoItem, readUnlinkedDoLines } from '../lib/do-unlinked-coverage';
+import { netDeliveredBySoItem, readLinkedDoLinesBySoDoc, readUnlinkedDoLines } from '../lib/do-unlinked-coverage';
 import { eager } from '../lib/concurrency';
 import { measureStep, type StepTimer } from '../lib/step-timer';
 import { buildDoListRows } from '../lib/do-list-rows';
@@ -2267,6 +2267,7 @@ export async function soDeliverableRemaining(
   const out = new Map<string, DeliverableLine>();
   if (soDocNos.length === 0) return out;
   const unlinkedDoLinesRead = measureStep(stepTimer, 'deliverable-unlinked', readUnlinkedDoLines(sb, soDocNos));
+  const linkedDoLinesRead = measureStep(stepTimer, 'deliverable-linked-by-so', readLinkedDoLinesBySoDoc(sb, soDocNos));
   const headersRead = eager(measureStep(stepTimer, 'deliverable-headers', chunkIn<{ doc_no: string; debtor_code: string | null; debtor_name: string | null }>([...new Set(soDocNos)], (batch, from, to) => sb.from('mfg_sales_orders').select('doc_no, debtor_code, debtor_name').in('doc_no', batch).order('doc_no').range(from, to))));
 
   // 1. Load the non-cancelled SO lines of the requested SOs and re-derive
@@ -2336,7 +2337,7 @@ export async function soDeliverableRemaining(
         lib/do-unlinked-coverage.ts (moved out of here: this file is over its
         size ceiling, and a coverage engine is not a route). */
   const { deliveredBySoItem, doLineToSoItem } = await netDeliveredBySoItem(
-    sb, soDocNos, lines.map((l) => ({ id: l.id, docNo: l.doc_no, itemCode: l.item_code, qty: Number(l.qty ?? 0) })), unlinkedDoLinesRead, stepTimer,
+    sb, soDocNos, lines.map((l) => ({ id: l.id, docNo: l.doc_no, itemCode: l.item_code, qty: Number(l.qty ?? 0) })), { unlinkedDoLines: unlinkedDoLinesRead, linkedDoLines: linkedDoLinesRead }, stepTimer,
   );
 
   // 3. Σ returned — DR lines whose do_item_id traces (via the active DO line)

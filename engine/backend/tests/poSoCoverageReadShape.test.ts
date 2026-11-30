@@ -57,6 +57,7 @@ const RELATIONSHIPS: Relationship[] = [
   { child: 'production_order_materials', childCol: 'production_order_id', parent: 'production_orders', parentCol: 'id' },
   { child: 'reno_beta_line_plans', childCol: 'so_item_id', parent: 'mfg_sales_order_items', parentCol: 'id' },
   { child: 'reno_doc_lines', childCol: 'so_item_id', parent: 'mfg_sales_order_items', parentCol: 'id' },
+  { child: 'delivery_order_items', childCol: 'so_item_id', parent: 'mfg_sales_order_items', parentCol: 'id' },
 ];
 
 const CO = 1;
