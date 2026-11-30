@@ -47,6 +47,7 @@ import {
   type MfgProductRow,
   type SpecialAddonRow,
 } from '../lib/mfg-products-queries';
+import { cleanPastedSearchText, exactProductMatch } from '../lib/product-search-text';
 import { useFabricTrackingsLite, useFabricColoursSearch, type FabricLite, type FabricColourRow } from '../lib/fabric-queries';
 import { useFabricLibrary } from '../lib/queries';
 import {
@@ -358,6 +359,7 @@ const SoLineCardInner = ({
   const [search, setSearch] = useState(draft.description || draft.itemCode || '');
   const [picked, setPicked]         = useState<MfgProductRow | null>(null);
   const [showPicker, setShowPicker]   = useState(false);
+  const shouldPickPastedMatchRef = useRef(false);
   // The SKU dropdown is rendered in a portal (document.body) and positioned with
   // position:fixed from the input's live rect. Without this it lived inside the
   // section `.card`, whose `overflow:hidden` (rounded corners) clipped it off —
@@ -512,6 +514,18 @@ const SoLineCardInner = ({
     });
     setSearch(p.name);
   };
+
+  const isSearchSettled = settled && productsQuery.isSuccess && !productsQuery.isFetching;
+  useEffect(() => {
+    if (!shouldPickPastedMatchRef.current || !isSearchSettled) return;
+    shouldPickPastedMatchRef.current = false;
+    const pastedMatch = exactProductMatch(candidates, trimmedSearch);
+    if (pastedMatch) {
+      pickProduct(pastedMatch);
+      setShowPicker(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per pasted search, when its results land
+  }, [isSearchSettled, candidates]);
 
   /* Multi-add helpers (only meaningful when onAddProducts is wired). */
   const toggleMultiPick = (p: MfgProductRow) =>
@@ -1025,11 +1039,19 @@ const SoLineCardInner = ({
                 onFocus={(e) => { setShowPicker(true); e.currentTarget.select(); }}
                 onBlur={() => setTimeout(() => {
                   setShowPicker(false);
+                  const typedMatch = draft.itemCode ? null : exactProductMatch(candidates, trimmedSearch);
+                  if (typedMatch) { pickProduct(typedMatch); return; }
                   /* No new pick — bring the picked SKU back (owner 2026-08-09:
                      "点了也不会不见,可以继续 search 别的,再换"). */
                   if (draft.itemCode && draft.description) setSearch(draft.description);
                 }, 150)}
-                onChange={(e) => { setSearch(e.target.value); setShowPicker(true); }}
+                onPaste={(pasteEvent) => {
+                  pasteEvent.preventDefault();
+                  shouldPickPastedMatchRef.current = true;
+                  setSearch(cleanPastedSearchText(pasteEvent.clipboardData.getData('text')));
+                  setShowPicker(true);
+                }}
+                onChange={(changeEvent) => { shouldPickPastedMatchRef.current = false; setSearch(changeEvent.target.value); setShowPicker(true); }}
               />
               {unmatchedFreeText && !showPicker && (
                 <div style={{ fontSize: 10.5, lineHeight: 1.35, color: 'var(--c-festive-b, #B8331F)', marginTop: 2 }}>
