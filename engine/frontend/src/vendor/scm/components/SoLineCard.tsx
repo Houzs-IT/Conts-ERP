@@ -1045,13 +1045,13 @@ const SoLineCardInner = ({
                      "点了也不会不见,可以继续 search 别的,再换"). */
                   if (draft.itemCode && draft.description) setSearch(draft.description);
                 }, 150)}
-                onPaste={(e) => {
-                  e.preventDefault();
+                onPaste={(pasteEvent) => {
+                  pasteEvent.preventDefault();
                   shouldPickPastedMatchRef.current = true;
-                  setSearch(cleanPastedSearchText(e.clipboardData.getData('text')));
+                  setSearch(cleanPastedSearchText(pasteEvent.clipboardData.getData('text')));
                   setShowPicker(true);
                 }}
-                onChange={(e) => { shouldPickPastedMatchRef.current = false; setSearch(e.target.value); setShowPicker(true); }}
+                onChange={(changeEvent) => { shouldPickPastedMatchRef.current = false; setSearch(changeEvent.target.value); setShowPicker(true); }}
               />
               {unmatchedFreeText && !showPicker && (
                 <div style={{ fontSize: 10.5, lineHeight: 1.35, color: 'var(--c-festive-b, #B8331F)', marginTop: 2 }}>
