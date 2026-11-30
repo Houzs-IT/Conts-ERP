@@ -76,6 +76,8 @@ async function fetchDocLines(docNo: string): Promise<OutstandingSoItem[]> {
 type Pick = { picked: boolean; qty: number };
 
 const groupKeyOf = (g: PickerGroup): string => JSON.stringify([g.project, g.customer]);
+const SEARCH_DEBOUNCE_MS = 400;
+const MIN_SEARCH_CHARS = 2;
 
 export const PurchaseOrderFromSo = () => {
   const navigate = useNavigate();
@@ -102,8 +104,9 @@ export const PurchaseOrderFromSo = () => {
   const [searchText, setSearchText] = useState<string>('');
   const [q, setQ] = useState<string>('');
   useEffect(() => {
-    const t = setTimeout(() => setQ(searchText.trim()), 300);
-    return () => clearTimeout(t);
+    const typed = searchText.trim();
+    const debounceTimer = setTimeout(() => setQ(typed.length >= MIN_SEARCH_CHARS ? typed : ''), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(debounceTimer);
   }, [searchText]);
   const [supplierCode, setSupplierCode] = useState<string>('');
   const didPresetSupplier = useRef(false);
@@ -147,7 +150,7 @@ export const PurchaseOrderFromSo = () => {
 
   const [openState, setOpenState] = useState<{ q: string; open: Record<string, boolean> }>({ q: '', open: {} });
   const openByGroup = openState.q === q ? openState.open : {};
-  const isGroupOpen = (key: string): boolean => openByGroup[key] ?? isSearching;
+  const isGroupOpen = (key: string): boolean => openByGroup[key] ?? (isSearching && groups.length === 1);
   const setGroupOpen = (key: string, isOpen: boolean): void => setOpenState({ q, open: { ...openByGroup, [key]: isOpen } });
 
   // Picks outlive the search that showed them, so keep every row seen and which project it came from.
