@@ -1361,7 +1361,7 @@ export function ProductionOrdersListV2() {
           <PageHeader
             eyebrow="Production"
             title="Production orders"
-            description="Works done by our own team. Click any row for the quick view; open the full page to edit."
+            description="Works done by our own team. Click any row for the quick view; double-click to open the full page and edit."
             primaryAction={
               <div className="flex items-stretch gap-2">
                 <Button
@@ -1494,6 +1494,7 @@ export function ProductionOrdersListV2() {
                   isCancelledDocStatus(r.status) ? "dt-row-cancelled" : undefined
                 }
                 onRowClick={(r) => setSelected(r)}
+                onRowDoubleClick={goFullPage}
                 expandable={{
                   render: (r) => <PoLinesExpansion id={r.id} />,
                   rowKey: (r) => r.id,

@@ -828,7 +828,7 @@ export function PurchaseReturnsListV2() {
           <PageHeader
             eyebrow="Procurement"
             title="Purchase returns"
-            description="Goods returned to suppliers — Draft through Completed. Click any row for the quick view; open the full page to edit."
+            description="Goods returned to suppliers — Draft through Completed. Click any row for the quick view; double-click to open the full page and edit."
             primaryAction={
               <div className="flex items-stretch">
                 <Button variant="primary" icon={<Plus size={14} />} onClick={goNewPr} className="rounded-r-none">
@@ -919,6 +919,7 @@ export function PurchaseReturnsListV2() {
                 getRowKey={(r) => r.id}
                 getRowClassName={(r) => cancelledRowClass(r.status)}
                 onRowClick={(r) => setSelected(r)}
+                onRowDoubleClick={goFullPage}
                 contextMenu={prContextMenu}
                 expandable={{
                   render: (r) => <PrLinesExpansion id={r.id} />,

@@ -1,6 +1,6 @@
 import { rmFromText } from "../lib/money";
 import { todayMyt } from "../vendor/scm/lib/dates";
-import { useMemo, useState, useRef, useEffect } from "react";
+import { useMemo, useState } from "react";
 import { useSearchParams, Link, useNavigate } from "react-router-dom";
 import { Truck, RefreshCw, X, AlertTriangle, ChevronRight, FileUp } from "lucide-react";
 import { PageHeader } from "../components/Layout";
@@ -435,27 +435,8 @@ export function FleetHealth() {
   const [openId, setOpenId] = useState<string | null>(null);
   const navigate = useNavigate();
 
-  /* Sales Order's interaction, which the owner asked for by name: "单击：弹出一个
-     shortcut，让我简单看一个简介; 双击：点进去看细节".
-
-     A double click fires click, click, dblclick — so opening the drawer on the
-     first click would flash it open and then navigate away underneath it. The
-     peek is held for one double-click interval and cancelled if the second
-     click lands. 250ms is under the platform default (500ms) on purpose: the
-     drawer should not feel laggy, and a slow double click still works because
-     the navigation fires regardless. */
-  const peekTimer = useRef<number | null>(null);
-  const cancelPeek = () => {
-    if (peekTimer.current != null) { window.clearTimeout(peekTimer.current); peekTimer.current = null; }
-  };
-  // The suite had no unmount for a year and leaked exactly this kind of timer
-  // into a torn-down jsdom (BUG-HISTORY, 2026-08-02).
-  useEffect(() => cancelPeek, []);
-  const peek = (id: string) => {
-    cancelPeek();
-    peekTimer.current = window.setTimeout(() => { peekTimer.current = null; setOpenId(id); }, 250);
-  };
-  const openRecord = (id: string) => { cancelPeek(); navigate(`/fleet-health/${id}`); };
+  const peek = (id: string) => setOpenId(id);
+  const openRecord = (id: string) => navigate(`/fleet-health/${id}`);
   const expiryValue = (d: VehicleRow["compliance"]["ROAD_TAX"]) => d?.expiryDate ?? null;
   const boardColumns: Column<VehicleRow>[] = [
     {
@@ -468,7 +449,7 @@ export function FleetHealth() {
               does not ALSO fire the row's peek. */}
           <Link
             to={`/fleet-health/${v.id}`}
-            onClick={(e) => { e.stopPropagation(); cancelPeek(); }}
+            onClick={(e) => e.stopPropagation()}
             className="font-semibold text-ink hover:text-primary hover:underline"
           >
             {v.plate}

@@ -1528,7 +1528,7 @@ export function PurchaseOrdersListV2() {
           <PageHeader
             eyebrow="Procurement"
             title="Purchase orders"
-            description="Every PO raised to a supplier — Draft to Received. Click any row for the quick view; open the full page to edit or receive."
+            description="Every PO raised to a supplier — Draft to Received. Click any row for the quick view; double-click to open the full page and edit or receive."
             primaryAction={
               <div className="flex items-stretch gap-2">
                 <div className="flex items-stretch">
@@ -1699,6 +1699,7 @@ export function PurchaseOrdersListV2() {
                   isCancelledDocStatus(r.status) ? "dt-row-cancelled" : undefined
                 }
                 onRowClick={(r) => setSelected(r)}
+                onRowDoubleClick={goFullPage}
                 expandable={{
                   render: (r) => <PoLinesExpansion id={r.id} />,
                   rowKey: (r) => r.id,

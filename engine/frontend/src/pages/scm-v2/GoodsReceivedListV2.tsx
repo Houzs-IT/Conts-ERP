@@ -1018,7 +1018,7 @@ export function GoodsReceivedListV2() {
           <PageHeader
             eyebrow="Procurement"
             title="Goods receipts"
-            description="Every GRN raised on incoming supplier shipments — Draft to Submitted. Click any row for the quick view; open the full page to edit."
+            description="Every GRN raised on incoming supplier shipments — Draft to Submitted. Click any row for the quick view; double-click to open the full page and edit."
             primaryAction={
               <div className="flex items-stretch gap-2">
                 <Button variant="secondary" icon={<ArrowRightLeft size={14} />} onClick={goFromPo}>
@@ -1127,6 +1127,7 @@ export function GoodsReceivedListV2() {
                   isCancelledDocStatus(r.status) ? "dt-row-cancelled" : undefined
                 }
                 onRowClick={(r) => setSelected(r)}
+                onRowDoubleClick={goFullPage}
                 expandable={{
                   render: (r) => <GrnLinesExpansion id={r.id} />,
                   rowKey: (r) => r.id,

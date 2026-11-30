@@ -1752,7 +1752,7 @@ export function SalesInvoicesListV2() {
           <PageHeader
             eyebrow="Sales"
             title="Sales invoices"
-            description={`Every ${shortCompanyName(branding.companyName)} sales invoice — Submitted to Paid. Click any row for the quick view; open the full page to edit or record a payment.`}
+            description={`Every ${shortCompanyName(branding.companyName)} sales invoice — Submitted to Paid. Click any row for the quick view; double-click to open the full page and edit or record a payment.`}
             primaryAction={
               /* Export lines is a READ under the caller's sales scope, so a
                  reader without write access gets it too. */
@@ -1921,6 +1921,7 @@ export function SalesInvoicesListV2() {
                 isCancelledDocStatus(r.status) ? "dt-row-cancelled" : undefined
               }
               onRowClick={(r) => setSelected(r)}
+              onRowDoubleClick={goFullPage}
               expandable={{
                 render: (r) => <SiLinesExpansion id={r.id} />,
                 rowKey: (r) => r.id,
