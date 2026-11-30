@@ -1505,7 +1505,7 @@ export function DeliveryReturnsListV2() {
           <PageHeader
             eyebrow="Sales"
             title="Delivery returns"
-            description="Goods returned by customers — Open to Refunded. Click any row for the quick view; open the full page to edit."
+            description="Goods returned by customers — Open to Refunded. Click any row for the quick view; double-click to open the full page and edit."
             primaryAction={
               <div className="flex items-stretch gap-2">
                 <Button
@@ -1659,6 +1659,7 @@ export function DeliveryReturnsListV2() {
               getRowKey={(r) => r.id}
               getRowClassName={(r) => cancelledRowClass(r.status)}
               onRowClick={(r) => setSelected(r)}
+              onRowDoubleClick={goFullPage}
               contextMenu={drContextMenu}
               expandable={{
                 render: (r) => <DrLinesExpansion id={r.id} />,

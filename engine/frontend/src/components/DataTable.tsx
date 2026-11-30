@@ -122,6 +122,10 @@ import {
   useViewportClampedPos,
 } from "./dataTableHelpers";
 
+// Under the 500ms platform default so the quick view never feels laggy; a slower
+// double click still opens the full page, the drawer just shows first.
+const DOUBLE_CLICK_HOLD_MS = 250;
+
 export type { Column, ColumnLayoutPreset, DataTableProps } from "./dataTableTypes";
 
 type Props<T, L = never> = DataTableProps<T, L>;
@@ -1905,6 +1909,22 @@ function DataTableInner<T, L>({
   const [dragKey, setDragKey] = useState<string | null>(null);
   const [dropKey, setDropKey] = useState<string | null>(null);
   const dragScroll = useDragAutoScroll(() => scrollWrapRef.current);
+  /* A double click fires click, click, dblclick, so a row with both handlers
+     holds the single click for one double-click interval and drops it when the
+     second click lands. Without this the quick-view drawer flashes open before
+     the full page loads. */
+  const rowClickTimer = useRef<number | null>(null);
+  const cancelRowClick = () => {
+    if (rowClickTimer.current != null) { window.clearTimeout(rowClickTimer.current); rowClickTimer.current = null; }
+  };
+  useEffect(() => cancelRowClick, []);
+  const fireRowClick = (row: T, clickCount: number) => {
+    if (!onRowClick) return;
+    if (!onRowDoubleClick) { onRowClick(row); return; }
+    cancelRowClick();
+    if (clickCount > 1) return;
+    rowClickTimer.current = window.setTimeout(() => { rowClickTimer.current = null; onRowClick(row); }, DOUBLE_CLICK_HOLD_MS);
+  };
   const onRowDrop = (toKey: string) => {
     dragScroll.stop();
     if (dragKey && dragKey !== toKey && sortedRows) {
@@ -2853,15 +2873,15 @@ function DataTableInner<T, L>({
                         }}
                         onClick={
                           onRowClick || rowClickTicks
-                            ? () => {
+                            ? (e) => {
                                 if (rowClickTicks && selKey != null && !selection.isDisabled?.(selKey)) {
                                   selection.onToggle(selKey);
                                 }
-                                onRowClick?.(row);
+                                fireRowClick(row, e.detail);
                               }
                             : undefined
                         }
-                        onDoubleClick={onRowDoubleClick ? () => onRowDoubleClick(row) : undefined}
+                        onDoubleClick={onRowDoubleClick ? () => { cancelRowClick(); onRowDoubleClick(row); } : undefined}
                         /* A clickable row is reachable from the keyboard: Enter is the
                            click, Shift+Enter the double-click (a keyboard has no
                            second click). Only on the row itself, never on a control

@@ -1624,7 +1624,7 @@ export function MfgDeliveryOrdersListV2() {
           <PageHeader
             eyebrow="Sales"
             title="Delivery orders"
-            description={`Every ${shortCompanyName(branding.companyName)} delivery order — Loaded to Delivered. Click any row for the quick view; open the full page to edit.`}
+            description={`Every ${shortCompanyName(branding.companyName)} delivery order — Loaded to Delivered. Click any row for the quick view; double-click to open the full page and edit.`}
             primaryAction={
               canWriteDo ? (
                 <div className="flex items-stretch gap-2">
@@ -1818,6 +1818,7 @@ export function MfgDeliveryOrdersListV2() {
                 isCancelledDocStatus(r.status) ? "dt-row-cancelled" : undefined
               }
               onRowClick={(r) => setSelected(r)}
+              onRowDoubleClick={goFullPage}
               expandable={{
                 render: (r) => <DoLinesExpansion doId={r.id} />,
                 rowKey: (r) => r.id,

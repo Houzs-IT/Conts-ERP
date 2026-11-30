@@ -1986,7 +1986,7 @@ export function MfgSalesOrdersListV2() {
           <PageHeader
             eyebrow="Sales"
             title="Sales orders"
-            description={`Every ${shortCompanyName(branding.companyName)} sales order — Draft to Delivered. Click any row for the quick view; open the full page to edit.`}
+            description={`Every ${shortCompanyName(branding.companyName)} sales order — Draft to Delivered. Click any row for the quick view; double-click to open the full page and edit.`}
             primaryAction={
               <div className="flex items-stretch">
                 <Button
@@ -2171,6 +2171,7 @@ export function MfgSalesOrdersListV2() {
               isCancelledDocStatus(r.status) ? "dt-row-cancelled" : undefined
             }
             onRowClick={(r) => setSelected(r)}
+            onRowDoubleClick={goFullPage}
             expandable={{
               render: (r) => <SoLinesExpansion docNo={r.doc_no} />,
               rowKey: (r) => r.doc_no,

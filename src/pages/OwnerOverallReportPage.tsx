@@ -102,7 +102,7 @@ function readLevel(): Level {
   try { return localStorage.getItem(LEVEL_KEY) === '2' ? 2 : 1; } catch { return 1; }
 }
 
-/** The last twelve months, newest first; last month (the latest complete one) is the default. */
+/** The last twelve months, newest first; this month is the default. */
 function monthOptions() {
   const t = todayMyt();
   let y = Number(t.slice(0, 4)), m = Number(t.slice(5, 7));
@@ -147,7 +147,7 @@ function Value({ c, v, locked }: { c: Col; v: number; locked?: boolean }) {
 export default function OwnerOverallReportPage() {
   const MONTHS = useMemo(monthOptions, []);
   const [params, setParams] = useSearchParams();
-  const month = MONTHS.some(o => o.value === params.get('month')) ? params.get('month')! : MONTHS[1].value;
+  const month = MONTHS.some(o => o.value === params.get('month')) ? params.get('month')! : MONTHS[0].value;
   const { data, loading, error, reload } = useApi<Payload>(`/portfolio/owner-report?month=${month}`);
   const [confirmUi, ask] = useConfirm();
 
@@ -562,7 +562,7 @@ export default function OwnerOverallReportPage() {
         </>}
         chips={lo !== null || hi !== null ? [{ key: 'range', label: `${range.label}: ${lo ?? 'any'} to ${hi ?? 'any'}`, onRemove: () => { setLo(null); setHi(null); } }] : []}
         date={{ label: 'Month', value: month, presets: MONTHS,
-          onChange: v => setParams(p => { const n = new URLSearchParams(p); if (v === MONTHS[1].value) n.delete('month'); else n.set('month', v); return n; }, { replace: true }) }}
+          onChange: v => setParams(p => { const n = new URLSearchParams(p); if (v === MONTHS[0].value) n.delete('month'); else n.set('month', v); return n; }, { replace: true }) }}
         onClearAll={() => setSort(null)}
         below={<>
           <Segmented label="Contract" value={contract} onChange={setContract}
