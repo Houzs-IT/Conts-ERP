@@ -188,6 +188,9 @@ const RENO_RUNNING = new Set(['RENO_CONFIRMED', 'RENO_IN_PROGRESS']);
 const MRP_DEMAND_DONE_SQL = sqlNotInList(new Set([...SO_DONE].filter((st) => !RENO_RUNNING.has(st))));
 const PO_DEAD_SQL = sqlNotInList(PO_DEAD);
 
+type LinePlan = { order_on: string | null; deliver_on: string | null; no_po: boolean | null; supplier_id: string | null };
+type EmbeddedContractLine = { id: string; supplier_id: string | null; supply_by_owner: boolean };
+
 export type DemandRow = {
   id: string;
   /* Part of qty that Start issued past the pooled balance. */
@@ -238,6 +241,8 @@ export type DemandRow = {
     project_id?: number | null;
     sales_location: string | null;       // the SO's OWN warehouse of record (lib/so-warehouse.ts)
   } | null;
+  plan?: LinePlan | LinePlan[] | null;
+  contract?: EmbeddedContractLine[] | null;
 };
 
 type PoLineRow = {
@@ -337,13 +342,6 @@ function claimIssuedShortfalls(demand: DemandRow[], stockByKey: Map<string, numb
 }
 
 type ContractLineSetting = { so_item_id: string; supplier_id: string | null; supply_by_owner: boolean };
-async function contractLineSettings(sb: any, scoped: <Q>(q: Q) => Q, soItemIds: string[]): Promise<Map<string, ContractLineSetting>> {
-  const { data, error } = await chunkIn<ContractLineSetting>(soItemIds, (batch, from, to) =>
-    scoped(sb.from('reno_doc_lines').select('so_item_id, supplier_id, supply_by_owner').in('so_item_id', batch)).order('id').range(from, to));
-  if (error) throw new Error(`mrp_load_failed: ${error.message}`);
-  return new Map(data.map((l) => [l.so_item_id, l]));
-}
-
 /* Lines the owner supplies, except a WORKS line: its labour is still ours to buy. */
 async function ownerSuppliedGoods(sb: any, scoped: <Q>(q: Q) => Q, lines: DemandRow[], settings: Map<string, ContractLineSetting>): Promise<Set<string>> {
   const flagged = lines.filter((l) => settings.get(l.id)?.supply_by_owner);
@@ -801,7 +799,9 @@ export async function computeMrp(
   // order); PAGED so the plan sees every open line, not the first 1000.
   const DEMAND_SELECT = `
       id, doc_no, item_code, description, item_group, variants, remark, qty, warehouse_id, line_delivery_date, line_delivery_date_overridden, line_no, created_at, cancelled, allocated_batch_no,
-      so:mfg_sales_orders!inner ( debtor_name, status, on_hold, so_date, customer_delivery_date, amended_delivery_date, processing_date, customer_state, sales_location, project_id )
+      so:mfg_sales_orders!inner ( debtor_name, status, on_hold, so_date, customer_delivery_date, amended_delivery_date, processing_date, customer_state, sales_location, project_id ),
+      plan:reno_beta_line_plans ( order_on, deliver_on, no_po, supplier_id ),
+      contract:reno_doc_lines ( id, supplier_id, supply_by_owner )
     `;
   /* FOCUS (PO-from-SO paging): a code with no stock row and no live PO line has nothing to allocate, so each of its lines
      is short by exactly what it still needs, whatever the other lines of that code do (a dedicated PO is keyed by the
@@ -872,19 +872,20 @@ export async function computeMrp(
      PO tab, scm.reno_beta_line_plans.deliver_on, else the order's) or a processing date (order_on), unless the PO tab
      marks it "No PO". A processing date alone stays undated: counted, and shown only under Show no-date. Orders with
      no project keep the rule above. */
-  const projectLineIds = demandOpen.filter((r) => r.so?.project_id != null).map((r) => r.id);
-  const contractLineProm = eager(contractLineSettings(sb, scoped, projectLineIds));
-  const { data: planRows, error: planErr } = await chunkIn<{ so_item_id: string; order_on: string | null; deliver_on: string | null; no_po: boolean | null; supplier_id: string | null }>(
-    projectLineIds,
-    (batch, from, to) => scoped(sb.from('reno_beta_line_plans').select('so_item_id, order_on, deliver_on, no_po, supplier_id').in('so_item_id', batch))
-      .order('so_item_id').range(from, to),
-  );
-  if (planErr) throw new Error(`mrp_load_failed: ${planErr.message}`);
+  const projectLines = demandOpen.filter((r) => r.so?.project_id != null);
+  const planOf = new Map(projectLines.flatMap((r) => {
+    const linePlan = Array.isArray(r.plan) ? r.plan[0] : r.plan;
+    return linePlan ? [[r.id, linePlan] as const] : [];
+  }));
   opts.stepTimer?.lap('line-plans');
-  const planOf = new Map(planRows.map((p) => [p.so_item_id, p]));
   /* The contract line's own settings: its supplier is the planned one unless the PO tab names another, and goods the
      owner supplies are not bought (the rule raisePos follows, renovation-po-split.ts). */
-  const contractLineOf = (await contractLineProm)();
+  const contractLineOf = new Map(projectLines.flatMap((r): Array<[string, ContractLineSetting]> => {
+    const latestContractLine = [...(r.contract ?? [])].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).at(-1);
+    return latestContractLine
+      ? [[r.id, { so_item_id: r.id, supplier_id: latestContractLine.supplier_id, supply_by_owner: latestContractLine.supply_by_owner }]]
+      : [];
+  }));
   opts.stepTimer?.lap('contract-lines');
   const ownerSuppliedProm = eager(ownerSuppliedGoods(sb, scoped, demandOpen, contractLineOf));
   const plannedSupplierIdOf = (soItemId: string): string | null => planOf.get(soItemId)?.supplier_id ?? contractLineOf.get(soItemId)?.supplier_id ?? null;

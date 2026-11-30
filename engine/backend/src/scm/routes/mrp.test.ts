@@ -1729,20 +1729,26 @@ describe('MRP reads a contract line settings', () => {
   });
   const tables = () => ({
     ...BASE_TABLES,
-    mfg_sales_order_items: [line('s-goods', 'F-1'), line('s-works', 'W-1'), line('s-sup', 'F-2')],
-    mfg_products: [{ id: 'p1', code: 'F-1', category: 'FURNITURE', sub_category: null }, { id: 'p2', code: 'W-1', category: 'WORKS', sub_category: null }, { id: 'p3', code: 'F-2', category: 'FURNITURE', sub_category: null }],
-    reno_beta_line_plans: [],
-    reno_doc_lines: [
-      { id: 'a', so_item_id: 's-goods', supplier_id: null, supply_by_owner: true },
-      { id: 'b', so_item_id: 's-works', supplier_id: null, supply_by_owner: true },
-      { id: 'c', so_item_id: 's-sup', supplier_id: 'S9', supply_by_owner: false },
+    mfg_sales_order_items: [
+      { ...line('s-goods', 'F-1'), contract: [{ id: 'a', supplier_id: null, supply_by_owner: true }] },
+      { ...line('s-works', 'W-1'), contract: [{ id: 'b', supplier_id: null, supply_by_owner: true }] },
+      { ...line('s-sup', 'F-2'), contract: [{ id: 'c2', supplier_id: 'S9', supply_by_owner: false }, { id: 'c1', supplier_id: 'S1', supply_by_owner: true }] },
+      { ...line('s-no-po', 'F-3'), plan: { order_on: null, deliver_on: '2026-12-01', no_po: true, supplier_id: null } },
+      { ...line('s-plan-sup', 'F-4'), plan: [{ order_on: null, deliver_on: '2026-12-01', no_po: false, supplier_id: 'S9' }] },
     ],
+    mfg_products: [{ id: 'p1', code: 'F-1', category: 'FURNITURE', sub_category: null }, { id: 'p2', code: 'W-1', category: 'WORKS', sub_category: null }, { id: 'p3', code: 'F-2', category: 'FURNITURE', sub_category: null }],
     suppliers: [{ id: 'S9', code: 'ACME', name: 'Acme' }],
   });
   const withProjects = () => { const sb = fakeSb({ ...tables(), projects: [] }); return { ...sb, schema: () => sb }; };
   test('goods the owner supplies are not demand, works labour still is', async () => {
     const r = await computeMrp(withProjects(), opts);
-    expect(r.skus.flatMap((s) => s.lines).map((l) => l.soItemId).sort()).toEqual(['s-sup', 's-works']);
+    expect(r.skus.flatMap((s) => s.lines).map((l) => l.soItemId).sort()).toEqual(['s-plan-sup', 's-sup', 's-works']);
+  });
+  test('a line plan marked No PO is not demand, and its planned supplier is used', async () => {
+    const result = await computeMrp(withProjects(), opts);
+    const lines = result.skus.flatMap((sku) => sku.lines);
+    expect(lines.some((l) => l.soItemId === 's-no-po')).toBe(false);
+    expect(lines.find((l) => l.soItemId === 's-plan-sup')?.plannedSupplier).toEqual({ supplierId: 'S9', code: 'ACME', name: 'Acme' });
   });
   test("the contract line's supplier is the planned one", async () => {
     const r = await computeMrp(withProjects(), opts);
