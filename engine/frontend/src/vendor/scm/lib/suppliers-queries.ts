@@ -619,6 +619,42 @@ export function useDeleteBinding() {
   });
 }
 
+const BULK_DELETE_CONCURRENCY = 5;
+
+export type BulkDeleteBindingsResult = { deletedIds: string[]; failures: { id: string; message: string }[] };
+
+export async function deleteBindingsInBatches(
+  bindingIds: string[],
+  deleteOne: (bindingId: string) => Promise<unknown>,
+): Promise<BulkDeleteBindingsResult> {
+  const deletedIds: string[] = [];
+  const failures: { id: string; message: string }[] = [];
+  for (let start = 0; start < bindingIds.length; start += BULK_DELETE_CONCURRENCY) {
+    const batch = bindingIds.slice(start, start + BULK_DELETE_CONCURRENCY);
+    const outcomes = await Promise.allSettled(batch.map((bindingId) => deleteOne(bindingId)));
+    outcomes.forEach((outcome, index) => {
+      const bindingId = batch[index] ?? '';
+      if (outcome.status === 'fulfilled') deletedIds.push(bindingId);
+      else failures.push({ id: bindingId, message: outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason) });
+    });
+  }
+  return { deletedIds, failures };
+}
+
+export function useDeleteBindings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ supplierId, bindingIds }: { supplierId: string; bindingIds: string[] }) =>
+      deleteBindingsInBatches(bindingIds, (bindingId) =>
+        authedFetch<void>(`/suppliers/${supplierId}/bindings/${bindingId}`, { method: 'DELETE' })),
+    onSettled: (_, __, vars) => {
+      qc.invalidateQueries({ queryKey: ['supplier-detail', vars.supplierId] });
+      qc.invalidateQueries({ queryKey: ['suppliers-for-material'] });
+    },
+    onError: writeFailed,
+  });
+}
+
 // ── B1 — effective-dated supplier price timeline on a binding ────────────────
 export type BindingPriceChange = {
   id: string;
