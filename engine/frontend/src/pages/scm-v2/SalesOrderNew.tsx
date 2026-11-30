@@ -133,7 +133,7 @@ import { useBranding } from '../../hooks/useBranding';
 import styles from './SalesOrderNew.module.css';
 import { CustomerBlock } from '../projects/renovation/CustomerBlock';
 import { RenovationSoRooms, roomLayoutKey, roomLayoutOf } from './RenovationSoRooms';
-import { autoRoomsPlan, placeRows } from '../renovation/roomSections';
+import { autoRoomsPlan, moveKeyNear, placeRows } from '../renovation/roomSections';
 import {
   instalmentsForSave, refusalOf, renoSend, sectionsForSave, useBrands, useQuotation, useRenoMutation, useTemplates, useTerms,
   type DocHeader, type DocLine, type Instalment,
@@ -2731,6 +2731,10 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
             }}
             rows={lines.map((line) => ({ key: line.rid, room: renoLineRoom[line.rid] ?? '', amountSen: Math.max(0, grossSen(line.qty, line.unitPriceSen) - line.discountSen), render: (n: number, move?: ReactNode) => renderNewLine(line, n, move) }))}
             onRowRoom={(rid, room) => setRenoLineRoom((m) => ({ ...m, [rid]: room }))}
+            onRowMove={(movedRid, targetRid, room, place) => {
+              setLines((prev) => moveKeyNear(prev, (line) => line.rid, movedRid, targetRid, place));
+              setRenoLineRoom((lineRooms) => ({ ...lineRooms, [movedRid]: room }));
+            }}
             onAddLine={(room) => {
               const l = newLine(deliveryDate || null);
               /* The page opens with one empty line in the first room. Starting in another room replaces it, or the

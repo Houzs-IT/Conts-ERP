@@ -114,3 +114,15 @@ export function placeRows<T extends { key: string; room: string }>(rooms: readon
   }
   return { rooms: list, roomOf };
 }
+
+export type DropPlace = 'before' | 'after';
+
+export function moveKeyNear<T>(items: readonly T[], keyOf: (entry: T) => string, movedKey: string, targetKey: string | null, place: DropPlace): T[] {
+  const moved = items.find((entry) => keyOf(entry) === movedKey);
+  if (!moved || movedKey === targetKey) return [...items];
+  const rest = items.filter((entry) => keyOf(entry) !== movedKey);
+  const targetIndex = targetKey === null ? -1 : rest.findIndex((entry) => keyOf(entry) === targetKey);
+  if (targetIndex < 0) return [...rest, moved];
+  rest.splice(place === 'before' ? targetIndex : targetIndex + 1, 0, moved);
+  return rest;
+}
