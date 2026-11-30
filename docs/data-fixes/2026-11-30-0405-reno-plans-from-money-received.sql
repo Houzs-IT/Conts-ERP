@@ -1,4 +1,6 @@
--- 0405_reno_plans_from_money_received: one-off data fix of the payment plans of 20 production sales orders, chew 30 Nov
+-- APPLIED to production on 30 Nov 2026 as migration 0405 (migrate-production.yml, --only=0405). Kept here, not in
+-- migrations-pg: a one-off fix of 19 production orders' plans; public.pos_migrations keeps its row. Checked after: ASTRUM
+-- and M ASTRA orders read 10/50/35/5, SKYLINE EMBASSY 15/50/30/5; R-16-22's TC-HOR-2611-026 reads 3RD PAYMENT (35-- 0405_reno_plans_from_money_received: one-off data fix of the payment plans of 20 production sales orders, chew 30 Nov
 -- 2026 ("补上"; "你根据收的钱决定不行？"). An official receipt names its instalment from the order's plan (acc/receipt-for).
 --   ASTRUM and M ASTRA are paid 10% / 50% / 35% / 5%, as AutoCount's receipts show (ASTRUM R-16-22: 2,049.90, 10,249.50,
 --   7,174.65, 1,024.95 of RM 20,499; M ASTRA A-26-05: 4,000, 20,000, 14,000 of RM 40,000) and as chew's tracker says.
