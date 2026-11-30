@@ -688,8 +688,8 @@ export async function computeMrp(
      the two were sequential. That precedence is why this is not a Promise.all.
 
      Deliberately NOT in this wave: mfg_products by code, the fabric enrichment,
-     suppliers and the bindings all read keys derived from the demand rows, and
-     loadCommittedShipments reads the PO rows. Those dependencies are real.
+     suppliers and the bindings all read keys derived from the demand rows.
+     Those dependencies are real.
 
      Also deliberately NOT in this wave: the `warehouses` and
      `state_warehouse_mappings` masters, which are independent and would have
@@ -738,6 +738,15 @@ export async function computeMrp(
     .not('po.status', 'in', PO_DEAD_SQL))
     .order('id')
     .range(from, to)));
+  const materialsProm = eager(productionMaterialDemand(sb, scoped).then(async (materials) => ({
+    materials,
+    warehouseOf: await materialWarehouses(sb, scoped, materials.map((material) => material.id)),
+  })));
+  const committedForLivePosProm = eager(poRawProm.then(async (readPoRaw) => {
+    const livePoNumbers = ((readPoRaw().data ?? []) as unknown as PoLineRow[])
+      .flatMap((poLine) => (poLine.po && !PO_DEAD.has(poLine.po.status) ? [poLine.po.po_number] : []));
+    return loadCommittedShipments(sb, scoped, livePoNumbers);
+  }));
 
   // ── 0. Per-category lead times (Commander 2026-05-29), now per-WAREHOUSE
   //       (Commander 2026-06-22, migration 0184 / SCM mig 0036) ────────────
@@ -859,6 +868,7 @@ export async function computeMrp(
      marks it "No PO". A processing date alone stays undated: counted, and shown only under Show no-date. Orders with
      no project keep the rule above. */
   const projectLineIds = demandOpen.filter((r) => r.so?.project_id != null).map((r) => r.id);
+  const contractLineProm = eager(contractLineSettings(sb, scoped, projectLineIds));
   const { data: planRows, error: planErr } = await chunkIn<{ so_item_id: string; order_on: string | null; deliver_on: string | null; no_po: boolean | null; supplier_id: string | null }>(
     projectLineIds,
     (batch, from, to) => scoped(sb.from('reno_beta_line_plans').select('so_item_id, order_on, deliver_on, no_po, supplier_id').in('so_item_id', batch))
@@ -868,13 +878,17 @@ export async function computeMrp(
   const planOf = new Map(planRows.map((p) => [p.so_item_id, p]));
   /* The contract line's own settings: its supplier is the planned one unless the PO tab names another, and goods the
      owner supplies are not bought (the rule raisePos follows, renovation-po-split.ts). */
-  const contractLineOf = await contractLineSettings(sb, scoped, projectLineIds);
-  const ownerSupplied = await ownerSuppliedGoods(sb, scoped, demandOpen, contractLineOf);
+  const contractLineOf = (await contractLineProm)();
+  const ownerSuppliedProm = eager(ownerSuppliedGoods(sb, scoped, demandOpen, contractLineOf));
   const plannedSupplierIdOf = (soItemId: string): string | null => planOf.get(soItemId)?.supplier_id ?? contractLineOf.get(soItemId)?.supplier_id ?? null;
   const plannedIds = [...new Set(demandOpen.flatMap((r) => { const id = plannedSupplierIdOf(r.id); return id ? [id] : []; }))];
+  const plannedSuppliersProm = plannedIds.length > 0
+    ? eager(Promise.resolve(sb.from('suppliers').select('id, code, name').in('id', plannedIds)) as Promise<{ data: unknown[] | null; error: { message: string } | null }>)
+    : null;
+  const ownerSupplied = (await ownerSuppliedProm)();
   const plannedById = new Map<string, { supplierId: string; code: string; name: string }>();
-  if (plannedIds.length > 0) {
-    const { data: plannedRows, error: plannedErr } = await sb.from('suppliers').select('id, code, name').in('id', plannedIds);
+  if (plannedSuppliersProm) {
+    const { data: plannedRows, error: plannedErr } = (await plannedSuppliersProm)();
     if (plannedErr) throw new Error(`mrp_load_failed: ${plannedErr.message}`);
     for (const s of (plannedRows ?? []) as Array<{ id: string; code: string; name: string }>) plannedById.set(s.id, { supplierId: s.id, code: s.code, name: s.name });
   }
@@ -885,13 +899,18 @@ export async function computeMrp(
     return projectDemandLine(r, planOf.get(r.id));
   });
   // A production material of an unsupplied code competes for nothing, so it is left out with the code's other lines.
-  const materialDemand = (await productionMaterialDemand(sb, scoped))
+  const { materials, warehouseOf: materialWarehouseOf } = (await materialsProm)();
+  const materialDemand = materials
     .filter((d) => codeSet == null || (codeSet.has(d.item_code) && !unsuppliedCodes.has(d.item_code)));
-  const materialWarehouseOf = await materialWarehouses(sb, scoped, materialDemand.map((d) => d.id));
   const demandActive = [...demandPlanned, ...materialDemand.map((d) => ({ ...d, warehouse_id: materialWarehouseOf.get(d.id) ?? d.warehouse_id }))];
   const isDatedLine = (r: DemandRow): boolean => deliveryOf(r) !== null;
   /* Conts (owner, 3 Nov 2026): every MRP row names its project (code and name), so a line can be found and filtered
      by project. Projects live in public.projects. */
+  const demandDocNos = [...new Set(demandPlanned.map((d) => d.doc_no).filter(Boolean))];
+  const docBatches: string[][] = [];
+  for (let batchStart = 0; batchStart < demandDocNos.length; batchStart += 200) docBatches.push(demandDocNos.slice(batchStart, batchStart + 200));
+  const deliverablePartsProm = eager(mapBounded(docBatches, MRP_READ_CONCURRENCY, (batch) =>
+    soDeliverableRemaining(sb, batch)));
   const projectIds = [...new Set(demandActive.map((r) => r.so?.project_id).filter((x): x is number => x != null))];
   const projectById = new Map<number, { code: string | null; name: string | null; customer: string | null; state: string | null }>();
   if (projectIds.length > 0) {
@@ -952,12 +971,8 @@ export async function computeMrp(
      and an unbounded fan-out over every batch would trade latency for pool
      exhaustion. The bound is stated once, here, rather than defaulted inside the
      helper — see concurrency.ts on why it is a required argument. */
-  const demandDocNos = [...new Set(demandPlanned.map((d) => d.doc_no).filter(Boolean))];
-  const docBatches: string[][] = [];
-  for (let i = 0; i < demandDocNos.length; i += 200) docBatches.push(demandDocNos.slice(i, i + 200));
   const deliverable: Awaited<ReturnType<typeof soDeliverableRemaining>> = new Map();
-  const parts = await mapBounded(docBatches, MRP_READ_CONCURRENCY, (batch) =>
-    soDeliverableRemaining(sb, batch));
+  const parts = (await deliverablePartsProm)();
   for (const part of parts) {
     for (const [soItemId, d] of part) deliverable.set(soItemId, d);
   }
@@ -977,11 +992,11 @@ export async function computeMrp(
   // shim mirrors `scoped()` above: eq(company_id) when a company is resolved,
   // no filter otherwise. variantKeyOf is unaffected — fabricSupplierCode is
   // not a key attribute (see shared/variant-key.ts ATTRS_BY_GROUP).
-  await enrichLinesWithFabricSupplierCode(
+  const fabricEnrichProm = eager(enrichLinesWithFabricSupplierCode(
     sb,
     { get: (k: unknown) => (k === 'companyId' ? companyId ?? undefined : undefined) },
     demand as unknown as Array<Record<string, unknown>>,
-  );
+  ));
 
   // ── 2. Product master — category + name (bounded by the codes in demand) ─
   // The category lookup MUST be complete for every demanded SKU. An unbounded
@@ -1016,6 +1031,7 @@ export async function computeMrp(
     // page boundary could drop or repeat a row. id is unique unconditionally.
     .order('id')
     .range(from, to));
+  (await fabricEnrichProm)();
   if (prodErr) throw new Error(`mrp_load_failed: ${prodErr.message}`);
   for (const p of prods) prodByCode.set(p.code, p);
   const boundLine = (group: string | null | undefined, code: string | null | undefined): boolean =>
@@ -1263,9 +1279,9 @@ export async function computeMrp(
      inventory_balances, so deducting alone would count the commitment twice.
      applyCommittedSupply guarantees the two are the same number in the same
      bucket; see its contract. */
-  const committed = await loadCommittedShipments(
-    sb, scoped, poDrafts.map((d) => d.poNumber),
-  );
+  const draftPoNumbers = new Set(poDrafts.map((d) => d.poNumber));
+  const committed = new Map([...(await committedForLivePosProm)()]
+    .filter(([, commitment]) => draftPoNumbers.has(commitment.batchNo)));
   const supply = applyCommittedSupply(poDrafts, committed);
   /* Deliberately NOT silent. These are commitments the deduction could not
      reach: the PO is fully received, went dead, or the shipment sits in a
@@ -1322,6 +1338,16 @@ export async function computeMrp(
     remainingQty: effQtyOf(d),
   })));
 
+  type BindRow = { item_code: string; is_main_supplier: boolean; supplier_id: string; supplier: { code: string; name: string } | Array<{ code: string; name: string }> | null };
+  const codes = [...new Set(demand.map((d) => d.item_code))];
+  const bindingsProm = codes.length > 0
+    ? eager(readMfgProductBindings<BindRow>(sb, {
+      codes,
+      companyId,
+      select: 'item_code, is_main_supplier, supplier_id, supplier:suppliers(code, name)',
+    }))
+    : null;
+
   // Resolve PO supplier ids → names for the read-only covered-line display.
   const supplierNameById = new Map<string, string>();
   if (poSupplierIds.size > 0) {
@@ -1337,7 +1363,6 @@ export async function computeMrp(
   // ── 5. Suppliers per SKU — main + alternates (so the UI can switch supplier
   //       in-place before posting the PO, AutoCount-style). ────────────────
   type SupplierOpt = { supplierId: string; code: string; name: string; isMain: boolean };
-  const codes = [...new Set(demand.map((d) => d.item_code))];
   const mainByCode = new Map<string, { id: string; code: string; name: string }>();
   const suppliersByCode = new Map<string, SupplierOpt[]>();
   /* CHUNKED + PAGED, and since 2026-08-19 through the SHARED reader
@@ -1353,13 +1378,8 @@ export async function computeMrp(
      page; the reader is where the rule now lives so a sixth caller inherits it
      instead of re-deriving it. ORDER (is_main_supplier DESC first, then
      item_code + id to make it total) is stated once, in that file. */
-  if (codes.length > 0) {
-    type BindRow = { item_code: string; is_main_supplier: boolean; supplier_id: string; supplier: { code: string; name: string } | Array<{ code: string; name: string }> | null };
-    const { data: binds, error: bindErr } = await readMfgProductBindings<BindRow>(sb, {
-      codes,
-      companyId,
-      select: 'item_code, is_main_supplier, supplier_id, supplier:suppliers(code, name)',
-    });
+  if (bindingsProm) {
+    const { data: binds, error: bindErr } = (await bindingsProm)();
     if (bindErr) throw new Error(`mrp_load_failed: ${bindErr.message}`);
     for (const b of binds) {
       const s = Array.isArray(b.supplier) ? b.supplier[0] : b.supplier;
