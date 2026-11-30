@@ -26,4 +26,10 @@ describe('the instalment an official receipt is for', () => {
     expect(instalmentText(instalmentOfInvoice(view, 'si-9'))).toBe('2ND PAYMENT (50%)');
     expect(instalmentText(instalmentOfInvoice(view, 'other'))).toBeNull();
   });
+  it('a standard order: its AutoCount collection fills first (ASTRUM R-33A-12, 1,980 then 9,900 on 10/50/35/5)', () => {
+    const plan = insts.map((i) => ({ ...i, pctBp: [1000, 5000, 3500, 500][i.seq - 1]! }));
+    const view = assembleView('TC-SO-2611-059', 'CONFIRMED', null, 1_980_000, plan, [], 0, [], 0, 990_000, 0, 0, 0, false);
+    expect(instalmentText(instalmentsOfPayment(view, [pay('P', 990_000, '2026-11-30')], 'P', 198_000))).toBe('2ND PAYMENT (50%)');
+    expect(instalmentText(instalmentsOfPayment(view, [pay('P', 990_000, '2026-11-30')], 'P'))).toBe('1ST PAYMENT (10%) & 2ND PAYMENT (50%)');
+  });
 });
