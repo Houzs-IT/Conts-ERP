@@ -60,7 +60,10 @@ export function useSoInstalments(docNo: string | null, enabled: boolean) {
     them the same way, as waitingSen. */
 export function instalmentRows(view: BillingView | undefined): SoInstalmentRow[] {
   if (!view || view.instalments.length === 0) return [];
-  let pool = Math.max(0, view.orderPoolSen ?? view.orderPaidSen ?? 0);
+  /* What AutoCount collected beyond the instalments its invoicing covers (all of it on a contract AutoCount never
+     invoiced: chew, 30 Nov 2026, ASTRUM R-16-22) fills the instalments in order, as money on the order does. */
+  const heldBefore = view.instalments.reduce((s, i) => s + (!i.bill && i.billedBeforeGoLive === true ? Math.max(0, i.paidBeforeGoLiveSen ?? 0) : 0), 0);
+  let pool = Math.max(0, view.orderPoolSen ?? view.orderPaidSen ?? 0) + Math.max(0, (view.paidBeforeGoLiveSen ?? 0) - heldBefore);
   let waitingPool = Math.max(0, view.orderWaitingSen ?? 0);
   return [...view.instalments].sort((a, b) => a.seq - b.seq).map((i) => {
     const beforeGoLive = !i.bill && i.billedBeforeGoLive === true;

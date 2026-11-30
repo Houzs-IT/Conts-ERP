@@ -23,6 +23,16 @@ describe("renovation SO instalments", () => {
     const rows = instalmentRows(view(45_000));
     expect(rows.map((r) => r.paidSen)).toEqual([30_000, 15_000, 0, 0]);
   });
+  it("AutoCount's collection on a contract it never invoiced fills the instalments, then the order's money (chew, 30 Nov 2026)", () => {
+    const v = { ...view(5_000), paidBeforeGoLiveSen: 62_000 };
+    expect(instalmentRows(v).map((r) => r.paidSen)).toEqual([30_000, 30_000, 7_000, 0]);
+  });
+  it("AutoCount's collection held by the instalments it invoiced fills nothing again", () => {
+    const base = view(10_000);
+    const v = { ...base, paidBeforeGoLiveSen: 30_000,
+      instalments: [{ ...base.instalments[0], billedBeforeGoLive: true, beforeGoLiveSen: 30_000, paidBeforeGoLiveSen: 30_000 }, ...base.instalments.slice(1)] };
+    expect(instalmentRows(v).map((r) => r.paidSen)).toEqual([30_000, 10_000, 0, 0]);
+  });
   it("counts money paid on a bill once", () => {
     const v = view(0, 0, 30_000);
     v.instalments[0].bill = { kind: "INVOICE", amountSen: 30_000, paidSen: 30_000 } as never;
