@@ -311,6 +311,8 @@ type SoHeader = {
   doc_no: string;
   /* Receipts taken on this order's live invoices, inside paid_sen_total (GET /:docNo). */
   paid_on_invoices_sen?: number | null;
+  /** What AutoCount collected on an order with no renovation contract (0403; chew, 30 Nov 2026). */
+  autocount_received_sen?: number | null;
   /* Optimistic-lock token (migration 0153) — loaded here and echoed back on the
      header PATCH so a concurrent editor's Save can't silently overwrite this one. */
   version: number;
