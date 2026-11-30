@@ -12,6 +12,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   attributeUnlinkedDoLines,
+  netDeliveredBySoItem,
   type CoverageSoLine,
   type UnlinkedDoLine,
 } from '../src/scm/lib/do-unlinked-coverage';
@@ -128,5 +129,34 @@ describe('attributeUnlinkedDoLines', () => {
     );
     // Every line fully covered → the order reads DELIVERED and leaves MRP.
     for (const [id, , qty] of so) expect(totalFor(out, id)).toBe(qty);
+  });
+});
+
+describe('netDeliveredBySoItem with an unlinked read already started', () => {
+  const linkedOnlySb = (tablesRead: string[]) => ({
+    from: (table: string) => {
+      tablesRead.push(table);
+      const linkedRows = table === 'delivery_order_items'
+        ? [{ id: 'do-linked', so_item_id: 'so-baron', qty: 1, parent: { status: 'DELIVERED' } }]
+        : [];
+      const query = {
+        select: () => query, in: () => query, is: () => query, order: () => query, range: () => query,
+        then: <R>(onFulfilled: (result: { data: unknown[]; error: null }) => R) => Promise.resolve(onFulfilled({ data: linkedRows, error: null })),
+      };
+      return query;
+    },
+  });
+
+  it('adds the unlinked lines it was handed and does not read them again', async () => {
+    const tablesRead: string[] = [];
+    const { deliveredBySoItem, doLineToSoItem } = await netDeliveredBySoItem(
+      linkedOnlySb(tablesRead),
+      [SO],
+      [soLine('so-baron', 'BARON-(K)', 3)],
+      Promise.resolve([doLine('do-unlinked', 'BARON-(K)', 1)]),
+    );
+    expect(deliveredBySoItem.get('so-baron')).toBe(2);
+    expect(doLineToSoItem.get('do-unlinked')).toBe('so-baron');
+    expect(tablesRead).toEqual(['delivery_order_items']);
   });
 });

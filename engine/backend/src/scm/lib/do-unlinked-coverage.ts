@@ -132,6 +132,7 @@ export async function netDeliveredBySoItem(
   sb: any,
   soDocNos: string[],
   soLines: CoverageSoLine[],
+  unlinkedDoLinesRead: Promise<UnlinkedDoLine[]> = soLines.length > 0 ? readUnlinkedDoLines(sb, soDocNos) : Promise.resolve([]),
 ): Promise<{ deliveredBySoItem: Map<string, number>; doLineToSoItem: Map<string, string> }> {
   type LinkedRow = { id: string; so_item_id: string | null; qty: number; parent: { status: string | null } | null };
   // Σ delivered — DO lines linked by so_item_id whose parent DO is NOT
@@ -206,9 +207,10 @@ export async function netDeliveredBySoItem(
      Attributed lines are registered in doLineToSoItem too, so a Delivery Return
      against one nets out exactly as it does for a linked line: a returned unit
      must re-open the order however its delivery was counted. */
-  for (const a of await loadUnlinkedDoCoverage(sb, soDocNos, soLines, deliveredBySoItem)) {
-    doLineToSoItem.set(a.doLineId, a.soItemId);
-    deliveredBySoItem.set(a.soItemId, (deliveredBySoItem.get(a.soItemId) ?? 0) + a.qty);
+  const unlinkedDoLines = soLines.length > 0 ? await unlinkedDoLinesRead : [];
+  for (const attributed of attributeUnlinkedDoLines(soLines, deliveredBySoItem, unlinkedDoLines)) {
+    doLineToSoItem.set(attributed.doLineId, attributed.soItemId);
+    deliveredBySoItem.set(attributed.soItemId, (deliveredBySoItem.get(attributed.soItemId) ?? 0) + attributed.qty);
   }
   return { deliveredBySoItem, doLineToSoItem };
 }
@@ -231,8 +233,13 @@ export async function loadUnlinkedDoCoverage(
   soLines: CoverageSoLine[],
   linkedDeliveredBySoItem: Map<string, number>,
 ): Promise<AttributedDelivery[]> {
+  if (soLines.length === 0) return [];
+  return attributeUnlinkedDoLines(soLines, linkedDeliveredBySoItem, await readUnlinkedDoLines(sb, soDocNos));
+}
+
+export async function readUnlinkedDoLines(sb: Parameters<typeof loadUnlinkedDoCoverage>[0], soDocNos: string[]): Promise<UnlinkedDoLine[]> {
   const docs = [...new Set(soDocNos.filter(Boolean))];
-  if (docs.length === 0 || soLines.length === 0) return [];
+  if (docs.length === 0) return [];
   try {
     /* TWO PLAIN READS, NOT ONE EMBEDDED-FILTER READ, deliberately. The elegant
        version is `.select('…, parent:delivery_orders!inner(so_doc_no, status)')`
@@ -280,7 +287,7 @@ export async function loadUnlinkedDoCoverage(
       if (!docNo) continue;
       unlinked.push({ id: r.id, docNo, itemCode: r.item_code, qty: Number(r.qty ?? 0) });
     }
-    return attributeUnlinkedDoLines(soLines, linkedDeliveredBySoItem, unlinked);
+    return unlinked;
   } catch (e) {
     /* Degrade to the previous link-only answer rather than 500 a planning page
        — but SAY SO. Swallowed silently, a broken read here reads as "this order
