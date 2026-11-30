@@ -37,12 +37,17 @@ export function costStageOf(category: string, description: string | null): CostS
 /** No month before this can be locked: September 2026 and earlier come from the owner workbook and are paid. */
 export const LOCK_FROM = '2026-10';
 
-/** No month before this carries a late change to a later month. October 2026 was paid from the owner workbook on 9 Nov
- *  2026, before the system's figures were checked, so a later month must not pay or charge the difference again (chew,
- *  30 Nov 2026: "对，不要调整到11月"; C-15-13's owner stay was never paid, D-25-11's offline month was). A change to such a
- *  month is made on the month itself: unlocking its category brings it to today's data. */
-export const LATE_FROM = '2026-11';
-export const carriesLate = (month: string): boolean => month >= LATE_FROM;
+/** Whether a locked `month` carries its late changes on to a later month. A month before `lateFrom` (settings
+ *  report.lateFrom, lateFromOf) was paid outside the system: October 2026 was paid from the owner workbook on 9 Nov 2026,
+ *  before the system's figures were checked, so a later month must not pay or charge the difference again (chew, 30 Nov
+ *  2026: "对，不要调整到11月"; C-15-13's owner stay was never paid, D-25-11's offline month was). A change to such a month
+ *  is made on the month itself: unlocking its category brings it to today's data. No setting: every month carries. */
+export const carriesLate = (month: string, lateFrom: string | null = null): boolean => !lateFrom || month >= lateFrom;
+/** The report.lateFrom setting as a month, or null when unset or not a month. */
+export const lateFromOf = (value: unknown): string | null => {
+  const v = String(value ?? '').trim();
+  return /^\d{4}-(0[1-9]|1[0-2])$/.test(v) ? v : null;
+};
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
