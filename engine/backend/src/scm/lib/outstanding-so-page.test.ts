@@ -359,7 +359,7 @@ describe('wiring', () => {
   test('the route builds the page from the light list and limits the stock check to the page', () => {
     expect(poRouterSrc).toContain('readPickerLines');
     expect(poRouterSrc).toContain('buildPickerPage(index.lines, page)');
-    expect(poRouterSrc).toContain('startPickerMrp(c, codes, picked.ids)');
+    expect(poRouterSrc).toContain('startPickerMrp(c, codes, picked.ids, mrpTimer)');
     expect(poRouterSrc).toContain('startPickerMrp(c, null)');
     expect(poRouterSrc).toContain('facets: picked.facets');
   });
