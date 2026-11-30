@@ -4,7 +4,7 @@
    production order shares no state with them: no SO quota (po_qty_picked), no allocations, no AutoCount, no GRN lock, no
    amendments, no email to a supplier. An order made from a PO to INHOUSE is created by the trigger in that migration. */
 
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import type { Env, Variables } from '../env';
 import { supabaseAuth } from '../middleware/auth';
 import { PO_STATUS_BUCKETS } from '../lib/po-status-buckets';
@@ -465,7 +465,7 @@ const clampedInt = (raw: string | undefined, fallback: number, max: number): num
 };
 
 /* Item codes whose supplier binding matches the term: the supplier SKU, or a supplier whose code or name matches. */
-async function boundCodesMatching(sb: any, companyId: number, term: string): Promise<{ codes: string[]; error: string | null }> {
+async function boundCodesMatching(sb: Variables['supabase'], companyId: number, term: string): Promise<{ codes: string[]; error: string | null }> {
   const { data: matchedSuppliers, error: supplierError } = await scopeToCompanyId(sb.from('suppliers').select('id').or(`code.ilike.%${term}%,name.ilike.%${term}%`), companyId).limit(RAW_SKU_MAX_BINDING_MATCHES);
   if (supplierError) return { codes: [], error: supplierError.message };
   const supplierIds = ((matchedSuppliers ?? []) as Array<{ id: string }>).map((s) => s.id);
@@ -477,7 +477,7 @@ async function boundCodesMatching(sb: any, companyId: number, term: string): Pro
   return { codes: [...new Set(((matchedBindings ?? []) as Array<{ item_code: string }>).map((b) => b.item_code))], error: null };
 }
 
-export async function rawSkusHandler(c: any): Promise<Response> {
+export async function rawSkusHandler(c: Context<{ Bindings: Env; Variables: Variables }>): Promise<Response> {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
   const sb = c.get('supabase');
