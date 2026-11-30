@@ -133,4 +133,9 @@ check('api: blocks have no guest, guests are lower-cased email', [byCode.BLK0000
 check('api: remarks kept for direct, not for OTA', [byCode.PH6GK59W5.notes, byCode['9L3VM5OSR'].notes], ['Imported from the HostPlatform API (PH6GK59W5) · walk-in friend', 'Imported from the HostPlatform API (9L3VM5OSR)']);
 check('api: duplicate and bad dates refused', apiPlan.errors.map(e => e.row), ['9L3VM5OSR', 'BADDATES2']);
 
+// Owner stays booked as direct (chew, 30 Nov 2026): the guest marked "(owner)" or remarks "owner stay"; never an OTA booking.
+check('owner marked: guest name', ['Mr Jeremy (owner)', 'Ms Nicole (Owner)', 'Jack Seng ( OWNER )', 'Mr Hoo', 'Owner Lim'].map(n => M.channelFor('platform', 'direct', '', n)), ['owner_stay', 'owner_stay', 'owner_stay', 'direct', 'direct']);
+check('owner marked: remarks', M.channelFor('walk in', '', 'Owner stay 2 nights', 'Mr Tan'), 'owner_stay');
+check('owner marked: an Airbnb booking stays Airbnb', M.channelFor('platform', 'Airbnb', '', 'Mr Jeremy (owner)'), 'airbnb');
+
 console.log(fails ? `\n${fails} FAILED` : '\nall ok'); process.exit(fails ? 1 : 0);
