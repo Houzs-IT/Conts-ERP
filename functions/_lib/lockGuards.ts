@@ -4,8 +4,8 @@
  *  stageLocks.ts. A new cost never lands in a locked month whatever writes it (the expenses trigger, migration 0303);
  *  these only say so. */
 import { type Env, one, all } from './db';
-import { monthLabel, rolledText, editedText, refusedText, movedO2Text, openMonthAfter, incomeNoticeText, quietly, costStageOf, type CostStage } from './stageLocks';
-import { closedMonthsFor, lockedMonthsFor } from './ownerLocks';
+import { monthLabel, rolledText, editedText, refusedText, movedO2Text, openMonthAfter, incomeNoticeText, quietly, costStageOf, carriesLate, type CostStage } from './stageLocks';
+import { closedMonthsFor, lockedMonthsFor, lateFromSetting } from './ownerLocks';
 import { stayMonths } from './airbnbConfirm';
 import { UNIT_SQL, unitForMonth, type UnitRow } from './ownerStatement';
 import { modelOf } from './revenueModel';
@@ -33,7 +33,8 @@ async function incomeNoticeOf(env: Env, unitId: string, months: string[]): Promi
     const closed = (await closedMonthsFor(env, [unitId], hit[0], 'o2')).get(unitId) ?? new Set<string>();
     to = monthLabel(openMonthAfter(hit[0], closed));
   }
-  return incomeNoticeText(await unitLabel(env, unitId), hit.map(monthLabel), to);
+  const lateFrom = await lateFromSetting(env);
+  return incomeNoticeText(await unitLabel(env, unitId), hit.map(monthLabel), to, hit.every(m => !carriesLate(m, lateFrom)));
 }
 
 /** The months a stay has nights in, from its stored dates. */
