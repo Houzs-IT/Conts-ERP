@@ -81,7 +81,7 @@ export const renoAutocountReceived = async (c: any): Promise<Response> => {
     const p = await previewAutocountReceived(sb, co.companyId, rows);
     return p.ok ? c.json(p) : c.json({ error: p.error }, 503);
   }
-  const r = await applyAutocountReceived(sb, co.companyId, rows);
+  const r = await applyAutocountReceived(sb, co.companyId, rows, String(c.get('houzsUser')?.name ?? c.get('houzsUser')?.email ?? '') || null);
   if (r.ok) return c.json(r);
   if (r.status === 'problems') return c.json({ error: 'Some rows have problems: nothing was applied.', rows: r.rows }, 409);
   return c.json({ error: r.error }, 500);
