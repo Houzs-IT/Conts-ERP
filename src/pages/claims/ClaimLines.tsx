@@ -139,6 +139,13 @@ export function LinesEditor({ lines, setLines, totalSen, department, recoverOn =
   const subOf = (l: LineDraft) => subs.find(x => x.id === (l.subDepartmentId || mineSub?.id)) ?? null;
   const set = (i: number, patch: Partial<LineDraft>) => setLines(lines.map((l, j) => (j === i ? { ...l, ...patch } : l)));
   const split = lines.length > 1;
+  /* Split evenly (chew, 30 Nov 2026): the total over every line, the odd sen on the last (RM 500 over 3: 166.66, 166.66,
+     166.68). A typed owner-pays-back amount goes back to the whole line, so it is never more than the line. */
+  const splitEvenly = () => {
+    if (!totalSen || totalSen <= 0) return;
+    const each = Math.floor(totalSen / lines.length);
+    setLines(lines.map((l, i) => ({ ...l, amountSen: i === lines.length - 1 ? totalSen - each * (lines.length - 1) : each, recoverSen: null })));
+  };
   return (
     <div className="flex flex-col gap-3">
       {lines.map((l, i) => (
@@ -183,6 +190,7 @@ export function LinesEditor({ lines, setLines, totalSen, department, recoverOn =
       ))}
       <div className="flex flex-wrap items-center gap-3">
         <Button variant="ghost" size="sm" icon={<Icon name="Plus" size="sm" />} onClick={() => setLines([...lines.map((l, j) => (j === 0 && !split ? { ...l, amountSen: totalSen } : l)), blankLine()])}>Split across more lines</Button>
+        {split && totalSen != null && totalSen > 0 && <Button variant="ghost" size="sm" onClick={splitEvenly}>Split evenly</Button>}
         {split && totalSen != null && (
           <span className="text-meta text-muted-ink tabular-nums">
             Lines add up to {rm(lines.reduce((n, l) => n + (l.amountSen ?? 0), 0))} of {rm(totalSen)}
