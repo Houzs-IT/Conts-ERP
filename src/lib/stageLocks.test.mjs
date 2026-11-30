@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import {
   lockMonthProblem, openMonthAfter, planLate, planUnlock, carriedText, monthAfter, monthLabel, lateText, incomeLockable,
   lockable, lockedText, rolledText, editedText, refusedText, movedO2Text, o2Checks,
-  companyFigure, companyCarriedText, incomeNoticeText, lateLabel, quietly,
+  companyFigure, companyCarriedText, incomeNoticeText, lateLabel, quietly, carriesLate, LATE_FROM,
   finalWaiting, waitingText, unlockFinalPlan, finalUnlockText,
   STAGES, LATE_STAGES, COST_STAGES, STAGE_LABEL, stageName, costStageOf, lateShares, cleaningChecks, utilitiesChecks,
 } from '../../functions/_lib/stageLocks.ts';
@@ -204,6 +204,14 @@ test('what someone editing a reservation in an income-locked month is told', () 
     'October 2026 and November 2026 income are locked for Vista 22-04. The difference goes to the next open month.');
   assert.equal(incomeNoticeText('Vista 22-04', ['October 2026'], null),
     'October 2026 income is locked for Vista 22-04. The difference goes to the next open month.');
+  // October 2026 was paid from the owner workbook (chew, 30 Nov 2026): nothing goes to November.
+  assert.equal(incomeNoticeText('Vista 22-04', ['October 2026'], 'November 2026', true),
+    'October 2026 income is locked for Vista 22-04. It was paid from the owner workbook, so the difference does not go to a later month: unlock the income to bring it in.');
+});
+
+test('October 2026, paid from the owner workbook, carries no late change on; November does (chew, 30 Nov 2026)', () => {
+  assert.equal(LATE_FROM, '2026-11');
+  assert.deepEqual(['2026-10', '2026-11', '2026-12'].map(carriesLate), [false, true, true]);
 });
 
 test("a late difference is shared out between the locks in the late update's order: each run turns one more category live", () => {

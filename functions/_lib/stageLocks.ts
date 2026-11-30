@@ -37,6 +37,13 @@ export function costStageOf(category: string, description: string | null): CostS
 /** No month before this can be locked: September 2026 and earlier come from the owner workbook and are paid. */
 export const LOCK_FROM = '2026-10';
 
+/** No month before this carries a late change to a later month. October 2026 was paid from the owner workbook on 9 Nov
+ *  2026, before the system's figures were checked, so a later month must not pay or charge the difference again (chew,
+ *  30 Nov 2026: "对，不要调整到11月"; C-15-13's owner stay was never paid, D-25-11's offline month was). A change to such a
+ *  month is made on the month itself: unlocking its category brings it to today's data. */
+export const LATE_FROM = '2026-11';
+export const carriesLate = (month: string): boolean => month >= LATE_FROM;
+
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 /** Why `month` cannot be locked on `today` (YYYY-MM-DD, Malaysia time), or null. A month still running would freeze
@@ -170,8 +177,10 @@ export const editedText = (unitLabel: string, label: string, stage: CostStage): 
   `${lockedText(stage, unitLabel, label)} The ${label} statement keeps the old amount; the difference goes to the next open month as an owner adjustment.`;
 /** A reservation added, changed or cancelled in a month whose income is locked: the month keeps its locked figures and
  *  the difference goes on. `toLabel`: the month it goes to, when there is one locked month to name it from. */
-export const incomeNoticeText = (unitLabel: string, lockedLabels: string[], toLabel: string | null): string =>
-  `${lockedLabels.join(' and ')} income ${lockedLabels.length > 1 ? 'are' : 'is'} locked for ${unitLabel}. The difference goes to ${lockedLabels.length === 1 && toLabel ? toLabel : 'the next open month'}.`;
+export const incomeNoticeText = (unitLabel: string, lockedLabels: string[], toLabel: string | null, paidOutside = false): string =>
+  paidOutside
+    ? `${lockedLabels.join(' and ')} income ${lockedLabels.length > 1 ? 'are' : 'is'} locked for ${unitLabel}. ${lockedLabels.length > 1 ? 'They were' : 'It was'} paid from the owner workbook, so the difference does not go to a later month: unlock the income to bring it in.`
+    : `${lockedLabels.join(' and ')} income ${lockedLabels.length > 1 ? 'are' : 'is'} locked for ${unitLabel}. The difference goes to ${lockedLabels.length === 1 && toLabel ? toLabel : 'the next open month'}.`;
 /** Something a locked month holds cannot be removed or changed until the step is unlocked. */
 export const refusedText = (stage: Stage, unitLabel: string, label: string): string =>
   `${lockedText(stage, unitLabel, label)} Ask someone who can unlock a step to unlock ${plural(stage) ? 'them' : 'it'} first.`;

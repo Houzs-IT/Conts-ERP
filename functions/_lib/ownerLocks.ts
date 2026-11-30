@@ -20,7 +20,7 @@ import { modelOf } from './revenueModel';
 import { finalMonthsFor } from './expenses';
 import {
   type Stage, STAGES, LATE_STAGES, openMonthAfter, planLate, planUnlock, carriedText, companyCarriedText, companyFigure, lateLabel, lateText, monthLabel, lockable,
-  lateShares, stageName, notReadyText, type PostedLate, type FinalUnit, LOCK_FROM, finalWaiting, unlockFinalPlan, finalUnlockText,
+  lateShares, stageName, notReadyText, type PostedLate, type FinalUnit, LOCK_FROM, finalWaiting, unlockFinalPlan, finalUnlockText, carriesLate,
 } from './stageLocks';
 
 export interface LockRow { id: string; month: string; unit_id: string; stage: Stage; locked_by_name: string; locked_at: string }
@@ -368,10 +368,12 @@ export async function syncLate(env: Env, scope: { unitIds?: string[]; ownerIds?:
       const company = lateShares(cf(s), steps.map(x => cf(x!)));
       const target = openMonthAfter(month, closed.get(unitId) ?? new Set());
       const held = termsFor(unitForMonth(unit, month), settings.defaultFeePct).model === 'management_yearly_guarantee';
+      // A month paid outside the system (October 2026, the owner workbook) carries nothing on: its posted rows are withdrawn.
+      const carries = carriesLate(month);
       for (const l of mine.filter(k => k.unit_id === unitId)) {
         const k = order.indexOf(l.stage);
         due.push({ lockId: l.id, stage: l.stage, ownerId: l.owner_id, unitId, month, target, held,
-          diff: owner[k] ?? 0, companyDiff: company[k] ?? 0,
+          diff: carries ? owner[k] ?? 0 : 0, companyDiff: carries ? company[k] ?? 0 : 0,
           text: lateText(l.stage, `${unit.property_name} ${unit.unit_number}`, monthLabel(month)) });
       }
     }
