@@ -132,6 +132,7 @@ type DraftLine = {
   soItemId?: string | null;
   /** Conts — the options the source SO line carried, so the confirm gate asks for no more (conts/flowRules.ts). */
   soVariants?: Record<string, unknown>;
+  soSourceLabel?: string;
   /** Conts — the production order raw material this line buys (Transfer from Production Order). Saved on the PO line. */
   productionMaterialId?: string | null;
   /** Conts — the material's main supplier code when it came from Transfer from Production Order; such a line follows it. */
@@ -139,7 +140,7 @@ type DraftLine = {
 };
 
 /* One picked line handed over by a From-SO or From-Production picker (renovation-po-from-production.ts). */
-type FormPick = Pick<OutstandingSoItem, 'itemCode' | 'description' | 'remainingQty' | 'qty' | 'variants' | 'lineDeliveryDate' | 'deliveryDate' | 'salesLocation' | 'mainSupplierCode' | 'remark'> & {
+type FormPick = Pick<OutstandingSoItem, 'itemCode' | 'description' | 'remainingQty' | 'qty' | 'variants' | 'lineDeliveryDate' | 'deliveryDate' | 'salesLocation' | 'mainSupplierCode' | 'remark'> & Partial<Pick<OutstandingSoItem, 'soDocNo' | 'projectName' | 'projectCode'>> & {
   itemGroup: string | null;
   soItemId: string | null;
   _pickQty?: number;
@@ -464,6 +465,7 @@ export const PurchaseOrderNew = () => {
       // create call can increment its po_qty_picked (drops it from the picker).
       soItemId: p.soItemId,
       soVariants: p.soItemId ? ((p.variants ?? {}) as Record<string, unknown>) : undefined,
+      soSourceLabel: p.soItemId ? [p.soDocNo, p.projectName?.trim() || p.projectCode?.trim()].filter(Boolean).join(' · ') : undefined,
       productionMaterialId: p.productionMaterialId ?? null,
       mainSupplierCode: p.productionMaterialId ? p.mainSupplierCode ?? null : null,
     }));
@@ -1263,6 +1265,11 @@ export const PurchaseOrderNew = () => {
                       <span className="truncate text-[length:var(--fs-12)] text-[color:var(--fg-muted)]">
                         {l.materialName || 'No description'}
                       </span>
+                      {l.soSourceLabel && (
+                        <span className="truncate text-[length:var(--fs-12)] font-semibold text-[color:var(--fg-muted)]">
+                          {l.soSourceLabel}
+                        </span>
+                      )}
                     </span>
                     <span className="flex shrink-0 flex-col items-end gap-0.5">
                       <span className={styles.previewPrice}>{fmtRm(lineTotalSen, currency)}</span>
@@ -1327,6 +1334,11 @@ export const PurchaseOrderNew = () => {
                     {removeButton}
                   </div>
                 </div>
+                {l.soSourceLabel && (
+                  <div className="-mt-2 text-[length:var(--fs-12)] font-semibold text-[color:var(--fg-muted)]">
+                    {l.soSourceLabel}
+                  </div>
+                )}
 
                 {/* Identity row — Internal code + Supplier SKU side by side */}
                 <div className={styles.formGrid2}>
