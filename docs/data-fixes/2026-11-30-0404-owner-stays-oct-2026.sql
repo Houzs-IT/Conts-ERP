@@ -1,3 +1,7 @@
+-- APPLIED to production on 30 Nov 2026 as migration 0404 (migrate-production.yml, --only=0404). Kept here, not in
+-- migrations-pg: it is a one-off fix of four production reservations; public.pos_migrations keeps its row. Checked after:
+-- all four read channel owner_stay.
+
 -- 0404_owner_stays_oct_2026: one-off data fix of four production reservations, chew 30 Nov 2026 ("业主自己住不能当income";
 -- "可以"). HostPlatform sent the owners' own stays as direct bookings, so October counted them as income:
 --   hp-res-9B6WWSI1B  SKYLINE C-15-13  12-14 Oct  "Mr Jeremy (owner)"   RM 438
