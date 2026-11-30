@@ -1,3 +1,8 @@
+-- APPLIED to production on 30 Nov 2026 as migration 0406 (migrate-production.yml, --only=0406). Kept here, not in
+-- migrations-pg: a one-off fix of four production reservations; public.pos_migrations keeps its row. Checked after:
+-- October income A-47-12 RM 4,634.81 (both rooms), S-22-04 RM 2,033.52, C-11-08 RM 4,464.68, A-31-05 RM 230.47, as the
+-- owner workbook.
+
 -- 0406_oct_income_four_reservations: one-off data fix of October income, chew 30 Nov 2026 (the October owner report
 -- checked against chew's owner workbook, reports/owner-report-oct26-income-check-2026-11-30.xlsx). None of these units
 -- has October locked, so October takes the change itself. On an empty database nothing changes.
