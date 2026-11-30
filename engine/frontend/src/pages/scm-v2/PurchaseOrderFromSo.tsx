@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Save, X, Square, Filter, ChevronRight } from 'lucide-react';
+import { Save, X, CheckSquare, Square, Filter, ChevronRight } from 'lucide-react';
 import { Button } from '@2990s/design-system';
 import { fmtDateOrDash, fmtMoneySen, fmtQty } from '@2990s/shared';
 import { VariantDescription } from '../../vendor/scm/components/VariantDescription';
@@ -76,6 +76,7 @@ async function fetchDocLines(docNo: string): Promise<OutstandingSoItem[]> {
 type Pick = { picked: boolean; qty: number };
 
 const groupKeyOf = (g: PickerGroup): string => JSON.stringify([g.project, g.customer]);
+const TICKING_ALL_GROUPS = '*';
 const SEARCH_DEBOUNCE_MS = 400;
 const MIN_SEARCH_CHARS = 2;
 
@@ -298,6 +299,19 @@ export const PurchaseOrderFromSo = () => {
      when anything is picked: untick the project. Otherwise tick its lines for ONE supplier: the locked one, else the
      project's first bound supplier; unbound lines ride along as they do one by one, other suppliers' lines are left
      and named. One project at a time, so two quick ticks cannot choose two suppliers. */
+  const readGroupLinesCached = (g: PickerGroup): Promise<OutstandingSoItem[]> =>
+    queryClient.fetchQuery({
+      queryKey: pickerGroupLinesKey(topFilters, g),
+      queryFn: ({ signal }) => readGroupLines(g, signal),
+      staleTime: GROUP_LINES_STALE_MS,
+    });
+
+  const pickedSupplierNow = (): string | null =>
+    Object.entries(picksRef.current)
+      .filter(([, v]) => v.picked)
+      .map(([id]) => rowCache.current.get(id)?.mainSupplierCode ?? null)
+      .find((code): code is string => code != null) ?? null;
+
   const applyGroupTick = (g: PickerGroup, lines: readonly OutstandingSoItem[]): void => {
     const current = picksRef.current;
     const eligible = lines.filter((r) => effectiveRemaining(r) > 0);
@@ -309,11 +323,7 @@ export const PurchaseOrderFromSo = () => {
       });
       return;
     }
-    const pickedSupplier = Object.entries(current)
-      .filter(([, v]) => v.picked)
-      .map(([id]) => rowCache.current.get(id)?.mainSupplierCode ?? null)
-      .find((code): code is string => code != null);
-    const { rideOn, skipped, supplier } = planGroupTick(eligible, targetPoSupplierCode ?? pickedSupplier ?? null);
+    const { rideOn, skipped, supplier } = planGroupTick(eligible, targetPoSupplierCode ?? pickedSupplierNow());
     tickRows(rideOn);
     if (skipped > 0) {
       setDialog({
@@ -325,17 +335,45 @@ export const PurchaseOrderFromSo = () => {
   const toggleGroup = (g: PickerGroup): void => {
     if (tickingGroup || setLoadingDoc) return;
     setTickingGroup(groupKeyOf(g));
-    queryClient.fetchQuery({
-      queryKey: pickerGroupLinesKey(topFilters, g),
-      queryFn: ({ signal }) => readGroupLines(g, signal),
-      staleTime: GROUP_LINES_STALE_MS,
-    })
+    readGroupLinesCached(g)
       .then((lines) => applyGroupTick(g, lines))
       .catch((e: unknown) => setDialog({
         title: 'Could not read this project',
         body: `The lines of ${g.heading} could not be loaded, so nothing was ticked. Please try again.${e instanceof Error ? `\n${e.message}` : ''}`,
       }))
       .finally(() => setTickingGroup(null));
+  };
+
+  const tickEveryGroup = (): void => {
+    setTickingGroup(TICKING_ALL_GROUPS);
+    Promise.all(groups.map(readGroupLinesCached))
+      .then((linesByGroup) => {
+        const eligible = linesByGroup.flat().filter((r) => effectiveRemaining(r) > 0);
+        const { rideOn, skipped, supplier } = planGroupTick(eligible, targetPoSupplierCode ?? pickedSupplierNow());
+        tickRows(rideOn);
+        if (skipped > 0) {
+          setDialog({
+            title: 'Some lines need another PO',
+            body: `${skipped} line${skipped === 1 ? '' : 's'} belong${skipped === 1 ? 's' : ''} to another supplier and ${skipped === 1 ? 'was' : 'were'} not ticked. One PO takes one supplier (${supplier}). Pick a supplier in the filter to tick a different one.`,
+          });
+        }
+      })
+      .catch((e: unknown) => setDialog({
+        title: 'Not every project could be read',
+        body: `Nothing was ticked. Please try again.${e instanceof Error ? `
+${e.message}` : ''}`,
+      }))
+      .finally(() => setTickingGroup(null));
+  };
+  const selectAll = (): void => {
+    if (tickingGroup || setLoadingDoc || groups.length === 0) return;
+    if (groups.length === 1) { tickEveryGroup(); return; }
+    setDialog({
+      title: 'Tick every matching line?',
+      body: `${groups.length} projects and up to ${matchingLines} lines match. Each project is read first, which can take a while for a long list. Only one supplier's lines are ticked: one PO takes one supplier.`,
+      confirmLabel: 'Read and tick all',
+      onConfirm: () => { setDialog(null); tickEveryGroup(); },
+    });
   };
 
   const clearAll = () => setPicks({});
@@ -551,6 +589,9 @@ export const PurchaseOrderFromSo = () => {
 
   const toolbar = (
     <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+      <Button variant="ghost" size="sm" onClick={selectAll} disabled={groups.length === 0 || tickingGroup != null || setLoadingDoc != null}>
+        <CheckSquare {...ICON} /> Select all
+      </Button>
       <Button variant="ghost" size="sm" onClick={clearAll} disabled={pickedCount === 0}>
         <Square {...ICON} /> Clear all
       </Button>
@@ -665,7 +706,7 @@ export const PurchaseOrderFromSo = () => {
           : groupsQ.data
             ? `${groups.length} project${groups.length === 1 ? '' : 's'} · up to ${matchingLines} line${matchingLines === 1 ? '' : 's'} matching${groupsQ.isFetching ? ' · updating…' : ''}`
             : ''}
-        {tickingGroup ? ' · reading the project to tick it…' : ''}
+        {tickingGroup === TICKING_ALL_GROUPS ? ' · reading every project to tick all…' : tickingGroup ? ' · reading the project to tick it…' : ''}
         {setLoadingDoc ? ` · loading the sofa set on ${setLoadingDoc}…` : ''}
       </p>
 
