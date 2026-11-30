@@ -32,3 +32,27 @@ Not changed:
   (2,049.90), -054 SKYLINE EMBASSY A-53-01 (1,000), -055 B-13A-07 (21,100), -057 M ASTRA A-26-05 (38,000), -059
   R-33A-12 (1,980), -060 R-35-25 (2,049.90), -061 R-12-27 (2,049.90); and -040 A-17-01 / -041 A-20-01 (7,429.60 each,
   ORs dated 19/11, after go-live).
+
+## Second round, same day: the standard orders (no renovation contract)
+
+chew: "那8张补". #1393 (migration 0403, `scm.so_autocount_received`) lets the same endpoint set AutoCount's collection on an
+order with no renovation contract; the SO list counts it and the SO page shows it as paid before go-live. Dry run clean,
+8 rows applied. Source: the same `Ar Collection.xlsx`, ORs before go-live; none of the ERP payments on these orders is
+in it.
+
+| SO | Unit | AutoCount ORs | AutoCount collected | Paid now (with ERP payments) |
+|---|---|---|---|---|
+| TC-SO-2611-052 | ASTRUM R-52-28 | OR-003835 | 2,049.90 | 2,049.90 |
+| TC-SO-2611-053 | ASTRUM R-22-13 | OR-003591 | 2,049.90 | 2,049.90 |
+| TC-SO-2611-054 | SKYLINE EMBASSY A-53-01 | OR-004607 | 1,000.00 | 1,000.00 |
+| TC-SO-2611-055 | SKYLINE EMBASSY B-13A-07 | OR-004398 | 21,100.00 | 21,100.00 |
+| TC-SO-2611-057 | M ASTRA A-26-05 | OR-003875, OR-004256, OR-004257, OR-004473 | 38,000.00 | 40,158.00 (RM 158 over its RM 40,000) |
+| TC-SO-2611-059 | ASTRUM R-33A-12 | OR-004281 | 1,980.00 | 11,880.00 |
+| TC-SO-2611-060 | ASTRUM R-35-25 | OR-004384 | 2,049.90 | 2,049.90 |
+| TC-SO-2611-061 | ASTRUM R-12-27 | OR-004289 | 2,049.90 | 2,049.90 |
+
+Checked after: the SO list view reads the "Paid now" column; TC-SO-2611-057's page shows "Paid before go-live
+38,000.00" and RM 40,158.00 paid. To undo a row, send it again with `receivedSen: null`.
+
+Still open: SKYLINE EMBASSY A-17-01 (TC-SO-2611-040) and A-20-01 (-041), OR-004615 / OR-004616 of RM 7,429.60 each,
+dated 19/11 — after go-live. For chew.
