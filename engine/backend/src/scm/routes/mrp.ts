@@ -92,7 +92,7 @@ import { pgrestInList } from '../lib/pgrest-in-list';
 import { categoryGroupOf, siteGroupOf } from '../shared/renovation-catalog';
 import { readMfgProductBindings } from '../lib/supplier-bindings';
 import { mapBounded, eager } from '../lib/concurrency';
-import type { StepTimer } from '../lib/step-timer';
+import { measureStep, type StepTimer } from '../lib/step-timer';
 import type { Env, Variables } from '../env';
 import { SO_TERMINAL_STATES } from '../shared/so-terminal-states';
 import { isDefaultMrpView, readMrpSnapshot, refreshMrpSnapshot } from '../lib/mrp-snapshot';
@@ -921,7 +921,7 @@ export async function computeMrp(
   const docBatches: string[][] = [];
   for (let batchStart = 0; batchStart < demandDocNos.length; batchStart += 200) docBatches.push(demandDocNos.slice(batchStart, batchStart + 200));
   const deliverablePartsProm = eager(mapBounded(docBatches, MRP_READ_CONCURRENCY, (batch) =>
-    soDeliverableRemaining(sb, batch)));
+    measureStep(opts.stepTimer, 'deliverable-batch', soDeliverableRemaining(sb, batch, opts.stepTimer))));
   const projectIds = [...new Set(demandActive.map((r) => r.so?.project_id).filter((x): x is number => x != null))];
   const projectById = new Map<number, { code: string | null; name: string | null; customer: string | null; state: string | null }>();
   if (projectIds.length > 0) {
