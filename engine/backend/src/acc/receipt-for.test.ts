@@ -1,0 +1,29 @@
+import { describe, expect, it } from 'vitest';
+import { assembleView } from '../scm/lib/renovation-billing';
+import { instalmentOfInvoice, instalmentsOfPayment, instalmentText } from './receipt-for';
+
+/* chew, 30 Nov 2026: an OR's description says which payment, and what percentage, the money is. */
+const insts = [1, 2, 3, 4].map((seq) => ({ id: `i${seq}`, seq, label: ['1ST PAYMENT', '2ND PAYMENT', '3RD PAYMENT', '4TH PAYMENT'][seq - 1]!, pctBp: [1500, 5000, 3000, 500][seq - 1]!, description: '', stageCode: null, trigger: 'manual' }));
+const pay = (id: string, amountSen: number, paidAt: string) => ({ id, amountSen, paidAt, createdAt: `${paidAt}T00:00:00Z` });
+
+describe('the instalment an official receipt is for', () => {
+  it('ASTRUM R-16-22: AutoCount paid RM 19,474.05 before; the RM 1,024.95 of 14 Nov finishes the 3rd and starts the 4th', () => {
+    const view = assembleView('TC-SO-2611-044', 'RENO_CONFIRMED', null, 2_149_900, insts, [], 0, [], 0, 102_495, 0, 1_947_405, 0, true);
+    const parts = instalmentsOfPayment(view, [pay('P1', 102_495, '2026-11-14')], 'P1');
+    expect(instalmentText(parts)).toBe('3RD PAYMENT (30%) & 4TH PAYMENT (5%)');
+  });
+  it('payments fill the instalments in date order: the second one is the 2nd payment', () => {
+    const view = assembleView('TC-SO-1', 'RENO_CONFIRMED', null, 100_000, insts, [], 0, [], 0, 65_000, 0, 0, 0, false);
+    const payments = [pay('B', 50_000, '2026-11-20'), pay('A', 15_000, '2026-11-10')];
+    expect(instalmentText(instalmentsOfPayment(view, payments, 'A'))).toBe('1ST PAYMENT (15%)');
+    expect(instalmentText(instalmentsOfPayment(view, payments, 'B'))).toBe('2ND PAYMENT (50%)');
+  });
+  it("an invoice's money is the instalment it billed; nothing found is no text", () => {
+    const view = assembleView('TC-SO-1', 'RENO_CONFIRMED', null, 100_000, insts, [{
+      instalment_id: 'i2', seq: 2, kind: 'INVOICE', amount_sen: 50_000, invoice_date: '2026-11-07', invoice_number: 'TC-SI-2611-009',
+      sales_invoice_id: 'si-9', note_number: null, credit_note_id: null, paid_sen: 50_000, si_status: 'PAID', cn_status: null,
+    }], 0, [], 0, 0, 0, 0, 0, false);
+    expect(instalmentText(instalmentOfInvoice(view, 'si-9'))).toBe('2ND PAYMENT (50%)');
+    expect(instalmentText(instalmentOfInvoice(view, 'other'))).toBeNull();
+  });
+});

@@ -13,6 +13,7 @@
 //                     the finance area's door). Fetches or heals it as ensure
 //                     does; a draft prints without a watermark, a formal one with its formal number.
 // ----------------------------------------------------------------------------
+import { withInstalments } from '../../../acc/receipt-for';
 import type { Context, Hono } from 'hono';
 import type { Env, Variables } from '../../env';
 import { activeCompanyId, scopeToCompany } from '../../lib/companyScope';
@@ -100,6 +101,8 @@ export function registerPaymentReceiptRoutes(
     /* RECEIVED FROM on the print: the order's phone and address, its brand — as finance's print gets them. */
     const co = companyOf(c);
     const rec = row as Record<string, unknown>;
-    return c.json({ receipt: co == null ? rec : withReceiptParty(rec, await loadReceiptParties(sb, co, [rec])) });
+    if (co == null) return c.json({ receipt: rec });
+    /* Its building, unit and instalment for the description (chew, 30 Nov 2026). */
+    return c.json({ receipt: (await withInstalments(c.env, sb, co, [withReceiptParty(rec, await loadReceiptParties(sb, co, [rec]))]))[0] });
   });
 }
