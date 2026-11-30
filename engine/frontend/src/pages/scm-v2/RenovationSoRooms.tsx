@@ -15,11 +15,11 @@
    label. */
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowDown, ArrowRightLeft, ArrowUp, LayoutGrid, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowRightLeft, ArrowUp, GripVertical, LayoutGrid, Plus, Trash2 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { RenovationLineHead, renovationLineStyles } from '../../vendor/scm/components/renovationSoLineCompact';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
-import { generateRooms, moveRoom, nextRoomName, placeRows, renameRoom } from '../renovation/roomSections';
+import { generateRooms, moveRoom, nextRoomName, placeRows, renameRoom, type DropPlace } from '../renovation/roomSections';
 
 /** One line: its key, its saved room, and how to draw it given its number in the order shown (0-based).
  *  In compact mode `move` is the line's move button, for the row to place among its own buttons. */
@@ -108,12 +108,18 @@ function scrollToRoom(name: string, tries = 20): void {
 
 export const roomLayoutKey = (layout: RoomLayout | null): string => (layout ? `${layout.bedrooms}|${layout.bathrooms}` : '');
 
-export function RenovationSoRooms({ rooms, onRoomsChange, rows, onRowRoom, onAddLine, layout, savedLayoutKey, disabled, card, compact, money }: {
+function dropPlaceFromPointer(event: React.DragEvent<HTMLElement>): DropPlace {
+  const bounds = event.currentTarget.getBoundingClientRect();
+  return event.clientY < bounds.top + bounds.height / 2 ? 'before' : 'after';
+}
+
+export function RenovationSoRooms({ rooms, onRoomsChange, rows, onRowRoom, onRowMove, onAddLine, layout, savedLayoutKey, disabled, card, compact, money }: {
   rooms: string[];
   /** `rename` is set when one room was renamed, so the parent moves its lines too. */
   onRoomsChange: (next: string[], rename?: { from: string; to: string }) => void;
   rows: RoomRow[];
   onRowRoom: (key: string, room: string) => void;
+  onRowMove?: (key: string, targetKey: string | null, room: string, place: DropPlace) => void;
   onAddLine: (room: string) => void;
   layout: RoomLayout | null;
   /** A saved order: roomLayoutKey of the layout it was saved with, null while that is still loading, undefined for a
@@ -128,6 +134,12 @@ export function RenovationSoRooms({ rooms, onRoomsChange, rows, onRowRoom, onAdd
   money?: (sen: number) => string;
 }) {
   const [note, setNote] = useState<string | null>(null);
+  const [draggedKey, setDraggedKey] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ key: string | null; room: string; place: DropPlace } | null>(null);
+  const canDragRows = !!onRowMove && !disabled;
+  const dropSlot = (
+    <div className="mx-1 my-1 flex h-9 items-center justify-center rounded-md border-[1.5px] border-dashed border-primary bg-primary-soft text-[12px] font-semibold text-primary">Drop here</div>
+  );
   const confirm = useConfirm();
   const placed = placeRows(rooms, rows);
   const shown = placed.rooms;
@@ -173,6 +185,9 @@ export function RenovationSoRooms({ rooms, onRoomsChange, rows, onRowRoom, onAdd
   const toolbar = (
     <div className={cn('flex flex-wrap items-center justify-end gap-2', !card && 'mb-2')}>
       {note && <span role="status" className="text-[12px] text-ink-secondary">{note}</span>}
+      {canDragRows && rows.length > 1 && (
+        <span className="mr-auto inline-flex items-center gap-1.5 text-[12px] text-ink-secondary"><GripVertical size={14} aria-hidden="true" /> Drag a line by its handle to reorder it or move it to another room.</span>
+      )}
       {!layout && <span className="text-[12px] text-ink-muted">Choose the layout under Order information to make the rooms.</span>}
       {!disabled && (
         <button type="button" className={btn} onClick={() => { const name = nextRoomName(shown); onRoomsChange([...shown, name]); scrollToRoom(name); }}>
@@ -213,16 +228,72 @@ export function RenovationSoRooms({ rooms, onRoomsChange, rows, onRowRoom, onAdd
       </>
     ),
     lines: (
-      <div className={compact ? renovationLineStyles.lines : 'flex flex-col gap-3'}>
-        {compact && g.rows.length > 0 && <RenovationLineHead />}
+      <div className={compact ? renovationLineStyles.lines : 'flex flex-col gap-3'}
+        onDragOver={(event) => {
+          if (!draggedKey) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'move';
+          if (dropTarget?.room !== g.room) setDropTarget({ key: g.rows.at(-1)?.key ?? null, room: g.room, place: 'after' });
+        }}
+        onDrop={(event) => {
+          if (!draggedKey || !onRowMove) return;
+          event.preventDefault();
+          const target = dropTarget?.room === g.room ? dropTarget : { key: g.rows.at(-1)?.key ?? null, room: g.room, place: 'after' as const };
+          onRowMove(draggedKey, target.key, g.room, target.place);
+          setDraggedKey(null); setDropTarget(null);
+        }}>
+        {compact && g.rows.length > 0 && (canDragRows ? (
+          <div className="flex"><span aria-hidden="true" className="w-9 flex-none" /><div className="min-w-0 flex-1"><RenovationLineHead /></div></div>
+        ) : <RenovationLineHead />)}
         {g.rows.map((row, j) => {
           const prev = g.rows[j - 1]?.group;
           // After a locked group, the open lines get their own label so they do not read as locked too.
           const label = row.group ? (row.group !== prev ? row.group : null) : prev ? 'Open to change' : null;
           const divider = label && <div className={renovationLineStyles.divider}>{label}</div>;
           if (compact) {
+            const isRowDraggable = canDragRows && !row.group;
             const move = !disabled ? <MoveLine inline rooms={shown} current={g.room} onMove={(room) => onRowRoom(row.key, room)} /> : undefined;
-            return <div key={row.key}>{divider}{row.render(numberOf.get(row.key) ?? 0, move)}</div>;
+            const slotBefore = dropTarget?.key === row.key && dropTarget.place === 'before' && dropSlot;
+            const slotAfter = dropTarget?.key === row.key && dropTarget.place === 'after' && dropSlot;
+            const rendered = row.render(numberOf.get(row.key) ?? 0, move);
+            if (!canDragRows) return <div key={row.key}>{divider}{rendered}</div>;
+            return (
+              <div key={row.key}>
+                {divider}
+                {slotBefore}
+                <div data-room-row className={cn('flex items-center', draggedKey === row.key && 'opacity-40')}
+                  onDragOver={isRowDraggable && draggedKey !== row.key ? (event) => {
+                    if (!draggedKey) return;
+                    event.preventDefault(); event.stopPropagation();
+                    event.dataTransfer.dropEffect = 'move';
+                    const place = dropPlaceFromPointer(event);
+                    if (dropTarget?.key !== row.key || dropTarget.place !== place) setDropTarget({ key: row.key, room: g.room, place });
+                  } : undefined}>
+                  {isRowDraggable ? (
+                    <button type="button" draggable aria-label="Drag to reorder this line" title="Drag to move this line, or press the up or down arrow"
+                      className="inline-flex h-11 w-9 flex-none cursor-grab items-center justify-center rounded-md text-ink-secondary hover:bg-primary-soft hover:text-primary focus-visible:bg-primary-soft focus-visible:text-primary active:cursor-grabbing sm:h-9"
+                      onDragStart={(event) => {
+                        event.dataTransfer.effectAllowed = 'move';
+                        event.dataTransfer.setData('text/plain', row.key);
+                        const rowElement = event.currentTarget.closest('[data-room-row]');
+                        if (rowElement) event.dataTransfer.setDragImage(rowElement, 18, 18);
+                        setDraggedKey(row.key);
+                      }}
+                      onDragEnd={() => { setDraggedKey(null); setDropTarget(null); }}
+                      onKeyDown={(event) => {
+                        const neighbour = event.key === 'ArrowUp' ? g.rows[j - 1] : event.key === 'ArrowDown' ? g.rows[j + 1] : undefined;
+                        if (!neighbour || neighbour.group) return;
+                        event.preventDefault();
+                        onRowMove(row.key, neighbour.key, g.room, event.key === 'ArrowUp' ? 'before' : 'after');
+                      }}>
+                      <GripVertical size={18} />
+                    </button>
+                  ) : <span aria-hidden="true" className="w-9 flex-none" />}
+                  <div className="min-w-0 flex-1">{rendered}</div>
+                </div>
+                {slotAfter}
+              </div>
+            );
           }
           return (
             <div key={row.key}>
@@ -235,6 +306,9 @@ export function RenovationSoRooms({ rooms, onRoomsChange, rows, onRowRoom, onAdd
           );
         })}
         {g.rows.length === 0 && disabled && <p className="px-2 text-[12px] text-ink-muted">No lines in this room.</p>}
+        {draggedKey && g.rows.every((row) => row.key === draggedKey) && (
+          dropTarget?.room === g.room ? dropSlot : <div className="mx-1 my-1 rounded-md border border-dashed border-border px-3 py-2.5 text-center text-[12px] text-ink-secondary">Drop here to move it into {g.room}</div>
+        )}
         {!disabled && (
           <button type="button" onClick={() => onAddLine(g.room)}
             className="mt-1 inline-flex items-center gap-1.5 self-start rounded-md px-2 py-1 text-[12.5px] font-semibold text-primary hover:bg-primary-soft">

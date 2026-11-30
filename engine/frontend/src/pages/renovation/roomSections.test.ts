@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { autoRoomsPlan, generateRooms, groupByRoom, insertRoomSections, moveRoom, nextRoomName, placeRows, renameRoom } from './roomSections';
+import { autoRoomsPlan, generateRooms, groupByRoom, insertRoomSections, moveKeyNear, moveRoom, nextRoomName, placeRows, renameRoom } from './roomSections';
 
 const make = (heading: string): { heading: string; made?: boolean } => ({ heading, made: true });
 const heads = (r: { sections: Array<{ heading: string }> }) => r.sections.map((s) => s.heading);
@@ -102,5 +102,22 @@ describe('every line belongs to a room', () => {
   test('the starting Common area does not stop rooms being made from the layout', () => {
     expect(autoRoomsPlan(['Common area'], [{ key: 'r1', filled: false }], { bedrooms: 1, bathrooms: 1 })?.rooms)
       .toEqual(['Common area', 'Living hall', 'Bedroom 1', 'Bathroom 1']);
+  });
+});
+
+describe('move a line by drag', () => {
+  const same = (lineKey: string) => lineKey;
+  test('drops before the target line', () => {
+    expect(moveKeyNear(['a', 'b', 'c', 'd'], same, 'd', 'b', 'before')).toEqual(['a', 'd', 'b', 'c']);
+  });
+  test('drops after the target line', () => {
+    expect(moveKeyNear(['a', 'b', 'c', 'd'], same, 'a', 'c', 'after')).toEqual(['b', 'c', 'a', 'd']);
+  });
+  test('no target puts the line last', () => {
+    expect(moveKeyNear(['a', 'b', 'c'], same, 'a', null, 'after')).toEqual(['b', 'c', 'a']);
+  });
+  test('dropping on itself or an unknown line changes nothing', () => {
+    expect(moveKeyNear(['a', 'b'], same, 'a', 'a', 'before')).toEqual(['a', 'b']);
+    expect(moveKeyNear(['a', 'b'], same, 'z', 'a', 'before')).toEqual(['a', 'b']);
   });
 });
