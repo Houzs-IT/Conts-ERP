@@ -631,20 +631,22 @@ async function outstandingSoRows(c: PoCtx, items: unknown[] | null, mrpRun: Prom
   const onPo = new Map<string, number>();
   const onPro = new Map<string, number>();
   if (unplanned.length > 0) {
-    const { data: poRows } = await chunkIn<{ so_item_id: string; qty: number | string | null; purchase_order: { status: string } | Array<{ status: string }> | null }>(
-      unplanned,
-      (batch, from, to) => supabase.from('purchase_order_items')
-        .select('so_item_id, qty, purchase_order:purchase_orders!inner(status)')
-        .in('so_item_id', batch).neq('purchase_order.status', 'CANCELLED').range(from, to),
-    );
-    for (const p of poRows) onPo.set(p.so_item_id, (onPo.get(p.so_item_id) ?? 0) + Number(p.qty ?? 0));
     // A Works line made straight into a production order (no in-house PO) is covered as well.
-    const { data: proRows } = await chunkIn<{ so_item_id: string; qty: number | string | null }>(
-      unplanned,
-      (batch, from, to) => supabase.from('production_order_items')
-        .select('so_item_id, qty, production_order:production_orders!inner(status)')
-        .in('so_item_id', batch).neq('production_order.status', 'CANCELLED').range(from, to),
-    );
+    const [{ data: poRows }, { data: proRows }] = await Promise.all([
+      chunkIn<{ so_item_id: string; qty: number | string | null; purchase_order: { status: string } | Array<{ status: string }> | null }>(
+        unplanned,
+        (batch, from, to) => supabase.from('purchase_order_items')
+          .select('so_item_id, qty, purchase_order:purchase_orders!inner(status)')
+          .in('so_item_id', batch).neq('purchase_order.status', 'CANCELLED').range(from, to),
+      ),
+      chunkIn<{ so_item_id: string; qty: number | string | null }>(
+        unplanned,
+        (batch, from, to) => supabase.from('production_order_items')
+          .select('so_item_id, qty, production_order:production_orders!inner(status)')
+          .in('so_item_id', batch).neq('production_order.status', 'CANCELLED').range(from, to),
+      ),
+    ]);
+    for (const poRow of poRows) onPo.set(poRow.so_item_id, (onPo.get(poRow.so_item_id) ?? 0) + Number(poRow.qty ?? 0));
     for (const p of proRows) onPro.set(p.so_item_id, (onPro.get(p.so_item_id) ?? 0) + Number(p.qty ?? 0));
   }
   const unplannedLeft = (r: Row): number => r.qty - Math.max(r.po_qty_picked, onPo.get(r.id) ?? 0, onPro.get(r.id) ?? 0);

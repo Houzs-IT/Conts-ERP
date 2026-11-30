@@ -722,6 +722,8 @@ export const PurchaseOrderFromSo = () => {
   );
 };
 
+const PREFETCH_HOVER_DELAY_MS = 100;
+
 export interface ProjectGroupSectionProps {
   group: PickerGroup;
   isFiltered: boolean;
@@ -751,6 +753,20 @@ function ProjectGroupSection({
     staleTime: GROUP_LINES_STALE_MS,
     retry: false,
   });
+  const queryClient = useQueryClient();
+  const prefetchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelPrefetch = (): void => {
+    if (prefetchTimer.current) clearTimeout(prefetchTimer.current);
+    prefetchTimer.current = null;
+  };
+  const schedulePrefetch = (): void => {
+    if (isOpen) return;
+    cancelPrefetch();
+    prefetchTimer.current = setTimeout(() => {
+      void queryClient.prefetchQuery({ queryKey: linesKey, queryFn: ({ signal }) => readLines(group, signal), staleTime: GROUP_LINES_STALE_MS });
+    }, PREFETCH_HOVER_DELAY_MS);
+  };
+  useEffect(() => cancelPrefetch, []);
   const lines = useMemo(() => linesQ.data?.filter(isShown) ?? null, [linesQ.data, isShown]);
   const lineIds = useMemo(() => (isOpen ? (lines ?? []).map((r) => r.soItemId) : []), [isOpen, lines]);
   const trails = useSoLineStatus(lineIds, { withStock: false });
@@ -793,6 +809,10 @@ function ProjectGroupSection({
         <button
           type="button"
           onClick={onToggleOpen}
+          onMouseEnter={schedulePrefetch}
+          onMouseLeave={cancelPrefetch}
+          onFocus={schedulePrefetch}
+          onBlur={cancelPrefetch}
           aria-expanded={isOpen}
           className="flex min-h-11 flex-1 items-center gap-1.5 py-2 pr-4 text-left text-[11px] font-semibold uppercase tracking-brand text-ink sm:min-h-9"
         >
