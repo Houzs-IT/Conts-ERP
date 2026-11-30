@@ -299,6 +299,7 @@ export type PoItemRow = {
       PDF's "For SO" provenance column (relabelled from "Transferred SO",
       owner 2026-08-07). Null for manual / MRP lines. */
   so_doc_no?: string | null;
+  so_project?: string | null;
   /** SO→PO drift (Commander 2026-06-16) — set by GET /:id when this line's
       source SO line was edited AFTER the PO was raised, so the PO snapshot no
       longer matches the live SO (e.g. customer changed the fabric). The
@@ -696,6 +697,22 @@ export function useSuppliersForMaterial(kind: MaterialKind | null, code: string 
     retry: retryUnlessClientError,
     retryDelay: 800,
   });
+}
+
+export function useSupplierIdsForMaterials(kind: MaterialKind, codes: readonly string[]): ReadonlyArray<readonly string[]> | null {
+  const results = useQueries({
+    queries: codes.map((code) => ({
+      queryKey: ['suppliers-for-material', kind, code],
+      queryFn: () => authedFetch<{ bindings: (BindingRow & { supplier: { id: string; code: string; name: string; status: SupplierStatus } })[] }>(
+        `/suppliers/material/${kind}/${encodeURIComponent(code)}`,
+      ),
+      staleTime: 30_000,
+      retry: retryUnlessClientError,
+      retryDelay: 800,
+    })),
+  });
+  if (results.some((result) => !result.data)) return null;
+  return results.map((result) => (result.data?.bindings ?? []).map((binding) => binding.supplier.id));
 }
 
 /* ═══════════════════════════════════════════════════════════════════════

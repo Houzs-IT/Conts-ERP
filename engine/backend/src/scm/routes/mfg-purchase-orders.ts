@@ -1001,6 +1001,7 @@ mfgPurchaseOrders.get('/:id', async (c) => {
      line warehouse to the order's own before comparing (bug 0539). Best-effort,
      loaded beside the snapshot below. */
   const soHeaderByDoc = new Map<string, SoWarehouseSource>();
+  const soProjectByDoc = new Map<string, string>();
   let whMasters: SoWarehouseMasters = { warehouses: [], stateMappings: [] };
   /* Perf (go-live) — the per-line receipts fetch and the SO-drift snapshot
      fetch both depend only on `itemRows` and are independent of each other, so
@@ -1030,11 +1031,27 @@ mfgPurchaseOrders.get('/:id', async (c) => {
           const driftDocNos = [...new Set([...soDocByItem.values()].filter(Boolean))];
           if (driftDocNos.length > 0) {
             const [hdrRes, masters] = await Promise.all([
-              supabase.from('mfg_sales_orders').select('doc_no, sales_location, customer_state').in('doc_no', driftDocNos),
+              supabase.from('mfg_sales_orders').select('doc_no, sales_location, customer_state, project_id').in('doc_no', driftDocNos),
               loadSoWarehouseMasters(supabase, (q) => scopeToCompany(q, c)),
             ]);
-            for (const h of ((hdrRes.data ?? []) as Array<{ doc_no: string } & SoWarehouseSource>)) soHeaderByDoc.set(h.doc_no, { sales_location: h.sales_location, customer_state: h.customer_state });
+            const soHeaders = (hdrRes.data ?? []) as Array<{ doc_no: string; project_id: number | null } & SoWarehouseSource>;
+            for (const h of soHeaders) soHeaderByDoc.set(h.doc_no, { sales_location: h.sales_location, customer_state: h.customer_state });
             whMasters = masters;
+            const soProjectIds = [...new Set(soHeaders.map((h) => h.project_id).filter((id): id is number => id != null))];
+            if (soProjectIds.length > 0) {
+              const companyId = activeCompanyId(c);
+              const projectQuery = supabase.schema('public').from('projects').select('id, code, name').in('id', soProjectIds);
+              const { data: projects } = await (companyId == null ? projectQuery : projectQuery.eq('company_id', companyId));
+              const titleById = new Map<number, string>();
+              for (const p of (projects ?? []) as Array<{ id: number; code: string | null; name: string | null }>) {
+                const title = p.name?.trim() || p.code?.trim();
+                if (title) titleById.set(Number(p.id), title);
+              }
+              for (const h of soHeaders) {
+                const title = h.project_id != null ? titleById.get(h.project_id) : undefined;
+                if (title) soProjectByDoc.set(h.doc_no, title);
+              }
+            }
           }
         }
       } catch { /* leave so_doc_no / drift null */ }
@@ -1091,6 +1108,7 @@ mfgPurchaseOrders.get('/:id', async (c) => {
       receipts: receiptsMap.get(it.id) ?? [],
       allocations: allocationsMap.get(it.id) ?? [],
       so_doc_no: soId ? soDocByItem.get(soId) ?? null : null,
+      so_project: soId ? soProjectByDoc.get(soDocByItem.get(soId) ?? '') ?? null : null,
       so_drift,
     };
   });
