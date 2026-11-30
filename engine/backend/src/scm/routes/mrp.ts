@@ -92,6 +92,7 @@ import { pgrestInList } from '../lib/pgrest-in-list';
 import { categoryGroupOf, siteGroupOf } from '../shared/renovation-catalog';
 import { readMfgProductBindings } from '../lib/supplier-bindings';
 import { mapBounded, eager } from '../lib/concurrency';
+import type { StepTimer } from '../lib/step-timer';
 import type { Env, Variables } from '../env';
 import { SO_TERMINAL_STATES } from '../shared/so-terminal-states';
 import { isDefaultMrpView, readMrpSnapshot, refreshMrpSnapshot } from '../lib/mrp-snapshot';
@@ -657,6 +658,7 @@ export async function computeMrp(
     /* With itemCodes: the lines the caller needs figures for. A code with no stock and no live PO line is then planned
        from these lines alone (see FOCUS below); their figures still equal the whole run's. */
     focusLineIds?: readonly string[] | null;
+    stepTimer?: StepTimer;
   },
 ): Promise<MrpResult> {
   const { catFilter, whFilter, includeUndated, companyId, leadBuffers } = opts;
@@ -765,6 +767,7 @@ export async function computeMrp(
   // schedule.
   const leadBase = (await leadBaseProm)();
   const leadOverrides = (await leadOverridesProm)();
+  opts.stepTimer?.lap('lead-times');
   /* supplier (id + code) is the SKU's MAIN supplier — an approximation, and a
      stated one: the convert may end up on a different supplier via a per-pick or
      per-SKU override, in which case THAT supplier's override/buffer applies and
@@ -808,6 +811,7 @@ export async function computeMrp(
   if (codeList != null && opts.focusLineIds != null) {
     const bal = (await balancesProm)();
     const po = (await poRawProm)();
+    opts.stepTimer?.lap('focus-supply');
     if (!bal.error && !po.error) {
       const supplied = new Set<string>();
       for (const b of bal.data ?? []) if (Number(b.qty ?? 0) !== 0) supplied.add(b.item_code);
@@ -843,6 +847,7 @@ export async function computeMrp(
       .order('id')
       .range(from, to));
   if (demandErr) throw new Error(`mrp_load_failed: ${demandErr.message}`);
+  opts.stepTimer?.lap('demand');
 
   /* Undated lines (no line delivery date AND no SO delivery date) are not ready
      to order — the MRP page HIDES them by default (owner 2026-08-18;
@@ -875,10 +880,12 @@ export async function computeMrp(
       .order('so_item_id').range(from, to),
   );
   if (planErr) throw new Error(`mrp_load_failed: ${planErr.message}`);
+  opts.stepTimer?.lap('line-plans');
   const planOf = new Map(planRows.map((p) => [p.so_item_id, p]));
   /* The contract line's own settings: its supplier is the planned one unless the PO tab names another, and goods the
      owner supplies are not bought (the rule raisePos follows, renovation-po-split.ts). */
   const contractLineOf = (await contractLineProm)();
+  opts.stepTimer?.lap('contract-lines');
   const ownerSuppliedProm = eager(ownerSuppliedGoods(sb, scoped, demandOpen, contractLineOf));
   const plannedSupplierIdOf = (soItemId: string): string | null => planOf.get(soItemId)?.supplier_id ?? contractLineOf.get(soItemId)?.supplier_id ?? null;
   const plannedIds = [...new Set(demandOpen.flatMap((r) => { const id = plannedSupplierIdOf(r.id); return id ? [id] : []; }))];
@@ -886,12 +893,14 @@ export async function computeMrp(
     ? eager(Promise.resolve(sb.from('suppliers').select('id, code, name').in('id', plannedIds)) as Promise<{ data: unknown[] | null; error: { message: string } | null }>)
     : null;
   const ownerSupplied = (await ownerSuppliedProm)();
+  opts.stepTimer?.lap('owner-supplied');
   const plannedById = new Map<string, { supplierId: string; code: string; name: string }>();
   if (plannedSuppliersProm) {
     const { data: plannedRows, error: plannedErr } = (await plannedSuppliersProm)();
     if (plannedErr) throw new Error(`mrp_load_failed: ${plannedErr.message}`);
     for (const s of (plannedRows ?? []) as Array<{ id: string; code: string; name: string }>) plannedById.set(s.id, { supplierId: s.id, code: s.code, name: s.name });
   }
+  opts.stepTimer?.lap('planned-suppliers');
   const plannedSupplierOf = (soItemId: string) => plannedById.get(plannedSupplierIdOf(soItemId) ?? '') ?? null;
   const demandPlanned = demandOpen.flatMap((r): DemandRow[] => {
     if (r.so?.project_id == null) return [r];
@@ -900,6 +909,7 @@ export async function computeMrp(
   });
   // A production material of an unsupplied code competes for nothing, so it is left out with the code's other lines.
   const { materials, warehouseOf: materialWarehouseOf } = (await materialsProm)();
+  opts.stepTimer?.lap('materials');
   const materialDemand = materials
     .filter((d) => codeSet == null || (codeSet.has(d.item_code) && !unsuppliedCodes.has(d.item_code)));
   const demandActive = [...demandPlanned, ...materialDemand.map((d) => ({ ...d, warehouse_id: materialWarehouseOf.get(d.id) ?? d.warehouse_id }))];
@@ -920,6 +930,7 @@ export async function computeMrp(
     if (projErr) throw new Error(`mrp_load_failed: ${projErr.message}`);
     for (const p of (projRows ?? []) as Array<{ id: number; code: string | null; name: string | null; customer_name: string | null; state: string | null }>) projectById.set(Number(p.id), { customer: p.customer_name, state: p.state, code: p.code, name: p.name });
   }
+  opts.stepTimer?.lap('projects');
   /* A production order's materials have no SO: the project says who they are for and where they go (owner, 6 Nov 2026). */
   const customerOf = (r: DemandRow): string | null => r.so?.debtor_name ?? (r.so?.project_id == null ? null : projectById.get(Number(r.so.project_id))?.customer ?? null);
   const stateOf = (r: DemandRow): string | null => r.so?.customer_state ?? (r.so?.project_id == null ? null : projectById.get(Number(r.so.project_id))?.state ?? null);
@@ -973,6 +984,7 @@ export async function computeMrp(
      helper — see concurrency.ts on why it is a required argument. */
   const deliverable: Awaited<ReturnType<typeof soDeliverableRemaining>> = new Map();
   const parts = (await deliverablePartsProm)();
+  opts.stepTimer?.lap('deliverable');
   for (const part of parts) {
     for (const [soItemId, d] of part) deliverable.set(soItemId, d);
   }
@@ -1032,6 +1044,7 @@ export async function computeMrp(
     .order('id')
     .range(from, to));
   (await fabricEnrichProm)();
+  opts.stepTimer?.lap('products-fabric');
   if (prodErr) throw new Error(`mrp_load_failed: ${prodErr.message}`);
   for (const p of prods) prodByCode.set(p.code, p);
   const boundLine = (group: string | null | undefined, code: string | null | undefined): boolean =>
@@ -1045,6 +1058,7 @@ export async function computeMrp(
   const categorySet = new Set<string>();
   const { data: catRows, error: catErr } = (await catRowsProm)();
   if (catErr) throw new Error(`mrp_load_failed: ${catErr.message}`);
+  opts.stepTimer?.lap('categories');
   for (const c of catRows ?? []) {
     if (c.category) categorySet.add(c.category);
   }
@@ -1055,6 +1069,7 @@ export async function computeMrp(
     .eq('is_active', true))
     .order('code');
   const whById = new Map<string, { code: string; name: string }>();
+  opts.stepTimer?.lap('warehouses');
   for (const w of (warehouses ?? []) as Array<{ id: string; code: string; name: string }>) {
     whById.set(w.id, { code: w.code, name: w.name });
   }
@@ -1084,6 +1099,7 @@ export async function computeMrp(
       sb.from('state_warehouse_mappings').select('state, warehouse_id'),
     )).data ?? []) as Array<{ state: string | null; warehouse_id: string | null }>,
   };
+  opts.stepTimer?.lap('state-mappings');
   /* Stamped onto the row in place — the same enrichment idiom as
      enrichLinesWithFabricSupplierCode above — so every downstream bucket key,
      warehouse filter and label reads one resolved value and they cannot drift. */
@@ -1107,6 +1123,7 @@ export async function computeMrp(
   // itself is unchanged; it is ISSUED in the wave at the top of this function.
   const { data: balances, error: balErr } = (await balancesProm)();
   if (balErr) throw new Error(`mrp_load_failed: ${balErr.message}`);
+  opts.stepTimer?.lap('stock');
   const stockByKey = new Map<string, number>();
   /* Planning counts every warehouse together, and the page still says where the goods are. */
   const stockWhereByKey = new Map<string, Map<string, number>>();
@@ -1138,6 +1155,7 @@ export async function computeMrp(
   // everywhere, rendered as if it were true.
   const { data: poRaw, error: poErr } = (await poRawProm)();
   if (poErr) throw new Error(`mrp_load_failed: ${poErr.message}`);
+  opts.stepTimer?.lap('po-lines');
   // Commander 2026-05-31 — carry the covering PO's supplier so a covered line
   // can display it read-only (a raised PO's supplier is fixed). Name resolved
   // from the suppliers map below.
@@ -1282,6 +1300,7 @@ export async function computeMrp(
   const draftPoNumbers = new Set(poDrafts.map((d) => d.poNumber));
   const committed = new Map([...(await committedForLivePosProm)()]
     .filter(([, commitment]) => draftPoNumbers.has(commitment.batchNo)));
+  opts.stepTimer?.lap('committed');
   const supply = applyCommittedSupply(poDrafts, committed);
   /* Deliberately NOT silent. These are commitments the deduction could not
      reach: the PO is fully received, went dead, or the shipment sits in a
@@ -1356,6 +1375,7 @@ export async function computeMrp(
       (batch, from, to) => scoped(sb.from('suppliers').select('id, name').in('id', batch)).order('id').range(from, to),
     );
     if (supErr) throw new Error(`mrp_load_failed: ${supErr.message}`);
+    opts.stepTimer?.lap('po-suppliers');
     for (const s of poSups) supplierNameById.set(s.id, s.name);
   }
   for (const arr of poByKey.values()) arr.sort((a, b) => byDateAsc(a.eta, b.eta));
@@ -1381,6 +1401,7 @@ export async function computeMrp(
   if (bindingsProm) {
     const { data: binds, error: bindErr } = (await bindingsProm)();
     if (bindErr) throw new Error(`mrp_load_failed: ${bindErr.message}`);
+    opts.stepTimer?.lap('bindings');
     for (const b of binds) {
       const s = Array.isArray(b.supplier) ? b.supplier[0] : b.supplier;
       if (!s) continue; // orphaned binding (supplier deleted) — skip

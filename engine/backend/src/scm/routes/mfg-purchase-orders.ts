@@ -104,6 +104,7 @@ import { PO_LINE_AUDIT_FIELDS, PO_LINE_AUDIT_SELECT } from '../lib/entity-audit-
 import { computeMrp, mrpLineCoverage } from './mrp';
 import { lineStockOf } from './renovation-doc-trail';
 import { eager } from '../lib/concurrency';
+import { createStepTimer, type StepTimer } from '../lib/step-timer';
 import { provenanceNote } from '../shared/transfer-vocabulary';
 import type { Env, Variables } from '../env';
 import { skuCategoryResolver, skuUomResolver, lineIdentityFields } from '../lib/sku-category';
@@ -533,16 +534,20 @@ type MrpOutcome = { ok: true; res: Awaited<ReturnType<typeof computeMrp>> } | { 
 /* The MRP run the picker judges its lines by, started before the lines are read so the two overlap. `itemCodes` limits
    it to the codes of one page (computeMrp: the allocation is per code, so the page's figures are the whole run's).
    Settled into a value so an early return cannot leave a rejected promise behind. */
-function startPickerMrp(c: PoCtx, itemCodes: readonly string[] | null, focusLineIds: readonly string[] | null = null): Promise<MrpOutcome> {
+function startPickerMrp(c: PoCtx, itemCodes: readonly string[] | null, focusLineIds: readonly string[] | null = null, stepTimer?: StepTimer): Promise<MrpOutcome> {
   const supabase = c.get('supabase');
-  return (async () => computeMrp(supabase, { catFilter: null, whFilter: null, includeUndated: true, companyId: activeCompanyId(c), leadBuffers: await loadLeadBuffers(c.env.DB), itemCodes, focusLineIds }))()
+  return (async () => {
+    const leadBuffers = await loadLeadBuffers(c.env.DB);
+    stepTimer?.lap('lead-buffers');
+    return computeMrp(supabase, { catFilter: null, whFilter: null, includeUndated: true, companyId: activeCompanyId(c), leadBuffers, itemCodes, focusLineIds, stepTimer });
+  })()
     .then((res) => ({ ok: true as const, res }), (err: unknown) => ({ ok: false as const, err }));
 }
 
 /* From raw SO lines to the picker's rows: project names, main suppliers, the pooled shortage, and the lines a PO is
    still needed for. Shared by the whole list and the paged mode, so both answer a line the same way. The order of
    `items` is kept. */
-async function outstandingSoRows(c: PoCtx, items: unknown[] | null, mrpRun: Promise<MrpOutcome>) {
+async function outstandingSoRows(c: PoCtx, items: unknown[] | null, mrpRun: Promise<MrpOutcome>, stepTimer?: StepTimer) {
   const supabase = c.get('supabase');
   type Row = {
     id: string; doc_no: string; item_code: string; description: string | null;
@@ -587,6 +592,7 @@ async function outstandingSoRows(c: PoCtx, items: unknown[] | null, mrpRun: Prom
     select: 'item_code, is_main_supplier, supplier:suppliers(code, name)',
   });
   const [projectsRes, bindsRes] = await Promise.all([projectsRead, bindsRead]);
+  stepTimer?.lap('projects-suppliers');
   if (projectsRes?.error) {
     // eslint-disable-next-line no-console
     console.error('[outstanding-so-items] project names not read; the Project column stays blank', projectsRes.error.message);
@@ -612,6 +618,7 @@ async function outstandingSoRows(c: PoCtx, items: unknown[] | null, mrpRun: Prom
   const shortageBySoItem = new Map<string, number>();
   let pooledOk = true;
   const mrpOutcome = await mrpRun;
+  stepTimer?.lap('mrp-wait');
   const coverage = mrpOutcome.ok ? mrpLineCoverage(mrpOutcome.res) : null;
   if (mrpOutcome.ok) {
     for (const sku of mrpOutcome.res.skus) {
@@ -649,6 +656,7 @@ async function outstandingSoRows(c: PoCtx, items: unknown[] | null, mrpRun: Prom
     for (const poRow of poRows) onPo.set(poRow.so_item_id, (onPo.get(poRow.so_item_id) ?? 0) + Number(poRow.qty ?? 0));
     for (const p of proRows) onPro.set(p.so_item_id, (onPro.get(p.so_item_id) ?? 0) + Number(p.qty ?? 0));
   }
+  stepTimer?.lap('unplanned-cover');
   const unplannedLeft = (r: Row): number => r.qty - Math.max(r.po_qty_picked, onPo.get(r.id) ?? 0, onPro.get(r.id) ?? 0);
 
   const outstanding = ((items ?? []) as unknown as Row[])
@@ -710,7 +718,10 @@ mfgPurchaseOrders.get('/outstanding-so-items', async (c) => {
   }
   if (parsed.page) {
     const page = parsed.page;
+    const routeTimer = createStepTimer('route');
+    const mrpTimer = createStepTimer('mrp');
     const index = await readPickerLines(supabase, (q) => scopeToCompany(q, c), activeCompanyId(c), page);
+    routeTimer.lap('picker-lines');
     if (index.error) return c.json({ error: 'load_failed', reason: index.error }, 500);
     const picked = buildPickerPage(index.lines, page);
     const pageIds = new Set(picked.ids);
@@ -718,13 +729,15 @@ mfgPurchaseOrders.get('/outstanding-so-items', async (c) => {
     const codes = [...new Set(pageLines.map((l) => l.itemCode).filter(Boolean))];
     let rows: Awaited<ReturnType<typeof outstandingSoRows>> = [];
     if (picked.ids.length > 0) {
-      const mrpRun = startPickerMrp(c, codes, picked.ids);
+      const mrpRun = startPickerMrp(c, codes, picked.ids, mrpTimer);
       const full = await chunkIn<{ id: string }>(picked.ids, (batch, from, to) =>
         scopeToCompany(supabase.from('mfg_sales_order_items').select(OUTSTANDING_SO_SELECT), c).in('id', batch).order('id').range(from, to));
       if (full.error) return c.json({ error: 'load_failed', reason: full.error.message }, 500);
+      routeTimer.lap('line-rows');
       const byId = new Map(full.data.map((r) => [r.id, r]));
-      rows = await outstandingSoRows(c, picked.ids.map((id) => byId.get(id)).filter((r) => r != null), mrpRun);
+      rows = await outstandingSoRows(c, picked.ids.map((id) => byId.get(id)).filter((r) => r != null), mrpRun, routeTimer);
     }
+    c.header('Server-Timing', [...routeTimer.serverTimingEntries(), ...mrpTimer.serverTimingEntries()].join(', '));
     return c.json({
       items: rows,
       nextCursor: picked.nextCursor ? encodeCursor(picked.nextCursor) : null,
