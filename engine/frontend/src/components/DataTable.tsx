@@ -2481,6 +2481,20 @@ function DataTableInner<T, L>({
             // sum (it scrolls) and at least the container (the filler takes it).
             style={layoutFixed ? { tableLayout: "fixed", minWidth: fixedTableWidth } : undefined}
           >
+            {/* The thead ::before band becomes an anonymous first row, so fixed widths must come from cols: https://www.w3.org/TR/CSS21/tables.html#anonymous-boxes */}
+            {layoutFixed && (
+              <colgroup>
+                {selection && <col style={{ width: 36 }} />}
+                {expandable && <col style={{ width: 32 }} />}
+                {displayColumns.map((c, i) => (
+                  <Fragment key={c.key}>
+                    {i === fillerAt && fillerCount > 0 && <col />}
+                    <col style={{ width: resolveWidth(c) }} />
+                  </Fragment>
+                ))}
+                {fillerAt === displayColumns.length && fillerCount > 0 && <col />}
+              </colgroup>
+            )}
             {/* z-30, ABOVE the body sticky cells (z-20): the thead's own z-index
                 opens a stacking context, so a frozen header <th>'s inline z-30 is
                 scoped to it and cannot out-stack a body sticky cell at the ROOT
