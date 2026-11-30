@@ -178,7 +178,7 @@ import { serviceConfirm } from '../../vendor/scm/lib/dialog-service';
 import { useRenovationDraft } from '../../lib/renovation/renovationFormDraft';
 import { useSoVariantCascade, useSoLineDeliveryDateCascade } from './use-so-variant-cascade';
 import {
-  dropStagedAdd, firstBlankStagedAdd, namedStagedAdds,
+  dropStagedAdd, namedStagedAdds,
   patchStagedAdd, runSoLineWrites, stagedAddDrafts, stagedAddLabel, visibleLineCounts,
   type StagedAddLine,
 } from './so-add-lines';
@@ -197,7 +197,7 @@ import {
 import { soInfoErrorText } from '../projects/renovation/customerPropertyApi';
 import { RenovationSoRooms, roomLayoutKey, roomLayoutOf, type RoomLayout } from './RenovationSoRooms';
 import { renovationLineStyles } from '../../vendor/scm/components/renovationSoLineCompact';
-import { placeRows } from '../renovation/roomSections';
+import { groupRoomRows, placeRows } from '../renovation/roomSections';
 import { DateField } from "../../vendor/scm/components/DateField";
 import { HoldChip } from "../../vendor/scm/components/HoldChip";
 import { CancelRequestPanel } from "../../vendor/scm/components/CancelRequestPanel"; import { useCancelRequest } from "../../vendor/scm/lib/document-cancel-queries"; import { useCancelRequestAction } from "./use-cancel-request-action";
@@ -1018,14 +1018,35 @@ export const SalesOrderDetail = () => {
   /* Not until the lines are in the draft: for the first moment of Edit the form is still filling, and "Can't save" over
      a blank form read as a broken order (owner, 3 Nov 2026). */
   const { problems: editBackendProblems } = useSoValidate(liveEditDraft, isEditing && !!header && (items.length === 0 || editedDraftGroups.length > 0));
+  const blankStagedAddProblem = useCallback((pendingAction: 'saving' | 'submitting'): SaveProblem | null => {
+    const blankIndex = addingDrafts.findIndex((row) => !row.draft.itemCode.trim());
+    const blankRow = addingDrafts[blankIndex];
+    if (!blankRow) return null;
+    const editedLiveItems = items.filter((it) => !it.cancelled && it.id in editingDrafts);
+    let lineNumber = editedLiveItems.length + blankIndex + 1;
+    let roomName = '';
+    if (renoLines) {
+      const shownOrder = groupRoomRows(renoRooms, [
+        ...editedLiveItems.map((it) => ({ key: it.id, room: renoRowRoom[it.id] ?? '', group: soItemFrozen(it) ? FROZEN_LINE_LABEL : undefined })),
+        ...addingDrafts.map((row) => ({ key: row.key, room: renoRowRoom[row.key] ?? '' })),
+      ]);
+      lineNumber = shownOrder.lineNumberOf.get(blankRow.key) ?? lineNumber;
+      roomName = shownOrder.roomOf[blankRow.key] ?? '';
+    }
+    return {
+      code: 'line_unpicked',
+      message: `Line ${lineNumber}${roomName ? ` (${roomName})` : ''} has no product picked. Pick one from the list, or remove that line before ${pendingAction}.`,
+      field: 'Line items',
+    };
+  }, [addingDrafts, items, editingDrafts, renoLines, renoRooms, renoRowRoom]);
   const editClientExtras = useMemo<SaveProblem[]>(() => {
-    const blankAdd = firstBlankStagedAdd(addingDrafts);
+    const blankAddProblem = blankStagedAddProblem('saving');
     const blankLine = Object.values(editingDrafts).some((d) => !d.itemCode.trim());
     return [
       ...(blankLine ? [{ code: 'line_unpicked', message: 'Every line must have a product selected before saving.', field: 'Line items' }] : []),
-      ...(blankAdd != null ? [{ code: 'line_unpicked', message: `${stagedAddLabel(blankAdd)} has no product picked — pick one, or remove that line before saving.`, field: 'Line items' }] : []),
+      ...(blankAddProblem ? [blankAddProblem] : []),
     ];
-  }, [editingDrafts, addingDrafts]);
+  }, [editingDrafts, blankStagedAddProblem]);
   const editBlockingProblems = useMemo(() => [...editBackendProblems, ...editClientExtras], [editBackendProblems, editClientExtras]);
   const openEditBlockingList = () => {
     void notify({ title: saveProblemsTitle(editBlockingProblems.length), body: <SaveProblemsList problems={editBlockingProblems} />, tone: 'error' });
@@ -1085,7 +1106,7 @@ export const SalesOrderDetail = () => {
 
     /* Backend authors the business-rule blockers; merge the client-only extras
        (blank line, blank staged add, CustomerCard date fault). PATCH below gates. */
-    const blankAddPos = firstBlankStagedAdd(addingDrafts);
+    const blankAddProblem = blankStagedAddProblem('saving');
     const blankLine = Object.values(editingDrafts).find((d) => !d.itemCode.trim());
     const headerErr = handle.validate();
     let serverProblems: SaveProblem[] = [];
@@ -1097,7 +1118,7 @@ export const SalesOrderDetail = () => {
     } catch { /* silent-write-ok: read-only dry-run; the writes below are the gate. */ }
     const problems: SaveProblem[] = [
       ...serverProblems,
-      ...(blankAddPos != null ? [{ code: 'line_unpicked', message: `${stagedAddLabel(blankAddPos)} has no product picked — pick one, or remove that line before saving.`, field: 'Line items' }] : []),
+      ...(blankAddProblem ? [blankAddProblem] : []),
       ...(blankLine ? [{ code: 'line_unpicked', message: 'Every line must have a product selected before saving.', field: 'Line items' }] : []),
       ...(headerErr ? [{ code: 'date_invalid', message: headerErr, field: 'Dates' }] : []),
     ];
@@ -1498,7 +1519,7 @@ export const SalesOrderDetail = () => {
        and the header date fault (the shared guard's original-date carve-out
        keeps this from tripping on the SO's own unchanged past processing date —
        the state every amendable SO is in). */
-    const blankAddPos = firstBlankStagedAdd(addingDrafts);
+    const blankAddProblem = blankStagedAddProblem('submitting');
     const headerErr = handle.validate();
     /* An amendment's only backend business rule is the compulsory phone (variants
        and sofa mix ride the line diff): validate with the STORED lines and no
@@ -1509,7 +1530,7 @@ export const SalesOrderDetail = () => {
         method: 'POST',
         body: JSON.stringify({
           isEdit: true, hasVenue: true, hasSalesperson: true, fillAddressLater: false, companyCode: null, salesLocation: '', payments: [], ...handle.fairDayKeys(),
-          processingDate: '', customerDeliveryDate: '', phone: handle.getPhone(), debtorName: header?.debtor_name,
+          processingDate: '', customerDeliveryDate: '', phone: handle.getPhone(), origPhone: header.phone ?? '', debtorName: header.debtor_name,
           items: items.map((it) => ({ itemCode: it.item_code, itemGroup: it.item_group, variants: {}, qty: it.qty })),
           origItemGroups: items.map((it) => it.item_group),
         }),
@@ -1518,7 +1539,7 @@ export const SalesOrderDetail = () => {
     } catch { /* silent-write-ok: read-only dry-run; the amendment write below is the gate. */ }
     const problems: SaveProblem[] = [
       ...serverProblems,
-      ...(blankAddPos != null ? [{ code: 'line_unpicked', message: `${stagedAddLabel(blankAddPos)} has no product picked — pick one, or remove that line before submitting.`, field: 'Line items' }] : []),
+      ...(blankAddProblem ? [blankAddProblem] : []),
       ...(headerErr ? [{ code: 'date_invalid', message: headerErr, field: 'Dates' }] : []),
     ];
     if (problems.length > 0) {

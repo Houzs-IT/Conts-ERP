@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { autoRoomsPlan, generateRooms, groupByRoom, insertRoomSections, moveKeyNear, moveRoom, nextRoomName, placeRows, renameRoom } from './roomSections';
+import { autoRoomsPlan, generateRooms, groupByRoom, groupRoomRows, insertRoomSections, moveKeyNear, moveRoom, nextRoomName, placeRows, renameRoom } from './roomSections';
 
 const make = (heading: string): { heading: string; made?: boolean } => ({ heading, made: true });
 const heads = (r: { sections: Array<{ heading: string }> }) => r.sections.map((s) => s.heading);
@@ -119,5 +119,28 @@ describe('move a line by drag', () => {
   test('dropping on itself or an unknown line changes nothing', () => {
     expect(moveKeyNear(['a', 'b'], same, 'a', 'a', 'before')).toEqual(['a', 'b']);
     expect(moveKeyNear(['a', 'b'], same, 'z', 'a', 'before')).toEqual(['a', 'b']);
+  });
+});
+
+describe('line numbers in the order the rooms show them', () => {
+  test('a new line added last to the first room is numbered inside that room, not after every saved line', () => {
+    const shown = groupRoomRows(['Common area', 'Bedroom 1'], [
+      { key: 'saved-1', room: 'Common area' },
+      { key: 'saved-2', room: 'Bedroom 1' },
+      { key: 'new-1', room: '' },
+    ]);
+    expect(shown.lineNumberOf.get('saved-1')).toBe(1);
+    expect(shown.lineNumberOf.get('new-1')).toBe(2);
+    expect(shown.lineNumberOf.get('saved-2')).toBe(3);
+    expect(shown.roomOf['new-1']).toBe('Common area');
+  });
+
+  test('locked lines lead their room', () => {
+    const shown = groupRoomRows(['Kitchen'], [
+      { key: 'open', room: 'Kitchen' },
+      { key: 'locked', room: 'Kitchen', group: 'Locked' },
+    ]);
+    expect(shown.lineNumberOf.get('locked')).toBe(1);
+    expect(shown.lineNumberOf.get('open')).toBe(2);
   });
 });
