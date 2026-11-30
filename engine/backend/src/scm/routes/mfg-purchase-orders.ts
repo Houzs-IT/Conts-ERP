@@ -47,7 +47,7 @@ import { VALID_CURRENCIES, VALID_KINDS } from '../lib/purchase-doc-vocab';
 import { resolveMaintenanceConfigForSupplier, poVariantPricingInput } from '../lib/po-pricing';
 import { readMfgProductBindings } from '../lib/supplier-bindings';
 import { loadOutstandingSoLines, OUTSTANDING_SO_SELECT } from '../lib/outstanding-so-lines';
-import { parseOutstandingSoPageQuery, readPickerLines, buildPickerPage, buildPickerGroups, encodeCursor } from '../lib/outstanding-so-page';
+import { parseOutstandingSoPageQuery, readPickerLines, readPickerLinesCached, buildPickerPage, buildPickerGroups, encodeCursor } from '../lib/outstanding-so-page';
 import { poHasDownstream } from '../lib/downstream-lock';
 import { cascadePoSupplierDate, recordedSupplierDate, supplierDatePatchGate, SUPPLIER_DATE_SLOT_COL, type SupplierDateSlot } from '../lib/po-supplier-date-cascade';
 import { description2InputsChanged } from '../lib/po-line-description2';
@@ -702,7 +702,7 @@ mfgPurchaseOrders.get('/outstanding-so-items', async (c) => {
   // Dates filter after the read so each group's total still counts all its open lines.
   if (parsed.page?.groups) {
     const page = parsed.page;
-    const index = await readPickerLines(supabase, (q) => scopeToCompany(q, c), activeCompanyId(c), { ...page, dateFrom: null, dateTo: null });
+    const index = await readPickerLinesCached(supabase, (query) => scopeToCompany(query, c), activeCompanyId(c), { ...page, dateFrom: null, dateTo: null });
     if (index.error) return c.json({ error: 'load_failed', reason: index.error }, 500);
     return c.json(buildPickerGroups(index.lines, page));
   }
