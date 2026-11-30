@@ -75,7 +75,6 @@ export function SearchableSelect({
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
-  // The search box opens seeded with the selected label; filtering on that seed would hide every other option.
   const [hasTypedSearch, setHasTypedSearch] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
   // Pin the portalled menu to the input, tracking scroll/resize, and FLIP it
