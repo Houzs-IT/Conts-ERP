@@ -359,7 +359,7 @@ const SoLineCardInner = ({
   const [search, setSearch] = useState(draft.description || draft.itemCode || '');
   const [picked, setPicked]         = useState<MfgProductRow | null>(null);
   const [showPicker, setShowPicker]   = useState(false);
-  const shouldPickPastedMatchRef = useRef(false);
+  const [isWaitingForExactMatch, setIsWaitingForExactMatch] = useState(false);
   // The SKU dropdown is rendered in a portal (document.body) and positioned with
   // position:fixed from the input's live rect. Without this it lived inside the
   // section `.card`, whose `overflow:hidden` (rounded corners) clipped it off —
@@ -388,7 +388,7 @@ const SoLineCardInner = ({
      keeps it quiet until the query is real; enabled only while the picker is open. */
   const trimmedSearch = search.trim();
   const debouncedSearch = useDebouncedValue(trimmedSearch, 250);
-  const productsQuery = useMfgProductSearch({ search: debouncedSearch, enabled: showPicker && trimmedSearch.length >= 2 });
+  const productsQuery = useMfgProductSearch({ search: debouncedSearch, enabled: (showPicker || isWaitingForExactMatch) && trimmedSearch.length >= 2 });
   const settled = debouncedSearch === trimmedSearch && !productsQuery.isPlaceholderData;
   const candidates = useMemo(
     () => (trimmedSearch.length >= 2 && settled ? (productsQuery.data?.products ?? []) : []),
@@ -517,15 +517,15 @@ const SoLineCardInner = ({
 
   const isSearchSettled = settled && productsQuery.isSuccess && !productsQuery.isFetching;
   useEffect(() => {
-    if (!shouldPickPastedMatchRef.current || !isSearchSettled) return;
-    shouldPickPastedMatchRef.current = false;
-    const pastedMatch = exactProductMatch(candidates, trimmedSearch);
-    if (pastedMatch) {
-      pickProduct(pastedMatch);
+    if (!isWaitingForExactMatch || !isSearchSettled) return;
+    setIsWaitingForExactMatch(false);
+    const exactMatch = exactProductMatch(candidates, trimmedSearch);
+    if (exactMatch && exactMatch.code !== draft.itemCode) {
+      pickProduct(exactMatch);
       setShowPicker(false);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per pasted search, when its results land
-  }, [isSearchSettled, candidates]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per pasted or left search, when its results land
+  }, [isWaitingForExactMatch, isSearchSettled, candidates]);
 
   /* Multi-add helpers (only meaningful when onAddProducts is wired). */
   const toggleMultiPick = (p: MfgProductRow) =>
@@ -1039,19 +1039,18 @@ const SoLineCardInner = ({
                 onFocus={(e) => { setShowPicker(true); e.currentTarget.select(); }}
                 onBlur={() => setTimeout(() => {
                   setShowPicker(false);
-                  const typedMatch = draft.itemCode ? null : exactProductMatch(candidates, trimmedSearch);
-                  if (typedMatch) { pickProduct(typedMatch); return; }
+                  if (!draft.itemCode && trimmedSearch.length >= 2) { setIsWaitingForExactMatch(true); return; }
                   /* No new pick — bring the picked SKU back (owner 2026-08-09:
                      "点了也不会不见,可以继续 search 别的,再换"). */
                   if (draft.itemCode && draft.description) setSearch(draft.description);
                 }, 150)}
                 onPaste={(pasteEvent) => {
                   pasteEvent.preventDefault();
-                  shouldPickPastedMatchRef.current = true;
+                  setIsWaitingForExactMatch(true);
                   setSearch(cleanPastedSearchText(pasteEvent.clipboardData.getData('text')));
                   setShowPicker(true);
                 }}
-                onChange={(changeEvent) => { shouldPickPastedMatchRef.current = false; setSearch(changeEvent.target.value); setShowPicker(true); }}
+                onChange={(changeEvent) => { setIsWaitingForExactMatch(false); setSearch(changeEvent.target.value); setShowPicker(true); }}
               />
               {unmatchedFreeText && !showPicker && (
                 <div style={{ fontSize: 10.5, lineHeight: 1.35, color: 'var(--c-festive-b, #B8331F)', marginTop: 2 }}>
