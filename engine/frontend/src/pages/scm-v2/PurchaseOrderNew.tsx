@@ -1283,7 +1283,7 @@ export const PurchaseOrderNew = () => {
               >
                 {/* Card header — Line N · category badge · line total · remove */}
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--space-3)' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
                     <button
                       type="button"
                       onClick={() => toggleLineCollapsed(l.rid)}
@@ -1315,17 +1315,17 @@ export const PurchaseOrderNew = () => {
                         {categoryLabel}
                       </span>
                     )}
-                    {l.soSourceLabel && (
-                      <span className="min-w-0 truncate text-[length:var(--fs-12)] font-semibold text-[color:var(--fg-muted)]" title={l.soSourceLabel}>
-                        {l.soSourceLabel}
-                      </span>
-                    )}
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
                     <span className={styles.previewPrice}>{fmtRm(lineTotalSen, currency)}</span>
                     {removeButton}
                   </div>
                 </div>
+                {l.soSourceLabel && (
+                  <div className="-mt-2 text-[length:var(--fs-12)] font-semibold text-[color:var(--fg-muted)]">
+                    {l.soSourceLabel}
+                  </div>
+                )}
 
                 {/* Identity row — Internal code + Supplier SKU side by side */}
                 <div className={styles.formGrid2}>
