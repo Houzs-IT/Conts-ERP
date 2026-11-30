@@ -449,7 +449,7 @@ export function FleetHealth() {
               does not ALSO fire the row's peek. */}
           <Link
             to={`/fleet-health/${v.id}`}
-            onClick={(e) => { e.stopPropagation(); cancelPeek(); }}
+            onClick={(e) => e.stopPropagation()}
             className="font-semibold text-ink hover:text-primary hover:underline"
           >
             {v.plate}
