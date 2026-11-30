@@ -407,3 +407,32 @@ export async function readPickerLines(
   }
   return { lines, error: null };
 }
+
+const PICKER_LINES_TTL_MS = 30_000;
+const PICKER_LINES_MAX_ENTRIES = 8;
+const pickerLinesCache = new Map<string, { expiresAtMs: number; lines: PickerLine[] }>();
+
+const pickerLinesKey = (companyId: number, page: OutstandingSoPageQuery): string => JSON.stringify([
+  companyId, page.docNo, page.projectIds, page.noProject, page.debtor, page.location, page.dateField, page.dateFrom, page.dateTo,
+]);
+
+export async function readPickerLinesCached(
+  sb: Parameters<typeof readPickerLines>[0],
+  scopeQuery: Parameters<typeof readPickerLines>[1],
+  companyId: number | null | undefined,
+  page: OutstandingSoPageQuery,
+  nowMs: number = Date.now(),
+): Promise<{ lines: PickerLine[]; error: string | null }> {
+  if (companyId == null) return readPickerLines(sb, scopeQuery, companyId, page);
+  const key = pickerLinesKey(companyId, page);
+  const hit = pickerLinesCache.get(key);
+  if (hit && hit.expiresAtMs > nowMs) return { lines: hit.lines, error: null };
+
+  const result = await readPickerLines(sb, scopeQuery, companyId, page);
+  if (result.error) return result;
+  pickerLinesCache.delete(key);
+  pickerLinesCache.set(key, { expiresAtMs: nowMs + PICKER_LINES_TTL_MS, lines: result.lines });
+  const oldestKey = pickerLinesCache.keys().next().value;
+  if (pickerLinesCache.size > PICKER_LINES_MAX_ENTRIES && oldestKey !== undefined) pickerLinesCache.delete(oldestKey);
+  return result;
+}

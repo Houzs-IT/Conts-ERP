@@ -4,7 +4,7 @@ import { describe, expect, test } from 'vitest';
 
 import {
   buildPickerGroups, buildPickerPage, cleanSearch, compareKeys, decodeCursor, encodeCursor, facetValue, parseOutstandingSoPageQuery,
-  passesTopBar, readPickerLines, type OutstandingSoPageQuery, type PickerLine, type PickerSort,
+  passesTopBar, readPickerLines, readPickerLinesCached, type OutstandingSoPageQuery, type PickerLine, type PickerSort,
 } from './outstanding-so-page';
 import poRouterSrc from '../routes/mfg-purchase-orders.ts?raw';
 
@@ -293,6 +293,65 @@ describe('readPickerLines', () => {
     expect(noProject).toContain('mfg_sales_order_items.eq so.debtor_name');
     const both = await read({ projectIds: [12], noProject: true });
     expect(both.some((l) => l.includes('project_id'))).toBe(false);
+  });
+});
+
+describe('readPickerLinesCached', () => {
+  const countingSb = (reads: { count: number }, error: string | null = null) => {
+    class CountingQuery {
+      from() { return this; }
+      schema() { return this; }
+      select() { return this; }
+      eq() { return this; }
+      not() { return this; }
+      in() { return this; }
+      is() { return this; }
+      filter() { return this; }
+      order() { return this; }
+      range() { reads.count += 1; return this; }
+      then<R>(ok: (v: { data: unknown[]; error: { message: string } | null }) => R) {
+        return Promise.resolve(ok({ data: [], error: error ? { message: error } : null }));
+      }
+    }
+    return new CountingQuery();
+  };
+  const startMs = 1_000_000;
+  const passQueryThrough = <Query,>(query: Query): Query => query;
+
+  test('a second search within 30 seconds reuses the read, whatever the search text', async () => {
+    const reads = { count: 0 };
+    const sb = countingSb(reads);
+    await readPickerLinesCached(sb, passQueryThrough, 701, pageOf({ q: 'oak' }), startMs);
+    const readsAfterFirst = reads.count;
+    await readPickerLinesCached(sb, passQueryThrough, 701, pageOf({ q: 'oak table', category: 'FURNITURE' }), startMs + 29_000);
+    expect(reads.count).toBe(readsAfterFirst);
+    await readPickerLinesCached(sb, passQueryThrough, 701, pageOf(), startMs + 31_000);
+    expect(reads.count).toBeGreaterThan(readsAfterFirst);
+  });
+
+  test('another company, another project or an unknown company reads again', async () => {
+    const reads = { count: 0 };
+    const sb = countingSb(reads);
+    await readPickerLinesCached(sb, passQueryThrough, 702, pageOf(), startMs);
+    const readsAfterFirst = reads.count;
+    await readPickerLinesCached(sb, passQueryThrough, 703, pageOf(), startMs);
+    expect(reads.count).toBeGreaterThan(readsAfterFirst);
+    const readsAfterSecond = reads.count;
+    await readPickerLinesCached(sb, passQueryThrough, 702, pageOf({ projectIds: [5] }), startMs);
+    expect(reads.count).toBeGreaterThan(readsAfterSecond);
+    const readsAfterThird = reads.count;
+    await readPickerLinesCached(sb, passQueryThrough, undefined, pageOf(), startMs);
+    await readPickerLinesCached(sb, passQueryThrough, undefined, pageOf(), startMs);
+    expect(reads.count).toBe(readsAfterThird + 2);
+  });
+
+  test('a failed read is not kept', async () => {
+    const reads = { count: 0 };
+    const failing = countingSb(reads, 'timeout');
+    expect((await readPickerLinesCached(failing, passQueryThrough, 704, pageOf(), startMs)).error).toBe('timeout');
+    const readsAfterFailure = reads.count;
+    await readPickerLinesCached(countingSb(reads), passQueryThrough, 704, pageOf(), startMs + 1_000);
+    expect(reads.count).toBeGreaterThan(readsAfterFailure);
   });
 });
 
