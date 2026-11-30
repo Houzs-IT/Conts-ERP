@@ -829,6 +829,25 @@ function PurchaseOrderDetailV2ReadOnly() {
         );
       },
     },
+    {
+      key: "salesOrder",
+      label: "Sales Order",
+      width: "180px",
+      getValue: (l) => [l.so_doc_no, l.so_project].filter(Boolean).join(" "),
+      render: (l) => {
+        if (!l.so_doc_no) return null;
+        return (
+          <div className="min-w-0">
+            <div className="truncate font-mono text-[12px] font-semibold text-ink">{l.so_doc_no}</div>
+            {l.so_project && (
+              <div className="mt-0.5 truncate text-[12px] text-ink-secondary" title={l.so_project}>
+                {l.so_project}
+              </div>
+            )}
+          </div>
+        );
+      },
+    },
     /* Remark as its OWN column — hidden by default because the text already
        renders under the item above, where it is read. This column exists so the
        remark is SEARCHABLE, filterable and lands in the CSV export: a `render`
