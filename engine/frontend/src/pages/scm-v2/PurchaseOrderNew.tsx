@@ -32,6 +32,7 @@ import {
   useSuppliers,
   useSupplierDetail,
   useSuppliersForMaterial,
+  useSupplierIdsForMaterials,
   useFetchSupplierDetail,
   type BindingRow,
   type SupplierDetail,
@@ -45,6 +46,7 @@ import { readScmHandoff, removeScmHandoff, writeScmHandoff } from '../../lib/scm
 import { bindMaterialsTo, formPickOfProduction, mainSupplierHolding, type ProductionPick } from './renovation-po-from-production';
 import { rematchLinesToCreditor } from './po-creditor-rematch';
 import { CreditorRematchSummary } from './CreditorRematchSummary';
+import { creditorIdsForLines } from './po-creditor-options';
 import { useMfgProducts, useMaintenanceConfig, useSpecialAddons, mfgCategoryLabel } from '../../vendor/scm/lib/mfg-products-queries';
 import { activeOptions, maintPickerValues, fmtMoneySen } from '@2990s/shared';
 import { useFabricTrackings, fabricOptionLabel } from '../../vendor/scm/lib/fabric-queries';
@@ -130,6 +132,7 @@ type DraftLine = {
   soItemId?: string | null;
   /** Conts — the options the source SO line carried, so the confirm gate asks for no more (conts/flowRules.ts). */
   soVariants?: Record<string, unknown>;
+  soSourceLabel?: string;
   /** Conts — the production order raw material this line buys (Transfer from Production Order). Saved on the PO line. */
   productionMaterialId?: string | null;
   /** Conts — the material's main supplier code when it came from Transfer from Production Order; such a line follows it. */
@@ -137,7 +140,7 @@ type DraftLine = {
 };
 
 /* One picked line handed over by a From-SO or From-Production picker (renovation-po-from-production.ts). */
-type FormPick = Pick<OutstandingSoItem, 'itemCode' | 'description' | 'remainingQty' | 'qty' | 'variants' | 'lineDeliveryDate' | 'deliveryDate' | 'salesLocation' | 'mainSupplierCode' | 'remark'> & {
+type FormPick = Pick<OutstandingSoItem, 'itemCode' | 'description' | 'remainingQty' | 'qty' | 'variants' | 'lineDeliveryDate' | 'deliveryDate' | 'salesLocation' | 'mainSupplierCode' | 'remark'> & Partial<Pick<OutstandingSoItem, 'soDocNo' | 'projectName' | 'projectCode'>> & {
   itemGroup: string | null;
   soItemId: string | null;
   _pickQty?: number;
@@ -202,9 +205,20 @@ export const PurchaseOrderNew = () => {
   const supplier        = supplierDetail.data?.supplier ?? null;
   const bindings        = useMemo(() => supplierDetail.data?.bindings ?? [], [supplierDetail.data?.bindings]);
   const currency        = supplier?.currency ?? 'MYR';
+  const transferredItemCodes = useMemo(
+    () => [...new Set(lines.filter((line) => line.soItemId && line.itemCode).map((line) => line.itemCode))].sort(),
+    [lines],
+  );
+  const supplierIdsPerTransferredItem = useSupplierIdsForMaterials('mfg_product', transferredItemCodes);
+  const allowedCreditorIds = useMemo(
+    () => creditorIdsForLines(supplierIdsPerTransferredItem, supplierId),
+    [supplierIdsPerTransferredItem, supplierId],
+  );
   const creditorOptions = useMemo(
-    () => sortByText(suppliers.data ?? []).map((s) => ({ value: s.id, label: `${s.code} · ${s.name}` })),
-    [suppliers.data],
+    () => sortByText(suppliers.data ?? [])
+      .filter((s) => !allowedCreditorIds || allowedCreditorIds.has(s.id))
+      .map((s) => ({ value: s.id, label: `${s.code} · ${s.name}` })),
+    [suppliers.data, allowedCreditorIds],
   );
   const warehouseOptions = useMemo(
     () => sortByText(warehouses.data ?? []).map((w) => ({ value: w.id, label: w.code })),
@@ -451,6 +465,7 @@ export const PurchaseOrderNew = () => {
       // create call can increment its po_qty_picked (drops it from the picker).
       soItemId: p.soItemId,
       soVariants: p.soItemId ? ((p.variants ?? {}) as Record<string, unknown>) : undefined,
+      soSourceLabel: p.soItemId ? [p.soDocNo, p.projectName?.trim() || p.projectCode?.trim()].filter(Boolean).join(' · ') : undefined,
       productionMaterialId: p.productionMaterialId ?? null,
       mainSupplierCode: p.productionMaterialId ? p.mainSupplierCode ?? null : null,
     }));
@@ -1250,6 +1265,11 @@ export const PurchaseOrderNew = () => {
                       <span className="truncate text-[length:var(--fs-12)] text-[color:var(--fg-muted)]">
                         {l.materialName || 'No description'}
                       </span>
+                      {l.soSourceLabel && (
+                        <span className="truncate text-[length:var(--fs-12)] font-semibold text-[color:var(--fg-muted)]">
+                          {l.soSourceLabel}
+                        </span>
+                      )}
                     </span>
                     <span className="flex shrink-0 flex-col items-end gap-0.5">
                       <span className={styles.previewPrice}>{fmtRm(lineTotalSen, currency)}</span>
@@ -1276,7 +1296,7 @@ export const PurchaseOrderNew = () => {
               >
                 {/* Card header — Line N · category badge · line total · remove */}
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--space-3)' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', minWidth: 0 }}>
                     <button
                       type="button"
                       onClick={() => toggleLineCollapsed(l.rid)}
@@ -1306,6 +1326,11 @@ export const PurchaseOrderNew = () => {
                         color: 'var(--c-burnt)',
                       }}>
                         {categoryLabel}
+                      </span>
+                    )}
+                    {l.soSourceLabel && (
+                      <span className="min-w-0 truncate text-[length:var(--fs-12)] font-semibold text-[color:var(--fg-muted)]" title={l.soSourceLabel}>
+                        {l.soSourceLabel}
                       </span>
                     )}
                   </div>
