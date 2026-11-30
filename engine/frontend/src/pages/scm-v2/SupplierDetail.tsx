@@ -45,6 +45,7 @@ import {
   useCreateBindingsBatch,
   useUpdateBinding,
   useDeleteBinding,
+  useDeleteBindings,
   useSetCostAnchor,
   useBindingPriceHistory,
   useScheduleBindingPrice,
@@ -1035,6 +1036,69 @@ const CellStop = ({ children }: { children: React.ReactNode }) => (
 
 const bindingRowKey = (b: BindingRow) => b.id;
 
+function useBindingBulkDelete(supplierId: string, bindings: BindingRow[]) {
+  const askConfirm = useConfirm();
+  const notify = useNotify();
+  const removeMany = useDeleteBindings();
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+
+  const liveSelectedIds = useMemo(
+    () => bindings.filter((binding) => selectedIds.has(binding.id)).map((binding) => binding.id),
+    [bindings, selectedIds],
+  );
+
+  const handleBulkDelete = async () => {
+    const count = liveSelectedIds.length;
+    const isConfirmed = await askConfirm({
+      title: `Remove ${count} SKU mapping${count === 1 ? '' : 's'}?`,
+      body: 'Mappings already used on a purchase order are kept.',
+      confirmLabel: 'Remove',
+      danger: true,
+    });
+    if (!isConfirmed) return;
+    const { failures } = await removeMany.mutateAsync({ supplierId, bindingIds: liveSelectedIds });
+    setSelectedIds(new Set(failures.map((failure) => failure.id)));
+    if (failures.length > 0) {
+      notify({
+        title: `${count - failures.length} removed, ${failures.length} kept`,
+        body: failures[0]?.message ?? '',
+        tone: 'info',
+      });
+    }
+  };
+
+  const selectable = {
+    selectedKeys: selectedIds,
+    checkboxOnly: true,
+    onToggle: (bindingId: string) => setSelectedIds((previous) => {
+      const next = new Set(previous);
+      if (next.has(bindingId)) next.delete(bindingId); else next.add(bindingId);
+      return next;
+    }),
+    onToggleAll: (bindingIds: string[], isAllSelected: boolean) => setSelectedIds((previous) => {
+      const next = new Set(previous);
+      for (const bindingId of bindingIds) {
+        if (isAllSelected) next.delete(bindingId); else next.add(bindingId);
+      }
+      return next;
+    }),
+  };
+
+  const toolbar = liveSelectedIds.length > 0 ? (
+    <Button
+      variant="danger"
+      icon={<Trash2 {...SM_ICON} />}
+      disabled={removeMany.isPending}
+      // useDeleteBindings' onError already shows the failure dialog.
+      onClick={() => { handleBulkDelete().catch(() => undefined); }}
+    >
+      {removeMany.isPending ? 'Removing…' : `Delete ${liveSelectedIds.length} selected`}
+    </Button>
+  ) : null;
+
+  return { selectable, toolbar };
+}
+
 /** Leading columns shared by all three binding grids. */
 function bindingHeadColumns(
   supplierId: string,
@@ -1169,6 +1233,7 @@ const DefaultSkuMappingsTable = ({
   const update = useUpdateBinding();
   const remove = useDeleteBinding();
   const setAnchor = useSetCostAnchor();
+  const bulkDelete = useBindingBulkDelete(supplierId, bindings);
 
   const columns = useMemo<GridColumn<BindingRow>[]>(() => [
     ...bindingHeadColumns(supplierId, update),
@@ -1198,6 +1263,8 @@ const DefaultSkuMappingsTable = ({
       rowKey={bindingRowKey}
       searchPlaceholder="Search mappings…"
       onRowDoubleClick={onEdit}
+      selectable={bulkDelete.selectable}
+      toolbar={bulkDelete.toolbar}
       groupBanner={false}
       emptyMessage="No SKU mappings yet for this supplier."
     />
@@ -1239,6 +1306,7 @@ const SofaSkuMappingsTable = ({
   const update = useUpdateBinding();
   const remove = useDeleteBinding();
   const setAnchor = useSetCostAnchor();
+  const bulkDelete = useBindingBulkDelete(supplierId, bindings);
   const [selectedTier, setSelectedTier] = useState<'P1' | 'P2' | 'P3'>('P2');
 
   // Read seat-heights from the master maintenance config (Products Maintenance
@@ -1334,6 +1402,8 @@ const SofaSkuMappingsTable = ({
         rowKey={bindingRowKey}
         searchPlaceholder="Search mappings…"
         onRowDoubleClick={onEdit}
+        selectable={bulkDelete.selectable}
+        toolbar={bulkDelete.toolbar}
         groupBanner={false}
         emptyMessage="No SKU mappings yet for this supplier."
       />
@@ -1362,6 +1432,7 @@ const BedframeSkuMappingsTable = ({
   const update = useUpdateBinding();
   const remove = useDeleteBinding();
   const setAnchor = useSetCostAnchor();
+  const bulkDelete = useBindingBulkDelete(supplierId, bindings);
 
   const columns = useMemo<GridColumn<BindingRow>[]>(() => [
     ...bindingHeadColumns(supplierId, update),
@@ -1401,6 +1472,8 @@ const BedframeSkuMappingsTable = ({
       rowKey={bindingRowKey}
       searchPlaceholder="Search mappings…"
       onRowDoubleClick={onEdit}
+      selectable={bulkDelete.selectable}
+      toolbar={bulkDelete.toolbar}
       groupBanner={false}
       emptyMessage="No SKU mappings yet for this supplier."
     />
