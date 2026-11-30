@@ -688,7 +688,7 @@ function ProjectGroupSection({
     const merged: Record<string, LineStatus> = {};
     for (const r of lines ?? []) {
       const stock = r.lineStock ?? { stock: null, incomingPo: null, eta: null };
-      merged[r.soItemId] = { ...stock, steps: trails[r.soItemId]?.steps ?? [] };
+      merged[r.soItemId] = { ...stock, steps: r.soItemId in trails ? trails[r.soItemId].steps : [] };
     }
     return merged;
   }, [lines, trails]);
