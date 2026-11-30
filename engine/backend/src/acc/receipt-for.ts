@@ -18,7 +18,7 @@ export function instalmentText(parts: readonly InstalmentPart[]): string | null 
 }
 
 /** The instalments an order payment lands in (see the header). A payment past every instalment lands in none. */
-export function instalmentsOfPayment(view: BillingView, payments: readonly OrderPayment[], paymentId: string): InstalmentPart[] {
+export function instalmentsOfPayment(view: BillingView, payments: readonly OrderPayment[], paymentId: string, autocountSen = 0): InstalmentPart[] {
   const insts = [...view.instalments].sort((a, b) => a.seq - b.seq);
   const room = insts.map((i) => {
     const before = !i.bill && i.billedBeforeGoLive;
@@ -39,8 +39,9 @@ export function instalmentsOfPayment(view: BillingView, payments: readonly Order
     }
     return out;
   };
-  /* AutoCount's money the instalments it invoiced do not hold goes first: it was paid before any order payment here. */
-  fill(Math.max(0, view.paidBeforeGoLiveSen - heldBefore), false);
+  /* AutoCount's money the instalments it invoiced do not hold goes first: it was paid before any order payment here. An
+     order with no renovation contract brings its own (so_autocount_received, 0403) as `autocountSen`. */
+  fill(Math.max(0, view.paidBeforeGoLiveSen - heldBefore) + Math.max(0, autocountSen), false);
   const ordered = payments.filter((p) => p.amountSen > 0)
     .sort((a, b) => String(a.paidAt ?? '').localeCompare(String(b.paidAt ?? '')) || String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')) || a.id.localeCompare(b.id));
   for (const p of ordered) {
@@ -75,6 +76,8 @@ export async function withInstalments<T extends { payment_source?: unknown; paym
     const { data, error } = await sb.from('mfg_sales_order_payments').select('id, so_doc_no, amount_sen, paid_at, created_at')
       .eq('company_id', companyId).in('so_doc_no', [...views.keys()]);
     if (error) throw new Error(error.message);
+    const ac = await sb.from('so_autocount_received').select('so_doc_no, received_sen').in('so_doc_no', [...views.keys()]);
+    const autocountOf = new Map<string, number>(((ac.error ? [] : ac.data) ?? []).map((x: Record<string, unknown>) => [String(x.so_doc_no), Number(x.received_sen ?? 0)]));
     const paysOf = new Map<string, OrderPayment[]>();
     for (const p of (data ?? []) as Array<Record<string, unknown>>) {
       const doc = String(p.so_doc_no);
@@ -85,7 +88,7 @@ export async function withInstalments<T extends { payment_source?: unknown; paym
       if (!view || view.instalments.length === 0) return { ...r, instalment: null };
       const parts = String(r.payment_source ?? '') === 'SIPAY'
         ? (r.sales_invoice_id ? instalmentOfInvoice(view, String(r.sales_invoice_id)) : [])
-        : instalmentsOfPayment(view, paysOf.get(view.soDocNo) ?? [], String(r.payment_id ?? ''));
+        : instalmentsOfPayment(view, paysOf.get(view.soDocNo) ?? [], String(r.payment_id ?? ''), autocountOf.get(view.soDocNo) ?? 0);
       return { ...r, instalment: instalmentText(parts) };
     });
   } catch (e) {
