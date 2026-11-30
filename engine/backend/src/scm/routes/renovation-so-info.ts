@@ -302,7 +302,9 @@ renovationSoInfo.put('/:docNo', async (c: C) => {
      made every VO saved from the SO page fail on a contract. */
   const read = readRenovationBlock(body);
   const input = so.so_kind === 'STANDARD' ? read : { ...read, roomSections: null };
-  const problems = renovationSoProblems(input, { customerName: so.debtor_name ?? '', phone: so.phone ?? '', address1: so.address1 ?? '' });
+  const isPhoneNeverSaved = (so.phone ?? '').trim() === '';
+  const problems = renovationSoProblems(input, { customerName: so.debtor_name ?? '', phone: so.phone ?? '', address1: so.address1 ?? '' })
+    .filter((problem) => !(isPhoneNeverSaved && problem.field === 'Phone number'));
   if (problems.length) return c.json({ error: 'validation_failed', problems }, 422);
   const r = await applyRenovationSoInfo(db, docNo, input, {
     companyId: activeCompanyId(c) ?? so.company_id, companySql: activeCompanySql(c, 'p.company_id'),
