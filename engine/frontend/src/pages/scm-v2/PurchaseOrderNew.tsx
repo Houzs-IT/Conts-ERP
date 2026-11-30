@@ -32,6 +32,7 @@ import {
   useSuppliers,
   useSupplierDetail,
   useSuppliersForMaterial,
+  useSupplierIdsForMaterials,
   useFetchSupplierDetail,
   type BindingRow,
   type SupplierDetail,
@@ -45,6 +46,7 @@ import { readScmHandoff, removeScmHandoff, writeScmHandoff } from '../../lib/scm
 import { bindMaterialsTo, formPickOfProduction, mainSupplierHolding, type ProductionPick } from './renovation-po-from-production';
 import { rematchLinesToCreditor } from './po-creditor-rematch';
 import { CreditorRematchSummary } from './CreditorRematchSummary';
+import { creditorIdsForLines } from './po-creditor-options';
 import { useMfgProducts, useMaintenanceConfig, useSpecialAddons, mfgCategoryLabel } from '../../vendor/scm/lib/mfg-products-queries';
 import { activeOptions, maintPickerValues, fmtMoneySen } from '@2990s/shared';
 import { useFabricTrackings, fabricOptionLabel } from '../../vendor/scm/lib/fabric-queries';
@@ -203,8 +205,19 @@ export const PurchaseOrderNew = () => {
   const bindings        = useMemo(() => supplierDetail.data?.bindings ?? [], [supplierDetail.data?.bindings]);
   const currency        = supplier?.currency ?? 'MYR';
   const creditorOptions = useMemo(
-    () => sortByText(suppliers.data ?? []).map((s) => ({ value: s.id, label: `${s.code} · ${s.name}` })),
-    [suppliers.data],
+  const transferredItemCodes = useMemo(
+    () => [...new Set(lines.filter((line) => line.soItemId && line.itemCode).map((line) => line.itemCode))].sort(),
+    [lines],
+  );
+  const supplierIdsPerTransferredItem = useSupplierIdsForMaterials('mfg_product', transferredItemCodes);
+  const allowedCreditorIds = useMemo(
+    () => creditorIdsForLines(supplierIdsPerTransferredItem, supplierId),
+    [supplierIdsPerTransferredItem, supplierId],
+  );
+    () => sortByText(suppliers.data ?? [])
+      .filter((s) => !allowedCreditorIds || allowedCreditorIds.has(s.id))
+      .map((s) => ({ value: s.id, label: `${s.code} · ${s.name}` })),
+    [suppliers.data, allowedCreditorIds],
   );
   const warehouseOptions = useMemo(
     () => sortByText(warehouses.data ?? []).map((w) => ({ value: w.id, label: w.code })),
