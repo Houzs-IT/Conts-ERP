@@ -12,7 +12,7 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock("../../vendor/scm/lib/production-order-queries", () => ({
-  useRawSkus: () => ({ data: [{ code: "DOR-KNK-003", name: "Shellac Plywood" }], isSuccess: true }),
+  useRawSkus: () => ({ data: { skus: [{ code: "DOR-KNK-003", name: "Shellac Plywood" }], total: 1, more: false }, isSuccess: true, isFetching: false }),
   useRequestMore: () => ({ mutateAsync: h.request, isPending: false }),
   useReturnStock: () => ({ mutate: h.back, isPending: false }),
   useMaterialStatus: () => ({ data: h.statuses }),

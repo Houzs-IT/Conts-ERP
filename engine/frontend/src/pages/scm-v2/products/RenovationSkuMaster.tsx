@@ -10,10 +10,12 @@ import { useMemo, useState } from 'react';
 import { Plus, Ruler, Search, Settings2, Truck, Upload, X } from 'lucide-react';
 import { Button } from '../../../components/Button';
 import { DataTable } from '../../../components/DataTable';
+import { Pagination } from '../../../components/Pagination';
 import { RowActionsMenu } from '../../../components/RowActionsMenu';
 import { useDebouncedValue } from '../../../vendor/scm/lib/hooks';
 import { useNotify } from '../../../vendor/scm/components/NotifyDialog';
 import {
+  SKU_MASTER_PAGE_SIZE,
   useRenovationSkus,
   useUpdateMfgProductCatalog,
   type MfgCategory,
@@ -48,8 +50,15 @@ export function RenovationSkuMaster({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [unitsOpen, setUnitsOpen] = useState(false);
 
-  const q = useRenovationSkus({ group, sub, search: debounced.trim() || undefined });
-  const rows = q.data ?? null;
+  const searchTerm = debounced.trim();
+  const filterKey = `${group ?? ''}|${sub ?? ''}|${searchTerm}`;
+  const [pageState, setPageState] = useState({ filterKey, page: 1 });
+  const page = pageState.filterKey === filterKey ? pageState.page : 1;
+  const setPage = (nextPage: number): void => setPageState({ filterKey, page: nextPage });
+
+  const q = useRenovationSkus({ group, sub, search: searchTerm || undefined, page });
+  const rows = q.data?.products ?? null;
+  const total = q.data?.total ?? 0;
   const showCost = useMemo(() => (rows ?? []).some((r) => 'mainCostSen' in r), [rows]);
   const { label: subLabel, uomPrint } = useRenovationCatalog();
   const notify = useNotify();
@@ -77,7 +86,7 @@ export function RenovationSkuMaster({
   // eslint-disable-next-line react-hooks/exhaustive-deps -- setStatus only reads the stable mutate and notify
   ], [showCost, subLabel, uomPrint]);
   const openRow = openId ? (rows ?? []).find((r) => r.id === openId) ?? null : null;
-  const count = rows ? `${rows.length} SKU${rows.length === 1 ? '' : 's'}` : 'Loading…';
+  const count = q.data ? `${total.toLocaleString('en-MY')} SKU${total === 1 ? '' : 's'}` : 'Loading…';
 
   return (
     <div className="space-y-3">
@@ -123,13 +132,16 @@ export function RenovationSkuMaster({
         mobileCard={{ primary: 'name', cells: ['code', 'group', 'sub', 'uom', 'main', 'status'], labels: 'top', badge: 'status', subtitle: 'code' }}
         exportName="sku-master"
         rows={rows}
-        loading={q.isLoading}
+        loading={q.isLoading || q.isPlaceholderData}
         error={q.error ? (q.error instanceof Error ? q.error.message : 'Could not load the SKUs.') : null}
         emptyLabel={group || sub || debounced ? 'No SKUs match.' : 'No SKUs yet. Use New SKU or Import SKUs.'}
         getRowKey={(r) => r.id}
         columns={columns}
         onRowClick={onOpenSuppliers}
       />
+      {total > SKU_MASTER_PAGE_SIZE && (
+        <Pagination page={page} perPage={SKU_MASTER_PAGE_SIZE} total={total} onPageChange={setPage} />
+      )}
 
       {newOpen && (
         <RenovationNewSku

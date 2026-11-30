@@ -307,16 +307,23 @@ export function useMfgProductSearch(opts: { search: string; category?: string; e
 /* Renovation SKU Master (Conts): every status (a photo-group SKU waits INACTIVE
    for its photo), with the primary photo and the default PO party. Its own
    cache key and never stale, so the SO/PO pickers' lean list is untouched. */
-export function useRenovationSkus(opts: { group?: string | null; sub?: string | null; search?: string }) {
+export const SKU_MASTER_PAGE_SIZE = 100;
+export type RenovationSkuPage = { products: MfgProductRow[]; total: number };
+export function useRenovationSkus(opts: { group?: string | null; sub?: string | null; search?: string; page?: number }) {
   return useQuery({
-    queryKey: ['mfg-products', activeCompanyKey(), 'renovation', opts.group ?? 'all', opts.sub ?? 'all', opts.search ?? ''],
-    queryFn: async ({ signal }) => {
+    queryKey: ['mfg-products', activeCompanyKey(), 'renovation', opts.group ?? 'all', opts.sub ?? 'all', opts.search ?? '', opts.page ?? 'all'],
+    queryFn: async ({ signal }): Promise<RenovationSkuPage> => {
       const params = new URLSearchParams({ status: 'all', withPhotos: '1', withMain: '1' });
+      if (opts.page != null) {
+        params.set('limit', String(SKU_MASTER_PAGE_SIZE));
+        params.set('offset', String((opts.page - 1) * SKU_MASTER_PAGE_SIZE));
+        params.set('withTotal', '1');
+      }
       if (opts.group) params.set('group', opts.group);
       if (opts.sub) params.set('sub', opts.sub);
       if (opts.search) params.set('search', opts.search);
-      const res = await authedFetch<{ products: MfgProductRow[] }>(`/mfg-products?${params.toString()}`, { signal });
-      return res.products;
+      const res = await authedFetch<{ products: MfgProductRow[]; total?: number }>(`/mfg-products?${params.toString()}`, { signal });
+      return { products: res.products, total: res.total ?? res.products.length };
     },
     placeholderData: keepPreviousData,
     retry: retryUnlessClientError,
