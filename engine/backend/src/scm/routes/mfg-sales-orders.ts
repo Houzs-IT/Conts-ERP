@@ -1746,6 +1746,14 @@ mfgSalesOrders.get('/:docNo', async (c) => {
   const paidOnInvoicesSen = invRec.ok ? invRec.sen.get(docNo) ?? 0 : 0;
   const paidInputs = soPaidInputsOf(h.data as Record<string, unknown>, paidLedgerSen, depositInLedger, paidOnInvoicesSen);
   const paidSenTotal = soPaidSen(paidInputs);
+  /* Conts: what AutoCount collected on an order with no renovation contract (0403; chew, 30 Nov 2026). The page shows it
+     as paid before go-live beside the payments; a contract's comes with its billing view instead. */
+  let autocountReceivedSen: number | null = null;
+  {
+    const { data: ar, error: arErr } = await sb.from('so_autocount_received').select('received_sen').eq('so_doc_no', docNo).maybeSingle();
+    if (arErr) console.error('[so-detail] AutoCount collection read failed:', docNo, arErr.message);
+    else if (ar) autocountReceivedSen = Number((ar as { received_sen: number }).received_sen);
+  }
   /* SO amendment gate (port of 2990 110a472 — flags only, no 409 change).
      `amendment_eligible` tells the frontend that direct edits here must instead
      go through the amendment request flow: the SO IS processing-locked (already
@@ -1833,6 +1841,7 @@ mfgSalesOrders.get('/:docNo', async (c) => {
     paid_outside_ledger_sen: paidSenTotal - paidLedgerSen - paidOnInvoicesSen,
     /* Receipts taken on this order's live invoices, inside paid_sen_total; the print lists them as their own rows. */
     paid_on_invoices_sen: paidOnInvoicesSen,
+    autocount_received_sen: autocountReceivedSen,
     /* SIGNED (owner 2026-08-16) — negative = over-collected, painted red by the
        detail page, the mobile detail and the SO print. The write-back keeps the
        CLAMPED `soOutstandingSen`: a screen can say "you hold RM 250 of his
