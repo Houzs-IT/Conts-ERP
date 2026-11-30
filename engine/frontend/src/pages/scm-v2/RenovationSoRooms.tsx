@@ -19,7 +19,7 @@ import { ArrowDown, ArrowRightLeft, ArrowUp, GripVertical, LayoutGrid, Plus, Tra
 import { cn } from '../../lib/utils';
 import { RenovationLineHead, renovationLineStyles } from '../../vendor/scm/components/renovationSoLineCompact';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
-import { generateRooms, moveRoom, nextRoomName, placeRows, renameRoom, type DropPlace } from '../renovation/roomSections';
+import { generateRooms, groupRoomRows, moveRoom, nextRoomName, renameRoom, type DropPlace } from '../renovation/roomSections';
 
 /** One line: its key, its saved room, and how to draw it given its number in the order shown (0-based).
  *  In compact mode `move` is the line's move button, for the row to place among its own buttons. */
@@ -141,8 +141,7 @@ export function RenovationSoRooms({ rooms, onRoomsChange, rows, onRowRoom, onRow
     <div className="mx-1 my-1 flex h-9 items-center justify-center rounded-md border-[1.5px] border-dashed border-primary bg-primary-soft text-[12px] font-semibold text-primary">Drop here</div>
   );
   const confirm = useConfirm();
-  const placed = placeRows(rooms, rows);
-  const shown = placed.rooms;
+  const { rooms: shown, groups, lineNumberOf } = groupRoomRows(rooms, rows);
   /* Choosing or changing the layout adds its rooms straight away (owner, 5 Nov 2026); rooms already here stay. */
   const layoutKey = roomLayoutKey(layout);
   const seenLayout = useRef(layoutKey);
@@ -158,16 +157,7 @@ export function RenovationSoRooms({ rooms, onRoomsChange, rows, onRowRoom, onRow
     if (r.added.length > 0) onRoomsChange(r.rooms);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the layout is the trigger
   }, [layoutKey, savedLayoutKey]);
-  /* Within a room, grouped lines (locked ones) come first, each group together; the rest keep their order. */
-  const groups = shown.map((room) => {
-    const inRoom = rows.filter((r) => placed.roomOf[r.key] === room);
-    const labels = [...new Set(inRoom.map((r) => r.group).filter((g): g is string => !!g))];
-    return { room, rows: [...labels.flatMap((l) => inRoom.filter((r) => r.group === l)), ...inRoom.filter((r) => !r.group)] };
-  });
-  /* Line numbers in the order shown, across rooms. */
-  const numberOf = new Map<string, number>();
-  let n = 0;
-  for (const g of groups) for (const r of g.rows) numberOf.set(r.key, n++);
+  const displayIndexOf = (rowKey: string): number => (lineNumberOf.get(rowKey) ?? 1) - 1;
 
   const generate = async () => {
     if (!layout) return;
@@ -255,7 +245,7 @@ export function RenovationSoRooms({ rooms, onRoomsChange, rows, onRowRoom, onRow
             const move = !disabled ? <MoveLine inline rooms={shown} current={g.room} onMove={(room) => onRowRoom(row.key, room)} /> : undefined;
             const slotBefore = dropTarget?.key === row.key && dropTarget.place === 'before' && dropSlot;
             const slotAfter = dropTarget?.key === row.key && dropTarget.place === 'after' && dropSlot;
-            const rendered = row.render(numberOf.get(row.key) ?? 0, move);
+            const rendered = row.render(displayIndexOf(row.key), move);
             if (!canDragRows) return <div key={row.key}>{divider}{rendered}</div>;
             return (
               <div key={row.key}>
@@ -300,7 +290,7 @@ export function RenovationSoRooms({ rooms, onRoomsChange, rows, onRowRoom, onRow
               {divider}
               <div className="relative">
                 {!disabled && <MoveLine rooms={shown} current={g.room} onMove={(room) => onRowRoom(row.key, room)} />}
-                {row.render(numberOf.get(row.key) ?? 0)}
+                {row.render(displayIndexOf(row.key))}
               </div>
             </div>
           );
