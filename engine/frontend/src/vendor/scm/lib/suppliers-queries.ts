@@ -699,7 +699,6 @@ export function useSuppliersForMaterial(kind: MaterialKind | null, code: string 
   });
 }
 
-/* ═══════════════════════════════════════════════════════════════════════
 export function useSupplierIdsForMaterials(kind: MaterialKind, codes: readonly string[]): ReadonlyArray<readonly string[]> | null {
   const results = useQueries({
     queries: codes.map((code) => ({
@@ -716,6 +715,7 @@ export function useSupplierIdsForMaterials(kind: MaterialKind, codes: readonly s
   return results.map((result) => (result.data?.bindings ?? []).map((binding) => binding.supplier.id));
 }
 
+/* ═══════════════════════════════════════════════════════════════════════
    HOUZS VENDOR — Purchase-Order hooks block (source lines 419-875), copied
    verbatim. The Suppliers slice cut the file at useSuppliersForMaterial;
    the 4 PO pages need these PO + SO-driven + GRN/PI-picker hooks. The

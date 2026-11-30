@@ -205,7 +205,6 @@ export const PurchaseOrderNew = () => {
   const supplier        = supplierDetail.data?.supplier ?? null;
   const bindings        = useMemo(() => supplierDetail.data?.bindings ?? [], [supplierDetail.data?.bindings]);
   const currency        = supplier?.currency ?? 'MYR';
-  const creditorOptions = useMemo(
   const transferredItemCodes = useMemo(
     () => [...new Set(lines.filter((line) => line.soItemId && line.itemCode).map((line) => line.itemCode))].sort(),
     [lines],
@@ -215,6 +214,7 @@ export const PurchaseOrderNew = () => {
     () => creditorIdsForLines(supplierIdsPerTransferredItem, supplierId),
     [supplierIdsPerTransferredItem, supplierId],
   );
+  const creditorOptions = useMemo(
     () => sortByText(suppliers.data ?? [])
       .filter((s) => !allowedCreditorIds || allowedCreditorIds.has(s.id))
       .map((s) => ({ value: s.id, label: `${s.code} · ${s.name}` })),
