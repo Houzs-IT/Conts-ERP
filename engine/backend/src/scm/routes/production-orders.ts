@@ -468,13 +468,13 @@ const clampedInt = (raw: string | undefined, fallback: number, max: number): num
 async function boundCodesMatching(sb: Variables['supabase'], companyId: number, term: string): Promise<{ codes: string[]; error: string | null }> {
   const { data: matchedSuppliers, error: supplierError } = await scopeToCompanyId(sb.from('suppliers').select('id').or(`code.ilike.%${term}%,name.ilike.%${term}%`), companyId).limit(RAW_SKU_MAX_BINDING_MATCHES);
   if (supplierError) return { codes: [], error: supplierError.message };
-  const supplierIds = ((matchedSuppliers ?? []) as Array<{ id: string }>).map((s) => s.id);
+  const supplierIds = (matchedSuppliers as Array<{ id: string }>).map((s) => s.id);
   const bindingTerms = [`supplier_sku.ilike.%${term}%`, ...(supplierIds.length > 0 ? [`supplier_id.in.${pgrestInList(supplierIds)}`] : [])];
   const { data: matchedBindings, error: bindingError } = await scopeToCompanyId(
     sb.from('supplier_material_bindings').select('item_code').eq('material_kind', 'mfg_product').or(bindingTerms.join(',')), companyId,
   ).order('item_code').limit(RAW_SKU_MAX_BINDING_MATCHES);
   if (bindingError) return { codes: [], error: bindingError.message };
-  return { codes: [...new Set(((matchedBindings ?? []) as Array<{ item_code: string }>).map((b) => b.item_code))], error: null };
+  return { codes: [...new Set((matchedBindings as Array<{ item_code: string }>).map((b) => b.item_code))], error: null };
 }
 
 export async function rawSkusHandler(c: Context<{ Bindings: Env; Variables: Variables }>): Promise<Response> {
@@ -495,7 +495,7 @@ export async function rawSkusHandler(c: Context<{ Bindings: Env; Variables: Vari
   }
   const { data, count, error } = await query.order('code').range(0, limit);
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
-  const rows = (data ?? []) as Array<{ code: string; name: string | null; uom: string | null }>;
+  const rows = data as Array<{ code: string; name: string | null; uom: string | null }>;
   const skus = rows.slice(0, limit);
 
   const { data: binds, error: bindErr } = await readMfgProductBindings<{ item_code: string; supplier_id: string; supplier_sku: string | null }>(sb, {

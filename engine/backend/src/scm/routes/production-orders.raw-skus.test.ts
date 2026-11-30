@@ -22,13 +22,14 @@ const callRawSkus = async (query: string) => {
       { id: 'b1', item_code: 'NAIL-1', supplier_id: 's1', supplier_sku: 'AC-NAIL', material_kind: 'mfg_product', is_main_supplier: true, company_id: 1 },
     ],
   });
-  const app = new Hono();
+  type RawSkusContext = Parameters<typeof rawSkusHandler>[0];
+  const app = new Hono<{ Variables: { supabase: unknown; companyId: number } }>();
   app.use('*', async (c, next) => {
-    c.set('companyId' as never, 1 as never);
-    c.set('supabase' as never, sb as never);
+    c.set('companyId', 1);
+    c.set('supabase', sb);
     await next();
   });
-  app.get('/raw-skus', rawSkusHandler);
+  app.get('/raw-skus', (c) => rawSkusHandler(c as unknown as RawSkusContext));
   const response = await app.request(`/raw-skus${query}`);
   return { status: response.status, body: (await response.json()) as { skus: Array<{ code: string; suppliers: Array<{ code: string }> }>; total: number; more: boolean } };
 };
