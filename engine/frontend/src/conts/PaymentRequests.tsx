@@ -5,11 +5,12 @@
 //   a staff claim      a person's own spending with no float behind it, paid back by transfer (Claim to me).
 // Waiting ones come first, oldest first. Two ways to pay:
 //   Make voucher     opens the New voucher form filled in from one or several ticked (any payees, requests and claims
-//                    together), where finance chooses each line's account (a claim's comes from its check); each line
-//                    remembers what it pays;
+//                    together), where finance chooses each line's account (Apply to all sets every line); each line
+//                    remembers what it pays, and a claim handed in is checked by its voucher (chew, 30 Nov 2026);
 //   Make AP invoice  (requests only) opens the New AP invoice form filled in, one per request (a deposit's is its
 //                    quotation), where finance chooses the supplier and the accounts; paid on the Payment voucher page.
-// Finance also checks a claim (its accounts), rejects with a reason, or closes a request paid short.
+// Finance also rejects with a reason, or closes a request paid short. A claim has no Check of its own: its accounts are
+// chosen on the voucher (chew, 30 Nov 2026: 选account的动作本来就应该是在pv 还是ap invoice).
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { PageHeader } from "../components/Layout";
@@ -17,13 +18,12 @@ import { Button } from "../components/Button";
 import { DataTable, type Column } from "../components/DataTable";
 import { TabStrip } from "../components/TabStrip";
 import { usePrompt } from "../vendor/scm/components/PromptDialog";
-import { useChoice } from "../vendor/scm/components/ChoiceDialog";
 import { useAuth } from "../auth/AuthContext";
 import {
   REQUEST_STATUS, RECEIPT_STATUS, financeReceiptFileUrl, pettyPath, requestFileUrl, requestStatusNote, requestsPath, useFinanceAction, useFinanceReceipts,
   usePaymentRequests, type PaymentRequest, type Receipt,
 } from "./claimsQueries";
-import { FileButtons, Money, usePettyOptions } from "./ClaimsParts";
+import { FileButtons, Money } from "./ClaimsParts";
 import { recoveryOpen, recoveryUnits } from "./ownerRecovery";
 import { useLineDepartmentLabel } from "./SubDepartmentSelect";
 import type { ClaimsPrefill } from "../pages/scm-v2/PaymentVoucherNew";
@@ -40,8 +40,8 @@ const canVoucher = (r: PaymentRequest) => OPEN(r) && !r.apInvoice && !r.vouchers
 /** Make AP invoice: a payment while nothing pays it yet; a deposit while open or once paid (its quotation). Never a
  *  utility request: those are paid by voucher against their accrual (chew, 16 Nov 2026). */
 const canBill = (r: PaymentRequest) => !r.fromBills && !r.apInvoice && (r.type === "DEPOSIT" ? OPEN(r) || r.status === "PAID" : OPEN(r) && r.vouchers.every((v) => v.status === "CANCELLED"));
-/** A claim paid back now: checked, no voucher on it yet. */
-const claimPayable = (c: Receipt) => c.status === "CHECKED" && !c.paybackPvId;
+/** A claim paid back now: handed in or checked, no voucher on it yet (the voucher checks it; chew, 30 Nov 2026). */
+const claimPayable = (c: Receipt) => (c.status === "HANDED_IN" || c.status === "CHECKED") && !c.paybackPvId;
 
 /* The claims shown under each "Show" choice, beside the requests of that status. */
 const CLAIMS_SHOWN: Record<string, Receipt["status"][]> = {
@@ -121,10 +121,8 @@ export function PaymentRequests() {
   const lineSummary = (ls: Line[]) => ls.map((l) => [deptLabel(l), l.accountCode, l.description].filter(Boolean).join(" · ")).join("; ");
   /* The units (or jobs, projects) the lines are for, each once: a column of its own (chew, 20 Nov 2026). */
   const unitsOf = (r: Row) => [...new Set((r.kind === "request" ? r.q.lines : r.c.lines).map((l) => l.targetLabel).filter((x): x is string => !!x))].join(", ");
-  const opts = usePettyOptions();
   const act = useFinanceAction();
   const prompt = usePrompt();
-  const choose = useChoice();
   const navigate = useNavigate();
   const { can } = useAuth();
   const full = can("scm.payment_voucher.approve");
@@ -165,17 +163,6 @@ export function PaymentRequests() {
     const reason = await prompt({ title: `Close ${r.requestNo} as paid?`, body: "What is still owed will not be paid.", placeholder: "Why it is closed short", multiline: true, confirmLabel: "Close",
       validate: (v) => (v.trim() ? null : "Say why.") });
     if (reason != null) await run(`${requestsPath}/${r.id}/close`, { reason });
-  };
-  /* A claim is checked first: what each line was for, its account (as on Petty cash). */
-  const checkClaim = async (c: Receipt) => {
-    const accounts = opts.data?.expenseAccounts ?? [];
-    const lines = [];
-    for (const l of c.lines) {
-      const code = l.accountCode ?? await choose({ title: `What was ${l.description ?? c.vendorName ?? "this"} for?`, body: <Money sen={l.amountSen} />, options: accounts.map((a) => ({ value: a.code, label: `${a.code} ${a.name}` })) });
-      if (!code) return;
-      lines.push({ ...l, accountCode: code });
-    }
-    await run(`${pettyPath}/receipts/check`, { items: [{ id: c.id, lines }] });
   };
   const rejectClaim = async (c: Receipt) => {
     const reason = await prompt({ title: `Reject ${c.receiptNo}?`, placeholder: "Why", multiline: true, confirmLabel: "Reject", validate: (v) => (v.trim() ? null : "Say why, so the person knows.") });
@@ -245,7 +232,7 @@ export function PaymentRequests() {
         </span>
       ) : (
         <span>
-          {RECEIPT_STATUS[r.c.status]}
+          {r.c.status === "HANDED_IN" ? "Waiting for a voucher" : RECEIPT_STATUS[r.c.status]}
           {r.c.rejectReason && <span className="block text-xs text-ink-muted">{r.c.rejectReason}</span>}
           {r.c.overLimit && <span className="block text-xs text-err">Project over its limit</span>}
           {r.c.paybackPvId && <Link className="block text-xs underline" to={`/scm/payment-vouchers/${r.c.paybackPvId}`}>Voucher</Link>}
@@ -257,13 +244,13 @@ export function PaymentRequests() {
       render: (r) => {
         if (r.kind === "claim") {
           const c = r.c;
-          const voucher = full && claimPayable(c), checkable = edit && c.status === "HANDED_IN";
-          if (!voucher && !checkable) return null;
+          const voucher = full && claimPayable(c), rejectable = edit && c.status === "HANDED_IN";
+          if (!voucher && !rejectable) return null;
           return (
             <span style={actionGrid}>
               {voucher ? <Button className={slotBtn} disabled={act.isPending} onClick={() => openVoucher([r])}>Make voucher</Button> : <span />}
-              {checkable ? <Button className={slotBtn} variant="secondary" disabled={act.isPending} onClick={() => void checkClaim(c)}>Check</Button> : <span />}
-              {checkable ? <Button className={slotBtn} variant="secondary" disabled={act.isPending} onClick={() => void rejectClaim(c)}>Reject</Button> : <span />}
+              <span />
+              {rejectable ? <Button className={slotBtn} variant="secondary" disabled={act.isPending} onClick={() => void rejectClaim(c)}>Reject</Button> : <span />}
             </span>
           );
         }
@@ -288,7 +275,7 @@ export function PaymentRequests() {
       },
     },
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the actions read the latest options and permissions through closures
-  ], [full, edit, act.isPending, opts.data, deptLabel, tab]);
+  ], [full, edit, act.isPending, deptLabel, tab]);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -452,7 +439,7 @@ function OwnerRecovery({ r }: { r: Row }) {
             <span>{u.label}:</span>
             {rec ? <strong><Money sen={rec.amountSen} /></strong> : <span className="text-ink-muted">nothing</span>}
             {rec?.charged && <span className="text-xs text-ink-muted">charged to the owner (O2)</span>}
-            {rec && !rec.charged && <span className="text-xs text-ink-muted">charged to the owner once {r.kind === "request" ? "paid" : "checked"}</span>}
+            {rec && !rec.charged && <span className="text-xs text-ink-muted">charged to the owner once {r.kind === "request" ? "paid" : "its voucher is made"}</span>}
             {open && !rec?.charged && <Button variant="secondary" className="h-7" disabled={act.isPending} onClick={() => void set(unitId, u.label, u.sen, rec?.amountSen ?? null)}>{rec ? "Change" : "Owner pays back"}</Button>}
           </span>
         );

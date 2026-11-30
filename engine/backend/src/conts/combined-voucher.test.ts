@@ -24,7 +24,7 @@ const world = () => publicTablesOnly(fakeSb({
     payee_bank_name: 'Maybank', payee_account_no: '1234567890', payee_account_name: 'SITI' }],
   staff_receipt_lines: [{ id: 'RL1', receipt_id: 'R1', department: 'rental', unit_id: null, maintenance_issue_id: null, project_id: null, account_code: '601-0002', amount_sen: 1_500, description: 'Detergent', sort: 0 }],
   staff_bank_details: [], conts_employee_bank: [], conts_staff: [{ id: 'u-siti', full_name: 'Siti' }],
-  payment_vouchers: [], payment_voucher_lines: [], petty_cash_floats: [], ap_invoices: [], pv_allocations: [],
+  payment_vouchers: [], payment_voucher_lines: [], petty_cash_floats: [], ap_invoices: [], pv_allocations: [], staff_receipt_recoveries: [],
 }), ['conts_staff', 'conts_employee_bank']);
 
 const finance = (sb: ReturnType<typeof world>) => {
@@ -111,5 +111,29 @@ describe('a voucher made on the New voucher form from requests', () => {
     expect(sb.tables.staff_receipts[0].payback_pv_id).toBe('PV9');
     /* Q1 is on that draft now: a second voucher for it is refused. */
     expect(await checkClaimLinks(sb, CO, [{ paymentRequestId: 'Q1' }], 1)).toMatchObject({ ok: false, body: { message: expect.stringContaining('PV9') } });
+  });
+});
+
+/* A claim needs no Check of its own (chew, 30 Nov 2026: 选account的动作本来就应该是在pv 还是ap invoice): one handed in
+   goes on the voucher, which checks it, its owner recovery brought within the voucher's lines, and the account chosen
+   on the voucher carried back to the claim. */
+describe('a handed-in claim paid back by voucher', () => {
+  test('the voucher takes it, checks it and gives it its accounts', async () => {
+    const sb = world();
+    capture(sb);
+    sb.tables.staff_receipts.push({ id: 'R2', company_id: CO, receipt_no: 'CLM-2611-079', submitter_user_id: 'u-siti', float_id: null, status: 'HANDED_IN', payback_pv_id: null,
+      payee_bank_name: 'Hong Leong Bank', payee_account_no: '39550182723', payee_account_name: 'SITI', amount_sen: 400 });
+    sb.tables.staff_receipt_lines.push(
+      { id: 'RL2', receipt_id: 'R2', department: 'rental', unit_id: 'UNIT-D3807', maintenance_issue_id: null, project_id: null, account_code: null, amount_sen: 230, description: 'PASS KEY', sort: 0 },
+      { id: 'RL3', receipt_id: 'R2', department: 'rental', unit_id: 'UNIT-D2105', maintenance_issue_id: null, project_id: null, account_code: null, amount_sen: 170, description: 'PASS KEY', sort: 1 });
+    sb.tables.staff_receipt_recoveries.push({ receipt_id: 'R2', unit_id: 'UNIT-D3807', amount_sen: 500, adjustment_id: null });
+    const res = await post(finance(sb), { receiptIds: ['R2'], bankAccountCode: '310-0010', accounts: { RL2: '605-0001', RL3: '605-0001' } });
+    expect(res.status).toBe(201);
+    expect(sb.tables.staff_receipts[1]).toMatchObject({ status: 'CHECKED', payback_pv_id: 'PV1', checked_by: 'Chew' });
+    expect(sb.tables.staff_receipt_recoveries[0]).toMatchObject({ unit_id: 'UNIT-D3807', amount_sen: 230 });
+    expect(sb.tables.staff_receipt_lines.filter(l => l.receipt_id === 'R2').map(l => l.account_code)).toEqual(['605-0001', '605-0001']);
+    sb.tables.payment_vouchers[0]!.status = 'POSTED';
+    await afterVoucherPostedBestEffort(sb, 'PV1');
+    expect(sb.tables.staff_receipts[1].status).toBe('PAID_BACK');
   });
 });

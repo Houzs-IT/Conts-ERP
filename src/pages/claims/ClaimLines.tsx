@@ -175,7 +175,7 @@ export function LinesEditor({ lines, setLines, totalSen, department, recoverOn =
               <>
                 <label className={cx('inline-flex items-center gap-2 text-meta text-ink cursor-pointer select-none min-h-11 sm:min-h-0', SPAN_ALL)}>
                   <input type="checkbox" checked={!!l.recover} onChange={e => set(i, { recover: e.target.checked, recoverSen: null })} />
-                  The owner pays this back <span className="text-muted-ink">({recoverOn === 'checked' ? 'charged on the owner statement once finance checks it' : 'charged on the owner statement once finance pays'})</span>
+                  The owner pays this back <span className="text-muted-ink">({recoverOn === 'checked' ? 'charged on the owner statement once finance makes its voucher' : 'charged on the owner statement once finance pays'})</span>
                 </label>
                 {l.recover && (
                   <>
