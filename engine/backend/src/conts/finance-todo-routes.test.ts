@@ -36,7 +36,9 @@ const world = () => publicTablesOnly(fakeSb({
   ],
   suppliers: [{ id: 'S1', company_id: CO, name: 'ACE HARDWARE' }],
   staff_receipts: [
-    { id: 'C1', company_id: CO, receipt_no: 'CL-1', submitter_user_id: 'u-tech', float_id: null, amount_sen: 500, status: 'HANDED_IN', created_at: '2026-11-01T02:00:00Z', checked_at: null, payback_pv_id: null },
+    { id: 'C1', company_id: CO, receipt_no: 'CL-1', submitter_user_id: 'u-tech', float_id: 'F1', amount_sen: 500, status: 'HANDED_IN', created_at: '2026-11-01T02:00:00Z', checked_at: null, payback_pv_id: null },
+    /* A claim to me handed in is paid back by its voucher, no Check first (chew, 30 Nov 2026). */
+    { id: 'C4', company_id: CO, receipt_no: 'CL-4', submitter_user_id: 'u-tech', float_id: null, amount_sen: 500, status: 'HANDED_IN', created_at: '2026-11-01T02:00:00Z', checked_at: null, payback_pv_id: null },
     { id: 'C2', company_id: CO, receipt_no: 'CL-2', submitter_user_id: 'u-tech', float_id: null, amount_sen: 800, status: 'CHECKED', created_at: '2026-11-01T02:00:00Z', checked_at: '2026-11-01T03:00:00Z', payback_pv_id: null },
     { id: 'C3', company_id: CO, receipt_no: 'CL-3', submitter_user_id: 'u-tech', float_id: null, amount_sen: 800, status: 'CHECKED', created_at: '2026-11-01T02:00:00Z', checked_at: '2026-11-01T03:00:00Z', payback_pv_id: 'PV9' },
   ],
@@ -77,7 +79,7 @@ describe("Finance's To do", () => {
     expect(byRule.requests).toMatchObject({ title: 'Pay 1 payment request', detail: 'ACE HARDWARE', amountSen: 10_000 });
     expect(byRule.utilities).toMatchObject({ title: expect.stringMatching(/^Pay 1 utility bill due by /), amountSen: 5_000 });
     expect(byRule['claims-check']).toMatchObject({ title: 'Check 1 staff claim', detail: 'Handed in by Ah Wai' });
-    expect(byRule['claims-pay']).toMatchObject({ title: 'Pay back 1 staff claim', amountSen: 800 });
+    expect(byRule['claims-pay']).toMatchObject({ title: 'Pay back 2 staff claims', amountSen: 1300 });
     expect(byRule['pv-check']).toMatchObject({ title: 'Check 1 payment voucher', detail: 'Prepared by Daniel · LIM' });
     expect(byRule['ap-overdue']).toMatchObject({ title: 'Pay 1 overdue supplier bill', detail: 'AP-1 ACE HARDWARE', amountSen: 8_000 });
     expect(byRule['ap-due']).toBeUndefined();

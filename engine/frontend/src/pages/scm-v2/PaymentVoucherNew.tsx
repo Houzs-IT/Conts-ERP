@@ -334,6 +334,8 @@ export const PaymentVoucherNew = () => {
      supplier's currency (below). */
   const [currencyOverride, setCurrencyOverride]   = useState<string | null>(null);
   const [lines, setLines]                         = useState<DraftLine[]>([newLine()]);
+  /* Apply to all (chew, 30 Nov 2026: a claim over 12 units is one account): set on every line at once, each still changeable. */
+  const [allAccount, setAllAccount]               = useState('');
   /* Conts: each line opened from a payment request or claim, by line, what it pays (conts/combined-voucher.ts). */
   const [claimLinks, setClaimLinks]               = useState<Record<string, { paymentRequestId: string | null; staffReceiptId: string | null }>>({});
   /* Each Project line's project: its funding and side set the line's tag before the save. */
@@ -1072,6 +1074,14 @@ export const PaymentVoucherNew = () => {
               Description · Amount · tag. Account, then description, then
               amount stays the owner's typing order (2026-09-08), the same the
               AP invoice and Other Debtor bill keep; Tab follows the DOM. */}
+          {lines.length > 1 && (
+            <label className={styles.field} style={{ maxWidth: 420 }}>
+              <span className={styles.fieldLabel}>Account (apply to all lines)</span>
+              <AccountSelect accounts={accounts} value={allAccount} ariaLabel="Account for every line" className={styles.fieldInput}
+                placeholder="One account for every line — or choose per line"
+                onChange={(v) => { setAllAccount(v); if (v) setLines((ls) => ls.map((x) => ({ ...x, debitAccountCode: v }))); }} />
+            </label>
+          )}
           <div ref={linesBox}>
           {linesWide ? (
             <div style={{ overflowX: 'auto' }}>

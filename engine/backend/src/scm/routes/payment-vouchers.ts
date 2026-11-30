@@ -66,7 +66,7 @@ import { scopeToCompany, activeCompanyId, stampCompany, companyDocPrefix,
 import { hasHouzsPerm } from '../lib/houzs-perms';
 import { postNowHandler } from '../../conts/pv-post-now';
 import { afterVoucherCancelledBestEffort, afterVoucherPostedBestEffort, settleRequestsOfBillBestEffort } from "../../conts/claims-voucher-hooks";
-import { checkClaimLinks, linkClaimsToVoucher } from "../../conts/combined-voucher";
+import { checkClaimLinks, checkClaimsOnVoucher, linkClaimsToVoucher, whoOf } from "../../conts/combined-voucher";
 import { copyPapers, toVoucher } from "../../conts/copy-papers";
 import { syncFromVoucherBestEffort } from "../../conts/voucher-sync";
 import { normalizeCurrency, normalizeExchangeRate, masterRateForCurrency } from '../lib/fx';
@@ -953,7 +953,9 @@ export const createPaymentVoucherCore = async (c: any, body: Record<string, unkn
       await sb.from('payment_vouchers').update({ status: 'CANCELLED', updated_at: new Date().toISOString() }).eq('id', h.id).eq('status', 'DRAFT');
       return c.json({ error: 'already_vouchered', message: lost }, 409);
     }
-    /* What finance changed on the form goes back to them (chew, 16 Nov 2026). */
+    /* A handed-in claim is checked by its voucher (chew, 30 Nov 2026), then what finance changed on the form goes back
+       to them (chew, 16 Nov 2026). */
+    await checkClaimsOnVoucher(sb, h.id, [...new Set(claims.links.map((l) => l.staffReceiptId).filter((x): x is string => !!x))], whoOf(c));
     await syncFromVoucherBestEffort(sb, h.id);
     /* The papers handed in with them come onto the voucher (chew, 16 Nov 2026). */
     if (claimCo != null) {

@@ -105,12 +105,13 @@ describe("Payment requests", () => {
     expect(await screen.findByText("opened ACE Q1:500000")).toBeTruthy();
     expect(act).not.toHaveBeenCalled();
   });
-  it("a staff claim is on the list too: checked first, then paid by voucher with the requests (chew, 16 Nov 2026)", async () => {
+  it("a staff claim is on the list too, paid by voucher with the requests; no Check first (chew, 16 and 30 Nov 2026)", async () => {
     claims = [claim("HANDED_IN")];
     const { unmount } = render(<MemoryRouter><PaymentRequests /></MemoryRouter>);
     expect(screen.getByText("CLM-2611-001")).toBeTruthy();
-    expect(screen.getByText("Check")).toBeTruthy();
-    expect(screen.getAllByText("Make voucher")).toHaveLength(1);
+    expect(screen.queryByText("Check")).toBeNull();
+    expect(screen.getByText("Waiting for a voucher")).toBeTruthy();
+    expect(screen.getAllByText("Make voucher")).toHaveLength(2);
     unmount();
     claims = [claim("CHECKED")];
     const Probe = () => { const st = useLocation().state as { claimsPrefill?: { lines: Array<{ staffReceiptId?: string; accountCode?: string | null }> } } | null; return <div>{`opened ${st?.claimsPrefill?.lines.map((l) => `${l.staffReceiptId}:${l.accountCode}`).join(",")}`}</div>; };
