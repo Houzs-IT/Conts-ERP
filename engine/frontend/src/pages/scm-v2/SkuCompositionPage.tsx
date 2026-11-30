@@ -117,7 +117,7 @@ export function SkuCompositionPage() {
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-3">
         <StatCard pending={pending} {...failed} label="With a composition" value={withC.length.toLocaleString("en-MY")} subtitle="SKUs that bring their materials" rail="bg-primary" />
         <StatCard pending={pending} {...failed} label="No composition" value={without.length.toLocaleString("en-MY")} subtitle="SKUs still picked by hand" rail="bg-warning-text" />
-        <StatCard pending={pending} {...failed} label="Raw materials in use" value={new Set(all.map((r) => r.material_code)).size.toLocaleString("en-MY")} subtitle={`Of ${(materials.data ?? []).length.toLocaleString("en-MY")} on the list`} rail="bg-accent" />
+        <StatCard pending={pending} {...failed} label="Raw materials in use" value={new Set(all.map((r) => r.material_code)).size.toLocaleString("en-MY")} subtitle={`Of ${(materials.data?.total ?? 0).toLocaleString("en-MY")} on the list`} rail="bg-accent" />
       </div>
 
       <div className="mb-4">
@@ -217,7 +217,7 @@ export function SkuCompositionPage() {
                         options={withC.filter((b) => b.code !== sku).map(skuOption)} />
                     </div>
                   )}
-                  <RawMaterialAddPanel skus={materials.data ?? []} taken={taken} qtyLabel="Qty per unit" seed={seed} onAdd={addPicks} />
+                  <RawMaterialAddPanel taken={taken} qtyLabel="Qty per unit" seed={seed} onAdd={addPicks} />
                 </>
               )}
             </div>

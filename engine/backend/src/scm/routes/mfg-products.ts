@@ -173,6 +173,9 @@ export const listMfgProductsHandler = async (c: AppContext) => {
      of the whole catalogue. Without it, every row as before. */
   const limitRaw = Number(c.req.query('limit'));
   const pickLimit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(PICKER_LIMIT_MAX, Math.floor(limitRaw)) : null;
+  const offsetRaw = Math.floor(Number(c.req.query('offset')));
+  const pickOffset = pickLimit != null && Number.isFinite(offsetRaw) && offsetRaw > 0 ? offsetRaw : 0;
+  const wantTotal = pickLimit != null && c.req.query('withTotal') === '1';
   const supabase = c.get('supabase');
 
   // PR #104 — Commander 2026-05-26: dropped fabric_usage_sen /
@@ -219,6 +222,7 @@ export const listMfgProductsHandler = async (c: AppContext) => {
           // `compartment` are read off the product row, so those refuse on save
           // no matter what this select returns (2026-08-18).
           'model:product_models(allowed_options)',
+        wantTotal ? { count: 'exact' } : undefined,
       )
       .order('code', { ascending: true });
     if (!allStatuses) q = q.eq('status', 'ACTIVE');
@@ -231,9 +235,9 @@ export const listMfgProductsHandler = async (c: AppContext) => {
     q = scopeToCompany(q, c); // multi-company: mfg_products are per-company
     return q.range(from, to);
   };
-  const { data, error } = pickLimit != null
-    ? await read(0, pickLimit) // one row past the limit tells the picker there are more
-    : await paginateAll(read);
+  const { data, error, count } = pickLimit != null
+    ? await read(pickOffset, pickOffset + pickLimit) // one row past the limit tells the picker there are more
+    : { ...(await paginateAll(read)), count: null };
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   // Flatten the joined model → a plain allowed_options field on each product.
   const more = pickLimit != null && (data ?? []).length > pickLimit;
@@ -335,7 +339,7 @@ export const listMfgProductsHandler = async (c: AppContext) => {
      stale one. Vary partitions the private cache per active company so a switch
      misses and refetches the correct list. See BUG-HISTORY.md 2026-07-19. */
   c.header('vary', 'X-Company-Id');
-  return c.json(pickLimit != null ? { products, more } : { products });
+  return c.json(pickLimit != null ? { products, more, ...(wantTotal ? { total: count ?? products.length } : {}) } : { products });
 };
 mfgProducts.get('/', listMfgProductsHandler);
 

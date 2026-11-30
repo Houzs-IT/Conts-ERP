@@ -28,7 +28,7 @@ function Thumb({ row }: { row: PickRow }): ReactElement {
 export function BetaSkuPicker({ current, onPick, onClose }: { current: string; onPick: (code: string, name: string, priceSen: number) => void; onClose: () => void }): ReactElement {
   const q = useRenovationSkus({});
   const catalog = useRenovationCatalog();
-  const all = useMemo(() => (q.data ?? []) as PickRow[], [q.data]);
+  const all = useMemo(() => (q.data?.products ?? []) as PickRow[], [q.data]);
   const groups = useMemo(() => pickGroups(all, current, catalog.groups), [all, current, catalog.groups]);
   const [search, setSearch] = useState("");
   const [group, setGroup] = useState<CatalogGroup | null | undefined>(undefined);

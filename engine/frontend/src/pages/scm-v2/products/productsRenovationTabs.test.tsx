@@ -8,7 +8,7 @@ import { describe, expect, test, vi } from 'vitest';
 
 vi.mock('../../../vendor/scm/lib/mfg-products-queries', async (orig) => ({
   ...(await orig<typeof import('../../../vendor/scm/lib/mfg-products-queries')>()),
-  useRenovationSkus: () => ({ data: [], isLoading: false, error: null }),
+  useRenovationSkus: () => ({ data: { products: [], total: 0 }, isLoading: false, error: null }),
   useMaintenanceConfig: () => ({ data: { data: {} }, isLoading: false }),
   useMaintenanceConfigHistory: () => ({ data: [], isLoading: false }),
   useSpecialAddons: () => ({ data: [], isLoading: false }),

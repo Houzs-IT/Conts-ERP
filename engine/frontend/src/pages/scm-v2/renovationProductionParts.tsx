@@ -21,9 +21,10 @@ import { createContentBoundKey, sendWithContentKey, unansweredSaveQuestion } fro
 import { useConfirm } from "../../vendor/scm/components/ConfirmDialog";
 import {
   completeProductionOrder, refreshAfterComplete, useAddProductionMaterial, useAssignWorkers, useProductionMaterials, useMaterialStatus, useProductionWorkers, useRawSkus, useRequestMore, useReturnStock, useSetProductionTime, useStartProduction,
-  type MaterialRow, type OrderChange, type ProductionProgress, type ProductionWorker,
+  type MaterialRow, type OrderChange, type ProductionProgress, type ProductionWorker, type RawSkuRow,
 } from "../../vendor/scm/lib/production-order-queries";
 import { RawMaterialAddPanel, type RawPick } from "./RawMaterialAddPanel";
+import { useDebouncedSearchTerm } from "../../hooks/useServerSearch";
 import { usePhotoQueue } from "../../components/PhotoAdd";
 import { dayStrip, initialDay, materialTally, mytTime, pageStart, peopleOn, photoWord, returnWarehouseOf, shortDate } from "./renovationProductionDays";
 
@@ -104,7 +105,6 @@ export function useProductionPress(order: { id: string; po_number: string; title
 
 /** Add raw material before Start, on the phone. The desktop page has the same panel inline. */
 export function AddMaterialDialog({ orderId, taken, open, onClose }: { orderId: string; taken: ReadonlySet<string>; open: boolean; onClose: () => void }) {
-  const skus = useRawSkus(open);
   const add = useAddProductionMaterial(orderId);
   const toast = useToast();
   const onAdd = async (picks: RawPick[]) => {
@@ -114,13 +114,16 @@ export function AddMaterialDialog({ orderId, taken, open, onClose }: { orderId: 
   };
   return (
     <ModalOverlay open={open} onClose={onClose} title="Add raw material">
-      {open && <RawMaterialAddPanel skus={skus.data ?? []} taken={taken} onAdd={onAdd} />}
+      {open && <RawMaterialAddPanel taken={taken} onAdd={onAdd} />}
     </ModalOverlay>
   );
 }
 
 export function RequestMoreDialog({ orderId, open, onClose }: { orderId: string; open: boolean; onClose: () => void }) {
-  const skus = useRawSkus(open);
+  const [search, setSearch] = useState("");
+  const { requestTerm } = useDebouncedSearchTerm(search);
+  const skus = useRawSkus(open, requestTerm);
+  const [chosen, setChosen] = useState<RawSkuRow | null>(null);
   const request = useRequestMore(orderId);
   const confirm = useConfirm();
   const notify = useNotify();
@@ -132,8 +135,12 @@ export function RequestMoreDialog({ orderId, open, onClose }: { orderId: string;
      the second click, so a ref holds the press, and one key per opening lets the server replay a retry. */
   const sending = useRef(false);
   const keys = useRef(createContentBoundKey());
-  useEffect(() => { if (open) { setCode(""); setQty(""); setNeededBy(""); keys.current = createContentBoundKey(); } }, [open]);
+  useEffect(() => { if (open) { setCode(""); setChosen(null); setSearch(""); setQty(""); setNeededBy(""); keys.current = createContentBoundKey(); } }, [open]);
   const n = Number(qty);
+  const options = useMemo(() => {
+    const found = skus.data?.skus ?? [];
+    return chosen && !found.some((sku) => sku.code === chosen.code) ? [chosen, ...found] : found;
+  }, [skus.data, chosen]);
   const send = async () => {
     if (sending.current) return;
     sending.current = true;
@@ -151,11 +158,15 @@ export function RequestMoreDialog({ orderId, open, onClose }: { orderId: string;
     <ModalOverlay open={open} onClose={onClose} title="Request more"
       footer={<div className="flex justify-end gap-2"><Button variant="secondary" onClick={onClose}>Cancel</Button><Button onClick={() => void send()} disabled={!code || !(n > 0) || request.isPending}>Send request</Button></div>}>
       <p className="mb-3 text-[13px] text-ink-secondary">The extra goes to Raw materials and shows Short until it is bought.</p>
+      <label className="mb-2.5 block text-[13px] text-ink-secondary">Search raw materials
+        <input className="mt-1 block h-11 w-full rounded-md border border-border bg-surface px-2.5 text-[14px] text-ink" aria-label="Search raw materials" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Code, name, supplier or supplier SKU" />
+      </label>
       <label className="mb-2.5 block text-[13px] text-ink-secondary">Raw material
-        <select className={FIELD} aria-label="Raw material" value={code} onChange={(e) => setCode(e.target.value)}>
+        <select className={FIELD} aria-label="Raw material" value={code} onChange={(e) => { setCode(e.target.value); setChosen(options.find((sku) => sku.code === e.target.value) ?? null); }}>
           <option value="">Choose a raw material</option>
-          {(skus.data ?? []).map((s) => <option key={s.code} value={s.code}>{s.name ? `${s.name} · ${s.code}` : s.code}</option>)}
+          {options.map((s) => <option key={s.code} value={s.code}>{s.name ? `${s.name} · ${s.code}` : s.code}</option>)}
         </select>
+        {skus.data?.more && <span className="mt-1 block text-[11.5px] text-ink-muted">Showing {skus.data.skus.length.toLocaleString("en-MY")} of {skus.data.total.toLocaleString("en-MY")}. Type to narrow.</span>}
       </label>
       <div className="grid grid-cols-2 gap-2.5">
         <label className="block text-[13px] text-ink-secondary">Quantity

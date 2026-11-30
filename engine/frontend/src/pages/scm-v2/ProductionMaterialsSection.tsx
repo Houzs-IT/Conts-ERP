@@ -91,7 +91,7 @@ export function ProductionMaterialsSection({ orderId, canEdit, started = false, 
   const empty = materials.isSuccess && rows.length === 0;
   /* An order with no materials opens the form: there is nothing else to do here yet. */
   useEffect(() => { if (empty && canEdit && !started) setAdding(true); }, [empty, canEdit, started]);
-  const noSkus = canEdit && skus.isSuccess && skus.data.length === 0;
+  const noSkus = canEdit && skus.isSuccess && skus.data.total === 0;
   const refused = (title: string) => (e: unknown) => notify({ title, body: e instanceof Error ? e.message : "Something went wrong.", tone: "error" });
 
   const addPicks = async (picks: RawPick[]) => {
@@ -203,7 +203,6 @@ export function ProductionMaterialsSection({ orderId, canEdit, started = false, 
       ) : canEdit && !started && adding && (
         <div className="mt-3 rounded-md border border-border-subtle bg-surface-dim p-3">
           <RawMaterialAddPanel
-            skus={skus.data ?? []}
             onAdd={addPicks}
             extra={(
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-[150px_150px_minmax(0,1fr)]">

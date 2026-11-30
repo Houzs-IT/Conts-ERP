@@ -1,6 +1,6 @@
 // The Purchase Order hooks of suppliers-queries.ts, cloned for /production-orders (owner, 4 Nov 2026). Own query keys,
 // so nothing here refreshes or reads a real PO's cache.
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
 import { poListParams, type PoListFilterParams } from './po-list-export';
 import { writeFailed, writeFailedAs } from './mutation-error';
@@ -791,11 +791,24 @@ export function useMaterialStatus(id: string) {
 }
 export type RawSkuSupplier = { code: string; name: string | null; sku?: string | null };
 export type RawSkuRow = { code: string; name: string | null; uom: string | null; suppliers: RawSkuSupplier[] };
-export function useRawSkus(enabled: boolean) {
+export type RawSkuPage = { skus: RawSkuRow[]; total: number; more: boolean };
+export function useRawSkus(enabled: boolean, searchTerm = '') {
+  const term = searchTerm.trim();
   return useQuery({
-    queryKey: ['production-raw-skus'],
+    queryKey: ['production-raw-skus', term],
     enabled,
-    queryFn: () => authedFetch<{ skus: RawSkuRow[] }>(`/production-orders/raw-skus`).then((r) => r.skus),
+    queryFn: () => authedFetch<RawSkuPage>(`/production-orders/raw-skus?${new URLSearchParams(term ? { q: term } : {})}`),
+    placeholderData: keepPreviousData,
+    staleTime: 60_000,
+    retry: retryUnlessClientError,
+  });
+}
+export function useRawSkusByCode(codes: readonly string[]) {
+  const wanted = [...new Set(codes)].sort();
+  return useQuery({
+    queryKey: ['production-raw-skus', 'codes', wanted.join('|')],
+    enabled: wanted.length > 0,
+    queryFn: () => authedFetch<RawSkuPage>(`/production-orders/raw-skus?${new URLSearchParams(wanted.map((code) => ['codes', code]))}`).then((page) => page.skus),
     staleTime: 60_000,
     retry: retryUnlessClientError,
   });

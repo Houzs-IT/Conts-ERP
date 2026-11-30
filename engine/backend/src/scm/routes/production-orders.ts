@@ -44,6 +44,7 @@ import { isBuiltInCategory } from '../lib/unit-bound-sku';
 import { loadLeadBuffers } from '../../services/agents/procurement-learning';
 import { paginateAll, chunkIn } from '../lib/paginate-all';
 import { pgrestInList } from '../lib/pgrest-in-list';
+import { escapeForOr } from '../lib/postgrest-search';
 import { klToday, materialDates } from '../lib/production-material-dates';
 import { scmAreaAllows } from '../middleware/area-guard';
 import { checkReturn, filterProductionTab, holidaySet, materialPoWarehouse, materialVerdict, progressOf, stockStatusOf, validHours, wholeNeed, type MaterialState, type PoLink, type ReturnLine } from '../lib/renovation-production';
@@ -453,15 +454,50 @@ productionOrders.get('/links', async (c) => {
 });
 
 /* The raw material SKUs a material can be: the catalog's Raw material category. */
-productionOrders.get('/raw-skus', async (c) => {
+const RAW_SKU_DEFAULT_LIMIT = 50;
+const RAW_SKU_MAX_LIMIT = 100;
+const RAW_SKU_MAX_TERM_LENGTH = 100;
+const RAW_SKU_MAX_BINDING_MATCHES = 300;
+
+const clampedInt = (raw: string | undefined, fallback: number, max: number): number => {
+  const parsed = Math.floor(Number(raw));
+  return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, max) : fallback;
+};
+
+/* Item codes whose supplier binding matches the term: the supplier SKU, or a supplier whose code or name matches. */
+async function boundCodesMatching(sb: any, companyId: number, term: string): Promise<{ codes: string[]; error: string | null }> {
+  const { data: matchedSuppliers, error: supplierError } = await scopeToCompanyId(sb.from('suppliers').select('id').or(`code.ilike.%${term}%,name.ilike.%${term}%`), companyId).limit(RAW_SKU_MAX_BINDING_MATCHES);
+  if (supplierError) return { codes: [], error: supplierError.message };
+  const supplierIds = ((matchedSuppliers ?? []) as Array<{ id: string }>).map((s) => s.id);
+  const bindingTerms = [`supplier_sku.ilike.%${term}%`, ...(supplierIds.length > 0 ? [`supplier_id.in.${pgrestInList(supplierIds)}`] : [])];
+  const { data: matchedBindings, error: bindingError } = await scopeToCompanyId(
+    sb.from('supplier_material_bindings').select('item_code').eq('material_kind', 'mfg_product').or(bindingTerms.join(',')), companyId,
+  ).order('item_code').limit(RAW_SKU_MAX_BINDING_MATCHES);
+  if (bindingError) return { codes: [], error: bindingError.message };
+  return { codes: [...new Set(((matchedBindings ?? []) as Array<{ item_code: string }>).map((b) => b.item_code))], error: null };
+}
+
+export async function rawSkusHandler(c: any): Promise<Response> {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
-  const { data, error } = await paginateAll<{ code: string; name: string | null; uom: string | null }>((from, to) =>
-    scopeToCompanyId(c.get('supabase').from('mfg_products').select('code, name, uom').eq('category', RAW_CATEGORY).eq('status', 'ACTIVE'), co.companyId)
-      .order('code').range(from, to) as never);
-  if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
-  const skus = data ?? [];
   const sb = c.get('supabase');
+  const term = escapeForOr((c.req.query('q') ?? '').trim().slice(0, RAW_SKU_MAX_TERM_LENGTH));
+  const wantedCodes = (c.req.queries('codes') ?? []).map((code: string) => code.trim()).filter(Boolean).slice(0, RAW_SKU_MAX_LIMIT);
+  const limit = wantedCodes.length > 0 ? wantedCodes.length : clampedInt(c.req.query('limit'), RAW_SKU_DEFAULT_LIMIT, RAW_SKU_MAX_LIMIT);
+
+  let query = scopeToCompanyId(sb.from('mfg_products').select('code, name, uom', { count: 'exact' }).eq('category', RAW_CATEGORY).eq('status', 'ACTIVE'), co.companyId);
+  if (wantedCodes.length > 0) {
+    query = query.filter('code', 'in', pgrestInList(wantedCodes));
+  } else if (term) {
+    const bound = await boundCodesMatching(sb, co.companyId, term);
+    if (bound.error) return c.json({ error: 'load_failed', reason: bound.error }, 500);
+    query = query.or([`code.ilike.%${term}%`, `name.ilike.%${term}%`, ...(bound.codes.length > 0 ? [`code.in.${pgrestInList(bound.codes)}`] : [])].join(','));
+  }
+  const { data, count, error } = await query.order('code').range(0, limit);
+  if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
+  const rows = (data ?? []) as Array<{ code: string; name: string | null; uom: string | null }>;
+  const skus = rows.slice(0, limit);
+
   const { data: binds, error: bindErr } = await readMfgProductBindings<{ item_code: string; supplier_id: string; supplier_sku: string | null }>(sb, {
     codes: skus.map((s) => s.code), companyId: co.companyId, select: 'item_code, supplier_id, supplier_sku',
   });
@@ -476,8 +512,9 @@ productionOrders.get('/raw-skus', async (c) => {
     const s = supById.get(b.supplier_id);
     if (s) suppliersOf.set(b.item_code, [...(suppliersOf.get(b.item_code) ?? []), { code: s.code, name: s.name, sku: b.supplier_sku }]);
   }
-  return c.json({ skus: skus.map((s) => ({ ...s, suppliers: suppliersOf.get(s.code) ?? [] })) });
-});
+  return c.json({ skus: skus.map((s) => ({ ...s, suppliers: suppliersOf.get(s.code) ?? [] })), total: count ?? skus.length, more: rows.length > limit });
+}
+productionOrders.get('/raw-skus', rawSkusHandler);
 
 const rawSkuOf = async (sb: any, companyId: number, code: string) => {
   const { data } = await scopeToCompanyId(sb.from('mfg_products').select('code, name, uom, category').eq('code', code), companyId).limit(1);
