@@ -1059,7 +1059,7 @@ function useBindingBulkDelete(supplierId: string, bindings: BindingRow[]) {
     const { failures } = await removeMany.mutateAsync({ supplierId, bindingIds: liveSelectedIds });
     setSelectedIds(new Set(failures.map((failure) => failure.id)));
     if (failures.length > 0) {
-      notify({
+      void notify({
         title: `${count - failures.length} removed, ${failures.length} kept`,
         body: failures[0]?.message ?? '',
         tone: 'info',

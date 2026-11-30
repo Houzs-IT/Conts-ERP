@@ -648,8 +648,8 @@ export function useDeleteBindings() {
       deleteBindingsInBatches(bindingIds, (bindingId) =>
         authedFetch<void>(`/suppliers/${supplierId}/bindings/${bindingId}`, { method: 'DELETE' })),
     onSettled: (_, __, vars) => {
-      qc.invalidateQueries({ queryKey: ['supplier-detail', vars.supplierId] });
-      qc.invalidateQueries({ queryKey: ['suppliers-for-material'] });
+      void qc.invalidateQueries({ queryKey: ['supplier-detail', vars.supplierId] });
+      void qc.invalidateQueries({ queryKey: ['suppliers-for-material'] });
     },
     onError: writeFailed,
   });
