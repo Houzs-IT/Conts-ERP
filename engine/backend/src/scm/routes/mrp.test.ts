@@ -1806,3 +1806,31 @@ describe('computeMrp — itemCodes plans one page of codes with the whole run\'s
     expect(b).toEqual(a);
   });
 });
+
+describe('computeMrp: shipments committed to a PO', () => {
+  const committedOut = (movementId: string, poNumber: string, deliveryOrderId: string, qty: number): Row => ({
+    id: movementId, warehouse_id: 'W1', item_code: 'BF-100', variant_key: 'fabriccode=red', batch_no: poNumber,
+    qty: -qty, source_doc_id: deliveryOrderId, movement_type: 'OUT', source_doc_type: 'DO',
+  });
+  const committedTables = (): Record<string, Row[]> => ({
+    ...BASE_TABLES,
+    mfg_sales_order_items: [demandRed(8)],
+    purchase_order_items: [
+      poLine('PO-FREE', 5, { fabricCode: 'RED' }, '2026-11-01'),
+      { ...poLine('PO-DED', 4, { fabricCode: 'RED' }, '2026-11-01'), production_material_id: 'pm-1' },
+    ],
+    inventory_movements: [committedOut('mov-free', 'PO-FREE', 'do-1', 2), committedOut('mov-ded', 'PO-DED', 'do-2', 1)],
+    delivery_orders: [{ id: 'do-1', status: 'CONFIRMED', is_dropship: true }, { id: 'do-2', status: 'CONFIRMED', is_dropship: true }],
+    inventory_lot_consumptions: [],
+  });
+
+  test('a free PO loses what is already shipped against it', async () => {
+    const res = await computeMrp(asSb(fakeSb(committedTables())), opts);
+    expect(res.skus[0]?.poOutstanding).toBe(3);
+  });
+
+  test('a shipment against a dedicated PO is not reported as unmatched', async () => {
+    const res = await computeMrp(asSb(fakeSb(committedTables())), opts);
+    expect(res.unmatchedCommitments).toEqual([]);
+  });
+});
