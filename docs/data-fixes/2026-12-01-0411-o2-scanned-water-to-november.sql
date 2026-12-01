@@ -1,3 +1,8 @@
+-- APPLIED to production on 1 Dec 2026 as migration 0411 (migrate-production.yml, --only=0411). Kept here, not in
+-- migrations-pg: a one-off fix of production rows; public.pos_migrations keeps its row. Checked after: the 19
+-- adjustments are dated 1 Nov 2026, still open and on no statement (net RM 499.49), each with its bill deducted in
+-- November; none is dated in October any more.
+
 -- 0411_o2_scanned_water_to_november: one-off data fix, chew 1 Dec 2026 ("O2， 跟多是根据几时记录就扣在当月的report";
 -- reports/owner-report-oct26-o2-check.xlsx, part B).
 -- 19 owner adjustments (O2) that Scan bills made between 16 and 25 Nov 2026 with October water bills: 14 give back a
