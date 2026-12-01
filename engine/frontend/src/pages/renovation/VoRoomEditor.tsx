@@ -140,7 +140,7 @@ function RoomCard({ room, edits, onChange, disabled, onReorder }: {
           const list = room.rows.filter(isContractRow);
           const at = list.findIndex((row) => row.key === r.key);
           const to = event.key === 'ArrowUp' ? at - 1 : at + 1;
-          if (at < 0 || to < 0 || to >= list.length || !onReorder) return;
+          if (at < 0 || to < 0 || to >= list.length) return;
           const next = [...list];
           [next[at], next[to]] = [next[to]!, next[at]!];
           onReorder(next.map((row) => row.soItemId ?? ''));
