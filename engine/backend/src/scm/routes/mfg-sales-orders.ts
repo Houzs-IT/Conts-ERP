@@ -438,7 +438,7 @@ type SoCoverage = { coverage: Map<string, { source: string; po: string | null; e
 /* Exported for the deferred `GET /:docNo/coverage` handler, which lives in
    mfg-sales-orders-list-enrichment.ts (this file is at its size ceiling). Same
    engine, same call — it must not re-implement the MRP logic. */
-export async function soCoverage(c: any, sb: unknown, stepTimer?: StepTimer): Promise<SoCoverage> {
+export async function soCoverage(c: Context<{ Bindings: Env; Variables: Variables }>, sb: unknown, stepTimer?: StepTimer): Promise<SoCoverage> {
   /* Best-effort, exactly as before: a failed allocation drops every line to
      Pending and the page still loads. */
   try {
