@@ -1,3 +1,8 @@
+-- APPLIED to production on 1 Dec 2026 as migration 0417 (migrate-production.yml, --only=0417). Kept here, not in
+-- migrations-pg: a one-off fix of four production bills; public.pos_migrations keeps its row. The three units' October
+-- utilities were unlocked before it and locked again after. Checked after: the four bills are record only and the three
+-- units' October utilities on the Unit report are 0, as the owner workbook.
+
 -- 0417_oct_utilities_blocked_units_record_only: one-off data fix of October utilities, chew 1 Dec 2026 ("可以，改成不收").
 -- Three units the company no longer runs (Blocked on their unit page: "他们blocked了就是没做了") had October utility bills
 -- charged to their owners, though the owner workbook paid October without charging them (they are not on its 整体报告):
