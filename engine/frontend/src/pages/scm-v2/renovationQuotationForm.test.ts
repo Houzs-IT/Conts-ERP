@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { DocLine, DocSection } from '../../lib/renovation/api';
-import { blockFromQuote, grossSen, packageIntoForm, partyFromBlock, qtyFields, quotationLines, sectionsFromForm, seedQuoteForm } from './renovationQuotationForm';
+import { blockFromQuote, grossSen, packageIntoForm, partyFromBlock, withoutPackageRows, qtyFields, quotationLines, sectionsFromForm, seedQuoteForm } from './renovationQuotationForm';
 
 const line = (p: Partial<DocLine> = {}): DocLine => ({
   kind: 'ITEM', room: '', itemCode: 'RN-DESIGN', description: 'Design fee', qty: 2, measure: null, measureUom: null, uom: 'UNIT', unitPriceSen: 10000, listPriceSen: 12000,
@@ -102,5 +102,26 @@ describe('a package or kit added on the sales order form', () => {
     expect(out.sourceLines.p1).toMatchObject({ fromPackageId: 'pkg-1', processingAfterDays: 3, deliveryAfterDays: 7, supplierId: 'sup-1', voChange: null });
     const saved = sectionsFromForm(out.rooms, out.lines, out.lineRoom, { lines: out.sourceLines, openedDiscountSen: {}, rooms: {} });
     expect(saved[0].lines[0]).toMatchObject({ fromPackageId: 'pkg-1', processingAfterDays: 3, voChange: null, discountBp: 0 });
+  });
+});
+
+describe('removing a package from the sales order form', () => {
+  const packageOf: Record<string, string> = { p1: 'pkg-a', p2: 'pkg-a', p3: 'pkg-b' };
+  const form = {
+    rooms: ['Common area', 'Room 2', 'Master bedroom'],
+    lineRoom: { p1: 'Master bedroom', p2: 'Common area', p3: 'Common area', typed: 'Common area' },
+    lines: [{ rid: 'p1' }, { rid: 'p2' }, { rid: 'p3' }, { rid: 'typed' }],
+  };
+  const remove = (packageId: string) => withoutPackageRows(form, packageId, (rid) => packageOf[rid] ?? null);
+
+  test('takes out only that package lines, and a room it leaves empty', () => {
+    const out = remove('pkg-a');
+    expect(out.lines.map((row) => row.rid)).toEqual(['p3', 'typed']);
+    expect(out.rooms).toEqual(['Common area', 'Room 2']);
+    expect(out.lineRoom).toEqual({ p3: 'Common area', typed: 'Common area' });
+  });
+
+  test('keeps a room that still has other lines, and an empty room the package never used', () => {
+    expect(remove('pkg-b').rooms).toEqual(['Common area', 'Room 2', 'Master bedroom']);
   });
 });

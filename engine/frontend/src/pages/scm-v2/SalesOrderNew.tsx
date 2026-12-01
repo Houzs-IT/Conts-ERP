@@ -140,9 +140,10 @@ import {
 } from '../../lib/renovation/api';
 import { headerFromParty } from '../renovation/QuotationCustomerCard';
 import { QuotationCards, QuotationNotices } from './renovationQuotationChrome';
-import { blockFromQuote, grossSen, packageIntoForm, partyFromBlock, sectionsFromForm, seedQuoteForm, soFieldsFromBlock, type QuoteSources } from './renovationQuotationForm';
+import { blockFromQuote, grossSen, packageIntoForm, partyFromBlock, sectionsFromForm, seedQuoteForm, soFieldsFromBlock, withoutPackageRows, type QuoteSources } from './renovationQuotationForm';
 import { PaymentTermPicker } from './renovationSoInstalments';
 import { PackageConfirmDialog, PackagePickerDialog, type PackageAdd } from '../renovation/renovationPackagePick';
+import { usePackages } from '../../lib/renovation/renovationPackagesApi';
 import { soInfoApi, useSoInfoLists, useSoRooms } from '../projects/renovation/customerPropertyApi';
 import {
   EMPTY_CUSTOMER_PROPERTY, mergeProjectIntoSo, missingFields, quoteBrandFor, toRenovationBlock,
@@ -336,6 +337,8 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
   const quoteSources = useRef<QuoteSources>({ lines: {}, openedDiscountSen: {}, rooms: {} });
   const [isPackagePickerOpen, setIsPackagePickerOpen] = useState(false);
   const [packageIdToConfirm, setPackageIdToConfirm] = useState<string | null>(null);
+  const [packageIdToSwap, setPackageIdToSwap] = useState<string | null>(null);
+  const packageList = usePackages();
   const [quoteHeader, setQuoteHeader] = useState<DocHeader | null>(null);
   const [quoteInstalments, setQuoteInstalments] = useState<Instalment[]>([]);
   const [soInstalments, setSoInstalments] = useState<Instalment[]>([]);
@@ -859,18 +862,39 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
   const addLine  = () => setLines((prev) => [...prev, newLine(deliveryDate || null)]);
   useAddLineHotkey(addLine);
   const dropLine = (rid: string) => setLines((prev) => prev.filter((l) => l.rid !== rid));
+  const packageOfRow = (rid: string): string | null => quoteSources.current.lines[rid]?.fromPackageId ?? null;
+  const formWithoutPackage = (packageId: string) => withoutPackageRows({ rooms: renoRooms, lineRoom: renoLineRoom, lines }, packageId, packageOfRow);
   const addPackageLines = (added: PackageAdd) => {
-    const fromPackage = packageIntoForm(added.sections, renoRooms, renoRooms[renoRooms.length - 1] ?? '', () => newLine().rid);
+    const base = packageIdToSwap ? formWithoutPackage(packageIdToSwap) : { rooms: renoRooms, lineRoom: renoLineRoom, lines };
+    const fromPackage = packageIntoForm(added.sections, base.rooms, base.rooms[base.rooms.length - 1] ?? '', () => newLine().rid);
     quoteSources.current = { ...quoteSources.current, lines: { ...quoteSources.current.lines, ...fromPackage.sourceLines } };
     const isUntouchedLine = (l: DraftLine) => !l.itemCode.trim() && !l.description.trim() && !l.remark.trim() && !quoteSources.current.lines[l.rid];
     setRenoRooms(fromPackage.rooms);
-    setRenoLineRoom((lineRooms) => ({ ...lineRooms, ...fromPackage.lineRoom }));
-    setLines((prev) => [
-      ...prev.filter((l) => !isUntouchedLine(l)),
+    setRenoLineRoom({ ...base.lineRoom, ...fromPackage.lineRoom });
+    setLines([
+      ...base.lines.filter((l) => !isUntouchedLine(l)),
       ...fromPackage.lines.map((l) => ({ ...newLine(deliveryDate || null), ...l, itemGroup: 'others', priceAuthored: true })),
     ]);
     setPackageIdToConfirm(null);
+    setPackageIdToSwap(null);
   };
+  const removePackageLines = async (packageId: string, label: string, lineCount: number) => {
+    const proceed = await serviceConfirm({ title: `Remove ${label}?`, body: `Its ${lineCount} line${lineCount === 1 ? '' : 's'} come off this form, with any changes made to them.`, confirmLabel: 'Remove lines', danger: true });
+    if (!proceed) return;
+    const base = formWithoutPackage(packageId);
+    setRenoRooms(base.rooms);
+    setRenoLineRoom(base.lineRoom);
+    setLines(base.lines.length ? base.lines : [newLine(deliveryDate || null)]);
+  };
+  const packagesOnForm = [...new Set(lines.map((l) => packageOfRow(l.rid)).filter((packageId): packageId is string => packageId !== null))]
+    .map((packageId) => {
+      const savedPackage = (packageList.data?.packages ?? []).find((pkg) => pkg.id === packageId);
+      return {
+        packageId,
+        label: savedPackage ? `${savedPackage.code} · ${savedPackage.name}` : 'Package',
+        lineCount: lines.filter((l) => packageOfRow(l.rid) === packageId).length,
+      };
+    });
 
   /* Desktop sofa multi-add (MobileSkuPicker.onPickMany parity). SoLineCard's
      multi-select commits the FIRST tick to the current line and hands the REST
@@ -2743,12 +2767,20 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
       {reno ? (
         <>
           {(!quoteView || quoteEditable) && (
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-              <Button variant="secondary" icon={<Package size={15} aria-hidden="true" />} onClick={() => setIsPackagePickerOpen(true)}>From package</Button>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end', gap: 'var(--space-2)' }}>
+              {packagesOnForm.map((onForm) => (
+                <div key={onForm.packageId} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 'var(--space-2)', padding: 'var(--space-1) var(--space-1) var(--space-1) var(--space-3)', border: '1px solid var(--line)', borderRadius: 'var(--radius-md)', background: 'var(--c-cream)', fontSize: 'var(--fs-13)', color: 'var(--fg)' }}>
+                  <Package size={14} aria-hidden="true" />
+                  <span><strong>{onForm.label}</strong> · {onForm.lineCount} line{onForm.lineCount === 1 ? '' : 's'}</span>
+                  <Button variant="secondary" className="min-h-11" onClick={() => { setPackageIdToSwap(onForm.packageId); setIsPackagePickerOpen(true); }} aria-label={`Swap ${onForm.label} for another package`}>Swap</Button>
+                  <Button variant="secondary" className="min-h-11" onClick={() => { void removePackageLines(onForm.packageId, onForm.label, onForm.lineCount); }} aria-label={`Remove ${onForm.label}`}>Remove</Button>
+                </div>
+              ))}
+              <Button variant="secondary" icon={<Package size={15} aria-hidden="true" />} onClick={() => { setPackageIdToSwap(null); setIsPackagePickerOpen(true); }}>From package</Button>
             </div>
           )}
-          <PackagePickerDialog open={isPackagePickerOpen} onClose={() => setIsPackagePickerOpen(false)} onPick={(hit) => { setIsPackagePickerOpen(false); setPackageIdToConfirm(hit.id); }} />
-          <PackageConfirmDialog packageId={packageIdToConfirm} defaultArea={renoRooms[renoRooms.length - 1] ?? ''} onClose={() => setPackageIdToConfirm(null)} onAdd={addPackageLines} />
+          <PackagePickerDialog open={isPackagePickerOpen} onClose={() => { setIsPackagePickerOpen(false); setPackageIdToSwap(null); }} onPick={(hit) => { setIsPackagePickerOpen(false); setPackageIdToConfirm(hit.id); }} />
+          <PackageConfirmDialog packageId={packageIdToConfirm} defaultArea={renoRooms[renoRooms.length - 1] ?? ''} onClose={() => { setPackageIdToConfirm(null); setPackageIdToSwap(null); }} onAdd={addPackageLines} />
           <RenovationSoRooms
             card={{ section: styles.card, header: styles.cardHeader, title: styles.cardTitle, body: styles.cardBody }}
             rooms={renoRooms}
