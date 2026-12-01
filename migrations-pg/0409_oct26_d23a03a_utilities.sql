@@ -1,16 +1,16 @@
--- 0409_oct26_d23a03a_b3202_utilities: one-off data fix, chew 1 Dec 2026 ("可以"), the two utility items 0408 left open
+-- 0409_oct26_d23a03a_utilities: one-off data fix, chew 1 Dec 2026 ("可以"), the utility items 0408 left open
 -- (reports/owner-report-oct26-utilities-check.xlsx; checked against chew's owner workbook):
 --   D-23A-03A  The contract started on 3 Oct 2026. The electricity bill paid in October (HPV-2610-322, RM 172.20, 6 Sep
 --              to 5 Oct) is the owner's for 3 Oct to 5 Oct only: RM 17.22, as the workbook. The voucher stays on file,
 --              not charged; the owner's part is added. The September water bill (HPV-2610-289, RM 15.32) is before the
 --              contract: on file, not charged. The October water bill scanned in November (PRQ-2611-038, RM 17.91) goes
 --              on November's statement as a late bill, as 0408 did for the other units.
---   B-32-02    The Indah Water bill for Jul-Dec 2026 (account 11539302211, RM 90) sits in December, but the workbook
---              charged that bill in July: on file, not charged.
+--   B-32-02    Left as it is: the Jul-Dec 2026 Indah Water bill (RM 90) sits in December and the workbook charged that bill
+--              in July, but a credit of RM 90 for it was entered on 30 Nov 2026 (November), so it is charged once already.
 -- None of these months is locked for these units. Every row is checked first as it was on 1 Dec 2026, and one that
 -- changed stops it all; a row that would land in a locked month stops it all too. On an empty database nothing changes.
--- REVERSAL: delete oct26-wb-d-23a-03a-electricity; be7d7ba1, 97f336bb and 02baca0b back to record_only false with the
--- note taken off their description; ff35bafe back to deduct_month 2026-10, rolled false.
+-- REVERSAL: delete oct26-wb-d-23a-03a-electricity; be7d7ba1 and 97f336bb back to record_only false with the note taken
+-- off their description; ff35bafe back to deduct_month 2026-10, rolled false.
 set local search_path = pos;
 set local lock_timeout = '5s';
 
@@ -23,9 +23,7 @@ insert into fix0409 values
    'Electricity, Oct 2026: the owner''s 3 days, 3 to 5 Oct, of the RM 172.20 bill for 6 Sep to 5 Oct (owner workbook)'),
   ('record_only', '97f336bb-b30e-4348-a556-177a51e3b09d', null, 'D-23A-03A', 'water', 1532, '2026-10', '2026-10',
    ' (record only: September, before the contract started on 3 Oct 2026, as the owner workbook)'),
-  ('move_nov', 'ff35bafe-2aa1-427a-8dc9-7c4a37e6facd', null, 'D-23A-03A', 'water', 1791, '2026-10', '2026-11', null),
-  ('record_only', '02baca0b-e83c-4769-81fd-5120d3ef40a7', null, 'B-32-02', 'sewerage', 9000, '2026-12', '2026-12',
-   ' (record only: the same Jul-Dec 2026 bill the owner workbook charged in July 2026)');
+  ('move_nov', 'ff35bafe-2aa1-427a-8dc9-7c4a37e6facd', null, 'D-23A-03A', 'water', 1791, '2026-10', '2026-11', null);
 
 do $$
 declare
