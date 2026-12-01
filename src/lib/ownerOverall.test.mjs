@@ -117,3 +117,18 @@ test('totals add up and weight occupancy by nights', () => {
   assert.equal(t.occupancy, 50);
   assert.equal(overallTotals([]).occupancy, 0);
 });
+
+test('a showroom or warehouse is listed as Own use: its owner paid the rent, what is left the company\'s cost (chew, 1 Dec 2026)', async () => {
+  const { GROUP_NAME, OWNER_BASE_NAME, REPORT_GROUPS, reportWords } = await import('./ownerOverall.ts');
+  assert.ok(REPORT_GROUPS.includes('OWN'));
+  assert.ok(REPORT_GROUPS.indexOf('OWN') < REPORT_GROUPS.indexOf('NONE'));
+  assert.equal(GROUP_NAME.OWN, 'Own use');
+  assert.equal(OWNER_BASE_NAME.OWN, 'Rent to owner');
+  const w = reportWords('OWN');
+  assert.equal(w.income, 'Income');
+  assert.equal(w.company, 'Own use cost');
+  // An own-use unit reads like a long-term let: the rent is the owner base; with no stays, gain/loss is the cost.
+  const own = row('LT', 0, 0, 12_965, 0, 0, 0, 170_000, 0);
+  assert.equal(own.payout, 170_000);
+  assert.equal(own.gainLoss, -182_965);
+});

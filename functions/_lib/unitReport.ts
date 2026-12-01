@@ -37,7 +37,17 @@ export function groupOf(types: readonly ContractTypeRow[], u: UnitRow, m: UnitMo
   return { group: group ?? 'NONE', code: code || null };
 }
 
-/** Showroom and warehouse units are not rentals, so the Unit report leaves them out (owner, 19 Nov 2026). */
+/** As groupOf, except that a unit kept for the company's own use (a showroom or a warehouse, `ownUse`) is OWN: listed
+ *  on its own, with its contract's code, so its owner's rent is on the report (chew, 1 Dec 2026: "想要，但分类，就是我
+ *  自己的purpose的unit"; the owner workbook pays these rents with the others). With no contract for the month it stays
+ *  NONE, like any unit, so nothing is paid on a guess. */
+export function reportGroupOf(types: readonly ContractTypeRow[], u: UnitRow, m: UnitMonth, month: string, ownUse: ReadonlySet<string>): { group: ReportGroup; code: string | null } {
+  const kind = groupOf(types, u, m, month);
+  return ownUse.has(u.id) && kind.group !== 'NONE' ? { group: 'OWN', code: kind.code } : kind;
+}
+
+/** Showroom and warehouse units: not rentals, the company's own use. The Unit report lists them on their own, as OWN
+ *  (reportGroupOf; chew, 1 Dec 2026), no longer leaves them out (owner, 19 Nov 2026). */
 export async function nonRentalUnits(env: Env): Promise<Set<string>> {
   if (!(await hasColumn(env, 'units', 'purpose'))) return new Set();
   const rows = await all<{ id: string }>(env, `SELECT id FROM units WHERE purpose IS NOT NULL AND purpose <> 'rental'`);

@@ -32,8 +32,18 @@ const ML_OWNER = 'orl-ml-owner', ML_UNIT = 'orl-ml-u';
 // has a unit to lock. It used to rely on another check's unit: unit-costs records last month's costs, which reached
 // October only while the checks ran in November (1 Dec 2026).
 const OK_OWNER = 'orl-ok-owner', OK_UNIT = 'orl-ok-u';
+// A showroom the company keeps for its own use, its owner paid a fixed rent: listed as Own use (chew, 1 Dec 2026).
+const OWN_OWNER = 'orl-own-owner', OWN_UNIT = 'orl-own-u';
 const dropAll = async () => {
   const ofOwner = 'SELECT id FROM units WHERE owner_id = $1';
+  for (const table of ['owner_report_locks', 'company_late_changes', 'expenses', 'reservations']) await db(`DELETE FROM ${table} WHERE unit_id IN (${ofOwner})`, OWN_OWNER).catch(() => {});
+  await db(`DELETE FROM statement_lines WHERE statement_id IN (SELECT id FROM owner_statements WHERE owner_id = $1)`, OWN_OWNER);
+  await db(`DELETE FROM statement_units WHERE statement_id IN (SELECT id FROM owner_statements WHERE owner_id = $1)`, OWN_OWNER);
+  await db(`DELETE FROM owner_statements WHERE owner_id = $1`, OWN_OWNER);
+  await db(`UPDATE units SET contract_id = NULL WHERE owner_id = $1`, OWN_OWNER);
+  await db(`DELETE FROM owner_contracts WHERE owner_id = $1`, OWN_OWNER);
+  await db(`DELETE FROM units WHERE owner_id = $1`, OWN_OWNER);
+  await db(`DELETE FROM owners WHERE id = $1`, OWN_OWNER);
   for (const table of ['owner_report_locks', 'company_late_changes', 'expenses', 'reservations']) await db(`DELETE FROM ${table} WHERE unit_id IN (${ofOwner})`, OK_OWNER).catch(() => {});
   await db(`DELETE FROM statement_lines WHERE statement_id IN (SELECT id FROM owner_statements WHERE owner_id = $1)`, OK_OWNER);
   await db(`DELETE FROM statement_units WHERE statement_id IN (SELECT id FROM owner_statements WHERE owner_id = $1)`, OK_OWNER);
@@ -85,6 +95,12 @@ await db(`INSERT INTO units (id, property_id, owner_id, unit_number, base_rate, 
 await db(`INSERT INTO owner_contracts (id, owner_id, unit_id, management_fee_pct, starts_on, ends_on, created_at, model, revenue_model, grr_amount, minimum_guarantee, misc_charges)
   VALUES ('orl-ok-c', $1, $2, $3, '2020-01-01', NULL, $4, 'management', 'management', 0, 0, 0)`, OK_OWNER, OK_UNIT, fee, now);
 await db(`UPDATE units SET contract_id = 'orl-ok-c' WHERE id = $1`, OK_UNIT);
+// The showroom: a long-term contract paying its owner RM 1,700 a month, no stays.
+await db(`INSERT INTO owners (id, display_name, email, created_at, updated_at) VALUES ($1, 'Showroom Owner', 'showroom-owner@example.invalid', $2, $2)`, OWN_OWNER, now);
+await db(`INSERT INTO units (id, property_id, owner_id, unit_number, base_rate, misc_charges, purpose, created_at, updated_at) VALUES ($1, $2, $3, 'K-04', 0, 0, 'showroom', $4, $4)`, OWN_UNIT, PROP, OWN_OWNER, now);
+await db(`INSERT INTO owner_contracts (id, owner_id, unit_id, management_fee_pct, starts_on, ends_on, created_at, model, revenue_model, grr_amount, minimum_guarantee, misc_charges)
+  VALUES ('orl-own-c', $1, $2, 0, '2026-01-01', NULL, $3, 'management', 'long_term', 170000, 0, 0)`, OWN_OWNER, OWN_UNIT, now);
+await db(`UPDATE units SET contract_id = 'orl-own-c' WHERE id = $1`, OWN_UNIT);
 await db(`INSERT INTO reservations (id, unit_id, channel, external_ref, state, check_in, check_out, guests_count, gross_booking_value, channel_fee, collected_revenue, created_at, updated_at)
   VALUES ('orl-ok-s', $1, 'direct', 'orl-ok-s', 'checked_out', '2026-10-15', '2026-10-17', 2, 30000, 0, 30000, $2, $2)`, OK_UNIT, now);
 
@@ -132,6 +148,13 @@ check('the unit is on all six categories, none locked yet', !!row && JSON.string
 // the Final cell says so instead of offering Make final; the share owner is not.
 check('an owner with no statement this month is marked so; the share owner is not',
   j?.owners?.[ML_OWNER]?.noStatement === true && j?.owners?.[OWNER]?.noStatement === false, JSON.stringify({ lease: j?.owners?.[ML_OWNER], share: j?.owners?.[OWNER] }));
+// chew, 1 Dec 2026: a showroom or warehouse is on the report, in its own group (Own use), its owner's rent as the owner base.
+{
+  const own = j?.rows?.find(x => x.unitId === OWN_UNIT);
+  check('a showroom is listed as Own use, its rent the owner base', own?.group === 'OWN' && own?.contract === 'LT' && own?.ltGrr === 170000 && own?.revenue === 0,
+    JSON.stringify(own ?? null));
+  check('a rental unit keeps its own group', rowOf(j)?.group !== 'OWN', JSON.stringify(rowOf(j)?.group));
+}
 // chew, 13 Nov 2026: a month that has not ended shows no locks; the report says why. October can be locked.
 {
   const thisMonth = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 7); // MYT

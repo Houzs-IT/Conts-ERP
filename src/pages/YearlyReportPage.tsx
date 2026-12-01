@@ -169,6 +169,7 @@ export default function YearlyReportPage() {
 
   const notes: string[] = [];
   if (present.includes('MANAGE') && (kind === 'all' || kind === 'MANAGE')) notes.push('Listing management reservations are not kept in the system, so their income reads 0.');
+  if (present.includes('OWN') && (kind === 'all' || kind === 'OWN')) notes.push('Own use: showrooms and warehouses the company keeps for itself. Their owners are paid the rent; what is left is the company\'s cost.');
   if (present.includes('NONE') && (kind === 'all' || kind === 'NONE')) notes.push('No contract: the unit has no contract for the month yet, so everything left shows as the owner\'s until one is added.');
   if (data?.notInGrid) notes.push(`${rm(data.notInGrid)} of cleaner pay is on units or months with no figures above, so it is not in the grids.`);
   if (data?.unpricedCleans) notes.push(`${count(data.unpricedCleans)} finished clean${data.unpricedCleans === 1 ? ' has' : 's have'} no price on its day, so its cleaner pay is left out.`);
