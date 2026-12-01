@@ -1,3 +1,9 @@
+-- APPLIED to production on 1 Dec 2026 as migration 0416 (migrate-production.yml, --only=0416). Kept here, not in
+-- migrations-pg: a one-off fix of production rows; public.pos_migrations keeps its row. Checked after: no open O2 is
+-- dated in October any more (the 22 are dated 1 Nov 2026, still open; October keeps the 44 the workbook settled and
+-- the 5 held debts); A-31-05's water bill is deducted in November. October O2 was then locked for all 129 units on
+-- the list, and A-31-05's October utilities.
+
 -- 0416_oct_o2_scanned_to_november: one-off data fix of the October 2026 owner report, chew 1 Dec 2026 ("O2， 跟多是
 -- 根据几时记录就扣在当月的report"; "帮我核对" the October O2; A-31-05's water: "可能是迟收到单").
 -- October was paid from the owner workbook on 9 Nov 2026; its O2 lines are settled as paid by it (0410). 22 owner
