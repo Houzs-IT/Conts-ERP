@@ -246,7 +246,7 @@ export const UUID_CHUNK = chunkSizeForUrl(['00000000-0000-4000-8000-000000000000
  * but it does change how many hit the pool at once, and 6 is the figure the MRP
  * engine already settled on in mrp.ts for the same reason.
  */
-const CHUNK_CONCURRENCY = 6;
+export const CHUNK_CONCURRENCY = 6;
 
 export async function chunkIn<T = Record<string, unknown>, V extends InValue = string>(
   codes: readonly V[],
