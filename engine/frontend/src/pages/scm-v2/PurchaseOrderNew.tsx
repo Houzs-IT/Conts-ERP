@@ -1204,7 +1204,7 @@ export const PurchaseOrderNew = () => {
                 <Plus {...ICON} /> {allSkus.isLoading ? 'Loading items…' : isSupplierScoped ? 'Add items from supplier' : 'Add items'}
               </Button>
             )}
-            <Button variant="ghost" size="md" onClick={() => setIsPackagePickerOpen(true)} disabled={!isSupplierScoped} title={isSupplierScoped ? undefined : 'Choose the supplier first'} style={{ minHeight: 44 }}>
+            <Button variant="secondary" size="md" onClick={() => setIsPackagePickerOpen(true)} disabled={!isSupplierScoped} title={isSupplierScoped ? undefined : 'Choose the supplier first'} style={{ minHeight: 44 }}>
               <Package {...ICON} /> From package
             </Button>
             <PackagePickerDialog open={isPackagePickerOpen} onClose={() => setIsPackagePickerOpen(false)} onPick={(hit) => { void addPackageLines(hit); }} />
