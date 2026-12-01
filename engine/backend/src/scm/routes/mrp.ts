@@ -88,7 +88,7 @@ import {
 } from '../lib/ship-commitment';
 import { collectBatchClaims, openBucketStock, drawBucketStock } from '../lib/batch-claimed-stock';
 import { WH_NONE, composite, loadCommittedShipments } from '../lib/committed-shipments';
-import { paginateAll, paginateAhead, chunkIn } from '../lib/paginate-all';
+import { PAGE, paginateAll, paginateAhead, chunkIn, readIdRangesInParallel } from '../lib/paginate-all';
 import { pgrestInList } from '../lib/pgrest-in-list';
 import { categoryGroupOf, siteGroupOf } from '../shared/renovation-catalog';
 import { readMfgProductBindings } from '../lib/supplier-bindings';
@@ -186,6 +186,7 @@ const sqlNotInList = (statuses: Iterable<string>): string =>
 /* A running renovation contract (owner, 1 Nov 2026) is read too, but only its lines the project's PO tab has
    released with a processing date reach the plan (the line-plan rule below). RENO_COMPLETED stays done. */
 const RENO_RUNNING = new Set(['RENO_CONFIRMED', 'RENO_IN_PROGRESS']);
+const DEMAND_READ_ID_SPLITS = ['80000000-0000-0000-0000-000000000000'] as const;
 const MRP_DEMAND_DONE_SQL = sqlNotInList(new Set([...SO_DONE].filter((st) => !RENO_RUNNING.has(st))));
 const PO_DEAD_SQL = sqlNotInList(PO_DEAD);
 
@@ -844,7 +845,18 @@ export async function computeMrp(
       data: [...whole.data, ...focus.data.filter((d) => unsuppliedCodes.has(d.item_code))]
         .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
     }))
-    : await paginateAhead<DemandRow>((from, to) => measureStep(opts.stepTimer, from === 0 ? 'demand-first-page' : 'demand-ahead-page', scoped(sb
+    : (await readIdRangesInParallel<DemandRow>(DEMAND_READ_ID_SPLITS, (window) => {
+      let query = scoped(sb
+        .from('mfg_sales_order_items')
+        .select(DEMAND_SELECT)
+        .eq('cancelled', false)
+        .not('so.status', 'in', MRP_DEMAND_DONE_SQL));
+      if (window.fromId != null) query = query.gte('id', window.fromId);
+      if (window.afterId != null) query = query.gt('id', window.afterId);
+      if (window.beforeId != null) query = query.lt('id', window.beforeId);
+      return measureStep(opts.stepTimer, 'demand-range-page', query.order('id').range(0, PAGE - 1));
+    }))
+      ?? await paginateAhead<DemandRow>((from, to) => measureStep(opts.stepTimer, from === 0 ? 'demand-first-page' : 'demand-ahead-page', scoped(sb
       .from('mfg_sales_order_items')
       .select(DEMAND_SELECT)
       .eq('cancelled', false)

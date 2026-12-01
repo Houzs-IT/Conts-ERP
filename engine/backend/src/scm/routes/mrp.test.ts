@@ -793,6 +793,36 @@ describe('computeMrp — every multi-row read is paged past PostgREST\'s 1000-ro
     expect(res.totals.shortageUnits).toBe(2500); // no supply anywhere → all short
   });
 
+  test('demand read by id ranges plans exactly what the paged read plans', async () => {
+    const uuidIds = Array.from({ length: 2500 }, (_unused, index) =>
+      `${((index * 2654435761) % 2 ** 32).toString(16).padStart(8, '0')}-0000-4000-8000-${index.toString(16).padStart(12, '0')}`).sort();
+    const flood: Row[] = uuidIds.map((id, index) => ({ ...demandRed(1), id, doc_no: `SO-${index}`, item_code: `BF-${index}` }));
+    const idRangeCalls: string[] = [];
+    const withIdRanges = (tables: Record<string, Row[]>) => {
+      const pagedSb = fakeSb(tables);
+      return {
+        from: (table: string) => {
+          const query = pagedSb.from(table);
+          if (table !== 'mfg_sales_order_items') return query;
+          const keepRows = (isKept: (rowId: string) => boolean) => { query.rows = query.rows.filter((row) => isKept(String(row.id))); return rangedQuery; };
+          const rangedQuery = Object.assign(query, {
+            gte: (_column: string, fromId: string) => { idRangeCalls.push(`gte ${fromId}`); return keepRows((rowId) => rowId >= fromId); },
+            gt: (_column: string, afterId: string) => { idRangeCalls.push(`gt ${afterId}`); return keepRows((rowId) => rowId > afterId); },
+            lt: (_column: string, beforeId: string) => { idRangeCalls.push(`lt ${beforeId}`); return keepRows((rowId) => rowId < beforeId); },
+          });
+          return rangedQuery;
+        },
+      };
+    };
+
+    const byPages = await computeMrp(asSb(fakeSb({ ...BASE_TABLES, mfg_sales_order_items: flood })), opts);
+    const byIdRanges = await computeMrp(asSb(withIdRanges({ ...BASE_TABLES, mfg_sales_order_items: flood })), opts);
+
+    expect(idRangeCalls.length).toBeGreaterThan(0);
+    expect({ ...byIdRanges, asOf: null }).toEqual({ ...byPages, asOf: null });
+    expect(byIdRanges.skus).toHaveLength(2500);
+  });
+
   test('demand: the LAST line by id is planned — the owner\'s "new SO is invisible" bug', async () => {
     // The read is ordered by id, and prod's ids are uuids, so a brand-new sales
     // order lands at an arbitrary rank — 10,687th of 13,920 for the one the owner
