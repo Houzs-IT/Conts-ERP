@@ -8,7 +8,7 @@ import { errorText } from "../projects/renovation/renovationModel";
 import { peopleOptions, personLabel, usePeople } from "../projects/renovation/PersonSelect";
 import type { Person } from "../projects/renovation/simpleApi";
 import {
-  add, amendDue, APPT_LABEL, apptKindOf, apptPeople, apptWithDefault, bookIssue, dateHints, designKind, ds, initials, ord,
+  add, amendDue, amendmentNeedsApproval, APPT_LABEL, FREE_AMENDMENTS, apptKindOf, apptPeople, apptWithDefault, bookIssue, dateHints, designKind, ds, initials, ord,
   personInfo, WORK_APPT, type ApptKey, type BoardModel, type CalEvent, type DesignProject, type Kind, type Viewing,
 } from "./renovationBetaBoard";
 import {
@@ -16,6 +16,7 @@ import {
 } from "./renovationBetaBoardApi";
 import { BETA, PILL_GLASS, PILL_MAIN, TONES } from "./renovationBetaTheme";
 import { MediaPicker } from "./BetaMedia";
+import { matchesSearch } from "./renovationBetaHomeModel";
 import { uploadMeasureFile } from "./renovationBetaMediaApi";
 import { simpleApi } from "../projects/renovation/simpleApi";
 import { AnimatePresence } from "motion/react";
@@ -395,6 +396,8 @@ function WorkForm({ env, ev, day, preset }: { env: FormEnv; ev: CalEvent | null;
   const known = new Map(m.everyone.map((x) => [x.id, x.name] as const));
   const [project, setProject] = useState<string>(ev?.projectId != null ? String(ev.projectId) : preset ? String(preset.projectId) : "");
   const [done, setDone] = useState(ev?.done ?? false);
+  const [projectQuery, setProjectQuery] = useState("");
+  const projectChoices = m.projects.filter((p) => String(p.id) === project || matchesSearch(p, projectQuery));
   const save = useSave(env);
 
   /* Site measure, Carpentry measure and Site briefing for a project are that project's appointment, the one Book time
@@ -453,10 +456,13 @@ function WorkForm({ env, ev, day, preset }: { env: FormEnv; ev: CalEvent | null;
       </div>
       <WhoPick all={all} known={known} ids={people} onIds={setPeople} text={whoText} onText={setWhoText} />
       <Field label="Project">
-        <select name="p" value={project} onChange={(e) => setProject(e.target.value)} style={IN}>
+        <input type="search" name="projectQuery" aria-label="Filter projects" value={projectQuery} onChange={(event) => setProjectQuery(event.target.value)}
+          placeholder="Type a name, building, unit, client or SO number" autoComplete="off" style={IN} />
+        <select name="p" aria-label="Project" value={project} onChange={(event) => setProject(event.target.value)} style={IN}>
           <option value="">(No project)</option>
-          {m.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          {projectChoices.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
+        {projectQuery.trim() && projectChoices.length === 0 && <span>No project matches.</span>}
       </Field>
       {apptProject && apptKey && isNew && replaces?.d && (
         <div style={NOTE}>
@@ -660,6 +666,7 @@ function MeasureForm({ env, p }: { env: FormEnv; p: DesignProject }): ReactEleme
 function AmendForm({ env, p, k }: { env: FormEnv; p: DesignProject; k: Kind }): ReactElement {
   const { m } = env;
   const n = p.design[k].am.length + 1;
+  const asking = amendmentNeedsApproval(m, p, k);
   const [startOn, setStartOn] = useState(m.today);
   const [days, setDays] = useState(String(m.amd));
   const [note, setNote] = useState("");
@@ -671,13 +678,14 @@ function AmendForm({ env, p, k }: { env: FormEnv; p: DesignProject; k: Kind }): 
       const count = Number(days);
       if (!Number.isInteger(count) || count < 1 || count > 30) throw new Error("Days needed must be a whole number from 1 to 30.");
       if (!note.trim()) throw new Error("Say what the client wants changed.");
-      await addAmendment(p.id, { kind: designKind(k), startOn, days: count, note: note.trim(), defaultDays: m.amd });
+      const result = await addAmendment(p.id, { kind: designKind(k), startOn, days: count, note: note.trim(), defaultDays: m.amd });
+      if (result.status === "requested") return { text: "Amendment request sent for approval" };
       return { text: `Amendment added · due ${ds(add(startOn, count))}` };
     });
   }
 
   return (
-    <BetaModal title={`${k}D ${ord(n)} amendment`} sub={`${p.name} · by ${p.by[k]?.name ?? "nobody yet"}`} onClose={env.onClose} onSubmit={submit} error={save.error} busy={save.busy}>
+    <BetaModal title={asking ? `Request ${k}D ${ord(n)} amendment` : `${k}D ${ord(n)} amendment`} sub={`${p.name} · by ${p.by[k]?.name ?? "nobody yet"}`} onClose={env.onClose} onSubmit={submit} error={save.error} busy={save.busy}>
       <div style={TWO}>
         <Field label="Start amendment"><input type="date" name="as" required max={m.today} value={startOn} onChange={(e) => setStartOn(e.target.value)} style={IN} /></Field>
         <Field label="Days needed"><input type="number" name="adays" min={1} max={30} required value={days} onChange={(e) => setDays(e.target.value)} style={IN} /></Field>
@@ -685,7 +693,9 @@ function AmendForm({ env, p, k }: { env: FormEnv; p: DesignProject; k: Kind }): 
       <Field label="What does the client want changed?">
         <textarea name="anote" rows={3} required maxLength={2000} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Move tall cabinet to the left, sink 300mm towards window" style={{ ...IN, padding: "8px 10px", minHeight: 70 }} />
       </Field>
-      <div style={NOTE}>New deadline: <b>{due ? ds(due) : "–"}</b></div>
+      {asking
+        ? <div style={NOTE}>An amendment is still open or this stage has {FREE_AMENDMENTS} already, so this goes to a higher role to approve. It opens once approved.</div>
+        : <div style={NOTE}>New deadline: <b>{due ? ds(due) : "-"}</b></div>}
     </BetaModal>
   );
 }

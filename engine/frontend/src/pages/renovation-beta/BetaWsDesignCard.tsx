@@ -11,8 +11,8 @@ import type { BetaDialog } from "./BetaForms";
 import { WS, WsCard } from "./BetaWsUi";
 import type { BoardView } from "./betaShared";
 import {
-  add, adone, APPT_LABEL, apptKindOf, apptWithDefault, conditionText, designKind, designSteps, diff, ds, measured, ord, projectBookings, stage, status, stepDone, whoName,
-  type ApptKey, type CalEvent, type Kind,
+  add, adone, amendmentNeedsApproval, APPT_LABEL, apptKindOf, apptWithDefault, conditionText, designKind, designSteps, diff, ds, measured, ord, projectBookings, stage, status, stepDone,
+  type ApptKey, type Kind,
 } from "./renovationBetaBoard";
 import { approveNewest, boardApi } from "./renovationBetaBoardApi";
 import { BETA, betaDueTone } from "./renovationBetaTheme";
@@ -30,6 +30,7 @@ interface Line { key: string; label: string; body: ReactNode; buttons: ReactNode
 
 const ok = (t: string): ReactElement => <span style={{ color: WS.green, fontWeight: 700 }}>{t}</span>;
 const mut = (t: string): ReactElement => <span style={{ color: BETA.muted }}>{t}</span>;
+const MIN_TAP_PX = 44;
 const stack: CSSProperties = { display: "flex", gap: 6, flexWrap: "wrap" };
 
 export function BetaWsDesignCard({ board, canWrite, openDialog, onDone, onError }: Props): ReactElement {
@@ -49,7 +50,7 @@ export function BetaWsDesignCard({ board, canWrite, openDialog, onDone, onError 
   }
 
   const btn = (label: string, onClick: () => void, style: CSSProperties = BTN): ReactElement => (
-    <button key={label} type="button" disabled={busy} onClick={onClick} style={style}>{label}</button>
+    <button key={label} type="button" disabled={busy} onClick={onClick} style={{ ...style, minHeight: MIN_TAP_PX, minWidth: MIN_TAP_PX }}>{label}</button>
   );
 
   const design = (k: Kind): { body: ReactNode; buttons: ReactNode } => {
@@ -73,7 +74,7 @@ export function BetaWsDesignCard({ board, canWrite, openDialog, onDone, onError 
         body: <span style={{ color: WS.blue, fontWeight: 600 }}>Sent {g.r.done ? ds(g.r.done) : ""} · waiting client</span>,
         buttons: canWrite ? (
           <>
-            {btn("+ Amendment", () => openDialog({ t: "amend", projectId: p.id, k }), BTN_AMEND)}
+            {btn(amendmentNeedsApproval(m, p, k) ? "Request amendment" : "+ Amendment", () => openDialog({ t: "amend", projectId: p.id, k }), BTN_AMEND)}
             {btn("Approved", () => void act(
               () => approveNewest(raw, designKind(k), m.today, p.customer ?? "Client"),
               k === "3" ? "3D approved · 2D is ready to start" : "2D approved · now PO, carpentry measure and site briefing",
@@ -96,7 +97,7 @@ export function BetaWsDesignCard({ board, canWrite, openDialog, onDone, onError 
     };
   };
 
-  const appt = (key: ApptKey, gate: boolean, gateText: string): { body: ReactNode; buttons: ReactNode } => {
+  const appt = (key: ApptKey, orderHint: string): { body: ReactNode; buttons: ReactNode } => {
     const a = p.appts[key];
     // Done once its booked day has passed (owner, 19 Nov 2026), the site measure too; that day is the one shown.
     if (a && adone(m, a)) return { body: ok(`Done ${ds(a.d)}`), buttons: null };
@@ -111,14 +112,9 @@ export function BetaWsDesignCard({ board, canWrite, openDialog, onDone, onError 
         ) : null,
       };
     }
-    if (!gate) return { body: mut(gateText), buttons: null };
     return {
-      body: mut("Not booked"),
-      buttons: canWrite ? (
-        <>
-          {btn("Book time", () => openDialog({ t: "book", projectId: p.id, key }), BTN_MAIN)}
-        </>
-      ) : null,
+      body: mut(orderHint ? `Not booked · ${orderHint}` : "Not booked"),
+      buttons: canWrite ? btn("Book time", () => openDialog({ t: "book", projectId: p.id, key }), BTN_MAIN) : null,
     };
   };
 
@@ -151,15 +147,15 @@ export function BetaWsDesignCard({ board, canWrite, openDialog, onDone, onError 
   };
   const row = (code: string, label: string): Line => {
     switch (code) {
-      case "measure": return { key: code, label: workOf.get(code)?.label ?? label, ...(measured(m, p) ? { body: ok(`Done${p.measuredOn ? ` ${ds(p.measuredOn)}` : ""}`), buttons: null } : appt("msr", true, "")) };
+      case "measure": return { key: code, label: workOf.get(code)?.label ?? label, ...(measured(m, p) ? { body: ok(`Done${p.measuredOn ? ` ${ds(p.measuredOn)}` : ""}`), buttons: null } : appt("msr", "")) };
       case "w3d": return { key: code, label: `${workOf.get(code)?.label ?? "3D"} · by ${p.by["3"]?.name ?? "not set"}`, ...design("3") };
       case "w2d": return { key: code, label: `${workOf.get(code)?.label ?? "2D"} · by ${p.by["2"]?.name ?? "not set"}`, ...design("2") };
       case "payment_2": return {
         key: code, label: workOf.get(code)?.label ?? "Second payment",
-        body: p.paid == null ? mut(p.payment ?? "No SO yet") : (p.paid >= 2 ? ok("Received") : mut(p.payment ?? "Not received")), buttons: null,
+        body: p.paid == null ? mut(p.payment ?? "No SO yet") : (p.secondPaid ? ok("Received") : mut(p.payment ?? "Not received")), buttons: null,
       };
-      case "carpentry": return { key: code, label: workOf.get(code)?.label ?? "Carpentry measure", ...appt("cm", p.design["2"].ok, "After 2D approved") };
-      case "briefing": return { key: code, label: `${workOf.get(code)?.label ?? "Site briefing"} · ${siteName}`, ...appt("sb", !!p.appts.cm?.d, "After carpentry measure") };
+      case "carpentry": return { key: code, label: workOf.get(code)?.label ?? "Carpentry measure", ...appt("cm", "After 2D approved") };
+      case "briefing": return { key: code, label: `${workOf.get(code)?.label ?? "Site briefing"} · ${siteName}`, ...appt("sb", "After carpentry measure") };
       case "variants": return {
         key: code, label: "Variants",
         body: p.variants.lines === 0 ? mut("No sales order lines yet")
@@ -188,8 +184,10 @@ export function BetaWsDesignCard({ board, canWrite, openDialog, onDone, onError 
      internal meeting), with a date, a time and who goes; the person picked sees it on their own calendar. The step
      buttons above stay as they are. */
   const firstType = m.workTypes.find((w) => w.active && w.bookable && !w.inDesign)?.code ?? m.workTypes.find((w) => w.active && w.bookable)?.code ?? "client";
-  const bookings = projectBookings(m, p.id);
-  const typeLabel = (e: CalEvent): string => (e.appt ? APPT_LABEL[e.appt.key] : workOf.get(e.type)?.label ?? e.type);
+  const rowTypeCodes = new Set(designSteps(m).map(([code]) => code));
+  const nextOtherBooking = projectBookings(m, p.id)
+    .filter((e) => !e.appt && !rowTypeCodes.has(e.type) && !e.done && e.d >= m.today)
+    .sort((a, b) => (a.d + (a.t || "99")).localeCompare(b.d + (b.t || "99"))).at(0);
 
   return (
     <WsCard title="Design progress" gap={10} right={
@@ -210,24 +208,11 @@ export function BetaWsDesignCard({ board, canWrite, openDialog, onDone, onError 
           </div>
         ))}
       </div>
-      <div style={{ borderTop: `1px solid ${BETA.line}`, paddingTop: 10 }}>
-        <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 4 }}>Appointments <span style={{ color: BETA.muted, fontWeight: 600 }}>{bookings.length}</span></div>
-        {bookings.length === 0 && <div style={{ fontSize: 13, color: BETA.muted, padding: "6px 0" }}>Nothing booked yet.</div>}
-        {bookings.map((e) => {
-          const who = whoName(e);
-          const past = e.d < m.today;
-          return (
-            <div key={e.id} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "4px 10px", padding: "8px 0", borderTop: `1px solid ${BETA.lineSoft}`, opacity: past ? 0.7 : 1 }}>
-              <div style={{ flex: "0 0 92px", fontSize: 13, fontWeight: 700, color: past ? BETA.muted : WS.blue }}>{ds(e.d)}{e.t ? ` ${e.t}` : ""}</div>
-              <div style={{ flex: "1 1 160px", minWidth: 0 }}>
-                <div style={{ fontWeight: 600, fontSize: 14 }}>{typeLabel(e)}{e.done ? <span style={{ color: WS.green, fontWeight: 700, fontSize: 12 }}> · Done</span> : null}</div>
-                <div style={{ fontSize: 12, color: BETA.muted, overflowWrap: "anywhere" }}>{[who ?? "Nobody", e.appt ? null : e.note || null].filter(Boolean).join(" · ")}</div>
-              </div>
-              {canWrite && btn("Edit", () => openDialog(e.appt ? { t: "book", projectId: p.id, key: e.appt.key } : { t: "work", ev: e, day: e.d }))}
-            </div>
-          );
-        })}
-      </div>
+      {nextOtherBooking && (
+        <div style={{ fontSize: 13, color: BETA.muted, overflowWrap: "anywhere" }}>
+          Next: {workOf.get(nextOtherBooking.type)?.label ?? nextOtherBooking.type} {ds(nextOtherBooking.d)}{nextOtherBooking.t ? ` ${nextOtherBooking.t}` : ""}
+        </div>
+      )}
     </WsCard>
   );
 }

@@ -25,6 +25,8 @@ import { getBrandingCache } from "../../lib/branding";
 import { builtinPos, type BuiltinPo } from "./renovationBetaPoDrawings";
 import { fetchPrintBundle, renderPrintBundle } from "../../lib/printDocumentPdf";
 import { BETA, TONES } from "./renovationBetaTheme";
+import { BetaDesignPanel } from "./BetaDesignPanel";
+import { diff } from "./renovationBetaBoard";
 
 /** The Built-in PO as the carpenter gets it, with the approved 2D set behind it, without going to the PO page. */
 function LatestPoButton({ po, many, onError }: { po: BuiltinPo; many: boolean; onError: (m: string) => void }): ReactElement {
@@ -121,6 +123,8 @@ export function BetaDrawingsTab(p: BetaTabProps): ReactElement {
         // Keyed on the version count too, so a new upload opens on its own "New revision" view.
         : <KindDetail key={`${pick}-${sets[pick].versions.length}`} kind={pick} p={p} set={sets[pick]} onEdit={(type, v) => setEditing({ type, kind: pick, v })} onOpen={openFile} onUpload={upload}
           sheets={sheets} sheetsReady={sheetsReady} canRemoveSheets={sheetsQ.data?.canRemove ?? false} canLink={canLink} onSheetsChanged={sheetsQ.reload} onView={setViewing} />}
+
+      {pick !== "m" && <BetaDesignPanel p={p} kind={pick} />}
 
       {editing?.type === "send" && <SendDialog p={p} editing={editing} onClose={() => setEditing(null)} />}
       {editing?.type === "approve" && <ApproveDialog p={p} editing={editing} onClose={() => setEditing(null)} />}
@@ -623,9 +627,8 @@ function WaitingView({ kind, v, p, busy, onEdit, onRemind, newSet, hasApproved }
 }): ReactElement {
   const { canWrite, today, detail } = p;
   const sentOn = v.review?.sentOn ?? null;
-  const dueOn = v.review?.dueOn ?? null;
-  const left = daysLeft(dueOn, today);
-  const late = left != null && left < 0;
+  const resentOn = v.review?.resentOn ?? null;
+  const waitingDays = sentOn ? Math.max(0, diff(today, sentOn)) : 0;
   const is2d = kind === "2d";
   const word = is2d ? "page" : "link";
   // What this version itself brought: its own sheets or links (a one-file version is one).
@@ -637,7 +640,7 @@ function WaitingView({ kind, v, p, busy, onEdit, onRemind, newSet, hasApproved }
   );
   return (
     <>
-      <ol aria-label={`How a ${kind.toUpperCase()} revision works`} style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10 }}>
+      <ol aria-label={`How a ${kind.toUpperCase()} revision works`} style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", alignItems: "start", gap: 10 }}>
         <li style={card(`1px solid ${TONES.accent.line}`, TONES.accent.soft, 14)}>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>{dot(BETA.accentFill, <WsCheck size={12} />)}<span style={{ fontWeight: 700 }}>1. {hasApproved ? `Changed ${word}s uploaded` : "Uploaded"}</span></div>
           <div style={{ fontSize: 13, color: WS.text2, overflowWrap: "anywhere" }}>{dayMonth(submittedOf(v.file))} · {ownText}</div>
@@ -647,9 +650,9 @@ function WaitingView({ kind, v, p, busy, onEdit, onRemind, newSet, hasApproved }
             {dot(WS.amberBtn, "2")}<span style={{ fontWeight: 700 }}>Client approves</span>
             <span style={{ marginLeft: "auto" }}><WsBadge tone={[WS.amber, TONES.amber.strong]}>Now</WsBadge></span>
           </div>
-          <div style={{ fontSize: 13, color: late ? WS.red : WS.text2, fontWeight: late ? 600 : 400 }}>
+          <div style={{ fontSize: 13, color: WS.text2 }}>
             {sentOn
-              ? `Sent to ${detail.project.customer_name ?? "the client"} ${dayMonth(sentOn)}${dueOn ? ` · due ${dayMonth(dueOn)}` : ""}${late ? ` (${plural(-left, "day")} late)` : ""}`
+              ? `Sent to ${detail.project.customer_name ?? "the client"} ${dayMonth(sentOn)}${resentOn ? ` · sent again ${dayMonth(resentOn)}` : ""} · waiting ${plural(waitingDays, "day")}`
               : `Uploaded ${dayMonth(submittedOf(v.file))}. Not sent to the client yet.`}
           </div>
           {canWrite && (
@@ -741,21 +744,19 @@ function NotesList({ kind, notes, files }: { kind: DesignKind; notes: DesignNote
 function SendDialog({ p, editing, onClose }: { p: BetaTabProps; editing: Editing; onClose: () => void }): ReactElement {
   const { kind, v } = editing;
   const label = versionLabel(kind, v.file);
-  const [sentOn, setSentOn] = useState(v.review?.sentOn ?? p.today);
-  const [dueOn, setDueOn] = useState(v.review?.dueOn ?? addDays(p.today, 7));
+  const [sentOn, setSentOn] = useState(p.today);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const customer = p.detail.project.customer_name;
-  const text = `Hi${customer ? ` ${customer}` : ""}, we have sent you the ${label} drawing for ${p.detail.project.name}. Please review it and let us know if you approve${dueOn ? ` by ${dayMonthYear(dueOn)}` : ""}. Thank you.`;
+  const text = `Hi${customer ? ` ${customer}` : ""}, we have sent you the ${label} drawing for ${p.detail.project.name}. Please review it and let us know if you approve. Thank you.`;
 
   async function save(): Promise<void> {
-    if (!sentOn || !dueOn) { setError("Give both the sent date and the answer date."); return; }
-    if (dueOn < sentOn) { setError("The answer date is before the sent date."); return; }
+    if (!sentOn) { setError("Give the sent date."); return; }
     setBusy(true);
     setError(null);
     try {
-      await betaApi.designSent(v.file.id, { sentOn, dueOn });
+      await betaApi.designSent(v.file.id, { sentOn });
       setSaved(true);
       p.onDone(`${label} marked as sent to the client.`);
     } catch (e) {
@@ -779,7 +780,7 @@ function SendDialog({ p, editing, onClose }: { p: BetaTabProps; editing: Editing
     >
       {saved ? (
         <>
-          <p style={{ fontSize: 14 }}>Saved. The sent and answer dates are recorded.</p>
+          <p style={{ fontSize: 14 }}>Saved. The sent date is recorded.</p>
           <p style={{ fontSize: 14, color: BETA.muted }}>Now send the drawing to the customer. This opens WhatsApp with a message ready to send.</p>
           <a style={{ ...btnStyle("outline", "md"), alignSelf: "flex-start", color: BETA.accent }} href={whatsappLink(p.detail.project.customer_phone, text)} target="_blank" rel="noopener noreferrer">
             <MessageCircle size={15} aria-hidden="true" />Open WhatsApp{p.detail.project.customer_phone ? "" : " (no phone on file, pick the contact)"}
@@ -787,9 +788,8 @@ function SendDialog({ p, editing, onClose }: { p: BetaTabProps; editing: Editing
         </>
       ) : (
         <>
-          <p style={{ fontSize: 14, color: BETA.muted }}>Record when the drawing went to the customer and the date you expect an answer by.</p>
-          <WsField label="Sent on"><input type="date" style={inputStyle} value={sentOn} onChange={(e) => setSentOn(e.target.value)} /></WsField>
-          <WsField label="Answer due on"><input type="date" style={inputStyle} value={dueOn} min={sentOn} onChange={(e) => setDueOn(e.target.value)} /></WsField>
+          <p style={{ fontSize: 14, color: BETA.muted }}>Record when the drawing went to the customer. The {label} clock stays paused while they look.</p>
+          <WsField label="Sent on"><input type="date" style={inputStyle} value={sentOn} max={p.today} onChange={(event) => setSentOn(event.target.value)} /></WsField>
           {error && <p role="alert" style={{ fontSize: 13, color: WS.red }}>{error}</p>}
         </>
       )}

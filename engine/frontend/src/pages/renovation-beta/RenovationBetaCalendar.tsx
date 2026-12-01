@@ -9,7 +9,7 @@ import { useAuth } from "../../auth/AuthContext";
 import { useQuery } from "../../hooks/useQuery";
 import { errorText } from "../projects/renovation/renovationModel";
 import { BETA } from "./renovationBetaTheme";
-import { add, buildModel, ds, rangeFor, SOP_LABEL, shiftMonth, type CalEvent, type Kind, type Viewing } from "./renovationBetaBoard";
+import { add, buildModel, ds, rangeFor, SOP_LABEL, shiftMonth, type CalEvent, type DesignProject, type Kind, type Viewing } from "./renovationBetaBoard";
 import { approveNewest, boardApi, boardKey, invalidateBeta, type BetaBoardProject, type BoardRange } from "./renovationBetaBoardApi";
 import { ErrorBanner, INK_SOFT, MUTED, useToast } from "./BetaCalParts";
 import { BetaCalDeadlines } from "./BetaCalDeadlines";
@@ -87,6 +87,13 @@ function CalendarScreen(): ReactElement {
   const sop = m.sop;
   const raw = (id: number): BetaBoardProject | undefined => q.data?.projects.find((p) => p.id === id);
 
+  function startDesign(project: DesignProject, stageKey: Kind): void {
+    void act(
+      () => boardApi.saveDesign(project.id, stageKey === "3" ? { start3dOn: today } : { start2dOn: today }).then(() => undefined),
+      `${stageKey}D started · due ${ds(add(today, sop[stageKey]))}`,
+    );
+  }
+
   const switchBtn = (on: boolean): CSSProperties => ({
     minHeight: 36, padding: "0 14px", border: "2px solid transparent", position: "relative", borderRadius: 999, font: "inherit", fontWeight: 600, cursor: "pointer",
     background: on ? BETA.surface : "transparent", color: on ? BETA.ink : INK_SOFT,
@@ -150,15 +157,17 @@ function CalendarScreen(): ReactElement {
               k === "3" ? "3D approved · 2D is ready to start" : "2D approved · now PO, carpentry measure and site briefing",
             );
           }}
-          onStart={(p, k: Kind) => {
-            void act(
-              () => boardApi.saveDesign(p.id, k === "3" ? { start3dOn: today } : { start2dOn: today }).then(() => undefined),
-              `${k}D started · due ${ds(add(today, sop[k]))}`,
-            );
-          }}
+          onStart={startDesign}
         />
       )}
-      {tab === "prog" && <BetaCalProgress m={m} who={who} viewingName={viewingName} />}
+      {tab === "prog" && (
+        <BetaCalProgress
+          m={m}
+          who={who}
+          viewingName={viewingName}
+          actions={{ canWrite, busy, onBook: (id, key) => setDialog({ t: "book", projectId: id, key }), onStart: startDesign }}
+        />
+      )}
       {tab === "mine" && (
         <BetaCalMonth
           m={m}

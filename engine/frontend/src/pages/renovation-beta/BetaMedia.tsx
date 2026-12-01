@@ -297,7 +297,7 @@ export function MediaLightbox({ items, index, onIndex, onClose }: { items: reado
 
 export const MEDIA_ACCEPT = "image/*,video/mp4,video/quicktime,video/webm,.mov,.mp4,.webm,.heic,.heif";
 export const PHOTO_MAX_MB = 15;
-export const VIDEO_MAX_MB = 95;
+export const VIDEO_MAX_MB = 500;
 export const MEDIA_LIMIT_TEXT = `Photos or videos (MP4, MOV, WebM). Photos up to ${PHOTO_MAX_MB} MB, videos up to ${VIDEO_MAX_MB} MB.`;
 
 /** The type the server is told; some phones leave a video's type blank. */

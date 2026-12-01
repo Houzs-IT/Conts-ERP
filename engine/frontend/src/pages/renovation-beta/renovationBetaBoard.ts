@@ -40,6 +40,9 @@ export interface DesignTrack {
   done: string | null;
   ok: boolean;
   am: Amendment[];
+  skipped: string | null;
+  pendingRequests: number;
+  remarks: number;
 }
 
 /** who is the first of people, for screens that show one name. */
@@ -82,6 +85,7 @@ export interface DesignProject {
   payment: string | null;
   /** Instalments fully received; null when finance is hidden or there is no contract. */
   paid: number | null;
+  secondPaid: boolean;
   /** The newest booking of each work of the list, by its code. */
   works: Record<string, { d: string; t: string; done: boolean }>;
   /** Sales order lines and how many still miss a required variant. */
@@ -113,6 +117,7 @@ export interface CalEvent {
 
 export interface BoardModel {
   today: string;
+  canOverride: boolean;
   mePersonId: number | null;
   sop: Record<Kind, number>;
   amd: number;
@@ -267,8 +272,9 @@ function track(p: BetaBoardProject, k: DesignKind, defaultDays: number, approval
     return { id: n.id, s: n.notedOn, days: n.days ?? defaultDays, done: n.closedOn ?? answer?.submittedOn ?? null };
   });
   /* Approved means the newest version is approved and every amendment is answered; a new amendment re-opens the stage. */
-  const ok = !!newest && reviewOf(newest.id) != null && am.every((a) => a.done != null);
-  return { s, done: first ? first.submittedOn : null, ok, am };
+  const skipped = p.skipped?.[k] ?? null;
+  const ok = skipped != null || (!!newest && reviewOf(newest.id) != null && am.every((a) => a.done != null));
+  return { s, done: first ? first.submittedOn : null, ok, am, skipped, pendingRequests: p.pendingAmendmentRequests?.[k] ?? 0, remarks: p.remarkCounts?.[k] ?? 0 };
 }
 
 function paymentText(p: BetaBoardProject): string | null {
@@ -333,6 +339,7 @@ export function toBoardProjects(board: BetaBoard): DesignProject[] {
       appts,
       payment: paymentText(p),
       paid: p.payment.state === "ok" ? p.payment.paid ?? null : null,
+      secondPaid: p.secondPaymentReceived ?? (p.payment.state === "ok" && (p.payment.paid ?? 0) >= 2),
       works: Object.fromEntries((p.works ?? []).map((w) => [w.type, { d: w.onDate, t: w.atTime?.slice(0, 5) ?? "", done: !!w.done }])),
       variants: { lines: p.variants?.lines ?? 0, missing: p.variants?.missing ?? 0, pending: p.variants?.pending ?? [] },
       outstandingSen: p.payment.state === "ok" ? p.payment.outstandingSen ?? null : null,
@@ -363,6 +370,7 @@ export function buildModel(board: BetaBoard): BoardModel {
   });
   return {
     today: board.today,
+    canOverride: board.canOverrideDesign ?? false,
     mePersonId: board.mePersonId == null ? null : person.get(board.mePersonId)?.id ?? board.mePersonId,
     sop: { "3": board.settings.design3dDays, "2": board.settings.design2dDays },
     amd: board.settings.amendmentDays,
@@ -399,6 +407,18 @@ export function stage(m: BoardModel, p: DesignProject, k: Kind): Stage {
   if (p.design[k].ok) return { st: "ok", rs };
   if (!r.done) return { st: "work", rs, r, due: add(r.s, r.days) };
   return { st: "wait", rs, r };
+}
+
+export const FREE_AMENDMENTS = 3;
+
+export function amendmentNeedsApproval(model: Pick<BoardModel, "canOverride">, project: DesignProject, stageKey: Kind): boolean {
+  if (model.canOverride) return false;
+  const amendments = project.design[stageKey].am;
+  return amendments.some((amendment) => amendment.done == null) || amendments.length >= FREE_AMENDMENTS;
+}
+
+export function pausedDaysLeft(round: Round): number | null {
+  return round.done ? round.days - diff(round.done, round.s) : null;
 }
 
 /** An appointment counts as done once its date has passed. */
@@ -446,7 +466,7 @@ export function stepDone(m: BoardModel, p: DesignProject, k: StepKey): boolean {
     case "measure": return pastMeasure(m, p) || adone(m, p.appts.msr);
     case "w3d": return p.design["3"].ok;
     case "w2d": return p.design["2"].ok;
-    case "payment_2": return (p.paid ?? 0) >= 2;
+    case "payment_2": return p.secondPaid;
     case "carpentry": return adone(m, p.appts.cm);
     case "briefing": return adone(m, p.appts.sb);
     case "variants": return p.variants.lines > 0 && p.variants.missing === 0;

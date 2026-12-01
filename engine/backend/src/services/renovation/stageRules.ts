@@ -42,6 +42,7 @@ export interface StageInputs {
   files: readonly StageFile[];
   notes: readonly StageNote[];
   reviews: readonly StageReview[];
+  skipped?: Readonly<Partial<Record<DesignKind, string | null>>>;
   variants: { lines: number; missing: number };
   /** Variation orders on the project's sales orders that are not cancelled or rejected. */
   voCount: number;
@@ -121,10 +122,13 @@ export function designSteps(i: StageInputs, today: string): DesignStepStatus[] {
       }
       case "w3d":
       case "w2d": {
-        const t = designTrack(i, w.code === "w3d" ? "3d" : "2d");
-        if (t.approved) return { ...head, done: true, date: t.approvedOn, state: "Approved" };
-        if (!t.hasFile) return { ...head, done: false, date: null, state: "Not started" };
-        return { ...head, done: false, date: null, state: t.openNotes > 0 ? "Amendment open" : "Waiting approval" };
+        const kind = w.code === "w3d" ? "3d" : "2d";
+        const skippedOn = i.skipped?.[kind] ?? null;
+        if (skippedOn) return { ...head, done: true, date: skippedOn, state: "Skipped" };
+        const track = designTrack(i, kind);
+        if (track.approved) return { ...head, done: true, date: track.approvedOn, state: "Approved" };
+        if (!track.hasFile) return { ...head, done: false, date: null, state: "Not started" };
+        return { ...head, done: false, date: null, state: track.openNotes > 0 ? "Amendment open" : "Waiting approval" };
       }
       case "payment_2": {
         if (!i.payment) return { ...head, done: false, date: null, state: "No sales order" };
