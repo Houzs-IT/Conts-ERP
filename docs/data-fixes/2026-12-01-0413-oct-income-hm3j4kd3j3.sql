@@ -1,3 +1,8 @@
+-- APPLIED to production on 1 Dec 2026 as migration 0413 (migrate-production.yml, --only=0413). Kept here, not in
+-- migrations-pg: a one-off fix of one production reservation; public.pos_migrations keeps its row. Checked after:
+-- HM3J4KD3J3 1,756.60 / 294.05 (net 1,462.55); B-16-05 (B)'s October income 2,423.05 (the workbook 2,423.04), then
+-- locked.
+
 -- 0413_oct_income_hm3j4kd3j3: one-off data fix of October income, chew 1 Dec 2026 ("那就做"; the October owner report
 -- checked against chew's owner workbook, its 订单数据 sheet, reports/owner-report-oct26-income-diff-by-booking.csv).
 --   HM3J4KD3J3  CONTINEW B-16-05 (B)  23 Sep-6 Oct 2026, 13 nights (8 in September, 5 in October), Airbnb.
