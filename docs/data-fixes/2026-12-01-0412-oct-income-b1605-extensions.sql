@@ -1,3 +1,8 @@
+-- APPLIED to production on 1 Dec 2026 as migration 0412 (migrate-production.yml, --only=0412). Kept here, not in
+-- migrations-pg: a one-off fix of two production reservations; public.pos_migrations keeps its row. After it,
+-- HMTN38E4TM was kept at 457.09 on the October Airbnb reconciliation and B-16-05 (A)'s October income was unlocked
+-- and locked again. Checked after: HMTN38E4TM 549.00 / 91.91 (net 457.09), HMWNAC5MZF 1,044.80 / 174.90 (net 869.90).
+
 -- 0412_oct_income_b1605_extensions: one-off data fix of October income, chew 1 Dec 2026 ("可以"; the October owner
 -- report checked against chew's owner workbook, its 订单数据 sheet, reports/owner-report-oct26-income-diff-by-booking.csv).
 -- Two Airbnb stays at CONTINEW B-16-05 were made longer after Airbnb's first payout. Airbnb paid the first nights in
