@@ -1406,7 +1406,8 @@ mfgSalesOrders.get('/', async (c) => {
   /* Every per-row field the list shows — ONE builder the list and the line
      export share (lib/so-list-rows.ts), so a screen cell and a file cell come
      from the same reads. The finance gate runs inside it. */
-  const deliverable = await buildSoListRows(sb, c, rows);
+  const rowsTimer = createStepTimer('rows');
+  const deliverable = await buildSoListRows(sb, c, rows, rowsTimer);
   routeTimer.lap('row-fields');
   if (paginate) {
     /* The page's lines and AutoCount header spellings, for the grid's line
@@ -1417,7 +1418,7 @@ mfgSalesOrders.get('/', async (c) => {
     if (withLines.error) return c.json({ error: 'lines_read_failed', reason: withLines.error }, 500);
     routeTimer.lap('lines');
   }
-  c.header('Server-Timing', serverTimingHeader(routeTimer));
+  c.header('Server-Timing', serverTimingHeader(routeTimer, rowsTimer));
 
   if (paginate) return c.json({ salesOrders: rows, total, page, pageSize, statusCounts, statusMoneySen, aggregates });
   return c.json({ salesOrders: rows });
