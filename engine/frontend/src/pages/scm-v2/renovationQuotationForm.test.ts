@@ -78,8 +78,8 @@ describe('a saved quotation on the sales order detail page', () => {
 
 describe('a package or kit added on the sales order form', () => {
   const add = (sections: DocSection[], rooms: string[], fallbackRoom: string) => {
-    let n = 0;
-    return packageIntoForm(sections, rooms, fallbackRoom, () => `p${n += 1}`);
+    let ridCount = 0;
+    return packageIntoForm(sections, rooms, fallbackRoom, () => `p${ridCount += 1}`);
   };
 
   test('an area named like an existing room joins that room, a new area becomes a new room', () => {

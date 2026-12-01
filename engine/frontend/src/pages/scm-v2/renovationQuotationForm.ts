@@ -85,19 +85,19 @@ export function packageIntoForm(sections: readonly DocSection[], rooms: readonly
   const lineRoom: Record<string, string> = {};
   const lines: QuoteFormLine[] = [];
   const sourceLines: Record<string, DocLine> = {};
-  for (const s of sections) {
-    const wanted = s.heading.trim() || fallbackRoom.trim() || DEFAULT_ROOM;
+  for (const section of sections) {
+    const wanted = section.heading.trim() || fallbackRoom.trim() || DEFAULT_ROOM;
     const room = nextRooms.find((r) => r.toLowerCase() === wanted.toLowerCase()) ?? wanted;
     if (!nextRooms.includes(room)) nextRooms.push(room);
-    for (const l of s.lines) {
-      if (!l.itemCode) continue;
+    for (const packageLine of section.lines) {
+      if (!packageLine.itemCode) continue;
       const rid = newRid();
       lines.push({
-        rid, itemCode: l.itemCode, description: l.description, uom: (l.measure ? l.measureUom : null) ?? l.uom ?? 'UNIT', qty: formQty(l),
-        unitPriceSen: l.unitPriceSen, discountSen: 0, unitCostSen: l.unitCostSen, remark: '',
+        rid, itemCode: packageLine.itemCode, description: packageLine.description, uom: (packageLine.measure ? packageLine.measureUom : null) ?? packageLine.uom ?? 'UNIT', qty: formQty(packageLine),
+        unitPriceSen: packageLine.unitPriceSen, discountSen: 0, unitCostSen: packageLine.unitCostSen, remark: '',
       });
       lineRoom[rid] = room;
-      sourceLines[rid] = { ...l, voChange: null };
+      sourceLines[rid] = { ...packageLine, voChange: null };
     }
   }
   return { rooms: nextRooms, lineRoom, lines, sourceLines };
