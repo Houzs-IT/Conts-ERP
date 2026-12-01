@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { createStepTimer, measureStep } from './step-timer';
+import { createStepTimer, measureStep, serverTimingHeader } from './step-timer';
 
 describe('createStepTimer', () => {
   test('each lap is the time since the previous lap, prefixed, in first-seen order', () => {
@@ -26,5 +26,16 @@ describe('createStepTimer', () => {
 
   test('without a timer a measured read passes straight through', async () => {
     expect(await measureStep(undefined, 'so-lines', Promise.resolve('rows'))).toBe('rows');
+  });
+
+  test('the header joins the entries of every timer in order and skips timers with none', () => {
+    const routeClock = [0, 40];
+    const mrpClock = [0, 25];
+    const routeTimer = createStepTimer('route', () => routeClock.shift() ?? 0);
+    const idleTimer = createStepTimer('idle', () => 0);
+    const mrpTimer = createStepTimer('mrp', () => mrpClock.shift() ?? 0);
+    routeTimer.lap('read');
+    mrpTimer.lap('demand');
+    expect(serverTimingHeader(routeTimer, idleTimer, mrpTimer)).toBe('route-read;dur=40, mrp-demand;dur=25');
   });
 });

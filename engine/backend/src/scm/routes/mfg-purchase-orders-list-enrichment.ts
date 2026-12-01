@@ -34,6 +34,7 @@ import type { Env, Variables } from '../env';
 import { supabaseAuth } from '../middleware/auth';
 import { scopeToCompany } from '../lib/companyScope';
 import { resolvePoSoCoverageForPos, resolveDeliveredDosForPos } from './po-so-coverage';
+import { createStepTimer, serverTimingHeader } from '../lib/step-timer';
 export { LIST_MRP_ENRICHMENT_KEYS } from '../lib/list-mrp-enrichment-keys';
 
 export const mfgPurchaseOrdersListEnrichment = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -54,9 +55,12 @@ mfgPurchaseOrdersListEnrichment.get('/list-mrp-enrichment', async (c) => {
   /* Re-read the ids under the company predicate — the tenant boundary. The ids
      come from a page the client already received, so this is also defence in
      depth: an id from another company simply does not come back. */
+  const routeTimer = createStepTimer('route');
+  const mrpTimer = createStepTimer('mrp');
   const { data, error } = await scopeToCompany(
     sb.from('purchase_orders').select('id'), c,
   ).in('id', poIds);
+  routeTimer.lap('po-ids');
   if (error) return c.json({ error: 'enrichment_failed', reason: error.message }, 500);
 
   const ids = ((data ?? []) as Array<{ id: string }>).map((r) => r.id);
@@ -65,8 +69,8 @@ mfgPurchaseOrdersListEnrichment.get('/list-mrp-enrichment', async (c) => {
   /* The SAME two resolvers the list used to run inline (assigned + delivered).
      Neither consumes the other's result, so both go out as one wave. */
   const [assignedByPo, deliveredByPo] = await Promise.all([
-    resolvePoSoCoverageForPos(sb, c, ids),
-    resolveDeliveredDosForPos(sb, c, ids),
+    routeTimer.measure('assigned', resolvePoSoCoverageForPos(sb, c, ids, mrpTimer)),
+    routeTimer.measure('delivered', resolveDeliveredDosForPos(sb, c, ids)),
   ]);
 
   const enrichment: Record<string, Record<string, unknown>> = {};
@@ -78,5 +82,6 @@ mfgPurchaseOrdersListEnrichment.get('/list-mrp-enrichment', async (c) => {
       delivered_dos: deliveredByPo.get(id)?.deliveredDos ?? [],
     };
   }
+  c.header('Server-Timing', serverTimingHeader(routeTimer, mrpTimer));
   return c.json({ enrichment });
 });

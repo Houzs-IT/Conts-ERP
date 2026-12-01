@@ -20,6 +20,7 @@ import type { Env } from '../../types';
 import { getSupabaseService } from '../../db/supabase';
 import { loadLeadBuffers } from '../../services/agents/procurement-learning';
 import { computeMrp, type MrpResult } from '../routes/mrp';
+import type { StepTimer } from './step-timer';
 
 type Sb = any;
 
@@ -70,9 +71,10 @@ export async function refreshMrpSnapshot(
   companyId: number,
   leadBuffers: LeadBuffers,
   nowIso: string,
+  stepTimer?: StepTimer,
 ): Promise<{ result: MrpResult; computedAt: string }> {
   const result = await computeMrp(sb, {
-    catFilter: null, whFilter: null, includeUndated: false, companyId, leadBuffers,
+    catFilter: null, whFilter: null, includeUndated: false, companyId, leadBuffers, stepTimer,
   });
   // Pass the object straight through — PostgREST json-encodes it ONCE into the
   // jsonb column. Never JSON.stringify first (the jsonb double-encoding COE).

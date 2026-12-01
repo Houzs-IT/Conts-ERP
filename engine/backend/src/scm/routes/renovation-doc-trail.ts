@@ -8,6 +8,7 @@ import { supabaseAuth } from '../middleware/auth';
 import { requireActiveCompanyId } from '../lib/companyScope';
 import { soCoverage } from './mfg-sales-orders';
 import { withListMemo } from '../lib/mrp-list-memo';
+import { createStepTimer, serverTimingHeader } from '../lib/step-timer';
 
 export const renovationDocTrail = new Hono<{ Bindings: Env; Variables: Variables }>();
 renovationDocTrail.use('*', supabaseAuth);
@@ -90,6 +91,8 @@ renovationDocTrail.get('/lines', async (c) => {
   if (!co.ok) return c.json(co.refusal, 409);
   const ids = [...new Set((c.req.query('ids') ?? '').split(',').map((s) => s.trim()).filter((s) => UUID.test(s)))].slice(0, 400);
   if (ids.length === 0) return c.json({ lines: {} });
+  const routeTimer = createStepTimer('route');
+  const mrpTimer = createStepTimer('mrp');
   const { results } = await (c.env.DB as unknown as Db).prepare(
     `WITH ids AS (SELECT unnest(string_to_array(?::text, ',')) AS id)
      SELECT i.so_item_id::text AS line, 'po' AS kind, po.id::text AS id, po.po_number AS no, po.status::text AS status, po.on_hold, po.expected_at::text AS expected, NULL::text AS started, po.received_at::text AS done, s.name AS who
@@ -107,12 +110,22 @@ renovationDocTrail.get('/lines', async (c) => {
        FROM scm.delivery_order_items di JOIN ids ON ids.id = di.so_item_id::text JOIN scm.delivery_orders d ON d.id = di.delivery_order_id
        JOIN scm.mfg_sales_orders so ON so.doc_no = d.so_doc_no AND so.company_id = ?`,
   ).bind(ids.join(','), co.companyId, co.companyId, co.companyId, co.companyId).all<LineRow>();
+  routeTimer.lap('documents');
   // Stock is best effort: when the stock count fails the documents still show.
   /* The picker asks in pages; the whole-company stock count is the same for each page, so it is worked out once and
      reused for a few seconds (as the list screens do) instead of once per page. */
   // stock=0: the caller already has each line's stock from its own run of the same plan.
-  if (c.req.query('stock') === '0') return c.json({ lines: lineStatuses(ids, results ?? [], new Map()) });
-  const cov = await withListMemo(`doc-trail-lines:${co.companyId}`, () => soCoverage(c, c.get('supabase')));
+  if (c.req.query('stock') === '0') {
+    c.header('Server-Timing', serverTimingHeader(routeTimer));
+    return c.json({ lines: lineStatuses(ids, results ?? [], new Map()) });
+  }
+  const mrpRun = { didCompute: false };
+  const cov = await withListMemo(`doc-trail-lines:${co.companyId}`, () => {
+    mrpRun.didCompute = true;
+    return soCoverage(c, c.get('supabase'), mrpTimer);
+  });
+  routeTimer.lap(mrpRun.didCompute ? 'mrp' : 'mrp-memo');
+  c.header('Server-Timing', serverTimingHeader(routeTimer, mrpTimer));
   return c.json({ lines: lineStatuses(ids, results ?? [], cov.coverage as ReadonlyMap<string, LineCover>) });
 });
 

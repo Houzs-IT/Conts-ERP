@@ -37,6 +37,7 @@ import { canViewAllSales } from '../lib/houzs-perms';
 import { loadLeadBuffers } from '../../services/agents/procurement-learning';
 import { computeMrp, mrpLineCoverage, type MrpResult } from './mrp';
 import { withListMemo } from '../lib/mrp-list-memo';
+import { createStepTimer, serverTimingHeader } from '../lib/step-timer';
 import { soLineReadySourcePos } from '../lib/source-po-trace';
 import { soCoverage } from './mfg-sales-orders';
 import { effectiveLineStockStatus, type LiveStockState } from '../lib/so-line-effective-stock';
@@ -74,11 +75,14 @@ mfgSalesOrdersListEnrichment.get('/list-mrp-enrichment', async (c) => {
   if (docNos.length === 0) return c.json({ enrichment: {} });
 
   const companyId = activeCompanyId(c) ?? null;
+  const routeTimer = createStepTimer('route');
+  const mrpTimer = createStepTimer('mrp');
   // Same row-level visibility the list applies (self + downline, or all for a
   // view-all caller). The docs come from a page the client already received, so
   // this is defence in depth, not the only gate — the company predicate below
   // is the tenant boundary.
   const scopeIds = await resolveSalesScopeIds(sb, c.env, c.get('houzsUser')?.id, canViewAllSales(c));
+  routeTimer.lap('sales-scope');
 
   /* 1. Header inputs (status / manual override / delivery dates) AND the
      visibility filter, in one read. Only docs that survive company + sales
@@ -116,6 +120,7 @@ mfgSalesOrdersListEnrichment.get('/list-mrp-enrichment', async (c) => {
       });
     }
   }
+  routeTimer.lap('headers');
   const visibleDocNos = [...headers.keys()];
   if (visibleDocNos.length === 0) return c.json({ enrichment: {} });
 
@@ -147,13 +152,19 @@ mfgSalesOrdersListEnrichment.get('/list-mrp-enrichment', async (c) => {
   /* 3. The global MRP allocation — the SAME call the list used to make on its
      critical path, now off it. Best-effort: a failure drops to stored-status
      readiness + no READY chips, identical to the list's fail-soft. */
+  routeTimer.lap('items');
   let mrp: MrpResult | null = null;
+  const mrpRun = { didCompute: false };
   try {
-    mrp = await withListMemo(`so-list:${companyId}`, async () => computeMrp(sb, {
-      catFilter: null, whFilter: null, includeUndated: true,
-      companyId, leadBuffers: await loadLeadBuffers(c.env.DB),
-    }));
+    mrp = await withListMemo(`so-list:${companyId}`, async () => {
+      mrpRun.didCompute = true;
+      return computeMrp(sb, {
+        catFilter: null, whFilter: null, includeUndated: true,
+        companyId, leadBuffers: await loadLeadBuffers(c.env.DB), stepTimer: mrpTimer,
+      });
+    });
   } catch { mrp = null; }
+  routeTimer.lap(mrpRun.didCompute ? 'mrp' : 'mrp-memo');
 
   /* 4. Catalog category per code (normalised, the list's exact build) — feeds
      readiness's SERVICE classification. Bound error → best-effort empty. */
@@ -174,8 +185,11 @@ mfgSalesOrdersListEnrichment.get('/list-mrp-enrichment', async (c) => {
     }
   }
 
+  routeTimer.lap('categories');
+
   // 5. READY-arm source-PO chips (fail-soft internally).
   const readyByItem = await soLineReadySourcePos(sb, companyId, mrp, readyItems);
+  routeTimer.lap('ready-chips');
 
   /* 6. Delivered/remaining per line → fully-shipped ids (suppress READY chips
      for them) + per-doc delivered/remaining totals (planning_state input),
@@ -192,6 +206,8 @@ mfgSalesOrdersListEnrichment.get('/list-mrp-enrichment', async (c) => {
     }
   }
 
+  routeTimer.lap('deliverable');
+
   /* 7. Display / showroom / service warehouses (owner ruling 2026-09-08). One
      small read, on the DEFERRED path where the live-'stock' promotion fires —
      the list's first paint deliberately passes null and leans on the stored
@@ -199,6 +215,7 @@ mfgSalesOrdersListEnrichment.get('/list-mrp-enrichment', async (c) => {
   const nonSellingWarehouseIds = new Set(
     exceptOnSite(await loadNonSellingWarehouses(sb)).keys(),
   ) as ReadonlySet<string>;
+  routeTimer.lap('warehouses');
 
   const enrichment = assembleSoListMrpEnrichment({
     docNos: visibleDocNos,
@@ -215,6 +232,8 @@ mfgSalesOrdersListEnrichment.get('/list-mrp-enrichment', async (c) => {
     nonSellingWarehouseIds,
   });
 
+  routeTimer.lap('assemble');
+  c.header('Server-Timing', serverTimingHeader(routeTimer, mrpTimer));
   return c.json({ enrichment: Object.fromEntries(enrichment) });
 });
 
@@ -234,6 +253,8 @@ mfgSalesOrdersListEnrichment.get('/list-mrp-enrichment', async (c) => {
 mfgSalesOrdersListEnrichment.get('/:docNo/coverage', async (c) => {
   const sb = c.get('supabase') as Sb;
   const docNo = c.req.param('docNo');
+  const routeTimer = createStepTimer('route');
+  const mrpTimer = createStepTimer('mrp');
   const [h, i, nonSellingWh] = await Promise.all([
     // Header read is company-scoped + minimal — exist check, salesperson_id for
     // the same self-scoped-sales gate, and processing_date for the promotion gate.
@@ -251,6 +272,7 @@ mfgSalesOrdersListEnrichment.get('/:docNo/coverage', async (c) => {
        warehouse and would happily report 'stock' for a line in KL DISPLAY. */
     loadNonSellingWarehouses(sb),
   ]);
+  routeTimer.lap('order-lines');
   if (h.error) return c.json({ error: 'load_failed', reason: h.error.message }, 500);
   if (!h.data) return c.json({ error: 'not_found' }, 404);
   /* Same tiering as the detail (lib/salesScope.ts): view-all roles pass; POS
@@ -271,9 +293,12 @@ mfgSalesOrdersListEnrichment.get('/:docNo/coverage', async (c) => {
      the PO(s) it WILL draw from — sofa via its stored allocated_batch_no, non-sofa
      by projecting the engine's own FIFO consumption order over the bucket's open
      lots. Read-time derivation, no writes. */
-  const cov = await soCoverage(c, sb);
+  routeTimer.lap('sales-scope');
+  const cov = await soCoverage(c, sb, mrpTimer);
+  routeTimer.lap('mrp');
   const coverageMap = cov.coverage;
   const readyPosMap = await soLineReadySourcePos(sb, activeCompanyId(c) ?? null, cov.mrp, lineRows);
+  routeTimer.lap('ready-chips');
   const orderProcessed = !!(h.data as { processing_date?: string | null }).processing_date;
   const coverage = lineRows.map((it) => {
     const lineCov = coverageMap.get(it.id);
@@ -324,5 +349,6 @@ mfgSalesOrdersListEnrichment.get('/:docNo/coverage', async (c) => {
       ready_source_pos: readyPosMap.get(it.id) ?? [],
     };
   });
+  c.header('Server-Timing', serverTimingHeader(routeTimer, mrpTimer));
   return c.json({ coverage });
 });
