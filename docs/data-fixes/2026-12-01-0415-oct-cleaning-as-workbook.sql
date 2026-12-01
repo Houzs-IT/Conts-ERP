@@ -1,3 +1,10 @@
+-- APPLIED to production on 1 Dec 2026 as migration 0415 (migrate-production.yml, --only=0415). Kept here, not in
+-- migrations-pg: a one-off fix of production rows; public.pos_migrations keeps its row. Before it, October cleaning
+-- was unlocked for AGILE-C3713A and ARTE-MK20915 (locked with the old figures). Checked after: 673 cleans added,
+-- RM 63,027.00 of owner cleaning in October, none rolled, C-37-13A's own clean of 21 Oct record only; on the owner
+-- report every unit's October cleaning equals the workbook's 整体报告. The cleaning stage was then locked for 124 units;
+-- the four SV2 Tower C&D long-term units cannot be locked and have no cleaning.
+
 -- 0415_oct_cleaning_as_workbook: one-off data fix of October 2026 cleaning, chew 1 Dec 2026 ("清洁费就已excel 的为准").
 -- October 2026 was paid to owners from the owner workbook on 9 Nov 2026. Its cleaning was never brought into Property
 -- OS: the workbook import of 8 Oct 2026 took July and August, and Property OS records cleaning itself only from
