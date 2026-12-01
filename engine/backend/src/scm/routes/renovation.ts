@@ -480,8 +480,8 @@ const billRefusal = (c: C, docNo: string) => scopedRefusal(c, docNo, PERM.bill, 
 renovation.put('/sales-orders/:docNo/instalments', handle(null, async (c, { tx }) => {
   const refused = await scopedRefusal(c, param(c, 'docNo'), PERM.terms, PERM.quote, 'changed');
   if (refused) return refused;
-  const b = await json(c);
-  const rows = need(normaliseInstalments(b.instalments));
+  const requestBody = await json(c);
+  const rows = need(normaliseInstalments(requestBody.instalments));
   return c.json(await tx((db) => setContractInstalments(db, actorOf(c), param(c, 'docNo'), rows, hasHouzsPerm(c, PERM.terms))));
 }));
 
