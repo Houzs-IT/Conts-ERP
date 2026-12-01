@@ -5,7 +5,7 @@ import { loadInputs, computeMonthsWithYearToDate, computeMonth, statementSetting
 import { isTenancy } from '../../_lib/revenueModel';
 import { contractTypes } from '../../_lib/contractTypes';
 import { unitCode } from '../../_lib/ownerReport';
-import { asTrading, isTraded, groupOf, nonRentalUnits, rentOutIncome } from '../../_lib/unitReport';
+import { asTrading, isTraded, reportGroupOf, nonRentalUnits, rentOutIncome } from '../../_lib/unitReport';
 import { monthEndExclusive } from '../../_lib/revenue';
 import { companyLateFor } from '../../_lib/ownerLocks';
 import { taskCleanersReady } from '../../_lib/taskCleaners';
@@ -68,13 +68,12 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const used = new Set<string>();
   for (const month of months) {
     for (const m of computed.get(month) ?? []) {
-      if (nonRental.has(m.unitId)) continue;
       const lateHere = late.get(`${m.unitId}|${month}`)?.amount ?? 0;
       const f = isTraded(m.terms.model) ? trading.get(`${m.unitId}|${month}`) ?? m : m;
       const rentIn = m.terms.model === 'master_lease' ? rentOut.get(`${m.unitId}|${month}`) ?? 0 : 0;
       if (!hasActivity(f) && !rentIn && !m.adjustmentIds.length && !lateHere) continue;
       const u = unitOf.get(m.unitId)!;
-      const { group, code } = groupOf(types, u, m, month);
+      const { group, code } = reportGroupOf(types, u, m, month, nonRental);
       const none = group === 'NONE';
       const share = f.terms.basis === 'share' && !isTenancy(f.terms.model) && !none;
       const sum = (pick: (category: string) => boolean) => f.deductionGroups.filter(g => pick(g.category)).reduce((n, g) => n + g.amount, 0);

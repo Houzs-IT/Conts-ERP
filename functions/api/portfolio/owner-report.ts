@@ -4,7 +4,7 @@ import { todayMyt } from '../../_lib/ops';
 import { loadInputs, withYearToDate, computeMonth, statementSettings, hasActivity, type Query, type UnitMonth } from '../../_lib/ownerStatement';
 import { unitCode } from '../../_lib/ownerReport';
 import { isTenancy } from '../../_lib/revenueModel';
-import { asTrading, isTraded, groupOf, nonRentalUnits, rentOutIncome } from '../../_lib/unitReport';
+import { asTrading, isTraded, reportGroupOf, nonRentalUnits, rentOutIncome } from '../../_lib/unitReport';
 import { contractTypes } from '../../_lib/contractTypes';
 import { monthEndExclusive } from '../../_lib/revenue';
 import { companyLateFor, finalReadiness, monthSteps } from '../../_lib/ownerLocks';
@@ -117,7 +117,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     : []);
 
   const rows = months.flatMap(m => {
-    if (nonRental.has(m.unitId)) return [];
     const traded = isTraded(m.terms.model);
     const f = traded ? trading.get(m.unitId) ?? m : m;
     // A rent to rent earns the contract's rent-out amount from its tenant as well as any stays (owner, 19 Nov 2026).
@@ -125,7 +124,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     const lateOf = late.get(`${m.unitId}|${month}`);
     if (!hasActivity(f) && !rentIn && !m.adjustmentIds.length && !lateOf) return [];
     const u = unitOf.get(m.unitId)!;
-    const { group, code } = groupOf(types, u, m, month);
+    // A showroom or warehouse is the company's own use: listed on its own, as Own use (reportGroupOf).
+    const { group, code } = reportGroupOf(types, u, m, month, nonRental);
     const none = group === 'NONE';
     const share = f.terms.basis === 'share' && !isTenancy(f.terms.model) && !none;
     const sum = (pick: (category: string) => boolean) => f.deductionGroups.filter(g => pick(g.category)).reduce((n, g) => n + g.amount, 0);
