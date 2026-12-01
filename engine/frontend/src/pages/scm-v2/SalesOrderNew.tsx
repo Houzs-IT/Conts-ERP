@@ -862,7 +862,8 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
   const addLine  = () => setLines((prev) => [...prev, newLine(deliveryDate || null)]);
   useAddLineHotkey(addLine);
   const dropLine = (rid: string) => setLines((prev) => prev.filter((l) => l.rid !== rid));
-  const packageOfRow = (rid: string): string | null => quoteSources.current.lines[rid]?.fromPackageId ?? null;
+  const packageOfRow = (rid: string): string | null =>
+    Object.hasOwn(quoteSources.current.lines, rid) ? quoteSources.current.lines[rid].fromPackageId ?? null : null;
   const formWithoutPackage = (packageId: string) => withoutPackageRows({ rooms: renoRooms, lineRoom: renoLineRoom, lines }, packageId, packageOfRow);
   const addPackageLines = (added: PackageAdd) => {
     const base = packageIdToSwap ? formWithoutPackage(packageIdToSwap) : { rooms: renoRooms, lineRoom: renoLineRoom, lines };
