@@ -28,8 +28,20 @@ const SIX = ['income', 'cleaning', 'utilities', 'additional', 'misc', 'o2'];
 const OWNER = 'orl-owner', PROP = 'orl-prop', UNIT = 'orl-u', CODE = 'HMORLCHK01', FILE = 'owner-report-locks-check.csv';
 // A master-lease unit of its own owner, in the same building (chew, 13 Nov 2026: no Make final where nothing is due).
 const ML_OWNER = 'orl-ml-owner', ML_UNIT = 'orl-ml-u';
+// A profit-share unit of its own owner with a direct stay in October and nothing to confirm, so Lock all on Revenue always
+// has a unit to lock. It used to rely on another check's unit: unit-costs records last month's costs, which reached
+// October only while the checks ran in November (1 Dec 2026).
+const OK_OWNER = 'orl-ok-owner', OK_UNIT = 'orl-ok-u';
 const dropAll = async () => {
   const ofOwner = 'SELECT id FROM units WHERE owner_id = $1';
+  for (const table of ['owner_report_locks', 'company_late_changes', 'expenses', 'reservations']) await db(`DELETE FROM ${table} WHERE unit_id IN (${ofOwner})`, OK_OWNER).catch(() => {});
+  await db(`DELETE FROM statement_lines WHERE statement_id IN (SELECT id FROM owner_statements WHERE owner_id = $1)`, OK_OWNER);
+  await db(`DELETE FROM statement_units WHERE statement_id IN (SELECT id FROM owner_statements WHERE owner_id = $1)`, OK_OWNER);
+  await db(`DELETE FROM owner_statements WHERE owner_id = $1`, OK_OWNER);
+  await db(`UPDATE units SET contract_id = NULL WHERE owner_id = $1`, OK_OWNER);
+  await db(`DELETE FROM owner_contracts WHERE owner_id = $1`, OK_OWNER);
+  await db(`DELETE FROM units WHERE owner_id = $1`, OK_OWNER);
+  await db(`DELETE FROM owners WHERE id = $1`, OK_OWNER);
   await db(`DELETE FROM reservations WHERE unit_id IN (${ofOwner})`, ML_OWNER);
   await db(`UPDATE units SET contract_id = NULL WHERE owner_id = $1`, ML_OWNER);
   await db(`DELETE FROM owner_contracts WHERE owner_id = $1`, ML_OWNER);
@@ -67,6 +79,14 @@ await db(`INSERT INTO owner_contracts (id, owner_id, unit_id, management_fee_pct
 await db(`UPDATE units SET contract_id = 'orl-ml-c' WHERE id = $1`, ML_UNIT);
 await db(`INSERT INTO reservations (id, unit_id, channel, external_ref, state, check_in, check_out, guests_count, gross_booking_value, channel_fee, collected_revenue, created_at, updated_at)
   VALUES ('orl-ml-s', $1, 'direct', 'orl-ml-s', 'checked_out', '2026-10-05', '2026-10-09', 2, 40000, 0, 40000, $2, $2)`, ML_UNIT, now);
+// The unit with nothing to confirm: a share contract and a direct stay in October.
+await db(`INSERT INTO owners (id, display_name, email, created_at, updated_at) VALUES ($1, 'Ready Owner', 'ready-owner@example.invalid', $2, $2)`, OK_OWNER, now);
+await db(`INSERT INTO units (id, property_id, owner_id, unit_number, base_rate, misc_charges, created_at, updated_at) VALUES ($1, $2, $3, 'K-03', 0, 0, $4, $4)`, OK_UNIT, PROP, OK_OWNER, now);
+await db(`INSERT INTO owner_contracts (id, owner_id, unit_id, management_fee_pct, starts_on, ends_on, created_at, model, revenue_model, grr_amount, minimum_guarantee, misc_charges)
+  VALUES ('orl-ok-c', $1, $2, $3, '2020-01-01', NULL, $4, 'management', 'management', 0, 0, 0)`, OK_OWNER, OK_UNIT, fee, now);
+await db(`UPDATE units SET contract_id = 'orl-ok-c' WHERE id = $1`, OK_UNIT);
+await db(`INSERT INTO reservations (id, unit_id, channel, external_ref, state, check_in, check_out, guests_count, gross_booking_value, channel_fee, collected_revenue, created_at, updated_at)
+  VALUES ('orl-ok-s', $1, 'direct', 'orl-ok-s', 'checked_out', '2026-10-15', '2026-10-17', 2, 30000, 0, 30000, $2, $2)`, OK_UNIT, now);
 
 // October: an Airbnb stay that Airbnb paid differently (to confirm), a direct stay, a clean, an electricity bill and an
 // aircon service charged to the owner.
@@ -179,7 +199,7 @@ r = await lock('income', 'all');
 const lockedIncome = r.json?.locked ?? [];
 check('Lock all on Revenue skips the unit still to confirm, names why, and locks the others', r.status === 201
   && !lockedIncome.includes(UNIT) && (r.json?.notReady ?? []).some(x => x.unitId === UNIT && x.reason === '1 Airbnb reservation still to confirm on Airbnb reconciliation.')
-  && lockedIncome.length >= 1 && (r.json?.notReady ?? []).every(x => !lockedIncome.includes(x.unitId)), r.text.slice(0, 400));
+  && lockedIncome.includes(OK_UNIT) && (r.json?.notReady ?? []).every(x => !lockedIncome.includes(x.unitId)), r.text.slice(0, 400));
 await unlock('income', lockedIncome.filter(id => !incomeBefore.has(id)));
 
 // Remove everything the check made.
