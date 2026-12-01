@@ -2134,6 +2134,7 @@ export const SalesOrderDetail = () => {
      opting in, so the existing flow on an unlocked SO is untouched. */
   const canEditInstalments = printLayoutState.renoMode && !isCancelled && instalmentsQ.data !== undefined
     && !instalmentsQ.data.instalments.some((instalment) => instalment.bill || instalment.billedBeforeGoLive)
+    && (instalmentsQ.data.orderPaidSen ?? 0) + (instalmentsQ.data.orderWaitingSen ?? 0) === 0
     && (can('scm.renovation.terms') || can('scm.renovation.quote'));
   const canOfferPayEdit  = !migratedLocked && !isDraftSo && !isCancelled && !isEditing;
   const canEditPayments  = !migratedLocked && (isDraftSo || (!isCancelled && (isEditing || payEditing)));

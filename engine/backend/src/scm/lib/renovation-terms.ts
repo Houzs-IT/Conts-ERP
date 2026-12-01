@@ -168,6 +168,9 @@ export async function setContractInstalments(db: RenoDb, actor: RenoActor, soDoc
   const billedInAutoCount = await db.q<{ doc_no: string }>(
     `select so_doc_no as doc_no from scm.reno_so_contracts where so_doc_no = $1 and greatest(coalesce(billed_before_golive_sen, 0), coalesce(golive_contract_sen, 0)) > 0`, [soDocNo]);
   if (billedInAutoCount.length) throw refuse(409, 'billed_before_golive', `${soDocNo} was invoiced in AutoCount before go-live; its payment terms can no longer change.`);
+  const recordedPayments = await db.q<{ doc_no: string }>(
+    `select so_doc_no as doc_no from scm.mfg_sales_order_payments where so_doc_no = $1 and amount_sen > 0 limit 1`, [soDocNo]);
+  if (recordedPayments.length) throw refuse(409, 'payment_recorded', `${soDocNo} already has a payment recorded; its payment terms can no longer change.`);
   if (!rows.length) throw refuse(422, 'empty_terms', 'Add at least one instalment.');
   if (!allowCustom && !(await matchesActiveCustomerTemplate(db, actor.companyId, rows))) {
     throw refuse(403, 'custom_terms_forbidden', 'Only someone with the "scm.renovation.terms" permission can set a custom payment split. Pick a payment term instead.');
