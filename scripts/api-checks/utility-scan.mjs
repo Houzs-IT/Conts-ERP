@@ -194,6 +194,17 @@ check('split: parts that come to the whole bill are refused', !over.ok && over.s
 const twice = await M.recordScannedBills(env, session, BATCH, [{ scanId: sq, unitId: A.id, kind: 'electricity', billMonth: '2028-01', amountSen: 10000, shares: [{ unitId: A.id, amountSen: 1000 }] }]);
 check('split: the same unit twice is refused', !twice.ok && twice.status === 422, twice);
 
+// A bill scanned after its own month is charged in the month it is scanned, as a late bill (chew, 30 Nov 2026: the owner
+// workbook charged a bill when it came in and was paid); its own month stays the bill's.
+const nowMonth = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 7);
+const [ny, nm] = nowMonth.split('-').map(Number);
+const pastMonth = nm === 1 ? `${ny - 1}-12` : `${ny}-${String(nm - 1).padStart(2, '0')}`;
+const sl = await scan({ ...READ, kind: 'water', provider: 'Air Selangor', billMonth: pastMonth, accountNoVisible: '3300229911XX22', depositSen: null, meterCurrent: null });
+const late = await M.recordScannedBills(env, session, BATCH, [{ scanId: sl, unitId: B.id, kind: 'water', billMonth: pastMonth, amountSen: 2500 }]);
+const [eL] = await sql`select e.* from expenses e join utility_bill_scans s on s.expense_id = e.id where s.id = ${sl}`;
+check('a bill scanned after its month is charged in the month it is scanned, as a late bill', late.ok && late.rolled.length === 1
+  && String(eL?.incurred_on ?? '').startsWith(pastMonth) && String(eL?.deduct_month ?? '') >= nowMonth && eL?.rolled === true, { late, eL });
+
 await sql.end();
 db.kill();
 console.log(fails ? `\n${fails} FAILED` : '\nall ok');

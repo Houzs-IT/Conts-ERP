@@ -1,6 +1,6 @@
 import { type Env, one, all } from './db';
 import { numericDate } from './format';
-import { chargeMonth, mytMonth } from '../../src/lib/deductMonth';
+import { firstOpenMonth } from '../../src/lib/deductMonth';
 
 export const EXPENSE_CATEGORIES = ['internet', 'electricity', 'water', 'sewerage', 'cleaning', 'housekeeping', 'maintenance', 'utilities', 'consumables', 'furniture', 'management_fee', 'channel_fee', 'other'];
 /** Who pays an expense ("Paid by" on screen). Only 'owner' reaches the owner statement; the rest stay in the unit's
@@ -39,13 +39,10 @@ export async function finalMonthsFor(env: Env, unitIds: string[], fromMonth: str
   return out;
 }
 
-/** Which statement deducts a utility bill on this unit dated `date`: its own month, or the month it was recorded in when
- *  that came after (a late bill, chew 30 Nov 2026; deductMonth.ts chargeMonth), or the next open one (rolled).
- *  `recordedAt` is when a bill already on file was first recorded (its created_at); a new bill is recorded now. */
-export async function utilityDeduction(env: Env, unitId: string, date: string, recordedAt?: string | null): Promise<{ deductMonth: string; rolled: boolean }> {
+/** Which statement deducts a utility bill on this unit dated `date`: its own month, or the next open one (rolled). */
+export async function utilityDeduction(env: Env, unitId: string, date: string): Promise<{ deductMonth: string; rolled: boolean }> {
   const month = date.slice(0, 7);
-  const at = recordedAt ? Date.parse(recordedAt) : NaN;
-  const deductMonth = chargeMonth(month, mytMonth(Number.isNaN(at) ? Date.now() : at), (await finalMonthsFor(env, [unitId], month)).get(unitId) ?? new Set());
+  const deductMonth = firstOpenMonth(month, (await finalMonthsFor(env, [unitId], month)).get(unitId) ?? new Set());
   return { deductMonth, rolled: deductMonth !== month };
 }
 

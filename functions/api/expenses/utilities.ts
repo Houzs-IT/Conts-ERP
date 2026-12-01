@@ -2,7 +2,7 @@ import { type Env, all, one, run, json, fail, audit, nowIso, transaction } from 
 import { requireSession } from '../../_lib/auth';
 import { CHARGE_TO, finalMonthsFor } from '../../_lib/expenses';
 import { closedMonthsFor } from '../../_lib/ownerLocks';
-import { chargeMonth, mytMonth } from '../../../src/lib/deductMonth';
+import { firstOpenMonth } from '../../../src/lib/deductMonth';
 import { receiptRequired, RECEIPT_REQUIRED } from '../../../src/lib/receipts';
 import { billsToRequest, ownerPaidCredit, RETURNED } from '../../_lib/utilityRequests';
 
@@ -19,8 +19,7 @@ const nextMonth = (ym: string) => { const [y, m] = ym.split('-').map(Number); re
 /** GET /api/expenses/utilities?month=YYYY-MM[&ownerId=|&unitId=]
  *  Also lists the units in scope with no account number on file at all, so the screen can offer to add one, and
  *  `rollsTo`: for each unit whose owner statement for the month is already final, or whose deductions for it are locked
- *  (owner statement close), or every unit once the month has passed (a bill entered now is a late bill, charged in this
- *  month: chew, 30 Nov 2026), the month a new bill will be deducted in instead; `rollsWhy` says which. */
+ *  (owner statement close), the month a new bill will be deducted in instead; `rollsWhy` says which. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -56,9 +55,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     ORDER BY created_at`, JSON.stringify(bare.map(u => u.id)), `${month}-01`, `${nextMonth(month)}-01`) : [];
   const inScope = [...new Set([...rows.map(r => r.unit_id as string), ...bare.map(u => u.id as string)])];
   const [finals, closed] = await Promise.all([finalMonthsFor(env, inScope, month), closedMonthsFor(env, inScope, month, 'utilities')]);
-  const recordedMonth = mytMonth();
-  const rollsTo = Object.fromEntries(inScope.map(unit => [unit, chargeMonth(month, recordedMonth, closed.get(unit) ?? new Set())]).filter(([, m]) => m !== month));
-  const rollsWhy = Object.fromEntries(Object.keys(rollsTo).map(unit => [unit, recordedMonth > month ? 'late' : finals.get(unit)?.has(month) ? 'final' : 'locked']));
+  const rollsTo = Object.fromEntries([...closed].map(([unit, set]) => [unit, firstOpenMonth(month, set)]).filter(([, m]) => m !== month));
+  const rollsWhy = Object.fromEntries(Object.keys(rollsTo).map(unit => [unit, finals.get(unit)?.has(month) ? 'final' : 'locked']));
   return json({
     generatedAt: nowIso(), month, rollsTo, rollsWhy,
     unitsWithoutAccount: bare.map(u => ({
@@ -152,13 +150,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       WHERE e.unit_id IN (SELECT jsonb_array_elements_text(?::text::jsonb)) AND e.incurred_on >= ? AND e.incurred_on < ?`, JSON.stringify(unitIds), from, to) : Promise.resolve([]),
   ]);
   const finalFor = (unitId: string) => finals.get(unitId) ?? new Set<string>();
-  // A bill entered after its month is a late bill, charged in this month (chew, 30 Nov 2026). A bill this save replaces
-  // keeps the statement it is on: a correction does not move it (one on a closed month is refused below).
-  const recordedMonth = mytMonth();
-  const deduction = (unitId: string, replaces?: { deduct_month: string }) => {
-    const deductMonth = replaces && !finalFor(unitId).has(replaces.deduct_month) ? replaces.deduct_month : chargeMonth(month, recordedMonth, finalFor(unitId));
-    return { deduct_month: deductMonth, rolled: deductMonth !== month };
-  };
+  const deduction = (unitId: string) => { const deductMonth = firstOpenMonth(month, finalFor(unitId)); return { deduct_month: deductMonth, rolled: deductMonth !== month }; };
   const onFinal = new Set(current.filter(x => finalFor(x.unit_id).has(x.deduct_month)).map(x => `${x.unit_id}|${x.category}|${x.reference}`));
   // A bill whose owner line an O2 lock keeps (owner statement close) is not replaced either: replacing deletes the line,
   // and the locked month's statement would print a line with nothing behind it.
@@ -207,8 +199,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     bills.set(`${a.unit_id}|${a.kind}|${a.account_no}`, {
       id, unit_id: a.unit_id, kind: a.kind, description: `${KIND_LABEL[a.kind]} ${monthName(month)}${a.provider ? ` (${a.provider})` : ''}`,
       amount: r.amount, account_no: a.account_no, charge_to: r.chargeTo ?? 'owner',
-      receipt: r.receiptDocumentId || keptReceipt.get(`${a.unit_id}|${a.kind}|${a.account_no}`) || null, accountId: a.id,
-      ...deduction(a.unit_id, current.find(x => keyOfBill(x) === `${a.unit_id}|${a.kind}|${a.account_no}`)),
+      receipt: r.receiptDocumentId || keptReceipt.get(`${a.unit_id}|${a.kind}|${a.account_no}`) || null, accountId: a.id, ...deduction(a.unit_id),
       owner_paid: r.ownerPaid === true,
       payment_request_id: keptRequest.get(`${a.unit_id}|${a.kind}|${a.account_no}`)?.id ?? null,
       payment_request_no: keptRequest.get(`${a.unit_id}|${a.kind}|${a.account_no}`)?.no ?? null,

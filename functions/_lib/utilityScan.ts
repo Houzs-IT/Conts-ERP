@@ -12,8 +12,8 @@ import type { AccountMark, RecentBill } from '../../src/lib/utilityMatch';
  *  OS does with it: the accounts and recent bills a page is matched against, and recording the checked rows.
  *  Recording a row, in one transaction with the others:
  *    - the bill as an expense on its unit (its page as the receipt, the printed period kept), deducted on its own month's
- *      statement, or on the statement of the month it is recorded in when it came after its own month (a late bill,
- *      chew 30 Nov 2026), or the first open one after that (as the Utility bills screen does);
+ *      statement or, scanned after its own month, on the statement of the month it is scanned (a late bill: the owner
+ *      workbook charged a bill when it came in and was paid, chew 30 Nov 2026); the first open one from there;
  *    - a period crossing the contract's start or end is split by days (FINANCE-SOP §3.10): the expense keeps the days
  *      inside, the days outside are the owner's alone as an O2 charge; a bill wholly outside is kept record-only;
  *    - "Owner paid this bill": the full amount back to the owner as an O2 credit (chew, 2 Nov 2026);
