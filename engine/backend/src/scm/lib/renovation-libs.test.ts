@@ -299,6 +299,10 @@ describe('groupForPo: contract line settings', () => {
     unit_cost_sen: 1000, supply_by_owner: false, supplier_id: 'sup', supplier_code: 'S', supplier_name: 'Sup', category: 'FURNITURE', item_description2: null,
     item_uom: 'PCS', ordered_qty: 0, ...over,
   });
+  test('a measured line tells the supplier its size, never our sell rate (owner, 2 Dec 2026)', () => {
+    const r = groupForPo([row({ measure: '10.5', measure_uom: 'SQFT', item_description2: '10.5 SQFT @ RM20.00', unit_cost_sen: 1000 })]);
+    expect(r.groups[0]?.lines[0]).toMatchObject({ description2: '10.5 SQFT', qty: 1, unitCostSen: 10500 });
+  });
   test('a line marked No PO is not ordered', () => {
     const r = groupForPo([row({ no_po: true })]);
     expect(r.groups).toEqual([]);

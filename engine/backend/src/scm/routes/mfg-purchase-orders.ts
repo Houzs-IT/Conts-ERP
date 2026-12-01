@@ -16,6 +16,8 @@
 //   PATCH /mfg-purchase-orders/:id/reopen     — flip CANCELLED → SUBMITTED
 // ----------------------------------------------------------------------------
 
+import { measureLabel, measuredSen } from '../lib/so-line-measure';
+import { parseMeasureMilli } from '../shared/renovation-money';
 import { readStatusMoney } from '../lib/status-money';
 import { isPoLineOverReceived } from '../lib/qty-cap';
 import { Hono, type Context } from 'hono';
@@ -1762,10 +1764,13 @@ export async function convertSosToPosCore(c: PoConvertContext): Promise<PoConver
        PO line. R2 keys, not bytes: the PO points at the SAME objects. */
     photo_urls: string[] | null;
     remark: string | null;
+    /* Mig 0419 — a measured SO line (20.5 FT) is one piece; the PO buys that size (lib/so-line-measure.ts). */
+    measure?: string | number | null;
+    measure_uom?: string | null;
     so: { sales_location: string | null; customer_state: string | null; customer_delivery_date: string | null } | null;
   };
   const SO_ITEM_SELECT =
-    'id, doc_no, line_no, item_code, description, item_group, variants, qty, po_qty_picked, unit_price_sen, line_delivery_date, warehouse_id, photo_urls, remark, cancelled, ' +
+    'id, doc_no, line_no, item_code, description, item_group, variants, qty, po_qty_picked, unit_price_sen, line_delivery_date, warehouse_id, photo_urls, remark, measure, measure_uom, cancelled, ' +
     /* No company_id on this embed: both source reads below are SCOPED, so a
        cross-company line is never returned and there is nothing to compare. */
     'so:mfg_sales_orders!inner ( sales_location, customer_state, customer_delivery_date )';
@@ -1941,6 +1946,8 @@ export async function convertSosToPosCore(c: PoConvertContext): Promise<PoConver
       // Owner 2026-08-10 — the SO line's photo keys, carried to the PO line.
       photoUrls: row.photo_urls ?? [],
       remark: row.remark,
+      measure: row.measure ?? null,
+      measureUom: row.measure_uom ?? null,
       // Commander 2026-05-31 — per-pick supplier override (MRP), the highest
       // precedence input to effectiveSupplierId below.
       pickSupplierId,
@@ -2269,6 +2276,7 @@ export async function convertSosToPosCore(c: PoConvertContext): Promise<PoConver
     itemGroup: string | null; variants: Record<string, unknown> | null;
     soItemId: string | null; soDocNo: string | null; soLineNo: number | null;
     photoUrls: string[]; remark: string | null;
+    measure?: string | number | null; measureUom?: string | null;
   };
   type Bucket = {
     supplierId: string; warehouseId: string | null; currency: string;
@@ -2338,6 +2346,7 @@ export async function convertSosToPosCore(c: PoConvertContext): Promise<PoConver
       soDocNo: it.soDocNo, soLineNo: it.soLineNo,
       photoUrls: it.photoUrls,
       remark: it.remark,
+      measure: it.measure, measureUom: it.measureUom,
     });
     bucket.soDocNos.add(it.soDocNo);
     byGroup.set(groupKey, bucket);
@@ -3900,7 +3909,7 @@ mfgPurchaseOrders.post('/:id/convert-from-so', async (c) => {
   // it used to re-copy full qty on every call → double-ordering).
   const { data: soItems, error: soErr } = await scopeToCompany(sb
     .from('mfg_sales_order_items')
-    .select('id, line_no, item_code, description, description2, item_group, qty, po_qty_picked, unit_price_sen, discount_sen, unit_cost_sen, variants, uom, remark, photo_urls')
+    .select('id, line_no, item_code, description, description2, item_group, qty, po_qty_picked, unit_price_sen, discount_sen, unit_cost_sen, variants, uom, remark, photo_urls, measure, measure_uom')
     .eq('doc_no', soDocNo)
     .eq('cancelled', false), c);
   if (soErr) return c.json({ error: 'so_load_failed', reason: soErr.message }, 500);
@@ -3943,6 +3952,7 @@ mfgPurchaseOrders.post('/:id/convert-from-so', async (c) => {
     unit_price_sen: number;
     discount_sen: number | null; unit_cost_sen: number | null;
     variants: unknown; uom: string | null; remark: string | null;
+    measure?: string | number | null; measure_uom?: string | null;
     photo_urls: string[] | null; line_no: number | null;
   };
   // In the SALES ORDER's own order — this read has no ORDER BY of its own.
@@ -4037,7 +4047,12 @@ mfgPurchaseOrders.post('/:id/convert-from-so', async (c) => {
   const convertFrom = await nextPoLineNo(sb, poId);   // appended lines go last
   const rows = stampPoLineNos(toInsert.map((it) => {
     const remaining = Math.max(0, Number(it.qty ?? 0) - Number(it.po_qty_picked ?? 0));
-    const { cost, supplierSku } = supplierCostFor(it);
+    const { cost: costPerUnit, supplierSku } = supplierCostFor(it);
+    /* A measured SO line (20.5 FT) is one piece: cost it as measure x the per-unit cost, and tell the supplier the size
+       rather than the SO's description2 (lib/so-line-measure.ts). */
+    const size = measureLabel(it.measure, it.measure_uom);
+    const milli = size ? parseMeasureMilli(String(Number(it.measure))) : null;
+    const cost = milli !== null && Number.isFinite(milli) ? measuredSen(milli, costPerUnit) : costPerUnit;
     return {
       purchase_order_id: poId,
       material_kind:    'mfg_product',
@@ -4051,7 +4066,7 @@ mfgPurchaseOrders.post('/:id/convert-from-so', async (c) => {
       notes:            it.remark ?? null,
       item_group:       it.item_group ?? null,
       description:      it.description ?? null,
-      description2:     it.description2 ?? null,
+      description2:     size ? [size, it.description2].filter(Boolean).join(' · ') : (it.description2 ?? null),
       uom:              it.uom ?? 'UNIT',
       discount_sen:   0,
       unit_cost_sen:  cost,

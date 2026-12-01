@@ -37,6 +37,7 @@ export type NoopCheckLine = {
   newItemCode?: string | null;
   newVariants?: unknown;
   newQty?: number | null;
+  newMeasure?: number | string | null;
   newUnitPriceSen?: number | null;
   newRemark?: string | null;
   newDiscountSen?: number | null;
@@ -47,6 +48,8 @@ export type StoredLine = {
   item_code: string | null;
   qty: number | null;
   unit_price_sen: number | null;
+  measure?: number | string | null;
+  measure_rate_sen?: number | null;
   variants: unknown;
   remark: string | null;
   discount_sen: number | null;
@@ -70,13 +73,22 @@ export function variantsForCompare(v: unknown): string {
   return Object.keys(rest).length === 0 ? 'null' : canonicalJson(rest);
 }
 
+/** A size asked for that is not the line's own (mig 0419). */
+const measureMoved = (l: NoopCheckLine, cur: StoredLine): boolean =>
+  l.newMeasure != null && l.newMeasure !== '' && Number(l.newMeasure) !== Number(cur.measure ?? NaN);
+
+/** The price a request compares against: a measured line's rate, else its unit price. */
+const storedPrice = (l: NoopCheckLine, cur: StoredLine): number =>
+  Math.round(Number(l.newMeasure != null && cur.measure != null ? cur.measure_rate_sen ?? cur.unit_price_sen ?? 0 : cur.unit_price_sen ?? 0));
+
 /** True when the line asks for a value that differs from the stored line. */
 export function amendmentLineIsNoop(l: NoopCheckLine, cur: StoredLine): boolean {
   const type = String(l.changeType ?? '').toUpperCase();
   if (type === 'ADD' || type === 'REMOVE') return false;
   if (l.newItemCode != null && l.newItemCode.trim() !== (cur.item_code ?? '').trim()) return false;
+  if (measureMoved(l, cur)) return false;
   if (l.newQty != null && Number(l.newQty) !== Number(cur.qty ?? 1)) return false;
-  if (l.newUnitPriceSen != null && Math.round(Number(l.newUnitPriceSen)) !== Math.round(Number(cur.unit_price_sen ?? 0))) return false;
+  if (l.newUnitPriceSen != null && Math.round(Number(l.newUnitPriceSen)) !== storedPrice(l, cur)) return false;
   if (l.newRemark != null && l.newRemark.trim() !== (cur.remark ?? '').trim()) return false;
   if (l.newDiscountSen != null && Math.round(Number(l.newDiscountSen)) !== Math.round(Number(cur.discount_sen ?? 0))) return false;
   if (l.newVariants != null && variantsForCompare(l.newVariants) !== variantsForCompare(cur.variants)) return false;
@@ -95,11 +107,12 @@ export function amendmentLinePriceOnly(l: NoopCheckLine, cur: StoredLine): boole
   const type = String(l.changeType ?? '').toUpperCase();
   if (type === 'ADD' || type === 'REMOVE') return false;
   const priceMoved =
-    (l.newUnitPriceSen != null && Math.round(Number(l.newUnitPriceSen)) !== Math.round(Number(cur.unit_price_sen ?? 0)))
+    (l.newUnitPriceSen != null && Math.round(Number(l.newUnitPriceSen)) !== storedPrice(l, cur))
     || (l.newDiscountSen != null && Math.round(Number(l.newDiscountSen)) !== Math.round(Number(cur.discount_sen ?? 0)));
   if (!priceMoved) return false;
   const nonPriceMoved =
     (l.newItemCode != null && l.newItemCode.trim() !== (cur.item_code ?? '').trim())
+    || measureMoved(l, cur)
     || (l.newQty != null && Number(l.newQty) !== Number(cur.qty ?? 1))
     || (l.newRemark != null && l.newRemark.trim() !== (cur.remark ?? '').trim())
     || (l.newVariants != null && variantsForCompare(l.newVariants) !== variantsForCompare(cur.variants));
@@ -122,7 +135,7 @@ export async function dropNoopAmendmentLines<L extends NoopCheckLine>(
     .filter((x): x is string => typeof x === 'string' && x.length > 0))];
   if (ids.length === 0) return { kept: [...lines], dropped: [] };
   const { data, error } = await sb.from('mfg_sales_order_items')
-    .select('id, item_code, qty, unit_price_sen, variants, remark, discount_sen')
+    .select('id, item_code, qty, unit_price_sen, variants, remark, discount_sen, measure, measure_rate_sen')
     .eq('doc_no', docNo).in('id', ids);
   if (error) return null;
   const byId = new Map<string, StoredLine>();

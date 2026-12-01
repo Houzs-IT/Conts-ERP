@@ -24,7 +24,7 @@ import { readContractHead, RENO_LIVE_STATUSES } from './renovation-so';
 import type { RenoActor } from './renovation-quotation';
 import { categoryGroupOf, siteGroupOf } from '../shared/renovation-catalog';
 import { effectiveNoPo, isInHouseServiceCode } from './in-house-service';
-import { lineCostSen, poInstalmentAmounts, parseMeasureMilli } from '../shared/renovation-money';
+import { formatMeasure, lineCostSen, poInstalmentAmounts, parseMeasureMilli } from '../shared/renovation-money';
 
 export interface SplitLine {
   lineId: string;
@@ -121,7 +121,10 @@ export function groupForPo(rows: CandidateRow[]): SplitPreview {
     const orderQty = measured ? 1 : Number(r.qty);
     const amountSen = lineCostSen({ kind: r.kind, qty: orderQty, measureMilli, unitCostSen: Number(r.unit_cost_sen) });
     const line: SplitLine = {
-      lineId: r.line_id, soItemId: r.so_item_id, itemCode: r.item_code, description: r.description, description2: r.item_description2,
+      /* A measured line's SO description2 reads "5.5 FT @ RM100" (soMirrorRow): the PO names only the size, never our
+         sell rate. */
+      lineId: r.line_id, soItemId: r.so_item_id, itemCode: r.item_code, description: r.description,
+      description2: measured ? `${formatMeasure(measureMilli)} ${String(r.measure_uom ?? r.uom ?? '').toUpperCase()}`.trim() : r.item_description2,
       uom: r.item_uom, qty: orderQty, unitCostSen: measured ? amountSen : Number(r.unit_cost_sen), amountSen, supplierId: r.supplier_id,
     };
     if (r.item_code.startsWith('RENO-')) continue;

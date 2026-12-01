@@ -12,6 +12,17 @@ const t = {
 const prod = { name: 'Sofa 2', costSen: 60000, supplierId: 'S2', uom: 'UNIT' };
 
 describe('quickVoLines', () => {
+  it('a size (owner, 2 Dec 2026): the line is omitted whole and added back as one measured piece', () => {
+    const curtain = { ...t, itemCode: 'CUR-1', uom: 'FT', qty: 20, unitPriceSen: 1000 } as DocLineOut;
+    const r = quickVoLines(curtain, { soItemId: 'I1', measure: 20.5 }, false, null)!;
+    expect(r.omit?.omitQty).toBeNull();
+    expect(r.add).toMatchObject({ qty: 1, measureMilli: 20500, measureUom: 'FT', unitPriceSen: 1000 });
+  });
+  it('the same size again changes nothing; null turns a measured line back into a count', () => {
+    const sized = { ...t, itemCode: 'CUR-1', uom: 'FT', qty: 1, measureMilli: 20500, measureUom: 'FT', unitPriceSen: 1000 } as DocLineOut;
+    expect(quickVoLines(sized, { soItemId: 'I1', measure: 20.5 }, false, null)).toBeNull();
+    expect(quickVoLines(sized, { soItemId: 'I1', measure: null, qty: 21 }, false, null)!.add).toMatchObject({ qty: 21, measureMilli: null });
+  });
   it('nothing changed: no VO lines', () => {
     expect(quickVoLines(t, { soItemId: 'I1', qty: 2 }, false, null)).toBeNull();
   });
