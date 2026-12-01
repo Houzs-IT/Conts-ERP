@@ -3,7 +3,7 @@ import { numericDay } from './format';
 import { CHARGE_TO } from './expenses';
 import { closedMonthsFor } from './ownerLocks';
 import { o2Date } from './lockGuards';
-import { firstOpenMonth } from '../../src/lib/deductMonth';
+import { chargeMonth, mytMonth } from '../../src/lib/deductMonth';
 import { contractSplit, type SplitContract } from '../../src/lib/utilitySplit';
 import type { AccountMark, RecentBill } from '../../src/lib/utilityMatch';
 
@@ -12,7 +12,8 @@ import type { AccountMark, RecentBill } from '../../src/lib/utilityMatch';
  *  OS does with it: the accounts and recent bills a page is matched against, and recording the checked rows.
  *  Recording a row, in one transaction with the others:
  *    - the bill as an expense on its unit (its page as the receipt, the printed period kept), deducted on its own month's
- *      statement or the first open one after it (as the Utility bills screen does);
+ *      statement or, scanned after its own month, on the statement of the month it is scanned (a late bill: the owner
+ *      workbook charged a bill when it came in and was paid, chew 30 Nov 2026); the first open one from there;
  *    - a period crossing the contract's start or end is split by days (FINANCE-SOP §3.10): the expense keeps the days
  *      inside, the days outside are the owner's alone as an O2 charge; a bill wholly outside is kept record-only;
  *    - "Owner paid this bill": the full amount back to the owner as an O2 credit (chew, 2 Nov 2026);
@@ -133,6 +134,8 @@ export async function recordScannedBills(env: Env, session: { userId: string; fu
   // A bill month that is final, or whose utilities are locked (Unit report locks), goes on the next open month.
   const finals = await closedMonthsFor(env, [...new Set(rows.flatMap(r => [r.unitId, ...(r.shares ?? []).map(x => x.unitId)]))], rows.map(r => r.billMonth).sort()[0], 'utilities');
   const now = nowIso();
+  // A bill scanned after its own month is charged in the month it is scanned (chew, 30 Nov 2026; deductMonth.ts chargeMonth).
+  const recordedMonth = mytMonth();
   const rolled: { scanId: string; deductMonth: string }[] = [], notSplit: string[] = [];
   let ownerLines = 0, alreadyDone = 0;
 
@@ -196,7 +199,7 @@ export async function recordScannedBills(env: Env, session: { userId: string; fu
               part.unitId, r.kind, account.account_no, `${r.billMonth}-01`, lastDay(r.billMonth));
             if (thereToo) throw new Refused(r.scanId, `${unitOf.get(part.unitId)?.label ?? 'A unit'} already has this bill for the month`);
           }
-          const deductMonth = firstOpenMonth(r.billMonth, finals.get(part.unitId) ?? new Set());
+          const deductMonth = chargeMonth(r.billMonth, recordedMonth, finals.get(part.unitId) ?? new Set());
           if (part.main && deductMonth !== r.billMonth) rolled.push({ scanId: r.scanId, deductMonth });
           const unit = unitOf.get(part.unitId)!;
           /* The owner's own part: what is typed (a previous balance, say) is the owner's whole; the rest of the part is
