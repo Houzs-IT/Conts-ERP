@@ -31,7 +31,7 @@ import { recomputeSiPaid } from '../lib/si-order-deposit';
 import { approveVo, createVoWithEdits, listPoFlags, quickVo, readVo, resolvePoFlag, saveVo, saveVoEdits, setVoStatus, type QuickLineEdit, type QuickLineAdd } from '../lib/renovation-vo';
 import { voucherForPoPayment } from '../lib/renovation-po-voucher';
 import { applyDefaultPoSchedule, readPoSchedule, recordPoPayment, releasePoInstalment, savePoSchedule, takeBackPoPayment } from '../lib/renovation-po-schedule';
-import { applyTermsToContract, listBrandProfiles, listTermTemplates, saveBrandProfile, saveTermTemplate } from '../lib/renovation-terms';
+import { applyTermsToContract, listBrandProfiles, listTermTemplates, saveBrandProfile, saveTermTemplate, setContractInstalments } from '../lib/renovation-terms';
 import { normaliseHeader, normaliseInstalments, normalisePoSchedule, normaliseSections, PRINT_FORMATS, type NormSection } from '../lib/renovation-validate';
 import { onRenovationSoLinesChanged } from '../lib/renovation-hooks';
 import { postSiRevenue } from '../lib/post-si-revenue';
@@ -461,19 +461,29 @@ renovation.post('/sales-orders/:docNo/instalments/terms', handle(PERM.terms, asy
     salesperson, chew 21 Nov 2026) only an order in the caller's sales scope: their own, their downline's, one shared
     with them or open to all (the rule every sales-order read follows, lib/salesScope). An order out of scope answers
     as one that does not exist. */
-async function billRefusal(c: C, docNo: string): Promise<Response | null> {
-  if (hasHouzsPerm(c, PERM.bill)) return null;
-  if (!hasHouzsPerm(c, PERM.billOwn)) return c.json({ error: 'forbidden', message: `You need the "${PERM.bill}" permission for this.` }, 403);
+async function scopedRefusal(c: C, docNo: string, allPerm: string, ownPerm: string, verb: string): Promise<Response | null> {
+  if (hasHouzsPerm(c, allPerm)) return null;
+  if (!hasHouzsPerm(c, ownPerm)) return c.json({ error: 'forbidden', message: `You need the "${allPerm}" permission for this.` }, 403);
   const sb = c.get('supabase');
   const { data, error } = await sb.from('mfg_sales_orders').select('salesperson_id, access_staff_ids, open_to_all')
     .eq('doc_no', docNo).eq('company_id', actorOf(c).companyId).maybeSingle();
-  if (error) return c.json({ error: 'load_failed', message: 'The sales order could not be read; nothing was billed. Please try again.' }, 500);
+  if (error) return c.json({ error: 'load_failed', message: `The sales order could not be read; nothing was ${verb}. Please try again.` }, 500);
   const so = data as { salesperson_id?: string | null; access_staff_ids?: string[] | null; open_to_all?: boolean | null } | null;
   const out = !so || await soDocOutOfScope(sb, c.env, c.get('houzsUser')?.id, canViewAllSales(c), {
     salespersonId: so.salesperson_id, accessStaffIds: so.access_staff_ids, openToAll: so.open_to_all,
   });
   return out ? c.json({ error: 'so_not_found', message: `Sales order ${docNo} does not exist.` }, 404) : null;
 }
+
+const billRefusal = (c: C, docNo: string) => scopedRefusal(c, docNo, PERM.bill, PERM.billOwn, 'billed');
+
+renovation.put('/sales-orders/:docNo/instalments', handle(null, async (c, { tx }) => {
+  const refused = await scopedRefusal(c, param(c, 'docNo'), PERM.terms, PERM.quote, 'changed');
+  if (refused) return refused;
+  const requestBody = await json(c);
+  const rows = need(normaliseInstalments(requestBody.instalments));
+  return c.json(await tx((db) => setContractInstalments(db, actorOf(c), param(c, 'docNo'), rows, hasHouzsPerm(c, PERM.terms))));
+}));
 
 renovation.post('/sales-orders/:docNo/instalments/:id/bill', handle(null, async (c, { tx }) => {
   const refused = await billRefusal(c, param(c, 'docNo'));

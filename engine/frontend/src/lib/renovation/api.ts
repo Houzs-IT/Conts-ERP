@@ -394,6 +394,17 @@ export function instalmentsForSave(rows: Instalment[]): unknown[] {
   return rows.map((r) => ({ seq: r.seq, label: r.label, pctBp: r.pctBp, description: r.description, stageCode: r.stageCode, trigger: r.trigger }));
 }
 
+export function instalmentsFromTermLines(lines: TermTemplate['lines']): Instalment[] {
+  return lines.map((line) => ({
+    seq: line.seq, label: line.label, pctBp: line.pctBp, description: line.description, stageCode: line.stageCode,
+    trigger: (line.trigger as Instalment['trigger'] | null) ?? 'stage_start',
+  }));
+}
+
+export function saveSoInstalments(docNo: string, rows: Instalment[]): Promise<{ soDocNo: string; instalments: Instalment[] }> {
+  return renoSend(`/sales-orders/${encodeURIComponent(docNo)}/instalments`, 'PUT', { instalments: instalmentsForSave(rows) });
+}
+
 /** The status moves the contract page offers. Cancel contract from Confirmed or In progress (chew, 30 Oct 2026); the
     server holds it until the contract and its documents are posted (acc/reno-ledger cancelGate). */
 export const CONTRACT_NEXT_STATUS: Record<string, Array<{ to: string; label: string; danger?: boolean }>> = {
