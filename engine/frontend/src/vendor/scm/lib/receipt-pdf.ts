@@ -58,18 +58,22 @@ export type ReceiptPdfData = {
       serve it as invoice_no or invoiceNo. */
   invoice_no?: string | null;
   invoiceNo?: string | null;
-  /** The order's building and unit, and the instalment the money is for ("4TH PAYMENT (5%)"), printed first in the
+  /** The order's building and unit, printed as Unit under PAYMENT DETAILS (chew, 1 Dec 2026: not in the
+      description, up top), and the instalment the money is for ("4TH PAYMENT (5%)"), printed first in the
       description (chew, 30 Nov 2026). */
   building?: string | null;
   unit_no?: string | null;
   instalment?: string | null;
 };
 
-/** "ASTRUM R-16-22 · 4TH PAYMENT (5%) · Payment for sales order TC-SO-2611-044". */
+/** "ASTRUM R-16-22": the order's building and unit, or null when it has neither. */
+export const receiptUnit = (r: ReceiptPdfData): string | null =>
+  [r.building, r.unit_no].map((x) => (x ?? '').trim()).filter(Boolean).join(' ') || null;
+
+/** "4TH PAYMENT (5%) · Payment for sales order TC-SO-2611-044": the unit is printed above it, under PAYMENT DETAILS. */
 export const receiptDescription = (r: ReceiptPdfData, order: string | null, forLine: string | null): string => {
-  const place = [r.building, r.unit_no].map((x) => (x ?? '').trim()).filter(Boolean).join(' ');
   const what = order ? `Payment for sales order ${forLine}` : forLine ? `Payment for ${forLine}` : 'Payment received';
-  return [place, (r.instalment ?? '').trim(), what].filter(Boolean).join(' · ');
+  return [(r.instalment ?? '').trim(), what].filter(Boolean).join(' · ');
 };
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -145,6 +149,8 @@ function renderReceiptInto(doc: JsPdf, autoTable: AutoTable, r: ReceiptPdfData, 
         ['Paid on', fmtDocDate(r.paid_at)],
         /* The order and its invoice on lines of their own (chew, 21 Nov 2026); no invoice yet, no Invoice line. */
         ['Sales order', order || null],
+        /* The unit the order is for, here rather than in the description (chew, 1 Dec 2026). */
+        ['Unit', receiptUnit(r)],
         ['Invoice', receiptInvoiceNo(r)],
         [MONEY_SEEN, confirmedLine(r)],
         /* No status for the customer (chew, 24 Nov 2026): a receipt of money not confirmed yet reads as any other.
