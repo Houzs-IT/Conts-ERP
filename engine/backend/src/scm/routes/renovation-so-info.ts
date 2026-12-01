@@ -248,6 +248,28 @@ renovationSoInfo.get('/so/:docNo', async (c: C) => {
   });
 });
 
+/** The sales order line ids of a reorder request, in order; anything that is not an id is dropped. */
+function lineOrderOf(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((id): id is string => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id)) : [];
+}
+
+/** Number the order's lines in this order: line_no (the SO, its PO and print), and on a contract its document lines'
+    sort_order too, so the contract page and its PDF show the same order. Lines not named keep their numbers. */
+async function writeLineOrder(db: ReturnType<typeof dbOf>, docNo: string, ids: readonly string[]): Promise<void> {
+  if (ids.length === 0) return;
+  const order = JSON.stringify(ids);
+  await db.prepare(
+    `UPDATE scm.mfg_sales_order_items i SET line_no = x.n::int
+       FROM jsonb_array_elements_text(?::text::jsonb) WITH ORDINALITY AS x(id, n)
+      WHERE i.id::text = x.id AND i.doc_no = ?`,
+  ).bind(order, docNo).run();
+  await db.prepare(
+    `UPDATE scm.reno_doc_lines l SET sort_order = x.n::int
+       FROM jsonb_array_elements_text(?::text::jsonb) WITH ORDINALITY AS x(id, n), scm.reno_doc_sections s
+      WHERE l.so_item_id::text = x.id AND l.section_id = s.id AND s.so_doc_no = ?`,
+  ).bind(order, docNo).run();
+}
+
 /* The rooms alone (the edit form saves them after its lines, when new lines have their ids). */
 renovationSoInfo.put('/:docNo/rooms', async (c: C) => {
   const db = dbOf(c);
@@ -265,7 +287,23 @@ renovationSoInfo.put('/:docNo/rooms', async (c: C) => {
   if (so.status === 'CANCELLED' || so.status === 'CLOSED') return c.json({ error: 'so_closed', message: `Sales order ${docNo} is ${so.status.toLowerCase()}.` }, 409);
   const input = readRenovationBlock(body);
   await writeSoRooms(db, docNo, input.roomSections ?? [], input.itemRooms);
+  await writeLineOrder(db, docNo, lineOrderOf(body.itemOrder));
   return c.json({ ok: true, ...(await readSoRooms(db, docNo)) });
+});
+
+/* Lines dragged into a new order (owner, 1 Dec 2026: Edit SO and Edit VO). The order is layout like the rooms, not money,
+   so it saves directly on any order still open, never as a VO. */
+renovationSoInfo.put('/:docNo/line-order', async (c: C) => {
+  const db = dbOf(c);
+  const docNo = c.req.param('docNo') ?? '';
+  const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+  const ids = lineOrderOf(body?.itemOrder);
+  if (ids.length === 0) return c.json({ error: 'order_required', message: 'Send the lines in their new order.' }, 400);
+  const so = await db.prepare(`SELECT status::text AS status FROM scm.mfg_sales_orders WHERE doc_no = ?${activeCompanySql(c)}`).bind(docNo).first<{ status: string }>();
+  if (!so) return c.json({ error: 'so_not_found', message: `Sales order ${docNo} does not exist.` }, 404);
+  if (so.status === 'CANCELLED' || so.status === 'CLOSED') return c.json({ error: 'so_closed', message: `Sales order ${docNo} is ${so.status.toLowerCase()}.` }, 409);
+  await writeLineOrder(db, docNo, ids);
+  return c.json({ ok: true });
 });
 
 /* Which brand the order is under (owner, 5 Nov 2026). On a contract the brand also picks its letterhead, so both move. */

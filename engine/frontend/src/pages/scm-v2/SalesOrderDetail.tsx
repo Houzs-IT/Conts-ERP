@@ -200,13 +200,21 @@ import { SoEditPackages } from './SoEditPackages';
 import { withoutPackageRows } from './renovationQuotationForm';
 import type { PackageAdd } from '../renovation/renovationPackagePick';
 import { renovationLineStyles } from '../../vendor/scm/components/renovationSoLineCompact';
-import { groupRoomRows, placeRows } from '../renovation/roomSections';
+import { groupRoomRows, moveKeyNear, placeRows } from '../renovation/roomSections';
 import { DateField } from "../../vendor/scm/components/DateField";
 import { HoldChip } from "../../vendor/scm/components/HoldChip";
 import { CancelRequestPanel } from "../../vendor/scm/components/CancelRequestPanel"; import { useCancelRequest } from "../../vendor/scm/lib/document-cancel-queries"; import { useCancelRequestAction } from "./use-cancel-request-action";
 
 import { ADD_LINE_LABEL } from '../../vendor/scm/lib/add-line-handoff';
 import { useAddLineHandoff } from '../../vendor/scm/lib/useAddLineHandoff';
+
+/** `rows` in the order `keys` names; rows it does not name keep their own order, after the named ones. */
+function sortByKeys<T extends { key: string }>(rows: readonly T[], keys: readonly string[]): T[] {
+  if (keys.length === 0) return [...rows];
+  const at = new Map(keys.map((k, i) => [k, i]));
+  return rows.map((row, i) => ({ row, i })).sort((a, b) => (at.get(a.row.key) ?? keys.length + a.i) - (at.get(b.row.key) ?? keys.length + b.i)).map((x) => x.row);
+}
+
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 const SM_ICON = { size: 14, strokeWidth: 1.75 } as const;
 
@@ -745,10 +753,14 @@ export const SalesOrderDetail = () => {
      submitAmendment, which only knew lines, header and payments: a room swap alone was "nothing to save" and was
      dropped without a word (TC-SO-2611-028, 21 Nov 2026). */
   const renoRoomsDirty = useRef(false);
+  /* The lines' order after a drag in this edit (line keys); null = the saved order, so nothing is renumbered unless a
+     line was dragged (owner, 1 Dec 2026: drag lines up and down on Edit SO, as on New SO). */
+  const [renoRowOrder, setRenoRowOrder] = useState<string[] | null>(null);
   const renoDocNo = docNo ?? '';
   useEffect(() => {
     if (!renoLines || !renoDocNo || !isEditing) return;
     renoRoomsDirty.current = false;
+    setRenoRowOrder(null);
     setRenoSavedLayoutKey(null);
     let live = true;
     /* What the view already holds first, so pressing Edit does not flash the lines out of their rooms. */
@@ -777,10 +789,17 @@ export const SalesOrderDetail = () => {
       ...Object.entries(renoAddedIds.current).map(([k, id]) => ({ key: id, room: renoRowRoom[k] ?? '' })),
     ];
     const placed = placeRows(renoRooms, rowsNow);
-    const itemRooms = Object.fromEntries(Object.entries(placed.roomOf).filter(([id]) => /^[0-9a-f-]{36}$/i.test(id)));
+    const isId = (id: string) => /^[0-9a-f-]{36}$/i.test(id);
+    const itemRooms = Object.fromEntries(Object.entries(placed.roomOf).filter(([id]) => isId(id)));
+    /* A drag renumbers the order's lines room by room, in the order shown; a staged line goes by its new id. */
+    const idOf = (key: string) => renoAddedIds.current[key] ?? key;
+    const itemOrder = renoRowOrder
+      ? groupRoomRows(renoRooms, sortByKeys(rowsNow, renoRowOrder.map(idOf))).groups.flatMap((g) => g.rows.map((r) => r.key)).filter(isId)
+      : undefined;
     await authedFetch(`/renovation-so-info/${encodeURIComponent(renoDocNo)}/rooms`, {
-      method: 'PUT', body: JSON.stringify({ roomSections: placed.rooms, itemRooms }),
+      method: 'PUT', body: JSON.stringify({ roomSections: placed.rooms, itemRooms, ...(itemOrder ? { itemOrder } : {}) }),
     });
+    setRenoRowOrder(null);
     renoAddedIds.current = {};
     renoRoomsDirty.current = false;
   };
@@ -2107,6 +2126,13 @@ export const SalesOrderDetail = () => {
   /* The rows Edit shows: a cancelled line (a VO replaced it) is not on the order. Its draft stays and never moves, so
      the save sees what it always saw. */
   const liveItems = items.filter((it) => !it.cancelled);
+  const renoEditRows = sortByKeys([
+    ...liveItems.filter((it) => it.id in editingDrafts).map((it) => ({
+      key: it.id, room: renoRowRoom[it.id] ?? '', group: soItemFrozen(it) ? FROZEN_LINE_LABEL : undefined,
+      render: (n: number, move?: ReactNode) => renderEditLine(it, n, move),
+    })),
+    ...addingDrafts.map((staged, i) => ({ key: staged.key, room: renoRowRoom[staged.key] ?? '', render: (n: number, move?: ReactNode) => renderStagedLine(staged, i, n, move) })),
+  ], renoRowOrder ?? []);
   const visibleLines = visibleLineCounts({
     isEditing, itemIds: liveItems.map((it) => it.id),
     editingDraftIds: Object.keys(editingDrafts), stagedAdds: addingDrafts.length,
@@ -2812,14 +2838,13 @@ export const SalesOrderDetail = () => {
                       setRenoRooms(next);
                       if (rename) setRenoRowRoom((m) => Object.fromEntries(Object.entries(m).map(([k, r]) => [k, r === rename.from ? rename.to : r])));
                     }}
-                    rows={[
-                      ...liveItems.filter((it) => it.id in editingDrafts).map((it) => ({
-                        key: it.id, room: renoRowRoom[it.id] ?? '', group: soItemFrozen(it) ? FROZEN_LINE_LABEL : undefined,
-                        render: (n: number, move?: ReactNode) => renderEditLine(it, n, move),
-                      })),
-                      ...addingDrafts.map((staged, i) => ({ key: staged.key, room: renoRowRoom[staged.key] ?? '', render: (n: number, move?: ReactNode) => renderStagedLine(staged, i, n, move) })),
-                    ]}
+                    rows={renoEditRows}
                     onRowRoom={(key, room) => { renoRoomsDirty.current = true; setRenoRowRoom((m) => ({ ...m, [key]: room })); }}
+                    onRowMove={(movedKey, targetKey, room, place) => {
+                      renoRoomsDirty.current = true;
+                      setRenoRowOrder(moveKeyNear(renoEditRows.map((r) => r.key), (k) => k, movedKey, targetKey, place));
+                      setRenoRowRoom((m) => ({ ...m, [movedKey]: room }));
+                    }}
                     onAddLine={(room) => startAddLine(room)}
                     layout={renoLayout}
                     savedLayoutKey={renoSavedLayoutKey}

@@ -50,6 +50,8 @@ export interface DocLine {
   voId?: string | null;
   omittedByVoId?: string | null;
   soItemCancelled?: boolean;
+  /** The SO line's listing order (Edit SO / Edit VO drag). */
+  soLineNo?: number;
 }
 
 export interface DocSection {
