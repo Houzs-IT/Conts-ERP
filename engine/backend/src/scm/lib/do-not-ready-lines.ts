@@ -28,7 +28,21 @@ import { chunkIn } from './paginate-all';
 import { scopeToCompanyIdOrOpen } from './companyScope';
 import { customerGoodsCodes } from './renovation-flow-rules';
 
-const SITE_GROUPS = new Set(['WORKS', 'BUILTIN', 'SERVICE']);
+export const SITE_GROUPS = new Set(['WORKS', 'BUILTIN', 'SERVICE']);
+
+export async function loadCategoryGroupByCode(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- PostgREST client, untyped across scm
+  sb: any,
+  codes: string[],
+  companyId: number | null | undefined,
+): Promise<Map<string, string> | null> {
+  const groupByCode = new Map<string, string>();
+  if (codes.length === 0) return groupByCode;
+  const { data: prods, error } = await scopeToCompanyIdOrOpen(sb.from('mfg_products').select('code, category_group').in('code', codes), companyId);
+  if (error) return null;
+  for (const p of (prods ?? []) as Array<{ code: string; category_group: string | null }>) if (p.category_group) groupByCode.set(p.code, p.category_group);
+  return groupByCode;
+}
 
 export type NotReadyLine = {
   soItemId: string;
@@ -122,11 +136,7 @@ export async function findNotReadySoLines(
     /* The customer's own goods never enter stock, so nothing is set aside for them. */
     const codes = [...new Set(rows.map((r) => String(r.item_code ?? '').trim()).filter(Boolean))];
     const customerOwned = await customerGoodsCodes(sb, codes, companyId);
-    const groupByCode = new Map<string, string>();
-    if (codes.length > 0) {
-      const { data: prods } = await scopeToCompanyIdOrOpen(sb.from('mfg_products').select('code, category_group').in('code', codes), companyId);
-      for (const p of (prods ?? []) as Array<{ code: string; category_group: string | null }>) if (p.category_group) groupByCode.set(p.code, p.category_group);
-    }
+    const groupByCode = (await loadCategoryGroupByCode(sb, codes, companyId)) ?? new Map<string, string>();
     return notReadyLines(
       rows.filter((r) => !customerOwned.has(String(r.item_code ?? '').trim())),
       processed,

@@ -32,6 +32,9 @@
 // owner's ruling exists to prevent.
 // ----------------------------------------------------------------------------
 
+import { isServiceLine } from '../shared';
+import { SITE_GROUPS, loadCategoryGroupByCode } from './do-not-ready-lines';
+
 export type StateRebindLine = {
   /** mfg_sales_order_items.id */
   id: string;
@@ -42,6 +45,7 @@ export type StateRebindLine = {
   /** TRUE when a live downstream doc (non-cancelled PO or DO line) targets
    *  this line's current warehouse — see loadSoLineDownstreamAnchors. */
   anchored: boolean;
+  isSiteWork?: boolean;
 };
 
 export type StateRebindPlan = {
@@ -59,7 +63,7 @@ export function planStateWarehouseRebind(
 ): StateRebindPlan {
   if (!reboundWarehouseId) return { offenders: [], rebindLineIds: [] };
   const moved = lines.filter(
-    (l) => l.warehouseId != null && l.warehouseId !== reboundWarehouseId,
+    (l) => l.warehouseId != null && l.warehouseId !== reboundWarehouseId && !l.isSiteWork,
   );
   const offenders = moved
     .filter((l) => l.anchored)
@@ -82,10 +86,11 @@ export async function planStateRebindForDoc(
   sb: any,
   docNo: string,
   reboundWarehouseId: string,
+  companyId: number | null | undefined,
 ): Promise<StateRebindPlan> {
   const { data: mismatchRows, error } = await sb
     .from('mfg_sales_order_items')
-    .select('id, item_code, warehouse_id')
+    .select('id, item_code, item_group, warehouse_id')
     .eq('doc_no', docNo)
     .eq('cancelled', false)
     .not('warehouse_id', 'is', null)
@@ -95,14 +100,20 @@ export async function planStateRebindForDoc(
     console.error('[so-state-rebind] mismatch read failed — gate skipped, only NULL lines rebind:', error.message ?? error);
     return { offenders: [], rebindLineIds: [] };
   }
-  const conflicts = (mismatchRows ?? []) as Array<{ id: string; item_code: string; warehouse_id: string }>;
+  const conflicts = (mismatchRows ?? []) as Array<{ id: string; item_code: string; item_group: string | null; warehouse_id: string }>;
   if (conflicts.length === 0) return { offenders: [], rebindLineIds: [] };
   const anchors = await loadSoLineDownstreamAnchors(sb, conflicts.map((r) => r.id));
+  const itemCodes = [...new Set(conflicts.map((r) => String(r.item_code).trim()).filter(Boolean))];
+  const groupByCode = await loadCategoryGroupByCode(sb, itemCodes, companyId);
   return planStateWarehouseRebind(reboundWarehouseId, conflicts.map((r) => ({
     id: r.id,
     itemCode: r.item_code,
     warehouseId: r.warehouse_id,
     anchored: anchors === null ? true : anchors.has(r.id),
+    isSiteWork: groupByCode !== null && (
+      isServiceLine({ itemGroup: r.item_group, itemCode: r.item_code })
+      || SITE_GROUPS.has(String(groupByCode.get(String(r.item_code).trim()) ?? '').toUpperCase())
+    ),
   })));
 }
 
