@@ -10,12 +10,12 @@ const rows: NormInstalment[] = [
   { seq: 2, label: 'Balance', pctBp: 6000, description: '', stageCode: null, trigger: 'so_confirmed' },
 ];
 
-const fakeDb = (opts: { live: boolean; billed: number; isBilledInAutoCount?: boolean; hasRecordedPayment?: boolean }) => {
+const fakeDb = (opts: { live: boolean; billed: number; isBilledInAutoCount?: boolean; hasRecordedPayment?: boolean; hasSavedTerms?: boolean }) => {
   const statements: string[] = [];
   const db = {
     q: async (sql: string) => {
       statements.push(sql);
-      if (/mfg_sales_order_payments/.test(sql)) return opts.hasRecordedPayment ? [{ doc_no: 'SO-1' }] : [];
+      if (/mfg_sales_order_payments/.test(sql)) return opts.hasRecordedPayment && opts.hasSavedTerms ? [{ doc_no: 'SO-1' }] : [];
       if (/from scm\.mfg_sales_orders/.test(sql)) return opts.live ? [{ doc_no: 'SO-1' }] : [];
       if (/reno_instalment_bills/.test(sql)) return [{ n: opts.billed }];
       if (/reno_so_contracts/.test(sql)) return opts.isBilledInAutoCount ? [{ doc_no: 'SO-1' }] : [];
@@ -43,10 +43,15 @@ describe('setContractInstalments', () => {
     expect(statements.some((sql) => /delete from/.test(sql))).toBe(false);
   });
 
-  it('refuses an order with a recorded payment with 409', async () => {
-    const { db, statements } = fakeDb({ live: true, billed: 0, hasRecordedPayment: true });
+  it('refuses changing saved terms on an order with a recorded payment with 409', async () => {
+    const { db, statements } = fakeDb({ live: true, billed: 0, hasRecordedPayment: true, hasSavedTerms: true });
     await expect(setContractInstalments(db, actor, 'SO-1', rows)).rejects.toMatchObject({ status: 409, code: 'payment_recorded' });
     expect(statements.some((sql) => /delete from/.test(sql))).toBe(false);
+  });
+
+  it('sets the first terms on an order with a recorded payment and no terms yet', async () => {
+    const { db } = fakeDb({ live: true, billed: 0, hasRecordedPayment: true, hasSavedTerms: false });
+    await expect(setContractInstalments(db, actor, 'SO-1', rows)).resolves.toEqual({ soDocNo: 'SO-1', instalments: 2 });
   });
 
   it('refuses an empty list with 422', async () => {
