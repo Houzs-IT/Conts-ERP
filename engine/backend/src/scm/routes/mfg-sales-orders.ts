@@ -6343,7 +6343,7 @@ export const patchMfgSalesOrderHeaderHandler = async (c: any) => {
        transaction as the CAS, so a losing stale editor half-moves nothing. */
     const reboundWh = await deriveWarehouseIdFromState(sb, body['customerState'] as string | null, c);
     if (reboundWh) {
-      const plan = await planStateRebindForDoc(sb, docNo, reboundWh);
+      const plan = await planStateRebindForDoc(sb, docNo, reboundWh, activeCompanyId(c));
       if (plan.offenders.length > 0) {
         return c.json(stateChangeConflictBody(reboundWh, plan.offenders), 409);
       }
