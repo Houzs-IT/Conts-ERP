@@ -153,10 +153,41 @@ describe('netDeliveredBySoItem with an unlinked read already started', () => {
       linkedOnlySb(tablesRead),
       [SO],
       [soLine('so-baron', 'BARON-(K)', 3)],
-      Promise.resolve([doLine('do-unlinked', 'BARON-(K)', 1)]),
+      { unlinkedDoLines: Promise.resolve([doLine('do-unlinked', 'BARON-(K)', 1)]) },
     );
     expect(deliveredBySoItem.get('so-baron')).toBe(2);
     expect(doLineToSoItem.get('do-unlinked')).toBe('so-baron');
+    expect(tablesRead).toEqual(['delivery_order_items']);
+  });
+
+  it("keeps only the early linked rows that belong to the order's own lines, and reads nothing itself", async () => {
+    const tablesRead: string[] = [];
+    const { deliveredBySoItem } = await netDeliveredBySoItem(
+      linkedOnlySb(tablesRead),
+      [SO],
+      [soLine('so-baron', 'BARON-(K)', 3)],
+      {
+        unlinkedDoLines: Promise.resolve([]),
+        linkedDoLines: Promise.resolve([
+          { id: 'do-1', so_item_id: 'so-baron', qty: 2, parent: { status: 'DELIVERED' } },
+          { id: 'do-2', so_item_id: 'so-cancelled-line', qty: 5, parent: { status: 'DELIVERED' } },
+        ]),
+      },
+    );
+    expect(deliveredBySoItem.get('so-baron')).toBe(2);
+    expect(deliveredBySoItem.has('so-cancelled-line')).toBe(false);
+    expect(tablesRead).toEqual([]);
+  });
+
+  it('a failed early linked read falls back to reading by SO line', async () => {
+    const tablesRead: string[] = [];
+    const { deliveredBySoItem } = await netDeliveredBySoItem(
+      linkedOnlySb(tablesRead),
+      [SO],
+      [soLine('so-baron', 'BARON-(K)', 3)],
+      { unlinkedDoLines: Promise.resolve([]), linkedDoLines: Promise.resolve(null) },
+    );
+    expect(deliveredBySoItem.get('so-baron')).toBe(1);
     expect(tablesRead).toEqual(['delivery_order_items']);
   });
 });
