@@ -73,12 +73,12 @@ export function VariantsSkuList({ projects, canWrite, cardStyle, onSaved }: {
         emptyLabel="Every SKU has its variants picked."
       />
       </div>
-      {picking && <PickDialog row={picking} onClose={() => setPicking(null)} onSaved={() => { setPicking(null); onSaved(); }} />}
+      {picking && <VariantPickDialog row={picking} onClose={() => setPicking(null)} onSaved={() => { setPicking(null); onSaved(); }} />}
     </>
   );
 }
 
-function PickDialog({ row, onClose, onSaved }: { row: VariantRow; onClose: () => void; onSaved: () => void }): ReactElement {
+export function VariantPickDialog({ row, onClose, onSaved }: { row: VariantRow; onClose: () => void; onSaved: () => void }): ReactElement {
   const { line } = row;
   const [variants, setVariants] = useState<Record<string, unknown>>(line.variants ?? {});
   const [busy, setBusy] = useState(false);

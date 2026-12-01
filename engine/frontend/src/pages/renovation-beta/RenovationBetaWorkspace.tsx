@@ -26,7 +26,7 @@ import { BetaVoTab } from "./BetaVoTab";
 import { BetaDialogs, type BetaDialog } from "./BetaForms";
 import { DeleteProjectButton } from "./BetaDeleteProject";
 import { ProjectStartDate } from "./BetaStartProject";
-import { BetaWsHeader, BetaWsStepper } from "./BetaWsHeader";
+import { BetaWsHeader, BetaWsStepper, type PickableVariantLine } from "./BetaWsHeader";
 import { designLayer, renovationCategoriesOf, renovationLayer, STAGE_RULE, type StageLayer } from "./betaStageLayers";
 import { BetaSkin, useBetaPreload, WS, WsNotice, WsStyle } from "./BetaWsUi";
 import type { BetaTabProps, BoardView } from "./betaShared";
@@ -37,6 +37,7 @@ import { mytDay, stepperItems } from "./renovationBetaModel";
 import { BETA } from "./renovationBetaTheme";
 import { BETA_TABS, tabFromParam, type BetaTabKey } from "./renovationBetaTabs";
 import { BetaLoading } from "./BetaLoading";
+import { VariantPickDialog } from "./renovationBetaVariantsList";
 
 /** A request the server answered with 404: the project is gone, or Beta is switched off. */
 function isNotFound(e: unknown): boolean {
@@ -73,6 +74,7 @@ function WorkspaceScreen(): ReactElement {
   const { can } = useAuth();
   const [notice, setNotice] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
   const [dialog, setDialog] = useState<BetaDialog | null>(null);
+  const [pickingVariant, setPickingVariant] = useState<PickableVariantLine | null>(null);
   const d = q.data;
   const view = useMemo(() => (bq.data ? projectView(bq.data, id) : null), [bq.data, id]);
   const loaded = d != null && view != null;
@@ -143,7 +145,7 @@ function WorkspaceScreen(): ReactElement {
             {canDelete && <DeleteProjectButton project={{ id, code: p.code, name: p.name }} onError={onError} />}
           </>} />
       </motion.div>
-      <BetaWsStepper items={items} hold={hold} layers={layers} />
+      <BetaWsStepper items={items} hold={hold} layers={layers} onPickVariant={can("projects.write") ? setPickingVariant : undefined} />
 
       <nav ref={tabsRef} aria-label="Project sections" className="tabs">
         {BETA_TABS.map((t) => (
@@ -195,6 +197,10 @@ function WorkspaceScreen(): ReactElement {
         </motion.div>
       )}
 
+      {pickingVariant && (
+        <VariantPickDialog row={{ key: pickingVariant.id, p: board.p, line: pickingVariant }} onClose={() => setPickingVariant(null)}
+          onSaved={() => { setPickingVariant(null); onDone(`Variants saved for ${pickingVariant.itemCode}.`); }} />
+      )}
       <BetaDialogs
         dialog={dialog}
         env={{ m: board.m, who: "All", onClose: () => setDialog(null), onSaved: (text) => { setDialog(null); onDone(text); } }}

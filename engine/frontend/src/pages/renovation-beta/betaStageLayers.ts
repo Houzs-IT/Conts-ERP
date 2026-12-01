@@ -2,11 +2,11 @@
    Only Design and Renovation have one: Design = the works in Design in Project Maintenance, then Variants; Renovation =
    every catalog category, the ones on this project lit. The other stages show one line saying when they complete. */
 
-import { designSteps, ds, measured, stage, stepDone, type BoardModel, type DesignProject } from "./renovationBetaBoard";
+import { designSteps, ds, measured, stage, stepDone, type BoardModel, type DesignProject, type VariantPending } from "./renovationBetaBoard";
 
 export type SubState = "done" | "current" | "later" | "off";
 /** items: what is still open under the step, listed when the step is pressed (Variants: the SKUs still to pick). */
-export interface SubStep { key: string; label: string; state: SubState; sub: string; rule: string; items?: string[] }
+export interface SubStep { key: string; label: string; state: SubState; sub: string; rule: string; items?: string[]; variantLines?: VariantPending[] }
 export interface StageLayer { rule: string; steps: SubStep[] | null }
 
 /** When each stage is complete, in the owner's words. */
@@ -57,7 +57,8 @@ export function designLayer(m: BoardModel, p: DesignProject): SubStep[] {
       ? [...p.variants.pending.map((x) => `${x.itemCode} · pick ${x.missing.join(", ")}`),
          ...(p.variants.missing > p.variants.pending.length ? [`+${p.variants.missing - p.variants.pending.length} more on the SO tab`] : [])]
       : undefined;
-    return { key: code, label, state, sub: detail(m, p, code), items, rule: RULE[code] ?? (m.workTypes.find((w) => w.code === code)?.bookable === false ? "Marked done by hand." : "Done once its booked day has passed.") };
+    const variantLines = items ? p.variants.pending : undefined;
+    return { key: code, label, state, sub: detail(m, p, code), items, variantLines, rule: RULE[code] ?? (m.workTypes.find((w) => w.code === code)?.bookable === false ? "Marked done by hand." : "Done once its booked day has passed.") };
   });
 }
 
