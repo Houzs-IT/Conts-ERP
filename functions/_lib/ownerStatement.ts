@@ -314,7 +314,7 @@ export function stayParts(s: StayRow, pieces: PaymentPiece[]): StayPart[] | unde
 
 /** One unit, one month. `stays`, `costs` and `adjustments` may hold other months and units: only what belongs here is used.
  *  adjustments: pass the ones to put on this statement (the caller decides: open ones for a new statement, dated ones for history). */
-export function computeUnitMonth(month: string, unit: UnitRow, terms: Terms, stays: StayRow[], costs: CostRow[], adjustments: AdjustmentRow[], miscMonthly: number, frozen?: FrozenIncome, kept?: KeptDeductions): UnitMonth {
+export function computeUnitMonth(month: string, unit: UnitRow, terms: Terms, stays: StayRow[], costs: CostRow[], adjustments: AdjustmentRow[], miscMonthly: number, frozen?: FrozenIncome, kept?: KeptDeductions, ownerNights = 0): UnitMonth {
   const start = `${month}-01`, endEx = monthEndExclusive(month), days = daysInMonth(month), end = new Date(Date.parse(`${endEx}T00:00:00Z`) - 864e5).toISOString().slice(0, 10);
   const lines: Line[] = [];
 
@@ -356,11 +356,14 @@ export function computeUnitMonth(month: string, unit: UnitRow, terms: Terms, sta
     : costs.filter(c => thisMonth(c) && !keptIds.has(c.id) && costStageOf(c.category, c.description) === s)])) as Record<CostStage, CostRow[]>;
   const myCosts = COST_STAGES.flatMap(s => stageCosts[s]).sort((a, b) => a.incurred_on.localeCompare(b.incurred_on));
   const occupancy = nights / days;
-  // RM 100 (the setting) times the occupancy rate, never more than the RM 100 (staff sheet UNIT, 26 Oct 2026).
+  // RM 100 (the setting) times the occupancy rate, never more than the RM 100 (staff sheet UNIT, 26 Oct 2026). The
+  // occupancy counts the owner's own nights too, as the owner workbook did (chew, 1 Dec 2026: "excel 有算就算"); they
+  // earn nothing, so income and the unit's nights stay the guests'.
   const keptMisc = kept?.misc?.misc ?? null;
-  const miscExact = keptMisc ? keptMisc.exact : terms.miscCharges && terms.basis === 'share' ? miscMonthly * Math.min(1, occupancy) : 0;
+  const liveMiscOccupancy = (nights + ownerNights) / days;
+  const miscExact = keptMisc ? keptMisc.exact : terms.miscCharges && terms.basis === 'share' ? miscMonthly * Math.min(1, liveMiscOccupancy) : 0;
   const misc = keptMisc ? keptMisc.amount : roundSen(miscExact);
-  const miscOccupancy = keptMisc ? keptMisc.occupancy : occupancy;
+  const miscOccupancy = keptMisc ? keptMisc.occupancy : liveMiscOccupancy;
   const groups = new Map<DeductionCategory, { quantity: number; amounts: number[] }>();
   for (const c of myCosts) {
     const cat = classifyCost(c);
@@ -506,7 +509,12 @@ export interface Inputs {
   o2?: Map<string, FrozenO2 & { lockId: string }>;
   /** The owner adjustments an O2 lock of a month outside this load keeps: only that month's statement takes them. */
   keptElsewhere?: Set<string>;
+  /** The owners' own stays (channel owner_stay): no income, but the misc charge counts their nights. */
+  ownerStays?: OwnerStayRow[];
 }
+
+/** An owner's own stay in their unit, for the misc charge's occupancy. */
+export interface OwnerStayRow { unit_id: string; check_in: string; check_out: string }
 
 /** The inputs with these locked categories turned live, the others still as locked (the late update's runs:
  *  ownerLocks.ts syncLate). Income drops the frozen stays; a cost category or misc drops that part of every unit-month's
@@ -554,7 +562,8 @@ export async function loadInputs(q: Query, from: string, toExclusive: string, sc
   // six lists this used to read one by one were twelve waits in a row; the Dashboard waits on this. Stays come in a
   // fixed order, so two check-ins on the same day always list (and share out a rounding sen) the same way.
   const [loaded] = await q<{ units: UnitRow[] | null; stays: StayRow[] | null; costs: CostRow[] | null; adjustments: AdjustmentRow[] | null; history: ContractRow[] | null; pieces: PaymentPiece[] | null;
-    locks: { id: string; unit_id: string; month: string; stage: string; frozen: Partial<FrozenIncome> & Partial<FrozenCosts> & Partial<FrozenMisc> & Partial<FrozenO2> }[] | null; kept_elsewhere: string[] | null }>(`
+    locks: { id: string; unit_id: string; month: string; stage: string; frozen: Partial<FrozenIncome> & Partial<FrozenCosts> & Partial<FrozenMisc> & Partial<FrozenO2> }[] | null; kept_elsewhere: string[] | null;
+    owner_stays: OwnerStayRow[] | null }>(`
     WITH su AS (SELECT u.id, u.owner_id FROM units u JOIN properties p ON p.id = u.property_id JOIN owners o ON o.id = u.owner_id ${unitWhere}),
     st AS (
       SELECT r.id, r.unit_id, r.check_in, r.check_out, r.collected_revenue, r.channel, r.external_ref, g.full_name AS guest_name,
@@ -588,8 +597,13 @@ export async function loadInputs(q: Query, from: string, toExclusive: string, sc
       -- The owner adjustments an O2 lock of another month keeps (0303): no statement of these months takes them.
       ${withLocks ? `(SELECT json_agg(DISTINCT e.id) FROM owner_report_locks l CROSS JOIN LATERAL jsonb_to_recordset(l.frozen->'adjustments') AS e(id text)
         WHERE l.stage = 'o2' AND (l.month < substr(?, 1, 7) OR l.month >= substr(?, 1, 7))
-          AND l.unit_id IN (SELECT x.id FROM units x WHERE x.owner_id IN (SELECT owner_id FROM su)))` : 'NULL::json'} AS kept_elsewhere`,
-    ...unitArg, toExclusive, from, from, toExclusive, toExclusive, ...(withLocks ? [from, toExclusive, from, toExclusive] : []));
+          AND l.unit_id IN (SELECT x.id FROM units x WHERE x.owner_id IN (SELECT owner_id FROM su)))` : 'NULL::json'} AS kept_elsewhere,
+      -- The owners' own stays: not income, but nights the misc charge counts (chew, 1 Dec 2026).
+      (SELECT json_agg(x ORDER BY x.check_in) FROM (
+        SELECT r.unit_id, r.check_in, r.check_out FROM reservations r
+        WHERE r.state IN ('confirmed','checked_in','checked_out') AND r.channel = 'owner_stay'
+          AND r.check_in < ? AND r.check_out > ? AND r.unit_id IN (SELECT id FROM su)) x) AS owner_stays`,
+    ...unitArg, toExclusive, from, from, toExclusive, toExclusive, ...(withLocks ? [from, toExclusive, from, toExclusive] : []), toExclusive, from);
   const [units, stays, costs, adjustments, history, pieces] = [loaded.units ?? [], loaded.stays ?? [], loaded.costs ?? [], loaded.adjustments ?? [], loaded.history ?? [], loaded.pieces ?? []];
   const frozen = new Map<string, FrozenIncome & { lockId: string }>();
   const deductions = new Map<string, KeptDeductions>();
@@ -637,6 +651,7 @@ export async function loadInputs(q: Query, from: string, toExclusive: string, sc
     costs: costs.map(c => ({ ...c, incurred_on: ymd(c.incurred_on), amount: Number(c.amount) })),
     adjustments: adjustments.map(a => ({ ...a, amount: Number(a.amount) })),
     frozen, deductions, o2, keptElsewhere: new Set(loaded.kept_elsewhere ?? []),
+    ownerStays: (loaded.owner_stays ?? []).map(s => ({ unit_id: s.unit_id, check_in: ymd(s.check_in), check_out: ymd(s.check_out) })),
   };
 }
 
@@ -690,7 +705,9 @@ export function computeMonth(month: string, inputs: Inputs, settings: { defaultF
     }
     for (const u of asOf) {
       const key = `${u.id}|${month}`;
-      out.push(computeUnitMonth(month, u, termsFor(u, settings.defaultFeePct), stays, costs, adj, settings.miscMonthly, inputs.frozen?.get(key), inputs.deductions?.get(key)));
+      const ownerNights = (inputs.ownerStays ?? []).filter(s => s.unit_id === u.id)
+        .reduce((n, s) => n + nightsInWindow(ymd(s.check_in), ymd(s.check_out), start, endEx), 0);
+      out.push(computeUnitMonth(month, u, termsFor(u, settings.defaultFeePct), stays, costs, adj, settings.miscMonthly, inputs.frozen?.get(key), inputs.deductions?.get(key), ownerNights));
     }
   }
   return out;
