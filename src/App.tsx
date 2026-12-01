@@ -489,7 +489,6 @@ function Routed() {
         <Route path="/supply/meetings" element={<MeetingsPage />} />
         <Route path="/my-claims" element={<MyClaimsPage />} />
         <Route path="/supply/my-claims" element={<MyClaimsPage />} />
-        <Route path="/supply/hr/employees" element={<Moved to="/supply/operations/renovation" />} />
         <Route path="*" element={<NotDesignedPage />} />
       </Route>
     </Routes>

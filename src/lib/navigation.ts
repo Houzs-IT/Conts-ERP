@@ -320,9 +320,6 @@ export const NAV: NavGroup[] = [
     ] },
     // Houzs keeps credit / debit notes under Finance > Money in; finance roles only.
   ] },
-  { label: 'OPERATIONS', workspace: 'supply', items: [
-    { key: 'dcRenovation', label: 'Renovation', icon: 'hammer', path: '/supply/operations/renovation', area: 'projects' },
-  ] },
   // The same Finance as in Rental (finance phase 1): one set of company books for both sides, so the supply chain
   // sidebar stays put while finance works.
   ...financeGroups('/supply/finance', 'Supply', 'supply'),

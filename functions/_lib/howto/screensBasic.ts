@@ -72,7 +72,6 @@ export const BASIC_SCREENS: Record<string, BasicScreen> = {
   '/projects/handover-checklists': { company: D, purpose: 'The handover checklist templates projects copy.' },
   '/projects/finances': { company: D, purpose: 'Cost and profit of each renovation project (Full on Finances).' },
   '/projects/maintenance': { company: D, purpose: 'Project settings: brands, project types, stages and days allowed, crews (Full).' },
-  '/supply/operations/renovation': { company: D, purpose: "The renovation crews' site tasks across projects." },
   // ── Dream Crafter: sales ────────────────────────────────────────────────────
   '/sales/packages': { company: D, purpose: 'Renovation packages: ready-made sets of lines a quotation or VO can start from.' },
   '/sales/amendments': { company: D, purpose: 'Variation orders (VO) and other sales order amendments, and their status.' },
