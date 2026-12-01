@@ -39,10 +39,15 @@ const netOf = (l: Pick<DocLine, 'kind' | 'qty' | 'measureMilli' | 'measureUom' |
   lineAmounts({ kind: l.kind, qty: l.qty, measureMilli: l.measureMilli ?? null, measureUom: l.measureUom, uom: l.uom, unitPriceSen: l.unitPriceSen, discountBp: l.discountBp, amountOverrideSen: l.amountOverrideSen, isFoc: l.isFoc }).netSen;
 
 export function editableLines(sections: DocSection[]): Array<{ room: string; line: DocLine; soItemId: string }> {
-  return sections.flatMap((section) => (section.lumpSumSen !== null ? [] : section.lines.flatMap((line) => (
+  const lines = sections.flatMap((section) => (section.lumpSumSen !== null ? [] : section.lines.flatMap((line) => (
     (line.kind === 'ITEM' || line.kind === 'CHILD') && line.soItemId && !line.omittedByVoId && !line.soItemCancelled
       ? [{ room: line.room.trim() || section.heading.trim() || NEW_ROOM_FALLBACK, line, soItemId: line.soItemId }]
       : []))));
+  /* In the sales order's own line order, as Edit SO shows it: each approved VO adds a section of its own, so section
+     order alone would keep a VO's lines below the rest whatever order they were dragged to (owner, 1 Dec 2026). */
+  return lines.map((x, i) => ({ x, i }))
+    .sort((a, b) => (a.x.line.soLineNo ?? Number.MAX_SAFE_INTEGER) - (b.x.line.soLineNo ?? Number.MAX_SAFE_INTEGER) || a.i - b.i)
+    .map(({ x }) => x);
 }
 
 // Lines reach the editor only through editableLines, so each has its SO line.

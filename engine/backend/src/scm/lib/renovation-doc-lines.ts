@@ -30,6 +30,8 @@ export interface DocLineOut extends NormLine {
   voId: string | null;
   omittedByVoId: string | null;
   soItemCancelled?: boolean;
+  /* The SO line's listing order, which a drag on Edit SO or Edit VO sets (owner, 1 Dec 2026). */
+  soLineNo?: number;
 }
 
 export interface DocSectionOut extends Omit<NormSection, 'lines'> {
@@ -142,7 +144,7 @@ interface LineRow {
   supply_by_owner: boolean; highlight: NormLine['highlight']; supplier_id: string | null; unit_cost_sen: number; stage_code: string | null;
   processing_after_days: number | null; delivery_after_days: number | null; from_package_id: string | null;
   page_break_before: boolean; so_item_id: string | null; vo_id: string | null; vo_change: 'ADD' | 'OMIT' | null;
-  omit_target_line_id: string | null; omit_qty: number | null; omitted_by_vo_id: string | null; so_item_cancelled: boolean | null;
+  omit_target_line_id: string | null; omit_qty: number | null; omitted_by_vo_id: string | null; so_item_cancelled: boolean | null; so_line_no?: number | null;
 }
 
 export function lineOut(r: LineRow): DocLineOut {
@@ -185,6 +187,7 @@ export function lineOut(r: LineRow): DocLineOut {
     overridden: false,
   };
   if (r.so_item_cancelled !== null && r.so_item_cancelled !== undefined) l.soItemCancelled = r.so_item_cancelled;
+  if (r.so_line_no !== null && r.so_line_no !== undefined) l.soLineNo = Number(r.so_line_no);
   const a = lineAmounts(toMoneyLine(l));
   l.baseSen = a.baseSen;
   l.netSen = a.netSen;
@@ -222,7 +225,7 @@ export async function readSectionsMany(db: RenoDb, kind: DocOwner['kind'], ids: 
     `select l.id, l.section_id, l.parent_line_id, l.kind, l.sort_order, l.room, l.item_code, l.description, l.qty, l.measure::text as measure,
             l.measure_uom, l.uom, l.unit_price_sen, l.list_price_sen, l.discount_bp, l.amount_override_sen, l.is_foc, l.supply_by_owner,
             l.highlight, l.supplier_id, l.unit_cost_sen, l.stage_code, l.processing_after_days, l.delivery_after_days, l.from_package_id, l.page_break_before, l.so_item_id, l.vo_id, l.vo_change,
-            l.omit_target_line_id, l.omit_qty, l.omitted_by_vo_id, i.cancelled as so_item_cancelled
+            l.omit_target_line_id, l.omit_qty, l.omitted_by_vo_id, i.cancelled as so_item_cancelled, i.line_no as so_line_no
        from scm.reno_doc_lines l
        join scm.reno_doc_sections s on s.id = l.section_id
        left join scm.mfg_sales_order_items i on i.id = l.so_item_id
