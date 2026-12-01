@@ -1154,7 +1154,6 @@ export const PurchaseOrderNew = () => {
               padding: 'var(--space-3) var(--space-4)',
               background: 'var(--c-cream)',
               border: '1px solid var(--line)',
-              borderLeft: '3px solid var(--fg-muted)',
               borderRadius: 'var(--radius-md)',
               fontSize: 'var(--fs-13)',
               color: 'var(--fg)',
