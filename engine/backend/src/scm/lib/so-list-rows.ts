@@ -136,7 +136,7 @@ export async function buildSoListRows(
     /* Per-line SHIPPED source trace for the whole page — the same resolver call
        the drill makes per SO, batched once (chunked internally). Fired now so it
        overlaps the remaining enrichment reads; awaited at the union below. */
-    const shippedTraceProm = timed('shipped-trace', soLineShippedSources(sb, itemRows.map((it) => it.id)));
+    const shippedTraceProm = timed('shipped-trace', soLineShippedSources(sb, itemRows.map((it) => it.id), { orderDocNos: docNos }));
     const agg = new Map<string, Map<string, { total: number; ready: number }>>();
     /* Branding auto-derive (Commander 2026-05-28, refined PR #266): the SO list
        grid derives its Branding pill from the SO's FIRST line item — no longer

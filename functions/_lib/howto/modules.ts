@@ -188,13 +188,4 @@ export const MODULES: HowToModule[] = [
     links: ['Commission follows the contracts, VOs and money collected.'], // vocab-ok: renovation sales commission
     guides: ['hand-in-claim', 'dc-commission'],
   },
-  {
-    id: 'dc-operations', section: 'OPERATIONS', company: 'dream_crafter',
-    oneLine: 'Renovation site tasks.',
-    purpose: "The renovation crews' site tasks across projects.",
-    usedBy: 'Site supervisors and crews.',
-    pages: [{ name: 'Renovation', path: '/supply/operations/renovation', area: 'projects' }],
-    links: ['Tasks belong to the projects under PROJECTS.'],
-    guides: ['dc-project-stages'],
-  },
 ];
