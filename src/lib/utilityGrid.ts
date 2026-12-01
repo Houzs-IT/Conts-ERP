@@ -5,8 +5,9 @@ export type UtilityKind = 'electricity' | 'water' | 'internet' | 'sewerage';
 export const KINDS: UtilityKind[] = ['electricity', 'water', 'internet', 'sewerage'];
 export const KIND_LABEL: Record<UtilityKind, string> = { electricity: 'Electricity', water: 'Water', internet: 'Internet', sewerage: 'IWK' };
 
-/** charged: on a final owner statement · pending: the owner pays, not charged yet · company: the company pays ·
- *  record: kept for the records only (the 2026 backfill of settled months). Words and colours: STATUS_VOCAB.utility_bill. */
+/** charged: on an owner report already (`reported`) · pending: the owner pays, not charged yet: it goes on its deduction
+ *  month's report · company: the company pays · record: kept for the records only (the 2026 backfill of settled months).
+ *  Words and colours: STATUS_VOCAB.utility_bill. */
 export type BillState = 'charged' | 'pending' | 'company' | 'record';
 
 export interface GridBill {
@@ -22,8 +23,12 @@ export interface GridBill {
   ownerPaid?: boolean;
   /** One bill for several units (chew, 25 Nov 2026): on a part, the bill it was split from; on that bill, its parts. */
   splitOf?: string | null; parts?: number;
-  /** The deduction month's owner statement is final (finalised, sent or paid). */
+  /** The deduction month's owner statement is final (finalised, sent or paid): the bill can no longer be changed here. */
   final: boolean;
+  /** The bill is on an owner report (chew, 1 Dec 2026): its statement is final, or its deduction month was paid outside
+   *  the system (before settings report.lateFrom: October 2026 and earlier, from the owner workbook). Older answers lack
+   *  it; `final` stands in. */
+  reported?: boolean;
   receiptId: string | null; reference: string | null; rolled: boolean;
   /** The payment request the bill went out on: its number, engine status, the month (MYT) it was made, and what it asks
    *  for the bill (the whole printed bill, also when the expense keeps only the days inside the contract). */
@@ -63,13 +68,18 @@ const REQUEST_ORDER: RequestState[] = ['waiting', 'part_paid', 'paid'];
 export function billState(b: GridBill): BillState {
   if (b.recordOnly) return 'record';
   if (b.chargeTo !== 'owner') return 'company';
-  return b.final ? 'charged' : 'pending';
+  return (b.reported ?? b.final) ? 'charged' : 'pending';
 }
 
 /** A cell holding several bills shows the state that most needs attention. */
 const ORDER: BillState[] = ['pending', 'charged', 'record', 'company'];
 
 export interface Cell { amount: number; state: BillState | RequestState | null; bills: GridBill[] }
+
+/** The owner reports a cell's bills not charged yet go on (their deduction months), earliest first. */
+export function reportMonths(c: Cell): string[] {
+  return [...new Set(c.bills.filter(b => billState(b) === 'pending').map(b => b.deductMonth))].sort();
+}
 
 /** Cells keyed `${unitId}|${kind}|${month}`, and `${unitId}|total|${month}` (no state). */
 function cellsBy<S extends BillState | RequestState>(bills: GridBill[], month: (b: GridBill) => string | null, state: (b: GridBill) => S | null, order: S[],

@@ -20,7 +20,7 @@ import { PAYER_LABEL } from '../../lib/revenueModel';
 import { useUrlState, shiftMonth } from './listKit';
 import { ListToolbar } from '../../components/ListToolbar';
 import {
-  KINDS, KIND_LABEL, billState, buildCells, buildRequestCells, months as monthsOf, requestState, sentBack, unitAverages, unusual,
+  KINDS, KIND_LABEL, billState, buildCells, buildRequestCells, months as monthsOf, reportMonths, requestState, sentBack, unitAverages, unusual,
   type Cell, type GridBill, type SentBackRequest, type UtilityKind, type UnusualRow,
 } from '../../lib/utilityGrid';
 import { api, errorMessage } from '../../lib/api';
@@ -176,7 +176,13 @@ function AllBills({ units, months, kinds, cells, nights, loading, filtered, mode
   const cols: (UtilityKind | 'total')[] = kinds.length > 1 ? [...kinds, 'total'] : kinds;
   const label = (k: UtilityKind | 'total') => (k === 'total' ? 'Total' : KIND_LABEL[k]);
   const byBill = mode === 'bill';
-  const stateText = (c: Cell | undefined) => (c?.state ? statusLabel(ENTITY[mode], c.state) : '');
+  // A bill not charged yet says which owner report takes it (its deduction month), in the cell's hint and the export.
+  const stateText = (c: Cell | undefined) => {
+    if (!c?.state) return '';
+    const text = statusLabel(ENTITY[mode], c.state);
+    const on = byBill && c.state === 'pending' ? reportMonths(c) : [];
+    return on.length ? `${text}, goes on the ${on.map(m => monthLabel(m)).join(' and ')} owner report${on.length > 1 ? 's' : ''}` : text;
+  };
   function exportExcel() {
     const head: ExportColumn[] = [{ label: 'Unit', kind: 'text' }, { label: 'Owner', kind: 'text' },
       ...months.flatMap(m => cols.flatMap(k => [{ label: `${monthLabel(m)} ${label(k)} (RM)`, kind: 'money' as const }, ...(k === 'total' ? [] : [{ label: `${monthLabel(m)} ${label(k)} state`, kind: 'text' as const }])])),
