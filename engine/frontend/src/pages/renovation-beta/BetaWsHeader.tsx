@@ -10,7 +10,7 @@ import { usePeople } from "../projects/renovation/PersonSelect";
 import type { ProjectDetailV2 } from "../projects/renovation/simpleApi";
 import type { AssignRole, BetaDialog } from "./BetaForms";
 import { WS, WsAvatar, WsBadge, WsCheck, btnStyle, TONE_WAIT } from "./BetaWsUi";
-import { personInfo, type BoardPerson, type DesignProject, type PersonRef } from "./renovationBetaBoard";
+import { personInfo, type BoardPerson, type DesignProject, type PersonRef, type VariantPending } from "./renovationBetaBoard";
 import { dayMonthYear, initials, whatsappLink, type StepperItem } from "./renovationBetaModel";
 import { BETA, GLASS } from "./renovationBetaTheme";
 
@@ -177,7 +177,11 @@ const LINE_DONE = "linear-gradient(90deg,#6E9BFF,#C9A6F2,#F6A9C4)";
 
 /** Press a stage to see its own steps underneath (owner, 19 Nov 2026): Design and Renovation have a second layer, the
     other stages one line saying when they complete. It opens on the current stage. */
-export function BetaWsStepper({ items, hold, layers }: { items: StepperItem[]; hold: string | null; layers?: Readonly<Record<string, StageLayer>> }): ReactElement {
+export type PickableVariantLine = VariantPending & { id: string; docNo: string };
+
+export function BetaWsStepper({ items, hold, layers, onPickVariant }: {
+  items: StepperItem[]; hold: string | null; layers?: Readonly<Record<string, StageLayer>>; onPickVariant?: (line: PickableVariantLine) => void;
+}): ReactElement {
   const [picked, setPicked] = useState<string | null>(null);
   const openKey = picked ?? items.find((s) => s.state === "current")?.key ?? items[0]?.key ?? null;
   const layer = openKey && layers ? layers[openKey] : undefined;
@@ -221,7 +225,7 @@ export function BetaWsStepper({ items, hold, layers }: { items: StepperItem[]; h
           );
         })}
       </ol>
-      {layers && openKey && <SecondLayer label={items.find((s) => s.key === openKey)?.label ?? ""} layer={layer ?? { rule: "", steps: null }} />}
+      {layers && openKey && <SecondLayer label={items.find((s) => s.key === openKey)?.label ?? ""} layer={layer ?? { rule: "", steps: null }} onPickVariant={onPickVariant} />}
       {cap && (
         <div className="step-cap" aria-hidden="true" style={{ flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: "4px 8px", marginTop: 12, padding: "0 8px", textAlign: "center", fontSize: 13 }}>
           <span style={{ fontWeight: 700, color: BETA.ink }}>{cap.label}</span>
@@ -238,7 +242,9 @@ export function BetaWsStepper({ items, hold, layers }: { items: StepperItem[]; h
 
 const SUB_TRACK = "linear-gradient(90deg,#6E9BFF,#C9A6F2,#F6A9C4)";
 
-function SecondLayer({ label, layer }: { label: string; layer: StageLayer }): ReactElement {
+const isPickable = (line: VariantPending | undefined): line is PickableVariantLine => !!line?.id && !!line.docNo;
+
+function SecondLayer({ label, layer, onPickVariant }: { label: string; layer: StageLayer; onPickVariant?: (line: PickableVariantLine) => void }): ReactElement {
   const steps = layer.steps;
   const live = steps?.filter((t) => t.state !== "off") ?? [];
   const done = live.filter((t) => t.state === "done").length;
@@ -285,7 +291,20 @@ function SecondLayer({ label, layer }: { label: string; layer: StageLayer }): Re
           <div style={{ marginTop: 2 }}>{shown.rule}</div>
           {shown.items && shown.items.length > 0 && (
             <ul aria-label={`${shown.label} still open`} style={{ margin: "8px 0 0", padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 4 }}>
-              {shown.items.map((x, i) => <li key={`${x}-${i}`} style={{ color: BETA.ink, overflowWrap: "anywhere" }}>{x}</li>)}
+              {shown.items.map((x, i) => {
+                const line = shown.variantLines?.[i];
+                return (
+                  <li key={`${x}-${i}`} style={{ color: BETA.ink, overflowWrap: "anywhere" }}>
+                    {onPickVariant && isPickable(line) ? (
+                      <button type="button" onClick={() => onPickVariant(line)} aria-label={`Pick variants for ${line.itemCode}`}
+                        style={{ display: "flex", alignItems: "center", gap: 12, width: "100%", minHeight: 44, padding: "6px 6px 6px 12px", borderRadius: 12, border: `1px solid ${BETA.line}`, background: BETA.panel, color: BETA.ink, font: "inherit", textAlign: "left", cursor: "pointer" }}>
+                        <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{x}</span>
+                        <span style={{ ...btnStyle("teal", "sm"), flexShrink: 0 }}>Pick variants</span>
+                      </button>
+                    ) : x}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
