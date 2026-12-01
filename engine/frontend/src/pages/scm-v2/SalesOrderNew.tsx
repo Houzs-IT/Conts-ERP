@@ -47,7 +47,7 @@ import { FormDraftBar } from '../../components/FormDraftBar';
 import { RenovationDraftBanner } from '../renovation/renovationDraftBanner';
 import { useQuery as useTanstackQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Camera, ChevronDown, Save, X } from 'lucide-react';
+import { ArrowLeft, Camera, ChevronDown, Package, Save, X } from 'lucide-react';
 import { AddLineButton } from '../../vendor/scm/components/AddLineButton';
 import { useAddLineHotkey } from '../../vendor/scm/lib/useAddLineHotkey';
 import { Button } from '../../components/Button';
@@ -136,12 +136,13 @@ import { RenovationSoRooms, roomLayoutKey, roomLayoutOf } from './RenovationSoRo
 import { autoRoomsPlan, moveKeyNear, placeRows } from '../renovation/roomSections';
 import {
   instalmentsForSave, refusalOf, renoSend, sectionsForSave, useBrands, useQuotation, useRenoMutation, useTemplates, useTerms,
-  type DocHeader, type DocLine, type Instalment,
+  type DocHeader, type Instalment,
 } from '../../lib/renovation/api';
 import { headerFromParty } from '../renovation/QuotationCustomerCard';
 import { QuotationCards, QuotationNotices } from './renovationQuotationChrome';
-import { blockFromQuote, grossSen, partyFromBlock, qtyFields, sectionsFromForm, seedQuoteForm, soFieldsFromBlock, type QuoteSources } from './renovationQuotationForm';
+import { blockFromQuote, grossSen, packageIntoForm, partyFromBlock, sectionsFromForm, seedQuoteForm, soFieldsFromBlock, type QuoteSources } from './renovationQuotationForm';
 import { SoInstalments } from './renovationSoInstalments';
+import { PackageConfirmDialog, PackagePickerDialog, type PackageAdd } from '../renovation/renovationPackagePick';
 import { soInfoApi, useSoInfoLists, useSoRooms } from '../projects/renovation/customerPropertyApi';
 import {
   EMPTY_CUSTOMER_PROPERTY, mergeProjectIntoSo, missingFields, quoteBrandFor, toRenovationBlock,
@@ -333,6 +334,8 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
   const quoteView = savedQuote.data;
   const quoteSave = useRenoMutation((body: { version: number; payload: object }) => renoSend<{ version: number }>(`/quotations/${quoteId}`, 'PUT', { version: body.version, ...body.payload }));
   const quoteSources = useRef<QuoteSources>({ lines: {}, openedDiscountSen: {}, rooms: {} });
+  const [isPackagePickerOpen, setIsPackagePickerOpen] = useState(false);
+  const [packageIdToConfirm, setPackageIdToConfirm] = useState<string | null>(null);
   const [quoteHeader, setQuoteHeader] = useState<DocHeader | null>(null);
   const [quoteInstalments, setQuoteInstalments] = useState<Instalment[]>([]);
   const canQuote = can('scm.renovation.quote');
@@ -851,6 +854,18 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
   const addLine  = () => setLines((prev) => [...prev, newLine(deliveryDate || null)]);
   useAddLineHotkey(addLine);
   const dropLine = (rid: string) => setLines((prev) => prev.filter((l) => l.rid !== rid));
+  const addPackageLines = (added: PackageAdd) => {
+    const fromPackage = packageIntoForm(added.sections, renoRooms, renoRooms[renoRooms.length - 1] ?? '', () => newLine().rid);
+    quoteSources.current = { ...quoteSources.current, lines: { ...quoteSources.current.lines, ...fromPackage.sourceLines } };
+    const isUntouchedLine = (l: DraftLine) => !l.itemCode.trim() && !l.description.trim() && !l.remark.trim() && !quoteSources.current.lines[l.rid];
+    setRenoRooms(fromPackage.rooms);
+    setRenoLineRoom((lineRooms) => ({ ...lineRooms, ...fromPackage.lineRoom }));
+    setLines((prev) => [
+      ...prev.filter((l) => !isUntouchedLine(l)),
+      ...fromPackage.lines.map((l) => ({ ...newLine(deliveryDate || null), ...l, itemGroup: 'others', priceAuthored: true })),
+    ]);
+    setPackageIdToConfirm(null);
+  };
 
   /* Desktop sofa multi-add (MobileSkuPicker.onPickMany parity). SoLineCard's
      multi-select commits the FIRST tick to the current line and hands the REST
@@ -1639,21 +1654,9 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     }
     setQuoteBusy(true);
     try {
-      const placed = placeRows(renoRooms, lines.map((l) => ({ key: l.rid, room: renoLineRoom[l.rid] ?? '' })));
       const filled = lines.filter((l) => l.itemCode.trim() !== '');
       /* A package template brings its own sections when no line was entered here. */
-      const sections = quoteTemplateId && filled.length === 0 ? undefined : placed.rooms.map((heading) => ({
-        heading, bandColor: null, lumpSumSen: null, pageBreakBefore: false,
-        lines: filled.filter((l) => placed.roomOf[l.rid] === heading).map((l): DocLine => {
-          const gross = grossSen(l.qty, l.unitPriceSen);
-          return {
-            kind: 'ITEM', room: heading, itemCode: l.itemCode, description: [l.description, l.remark].filter((t) => t?.trim()).join(' - '),
-            ...qtyFields(l.qty, l.uom), uom: l.uom || null, unitPriceSen: l.unitPriceSen, listPriceSen: null,
-            discountBp: gross > 0 ? Math.min(10000, Math.round((l.discountSen / gross) * 10000)) : 0, amountOverrideSen: null,
-            isFoc: false, supplyByOwner: false, highlight: 'NONE', supplierId: null, unitCostSen: l.unitCostSen, stageCode: null, pageBreakBefore: false,
-          };
-        }),
-      }));
+      const sections = quoteTemplateId && filled.length === 0 ? undefined : sectionsFromForm(renoRooms, lines, renoLineRoom, quoteSources.current);
       const num = (t: string) => (t.trim() === '' || Number.isNaN(Number(t.replace(/,/g, ''))) ? null : Number(t.replace(/,/g, '')));
       const r = await renoSend<{ id: string }>('/quotations', 'POST', {
         projectId: renoInfo.projectId, brandId: quoteBrandId, templateId: quoteTemplateId || null,
@@ -2722,6 +2725,13 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
           Renovation mode: each room is a card of its own in place of this one. */}
       {reno ? (
         <>
+          {(!quoteView || quoteEditable) && (
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <Button variant="secondary" icon={<Package size={15} aria-hidden="true" />} onClick={() => setIsPackagePickerOpen(true)}>From package</Button>
+            </div>
+          )}
+          <PackagePickerDialog open={isPackagePickerOpen} onClose={() => setIsPackagePickerOpen(false)} onPick={(hit) => { setIsPackagePickerOpen(false); setPackageIdToConfirm(hit.id); }} />
+          <PackageConfirmDialog packageId={packageIdToConfirm} defaultArea={renoRooms[renoRooms.length - 1] ?? ''} onClose={() => setPackageIdToConfirm(null)} onAdd={addPackageLines} />
           <RenovationSoRooms
             card={{ section: styles.card, header: styles.cardHeader, title: styles.cardTitle, body: styles.cardBody }}
             rooms={renoRooms}

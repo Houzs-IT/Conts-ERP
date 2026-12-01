@@ -80,6 +80,29 @@ export function seedQuoteForm(sections: readonly DocSection[], newRid: () => str
   return { rooms, lineRoom, lines, sources };
 }
 
+export function packageIntoForm(sections: readonly DocSection[], rooms: readonly string[], fallbackRoom: string, newRid: () => string) {
+  const nextRooms = [...rooms];
+  const lineRoom: Record<string, string> = {};
+  const lines: QuoteFormLine[] = [];
+  const sourceLines: Record<string, DocLine> = {};
+  for (const s of sections) {
+    const wanted = s.heading.trim() || fallbackRoom.trim() || DEFAULT_ROOM;
+    const room = nextRooms.find((r) => r.toLowerCase() === wanted.toLowerCase()) ?? wanted;
+    if (!nextRooms.includes(room)) nextRooms.push(room);
+    for (const l of s.lines) {
+      if (!l.itemCode) continue;
+      const rid = newRid();
+      lines.push({
+        rid, itemCode: l.itemCode, description: l.description, uom: (l.measure ? l.measureUom : null) ?? l.uom ?? 'UNIT', qty: formQty(l),
+        unitPriceSen: l.unitPriceSen, discountSen: 0, unitCostSen: l.unitCostSen, remark: '',
+      });
+      lineRoom[rid] = room;
+      sourceLines[rid] = { ...l, voChange: null };
+    }
+  }
+  return { rooms: nextRooms, lineRoom, lines, sourceLines };
+}
+
 const emptyDocLine = (room: string): DocLine => ({
   kind: 'ITEM', room, itemCode: null, description: '', qty: 1, measure: null, measureUom: null, uom: null, unitPriceSen: 0, listPriceSen: null,
   discountBp: 0, amountOverrideSen: null, isFoc: false, supplyByOwner: false, highlight: 'NONE', supplierId: null, unitCostSen: 0,

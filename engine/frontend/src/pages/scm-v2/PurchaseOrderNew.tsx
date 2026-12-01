@@ -21,7 +21,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 // HOUZS VENDOR — Link lives on 'react-router-dom' in react-router v6 (the
 // version Houzs ships). Only the import specifier changed.
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Save, Trash2, X, ArrowRightLeft, Plus, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown } from 'lucide-react';
+import { Save, Trash2, X, ArrowRightLeft, Plus, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Package } from 'lucide-react';
+import { PackagePickerDialog } from '../renovation/renovationPackagePick';
+import { expandPackage, type PackageHit } from '../../lib/renovation/renovationPackagesApi';
+import { packageLinesForSupplier } from './poPackageLines';
 import { AddLineButton } from '../../vendor/scm/components/AddLineButton';
 import { ItemPickerDialog, type ItemPickerRow } from '../../vendor/scm/components/ItemPickerDialog';
 import { Button } from '@2990s/design-system';
@@ -798,6 +801,38 @@ export const PurchaseOrderNew = () => {
     setLine(rid, { ...pickedItemFields(row), variants: {} });
     if (!supplierId) setPendingItemPick({ rid, code: row.code });
   };
+  const [isPackagePickerOpen, setIsPackagePickerOpen] = useState(false);
+  const addPackageLines = async (hit: PackageHit) => {
+    setIsPackagePickerOpen(false);
+    try {
+      const expanded = await expandPackage(hit.id);
+      const { picks, skippedCodes } = packageLinesForSupplier(expanded.sections.flatMap((section) => section.lines), pickable);
+      const skuByCode = new Map((allSkus.data ?? []).map((sku) => [sku.code, sku]));
+      const packageLines: DraftLine[] = picks.map(({ binding, qty }) => ({
+        ...newLine(),
+        warehouseId: purchaseLocationId || undefined,
+        deliveryDate: expectedAt || undefined,
+        itemCode: binding.item_code,
+        materialName: binding.material_name,
+        category: skuByCode.get(binding.item_code)?.category.toLowerCase(),
+        bindingId: binding.id,
+        materialKind: binding.material_kind,
+        supplierSku: binding.supplier_sku,
+        unitPriceSen: binding.unit_price_sen,
+        qty,
+      }));
+      if (packageLines.length) setLines((prev) => [...prev.filter((l) => l.itemCode || l.materialName), ...packageLines]);
+      if (skippedCodes.length) {
+        void notify({
+          title: packageLines.length ? `${hit.code}: ${skippedCodes.length} line(s) left out` : `${hit.code}: nothing from this supplier`,
+          body: `This supplier does not sell ${skippedCodes.join(', ')}. Put those on a PO to their own supplier.`,
+          tone: packageLines.length ? 'info' : 'error',
+        });
+      }
+    } catch (e) {
+      void notify({ title: `Could not add ${hit.code}`, body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+    }
+  };
   const replacingLineIndex = itemPicker?.mode === 'replace' ? lines.findIndex((l) => l.rid === itemPicker.rid) : -1;
 
   const pickBinding = (rid: string, b: BindingRow) => {
@@ -1169,6 +1204,10 @@ export const PurchaseOrderNew = () => {
                 <Plus {...ICON} /> {allSkus.isLoading ? 'Loading items…' : isSupplierScoped ? 'Add items from supplier' : 'Add items'}
               </Button>
             )}
+            <Button variant="ghost" size="md" onClick={() => setIsPackagePickerOpen(true)} disabled={!isSupplierScoped} title={isSupplierScoped ? undefined : 'Choose the supplier first'} style={{ minHeight: 44 }}>
+              <Package {...ICON} /> From package
+            </Button>
+            <PackagePickerDialog open={isPackagePickerOpen} onClose={() => setIsPackagePickerOpen(false)} onPick={(hit) => { void addPackageLines(hit); }} />
           </div>
         </div>
         <div className={styles.cardBody} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
