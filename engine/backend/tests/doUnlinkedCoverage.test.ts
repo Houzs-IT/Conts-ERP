@@ -12,6 +12,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   attributeUnlinkedDoLines,
+  deliveredAndReturnedBySoNumber,
   netDeliveredBySoItem,
   type CoverageSoLine,
   type UnlinkedDoLine,
@@ -203,3 +204,44 @@ describe('netDeliveredBySoItem with an unlinked read already started', () => {
     expect(tablesRead).toEqual([]);
   });
 });
+
+describe('deliveredAndReturnedBySoNumber', () => {
+  const tableSb = (tables: Record<string, unknown[]>, tablesRead: string[], failingTable?: string) => ({
+    from: (table: string) => {
+      tablesRead.push(table);
+      const query = {
+        select: () => query, in: () => query, is: () => query, order: () => query, range: () => query,
+        then: <R>(onFulfilled: (result: { data: unknown[]; error: { message: string } | null }) => R) => Promise.resolve(onFulfilled(
+          table === failingTable ? { data: [], error: { message: 'embedded filter not supported' } } : { data: tables[table] ?? [], error: null },
+        )),
+      };
+      return query;
+    },
+  });
+
+  it('nets deliveries and returns per SO line without reading the SO lines', async () => {
+    const tablesRead: string[] = [];
+    const result = await deliveredAndReturnedBySoNumber(tableSb({
+      delivery_order_items: [
+        { id: 'do-1', so_item_id: 'so-baron', qty: 3, parent: { status: 'DELIVERED' } },
+        { id: 'do-2', so_item_id: 'so-baron', qty: 5, parent: { status: 'DRAFT' } },
+      ],
+      delivery_return_items: [{ do_item_id: 'do-1', qty_returned: 1, parent: { status: 'POSTED' } }],
+    }, tablesRead), [SO]);
+    expect(result?.get('so-baron')).toEqual({ delivered: 3, returned: 1 });
+    expect(tablesRead).not.toContain('mfg_sales_order_items');
+  });
+
+  it('hands back nothing when an unlinked DO line needs the SO lines to be placed', async () => {
+    const result = await deliveredAndReturnedBySoNumber(tableSb({
+      delivery_orders: [{ id: 'do-h', so_doc_no: SO, status: 'DELIVERED' }],
+      delivery_order_items: [{ id: 'do-unlinked', delivery_order_id: 'do-h', item_code: 'BARON-(K)', qty: 1, so_item_id: null, parent: { status: 'DELIVERED' } }],
+    }, []), [SO]);
+    expect(result).toBeNull();
+  });
+
+  it('hands back nothing when the read by SO number fails', async () => {
+    expect(await deliveredAndReturnedBySoNumber(tableSb({}, [], 'delivery_order_items'), [SO])).toBeNull();
+  });
+});
+

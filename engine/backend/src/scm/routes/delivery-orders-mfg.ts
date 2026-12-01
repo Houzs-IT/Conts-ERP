@@ -74,7 +74,7 @@ import { maybeSendDeliveryOrderEmail } from '../lib/do-email';
 import { warehouseLabel } from '../lib/warehouse-label';
 import { todayMyt } from '../lib/my-time';
 import { paginateAll, chunkIn } from '../lib/paginate-all';
-import { netDeliveredBySoItem, readLinkedDoLinesBySoDoc, readUnlinkedDoLines } from '../lib/do-unlinked-coverage';
+import { netDeliveredBySoItem, readLinkedDoLinesBySoDoc, readReturnedBySoItem, readUnlinkedDoLines } from '../lib/do-unlinked-coverage';
 import { eager } from '../lib/concurrency';
 import { measureStep, type StepTimer } from '../lib/step-timer';
 import { buildDoListRows } from '../lib/do-list-rows';
@@ -2347,21 +2347,7 @@ export async function soDeliverableRemaining(
   //    ONE round-trip. The non-cancelled decision stays in JS (.toUpperCase()),
   //    and an orphan DR line (no parent) is excluded exactly as before (its id
   //    was never in activeDrIds), so the returned sum is byte-identical.
-  const returnedBySoItem = new Map<string, number>();
-  const activeDoLineIds = [...doLineToSoItem.keys()];
-  if (activeDoLineIds.length > 0) {
-    /* CHUNKED + PAGED, mirroring the delivered hop: one DO-LINE uuid per shipped line of
-       every order in the batch, all in one URL. Under-reading is the bad direction here —
-       a dropped return leaves the order no longer asking for goods that came back. */
-    const { data: drLines } = await measureStep(stepTimer, 'deliverable-returns', chunkIn<{ do_item_id: string | null; qty_returned: number; parent: { status: string | null } | null }>(activeDoLineIds, (batch, from, to) => sb.from('delivery_return_items').select('do_item_id, qty_returned, parent:delivery_returns(status)').in('do_item_id', batch).order('id').range(from, to)));
-    for (const l of drLines) {
-      if (!l.do_item_id || !l.parent) continue;
-      if ((l.parent.status ?? '').toUpperCase() === 'CANCELLED') continue;
-      const soItemId = doLineToSoItem.get(l.do_item_id);
-      if (!soItemId) continue;
-      returnedBySoItem.set(soItemId, (returnedBySoItem.get(soItemId) ?? 0) + Number(l.qty_returned ?? 0));
-    }
-  }
+  const returnedBySoItem = await readReturnedBySoItem(sb, doLineToSoItem, stepTimer);
 
   // 4. Assemble per-line descriptors with the live remaining. lineSeq counts
   //    per SO so the picker / DO create can keep each SO's listing order.
