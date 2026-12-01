@@ -2885,7 +2885,7 @@ export const SalesOrderDetail = () => {
                 : undefined}
               aboveRows={<>
                 {canEditInstalments && (isEditingInstalments
-                  ? <SoInstalmentsEdit docNo={header.doc_no} view={instalmentsQ.data} totalSen={instalmentsQ.data?.revisedContractSen ?? 0}
+                  ? <SoInstalmentsEdit docNo={header.doc_no} view={instalmentsQ.data} totalSen={instalmentsQ.data.revisedContractSen}
                       canCustomise={can('scm.renovation.terms')} onClose={() => setIsEditingInstalments(false)}
                       onError={(message) => { void notify({ title: 'Payment percentages did not save', body: message, tone: 'error' }); }} />
                   : <div className="mb-2 flex justify-end"><Button variant="secondary" className="min-h-11 md:h-7 md:min-h-0" onClick={() => setIsEditingInstalments(true)}>Change payment term</Button></div>)}

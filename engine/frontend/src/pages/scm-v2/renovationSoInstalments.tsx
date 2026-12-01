@@ -178,7 +178,7 @@ const CUSTOM_TERM_VALUE = "custom";
 
 export function findMatchingTerm(rows: readonly Instalment[], templates: readonly TermTemplate[]): TermTemplate | undefined {
   return templates.find((template) => template.lines.length === rows.length && template.lines.every((line, index) => {
-    const row = rows[index];
+    const row = rows.at(index);
     return row !== undefined && row.pctBp === line.pctBp && row.label.trim().toLowerCase() === line.label.trim().toLowerCase();
   }));
 }
