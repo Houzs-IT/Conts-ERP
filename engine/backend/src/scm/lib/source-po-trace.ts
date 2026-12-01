@@ -50,7 +50,8 @@
 import { computeVariantKey, type VariantAttrs } from '../shared';
 import { isServiceLine } from '../shared/service-sku';
 import { resolveExpectedBatchBySoItem } from './dropship-batch';
-import { chunkIn, UUID_CHUNK } from './paginate-all';
+import { CHUNK_CONCURRENCY, chunkIn, UUID_CHUNK } from './paginate-all';
+import { mapBounded } from './concurrency';
 import type { MrpResult } from '../routes/mrp';
 import { pgrestIn } from './pgrest-in-list';
 
@@ -263,16 +264,19 @@ export async function soLineShippedSources(
   try {
     // Chunked: the SO LIST now walks this for a whole page (hundreds of SOs →
     // thousands of line ids); one giant `.in()` would blow the PostgREST URL cap.
-    const doLines: Array<{
+    type DoLine = {
       so_item_id: string | null; delivery_order_id: string; item_code: string;
       item_group: string | null; variants: VariantAttrs | null;
-    }> = [];
-    for (let i = 0; i < ids.length; i += CHUNK) {
+    };
+    const idChunks: string[][] = [];
+    for (let i = 0; i < ids.length; i += CHUNK) idChunks.push(ids.slice(i, i + CHUNK));
+    const doLinesByChunk = await mapBounded(idChunks, CHUNK_CONCURRENCY, async (idChunk) => {
       const { data: doItems } = await sb.from('delivery_order_items')
         .select('so_item_id, delivery_order_id, item_code, item_group, variants')
-        .in('so_item_id', ids.slice(i, i + CHUNK));
-      for (const r of (doItems ?? []) as typeof doLines) doLines.push(r);
-    }
+        .in('so_item_id', idChunk);
+      return (doItems ?? []) as DoLine[];
+    });
+    const doLines = doLinesByChunk.flat();
     if (doLines.length === 0) return new Map();
     const { byBucket } = await traceDoShipmentSources(sb, doLines.map((r) => r.delivery_order_id));
     for (const dl of doLines) {
