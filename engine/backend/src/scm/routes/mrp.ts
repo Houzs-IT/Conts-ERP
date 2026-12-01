@@ -844,13 +844,13 @@ export async function computeMrp(
       data: [...whole.data, ...focus.data.filter((d) => unsuppliedCodes.has(d.item_code))]
         .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
     }))
-    : await paginateAhead<DemandRow>((from, to) => scoped(sb
+    : await paginateAhead<DemandRow>((from, to) => measureStep(opts.stepTimer, from === 0 ? 'demand-first-page' : 'demand-ahead-page', scoped(sb
       .from('mfg_sales_order_items')
       .select(DEMAND_SELECT)
       .eq('cancelled', false)
       .not('so.status', 'in', MRP_DEMAND_DONE_SQL))
       .order('id')
-      .range(from, to));
+      .range(from, to)));
   if (demandErr) throw new Error(`mrp_load_failed: ${demandErr.message}`);
   opts.stepTimer?.lap('demand');
 
