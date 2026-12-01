@@ -178,7 +178,7 @@ import { serviceConfirm } from '../../vendor/scm/lib/dialog-service';
 import { useRenovationDraft } from '../../lib/renovation/renovationFormDraft';
 import { useSoVariantCascade, useSoLineDeliveryDateCascade } from './use-so-variant-cascade';
 import {
-  dropStagedAdd, namedStagedAdds,
+  dropStagedAdd, isUntouchedStagedAdd, namedStagedAdds, stagedAddsFromPackage,
   patchStagedAdd, runSoLineWrites, stagedAddDrafts, stagedAddLabel, visibleLineCounts,
   type StagedAddLine,
 } from './so-add-lines';
@@ -196,6 +196,9 @@ import {
 } from '../projects/renovation/customerPropertyModel';
 import { soInfoErrorText } from '../projects/renovation/customerPropertyApi';
 import { RenovationSoRooms, roomLayoutKey, roomLayoutOf, type RoomLayout } from './RenovationSoRooms';
+import { SoEditPackages } from './SoEditPackages';
+import { withoutPackageRows } from './renovationQuotationForm';
+import type { PackageAdd } from '../renovation/renovationPackagePick';
 import { renovationLineStyles } from '../../vendor/scm/components/renovationSoLineCompact';
 import { groupRoomRows, placeRows } from '../renovation/roomSections';
 import { DateField } from "../../vendor/scm/components/DateField";
@@ -1870,6 +1873,30 @@ export const SalesOrderDetail = () => {
     }]);
   };
 
+  const [stagedPackageOf, setStagedPackageOf] = useState<Record<string, string>>({});
+  const packageOfStagedRow = Object.fromEntries(addingDrafts.filter((row) => Object.hasOwn(stagedPackageOf, row.key)).map((row) => [row.key, stagedPackageOf[row.key]]));
+  const stagedPackageRemoval = (packageId: string) => {
+    const shownRows = [...items.filter((it) => !it.cancelled && it.id in editingDrafts).map((it) => ({ rid: it.id })), ...addingDrafts.map((row) => ({ rid: row.key }))];
+    const kept = withoutPackageRows({ rooms: renoRooms, lineRoom: renoRowRoom, lines: shownRows }, packageId, (rid) => (Object.hasOwn(packageOfStagedRow, rid) ? packageOfStagedRow[rid] : null));
+    return { rooms: kept.rooms, droppedKeys: new Set(Object.keys(packageOfStagedRow).filter((key) => packageOfStagedRow[key] === packageId)) };
+  };
+  const removeStagedPackage = (packageId: string) => {
+    const removal = stagedPackageRemoval(packageId);
+    renoRoomsDirty.current = true;
+    setRenoRooms(removal.rooms);
+    setAddingDrafts((prev) => prev.filter((row) => !removal.droppedKeys.has(row.key)));
+  };
+  const addStagedPackage = (added: PackageAdd, replacedPackageId: string | null) => {
+    if (!header) return;
+    const removal = replacedPackageId ? stagedPackageRemoval(replacedPackageId) : { rooms: renoRooms, droppedKeys: new Set<string>() };
+    const fromPackage = stagedAddsFromPackage(added.sections, removal.rooms, header.customer_delivery_date ?? null, newIdempotencyKey);
+    renoRoomsDirty.current = true;
+    setRenoRooms(fromPackage.rooms);
+    setRenoRowRoom((m) => ({ ...m, ...fromPackage.rowRoom }));
+    setStagedPackageOf((m) => ({ ...m, ...Object.fromEntries(fromPackage.adds.map((row) => [row.key, added.packageId])) }));
+    setAddingDrafts((prev) => [...prev.filter((row) => !removal.droppedKeys.has(row.key) && !isUntouchedStagedAdd(row)), ...fromPackage.adds]);
+  };
+
   const cancelAddLine = useCallback(
     (key: string) => setAddingDrafts((prev) => dropStagedAdd(prev, key)),
     [],
@@ -2776,6 +2803,8 @@ export const SalesOrderDetail = () => {
               <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
                 {renoLines ? (
                   /* Renovation mode: the lines grouped into rooms (RenovationSoRooms). */
+                  <>
+                  <SoEditPackages packageOfStagedRow={packageOfStagedRow} defaultArea={renoRooms[renoRooms.length - 1] ?? ''} isDisabled={linesLocked} onAdd={addStagedPackage} onRemove={removeStagedPackage} />
                   <RenovationSoRooms
                     rooms={renoRooms}
                     onRoomsChange={(next, rename) => {
@@ -2797,6 +2826,7 @@ export const SalesOrderDetail = () => {
                     disabled={linesLocked}
                     compact
                   />
+                  </>
                 ) : (
                   <>
                     {liveItems.map((it, idx) => renderEditLine(it, idx))}
