@@ -1,3 +1,8 @@
+-- APPLIED to production on 1 Dec 2026 as migration 0410 (migrate-production.yml, --only=0410). Kept here, not in
+-- migrations-pg: a one-off fix of production rows; public.pos_migrations keeps its row. Checked after: the 17 September
+-- adjustments (net RM -8,636.38) are settled on their owners' September workbook statements, the 44 October ones (net
+-- RM -8,628.13) are settled with no statement, and none is on a November draft any more.
+
 -- 0410_o2_paid_by_workbook_sep_oct: one-off data fix, chew 1 Dec 2026 ("可以"; reports/owner-report-oct26-o2-check.xlsx, part A).
 -- 61 owner adjustments (O2) copied from the owner workbook's 杂费扣款 sheet on 10 Nov 2026, dated September (17) and
 -- October (44), were still open and sat on the November draft statements. The workbook's September and October
