@@ -1,3 +1,8 @@
+-- APPLIED to production on 1 Dec 2026 as migration 0409 (migrate-production.yml, --only=0409). Kept here, not in
+-- migrations-pg: a one-off fix of production rows; public.pos_migrations keeps its row. Checked after: D-23A-03A October
+-- utilities read electricity RM 17.22 and internet RM 21.31, no water, as the owner workbook; its October utilities were
+-- then locked with the other units that match the workbook.
+
 -- 0409_oct26_d23a03a_utilities: one-off data fix, chew 1 Dec 2026 ("可以"), the utility items 0408 left open
 -- (reports/owner-report-oct26-utilities-check.xlsx; checked against chew's owner workbook):
 --   D-23A-03A  The contract started on 3 Oct 2026. The electricity bill paid in October (HPV-2610-322, RM 172.20, 6 Sep
