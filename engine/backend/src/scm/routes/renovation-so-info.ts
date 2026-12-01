@@ -41,6 +41,7 @@ import { buildVariantSummary } from '../shared/variant-summary';
 import { variantCategoryOf } from '../lib/renovation-flow-rules';
 import { checkAllowedOptions, loadProductAndModel, variantCheckUnavailableResponse } from '../lib/allowed-options-check';
 import { SPEC_LOCKED_ERROR, specLockedMessage } from '../lib/renovation-spec-lock';
+import { createStepTimer, serverTimingHeader } from '../lib/step-timer';
 
 type C = Context<{ Bindings: Env; Variables: Variables }>;
 
@@ -209,20 +210,27 @@ renovationSoInfo.get('/projects/:id', async (c: C) => {
 
 renovationSoInfo.get('/so/:docNo', async (c: C) => {
   const db = dbOf(c);
+  const routeTimer = createStepTimer('route');
   const avail = await renovationSoAvailable(db);
+  routeTimer.lap('available');
   if (!avail.ok) return c.json(avail.body, avail.status);
   const r = await db.prepare(
     `SELECT project_id::int AS project_id, branding, (SELECT k.brand_id::int FROM scm.reno_so_contracts k WHERE k.so_doc_no = doc_no) AS contract_brand_id, debtor_name, phone, email, address1, address2, building, unit_no, property_type, layout_label,
             bedrooms, bathrooms, built_up_sqft::float8 AS built_up_sqft, land_area_sqft::float8 AS land_area_sqft, land_size
        FROM scm.mfg_sales_orders WHERE doc_no = ?${activeCompanySql(c)}`,
   ).bind(c.req.param('docNo') ?? '').first<Record<string, unknown>>();
+  routeTimer.lap('so-row');
   if (!r) return c.json({ error: 'so_not_found' }, 404);
   const t = (v: unknown) => (v == null ? '' : String(v));
   const projectId = r.project_id == null ? null : Number(r.project_id);
   /* project_id on a Houzs order can name an exhibition (its fair): only a renovation project counts here. */
   if (projectId != null) await refreshProjectDates(db, projectId, activeCompanySql(c, 'p.company_id'));
+  routeTimer.lap('project-dates');
   const project = projectId != null ? await readProjectShared(db, projectId, activeCompanySql(c, 'p.company_id')) : null;
+  routeTimer.lap('project');
   const rooms = await readSoRooms(db, c.req.param('docNo') ?? '');
+  routeTimer.lap('rooms');
+  c.header('Server-Timing', serverTimingHeader(routeTimer));
   return c.json({
     ...rooms,
     brand: { id: r.contract_brand_id == null ? null : Number(r.contract_brand_id), name: r.branding == null ? null : String(r.branding) },

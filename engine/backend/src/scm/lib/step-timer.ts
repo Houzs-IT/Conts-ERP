@@ -36,3 +36,7 @@ export function createStepTimer(prefix: string, nowMs: () => number = () => Date
 export function measureStep<T>(stepTimer: StepTimer | undefined, step: string, pending: PromiseLike<T>): Promise<T> {
   return stepTimer ? stepTimer.measure(step, pending) : Promise.resolve(pending);
 }
+
+export function serverTimingHeader(...stepTimers: StepTimer[]): string {
+  return stepTimers.flatMap((stepTimer) => stepTimer.serverTimingEntries()).join(', ');
+}

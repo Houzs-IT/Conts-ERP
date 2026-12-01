@@ -93,7 +93,7 @@ import { pgrestInList } from '../lib/pgrest-in-list';
 import { categoryGroupOf, siteGroupOf } from '../shared/renovation-catalog';
 import { readMfgProductBindings } from '../lib/supplier-bindings';
 import { mapBounded, eager } from '../lib/concurrency';
-import { measureStep, type StepTimer } from '../lib/step-timer';
+import { createStepTimer, measureStep, serverTimingHeader, type StepTimer } from '../lib/step-timer';
 import type { Env, Variables } from '../env';
 import { SO_TERMINAL_STATES } from '../shared/so-terminal-states';
 import { isDefaultMrpView, readMrpSnapshot, refreshMrpSnapshot } from '../lib/mrp-snapshot';
@@ -2185,19 +2185,32 @@ mrp.get('/', async (c) => {
        snapshot instantly if the company has one. Any filtered/undated view, or a
        company not yet populated, computes live exactly as before. `stored` +
        `computedAt` let the page show "as of <time>". */
+    const routeTimer = createStepTimer('route');
+    const mrpTimer = createStepTimer('mrp');
     if (isDefaultMrpView(catFilter, whFilter, includeUndated)) {
       const snap = await readMrpSnapshot(sb, companyId);
+      routeTimer.lap('snapshot-read');
       /* Conts runs no scheduled jobs (engine rule), so nothing refreshes the snapshot every 15 minutes: an older one
          is recomputed and stored on open, or new orders showed only after Regenerate (owner run, 1 Nov 2026). */
       if (snap && Date.now() - Date.parse(snap.computedAt) < MRP_SNAPSHOT_FRESH_MS) {
+        routeTimer.lap('snapshot-served');
+        c.header('Server-Timing', serverTimingHeader(routeTimer));
         return c.json({ ...snap.result, computedAt: snap.computedAt, stored: true });
       }
       if (companyId != null) {
-        const fresh = await refreshMrpSnapshot(sb, companyId, await loadLeadBuffers(c.env.DB), new Date().toISOString());
+        const leadBuffers = await loadLeadBuffers(c.env.DB);
+        routeTimer.lap('lead-buffers');
+        const fresh = await refreshMrpSnapshot(sb, companyId, leadBuffers, new Date().toISOString(), mrpTimer);
+        routeTimer.lap('snapshot-refresh');
+        c.header('Server-Timing', serverTimingHeader(routeTimer, mrpTimer));
         return c.json({ ...fresh.result, computedAt: fresh.computedAt, stored: true });
       }
     }
-    const result = await computeMrp(sb, { catFilter, whFilter, includeUndated, companyId, leadBuffers: await loadLeadBuffers(c.env.DB) });
+    const leadBuffers = await loadLeadBuffers(c.env.DB);
+    routeTimer.lap('lead-buffers');
+    const result = await computeMrp(sb, { catFilter, whFilter, includeUndated, companyId, leadBuffers, stepTimer: mrpTimer });
+    routeTimer.lap('compute');
+    c.header('Server-Timing', serverTimingHeader(routeTimer, mrpTimer));
     return c.json({ ...result, computedAt: new Date().toISOString(), stored: false });
   } catch (e) {
     return c.json({ error: 'load_failed', reason: e instanceof Error ? e.message : String(e) }, 500);

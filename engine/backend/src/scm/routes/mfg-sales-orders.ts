@@ -299,6 +299,7 @@ import { poEtasByNumber, soLineBoundPoNumbers } from '../lib/so-converted-po';
    (the mobile Orders-list card's status) from the SAME helper the Delivery
    Planning board uses, so the two can never drift. */
 import { computeMrp, mrpLineCoverage, type MrpResult } from './mrp';
+import { createStepTimer, serverTimingHeader, type StepTimer } from '../lib/step-timer';
 import type { Env, Variables } from '../env';
 /* scan-bg-job — the headless createDraftSalesOrder below runs the create core
    without a request-scoped client; it uses the scm-scoped service client. */
@@ -437,11 +438,11 @@ type SoCoverage = { coverage: Map<string, { source: string; po: string | null; e
 /* Exported for the deferred `GET /:docNo/coverage` handler, which lives in
    mfg-sales-orders-list-enrichment.ts (this file is at its size ceiling). Same
    engine, same call — it must not re-implement the MRP logic. */
-export async function soCoverage(c: any, sb: unknown): Promise<SoCoverage> {
+export async function soCoverage(c: any, sb: unknown, stepTimer?: StepTimer): Promise<SoCoverage> {
   /* Best-effort, exactly as before: a failed allocation drops every line to
      Pending and the page still loads. */
   try {
-    const mrp = await computeMrp(sb, { catFilter: null, whFilter: null, includeUndated: true, companyId: activeCompanyId(c), leadBuffers: await loadLeadBuffers(c.env.DB) });
+    const mrp = await computeMrp(sb, { catFilter: null, whFilter: null, includeUndated: true, companyId: activeCompanyId(c), leadBuffers: await loadLeadBuffers(c.env.DB), stepTimer });
     return { coverage: mrpLineCoverage(mrp), mrp };
   } catch {
     return { coverage: new Map(), mrp: null };
@@ -1145,6 +1146,7 @@ export async function soListMoneyKpis(
 
 mfgSalesOrders.get('/', async (c) => {
   const sb = c.get('supabase');
+  const routeTimer = createStepTimer('route');
 
   /* Row-level visibility scope — list of allowed salesperson_ids (scm.staff
      uuids), or null = unrestricted. Single source of truth in
@@ -1156,6 +1158,7 @@ mfgSalesOrders.get('/', async (c) => {
      bridge's pinned system staff uuid and feeding it to the scope lookup
      was the non-admin 500 (uuid bound to an integer column). */
   const scopeIds = await resolveSalesScopeIds(sb, c.env, c.get('houzsUser')?.id, canViewAllSales(c));
+  routeTimer.lap('sales-scope');
 
   /* Dashboard summary mode (`?summary=1`): the landing page only needs to bucket
      SOs by status and count "new today" — it does NOT need the payment-totals
@@ -1254,6 +1257,7 @@ mfgSalesOrders.get('/', async (c) => {
        (lib/so-list-read.ts). The status counts take its `scoped` half. */
     const read = await prepareSoListRead(sb, c, readSoListParams((k) => c.req.query(k), (k) => c.req.queries(k)), scopeIds, c.get('houzsUser')?.id ?? null, new Date());
     if (!read.ok) return c.json(read.body, read.status);
+    routeTimer.lap('prepare-read');
     let q = read.header(orderSoList(fromSoList(sb, LIST_COLS, { count: 'exact' }), c.req.query('sort') ?? null));
     q = q.range(page * pageSize, page * pageSize + pageSize - 1);
 
@@ -1328,7 +1332,11 @@ mfgSalesOrders.get('/', async (c) => {
        the same filter params, none reads the page result — yet they were paying
        three sequential DB round-trips. Fire them together; only the per-doc
        enrichment below actually needs the page rows, so it still follows. */
-    const [res, counted, moneyRes, heldCount] = await Promise.all([q, countsProm, moneyProm, heldProm]);
+    const [res, counted, moneyRes, heldCount] = await Promise.all([
+      routeTimer.measure<Awaited<typeof q>>('page', q), routeTimer.measure('counts', countsProm),
+      routeTimer.measure('money', moneyProm), routeTimer.measure('held', heldProm),
+    ]);
+    routeTimer.lap('wave');
     data = res.data;
     error = res.error;
     total = res.count ?? (res.data?.length ?? 0);
@@ -1399,6 +1407,7 @@ mfgSalesOrders.get('/', async (c) => {
      export share (lib/so-list-rows.ts), so a screen cell and a file cell come
      from the same reads. The finance gate runs inside it. */
   const deliverable = await buildSoListRows(sb, c, rows);
+  routeTimer.lap('row-fields');
   if (paginate) {
     /* The page's lines and AutoCount header spellings, for the grid's line
        columns — the same read the export uses (lib/so-list-lines.ts), so the
@@ -1406,7 +1415,9 @@ mfgSalesOrders.get('/', async (c) => {
        carry them: its callers never render a line column. */
     const withLines = await attachSoLines(sb, c, rows, deliverable);
     if (withLines.error) return c.json({ error: 'lines_read_failed', reason: withLines.error }, 500);
+    routeTimer.lap('lines');
   }
+  c.header('Server-Timing', serverTimingHeader(routeTimer));
 
   if (paginate) return c.json({ salesOrders: rows, total, page, pageSize, statusCounts, statusMoneySen, aggregates });
   return c.json({ salesOrders: rows });
