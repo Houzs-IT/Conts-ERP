@@ -23,8 +23,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Save, Trash2, X, ArrowRightLeft, Plus, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Package } from 'lucide-react';
 import { PackagePickerDialog } from '../renovation/renovationPackagePick';
-import { expandPackage, type PackageHit } from '../../lib/renovation/renovationPackagesApi';
-import { packageLinesForSupplier } from './poPackageLines';
+import { expandPackage, type ExpandedPackage, type PackageHit } from '../../lib/renovation/renovationPackagesApi';
+import { groupPackageLinesByMainSupplier, packageLinesForSupplier, type PackageSupplierGroup } from './poPackageLines';
+import { PoPackageSupplierDialog } from './PoPackageSupplierDialog';
 import { AddLineButton } from '../../vendor/scm/components/AddLineButton';
 import { ItemPickerDialog, type ItemPickerRow } from '../../vendor/scm/components/ItemPickerDialog';
 import { Button } from '@2990s/design-system';
@@ -162,6 +163,7 @@ const newLine = (): DraftLine => ({
 });
 
 type ItemPickerTarget = { mode: 'add' } | { mode: 'replace'; rid: string };
+type PackageLineOf = ExpandedPackage['sections'][number]['lines'][number];
 
 export const PurchaseOrderNew = () => {
   const navigate = useNavigate();
@@ -802,35 +804,56 @@ export const PurchaseOrderNew = () => {
     if (!supplierId) setPendingItemPick({ rid, code: row.code });
   };
   const [isPackagePickerOpen, setIsPackagePickerOpen] = useState(false);
+  const [packageAwaitingSupplier, setPackageAwaitingSupplier] = useState<{ code: string; lines: PackageLineOf[]; groups: PackageSupplierGroup[] } | null>(null);
+  const hasItemLines = lines.some((l) => l.itemCode.trim());
+  const canAddPackage = isSupplierScoped || (!supplierId && !hasItemLines);
+  const addPackageLinesFrom = (packageCode: string, packageLines: PackageLineOf[], supplierBindings: BindingRow[]) => {
+    const { picks, skippedCodes } = packageLinesForSupplier(packageLines, supplierBindings);
+    const skuByCode = new Map((allSkus.data ?? []).map((sku) => [sku.code, sku]));
+    const packageDraftLines: DraftLine[] = picks.map(({ binding, qty }) => ({
+      ...newLine(),
+      warehouseId: purchaseLocationId || undefined,
+      deliveryDate: expectedAt || undefined,
+      itemCode: binding.item_code,
+      materialName: binding.material_name,
+      category: skuByCode.get(binding.item_code)?.category.toLowerCase(),
+      bindingId: binding.id,
+      materialKind: binding.material_kind,
+      supplierSku: binding.supplier_sku,
+      unitPriceSen: binding.unit_price_sen,
+      qty,
+    }));
+    if (packageDraftLines.length) setLines((prev) => [...prev.filter((l) => l.itemCode || l.materialName), ...packageDraftLines]);
+    if (skippedCodes.length) {
+      void notify({
+        title: packageDraftLines.length ? `${packageCode}: ${skippedCodes.length} line(s) left out` : `${packageCode}: nothing from this supplier`,
+        body: `This supplier does not sell ${skippedCodes.join(', ')}. Put those on a PO to their own supplier.`,
+        tone: packageDraftLines.length ? 'info' : 'error',
+      });
+    }
+  };
   const addPackageLines = async (hit: PackageHit) => {
     setIsPackagePickerOpen(false);
     try {
       const expanded = await expandPackage(hit.id);
-      const { picks, skippedCodes } = packageLinesForSupplier(expanded.sections.flatMap((section) => section.lines), pickable);
-      const skuByCode = new Map((allSkus.data ?? []).map((sku) => [sku.code, sku]));
-      const packageLines: DraftLine[] = picks.map(({ binding, qty }) => ({
-        ...newLine(),
-        warehouseId: purchaseLocationId || undefined,
-        deliveryDate: expectedAt || undefined,
-        itemCode: binding.item_code,
-        materialName: binding.material_name,
-        category: skuByCode.get(binding.item_code)?.category.toLowerCase(),
-        bindingId: binding.id,
-        materialKind: binding.material_kind,
-        supplierSku: binding.supplier_sku,
-        unitPriceSen: binding.unit_price_sen,
-        qty,
-      }));
-      if (packageLines.length) setLines((prev) => [...prev.filter((l) => l.itemCode || l.materialName), ...packageLines]);
-      if (skippedCodes.length) {
-        void notify({
-          title: packageLines.length ? `${hit.code}: ${skippedCodes.length} line(s) left out` : `${hit.code}: nothing from this supplier`,
-          body: `This supplier does not sell ${skippedCodes.join(', ')}. Put those on a PO to their own supplier.`,
-          tone: packageLines.length ? 'info' : 'error',
-        });
-      }
+      const packageLines = expanded.sections.flatMap((section) => section.lines);
+      if (supplierId) addPackageLinesFrom(hit.code, packageLines, pickable);
+      else setPackageAwaitingSupplier({ code: hit.code, lines: packageLines, groups: groupPackageLinesByMainSupplier(packageLines) });
     } catch (e) {
       void notify({ title: `Could not add ${hit.code}`, body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+    }
+  };
+  const addPackageForSupplier = async (chosenSupplierId: string) => {
+    if (!packageAwaitingSupplier) return;
+    const { code, lines: packageLines } = packageAwaitingSupplier;
+    setPackageAwaitingSupplier(null);
+    try {
+      const chosen = await fetchSupplierDetail(chosenSupplierId);
+      setPendingItemPick(null);
+      setSupplierId(chosenSupplierId);
+      addPackageLinesFrom(code, packageLines, pickableBindings(chosen.bindings, allSkus.data ?? []));
+    } catch (e) {
+      void notify({ title: `Could not add ${code}`, body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
     }
   };
   const replacingLineIndex = itemPicker?.mode === 'replace' ? lines.findIndex((l) => l.rid === itemPicker.rid) : -1;
@@ -1204,10 +1227,13 @@ export const PurchaseOrderNew = () => {
                 <Plus {...ICON} /> {allSkus.isLoading ? 'Loading items…' : isSupplierScoped ? 'Add items from supplier' : 'Add items'}
               </Button>
             )}
-            <Button variant="secondary" size="md" onClick={() => setIsPackagePickerOpen(true)} disabled={!isSupplierScoped} title={isSupplierScoped ? undefined : 'Choose the supplier first'} style={{ minHeight: 44 }}>
+            <Button variant="secondary" size="md" onClick={() => setIsPackagePickerOpen(true)} disabled={!canAddPackage} title={canAddPackage ? undefined : 'Choose the creditor first'} style={{ minHeight: 44 }}>
               <Package {...ICON} /> From package
             </Button>
             <PackagePickerDialog open={isPackagePickerOpen} onClose={() => setIsPackagePickerOpen(false)} onPick={(hit) => { void addPackageLines(hit); }} />
+            <PoPackageSupplierDialog packageCode={packageAwaitingSupplier?.code ?? null} groups={packageAwaitingSupplier?.groups ?? []}
+              supplierNameOf={(id) => (suppliers.data ?? []).find((supplier) => supplier.id === id)?.name ?? 'Unknown supplier'}
+              onPick={(id) => { void addPackageForSupplier(id); }} onClose={() => setPackageAwaitingSupplier(null)} />
           </div>
         </div>
         <div className={styles.cardBody} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
