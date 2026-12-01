@@ -138,12 +138,29 @@ describe('Conts: the receipt names the invoice the money is for, and prints unde
   });
 });
 
-describe('the receipt description (chew, 30 Nov 2026)', () => {
-  test('says the building, unit and instalment before the order', async () => {
+describe('the receipt description (chew, 30 Nov 2026) and its unit (chew, 1 Dec 2026)', () => {
+  const r = { or_number: 'TC-HOR-2611-026', status: 'FORMAL', doc_no: 'TC-SO-2611-044', customer_name: 'CHAN CHI WING', method: 'transfer', amount_sen: 102_495,
+    paid_at: '2026-11-14', issued_at: null, issued_by: null, building: 'ASTRUM', unit_no: 'R-16-22', instalment: '4TH PAYMENT (5%)' };
+
+  test('says the instalment before the order, without the unit', async () => {
     const { receiptDescription } = await import('./receipt-pdf');
-    const r = { or_number: 'TC-HOR-2611-026', status: 'FORMAL', doc_no: 'TC-SO-2611-044', customer_name: 'CHAN CHI WING', method: 'transfer', amount_sen: 102_495,
-      paid_at: '2026-11-14', issued_at: null, issued_by: null, building: 'ASTRUM', unit_no: 'R-16-22', instalment: '4TH PAYMENT (5%)' };
-    expect(receiptDescription(r, 'TC-SO-2611-044', 'TC-SO-2611-044')).toBe('ASTRUM R-16-22 · 4TH PAYMENT (5%) · Payment for sales order TC-SO-2611-044');
+    expect(receiptDescription(r, 'TC-SO-2611-044', 'TC-SO-2611-044')).toBe('4TH PAYMENT (5%) · Payment for sales order TC-SO-2611-044');
     expect(receiptDescription({ ...r, building: null, unit_no: null, instalment: null }, 'TC-SO-2611-044', 'TC-SO-2611-044')).toBe('Payment for sales order TC-SO-2611-044');
+  });
+
+  test('prints the building and unit as Unit under PAYMENT DETAILS, not in the line', async () => {
+    const { draws } = await render(r);
+    expect(has(draws, 'Unit')).toBe(true);
+    expect(has(draws, ': ASTRUM R-16-22')).toBe(true);
+    expect(has(draws, '4TH PAYMENT (5%) · Payment for sales order TC-SO-2611-044')).toBe(true);
+    expect(has(draws, 'ASTRUM R-16-22 · 4TH PAYMENT')).toBe(false);
+  });
+
+  test('no Unit line when the order has no building or unit', async () => {
+    const { receiptUnit } = await import('./receipt-pdf');
+    expect(receiptUnit({ ...r, building: '  ', unit_no: null })).toBeNull();
+    expect(receiptUnit({ ...r, building: null, unit_no: 'R-16-22' })).toBe('R-16-22');
+    const { draws } = await render({ ...r, building: null, unit_no: null });
+    expect(draws.some((d) => d.text === 'Unit')).toBe(false);
   });
 });
