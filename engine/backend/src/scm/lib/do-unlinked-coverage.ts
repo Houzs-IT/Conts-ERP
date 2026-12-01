@@ -177,7 +177,7 @@ export async function netDeliveredBySoItem(
   const soItemIds = [...new Set(soLines.map((l) => l.id))];
   const linkedDoLinesReadEarly = earlyReads.linkedDoLines ? await earlyReads.linkedDoLines : null;
   const soItemIdSet = new Set(soItemIds);
-  const { data: doLines, error: linkedErr } = linkedDoLinesReadEarly && linkedDoLinesReadEarly.length > 0
+  const { data: doLines, error: linkedErr } = linkedDoLinesReadEarly
     ? { data: linkedDoLinesReadEarly.filter((row) => row.so_item_id != null && soItemIdSet.has(row.so_item_id)), error: null }
     : await measureStep(stepTimer, 'deliverable-linked', chunkIn<LinkedDoLineRow>(soItemIds, (batch, from, to) => sb
     .from('delivery_order_items')

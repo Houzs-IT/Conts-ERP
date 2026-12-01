@@ -921,7 +921,7 @@ export async function computeMrp(
   const docBatches: string[][] = [];
   for (let batchStart = 0; batchStart < demandDocNos.length; batchStart += 200) docBatches.push(demandDocNos.slice(batchStart, batchStart + 200));
   const deliverablePartsProm = eager(mapBounded(docBatches, MRP_READ_CONCURRENCY, (batch) =>
-    measureStep(opts.stepTimer, 'deliverable-batch', soDeliverableRemaining(sb, batch, opts.stepTimer))));
+    measureStep(opts.stepTimer, 'deliverable-batch', soDeliverableRemaining(sb, batch, { stepTimer: opts.stepTimer, readLinkedBySoNumber: true }))));
   const projectIds = [...new Set(demandActive.map((r) => r.so?.project_id).filter((x): x is number => x != null))];
   const projectById = new Map<number, { code: string | null; name: string | null; customer: string | null; state: string | null }>();
   if (projectIds.length > 0) {
