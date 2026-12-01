@@ -24,7 +24,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Save, Trash2, X, ArrowRightLeft, Plus, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Package } from 'lucide-react';
 import { PackagePickerDialog } from '../renovation/renovationPackagePick';
 import { expandPackage, type ExpandedPackage, type PackageHit } from '../../lib/renovation/renovationPackagesApi';
-import { groupPackageLinesByMainSupplier, packageLinesForSupplier, type PackageSupplierGroup } from './poPackageLines';
+import { describePackageItems, groupPackageLinesByMainSupplier, packageLinesForSupplier, type PackageSupplierGroup } from './poPackageLines';
 import { PoPackageSupplierDialog } from './PoPackageSupplierDialog';
 import { AddLineButton } from '../../vendor/scm/components/AddLineButton';
 import { ItemPickerDialog, type ItemPickerRow } from '../../vendor/scm/components/ItemPickerDialog';
@@ -807,8 +807,9 @@ export const PurchaseOrderNew = () => {
   const [packageAwaitingSupplier, setPackageAwaitingSupplier] = useState<{ code: string; lines: PackageLineOf[]; groups: PackageSupplierGroup[] } | null>(null);
   const hasItemLines = lines.some((l) => l.itemCode.trim());
   const canAddPackage = isSupplierScoped || (!supplierId && !hasItemLines);
-  const addPackageLinesFrom = (packageCode: string, packageLines: PackageLineOf[], supplierBindings: BindingRow[]) => {
-    const { picks, skippedCodes } = packageLinesForSupplier(packageLines, supplierBindings);
+  const addPackageLinesFrom = (packageCode: string, packageLines: PackageLineOf[], supplierBindings: BindingRow[], expectedItemCodes?: ReadonlySet<string>) => {
+    const { picks, skipped } = packageLinesForSupplier(packageLines, supplierBindings);
+    const unexpectedSkips = expectedItemCodes ? skipped.filter((packageItem) => expectedItemCodes.has(packageItem.itemCode)) : skipped;
     const skuByCode = new Map((allSkus.data ?? []).map((sku) => [sku.code, sku]));
     const packageDraftLines: DraftLine[] = picks.map(({ binding, qty }) => ({
       ...newLine(),
@@ -824,10 +825,10 @@ export const PurchaseOrderNew = () => {
       qty,
     }));
     if (packageDraftLines.length) setLines((prev) => [...prev.filter((l) => l.itemCode || l.materialName), ...packageDraftLines]);
-    if (skippedCodes.length) {
+    if (unexpectedSkips.length) {
       void notify({
-        title: packageDraftLines.length ? `${packageCode}: ${skippedCodes.length} line(s) left out` : `${packageCode}: nothing from this supplier`,
-        body: `This supplier does not sell ${skippedCodes.join(', ')}. Put those on a PO to their own supplier.`,
+        title: packageDraftLines.length ? `${packageCode}: ${unexpectedSkips.length} product(s) left out` : `${packageCode}: nothing from this supplier`,
+        body: `This supplier has no price for ${describePackageItems(unexpectedSkips)}. Put those on a PO to their own supplier.`,
         tone: packageDraftLines.length ? 'info' : 'error',
       });
     }
@@ -845,13 +846,14 @@ export const PurchaseOrderNew = () => {
   };
   const addPackageForSupplier = async (chosenSupplierId: string) => {
     if (!packageAwaitingSupplier) return;
-    const { code, lines: packageLines } = packageAwaitingSupplier;
+    const { code, lines: packageLines, groups } = packageAwaitingSupplier;
+    const chosenItemCodes = new Set(groups.find((group) => group.supplierId === chosenSupplierId)?.items.map((packageItem) => packageItem.itemCode) ?? []);
     setPackageAwaitingSupplier(null);
     try {
       const chosen = await fetchSupplierDetail(chosenSupplierId);
       setPendingItemPick(null);
       setSupplierId(chosenSupplierId);
-      addPackageLinesFrom(code, packageLines, pickableBindings(chosen.bindings, allSkus.data ?? []));
+      addPackageLinesFrom(code, packageLines, pickableBindings(chosen.bindings, allSkus.data ?? []), chosenItemCodes);
     } catch (e) {
       void notify({ title: `Could not add ${code}`, body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
     }
@@ -1154,7 +1156,6 @@ export const PurchaseOrderNew = () => {
               padding: 'var(--space-3) var(--space-4)',
               background: 'var(--c-cream)',
               border: '1px solid var(--line)',
-              borderLeft: '3px solid var(--fg-muted)',
               borderRadius: 'var(--radius-md)',
               fontSize: 'var(--fs-13)',
               color: 'var(--fg)',
