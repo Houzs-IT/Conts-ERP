@@ -134,6 +134,51 @@ export async function paginateAhead<T = Record<string, unknown>>(
   return { data: all, error: null };
 }
 
+export type IdWindow = { fromId: string | null; afterId: string | null; beforeId: string | null };
+
+type IdRow = { id: string };
+
+async function readOneIdRange<T extends IdRow>(
+  lowerId: string | null,
+  upperId: string | null,
+  makeQuery: (window: IdWindow) => PromiseLike<PageResult<T>>,
+): Promise<T[] | null> {
+  const rangeRows: T[] = [];
+  let afterId: string | null = null;
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const { data, error } = await makeQuery({ fromId: afterId == null ? lowerId : null, afterId, beforeId: upperId });
+    if (error || !data || data.length > PAGE) return null;
+    const isOutsideWindow = (row: T): boolean =>
+      (lowerId != null && row.id < lowerId) || (upperId != null && row.id >= upperId) || (afterId != null && row.id <= afterId);
+    if (data.some(isOutsideWindow)) return null;
+    rangeRows.push(...data);
+    const lastRow = data.at(-1);
+    if (data.length < PAGE || !lastRow) return rangeRows;
+    afterId = lastRow.id;
+  }
+  return null;
+}
+
+export async function readIdRangesInParallel<T extends IdRow>(
+  splitIds: readonly string[],
+  makeQuery: (window: IdWindow) => PromiseLike<PageResult<T>>,
+): Promise<PageResult<T> | null> {
+  const bounds = [null, ...splitIds, null];
+  const ranges = bounds.slice(0, -1).map((lowerId, rangeIndex) => ({ lowerId, upperId: bounds[rangeIndex + 1] ?? null }));
+  try {
+    const rowsByRange = await Promise.all(ranges.map(({ lowerId, upperId }) => readOneIdRange(lowerId, upperId, makeQuery)));
+    const allRows: T[] = [];
+    for (const rangeRows of rowsByRange) {
+      if (rangeRows == null) return null;
+      allRows.push(...rangeRows);
+    }
+    const isStrictlyAscending = allRows.every((row, rowIndex) => rowIndex === 0 || (allRows[rowIndex - 1]?.id ?? '') < row.id);
+    return allRows.length > 0 && isStrictlyAscending ? { data: allRows, error: null } : null;
+  } catch {
+    return null;
+  }
+}
+
 export const URL_QUERY_BUDGET = 4000;
 
 /** What PostgREST can carry in an `in.(…)` list. Numbers are here because the
