@@ -88,7 +88,7 @@ import {
 } from '../lib/ship-commitment';
 import { collectBatchClaims, openBucketStock, drawBucketStock } from '../lib/batch-claimed-stock';
 import { WH_NONE, composite, loadCommittedShipments } from '../lib/committed-shipments';
-import { paginateAll, chunkIn } from '../lib/paginate-all';
+import { paginateAll, paginateAhead, chunkIn } from '../lib/paginate-all';
 import { pgrestInList } from '../lib/pgrest-in-list';
 import { categoryGroupOf, siteGroupOf } from '../shared/renovation-catalog';
 import { readMfgProductBindings } from '../lib/supplier-bindings';
@@ -837,14 +837,14 @@ export async function computeMrp(
     /* Read per batch of codes (and of focus ids), then put back in id order, so same-day lines of one document tie in
        the date walk below the same way they do in the whole read. */
     ? await Promise.all([
-      chunkIn<DemandRow>(wholeCodes, (batch, from, to) => demandOf((q) => q.filter('item_code', 'in', pgrestInList(batch)))(from, to)),
+      chunkIn<DemandRow>(wholeCodes, (batch, from, to) => demandOf((query) => query.filter('item_code', 'in', pgrestInList(batch)))(from, to), undefined, paginateAhead),
       chunkIn<DemandRow>(focusIds, (batch, from, to) => demandOf((q) => q.in('id', batch))(from, to)),
     ]).then(([whole, focus]) => ({
       error: whole.error ?? focus.error,
       data: [...whole.data, ...focus.data.filter((d) => unsuppliedCodes.has(d.item_code))]
         .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
     }))
-    : await paginateAll<DemandRow>((from, to) => scoped(sb
+    : await paginateAhead<DemandRow>((from, to) => scoped(sb
       .from('mfg_sales_order_items')
       .select(DEMAND_SELECT)
       .eq('cancelled', false)

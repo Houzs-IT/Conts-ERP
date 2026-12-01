@@ -111,6 +111,29 @@ export async function paginateAll<T = Record<string, unknown>>(
  * ~350 subrequests one MRP load already spends here. 4KB is the point where
  * both failure modes have room.
  */
+const PAGES_AHEAD = 4;
+
+export async function paginateAhead<T = Record<string, unknown>>(
+  makeQuery: (from: number, to: number) => PromiseLike<PageResult<T>>,
+): Promise<PageResult<T>> {
+  const firstPageResult = await makeQuery(0, PAGE - 1);
+  if (firstPageResult.error) return { data: null, error: firstPageResult.error };
+  const all: T[] = [...(firstPageResult.data ?? [])];
+  if (all.length < PAGE) return { data: all, error: null };
+  for (let firstPage = 1; firstPage < MAX_PAGES; firstPage += PAGES_AHEAD) {
+    const pageNumbers: number[] = [];
+    for (let pageNumber = firstPage; pageNumber < Math.min(firstPage + PAGES_AHEAD, MAX_PAGES); pageNumber++) pageNumbers.push(pageNumber);
+    const pageResults = await Promise.all(pageNumbers.map((pageNumber) => makeQuery(pageNumber * PAGE, pageNumber * PAGE + PAGE - 1)));
+    for (const { data, error } of pageResults) {
+      if (error) return { data: null, error };
+      const rows = data ?? [];
+      all.push(...rows);
+      if (rows.length < PAGE) return { data: all, error: null };
+    }
+  }
+  return { data: all, error: null };
+}
+
 export const URL_QUERY_BUDGET = 4000;
 
 /** What PostgREST can carry in an `in.(…)` list. Numbers are here because the
@@ -184,6 +207,7 @@ export async function chunkIn<T = Record<string, unknown>, V extends InValue = s
   codes: readonly V[],
   makeQuery: (batch: V[], from: number, to: number) => PromiseLike<PageResult<T>>,
   size = chunkSizeForUrl(codes),
+  paginate: typeof paginateAll = paginateAll,
 ): Promise<{ data: T[]; error: { message: string; code?: string } | null }> {
   const batches: V[][] = [];
   for (let i = 0; i < codes.length; i += size) batches.push(codes.slice(i, i + size));
@@ -194,7 +218,7 @@ export async function chunkIn<T = Record<string, unknown>, V extends InValue = s
      That is load-bearing: several callers rely on the merged order matching the
      order they passed their ids in. */
   const results = await mapBounded(batches, CHUNK_CONCURRENCY, (batch) =>
-    paginateAll<T>((from, to) => makeQuery(batch, from, to)),
+    paginate<T>((from, to) => makeQuery(batch, from, to)),
   );
 
   /* Error semantics preserved exactly: the sequential form returned at the
