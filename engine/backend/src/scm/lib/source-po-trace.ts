@@ -269,7 +269,7 @@ export async function soLineShippedSources(
       item_group: string | null; variants: VariantAttrs | null;
     };
     const idChunks: string[][] = [];
-    for (let i = 0; i < ids.length; i += CHUNK) idChunks.push(ids.slice(i, i + CHUNK));
+    for (let chunkStart = 0; chunkStart < ids.length; chunkStart += CHUNK) idChunks.push(ids.slice(chunkStart, chunkStart + CHUNK));
     const doLinesByChunk = await mapBounded(idChunks, CHUNK_CONCURRENCY, async (idChunk) => {
       const { data: doItems } = await sb.from('delivery_order_items')
         .select('so_item_id, delivery_order_id, item_code, item_group, variants')
