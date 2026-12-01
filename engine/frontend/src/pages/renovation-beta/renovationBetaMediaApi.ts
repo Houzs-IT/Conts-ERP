@@ -70,7 +70,7 @@ function xhrSend(method: "POST" | "PUT", path: string, body: Blob, mime: string,
   });
 }
 
-async function xhrUpload(path: string, body: Blob, mime: string, onProgress?: (f: number) => void): Promise<{ key: string }> {
+async function xhrUpload(path: string, body: Blob, mime: string, onProgress?: (fraction: number) => void): Promise<{ key: string }> {
   const json = await xhrSend("POST", path, body, mime, onProgress);
   if (typeof json.key !== "string") throw new Error("Upload failed.");
   return { key: json.key };
@@ -97,8 +97,7 @@ async function sendVideoPart(basePath: string, start: VideoUploadStart, partNumb
   throw lastError instanceof Error ? lastError : new Error("A part of the video did not save.");
 }
 
-/** A large video, in parts, into the project's store. With a recordId it also becomes a file of that site measure record. */
-async function uploadVideoInParts(projectId: number, file: File, mime: string, recordId: number | null, onProgress?: (f: number) => void): Promise<{ key: string }> {
+async function uploadVideoInParts(projectId: number, file: File, mime: string, recordId: number | null, onProgress?: (fraction: number) => void): Promise<{ key: string }> {
   const basePath = `/api/beta/projects/${projectId}/media-upload`;
   const start = await api.post<VideoUploadStart>(basePath, { mime, size: file.size });
   const parts: VideoUploadPart[] = [];

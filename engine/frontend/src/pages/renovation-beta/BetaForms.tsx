@@ -456,9 +456,9 @@ function WorkForm({ env, ev, day, preset }: { env: FormEnv; ev: CalEvent | null;
       </div>
       <WhoPick all={all} known={known} ids={people} onIds={setPeople} text={whoText} onText={setWhoText} />
       <Field label="Project">
-        <input type="search" name="projectQuery" aria-label="Filter projects" value={projectQuery} onChange={(e) => setProjectQuery(e.target.value)}
+        <input type="search" name="projectQuery" aria-label="Filter projects" value={projectQuery} onChange={(event) => setProjectQuery(event.target.value)}
           placeholder="Type a name, building, unit, client or SO number" autoComplete="off" style={IN} />
-        <select name="p" aria-label="Project" value={project} onChange={(e) => setProject(e.target.value)} style={IN}>
+        <select name="p" aria-label="Project" value={project} onChange={(event) => setProject(event.target.value)} style={IN}>
           <option value="">(No project)</option>
           {projectChoices.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>

@@ -22,7 +22,6 @@ export const MEDIA_MAX_ITEMS = 20;
 export const MEDIA_AREA_MAX = 120;
 export const MEDIA_NOTE_MAX = 500;
 
-/** Photos are shrunk on the phone first. A video over the single-request size goes up in parts (see routes/renovationBetaMediaUpload.ts). */
 export const MEDIA_IMAGE_MAX_BYTES = 15 * 1024 * 1024;
 export const MEDIA_VIDEO_MAX_BYTES = 500 * 1024 * 1024;
 export const MEDIA_VIDEO_SINGLE_MAX_BYTES = 95 * 1024 * 1024;

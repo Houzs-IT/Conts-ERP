@@ -101,7 +101,7 @@ export const designApi = {
     const form = new FormData();
     form.set("kind", kind);
     form.set("text", text);
-    for (const f of files) form.append("file", f);
+    for (const file of files) form.append("file", file);
     return api.postForm<{ id: number }>(`${B}/projects/${projectId}/design-remarks`, form);
   },
   downloadRemarkFile: (f: DesignRemarkFile): Promise<void> => api.downloadFile(`${B}/design-remark-files/${f.id}`, f.name),

@@ -789,7 +789,7 @@ function SendDialog({ p, editing, onClose }: { p: BetaTabProps; editing: Editing
       ) : (
         <>
           <p style={{ fontSize: 14, color: BETA.muted }}>Record when the drawing went to the customer. The {label} clock stays paused while they look.</p>
-          <WsField label="Sent on"><input type="date" style={inputStyle} value={sentOn} max={p.today} onChange={(e) => setSentOn(e.target.value)} /></WsField>
+          <WsField label="Sent on"><input type="date" style={inputStyle} value={sentOn} max={p.today} onChange={(event) => setSentOn(event.target.value)} /></WsField>
           {error && <p role="alert" style={{ fontSize: 13, color: WS.red }}>{error}</p>}
         </>
       )}

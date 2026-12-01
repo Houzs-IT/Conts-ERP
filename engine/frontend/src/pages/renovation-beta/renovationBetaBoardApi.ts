@@ -257,7 +257,6 @@ export interface AmendmentInput {
 
 export type AmendmentResult = { status: "opened"; noteId: number } | { status: "requested"; requestId: number };
 
-/** Opens the amendment, or files a request for approval when one is still open or the stage has 3 already. */
 export function addAmendment(projectId: number, a: AmendmentInput): Promise<AmendmentResult> {
   return api.post<AmendmentResult>(`${B}/projects/${projectId}/amendments`, {
     kind: a.kind, notedOn: a.startOn, note: a.note, ...(a.days !== a.defaultDays ? { days: a.days } : {}),

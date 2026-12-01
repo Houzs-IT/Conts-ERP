@@ -411,14 +411,12 @@ export function stage(m: BoardModel, p: DesignProject, k: Kind): Stage {
 
 export const FREE_AMENDMENTS = 3;
 
-/** Normal staff need a higher role's approval while an amendment is still open, or once the stage has 3. */
 export function amendmentNeedsApproval(model: Pick<BoardModel, "canOverride">, project: DesignProject, stageKey: Kind): boolean {
   if (model.canOverride) return false;
   const amendments = project.design[stageKey].am;
   return amendments.some((amendment) => amendment.done == null) || amendments.length >= FREE_AMENDMENTS;
 }
 
-/** Days left on the round when its version went in; the clock stays there while the client looks. */
 export function pausedDaysLeft(round: Round): number | null {
   return round.done ? round.days - diff(round.done, round.s) : null;
 }
