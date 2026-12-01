@@ -128,6 +128,14 @@ export function contsPermissions(a: ContsAccess): string[] {
   // Every salesperson bills the instalments of their own renovation contracts (chew, 21 Nov 2026): Sales at edit, the
   // bill route holding them to the orders in their sales scope (scm/routes/renovation.ts).
   keys.push(...ladder(a.scSales, [], ["scm.renovation.bill_own"], []));
+  // Finance sees every salesperson's orders and invoices (chew, 1 Dec 2026: the Finance Admin, Sales at View and
+  // Invoices at Full, could not see the sales orders other salespeople made). Anyone without this key, and not Full
+  // everywhere, is shown only their own sales documents, plus, for sales orders, those open to all or with no
+  // salesperson (scm/lib/salesScope.ts): a Conts account has no title, department or manager in the engine, so Invoices
+  // at Full saw no order another salesperson made and no sales invoice at all, though it may bill any order
+  // (scm.renovation.bill above). It widens whose documents show, never what may be done to them: a change still needs
+  // Edit on the area (scm/middleware/area-guard.ts), so Sales at View stays read-only.
+  keys.push(...ladder(a.scInvoices, ["scm.so.view_all"], [], []));
   keys.push(...ledgerPermissions(ledgerOf(a)));
   keys.push(...ladder(mailOf(a), ["mail_center.read"], [], ["mail_center.manage", "users.read"]));
   return keys;
