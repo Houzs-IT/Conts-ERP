@@ -2265,9 +2265,15 @@ function DataTableInner<T, L>({
     boxStyle: freezeBoxStyle,
     scrollStyle: freezeScrollStyle,
   } = useFrozenTableHeader(showTable);
+  const loadedRootHeightRef = useRef(0);
+  useLayoutEffect(() => {
+    if (!effectiveLoading) loadedRootHeightRef.current = freezeRootRef.current?.offsetHeight ?? 0;
+  });
+  const heldRootStyle =
+    effectiveLoading && loadedRootHeightRef.current > 0 ? { minHeight: loadedRootHeightRef.current } : undefined;
 
   return (
-    <div ref={freezeRootRef}>
+    <div ref={freezeRootRef} style={heldRootStyle}>
       {urlFilterParam && inRouter && <UrlFilterResync param={urlFilterParam} value={serializeUrlColFilters(colFilters)} />}
       {/* ── Toolbar (always rendered; an embedded grid has none) ── */}
       <div className={cn("dt-bar mb-2.5 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between", embedded && "hidden")}>
