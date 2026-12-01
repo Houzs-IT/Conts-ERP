@@ -164,3 +164,24 @@ describe('the receipt description (chew, 30 Nov 2026) and its unit (chew, 1 Dec 
     expect(draws.some((d) => d.text === 'Unit')).toBe(false);
   });
 });
+
+describe('receiptFileName', () => {
+  test('a renovation receipt is named by its building, unit and instalment, without the percent', async () => {
+    const { receiptFileName } = await import('./receipt-pdf');
+    expect(receiptFileName({ ...OR, building: 'M ASTRA', unit_no: 'A-26-05', instalment: '4TH PAYMENT (5%)' }))
+      .toBe('M ASTRA A-26-05 4TH PAYMENT.pdf');
+    expect(receiptFileName({ ...OR, building: 'M ASTRA', unit_no: 'A-26-05', instalment: '3RD PAYMENT (30%) & 4TH PAYMENT (5%)' }))
+      .toBe('M ASTRA A-26-05 3RD PAYMENT & 4TH PAYMENT.pdf');
+  });
+
+  test('a unit with no instalment reads PAYMENT', async () => {
+    const { receiptFileName } = await import('./receipt-pdf');
+    expect(receiptFileName({ ...OR, building: 'M ASTRA', unit_no: 'A-26-05', instalment: null })).toBe('M ASTRA A-26-05 PAYMENT.pdf');
+  });
+
+  test('an order without a unit keeps the OR number and customer name', async () => {
+    const { receiptFileName } = await import('./receipt-pdf');
+    expect(receiptFileName(OR)).toBe('TC-OR-2610-031-Larding Chen.pdf');
+    expect(receiptFileName({ ...OR, status: 'DRAFT' })).toBe('Receipt-TC-SO-2610-011-Larding Chen.pdf');
+  });
+});

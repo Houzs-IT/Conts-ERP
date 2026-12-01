@@ -76,6 +76,19 @@ export const receiptDescription = (r: ReceiptPdfData, order: string | null, forL
   return [(r.instalment ?? '').trim(), what].filter(Boolean).join(' · ');
 };
 
+const UNIT_FILE_NAME_MAX_LENGTH = 80;
+const INSTALMENT_PERCENT = /\s*\(\d+(?:\.\d+)?%\)/g;
+
+export const receiptFileName = (r: ReceiptPdfData): string => {
+  const unit = receiptUnit(r);
+  if (unit) {
+    const description = (r.instalment ?? '').replace(INSTALMENT_PERCENT, '').trim() || 'PAYMENT';
+    return `${safeName(`${unit} ${description}`, UNIT_FILE_NAME_MAX_LENGTH)}.pdf`;
+  }
+  const fileNo = r.status.toUpperCase() === 'DRAFT' ? `Receipt-${r.sales_order ?? (r.payment_source === 'SIPAY' ? '' : r.doc_no ?? '')}`.replace(/-$/, '') : r.or_number;
+  return `${fileNo}-${safeName(r.customer_name ?? r.doc_no ?? 'receipt')}.pdf`;
+};
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The invoice the receipt is for: the row's own field, else a sales invoice payment's doc_no when it is the
@@ -225,9 +238,7 @@ export async function generateReceiptPdf(r: ReceiptPdfData, opts?: { action?: Pd
   /* A Chinese name or address needs the font up front, or helvetica paints mojibake. */
   await ensurePdfCjkFont(doc, r);
   renderReceiptInto(doc, autoTable, r, brand);
-  /* The file is named as the paper: a draft by its order (or 'receipt'), not its draft number. */
-  const fileNo = r.status.toUpperCase() === 'DRAFT' ? `Receipt-${r.sales_order ?? (r.payment_source === 'SIPAY' ? '' : r.doc_no ?? '')}`.replace(/-$/, '') : r.or_number;
-  deliverPdf(doc, `${fileNo}-${safeName(r.customer_name ?? r.doc_no ?? 'receipt')}.pdf`, opts?.action);
+  deliverPdf(doc, receiptFileName(r), opts?.action);
 }
 
 /** For tests and samples: draw one receipt onto a given document. */
