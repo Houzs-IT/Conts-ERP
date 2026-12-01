@@ -58,6 +58,7 @@ export const PERMISSIONS: PermissionDef[] = [
   { key: "projects.checklist.tick", resource: "Projects", verb: "write", label: "Tick checklist items", description: "Flip the status of (non-gated) checklist items, without editing project config" },
   { key: "projects.write",   resource: "Projects", verb: "write",  label: "Edit projects",     description: "Create and update projects, checklist items, finance" },
   { key: "projects.approve", resource: "Projects", verb: "manage", label: "Approve gated steps", description: "Tick permission-gated checklist items (e.g. 3D final approval)" },
+  { key: "projects.design.override", resource: "Projects", verb: "manage", label: "Override design limits", description: "On a renovation's 2D and 3D design: allow a 4th or later amendment, mark Measure, 3D or 2D done without the client (skip), and change a stage's days. Each needs a reason and is noted" },
   { key: "stock_transfer.approve", resource: "Projects", verb: "manage", label: "Approve stock OUT transfers", description: "Approve the Stock Out Transfer Record checklist step (owner rule 2026-07-21: HQ + Peter + Kingsley only)" },
   // Owner 2026-07-21: Stock IN got its own key (it used to share
   // projects.approve with the 3D final approval) so its approver set can be

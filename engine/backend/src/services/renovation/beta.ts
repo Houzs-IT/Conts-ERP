@@ -102,12 +102,13 @@ export function defectMoveRefusal(move: DefectMove, flags: DefectFlags): { error
   return null;
 }
 
-export interface DesignSentInput { sentOn: string; dueOn: string }
+export interface DesignSentInput { sentOn: string; dueOn: string | null }
 
 /** `today` is the Malaysian day (todayMyt): a record cannot be dated after it. */
 export function cleanDesignSent(b: Json, today: string): BetaRefusal<DesignSentInput> {
   if (!isIsoDay(b.sentOn)) return no("date_invalid", "Give the day it was sent as YYYY-MM-DD.");
   if (b.sentOn > today) return no("date_in_future", "The sent day cannot be in the future.");
+  if (b.dueOn == null || b.dueOn === "") return { ok: true, value: { sentOn: b.sentOn, dueOn: null } };
   if (!isIsoDay(b.dueOn)) return no("date_invalid", "Give the day the answer is due as YYYY-MM-DD.");
   if (b.dueOn < b.sentOn) return no("due_before_sent", "The answer cannot be due before the day it was sent.");
   return { ok: true, value: { sentOn: b.sentOn, dueOn: b.dueOn } };

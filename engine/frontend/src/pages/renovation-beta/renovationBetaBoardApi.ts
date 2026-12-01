@@ -78,11 +78,15 @@ export interface BetaBoardProject {
   poDoneOn: string | null;
   files: Array<{ id: number; kind: DesignKind; version: number; submittedOn: string }>;
   notes: Array<{ id: number; kind: DesignKind; notedOn: string; closedOn: string | null; days: number | null }>;
-  reviews: Array<{ fileId: number; sentOn: string | null; approvedOn: string | null }>;
+  reviews: Array<{ fileId: number; sentOn: string | null; resentOn?: string | null; approvedOn: string | null }>;
   appointments: BetaBoardAppointment[];
   payment: BetaBoardPayment;
   /** The newest calendar booking of each work of the list; absent from an older server. */
   works?: Array<{ type: string; onDate: string; atTime: string | null; done?: boolean }>;
+  secondPaymentReceived?: boolean;
+  skipped?: Partial<Record<DesignKind, string | null>>;
+  pendingAmendmentRequests?: Partial<Record<DesignKind, number>>;
+  remarkCounts?: Partial<Record<DesignKind, number>>;
   /** Sales order lines, and how many still miss a required variant; absent from an older server. */
   variants?: { lines: number; missing: number; pending?: Array<{
     itemCode: string; missing: string[]; id?: string; docNo?: string | null; description?: string | null; category?: string; variants?: Record<string, unknown>;
@@ -106,6 +110,7 @@ export interface BetaBoard {
   today: string;
   mePersonId: number | null;
   settings: { design3dDays: number; design2dDays: number; amendmentDays: number };
+  canOverrideDesign?: boolean;
   people: BetaBoardPerson[];
   projects: BetaBoardProject[];
   events: BetaBoardEvent[];
@@ -224,7 +229,7 @@ export const boardApi = {
     return api.get<BetaBoard>(qs ? `${B}/board?${qs}` : `${B}/board`);
   },
   saveDesign: (projectId: number, b: DesignPatch): Ok => api.put<{ ok: true }>(`${B}/projects/${projectId}/design`, b),
-  saveNoteDays: (noteId: number, days: number): Ok => api.put<{ ok: true }>(`${B}/design-notes/${noteId}/days`, { days }),
+  saveNoteDays: (noteId: number, days: number, reason: string): Ok => api.put<{ ok: true }>(`${B}/design-notes/${noteId}/days`, { days, reason }),
   saveAppointment: (projectId: number, kind: AppointmentKind, b: AppointmentBody): Ok =>
     api.put<{ ok: true }>(`${B}/projects/${projectId}/appointments/${kind}`, b),
   appointmentDone: (projectId: number, kind: AppointmentKind): Ok =>
@@ -250,12 +255,13 @@ export interface AmendmentInput {
   defaultDays: number;
 }
 
-/** "+ Amendment": the existing design note, then the round's length when it is not the default. */
-export async function addAmendment(projectId: number, a: AmendmentInput): Promise<void> {
-  const { id } = await simpleApi.addDesignNote(projectId, {
-    kind: a.kind, notedOn: a.startOn, requestedByPersonId: null, requestedByText: null, note: a.note,
+export type AmendmentResult = { status: "opened"; noteId: number } | { status: "requested"; requestId: number };
+
+/** Opens the amendment, or files a request for approval when one is still open or the stage has 3 already. */
+export function addAmendment(projectId: number, a: AmendmentInput): Promise<AmendmentResult> {
+  return api.post<AmendmentResult>(`${B}/projects/${projectId}/amendments`, {
+    kind: a.kind, notedOn: a.startOn, note: a.note, ...(a.days !== a.defaultDays ? { days: a.days } : {}),
   });
-  if (a.days !== a.defaultDays) await boardApi.saveNoteDays(id, a.days);
 }
 
 export interface AssignInput {

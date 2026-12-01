@@ -22,9 +22,11 @@ export const MEDIA_MAX_ITEMS = 20;
 export const MEDIA_AREA_MAX = 120;
 export const MEDIA_NOTE_MAX = 500;
 
-/** Photos are shrunk on the phone first; a minute of phone video fits under the video cap (a Worker body is up to 100 MB). */
+/** Photos are shrunk on the phone first. A video over the single-request size goes up in parts (see routes/renovationBetaMediaUpload.ts). */
 export const MEDIA_IMAGE_MAX_BYTES = 15 * 1024 * 1024;
-export const MEDIA_VIDEO_MAX_BYTES = 95 * 1024 * 1024;
+export const MEDIA_VIDEO_MAX_BYTES = 500 * 1024 * 1024;
+export const MEDIA_VIDEO_SINGLE_MAX_BYTES = 95 * 1024 * 1024;
+export const MEDIA_PART_BYTES = 32 * 1024 * 1024;
 
 export const MEDIA_TYPES: Readonly<Record<string, string>> = {
   "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif", "image/heic": "heic", "image/heif": "heif",
@@ -46,7 +48,22 @@ export function mediaKindOf(mime: string | null | undefined, name?: string | nul
 /** The size cap for a type, or null when the type is not taken. */
 export function mediaCap(mime: string): number | null {
   if (!MEDIA_TYPES[mime]) return null;
-  return mime.startsWith("video/") ? MEDIA_VIDEO_MAX_BYTES : MEDIA_IMAGE_MAX_BYTES;
+  return mime.startsWith("video/") ? MEDIA_VIDEO_SINGLE_MAX_BYTES : MEDIA_IMAGE_MAX_BYTES;
+}
+
+export function mediaPartCount(sizeBytes: number): number {
+  return Math.ceil(sizeBytes / MEDIA_PART_BYTES);
+}
+
+export function videoUploadRefusal(mime: string, sizeBytes: number): { error: string; message: string; status: 400 | 413 | 415 } | null {
+  if (!mime.startsWith("video/") || !MEDIA_TYPES[mime]) return { error: "bad_type", message: "Add a video (MP4, MOV or WebM).", status: 415 };
+  if (!Number.isSafeInteger(sizeBytes) || sizeBytes <= 0) return { error: "bad_size", message: "The video arrived without its size. Try again.", status: 400 };
+  if (sizeBytes > MEDIA_VIDEO_MAX_BYTES) return { error: "too_large", message: `A video can be up to ${MEDIA_VIDEO_MAX_BYTES / 1024 / 1024} MB.`, status: 413 };
+  return null;
+}
+
+export function videoUploadKeyOk(key: string, projectId: number): boolean {
+  return key.startsWith(`renovation/${projectId}/`) && /^renovation\/\d+\/video-\d+-[0-9a-f]{8}\.(mp4|mov|webm|3gp)$/.test(key);
 }
 
 export type MediaTarget =

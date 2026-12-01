@@ -38,6 +38,7 @@ function list<T>(x: unknown): T[] {
 
 interface DesignRow {
   project_id: number; measured_on: string | null; appointments: unknown; works: unknown; files: unknown; notes: unknown; reviews: unknown;
+  skipped_3d_on: string | null; skipped_2d_on: string | null;
 }
 interface LineRow {
   project_id: number; id: string; item_code: string | null; item_group: string | null; variants: Record<string, unknown> | null;
@@ -60,8 +61,9 @@ const DESIGN_SQL = `
                    'closedOn', (n.closed_at AT TIME ZONE '${MYT}')::date::text)), '[]'::json)
             FROM project_design_notes n WHERE n.project_id = p.id) AS notes,
          (SELECT coalesce(json_agg(json_build_object('fileId', r.file_id::int, 'approvedOn', r.approved_on::text)), '[]'::json)
-            FROM project_design_file_reviews r WHERE r.project_id = p.id) AS reviews
-    FROM projects p WHERE p.id IN ${IN_PROJECTS}`;
+            FROM project_design_file_reviews r WHERE r.project_id = p.id) AS reviews,
+         bd.skipped_3d_on::text AS skipped_3d_on, bd.skipped_2d_on::text AS skipped_2d_on
+    FROM projects p LEFT JOIN project_beta_design bd ON bd.project_id = p.id WHERE p.id IN ${IN_PROJECTS}`;
 
 /** Every live line of the projects' live sales orders, with its catalog category and what was delivered (the project SO
     tab's reading: delivery orders not draft or cancelled, less delivery returns). */
@@ -173,6 +175,7 @@ export async function loadStageInputs(db: Db, projects: readonly ProjectRow[], p
       files: list<StageFile>(d?.files).map((f) => ({ ...f, id: Number(f.id), version: Number(f.version) })),
       notes: list<StageNote>(d?.notes).map((n) => ({ ...n, id: Number(n.id) })),
       reviews: list<StageReview>(d?.reviews).map((r) => ({ ...r, fileId: Number(r.fileId) })),
+      skipped: d ? { "3d": d.skipped_3d_on, "2d": d.skipped_2d_on } : undefined,
       variants: { lines: mine.length, missing },
       voCount: voBy.get(p.id) ?? 0,
       categories,

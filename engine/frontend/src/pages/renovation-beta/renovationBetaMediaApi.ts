@@ -47,13 +47,13 @@ export interface UploadedMedia { key: string; name: string; mime: string; size: 
 
 const baseUrl = (import.meta.env.VITE_API_URL as string) || (import.meta.env.PROD ? "" : "https://conts-scm-engine.invalid");
 
-function xhrUpload(path: string, body: Blob, mime: string, onProgress?: (f: number) => void): Promise<{ key: string }> {
+function xhrSend(method: "POST" | "PUT", path: string, body: Blob, mime: string, onProgress?: (f: number) => void): Promise<Record<string, unknown>> {
   const token = readAuthToken();
   if (!token) return Promise.reject(new Error("Your session has expired. Please sign in again."));
   const pass = readAuthPass();
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", `${baseUrl}${path}`);
+    xhr.open(method, `${baseUrl}${path}`);
     xhr.setRequestHeader("authorization", `Bearer ${token}`);
     if (pass) xhr.setRequestHeader("x-session-pass", pass);
     for (const [k, v] of Object.entries(companyHeader())) xhr.setRequestHeader(k, v);
@@ -62,7 +62,7 @@ function xhrUpload(path: string, body: Blob, mime: string, onProgress?: (f: numb
     xhr.onload = () => {
       let json: Record<string, unknown> = {};
       try { json = JSON.parse(xhr.responseText) as Record<string, unknown>; } catch { /* plain text */ }
-      if (xhr.status >= 200 && xhr.status < 300 && typeof json.key === "string") resolve({ key: json.key });
+      if (xhr.status >= 200 && xhr.status < 300) resolve(json);
       else reject(new Error(String(json.message ?? json.error ?? `Upload failed (${xhr.status}).`)));
     };
     xhr.onerror = () => reject(new Error("The upload did not reach the server. Check the connection and try again."));
@@ -70,12 +70,62 @@ function xhrUpload(path: string, body: Blob, mime: string, onProgress?: (f: numb
   });
 }
 
+async function xhrUpload(path: string, body: Blob, mime: string, onProgress?: (f: number) => void): Promise<{ key: string }> {
+  const json = await xhrSend("POST", path, body, mime, onProgress);
+  if (typeof json.key !== "string") throw new Error("Upload failed.");
+  return { key: json.key };
+}
+
+export const VIDEO_SINGLE_REQUEST_MAX_BYTES = 90 * 1024 * 1024;
+const PART_ATTEMPTS = 3;
+
+interface VideoUploadStart { key: string; uploadId: string; partSizeBytes: number; partCount: number }
+interface VideoUploadPart { partNumber: number; etag: string }
+
+async function sendVideoPart(basePath: string, start: VideoUploadStart, partNumber: number, chunk: Blob, mime: string, onProgress: (f: number) => void): Promise<VideoUploadPart> {
+  const query = `key=${encodeURIComponent(start.key)}&uploadId=${encodeURIComponent(start.uploadId)}&part=${partNumber}`;
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < PART_ATTEMPTS; attempt++) {
+    try {
+      const json = await xhrSend("PUT", `${basePath}/part?${query}`, chunk, mime, onProgress);
+      if (typeof json.etag !== "string") throw new Error("A part of the video did not save.");
+      return { partNumber, etag: json.etag };
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("A part of the video did not save.");
+}
+
+/** A large video, in parts, into the project's store. With a recordId it also becomes a file of that site measure record. */
+async function uploadVideoInParts(projectId: number, file: File, mime: string, recordId: number | null, onProgress?: (f: number) => void): Promise<{ key: string }> {
+  const basePath = `/api/beta/projects/${projectId}/media-upload`;
+  const start = await api.post<VideoUploadStart>(basePath, { mime, size: file.size });
+  const parts: VideoUploadPart[] = [];
+  try {
+    for (let index = 0; index < start.partCount; index++) {
+      const chunk = file.slice(index * start.partSizeBytes, (index + 1) * start.partSizeBytes);
+      parts.push(await sendVideoPart(basePath, start, index + 1, chunk, mime, (fraction) => {
+        onProgress?.((index * start.partSizeBytes + fraction * chunk.size) / file.size);
+      }));
+    }
+    const done = await api.post<{ key: string }>(`${basePath}/complete`, { key: start.key, uploadId: start.uploadId, parts, size: file.size, mime, name: file.name, recordId });
+    onProgress?.(1);
+    return { key: done.key };
+  } catch (error) {
+    await api.post(`${basePath}/abort`, { key: start.key, uploadId: start.uploadId }).catch(() => undefined);
+    throw error;
+  }
+}
+
 /** One photo or video into the project's store; the key it was saved under. */
 export async function uploadProjectMedia(projectId: number, kind: string, file: File, onProgress?: (f: number) => void): Promise<UploadedMedia> {
   const mime = fileMime(file);
   const path = `/api/renovation/${projectId}/files?kind=${encodeURIComponent(kind)}`;
   if (mime.startsWith("video/")) {
-    const { key } = await xhrUpload(path, file, mime, onProgress);
+    const { key } = file.size > VIDEO_SINGLE_REQUEST_MAX_BYTES
+      ? await uploadVideoInParts(projectId, file, mime, null, onProgress)
+      : await xhrUpload(path, file, mime, onProgress);
     return { key, name: file.name, mime, size: file.size };
   }
   const jpeg = await toUploadableImage(file);
@@ -90,7 +140,11 @@ export async function uploadProjectMedia(projectId: number, kind: string, file: 
 export async function uploadMeasureFile(projectId: number, recordId: number, file: File): Promise<void> {
   const mime = fileMime(file);
   const path = `/api/renovation/${projectId}/site-measures/${recordId}/files?fileName=${encodeURIComponent(file.name)}`;
-  if (mime.startsWith("video/")) { await xhrUpload(path, file, mime); return; }
+  if (mime.startsWith("video/")) {
+    if (file.size > VIDEO_SINGLE_REQUEST_MAX_BYTES) await uploadVideoInParts(projectId, file, mime, recordId);
+    else await xhrUpload(path, file, mime);
+    return;
+  }
   const jpeg = await toUploadableImage(file);
   const small = (await prepareImageForUpload(jpeg)).file;
   await api.postBinary<{ id: number }>(path, small, small.type || jpeg.type || "image/jpeg");

@@ -27,6 +27,10 @@ vi.mock("../../auth/AuthContext", () => ({ useAuth: () => ({ can: () => true, pa
 import { DialogProvider } from "../../hooks/useDialog";
 import { RenovationBetaWorkspace } from "./RenovationBetaWorkspace";
 
+window.matchMedia = ((query: string) => ({
+  matches: false, media: query, addEventListener: () => undefined, removeEventListener: () => undefined,
+})) as unknown as typeof window.matchMedia;
+
 const day = (offset: number): string => new Date(Date.now() + 8 * 3600e3 + offset * 86_400_000).toISOString().slice(0, 10);
 
 const task = (id: number, status: string, label: string, planned_start: string, planned_end: string, extra: Record<string, unknown> = {}): unknown => ({
@@ -325,7 +329,7 @@ describe("Beta project workspace", () => {
     expect(within(area).getAllByRole("option").map((o) => o.textContent)).toEqual(["Choose the area", "Kitchen", "Master bedroom", "Other..."]);
     fireEvent.change(area, { target: { value: "__other__" } });
     expect(within(form).getByRole("textbox", { name: "Area, other" })).toBeTruthy();
-    expect(within(form).getByText(/videos up to 95 MB/)).toBeTruthy();
+    expect(within(form).getByText(/videos up to 500 MB/)).toBeTruthy();
   });
 
   it("shows each delivery order and goods receipt on its own tab, with its photos", async () => {

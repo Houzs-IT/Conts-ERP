@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { activityText, plainEntry, plainWords, taskCodeLabel } from "./timeline";
 import {
-  MEDIA_VIDEO_MAX_BYTES, cleanMediaList, mediaActivityText, mediaCap, mediaKindOf, mediaRowsJson, metaOf, parseTarget, sortPhotos, targetCode,
+  MEDIA_VIDEO_MAX_BYTES, MEDIA_VIDEO_SINGLE_MAX_BYTES, cleanMediaList, mediaActivityText, mediaCap, mediaKindOf, mediaRowsJson, metaOf, parseTarget, sortPhotos, targetCode,
   type ProjectPhoto,
 } from "./betaMedia";
 import { CLIENT_LINE_ROOM, loadClientItems } from "./betaVoPo";
@@ -94,7 +94,7 @@ describe("Photos and videos without a document", () => {
     expect(cleanMediaList([{ key: "renovation/99/../x.jpg", mime: "image/jpeg" }], 99).ok).toBe(false);
     expect(cleanMediaList([{ key: "renovation/99/x.exe", mime: "application/x-msdownload" }], 99).ok).toBe(false);
     expect(cleanMediaList(Array.from({ length: 21 }, (_, i) => ({ key: `renovation/99/${i}.jpg`, mime: "image/jpeg" })), 99).ok).toBe(false);
-    expect(mediaCap("video/quicktime")).toBe(MEDIA_VIDEO_MAX_BYTES);
+    expect(mediaCap("video/quicktime")).toBe(MEDIA_VIDEO_SINGLE_MAX_BYTES);
     expect(mediaCap("application/pdf")).toBeNull();
   });
 
