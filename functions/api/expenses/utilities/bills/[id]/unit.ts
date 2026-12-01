@@ -32,8 +32,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   if (!to) return fail('VALIDATION', 'Pick the unit the bill belongs to.', 422, { unitId: 'Pick a unit.' });
 
   const cur = await one<{ unit_id: string; category: string; incurred_on: string; deduct_month: string; reference: string | null; description: string | null; charge_to: string;
-    payment_request_id: string | null; receipt_document_id: string | null }>(env,
-    `SELECT unit_id, category, left(incurred_on::text, 10) AS incurred_on, deduct_month, reference, description, charge_to, payment_request_id, receipt_document_id FROM expenses WHERE id = ?`, id);
+    payment_request_id: string | null; receipt_document_id: string | null; created_at: string }>(env,
+    `SELECT unit_id, category, left(incurred_on::text, 10) AS incurred_on, deduct_month, reference, description, charge_to, payment_request_id, receipt_document_id, created_at FROM expenses WHERE id = ?`, id);
   if (!cur || !isUtility(cur.category)) return fail('NOT_FOUND', 'That utility bill no longer exists.', 404);
   /* A bill split across units (chew, 25 Nov 2026) changes as a whole: undo the split (DELETE .../split), change it, split it again. */
   if (await one(env, 'SELECT 1 AS x FROM expenses WHERE split_of = ? OR (id = ? AND split_of IS NOT NULL) LIMIT 1', id, id)) return fail('SPLIT', 'This bill is split with other units. Undo the split first.', 409);
@@ -55,7 +55,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   const there = await one(env, `SELECT 1 AS x FROM expenses WHERE unit_id = ? AND category = ? AND coalesce(reference, '') = coalesce(?, '') AND incurred_on >= ? AND incurred_on <= ? AND id <> ? LIMIT 1`,
     to, cur.category, cur.reference, `${month}-01`, lastDay(month), id);
   if (there) return fail('ALREADY_RECORDED', `${await unitLabel(env, to)} already has this bill for that month.`, 409, { unitId: 'Already has this bill.' });
-  const { deductMonth, rolled } = await utilityDeduction(env, to, cur.incurred_on);
+  const { deductMonth, rolled } = await utilityDeduction(env, to, cur.incurred_on, cur.created_at);
 
   // The request first: the engine refuses once a voucher or an AP invoice is on it, and then nothing here changes.
   const state = cur.payment_request_id ? await requestState(env, cur.payment_request_id) : null;

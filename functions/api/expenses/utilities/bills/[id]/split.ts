@@ -8,13 +8,13 @@ import { keptCostProblem, unitLabel } from '../../../../../_lib/lockGuards';
 const lastDay = (ym: string) => { const [y, m] = ym.split('-').map(Number); return new Date(Date.UTC(y!, m!, 0)).toISOString().slice(0, 10); };
 const NOTE = /, RM [\d,]+\.\d{2} of a RM [\d,]+\.\d{2} bill shared with .*$/;
 
-type Cur = { id: string; unit_id: string; category: string; reference: string | null; amount: number; incurred_on: string; deduct_month: string; description: string | null;
+type Cur = { id: string; unit_id: string; category: string; reference: string | null; amount: number; incurred_on: string; deduct_month: string; description: string | null; created_at: string;
   owner_paid: boolean; record_only: boolean; payment_request_id: string | null; payment_request_no: string | null; receipt_document_id: string | null; split_of: string | null;
   scan_id: string | null; bill_sen: number | null; parts: number };
 
 async function load(env: Env, id: string): Promise<Cur | null> {
   return one<Cur>(env, `
-    SELECT e.id, e.unit_id, e.category, e.reference, e.amount, left(e.incurred_on::text, 10) AS incurred_on, e.deduct_month, e.description,
+    SELECT e.id, e.unit_id, e.category, e.reference, e.amount, left(e.incurred_on::text, 10) AS incurred_on, e.deduct_month, e.description, e.created_at,
            coalesce(e.owner_paid, false) AS owner_paid, coalesce(e.record_only, false) AS record_only, e.payment_request_id, e.payment_request_no,
            e.receipt_document_id, e.split_of, s.id AS scan_id, s.bill_sen,
            (SELECT count(*)::int FROM expenses x WHERE x.split_of = e.id) AS parts
@@ -93,7 +93,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   const note = (unitId: string, sen: number) => `, ${rmText(sen)} of a ${rmText(whole)} bill shared with ${units.filter(u => u !== unitId).map(u => labels.get(u)).join(', ')}`;
   const base = (cur.description ?? 'Utility bill').replace(NOTE, '');
   const at = nowIso();
-  const deductions = await Promise.all(shares.map(x => utilityDeduction(env, x.unitId, cur.incurred_on)));
+  const deductions = await Promise.all(shares.map(x => utilityDeduction(env, x.unitId, cur.incurred_on, cur.created_at)));
   const made: string[] = [];
   await transaction(env, async tx => {
     for (const [i, x] of shares.entries()) {

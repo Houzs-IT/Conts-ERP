@@ -43,7 +43,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   if (b.paidAt !== undefined && b.paidAt !== null && b.paidAt !== '' && !isIsoDate(String(b.paidAt))) fields.paidAt = 'Pick the day the bill was paid, or leave it empty.';
   if (Object.keys(fields).length) return fail('VALIDATION', 'Check the highlighted fields.', 422, fields);
 
-  const cur = await one<any>(env, 'SELECT id, unit_id, category, amount, incurred_on, deduct_month, rolled, description, reference, charge_to, receipt_document_id FROM expenses WHERE id = ?', id);
+  const cur = await one<any>(env, 'SELECT id, unit_id, category, amount, incurred_on, deduct_month, rolled, description, reference, charge_to, receipt_document_id, created_at FROM expenses WHERE id = ?', id);
   if (!cur) return fail('NOT_FOUND', 'That expense no longer exists.', 404);
   if (b.receiptDocumentId !== undefined && !(await one(env, "SELECT 1 AS x FROM documents WHERE id = ? AND kind = 'receipt' AND (unit_id IS NULL OR unit_id = ?)", b.receiptDocumentId, cur.unit_id))) {
     return fail('VALIDATION', 'That receipt was not found. Upload it again.', 422, { receipt: 'Upload the receipt again.' });
@@ -71,7 +71,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   if (await isExpenseLocked(env, cur)) return fail('PERIOD_LOCKED', 'The owner statement for that month is final, so this expense is locked.', 409);
   // A utility bill's statement follows its date: its own month, or the next open one when that month is final.
   const category = b.category ?? cur.category, day = b.incurredOn ?? cur.incurred_on;
-  const deduction = isUtility(category) && (b.incurredOn !== undefined || b.category !== undefined) ? await utilityDeduction(env, cur.unit_id, day) : null;
+  const deduction = isUtility(category) && (b.incurredOn !== undefined || b.category !== undefined) ? await utilityDeduction(env, cur.unit_id, day, cur.created_at) : null;
   if (!deduction && b.incurredOn && await isPeriodLocked(env, cur.unit_id, b.incurredOn)) return fail('PERIOD_LOCKED', 'That month\'s owner statement is already final.', 409, { incurredOn: 'This period is locked.' });
 
   const { expenseThreshold } = await approvalSettings(env);

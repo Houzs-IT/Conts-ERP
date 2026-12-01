@@ -353,12 +353,12 @@ const EXECUTE: Record<ApprovalKind, Executor> = {
   /** A new expense, or a change raising one above the threshold (functions/api/expenses). The month must still be open. */
   async expense(tx, p, c) {
     if (p.op === 'update') {
-      const cur = await one<any>(tx, 'SELECT id, unit_id, category, amount, incurred_on, deduct_month, charge_to FROM expenses WHERE id = ?', p.expenseId);
+      const cur = await one<any>(tx, 'SELECT id, unit_id, category, amount, incurred_on, deduct_month, charge_to, created_at FROM expenses WHERE id = ?', p.expenseId);
       if (!cur) throw new ApprovalRefused('NOT_FOUND', 'The expense no longer exists.', 404);
       const d = p.changes ?? {};
       if (await isExpenseLocked(tx, cur)) throw new ApprovalRefused('PERIOD_LOCKED', 'That month\'s owner statement is now final, so the expense cannot change.');
       // A utility bill moved to another month goes on that month's statement, or the next open one.
-      const deduction = isUtility(d.category ?? cur.category) && (d.incurredOn || d.category) ? await utilityDeduction(tx, cur.unit_id, d.incurredOn ?? cur.incurred_on) : null;
+      const deduction = isUtility(d.category ?? cur.category) && (d.incurredOn || d.category) ? await utilityDeduction(tx, cur.unit_id, d.incurredOn ?? cur.incurred_on, cur.created_at) : null;
       if (!deduction && d.incurredOn && await isPeriodLocked(tx, cur.unit_id, d.incurredOn)) throw new ApprovalRefused('PERIOD_LOCKED', 'That month\'s owner statement is now final, so the expense cannot change.');
       await run(tx, `UPDATE expenses SET category = COALESCE(?, category), description = COALESCE(?, description), amount = COALESCE(?, amount),
         incurred_on = COALESCE(?, incurred_on), reference = COALESCE(?, reference), charge_to = COALESCE(?, charge_to),

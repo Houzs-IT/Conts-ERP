@@ -9,3 +9,15 @@ export function firstOpenMonth(billMonth: string, finalMonths: ReadonlySet<strin
   }
   return m;
 }
+
+/** The month a utility bill is charged to its owner (chew, 30 Nov 2026: a bill sometimes comes in late). The owner workbook
+ *  charged a bill in the month it came in and was paid, so a bill recorded after its own month is charged in the month
+ *  it is recorded (a late bill), and one recorded in or before its own month in its own month; then the first month
+ *  from there that is not final or locked (firstOpenMonth). A late bill and that month's own bill both go on that
+ *  month's statement, each once: a bill is still recorded once per account and bill month. */
+export function chargeMonth(billMonth: string, recordedMonth: string, closedMonths: ReadonlySet<string>): string {
+  return firstOpenMonth(recordedMonth > billMonth ? recordedMonth : billMonth, closedMonths);
+}
+
+/** The month (YYYY-MM) of a moment in Malaysia (UTC+8): the month a bill is recorded in. */
+export const mytMonth = (at: number = Date.now()): string => new Date(at + 8 * 3600e3).toISOString().slice(0, 7);
