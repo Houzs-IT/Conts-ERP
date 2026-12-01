@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { DocLine, DocSection } from '../../lib/renovation/api';
-import { blockFromQuote, grossSen, partyFromBlock, qtyFields, quotationLines, sectionsFromForm, seedQuoteForm } from './renovationQuotationForm';
+import { blockFromQuote, grossSen, packageIntoForm, partyFromBlock, qtyFields, quotationLines, sectionsFromForm, seedQuoteForm } from './renovationQuotationForm';
 
 const line = (p: Partial<DocLine> = {}): DocLine => ({
   kind: 'ITEM', room: '', itemCode: 'RN-DESIGN', description: 'Design fee', qty: 2, measure: null, measureUom: null, uom: 'UNIT', unitPriceSen: 10000, listPriceSen: 12000,
@@ -73,5 +73,34 @@ describe('a saved quotation on the sales order detail page', () => {
     expect(rows.map((r) => [r.item_code, r.total_sen])).toEqual([['RENO-ADJUST', 500000], ['RN-DESIGN', 0], ['RN-DESIGN', 18000]]);
     expect(rooms.order).toEqual(['PACKAGE', 'Common area']);
     expect(rows[2].discount_sen).toBe(2000);
+  });
+});
+
+describe('a package or kit added on the sales order form', () => {
+  const add = (sections: DocSection[], rooms: string[], fallbackRoom: string) => {
+    let ridCount = 0;
+    return packageIntoForm(sections, rooms, fallbackRoom, () => `p${ridCount += 1}`);
+  };
+
+  test('an area named like an existing room joins that room, a new area becomes a new room', () => {
+    const out = add([section('living', [line()]), section('Master bedroom', [line({ itemCode: 'RN-BED' })])], ['LIVING'], '');
+    expect(out.rooms).toEqual(['LIVING', 'Master bedroom']);
+    expect(out.lineRoom).toEqual({ p1: 'LIVING', p2: 'Master bedroom' });
+  });
+
+  test('a kit with no area goes to the fallback room, or Common area when there is none', () => {
+    expect(add([section('', [line()])], ['Kitchen'], 'Kitchen').lineRoom).toEqual({ p1: 'Kitchen' });
+    expect(add([section('', [line()])], [], '').rooms).toEqual(['Common area']);
+  });
+
+  test('each line keeps its package link and SLA days, drops the VO flag and lines with no product', () => {
+    const out = add([section('A', [
+      line({ fromPackageId: 'pkg-1', processingAfterDays: 3, deliveryAfterDays: 7, voChange: 'ADD' }),
+      line({ kind: 'TEXT', itemCode: null, description: 'Note' }),
+    ])], [], '');
+    expect(out.lines).toHaveLength(1);
+    expect(out.sourceLines.p1).toMatchObject({ fromPackageId: 'pkg-1', processingAfterDays: 3, deliveryAfterDays: 7, supplierId: 'sup-1', voChange: null });
+    const saved = sectionsFromForm(out.rooms, out.lines, out.lineRoom, { lines: out.sourceLines, openedDiscountSen: {}, rooms: {} });
+    expect(saved[0].lines[0]).toMatchObject({ fromPackageId: 'pkg-1', processingAfterDays: 3, voChange: null, discountBp: 0 });
   });
 });
