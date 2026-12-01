@@ -1,5 +1,30 @@
 import { describe, expect, it } from "vitest";
-import { instalmentRows, nextInstalmentSen, toCollectSen } from "./renovationSoInstalments";
+import { findMatchingTerm, instalmentRows, nextInstalmentSen, toCollectSen } from "./renovationSoInstalments";
+import type { Instalment, TermTemplate } from "../../lib/renovation/api";
+
+const termTemplate = (id: string, splits: Array<[string, number]>): TermTemplate => ({
+  id, kind: "CUSTOMER", name: id, brandId: null, isDefault: false, active: true,
+  lines: splits.map(([label, pctBp], index) => ({ seq: index + 1, label, pctBp, description: "", stageCode: null, trigger: "stage_start", payableOn: null })),
+});
+const instalment = (label: string, pctBp: number, seq: number): Instalment => ({ seq, label, pctBp, description: "", stageCode: null, trigger: "stage_start" });
+
+describe("findMatchingTerm", () => {
+  const templates = [termTemplate("a", [["Deposit", 3000], ["Final", 7000]]), termTemplate("b", [["Deposit", 5000], ["Final", 5000]])];
+  it("matches by percentages and labels, ignoring case and spaces", () => {
+    const rows = [instalment(" deposit ", 5000, 1), instalment("FINAL", 5000, 2)];
+    expect(findMatchingTerm(rows, templates)?.id).toBe("b");
+  });
+  it("is undefined when a percentage was edited", () => {
+    expect(findMatchingTerm([instalment("Deposit", 3000, 1), instalment("Final", 6500, 2)], templates)).toBeUndefined();
+  });
+  it("is undefined when a label was edited or a row added", () => {
+    expect(findMatchingTerm([instalment("Booking", 3000, 1), instalment("Final", 7000, 2)], templates)).toBeUndefined();
+    expect(findMatchingTerm([instalment("Deposit", 3000, 1), instalment("Final", 7000, 2), instalment("Extra", 0, 3)], templates)).toBeUndefined();
+  });
+  it("is undefined for no rows", () => {
+    expect(findMatchingTerm([], templates)).toBeUndefined();
+  });
+});
 
 const view = (orderPaidSen = 0, orderWaitingSen = 0, invoicePaidSen = 0) => ({
   receivedSen: orderPaidSen + invoicePaidSen, orderPaidSen, orderWaitingSen, waitingSen: orderWaitingSen, revisedContractSen: 100_000,

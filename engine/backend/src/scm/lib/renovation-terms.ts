@@ -1,9 +1,9 @@
 /* Payment-term templates (customer and PO) and brand letterhead profiles. */
 
 import { z } from 'zod';
-import { auditEntity, refuse, type RenoDb } from './renovation-db';
+import { auditEntity, auditSo, refuse, type RenoDb } from './renovation-db';
 import type { RenoActor } from './renovation-quotation';
-import { INSTALMENT_TRIGGERS, PO_PAYABLE_ON } from './renovation-validate';
+import { INSTALMENT_TRIGGERS, PO_PAYABLE_ON, type NormInstalment } from './renovation-validate';
 import { instalmentPctError } from '../shared/renovation-money';
 import { isStageKey } from '../shared/renovation-stages';
 import { instalmentsFromTerms } from './renovation-quotation';
@@ -140,5 +140,37 @@ export async function applyTermsToContract(db: RenoDb, companyId: number, soDocN
   if (!rows.length) throw refuse(422, 'empty_terms', 'That payment-term template has no instalments.');
   await db.q(`delete from scm.reno_doc_instalments where so_doc_no = $1`, [soDocNo]);
   await insertInstalments(db, { kind: 'so', id: soDocNo }, rows, companyId);
+  return { soDocNo, instalments: rows.length };
+}
+
+type SplitRow = { label: string; pctBp: number };
+type SplitTemplate = { lines: SplitRow[] };
+
+const normaliseSplitLabel = (label: string) => label.trim().toLowerCase();
+
+export function matchesTermTemplate(rows: SplitRow[], templates: SplitTemplate[]): boolean {
+  return templates.some((template) => template.lines.length === rows.length
+    && template.lines.every((line, index) => line.pctBp === rows[index].pctBp && normaliseSplitLabel(line.label) === normaliseSplitLabel(rows[index].label)));
+}
+
+async function matchesActiveCustomerTemplate(db: RenoDb, companyId: number, rows: NormInstalment[]): Promise<boolean> {
+  const templates = await listTermTemplates(db, companyId, 'CUSTOMER');
+  const orderedRows = [...rows].sort((left, right) => left.seq - right.seq);
+  return matchesTermTemplate(orderedRows, templates.filter((template) => template.active));
+}
+
+export async function setContractInstalments(db: RenoDb, actor: RenoActor, soDocNo: string, rows: NormInstalment[], allowCustom = true): Promise<{ soDocNo: string; instalments: number }> {
+  const so = await db.q<{ doc_no: string }>(
+    `select doc_no from scm.mfg_sales_orders where doc_no = $1 and company_id = $2 and status::text <> 'CANCELLED'`, [soDocNo, actor.companyId]);
+  if (!so.length) throw refuse(404, 'not_found', `${soDocNo} is not a live sales order.`);
+  const billed = await db.q<{ n: number }>(`select count(*)::int as n from scm.reno_instalment_bills where so_doc_no = $1`, [soDocNo]);
+  if (Number(billed[0]?.n ?? 0) > 0) throw refuse(409, 'already_billed', `${soDocNo} has instalments billed already; its payment terms can no longer change.`);
+  if (!rows.length) throw refuse(422, 'empty_terms', 'Add at least one instalment.');
+  if (!allowCustom && !(await matchesActiveCustomerTemplate(db, actor.companyId, rows))) {
+    throw refuse(403, 'custom_terms_forbidden', 'Only someone with the "scm.renovation.terms" permission can set a custom payment split. Pick a payment term instead.');
+  }
+  await db.q(`delete from scm.reno_doc_instalments where so_doc_no = $1`, [soDocNo]);
+  await insertInstalments(db, { kind: 'so', id: soDocNo }, rows, actor.companyId);
+  await auditSo(db, { companyId: actor.companyId, docNo: soDocNo, action: 'UPDATE', actorName: actor.name, note: `Payment terms set to ${rows.length} instalments` });
   return { soDocNo, instalments: rows.length };
 }

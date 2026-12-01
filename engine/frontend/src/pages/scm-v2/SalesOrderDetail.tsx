@@ -46,7 +46,7 @@ import { roomOrdered } from '../../vendor/scm/lib/so-print-rooms';
 import { addLineHref } from '../../vendor/scm/lib/add-line-handoff';
 import { RenovationSoOrderInfo } from './RenovationSoOrderInfo';
 import { SoAreaLines, SoLinesViewToggle, type SoLinesView } from './renovationSoAreaLines';
-import { SoInstalments, instalmentRows, nextInstalmentSen, paymentSlots, useSoInstalments } from './renovationSoInstalments';
+import { SoInstalments, SoInstalmentsEdit, instalmentRows, nextInstalmentSen, paymentSlots, useSoInstalments } from './renovationSoInstalments';
 import { ContractQuickLinks, ContractSections, InstalmentBillDialog } from '../renovation/RenovationSalesOrder';
 import { useBrands, useContract } from '../../lib/renovation/api';
 import { SPEC_LOCKED_NOTE } from '../renovation-beta/renovationBetaLines';
@@ -812,6 +812,7 @@ export const SalesOrderDetail = () => {
   const contractQ = useContract(header?.so_kind === 'RENOVATION' ? docNo : undefined);
   const brandsQ = useBrands();
   const [billingId, setBillingId] = useState<string | null>(null);
+  const [isEditingInstalments, setIsEditingInstalments] = useState(false);
   /* Every salesperson bills their own contracts (chew, 21 Nov 2026): scm.renovation.bill_own, which the bill route holds
      to the orders in their sales scope; this page only opens for an order they may see. */
   const canBill = (can('scm.renovation.bill') || can('scm.renovation.bill_own')) && ['RENO_CONFIRMED', 'RENO_IN_PROGRESS', 'RENO_COMPLETED'].includes(contractQ.data?.status ?? '');
@@ -2131,6 +2132,9 @@ export const SalesOrderDetail = () => {
      payments are view-only until the operator opts in here, and a DRAFT skips
      the toggle because it is never confirmed. Page Edit mode still counts as
      opting in, so the existing flow on an unlocked SO is untouched. */
+  const canEditInstalments = printLayoutState.renoMode && !isCancelled && instalmentsQ.data !== undefined
+    && !instalmentsQ.data.instalments.some((instalment) => instalment.bill)
+    && (can('scm.renovation.terms') || can('scm.renovation.quote'));
   const canOfferPayEdit  = !migratedLocked && !isDraftSo && !isCancelled && !isEditing;
   const canEditPayments  = !migratedLocked && (isDraftSo || (!isCancelled && (isEditing || payEditing)));
 
@@ -2879,11 +2883,18 @@ export const SalesOrderDetail = () => {
               nextAmountSen={instalments.length > 0
                 ? (paid) => nextInstalmentSen(instalments, Math.max(paid - waitingRecordedSen, instalmentsQ.data?.receivedSen ?? 0))
                 : undefined}
-              aboveRows={<SoInstalments
-                rows={instalments.length > 0 ? instalments : instalmentsQ.data ? paymentSlots(printPaymentsQ.data ?? []) : []}
-                money={(sen) => fmtMoney(sen, header.currency)}
-                onBill={canBill ? setBillingId : undefined}
-                onPrintInvoice={instalments.length > 0 ? (id) => { void printInstalmentInvoice(id); } : undefined} />}
+              aboveRows={<>
+                {canEditInstalments && (isEditingInstalments
+                  ? <SoInstalmentsEdit docNo={header.doc_no} view={instalmentsQ.data} totalSen={instalmentsQ.data?.revisedContractSen ?? 0}
+                      canCustomise={can('scm.renovation.terms')} onClose={() => setIsEditingInstalments(false)}
+                      onError={(message) => { void notify({ title: 'Payment percentages did not save', body: message, tone: 'error' }); }} />
+                  : <div className="mb-2 flex justify-end"><Button variant="secondary" className="min-h-11 md:h-7 md:min-h-0" onClick={() => setIsEditingInstalments(true)}>Change payment term</Button></div>)}
+                {!isEditingInstalments && <SoInstalments
+                  rows={instalments.length > 0 ? instalments : instalmentsQ.data ? paymentSlots(printPaymentsQ.data ?? []) : []}
+                  money={(sen) => fmtMoney(sen, header.currency)}
+                  onBill={canBill ? setBillingId : undefined}
+                  onPrintInvoice={instalments.length > 0 ? (id) => { void printInstalmentInvoice(id); } : undefined} />}
+              </>}
               headerAction={canOfferPayEdit ? (
                 <Button variant="secondary" onClick={() => { void togglePayEditing(); }} icon={<Wallet size={14} />}>
                   {payEditing ? 'Done' : 'Collect payment'}

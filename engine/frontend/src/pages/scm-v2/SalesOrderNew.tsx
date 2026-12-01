@@ -135,13 +135,13 @@ import { CustomerBlock } from '../projects/renovation/CustomerBlock';
 import { RenovationSoRooms, roomLayoutKey, roomLayoutOf } from './RenovationSoRooms';
 import { autoRoomsPlan, moveKeyNear, placeRows } from '../renovation/roomSections';
 import {
-  instalmentsForSave, refusalOf, renoSend, sectionsForSave, useBrands, useQuotation, useRenoMutation, useTemplates, useTerms,
+  instalmentsForSave, instalmentsFromTermLines, refusalOf, renoSend, saveSoInstalments, sectionsForSave, useBrands, useQuotation, useRenoMutation, useTemplates, useTerms,
   type DocHeader, type Instalment,
 } from '../../lib/renovation/api';
 import { headerFromParty } from '../renovation/QuotationCustomerCard';
 import { QuotationCards, QuotationNotices } from './renovationQuotationChrome';
 import { blockFromQuote, grossSen, packageIntoForm, partyFromBlock, sectionsFromForm, seedQuoteForm, soFieldsFromBlock, type QuoteSources } from './renovationQuotationForm';
-import { SoInstalments } from './renovationSoInstalments';
+import { PaymentTermPicker } from './renovationSoInstalments';
 import { PackageConfirmDialog, PackagePickerDialog, type PackageAdd } from '../renovation/renovationPackagePick';
 import { soInfoApi, useSoInfoLists, useSoRooms } from '../projects/renovation/customerPropertyApi';
 import {
@@ -338,6 +338,11 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
   const [packageIdToConfirm, setPackageIdToConfirm] = useState<string | null>(null);
   const [quoteHeader, setQuoteHeader] = useState<DocHeader | null>(null);
   const [quoteInstalments, setQuoteInstalments] = useState<Instalment[]>([]);
+  const [soInstalments, setSoInstalments] = useState<Instalment[]>([]);
+  useEffect(() => {
+    if (defaultTerms && soInstalments.length === 0) setSoInstalments(instalmentsFromTermLines(defaultTerms.lines));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [defaultTerms]);
   const canQuote = can('scm.renovation.quote');
   const quoteEditable = Boolean(quoteView?.editable) && canQuote;
   useEffect(() => {
@@ -1736,7 +1741,11 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
       // failure must not block the operator, and the create call below is the
       // authoritative gate that surfaces any real refusal.
     }
-    const problems = [...serverProblems, ...scannedExtras, ...slipDateExtras];
+    const instalmentSumBp = soInstalments.reduce((sum, row) => sum + row.pctBp, 0);
+    const instalmentExtras: SaveProblem[] = reno && soInstalments.length > 0 && instalmentSumBp !== 10000
+      ? [{ code: 'instalments_not_100', message: 'The payment percentages must add up to 100%.', field: 'Payment schedule' }]
+      : [];
+    const problems = [...serverProblems, ...scannedExtras, ...slipDateExtras, ...instalmentExtras];
     if (problems.length > 0) {
       void notify({ title: saveProblemsTitle(problems.length), body: <SaveProblemsList problems={problems} />, tone: 'error' });
       return false;
@@ -1892,6 +1901,13 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
       settleOutcome(idemKeys, {
         onSuccess: async (res: { docNo: string; renovationInfoSaved?: boolean }) => {
           soDraft.clear();
+          if (reno && soInstalments.length > 0) {
+            try {
+              await saveSoInstalments(res.docNo, soInstalments);
+            } catch {
+              void notify({ title: `Sales order ${res.docNo} is saved`, body: 'Its payment percentages did not save. Open the order and set them in Payments.', tone: 'error' });
+            }
+          }
           if (res.renovationInfoSaved === false) {
             void notify({ title: `Sales order ${res.docNo} is saved`, body: 'Its order information did not save. Open the order, press Edit and save the Order information again.', tone: 'error' });
           }
@@ -1987,7 +2003,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     fillAddressLater, address1, address2, state, city, postcode, salesLocation,
     emergencyName, emergencyRel, emergencyPhone,
     pickedVenueId, fairPick, noFair,
-    renoInfo, renoProject, renoRooms, renoLineRoom,
+    renoInfo, renoProject, renoRooms, renoLineRoom, soInstalments,
     lines: lines.map(({ pendingPhotoFiles: _f, photoUrls: _p, ...l }) => l),
   };
   const soDraft = useFormDraft('so-new', 'new', soDraftValue, {
@@ -2004,6 +2020,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     setEmergencyName(v.emergencyName); setEmergencyRel(v.emergencyRel); setEmergencyPhone(v.emergencyPhone);
     setPickedVenueId(v.pickedVenueId); setFairPick(v.fairPick); setNoFair(v.noFair);
     setRenoInfo(v.renoInfo); setRenoProject(v.renoProject); setRenoRooms(v.renoRooms); setRenoLineRoom(v.renoLineRoom);
+    if (Array.isArray(v.soInstalments) && v.soInstalments.length > 0) setSoInstalments(v.soInstalments);
     if (Array.isArray(v.lines) && v.lines.length > 0) {
       setLines(v.lines.map((l) => ({ ...emptySoLine(), ...l, photoUrls: [], pendingPhotoFiles: [] })));
     }
@@ -2802,10 +2819,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
         <section className={styles.card}>
           <header className={styles.cardHeader}><h2 className={styles.cardTitle}>Payment schedule</h2></header>
           <div className={styles.cardBody}>
-            <SoInstalments
-              rows={defaultTerms.lines.map((l) => ({ seq: l.seq, label: l.label, pctBp: l.pctBp, amountSen: Math.round((subtotalSen * l.pctBp) / 10000), paidSen: 0 }))}
-              money={fmtRm}
-            />
+            <PaymentTermPicker rows={soInstalments} onChange={setSoInstalments} canCustomise={can('scm.renovation.terms')} totalSen={subtotalSen} />
           </div>
         </section>
       )}
