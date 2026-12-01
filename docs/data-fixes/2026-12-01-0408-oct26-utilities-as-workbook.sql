@@ -1,3 +1,10 @@
+-- APPLIED to production on 1 Dec 2026 as migration 0408 (migrate-production.yml, --only=0408). Kept here, not in
+-- migrations-pg: a one-off fix of production rows; public.pos_migrations keeps its row. October utilities were unlocked
+-- for B-17-03A, C-37-13A, D-18-03, MK2-09-15 and MK2-27-16 just before it and locked again just after (nothing posted
+-- to November). Checked after: October utilities match the owner workbook on 478 of 480 unit and category amounts (119
+-- of 120 units; D-23A-03A water and electricity left for chew); 73 bills added (RM 9,294.43); 91 October bills sit in
+-- November as late bills; MK2-09-15 and 08-07 Indah Water charge only the rest in November.
+
 -- 0408_oct26_utilities_as_workbook: one-off data fix of the October 2026 utilities, chew 30 Nov 2026 (the October owner
 -- report checked against chew's owner workbook, reports/owner-report-oct26-utilities-check.xlsx). October was paid from
 -- the workbook on 9 Nov, so October's utilities become the workbook's ("主要就是确定不要double 扣到owner"):
