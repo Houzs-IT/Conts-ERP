@@ -6,6 +6,7 @@ import { cn } from '../../lib/utils';
 import { RenovationVariantPicker, hasVariantPickers } from '../../vendor/scm/components/renovationVariantPicker';
 import { VoItemPicker } from './VoItemPicker';
 import { MoneyInput, rm } from './shared';
+import { NumberInput } from '../../vendor/scm/components/NumberInput';
 import {
   addLine, dropAdd, removeLine, roomsOf, setAddPrice, setAddQty, setAddRemark, setLineOptions, setLinePrice, setLineQty, setLineRemark,
   swapLine, totalsOf, undoLine, type Room, type RoomRow,
@@ -245,6 +246,15 @@ function RowView({ r, edits, onChange, disabled, drag }: { r: RoomRow; edits: Vo
         <div className="flex items-center gap-2 lg:order-3">
           {isRemoved ? (
             <span className="text-[12.5px] font-semibold text-err">Removed ({r.qty})</span>
+          ) : r.sizable ? (
+            /* Sold by length or area: the qty is typed and may be a size like 20.5 (owner, 2 Dec 2026). */
+            <span className="flex items-center gap-1.5 tabular-nums">
+              <NumberInput sign="unsigned" decimal step={1} min={0} aria-label={`Quantity of ${r.name}`} disabled={disabled}
+                className="h-11 w-20 rounded-md border border-border bg-surface px-2 text-right text-[16px] lg:h-8 lg:text-[12.5px]"
+                value={r.qty === 0 ? null : r.qty} onValueChange={(n) => { if (n != null && n > 0) setQty(n); }} />
+              <span className="text-[11px] text-ink-muted">{String(line?.measureUom ?? line?.uom ?? '').toUpperCase()}</span>
+              {r.oldQty !== null && <span className="block text-[11px] text-ink-muted">was {r.oldQty}</span>}
+            </span>
           ) : r.measured ? (
             <span className="text-[12.5px] tabular-nums">{line ? qtyLabel({ qty: line.qty, measureMilli: line.measureMilli ?? null, measureUom: line.measureUom, uom: line.uom }) : r.qty}</span>
           ) : (
@@ -269,7 +279,7 @@ function RowView({ r, edits, onChange, disabled, drag }: { r: RoomRow; edits: Vo
         <label className="flex items-center gap-2 lg:order-4 lg:block">
           <span className="text-[12px] text-ink-secondary lg:sr-only">Unit price</span>
           <span className="block w-28 lg:w-full">
-            <MoneyInput value={r.unitPriceSen} onChange={(sen) => setPrice(sen ?? 0)} disabled={disabled || isRemoved || r.measured}
+            <MoneyInput value={r.unitPriceSen} onChange={(sen) => setPrice(sen ?? 0)} disabled={disabled || isRemoved || (r.measured && !r.sizable)}
               ariaLabel={`Unit price of ${r.name}`} className={FIELD} />
             {r.oldPriceSen !== null && <span className="mt-0.5 block text-right text-[11px] text-ink-muted line-through">{rm(r.oldPriceSen)}</span>}
           </span>

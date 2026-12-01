@@ -26,7 +26,8 @@ import { insertSections, readSections, toMoneyLine, type DocLineOut } from './re
 import { insertSoItems, mirrorRowsFor, readContractHead, recomputeSoHeader, RENO_LIVE_STATUSES } from './renovation-so';
 import type { RenoActor } from './renovation-quotation';
 import type { NormLine, NormSection } from './renovation-validate';
-import { lineAmounts, lineCostSen, soMirrorRow } from '../shared/renovation-money';
+import { lineAmounts, lineCostSen, parseMeasureMilli, soMirrorRow } from '../shared/renovation-money';
+import { isMeasuredUom } from './so-line-measure';
 import { fmtSen } from '../shared/format';
 import { canonicalizeVariants } from '../shared/so-variant-rule';
 import { buildVariantSummary } from '../shared/variant-summary';
@@ -518,9 +519,11 @@ export function requestedDiscountSen(discountSoItemId: string | null, edits: rea
     re-specification (owner, 2 Nov 2026: a line a PO already buys changes its options by VO): the line is omitted and
     added again, in the same room, carrying the new options, so its PO line is flagged CANCEL and the new one is
     ordered as it now is. */
-export interface QuickLineEdit { soItemId: string; qty?: number; itemCode?: string; unitPriceSen?: number; remove?: boolean; variants?: Record<string, unknown>; remark?: string; label?: string }
+/* `measure` (owner, 2 Dec 2026): a size like 20.5 FT makes the line one measured piece; null turns a measured line back
+   into a count; absent leaves it as it is. */
+export interface QuickLineEdit { soItemId: string; qty?: number; measure?: number | null; itemCode?: string; unitPriceSen?: number; remove?: boolean; variants?: Record<string, unknown>; remark?: string; label?: string }
 /** A line added on the SO page, in a room. */
-export interface QuickLineAdd { room: string; itemCode: string; qty: number; unitPriceSen: number; variants?: Record<string, unknown>; remark?: string; fromPackageId?: string | null; label?: string }
+export interface QuickLineAdd { room: string; itemCode: string; qty: number; measure?: number | null; unitPriceSen: number; variants?: Record<string, unknown>; remark?: string; fromPackageId?: string | null; label?: string }
 
 type QuickProduct = { name: string; costSen: number; supplierId: string | null; uom: string | null; group?: string };
 
@@ -541,12 +544,18 @@ export function quickVoLines(t: DocLineOut, e: QuickLineEdit, onPo: boolean, pro
   if (e.remove) return { omit: omit(null), add: null, sameSku: true };
   const sameSku = code === t.itemCode;
   const respec = sameSku && e.variants !== undefined;
-  if (!respec && sameSku && qty === t.qty && price === t.unitPriceSen) return null;
+  /* The size asked for: undefined = keep the line's, null = a count again, else the new size in thousandths. */
+  const wantMilli = e.measure === undefined ? undefined : e.measure === null ? null : parseMeasureMilli(String(e.measure));
+  const measureMoved = wantMilli !== undefined && wantMilli !== t.measureMilli;
+  if (!respec && sameSku && qty === t.qty && price === t.unitPriceSen && !measureMoved) return null;
+  const milli = wantMilli === undefined ? t.measureMilli : wantMilli;
+  const sizeUom = (t.measureUom ?? (sameSku || !product ? base.uom : product.uom ?? base.uom) ?? 'FT').toUpperCase();
   const add = (n: number): NormLine => ({
-    ...base, id: crypto.randomUUID(), voChange: 'ADD', omitTargetLineId: null, omitQty: null, amountOverrideSen: null, qty: n, unitPriceSen: price,
+    ...base, id: crypto.randomUUID(), voChange: 'ADD', omitTargetLineId: null, omitQty: null, amountOverrideSen: null, qty: milli !== null ? 1 : n, unitPriceSen: price,
     ...(sameSku || !product ? {} : { itemCode: code, description: product.name, unitCostSen: product.costSen, supplierId: product.supplierId, uom: product.uom ?? base.uom, stageCode: null }),
+    ...(milli !== null ? { measureMilli: milli, measureUom: sizeUom } : { measureMilli: null, measureUom: null }),
   });
-  if (sameSku && !respec && price === t.unitPriceSen && t.measureMilli === null) {
+  if (sameSku && !respec && price === t.unitPriceSen && t.measureMilli === null && !measureMoved) {
     if (qty < t.qty) return { omit: omit(t.qty - qty), add: null, sameSku };
     if (onPo) return { omit: null, add: add(qty - t.qty), sameSku };
   }
@@ -597,6 +606,13 @@ export async function buildEditSections(db: RenoDb, actor: RenoActor, soDocNo: s
     const t = bySoItem.get(e.soItemId);
     if (!t) throw refuse(422, 'line_not_editable', 'One of the lines is no longer live on the contract (or sits in a lump-sum section). Reload and try again.');
     if (e.qty !== undefined && (!Number.isInteger(e.qty) || e.qty < 1)) throw refuse(422, 'bad_qty', `"${t.description}": qty must be a whole number, 1 or more.`);
+    if (e.measure != null) {
+      const sized = parseMeasureMilli(String(e.measure));
+      const editCode = e.itemCode?.trim();
+      const unit = t.measureUom ?? (editCode && editCode !== t.itemCode ? products.get(editCode)?.uom : null) ?? t.uom;
+      if (sized === null || !Number.isFinite(sized) || sized <= 0) throw refuse(422, 'bad_measure', `"${t.description}": the size must be a positive number with up to 3 decimals.`);
+      if (!isMeasuredUom(unit)) throw refuse(422, 'bad_measure', `"${t.description}" is counted in ${unit ?? 'pieces'}, so its quantity must be a whole number.`);
+    }
     if (e.unitPriceSen !== undefined && (!Number.isInteger(e.unitPriceSen) || e.unitPriceSen < 0)) throw refuse(422, 'bad_price', `"${t.description}": the price cannot be negative.`);
     const po = await db.q(
       `select po.po_number, pi.received_qty from scm.purchase_order_items pi join scm.purchase_orders po on po.id = pi.purchase_order_id
@@ -617,9 +633,13 @@ export async function buildEditSections(db: RenoDb, actor: RenoActor, soDocNo: s
   for (const a of newLines) {
     const prod = products.get(a.itemCode.trim())!;
     const room = a.room.trim();
+    /* A size like 20.5 FT: one measured piece, in the SKU's own unit, which must measure length or area. */
+    const addMilli = a.measure != null ? parseMeasureMilli(String(a.measure)) : null;
+    if (a.measure != null && (addMilli === null || !Number.isFinite(addMilli) || addMilli <= 0)) throw refuse(422, 'bad_measure', `"${prod.name}": the size must be a positive number with up to 3 decimals.`);
+    if (addMilli !== null && !isMeasuredUom(prod.uom)) throw refuse(422, 'bad_measure', `"${prod.name}" is counted in ${prod.uom ?? 'pieces'}, so its quantity must be a whole number.`);
     const line: NormLine = {
-      id: crypto.randomUUID(), parentId: null, kind: 'ITEM', sortOrder: 0, room, itemCode: a.itemCode.trim(), description: prod.name, qty: a.qty,
-      measureMilli: null, measureUom: null, uom: prod.uom, unitPriceSen: a.unitPriceSen, listPriceSen: null, discountBp: 0, amountOverrideSen: null,
+      id: crypto.randomUUID(), parentId: null, kind: 'ITEM', sortOrder: 0, room, itemCode: a.itemCode.trim(), description: prod.name, qty: addMilli !== null ? 1 : a.qty,
+      measureMilli: addMilli, measureUom: addMilli !== null ? String(prod.uom).toUpperCase() : null, uom: prod.uom, unitPriceSen: a.unitPriceSen, listPriceSen: null, discountBp: 0, amountOverrideSen: null,
       isFoc: false, supplyByOwner: false, highlight: 'NONE', supplierId: prod.supplierId, unitCostSen: prod.costSen, stageCode: null, processingAfterDays: null, deliveryAfterDays: null,
       pageBreakBefore: false, voChange: 'ADD', omitTargetLineId: null, omitQty: null, fromPackageId: a.fromPackageId ?? null,
     };

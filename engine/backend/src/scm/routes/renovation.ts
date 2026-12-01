@@ -536,12 +536,14 @@ renovation.put('/variation-orders/:id', handle(PERM.quote, async (c, { tx, sqlRe
 }));
 
 const lineEditSchema = z.object({
-  soItemId: z.string().uuid(), qty: z.number().int().min(1).optional(), itemCode: z.string().max(80).optional(), unitPriceSen: z.number().int().min(0).optional(),
+  soItemId: z.string().uuid(), qty: z.number().int().min(1).optional(), measure: z.number().positive().max(1_000_000).nullable().optional(),
+  itemCode: z.string().max(80).optional(), unitPriceSen: z.number().int().min(0).optional(),
   remove: z.boolean().optional(), variants: z.record(z.string(), z.unknown()).optional(), remark: z.string().max(500).optional(),
   label: z.string().max(300).optional(),
 });
 const lineAddSchema = z.object({
-  room: z.string().max(120), itemCode: z.string().min(1).max(80), qty: z.number().int().min(1), unitPriceSen: z.number().int().min(0),
+  room: z.string().max(120), itemCode: z.string().min(1).max(80), qty: z.number().int().min(1), measure: z.number().positive().max(1_000_000).nullable().optional(),
+  unitPriceSen: z.number().int().min(0),
   variants: z.record(z.string(), z.unknown()).optional(), remark: z.string().max(500).optional(), fromPackageId: z.string().uuid().nullable().optional(),
   label: z.string().max(300).optional(),
 });

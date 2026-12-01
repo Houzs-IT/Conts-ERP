@@ -201,6 +201,7 @@ import { withoutPackageRows } from './renovationQuotationForm';
 import type { PackageAdd } from '../renovation/renovationPackagePick';
 import { renovationLineStyles } from '../../vendor/scm/components/renovationSoLineCompact';
 import { groupRoomRows, moveKeyNear, placeRows } from '../renovation/roomSections';
+import { amendQtyFields, formLineOf, isMeasuredUom, qtySaveFields } from '../../vendor/scm/lib/so-line-measure';
 import { DateField } from "../../vendor/scm/components/DateField";
 import { HoldChip } from "../../vendor/scm/components/HoldChip";
 import { CancelRequestPanel } from "../../vendor/scm/components/CancelRequestPanel"; import { useCancelRequest } from "../../vendor/scm/lib/document-cancel-queries"; import { useCancelRequestAction } from "./use-cancel-request-action";
@@ -466,6 +467,11 @@ type SoItem = {
   description: string | null;
   description2: string | null;
   uom: string;
+  /* Mig 0419 — a measured line's size, unit and rate per unit, and the SKU's own unit (vendor/scm/lib/so-line-measure). */
+  measure?: string | number | null;
+  measure_uom?: string | null;
+  measure_rate_sen?: number | null;
+  sku_uom?: string | null;
   qty: number;
   unit_price_sen: number;
   discount_sen: number;
@@ -533,12 +539,15 @@ const draftFromItem = (it: SoItem): SoLineDraft => ({
   itemGroup:      it.item_group ?? 'others',
   description:    it.description ?? '',
   uom:            it.uom ?? 'UNIT',
-  qty:            it.qty ?? 1,
-  unitPriceSen: it.unit_price_sen ?? 0,
+  /* A measured line shows its size as the qty and its rate as the unit price (vendor/scm/lib/so-line-measure). */
+  qty:            formLineOf(it).qty,
+  unitPriceSen: formLineOf(it).unitPriceSen,
   // The persisted price IS this line's price, 0 included; a product re-pick clears it.
   priceAuthored: true,
   discountSen:  it.discount_sen ?? 0,
-  unitCostSen:  it.unit_cost_sen ?? 0,
+  /* A measured row stores the whole piece's cost; sending it back would be read as a per-unit cost. 0 lets the server
+     re-cost per unit. */
+  unitCostSen:  formLineOf(it).measured ? 0 : (it.unit_cost_sen ?? 0),
   // 2026-06-08 (Loo) — canonicalise POS-vocabulary sofa keys (depth →
   // seatHeight, sofaLegHeight → legHeight) so the Edit modal's Seat/Leg
   // dropdowns prefill a POS-created line instead of re-asking. fabricCode
@@ -656,7 +665,10 @@ export const SalesOrderDetail = () => {
      the badge + source-PO chips upgrade in place when this arrives. The overlay is shared with the list drill-down. */
   const coverage = useSoLineCoverage(docNo ?? null);
   const lineRows = useMemo(
-    () => overlaySoLineCoverage(items.filter((l) => !l.cancelled), coverage.data?.coverage),
+    /* A measured line reads as its size at its rate, e.g. 20.5 FT at RM 10.00 (vendor/scm/lib/so-line-measure). */
+    () => overlaySoLineCoverage(items.filter((l) => !l.cancelled).map((l) => (formLineOf(l).measured
+      ? { ...l, qty: formLineOf(l).qty, unit_price_sen: formLineOf(l).unitPriceSen, uom: l.measure_uom ?? l.uom }
+      : l)), coverage.data?.coverage),
     [items, coverage.data],
   );
   /* "By item" (the table) or "By area" / "By category" (room headings with subtotals); offered when the order has rooms. */
@@ -1335,7 +1347,7 @@ export const SalesOrderDetail = () => {
         changeType: qtyOnly ? 'QTY' : 'SPEC',
         newItemCode: draft.itemCode || undefined,
         newVariants: draft.variants ?? undefined,
-        newQty: draft.qty,
+        ...amendQtyFields(draft.qty),
         // Omitted (null on the row) when no price is requested: the apply keeps the stored price.
         ...amendmentPriceFields(draft),
         /* mig 0280 — the line's remark rides the amendment. Sent ONLY when it
@@ -1388,7 +1400,7 @@ export const SalesOrderDetail = () => {
         ...(room ? { oldSnapshot: { room } } : {}),
         newItemCode: draft.itemCode,
         newVariants: draft.variants ?? undefined,
-        newQty: draft.qty,
+        ...amendQtyFields(draft.qty),
         newUnitPriceSen: draft.unitPriceSen,
         /* mig 0280 — an ADDED line carries whatever remark was typed on it. This
            is the case that lost the owner's instruction on 2990-SO-2608-016: the
@@ -1457,9 +1469,9 @@ export const SalesOrderDetail = () => {
     /* Rooms are layout, not money: a contract's room changes save directly, never as a VO (click sweep F9). */
     const contractRoomsMoved = renoLines && renoRoomsDirty.current;
     if (lines.length === 0 && !headerMoved && !handle.hasDirectHeaderChanges() && !contractDatesMoved && !contractRoomsMoved) { finishEditWithoutVo(); return; }
-    type Edit = { soItemId: string; qty?: number; itemCode?: string; unitPriceSen?: number; remove?: boolean; variants?: Record<string, unknown>; remark?: string };
+    type Edit = { soItemId: string; qty?: number; measure?: number | null; itemCode?: string; unitPriceSen?: number; remove?: boolean; variants?: Record<string, unknown>; remark?: string };
     const edits: Edit[] = [];
-    const adds: Array<{ room: string; itemCode: string; qty: number; unitPriceSen: number; variants?: Record<string, unknown>; remark?: string }> = [];
+    const adds: Array<{ room: string; itemCode: string; qty: number; measure?: number; unitPriceSen: number; variants?: Record<string, unknown>; remark?: string }> = [];
     const specs: typeof lines = [];
     let discount: ReturnType<typeof contractDiscountSen<CreateAmendmentLine>>;
     try {
@@ -1474,7 +1486,7 @@ export const SalesOrderDetail = () => {
       if (l.changeType === 'ADD') {
         /* A line with no room shows under Common area on the form, so it is saved there (placeRows). */
         const room = placeRows(renoRooms, [{ key: 'add', room: String((l.oldSnapshot as { room?: string } | undefined)?.room ?? '') }]).roomOf.add ?? '';
-        adds.push({ room, itemCode: l.newItemCode ?? '', qty: l.newQty ?? 1,
+        adds.push({ room, itemCode: l.newItemCode ?? '', qty: l.newQty ?? 1, ...(l.newMeasure !== undefined ? { measure: l.newMeasure } : {}),
           unitPriceSen: Math.max(0, Math.round(l.newUnitPriceSen ?? 0)), variants, remark: l.newRemark });
         continue;
       }
@@ -1485,9 +1497,13 @@ export const SalesOrderDetail = () => {
       const code = l.newItemCode ?? it.item_code;
       if (code !== it.item_code) Object.assign(e, { itemCode: code, variants, remark: l.newRemark });
       else if (l.changeType === 'SPEC') specs.push(l);
-      if (l.newQty !== undefined && l.newQty !== it.qty) e.qty = l.newQty;
-      if (l.newUnitPriceSen !== undefined && l.newUnitPriceSen !== it.unit_price_sen) e.unitPriceSen = Math.max(0, Math.round(l.newUnitPriceSen));
-      if (e.itemCode !== undefined || e.qty !== undefined || e.unitPriceSen !== undefined) edits.push(e);
+      /* A measured line (20.5 FT) compares by its size and rate; a whole number on it makes it a count again. */
+      const was = formLineOf(it);
+      if (l.newMeasure !== undefined) { if (!was.measured || l.newMeasure !== was.qty) e.measure = l.newMeasure; }
+      else if (was.measured && l.newQty !== undefined && l.newQty !== was.qty) { e.measure = null; e.qty = l.newQty; }
+      else if (l.newQty !== undefined && l.newQty !== it.qty) e.qty = l.newQty;
+      if (l.newUnitPriceSen !== undefined && l.newUnitPriceSen !== was.unitPriceSen) e.unitPriceSen = Math.max(0, Math.round(l.newUnitPriceSen));
+      if (e.itemCode !== undefined || e.qty !== undefined || e.measure !== undefined || e.unitPriceSen !== undefined) edits.push(e);
     }
     setSavingOrder(true);
     try {
@@ -1954,7 +1970,7 @@ export const SalesOrderDetail = () => {
       itemGroup:      d.itemGroup,
       description:    d.description,
       uom:            d.uom,
-      qty:            d.qty,
+      ...qtySaveFields(d.qty, formLineOf(items.find((x) => x.id === id) ?? {}).measured),
       unitPriceSen: d.unitPriceSen,
       /* A persisted 0 or a typed 0 is claimed; the 0 a product re-pick seeds
          (no sell price) is not, so the server keeps the stored price (BUG-63). */
@@ -1981,7 +1997,7 @@ export const SalesOrderDetail = () => {
       itemGroup:      d.itemGroup,
       description:    d.description,
       uom:            d.uom,
-      qty:            d.qty,
+      ...qtySaveFields(d.qty, false),
       unitPriceSen: d.unitPriceSen,
       /* UNCHANGED behaviour: this staged ADD has claimed every 0 since #2425.
          BUG-HISTORY 2026-08-20 records the open question about an unpriced SKU
@@ -2368,6 +2384,8 @@ export const SalesOrderDetail = () => {
                       {!frozen && move}
                     </> : undefined}
                     index={idx}
+                    /* A SKU sold by length or area takes a size like 20.5 (owner, 2 Dec 2026). */
+                    decimalQty={isMeasuredUom(editDraft.uom) || isMeasuredUom(it.sku_uom)}
                     draft={editDraft}
                     specLockedNote={goodsIn ? SPEC_LOCKED_NOTE : undefined}
                     onChange={cb?.onChange ?? ((patch) => patchEditingDraft(it.id, patch))}
@@ -2406,6 +2424,7 @@ export const SalesOrderDetail = () => {
                       {move}
                     </> : undefined}
                     index={displayIndex ?? visibleLines.persisted + i}
+                    decimalQty={isMeasuredUom(staged.draft.uom)}
                     draft={staged.draft}
                     onChange={cb?.onChange ?? ((patch) => patchAddingDraft(staged.key, patch))}
                     onRemove={cb?.onRemove ?? (() => cancelAddLine(staged.key))}

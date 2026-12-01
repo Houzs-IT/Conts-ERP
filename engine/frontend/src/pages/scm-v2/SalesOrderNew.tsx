@@ -25,6 +25,7 @@
 //   • react-router → react-router-dom.
 //   • flow-queries hooks → the vendored sales-order-queries slice.
 //   • The dead `supabase` import is dropped; flushPendingPhotos reads the
+import { isMeasuredUom, qtySaveFields } from '../../vendor/scm/lib/so-line-measure';
 import { cascadeLineDeliveryDate } from '../../vendor/scm/lib/line-delivery-date-cascade';
 import { postScanLearningSample, reportScanLearningSkipped } from '../../vendor/scm/lib/scan-learning';
 import {
@@ -1895,7 +1896,8 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
           itemCode:       l.itemCode,
           description:    l.description,
           uom:            l.uom,
-          qty:            l.qty,
+          /* A decimal qty is one measured piece (vendor/scm/lib/so-line-measure). */
+          ...qtySaveFields(l.qty, false),
           unitPriceSen: l.unitPriceSen,
           /* A TYPED 0 is a free line; an untouched 0 is an unpriced SKU the server must still price. */
           ...zeroPriceClaim(l.unitPriceSen, l.priceAuthored === true),
@@ -2148,7 +2150,8 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
               <div key={line.rid} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1)' }}>
                 <SoLineCard
                   compact={reno}
-                  decimalQty={asQuotation}
+                  /* A quotation, or a SKU sold by length or area (20.5 FT, owner 2 Dec 2026), takes a decimal qty. */
+                  decimalQty={asQuotation || isMeasuredUom(line.uom)}
                   actions={reno ? move : undefined}
                   index={idx}
                   draft={line}

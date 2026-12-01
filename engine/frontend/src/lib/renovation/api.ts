@@ -205,11 +205,12 @@ export interface VoView {
 export interface LineSpec { variants: Record<string, unknown>; remark: string | null; optionsText: string | null; group: string }
 
 // `variants` is the whole option set after the change, not a patch.
+/* `measure` (owner, 2 Dec 2026): a size like 20.5 FT on a SKU sold by length or area; null makes a measured line a count. */
 export interface VoLineEdit {
-  soItemId: string; qty?: number; itemCode?: string; unitPriceSen?: number; remove?: boolean; label?: string;
+  soItemId: string; qty?: number; measure?: number | null; itemCode?: string; unitPriceSen?: number; remove?: boolean; label?: string;
   variants?: Record<string, unknown>; remark?: string;
 }
-export interface VoLineAdd { room: string; itemCode: string; qty: number; unitPriceSen: number; label?: string; fromPackageId?: string | null; remark?: string }
+export interface VoLineAdd { room: string; itemCode: string; qty: number; measure?: number | null; uom?: string | null; unitPriceSen: number; label?: string; fromPackageId?: string | null; remark?: string }
 export interface VoEdits { lines: VoLineEdit[]; adds: VoLineAdd[] }
 
 export interface PoFlag {
