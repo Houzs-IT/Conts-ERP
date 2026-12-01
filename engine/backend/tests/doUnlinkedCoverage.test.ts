@@ -190,4 +190,16 @@ describe('netDeliveredBySoItem with an unlinked read already started', () => {
     expect(deliveredBySoItem.get('so-baron')).toBe(1);
     expect(tablesRead).toEqual(['delivery_order_items']);
   });
+
+  it('an early linked read that found nothing is trusted, so the slow read by SO line is skipped', async () => {
+    const tablesRead: string[] = [];
+    const { deliveredBySoItem } = await netDeliveredBySoItem(
+      linkedOnlySb(tablesRead),
+      [SO],
+      [soLine('so-baron', 'BARON-(K)', 3)],
+      { unlinkedDoLines: Promise.resolve([]), linkedDoLines: Promise.resolve([]) },
+    );
+    expect(deliveredBySoItem.size).toBe(0);
+    expect(tablesRead).toEqual([]);
+  });
 });

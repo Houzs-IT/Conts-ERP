@@ -2262,12 +2262,12 @@ type DeliverableLine = {
 export async function soDeliverableRemaining(
   sb: any,
   soDocNos: string[],
-  stepTimer?: StepTimer,
+  { stepTimer, readLinkedBySoNumber = false }: { stepTimer?: StepTimer; readLinkedBySoNumber?: boolean } = {},
 ): Promise<Map<string, DeliverableLine>> {
   const out = new Map<string, DeliverableLine>();
   if (soDocNos.length === 0) return out;
   const unlinkedDoLinesRead = measureStep(stepTimer, 'deliverable-unlinked', readUnlinkedDoLines(sb, soDocNos));
-  const linkedDoLinesRead = measureStep(stepTimer, 'deliverable-linked-by-so', readLinkedDoLinesBySoDoc(sb, soDocNos));
+  const linkedDoLinesRead = readLinkedBySoNumber ? measureStep(stepTimer, 'deliverable-linked-by-so', readLinkedDoLinesBySoDoc(sb, soDocNos)) : undefined;
   const headersRead = eager(measureStep(stepTimer, 'deliverable-headers', chunkIn<{ doc_no: string; debtor_code: string | null; debtor_name: string | null }>([...new Set(soDocNos)], (batch, from, to) => sb.from('mfg_sales_orders').select('doc_no, debtor_code, debtor_name').in('doc_no', batch).order('doc_no').range(from, to))));
 
   // 1. Load the non-cancelled SO lines of the requested SOs and re-derive
