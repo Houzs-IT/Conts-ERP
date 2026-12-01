@@ -10,13 +10,14 @@ const rows: NormInstalment[] = [
   { seq: 2, label: 'Balance', pctBp: 6000, description: '', stageCode: null, trigger: 'so_confirmed' },
 ];
 
-const fakeDb = (opts: { live: boolean; billed: number }) => {
+const fakeDb = (opts: { live: boolean; billed: number; isBilledInAutoCount?: boolean }) => {
   const statements: string[] = [];
   const db = {
     q: async (sql: string) => {
       statements.push(sql);
       if (/from scm\.mfg_sales_orders/.test(sql)) return opts.live ? [{ doc_no: 'SO-1' }] : [];
       if (/reno_instalment_bills/.test(sql)) return [{ n: opts.billed }];
+      if (/reno_so_contracts/.test(sql)) return opts.isBilledInAutoCount ? [{ doc_no: 'SO-1' }] : [];
       return [];
     },
   } as unknown as RenoDb;
@@ -32,6 +33,12 @@ describe('setContractInstalments', () => {
   it('refuses an order with a billed instalment with 409', async () => {
     const { db, statements } = fakeDb({ live: true, billed: 1 });
     await expect(setContractInstalments(db, actor, 'SO-1', rows)).rejects.toMatchObject({ status: 409, code: 'already_billed' });
+    expect(statements.some((sql) => /delete from/.test(sql))).toBe(false);
+  });
+
+  it('refuses an order AutoCount invoiced before go-live with 409', async () => {
+    const { db, statements } = fakeDb({ live: true, billed: 0, isBilledInAutoCount: true });
+    await expect(setContractInstalments(db, actor, 'SO-1', rows)).rejects.toMatchObject({ status: 409, code: 'billed_before_golive' });
     expect(statements.some((sql) => /delete from/.test(sql))).toBe(false);
   });
 

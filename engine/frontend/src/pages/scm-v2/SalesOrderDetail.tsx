@@ -2133,7 +2133,7 @@ export const SalesOrderDetail = () => {
      the toggle because it is never confirmed. Page Edit mode still counts as
      opting in, so the existing flow on an unlocked SO is untouched. */
   const canEditInstalments = printLayoutState.renoMode && !isCancelled && instalmentsQ.data !== undefined
-    && !instalmentsQ.data.instalments.some((instalment) => instalment.bill)
+    && !instalmentsQ.data.instalments.some((instalment) => instalment.bill || instalment.billedBeforeGoLive)
     && (can('scm.renovation.terms') || can('scm.renovation.quote'));
   const canOfferPayEdit  = !migratedLocked && !isDraftSo && !isCancelled && !isEditing;
   const canEditPayments  = !migratedLocked && (isDraftSo || (!isCancelled && (isEditing || payEditing)));

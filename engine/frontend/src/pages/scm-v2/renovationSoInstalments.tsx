@@ -187,18 +187,18 @@ export function PaymentTermPicker({ rows, onChange, canCustomise, totalSen, isDi
   rows: Instalment[]; onChange: (rows: Instalment[]) => void; canCustomise: boolean; totalSen: number; isDisabled?: boolean;
 }): ReactElement {
   const terms = useTerms();
-  const shopTemplates = (terms.data?.templates ?? []).filter((t) => t.kind === "CUSTOMER" && t.active && t.brandId == null);
+  const shopTemplates = (terms.data?.templates ?? []).filter((template) => template.kind === "CUSTOMER" && template.active && template.brandId == null);
   const matchedTerm = findMatchingTerm(rows, shopTemplates);
   const isCustom = matchedTerm === undefined;
   const pickTerm = (value: string): void => {
-    const picked = shopTemplates.find((t) => t.id === value);
+    const picked = shopTemplates.find((template) => template.id === value);
     if (picked) onChange(instalmentsFromTermLines(picked.lines));
   };
   return (
     <div className="space-y-3">
       <Field label="Payment term">
-        <select className={cn(inputCls, "h-11 md:h-9")} disabled={isDisabled} value={matchedTerm?.id ?? CUSTOM_TERM_VALUE} onChange={(e) => pickTerm(e.target.value)}>
-          {shopTemplates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+        <select className={cn(inputCls, "h-11 md:h-9")} disabled={isDisabled} value={matchedTerm?.id ?? CUSTOM_TERM_VALUE} onChange={(event) => pickTerm(event.target.value)}>
+          {shopTemplates.map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}
           {(canCustomise || isCustom) && <option value={CUSTOM_TERM_VALUE} disabled={!canCustomise}>Custom</option>}
         </select>
       </Field>
