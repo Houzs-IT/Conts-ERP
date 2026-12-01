@@ -747,12 +747,12 @@ app.put("/projects/:id/design", requirePermission("projects.write"), async (c) =
 app.put("/design-notes/:noteId/days", requirePermission(DESIGN_OVERRIDE_PERMISSION), async (ctx) => {
   const noteId = parseId(ctx.req.param("noteId"));
   if (!noteId) return ctx.json({ error: "invalid_id" }, 400);
-  const n = await db(ctx).prepare(
-    `SELECT n.project_id::int AS project_id, n.kind, p.company_id::int AS company_id
-       FROM project_design_notes n JOIN projects p ON p.id = n.project_id
+  const designNote = await db(ctx).prepare(
+    `SELECT designNote.project_id::int AS project_id, designNote.kind, p.company_id::int AS company_id
+       FROM project_design_notes n JOIN projects p ON p.id = designNote.project_id
       WHERE n.id = ? AND p.project_kind = 'renovation'${coSql(ctx, "p.company_id")}`,
   ).bind(noteId).first<{ project_id: number; kind: string; company_id: number }>();
-  if (!n) return ctx.json({ error: "not_found" }, 404);
+  if (!designNote) return ctx.json({ error: "not_found" }, 404);
   const input = await body(ctx);
   const noteDays = cleanNoteDays(input);
   if (!noteDays.ok) return ctx.json({ error: noteDays.error, message: noteDays.message }, 400);
@@ -761,8 +761,8 @@ app.put("/design-notes/:noteId/days", requirePermission(DESIGN_OVERRIDE_PERMISSI
   await db(ctx).batch!([
     db(ctx).prepare(`INSERT INTO project_beta_note_days (note_id, days) VALUES (?, ?) ON CONFLICT (note_id) DO UPDATE SET days = excluded.days`)
       .bind(noteId, noteDays.value.days),
-    activityStmt(ctx, n.project_id, n.company_id, "beta_note_days", n.kind.toUpperCase(), String(noteDays.value.days), reason.value),
-    ...(designKindOf(n.kind) ? [remarkStmt(db(ctx), n.project_id, n.company_id, n.kind, "days", `Amendment days set to ${noteDays.value.days}. Reason: ${reason.value}`, userId(ctx))] : []),
+    activityStmt(ctx, designNote.project_id, designNote.company_id, "beta_note_days", designNote.kind.toUpperCase(), String(noteDays.value.days), reason.value),
+    ...(designKindOf(designNote.kind) ? [remarkStmt(db(ctx), designNote.project_id, designNote.company_id, designNote.kind, "days", `Amendment days set to ${noteDays.value.days}. Reason: ${reason.value}`, userId(ctx))] : []),
   ]);
   return ctx.json({ ok: true });
 });
