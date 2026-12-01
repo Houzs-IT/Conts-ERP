@@ -1892,8 +1892,8 @@ export const SalesOrderDetail = () => {
     const fromPackage = stagedAddsFromPackage(added.sections, removal.rooms, header.customer_delivery_date ?? null, newIdempotencyKey);
     renoRoomsDirty.current = true;
     setRenoRooms(fromPackage.rooms);
-    setRenoRowRoom((m) => ({ ...m, ...fromPackage.rowRoom }));
-    setStagedPackageOf((m) => ({ ...m, ...Object.fromEntries(fromPackage.adds.map((row) => [row.key, added.packageId])) }));
+    setRenoRowRoom((roomOfRow) => ({ ...roomOfRow, ...fromPackage.rowRoom }));
+    setStagedPackageOf((packageOfRow) => ({ ...packageOfRow, ...Object.fromEntries(fromPackage.adds.map((row) => [row.key, added.packageId])) }));
     setAddingDrafts((prev) => [...prev.filter((row) => !removal.droppedKeys.has(row.key) && !isUntouchedStagedAdd(row)), ...fromPackage.adds]);
   };
 
