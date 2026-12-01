@@ -63,7 +63,7 @@ export function planStateWarehouseRebind(
 ): StateRebindPlan {
   if (!reboundWarehouseId) return { offenders: [], rebindLineIds: [] };
   const moved = lines.filter(
-    (l) => l.warehouseId != null && l.warehouseId !== reboundWarehouseId && !l.isSiteWork,
+    (line) => line.warehouseId != null && line.warehouseId !== reboundWarehouseId && !line.isSiteWork,
   );
   const offenders = moved
     .filter((l) => l.anchored)

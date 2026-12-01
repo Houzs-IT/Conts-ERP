@@ -25,22 +25,24 @@ import { effectiveLineStockStatus, type EffectiveStockStatus } from './so-line-e
 import { isHardBoundLine } from './so-stock-allocation';
 import { loadNonSellingWarehouses, nonSellingWarehouseNotice, type NonSellingWarehouse } from './non-selling-warehouse';
 import { chunkIn } from './paginate-all';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { scopeToCompanyIdOrOpen } from './companyScope';
 import { customerGoodsCodes } from './renovation-flow-rules';
 
 export const SITE_GROUPS = new Set(['WORKS', 'BUILTIN', 'SERVICE']);
 
 export async function loadCategoryGroupByCode(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- PostgREST client, untyped across scm
-  sb: any,
+  sb: SupabaseClient,
   codes: string[],
   companyId: number | null | undefined,
 ): Promise<Map<string, string> | null> {
   const groupByCode = new Map<string, string>();
   if (codes.length === 0) return groupByCode;
-  const { data: prods, error } = await scopeToCompanyIdOrOpen(sb.from('mfg_products').select('code, category_group').in('code', codes), companyId);
+  const { data: products, error } = await scopeToCompanyIdOrOpen(sb.from('mfg_products').select('code, category_group').in('code', codes), companyId);
   if (error) return null;
-  for (const p of (prods ?? []) as Array<{ code: string; category_group: string | null }>) if (p.category_group) groupByCode.set(p.code, p.category_group);
+  for (const product of products as Array<{ code: string; category_group: string | null }>) {
+    if (product.category_group) groupByCode.set(product.code, product.category_group);
+  }
   return groupByCode;
 }
 
