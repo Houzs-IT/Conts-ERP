@@ -1,3 +1,10 @@
+-- APPLIED to production on 1 Dec 2026 as migration 0414 (migrate-production.yml, --only=0414). Kept here, not in
+-- migrations-pg: a one-off fix of five production reservations and their October reconciliation decisions;
+-- public.pos_migrations keeps its row. After it, each line was kept as it is on the October Airbnb reconciliation with
+-- the note that the company bears the refund, and the five units' October income was locked. Checked after: D-18-03
+-- 6,076.85, C-15-13A 4,755.59, D-38-07 4,783.14 (as the workbook), C-20-08 4,185.78 (workbook 4,185.79), A-29-02
+-- 3,796.02 (workbook 3,795.99): the sen are rounding of the nights split.
+
 -- 0414_oct_income_airbnb_refunds_company: one-off data fix of October income, chew 1 Dec 2026 ("全部公司承担吧，10月以前
 -- 我不怎么限制，11月他们做airbnb reconciliation时确定对就可以了").
 -- Airbnb took money back from five October stays for its guests (resolution adjustments). The owner workbook paid
