@@ -1,7 +1,7 @@
 // node --test src/lib/utilityGrid.test.mjs (npm test). The utility listing's rules (plan 2026-10-28-utility-listing.md).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { billState, buildCells, buildRequestCells, months, requestState, unitAverages, unusual } from './utilityGrid.ts';
+import { billState, buildCells, buildRequestCells, months, reportMonths, requestState, unitAverages, unusual } from './utilityGrid.ts';
 
 let n = 0;
 const bill = (o) => ({ id: `b${++n}`, unitId: 'u1', kind: 'electricity', billMonth: '2026-09', deductMonth: o.billMonth ?? '2026-09', amount: 1000,
@@ -12,6 +12,23 @@ test('the four states of a bill', () => {
   assert.equal(billState(bill({ final: false })), 'pending');
   assert.equal(billState(bill({ chargeTo: 'company' })), 'company');
   assert.equal(billState(bill({ recordOnly: true, final: true })), 'record');
+});
+test('a bill on an owner report is charged, also when its month was paid outside the system (chew, 1 Dec 2026)', () => {
+  // October 2026 was paid from the owner workbook: its statement is not final, yet the bill is on that report.
+  assert.equal(billState(bill({ billMonth: '2026-10', deductMonth: '2026-10', final: false, reported: true })), 'charged');
+  assert.equal(billState(bill({ billMonth: '2026-10', deductMonth: '2026-11', final: false, reported: false })), 'pending');
+  // An answer from before `reported` goes by the final statement.
+  assert.equal(billState(bill({ final: true })), 'charged');
+});
+test('a cell not charged yet names the owner reports its bills go on', () => {
+  const late = bill({ billMonth: '2026-10', deductMonth: '2026-11', rolled: true, reported: false });
+  const paid = bill({ billMonth: '2026-10', deductMonth: '2026-10', reported: true });
+  const cell = buildCells([paid, late]).get('u1|electricity|2026-10');
+  assert.equal(cell.state, 'pending');
+  assert.deepEqual(reportMonths(cell), ['2026-11']);
+  assert.deepEqual(reportMonths(buildCells([paid]).get('u1|electricity|2026-10')), []);
+  const two = buildCells([bill({ deductMonth: '2026-12' }), bill({ deductMonth: '2026-11' }), bill({ deductMonth: '2026-11' })]).get('u1|electricity|2026-09');
+  assert.deepEqual(reportMonths(two), ['2026-11', '2026-12']);
 });
 test('a late bill sits in its bill month, coloured by its deduction month', () => {
   const b = bill({ billMonth: '2026-09', deductMonth: '2026-10', rolled: true, final: false });
