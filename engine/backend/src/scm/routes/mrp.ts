@@ -66,6 +66,7 @@ import { Hono } from 'hono';
 import { computeVariantKey, buildVariantSummary, isServiceLine, splitSofaCode, effectiveDelivery, effectiveSoDelivery, type VariantAttrs } from '../shared';
 import { supabaseAuth } from '../middleware/auth';
 import { soDeliverableRemaining } from './delivery-orders-mfg';
+import { deliveredAndReturnedBySoNumber } from '../lib/do-unlinked-coverage';
 import { activeCompanyId } from '../lib/companyScope';
 import { recordSoAudit } from '../lib/so-audit';
 import { enrichLinesWithFabricSupplierCode } from '../lib/fabric-supplier-code';
@@ -602,6 +603,10 @@ export type SoLineCoverage = { source: AllocSource; po: string | null; eta: stri
 /* Shared MRP allocation engine. The /mrp route is a thin wrapper around this;
    the Sales-Order drill-down reads the SAME allocation (via mrpLineCoverage) so
    the Stock column and the MRP page can never disagree. */
+async function deliveredAndReturnedForMrp(sb: Parameters<typeof computeMrp>[0], soDocNos: string[], stepTimer: StepTimer | undefined): Promise<Map<string, { delivered: number; returned: number }>> {
+  return (await deliveredAndReturnedBySoNumber(sb, soDocNos, stepTimer)) ?? soDeliverableRemaining(sb, soDocNos, { stepTimer, readLinkedBySoNumber: true });
+}
+
 export async function computeMrp(
   sb: any,
   opts: {
@@ -921,7 +926,7 @@ export async function computeMrp(
   const docBatches: string[][] = [];
   for (let batchStart = 0; batchStart < demandDocNos.length; batchStart += 200) docBatches.push(demandDocNos.slice(batchStart, batchStart + 200));
   const deliverablePartsProm = eager(mapBounded(docBatches, MRP_READ_CONCURRENCY, (batch) =>
-    measureStep(opts.stepTimer, 'deliverable-batch', soDeliverableRemaining(sb, batch, { stepTimer: opts.stepTimer, readLinkedBySoNumber: true }))));
+    measureStep(opts.stepTimer, 'deliverable-batch', deliveredAndReturnedForMrp(sb, batch, opts.stepTimer))));
   const projectIds = [...new Set(demandActive.map((r) => r.so?.project_id).filter((x): x is number => x != null))];
   const projectById = new Map<number, { code: string | null; name: string | null; customer: string | null; state: string | null }>();
   if (projectIds.length > 0) {
@@ -983,7 +988,7 @@ export async function computeMrp(
      and an unbounded fan-out over every batch would trade latency for pool
      exhaustion. The bound is stated once, here, rather than defaulted inside the
      helper — see concurrency.ts on why it is a required argument. */
-  const deliverable: Awaited<ReturnType<typeof soDeliverableRemaining>> = new Map();
+  const deliverable = new Map<string, { delivered: number; returned: number }>();
   const parts = (await deliverablePartsProm)();
   opts.stepTimer?.lap('deliverable');
   for (const part of parts) {

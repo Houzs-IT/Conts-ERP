@@ -128,7 +128,7 @@ export function attributeUnlinkedDoLines(
  *
  * eslint-disable-next-line @typescript-eslint/no-explicit-any — untyped client.
  */
-export type LinkedDoLineRow = { id: string; so_item_id: string | null; qty: number; parent: { status: string | null } | null };
+export type LinkedDoLineRow = { id: string; so_item_id: string | null; qty: number | null; parent: { status: string | null } | null };
 export type EarlyCoverageReads = { unlinkedDoLines?: Promise<UnlinkedDoLine[]>; linkedDoLines?: Promise<LinkedDoLineRow[] | null> };
 
 export async function netDeliveredBySoItem(
@@ -244,6 +244,50 @@ export async function loadUnlinkedDoCoverage(
 ): Promise<AttributedDelivery[]> {
   if (soLines.length === 0) return [];
   return attributeUnlinkedDoLines(soLines, linkedDeliveredBySoItem, await readUnlinkedDoLines(sb, soDocNos));
+}
+
+export async function readReturnedBySoItem(
+  sb: Parameters<typeof loadUnlinkedDoCoverage>[0],
+  doLineToSoItem: Map<string, string>,
+  stepTimer?: StepTimer,
+): Promise<Map<string, number>> {
+  const returnedBySoItem = new Map<string, number>();
+  const activeDoLineIds = [...doLineToSoItem.keys()];
+  if (activeDoLineIds.length === 0) return returnedBySoItem;
+  /* CHUNKED + PAGED, mirroring the delivered hop: one DO-LINE uuid per shipped line of
+     every order in the batch, all in one URL. Under-reading is the bad direction here:
+     a dropped return leaves the order no longer asking for goods that came back. */
+  const { data: drLines } = await measureStep(stepTimer, 'deliverable-returns', chunkIn<{ do_item_id: string | null; qty_returned: number | null; parent: { status: string | null } | null }>(activeDoLineIds, (batch, from, to) => sb.from('delivery_return_items').select('do_item_id, qty_returned, parent:delivery_returns(status)').in('do_item_id', batch).order('id').range(from, to)));
+  for (const returnLine of drLines) {
+    if (!returnLine.do_item_id || !returnLine.parent) continue;
+    if ((returnLine.parent.status ?? '').toUpperCase() === 'CANCELLED') continue;
+    const soItemId = doLineToSoItem.get(returnLine.do_item_id);
+    if (!soItemId) continue;
+    returnedBySoItem.set(soItemId, (returnedBySoItem.get(soItemId) ?? 0) + Number(returnLine.qty_returned ?? 0));
+  }
+  return returnedBySoItem;
+}
+
+export async function deliveredAndReturnedBySoNumber(
+  sb: Parameters<typeof loadUnlinkedDoCoverage>[0],
+  soDocNos: string[],
+  stepTimer?: StepTimer,
+): Promise<Map<string, { delivered: number; returned: number }> | null> {
+  const [linkedRows, unlinkedLines] = await Promise.all([
+    measureStep(stepTimer, 'deliverable-linked-by-so', readLinkedDoLinesBySoDoc(sb, soDocNos)),
+    measureStep(stepTimer, 'deliverable-unlinked', readUnlinkedDoLines(sb, soDocNos)),
+  ]);
+  if (linkedRows === null || unlinkedLines.length > 0) return null;
+  const doLineToSoItem = new Map<string, string>();
+  const deliveredBySoItem = new Map<string, number>();
+  for (const row of linkedRows) {
+    if (!row.so_item_id || !row.parent || !doCountsAsDelivered(row.parent.status)) continue;
+    doLineToSoItem.set(row.id, row.so_item_id);
+    deliveredBySoItem.set(row.so_item_id, (deliveredBySoItem.get(row.so_item_id) ?? 0) + Number(row.qty ?? 0));
+  }
+  const returnedBySoItem = await readReturnedBySoItem(sb, doLineToSoItem, stepTimer);
+  const soItemIds = new Set([...deliveredBySoItem.keys(), ...returnedBySoItem.keys()]);
+  return new Map([...soItemIds].map((soItemId) => [soItemId, { delivered: deliveredBySoItem.get(soItemId) ?? 0, returned: returnedBySoItem.get(soItemId) ?? 0 }]));
 }
 
 export async function readLinkedDoLinesBySoDoc(sb: Parameters<typeof loadUnlinkedDoCoverage>[0], soDocNos: string[]): Promise<LinkedDoLineRow[] | null> {
