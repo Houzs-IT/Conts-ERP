@@ -1381,7 +1381,8 @@ export const createMfgPurchaseOrderHandler = async (c: any) => {
       supplier_delivery_date_2: dateOrNull(it.supplierDeliveryDate2) ?? headerD2,
       supplier_delivery_date_3: dateOrNull(it.supplierDeliveryDate3) ?? headerD3,
       supplier_delivery_date_4: dateOrNull(it.supplierDeliveryDate4) ?? headerD4,
-      warehouse_id:  (it.warehouseId  as string | undefined) ?? null,
+      /* A PO is received where its header says, every line alike (owner, 3 Dec 2026). */
+      warehouse_id:  purchaseLocationId,
       /* Commander 2026-05-28 — persist the per-line category + variants the PO
          form now collects (mirroring SO), and auto-generate Description 2 from
          them (server-owned, like the SO route). */
@@ -2367,12 +2368,12 @@ export async function convertSosToPosCore(c: PoConvertContext): Promise<PoConver
   if (targetPoId) {
     const { data: po, error: poErr } = await supabase
       .from('purchase_orders')
-      .select('id, status, supplier_id, po_number')
+      .select('id, status, supplier_id, po_number, purchase_location_id')
       .eq('id', targetPoId)
       .maybeSingle();
     if (poErr) return c.json({ error: 'load_failed', reason: poErr.message }, 500);
     if (!po) return c.json({ error: 'po_not_found' }, 404);
-    const target = po as { id: string; status: string; supplier_id: string; po_number: string };
+    const target = po as { id: string; status: string; supplier_id: string; po_number: string; purchase_location_id: string | null };
     if (target.status !== 'SUBMITTED' && target.status !== 'PARTIALLY_RECEIVED') {
       return c.json({ error: 'po_not_editable', reason: `Cannot add lines to a ${target.status} PO.` }, 409);
     }
@@ -2403,7 +2404,9 @@ export async function convertSosToPosCore(c: PoConvertContext): Promise<PoConver
     const appendFrom = await nextPoLineNo(supabase, target.id);
     const rows = await poConvertLineRows(
       supabase, target.id, targetLines, fromMrp, activeCompanyId(c) ?? null, appendFrom);
-    const { error: iErr } = await supabase.from('purchase_order_items').insert(stampCompany(rows, c));
+    /* Added lines are received where the PO header says (owner, 3 Dec 2026). */
+    const placedRows = target.purchase_location_id ? rows.map((row) => ({ ...row, warehouse_id: target.purchase_location_id })) : rows;
+    const { error: iErr } = await supabase.from('purchase_order_items').insert(stampCompany(placedRows, c));
     if (iErr) return c.json({ error: 'items_insert_failed', reason: iErr.message }, 500);
     await recomputePoTotals(supabase, target.id);
     // Recount po_qty_picked from the live PO lines for every appended SO line
@@ -3117,7 +3120,7 @@ export const addPoLineHandler = async (c: any) => {
   if (!co.ok) return c.json(co.refusal, 409);
   /* The new line is stamped with the active company; the PO it hangs off must
      be this company's too, or a line lands on another company's PO. */
-  const { data: parentPo } = await scopeToCompanyId(sb.from('purchase_orders').select('id').eq('id', poId), co.companyId).maybeSingle();
+  const { data: parentPo } = await scopeToCompanyId(sb.from('purchase_orders').select('id, purchase_location_id').eq('id', poId), co.companyId).maybeSingle();
   if (!parentPo) return c.json(NOT_THIS_COMPANY, 404);
   /* Tier 2 downstream-lock — line-add is blocked once a GRN exists. */
   const childLock = await poHasDownstream(sb, poId);
@@ -3193,7 +3196,8 @@ export const addPoLineHandler = async (c: any) => {
     supplier_delivery_date_2: dateOrNull(it.supplierDeliveryDate2),
     supplier_delivery_date_3: dateOrNull(it.supplierDeliveryDate3),
     supplier_delivery_date_4: dateOrNull(it.supplierDeliveryDate4),
-    warehouse_id: (it.warehouseId as string) ?? null,
+    /* The PO header's place, like every other line on it (owner, 3 Dec 2026). */
+    warehouse_id: (parentPo.purchase_location_id as string | null) ?? (it.warehouseId as string) ?? null,
   };
   const lineNo = await nextPoLineNo(sb, poId);   // a hand-added line goes last
   const { data, error } = await sb.from('purchase_order_items').insert({ ...row, line_no: lineNo, company_id: activeCompanyId(c) }).select('*').single();
