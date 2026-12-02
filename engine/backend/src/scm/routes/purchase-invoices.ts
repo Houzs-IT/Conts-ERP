@@ -1982,6 +1982,53 @@ purchaseInvoices.patch('/:id/items/:itemId', async (c) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
 
+  /* What a line books to and says (chew, 2 Dec 2026: 我要什么阶段都可以改): its account and its description change at any
+     stage, on a paid invoice too; never its money (qty, price, discount), which a paid invoice keeps. A cancelled or an
+     opening invoice stays as it is. An account changed on an invoice already in the books re-posts its entry. */
+  const TEXT_ONLY = new Set(['accountCode', 'description']);
+  if (Object.keys(it).length > 0 && Object.keys(it).every((k) => TEXT_ONLY.has(k))) {
+    const held = await piLocked(sb, piId);
+    if (held && held.error !== 'pi_locked') return c.json(held, 409);
+    const { data: wasRow } = await scopeToCompanyId(sb.from('purchase_invoice_items')
+      .select(PI_LINE_AUDIT_SELECT).eq('id', itemId).eq('purchase_invoice_id', piId), co.companyId).maybeSingle();
+    if (!wasRow) return c.json(NOT_THIS_COMPANY, 404);
+    const was = wasRow as unknown as Record<string, unknown>;
+    const patch: Record<string, unknown> = {};
+    if (it.description !== undefined) patch.description = it.description == null || String(it.description).trim() === '' ? null : String(it.description);
+    if (it.accountCode !== undefined) {
+      const code = String(it.accountCode ?? '').trim();
+      if (!code && !String(was.item_code ?? '').trim()) return c.json({ error: 'line_needs_item_or_account', reason: 'Choose an item or an account.' }, 400);
+      if (code) {
+        const { data: known, error: knownErr } = await sb.from('accounts').select('account_code, is_active').eq('company_id', co.companyId).eq('account_code', code).maybeSingle();
+        if (knownErr) return c.json({ error: 'load_failed', reason: knownErr.message }, 500);
+        if (!known || (known as { is_active?: boolean | null }).is_active === false) return c.json({ error: 'unknown_account', reason: `${code} is not an active account in the chart.` }, 400);
+        const leafErr = await requireLeafAccount(c, co.companyId, code);
+        if (leafErr) return leafErr;
+      }
+      patch.account_code = code || null;
+    }
+    const auditPatch: Record<string, unknown> = {};
+    for (const [camel, snake] of PI_LINE_AUDIT_FIELDS) if (patch[snake] !== undefined) auditPatch[camel] = patch[snake];
+    const lineChanges = diffFields(was, auditPatch, PI_LINE_AUDIT_FIELDS);
+    if (lineChanges.length === 0) return c.json({ ok: true, changed: 0 });
+    const { error: upErr } = await scopeToCompanyId(sb.from('purchase_invoice_items').update(patch).eq('id', itemId).eq('purchase_invoice_id', piId), co.companyId);
+    if (upErr) return c.json({ error: 'update_failed', reason: upErr.message }, 500);
+    const meta = await loadPiAuditMeta(sb, piId);
+    await recordEntityAudit(sb, {
+      entityType: 'PURCHASE_INVOICE', entityId: piId, entityDocNo: meta.docNo, action: 'UPDATE', actor: c.get('houzsUser'),
+      companyId: meta.companyId ?? co.companyId, statusSnapshot: meta.status,
+      note: `Line edited: ${String(was.item_code ?? itemId)}`, fieldChanges: lineChanges,
+    });
+    if (patch.account_code !== undefined && String(patch.account_code ?? '') !== String(was.account_code ?? '')) {
+      try {
+        const { data: h } = await sb.from('purchase_invoices').select('invoice_number').eq('id', piId).maybeSingle();
+        if (h) await resyncPiAccounting(sb, (h as { invoice_number: string }).invoice_number, { force: true });
+      } catch (e) { /* eslint-disable-next-line no-console */ console.error('[pi-accounting] post-account-edit resync failed:', e); }
+    }
+    await queueAcPiEdit(c, piId);
+    return c.json({ ok: true, changed: lineChanges.length });
+  }
+
   // PI edit-lock: a paid / cancelled PI is read-only.
   const lock = await piLocked(sb, piId);
   if (lock) return c.json(lock, 409);

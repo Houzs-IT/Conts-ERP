@@ -36,7 +36,7 @@ import {
   usePostPaymentVoucher,
   useSupplierAdvances, useApplyAdvance,
   usePvFiles, useUploadPvFile, useDeletePvFile, fetchPvFileBlobUrl,
-  usePvReservations, NO_RESERVATIONS,
+  usePvReservations, NO_RESERVATIONS, useUpdatePvLines,
 } from '../../vendor/scm/lib/payment-voucher-queries';
 import { isRefundPurpose, pvTypeLabel, pvTypeOf } from '../../vendor/scm/lib/pv-type-label';
 import { DocFilesCard } from '../../vendor/scm/components/DocFilesCard';
@@ -321,6 +321,51 @@ export const PaymentVoucherDetail = () => {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isEditing, pv?.id]);
 
+  /* Edit lines (chew, 2 Dec 2026: 我要什么阶段都可以改): what each line is for, at any stage — a posted or approved
+     voucher, or a draft made from a request, a claim or a top-up whose lines the full edit keeps. The amounts stay; a
+     posted voucher's journal entry changes in place (same number, the bank line as it was). A supplier payment's and a
+     refund's lines sit on a control account: only their descriptions. */
+  const updateLines = useUpdatePvLines();
+  const [linesEdit, setLinesEdit] = useState<EditLine[] | null>(null);
+  const madeFrom = Boolean(pv?.payment_request_id || pv?.staff_receipt_id || pv?.petty_cash_float_id);
+  const linesDescOnly = isRefundPurpose(pv?.purpose) || pvTypeOf(pv?.purpose) === 'SUPPLIER_PAYMENT';
+  const canEditLines = canWrite && !!pv && pv.status !== 'CANCELLED' && !isEditing && lines.length > 0
+    && (pv.status === 'POSTED' || isApprovedPv || (isDraft && madeFrom));
+  const startLinesEdit = () => setLinesEdit(lines.map((l) => ({
+    rid: `l${l.id}`, description: l.description ?? '', debitAccountCode: l.debit_account_code ?? '', amountSen: Number(l.amount_sen ?? 0),
+    ...purposeOfSaved({
+      department: departmentOf(l.department),
+      unitId: l.unit_id ? String(l.unit_id) : null,
+      projectId: l.project_id == null ? null : Number(l.project_id),
+      subDepartmentId: l.sub_department_id ? String(l.sub_department_id) : null,
+    }),
+  })));
+  const setEditLine = (rid: string, patch: Partial<EditLine>) =>
+    setLinesEdit((prev) => (prev ?? []).map((l) => (l.rid === rid ? { ...l, ...patch } : l)));
+  const setEditLinePurpose = (rid: string, patch: Partial<Pick<PurposeDraft, 'lineFor' | 'unitId' | 'projectId' | 'subDepartmentId'>>) =>
+    setLinesEdit((prev) => (prev ?? []).map((l) => (l.rid === rid ? repurpose(l, patch, sideOf, subs) : l)));
+  const onSaveLines = async () => {
+    if (!linesEdit || !pv) return;
+    if (!linesDescOnly && linesEdit.some((l) => !l.debitAccountCode)) { void notify({ title: 'Pick an account', body: 'Each line needs its debit account.', tone: 'error' }); return; }
+    try {
+      const r = await updateLines.mutateAsync({
+        id: String(pv.id),
+        lines: linesEdit.map((l, i) => {
+          const p = purposePayload(l, sideOf(l.projectId));
+          return {
+            lineNo: Number(lines[i]!.line_no),
+            description: l.description,
+            ...(linesDescOnly ? {} : { debitAccountCode: l.debitAccountCode, subDepartmentId: p.subDepartmentId ?? null, unitId: p.unitId, projectId: p.projectId }),
+          };
+        }),
+      });
+      setLinesEdit(null);
+      if (r.changed > 0) void notify({ title: 'Lines saved', body: r.journal ? `Journal ${r.journal.jeNo} now reads the same; its number and the bank line are as they were.` : 'Saved.', tone: 'info' });
+    } catch (err) {
+      void notify({ title: 'Save failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+    }
+  };
+
   const setLine  = (rid: string, patch: Partial<EditLine>) =>
     setEditLines((prev) => prev.map((l) => (l.rid === rid ? { ...l, ...patch } : l)));
   const dropLine = (rid: string) => setEditLines((prev) => (prev.length <= 1 ? prev : prev.filter((l) => l.rid !== rid)));
@@ -601,6 +646,12 @@ export const PaymentVoucherDetail = () => {
                 <Copy {...ICON} /> Copy as new
               </Button>
             )}
+            {canEditLines && !linesEdit && (
+              <Button variant="ghost" size="md" onClick={startLinesEdit} disabled={busy}
+                title="Change each line's account, description, department, unit or project. The amounts stay.">
+                <Pencil {...ICON} /> Edit lines
+              </Button>
+            )}
             {!isEditing ? (
               <>
                 {/* The four layers: where the voucher stands, said once beside the pill. */}
@@ -833,6 +884,56 @@ export const PaymentVoucherDetail = () => {
               One line, written by the system on save: Dr {accountLabel(apAccountCode)} {fmtRm(editTotalSen, currency)}
               {editAdvanceSen > 0 ? ` (incl. prepay ${fmtRm(editAdvanceSen, currency)})` : ''} — pick the invoices below.
             </p>
+          ) : linesEdit ? (
+            <>
+              <p style={{ color: 'var(--fg-muted)', fontSize: 'var(--fs-13)', margin: 0 }}>
+                {linesDescOnly
+                  ? 'Only the descriptions change here: these lines sit on a control account. Change the account, project or unit on the bill it pays.'
+                  : 'The amounts stay as they are.'}
+                {pv.status === 'POSTED' ? ' Its journal entry changes in place: the same number, the bank line as it was.' : ''}
+              </p>
+              <div className={voucherLineCss.lines}>
+              {linesEdit.map((l, idx) => (
+                <div key={l.rid} className={voucherLineCss.row}>
+                  <div className={`${voucherLineCss.cell} ${voucherLineCss.forCell}`}>
+                    <span className={styles.fieldLabel}>Line {idx + 1} · Department</span>
+                    {linesDescOnly
+                      ? <DepartmentTag n={idx + 1} department={lineDepartment(l, sideOf(l.projectId))} />
+                      : <LineSubSelect n={idx + 1} line={l} subs={subs} className={styles.fieldInput} onChange={(id) => setEditLinePurpose(l.rid, { subDepartmentId: id })} />}
+                  </div>
+                  <div className={voucherLineCss.cell}>
+                    <span className={styles.fieldLabel}>{l.department === 'shared' ? 'Paid for' : l.department === 'rental' ? 'Unit or project' : 'Project'}</span>
+                    {linesDescOnly
+                      ? <span style={{ fontSize: 'var(--fs-13)', color: 'var(--fg-muted)' }}>{l.unitId ? <UnitName id={l.unitId} /> : l.projectId != null ? <ProjectName id={l.projectId} /> : '—'}</span>
+                      : <LineTarget n={idx + 1} line={l} subs={subs} inputClass={styles.fieldInput}
+                          onUnit={(u) => setEditLinePurpose(l.rid, { unitId: u })} onProject={(p) => setEditLinePurpose(l.rid, { projectId: p })} />}
+                  </div>
+                  <label className={voucherLineCss.cell}>
+                    <span className={styles.fieldLabel}>Account (Debit)</span>
+                    {linesDescOnly
+                      ? <span style={{ fontSize: 'var(--fs-13)' }}>{accountLabel(l.debitAccountCode)}</span>
+                      : <AccountSelect accounts={accounts} value={l.debitAccountCode} onChange={(v) => setEditLine(l.rid, { debitAccountCode: v })} className={styles.fieldInput} />}
+                  </label>
+                  <label className={voucherLineCss.cell}>
+                    <span className={styles.fieldLabel}>Description</span>
+                    <input type="text" value={l.description} onChange={(e) => setEditLine(l.rid, { description: e.target.value })} className={styles.fieldInput} />
+                  </label>
+                  <div className={voucherLineCss.cell}>
+                    <span className={styles.fieldLabel}>Amount (MYR)</span>
+                    <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-13)' }}>{fmtRm(l.amountSen, currency)}</span>
+                  </div>
+                </div>
+              ))}
+              </div>
+              <div style={{ display: 'flex', gap: 'var(--space-2)', justifyContent: 'flex-end' }}>
+                <Button variant="ghost" size="md" onClick={() => setLinesEdit(null)} disabled={updateLines.isPending}>
+                  <X {...ICON} /> Cancel
+                </Button>
+                <Button variant="primary" size="md" onClick={() => void onSaveLines()} disabled={updateLines.isPending}>
+                  <Save {...ICON} /> Save lines
+                </Button>
+              </div>
+            </>
           ) : !isEditing || isRefundPv ? (
             lines.length === 0 ? (
               <p style={{ color: 'var(--fg-muted)', fontSize: 'var(--fs-13)' }}>No lines.</p>

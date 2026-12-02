@@ -59,6 +59,7 @@ import { LinePoRefLink } from "../../vendor/scm/components/LinePoRefLink";
 import { PoPriceReference } from "../../vendor/scm/components/PoPriceReference";
 import { ADD_LINE_LABEL, addLineHref } from "../../vendor/scm/lib/add-line-handoff";
 import { DocAttachments, LineFilesButton } from "../../components/doc-attachments/DocAttachments";
+import { PiLinesEditDialog } from "./PiLinesEditDialog";
 // ─── Types ──────────────────────────────────────────────────────────────────
 
 type PiStatus =
@@ -127,6 +128,8 @@ type PiItem = {
   /* The line's own remark (purchase_invoice_items.notes) — carried from the GRN
      line at conversion. Owner 2026-09-12: the remark travels with the line. */
   notes?: string | null;
+  /* The account a line books to, when it names one (a line keyed by account; changed at any stage, chew 2 Dec 2026). */
+  account_code?: string | null;
 };
 
 /* Landed-cost allocation (Phase 1-A) — human labels for the freight basis. */
@@ -450,6 +453,8 @@ function PurchaseInvoiceDetailV2ReadOnly() {
      nothing in this file reads, so it changed the URL and nothing else — while
      the backend had been recording this invoice's every change all along. */
   const [historyOpen, setHistoryOpen] = useState(false);
+  /* Edit lines (chew, 2 Dec 2026: 我要什么阶段都可以改): each line's account and description, a paid invoice too. */
+  const [linesOpen, setLinesOpen] = useState(false);
   const overdueDays = purchaseInvoice ? daysPast(purchaseInvoice.due_date) : -1;
   const isOverdue = overdueDays > 0 && outstanding > 0;
 
@@ -705,6 +710,9 @@ function PurchaseInvoiceDetailV2ReadOnly() {
 
   return (
     <div className="pb-24 md:pb-0">
+      {linesOpen && (
+        <PiLinesEditDialog piId={String(purchaseInvoice.id)} currency={purchaseInvoice.currency} items={items} onClose={() => setLinesOpen(false)} />
+      )}
       <div className="sticky top-0 z-20 -mx-4 -mt-4 bg-sidebar text-sidebar-ink shadow-slab md:hidden">
         <div className="flex items-center justify-between gap-3 px-4 pt-3">
           <button type="button" onClick={goBack} className="inline-flex items-center gap-1 text-[14px] font-semibold text-accent-bright" aria-label="Back to Purchase Invoices">
@@ -802,6 +810,9 @@ function PurchaseInvoiceDetailV2ReadOnly() {
             {!isCancelled && (
               <>
                 <Button variant="secondary" icon={<Plus size={14} />} onClick={goAddLine}>{ADD_LINE_LABEL}</Button>
+                {items.length > 0 && (
+                  <Button variant="secondary" icon={<Edit3 size={14} />} onClick={() => setLinesOpen(true)}>Edit lines</Button>
+                )}
                 <Button variant="primary" icon={<Edit3 size={14} />} onClick={goEdit}>Edit</Button>
               </>
             )}
