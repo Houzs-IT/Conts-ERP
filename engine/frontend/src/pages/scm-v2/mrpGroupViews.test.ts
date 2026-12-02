@@ -7,14 +7,14 @@ const groups = [
 ];
 
 describe('MRP tabs from the product catalog (Conts)', () => {
-  it('one tab per catalog group in order, no Service tab, then Others', () => {
-    expect(mrpGroupViews(groups).map((v) => v.label)).toEqual(['Works', 'Furniture', 'Raw material', 'Others']);
+  it('one tab per catalog group in order, Service included, then Others', () => {
+    expect(mrpGroupViews(groups).map((v) => v.label)).toEqual(['Works', 'Furniture', 'Service', 'Raw material', 'Others']);
   });
   it('a group tab asks the server for everything', () => {
     for (const v of mrpGroupViews(groups)) expect(mrpCategoryOf(v.value)).toBeNull();
   });
   it('rows land on the tab of their catalog group, an old Houzs category included', () => {
-    const [works, furniture, raw, others] = mrpGroupViews(groups);
+    const [works, furniture, , raw, others] = mrpGroupViews(groups);
     expect(rowBelongsToView(works!, 'WORKS')).toBe(true);
     expect(rowBelongsToView(furniture!, 'FURNITURE')).toBe(true);
     expect(rowBelongsToView(furniture!, 'SOFA')).toBe(true);
