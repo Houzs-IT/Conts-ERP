@@ -22,7 +22,7 @@
 // through a minimal fake PostgREST client — same shape as so-converted-po.test.ts,
 // extended with the operators this engine chains (eq / in / order / limit / range).
 import { describe, expect, test } from 'vitest';
-import { computeMrp, mrpStockAssignment, saveMaterialWarehouse, stockAssignmentKey, parseIncludeUndated, InvalidQueryFlag } from './mrp';
+import { computeMrp, mrpLineCoverage, mrpStockAssignment, saveMaterialWarehouse, stockAssignmentKey, parseIncludeUndated, InvalidQueryFlag } from './mrp';
 import { fakeSb as fakeTables } from '../lib/fake-postgrest';
 import { NO_BUFFERS } from '../lib/lead-time';
 import { distributeAssignedToLots, isMakeToOrderCategory } from '../lib/inventory-movements';
@@ -1868,6 +1868,14 @@ describe('computeMrp — itemCodes plans one page of codes with the whole run\'s
     expect(focus.a3).toBe(whole.a3);
     expect(focus.r2).toBe(whole.r2);
     expect(focus.r2).toBe(5);
+  });
+
+  test('one order scoped to its own codes and lines gets the same source, PO and ETA per line as the whole run', async () => {
+    const orderLineIds = ['a3', 'b1'];
+    const whole = mrpLineCoverage(await computeMrp(asSb(tables()), opts));
+    const scoped = mrpLineCoverage(await computeMrp(asSb(tables()), { ...opts, itemCodes: ['BF-100', 'BF-200'], focusLineIds: orderLineIds }));
+    for (const id of orderLineIds) expect(scoped.get(id)).toEqual(whole.get(id));
+    expect(whole.get('a3')).toBeDefined();
   });
 
   test('omitted or null plans every code, as before', async () => {

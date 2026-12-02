@@ -286,15 +286,15 @@ mfgSalesOrdersListEnrichment.get('/:docNo/coverage', async (c) => {
   }
   const lineRows = (i.data ?? []) as Array<{ id: string; item_group?: string | null; item_code?: string | null; qty?: number | null; stock_status?: string | null; allocated_batch_no?: string | null; warehouse_id?: string | null }>;
   /* Coverage from the SAME allocation engine the MRP page uses (Wei Siang
-     2026-05-31): stock first → earliest-ETA outstanding PO → shortage. The MRP
-     allocation is GLOBAL by design and cannot be narrowed to one order; a failed
+     2026-05-31): stock first → earliest-ETA outstanding PO → shortage. It plans
+     this order's item codes in full (see soCoverage); a failed
      allocation drops every line to Pending and this endpoint still returns.
      READY trace (owner 2026-08-01): a READY (allocated, un-shipped) line resolves
      the PO(s) it WILL draw from — sofa via its stored allocated_batch_no, non-sofa
      by projecting the engine's own FIFO consumption order over the bucket's open
      lots. Read-time derivation, no writes. */
   routeTimer.lap('sales-scope');
-  const cov = await soCoverage(c, sb, mrpTimer);
+  const cov = await soCoverage(c, sb, lineRows, mrpTimer);
   routeTimer.lap('mrp');
   const coverageMap = cov.coverage;
   const readyPosMap = await soLineReadySourcePos(sb, activeCompanyId(c) ?? null, cov.mrp, lineRows);

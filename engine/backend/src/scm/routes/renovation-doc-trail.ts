@@ -122,7 +122,7 @@ renovationDocTrail.get('/lines', async (c) => {
   const mrpRun = { didCompute: false };
   const cov = await withListMemo(`doc-trail-lines:${co.companyId}`, () => {
     mrpRun.didCompute = true;
-    return soCoverage(c, c.get('supabase'), mrpTimer);
+    return soCoverage(c, c.get('supabase'), null, mrpTimer);
   });
   routeTimer.lap(mrpRun.didCompute ? 'mrp' : 'mrp-memo');
   c.header('Server-Timing', serverTimingHeader(routeTimer, mrpTimer));
