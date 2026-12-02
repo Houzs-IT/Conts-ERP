@@ -144,7 +144,7 @@ type DraftLine = {
 };
 
 /* One picked line handed over by a From-SO or From-Production picker (renovation-po-from-production.ts). */
-type FormPick = Pick<OutstandingSoItem, 'itemCode' | 'description' | 'remainingQty' | 'qty' | 'variants' | 'lineDeliveryDate' | 'deliveryDate' | 'salesLocation' | 'mainSupplierCode' | 'remark'> & Partial<Pick<OutstandingSoItem, 'soDocNo' | 'projectName' | 'projectCode' | 'warehouseId'>> & {
+type FormPick = Pick<OutstandingSoItem, 'itemCode' | 'description' | 'remainingQty' | 'qty' | 'variants' | 'lineDeliveryDate' | 'deliveryDate' | 'salesLocation' | 'mainSupplierCode' | 'remark'> & Partial<Pick<OutstandingSoItem, 'soDocNo' | 'projectName' | 'projectCode'>> & {
   itemGroup: string | null;
   soItemId: string | null;
   _pickQty?: number;
@@ -352,10 +352,9 @@ export const PurchaseOrderNew = () => {
   // a fresh header change will overwrite again (matches AutoCount: header
   // is the source of truth, lines inherit until explicitly diverged).
   // Same pattern for Expected Delivery → per-line Delivery Date.
-  /* A line picked from an SO keeps that SO line's place (owner, 2 Dec 2026). */
   useEffect(() => {
     if (!purchaseLocationId) return;
-    setLines((prev) => prev.map((l) => (l.soItemId ? l : { ...l, warehouseId: purchaseLocationId })));
+    setLines((prev) => prev.map((l) => ({ ...l, warehouseId: purchaseLocationId })));
   }, [purchaseLocationId]);
   useEffect(() => {
     if (!expectedAt) return;
@@ -373,23 +372,8 @@ export const PurchaseOrderNew = () => {
      resolve the form's current supplier, and only append picks that match it.
      If the form has no supplier yet, adopt the picks' supplier (old behaviour).
      Mismatched picks are dropped and surfaced via the result dialog. */
-  const applyFromSo = (allPicks: FormPick[], formLines: DraftLine[] = lines) => {
-    if (allPicks.length === 0) return;
-
-    /* One SO may send lines to several places, but one PO goes to one place (owner, 2 Dec 2026). The form's place is
-       the place of the SO lines already on it, else the first pick's; picks for another place stay on the list. */
-    const formPlace = formLines.find((l) => l.soItemId && l.warehouseId)?.warehouseId
-      ?? allPicks.find((p) => p.warehouseId)?.warehouseId ?? null;
-    const picks = formPlace ? allPicks.filter((p) => !p.warehouseId || p.warehouseId === formPlace) : allPicks;
-    const otherPlace = allPicks.length - picks.length;
-    const placeName = (id: string | null | undefined) => (warehouses.data ?? []).find((w) => w.id === id)?.name ?? 'another place';
-    const otherPlaceNote = otherPlace > 0
-      ? ` ${otherPlace} line(s) go to ${[...new Set(allPicks.filter((p) => !picks.includes(p)).map((p) => placeName(p.warehouseId)))].join(', ')}, not ${placeName(formPlace)}, so they stay on the From SO list for a separate PO.`
-      : '';
-    if (picks.length === 0) {
-      setDialog({ title: 'One place per PO', body: `This PO goes to ${placeName(formPlace)}.${otherPlaceNote}` });
-      return;
-    }
+  const applyFromSo = (picks: FormPick[]) => {
+    if (picks.length === 0) return;
 
     // The supplier CODE the form is already bound to (if any): explicit creditor
     // wins; else fall back to the first existing non-empty line's resolved
@@ -398,7 +382,7 @@ export const PurchaseOrderNew = () => {
       if (supplierId) {
         return (suppliers.data ?? []).find((s) => s.id === supplierId)?.code ?? null;
       }
-      const existing = formLines.find((l) => l.itemCode.trim());
+      const existing = lines.find((l) => l.itemCode.trim());
       if (!existing) return null;
       const b = existing.bindingId
         ? bindings.find((x) => x.id === existing.bindingId)
@@ -479,7 +463,6 @@ export const PurchaseOrderNew = () => {
          through — the mobile wizard has a test that says so by name. This hop
          was the only one that guessed. */
       category: p.itemGroup || categoryForCode(p.itemCode),
-      warehouseId: p.warehouseId ?? undefined,
       deliveryDate: p.lineDeliveryDate ?? p.deliveryDate ?? undefined,
       // The SO line remark rides onto the PO line, which the PO PDF prints as "Remark:".
       notes: p.remark ?? '',
@@ -505,9 +488,7 @@ export const PurchaseOrderNew = () => {
     const firstDelivery = keep.map((p) => p.lineDeliveryDate ?? p.deliveryDate).find(Boolean) ?? null;
     if (firstDelivery) setExpectedAt((cur) => cur || firstDelivery);
     const firstLoc = keep.map((p) => p.salesLocation).find(Boolean) ?? null;
-    if (formPlace) {
-      setPurchaseLocationId(formPlace);
-    } else if (firstLoc) {
+    if (firstLoc) {
       const wh = (warehouses.data ?? []).find((w) => w.code === firstLoc || w.name === firstLoc);
       if (wh) setPurchaseLocationId((cur) => cur || wh.id);
     }
@@ -517,10 +498,8 @@ export const PurchaseOrderNew = () => {
     if (dropped > 0) {
       setDialog({
         title: 'Some lines skipped',
-        body: `Added ${keep.length} line(s) for supplier ${formSupplierCode}. The other ${dropped} line(s) belong to different suppliers and were skipped — one supplier per PO.${otherPlaceNote}`,
+        body: `Added ${keep.length} line(s) for supplier ${formSupplierCode}. The other ${dropped} line(s) belong to different suppliers and were skipped — one supplier per PO.`,
       });
-    } else if (otherPlace > 0) {
-      setDialog({ title: 'One place per PO', body: `Added ${keep.length} line(s) going to ${placeName(formPlace)}.${otherPlaceNote}` });
     }
   };
 
@@ -564,7 +543,7 @@ export const PurchaseOrderNew = () => {
       }
       if (pickedRows) {
         removeScmHandoff('poFromSoPicks');
-        if (Array.isArray(pickedRows) && pickedRows.length) applyFromSo(pickedRows, draft?.lines ?? lines);
+        if (Array.isArray(pickedRows) && pickedRows.length) applyFromSo(pickedRows);
       }
       const productionRows = readScmHandoff<ProductionPick[]>('poFromProductionPicks');
       if (productionRows) {

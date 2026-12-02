@@ -556,13 +556,11 @@ async function outstandingSoRows(c: PoCtx, items: unknown[] | null, mrpRun: Prom
     item_group: string; qty: number; po_qty_picked: number; unit_price_sen: number;
     variants: unknown; line_suffix: string | null; cancelled: boolean;
     line_delivery_date: string | null; remark: string | null;
-    warehouse_id?: string | null;
     so: {
       doc_no: string; debtor_name: string | null; branding: string | null; status: string;
       on_hold: boolean | null;
       so_date: string; customer_delivery_date: string | null;
       processing_date: string | null; sales_location: string | null;
-      customer_state?: string | null;
       ref: string | null; customer_so_no: string | null;
       project_id: number | null;
     };
@@ -595,7 +593,7 @@ async function outstandingSoRows(c: PoCtx, items: unknown[] | null, mrpRun: Prom
     codes: skuCodes, companyId,
     select: 'item_code, is_main_supplier, supplier:suppliers(code, name)',
   });
-  const [projectsRes, bindsRes, whMasters] = await Promise.all([projectsRead, bindsRead, loadSoWarehouseMasters(supabase, (q) => scopeToCompany(q, c))]);
+  const [projectsRes, bindsRes] = await Promise.all([projectsRead, bindsRead]);
   stepTimer?.lap('projects-suppliers');
   if (projectsRes?.error) {
     // eslint-disable-next-line no-console
@@ -696,8 +694,6 @@ async function outstandingSoRows(c: PoCtx, items: unknown[] | null, mrpRun: Prom
         salesLocation:    r.so.sales_location,
         lineDeliveryDate: r.line_delivery_date,
         remark:           r.remark,
-        /* Where this SO line is delivered; the New PO form keeps one place per PO (owner, 2 Dec 2026). */
-        warehouseId:      resolveLineWarehouseId(r.warehouse_id ?? null, r.so, whMasters),
         mainSupplierCode: mainSupplierByCode.get(r.item_code)?.code ?? null,
         mainSupplierName: mainSupplierByCode.get(r.item_code)?.name ?? null,
         soRef:            r.so.ref ?? null,
@@ -1264,21 +1260,13 @@ export const createMfgPurchaseOrderHandler = async (c: any) => {
   if (matLoad.error) return refuseWithoutWriting(c, { error: 'load_failed', reason: matLoad.error }, 500);
   { const bad = materialLineRefusal(items, matLoad.materials, matLoad.poLines); if (bad) return refuseWithoutWriting(c, bad, 409); }
   const materialUom = new Map(matLoad.materials.map((m) => [m.id, m.uom]));
-  /* A line picked from an SO is delivered where that SO line is delivered, whatever the form's Purchase Location
-     says; one SO may send lines to several places, but one PO goes to one place (owner, 2 Dec 2026). */
-  const soLinePlace = new Map<string, string | null>();
-  let placeMasters: SoWarehouseMasters | null = null;
   {
     const lineSoItemIds = items
       .map((it) => it.soItemId as string | undefined)
       .filter((x): x is string => !!x);
     if (lineSoItemIds.length > 0) {
       // Company scope (2026-08-19) — service-role bypasses RLS: scope the SO-item read and refuse a foreign soItemId BEFORE it is linked / photo-copied / po_qty_picked-rolled (mirrors soLinkTargetRefusal).
-      const { data: lineSoRows } = await scopeToCompany(supabase.from('mfg_sales_order_items').select('id, doc_no, item_code, item_group, qty, po_qty_picked, warehouse_id, so:mfg_sales_orders!inner(sales_location, customer_state)'), c).in('id', lineSoItemIds);
-      placeMasters = await loadSoWarehouseMasters(supabase, (q) => scopeToCompany(q, c));
-      for (const r of (lineSoRows ?? []) as Array<{ id: string; warehouse_id: string | null; so: SoWarehouseSource | SoWarehouseSource[] | null }>) {
-        soLinePlace.set(r.id, resolveLineWarehouseId(r.warehouse_id, Array.isArray(r.so) ? r.so[0] : r.so, placeMasters));
-      }
+      const { data: lineSoRows } = await scopeToCompany(supabase.from('mfg_sales_order_items').select('id, doc_no, item_code, item_group, qty, po_qty_picked'), c).in('id', lineSoItemIds);
       const lineSoSources = (lineSoRows ?? []) as Array<SoSourceLine & { item_group: string | null }>;
       const unitBound = await loadUnitBoundCodes(supabase, activeCompanyId(c) ?? null, lineSoSources.map((r) => r.item_code));
       const boundOrdered = await loadBoundOrderedQty(supabase, activeCompanyId(c) ?? null, lineSoSources, unitBound);
@@ -1322,21 +1310,6 @@ export const createMfgPurchaseOrderHandler = async (c: any) => {
     return `${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, '0')}`;
   })();
 
-  const linePlaces = items.map((it) => {
-    const soItemId = it.soItemId as string | undefined;
-    return (soItemId ? soLinePlace.get(soItemId) : undefined) ?? (it.warehouseId as string | undefined) ?? null;
-  });
-  const places = [...new Set(linePlaces.filter((w): w is string => !!w))];
-  if (places.length > 1) {
-    placeMasters ??= await loadSoWarehouseMasters(supabase, (q) => scopeToCompany(q, c));
-    const names = places.map((id) => placeMasters?.warehouses.find((w) => w.id === id)?.name ?? id);
-    return refuseWithoutWriting(c, {
-      error: 'po_mixed_places',
-      reason: `These lines go to ${places.length} places (${names.join(', ')}). One PO goes to one place: make a separate PO for each place.`,
-      places: names,
-    }, 409);
-  }
-
   // Conts C6: every product line's code must be in Products.
   const unknownCodes = await unknownProductCodeRefusal(supabase, items.map((it) => ({ code: it.itemCode, kind: it.materialKind })), activeCompanyId(c));
   if (unknownCodes) return refuseWithoutWriting(c, unknownCodes, 409);
@@ -1374,7 +1347,7 @@ export const createMfgPurchaseOrderHandler = async (c: any) => {
   const p = companyDocPrefix(c);
   let poNumber = await mintMonthlyDocNo(supabase, 'purchase_orders', 'po_number', `${p}PO-${yymm}`);
 
-  const itemRows = items.map((it, lineIndex) => {
+  const itemRows = items.map((it) => {
     const kind = it.materialKind as string;
     if (!VALID_KINDS.has(kind)) throw new Error(`invalid material_kind: ${kind}`);
     if (!it.itemCode || !it.materialName) throw new Error('item_code + material_name required per item');
@@ -1408,7 +1381,7 @@ export const createMfgPurchaseOrderHandler = async (c: any) => {
       supplier_delivery_date_2: dateOrNull(it.supplierDeliveryDate2) ?? headerD2,
       supplier_delivery_date_3: dateOrNull(it.supplierDeliveryDate3) ?? headerD3,
       supplier_delivery_date_4: dateOrNull(it.supplierDeliveryDate4) ?? headerD4,
-      warehouse_id:  linePlaces[lineIndex],
+      warehouse_id:  (it.warehouseId  as string | undefined) ?? null,
       /* Commander 2026-05-28 — persist the per-line category + variants the PO
          form now collects (mirroring SO), and auto-generate Description 2 from
          them (server-owned, like the SO route). */
@@ -1454,8 +1427,8 @@ export const createMfgPurchaseOrderHandler = async (c: any) => {
     total_sen: subtotal,
     created_by: await resolveCreatorStaffId(supabase, c.get('houzsUser')?.id, user.id),
     /* PR #97 — AutoCount Purchase Location at create time.
-       PR #157 — now required (see validation above). The lines' one place wins over the form's. */
-    purchase_location_id: places[0] ?? purchaseLocationId,
+       PR #157 — now required (see validation above). */
+    purchase_location_id: purchaseLocationId,
   };
   // Optional poDate — if absent, the column default (now()) wins.
   /* The column's default is the database's UTC date, a day behind in Malaysia until 8am. */
@@ -2394,12 +2367,12 @@ export async function convertSosToPosCore(c: PoConvertContext): Promise<PoConver
   if (targetPoId) {
     const { data: po, error: poErr } = await supabase
       .from('purchase_orders')
-      .select('id, status, supplier_id, po_number, purchase_location_id')
+      .select('id, status, supplier_id, po_number')
       .eq('id', targetPoId)
       .maybeSingle();
     if (poErr) return c.json({ error: 'load_failed', reason: poErr.message }, 500);
     if (!po) return c.json({ error: 'po_not_found' }, 404);
-    const target = po as { id: string; status: string; supplier_id: string; po_number: string; purchase_location_id: string | null };
+    const target = po as { id: string; status: string; supplier_id: string; po_number: string };
     if (target.status !== 'SUBMITTED' && target.status !== 'PARTIALLY_RECEIVED') {
       return c.json({ error: 'po_not_editable', reason: `Cannot add lines to a ${target.status} PO.` }, 409);
     }
@@ -2416,18 +2389,6 @@ export async function convertSosToPosCore(c: PoConvertContext): Promise<PoConver
       .flatMap((bk) => bk.lines));
     if (targetLines.length === 0) {
       return c.json({ error: 'supplier_mismatch', reason: 'None of the picked SO lines belong to this PO’s supplier.' }, 409);
-    }
-    /* One PO goes to one place (owner, 2 Dec 2026): a line for another place needs its own PO. */
-    {
-      const { data: placed } = await supabase.from('purchase_order_items').select('warehouse_id').eq('purchase_order_id', target.id).not('warehouse_id', 'is', null);
-      const poPlaces = new Set([...((placed ?? []) as Array<{ warehouse_id: string | null }>).map((x) => x.warehouse_id).filter((w): w is string => !!w), ...(target.purchase_location_id ? [target.purchase_location_id] : [])]);
-      const allPlaces = new Set([...poPlaces, ...targetLines.map((l) => l.warehouseId).filter((w): w is string => !!w)]);
-      if (allPlaces.size > 1 && poPlaces.size > 0) {
-        const nameOf = (id: string) => whMasters.warehouses.find((w) => w.id === id)?.name ?? id;
-        const poNames = [...poPlaces].map(nameOf);
-        const otherNames = [...allPlaces].filter((id) => !poPlaces.has(id)).map(nameOf);
-        return c.json({ error: 'po_mixed_places', reason: `${target.po_number} goes to ${poNames.join(', ')}; these lines go to ${otherNames.join(', ') || 'another place'}. Make a separate PO for them.`, places: [...poNames, ...otherNames] }, 409);
-      }
     }
     /* Works and Built-in: one PO, one SO, on this path too. */
     if (targetLines.some((l) => groupFacts.unitBound(l.itemCode))) {
