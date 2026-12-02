@@ -1292,14 +1292,17 @@ export async function reversePiAccounting(
 export async function resyncPiAccounting(
   sb: any,
   invoiceNumber: string,
+  /** `force`: re-post though the total is the same — a line's account changed (chew, 2 Dec 2026). The contra is then
+      dated as the entry it voids, so the invoice's month cancels within itself. */
+  opts: { force?: boolean } = {},
 ): Promise<{ ok: boolean; status: string; reason?: string }> {
   const { data: jeRows, error: jeRowsErr } = await sb
     .from('journal_entries')
-    .select('id, total_debit_sen, reversed')
+    .select('id, total_debit_sen, reversed, entry_date')
     .eq('source_type', 'PI')
     .eq('source_doc_no', invoiceNumber);
   if (jeRowsErr) return { ok: false, status: 'resync_read_failed', reason: `jeRows: ${jeRowsErr.message}` };
-  const active = ((jeRows ?? []) as Array<{ id: string; total_debit_sen: number; reversed: boolean | null }>)
+  const active = ((jeRows ?? []) as Array<{ id: string; total_debit_sen: number; reversed: boolean | null; entry_date?: string | null }>)
     .find((r) => !r.reversed);
   // Not posted to the GL yet → nothing to keep in sync (PI posts only on demand).
   if (!active) return { ok: true, status: 'not_posted' };
@@ -1322,10 +1325,10 @@ export async function resyncPiAccounting(
   // of the (foreign) PI total so a foreign PI doesn't churn a void+repost every
   // edit. MYR ⇒ rate 1, so newTotal === total_sen (unchanged behaviour).
   const newTotal = toMyrSen(Number(piRow?.total_sen ?? 0), safeRate(piRow?.exchange_rate));
-  if (Number(active.total_debit_sen) === newTotal) return { ok: true, status: 'unchanged' };
+  if (!opts.force && Number(active.total_debit_sen) === newTotal) return { ok: true, status: 'unchanged' };
 
-  // Total changed → void the stale JE, then re-post at the new amount.
-  const rev = await reversePiAccounting(sb, invoiceNumber);
+  // Total (or a line's account) changed → void the stale JE, then re-post.
+  const rev = await reversePiAccounting(sb, invoiceNumber, opts.force && active.entry_date ? { entryDate: String(active.entry_date).slice(0, 10) } : undefined);
   if (!rev.ok) return { ok: false, status: rev.status, reason: rev.reason };
   if (newTotal <= 0) return { ok: true, status: 'reversed_to_zero' };
   const post = await postPiAccounting(sb, invoiceNumber);

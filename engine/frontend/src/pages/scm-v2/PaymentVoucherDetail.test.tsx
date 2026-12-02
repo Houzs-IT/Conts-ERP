@@ -14,8 +14,9 @@ import { describe, expect, test, vi } from 'vitest';
 
 /* Hoisted with the mocks that read them (vi.mock factories run before the
    file's own consts exist). */
-const { updateAsync, idle, DETAIL, shown, notifyMock } = vi.hoisted(() => {
+const { updateAsync, linesAsync, idle, DETAIL, shown, notifyMock } = vi.hoisted(() => {
   const updateAsync = vi.fn(async (_b: Record<string, unknown>) => ({ ok: true }));
+  const linesAsync = vi.fn(async (_b: Record<string, unknown>) => ({ ok: true, changed: 1, journal: { id: 'je-1', jeNo: 'JE-2611-0100', rewritten: true } }));
   const idle = () => ({ mutateAsync: vi.fn(async () => ({ ok: true })), isPending: false });
   /* The rejected voucher as prod holds it: its formal number kept, every mark
      cleared, ONE stored line on the Other Creditor control, one AP-invoice
@@ -33,7 +34,7 @@ const { updateAsync, idle, DETAIL, shown, notifyMock } = vi.hoisted(() => {
   /* What the page loads: the AP payment above unless a test swaps it. */
   const shown: { detail: Record<string, unknown> } = { detail: DETAIL };
   const notifyMock = vi.fn();
-  return { updateAsync, idle, DETAIL, shown, notifyMock };
+  return { updateAsync, linesAsync, idle, DETAIL, shown, notifyMock };
 });
 /* Conts (finance phase 1.5): the project field reads its own queries; it says here which project it shows and whether
    it can be changed. */
@@ -68,6 +69,7 @@ vi.mock('../../vendor/scm/lib/payment-voucher-queries', async (importOriginal) =
   ...(await importOriginal<typeof import('../../vendor/scm/lib/payment-voucher-queries')>()),
   usePaymentVoucherDetail: () => ({ data: shown.detail, isLoading: false }),
   useUpdatePaymentVoucher: () => ({ mutateAsync: updateAsync, isPending: false }),
+  useUpdatePvLines: () => ({ mutateAsync: linesAsync, isPending: false }),
   useCancelPaymentVoucher: idle, useSubmitPaymentVoucher: idle, useWithdrawPaymentVoucher: idle,
   useCheckPaymentVoucher: idle, useApprovePaymentVoucher: idle, usePostNowPaymentVoucher: idle, useRejectPaymentVoucher: idle, usePostPaymentVoucher: idle,
   useApplyAdvance: idle, useUploadPvFile: idle, useDeletePvFile: idle,
@@ -322,6 +324,61 @@ describe('a plain voucher: each line says what it is for', () => {
       fireEvent.click(screen.getByText('Save'));
       await waitFor(() => expect(updateAsync).toHaveBeenCalledTimes(1));
       expect(updateAsync.mock.calls[0]![0]).toMatchObject({ projectId: null, allocations: [{ apInvoiceId: 'api-meta', amountSen: 1007742 }] });
+    } finally {
+      shown.detail = DETAIL;
+    }
+  });
+});
+
+/* Edit lines (chew, 2 Dec 2026: 我要什么阶段都可以改): a posted voucher's lines change what they are for, never their
+   amounts; a supplier payment's only their descriptions. The server rewrites the journal entry in place. */
+describe('Edit lines on a posted voucher', () => {
+  const POSTED = {
+    paymentVoucher: {
+      id: 'pv-9', pv_number: '2990-HPV-2611-050', status: 'POSTED', purpose: 'OTHER',
+      supplier_id: null, payee_name: 'ACE HARDWARE', credit_account_code: '310-0020',
+      voucher_date: '2026-11-20', total_sen: 30000, currency: 'MYR', exchange_rate: 1, notes: null,
+      submitted_at: '2026-11-20T01:00:00Z', checked_at: '2026-11-20T02:00:00Z', approved_at: '2026-11-20T03:00:00Z', company_id: 2,
+    },
+    lines: [
+      { id: 'p1', line_no: 1, description: 'Aircon service', debit_account_code: '900-A002', amount_sen: 20000, department: 'rental', unit_id: 'u-a31', project_id: null },
+      { id: 'p2', line_no: 2, description: 'Tiles', debit_account_code: '900-A002', amount_sen: 10000, department: 'supply', unit_id: null, project_id: 7 },
+    ],
+    allocations: [],
+  };
+
+  test('its amounts stay; the save sends each line by its number, with what it is for', async () => {
+    shown.detail = POSTED;
+    linesAsync.mockClear();
+    try {
+      draw('/scm/payment-vouchers/pv-9');
+      fireEvent.click(await screen.findByText('Edit lines'));
+      expect(screen.queryByLabelText('line 1 amount')).toBeNull();
+      fireEvent.change(screen.getAllByLabelText('Description')[0]!, { target: { value: 'Aircon service, A-31-05' } });
+      fireEvent.click(screen.getByText('Save lines'));
+      await waitFor(() => expect(linesAsync).toHaveBeenCalledTimes(1));
+      const arg = linesAsync.mock.calls[0]![0] as { id: string; lines: Array<Record<string, unknown>> };
+      expect(arg.id).toBe('pv-9');
+      expect(arg.lines).toEqual([
+        expect.objectContaining({ lineNo: 1, description: 'Aircon service, A-31-05', debitAccountCode: '900-A002', unitId: 'u-a31', projectId: null }),
+        expect.objectContaining({ lineNo: 2, description: 'Tiles', debitAccountCode: '900-A002', unitId: null, projectId: 7 }),
+      ]);
+      expect(arg.lines.some((l) => 'amountSen' in l)).toBe(false);
+    } finally {
+      shown.detail = DETAIL;
+    }
+  });
+
+  test("a supplier payment's lines send only their descriptions", async () => {
+    shown.detail = { ...DETAIL, paymentVoucher: { ...DETAIL.paymentVoucher, status: 'POSTED', submitted_at: '2026-09-08T01:00:00Z', checked_at: '2026-09-08T02:00:00Z', approved_at: '2026-09-08T03:00:00Z' } };
+    linesAsync.mockClear();
+    try {
+      draw('/scm/payment-vouchers/pv-9');
+      fireEvent.click(await screen.findByText('Edit lines'));
+      fireEvent.click(screen.getByText('Save lines'));
+      await waitFor(() => expect(linesAsync).toHaveBeenCalledTimes(1));
+      const arg = linesAsync.mock.calls[0]![0] as { lines: Array<Record<string, unknown>> };
+      expect(arg.lines).toEqual([{ lineNo: 1, description: 'Settle 1 invoice(s) — META PLATFORM IRELAND LIMITED' }]);
     } finally {
       shown.detail = DETAIL;
     }
