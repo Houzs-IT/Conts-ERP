@@ -1729,6 +1729,40 @@ describe('computeMrp: a PO bought for a production material stays with it', () =
   });
 });
 
+describe("computeMrp: a PO raised for a project order's line stays with that line", () => {
+  const appliance = (id: string, docNo: string, projectId: number | null, date: string): Row => ({
+    ...demandRed(1), id, doc_no: docNo, item_code: 'FRG-280L', item_group: 'ELECTRICAL ITEM', variants: null, line_delivery_date: date,
+    so: { ...(demandRed(1).so as Row), project_id: projectId, so_date: date, customer_delivery_date: date },
+  });
+  const raisedFor = (soItemId: string): Row => ({
+    ...poLine('PO-NEWER-PROJECT', 1, null, '2026-12-01'), item_code: 'FRG-280L', item_group: 'ELECTRICAL ITEM', variants: null, so_item_id: soItemId,
+  });
+  const world = (olderProjectId: number | null, newerProjectId: number | null) => {
+    const sb = fakeSb({
+      ...BASE_TABLES,
+      projects: [],
+      warehouses: [{ id: 'W1', code: 'ONSITE', name: 'Onsite', is_active: true }],
+      mfg_sales_order_items: [
+        appliance('si-older', 'SO-OLDER', olderProjectId, '2026-11-27'),
+        appliance('si-newer', 'SO-NEWER', newerProjectId, '2026-12-01'),
+      ],
+      purchase_order_items: [raisedFor('si-newer')],
+    });
+    return { ...sb, schema: () => sb };
+  };
+  const lineOf = async (sb: ReturnType<typeof world>, soItemId: string) =>
+    (await computeMrp(sb, opts)).skus.flatMap((s) => s.lines).find((l) => l.soItemId === soItemId);
+
+  test('an older project order with the same SKU cannot take it', async () => {
+    expect(await lineOf(world(7, 8), 'si-newer')).toMatchObject({ shortageQty: 0, poNumber: 'PO-NEWER-PROJECT' });
+    expect(await lineOf(world(7, 8), 'si-older')).toMatchObject({ shortageQty: 1, poNumber: null });
+  });
+
+  test('orders outside a project keep the shared pool', async () => {
+    expect(await lineOf(world(null, null), 'si-older')).toMatchObject({ shortageQty: 0, poNumber: 'PO-NEWER-PROJECT' });
+  });
+});
+
 describe('MRP: a warehouse picked for one material', () => {
   const orderRow = { id: 'pr1', po_number: 'TC-PRO-1', purchase_location_id: 'W1', project_id: null, status: 'SUBMITTED', on_hold: false };
   const base = { item_code: 'BF-100', description: 'Board', qty_needed: 2, qty_issued: 0, qty_issued_short: 0, processing_date: null, delivery_date: '2026-12-20', created_at: null, 'order.status': 'SUBMITTED', 'order.on_hold': false, order: orderRow };

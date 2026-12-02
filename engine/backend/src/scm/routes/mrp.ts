@@ -1255,8 +1255,12 @@ export async function computeMrp(
   );
   /* A PO bought for a production order's material is that material's. In the pool an earlier line could take it, the
      material then read short, and the buy route refused because its quantity is already on a PO. */
+  /* A PO raised for a project order's line is that line's. In the pool an older order with the same SKU took it, and
+     showed another project's PO as its own Incoming PO while the project that bought it read short. */
+  const projectLineIds = new Set(projectLines.map((d) => d.id));
   const dedicatedLineOf = (r: PoLineRow): string | null => {
     if (r.production_material_id) return r.production_material_id;
+    if (r.so_item_id && projectLineIds.has(String(r.so_item_id))) return String(r.so_item_id);
     return boundCompany && r.so_item_id && (boundLine(r.item_group, r.item_code) || demandBoundById.has(String(r.so_item_id)))
       ? String(r.so_item_id) : null;
   };
@@ -1834,15 +1838,19 @@ export async function computeMrp(
       let poNumber: string | null = null;
       let poEta: string | null = null;
       let poSupplierId: string | null = null;
-      const queue = boundSofa ? (dedicatedOpenByLine.get(d.id) ?? []) : poQueue;
-      while (need > 0 && queue.length > 0) {
-        const front = queue[0];
-        if (!front) break;
-        const take = Math.min(front.qtyLeft, need);
-        if (poNumber == null) { poNumber = front.poNumber; poEta = front.eta; poSupplierId = front.supplierId; }
-        front.qtyLeft -= take;
-        need -= take;
-        if (front.qtyLeft <= 0) queue.shift();
+      const queues = boundSofa
+        ? [dedicatedOpenByLine.get(d.id) ?? []]
+        : [dedicatedOpenByLine.get(d.id) ?? [], poQueue];
+      for (const queue of queues) {
+        while (need > 0 && queue.length > 0) {
+          const front = queue[0];
+          if (!front) break;
+          const take = Math.min(front.qtyLeft, need);
+          if (poNumber == null) { poNumber = front.poNumber; poEta = front.eta; poSupplierId = front.supplierId; }
+          front.qtyLeft -= take;
+          need -= take;
+          if (front.qtyLeft <= 0) queue.shift();
+        }
       }
       const ordered = eff - need;                     // covered by pooled stock+PO
       if (whFilter && d.warehouse_id !== whFilter) continue;
