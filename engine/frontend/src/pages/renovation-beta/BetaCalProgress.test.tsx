@@ -35,11 +35,14 @@ function projectOf(projectId: number): DesignProject {
   if (!found) throw new Error(`no project ${projectId}`);
   return found;
 }
+const overrideModel = buildModel({ ...board([project({ id: 20 })]), canOverrideDesign: true });
+const overridable = overrideModel.byId.get(20);
 const unbooked = projectOf(20);
 const booked = projectOf(21);
 
 const onBook = vi.fn();
 const onStart = vi.fn();
+const onSkip = vi.fn();
 let actions: ProgressActions;
 
 function Where(): null {
@@ -48,12 +51,12 @@ function Where(): null {
   return null;
 }
 
-function renderProgress(canWrite = true): void {
-  actions = { canWrite, busy: false, onBook, onStart };
+function renderProgress(canWrite = true, withSkip = false, progressModel = model): void {
+  actions = { canWrite, busy: false, onBook, onStart, ...(withSkip ? { onSkip } : {}) };
   render(
     <MemoryRouter initialEntries={["/beta/calendar"]}>
       <Routes>
-        <Route path="/beta/calendar" element={<><BetaCalProgress m={model} who={1} viewingName="Jia Xin" actions={actions} /><Where /></>} />
+        <Route path="/beta/calendar" element={<><BetaCalProgress m={progressModel} who={1} viewingName="Jia Xin" actions={actions} /><Where /></>} />
         <Route path="*" element={<Where />} />
       </Routes>
     </MemoryRouter>,
@@ -71,6 +74,7 @@ const stepButton = (row: DesignProject, name: RegExp): HTMLElement => {
 beforeEach(() => {
   onBook.mockClear();
   onStart.mockClear();
+  onSkip.mockClear();
   document.body.dataset.path = "";
   window.matchMedia = ((query: string) => ({
     matches: false, media: query, addEventListener: () => undefined, removeEventListener: () => undefined,
@@ -109,6 +113,26 @@ describe("Progress stepper", () => {
     fireEvent.click(stepButton(unbooked, /^3D/));
     fireEvent.click(screen.getByRole("button", { name: "Start 3D" }));
     expect(onStart).toHaveBeenCalledWith(unbooked, "3");
+  });
+
+  test("an override user with onSkip set can skip an unfinished 3D", () => {
+    if (!overridable) throw new Error("no project 20");
+    renderProgress(true, true, overrideModel);
+    fireEvent.click(stepButton(overridable, /^3D/));
+    fireEvent.click(screen.getByRole("button", { name: "Skip 3D" }));
+    expect(onSkip).toHaveBeenCalledWith(overridable, "3");
+  });
+
+  test("without onSkip an unfinished 3D shows no Skip 3D button", () => {
+    renderProgress(true, false, overrideModel);
+    fireEvent.click(stepButton(unbooked, /^3D/));
+    expect(screen.queryByRole("button", { name: "Skip 3D" })).toBeNull();
+  });
+
+  test("a user without the override permission sees no Skip 3D button even with onSkip set", () => {
+    renderProgress(true, true);
+    fireEvent.click(stepButton(unbooked, /^3D/));
+    expect(screen.queryByRole("button", { name: "Skip 3D" })).toBeNull();
   });
 
   test("2D waits for 3D approval and offers no start", () => {

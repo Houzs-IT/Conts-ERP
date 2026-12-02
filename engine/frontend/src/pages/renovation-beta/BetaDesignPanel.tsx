@@ -6,7 +6,7 @@ import { WS, WsBadge, WsBtn, WsDialog, WsField, TONE_ALERT, TONE_DONE, TONE_QUIE
 import { useGuarded, type BetaTabProps } from "./betaShared";
 import { useIsPhone } from "./BetaCalParts";
 import { designApi, type AmendmentRequest, type DesignRemark } from "./renovationBetaApi";
-import { diff, ds, ord, pausedDaysLeft, stage, type Kind } from "./renovationBetaBoard";
+import { diff, ds, ord, pausedDaysLeft, stage, type BoardModel, type DesignProject, type Kind } from "./renovationBetaBoard";
 import { dayMonth, type DesignKind } from "./renovationBetaModel";
 import { BETA, TONES } from "./renovationBetaTheme";
 
@@ -24,6 +24,26 @@ export function BetaDesignPanel({ p, kind }: { p: BetaTabProps; kind: DesignKind
       {track.pendingRequests > 0 && <RequestBanner p={p} kind={kind} canDecide={m.canOverride} />}
       <RemarksCard p={p} kind={kind} count={track.remarks} />
     </section>
+  );
+}
+
+export function canSkipDesign(m: BoardModel, project: DesignProject, stageKey: Kind): boolean {
+  return m.canOverride && !project.design[stageKey].skipped && stage(m, project, stageKey).st !== "ok";
+}
+
+export function SkipDesignDialog({ projectId, kind, onClose, onSkipped }: { projectId: number; kind: DesignKind; onClose: () => void; onSkipped: (text: string) => void }): ReactElement {
+  const label = kind.toUpperCase();
+  return (
+    <ReasonDialog
+      title={`Skip ${label}`}
+      sub={`${label} is marked done without the client.${kind === "2d" ? " This also ticks shop drawings signed." : ""} There is no undo.`}
+      action={`Skip ${label}`}
+      onClose={onClose}
+      onSave={async (reason) => {
+        await designApi.skip(projectId, kind, reason);
+        onSkipped(`${label} marked done without the client`);
+      }}
+    />
   );
 }
 
@@ -63,7 +83,7 @@ function ClockCard({ p, kind }: { p: BetaTabProps; kind: DesignKind }): ReactEle
     }
   }
   const pct = Math.min(100, Math.max(0, Math.round((used / Math.max(1, total)) * 100)));
-  const canSkip = m.canOverride && !track.skipped && progress.st !== "ok";
+  const canSkip = canSkipDesign(m, project, stageKey);
   return (
     <div style={{ ...cardStyle, padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -80,17 +100,7 @@ function ClockCard({ p, kind }: { p: BetaTabProps; kind: DesignKind }): ReactEle
         <div><WsBtn size="lg" kind="outline" onClick={() => setSkipping(true)}>Skip {label}</WsBtn></div>
       )}
       {skipping && (
-        <ReasonDialog
-          title={`Skip ${label}`}
-          sub={`${label} is marked done without the client.${kind === "2d" ? " This also ticks shop drawings signed." : ""}`}
-          action={`Skip ${label}`}
-          onClose={() => setSkipping(false)}
-          onSave={async (reason) => {
-            await designApi.skip(p.projectId, kind, reason);
-            setSkipping(false);
-            p.onDone(`${label} marked done without the client`);
-          }}
-        />
+        <SkipDesignDialog projectId={p.projectId} kind={kind} onClose={() => setSkipping(false)} onSkipped={(text) => { setSkipping(false); p.onDone(text); }} />
       )}
     </div>
   );

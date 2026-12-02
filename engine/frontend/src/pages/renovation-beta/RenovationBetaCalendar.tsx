@@ -14,6 +14,8 @@ import { approveNewest, boardApi, boardKey, invalidateBeta, type BetaBoardProjec
 import { ErrorBanner, INK_SOFT, MUTED, useToast } from "./BetaCalParts";
 import { BetaCalDeadlines } from "./BetaCalDeadlines";
 import { BetaCalProgress } from "./BetaCalProgress";
+import { SkipDesignDialog } from "./BetaDesignPanel";
+import type { DesignKind } from "./renovationBetaModel";
 import { BetaCalMonth } from "./BetaCalMonth";
 import { BetaDialogs, type BetaDialog } from "./BetaForms";
 import { BetaSkin, useBetaPreload } from "./BetaWsUi";
@@ -52,6 +54,7 @@ function CalendarScreen(): ReactElement {
   const [selDay, setSelDay] = useState<string | null>(null);
   const [dialog, setDialog] = useState<BetaDialog | null>(null);
   const [busy, setBusy] = useState(false);
+  const [skipping, setSkipping] = useState<{ projectId: number; kind: DesignKind } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const m = useMemo(() => (q.data ? buildModel(q.data) : null), [q.data]);
 
@@ -165,7 +168,9 @@ function CalendarScreen(): ReactElement {
           m={m}
           who={who}
           viewingName={viewingName}
-          actions={{ canWrite, busy, onBook: (id, key) => setDialog({ t: "book", projectId: id, key }), onStart: startDesign }}
+          actions={{ canWrite, busy, onBook: (id, key) => setDialog({ t: "book", projectId: id, key }), onStart: startDesign,
+            onSkip: m.canOverride ? (project, stageKey) => setSkipping({ projectId: project.id, kind: stageKey === "3" ? "3d" : "2d" }) : undefined,
+          }}
         />
       )}
       {tab === "mine" && (
@@ -184,6 +189,9 @@ function CalendarScreen(): ReactElement {
         />
       )}
 
+      {skipping && (
+        <SkipDesignDialog projectId={skipping.projectId} kind={skipping.kind} onClose={() => setSkipping(null)} onSkipped={(text) => { setSkipping(null); void invalidateBeta(queryClient); show(text); }} />
+      )}
       <BetaDialogs
         dialog={dialog}
         env={{

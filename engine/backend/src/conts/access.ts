@@ -52,7 +52,9 @@ export const LEDGER_AREA = "ledger";
 /** Mail Center (CONTS-0004): like the Ledger, outside the eight above and none when a sign-on leaves it out.
  *  View or Edit opens the inbox (what each person reads is still set per mailbox); Full also manages mailboxes. */
 export const MAIL_AREA = "mail";
-const OPTIONAL_AREAS = [LEDGER_AREA, MAIL_AREA];
+/** Design overrides: given one by one on Property OS, none when a sign-on leaves it out. Edit or Full holds the key. */
+export const DESIGN_OVERRIDE_AREA = "designOverride";
+const OPTIONAL_AREAS = [LEDGER_AREA, MAIL_AREA, DESIGN_OVERRIDE_AREA];
 
 /** Reads the levels out of a sign-on, refusing anything that is not a known area and level. */
 export function parseContsAccess(raw: unknown): ContsAccess | null {
@@ -117,6 +119,7 @@ export function contsPermissions(a: ContsAccess): string[] {
   // Full on Finances opens the Finances view, which Property OS's menu offers at Full (owner, 16 Oct 2026).
   keys.push(...ladder(a.projects, ["projects.read"], ["projects.write", "projects.chat"], ["projects.manage", "projects.approve"]));
   if ((a.projectFinances ?? a.projects) === "full") keys.push("projects.finance.view");
+  keys.push(...ladder(a[DESIGN_OVERRIDE_AREA] ?? "none", [], ["projects.design.override"], []));
   // Renovation sales documents: quoting with Sales at edit, approving VOs and terms at full; POs with
   // Procurement at edit; billing with Invoices at edit.
   keys.push(...ladder(a.scSales, [], ["scm.renovation.quote"], ["scm.renovation.vo.apply", "scm.renovation.terms"]));

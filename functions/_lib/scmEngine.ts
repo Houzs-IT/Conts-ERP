@@ -3,7 +3,7 @@ import { type Session, isFieldRole } from './auth';
 import { levelsFor } from './access';
 
 /** The areas whose screens come from the engine. Keep in step with engine/backend/src/conts/access.ts. */
-const ENGINE_AREAS = ['scSales', 'scInvoices', 'scConsignment', 'scProcurement', 'scProduction', 'scTransportPlan', 'scWarehouse', 'serviceCases', 'serviceMetrics', 'serviceSettings', 'serviceMyCases', 'projects', 'projectDefects', 'projectHandover', 'projectFinances', 'projectSettings', 'ledger', 'mail'];
+const ENGINE_AREAS = ['scSales', 'scInvoices', 'scConsignment', 'scProcurement', 'scProduction', 'scTransportPlan', 'scWarehouse', 'serviceCases', 'serviceMetrics', 'serviceSettings', 'serviceMyCases', 'projects', 'projectDefects', 'projectHandover', 'projectFinances', 'projectSettings', 'designOverride', 'ledger', 'mail'];
 
 /** The supply chain engine is Houzs's code run as its own server and site (see engine/ and CLAUDE.md).
  *  It is in use on an environment only when all three settings are present. */
@@ -65,7 +65,7 @@ export async function mailWaitingAssertion(env: Env, session: Session, levels: R
 }
 
 /** The engine areas the person may search at all. */
-export const engineSearchOpen = (levels: Record<string, string>) => ENGINE_AREAS.some(k => k !== 'ledger' && k !== 'mail' && (levels[k] ?? 'none') !== 'none');
+export const engineSearchOpen = (levels: Record<string, string>) => ENGINE_AREAS.some(k => k !== 'ledger' && k !== 'mail' && k !== 'designOverride' && (levels[k] ?? 'none') !== 'none');
 
 /** Asks the engine, server to server, for the supply chain records matching `q`. Never throws and never holds the
  *  search up for long: an engine that is down or slow answers `failed`, and the box still shows the rental records. A

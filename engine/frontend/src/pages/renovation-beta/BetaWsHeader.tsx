@@ -9,7 +9,7 @@ import { motion } from "motion/react";
 import { usePeople } from "../projects/renovation/PersonSelect";
 import type { ProjectDetailV2 } from "../projects/renovation/simpleApi";
 import type { AssignRole, BetaDialog } from "./BetaForms";
-import { WS, WsAvatar, WsBadge, WsCheck, btnStyle, TONE_WAIT } from "./BetaWsUi";
+import { WS, WsAvatar, WsBadge, WsBtn, WsCheck, btnStyle, TONE_WAIT } from "./BetaWsUi";
 import { personInfo, type BoardPerson, type DesignProject, type PersonRef, type VariantPending } from "./renovationBetaBoard";
 import { dayMonthYear, initials, whatsappLink, type StepperItem } from "./renovationBetaModel";
 import { BETA, GLASS } from "./renovationBetaTheme";
@@ -179,8 +179,10 @@ const LINE_DONE = "linear-gradient(90deg,#6E9BFF,#C9A6F2,#F6A9C4)";
     other stages one line saying when they complete. It opens on the current stage. */
 export type PickableVariantLine = VariantPending & { id: string; docNo: string };
 
-export function BetaWsStepper({ items, hold, layers, onPickVariant }: {
-  items: StepperItem[]; hold: string | null; layers?: Readonly<Record<string, StageLayer>>; onPickVariant?: (line: PickableVariantLine) => void;
+export interface StepSkip { stepKeys: ReadonlySet<string>; onSkip: (stepKey: string) => void }
+
+export function BetaWsStepper({ items, hold, layers, onPickVariant, skip }: {
+  items: StepperItem[]; hold: string | null; layers?: Readonly<Record<string, StageLayer>>; onPickVariant?: (line: PickableVariantLine) => void; skip?: StepSkip;
 }): ReactElement {
   const [picked, setPicked] = useState<string | null>(null);
   const openKey = picked ?? items.find((s) => s.state === "current")?.key ?? items[0]?.key ?? null;
@@ -225,7 +227,7 @@ export function BetaWsStepper({ items, hold, layers, onPickVariant }: {
           );
         })}
       </ol>
-      {layers && openKey && <SecondLayer label={items.find((s) => s.key === openKey)?.label ?? ""} layer={layer ?? { rule: "", steps: null }} onPickVariant={onPickVariant} />}
+      {layers && openKey && <SecondLayer label={items.find((s) => s.key === openKey)?.label ?? ""} layer={layer ?? { rule: "", steps: null }} onPickVariant={onPickVariant} skip={skip} />}
       {cap && (
         <div className="step-cap" aria-hidden="true" style={{ flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: "4px 8px", marginTop: 12, padding: "0 8px", textAlign: "center", fontSize: 13 }}>
           <span style={{ fontWeight: 700, color: BETA.ink }}>{cap.label}</span>
@@ -244,7 +246,7 @@ const SUB_TRACK = "linear-gradient(90deg,#6E9BFF,#C9A6F2,#F6A9C4)";
 
 const isPickable = (line: VariantPending | undefined): line is PickableVariantLine => !!line?.id && !!line.docNo;
 
-function SecondLayer({ label, layer, onPickVariant }: { label: string; layer: StageLayer; onPickVariant?: (line: PickableVariantLine) => void }): ReactElement {
+function SecondLayer({ label, layer, onPickVariant, skip }: { label: string; layer: StageLayer; onPickVariant?: (line: PickableVariantLine) => void; skip?: StepSkip }): ReactElement {
   const steps = layer.steps;
   const live = steps?.filter((t) => t.state !== "off") ?? [];
   const done = live.filter((t) => t.state === "done").length;
@@ -289,6 +291,9 @@ function SecondLayer({ label, layer, onPickVariant }: { label: string; layer: St
           <span style={{ fontSize: 14, fontWeight: 600, color: BETA.ink }}>{shown.label}</span>
           <span style={{ marginLeft: 8, fontWeight: 600, color: shown.state === "done" ? WS.blue : shown.state === "current" ? BETA.stepNow : BETA.muted }}>{shown.sub}</span>
           <div style={{ marginTop: 2 }}>{shown.rule}</div>
+          {skip?.stepKeys.has(shown.key) && (
+            <div style={{ marginTop: 10 }}><WsBtn size="lg" kind="outline" onClick={() => skip.onSkip(shown.key)}>Skip {shown.label}</WsBtn></div>
+          )}
           {shown.items && shown.items.length > 0 && (
             <ul aria-label={`${shown.label} still open`} style={{ margin: "8px 0 0", padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 4 }}>
               {shown.items.map((x, i) => {
