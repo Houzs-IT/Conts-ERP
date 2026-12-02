@@ -62,6 +62,8 @@ const utilKindOf = (r: PaymentRequest): UtilKind | null => {
   return /indah water/i.test(d) ? "sewerage" : /^\s*electricity/im.test(d) ? "electricity" : /^\s*water/im.test(d) ? "water" : /^\s*internet/im.test(d) ? "internet" : null;
 };
 const no = (r: Row) => (r.kind === "request" ? r.q.requestNo : r.c.receiptNo);
+/** The PO a request pays, or a claim paid for (chew, 2 Dec 2026): two requests on one PO stand out. */
+const poOf = (r: Row) => (r.kind === "request" ? r.q.poNumber : r.c.poNumber) ?? null;
 const askedOn = (r: Row) => (r.kind === "request" ? r.q.createdAt.slice(0, 10) : r.c.spendDate);
 const by = (r: Row) => (r.kind === "request" ? r.q.requesterName : r.c.submitterName);
 const payee = (r: Row) => (r.kind === "request" ? r.q.payeeName : r.c.submitterName);
@@ -170,7 +172,15 @@ export function PaymentRequests() {
   };
 
   const columns = useMemo<Column<Row>[]>(() => [
-    { key: "no", label: "Request", render: (r) => <span style={{ fontWeight: 600 }}>{no(r)}</span>, getValue: no },
+    {
+      key: "no", label: "Request", getValue: (r) => [no(r), poOf(r)].filter(Boolean).join(" "),
+      render: (r) => (
+        <span>
+          <span style={{ fontWeight: 600 }}>{no(r)}</span>
+          {poOf(r) && <span className="block text-xs text-ink-muted">{poOf(r)}</span>}
+        </span>
+      ),
+    },
     { key: "on", label: "Asked on", render: askedOn, getValue: askedOn },
     { key: "by", label: "By", render: by, getValue: by },
     {
@@ -362,6 +372,7 @@ function RowDetail({ r, lineText }: { r: Row; lineText: (l: Line) => string }) {
           {field("Asked on", askedOn(r))}
           {field("By", r.q.requesterName)}
           {field("Pay", <>{r.q.payeeName}{r.q.type === "DEPOSIT" ? " (deposit)" : ""}{r.q.payeeToCheck ? <span className="ml-1 text-xs text-err">to be checked</span> : null}</>)}
+          {r.q.poNumber && field("PO", r.q.poNumber)}
           {field(r.q.fromBills ? "Due" : "Wanted by", r.q.wantedOn)}
           {field("Amount", <Money sen={r.q.amountSen} />)}
           {field("Note", r.q.note)}
@@ -379,6 +390,7 @@ function RowDetail({ r, lineText }: { r: Row; lineText: (l: Line) => string }) {
           {field("Spent on", r.c.spendDate)}
           {field("By", r.c.submitterName)}
           {field("Shop", r.c.vendorName)}
+          {r.c.poNumber && field("PO", r.c.poNumber)}
           {field("Bank", r.c.bank ? `${r.c.bank.bankName} ${r.c.bank.accountNo}` : <span className="text-err">No bank details</span>)}
           {field("Amount", <Money sen={r.c.amountSen} />)}
           {field("Note", r.c.note)}

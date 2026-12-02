@@ -31,7 +31,7 @@ import { BILL_MODEL, extractOneBill, matchSupplier } from '../acc/bill-extract';
 import { requestAiTag } from '../services/aiUsage';
 import { lineDepartment, resolveFloatId } from './petty-cash';
 import { CLAIM_WAITING_STATUSES, stillWaiting } from './finance-waiting';
-import { RECEIPT_COLS, allRows, filesOf, floatBalances, linesOf, monthRange, receiptView, staffNames, type FloatRow, type ReceiptRow } from './petty-cash-store';
+import { RECEIPT_COLS, allRows, filesOf, floatBalances, linesOf, monthRange, poNumbersOf, receiptView, staffNames, type FloatRow, type ReceiptRow } from './petty-cash-store';
 import type { Staff } from './staff-identity';
 import { bankDetailsOf } from './petty-cash-routes';
 import { askTopUp, openTopUpRequests } from './petty-cash-topup';
@@ -155,12 +155,34 @@ export const handInHandler = async (c: Ctx): Promise<Response> => {
       return c.json({ id: seen.id, receiptNo: seen.receipt_no, route: seen.float_id ? 'float' : 'finance' }, 200);
     }
   }
+  /* The supplier and the PO the claim paid for, as on a Direct pay request (chew, 2 Dec 2026: Claim to me chooses a PO
+     the same way): the PO names its supplier, the supplier's name is the shop when none is typed, and the PO's project
+     fills the lines that name none. The money still goes back to the person. A field worker sees neither list. */
+  let supplierId = b.supplierId ? String(b.supplierId) : null;
+  const purchaseOrderId = b.purchaseOrderId ? String(b.purchaseOrderId) : null;
+  if (staff.field && (supplierId || purchaseOrderId)) return c.json({ error: 'validation', message: 'A supplier or a purchase order is named by the office.' }, 422);
+  let poProject: number | null = null;
+  if (purchaseOrderId) {
+    const { data: po } = await sb.from('purchase_orders').select('id, supplier_id, project_id').eq('company_id', co.companyId).eq('id', purchaseOrderId).maybeSingle();
+    if (!po) return c.json({ error: 'validation', message: 'That purchase order was not found.' }, 422);
+    supplierId = String(po.supplier_id);
+    poProject = po.project_id == null ? null : Number(po.project_id);
+  }
+  let supplierName: string | null = null;
+  if (supplierId) {
+    const { data: s } = await sb.from('suppliers').select('id, name').eq('company_id', co.companyId).eq('id', supplierId).maybeSingle();
+    if (!s) return c.json({ error: 'validation', message: 'That supplier was not found.' }, 422);
+    supplierName = String(s.name);
+  }
+  const rawLines = Array.isArray(b.lines) && poProject != null
+    ? (b.lines as Array<Record<string, unknown>>).map(l => (l.projectId == null || l.projectId === '' ? { ...l, projectId: poProject } : l))
+    : b.lines;
   const decoded = decodeFiles(b.files, 'a photo of the receipt');
   if (!decoded.ok) return c.json({ error: decoded.error, message: decoded.message }, decoded.status);
-  const built = await buildLines(sb, staff, b.lines, amountSen, co.companyId);
+  const built = await buildLines(sb, staff, rawLines, amountSen, co.companyId);
   if (!built.ok) return c.json({ error: 'validation', message: built.message }, 422);
   /* What a unit's owner pays back (chew, 23 Nov 2026: claims as payment requests): charged once finance checks it (0363). */
-  const recover = readRecoveries(b.lines, built.lines);
+  const recover = readRecoveries(rawLines, built.lines);
   if (!recover.ok) return c.json({ error: 'validation', message: recover.message }, 422);
 
   /* A proper receipt for one finance rejected replaces it and keeps its float. The old one is claimed first, so two
@@ -198,9 +220,10 @@ export const handInHandler = async (c: Ctx): Promise<Response> => {
     () => mintMonthlyDocNo(sb, 'staff_receipts', 'receipt_no', `CLM-${docMonthTag(spendDate)}`),
     no => sb.from('staff_receipts').insert({
       id, company_id: co.companyId, receipt_no: no, submitter_user_id: staff.userId, float_id: floatId, spend_date: spendDate,
-      amount_sen: amountSen, vendor_name: b.vendorName ? String(b.vendorName).slice(0, 200) : null, note: b.note ? String(b.note).slice(0, 500) : null,
+      amount_sen: amountSen, vendor_name: (b.vendorName ? String(b.vendorName) : supplierName)?.slice(0, 200) ?? null, note: b.note ? String(b.note).slice(0, 500) : null,
       status: 'HANDED_IN', replaces_id: replaces?.id ?? null, source,
       ...(bank ? { payee_bank_name: bank.bankName, payee_account_no: bank.accountNo, payee_account_name: bank.accountName } : {}),
+      ...(supplierId ? { supplier_id: supplierId } : {}), ...(purchaseOrderId ? { purchase_order_id: purchaseOrderId } : {}),
     }).select('id, receipt_no').single(),
   );
   if (error || !row) return fail(error?.message ?? 'insert returned nothing');
@@ -226,8 +249,8 @@ export const myReceiptsHandler = async (c: Ctx): Promise<Response> => {
   });
   const rows = all.sort((a, b) => String(b.spend_date).localeCompare(String(a.spend_date)) || b.receipt_no.localeCompare(a.receipt_no));
   const ids = rows.map(r => r.id);
-  const [lines, files, names, recovers] = await Promise.all([linesOf(sb, ids), filesOf(sb, ids), staffNames(sb), recoveriesOf(sb, ids, 'receipt')]);
-  const views = rows.map(r => ({ ...receiptView(r, lines.get(r.id) ?? [], files.get(r.id) ?? [], names), recoveries: recovers.get(r.id) ?? [] }));
+  const [lines, files, names, recovers, pos] = await Promise.all([linesOf(sb, ids), filesOf(sb, ids), staffNames(sb), recoveriesOf(sb, ids, 'receipt'), poNumbersOf(sb, rows.map(r => r.purchase_order_id))]);
+  const views = rows.map(r => ({ ...receiptView(r, lines.get(r.id) ?? [], files.get(r.id) ?? [], names, pos), recoveries: recovers.get(r.id) ?? [] }));
   return c.json({ receipts: await withTargetLabels(sb, co.companyId, views) });
 };
 
@@ -263,10 +286,11 @@ export const myFloatHandler = async (c: Ctx): Promise<Response> => {
   });
   const rows = all.sort((a, b) => String(b.spend_date).localeCompare(String(a.spend_date)) || b.receipt_no.localeCompare(a.receipt_no));
   const ids = rows.map(r => r.id);
-  const [bal, lines, files, names, asked] = await Promise.all([floatBalances(sb, [f]), linesOf(sb, ids), filesOf(sb, ids), staffNames(sb), openTopUpRequests(sb, co.companyId, [f.id])]);
+  const [bal, lines, files, names, asked, pos] = await Promise.all([floatBalances(sb, [f]), linesOf(sb, ids), filesOf(sb, ids), staffNames(sb), openTopUpRequests(sb, co.companyId, [f.id]),
+    poNumbersOf(sb, rows.map(r => r.purchase_order_id))]);
   return c.json({
     float: { id: f.id, floatSen: Number(f.float_sen), topUpRequested: asked.has(f.id), topUpRequestNo: asked.get(f.id)?.requestNo ?? null, ...bal.get(f.id) },
-    receipts: rows.map(r => receiptView(r, lines.get(r.id) ?? [], files.get(r.id) ?? [], names)),
+    receipts: rows.map(r => receiptView(r, lines.get(r.id) ?? [], files.get(r.id) ?? [], names, pos)),
   });
 };
 

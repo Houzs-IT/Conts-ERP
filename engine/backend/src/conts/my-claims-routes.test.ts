@@ -3,6 +3,7 @@
        their own open job, and a job's unit and Rental fill in by themselves;
      · nobody reads another person's receipt or file, and a keeper reads only their own float;
      · a proper receipt replaces a rejected one and keeps its float; the old one stops counting;
+     · a claim may name its supplier and PO, as a request does (chew, 2 Dec 2026); the lists show the PO number;
      · a request: a deposit names a supplier; over a project's limit it is refused; withdrawn only before a voucher;
        a field worker asks finance to pay a supplier by name only (chew, 12 Nov 2026); a deposit's voucher is a supplier
        payment. */
@@ -179,6 +180,63 @@ describe('Direct Claim to Me (chew, 12 Nov 2026): finance pays it back, to the b
     sb.tables.staff_receipts[0].status = 'REJECTED';
     expect((await handIn(appFor(sb, TECH), { replacesId: first.id, payBack: 'finance', bank: { ...BANK, accountNo: '999888777' } })).status).toBe(201);
     expect(sb.tables.staff_receipts[1]).toMatchObject({ float_id: null, payee_account_no: '999888777' });
+  });
+});
+
+describe('Claim to Me against a PO (chew, 2 Dec 2026: the same as Direct pay)', () => {
+  const poWorld = () => {
+    const sb = world();
+    sb.tables.purchase_orders = [
+      { id: 'PO1', company_id: CO, supplier_id: 'S1', po_number: 'TC-PO-2612-006', status: 'SUBMITTED', total_sen: 4500, project_id: 7 },
+      { id: 'PO9', company_id: 2, supplier_id: 'S9', po_number: 'XX-PO-0001', status: 'SUBMITTED', total_sen: 100, project_id: null },
+    ];
+    sb.tables.suppliers.push({ id: 'S9', company_id: 2, code: '400-Z001', name: 'NOT OURS', control_account: null });
+    return sb;
+  };
+  const LINE = [{ amountSen: 4500, description: 'Aircond' }];
+
+  test('P1: an office claim keeps the PO and its supplier; the supplier is the shop when none is typed, and the PO\'s project fills a line that names none', async () => {
+    const sb = poWorld();
+    const res = await handIn(appFor(sb, OPS), { purchaseOrderId: 'PO1', lines: LINE });
+    expect(res.status).toBe(201);
+    /* The money still goes back to the person who paid: Wei Wen's department keeps no float, so finance. */
+    expect(await res.json()).toMatchObject({ route: 'finance' });
+    expect(sb.tables.staff_receipts[0]).toMatchObject({ purchase_order_id: 'PO1', supplier_id: 'S1', vendor_name: 'ACE HARDWARE', submitter_user_id: 'u-ops' });
+    expect(sb.tables.staff_receipt_lines[0]).toMatchObject({ project_id: 7, amount_sen: 4500 });
+  });
+  test('P2: a shop typed stays; a supplier picked without a PO is kept, and fills no project', async () => {
+    const typed = poWorld();
+    expect((await handIn(appFor(typed, OPS), { purchaseOrderId: 'PO1', vendorName: 'ACE HARDWARE (KL)', lines: LINE })).status).toBe(201);
+    expect(typed.tables.staff_receipts[0].vendor_name).toBe('ACE HARDWARE (KL)');
+    const sb = poWorld();
+    expect((await handIn(appFor(sb, OPS), { supplierId: 'S1', lines: LINE })).status).toBe(201);
+    expect(sb.tables.staff_receipts[0]).toMatchObject({ supplier_id: 'S1', vendor_name: 'ACE HARDWARE' });
+    expect(sb.tables.staff_receipts[0].purchase_order_id ?? null).toBeNull();
+    expect(sb.tables.staff_receipt_lines[0].project_id ?? null).toBeNull();
+  });
+  test('P3: another company\'s PO or supplier is refused; a field worker names neither; nothing is saved', async () => {
+    const sb = poWorld();
+    const office = appFor(sb, OPS);
+    expect((await handIn(office, { purchaseOrderId: 'PO9', lines: LINE })).status).toBe(422);
+    expect((await handIn(office, { purchaseOrderId: 'NOPE', lines: LINE })).status).toBe(422);
+    expect((await handIn(office, { supplierId: 'S9', lines: LINE })).status).toBe(422);
+    expect((await handIn(appFor(sb, TECH), { purchaseOrderId: 'PO1' })).status).toBe(422);
+    expect((await handIn(appFor(sb, TECH), { supplierId: 'S1' })).status).toBe(422);
+    expect(sb.tables.staff_receipts).toHaveLength(0);
+  });
+  test('P4: my claims and my requests show the PO number', async () => {
+    const sb = poWorld();
+    await handIn(appFor(sb, OPS), { purchaseOrderId: 'PO1', lines: LINE });
+    const mine = ((await (await get(appFor(sb, OPS), '/receipts')).json()) as any).receipts[0];
+    expect(mine).toMatchObject({ purchaseOrderId: 'PO1', supplierId: 'S1', poNumber: 'TC-PO-2612-006' });
+    const asked = await post(appFor(sb, OPS, 'session'), '/requests', { type: 'PAYMENT', purchaseOrderId: 'PO1', amountSen: 1000, files: [PNG], lines: [{ amountSen: 1000, department: 'rental', accountCode: '601-0001' }] });
+    expect(asked.status).toBe(201);
+    const req = ((await (await get(appFor(sb, OPS), '/requests')).json()) as any).requests[0];
+    expect(req).toMatchObject({ purchaseOrderId: 'PO1', poNumber: 'TC-PO-2612-006' });
+    /* A claim with no PO says so. */
+    const plain = world();
+    await handIn(appFor(plain, OPS));
+    expect(((await (await get(appFor(plain, OPS), '/receipts')).json()) as any).receipts[0]).toMatchObject({ purchaseOrderId: null, supplierId: null, poNumber: null });
   });
 });
 

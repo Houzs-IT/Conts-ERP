@@ -36,7 +36,7 @@ import { withTargetLabels } from './claims-lines';
 import { RECEIPT_CHARGED_STATUSES, fitRecoveries, recoveriesOf, unitCaps } from './owner-recovery';
 import type { Staff } from './staff-identity';
 import {
-  RECEIPT_COLS, allRows, departmentNames, filesOf, floatBalances, floatsOf, linesOf, monthRange, receiptView, staffNames,
+  RECEIPT_COLS, allRows, departmentNames, filesOf, floatBalances, floatsOf, linesOf, monthRange, poNumbersOf, receiptView, staffNames,
   type FloatRow, type ReceiptLineRow, type ReceiptRow,
 } from './petty-cash-store';
 
@@ -179,7 +179,8 @@ async function loadReceipt(c: Ctx, companyId: number, id: string): Promise<Recei
 /** Receipts with their lines, files, names, and an over-limit flag on any project already past its limit. */
 async function receiptViews(sb: any, companyId: number, rows: ReceiptRow[]) {
   const ids = rows.map(r => r.id);
-  const [lines, files, names, recovers] = await Promise.all([linesOf(sb, ids), filesOf(sb, ids), staffNames(sb), recoveriesOf(sb, ids, 'receipt')]);
+  const [lines, files, names, recovers, pos] = await Promise.all([linesOf(sb, ids), filesOf(sb, ids), staffNames(sb), recoveriesOf(sb, ids, 'receipt'),
+    poNumbersOf(sb, rows.map(r => r.purchase_order_id))]);
   const projects = [...new Set([...lines.values()].flat().map(l => l.project_id).filter((p): p is number => p != null))];
   const over = new Set<number>();
   for (const p of projects) {
@@ -188,7 +189,7 @@ async function receiptViews(sb: any, companyId: number, rows: ReceiptRow[]) {
   }
   return rows.map(r => {
     const ls = lines.get(r.id) ?? [];
-    return { ...receiptView(r, ls, files.get(r.id) ?? [], names), overLimit: ls.some(l => l.project_id != null && over.has(Number(l.project_id))),
+    return { ...receiptView(r, ls, files.get(r.id) ?? [], names, pos), overLimit: ls.some(l => l.project_id != null && over.has(Number(l.project_id))),
       recoveries: recovers.get(r.id) ?? [] };
   });
 }

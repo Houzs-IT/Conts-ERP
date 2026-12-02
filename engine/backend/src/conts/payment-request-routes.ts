@@ -31,7 +31,7 @@ import { buildLines, defaultLineSubs, withTargetLabels, type LineRow } from './c
 import { readRecoveries, recoveriesOf, saveRecoveries } from './owner-recovery';
 import { decodeFiles, fileResponse, MAX_FILES, removeFiles, storeFiles, type Decoded } from './claims-files';
 import { overLimitBody, projectLimit } from './project-limit';
-import { allRows, inChunks, staffNames } from './petty-cash-store';
+import { allRows, inChunks, poNumbersOf, staffNames } from './petty-cash-store';
 import { claimsDeps, EDIT_KEY, FULL_KEY } from './petty-cash-routes';
 import { linesStillOwed } from './payment-requests';
 import { needsRenoReview } from './sub-departments';
@@ -68,7 +68,7 @@ export async function views(sb: any, companyId: number, rows: ReqRow[]) {
   if (ids.length === 0) return [];
   const billIds = [...new Set(rows.map(r => r.ap_invoice_id).filter((x): x is string => !!x))];
   const parentIds = [...new Set(rows.map(r => r.parent_request_id).filter((x): x is string => !!x))];
-  const [lines, files, pvs, names, bills, kids, parents, recovers] = await Promise.all([
+  const [lines, files, pvs, names, bills, kids, parents, recovers, pos] = await Promise.all([
     inChunks<ReqLine>(ids, (part, f, t) => sb.from('payment_request_lines').select('*').in('request_id', part).order('id').range(f, t)),
     inChunks<{ id: string; request_id: string; file_name: string; mime: string }>(ids, (part, f, t) => sb.from('payment_request_files').select('id, request_id, file_name, mime').in('request_id', part).order('id').range(f, t)),
     /* Its vouchers: one for it alone, or one paying several that names it on a line (0330). */
@@ -80,12 +80,15 @@ export async function views(sb: any, companyId: number, rows: ReqRow[]) {
     inChunks<{ id: string; request_no: string }>(parentIds, (part, f, t) => sb.from('payment_requests').select('id, request_no').in('id', part).order('id').range(f, t)),
     /* What each unit's owner pays back (0352). */
     recoveriesOf(sb, ids),
+    /* The PO's number, for finance to see which PO it pays (chew, 2 Dec 2026). */
+    poNumbersOf(sb, rows.map(r => r.purchase_order_id)),
   ]);
   const billOf = new Map(bills.map(b => [b.id, b]));
   const parentNo = new Map(parents.map(p => [p.id, p.request_no]));
   return rows.map(r => ({
     id: r.id, requestNo: r.request_no, type: r.type, requesterUserId: r.requester_user_id, requesterName: names.get(r.requester_user_id) ?? '',
     supplierId: r.supplier_id, payeeName: r.payee_name, payeeToCheck: r.payee_to_check, purchaseOrderId: r.purchase_order_id,
+    poNumber: r.purchase_order_id ? pos.get(r.purchase_order_id) ?? null : null,
     wantedOn: r.wanted_on, owesFormalInvoice: r.owes_formal_invoice, note: r.note, amountSen: Number(r.amount_sen), status: r.status,
     reason: r.reason, decidedBy: r.decided_by, decidedAt: r.decided_at, createdAt: r.created_at,
     renoReviewedBy: r.reno_reviewed_by ?? null, renoReviewedAt: r.reno_reviewed_at ?? null,
