@@ -1730,36 +1730,36 @@ describe('computeMrp: a PO bought for a production material stays with it', () =
 });
 
 describe("computeMrp: a PO raised for a project order's line stays with that line", () => {
-  const appliance = (id: string, docNo: string, projectId: number | null, date: string): Row => ({
+  const buildApplianceLine = (id: string, docNo: string, projectId: number | null, date: string): Row => ({
     ...demandRed(1), id, doc_no: docNo, item_code: 'FRG-280L', item_group: 'ELECTRICAL ITEM', variants: null, line_delivery_date: date,
     so: { ...(demandRed(1).so as Row), project_id: projectId, so_date: date, customer_delivery_date: date },
   });
-  const raisedFor = (soItemId: string): Row => ({
+  const buildPoLineRaisedFor = (soItemId: string): Row => ({
     ...poLine('PO-NEWER-PROJECT', 1, null, '2026-12-01'), item_code: 'FRG-280L', item_group: 'ELECTRICAL ITEM', variants: null, so_item_id: soItemId,
   });
-  const world = (olderProjectId: number | null, newerProjectId: number | null) => {
-    const sb = fakeSb({
+  const buildFakeDb = (olderProjectId: number | null, newerProjectId: number | null) => {
+    const fakeDb = fakeSb({
       ...BASE_TABLES,
       projects: [],
       warehouses: [{ id: 'W1', code: 'ONSITE', name: 'Onsite', is_active: true }],
       mfg_sales_order_items: [
-        appliance('si-older', 'SO-OLDER', olderProjectId, '2026-11-27'),
-        appliance('si-newer', 'SO-NEWER', newerProjectId, '2026-12-01'),
+        buildApplianceLine('si-older', 'SO-OLDER', olderProjectId, '2026-11-27'),
+        buildApplianceLine('si-newer', 'SO-NEWER', newerProjectId, '2026-12-01'),
       ],
-      purchase_order_items: [raisedFor('si-newer')],
+      purchase_order_items: [buildPoLineRaisedFor('si-newer')],
     });
-    return { ...sb, schema: () => sb };
+    return { ...fakeDb, schema: () => fakeDb };
   };
-  const lineOf = async (sb: ReturnType<typeof world>, soItemId: string) =>
-    (await computeMrp(sb, opts)).skus.flatMap((s) => s.lines).find((l) => l.soItemId === soItemId);
+  const findMrpLine = async (fakeDb: ReturnType<typeof buildFakeDb>, soItemId: string) =>
+    (await computeMrp(fakeDb, opts)).skus.flatMap((sku) => sku.lines).find((mrpLine) => mrpLine.soItemId === soItemId);
 
   test('an older project order with the same SKU cannot take it', async () => {
-    expect(await lineOf(world(7, 8), 'si-newer')).toMatchObject({ shortageQty: 0, poNumber: 'PO-NEWER-PROJECT' });
-    expect(await lineOf(world(7, 8), 'si-older')).toMatchObject({ shortageQty: 1, poNumber: null });
+    expect(await findMrpLine(buildFakeDb(7, 8), 'si-newer')).toMatchObject({ shortageQty: 0, poNumber: 'PO-NEWER-PROJECT' });
+    expect(await findMrpLine(buildFakeDb(7, 8), 'si-older')).toMatchObject({ shortageQty: 1, poNumber: null });
   });
 
   test('orders outside a project keep the shared pool', async () => {
-    expect(await lineOf(world(null, null), 'si-older')).toMatchObject({ shortageQty: 0, poNumber: 'PO-NEWER-PROJECT' });
+    expect(await findMrpLine(buildFakeDb(null, null), 'si-older')).toMatchObject({ shortageQty: 0, poNumber: 'PO-NEWER-PROJECT' });
   });
 });
 

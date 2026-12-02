@@ -1255,8 +1255,7 @@ export async function computeMrp(
   );
   /* A PO bought for a production order's material is that material's. In the pool an earlier line could take it, the
      material then read short, and the buy route refused because its quantity is already on a PO. */
-  /* A PO raised for a project order's line is that line's. In the pool an older order with the same SKU took it, and
-     showed another project's PO as its own Incoming PO while the project that bought it read short. */
+  // A PO raised for a project order's line is that line's, never pooled supply for another order with the same SKU.
   const projectLineIds = new Set(projectLines.map((d) => d.id));
   const dedicatedLineOf = (r: PoLineRow): string | null => {
     if (r.production_material_id) return r.production_material_id;
