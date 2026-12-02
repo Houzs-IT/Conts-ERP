@@ -42,7 +42,7 @@ export function DeleteProjectButton({ project, onError }: {
       return;
     }
     forgetLastProject();
-    navigate("/beta/projects", { replace: true });
+    navigate("/renovation/projects", { replace: true });
     toast.success(`${label} deleted.`);
     void invalidateBeta(queryClient);
   }

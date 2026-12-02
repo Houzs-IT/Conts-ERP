@@ -174,7 +174,7 @@ const SOURCES: Source[] = [
         kind: "project" as const, id: s(x.id),
         label: join(x.code, x.name) || `Project ${s(x.id)}`,
         sub: join(x.customer_name, [s(x.building), s(x.unit_no)].filter(Boolean).join(" "), x.customer_phone),
-        date: null, path: `/beta/projects/${encodeURIComponent(s(x.id))}`,
+        date: null, path: `/renovation/projects/${encodeURIComponent(s(x.id))}`,
       }));
     },
   },
@@ -190,7 +190,7 @@ const SOURCES: Source[] = [
         kind: "customer" as const, id: s(x.id), label: s(x.name) || "Customer",
         sub: join(x.phone, x.email, x.city), date: null,
         // The renovation project list, searched for the customer: their projects, quotations and orders hang off it.
-        path: `/beta/projects?q=${encodeURIComponent(s(x.name))}`,
+        path: `/renovation/projects?q=${encodeURIComponent(s(x.name))}`,
       }));
     },
   },

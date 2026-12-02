@@ -31,7 +31,7 @@ interface Props {
 function ChipFrame({ projectId, style, title, children }: { projectId: number | null; style: CSSProperties; title?: string; children: ReactNode }): ReactElement {
   if (projectId == null) return <div title={title} style={style}>{children}</div>;
   return (
-    <Link to={`/beta/projects/${projectId}`} title={title} onClick={() => rememberLastProject(projectId)} style={{ ...style, textDecoration: "none", pointerEvents: "auto", position: "relative" }}>
+    <Link to={`/renovation/projects/${projectId}`} title={title} onClick={() => rememberLastProject(projectId)} style={{ ...style, textDecoration: "none", pointerEvents: "auto", position: "relative" }}>
       {children}
     </Link>
   );
@@ -152,7 +152,7 @@ export function BetaCalMonth({ m, who, view, selDay, onPrev, onNext, onToday, on
                 <span aria-hidden="true" style={{ flex: "none", width: 10, height: 10, borderRadius: 3, background: TONES.red.dot }} />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontWeight: 600 }}>{x.what}</div>
-                  <div style={{ fontSize: 12, color: MUTED }}>{who === "All" && x.by && <><b style={{ color: BETA.ink }}>{x.by.name}</b> · </>}<Link to={`/beta/projects/${x.p.id}`} onClick={() => rememberLastProject(x.p.id)} style={{ color: "inherit" }}>{x.p.name}</Link></div>
+                  <div style={{ fontSize: 12, color: MUTED }}>{who === "All" && x.by && <><b style={{ color: BETA.ink }}>{x.by.name}</b> · </>}<Link to={`/renovation/projects/${x.p.id}`} onClick={() => rememberLastProject(x.p.id)} style={{ color: "inherit" }}>{x.p.name}</Link></div>
                 </div>
               </li>
             ))}

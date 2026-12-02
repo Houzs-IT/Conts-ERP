@@ -410,7 +410,7 @@ function KindDetail({ kind, p, set, onEdit, onOpen, onUpload, sheets, sheetsRead
   const shownSize = shown ? setSize(shown) : null;
   const shareSite = (): void => {
     if (!approved) return;
-    const link = `${window.location.origin}/beta/projects/${projectId}?tab=drawings`;
+    const link = `${window.location.origin}/renovation/projects/${projectId}?tab=drawings`;
     const text = `${detail.project.name}: the 2D set to build from is ${versionLabel("2d", approved.file)} (client approved ${dayMonthYear(approved.review?.approvedOn)}, ${plural(approvedSet.length, "sheet")}). Open it here: ${link}`;
     window.open(whatsappLink(null, text), "_blank", "noopener");
   };

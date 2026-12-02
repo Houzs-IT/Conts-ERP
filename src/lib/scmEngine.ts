@@ -64,10 +64,10 @@ export const ENGINE_PATH: Record<string, string> = {
   '/supply/my-commission': '/scm/my-commission',
   // The renovation project list and calendar (Beta's Home and Calendar until 3 Nov 2026) at the old Project list and
   // Schedule addresses, so old links open them. Project monitor's old links move to the Calendar (App.tsx).
-  '/projects/list': '/beta/projects',
-  '/projects/calendar': '/beta/calendar',
-  '/projects/defects': '/beta/defects',
-  '/projects/handover-checklists': '/beta/handover-checklists',
+  '/projects/list': '/renovation/projects',
+  '/projects/calendar': '/renovation/calendar',
+  '/projects/defects': '/renovation/defects',
+  '/projects/handover-checklists': '/renovation/handover-checklists',
   '/projects/finances': '/projects?view=finances',
   '/projects/maintenance': '/projects?view=maintenance',
   '/sales/quotations': '/scm/renovation/quotations',

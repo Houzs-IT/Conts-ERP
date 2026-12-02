@@ -33,7 +33,7 @@ const PROPERTY_OS_SUPPLY = ['/supply/it-support', '/system/category-access', '/s
 const unmapped = paths(M.navFor('management', true)).filter((p) => !M.ENGINE_PATH[p] && !PROPERTY_OS_SUPPLY.includes(p) && (M.workspaceOf(p) === 'supply'));
 check('every supply chain menu entry opens an engine screen', unmapped.length === 0, unmapped.join(' '));
 check('Projects and Calendar open the engine renovation list and calendar (Beta until 3 Nov 2026)',
-  M.ENGINE_PATH['/projects/list'] === '/beta/projects' && M.ENGINE_PATH['/projects/calendar'] === '/beta/calendar');
+  M.ENGINE_PATH['/projects/list'] === '/renovation/projects' && M.ENGINE_PATH['/projects/calendar'] === '/renovation/calendar');
 
 // Project monitor was dropped (owner, 11 Oct 2026): off the menu, and not an engine address, so an engine screen
 // never resolves to it; its old links open the Schedule (App.tsx).
@@ -138,8 +138,8 @@ check('PROJECTS opens the six project addresses in order', projGroup?.items.map(
 check('Projects needs the engine', !paths(M.navFor('management', false)).includes('/projects/list'));
 check('Projects follows the Projects area', !paths(M.navFor('operations_staff', true, { projects: 'none' })).includes('/projects/list'));
 check('the /beta/ addresses are no longer menu destinations', !('/beta/projects' in M.ENGINE_PATH) && !('/beta/calendar' in M.ENGINE_PATH) && !('/beta/home' in M.ENGINE_PATH));
-check('an engine project workspace keeps Projects highlighted', M.menuPathFor('/beta/projects/12?tab=defects') === '/projects/list', M.menuPathFor('/beta/projects/12?tab=defects'));
-check('the engine renovation calendar keeps Calendar highlighted', M.menuPathFor('/beta/calendar') === '/projects/calendar', M.menuPathFor('/beta/calendar'));
+check('an engine project workspace keeps Projects highlighted', M.menuPathFor('/renovation/projects/12?tab=defects') === '/projects/list', M.menuPathFor('/renovation/projects/12?tab=defects'));
+check('the engine renovation calendar keeps Calendar highlighted', M.menuPathFor('/renovation/calendar') === '/projects/calendar', M.menuPathFor('/renovation/calendar'));
 
 // Finance as one group, its eight parts opening to their screens (chew, 2 Nov 2026), the same in both sidebars;
 // every engine finance screen is in it once.

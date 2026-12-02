@@ -83,7 +83,7 @@ const MENU_MAIN: CSSProperties = { ...BTN_MAIN, minHeight: 44, maxWidth: "100%" 
 
 export function StepMenu({ id, m, p, stepKey, label, actions }: { id: string; m: BoardModel; p: DesignProject; stepKey: string; label: string; actions: ProgressActions }): ReactElement {
   const navigate = useNavigate();
-  const goToProject = (): void => { rememberLastProject(p.id); navigate(`/beta/projects/${p.id}`); };
+  const goToProject = (): void => { rememberLastProject(p.id); navigate(`/renovation/projects/${p.id}`); };
   const { canWrite, busy } = actions;
   const apptKey = APPT_OF_STEP[stepKey];
   const kind = KIND_OF_STEP[stepKey];
@@ -144,7 +144,7 @@ function ProgressRow({ m, actions, p, hl }: { m: BoardModel; actions: ProgressAc
     ...(myStages.length > 0 ? [`Your stages: ${myStages.join(", ")}`] : []),
     ...chips.filter(([, , ids]) => !isMine(ids)).map(([label, name]) => `${label}: ${name ?? "Not chosen"}`),
   ].join(" · ");
-  const title = <Link to={`/beta/projects/${p.id}`} onClick={() => rememberLastProject(p.id)} style={{ color: BETA.ink, fontWeight: 600, textDecoration: "none" }}>{p.name}</Link>;
+  const title = <Link to={`/renovation/projects/${p.id}`} onClick={() => rememberLastProject(p.id)} style={{ color: BETA.ink, fontWeight: 600, textDecoration: "none" }}>{p.name}</Link>;
   // A handed-over job says so instead of its last design condition (owner, 24 Nov 2026).
   const pill = p.handedOver
     ? <CondPill text={`Handed over ${ds(p.handedOver)}`} words="Handed over" />

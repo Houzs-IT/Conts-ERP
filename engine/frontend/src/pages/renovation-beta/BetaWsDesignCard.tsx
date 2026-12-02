@@ -169,7 +169,7 @@ export function BetaWsDesignCard({ board, canWrite, openDialog, onDone, onError 
               {p.variants.missing > p.variants.pending.length && mut(`+${p.variants.missing - p.variants.pending.length} more`)}
             </>
           ),
-        buttons: p.variants.missing > 0 ? <Link to={`/beta/projects/${p.id}?tab=po`} className="link" style={{ fontSize: 13, fontWeight: 600 }}>Pick on the SO tab →</Link> : null,
+        buttons: p.variants.missing > 0 ? <Link to={`/renovation/projects/${p.id}?tab=po`} className="link" style={{ fontSize: 13, fontWeight: 600 }}>Pick on the SO tab →</Link> : null,
       };
       default: return { key: code, label: workOf.get(code)?.label ?? label, ...custom(code) };
     }
@@ -193,7 +193,7 @@ export function BetaWsDesignCard({ board, canWrite, openDialog, onDone, onError 
     <WsCard title="Design progress" gap={10} right={
       <span style={{ display: "inline-flex", alignItems: "center", gap: 12 }}>
         {canWrite && btn("+ Book appointment", () => openDialog({ t: "work", ev: null, day: m.today, preset: { projectId: p.id, type: firstType } }), BTN_MAIN)}
-        <Link to="/beta/calendar" className="link">Calendar →</Link>
+        <Link to="/renovation/calendar" className="link">Calendar →</Link>
       </span>
     }>
       <div><CondPill text={conditionText(m, p)} words={status(m, p)[1]} /></div>

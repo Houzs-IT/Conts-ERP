@@ -51,9 +51,9 @@ function Where(): null {
 function renderProgress(canWrite = true): void {
   actions = { canWrite, busy: false, onBook, onStart };
   render(
-    <MemoryRouter initialEntries={["/beta/calendar"]}>
+    <MemoryRouter initialEntries={["/renovation/calendar"]}>
       <Routes>
-        <Route path="/beta/calendar" element={<><BetaCalProgress m={model} who={1} viewingName="Jia Xin" actions={actions} /><Where /></>} />
+        <Route path="/renovation/calendar" element={<><BetaCalProgress m={model} who={1} viewingName="Jia Xin" actions={actions} /><Where /></>} />
         <Route path="*" element={<Where />} />
       </Routes>
     </MemoryRouter>,
@@ -129,7 +129,7 @@ describe("Progress stepper", () => {
     renderProgress();
     fireEvent.click(stepButton(unbooked, /^Variants/));
     fireEvent.click(screen.getByRole("button", { name: "Open project" }));
-    expect(document.body.dataset.path).toBe("/beta/projects/20");
+    expect(document.body.dataset.path).toBe("/renovation/projects/20");
   });
 
   test("a reader without write access sees the state and no booking button", () => {
