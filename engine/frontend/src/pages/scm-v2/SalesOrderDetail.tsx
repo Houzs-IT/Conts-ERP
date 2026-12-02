@@ -3794,6 +3794,8 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
 
   /* Read-only outside edit mode or on a locked SO; the identity fields also freeze once a live DO / SI exists (the date pair + note do not). */
   const scheduleDisabled = !isEditing || locked, inputsDisabled = scheduleDisabled || identityLocked;
+  /* Name, phone, email, address lines and emergency contact stay editable after a DO / SI (owner, 2 Dec 2026). */
+  const contactDisabled = scheduleDisabled;
 
   /* PR #168 — Commander 2026-05-27 screenshot diff vs. Create SO: Detail
      was using one big "Customer · Addresses" card with 4 hairline-divided
@@ -3834,7 +3836,7 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
                 ref={custInputRef}
                 className={styles.fieldInput}
                 value={form.customerName}
-                disabled={inputsDisabled}
+                disabled={contactDisabled}
                 onChange={(e) => { set('customerName', e.target.value); setShowSuggest(true); }}
                 onFocus={() => setShowSuggest(true)}
                 onBlur={() => setTimeout(() => setShowSuggest(false), 150)}
@@ -3867,14 +3869,14 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
               <PhoneInput
                 className={styles.fieldInput}
                 value={form.phone}
-                disabled={inputsDisabled}
+                disabled={contactDisabled}
                 onChange={(v) => set('phone', v)}
               />
             </label>
             <label className={styles.field}>
               <span className={styles.fieldLabel}>Email *</span>
               <input type="email" className={styles.fieldInput} value={form.email}
-                disabled={inputsDisabled}
+                disabled={contactDisabled}
                 onChange={(e) => set('email', e.target.value)} />
             </label>
             {!reno && (
@@ -4055,7 +4057,7 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
               <span className={styles.fieldLabel}>Contact Name</span>
               <input className={styles.fieldInput} value={form.emergencyContactName}
                 placeholder="e.g. Lim Mei Hua"
-                disabled={inputsDisabled}
+                disabled={contactDisabled}
                 onChange={(e) => set('emergencyContactName', e.target.value)} />
             </label>
             <label className={styles.field}>
@@ -4068,7 +4070,7 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
                   them on first paint. */}
               <span className={styles.selectWrap}>
                 <select className={styles.fieldSelect} value={form.emergencyContactRelationship}
-                  disabled={inputsDisabled}
+                  disabled={contactDisabled}
                   onChange={(e) => set('emergencyContactRelationship', e.target.value)}>
                   <option value="">—</option>
                   {relationshipOpts.map((r) => (
@@ -4089,7 +4091,7 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
               <PhoneInput
                 className={styles.fieldInput}
                 value={form.emergencyContactPhone}
-                disabled={inputsDisabled}
+                disabled={contactDisabled}
                 onChange={(v) => set('emergencyContactPhone', v)}
               />
             </label>
@@ -4124,7 +4126,7 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
               <input className={styles.fieldInput} value={form.address1}
                 placeholder="Unit, street, area"
                 autoComplete="houzs-no-autofill"
-                disabled={inputsDisabled} {...addressLineProps((v) => set('address1', v), { value: form.address2, set: (v) => set('address2', v) })}
+                disabled={contactDisabled} {...addressLineProps((v) => set('address1', v), { value: form.address2, set: (v) => set('address2', v) })}
                 onChange={(e) => set('address1', e.target.value)} />
             </label>
             <label className={`${styles.field}`} style={{ gridColumn: reno ? '1 / -1' : 'span 4' }}>
@@ -4132,7 +4134,7 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
               <input className={styles.fieldInput} value={form.address2}
                 placeholder="Apt, floor, building (optional)"
                 autoComplete="houzs-no-autofill"
-                disabled={inputsDisabled} {...addressLineProps((v) => set('address2', v), null)}
+                disabled={contactDisabled} {...addressLineProps((v) => set('address2', v), null)}
                 onChange={(e) => set('address2', e.target.value)} />
             </label>
             {/* Owner spec 2026-07-23 — StatePicker (MY-default, click Others for CN/SG, Search). Same shared component as Warehouse / Supplier / Venue / MobileNewSO / SalesOrderNew. No `(legacy)` sneak-through, no free-text fallback. */}
@@ -4219,7 +4221,9 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
   /* The same locks the Houzs cards apply: a live DO / SI freezes the customer and address, a
      process lock the State / City / Postcode, a locked order everything but the salesperson. */
   const renoLocked = new Set<keyof CustomerPropertyValue>([
-    ...(locked || identityLocked ? ['customerName', 'customerPhone', 'customerEmail', 'address1', 'address2', 'state', 'city', 'postcode'] as const : []),
+    /* A DO / SI freezes only state, city and postcode; the contact stays editable (owner, 2 Dec 2026). */
+    ...(locked ? ['customerName', 'customerPhone', 'customerEmail', 'address1', 'address2'] as const : []),
+    ...(locked || identityLocked ? ['state', 'city', 'postcode'] as const : []),
     ...(stateLocked ? ['state', 'city', 'postcode'] as const : []),
     ...(locked ? ['building', 'unitNo', 'propertyType', 'layoutLabel', 'builtUpSqft'] as const : []),
   ]);
