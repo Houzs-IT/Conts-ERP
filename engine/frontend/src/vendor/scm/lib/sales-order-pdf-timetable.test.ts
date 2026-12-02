@@ -42,8 +42,11 @@ async function printed(timetable: boolean): Promise<string[]> {
   }, [{
     id: 'a', item_group: 'RENOVATION', item_code: 'RN-PAINTING', description: 'Works - Painting', uom: 'LOT',
     qty: 1, unit_price_sen: 300000, discount_sen: 0, total_sen: 300000, variants: null,
+  }, {
+    id: 'b', item_group: 'RENOVATION', item_code: 'RN-WIRING', description: 'Works - Wiring', uom: 'LOT',
+    qty: 1, unit_price_sen: 0, discount_sen: 0, total_sen: 0, variants: null,
   }], [], [], {
-    rooms: { order: ['Common area'], byItem: { a: 'Common area' } },
+    rooms: { order: ['Common area'], byItem: { a: 'Common area', b: 'Common area' } },
     ...(timetable ? { docTitle: 'TIMETABLE', timetable: { a: { orderOn: '2026-11-09', deliverOn: '2026-11-20' } } } : {}),
   });
   return drawn;
@@ -52,7 +55,10 @@ async function printed(timetable: boolean): Promise<string[]> {
 describe('sales order PDF: the timetable', () => {
   test('prints the dates and nothing about money or signatures', async () => {
     const drawn = await printed(true);
-    expect(drawn).toContain('Processing');
+    expect(drawn).toContain('Starting');
+    expect(drawn).toContain('Ending');
+    // A line with neither date is not on the schedule (owner, 2 Dec 2026).
+    expect(drawn.filter((t) => t.includes('Works - Wiring'))).toEqual([]);
     expect(drawn).toContain('09/11/2026');
     expect(drawn).toContain('20/11/2026');
     for (const word of ['RM', 'Amount', 'Subtotal', 'TOTAL', 'Payment Terms', 'Signature', 'PAYMENTS RECEIVED']) {
@@ -64,5 +70,6 @@ describe('sales order PDF: the timetable', () => {
     const drawn = await printed(false);
     expect(drawn.some((t) => t.includes('RM 3,000.00'))).toBe(true);
     expect(drawn).toContain('Customer Signature');
+    expect(drawn.some((t) => t.includes('Works - Wiring'))).toBe(true);
   });
 });

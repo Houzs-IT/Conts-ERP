@@ -106,15 +106,16 @@ describe("PO tab", () => {
     renderTab();
     const region = await screen.findByRole("region", { name: "Sales order lines" });
     expect(within(region).queryAllByRole("textbox")).toHaveLength(0);
-    expect(within(region).queryByLabelText(/Processing date/)).toBeNull();
+    expect(within(region).queryByLabelText(/Starting date/)).toBeNull();
     // One line PO cell: number and short date.
     expect(within(region).getByText("TC-PO-2610-006")).toBeTruthy();
     expect(within(region).getAllByText("24/10").length).toBeGreaterThan(0);
     // One band per category with its subcategory under it (owner, 17 Nov 2026): processing differs between the lines
     // (their span), delivery is set on the PO line only.
     expect(within(region).getAllByText("Downlights").length).toBeGreaterThan(0);
-    expect(within(region).getAllByText("01/11 - 02/11").length).toBe(1);
-    expect(within(region).getAllByText("10/11, 1 not set").length).toBe(1);
+    // The band and its one subcategory row each show the span (owner, 2 Dec 2026: a subcategory sets its own dates).
+    expect(within(region).getAllByText("01/11 - 02/11").length).toBe(2);
+    expect(within(region).getAllByText("10/11, 1 not set").length).toBe(2);
     // DO: the delivery order that carried line a, a link to it; line b has none yet.
     expect(await within(region).findByText("TC-DO-2610-003")).toBeTruthy();
     expect(within(region).getAllByText("Not yet").length).toBeGreaterThan(0);
@@ -131,14 +132,14 @@ describe("PO tab", () => {
     expect(within(region).queryByLabelText("PO date of TC-PO-2610-006")).toBeNull();
     expect(within(region).getByRole("link", { name: "TC-PO-2610-006" }).getAttribute("href")).toBe("/scm/purchase-orders/po1?edit=1");
 
-    const all = within(region).getByLabelText("Delivery date for every line of Lighting");
+    const all = within(region).getByLabelText("Ending date for every line of Lighting");
     fireEvent.change(all, { target: { value: "2026-11-20" } });
     await waitFor(() => expect(h.patches.length + h.puts.length).toBe(2));
     expect(h.patches).toEqual([["/mfg-purchase-orders/po1/items/pl1", { deliveryDate: "2026-11-20" }]]);
     expect(h.puts).toEqual([["/api/beta/projects/7/line-plans", { itemIds: ["b"], deliverOn: "2026-11-20" }]]);
     // Both lines show the band's date at once, before any reload answers.
-    await waitFor(() => expect(within(region).getByLabelText("Delivery date for LT-2")).toHaveProperty("value", "2026-11-20"));
-    expect(within(region).getByLabelText("Delivery date on TC-PO-2610-006 for LT-1")).toHaveProperty("value", "2026-11-20");
+    await waitFor(() => expect(within(region).getByLabelText("Ending date for LT-2")).toHaveProperty("value", "2026-11-20"));
+    expect(within(region).getByLabelText("Ending date (delivery on TC-PO-2610-006) for LT-1")).toHaveProperty("value", "2026-11-20");
 
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(within(region).queryAllByRole("textbox")).toHaveLength(0);

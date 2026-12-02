@@ -368,8 +368,8 @@ const NUMBER_CELL = { halign: 'right', fontSize: 7.5 } as const;
 function dateColumns(timetable: NonNullable<SoPdfOptions['timetable']>): LineColumn[] {
   const printDate = (date: string | null | undefined): string => (date ? fmtDocDate(date) : '—');
   return [
-    { label: 'Processing', style: { cellWidth: 28, ...NUMBER_CELL }, cell: (line) => printDate(timetable[line.item.id]?.orderOn) },
-    { label: 'Delivery', style: { cellWidth: 28, ...NUMBER_CELL }, cell: (line) => printDate(timetable[line.item.id]?.deliverOn) },
+    { label: 'Starting', style: { cellWidth: 28, ...NUMBER_CELL }, cell: (line) => printDate(timetable[line.item.id]?.orderOn) },
+    { label: 'Ending', style: { cellWidth: 28, ...NUMBER_CELL }, cell: (line) => printDate(timetable[line.item.id]?.deliverOn) },
   ];
 }
 
@@ -460,10 +460,13 @@ export async function renderSalesOrderInto(
      permute fixes SOs booked before it without moving any other row.) */
   /* Renovation mode (mig 0112): an order with rooms prints room by room, in the order's room order. */
   const rooms = opts?.rooms && opts.rooms.order.length > 0 ? opts.rooms : null;
+  /* The timetable lists only the lines that have their dates; an undated line is not on the schedule (owner, 2 Dec 2026). */
+  const timetable = opts?.timetable;
+  const listed = timetable ? items.filter((it) => !!(timetable[it.id]?.orderOn || timetable[it.id]?.deliverOn)) : items;
   const orderedItems = rooms
-    ? roomOrdered(items, rooms)
+    ? roomOrdered(listed, rooms)
     : orderSofaModuleRowsWithinBuilds(
-      [...items].sort((a, b) => groupRank(a.item_group) - groupRank(b.item_group)),
+      [...listed].sort((a, b) => groupRank(a.item_group) - groupRank(b.item_group)),
     );
 
   /* Owner spec 2026-08 — photos follow the line onto the printed document.

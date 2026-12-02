@@ -277,7 +277,9 @@ export async function loadProjectLines(
             i.uom, i.qty, i.unit_price_sen, i.discount_sen::bigint AS discount_sen, i.total_sen::bigint AS total_sen, i.remark,
             coalesce(nullif(trim(to_jsonb(i)->>'room'), ''), nullif(trim((SELECT l.room FROM scm.reno_doc_lines l WHERE l.so_item_id = i.id LIMIT 1)), ''), nullif(trim(i.location), '')) AS area,
             sup.name AS supplier_name, sup.code AS supplier_code, sup.id AS supplier_id,
-            i.warehouse_id::text AS warehouse_id, (SELECT w.name FROM scm.warehouses w WHERE w.id = i.warehouse_id) AS warehouse_name,
+            /* Once a live PO holds the line, the goods arrive where that PO says, not where the SO line was first set: a PO
+               made with one Receive-at for all its lines left the old SO line warehouse showing (owner, 2 Dec 2026). No apostrophes in here: the placeholder rewrite reads one as a string. */
+            wh.id AS warehouse_id, wh.name AS warehouse_name,
             cl.id AS contract_line_id, cl.supplier_id AS contract_supplier_id, cl.supplier_name AS contract_supplier_name,
             (SELECT coalesce(json_agg(json_build_object('id', s2.id::text, 'code', s2.code, 'name', s2.name, 'main', coalesce(b2.is_main_supplier, false), 'priceSen', b2.unit_price_sen)
                                       ORDER BY b2.is_main_supplier DESC NULLS LAST, s2.name), '[]'::json)::text
@@ -319,6 +321,10 @@ export async function loadProjectLines(
                            WHERE p.code = i.item_code AND p.company_id = so.company_id ORDER BY (p.status::text = 'ACTIVE') DESC LIMIT 1) prod ON true
        LEFT JOIN scm.product_category_groups cg ON cg.code = prod.category_group
        LEFT JOIN scm.product_sub_categories sc ON sc.group_code = cg.code AND sc.code = prod.sub_category
+       LEFT JOIN LATERAL (SELECT w.id::text AS id, w.name FROM scm.warehouses w
+                           WHERE w.id = coalesce((SELECT pi.warehouse_id FROM scm.purchase_order_items pi JOIN scm.purchase_orders po ON po.id = pi.purchase_order_id
+                                                   WHERE pi.so_item_id = i.id AND po.status::text <> 'CANCELLED' AND pi.warehouse_id IS NOT NULL
+                                                   ORDER BY po.po_date DESC, po.po_number DESC LIMIT 1), i.warehouse_id)) wh ON true
       WHERE ${PROJECT_SO} AND NOT coalesce(i.cancelled, false) AND i.item_code IS DISTINCT FROM 'RENO-CREDIT'
       ORDER BY so.so_date NULLS LAST, i.doc_no, i.line_no NULLS LAST`,
     projectId, companyId);
