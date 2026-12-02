@@ -192,7 +192,7 @@ export const useCreatePoAmendment = () => {
       headerChanges?: PoAmendmentHeaderChanges;
       lines: CreatePoAmendmentLine[];
     }) =>
-      authedFetch<{ amendment: PoAmendmentRow }>(
+      authedFetch<{ amendment: PoAmendmentRow; applyError?: { reason?: string; message?: string; error?: string } }>(
         `/po-amendments`,
         idempotentInit(idempotencyKey, { method: 'POST', body: JSON.stringify(body) }),
       ),

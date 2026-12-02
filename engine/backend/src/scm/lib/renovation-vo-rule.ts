@@ -44,6 +44,11 @@ export function voAppliesOnRaise(): boolean {
   return CONFIRMED_SO_CHANGES_BY_VO;
 }
 
+// In Conts a PO amendment, like a VO, needs no approver.
+export function poAmendmentAppliesOnRaise(): boolean {
+  return CONFIRMED_SO_CHANGES_BY_VO;
+}
+
 const LANE_ORDER: AmendmentLane[] = ['LINES', 'PRICE', 'DELIVERY'];
 
 /**
