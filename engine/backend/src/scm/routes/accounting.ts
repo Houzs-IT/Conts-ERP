@@ -35,6 +35,7 @@ import { renoProjectsHandler } from '../../acc/reno-projects';
 import { listUnitsHandler } from '../../conts/units-route';
 import { rentalUnitCostsHandler } from '../../acc/rental-unit-costs';
 import { noUnitCostsHandler, subDepartmentSpendHandler } from '../../acc/sub-department-spend';
+import { cleaningPnlHandler } from '../../acc/cleaning-pnl';
 import {
   changeExpectedCostHandler, expectedCostLogHandler, getAlertSettingsHandler, keepCostAlertHandler, listCostAlertsHandler,
   pendingCostAlertsHandler, putAlertSettingsHandler,
@@ -259,6 +260,8 @@ accounting.get('/rental-unit-costs', rentalUnitCostsHandler);
 /* Spending by sub-department, and a team's costs with no unit (SOP 1.1) — acc/sub-department-spend.ts. */
 accounting.get('/reports/sub-departments', subDepartmentSpendHandler);
 accounting.get('/no-unit-costs', noUnitCostsHandler);
+/* Cleaning P&L: the month's cleans less the Cleaning team's costs (chew 2 Dec 2026) — acc/cleaning-pnl.ts. */
+accounting.get('/reports/cleaning-pnl', cleaningPnlHandler);
 accounting.get('/everyday-expense', listEverydayExpenseHandler);
 accounting.put('/everyday-expense', setEverydayExpenseHandler);
 accounting.get('/project-limit-settings', getLimitSettingsHandler);

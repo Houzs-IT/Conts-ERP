@@ -163,6 +163,7 @@ export const LEDGER_PURPOSE: Record<string, string> = {
   'merchant-recon': 'Card terminal settlements matched to sales.',
   'rental-unit-costs': 'Costs booked against rental units.',
   'department-spend': 'Spending by department.',
+  'cleaning-pnl': "A month's cleaning jobs (charged, cleaners' pay, the company's share) less the Cleaning team's costs.",
   'renovation-projects': 'Each renovation project\'s money in the books.',
   'commission': 'Sales commission on renovation contracts: payouts and schemes (management).', // vocab-ok: renovation sales commission
   'ai-usage': 'What the AI bill reader costs and how often it answers.',

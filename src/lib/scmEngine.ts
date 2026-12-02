@@ -42,6 +42,8 @@ export const LEDGER_SCREENS: readonly LedgerScreen[] = [
   { slug: 'merchant-recon', label: 'Merchant recon', enginePath: '/scm/merchant-recon' },
   { slug: 'rental-unit-costs', label: 'Rental unit costs', enginePath: '/scm/rental-unit-costs' },
   { slug: 'department-spend', label: 'Spending by department', enginePath: '/scm/department-spend' },
+  // A month's cleaning jobs less the Cleaning team's costs (chew, 2 Dec 2026: the report belongs in Finance).
+  { slug: 'cleaning-pnl', label: 'Cleaning P&L', enginePath: '/scm/cleaning-pnl' },
   { slug: 'renovation-projects', label: 'Renovation projects', enginePath: '/scm/reno-projects' },
   // Sales commission on renovation contracts (owner, 25 Nov 2026); management only.
   { slug: 'commission', label: 'Commission', enginePath: '/scm/commission' },
