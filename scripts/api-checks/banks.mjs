@@ -54,6 +54,10 @@ const tag = Date.now().toString(36).toUpperCase();
 const CODE = `T${tag}`.slice(0, 11), NAME = `Test Bank ${tag}`;
 
 /* ---------- the list ---------- */
+const unmirrored = await sql`select c.column_name from information_schema.columns c where c.table_schema = 'pos' and c.table_name = 'banks'
+  and not exists (select 1 from information_schema.columns d where d.table_schema = 'demo_pos' and d.table_name = 'banks' and d.column_name = c.column_name)`;
+const [cols] = await sql`select count(*)::int as n from information_schema.columns where table_schema = 'pos' and table_name = 'banks'`;
+check('demo mode: demo_pos mirrors the table, every column (0420 runs demo.sync)', cols?.n === 6 && unmirrored.length === 0, unmirrored.map(c => c.column_name).join(', '));
 let r = await list();
 check('list: the nine banks the screens offered, in their order', r.status === 200 && r.json?.ready === true
   && r.json.data.slice(0, 9).map(b => b.code).join() === 'MBBE,PBBB,CIBB,RHBB,HLBB,AMBB,BIMB,UOVB,OCBC', r.text);

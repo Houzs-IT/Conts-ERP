@@ -4,8 +4,9 @@
 -- offered; the name is what the screens and the payouts Excel print. A hidden bank stays on the owners who have it. A
 -- name is on the list once, so one bank is not offered under two codes.
 --
--- REVERSAL:
---   DROP TABLE banks;
+-- REVERSAL (revert the code first; the screens fall back to the nine built-in banks without the table):
+--   DROP TABLE pos.banks;
+--   select demo.sync();
 set local search_path = pos;
 
 CREATE TABLE IF NOT EXISTS banks (
@@ -33,3 +34,6 @@ ON CONFLICT (code) DO NOTHING;
 ALTER TABLE banks ENABLE ROW LEVEL SECURITY;
 GRANT SELECT, INSERT, UPDATE, DELETE ON banks TO pos_app;
 ALTER TABLE banks OWNER TO pos_app;
+
+-- Demo mode mirrors every pos table (0203).
+select demo.sync();
