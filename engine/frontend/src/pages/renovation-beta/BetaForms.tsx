@@ -379,6 +379,82 @@ function WhoPick({ all, known, ids, onIds, text, onText }: {
 
 const idsOf = (people: readonly { id: number }[]): number[] => people.map((x) => x.id);
 
+const PICK_ROW: CSSProperties = { display: "flex", flexDirection: "column", justifyContent: "center", gap: 2, minHeight: 44, padding: "6px 10px", borderRadius: 8, cursor: "pointer", lineHeight: 1.25 };
+
+function ProjectPick({ projects, value, onChange }: { projects: readonly DesignProject[]; value: string; onChange: (id: string) => void }): ReactElement {
+  const [isOpen, setIsOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
+  const listId = useId();
+  const picked = value ? projects.find((p) => String(p.id) === value) : undefined;
+  const matches = projects.filter((p) => matchesSearch(p, query));
+  const choices: (DesignProject | null)[] = query.trim() ? matches : [null, ...matches];
+  const activeChoice = Math.min(activeIndex, choices.length - 1);
+
+  function openList(): void {
+    setQuery("");
+    setActiveIndex(0);
+    setIsOpen(true);
+  }
+  function pick(choice: DesignProject | null): void {
+    onChange(choice ? String(choice.id) : "");
+    setIsOpen(false);
+  }
+  function handleKeyDown(event: KeyboardEvent<HTMLInputElement>): void {
+    if (!isOpen) {
+      if (event.key === "ArrowDown") { event.preventDefault(); openList(); }
+      return;
+    }
+    if (event.key === "ArrowDown") { event.preventDefault(); setActiveIndex(Math.min(activeChoice + 1, choices.length - 1)); }
+    if (event.key === "ArrowUp") { event.preventDefault(); setActiveIndex(Math.max(activeChoice - 1, 0)); }
+    // Enter picks, and must not save the dialog; Escape closes this list, not the dialog.
+    if (event.key === "Enter") { event.preventDefault(); if (activeChoice >= 0) pick(choices[activeChoice]); }
+    if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setIsOpen(false); }
+  }
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
+      <span style={{ fontSize: 12, color: BETA.muted }}>Project</span>
+      <div style={{ position: "relative" }}>
+        <input type="text" name="p" role="combobox" aria-label="Project" aria-expanded={isOpen} aria-controls={listId} aria-autocomplete="list"
+          aria-activedescendant={isOpen && choices.length ? `${listId}-${activeChoice}` : undefined}
+          value={isOpen ? query : picked?.name ?? ""} placeholder={isOpen ? "Search unit, client or SO number" : "No project"}
+          onFocus={openList} onClick={() => { if (!isOpen) openList(); }} onBlur={() => setIsOpen(false)}
+          onChange={(event) => { setQuery(event.target.value); setActiveIndex(0); setIsOpen(true); }} onKeyDown={handleKeyDown}
+          autoComplete="off" style={{ ...IN, minHeight: 44, paddingRight: picked && !isOpen ? 44 : 10 }} />
+        {picked && !isOpen && (
+          <button type="button" onClick={() => pick(null)} aria-label={`Clear project ${picked.name}`}
+            style={{ position: "absolute", top: 0, right: 0, width: 44, height: 44, border: 0, borderRadius: 10, background: "transparent", color: BETA.muted, fontSize: 18, lineHeight: 1, cursor: "pointer" }}>×</button>
+        )}
+      </div>
+      {picked && !isOpen && picked.soDocNos.length > 0 && <span style={{ fontSize: 12, color: BETA.muted }}>{picked.soDocNos.join(", ")}</span>}
+      {isOpen && (
+        <ul id={listId} role="listbox" aria-label="Projects"
+          style={{ listStyle: "none", margin: 0, padding: 4, maxHeight: 260, overflowY: "auto", border: `1px solid ${BETA.accent}`, borderRadius: 10, background: BETA.surface, boxShadow: BETA.glassShadow }}>
+          {choices.length === 0 && <li style={{ padding: "10px 8px", fontSize: 13, color: BETA.muted }}>No project matches "{query.trim()}".</li>}
+          {choices.map((choice, index) => {
+            const isActive = index === activeChoice;
+            const isPicked = choice ? String(choice.id) === value : !value;
+            return (
+              // mousedown, not click: the input's blur closes the list before a click lands.
+              <li key={choice?.id ?? "none"} id={`${listId}-${index}`} role="option" aria-selected={isPicked}
+                onMouseDown={(event) => { event.preventDefault(); pick(choice); }} onMouseEnter={() => setActiveIndex(index)}
+                style={{ ...PICK_ROW, background: isActive ? TONES.accent.soft : undefined }}>
+                {choice ? (
+                  <>
+                    <span style={{ fontSize: 14, fontWeight: 600, color: isPicked ? BETA.accent : BETA.ink, overflowWrap: "anywhere" }}>{choice.title}</span>
+                    <span style={{ fontSize: 12, color: BETA.muted, overflowWrap: "anywhere" }}>{[choice.customer, ...choice.soDocNos].filter(Boolean).join(" · ")}</span>
+                  </>
+                ) : <span style={{ fontSize: 14, color: BETA.muted }}>No project</span>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /* ---------- Add work / Edit work ---------- */
 
 function WorkForm({ env, ev, day, preset }: { env: FormEnv; ev: CalEvent | null; day: string; preset?: { projectId: number; type: string } }): ReactElement {
@@ -396,8 +472,6 @@ function WorkForm({ env, ev, day, preset }: { env: FormEnv; ev: CalEvent | null;
   const known = new Map(m.everyone.map((x) => [x.id, x.name] as const));
   const [project, setProject] = useState<string>(ev?.projectId != null ? String(ev.projectId) : preset ? String(preset.projectId) : "");
   const [done, setDone] = useState(ev?.done ?? false);
-  const [projectQuery, setProjectQuery] = useState("");
-  const projectChoices = m.projects.filter((p) => String(p.id) === project || matchesSearch(p, projectQuery));
   const save = useSave(env);
 
   /* Site measure, Carpentry measure and Site briefing for a project are that project's appointment, the one Book time
@@ -455,15 +529,7 @@ function WorkForm({ env, ev, day, preset }: { env: FormEnv; ev: CalEvent | null;
         <Field label="Time"><input type="time" name="t" value={t} onChange={(e) => setT(e.target.value)} style={IN} /></Field>
       </div>
       <WhoPick all={all} known={known} ids={people} onIds={setPeople} text={whoText} onText={setWhoText} />
-      <Field label="Project">
-        <input type="search" name="projectQuery" aria-label="Filter projects" value={projectQuery} onChange={(event) => setProjectQuery(event.target.value)}
-          placeholder="Type a name, building, unit, client or SO number" autoComplete="off" style={IN} />
-        <select name="p" aria-label="Project" value={project} onChange={(event) => setProject(event.target.value)} style={IN}>
-          <option value="">(No project)</option>
-          {projectChoices.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-        </select>
-        {projectQuery.trim() && projectChoices.length === 0 && <span>No project matches.</span>}
-      </Field>
+      <ProjectPick projects={m.projects} value={project} onChange={setProject} />
       {apptProject && apptKey && isNew && replaces?.d && (
         <div style={NOTE}>
           One more visit: the one booked for {ds(replaces.d)} stays. To move that one instead, use its Edit.
