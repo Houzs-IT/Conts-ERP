@@ -10,11 +10,13 @@ import { BED_SIZES, type RevenueModel, type ContractCode, type UnitPurpose } fro
 import type { OwnerAddress } from '../owners/shared';
 import type { PnlRow } from './PnlTable';
 import { PLACEHOLDER_OWNER } from '../../../functions/_lib/hostplatformImport';
+import { BUILT_IN_BANKS } from '../../../functions/_lib/bankList';
 
 // Matched by name, as functions/_lib/placeholderOwner.ts does.
 export const isPlaceholderOwner = (name: string | null | undefined): boolean => (name ?? '').toLowerCase() === PLACEHOLDER_OWNER.toLowerCase();
 
-export const BANKS = ['MBBE', 'PBBB', 'CIBB', 'RHBB', 'HLBB', 'AMBB', 'BIMB', 'UOVB', 'OCBC'];
+/** The bank codes the sample data uses. The screens pick from the list kept on Owners > Banks (src/lib/banks.ts). */
+export const BANKS = BUILT_IN_BANKS.map(b => b.code);
 export const STATES = ['Kuala Lumpur', 'Selangor', 'Penang', 'Johor', 'Melaka', 'Perak', 'Negeri Sembilan'];
 export const PACKAGES = ['Package A', 'Package B', 'Package C', 'Package D'];
 export const TERMS = ['Long term', 'Short term'];
