@@ -462,7 +462,11 @@ export async function renderSalesOrderInto(
   const rooms = opts?.rooms && opts.rooms.order.length > 0 ? opts.rooms : null;
   /* The timetable lists only the lines that have their dates; an undated line is not on the schedule (owner, 2 Dec 2026). */
   const timetable = opts?.timetable;
-  const listed = timetable ? items.filter((it) => !!(timetable[it.id]?.orderOn || timetable[it.id]?.deliverOn)) : items;
+  const listed = timetable ? items.filter((it) => {
+    if (!Object.prototype.hasOwnProperty.call(timetable, it.id)) return false;
+    const day = timetable[it.id];
+    return !!(day.orderOn || day.deliverOn);
+  }) : items;
   const orderedItems = rooms
     ? roomOrdered(listed, rooms)
     : orderSofaModuleRowsWithinBuilds(

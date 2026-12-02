@@ -111,10 +111,10 @@ describe("desktop SO editor — a partly delivered order", () => {
     expect((screen.getByRole("button", { name: /add line/i }) as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it("freezes the customer fields a delivery order snapshots, but not the delivery date", () => {
+  it("keeps the customer name and address editable after a delivery order (owner, 2 Dec 2026)", () => {
     mount(header, [line("line-delivered", "BF-QUEEN", true), line("line-open", "MT-QUEEN", false)]);
-    expect((screen.getByDisplayValue("Ada") as HTMLInputElement).disabled).toBe(true);
-    expect((screen.getByDisplayValue("1 Jalan") as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByDisplayValue("Ada") as HTMLInputElement).disabled).toBe(false);
+    expect((screen.getByDisplayValue("1 Jalan") as HTMLInputElement).disabled).toBe(false);
   });
 
   it("moving the header Delivery Date moves the open line and leaves the delivered line on its date", () => {

@@ -940,7 +940,7 @@
     },
     "src/pages/scm-v2/SalesOrderDetail.tsx": {
       "@typescript-eslint/no-floating-promises": 12,
-      "@typescript-eslint/no-unnecessary-condition": 38,
+      "@typescript-eslint/no-unnecessary-condition": 36,
       "no-restricted-syntax": 1
     },
     "src/pages/scm-v2/SalesOrderDetailListing.tsx": {
