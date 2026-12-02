@@ -204,7 +204,7 @@ import { groupRoomRows, moveKeyNear, placeRows } from '../renovation/roomSection
 import { amendQtyFields, formLineOf, isMeasuredUom, qtySaveFields } from '../../vendor/scm/lib/so-line-measure';
 import { DateField } from "../../vendor/scm/components/DateField";
 import { HoldChip } from "../../vendor/scm/components/HoldChip";
-import { CancelRequestPanel } from "../../vendor/scm/components/CancelRequestPanel"; import { useCancelRequest } from "../../vendor/scm/lib/document-cancel-queries"; import { useCancelRequestAction } from "./use-cancel-request-action";
+import { CancelRequestPanel } from "../../vendor/scm/components/CancelRequestPanel"; import { useSoCancelAction } from "./use-so-cancel-action";
 
 import { ADD_LINE_LABEL } from '../../vendor/scm/lib/add-line-handoff';
 import { useAddLineHandoff } from '../../vendor/scm/lib/useAddLineHandoff';
@@ -598,9 +598,7 @@ export const SalesOrderDetail = () => {
   const detail = useMfgSalesOrderDetail(docNo ?? null);
   const updateHeader = useUpdateMfgSalesOrderHeader();
   const updateStatus = useUpdateMfgSalesOrderStatus();
-  const requestCancel = useCancelRequestAction('so');
-  /* G15: while a request is open the panel below carries it; a second one is only refused (409). */
-  const openCancelReq = useCancelRequest('so', docNo ?? null);
+  const { cancelSo, isPending: isCancelPending } = useSoCancelAction();
   const deleteDraft = useDeleteMfgSalesOrder();
   const askConfirm = useConfirm();
   const askPrompt = usePrompt();
@@ -2250,9 +2248,7 @@ export const SalesOrderDetail = () => {
     setPayEditing((v) => !v);
   };
 
-  /* Cancel is a REQUEST now (owner 2026-09-08): a reason, then two approvals,
-     then the cancel itself — run by CancelRequestPanel on the second signature. */
-  const handleCancelSo = () => void requestCancel(header.doc_no, header.doc_no);
+  const handleCancelSo = () => void cancelSo(header.doc_no, header.status);
   const executeCancel = () => updateStatus.mutate({ docNo: header.doc_no, status: 'CANCELLED', expectedStatus: header.status });
   /* Discard draft (owner 2026-07-20) — hard-delete a junk DRAFT (esp. a bad
      scan/OCR draft) instead of burning a doc number on confirm→cancel. Behind the
@@ -2511,10 +2507,10 @@ export const SalesOrderDetail = () => {
                 )}
                 {/* Cancel is a WRITE, refused on a migrated order, so it is disabled-with-a-reason rather than hidden:
                     a salesperson looking for it must find out WHY it cannot be used. */}
-                {!isCancelled && !openCancelReq.data?.open && (
+                {!isCancelled && (
                   <Button variant="danger" icon={<XCircle size={14} />} onClick={handleCancelSo}
-                    disabled={migratedLocked || updateStatus.isPending} title={migratedLocked ? lockedEditHint : undefined}>
-                    Request cancellation
+                    disabled={migratedLocked || updateStatus.isPending || isCancelPending} title={migratedLocked ? lockedEditHint : undefined}>
+                    Cancel order
                   </Button>
                 )}
                 {/* Same gate as Edit: adding a line IS an edit. */}

@@ -67,7 +67,7 @@ describe('CancelRequests', () => {
     mount();
     expect(await screen.findByText('SO-1')).toBeTruthy();
     expect(screen.getByText('PO-7')).toBeTruthy();
-    expect(screen.getByText('Waiting for level-1 approval (0 of 2)')).toBeTruthy();
+    expect(screen.getByText('Waiting for approval (0 of 0)')).toBeTruthy();
     expect(screen.getByText('Cancelled')).toBeTruthy();
     expect(screen.getByText('Amy')).toBeTruthy();
   });
@@ -82,10 +82,10 @@ describe('CancelRequests', () => {
     expect(screen.getByText('SO-1')).toBeTruthy();
   });
 
-  it('offers no signature on a purchase order, wildcard or not', async () => {
+  it('offers no signature on a sales order or a purchase order, wildcard or not', async () => {
     mount();
-    expect(await screen.findByText('Approve (level 1)')).toBeTruthy();
-    expect(screen.queryByText('Approve & cancel')).toBeNull();
+    expect(await screen.findByText('SO-1')).toBeTruthy();
+    expect(screen.queryByText(/Approve/)).toBeNull();
   });
 
   it('a legacy APPROVED purchase-order request still cancels — with its OWN reason', async () => {

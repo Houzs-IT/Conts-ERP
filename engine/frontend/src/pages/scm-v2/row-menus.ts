@@ -262,7 +262,7 @@ export function salesOrderRowMenu<R extends StatusRow & SoChainRow & MigratedRow
         live && { label: "Close remaining", onClick: () => h.close(r) },
         isCancelled && { label: "Reopen", onClick: () => h.reopen(r) },
       ],
-      [!isCancelled && dangerItem("Request cancellation", () => h.cancel(r))],
+      [!isCancelled && dangerItem("Cancel order", () => h.cancel(r))],
     );
   };
 }

@@ -6,16 +6,16 @@
 // 原因取消」, and on 2026-09-14: 「DO cancel need pop out window for reason」.
 // So the depth is PER DOCUMENT:
 //
-//   Sales Order      reason → level 1 (Sales Director) → level 2 (Purchaser) → cancel
+//   Sales Order      reason → cancel                        (NO signature at all)
 //   Purchase Order   reason → cancel                        (NO signature at all)
 //   Delivery Order   reason → cancel                        (NO signature at all)
 //
-// A Purchase Order and a Delivery Order are therefore REASON-ONLY documents: the
+// The Sales Order, the Purchase Order and the Delivery Order are therefore REASON-ONLY documents: the
 // cancel runs on the spot, and what the flow still guarantees is that it cannot
 // run without the person saying why. That reason is no weaker for having no
 // approver — it is mandatory on the cancel call itself (the guard in
 // routes/document-cancel-routes.ts), so no surface can skip it, and it is
-// recorded in the same ledger the Sales Order's approvals write to.
+// recorded in the same ledger the earlier approvals wrote to.
 //
 // Where signatures ARE required, the signer is never the requester, and on the
 // Sales Order the two signers are two different people. Only then may the
@@ -81,7 +81,7 @@ export type ApprovalLevel = 1 | 2;
  *  ApprovalLevel, which is the level a signature SIGNS and can never be 0. */
 export type RequiredSignatures = 0 | 1 | 2;
 
-export const APPROVAL_LEVELS: Record<CancelDocType, RequiredSignatures> = { SO: 2, PO: 0, DO: 0 };
+export const APPROVAL_LEVELS: Record<CancelDocType, RequiredSignatures> = { SO: 0, PO: 0, DO: 0 };
 
 export const levelsFor = (docType: CancelDocType): RequiredSignatures => APPROVAL_LEVELS[docType];
 
@@ -97,7 +97,7 @@ export const isReasonOnly = (docType: CancelDocType): boolean => levelsFor(docTy
  *  and every approve / reject path on such a row fails closed through that
  *  rather than through a second rule that could disagree with APPROVAL_LEVELS. */
 export const CANCEL_APPROVE_KEY: Record<CancelDocType, Partial<Record<ApprovalLevel, string>>> = {
-  SO: { 1: 'scm.so_cancel.approve_l1', 2: 'scm.so_cancel.approve_l2' },
+  SO: {},
   PO: {},
   DO: {},
 };
