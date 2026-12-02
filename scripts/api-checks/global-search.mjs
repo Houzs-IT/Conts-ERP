@@ -102,11 +102,11 @@ for (const k of ['project', 'customer', 'quotation', 'sales_order', 'delivery_or
 check('dates arrive as calendar days of this year or later', r.hits.filter(h => h.date).length >= 5 && r.hits.filter(h => h.date).every(h => /^20[2-9]\d-\d{2}-\d{2}/.test(h.date) && h.date.slice(0, 4) >= '2026'), JSON.stringify(r.hits.map(h => h.date)));
 check('every result opens something', r.hits.every(h => h.target && h.label), JSON.stringify(r.hits.find(h => !h.target)));
 const target = k => r.hits.find(h => h.kind === k)?.target ?? '';
-check('a project opens inside the Projects screen', target('project') === `/projects/list?engine=${encodeURIComponent(`/beta/projects/${projectId}`)}`, target('project'));
+check('a project opens inside the Projects screen', target('project') === `/projects/list?engine=${encodeURIComponent(`/renovation/projects/${projectId}`)}`, target('project'));
 check('a sales order opens inside Sales orders', target('sales_order').startsWith('/sales/orders?engine='), target('sales_order'));
 check('a service case opens inside Service cases', target('service_case') === `/service/cases?engine=${encodeURIComponent(`/assr/${caseId}`)}`, target('service_case'));
 check('a goods receipt opens inside Goods receipt', target('grn').startsWith('/procurement/goods-received?engine='), target('grn'));
-check('a customer opens their projects', decodeURIComponent(target('customer')).includes('/beta/projects?q='), target('customer'));
+check('a customer opens their projects', decodeURIComponent(target('customer')).includes('/renovation/projects?q='), target('customer'));
 for (const [kind, menu, path] of [
   ['vo', '/sales/amendments', `/scm/amendments/${voId}`],
   ['delivery_return', '/sales/returns', `/scm/delivery-returns/${returnId}`],

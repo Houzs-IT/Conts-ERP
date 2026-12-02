@@ -34,7 +34,7 @@ function columns(onPick: (r: VariantRow) => void, canWrite: boolean): Column<Var
   return [
     { key: "project", label: "Project", width: "260px", getValue: (r) => r.p.title, render: (r) => (
       <span style={{ display: "flex", flexDirection: "column", lineHeight: 1.3, minWidth: 0 }}>
-        <Link to={`/beta/projects/${r.p.id}?tab=po`} onClick={() => rememberLastProject(r.p.id)} style={{ color: BETA.ink, textDecoration: "none", fontWeight: 600, overflowWrap: "anywhere" }}>{r.p.title}</Link>
+        <Link to={`/renovation/projects/${r.p.id}?tab=po`} onClick={() => rememberLastProject(r.p.id)} style={{ color: BETA.ink, textDecoration: "none", fontWeight: 600, overflowWrap: "anywhere" }}>{r.p.title}</Link>
         {r.p.customer && <span style={{ color: MUTED, fontSize: 12, overflowWrap: "anywhere" }}>{r.p.customer}</span>}
       </span>
     ) },

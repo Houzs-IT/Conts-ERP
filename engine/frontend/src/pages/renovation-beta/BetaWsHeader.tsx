@@ -97,7 +97,7 @@ export function BetaWsHeader({ d, p: board, people = [], canWrite, today, openDi
       {/* A grid: the team chips sit under the title on a wide screen, and take the full width under it on a phone
           (.ws-head in BetaWsUi.tsx), where the column beside the back button was too narrow for them. */}
       <div className="ws-head" style={{ display: "grid", gridTemplateColumns: "44px minmax(0, 1fr)", columnGap: 12, alignItems: "start", minWidth: 0, flex: "1 1 320px" }}>
-        <Link to="/beta/projects" aria-label="Back to the project list" style={{ ...btnStyle("outline", "lg"), width: 44, padding: 0 }}>
+        <Link to="/renovation/projects" aria-label="Back to the project list" style={{ ...btnStyle("outline", "lg"), width: 44, padding: 0 }}>
           <ArrowLeft size={18} aria-hidden="true" />
         </Link>
         <div style={{ minWidth: 0 }}>

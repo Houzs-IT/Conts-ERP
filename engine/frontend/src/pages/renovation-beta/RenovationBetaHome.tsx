@@ -147,7 +147,7 @@ function homeColumns(showPay: boolean, variantsView: boolean): Column<TableRow>[
     } },
     { key: "project", label: "Project", group: "Project", width: "300px", getValue: (x) => x.r.p.title, render: (x) => (
       <span style={{ display: "flex", flexDirection: "column", lineHeight: 1.3, minWidth: 0 }}>
-        <Link to={`/beta/projects/${x.r.p.id}`} onClick={() => rememberLastProject(x.r.p.id)} style={{ color: BETA.ink, textDecoration: "none", fontWeight: 600, overflowWrap: "anywhere" }}>{x.r.p.title}</Link>
+        <Link to={`/renovation/projects/${x.r.p.id}`} onClick={() => rememberLastProject(x.r.p.id)} style={{ color: BETA.ink, textDecoration: "none", fontWeight: 600, overflowWrap: "anywhere" }}>{x.r.p.title}</Link>
         {x.r.p.customer && <span style={{ color: MUTED, fontSize: 12, overflowWrap: "anywhere" }}>{x.r.p.customer}</span>}
       </span>
     ) },
@@ -250,7 +250,7 @@ function HomeScreen(): ReactElement {
 
   function open(id: number): void {
     rememberLastProject(id);
-    navigate(`/beta/projects/${id}`);
+    navigate(`/renovation/projects/${id}`);
   }
 
   const tableRows: TableRow[] = rows.map((r) => ({
@@ -372,7 +372,7 @@ function PhoneCard({ r, sla, onOpen }: { r: HomeRow; sla: Sla; onOpen: () => voi
   return (
     <li>
       <Link
-        to={`/beta/projects/${p.id}`}
+        to={`/renovation/projects/${p.id}`}
         onClick={onOpen}
         style={{ ...GLASS, width: "100%", boxSizing: "border-box", textAlign: "left", padding: "12px 14px", borderRadius: 18, color: BETA.ink, textDecoration: "none", display: "flex", flexDirection: "column", gap: 8 }}
       >

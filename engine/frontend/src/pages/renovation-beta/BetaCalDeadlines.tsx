@@ -41,7 +41,7 @@ interface Props extends DeadlineActions {
 /** The padding and its negative margin give the one-line name a finger-sized tap area without moving the lines round it. */
 function NameLink({ p }: { p: DesignProject }): ReactElement {
   return (
-    <Link to={`/beta/projects/${p.id}`} onClick={() => rememberLastProject(p.id)}
+    <Link to={`/renovation/projects/${p.id}`} onClick={() => rememberLastProject(p.id)}
       style={{ ...CLIP, display: "block", padding: "8px 0", margin: "-8px 0", color: BETA.ink, fontWeight: 600, textDecoration: "none" }}>
       {p.name}
     </Link>

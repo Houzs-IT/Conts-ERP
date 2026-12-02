@@ -24,13 +24,12 @@ export const STAFF_ROUTE_PATTERNS = [
   "/assistant",
   "/system-health",
   "/autocount-sync",
-  "/beta/home",
-  "/beta/projects",
-  "/beta/calendar",
-  "/beta/defects",
-  "/beta/site-tasks",
-  "/beta/handover-checklists",
-  "/beta/projects/:id",
+  "/renovation/projects",
+  "/renovation/calendar",
+  "/renovation/defects",
+  "/renovation/site-tasks",
+  "/renovation/handover-checklists",
+  "/renovation/projects/:id",
   "/venture-portal-feed",
   "/change-log",
   "/team",
@@ -223,7 +222,16 @@ export const STAFF_ROUTE_PATTERNS = [
 ] as const;
 
 /** Live compatibility route, not a page of its own. */
-export const STAFF_LEGACY_REDIRECT_PATTERNS = ["/roles"] as const;
+export const STAFF_LEGACY_REDIRECT_PATTERNS = [
+  "/roles",
+  "/beta/home",
+  "/beta/projects",
+  "/beta/calendar",
+  "/beta/defects",
+  "/beta/site-tasks",
+  "/beta/handover-checklists",
+  "/beta/projects/:id",
+] as const;
 
 export const PUBLIC_ROUTE_PATTERNS = [
   "/survey/:token",

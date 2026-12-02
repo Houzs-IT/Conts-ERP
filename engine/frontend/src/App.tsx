@@ -376,6 +376,13 @@ function ContractMoved() {
   return <Navigate replace to={`/scm/sales-orders/${encodeURIComponent(docNo)}${hash}`} />;
 }
 
+/** Bookmarks and shared links from before the project screens left /beta/ open the same screen at /renovation/. */
+function BetaMoved() {
+  const { pathname, search, hash } = useLocation();
+  const renamed = pathname === "/beta/home" ? "/renovation/projects" : pathname.replace(/^\/beta\//, "/renovation/");
+  return <Navigate replace to={`${renamed}${search}${hash}`} />;
+}
+
 function ScmGuard({
   area,
   allowSales = false,
@@ -600,14 +607,20 @@ export default function App() {
           }
         />
         {/* Beta Home became the Project list (owner, 23 Oct 2026); its old address still opens it. */}
-        <Route path="/beta/home" element={<Navigate to="/beta/projects" replace />} />
-        <Route path="/beta/projects" element={<PageGuard page="projects.list"><RenovationBetaHome /></PageGuard>} />
-        <Route path="/beta/calendar" element={<PageGuard page="projects.list"><RenovationBetaCalendar /></PageGuard>} />
+        <Route path="/beta/home" element={<BetaMoved />} />
+        <Route path="/renovation/projects" element={<PageGuard page="projects.list"><RenovationBetaHome /></PageGuard>} />
+        <Route path="/renovation/calendar" element={<PageGuard page="projects.list"><RenovationBetaCalendar /></PageGuard>} />
         {/* Handover snag list (TODO item 17): the open defects of every project, and the company's handover checklists. */}
-        <Route path="/beta/defects" element={<PageGuard page="projects.defects"><RenovationBetaDefectQueue /></PageGuard>} />
-        <Route path="/beta/site-tasks" element={<PageGuard page="projects.list"><RenovationBetaSiteTasks /></PageGuard>} />
-        <Route path="/beta/handover-checklists" element={<PageGuard page="projects.handover"><RenovationBetaHandoverTemplates /></PageGuard>} />
-        <Route path="/beta/projects/:id" element={<PageGuard page="projects.list"><RenovationBetaWorkspace /></PageGuard>} />
+        <Route path="/renovation/defects" element={<PageGuard page="projects.defects"><RenovationBetaDefectQueue /></PageGuard>} />
+        <Route path="/renovation/site-tasks" element={<PageGuard page="projects.list"><RenovationBetaSiteTasks /></PageGuard>} />
+        <Route path="/renovation/handover-checklists" element={<PageGuard page="projects.handover"><RenovationBetaHandoverTemplates /></PageGuard>} />
+        <Route path="/renovation/projects/:id" element={<PageGuard page="projects.list"><RenovationBetaWorkspace /></PageGuard>} />
+        <Route path="/beta/projects" element={<BetaMoved />} />
+        <Route path="/beta/calendar" element={<BetaMoved />} />
+        <Route path="/beta/defects" element={<BetaMoved />} />
+        <Route path="/beta/site-tasks" element={<BetaMoved />} />
+        <Route path="/beta/handover-checklists" element={<BetaMoved />} />
+        <Route path="/beta/projects/:id" element={<BetaMoved />} />
         <Route
           path="/fair-report-fill"
           element={

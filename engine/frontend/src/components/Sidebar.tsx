@@ -349,26 +349,26 @@ export const ALL_NAV_TABS: NavTab[] = [
     children: [
       // The renovation list and calendar (Beta until 3 Nov 2026) replaced the old Project List and Calendar.
       {
-        to: "/beta/projects",
+        to: "/renovation/projects",
         label: "Projects",
         icon: ClipboardList,
         pageAccess: "projects.list",
       },
       {
-        to: "/beta/calendar",
+        to: "/renovation/calendar",
         label: "Calendar",
         icon: Calendar,
         pageAccess: "projects.list",
       },
       // Handover snag list (TODO item 17): every project's open defects, and the checklists a handover check starts from.
       {
-        to: "/beta/defects",
+        to: "/renovation/defects",
         label: "Defects",
         icon: ClipboardCheck,
         pageAccess: "projects.list",
       },
       {
-        to: "/beta/handover-checklists",
+        to: "/renovation/handover-checklists",
         label: "Handover checklists",
         icon: ListChecks,
         pageAccess: "projects.list",
