@@ -1,3 +1,8 @@
+-- APPLIED to production on 2 Dec 2026 as migration 0421 (migrate-production.yml, --only=0421). Kept here, not in
+-- migrations-pg: a one-off fix of 28 production bills; public.pos_migrations keeps its row. Checked after: the 28 bills
+-- are on November's shared costs at their whole amounts (RM 4,996.31), the ten units have no outside-the-contract O2
+-- left, and B-13-11's two owner-paid credits stay.
+
 -- 0421_nov_utilities_renewed_contracts: one-off data fix of November 2026 utilities, chew 2 Dec 2026 ("好，改回照分成").
 -- Ten profit-sharing units had expired contracts when their bills were scanned in November. So each bill's days outside
 -- the contract were charged to the owner alone, as an O2 on 1 Nov 2026, and a bill wholly outside was kept for the
