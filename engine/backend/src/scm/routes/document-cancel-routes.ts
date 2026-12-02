@@ -626,6 +626,18 @@ async function reasonOnlyCancel(
   companyId: number,
   next: Next,
 ): Promise<Response | void> {
+  const cfg = DOCS[docType];
+  const sb = (c as AnyCtx).get('supabase') ?? getSupabaseService(c.env);
+  const { data: docRow, error: docErr } = await scopeToCompanyId(
+    sb.from(cfg.table).select(`${cfg.numberColumn}, status`).eq(cfg.keyColumn, key),
+    companyId,
+  ).maybeSingle();
+  /* A read that FAILED is not "no such document" (the swallowed-reads gate). */
+  if (docErr) return c.json({ error: 'load_failed', reason: docErr.message }, 500);
+  const before = (docRow ?? null) as Record<string, unknown> | null;
+  /* A draft sales order was never confirmed to anyone, so it is cancelled without a reason or a ledger row. */
+  if (docType === 'SO' && String(before?.status ?? '').toUpperCase() === 'DRAFT') return next();
+
   let body: { reason?: unknown } = {};
   /* Hono caches the parsed body, so the handler's own c.req.json() still gets
      this object; a body that is not JSON is simply one with no reason. */
@@ -637,16 +649,6 @@ async function reasonOnlyCancel(
   if (actor.id == null) {
     return c.json({ error: 'caller_unknown', message: 'Could not identify who is cancelling this document.' }, 403);
   }
-
-  const cfg = DOCS[docType];
-  const sb = (c as AnyCtx).get('supabase') ?? getSupabaseService(c.env);
-  const { data: docRow, error: docErr } = await scopeToCompanyId(
-    sb.from(cfg.table).select(`${cfg.numberColumn}, status`).eq(cfg.keyColumn, key),
-    companyId,
-  ).maybeSingle();
-  /* A read that FAILED is not "no such document" (the swallowed-reads gate). */
-  if (docErr) return c.json({ error: 'load_failed', reason: docErr.message }, 500);
-  const before = (docRow ?? null) as Record<string, unknown> | null;
 
   await next();
   if (!c.res.ok || !before) return;

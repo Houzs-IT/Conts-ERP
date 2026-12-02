@@ -1,4 +1,5 @@
 import { usePrompt } from "../../vendor/scm/components/PromptDialog";
+import { useConfirm } from "../../vendor/scm/components/ConfirmDialog";
 import { serviceNotify } from "../../vendor/scm/lib/dialog-service";
 import { useUpdateMfgSalesOrderStatus } from "../../vendor/scm/lib/sales-order-queries";
 
@@ -18,12 +19,18 @@ export const soCancelPrompt = (docNo: string) => ({
 
 export function useSoCancelAction() {
   const prompt = usePrompt();
+  const askConfirm = useConfirm();
   const updateStatus = useUpdateMfgSalesOrderStatus();
+  const askReason = async (docNo: string, expectedStatus: string | null): Promise<string | null | undefined> => {
+    if (expectedStatus?.toUpperCase() !== "DRAFT") return prompt(soCancelPrompt(docNo));
+    const isConfirmed = await askConfirm({ title: `Cancel draft ${docNo}?`, body: "This draft was never confirmed, so no reason is needed.", confirmLabel: "Cancel draft", danger: true });
+    return isConfirmed ? undefined : null;
+  };
   const cancelSo = async (docNo: string, expectedStatus: string | null): Promise<boolean> => {
-    const reason = await prompt(soCancelPrompt(docNo));
-    if (reason == null) return false;
+    const reason = await askReason(docNo, expectedStatus);
+    if (reason === null) return false;
     try {
-      await updateStatus.mutateAsync({ docNo, status: "CANCELLED", expectedStatus, reason: reason.trim() });
+      await updateStatus.mutateAsync({ docNo, status: "CANCELLED", expectedStatus, reason: reason?.trim() });
       void serviceNotify({ title: `${docNo} cancelled`, body: "The reason is kept on the order." });
       return true;
     } catch {
