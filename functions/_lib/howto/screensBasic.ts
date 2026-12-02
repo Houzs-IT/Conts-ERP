@@ -30,6 +30,7 @@ export const BASIC_SCREENS: Record<string, BasicScreen> = {
   '/owners/portal': { company: C, purpose: 'The owner portal and showcase: what owners see when they sign in, and the sample to show prospective owners.' },
   '/owners/:id/portal': { company: C, title: 'View as owner', sidebar: 'UNITS > Owners > (an owner) > owner portal', purpose: "The owner portal exactly as that owner sees it." },
   '/owners/contracts': { company: C, purpose: 'Every management contract with its package, split and dates, and which are ending.' },
+  '/owners/banks': { company: C, purpose: 'The banks an owner can be paid to, with their codes: add a bank, rename one, or stop offering it.' },
   '/owners/:id': { company: C, title: 'Owner', sidebar: 'UNITS > Owners > (an owner)', purpose: "One owner's details, units, contract, money, statements and payouts." },
   '/owners/statements/:id': { company: C, title: 'Owner statement', sidebar: 'UNITS > Owners > Owner statements > (a statement)', purpose: "One owner's statement for a month, line by line, with Mark final, Send to owner and Mark paid." },
   '/reports/yearly': { company: C, purpose: "The yearly unit report: each unit's months side by side." },
