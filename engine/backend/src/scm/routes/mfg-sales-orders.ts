@@ -423,14 +423,14 @@ async function queueAcSoEdit(
 }
 
 /* -- SO line coverage (the Stock column) ------------------------------------
-   The MRP allocation is GLOBAL by design: a line's coverage depends on what
-   every higher-priority line already claimed, so asking it for ONE order would
-   answer a different question, not the same one faster. It therefore cannot be
-   narrowed — but it also does not DEPEND on the per-line reads that follow it in
-   both handlers below, so it is returned as a promise and awaited ALONGSIDE
-   them instead of in front of them. Same reads, same result, one wait instead
-   of two. `mrp` is handed on to soLineReadySourcePos, which genuinely needs it
-   and so genuinely stays behind it.
+   A line's coverage depends on what every higher-priority line already claimed,
+   but only lines of the same item code share a bucket. So `scope` plans the
+   order's own codes in full (every line of each code, from every order) and
+   gives the same figures as the whole-company run for those lines; null plans
+   every code. It does not DEPEND on the per-line reads that follow it in both
+   handlers below, so it is awaited ALONGSIDE them instead of in front of them.
+   `mrp` is handed on to soLineReadySourcePos, which reads only the buckets
+   holding the order's lines.
 
    `sb` is `unknown` rather than the file's usual `any`: nothing here does more
    than hand it straight to computeMrp, so there is no reason to turn the
@@ -439,11 +439,12 @@ type SoCoverage = { coverage: Map<string, { source: string; po: string | null; e
 /* Exported for the deferred `GET /:docNo/coverage` handler, which lives in
    mfg-sales-orders-list-enrichment.ts (this file is at its size ceiling). Same
    engine, same call — it must not re-implement the MRP logic. */
-export async function soCoverage(c: Context<{ Bindings: Env; Variables: Variables }>, sb: unknown, stepTimer?: StepTimer): Promise<SoCoverage> {
+export async function soCoverage(c: Context<{ Bindings: Env; Variables: Variables }>, sb: unknown, scope: ReadonlyArray<{ id: string; item_code?: string | null }> | null, stepTimer?: StepTimer): Promise<SoCoverage> {
   /* Best-effort, exactly as before: a failed allocation drops every line to
      Pending and the page still loads. */
   try {
-    const mrp = await computeMrp(sb, { catFilter: null, whFilter: null, includeUndated: true, companyId: activeCompanyId(c), leadBuffers: await loadLeadBuffers(c.env.DB), stepTimer });
+    const itemCodes = scope?.flatMap((line) => (line.item_code ? [line.item_code] : [])) ?? null;
+    const mrp = await computeMrp(sb, { catFilter: null, whFilter: null, includeUndated: true, companyId: activeCompanyId(c), leadBuffers: await loadLeadBuffers(c.env.DB), itemCodes, focusLineIds: scope?.map((line) => line.id) ?? null, stepTimer });
     return { coverage: mrpLineCoverage(mrp), mrp };
   } catch {
     return { coverage: new Map(), mrp: null };
@@ -2157,7 +2158,7 @@ mfgSalesOrders.get('/:docNo/items', async (c) => {
     soDeliverableRemaining(sb, [docNo]),
     soLineDeliveries(sb, itemRows.map((it) => it.id)),
     soLineShippedSources(sb, itemRows.map((it) => it.id)),
-    soCoverage(c, sb),
+    soCoverage(c, sb, itemRows),
     // Where the live-'stock' promotion fires, so it must know which
     // warehouses may not promise (owner ruling 2026-09-08).
     loadNonSellingWarehouses(sb),

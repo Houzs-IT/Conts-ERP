@@ -248,4 +248,10 @@ describe('the SO list rolls up the shared rule, not a raw stored column', () => 
     expect(listEnrichmentRoute.split('computeMrp(').length - 1).toBe(1);
     expect(listEnrichmentRoute).toContain('mrpLineCoverage(mrp)');
   });
+
+  it('one order\'s coverage plans only that order\'s item codes, not the whole company', () => {
+    expect(mfgSalesOrders).toContain('soCoverage(c, sb, itemRows)');
+    expect(listEnrichmentRoute).toContain('soCoverage(c, sb, lineRows, mrpTimer)');
+    expect(mfgSalesOrders).toContain('itemCodes, focusLineIds:');
+  });
 });
