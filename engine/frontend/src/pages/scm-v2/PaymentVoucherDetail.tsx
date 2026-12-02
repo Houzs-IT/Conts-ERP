@@ -609,9 +609,9 @@ export const PaymentVoucherDetail = () => {
                     {isChecked ? `Checked · ${String(pv.checked_by ?? '')} — awaiting approval` : `Prepared · ${String(pv.submitted_by ?? '')}`}
                   </span>
                 )}
-                {/* Editable until the FIRST YES — a merely prepared voucher
-                    still takes corrections (owner: prepare 还可以改). */}
-                {isDraft && canWrite && !isChecked && (
+                {/* Editable until APPROVAL — a prepared voucher still takes corrections (owner: prepare 还可以改), and a
+                    checked one too (chew, 2 Dec 2026: 在checked 的时候还能改); it stays checked. */}
+                {isDraft && canWrite && !isApprovedPv && (
                   <Button variant="ghost" size="md" onClick={() => setIsEditing(true)} disabled={busy}>
                     <Pencil {...ICON} /> Edit
                   </Button>
@@ -1093,7 +1093,7 @@ export const PaymentVoucherDetail = () => {
           here). Scan attaches automatically; this card takes manual adds,
           views, and deletes — deleting only until CHECKED: evidence locks
           with the document (server enforces both). */}
-      <PvFilesCard pvId={String(pv.id)} canWrite={canWrite} locked={isChecked} cancelled={pv.status === 'CANCELLED'} />
+      <PvFilesCard pvId={String(pv.id)} canWrite={canWrite} locked={isApprovedPv || pv.status === 'POSTED'} cancelled={pv.status === 'CANCELLED'} />
 
       {/* ── The advance this voucher holds, and the knock-off that spends it
           (预付挂在 supplier, 2026-09-02). Rendered only when a posted supplier
@@ -1286,7 +1286,7 @@ const PvFilesCard = ({ pvId, canWrite, locked, cancelled }: { pvId: string; canW
     <DocFilesCard
       files={filesQ.data?.files ?? []}
       canWrite={canWrite} locked={locked} closed={cancelled}
-      lockedNote=" · locked with the checked voucher"
+      lockedNote=" · locked with the approved voucher"
       emptyNote="No files yet. A voucher opened from Scan bills attaches its scans here by itself; use Attach file for anything else."
       removeBody="The stored file is deleted with its row. A checked voucher refuses this — evidence locks with the document."
       attachAriaLabel="Attach voucher files"
