@@ -92,7 +92,15 @@ export interface DesignProject {
   variants: { lines: number; missing: number; pending: VariantPending[] };
   /** Money still owed on the sales order; null when there is none or money is hidden. */
   outstandingSen: number | null;
+  /** The project's flow step (the Projects list's Step) is past Design: Ordering, Renovation, Handover or Closed. */
+  movedOn: boolean;
 }
+
+/** The flow steps after Design (engine services/renovation/flow.ts). A project there has no design deadline left. */
+const PAST_DESIGN: ReadonlySet<string> = new Set(["ordering", "renovation", "handover", "closed"]);
+
+/** Which drawings the Deadlines list shows: 3D only, 2D only, or both (null). */
+export type KindFilter = Kind | null;
 
 export type EventGroup = "upd" | "meet" | "work";
 
@@ -283,7 +291,7 @@ function paymentText(p: BetaBoardProject): string | null {
 }
 
 /** The mockup's shape for every project, with real people ids. `site` can be null: it is then shown as "Site PIC" with no name. */
-export function toBoardProjects(board: BetaBoard): DesignProject[] {
+export function toBoardProjects(board: BetaBoard, flowSteps?: ReadonlyMap<number, string>): DesignProject[] {
   const people = personRefs(board.people);
   const ref = (r: BetaBoardRef | null): PersonRef | null => (r ? people.get(r.id) ?? { id: r.id, name: r.name } : null);
   const amd = board.settings.amendmentDays;
@@ -343,12 +351,18 @@ export function toBoardProjects(board: BetaBoard): DesignProject[] {
       works: Object.fromEntries((p.works ?? []).map((w) => [w.type, { d: w.onDate, t: w.atTime?.slice(0, 5) ?? "", done: !!w.done }])),
       variants: { lines: p.variants?.lines ?? 0, missing: p.variants?.missing ?? 0, pending: p.variants?.pending ?? [] },
       outstandingSen: p.payment.state === "ok" ? p.payment.outstandingSen ?? null : null,
+      movedOn: PAST_DESIGN.has(flowSteps?.get(p.id) ?? ""),
     };
   });
 }
 
-export function buildModel(board: BetaBoard): BoardModel {
-  const projects = toBoardProjects(board);
+/** Each project's flow step key from the board rows; undefined while they load. */
+export const flowStepsOf = (rows: ReadonlyArray<{ id: number; step: { key: string } }> | undefined): ReadonlyMap<number, string> | undefined =>
+  rows ? new Map(rows.map((r) => [r.id, r.step.key])) : undefined;
+
+/** flowSteps: each project's flow step key (GET /api/renovation/board-rows `step.key`), the Step the Projects list shows. */
+export function buildModel(board: BetaBoard, flowSteps?: ReadonlyMap<number, string>): BoardModel {
+  const projects = toBoardProjects(board, flowSteps);
   const byId = new Map(projects.map((p) => [p.id, p] as const));
   const person = personRefs(board.people);
   const everyone: BoardPerson[] = board.people.map((x) => ({
@@ -518,18 +532,21 @@ export interface DueItem {
 
 export interface ApptItem { type: "appt"; p: DesignProject; ak: ApptKey; a: Appt; due: string; by: PersonRef | null }
 
-export function items(m: BoardModel, who: Viewing): DueItem[] {
+/** The kinds a Deadlines row may be about under the drawings filter. */
+const kindsOf = (only: KindFilter): readonly Kind[] => (only ? [only] : ["3", "2"]);
+
+export function items(m: BoardModel, who: Viewing, only: KindFilter = null): DueItem[] {
   const out: DueItem[] = [];
   for (const p of m.projects) {
-    for (const k of ["3", "2"] as const) {
+    for (const k of kindsOf(only)) {
       const g = stage(m, p, k);
-      if (g.st !== "work" || !mineAny(who, p.team[k])) continue;
+      if (p.movedOn || g.st !== "work" || !mineAny(who, p.team[k])) continue;
       out.push({
         type: "due", p, k, n: g.r.n, what: g.r.n ? `${k}D ${ord(g.r.n)} amendment` : `${k}D deadline`,
         due: g.due, from: g.r.s, days: g.r.days, by: p.by[k],
       });
     }
-    if (p.handover && p.handover >= m.today && mine(who, p.site?.id)) {
+    if (!only && p.handover && p.handover >= m.today && mine(who, p.site?.id)) {
       out.push({ type: "due", p, k: "h", n: 0, what: "Handover", due: p.handover, by: p.site });
     }
   }
@@ -565,22 +582,27 @@ export interface DeadlineGroups {
 
 const sortKey = (x: DueItem | ApptItem): string => x.due + (x.type === "appt" ? x.a.t : "");
 
-export function deadlineGroups(m: BoardModel, who: Viewing): DeadlineGroups {
-  const all = [...items(m, who), ...apptItems(m, who)].sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
+/** The Deadlines view. only: 3D or 2D rows alone (YH, 2 Dec 2026), which leaves out the bookings, handover and to-dos.
+    A project past Design on the Projects list (movedOn) has no design row, as its Step there says (YH, 2 Dec 2026). */
+export function deadlineGroups(m: BoardModel, who: Viewing, only: KindFilter = null): DeadlineGroups {
+  const all = [...items(m, who, only), ...(only ? [] : apptItems(m, who))].sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
   const g: DeadlineGroups = { late: [], week: [], two: [], later: [], waiting: [], ready: [], todo: [] };
   for (const x of all) {
     const l = diff(x.due, m.today);
     (l < 0 ? g.late : l <= 7 ? g.week : l <= 14 ? g.two : g.later).push(x);
   }
+  const wants = (k: Kind): boolean => !only || only === k;
   for (const p of m.projects) {
-    for (const k of ["3", "2"] as const) {
+    if (p.movedOn) continue;
+    for (const k of kindsOf(only)) {
       const s = stage(m, p, k);
       if (s.st === "wait" && mineAny(who, p.team[k]) && s.r.done) g.waiting.push({ p, k, n: s.r.n, sent: s.r.done });
     }
-    if (!p.unassigned && !p.design["3"].s && pastMeasure(m, p) && mineAny(who, p.team["3"])) g.ready.push({ p, k: "3" });
-    else if (p.design["3"].ok && !p.design["2"].s && mineAny(who, p.team["2"])) g.ready.push({ p, k: "2" });
+    if (!p.unassigned && !p.design["3"].s && pastMeasure(m, p) && mineAny(who, p.team["3"])) { if (wants("3")) g.ready.push({ p, k: "3" }); }
+    else if (p.design["3"].ok && !p.design["2"].s && mineAny(who, p.team["2"]) && wants("2")) g.ready.push({ p, k: "2" });
   }
   for (const p of m.projects) {
+    if (only || p.movedOn) continue;
     /* A project with no design lead belongs to nobody, so it is listed under Whole team only, like Progress's
        "Not assigned" (YH, 11 Nov 2026). Before, anyone who could assign saw it whoever Viewing named. */
     if (p.unassigned) {
@@ -630,7 +652,7 @@ export function nextFor(m: BoardModel, p: DesignProject): Next | null {
   let best: Next | null = null;
   for (const k of ["3", "2"] as const) {
     const g = stage(m, p, k);
-    if (g.st !== "work") continue;
+    if (p.movedOn || g.st !== "work") continue;
     const it: Next = { t: `${g.r.n ? `${k}D ${ord(g.r.n)} amendment` : `${k}D`} due`, d: g.due, by: p.by[k] };
     if (!best || (it.d ?? "") < (best.d ?? "")) best = it;
   }
@@ -642,7 +664,7 @@ export function nextFor(m: BoardModel, p: DesignProject): Next | null {
       if (!best || (it.d ?? "") < (best.d ?? "")) best = it;
     }
   }
-  if (!best) {
+  if (!best && !p.movedOn) {
     const w = (["3", "2"] as const).filter((k) => stage(m, p, k).st === "wait").map((k) => `${k}D`);
     if (w.length) best = { t: `${w.join(" & ")} waiting for client`, d: null, by: null };
   }

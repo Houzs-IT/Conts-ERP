@@ -212,6 +212,31 @@ describe("deadline groups", () => {
     expect(g.todo.map((x) => `${x.p.id}:${x.k}`)).toEqual(["5:sb"]);
     expect(items(m, 3).map((x) => x.p.id)).toEqual([1]);
   });
+  it("shows 3D or 2D rows alone under the drawings filter, without bookings, handover or to-dos", () => {
+    const g3 = deadlineGroups(m, "All", "3");
+    expect(g3.week.map((x) => `${x.p.id}:${x.type === "appt" ? x.ak : x.k}`)).toEqual(["4:3"]);
+    expect(g3.later).toHaveLength(0);
+    expect(g3.waiting.map((x) => `${x.p.id}:${x.k}`)).toEqual(["6:3"]);
+    expect(g3.ready).toHaveLength(0);
+    expect(g3.todo).toHaveLength(0);
+    const g2 = deadlineGroups(m, "All", "2");
+    expect(g2.week.map((x) => `${x.p.id}:${x.type === "appt" ? x.ak : x.k}`)).toEqual(["1:2"]);
+    expect(g2.waiting).toHaveLength(0);
+    expect(g2.ready.map((x) => `${x.p.id}:${x.k}`)).toEqual(["10:2"]);
+  });
+  it("drops the design rows of a project past Design on the Projects list, as its Step says", () => {
+    const steps = new Map([[4, "closed"], [6, "renovation"], [10, "handover"], [5, "ordering"], [1, "design"]]);
+    const moved = buildModel(board([baron, trinity, lakeville, fresh, aster, legacy, riana]), steps);
+    const g = deadlineGroups(moved, "All");
+    expect(g.week.map((x) => `${x.p.id}:${x.type === "appt" ? x.ak : x.k}`)).toEqual(["1:2", "5:cm", "11:sb"]);
+    expect(g.waiting).toHaveLength(0);
+    expect(g.ready).toHaveLength(0);
+    expect(g.todo.map((x) => `${x.p.id}:${x.k}`)).toEqual(["13:as"]);
+    // The Projects list's Due reads the same: no design due or waiting left on a moved-on project.
+    expect(nextFor(moved, moved.byId.get(4)!)).toBeNull();
+    expect(nextFor(moved, moved.byId.get(6)!)).toBeNull();
+    expect(nextFor(moved, moved.byId.get(1)!)).toMatchObject({ t: "2D due" });
+  });
   it("asks for PO and bookings once 2D is approved", () => {
     const g = deadlineGroups(buildModel(board([{ ...trinity, poDoneOn: null, appointments: [] }])), "All");
     expect(g.todo.map((x) => x.k)).toEqual(["cm", "po"]);
