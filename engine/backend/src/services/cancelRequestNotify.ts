@@ -36,12 +36,11 @@ export type CancelNotifyDocType = "SO" | "PO" | "DO";
 export type CancelNotifyEvent = "raised" | "level1" | "approved" | "rejected";
 
 /** MUST match scm/shared/document-cancel.ts CANCEL_APPROVE_KEY (the test below
- *  this file's sibling asserts the two agree). A Sales Order takes two
- *  signatures; a Purchase Order takes NONE since 2026-09-09 and a Delivery Order
- *  none since 2026-09-14 — each is cancelled on its reason alone — so neither
- *  has a desk to tell. */
+ *  this file's sibling asserts the two agree). No document takes a
+ *  signature now - each is cancelled on its reason alone - so none has a desk
+ *  to tell. */
 export const CANCEL_APPROVE_PERM: Record<CancelNotifyDocType, Partial<Record<1 | 2, string>>> = {
-  SO: { 1: "scm.so_cancel.approve_l1", 2: "scm.so_cancel.approve_l2" },
+  SO: {},
   PO: {},
   DO: {},
 };

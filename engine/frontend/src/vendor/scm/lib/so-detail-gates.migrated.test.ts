@@ -150,6 +150,6 @@ describe('every SO write surface consults the gate', () => {
     expect(rawDetail).toContain('const canOfferPayEdit  = !migratedLocked && ');
     expect(rawDetail).toContain('{canOfferPayEdit && (');
     const cancelBtn = rawDetail.slice(rawDetail.indexOf('onClick={handleCancelSo}'));
-    expect(cancelBtn.slice(0, 200)).toContain('disabled={migratedLocked || updateStatus.isPending}');
+    expect(cancelBtn.slice(0, 200)).toContain('disabled={migratedLocked || updateStatus.isPending || isCancelPending}');
   });
 });
