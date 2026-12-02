@@ -2,7 +2,7 @@ import { useRef, useState, type ReactElement } from "react";
 import { FileText, Paperclip } from "lucide-react";
 import { useQuery } from "../../hooks/useQuery";
 import { errorText } from "../projects/renovation/renovationModel";
-import { WS, WsBadge, WsBtn, WsDialog, WsField, TONE_ALERT, TONE_DONE, TONE_QUIET, TONE_WAIT, cardStyle, textareaStyle } from "./BetaWsUi";
+import { WS, WsBadge, WsBtn, WsDialog, WsField, type WsBtnKind, TONE_ALERT, TONE_DONE, TONE_QUIET, TONE_WAIT, cardStyle, textareaStyle } from "./BetaWsUi";
 import { useGuarded, type BetaTabProps } from "./betaShared";
 import { useIsPhone } from "./BetaCalParts";
 import { designApi, type AmendmentRequest, type DesignRemark } from "./renovationBetaApi";
@@ -35,6 +35,7 @@ export function SkipDesignDialog({ projectId, kind, onClose, onSkipped }: { proj
   const label = kind.toUpperCase();
   return (
     <ReasonDialog
+      actionKind="danger"
       title={`Skip ${label}`}
       sub={`${label} is marked done without the client.${kind === "2d" ? " This also ticks shop drawings signed." : ""} There is no undo.`}
       action={`Skip ${label}`}
@@ -156,8 +157,8 @@ function RequestBanner({ p, kind, canDecide }: { p: BetaTabProps; kind: DesignKi
   );
 }
 
-function ReasonDialog({ title, sub, action, onClose, onSave }: {
-  title: string; sub: string; action: string; onClose: () => void; onSave: (reason: string) => Promise<void>;
+function ReasonDialog({ title, sub, action, actionKind = "teal", onClose, onSave }: {
+  title: string; sub: string; action: string; actionKind?: WsBtnKind; onClose: () => void; onSave: (reason: string) => Promise<void>;
 }): ReactElement {
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -175,7 +176,7 @@ function ReasonDialog({ title, sub, action, onClose, onSave }: {
       title={title}
       sub={sub}
       onClose={onClose}
-      footer={<><WsBtn onClick={onClose} disabled={guard.busy}>Cancel</WsBtn><WsBtn kind="teal" disabled={guard.busy} onClick={() => void save()}>{guard.busy ? "Saving..." : action}</WsBtn></>}
+      footer={<><WsBtn onClick={onClose} disabled={guard.busy}>Cancel</WsBtn><WsBtn kind={actionKind} disabled={guard.busy} onClick={() => void save()}>{guard.busy ? "Saving..." : action}</WsBtn></>}
     >
       <WsField label="Reason"><textarea style={textareaStyle} rows={3} maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)} /></WsField>
       {error && <p role="alert" style={{ fontSize: 13, color: WS.red }}>{error}</p>}
