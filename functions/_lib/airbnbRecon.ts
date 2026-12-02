@@ -7,7 +7,7 @@
  *  as on the owner statement), added up over the units a code covers. */
 import type { AirbnbTxn } from './airbnbCsv';
 
-export type Rule = 'R1' | 'R2' | 'R3' | 'R4' | 'R5' | 'R6' | 'R7' | 'R8' | 'R9' | 'R10' | 'R11' | 'R12' | 'R13' | 'R14' | 'R99';
+export type Rule = 'R1' | 'R2' | 'R3' | 'R4' | 'R5' | 'R6' | 'R7' | 'R8' | 'R9' | 'R10' | 'R11' | 'R12' | 'R13' | 'R14' | 'R15' | 'R99';
 export const RULES: Record<Rule, string> = {
   R1: 'Equal',
   R2: 'Additional charge inside the reservation',
@@ -26,6 +26,9 @@ export const RULES: Record<Rule, string> = {
   // chew, 27 Nov 2026 (D-49-03A, 58 nights): a long stay's earlier instalment is already in the system under the same
   // booking number, from the owner workbook, so its month's file need not be uploaded.
   R14: 'Paid in parts, earlier part already in the system',
+  // chew, 2 Dec 2026, on November's host cancellation fees: "公司付". Airbnb charges the host when the host cancels; the
+  // fee is the company's, never set against the reservation and never on an owner's statement.
+  R15: 'Host cancellation fee (company pays)',
   R99: 'Reason not known',
 };
 export const RULE_ORDER = Object.keys(RULES) as Rule[];
@@ -75,13 +78,17 @@ export interface Line {
   payments: Payment[];
   /** Reservation lines, Adjustment + Resolution Adjustment lines, other Resolution Payouts, AirCover. */
   reservation: number; adjustment: number; extra: number; aircover: number;
+  /** Host cancellation fees less any Airbnb refunded (negative: a fee the company pays). Kept out of the rest. */
+  cancellationFee: number;
   /** System net − what Airbnb kept paid for the reservation (reservation lines + adjustments). The spec's 差额 leaves
    *  the adjustments out, which showed 0.00 beside a refund the system still had to take in; the rules themselves use
    *  both figures as the spec says. Null when there is nothing to set against. */
   difference: number | null;
 }
 
-const KNOWN = ['Reservation', 'Adjustment', 'Resolution Adjustment', 'Resolution Payout', 'Payout'];
+/** Airbnb's lines for a fee it charges the host for cancelling, and for giving one back. */
+const FEE_TYPES = ['Cancellation Fee', 'Cancellation Fee Refund'];
+const KNOWN = ['Reservation', 'Adjustment', 'Resolution Adjustment', 'Resolution Payout', 'Payout', ...FEE_TYPES];
 const isAirCover = (t: ReconTxn) => t.type === 'Resolution Payout' && /aircover/i.test(t.details ?? '');
 const sum = (rows: { amount: number }[]) => rows.reduce((n, r) => n + r.amount, 0);
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -113,8 +120,17 @@ export function classify(code: string, rows: ReconTxn[], stays: Stay[], ctx: { m
   const resAdj = sorted.filter(t => t.type === 'Resolution Adjustment');
   const air = sorted.filter(isAirCover);
   const extras = sorted.filter(t => t.type === 'Resolution Payout' && !isAirCover(t));
+  const fees = sorted.filter(t => FEE_TYPES.includes(t.type));
   const unknown = sorted.filter(t => !KNOWN.includes(t.type));
   const reservation = sum(res), adjustment = sum(adjRows) + sum(resAdj), extra = sum(extras), aircover = sum(air);
+  const cancellationFee = sum(fees);
+  const charged = -sum(fees.filter(t => t.type === 'Cancellation Fee')), refunded = sum(fees.filter(t => t.type === 'Cancellation Fee Refund'));
+  /** What Airbnb did with a host cancellation fee: the company pays what is left of it, not the owner. */
+  const feeSaid = !fees.length ? ''
+    : !charged ? `Airbnb refunded a host cancellation fee of ${rmText(refunded)} (the fee itself is not in these files).`
+    : !refunded ? `Airbnb charged a host cancellation fee of ${rmText(charged)}; the company pays it, not the owner.`
+    : near(cancellationFee, 0) ? `Airbnb charged a host cancellation fee of ${rmText(charged)} and refunded it.`
+    : `Airbnb charged a host cancellation fee of ${rmText(charged)} and refunded ${rmText(refunded)}; the company pays the ${rmText(-cancellationFee)} left, not the owner.`;
   /** What Airbnb kept paid for the stay itself. */
   const kept = reservation + adjustment;
   const active = stays.filter(s => COUNTED_STATES.includes(s.state));
@@ -135,8 +151,9 @@ export function classify(code: string, rows: ReconTxn[], stays: Stay[], ctx: { m
     const also = income.length && !suggestion.includes('company income')
       ? ` Also record ${rmText(income.reduce((n, i) => n + i.amount, 0))} as company income (${[...new Set(income.map(i => INCOME_KINDS[i.kind]))].join(', ')}).`
       : '';
+    const fee = feeSaid && rule !== 'R15' ? ` ${feeSaid}` : '';
     return {
-      code, rule, sure: o.sure ?? null, action, newAmount: o.newAmount ?? null, suggestion: suggestion + also, income,
+      code, rule, sure: o.sure ?? null, action, newAmount: o.newAmount ?? null, suggestion: suggestion + fee + also, income,
       // Something to write or to look at; R5 is "confirm only" in the spec. Equal, waiting and already-cancelled lines are not.
       needsConfirm: action === 'set_amount' || action === 'cancel' || action === 'check' || income.length > 0 || rule === 'R5',
       guest: facts?.guest ?? null, listing: facts?.listing ?? null, startDate: facts?.startDate ?? null, endDate: facts?.endDate ?? null, nights,
@@ -144,12 +161,20 @@ export function classify(code: string, rows: ReconTxn[], stays: Stay[], ctx: { m
       payments: res.map(t => (earlierIds.has(t.id)
         ? { id: t.id, date: t.txnDate, amount: t.amount, inMonth: false, recorded: true }
         : { id: t.id, date: t.txnDate, amount: t.amount, inMonth: t.txnDate.slice(0, 7) === ctx.month })),
-      reservation, adjustment, extra, aircover,
+      reservation, adjustment, extra, aircover, cancellationFee,
       difference: systemNet != null && !cancelled && res.length ? systemNet - kept : null,
     };
   };
 
   if (unknown.length) return line('R99', 'check', `Airbnb line type “${unknown[0].type}” is not one this page knows. Check by hand.`);
+
+  // R15: the host cancelled (Airbnb charged a host cancellation fee) and Airbnb kept nothing for the reservation. The
+  // fee is the company's (chew, 2 Dec 2026), so only a reservation the system still counts has anything to change.
+  if (fees.length && near(kept, 0) && !air.length && !extras.length) {
+    if (!found) return line('R15', 'none', `Not in the system. ${feeSaid} Nothing to change.`);
+    if (cancelled) return line('R15', 'none', `Cancelled in the system${res.length ? ' and fully refunded' : ''}. ${feeSaid} Nothing to change.`);
+    return line('R15', 'cancel', `${feeSaid} Airbnb ${res.length ? 'refunded the whole reservation' : 'paid nothing for the reservation in these files'}: the host cancelled it. Mark it cancelled (RM 0.00).${units}`, { newAmount: 0 });
+  }
 
   // No booking payment in any uploaded file: money for a stay Airbnb paid for earlier (October: AirCover lines and
   // refunds to guests for September stays).
@@ -285,7 +310,7 @@ function notPaidLines(stays: Stay[], paidCodes: Set<string>, shown: Set<string>,
       code, rule: 'R12', sure: null, action: 'wait', newAmount: null, income: [], needsConfirm: false,
       suggestion: `Checks in on ${dayText(first.checkIn)}; no payment in these files yet. Airbnb pays after check-in, so it is usually in the next month’s file.`,
       guest: null, listing: null, startDate: first.checkIn, endDate: first.checkOut, nights: null,
-      stays: group, found: true, cancelled: false, systemNet: net, payments: [], reservation: 0, adjustment: 0, extra: 0, aircover: 0, difference: null,
+      stays: group, found: true, cancelled: false, systemNet: net, payments: [], reservation: 0, adjustment: 0, extra: 0, aircover: 0, cancellationFee: 0, difference: null,
     };
   });
 }
@@ -304,6 +329,8 @@ export interface MonthRecon {
     /** Every coded line of the month added up: what the transfers should be made of. */
     money: number;
     reservations: number; adjustments: number; resolutions: number;
+    /** Host cancellation fees less refunds (negative: what the company pays). */
+    cancellationFees: number;
     income: Record<IncomeKind, number>;
     needsConfirm: number;
   };
@@ -349,6 +376,7 @@ export function reconcileMonth(month: string, txns: ReconTxn[], stays: Stay[], t
       reservations: sum(coded.filter(t => t.type === 'Reservation')),
       adjustments: sum(coded.filter(t => t.type === 'Adjustment' || t.type === 'Resolution Adjustment')),
       resolutions: sum(coded.filter(t => t.type === 'Resolution Payout')),
+      cancellationFees: sum(coded.filter(t => FEE_TYPES.includes(t.type))),
       income,
       needsConfirm: lines.filter(l => l.needsConfirm).length,
     },
