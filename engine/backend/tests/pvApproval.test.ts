@@ -6,8 +6,8 @@
 //   · the check door wants scm.payment_voucher.check, the approve door
 //     scm.payment_voucher.approve, and reject opens to EITHER key — a writer
 //     holding neither is turned away;
-//   · a PREPARED voucher still edits (the owner kept it so); a CHECKED one
-//     is locked;
+//   · a PREPARED voucher still edits (the owner kept it so), and a CHECKED
+//     one too, staying checked (chew, 2 Dec 2026); an APPROVED one is locked;
 //   · APPROVE walks straight into the post door in the same request — the
 //     approver's response is the post's own (here: this trimmed world's
 //     no_lines), and approving again after a died post resumes WITHOUT
@@ -194,18 +194,29 @@ describe('editability follows the first yes, not the queue', () => {
     expect(tables.payment_vouchers[0].payee_name).toBe('Corrected Payee');
   });
 
-  test('a CHECKED voucher is locked, and the refusal says reject-back', async () => {
+  test('a CHECKED voucher still edits, and stays checked (chew, 2 Dec 2026: 在checked 的时候还能改)', async () => {
     const app = makeApp(tables, FULL);
     await post(app, '/pv/pv-1/submit');
     await post(app, '/pv/pv-1/check');
+    const checkedAt = tables.payment_vouchers[0].checked_at;
+    expect(checkedAt).toBeTruthy();
+    const res = await app.request('/pv/pv-1', {
+      method: 'PATCH', body: JSON.stringify({ payeeName: 'Someone Else' }),
+      headers: { 'content-type': 'application/json' },
+    });
+    expect(res.status).toBe(200);
+    expect(tables.payment_vouchers[0].payee_name).toBe('Someone Else');
+    expect(tables.payment_vouchers[0].checked_at).toBe(checkedAt);
+  });
+  test('an APPROVED voucher is locked: what was approved is what gets paid', async () => {
+    tables.payment_vouchers[0] = { ...tables.payment_vouchers[0], submitted_at: '2026-09-02T01:00:00Z', checked_at: '2026-09-02T02:00:00Z', approved_at: '2026-09-02T03:00:00Z' };
+    const app = makeApp(tables, FULL);
     const res = await app.request('/pv/pv-1', {
       method: 'PATCH', body: JSON.stringify({ payeeName: 'Someone Else' }),
       headers: { 'content-type': 'application/json' },
     });
     expect(res.status).toBe(409);
-    const body = await res.json() as { error: string; message: string };
-    expect(body.error).toBe('already_checked');
-    expect(body.message).toMatch(/Reject it back to draft/);
+    expect((await res.json() as { error: string }).error).toBe('already_approved');
     expect(tables.payment_vouchers[0].payee_name).toBe('Freight Co');
   });
 });

@@ -2,7 +2,7 @@
 // the state machine in pv-approval.ts is asserted here so a route can never
 // quietly disagree with the screen about what a voucher in the cycle may do.
 //
-//   Draft -> Prepared (still editable) -> Checked (locked) -> Approved (=GL)
+//   Draft -> Prepared (still editable) -> Checked (still editable; chew, 2 Dec 2026) -> Approved (=GL, locked)
 //   any reject -> Draft. Bank truth stays with reconciliation.
 
 import { describe, expect, test } from 'vitest';
@@ -22,10 +22,8 @@ describe('editing', () => {
   test('a PREPARED voucher is STILL editable — the owner kept it so (prepare 还可以改)', () => {
     expect(pvCanEdit(prepared).ok).toBe(true);
   });
-  test('the first yes locks it — checked is frozen, and the refusal says reject-back', () => {
-    const v = pvCanEdit(checked);
-    expect(v.ok).toBe(false);
-    if (!v.ok) expect(v.message).toMatch(/Reject it back to draft/);
+  test('a CHECKED voucher is STILL editable (chew, 2 Dec 2026: 在checked 的时候还能改)', () => {
+    expect(pvCanEdit(checked).ok).toBe(true);
   });
   test('approved is frozen harder — what was approved is what gets paid', () => {
     const v = pvCanEdit(approved);

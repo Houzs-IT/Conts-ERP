@@ -26,7 +26,7 @@ export type DocFilesCardProps = {
   locked: boolean;
   /** Takes no more evidence: attach hidden as well. */
   closed: boolean;
-  /** Shown after the count while locked, e.g. " · locked with the checked voucher". */
+  /** Shown after the count while locked, e.g. " · locked with the approved voucher". */
   lockedNote: string;
   emptyNote: string;
   /** The confirm dialog's body before a remove. */
