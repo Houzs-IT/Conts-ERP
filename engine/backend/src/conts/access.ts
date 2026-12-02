@@ -120,9 +120,9 @@ export function contsPermissions(a: ContsAccess): string[] {
   keys.push(...ladder(a.projects, ["projects.read"], ["projects.write", "projects.chat"], ["projects.manage", "projects.approve"]));
   if ((a.projectFinances ?? a.projects) === "full") keys.push("projects.finance.view");
   keys.push(...ladder(a[DESIGN_OVERRIDE_AREA] ?? "none", [], ["projects.design.override"], []));
-  // Renovation sales documents: quoting with Sales at edit, approving VOs and terms at full; POs with
-  // Procurement at edit; billing with Invoices at edit.
-  keys.push(...ladder(a.scSales, [], ["scm.renovation.quote"], ["scm.renovation.vo.apply", "scm.renovation.terms"]));
+  // Renovation sales documents: quoting and applying a signed VO with Sales at edit (a VO needs no
+  // approver), terms at full; POs with Procurement at edit; billing with Invoices at edit.
+  keys.push(...ladder(a.scSales, [], ["scm.renovation.quote", "scm.renovation.vo.apply"], ["scm.renovation.terms"]));
   // VOs on a confirmed sales order (owner, 24 Oct 2026): whoever may edit a sales order records the VO, and it
   // applies at once, so the same person holds the engine's amendment keys (scm/lib/renovation-vo-rule.ts).
   keys.push(...ladder(a.scSales, [], ["scm.amendment.create", "scm.amendment.approve_lines", "scm.amendment.approve_delivery", "scm.amendment.approve_price"], []));
