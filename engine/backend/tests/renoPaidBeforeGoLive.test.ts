@@ -95,6 +95,14 @@ describe('the billing view of a contract paid before go-live', () => {
     expect(f.receivedTotalSen).toBe(4_350_820);
   });
 
+  test('an AutoCount invoice ending inside the 1st instalment covers only that part; the rest of it is the next bill', () => {
+    const v = assembleView('SO', 'RENO_CONFIRMED', 10_000_000, 10_000_000, split, [], 0, [], 1_200_000, 0, 0, 1_200_000);
+    expect(v.nextSeq).toBe(1);
+    expect(v.instalments.map((i) => [i.seq, i.billedBeforeGoLive, i.beforeGoLiveSen, i.paidBeforeGoLiveSen, i.amountSen])).toEqual([
+      [1, false, 1_200_000, 1_200_000, 1_800_000], [2, false, 0, 0, 2_000_000], [3, false, 0, 0, 3_000_000], [4, false, 0, 0, 2_000_000],
+    ]);
+  });
+
   test('part paid before go-live fills the covered instalments oldest first; the rest is billed, waiting for money', () => {
     /* 100k on 30/20/30/20, AutoCount invoiced 50k (instalments 1 and 2), the customer still owed 10k: paid 40k. */
     const v = assembleView('SO', 'RENO_IN_PROGRESS', 10_000_000, 10_000_000, split, [], 0, [], 5_000_000, 0, 0, 4_000_000);

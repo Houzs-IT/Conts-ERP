@@ -41,6 +41,7 @@ export interface SoInstalmentRow {
   waitingSen?: number;
   /** Invoiced by AutoCount before go-live (never billed here); paidBeforeGoLive: paid in full there. */
   beforeGoLive?: boolean; paidBeforeGoLive?: boolean;
+  partBeforeGoLiveSen?: number;
   id?: string; billable?: boolean; document?: { number: string; invoiceId: string | null };
 }
 
@@ -64,9 +65,11 @@ export function instalmentRows(view: BillingView | undefined): SoInstalmentRow[]
   let waitingPool = Math.max(0, view.orderWaitingSen ?? 0);
   return [...view.instalments].sort((a, b) => a.seq - b.seq).map((i) => {
     const beforeGoLive = !i.bill && i.billedBeforeGoLive === true;
-    const amountSen = i.bill ? i.bill.amountSen : beforeGoLive ? i.beforeGoLiveSen ?? 0 : i.amountSen;
+    const partBeforeGoLiveSen = beforeGoLive ? 0 : Math.max(0, i.beforeGoLiveSen ?? 0);
+    const partPaidSen = Math.min(Math.max(0, i.paidBeforeGoLiveSen ?? 0), partBeforeGoLiveSen);
+    const amountSen = (i.bill ? i.bill.amountSen : beforeGoLive ? i.beforeGoLiveSen ?? 0 : i.amountSen) + partBeforeGoLiveSen;
     const paidBefore = beforeGoLive ? Math.min(Math.max(0, i.paidBeforeGoLiveSen ?? 0), amountSen) : 0;
-    let paidSen = i.bill?.kind === "INVOICE" ? i.bill.paidSen : paidBefore;
+    let paidSen = (i.bill?.kind === "INVOICE" ? i.bill.paidSen : paidBefore) + partPaidSen;
     if (paidSen < amountSen && pool > 0) {
       const take = Math.min(pool, amountSen - paidSen);
       pool -= take;
@@ -82,6 +85,7 @@ export function instalmentRows(view: BillingView | undefined): SoInstalmentRow[]
     return {
       seq: i.seq, label: i.label || `Instalment ${i.seq}`, pctBp: i.pctBp, amountSen, paidSen, id: i.id, billable: Boolean(i.isNext && !i.bill),
       ...(waitingSen > 0 ? { waitingSen } : {}),
+      ...(partBeforeGoLiveSen > 0 ? { partBeforeGoLiveSen } : {}),
       ...(beforeGoLive ? { beforeGoLive: true, ...(amountSen > 0 && paidBefore >= amountSen ? { paidBeforeGoLive: true } : {}) } : {}),
       ...(number ? { document: { number, invoiceId: i.bill?.salesInvoiceId ?? null } } : {}),
     };
@@ -126,6 +130,8 @@ export function SoInstalments({ rows, money, onBill, onPrintInvoice }: {
         const paid = r.amountSen > 0 && r.paidSen >= r.amountSen;
         const part = !paid && r.paidSen > 0;
         const due = !paid && Boolean(r.billable);
+        const partSen = r.partBeforeGoLiveSen ?? 0;
+        const toBillHere = partSen > 0 && !r.document;
         return (
           <div key={r.seq} className={`flex min-w-0 flex-col gap-1 rounded-lg border p-3 ${paid ? "border-synced/30 bg-synced-bg/40" : due || part ? "border-warning-text/40" : "border-border-subtle"}`}>
             <div className="flex items-center justify-between gap-2">
@@ -134,7 +140,7 @@ export function SoInstalments({ rows, money, onBill, onPrintInvoice }: {
             </div>
             <div className="text-[17px] font-bold tabular-nums text-ink">{r.slot && r.amountSen === 0 ? "-" : money(r.amountSen)}</div>
             <div className={`text-[12px] font-semibold ${paid ? "text-synced" : part || due ? "text-warning-text" : "text-ink-muted"}`}>
-              {paid ? (r.slot ? "Received" : r.paidBeforeGoLive ? "Paid before go-live" : "Paid") : part ? `${money(r.paidSen)} paid, ${money(toCollectSen(r))} to collect` : r.slot ? "Not received" : r.beforeGoLive ? "Billed before go-live, not paid" : "Not paid"}
+              {paid ? (r.slot ? "Received" : r.paidBeforeGoLive ? "Paid before go-live" : "Paid") : toBillHere ? `${money(partSen)} billed before go-live${r.paidSen >= partSen ? " and paid" : ""}, ${money(r.amountSen - partSen)} to bill` : part ? `${money(r.paidSen)} paid, ${money(toCollectSen(r))} to collect` : r.slot ? "Not received" : r.beforeGoLive ? "Billed before go-live, not paid" : "Not paid"}
             </div>
             {(r.waitingSen ?? 0) > 0 && (
               <div className="text-[11.5px] font-medium text-ink-secondary">{money(r.waitingSen ?? 0)} waiting for finance</div>
