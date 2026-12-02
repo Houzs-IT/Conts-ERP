@@ -42,8 +42,8 @@ export function previousPeriod(from: string, to: string): { from: string; to: st
   return { from: day(from, -days), to: day(from, -1) };
 }
 
-/** The lines the books count in [from, to], with their entry. */
-async function countedLines(sb: any, companyId: number, from: string, to: string): Promise<Array<Row & { je: Row }>> {
+/** The lines the books count in [from, to], with their entry. Also read by acc/cleaning-pnl.ts. */
+export async function countedLines(sb: any, companyId: number, from: string, to: string): Promise<Array<Row & { je: Row }>> {
   const jes = await paginateAll((f: number, t: number) => sb.from('journal_entries').select('id, je_no, entry_date, source_type, source_doc_no, posted, reversed, reversed_by_je')
     .eq('company_id', companyId).gte('entry_date', from).lte('entry_date', to).order('id').range(f, t));
   if (jes.error) throw new Error(`sub-department spend: journal entries: ${(jes.error as { message?: string }).message ?? 'failed'}`);
@@ -54,7 +54,8 @@ async function countedLines(sb: any, companyId: number, from: string, to: string
   return lines.map((l) => ({ ...l, je: byId.get(String(l.journal_entry_id))! }));
 }
 
-async function pnlTypes(sb: any, companyId: number): Promise<Map<string, { type: 'INCOME' | 'EXPENSE'; name: string }>> {
+/** Each income and expense account's type and name. */
+export async function pnlTypes(sb: any, companyId: number): Promise<Map<string, { type: 'INCOME' | 'EXPENSE'; name: string }>> {
   const r = await paginateAll((f: number, t: number) => sb.from('accounts').select('account_code, account_name, account_type').eq('company_id', companyId)
     .in('account_type', ['INCOME', 'EXPENSE']).order('account_code').range(f, t));
   if (r.error) throw new Error(`sub-department spend: accounts: ${(r.error as { message?: string }).message ?? 'failed'}`);
