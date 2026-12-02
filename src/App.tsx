@@ -98,6 +98,7 @@ const StatementsPage = lazy(() => import('./pages/StatementsPage'));
 const PayoutsPage = lazy(() => import('./pages/PayoutsPage'));
 const OwnerProfilePage = lazy(() => import('./pages/OwnerProfilePage'));
 const ContractsPage = lazy(() => import('./pages/ContractsPage'));
+const BanksPage = lazy(() => import('./pages/owners/BanksPage'));
 const LettingsPage = lazy(() => import('./pages/LettingsPage'));
 const DeductionsPage = lazy(() => import('./pages/DeductionsPage'));
 const ScheduledChangesPage = lazy(() => import('./pages/ScheduledChangesPage'));
@@ -452,6 +453,7 @@ function Routed() {
         <Route path="/owners/statements" element={<StatementsPage />} />
         <Route path="/owners/payouts" element={<PayoutsPage />} />
         <Route path="/owners/contracts" element={<ContractsPage />} />
+        <Route path="/owners/banks" element={<BanksPage />} />
         {/* Statement close was retired for the Unit report's locks (chew, 13 Nov 2026): its address opens the month there. */}
         <Route path="/owners/close" element={<Moved to="/portfolio/owner-report" />} />
         <Route path="/owners/portal" element={<OwnerPortalShowcasePage />} />

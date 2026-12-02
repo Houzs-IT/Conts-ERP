@@ -201,6 +201,8 @@ export const NAV: NavGroup[] = [
       { key: 'ownerStatements', label: 'Owner statements', path: '/owners/statements', area: 'finance', badge: 'statements', phone: false },
       { key: 'ownerPayouts', label: 'Owner payouts', path: '/owners/payouts', area: 'finance', phone: false },
       { key: 'contracts', label: 'Contracts', path: '/owners/contracts', area: 'contracts' },
+      // The bank list the owner payout pickers offer, kept by staff (chew, 2 Dec 2026). Money is not worked on the phone.
+      { key: 'ownerBanks', label: 'Banks', path: '/owners/banks', area: 'owners', phone: false },
       // The workbook's misc deductions sheet: additional deductions and O2 by month (owner, 4 Nov 2026).
       { key: 'deductions', label: 'Deductions', path: '/properties/deductions', area: 'deductions' },
       // Owner B folded into Owners (owner, 12 Nov 2026): the company showcase and portal access. It keeps Owner B's

@@ -94,7 +94,7 @@ export const AREAS: Area[] = [
   { key: 'unitSettings', label: 'Unit settings', group: 'Units', api: [] },
   // ownGrant keeps Pass key closed until it is given person by person; Full also reveals codes.
   { key: 'passKeys', label: 'Pass key', group: 'Units', api: [], ownGrant: true },
-  { key: 'owners', label: 'Owners', group: 'Units', api: ['owners'] },
+  { key: 'owners', label: 'Owners', group: 'Units', api: ['owners', 'banks'] },
   { key: 'contracts', label: 'Contracts', group: 'Units', api: ['contracts'] },
   { key: 'deductions', label: 'Deductions', group: 'Units', api: [], managed: true, strictRead: true },
   // Owner statement close (chew, 11 Nov 2026): each month's owner statements locked in stages, unit by unit. The page is its
@@ -298,6 +298,7 @@ export async function rulesFor(env: Env, who: Who): Promise<Rules> {
  */
 export const ROUTE_AREAS: { method: string; path: RegExp; area: string | string[] | null; why: string }[] = [
   { method: 'GET', path: /^\/api\/units$/, area: null, why: 'The unit list feeds every unit picker (calendar, cleaning, maintenance, reservations, expenses).' },
+  { method: 'GET', path: /^\/api\/banks$/, area: null, why: 'The bank list (Owners > Banks) feeds the bank pickers of the owner page, Add owner and other accounts, and names the bank on payouts and units.' },
   { method: 'GET', path: /^\/api\/housekeeping\/(cleaners|crew)$/, area: null, why: 'Names of the cleaners for the assign pickers on the dashboard and in reservations.' },
   { method: 'GET', path: /^\/api\/reservations\/calendar$/, area: 'calendar', why: 'The reservation calendar grid is the Calendar page.' },
   { method: 'GET', path: /^\/api\/integrations$/, area: 'calendar', why: 'The calendar shows which channels each unit is connected to.' },

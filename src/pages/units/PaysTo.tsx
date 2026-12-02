@@ -6,6 +6,7 @@ import { useApi } from '../../lib/useApi';
 import { api, errorMessage } from '../../lib/api';
 import { masked } from '../../lib/format';
 import { bankName } from '../../lib/vocabulary';
+import { useBanks } from '../../lib/banks';
 import type { OwnerBankAccount } from '../../lib/types';
 
 /** Which of the owner's bank accounts this unit's money is paid to. Shown only when the owner has extra accounts, so a
@@ -15,6 +16,7 @@ export function PaysTo({ unitId, ownerId, accountId, mainAccount, canEdit, onSav
 }): JSX.Element | null {
   const toast = useToast();
   const { data } = useApi<{ data: OwnerBankAccount[] }>(`/owners/${encodeURIComponent(ownerId)}/accounts`);
+  useBanks(); // the banks' names as kept on Owners > Banks
   const [value, setValue] = useState(accountId ?? '');
   const [saving, setSaving] = useState(false);
   useEffect(() => { setValue(accountId ?? ''); }, [accountId, unitId]);

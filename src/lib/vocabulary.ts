@@ -66,10 +66,16 @@ export const BANK_NAME: Record<string, string> = {
   OCBC: 'OCBC', UOVB: 'UOB', HSBC: 'HSBC', SCBL: 'Standard Chartered', AFBQ: 'Affin Bank', ALSR: 'Alliance Bank',
   AGOB: 'Agrobank', MFBB: 'Alliance Bank', CTBB: 'Citibank', BMMB: 'Bank Muamalat', RJHI: 'Al Rajhi',
 };
+/** The names on the bank list staff keep (Owners > Banks), learnt when a screen reads it (useBanks in src/lib/banks.ts).
+ *  They come first, so a bank added or renamed there prints as staff named it. */
+const listedBanks = new Map<string, string>();
+export function rememberBanks(rows: readonly { code: string; name: string }[]): void {
+  for (const r of rows) listedBanks.set(r.code.trim().toUpperCase(), r.name);
+}
 export const bankName = (code: string | null | undefined) => {
   if (!code) return null;
   const k = code.trim().toUpperCase();
-  return BANK_NAME[k] ?? BANK_NAME[k.slice(0, 4)] ?? code;
+  return listedBanks.get(k) ?? BANK_NAME[k] ?? BANK_NAME[k.slice(0, 4)] ?? code;
 };
 
 /** One state label per status the search and lists show, so nothing prints a raw lower-case code. */

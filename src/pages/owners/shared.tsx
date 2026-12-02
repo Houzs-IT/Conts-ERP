@@ -9,10 +9,9 @@ import { rm, monthLabel, buildingName, personName } from '../../lib/format';
 import { MoneyText } from '../../components/MoneyText';
 import { StatusBadge } from '../../components/StatusBadge';
 import Icon from '../../components/Icon';
-import { Select, SearchSelect } from '../../components/Select';
+import { SearchSelect } from '../../components/Select';
 import { cx } from '../../lib/design-tokens';
-import { bankName } from '../../lib/vocabulary';
-import { BANKS } from '../units/shared';
+import { BankPicker } from './BankPicker';
 import { Eyebrow, Figure } from '../../components/Metric';
 import type { StatementState } from '../../lib/types';
 import type { RevenueModel, ContractCode } from '../../lib/revenueModel';
@@ -280,8 +279,7 @@ export function AddOwnerModal({ onClose, onSubmit }: { onClose: () => void; onSu
       </div>
       <Field label="IC / passport number" autoComplete="off" placeholder="e.g. 900101-14-1234" help="Malaysian IC or a passport number." value={f.ic} onChange={set('ic')} />
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <Select showLabel size="md" label="Bank" value={f.bankName} onChange={v => setF(s => ({ ...s, bankName: v }))} placeholder="Choose the bank"
-          options={BANKS.map(c => ({ value: c, label: bankName(c) ?? c }))} />
+        <BankPicker value={f.bankName} onChange={v => setF(s => ({ ...s, bankName: v }))} />
         <Field label="Account number" inputMode="numeric" autoComplete="off" maxLength={30} placeholder="e.g. 5140 1234 5678" value={f.bankAccount}
           onChange={set('bankAccount')} onBlur={blur('bankAccount')}
           error={touched.bankAccount && accountBad ? 'Digits only, 6 to 20 of them. Spaces and dashes are fine.' : undefined} />
