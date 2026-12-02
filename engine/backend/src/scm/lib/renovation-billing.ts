@@ -57,7 +57,7 @@ export interface BillingInstalment {
   trigger: string; bill: BillRow | null; isNext: boolean;
   /** Covered by what AutoCount invoiced before go-live: shown as billed before go-live, never billed here. */
   billedBeforeGoLive: boolean;
-  /** A covered instalment's share of what AutoCount invoiced (its cumulative target less the one before); 0 otherwise. */
+  // Share of the AutoCount invoice: whole step when covered; on the instalment it ends inside (billedBeforeGoLive false) only the part reached, the rest still to bill.
   beforeGoLiveSen: number;
   /** What was paid on it in AutoCount before go-live, filled oldest first (at most beforeGoLiveSen); 0 otherwise. */
   paidBeforeGoLiveSen: number;
@@ -96,6 +96,9 @@ export interface BillingView {
   nextSeq: number | null; instalments: BillingInstalment[];
 }
 
+// The uploaded invoiced figure wins: the cut-over contract sum would mark every instalment billed on a part-invoiced contract.
+const INVOICED_BEFORE_GOLIVE_SQL = `(case when coalesce(c.billed_before_golive_sen, 0) > 0 then c.billed_before_golive_sen else coalesce(c.golive_contract_sen, 0) end)`;
+
 /* Is the payment row `p` (of `source`) money finance has confirmed? acc/receipts confirmedPaymentIds and
    awaitsConfirmation, as one SQL condition. */
 const confirmedSql = (p: string, source: 'SOPAY' | 'SIPAY'): string =>
@@ -120,7 +123,7 @@ export async function billingViews(runner: RenoDb | UnsafeRunner, soDocNos: read
   /* The five reads are independent: sent together, one round trip instead of five. */
   const [sos, instRows, bills, creditRows, orderPaid, preGoLive] = await Promise.all([
     db.q<{ doc_no: string; status: string; original_contract_sen: number | null; revised_sen: number; billed_before_golive_sen: number | string | null }>(
-      `select o.doc_no, o.status::text as status, c.original_contract_sen, greatest(coalesce(c.billed_before_golive_sen, 0), coalesce(c.golive_contract_sen, 0)) as billed_before_golive_sen,
+      `select o.doc_no, o.status::text as status, c.original_contract_sen, ${INVOICED_BEFORE_GOLIVE_SQL} as billed_before_golive_sen,
               (select coalesce(sum(i.total_sen), 0)::int from scm.mfg_sales_order_items i where i.doc_no = o.doc_no and not i.cancelled) as revised_sen
          from scm.mfg_sales_orders o
          left join scm.reno_so_contracts c on c.so_doc_no = o.doc_no
@@ -290,7 +293,7 @@ export function assembleView(
   const paidBefore = autocountCollected ? paidBeforeRaw : Math.min(paidBeforeRaw, billedBeforeGoLiveSen > 0 ? Math.max(billedBeforeGoLiveSen, revised) : 0);
   const shareOf = new Map<number, number>();
   const paidOfSeq = new Map<number, number>();
-  if (covered.size > 0) {
+  if (billedBeforeGoLiveSen > 0) {
     const sched = [...instalments].sort((a, b) => a.seq - b.seq).map((i) => ({ seq: i.seq, pctBp: i.pctBp }));
     let prevTarget = 0;
     let left = paidBefore;
@@ -298,6 +301,12 @@ export function assembleView(
       const target = nextInstalmentAmount({ instalments: sched, seq: r.seq, revisedContractSen: revised, billedSen: 0 }).targetSen;
       if (covered.has(r.seq)) {
         const share = Math.max(0, target - prevTarget);
+        const take = Math.min(left, share);
+        left -= take;
+        shareOf.set(r.seq, share);
+        paidOfSeq.set(r.seq, take);
+      } else if (prevTarget < billedBeforeGoLiveSen && billedBeforeGoLiveSen < target) {
+        const share = billedBeforeGoLiveSen - prevTarget;
         const take = Math.min(left, share);
         left -= take;
         shareOf.set(r.seq, share);
@@ -311,8 +320,8 @@ export function assembleView(
     cum += i.pctBp;
     const b = billByInst.get(i.id);
     const before = !b && covered.has(i.seq);
-    const share = before ? shareOf.get(i.seq) ?? 0 : 0;
-    const paidHere = before ? paidOfSeq.get(i.seq) ?? 0 : 0;
+    const share = shareOf.get(i.seq) ?? 0;
+    const paidHere = paidOfSeq.get(i.seq) ?? 0;
     return {
       id: i.id, seq: i.seq, label: i.label, pctBp: i.pctBp, cumBp: cum, description: i.description, stageCode: i.stageCode, trigger: i.trigger,
       isNext: i.seq === nextSeq,
@@ -502,7 +511,7 @@ export async function netBilledSql(db: RenoDb, soDocNo: string): Promise<number>
     `select (
         coalesce((select sum(si.total_sen) from scm.sales_invoices si
                    where si.so_doc_no = $1 and si.status::text not in ('DRAFT', 'CANCELLED')), 0)
-      + coalesce((select greatest(coalesce(c.billed_before_golive_sen, 0), coalesce(c.golive_contract_sen, 0)) from scm.reno_so_contracts c where c.so_doc_no = $1), 0)
+      + coalesce((select ${INVOICED_BEFORE_GOLIVE_SQL} from scm.reno_so_contracts c where c.so_doc_no = $1), 0)
       - coalesce((select sum(cc.amount_sen) from scm.reno_contract_credits cc
                     left join scm.acc_credit_notes cn on cn.id = cc.credit_note_id
                    where cc.so_doc_no = $1 and coalesce(cn.status, '') <> 'CANCELLED'), 0)
