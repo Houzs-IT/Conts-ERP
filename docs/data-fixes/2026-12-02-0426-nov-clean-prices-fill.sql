@@ -1,3 +1,8 @@
+-- APPLIED to production on 2 Dec 2026 as migration 0426 (migrate-production.yml, --only=0426). Kept here, not in
+-- migrations-pg: a one-off fix of 140 production cleans; public.pos_migrations keeps its row. Checked after: every
+-- clean finished in November 2026 (755) carries a price; those cleans come to owner RM 66,252.00 and cleaner pay
+-- RM 58,077.00 (before: RM 54,064.00 and RM 47,454.00 on 615 priced).
+
 -- REVERSAL: update pos.tasks set amount = null, cleaner_pay = null where id in (the 140 ids below); and, on the 134 of
 -- them that had no service item (all but 1c8e937f…, 39ab16fc…, 3f8efb0f…, dbe72e2a…, e43faa91…, eede730a…), set
 -- service_item_id = null too.
