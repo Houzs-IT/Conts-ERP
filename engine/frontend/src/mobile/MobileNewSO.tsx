@@ -81,6 +81,7 @@ import type { ExtractedSlip } from "../vendor/scm/components/ScanOrderModal";
 import type { MobileScanPrefill } from "./MobileScan";
 import { ADD_LINE_LABEL } from "../vendor/scm/lib/add-line-handoff";
 import { MobileSkuPicker, type PickedSku } from "./MobileSkuPicker";
+import { amendQtyFields, formLineOf, isMeasuredUom, qtySaveFields } from "../vendor/scm/lib/so-line-measure";
 import {
   useMaintenanceConfig,
   useSpecialAddons,
@@ -156,6 +157,10 @@ type LineItem = {
   itemId: string;
   name: string;
   qty: string;
+  /* The SKU's unit and whether the saved line was a size: a SKU sold by length or area takes a decimal qty such as
+     20.5 FT, saved as one piece of that size (owner, 2 Dec 2026, option A; vendor/scm/lib/so-line-measure.ts). */
+  uom: string;
+  measured: boolean;
   price: string; // RM, as typed — display/default only; server recomputes
   /* Typed into the price box? Tells a deliberate RM 0 from an unpriced SKU.
      Client-only like overriddenKeys; sent as `zeroPriceIntended`, not stored. */
@@ -248,6 +253,10 @@ type SoItem = {
   item_group: string | null;
   qty: number | null;
   unit_price_sen: number | null;
+  measure?: string | number | null;
+  measure_uom?: string | null;
+  measure_rate_sen?: number | null;
+  sku_uom?: string | null;
   discount_sen: number | null;
   line_delivery_date: string | null;
   remark: string | null;
@@ -343,6 +352,12 @@ const specialsList = (val: unknown): string[] => {
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 const num = (s: string) => parseFloat(String(s).replace(/,/g, "")) || 0;
+/* The qty a save sends: a size to three decimals on a SKU sold by length or area, else a whole count (at least 1). */
+const lineQty = (l: { qty: string; uom: string; measured: boolean }): number => {
+  const n = num(l.qty);
+  if (!(n > 0)) return 1;
+  return isMeasuredUom(l.uom) || l.measured ? Math.round(n * 1000) / 1000 : Math.max(1, Math.trunc(n));
+};
 const toSen = (s: string) => Math.round(num(s) * 100);
 // centi → a BARE editable ringgit string ("1,234.56") for seeding the price/amount
 // form fields. NOT a display formatter — it must stay prefix-free so num()/toSen
@@ -359,7 +374,7 @@ const FABRIC_SYNC_KEYS: readonly string[] = FABRIC_IDENTITY_KEYS;
 function newLine(): LineItem {
   return {
     key: uid(), addIdempotencyKey: newIdempotencyKey(), itemCode: "", itemGroup: "", itemId: "",
-    name: "", qty: "1", price: "0.00", ddate: "", remark: "", cat: "", priceAuthored: false,
+    name: "", qty: "1", uom: "", measured: false, price: "0.00", ddate: "", remark: "", cat: "", priceAuthored: false,
     variants: {}, overriddenKeys: [], photoKeys: [], photoFiles: [],
   };
 }
@@ -425,7 +440,7 @@ function buildItemBody(l: LineItem): Record<string, unknown> {
        never reach here unpicked (the save() guard blocks them); this is the
        headless scan-draft path. */
     description: l.itemCode.trim() ? l.name.trim() : "",
-    qty: num(l.qty) || 1,
+    ...qtySaveFields(lineQty(l), l.measured),
     unitPriceSen: toSen(l.price),
     /* Create items[] AND POST /:docNo/items: a TYPED 0 is free, an untouched 0 is unpriced. */
     ...zeroPriceClaim(toSen(l.price), l.priceAuthored === true),
@@ -545,14 +560,17 @@ function lineFromItem(it: SoItem): LineItem {
   const base = newLine();
   const v = { ...((it.variants ?? {}) as Record<string, unknown>) };
   const cat = catForGroup(it.item_group);
+  const shown = formLineOf(it);
   return {
     ...base,
     itemId: it.id,
     itemCode: it.item_code ?? "",
     itemGroup: (it.item_group ?? "").toLowerCase(),
     name: it.description ?? it.item_code ?? "",
-    qty: String(it.qty ?? 1),
-    price: fromSen(it.unit_price_sen),
+    qty: String(shown.qty),
+    uom: it.measure_uom ?? it.sku_uom ?? "",
+    measured: shown.measured,
+    price: fromSen(shown.unitPriceSen),
     priceAuthored: true, // off the persisted row: a 0 IS its price (edit-DRAFT re-creates)
     ddate: (it.line_delivery_date ?? "").slice(0, 10),
     remark: it.remark ?? (typeof v.remark === "string" ? v.remark : ""),
@@ -1760,7 +1778,7 @@ export function MobileNewSO({
     itemCode: l.itemCode,
     itemGroup: l.itemGroup || "others",
     description: l.name.trim(),
-    qty: num(l.qty) || 1,
+    ...qtySaveFields(lineQty(l), l.measured),
     unitPriceSen: toSen(l.price),
     /* A persisted or typed 0 is claimed; a re-pick's seeded 0 is not, so the server keeps the stored price (BUG-63). */
     ...zeroPriceClaim(toSen(l.price), l.priceAuthored === true),
@@ -1779,8 +1797,8 @@ export function MobileNewSO({
   const lineChanged = (l: LineItem, snap: SoItem): boolean => {
     if (l.itemCode !== (snap.item_code ?? "")) return true;
     if ((l.itemGroup || "others") !== ((snap.item_group ?? "others").toLowerCase())) return true;
-    if ((num(l.qty) || 1) !== (snap.qty ?? 1)) return true;
-    if (toSen(l.price) !== (snap.unit_price_sen ?? 0)) return true;
+    if (lineQty(l) !== formLineOf(snap).qty) return true;
+    if (toSen(l.price) !== formLineOf(snap).unitPriceSen) return true;
     if (l.name.trim() !== (snap.description ?? "").trim()) return true;
     if ((l.ddate || "") !== ((snap.line_delivery_date ?? "").slice(0, 10))) return true;
     if (canonJson(buildVariants(l)) !== canonJson(snap.variants ?? {})) return true;
@@ -1872,8 +1890,9 @@ export function MobileNewSO({
       if (!amendmentLineChanged(l, snap)) continue; // nothing amendable moved
       const codeSame = l.itemCode === (snap.item_code ?? "");
       const variantsSame = canonJson(amendmentVariants(buildVariants(l))) === canonJson(amendmentVariants(snap.variants));
-      const priceSame = (requestedPriceSen(l) ?? (snap.unit_price_sen ?? 0)) === (snap.unit_price_sen ?? 0);
-      const qtyMoved = (num(l.qty) || 1) !== (snap.qty ?? 1);
+      const snapRate = formLineOf(snap).unitPriceSen;
+      const priceSame = (requestedPriceSen(l) ?? snapRate) === snapRate;
+      const qtyMoved = lineQty(l) !== formLineOf(snap).qty;
       const qtyOnly = codeSame && variantsSame && priceSame && qtyMoved;
       out.push({
         salesOrderItemId: l.itemId,
@@ -1881,7 +1900,7 @@ export function MobileNewSO({
         newItemCode: l.itemCode || undefined,
         // The remark rides newRemark below, never inside the variants an approval writes back.
         newVariants: amendmentVariants(buildVariants(l)) ?? undefined,
-        newQty: num(l.qty) || 1,
+        ...amendQtyFields(lineQty(l)),
         ...amendmentPriceFields({ unitPriceSen: toSen(l.price), priceAuthored: l.priceAuthored }), // omitted = null on the row = keep the stored price
         /* mig 0280 — send the remark only when it MOVED (desktop parity): a null
            new_remark is "not requested", which is what keeps the apply from
@@ -1921,7 +1940,7 @@ export function MobileNewSO({
         changeType: "ADD",
         newItemCode: l.itemCode,
         newVariants: buildVariants(l),
-        newQty: num(l.qty) || 1,
+        ...amendQtyFields(lineQty(l)),
         newUnitPriceSen: toSen(l.price),
         /* mig 0280 — desktop parity: an added line carries its typed remark to
            the mfg_sales_order_items.remark COLUMN, not only inside the variants
@@ -2868,6 +2887,9 @@ export function MobileNewSO({
             itemGroup: group,
             name: (sku.name ?? "").trim() || code,
             cat: nextCat,
+            uom: sku.uom ?? "",
+            /* A whole qty on a SKU not sold by size: a decimal typed for the previous SKU drops to its whole part. */
+            qty: isMeasuredUom(sku.uom) ? base.qty : String(Math.max(1, Math.trunc(num(base.qty) || 1))),
             price: fromSen(sku.unitPriceSen),
             priceAuthored: false, // seeded, not typed (BUG-63)
             variants: seededVariants,
@@ -3271,7 +3293,10 @@ function LineCard({
             <div className="qty-step">
               <button type="button" aria-label="Decrease qty" disabled={(num(line.qty) || 1) <= 1}
                 onClick={() => onChange({ qty: String(Math.max(1, (num(line.qty) || 1) - 1)) })}>{"−"}</button>
-              <input className="fld-i" inputMode="numeric" aria-label="Qty" value={line.qty} onChange={(e) => onChange({ qty: e.target.value })} />
+              {/* A SKU sold by length or area takes a size such as 20.5 (owner, 2 Dec 2026); others stay whole. */}
+              <input className="fld-i" inputMode={isMeasuredUom(line.uom) ? "decimal" : "numeric"} aria-label="Qty" value={line.qty}
+                onChange={(e) => onChange({ qty: e.target.value.replace(/[^0-9.]/g, "").replace(/(\..*)\./g, "$1") })}
+                onBlur={() => { if (!isMeasuredUom(line.uom) && !line.measured) onChange({ qty: String(Math.max(1, Math.trunc(num(line.qty)) || 1)) }); }} />
               <button type="button" aria-label="Increase qty"
                 onClick={() => onChange({ qty: String((num(line.qty) || 1) + 1) })}>{"+"}</button>
             </div>
