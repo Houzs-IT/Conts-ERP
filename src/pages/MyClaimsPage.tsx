@@ -155,7 +155,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
   };
   const [supplier, setSupplier] = useState<Supplier | null>(seed?.supplierId ? { id: seed.supplierId, code: '', name: seed.payeeName } : null);
   const [poSearch, setPoSearch] = useState('');
-  const [po, setPo] = useState<{ id: string; label: string } | null>(seed?.purchaseOrderId ? { id: seed.purchaseOrderId, label: 'The PO on this request' } : null);
+  const [po, setPo] = useState<{ id: string; label: string } | null>(seed?.purchaseOrderId ? { id: seed.purchaseOrderId, label: seed.poNumber ?? 'The PO on this request' } : null);
   const poId = po?.id ?? '';
   const [payeeName, setPayeeName] = useState(seed && !seed.supplierId ? seed.payeeName : '');
   const [wantedOn, setWantedOn] = useState(wantedOnAgain(seed?.wantedOn ?? null, todayMyt()));
@@ -163,10 +163,28 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
   /* A PO number typed finds it; with none typed, a supplier picked lists its own POs (chew, 25 Nov 2026). */
   const poQuery = pq.length >= 2 ? `q=${encodeURIComponent(pq)}${supplier?.id ? `&supplierId=${encodeURIComponent(supplier.id)}` : ''}`
     : supplier?.id ? `supplierId=${encodeURIComponent(supplier.id)}` : null;
-  const pos = useApi<{ purchaseOrders: { id: string; poNumber: string; status: string; totalSen: number }[] }>(kind === 'direct' && poQuery ? `/claims/purchase-orders?${poQuery}` : null);
+  const pos = useApi<{ purchaseOrders: { id: string; poNumber: string; status: string; totalSen: number }[] }>(poQuery ? `/claims/purchase-orders?${poQuery}` : null);
 
   const found = (pos.data?.purchaseOrders ?? []).map(p => ({ value: p.id, label: `${p.poNumber} · ${rm(p.totalSen)}`, totalSen: p.totalSen }));
   const poOptions: { value: string; label: string; totalSen?: number }[] = po && !found.some(o => o.value === po.id) ? [{ value: po.id, label: po.label }, ...found] : found;
+  /* The supplier first, then its PO (chew, 25 Nov 2026), on Direct pay and the same way on Claim to me (chew, 2 Dec 2026).
+     Direct pay pays the PO: its total is the bill. On a claim the receipt says what was paid, so a PO's total is the
+     amount only while none is entered, and the supplier's name is the shop while none is typed. */
+  const chooseSupplier = (v: Supplier | null) => {
+    if (v?.id !== supplier?.id) { setPo(null); setPoSearch(''); }
+    if (kind === 'claim') setVendorName(n => (!n.trim() || n === supplier?.name ? v?.name ?? '' : n));
+    setSupplier(v);
+  };
+  const choosePo = (v: string) => {
+    const o = poOptions.find(x => x.value === v);
+    setPo(o ? { id: o.value, label: o.label } : null);
+    if (o?.totalSen == null) return;
+    if (kind === 'direct') { setBillTotalSen(o.totalSen); shareOf(o.totalSen, depositPct); } else if (!amountSen) setAmountSen(o.totalSen);
+  };
+  const poBox = (
+    <ComboSelect label="Purchase order (optional)" value={poId} onQueryChange={setPoSearch} placeholder="Not against a PO, or type a PO number"
+      onChange={choosePo} options={[{ value: '', label: supplier && !found.length ? 'No PO for this supplier' : 'Not against a PO' }, ...poOptions]} />
+  );
 
   /* The receipt and the bill are different papers: switching drops the files; amount, lines and note stay. */
   /* A receipt read still running when the kind is switched (or the files are picked again) must not land: each read
@@ -241,7 +259,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
       if (kind === 'claim') {
         const made = await postWithFiles<{ receiptNo: string; route: 'float' | 'finance' }>('/claims/receipts',
           { spendDate, amountSen, vendorName: vendorName.trim() || undefined, note: note.trim() || undefined, lines: built.lines,
-            ...(transfer ? { payBack: 'finance', bank } : {}) }, files);
+            supplierId: supplier?.id, purchaseOrderId: poId || undefined, ...(transfer ? { payBack: 'finance', bank } : {}) }, files);
         toast({ tone: 'success', title: `Receipt ${made.receiptNo} handed in`, body: made.route === 'float' ? 'Your department\'s petty cash pays you back.' : 'Finance pays you back by transfer.' });
       } else {
         const body = {
@@ -319,6 +337,15 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
                 options={[{ value: 'float', label: 'Petty cash' }, { value: 'finance', label: 'Finance, by transfer' }]} />
             </ClaimSection>
           )}
+          <ClaimSection title="Supplier and PO" hint="Optional: when you paid a supplier, or for a PO">
+            <div className={TWO_COLUMN_GRID}>
+              <div className="min-w-0">
+                <SupplierPicker optional value={supplier} onChange={chooseSupplier} allowNotListed={false} />
+              </div>
+              {poBox}
+            </div>
+            {po && !supplier && <RowHelp>The shop is the PO's supplier when none is typed.</RowHelp>}
+          </ClaimSection>
           <ClaimSection title="Receipt">
             {papersRow('Add the receipt', 'Photos or a PDF. The amount is read from it; check it before you send.')}
             <GridRow>
@@ -335,17 +362,11 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
                   picked fills the bill total with its amount. */}
               <div className={TWO_COLUMN_GRID}>
                 <div className="min-w-0">
-                  <SupplierPicker value={supplier} onChange={v => { setSupplier(v); if (v?.id !== supplier?.id) { setPo(null); setPoSearch(''); } }} allowNotListed={type === 'PAYMENT'} />
+                  <SupplierPicker value={supplier} onChange={chooseSupplier} allowNotListed={type === 'PAYMENT'} />
                 </div>
                 {/* The chosen PO stays an option when a new search no longer finds it, so the box never shows "Not against a
                     PO" while one is still chosen. */}
-                <ComboSelect label="Purchase order (optional)" value={poId} onQueryChange={setPoSearch} placeholder="Not against a PO, or type a PO number"
-                  onChange={v => {
-                    const o = poOptions.find(x => x.value === v);
-                    setPo(o ? { id: o.value, label: o.label } : null);
-                    if (o?.totalSen != null) { setBillTotalSen(o.totalSen); shareOf(o.totalSen, depositPct); }
-                  }}
-                  options={[{ value: '', label: supplier && !found.length ? 'No PO for this supplier' : 'Not against a PO' }, ...poOptions]} />
+                {poBox}
                 {!supplier && type === 'PAYMENT' && <Field label="Pay to (not on the list)" value={payeeName} onChange={e => setPayeeName(e.target.value)} maxLength={200} />}
               </div>
               {!supplier && type === 'PAYMENT' && <RowHelp>Finance checks the payee before paying.</RowHelp>}
@@ -504,6 +525,7 @@ function ReceiptDetail({ receipt, onClose }: { receipt: Receipt; onClose: () => 
         { label: 'Status', value: RECEIPT_STATUS[receipt.status] },
         { label: 'Date on the receipt', value: date(receipt.spendDate) },
         { label: 'Shop', value: <WrappedFact text={receipt.vendorName ?? '—'} /> },
+        ...(receipt.poNumber ? [{ label: 'PO', value: receipt.poNumber }] : []),
         { label: 'Paid back by', value: paybackRoute(receipt) },
       ]} />
       {receipt.rejectReason && <Problem text={receipt.rejectReason} />}
@@ -532,6 +554,7 @@ function RequestDetail({ request, onClose, onWithdraw, onEdit, onBalance }: { re
         { label: 'Amount', value: rm(request.amountSen) },
         { label: 'Status', value: REQUEST_STATUS[request.status] },
         { label: 'Paid to', value: <WrappedFact text={request.payeeName} /> },
+        ...(request.poNumber ? [{ label: 'PO', value: request.poNumber }] : []),
         { label: 'Type', value: request.type === 'DEPOSIT' ? 'A deposit' : 'A payment' },
         { label: 'Asked on', value: date(request.createdAt) },
         { label: 'Pay by', value: request.wantedOn ? date(request.wantedOn) : 'Not set' },
@@ -606,14 +629,14 @@ function Mine({ month, onMonthChange, onHandIn, onEdit }: { month: string; onMon
   const [openRequest, setOpenRequest] = useState<PaymentRequest | null>(null);
   const rCols: Column<Receipt>[] = [
     { key: 'date', label: 'Date', type: 'date', value: r => r.spendDate },
-    { key: 'no', label: 'Receipt', value: r => r.receiptNo },
+    { key: 'no', label: 'Receipt', value: r => r.receiptNo, sub: r => r.poNumber ?? null },
     { key: 'shop', label: 'Shop', value: r => r.vendorName ?? '', sub: r => r.lines.map(l => l.description).filter(Boolean).join('; ') },
     { key: 'amount', label: 'Amount', type: 'money', value: r => r.amountSen },
     { key: 'status', label: 'Status', type: 'status', status: receiptStatus, sub: r => r.rejectReason ?? paybackRoute(r) },
   ];
   const qCols: Column<PaymentRequest>[] = [
     { key: 'on', label: 'Asked on', type: 'date', value: q => q.createdAt, phone: 'meta' },
-    { key: 'no', label: 'Request', value: q => q.requestNo },
+    { key: 'no', label: 'Request', value: q => q.requestNo, sub: q => q.poNumber ?? null },
     { key: 'pay', label: 'Paid to', value: q => q.payeeName, sub: q => (q.type === 'DEPOSIT' ? 'Deposit' : null), phone: 'title' },
     { key: 'amount', label: 'Amount', type: 'money', value: q => q.amountSen },
     { key: 'status', label: 'Status', type: 'status', status: requestStatus, sub: q => {

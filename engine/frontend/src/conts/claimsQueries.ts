@@ -27,11 +27,15 @@ export type Receipt = {
   bank?: { bankName: string; accountNo: string; accountName: string | null; fromClaim: boolean; differsFromSaved: boolean } | null;
   /** What each unit's owner pays back (0363): charged to the owner as O2 once finance checks the claim (`charged`). */
   recoveries?: { unitId: string; amountSen: number; charged: boolean }[];
+  /** The supplier and the PO a Claim to Me names, as a request does (0424; chew, 2 Dec 2026), and the PO's number. */
+  supplierId?: string | null; purchaseOrderId?: string | null; poNumber?: string | null;
 };
 export type RequestStatus = "RENO_REVIEW" | "SUBMITTED" | "PART_PAID" | "PAID" | "REJECTED" | "CLOSED" | "WITHDRAWN";
 export type PaymentRequest = {
   id: string; requestNo: string; type: "PAYMENT" | "DEPOSIT"; requesterUserId: string; requesterName: string; supplierId: string | null;
   payeeName: string; payeeToCheck: boolean; purchaseOrderId: string | null; wantedOn: string | null; owesFormalInvoice: boolean;
+  /** The number of the PO it pays (chew, 2 Dec 2026: finance sees which PO each request is for). */
+  poNumber?: string | null;
   note: string | null; amountSen: number; status: RequestStatus; reason: string | null; decidedBy: string | null; createdAt: string;
   renoReviewedBy?: string | null; renoReviewedAt?: string | null;
   lines: ClaimLine[]; files: { id: string; fileName: string; mime: string }[]; vouchers: { id: string; pvNumber: string; status: string }[];

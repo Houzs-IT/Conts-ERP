@@ -282,6 +282,14 @@ describe('the bank given on a claim', () => {
     expect(String(made[0].notes)).toContain('CIMB Bank 8000111222');
   });
 
+  test("V2b: the list names the PO a claim paid for (chew, 2 Dec 2026)", async () => {
+    const sb = world();
+    sb.tables.purchase_orders = [{ id: 'PO1', company_id: CO, po_number: 'TC-PO-2612-006' }];
+    Object.assign(sb.tables.staff_receipts.find((r: any) => r.id === 'R2')!, { purchase_order_id: 'PO1', supplier_id: 'S1' });
+    const list = ((await (await app(sb, [FULL_KEY]).request('/receipts')).json()) as any).receipts;
+    expect(list.find((r: any) => r.id === 'R2')).toMatchObject({ purchaseOrderId: 'PO1', supplierId: 'S1', poNumber: 'TC-PO-2612-006' });
+  });
+
   test("V2: the list shows each receipt's bank, and says when the claim's account is not the saved one", async () => {
     const sb = world();
     const bankOf = async () => ((await (await app(sb, [FULL_KEY]).request('/receipts')).json()) as any).receipts.find((r: any) => r.id === 'R2').bank;

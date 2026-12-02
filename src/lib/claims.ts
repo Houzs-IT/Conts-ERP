@@ -25,6 +25,8 @@ export interface Receipt {
   recoveries?: { unitId: string; amountSen: number; charged: boolean }[];
   /** The bank given on a Direct Claim to Me (the receipt's payee bank); absent when the engine does not send it. */
   bank?: ClaimBank | null;
+  /** The supplier and the PO a Claim to Me names, as a request does (chew, 2 Dec 2026), and the PO's number. */
+  supplierId?: string | null; purchaseOrderId?: string | null; poNumber?: string | null;
 }
 export interface PaymentRequest {
   id: string; requestNo: string; type: 'PAYMENT' | 'DEPOSIT'; payeeName: string; amountSen: number; status: RequestStatus; reason: string | null;
@@ -33,6 +35,8 @@ export interface PaymentRequest {
   recoveries?: { unitId: string; amountSen: number; charged: boolean }[];
   /** As asked: the supplier on the list, or the PO, and who decided last (a rejection). */
   supplierId?: string | null; purchaseOrderId?: string | null; decidedBy?: string | null;
+  /** The number of the PO it pays. */
+  poNumber?: string | null;
   requesterName?: string | null; renoReviewedBy?: string | null; renoReviewedAt?: string | null;
   /** Made from utility bills: fixed and sent again on Utility bills (lib/requestResubmit.ts). */
   fromBills?: boolean;

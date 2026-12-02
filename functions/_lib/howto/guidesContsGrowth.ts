@@ -145,9 +145,10 @@ export const GUIDES: HowToGuide[] = [
         fields: [{ label: 'Hand in as', required: true, value: '"Claim to me" or "Direct pay".', example: "'Claim to me'" }],
       },
       {
-        do: 'Claim to me: add the receipt, then check the date, amount and shop it read.',
+        do: 'Claim to me: if you paid a supplier, or for a PO, pick them under "Supplier and PO" (optional); add the receipt, then check the date, amount and shop it read.',
         fields: [
           { label: 'Paid back by', required: false, value: '"Petty cash" or "Finance, by transfer" (only when your department keeps petty cash).', example: "'Finance, by transfer'" },
+          { label: 'Purchase order (optional)', required: false, value: "The PO you paid for; its supplier is the shop and its total the amount, when those are empty.", example: "'TC-PO-2612-006'" },
           { label: 'Date on the receipt', required: true, value: 'Not in the future.', example: "'2026-11-26'" },
           { label: 'Amount', required: true, value: 'The receipt total in RM.', example: "'86.40'" },
           { label: 'Shop (optional)', required: false, value: 'Where you bought it.', example: "'Mr DIY Mid Valley'" },
