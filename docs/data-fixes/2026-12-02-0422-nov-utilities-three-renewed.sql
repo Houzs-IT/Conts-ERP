@@ -1,3 +1,8 @@
+-- APPLIED to production on 2 Dec 2026 as migration 0422 (migrate-production.yml, --only=0422). Kept here, not in
+-- migrations-pg: a one-off fix of 5 production bills; public.pos_migrations keeps its row. Checked after: the 5 bills are
+-- on November's shared costs at their whole amounts (RM 1,417.82), and the three units have no outside-the-contract
+-- O2 left.
+
 -- 0422_nov_utilities_three_renewed: one-off data fix of November 2026 utilities, chew 2 Dec 2026 ("好，照样改").
 -- The same fix as 0421, for three more Trion KL units whose contracts YUAN MIN renewed on 2 Dec 2026: A-29-02 (PS GRR,
 -- now to 11 Nov 2027), B-64-10 (PS GRR, to 14 Dec 2027) and C-16-08 (PS, to 11 Nov 2027). Their bills scanned in
