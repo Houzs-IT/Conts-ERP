@@ -912,8 +912,15 @@ describe('computeMrp — every multi-row read is paged past PostgREST\'s 1000-ro
     products.push({ code: 'ZZ-LAST', name: 'Last', category: 'ACCESSORY' });
     const sb = fakeSb({ ...BASE_TABLES, mfg_products: products });
 
-    const res = await computeMrp(asSb(sb), opts);
+    const res = await computeMrp(asSb(sb), { ...opts, withCategories: true });
     expect(res.categories).toEqual(['ACCESSORY', 'BEDFRAME']);
+  });
+
+  test('product master: callers that do not ask for categories get none and skip the catalogue walk', async () => {
+    const sb = fakeSb({ ...BASE_TABLES, mfg_products: [{ code: 'P-1', name: 'P1', category: 'BEDFRAME' }] });
+
+    const res = await computeMrp(asSb(sb), opts);
+    expect(res.categories).toEqual([]);
   });
 });
 

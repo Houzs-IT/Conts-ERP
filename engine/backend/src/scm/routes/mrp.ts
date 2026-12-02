@@ -662,6 +662,8 @@ export async function computeMrp(
     /* With itemCodes: the lines the caller needs figures for. A code with no stock and no live PO line is then planned
        from these lines alone (see FOCUS below); their figures still equal the whole run's. */
     focusLineIds?: readonly string[] | null;
+    // Only the MRP page shows the category tabs; the walk reads every product, so other callers skip it.
+    withCategories?: boolean;
     stepTimer?: StepTimer;
   },
 ): Promise<MrpResult> {
@@ -721,7 +723,7 @@ export async function computeMrp(
   /* The category walk (section 2), the two warehouse masters (section 2) and the
      stock + PO-supply reads (sections 3 and 4). Each is byte-identical to the
      query that stood at its own site; only the moment it is ISSUED moved. */
-  const catRowsProm = eager(codeList != null
+  const catRowsProm = eager(codeList != null || !opts.withCategories
     ? Promise.resolve({ data: [] as Array<{ category: string | null }>, error: null })
     : paginateAll<{ category: string | null }>((from, to) =>
       scoped(sb.from('mfg_products').select('category')).order('id').range(from, to)));
@@ -2228,7 +2230,7 @@ mrp.get('/', async (c) => {
     }
     const leadBuffers = await loadLeadBuffers(c.env.DB);
     routeTimer.lap('lead-buffers');
-    const result = await computeMrp(sb, { catFilter, whFilter, includeUndated, companyId, leadBuffers, stepTimer: mrpTimer });
+    const result = await computeMrp(sb, { catFilter, whFilter, includeUndated, companyId, leadBuffers, withCategories: true, stepTimer: mrpTimer });
     routeTimer.lap('compute');
     c.header('Server-Timing', serverTimingHeader(routeTimer, mrpTimer));
     return c.json({ ...result, computedAt: new Date().toISOString(), stored: false });
