@@ -74,7 +74,7 @@ export async function refreshMrpSnapshot(
   stepTimer?: StepTimer,
 ): Promise<{ result: MrpResult; computedAt: string }> {
   const result = await computeMrp(sb, {
-    catFilter: null, whFilter: null, includeUndated: false, companyId, leadBuffers, stepTimer,
+    catFilter: null, whFilter: null, includeUndated: false, companyId, leadBuffers, withCategories: true, stepTimer,
   });
   // Pass the object straight through — PostgREST json-encodes it ONCE into the
   // jsonb column. Never JSON.stringify first (the jsonb double-encoding COE).

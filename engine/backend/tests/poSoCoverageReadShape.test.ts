@@ -279,7 +279,7 @@ describe('resolvePoSoCoveragePerSkuForPos — the answer, the cost and the overl
       purchase_order_item_allocations: 1, // mig 0235 links for the page's PO lines
       mfg_sales_order_items: 4,           // stored chain 2, MRP demand 1, DO-lock 1
       mfg_sales_orders: 2,                // stored validation, DO-lock validation
-      mfg_products: 2,                    // MRP category walk + by-code
+      mfg_products: 1,
       inventory_lots: 1,                  // delivered ledger
       inventory_lot_consumptions: 1,
       inventory_movements: 2,             // delivered ledger + MRP committed shipments
@@ -301,7 +301,7 @@ describe('resolvePoSoCoveragePerSkuForPos — the answer, the cost and the overl
       delivery_orders: 2,                 // DO-lock headers + MRP committed shipments
       delivery_return_items: 1,
     });
-    expect(db.totalReads()).toBe(29); // +1: raw materials of production orders. +1: the per-supplier lead override, loaded beside the base. -2: MRP's delivered read skips the SO lines and headers
+    expect(db.totalReads()).toBe(28); // +1: raw materials of production orders. +1: the per-supplier lead override, loaded beside the base. -2: MRP's delivered read skips the SO lines and headers
   });
 
   it('has the delivered ledger and the MRP engine in flight before the stored-origin chain validates its SOs', async () => {
