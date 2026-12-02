@@ -8,6 +8,7 @@ import { BETA, GLASS, TONES } from "./renovationBetaTheme";
 import { designLayer } from "./betaStageLayers";
 import { APPT_LABEL, currentStep, ds, progressByPerson, progressList, reportsOf, stage, status, designSteps, stepDone, type ApptKey, type BoardModel, type DesignProject, type Kind, type PersonRef, type Viewing } from "./renovationBetaBoard";
 import { rememberLastProject } from "./renovationBetaBoardApi";
+import { canSkipDesign } from "./BetaDesignPanel";
 import { BTN, BTN_MAIN, CondPill, INK_SOFT, MUTED, TOGGLE, TOGGLE_HEAD, useIsPhone } from "./BetaCalParts";
 
 const LIST = { listStyle: "none", margin: 0, padding: 0 } as const;
@@ -18,6 +19,7 @@ export interface ProgressActions {
   busy: boolean;
   onBook: (projectId: number, key: ApptKey) => void;
   onStart: (p: DesignProject, k: Kind) => void;
+  onSkip?: (project: DesignProject, stageKey: Kind) => void;
 }
 
 const APPT_OF_STEP: Readonly<Partial<Record<string, ApptKey>>> = { measure: "msr", carpentry: "cm", briefing: "sb" };
@@ -89,6 +91,7 @@ export function StepMenu({ id, m, p, stepKey, label, actions }: { id: string; m:
   const kind = KIND_OF_STEP[stepKey];
   let state: string;
   let button: ReactElement | null;
+  let skipButton: ReactElement | null = null;
   if (apptKey) {
     const booked = p.appts[apptKey];
     const isBooked = !!booked?.d;
@@ -100,6 +103,8 @@ export function StepMenu({ id, m, p, stepKey, label, actions }: { id: string; m:
     state = isStarted ? `${kind}D started` : isBlocked ? "Starts after 3D is approved" : `${kind}D not started`;
     if (isStarted) button = <button type="button" onClick={goToProject} style={MENU_BUTTON}>Open drawings</button>;
     else button = canWrite && !isBlocked ? <button type="button" disabled={busy} onClick={() => actions.onStart(p, kind)} style={MENU_MAIN}>Start {kind}D</button> : null;
+    const { onSkip } = actions;
+    if (onSkip && canSkipDesign(m, p, kind)) skipButton = <button type="button" disabled={busy} onClick={() => onSkip(p, kind)} style={MENU_BUTTON}>Skip {kind}D</button>;
   } else if (stepKey === "payment_2") {
     state = p.secondPaid ? "Received" : "Not received";
     button = null;
@@ -114,6 +119,7 @@ export function StepMenu({ id, m, p, stepKey, label, actions }: { id: string; m:
         <div style={{ fontSize: 12, color: MUTED }}>{state}</div>
       </div>
       {button}
+      {skipButton}
     </div>
   );
 }

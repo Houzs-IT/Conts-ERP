@@ -176,3 +176,26 @@ describe("Conts settings and My cases boxes", () => {
     }
   });
 });
+
+describe("Conts Design overrides area", () => {
+  const keys = (extra: Record<string, string>): string[] => {
+    const access = parseContsAccess(all("none", extra));
+    if (!access) throw new Error("the sign-on was refused");
+    return contsPermissions(access);
+  };
+
+  it("Edit or Full gives the design override key", () => {
+    expect(keys({ designOverride: "edit" })).toContain("projects.design.override");
+    expect(keys({ designOverride: "full" })).toContain("projects.design.override");
+  });
+
+  it("View, none or a sign-on without it gives no design override", () => {
+    expect(keys({ designOverride: "view" })).not.toContain("projects.design.override");
+    expect(keys({ designOverride: "none" })).not.toContain("projects.design.override");
+    expect(keys({})).not.toContain("projects.design.override");
+  });
+
+  it("Full on Projects alone never reaches the design override", () => {
+    expect(keys({ projects: "full" })).not.toContain("projects.design.override");
+  });
+});
