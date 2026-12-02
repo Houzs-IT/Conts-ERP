@@ -94,6 +94,7 @@ import { MobileLineRemark } from "./MobileLineRemark";
 import "./mobile.css";
 
 import { isFocLine } from '../vendor/scm/lib/foc-line';
+import { formLineOf, qtyText } from '../vendor/scm/lib/so-line-measure';
 /* Shapes are the subset of the /mfg-sales-orders/:docNo + /:docNo/payments
    responses the mobile detail screen reads. The backend camelCases nothing —
    these are the raw snake_case columns. */
@@ -192,6 +193,10 @@ type SoItem = {
   uom: string | null;
   qty: number | null;
   unit_price_sen: number | null;
+  /* A line sold by size (owner, 2 Dec 2026): shown as rate x size, e.g. RM 20.00 x 12.5 SQFT. */
+  measure?: string | number | null;
+  measure_uom?: string | null;
+  measure_rate_sen?: number | null;
   /* Per-line discount (mfg_sales_order_items.discount_sen). Desktop SO detail
      shows it in the "Disc" column; without it a discounted line silently hid the
      discount on mobile and an FOC line read "RM 0.00 ×qty" with no marker. */
@@ -1137,7 +1142,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
                     {/* Unit price × qty — the per-unit price was missing on mobile,
                         so a discounted / FOC line was indistinguishable from a
                         full-price one. */}
-                    <div className="money" style={{ fontSize: 11, color: "var(--mut)" }}>RM {rm(it.unit_price_sen ?? 0)} {"×"}{it.qty ?? 0}</div>
+                    <div className="money" style={{ fontSize: 11, color: "var(--mut)" }}>RM {rm(formLineOf(it).unitPriceSen)} {"×"}{qtyText(it)}</div>
                     {isFoc ? (
                       <span style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: ".3px", color: "#a16a2e", background: "#f6ecd9", border: "1px solid #e6d3ad", borderRadius: 5, padding: "1px 5px" }}>FOC</span>
                     ) : discountSen > 0 ? (

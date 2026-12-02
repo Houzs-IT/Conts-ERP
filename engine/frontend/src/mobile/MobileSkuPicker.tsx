@@ -40,6 +40,8 @@ export type PickedSku = {
   name: string;
   unitPriceSen: number;
   category: MfgCategory;
+  /* The SKU's unit; FT, SQFT and the like allow a decimal qty (owner, 2 Dec 2026). */
+  uom?: string | null;
 };
 
 export function MobileSkuPicker({
@@ -148,6 +150,7 @@ export function MobileSkuPicker({
                 name: p.name,
                 unitPriceSen: p.sell_price_sen ?? 0,
                 category: p.category,
+                uom: p.uom ?? null,
               });
               const isOn = multi && picked.some((x) => x.id === p.id);
               return (
