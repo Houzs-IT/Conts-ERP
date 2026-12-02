@@ -761,11 +761,14 @@ export const PurchaseOrderNew = () => {
         };
       });
     }
-    const mainCostByCode = new Map((skusWithMainCost.data ?? []).map((p) => [p.code, p.mainCostSen]));
+    const withMainByCode = new Map((skusWithMainCost.data ?? []).map((p) => [p.code, p]));
     return sortByText(skus).map((p) => {
-      const mainCostSen = mainCostByCode.get(p.code);
+      const withMain = withMainByCode.get(p.code);
+      const mainCostSen = withMain?.mainCostSen;
       return {
-        key: p.id, code: p.code, name: p.name, categoryLabel: mfgCategoryLabel(p.category), uom: p.uom ?? undefined,
+        // No supplier chosen yet: every supplier's SKU is shown and searched.
+        key: p.id, code: p.code, name: p.name, supplierSku: withMain?.supplierSkus?.join(' · ') || undefined,
+        categoryLabel: mfgCategoryLabel(p.category), uom: p.uom ?? undefined,
         priceLabel: mainCostSen == null ? undefined : fmtRm(mainCostSen, 'MYR'),
       };
     });

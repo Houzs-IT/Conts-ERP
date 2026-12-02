@@ -168,6 +168,8 @@ export type MfgProductRow = {
   mainSupplierName?: string | null;
   mainCostSen?: number | null;
   supplierCount?: number;
+  /** withMain only: every bound supplier's own SKU code for this item. */
+  supplierSkus?: string[];
   size_code?: string | null;
   size_label?: string | null;
   // HOUZS VENDOR — Products wave. These four are REQUIRED in the source row and

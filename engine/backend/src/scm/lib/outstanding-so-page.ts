@@ -49,6 +49,8 @@ export interface PickerLine {
   debtorName: string | null; ref: string | null; customerSoNo: string | null;
   projectId: number | null; projectCode: string | null; projectName: string | null;
   mainSupplierCode: string | null; mainSupplierName: string | null;
+  /** Each supplier's own code for this item, [supplier code, supplier SKU]: the search box matches them too. */
+  supplierSkus?: Array<[string, string]>;
 }
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -199,7 +201,9 @@ export function passesTopBar(l: PickerLine, page: OutstandingSoPageQuery): boole
   if (page.q) {
     const q = page.q.toLowerCase();
     const hay = [l.docNo, l.itemCode, l.description, l.debtorName, l.ref, l.customerSoNo, l.projectCode, l.projectName];
-    if (!hay.some((v) => v != null && v.toLowerCase().includes(q))) return false;
+    // With a supplier chosen, only that supplier's SKU counts; without one, any supplier's.
+    const skus = (l.supplierSkus ?? []).filter(([code]) => !page.supplier || code === page.supplier).map(([, sku]) => sku);
+    if (![...hay, ...skus].some((v) => v != null && v.toLowerCase().includes(q))) return false;
   }
   return true;
 }
@@ -330,7 +334,7 @@ interface IndexRow {
 }
 
 interface SupplierRef { code: string; name: string }
-interface Bind { item_code: string; supplier: SupplierRef | SupplierRef[] | null }
+interface Bind { item_code: string; supplier_sku: string | null; supplier: SupplierRef | SupplierRef[] | null }
 
 /**
  * The light list: every open SO line in scope, with its project and main supplier, filtered by what the database can
@@ -374,7 +378,7 @@ export async function readPickerLines(
         return (companyId == null ? query : query.eq('company_id', companyId)).order('id').range(from, to);
       },
     ),
-    readMfgProductBindings<Bind>(sb, { codes, companyId, select: 'item_code, is_main_supplier, supplier:suppliers(code, name)' }),
+    readMfgProductBindings<Bind>(sb, { codes, companyId, select: 'item_code, is_main_supplier, supplier_sku, supplier:suppliers(code, name)' }),
   ]);
   if (projects.error) return { lines: [], error: `projects: ${projects.error.message}` };
   if (binds.error) return { lines: [], error: `supplier bindings: ${binds.error.message}` };
@@ -383,9 +387,11 @@ export async function readPickerLines(
   for (const p of projects.data) projectById.set(Number(p.id), { code: p.code, name: p.name });
   // Bindings arrive main supplier first (readMfgProductBindings order), as the route reads them.
   const supplierByCode = new Map<string, SupplierRef>();
+  const skusByCode = new Map<string, Array<[string, string]>>();
   for (const b of binds.data) {
-    if (supplierByCode.has(b.item_code)) continue;
     const s = Array.isArray(b.supplier) ? b.supplier[0] : b.supplier;
+    if (s && b.supplier_sku) skusByCode.set(b.item_code, [...(skusByCode.get(b.item_code) ?? []), [s.code, b.supplier_sku]]);
+    if (supplierByCode.has(b.item_code)) continue;
     if (s) supplierByCode.set(b.item_code, s);
   }
 
@@ -403,6 +409,7 @@ export async function readPickerLines(
       projectId: r.so.project_id == null ? null : Number(r.so.project_id),
       projectCode: project?.code ?? null, projectName: project?.name ?? null,
       mainSupplierCode: supplier?.code ?? null, mainSupplierName: supplier?.name ?? null,
+      supplierSkus: skusByCode.get(r.item_code) ?? [],
     });
   }
   return { lines, error: null };

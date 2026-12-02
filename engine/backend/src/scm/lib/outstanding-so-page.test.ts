@@ -200,6 +200,13 @@ describe('top bar', () => {
     expect(passesTopBar(l, pageOf({ q: 'customer 1' }))).toBe(true);
     expect(passesTopBar(l, pageOf({ q: 'nothing' }))).toBe(false);
   });
+  test("search reads a supplier's own SKU, only the chosen supplier's when one is chosen", () => {
+    const l = line(0, { itemCode: 'AIB-0011', description: 'CORKSCREW', mainSupplierCode: 'SUP-A', supplierSkus: [['SUP-A', '40531549'], ['SUP-B', 'B-777']] });
+    expect(passesTopBar(l, pageOf({ q: '40531549' }))).toBe(true);
+    expect(passesTopBar(l, pageOf({ q: 'b-777' }))).toBe(true);
+    expect(passesTopBar(l, pageOf({ q: '40531549', supplier: 'SUP-A' }))).toBe(true);
+    expect(passesTopBar(l, pageOf({ q: 'B-777', supplier: 'SUP-A' }))).toBe(false);
+  });
   test('the date filter reads the field the screen picked', () => {
     const l = line(0);
     expect(passesTopBar(l, pageOf({ dateField: 'delivery', dateTo: '2026-11-30' }))).toBe(false);   // line date 12-01
@@ -269,12 +276,12 @@ describe('readPickerLines', () => {
         { id: 'b', doc_no: 'SO-1', item_code: 'RENO-PAINT', description: null, item_group: 'WORKS', qty: 1, po_qty_picked: 0, line_delivery_date: null, so: { ...head, project_id: null } },
       ],
       projects: [{ id: 9, code: 'KL48', name: 'KL 48 B-2' }],
-      supplier_material_bindings: [{ item_code: 'TV', supplier: { code: 'S1', name: 'Hisense' } }],
+      supplier_material_bindings: [{ item_code: 'TV', supplier_sku: 'HS-55', supplier: { code: 'S1', name: 'Hisense' } }],
     }, log);
     const res = await readPickerLines(sb, (q) => q, 1, { ...pageOf(), dateFrom: '2026-11-01' });
     expect(res.error).toBeNull();
     expect(res.lines).toEqual([expect.objectContaining({
-      id: 'a', qty: 2, poQtyPicked: 0, projectName: 'KL 48 B-2', mainSupplierCode: 'S1', mainSupplierName: 'Hisense', deliveryDate: '2026-11-20',
+      id: 'a', qty: 2, poQtyPicked: 0, projectName: 'KL 48 B-2', mainSupplierCode: 'S1', mainSupplierName: 'Hisense', supplierSkus: [['S1', 'HS-55']], deliveryDate: '2026-11-20',
     })]);
     expect(log).toContain('mfg_sales_order_items.not so.status in (CANCELLED,DRAFT,ON_HOLD)');
     expect(log).toContain('mfg_sales_order_items.not so.on_hold is true');

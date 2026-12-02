@@ -294,13 +294,13 @@ export const listMfgProductsHandler = async (c: AppContext) => {
     }
   }
   if (wantMain && products.length > 0) {
-    const { data: bindings, error: bErr } = await readMfgProductBindings<BindingForParty & { item_code: string }>(supabase, {
+    const { data: bindings, error: bErr } = await readMfgProductBindings<BindingForParty & { item_code: string; supplier_sku: string | null }>(supabase, {
       codes: products.map((p) => String(p.code)),
       companyId: activeCompanyId(c),
-      select: 'id, item_code, supplier_id, is_main_supplier, unit_price_sen',
+      select: 'id, item_code, supplier_id, is_main_supplier, unit_price_sen, supplier_sku',
     });
     if (!bErr) {
-      const byCode = new Map<string, BindingForParty[]>();
+      const byCode = new Map<string, Array<BindingForParty & { supplier_sku: string | null }>>();
       for (const b of bindings) byCode.set(b.item_code, [...(byCode.get(b.item_code) ?? []), b]);
       const supplierIds = [...new Set(bindings.map((b) => b.supplier_id))];
       const names = new Map<string, string>();
@@ -313,6 +313,8 @@ export const listMfgProductsHandler = async (c: AppContext) => {
         const list = byCode.get(String(p.code)) ?? [];
         const party = resolveDefaultParty(list);
         p.supplierCount = list.length;
+        // Every supplier's own code for the SKU, so the PO item picker finds it by a supplier's SKU.
+        p.supplierSkus = [...new Set(list.map((b) => b.supplier_sku).filter(Boolean))];
         p.mainSupplierId = party?.supplierId ?? null;
         p.mainSupplierName = party ? (names.get(party.supplierId) ?? null) : null;
         if (seeCost) p.mainCostSen = party?.unitPriceSen ?? null;
