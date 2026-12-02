@@ -1,3 +1,8 @@
+-- APPLIED to production on 2 Dec 2026 as migration 0423 (migrate-production.yml, --only=0423). Kept here, not in
+-- migrations-pg: a one-off fix adding two production reservations; public.pos_migrations keeps its row. Checked after:
+-- A-31-05 has HMXZXTKX9C (net RM 428.69) and HMBF8ZEYCE (net RM 245.12), and the November Airbnb reconciliation finds
+-- both (no longer "Not found").
+
 -- 0423_nov_income_a3105_missing: one-off data fix of November 2026 income, chew 2 Dec 2026 ("好，补进系统").
 -- Two Airbnb stays of ASTRUM A-31-05 (listing "Japandi Serenity #4 stops to KLCC") are not in Property OS:
 --   - HostPlatform never sent them;
