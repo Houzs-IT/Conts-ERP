@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import PageHeader from '../components/PageHeader';
 import { Button } from '../components/Button';
@@ -8,6 +8,7 @@ import { Select } from '../components/Select';
 import { NumberInput } from '../components/inputs';
 import { Drawer } from '../components/Dialog';
 import { EmptyState } from '../components/States';
+import { StickyScrollbar } from '../components/StickyScrollbar';
 import Icon from '../components/Icon';
 import { TableSkeleton } from '../components/DataState';
 import { useApi } from '../lib/useApi';
@@ -170,6 +171,7 @@ export default function OwnerOverallReportPage() {
   const wide = useMedia('(min-width: 1600px)');
   const phone = useMedia('(max-width: 639.98px)');
   const [panelTop, setPanelTop] = useState(0);
+  const tableBox = useRef<HTMLDivElement>(null);
 
   const setLevel = useCallback((l: Level) => {
     setLevelState(l);
@@ -588,11 +590,13 @@ export default function OwnerOverallReportPage() {
       {/* The table fills the screen below the tiles and scrolls on its own, and keeps at least about 12 rows (chew,
           13 Nov 2026: 3 rows was too small): 680px, or the screen below the top bar when that is less, so the whole table
           and its scroll bar still fit. On a shorter screen the page scrolls (the tiles go up), and a scroll that reaches
-          the table's top or end carries on to the page. A phone scrolls the page. */}
+          the table's top or end carries on to the page. A phone scrolls the page. While the table's own left-right bar
+          is below the fold, a copy of it stays at the bottom of the screen (chew, 2 Dec 2026). */}
       {phone && <div className="overflow-hidden rounded-card border border-solid border-line bg-card">{body}</div>}
-      <div hidden={phone} className="max-md:h-[72vh] max-md:shrink-0 md:flex-1 md:min-h-[min(680px,calc(100vh-130px))] overflow-auto overscroll-x-contain rounded-card border border-solid border-line bg-card" data-keep-scroll="owner-overall">
+      <div ref={tableBox} hidden={phone} className="max-md:h-[72vh] max-md:shrink-0 md:flex-1 md:min-h-[min(680px,calc(100vh-130px))] overflow-auto overscroll-x-contain rounded-card border border-solid border-line bg-card" data-keep-scroll="owner-overall">
         {phone ? null : body}
       </div>
+      {!phone && <StickyScrollbar target={tableBox} />}
       {panel && (
         <aside aria-labelledby="owner-overall-unit" className="fixed right-0 bottom-0 z-[20] bg-card [border-left:1px_solid_var(--color-line)] shadow-[var(--shadow-overlay)]"
           style={{ top: panelTop, width: PANEL }}>
