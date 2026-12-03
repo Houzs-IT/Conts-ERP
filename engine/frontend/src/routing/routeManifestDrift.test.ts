@@ -101,7 +101,7 @@ describe("executable route contract", () => {
     // 207 since 2026-11-21: +1 /scm/ap-invoices/duplicates, +2 /scm/finance/menu and /scm/finance/rules, +2 /scm/payment-listing and /scm/unmatched-payments (Houzs ports).
     // 208 since 2026-11-25 (Conts): +1 /scm/commission (sales commission), +1 /scm/purchase-orders/from-production (missed on 24 Nov).
     // 209 since 2026-11-25 (Conts): +1 /scm/my-commission (each person's own commission).
-    expect(STAFF_ROUTE_PATTERNS).toHaveLength(209);
+    expect(STAFF_ROUTE_PATTERNS).toHaveLength(210);
     expect(new Set(STAFF_ROUTE_PATTERNS).size).toBe(STAFF_ROUTE_PATTERNS.length);
     expect([...STAFF_ROUTE_PATTERNS].sort()).toEqual([...appPages].sort());
   });
@@ -158,7 +158,7 @@ describe("executable route contract", () => {
     // 216 since 2026-11-21: +1 duplicates, +2 Finance To do, +2 Payment listing and Unmatched payments.
     // 218 since 2026-11-25: +1 /scm/commission, +1 /scm/purchase-orders/from-production.
     // 219 since 2026-11-25: +1 /scm/my-commission.
-    expect(ROUTE_CONTRACT).toHaveLength(225);
+    expect(ROUTE_CONTRACT).toHaveLength(226);
   });
 
   it("keeps every desktop nav destination on a live staff route", () => {
