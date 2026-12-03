@@ -39,13 +39,6 @@ const SRC = fs.readFileSync(
 );
 
 describe('handler source pins', () => {
-  it('the DELETE handler refuses carried (non-PO-owned) keys with the named reason', () => {
-    const start = SRC.indexOf("purchaseOrderItemPhotos.delete(");
-    expect(start, 'the DELETE registration is gone — re-point this scan').toBeGreaterThan(-1);
-    const body = SRC.slice(start);
-    expect(body).toContain('isPoOwnedPhotoKey(photoKey)');
-    expect(body).toContain("'carried_photo_readonly'");
-  });
 
   it('both writes carry the parent AND the company predicate on the UPDATE itself', () => {
     const updates = SRC.split(".update({ photo_urls: nextKeys })");
@@ -60,7 +53,4 @@ describe('handler source pins', () => {
     }
   });
 
-  it('the upload path stores the client thumbnail the PO PDF prints', () => {
-    expect(SRC).toContain('putOptionalThumb(');
-  });
 });

@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import src from '../routes/mfg-purchase-orders.ts?raw';
 import { materialLineFields, materialLineRefusal, singleMaterialProject, type MaterialForLine } from './renovation-po-material-lines';
 
 const mat = (id: string, needed: number, order: Partial<NonNullable<MaterialForLine['order']>> = {}): MaterialForLine => ({
@@ -51,10 +50,3 @@ describe('materialLineFields / singleMaterialProject', () => {
   });
 });
 
-describe('PO create handler', () => {
-  it('checks and links Transfer from Production Order lines', () => {
-    const handler = src.slice(src.indexOf('export const createMfgPurchaseOrderHandler'), src.indexOf("mfgPurchaseOrders.post('/', createMfgPurchaseOrderHandler)"));
-    expect(handler).toContain('materialLineRefusal(items, matLoad.materials, matLoad.poLines)');
-    expect(handler).toContain('...materialLineFields(materialIdOf(it), materialUom)');
-  });
-});

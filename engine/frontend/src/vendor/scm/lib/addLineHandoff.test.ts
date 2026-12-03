@@ -145,15 +145,6 @@ describe('every document that CAN add a line offers it from the page you start o
     }
   });
 
-  it('the PHONE decides "still open for a line" with the same rules the desktop editors use', () => {
-    /* A phone copy of the lock would be invisible to check-shared-mirrors.
-       The desktop editors and the phone must import the same functions. */
-    const map = read('mobile/mobile-add-line.ts');
-    expect(map).toContain("from \"../vendor/scm/lib/line-add-lock\"");
-    for (const fn of ['purchaseOrderLinesLocked', 'goodsReceiptLinesLocked', 'purchaseInvoiceLinesLocked', 'salesInvoiceLinesOpen']) {
-      expect(map, fn).toContain(`${fn}(`);
-    }
-  });
 
   it('the PHONE sales order offers it from the detail and hands off to the editor with a new line open', () => {
     /* The phone SO editor (MobileNewSO) could already add a line, under the

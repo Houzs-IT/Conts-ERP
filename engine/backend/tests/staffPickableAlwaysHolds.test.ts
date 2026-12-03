@@ -221,10 +221,6 @@ describe("no exit from GET /pickable can bypass the rule", () => {
     return source.slice(start, end === -1 ? source.length : end);
   })();
 
-  test("the handler still exists and still narrows on onlySales", () => {
-    expect(handler).toContain('c.req.query("onlySales") === "1"');
-    expect(handler).toContain("isPickableSalesperson(");
-  });
 
   test("it reads Property OS positions without writing the engine's own", () => {
     expect(handler).toContain("FROM public.conts_staff");

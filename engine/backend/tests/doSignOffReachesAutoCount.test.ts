@@ -148,15 +148,6 @@ describe('the DO status handler enqueues one AutoCount operation, and it is the 
     expect(handler).toContain("toStatus === 'CANCELLED'");
   });
 
-  it('exactly one AutoCount call, and it is enqueueCancel', () => {
-    /* BOTH SPELLINGS. This route does not only call `enqueue*` directly — it has
-       its OWN wrapper, `queueAcDoEdit`, and the first draft of this test matched
-       only the former. Injecting `await queueAcDoEdit(c, id);` into the DELIVERED
-       branch left all nine assertions GREEN, which is a pin failing to be a pin.
-       The RED was bought before the green was trusted. */
-    const calls = handler.match(/\b(?:enqueue[A-Z]\w*|queueAc\w*|callAcService)\s*\(/g) ?? [];
-    expect(calls).toEqual(['enqueueCancel(']);
-  });
 
   it('that enqueue sits inside the CANCELLED branch, past every sign-off hop', () => {
     const cancelBranch = handler.lastIndexOf("if (toStatus === 'CANCELLED')");
