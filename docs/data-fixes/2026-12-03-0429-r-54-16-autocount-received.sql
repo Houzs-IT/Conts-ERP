@@ -1,3 +1,9 @@
+-- APPLIED to production on 3 Dec 2026 as migration 0429 (migrate-production.yml, --only=0429). Kept here, not in
+-- migrations-pg: a one-off fix of a production row; public.pos_migrations keeps its row. Checked after:
+-- reno_so_contracts.autocount_received_sen of TC-SO-2611-046 is 1,139,940; the SO list view reads RM 18,999.00 paid,
+-- balance 0; the order's page shows "RM 18,999.00 - RM 11,399.40 paid before go-live", Balance RM 0.00, PAID. The
+-- 17 Nov payment (RM 6,649.65) still waits for finance to confirm its receipt (TC-DraftOR-2611-053).
+
 -- REVERSAL: update scm.reno_so_contracts set autocount_received_sen = null where so_doc_no = 'TC-SO-2611-046';
 --
 -- 0429_r_54_16_autocount_received: what AutoCount collected on ASTRUM R-54-16 (TC-SO-2611-046, TEO SENG FOOK) before
