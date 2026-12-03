@@ -9,8 +9,8 @@
  *     gated on service_cases.write, and "send back again" genuinely REOPENS a
  *     completed case by clearing closed_at + the current-trip columns.
  *
- * The numbering is unit-tested for real; the wiring is source-anchored (same
- * style as acNotSentWiring.test.ts) because there is no DB in this suite. */
+ * The numbering is unit-tested for real; the wiring is source-anchored
+ * because there is no DB in this suite. */
 import { describe, expect, test } from 'vitest';
 import { nextSupplierReturnRoundNo } from '../src/services/assrSupplierReturns';
 import routeRaw from '../src/routes/assr.ts?raw';

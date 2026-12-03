@@ -8,10 +8,9 @@
    was answered with 42703 — and 42703 fails the WHOLE statement, not the one
    column. An audit that cannot run is not a quieter audit.
 
-   WHY THIS AND NOT tests/soDatePairWiring.test.ts. That file already forbids
-   the retired name, over a HAND-LISTED set of five src/ files, because the
-   backend vitest suite runs in workerd and has no filesystem: it can only check
-   files somebody remembered to add. This walks the directory, so a script
+   WHY A DIRECTORY WALK. The backend vitest suite runs in workerd and has no
+   filesystem, so a check there can only cover files somebody remembered to
+   list. This walks the directory, so a script
    written tomorrow is covered by existing code. node:test with no dependencies,
    run by `npm run test:scale-contract`.
 
@@ -50,8 +49,7 @@ const REGISTRY = path.join("lib", "vocabulary.mjs");
 const CATALOGUE = path.join("lib", "drift-catalogue.mjs");
 const MAY_DECLARE = new Set([DECLARATION, REGISTRY, CATALOGUE]);
 
-/* Source with comments removed, character-identical to the helper
- *  tests/soDatePairWiring.test.ts uses for the same job. A name that appears
+/* Source with comments removed. A name that appears
  *  only in a comment is a note about history, not a query. Trailing `//`
  *  comments are deliberately NOT stripped — leaving them in only makes this
  *  stricter, and a column name parked at the end of a line of code is the one

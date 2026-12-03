@@ -7,8 +7,7 @@
  *
  * What is pinned here: this file and the server's copy are the same bytes;
  * stages.ts hands the screens THIS list rather than a copy; and the desktop
- * select says so when a save is refused. The server's own files are pinned by
- * backend/tests/assrSubStatusOneHome.test.ts.
+ * select says so when a save is refused.
  */
 
 import { readFileSync } from 'node:fs';

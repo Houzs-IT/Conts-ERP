@@ -587,11 +587,6 @@ describe('the outcome vocabulary is complete and matches its catalogue', () => {
     }
   });
 
-  /* The catalogue file itself is pinned against these keys by
-     backend/tests/autocountSyncReasonsCatalogue.test.ts — it lives there because
-     reading a file needs node:fs, which backend/tsconfig.json deliberately does
-     not type for src/ (its `types` is workers-types only). */
-
   test('acRowIsRequeueable never offers a button on a row the ladder refuses structurally', () => {
     /* The pure hint and the real gate are two files, so they are pinned
        together: wherever the button would appear, the ladder must not answer
