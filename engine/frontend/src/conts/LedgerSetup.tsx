@@ -30,6 +30,7 @@ import { EverydayExpense } from "./EverydayExpense";
 import { ProjectLimitSettings } from "./ProjectLimitSettings";
 import { SubDepartments } from "./SubDepartments";
 import { RenovationOpening } from "./RenovationOpening";
+import { AutocountContract } from "./AutocountContract";
 import { OpeningDeposits } from "./OpeningDeposits";
 
 const isClearingCode = (code: string): boolean => /^32[67]-/.test(code);
@@ -84,6 +85,8 @@ export function LedgerSetup() {
           {q.isSuccess && <OpeningBalances canSave={canSave} ledgerStartDate={q.data.ledgerStartDate} />}
           {/* Renovation contracts signed before the books start: their accounts and what AutoCount invoiced (plan Task 8). */}
           {q.isSuccess && <RenovationOpening canSave={canSave} ledgerStartDate={q.data.ledgerStartDate} />}
+          {/* A contract AutoCount booked that was entered again after go-live: handed back to AutoCount's figures (chew, 3 Dec 2026). */}
+          {q.isSuccess && <AutocountContract canSave={canSave} />}
           {q.isSuccess && <OpeningDeposits canSave={canSave} ledgerStartDate={q.data.ledgerStartDate} />}
         </>
       )}
