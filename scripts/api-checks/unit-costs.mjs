@@ -9,7 +9,8 @@
 //   5. a bill without a date is refused; operations staff cannot charge cleans
 //   6. with DB_URL set: a clean the owner workbook charged on its own day (a cleaning cost with no job) and closed the
 //      next month is not listed and never charged again, by clean-charges or by finishing it late; a clean closed late
-//      with no charge anywhere is still listed and charged (3 Dec 2026: 68 October cleans closed on 2 Nov)
+//      with no charge anywhere is still listed and charged (3 Dec 2026: 68 October cleans closed on 2 Nov); Cleaning >
+//      Pay by unit (GET /api/housekeeping/pay `units`) counts these cleans in the month of their own day, not this one
 //
 // Run against a throwaway database (scripts/ci-api-db.mjs, or any local copy of it) and a local server:
 //   npm run dev:os  (SESSION_SECRET=smoke-test-secret-not-real-0123456789), then
@@ -186,6 +187,12 @@ if (DB_URL) {
   // The workbook recorded each clean as a cleaning cost with no job, dated on the clean's own day; 68 October jobs were
   // only closed on 2 Nov, so November listed them as uncharged and "Charge" dated them 2 Nov: a second charge.
   const stamp = Date.now(), closedOn = `${thisMonth}-01`, closedAt = `${closedOn}T10:00:00+08:00`;
+  // Cleaning > Pay by unit: the unit's Basic and Deep jobs of a month, before this step adds its three cleans.
+  const payJobs = async month => {
+    const u = ((await call('GET', `/api/housekeeping/pay?month=${month}`)).json?.units ?? []).find(x => x.unitId === unit.id);
+    return (u?.basic.jobs ?? 0) + (u?.deep.jobs ?? 0);
+  };
+  const payBefore = { last: await payJobs(lastMonth), now: await payJobs(thisMonth) };
   const workbookClean = (day, n) => db(`INSERT INTO expenses (id, unit_id, category, description, amount, currency, incurred_on, charge_to, created_at)
     VALUES ($1, $2, 'cleaning', 'Basic clean', 8000, 'MYR', $3, 'owner', now())`, `wb-check-clean-${stamp}-${n}`, unit.id, day);
   const clean6 = (id, day, state, completedAt) => db(`INSERT INTO tasks (id, unit_id, kind, state, title, scheduled_for, completed_at, requires_photo, created_at, updated_at)
@@ -215,5 +222,11 @@ if (DB_URL) {
   check('finishing a clean the workbook charged, a month late, charges nothing',
     r.status === 200 && r.json?.cost?.created === false && r.json.cost.reason === 'a clean is already charged on this unit on the day of this clean', r.text);
   check('and it has no charge of its own', (await db(`SELECT id FROM expenses WHERE task_id = $1`, late)).length === 0);
+
+  // Pay by unit counts a clean on its own day, however late it was marked done (chew, 3 Dec 2026: MK2-27-16's 30 Oct
+  // clean, marked done on 2 Nov, counted 12 in November's Pay against 11 on the jobs list and the owner statement).
+  const payAfter = { last: await payJobs(lastMonth), now: await payJobs(thisMonth) };
+  check('pay by unit: the three cleans of last month closed this month count in last month', payAfter.last - payBefore.last === 3, JSON.stringify({ payBefore, payAfter }));
+  check('pay by unit: and not in this month, the month they were closed', payAfter.now === payBefore.now, JSON.stringify({ payBefore, payAfter }));
 }
 done();
