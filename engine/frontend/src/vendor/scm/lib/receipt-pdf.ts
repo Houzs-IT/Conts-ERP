@@ -5,7 +5,8 @@
 //
 // One page, the shop-counter shape: the letterhead with OFFICIAL RECEIPT, the
 // OR number and date on the right; RECEIVED FROM (the name, and the address,
-// phone and e-mail when the caller has them) beside PAYMENT DETAILS (method,
+// phone and e-mail when the caller has them; a The Conts receipt prints no
+// phone) beside PAYMENT DETAILS (method,
 // paid on, the sales order, who confirmed the money and when — or that the
 // cash was received at the counter); one line `Payment for sales order <SO>`
 // with its amount; AMOUNT RECEIVED over a double rule; the amount in words
@@ -159,7 +160,8 @@ function renderReceiptInto(doc: JsPdf, autoTable: AutoTable, r: ReceiptPdfData, 
       rows: [
         ['Name', r.customer_name || '—'],
         ...(r.address_lines ?? []).map((line, i): [string, string] => [i === 0 ? 'Address' : ' ', line]),
-        ['Phone', r.phone ?? null],
+        /* No phone on a The Conts receipt (chew, 3 Dec 2026); other brands keep it. */
+        ['Phone', isTheContsReceipt(r) ? null : r.phone ?? null],
         ['Email', r.email ?? null],
       ],
     },

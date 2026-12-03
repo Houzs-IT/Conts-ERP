@@ -204,6 +204,23 @@ describe('a The Conts receipt prints the approval code as Ref No. (chew, 3 Dec 2
   });
 });
 
+describe('a The Conts receipt prints no phone (chew, 3 Dec 2026)', () => {
+  test('The Conts: no Phone line under RECEIVED FROM; the name and address still print', async () => {
+    const { draws } = await render({ branding: 'The Conts', phone: '012-345 6789', address_lines: ['12 Jalan Satu'] });
+    expect(has(draws, '012-345 6789')).toBe(false);
+    expect(draws.some((d) => d.text === 'Phone')).toBe(false);
+    expect(has(draws, 'Larding Chen')).toBe(true);
+    expect(has(draws, '12 Jalan Satu')).toBe(true);
+  });
+
+  test('another brand, or none, keeps the phone', async () => {
+    for (const branding of ['Dream Crafter', null]) {
+      const { draws } = await render({ branding, phone: '012-345 6789' });
+      expect(has(draws, '012-345 6789')).toBe(true);
+    }
+  });
+});
+
 describe('receiptFileName', () => {
   test('a renovation receipt is named by its building, unit and instalment, without the percent', async () => {
     const { receiptFileName } = await import('./receipt-pdf');
