@@ -39,6 +39,7 @@
 import { prorate, nightsInWindow, daysInMonth, monthEndExclusive, NET_INCOME_FROM } from './revenue';
 import { modelOf, isTenancy, type RevenueModel } from './revenueModel';
 import { DEDUCTION_TERMS } from '../../src/lib/statementTerms';
+import type { StayPiece } from '../../src/lib/ownerOverall';
 import { COST_STAGES, costStageOf, type CostStage, type Stage } from './stageLocks';
 
 export type Query = <T = any>(sql: string, ...args: unknown[]) => Promise<T[]>;
@@ -273,8 +274,9 @@ export interface UnitMonth {
   /** The stays counted at RM 0 because no money is recorded on them (owner, 24 Nov 2026: staff enter it from the checks). */
   unpaidStays: Array<{ id: string; checkIn: string; checkOut: string; nights: number; guestName: string | null }>;
   /** Each stay with nights in the month and its part of `gross`, whatever the basis (the Unit report's drawer lists them,
-   *  chew 3 Dec 2026). A long-term let has none: its income is the rent. */
-  stayIncome: Array<{ id: string; checkIn: string; checkOut: string; guestName: string | null; channel: string; nights: number; amount: number }>;
+   *  chew 3 Dec 2026). A long-term let has none: its income is the rent. `pieces`: the payments the part is worked out
+   *  from that have nights in the month and money on them (the drawer shows the sum on a stay the month cuts). */
+  stayIncome: Array<{ id: string; checkIn: string; checkOut: string; guestName: string | null; channel: string; nights: number; amount: number; pieces: StayPiece[] }>;
 }
 
 const ymd = (d: string) => d.slice(0, 10);
@@ -330,8 +332,9 @@ export function computeUnitMonth(month: string, unit: UnitRow, terms: Terms, sta
     // Each payment piece is split by night over the nights it covers, so a long stay paid in monthly instalments is
     // credited to each month by its own instalment rather than by the stay's average night.
     const parts = stayIncomeParts(s, month);
-    const exact = parts.reduce((sum, p) => sum + prorate(p.amount, nightsInWindow(p.check_in, p.check_out, start, endEx), nightsInWindow(p.check_in, p.check_out, p.check_in, p.check_out)), 0);
-    return { s, n, exact, paid: parts.reduce((sum, p) => sum + p.amount, 0) };
+    const pieces: StayPiece[] = parts.map(p => ({ amount: p.amount, nights: nightsInWindow(p.check_in, p.check_out, start, endEx), of: nightsInWindow(p.check_in, p.check_out, p.check_in, p.check_out) }));
+    const exact = pieces.reduce((sum, p) => sum + prorate(p.amount, p.nights, p.of), 0);
+    return { s, n, exact, paid: parts.reduce((sum, p) => sum + p.amount, 0), pieces: pieces.filter(p => p.nights > 0 && p.of > 0 && p.amount !== 0) };
   }).filter(x => x.n > 0).sort((a, b) => a.s.check_in.localeCompare(b.s.check_in));
   const nights = mine.reduce((n, x) => n + x.n, 0);
   // Long-term let: the month's rent, for the days of the month the tenancy covers (as locked, when the income is).
@@ -487,7 +490,7 @@ export function computeUnitMonth(month: string, unit: UnitRow, terms: Terms, sta
     payoutBeforeAdjustments, adjustmentsTotal, netPayout: payoutBeforeAdjustments + adjustmentsTotal,
     lines, adjustmentIds: mineAdj.map(a => a.id), warnings,
     unpaidStays: unpaid.map(x => ({ id: x.s.id, checkIn: x.s.check_in, checkOut: x.s.check_out, nights: x.n, guestName: x.s.guest_name })),
-    stayIncome: mine.map((x, i) => ({ id: x.s.id, checkIn: ymd(x.s.check_in), checkOut: ymd(x.s.check_out), guestName: x.s.guest_name, channel: x.s.channel, nights: x.n, amount: floors[i] })),
+    stayIncome: mine.map((x, i) => ({ id: x.s.id, checkIn: ymd(x.s.check_in), checkOut: ymd(x.s.check_out), guestName: x.s.guest_name, channel: x.s.channel, nights: x.n, amount: floors[i], pieces: x.pieces })),
     stageCosts, miscCharge: { amount: misc, exact: miscExact, occupancy: miscOccupancy },
   };
 }

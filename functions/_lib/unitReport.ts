@@ -97,10 +97,12 @@ export function reportItems(f: UnitMonth, m: UnitMonth, rentIn: number, miscMont
     items.income.push({ on: rent.occurredOn, label: text.charAt(0).toUpperCase() + text.slice(1), amount: rent.amount });
   }
   for (const s of f.stayIncome) {
-    const all = nightsBetween(s.checkIn, s.checkOut);
-    const nights = s.nights === all ? `${s.nights} ${s.nights === 1 ? 'night' : 'nights'}` : `${s.nights} of ${all} nights`;
+    const all = nightsBetween(s.checkIn, s.checkOut), cut = s.nights !== all;
+    const nights = cut ? `${s.nights} of ${all} nights` : `${s.nights} ${s.nights === 1 ? 'night' : 'nights'}`;
+    // A stay the month cuts shows what its part is worked out from: its whole amount and nights (chew, 3 Dec 2026).
     items.income.push({ on: s.checkIn, to: s.checkOut, label: s.guestName || 'Guest',
-      note: `${nights} · ${(CHANNEL_LABEL as Record<string, string>)[s.channel] ?? s.channel}`, amount: s.amount });
+      note: `${nights} · ${(CHANNEL_LABEL as Record<string, string>)[s.channel] ?? s.channel}`, amount: s.amount,
+      ...(cut && s.pieces.length ? { pieces: s.pieces } : {}) });
   }
   if (rentIn) items.income.push({ on: `${f.month}-01`, label: 'Rent from the tenant', note: 'rent to rent', amount: rentIn });
   const costs = Object.values(f.stageCosts).flat().sort((a, b) => a.incurred_on.localeCompare(b.incurred_on));
