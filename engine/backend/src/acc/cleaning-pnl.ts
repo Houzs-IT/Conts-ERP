@@ -14,14 +14,16 @@
 // a gap never shows as profit.
 //
 // The Cleaning team's costs: the month's posted expense lines tagged to the Cleaning sub-department, counted as Spending
-// by department counts them (acc/sub-department-spend.ts). Income lines are not read: an outside client's invoice books
-// its income to the ledger, and its clean already counts it here. Cleaners' pay comes from the cleans, so a voucher
-// paying cleaners that is tagged to Cleaning would count that pay twice.
+// by department counts them (acc/sub-department-spend.ts), and the laundry left under Rental (general). chew, 3 Dec
+// 2026: "要算cleaning part". AutoCount's monthly laundry journal (670-0020 LAUNDRY EXPENSE) carries no team, so it sits
+// under Rental (general). Laundry tagged to another team, or on the renovation side, stays out. Income lines are not
+// read: an outside client's invoice books its income to the ledger, and its clean already counts it here. Cleaners'
+// pay comes from the cleans, so a voucher paying cleaners that is tagged to Cleaning would count that pay twice.
 //
 // Profit = the company's share − the team's costs.
 //
 // Checks, none of them counted: cleans with no price, cleans with no cleaner's pay, owners' cleans not charged to the
-// owner yet (counted at their price), and the month's expense lines on a cleaning or laundry account left under Rental
+// owner yet (counted at their price), and the month's other expense lines on a cleaning account left under Rental
 // (general) instead of Cleaning.
 // ----------------------------------------------------------------------------
 
@@ -41,6 +43,8 @@ export const KIND_LABEL: Record<string, string> = { turnover: 'Basic clean', dee
 const KIND_ORDER = ['turnover', 'deep_clean', 'light_clean'];
 /** An account whose name says cleaning or laundry: its lines left under Rental (general) are shown to finance. */
 export const CLEANING_ACCOUNT = /clean|laundr|linen/i;
+/** A laundry account: its lines left under Rental (general) count as the Cleaning team's (chew, 3 Dec 2026). */
+export const LAUNDRY_ACCOUNT = /laundr|linen/i;
 
 /** A finished clean as public.conts_cleaning_jobs gives it. Money in sen. */
 export type CleanJob = {
@@ -48,7 +52,8 @@ export type CleanJob = {
   amount: number | null; cleaner_pay: number | null; billed_sen: number | null; owner_charged: number | null; invoiced: number | null;
 };
 export type CleanRow = { who: 'owner' | 'outside'; kind: string; label: string; cleans: number; chargedSen: number; cleanerPaySen: number; companySen: number };
-export type CostLine = { jeNo: string; date: string; source: string; accountCode: string; accountName: string; amountSen: number; notes: string | null };
+/** underGeneral: laundry left under Rental (general), counted as the team's. */
+export type CostLine = { jeNo: string; date: string; source: string; accountCode: string; accountName: string; amountSen: number; notes: string | null; underGeneral?: boolean };
 export type CleaningPnl = {
   month: string; from: string; to: string;
   rows: CleanRow[];
@@ -107,7 +112,8 @@ export function splitCleans(jobs: readonly CleanJob[]): Pick<CleaningPnl, 'rows'
 export const cleaningTeam = (list: readonly SubDepartment[]): SubDepartment | null =>
   list.filter((s) => s.department === 'rental' && !s.fixedKey && /\bclean/i.test(s.name)).sort((a, b) => Number(b.active) - Number(a.active) || a.sort - b.sort)[0] ?? null;
 
-/** The Cleaning team's expense lines in [from, to], and the cleaning or laundry lines left under Rental (general). */
+/** The Cleaning team's expense lines in [from, to] with the laundry left under Rental (general), and the other
+ *  cleaning lines left there. With no Cleaning team, the laundry is only listed too. */
 async function teamCosts(sb: any, companyId: number, from: string, to: string): Promise<{ team: CleaningPnl['team']; elsewhere: CleaningPnl['checks']['elsewhere'] }> {
   const loaded = await loadSubDepartments(sb, companyId);
   if (!loaded.ok) throw new Error(`cleaning P&L: ${loaded.error}`);
@@ -127,8 +133,10 @@ async function teamCosts(sb: any, companyId: number, from: string, to: string): 
       accountCode: String(l.account_code), accountName: t.name, amountSen, notes: l.notes ?? null,
     };
     const sub = l.sub_department_id ? String(l.sub_department_id) : null;
+    const underGeneral = l.department === 'rental' && (!sub || sub === general?.id);
     if (team && sub === team.id) mine.push(line);
-    else if (l.department === 'rental' && (!sub || sub === general?.id) && CLEANING_ACCOUNT.test(t.name)) elsewhere.push(line);
+    else if (team && underGeneral && LAUNDRY_ACCOUNT.test(t.name)) mine.push({ ...line, underGeneral: true });
+    else if (underGeneral && CLEANING_ACCOUNT.test(t.name)) elsewhere.push(line);
   }
   const byDate = (a: CostLine, b: CostLine) => a.date.localeCompare(b.date) || a.jeNo.localeCompare(b.jeNo);
   const accounts = new Map<string, { accountCode: string; accountName: string; amountSen: number }>();
