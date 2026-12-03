@@ -83,8 +83,7 @@ describe("operator-zero wiring", () => {
      frontend/src/vendor/scm/lib/zeroPriceClaim.ts, because SO CREATE and the
      whole mobile surface needed to make it too and had no way to. The rule is
      unchanged (claim only AT zero) and the assertion follows it to its new
-     home; WHERE each surface calls it is pinned in the frontend's own
-     zeroPriceClaimWiring.test.ts. */
+     home. */
   test('the RM 0 claim is made only AT zero, from ONE shared helper', () => {
     expect(CLAIM).toMatch(/unitPriceSen === 0 && authored \? \{ zeroPriceIntended: true \} : \{\}/);
     expect(EDITOR).not.toMatch(/const zeroPriceClaim\s*=/);

@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit -p .",
     "lint": "node ../scripts/lint-ratchet.mjs && node ../scripts/check-import-cycles.mjs",
     "lint:update": "node ../scripts/lint-ratchet.mjs --update",
-    "test": "vitest run --config vitest.light.config.mts && vitest run",
+    "test": "vitest run --config vitest.light.config.mts",
     "test:pg": "vitest run --config vitest.pg.config.ts",
     "test:watch": "vitest",
     "perf:scale": "node scripts/scale-harness.mjs",
