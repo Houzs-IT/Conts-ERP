@@ -11,7 +11,7 @@ import { useAuth } from "../../auth/AuthContext";
 import { CreateRenovationPanel } from "../projects/renovation/CreateRenovationPanel";
 import { money } from "../projects/renovation/renovationModel";
 import { BANDS, BETA, GLASS, TONES, betaDueTone, betaTagTone } from "./renovationBetaTheme";
-import { buildModel, designSteps, filterCounts, homeCounts, homeList, homeRow, shortLeft, VARIANTS_FILTER, type BoardModel, type ConditionWord, type HomeFilter, type HomeRow } from "./renovationBetaBoard";
+import { buildModel, designSteps, flowStepsOf, filterCounts, homeCounts, homeList, homeRow, shortLeft, VARIANTS_FILTER, type BoardModel, type ConditionWord, type HomeFilter, type HomeRow } from "./renovationBetaBoard";
 import { HOME_SORTS, keepOrder, onBrandList, matchesSearch, orderOf, sortFromParam, sortHome, voCell, type HomeSort } from "./renovationBetaHomeModel";
 import { boardApi, boardKey, readLastProject, rememberLastProject } from "./renovationBetaBoardApi";
 import { CARD, ErrorBanner, INK_SOFT, MUTED, useIsPhone } from "./BetaCalParts";
@@ -222,7 +222,7 @@ function HomeScreen(): ReactElement {
     }, { replace: true });
   }
   const last = readLastProject();
-  const m = useMemo(() => (q.data ? buildModel({ ...q.data, projects: q.data.projects.filter((p) => onBrandList(p, brand)) }) : null), [q.data, brand]);
+  const m = useMemo(() => (q.data ? buildModel({ ...q.data, projects: q.data.projects.filter((p) => onBrandList(p, brand)) }, flowStepsOf(steps.data?.data)) : null), [q.data, brand, steps.data]);
 
   if (q.error && !m) return <ErrorBanner text={`The projects could not be loaded: ${q.error}`} onRetry={q.reload} />;
   if (!m) return <BetaLoading label="Loading projects" size="page" />;

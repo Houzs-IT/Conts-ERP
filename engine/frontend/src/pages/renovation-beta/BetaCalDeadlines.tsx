@@ -6,7 +6,7 @@ import { Link } from "react-router-dom";
 import { BETA, GLASS, TONES, betaDueTone } from "./renovationBetaTheme";
 import {
   amendmentNeedsApproval, APPT_LABEL, apptLeftText, apptWithDefault, dayWord, deadlineGroups, diff, ds, leftText, MONTHS, ord, reportsOf, todoText,
-  type ApptItem, type BoardModel, type DeadlineGroups, type DesignProject, type DueItem, type Kind, type ApptKey, type PersonRef, type TodoItem, type Viewing,
+  type ApptItem, type BoardModel, type DeadlineGroups, type DesignProject, type DueItem, type Kind, type KindFilter, type ApptKey, type PersonRef, type TodoItem, type Viewing,
 } from "./renovationBetaBoard";
 import { rememberLastProject } from "./renovationBetaBoardApi";
 import { Badge, BTN, BTN_AMEND, BTN_CONFIRM, BTN_FILL, BTN_MAIN, EmptyBox, INK_SOFT, MUTED, PoDoneButton, TOGGLE, TOGGLE_HEAD } from "./BetaCalParts";
@@ -33,6 +33,8 @@ export interface DeadlineActions {
 interface Props extends DeadlineActions {
   m: BoardModel;
   who: Viewing;
+  /** 3D or 2D rows alone; null shows everything. */
+  only?: KindFilter;
   canAssign: boolean;
   /** Names for the "Viewing" heading. */
   viewingName: string | null;
@@ -118,10 +120,10 @@ function Section({ title, color, children, count }: { title: string; color: stri
   );
 }
 
-export function BetaCalDeadlines({ m, who, canAssign, viewingName, ...act }: Props): ReactElement {
+export function BetaCalDeadlines({ m, who, only = null, canAssign, viewingName, ...act }: Props): ReactElement {
   const body = (w: Viewing, g: DeadlineGroups): ReactElement => <DeadlineBody m={m} who={w} g={g} canAssign={canAssign} act={act} />;
   const card = (w: number, name: string, open?: boolean): ReactElement => {
-    const g = deadlineGroups(m, w);
+    const g = deadlineGroups(m, w, only);
     return <DeadlineCard key={w} g={g} name={name} open={open}>{body(w, g)}</DeadlineCard>;
   };
   return (
@@ -130,7 +132,7 @@ export function BetaCalDeadlines({ m, who, canAssign, viewingName, ...act }: Pro
         <h2 id="betaDlHead" style={{ margin: 0, fontSize: 17, fontWeight: 600, letterSpacing: "-.02em" }}>{viewingName ? `${viewingName}'s deadlines` : "Team deadlines"}</h2>
         {canAssign && <button type="button" onClick={act.onAddProject} style={{ ...BTN, minHeight: 40, padding: "0 16px", fontSize: 14 }}>+ Add project</button>}
       </div>
-      {who === "All" ? body(who, deadlineGroups(m, who)) : (
+      {who === "All" ? body(who, deadlineGroups(m, who, only)) : (
         /* One person: their own work as an open card, then a closed card for each person who reports to them (YH, 23 Nov 2026). */
         <div>
           {card(who, viewingName ?? "Mine", true)}

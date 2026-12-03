@@ -1,7 +1,7 @@
 /* Home and Calendar render from a board answer: the words the mockup shows, the step filter and its counts, the row opening a project,
    the Deadlines groups, and + Add project going to the New project form. */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { BetaBoard } from "./renovationBetaBoardApi";
@@ -245,6 +245,24 @@ describe("Beta Calendar", () => {
     expect(screen.getByText("Next 7 days · 1")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "+ Add project" }));
     expect(where).toBe("/projects?view=list&new=1");
+  });
+
+  it("shows 3D or 2D deadlines alone with the Drawings filter", async () => {
+    renderAt("/renovation/calendar");
+    const pick = await screen.findByRole("combobox", { name: "Show 3D, 2D or both" });
+    fireEvent.change(pick, { target: { value: "2" } });
+    expect(screen.queryByText("Next 7 days · 1")).toBeNull();
+    fireEvent.change(pick, { target: { value: "3" } });
+    expect(screen.getByText("Next 7 days · 1")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Progress" }));
+    expect(screen.queryByRole("combobox", { name: "Show 3D, 2D or both" })).toBeNull();
+  });
+
+  it("leaves out the 3D deadline of a project the Projects list shows as Closed", async () => {
+    h.row[4] = { step: { key: "closed", label: "Closed" } };
+    renderAt("/renovation/calendar");
+    expect(await screen.findByRole("heading", { name: "Jia Xin's deadlines" })).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText("Next 7 days · 1")).toBeNull());
   });
 
   it("hides the write buttons from people without projects.write", async () => {

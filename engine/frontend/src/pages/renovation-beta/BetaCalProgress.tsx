@@ -26,8 +26,9 @@ const APPT_OF_STEP: Readonly<Partial<Record<string, ApptKey>>> = { measure: "msr
 const KIND_OF_STEP: Readonly<Partial<Record<string, Kind>>> = { w3d: "3", w2d: "2" };
 
 export function BetaCalProgress({ m, who, viewingName, actions }: { m: BoardModel; who: Viewing; viewingName: string | null; actions: ProgressActions }): ReactElement {
-  // Every step done, or handed over to the client: out of the person cards and into one Complete card at the end (owner, 24 Nov 2026).
-  const finished = (p: DesignProject): boolean => p.handedOver != null || currentStep(m, p) === 99;
+  // Every step done, handed over, or past Design on the Projects list: out of the person cards and into one Complete card
+  // at the end (owner, 24 Nov 2026; YH, 2 Dec 2026 for past Design).
+  const finished = (p: DesignProject): boolean => p.handedOver != null || p.movedOn || currentStep(m, p) === 99;
   const open = (ps: DesignProject[]): DesignProject[] => ps.filter((p) => !finished(p));
   const list = who === "All" ? [] : open(progressList(m, who));
   const groups = who === "All" ? progressByPerson(m).map((g) => ({ ...g, projects: open(g.projects) })) : [];

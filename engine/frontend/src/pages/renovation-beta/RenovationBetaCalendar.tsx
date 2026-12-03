@@ -9,7 +9,7 @@ import { useAuth } from "../../auth/AuthContext";
 import { useQuery } from "../../hooks/useQuery";
 import { errorText } from "../projects/renovation/renovationModel";
 import { BETA } from "./renovationBetaTheme";
-import { add, buildModel, ds, rangeFor, SOP_LABEL, shiftMonth, type CalEvent, type DesignProject, type Kind, type Viewing } from "./renovationBetaBoard";
+import { add, buildModel, ds, flowStepsOf, rangeFor, SOP_LABEL, shiftMonth, type CalEvent, type DesignProject, type Kind, type KindFilter, type Viewing } from "./renovationBetaBoard";
 import { approveNewest, boardApi, boardKey, invalidateBeta, type BetaBoardProject, type BoardRange } from "./renovationBetaBoardApi";
 import { ErrorBanner, INK_SOFT, MUTED, useToast } from "./BetaCalParts";
 import { BetaCalDeadlines } from "./BetaCalDeadlines";
@@ -17,6 +17,7 @@ import { BetaCalProgress } from "./BetaCalProgress";
 import { SkipDesignDialog } from "./BetaDesignPanel";
 import type { DesignKind } from "./renovationBetaModel";
 import { BetaCalMonth } from "./BetaCalMonth";
+import { simpleApi } from "../projects/renovation/simpleApi";
 import { BetaDialogs, type BetaDialog } from "./BetaForms";
 import { BetaSkin, useBetaPreload } from "./BetaWsUi";
 import { motion } from "motion/react";
@@ -47,16 +48,19 @@ function CalendarScreen(): ReactElement {
   const [range, setRange] = useState<BoardRange | undefined>(undefined);
   const queryClient = useQueryClient();
   const q = useQuery(boardKey(range), () => boardApi.board(range), [], { keepPreviousData: true });
+  // Each project's Step as the Projects list shows it (same query and key), so a project past Design leaves the deadlines.
+  const steps = useQuery(["renovation-beta", "step-sla"], () => simpleApi.boardRows(), []);
   const { toast, show } = useToast();
   const [tab, setTab] = useState<CalTab>("design");
   const [pick, setPick] = useState<Viewing | null>(null);
+  const [only, setOnly] = useState<KindFilter>(null);
   const [month, setMonth] = useState<{ y: number; m: number } | null>(null);
   const [selDay, setSelDay] = useState<string | null>(null);
   const [dialog, setDialog] = useState<BetaDialog | null>(null);
   const [busy, setBusy] = useState(false);
   const [skipping, setSkipping] = useState<{ projectId: number; kind: DesignKind } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const m = useMemo(() => (q.data ? buildModel(q.data) : null), [q.data]);
+  const m = useMemo(() => (q.data ? buildModel(q.data, flowStepsOf(steps.data?.data)) : null), [q.data, steps.data]);
 
   if (q.error && !m) return <ErrorBanner text={`The calendar could not be loaded: ${q.error}`} onRetry={q.reload} />;
   if (!m) return <BetaLoading label="Loading calendar" size="page" />;
@@ -124,6 +128,21 @@ function CalendarScreen(): ReactElement {
               {who !== "All" && !m.people.some((x) => x.id === who) && viewingName && <option value={who}>{viewingName}</option>}
             </select>
           </label>
+          {tab === "design" && (
+            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: INK_SOFT }}>
+              Drawings
+              <select
+                aria-label="Show 3D, 2D or both"
+                value={only ?? ""}
+                onChange={(e) => setOnly(e.target.value === "3" || e.target.value === "2" ? e.target.value : null)}
+                style={{ minHeight: 40, border: `1px solid ${BETA.glassEdge}`, borderRadius: 999, padding: "0 12px", font: "inherit", fontWeight: 600, background: BETA.field, boxShadow: BETA.btnGlassShadow, color: BETA.ink }}
+              >
+                <option value="">2D &amp; 3D</option>
+                <option value="3">3D</option>
+                <option value="2">2D</option>
+              </select>
+            </label>
+          )}
           <div role="tablist" aria-label="Calendar views" style={{ display: "flex", gap: 2, padding: 3, borderRadius: 999, background: BETA.head }}>
             {TABS.map(([key, label]) => (
               <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)} style={switchBtn(tab === key)}>
@@ -142,6 +161,7 @@ function CalendarScreen(): ReactElement {
         <BetaCalDeadlines
           m={m}
           who={who}
+          only={only}
           canAssign={canWrite}
           viewingName={viewingName}
           busy={busy}
