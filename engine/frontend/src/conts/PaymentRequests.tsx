@@ -68,6 +68,10 @@ const askedOn = (r: Row) => (r.kind === "request" ? r.q.createdAt.slice(0, 10) :
 const by = (r: Row) => (r.kind === "request" ? r.q.requesterName : r.c.submitterName);
 const payee = (r: Row) => (r.kind === "request" ? r.q.payeeName : r.c.submitterName);
 const amount = (r: Row) => (r.kind === "request" ? r.q.amountSen : r.c.amountSen);
+/** The page's tabs: payment requests, staff claims, and utility bills (requests made from bills). */
+const TABS = ["requests", "claims", "utilities"] as const;
+type Tab = (typeof TABS)[number];
+const tabOf = (r: Row): Tab => (r.kind === "claim" ? "claims" : r.q.fromBills ? "utilities" : "requests");
 const waiting = (r: Row) => (r.kind === "request" ? OPEN(r.q) : r.c.status === "HANDED_IN" || r.c.status === "CHECKED");
 
 /* A utility request made before its lines carried their accrual account: the account from the line's kind, as the
@@ -111,9 +115,10 @@ const slotBtn = "h-8 w-full justify-center";
 export function PaymentRequests() {
   const [status, setStatus] = useState("SUBMITTED");
   /* Utility bills on a tab of their own (chew, 18 Nov 2026): they are paid against their accrual, by due date. */
-  /* ?tab=utilities (Finance's To do: utility bills due) opens on them. */
+  /* Staff claims on a tab of their own too (3 Dec 2026), apart from payment requests.
+     ?tab=utilities and ?tab=claims (Finance's To do) open on them. */
   const [searchParams] = useSearchParams();
-  const [tab, setTab] = useState<"other" | "utilities">(searchParams.get("tab") === "utilities" ? "utilities" : "other");
+  const [tab, setTab] = useState<Tab>(TABS.find((t) => t === searchParams.get("tab")) ?? "requests");
   /* Within utilities, by kind (chew, 18 Nov 2026): electricity, water, wifi, Indah Water. */
   const [utilKind, setUtilKind] = useState<UtilKind | "">("");
   const q = usePaymentRequests(serverStatus(status));
@@ -132,20 +137,23 @@ export function PaymentRequests() {
   const [note, setNote] = useState<string | null>(null);
   const [ticked, setTicked] = useState<Set<string>>(new Set());
 
-  const rows = useMemo<Row[] | null>(() => {
+  /* Every request and claim the "Show" choice lists, before the tabs split them. */
+  const listed = useMemo<Row[] | null>(() => {
     if (!q.data) return null;
     const shown = status ? CLAIMS_SHOWN[status] ?? [] : null;
     const claims = (claimsQ.data?.receipts ?? []).filter((c) => (shown ? shown.includes(c.status) : c.status !== "REPLACED"));
     const every: Row[] = [...q.data.requests.map((x) => ({ kind: "request" as const, id: x.id, q: x })), ...claims.map((c) => ({ kind: "claim" as const, id: `claim:${c.id}`, c }))];
-    const all = status === "SUBMITTED" ? every.filter((r) => !proceeded(r)) : status === "PROCEEDED" ? every.filter(proceeded) : every;
-    const isUtility = (r: Row) => r.kind === "request" && r.q.fromBills;
-    const mine = all.filter((r) => (tab === "utilities" ? isUtility(r) && (!utilKind || (r.kind === "request" && utilKindOf(r.q) === utilKind)) : !isUtility(r)));
+    return status === "SUBMITTED" ? every.filter((r) => !proceeded(r)) : status === "PROCEEDED" ? every.filter(proceeded) : every;
+  }, [q.data, claimsQ.data, status]);
+  const rows = useMemo<Row[] | null>(() => {
+    if (!listed) return null;
+    const mine = listed.filter((r) => tabOf(r) === tab && (tab !== "utilities" || !utilKind || (r.kind === "request" && utilKindOf(r.q) === utilKind)));
     /* Utilities: the soonest due first. Otherwise waiting first, oldest first; the rest newest first. */
     if (tab === "utilities") return mine.sort((a, b) => (a.kind === "request" ? a.q.wantedOn ?? "9999" : "9999").localeCompare(b.kind === "request" ? b.q.wantedOn ?? "9999" : "9999"));
     return mine.sort((a, b) => Number(waiting(b)) - Number(waiting(a)) || (waiting(a) ? askedOn(a).localeCompare(askedOn(b)) : askedOn(b).localeCompare(askedOn(a))));
-  }, [q.data, claimsQ.data, status, tab, utilKind]);
-  /* A request counts on the tabs as the list shows it. */
-  const shownNow = (x: PaymentRequest) => (status === "SUBMITTED" ? !proceeded({ kind: "request", id: x.id, q: x }) : status === "PROCEEDED" ? proceeded({ kind: "request", id: x.id, q: x }) : true);
+  }, [listed, tab, utilKind]);
+  /* Each tab counts what it would list. */
+  const countOn = (t: Tab, also: (r: Row) => boolean = () => true) => (listed ?? []).filter((r) => tabOf(r) === t && also(r)).length || undefined;
   const tickedRows = (rows ?? []).filter((r) => ticked.has(r.id));
   const tickedRequests = tickedRows.flatMap((r) => (r.kind === "request" ? [r.q] : []));
 
@@ -173,7 +181,7 @@ export function PaymentRequests() {
 
   const columns = useMemo<Column<Row>[]>(() => [
     {
-      key: "no", label: "Request", getValue: (r) => [no(r), poOf(r)].filter(Boolean).join(" "),
+      key: "no", label: tab === "claims" ? "Claim" : "Request", getValue: (r) => [no(r), poOf(r)].filter(Boolean).join(" "),
       render: (r) => (
         <span>
           <span style={{ fontWeight: 600 }}>{no(r)}</span>
@@ -181,7 +189,7 @@ export function PaymentRequests() {
         </span>
       ),
     },
-    { key: "on", label: "Asked on", render: askedOn, getValue: askedOn },
+    { key: "on", label: tab === "claims" ? "Spent on" : "Asked on", render: askedOn, getValue: askedOn },
     { key: "by", label: "By", render: by, getValue: by },
     {
       key: "payee", label: "Pay", getValue: payee,
@@ -289,7 +297,7 @@ export function PaymentRequests() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      <PageHeader eyebrow="Finance" title="Payment requests" description="What staff ask finance to pay: a supplier, a deposit, or their own spending paid back (claims). Make the voucher, then check and approve it as usual." />
+      <PageHeader eyebrow="Finance" title="Payment requests" description="What staff ask finance to pay: a supplier or a deposit (Payment requests), or their own spending paid back (Claims). Make the voucher, then check and approve it as usual." />
       <label className={styles.field} style={{ maxWidth: 220 }}>
         <span className={styles.fieldLabel}>Show</span>
         <select className={styles.fieldInput} value={status} onChange={(e) => setStatus(e.target.value)}>
@@ -303,12 +311,13 @@ export function PaymentRequests() {
           <option value="">All</option>
         </select>
       </label>
-      <TabStrip<"other" | "utilities">
+      <TabStrip<Tab>
         value={tab}
         onChange={(t) => { setTab(t); setTicked(new Set()); }}
         options={[
-          { value: "other", label: "Requests & claims" },
-          { value: "utilities", label: "Utility bills", count: (q.data?.requests ?? []).filter((x) => x.fromBills && shownNow(x)).length || undefined },
+          { value: "requests", label: "Payment requests", count: countOn("requests") },
+          { value: "claims", label: "Claims", count: countOn("claims") },
+          { value: "utilities", label: "Utility bills", count: countOn("utilities") },
         ]}
       />
       {tab === "utilities" && (
@@ -316,7 +325,7 @@ export function PaymentRequests() {
           value={utilKind}
           onChange={(k) => { setUtilKind(k); setTicked(new Set()); }}
           options={[{ value: "" as const, label: "All" }, ...UTIL_KINDS.map(([k, label]) => ({
-            value: k, label, count: (q.data?.requests ?? []).filter((x) => x.fromBills && shownNow(x) && utilKindOf(x) === k).length || undefined,
+            value: k, label, count: countOn("utilities", (r) => r.kind === "request" && utilKindOf(r.q) === k),
           }))]}
         />
       )}
@@ -327,7 +336,7 @@ export function PaymentRequests() {
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <span style={{ fontWeight: 600 }}>{tickedRows.length} ticked · <Money sen={tickedRows.reduce((n, r) => n + amount(r), 0)} /></span>
           {full && <Button className="h-8" disabled={act.isPending} onClick={() => openVoucher(tickedRows)}>Make one voucher</Button>}
-          {edit && (
+          {edit && tab === "requests" && (
             <Button className="h-8" variant="secondary" disabled={act.isPending || tickedRequests.length !== tickedRows.length || tickedRequests.some((r) => r.fromBills)}
               title={tickedRequests.length !== tickedRows.length ? "A claim is paid back by voucher, not an AP invoice: untick the claims."
                 : tickedRequests.some((r) => r.fromBills) ? "Utility bills are paid by voucher against their accrual: untick them." : undefined}
@@ -342,7 +351,7 @@ export function PaymentRequests() {
         rows={rows}
         loading={q.isLoading}
         error={q.isError ? "The requests did not load." : claimsQ.isError ? "The claims did not load." : null}
-        emptyLabel="No requests."
+        emptyLabel={tab === "claims" ? "No claims." : tab === "utilities" ? "No utility bills." : "No requests."}
         getRowKey={(r) => r.id}
         onRowDoubleClick={(r: Row) => navigate(r.kind === "request" ? `/scm/payment-requests/r/${r.q.id}` : `/scm/payment-requests/c/${r.c.id}`)}
         selection={{
