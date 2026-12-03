@@ -56,11 +56,23 @@ export function reportWords(view: ReportView): ReportWords {
 /** What is in a unit's amounts, listed in the Unit report's drawer (chew, 3 Dec 2026: open the drawer's lines to see
  *  all the income, deductions and so on): each stay (or the month's rent), each charge, the misc charge and each owner
  *  adjustment, as the row adds them up. `on` is the day (a stay's check-in), `to` a stay's check-out; amounts in sen, a deduction
- *  positive, an owner adjustment signed. */
-export interface ReportItem { on?: string; to?: string; label: string; note?: string; amount: number }
+ *  positive, an owner adjustment signed. `pieces`: on a stay the month cuts, what its part of the month is worked out from. */
+export interface ReportItem { on?: string; to?: string; label: string; note?: string; amount: number; pieces?: StayPiece[] }
 export const ITEM_KEYS = ['income', 'cleaning', 'electricity', 'water', 'internet', 'sewerage', 'additional', 'misc', 'o2'] as const;
 export type ItemKey = typeof ITEM_KEYS[number];
 export type ReportItems = Record<ItemKey, ReportItem[]>;
+
+/** One payment of a stay the month cuts: its whole amount (sen), its nights in the month and all the nights it covers. A
+ *  stay's part of the month is each payment times its nights in the month over all its nights (ownerStatement.ts
+ *  computeUnitMonth). Most stays are one payment over the whole stay; a long stay the owner workbook paid in monthly
+ *  instalments has one per instalment. */
+export interface StayPiece { amount: number; nights: number; of: number }
+
+/** "RM 414.57 × 1/3 nights": how a cut stay's part of the month is worked out, from its whole amount (chew, 3 Dec 2026:
+ *  on a stay the month cuts, show the original amount or the sum). A stay paid in instalments shows each, joined by
+ *  "+". `money` writes an amount in sen (format.ts rm). */
+export const stayCalc = (pieces: readonly StayPiece[], money: (sen: number) => string): string =>
+  pieces.map(p => `${money(p.amount)} × ${p.nights}/${p.of} ${p.of === 1 ? 'night' : 'nights'}`).join(' + ');
 
 export interface OverallInput {
   contract: Contract;

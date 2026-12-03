@@ -1,12 +1,12 @@
 import { useState, type ReactNode } from 'react';
 import { cx } from '../lib/design-tokens';
-import { amount, percent, plural, buildingName, personName, dateShort } from '../lib/format';
+import { amount, percent, plural, buildingName, personName, dateShort, rm } from '../lib/format';
 import { StatusBadge } from '../components/StatusBadge';
 import { Segmented } from '../components/Metric';
 import { CloseButton } from '../components/CloseButton';
 import { Button } from '../components/Button';
 import Icon from '../components/Icon';
-import { overallTotals, occupancyLabel, reportWords, GROUP_NAME, OWNER_BASE_NAME, type OverallFigures, type ReportGroup, type ReportItem, type ReportItems } from '../lib/ownerOverall';
+import { overallTotals, occupancyLabel, reportWords, stayCalc, GROUP_NAME, OWNER_BASE_NAME, type OverallFigures, type ReportGroup, type ReportItem, type ReportItems } from '../lib/ownerOverall';
 import type { Stage } from '../lib/lockStages';
 
 /** The overall owner report's unit drawer: L1 breakdown, L2 full detail. Every figure comes from
@@ -78,7 +78,8 @@ function OpenHead({ label, note, count, value, tone, open, onToggle }: {
     : <div className="flex items-baseline justify-between gap-3">{body}</div>;
 }
 
-/** What is in an amount, each with its day (a stay's check-in to check-out), as the row adds them up. */
+/** What is in an amount, each with its day (a stay's check-in to check-out), as the row adds them up. A stay the month
+ *  cuts says under it what its part is worked out from ("RM 414.57 × 1/3 nights"). */
 function ItemList({ items, signedAmounts }: { items: ReportItem[]; signedAmounts?: boolean }) {
   return (
     <ul className="m-0 mt-1.5 flex list-none flex-col gap-1 py-0 pr-0 pl-3 text-meta [border-left:2px_solid_var(--color-line-soft)]">
@@ -87,6 +88,7 @@ function ItemList({ items, signedAmounts }: { items: ReportItem[]; signedAmounts
           <span className="min-w-0 text-muted-ink">
             {x.on && <span className="tabular-nums text-faint">{x.to ? `${dateShort(x.on)} – ${dateShort(x.to)}` : dateShort(x.on)} · </span>}
             {x.label}{x.note && <span className="text-faint"> · {x.note}</span>}
+            {!!x.pieces?.length && <span className="block tabular-nums text-faint">{stayCalc(x.pieces, rm)}</span>}
           </span>
           <span className="tabular-nums whitespace-nowrap text-ink">{signedAmounts ? signed(x.amount) : money(x.amount)}</span>
         </li>
