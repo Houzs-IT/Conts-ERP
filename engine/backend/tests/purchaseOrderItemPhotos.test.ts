@@ -29,7 +29,7 @@ describe('PO photo key ownership', () => {
   });
 });
 
-/* Source-shape pins, same pattern as assrSearchSoLinkedAcDocno.test.ts: the
+/* Source-shape pins: the
    scm harness rides Supabase Postgres, so the handlers cannot execute here —
    pin the load-bearing lines instead, with self-asserting anchors so a moved
    handler fails loudly rather than scanning nothing (CLAUDE.md trap 3). */

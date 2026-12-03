@@ -8,8 +8,7 @@
 // schedules no factory) and the Delivery Date is what it is promised against.
 //
 // This file is the PREDICATE. Which write paths reach it is a different
-// question and a different file — tests/soDatePairWiring.test.ts — because the
-// bug was never in the predicate: the rule was written by hand in five places
+// question, because the bug was never in the predicate: the rule was written by hand in five places
 // and missing from three others, and every unit test over the logic would
 // still have passed.
 // ----------------------------------------------------------------------------

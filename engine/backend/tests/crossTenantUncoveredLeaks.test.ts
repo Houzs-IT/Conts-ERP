@@ -18,7 +18,7 @@
 //
 // Findings 1 (PWP burn) and 2 (PO SO-link) also carry source-anchored wiring
 // assertions at the bottom — the guard lives inside a >10k-line core that the
-// repo pins by ?raw source anchors (see soConfirmGateWiring.test.ts).
+// repo pins by ?raw source anchors.
 //
 // Same fake-PostgREST harness as companyScopeConsignmentPo.test.ts: a bare Hono
 // app injects a fake scm supabase client + a company context and mounts the

@@ -260,10 +260,8 @@ export const AC_SKIP_UNRECOGNISED = 'unrecognised';
  * Sync page — the same string he had had removed from the page's own copy a few
  * hours earlier. It came back through the SERVER, because the reason lived in
  * the writer and nothing checked what the reason said. Sitting next to
- * `no-source-document`'s needle, the pair is checkable and it is checked:
- * backend/tests/autocountSyncReasonsCatalogue.test.ts asserts both that the
- * sentence still contains the needle and that it names no SDK method, class or
- * column.
+ * `no-source-document`'s needle, the pair is checkable: the sentence must
+ * still contain the needle and name no SDK method, class or column.
  *
  * A REASON IS READ BY THE OWNER. The SDK explanation is not lost — it is in
  * recordParentlessCreate's doc comment and in docs/autocount-sync-reasons.md §4,
