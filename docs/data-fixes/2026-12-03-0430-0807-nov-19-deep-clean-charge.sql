@@ -1,3 +1,9 @@
+-- APPLIED to production on 3 Dec 2026 as migration 0430 (migrate-production.yml, --only=0430). Kept here, not in
+-- migrations-pg: a one-off fix of a production row; public.pos_migrations keeps its row. Checked after: 08-07's
+-- 19 Nov deep clean (task 3a1a5712) has one owner charge, clean-0430-3a1a5712-e31a-465a-b5af-8a573932ae81: Deep clean
+-- RM 138.00 dated 19 Nov 2026, deduct_month 2026-11, owner pays, not record-only, not rolled. 08-07 now has 12
+-- cleaning charges in November, RM 1,076.00. Its 17 Nov job keeps its own RM 138.00 charge.
+
 -- REVERSAL: delete from pos.expenses where id = 'clean-0430-3a1a5712-e31a-465a-b5af-8a573932ae81';
 --
 -- 0430_0807_nov_19_deep_clean_charge: charge the owner of 08-07 for the deep clean of 19 November 2026, never charged.
