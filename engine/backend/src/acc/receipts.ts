@@ -184,6 +184,7 @@ export function withReceiptParty<T extends { payment_source?: unknown; doc_no?: 
 /** Each receipt with `approval_code`: its payment's approval code (the Ref No. a The Conts receipt prints; chew,
     3 Dec 2026), or null. Best-effort: a read that fails prints the receipt without it rather than not at all. */
 export async function withApprovalCodes<T extends object>(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- same untyped PostgREST client as the other helpers here
   sb: any, companyId: number, rows: T[],
 ): Promise<Array<T & { approval_code: string | null }>> {
   const keyOf = (r: T): { payment_source?: unknown; payment_id?: unknown } => r as { payment_source?: unknown; payment_id?: unknown };
