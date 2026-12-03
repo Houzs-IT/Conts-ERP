@@ -7,6 +7,9 @@
 //   4. with DB_URL set: a clean imported as done without a cost is listed as uncharged, and
 //      POST /api/expenses/clean-charges charges it dated the day it was finished
 //   5. a bill without a date is refused; operations staff cannot charge cleans
+//   6. with DB_URL set: a clean the owner workbook charged on its own day (a cleaning cost with no job) and closed the
+//      next month is not listed and never charged again, by clean-charges or by finishing it late; a clean closed late
+//      with no charge anywhere is still listed and charged (3 Dec 2026: 68 October cleans closed on 2 Nov)
 //
 // Run against a throwaway database (scripts/ci-api-db.mjs, or any local copy of it) and a local server:
 //   npm run dev:os  (SESSION_SECRET=smoke-test-secret-not-real-0123456789), then
@@ -178,5 +181,39 @@ if (DB_URL) {
   check('charging again adds nothing', r.status === 200 && !r.json.charged.some(c => c.taskId === id), r.text);
   const audits = await db(`SELECT action FROM audit_log WHERE entity_id = $1 AND action = 'expense.clean_catch_up'`, unit.id);
   check('the catch-up is audited', audits.length >= 1);
+
+  /* ---------- 6. a clean the owner workbook already charged, closed the next month ---------- */
+  // The workbook recorded each clean as a cleaning cost with no job, dated on the clean's own day; 68 October jobs were
+  // only closed on 2 Nov, so November listed them as uncharged and "Charge" dated them 2 Nov: a second charge.
+  const stamp = Date.now(), closedOn = `${thisMonth}-01`, closedAt = `${closedOn}T10:00:00+08:00`;
+  const workbookClean = (day, n) => db(`INSERT INTO expenses (id, unit_id, category, description, amount, currency, incurred_on, charge_to, created_at)
+    VALUES ($1, $2, 'cleaning', 'Basic clean', 8000, 'MYR', $3, 'owner', now())`, `wb-check-clean-${stamp}-${n}`, unit.id, day);
+  const clean6 = (id, day, state, completedAt) => db(`INSERT INTO tasks (id, unit_id, kind, state, title, scheduled_for, completed_at, requires_photo, created_at, updated_at)
+    VALUES ($1, $2, 'turnover', $3, 'Clean closed a month late', $4, $5, 0, now(), now())`, id, unit.id, state, `${day}T11:00:00+08:00`, completedAt);
+  const covered = `clean-check-covered-${stamp}`, control = `clean-check-control-${stamp}`, late = `clean-check-late-${stamp}`;
+  await workbookClean(`${lastMonth}-20`, 1);
+  await clean6(covered, `${lastMonth}-20`, 'resolved', closedAt);
+  await clean6(control, `${lastMonth}-21`, 'resolved', closedAt);
+  b = await breakdown(thisMonth, q);
+  check('a clean the workbook charged on its own day is not listed in the month it was closed', !b.unchargedCleans.some(c => c.taskId === covered), JSON.stringify(b.unchargedCleans));
+  check('a clean closed late with no charge anywhere is still listed, on the day it was closed', b.unchargedCleans.some(c => c.taskId === control && c.doneOn === closedOn), JSON.stringify(b.unchargedCleans));
+  r = await call('POST', '/api/expenses/clean-charges', { unitId: unit.id, month: thisMonth });
+  check('clean-charges charges the uncharged one', (r.status === 201 || r.status === 200) && r.json.charged.some(c => c.taskId === control && c.day === closedOn), r.text);
+  check('and never the one the workbook charged', !r.json?.charged?.some(c => c.taskId === covered) && !r.json?.skipped?.some(c => c.taskId === covered), r.text);
+  check('the workbook clean still has no charge of its own', (await db(`SELECT id FROM expenses WHERE task_id = $1`, covered)).length === 0);
+  b = await breakdown(thisMonth, q);
+  check(`${thisMonth}: the cards still total the table`, reconciles(b, unit.id));
+
+  // Finished late in the app (POST /complete, dated today): chargeClean looks at the clean's own day too.
+  await workbookClean(`${lastMonth}-22`, 2);
+  await clean6(late, `${lastMonth}-22`, 'open', null);
+  const fd6 = new FormData();
+  fd6.append('file', new Blob([Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], { type: 'image/png' }), 'proof.png');
+  const up6 = await fetch(`${BASE}/api/tasks/${late}/photos`, { method: 'POST', headers: { cookie: cookieFor('management') }, body: fd6 });
+  check('proof photo added to the late clean (or storage not set up)', up6.status === 201 || up6.status === 501, String(up6.status));
+  r = await call('POST', `/api/tasks/${late}/complete`, { photoIds: [] });
+  check('finishing a clean the workbook charged, a month late, charges nothing',
+    r.status === 200 && r.json?.cost?.created === false && r.json.cost.reason === 'a clean is already charged on this unit on the day of this clean', r.text);
+  check('and it has no charge of its own', (await db(`SELECT id FROM expenses WHERE task_id = $1`, late)).length === 0);
 }
 done();
