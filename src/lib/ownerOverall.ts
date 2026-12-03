@@ -53,6 +53,15 @@ export function reportWords(view: ReportView): ReportWords {
     : { income: 'Income', deduction: 'Deduction', net: 'Net Income', result, company };
 }
 
+/** What is in a unit's amounts, listed in the Unit report's drawer (chew, 3 Dec 2026: open the drawer's lines to see
+ *  all the income, deductions and so on): each stay (or the month's rent), each charge, the misc charge and each owner
+ *  adjustment, as the row adds them up. `on` is the day (a stay's check-in), `to` a stay's check-out; amounts in sen, a deduction
+ *  positive, an owner adjustment signed. */
+export interface ReportItem { on?: string; to?: string; label: string; note?: string; amount: number }
+export const ITEM_KEYS = ['income', 'cleaning', 'electricity', 'water', 'internet', 'sewerage', 'additional', 'misc', 'o2'] as const;
+export type ItemKey = typeof ITEM_KEYS[number];
+export type ReportItems = Record<ItemKey, ReportItem[]>;
+
 export interface OverallInput {
   contract: Contract;
   revenue: number; cleaning: number; utilities: number; additional: number; misc: number;

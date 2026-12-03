@@ -272,6 +272,9 @@ export interface UnitMonth {
   warnings: string[];
   /** The stays counted at RM 0 because no money is recorded on them (owner, 24 Nov 2026: staff enter it from the checks). */
   unpaidStays: Array<{ id: string; checkIn: string; checkOut: string; nights: number; guestName: string | null }>;
+  /** Each stay with nights in the month and its part of `gross`, whatever the basis (the Unit report's drawer lists them,
+   *  chew 3 Dec 2026). A long-term let has none: its income is the rent. */
+  stayIncome: Array<{ id: string; checkIn: string; checkOut: string; guestName: string | null; channel: string; nights: number; amount: number }>;
 }
 
 const ymd = (d: string) => d.slice(0, 10);
@@ -484,6 +487,7 @@ export function computeUnitMonth(month: string, unit: UnitRow, terms: Terms, sta
     payoutBeforeAdjustments, adjustmentsTotal, netPayout: payoutBeforeAdjustments + adjustmentsTotal,
     lines, adjustmentIds: mineAdj.map(a => a.id), warnings,
     unpaidStays: unpaid.map(x => ({ id: x.s.id, checkIn: x.s.check_in, checkOut: x.s.check_out, nights: x.n, guestName: x.s.guest_name })),
+    stayIncome: mine.map((x, i) => ({ id: x.s.id, checkIn: ymd(x.s.check_in), checkOut: ymd(x.s.check_out), guestName: x.s.guest_name, channel: x.s.channel, nights: x.n, amount: floors[i] })),
     stageCosts, miscCharge: { amount: misc, exact: miscExact, occupancy: miscOccupancy },
   };
 }
