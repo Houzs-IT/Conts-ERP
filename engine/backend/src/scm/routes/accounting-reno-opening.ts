@@ -10,6 +10,7 @@ import { requireActiveCompanyId } from '../lib/companyScope';
 import { applyRenoOpening, previewRenoOpening, type RenoOpeningRow, type RenoOpeningTx } from '../../acc/reno-opening';
 import { inRenoTx, sqlFor } from '../lib/renovation-db';
 import { AUTOCOUNT_RECEIVED_MAX_ROWS, applyAutocountReceived, previewAutocountReceived, type AutocountReceivedRow } from '../../acc/reno-autocount-received';
+import { applyAutocountContract, previewAutocountContract } from '../../acc/reno-autocount-contract';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- Hono context, untyped as in the other accounting-* handlers */
 const MAX_ROWS = 2000;
@@ -84,5 +85,32 @@ export const renoAutocountReceived = async (c: any): Promise<Response> => {
   const r = await applyAutocountReceived(sb, co.companyId, rows, String(c.get('houzsUser')?.name ?? c.get('houzsUser')?.email ?? '') || null);
   if (r.ok) return c.json(r);
   if (r.status === 'problems') return c.json({ error: 'Some rows have problems: nothing was applied.', rows: r.rows }, 409);
+  return c.json({ error: r.error }, 500);
+};
+
+/* POST /accounting/renovation-opening/autocount-contract { soDocNo, autocountDebtorCode, advanceAccountCode, billedBeforeGoLiveSen, dryRun? }
+   A contract AutoCount booked before go-live and entered again after it (acc/reno-autocount-contract; chew, 3 Dec 2026).
+   dryRun → { ok, preview }; else { ok, reversed, merge }, or 409 with the preview when it has problems. Finance's alone. */
+export const renoAutocountContract = async (c: any): Promise<Response> => {
+  if (!hasHouzsPerm(c, 'scm.payment_voucher.post')) {
+    return c.json({ error: "Only finance (the ledger's post permission) can hand a contract back to AutoCount's figures." }, 403);
+  }
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  let body: any;
+  try { body = await c.req.json(); } catch { return c.json({ error: 'invalid_json' }, 400); }
+  const input = {
+    soDocNo: String(body?.soDocNo ?? ''), autocountDebtorCode: String(body?.autocountDebtorCode ?? ''),
+    advanceAccountCode: String(body?.advanceAccountCode ?? ''), billedBeforeGoLiveSen: Number(body?.billedBeforeGoLiveSen),
+  };
+  if (!input.soDocNo.trim()) return c.json({ error: 'No SO doc no.' }, 400);
+  const sb = c.get('supabase');
+  if (body?.dryRun === true) {
+    const p = await previewAutocountContract(sb, co.companyId, input);
+    return p.ok ? c.json(p) : c.json({ error: p.error }, 503);
+  }
+  const r = await applyAutocountContract(sb, co.companyId, input);
+  if (r.ok) return c.json(r);
+  if (r.status === 'problems') return c.json({ error: `Nothing was changed: ${r.preview.problems.join(' ')}`, preview: r.preview }, 409);
   return c.json({ error: r.error }, 500);
 };
