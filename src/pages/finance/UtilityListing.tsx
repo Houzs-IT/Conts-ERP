@@ -20,7 +20,7 @@ import { PAYER_LABEL } from '../../lib/revenueModel';
 import { useUrlState, shiftMonth } from './listKit';
 import { ListToolbar } from '../../components/ListToolbar';
 import {
-  KINDS, KIND_LABEL, billState, buildCells, buildRequestCells, months as monthsOf, reportMonths, requestState, sentBack, unitAverages, unusual,
+  KINDS, KIND_LABEL, billState, buildCells, buildRequestCells, months as monthsOf, notAdded, reportMonths, requestState, sentBack, unitAverages, unusual,
   type Cell, type GridBill, type SentBackRequest, type UtilityKind, type UnusualRow,
 } from '../../lib/utilityGrid';
 import { api, errorMessage } from '../../lib/api';
@@ -55,6 +55,11 @@ const cellStyle = (c: Cell | undefined, mode: Mode = 'bill') => {
   return tone === 'neutral' ? undefined : { background: TONE_STYLE[tone].bg, color: TONE_STYLE[tone].fg };
 };
 const amountText = (sen: number | null | undefined) => (sen == null ? '–' : rm(sen).replace(/^RM /, ''));
+/** "1 record-only bill not added" when a by-bill-month cell lists record-only bills it does not add (notAdded), else ''. */
+const notAddedText = (c: Cell | undefined, mode: Mode) => {
+  const n = c && mode === 'bill' ? notAdded(c).length : 0;
+  return n ? `${n === 1 ? '1 record-only bill' : `${n} record-only bills`} not added` : '';
+};
 
 export default function UtilityListing() {
   const url = useUrlState();
@@ -239,8 +244,9 @@ function AllBills({ units, months, kinds, cells, nights, loading, filtered, mode
                   {months.map(m => cols.map((k, i) => {
                     const c = cells.get(`${u.id}|${k}|${m}`);
                     const state = stateText(c);
+                    const left = notAddedText(c, mode);
                     return (
-                      <td key={`${m}${k}`} style={cellStyle(c, mode)} title={c ? `${label(k)} ${monthLabel(m)}: ${rm(c.amount)}${state ? ` · ${state}` : ''}` : undefined}
+                      <td key={`${m}${k}`} style={cellStyle(c, mode)} title={c ? `${label(k)} ${monthLabel(m)}: ${rm(c.amount)}${state ? ` · ${state}` : ''}${left ? ` · ${left}` : ''}` : undefined}
                         className={cx(TD, i === 0 && '[border-left:1px_solid_var(--color-line)]', k === 'total' && 'font-semibold', c && 'cursor-pointer')}
                         onClick={c ? () => onOpen(u, m, k, c) : undefined}>
                         {c ? amountText(c.amount) : <span className="text-muted-ink">–</span>}
@@ -305,7 +311,8 @@ function OneUnit({ unit, months, cells, nights, mode = 'bill', onBack, onOpen }:
                 {months.map(m => {
                   const c = cells.get(`${unit.id}|${k}|${m}`);
                   return (
-                    <td key={m} style={cellStyle(c, mode)} className={cx(TD, k === 'total' && 'font-semibold', c && 'cursor-pointer')} onClick={c ? () => onOpen(m, k, c) : undefined}>
+                    <td key={m} style={cellStyle(c, mode)} title={notAddedText(c, mode) || undefined}
+                      className={cx(TD, k === 'total' && 'font-semibold', c && 'cursor-pointer')} onClick={c ? () => onOpen(m, k, c) : undefined}>
                       {c ? amountText(c.amount) : <span className="text-muted-ink">–</span>}
                       {c?.state && <span className="block text-caption font-normal opacity-90">{statusLabel(ENTITY[mode], c.state)}</span>}
                     </td>
@@ -537,8 +544,11 @@ function UndoSplit({ bill, onSaved }: { bill: GridBill; onSaved: () => void }) {
 
 function BillPanel({ unit, month, kind, cell, mode = 'bill', onClose, onSaved }: { unit: Unit; month: string; kind: UtilityKind | 'total'; cell: Cell; mode?: Mode; onClose: () => void; onSaved: () => void }) {
   const title = `${unitName(unit)} · ${kind === 'total' ? 'All bills' : KIND_LABEL[kind]} · ${monthLabel(month)}`;
+  // A record-only bill whose month has another bill of its kind is listed but not added (chew, 3 Dec 2026).
+  const left = new Set(mode === 'bill' ? notAdded(cell).map(b => b.id) : []);
+  const leftText = notAddedText(cell, mode);
   return (
-    <Modal title={title} sub={`${cell.bills.length === 1 ? '1 bill' : `${cell.bills.length} bills`}, ${rm(cell.amount)}`} onClose={onClose}
+    <Modal title={title} sub={`${cell.bills.length === 1 ? '1 bill' : `${cell.bills.length} bills`}, ${rm(cell.amount)}${leftText ? ` (${leftText})` : ''}`} onClose={onClose}
       footer={<Button size="sm" variant="secondary" onClick={onClose}>Close</Button>}>
       <div className="flex flex-col gap-3">
         {cell.bills.map(b => (
@@ -549,6 +559,7 @@ function BillPanel({ unit, month, kind, cell, mode = 'bill', onClose, onSaved }:
                 ? <StatusBadge entity="utility_request" value={requestState(b.request.status)!} size="sm" />
                 : <StatusBadge entity="utility_bill" value={billState(b)} size="sm" />}
             </div>
+            {left.has(b.id) && <span className="text-meta text-muted-ink">Not added to {monthLabel(b.billMonth)}: kept for the record only, as this month already has another {KIND_LABEL[b.kind]} bill.</span>}
             {b.request && <Row label="Payment request">{b.request.no ?? 'Sent'} · {monthLabel(b.request.month)}{returnedLabel(b.request) ? ` · ${returnedLabel(b.request)}` : ''}</Row>}
             {b.request?.reason && returnedLabel(b.request) && <Row label="Why">{b.request.reason}</Row>}
             {mode === 'request' && b.request?.amount != null && b.request.amount !== b.amount && <Row label="On the owner statement">{rm(b.amount)} (days inside the contract)</Row>}
