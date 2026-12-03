@@ -63,6 +63,21 @@ describe("every stock write for a receipt asks whether it was taken on site", ()
     }
   });
 
+  test("post: the flag is read before the POSTED flip and gates zero-cost, movements, racks and allocation", () => {
+    const code = src("grns.ts");
+    const start = code.indexOf("export async function postGrnAndRollup(");
+    expect(start).toBeGreaterThan(0);
+    const body = code.slice(start, code.indexOf("\nexport async function recomputeGrnTotals", start));
+    const flagAt = body.indexOf("readGrnSiteFlag(sb, grnId)");
+    const flipAt = body.indexOf("status: 'POSTED'");
+    expect(flagAt).toBeGreaterThan(0);
+    expect(flagAt).toBeLessThan(flipAt);
+    expect(body).toContain("if (siteFlag === 'unknown') return");
+    expect(body).toContain("booksStock ? await checkGrnZeroCost(");
+    expect(body).toContain("if (warehouseId && items && booksStock)");
+    expect(body).toContain("if (booksStock) try {\n    const { placeGrnLinesOnRacks }");
+    expect(body).toContain("if (booksStock) try {\n    const { queueAllocationRecompute }");
+  });
 
   test("cancel and every line edit refuse when the flag cannot be read", () => {
     const code = src("grns.ts");
@@ -70,6 +85,11 @@ describe("every stock write for a receipt asks whether it was taken on site", ()
     expect(reads.length).toBe(6); // post, cancel, PATCH, line add, line edit, line delete
   });
 
+  test("purchase return stock check skips site-received lines", () => {
+    const code = src("purchase-returns.ts");
+    const start = code.indexOf("async function checkPrStockAvailability(");
+    expect(code.slice(start, start + 2000)).toContain("siteReceivedGrnIds(");
+  });
 });
 
 function fakeSb(result: { data?: unknown; error?: { message: string; code?: string } | null; throws?: unknown }) {

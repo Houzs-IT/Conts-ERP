@@ -53,4 +53,7 @@ describe('handler source pins', () => {
     }
   });
 
+  it('the upload path stores the client thumbnail the PO PDF prints', () => {
+    expect(SRC).toContain('putOptionalThumb(');
+  });
 });
