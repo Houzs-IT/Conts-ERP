@@ -19,13 +19,13 @@
 import { SoBrandsSection } from './SoBrandsSection';
 import { LetterheadsSection, PaymentTermsSection } from '../renovation/RenovationSettings';
 import { PackageTemplatesSection } from '../renovation/QuotationTemplates';
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { useSoInfoLists } from '../projects/renovation/customerPropertyApi';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowDown, ArrowLeft, ArrowUp, Plus, Trash2, ChevronDown, ChevronRight, GripVertical, MapPin, Lock } from 'lucide-react';
 import { isCorePaymentMethodRow } from '@2990s/shared/payment-methods';
 import { Button } from '../../components/Button';
-import { CollapsibleSection, useOpenSections } from '../../components/CollapsibleSection';
+import { TabStrip } from '../../components/TabStrip';
 import { PageHeader } from '../../components/Layout';
 import { useAuth as useHouzsAuth } from '../../auth/AuthContext';
 import { useToast } from '../../vendor/scm/components/Toast';
@@ -70,24 +70,29 @@ import {
 } from '../../vendor/scm/lib/so-dropdown-options-queries';
 import styles from './SalesOrderMaintenance.module.css';
 
-/* Owner, 2026-08-01: every maintenance sub-module must be openable and closable.
-   This page has always been a scroll-tower of three unrelated config surfaces;
-   they are the same three, now collapsible. They default to OPEN because that is
-   how the page has always behaved - closing is the new ability, not the new
-   default. */
-const SECTIONS = [
-  { key: 'venues', label: 'Venues' },
-  { key: 'geo', label: 'Geo & Warehouses' },
-  { key: 'brands', label: 'Brands' },
-  { key: 'package-templates', label: 'Package templates' },
-  { key: 'payment-terms', label: 'Payment terms' },
-  { key: 'letterheads', label: 'Letterheads' },
-  { key: 'dropdowns', label: 'Dropdowns' },
+/* One section per tab, like the Property OS settings page: the tab shows only
+   that section. The tab lives in ?tab= so a link or a reload keeps it. */
+const SECTION_TABS = [
+  'venues', 'geo', 'brands', 'package-templates', 'payment-terms', 'letterheads', 'dropdowns', 'handover',
 ] as const;
-const ALL_SECTION_KEYS = SECTIONS.map((s) => s.key);
+type SectionTab = (typeof SECTION_TABS)[number];
+const DEFAULT_SECTION_TAB: SectionTab = 'venues';
+const isSectionTab = (value: string | null): value is SectionTab =>
+  SECTION_TABS.some((tab) => tab === value);
 
 export const SalesOrderMaintenance = () => {
-  const open = useOpenSections(ALL_SECTION_KEYS as unknown as string[]);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedTab = searchParams.get('tab');
+  const canAttributeOther = useHouzsAuth().can('scm.so.attribute_other');
+  const activeTab: SectionTab =
+    isSectionTab(requestedTab) && (requestedTab !== 'handover' || canAttributeOther)
+      ? requestedTab
+      : DEFAULT_SECTION_TAB;
+  const selectTab = (tab: SectionTab) => {
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.set('tab', tab);
+    setSearchParams(nextParams, { replace: true });
+  };
   /* The write gate. `scm_config_writer` is the BACKEND's own answer to
      "may you write SCM master data" (services/positionPolicy.userCanWriteScmConfig),
      which scm/lib/houzs-perms.canWriteScmConfig — the gate every write on this
@@ -103,7 +108,6 @@ export const SalesOrderMaintenance = () => {
      The explicit `undefined` check (not `??` on a boolean) is deliberate: it
      distinguishes "an older backend did not send the field" — fall back to the
      flat key, i.e. exactly the old behaviour — from a real `false`. */
-  const allOpen = ALL_SECTION_KEYS.every((k) => open.isOpen(k));
   const { can, user } = useHouzsAuth();
   const canEdit = user?.scm_config_writer === undefined
     ? can('scm.config.write')
@@ -125,40 +129,20 @@ export const SalesOrderMaintenance = () => {
         }
       />
 
-      {/* Section-jump sub-nav — Nick 2026-07-09 "帮我整理容易看和修改的".
-          The page is a scroll-tower of distinct config surfaces; these anchor
-          pills let the operator jump directly to the section they want to
-          edit. Styled as the reference FilterPills slab (inactive state) so
-          the page reads like the PO/DO lists. */}
-      <nav
-        className="mb-4 inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-md border border-border bg-surface p-1 shadow-stone"
-        aria-label="Sections"
-      >
-        {SECTIONS.map((sec) => (
-          <button
-            key={sec.key}
-            type="button"
-            onClick={() => { open.ensureOpen(sec.key); requestAnimationFrame(() => document.getElementById(sec.key)?.scrollIntoView({ block: 'start' })); }}
-            className="whitespace-nowrap rounded px-3.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-secondary transition-all duration-150 hover:bg-primary-soft hover:text-primary"
-          >
-            {sec.label}
-          </button>
-        ))}
-        {/* Collapse all — owner 2026-08-01, of the maintenance pages generally:
-            "可以折叠、可以开关... 要不然页面拉得太长了". The three sections were
-            already foldable one at a time; getting the whole tower out of the way
-            still meant three clicks. The DEFAULT is untouched (all open, as this
-            page has always behaved) — this only adds the one-click way back. */}
-        <span className="ml-1 border-l border-border pl-1">
-          <button
-            type="button"
-            onClick={() => open.setAll(allOpen ? [] : (ALL_SECTION_KEYS as unknown as string[]))}
-            className="whitespace-nowrap rounded px-3.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-secondary transition-all duration-150 hover:bg-primary-soft hover:text-primary"
-          >
-            {allOpen ? 'Collapse all' : 'Expand all'}
-          </button>
-        </span>
-      </nav>
+      <TabStrip<SectionTab>
+        value={activeTab}
+        onChange={selectTab}
+        options={[
+          { value: 'venues', label: 'Venues' },
+          { value: 'geo', label: 'Geo & warehouses' },
+          { value: 'brands', label: 'Brands' },
+          { value: 'package-templates', label: 'Package templates' },
+          { value: 'payment-terms', label: 'Payment terms' },
+          { value: 'letterheads', label: 'Letterheads' },
+          { value: 'dropdowns', label: 'Dropdowns' },
+          { value: 'handover', label: 'Salesperson handover', show: canAttributeOther },
+        ]}
+      />
 
       {!canEdit && (
         <div className="mb-4 rounded-lg border border-primary/30 bg-primary-soft px-4 py-2.5 text-[12.5px] text-ink-secondary">
@@ -166,7 +150,7 @@ export const SalesOrderMaintenance = () => {
         </div>
       )}
 
-      <MaintenanceBody canEdit={canEdit} open={open} />
+      <MaintenanceBody canEdit={canEdit} activeTab={activeTab} />
     </div>
   );
 };
@@ -205,11 +189,11 @@ const LoadError = ({ what, error }: { what: string; error: unknown }) => (
    - Bottom: Geo registry — Country L1 → State L2 → City L3 drill-down
      (replaces the old flat 2933-row States/Cities/Postcodes table). */
 
-const MaintenanceBody = ({ canEdit, open }: { canEdit: boolean; open: ReturnType<typeof useOpenSections> }) => {
-  /* Separate from `canEdit` on purpose: re-attributing an order is a sales
-     permission, not a reference-data one, and the two are held by different
-     people (a coordinator maintains localities; a director moves orders). */
-  const canAttributeOther = useHouzsAuth().can('scm.so.attribute_other');
+const SectionPanel = ({ children }: { children: ReactNode }) => (
+  <section className="rounded-lg border border-border bg-surface px-4 py-4">{children}</section>
+);
+
+const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: SectionTab }) => {
   const mappings = useStateWarehouseMappings();
   const warehouses = useWarehouses();
   const localities = useLocalities();
@@ -473,9 +457,11 @@ const MaintenanceBody = ({ canEdit, open }: { canEdit: boolean; open: ReturnType
           Parallel-to-warehouses master list. Sales-side staff get a
           venue_id; every POS-created SO is stamped with the salesperson's
           venue for venue-level reporting. */}
-      <CollapsibleSection id="venues" title="Venues" open={open.isOpen('venues')} onToggle={() => open.toggle('venues')}>
-        <VenuesSection canEdit={canEdit} />
-      </CollapsibleSection>
+      {activeTab === 'venues' && (
+        <SectionPanel>
+          <VenuesSection canEdit={canEdit} />
+        </SectionPanel>
+      )}
 
       {/* ── Unified Geo + Warehouse drill-down (Commander 2026-05-27) ──
           Commander folded the separate State→Warehouse table and the Geo
@@ -494,7 +480,8 @@ const MaintenanceBody = ({ canEdit, open }: { canEdit: boolean; open: ReturnType
           L4  — Postcodes in city, columns: Postcode / delete
 
           Each level also has its own Add form at the bottom. */}
-      <CollapsibleSection id="geo" title="Geo & warehouses" open={open.isOpen('geo')} onToggle={() => open.toggle('geo')}>
+      {activeTab === 'geo' && (
+      <SectionPanel>
 
       {/* Warehouse master lives at Inventory → Warehouses — commander
           2026-05-27 "这个 warehouse 是 inventory 那边 create 的 这边 create 不到
@@ -1055,36 +1042,20 @@ const MaintenanceBody = ({ canEdit, open }: { canEdit: boolean; open: ReturnType
           (migration 0081) — replaces the four hardcoded TS consts that
           used to drive customer type / building type / relationship /
           payment method dropdowns. */}
-      </CollapsibleSection>
-
-      <CollapsibleSection id="brands" title="Brands" open={open.isOpen('brands')} onToggle={() => open.toggle('brands')}>
-        <SoBrandsSection />
-      </CollapsibleSection>
-
-      <CollapsibleSection id="package-templates" title="Package templates" open={open.isOpen('package-templates')} onToggle={() => open.toggle('package-templates')}>
-        <PackageTemplatesSection />
-      </CollapsibleSection>
-
-      <CollapsibleSection id="payment-terms" title="Payment terms" open={open.isOpen('payment-terms')} onToggle={() => open.toggle('payment-terms')}>
-        <PaymentTermsSection />
-      </CollapsibleSection>
-
-      <CollapsibleSection id="letterheads" title="Letterheads" open={open.isOpen('letterheads')} onToggle={() => open.toggle('letterheads')}>
-        <LetterheadsSection />
-      </CollapsibleSection>
-
-      <CollapsibleSection id="dropdowns" title="Dropdowns" open={open.isOpen('dropdowns')} onToggle={() => open.toggle('dropdowns')}>
-        <DropdownsSection canEdit={canEdit} />
-      </CollapsibleSection>
-
-      {/* Salesperson handover (owner 2026-08-17, on a resignation). Gated on the
-          same permission the API enforces, so a maintainer who may not
-          re-attribute orders is not shown a tool that would 403. */}
-      {canAttributeOther && (
-        <CollapsibleSection id="handover" title="Salesperson handover" open={open.isOpen('handover')} onToggle={() => open.toggle('handover')}>
-          <SalespersonHandover />
-        </CollapsibleSection>
+      </SectionPanel>
       )}
+
+      {activeTab === 'brands' && <SectionPanel><SoBrandsSection /></SectionPanel>}
+      {activeTab === 'package-templates' && <SectionPanel><PackageTemplatesSection /></SectionPanel>}
+      {activeTab === 'payment-terms' && <SectionPanel><PaymentTermsSection /></SectionPanel>}
+      {activeTab === 'letterheads' && <SectionPanel><LetterheadsSection /></SectionPanel>}
+      {activeTab === 'dropdowns' && <SectionPanel><DropdownsSection canEdit={canEdit} /></SectionPanel>}
+
+      {/* Salesperson handover (owner 2026-08-17, on a resignation). The page only
+          lets activeTab be 'handover' for someone holding the permission the API
+          enforces, so a maintainer who may not re-attribute orders never sees a
+          tool that would 403. */}
+      {activeTab === 'handover' && <SectionPanel><SalespersonHandover /></SectionPanel>}
     </div>
   );
 };
