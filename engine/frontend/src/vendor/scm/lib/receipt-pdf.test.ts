@@ -165,6 +165,27 @@ describe('the receipt description (chew, 30 Nov 2026) and its unit (chew, 1 Dec 
   });
 });
 
+describe('a The Conts receipt needs no signature or chop (chew, 3 Dec 2026)', () => {
+  const NOTE = 'This receipt is computer generated, no signature and chop needed';
+
+  test('The Conts: the note in place of Received by and Company chop', async () => {
+    const { draws } = await render({ branding: 'The Conts' });
+    expect(has(draws, NOTE)).toBe(true);
+    expect(has(draws, 'Received by')).toBe(false);
+    expect(has(draws, 'Company chop')).toBe(false);
+    expect(Math.max(...draws.map((d) => d.y))).toBeLessThan(148);
+  });
+
+  test('another brand, or none, keeps the boxes', async () => {
+    for (const branding of ['Dream Crafter', null]) {
+      const { draws } = await render({ branding });
+      expect(has(draws, 'Received by')).toBe(true);
+      expect(has(draws, 'Company chop')).toBe(true);
+      expect(has(draws, NOTE)).toBe(false);
+    }
+  });
+});
+
 describe('receiptFileName', () => {
   test('a renovation receipt is named by its building, unit and instalment, without the percent', async () => {
     const { receiptFileName } = await import('./receipt-pdf');

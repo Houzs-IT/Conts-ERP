@@ -10,7 +10,8 @@
 // cash was received at the counter); one line `Payment for sales order <SO>`
 // with its amount; AMOUNT RECEIVED over a double rule; the amount in words
 // (the same amountInWordsMyr every money print here uses); Received by and
-// the company chop. A CANCELLED receipt prints with a big diagonal watermark; a DRAFT one
+// the company chop — or, on a The Conts receipt, a line saying it is computer
+// generated and needs neither. A CANCELLED receipt prints with a big diagonal watermark; a DRAFT one
 // prints without, and without a status line (chew, 24 Nov 2026)
 // — the salesperson can hand something over the moment the payment is keyed,
 // and nobody can mistake it for the confirmed paper (draft 的可以打印,带 DRAFT
@@ -111,6 +112,10 @@ export const receiptForLine = (order: string | null, invoiceNo: string | null): 
 const labelOf: Record<string, string | undefined> = { ...PAYMENT_METHOD_DEFAULT_LABELS };
 const methodLabel = (m: string | null): string => (m ? labelOf[m] ?? m : '—');
 
+/* The Conts' receipts print this instead of Received by and Company chop (chew, 3 Dec 2026); other brands keep the boxes. */
+export const COMPUTER_GENERATED_NOTE = 'This receipt is computer generated, no signature and chop needed';
+export const isComputerGenerated = (r: ReceiptPdfData): boolean => (r.branding ?? '').trim().toLowerCase() === 'the conts';
+
 /* The fact that says the money is real, as the design names it. */
 const MONEY_SEEN = 'Confirmed';
 
@@ -201,6 +206,12 @@ function renderReceiptInto(doc: JsPdf, autoTable: AutoTable, r: ReceiptPdfData, 
   doc.text(amountInWordsMyr(r.amount_sen), margin, ty + 4, { maxWidth: pageW - margin * 2 });
   ty += 9;
 
+  /* A The Conts receipt needs no signature or chop (chew, 3 Dec 2026): one line says so, in place of the boxes. */
+  if (isComputerGenerated(r)) {
+    doc.setFont('helvetica', 'italic'); doc.setFontSize(8.5);
+    doc.text(COMPUTER_GENERATED_NOTE, margin, ty + 2, { maxWidth: pageW - margin * 2 });
+    doc.setFont('helvetica', 'normal');
+  } else {
   /* Received by and the company chop, straight after — sized to what is left
      of the half sheet, so a long address never pushes them off the page. */
   const boxH = Math.max(12, Math.min(20, pageH - 8 - (ty + 2)));
@@ -213,6 +224,7 @@ function renderReceiptInto(doc: JsPdf, autoTable: AutoTable, r: ReceiptPdfData, 
   doc.rect(margin, ty + 2, boxW, boxH);
   doc.rect(pageW / 2 + 5, ty + 2, boxW, boxH);
   doc.setLineDashPattern([], 0);
+  }
 
   /* The watermark LAST, over everything: a cancelled receipt must read as cancelled from across the counter. A draft
      prints without one and without a status (chew, 24 Nov 2026). */
