@@ -1280,14 +1280,19 @@ const DropdownCategoryCard = ({
     if (fromIndex >= 0 && toIndex >= 0) void moveRow(fromIndex, toIndex);
   };
 
-  /* A new installment plan lands among the others by its month count, so
-     "5 months" goes between 3 and 6 without a manual move. Plans with no
-     month count (One-off) sort first; anything else is appended as before. */
-  const findPlanInsertIndex = (value: string): number | null => {
-    if (category !== 'installment_plan') return null;
-    const newPlanMonths = parseInstallmentMonths(value);
-    if (newPlanMonths === null) return null;
-    const insertIndex = rows.findIndex((row) => (parseInstallmentMonths(row.value) ?? 0) > newPlanMonths);
+  /* Where a new row lands, only at create time. A new installment plan goes in
+     by month count, so "5 months" sits between 3 and 6; plans with no month
+     count (One-off) sort first. A new bank goes in A to Z by its label. The
+     arrows still move rows by hand afterwards; other lists append as before. */
+  const findInsertIndex = (value: string, label: string): number | null => {
+    let insertIndex = -1;
+    if (category === 'installment_plan') {
+      const newPlanMonths = parseInstallmentMonths(value);
+      if (newPlanMonths === null) return null;
+      insertIndex = rows.findIndex((row) => (parseInstallmentMonths(row.value) ?? 0) > newPlanMonths);
+    } else if (category === 'payment_merchant') {
+      insertIndex = rows.findIndex((row) => row.label.localeCompare(label, undefined, { sensitivity: 'base' }) > 0);
+    }
     return insertIndex === -1 ? null : insertIndex;
   };
 
@@ -1302,7 +1307,7 @@ const DropdownCategoryCard = ({
        lands at the bottom. Commander hid the Sort field — order is
        managed by add sequence, not by manual numbers. */
     const maxSort = rows.reduce((m, r) => Math.max(m, r.sortOrder), 0);
-    const insertIndex = findPlanInsertIndex(value);
+    const insertIndex = findInsertIndex(value, label);
     const sortOrder = insertIndex === null ? maxSort + 1 : insertIndex + 1;
     const shiftedRows = insertIndex === null ? [] : rows.flatMap((row, index) =>
       index < insertIndex || row.sortOrder === index + 2 ? [] : [{ id: row.id, sortOrder: index + 2 }],
