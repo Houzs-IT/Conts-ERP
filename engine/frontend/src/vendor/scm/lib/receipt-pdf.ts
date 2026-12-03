@@ -65,6 +65,8 @@ export type ReceiptPdfData = {
   building?: string | null;
   unit_no?: string | null;
   instalment?: string | null;
+  /** The payment's approval code, printed as Ref No. on a The Conts receipt (chew, 3 Dec 2026). */
+  approval_code?: string | null;
 };
 
 /** "ASTRUM R-16-22": the order's building and unit, or null when it has neither. */
@@ -112,9 +114,10 @@ export const receiptForLine = (order: string | null, invoiceNo: string | null): 
 const labelOf: Record<string, string | undefined> = { ...PAYMENT_METHOD_DEFAULT_LABELS };
 const methodLabel = (m: string | null): string => (m ? labelOf[m] ?? m : '—');
 
-/* The Conts' receipts print this instead of Received by and Company chop (chew, 3 Dec 2026); other brands keep the boxes. */
+/* The Conts' receipts (chew, 3 Dec 2026) print this note instead of Received by and Company chop, and a Ref No. column;
+   other brands keep the boxes and the three columns. */
 export const COMPUTER_GENERATED_NOTE = 'This receipt is computer generated, no signature and chop needed.';
-export const isComputerGenerated = (r: ReceiptPdfData): boolean => (r.branding ?? '').trim().toLowerCase() === 'the conts';
+export const isTheContsReceipt = (r: ReceiptPdfData): boolean => (r.branding ?? '').trim().toLowerCase() === 'the conts';
 
 /* The fact that says the money is real, as the design names it. */
 const MONEY_SEEN = 'Confirmed';
@@ -178,14 +181,21 @@ function renderReceiptInto(doc: JsPdf, autoTable: AutoTable, r: ReceiptPdfData, 
     },
   );
 
+  /* A The Conts receipt has a Ref No. column between Description and Amount: the payment's approval code (chew,
+     3 Dec 2026). The cells' thin borders draw the line between each column. */
+  const withRef = isTheContsReceipt(r);
   autoTable(doc, {
     startY: y,
-    head: [['#', 'Description', 'Amount (RM)']],
-    body: [['1', receiptDescription(r, order, forLine), fmtRm(r.amount_sen)]],
+    head: [withRef ? ['#', 'Description', 'Ref No.', 'Amount (RM)'] : ['#', 'Description', 'Amount (RM)']],
+    body: [withRef
+      ? ['1', receiptDescription(r, order, forLine), (r.approval_code ?? '').trim() || '—', fmtRm(r.amount_sen)]
+      : ['1', receiptDescription(r, order, forLine), fmtRm(r.amount_sen)]],
     theme: 'plain',
     styles: { ...DOC_TABLE_STYLES, fontSize: 9 },
     headStyles: DOC_TABLE_HEAD_STYLES,
-    columnStyles: { 0: { cellWidth: 8, halign: 'right' }, 1: { cellWidth: 'auto' }, 2: { cellWidth: 40, halign: 'right' } },
+    columnStyles: withRef
+      ? { 0: { cellWidth: 8, halign: 'right' }, 1: { cellWidth: 'auto' }, 2: { cellWidth: 32 }, 3: { cellWidth: 32, halign: 'right' } }
+      : { 0: { cellWidth: 8, halign: 'right' }, 1: { cellWidth: 'auto' }, 2: { cellWidth: 40, halign: 'right' } },
     margin: { left: margin, right: margin },
   });
   let ty = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y) + 5;
@@ -207,7 +217,7 @@ function renderReceiptInto(doc: JsPdf, autoTable: AutoTable, r: ReceiptPdfData, 
   ty += 9;
 
   /* A The Conts receipt needs no signature or chop (chew, 3 Dec 2026): one centred line says so, in place of the boxes. */
-  if (isComputerGenerated(r)) {
+  if (isTheContsReceipt(r)) {
     doc.setFont('helvetica', 'italic'); doc.setFontSize(8.5);
     doc.text(COMPUTER_GENERATED_NOTE, pageW / 2, ty + 2, { align: 'center', maxWidth: pageW - margin * 2 });
     doc.setFont('helvetica', 'normal');

@@ -186,6 +186,24 @@ describe('a The Conts receipt needs no signature or chop (chew, 3 Dec 2026)', ()
   });
 });
 
+describe('a The Conts receipt prints the approval code as Ref No. (chew, 3 Dec 2026)', () => {
+  test('The Conts: a Ref No. column with the code', async () => {
+    const { draws } = await render({ branding: 'The Conts', approval_code: 'HLB-778812' });
+    expect(has(draws, 'Ref No.')).toBe(true);
+    expect(has(draws, 'HLB-778812')).toBe(true);
+    expect(has(draws, 'RM 1,115.00')).toBe(true);
+  });
+
+  test('no code yet: a dash; another brand: no Ref No. column', async () => {
+    const none = await render({ branding: 'The Conts', approval_code: null });
+    expect(has(none.draws, 'Ref No.')).toBe(true);
+    expect(none.draws.some((d) => d.text === '—')).toBe(true);
+    const dc = await render({ branding: 'Dream Crafter', approval_code: 'HLB-778812' });
+    expect(has(dc.draws, 'Ref No.')).toBe(false);
+    expect(has(dc.draws, 'HLB-778812')).toBe(false);
+  });
+});
+
 describe('receiptFileName', () => {
   test('a renovation receipt is named by its building, unit and instalment, without the percent', async () => {
     const { receiptFileName } = await import('./receipt-pdf');

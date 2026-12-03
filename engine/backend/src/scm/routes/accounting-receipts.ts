@@ -11,7 +11,7 @@
 
 import { canReadBooks, hasHouzsPerm } from '../lib/houzs-perms';
 import { requireActiveCompanyId } from '../lib/companyScope';
-import { confirmBankRefusal, confirmBanks, ensureReceiptForPayment, formaliseReceipt, loadReceiptParties, withReceiptParty } from '../../acc/receipts';
+import { confirmBankRefusal, confirmBanks, ensureReceiptForPayment, formaliseReceipt, loadReceiptParties, withApprovalCodes, withReceiptParty } from '../../acc/receipts';
 import { bankChangeRefusal, nextInstalmentOffer, postConfirmedPayment, soOfPayment } from '../../acc/receipt-confirm';
 import { resolveRoles } from '../../acc/rules';
 import { linkReceiptInvoiceBestEffort } from '../../acc/receipt-invoice';
@@ -53,7 +53,7 @@ export const receiptsList = async (c: any): Promise<Response> => {
   /* Each row carries its customer's name, phone, address, order and brand for the print (ported from Houzs, 2026-11-09). */
   const withParties = async (rows: Array<Record<string, unknown>>) => {
     const parties = await loadReceiptParties(sb, co.companyId, rows);
-    return withInstalments(c.env, sb, co.companyId, rows.map((r) => withReceiptParty(r, parties)));
+    return withInstalments(c.env, sb, co.companyId, await withApprovalCodes(sb, co.companyId, rows.map((r) => withReceiptParty(r, parties))));
   };
   if (range) {
     const read = (cols: string) => paginateAll<Record<string, unknown>>((from, to) => scoped(sb.from('acc_official_receipts').select(cols)
@@ -97,7 +97,7 @@ export const receiptEnsure = async (c: any): Promise<Response> => {
   if (rowErr || !row) return c.json({ error: 'ensure_failed', reason: rowErr?.message ?? 'receipt vanished after ensure' }, 500);
   /* RECEIVED FROM on the print: the order's phone and address, its name where the receipt has none, its brand. */
   const withParty = withReceiptParty(row as Record<string, unknown>, await loadReceiptParties(sb, co.companyId, [row as Record<string, unknown>]));
-  return c.json({ receipt: (await withInstalments(c.env, sb, co.companyId, [withParty]))[0] });
+  return c.json({ receipt: (await withInstalments(c.env, sb, co.companyId, await withApprovalCodes(sb, co.companyId, [withParty])))[0] });
 };
 
 /* ── GET /accounting/receipts/banks ─────────────────────────────────────────
