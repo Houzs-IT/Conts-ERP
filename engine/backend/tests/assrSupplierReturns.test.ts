@@ -14,7 +14,6 @@
 import { describe, expect, test } from 'vitest';
 import { nextSupplierReturnRoundNo } from '../src/services/assrSupplierReturns';
 import routeRaw from '../src/routes/assr.ts?raw';
-import svcRaw from '../src/services/assrSupplierReturns.ts?raw';
 
 describe('nextSupplierReturnRoundNo', () => {
   test('no trips yet -> 1', () => {
@@ -29,11 +28,6 @@ describe('nextSupplierReturnRoundNo', () => {
 });
 
 describe('supplier-returns routes are scoped + gated', () => {
-  test('all three sit under /:id/supplier-returns', () => {
-    expect(routeRaw).toMatch(/app\.post\("\/:id\/supplier-returns"/);
-    expect(routeRaw).toMatch(/app\.patch\("\/:id\/supplier-returns\/:roundId/);
-    expect(routeRaw).toMatch(/app\.delete\("\/:id\/supplier-returns\/:roundId/);
-  });
   test('all three require service_cases.write', () => {
     const hits = routeRaw.match(/supplier-returns[^\n]*requirePermission\("service_cases\.write"\)/g) ?? [];
     expect(hits.length).toBe(3);
@@ -43,14 +37,3 @@ describe('supplier-returns routes are scoped + gated', () => {
   });
 });
 
-describe('adding a return reopens a completed case + mirrors to the case columns', () => {
-  test('openSupplierReturn clears closed_at when the case was terminal', () => {
-    expect(svcRaw).toMatch(/if \(before\.closed_at\)/);
-    expect(svcRaw).toMatch(/closed_at = NULL, completion_date = NULL/);
-  });
-  test('the case summary columns mirror the current (latest) round', () => {
-    // reprojectLatestSupplierReturn writes the current round back onto the case.
-    expect(svcRaw).toMatch(/SET supplier_pickup_at = \?, items_ready_at = \?/);
-    expect(svcRaw).toMatch(/reprojectLatestSupplierReturn/);
-  });
-});

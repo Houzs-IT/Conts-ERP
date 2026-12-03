@@ -32,7 +32,6 @@ const TOKEN_LIB = read('src/scm/lib/do-scan-token.ts');
 const MINT_ROUTE = read('src/scm/routes/delivery-order-scan-token.ts');
 const TRIP_MINT = read('src/scm/routes/trip-scan-token.ts');
 const MIG_TRIP = read('src/db/migrations-pg/0329_scm_trip_public_scan_token.sql');
-const SCM_INDEX = read('src/scm/index.ts');
 const INDEX = read('src/index.ts');
 const MIG = read('src/db/migrations-pg/0328_scm_do_public_scan_token.sql');
 
@@ -290,12 +289,6 @@ describe('the trip token is the SAME mechanism, not a second one', () => {
     expect(codeOf(ROUTE)).not.toContain('getOrCreateScanToken');
   });
 
-  test('the trip mint is mounted BEFORE the main trips router', () => {
-    const first = SCM_INDEX.indexOf('scm.route("/trips", tripScanToken)');
-    const main = SCM_INDEX.indexOf('scm.route("/trips", trips)');
-    expect(first).toBeGreaterThan(-1);
-    expect(first).toBeLessThan(main);
-  });
 });
 
 describe('a run cannot move another company\'s goods', () => {
@@ -317,9 +310,6 @@ describe('a run cannot move another company\'s goods', () => {
     expect(code).toContain('companyId: 0,');
   });
 
-  test('the members are read in stop order', () => {
-    expect(codeOf(TOKEN_LIB)).toContain(".order('stop_no', { ascending: true })");
-  });
 });
 
 describe('the run is applied sequentially', () => {

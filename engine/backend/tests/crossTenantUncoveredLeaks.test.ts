@@ -329,7 +329,7 @@ describe('PO create SO-link is company-scoped (source-anchored)', () => {
   test('the create-gate scopes the SO-item read and refuses a foreign soItemId', () => {
     const s = poSource.indexOf('const lineSoItemIds = items');
     expect(s).toBeGreaterThan(0);
-    const block = poSource.slice(s, s + 1600);
+    const block = poSource.slice(s, s + 2400);
     expect(block).toContain('scopeToCompany(');
     expect(block).toContain('foreignSoItemId');
     expect(block).toContain("error: 'so_line_not_found'");

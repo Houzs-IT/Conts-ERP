@@ -46,4 +46,4 @@ docs/generated/*.csv merge=regen
 # tree on 2026-08-24: the reader refused the file ("2 batch rows come to
 # RM 2,548.87" against a printed RM 11,814.44). A PDF is bytes, whatever it
 # happens to contain.
-demo-statements/*.pdf -text
+*.pdf -text
