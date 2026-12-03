@@ -54,7 +54,11 @@ vi.mock('../../conts/projectLimitQueries', () => ({
   useUnitOptions: () => ({ data: { units: [{ id: 'u-1', building: 'SKYLINE', unitNumber: 'D-25-13' }] } }),
 }));
 vi.mock('../../vendor/scm/lib/ap-invoice-queries', () => ({
-  useApInvoices: () => ({ data: { rows: ROWS }, isLoading: false, isError: false, error: null }),
+  useApInvoicesPaged: (filters: { supplierId?: string }) => {
+    const rows = ROWS.filter((row) => !filters.supplierId || row.supplierId === filters.supplierId);
+    return { data: { rows, total: rows.length, page: 0, pageSize: 50 }, isLoading: false, isFetching: false, isPlaceholderData: false, isError: false, error: null };
+  },
+  fetchAllApInvoices: async (filters: { supplierId?: string }) => ROWS.filter((row) => !filters.supplierId || row.supplierId === filters.supplierId),
   useApInvoiceDetail: (id: string | null) => ({ data: id ? {
     invoice: { id: 'api-1', invoice_number: '2990-API-2609-001', supplier_id: 'sup-h', supplier_invoice_ref: 'HVH-0912', invoice_date: '2026-09-01', due_date: null, currency: 'MYR', total_sen: 420_000, paid_sen: 0, status: detailStatus, notes: 'Rent September', posted_at: null, posted_by: null },
     lines: [{ id: 'l1', line_no: 1, description: 'Rent Sept', debit_account_code: '900-A001', amount_sen: 400_000, department: 'rental' }, { id: 'l2', line_no: 2, description: null, debit_account_code: '900-A002', amount_sen: 20_000, department: 'shared' }],
@@ -94,7 +98,7 @@ vi.mock('../../vendor/scm/lib/accounting-queries', async (importOriginal) => ({
   ] }, isLoading: false }),
 }));
 vi.mock('../../vendor/scm/lib/suppliers-queries', () => ({
-  useSuppliers: () => ({ data: [{ id: 'sup-h', code: '405-H001', name: 'HOUZS VENTURE HOLDING SDN BHD' }], isLoading: false }),
+  useSuppliers: () => ({ data: [{ id: 'sup-h', code: '405-H001', name: 'HOUZS VENTURE HOLDING SDN BHD' }, { id: 'sup-t', code: '400-H004', name: 'HOOKKA INDUSTRIES SDN. BHD.' }], isLoading: false }),
 }));
 vi.mock('../../auth/AuthContext', () => ({ useAuth: () => ({ can: () => true }) }));
 const confirmFn = vi.fn(async (_a: unknown) => true);
@@ -138,16 +142,18 @@ describe('both kinds on one list', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  test('the supplier filter narrows the list, and Print listing prints exactly what is shown', () => {
+  test('the supplier filter narrows the list, and Print listing prints exactly what is shown', async () => {
     listingAsync.mockClear();
     draw();
     fireEvent.click(screen.getByText('Print listing'));
+    await waitFor(() => expect(listingAsync).toHaveBeenCalledTimes(1));
     expect((listingAsync.mock.calls[0]![0] as unknown[]).length).toBe(2);
     expect(listingAsync.mock.calls[0]![1]).toEqual({ kind: 'ALL', supplierName: null });
     fireEvent.focus(screen.getByLabelText('Filter by supplier'));
     fireEvent.mouseDown(screen.getByText('400-H004 · HOOKKA INDUSTRIES SDN. BHD.'));
     expect(screen.queryByText('2990-API-2609-001')).toBeNull();
     fireEvent.click(screen.getByText('Print listing'));
+    await waitFor(() => expect(listingAsync).toHaveBeenCalledTimes(2));
     expect((listingAsync.mock.calls[1]![0] as unknown[]).length).toBe(1);
     expect(listingAsync.mock.calls[1]![1]).toEqual({ kind: 'ALL', supplierName: 'HOOKKA INDUSTRIES SDN. BHD.' });
   });

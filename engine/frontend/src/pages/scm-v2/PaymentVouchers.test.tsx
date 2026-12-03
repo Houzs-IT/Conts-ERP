@@ -17,8 +17,7 @@ import { describe, expect, test, vi } from 'vitest';
 const prepareAsync = vi.fn(async (_id: string) => ({}));
 const checkAsync = vi.fn(async (_id: string) => ({}));
 const approveAsync = vi.fn(async (_id: string) => ({}));
-vi.mock('../../vendor/scm/lib/payment-voucher-queries', () => ({
-  usePaymentVouchers: () => ({ data: { paymentVouchers: [
+const pvRows = vi.hoisted(() => [
     { id: 'raw', pv_number: 'PV-2609-001', payee_name: 'Raw Draft Co', status: 'DRAFT', voucher_date: '2026-09-01', total_sen: 10000, currency: 'MYR', exchange_rate: 1, submitted_at: null, checked_at: null, approved_at: null },
     { id: 'prep', pv_number: 'PV-2609-002', payee_name: 'Prepared Co', status: 'DRAFT', voucher_date: '2026-09-01', total_sen: 20000, currency: 'MYR', exchange_rate: 1, submitted_at: '2026-09-02T01:00:00Z', checked_at: null, approved_at: null },
     { id: 'chk', pv_number: 'PV-2609-003', payee_name: 'Checked Co', status: 'DRAFT', voucher_date: '2026-09-01', total_sen: 30000, currency: 'MYR', exchange_rate: 1, submitted_at: '2026-09-02T01:00:00Z', checked_at: '2026-09-02T02:00:00Z', approved_at: null },
@@ -26,7 +25,13 @@ vi.mock('../../vendor/scm/lib/payment-voucher-queries', () => ({
     { id: 'adv', pv_number: 'PV-2609-005', payee_name: 'Prepaid Co', status: 'POSTED', voucher_date: '2026-09-01', total_sen: 300000, currency: 'MYR', exchange_rate: 1, submitted_at: '2026-09-02T01:00:00Z', checked_at: '2026-09-02T02:00:00Z', approved_at: '2026-09-02T03:00:00Z', advance_remaining_sen: 214374 },
     /* Prepared like 'prep' but dated two months EARLIER — the batch-order case (docs/bugs/0653). */
     { id: 'prep-early', pv_number: '2990-Draft-2607-009', payee_name: 'Earlier Prepared Co', status: 'DRAFT', voucher_date: '2026-07-05', total_sen: 5000, currency: 'MYR', exchange_rate: 1, submitted_at: '2026-09-02T01:00:00Z', checked_at: null, approved_at: null },
-  ] }, isLoading: false, error: null }),
+  ]);
+vi.mock('../../vendor/scm/lib/payment-voucher-queries', () => ({
+  usePaymentVouchersPaged: (params: { chip?: string }) => {
+    const paymentVouchers = params.chip === 'ADVANCE' ? pvRows.filter((row) => Number(row.advance_remaining_sen ?? 0) > 0) : pvRows;
+    return { data: { paymentVouchers, total: paymentVouchers.length, page: 0, pageSize: 50 }, isLoading: false, isFetching: false, isPlaceholderData: false, error: null };
+  },
+  fetchPaymentVouchersForExport: vi.fn(async () => pvRows),
   useCancelPaymentVoucher: () => ({ mutate: vi.fn(), isPending: false }),
   useSubmitPaymentVoucher: () => ({ mutateAsync: prepareAsync, isPending: false }),
   useCheckPaymentVoucher: () => ({ mutateAsync: checkAsync, isPending: false }),

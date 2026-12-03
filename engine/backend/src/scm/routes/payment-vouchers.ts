@@ -44,8 +44,8 @@
 // source_type='PV' + the pv_number; a cancel reverses that JE (contra) keyed on
 // the original JE's reversed flag — re-cancels / retries no-op.
 
-import { paymentListingHandler, payeeBanksOf } from './payment-vouchers-listing';
-import { Hono } from 'hono';
+import { paymentListingHandler, payeeBanksOf, type PayeeBank } from './payment-vouchers-listing';
+import { Hono, type Context } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
 import { docMonthTag, mintMonthlyDocNo, insertWithDocNoRetry } from '../lib/doc-no';
@@ -61,6 +61,7 @@ import { mirrorRefundBestEffort, removeMirrorRowsBestEffort } from '../lib/so-pa
 import { CASH_SERIES_LETTER } from '../../acc/receipts';
 import { allocationHeadroomBreach, pendingReservationsHandler } from '../lib/pv-reservations';
 import { uploadPvFileHandler, listPvFilesHandler, streamPvFileHandler, deletePvFileHandler, printPvBundleHandler } from './pv-files';
+import { escapeForOr } from '../lib/postgrest-search';
 import { scopeToCompany, activeCompanyId, stampCompany, companyDocPrefix,
   requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY } from '../lib/companyScope';
 import { hasHouzsPerm } from '../lib/houzs-perms';
@@ -105,6 +106,8 @@ const PV_AUDIT_FIELDS: Array<[string, string]> = [
 
 const HEADER =
   'id, pv_number, voucher_date, payee_name, supplier_id, credit_account_code, currency, exchange_rate, purpose, notes, total_sen, status, posted_at, created_at, created_by, updated_at, company_id, submitted_at, submitted_by, checked_at, checked_by, approved_at, approved_by, refund_source_type, refund_source_doc_no, customer_id, debtor_code, payment_request_id, staff_receipt_id, petty_cash_float_id';
+
+const PV_LIST_SELECT = `${HEADER}, supplier:suppliers(id, code, name, bank_name, bank_account_no, bank_account_name)`;
 
 const LINE = 'id, pv_id, line_no, description, debit_account_code, amount_sen, created_at, department, project_id, unit_id, sub_department_id';
 
@@ -521,8 +524,173 @@ const ALLOCATION_ON_HOLD = (ids: string[]) => ({
 /* GET / — the list. Each row also says what remains of its ADVANCE (owner
    2026-09-06: 如果这个 prepay 还没有 knock off 单,在 listing 要特别显示):
    acc_supplier_advances for the page's vouchers, remaining = amount − applied,
-   only when > 0 — the list paints those rows and offers a chip for them. */
+   only when > 0 — the list paints those rows and offers a chip for them.
+
+   The PRESENCE of `page` switches server paging on (page 0-based, pageSize
+   default 50, capped 100) and returns `total`; `export=1` reads the SAME filters
+   with no page, for the list's Export. Without either, the query is the legacy
+   500-row read other callers rely on. */
+type PvListFilterable = {
+  eq(col: string, val: unknown): PvListFilterable;
+  is(col: string, val: null): PvListFilterable;
+  not(col: string, op: string, val: null): PvListFilterable;
+  in(col: string, vals: string[]): PvListFilterable;
+  or(filters: string): PvListFilterable;
+  gte(col: string, val: string): PvListFilterable;
+  lte(col: string, val: string): PvListFilterable;
+  order(col: string, opts: { ascending: boolean }): PvListFilterable;
+  range(from: number, to: number): PvListFilterable;
+};
+
+type PvCtx = Context<{ Bindings: Env; Variables: Variables }>;
+type PvSupabase = PvCtx['var']['supabase'];
+
+type PvListFilters = {
+  chip: string;
+  q: string;
+  from: string | null;
+  to: string | null;
+  paidFrom: string[];
+  sort: string | null;
+};
+
+type PvAdvanceRow = { pv_id: string; amount_sen: number; applied_sen: number };
+
+const PV_SORT_COLS = new Set(['pv_number', 'voucher_date', 'total_sen', 'credit_account_code', 'payee_name', 'status']);
+const PV_LIST_PAGE_SIZE_DEFAULT = 50;
+const PV_LIST_PAGE_SIZE_MAX = 100;
+const PV_LIST_EXPORT_CHUNK = 1000;
+const PV_LIST_EXPORT_MAX_ROWS = 10_000;
+const PV_ENRICH_CHUNK = 200;
+const PV_NO_MATCH_ID = '00000000-0000-0000-0000-000000000000';
+const PV_ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function readPvListFilters(query: (key: string) => string | undefined): PvListFilters {
+  let paidFrom: string[] = [];
+  try {
+    const parsed = JSON.parse(query('paidFrom') || '[]') as unknown;
+    if (Array.isArray(parsed)) paidFrom = parsed.filter((v): v is string => typeof v === 'string' && v.length > 0);
+  } catch {
+    paidFrom = [];
+  }
+  return {
+    chip: query('chip') || 'all',
+    q: escapeForOr(query('q') ?? ''),
+    from: PV_ISO_DATE.test(query('from') ?? '') ? (query('from') ?? null) : null,
+    to: PV_ISO_DATE.test(query('to') ?? '') ? (query('to') ?? null) : null,
+    paidFrom,
+    sort: query('sort') || null,
+  };
+}
+
+/* The chip's meaning is the page's own (PaymentVouchers.tsx chipMatches): Prepared and Checked are DRAFTs wearing marks. */
+function filterPvList(q: PvListFilterable, f: PvListFilters, advancePvIds: string[], supplierIds: string[]): PvListFilterable {
+  let out = q;
+  switch (f.chip) {
+    case 'all': break;
+    case 'DRAFT': out = out.eq('status', 'DRAFT').is('submitted_at', null); break;
+    case 'PREPARED': out = out.eq('status', 'DRAFT').not('submitted_at', 'is', null).is('checked_at', null); break;
+    case 'CHECKED': out = out.eq('status', 'DRAFT').not('checked_at', 'is', null); break;
+    case 'ADVANCE': out = out.in('id', advancePvIds.length > 0 ? advancePvIds : [PV_NO_MATCH_ID]); break;
+    default: out = out.eq('status', f.chip);
+  }
+  if (f.q) {
+    out = out.or([
+      `pv_number.ilike.%${f.q}%`, `payee_name.ilike.%${f.q}%`, `credit_account_code.ilike.%${f.q}%`,
+      ...(supplierIds.length > 0 ? [`supplier_id.in.(${supplierIds.join(',')})`] : []),
+      ...(PV_ISO_DATE.test(f.q) ? [`voucher_date.eq.${f.q}`] : []),
+    ].join(','));
+  }
+  if (f.from) out = out.gte('voucher_date', f.from);
+  if (f.to) out = out.lte('voucher_date', f.to);
+  if (f.paidFrom.length > 0) out = out.in('credit_account_code', f.paidFrom);
+  const [rawCol = 'voucher_date', rawDir] = (f.sort ?? 'voucher_date:desc').split(':');
+  const sortCol = PV_SORT_COLS.has(rawCol) ? rawCol : 'voucher_date';
+  const ascending = rawDir === 'asc';
+  return out.order(sortCol, { ascending }).order('id', { ascending });
+}
+
+/* Voucher ids whose advance still has money left: the amount − applied test cannot be written as a PostgREST filter. */
+async function openAdvancePvIds(sb: PvSupabase, c: PvCtx): Promise<{ ids: string[]; error: string | null }> {
+  const remaining = new Map<string, number>();
+  for (let from = 0; ; from += PV_LIST_EXPORT_CHUNK) {
+    const { data, error } = await scopeToCompany(
+      sb.from('acc_supplier_advances').select('pv_id, amount_sen, applied_sen').order('pv_id').range(from, from + PV_LIST_EXPORT_CHUNK - 1), c,
+    );
+    if (error) return { ids: [], error: error.message };
+    const batch = data as PvAdvanceRow[];
+    for (const a of batch) remaining.set(a.pv_id, (remaining.get(a.pv_id) ?? 0) + Number(a.amount_sen) - Number(a.applied_sen));
+    if (batch.length < PV_LIST_EXPORT_CHUNK) break;
+  }
+  return { ids: [...remaining].filter(([, left]) => left > 0).map(([pvId]) => pvId), error: null };
+}
+
+async function supplierIdsByName(sb: PvSupabase, term: string): Promise<{ ids: string[]; error: string | null }> {
+  if (!term) return { ids: [], error: null };
+  const { data, error } = await sb.from('suppliers').select('id').ilike('name', `%${term}%`).limit(500);
+  if (error) return { ids: [], error: error.message };
+  return { ids: (data as Array<{ id: string }>).map((r) => r.id), error: null };
+}
+
+async function enrichPvRows(sb: PvSupabase, c: PvCtx, rows: Array<Record<string, unknown> & { id: string }>): Promise<{ rows: Array<Record<string, unknown>>; error: string | null }> {
+  const remaining = new Map<string, number>();
+  const banks = new Map<string, PayeeBank>();
+  for (let at = 0; at < rows.length; at += PV_ENRICH_CHUNK) {
+    const chunk = rows.slice(at, at + PV_ENRICH_CHUNK);
+    const { data: adv, error: advErr } = await scopeToCompany(
+      sb.from('acc_supplier_advances').select('pv_id, amount_sen, applied_sen').in('pv_id', chunk.map((r) => r.id)), c,
+    );
+    if (advErr) return { rows: [], error: advErr.message };
+    for (const a of adv as PvAdvanceRow[]) {
+      const left = Number(a.amount_sen) - Number(a.applied_sen);
+      if (left > 0) remaining.set(a.pv_id, (remaining.get(a.pv_id) ?? 0) + left);
+    }
+    for (const [id, bank] of await payeeBanksOf(sb, activeCompanyId(c) ?? null, chunk)) banks.set(id, bank);
+  }
+  return { rows: rows.map((r) => ({ ...r, advance_remaining_sen: remaining.get(r.id) ?? 0, payee_bank: banks.get(r.id) ?? null })), error: null };
+}
+
+async function listPaymentVouchersFiltered(c: PvCtx, paginate: boolean): Promise<Response> {
+  const sb = c.get('supabase');
+  const filters = readPvListFilters((k) => c.req.query(k));
+  const [advances, suppliers] = await Promise.all([
+    filters.chip === 'ADVANCE' ? openAdvancePvIds(sb, c) : Promise.resolve({ ids: [] as string[], error: null }),
+    supplierIdsByName(sb, filters.q),
+  ]);
+  if (advances.error || suppliers.error) return c.json({ error: 'load_failed', reason: advances.error ?? suppliers.error }, 500);
+  const base = () => filterPvList(
+    scopeToCompany(sb.from('payment_vouchers').select(PV_LIST_SELECT, { count: 'exact' }) as unknown as PvListFilterable, c),
+    filters, advances.ids, suppliers.ids,
+  );
+
+  if (paginate) {
+    const page = Math.max(0, Math.trunc(Number(c.req.query('page'))) || 0);
+    const sizeRaw = Number(c.req.query('pageSize'));
+    const pageSize = Number.isFinite(sizeRaw) && sizeRaw > 0 ? Math.min(PV_LIST_PAGE_SIZE_MAX, Math.max(1, Math.trunc(sizeRaw))) : PV_LIST_PAGE_SIZE_DEFAULT;
+    const { data, error, count } = await base().range(page * pageSize, page * pageSize + pageSize - 1) as unknown as { data: Array<Record<string, unknown> & { id: string }> | null; error: { message: string } | null; count: number | null };
+    if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
+    const enriched = await enrichPvRows(sb, c, data ?? []);
+    if (enriched.error) return c.json({ error: 'load_failed', reason: enriched.error }, 500);
+    return c.json({ paymentVouchers: enriched.rows, total: count ?? (data?.length ?? 0), page, pageSize });
+  }
+
+  const all: Array<Record<string, unknown> & { id: string }> = [];
+  for (let from = 0; from < PV_LIST_EXPORT_MAX_ROWS; from += PV_LIST_EXPORT_CHUNK) {
+    const { data, error } = await base().range(from, from + PV_LIST_EXPORT_CHUNK - 1) as unknown as { data: Array<Record<string, unknown> & { id: string }> | null; error: { message: string } | null };
+    if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
+    all.push(...(data ?? []));
+    if ((data?.length ?? 0) < PV_LIST_EXPORT_CHUNK) break;
+  }
+  const enriched = await enrichPvRows(sb, c, all);
+  if (enriched.error) return c.json({ error: 'load_failed', reason: enriched.error }, 500);
+  return c.json({ paymentVouchers: enriched.rows, truncated: all.length >= PV_LIST_EXPORT_MAX_ROWS });
+}
+
 export const listPaymentVouchersHandler = async (c: any): Promise<Response> => {
+  const pageRaw = c.req.query('page');
+  if ((pageRaw !== undefined && pageRaw !== '') || c.req.query('export') === '1') {
+    return listPaymentVouchersFiltered(c, pageRaw !== undefined && pageRaw !== '');
+  }
   const sb = c.get('supabase');
   let q = sb.from('payment_vouchers')
     .select(`${HEADER}, supplier:suppliers(id, code, name, bank_name, bank_account_no, bank_account_name)`)

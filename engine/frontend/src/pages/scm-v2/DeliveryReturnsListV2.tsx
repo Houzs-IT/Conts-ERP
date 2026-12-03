@@ -52,12 +52,15 @@ import {
   type DrillItemFields,
 } from "../../components/DocumentLinesExpansion";
 import { SearchScopeHint } from "../../components/SearchScopeHint";
+import { ListPager } from "../../components/ListPager";
+import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { useDebouncedSearchTerm, useSearchResultTransition } from "../../hooks/useServerSearch";
 import { Badge } from "../../components/Badge";
 import { Button } from "../../components/Button";
 import { PullToRefresh } from "../../components/PullToRefresh";
 import { useStaffLookup } from "../../hooks/useStaffLookup";
 import {
-  useDeliveryReturns,
+  useDeliveryReturnsPaged,
   useDeliveryReturnDetail,
   useUpdateDeliveryReturnStatus,
 } from "../../vendor/scm/lib/delivery-return-queries";
@@ -791,78 +794,67 @@ export function DeliveryReturnsListV2() {
   const status = (params.get("status") ?? "all") as StatusTab;
   const view = (params.get("view") ?? "table") as "table" | "cards";
   const search = params.get("q") ?? "";
+  const page = Math.max(0, parseInt(params.get("page") ?? "0", 10) || 0);
+  const [pageSize, setPageSize] = useLocalStorage<number>("scm:perpage:delivery-returns", 50);
 
   const [selected, setSelected] = useState<DrRow | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [printingDocs, setPrintingDocs] = useState(false);
 
-  // The backend delivery-returns endpoint accepts a status arg but not our
-  // compressed buckets — pull the full set and filter client-side (matches
-  // the DO V2 pattern).
-  const { data, isLoading, error, refetch } = useDeliveryReturns(undefined);
-  // These tiles are reduces over a row set that is [] until the fetch lands (and
-  // stays [] if it fails), so a settled-looking "Refund Value RM 0.00" would
-  // describe a list nobody has read yet.
-  const statsPending = isLoading || Boolean(error);
+  const { requestTerm: debouncedSearch } = useDebouncedSearchTerm(search);
+  const { data, isLoading, isFetching, isPlaceholderData, error, refetch } = useDeliveryReturnsPaged({
+    page,
+    pageSize,
+    tab: status === "all" ? undefined : status,
+    q: debouncedSearch,
+  });
+  const searchTransition = useSearchResultTransition({
+    inputTerm: search,
+    requestTerm: debouncedSearch,
+    isFetching,
+    isPlaceholderData,
+    hasData: data !== undefined,
+    hasError: Boolean(error),
+  });
+  // These tiles come from the server over the tab + search, so a settled-looking
+  // "Refund Value RM 0.00" would describe a list nobody has read yet.
+  const statsPending = isLoading || isPlaceholderData || Boolean(error) || searchTransition.resultsAreStale;
   // Conts: a failed load says so on the cards, with Retry, instead of "Loading…" for ever.
   const statsFail = { failed: Boolean(error), onRetry: () => void refetch() };
   const updateStatus = useUpdateDeliveryReturnStatus();
 
-  const allRows = useMemo<DrRow[]>(
-    () => ((data?.deliveryReturns ?? []) as DrRow[]),
-    [data]
-  );
+  const rows = (data?.deliveryReturns ?? []) as DrRow[];
+  const total = data?.total ?? 0;
 
-  const filtered = useMemo(() => deliveryReturnsInView(allRows, status, search), [allRows, status, search]);
-
-  /* The tab + search the list applies in the browser — to the screen read AND to
-     the export's rows, so the file holds exactly what the tab would show without
-     the 500-row screen cap. */
-  function deliveryReturnsInView(rows: DrRow[], tab: StatusTab, term: string): DrRow[] {
-    const inTab = tab === "all" ? rows : rows.filter((r) => statusFor(r.status).bucket === tab);
+  /* The server applies the tab + search to the list; this repeats them on the export's rows,
+     so the file holds exactly what the tab would show, without the page cap. */
+  function deliveryReturnsInView(exportRows: DrRow[], tab: StatusTab, term: string): DrRow[] {
+    const inTab = tab === "all" ? exportRows : exportRows.filter((r) => statusFor(r.status).bucket === tab);
     if (!term.trim()) return inTab;
     return inTab.filter((r) => deliveryReturnMatchesSearch(r, term));
   }
 
-  const counts = useMemo(() => {
-    const acc = { all: allRows.length, draft: 0, open: 0, inspected: 0, refunded: 0, cancelled: 0 };
-    for (const r of allRows) {
-      const b = statusFor(r.status).bucket;
-      if (b === "draft") acc.draft += 1;
-      else if (b === "open") acc.open += 1;
-      else if (b === "inspected") acc.inspected += 1;
-      else if (b === "refunded") acc.refunded += 1;
-      else if (b === "cancelled") acc.cancelled += 1;
-    }
-    return acc;
-  }, [allRows]);
-
-  // KPI stats — scoped to filtered rows. DR chrome leans money-out:
-  //   Total returns · Refund value · Pending (open+inspected, needs action)
-  //   Refunded (loop closed)
-  const stats = useMemo(() => {
-    let refundSen = 0;
-    let pendingCount = 0;
-    let refundedCount = 0;
-    for (const r of filtered) {
-      const b = statusFor(r.status).bucket;
-      /* A cancelled return refunds nothing (click sweep 2, G9). */
-      if (b !== "cancelled") refundSen += r.local_total_sen ?? 0;
-      if (b === "open" || b === "inspected") pendingCount += 1;
-      if (b === "refunded") refundedCount += 1;
-    }
-    return {
-      total: filtered.length,
-      refundSen,
-      pendingCount,
-      refundedCount,
-    };
-  }, [filtered]);
+  const counts = data?.statusCounts ?? { all: 0, draft: 0, open: 0, inspected: 0, refunded: 0, cancelled: 0 };
+  const stats = {
+    total,
+    refundSen: data?.summary.refundSen ?? 0,
+    pendingCount: data?.summary.pendingCount ?? 0,
+    refundedCount: data?.summary.refundedCount ?? 0,
+  };
 
   const setStatusChip = (s: StatusTab) => {
     const next = new URLSearchParams(params);
     if (s === "all") next.delete("status");
     else next.set("status", s);
+    next.delete("page");
+    setSelectedIds(new Set());
+    setParams(next, { replace: true });
+  };
+  const setPageParam = (p: number) => {
+    const next = new URLSearchParams(params);
+    if (p <= 0) next.delete("page");
+    else next.set("page", String(p));
+    setSelectedIds(new Set());
     setParams(next, { replace: true });
   };
   const setView = (v: "table" | "cards") => {
@@ -875,6 +867,8 @@ export function DeliveryReturnsListV2() {
     const next = new URLSearchParams(params);
     if (!q.trim()) next.delete("q");
     else next.set("q", q);
+    next.delete("page");
+    setSelectedIds(new Set());
     setParams(next, { replace: true });
   };
   const resetLayout = () => {
@@ -930,7 +924,7 @@ export function DeliveryReturnsListV2() {
   // combined-vs-separate.
   const deliverSelectedDrs = async (action: PdfAction) => {
     if (printingDocs) return;
-    const chosen = filtered.filter((r) => selectedIds.has(r.id));
+    const chosen = rows.filter((r) => selectedIds.has(r.id));
     if (chosen.length === 0) return;
     try {
       const { generateDeliveryReturnPdf, generateCombinedDeliveryReturnPdf } =
@@ -1594,7 +1588,7 @@ export function DeliveryReturnsListV2() {
           placeholder="Search return, customer, project, reason…"
           className="h-10 w-full rounded-lg border border-border bg-surface px-3.5 text-[14px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/20"
         />
-        <SearchScopeHint scope="loaded" loadedLimit={500} resultCount={filtered.length} term={search} className="mt-1 px-1" />
+        <SearchScopeHint scope="server" searching={searchTransition.isSearching} countPending={statsPending} resultCount={total} term={search} className="mt-1 px-1" />
       </div>
 
       {/* Mobile filter row */}
@@ -1608,12 +1602,10 @@ export function DeliveryReturnsListV2() {
 
       {/* Phone → Cards */}
       <div className="md:hidden">
-        <CardsGrid rows={filtered} onOpen={(r) => setSelected(r)} />
-        {filtered.length > 0 && (
-          <div className="mt-4 pb-24 text-center text-[11.5px] text-ink-muted">
-            {filtered.length} return{filtered.length === 1 ? "" : "s"}
-          </div>
-        )}
+        <CardsGrid rows={rows} onOpen={(r) => setSelected(r)} />
+        <div className="pb-24">
+          <ListPager page={page} pageSize={pageSize} total={total} onPageChange={setPageParam} onPageSizeChange={(n) => { setPageSize(n); setPageParam(0); }} />
+        </div>
       </div>
 
       {/* Desktop → Table / Cards */}
@@ -1642,7 +1634,7 @@ export function DeliveryReturnsListV2() {
                   open={batchPrint.open}
                   onClose={batchPrint.close}
                   docTitle="Delivery Returns"
-                  docNos={filtered.filter((r) => selectedIds.has(r.id)).map((r) => r.return_number)}
+                  docNos={rows.filter((r) => selectedIds.has(r.id)).map((r) => r.return_number)}
                   {...batchPrint.handlers}
                 />
                 <Button variant="ghost" disabled={printingDocs} onClick={clearSelection}>
@@ -1652,8 +1644,8 @@ export function DeliveryReturnsListV2() {
             )}
             <DataTable<DrRow, DrGridLine>
               tableId="delivery-returns-v2"
-              rows={filtered}
-              loading={isLoading}
+              rows={rows}
+              loading={isLoading || searchTransition.isSearching}
               error={error ? (error as Error).message ?? "Failed to load" : null}
               columns={columns}
               getRowKey={(r) => r.id}
@@ -1681,7 +1673,11 @@ export function DeliveryReturnsListV2() {
                 value: search,
                 onChange: setSearch,
                 placeholder: "Search return, customer, project, reason, salesperson…",
-                loadedLimit: 500,
+                debounceMs: 0,
+                searching: searchTransition.isSearching,
+                countPending: statsPending,
+                scope: "server",
+                totalRecords: total,
               }}
               resetFilters={{
                 active: filtersActive,
@@ -1689,6 +1685,7 @@ export function DeliveryReturnsListV2() {
                 label: "Reset layout",
               }}
             />
+            <ListPager page={page} pageSize={pageSize} total={total} onPageChange={setPageParam} onPageSizeChange={(n) => { setPageSize(n); setPageParam(0); }} />
           </>
         ) : (
           <>
@@ -1701,7 +1698,7 @@ export function DeliveryReturnsListV2() {
                   placeholder="Search return, customer, reason, salesperson…"
                   className="h-9 max-w-[320px] flex-1 rounded-md border border-border bg-surface px-3.5 text-[13px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/20"
                 />
-                <SearchScopeHint scope="loaded" loadedLimit={500} resultCount={filtered.length} term={search} />
+                <SearchScopeHint scope="server" searching={searchTransition.isSearching} countPending={statsPending} resultCount={total} term={search} />
                 {filtersActive && (
                   <button
                     type="button"
@@ -1713,10 +1710,11 @@ export function DeliveryReturnsListV2() {
                 )}
               </div>
               <span className="text-[12px] text-ink-muted">
-                {filtered.length} return{filtered.length === 1 ? "" : "s"}
+                {total} return{total === 1 ? "" : "s"}
               </span>
             </div>
-            <CardsGrid rows={filtered} onOpen={(r) => setSelected(r)} />
+            <CardsGrid rows={rows} onOpen={(r) => setSelected(r)} />
+            <ListPager page={page} pageSize={pageSize} total={total} onPageChange={setPageParam} onPageSizeChange={(n) => { setPageSize(n); setPageParam(0); }} />
           </>
         )}
       </div>
