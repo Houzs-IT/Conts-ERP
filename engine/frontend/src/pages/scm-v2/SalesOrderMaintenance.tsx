@@ -22,7 +22,7 @@ import { PackageTemplatesSection } from '../renovation/QuotationTemplates';
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { useSoInfoLists } from '../projects/renovation/customerPropertyApi';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, Plus, Trash2, ChevronDown, ChevronRight, MapPin, Lock } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowUp, Plus, Trash2, ChevronDown, ChevronRight, GripVertical, MapPin, Lock } from 'lucide-react';
 import { isCorePaymentMethodRow } from '@2990s/shared/payment-methods';
 import { Button } from '../../components/Button';
 import { CollapsibleSection, useOpenSections } from '../../components/CollapsibleSection';
@@ -1275,6 +1275,39 @@ const DropdownCategoryCard = ({
     });
   };
 
+  const [pendingRowOrder, setPendingRowOrder] = useState<string[] | null>(null);
+  const [draggingRowId, setDraggingRowId] = useState<string | null>(null);
+  const [dropTargetRowId, setDropTargetRowId] = useState<string | null>(null);
+  const orderedRows = pendingRowOrder
+    ? pendingRowOrder.flatMap((rowId) => rows.filter((row) => row.id === rowId))
+    : rows;
+  const isReordering = pendingRowOrder !== null;
+
+  const moveRow = async (fromIndex: number, toIndex: number) => {
+    if (fromIndex === toIndex || toIndex < 0 || toIndex >= orderedRows.length) return;
+    const reorderedRows = orderedRows.slice();
+    reorderedRows.splice(toIndex, 0, ...reorderedRows.splice(fromIndex, 1));
+    setPendingRowOrder(reorderedRows.map((row) => row.id));
+    const sortOrderChanges = reorderedRows.flatMap((row, index) =>
+      row.sortOrder === index + 1 ? [] : [{ id: row.id, sortOrder: index + 1 }],
+    );
+    try {
+      await Promise.all(sortOrderChanges.map((change) => updateOpt.mutateAsync(change)));
+    } catch (err) {
+      void notify({ title: 'Reorder failed', body: err instanceof Error ? err.message : String(err), tone: 'error' });
+    } finally {
+      setPendingRowOrder(null);
+    }
+  };
+
+  const handleRowDrop = (targetRowId: string) => {
+    const fromIndex = orderedRows.findIndex((row) => row.id === draggingRowId);
+    const toIndex = orderedRows.findIndex((row) => row.id === targetRowId);
+    setDraggingRowId(null);
+    setDropTargetRowId(null);
+    if (fromIndex >= 0 && toIndex >= 0) void moveRow(fromIndex, toIndex);
+  };
+
   const addRow = () => {
     const value = newValue.trim();
     const label = newLabel.trim();
@@ -1323,9 +1356,11 @@ const DropdownCategoryCard = ({
           {rows.length === 0 ? (
             <div className={styles.empty}>No options yet — add one below.</div>
           ) : (
-            <table className={styles.table}>
+            <div className={styles.tableScroll}>
+            <table className={`${styles.table} ${styles.optionsTable}`}>
               <thead>
                 <tr>
+                  {canEdit && <th className={styles.handleCell} aria-label="Drag to reorder" />}
                   <th style={{ width: '30%' }}>Value</th>
                   <th style={{ width: '50%' }}>Label</th>
                   {/* Sort column hidden — commander 2026-05-27 "sort 1/2
@@ -1333,11 +1368,11 @@ const DropdownCategoryCard = ({
                       sort_order ASC, but new rows auto-append (handled in
                       addRow below) so users never type sort numbers. */}
                   <th style={{ width: 80 }}>Active</th>
-                  {canEdit && <th style={{ width: 60 }} aria-label="actions" />}
+                  {canEdit && <th className={styles.actionsCell} aria-label="actions" />}
                 </tr>
               </thead>
               <tbody>
-                {rows.map((row) => {
+                {orderedRows.map((row, rowIndex) => {
                   /* 2026-06-06 payment-method unify — the four core method
                      rows are a locked set: label + order editable, value /
                      active / delete blocked (the API mirrors this with a
@@ -1354,8 +1389,42 @@ const DropdownCategoryCard = ({
                     curValue     !== row.value ||
                     curLabel     !== row.label ||
                     curSortOrder !== row.sortOrder;
+                  const draggingIndex = orderedRows.findIndex((r) => r.id === draggingRowId);
+                  const dropRowClass =
+                    dropTargetRowId !== row.id || draggingIndex === rowIndex
+                      ? ''
+                      : draggingIndex < rowIndex ? styles.dropBelow : styles.dropAbove;
                   return (
-                    <tr key={row.id}>
+                    <tr
+                      key={row.id}
+                      className={`${draggingRowId === row.id ? styles.dragging : ''} ${dropRowClass}`}
+                      onDragOver={(e) => {
+                        if (!draggingRowId) return;
+                        e.preventDefault();
+                        if (dropTargetRowId !== row.id) setDropTargetRowId(row.id);
+                      }}
+                      onDrop={(e) => { e.preventDefault(); handleRowDrop(row.id); }}
+                    >
+                      {canEdit && (
+                        <td className={styles.handleCell}>
+                          <span
+                            className={styles.dragHandle}
+                            draggable={!isReordering}
+                            title="Drag to reorder"
+                            aria-hidden
+                            onDragStart={(e) => {
+                              e.dataTransfer.effectAllowed = 'move';
+                              e.dataTransfer.setData('text/plain', row.id);
+                              const rowElement = e.currentTarget.closest('tr');
+                              if (rowElement) e.dataTransfer.setDragImage(rowElement, 16, 16);
+                              setDraggingRowId(row.id);
+                            }}
+                            onDragEnd={() => { setDraggingRowId(null); setDropTargetRowId(null); }}
+                          >
+                            <GripVertical size={14} strokeWidth={1.75} />
+                          </span>
+                        </td>
+                      )}
                       <td>
                         <input
                           className={styles.input}
@@ -1397,13 +1466,33 @@ const DropdownCategoryCard = ({
                       </td>
                       {canEdit && (
                         <td>
+                          <div className={styles.rowActions}>
+                          <button
+                            type="button"
+                            className={`${styles.editBtn} ${styles.moveBtn}`}
+                            disabled={isReordering || rowIndex === 0}
+                            onClick={() => void moveRow(rowIndex, rowIndex - 1)}
+                            aria-label={`Move ${row.label} up`}
+                            title="Move up"
+                          >
+                            <ArrowUp size={14} strokeWidth={1.75} />
+                          </button>
+                          <button
+                            type="button"
+                            className={`${styles.editBtn} ${styles.moveBtn}`}
+                            disabled={isReordering || rowIndex === orderedRows.length - 1}
+                            onClick={() => void moveRow(rowIndex, rowIndex + 1)}
+                            aria-label={`Move ${row.label} down`}
+                            title="Move down"
+                          >
+                            <ArrowDown size={14} strokeWidth={1.75} />
+                          </button>
                           {dirty && (
                             <button
                               type="button"
                               className={styles.editBtn}
                               disabled={updateOpt.isPending}
                               onClick={() => commitRow(row)}
-                              style={{ marginRight: 4 }}
                             >
                               Save
                             </button>
@@ -1427,6 +1516,7 @@ const DropdownCategoryCard = ({
                             <Trash2 size={14} strokeWidth={1.75} />
                           </button>
                           )}
+                          </div>
                         </td>
                       )}
                     </tr>
@@ -1434,6 +1524,7 @@ const DropdownCategoryCard = ({
                 })}
               </tbody>
             </table>
+            </div>
           )}
 
           {/* 2026-06-06 payment-method unify — no Add for the locked
