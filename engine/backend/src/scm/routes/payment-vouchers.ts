@@ -324,6 +324,14 @@ export async function lineProjects(sb: any, companyId: number, rows: Array<PvLin
   return { ok: true };
 }
 
+/** Conts (3 Dec 2026): an AP payment may name the unit it pays for instead of a project. Bills that belong to a project
+    pay that project (its limit counts them), so a unit on a voucher paying them is refused. */
+export function unitOnProjectBills(rows: ReadonlyArray<{ unit_id?: string | null }>, paysBills: boolean, voucherProject: number | null | undefined, split: boolean): Record<string, unknown> | null {
+  if (!paysBills || !rows.some((r) => r.unit_id)) return null;
+  if (voucherProject == null && !split) return null;
+  return { error: 'unit_and_project', message: 'The invoices this voucher pays belong to a project. Leave Unit empty: the payment goes to that project.' };
+}
+
 export function buildLines(
   raw: unknown,
 ): { rows: Array<PvLineRow>; total: number } | { error: string } {
@@ -847,6 +855,10 @@ export const createPaymentVoucherCore = async (c: any, body: Record<string, unkn
   const vp = await resolveVoucherProject(sb, activeCompanyId(c) ?? 0, body.projectId, { piIds: piIdsOf(allocBuilt.rows), apInvoiceIds: apInvoiceIdsOf(allocBuilt.rows) });
   if (!vp.ok) return c.json(vp.body, vp.status);
   const voucherProject = vp.projectId;
+  {
+    const clash = unitOnProjectBills(built.rows as Array<PvLineRow>, allocBuilt.rows.length > 0, voucherProject, vp.split);
+    if (clash) return c.json(clash, 409);
+  }
   /* Bills of two or more projects: its AP line split by project (chew 11 Nov 2026), worked out before anything is written. */
   let lineRows = built.rows as Array<PvLineRow>;
   if (vp.split && allocBuilt.rows.length > 0) {
@@ -1126,6 +1138,8 @@ export const updatePaymentVoucherHandler = async (c: any) => {
       if (!ls.ok) return c.json(ls.body, ls.status);
       const lp = await lineProjects(sb, co.companyId, built.rows, (r) => { const o = old.get(r.line_no); return o && o.project_id === r.project_id ? o.department : null; }, ls.list);
       if (!lp.ok) return c.json(lp.body, lp.status);
+      const clash = unitOnProjectBills(built.rows, paysBills, voucherProject, splitBills);
+      if (clash) return c.json(clash, 409);
     }
     /* Same self-debit door as the create path, against the EFFECTIVE Paid
        From (the incoming one when this edit changes it, else the stored). */

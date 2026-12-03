@@ -54,6 +54,7 @@ import { resolveFxRate, deriveRateFromMyrPaid } from './fx-rate';
 
 import { fmtMoneySen } from '../../vendor/shared/format';
 import { ProjectLimitField } from '../../conts/ProjectLimitField';
+import { UnitPicker } from '../../conts/Pickers';
 import {
   DepartmentTag, LineSubSelect, LineTarget, lineDepartment, missingTarget, purposeOfNew, purposeOfSaved, purposePayload,
   repurpose, useProjectSides, voucherLineCss, type PurposeDraft,
@@ -197,6 +198,10 @@ export const PaymentVoucherNew = () => {
   const [notes, setNotes]                         = useState<string>('');
   // Conts (finance phase 1.5; SOP 3.4): an AP payment's one project (from its bills), for its limit.
   const [projectId, setProjectId]                 = useState<number | null>(null);
+  /* Conts (3 Dec 2026): or the unit it pays for instead — a unit or a project, not both, as on a voucher line. */
+  const [unitId, setUnitId]                       = useState<string | null>(null);
+  const pickProject = (p: number | null) => { setProjectId(p); if (p != null) setUnitId(null); };
+  const pickUnit = (u: string | null) => { setUnitId(u); if (u) setProjectId(null); };
 
   /* Internal transfer INSIDE the PV (GL redesign item 10, owner: 不能直接在
      pv 那边开转账就好吗) — same document, same Draft→Checked→Approved chain,
@@ -595,7 +600,7 @@ export const PaymentVoucherNew = () => {
     return !copyFrom && !st?.billPrefill && !st?.claimsPrefill;
   });
   const draftValue = {
-    payeeName, supplierId, creditAccountCode, voucherDate, notes, projectId,
+    payeeName, supplierId, creditAccountCode, voucherDate, notes, projectId, unitId,
     isTransfer, toAccountCode, transferAmount,
     exchangeRate, rateSource, myrPaidSen, currencyOverride,
     lines, allocAmounts, advanceSen,
@@ -618,7 +623,7 @@ export const PaymentVoucherNew = () => {
   }, [supplierId]);
   const restoreDraft = (v: typeof draftValue) => {
     setPayeeName(v.payeeName); setCreditAccountCode(v.creditAccountCode); setVoucherDate(v.voucherDate);
-    setNotes(v.notes); setProjectId(v.projectId);
+    setNotes(v.notes); setProjectId(v.projectId); setUnitId(v.unitId ?? null);
     setIsTransfer(v.isTransfer); setToAccountCode(v.toAccountCode); setTransferAmount(v.transferAmount);
     setCurrencyOverride(v.currencyOverride); setRateSource(v.rateSource); setExchangeRate(v.exchangeRate); setMyrPaidSen(v.myrPaidSen);
     if (Array.isArray(v.lines) && v.lines.length > 0) setLines(v.lines);
@@ -710,6 +715,7 @@ export const PaymentVoucherNew = () => {
           advanceSen > 0 ? `prepay ${(advanceSen / 100).toFixed(2)}` : null,
         ].filter(Boolean).join(' + ') + ` — ${payeeName.trim()}`,
         debitAccountCode: apAccountCode, amountSen: totalSen,
+        ...(unitId ? { unitId } : {}),
       }]
       : realLines.map((l) => ({
         description:      l.description || undefined,
@@ -886,13 +892,21 @@ export const PaymentVoucherNew = () => {
               />
             </label>
             {isAp && (
-              <ProjectLimitField projectId={projectId} onChange={setProjectId} amountSen={totalSen}
+              <ProjectLimitField projectId={projectId} onChange={pickProject} amountSen={totalSen}
                 fieldClass={styles.field} labelClass={styles.fieldLabel} inputClass={styles.fieldInput} />
             )}
             <label className={styles.field}>
               <span className={styles.fieldLabel}>Notes</span>
               <textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Internal notes" className={styles.fieldInput} rows={2} style={{ resize: 'vertical', minHeight: 60 }} />
             </label>
+            {/* Under Project: the unit it pays for instead (a unit or a project, not both). */}
+            {isAp && (
+              <div className={styles.field} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <span className={styles.fieldLabel}>Unit</span>
+                <UnitPicker value={unitId} onChange={pickUnit} inputClass={styles.fieldInput}
+                  placeholder="None, or the unit this pays for" />
+              </div>
+            )}
 
             {/* Multi-currency (Phase 1-A). Currency defaults to the linked
                 supplier's currency (MYR = strict no-op, rate field hidden); a
