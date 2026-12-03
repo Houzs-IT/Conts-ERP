@@ -352,13 +352,14 @@ export interface SoPdfOptions {
   quotation?: boolean;
   /* The timetable (owner, 17 Nov 2026): each line's processing and delivery dates in place of its unit price and discount; no payments. */
   timetable?: Record<string, { orderOn: string | null; deliverOn: string | null }>;
-  /* Which line columns print (owner, 24 Nov 2026: Qty / Unit / Price / Discount / Amount ticks). Every one by default. */
+  /* Which line columns print (owner, 24 Nov 2026: Qty / Unit / Price / Discount / Amount ticks; 2 Dec 2026: Subtotal). Every one by default. */
   columns?: SoPdfColumns;
 }
 
-export interface SoPdfColumns { qty: boolean; unit: boolean; price: boolean; discount: boolean; amount: boolean }
+/* subtotal: the per-room / per-category "Subtotal - X" rows. With Amount also off, the blank SubTotal (RM) column goes too. */
+export interface SoPdfColumns { qty: boolean; unit: boolean; price: boolean; discount: boolean; amount: boolean; subtotal: boolean }
 
-export const ALL_SO_PDF_COLUMNS: SoPdfColumns = { qty: true, unit: true, price: true, discount: true, amount: true };
+export const ALL_SO_PDF_COLUMNS: SoPdfColumns = { qty: true, unit: true, price: true, discount: true, amount: true, subtotal: true };
 
 interface PrintedLine { item: SoItem; rowNumber: number; description: string }
 interface LineColumn { label: string; style: Partial<Styles>; cell: (line: PrintedLine) => string }
@@ -381,7 +382,9 @@ function moneyColumns(currency: string, columns: SoPdfColumns): LineColumn[] {
   const amountColumn: LineColumn = columns.amount
     ? { label: 'Amount (RM)', style: { cellWidth: moneyWidth, ...NUMBER_CELL }, cell: (line) => fmtRm(line.item.total_sen, currency) }
     : { label: 'SubTotal (RM)', style: { cellWidth: moneyWidth, ...NUMBER_CELL }, cell: () => '' };
-  return [...(columns.price ? [priceColumn] : []), ...(columns.discount ? [discountColumn] : []), amountColumn];
+  /* Amount and Subtotal both off (owner, 2 Dec 2026): no column left to fill, only the Total at the foot prints money. */
+  const lastColumn = columns.amount || columns.subtotal ? [amountColumn] : [];
+  return [...(columns.price ? [priceColumn] : []), ...(columns.discount ? [discountColumn] : []), ...lastColumn];
 }
 
 function qtyColumn(columns: SoPdfColumns, width: number): LineColumn[] {
@@ -725,7 +728,7 @@ export async function renderSalesOrderInto(
   /* Renovation mode: each room closes with its subtotal (owner, 24 Oct 2026, "By area"). */
   let roomSubtotal = 0;
   const pushRoomSubtotal = () => {
-    if (!rooms || lastGroup == null || opts?.timetable) return;
+    if (!rooms || lastGroup == null || opts?.timetable || opts?.columns?.subtotal === false) return;
     bodyRows.push([
       { content: `Subtotal - ${lastGroup}`, colSpan: cols - 1, styles: { fontStyle: 'bold', halign: 'right', textColor: 60 } },
       { content: fmtRm(roomSubtotal, header.currency), styles: { fontStyle: 'bold', halign: 'right', fontSize: 7.5 } },
