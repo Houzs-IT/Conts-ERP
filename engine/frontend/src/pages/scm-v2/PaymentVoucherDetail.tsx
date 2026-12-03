@@ -18,7 +18,7 @@
 // the scm.payment_voucher.* flat permissions.
 // ----------------------------------------------------------------------------
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, ChevronDown, Copy, History, Pencil, Plus, Printer, RotateCcw, Save, Send, Ban, Trash2, X, XCircle } from 'lucide-react';
 import { Button } from '@2990s/design-system';
@@ -68,7 +68,7 @@ import { useUnsavedWork } from '../../lib/unsavedWork';
 
 import { fmtMoneySen } from '../../vendor/shared/format';
 import { ProjectLimitField } from '../../conts/ProjectLimitField';
-import { ProjectName, UnitName } from '../../conts/Pickers';
+import { ProjectName, UnitName, UnitPicker } from '../../conts/Pickers';
 import {
   DepartmentTag, LineSubSelect, LineTarget, lineDepartment, missingTarget, purposeOfNew, purposeOfSaved, purposePayload,
   repurpose, useProjectSides, voucherLineCss, type PurposeDraft,
@@ -114,7 +114,7 @@ const newLine = (purpose: PurposeDraft = purposeOfNew([])): EditLine => ({
   ...purpose,
 });
 
-function InfoCell({ label, value }: { label: string; value: string | null | undefined }) {
+function InfoCell({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div>
       <div style={{ fontSize: 'var(--fs-11)', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--fg-muted)', marginBottom: 2 }}>{label}</div>
@@ -142,6 +142,8 @@ export const PaymentVoucherDetail = () => {
   /* The projects its lines name. An AP payment over invoices of two or more projects is split over them (chew 11 Nov
      2026): it has no one project, and the edit sends none. */
   const lineProjectIds = [...new Set(lines.map((l) => l.project_id).filter((p) => p != null).map(Number))];
+  /* Conts (3 Dec 2026): the unit an AP payment pays for, when it names one instead of a project. */
+  const lineUnitId = (lines.find((l) => l.unit_id)?.unit_id as string | undefined) ?? null;
   // Migration 0202 — PIs this voucher settles (camelCase from the API).
   const allocations = (detailQ.data?.allocations ?? []) as Array<Record<string, any>>;
 
@@ -244,6 +246,9 @@ export const PaymentVoucherDetail = () => {
   const [notes, setNotes]                         = useState('');
   // Conts (finance phase 1.5; SOP 3.4): an AP payment's one project (on its lines), for its limit.
   const [editProjectId, setEditProjectId]         = useState<number | null>(null);
+  const [editUnitId, setEditUnitId]               = useState<string | null>(null);
+  const pickEditProject = (p: number | null) => { setEditProjectId(p); if (p != null) setEditUnitId(null); };
+  const pickEditUnit = (u: string | null) => { setEditUnitId(u); if (u) setEditProjectId(null); };
   /* Multi-currency (Phase 1-A) — MYR per 1 unit of the PV currency, string-typed.
      Seeded from the voucher on enter-edit; shown only for a foreign currency. */
   const [exchangeRate, setExchangeRate]           = useState('1');
@@ -285,6 +290,7 @@ export const PaymentVoucherDetail = () => {
     setVoucherDate(pv.voucher_date ?? '');
     setNotes(pv.notes ?? '');
     setEditProjectId(lineProjectIds.length === 1 ? lineProjectIds[0]! : null);
+    setEditUnitId(lineUnitId);
     setExchangeRate(String(pv.exchange_rate ?? '1'));
     /* Cleared on entering edit, never back-derived from the stored rate: the MYR
        field means "this is what I actually paid", and inventing it from a rate would
@@ -528,6 +534,7 @@ export const PaymentVoucherDetail = () => {
         editAdvanceSen > 0 ? `prepay ${(editAdvanceSen / 100).toFixed(2)}` : null,
       ].filter(Boolean).join(' + ') + ` — ${payeeName.trim()}`,
       debitAccountCode: apAccountCode, amountSen: editTotalSen,
+      unitId: editUnitId,
     }];
     try {
       await update.mutateAsync({
@@ -783,6 +790,9 @@ export const PaymentVoucherDetail = () => {
               {!isRefundPv && pvTypeOf(pv.purpose) === 'SUPPLIER_PAYMENT' && lineProjectIds.length > 1 && (
                 <InfoCell label="Projects" value={`Split over ${lineProjectIds.length} projects, as the invoices are — see the lines`} />
               )}
+              {!isRefundPv && pvTypeOf(pv.purpose) === 'SUPPLIER_PAYMENT' && lineUnitId && (
+                <InfoCell label="Unit" value={<UnitName id={lineUnitId} />} />
+              )}
             </div>
           ) : (
             <div className={styles.formGrid2}>
@@ -859,8 +869,15 @@ export const PaymentVoucherDetail = () => {
                 <textarea value={notes} onChange={(e) => setNotes(e.target.value)} className={styles.fieldInput} rows={2} style={{ resize: 'vertical', minHeight: 60 }} />
               </label>
               {apEdit && (
-                <ProjectLimitField projectId={editProjectId} onChange={setEditProjectId} amountSen={viewTotalSen} exceptPvId={id}
+                <ProjectLimitField projectId={editProjectId} onChange={pickEditProject} amountSen={viewTotalSen} exceptPvId={id}
                   fieldClass={styles.field} labelClass={styles.fieldLabel} inputClass={styles.fieldInput} />
+              )}
+              {apEdit && (
+                <div className={styles.field} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <span className={styles.fieldLabel}>Unit</span>
+                  <UnitPicker value={editUnitId} onChange={pickEditUnit} inputClass={styles.fieldInput}
+                    placeholder="None, or the unit this pays for" />
+                </div>
               )}
               {apEdit && editProjectId == null && lineProjectIds.length > 1 && (
                 <InfoCell label="Projects" value={`Split over ${lineProjectIds.length} projects, as the invoices are. Leave Project empty.`} />
