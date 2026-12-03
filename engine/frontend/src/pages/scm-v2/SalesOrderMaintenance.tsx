@@ -68,6 +68,7 @@ import {
   type SoDropdownCategory,
   type SoDropdownOption,
 } from '../../vendor/scm/lib/so-dropdown-options-queries';
+import { parseInstallmentMonths } from '../../vendor/scm/components/PaymentsTable';
 import styles from './SalesOrderMaintenance.module.css';
 
 /* One section per tab, like the Property OS settings page: the tab shows only
@@ -1279,25 +1280,41 @@ const DropdownCategoryCard = ({
     if (fromIndex >= 0 && toIndex >= 0) void moveRow(fromIndex, toIndex);
   };
 
-  const addRow = () => {
+  /* A new installment plan lands among the others by its month count, so
+     "5 months" goes between 3 and 6 without a manual move. Plans with no
+     month count (One-off) sort first; anything else is appended as before. */
+  const findPlanInsertIndex = (value: string): number | null => {
+    if (category !== 'installment_plan') return null;
+    const newPlanMonths = parseInstallmentMonths(value);
+    if (newPlanMonths === null) return null;
+    const insertIndex = rows.findIndex((row) => (parseInstallmentMonths(row.value) ?? 0) > newPlanMonths);
+    return insertIndex === -1 ? null : insertIndex;
+  };
+
+  const addRow = async () => {
     const value = newValue.trim();
     const label = newLabel.trim();
     if (!value || !label) {
-      notify({ title: 'Both Value and Label are required.', tone: 'error' });
+      void notify({ title: 'Both Value and Label are required.', tone: 'error' });
       return;
     }
     /* Auto-append: new row gets sort_order = max(existing) + 1 so it
        lands at the bottom. Commander hid the Sort field — order is
        managed by add sequence, not by manual numbers. */
     const maxSort = rows.reduce((m, r) => Math.max(m, r.sortOrder), 0);
-    const sortOrder = maxSort + 1;
-    createOpt.mutate(
-      { category, value, label, sortOrder },
-      {
-        onSuccess: () => { setNewValue(''); setNewLabel(''); },
-        onError:   (err) => notify({ title: 'Add failed', body: `${(err as Error).message ?? err}`, tone: 'error' }),
-      },
+    const insertIndex = findPlanInsertIndex(value);
+    const sortOrder = insertIndex === null ? maxSort + 1 : insertIndex + 1;
+    const shiftedRows = insertIndex === null ? [] : rows.flatMap((row, index) =>
+      index < insertIndex || row.sortOrder === index + 2 ? [] : [{ id: row.id, sortOrder: index + 2 }],
     );
+    try {
+      await Promise.all(shiftedRows.map((change) => updateOpt.mutateAsync(change)));
+      await createOpt.mutateAsync({ category, value, label, sortOrder });
+      setNewValue('');
+      setNewLabel('');
+    } catch (err) {
+      void notify({ title: 'Add failed', body: err instanceof Error ? err.message : String(err), tone: 'error' });
+    }
   };
 
   return (
@@ -1537,8 +1554,8 @@ const DropdownCategoryCard = ({
               />
               <Button
                 variant="primary"
-                onClick={addRow}
-                disabled={createOpt.isPending}
+                onClick={() => void addRow()}
+                disabled={createOpt.isPending || updateOpt.isPending}
               >
                 <Plus size={14} strokeWidth={1.75} />
                 Add
