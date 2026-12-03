@@ -113,7 +113,7 @@ const labelOf: Record<string, string | undefined> = { ...PAYMENT_METHOD_DEFAULT_
 const methodLabel = (m: string | null): string => (m ? labelOf[m] ?? m : '—');
 
 /* The Conts' receipts print this instead of Received by and Company chop (chew, 3 Dec 2026); other brands keep the boxes. */
-export const COMPUTER_GENERATED_NOTE = 'This receipt is computer generated, no signature and chop needed';
+export const COMPUTER_GENERATED_NOTE = 'This receipt is computer generated, no signature and chop needed.';
 export const isComputerGenerated = (r: ReceiptPdfData): boolean => (r.branding ?? '').trim().toLowerCase() === 'the conts';
 
 /* The fact that says the money is real, as the design names it. */
