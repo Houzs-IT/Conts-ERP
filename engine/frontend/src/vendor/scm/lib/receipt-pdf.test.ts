@@ -166,7 +166,7 @@ describe('the receipt description (chew, 30 Nov 2026) and its unit (chew, 1 Dec 
 });
 
 describe('a The Conts receipt needs no signature or chop (chew, 3 Dec 2026)', () => {
-  const NOTE = 'This receipt is computer generated, no signature and chop needed';
+  const NOTE = 'This receipt is computer generated, no signature and chop needed.';
 
   test('The Conts: the note in place of Received by and Company chop', async () => {
     const { draws } = await render({ branding: 'The Conts' });
