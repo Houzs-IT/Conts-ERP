@@ -53,6 +53,7 @@ const COLUMN_CHOICES: ReadonlyArray<{ key: keyof SoPdfColumns; label: string }> 
   { key: "price", label: "Price" },
   { key: "discount", label: "Discount" },
   { key: "amount", label: "Amount" },
+  { key: "subtotal", label: "Subtotal" },
 ];
 
 type PrintLayoutChoices = Pick<ReturnType<typeof useSoPrintLayout>, "printRooms" | "printLayout" | "setPrintLayout" | "columns" | "setColumns">;
