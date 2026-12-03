@@ -206,10 +206,10 @@ function renderReceiptInto(doc: JsPdf, autoTable: AutoTable, r: ReceiptPdfData, 
   doc.text(amountInWordsMyr(r.amount_sen), margin, ty + 4, { maxWidth: pageW - margin * 2 });
   ty += 9;
 
-  /* A The Conts receipt needs no signature or chop (chew, 3 Dec 2026): one line says so, in place of the boxes. */
+  /* A The Conts receipt needs no signature or chop (chew, 3 Dec 2026): one centred line says so, in place of the boxes. */
   if (isComputerGenerated(r)) {
     doc.setFont('helvetica', 'italic'); doc.setFontSize(8.5);
-    doc.text(COMPUTER_GENERATED_NOTE, margin, ty + 2, { maxWidth: pageW - margin * 2 });
+    doc.text(COMPUTER_GENERATED_NOTE, pageW / 2, ty + 2, { align: 'center', maxWidth: pageW - margin * 2 });
     doc.setFont('helvetica', 'normal');
   } else {
   /* Received by and the company chop, straight after — sized to what is left
