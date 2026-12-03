@@ -5,9 +5,10 @@
      · a clean with no price, or no cleaner's pay, is left out and counted under the checks; an owner's clean not
        charged yet counts at its price and is flagged;
      · the team's costs are the month's posted expense lines tagged to Cleaning (a credit takes off; income, reversed
-       entries and other months do not count);
-     · cleaning or laundry costs left under Rental (general), tagged or not, are listed and not counted; ones tagged to
-       another team or on the renovation side are not listed;
+       entries and other months do not count), and the laundry left under Rental (general), tagged or not (chew,
+       3 Dec 2026: "要算cleaning part"), marked as such;
+     · other cleaning costs left under Rental (general) are listed and not counted; laundry or cleaning costs tagged to
+       another team or on the renovation side are neither; with no Cleaning team, the laundry is only listed;
      · profit is the company's share less the team's costs;
      · it is read with the statements' key. */
 import { describe, expect, test } from 'vitest';
@@ -50,6 +51,7 @@ const world = () => publicTablesOnly(fakeSb({
   journal_entries: [
     je('1', '2026-11-16'), je('2', '2026-11-19'), je('3', '2026-11-20'), je('4', '2026-11-21'), je('5', '2026-11-22'), je('6', '2026-11-23'),
     je('7', '2026-11-24', { reversed: true }), je('8', '2026-10-30'), je('9', '2026-11-25'), je('10', '2026-11-26'),
+    je('11', '2026-11-27'), je('12', '2026-11-28'), je('13', '2026-11-29'),
   ],
   journal_entry_lines: [
     ln('1', '670-0010', 72500, 0, 'rental', 's-cln'), ln('1', '310-0010', 0, 72500, 'rental'),
@@ -62,6 +64,9 @@ const world = () => publicTablesOnly(fakeSb({
     ln('8', '670-0010', 1000, 0, 'rental', 's-cln'), ln('8', '310-0010', 0, 1000, 'rental'),
     ln('9', '670-0020', 1000, 0, 'rental', 's-gen'), ln('9', '310-0010', 0, 1000, 'rental'),
     ln('10', '670-0010', 0, 2500, 'rental', 's-cln'), ln('10', '310-0010', 2500, 0, 'rental'),
+    ln('11', '670-0010', 3000, 0, 'rental'), ln('11', '310-0010', 0, 3000, 'rental'),
+    ln('12', '670-0020', 2000, 0, 'rental', 's-mnt'), ln('12', '310-0010', 0, 2000, 'rental'),
+    ln('13', '670-0020', 1500, 0, 'supply', 's-dc'), ln('13', '310-0010', 0, 1500, 'supply'),
   ],
   conts_cleaning_jobs: JOBS,
 }), ['conts_cleaning_jobs']);
@@ -95,24 +100,50 @@ describe('cleaning P&L: the cleans', () => {
 });
 
 describe('cleaning P&L: the month', () => {
-  test("each clean in its own month; the team's tagged expense lines; profit is the share less them", async () => {
+  test("each clean in its own month; the team's tagged expense lines and the laundry; profit is the share less them", async () => {
     const r = await cleaningPnl(world(), CO, '2026-11');
     expect(r).toMatchObject({ month: '2026-11', from: '2026-11-01', to: '2026-11-30' });
     expect(r.cleans).toEqual({ cleans: 5, chargedSen: 50800, cleanerPaySen: 41300, companySen: 9500 });
     expect(r.team.name).toBe('Cleaning');
-    expect(r.team.lines.map((l) => [l.jeNo, l.accountCode, l.amountSen])).toEqual([['JE-1', '670-0010', 72500], ['JE-2', '653-0000', 40000], ['JE-10', '670-0010', -2500]]);
+    expect(r.team.lines.map((l) => [l.jeNo, l.accountCode, l.amountSen])).toEqual([
+      ['JE-1', '670-0010', 72500], ['JE-2', '653-0000', 40000], ['JE-3', '670-0020', 735180], ['JE-9', '670-0020', 1000], ['JE-10', '670-0010', -2500],
+    ]);
     expect(r.team.accounts).toEqual([
       { accountCode: '653-0000', accountName: 'AGENT RESERVATION COMMISION', amountSen: 40000 },
       { accountCode: '670-0010', accountName: 'CLEANING PURCHASE', amountSen: 70000 },
+      { accountCode: '670-0020', accountName: 'LAUNDRY EXPENSE', amountSen: 736180 },
     ]);
-    expect(r.team.costSen).toBe(110000);
-    expect(r.profitSen).toBe(9500 - 110000);
+    expect(r.team.costSen).toBe(846180);
+    expect(r.profitSen).toBe(9500 - 846180);
   });
 
-  test('cleaning and laundry costs left under Rental (general) are listed, not counted', async () => {
+  test('laundry left under Rental (general) counts, marked; other cleaning costs there are listed, not counted', async () => {
     const r = await cleaningPnl(world(), CO, '2026-11');
-    expect(r.checks.elsewhere.lines.map((l) => [l.jeNo, l.accountName, l.amountSen])).toEqual([['JE-3', 'LAUNDRY EXPENSE', 735180], ['JE-9', 'LAUNDRY EXPENSE', 1000]]);
-    expect(r.checks.elsewhere.amountSen).toBe(736180);
+    expect(r.team.lines.filter((l) => l.underGeneral).map((l) => [l.jeNo, l.accountName, l.amountSen])).toEqual([['JE-3', 'LAUNDRY EXPENSE', 735180], ['JE-9', 'LAUNDRY EXPENSE', 1000]]);
+    expect(r.team.lines.filter((l) => !l.underGeneral).map((l) => l.jeNo)).toEqual(['JE-1', 'JE-2', 'JE-10']);
+    expect(r.checks.elsewhere.lines.map((l) => [l.jeNo, l.accountName, l.amountSen])).toEqual([['JE-11', 'CLEANING PURCHASE', 3000]]);
+    expect(r.checks.elsewhere.amountSen).toBe(3000);
+    // Laundry tagged to Maintenance (JE-12) or on the renovation side (JE-13) is neither counted nor listed.
+    const seen = [...r.team.lines, ...r.checks.elsewhere.lines].map((l) => l.jeNo);
+    expect(seen).not.toContain('JE-12');
+    expect(seen).not.toContain('JE-13');
+  });
+
+  test('with no Cleaning team, the laundry left under Rental (general) is only listed', async () => {
+    const sb = publicTablesOnly(fakeSb({
+      acc_sub_departments: [sub('s-gen', 'rental', 'Rental (general)', 'rental_general', 10), sub('s-mnt', 'rental', 'Maintenance', null, 30), sub('s-co', 'shared', 'Company', 'company', 10)],
+      accounts: [
+        { company_id: CO, account_code: '670-0010', account_name: 'CLEANING PURCHASE', account_type: 'EXPENSE' },
+        { company_id: CO, account_code: '670-0020', account_name: 'LAUNDRY EXPENSE', account_type: 'EXPENSE' },
+      ],
+      journal_entries: [je('3', '2026-11-20'), je('11', '2026-11-27')],
+      journal_entry_lines: [ln('3', '670-0020', 735180, 0, 'rental'), ln('11', '670-0010', 3000, 0, 'rental')],
+      conts_cleaning_jobs: JOBS,
+    }), ['conts_cleaning_jobs']);
+    const r = await cleaningPnl(sb, CO, '2026-11');
+    expect(r.team).toEqual({ name: null, costSen: 0, accounts: [], lines: [] });
+    expect(r.checks.elsewhere.lines.map((l) => [l.jeNo, l.amountSen])).toEqual([['JE-3', 735180], ['JE-11', 3000]]);
+    expect(r.profitSen).toBe(9500);
   });
 
   test('October has only its own cleans and costs', async () => {
@@ -146,6 +177,6 @@ describe('who reads it', () => {
     expect((await appWith(['scm.payment_voucher.post']).request('/r?month=2026-13')).status).toBe(400);
     const ok = await appWith(['scm.payment_voucher.post']).request('/r?month=2026-11');
     expect(ok.status).toBe(200);
-    expect(((await ok.json()) as { profitSen: number }).profitSen).toBe(9500 - 110000);
+    expect(((await ok.json()) as { profitSen: number }).profitSen).toBe(9500 - 846180);
   });
 });

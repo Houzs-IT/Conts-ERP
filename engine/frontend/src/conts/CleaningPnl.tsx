@@ -1,9 +1,9 @@
 // Conts only (not part of Houzs's code): Cleaning P&L — /scm/cleaning-pnl (chew 2 Dec 2026; backend acc/cleaning-pnl.ts).
 // One month's cleans, each in its own month ("这个工作是 10 月的就会是 10 月的，11 月就是 11 月的"): what they were
-// charged, the cleaners' pay and the company's share; less the Cleaning team's costs from the ledger; the profit.
-// Company totals only. Then the cleans by type, the team's costs line by line, and what finance should check: cleans
-// left out (no price, no cleaner's pay), owners' cleans not charged yet, and cleaning or laundry costs saved under
-// Rental (general) instead of Cleaning.
+// charged, the cleaners' pay and the company's share; less the Cleaning team's costs from the ledger, with the laundry
+// saved under Rental (general) (chew 3 Dec 2026: "要算cleaning part"); the profit. Company totals only. Then the cleans
+// by type, the team's costs line by line, and what finance should check: cleans left out (no price, no cleaner's pay),
+// owners' cleans not charged yet, and other cleaning costs saved under Rental (general) instead of Cleaning.
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PageHeader } from "../components/Layout";
@@ -12,7 +12,8 @@ import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
 
 type CleanRow = { who: "owner" | "outside"; kind: string; label: string; cleans: number; chargedSen: number; cleanerPaySen: number; companySen: number };
-type CostLine = { jeNo: string; date: string; source: string; accountCode: string; accountName: string; amountSen: number; notes: string | null };
+/** underGeneral: laundry saved under Rental (general), counted as the team's. */
+type CostLine = { jeNo: string; date: string; source: string; accountCode: string; accountName: string; amountSen: number; notes: string | null; underGeneral?: boolean };
 type Pnl = {
   month: string; from: string; to: string;
   rows: CleanRow[];
@@ -57,7 +58,7 @@ export function checkLines(c: Pnl["checks"]): string[] {
   if (c.noPrice) out.push(`${count(c.noPrice, "cleaning job has", "cleaning jobs have")} no price: left out.`);
   if (c.noPay.cleans) out.push(`${count(c.noPay.cleans, "cleaning job has", "cleaning jobs have")} no cleaner's pay: left out (charged RM ${rm(c.noPay.chargedSen)}).`);
   if (c.notCharged.cleans) out.push(`${count(c.notCharged.cleans, "cleaning job is", "cleaning jobs are")} not charged to the owner yet: counted at the price, RM ${rm(c.notCharged.amountSen)}.`);
-  if (c.elsewhere.lines.length) out.push(`Cleaning and laundry costs saved under Rental (general), not counted: RM ${rm(c.elsewhere.amountSen)}. Tag them to Cleaning on the voucher to count them here.`);
+  if (c.elsewhere.lines.length) out.push(`Cleaning costs saved under Rental (general), not counted: RM ${rm(c.elsewhere.amountSen)}. Tag them to Cleaning on the voucher to count them here.`);
   return out;
 }
 
@@ -76,7 +77,10 @@ function LinesTable({ label, lines }: { label: string; lines: CostLine[] }) {
             <tr key={`${l.jeNo}-${i}`}>
               <td style={{ ...td, whiteSpace: "nowrap" }}>{l.date}</td>
               <td style={{ ...td, fontFamily: "var(--font-mono)" }}>{l.jeNo}</td>
-              <td style={td}>{l.source}{l.notes ? <span style={{ color: MUTED }}> · {l.notes}</span> : null}</td>
+              <td style={td}>
+                {l.source}{l.notes ? <span style={{ color: MUTED }}> · {l.notes}</span> : null}
+                {l.underGeneral ? <span style={{ color: MUTED }}> · saved under Rental (general)</span> : null}
+              </td>
               <td style={td}><span style={{ fontFamily: "var(--font-mono)" }}>{l.accountCode}</span> {l.accountName}</td>
               <td style={{ ...td, ...num }}>{rm(l.amountSen)}</td>
             </tr>
@@ -189,7 +193,7 @@ export function CleaningPnl() {
 
       <section style={card}>
         <h2 style={h2}>Cleaning team costs (RM){d && d.team.lines.length > 0 ? ` · ${count(d.team.lines.length, "line")}, ${rm(d.team.costSen)}` : ""}</h2>
-        <p style={note}>Expense lines tagged to the Cleaning department in the ledger this month. Cleaners' pay comes from the cleaning jobs above, so a voucher paying cleaners should not be tagged to Cleaning, or the pay counts twice.</p>
+        <p style={note}>Expense lines tagged to the Cleaning department in the ledger this month, and the laundry saved under Rental (general). Cleaners' pay comes from the cleaning jobs above, so a voucher paying cleaners should not be tagged to Cleaning, or the pay counts twice.</p>
         {loading}
         {d && d.team.name == null && <p style={{ margin: 0, color: MUTED }}>The ledger has no Cleaning department.</p>}
         {d && d.team.name != null && d.team.lines.length === 0 && <p style={{ margin: 0, color: MUTED }}>No costs tagged to Cleaning in {monthName(d.month)}.</p>}
@@ -224,7 +228,7 @@ export function CleaningPnl() {
             {checks.map((c) => <li key={c}>{c}</li>)}
           </ul>
         )}
-        {d && d.checks.elsewhere.lines.length > 0 && <LinesTable label="Cleaning and laundry costs under Rental (general)" lines={d.checks.elsewhere.lines} />}
+        {d && d.checks.elsewhere.lines.length > 0 && <LinesTable label="Cleaning costs under Rental (general)" lines={d.checks.elsewhere.lines} />}
       </section>
     </div>
   );
