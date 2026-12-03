@@ -6,9 +6,20 @@ import { hasJobInvoices } from './jobProfit';
 import { rentalOnly } from './unitPurpose';
 import { jobPlaceJoin } from './maintenance';
 import { syncPassKeyJobs } from './passKeyJobs';
+import { TASK_DAY_SQL } from './reviews';
 
 export const CLEAN_KINDS = ['turnover', 'deep_clean', 'light_clean'] as const;
 export const CLEAN_KINDS_SQL = `('turnover','deep_clean','light_clean')`;
+
+/** The cleaning costs on unit `unit` with no job, dated on any of `days` (SQL expressions). One stands in for a finished
+ *  clean of that day: the clean is already charged, so it is never charged again. In practice these are the owner
+ *  workbook's cleans (imported with no job, each dated on the clean's own day). A second JOB the same day is a second
+ *  clean and is charged too (owner, 24 Nov 2026). A cleaner's or vendor's invoice (0127) is The Conts' cost, not a
+ *  charge to the unit, so it never stands in for one. `invoices`: hasJobInvoices(env). */
+export const chargedWithoutJobSql = (unit: string, days: string[], invoices: boolean) =>
+  `SELECT w.amount, w.incurred_on FROM expenses w WHERE w.unit_id = ${unit} AND w.category = 'cleaning' AND w.task_id IS NULL`
+  + `${invoices ? ' AND w.invoice_task_id IS NULL AND w.invoice_maintenance_id IS NULL' : ''} AND w.incurred_on IN (${days.join(', ')})`;
+
 export const CLEANING_CANCELLED = 'cleaning.cancel';
 export const cleaningNotCancelledSql = (reservationIdSql: string): string =>
   `NOT EXISTS (SELECT 1 FROM audit_log l WHERE l.entity_table = 'reservations' AND l.entity_id = ${reservationIdSql} AND l.action = '${CLEANING_CANCELLED}')`;
@@ -68,8 +79,9 @@ export async function cleanPrice(env: Env, unitId: string, kind: string): Promis
 
 /** Charges a finished clean to its unit once (category cleaning, owner pays), dated the day it was finished (today,
  *  unless `day` says otherwise): that date decides the month and the owner statement it lands on. Skipped when the
- *  clean already has an expense, when the unit already carries a cleaning expense that day (the owner workbook import
- *  records cleans too), or when that month's statement is final. Never throws: the clean is already finished. */
+ *  clean already has an expense, when the unit already carries a cleaning expense with no job that day or on the
+ *  clean's own day (the owner workbook import records cleans too: chargedWithoutJobSql), or when that month's statement
+ *  is final. Never throws: the clean is already finished. */
 export async function chargeClean(env: Env, session: Session, task: { id: string; unit_id: string; kind: string; title: string }, day = mytToday()):
   Promise<{ amount: number; created: boolean; reason: string | null; rolledTo?: string | null }> {
   try {
@@ -87,12 +99,15 @@ export async function chargeClean(env: Env, session: Session, task: { id: string
     }
     const existing = await one<{ amount: number }>(env, `SELECT amount FROM expenses WHERE task_id = ? LIMIT 1`, task.id);
     if (existing) return { amount: Number(existing.amount), created: false, reason: 'already charged' };
-    // A cleaner's or vendor's invoice (0127) is The Conts' cost, not a charge to the unit, so it never stands in for one.
-    const invoices = (await hasJobInvoices(env)) ? ' AND invoice_task_id IS NULL AND invoice_maintenance_id IS NULL' : '';
     /* Only an IMPORTED clean (the owner workbook's, with no job) stands in for this one: a second job the same day is a
-       second clean and is charged too (owner, 24 Nov 2026). */
-    const sameDay = await one<{ amount: number }>(env, `SELECT amount FROM expenses WHERE unit_id = ? AND category = 'cleaning' AND incurred_on = ? AND task_id IS NULL${invoices} LIMIT 1`, task.unit_id, day);
-    if (sameDay) return { amount: Number(sameDay.amount), created: false, reason: 'a clean is already charged on this unit today' };
+       second clean and is charged too (owner, 24 Nov 2026). Looked for on the day charged and on the clean's own day:
+       the workbook dated each clean on its own day, and 68 October cleans were only closed on 2 Nov, so a charge dated
+       the day the job was closed would have charged their owners twice (3 Dec 2026). */
+    const sameDay = await one<{ amount: number; incurred_on: string }>(env,
+      `${chargedWithoutJobSql('?', ['?', `(SELECT ${TASK_DAY_SQL('t')} FROM tasks t WHERE t.id = ?)`], await hasJobInvoices(env))} LIMIT 1`,
+      task.unit_id, day, task.id);
+    if (sameDay) return { amount: Number(sameDay.amount), created: false,
+      reason: sameDay.incurred_on === day ? 'a clean is already charged on this unit today' : 'a clean is already charged on this unit on the day of this clean' };
     const price = set ?? await cleanPrice(env, task.unit_id, task.kind);
     if (await isPeriodLocked(env, task.unit_id, day)) return { amount: price.amount, created: false, reason: "this month's owner statement is already final" };
     if (price.amount <= 0) return { amount: 0, created: false, reason: 'no price' };

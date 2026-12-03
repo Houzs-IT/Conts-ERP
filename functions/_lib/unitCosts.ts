@@ -3,7 +3,10 @@ import { monthEndExclusive } from './revenue';
 import { modelOf, type RevenueModel } from './revenueModel';
 import { UNIT_SQL } from './ownerStatement';
 import { LOCKED_SQL } from './expenses';
-import { CLEAN_KINDS_SQL } from './cleaning';
+import { CLEAN_KINDS_SQL, chargedWithoutJobSql } from './cleaning';
+import { hasJobInvoices } from './jobProfit';
+import { MYT_DATE } from './ops';
+import { TASK_DAY_SQL } from './reviews';
 
 /** A month's costs on a unit, or on every unit of an owner, grouped the way the owner reads them (owner, 11 Oct 2026):
  *    Cleaning fees       every clean charged to the unit (category cleaning / housekeeping)
@@ -115,14 +118,18 @@ export async function unitCosts(env: Env, month: string, scope: { unitId?: strin
       WHERE a.owner_id IN (SELECT jsonb_array_elements_text(?::text::jsonb))
         AND ((a.occurred_on >= ? AND a.occurred_on < ?) OR a.state = 'held' OR (a.state = 'open' AND a.statement_id IS NULL AND a.occurred_on < ?))
       ORDER BY a.occurred_on, a.created_at`, ownerIds, from, toEx, toEx),
-    // Finished cleans around the month that carry no cost: the day is worked out below in Malaysian time.
-    all<any>(env, `
+    // Finished cleans around the month that carry no cost: the day is worked out below in Malaysian time. A clean whose
+    // unit has a cleaning cost with no job on the clean's own day or on the day it was finished is charged already (the
+    // owner workbook's), and chargeClean would refuse it: the workbook dated 68 October cleans on their own day, and
+    // their jobs were only closed on 2 Nov (3 Dec 2026).
+    hasJobInvoices(env).then(invoices => all<any>(env, `
       SELECT t.id, t.unit_id, t.kind, t.title, COALESCE(t.completed_at, t.due_at) AS done_at
       FROM tasks t
       WHERE t.unit_id IN (SELECT jsonb_array_elements_text(?::text::jsonb)) AND t.state = 'resolved' AND t.kind IN ${CLEAN_KINDS_SQL}
         AND COALESCE(t.completed_at, t.due_at) >= ? AND COALESCE(t.completed_at, t.due_at) < ?
         AND NOT EXISTS (SELECT 1 FROM expenses x WHERE x.task_id = t.id)
-      ORDER BY 5`, ids, shiftDay(from, -1), shiftDay(toEx, 1)),
+        AND NOT EXISTS (${chargedWithoutJobSql('t.unit_id', [TASK_DAY_SQL('t'), MYT_DATE('COALESCE(t.completed_at, t.due_at)')], invoices)})
+      ORDER BY 5`, ids, shiftDay(from, -1), shiftDay(toEx, 1))),
   ]);
 
   const label = (u: any) => `${u.property_name} ${u.unit_number}`;
@@ -146,7 +153,8 @@ export async function unitCosts(env: Env, month: string, scope: { unitId?: strin
     };
   });
   // A finished clean with no cost: imported as done without a price, or finished on a day the unit already had a
-  // cleaning cost, or before its month's statement was final. Listed so it can be charged (POST /api/expenses/clean-charges).
+  // cleaning cost from another job, or before its month's statement was final. Listed so it can be charged (POST
+  // /api/expenses/clean-charges). One the owner workbook charged is not listed (the cleans query above).
   const cleaningDays = new Set(items.filter(i => i.kind === 'cleaning').map(i => `${i.unitId}|${i.incurredOn}`));
   const unchargedCleans = cleans.flatMap(t => {
     const day = mytDay(t.done_at);
