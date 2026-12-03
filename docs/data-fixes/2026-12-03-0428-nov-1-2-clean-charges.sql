@@ -1,3 +1,9 @@
+-- APPLIED to production on 3 Dec 2026 as migration 0428 (migrate-production.yml, --only=0428). Kept here, not in
+-- migrations-pg: a one-off fix of production rows; public.pos_migrations keeps its row. Checked after: 66 owner charges
+-- clean-0428-*, RM 5,715.00, all deducted in November 2026, none rolled; each of the 66 cleaning jobs carries one
+-- charge; the Cleaning P&L's November cleaning jobs not charged to the owner went from 68 to 2 (D-38-07 of 24 Nov,
+-- 08-07's second deep clean of 19 Nov).
+
 -- REVERSAL: delete from pos.expenses where id like 'clean-0428-%';
 --
 -- 0428_nov_1_2_clean_charges: charge the owners for 66 cleaning jobs of 1-2 November 2026 that were never charged.
