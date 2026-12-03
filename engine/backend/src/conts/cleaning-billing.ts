@@ -26,6 +26,7 @@ import { companyDocPrefix, requireActiveCompanyId } from '../scm/lib/companyScop
 import { SCM_SYSTEM_STAFF_ID } from '../scm/middleware/auth';
 import { insertWithDocNoRetry } from '../scm/lib/doc-no';
 import { todayMyt } from '../scm/lib/my-time';
+import { fmtSen } from '../scm/shared/format';
 import { buildItemRow, nextSiNumber, recomputeTotals } from '../scm/lib/si-from-do';
 import { postSiRevenue, resyncSiRevenue, reverseSiRevenue } from '../scm/lib/post-si-revenue';
 import { insertSiPaymentRow } from '../scm/lib/si-payment-row';
@@ -255,7 +256,7 @@ export const reviseCleaningInvoiceHandler = async (c: Ctx): Promise<Response> =>
   const parsed = cleaningLines(raw, lump);
   if (!parsed.ok) return c.json({ error: 'validation', message: parsed.message }, 422);
   const total = parsed.lines.reduce((n, l) => n + l.amountSen, 0);
-  if (total < recorded) return c.json({ error: 'below_paid', message: `${inv.invoice_number} has RM ${(recorded / 100).toFixed(2)} paid, so it cannot come to less than that.` }, 409);
+  if (total < recorded) return c.json({ error: 'below_paid', message: `${inv.invoice_number} has ${fmtSen(recorded)} paid, so it cannot come to less than that.` }, 409);
 
   const gone = await sb.from('sales_invoice_items').delete().eq('sales_invoice_id', id);
   if (gone.error) return c.json({ error: 'save_failed', message: gone.error.message }, 500);
@@ -295,7 +296,7 @@ export const recordCleaningPaymentHandler = async (c: Ctx): Promise<Response> =>
   const view = await cleaningInvoices(sb, co.companyId, [id]);
   if (!view.ok) return c.json({ error: 'load_failed', message: view.error }, 500);
   const open = Number((view.invoices[0] as { outstandingSen?: number } | undefined)?.outstandingSen ?? 0);
-  if (amountSen > open) return c.json({ error: 'over_invoice', message: open > 0 ? `${inv.invoice_number} has RM ${(open / 100).toFixed(2)} left to pay.` : `${inv.invoice_number} is paid in full.` }, 409);
+  if (amountSen > open) return c.json({ error: 'over_invoice', message: open > 0 ? `${inv.invoice_number} has ${fmtSen(open)} left to pay.` : `${inv.invoice_number} is paid in full.` }, 409);
 
   let slip: { slip_key: string; slip_name: string; slip_mime: string } | null = null;
   if (b.slip != null) {

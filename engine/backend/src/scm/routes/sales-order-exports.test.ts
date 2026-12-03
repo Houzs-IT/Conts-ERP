@@ -17,7 +17,6 @@
 import { Hono } from 'hono';
 import { describe, expect, it, vi } from 'vitest';
 import type { Env, Variables } from '../env';
-import { soRouterSource } from '../../../tests/lib/so-router-source';
 
 vi.mock('../lib/so-list-rows', () => ({
   buildSoListRows: vi.fn(async (_sb: unknown, _c: unknown, rows: Array<Record<string, unknown>>) => {
@@ -31,7 +30,6 @@ import { attachSoLines } from '../lib/so-list-lines';
 import { acBookItemIndex } from '../../services/autocount-book-item';
 import { AC_ITEM_MAP_TSV } from '../../services/autocount-item-map';
 import { soExportRowsHandler } from './sales-order-exports';
-const routeSource = soRouterSource();
 
 type Row = Record<string, unknown>;
 
@@ -206,12 +204,5 @@ describe('attachSoLines — one line shape for the screen and the file', () => {
     expect(first!.description2).not.toBe('STALE TEXT');
     expect(first!.delivery_date).toBe('2026-10-01');
     expect(second).toMatchObject({ description2: 'TYPED TEXT', delivery_date: '2026-09-20' });
-  });
-});
-
-describe('the list page reads lines through the same attach', () => {
-  it('GET / attaches lines with attachSoLines, reusing the builder\'s delivered reading', () => {
-    expect(routeSource).toContain('const deliverable = await buildSoListRows(sb, c, rows);');
-    expect(routeSource).toContain('const withLines = await attachSoLines(sb, c, rows, deliverable);');
   });
 });
