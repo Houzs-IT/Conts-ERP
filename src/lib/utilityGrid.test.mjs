@@ -1,7 +1,7 @@
 // node --test src/lib/utilityGrid.test.mjs (npm test). The utility listing's rules (plan 2026-10-28-utility-listing.md).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { billState, buildCells, buildRequestCells, months, notAdded, reportMonths, requestState, unitAverages, unusual } from './utilityGrid.ts';
+import { billState, buildCells, buildRequestCells, cellParts, months, notAdded, reportMonths, requestState, unitAverages, unusual } from './utilityGrid.ts';
 
 let n = 0;
 const bill = (o) => ({ id: `b${++n}`, unitId: 'u1', kind: 'electricity', billMonth: '2026-09', deductMonth: o.billMonth ?? '2026-09', amount: 1000,
@@ -179,4 +179,36 @@ test('requests sent back: one each, with the reason, who, the bills and their to
   assert.equal(r1.bills.length, 2);
   assert.equal(r1.amount, 11610);
   assert.equal(out.find(g => g.id === 'r2').reason, null);
+});
+
+// A cell's bills told apart (chew, 4 Dec 2026): B-04-11's October water, RM 42.13 charged in October from the owner
+// workbook and RM 15.32 scanned late, owner paid, on the November statement, showed RM 57.45 "Not charged yet".
+test("a cell with a charged bill and a late one shows each, the late one with the month that deducts it", () => {
+  const workbook = bill({ kind: 'water', billMonth: '2026-10', deductMonth: '2026-10', amount: 4213, reported: true });
+  const late = bill({ kind: 'water', billMonth: '2026-10', deductMonth: '2026-11', amount: 1532, rolled: true, ownerPaid: true, reported: false });
+  const cell = buildCells([late, workbook]).get('u1|water|2026-10');
+  assert.equal(cell.amount, 5745);
+  assert.deepEqual(cellParts(cell), [
+    { state: 'charged', amount: 4213, deductMonth: null, late: false },
+    { state: 'pending', amount: 1532, deductMonth: '2026-11', late: true },
+  ]);
+});
+test('a cell whose bills are in one state, on one statement, is not told apart', () => {
+  assert.deepEqual(cellParts(buildCells([bill({ final: true }), bill({ final: true, deductMonth: '2026-10', rolled: true })]).get('u1|electricity|2026-09')), []);
+  assert.deepEqual(cellParts(buildCells([bill({}), bill({})]).get('u1|electricity|2026-09')), []);
+  assert.deepEqual(cellParts(buildCells([bill({})]).get('u1|electricity|2026-09')), []);
+});
+test('bills not charged yet on two statements are told apart, the later one late', () => {
+  const parts = cellParts(buildCells([bill({ amount: 700, deductMonth: '2026-10', rolled: true }), bill({ amount: 300 })]).get('u1|electricity|2026-09'));
+  assert.deepEqual(parts, [
+    { state: 'pending', amount: 300, deductMonth: '2026-09', late: false },
+    { state: 'pending', amount: 700, deductMonth: '2026-10', late: true },
+  ]);
+});
+test('a record-only bill the cell does not add is not a part of it', () => {
+  const cell = buildCells([bill({ recordOnly: true, final: true, amount: 13300 }), bill({ amount: 2660 })]).get('u1|electricity|2026-09');
+  assert.equal(cell.amount, 2660);
+  assert.deepEqual(cellParts(cell), []);
+  const company = cellParts(buildCells([bill({ chargeTo: 'company', amount: 500 }), bill({ amount: 2660 })]).get('u1|electricity|2026-09'));
+  assert.deepEqual(company.map(p => [p.state, p.amount]), [['pending', 2660], ['company', 500]]);
 });

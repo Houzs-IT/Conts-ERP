@@ -93,6 +93,32 @@ export function notAdded(c: Cell): GridBill[] {
   return c.bills.filter(b => b.recordOnly && counted.has(b.kind));
 }
 
+/** A part of a by-bill-month cell: its bills in one state and, when not charged yet, deducted on one month's owner
+ *  statement (`deductMonth`, null for the other states); `late` when that month is after the bill month. */
+export interface CellPart { state: BillState; amount: number; deductMonth: string | null; late: boolean }
+const PART_ORDER: BillState[] = ['charged', 'pending', 'company', 'record'];
+
+/** A by-bill-month cell's bills told apart, when they are not all in one state or not all deducted on one month's
+ *  statement (chew, 4 Dec 2026): B-04-11's October water showed RM 57.45 "Not charged yet" as a whole, though RM 42.13
+ *  of it was charged in October from the owner workbook and only a late bill of RM 15.32 goes on the November statement.
+ *  Charged first, then the parts not charged yet by the month that deducts them. The bills a cell does not add (notAdded)
+ *  are left out. Empty when there is nothing to tell apart: the cell shows one amount, as before. */
+export function cellParts(c: Cell): CellPart[] {
+  const left = new Set(notAdded(c).map(b => b.id));
+  const parts = new Map<string, CellPart>();
+  for (const b of c.bills) {
+    if (left.has(b.id)) continue;
+    const state = billState(b);
+    const deductMonth = state === 'pending' ? b.deductMonth : null;
+    const key = `${state}|${deductMonth ?? ''}`;
+    const part = parts.get(key) ?? { state, amount: 0, deductMonth, late: deductMonth != null && deductMonth > b.billMonth };
+    part.amount += b.amount;
+    parts.set(key, part);
+  }
+  const list = [...parts.values()].sort((x, y) => PART_ORDER.indexOf(x.state) - PART_ORDER.indexOf(y.state) || (x.deductMonth ?? '').localeCompare(y.deductMonth ?? ''));
+  return list.length > 1 ? list : [];
+}
+
 /** Cells keyed `${unitId}|${kind}|${month}`, and `${unitId}|total|${month}` (no state). A bill that does not `count` is
  *  listed in its cells but adds nothing to them and does not colour them. */
 function cellsBy<S extends BillState | RequestState>(bills: GridBill[], month: (b: GridBill) => string | null, state: (b: GridBill) => S | null, order: S[],
