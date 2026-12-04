@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CONTRACT_HAS_DISCOUNT_MESSAGE, STRAY_DISCOUNT_LINE_MESSAGE, contractDiscountSen, contractLineEdits, parseDiscountInputSen } from './contractLineEdits';
+import { CONTRACT_HAS_DISCOUNT_MESSAGE, STRAY_DISCOUNT_LINE_MESSAGE, contractDiscountSen, contractLineEdits } from './contractLineEdits';
 
 const items = [{ id: 'a', item_code: 'X', qty: 2, unit_price_sen: 1000 }];
 
@@ -63,18 +63,5 @@ describe('the contract discount row', () => {
   it('a discount row a VO already removed is left alone', () => {
     const removed = [{ id: 'd', item_code: 'RENO-DISCOUNT', qty: 1, unit_price_sen: -897900, cancelled: true }];
     expect(contractDiscountSen([{ salesOrderItemId: 'd', changeType: 'REMOVE' }], removed).discountSen).toBeUndefined();
-  });
-});
-
-describe('the Discount box', () => {
-  it('takes a positive RM amount as sen', () => {
-    expect(parseDiscountInputSen('1560')).toBe(156000);
-    expect(parseDiscountInputSen(' 1,560.50 ')).toBe(156050);
-  });
-  it('empty means no discount', () => {
-    expect(parseDiscountInputSen('')).toBe(0);
-  });
-  it('refuses a negative amount, letters and three decimals', () => {
-    for (const typed of ['-1560', 'abc', '1.005']) expect(() => parseDiscountInputSen(typed)).toThrow(/positive amount/);
   });
 });

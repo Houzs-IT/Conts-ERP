@@ -72,6 +72,8 @@ import { DiscountInput } from './DiscountInput';
 import { NumberInput, cleanNumericText } from './NumberInput';
 import { variantCategoryOf } from '../lib/renovationVariantCategory';
 import { RenovationPhotoButton, qtyForAmount, renovationLineStyles as compactStyles } from './renovationSoLineCompact';
+
+const SYSTEM_WRITTEN_ITEM_CODES: ReadonlySet<string> = new Set(['RENO-ADJUST', 'RENO-PROGRESS', 'RENO-CREDIT']);
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 const SM_ICON = { size: 14, strokeWidth: 1.75 } as const;
 
@@ -198,6 +200,7 @@ const SoLineCardInner = ({
   isEditing = true,
   remarkOpen = false,
   specLockedNote,
+  editNote,
   variantsRequired,
   seedSofaLegDefault,
   searchHint,
@@ -223,6 +226,7 @@ const SoLineCardInner = ({
   /** Set when goods are received on this line: its SKU, options and price read only, with this as the reason. Qty, remark
       and dates stay open, as the server has it (renovation-spec-lock.ts). */
   specLockedNote?: string;
+  editNote?: string;
   /** The remark stays editable on a line otherwise read only: every SO line takes a remark (owner, 4 Nov 2026). */
   remarkOpen?: boolean;
   /* Whether the category-mandatory variants (fabric / seat / divan / leg / gap)
@@ -391,7 +395,7 @@ const SoLineCardInner = ({
   const productsQuery = useMfgProductSearch({ search: debouncedSearch, enabled: showPicker && trimmedSearch.length >= 2 });
   const settled = debouncedSearch === trimmedSearch && !productsQuery.isPlaceholderData;
   const candidates = useMemo(
-    () => (trimmedSearch.length >= 2 && settled ? (productsQuery.data?.products ?? []) : []),
+    () => (trimmedSearch.length >= 2 && settled ? (productsQuery.data?.products ?? []).filter((product) => !SYSTEM_WRITTEN_ITEM_CODES.has(product.code)) : []),
     [productsQuery.data, trimmedSearch, settled],
   );
   /* Owner 2026-08-08 ("square pillow", HC-SO-2607-013) — typed text the
@@ -1323,6 +1327,9 @@ const SoLineCardInner = ({
 
       {isEditing && specLockedNote && (
         <div style={{ fontSize: 'var(--fs-11)', color: 'var(--fg-muted)', padding: '2px 8px 4px' }}>{specLockedNote}</div>
+      )}
+      {isEditing && !specLockedNote && editNote && (
+        <div style={{ fontSize: 'var(--fs-11)', color: 'var(--fg-muted)', padding: '2px 8px 4px' }}>{editNote}</div>
       )}
 
       {/* ── Two-column body (Commander 2026-05-27 redesign) ──────────

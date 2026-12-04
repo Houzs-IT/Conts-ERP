@@ -186,7 +186,7 @@ import {
   readVersionConflict, SoVersionConflictBanner, type SoVersionConflict,
 } from './so-version-conflict';
 import { RevisionsTab } from './so-revisions-tab';
-import { CONTRACT_DISCOUNT_CODE, contractDiscountSen, parseDiscountInputSen } from '../../mobile/contractLineEdits';
+import { CONTRACT_DISCOUNT_CODE, DISCOUNT_LINE_NOTE, contractDiscountSen } from '../../mobile/contractLineEdits';
 import styles from './SalesOrderDetail.module.css';
 import { CustomerBlock } from '../projects/renovation/CustomerBlock';
 import { soInfoApi, useSoInfoLists, useSoRooms } from '../projects/renovation/customerPropertyApi';
@@ -943,7 +943,6 @@ export const SalesOrderDetail = () => {
     pickChoice: pickChainChoice,
   } = useSoRelationshipMap(header);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [documentDiscountInput, setDocumentDiscountInput] = useState<string | null>(null);
   /* The order moved under this editor. Held as STATE, not written straight into
      loadedVersionRef, because adopting the server's version is the operator's
      decision — see so-version-conflict.tsx for why silently adopting it is a
@@ -1009,7 +1008,6 @@ export const SalesOrderDetail = () => {
   };
   const endEditSession = () => {
     lineDraft.clear();
-    setDocumentDiscountInput(null);
     amendKeyRef.current = null;
     activeLineLeaseRef.current = null;
     returnToDetail();
@@ -1468,22 +1466,7 @@ export const SalesOrderDetail = () => {
     const contractDatesMoved = Object.keys(contractDates.processing).length + Object.keys(contractDates.delivery).length > 0;
     /* Rooms are layout, not money: a contract's room changes save directly, never as a VO (click sweep F9). */
     const contractRoomsMoved = renoLines && renoRoomsDirty.current;
-    let boxDiscountSen: number | undefined;
-    try {
-      boxDiscountSen = documentDiscountInput === null ? undefined : parseDiscountInputSen(documentDiscountInput);
-    } catch (parseError) {
-      setSaveError(parseError instanceof Error ? parseError.message : String(parseError));
-      return;
-    }
-    if (boxDiscountSen === contractQ.data?.header.docDiscountSen) boxDiscountSen = undefined;
-    const contractWorkSen = items
-      .filter((line) => line.item_code !== CONTRACT_DISCOUNT_CODE && !line.cancelled)
-      .reduce((sumSen, line) => sumSen + line.total_sen + line.discount_sen, 0);
-    if (boxDiscountSen !== undefined && boxDiscountSen > contractWorkSen) {
-      setSaveError(`The discount cannot be more than the contract's work, ${fmtMoney(contractWorkSen, header.currency)}.`);
-      return;
-    }
-    if (lines.length === 0 && boxDiscountSen === undefined && !headerMoved && !handle.hasDirectHeaderChanges() && !contractDatesMoved && !contractRoomsMoved) { finishEditWithoutVo(); return; }
+    if (lines.length === 0 && !headerMoved && !handle.hasDirectHeaderChanges() && !contractDatesMoved && !contractRoomsMoved) { finishEditWithoutVo(); return; }
     type Edit = { soItemId: string; qty?: number; measure?: number | null; itemCode?: string; unitPriceSen?: number; remove?: boolean; variants?: Record<string, unknown>; remark?: string };
     const edits: Edit[] = [];
     const adds: Array<{ room: string; itemCode: string; qty: number; measure?: number; unitPriceSen: number; variants?: Record<string, unknown>; remark?: string }> = [];
@@ -1495,7 +1478,14 @@ export const SalesOrderDetail = () => {
       setSaveError(e instanceof Error ? e.message : String(e));
       return;
     }
-    const discountSen = boxDiscountSen ?? discount.discountSen;
+    const { discountSen } = discount;
+    const contractWorkSen = items
+      .filter((line) => line.item_code !== CONTRACT_DISCOUNT_CODE && !line.cancelled)
+      .reduce((sumSen, line) => sumSen + line.total_sen + line.discount_sen, 0);
+    if (discountSen !== undefined && discountSen > contractWorkSen) {
+      setSaveError(`The discount cannot be more than the contract's work, ${fmtMoney(contractWorkSen, header.currency)}.`);
+      return;
+    }
     for (const l of discount.lineChanges) {
       const variants = (l.newVariants ?? undefined) as Record<string, unknown> | undefined;
       if (l.changeType === 'ADD') {
@@ -2364,8 +2354,7 @@ export const SalesOrderDetail = () => {
               // lingers in `items` until the re-fetch — skip rendering it.
               if (!editDraft) return null;
               const cb = rowCallbacks.get(it.id), frozen = soItemFrozen(it), goodsIn = Number(it.received_qty ?? 0) > 0;
-              const isDiscountCodeRow = it.item_code === CONTRACT_DISCOUNT_CODE;
-              const isContractDiscountRow = isDiscountCodeRow && it.unit_price_sen < 0;
+              const isContractDiscountRow = it.item_code === CONTRACT_DISCOUNT_CODE && it.unit_price_sen < 0;
               return (
                 <div key={it.id} style={frozen ? FROZEN_LINE_STYLE : undefined} data-frozen={frozen || undefined}>
                   {/* Per-line action — Override price ($). Removal is handled
@@ -2405,13 +2394,14 @@ export const SalesOrderDetail = () => {
                     specLockedNote={goodsIn ? SPEC_LOCKED_NOTE : undefined}
                     onChange={cb?.onChange ?? ((patch) => patchEditingDraft(it.id, patch))}
                     onRemove={cb?.onRemove ?? (() => removeEditingLine(it.id))}
-                    canRemove={!linesLocked && !frozen && !isContractDiscountRow}
+                    canRemove={!linesLocked && !frozen}
                     /* PR-F (#79) wiring — enable photo upload on already-saved
                        lines. New lines (addingDraft) have no itemId yet so
                        their photos defer to after the first save. */
                     docNo={header.doc_no}
                     itemId={it.id}
-                    isEditing={!linesLocked && !frozen && !isDiscountCodeRow}
+                    isEditing={!linesLocked && !frozen}
+                    editNote={isContractDiscountRow ? DISCOUNT_LINE_NOTE : undefined}
                     remarkOpen={!linesLocked && header.so_kind === 'RENOVATION'}
                     /* Variants are mandatory only once a Processing Date is set
                        (matches this page's Save gate + the backend), so the ` *`
@@ -2441,6 +2431,7 @@ export const SalesOrderDetail = () => {
                     index={displayIndex ?? visibleLines.persisted + i}
                     decimalQty={isMeasuredUom(staged.draft.uom)}
                     draft={staged.draft}
+                    editNote={staged.draft.itemCode === CONTRACT_DISCOUNT_CODE ? DISCOUNT_LINE_NOTE : undefined}
                     onChange={cb?.onChange ?? ((patch) => patchAddingDraft(staged.key, patch))}
                     onRemove={cb?.onRemove ?? (() => cancelAddLine(staged.key))}
                     canRemove={true}
@@ -2848,20 +2839,6 @@ export const SalesOrderDetail = () => {
                   <span style={{ fontSize: 11, fontWeight: 600, letterSpacing: '.04em', color: '#a6471e' }}>
                     {addingDrafts.length} new · not saved yet
                   </span>
-                )}
-                {header.so_kind === 'RENOVATION' && (
-                  <label className="flex items-center gap-2 text-[12px] font-semibold text-ink-muted">
-                    Discount (RM)
-                    <input
-                      className={styles.fieldInput}
-                      style={{ width: 120, minHeight: 44, textAlign: 'right' }}
-                      inputMode="decimal"
-                      placeholder="0.00"
-                      disabled={linesLocked || !contractQ.data}
-                      value={documentDiscountInput ?? ((contractQ.data?.header.docDiscountSen ?? 0) / 100).toFixed(2)}
-                      onChange={(event) => setDocumentDiscountInput(event.target.value.replace(/[^\d.,]/g, ''))}
-                    />
-                  </label>
                 )}
                 {/* Owner 2026-08-16: "it should be able to keep adding lines". `linesLocked` still refuses. */}
                 <Button variant="primary" icon={<Plus size={14} />} onClick={() => startAddLine()} disabled={linesLocked}>{ADD_LINE_LABEL}</Button>

@@ -49,14 +49,7 @@ export const STRAY_DISCOUNT_LINE_MESSAGE = 'This RM 0 discount line is not the c
 
 export const CONTRACT_HAS_DISCOUNT_MESSAGE = 'This contract already has a discount. Change its amount instead of adding another discount line.';
 
-const DISCOUNT_INPUT_PATTERN = /^\d+(\.\d{1,2})?$/;
-
-export function parseDiscountInputSen(input: string): number {
-  const typed = input.trim().replace(/,/g, '');
-  if (typed === '') return 0;
-  if (!DISCOUNT_INPUT_PATTERN.test(typed)) throw new Error('Type the discount as a positive amount in RM, for example 1560 or 1560.50.');
-  return Math.round(Number(typed) * 100);
-}
+export const DISCOUNT_LINE_NOTE = 'Contract discount: type the amount, for example 1560. The total drops by it. The bin removes it.';
 
 export function contractLineEdits(allLines: readonly PhoneLineChange[], items: readonly Snap[]): { edits: ContractEdit[]; adds: ContractAdd[]; discountSen?: number } {
   const { discountSen, lineChanges: lines } = contractDiscountSen(allLines, items);
