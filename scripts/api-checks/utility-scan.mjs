@@ -3,7 +3,7 @@
 // Pinned: a page becomes an expense with its period and its page as the receipt; a period crossing the contract start is
 // split by days (the SOP example: RM 310 -> RM 40 shared, RM 270 the owner's alone); "Owner paid" gives the full bill
 // back; the account learns its marks; a page or a unit/kind/month already recorded is refused; the payment request
-// lists only the bills the company pays, at the full bill.
+// lists only the bills the company pays, at the full bill; a bill scanned after its month stays in it until it is closed.
 //
 // Run: node scripts/api-checks/utility-scan.mjs           (PORT defaults to 55479)
 import { spawn } from 'node:child_process';
@@ -194,15 +194,28 @@ check('split: parts that come to the whole bill are refused', !over.ok && over.s
 const twice = await M.recordScannedBills(env, session, BATCH, [{ scanId: sq, unitId: A.id, kind: 'electricity', billMonth: '2028-01', amountSen: 10000, shares: [{ unitId: A.id, amountSen: 1000 }] }]);
 check('split: the same unit twice is refused', !twice.ok && twice.status === 422, twice);
 
-// A bill scanned after its own month is charged in the month it is scanned, as a late bill (chew, 30 Nov 2026: the owner
-// workbook charged a bill when it came in and was paid); its own month stays the bill's.
+// A bill scanned after its own month stays in its month while that month is not closed for the unit (chew, 4 Dec 2026:
+// while the report is not closed, it goes in its month). One whose month is closed, final or its Utilities locked on the
+// Unit report, is a late bill, charged in the month it is scanned (chew, 30 Nov 2026: the owner workbook charged a bill
+// when it came in and was paid). Its own month stays the bill's either way.
 const nowMonth = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 7);
 const [ny, nm] = nowMonth.split('-').map(Number);
 const pastMonth = nm === 1 ? `${ny - 1}-12` : `${ny}-${String(nm - 1).padStart(2, '0')}`;
+const closedB = await sql`select 'final' as why from owner_statements where owner_id = ${B.owner_id} and period_start = ${`${pastMonth}-01`}
+    and state in ('finalised', 'sent', 'paid')
+  union all select 'locked' from owner_report_locks where unit_id = ${B.id} and month = ${pastMonth} and stage = 'utilities'`;
+check(`unit B's ${pastMonth} is not closed to start with`, closedB.length === 0, closedB);
 const sl = await scan({ ...READ, kind: 'water', provider: 'Air Selangor', billMonth: pastMonth, accountNoVisible: '3300229911XX22', depositSen: null, meterCurrent: null });
-const late = await M.recordScannedBills(env, session, BATCH, [{ scanId: sl, unitId: B.id, kind: 'water', billMonth: pastMonth, amountSen: 2500 }]);
-const [eL] = await sql`select e.* from expenses e join utility_bill_scans s on s.expense_id = e.id where s.id = ${sl}`;
-check('a bill scanned after its month is charged in the month it is scanned, as a late bill', late.ok && late.rolled.length === 1
+const own = await M.recordScannedBills(env, session, BATCH, [{ scanId: sl, unitId: B.id, kind: 'water', billMonth: pastMonth, amountSen: 2500 }]);
+const [eO] = await sql`select e.* from expenses e join utility_bill_scans s on s.expense_id = e.id where s.id = ${sl}`;
+check('a bill scanned after its month stays in its month while that month is not closed', own.ok && own.rolled.length === 0
+  && String(eO?.incurred_on ?? '').startsWith(pastMonth) && eO?.deduct_month === pastMonth && eO?.rolled === false, { own, eO });
+await sql`insert into owner_report_locks (id, month, unit_id, stage, frozen, locked_by, locked_by_name, locked_at)
+  values (${randomUUID()}, ${pastMonth}, ${B.id}, 'utilities', ${sql.json({})}, ${session.userId}, 'Check', ${now})`;
+const si = await scan({ ...READ, kind: 'internet', provider: 'TIME', billMonth: pastMonth, accountNoVisible: '1100229911XX33', depositSen: null, meterCurrent: null });
+const late = await M.recordScannedBills(env, session, BATCH, [{ scanId: si, unitId: B.id, kind: 'internet', billMonth: pastMonth, amountSen: 13900 }]);
+const [eL] = await sql`select e.* from expenses e join utility_bill_scans s on s.expense_id = e.id where s.id = ${si}`;
+check('one scanned after its month, with that month locked, is charged in the month it is scanned, as a late bill', late.ok && late.rolled.length === 1
   && String(eL?.incurred_on ?? '').startsWith(pastMonth) && String(eL?.deduct_month ?? '') >= nowMonth && eL?.rolled === true, { late, eL });
 
 await sql.end();
