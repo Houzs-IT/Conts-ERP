@@ -9,8 +9,9 @@
        owner already pays the payment request back, and the charges with where they went;
      · before 0440 the payments are listed and nothing can be charged;
      · Charge owner replaces a line's charges through scm.set_ledger_owner_charges, and refuses what the database
-       would: more than the line, a line that is not finance's payment, a reversed one, a staff claim's voucher, a unit
-       whose owner pays the request back, a unit not in Property OS; it passes the database's own refusals on;
+       would: a line that is not finance's payment, a reversed one, a staff claim's voucher, a unit whose owner pays the
+       request back, a unit not in Property OS; it passes the database's own refusals on. More than the line is a
+       markup, and charged (0444: "这个我要可以markup");
      · who charged what is kept in the audit log; the handler wants Petty cash's edit and a well-formed list. */
 import { describe, expect, test } from 'vitest';
 import { fakeSb, publicTablesOnly, type Row } from '../src/scm/lib/fake-postgrest';
@@ -193,14 +194,13 @@ describe('Charge owner', () => {
     expect(tablesOf(sb).entity_audit_log[1]).toMatchObject({ field_changes: [{ field: 'owner_charges', to: null }] });
   });
 
-  test('refuses what the database would', async () => {
+  test('refuses what the database would, and charges a markup', async () => {
     const sb = withRpc(world());
     const refused = async (line: number, charges: Array<{ unitId: string; amountSen: number; placement: 'o2' | 'deduction' }>) => {
       const r = await setFinanceCharges(sb, CO, id(line), charges, null);
       return r.ok ? 'ok' : `${r.status} ${r.error}`;
     };
     const o2 = (unitId: string, amountSen: number) => [{ unitId, amountSen, placement: 'o2' as const }];
-    expect(await refused(2, o2('u-a4005', 3900))).toBe('422 over');
     expect(await refused(9, o2('u-a4005', 100))).toBe('409 not_finance');
     expect(await refused(10, o2('u-a4005', 100))).toBe('409 not_finance');
     expect(await refused(11, o2('u-a4005', 100))).toBe('409 not_finance');
@@ -213,10 +213,12 @@ describe('Charge owner', () => {
     expect(await refused(3, o2('u-b2203', 100))).toBe('409 owner_pays_back');
     expect(await refused(3, o2('u-nowhere', 100))).toBe('422 unknown_unit');
     expect(calls(sb)).toEqual([]);
-    /* A reversed journal's charge can still be removed; another unit of the request's bill can be charged. */
+    /* A reversed journal's charge can still be removed; another unit of the request's bill can be charged; more than
+       the line is a markup, charged as typed (0444). */
     expect(await refused(14, [])).toBe('ok');
     expect(await refused(3, o2('u-d1803', 36000))).toBe('ok');
-    expect(calls(sb).map((x) => x.args.p_line)).toEqual([id(14), id(3)]);
+    expect(await refused(2, o2('u-a4005', 3900))).toBe('ok');
+    expect(calls(sb).map((x) => x.args.p_line)).toEqual([id(14), id(3), id(2)]);
   });
 
   test('a document posted again after a reversal: charged on the new posting once the reversed one is cleared', async () => {
@@ -284,9 +286,11 @@ describe('Charge owner', () => {
     expect((await put(viewer, id(2), one)).status).toBe(403);
     expect((await put(editor, 'not-a-line', one)).status).toBe(422);
     expect((await put(editor, id(2), { charges: [{ unitId: 'u-a4005', amountSen: -1, placement: 'o2' }] })).status).toBe(422);
-    const over = await put(editor, id(2), { charges: [{ unitId: 'u-a4005', amountSen: 3900, placement: 'o2' }] });
-    expect(over.status).toBe(422);
-    expect(await over.json()).toMatchObject({ error: 'over', message: expect.stringContaining('RM 38.99') });
+    /* RM 58.49 on a RM 38.99 payment: a markup, charged as it is. */
+    const markup = await put(editor, id(2), { charges: [{ unitId: 'u-a4005', amountSen: 5849, placement: 'deduction' }] });
+    expect(markup.status).toBe(200);
+    expect(await markup.json()).toMatchObject({ ok: true, charges: [{ unitId: 'u-a4005', amountSen: 5849, placement: 'deduction' }] });
+    expect(calls(sb).at(-1)!.args.p_charges).toEqual([{ unit_id: 'u-a4005', amount_sen: 5849, placement: 'deduction' }]);
     const ok = await put(editor, id(2), one);
     expect(ok.status).toBe(200);
     expect(await ok.json()).toMatchObject({ ok: true, charges: [{ unitId: 'u-a4005', amountSen: 3899, placement: 'o2' }] });

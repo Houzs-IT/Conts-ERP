@@ -107,7 +107,7 @@ vi.mock("../components/DataTable", () => ({
 }));
 
 import { MaintenanceSpend, lineCount, ownerPays, ownerPaysInFull, statusLabel, type JobCharge, type SpendRow } from "./MaintenanceSpend";
-import { checkCharges, senOf } from "./ChargeOwnerDialog";
+import { checkCharges, markupPercent, senOf } from "./ChargeOwnerDialog";
 
 const draw = () => render(
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -255,14 +255,18 @@ describe("paid by finance, and Charge owner", () => {
     expect(senOf("0.29")).toBe(29);
     expect(senOf("1.234")).toBeNull();
     expect(senOf("abc")).toBeNull();
-    const ok = checkCharges([{ unitId: "u-1", amount: "400", placement: "o2" }, { unitId: "u-2", amount: "200.00", placement: "deduction" }], 60000);
+    const ok = checkCharges([{ unitId: "u-1", amount: "400", placement: "o2" }, { unitId: "u-2", amount: "200.00", placement: "deduction" }]);
     expect(ok).toEqual({ charges: [{ unitId: "u-1", amountSen: 40000, placement: "o2" }, { unitId: "u-2", amountSen: 20000, placement: "deduction" }], totalSen: 60000, problem: null });
-    expect(checkCharges([{ unitId: "u-1", amount: "600.01", placement: "o2" }], 60000).problem).toBe("The owners pay no more than the payment, RM 600.00.");
-    expect(checkCharges([{ unitId: null, amount: "1", placement: "o2" }], 60000).problem).toBe("Choose the unit for each line.");
-    expect(checkCharges([{ unitId: "u-1", amount: "0", placement: "o2" }], 60000).problem).toContain("more than RM 0.00");
-    expect(checkCharges([{ unitId: "u-1", amount: "1", placement: "o2" }, { unitId: "u-1", amount: "2", placement: "o2" }], 60000).problem).toContain("Each unit once");
-    expect(checkCharges([{ unitId: "u-2", amount: "1", placement: "o2" }], 60000, new Map([["u-2", "B-22-03A"]])).problem).toContain("B-22-03A's owner already pays");
-    expect(checkCharges([], 60000)).toEqual({ charges: [], totalSen: 0, problem: null });
+    /* More than the payment is a markup, allowed ("这个我要可以markup"). */
+    expect(checkCharges([{ unitId: "u-1", amount: "240", placement: "deduction" }]))
+      .toEqual({ charges: [{ unitId: "u-1", amountSen: 24000, placement: "deduction" }], totalSen: 24000, problem: null });
+    expect(markupPercent(8000, 16000)).toBe("+50%");
+    expect(markupPercent(6015, 38985)).toBe("+15.4%");
+    expect(checkCharges([{ unitId: null, amount: "1", placement: "o2" }]).problem).toBe("Choose the unit for each line.");
+    expect(checkCharges([{ unitId: "u-1", amount: "0", placement: "o2" }]).problem).toContain("more than RM 0.00");
+    expect(checkCharges([{ unitId: "u-1", amount: "1", placement: "o2" }, { unitId: "u-1", amount: "2", placement: "o2" }]).problem).toContain("Each unit once");
+    expect(checkCharges([{ unitId: "u-2", amount: "1", placement: "o2" }], new Map([["u-2", "B-22-03A"]])).problem).toContain("B-22-03A's owner already pays");
+    expect(checkCharges([])).toEqual({ charges: [], totalSen: 0, problem: null });
   });
 
   it("is a tab of its own: Staff claims first, Paid by finance beside it", async () => {
@@ -349,6 +353,9 @@ describe("paid by finance, and Charge owner", () => {
     expect(figure(dialog, "Owners pay")).toBe("RM 38.99");
     expect(figure(dialog, "Company bears")).toBe("RM 0.00");
     expect(dialog.textContent).toContain("statement for November 2026");
+    /* What the owner reads: O2 with what was paid for, Add. ded. without ("O2可以list， deduction 不要detail"). */
+    expect(dialog.textContent).toContain("the statement lists what was paid for");
+    expect(dialog.textContent).toContain('the statement shows only "Additional Deduction"');
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
@@ -370,7 +377,26 @@ describe("paid by finance, and Charge owner", () => {
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Charge owner" })).toBeNull());
   });
 
-  it("splits one payment between units, each O2 or Add. ded., and no more than the payment", async () => {
+  it("takes a markup: the owners pay more than the payment, and the dialog says how much more", async () => {
+    answer = SPEND;
+    fetched.length = 0;
+    draw();
+    const dialog = await openPayment("HPV-2611-083");
+    const amount = within(dialog).getByLabelText("Owner pays (RM), line 1") as HTMLInputElement;
+    fireEvent.change(amount, { target: { value: "58.49" } });
+    fireEvent.click(placement(dialog, 1, "Add. ded."));
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+    expect(figure(dialog, "Payment")).toBe("RM 38.99");
+    expect(figure(dialog, "Owners pay")).toBe("RM 58.49");
+    expect(within(dialog).queryByRole("group", { name: "Company bears" })).toBeNull();
+    expect(figure(dialog, "Markup")).toBe("RM 19.50");
+    expect(within(dialog).getByRole("group", { name: "Markup" }).textContent).toContain("+50%");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(lastPut()).toBeTruthy());
+    expect(JSON.parse(String(lastPut()!.init!.body))).toEqual({ charges: [{ unitId: "u-a4005", amountSen: 5849, placement: "deduction" }] });
+  });
+
+  it("splits one payment between units, each O2 or Add. ded.; more than the payment is a markup", async () => {
     answer = SPEND;
     fetched.length = 0;
     draw();
@@ -382,9 +408,11 @@ describe("paid by finance, and Charge owner", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Add a unit" }));
     fireEvent.change(within(dialog).getByLabelText("Unit 2"), { target: { value: "u-c1513" } });
     fireEvent.change(within(dialog).getByLabelText("Owner pays (RM), line 2"), { target: { value: "300.00" } });
-    expect(within(dialog).getByRole("alert").textContent).toBe("The owners pay no more than the payment, RM 600.00.");
+    expect(within(dialog).queryByRole("alert")).toBeNull();
     expect(figure(dialog, "Owners pay")).toBe("RM 700.00");
-    expect((within(dialog).getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(figure(dialog, "Markup")).toBe("RM 100.00");
+    expect(within(dialog).getByRole("group", { name: "Markup" }).textContent).toContain("+16.7%");
+    expect((within(dialog).getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false);
     fireEvent.change(within(dialog).getByLabelText("Owner pays (RM), line 2"), { target: { value: "150.50" } });
     fireEvent.click(placement(dialog, 2, "Add. ded."));
     expect(placement(dialog, 2, "Add. ded.").getAttribute("aria-checked")).toBe("true");
