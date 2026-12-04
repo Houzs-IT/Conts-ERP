@@ -1,3 +1,8 @@
+-- APPLIED to production on 4 Dec 2026 as migration 0449 (migrate-production.yml, --only=0449). Kept here, not in
+-- migrations-pg: a one-off fix of one production request; public.pos_migrations keeps its row. Checked after:
+-- PRQ-2611-399 names TC-PO-2612-026 (D'CLOVER A-3A-3A MS FARAH, the project of its line); still PAID, RM 790.00.
+-- PRQ-2611-286 (JERNIH KAJANG A-22-09) still names no PO.
+
 -- REVERSAL: update scm.payment_requests set purchase_order_id = '315b0860-826a-4670-a9ae-3a1060e480d1', updated_at = now()
 --   where id = '09a61ebf-e800-477e-b8e4-92361a51e701' and purchase_order_id = '64971761-df93-4d25-aa41-7e6deac508e5';
 -- PRQ-2611-399 named the wrong PO (chew, 4 Dec 2026: "改", after "确定是连错才连"). It is GL GLASS & ALUMINIUM TRADING's
