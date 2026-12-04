@@ -72,8 +72,9 @@ export const jobPath = (jobId: string): string => `/operations/maintenance?id=${
 
 /** What the owner pays for a row's spend, and why (chew, 4 Dec 2026: "charge回owner多少"). A job charges the owner once it
  *  is Done, with the job's Who pays and amount; staff receipts for a job are never charged on their own. A line with no
- *  job reaches the owner only through the owner recovery finance set on the claim (Petty cash). */
-export function ownerPays(r: SpendRow): { sen: number | null; why: string } {
+ *  job reaches the owner only through the owner recovery finance set on the claim (Petty cash). `jobsToChoose`: how many
+ *  of the line's unit's jobs it can be put on; with none, there is no job to choose first (C-17-10, chew 4 Dec 2026). */
+export function ownerPays(r: SpendRow, jobsToChoose = 0): { sen: number | null; why: string } {
   if (r.jobId) {
     const j = r.jobCharge;
     if (!j) return { sen: null, why: "Set in the job" };
@@ -84,7 +85,7 @@ export function ownerPays(r: SpendRow): { sen: number | null; why: string } {
     return { sen: null, why: `Not yet: ${j.stage === "repaired" ? "repair finished, not Done" : "job open"}${who}${quote}` };
   }
   if (r.recovery) return { sen: r.recovery.amountSen, why: r.recovery.charged ? "Paid back on the claim (charged)" : "Paid back on the claim, once checked" };
-  return { sen: null, why: r.canChooseJob ? "Choose the job first" : "No job" };
+  return { sen: null, why: r.canChooseJob && jobsToChoose > 0 ? "Choose the job first" : "No job" };
 }
 
 function JobCell({ r, choices, mayChoose, onChoose, busy }: {
@@ -152,6 +153,8 @@ export function MaintenanceSpend() {
     { label: "No job named", sen: d?.totals.noJob.amountSen, lines: d?.totals.noJob.lines },
   ];
   const sumOf = (rs: SpendRow[]) => rs.reduce((n, r) => n + r.amountSen, 0);
+  /** What the owner pays for a row, knowing whether its unit has jobs to choose. */
+  const owes = (r: SpendRow) => ownerPays(r, r.unitId ? (choices[r.unitId] ?? []).length : 0);
 
   const columns = useMemo<Column<SpendRow>[]>(() => [
     {
@@ -168,7 +171,7 @@ export function MaintenanceSpend() {
       key: "owner", label: "Owner pays (RM)", align: "right",
       description: "What the job charges the owner: set in the job (Who pays, the amount, the billing date), charged when it is marked Done. A line with no job: what finance set the owner to pay back on the claim.",
       render: (r) => {
-        const o = ownerPays(r);
+        const o = owes(r);
         return (
           <span style={{ ...stack, alignItems: "flex-end" }}>
             {o.sen != null ? <span style={{ ...num, fontWeight: 600 }}>{fmtSenPlain(o.sen)}</span> : dash}
@@ -176,10 +179,10 @@ export function MaintenanceSpend() {
           </span>
         );
       },
-      getValue: (r) => ownerPays(r).why, sortValue: (r) => ownerPays(r).sen ?? -1,
-      exportValue: (r) => { const s = ownerPays(r).sen; return s == null ? null : s / 100; }, exportFormat: "money",
+      getValue: (r) => owes(r).why, sortValue: (r) => owes(r).sen ?? -1,
+      exportValue: (r) => { const s = owes(r).sen; return s == null ? null : s / 100; }, exportFormat: "money",
     },
-    { key: "ownerWhy", label: "Owner pays: why", defaultHidden: true, render: (r) => ownerPays(r).why, getValue: (r) => ownerPays(r).why },
+    { key: "ownerWhy", label: "Owner pays: why", defaultHidden: true, render: (r) => owes(r).why, getValue: (r) => owes(r).why },
     { key: "what", label: "What", width: "220px", render: (r) => r.what ?? dash, getValue: (r) => r.what ?? "" },
     { key: "shop", label: "Shop", render: (r) => r.shop ?? dash, getValue: (r) => r.shop ?? "" },
     {

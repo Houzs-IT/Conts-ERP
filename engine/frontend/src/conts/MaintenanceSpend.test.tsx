@@ -25,8 +25,11 @@ const SPEND = {
     { receiptId: "r3", receiptNo: "CLM-2611-080", lineId: "l3", spendDate: "2026-11-28", unitId: "u-a3105", unitLabel: "ASTRUM AMPANG A-31-05",
       jobId: null, jobTitle: null, what: "Paint", shop: "ACE HARDWARE", amountSen: 3000, status: "CHECKED", handedInBy: "Kim", files: [],
       jobCharge: null, recovery: { amountSen: 1000, charged: true }, canChooseJob: false },
+    { receiptId: "r4", receiptNo: "CLM-2611-077", lineId: "l4", spendDate: "2026-11-27", unitId: "u-c1710", unitLabel: "SV2 Tower C&D C-17-10",
+      jobId: null, jobTitle: null, what: "Socket", shop: null, amountSen: 1120, status: "HANDED_IN", handedInBy: "", files: [],
+      jobCharge: null, recovery: null, canChooseJob: true },
   ],
-  totals: { lines: 4, amountSen: 5960, onJob: { lines: 2, amountSen: 1840 }, noJob: { lines: 2, amountSen: 4120 } },
+  totals: { lines: 5, amountSen: 7080, onJob: { lines: 2, amountSen: 1840 }, noJob: { lines: 3, amountSen: 5240 } },
   choices: { "u-a3105": [
     { id: "job-socket", title: "No power at the bedroom socket", reportedOn: "2026-11-26", stage: "open" },
     { id: "job-paint", title: "Repaint the living room wall", reportedOn: "2026-10-02", stage: "done" },
@@ -87,7 +90,10 @@ describe("maintenance spend", () => {
     const [lock, basin, socket, paint] = SPEND.rows as SpendRow[];
     expect(ownerPays(lock!)).toEqual({ sen: 3500, why: "Charged, billed 2026-11-21" });
     expect(ownerPays(basin!)).toEqual({ sen: null, why: "Not yet: repair finished, not Done · quote 45.00" });
-    expect(ownerPays(socket!)).toEqual({ sen: null, why: "Choose the job first" });
+    expect(ownerPays(socket!, 2)).toEqual({ sen: null, why: "Choose the job first" });
+    /* No job on the unit to choose (C-17-10): nothing to choose first. */
+    expect(ownerPays(socket!, 0)).toEqual({ sen: null, why: "No job" });
+    expect(ownerPays(socket!)).toEqual({ sen: null, why: "No job" });
     expect(ownerPays(paint!)).toEqual({ sen: 1000, why: "Paid back on the claim (charged)" });
     expect(ownerPays({ ...basin!, jobCharge: { stage: "done", chargeTo: "the_conts", quoteSen: null, finalSen: 2000, ownerChargedSen: null, billingDate: null } }).why).toBe("Done · company pays");
     expect(ownerPays({ ...basin!, jobCharge: { stage: "open", chargeTo: null, quoteSen: null, finalSen: null, ownerChargedSen: null, billingDate: null } }).why).toBe("Not yet: job open");
@@ -111,14 +117,21 @@ describe("maintenance spend", () => {
     expect(within(lock).getByRole("button", { name: /Photo/ })).toBeTruthy();
     const socket = await rowOf("CLM-2611-076");
     expect(cell(socket, "job").textContent).toContain("No job named");
+    expect(cell(socket, "owner").textContent).toContain("Choose the job first");
+    /* A unit with no repair job: no Choose job, and the owner column does not ask for one. */
+    const noJobs = await rowOf("CLM-2611-077");
+    expect(cell(noJobs, "job").textContent).toContain("No repair job on this unit");
+    expect(within(noJobs).queryByRole("button", { name: "Choose job" })).toBeNull();
+    expect(cell(noJobs, "owner").textContent).toContain("No job");
+    expect(cell(noJobs, "owner").textContent).not.toContain("Choose the job first");
     expect(socket.textContent).toContain("Topped up");
     /* The claim's owner recovery stands instead of a job, so its job is not chosen here. */
     const paint = await rowOf("CLM-2611-080");
     expect(cell(paint, "owner").textContent).toContain("10.00");
     expect(within(paint).queryByRole("button", { name: "Choose job" })).toBeNull();
-    expect(screen.getByRole("table", { name: "Receipt lines" }).querySelector('[data-row="total"]')!.textContent).toContain("59.60");
+    expect(screen.getByRole("table", { name: "Receipt lines" }).querySelector('[data-row="total"]')!.textContent).toContain("70.80");
     expect(within(screen.getByRole("group", { name: "For a job" })).getByText("18.40")).toBeTruthy();
-    expect(within(screen.getByRole("group", { name: "No job named" })).getByText("41.20")).toBeTruthy();
+    expect(within(screen.getByRole("group", { name: "No job named" })).getByText("52.40")).toBeTruthy();
     expect(screen.getByText(/kept on a job only as a photo/)).toBeTruthy();
   });
 
