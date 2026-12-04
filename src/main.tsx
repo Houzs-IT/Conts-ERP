@@ -12,7 +12,9 @@ import { hasUnsavedWork, NEW_VERSION_EVENT } from './lib/unsavedWork';
 import { installNumberWheelGuard } from './lib/numberWheel';
 import { indexedDbBackend, setSnapshotBackend } from './lib/snapshots';
 import { installActionGuard } from './lib/snapshotView';
+import { signInToEngineAtLoad } from './components/SupplyChainEngine';
 
+signInToEngineAtLoad(window.location.pathname);
 initTheme();
 installNumberWheelGuard();
 // The main screens' saved answers (lib/snapshots.ts), read now so they are ready when the session arrives; and the

@@ -4,7 +4,7 @@ import { RowsSkeleton } from './Loading';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { api, errorMessage } from '../lib/api';
 import { findNav } from '../lib/navigation';
-import { engineAddress, menuPathFor, openablePath } from '../lib/scmEngine';
+import { ENGINE_PATH, engineAddress, menuPathFor, openablePath } from '../lib/scmEngine';
 import { isResume, lastEnginePath, rememberEnginePath } from '../lib/enginePlaces';
 import { useSession } from '../lib/session';
 import { color } from '../theme';
@@ -13,8 +13,10 @@ const b64url = (s: string) => btoa(unescape(encodeURIComponent(s))).replace(/\+/
 // Well inside the engine's 7-day session (engine/backend/src/services/auth.ts), so a tab left open never shows its sign-in.
 const ENGINE_SIGN_IN_MAX_AGE_MS = 24 * 3600e3;
 const USED_SUPPLY_CHAIN_KEY = 'conts.usedSupplyChain';
-type EngineSession = { site: string; token: string; sessionPass: string | null };
+type EngineSession = { site: string; token: string; sessionPass: string | null; userId?: string };
 const requestEngineSession = () => api.post<EngineSession>('/supply-chain/engine-session');
+// Asked for before the session is read, so who it was made for is known only from the server's answer.
+let signInAtLoad: Promise<EngineSession> | null = null;
 // Kept with the person it was made for, so someone signing in next on the same tab never receives it.
 let earlySignIn: { userId: string; at: number; session: Promise<EngineSession> } | null = null;
 let frameOpenedBy: string | null = null;
@@ -35,6 +37,13 @@ export function signInToEngineEarly(userId: string) {
   const session = requestEngineSession();
   session.catch(() => { /* the frame asks again when it opens */ });
   earlySignIn = { userId, at: Date.now(), session };
+}
+
+// A load that opens on a supply chain screen signs in beside the session read: the frame cannot start until it answers.
+export function signInToEngineAtLoad(path: string) {
+  if (!ENGINE_PATH[path]) return;
+  signInAtLoad = requestEngineSession();
+  signInAtLoad.catch(() => { /* the frame asks again when it opens */ });
 }
 
 /** The app shell says whether this person may use the engine here (null: not, or not known yet). */
@@ -97,7 +106,9 @@ export default function SupplyChainEngine({ enginePath, active = true }: { engin
     setStarted(false);
     frameOpenedBy = userId;
     try { localStorage.setItem(USED_SUPPLY_CHAIN_KEY, '1'); } catch { /* storage blocked */ }
-    const early = earlyFor(userId);
+    const atLoad = signInAtLoad;
+    signInAtLoad = null;
+    const early = earlyFor(userId) ?? atLoad?.then(r => (r.userId === userId ? r : requestEngineSession())) ?? null;
     earlySignIn = null;
     (early ? early.catch(requestEngineSession) : requestEngineSession())
       .then(r => {

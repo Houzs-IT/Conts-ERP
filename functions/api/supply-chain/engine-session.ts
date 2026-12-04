@@ -23,5 +23,5 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const body = await res.json<{ token?: string; session_pass?: string; error?: string }>().catch(() => null);
   if (res.status === 403) return fail('FORBIDDEN', body?.error ?? 'Your account does not have access to supply chain.', 403);
   if (!res.ok || !body?.token) return fail('ENGINE_REFUSED', `The supply chain engine did not sign you in (${res.status}).`, 502);
-  return json({ site: env.SCM_ENGINE_SITE!.replace(/\/+$/, ''), token: body.token, sessionPass: body.session_pass ?? null });
+  return json({ site: env.SCM_ENGINE_SITE!.replace(/\/+$/, ''), token: body.token, sessionPass: body.session_pass ?? null, userId: session.userId });
 };
