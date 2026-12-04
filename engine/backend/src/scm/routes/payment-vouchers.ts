@@ -44,7 +44,7 @@
 // source_type='PV' + the pv_number; a cancel reverses that JE (contra) keyed on
 // the original JE's reversed flag — re-cancels / retries no-op.
 
-import { paymentListingHandler, payeeBanksOf, voucherTargets } from './payment-vouchers-listing';
+import { paymentListingHandler, payeeBanksOf, voucherSources } from './payment-vouchers-listing';
 import { Hono } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
@@ -555,8 +555,8 @@ export const listPaymentVouchersHandler = async (c: any): Promise<Response> => {
       if (left > 0) remaining.set(a.pv_id, (remaining.get(a.pv_id) ?? 0) + left);
     }
   }
-  const [banks, targets] = await Promise.all([payeeBanksOf(sb, activeCompanyId(c) ?? null, rows), voucherTargets(sb, c, rows)]);
-  return c.json({ paymentVouchers: rows.map((r) => ({ ...r, advance_remaining_sen: remaining.get(r.id) ?? 0, payee_bank: banks.get(r.id) ?? null, targets: targets.get(r.id) ?? [] })) });
+  const [banks, targets] = await Promise.all([payeeBanksOf(sb, activeCompanyId(c) ?? null, rows), voucherSources(sb, c, rows)]);
+  return c.json({ paymentVouchers: rows.map((r) => ({ ...r, advance_remaining_sen: remaining.get(r.id) ?? 0, payee_bank: banks.get(r.id) ?? null, targets: targets.get(r.id)?.targets ?? [], wanted_on: targets.get(r.id)?.wantedOn ?? null })) });
 };
 paymentVouchers.get('/', listPaymentVouchersHandler);
 

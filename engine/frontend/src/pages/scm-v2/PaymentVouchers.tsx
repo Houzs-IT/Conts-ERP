@@ -112,6 +112,15 @@ const buildPvColumns = (): GridColumn<PaymentVoucherRow>[] => [
     filterType: 'date', dateValue: (r) => r.voucher_date,
   },
   {
+    /* The payment request's Wanted by (chew, 4 Dec 2026): the soonest of the requests the voucher pays. */
+    key: 'wanted_on', label: 'Wanted by', width: 120, sortable: true,
+    accessor: (r) => fmtDateOrDash(r.wanted_on ?? null),
+    searchValue: (r) => r.wanted_on ?? '',
+    exportValue: (r) => r.wanted_on ?? '',
+    sortFn: (a, b) => String(a.wanted_on ?? '9999').localeCompare(String(b.wanted_on ?? '9999')),
+    filterType: 'date', dateValue: (r) => r.wanted_on ?? null,
+  },
+  {
     key: 'total_sen', label: 'Total', width: 130, sortable: true, align: 'right', groupable: false,
     accessor: (r) => (
       <span style={{ fontFamily: 'var(--font-mark)', color: '#16695f', fontWeight: 800 }}>
