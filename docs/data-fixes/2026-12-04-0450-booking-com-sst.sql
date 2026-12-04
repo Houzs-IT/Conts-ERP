@@ -1,3 +1,15 @@
+-- APPLIED to production on 4 Dec 2026 (21:25 Malaysian time) as migration 0450 (migrate-production.yml, --only=0450,
+-- the dry run first), after #1568's code was deployed. Kept here, not in migrations-pg: a one-off change of production
+-- rows; public.pos_migrations keeps its row. That run then stopped at 0451 ("edited after it ran"), not part of this fix.
+-- It added the SST to exactly the 10 stays the table below lists, RM 385.78; none was in a locked or final month.
+-- Checked after: each stay's booking value is up by its SST and the SST is recorded; November 2026's Unit report shows
+-- B-33-02's 3-4 Nov stay at 184.38 and B-16-05 (B)'s at 445.63 (12-15 Nov) and 164.91 (29-30 Nov), as Booking.com paid,
+-- and B-04-11's 1-2 Nov at 136.23.
+-- updated_at before, for the REVERSAL: hp-res-5966711292 and hp-res-6992475863 2026-11-03T08:00:09.795Z;
+--   hp-res-5193937199 2026-11-15T03:01:21.412Z; hp-res-6472943389 2026-11-29T16:02:03.808Z; hp-res-6348227239,
+--   hp-res-6378578908 and hp-res-6818293482 2026-12-03T18:01:48.110Z; hp-res-5669487408 2026-11-12T13:14:33.549Z;
+--   hp-res-6833804033 2026-11-24T09:05:36.815Z; hp-res-6168578565 2026-11-21T06:11:21.543Z.
+--
 -- 0450_booking_com_sst: Booking.com's SST on the Booking.com stays the HostPlatform API brought in, from November 2026
 -- (chew, 4 Dec 2026: "我发现Booking.com capture的amount 不太对"; asked whether to add the SST: "要，补上").
 --
