@@ -24,6 +24,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped throughout the acc layer */
 import { payBackBank, savedBanksOf } from '../../conts/petty-cash-routes';
+import { withTargetLabels } from '../../conts/claims-lines';
 import { scopeToCompany, activeCompanyId, type CompanyScopeCtx } from '../lib/companyScope';
 import { paginateAll } from '../lib/paginate-all';
 import { todayMyt } from '../lib/my-time';
@@ -175,6 +176,69 @@ export async function describeVouchers(
     });
   }
   return { ok: true, byId };
+}
+
+/* ── The units and projects each voucher is for ───────────────────────── */
+
+/** chew, 4 Dec 2026: the voucher list shows each voucher's unit or project, as Payment requests does. Read off the
+ *  voucher's own lines and the lines of the AP invoices it pays (a supplier payment's own line only says "Settle 1
+ *  invoice(s)"), each named once in line order: "SKYLINE EMBASSY B-43A-08", or a project by its code and name.
+ *  And its Wanted by (chew, 4 Dec 2026): the soonest "wanted by" of the payment requests it pays, named on the voucher,
+ *  on its lines, or as the request an AP invoice it pays was made from. None is null.
+ *  Best effort: a failed read leaves the columns empty rather than the list. */
+export type VoucherSources = { targets: string[]; wantedOn: string | null };
+export async function voucherSources(
+  sb: any, c: CompanyScopeCtx, rows: ReadonlyArray<{ id: string; payment_request_id?: unknown }>,
+): Promise<Map<string, VoucherSources>> {
+  const out = new Map<string, VoucherSources>();
+  const companyId = activeCompanyId(c);
+  if (rows.length === 0 || companyId == null) return out;
+  try {
+    const ids = rows.map((r) => r.id);
+    const [lines, allocations] = await Promise.all([
+      inHundreds(ids, (batch) => paginateAll<Record<string, unknown>>((f, t) => scopeToCompany(sb.from('payment_voucher_lines')
+        .select('pv_id, line_no, unit_id, project_id, payment_request_id'), c).in('pv_id', batch).order('pv_id').order('line_no').range(f, t))),
+      inHundreds(ids, (batch) => paginateAll<Record<string, unknown>>((f, t) => scopeToCompany(sb.from('pv_allocations')
+        .select('pv_id, ap_invoice_id, created_at'), c).in('pv_id', batch).order('created_at').range(f, t))),
+    ]);
+    if (!lines.ok || !allocations.ok) throw new Error(lines.ok ? (allocations as { reason: string }).reason : lines.reason);
+    const apIds = once(allocations.rows.map((a) => a.ap_invoice_id));
+    const apLines = await inHundreds(apIds, (batch) => paginateAll<Record<string, unknown>>((f, t) => scopeToCompany(sb.from('ap_invoice_lines')
+      .select('invoice_id, line_no, unit_id, project_id'), c).in('invoice_id', batch).order('invoice_id').order('line_no').range(f, t)));
+    if (!apLines.ok) throw new Error(apLines.reason);
+    /* The payment requests: named on the voucher or its lines, or the request an AP invoice it pays was made from. */
+    const requestIds = once([...rows.map((r) => r.payment_request_id), ...lines.rows.map((l) => l.payment_request_id)]);
+    const [byId, byBill] = await Promise.all([
+      inHundreds(requestIds, (batch) => scopeToCompany(sb.from('payment_requests').select('id, ap_invoice_id, wanted_on'), c).in('id', batch)),
+      inHundreds(apIds, (batch) => scopeToCompany(sb.from('payment_requests').select('id, ap_invoice_id, wanted_on'), c).in('ap_invoice_id', batch)),
+    ]);
+    if (!byId.ok || !byBill.ok) throw new Error(byId.ok ? (byBill as { reason: string }).reason : byId.reason);
+    const requests = [...byId.rows, ...byBill.rows];
+    const wantedOf = (r: { id: string; payment_request_id?: unknown }): string | null => {
+      const mine = new Set(once([r.payment_request_id, ...lines.rows.filter((l) => l.pv_id === r.id).map((l) => l.payment_request_id)]));
+      const bills = new Set(once(allocations.rows.filter((a) => a.pv_id === r.id).map((a) => a.ap_invoice_id)));
+      const dates = requests.filter((q) => mine.has(String(q.id)) || (q.ap_invoice_id != null && bills.has(String(q.ap_invoice_id))))
+        .map((q) => (q.wanted_on ? String(q.wanted_on).slice(0, 10) : '')).filter(Boolean).sort();
+      return dates[0] ?? null;
+    };
+    const target = (l: Record<string, unknown>) => ({
+      unitId: l.unit_id ? String(l.unit_id) : null, maintenanceIssueId: null,
+      projectId: l.project_id == null ? null : Number(l.project_id),
+    });
+    const items = rows.map((r) => ({
+      id: r.id,
+      lines: [
+        ...lines.rows.filter((l) => l.pv_id === r.id).map(target),
+        ...once(allocations.rows.filter((a) => a.pv_id === r.id).map((a) => a.ap_invoice_id))
+          .flatMap((apId) => apLines.rows.filter((l) => String(l.invoice_id) === apId).map(target)),
+      ],
+    }));
+    const labelled = await withTargetLabels(sb, companyId, items);
+    rows.forEach((r, i) => out.set(r.id, { targets: once(labelled[i]!.lines.map((l) => l.targetLabel)), wantedOn: wantedOf(r) }));
+  } catch (e) {
+    console.warn('[payment-vouchers] units, projects and wanted-by dates not read:', e instanceof Error ? e.message : e);
+  }
+  return out;
 }
 
 /* ── The door ─────────────────────────────────────────────────────────── */
