@@ -356,7 +356,7 @@ export function StockTakesListV2() {
         </div>
       </div>
 
-      <div className="hidden md:block">
+      <div className="hidden md:contents">
         <PageHeader
           eyebrow="Warehouse"
           title="Stock takes"

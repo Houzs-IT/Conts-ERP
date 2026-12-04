@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { carryToAddedLine, discountChangeOf, discountNetSen, poLineTargets, quickVoLines, requestedDiscountSen } from './renovation-vo';
+import { buildEditSections, carryToAddedLine, discountChangeOf, discountNetSen, poLineTargets, quickVoLines, requestedDiscountSen } from './renovation-vo';
 import type { RenoDb } from './renovation-db';
 import type { DocLineOut } from './renovation-doc-lines';
 
@@ -158,5 +158,18 @@ describe('the contract discount in a quick VO', () => {
     expect(discountChangeOf('{"fromSen":897900,"toSen":0,"label":"Discount as per quotation"}')).toEqual({ fromSen: 897900, toSen: 0, label: 'Discount as per quotation' });
     expect(discountChangeOf(null)).toBeNull();
     expect(discountChangeOf({ fromSen: '1' })).toBeNull();
+  });
+});
+
+describe('buildEditSections refuses the codes the system writes', () => {
+  const emptyContractDb: RenoDb = { q: async () => [] };
+  const actor = { companyId: 1, name: 'Tester' } as Parameters<typeof buildEditSections>[1];
+  it('a RENO-DISCOUNT line added to the contract', async () => {
+    await expect(buildEditSections(emptyContractDb, actor, 'SO-1', [], [{ room: 'Others', itemCode: 'RENO-DISCOUNT', qty: 1, unitPriceSen: 0 }]))
+      .rejects.toMatchObject({ code: 'reserved_item_code' });
+  });
+  it('a line changed to RENO-ADJUST', async () => {
+    await expect(buildEditSections(emptyContractDb, actor, 'SO-1', [{ soItemId: 'I1', itemCode: 'RENO-ADJUST' }], []))
+      .rejects.toMatchObject({ code: 'reserved_item_code' });
   });
 });

@@ -1619,46 +1619,47 @@ export function MfgDeliveryOrdersListV2() {
 
       {/* Desktop sticky page chrome — pinned PageHeader + KPIs + FilterPills
           + ViewToggle. Matches SO listing V2 pattern. */}
+      <div className="hidden md:contents">
+        <PageHeader
+          eyebrow="Sales"
+          title="Delivery orders"
+          description={`Every ${shortCompanyName(branding.companyName)} delivery order — Loaded to Delivered. Click any row for the quick view; double-click to open the full page and edit.`}
+          primaryAction={
+            canWriteDo ? (
+              <div className="flex items-stretch gap-2">
+                <Button
+                  variant="secondary"
+                  icon={<ArrowRightLeft size={14} />}
+                  onClick={goFromSo}
+                >
+                  {transferFromLabel('so')}
+                </Button>
+                <div className="flex items-stretch">
+                  <Button
+                    variant="primary"
+                    icon={<Plus size={14} />}
+                    onClick={goNewDo}
+                    className="rounded-r-none"
+                  >
+                    New Delivery Order
+                  </Button>
+                  <SplitDropdown
+                    onFromSo={goFromSo}
+                    onImport={goImport}
+                    onDuplicate={goDuplicate}
+                  />
+                </div>
+              </div>
+            ) : undefined
+          }
+          secondaryActions={[
+            { label: "Sales Orders", icon: Wrench, onClick: goSoList },
+            { label: "Delivery Planning", icon: Truck, onClick: goPlanning },
+          ]}
+        />
+      </div>
       <div className="-mx-4 hidden pb-3 sm:-mx-6 md:block">
         <div className="px-4 sm:px-6">
-          <PageHeader
-            eyebrow="Sales"
-            title="Delivery orders"
-            description={`Every ${shortCompanyName(branding.companyName)} delivery order — Loaded to Delivered. Click any row for the quick view; double-click to open the full page and edit.`}
-            primaryAction={
-              canWriteDo ? (
-                <div className="flex items-stretch gap-2">
-                  <Button
-                    variant="secondary"
-                    icon={<ArrowRightLeft size={14} />}
-                    onClick={goFromSo}
-                  >
-                    {transferFromLabel('so')}
-                  </Button>
-                  <div className="flex items-stretch">
-                    <Button
-                      variant="primary"
-                      icon={<Plus size={14} />}
-                      onClick={goNewDo}
-                      className="rounded-r-none"
-                    >
-                      New Delivery Order
-                    </Button>
-                    <SplitDropdown
-                      onFromSo={goFromSo}
-                      onImport={goImport}
-                      onDuplicate={goDuplicate}
-                    />
-                  </div>
-                </div>
-              ) : undefined
-            }
-            secondaryActions={[
-              { label: "Sales Orders", icon: Wrench, onClick: goSoList },
-              { label: "Delivery Planning", icon: Truck, onClick: goPlanning },
-            ]}
-          />
-
           <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
             {/* Every tile describes the rows ON SCREEN and says so while a
                 column funnel narrows them (owner 2026-08-13). The count tiles

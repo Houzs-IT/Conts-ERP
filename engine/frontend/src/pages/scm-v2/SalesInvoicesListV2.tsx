@@ -1747,49 +1747,50 @@ export function SalesInvoicesListV2() {
       </div>
 
       {/* Desktop sticky page chrome — matches SO/DO listing pattern. */}
+      <div className="hidden md:contents">
+        <PageHeader
+          eyebrow="Sales"
+          title="Sales invoices"
+          description={`Every ${shortCompanyName(branding.companyName)} sales invoice — Submitted to Paid. Click any row for the quick view; double-click to open the full page and edit or record a payment.`}
+          primaryAction={
+            /* Export lines is a READ under the caller's sales scope, so a
+               reader without write access gets it too. */
+            <div className="flex items-stretch gap-2">
+              {canWriteSi ? (
+                <>
+                  <Button
+                    variant="secondary"
+                    icon={<ArrowRightLeft size={14} />}
+                    onClick={goFromDo}
+                  >
+                    {transferFromLabel('do')}
+                  </Button>
+                  <div className="flex items-stretch">
+                    <Button
+                      variant="primary"
+                      icon={<Plus size={14} />}
+                      onClick={goNewSi}
+                      className="rounded-r-none"
+                    >
+                      New Sales Invoice
+                    </Button>
+                    <SplitDropdown
+                      onFromDo={goFromDo}
+                      onImport={goImport}
+                    />
+                  </div>
+                </>
+              ) : null}
+            </div>
+          }
+          secondaryActions={[
+            { label: "Delivery Orders", icon: Truck, onClick: goDoList },
+            { label: "Outstanding Ledger", icon: Wrench, onClick: goOutstanding },
+          ]}
+        />
+      </div>
       <div className="-mx-4 hidden pb-3 sm:-mx-6 md:block">
         <div className="px-4 sm:px-6">
-          <PageHeader
-            eyebrow="Sales"
-            title="Sales invoices"
-            description={`Every ${shortCompanyName(branding.companyName)} sales invoice — Submitted to Paid. Click any row for the quick view; double-click to open the full page and edit or record a payment.`}
-            primaryAction={
-              /* Export lines is a READ under the caller's sales scope, so a
-                 reader without write access gets it too. */
-              <div className="flex items-stretch gap-2">
-                {canWriteSi ? (
-                  <>
-                    <Button
-                      variant="secondary"
-                      icon={<ArrowRightLeft size={14} />}
-                      onClick={goFromDo}
-                    >
-                      {transferFromLabel('do')}
-                    </Button>
-                    <div className="flex items-stretch">
-                      <Button
-                        variant="primary"
-                        icon={<Plus size={14} />}
-                        onClick={goNewSi}
-                        className="rounded-r-none"
-                      >
-                        New Sales Invoice
-                      </Button>
-                      <SplitDropdown
-                        onFromDo={goFromDo}
-                        onImport={goImport}
-                      />
-                    </div>
-                  </>
-                ) : null}
-              </div>
-            }
-            secondaryActions={[
-              { label: "Delivery Orders", icon: Truck, onClick: goDoList },
-              { label: "Outstanding Ledger", icon: Wrench, onClick: goOutstanding },
-            ]}
-          />
-
           <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
             {/* Every tile describes the rows ON SCREEN and says so while a
                 column funnel narrows them (owner 2026-08-13). The count tile
