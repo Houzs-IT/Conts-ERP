@@ -25,7 +25,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   if (!cur) return fail('NOT_FOUND', 'That unit no longer exists.', 404);
   const bad = invalidUnit(b, cur.split_kind) ?? await invalidLayoutType(env, b, cur.layout_type) ?? await invalidBedSizes(env, b.beds, id);
   if (bad) return fail('VALIDATION', bad.message, 422, { [bad.field]: bad.message });
-  if (b.passKeyFee !== undefined && !(await hasPassKeyFee(env))) return fail('NOT_CONFIGURED', 'The pass key fee needs a database update (migration 0438) that is not applied yet.', 501, { passKeyFee: 'Not available yet.' });
+  if (b.passKeyFee !== undefined && !(await hasPassKeyFee(env))) return fail('NOT_CONFIGURED', 'The pass key fee needs a database update (migration 0441) that is not applied yet.', 501, { passKeyFee: 'Not available yet.' });
 
   const target = typeof b.buildingId === 'string' && b.buildingId && b.buildingId !== cur.property_id ? b.buildingId : null;
   if (target) {

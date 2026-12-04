@@ -7,7 +7,7 @@ import { chargePassKey, hasPassKeyFee } from '../../../../_lib/passKeyJobs';
 interface PassKeyJob { id: string; state: string; job_type: string | null }
 
 /** POST /api/maintenance/issues/:id/pass-key-done { note? } — a Pass key job is finished once its photo shows the key was
- *  handed over. When the unit has a pass key fee (units.pass_key_fee, migration 0438) its owner is charged it once, dated
+ *  handed over. When the unit has a pass key fee (units.pass_key_fee, migration 0441) its owner is charged it once, dated
  *  the guest's check-in day (functions/_lib/passKeyJobs.ts chargePassKey); the job then carries that amount, owner pays,
  *  billed on that day. `charged` says what was charged, or null. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {

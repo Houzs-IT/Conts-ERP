@@ -20,7 +20,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   // full_access_card is migration 0161.
   const card = (await hasColumn(env, 'properties', 'full_access_card')) ? 'full_access_card' : 'false AS full_access_card';
   const passKey = (await hasPassKeyJobs(env)) ? 'needs_pass_key' : 'false AS needs_pass_key';
-  // pass_key_fee is migration 0438: what the owner pays for each pass key handed over.
+  // pass_key_fee is migration 0441: what the owner pays for each pass key handed over.
   const passKeyFee = (await hasPassKeyFee(env)) ? 'u.pass_key_fee' : 'NULL::int AS pass_key_fee';
   const [buildings, units, expenses, docs, { defaultFeePct }, extras, types, sizes] = await Promise.all([
     all<any>(env, `SELECT id, name, city, state, postcode, ${card}, ${passKey} FROM properties ORDER BY state, name`),

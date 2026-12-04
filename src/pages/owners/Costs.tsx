@@ -576,7 +576,7 @@ function CleaningPrice({ unitId, price, deepPrice, legacy, canEdit, onSaved }: {
   );
 }
 
-/** What the owner pays each time a guest's pass key is handed over (units.pass_key_fee, migration 0438; chew, 4 Dec 2026).
+/** What the owner pays each time a guest's pass key is handed over (units.pass_key_fee, migration 0441; chew, 4 Dec 2026).
  *  A Pass key job on the unit marked done charges it once, owner pays, dated the check-in day (functions/_lib/passKeyJobs.ts). */
 function PassKeyFee({ unitId, fee, canEdit, onSaved }: { unitId: string; fee: number | null | undefined; canEdit: boolean; onSaved: () => void }) {
   const toast = useToast();

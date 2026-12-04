@@ -12,7 +12,7 @@
 -- the guest's check-in day and linked to the job (functions/_lib/passKeyJobs.ts chargePassKey). It is deducted before the
 -- split with the statement's Additional Deduction, as the workbook did. A job left not done charges nothing (chew: "可以").
 --
--- APPLY: production through the GitHub workflow "Apply migrations to production" with only=0438, dry run first.
+-- APPLY: production through the GitHub workflow "Apply migrations to production" with only=0441, dry run first.
 set local search_path = pos;
 set local lock_timeout = '5s';
 

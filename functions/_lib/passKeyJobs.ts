@@ -176,7 +176,7 @@ export async function deletePassKeyJob(env: Env, issueId: string, actor: PassKey
   });
 }
 
-/** Migration 0438: units.pass_key_fee, what the unit's owner pays each time a guest's pass key is handed over (sen). */
+/** Migration 0441: units.pass_key_fee, what the unit's owner pays each time a guest's pass key is handed over (sen). */
 export const hasPassKeyFee = (env: Env): Promise<boolean> => hasColumn(env, 'units', 'pass_key_fee');
 
 /** The description of a pass key charge, which the unit's Costs card lists with Other fees (unitCosts.ts kindOf). */

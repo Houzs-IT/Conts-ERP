@@ -32,7 +32,7 @@ export interface UnitInput {
   cleaningPrice?: number | null;
   /** The deep clean's price (sen): the unit's 'cleaning_deep' row, read by cleanPrice() for a deep clean. null clears it. */
   deepCleaningPrice?: number | null;
-  /** Migration 0438: what the owner pays each time a guest's pass key is handed over (sen), charged when the unit's Pass
+  /** Migration 0441: what the owner pays each time a guest's pass key is handed over (sen), charged when the unit's Pass
    *  key job is marked done (passKeyJobs.ts chargePassKey). null or 0: the owner pays nothing for pass keys. */
   passKeyFee?: number | null;
   expenses?: { id?: string; category: string; amount: number; note?: string }[];
