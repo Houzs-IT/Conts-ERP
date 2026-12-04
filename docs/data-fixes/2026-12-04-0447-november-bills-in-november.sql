@@ -1,3 +1,14 @@
+-- APPLIED to production on 4 Dec 2026 (18:34 Malaysian time) as migration 0447 (migrate-production.yml, --only=0447,
+-- the dry run first), after #1559's code was deployed. Kept here, not in migrations-pg: a one-off change of production
+-- rows; public.pos_migrations keeps its row.
+-- It moved exactly the 45 bills the REVERSAL below lists (RM 2,307.22 on 42 units: 40 water, 5 internet) and dated the
+-- 3 owner lines 1 Nov 2026 (B-13-11 credit RM 49.79, B-56-05 credit RM 26.81, B-13A-07 charge RM 4.78).
+-- Checked after: the 45 bills are deducted in November 2026, not as late bills; the 3 owner lines are open, on no
+-- statement, dated 1 Nov 2026; the 10 bills whose November Utilities were already locked (RM 492.28) are still December's
+-- late bills; no utility bill had been scanned since the deploy. November 2026's Unit report shows Utilities of
+-- RM 238.42 for B-04-11 (its internet RM 104.95 and water RM 19.15 back) and RM 687.38 for B1-18-11 (its internet
+-- RM 131.45 and water RM 38.38 back).
+--
 -- 0447_november_bills_in_november: November 2026 utility bills scanned in December go back on November's statement
 -- where November is not closed for their unit (chew, 4 Dec 2026, on B-04-11's November internet missing from
 -- November's Unit report: "为什么没有算internet？"; told it went on December as a late bill, as it was scanned on 3 Dec:
