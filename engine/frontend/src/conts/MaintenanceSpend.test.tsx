@@ -9,7 +9,7 @@ import { MemoryRouter } from "react-router-dom";
 // 点开task"); a line with no job can be put on one of its unit's jobs ("就放在到时让他们选job"). Below, what finance paid
 // itself on 650-0120, where finance charges the owners ("2. 我这边直接做付款的", "或者说直接fully cover by owner",
 // "每笔让财务自己选": O2 or Add. ded., O2 first). A payment opens with a double-click, its row one tidy line
-// ("做好看整齐，要可以双击点开").
+// ("做好看整齐，要可以双击点开"), with the whole payment filled in ("那个amount 可以让他自动填吗，就是我点开时").
 const FINANCE = {
   account: "650-0120", listedFrom: "2026-11", listed: true, ready: true,
   rows: [
@@ -335,27 +335,32 @@ describe("paid by finance, and Charge owner", () => {
     expect(payment.textContent).toContain("2026-11-04");
     expect(payment.textContent).toContain("LAW HUI SHAN");
     expect(payment.textContent).toContain("SKYLINE KL A-40-05");
-    /* The payment's unit first, as O2; nothing wrong said before anything is typed, and nothing to save yet. */
+    /* The whole payment filled in on its unit, as O2, the amount picked so a figure typed replaces it; ready to save. */
     expect((within(dialog).getByLabelText("Unit 1") as HTMLSelectElement).value).toBe("u-a4005");
+    const amount = within(dialog).getByLabelText("Owner pays (RM), line 1") as HTMLInputElement;
+    expect(amount.value).toBe("38.99");
+    expect(document.activeElement).toBe(amount);
+    expect([amount.selectionStart, amount.selectionEnd]).toEqual([0, 5]);
     expect(placement(dialog, 1, "O2").getAttribute("aria-checked")).toBe("true");
     expect(placement(dialog, 1, "Add. ded.").getAttribute("aria-checked")).toBe("false");
     expect(within(dialog).queryByRole("alert")).toBeNull();
-    expect((within(dialog).getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(dialog).getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false);
     expect(figure(dialog, "Payment")).toBe("RM 38.99");
-    expect(figure(dialog, "Owners pay")).toBe("RM 0.00");
-    expect(figure(dialog, "Company bears")).toBe("RM 38.99");
+    expect(figure(dialog, "Owners pay")).toBe("RM 38.99");
+    expect(figure(dialog, "Company bears")).toBe("RM 0.00");
     expect(dialog.textContent).toContain("statement for November 2026");
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
-  it("Owner pays all: the whole payment on its unit, as O2", async () => {
+  it("Save charges the whole payment on its unit, as O2, as it opens; there is no Owner pays all", async () => {
     answer = SPEND;
     fetched.length = 0;
     draw();
     const dialog = await openPayment("HPV-2611-083");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Owner pays all (RM 38.99)" }));
-    expect((within(dialog).getByLabelText("Owner pays (RM), line 1") as HTMLInputElement).value).toBe("38.99");
+    /* What it opens with is the whole payment, so the button that put it in is gone (chew: "拿掉"). */
+    expect(within(dialog).queryByRole("button", { name: /Owner pays all/ })).toBeNull();
+    expect(within(dialog).getByRole("button", { name: "Add a unit" })).toBeTruthy();
     expect(figure(dialog, "Owners pay")).toBe("RM 38.99");
     expect(figure(dialog, "Company bears")).toBe("RM 0.00");
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
@@ -401,8 +406,9 @@ describe("paid by finance, and Charge owner", () => {
     let dialog = await openPayment("TC-API-2611-111");
     expect(dialog.textContent).toContain("already has M VERTICA B-22-03A (RM 120.00) pay it back");
     expect(within(dialog).getByRole("region", { name: "Payment" }).textContent).toContain("On the request");
-    /* Its unit's owner pays the request back, so the first line starts with no unit. */
+    /* Its unit's owner pays the request back, so the first line starts with no unit and no amount. */
     expect((within(dialog).getByLabelText("Unit 1") as HTMLSelectElement).value).toBe("");
+    expect((within(dialog).getByLabelText("Owner pays (RM), line 1") as HTMLInputElement).value).toBe("");
     fireEvent.change(within(dialog).getByLabelText("Unit 1"), { target: { value: "u-b2203" } });
     fireEvent.change(within(dialog).getByLabelText("Owner pays (RM), line 1"), { target: { value: "10" } });
     expect(within(dialog).getByRole("alert").textContent).toContain("M VERTICA B-22-03A's owner already pays this back");
