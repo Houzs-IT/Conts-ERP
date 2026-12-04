@@ -2,12 +2,14 @@ import { useState } from 'react';
 import { Button } from '../../components/Button';
 import Icon from '../../components/Icon';
 import { Field } from '../../components/Field';
+import { MoneyInput } from '../../components/inputs';
 import { Select, type MenuItem } from '../../components/Select';
 import { ConfirmDialog, type ConfirmSpec } from '../../components/ConfirmDialog';
 import { moneyString } from '../../components/MoneyText';
 import { useToast } from '../../components/Toast';
 import { api, errorMessage } from '../../lib/api';
-import { monthLabel, todayMyt } from '../../lib/format';
+import { monthLabel, todayMyt, rm } from '../../lib/format';
+import { monthlyParts, monthlyCount, MAX_MONTHLY_PARTS } from '../../lib/monthlyRelease';
 import { isStaged, stagedToast, useApprovalsOn, type Staged } from '../../lib/approvals';
 import { refreshNavCounts } from '../../lib/navBadges';
 import { Modal } from './shared';
@@ -78,25 +80,60 @@ export function AdjustmentActions({ ownerId, a, onChanged }: { ownerId: string; 
           disabled={!!it.disabledReason} disabledReason={it.disabledReason} onClick={it.onSelect}>{it.label}</Button>
       ))}
       {modal === 'release' && <ReleaseModal a={a} busy={busy} onClose={() => setModal(null)}
-        onSubmit={month => change({ action: 'release', month }, 'Released.', `Generate or regenerate the ${monthLabel(month)} owner statements to deduct it.`)} />}
+        onSubmit={r => change({ action: 'release', ...r }, r.monthly ? 'Released, a part each month.' : 'Released.',
+          `Generate or regenerate the ${monthLabel(r.month)} owner statements to deduct ${r.monthly ? 'the first part' : 'it'}.`)} />}
       {modal === 'settle' && <SettleModal a={a} busy={busy} onClose={() => setModal(null)} onSubmit={note => change({ action: 'settle', note }, 'Marked settled outside.')} />}
       <ConfirmDialog spec={dialog} busy={busy} onClose={() => { if (!busy) setDialog(null); }} />
     </span>
   );
 }
 
-function ReleaseModal({ a, busy, onClose, onSubmit }: { a: AdjustmentLike; busy: boolean; onClose: () => void; onSubmit: (month: string) => void }) {
+interface ReleaseChoice { month: string; monthly?: number; description?: string }
+
+/** Release a held amount into one month, or a held debt a part each month (src/lib/monthlyRelease.ts; chew, 4 Dec 2026:
+ *  Skyline's renovation balances, RM 1,000 and RM 2,000 a month after GRR). The preview is what the server saves. */
+function ReleaseModal({ a, busy, onClose, onSubmit }: { a: AdjustmentLike; busy: boolean; onClose: () => void; onSubmit: (r: ReleaseChoice) => void }) {
   const thisMonth = todayMyt().slice(0, 7);
   const options = [-3, -2, -1, 0, 1, 2].map(n => addMonths(thisMonth, n)).map(m => ({ value: m, label: `${monthLabel(m, { long: true })} owner statement` }));
   const [month, setMonth] = useState(addMonths(thisMonth, -1));
+  const debt = a.amount < 0;
+  const total = Math.abs(a.amount);
+  const [how, setHow] = useState<'once' | 'monthly'>('once');
+  const [monthly, setMonthly] = useState<number | null>(null);
+  const [description, setDescription] = useState(a.description);
+  const eachMonth = debt && how === 'monthly';
+  const parts = eachMonth && monthly ? monthlyParts(total, monthly, month) : null;
+  const count = eachMonth && monthly ? monthlyCount(total, monthly) : 0;
+  const problem = !eachMonth || !monthly ? null
+    : monthly >= total ? `Enter less than ${rm(total)}, or release it all at once.`
+    : count > MAX_MONTHLY_PARTS ? `That is ${count} months; at most ${MAX_MONTHLY_PARTS}. Enter a larger amount.` : null;
+  const last = parts?.[parts.length - 1];
+  const canSubmit = !busy && (!eachMonth || (!!parts && description.trim().length > 0));
+  const submit = () => onSubmit(eachMonth && parts ? { month, monthly: monthly!, description: description.trim() } : { month });
   return (
     <Modal title="Release this amount?" sub={`${moneyString(a.amount, 'exact')} · ${a.description}`} onClose={onClose}
-      submitLabel={busy ? 'Releasing...' : 'Release'} canSubmit={!busy} onSubmit={() => onSubmit(month)}>
-      <Select label="Deduct on" showLabel size="md" value={month} onChange={setMonth} options={options} />
-      <p className="m-0 text-meta text-muted-ink text-pretty">
-        It goes on this owner's {monthLabel(month, { long: true })} owner statement when that month is generated, or regenerated while still a draft.
-        If that statement is already final, pick a later month.
-      </p>
+      submitLabel={busy ? 'Releasing...' : 'Release'} canSubmit={canSubmit} onSubmit={submit}>
+      {debt && <Select label="Deduct" showLabel size="md" value={how} onChange={v => setHow(v as 'once' | 'monthly')}
+        options={[{ value: 'once', label: 'All at once' }, { value: 'monthly', label: 'A part each month' }]} />}
+      <Select label={eachMonth ? 'First month' : 'Deduct on'} showLabel size="md" value={month} onChange={setMonth} options={options} />
+      {eachMonth && <>
+        <MoneyInput label="Each month (RM)" valueSen={monthly} onChangeSen={v => setMonthly(v)} />
+        <Field label="Description on the statement" maxLength={200} value={description} onChange={e => setDescription(e.target.value)} />
+        {problem && <p className="m-0 text-meta text-critical text-pretty">{problem}</p>}
+        {parts && last && (
+          <p className="m-0 text-meta text-muted-ink text-pretty">
+            {parts.length} charges to the owner, {monthLabel(month, { long: true })} to {monthLabel(last.month, { long: true })}: {rm(parts[0].amount)} a month
+            {last.amount !== parts[0].amount ? `, the last ${rm(last.amount)}` : ''}, named "{description.trim() || a.description} (1 of {parts.length})" to "({parts.length} of {parts.length})".
+            Each goes on its own month's owner statement, and this held amount is marked settled.
+          </p>
+        )}
+      </>}
+      {!eachMonth && (
+        <p className="m-0 text-meta text-muted-ink text-pretty">
+          It goes on this owner's {monthLabel(month, { long: true })} owner statement when that month is generated, or regenerated while still a draft.
+          If that statement is already final, pick a later month.
+        </p>
+      )}
     </Modal>
   );
 }

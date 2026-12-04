@@ -1,10 +1,15 @@
-import { type Env, one, run, json, fail, audit, nowIso } from '../../../../_lib/db';
+import { type Env, one, run, json, fail, audit, nowIso, transaction } from '../../../../_lib/db';
 import { requireSession, isFieldRole } from '../../../../_lib/auth';
-import { isAssignee, hasSupportRequest } from '../../../../_lib/maintenance';
+import { isAssignee, hasSupportRequest, hasBilling } from '../../../../_lib/maintenance';
 import { repairNotice } from '../../../../_lib/notices';
+import { chargePassKey, hasPassKeyFee } from '../../../../_lib/passKeyJobs';
 
 interface PassKeyJob { id: string; state: string; job_type: string | null }
 
+/** POST /api/maintenance/issues/:id/pass-key-done { note? } — a Pass key job is finished once its photo shows the key was
+ *  handed over. When the unit has a pass key fee (units.pass_key_fee, migration 0438) its owner is charged it once, dated
+ *  the guest's check-in day (functions/_lib/passKeyJobs.ts chargePassKey); the job then carries that amount, owner pays,
+ *  billed on that day. `charged` says what was charged, or null. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -23,11 +28,24 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
 
   const doneAt = nowIso();
   const clearSupport = (await hasSupportRequest(env)) ? ', support_requested_at = NULL, support_note = NULL' : '';
-  await run(env, `
-    UPDATE maintenance_issues SET state = 'resolved', started_at = COALESCE(started_at, ?), ended_at = COALESCE(ended_at, ?),
-      resolved_at = ?, final_amount = 0, blocks_unit = 0, updated_at = ?${clearSupport}
-    WHERE id = ?`, doneAt, doneAt, doneAt, doneAt, id);
-  await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'maintenance.pass_key_done', entityTable: 'maintenance_issues', entityId: id, before: { state: job.state }, after: { state: 'resolved', note }, source: isField ? 'field_app' : 'web' });
+  const [feeReady, billing] = await Promise.all([hasPassKeyFee(env), hasBilling(env)]);
+  const done = await transaction(env, async tx => {
+    const marked = await one(tx, `
+      UPDATE maintenance_issues SET state = 'resolved', started_at = COALESCE(started_at, ?), ended_at = COALESCE(ended_at, ?),
+        resolved_at = ?, final_amount = 0, blocks_unit = 0, updated_at = ?${clearSupport}
+      WHERE id = ? AND state <> 'resolved' RETURNING id`, doneAt, doneAt, doneAt, doneAt, id);
+    if (!marked) return null;
+    const charge = feeReady ? await chargePassKey(tx, session, id) : null;
+    if (charge) {
+      await run(tx, `UPDATE maintenance_issues SET final_amount = ?, charge_to = 'owner'${billing ? ', billing_date = ?' : ''} WHERE id = ?`,
+        charge.amount, ...(billing ? [charge.incurredOn] : []), id);
+    }
+    await audit(tx, { actorId: session.userId, actorLabel: session.fullName, action: 'maintenance.pass_key_done', entityTable: 'maintenance_issues', entityId: id,
+      before: { state: job.state }, after: { state: 'resolved', note, charged: charge ? { amount: charge.amount, incurredOn: charge.incurredOn } : null }, source: isField ? 'field_app' : 'web' });
+    return { charge };
+  });
+  if (!done) return fail('CONFLICT', 'That Pass key job is already done.', 409);
   await repairNotice(env, id, 'done', session.userId);
-  return json({ ok: true, doneAt });
+  const c = done.charge;
+  return json({ ok: true, doneAt, charged: c ? { amount: c.amount, incurredOn: c.incurredOn, deductMonth: c.deductMonth, rolled: c.rolled } : null });
 };

@@ -144,3 +144,16 @@ export async function releaseProblem(env: Env, a: { owner_id: string; unit_id: s
   const next = openMonthAfter(month, (await closedMonthsFor(env, [unit], month, 'o2')).get(unit) ?? new Set());
   return `${refusedText('o2', await unitLabel(env, unit), monthLabel(month))} Release it into ${monthLabel(next)} instead.`;
 }
+
+/** releaseProblem for a held debt released as monthly parts (functions/api/owners/[id]/adjustments/[adjId].ts): the first
+ *  of `months` that is final for the owner or has its O2 locked on the unit the debt counts on, or null. */
+export async function releaseMonthsProblem(env: Env, a: { owner_id: string; unit_id: string | null }, months: string[]): Promise<string | null> {
+  if (!months.length) return null;
+  const unit = await o2UnitFor(env, a.owner_id, a.unit_id, months[0]);
+  if (!unit) return null;
+  const closed = (await closedMonthsFor(env, [unit], months[0], 'o2')).get(unit) ?? new Set<string>();
+  const first = months.find(m => closed.has(m));
+  if (!first) return null;
+  const next = openMonthAfter(first, closed);
+  return `${monthLabel(first)} is closed for ${await unitLabel(env, unit)}: its owner statement is final or its O2 is locked. Start from ${monthLabel(next)} or later.`;
+}

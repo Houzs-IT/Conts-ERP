@@ -82,6 +82,9 @@ export interface Unit {
   /** Sen. The standard clean's price (0 or null: not set). Money roles only; saved from the Financials tab. */
   cleaningPrice?: number | null;
   deepCleaningPrice?: number | null;
+  /** Sen. What the owner pays each time a Pass key job on the unit is marked done (null: nothing). Money roles only;
+   *  saved from the Financials tab's Costs card. */
+  passKeyFee?: number | null;
   /** The old "Recurring monthly costs" list. Only its cleaning row was ever used (as the cleaning price); kept for reference. */
   expenses: Expense[];
   contract: {

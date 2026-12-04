@@ -32,6 +32,9 @@ export interface UnitInput {
   cleaningPrice?: number | null;
   /** The deep clean's price (sen): the unit's 'cleaning_deep' row, read by cleanPrice() for a deep clean. null clears it. */
   deepCleaningPrice?: number | null;
+  /** Migration 0438: what the owner pays each time a guest's pass key is handed over (sen), charged when the unit's Pass
+   *  key job is marked done (passKeyJobs.ts chargePassKey). null or 0: the owner pays nothing for pass keys. */
+  passKeyFee?: number | null;
   expenses?: { id?: string; category: string; amount: number; note?: string }[];
   contract?: { feePct: number; startedOn: string; renewsOn: string };
 }
@@ -63,6 +66,7 @@ export function invalidUnit(b: UnitInput, currentSplit?: string | null): { field
   if (b.parkingBays !== undefined) { const m = invalidBays(b.parkingBays); if (m) return { field: 'parkingBays', message: m }; }
   if (b.cleaningPrice != null && (!Number.isInteger(b.cleaningPrice) || b.cleaningPrice < 0 || b.cleaningPrice > 10_000_000)) return { field: 'cleaningPrice', message: 'Enter the cleaning price in ringgit, RM 0.00 or more.' };
   if (b.deepCleaningPrice != null && (!Number.isInteger(b.deepCleaningPrice) || b.deepCleaningPrice < 0 || b.deepCleaningPrice > 10_000_000)) return { field: 'deepCleaningPrice', message: 'Enter the deep cleaning price in ringgit, RM 0.00 or more.' };
+  if (b.passKeyFee != null && (!Number.isInteger(b.passKeyFee) || b.passKeyFee < 0 || b.passKeyFee > 10_000_000)) return { field: 'passKeyFee', message: 'Enter the pass key fee in ringgit, RM 0.00 or more.' };
   if (b.contract) {
     if (!(b.contract.feePct >= 0 && b.contract.feePct <= 100)) return { field: 'feePct', message: 'The fee must be between 0 and 100.' };
     if (!b.contract.startedOn) return { field: 'startedOn', message: 'Enter the start date.' };
