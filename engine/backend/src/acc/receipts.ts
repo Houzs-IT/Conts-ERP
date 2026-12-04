@@ -163,7 +163,6 @@ export async function loadReceiptParties(
   return out;
 }
 
-/** A receipt as its print reads it: its own name, else its party's; the party's phone, address lines, order and brand. */
 export function withReceiptParty<T extends { payment_source?: unknown; doc_no?: unknown; customer_name?: unknown }>(
   r: T,
   parties: Map<string, ReceiptParty>,
@@ -171,7 +170,7 @@ export function withReceiptParty<T extends { payment_source?: unknown; doc_no?: 
   const p = parties.get(`${String(r.payment_source ?? '')}:${String(r.doc_no ?? '')}`);
   return {
     ...r,
-    customer_name: textOf(r.customer_name) ?? p?.name ?? null,
+    customer_name: p?.name ?? textOf(r.customer_name) ?? null,
     phone: p?.phone ?? null,
     address_lines: p?.addressLines ?? [],
     sales_order: p?.salesOrder ?? null,
