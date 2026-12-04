@@ -213,6 +213,24 @@ test('every permission category is a section of the menu, so the chart reads lik
   assert.deepEqual(['portfolio', 'performance', 'reports'].map(key => area(key).group), ['Home', 'Home', 'Units']);
 });
 
+test('every menu screen names a permission area that exists, and only the powers given one by one have no screen', async () => {
+  const { NAV } = await import('./navigation.ts');
+  const { screensByArea } = await import('./areaScreens.ts');
+  const menuOnlyAreas = ['account', 'itSupport'];
+  const namedAreas = NAV.flatMap(group => group.items.flatMap(item => [item.area, ...(item.children ?? []).map(child => child.area)])).filter(Boolean);
+  assert.deepEqual([...new Set(namedAreas)].filter(key => !area(key) && !menuOnlyAreas.includes(key)), []);
+  const areasWithScreens = screensByArea();
+  assert.deepEqual(AREAS.filter(a => !a.hidden && !areasWithScreens.has(a.key)).map(a => a.key),
+    ['lockIncome', 'lockDeductions', 'lockO2', 'unlockStep', 'makeFinal', 'unlockFinal', 'designOverride', 'renoClaimReview', 'meetingRooms']);
+});
+
+test('the chart lines list the menu screens an area covers, and stays empty when the area is one screen of its own name', async () => {
+  const { screensLinesFor } = await import('./areaScreens.ts');
+  assert.ok(screensLinesFor('ledger', 'Ledger').some(line => line.startsWith('Finance › Suppliers: AP invoices')));
+  assert.ok(screensLinesFor('finance', 'Finance').includes('Units › Owners: Owner statements, Owner payouts'));
+  assert.deepEqual(screensLinesFor('dashboard', 'Dashboard'), []);
+});
+
 // Extra roles (migration 0349): the highest level any role gives, the person's own setting first.
 const role = ({ position = {}, department = {} } = {}) => ({
   position: { rules: new Map(Object.entries(position)) },

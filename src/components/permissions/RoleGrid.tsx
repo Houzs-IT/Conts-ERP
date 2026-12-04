@@ -1,4 +1,5 @@
 import Icon from '../Icon';
+import { screensLinesFor } from '../../lib/areaScreens';
 import { cx } from '../../lib/design-tokens';
 import { plural } from '../../lib/format';
 import {
@@ -36,6 +37,16 @@ export interface RoleGridProps {
 const ROW = 'grid items-center px-5 grid-cols-[minmax(0,1fr)_repeat(3,64px)] max-md:px-4 max-md:grid-cols-[minmax(0,1fr)_repeat(3,46px)]';
 
 const GROUP_BUTTON = 'flex items-center gap-2 min-w-0 min-h-8 max-md:min-h-11 p-0 pr-1.5 border-0 rounded-control bg-transparent text-left [font-family:inherit] text-copy font-medium text-ink cursor-pointer hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--color-border-focus)]';
+
+function ScreensLine({ areaKey, areaLabel }: { areaKey: string; areaLabel: string }) {
+  const screensLines = screensLinesFor(areaKey, areaLabel);
+  if (screensLines.length === 0) return null;
+  return (
+    <span className="basis-full flex flex-col gap-0.5 text-caption font-normal text-muted-ink leading-[1.4]">
+      {screensLines.map(screensLine => <span key={screensLine}>{screensLine}</span>)}
+    </span>
+  );
+}
 
 const statesFor =(levels: RoleLevels, keys: string[]): Record<TierLevel, TierState> => ({
   view: tierState(levels, keys, 'view'),
@@ -101,6 +112,7 @@ export default function RoleGrid({ companies, levels, savedLevels, isLocked, onC
                       </>
                     )}
                     {differenceFor(category.group, bulkKeysOf(category))}
+                    {!isExpandable && category.areas[0] && <ScreensLine areaKey={category.areas[0].key} areaLabel={category.areas[0].label} />}
                   </div>
                   {boxesFor(category.group, bulkKeysOf(category))}
                 </div>
@@ -113,6 +125,7 @@ export default function RoleGrid({ companies, levels, savedLevels, isLocked, onC
                           className="rounded-full px-2 py-px text-caption font-medium text-muted-ink [border:1px_solid_var(--color-line)]">Set on its own</span>
                       )}
                       {differenceFor(area.label, [area.key])}
+                      <ScreensLine areaKey={area.key} areaLabel={area.label} />
                     </div>
                     {boxesFor(area.label, [area.key])}
                   </div>
