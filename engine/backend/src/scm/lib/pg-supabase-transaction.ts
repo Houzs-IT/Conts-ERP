@@ -169,6 +169,11 @@ class PgPostgrestQuery implements PromiseLike<QueryResult<any>> {
   gte(column: string, value: unknown) { return this.where(column, '>=', value); }
   lt(column: string, value: unknown) { return this.where(column, '<', value); }
   lte(column: string, value: unknown) { return this.where(column, '<=', value); }
+  /* nextJeNo reads the month's last JE number with `.like('je_no', 'JE-2611-%')`. Missing here, every journal posted
+     inside a command threw "like is not a function" and rolled the command back: editing a posted AP invoice (its
+     re-post) failed with "The operation was rolled back" (chew, 4 Dec 2026, TC-API-2611-113). */
+  like(column: string, pattern: string) { return this.where(column, 'LIKE', pattern); }
+  ilike(column: string, pattern: string) { return this.where(column, 'ILIKE', pattern); }
   is(column: string, value: unknown) {
     this.predicates.push({ sql: `${columnExpr(column)} IS ${value === null ? 'NULL' : value === true ? 'TRUE' : value === false ? 'FALSE' : 'NULL'}`, values: [] });
     return this;
