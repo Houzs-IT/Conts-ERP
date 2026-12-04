@@ -1981,37 +1981,38 @@ export function MfgSalesOrdersListV2() {
           --page-header-offset (published by PageHeader alone), so the freeze
           geometry could never account for it. Mobile flow keeps its own
           sticky search below. */}
+      <div className="hidden md:contents">
+        <PageHeader
+          eyebrow="Sales"
+          title="Sales orders"
+          description={`Every ${shortCompanyName(branding.companyName)} sales order — Draft to Delivered. Click any row for the quick view; double-click to open the full page and edit.`}
+          primaryAction={
+            <div className="flex items-stretch">
+              <Button
+                variant="primary"
+                icon={<Plus size={14} />}
+                onClick={goNewSo}
+                className="rounded-r-none"
+              >
+                New Sales Order
+              </Button>
+              <SplitDropdown
+                onFromQuotation={goFromQuotation}
+                onImport={goImport}
+                canMaintain={canMaintain}
+              />
+            </div>
+          }
+          secondaryActions={[
+            { label: "Scan Order", icon: ScanLine, onClick: goScanOrder },
+            ...(canMaintain
+              ? [{ label: "SO Maintenance", icon: Wrench, onClick: goSoMaintenance }]
+              : []),
+          ]}
+        />
+      </div>
       <div className="-mx-4 hidden pb-3 sm:-mx-6 md:block">
         <div className="px-4 sm:px-6">
-          <PageHeader
-            eyebrow="Sales"
-            title="Sales orders"
-            description={`Every ${shortCompanyName(branding.companyName)} sales order — Draft to Delivered. Click any row for the quick view; double-click to open the full page and edit.`}
-            primaryAction={
-              <div className="flex items-stretch">
-                <Button
-                  variant="primary"
-                  icon={<Plus size={14} />}
-                  onClick={goNewSo}
-                  className="rounded-r-none"
-                >
-                  New Sales Order
-                </Button>
-                <SplitDropdown
-                  onFromQuotation={goFromQuotation}
-                  onImport={goImport}
-                  canMaintain={canMaintain}
-                />
-              </div>
-            }
-            secondaryActions={[
-              { label: "Scan Order", icon: ScanLine, onClick: goScanOrder },
-              ...(canMaintain
-                ? [{ label: "SO Maintenance", icon: Wrench, onClick: goSoMaintenance }]
-                : []),
-            ]}
-          />
-
           {/* No data-freeze-anchor here: the owner revised the SO ruling to
               match Service Cases — cards + status pills scroll away, and the
               freeze keeps only the DataTable's own toolbar + header + pager
