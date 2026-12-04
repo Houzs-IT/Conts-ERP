@@ -1,3 +1,8 @@
+-- APPLIED to production on 4 Dec 2026 as migration 0425 (migrate-production.yml, --only=0425). Kept here, not in
+-- migrations-pg: a one-off fix of one production request; public.pos_migrations keeps its row. Checked after:
+-- PRQ-2612-001 names TC-PO-2612-007 (ASTRUM A-24-31) and PRQ-2612-002 still names TC-PO-2612-006 (ASTRUM A-17-20).
+-- By then both had been paid (AP invoices TC-API-2611-096 and TC-API-2611-097, RM 1,550.00 each); neither changed.
+
 -- REVERSAL: update scm.payment_requests set purchase_order_id = '2f75f621-2b67-40fd-9bfb-92d948ae6751', updated_at = now()
 --   where id = '47e1889f-e5a9-4ac4-9790-3d713db58c84' and purchase_order_id = '8a4a5e9b-3f07-4a94-a0e2-dea12a1b0a6f';
 -- PRQ-2612-001 named the wrong PO (chew, 2 Dec 2026: "改"). It asks CWK AIRCOND SERVICES to be paid RM 1,550.00 for
