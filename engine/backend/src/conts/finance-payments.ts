@@ -12,12 +12,13 @@
 // the first kind's (the claim is listed there), so it is left out. A journal reversed after a charge stays listed while
 // it carries the charge, so it can be removed.
 //
-// Charge owner (migration 0440): finance chooses which units' owners pay how much of a line, no more than the line in
-// all; one line paid for several units is split between them. Each charge goes on the owner's statement as finance
-// chooses (chew, 4 Dec 2026: "每笔让财务自己选"): 'o2', the owner's alone after the split, or 'deduction', an additional
-// deduction before the split. It lands in the payment's month, or the next month not closed for the owner. A unit
-// whose owner already pays the line's payment request back (0352) is not charged again. The database writes the
-// charge and takes it back (scm.set_ledger_owner_charges): the engine cannot write Property OS.
+// Charge owner (migration 0440): finance chooses which units' owners pay how much of a line; one line paid for several
+// units is split between them. The owners may pay more than the line, a markup (chew: "这个我要可以markup", 0444). Each
+// charge goes on the owner's statement as finance chooses (chew, 4 Dec 2026: "每笔让财务自己选"): 'o2', the owner's alone after
+// the split, or 'deduction', an additional deduction before the split. It lands in the payment's month, or the next
+// month not closed for the owner. A unit whose owner already pays the line's payment request back (0352) is not charged
+// again. The database writes the charge and takes it back (scm.set_ledger_owner_charges): the engine cannot write
+// Property OS.
 // ----------------------------------------------------------------------------
 
 import { requireActiveCompanyId } from '../scm/lib/companyScope';
@@ -250,7 +251,6 @@ export async function setFinanceCharges(sb: Db, companyId: number, lineId: strin
   if (!line) return refuse(404, 'not_found', 'That payment is no longer in the ledger. Reload the list.');
   const r = line as GlRow;
   const doc = String(r.source_doc_no ?? '');
-  const total = wanted.reduce((n, c) => n + c.amountSen, 0);
   const { ready, byLine } = await chargesOf(sb, [lineId]);
   if (!ready) return refuse(409, 'not_ready', 'Owners cannot be charged here yet: the database update for it is not in. Try again later.');
   const before = (byLine.get(lineId) ?? []).map((c) => ({ unitId: String(c.unit_id), amountSen: Number(c.amount_sen), placement: String(c.placement) }));
@@ -259,7 +259,6 @@ export async function setFinanceCharges(sb: Db, companyId: number, lineId: strin
       return refuse(409, 'not_finance', `Only a payment on ${FINANCE_ACCOUNT} from November 2026 is charged to an owner here.`);
     }
     if (r.reversed) return refuse(409, 'reversed', `${doc} was reversed in the ledger: remove its charges, and charge the payment that stands.`);
-    if (total > debitOf(r)) return refuse(422, 'over', `The owners pay no more than the payment, ${rm(debitOf(r))}. These come to ${rm(total)}.`);
   }
   const docs = await documentsOf(sb, companyId, [r]);
   const added = wanted.filter((c) => !before.some((b) => b.unitId === c.unitId && b.amountSen === c.amountSen && b.placement === c.placement));

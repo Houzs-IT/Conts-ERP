@@ -1,9 +1,10 @@
 // Conts only (not part of Houzs's code): Charge owner on a payment finance made itself, from Maintenance spend's
 // "Paid by finance" (chew, 4 Dec 2026: "那边他们会计算要 charge 多少，或者说直接fully cover by owner"; backend
-// conts/finance-payments.ts, migration 0440). Finance chooses which units' owners pay how much, no more than the
-// payment in all; one payment for several units is split between them. Each charge says where it goes on the owner's
-// statement ("每笔让财务自己选"): O2, the owner's alone after the split (the default), or Add. ded., shared before the
-// split. Nothing is charged until Save.
+// conts/finance-payments.ts, migration 0440). Finance chooses which units' owners pay how much; one payment for
+// several units is split between them. The owners may pay more than the payment, a markup (chew: "这个我要可以markup",
+// migration 0444): the dialog shows it, and how much it is on top of the payment. Each charge says where it goes on the
+// owner's statement ("每笔让财务自己选"): O2, the owner's alone after the split (the default), or Add. ded., shared
+// before the split. Nothing is charged until Save.
 // The payment opens from its row with a double-click, laid out as a document: the payment, who pays, then what the
 // owners and the company bear ("做好看整齐，要可以双击点开"). Anyone who may not charge owners sees it without the editing.
 // A payment no owner is charged for yet opens with the whole of it on its own unit, as O2, the amount picked so a
@@ -55,7 +56,7 @@ export function chargeState(r: FinanceRow): ChargeState {
 }
 export const CHARGE_STATE: Record<ChargeState, { label: string; tone: "neutral" | "success" | "accent" | "error"; about: string }> = {
   none: { label: "Not charged", tone: "neutral", about: "No owner is charged for it: the company bears it." },
-  all: { label: "Charged", tone: "success", about: "The owners pay all of it." },
+  all: { label: "Charged", tone: "success", about: "The owners pay all of it, or more: a markup." },
   part: { label: "Part charged", tone: "accent", about: "The owners pay part of it; the company bears the rest." },
   request: { label: "On the request", tone: "accent", about: "An owner pays it back on its payment request." },
   reversed: { label: "Reversed", tone: "error", about: "Reversed in the ledger: remove its charges." },
@@ -77,7 +78,7 @@ type Wanted = { unitId: string; amountSen: number; placement: Placement };
 
 /** The charges as typed, or what is wrong with them. `paidBack`: units whose owner already pays the payment request
  *  back, so not charged again. */
-export function checkCharges(drafts: Array<Omit<Draft, "key">>, paymentSen: number, paidBack: Map<string, string> = new Map()):
+export function checkCharges(drafts: Array<Omit<Draft, "key">>, paidBack: Map<string, string> = new Map()):
   { charges: Wanted[]; totalSen: number; problem: string | null } {
   const charges: Wanted[] = [];
   let problem: string | null = null;
@@ -89,8 +90,8 @@ export function checkCharges(drafts: Array<Omit<Draft, "key">>, paymentSen: numb
     else if (paidBack.has(d.unitId)) problem ??= `${paidBack.get(d.unitId)}'s owner already pays this back on the payment request.`;
     if (d.unitId && sen != null && sen > 0) charges.push({ unitId: d.unitId, amountSen: sen, placement: d.placement });
   }
+  /* More than the payment in all is a markup, and allowed (0444). */
   const totalSen = charges.reduce((n, c) => n + c.amountSen, 0);
-  if (!problem && totalSen > paymentSen) problem = `The owners pay no more than the payment, RM ${fmtSenPlain(paymentSen)}.`;
   return { charges: problem ? [] : charges, totalSen, problem };
 }
 
@@ -201,19 +202,27 @@ function PlacementToggle({ value, onChange, label }: { value: Placement; onChang
   );
 }
 
-/** The payment, what the owners pay and what the company bears. */
+/** "+50%", "+15.4%": a markup on top of the payment. */
+export const markupPercent = (markupSen: number, paymentSen: number): string | null =>
+  paymentSen > 0 ? `+${Math.round((markupSen / paymentSen) * 1000) / 10}%` : null;
+
+/** The payment, what the owners pay, and what the company bears; when the owners pay more, the markup instead. */
 function Figures({ paymentSen, ownersSen }: { paymentSen: number; ownersSen: number }) {
-  const over = ownersSen > paymentSen;
-  const figures: Array<[string, number, boolean]> = [
-    ["Payment", paymentSen, false], ["Owners pay", ownersSen, over], ["Company bears", Math.max(0, paymentSen - ownersSen), false],
+  const markup = ownersSen - paymentSen;
+  const figures: Array<[string, number, string | null]> = [
+    ["Payment", paymentSen, null], ["Owners pay", ownersSen, null],
+    markup > 0 ? ["Markup", markup, markupPercent(markup, paymentSen)] : ["Company bears", -markup, null],
   ];
   return (
     <div style={{ ...box, display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>
-      {figures.map(([k, sen, bad], i) => (
+      {figures.map(([k, sen, extra], i) => (
         <div key={k} role="group" aria-label={k}
           style={{ padding: "10px 16px", display: "flex", flexDirection: "column", gap: 2, borderLeft: i ? "1px solid var(--line)" : undefined }}>
           <span className={styles.fieldLabel}>{k}</span>
-          <span style={{ ...num, fontWeight: 700, fontSize: "var(--fs-15)", color: bad ? "var(--c-error)" : undefined }}>{`RM ${fmtSenPlain(sen)}`}</span>
+          <span style={{ display: "flex", alignItems: "baseline", gap: 6 }}>
+            <span style={{ ...num, fontWeight: 700, fontSize: "var(--fs-15)" }}>{`RM ${fmtSenPlain(sen)}`}</span>
+            {extra && <span style={{ ...num, color: MUTED, fontSize: "var(--fs-12)", fontWeight: 600 }}>{extra}</span>}
+          </span>
         </div>
       ))}
     </div>
@@ -246,7 +255,7 @@ export function ChargeOwnerDialog({ row, may, whyNot, onClose, onSaved }: {
     firstAmount.current?.focus();
     firstAmount.current?.select();
   }, [row.charges.length]);
-  const check = checkCharges(drafts, row.amountSen, paidBack);
+  const check = checkCharges(drafts, paidBack);
 
   const edit = (next: (ds: Draft[]) => Draft[]) => { setTouched(true); setProblem(null); setDrafts(next); };
   const change = (key: number, part: Partial<Draft>) => edit((ds) => ds.map((d) => (d.key === key ? { ...d, ...part } : d)));
