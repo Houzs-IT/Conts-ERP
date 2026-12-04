@@ -1,3 +1,15 @@
+-- APPLIED to production on 4 Dec 2026 (17:30 Malaysian time) as migration 0446 (migrate-production.yml, --only=0446,
+-- the dry run first). Kept here, not in migrations-pg: a one-off change of production rows; public.pos_migrations keeps
+-- its row.
+-- Checked after: the nine bills are no longer record only and are deducted in November 2026, at the same amounts,
+-- dates, references and periods, the three October water bills as late bills; their nine O2 lines are gone and no owner
+-- line points at them; November 2026's Unit report shows Utilities of RM 663.85 for B-22-03A, 598.30 for B-17-03A,
+-- 416.02 for A-32-02 and 38.30 for A-20-05; November 2026 is still provisional for three of the owners, and B-17-03A's
+-- owner still has no November statement.
+-- Not in it: A-20-05's November electricity (RM 312.25, PRQ-2611-010), scanned on 13 Nov 2026 while the contract had
+-- ended, is still record only with its whole bill on O2. Its owner line had been reworded "the owner's own part" when
+-- the bill's amount was corrected on 20 Nov 2026, so the search for "days outside the contract" did not find it.
+--
 -- 0446_utility_bills_inside_contract: nine utility bills scanned while their unit's contract in Property OS had ended go
 -- back on the shared utilities, deducted in November 2026, and the owner lines that charged each owner the whole bill go
 -- (chew, 4 Dec 2026, on CONTINEW-B2203A's empty Utilities for November: "然后为什么这utilities 是空的？"; asked whether the
