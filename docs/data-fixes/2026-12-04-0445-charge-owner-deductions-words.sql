@@ -1,3 +1,12 @@
+-- APPLIED to production on 4 Dec 2026 (16:48 Malaysian time) as migration 0445 (migrate-production.yml, --only=0445),
+-- two minutes after 0444 (--only=0444, the trigger function), which stays in migrations-pg.
+-- Kept here, not in migrations-pg: a one-off change of production rows; public.pos_migrations keeps its row.
+-- Checked after: the four deductions say "Additional Deduction", at the same amounts (MK2-27-16 RM 600.00, 240.00 and
+-- 360.00 on HPV-2611-028; D-18-03 RM 360.00 on TC-API-2611-109), dates and references, deducted in November 2026, none
+-- late; MK2-27-16's November 2026 Add. ded. lock keeps the same three in the same order, at the same amounts, all ten
+-- fields, saying it too, locked as before (YUAN MIN, 4 Dec 2026); the four Charge owner deductions still come to
+-- RM 1,560.00; November 2026 is still provisional for both owners. From 0444 on, a new deduction says it as made.
+--
 -- 0445_charge_owner_deductions_words: the four additional deductions Charge owner made on 4 Dec 2026, before 0444, say
 -- only "Additional Deduction" too, as 0444 writes a deduction from now on (chew, 4 Dec 2026: "O2可以list， deduction
 -- 不要detail"; asked whether these four change as well, three of them kept by an Add. ded. lock: "一起改").
