@@ -5,7 +5,7 @@ import { areaKeysOf, countGrants, resolveRoleLevels } from '../../lib/roleGrid';
 import type { AccessChart, Department, Position } from '../../lib/types';
 import { SideBadge } from './CompanyBadges';
 import {
-  FIELD_APP_NOTE, LIST_ROW, NO_POSITION_LABEL, SELECTED_ROW, TAG, hasPeopleWithoutPosition, isFieldKind, headCountWithoutPosition, isSameRole, type RoleTarget,
+  FIELD_APP_NOTE, LIST_ROW, NO_POSITION_LABEL, SELECTED_ROW, SIDE_OPTIONS, TAG, hasPeopleWithoutPosition, isFieldKind, headCountWithoutPosition, isSameRole, type RoleTarget,
 } from './shared';
 
 export interface RolesViewProps {
@@ -82,7 +82,8 @@ function DepartmentRoles({ chart, department, selectedRole, onOpen }: Department
 }
 
 export default function RolesView({ chart, selectedRole, onOpen }: RolesViewProps) {
-  const departments = [...chart.departments].sort((a, b) => byName(a.name, b.name));
+  const companyRank = (department: Department): number => SIDE_OPTIONS.findIndex(option => option.value === department.side);
+  const departments = [...chart.departments].sort((a, b) => companyRank(a) - companyRank(b) || byName(a.name, b.name));
 
   if (departments.length === 0) {
     return <div className="p-5 text-copy text-muted-ink">No departments yet. Add one under Setup.</div>;
