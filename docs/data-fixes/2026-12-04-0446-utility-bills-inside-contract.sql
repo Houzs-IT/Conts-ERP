@@ -7,8 +7,10 @@
 -- 416.02 for A-32-02 and 38.30 for A-20-05; November 2026 is still provisional for three of the owners, and B-17-03A's
 -- owner still has no November statement.
 -- Not in it: A-20-05's November electricity (RM 312.25, PRQ-2611-010), scanned on 13 Nov 2026 while the contract had
--- ended, is still record only with its whole bill on O2. Its owner line had been reworded "the owner's own part" when
--- the bill's amount was corrected on 20 Nov 2026, so the search for "days outside the contract" did not find it.
+-- ended, had its whole bill on O2 too. Its owner line had been reworded "the owner's own part" when the bill's amount
+-- was corrected on 20 Nov 2026, so the search for "days outside the contract" did not find it. It was put back by hand
+-- on 4 Dec 2026 at 17:37 on Utility bills, its owner's own part set to RM 0.00 (chew: "放回"): A-20-05's November
+-- Utilities are now RM 350.55, with no O2, and its owner payout is the rent of RM 3,294.34.
 --
 -- 0446_utility_bills_inside_contract: nine utility bills scanned while their unit's contract in Property OS had ended go
 -- back on the shared utilities, deducted in November 2026, and the owner lines that charged each owner the whole bill go
