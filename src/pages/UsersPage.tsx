@@ -700,7 +700,7 @@ export default function UsersPage() {
           toolbar={<Segmented label="Company" options={companyFilterOptions} value={companyFilter} onChange={setCompanyFilter} />}
           filtered={companyFilter !== 'all'} onClearFilters={() => setCompanyFilter('all')}
           loading={loading} error={error} onRetry={reload} onRowClick={u => setViewingId(u.id)}
-          pageSize={0} noun={['account', 'accounts']} exportName="users"
+          pageSize={0} noun={['account', 'accounts']} exportName="users" defaultSort="name:asc"
           header={
             <div className="py-3 px-[22px] max-md:px-4 [border-bottom:1px_solid_var(--color-line)] text-meta text-muted-ink">
               Department and position set what a person can do. The reporting line is separate: see the organisation chart.
