@@ -20,6 +20,7 @@ export const FINANCE_ENGINE_PATHS: readonly string[] = [
   "/scm/finance",
   "/scm/ledger-setup",
   "/scm/limit-requests",
+  "/scm/maintenance-spend",
   "/scm/merchant-recon",
   "/scm/official-receipts",
   "/scm/other-debtors",

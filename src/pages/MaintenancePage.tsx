@@ -113,6 +113,10 @@ export default function MaintenancePage() {
   const toast = useToast();
   const { user } = useSession();
   const money = maySee(user, 'finance');
+  /* Spend: the month's receipts handed in for maintenance (chew, 4 Dec 2026), the engine's Maintenance spend screen at
+     /operations/maintenance/spend. Shown to those Ledger lets open it, where the engine is set up. */
+  const engine = useApi<{ enabled: boolean }>('/supply-chain/engine');
+  const spend = money && maySee(user, 'ledger') && !!engine.data?.enabled;
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const [tab, setTab] = useState<Tab>('open');
@@ -226,6 +230,7 @@ export default function MaintenancePage() {
           <Button size="sm" variant="secondary" icon={<Icon name="Users" size="sm" />} onClick={() => navigate('/hr/employees?tab=employee-master')}>Technicians</Button>
           {(data ?? early)?.jobTypes && <Button size="sm" variant={tab === 'rules' ? 'primary' : 'secondary'} icon={<Icon name="ShieldCheck" size="sm" />} onClick={() => setTab(tab === 'rules' ? 'open' : 'rules')}>Approval rules</Button>}
           {money && <Button size="sm" variant={tab === 'profit' ? 'primary' : 'secondary'} icon={<Icon name="TrendingUp" size="sm" />} onClick={() => setTab(tab === 'profit' ? 'open' : 'profit')}>Profit by job</Button>}
+          {spend && <Button size="sm" variant="secondary" icon={<Icon name="Receipt" size="sm" />} onClick={() => navigate('/operations/maintenance/spend')}>Spend</Button>}
           {SHOW_CATALOG && <Button size="sm" variant={tab === 'catalog' ? 'primary' : 'secondary'} icon={<Icon name="Package" size="sm" />} onClick={() => setTab(tab === 'catalog' ? 'open' : 'catalog')}>Item catalog</Button>}
         </>}
         primary={<>

@@ -44,6 +44,8 @@ export const LEDGER_SCREENS: readonly LedgerScreen[] = [
   { slug: 'department-spend', label: 'Spending by department', enginePath: '/scm/department-spend' },
   // A month's cleaning jobs less the Cleaning team's costs (chew, 2 Dec 2026: the report belongs in Finance).
   { slug: 'cleaning-pnl', label: 'Cleaning P&L', enginePath: '/scm/cleaning-pnl' },
+  // What staff spent on maintenance in a month, receipt line by receipt line (chew, 4 Dec 2026).
+  { slug: 'maintenance-spend', label: 'Maintenance spend', enginePath: '/scm/maintenance-spend' },
   { slug: 'renovation-projects', label: 'Renovation projects', enginePath: '/scm/reno-projects' },
   // Sales commission on renovation contracts (owner, 25 Nov 2026); management only.
   { slug: 'commission', label: 'Commission', enginePath: '/scm/commission' },
@@ -112,6 +114,9 @@ export const ENGINE_PATH: Record<string, string> = {
   '/accounting/credit-notes': '/scm/credit-notes',
   '/mail': '/mail-center',
   '/mail/mailboxes': '/team?tab=mail2',
+  // Maintenance spend opens from Maintenance's Spend button too, the menu staying on Maintenance (chew, 4 Dec 2026:
+  // put it on Maintenance). Before the ledger's addresses, so the screen opened from elsewhere sits under Finance.
+  '/operations/maintenance/spend': '/scm/maintenance-spend',
   ...ledgerPaths('/finance'),
   ...ledgerPaths('/supply/finance'),
 };

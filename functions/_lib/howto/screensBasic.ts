@@ -19,7 +19,8 @@ export const BASIC_SCREENS: Record<string, BasicScreen> = {
   '/portfolio/owner-report': { company: C, purpose: "The monthly unit report: each unit's income, costs and owner payout for a month, with the owner-close locks." },
   '/performance/analytics': { company: C, purpose: 'Performance over time: earnings, occupancy, average nightly price and channel mix, against the period before.' },
   '/reservations/guests': { company: C, purpose: 'Every guest with their reservations, contact details and notes.' },
-  '/hr/employees': { company: C, purpose: 'Field staff records (IC, bank, salary), attendance, leave and payroll; the cleaner and technician rosters.' },
+  '/operations/maintenance/spend': { company: C, title: 'Maintenance spend', sidebar: 'OPERATIONS > Maintenance > Spend', purpose: "What staff spent on maintenance in a month: each receipt handed in for a maintenance job or put on Maintenance, with its unit, job, shop and amount (Ledger access; also under Finance > Reports)." },
+  '/hr/employees': { company: C, purpose:'Field staff records (IC, bank, salary), attendance, leave and payroll; the cleaner and technician rosters.' },
   // ── units and owners ────────────────────────────────────────────────────────
   '/properties/units/new': { company: C, title: 'Add unit', sidebar: 'UNITS > Units > Add unit', purpose: 'Adds a unit in three steps: Listing, Type and size, Contract. Nothing is saved until the last step.' },
   '/properties/units/:id': { company: C, title: 'Unit', sidebar: 'UNITS > Units > (a unit)', purpose: "One unit's tabs: details, contract, financials, reservations, cleaning, jobs, letting and access." },
@@ -164,6 +165,7 @@ export const LEDGER_PURPOSE: Record<string, string> = {
   'rental-unit-costs': 'Costs booked against rental units.',
   'department-spend': 'Spending by department.',
   'cleaning-pnl': "A month's cleaning jobs (charged, cleaners' pay, the company's share) less the Cleaning team's costs.",
+  'maintenance-spend': "What staff spent on maintenance in a month: each receipt handed in for a maintenance job or put on Maintenance.",
   'renovation-projects': 'Each renovation project\'s money in the books.',
   'commission': 'Sales commission on renovation contracts: payouts and schemes (management).', // vocab-ok: renovation sales commission
   'ai-usage': 'What the AI bill reader costs and how often it answers.',
