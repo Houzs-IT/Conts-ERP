@@ -16,7 +16,8 @@
 //      after a reopen charges nothing more, and the job can no longer be deleted; with no fee nothing is charged
 //   8. with DB_URL set: a held debt released a part each month (PATCH .../adjustments/:id { action: 'release', monthly })
 //      becomes one open owner adjustment a month, the last what is left; the debt is settled; this month's statement
-//      draft deducts only the first part; a part as large as the debt, or more than 60 months, is refused
+//      draft takes the first part (or, over HTTP, carries it to next month when the month's payout cannot take it) and
+//      never a later one; a part as large as the debt, or more than 60 months, is refused
 //
 // Run against a throwaway database (scripts/ci-api-db.mjs, or any local copy of it) and a local server:
 //   npm run dev:os  (SESSION_SECRET=smoke-test-secret-not-real-0123456789), then
@@ -307,8 +308,14 @@ if (DB_URL) {
     check('it cannot be released twice', r.status === 409, r.text);
     const adj8 = await statementLines(thisMonth, ownerId, unit.id, 'adjustment');
     const first = parts.find(p => p.occurred_on === `${thisMonth}-01`);
-    check(`${thisMonth}: the statement draft deducts the first part only`,
-      adj8.some(l => l.adjustmentId === first?.id && l.amount === -100000) && !adj8.some(l => partIds.includes(l.adjustmentId) && l.adjustmentId !== first?.id), JSON.stringify(adj8));
+    // Over HTTP, generate carries an owner charge the month's payout cannot take to the 1st of next month, whole or the
+    // part it cannot take (statements/generate.ts, owner 24 Nov 2026). This unit may have no income this month, so there
+    // the first part can move to next month. The generator code alone (STATEMENTS=lib) never moves it.
+    const [firstNow] = await db(`SELECT occurred_on, amount FROM owner_adjustments WHERE id = $1`, first?.id ?? '');
+    const onDraft = adj8.some(l => l.adjustmentId === first?.id && l.amount === Number(firstNow?.amount));
+    const carried = !VIA_LIB && !onDraft && firstNow?.occurred_on === `${shiftMonth(thisMonth, 1)}-01` && Number(firstNow?.amount) === -100000;
+    check(`${thisMonth}: the statement draft takes the first part, or carries it whole to next month when the month cannot take it; never a later part`,
+      (onDraft || carried) && !adj8.some(l => partIds.includes(l.adjustmentId) && l.adjustmentId !== first?.id), JSON.stringify({ adj8, firstNow }));
   }
 }
 done();
