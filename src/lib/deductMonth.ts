@@ -10,13 +10,19 @@ export function firstOpenMonth(billMonth: string, finalMonths: ReadonlySet<strin
   return m;
 }
 
-/** The month a scanned utility bill is charged to its owner (chew, 30 Nov 2026: a bill sometimes comes in late). The
- *  owner workbook charged a bill in the month it came in and was paid, so a bill scanned after its own month is charged
- *  in the month it is scanned (a late bill), and one scanned in or before its own month in its own month; then the first
- *  month from there that is not final or locked (firstOpenMonth). A late bill and that month's own bill both go on that
- *  month's statement, each once: a bill is still recorded once per account and bill month. Bills typed in by month
- *  (Utility bills, Add expense) keep their own month (firstOpenMonth). */
-export function chargeMonth(billMonth: string, recordedMonth: string, closedMonths: ReadonlySet<string>): string {
+/** The month a scanned utility bill is charged to its owner.
+ *  - Its own month while that month is not closed for the unit, that is, not final and its Utilities not locked on the
+ *    Unit report, even when it is scanned later (chew, 4 Dec 2026: while the report is not closed, it goes in its month).
+ *  - A bill whose own month is closed is a late bill: charged in the month it is scanned, as the owner workbook charged
+ *    a bill in the month it came in and was paid (chew, 30 Nov 2026), then the first month from there that is not
+ *    closed (firstOpenMonth). A late bill and that month's own bill both go on that month's statement, each once: a bill
+ *    is still recorded once per account and bill month.
+ *  - A month before `lateFrom` (settings report.lateFrom: October 2026 and earlier were paid from the owner workbook)
+ *    counts as closed, final or not.
+ *  Bills typed in by month (Utility bills, Add expense) keep their own month (firstOpenMonth). */
+export function chargeMonth(billMonth: string, recordedMonth: string, closedMonths: ReadonlySet<string>, lateFrom: string | null = null): string {
+  const closed = closedMonths.has(billMonth) || (lateFrom != null && billMonth < lateFrom);
+  if (!closed) return billMonth;
   return firstOpenMonth(recordedMonth > billMonth ? recordedMonth : billMonth, closedMonths);
 }
 
