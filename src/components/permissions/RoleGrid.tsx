@@ -1,5 +1,7 @@
 import { useState } from 'react';
+import { screensLinesFor } from '../../lib/areaScreens';
 import { cx } from '../../lib/design-tokens';
+import { plural } from '../../lib/format';
 import {
   TIER_LEVELS, bulkKeysOf, lowerBelow, raiseTo, resetToRole, tierState, type RoleLevels, type TierLevel, type TierState,
 } from '../../lib/roleGrid';
@@ -38,6 +40,27 @@ const statesFor = (levels: RoleLevels, keys: string[]): Record<TierLevel, TierSt
   edit: tierState(levels, keys, 'edit'),
   full: tierState(levels, keys, 'full'),
 });
+
+const SCREEN_LINES_SHOWN = 2;
+
+function ScreensLines({ areaKey, areaLabel }: { areaKey: string; areaLabel: string }) {
+  const [isExpanded, setIsExpanded] = useState(false);
+  const screensLines = screensLinesFor(areaKey, areaLabel);
+  if (screensLines.length === 0) return null;
+  const hiddenCount = screensLines.length - SCREEN_LINES_SHOWN;
+  const linesShown = isExpanded || hiddenCount <= 0 ? screensLines : screensLines.slice(0, SCREEN_LINES_SHOWN);
+  return (
+    <span className="basis-full flex flex-col items-start gap-0.5 text-caption font-normal text-muted-ink leading-[1.4]">
+      {linesShown.map(screensLine => <span key={screensLine}>{screensLine}</span>)}
+      {hiddenCount > 0 && (
+        <button type="button" onClick={() => setIsExpanded(!isExpanded)} aria-expanded={isExpanded}
+          className="inline-flex items-center p-0 max-md:min-h-11 border-0 bg-transparent [font-family:inherit] text-caption font-medium text-ink underline underline-offset-2 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--color-border-focus)]">
+          {isExpanded ? 'Show less' : `+ ${plural(hiddenCount, 'more section')}`}
+        </button>
+      )}
+    </span>
+  );
+}
 
 const grantedCountOf = (levels: RoleLevels, category: GridCategory): number =>
   category.areas.filter(area => (levels[area.key] ?? 'none') !== 'none').length;
@@ -114,6 +137,7 @@ export default function RoleGrid({ companies, levels, savedLevels, isLocked, onC
                 className="rounded-full px-2 py-px text-caption font-medium text-muted-ink [border:1px_solid_var(--color-line)]">Set on its own</span>
             )}
             {differenceFor(area.label, [area.key])}
+            <ScreensLines key={area.key} areaKey={area.key} areaLabel={area.label} />
           </div>
           {boxesFor(area.label, [area.key])}
         </div>
