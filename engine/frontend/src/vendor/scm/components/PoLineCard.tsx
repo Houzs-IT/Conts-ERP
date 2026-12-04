@@ -263,7 +263,7 @@ export const PoLineCard = ({
   const [isCollapsed, setIsCollapsed] = useState(false);
   const soLinkBadge = l.soItemId ? (
     <span
-      title="Bound to a Sales Order line — this PO can be resolved as that line's incoming supply."
+      title="Bound to a Sales Order line, so this PO can be resolved as that line's incoming supply."
       className="shrink-0 rounded-full bg-primary-soft px-2 py-0.5 text-[length:var(--fs-11)] font-bold tracking-wider text-primary-ink"
     >
       SO LINKED
@@ -379,8 +379,8 @@ export const PoLineCard = ({
             type="text"
             value={l.materialName}
             disabled={identityLocked}
-            onChange={(e) => onChange({ materialName: e.target.value })}
-            placeholder="(auto-filled if bound — editable for one-off purchases)"
+            onChange={(changeEvent) => onChange({ materialName: changeEvent.target.value })}
+            placeholder="(auto-filled if bound, editable for one-off purchases)"
             className={`${styles.fieldInput} ${PO_LINE_CONTROL}`}
           />
         </PoLineField>
@@ -634,7 +634,7 @@ export const PoLineCard = ({
             type="text"
             value={l.notes ?? ''}
             disabled={disabled}
-            onChange={(e) => onChange({ notes: e.target.value })}
+            onChange={(changeEvent) => onChange({ notes: changeEvent.target.value })}
             placeholder="Type remarks…"
             className={`${styles.fieldInput} ${PO_LINE_CONTROL}`}
           />

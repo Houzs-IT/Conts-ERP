@@ -1371,8 +1371,8 @@ export const PurchaseOrderNew = () => {
                     <input
                       type="text"
                       value={l.materialName}
-                      onChange={(e) => setLine(l.rid, { materialName: e.target.value })}
-                      placeholder="(auto-filled if bound — editable for one-off purchases)"
+                      onChange={(changeEvent) => setLine(l.rid, { materialName: changeEvent.target.value })}
+                      placeholder="(auto-filled if bound, editable for one-off purchases)"
                       className={`${styles.fieldInput} ${PO_LINE_CONTROL}`}
                     />
                   </PoLineField>
@@ -1621,7 +1621,7 @@ export const PurchaseOrderNew = () => {
                     <input
                       type="text"
                       value={l.notes ?? ''}
-                      onChange={(e) => setLine(l.rid, { notes: e.target.value })}
+                      onChange={(changeEvent) => setLine(l.rid, { notes: changeEvent.target.value })}
                       placeholder="Type remarks…"
                       className={`${styles.fieldInput} ${PO_LINE_CONTROL}`}
                     />
