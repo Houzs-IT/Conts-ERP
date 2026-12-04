@@ -34,6 +34,9 @@ export const isSide = (v: unknown): v is Side => typeof v === 'string' && (SIDES
 /** A department on one side puts everyone in it on that side; in a department on both sides the person's own
  *  "Works on" choice (users.side) decides. SQL for one row of users `u` joined to its department `d`. */
 export const sideSql = (u: string, d: string) => `CASE WHEN ${d}.side IN ('conts', 'dream_crafter') THEN ${d}.side ELSE COALESCE(${u}.side, 'both') END`;
+/** The company a role is narrowed to for one person: their own pick when the department works for both companies, so a
+ *  Sales person put on The Conts gets only The Conts' part of the Sales role. A one-company department narrows nothing. */
+const narrowedSideSql = (u: string, d: string) => `CASE WHEN ${d}.side = 'both' THEN COALESCE(${u}.side, 'both') ELSE 'both' END`;
 /** sideSql over every role the person holds (migration 0349): roles on different sides give 'both'. Only once
  *  userRolesReady says the table is there. */
 export const sideWithRolesSql = (u: string, d: string): string =>
@@ -55,7 +58,8 @@ export async function userRolesReady(env: Env): Promise<boolean> {
 /** Whether a person may be put on `side` in a department on `departmentSide`: only a Both department leaves the choice. */
 export const sideFits = (departmentSide: Side, side: Side) => departmentSide === 'both' || departmentSide === side;
 
-/** The area groups each side closes. Finance and System are on neither list, so they follow the role. Projects is on
+/** The area groups each side closes: for accounts without role rules (owners, field), and for a desk role narrowed to
+ *  one company by the person's own pick (narrowedSideSql). Finance and System are on neither list, so they follow the role. Projects is on
  *  neither since 23 Nov 2026: The Conts people see The Conts brand's projects (migration 0364). Each side's
  *  groups match its sidebar sections: Dream Crafter's since 26 Oct 2026 (migration 0172), The Conts' since 30 Oct 2026
  *  (migration 0182 moved the stored rules). */
@@ -193,7 +197,7 @@ export type RuleMap = ReadonlyMap<string, Setting>;
 export interface DepartmentRules { rules: RuleMap }
 export interface PositionRules { rules: RuleMap }
 export interface UserOverrides { rules: RuleMap }
-export interface RoleRules { department: DepartmentRules; position: PositionRules; side?: Side }
+export interface RoleRules { department: DepartmentRules; position: PositionRules; narrowedTo?: Side }
 /** `department` / `position`: the person's main role. `extra`: their other roles (migration 0349). */
 export interface Rules extends RoleRules { user: UserOverrides; extra?: readonly RoleRules[] }
 export interface Who { userId: string; departmentId: string | null; positionId: string | null; kind: DepartmentKind }
@@ -226,8 +230,8 @@ function resolveRole(rules: Rules, area: Area): Resolution {
   const group = groupKey(area.group);
   const areaSteps: [Origin, RuleMap, string][] = [['position', rules.position.rules, area.key], ['department', rules.department.rules, area.key]];
   const groupSteps: [Origin, RuleMap, string][] = [['position', rules.position.rules, group], ['department', rules.department.rules, group]];
-  // The Roles page hides the other company's groups, but older rules for them are still stored.
-  const isClosedToRole = !!rules.side && closedBySide('staff', rules.side, area.group);
+  // The person's own setting still opens the other company's areas; the role's ticks there do not.
+  const isClosedToRole = !!rules.narrowedTo && closedBySide('staff', rules.narrowedTo, area.group);
   // A power given one by one takes no category baseline.
   const roleSteps = isClosedToRole ? [] : area.ownGrant ? areaSteps : [...areaSteps, ...groupSteps];
   const userStep: [Origin, RuleMap, string] = ['user', rules.user.rules, area.key];
@@ -254,14 +258,14 @@ export async function rulesFor(env: Env, who: Who): Promise<Rules> {
        UNION ALL
        SELECT 'role', r.position_id, p.department_id, '' FROM user_roles r JOIN positions p ON p.id = r.position_id WHERE r.user_id = ?
        UNION ALL
-       SELECT 'side', d.id, d.side, '' FROM departments d WHERE d.id = ? OR d.id IN (${extraDepartments})`
+       SELECT 'side', d.id, ${narrowedSideSql('u', 'd')}, '' FROM departments d JOIN users u ON u.id = ? WHERE d.id = ? OR d.id IN (${extraDepartments})`
     : `SELECT scope, scope_id, area, level FROM access_rules
         WHERE (scope = 'user' AND scope_id = ?) OR (scope = 'position' AND scope_id = ?) OR (scope = 'department' AND scope_id = ?)
        UNION ALL
-       SELECT 'side', d.id, d.side, '' FROM departments d WHERE d.id = ?`,
+       SELECT 'side', d.id, ${narrowedSideSql('u', 'd')}, '' FROM departments d JOIN users u ON u.id = ? WHERE d.id = ?`,
   ...(withRoles
-    ? [who.userId, who.positionId, who.userId, who.departmentId, who.userId, who.userId, who.departmentId, who.userId]
-    : [who.userId, who.positionId, who.departmentId, who.departmentId]));
+    ? [who.userId, who.positionId, who.userId, who.departmentId, who.userId, who.userId, who.userId, who.departmentId, who.userId]
+    : [who.userId, who.positionId, who.departmentId, who.userId, who.departmentId]));
   const user = new Map<string, Setting>();
   const byScope = { department: new Map<string, Map<string, Setting>>(), position: new Map<string, Map<string, Setting>>() };
   const roles: { positionId: string; departmentId: string }[] = [];
@@ -282,7 +286,7 @@ export async function rulesFor(env: Env, who: Who): Promise<Rules> {
   const roleRules = (departmentId: string | null, positionId: string | null): RoleRules => ({
     department: { rules: (departmentId && byScope.department.get(departmentId)) || new Map() },
     position: { rules: (positionId && byScope.position.get(positionId)) || new Map() },
-    side: departmentId ? departmentSides.get(departmentId) : undefined,
+    narrowedTo: departmentId ? departmentSides.get(departmentId) : undefined,
   });
   return {
     ...roleRules(who.departmentId, who.positionId),
@@ -412,7 +416,7 @@ export async function accessFor(env: Env, who: Actor, path: string, method = 'GE
     if (openAreas.length === 0) return { area: areas[0], level: 'none', chosen: true, role, staff };
     return { area: openAreas[0], level: kind === 'management' ? 'full' : 'none', chosen: false, role, staff };
   }
-  // Desk staff: each role's department closes the other company's groups to that role's rules (resolveFor).
+  // Desk staff: a role in a both-companies department gives only the person's own company (narrowedSideSql).
   const rules = await rulesCached(env, whoOf(who));
   const best = highestLevelOf(areas.map(area => ({ area, level: resolveFor(rules, whoOf(who), area).level })));
   return { area: best.area, level: best.level, chosen: true, role, staff };
@@ -467,13 +471,13 @@ export async function peopleWithAccess(env: Env, areaKey: string, min: Level): P
   const withRoles = await userRolesReady(env);
   const [people, rows, extraRoles] = await Promise.all([
     all<{ id: string; role: string; department_side: string | null; department_id: string | null; position_id: string | null; kind: string | null }>(env,
-      `SELECT u.id, u.role, d.side AS department_side, u.department_id, u.position_id, d.kind
+      `SELECT u.id, u.role, ${narrowedSideSql('u', 'd')} AS department_side, u.department_id, u.position_id, d.kind
          FROM users u LEFT JOIN departments d ON d.id = u.department_id WHERE u.is_active = 1 AND u.role <> 'owner'`),
     all<{ scope: string; scope_id: string; area: string; level: string }>(env, 'SELECT scope, scope_id, area, level FROM access_rules'),
     withRoles
       ? all<{ user_id: string; position_id: string; department_id: string; department_side: string | null }>(env,
-        `SELECT r.user_id, r.position_id, p.department_id, d.side AS department_side
-           FROM user_roles r JOIN positions p ON p.id = r.position_id JOIN departments d ON d.id = p.department_id`)
+        `SELECT r.user_id, r.position_id, p.department_id, ${narrowedSideSql('u', 'd')} AS department_side
+           FROM user_roles r JOIN positions p ON p.id = r.position_id JOIN departments d ON d.id = p.department_id JOIN users u ON u.id = r.user_id`)
       : Promise.resolve([]),
   ]);
   const mapFor = (scope: string, id: string | null): Map<string, Setting> => {
@@ -486,10 +490,10 @@ export async function peopleWithAccess(env: Env, areaKey: string, min: Level): P
     const kind = kindOf({ role: p.role, kind: isKind(p.kind) ? p.kind : null });
     if ((kind !== 'management' && kind !== 'staff') || hasNoDeskAreas(p.role)) continue;
     const extra = extraRoles.filter(r => r.user_id === p.id && r.position_id !== p.position_id)
-      .map(r => ({ department: { rules: mapFor('department', r.department_id) }, position: { rules: mapFor('position', r.position_id) }, side: isSide(r.department_side) ? r.department_side : undefined }));
+      .map(r => ({ department: { rules: mapFor('department', r.department_id) }, position: { rules: mapFor('position', r.position_id) }, narrowedTo: isSide(r.department_side) ? r.department_side : undefined }));
     const rules: Rules = {
       department: { rules: mapFor('department', p.department_id) }, position: { rules: mapFor('position', p.position_id) },
-      side: isSide(p.department_side) ? p.department_side : undefined, user: { rules: mapFor('user', p.id) }, extra,
+      narrowedTo: isSide(p.department_side) ? p.department_side : undefined, user: { rules: mapFor('user', p.id) }, extra,
     };
     if (RANK[resolveFor(rules, { kind }, area).level] >= RANK[min]) out.push({ id: p.id, kind });
   }

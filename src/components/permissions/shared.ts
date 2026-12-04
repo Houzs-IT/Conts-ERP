@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useApi, type Query } from '../../lib/useApi';
-import type { AccessCategory, AccessChart, AccessLevel, Department, DepartmentKind, DepartmentsPayload, UserSide } from '../../lib/types';
+import type { AccessChart, AccessLevel, Department, DepartmentKind, DepartmentsPayload, UserSide } from '../../lib/types';
 
 export const LEVEL_LABEL: Record<AccessLevel, string> = { none: 'No access', view: 'View only', edit: 'Edit', full: 'Full' };
 export const LEVEL_COLOR: Record<AccessLevel, string> = {
@@ -22,14 +22,13 @@ export type Company = Exclude<UserSide, 'both'>;
 export const COMPANIES: readonly Company[] = ['conts', 'dream_crafter'];
 export const companiesOf = (side: UserSide): readonly Company[] => (side === 'both' ? COMPANIES : [side]);
 
-/** The area groups each side closes. Same table as CLOSED_BY_SIDE and closedBySide in functions/_lib/access.ts: keep them
- *  in step. Management always sees both sides; Finance and System are on neither list, so they follow the rules. */
+/** The area groups of the other company, per side. Same table as CLOSED_BY_SIDE in functions/_lib/access.ts: keep them
+ *  in step. Here it only sorts categories under a company; a department's side no longer hides any of them. */
 const CLOSED_BY_SIDE: Record<UserSide, string[]> = {
   conts: ['Service cases', 'Supply chain'],
   dream_crafter: ['Home', 'Reservations', 'Operations', 'HR', 'Units', 'Growth'],
   both: [],
 };
-export const closedBySide = (kind: DepartmentKind, side: UserSide, group: string): boolean => kind !== 'management' && CLOSED_BY_SIDE[side].includes(group);
 /** The company a category belongs to: the side that does not close it. Finance and System belong to both. */
 export const categorySide = (group: string): UserSide =>
   CLOSED_BY_SIDE.dream_crafter.includes(group) ? 'conts' : CLOSED_BY_SIDE.conts.includes(group) ? 'dream_crafter' : 'both';
@@ -45,7 +44,6 @@ export const KIND_OPTIONS: { value: DepartmentKind; label: string }[] = [
   { value: 'staff', label: 'Staff (office work)' },
   { value: 'management', label: 'Management (full access)' },
 ];
-export const FIELD_APP_NOTE = 'Field app only. Added and edited under Users.';
 /** Short note for the kinds that are not set by rules. */
 export const KIND_NOTE: Partial<Record<DepartmentKind, string>> = {
   management: 'Management always has full access to everything.',
@@ -79,17 +77,14 @@ export function useAccessChart(): Query<AccessChart> {
   return useApi<AccessChart>('/users/access');
 }
 
-export const visibleCategoriesOf = (categories: AccessCategory[], department: Department): AccessCategory[] =>
-  categories.filter(category => !closedBySide(department.kind, department.side, category.group));
-
 export const headCountWithoutPosition = (department: Department): number =>
   department.headCount - department.positions.reduce((total, position) => total + position.headCount, 0);
 
 export const NO_POSITION_LABEL = 'No position';
 
-export const hasPeopleWithoutPosition = (department: Department): boolean => headCountWithoutPosition(department) > 0;
+export const byName = (a: string, b: string): number => a.localeCompare(b, 'en', { sensitivity: 'base' });
 
-export const closedCompanyLabel = (side: UserSide): string => (side === 'conts' ? 'Dream Crafter' : 'The Conts');
+export const hasPeopleWithoutPosition = (department: Department): boolean => headCountWithoutPosition(department) > 0;
 
 /** Small tag next to a value, e.g. Override or Dept. */
 export const TAG = 'flex-none text-[11px] leading-none font-semibold py-[3px] px-1.5 rounded-[4px] border border-solid';
