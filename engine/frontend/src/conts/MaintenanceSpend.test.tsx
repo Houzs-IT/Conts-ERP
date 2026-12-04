@@ -106,7 +106,7 @@ vi.mock("../components/DataTable", () => ({
   ),
 }));
 
-import { MaintenanceSpend, lineCount, ownerPays, statusLabel, type SpendRow } from "./MaintenanceSpend";
+import { MaintenanceSpend, lineCount, ownerPays, ownerPaysInFull, statusLabel, type JobCharge, type SpendRow } from "./MaintenanceSpend";
 import { checkCharges, senOf } from "./ChargeOwnerDialog";
 
 const draw = () => render(
@@ -474,5 +474,156 @@ describe("paid by finance, and Charge owner", () => {
     expect(screen.queryByRole("table", { name: "Finance's payments" })).toBeNull();
     expect(screen.queryByRole("group", { name: "Paid by finance" })).toBeNull();
     expect(screen.getByRole("tab", { name: /^Paid by finance/ }).textContent).toBe("Paid by finance");
+  });
+});
+
+describe("a staff claim's line, opened with a double-click", () => {
+  /* A line opens with a double-click on its row ("这个staffclaim 也要可以双击点开"). */
+  const openLine = async (receiptNo: string) => {
+    fireEvent.doubleClick(await rowOf(receiptNo));
+    return screen.findByRole("dialog", { name: "Receipt line" });
+  };
+  const part = (dialog: HTMLElement, name: string) => within(dialog).getByRole("region", { name });
+  const shown = () => screen.getByRole("dialog", { name: "Receipt line" });
+
+  it("says what the owner pays and why, in whole sentences", () => {
+    const [lock, basin, socket, paint] = SPEND.rows as SpendRow[];
+    expect(ownerPaysInFull(lock!)).toBe(
+      "The owner is charged RM 35.00 through the job, billed 2026-11-21. This receipt is part of the job's cost, so it is not charged on its own.");
+    expect(ownerPaysInFull(basin!)).toBe(
+      "Not yet: the repair is finished but the job is not Done yet, and the owner is charged through the job only once it is marked Done. "
+      + "The job's quote is RM 45.00. Set Who pays and the amount in the job, then mark it Done.");
+    expect(ownerPaysInFull(socket!, 2)).toBe("Not yet: choose the job first, and the owner is then charged through the job.");
+    expect(ownerPaysInFull(socket!, 0)).toBe("Nothing: this line is on no job, and its claim has no owner recovery for it.");
+    expect(ownerPaysInFull(paint!)).toBe("The owner pays RM 10.00 back on the claim, as finance set it in Petty cash, and it is charged.");
+    expect(ownerPaysInFull({ ...paint!, recovery: { amountSen: 1000, charged: false } })).toBe(
+      "The owner pays RM 10.00 back on the claim, as finance set it in Petty cash, charged once the claim is checked.");
+    const onJob = (j: Partial<JobCharge>): SpendRow => ({
+      ...basin!, jobCharge: { stage: "open", chargeTo: null, quoteSen: null, finalSen: null, ownerChargedSen: null, billingDate: null, ...j },
+    });
+    expect(ownerPaysInFull(onJob({ stage: "done", chargeTo: "the_conts" }))).toBe("Nothing: the job is Done, and the company pays.");
+    expect(ownerPaysInFull(onJob({ stage: "done", chargeTo: "owner" }))).toBe("Nothing: the job was marked Done with no charge to the owner.");
+    expect(ownerPaysInFull(onJob({ stage: "repaired", chargeTo: "warranty", quoteSen: 4500 }))).toBe(
+      "Nothing so far: the job says the warranty pays, and the repair is finished but the job is not Done yet.");
+    expect(ownerPaysInFull(onJob({}))).toBe(
+      "Not yet: the job is still open, and the owner is charged through the job only once it is marked Done. Set Who pays and the amount in the job, then mark it Done.");
+    expect(ownerPaysInFull(onJob({ ownerChargedSen: 8000 }))).toBe(
+      "The owner is charged RM 80.00 through the job. This receipt is part of the job's cost, so it is not charged on its own.");
+    /* Before the jobs carry their billing: the job says. */
+    expect(ownerPaysInFull({ ...basin!, jobCharge: null })).toBe("What the owner pays is set in the job, in Maintenance.");
+  });
+
+  it("opens a line on a job: the line, its receipt, its job and stage, and why the owner pays nothing yet", async () => {
+    answer = SPEND;
+    draw();
+    const dialog = await openLine("CLM-2611-075");
+    expect(dialog.textContent).toContain("CLM-2611-075Staff claim");
+    const line = part(dialog, "Line");
+    expect(line.textContent).toContain("Receipt line");
+    expect(line.textContent).toContain("Waiting for a check");
+    expect(line.textContent).toContain("RM 5.50");
+    expect(line.textContent).toContain("2026-11-28");
+    expect(line.textContent).toContain("CONTINEW B-17-03A");
+    expect(line.textContent).toContain("Kim");
+    expect(line.textContent).toContain("No photo or file came with this receipt.");
+    const job = part(dialog, "Job");
+    expect(job.textContent).toContain("Master bathroom basin leaking");
+    expect(within(job).getByText("Repair finished")).toBeTruthy();
+    expect(within(job).queryByRole("button", { name: "Choose job" })).toBeNull();
+    expect(part(dialog, "What the owner pays").textContent).toBe(
+      "What the owner paysNot yet: the repair is finished but the job is not Done yet, and the owner is charged through the job only once it is marked Done. "
+      + "The job's quote is RM 45.00. Set Who pays and the amount in the job, then mark it Done.");
+    fireEvent.click(within(job).getByRole("button", { name: "Open the job in Maintenance" }));
+    expect(opened.at(-1)).toBe("/operations/maintenance?id=job-basin");
+    /* The cross in its head, and Close at its foot. */
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "Close" }).at(-1)!);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("a row's job, Choose job and photo keep their own double-click; the line shows its photos and what the job charged", async () => {
+    answer = SPEND;
+    draw();
+    const lock = await rowOf("CLM-2611-003");
+    fireEvent.doubleClick(within(lock).getByRole("button", { name: "Smartlock low battery" }));
+    fireEvent.doubleClick(within(lock).getByRole("button", { name: /Photo/ }));
+    fireEvent.doubleClick(within(await rowOf("CLM-2611-076")).getByRole("button", { name: "Choose job" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const dialog = await openLine("CLM-2611-003");
+    const line = part(dialog, "Line");
+    expect(line.textContent).toContain("Change smartlock battery");
+    expect(line.textContent).toContain("99 SPEED MART SDN. BHD.");
+    expect(line.textContent).toContain("Amin");
+    expect(within(line).getByRole("button", { name: /Photo/ })).toBeTruthy();
+    expect(within(part(dialog, "Job")).getByText("Done")).toBeTruthy();
+    const owner = part(dialog, "What the owner pays");
+    expect(owner.textContent).toContain("RM 35.00");
+    expect(owner.textContent).toContain("through the job, billed 2026-11-21");
+  });
+
+  it("puts a line with no job on its job from the dialog, and shows the job there at once", async () => {
+    answer = SPEND;
+    picked = "job-socket";
+    fetched.length = 0;
+    draw();
+    const dialog = await openLine("CLM-2611-076");
+    const job = part(dialog, "Job");
+    expect(job.textContent).toContain("No job named. Choose one of ASTRUM AMPANG A-31-05's jobs");
+    expect(part(dialog, "What the owner pays").textContent).toContain("Not yet: choose the job first");
+    /* Once chosen, the list has the line on its job. */
+    answer = { ...SPEND, rows: SPEND.rows.map((r) => (r.lineId !== "l2" ? r : {
+      ...r, jobId: "job-socket", jobTitle: "No power at the bedroom socket", canChooseJob: false,
+      jobCharge: { stage: "open", chargeTo: null, quoteSen: null, finalSen: null, ownerChargedSen: null, billingDate: null },
+    })) };
+    fireEvent.click(within(job).getByRole("button", { name: "Choose job" }));
+    await waitFor(() => expect(fetched.some((f) => f.init?.method === "POST")).toBe(true));
+    const post = fetched.find((f) => f.init?.method === "POST")!;
+    expect(post.url).toBe("/accounting/reports/maintenance-spend/lines/l2/job");
+    expect(JSON.parse(String(post.init!.body))).toEqual({ jobId: "job-socket" });
+    expect(asked.at(-1)!.title).toBe("Which job is CLM-2611-076's RM 11.20 for?");
+    await waitFor(() => expect(part(shown(), "Job").textContent).toContain("No power at the bedroom socket"));
+    expect(within(part(shown(), "Job")).getByText("Open")).toBeTruthy();
+    expect(within(shown()).queryByRole("button", { name: "Choose job" })).toBeNull();
+    expect(part(shown(), "What the owner pays").textContent).toContain("the job is still open");
+    answer = SPEND;
+  });
+
+  it("shows a refused choice in the dialog", async () => {
+    answer = SPEND;
+    picked = "job-socket";
+    draw();
+    const dialog = await openLine("CLM-2611-076");
+    const { authedFetch } = await import("../vendor/scm/lib/authed-fetch");
+    const refused = "On CLM-2611-076, the owner already pays this unit's part back (Petty cash). Clear that first, so the owner is not charged twice.";
+    vi.mocked(authedFetch).mockRejectedValueOnce(new Error(refused));
+    fireEvent.click(within(part(dialog, "Job")).getByRole("button", { name: "Choose job" }));
+    await waitFor(() => expect(within(dialog).getByRole("alert").textContent).toBe(refused));
+    expect(within(part(dialog, "Job")).getByRole("button", { name: "Choose job" })).toBeTruthy();
+  });
+
+  it("a viewer is told why the job cannot be chosen, with no Choose job", async () => {
+    answer = { ...SPEND, mayChooseJob: false };
+    draw();
+    const dialog = await openLine("CLM-2611-076");
+    expect(within(dialog).queryByRole("button", { name: "Choose job" })).toBeNull();
+    expect(part(dialog, "Job").textContent).toContain("No job named. Choosing its job needs the right to write payment vouchers.");
+  });
+
+  it("says why a line has no job: the owner pays it back on the claim, or the unit has no repair job", async () => {
+    answer = SPEND;
+    draw();
+    let dialog = await openLine("CLM-2611-080");
+    expect(part(dialog, "Line").textContent).toContain("Checked");
+    expect(part(dialog, "Line").textContent).toContain("ACE HARDWARE");
+    expect(part(dialog, "Job").textContent).toContain("No job named. The owner pays it back on the claim instead, so it is not put on a job.");
+    const owner = part(dialog, "What the owner pays");
+    expect(owner.textContent).toContain("RM 10.00");
+    expect(owner.textContent).toContain("The owner pays RM 10.00 back on the claim, as finance set it in Petty cash, and it is charged.");
+    /* Esc closes it. */
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    dialog = await openLine("CLM-2611-077");
+    expect(part(dialog, "Job").textContent).toContain("No repair job on this unit.");
+    expect(within(dialog).queryByRole("button", { name: "Choose job" })).toBeNull();
+    expect(part(dialog, "What the owner pays").textContent).toContain("Nothing: this line is on no job");
   });
 });
