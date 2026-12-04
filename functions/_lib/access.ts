@@ -55,7 +55,8 @@ export async function userRolesReady(env: Env): Promise<boolean> {
 /** Whether a person may be put on `side` in a department on `departmentSide`: only a Both department leaves the choice. */
 export const sideFits = (departmentSide: Side, side: Side) => departmentSide === 'both' || departmentSide === side;
 
-/** The area groups each side closes. Finance and System are on neither list, so they follow the role. Projects is on
+/** The area groups each side closes, for accounts without role rules only (owners, field): desk staff see both
+ *  companies and follow their roles (resolveFor). Finance and System are on neither list, so they follow the role. Projects is on
  *  neither since 23 Nov 2026: The Conts people see The Conts brand's projects (migration 0364). Each side's
  *  groups match its sidebar sections: Dream Crafter's since 26 Oct 2026 (migration 0172), The Conts' since 30 Oct 2026
  *  (migration 0182 moved the stored rules). */
@@ -226,10 +227,8 @@ function resolveRole(rules: Rules, area: Area): Resolution {
   const group = groupKey(area.group);
   const areaSteps: [Origin, RuleMap, string][] = [['position', rules.position.rules, area.key], ['department', rules.department.rules, area.key]];
   const groupSteps: [Origin, RuleMap, string][] = [['position', rules.position.rules, group], ['department', rules.department.rules, group]];
-  // The Roles page hides the other company's groups, but older rules for them are still stored.
-  const isClosedToRole = !!rules.side && closedBySide('staff', rules.side, area.group);
   // A power given one by one takes no category baseline.
-  const roleSteps = isClosedToRole ? [] : area.ownGrant ? areaSteps : [...areaSteps, ...groupSteps];
+  const roleSteps = area.ownGrant ? areaSteps : [...areaSteps, ...groupSteps];
   const userStep: [Origin, RuleMap, string] = ['user', rules.user.rules, area.key];
   for (const [origin, map, key] of [userStep, ...roleSteps]) {
     const level = levelIn(map, key);
@@ -412,7 +411,7 @@ export async function accessFor(env: Env, who: Actor, path: string, method = 'GE
     if (openAreas.length === 0) return { area: areas[0], level: 'none', chosen: true, role, staff };
     return { area: openAreas[0], level: kind === 'management' ? 'full' : 'none', chosen: false, role, staff };
   }
-  // Desk staff: each role's department closes the other company's groups to that role's rules (resolveFor).
+  // Desk staff follow their roles' rules on both companies: a department's side closes nothing for them.
   const rules = await rulesCached(env, whoOf(who));
   const best = highestLevelOf(areas.map(area => ({ area, level: resolveFor(rules, whoOf(who), area).level })));
   return { area: best.area, level: best.level, chosen: true, role, staff };
