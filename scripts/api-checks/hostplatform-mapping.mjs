@@ -129,18 +129,24 @@ check('api: Airbnb gross is payout plus fee (as stored by the CSV import)', [byC
 check('api: Booking.com gross is room plus fee plus SST; direct adds no fee', [byCode['5429066259'].gross, byCode['5429066259'].fee, byCode['5429066259'].money.sst_amount, byCode.PH6GK59W5.gross], [92456, 16760, 6256, 8000]);
 check('api: only Booking.com gets SST', [byCode['9L3VM5OSR'].money.sst_amount, byCode.PH6GK59W5.money.sst_amount], [null, null]);
 
-// Booking.com's SST, which the API leaves out (chew, 4 Dec 2026): 8% of room plus fee above RM 80 a stay, RM 100 at
-// Uno. The amounts are real stays; Booking.com paid 445.63 for the first and 184.38 for the second.
+// Booking.com's SST and city tax, which the API leaves out (chew, 4 Dec 2026): 8% of room plus fee less the building's
+// cleaning fee (RM 80, Uno RM 100, DK IMPIAN RM 85), and DK IMPIAN's RM 10 city tax a stay on top. The amounts are real
+// stays; Booking.com paid 445.63 for the first, 184.38 for the second and 145.82 for the DK IMPIAN one (its fee with SST
+// rounds a sen the other way).
 const sstPlan = M.mapApiReservations([
   { ...apiBase, code: '5193937199', source: 'bookingcom', source_id: '6626508209', property: 'CONTINEW The Conts', unit: 'B16-05(B) 1B1B', check_in_date: '2026-11-12', check_out_date: '2026-11-15', price_details: { currency: 'MYR', room: 411.35, platform_fee: 97.14 } },
   { ...apiBase, code: '6338037999', source: 'bookingcom', source_id: '6604937815', property: 'CONTINEW The Conts', unit: 'B33-02 2B2B', check_in_date: '2026-11-03', check_out_date: '2026-11-04', price_details: { currency: 'MYR', room: 173.56, platform_fee: 41.71 } },
   { ...apiBase, code: '6830519697', source: 'bookingcom', source_id: '6589019795', property: 'Uno The Conts', unit: '15-3A 2B2B', check_in_date: '2026-10-25', check_out_date: '2026-10-26', price_details: { currency: 'MYR', room: 242.41, platform_fee: 58.29 } },
+  { ...apiBase, code: '5966711292', source: 'bookingcom', source_id: '6608028484', property: 'DK IMPIAN The Conts', unit: 'B04-11 1B1B', check_in_date: '2026-11-01', check_out_date: '2026-11-02', price_details: { currency: 'MYR', room: 129.78, platform_fee: 30.82 } },
 ], '2026-12-04');
 const payout = r => [r.money.sst_amount, r.gross, r.gross - r.fee, r.money.room_revenue];
 check('api: Booking.com SST, 3 nights (gross 508.49 + 34.28; payout 445.63 as paid)', payout(sstPlan.reservations[0]), [3428, 54277, 44563, 41135]);
 check('api: Booking.com SST, 1 night (215.27 + 10.82; payout 184.38 as paid)', payout(sstPlan.reservations[1]), [1082, 22609, 18438, 17356]);
 check('api: Booking.com SST at Uno leaves RM 100 untaxed (300.70 + 16.06)', payout(sstPlan.reservations[2]), [1606, 31676, 25847, 24241]);
-check('Booking.com SST: below the untaxed part is none', [M.bookingComSst(7000, 'Trion KL'), M.bookingComSst(8000, 'Trion KL'), M.bookingComSst(9500, 'uno')], [0, 0, 0]);
+check('api: DK IMPIAN, RM 85 cleaning untaxed and RM 10 city tax (160.60 + 6.05 + 10 = 176.65)', [...payout(sstPlan.reservations[3]), sstPlan.reservations[3].money.tourism_tax], [605, 17665, 14583, 12978, 1000]);
+check('api: no city tax at the other buildings', sstPlan.reservations.slice(0, 3).map(r => r.money.tourism_tax), [null, null, null]);
+check('Booking.com SST: below the untaxed part is none', [M.bookingComSst(7000, 'Trion KL'), M.bookingComSst(8000, 'Trion KL'), M.bookingComSst(9500, 'uno'), M.bookingComSst(8500, 'DK Impian')], [0, 0, 0, 0]);
+check('Booking.com stay charges: a building not listed is RM 80 cleaning, no city tax', [M.bookingComStay('LAVILE'), M.bookingComStay(' dk impian ')], [{ cleaning: 8000, cityTax: 0 }, { cleaning: 8500, cityTax: 1000 }]);
 check('api: states', apiPlan.reservations.map(r => r.state), ['checked_out', 'cancelled', 'checked_out', 'checked_out', 'checked_out']);
 check('api: building "(2)" and room suffix normalised', [byCode.BLK000003.building, byCode.BLK000003.unitNumber], ['Trion KL', 'B56-06 (A)']);
 check('api: blocks have no guest, guests are lower-cased email', [byCode.BLK000003.guestId, apiPlan.guests.find(g => g.id === byCode['9L3VM5OSR'].guestId)?.email], [null, 'a@x.com']);
