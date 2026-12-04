@@ -1,4 +1,4 @@
-import { type Env, one, run, json, fail, audit, nowIso } from './db';
+import { type Env, one, run, json, fail, audit, nowIso, transaction } from './db';
 import { type Session, hashPassword, revokeSessions } from './auth';
 import { can, roleForKind } from './access';
 import { NO_EMAIL_DOMAIN, PIN_ROLES, employeeIdFor, hasEmployeeIds, tempPin } from './fieldPin';
@@ -22,6 +22,14 @@ export type FieldKind = NonNullable<(typeof LISTS)[WorkerList]['kind']>;
  * earlier sign-in on that account ends. Run it again to give a forgotten PIN; the ID stays the same.
  */
 export async function giveFieldAccess(env: Env, session: Session, list: WorkerList, id: string): Promise<Response> {
+  const granted = await grantFieldLogin(env, session, list, id);
+  if (granted instanceof Response) return granted;
+  return json(granted, 200, { 'cache-control': 'no-store' });
+}
+
+export interface FieldLogin { userId: string; employeeId: string; pin: string }
+
+async function grantFieldLogin(env: Env, session: Session, list: WorkerList, id: string): Promise<FieldLogin | Response> {
   const { role, noun, action, kind } = LISTS[list];
   // Creating a login is a management decision; Full on Operations (the Operations Manager position) may make field
   // ones too, and only from here.
@@ -65,8 +73,12 @@ export async function giveFieldAccess(env: Env, session: Session, list: WorkerLi
      petty cash follows a person's department, so a technician's receipt comes off the Maintenance float (chew, 2 Nov 2026).
      A department already set stays: a person on both rosters keeps the first. */
   if (kind) {
-    await run(env, `UPDATE users SET department_id = (SELECT id FROM departments WHERE kind = ? ORDER BY sort, name LIMIT 1), updated_at = ?
-      WHERE id = ? AND department_id IS NULL`, kind, now, userId);
+    await run(env, `UPDATE users u SET department_id = d.id, department = d.name, updated_at = ?
+      FROM departments d WHERE u.id = ? AND u.department_id IS NULL
+        AND d.id = (SELECT id FROM departments WHERE kind = ? ORDER BY sort, name LIMIT 1)`, now, userId, kind);
+    await run(env, `UPDATE users u SET position_id = p.id, position = p.name
+      FROM departments d JOIN LATERAL (SELECT id, name FROM positions WHERE department_id = d.id ORDER BY sort, lower(name) LIMIT 1) p ON true
+      WHERE u.id = ? AND u.position_id IS NULL AND d.id = u.department_id AND d.kind IN ('cleaning', 'maintenance')`, userId);
   }
   /* A Renovation employee takes the renovation department of their brand (chew, 18 Nov 2026: CK 1 had none, so his
      claims fell to Company): The Conts' In-house Renovation, Dream Crafter's Renovation. Petty cash and a claim's
@@ -84,7 +96,101 @@ export async function giveFieldAccess(env: Env, session: Session, list: WorkerLi
     actorId: session.userId, actorLabel: session.fullName, action: w.user_id ? `${action}_new_pin` : `${action}_app_access`,
     entityTable: list, entityId: id, after: { userId, employeeId },
   });
-  return json({ userId, employeeId, pin }, 200, { 'cache-control': 'no-store' });
+  return { userId, employeeId, pin };
+}
+
+const ROSTER_OF_KIND: Record<FieldKind, 'cleaners' | 'technicians'> = { cleaning: 'cleaners', maintenance: 'technicians' };
+
+export interface NewFieldPerson { kind: FieldKind; fullName: string; phone: string | null; positionId: string; positionName: string; managerId: string | null }
+
+class FieldGrantRefused extends Error {
+  constructor(readonly refusal: Response) { super('field login refused'); }
+}
+
+export async function addFieldPerson(env: Env, session: Session, person: NewFieldPerson): Promise<Response> {
+  const rosterTable = ROSTER_OF_KIND[person.kind];
+  if (rosterTable === 'technicians' && await one(env, 'SELECT 1 AS x FROM technicians WHERE is_active = 1 AND lower(trim(full_name)) = lower(?)', person.fullName)) {
+    return fail('CONFLICT', `${person.fullName} is already on the technician list. Use a different name so jobs go to the right person.`, 409, { fullName: 'Already on the list.' });
+  }
+  const rosterId = crypto.randomUUID();
+  try {
+    const granted = await transaction(env, async tx => {
+      const now = nowIso();
+      await run(tx, `INSERT INTO ${rosterTable} (id, full_name, employment_type, vendor_name, phone, user_id, is_active, created_at, updated_at)
+        VALUES (?, ?, 'internal', NULL, ?, NULL, 1, ?, ?)`, rosterId, person.fullName, person.phone, now, now);
+      await audit(tx, {
+        actorId: session.userId, actorLabel: session.fullName, action: `${LISTS[rosterTable].action}_create`,
+        entityTable: rosterTable, entityId: rosterId, after: { name: person.fullName, employment: 'internal', source: 'users' },
+      });
+      const login = await grantFieldLogin(tx, session, rosterTable, rosterId);
+      if (login instanceof Response) throw new FieldGrantRefused(login);
+      await run(tx, 'UPDATE users SET position_id = ?, position = ?, manager_id = ? WHERE id = ?', person.positionId, person.positionName, person.managerId, login.userId);
+      await run(tx, `INSERT INTO employees (id, ${rosterTable === 'cleaners' ? 'cleaner_id' : 'technician_id'}, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+        crypto.randomUUID(), rosterId, hrPositionOf(person.positionName), now, now);
+      return login;
+    });
+    return json(granted, 201, { 'cache-control': 'no-store' });
+  } catch (error) {
+    if (error instanceof FieldGrantRefused) return error.refusal;
+    throw error;
+  }
+}
+
+export interface FieldDetails { fullName?: string; phone?: string | null }
+
+const LEADER_POSITION = 'leader';
+const hrPositionOf = (loginPosition: string): 'leader' | 'employee' => (loginPosition.trim().toLowerCase() === LEADER_POSITION ? 'leader' : 'employee');
+
+export async function followLeaderTick(env: Env, userId: string | null, isLeader: boolean): Promise<void> {
+  if (!userId) return;
+  await run(env, `UPDATE users u SET position_id = p.id, position = p.name, updated_at = ?
+    FROM departments d JOIN positions p ON p.department_id = d.id AND lower(p.name) = ?
+    WHERE u.id = ? AND d.id = u.department_id AND d.kind IN ('cleaning', 'maintenance') AND u.position_id IS DISTINCT FROM p.id`,
+    nowIso(), isLeader ? LEADER_POSITION : 'staff', userId);
+}
+
+async function followLoginPosition(env: Env, userId: string, loginPosition: string): Promise<void> {
+  const hrPosition = hrPositionOf(loginPosition);
+  const now = nowIso();
+  await run(env, `INSERT INTO employees (id, cleaner_id, technician_id, position, created_at, updated_at)
+    SELECT ?, c.id, t.id, ?, ?, ? FROM users u
+      LEFT JOIN cleaners c ON c.user_id = u.id AND c.employment_type = 'internal'
+      LEFT JOIN technicians t ON t.user_id = u.id AND t.employment_type = 'internal'
+     WHERE u.id = ? AND (c.id IS NOT NULL OR t.id IS NOT NULL)
+       AND NOT EXISTS (SELECT 1 FROM employees e WHERE e.cleaner_id = c.id OR e.technician_id = t.id)`,
+    crypto.randomUUID(), hrPosition, now, now, userId);
+  await run(env, `UPDATE employees SET position = ?, updated_at = ?
+    WHERE cleaner_id IN (SELECT id FROM cleaners WHERE user_id = ?) OR technician_id IN (SELECT id FROM technicians WHERE user_id = ?)`,
+    hrPosition, now, userId, userId);
+}
+
+export async function followWorkerDetails(env: Env, userId: string | null, details: FieldDetails): Promise<void> {
+  if (!userId || (details.fullName === undefined && details.phone === undefined)) return;
+  await run(env, `UPDATE users SET full_name = COALESCE(?, full_name), phone = CASE WHEN ? THEN ? ELSE phone END, updated_at = ?
+    WHERE id = ? AND role IN (${PIN_ROLES.map(() => '?').join(', ')})`,
+    details.fullName ?? null, details.phone !== undefined, details.phone ?? null, nowIso(), userId, ...PIN_ROLES);
+}
+
+export async function followLogin(env: Env, userId: string, kind: FieldKind | null, details: FieldDetails & { isActive?: boolean; position?: string }): Promise<void> {
+  const now = nowIso();
+  if (details.position !== undefined) await followLoginPosition(env, userId, details.position);
+  if (details.fullName !== undefined || details.phone !== undefined) {
+    const detailArgs = [details.fullName ?? null, details.phone !== undefined, details.phone ?? null, now, userId];
+    await run(env, 'UPDATE cleaners SET full_name = COALESCE(?, full_name), phone = CASE WHEN ? THEN ? ELSE phone END, updated_at = ? WHERE user_id = ?', ...detailArgs);
+    await run(env, 'UPDATE technicians SET full_name = COALESCE(?, full_name), phone = CASE WHEN ? THEN ? ELSE phone END, updated_at = ? WHERE user_id = ?', ...detailArgs);
+  }
+  if (details.isActive === false) {
+    await run(env, 'UPDATE cleaners SET is_active = 0, updated_at = ? WHERE user_id = ? AND is_active = 1', now, userId);
+    await run(env, 'UPDATE technicians SET is_active = 0, updated_at = ? WHERE user_id = ? AND is_active = 1', now, userId);
+  }
+  if (details.fullName !== undefined) {
+    await run(env, `UPDATE maintenance_issues SET vendor_name = ?, updated_at = ?
+      WHERE technician_id IN (SELECT id FROM technicians WHERE user_id = ?) AND state <> 'resolved'`, details.fullName, now, userId);
+  }
+  if (details.isActive === true && kind) {
+    await run(env, `UPDATE ${ROSTER_OF_KIND[kind]} SET is_active = 1, updated_at = ? WHERE user_id = ? AND employment_type = 'internal'`, now, userId);
+  }
+  if (details.isActive === false) await revokeSessions(env, userId);
 }
 
 /** Cleaners and technicians are managed on HR > Employees only, so a worker switched off there (or changed to an outside

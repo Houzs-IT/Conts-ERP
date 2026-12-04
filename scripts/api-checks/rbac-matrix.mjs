@@ -79,8 +79,8 @@ const PLACE = {
   operations_manager: ['operations_staff', 'Operations', 'Operations Manager'],
   operations_staff: ['operations_staff', 'Operations', 'Operations Staff'],
   finance_admin: ['operations_staff', 'Finance', 'Finance Admin'],
-  housekeeper: ['housekeeper', 'Cleaning', 'Cleaner'],
-  technician: ['technician', 'Maintenance', 'Technician'],
+  housekeeper: ['housekeeper', 'Cleaning', 'Staff'],
+  technician: ['technician', 'Maintenance', 'Staff'],
 };
 export const USERS = Object.fromEntries(PERSONAS.slice(0, 6).map((p, i) => [p, { id: uid(i + 1), role: PLACE[p][0], email: `rbac.${p}@local.test`, name: `RBAC ${p}` }]));
 USERS.owner = { id: uid(7), role: 'owner', email: 'rbac.owner-a@local.test', name: 'RBAC owner A' };

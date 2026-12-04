@@ -6,7 +6,7 @@ import type { AccessChart, Department, Position } from '../../lib/types';
 import { SideBadge } from './CompanyBadges';
 import { GroupToggle } from './GroupToggle';
 import {
-  DEPARTMENT_HEADING, DEPARTMENT_LABEL, LIST_ROW, NO_POSITION_LABEL, SELECTED_ROW, TAG, deskDepartmentsOf, hasPeopleWithoutPosition, headCountWithoutPosition, isSameRole, useToggleSet, visibleCategoriesOf, type RoleTarget,
+  DEPARTMENT_HEADING, DEPARTMENT_LABEL, FIELD_APP_NOTE, LIST_ROW, NO_POSITION_LABEL, SELECTED_ROW, TAG, hasPeopleWithoutPosition, isFieldKind, headCountWithoutPosition, isSameRole, useToggleSet, visibleCategoriesOf, type RoleTarget,
 } from './shared';
 
 export interface RolesViewProps {
@@ -67,13 +67,14 @@ function NoPositionsYet() {
 
 function DepartmentRoles({ chart, department, selectedRole, isOpen, onToggle, onOpen }: DepartmentRolesProps) {
   const isManagement = department.kind === 'management';
+  const isField = isFieldKind(department.kind);
   const rowFor = (position: Position | null) => {
     const target = { departmentId: department.id, positionId: position?.id ?? null };
     return (
-      <RoleRow key={position?.id ?? 'no-position'} name={position?.name ?? NO_POSITION_LABEL} isLocked={false}
+      <RoleRow key={position?.id ?? 'no-position'} name={position?.name ?? NO_POSITION_LABEL} isLocked={isField}
         isSelected={isSameRole(selectedRole, target)}
         people={position ? position.headCount : headCountWithoutPosition(department)}
-        summary={summaryFor(chart, department, position)} onOpen={() => onOpen(target)} />
+        summary={isField ? FIELD_APP_NOTE : summaryFor(chart, department, position)} onOpen={() => onOpen(target)} />
     );
   };
   const positions = [...department.positions].sort((a, b) => byName(a.name, b.name));
@@ -91,7 +92,7 @@ function DepartmentRoles({ chart, department, selectedRole, isOpen, onToggle, on
 }
 
 export default function RolesView({ chart, selectedRole, onOpen }: RolesViewProps) {
-  const departments = deskDepartmentsOf(chart.departments).sort((a, b) => byName(a.name, b.name));
+  const departments = [...chart.departments].sort((a, b) => byName(a.name, b.name));
   const openDepartments = useToggleSet([departments[0]?.id, selectedRole?.departmentId].flatMap(id => (id ? [id] : [])));
 
   if (departments.length === 0) {
