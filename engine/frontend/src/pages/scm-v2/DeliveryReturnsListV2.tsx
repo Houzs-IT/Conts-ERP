@@ -1500,44 +1500,45 @@ export function DeliveryReturnsListV2() {
       </div>
 
       {/* Desktop sticky page chrome — matches SO/DO/SI listing pattern. */}
+      <div className="hidden md:contents">
+        <PageHeader
+          eyebrow="Sales"
+          title="Delivery returns"
+          description="Goods returned by customers — Open to Refunded. Click any row for the quick view; double-click to open the full page and edit."
+          primaryAction={
+            <div className="flex items-stretch gap-2">
+              <Button
+                variant="secondary"
+                icon={<ArrowRightLeft size={14} />}
+                onClick={goFromDo}
+              >
+                {transferFromLabel('do')}
+              </Button>
+              <div className="flex items-stretch">
+                <Button
+                  variant="primary"
+                  icon={<Plus size={14} />}
+                  onClick={goNewDr}
+                  className="rounded-r-none"
+                >
+                  New Delivery Return
+                </Button>
+                <SplitDropdown
+                  onFromDo={goFromDo}
+                  onImport={goImport}
+                  onDuplicate={goDuplicate}
+                />
+              </div>
+            </div>
+          }
+          secondaryActions={[
+            { label: "Delivery Orders", icon: Truck, onClick: goDoList },
+            { label: "Sales Invoices", icon: Receipt, onClick: goInvoiceList },
+          ]}
+        />
+      </div>
       <div className="-mx-4 hidden pb-3 sm:-mx-6 md:block">
         <div className="px-4 sm:px-6">
-          <PageHeader
-            eyebrow="Sales"
-            title="Delivery returns"
-            description="Goods returned by customers — Open to Refunded. Click any row for the quick view; double-click to open the full page and edit."
-            primaryAction={
-              <div className="flex items-stretch gap-2">
-                <Button
-                  variant="secondary"
-                  icon={<ArrowRightLeft size={14} />}
-                  onClick={goFromDo}
-                >
-                  {transferFromLabel('do')}
-                </Button>
-                <div className="flex items-stretch">
-                  <Button
-                    variant="primary"
-                    icon={<Plus size={14} />}
-                    onClick={goNewDr}
-                    className="rounded-r-none"
-                  >
-                    New Delivery Return
-                  </Button>
-                  <SplitDropdown
-                    onFromDo={goFromDo}
-                    onImport={goImport}
-                    onDuplicate={goDuplicate}
-                  />
-                </div>
-              </div>
-            }
-            secondaryActions={[
-              { label: "Delivery Orders", icon: Truck, onClick: goDoList },
-              { label: "Sales Invoices", icon: Receipt, onClick: goInvoiceList },
-            ]}
-          />
-
           <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
             <StatCard
               pending={statsPending} {...statsFail}

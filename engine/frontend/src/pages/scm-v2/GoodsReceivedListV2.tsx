@@ -1014,7 +1014,7 @@ export function GoodsReceivedListV2() {
           </div>
         </div>
 
-        <div className="hidden md:block">
+        <div className="hidden md:contents">
           <PageHeader
             eyebrow="Procurement"
             title="Goods receipts"
