@@ -420,15 +420,23 @@ export function mapReservations(rows: Row[], today: string): ReservationPlan {
 /** 'Trion KL (2) The Conts' -> 'Trion KL': HostPlatform lists Trion KL as two properties, Property OS keeps one building. */
 export const apiBuildingName = (property: unknown) => buildingName(property).replace(/\s*\(\d+\)$/, '');
 
-/** The SST Booking.com charges the guest and pays out to us with the stay, in sen. The CSV export carries it; the API
- *  leaves it out, so the Unit report showed less than Booking.com transferred (chew, 4 Dec 2026, on B-16-05 (B) and
- *  B-33-02 in November 2026). Booking.com works it out as 8% of the price (the accommodation with Booking.com's fee)
- *  less a part it does not tax: RM 80 a stay, RM 100 at Uno. That gives, to the sen, the SST of every Booking.com stay
- *  in the CSV exports of September and October 2026 (Trion KL, CONTINEW, ARTE MONT KIARA and RC at RM 80, Uno at
- *  RM 100) and Booking.com's payouts for the November stays chew checked. */
+/** What a building's Booking.com property adds to every stay, in sen: its cleaning fee, which is in the price but not
+ *  taxed, and a city tax on top. The API sends neither. Booking.com's price details for B-04-11's 1-2 Nov 2026 stay
+ *  (chew, 4 Dec 2026) show both at DK IMPIAN: 75.60 room + 8% SST 6.05 + city tax 10 + cleaning 85 = 176.65. A RM 80
+ *  cleaning fee and no city tax give, to the sen, the SST of every Booking.com stay in the CSV exports of September and
+ *  October 2026 at Trion KL, CONTINEW, ARTE MONT KIARA and RC, and Booking.com's payouts for CONTINEW's November stays;
+ *  Uno's cleaning fee is RM 100. A building not listed (LAVILE, until its price details are seen) is taken as those. */
+const BOOKING_COM_STAY: Record<string, { cleaning: number; cityTax: number }> = {
+  UNO: { cleaning: 10_000, cityTax: 0 },
+  'DK IMPIAN': { cleaning: 8_500, cityTax: 1_000 },
+};
+export const bookingComStay = (building: string) => BOOKING_COM_STAY[building.trim().toUpperCase()] ?? { cleaning: 8_000, cityTax: 0 };
+
+/** The SST Booking.com charges the guest and pays out to us with the stay, in sen: 8% of the price (the accommodation
+ *  with Booking.com's fee) less the building's cleaning fee. The CSV export carries it; the API leaves it out, so the
+ *  Unit report showed less than Booking.com transferred (chew, 4 Dec 2026, on B-16-05 (B) and B-33-02 in November 2026). */
 export function bookingComSst(priceSen: number, building: string): number {
-  const untaxed = building.trim().toUpperCase() === 'UNO' ? 10_000 : 8_000;
-  return Math.max(0, Math.round((priceSen - untaxed) * 8 / 100));
+  return Math.max(0, Math.round((priceSen - bookingComStay(building).cleaning) * 8 / 100));
 }
 
 /** HostPlatform API reservations as a reservation plan, the same shape mapReservations makes from the CSV export, so
@@ -437,7 +445,7 @@ export function bookingComSst(priceSen: number, building: string): number {
  *  does not have yet (importReservations with source 'api' leaves existing money alone): the API carries no taxes,
  *  deposits or payment received. Airbnb's and Booking.com's room amount is net of the site's fee, so the fee goes on top
  *  (as mapReservations); a Booking.com booking's SST is worked out (bookingComSst) and goes on top too, as the CSV
- *  export has it. */
+ *  export has it, and so does its building's city tax (bookingComStay), kept as the stay's tourism tax. */
 export function mapApiReservations(list: HpReservation[], today: string): ReservationPlan {
   const errors: RowError[] = [], guests = new Map<string, GuestIn>(), reservations: ReservationIn[] = [], codes = new Set<string>();
   list.forEach((r, i) => {
@@ -465,16 +473,17 @@ export function mapApiReservations(list: HpReservation[], today: string): Reserv
     const extra = extras.length ? extras.reduce((a, b) => a + b, 0) : null;
     const base = room + (cleaning ?? 0) + (extra ?? 0);
     const sst = channel === 'booking_com' ? bookingComSst(base + fee, building) : null;
+    const cityTax = channel === 'booking_com' ? bookingComStay(building).cityTax || null : null;
     const remarks = opt(r.remarks);
     reservations.push({
       id: `hp-res-${code}`, row: i + 1, code, building, unitNumber, channel, state, externalRef: ota ?? code, checkIn, checkOut,
-      guestsCount: Math.max(1, Math.round(num(g?.number_of_pax) ?? 1)), gross: channel === 'airbnb' || channel === 'booking_com' ? base + fee + (sst ?? 0) : base, fee, collected: 0,
+      guestsCount: Math.max(1, Math.round(num(g?.number_of_pax) ?? 1)), gross: channel === 'airbnb' || channel === 'booking_com' ? base + fee + (sst ?? 0) + (cityTax ?? 0) : base, fee, collected: 0,
       currency: (opt(price.currency) ?? 'MYR').toUpperCase().slice(0, 3),
       notes: `Imported from the HostPlatform API (${code})${remarks && channel !== 'airbnb' && channel !== 'booking_com' && channel !== 'agoda' ? ` · ${remarks.slice(0, 200)}` : ''}`,
       createdAt: opt(r.created_at) && !Number.isNaN(Date.parse(String(r.created_at))) ? new Date(String(r.created_at)).toISOString() : null,
       guestId: gid, sizeSqft: null,
       money: {
-        room_revenue: room, guest_cleaning_fee: cleaning, extra_fees: extra, sst_amount: sst, tourism_tax: null, ota_tax: null,
+        room_revenue: room, guest_cleaning_fee: cleaning, extra_fees: extra, sst_amount: sst, tourism_tax: cityTax, ota_tax: null,
         deposit_collected: null, deposit_refunded: null, payment_method: null, rate_plan: null, guest_nationality: null,
       },
     });
