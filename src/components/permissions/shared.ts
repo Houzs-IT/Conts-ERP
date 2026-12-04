@@ -44,7 +44,6 @@ export const KIND_OPTIONS: { value: DepartmentKind; label: string }[] = [
   { value: 'staff', label: 'Staff (office work)' },
   { value: 'management', label: 'Management (full access)' },
 ];
-export const FIELD_APP_NOTE = 'Field app only. Added and edited under Users.';
 /** Short note for the kinds that are not set by rules. */
 export const KIND_NOTE: Partial<Record<DepartmentKind, string>> = {
   management: 'Management always has full access to everything.',
