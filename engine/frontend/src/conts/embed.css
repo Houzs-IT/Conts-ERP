@@ -25,6 +25,11 @@ html.conts-embedded .page-head {
   background: var(--conts-page);
   background-attachment: fixed;
 }
+/* The Finance screens (financeScreens.ts) sit on The Conts's plain canvas instead, as the rest of The Conts does
+   (finance, 4 Dec 2026). Night keeps the night page. */
+html.conts-embedded[data-conts-area="finance"]:not([data-beta-skin="night"]) :is(main.paper-grain, .page-head) {
+  background: #EEF0EC;
+}
 
 /* The controls above the table (stat cards, filter strips, the table's search and buttons, header buttons) take the
    look of /projects/list's search bar and tab strip: Beta glass on a solid base, so a menu that opens from one stays
