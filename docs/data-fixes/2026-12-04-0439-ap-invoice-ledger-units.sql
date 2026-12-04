@@ -1,3 +1,8 @@
+-- APPLIED to production on 4 Dec 2026 as migration 0439, with 0438 (migrate-production.yml, --only=0438,0439). Kept
+-- here, not in migrations-pg: a one-off fix of production rows; public.pos_migrations keeps its row. Checked after: the
+-- 24 debit lines of the eight bills' journals all name their unit (none did before), RM 3,962.00 in all as before; the
+-- General Ledger shows them, e.g. TC-API-2611-109's four lines (JE-2611-0946) on M VERTICA D-18-03.
+--
 -- 0439_ap_invoice_ledger_units: give the ledger lines of eight posted AP invoices the unit their bill lines name.
 -- chew, 4 Dec 2026, on the General Ledger: "我要显示每笔还的钱的 unit 和 project", and "我的 AP invoice 应该也会写着 unit".
 --
