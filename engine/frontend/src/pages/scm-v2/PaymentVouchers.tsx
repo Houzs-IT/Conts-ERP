@@ -90,6 +90,15 @@ const buildPvColumns = (): GridColumn<PaymentVoucherRow>[] => [
     sortFn: (a, b) => (a.payee_bank?.accountNo ?? '').localeCompare(b.payee_bank?.accountNo ?? ''),
   },
   {
+    /* The unit or project each voucher is for (chew, 4 Dec 2026), as Payment requests shows it. */
+    key: 'targets', label: 'Unit / Project', width: 200, sortable: true, groupable: true,
+    accessor: (r) => (r.targets?.length ? r.targets.join(', ') : <span style={{ color: 'var(--fg-muted)' }}>—</span>),
+    searchValue: (r) => (r.targets ?? []).join(' '),
+    exportValue: (r) => (r.targets ?? []).join(', '),
+    groupValue: (r) => (r.targets?.length ? r.targets.join(', ') : '(none)'),
+    sortFn: (a, b) => (a.targets ?? []).join(', ').localeCompare((b.targets ?? []).join(', ')),
+  },
+  {
     key: 'credit_account_code', label: 'Paid From', width: 120, sortable: true, groupable: true,
     accessor: (r) => r.credit_account_code ?? '—',
     searchValue: (r) => r.credit_account_code ?? '',

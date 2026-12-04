@@ -24,6 +24,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped throughout the acc layer */
 import { payBackBank, savedBanksOf } from '../../conts/petty-cash-routes';
+import { withTargetLabels } from '../../conts/claims-lines';
 import { scopeToCompany, activeCompanyId, type CompanyScopeCtx } from '../lib/companyScope';
 import { paginateAll } from '../lib/paginate-all';
 import { todayMyt } from '../lib/my-time';
@@ -175,6 +176,48 @@ export async function describeVouchers(
     });
   }
   return { ok: true, byId };
+}
+
+/* ── The units and projects each voucher is for ───────────────────────── */
+
+/** chew, 4 Dec 2026: the voucher list shows each voucher's unit or project, as Payment requests does. Read off the
+ *  voucher's own lines and the lines of the AP invoices it pays (a supplier payment's own line only says "Settle 1
+ *  invoice(s)"), each named once in line order: "SKYLINE EMBASSY B-43A-08", or a project by its code and name.
+ *  Best effort: a failed read leaves the column empty rather than the list. */
+export async function voucherTargets(sb: any, c: CompanyScopeCtx, rows: ReadonlyArray<{ id: string }>): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>();
+  const companyId = activeCompanyId(c);
+  if (rows.length === 0 || companyId == null) return out;
+  try {
+    const ids = rows.map((r) => r.id);
+    const [lines, allocations] = await Promise.all([
+      inHundreds(ids, (batch) => paginateAll<Record<string, unknown>>((f, t) => scopeToCompany(sb.from('payment_voucher_lines')
+        .select('pv_id, line_no, unit_id, project_id'), c).in('pv_id', batch).order('pv_id').order('line_no').range(f, t))),
+      inHundreds(ids, (batch) => paginateAll<Record<string, unknown>>((f, t) => scopeToCompany(sb.from('pv_allocations')
+        .select('pv_id, ap_invoice_id, created_at'), c).in('pv_id', batch).order('created_at').range(f, t))),
+    ]);
+    if (!lines.ok || !allocations.ok) throw new Error(lines.ok ? (allocations as { reason: string }).reason : lines.reason);
+    const apIds = once(allocations.rows.map((a) => a.ap_invoice_id));
+    const apLines = await inHundreds(apIds, (batch) => paginateAll<Record<string, unknown>>((f, t) => scopeToCompany(sb.from('ap_invoice_lines')
+      .select('invoice_id, line_no, unit_id, project_id'), c).in('invoice_id', batch).order('invoice_id').order('line_no').range(f, t)));
+    if (!apLines.ok) throw new Error(apLines.reason);
+    const target = (l: Record<string, unknown>) => ({
+      unitId: l.unit_id ? String(l.unit_id) : null, maintenanceIssueId: null,
+      projectId: l.project_id == null ? null : Number(l.project_id),
+    });
+    const items = rows.map((r) => ({
+      id: r.id,
+      lines: [
+        ...lines.rows.filter((l) => l.pv_id === r.id).map(target),
+        ...once(allocations.rows.filter((a) => a.pv_id === r.id).map((a) => a.ap_invoice_id))
+          .flatMap((apId) => apLines.rows.filter((l) => String(l.invoice_id) === apId).map(target)),
+      ],
+    }));
+    for (const item of await withTargetLabels(sb, companyId, items)) out.set(item.id, once(item.lines.map((l) => l.targetLabel)));
+  } catch (e) {
+    console.warn('[payment-vouchers] units and projects not read:', e instanceof Error ? e.message : e);
+  }
+  return out;
 }
 
 /* ── The door ─────────────────────────────────────────────────────────── */

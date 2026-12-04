@@ -56,6 +56,9 @@ export type PaymentVoucherRow = Record<string, unknown> & {
       yet knocked off) — the list paints such rows and offers a chip. 0 when
       none. Server: listPaymentVouchersHandler. */
   advance_remaining_sen?: number | null;
+  /** The units and projects the voucher is for: its own lines' and those of the AP invoices it pays, each once (chew,
+   *  4 Dec 2026; list only). */
+  targets?: string[];
   /** Conts (chew, 18 Nov 2026): where the money goes: the supplier's bank, or for a claim paid back the claim's or the
    *  person's saved bank (list only). */
   payee_bank?: { bankName: string; accountNo: string; accountName: string | null } | null;
