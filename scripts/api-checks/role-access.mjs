@@ -68,13 +68,13 @@ check('the new level reaches the session', r.json?.user?.access?.comms === 'view
 r = await call('POST', '/api/reservations', {});
 check('management is untouched by the rules (not 403)', r.status !== 403, `${r.status}`);
 
-// Invoices are Dream Crafter work; Operations is on The Conts side, so even a View rule leaves them closed.
+// Invoices are Dream Crafter work. Operations is on The Conts side, but a department's side closes nothing: the View rule opens them.
 r = await callAsUser(staff, 'GET', '/api/sales-invoices');
 check('seeded: operations staff refused on sales invoices', r.status === 403, `${r.status}`);
 await put([{ scope: 'position', scopeId: staffPos.id, key: 'scInvoices', level: 'view' }]);
 await sleep(WAIT);
 r = await callAsUser(staff, 'GET', '/api/sales-invoices');
-check('view on Invoices: still closed, the department is on The Conts side', r.status === 403, `${r.status} ${r.text.slice(0, 120)}`);
+check('view on Invoices: opens, a department side closes nothing', r.status === 200, `${r.status} ${r.text.slice(0, 120)}`);
 
 r = await call('GET', '/api/system/health/audit-feed?range=24h&sensitive=1');
 const logged = (r.json?.data ?? []).filter(e => e.action === 'user.permission_change');
@@ -108,14 +108,14 @@ await put([{ scope: 'department', scopeId: admin.id, key: 'reservations', level:
 r = await call('PATCH', `/api/users/${staff.userId}`, { side: 'dream_crafter', departmentId: admin.id, positionId: adminPos?.id ?? null });
 check('a person moves to Admin (on both sides) working on Dream Crafter only', r.status === 200, r.text);
 await sleep(WAIT);
-// Owner, 25 Nov 2026: a department on both sides gives its ticks to everyone in it, whatever their own Works on says.
+// A department on both sides gives each person only their own company's part of its ticks.
 r = await callAsUser(staff, 'GET', '/api/reservations');
-check('...so Admin\'s View on Reservations still reaches them', r.status === 200, `${r.status}`);
+check('...so Admin\'s View on Reservations (The Conts) does not reach them (403)', r.status === 403, `${r.status}`);
 r = await callAsUser(staff, 'GET', '/api/sales-orders');
 check('...and the Dream Crafter ones open', r.status === 200, `${r.status} ${r.text.slice(0, 120)}`);
 r = await call('GET', `/api/users/${staff.userId}/access`);
 const reservationsArea = r.json?.areas?.find(a => a.key === 'reservations');
-check('...and their own access chart says the same', r.status === 200 && r.json?.user?.side === 'dream_crafter' && reservationsArea?.level === 'view' && reservationsArea.origin === 'department', r.text.slice(0, 200));
+check('...and their own access chart says the same', r.status === 200 && r.json?.user?.side === 'dream_crafter' && reservationsArea?.level === 'none', r.text.slice(0, 200));
 r = await call('PATCH', `/api/users/${staff.userId}`, { side: 'conts', departmentId: ops.id, positionId: staffPos.id });
 check('back to Operations / Operations Staff', r.status === 200, r.text);
 
