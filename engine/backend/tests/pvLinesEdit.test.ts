@@ -5,7 +5,9 @@
      • an amount, a line not on the voucher, a header account, an account the chart does not hold: refused, nothing moves;
      • a supplier payment and a refund change only their descriptions (their lines sit on a control account);
      • a draft made from a payment request takes line corrections here, though its full edit keeps the lines;
-     • a cancelled voucher is left alone; a unit its owner was already charged back for stays.
+     • a cancelled voucher is left alone; a unit its owner was already charged back for stays;
+     • what finance charged owners on its lines (Maintenance spend, Paid by finance, 0440) moves to the rebuilt lines; a
+       change that takes a charged line off its account is refused.
    Same fake-PostgREST harness as tests/apInvoiceEdit.test.ts. */
 
 import { Hono } from 'hono';
@@ -122,6 +124,40 @@ describe('a posted voucher', () => {
     expect((await res.json() as { error: string }).error).toBe('unit_charged');
     /* Its account may still change. */
     expect((await patch(app, '/pv/pv-1/lines', { lines: [{ lineNo: 1, debitAccountCode: '601-0002' }] })).status).toBe(200);
+  });
+});
+
+describe('what finance charged owners on its lines (Maintenance spend, Paid by finance)', () => {
+  const charge = (lineId: string, unitId: string, amountSen: number): Row => ({
+    line_id: lineId, unit_id: unitId, amount_sen: amountSen, placement: 'o2', lands_in: '2026-11', adjustment_id: `adj-${unitId}`,
+  });
+
+  test('moves to the rebuilt lines, on the same account for the same amount; the O2 charges stay as they were', async () => {
+    const { app, t } = harness();
+    t.ledger_owner_charges = [charge('jl1', 'UNIT-A', 15_000), charge('jl1', 'UNIT-B', 5_000), charge('jl2', 'UNIT-A', 10_000)];
+    const res = await patch(app, '/pv/pv-1/lines', { lines: [{ lineNo: 1, unitId: 'UNIT-B', description: 'Fix tap (B)' }, { lineNo: 2, description: 'Wash, Nov' }] });
+    expect(res.status).toBe(200);
+    const lines = jeLines(t);
+    expect(lines.map((l) => l.id)).not.toContain('jl1');
+    expect(t.ledger_owner_charges.map((c) => [c.line_id, c.unit_id, c.amount_sen, c.adjustment_id])).toEqual([
+      [lines[0]!.id, 'UNIT-A', 15_000, 'adj-UNIT-A'], [lines[0]!.id, 'UNIT-B', 5_000, 'adj-UNIT-B'], [lines[1]!.id, 'UNIT-A', 10_000, 'adj-UNIT-A'],
+    ]);
+    const audit = t.entity_audit_log!.find((a) => a.entity_id === 'pv-1');
+    expect(String(audit?.note ?? '')).toMatch(/the owner charges on its lines kept on the rebuilt lines/);
+  });
+
+  test('a change that takes a charged line off its account is refused, and nothing moves; the other lines still change', async () => {
+    const { app, t } = harness();
+    t.ledger_owner_charges = [charge('jl1', 'UNIT-A', 20_000)];
+    const was = JSON.stringify([t.payment_voucher_lines, jeLines(t), t.ledger_owner_charges]);
+    const res = await patch(app, '/pv/pv-1/lines', { lines: [{ lineNo: 1, debitAccountCode: '601-0002' }] });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({
+      error: 'owner_charged', message: expect.stringContaining('Journal line 1, RM 200.00 on 601-0001, has owners charged for it on Maintenance spend') as unknown,
+    });
+    expect(JSON.stringify([t.payment_voucher_lines, jeLines(t), t.ledger_owner_charges])).toBe(was);
+    expect((await patch(app, '/pv/pv-1/lines', { lines: [{ lineNo: 2, debitAccountCode: '601-0001' }] })).status).toBe(200);
+    expect(t.ledger_owner_charges[0]!.line_id).toBe(jeLines(t)[0]!.id);
   });
 });
 

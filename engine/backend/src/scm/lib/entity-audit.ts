@@ -54,6 +54,9 @@ export const ENTITY_TYPES = [
   /* Conts (chew, 4 Dec 2026): a staff claim (scm.staff_receipts) whose line Maintenance spend put on a maintenance job
      (conts/maintenance-spend.ts), who and to which job. Write-only so far; entity_id is the receipt's id. */
   'STAFF_RECEIPT',
+  /* Conts (chew, 4 Dec 2026): Charge owner on what finance paid itself on 650-0120 (conts/finance-payments.ts): which
+     units' owners pay how much of a ledger line, from -> to. Write-only so far; entity_id is the ledger line's id. */
+  'LEDGER_OWNER_CHARGE',
 ] as const;
 export type EntityType = (typeof ENTITY_TYPES)[number];
 

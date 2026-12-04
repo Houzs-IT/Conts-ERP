@@ -36,6 +36,7 @@ import { listUnitsHandler } from '../../conts/units-route';
 import { rentalUnitCostsHandler } from '../../acc/rental-unit-costs';
 import { noUnitCostsHandler, subDepartmentSpendHandler } from '../../acc/sub-department-spend';
 import { cleaningPnlHandler } from '../../acc/cleaning-pnl';
+import { setFinanceChargesHandler } from '../../conts/finance-payments';
 import { chooseJobHandler, maintenanceSpendHandler } from '../../conts/maintenance-spend';
 import {
   changeExpectedCostHandler, expectedCostLogHandler, getAlertSettingsHandler, keepCostAlertHandler, listCostAlertsHandler,
@@ -267,6 +268,8 @@ accounting.get('/reports/cleaning-pnl', cleaningPnlHandler);
 accounting.get('/reports/maintenance-spend', maintenanceSpendHandler);
 /* ...and a no-job line put on one of its unit's jobs there ("就放在到时让他们选job", chew 4 Dec 2026). */
 accounting.post('/reports/maintenance-spend/lines/:lineId/job', chooseJobHandler);
+/* ...and Charge owner on what finance paid itself on 650-0120 ("每笔让财务自己选", chew 4 Dec 2026) — conts/finance-payments.ts. */
+accounting.put('/reports/maintenance-spend/finance-lines/:lineId/charges', setFinanceChargesHandler);
 accounting.get('/everyday-expense', listEverydayExpenseHandler);
 accounting.put('/everyday-expense', setEverydayExpenseHandler);
 accounting.get('/project-limit-settings', getLimitSettingsHandler);

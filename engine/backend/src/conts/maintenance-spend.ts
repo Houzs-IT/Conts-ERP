@@ -5,6 +5,8 @@
 //   GET  /accounting/reports/maintenance-spend?month=YYYY-MM
 //   POST /accounting/reports/maintenance-spend/lines/:lineId/job   { jobId }   put a no-job line on one of its unit's jobs
 //
+// The GET also lists the second kind, what finance paid itself on 650-0120, with Charge owner (finance-payments.ts).
+//
 // A receipt line counts when it is for a maintenance job (handed in from the job's Claim box in Property OS) or on the
 // Maintenance sub-department (handed in from the Receipts page, usually naming a unit). The Maintenance sub-department
 // is the one mapped to the staff department of kind maintenance, as a job's line starts on it (claims-lines.ts).
@@ -32,6 +34,7 @@
 import { requireActiveCompanyId } from '../scm/lib/companyScope';
 import { fieldChange, compactChanges, recordEntityAudit, type AuditActor } from '../scm/lib/entity-audit';
 import { hasHouzsPerm } from '../scm/lib/houzs-perms';
+import { financePayments } from './finance-payments';
 import { recoveriesOf } from './owner-recovery';
 import { EDIT_KEY } from './petty-cash-routes';
 import { loadSubDepartments } from './sub-departments';
@@ -214,15 +217,20 @@ export async function maintenanceSpend(sb: any, companyId: number, month: string
   };
 }
 
-/** Behind the Ledger guard, as finance's petty cash receipts are (scm/index.ts: /accounting/*). Choosing a job is
- *  Petty cash's edit (EDIT_KEY), as setting what an owner pays back on a claim is. */
+/** Behind the Ledger guard, as finance's petty cash receipts are (scm/index.ts: /accounting/*). Choosing a job, and
+ *  Charge owner on finance's payments, are Petty cash's edit (EDIT_KEY), as setting what an owner pays back on a claim is. */
 export const maintenanceSpendHandler = async (c: Ctx): Promise<Response> => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
   const month = String(c.req.query('month') ?? '');
   if (!MONTH.test(month)) return c.json({ error: 'bad_month', message: 'month must be YYYY-MM.' }, 400);
-  try { return c.json({ ...(await maintenanceSpend(c.get('supabase'), co.companyId, month)), mayChooseJob: hasHouzsPerm(c, EDIT_KEY) }); }
-  catch (e) { return c.json({ error: 'load_failed', reason: (e as Error).message }, 500); }
+  try {
+    const sb = c.get('supabase');
+    /* The second kind, what finance paid itself on 650-0120, with Charge owner (finance-payments.ts). */
+    const [spend, finance] = await Promise.all([maintenanceSpend(sb, co.companyId, month), financePayments(sb, co.companyId, month)]);
+    const mayEdit = hasHouzsPerm(c, EDIT_KEY);
+    return c.json({ ...spend, finance, mayChooseJob: mayEdit, mayChargeOwner: mayEdit });
+  } catch (e) { return c.json({ error: 'load_failed', reason: (e as Error).message }, 500); }
 };
 
 type ChooseResult = { ok: true; lineId: string; jobId: string; jobTitle: string } | { ok: false; status: 404 | 409 | 422; error: string; message: string };

@@ -70,6 +70,7 @@ import { checkClaimLinks, checkClaimsOnVoucher, linkClaimsToVoucher, whoOf } fro
 import { copyPapers, toVoucher } from "../../conts/copy-papers";
 import { syncFromVoucherBestEffort } from "../../conts/voucher-sync";
 import { recoveriesOf } from "../../conts/owner-recovery";
+import { carryOwnerCharges, type ChargeMove } from "../../conts/owner-charges-carry";
 import { runScmPgCommand } from '../lib/pg-supabase-transaction';
 import { normalizeCurrency, normalizeExchangeRate, masterRateForCurrency } from '../lib/fx';
 import { todayMyt } from '../lib/my-time';
@@ -1449,6 +1450,19 @@ export const updatePvLinesHandler = async (c: any) => {
       ...(l.unitId ? { unit_id: l.unitId } : {}), ...(l.subDepartmentId ? { sub_department_id: l.subDepartmentId } : {}),
     }));
   }
+  /* What finance charged owners on the entry's lines (Maintenance spend, Paid by finance) moves to the rebuilt lines,
+     so the O2 charges and deductions it made stay as they are (conts/owner-charges-carry.ts). */
+  let chargeMoves: ChargeMove[] = [];
+  if (journalRows && je) {
+    try {
+      const carried = await carryOwnerCharges(sb, je.id, journalRows);
+      if (!carried.ok) return c.json({ error: 'owner_charged', message: carried.message }, 409);
+      journalRows = carried.rows;
+      chargeMoves = carried.moves;
+    } catch (e) {
+      return c.json({ error: 'load_failed', reason: e instanceof Error ? e.message : String(e) }, 500);
+    }
+  }
 
   const written = await runScmPgCommand(c, async (tx) => {
     for (const l of changed) {
@@ -1463,6 +1477,10 @@ export const updatePvLinesHandler = async (c: any) => {
       if (gone.error) return c.json({ error: 'journal_update_failed', reason: gone.error.message }, 500);
       const ins = await tx.from('journal_entry_lines').insert(journalRows);
       if (ins.error) return c.json({ error: 'journal_update_failed', reason: ins.error.message }, 500);
+      for (const m of chargeMoves) {
+        const moved = await tx.from('ledger_owner_charges').update({ line_id: m.to }).eq('line_id', m.from);
+        if (moved.error) return c.json({ error: 'journal_update_failed', reason: moved.error.message }, 500);
+      }
     }
     return c.json({ ok: true });
   });
@@ -1476,7 +1494,9 @@ export const updatePvLinesHandler = async (c: any) => {
     actor: c.get('houzsUser'),
     companyId: pv.company_id ?? null,
     statusSnapshot: pv.status,
-    note: journalRows && je ? `Lines changed; journal ${je.je_no} rewritten in place (same entry and number, bank unchanged)` : 'Lines changed',
+    note: journalRows && je
+      ? `Lines changed; journal ${je.je_no} rewritten in place (same entry and number, bank unchanged)${chargeMoves.length ? '; the owner charges on its lines kept on the rebuilt lines' : ''}`
+      : 'Lines changed',
     fieldChanges: compactChanges(changed.flatMap((l) => {
       const b = before.find((x) => x.line_no === l.line_no)!;
       return LINE_FIELDS.map(([k, label]) => fieldChange(`line${l.line_no}.${label}`, b[k] ?? null, l[k] ?? null));

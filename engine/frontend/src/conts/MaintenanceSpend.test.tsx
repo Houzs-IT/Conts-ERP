@@ -6,7 +6,28 @@ import { MemoryRouter } from "react-router-dom";
 // Maintenance spend (chew, 4 Dec 2026: "我想要一个list 可以看到maintenance task 时spend的价钱"): a month's receipt
 // lines for maintenance jobs or on Maintenance, each with its unit, job, what the owner pays, what, shop, receipt,
 // status, who and amount, in Finance's table ("你可以套用finance 的table"). The job opens in Property OS ("从这里我也要可以
-// 点开task"); a line with no job can be put on one of its unit's jobs ("就放在到时让他们选job").
+// 点开task"); a line with no job can be put on one of its unit's jobs ("就放在到时让他们选job"). Below, what finance paid
+// itself on 650-0120, where finance charges the owners ("2. 我这边直接做付款的", "或者说直接fully cover by owner",
+// "每笔让财务自己选": O2 or Add. ded., O2 first).
+const FINANCE = {
+  account: "650-0120", listedFrom: "2026-11", listed: true, ready: true,
+  rows: [
+    { lineId: "gl-1", date: "2026-11-04", source: "ACJ", docNo: "HPV-2611-082", jeNo: "JE-2611-0191", what: "SERVICE CHARGE NOV26",
+      paidTo: "LAW HUI SHAN", unitId: "u-a4005", unitLabel: "SKYLINE KL A-40-05", amountSen: 38985, reversed: false, requestRecoveries: [],
+      charges: [{ unitId: "u-a4005", unitLabel: "SKYLINE KL A-40-05", amountSen: 38985, placement: "o2", landsIn: "2026-11", setBy: "Fiona", setAt: "2026-12-04T03:00:00Z" }] },
+    { lineId: "gl-2", date: "2026-11-04", source: "ACJ", docNo: "HPV-2611-083", jeNo: "JE-2611-0191", what: "SINKING FUND NOV26",
+      paidTo: "LAW HUI SHAN", unitId: "u-a4005", unitLabel: "SKYLINE KL A-40-05", amountSen: 3899, reversed: false, requestRecoveries: [], charges: [] },
+    { lineId: "gl-3", date: "2026-11-02", source: "ACJ", docNo: "HPV-2611-028", jeNo: "JE-2611-0125", what: "CHEMICAL SERVICING WORK - 5 UNIT",
+      paidTo: "UP YOUR HOME SERVICES SDN BHD", unitId: "u-mk2716", unitLabel: "ARTE MONT KIARA MK2-27-16", amountSen: 60000, reversed: false, requestRecoveries: [], charges: [] },
+    { lineId: "gl-4", date: "2026-11-30", source: "API", docNo: "TC-API-2611-111", jeNo: "JE-2611-0948", what: "TOP UP GAS",
+      paidTo: "SP CRYSTAL COOL ENTERPRISE", unitId: "u-b2203", unitLabel: "M VERTICA B-22-03A", amountSen: 12000, reversed: false,
+      requestRecoveries: [{ unitId: "u-b2203", unitLabel: "M VERTICA B-22-03A", amountSen: 12000, charged: true }], charges: [] },
+    { lineId: "gl-5", date: "2026-11-15", source: "API", docNo: "TC-API-2611-150", jeNo: "JE-2611-0800", what: "SERVICE A/C",
+      paidTo: null, unitId: "u-d1803", unitLabel: "M VERTICA D-18-03", amountSen: 12000, reversed: true, requestRecoveries: [],
+      charges: [{ unitId: "u-d1803", unitLabel: "M VERTICA D-18-03", amountSen: 12000, placement: "deduction", landsIn: "2026-11" }] },
+  ],
+  totals: { lines: 4, amountSen: 114884, chargedSen: 50985 },
+};
 const SPEND = {
   month: "2026-11", from: "2026-11-01", to: "2026-11-30", maintenance: "Maintenance", jobBilling: true, mayChooseJob: true,
   rows: [
@@ -34,13 +55,16 @@ const SPEND = {
     { id: "job-socket", title: "No power at the bedroom socket", reportedOn: "2026-11-26", stage: "open" },
     { id: "job-paint", title: "Repaint the living room wall", reportedOn: "2026-10-02", stage: "done" },
   ] },
+  finance: FINANCE, mayChargeOwner: true,
 };
 let answer: unknown = SPEND;
+let refusal: string | null = null;
 const fetched: Array<{ url: string; init?: RequestInit }> = [];
 vi.mock("../vendor/scm/lib/authed-fetch", () => ({
   authedFetch: vi.fn(async (url: string, init?: RequestInit) => {
     fetched.push({ url, init });
     if (init?.method === "POST") return { ok: true, jobTitle: "No power at the bedroom socket" };
+    if (init?.method === "PUT") { if (refusal) throw new Error(refusal); return { ok: true, charges: [] }; }
     return answer;
   }),
 }));
@@ -50,6 +74,15 @@ let picked: string | null = "job-socket";
 const asked: Array<{ title: string; options: Array<{ value: string; label: string; detail?: string }> }> = [];
 vi.mock("../vendor/scm/components/ChoiceDialog", () => ({
   useChoice: () => async (o: { title: string; options: Array<{ value: string; label: string; detail?: string }> }) => { asked.push(o); return picked; },
+}));
+/* The unit picker, drawn as a plain list. */
+vi.mock("./Pickers", () => ({
+  UnitPicker: ({ value, onChange, ariaLabel }: { value: string | null; onChange: (v: string | null) => void; ariaLabel?: string }) => (
+    <select aria-label={ariaLabel} value={value ?? ""} onChange={(e) => onChange(e.target.value || null)}>
+      <option value="">No unit</option>
+      {["u-a4005", "u-mk2716", "u-b2203", "u-c1513", "u-d1803"].map((u) => <option key={u} value={u}>{u}</option>)}
+    </select>
+  ),
 }));
 /* Finance's table, drawn plainly: each column's cell, and its footer total. */
 vi.mock("../components/DataTable", () => ({
@@ -69,6 +102,7 @@ vi.mock("../components/DataTable", () => ({
 }));
 
 import { MaintenanceSpend, lineCount, ownerPays, statusLabel, type SpendRow } from "./MaintenanceSpend";
+import { checkCharges, senOf } from "./ChargeOwnerDialog";
 
 const draw = () => render(
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -189,5 +223,181 @@ describe("maintenance spend", () => {
     draw();
     expect(await screen.findByRole("status")).toBeTruthy();
     expect(screen.getByText(/only receipts for a job are listed/)).toBeTruthy();
+  });
+});
+
+describe("paid by finance, and Charge owner", () => {
+  /* Finance's payments are on a tab of their own ("在这边做tab， 别做在claim 表下面"). */
+  const openFinance = async () => {
+    const tab = await screen.findByRole("tab", { name: /^Paid by finance/ });
+    if (tab.getAttribute("aria-selected") !== "true") fireEvent.click(tab);
+  };
+  const financeRow = async (docNo: string) => { await openFinance(); return (await screen.findByText(docNo)).closest("tr")!; };
+  const lastPut = () => fetched.filter((f) => f.init?.method === "PUT").at(-1);
+
+  it("reads RM as typed, and checks the charges", () => {
+    expect(senOf("389.85")).toBe(38985);
+    expect(senOf("1,234.5")).toBe(123450);
+    expect(senOf("RM 20")).toBe(2000);
+    expect(senOf("0.29")).toBe(29);
+    expect(senOf("1.234")).toBeNull();
+    expect(senOf("abc")).toBeNull();
+    const ok = checkCharges([{ unitId: "u-1", amount: "400", placement: "o2" }, { unitId: "u-2", amount: "200.00", placement: "deduction" }], 60000);
+    expect(ok).toEqual({ charges: [{ unitId: "u-1", amountSen: 40000, placement: "o2" }, { unitId: "u-2", amountSen: 20000, placement: "deduction" }], totalSen: 60000, problem: null });
+    expect(checkCharges([{ unitId: "u-1", amount: "600.01", placement: "o2" }], 60000).problem).toBe("The owners pay no more than the payment, RM 600.00.");
+    expect(checkCharges([{ unitId: null, amount: "1", placement: "o2" }], 60000).problem).toBe("Choose the unit for each line.");
+    expect(checkCharges([{ unitId: "u-1", amount: "0", placement: "o2" }], 60000).problem).toContain("more than RM 0.00");
+    expect(checkCharges([{ unitId: "u-1", amount: "1", placement: "o2" }, { unitId: "u-1", amount: "2", placement: "o2" }], 60000).problem).toContain("Each unit once");
+    expect(checkCharges([{ unitId: "u-2", amount: "1", placement: "o2" }], 60000, new Map([["u-2", "B-22-03A"]])).problem).toContain("B-22-03A's owner already pays");
+    expect(checkCharges([], 60000)).toEqual({ charges: [], totalSen: 0, problem: null });
+  });
+
+  it("is a tab of its own: Staff claims first, Paid by finance beside it", async () => {
+    answer = SPEND;
+    draw();
+    const claims = await screen.findByRole("tab", { name: /^Staff claims/ });
+    const paid = screen.getByRole("tab", { name: /^Paid by finance/ });
+    expect(claims.getAttribute("aria-selected")).toBe("true");
+    expect(paid.getAttribute("aria-selected")).toBe("false");
+    await waitFor(() => expect(paid.textContent).toContain("Paid by finance · 4"));
+    expect(claims.textContent).toContain(`Staff claims · ${SPEND.totals.lines}`);
+    expect(screen.getByRole("table", { name: "Receipt lines" })).toBeTruthy();
+    expect(screen.queryByRole("table", { name: "Finance's payments" })).toBeNull();
+    expect(screen.getByRole("group", { name: "Spent" })).toBeTruthy();
+    fireEvent.click(paid);
+    expect(await screen.findByRole("table", { name: "Finance's payments" })).toBeTruthy();
+    expect(paid.getAttribute("aria-selected")).toBe("true");
+    expect(screen.queryByRole("table", { name: "Receipt lines" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Spent" })).toBeNull();
+    expect(screen.getByText(/What finance paid itself on 650-0120, one line per ledger line/)).toBeTruthy();
+    fireEvent.click(claims);
+    expect(await screen.findByRole("table", { name: "Receipt lines" })).toBeTruthy();
+  });
+
+  it("lists finance's payments with what each owner is charged, and where it went", async () => {
+    answer = SPEND;
+    draw();
+    const service = await financeRow("HPV-2611-082");
+    expect(service.textContent).toContain("AutoCount · JE-2611-0191");
+    expect(cell(service, "paidTo").textContent).toBe("LAW HUI SHAN");
+    expect(cell(service, "owner").textContent).toContain("389.85");
+    expect(cell(service, "owner").textContent).toContain("SKYLINE KL A-40-05 · 389.85 · O2 · November 2026");
+    expect(within(service).getByRole("button", { name: "Change" })).toBeTruthy();
+    expect(within(await financeRow("HPV-2611-083")).getByRole("button", { name: "Charge owner" })).toBeTruthy();
+    expect(cell(await financeRow("HPV-2611-083"), "owner").textContent).toContain("Not charged");
+    const gas = await financeRow("TC-API-2611-111");
+    expect(cell(gas, "owner").textContent).toContain("M VERTICA B-22-03A · 120.00 · paid back on the payment request");
+    const reversed = await financeRow("TC-API-2611-150");
+    expect(reversed.textContent).toContain("Reversed in the ledger");
+    expect(within(reversed).getByRole("button", { name: "Remove charge" })).toBeTruthy();
+    const table = screen.getByRole("table", { name: "Finance's payments" });
+    /* The total leaves out the reversed payment; what owners are charged counts every charge still there. */
+    expect(table.querySelector('[data-row="total"]')!.textContent).toContain("1,148.84");
+    expect(table.querySelector('[data-row="total"]')!.textContent).toContain("509.85");
+    const paid = screen.getByRole("group", { name: "Paid by finance" });
+    expect(within(paid).getByText("1,148.84")).toBeTruthy();
+    expect(paid.textContent).toContain("4 payments");
+    const charged = screen.getByRole("group", { name: "Charged to owners" });
+    expect(within(charged).getByText("509.85")).toBeTruthy();
+    expect(charged.textContent).toContain("2 payments");
+    /* Not charged: neither charged here nor paid back on its payment request, and not reversed. */
+    const notCharged = screen.getByRole("group", { name: "Not charged" });
+    expect(within(notCharged).getByText("638.99")).toBeTruthy();
+    expect(notCharged.textContent).toContain("2 payments");
+  });
+
+  it("Owner pays all: the whole payment on its unit, as O2", async () => {
+    answer = SPEND;
+    fetched.length = 0;
+    draw();
+    fireEvent.click(within(await financeRow("HPV-2611-083")).getByRole("button", { name: "Charge owner" }));
+    const dialog = await screen.findByRole("dialog", { name: "Charge owner" });
+    expect(dialog.textContent).toContain("Charge owner: HPV-2611-083, RM 38.99");
+    expect((within(dialog).getByLabelText("On the owner's statement, line 1") as HTMLSelectElement).value).toBe("o2");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Owner pays all (RM 38.99)" }));
+    expect(within(dialog).getByLabelText("Owners pay").textContent).toContain("Owners pay RM 38.99 of RM 38.99");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(lastPut()).toBeTruthy());
+    expect(lastPut()!.url).toBe("/accounting/reports/maintenance-spend/finance-lines/gl-2/charges");
+    expect(JSON.parse(String(lastPut()!.init!.body))).toEqual({ charges: [{ unitId: "u-a4005", amountSen: 3899, placement: "o2" }] });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Charge owner" })).toBeNull());
+  });
+
+  it("splits one payment between units, each O2 or Add. ded., and no more than the payment", async () => {
+    answer = SPEND;
+    fetched.length = 0;
+    draw();
+    fireEvent.click(within(await financeRow("HPV-2611-028")).getByRole("button", { name: "Charge owner" }));
+    const dialog = await screen.findByRole("dialog", { name: "Charge owner" });
+    expect(dialog.textContent).toContain("November 2026");
+    fireEvent.change(within(dialog).getByLabelText("Owner pays (RM), line 1"), { target: { value: "400" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add a unit" }));
+    fireEvent.change(within(dialog).getByLabelText("Unit 2"), { target: { value: "u-c1513" } });
+    fireEvent.change(within(dialog).getByLabelText("Owner pays (RM), line 2"), { target: { value: "300.00" } });
+    expect(within(dialog).getByRole("alert").textContent).toBe("The owners pay no more than the payment, RM 600.00.");
+    expect((within(dialog).getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(within(dialog).getByLabelText("Owner pays (RM), line 2"), { target: { value: "150.50" } });
+    fireEvent.change(within(dialog).getByLabelText("On the owner's statement, line 2"), { target: { value: "deduction" } });
+    expect(within(dialog).getByLabelText("Owners pay").textContent).toContain("Owners pay RM 550.50 of RM 600.00; the company bears RM 49.50.");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(lastPut()).toBeTruthy());
+    expect(JSON.parse(String(lastPut()!.init!.body))).toEqual({ charges: [
+      { unitId: "u-mk2716", amountSen: 40000, placement: "o2" }, { unitId: "u-c1513", amountSen: 15050, placement: "deduction" },
+    ] });
+  });
+
+  it("does not charge an owner who pays the request back, and shows the database's refusal", async () => {
+    answer = SPEND;
+    fetched.length = 0;
+    draw();
+    fireEvent.click(within(await financeRow("TC-API-2611-111")).getByRole("button", { name: "Charge owner" }));
+    let dialog = await screen.findByRole("dialog", { name: "Charge owner" });
+    expect(dialog.textContent).toContain("already has M VERTICA B-22-03A (RM 120.00) pay it back");
+    fireEvent.change(within(dialog).getByLabelText("Owner pays (RM), line 1"), { target: { value: "10" } });
+    expect(within(dialog).getByRole("alert").textContent).toContain("M VERTICA B-22-03A's owner already pays this back");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    refusal = "The O2 charge is on a closed owner statement or kept by a lock, so it stays. Change it on the owner's statement.";
+    fireEvent.click(within(await financeRow("HPV-2611-082")).getByRole("button", { name: "Change" }));
+    dialog = await screen.findByRole("dialog", { name: "Charge owner" });
+    expect((within(dialog).getByLabelText("Owner pays (RM), line 1") as HTMLInputElement).value).toBe("389.85");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove line 1" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove the charges" }));
+    await waitFor(() => expect(within(dialog).getByRole("alert").textContent).toBe(refusal));
+    expect(JSON.parse(String(lastPut()!.init!.body))).toEqual({ charges: [] });
+    refusal = null;
+  });
+
+  it("a reversed payment's charge is removed", async () => {
+    answer = SPEND;
+    fetched.length = 0;
+    draw();
+    fireEvent.click(within(await financeRow("TC-API-2611-150")).getByRole("button", { name: "Remove charge" }));
+    const dialog = await screen.findByRole("dialog", { name: "Charge owner" });
+    expect(dialog.textContent).toContain("reversed in the ledger");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove the charges" }));
+    await waitFor(() => expect(lastPut()).toBeTruthy());
+    expect(lastPut()!.url).toBe("/accounting/reports/maintenance-spend/finance-lines/gl-5/charges");
+    expect(JSON.parse(String(lastPut()!.init!.body))).toEqual({ charges: [] });
+  });
+
+  it("a viewer, or before the database update, sees no Charge owner", async () => {
+    answer = { ...SPEND, mayChargeOwner: false };
+    const { unmount } = draw();
+    expect(within(await financeRow("HPV-2611-083")).queryByRole("button", { name: "Charge owner" })).toBeNull();
+    unmount();
+    answer = { ...SPEND, finance: { ...FINANCE, ready: false } };
+    draw();
+    expect(within(await financeRow("HPV-2611-083")).queryByRole("button", { name: "Charge owner" })).toBeNull();
+    expect(screen.getByText(/cannot be charged here yet/)).toBeTruthy();
+  });
+
+  it("before November 2026, says where those were settled", async () => {
+    answer = { ...SPEND, finance: { ...FINANCE, listed: false, rows: [], totals: { lines: 0, amountSen: 0, chargedSen: 0 } } };
+    draw();
+    await openFinance();
+    expect(await screen.findByText(/Listed from November 2026/)).toBeTruthy();
+    expect(screen.queryByRole("table", { name: "Finance's payments" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Paid by finance" })).toBeNull();
+    expect(screen.getByRole("tab", { name: /^Paid by finance/ }).textContent).toBe("Paid by finance");
   });
 });
