@@ -9,7 +9,8 @@
 // A line with no job can be put on one of its unit's jobs here ("就放在到时让他们选job").
 // A second tab, Paid by finance: what finance paid itself on 650-0120, where finance charges the owners ("2. 我这边直接做
 // 付款的", "那边他们会计算要 charge 多少，或者说直接fully cover by owner"; ChargeOwnerDialog.tsx). A tab of its own, not
-// under the claims ("在这边做tab， 别做在claim 表下面").
+// under the claims ("在这边做tab， 别做在claim 表下面"). One line a payment, with a word for where it stands with the
+// owners; a double-click opens it, where the owners are charged ("做好看整齐，要可以双击点开").
 import { useMemo, useState, type CSSProperties } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PageHeader } from "../components/Layout";
@@ -20,7 +21,9 @@ import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 import { useChoice } from "../vendor/scm/components/ChoiceDialog";
 import { fmtSenPlain } from "../vendor/shared/format";
 import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
-import { ChargeOwnerDialog, PLACEMENT_SHORT, SOURCE, type FinanceRow } from "./ChargeOwnerDialog";
+import {
+  CHARGE_STATE, ChargeBadge, ChargeOwnerDialog, PLACEMENT_SHORT, SOURCE, chargeState, chargedOf, type FinanceRow,
+} from "./ChargeOwnerDialog";
 import { FileButtons } from "./ClaimsParts";
 import { RECEIPT_STATUS, financeReceiptFileUrl } from "./claimsQueries";
 import { monthName, shiftMonth } from "./CleaningPnl";
@@ -129,31 +132,29 @@ function JobCell({ r, choices, mayChoose, onChoose, busy }: {
   );
 }
 
-/** What a payment's owners are charged, in sen. */
-export const chargedOf = (r: FinanceRow): number => r.charges.reduce((n, c) => n + c.amountSen, 0);
 export const paymentCount = (n: number): string => `${n} ${n === 1 ? "payment" : "payments"}`;
+/** Each owner charged for a payment, in full: the unit, the amount, O2 or Add. ded., and the statement month. */
+export const chargesText = (r: FinanceRow): string => r.charges
+  .map((c) => `${c.unitLabel ?? "A unit"} · ${fmtSenPlain(c.amountSen)} · ${PLACEMENT_SHORT[c.placement]}${c.landsIn ? ` · ${monthName(c.landsIn)}` : ""}`)
+  .join("; ");
 
-function FinanceOwnerCell({ r, may, onCharge }: { r: FinanceRow; may: boolean; onCharge: (r: FinanceRow) => void }) {
+/** A statement month, short: "Nov 2026". */
+const shortMonth = (m: string): string =>
+  new Date(`${m}-01T00:00:00Z`).toLocaleDateString("en-MY", { month: "short", year: "numeric", timeZone: "UTC" });
+
+/** What the owners pay, and under it, briefly, where it went; the whole of it on hover and in the payment. */
+function FinanceOwnerCell({ r }: { r: FinanceRow }) {
   const total = chargedOf(r);
+  const one = r.charges.length === 1 ? r.charges[0]! : null;
+  const places = [...new Set(r.charges.map((c) => c.placement))];
+  const where = one ? [PLACEMENT_SHORT[one.placement], one.landsIn ? shortMonth(one.landsIn) : null].filter(Boolean).join(" · ")
+    : r.charges.length > 1 ? `${r.charges.length} units${places.length === 1 ? ` · ${PLACEMENT_SHORT[places[0]!]}` : ""}` : null;
+  const requested = r.requestRecoveries.reduce((n, x) => n + x.amountSen, 0);
   return (
-    <span style={{ ...stack, alignItems: "flex-end" }}>
+    <span style={{ ...stack, alignItems: "flex-end" }} title={chargesText(r) || undefined}>
       {total > 0 ? <span style={{ ...num, fontWeight: 600 }}>{fmtSenPlain(total)}</span> : dash}
-      {r.charges.map((c) => (
-        <span key={c.unitId} style={{ ...small, textAlign: "right" }}>
-          {`${c.unitLabel ?? "A unit"} · ${fmtSenPlain(c.amountSen)} · ${PLACEMENT_SHORT[c.placement]}${c.landsIn ? ` · ${monthName(c.landsIn)}` : ""}`}
-        </span>
-      ))}
-      {r.requestRecoveries.map((x) => (
-        <span key={`request-${x.unitId}`} style={{ ...small, textAlign: "right" }}>
-          {`${x.unitLabel ?? "A unit"} · ${fmtSenPlain(x.amountSen)} · paid back on the payment request`}
-        </span>
-      ))}
-      {total === 0 && r.requestRecoveries.length === 0 && <span style={small}>Not charged</span>}
-      {may && (r.reversed ? r.charges.length > 0 : true) && (
-        <button type="button" style={{ ...button, fontSize: "var(--fs-12)" }} onClick={(e) => { e.stopPropagation(); onCharge(r); }}>
-          {r.reversed ? "Remove charge" : r.charges.length ? "Change" : "Charge owner"}
-        </button>
-      )}
+      {where && <span style={{ ...small, whiteSpace: "nowrap" }}>{where}</span>}
+      {total === 0 && requested > 0 && <span style={{ ...small, whiteSpace: "nowrap" }}>{`${fmtSenPlain(requested)} on the request`}</span>}
     </span>
   );
 }
@@ -266,35 +267,44 @@ export function MaintenanceSpend() {
   ], [choices, mayChoose, link.isPending]);
 
   const financeColumns = useMemo<Column<FinanceRow>[]>(() => [
-    { key: "date", label: "Date", render: (r) => <span style={num}>{r.date}</span>, getValue: (r) => r.date, filterType: "date", dateValue: (r) => r.date },
+    { key: "date", label: "Date", width: "100px", render: (r) => <span style={num}>{r.date}</span>, getValue: (r) => r.date, filterType: "date", dateValue: (r) => r.date },
     {
-      key: "payment", label: "Payment",
+      key: "payment", label: "Payment", width: "185px",
       render: (r) => (
         <span style={stack}>
           <span style={{ fontFamily: "var(--font-mono)", whiteSpace: "nowrap" }}>{r.docNo}</span>
           <span style={{ ...small, whiteSpace: "nowrap" }}>{`${SOURCE[r.source]} · ${r.jeNo}`}</span>
-          {r.reversed && <span style={{ ...small, color: "var(--c-error)" }}>Reversed in the ledger</span>}
         </span>
       ),
       getValue: (r) => r.docNo, searchValue: (r) => `${r.docNo} ${r.jeNo} ${SOURCE[r.source]}`,
     },
-    { key: "unit", label: "Unit", render: (r) => (r.unitLabel ? <span style={{ whiteSpace: "nowrap", fontWeight: 600 }}>{r.unitLabel}</span> : dash), getValue: (r) => r.unitLabel ?? "" },
-    { key: "what", label: "What", width: "240px", render: (r) => r.what ?? dash, getValue: (r) => r.what ?? "" },
-    { key: "paidTo", label: "Paid to", render: (r) => r.paidTo ?? dash, getValue: (r) => r.paidTo ?? "" },
+    { key: "unit", label: "Unit", width: "225px", render: (r) => (r.unitLabel ? <span style={{ whiteSpace: "nowrap", fontWeight: 600 }}>{r.unitLabel}</span> : dash), getValue: (r) => r.unitLabel ?? "" },
+    { key: "what", label: "What", width: "215px", render: (r) => r.what ?? dash, getValue: (r) => r.what ?? "" },
+    { key: "paidTo", label: "Paid to", width: "180px", render: (r) => r.paidTo ?? dash, getValue: (r) => r.paidTo ?? "" },
     {
-      key: "owner", label: "Owner pays (RM)", align: "right",
-      description: "What finance charged the owners of this payment, by unit: O2 (the owner's alone, after the split) or Add. ded. (shared, before the split), and the statement month it went on.",
-      render: (r) => <FinanceOwnerCell r={r} may={mayCharge} onCharge={setCharging} />,
+      key: "status", label: "Status", width: "118px",
+      description: "Not charged; Charged (the owners pay all of it); Part charged (the company bears the rest); On the request (an owner pays it back on its payment request); Reversed (reversed in the ledger: remove its charges).",
+      render: (r) => <ChargeBadge row={r} />,
+      getValue: (r) => CHARGE_STATE[chargeState(r)].label,
+    },
+    {
+      key: "owner", label: "Owner pays (RM)", align: "right", width: "160px",
+      description: "What finance charged the owners of this payment: O2 (the owner's alone, after the split) or Add. ded. (shared, before the split), and the statement month it went on.",
+      render: (r) => <FinanceOwnerCell r={r} />,
       getValue: (r) => chargedOf(r), sortValue: (r) => chargedOf(r),
       exportValue: (r) => chargedOf(r) / 100, exportFormat: "money", total: (rs) => <span style={num}>{fmtSenPlain(rs.reduce((n, r) => n + chargedOf(r), 0))}</span>,
     },
+    { key: "chargedTo", label: "Charged to", defaultHidden: true, render: (r) => chargesText(r) || dash, getValue: (r) => chargesText(r) },
     {
-      key: "amount", label: "Amount (RM)", align: "right",
+      key: "amount", label: "Amount (RM)", align: "right", width: "115px",
       render: (r) => <span style={{ ...num, fontWeight: 600, textDecoration: r.reversed ? "line-through" : undefined }}>{fmtSenPlain(r.amountSen)}</span>,
       getValue: (r) => r.amountSen, exportValue: (r) => r.amountSen / 100, exportFormat: "money",
       total: (rs) => <span style={num}>{fmtSenPlain(rs.filter((r) => !r.reversed).reduce((n, r) => n + r.amountSen, 0))}</span>,
     },
-  ], [mayCharge]);
+  ], []);
+  /* Why the payment opens without the editing, for anyone who may not charge owners. */
+  const whyNot = !finance?.ready ? "Owners cannot be charged here yet: the database update for it is not in."
+    : d?.mayChargeOwner ? null : "Charging owners needs the right to write payment vouchers.";
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -303,7 +313,7 @@ export function MaintenanceSpend() {
         title="Maintenance spend"
         description={tab === "claims"
           ? `${monthName(month)}. What staff spent on maintenance, one line per receipt line, by the day on the receipt.`
-          : `${monthName(month)}. What finance paid itself on ${finance?.account ?? "650-0120"}, one line per ledger line, by the day in the ledger.`}
+          : `${monthName(month)}. What finance paid itself on ${finance?.account ?? "650-0120"}, one line per ledger line, by the day in the ledger. Double-click a payment to open it and charge its owners.`}
         actions={(
           <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
             <button type="button" style={button} aria-label="Previous month" onClick={() => setMonth((m) => shiftMonth(m, -1))}>‹</button>
@@ -385,15 +395,17 @@ export function MaintenanceSpend() {
               error={q.isError ? "The list did not load." : null}
               emptyLabel={`No payments on ${finance?.account ?? "650-0120"} for ${monthName(month)}.`}
               getRowKey={(r) => r.lineId}
+              onRowDoubleClick={setCharging}
               clientSearch={{ placeholder: "Unit, payment, what or who was paid" }}
             />
           )}
           <p style={note}>
             What finance paid itself on {finance?.account ?? "650-0120"} (upkeep and maintenance of the homestay premises): payment
             vouchers, AP invoices and AutoCount payments, by the day in the ledger. A voucher that pays a staff claim is under
-            Staff claims, with its claim. Charge owner puts what each unit's owner pays on the owner's statement: O2, the
-            owner's alone after the split, or Add. ded., shared before the split. It goes on the statement for the payment's
-            month, or on the next month not yet final. Nothing is charged until it is saved.
+            Staff claims, with its claim. Double-click a payment to open it: there finance puts what each unit's owner pays
+            on the owner's statement, O2, the owner's alone after the split, or Add. ded., shared before the split. It goes
+            on the statement for the payment's month, or on the next month not yet final. Nothing is charged until it is
+            saved.
           </p>
         </div>
       )}
@@ -402,6 +414,8 @@ export function MaintenanceSpend() {
         <ChargeOwnerDialog
           key={charging.lineId}
           row={charging}
+          may={mayCharge}
+          whyNot={whyNot}
           onClose={() => setCharging(null)}
           onSaved={() => { setCharging(null); void qc.invalidateQueries({ queryKey: ["conts-maintenance-spend"] }); }}
         />
