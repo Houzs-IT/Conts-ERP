@@ -1,3 +1,11 @@
+-- APPLIED to production on 4 Dec 2026 (00:23 Malaysian time) as migration 0433 (migrate-production.yml, --only=0433).
+-- Kept here, not in migrations-pg: a one-off fix of production rows; public.pos_migrations keeps its row.
+-- Checked after: A-31-05 has four finished turnovers, turnover-0433-*, on 1, 10, 12 and 15 Nov 2026, RM 80.00 to the
+-- owner and RM 70.00 to the cleaner each, no cleaner named. Each of the four 0432 charges is linked to its job and is
+-- still RM 80.00, deducted in November, not rolled; the unit's November owner cleaning is still RM 320.00.
+-- public.conts_cleaning_jobs shows each job with its owner charge; Cleaning > Pay by unit shows A-31-05 with 4 Basic
+-- cleaning jobs in November (725 in all); the unit's November Costs card lists no clean to charge.
+--
 -- 0433_a3105_nov_cleans_jobs: give ASTRUM A-31-05's four November 2026 cleans their cleaning jobs, done with no cleaner
 -- named, so the cleaner's pay counts. chew, 3 Dec 2026: "还是要算，就当unassign to person".
 --

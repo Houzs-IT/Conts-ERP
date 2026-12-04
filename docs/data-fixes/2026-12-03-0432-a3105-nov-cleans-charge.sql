@@ -1,3 +1,9 @@
+-- APPLIED to production on 3 Dec 2026 as migration 0432 (migrate-production.yml, --only=0432). Kept here, not in
+-- migrations-pg: a one-off fix of production rows; public.pos_migrations keeps its row. Checked after: A-31-05 has four
+-- owner charges, Basic clean RM 80.00 each, dated 1, 10, 12 and 15 Nov 2026, deducted in November, not rolled, each
+-- referenced by its stay's booking code; its November Cleaning on the Unit report is RM 320.00 (it was 0); its 1 Dec
+-- clean keeps its own December charge. 0433 (4 Dec 2026) later gave the four cleans their jobs and linked each charge.
+--
 -- 0432_a3105_nov_cleans_charge: charge the owner of ASTRUM A-31-05 for the four cleans of November 2026, never charged.
 -- chew, 3 Dec 2026: the cleans were done ("有做，要补收").
 --
