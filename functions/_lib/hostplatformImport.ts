@@ -420,12 +420,24 @@ export function mapReservations(rows: Row[], today: string): ReservationPlan {
 /** 'Trion KL (2) The Conts' -> 'Trion KL': HostPlatform lists Trion KL as two properties, Property OS keeps one building. */
 export const apiBuildingName = (property: unknown) => buildingName(property).replace(/\s*\(\d+\)$/, '');
 
+/** The SST Booking.com charges the guest and pays out to us with the stay, in sen. The CSV export carries it; the API
+ *  leaves it out, so the Unit report showed less than Booking.com transferred (chew, 4 Dec 2026, on B-16-05 (B) and
+ *  B-33-02 in November 2026). Booking.com works it out as 8% of the price (the accommodation with Booking.com's fee)
+ *  less a part it does not tax: RM 80 a stay, RM 100 at Uno. That gives, to the sen, the SST of every Booking.com stay
+ *  in the CSV exports of September and October 2026 (Trion KL, CONTINEW, ARTE MONT KIARA and RC at RM 80, Uno at
+ *  RM 100) and Booking.com's payouts for the November stays chew checked. */
+export function bookingComSst(priceSen: number, building: string): number {
+  const untaxed = building.trim().toUpperCase() === 'UNO' ? 10_000 : 8_000;
+  return Math.max(0, Math.round((priceSen - untaxed) * 8 / 100));
+}
+
 /** HostPlatform API reservations as a reservation plan, the same shape mapReservations makes from the CSV export, so
  *  importReservations writes both. The API has no booking type: a HostPlatform booking without guest details is a
  *  block (an owner stay when its remarks say so), any other is direct. Money is only used for bookings Property OS
  *  does not have yet (importReservations with source 'api' leaves existing money alone): the API carries no taxes,
  *  deposits or payment received. Airbnb's and Booking.com's room amount is net of the site's fee, so the fee goes on top
- *  (as mapReservations). */
+ *  (as mapReservations); a Booking.com booking's SST is worked out (bookingComSst) and goes on top too, as the CSV
+ *  export has it. */
 export function mapApiReservations(list: HpReservation[], today: string): ReservationPlan {
   const errors: RowError[] = [], guests = new Map<string, GuestIn>(), reservations: ReservationIn[] = [], codes = new Set<string>();
   list.forEach((r, i) => {
@@ -452,16 +464,17 @@ export function mapApiReservations(list: HpReservation[], today: string): Reserv
     const extras = [nonNeg(price.extra_guest_fee), ...Object.values(r.service_fees ?? {}).map(nonNeg)].filter((x): x is number => x !== null);
     const extra = extras.length ? extras.reduce((a, b) => a + b, 0) : null;
     const base = room + (cleaning ?? 0) + (extra ?? 0);
+    const sst = channel === 'booking_com' ? bookingComSst(base + fee, building) : null;
     const remarks = opt(r.remarks);
     reservations.push({
       id: `hp-res-${code}`, row: i + 1, code, building, unitNumber, channel, state, externalRef: ota ?? code, checkIn, checkOut,
-      guestsCount: Math.max(1, Math.round(num(g?.number_of_pax) ?? 1)), gross: channel === 'airbnb' || channel === 'booking_com' ? base + fee : base, fee, collected: 0,
+      guestsCount: Math.max(1, Math.round(num(g?.number_of_pax) ?? 1)), gross: channel === 'airbnb' || channel === 'booking_com' ? base + fee + (sst ?? 0) : base, fee, collected: 0,
       currency: (opt(price.currency) ?? 'MYR').toUpperCase().slice(0, 3),
       notes: `Imported from the HostPlatform API (${code})${remarks && channel !== 'airbnb' && channel !== 'booking_com' && channel !== 'agoda' ? ` · ${remarks.slice(0, 200)}` : ''}`,
       createdAt: opt(r.created_at) && !Number.isNaN(Date.parse(String(r.created_at))) ? new Date(String(r.created_at)).toISOString() : null,
       guestId: gid, sizeSqft: null,
       money: {
-        room_revenue: room, guest_cleaning_fee: cleaning, extra_fees: extra, sst_amount: null, tourism_tax: null, ota_tax: null,
+        room_revenue: room, guest_cleaning_fee: cleaning, extra_fees: extra, sst_amount: sst, tourism_tax: null, ota_tax: null,
         deposit_collected: null, deposit_refunded: null, payment_method: null, rate_plan: null, guest_nationality: null,
       },
     });
