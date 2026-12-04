@@ -63,7 +63,8 @@ const headStyle: CSSProperties = { ...thStyle, padding: "8px 6px", fontSize: 11.
 
 const COLUMN_HEAD: Record<PoColumn, { label: string; title?: string; right?: boolean }> = {
   sku: { label: "SKU" }, desc: { label: "Description" }, variants: { label: "Variants" }, qty: { label: "Qty", right: true }, amount: { label: "Amount", right: true },
-  orderOn: { label: "Processing", title: "Processing date: when to place the order" }, deliverOn: { label: "Delivery", title: "Delivery date" },
+  /* Starting and Ending on the project, not Processing and Delivery (owner, 2 Dec 2026). */
+  orderOn: { label: "Starting", title: "Starting date" }, deliverOn: { label: "Ending", title: "Ending date" },
   supplier: { label: "Supplier", title: "Who the line is bought from; MRP and Create PO start from it" }, warehouse: { label: "Receive at", title: "The warehouse the goods are received at; MRP and the PO follow it" },
   stock: { label: "Stock", title: "Same verdict as the sales order page" }, po: { label: "PO" }, gr: { label: "GR" }, do: { label: "DO" },
 };
@@ -234,9 +235,19 @@ export function BetaPoTab(p: BetaTabProps): ReactElement {
     vo.reload();
   };
 
+  /* Starting and Ending go together, both or neither (owner, 2 Dec 2026): setting one on a line without the other gives
+     it the same date to adjust, and clearing one clears the other. */
   const saveDate = async (l: ManagedLine, which: PlanDate, value: string): Promise<void> => {
-    const dates = lineDates(l);
+    const other: PlanDate = which === "orderOn" ? "deliverOn" : "orderOn";
+    const had = lineDates(l)[other] ?? null;
     const v = value || null;
+    if (!(await saveOneDate(l, which, v))) return;
+    if ((v ? !had : had) && dateSettable(l, other, d.plansReady)) await saveOneDate(withDate(l, which, v), other, v);
+    q.reload();
+  };
+
+  const saveOneDate = async (l: ManagedLine, which: PlanDate, v: string | null): Promise<boolean> => {
+    const dates = lineDates(l);
     setBusyKey(`${l.id}:${which}`);
     try {
       if (which === "deliverOn" && dates.fromPo) {
@@ -246,26 +257,39 @@ export function BetaPoTab(p: BetaTabProps): ReactElement {
         await linesApi.savePlan(p.projectId, l.id, { [which]: v });
         patchLines(new Set([l.id]), (x) => withDate(x, which, v));
       }
-      q.reload();
+      return true;
     } catch (e) {
       p.onError(refusalText(e));
+      return false;
     } finally {
       setBusyKey(null);
     }
   };
 
-  /** One date for every line of a band, through each line's own save path; a refusal on one line does not stop the rest. */
+  /** One date for every line of a band, and the other date on the lines that lack it (or had it, when clearing). */
   const saveGroupDate = async (key: string, label: string, group: readonly ManagedLine[], which: PlanDate, value: string): Promise<void> => {
+    const other: PlanDate = which === "orderOn" ? "deliverOn" : "orderOn";
+    const v = value || null;
+    const partners = group.filter((l) => (v ? !lineDates(l)[other] : !!lineDates(l)[other]) && dateSettable(l, other, d.plansReady));
+    // One refresh after both saves: a refresh between them answered with the first date only (2 Dec 2026).
+    const first = await saveGroupOneDate(key, label, group, which, value);
+    const second = partners.length ? await saveGroupOneDate(key, label, partners.map((l) => withDate(l, which, v)), other, value) : null;
+    const said = [first, second].filter((x): x is { ok: boolean; text: string } => x !== null);
+    if (said.length === 0) return;
+    const text = said.map((x) => x.text).join(" ");
+    if (said.every((x) => x.ok)) p.onDone(text);
+    else { q.reload(); p.onError(text); }
+  };
+
+  /** One date for every line of a band, through each line's own save path; a refusal on one line does not stop the rest. */
+  const saveGroupOneDate = async (key: string, label: string, group: readonly ManagedLine[], which: PlanDate, value: string): Promise<{ ok: boolean; text: string } | null> => {
     const v = value || null;
     const targets = groupDateTargets(group, which, v, d.plansReady);
     // Lines whose date cannot move from here, and differ from the new one: named in the result with the reason.
     const fixed = group.filter((l) => !dateSettable(l, which, d.plansReady) && (lineDates(l)[which] ?? null) !== v);
-    const what = which === "orderOn" ? "Processing date" : "Delivery date";
+    const what = which === "orderOn" ? "Starting date" : "Ending date";
     const fixedText = fixed.length ? ` Not changed here: ${fixed.map((l) => `${l.itemCode} (${dateFixedReason(l, which, d.plansReady)})`).join("; ")}.` : "";
-    if (targets.length === 0) {
-      if (fixed.length) p.onError(`${what} of ${label} not changed.${fixedText}`);
-      return;
-    }
+    if (targets.length === 0) return fixed.length ? { ok: false, text: `${what} of ${label} not changed.${fixedText}` } : null;
     setBusyKey(`group:${key}:${which}`);
     const refusedLines: string[] = [];
     const saved = new Set<string>();
@@ -301,13 +325,10 @@ export function BetaPoTab(p: BetaTabProps): ReactElement {
     await Promise.all([worker(), worker()]);
     setBusyKey(null);
     const done = saved.size;
-    // onDone refreshes every Beta query, this list included.
-    if (refusedLines.length === 0 && fixed.length === 0) p.onDone(`${what} ${v ? dayMonthYear(v) : "cleared"} on ${done} line${done === 1 ? "" : "s"} of ${label}.`);
-    else {
-      q.reload();
-      const refusedText = refusedLines.length ? ` Not set on ${refusedLines.join(", ")}: ${firstReason}` : "";
-      p.onError(`${what} ${v ? dayMonthYear(v) : "cleared"} on ${done} of ${group.length} lines of ${label}.${refusedText}${fixedText}`);
-    }
+    // The caller says it once both dates are saved; onDone refreshes every Beta query, this list included.
+    if (refusedLines.length === 0 && fixed.length === 0) return { ok: true, text: `${what} ${v ? dayMonthYear(v) : "cleared"} on ${done} line${done === 1 ? "" : "s"} of ${label}.` };
+    const refusedText = refusedLines.length ? ` Not set on ${refusedLines.join(", ")}: ${firstReason}` : "";
+    return { ok: false, text: `${what} ${v ? dayMonthYear(v) : "cleared"} on ${done} of ${group.length} lines of ${label}.${refusedText}${fixedText}` };
   };
 
 
@@ -378,7 +399,7 @@ export function BetaPoTab(p: BetaTabProps): ReactElement {
         <div aria-hidden="true" style={{
           position: "fixed", left: ghostAt.x + 14, top: ghostAt.y - 14, zIndex: 1000, pointerEvents: "none",
           background: BETA.surface, border: `1px solid ${BETA.accent}`, borderRadius: 8, padding: "6px 10px",
-          boxShadow: "0 6px 18px rgba(0,0,0,.18)", fontSize: 13, fontWeight: 600, color: BETA.accentInk, maxWidth: 320,
+          boxShadow: BETA.shadowPop, fontSize: 13, fontWeight: 600, color: BETA.accentInk, maxWidth: 320,
           whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", display: "flex", alignItems: "center", gap: 6,
         }}>
           <GripVertical size={14} aria-hidden="true" />{dragItem.label}
@@ -484,7 +505,8 @@ export function BetaPoTab(p: BetaTabProps): ReactElement {
                         dates={bandDates(c.key, c.label, catLines)} drag={dragProps("cat", c.key, "", tree.map((x) => x.key), c.label)} />,
                       ...(open ? c.subs.flatMap((sub) => [
                         ...(view === "category" && sub.label
-                          ? [<SubRow key={`sub:${sub.key}`} label={sub.label} count={sub.items.length} span={columns.length} band={band} drag={dragProps("sub", sub.key, c.key, subKeys, sub.label)} />]
+                          ? [<SubRow key={`sub:${sub.key}`} label={sub.label} count={sub.items.length} columns={columns} band={band}
+                              dates={bandDates(`sub:${sub.key}`, `${c.label} - ${sub.label}`, sub.items)} drag={dragProps("sub", sub.key, c.key, subKeys, sub.label)} />]
                           : []),
                         ...sub.items.map((l) => <LineRow key={l.id} {...cell(l)} columns={columns} drag={dragProps("line", l.id, sub.key, sub.items.map((x) => x.id), l.description)} />),
                       ]) : []),
@@ -510,13 +532,25 @@ export function BetaPoTab(p: BetaTabProps): ReactElement {
                         <li style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8, padding: "6px 12px", borderBottom: `1px solid ${WS.rowLine}`, background: band[1] }}>
                           {(["orderOn", "deliverOn"] as const).map((w) => (
                             <span key={w} style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
-                              <span style={metaStyle}>{w === "orderOn" ? "Processing (all lines)" : "Delivery (all lines)"}</span>
+                              <span style={metaStyle}>{w === "orderOn" ? "Starting (all lines)" : "Ending (all lines)"}</span>
                               <GroupDate g={bandDates(c.key, c.label, c.subs.flatMap((s) => s.items))} which={w} />
                             </span>
                           ))}
                         </li>
                         {c.subs.flatMap((sub) => [
-                          ...(view === "category" && sub.label ? [<li key={`sub:${sub.key}`} style={{ padding: "6px 12px", fontSize: 12.5, fontWeight: 600, color: band[2], borderBottom: `1px solid ${WS.rowLine}` }}>{sub.label}</li>] : []),
+                          ...(view === "category" && sub.label ? [
+                            <li key={`sub:${sub.key}`} style={{ padding: "6px 12px", borderBottom: `1px solid ${WS.rowLine}`, display: "flex", flexDirection: "column", gap: 4 }}>
+                              <span style={{ fontSize: 12.5, fontWeight: 600, color: band[2] }}>{sub.label}</span>
+                              <span style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8 }}>
+                                {(["orderOn", "deliverOn"] as const).map((w) => (
+                                  <span key={w} style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
+                                    <span style={metaStyle}>{w === "orderOn" ? `Starting (${sub.label})` : `Ending (${sub.label})`}</span>
+                                    <GroupDate g={bandDates(`sub:${sub.key}`, `${c.label} - ${sub.label}`, sub.items)} which={w} />
+                                  </span>
+                                ))}
+                              </span>
+                            </li>,
+                          ] : []),
                           ...sub.items.map((l) => <LineCard key={l.id} {...cell(l)} />),
                         ])}
                       </ul>
@@ -622,7 +656,7 @@ interface BandDates {
 /** A band's date: the one its lines share or "Mixed"; in edit mode a control that sets every line's date. */
 function GroupDate({ g, which }: { g: BandDates; which: PlanDate }): ReactElement | null {
   const v = groupDate(g.lines, which);
-  const what = which === "orderOn" ? "Processing date" : "Delivery date";
+  const what = which === "orderOn" ? "Starting date" : "Ending date";
   /* Lines with different dates show their span ("24 Oct - 2 Nov"), not a bare "Mixed" (owner, 24 Oct 2026). */
   const r = groupRange(g.lines, which);
   const span = r.from && r.to ? (r.from === r.to ? dayMonth(r.from) : `${dayMonth(r.from)} - ${dayMonth(r.to)}`) : null;
@@ -870,7 +904,7 @@ function DateText({ value, late, title }: { value: string | null; late: boolean;
 function ProcessingCell({ r }: { r: RowCtx }): ReactElement {
   const d = lineDates(r.l);
   const late = lineLate(r.l, r.today) === "order";
-  if (r.editable && dateSettable(r.l, "orderOn", r.plansReady)) return <DateButton r={r} which="orderOn" value={d.orderOn} label="Processing date" late={late} />;
+  if (r.editable && dateSettable(r.l, "orderOn", r.plansReady)) return <DateButton r={r} which="orderOn" value={d.orderOn} label="Starting date" late={late} />;
   return <FixedDate r={r} which="orderOn" value={d.orderOn} late={late} />;
 }
 
@@ -881,9 +915,9 @@ function DeliveryCell({ r }: { r: RowCtx }): ReactElement {
   const late = lineLate(r.l, r.today) === "deliver";
   const revised = d.fromPo?.supplierRevised ? `Supplier's revised date on ${d.fromPo.poNumber}; change it on the PO` : undefined;
   if (r.editable && dateSettable(r.l, "deliverOn", r.plansReady)) {
-    return <DateButton r={r} which="deliverOn" value={d.deliverOn} label={d.fromPo ? `Delivery date on ${d.fromPo.poNumber}` : "Delivery date"} late={late} />;
+    return <DateButton r={r} which="deliverOn" value={d.deliverOn} label={d.fromPo ? `Ending date (delivery on ${d.fromPo.poNumber})` : "Ending date"} late={late} />;
   }
-  return <FixedDate r={r} which="deliverOn" value={d.deliverOn} late={late} title={revised ?? (d.fromPo ? `Delivery date on ${d.fromPo.poNumber}` : undefined)} />;
+  return <FixedDate r={r} which="deliverOn" value={d.deliverOn} late={late} title={revised ?? (d.fromPo ? `Ending date (delivery on ${d.fromPo.poNumber})` : undefined)} />;
 }
 
 /** A date that cannot be set here. In Edit mode it says why under the date, so a band that skipped it is understood. */
@@ -1024,18 +1058,24 @@ function Grip({ label, drag, color }: { label: string; drag: BandDrag; color: st
   );
 }
 
-/** A subcategory's heading under its category band, one step in. */
-function SubRow({ label, count, span, band, drag }: { label: string; count: number; span: number; band: readonly [string, string, string]; drag?: BandDrag }): ReactElement {
+/** A subcategory's heading under its category band, one step in; its date cells set every line of the subcategory
+    the way the band's set every line of the category (owner, 2 Dec 2026). */
+function SubRow({ label, count, columns, band, dates, drag }: { label: string; count: number; columns: readonly PoColumn[]; band: readonly [string, string, string]; dates: BandDates; drag?: BandDrag }): ReactElement {
+  const td: CSSProperties = { padding: "0 6px", borderBottom: `1px solid ${WS.rowLine}`, background: BETA.surface, verticalAlign: "middle", overflow: "hidden" };
   return (
     <tr onPointerEnter={drag?.onEnter} onPointerUp={drag?.active ? drag.onDrop : undefined}
       style={{ opacity: drag?.dragging ? 0.5 : 1, boxShadow: drag?.target ? `inset 0 3px 0 ${BETA.accent}` : undefined }}>
-      <td colSpan={span} style={{ padding: 0, borderBottom: `1px solid ${WS.rowLine}`, background: BETA.surface }}>
+      {bandParts(columns).map((p, i) => p.kind === "orderOn" || p.kind === "deliverOn"
+        ? <td key={i} style={td}><GroupDate g={dates} which={p.kind} /></td>
+        : p.kind === "blank" ? <td key={i} colSpan={p.span} style={td} /> : (
+      <td key={i} colSpan={p.span} style={{ ...td, padding: 0 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 4, minHeight: 28, paddingLeft: drag ? 14 : 30, borderLeft: `4px solid ${band[1]}` }}>
           {drag && <Grip label={label} drag={drag} color={band[2]} />}
           <span style={{ fontSize: 12.5, fontWeight: 600, color: band[2], ...ellipsis }}>{label}</span>
-          <span style={{ fontSize: 11.5, color: WS.text2 }}>{count} line{count === 1 ? "" : "s"}</span>
+          <span style={{ fontSize: 11.5, color: WS.text2, flexShrink: 0 }}>{count} line{count === 1 ? "" : "s"}</span>
         </div>
       </td>
+      ))}
     </tr>
   );
 }
@@ -1057,8 +1097,8 @@ function LineCard(r: RowCtx): ReactElement {
         {field(`Qty (${r.l.uom})`, <QtyCell {...r} />)}
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8 }}>
-        {field("Processing", <ProcessingCell r={r} />)}
-        {field("Delivery", <DeliveryCell r={r} />)}
+        {field("Starting", <ProcessingCell r={r} />)}
+        {field("Ending", <DeliveryCell r={r} />)}
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8 }}>
         {field("Supplier", <SupplierCell r={r} />)}

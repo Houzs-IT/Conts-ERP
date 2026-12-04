@@ -16,7 +16,7 @@ import { onBrandList } from "./renovationBetaHomeModel";
 import { dayMonth, mytDay } from "./renovationBetaModel";
 import { BANDS, BETA, type BetaTone } from "./renovationBetaTheme";
 
-const projectSiteHref = (projectId: number): string => `/beta/projects/${projectId}?tab=site`;
+const projectSiteHref = (projectId: number): string => `/renovation/projects/${projectId}?tab=site`;
 
 const STATUS_TONE: Record<SiteTaskStatus, BetaTone> = {
   overdue: TONE_ALERT,

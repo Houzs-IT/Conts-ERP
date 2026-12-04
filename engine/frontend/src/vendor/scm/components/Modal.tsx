@@ -28,7 +28,10 @@ const header: CSSProperties = {
   padding: 'var(--space-3) var(--space-4)', borderBottom: '1px solid var(--line, rgba(34,31,32,0.2))', background: 'var(--c-paper, #fff)',
 };
 const titleStyle: CSSProperties = { fontFamily: 'var(--font-title)', fontWeight: 700, fontSize: 'var(--fs-15, 15px)', color: 'var(--c-ink)', margin: 0 };
-const body: CSSProperties = { padding: 'var(--space-4)', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' };
+/* The body scrolls inside the panel: it may shrink below its content (minHeight 0), or a long bill pushes its Files card
+   out of the panel's clipped bottom (chew, 4 Dec 2026); its content stacks in an inner column that never shrinks. */
+const body: CSSProperties = { padding: 'var(--space-4)', overflowY: 'auto', flex: '1 1 auto', minHeight: 0 };
+const stack: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' };
 const closeBtn: CSSProperties = { border: 'none', background: 'none', cursor: 'pointer', color: 'var(--fg-muted)', padding: 4, display: 'inline-flex' };
 
 export const Modal = ({ title, onClose, width = 'min(1100px, 100%)', actions, children, ariaLabel }: {
@@ -53,7 +56,7 @@ export const Modal = ({ title, onClose, width = 'min(1100px, 100%)', actions, ch
             <button type="button" aria-label="Close" onClick={onClose} style={closeBtn}><X size={18} strokeWidth={1.75} /></button>
           </div>
         </div>
-        <div style={body}>{children}</div>
+        <div style={body}><div style={stack}>{children}</div></div>
       </div>
     </div>
   );

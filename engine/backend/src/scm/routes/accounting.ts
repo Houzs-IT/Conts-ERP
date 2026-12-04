@@ -35,6 +35,9 @@ import { renoProjectsHandler } from '../../acc/reno-projects';
 import { listUnitsHandler } from '../../conts/units-route';
 import { rentalUnitCostsHandler } from '../../acc/rental-unit-costs';
 import { noUnitCostsHandler, subDepartmentSpendHandler } from '../../acc/sub-department-spend';
+import { cleaningPnlHandler } from '../../acc/cleaning-pnl';
+import { setFinanceChargesHandler } from '../../conts/finance-payments';
+import { chooseJobHandler, maintenanceSpendHandler } from '../../conts/maintenance-spend';
 import {
   changeExpectedCostHandler, expectedCostLogHandler, getAlertSettingsHandler, keepCostAlertHandler, listCostAlertsHandler,
   pendingCostAlertsHandler, putAlertSettingsHandler,
@@ -76,7 +79,7 @@ import {
 } from './accounting-chart';
 import { itemGroupsList, itemGroupCreate, itemGroupBind, itemGroupPatch, subCategoryBind } from './accounting-item-groups';
 import { piPeriodicBackfill } from './accounting-pi-backfill';
-import { renoOpeningApply, renoOpeningPreview } from './accounting-reno-opening';
+import { renoAutocountContract, renoAutocountReceived, renoOpeningApply, renoOpeningPreview } from './accounting-reno-opening';
 import { stockCloseStatus, stockCloseRun } from './accounting-stock-close';
 import { pnlReport, balanceSheetReport, loadAccounts, loadSums } from './accounting-reports';
 import { importOpeningJournal, importOpeningPayables, importOpeningReceivables, openingCheck, reverseOpeningJournal, cutoverDocuments } from '../../acc/opening';
@@ -259,6 +262,14 @@ accounting.get('/rental-unit-costs', rentalUnitCostsHandler);
 /* Spending by sub-department, and a team's costs with no unit (SOP 1.1) — acc/sub-department-spend.ts. */
 accounting.get('/reports/sub-departments', subDepartmentSpendHandler);
 accounting.get('/no-unit-costs', noUnitCostsHandler);
+/* Cleaning P&L: the month's cleans less the Cleaning team's costs (chew 2 Dec 2026) — acc/cleaning-pnl.ts. */
+accounting.get('/reports/cleaning-pnl', cleaningPnlHandler);
+/* Maintenance spend: the month's receipt lines for maintenance jobs or on Maintenance (chew 4 Dec 2026) — conts/maintenance-spend.ts. */
+accounting.get('/reports/maintenance-spend', maintenanceSpendHandler);
+/* ...and a no-job line put on one of its unit's jobs there ("就放在到时让他们选job", chew 4 Dec 2026). */
+accounting.post('/reports/maintenance-spend/lines/:lineId/job', chooseJobHandler);
+/* ...and Charge owner on what finance paid itself on 650-0120 ("每笔让财务自己选", chew 4 Dec 2026) — conts/finance-payments.ts. */
+accounting.put('/reports/maintenance-spend/finance-lines/:lineId/charges', setFinanceChargesHandler);
 accounting.get('/everyday-expense', listEverydayExpenseHandler);
 accounting.put('/everyday-expense', setEverydayExpenseHandler);
 accounting.get('/project-limit-settings', getLimitSettingsHandler);
@@ -719,6 +730,10 @@ accounting.post('/opening/deposits/reverse', openingDepositsReverseHandler);
 /* Renovation contracts signed before the ledger start, seeded at go-live (accounting-reno-opening.ts; posts nothing). */
 accounting.post('/renovation-opening/preview', renoOpeningPreview);
 accounting.post('/renovation-opening/apply', renoOpeningApply);
+/* What AutoCount collected on a contract before go-live, from its AR collection list (chew, 25 Nov 2026). */
+accounting.post('/renovation-opening/autocount-received', renoAutocountReceived);
+/* A contract AutoCount booked, entered again after go-live: handed back to AutoCount's figures (acc/reno-autocount-contract). */
+accounting.post('/renovation-opening/autocount-contract', renoAutocountContract);
 
 /* ════════════════════════════════════════════════════════════════════════
    Journal Entries
@@ -1290,14 +1305,17 @@ export async function reversePiAccounting(
 export async function resyncPiAccounting(
   sb: any,
   invoiceNumber: string,
+  /** `force`: re-post though the total is the same — a line's account changed (chew, 2 Dec 2026). The contra is then
+      dated as the entry it voids, so the invoice's month cancels within itself. */
+  opts: { force?: boolean } = {},
 ): Promise<{ ok: boolean; status: string; reason?: string }> {
   const { data: jeRows, error: jeRowsErr } = await sb
     .from('journal_entries')
-    .select('id, total_debit_sen, reversed')
+    .select('id, total_debit_sen, reversed, entry_date')
     .eq('source_type', 'PI')
     .eq('source_doc_no', invoiceNumber);
   if (jeRowsErr) return { ok: false, status: 'resync_read_failed', reason: `jeRows: ${jeRowsErr.message}` };
-  const active = ((jeRows ?? []) as Array<{ id: string; total_debit_sen: number; reversed: boolean | null }>)
+  const active = ((jeRows ?? []) as Array<{ id: string; total_debit_sen: number; reversed: boolean | null; entry_date?: string | null }>)
     .find((r) => !r.reversed);
   // Not posted to the GL yet → nothing to keep in sync (PI posts only on demand).
   if (!active) return { ok: true, status: 'not_posted' };
@@ -1320,10 +1338,10 @@ export async function resyncPiAccounting(
   // of the (foreign) PI total so a foreign PI doesn't churn a void+repost every
   // edit. MYR ⇒ rate 1, so newTotal === total_sen (unchanged behaviour).
   const newTotal = toMyrSen(Number(piRow?.total_sen ?? 0), safeRate(piRow?.exchange_rate));
-  if (Number(active.total_debit_sen) === newTotal) return { ok: true, status: 'unchanged' };
+  if (!opts.force && Number(active.total_debit_sen) === newTotal) return { ok: true, status: 'unchanged' };
 
-  // Total changed → void the stale JE, then re-post at the new amount.
-  const rev = await reversePiAccounting(sb, invoiceNumber);
+  // Total (or a line's account) changed → void the stale JE, then re-post.
+  const rev = await reversePiAccounting(sb, invoiceNumber, opts.force && active.entry_date ? { entryDate: String(active.entry_date).slice(0, 10) } : undefined);
   if (!rev.ok) return { ok: false, status: rev.status, reason: rev.reason };
   if (newTotal <= 0) return { ok: true, status: 'reversed_to_zero' };
   const post = await postPiAccounting(sb, invoiceNumber);

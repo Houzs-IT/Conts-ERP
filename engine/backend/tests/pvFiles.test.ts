@@ -2,7 +2,8 @@
    文件一起, which first needs the file to LIVE with the voucher): upload puts
    the bytes in R2 and an index row beside the PV; list walks sort order;
    stream hands the bytes back with the stored mime; delete works until the
-   voucher is CHECKED — evidence locks with the document. Fake R2 binding,
+   voucher is APPROVED (a checked one still takes corrections, chew 2 Dec 2026)
+   — evidence locks with the document. Fake R2 binding,
    bare-Hono harness (pvApControlGuard family). */
 
 import { Hono } from 'hono';
@@ -174,7 +175,7 @@ describe('PV attachments — the bill lives with its voucher', () => {
     expect((await missing.json() as { message: string }).message).toContain('nothing was printed');
   });
 
-  test('delete works while DRAFT-unchecked, removes the R2 object too, and locks once CHECKED', async () => {
+  test('delete works while DRAFT and while CHECKED, removes the R2 object too, and locks once APPROVED', async () => {
     const tables: Record<string, Row[]> = { payment_vouchers: [PV()], acc_pv_files: [] };
     const { app, r2 } = harness(tables);
     await upload(app);
@@ -186,6 +187,10 @@ describe('PV attachments — the bill lives with its voucher', () => {
 
     await upload(app);
     tables.payment_vouchers[0]!.checked_at = '2026-09-03T12:00:00Z';
+    expect((await app.request(`/pv/pv-9/files/${tables.acc_pv_files[0]!.id}`, { method: 'DELETE' })).status).toBe(200);
+
+    await upload(app);
+    tables.payment_vouchers[0]!.approved_at = '2026-09-03T13:00:00Z';
     const locked = await app.request(`/pv/pv-9/files/${tables.acc_pv_files[0]!.id}`, { method: 'DELETE' });
     expect(locked.status).toBe(409);
     expect((await locked.json() as { error: string }).error).toBe('evidence_locked');

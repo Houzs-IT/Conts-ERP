@@ -18,6 +18,9 @@ import {
   type ContractPosting, type DocHeader, type DocSection, type Instalment,
 } from '../../lib/renovation/api';
 import { DocEditor, type RoomLayout } from './DocEditor';
+import { PackageConfirmDialog, type PackageAdd } from './renovationPackagePick';
+import { withPackageAdd } from './renovationPackageAdd';
+import type { PackageKind } from '../../lib/renovation/renovationPackagesApi';
 import { DocAttachments } from '../../components/doc-attachments/DocAttachments';
 import { useQuery } from '@tanstack/react-query';
 import { soInfoApi, useSoInfoLists } from '../projects/renovation/customerPropertyApi';
@@ -51,6 +54,7 @@ export function QuotationEditor() {
   const [partyProblems, setPartyProblems] = useState<string[]>([]);
   /* Saved, and the server's copy is on its way: the form stays shut until it lands, or the refetch would replace what was typed meanwhile. */
   const [settling, setSettling] = useState(false);
+  const [packagePick, setPackagePick] = useState<{ packageId: string; kind: PackageKind; defaultArea: string; sectionIndex: number; lineIndex: number } | null>(null);
 
   useEffect(() => {
     if (!q.data) return;
@@ -96,6 +100,14 @@ export function QuotationEditor() {
   const totals = useMemo(() => totalsOfSections(sections, header?.docDiscountSen ?? 0), [sections, header?.docDiscountSen]);
   const run = useRenoMutation(async (fn: () => Promise<unknown>) => fn());
   const locked = !editable || run.isPending || (settling && q.isFetching);
+  const addPackage = (added: PackageAdd) => {
+    if (!packagePick) return;
+    const quotationLines = { ...added, sections: added.sections.map((s) => ({ ...s, lines: s.lines.map((l) => ({ ...l, voChange: null })) })) };
+    setSections((cur) => withPackageAdd(cur, quotationLines, packagePick.kind, packagePick, false));
+    setDirty(true);
+    setPackagePick(null);
+    toast.success(`${added.code} added. Check the lines, then save.`);
+  };
   const act = async (fn: () => Promise<unknown>) => {
     setError(null);
     try { await run.mutateAsync(fn); } catch (e) { setError(refusalOf(e).message); throw e; }
@@ -197,7 +209,9 @@ export function QuotationEditor() {
               onBrand={(b) => { setBrandId(b); setDirty(true); }} onChange={(p) => { setHeader({ ...header, ...p }); setDirty(true); }} />
           </Card>
           <DocEditor sections={sections} disabled={locked} roomLayout={roomLayout} onChange={(s) => { setSections(s); setDirty(true); }}
-            files={{ docType: 'quotation', docId: quotation.id, canEdit: canQuote }} />
+            files={{ docType: 'quotation', docId: quotation.id, canEdit: canQuote }}
+            onPickPackage={locked ? undefined : (hit, sectionIndex, lineIndex) => setPackagePick({ packageId: hit.id, kind: hit.kind, defaultArea: sections[sectionIndex]?.heading ?? '', sectionIndex, lineIndex })} />
+          <PackageConfirmDialog packageId={packagePick?.packageId ?? null} defaultArea={packagePick?.defaultArea ?? ''} onClose={() => setPackagePick(null)} onAdd={addPackage} />
           <DocAttachments docType="quotation" docId={quotation.id} canEdit={canQuote} />
           <Card title="Payment terms">
             <InstalmentEditor rows={instalments} disabled={locked} terms={(terms.data?.templates ?? []).filter((t) => t.brandId == null || t.brandId === brandId)} totalSen={totals.finalSen}

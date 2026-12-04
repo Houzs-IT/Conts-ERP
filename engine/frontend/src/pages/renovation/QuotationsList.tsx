@@ -299,6 +299,7 @@ export function QuotationsList() {
         columns={COLUMNS}
         getRowKey={(r) => r.id}
         onRowClick={setSelected}
+        onRowDoubleClick={(r) => navigate(`/scm/renovation/quotations/${r.id}`)}
         expandable={{ render: (r) => <QuotationLinesExpansion id={r.id} /> }}
         mobileCard={{ primary: 'docNo', cells: ['status', 'customer', 'unit', 'date', 'total'] }}
         emptyLabel={q || status ? 'No quotations match.' : 'No quotations yet.'}

@@ -148,11 +148,12 @@ describe("Beta input: drawings, settings, reminders", () => {
     expect(isIsoDay("2026-1-1")).toBe(false);
     expect(isIsoDay(20261023)).toBe(false);
   });
-  test("sent: both days, due not before sent", () => {
+  test("sent: the sent day is required, the answer day is optional and not before it", () => {
     expect(cleanDesignSent({ sentOn: "2026-10-20", dueOn: "2026-10-27" }, TODAY)).toEqual({ ok: true, value: { sentOn: "2026-10-20", dueOn: "2026-10-27" } });
     expect(cleanDesignSent({ sentOn: "2026-10-20", dueOn: "2026-10-20" }, TODAY).ok).toBe(true);
     expect(cleanDesignSent({ sentOn: "2026-10-20", dueOn: "2026-10-19" }, TODAY)).toMatchObject({ ok: false, error: "due_before_sent" });
-    expect(cleanDesignSent({ sentOn: "2026-10-20" }, TODAY)).toMatchObject({ ok: false, error: "date_invalid" });
+    expect(cleanDesignSent({ sentOn: "2026-10-20" }, TODAY)).toEqual({ ok: true, value: { sentOn: "2026-10-20", dueOn: null } });
+    expect(cleanDesignSent({ sentOn: "2026-10-20", dueOn: "soon" }, TODAY)).toMatchObject({ ok: false, error: "date_invalid" });
     expect(cleanDesignSent({ dueOn: "2026-10-20" }, TODAY)).toMatchObject({ ok: false, error: "date_invalid" });
   });
   test("approval: day and name required, note optional", () => {

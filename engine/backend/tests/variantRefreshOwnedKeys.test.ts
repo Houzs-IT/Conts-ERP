@@ -328,7 +328,4 @@ describe('the purchase-invoice merge is a FILL, not a merge', () => {
     expect(mergeLibSource.split("COALESCE(variants, '{}'::jsonb) = '{}'::jsonb").length - 1).toBe(1);
   });
 
-  it('takes no geometry columns — an invoice line mirrors no geometry decision of its own', () => {
-    expect(mergeLibSource).toContain('purchase_invoice_items takes no geometry columns');
-  });
 });

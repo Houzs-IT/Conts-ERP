@@ -378,6 +378,20 @@ check('without the powers, cleaning and O2 cannot be locked',
   noClean.status === 403 && noClean.json?.error?.message === "You can't lock cleaning. Ask management for the Lock deductions permission."
     && noO2.status === 403 && noO2.json?.error?.message === "You can't lock O2. Ask management for the Lock O2 permission.", `${noClean.text} | ${noO2.text}`);
 
+// ── The misc charge counts the owner's own nights, as the owner workbook did (chew, 1 Dec 2026) ──
+// December, a month the check locks nothing in: 3 guest nights and 2 of the owner's own. The misc charge counts all 5;
+// the unit's nights and its income stay the guest's.
+{
+  await db(`INSERT INTO reservations (id, unit_id, channel, external_ref, state, check_in, check_out, gross_booking_value, channel_fee, collected_revenue, created_at, updated_at)
+    VALUES ('ocs-dec-g', $1, 'direct', 'ocs-dec-g', 'checked_out', '2026-12-02', '2026-12-05', 30000, 0, 30000, $2, $2),
+           ('ocs-dec-o', $1, 'owner_stay', 'ocs-dec-o', 'checked_out', '2026-12-10', '2026-12-12', 0, 0, 0, $2, $2)`, u.id, now);
+  r = await call('GET', '/api/portfolio/owner-report?month=2026-12');
+  const dec = (r.json?.rows ?? []).find(x => x.unitId === u.id);
+  check("the misc charge counts the owner's own nights; the unit's nights and income stay the guest's",
+    r.status === 200 && dec?.misc === misc(5) && dec?.nights === 3 && dec?.revenue === 30000,
+    JSON.stringify({ status: r.status, misc: dec?.misc, want: misc(5), nights: dec?.nights, revenue: dec?.revenue }));
+}
+
 // Remove everything the check made.
 await dropAll();
 done();

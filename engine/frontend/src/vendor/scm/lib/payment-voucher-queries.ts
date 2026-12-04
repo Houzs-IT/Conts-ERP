@@ -162,6 +162,20 @@ export const useUpdatePaymentVoucher = () => {
   });
 };
 
+/** What each line is for — account, description, sub-department, unit or project — changed at any stage, a posted
+    voucher's journal entry in place (chew, 2 Dec 2026: 我要什么阶段都可以改). Never an amount. */
+export const useUpdatePvLines = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, lines }: { id: string; lines: Array<Record<string, unknown>> }) =>
+      authedFetch<{ ok: true; changed: number; journal: { id: string; jeNo: string; rewritten: boolean } | null }>(`/payment-vouchers/${id}/lines`, { method: 'PATCH', body: JSON.stringify({ lines }) }),
+    onSuccess: (_d, vars) => {
+      void qc.invalidateQueries({ queryKey: ['payment-voucher-detail', vars.id] });
+      void qc.invalidateQueries({ queryKey: ['payment-vouchers'] });
+    },
+  });
+};
+
 export const usePostPaymentVoucher = () => {
   const qc = useQueryClient();
   return useMutation({

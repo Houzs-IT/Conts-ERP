@@ -15,7 +15,8 @@ const h = vi.hoisted(() => ({
 vi.mock("../../vendor/scm/lib/production-order-queries", () => ({
   useProductionMaterials: () => ({ data: h.rows, isLoading: false, error: null, isSuccess: true }),
   useMaterialStatus: () => ({ data: {} }),
-  useRawSkus: () => ({ data: [{ code: "RAW-1", name: "Plywood" }], isSuccess: true }),
+  useRawSkus: () => ({ data: { skus: [{ code: "RAW-1", name: "Plywood" }], total: 1, more: false }, isSuccess: true, isFetching: false }),
+  useRawSkusByCode: () => ({ data: undefined }),
   useAddProductionMaterial: () => ({ mutateAsync: h.add, isPending: false }),
   useUpdateProductionMaterial: () => ({ mutate: h.update, mutateAsync: h.update, isPending: false }),
   useDeleteProductionMaterial: () => ({ mutate: vi.fn() }),

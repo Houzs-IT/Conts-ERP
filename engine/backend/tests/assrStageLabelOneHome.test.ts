@@ -20,8 +20,7 @@ import { fileURLToPath } from "node:url";
  * five copies was written by someone who needed a word in a layer that could
  * not reach the one that already had it — so the way this returns is a call
  * site quietly growing its own table again, which renders fine and errors
- * nowhere. Only the source shows it. Same lesson, and same shape, as
- * assrOpenStageNoHandCopies.test.ts.
+ * nowhere. Only the source shows it.
  *
  * IT LIVES IN tests/ AND NOT NEXT TO THE MODULE because backend/tsconfig.json
  * sets `types: ["@cloudflare/workers-types"]` and includes only `src/**`; a

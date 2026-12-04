@@ -41,6 +41,7 @@ import { buildVariantSummary } from '../shared/variant-summary';
 import { variantCategoryOf } from '../lib/renovation-flow-rules';
 import { checkAllowedOptions, loadProductAndModel, variantCheckUnavailableResponse } from '../lib/allowed-options-check';
 import { SPEC_LOCKED_ERROR, specLockedMessage } from '../lib/renovation-spec-lock';
+import { createStepTimer, serverTimingHeader } from '../lib/step-timer';
 
 type C = Context<{ Bindings: Env; Variables: Variables }>;
 
@@ -144,7 +145,7 @@ export async function applyRenovationSoInfo(
   db: Db,
   docNo: string,
   input: RenovationSoInput,
-  ctx: { companyId: number; companySql: string; actorId: number },
+  ctx: { companyId: number; companySql: string; actorId: number; newOrder?: boolean },
 ): Promise<{ ok: true; projectId: number | null } | { ok: false; status: 404 | 422; body: Record<string, unknown> }> {
   if (input.projectId != null && !(await readProjectShared(db, input.projectId, ctx.companySql))) {
     return { ok: false, status: 422, body: { error: 'project_not_found', message: 'That project does not exist in this company.' } };
@@ -170,7 +171,9 @@ export async function applyRenovationSoInfo(
     /* Every shared field as the SO now holds it (header, address, salesperson, property just stamped). */
     const shared: SoShared | null = await readSoShared(db, docNo);
     if (!shared) return { ok: false, status: 404, body: { error: 'so_not_found' } };
-    await writeSoToProject(db, input.projectId, shared, ctx.actorId, ctx.companyId, docNo);
+    /* Newly put on this project: the project's values win and the SO takes them; already on it: an edit here is the
+       project's edit too (owner, 1 Nov 2026), and every order of the project follows. */
+    await writeSoToProject(db, input.projectId, shared, ctx.actorId, ctx.companyId, docNo, { fillOnly: ctx.newOrder === true || prev !== input.projectId });
     await shareBrandWithProject(db, docNo, input.projectId);
   }
   return { ok: true, projectId: input.projectId };
@@ -207,20 +210,27 @@ renovationSoInfo.get('/projects/:id', async (c: C) => {
 
 renovationSoInfo.get('/so/:docNo', async (c: C) => {
   const db = dbOf(c);
+  const routeTimer = createStepTimer('route');
   const avail = await renovationSoAvailable(db);
+  routeTimer.lap('available');
   if (!avail.ok) return c.json(avail.body, avail.status);
   const r = await db.prepare(
     `SELECT project_id::int AS project_id, branding, (SELECT k.brand_id::int FROM scm.reno_so_contracts k WHERE k.so_doc_no = doc_no) AS contract_brand_id, debtor_name, phone, email, address1, address2, building, unit_no, property_type, layout_label,
             bedrooms, bathrooms, built_up_sqft::float8 AS built_up_sqft, land_area_sqft::float8 AS land_area_sqft, land_size
        FROM scm.mfg_sales_orders WHERE doc_no = ?${activeCompanySql(c)}`,
   ).bind(c.req.param('docNo') ?? '').first<Record<string, unknown>>();
+  routeTimer.lap('so-row');
   if (!r) return c.json({ error: 'so_not_found' }, 404);
   const t = (v: unknown) => (v == null ? '' : String(v));
   const projectId = r.project_id == null ? null : Number(r.project_id);
   /* project_id on a Houzs order can name an exhibition (its fair): only a renovation project counts here. */
   if (projectId != null) await refreshProjectDates(db, projectId, activeCompanySql(c, 'p.company_id'));
+  routeTimer.lap('project-dates');
   const project = projectId != null ? await readProjectShared(db, projectId, activeCompanySql(c, 'p.company_id')) : null;
+  routeTimer.lap('project');
   const rooms = await readSoRooms(db, c.req.param('docNo') ?? '');
+  routeTimer.lap('rooms');
+  c.header('Server-Timing', serverTimingHeader(routeTimer));
   return c.json({
     ...rooms,
     brand: { id: r.contract_brand_id == null ? null : Number(r.contract_brand_id), name: r.branding == null ? null : String(r.branding) },
@@ -237,6 +247,28 @@ renovationSoInfo.get('/so/:docNo', async (c: C) => {
     project,
   });
 });
+
+/** The sales order line ids of a reorder request, in order; anything that is not an id is dropped. */
+function lineOrderOf(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((id): id is string => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id)) : [];
+}
+
+/** Number the order's lines in this order: line_no (the SO, its PO and print), and on a contract its document lines'
+    sort_order too, so the contract page and its PDF show the same order. Lines not named keep their numbers. */
+async function writeLineOrder(db: ReturnType<typeof dbOf>, docNo: string, ids: readonly string[]): Promise<void> {
+  if (ids.length === 0) return;
+  const order = JSON.stringify(ids);
+  await db.prepare(
+    `UPDATE scm.mfg_sales_order_items i SET line_no = x.n::int
+       FROM jsonb_array_elements_text(?::text::jsonb) WITH ORDINALITY AS x(id, n)
+      WHERE i.id::text = x.id AND i.doc_no = ?`,
+  ).bind(order, docNo).run();
+  await db.prepare(
+    `UPDATE scm.reno_doc_lines l SET sort_order = x.n::int
+       FROM jsonb_array_elements_text(?::text::jsonb) WITH ORDINALITY AS x(id, n), scm.reno_doc_sections s
+      WHERE l.so_item_id::text = x.id AND l.section_id = s.id AND s.so_doc_no = ?`,
+  ).bind(order, docNo).run();
+}
 
 /* The rooms alone (the edit form saves them after its lines, when new lines have their ids). */
 renovationSoInfo.put('/:docNo/rooms', async (c: C) => {
@@ -255,7 +287,23 @@ renovationSoInfo.put('/:docNo/rooms', async (c: C) => {
   if (so.status === 'CANCELLED' || so.status === 'CLOSED') return c.json({ error: 'so_closed', message: `Sales order ${docNo} is ${so.status.toLowerCase()}.` }, 409);
   const input = readRenovationBlock(body);
   await writeSoRooms(db, docNo, input.roomSections ?? [], input.itemRooms);
+  await writeLineOrder(db, docNo, lineOrderOf(body.itemOrder));
   return c.json({ ok: true, ...(await readSoRooms(db, docNo)) });
+});
+
+/* Lines dragged into a new order (owner, 1 Dec 2026: Edit SO and Edit VO). The order is layout like the rooms, not money,
+   so it saves directly on any order still open, never as a VO. */
+renovationSoInfo.put('/:docNo/line-order', async (c: C) => {
+  const db = dbOf(c);
+  const docNo = c.req.param('docNo') ?? '';
+  const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+  const ids = lineOrderOf(body?.itemOrder);
+  if (ids.length === 0) return c.json({ error: 'order_required', message: 'Send the lines in their new order.' }, 400);
+  const so = await db.prepare(`SELECT status::text AS status FROM scm.mfg_sales_orders WHERE doc_no = ?${activeCompanySql(c)}`).bind(docNo).first<{ status: string }>();
+  if (!so) return c.json({ error: 'so_not_found', message: `Sales order ${docNo} does not exist.` }, 404);
+  if (so.status === 'CANCELLED' || so.status === 'CLOSED') return c.json({ error: 'so_closed', message: `Sales order ${docNo} is ${so.status.toLowerCase()}.` }, 409);
+  await writeLineOrder(db, docNo, ids);
+  return c.json({ ok: true });
 });
 
 /* Which brand the order is under (owner, 5 Nov 2026). On a contract the brand also picks its letterhead, so both move. */
@@ -300,10 +348,10 @@ renovationSoInfo.put('/:docNo', async (c: C) => {
      made every VO saved from the SO page fail on a contract. */
   const read = readRenovationBlock(body);
   const input = so.so_kind === 'STANDARD' ? read : { ...read, roomSections: null };
-  const problems = renovationSoProblems(input, { customerName: so.debtor_name ?? '', phone: so.phone ?? '', address1: so.address1 ?? '' });
+  const isPhoneNeverSaved = (so.phone ?? '').trim() === '';
+  const problems = renovationSoProblems(input, { customerName: so.debtor_name ?? '', phone: so.phone ?? '', address1: so.address1 ?? '' })
+    .filter((problem) => !(isPhoneNeverSaved && problem.field === 'Phone number'));
   if (problems.length) return c.json({ error: 'validation_failed', problems }, 422);
-  const taken = await projectOrderTaken(db, input.projectId, docNo);
-  if (taken) return c.json({ error: 'project_taken', message: `This project already has sales order ${taken}.` }, 409);
   const r = await applyRenovationSoInfo(db, docNo, input, {
     companyId: activeCompanyId(c) ?? so.company_id, companySql: activeCompanySql(c, 'p.company_id'),
     actorId: Number(c.get('houzsUser')?.id ?? 0),

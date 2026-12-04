@@ -6,13 +6,6 @@ import { bookingsPath, guestsListPath } from './screenQueries';
  *  this file must not pull into the entry script). */
 const mytToday = (offsetDays = 0) => new Date(Date.now() + 8 * 3600e3 + offsetDays * 864e5).toISOString().slice(0, 10);
 const plusDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
-/** The month before this one in Malaysia, yyyy-mm (the Unit report's default month). */
-const lastMonth = () => {
-  const t = mytToday();
-  let y = Number(t.slice(0, 4)), m = Number(t.slice(5, 7)) - 1;
-  if (!m) { m = 12; y--; }
-  return `${y}-${String(m).padStart(2, '0')}`;
-};
 
 interface Who { role?: string; access?: Record<string, string> }
 
@@ -71,7 +64,7 @@ export function prefetchScreen(pathname: string, search: string, who?: Who | nul
       return;
     case '/portfolio/owner-report':
       if (q.get('month')) return;
-      prefetch(`/portfolio/owner-report?month=${lastMonth()}`);
+      prefetch(`/portfolio/owner-report?month=${mytToday().slice(0, 7)}`);
       return;
   }
   const unit = /^\/properties\/units(?:\/([^/]+))?$/.exec(pathname);

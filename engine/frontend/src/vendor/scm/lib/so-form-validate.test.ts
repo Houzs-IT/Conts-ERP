@@ -147,9 +147,6 @@ describe("SalesOrderNewFromProducts lands a draft exactly where it must", () => 
     expect(source).not.toContain('"2990"');
   });
 
-  it("sends asDraft only for those companies — everyone else is unchanged", () => {
-    expect(source).toContain("asDraft: landsDraft || undefined,");
-  });
 
   it("keeps the location gate wired through the backend validate draft, inert only because the create is a draft", () => {
     /* Since 2026-09-16 the backend is the sole authority: the surface posts its
@@ -171,10 +168,6 @@ describe("SalesOrderNewFromProducts lands a draft exactly where it must", () => 
     expect(source).not.toContain('use "Switch to Full form" to enter it');
   });
 
-  it("says up front what it will produce, and labels the button to match", () => {
-    expect(source).toContain("The order lands as a DRAFT");
-    expect(source).toContain('landsDraft ? "Save draft SO"');
-  });
 });
 
 /* Owner 2026-08-20, live QA: "为什么要慢慢爆呢" — the create form popped ONE

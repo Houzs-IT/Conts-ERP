@@ -22,7 +22,7 @@
 // through a minimal fake PostgREST client — same shape as so-converted-po.test.ts,
 // extended with the operators this engine chains (eq / in / order / limit / range).
 import { describe, expect, test } from 'vitest';
-import { computeMrp, mrpStockAssignment, saveMaterialWarehouse, stockAssignmentKey, parseIncludeUndated, InvalidQueryFlag } from './mrp';
+import { computeMrp, mrpLineCoverage, mrpStockAssignment, saveMaterialWarehouse, stockAssignmentKey, parseIncludeUndated, InvalidQueryFlag } from './mrp';
 import { fakeSb as fakeTables } from '../lib/fake-postgrest';
 import { NO_BUFFERS } from '../lib/lead-time';
 import { distributeAssignedToLots, isMakeToOrderCategory } from '../lib/inventory-movements';
@@ -793,6 +793,36 @@ describe('computeMrp — every multi-row read is paged past PostgREST\'s 1000-ro
     expect(res.totals.shortageUnits).toBe(2500); // no supply anywhere → all short
   });
 
+  test('demand read by id ranges plans exactly what the paged read plans', async () => {
+    const uuidIds = Array.from({ length: 2500 }, (_unused, index) =>
+      `${((index * 2654435761) % 2 ** 32).toString(16).padStart(8, '0')}-0000-4000-8000-${index.toString(16).padStart(12, '0')}`).sort();
+    const flood: Row[] = uuidIds.map((id, index) => ({ ...demandRed(1), id, doc_no: `SO-${index}`, item_code: `BF-${index}` }));
+    const idRangeCalls: string[] = [];
+    const withIdRanges = (tables: Record<string, Row[]>) => {
+      const pagedSb = fakeSb(tables);
+      return {
+        from: (table: string) => {
+          const query = pagedSb.from(table);
+          if (table !== 'mfg_sales_order_items') return query;
+          const keepRows = (isKept: (rowId: string) => boolean) => { query.rows = query.rows.filter((row) => isKept(String(row.id))); return rangedQuery; };
+          const rangedQuery = Object.assign(query, {
+            gte: (_column: string, fromId: string) => { idRangeCalls.push(`gte ${fromId}`); return keepRows((rowId) => rowId >= fromId); },
+            gt: (_column: string, afterId: string) => { idRangeCalls.push(`gt ${afterId}`); return keepRows((rowId) => rowId > afterId); },
+            lt: (_column: string, beforeId: string) => { idRangeCalls.push(`lt ${beforeId}`); return keepRows((rowId) => rowId < beforeId); },
+          });
+          return rangedQuery;
+        },
+      };
+    };
+
+    const byPages = await computeMrp(asSb(fakeSb({ ...BASE_TABLES, mfg_sales_order_items: flood })), opts);
+    const byIdRanges = await computeMrp(asSb(withIdRanges({ ...BASE_TABLES, mfg_sales_order_items: flood })), opts);
+
+    expect(idRangeCalls.length).toBeGreaterThan(0);
+    expect({ ...byIdRanges, asOf: null }).toEqual({ ...byPages, asOf: null });
+    expect(byIdRanges.skus).toHaveLength(2500);
+  });
+
   test('demand: the LAST line by id is planned — the owner\'s "new SO is invisible" bug', async () => {
     // The read is ordered by id, and prod's ids are uuids, so a brand-new sales
     // order lands at an arbitrary rank — 10,687th of 13,920 for the one the owner
@@ -882,8 +912,15 @@ describe('computeMrp — every multi-row read is paged past PostgREST\'s 1000-ro
     products.push({ code: 'ZZ-LAST', name: 'Last', category: 'ACCESSORY' });
     const sb = fakeSb({ ...BASE_TABLES, mfg_products: products });
 
-    const res = await computeMrp(asSb(sb), opts);
+    const res = await computeMrp(asSb(sb), { ...opts, withCategories: true });
     expect(res.categories).toEqual(['ACCESSORY', 'BEDFRAME']);
+  });
+
+  test('product master: callers that do not ask for categories get none and skip the catalogue walk', async () => {
+    const sb = fakeSb({ ...BASE_TABLES, mfg_products: [{ code: 'P-1', name: 'P1', category: 'BEDFRAME' }] });
+
+    const res = await computeMrp(asSb(sb), opts);
+    expect(res.categories).toEqual([]);
   });
 });
 
@@ -1699,6 +1736,40 @@ describe('computeMrp: a PO bought for a production material stays with it', () =
   });
 });
 
+describe("computeMrp: a PO raised for a project order's line stays with that line", () => {
+  const buildApplianceLine = (id: string, docNo: string, projectId: number | null, date: string): Row => ({
+    ...demandRed(1), id, doc_no: docNo, item_code: 'FRG-280L', item_group: 'ELECTRICAL ITEM', variants: null, line_delivery_date: date,
+    so: { ...(demandRed(1).so as Row), project_id: projectId, so_date: date, customer_delivery_date: date },
+  });
+  const buildPoLineRaisedFor = (soItemId: string): Row => ({
+    ...poLine('PO-NEWER-PROJECT', 1, null, '2026-12-01'), item_code: 'FRG-280L', item_group: 'ELECTRICAL ITEM', variants: null, so_item_id: soItemId,
+  });
+  const buildFakeDb = (olderProjectId: number | null, newerProjectId: number | null) => {
+    const fakeDb = fakeSb({
+      ...BASE_TABLES,
+      projects: [],
+      warehouses: [{ id: 'W1', code: 'ONSITE', name: 'Onsite', is_active: true }],
+      mfg_sales_order_items: [
+        buildApplianceLine('si-older', 'SO-OLDER', olderProjectId, '2026-11-27'),
+        buildApplianceLine('si-newer', 'SO-NEWER', newerProjectId, '2026-12-01'),
+      ],
+      purchase_order_items: [buildPoLineRaisedFor('si-newer')],
+    });
+    return { ...fakeDb, schema: () => fakeDb };
+  };
+  const findMrpLine = async (fakeDb: ReturnType<typeof buildFakeDb>, soItemId: string) =>
+    (await computeMrp(fakeDb, opts)).skus.flatMap((sku) => sku.lines).find((mrpLine) => mrpLine.soItemId === soItemId);
+
+  test('an older project order with the same SKU cannot take it', async () => {
+    expect(await findMrpLine(buildFakeDb(7, 8), 'si-newer')).toMatchObject({ shortageQty: 0, poNumber: 'PO-NEWER-PROJECT' });
+    expect(await findMrpLine(buildFakeDb(7, 8), 'si-older')).toMatchObject({ shortageQty: 1, poNumber: null });
+  });
+
+  test('orders outside a project keep the shared pool', async () => {
+    expect(await findMrpLine(buildFakeDb(null, null), 'si-older')).toMatchObject({ shortageQty: 0, poNumber: 'PO-NEWER-PROJECT' });
+  });
+});
+
 describe('MRP: a warehouse picked for one material', () => {
   const orderRow = { id: 'pr1', po_number: 'TC-PRO-1', purchase_location_id: 'W1', project_id: null, status: 'SUBMITTED', on_hold: false };
   const base = { item_code: 'BF-100', description: 'Board', qty_needed: 2, qty_issued: 0, qty_issued_short: 0, processing_date: null, delivery_date: '2026-12-20', created_at: null, 'order.status': 'SUBMITTED', 'order.on_hold': false, order: orderRow };
@@ -1729,20 +1800,31 @@ describe('MRP reads a contract line settings', () => {
   });
   const tables = () => ({
     ...BASE_TABLES,
-    mfg_sales_order_items: [line('s-goods', 'F-1'), line('s-works', 'W-1'), line('s-sup', 'F-2')],
-    mfg_products: [{ id: 'p1', code: 'F-1', category: 'FURNITURE', sub_category: null }, { id: 'p2', code: 'W-1', category: 'WORKS', sub_category: null }, { id: 'p3', code: 'F-2', category: 'FURNITURE', sub_category: null }],
-    reno_beta_line_plans: [],
+    mfg_sales_order_items: [line('s-goods', 'F-1'), line('s-works', 'W-1'), line('s-sup', 'F-2'), line('s-no-po', 'F-3'), line('s-plan-sup', 'F-4')],
     reno_doc_lines: [
       { id: 'a', so_item_id: 's-goods', supplier_id: null, supply_by_owner: true },
       { id: 'b', so_item_id: 's-works', supplier_id: null, supply_by_owner: true },
-      { id: 'c', so_item_id: 's-sup', supplier_id: 'S9', supply_by_owner: false },
+      { id: 'c2', so_item_id: 's-sup', supplier_id: 'S9', supply_by_owner: false },
+      { id: 'c1', so_item_id: 's-sup', supplier_id: 'S1', supply_by_owner: true },
+      { id: 'z-other', so_item_id: 'line-of-another-order', supplier_id: 'S1', supply_by_owner: true },
     ],
+    reno_beta_line_plans: [
+      { so_item_id: 's-no-po', order_on: null, deliver_on: '2026-12-01', no_po: true, supplier_id: null },
+      { so_item_id: 's-plan-sup', order_on: null, deliver_on: '2026-12-01', no_po: false, supplier_id: 'S9' },
+    ],
+    mfg_products: [{ id: 'p1', code: 'F-1', category: 'FURNITURE', sub_category: null }, { id: 'p2', code: 'W-1', category: 'WORKS', sub_category: null }, { id: 'p3', code: 'F-2', category: 'FURNITURE', sub_category: null }],
     suppliers: [{ id: 'S9', code: 'ACME', name: 'Acme' }],
   });
   const withProjects = () => { const sb = fakeSb({ ...tables(), projects: [] }); return { ...sb, schema: () => sb }; };
   test('goods the owner supplies are not demand, works labour still is', async () => {
     const r = await computeMrp(withProjects(), opts);
-    expect(r.skus.flatMap((s) => s.lines).map((l) => l.soItemId).sort()).toEqual(['s-sup', 's-works']);
+    expect(r.skus.flatMap((s) => s.lines).map((l) => l.soItemId).sort()).toEqual(['s-plan-sup', 's-sup', 's-works']);
+  });
+  test('a line plan marked No PO is not demand, and its planned supplier is used', async () => {
+    const result = await computeMrp(withProjects(), opts);
+    const lines = result.skus.flatMap((sku) => sku.lines);
+    expect(lines.some((l) => l.soItemId === 's-no-po')).toBe(false);
+    expect(lines.find((l) => l.soItemId === 's-plan-sup')?.plannedSupplier).toEqual({ supplierId: 'S9', code: 'ACME', name: 'Acme' });
   });
   test("the contract line's supplier is the planned one", async () => {
     const r = await computeMrp(withProjects(), opts);
@@ -1800,9 +1882,45 @@ describe('computeMrp — itemCodes plans one page of codes with the whole run\'s
     expect(focus.r2).toBe(5);
   });
 
+  test('one order scoped to its own codes and lines gets the same source, PO and ETA per line as the whole run', async () => {
+    const orderLineIds = ['a3', 'b1'];
+    const whole = mrpLineCoverage(await computeMrp(asSb(tables()), opts));
+    const scoped = mrpLineCoverage(await computeMrp(asSb(tables()), { ...opts, itemCodes: ['BF-100', 'BF-200'], focusLineIds: orderLineIds }));
+    for (const id of orderLineIds) expect(scoped.get(id)).toEqual(whole.get(id));
+    expect(whole.get('a3')).toBeDefined();
+  });
+
   test('omitted or null plans every code, as before', async () => {
     const a = shortages(await computeMrp(asSb(tables()), opts));
     const b = shortages(await computeMrp(asSb(tables()), { ...opts, itemCodes: null }));
     expect(b).toEqual(a);
+  });
+});
+
+describe('computeMrp: shipments committed to a PO', () => {
+  const committedOut = (movementId: string, poNumber: string, deliveryOrderId: string, qty: number): Row => ({
+    id: movementId, warehouse_id: 'W1', item_code: 'BF-100', variant_key: 'fabriccode=red', batch_no: poNumber,
+    qty: -qty, source_doc_id: deliveryOrderId, movement_type: 'OUT', source_doc_type: 'DO',
+  });
+  const committedTables = (): Record<string, Row[]> => ({
+    ...BASE_TABLES,
+    mfg_sales_order_items: [demandRed(8)],
+    purchase_order_items: [
+      poLine('PO-FREE', 5, { fabricCode: 'RED' }, '2026-11-01'),
+      { ...poLine('PO-DED', 4, { fabricCode: 'RED' }, '2026-11-01'), production_material_id: 'pm-1' },
+    ],
+    inventory_movements: [committedOut('mov-free', 'PO-FREE', 'do-1', 2), committedOut('mov-ded', 'PO-DED', 'do-2', 1)],
+    delivery_orders: [{ id: 'do-1', status: 'CONFIRMED', is_dropship: true }, { id: 'do-2', status: 'CONFIRMED', is_dropship: true }],
+    inventory_lot_consumptions: [],
+  });
+
+  test('a free PO loses what is already shipped against it', async () => {
+    const res = await computeMrp(asSb(fakeSb(committedTables())), opts);
+    expect(res.skus[0]?.poOutstanding).toBe(3);
+  });
+
+  test('a shipment against a dedicated PO is not reported as unmatched', async () => {
+    const res = await computeMrp(asSb(fakeSb(committedTables())), opts);
+    expect(res.unmatchedCommitments).toEqual([]);
   });
 });

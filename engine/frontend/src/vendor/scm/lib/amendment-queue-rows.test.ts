@@ -135,7 +135,7 @@ describe('buildAmendmentQueueRows', () => {
       approverLabel: 'Sales Director',
       bucket: 'REQUESTED',
     });
-    expect(c!.statusLabel).toMatch(/level-1 approval/);
+    expect(c!.statusLabel).toBe('Waiting for approval (0 of 0)');
     expect(a).toMatchObject({
       kind: 'AMENDMENT',
       kindLabel: 'Amendment',

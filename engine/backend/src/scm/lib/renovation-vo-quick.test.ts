@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { carryToAddedLine, discountChangeOf, discountNetSen, poLineTargets, quickVoLines, requestedDiscountSen } from './renovation-vo';
+import { buildEditSections, carryToAddedLine, discountChangeOf, discountNetSen, poLineTargets, quickVoLines, requestedDiscountSen } from './renovation-vo';
 import type { RenoDb } from './renovation-db';
 import type { DocLineOut } from './renovation-doc-lines';
 
@@ -12,6 +12,17 @@ const t = {
 const prod = { name: 'Sofa 2', costSen: 60000, supplierId: 'S2', uom: 'UNIT' };
 
 describe('quickVoLines', () => {
+  it('a size (owner, 2 Dec 2026): the line is omitted whole and added back as one measured piece', () => {
+    const curtain = { ...t, itemCode: 'CUR-1', uom: 'FT', qty: 20, unitPriceSen: 1000 } as DocLineOut;
+    const r = quickVoLines(curtain, { soItemId: 'I1', measure: 20.5 }, false, null)!;
+    expect(r.omit?.omitQty).toBeNull();
+    expect(r.add).toMatchObject({ qty: 1, measureMilli: 20500, measureUom: 'FT', unitPriceSen: 1000 });
+  });
+  it('the same size again changes nothing; null turns a measured line back into a count', () => {
+    const sized = { ...t, itemCode: 'CUR-1', uom: 'FT', qty: 1, measureMilli: 20500, measureUom: 'FT', unitPriceSen: 1000 } as DocLineOut;
+    expect(quickVoLines(sized, { soItemId: 'I1', measure: 20.5 }, false, null)).toBeNull();
+    expect(quickVoLines(sized, { soItemId: 'I1', measure: null, qty: 21 }, false, null)!.add).toMatchObject({ qty: 21, measureMilli: null });
+  });
   it('nothing changed: no VO lines', () => {
     expect(quickVoLines(t, { soItemId: 'I1', qty: 2 }, false, null)).toBeNull();
   });
@@ -147,5 +158,18 @@ describe('the contract discount in a quick VO', () => {
     expect(discountChangeOf('{"fromSen":897900,"toSen":0,"label":"Discount as per quotation"}')).toEqual({ fromSen: 897900, toSen: 0, label: 'Discount as per quotation' });
     expect(discountChangeOf(null)).toBeNull();
     expect(discountChangeOf({ fromSen: '1' })).toBeNull();
+  });
+});
+
+describe('buildEditSections refuses the codes the system writes', () => {
+  const emptyContractDb: RenoDb = { q: async () => [] };
+  const actor = { companyId: 1, name: 'Tester' } as Parameters<typeof buildEditSections>[1];
+  it('a RENO-DISCOUNT line added to the contract', async () => {
+    await expect(buildEditSections(emptyContractDb, actor, 'SO-1', [], [{ room: 'Others', itemCode: 'RENO-DISCOUNT', qty: 1, unitPriceSen: 0 }]))
+      .rejects.toMatchObject({ code: 'reserved_item_code' });
+  });
+  it('a line changed to RENO-ADJUST', async () => {
+    await expect(buildEditSections(emptyContractDb, actor, 'SO-1', [{ soItemId: 'I1', itemCode: 'RENO-ADJUST' }], []))
+      .rejects.toMatchObject({ code: 'reserved_item_code' });
   });
 });

@@ -54,6 +54,7 @@ import { resolveFxRate, deriveRateFromMyrPaid } from './fx-rate';
 
 import { fmtMoneySen } from '../../vendor/shared/format';
 import { ProjectLimitField } from '../../conts/ProjectLimitField';
+import { UnitPicker } from '../../conts/Pickers';
 import {
   DepartmentTag, LineSubSelect, LineTarget, lineDepartment, missingTarget, purposeOfNew, purposeOfSaved, purposePayload,
   repurpose, useProjectSides, voucherLineCss, type PurposeDraft,
@@ -197,6 +198,10 @@ export const PaymentVoucherNew = () => {
   const [notes, setNotes]                         = useState<string>('');
   // Conts (finance phase 1.5; SOP 3.4): an AP payment's one project (from its bills), for its limit.
   const [projectId, setProjectId]                 = useState<number | null>(null);
+  /* Conts (3 Dec 2026): or the unit it pays for instead — a unit or a project, not both, as on a voucher line. */
+  const [unitId, setUnitId]                       = useState<string | null>(null);
+  const pickProject = (p: number | null) => { setProjectId(p); if (p != null) setUnitId(null); };
+  const pickUnit = (u: string | null) => { setUnitId(u); if (u) setProjectId(null); };
 
   /* Internal transfer INSIDE the PV (GL redesign item 10, owner: 不能直接在
      pv 那边开转账就好吗) — same document, same Draft→Checked→Approved chain,
@@ -334,6 +339,8 @@ export const PaymentVoucherNew = () => {
      supplier's currency (below). */
   const [currencyOverride, setCurrencyOverride]   = useState<string | null>(null);
   const [lines, setLines]                         = useState<DraftLine[]>([newLine()]);
+  /* Apply to all (chew, 30 Nov 2026: a claim over 12 units is one account): set on every line at once, each still changeable. */
+  const [allAccount, setAllAccount]               = useState('');
   /* Conts: each line opened from a payment request or claim, by line, what it pays (conts/combined-voucher.ts). */
   const [claimLinks, setClaimLinks]               = useState<Record<string, { paymentRequestId: string | null; staffReceiptId: string | null }>>({});
   /* Each Project line's project: its funding and side set the line's tag before the save. */
@@ -593,7 +600,7 @@ export const PaymentVoucherNew = () => {
     return !copyFrom && !st?.billPrefill && !st?.claimsPrefill;
   });
   const draftValue = {
-    payeeName, supplierId, creditAccountCode, voucherDate, notes, projectId,
+    payeeName, supplierId, creditAccountCode, voucherDate, notes, projectId, unitId,
     isTransfer, toAccountCode, transferAmount,
     exchangeRate, rateSource, myrPaidSen, currencyOverride,
     lines, allocAmounts, advanceSen,
@@ -616,7 +623,7 @@ export const PaymentVoucherNew = () => {
   }, [supplierId]);
   const restoreDraft = (v: typeof draftValue) => {
     setPayeeName(v.payeeName); setCreditAccountCode(v.creditAccountCode); setVoucherDate(v.voucherDate);
-    setNotes(v.notes); setProjectId(v.projectId);
+    setNotes(v.notes); setProjectId(v.projectId); setUnitId(v.unitId ?? null);
     setIsTransfer(v.isTransfer); setToAccountCode(v.toAccountCode); setTransferAmount(v.transferAmount);
     setCurrencyOverride(v.currencyOverride); setRateSource(v.rateSource); setExchangeRate(v.exchangeRate); setMyrPaidSen(v.myrPaidSen);
     if (Array.isArray(v.lines) && v.lines.length > 0) setLines(v.lines);
@@ -708,6 +715,7 @@ export const PaymentVoucherNew = () => {
           advanceSen > 0 ? `prepay ${(advanceSen / 100).toFixed(2)}` : null,
         ].filter(Boolean).join(' + ') + ` — ${payeeName.trim()}`,
         debitAccountCode: apAccountCode, amountSen: totalSen,
+        ...(unitId ? { unitId } : {}),
       }]
       : realLines.map((l) => ({
         description:      l.description || undefined,
@@ -884,13 +892,21 @@ export const PaymentVoucherNew = () => {
               />
             </label>
             {isAp && (
-              <ProjectLimitField projectId={projectId} onChange={setProjectId} amountSen={totalSen}
+              <ProjectLimitField projectId={projectId} onChange={pickProject} amountSen={totalSen}
                 fieldClass={styles.field} labelClass={styles.fieldLabel} inputClass={styles.fieldInput} />
             )}
             <label className={styles.field}>
               <span className={styles.fieldLabel}>Notes</span>
               <textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Internal notes" className={styles.fieldInput} rows={2} style={{ resize: 'vertical', minHeight: 60 }} />
             </label>
+            {/* Under Project: the unit it pays for instead (a unit or a project, not both). */}
+            {isAp && (
+              <div className={styles.field} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <span className={styles.fieldLabel}>Unit</span>
+                <UnitPicker value={unitId} onChange={pickUnit} inputClass={styles.fieldInput}
+                  placeholder="None, or the unit this pays for" />
+              </div>
+            )}
 
             {/* Multi-currency (Phase 1-A). Currency defaults to the linked
                 supplier's currency (MYR = strict no-op, rate field hidden); a
@@ -1072,6 +1088,14 @@ export const PaymentVoucherNew = () => {
               Description · Amount · tag. Account, then description, then
               amount stays the owner's typing order (2026-09-08), the same the
               AP invoice and Other Debtor bill keep; Tab follows the DOM. */}
+          {lines.length > 1 && (
+            <label className={styles.field} style={{ maxWidth: 420 }}>
+              <span className={styles.fieldLabel}>Account (apply to all lines)</span>
+              <AccountSelect accounts={accounts} value={allAccount} ariaLabel="Account for every line" className={styles.fieldInput}
+                placeholder="One account for every line — or choose per line"
+                onChange={(v) => { setAllAccount(v); if (v) setLines((ls) => ls.map((x) => ({ ...x, debitAccountCode: v }))); }} />
+            </label>
+          )}
           <div ref={linesBox}>
           {linesWide ? (
             <div style={{ overflowX: 'auto' }}>

@@ -42,7 +42,7 @@ vi.mock("../../vendor/scm/components/ConfirmDialog", () => ({ useConfirm: () => 
 vi.mock("../../vendor/scm/components/PromptDialog", () => ({ usePrompt: () => vi.fn() }));
 vi.mock("../../vendor/scm/components/PaymentsTable", () => ({ PaymentsTable: () => null }));
 vi.mock("../../vendor/scm/components/CancelRequestPanel", () => ({ CancelRequestPanel: () => null }));
-vi.mock("./use-cancel-request-action", () => ({ useCancelRequestAction: () => vi.fn() }));
+vi.mock("./use-so-cancel-action", () => ({ useSoCancelAction: () => ({ cancelSo: vi.fn(), isPending: false }) }));
 vi.mock("./so-relationship-map", () => ({ useSoRelationshipMap: () => ({ nodes: [], edges: [] }) }));
 vi.mock("../../components/scm-v2/PrintPreviewModal", () => ({
   PrintPreviewModal: () => null,

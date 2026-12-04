@@ -33,6 +33,7 @@
 // ----------------------------------------------------------------------------
 
 import { chunkIn } from './paginate-all';
+import { measureStep, type StepTimer } from './step-timer';
 
 /** PostgREST `.in()` caps out on URL length, and the un-paginated SO list can
  *  hand us 500 docs → well over a thousand line ids. Chunk every `.in()` set so
@@ -52,9 +53,10 @@ export async function soConvertedPoNumbers(
   sb: any,
   docNos: Array<string | null | undefined>,
   companyId: number | null,
+  stepTimer?: StepTimer,
 ): Promise<Map<string, string[]>> {
   const out = new Map<string, string[]>();
-  for (const [doc, pos] of await soConvertedPos(sb, docNos, companyId)) {
+  for (const [doc, pos] of await soConvertedPos(sb, docNos, companyId, stepTimer)) {
     out.set(doc, [...new Set(pos.map((p) => p.po_number))]);
   }
   return out;
@@ -162,6 +164,7 @@ export async function soConvertedPos(
   sb: any,
   docNos: Array<string | null | undefined>,
   companyId: number | null,
+  stepTimer?: StepTimer,
 ): Promise<Map<string, SoConvertedPo[]>> {
   const out = new Map<string, SoConvertedPo[]>();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -177,8 +180,8 @@ export async function soConvertedPos(
        thousand lines while one read stops at 1,000, so orders past that showed no PO number at all. */
     const docByItemId = new Map<string, string>();
     {
-      const { data, error } = await chunkIn<{ id: string | null; doc_no: string | null }>(docs, (part, from, to) =>
-        scoped(sb.from('mfg_sales_order_items').select('id, doc_no')).in('doc_no', part).order('id').range(from, to));
+      const { data, error } = await measureStep(stepTimer, 'converted-po-so-lines', chunkIn<{ id: string | null; doc_no: string | null }>(docs, (part, from, to) =>
+        scoped(sb.from('mfg_sales_order_items').select('id, doc_no')).in('doc_no', part).order('id').range(from, to)));
       if (error) return out;
       for (const r of data) {
         if (r.id && r.doc_no) docByItemId.set(r.id, r.doc_no);
@@ -191,9 +194,9 @@ export async function soConvertedPos(
     const links: Array<{ so_item_id: string; purchase_order_id: string }> = [];
     const poIds = new Set<string>();
     {
-      const { data, error } = await chunkIn<{ so_item_id: string | null; purchase_order_id: string | null }>(itemIds, (part, from, to) =>
-        scoped(sb.from('purchase_order_items').select('so_item_id, purchase_order_id'))
-          .in('so_item_id', part).not('purchase_order_id', 'is', null).order('id').range(from, to));
+      const { data, error } = await measureStep(stepTimer, 'converted-po-po-lines', chunkIn<{ so_item_id: string | null; purchase_order_id: string | null }>(itemIds, (part, from, to) =>
+        measureStep(stepTimer, 'converted-po-po-line-batch', scoped(sb.from('purchase_order_items').select('so_item_id, purchase_order_id'))
+          .in('so_item_id', part).not('purchase_order_id', 'is', null).order('id').range(from, to))));
       if (error) return out;
       for (const r of data) {
         if (r.so_item_id && r.purchase_order_id) {
@@ -208,10 +211,10 @@ export async function soConvertedPos(
     //    without the status column can't silently widen the set).
     const numById = new Map<string, string>();
     for (const part of chunk([...poIds], IN_CHUNK)) {
-      const { data, error } = await scoped(sb
+      const { data, error } = await measureStep<{ data: unknown[] | null; error: { message: string } | null }>(stepTimer, 'converted-po-numbers', scoped(sb
         .from('purchase_orders')
         .select('id, po_number, status'))
-        .in('id', part);
+        .in('id', part));
       if (error) return out;
       for (const p of (data ?? []) as Array<{ id: string; po_number: string | null; status: string | null }>) {
         if ((p.status ?? '').toUpperCase() === 'CANCELLED') continue;

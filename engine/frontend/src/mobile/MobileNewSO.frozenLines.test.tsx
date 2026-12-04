@@ -72,11 +72,11 @@ describe("phone SO editor — a partly delivered order", () => {
     expect(container.querySelectorAll('[data-frozen="true"]')).toHaveLength(1);
   });
 
-  it("freezes the customer fields a delivery order snapshots", async () => {
+  it("keeps the customer name and address editable after a delivery order (owner, 2 Dec 2026)", async () => {
     mount(header, [item("line-delivered", "BF-QUEEN", true), item("line-open", "MT-QUEEN", false)]);
     await waitFor(() => expect(screen.getByDisplayValue("Ada")).toBeTruthy());
-    expect((screen.getByDisplayValue("Ada") as HTMLInputElement).disabled).toBe(true);
-    expect((screen.getByDisplayValue("1 Jalan") as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByDisplayValue("Ada") as HTMLInputElement).disabled).toBe(false);
+    expect((screen.getByDisplayValue("1 Jalan") as HTMLInputElement).disabled).toBe(false);
   });
 
   it("an order whose every line is on a DO or invoice shows every line read-only, as before", async () => {

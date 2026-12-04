@@ -1,7 +1,7 @@
 // node --test src/lib/ownerOverall.test.mjs (npm test). Rows from the owner workbook's September 2026 overall report.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { overallFigures, overallTotals } from './ownerOverall.ts';
+import { overallFigures, overallTotals, stayCalc } from './ownerOverall.ts';
 
 const row = (contract, revenue, cleaning, utilities, additional, misc, ownerPct, ltGrr, o2, nights = 0, days = 30) =>
   overallFigures({ contract, revenue, cleaning, utilities, additional, misc, ownerPct, ltGrr, o2, nights, days });
@@ -116,4 +116,38 @@ test('totals add up and weight occupancy by nights', () => {
   assert.equal(t.losing, 1);
   assert.equal(t.occupancy, 50);
   assert.equal(overallTotals([]).occupancy, 0);
+});
+
+test('a showroom or warehouse is listed as Own use: its owner paid the rent, what is left the company\'s cost (chew, 1 Dec 2026)', async () => {
+  const { GROUP_NAME, OWNER_BASE_NAME, REPORT_GROUPS, reportWords } = await import('./ownerOverall.ts');
+  assert.ok(REPORT_GROUPS.includes('OWN'));
+  assert.ok(REPORT_GROUPS.indexOf('OWN') < REPORT_GROUPS.indexOf('NONE'));
+  assert.equal(GROUP_NAME.OWN, 'Own use');
+  assert.equal(OWNER_BASE_NAME.OWN, 'Rent to owner');
+  const w = reportWords('OWN');
+  assert.equal(w.income, 'Income');
+  assert.equal(w.company, 'Own use cost');
+  // An own-use unit reads like a long-term let: the rent is the owner base; with no stays, gain/loss is the cost.
+  const own = row('LT', 0, 0, 12_965, 0, 0, 0, 170_000, 0);
+  assert.equal(own.payout, 170_000);
+  assert.equal(own.gainLoss, -182_965);
+});
+
+// chew, 3 Dec 2026: on a stay the month cuts, show the original amount or the sum. ARTE-MK20915, November 2026: Chin Vun
+// Jack's 30/10 to 02/11 stay, 1 of its 3 nights in November, RM 138.19 of RM 414.57. `money` is the page's rm(); a plain
+// stand-in here.
+const money = (sen) => `RM ${(sen / 100).toFixed(2)}`;
+
+test('a cut stay shows its whole amount times its nights in the month over all its nights', () => {
+  assert.equal(stayCalc([{ amount: 41_457, nights: 1, of: 3 }], money), 'RM 414.57 × 1/3 nights');
+  assert.equal(stayCalc([{ amount: 101_182, nights: 7, of: 8 }], money), 'RM 1011.82 × 7/8 nights');
+});
+
+test('a stay paid in monthly instalments shows each instalment it takes from', () => {
+  assert.equal(stayCalc([{ amount: 300_000, nights: 10, of: 30 }, { amount: 1_234_500, nights: 21, of: 31 }], money),
+    'RM 3000.00 × 10/30 nights + RM 12345.00 × 21/31 nights');
+});
+
+test('a one-night piece says night', () => {
+  assert.equal(stayCalc([{ amount: 9_000, nights: 1, of: 1 }], money), 'RM 90.00 × 1/1 night');
 });

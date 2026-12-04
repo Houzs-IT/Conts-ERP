@@ -331,15 +331,21 @@ const COUNTRY: Record<string, string> = {
 };
 export const countryCode = (v: unknown) => { const s = opt(v); return s ? (/^[A-Z]{2}$/.test(s) ? s : COUNTRY[s.toLowerCase()] ?? null) : null; };
 
-export function channelFor(bookingType: unknown, source: unknown, remarks: unknown): Channel {
+/** A direct booking whose guest is marked "(owner)" ("Mr Jeremy (owner)") or whose remarks say "owner stay" is the
+ *  owner staying: never income (chew, 30 Nov 2026: 业主自己住不能当income; C-15-13, D-45-12 and S-34-11 came in as
+ *  direct bookings of RM 438, 100 and 65 in October). */
+export const ownerMarked = (guestName: unknown, remarks: unknown): boolean => /\(\s*owner\s*\)/i.test(str(guestName)) || /owner\s*stay/i.test(str(remarks));
+
+export function channelFor(bookingType: unknown, source: unknown, remarks: unknown, guestName?: unknown): Channel {
   const type = str(bookingType).toLowerCase(), src = str(source).toLowerCase().replace(/[^a-z]/g, '');
   if (type === 'blocked') return /owner\s*stay/i.test(str(remarks)) ? 'owner_stay' : 'maintenance_block';
   if (type === 'free stay') return 'owner_stay';
-  if (type === 'social media' || type === 'walk in') return 'direct';
-  if (src === 'airbnb') return 'airbnb';
-  if (src === 'bookingcom') return 'booking_com';
-  if (src === 'agoda') return 'agoda';
-  return 'direct';
+  if (type !== 'social media' && type !== 'walk in') {
+    if (src === 'airbnb') return 'airbnb';
+    if (src === 'bookingcom') return 'booking_com';
+    if (src === 'agoda') return 'agoda';
+  }
+  return ownerMarked(guestName, remarks) ? 'owner_stay' : 'direct';
 }
 
 export const guestId = (name: string, phone: string | null, email: string | null) =>
@@ -366,7 +372,7 @@ export function mapReservations(rows: Row[], today: string): ReservationPlan {
     if (!checkIn || !checkOut) return errors.push({ row, reason: 'Check-in and checkout must be dates.' });
     if (checkOut <= checkIn) return errors.push({ row, reason: 'Checkout is not after check-in.' });
     codes.add(code);
-    const channel = channelFor(r['Booking Type'], r['Booking Source'], r['Remarks']);
+    const channel = channelFor(r['Booking Type'], r['Booking Source'], r['Remarks'], opt(r['Guest Name']) ?? [opt(r['First Name']), opt(r['Last Name'])].filter(Boolean).join(' '));
     const cancelled = /cancel/i.test(str(r['Booking Status']));
     const state: State = cancelled ? 'cancelled' : stayState(checkIn, checkOut, today);
     const total = sen(r['Total Price']) ?? 0, platformFee = Math.max(0, sen(r['Platform Fee']) ?? 0);
@@ -432,7 +438,7 @@ export function mapApiReservations(list: HpReservation[], today: string): Reserv
     if (checkOut <= checkIn) return errors.push({ row: code, reason: 'Checkout is not after check-in.' });
     codes.add(code);
     const g = r.guest_details ?? null, price = r.price_details ?? {};
-    const channel = channelFor(g ? 'platform' : 'blocked', r.source, r.remarks);
+    const channel = channelFor(g ? 'platform' : 'blocked', r.source, r.remarks, g ? [opt(g.first_name), opt(g.last_name)].filter(Boolean).join(' ') : null);
     const state: State = /cancel/i.test(r.status) ? 'cancelled' : stayState(checkIn, checkOut, today);
     const ota = opt(r.source_id);
     let gid: string | null = null;

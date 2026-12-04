@@ -173,6 +173,9 @@ export const listMfgProductsHandler = async (c: AppContext) => {
      of the whole catalogue. Without it, every row as before. */
   const limitRaw = Number(c.req.query('limit'));
   const pickLimit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(PICKER_LIMIT_MAX, Math.floor(limitRaw)) : null;
+  const offsetRaw = Math.floor(Number(c.req.query('offset')));
+  const pickOffset = pickLimit != null && Number.isFinite(offsetRaw) && offsetRaw > 0 ? offsetRaw : 0;
+  const wantTotal = pickLimit != null && c.req.query('withTotal') === '1';
   const supabase = c.get('supabase');
 
   // PR #104 — Commander 2026-05-26: dropped fabric_usage_sen /
@@ -219,6 +222,7 @@ export const listMfgProductsHandler = async (c: AppContext) => {
           // `compartment` are read off the product row, so those refuse on save
           // no matter what this select returns (2026-08-18).
           'model:product_models(allowed_options)',
+        wantTotal ? { count: 'exact' } : undefined,
       )
       .order('code', { ascending: true });
     if (!allStatuses) q = q.eq('status', 'ACTIVE');
@@ -231,9 +235,9 @@ export const listMfgProductsHandler = async (c: AppContext) => {
     q = scopeToCompany(q, c); // multi-company: mfg_products are per-company
     return q.range(from, to);
   };
-  const { data, error } = pickLimit != null
-    ? await read(0, pickLimit) // one row past the limit tells the picker there are more
-    : await paginateAll(read);
+  const { data, error, count } = pickLimit != null
+    ? await read(pickOffset, pickOffset + pickLimit) // one row past the limit tells the picker there are more
+    : { ...(await paginateAll(read)), count: null };
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   // Flatten the joined model → a plain allowed_options field on each product.
   const more = pickLimit != null && (data ?? []).length > pickLimit;
@@ -290,13 +294,13 @@ export const listMfgProductsHandler = async (c: AppContext) => {
     }
   }
   if (wantMain && products.length > 0) {
-    const { data: bindings, error: bErr } = await readMfgProductBindings<BindingForParty & { item_code: string }>(supabase, {
+    const { data: bindings, error: bErr } = await readMfgProductBindings<BindingForParty & { item_code: string; supplier_sku: string | null }>(supabase, {
       codes: products.map((p) => String(p.code)),
       companyId: activeCompanyId(c),
-      select: 'id, item_code, supplier_id, is_main_supplier, unit_price_sen',
+      select: 'id, item_code, supplier_id, is_main_supplier, unit_price_sen, supplier_sku',
     });
     if (!bErr) {
-      const byCode = new Map<string, BindingForParty[]>();
+      const byCode = new Map<string, Array<BindingForParty & { supplier_sku: string | null }>>();
       for (const b of bindings) byCode.set(b.item_code, [...(byCode.get(b.item_code) ?? []), b]);
       const supplierIds = [...new Set(bindings.map((b) => b.supplier_id))];
       const names = new Map<string, string>();
@@ -309,6 +313,8 @@ export const listMfgProductsHandler = async (c: AppContext) => {
         const list = byCode.get(String(p.code)) ?? [];
         const party = resolveDefaultParty(list);
         p.supplierCount = list.length;
+        // Every supplier's own code for the SKU, so the PO item picker finds it by a supplier's SKU.
+        p.supplierSkus = [...new Set(list.map((b) => b.supplier_sku).filter(Boolean))];
         p.mainSupplierId = party?.supplierId ?? null;
         p.mainSupplierName = party ? (names.get(party.supplierId) ?? null) : null;
         if (seeCost) p.mainCostSen = party?.unitPriceSen ?? null;
@@ -335,7 +341,7 @@ export const listMfgProductsHandler = async (c: AppContext) => {
      stale one. Vary partitions the private cache per active company so a switch
      misses and refetches the correct list. See BUG-HISTORY.md 2026-07-19. */
   c.header('vary', 'X-Company-Id');
-  return c.json(pickLimit != null ? { products, more } : { products });
+  return c.json(pickLimit != null ? { products, more, ...(wantTotal ? { total: count ?? products.length } : {}) } : { products });
 };
 mfgProducts.get('/', listMfgProductsHandler);
 

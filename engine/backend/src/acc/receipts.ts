@@ -81,7 +81,9 @@ export async function channelLetterFor(
     `${payment_source}:${doc_no}`. A Conts invoice payment's doc_no is its invoice number (receiptPaper); an older one
     may still hold the invoice's id, so both are looked up. Best-effort: a read that fails leaves the map short — a
     receipt prints without them rather than not at all. */
-export type ReceiptParty = { name: string | null; phone: string | null; addressLines: string[]; salesOrder: string | null; branding: string | null };
+export type ReceiptParty = { name: string | null; phone: string | null; addressLines: string[]; salesOrder: string | null; branding: string | null;
+  /** The order's building and unit, printed in the receipt's description (chew, 30 Nov 2026). */
+  building?: string | null; unitNo?: string | null };
 
 const textOf = (v: unknown): string | null => {
   const s = String(v ?? '').trim();
@@ -122,7 +124,7 @@ export async function loadReceiptParties(
     const orders = new Map<string, ReceiptParty>();
     if (soDocs.size > 0) {
       const so = await chunkIn<Record<string, unknown>>([...soDocs], (batch, lo, hi) => sb.from('mfg_sales_orders')
-        .select('doc_no, debtor_name, phone, address1, address2, city, postcode, customer_state, branding')
+        .select('doc_no, debtor_name, phone, address1, address2, city, postcode, customer_state, branding, building, unit_no')
         .eq('company_id', companyId).in('doc_no', batch).order('doc_no').range(lo, hi));
       if (so.error) throw new Error(`orders: ${so.error.message}`);
       for (const r of so.data) {
@@ -133,6 +135,8 @@ export async function loadReceiptParties(
           addressLines: [textOf(r.address1), textOf(r.address2), textOf(town), textOf(r.customer_state)].filter((x): x is string => x !== null),
           salesOrder: String(r.doc_no),
           branding: textOf(r.branding),
+          building: textOf(r.building),
+          unitNo: textOf(r.unit_no),
         });
       }
     }
@@ -145,7 +149,7 @@ export async function loadReceiptParties(
         const o = inv.soDocNo ? orders.get(inv.soDocNo) : undefined;
         out.set(`SIPAY:${doc}`, {
           name: inv.name ?? o?.name ?? null, phone: o?.phone ?? null, addressLines: o?.addressLines ?? [],
-          salesOrder: inv.soDocNo, branding: inv.branding ?? o?.branding ?? null,
+          salesOrder: inv.soDocNo, branding: inv.branding ?? o?.branding ?? null, building: o?.building ?? null, unitNo: o?.unitNo ?? null,
         });
       } else {
         const o = orders.get(doc);
@@ -159,20 +163,48 @@ export async function loadReceiptParties(
   return out;
 }
 
-/** A receipt as its print reads it: its own name, else its party's; the party's phone, address lines, order and brand. */
 export function withReceiptParty<T extends { payment_source?: unknown; doc_no?: unknown; customer_name?: unknown }>(
   r: T,
   parties: Map<string, ReceiptParty>,
-): T & { customer_name: string | null; phone: string | null; address_lines: string[]; sales_order: string | null; branding: string | null } {
+): T & { customer_name: string | null; phone: string | null; address_lines: string[]; sales_order: string | null; branding: string | null; building: string | null; unit_no: string | null } {
   const p = parties.get(`${String(r.payment_source ?? '')}:${String(r.doc_no ?? '')}`);
   return {
     ...r,
-    customer_name: textOf(r.customer_name) ?? p?.name ?? null,
+    customer_name: p?.name ?? textOf(r.customer_name) ?? null,
     phone: p?.phone ?? null,
     address_lines: p?.addressLines ?? [],
     sales_order: p?.salesOrder ?? null,
     branding: p?.branding ?? null,
+    building: p?.building ?? null,
+    unit_no: p?.unitNo ?? null,
   };
+}
+
+/** Each receipt with `approval_code`: its payment's approval code (the Ref No. a The Conts receipt prints; chew,
+    3 Dec 2026), or null. Best-effort: a read that fails prints the receipt without it rather than not at all. */
+export async function withApprovalCodes<T extends object>(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- same untyped PostgREST client as the other helpers here
+  sb: any, companyId: number, rows: T[],
+): Promise<Array<T & { approval_code: string | null }>> {
+  const keyOf = (r: T): { payment_source?: unknown; payment_id?: unknown } => r as { payment_source?: unknown; payment_id?: unknown };
+  const codes = new Map<string, string>();
+  try {
+    for (const [source, table] of [['SOPAY', 'mfg_sales_order_payments'], ['SIPAY', 'sales_invoice_payments']] as const) {
+      const ids = [...new Set(rows.map(keyOf).filter((r) => String(r.payment_source ?? '') === source).map((r) => String(r.payment_id ?? '')).filter(Boolean))];
+      for (let i = 0; i < ids.length; i += 150) {
+        const { data, error } = await sb.from(table).select('id, approval_code').eq('company_id', companyId).in('id', ids.slice(i, i + 150));
+        if (error) throw new Error(error.message);
+        for (const p of (data ?? []) as Array<{ id: string; approval_code: string | null }>) {
+          const code = textOf(p.approval_code);
+          if (code) codes.set(`${source}:${String(p.id)}`, code);
+        }
+      }
+    }
+  } catch (e) {
+    // eslint-disable-next-line no-console
+    console.error('[receipts] approval codes not read:', e);
+  }
+  return rows.map((r) => ({ ...r, approval_code: codes.get(`${String(keyOf(r).payment_source ?? '')}:${String(keyOf(r).payment_id ?? '')}`) ?? null }));
 }
 
 /**

@@ -5,12 +5,14 @@
 //
 // One page, the shop-counter shape: the letterhead with OFFICIAL RECEIPT, the
 // OR number and date on the right; RECEIVED FROM (the name, and the address,
-// phone and e-mail when the caller has them) beside PAYMENT DETAILS (method,
+// phone and e-mail when the caller has them; a The Conts receipt prints no
+// phone) beside PAYMENT DETAILS (method,
 // paid on, the sales order, who confirmed the money and when — or that the
 // cash was received at the counter); one line `Payment for sales order <SO>`
 // with its amount; AMOUNT RECEIVED over a double rule; the amount in words
 // (the same amountInWordsMyr every money print here uses); Received by and
-// the company chop. A CANCELLED receipt prints with a big diagonal watermark; a DRAFT one
+// the company chop — or, on a The Conts receipt, a line saying it is computer
+// generated and needs neither. A CANCELLED receipt prints with a big diagonal watermark; a DRAFT one
 // prints without, and without a status line (chew, 24 Nov 2026)
 // — the salesperson can hand something over the moment the payment is keyed,
 // and nobody can mistake it for the confirmed paper (draft 的可以打印,带 DRAFT
@@ -58,6 +60,37 @@ export type ReceiptPdfData = {
       serve it as invoice_no or invoiceNo. */
   invoice_no?: string | null;
   invoiceNo?: string | null;
+  /** The order's building and unit, printed as Unit under PAYMENT DETAILS (chew, 1 Dec 2026: not in the
+      description, up top), and the instalment the money is for ("4TH PAYMENT (5%)"), printed first in the
+      description (chew, 30 Nov 2026). */
+  building?: string | null;
+  unit_no?: string | null;
+  instalment?: string | null;
+  /** The payment's approval code, printed as Ref No. on a The Conts receipt (chew, 3 Dec 2026). */
+  approval_code?: string | null;
+};
+
+/** "ASTRUM R-16-22": the order's building and unit, or null when it has neither. */
+export const receiptUnit = (r: ReceiptPdfData): string | null =>
+  [r.building, r.unit_no].map((x) => (x ?? '').trim()).filter(Boolean).join(' ') || null;
+
+/** "4TH PAYMENT (5%) · Payment for sales order TC-SO-2611-044": the unit is printed above it, under PAYMENT DETAILS. */
+export const receiptDescription = (r: ReceiptPdfData, order: string | null, forLine: string | null): string => {
+  const what = order ? `Payment for sales order ${forLine}` : forLine ? `Payment for ${forLine}` : 'Payment received';
+  return [(r.instalment ?? '').trim(), what].filter(Boolean).join(' · ');
+};
+
+const UNIT_FILE_NAME_MAX_LENGTH = 80;
+const INSTALMENT_PERCENT = /\s*\(\d+(?:\.\d+)?%\)/g;
+
+export const receiptFileName = (r: ReceiptPdfData): string => {
+  const unit = receiptUnit(r);
+  if (unit) {
+    const description = (r.instalment ?? '').replace(INSTALMENT_PERCENT, '').trim() || 'PAYMENT';
+    return `${safeName(`${unit} ${description}`, UNIT_FILE_NAME_MAX_LENGTH)}.pdf`;
+  }
+  const fileNo = r.status.toUpperCase() === 'DRAFT' ? `Receipt-${r.sales_order ?? (r.payment_source === 'SIPAY' ? '' : r.doc_no ?? '')}`.replace(/-$/, '') : r.or_number;
+  return `${fileNo}-${safeName(r.customer_name ?? r.doc_no ?? 'receipt')}.pdf`;
 };
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -81,6 +114,11 @@ export const receiptForLine = (order: string | null, invoiceNo: string | null): 
    row) visible to the compiler; noUncheckedIndexedAccess is off here. */
 const labelOf: Record<string, string | undefined> = { ...PAYMENT_METHOD_DEFAULT_LABELS };
 const methodLabel = (m: string | null): string => (m ? labelOf[m] ?? m : '—');
+
+/* The Conts' receipts (chew, 3 Dec 2026) print this note instead of Received by and Company chop, and a Ref No. column;
+   other brands keep the boxes and the three columns. */
+export const COMPUTER_GENERATED_NOTE = 'This receipt is computer generated, no signature and chop needed.';
+export const isTheContsReceipt = (r: ReceiptPdfData): boolean => (r.branding ?? '').trim().toLowerCase() === 'the conts';
 
 /* The fact that says the money is real, as the design names it. */
 const MONEY_SEEN = 'Confirmed';
@@ -122,7 +160,8 @@ function renderReceiptInto(doc: JsPdf, autoTable: AutoTable, r: ReceiptPdfData, 
       rows: [
         ['Name', r.customer_name || '—'],
         ...(r.address_lines ?? []).map((line, i): [string, string] => [i === 0 ? 'Address' : ' ', line]),
-        ['Phone', r.phone ?? null],
+        /* No phone on a The Conts receipt (chew, 3 Dec 2026); other brands keep it. */
+        ['Phone', isTheContsReceipt(r) ? null : r.phone ?? null],
         ['Email', r.email ?? null],
       ],
     },
@@ -133,6 +172,8 @@ function renderReceiptInto(doc: JsPdf, autoTable: AutoTable, r: ReceiptPdfData, 
         ['Paid on', fmtDocDate(r.paid_at)],
         /* The order and its invoice on lines of their own (chew, 21 Nov 2026); no invoice yet, no Invoice line. */
         ['Sales order', order || null],
+        /* The unit the order is for, here rather than in the description (chew, 1 Dec 2026). */
+        ['Unit', receiptUnit(r)],
         ['Invoice', receiptInvoiceNo(r)],
         [MONEY_SEEN, confirmedLine(r)],
         /* No status for the customer (chew, 24 Nov 2026): a receipt of money not confirmed yet reads as any other.
@@ -142,14 +183,21 @@ function renderReceiptInto(doc: JsPdf, autoTable: AutoTable, r: ReceiptPdfData, 
     },
   );
 
+  /* A The Conts receipt has a Ref No. column between Description and Amount: the payment's approval code (chew,
+     3 Dec 2026). The cells' thin borders draw the line between each column. */
+  const withRef = isTheContsReceipt(r);
   autoTable(doc, {
     startY: y,
-    head: [['#', 'Description', 'Amount (RM)']],
-    body: [['1', order ? `Payment for sales order ${forLine}` : forLine ? `Payment for ${forLine}` : 'Payment received', fmtRm(r.amount_sen)]],
+    head: [withRef ? ['#', 'Description', 'Ref No.', 'Amount (RM)'] : ['#', 'Description', 'Amount (RM)']],
+    body: [withRef
+      ? ['1', receiptDescription(r, order, forLine), (r.approval_code ?? '').trim() || '—', fmtRm(r.amount_sen)]
+      : ['1', receiptDescription(r, order, forLine), fmtRm(r.amount_sen)]],
     theme: 'plain',
     styles: { ...DOC_TABLE_STYLES, fontSize: 9 },
     headStyles: DOC_TABLE_HEAD_STYLES,
-    columnStyles: { 0: { cellWidth: 8, halign: 'right' }, 1: { cellWidth: 'auto' }, 2: { cellWidth: 40, halign: 'right' } },
+    columnStyles: withRef
+      ? { 0: { cellWidth: 8, halign: 'right' }, 1: { cellWidth: 'auto' }, 2: { cellWidth: 32 }, 3: { cellWidth: 32, halign: 'right' } }
+      : { 0: { cellWidth: 8, halign: 'right' }, 1: { cellWidth: 'auto' }, 2: { cellWidth: 40, halign: 'right' } },
     margin: { left: margin, right: margin },
   });
   let ty = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y) + 5;
@@ -170,6 +218,12 @@ function renderReceiptInto(doc: JsPdf, autoTable: AutoTable, r: ReceiptPdfData, 
   doc.text(amountInWordsMyr(r.amount_sen), margin, ty + 4, { maxWidth: pageW - margin * 2 });
   ty += 9;
 
+  /* A The Conts receipt needs no signature or chop (chew, 3 Dec 2026): one centred line says so, in place of the boxes. */
+  if (isTheContsReceipt(r)) {
+    doc.setFont('helvetica', 'italic'); doc.setFontSize(8.5);
+    doc.text(COMPUTER_GENERATED_NOTE, pageW / 2, ty + 2, { align: 'center', maxWidth: pageW - margin * 2 });
+    doc.setFont('helvetica', 'normal');
+  } else {
   /* Received by and the company chop, straight after — sized to what is left
      of the half sheet, so a long address never pushes them off the page. */
   const boxH = Math.max(12, Math.min(20, pageH - 8 - (ty + 2)));
@@ -182,6 +236,7 @@ function renderReceiptInto(doc: JsPdf, autoTable: AutoTable, r: ReceiptPdfData, 
   doc.rect(margin, ty + 2, boxW, boxH);
   doc.rect(pageW / 2 + 5, ty + 2, boxW, boxH);
   doc.setLineDashPattern([], 0);
+  }
 
   /* The watermark LAST, over everything: a cancelled receipt must read as cancelled from across the counter. A draft
      prints without one and without a status (chew, 24 Nov 2026). */
@@ -207,9 +262,7 @@ export async function generateReceiptPdf(r: ReceiptPdfData, opts?: { action?: Pd
   /* A Chinese name or address needs the font up front, or helvetica paints mojibake. */
   await ensurePdfCjkFont(doc, r);
   renderReceiptInto(doc, autoTable, r, brand);
-  /* The file is named as the paper: a draft by its order (or 'receipt'), not its draft number. */
-  const fileNo = r.status.toUpperCase() === 'DRAFT' ? `Receipt-${r.sales_order ?? (r.payment_source === 'SIPAY' ? '' : r.doc_no ?? '')}`.replace(/-$/, '') : r.or_number;
-  deliverPdf(doc, `${fileNo}-${safeName(r.customer_name ?? r.doc_no ?? 'receipt')}.pdf`, opts?.action);
+  deliverPdf(doc, receiptFileName(r), opts?.action);
 }
 
 /** For tests and samples: draw one receipt onto a given document. */

@@ -1,7 +1,39 @@
 import { describe, expect, it } from "vitest";
 import { CONTS_AREAS, MAIL_AREA, contsPageAccess, contsPermissions, hasAnyAccess, isFullEverywhere, parseContsAccess } from "./access";
+import { canViewAllSales } from "../scm/lib/houzs-perms";
 
 const all = (level: string, extra: Record<string, string> = {}) => ({ ...Object.fromEntries(CONTS_AREAS.map((k) => [k, level])), ...extra });
+
+// Finance sees every salesperson's orders and invoices (chew, 1 Dec 2026): the Finance Admin, Sales at View and
+// Invoices at Full, saw only orders with no salesperson or open to all, never one another salesperson made.
+describe("Conts Invoices area and whose sales documents show", () => {
+  const keys = (extra: Record<string, string>) => contsPermissions(parseContsAccess(all("none", extra))!);
+  /** The engine's own answer for an account holding these keys, as the SCM routes ask it (no title in the engine). */
+  const seesEveryOrder = (perms: string[]) => {
+    const caller: Parameters<typeof canViewAllSales>[0] = {
+      get: () => ({ id: 22, permissions: perms, permissions_set: new Set(perms), position_name: null, department_name: null, position_policy: null }),
+    };
+    return canViewAllSales(caller);
+  };
+
+  it("any access to Invoices shows every salesperson's documents", () => {
+    expect(keys({ scInvoices: "none" })).not.toContain("scm.so.view_all");
+    for (const scInvoices of ["view", "edit", "full"]) expect(keys({ scInvoices })).toContain("scm.so.view_all");
+  });
+
+  it("Sales alone keeps a salesperson to their own orders", () => {
+    for (const scSales of ["view", "edit", "full"]) {
+      expect(keys({ scSales })).not.toContain("scm.so.view_all");
+      expect(seesEveryOrder(keys({ scSales }))).toBe(false);
+    }
+  });
+
+  it("the Finance Admin's levels see every order and stay read-only on Sales", () => {
+    const access = parseContsAccess({ ...all("view"), scInvoices: "full", ledger: "full", mail: "none" })!;
+    expect(seesEveryOrder(contsPermissions(access))).toBe(true);
+    expect(contsPageAccess(access)["scm.sales.orders"]).toBe("view");
+  });
+});
 
 // Mail Center (CONTS-0004): the Mail area on Property OS's chart opens the engine's inbox.
 describe("Conts Mail area", () => {
@@ -142,5 +174,28 @@ describe("Conts settings and My cases boxes", () => {
       expect(pages["service_cases.settings"]).toBe(level);
       expect(pages["service_cases.my_cases"]).toBe(level);
     }
+  });
+});
+
+describe("Conts Design overrides area", () => {
+  const keys = (extra: Record<string, string>): string[] => {
+    const access = parseContsAccess(all("none", extra));
+    if (!access) throw new Error("the sign-on was refused");
+    return contsPermissions(access);
+  };
+
+  it("Edit or Full gives the design override key", () => {
+    expect(keys({ designOverride: "edit" })).toContain("projects.design.override");
+    expect(keys({ designOverride: "full" })).toContain("projects.design.override");
+  });
+
+  it("View, none or a sign-on without it gives no design override", () => {
+    expect(keys({ designOverride: "view" })).not.toContain("projects.design.override");
+    expect(keys({ designOverride: "none" })).not.toContain("projects.design.override");
+    expect(keys({})).not.toContain("projects.design.override");
+  });
+
+  it("Full on Projects alone never reaches the design override", () => {
+    expect(keys({ projects: "full" })).not.toContain("projects.design.override");
   });
 });

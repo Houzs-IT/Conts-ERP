@@ -1,7 +1,7 @@
 // node --test src/lib/utilityGrid.test.mjs (npm test). The utility listing's rules (plan 2026-10-28-utility-listing.md).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { billState, buildCells, buildRequestCells, months, requestState, unitAverages, unusual } from './utilityGrid.ts';
+import { billState, buildCells, buildRequestCells, months, notAdded, reportMonths, requestState, unitAverages, unusual } from './utilityGrid.ts';
 
 let n = 0;
 const bill = (o) => ({ id: `b${++n}`, unitId: 'u1', kind: 'electricity', billMonth: '2026-09', deductMonth: o.billMonth ?? '2026-09', amount: 1000,
@@ -13,17 +13,73 @@ test('the four states of a bill', () => {
   assert.equal(billState(bill({ chargeTo: 'company' })), 'company');
   assert.equal(billState(bill({ recordOnly: true, final: true })), 'record');
 });
+test('a bill on an owner report is charged, also when its month was paid outside the system (chew, 1 Dec 2026)', () => {
+  // October 2026 was paid from the owner workbook: its statement is not final, yet the bill is on that report.
+  assert.equal(billState(bill({ billMonth: '2026-10', deductMonth: '2026-10', final: false, reported: true })), 'charged');
+  assert.equal(billState(bill({ billMonth: '2026-10', deductMonth: '2026-11', final: false, reported: false })), 'pending');
+  // An answer from before `reported` goes by the final statement.
+  assert.equal(billState(bill({ final: true })), 'charged');
+});
+test('a cell not charged yet names the owner reports its bills go on', () => {
+  const late = bill({ billMonth: '2026-10', deductMonth: '2026-11', rolled: true, reported: false });
+  const paid = bill({ billMonth: '2026-10', deductMonth: '2026-10', reported: true });
+  const cell = buildCells([paid, late]).get('u1|electricity|2026-10');
+  assert.equal(cell.state, 'pending');
+  assert.deepEqual(reportMonths(cell), ['2026-11']);
+  assert.deepEqual(reportMonths(buildCells([paid]).get('u1|electricity|2026-10')), []);
+  const two = buildCells([bill({ deductMonth: '2026-12' }), bill({ deductMonth: '2026-11' }), bill({ deductMonth: '2026-11' })]).get('u1|electricity|2026-09');
+  assert.deepEqual(reportMonths(two), ['2026-11', '2026-12']);
+});
 test('a late bill sits in its bill month, coloured by its deduction month', () => {
   const b = bill({ billMonth: '2026-09', deductMonth: '2026-10', rolled: true, final: false });
   const c = buildCells([b]).get('u1|electricity|2026-09');
   assert.equal(c.state, 'pending'); assert.equal(c.amount, 1000);
   assert.equal(buildCells([b]).get('u1|electricity|2026-10'), undefined);
 });
-test('a cell with several bills shows the first of: not charged yet, charged, record only, company pays', () => {
-  const cells = buildCells([bill({ final: true }), bill({ final: false }), bill({ kind: 'water', recordOnly: true }), bill({ kind: 'water', chargeTo: 'company' })]);
+test('a cell with several bills shows the first of: not charged yet, charged, company pays', () => {
+  const cells = buildCells([bill({ final: true }), bill({ final: false }), bill({ kind: 'water', final: true }), bill({ kind: 'water', chargeTo: 'company' })]);
   assert.equal(cells.get('u1|electricity|2026-09').state, 'pending');
   assert.equal(cells.get('u1|electricity|2026-09').amount, 2000);
-  assert.equal(cells.get('u1|water|2026-09').state, 'record');
+  assert.equal(cells.get('u1|water|2026-09').state, 'charged');
+});
+test('a record-only bill is listed but not added where its month has another bill of its kind (chew, 3 Dec 2026)', () => {
+  // MK2-09-15, November 2026: the IWK bill of RM 133.00 is kept for the record (RM 106.40 of it, arrears, was charged in
+  // October from the owner workbook) and RM 26.60 is November's charge. The cell showed RM 159.60.
+  const kept = bill({ kind: 'sewerage', billMonth: '2026-11', deductMonth: '2026-11', amount: 13300, recordOnly: true });
+  const charge = bill({ kind: 'sewerage', billMonth: '2026-11', deductMonth: '2026-11', amount: 2660 });
+  const power = bill({ billMonth: '2026-11', deductMonth: '2026-11', amount: 50260 });
+  const cells = buildCells([kept, charge, power]);
+  const iwk = cells.get('u1|sewerage|2026-11');
+  assert.equal(iwk.amount, 2660); assert.equal(iwk.state, 'pending');
+  assert.deepEqual(iwk.bills.map(b => b.id), [kept.id, charge.id]);
+  assert.deepEqual(notAdded(iwk).map(b => b.id), [kept.id]);
+  const total = cells.get('u1|total|2026-11');
+  assert.equal(total.amount, 52920);
+  assert.deepEqual(notAdded(total).map(b => b.id), [kept.id]);
+  assert.deepEqual(notAdded(cells.get('u1|electricity|2026-11')), []);
+});
+test('a record-only bill alone in its month still counts', () => {
+  const kept = bill({ kind: 'water', recordOnly: true, amount: 5745 });
+  const cells = buildCells([kept, bill({ amount: 1000 })]);
+  const water = cells.get('u1|water|2026-09');
+  assert.equal(water.amount, 5745); assert.equal(water.state, 'record');
+  assert.deepEqual(notAdded(water), []);
+  assert.equal(cells.get('u1|total|2026-09').amount, 6745);
+  // Two record-only bills of one month both count.
+  assert.equal(buildCells([kept, bill({ kind: 'water', recordOnly: true, amount: 255 })]).get('u1|water|2026-09').amount, 6000);
+});
+test('a record-only bill does not colour a cell it is not added to', () => {
+  const cells = buildCells([bill({ kind: 'water', recordOnly: true }), bill({ kind: 'water', chargeTo: 'company', amount: 500 })]);
+  assert.equal(cells.get('u1|water|2026-09').state, 'company');
+  assert.equal(cells.get('u1|water|2026-09').amount, 500);
+});
+test('by payment request, a record-only bill on a live request still counts, at what the request pays', () => {
+  const kept = bill({ kind: 'sewerage', billMonth: '2026-11', recordOnly: true, amount: 13300,
+    request: { id: 'r1', no: 'PRQ-2611-376', status: 'SUBMITTED', month: '2026-11', amount: 13300 } });
+  const charge = bill({ kind: 'sewerage', billMonth: '2026-11', amount: 2660 });
+  const cell = buildRequestCells([kept, charge]).get('u1|sewerage|2026-11');
+  assert.equal(cell.amount, 13300); assert.equal(cell.state, 'waiting');
+  assert.deepEqual(cell.bills.map(b => b.id), [kept.id]);
 });
 test('the total cell adds every kind and has no state', () => {
   const t = buildCells([bill({ amount: 500 }), bill({ kind: 'internet', amount: 10494 })]).get('u1|total|2026-09');

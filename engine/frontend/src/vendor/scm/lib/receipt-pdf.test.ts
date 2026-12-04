@@ -137,3 +137,107 @@ describe('Conts: the receipt names the invoice the money is for, and prints unde
     expect(draws.some((d) => /houzs|2990/i.test(d.text))).toBe(false);
   });
 });
+
+describe('the receipt description (chew, 30 Nov 2026) and its unit (chew, 1 Dec 2026)', () => {
+  const r = { or_number: 'TC-HOR-2611-026', status: 'FORMAL', doc_no: 'TC-SO-2611-044', customer_name: 'CHAN CHI WING', method: 'transfer', amount_sen: 102_495,
+    paid_at: '2026-11-14', issued_at: null, issued_by: null, building: 'ASTRUM', unit_no: 'R-16-22', instalment: '4TH PAYMENT (5%)' };
+
+  test('says the instalment before the order, without the unit', async () => {
+    const { receiptDescription } = await import('./receipt-pdf');
+    expect(receiptDescription(r, 'TC-SO-2611-044', 'TC-SO-2611-044')).toBe('4TH PAYMENT (5%) · Payment for sales order TC-SO-2611-044');
+    expect(receiptDescription({ ...r, building: null, unit_no: null, instalment: null }, 'TC-SO-2611-044', 'TC-SO-2611-044')).toBe('Payment for sales order TC-SO-2611-044');
+  });
+
+  test('prints the building and unit as Unit under PAYMENT DETAILS, not in the line', async () => {
+    const { draws } = await render(r);
+    expect(has(draws, 'Unit')).toBe(true);
+    expect(has(draws, ': ASTRUM R-16-22')).toBe(true);
+    expect(has(draws, '4TH PAYMENT (5%) · Payment for sales order TC-SO-2611-044')).toBe(true);
+    expect(has(draws, 'ASTRUM R-16-22 · 4TH PAYMENT')).toBe(false);
+  });
+
+  test('no Unit line when the order has no building or unit', async () => {
+    const { receiptUnit } = await import('./receipt-pdf');
+    expect(receiptUnit({ ...r, building: '  ', unit_no: null })).toBeNull();
+    expect(receiptUnit({ ...r, building: null, unit_no: 'R-16-22' })).toBe('R-16-22');
+    const { draws } = await render({ ...r, building: null, unit_no: null });
+    expect(draws.some((d) => d.text === 'Unit')).toBe(false);
+  });
+});
+
+describe('a The Conts receipt needs no signature or chop (chew, 3 Dec 2026)', () => {
+  const NOTE = 'This receipt is computer generated, no signature and chop needed.';
+
+  test('The Conts: the note in place of Received by and Company chop', async () => {
+    const { draws } = await render({ branding: 'The Conts' });
+    expect(has(draws, NOTE)).toBe(true);
+    expect(has(draws, 'Received by')).toBe(false);
+    expect(has(draws, 'Company chop')).toBe(false);
+    expect(Math.max(...draws.map((d) => d.y))).toBeLessThan(148);
+  });
+
+  test('another brand, or none, keeps the boxes', async () => {
+    for (const branding of ['Dream Crafter', null]) {
+      const { draws } = await render({ branding });
+      expect(has(draws, 'Received by')).toBe(true);
+      expect(has(draws, 'Company chop')).toBe(true);
+      expect(has(draws, NOTE)).toBe(false);
+    }
+  });
+});
+
+describe('a The Conts receipt prints the approval code as Ref No. (chew, 3 Dec 2026)', () => {
+  test('The Conts: a Ref No. column with the code', async () => {
+    const { draws } = await render({ branding: 'The Conts', approval_code: 'HLB-778812' });
+    expect(has(draws, 'Ref No.')).toBe(true);
+    expect(has(draws, 'HLB-778812')).toBe(true);
+    expect(has(draws, 'RM 1,115.00')).toBe(true);
+  });
+
+  test('no code yet: a dash; another brand: no Ref No. column', async () => {
+    const none = await render({ branding: 'The Conts', approval_code: null });
+    expect(has(none.draws, 'Ref No.')).toBe(true);
+    expect(none.draws.some((d) => d.text === '—')).toBe(true);
+    const dc = await render({ branding: 'Dream Crafter', approval_code: 'HLB-778812' });
+    expect(has(dc.draws, 'Ref No.')).toBe(false);
+    expect(has(dc.draws, 'HLB-778812')).toBe(false);
+  });
+});
+
+describe('a The Conts receipt prints no phone (chew, 3 Dec 2026)', () => {
+  test('The Conts: no Phone line under RECEIVED FROM; the name and address still print', async () => {
+    const { draws } = await render({ branding: 'The Conts', phone: '012-345 6789', address_lines: ['12 Jalan Satu'] });
+    expect(has(draws, '012-345 6789')).toBe(false);
+    expect(draws.some((d) => d.text === 'Phone')).toBe(false);
+    expect(has(draws, 'Larding Chen')).toBe(true);
+    expect(has(draws, '12 Jalan Satu')).toBe(true);
+  });
+
+  test('another brand, or none, keeps the phone', async () => {
+    for (const branding of ['Dream Crafter', null]) {
+      const { draws } = await render({ branding, phone: '012-345 6789' });
+      expect(has(draws, '012-345 6789')).toBe(true);
+    }
+  });
+});
+
+describe('receiptFileName', () => {
+  test('a renovation receipt is named by its building, unit and instalment, without the percent', async () => {
+    const { receiptFileName } = await import('./receipt-pdf');
+    expect(receiptFileName({ ...OR, building: 'M ASTRA', unit_no: 'A-26-05', instalment: '4TH PAYMENT (5%)' }))
+      .toBe('M ASTRA A-26-05 4TH PAYMENT.pdf');
+    expect(receiptFileName({ ...OR, building: 'M ASTRA', unit_no: 'A-26-05', instalment: '3RD PAYMENT (30%) & 4TH PAYMENT (5%)' }))
+      .toBe('M ASTRA A-26-05 3RD PAYMENT & 4TH PAYMENT.pdf');
+  });
+
+  test('a unit with no instalment reads PAYMENT', async () => {
+    const { receiptFileName } = await import('./receipt-pdf');
+    expect(receiptFileName({ ...OR, building: 'M ASTRA', unit_no: 'A-26-05', instalment: null })).toBe('M ASTRA A-26-05 PAYMENT.pdf');
+  });
+
+  test('an order without a unit keeps the OR number and customer name', async () => {
+    const { receiptFileName } = await import('./receipt-pdf');
+    expect(receiptFileName(OR)).toBe('TC-OR-2610-031-Larding Chen.pdf');
+    expect(receiptFileName({ ...OR, status: 'DRAFT' })).toBe('Receipt-TC-SO-2610-011-Larding Chen.pdf');
+  });
+});

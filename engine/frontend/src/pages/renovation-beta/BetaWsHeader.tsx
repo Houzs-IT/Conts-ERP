@@ -9,8 +9,8 @@ import { motion } from "motion/react";
 import { usePeople } from "../projects/renovation/PersonSelect";
 import type { ProjectDetailV2 } from "../projects/renovation/simpleApi";
 import type { AssignRole, BetaDialog } from "./BetaForms";
-import { WS, WsAvatar, WsBadge, WsCheck, btnStyle, TONE_WAIT } from "./BetaWsUi";
-import { personInfo, type BoardPerson, type DesignProject, type PersonRef } from "./renovationBetaBoard";
+import { WS, WsAvatar, WsBadge, WsBtn, WsCheck, btnStyle, TONE_WAIT } from "./BetaWsUi";
+import { personInfo, type BoardPerson, type DesignProject, type PersonRef, type VariantPending } from "./renovationBetaBoard";
 import { dayMonthYear, initials, whatsappLink, type StepperItem } from "./renovationBetaModel";
 import { BETA, GLASS } from "./renovationBetaTheme";
 
@@ -97,7 +97,7 @@ export function BetaWsHeader({ d, p: board, people = [], canWrite, today, openDi
       {/* A grid: the team chips sit under the title on a wide screen, and take the full width under it on a phone
           (.ws-head in BetaWsUi.tsx), where the column beside the back button was too narrow for them. */}
       <div className="ws-head" style={{ display: "grid", gridTemplateColumns: "44px minmax(0, 1fr)", columnGap: 12, alignItems: "start", minWidth: 0, flex: "1 1 320px" }}>
-        <Link to="/beta/projects" aria-label="Back to the project list" style={{ ...btnStyle("outline", "lg"), width: 44, padding: 0 }}>
+        <Link to="/renovation/projects" aria-label="Back to the project list" style={{ ...btnStyle("outline", "lg"), width: 44, padding: 0 }}>
           <ArrowLeft size={18} aria-hidden="true" />
         </Link>
         <div style={{ minWidth: 0 }}>
@@ -139,7 +139,7 @@ export function BetaWsHeader({ d, p: board, people = [], canWrite, today, openDi
                     href={whatsappLink(phone, `Hi ${designer}, about ${p.name}.`)}
                     target="_blank"
                     rel="noopener noreferrer"
-                    style={{ flex: "none", marginRight: 8, minHeight: 32, padding: "0 12px", borderRadius: 999, background: BETA.accentFill, color: "#FFFFFF", fontSize: 13, fontWeight: 600, display: "inline-flex", alignItems: "center", gap: 6, textDecoration: "none" }}
+                    style={{ flex: "none", marginRight: 8, minHeight: 32, padding: "0 12px", borderRadius: 999, background: BETA.accentFill, color: BETA.onFill, fontSize: 13, fontWeight: 600, display: "inline-flex", alignItems: "center", gap: 6, textDecoration: "none" }}
                   >
                     <MessageCircle size={14} aria-hidden="true" />WhatsApp<span className="sr"> {designer}</span>
                   </a>
@@ -177,7 +177,13 @@ const LINE_DONE = "linear-gradient(90deg,#6E9BFF,#C9A6F2,#F6A9C4)";
 
 /** Press a stage to see its own steps underneath (owner, 19 Nov 2026): Design and Renovation have a second layer, the
     other stages one line saying when they complete. It opens on the current stage. */
-export function BetaWsStepper({ items, hold, layers }: { items: StepperItem[]; hold: string | null; layers?: Readonly<Record<string, StageLayer>> }): ReactElement {
+export type PickableVariantLine = VariantPending & { id: string; docNo: string };
+
+export interface StepSkip { stepKeys: ReadonlySet<string>; onSkip: (stepKey: string) => void }
+
+export function BetaWsStepper({ items, hold, layers, onPickVariant, skip }: {
+  items: StepperItem[]; hold: string | null; layers?: Readonly<Record<string, StageLayer>>; onPickVariant?: (line: PickableVariantLine) => void; skip?: StepSkip;
+}): ReactElement {
   const [picked, setPicked] = useState<string | null>(null);
   const openKey = picked ?? items.find((s) => s.state === "current")?.key ?? items[0]?.key ?? null;
   const layer = openKey && layers ? layers[openKey] : undefined;
@@ -221,7 +227,7 @@ export function BetaWsStepper({ items, hold, layers }: { items: StepperItem[]; h
           );
         })}
       </ol>
-      {layers && openKey && <SecondLayer label={items.find((s) => s.key === openKey)?.label ?? ""} layer={layer ?? { rule: "", steps: null }} />}
+      {layers && openKey && <SecondLayer label={items.find((s) => s.key === openKey)?.label ?? ""} layer={layer ?? { rule: "", steps: null }} onPickVariant={onPickVariant} skip={skip} />}
       {cap && (
         <div className="step-cap" aria-hidden="true" style={{ flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: "4px 8px", marginTop: 12, padding: "0 8px", textAlign: "center", fontSize: 13 }}>
           <span style={{ fontWeight: 700, color: BETA.ink }}>{cap.label}</span>
@@ -238,7 +244,9 @@ export function BetaWsStepper({ items, hold, layers }: { items: StepperItem[]; h
 
 const SUB_TRACK = "linear-gradient(90deg,#6E9BFF,#C9A6F2,#F6A9C4)";
 
-function SecondLayer({ label, layer }: { label: string; layer: StageLayer }): ReactElement {
+const isPickable = (line: VariantPending | undefined): line is PickableVariantLine => !!line?.id && !!line.docNo;
+
+function SecondLayer({ label, layer, onPickVariant, skip }: { label: string; layer: StageLayer; onPickVariant?: (line: PickableVariantLine) => void; skip?: StepSkip }): ReactElement {
   const steps = layer.steps;
   const live = steps?.filter((t) => t.state !== "off") ?? [];
   const done = live.filter((t) => t.state === "done").length;
@@ -283,9 +291,25 @@ function SecondLayer({ label, layer }: { label: string; layer: StageLayer }): Re
           <span style={{ fontSize: 14, fontWeight: 600, color: BETA.ink }}>{shown.label}</span>
           <span style={{ marginLeft: 8, fontWeight: 600, color: shown.state === "done" ? WS.blue : shown.state === "current" ? BETA.stepNow : BETA.muted }}>{shown.sub}</span>
           <div style={{ marginTop: 2 }}>{shown.rule}</div>
+          {skip?.stepKeys.has(shown.key) && (
+            <div style={{ marginTop: 10 }}><WsBtn size="lg" kind="outline" onClick={() => skip.onSkip(shown.key)}>Skip {shown.label}</WsBtn></div>
+          )}
           {shown.items && shown.items.length > 0 && (
             <ul aria-label={`${shown.label} still open`} style={{ margin: "8px 0 0", padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 4 }}>
-              {shown.items.map((x, i) => <li key={`${x}-${i}`} style={{ color: BETA.ink, overflowWrap: "anywhere" }}>{x}</li>)}
+              {shown.items.map((x, i) => {
+                const line = shown.variantLines?.[i];
+                return (
+                  <li key={`${x}-${i}`} style={{ color: BETA.ink, overflowWrap: "anywhere" }}>
+                    {onPickVariant && isPickable(line) ? (
+                      <button type="button" onClick={() => onPickVariant(line)} aria-label={`Pick variants for ${line.itemCode}`}
+                        style={{ display: "flex", alignItems: "center", gap: 12, width: "100%", minHeight: 44, padding: "6px 6px 6px 12px", borderRadius: 12, border: `1px solid ${BETA.line}`, background: BETA.panel, color: BETA.ink, font: "inherit", textAlign: "left", cursor: "pointer" }}>
+                        <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{x}</span>
+                        <span style={{ ...btnStyle("teal", "sm"), flexShrink: 0 }}>Pick variants</span>
+                      </button>
+                    ) : x}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
@@ -321,8 +345,8 @@ export function BetaStageFilter({ stages, selected, onSelect, layer }: {
               <span style={{ boxSizing: "border-box", width: size, height: size, marginTop: on ? 0 : small ? 2 : 3, borderRadius: "50%", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: small ? 10.5 : 12, fontWeight: 700, color: on ? "transparent" : BETA.muted, ...dot }}>
                 {on ? <span style={{ width: small ? 8 : 12, height: small ? 8 : 12, borderRadius: "50%", background: "radial-gradient(circle at 35% 30%,#FFFFFF,#FFE3EA)" }} /> : i + 1}
               </span>
-              <span style={{ marginTop: small ? 8 : 10, fontSize: small ? 12.5 : 13, fontWeight: on ? 700 : 600, color: on ? BETA.ink : BETA.muted, whiteSpace: "nowrap" }}>{t.label}</span>
-              <span style={{ marginTop: 2, fontSize: small ? 11.5 : 12, fontWeight: on ? 600 : 400, color: on ? BETA.stepNow : BETA.faint }}>{t.count} {t.count === 1 ? "project" : "projects"}</span>
+              <span style={{ marginTop: small ? 8 : 10, fontSize: small ? 12.5 : 13, fontWeight: on ? 700 : 500, color: BETA.ink, whiteSpace: "nowrap" }}>{t.label}</span>
+              <span style={{ marginTop: 2, fontSize: small ? 11.5 : 12, fontWeight: on ? 600 : 400, color: on ? BETA.stepNow : BETA.muted }}>{t.count} {t.count === 1 ? "project" : "projects"}</span>
             </button>
           </li>
         );

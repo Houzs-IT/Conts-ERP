@@ -17,6 +17,13 @@ const sections: DocSection[] = [
 const L = (id: string): DocLine => sections.flatMap((s) => s.lines).find((l) => l.soItemId === `so-${id}`)!;
 
 describe('VO room model', () => {
+  it("lists a room's lines in the sales order's line order, across the sections VOs add (owner, 1 Dec 2026)", () => {
+    const voSections: DocSection[] = [
+      { heading: 'WORKS', bandColor: null, lumpSumSen: null, pageBreakBefore: false, lines: [line('paint', 'Common area', 1, 100, { soLineNo: 1 }), line('aircon', 'Common area', 1, 100, { soLineNo: 3 })] },
+      { heading: 'VO-02', bandColor: null, lumpSumSen: null, pageBreakBefore: false, lines: [line('clean', 'Common area', 1, 100, { soLineNo: 2 })] },
+    ];
+    expect(roomsOf(voSections, EMPTY_EDITS)[0]?.rows.map((r) => r.sku)).toEqual(['PAINT', 'CLEAN', 'AIRCON']);
+  });
   it('groups live lines by room, falling back to the section heading, and skips omitted and lump-sum lines', () => {
     const rooms = roomsOf(sections, EMPTY_EDITS);
     expect(rooms.map((r) => [r.name, r.rows.length])).toEqual([['Common area', 2], ['BEDROOM 1', 1]]);

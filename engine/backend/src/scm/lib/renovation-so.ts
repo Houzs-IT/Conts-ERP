@@ -18,7 +18,7 @@ import { cloneSections, insertInstalments, insertSections, readInstalments, read
 import { lockQuotation, readRevision, type RenoActor } from './renovation-quotation';
 import type { DocHeaderInput, NormSection, PrintFormat } from './renovation-validate';
 import { stampContractFromQuotation } from './renovation-doc-flow';
-import { lineCostSen, soMirrorRow } from '../shared/renovation-money';
+import { formatMeasure, lineCostSen, soMirrorRow } from '../shared/renovation-money';
 import { isStageKey } from '../shared/renovation-stages';
 import { isServiceLine } from '../shared/service-sku';
 
@@ -41,6 +41,8 @@ export function contractTransitionAllowed(from: string, to: string): boolean {
 interface SoItemInsert {
   id: string; line_no: number; item_code: string; description: string; description2: string | null; uom: string; location: string;
   qty: number; unit_price_sen: number; discount_sen: number; total_sen: number; unit_cost_sen: number; line_cost_sen: number;
+  /* Mig 0419 — a measured line's size, unit and rate, so Edit SO and the SO print show 20.5 FT at the rate. */
+  measure?: string | null; measure_uom?: string | null; measure_rate_sen?: number | null;
 }
 
 /** SO item rows for a structure (also used by VO apply for added lines).
@@ -64,10 +66,13 @@ export function mirrorRowsFor(sections: NormSection[], productName: (code: strin
       l.soItemId = id;
       const m = soMirrorRow(toMoneyLine(l), { inLumpSum });
       const cost = lineCostSen(l);
+      const measured = !inLumpSum && l.measureMilli !== null;
       rows.push({
         id, line_no: lineNo++, item_code: l.itemCode!, description: l.description || productName(l.itemCode!) || l.itemCode!,
-        description2: m.description2, uom: m.uom, location: l.room, qty: m.qty, unit_price_sen: m.unit_price_sen,
+        /* A measured line carries its size in the measure columns now, so the "20.5 FT @ RMx" note is not repeated. */
+        description2: measured ? null : m.description2, uom: m.uom, location: l.room, qty: m.qty, unit_price_sen: m.unit_price_sen,
         discount_sen: m.discount_sen, total_sen: m.total_sen, unit_cost_sen: m.qty > 0 ? Math.round(cost / m.qty) : cost, line_cost_sen: cost,
+        ...(measured ? { measure: formatMeasure(l.measureMilli!), measure_uom: String(l.measureUom ?? l.uom ?? 'FT').toUpperCase(), measure_rate_sen: l.unitPriceSen } : {}),
       });
     }
   }
@@ -78,13 +83,16 @@ export async function insertSoItems(db: RenoDb, docNo: string, rows: SoItemInser
   if (rows.length === 0) return;
   await db.q(
     `insert into scm.mfg_sales_order_items (id, doc_no, line_date, debtor_name, item_group, item_code, description, description2, uom, location,
-        qty, unit_price_sen, discount_sen, total_sen, total_inc_sen, balance_sen, unit_cost_sen, line_cost_sen, line_margin_sen, line_no, company_id, warehouse_id)
+        qty, unit_price_sen, discount_sen, total_sen, total_inc_sen, balance_sen, unit_cost_sen, line_cost_sen, line_margin_sen, line_no, company_id, warehouse_id,
+        measure, measure_uom, measure_rate_sen)
      select x.id, $2, $3::date, $4, 'RENOVATION', x.item_code, x.description, x.description2, x.uom, x.location,
         x.qty, x.unit_price_sen, x.discount_sen, x.total_sen, x.total_sen, x.total_sen, x.unit_cost_sen, x.line_cost_sen, x.total_sen - x.line_cost_sen,
         x.line_no, $5, coalesce((select o.warehouse_id from scm.mfg_sales_orders o where o.doc_no = $2),
-          (select w.id from scm.warehouses w where w.company_id = $5 and w.is_default and w.is_active order by w.code limit 1))
+          (select w.id from scm.warehouses w where w.company_id = $5 and w.is_default and w.is_active order by w.code limit 1)),
+        x.measure, x.measure_uom, x.measure_rate_sen
        from jsonb_to_recordset($1::text::jsonb) as x(id uuid, line_no int, item_code text, description text, description2 text, uom text,
-        location text, qty int, unit_price_sen int, discount_sen int, total_sen int, unit_cost_sen int, line_cost_sen int)`,
+        location text, qty int, unit_price_sen int, discount_sen int, total_sen int, unit_cost_sen int, line_cost_sen int,
+        measure numeric, measure_uom text, measure_rate_sen int)`,
     [JSON.stringify(rows), docNo, p.lineDate, p.debtorName, p.companyId],
   );
 }
@@ -161,8 +169,7 @@ export async function convertQuotationToSo(
   if (q.version !== body.version) throw refuse(409, 'stale_version', 'Someone else saved this quotation first. Reload to see their changes.', { version: q.version });
   if (q.convertedSoDocNo) throw refuse(409, 'already_converted', `This quotation is already sales order ${q.convertedSoDocNo}.`, { docNo: q.convertedSoDocNo });
   if (q.status !== 'ACCEPTED' || q.acceptedRev === null) throw refuse(409, 'not_accepted', 'Mark the quotation accepted before converting it.');
-  const existing = q.projectId != null ? await liveContractOfProject(db, q.projectId) : null;
-  if (existing) throw refuse(409, 'project_has_contract', `This project already has sales order ${existing}.`, { docNo: existing });
+  /* A project may hold more than one sales order (owner, 26 Nov 2026): no refusal when it already has one. */
 
   const [revRow] = await db.q<{ id: string }>(`select id from scm.reno_quotation_revisions where quotation_id = $1 and rev_no = $2`, [quotationId, q.acceptedRev]);
   const rev = await readRevision(db, revRow.id);

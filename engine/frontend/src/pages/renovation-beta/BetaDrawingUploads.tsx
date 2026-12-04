@@ -5,7 +5,7 @@
 
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { prepareImageForUpload } from "../../lib/imagePipeline";
-import { addDays, errorText } from "../projects/renovation/renovationModel";
+import { errorText } from "../projects/renovation/renovationModel";
 import { peopleOptions, personLabel, usePeople } from "../projects/renovation/PersonSelect";
 import { simpleApi, type DesignFile, type NamedRef, type SiteMeasure } from "../projects/renovation/simpleApi";
 import { BetaModal, BetaPeoplePicker } from "./BetaForms";
@@ -13,7 +13,7 @@ import { SheetThumb } from "./BetaDrawingSheets";
 import { WS, WsField, inputStyle, textareaStyle } from "./BetaWsUi";
 import type { BetaTabProps } from "./betaShared";
 import { betaApi } from "./renovationBetaApi";
-import { dayMonth, type DesignKind } from "./renovationBetaModel";
+import { type DesignKind } from "./renovationBetaModel";
 import { sheetNameOf, sheetSetAt, sheetsApi, type BetaSheet, type SetSheet, type UploadedSheet } from "./renovationBetaSheets";
 import { isPdf, pdfPageCount, splitPdf } from "./renovationBetaPdfSplit";
 import { BETA } from "./renovationBetaTheme";
@@ -51,13 +51,10 @@ async function readyFiles(files: File[]): Promise<{ ok: File[] } | { error: stri
   return { ok: out };
 }
 
-/** An upload in Drawings counts as sent to the client that day, as in the mockup; the answer is due after the ID SOP days
- *  of its kind. A failed mark is reported, never hidden: the version stays and "Send to client" still works on it. */
-async function savedAndSent(p: BetaTabProps, kind: DesignKind, fileId: number, text: string, onSaved: (text: string, failed?: string) => void): Promise<void> {
-  const dueOn = addDays(p.today, p.board.m.sop[kind === "3d" ? "3" : "2"]);
+async function savedAndSent(p: BetaTabProps, fileId: number, text: string, onSaved: (text: string, failed?: string) => void): Promise<void> {
   try {
-    await betaApi.designSent(fileId, { sentOn: p.today, dueOn });
-    onSaved(`${text} Marked as sent to the client, answer due ${dayMonth(dueOn)}.`);
+    await betaApi.designSent(fileId, { sentOn: p.today });
+    onSaved(`${text} Marked as sent to the client.`);
   } catch (e) {
     onSaved(text, `It could not be marked as sent (${errorText(e)}). Use "Send to client" on it.`);
   }
@@ -181,7 +178,7 @@ function DesignForm({ p, kind, link, onClose, onSaved }: FormProps & { kind: Des
           if (!linkName.trim()) { f.setError("Give the link a name, e.g. Living room render."); return; }
           if (!isLink(url)) { f.setError("Paste the full link, starting with https://."); return; }
           const r = await simpleApi.addDesignLink(p.projectId, { kind, url: url.trim(), name: linkName.trim(), personIds: people, note: note.trim() || null, ...extra });
-          await savedAndSent(p, kind, r.id, `${K} v${r.version} added.`, onSaved);
+          await savedAndSent(p, r.id, `${K} v${r.version} added.`, onSaved);
           return;
         }
         const picked = file.at(0);
@@ -189,7 +186,7 @@ function DesignForm({ p, kind, link, onClose, onSaved }: FormProps & { kind: Des
         const ready = await readyFiles([picked]);
         if ("error" in ready) { f.setError(ready.error); return; }
         const r = await simpleApi.uploadDesignFile(p.projectId, kind, ready.ok[0], people, note.trim() || null, extra);
-        await savedAndSent(p, kind, r.id, `${K} v${r.version} uploaded.`, onSaved);
+        await savedAndSent(p, r.id, `${K} v${r.version} uploaded.`, onSaved);
       })}
     >
       {kind === "2d" && nextVersion > 1 && <p style={{ fontSize: 13, color: WS.text2 }}>V{nextVersion} answers every 2D amendment request still open.</p>}
@@ -341,7 +338,7 @@ function SheetsForm({ p, sheets, mode, forSheet, initial, onClose, onSaved }: Fo
           }
           setProgress("Saving the version...");
           const r = await sheetsApi.saveVersion(p.projectId, { submittedOn: on, personIds: people, note: note.trim() || null, sheets: uploaded });
-          await savedAndSent(p, "2d", r.id, first ? `2D V${r.version} uploaded with ${plural(uploaded.length, "sheet")}.` : `2D V${r.version} saved: ${plural(uploaded.length, "sheet")} changed.`, onSaved);
+          await savedAndSent(p, r.id, first ? `2D V${r.version} uploaded with ${plural(uploaded.length, "sheet")}.` : `2D V${r.version} saved: ${plural(uploaded.length, "sheet")} changed.`, onSaved);
         } finally {
           setProgress(null);
         }
@@ -382,7 +379,7 @@ function SheetsForm({ p, sheets, mode, forSheet, initial, onClose, onSaved }: Fo
                     border: owner ? `2px solid ${BETA.accent}` : `1px solid ${BETA.line}`, background: owner ? WS.tealSoft : BETA.surface, opacity: !owner && unmatched === 0 ? 0.55 : 1 }}>
                     <input type="checkbox" checked={owner != null} disabled={!owner && unmatched === 0} onChange={() => tick(s.name)}
                       style={{ position: "absolute", top: 8, left: 8, zIndex: 1, width: 20, height: 20, accentColor: BETA.accent }} />
-                    <div style={{ aspectRatio: "4 / 3", borderRadius: 6, overflow: "hidden", background: "#FFFFFF" }}><SheetThumb projectId={p.projectId} sheet={s} /></div>
+                    <div style={{ aspectRatio: "4 / 3", borderRadius: 6, overflow: "hidden", background: "rgb(var(--eng-surface))" }}><SheetThumb projectId={p.projectId} sheet={s} /></div>
                     <span style={{ fontWeight: 600, fontSize: 12, overflowWrap: "anywhere" }}>{s.name}</span>
                     <span style={{ fontSize: 11, color: owner ? BETA.accentInk : BETA.muted, overflowWrap: "anywhere" }}>{owner ? `New: ${owner.file.name}` : `V${s.version}`}</span>
                   </label>
@@ -470,7 +467,7 @@ function LinksForm({ p, sheets, onClose, onSaved }: FormProps & { sheets: readon
         if (badUrl) { f.setError(`Paste the full link for "${badUrl.name}", starting with https://.`); return; }
         if (!on || on > p.today) { f.setError("Give the date the 3D was handed in (not ahead of today)."); return; }
         const r = await sheetsApi.saveLinks(p.projectId, { submittedOn: on, personIds: people, nextPersonId: next, note: note.trim() || null, links });
-        await savedAndSent(p, "3d", r.id, `3D V${r.version} saved with ${plural(links.length, "link")}.`, onSaved);
+        await savedAndSent(p, r.id, `3D V${r.version} saved with ${plural(links.length, "link")}.`, onSaved);
       })}
     >
       {current.length > 0 && (

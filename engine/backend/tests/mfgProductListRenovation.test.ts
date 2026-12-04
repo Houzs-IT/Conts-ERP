@@ -14,8 +14,9 @@ type Row = Record<string, unknown>;
 class FakeQuery {
   private preds: Array<(r: Row) => boolean> = [];
   private _range: [number, number] | null = null;
+  private _wantCount = false;
   constructor(private rows: Row[]) {}
-  select() { return this; }
+  select(_cols?: string, opts?: { count?: string }) { this._wantCount = opts?.count === 'exact'; return this; }
   order() { return this; }
   or() { return this; }
   eq(col: string, val: unknown) { this.preds.push((r) => String(r[col]) === String(val)); return this; }
@@ -30,8 +31,9 @@ class FakeQuery {
   range(from: number, to: number) { this._range = [from, to]; return this; }
   then(res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) {
     let out = this.rows.filter((r) => this.preds.every((p) => p(r)));
+    const count = this._wantCount ? out.length : null;
     if (this._range) out = out.slice(this._range[0], this._range[1] + 1);
-    return Promise.resolve({ data: out, error: null }).then(res, rej);
+    return Promise.resolve({ data: out, error: null, count }).then(res, rej);
   }
 }
 
@@ -67,7 +69,8 @@ async function get(path: string, perms: string[] = ['*']) {
   });
   app.get('/mfg-products', listMfgProductsHandler as never);
   const res = await app.request(path);
-  return { res, products: ((await res.json()) as { products: Row[] }).products };
+  const body = (await res.json()) as { products: Row[]; more?: boolean; total?: number };
+  return { res, products: body.products, body };
 }
 
 describe('GET /mfg-products — renovation filters', () => {
@@ -91,6 +94,24 @@ describe('GET /mfg-products — renovation filters', () => {
   test('rows carry group, sub-category and unit', async () => {
     const { products } = await get('/mfg-products?group=WORKS&sub=HACKING');
     expect(products[0]).toMatchObject({ category_group: 'WORKS', sub_category: 'HACKING', uom: 'LOT' });
+  });
+
+  test('limit, offset and withTotal read the requested page and return the full total', async () => {
+    const { products, body } = await get('/mfg-products?status=all&limit=2&offset=2&withTotal=1');
+    expect(products.map((p) => p.code)).toEqual(['WR-1', 'SOFA-1']);
+    expect(body.total).toBe(4);
+    expect(body.more).toBe(false);
+    const first = await get('/mfg-products?status=all&limit=2&offset=0&withTotal=1&withPhotos=1');
+    expect(first.products).toHaveLength(2);
+    expect(first.body).toMatchObject({ total: 4, more: true });
+  });
+
+  test('without limit, offset and withTotal the response is the plain list', async () => {
+    const { body } = await get('/mfg-products?status=all&offset=2&withTotal=1');
+    expect(Object.keys(body)).toEqual(['products']);
+    expect(body.products).toHaveLength(4);
+    const limited = await get('/mfg-products?status=all&limit=2');
+    expect(Object.keys(limited.body)).toEqual(['products', 'more']);
   });
 
   test('?withPhotos=1 adds the primary photo and the count', async () => {

@@ -147,14 +147,13 @@ export async function writeProjectShared(db: Db, projectId: number, v: Partial<R
 }
 
 /** Project picker for the SO form: renovation projects of this company, newest first, with their shared fields. */
-/** One project takes one sales order (owner, 5 Nov 2026): a project with a live order is not offered. */
+/** A project may hold more than one sales order (owner, 26 Nov 2026): a project that already has one is offered too. */
 export async function searchProjects(db: Db, companySql: string, q: string): Promise<ProjectShared[]> {
   /* Each word on its own, in any field and any order: "kl48 lim" (Houzs port, owner 8 Nov 2026). */
   const words = q.trim().split(/\s+/).filter(Boolean).slice(0, 6);
   const res = await db.prepare(
     `SELECT p.id::int AS id FROM projects p
       WHERE p.project_kind = 'renovation' AND p.archived_at IS NULL${companySql}
-        AND NOT EXISTS (SELECT 1 FROM scm.mfg_sales_orders so WHERE so.project_id = p.id AND so.status::text <> 'CANCELLED')
 ${words.map(() => `
         AND (p.name ILIKE '%' || ? || '%' OR coalesce(p.code, '') ILIKE '%' || ? || '%'
              OR coalesce(p.building, '') ILIKE '%' || ? || '%' OR coalesce(p.customer_name, '') ILIKE '%' || ? || '%')`).join("")}
@@ -180,9 +179,14 @@ export async function readSoShared(db: Db, docNo: string): Promise<SoShared | nu
 }
 
 /** SO -> project: every filled SO value becomes the project's; an empty one never clears a project field. */
-export async function writeSoToProject(db: Db, projectId: number, so: SoShared, actorId: number, companyId: number, docNo: string): Promise<void> {
+export async function writeSoToProject(db: Db, projectId: number, so: SoShared, actorId: number, companyId: number, docNo: string,
+  opts: { fillOnly?: boolean } = {}): Promise<void> {
   const fields = await projectFields(db);
-  const sets = fields.map((f) => `${f.project} = coalesce(${castOf(f.kind)}, ${f.project})`);
+  /* fillOnly: the project is the master record (owner, 26 Nov 2026: "所有的资料 例如名字不一样 都是以project为主"). An SO
+     newly put on a project only fills the project's empty fields; what the project already holds stays. */
+  const sets = fields.map((f) => (opts.fillOnly
+    ? `${f.project} = CASE WHEN ${f.project} IS NULL OR ${f.project}::text = '' THEN coalesce(${castOf(f.kind)}, ${f.project}) ELSE ${f.project} END`
+    : `${f.project} = coalesce(${castOf(f.kind)}, ${f.project})`));
   const args = fields.map((f) => bindOf(so[f.key]));
   await db.prepare(
     `UPDATE projects SET ${sets.join(", ")},
@@ -205,6 +209,9 @@ export async function writeSoToProject(db: Db, projectId: number, so: SoShared, 
   await regenerateProjectName(db, projectId);
   await db.prepare(`INSERT INTO project_activity (project_id, action, to_value, note, user_id, company_id) VALUES (?, 'customer_info_from_so', ?, ?, ?, ?)`)
     .bind(projectId, docNo, "Customer and property information saved from the sales order", actorId, companyId).run();
+  /* Then every order of the project carries the project's values, so two orders never show two names. The
+     salesperson stays each order's own: a second order may be another salesperson's sale (commission follows it). */
+  await pushProjectToOpenSos(db, projectId);
 }
 
 /** The project's name follows its building and unit (projectNameFrom in scm/shared/renovation-property.ts;
@@ -222,11 +229,12 @@ export async function regenerateProjectName(db: Db, projectId: number): Promise<
 
 /** "Link existing SO" on the project (owner, 14 Oct 2026): the SO's shared fields come into the project at
     once, by the same rule as saving the SO. */
-export async function copySoIntoProject(db: Db, docNo: string, projectId: number, actorId: number, companyId: number): Promise<boolean> {
+export async function copySoIntoProject(db: Db, docNo: string, projectId: number, actorId: number, companyId: number,
+  opts: { fillOnly?: boolean } = {}): Promise<boolean> {
   if (!(await propertyColumnsReady(db))) return false;
   const so = await readSoShared(db, docNo);
   if (!so) return false;
-  await writeSoToProject(db, projectId, so, actorId, companyId, docNo);
+  await writeSoToProject(db, projectId, so, actorId, companyId, docNo, opts);
   return true;
 }
 
@@ -290,13 +298,15 @@ export async function readSoRooms(db: Db, docNo: string): Promise<{ roomSections
 }
 
 /** Project -> every linked SO that is not cancelled: every filled project value becomes the SO's; an empty one
-    never clears an SO field. Returns the doc numbers refreshed (`kept` stays for callers and is always empty). */
+    never clears an SO field. The salesperson never goes across: a project may hold orders by different salespeople
+    and commission follows each order's own (owner, 26 Nov 2026). Returns the doc numbers refreshed (`kept` stays
+    for callers and is always empty). */
 export async function pushProjectToOpenSos(db: Db, projectId: number): Promise<{ updated: string[]; kept: string[] }> {
   const p = await readProjectShared(db, projectId, "");
   if (!p) return { updated: [], kept: [] };
   /* Every SO column exists; before 0115 the project's structured values are blank (its single address is split
      into lines 1 and 2 by readProjectShared), and a blank never clears the SO's. */
-  const fields = SHARED_FIELDS;
+  const fields = SHARED_FIELDS.filter((f) => f.key !== "salespersonId");
   const sos = await db.prepare(
     `SELECT doc_no, so_kind, status::text AS status, processing_date::text AS processing_date, proceeded_at::text AS proceeded_at
        FROM scm.mfg_sales_orders WHERE project_id = ? AND status::text <> 'CANCELLED' ORDER BY doc_no`,

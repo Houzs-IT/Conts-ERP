@@ -55,6 +55,9 @@ const RELATIONSHIPS: Relationship[] = [
   { child: 'delivery_return_items', childCol: 'delivery_return_id', parent: 'delivery_returns', parentCol: 'id' },
   { child: 'supplier_material_bindings', childCol: 'supplier_id', parent: 'suppliers', parentCol: 'id' },
   { child: 'production_order_materials', childCol: 'production_order_id', parent: 'production_orders', parentCol: 'id' },
+  { child: 'reno_beta_line_plans', childCol: 'so_item_id', parent: 'mfg_sales_order_items', parentCol: 'id' },
+  { child: 'reno_doc_lines', childCol: 'so_item_id', parent: 'mfg_sales_order_items', parentCol: 'id' },
+  { child: 'delivery_order_items', childCol: 'so_item_id', parent: 'mfg_sales_order_items', parentCol: 'id' },
 ];
 
 const CO = 1;
@@ -274,9 +277,9 @@ describe('resolvePoSoCoveragePerSkuForPos — the answer, the cost and the overl
       purchase_orders: 1,                 // header: po_number + "From SOs:" notes
       purchase_order_items: 2,            // stored-link chain 1 + MRP supply page 1
       purchase_order_item_allocations: 1, // mig 0235 links for the page's PO lines
-      mfg_sales_order_items: 5,           // stored chain 2, MRP demand 1, deliverable 1, DO-lock 1
-      mfg_sales_orders: 3,                // stored validation, deliverable heads, DO-lock validation
-      mfg_products: 2,                    // MRP category walk + by-code
+      mfg_sales_order_items: 4,           // stored chain 2, MRP demand 1, DO-lock 1
+      mfg_sales_orders: 2,                // stored validation, DO-lock validation
+      mfg_products: 1,
       inventory_lots: 1,                  // delivered ledger
       inventory_lot_consumptions: 1,
       inventory_movements: 2,             // delivered ledger + MRP committed shipments
@@ -287,6 +290,8 @@ describe('resolvePoSoCoveragePerSkuForPos — the answer, the cost and the overl
       mrp_category_lead_times: 1,
       mrp_supplier_category_lead_times: 1, // owner's per-supplier lead override, loaded beside the base
       production_order_materials: 1,      // raw materials of open production orders, as MRP demand
+      reno_beta_line_plans: 1,
+      reno_doc_lines: 1,
 
       /* 3, not 2, since fix/unbounded-in-list-chunking landed. The deliverable-
          remaining read of this table was previously unbounded at BOTH ends: no
@@ -298,7 +303,7 @@ describe('resolvePoSoCoveragePerSkuForPos — the answer, the cost and the overl
       delivery_orders: 2,                 // DO-lock headers + MRP committed shipments
       delivery_return_items: 1,
     });
-    expect(db.totalReads()).toBe(31); // +1: raw materials of production orders. +1: the per-supplier lead override, loaded beside the base
+    expect(db.totalReads()).toBe(30); // +1: raw materials of production orders. +1: the per-supplier lead override, loaded beside the base. -2: MRP's delivered read skips the SO lines and headers. +2: line plans and contract lines, read beside the demand instead of embedded in it
   });
 
   it('has the delivered ledger and the MRP engine in flight before the stored-origin chain validates its SOs', async () => {

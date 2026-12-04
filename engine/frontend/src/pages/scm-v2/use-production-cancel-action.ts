@@ -11,8 +11,7 @@
    ONE COPY OF THE WORDS, NOT FOUR. The Production Order has four Cancel controls — the read
    page, the editor, the list row menu and mobile — and what the buyer is told
    has to be the same sentence on all of them, or it stops being true somewhere.
-   Sibling of use-cancel-request-action.ts, which is now the SALES ORDER's (that
-   one still takes two approvals).
+   Sibling of use-so-cancel-action.ts, the Sales Order's own reason-only cancel.
 
    THE IN-APP usePrompt, NOT window.prompt — the lint gate refuses a native
    prompt in this tree, and a mandatory reason needs a real field.

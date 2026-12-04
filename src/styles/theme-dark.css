@@ -38,6 +38,15 @@
   --color-primary-soft: #1D3A31;
   --color-primary-ink: #BFE5D7;
   --color-on-primary: #0D1F19;
+  /* Meetings: a near-black canvas; the button keeps Conts green (white text 6.75:1) and lightens on hover (5.2:1);
+     the now line takes the lighter green, as #196754 is under 3:1 on the dark card. */
+  --color-meet-canvas: #1C1B17;
+  --color-meet-accent: #196754;
+  --color-meet-accent-hover: #1F7A63;
+  --color-on-meet-accent: #FFFFFF;
+  --color-meet-now: #5FB59A;
+  --color-meet-seg-on: var(--color-ink);
+  --color-on-meet-seg-on: var(--color-card);
 
   /* Same roles as root tokens.css: --color-{tone} is the TINT behind a badge, -fg its text, -line dots and borders.
      -bg is the Tailwind-side alias of the tint. */
@@ -104,8 +113,17 @@
 :root[data-theme="dark"] textarea {
   background-color: var(--color-surface-card);
   color: var(--color-text-primary);
+  /* The field outline (3.8:1 on the card), so an input reads as "type here"; border-strong was 1.9:1 and faded out.
+     Read-only and disabled fields keep the softer edge, as on Dream Crafter's side below. */
+  border-color: var(--color-line-input);
+}
+:root[data-theme="theconts-dark"] :is(input, select, textarea):is([readonly], :disabled),
+:root[data-theme="dark"] :is(input, select, textarea):is([readonly], :disabled) {
   border-color: var(--color-border-strong);
 }
+/* A bordered box around borderless inputs (the stay range) is the field itself, so it takes the same outline. */
+:root[data-theme="theconts-dark"] .ds-ctl:not(:focus-within),
+:root[data-theme="dark"] .ds-ctl:not(:focus-within) { border-color: var(--color-line-input); }
 :root[data-theme="theconts-dark"] ::placeholder { color: var(--color-text-faint); }
 
 /* The switch crossfades through document.startViewTransition (src/lib/theme.ts); keep it short. */
@@ -153,3 +171,55 @@
 :root[data-theme="theconts-dark"] .bg-neutral-bg { background-color: var(--color-neutral-bg); }
 :root[data-theme="theconts-dark"] .bg-neutral-line { background-color: var(--color-neutral-line); }
 :root[data-theme="theconts-dark"] .border-neutral-line { border-color: var(--color-neutral-line); }
+
+/* Dream Crafter's side (AppShell sets data-side): the neutrals take the Beta night palette the glass sidebar and the
+   supply chain screens use, so a main-app page there sits on navy cards, not The Conts' warm near-black. Gold and the
+   status tones stay The Conts' own. */
+:root[data-theme="theconts-dark"][data-side="dream-crafter"] {
+  --color-page: #151823;
+  --color-card: #1C2030;
+  --color-muted: #232736;
+  --color-sunken: #2A2F42;
+  --color-ink: #EEF1F8;
+  --color-ink-2: #B9C0D0;
+  --color-muted-ink: #ADB4C5;
+  --color-faint: #ADB4C5;
+  --color-line: #323A55;
+  --color-line-soft: #2A2F42;
+  --color-line-strong: #4A5578;
+  --color-line-input: #6576AC;
+  --color-neutral: #2A2F42;  --color-neutral-bg: #2A2F42;  --color-neutral-fg: #B9C0D0;  --color-neutral-line: #4A5578;
+
+  --color-surface-page: #151823;
+  --color-surface-card: #1C2030;
+  --color-surface-elevated: #232736;
+  --color-surface-muted: #232736;
+  --color-surface-sunken: #2A2F42;
+  --color-surface-hover: #232736;
+  --color-surface-press: #2A2F42;
+  --color-surface-skeleton: #2A2F42;
+  --color-text-primary: #EEF1F8;
+  --color-text-secondary: #B9C0D0;
+  --color-text-muted: #ADB4C5;
+  --color-text-faint: #ADB4C5;
+  --color-text-link: #EEF1F8;
+  --color-border-default: #323A55;
+  --color-border-strong: #4A5578;
+  --color-border-muted: #2A2F42;
+  --color-border-hairline: #2A2F42;
+  --color-fill-strong: #2A2F42;
+  --color-on-fill-strong: #EEF1F8;
+  --color-fill-ring: #6576AC;
+}
+:root[data-theme="theconts-dark"][data-side="dream-crafter"] .bg-black { background-color: #2A2F42; }
+:root[data-theme="theconts-dark"][data-side="dream-crafter"] :is(.bg-black[aria-pressed="true"], .bg-black[aria-selected="true"]) { background-color: #EEF1F8; color: #151823; }
+/* Fields sit a step below the card with a 3.6:1 edge, so they read as "type here"; read-only and disabled ones keep
+   the raised read-only fill, so the two never look alike. */
+:root[data-theme="theconts-dark"][data-side="dream-crafter"] :is(input:not([type=checkbox], [type=radio], [type=range], [type=file], [type=color]), select, textarea) {
+  background-color: #151823;
+  border-color: #6576AC;
+}
+:root[data-theme="theconts-dark"][data-side="dream-crafter"] :is(input, select, textarea):is([readonly], :disabled) {
+  background-color: #232736;
+  border-color: #323A55;
+}

@@ -11,10 +11,12 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { emptySoLine, type SoLineDraft } from '../../vendor/scm/components/SoLineCard';
+import type { DocLine, DocSection } from '../../lib/renovation/api';
 import {
   cascadeStagedDeliveryDate,
   dropStagedAdd,
   firstBlankStagedAdd,
+  isUntouchedStagedAdd,
   lineWriteErrorMessage,
   namedStagedAdds,
   patchStagedAdd,
@@ -23,6 +25,7 @@ import {
   settleSequentialLineWrites,
   stagedAddDrafts,
   stagedAddLabel,
+  stagedAddsFromPackage,
   visibleLineCounts,
   type StagedAddLine,
 } from './so-add-lines';
@@ -278,5 +281,31 @@ describe('runSoLineWrites — the page Save chain', () => {
       onAddsLanded: (rows) => landed.push(rows as string[]),
     })).rejects.toThrow(/BF-2: so_sofa_no_other_main/);
     expect(landed).toEqual([['SOFA-1', 'MT-3']]);
+  });
+});
+
+describe('stagedAddsFromPackage', () => {
+  const packageLine = (itemCode: string | null): DocLine => ({
+    kind: 'ITEM', room: '', itemCode, description: 'Vinyl floor', qty: 3, measure: null, measureUom: null, uom: 'SQFT', unitPriceSen: 4500, listPriceSen: null,
+    discountBp: 0, amountOverrideSen: null, isFoc: false, supplyByOwner: false, highlight: 'NONE', supplierId: null, unitCostSen: 2000, stageCode: null, pageBreakBefore: false,
+  });
+  const section = (heading: string, lines: DocLine[]): DocSection => ({ heading, bandColor: null, lumpSumSen: null, pageBreakBefore: false, lines });
+
+  it('stages each package product as a priced new line in its area room, keyed for its own save', () => {
+    let keyCount = 0;
+    const out = stagedAddsFromPackage([section('Kitchen', [packageLine('RN-VINYL'), packageLine(null)])], ['Living'], '2026-12-20', () => `k${keyCount += 1}`);
+    expect(out.rooms).toEqual(['Living', 'Kitchen']);
+    expect(out.rowRoom).toEqual({ k1: 'Kitchen' });
+    expect(out.adds).toHaveLength(1);
+    expect(out.adds[0]).toMatchObject({
+      key: 'k1', idempotencyKey: 'k2',
+      draft: { itemCode: 'RN-VINYL', uom: 'SQFT', qty: 3, unitPriceSen: 4500, unitCostSen: 2000, priceAuthored: true, lineDeliveryDate: '2026-12-20' },
+    });
+  });
+
+  it('treats a staged line with no product, description or remark as untouched', () => {
+    const blank: StagedAddLine = { key: 'a', idempotencyKey: 'b', draft: emptySoLine() };
+    expect(isUntouchedStagedAdd(blank)).toBe(true);
+    expect(isUntouchedStagedAdd({ ...blank, draft: { ...blank.draft, remark: 'keep' } })).toBe(false);
   });
 });

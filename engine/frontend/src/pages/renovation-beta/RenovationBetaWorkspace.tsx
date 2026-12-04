@@ -26,17 +26,19 @@ import { BetaVoTab } from "./BetaVoTab";
 import { BetaDialogs, type BetaDialog } from "./BetaForms";
 import { DeleteProjectButton } from "./BetaDeleteProject";
 import { ProjectStartDate } from "./BetaStartProject";
-import { BetaWsHeader, BetaWsStepper } from "./BetaWsHeader";
+import { canSkipDesign, SkipDesignDialog } from "./BetaDesignPanel";
+import { BetaWsHeader, BetaWsStepper, type PickableVariantLine } from "./BetaWsHeader";
 import { designLayer, renovationCategoriesOf, renovationLayer, STAGE_RULE, type StageLayer } from "./betaStageLayers";
 import { BetaSkin, useBetaPreload, WS, WsNotice, WsStyle } from "./BetaWsUi";
 import type { BetaTabProps, BoardView } from "./betaShared";
 import { betaApi } from "./renovationBetaApi";
 import { projectView } from "./renovationBetaBoard";
 import { boardApi, boardKey, forgetLastProject, invalidateBeta, projectBoardFromHome, rememberLastProject } from "./renovationBetaBoardApi";
-import { mytDay, stepperItems } from "./renovationBetaModel";
+import { mytDay, stepperItems, type DesignKind } from "./renovationBetaModel";
 import { BETA } from "./renovationBetaTheme";
 import { BETA_TABS, tabFromParam, type BetaTabKey } from "./renovationBetaTabs";
 import { BetaLoading } from "./BetaLoading";
+import { VariantPickDialog } from "./renovationBetaVariantsList";
 
 /** A request the server answered with 404: the project is gone, or Beta is switched off. */
 function isNotFound(e: unknown): boolean {
@@ -73,6 +75,8 @@ function WorkspaceScreen(): ReactElement {
   const { can } = useAuth();
   const [notice, setNotice] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
   const [dialog, setDialog] = useState<BetaDialog | null>(null);
+  const [pickingVariant, setPickingVariant] = useState<PickableVariantLine | null>(null);
+  const [skippingKind, setSkippingKind] = useState<DesignKind | null>(null);
   const d = q.data;
   const view = useMemo(() => (bq.data ? projectView(bq.data, id) : null), [bq.data, id]);
   const loaded = d != null && view != null;
@@ -127,6 +131,7 @@ function WorkspaceScreen(): ReactElement {
     rule: STAGE_RULE[st.key] ?? "",
     steps: st.key === "design" ? designSteps : st.key === "renovation" ? renovationLayer(renovationCategoriesOf(d)) : null,
   }]));
+  const skippableKeys = new Set([...(canSkipDesign(board.m, board.p, "3") ? ["w3d"] : []), ...(canSkipDesign(board.m, board.p, "2") ? ["w2d"] : [])]);
   const hold = d.hold ? (d.hold.flag === "in_defect" ? "In defect" : "On hold") : null;
   // A project opened by mistake (chew, 10 Nov 2026). Once it has a contract it is never offered; the server refuses
   // any project with a document on it anyway.
@@ -143,7 +148,8 @@ function WorkspaceScreen(): ReactElement {
             {canDelete && <DeleteProjectButton project={{ id, code: p.code, name: p.name }} onError={onError} />}
           </>} />
       </motion.div>
-      <BetaWsStepper items={items} hold={hold} layers={layers} />
+      <BetaWsStepper items={items} hold={hold} layers={layers} onPickVariant={can("projects.write") ? setPickingVariant : undefined}
+        skip={skippableKeys.size ? { stepKeys: skippableKeys, onSkip: (stepKey) => setSkippingKind(stepKey === "w3d" ? "3d" : "2d") } : undefined} />
 
       <nav ref={tabsRef} aria-label="Project sections" className="tabs">
         {BETA_TABS.map((t) => (
@@ -195,6 +201,13 @@ function WorkspaceScreen(): ReactElement {
         </motion.div>
       )}
 
+      {pickingVariant && (
+        <VariantPickDialog row={{ key: pickingVariant.id, p: board.p, line: pickingVariant }} onClose={() => setPickingVariant(null)}
+          onSaved={() => { setPickingVariant(null); onDone(`Variants saved for ${pickingVariant.itemCode}.`); }} />
+      )}
+      {skippingKind && (
+        <SkipDesignDialog projectId={id} kind={skippingKind} onClose={() => setSkippingKind(null)} onSkipped={(text) => { setSkippingKind(null); onDone(text); }} />
+      )}
       <BetaDialogs
         dialog={dialog}
         env={{ m: board.m, who: "All", onClose: () => setDialog(null), onSaved: (text) => { setDialog(null); onDone(text); } }}

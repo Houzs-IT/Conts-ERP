@@ -34,7 +34,7 @@ function columns(onPick: (r: VariantRow) => void, canWrite: boolean): Column<Var
   return [
     { key: "project", label: "Project", width: "260px", getValue: (r) => r.p.title, render: (r) => (
       <span style={{ display: "flex", flexDirection: "column", lineHeight: 1.3, minWidth: 0 }}>
-        <Link to={`/beta/projects/${r.p.id}?tab=po`} onClick={() => rememberLastProject(r.p.id)} style={{ color: BETA.ink, textDecoration: "none", fontWeight: 600, overflowWrap: "anywhere" }}>{r.p.title}</Link>
+        <Link to={`/renovation/projects/${r.p.id}?tab=po`} onClick={() => rememberLastProject(r.p.id)} style={{ color: BETA.ink, textDecoration: "none", fontWeight: 600, overflowWrap: "anywhere" }}>{r.p.title}</Link>
         {r.p.customer && <span style={{ color: MUTED, fontSize: 12, overflowWrap: "anywhere" }}>{r.p.customer}</span>}
       </span>
     ) },
@@ -73,12 +73,12 @@ export function VariantsSkuList({ projects, canWrite, cardStyle, onSaved }: {
         emptyLabel="Every SKU has its variants picked."
       />
       </div>
-      {picking && <PickDialog row={picking} onClose={() => setPicking(null)} onSaved={() => { setPicking(null); onSaved(); }} />}
+      {picking && <VariantPickDialog row={picking} onClose={() => setPicking(null)} onSaved={() => { setPicking(null); onSaved(); }} />}
     </>
   );
 }
 
-function PickDialog({ row, onClose, onSaved }: { row: VariantRow; onClose: () => void; onSaved: () => void }): ReactElement {
+export function VariantPickDialog({ row, onClose, onSaved }: { row: VariantRow; onClose: () => void; onSaved: () => void }): ReactElement {
   const { line } = row;
   const [variants, setVariants] = useState<Record<string, unknown>>(line.variants ?? {});
   const [busy, setBusy] = useState(false);

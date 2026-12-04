@@ -54,6 +54,12 @@ test('the lock and unlock powers are given one by one: no category baseline open
   assert.deepEqual(at(rules({ department: { lockO2: 'edit' } }), 'lockO2'), { level: 'edit', origin: 'department' });
 });
 
+test('Pass key is given one by one: a Units baseline does not open it', () => {
+  assert.equal(area('passKeys').ownGrant, true);
+  assert.deepEqual(at(rules({ department: { 'group:Units': 'full' } }), 'passKeys'), { level: 'none', origin: 'none' });
+  assert.deepEqual(at(rules({ department: { 'group:Units': 'full' }, position: { passKeys: 'view' } }), 'passKeys'), { level: 'view', origin: 'position' });
+});
+
 test('an area set at the department beats the position category baseline (Sales example)', () => {
   const r = rules({
     department: { 'group:Supply chain': 'view', scInvoices: 'none' },
@@ -89,11 +95,12 @@ test('cleaning and maintenance have no desk areas, whatever is stored', () => {
 
 // The levels the rules migrations-pg/0145 seeds give, written out per area (they match the category chart the app had
 // before departments: Operations staff, Operations manager and Finance admin columns). HR came later (migration 0165)
-// and nobody is seeded into it: pay and bank details stay hidden until management grants HR.
+// and nobody is seeded into it: pay and bank details stay hidden until management grants HR. My commission (migration
+// 0376) is open only to the Sales department, so none of these.
 const seeded = {
-  operations_staff: { dashboard: 'none', portfolio: 'none', calendar: 'edit', reservations: 'edit', guests: 'edit', operations: 'edit', cleaning: 'edit', maintenance: 'edit', properties: 'edit', scheduledChanges: 'edit', agentToLet: 'edit', unitSettings: 'edit', hr: 'none', serviceCases: 'edit', serviceMetrics: 'edit', serviceSettings: 'edit', serviceMyCases: 'edit', projects: 'edit', projectDefects: 'edit', projectHandover: 'edit', projectFinances: 'edit', projectSettings: 'edit', scSales: 'edit', scInvoices: 'none', scConsignment: 'edit', scProcurement: 'edit', scProduction: 'edit', scTransportPlan: 'edit', scWarehouse: 'edit', finance: 'none', deductions: 'none', owners: 'none', contracts: 'none', ledger: 'none', airbnbRecon: 'none', lockIncome: 'none', lockDeductions: 'none', lockO2: 'none', unlockStep: 'none', makeFinal: 'none', unlockFinal: 'none', performance: 'edit', comms: 'edit', reports: 'none', pricing: 'edit', reviews: 'edit', automations: 'edit', mail: 'none', users: 'none', integrations: 'none', settings: 'none', health: 'none', meetingRooms: 'none' },
-  operations_manager: { dashboard: 'full', portfolio: 'full', calendar: 'full', reservations: 'full', guests: 'full', operations: 'full', cleaning: 'full', maintenance: 'full', properties: 'full', scheduledChanges: 'full', agentToLet: 'full', unitSettings: 'full', hr: 'none', serviceCases: 'full', serviceMetrics: 'full', serviceSettings: 'full', serviceMyCases: 'full', projects: 'full', projectDefects: 'full', projectHandover: 'full', projectFinances: 'full', projectSettings: 'full', scSales: 'full', scInvoices: 'view', scConsignment: 'full', scProcurement: 'full', scProduction: 'full', scTransportPlan: 'full', scWarehouse: 'full', finance: 'view', deductions: 'view', owners: 'view', contracts: 'view', ledger: 'none', airbnbRecon: 'none', lockIncome: 'none', lockDeductions: 'none', lockO2: 'none', unlockStep: 'none', makeFinal: 'none', unlockFinal: 'none', performance: 'full', comms: 'full', reports: 'view', pricing: 'full', reviews: 'full', automations: 'full', mail: 'none', users: 'full', integrations: 'full', settings: 'full', health: 'full', meetingRooms: 'none' },
-  finance_admin: { dashboard: 'view', portfolio: 'view', calendar: 'view', reservations: 'view', guests: 'view', operations: 'view', cleaning: 'view', maintenance: 'view', properties: 'view', scheduledChanges: 'view', agentToLet: 'view', unitSettings: 'view', hr: 'none', serviceCases: 'view', serviceMetrics: 'view', serviceSettings: 'view', serviceMyCases: 'view', projects: 'view', projectDefects: 'view', projectHandover: 'view', projectFinances: 'view', projectSettings: 'view', scSales: 'view', scInvoices: 'full', scConsignment: 'view', scProcurement: 'view', scProduction: 'view', scTransportPlan: 'view', scWarehouse: 'view', finance: 'full', deductions: 'full', owners: 'full', contracts: 'full', ledger: 'full', airbnbRecon: 'none', lockIncome: 'none', lockDeductions: 'none', lockO2: 'none', unlockStep: 'none', makeFinal: 'none', unlockFinal: 'none', performance: 'full', comms: 'none', reports: 'full', pricing: 'full', reviews: 'full', automations: 'none', mail: 'none', users: 'none', integrations: 'full', settings: 'full', health: 'full', meetingRooms: 'none' },
+  operations_staff: { myCommission: 'none', dashboard: 'none', portfolio: 'none', calendar: 'edit', reservations: 'edit', guests: 'edit', operations: 'edit', cleaning: 'edit', maintenance: 'edit', properties: 'edit', scheduledChanges: 'edit', agentToLet: 'edit', unitSettings: 'edit', hr: 'none', serviceCases: 'edit', serviceMetrics: 'edit', serviceSettings: 'edit', serviceMyCases: 'edit', projects: 'edit', projectDefects: 'edit', projectHandover: 'edit', projectFinances: 'edit', projectSettings: 'edit', scSales: 'edit', scInvoices: 'none', scConsignment: 'edit', scProcurement: 'edit', scProduction: 'edit', scTransportPlan: 'edit', scWarehouse: 'edit', finance: 'none', deductions: 'none', owners: 'none', contracts: 'none', ledger: 'none', airbnbRecon: 'none', lockIncome: 'none', lockDeductions: 'none', lockO2: 'none', unlockStep: 'none', makeFinal: 'none', unlockFinal: 'none', performance: 'edit', comms: 'edit', reports: 'none', pricing: 'edit', reviews: 'edit', automations: 'edit', mail: 'none', users: 'none', integrations: 'none', settings: 'none', health: 'none', meetingRooms: 'none', renoClaimReview: 'none', designOverride: 'none', passKeys: 'none' },
+  operations_manager: { myCommission: 'none', dashboard: 'full', portfolio: 'full', calendar: 'full', reservations: 'full', guests: 'full', operations: 'full', cleaning: 'full', maintenance: 'full', properties: 'full', scheduledChanges: 'full', agentToLet: 'full', unitSettings: 'full', hr: 'none', serviceCases: 'full', serviceMetrics: 'full', serviceSettings: 'full', serviceMyCases: 'full', projects: 'full', projectDefects: 'full', projectHandover: 'full', projectFinances: 'full', projectSettings: 'full', scSales: 'full', scInvoices: 'view', scConsignment: 'full', scProcurement: 'full', scProduction: 'full', scTransportPlan: 'full', scWarehouse: 'full', finance: 'view', deductions: 'view', owners: 'view', contracts: 'view', ledger: 'none', airbnbRecon: 'none', lockIncome: 'none', lockDeductions: 'none', lockO2: 'none', unlockStep: 'none', makeFinal: 'none', unlockFinal: 'none', performance: 'full', comms: 'full', reports: 'view', pricing: 'full', reviews: 'full', automations: 'full', mail: 'none', users: 'full', integrations: 'full', settings: 'full', health: 'full', meetingRooms: 'none', renoClaimReview: 'none', designOverride: 'none', passKeys: 'none' },
+  finance_admin: { myCommission: 'none', dashboard: 'view', portfolio: 'view', calendar: 'view', reservations: 'view', guests: 'view', operations: 'view', cleaning: 'view', maintenance: 'view', properties: 'view', scheduledChanges: 'view', agentToLet: 'view', unitSettings: 'view', hr: 'none', serviceCases: 'view', serviceMetrics: 'view', serviceSettings: 'view', serviceMyCases: 'view', projects: 'view', projectDefects: 'view', projectHandover: 'view', projectFinances: 'view', projectSettings: 'view', scSales: 'view', scInvoices: 'full', scConsignment: 'view', scProcurement: 'view', scProduction: 'view', scTransportPlan: 'view', scWarehouse: 'view', finance: 'full', deductions: 'full', owners: 'full', contracts: 'full', ledger: 'full', airbnbRecon: 'none', lockIncome: 'none', lockDeductions: 'none', lockO2: 'none', unlockStep: 'none', makeFinal: 'none', unlockFinal: 'none', performance: 'full', comms: 'none', reports: 'full', pricing: 'full', reviews: 'full', automations: 'none', mail: 'none', users: 'none', integrations: 'full', settings: 'full', health: 'full', meetingRooms: 'none', renoClaimReview: 'none', designOverride: 'none', passKeys: 'none' },
 };
 
 test('the seeded rules give the levels of the old role chart', () => {
@@ -104,12 +111,12 @@ test('the seeded rules give the levels of the old role chart', () => {
   const dc = level => ({ 'group:Service cases': level, 'group:Projects': level, 'group:Supply chain': level });
   const staffDept = {
     'group:Operations': 'edit', 'group:Reservations': 'edit', 'group:Units': 'edit', ...dc('edit'), 'group:Growth': 'edit',
-    reports: 'none', scInvoices: 'none', performance: 'edit', comms: 'edit', owners: 'none', contracts: 'none', deductions: 'none', airbnbRecon: 'none', lockIncome: 'none', lockDeductions: 'none', lockO2: 'none', unlockStep: 'none',
+    reports: 'none', scInvoices: 'none', performance: 'edit', comms: 'edit', owners: 'none', contracts: 'none', deductions: 'none', airbnbRecon: 'none', lockIncome: 'none', lockDeductions: 'none', lockO2: 'none', unlockStep: 'none', myCommission: 'none',
   };
   const financeDept = {
     'group:Home': 'view', 'group:Reports': 'full', 'group:Reservations': 'view', 'group:Operations': 'view', 'group:Units': 'view',
     ...dc('view'), 'group:Finance': 'full', 'group:Growth': 'full', 'group:System': 'full',
-    reports: 'full', scInvoices: 'full', comms: 'none', automations: 'none', users: 'none', performance: 'full', portfolio: 'view', owners: 'full', contracts: 'full', deductions: 'full', airbnbRecon: 'none', lockIncome: 'none', lockDeductions: 'none', lockO2: 'none', unlockStep: 'none',
+    reports: 'full', scInvoices: 'full', comms: 'none', automations: 'none', users: 'none', performance: 'full', portfolio: 'view', owners: 'full', contracts: 'full', deductions: 'full', airbnbRecon: 'none', lockIncome: 'none', lockDeductions: 'none', lockO2: 'none', unlockStep: 'none', myCommission: 'none',
   };
   const managerPosition = {
     'group:Home': 'full', 'group:Reports': 'view', 'group:Reservations': 'full', 'group:Operations': 'full', 'group:Units': 'full',
@@ -157,6 +164,9 @@ test('each page split off a shared area reaches its own endpoints and shares the
     ['GET', '/api/units/scheduled-changes', ['scheduledChanges']],
     ['PATCH', '/api/units/x1', ['properties']],
     ['PATCH', '/api/lettings/x1', ['properties', 'agentToLet']],
+    ['GET', '/api/access-credentials', ['properties', 'passKeys']],
+    ['GET', '/api/access-credentials/x1', ['properties', 'passKeys']],
+    ['PATCH', '/api/access-credentials/x1', ['properties']],
     ['POST', '/api/properties', ['properties', 'unitSettings']],
     ['GET', '/api/properties/x1/channels', ['properties']],
     ['GET', '/api/unit-layout-types', ['properties', 'unitSettings']],
@@ -165,6 +175,9 @@ test('each page split off a shared area reaches its own endpoints and shares the
     ['PATCH', '/api/contract-types/x1', ['unitSettings']],
     ['GET', '/api/contracts', ['contracts']],
     ['GET', '/api/owners', ['owners']],
+    ['GET', '/api/banks', null],
+    ['POST', '/api/banks', ['owners']],
+    ['PATCH', '/api/banks/MBBE', ['owners']],
     ['GET', '/api/finance/deductions', ['deductions']],
     ['POST', '/api/expenses', ['finance', 'deductions']],
     ['GET', '/api/finance/expenses', ['finance']],
@@ -182,11 +195,11 @@ test('a shared endpoint takes the highest level the person has on any of its pag
   assert.equal(tie.level, 'none');
 });
 
-test('each company closes the other one\'s categories: The Conts closes Projects, Dream Crafter closes HR', () => {
-  assert.equal(closedBySide('staff', 'conts', 'Projects'), true);
-  assert.equal(closedBySide('staff', 'dream_crafter', 'Projects'), false);
+test('each company closes the other one\'s categories: The Conts closes Supply chain, Dream Crafter closes HR', () => {
+  assert.equal(closedBySide('staff', 'conts', 'Supply chain'), true);
+  assert.equal(closedBySide('staff', 'conts', 'Projects'), false);
   assert.equal(closedBySide('staff', 'dream_crafter', 'HR'), true);
-  assert.equal(closedBySide('management', 'conts', 'Projects'), false);
+  assert.equal(closedBySide('management', 'conts', 'Supply chain'), false);
   assert.equal(AREAS.some(a => a.key === 'dcHr'), false);
   for (const key of ['lockIncome', 'lockDeductions', 'lockO2', 'unlockStep']) assert.equal(area(key).group, 'Units', key);
 });
@@ -204,6 +217,15 @@ test('every permission category is a section of the menu, so the chart reads lik
 const role = ({ position = {}, department = {} } = {}) => ({
   position: { rules: new Map(Object.entries(position)) },
   department: { rules: new Map(Object.entries(department)) },
+});
+
+test('the other company\'s groups: closed to a one-company department\'s rules, open to a Both department\'s and to the person', () => {
+  const department = { 'group:Supply chain': 'edit' };
+  assert.deepEqual(at({ ...rules({ department }), side: 'both' }, 'scSales'), { level: 'edit', origin: 'department' });
+  assert.deepEqual(at({ ...rules({ department }), side: 'conts' }, 'scSales'), { level: 'none', origin: 'none' });
+  assert.deepEqual(at({ ...rules({ department, user: { scSales: 'view' } }), side: 'conts' }, 'scSales'), { level: 'view', origin: 'user' });
+  const conts = { ...rules(), side: 'conts', extra: [{ ...role({ department }), side: 'both' }] };
+  assert.deepEqual(at(conts, 'scSales'), { level: 'edit', origin: 'department' });
 });
 
 test('extra roles: each area takes the highest level any role gives', () => {

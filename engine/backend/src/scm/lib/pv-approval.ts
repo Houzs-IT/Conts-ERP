@@ -13,8 +13,9 @@
 //   Draft     (no markers)     -> editable, preparable; nothing else
 //   Prepared  (submitted_at)   -> STILL editable (owner: prepare 还可以改),
 //                                 checkable, withdrawable; not approvable
-//   Checked   (checked_at)     -> LOCKED (owner: checked 的人就不可以改了),
-//                                 approvable / rejectable only
+//   Checked   (checked_at)     -> STILL editable (chew, 2 Dec 2026: 在checked
+//                                 的时候还能改; before, checked locked it),
+//                                 approvable / rejectable; not withdrawable
 //   Approved  (approved_at)    -> the approve route posts the GL itself;
 //                                 a voucher seen in this state without a JE
 //                                 is a post that failed halfway — approve
@@ -48,8 +49,9 @@ const notDraft = (pv: PvApprovalShape): Verdict | null => {
   return null;
 };
 
-/** May this voucher be edited (PATCH)? Draft AND Prepared say yes — the
-    owner kept Prepared editable; the first yes (checked) is what locks it. */
+/** May this voucher be edited (PATCH)? Draft, Prepared AND Checked say yes: the owner kept Prepared editable, and
+    Checked too (chew, 2 Dec 2026: 在checked 的时候还能改). It stays checked; the approver approves it as it now
+    reads, and the audit trail keeps what changed. Approval is what locks it. */
 export function pvCanEdit(pv: PvApprovalShape): Verdict {
   const dead = notDraft(pv);
   if (dead) return dead;
@@ -57,12 +59,6 @@ export function pvCanEdit(pv: PvApprovalShape): Verdict {
     return {
       ok: false, error: 'already_approved',
       message: 'This voucher is approved — what was approved is what gets paid. It must be rejected back to draft to change.',
-    };
-  }
-  if (pv.checked_at) {
-    return {
-      ok: false, error: 'already_checked',
-      message: 'This voucher has been checked — it is locked. Reject it back to draft to change it.',
     };
   }
   return { ok: true };

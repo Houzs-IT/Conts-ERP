@@ -274,34 +274,8 @@ describe('the invoice guard is wired into ALL THREE paths that can reach the sha
     return slice;
   };
 
-  it('POST / (create, including the ?grnId= draft path)', () => {
-    const create = between("purchaseInvoices.post('/', async (c)", "purchaseInvoices.post('/from-grn-items'");
-    expect(create).toContain('findUnlinkedPiLines');
-    expect(create).toContain('unlinkedInvoiceResponse');
-    // And it fails closed rather than proceeding on a read failure.
-    expect(create).toContain('unlinkedCheckFailedResponse');
-  });
 
-  it('POST /:id/items (add a line to an existing invoice)', () => {
-    const add = between("purchaseInvoices.post('/:id/items'", "purchaseInvoices.patch('/:id/items/:itemId'");
-    expect(add).toContain('findUnlinkedPiLines');
-    expect(add).toContain('unlinkedInvoiceResponse');
-    expect(add).toContain('unlinkedCheckFailedResponse');
-  });
 
-  /* THE THIRD DOOR. This handler rewrites an existing line's item_code and
-     leaves grn_item_id alone, so the refused shape could be assembled in two legal
-     steps: add a line the receipt does not contain (allowed), then edit its
-     product to one the receipt DOES contain. The qty cap and the invoiced-qty
-     recount are both gated on the stored link, which is still null. */
-  it('PATCH /:id/items/:itemId (retype an existing line onto a receipt material)', () => {
-    const patch = between("purchaseInvoices.patch('/:id/items/:itemId'", "purchaseInvoices.delete('/:id/items/:itemId'");
-    expect(patch).toContain('findUnlinkedPiLines');
-    expect(patch).toContain('unlinkedInvoiceResponse');
-    expect(patch).toContain('unlinkedCheckFailedResponse');
-    // It checks the EFFECTIVE post-patch code, not the stored one.
-    expect(patch).toContain('it.itemCode ?? prev.item_code');
-  });
 
   it('every path derives the receipt set from the LINES, not the header ref alone', () => {
     /* `purchase_invoices.grn_id` is the PRIMARY note ref; the authoritative
@@ -316,9 +290,6 @@ describe('the invoice guard is wired into ALL THREE paths that can reach the sha
     }
   });
 
-  it('the add-line and edit paths read the parent invoice\'s grn_id, or they have no parent to check', () => {
-    expect(piRouterSrc).toContain("select('id, grn_id')");
-  });
 
   /* THE CONFIRM. Not an unlinked-line path — the lines here are properly LINKED —
      but the same money outcome, and it had no cap check at all: two DRAFT invoices

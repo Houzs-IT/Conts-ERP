@@ -67,6 +67,7 @@ import { canonicaliseSoHeaderChanges } from '../shared/so-processing-date';
 import { readSoLineFreeze, soLineWriteRefusal } from './downstream-lock';
 import { isPoLineOverReceived } from './qty-cap';
 import { SO_IDENTITY_LOCK_COLS } from '../shared/so-identity-lock';
+import { measureForApply, measuredSen, NO_MEASURE } from './so-line-measure';
 
 /* The routable field atoms an SO amendment moves — lines + header — for the audit
    routing note. Mirrors the frontend amendmentLineFieldKinds / soHeaderFieldKind
@@ -180,6 +181,8 @@ type AmendmentLineRow = {
      The sanctioned lever for reducing a derived price (the delivery fee), and
      the one money field the amendment road did not carry. */
   new_discount_sen: number | null;
+  /* Mig 0419 — a size for a measured line (lib/so-line-measure.ts); NULL = none asked. */
+  new_measure?: number | string | null;
   /* HC-0095 — the operator TYPED the requested 0. False on every row before the
      column, so a queued seeded 0 cannot zero a priced line on approval. */
   zero_price_intended: boolean | null;
@@ -342,7 +345,7 @@ export async function applySoAmendment(
   const { data: lineRows, error: lineErr } = await sb
     .from('so_amendment_lines')
     .select('id, sales_order_item_id, change_type, new_item_code, new_variants, ' +
-      'new_qty, new_unit_price_sen, zero_price_intended, new_remark, new_discount_sen, old_snapshot')
+      'new_qty, new_unit_price_sen, zero_price_intended, new_remark, new_discount_sen, new_measure, old_snapshot')
     .eq('amendment_id', amendmentId);
   if (lineErr) throw new Error(`applySoAmendment: amendment lines load failed: ${lineErr.message}`);
   const amendmentLines = (lineRows ?? []) as AmendmentLineRow[];
@@ -592,7 +595,8 @@ export async function applySoAmendment(
       const itemGroup = String(
         prodCategory ?? variants?.itemGroup ?? diff.old_snapshot?.item_group ?? 'others',
       ).toLowerCase();
-      const qty = Math.max(1, Number(diff.new_qty ?? 1));
+      const addMeasure = await measureForApply(sb, soCompanyId, itemCode, diff.new_measure);
+      const qty = addMeasure ? 1 : Math.max(1, Number(diff.new_qty ?? 1));
 
       /* Recompute the new line (same path as POST /). `addLineTrust` is what
          stops an APPROVED added line being re-priced to the catalogue: this call
@@ -607,10 +611,11 @@ export async function applySoAmendment(
         variants: (variants as MfgItemForRecompute['variants']) ?? null,
       }, cachedConfig, soCompanyId, { trustOperatorSelling: addLineTrust, asOf: soAsOf });
 
-      const unit = rec.unit_price_sen;
+      /* A measured line is one piece priced measure x rate (lib/so-line-measure.ts). */
+      const unit = addMeasure ? measuredSen(addMeasure.milli, rec.unit_price_sen) : rec.unit_price_sen;
       const lineTotal = qty * unit;
       const unitCost = rec.unit_cost_sen;
-      const lineCost = unitCost * qty;
+      const lineCost = addMeasure ? measuredSen(addMeasure.milli, unitCost) : unitCost * qty;
 
       /* The warehouse follows the SO (owner 2026-07-31): "我们的 item 都不会有仓库,
          还是跟着 SO 的". This insert used to omit warehouse_id, so an amendment
@@ -653,15 +658,16 @@ export async function applySoAmendment(
            builds it — the single source of truth for the long attribute string. */
         description:            prodName,
         description2:           buildVariantSummary(itemGroup, variants) || null,
-        uom:                    'UNIT',
+        uom:                    addMeasure ? addMeasure.uom : 'UNIT',
         qty,
         unit_price_sen:       unit,
         discount_sen:         0,
         total_sen:            lineTotal,
         total_inc_sen:        lineTotal,
         balance_sen:          lineTotal,
+        ...(addMeasure ? { measure: Number(diff.new_measure), measure_uom: addMeasure.uom, measure_rate_sen: rec.unit_price_sen } : {}),
         variants,
-        unit_cost_sen:        unitCost,
+        unit_cost_sen:        addMeasure ? lineCost : unitCost,
         line_cost_sen:        lineCost,
         line_margin_sen:      lineTotal - lineCost,
         divan_price_sen:        rec.divan_price_sen,
@@ -712,7 +718,12 @@ export async function applySoAmendment(
     const itemGroup = String(
       (codeMoved ? groupOf({ materialKind: 'mfg_product', itemCode }) : null) ?? row.item_group ?? 'others',
     ).toLowerCase();
-    const qty = diff.new_qty != null ? Math.max(1, Number(diff.new_qty)) : Math.max(1, Number(row.qty ?? 1));
+    /* A size sets the line as one measured piece; a qty or price request with no size on a measured line makes it a
+       count again, as the caller saw it (lib/so-line-measure.ts). */
+    const modMeasure = await measureForApply(sb, soCompanyId, itemCode, diff.new_measure);
+    const rowMeasured = (row as { measure?: unknown }).measure != null;
+    const clearMeasure = rowMeasured && !modMeasure && (diff.new_qty != null || diff.new_unit_price_sen != null || codeMoved);
+    const qty = modMeasure ? 1 : diff.new_qty != null ? Math.max(1, Number(diff.new_qty)) : Math.max(1, Number(row.qty ?? 1));
     // SPEC carries new variants; QTY leaves the existing variants untouched.
     const variants = change === 'SPEC' && diff.new_variants != null
       ? (diff.new_variants as Record<string, unknown>)
@@ -732,6 +743,8 @@ export async function applySoAmendment(
     const clientUnit = (approval !== null && requestedUnit != null
         && (Number(requestedUnit) !== 0 || diff.zero_price_intended === true))
       ? Number(requestedUnit)
+      /* A measured row's stored price is the whole piece's; its rate is the per-unit figure to re-measure from. */
+      : rowMeasured && modMeasure ? Number((row as { measure_rate_sen?: number | null }).measure_rate_sen ?? row.unit_price_sen ?? 0)
       : Number(row.unit_price_sen ?? 0);
 
     /* amendTrust — see where it is derived. MIGRATED: 'including-zero', so the
@@ -750,7 +763,7 @@ export async function applySoAmendment(
       variants: (variants as MfgItemForRecompute['variants']) ?? null,
     }, cachedConfig, soCompanyId, { trustOperatorSelling: amendTrust, asOf: soAsOf });
 
-    const unit = rec.unit_price_sen;
+    const unit = modMeasure ? measuredSen(modMeasure.milli, rec.unit_price_sen) : rec.unit_price_sen;
     /* Mig 0317 — the request may carry a new discount; otherwise the line keeps
        the one it has. Clamped HERE, where the final qty and unit are known (both
        can change in this same amendment): an approved discount can never exceed
@@ -761,7 +774,7 @@ export async function applySoAmendment(
       : Number(row.discount_sen ?? 0);
     const lineTotal = (qty * unit) - discount;
     const unitCost = rec.unit_cost_sen;
-    const lineCost = unitCost * qty;
+    const lineCost = modMeasure ? measuredSen(modMeasure.milli, unitCost) : unitCost * qty;
 
     /* NAME + variant summary must track a SPEC's new code (owner 2026-08-11).
        This UPDATE rewrote item_code but left description / description2 untouched,
@@ -796,9 +809,11 @@ export async function applySoAmendment(
       total_sen:             lineTotal,
       total_inc_sen:         lineTotal,
       balance_sen:           lineTotal,
-      unit_cost_sen:         unitCost,
+      unit_cost_sen:         modMeasure ? lineCost : unitCost,
       line_cost_sen:         lineCost,
       line_margin_sen:       lineTotal - lineCost,
+      ...(modMeasure ? { measure: Number(diff.new_measure), measure_uom: modMeasure.uom, measure_rate_sen: rec.unit_price_sen, uom: modMeasure.uom }
+        : clearMeasure ? NO_MEASURE : {}),
       divan_price_sen:         rec.divan_price_sen,
       leg_price_sen:           rec.leg_price_sen,
       special_order_price_sen: rec.special_order_sen,

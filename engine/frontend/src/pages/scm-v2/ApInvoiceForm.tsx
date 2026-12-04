@@ -160,6 +160,15 @@ export const ApInvoiceForm = ({
   /* The bill's own project (chew, 18 Nov 2026: set it once and every line takes it): choosing it fills every line and
      each line added after; a line may still name another. */
   const [billProject, setBillProject] = useState<number | null>(() => sharedProject(initial.lines));
+  /* Apply to all (chew, 30 Nov 2026): one account set on every line at once; a line may still be changed after. */
+  const [billAccount, setBillAccount] = useState(() => {
+    const codes = new Set(initial.lines.map((l) => l.debitAccountCode));
+    return codes.size === 1 ? [...codes][0]! : '';
+  });
+  const chooseBillAccount = (code: string) => {
+    setBillAccount(code);
+    if (code) setV((prev) => ({ ...prev, lines: prev.lines.map((l) => ({ ...l, debitAccountCode: code })) }));
+  };
   const chooseBillProject = (id: number | null) => {
     setBillProject(id);
     setV((prev) => ({ ...prev, lines: prev.lines.map((l) => ({ ...l, projectId: id })) }));
@@ -334,6 +343,13 @@ export const ApInvoiceForm = ({
         <ProjectPicker inputClass={styles.fieldInput} ariaLabel="Bill project" placeholder="No project — or choose per line"
           value={billProject} onChange={chooseBillProject} />
       </label>
+      {v.lines.length > 1 && (
+        <label className={styles.field} style={{ maxWidth: 420 }}>
+          <span className={styles.fieldLabel}>Account (apply to all lines)</span>
+          <AccountSelect accounts={lineAccounts} value={billAccount} className={styles.fieldInput} ariaLabel="Account for every line"
+            placeholder="One account for every line — or choose per line" onChange={chooseBillAccount} />
+        </label>
+      )}
       <label style={{ display: 'inline-flex', gap: 6, alignItems: 'center', fontSize: 'var(--fs-13)' }}>
         <input type="checkbox" checked={v.provisional === true} onChange={(e) => set({ provisional: e.target.checked })} aria-label="Quotation, no formal invoice yet" />
         Quotation (no formal invoice yet)

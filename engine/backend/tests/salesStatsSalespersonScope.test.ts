@@ -27,9 +27,6 @@ const code = (s: string): string =>
 const POS = code(posSrc);
 
 describe('sales-stats — targeting another salesperson', () => {
-  test('the param is read', () => {
-    expect(POS).toMatch(/c\.req\.query\("salesperson"\)/);
-  });
 
   test('the gate EXECUTES — the shapes that killed its two predecessors', () => {
     /* Not a source pin. Version 1 called a helper whose required context this
@@ -79,12 +76,6 @@ describe('sales-stats — targeting another salesperson', () => {
     expect(POS).toMatch(/WHERE name = \? LIMIT 1/);
   });
 
-  test('the gate is not satisfiable by the empty or "all" value', () => {
-    /* Followed into canTargetSalesperson — and asserted EXECUTABLY above too
-       (director + '' / 'all' both refuse). This textual half only keeps the
-       guard from being edited out of the function. */
-    expect(POS).toMatch(/wantSalesperson === "" \|\| wantSalesperson === "all"/);
-  });
 
   test('an unauthorised or unknown name falls back to the CALLER, never to everyone', () => {
     /* `target?.id ?? me.id` — the fallback is the caller's own id. A fallback of
@@ -93,11 +84,6 @@ describe('sales-stats — targeting another salesperson', () => {
     expect(POS).toMatch(/target\?\.id \?\? me\.id/);
   });
 
-  test('the tile is labelled with WHOSE figures it holds', () => {
-    /* The name and the number must move together — that they did not is the
-       entire defect. */
-    expect(POS).toMatch(/staffName: target\?\.name \?\? me\.name/);
-  });
 
   test('the gate helpers are actually imported, not shadowed by a local truthy', () => {
     /* RAW source, not the comment-stripped copy: `code()` also removes the

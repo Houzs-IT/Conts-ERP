@@ -13,6 +13,7 @@ const LoginPage = lazy(() => import('./pages/LoginPage'));
 import { HOME, homeFor, screenClosed, switchedOff } from './lib/navigation';
 import { setNavigate } from './lib/go';
 import { BootScreen, PageShown, PageSkeleton } from './components/Loading';
+import { rememberAiConnect } from './lib/aiConnectReturn';
 
 /** react-router (ERP convention) with route-level code splitting — every page is
  *  lazy-loaded so the initial bundle stays small. Plain addresses (/owners/5); main.tsx moves old
@@ -97,9 +98,11 @@ const StatementsPage = lazy(() => import('./pages/StatementsPage'));
 const PayoutsPage = lazy(() => import('./pages/PayoutsPage'));
 const OwnerProfilePage = lazy(() => import('./pages/OwnerProfilePage'));
 const ContractsPage = lazy(() => import('./pages/ContractsPage'));
+const BanksPage = lazy(() => import('./pages/owners/BanksPage'));
 const LettingsPage = lazy(() => import('./pages/LettingsPage'));
 const DeductionsPage = lazy(() => import('./pages/DeductionsPage'));
 const ScheduledChangesPage = lazy(() => import('./pages/ScheduledChangesPage'));
+const PassKeysPage = lazy(() => import('./pages/PassKeysPage'));
 const UnitSettingsPage = lazy(() => import('./pages/UnitSettingsPage'));
 const PricingPage = lazy(() => import('./pages/PricingPage'));
 const ReviewsPage = lazy(() => import('./pages/ReviewsPage'));
@@ -115,6 +118,15 @@ const MeetingsPage = lazy(() => import('./pages/MeetingsPage'));
 const MeetingBookPage = lazy(() => import('./pages/MeetingBookPage'));
 const MyClaimsPage = lazy(() => import('./pages/MyClaimsPage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
+const AiConnectorPage = lazy(() => import('./pages/AiConnectorPage'));
+/** The AI Connector's ?highlight=<label> outline (src/lib/useHighlightParam.ts): loaded only when a link carries it, so
+ *  it adds nothing to the first download. */
+const HighlightOverlay = lazy(() => import('./lib/useHighlightParam').then(m => ({ default: m.HighlightFromUrl })));
+function HighlightFromUrl() {
+  const { search } = useLocation();
+  return new URLSearchParams(search).has('highlight') ? <Suspense fallback={null}><HighlightOverlay /></Suspense> : null;
+}
+const AiConnectPage = lazy(() => import('./pages/AiConnectPage'));
 const NotDesignedPage = lazy(() => import('./pages/NotDesignedPage'));
 const PlaceholderPage = lazy(() => import('./pages/PlaceholderPage'));
 // The portal's shell carries its four-language strings (src/lib/portalI18n.ts): only cleaners and technicians load it.
@@ -170,6 +182,8 @@ function AppLayout() {
   const engineShown = viaEngine && !closed;
   return (
     <AppShell path={location.pathname} navigate={(p: string) => navigate(p)} flush={viaEngine}>
+      {/* ?highlight=<label> from the AI Connector's links outlines that button for a few seconds (read-only). */}
+      <HighlightFromUrl />
       {lastEnginePath.current && (
         <div style={{ display: engineShown ? 'flex' : 'none', flex: 1, minHeight: 0, flexDirection: 'column' }}>
           <SupplyChainEngine enginePath={lastEnginePath.current} active={engineShown} />
@@ -274,6 +288,8 @@ function Routed() {
   }
   // A guest booking a meeting room through a link someone sent them: no sign-in, signed in or not (MeetingBookPage).
   if (/^\/book\/[^/]+$/.test(location.pathname)) return <div className="meetings-ui"><Suspense fallback={<BootScreen />}><MeetingBookPage /></Suspense></div>;
+  // An AI app's "Allow?" screen opened before signing in comes back after sign-in (lib/aiConnectReturn.ts).
+  if (!user && location.pathname === '/ai-connect') rememberAiConnect(location.pathname + location.search);
   if (!user) return <Suspense fallback={<BootScreen />}><LoginPage /></Suspense>;
   // A temporary password (invite, or management's Reset password) must be replaced before anything else. Sign-in
   // sends the browser to /change-password, which has no screen of its own, so this holds on every address.
@@ -288,6 +304,8 @@ function Routed() {
       </div>
     );
   }
+  // The AI Connector's "Allow?" screen (Claude / ChatGPT sends people here): on its own, no menu, any device.
+  if (location.pathname === '/ai-connect') return <Suspense fallback={<BootScreen />}><AiConnectPage /></Suspense>;
   const account = location.pathname === '/account';
   // Field roles: single-column 44px shell, not the desk nav.
   if (user.role === 'renovator') {
@@ -435,6 +453,7 @@ function Routed() {
         <Route path="/owners/statements" element={<StatementsPage />} />
         <Route path="/owners/payouts" element={<PayoutsPage />} />
         <Route path="/owners/contracts" element={<ContractsPage />} />
+        <Route path="/owners/banks" element={<BanksPage />} />
         {/* Statement close was retired for the Unit report's locks (chew, 13 Nov 2026): its address opens the month there. */}
         <Route path="/owners/close" element={<Moved to="/portfolio/owner-report" />} />
         <Route path="/owners/portal" element={<OwnerPortalShowcasePage />} />
@@ -447,6 +466,7 @@ function Routed() {
         <Route path="/properties/agent-to-let" element={<LettingsPage />} />
         <Route path="/properties/deductions" element={<DeductionsPage />} />
         <Route path="/properties/scheduled-changes" element={<ScheduledChangesPage />} />
+        <Route path="/properties/pass-keys" element={<PassKeysPage />} />
         <Route path="/properties/settings" element={<UnitSettingsPage />} />
         <Route path="/owners/statements/:id" element={<StatementDetailPage />} />
         <Route path="/performance/analytics" element={<AnalyticsPage />} />
@@ -464,13 +484,13 @@ function Routed() {
         <Route path="/system/settings/:section?" element={<SettingsPage />} />
         <Route path="/system/audit" element={<Navigate to="/system/health" replace />} />
         <Route path="/system/health" element={<SystemHealthPage />} />
+        <Route path="/system/ai-connector" element={<AiConnectorPage />} />
         <Route path="/system/it-support" element={<ItSupportPage />} />
         <Route path="/supply/it-support" element={<ItSupportPage />} />
         <Route path="/system/meetings" element={<MeetingsPage />} />
         <Route path="/supply/meetings" element={<MeetingsPage />} />
         <Route path="/my-claims" element={<MyClaimsPage />} />
         <Route path="/supply/my-claims" element={<MyClaimsPage />} />
-        <Route path="/supply/hr/employees" element={<Moved to="/supply/operations/renovation" />} />
         <Route path="*" element={<NotDesignedPage />} />
       </Route>
     </Routes>

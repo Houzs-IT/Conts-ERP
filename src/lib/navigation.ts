@@ -65,7 +65,7 @@ const LEDGER_ICON: Record<string, string> = {
   'not-yet-billed': 'hourglass', 'e-invoice': 'badge-check', 'official-receipts': 'receipt-text', 'debtors': 'contact',
   'customer-ledger': 'book-user', 'outstanding': 'clock', 'daily-bank': 'calendar-days', 'merchant-recon': 'credit-card',
   'to-do': 'list-checks', 'branding': 'stamp', 'payment-listing': 'list-ordered', 'unmatched-payments': 'search-x',
-  'rental-unit-costs': 'building-2', 'department-spend': 'chart-pie', 'renovation-projects': 'hammer', 'commission': 'percent', 'ai-usage': 'sparkles',
+  'rental-unit-costs': 'building-2', 'department-spend': 'chart-pie', 'cleaning-pnl': 'spray-can', 'maintenance-spend': 'wrench', 'renovation-projects': 'hammer', 'commission': 'percent', 'ai-usage': 'sparkles',
 };
 
 /** The Finance groups, in order, each by its screens: finance's own desk screens by key, the ledger's by slug
@@ -77,7 +77,7 @@ const FINANCE_LAYOUT: Array<[part: string, entries: string[]]> = [
   ['Billing', ['deposit-invoices', 'other-debtors', 'credit-debit-notes', 'not-yet-billed', 'e-invoice']],
   ['Collections', ['money-received', 'official-receipts', 'debtors', 'customer-ledger', 'outstanding', 'debtor-ageing']],
   ['Bank', ['daily-bank', 'bank-reconciliation', 'merchant-recon', 'unmatched-payments', 'desk:airbnbRecon']],
-  ['Reports', ['profit-and-loss', 'balance-sheet', 'trial-balance', 'general-ledger', 'journal-entries', 'desk:unitPnl', 'rental-unit-costs', 'department-spend', 'renovation-projects', 'commission', 'ai-usage']],
+  ['Reports', ['profit-and-loss', 'balance-sheet', 'trial-balance', 'general-ledger', 'journal-entries', 'desk:unitPnl', 'rental-unit-costs', 'department-spend', 'cleaning-pnl', 'maintenance-spend', 'renovation-projects', 'commission', 'ai-usage']],
   ['Setup', ['chart-of-accounts', 'item-group-accounts', 'ledger-setup', 'branding', 'staff-banks']],
 ];
 
@@ -117,6 +117,26 @@ const FINANCE_PART_ICON: Record<string, string> = {
   'To approve': 'stamp', Suppliers: 'truck', 'Rental bills': 'zap', Billing: 'file-text',
   Collections: 'hand-coins', Bank: 'landmark', Reports: 'chart-line', Setup: 'settings',
 };
+
+/* Users and roles, Settings and System health sit in both sidebars at the same address, so opening one keeps the side
+   the person is on (workspaceOf answers null for them). Integrations is The Conts' only, and Dream Crafter's Settings
+   holds only My account: the other tabs set up the rental business (owner, 26 Nov 2026). */
+const SYSTEM_ADMIN_ITEMS: NavItem[] = [
+  { key: 'users', label: 'Users and roles', icon: 'shield-check', path: '/system/users', area: 'users' },
+  { key: 'integrations', label: 'Integrations', icon: 'plug', path: '/system/integrations', area: 'integrations' },
+  // My account and Notifications are every person's own, so they carry an area no role is ever denied.
+  { key: 'settings', label: 'Settings', icon: 'settings', area: 'settings', tabs: true, children: [
+    ...SETTINGS_SECTIONS.map(s => ({ key: `settings_${s.key}`, label: s.label, path: `/system/settings/${s.key}` })),
+    { key: 'myAccount', label: 'My account', path: '/account', area: 'account' },
+    { key: 'notifications', label: 'Notifications', path: '/notifications', area: 'account' },
+  ] },
+  { key: 'health', label: 'System health', icon: 'activity', path: '/system/health', area: 'health' },
+];
+const DREAM_CRAFTER_SYSTEM_ITEMS = SYSTEM_ADMIN_ITEMS
+  .filter(item => item.key !== 'integrations')
+  .map(item => (item.key === 'settings'
+    ? { ...item, label: 'My account', icon: 'user-round', children: item.children?.filter(tab => tab.key === 'myAccount') }
+    : item));
 
 export const NAV: NavGroup[] = [
   { label: 'HOME', workspace: 'rental', items: [
@@ -166,6 +186,7 @@ export const NAV: NavGroup[] = [
     // Buildings, the unit record and access codes are one Units screen (owner, 8 Oct).
     { key: 'units', label: 'Units', icon: 'building-2', tabs: true, children: [
       { key: 'unitList', label: 'All units', path: '/properties/units', area: 'properties' },
+      { key: 'passKeys', label: 'Pass key', path: '/properties/pass-keys', area: 'passKeys' },
       // Everything set to change on a later date, in one list (owner, 30 Oct 2026).
       { key: 'scheduledChanges', label: 'Scheduled changes', path: '/properties/scheduled-changes', area: 'scheduledChanges' },
       // Units we find a long-term tenant for, for the owner (staff sheet UNIT, 17 Oct 2026).
@@ -180,6 +201,8 @@ export const NAV: NavGroup[] = [
       { key: 'ownerStatements', label: 'Owner statements', path: '/owners/statements', area: 'finance', badge: 'statements', phone: false },
       { key: 'ownerPayouts', label: 'Owner payouts', path: '/owners/payouts', area: 'finance', phone: false },
       { key: 'contracts', label: 'Contracts', path: '/owners/contracts', area: 'contracts' },
+      // The bank list the owner payout pickers offer, kept by staff (chew, 2 Dec 2026). Money is not worked on the phone.
+      { key: 'ownerBanks', label: 'Banks', path: '/owners/banks', area: 'owners', phone: false },
       // The workbook's misc deductions sheet: additional deductions and O2 by month (owner, 4 Nov 2026).
       { key: 'deductions', label: 'Deductions', path: '/properties/deductions', area: 'deductions' },
       // Owner B folded into Owners (owner, 12 Nov 2026): the company showcase and portal access. It keeps Owner B's
@@ -204,15 +227,7 @@ export const NAV: NavGroup[] = [
     { key: 'mailboxes', label: 'Mailboxes', icon: 'at-sign', path: '/mail/mailboxes', area: 'mail', full: true },
   ] },
   { label: 'SYSTEM', workspace: 'rental', items: [
-    { key: 'users', label: 'Users and roles', icon: 'shield-check', path: '/system/users', area: 'users' },
-    { key: 'integrations', label: 'Integrations', icon: 'plug', path: '/system/integrations', area: 'integrations' },
-    // My account and Notifications are every person's own, so they carry an area no role is ever denied.
-    { key: 'settings', label: 'Settings', icon: 'settings', area: 'settings', tabs: true, children: [
-      ...SETTINGS_SECTIONS.map(s => ({ key: `settings_${s.key}`, label: s.label, path: `/system/settings/${s.key}` })),
-      { key: 'myAccount', label: 'My account', path: '/account', area: 'account' },
-      { key: 'notifications', label: 'Notifications', path: '/notifications', area: 'account' },
-    ] },
-    { key: 'health', label: 'System health', icon: 'activity', path: '/system/health', area: 'health' },
+    ...SYSTEM_ADMIN_ITEMS,
     // Every desk role: report a problem with the system to IT and follow it. No permission area, since a person
     // only ever reads their own requests (functions/_lib/itHub.ts). Its count comes from lib/itSupport.ts.
     { key: 'itSupport', label: 'IT Support', icon: 'life-buoy', path: '/system/it-support', badge: 'itSupport' },
@@ -220,6 +235,9 @@ export const NAV: NavGroup[] = [
     // books, so no permission area; adding and changing rooms needs Manage meeting rooms (area meetingRooms). Its count comes
     // from lib/meetingsUnread.ts.
     { key: 'meetings', label: 'Meetings', icon: 'calendar-clock', path: '/system/meetings', badge: 'meetings' },
+    // Claude / ChatGPT reading the ERP with the person's own login (owner, 25 Nov 2026). Every desk person: staff ask for
+    // access here; management approves, sees every lookup and disconnects (functions/api/ai-connector checks who).
+    { key: 'aiConnector', label: 'AI Connector', icon: 'bot', path: '/system/ai-connector' },
   ] },
 
   // Supply chain workspace. Mirrors Houzs's hierarchy: section -> collapsible area -> page.
@@ -228,6 +246,10 @@ export const NAV: NavGroup[] = [
      sidebar stays put: alone it does not open the supply chain workspace (navFor). */
   { label: SUPPLY_HOME, workspace: 'supply', items: [
     { key: 'myClaimsSupply', label: 'My claims', icon: 'receipt', path: '/supply/my-claims' },
+    // Each salesperson's own commission (owner, 25 Nov 2026). Area myCommission is open to the Sales department only; the
+    // engine answers each person with their own share; a scheme's sales manager also sees and sets that scheme.
+    // vocab-ok: a salesperson's commission on renovation sales, not the channel's service fee
+    { key: 'myCommission', label: 'My commission', icon: 'percent', path: '/supply/my-commission', area: 'myCommission' },
   ] },
   { label: 'SERVICE CASES', workspace: 'supply', items: [
     { key: 'serviceCaseList', label: 'Service cases', icon: 'zap', path: '/service/cases', area: 'serviceCases' },
@@ -300,9 +322,6 @@ export const NAV: NavGroup[] = [
     ] },
     // Houzs keeps credit / debit notes under Finance > Money in; finance roles only.
   ] },
-  { label: 'OPERATIONS', workspace: 'supply', items: [
-    { key: 'dcRenovation', label: 'Renovation', icon: 'hammer', path: '/supply/operations/renovation', area: 'projects' },
-  ] },
   // The same Finance as in Rental (finance phase 1): one set of company books for both sides, so the supply chain
   // sidebar stays put while finance works.
   ...financeGroups('/supply/finance', 'Supply', 'supply'),
@@ -310,6 +329,7 @@ export const NAV: NavGroup[] = [
   // A Property OS screen, not an engine one: the engine must not call a Houzs address (CLAUDE.md).
   // Category access sets, per person, which product categories the renovation beta screens show (management only, so Full on Users and roles).
   { label: SUPPLY_SYSTEM, workspace: 'supply', items: [
+    ...DREAM_CRAFTER_SYSTEM_ITEMS,
     { key: 'categoryAccess', label: 'Category access', icon: 'tags', path: '/system/category-access', area: 'users', full: true },
     { key: 'itSupportSupply', label: 'IT Support', icon: 'life-buoy', path: '/supply/it-support', area: 'itSupport', badge: 'itSupport' },
     { key: 'meetingsSupply', label: 'Meetings', icon: 'calendar-clock', path: '/supply/meetings' },
@@ -370,7 +390,7 @@ export function areaOfPath(path: string): string | null {
     const child = it.children?.find(c => c.path === path);
     if (child) return areaOfChild(it, child);
   }
-  return SUPPLY_OFF_MENU[path]?.[2] ?? null;
+  return SUPPLY_OFF_MENU[path]?.[2] ?? RENTAL_OFF_MENU[path]?.area ?? null;
 }
 
 /** Whether a screen is closed to this person: No access on its area, or a Full-only screen below Full. */
@@ -434,11 +454,13 @@ const SUPPLY_OFF_MENU: Record<string, [group: string, label: string, area: strin
 /** Which workspace an address belongs to; addresses outside the menu (records, profile) stay where they are. */
 export function workspaceOf(path: string): Workspace | null {
   if (SUPPLY_OFF_MENU[path]) return 'supply';
+  const sides = new Set<Workspace>();
   for (const g of NAV) for (const it of g.items) {
-    if (it.path && (path === it.path || (it.path !== '/' && path.startsWith(it.path + '/')))) return g.workspace;
-    if (it.children?.some(c => c.path === path || (it.tabs && path.startsWith(c.path + '/')))) return g.workspace;
+    if (it.path && (path === it.path || (it.path !== '/' && path.startsWith(it.path + '/')))) sides.add(g.workspace);
+    if (it.children?.some(c => c.path === path || (it.tabs && path.startsWith(c.path + '/')))) sides.add(g.workspace);
   }
-  return null;
+  const [only] = sides;
+  return sides.size === 1 ? only : null;
 }
 
 /** The sub-tabs to draw above a page: its menu item's tabs this person can open (the menu's own rule), when there are
@@ -487,8 +509,12 @@ const SUB_PAGES: [RegExp, string][] = [
 /** A menu group's name in a sentence ("Operations"); an acronym stays as it is ("HR", not "Hr"). */
 export const groupName = (label: string): string => label === 'HR' ? label : label.charAt(0) + label.slice(1).toLowerCase();
 
-/** Rental screens reached from another screen rather than the menu: their breadcrumb, instead of "Home". */
-const RENTAL_OFF_MENU: Record<string, { group: string; item: string; page?: string }> = {
+/** Rental screens reached from another screen rather than the menu: their breadcrumb, instead of "Home", and the
+ *  permission area that decides who opens them (areaOfPath), when it is not the menu entry's. */
+const RENTAL_OFF_MENU: Record<string, { group: string; item: string; page?: string; area?: string }> = {
+  // Maintenance spend, from Maintenance's Spend button (chew, 4 Dec 2026): the engine's ledger screen (scmEngine.ts
+  // ENGINE_PATH), so Ledger decides who opens it, as under Finance > Reports.
+  '/operations/maintenance/spend': { group: 'Operations', item: 'Maintenance', page: 'Spend', area: 'ledger' },
 };
 
 /** Breadcrumbs: group, menu entry and, on a record or sub-page, the page itself. */
@@ -501,7 +527,7 @@ export function findNav(path: string): { group: string; item: string; label: str
   const off = SUPPLY_OFF_MENU[path];
   if (off) return { group: off[0], item: off[1], label: off[1] };
   const rental = RENTAL_OFF_MENU[path];
-  if (rental) return { ...rental, label: rental.item };
+  if (rental) return { group: rental.group, item: rental.item, label: rental.item, ...(rental.page ? { page: rental.page } : {}) };
   const sub = SUB_PAGES.find(([re]) => re.test(path));
   const parent = path.replace(/\/[^/]+$/, '');
   if (parent && parent !== path) {

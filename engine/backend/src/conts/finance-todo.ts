@@ -194,7 +194,7 @@ function paymentJobs(f: TodoFacts): Raised[] {
       action: { label: 'Pay', to: `${REQUESTS_PAGE}?tab=utilities`, primary: true }, desk: 'finance',
     });
   }
-  /* claims-check — staff receipts handed in, not checked yet. A float's are checked on Petty cash, the rest on Payment requests. */
+  /* claims-check — staff receipts handed in, not checked yet. A float's are checked on Petty cash, the rest on Payment requests' Claims tab. */
   const check = f.claims.filter((c) => c.stage === 'check');
   if (check.length > 0) {
     const n = check.length;
@@ -203,7 +203,7 @@ function paymentJobs(f: TodoFacts): Raised[] {
       title: `Check ${n} staff ${plural(n, 'claim')}`,
       detail: `Handed in by ${firstFew(check.map((c) => c.who))}`,
       amountSen: sum(check.map((c) => c.amountSen)), since: minDay(check.map((c) => c.since)),
-      action: { label: 'Check', to: check.every((c) => c.float) ? '/scm/petty-cash' : REQUESTS_PAGE, primary: false }, desk: 'finance',
+      action: { label: 'Check', to: check.every((c) => c.float) ? '/scm/petty-cash' : `${REQUESTS_PAGE}?tab=claims`, primary: false }, desk: 'finance',
     });
   }
   /* claims-pay — claims finance pays back, checked, with no voucher yet. */
@@ -215,7 +215,7 @@ function paymentJobs(f: TodoFacts): Raised[] {
       title: `Pay back ${n} staff ${plural(n, 'claim')}`,
       detail: firstFew(pay.map((c) => c.who)),
       amountSen: sum(pay.map((c) => c.amountSen)), since: minDay(pay.map((c) => c.since)),
-      action: { label: 'Pay', to: REQUESTS_PAGE, primary: true }, desk: 'finance',
+      action: { label: 'Pay', to: `${REQUESTS_PAGE}?tab=claims`, primary: true }, desk: 'finance',
     });
   }
   const pvCheck = f.vouchers.filter((v) => v.stage === 'check');

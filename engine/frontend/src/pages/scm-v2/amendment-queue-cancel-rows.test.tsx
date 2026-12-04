@@ -99,7 +99,7 @@ describe('desktop SO Amendment queue', () => {
     expect(row.textContent).toContain('Sales Director');
     expect(row.textContent).toContain('Amy');
     expect(row.textContent).toContain('Customer no longer wants it');
-    expect(row.textContent).toMatch(/level-1 approval/);
+    expect(row.textContent).toContain('Waiting for approval (0 of 0)');
     // The amendment rows are untouched by the merge.
     expect(rowFor(container, 'HC-SO-000001').textContent).toContain('Purchaser');
   });
@@ -112,39 +112,21 @@ describe('desktop SO Amendment queue', () => {
     expect(actions('HC-SO-000001')).toEqual([]);
   });
 
-  it('does not offer the signature to the person who raised the request', () => {
-    viewer = { id: 11, perms: ['*'] };
+  it('offers no Approve or Reject on a sales order request, since it is cancelled on its reason alone', () => {
+    viewer = { id: 31, perms: ['*'] };
     const { container } = desktop();
     const row = rowFor(container, 'HC-SO-000002');
     expect(within(row).queryByText(/Approve/)).toBeNull();
-    // An approver may still refuse it or pull it back.
-    expect(within(row).getByText('Reject')).toBeTruthy();
-  });
-
-  it('a level-1 approval signs the request and cancels nothing yet', async () => {
-    const { container } = desktop();
-    fireEvent.click(within(rowFor(container, 'HC-SO-000002')).getByText('Approve (level 1)'));
-    await waitFor(() => expect(approveSo).toHaveBeenCalledWith({ key: 'HC-SO-000002' }));
-    expect(cancelSo).not.toHaveBeenCalled();
-    expect(refreshBadges).toHaveBeenCalled();
-  });
-
-  it('the final approval signs it AND runs the Sales Order cancel', async () => {
-    viewer = { id: 31, perms: ['scm.so_cancel.approve_l2'] };
-    CANCELS = [cancelRow({ status: 'L1_APPROVED', l1_by: 12, l1_by_name: 'Dee', l1_at: '2026-09-24T02:00:00Z' })];
-    approveSo.mockResolvedValueOnce({ request: {}, execute: true });
-    const { container } = desktop();
-    fireEvent.click(within(rowFor(container, 'HC-SO-000002')).getByText('Approve & cancel'));
-    await waitFor(() => expect(cancelSo).toHaveBeenCalledWith({
-      docNo: 'HC-SO-000002', status: 'CANCELLED', expectedStatus: 'CONFIRMED',
-    }));
+    expect(within(row).queryByText('Reject')).toBeNull();
   });
 
   it('an approved request offers to run the cancel that has not run yet', async () => {
     CANCELS = [cancelRow({ status: 'APPROVED' })];
     const { container } = desktop();
     fireEvent.click(within(rowFor(container, 'HC-SO-000002')).getByText('Cancel now'));
-    await waitFor(() => expect(cancelSo).toHaveBeenCalled());
+    await waitFor(() => expect(cancelSo).toHaveBeenCalledWith({
+      docNo: 'HC-SO-000002', status: 'CANCELLED', expectedStatus: 'CONFIRMED', reason: 'Customer no longer wants it',
+    }));
     expect(approveSo).not.toHaveBeenCalled();
   });
 
@@ -165,13 +147,12 @@ describe('desktop SO Amendment queue', () => {
 });
 
 describe('phone SO Amendment queue', () => {
-  it('shows the same row, with the same button', async () => {
+  it('shows the same row, with no approval button', () => {
     phone();
     const card = cardFor('HC-SO-000002');
     expect(card.textContent).toContain('Sales Director');
     expect(card.textContent).toContain('Cancellation requested');
-    fireEvent.click(within(card).getByText('Approve (level 1)'));
-    await waitFor(() => expect(approveSo).toHaveBeenCalledWith({ key: 'HC-SO-000002' }));
+    expect(within(card).queryByText(/Approve/)).toBeNull();
   });
 
   it('gives a phone approver nothing to press when they cannot sign', () => {

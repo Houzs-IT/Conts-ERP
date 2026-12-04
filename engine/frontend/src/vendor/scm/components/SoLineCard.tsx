@@ -47,6 +47,7 @@ import {
   type MfgProductRow,
   type SpecialAddonRow,
 } from '../lib/mfg-products-queries';
+import { cleanPastedSearchText, exactProductMatch } from '../lib/product-search-text';
 import { useFabricTrackingsLite, useFabricColoursSearch, type FabricLite, type FabricColourRow } from '../lib/fabric-queries';
 import { useFabricLibrary } from '../lib/queries';
 import {
@@ -70,7 +71,9 @@ import { DateField } from "./DateField";
 import { DiscountInput } from './DiscountInput';
 import { NumberInput, cleanNumericText } from './NumberInput';
 import { variantCategoryOf } from '../lib/renovationVariantCategory';
-import { RenovationPhotoButton, renovationLineStyles as compactStyles } from './renovationSoLineCompact';
+import { RenovationPhotoButton, qtyForAmount, renovationLineStyles as compactStyles } from './renovationSoLineCompact';
+
+const SYSTEM_WRITTEN_ITEM_CODES: ReadonlySet<string> = new Set(['RENO-ADJUST', 'RENO-PROGRESS', 'RENO-CREDIT']);
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 const SM_ICON = { size: 14, strokeWidth: 1.75 } as const;
 
@@ -197,6 +200,7 @@ const SoLineCardInner = ({
   isEditing = true,
   remarkOpen = false,
   specLockedNote,
+  editNote,
   variantsRequired,
   seedSofaLegDefault,
   searchHint,
@@ -222,6 +226,7 @@ const SoLineCardInner = ({
   /** Set when goods are received on this line: its SKU, options and price read only, with this as the reason. Qty, remark
       and dates stay open, as the server has it (renovation-spec-lock.ts). */
   specLockedNote?: string;
+  editNote?: string;
   /** The remark stays editable on a line otherwise read only: every SO line takes a remark (owner, 4 Nov 2026). */
   remarkOpen?: boolean;
   /* Whether the category-mandatory variants (fabric / seat / divan / leg / gap)
@@ -358,6 +363,7 @@ const SoLineCardInner = ({
   const [search, setSearch] = useState(draft.description || draft.itemCode || '');
   const [picked, setPicked]         = useState<MfgProductRow | null>(null);
   const [showPicker, setShowPicker]   = useState(false);
+  const shouldPickPastedMatchRef = useRef(false);
   // The SKU dropdown is rendered in a portal (document.body) and positioned with
   // position:fixed from the input's live rect. Without this it lived inside the
   // section `.card`, whose `overflow:hidden` (rounded corners) clipped it off —
@@ -389,7 +395,7 @@ const SoLineCardInner = ({
   const productsQuery = useMfgProductSearch({ search: debouncedSearch, enabled: showPicker && trimmedSearch.length >= 2 });
   const settled = debouncedSearch === trimmedSearch && !productsQuery.isPlaceholderData;
   const candidates = useMemo(
-    () => (trimmedSearch.length >= 2 && settled ? (productsQuery.data?.products ?? []) : []),
+    () => (trimmedSearch.length >= 2 && settled ? (productsQuery.data?.products ?? []).filter((product) => !SYSTEM_WRITTEN_ITEM_CODES.has(product.code)) : []),
     [productsQuery.data, trimmedSearch, settled],
   );
   /* Owner 2026-08-08 ("square pillow", HC-SO-2607-013) — typed text the
@@ -512,6 +518,18 @@ const SoLineCardInner = ({
     });
     setSearch(p.name);
   };
+
+  const isSearchSettled = settled && productsQuery.isSuccess && !productsQuery.isFetching;
+  useEffect(() => {
+    if (!shouldPickPastedMatchRef.current || !isSearchSettled) return;
+    shouldPickPastedMatchRef.current = false;
+    const pastedMatch = exactProductMatch(candidates, trimmedSearch);
+    if (pastedMatch) {
+      pickProduct(pastedMatch);
+      setShowPicker(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per pasted search, when its results land
+  }, [isSearchSettled, candidates]);
 
   /* Multi-add helpers (only meaningful when onAddProducts is wired). */
   const toggleMultiPick = (p: MfgProductRow) =>
@@ -755,6 +773,27 @@ const SoLineCardInner = ({
     () => (draft.unitPriceSen < 0 ? draft.qty * draft.unitPriceSen : Math.max(0, Math.round(draft.qty * draft.unitPriceSen) - draft.discountSen)),
     [draft.qty, draft.unitPriceSen, draft.discountSen],
   );
+
+  /* Renovation row: typing the Amount works the qty out from the unit price. The note names the
+     line it was written for, so any later change to qty, price or discount drops it. */
+  const canTypeAmount = compact && isEditing && !isFeeLine && draft.unitPriceSen > 0;
+  const [amountText, setAmountText] = useState<string | null>(null);
+  const [amountNote, setAmountNote] = useState<{ lineKey: string; text: string } | null>(null);
+  const amountLineKey = `${draft.qty}|${draft.unitPriceSen}|${draft.discountSen}`;
+  const commitTypedAmount = (): void => {
+    const typedText = amountText;
+    setAmountText(null);
+    if (typedText == null || typedText.trim() === '') return;
+    const typedSen = Math.round(Number(typedText) * 100);
+    if (!Number.isFinite(typedSen) || typedSen <= 0 || typedSen === lineTotal) return;
+    const qty = qtyForAmount(typedSen, draft.unitPriceSen, draft.discountSen, decimalQty);
+    const realSen = Math.max(0, Math.round(qty * draft.unitPriceSen) - draft.discountSen);
+    setAmountNote(realSen === typedSen ? null : {
+      lineKey: `${qty}|${draft.unitPriceSen}|${draft.discountSen}`,
+      text: `${fmtRm(typedSen)} is not a whole qty at ${fmtRm(draft.unitPriceSen)} each. Qty set to ${qty}, so the amount is ${fmtRm(realSen)}.`,
+    });
+    onChange({ qty });
+  };
 
   /* Colour KIV (owner 2026-07-24, SO-2607-016) — the line committed to a
      fabric SERIES but the colour is still open. The Fabrics box already shows
@@ -1004,11 +1043,19 @@ const SoLineCardInner = ({
                 onFocus={(e) => { setShowPicker(true); e.currentTarget.select(); }}
                 onBlur={() => setTimeout(() => {
                   setShowPicker(false);
+                  const typedMatch = draft.itemCode ? null : exactProductMatch(candidates, trimmedSearch);
+                  if (typedMatch) { pickProduct(typedMatch); return; }
                   /* No new pick — bring the picked SKU back (owner 2026-08-09:
                      "点了也不会不见,可以继续 search 别的,再换"). */
                   if (draft.itemCode && draft.description) setSearch(draft.description);
                 }, 150)}
-                onChange={(e) => { setSearch(e.target.value); setShowPicker(true); }}
+                onPaste={(pasteEvent) => {
+                  pasteEvent.preventDefault();
+                  shouldPickPastedMatchRef.current = true;
+                  setSearch(cleanPastedSearchText(pasteEvent.clipboardData.getData('text')));
+                  setShowPicker(true);
+                }}
+                onChange={(changeEvent) => { shouldPickPastedMatchRef.current = false; setSearch(changeEvent.target.value); setShowPicker(true); }}
               />
               {unmatchedFreeText && !showPicker && (
                 <div style={{ fontSize: 10.5, lineHeight: 1.35, color: 'var(--c-festive-b, #B8331F)', marginTop: 2 }}>
@@ -1211,7 +1258,22 @@ const SoLineCardInner = ({
         />
 
         {/* 8. Amount */}
-        <span className={styles.amount}>{fmtRm(lineTotal)}</span>
+        {canTypeAmount ? (
+          <input
+            type="text"
+            inputMode="decimal"
+            aria-label="Amount"
+            title="Type the amount to work out the qty"
+            className={styles.priceInput}
+            value={amountText ?? (lineTotal / 100).toFixed(2)}
+            onFocus={(e) => e.currentTarget.select()}
+            onChange={(e) => setAmountText(cleanNumericText(e.target.value, 'unsigned', true))}
+            onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+            onBlur={commitTypedAmount}
+          />
+        ) : (
+          <span className={styles.amount}>{fmtRm(lineTotal)}</span>
+        )}
 
         {/* 9. Group badge (compact: the photo button in its place) */}
         {compact ? (
@@ -1259,8 +1321,15 @@ const SoLineCardInner = ({
         <span className={compact ? compactStyles.label : styles.cellLabel}>{compact ? 'Delivery' : 'Delivery date'}</span>
       </div>
 
+      {amountNote?.lineKey === amountLineKey && (
+        <div role="status" style={{ fontSize: 'var(--fs-11)', color: 'var(--fg-muted)', padding: '2px 8px 4px', textAlign: 'right' }}>{amountNote.text}</div>
+      )}
+
       {isEditing && specLockedNote && (
         <div style={{ fontSize: 'var(--fs-11)', color: 'var(--fg-muted)', padding: '2px 8px 4px' }}>{specLockedNote}</div>
+      )}
+      {isEditing && !specLockedNote && editNote && (
+        <div style={{ fontSize: 'var(--fs-11)', color: 'var(--fg-muted)', padding: '2px 8px 4px' }}>{editNote}</div>
       )}
 
       {/* ── Two-column body (Commander 2026-05-27 redesign) ──────────

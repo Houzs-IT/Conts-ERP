@@ -127,8 +127,7 @@ describe('the clamped rule the AutoCount write-back still uses', () => {
    WHY A SOURCE TEST: what must be true here is the ABSENCE of a guard and the
    ABSENCE of a write, and the handlers are Supabase-backed (`c.get('supabase')`)
    with no binding in this suite. An absence is precisely what a later tidy-up
-   re-adds without noticing. Same technique, and the same reason, as
-   tests/paymentSlipAttach.test.ts. */
+   re-adds without noticing. */
 
 const routeSource = soRouterSource();
 

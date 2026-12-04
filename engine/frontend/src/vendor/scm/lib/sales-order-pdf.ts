@@ -352,13 +352,14 @@ export interface SoPdfOptions {
   quotation?: boolean;
   /* The timetable (owner, 17 Nov 2026): each line's processing and delivery dates in place of its unit price and discount; no payments. */
   timetable?: Record<string, { orderOn: string | null; deliverOn: string | null }>;
-  /* Which line columns print (owner, 24 Nov 2026: Qty / Unit / Price / Discount / Amount ticks). Every one by default. */
+  /* Which line columns print (owner, 24 Nov 2026: Qty / Unit / Price / Discount / Amount ticks; 2 Dec 2026: Subtotal). Every one by default. */
   columns?: SoPdfColumns;
 }
 
-export interface SoPdfColumns { qty: boolean; unit: boolean; price: boolean; discount: boolean; amount: boolean }
+/* subtotal: the per-room / per-category "Subtotal - X" rows. With Amount also off, the blank SubTotal (RM) column goes too. */
+export interface SoPdfColumns { qty: boolean; unit: boolean; price: boolean; discount: boolean; amount: boolean; subtotal: boolean }
 
-export const ALL_SO_PDF_COLUMNS: SoPdfColumns = { qty: true, unit: true, price: true, discount: true, amount: true };
+export const ALL_SO_PDF_COLUMNS: SoPdfColumns = { qty: true, unit: true, price: true, discount: true, amount: true, subtotal: true };
 
 interface PrintedLine { item: SoItem; rowNumber: number; description: string }
 interface LineColumn { label: string; style: Partial<Styles>; cell: (line: PrintedLine) => string }
@@ -368,8 +369,8 @@ const NUMBER_CELL = { halign: 'right', fontSize: 7.5 } as const;
 function dateColumns(timetable: NonNullable<SoPdfOptions['timetable']>): LineColumn[] {
   const printDate = (date: string | null | undefined): string => (date ? fmtDocDate(date) : '—');
   return [
-    { label: 'Processing', style: { cellWidth: 28, ...NUMBER_CELL }, cell: (line) => printDate(timetable[line.item.id]?.orderOn) },
-    { label: 'Delivery', style: { cellWidth: 28, ...NUMBER_CELL }, cell: (line) => printDate(timetable[line.item.id]?.deliverOn) },
+    { label: 'Starting', style: { cellWidth: 28, ...NUMBER_CELL }, cell: (line) => printDate(timetable[line.item.id]?.orderOn) },
+    { label: 'Ending', style: { cellWidth: 28, ...NUMBER_CELL }, cell: (line) => printDate(timetable[line.item.id]?.deliverOn) },
   ];
 }
 
@@ -381,7 +382,9 @@ function moneyColumns(currency: string, columns: SoPdfColumns): LineColumn[] {
   const amountColumn: LineColumn = columns.amount
     ? { label: 'Amount (RM)', style: { cellWidth: moneyWidth, ...NUMBER_CELL }, cell: (line) => fmtRm(line.item.total_sen, currency) }
     : { label: 'SubTotal (RM)', style: { cellWidth: moneyWidth, ...NUMBER_CELL }, cell: () => '' };
-  return [...(columns.price ? [priceColumn] : []), ...(columns.discount ? [discountColumn] : []), amountColumn];
+  /* Amount and Subtotal both off (owner, 2 Dec 2026): no column left to fill, only the Total at the foot prints money. */
+  const lastColumn = columns.amount || columns.subtotal ? [amountColumn] : [];
+  return [...(columns.price ? [priceColumn] : []), ...(columns.discount ? [discountColumn] : []), ...lastColumn];
 }
 
 function qtyColumn(columns: SoPdfColumns, width: number): LineColumn[] {
@@ -460,10 +463,17 @@ export async function renderSalesOrderInto(
      permute fixes SOs booked before it without moving any other row.) */
   /* Renovation mode (mig 0112): an order with rooms prints room by room, in the order's room order. */
   const rooms = opts?.rooms && opts.rooms.order.length > 0 ? opts.rooms : null;
+  /* The timetable lists only the lines that have their dates; an undated line is not on the schedule (owner, 2 Dec 2026). */
+  const timetable = opts?.timetable;
+  const listed = timetable ? items.filter((it) => {
+    if (!Object.prototype.hasOwnProperty.call(timetable, it.id)) return false;
+    const day = timetable[it.id];
+    return !!(day.orderOn || day.deliverOn);
+  }) : items;
   const orderedItems = rooms
-    ? roomOrdered(items, rooms)
+    ? roomOrdered(listed, rooms)
     : orderSofaModuleRowsWithinBuilds(
-      [...items].sort((a, b) => groupRank(a.item_group) - groupRank(b.item_group)),
+      [...listed].sort((a, b) => groupRank(a.item_group) - groupRank(b.item_group)),
     );
 
   /* Owner spec 2026-08 — photos follow the line onto the printed document.
@@ -490,7 +500,7 @@ export async function renderSalesOrderInto(
     ? await collectPhotoImages(
         photoGroups,
         (key) => {
-          if (isAttachmentKey(key)) return attached.fetch(key);
+          if (isAttachmentKey(key)) return attached.readBlob(key);
           const ownerId = photoOwners.get(key);
           if (!ownerId) return Promise.reject(new Error('photo_owner_missing'));
           return fetchLinePhotoForPdf((k) => fetchSoItemPhotoBlob(header.doc_no, ownerId, k), key);
@@ -718,7 +728,7 @@ export async function renderSalesOrderInto(
   /* Renovation mode: each room closes with its subtotal (owner, 24 Oct 2026, "By area"). */
   let roomSubtotal = 0;
   const pushRoomSubtotal = () => {
-    if (!rooms || lastGroup == null || opts?.timetable) return;
+    if (!rooms || lastGroup == null || opts?.timetable || opts?.columns?.subtotal === false) return;
     bodyRows.push([
       { content: `Subtotal - ${lastGroup}`, colSpan: cols - 1, styles: { fontStyle: 'bold', halign: 'right', textColor: 60 } },
       { content: fmtRm(roomSubtotal, header.currency), styles: { fontStyle: 'bold', halign: 'right', fontSize: 7.5 } },

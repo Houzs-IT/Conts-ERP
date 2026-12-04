@@ -23,9 +23,14 @@
 // expenses, credit for the rest — so a bank reads positive while it holds
 // money and sales read positive while they are earned; the screen brackets
 // the contrary sign, the way the statements do (docs/bugs/0910).
+//
+// Conts (chew, 4 Dec 2026: "我要显示每笔还的钱的 unit 和 project"): each line
+// also names the Property OS unit it was paid for and its renovation project,
+// as the line keeps them (0438 puts both on the view). Before 0438 the view
+// has neither and the ledger reads as it did, naming none.
 // ----------------------------------------------------------------------------
 
-import { hasHouzsPerm } from '../lib/houzs-perms';
+import { canReadBooks } from '../lib/houzs-perms';
 import { requireActiveCompanyId } from '../lib/companyScope';
 import { paginateAll } from '../lib/paginate-all';
 import { BAD_DEPARTMENT, departmentQuery, resolveRoles } from '../../acc/rules';
@@ -33,7 +38,7 @@ import { classifyJournal, type JournalClass } from '../../acc/journal-class';
 import { resolveJournalRefs } from '../../acc/journal-refs';
 import { isReversalPair } from '../../acc/reversal-pairs';
 
-const requirePerm = (c: any): boolean => hasHouzsPerm(c, 'scm.payment_voucher.post');
+const requirePerm = (c: any): boolean => canReadBooks(c);
 const NO_PERM = { error: "You don't have permission to read the general ledger." };
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -42,6 +47,8 @@ type GlLine = {
   line_no: number; account_code: string; account_name: string | null; account_type: string | null;
   debit_sen: number; credit_sen: number; party_name: string | null; notes: string | null;
   reversed: boolean | null; reversed_by_je: string | null;
+  /** 0438: absent before it. */
+  unit_id?: string | null; project_id?: number | string | null;
 };
 
 export type LedgerLine = {
@@ -55,6 +62,10 @@ export type LedgerLine = {
   doc2: string | null;
   description: string | null;
   who: string | null;
+  /** The Property OS unit the line was paid for (a Rental line), building and unit as Property OS shows it. */
+  unit: string | null;
+  /** The renovation project the line is on, by name. */
+  project: string | null;
   debitSen: number;
   creditSen: number;
   /** Running balance on the account's natural side, after this line. */
@@ -90,6 +101,10 @@ export const naturalSen = (type: string | null, drSen: number, crSen: number): n
   DEBIT_SIDE.has(String(type ?? '').toUpperCase()) ? drSen - crSen : crSen - drSen;
 
 const SELECT = 'line_id, je_no, entry_date, source_type, source_doc_no, line_no, account_code, account_name, account_type, debit_sen, credit_sen, party_name, notes, reversed, reversed_by_je';
+/** With each line's unit and project (0438). Before 0438 the view lacks both: PostgREST answers 42703 and the ledger
+    reads with SELECT. */
+const SELECT_TAGGED = `${SELECT}, unit_id, project_id`;
+const missingColumn = (e: { code?: string } | null): boolean => e?.code === '42703';
 
 const CHUNK = 150;
 const chunks = <T>(xs: T[]): T[][] => {
@@ -117,6 +132,32 @@ export function counterOf(line: GlLine, entryLines: GlLine[]): LedgerLine['count
   const ranked = [...byAccount.entries()].sort((a, b) => b[1].sen - a[1].sen || a[0].localeCompare(b[0]));
   const [code, top] = ranked[0]!;
   return { code, name: top.name, more: ranked.length - 1 };
+}
+
+type Read<T> = { ok: true; value: T } | { ok: false; reason: string };
+
+/** What each unit and project the lines name is called: a unit as building and unit (Property OS's code, else the number
+    it was imported with, as the voucher's unit list shows it), a project by name. One that is not found shows its id. */
+async function tagLabels(sb: Parameters<typeof resolveJournalRefs>[0], companyId: number, lines: GlLine[]): Promise<Read<{ unit: Map<string, string>; project: Map<string, string> }>> {
+  const unitIds = [...new Set(lines.map((l) => l.unit_id).filter((u): u is string => !!u).map(String))];
+  const projectIds = [...new Set(lines.map((l) => l.project_id).filter((p) => p != null && p !== '').map(Number))];
+  const unit = new Map<string, string>();
+  const project = new Map<string, string>();
+  for (const ids of chunks(unitIds)) {
+    const { data, error } = await sb.schema('public').from('conts_units').select('id, building, unit_number, unit_code').in('id', ids);
+    if (error) return { ok: false, reason: `units: ${error.message}` };
+    for (const u of (data ?? []) as Array<{ id: string; building: string | null; unit_number: string | null; unit_code: string | null }>) {
+      unit.set(String(u.id), `${u.building ?? ''} ${u.unit_code || u.unit_number || ''}`.trim() || String(u.id));
+    }
+  }
+  for (const ids of chunks(projectIds)) {
+    const { data, error } = await sb.schema('public').from('projects').select('id, code, name').eq('company_id', companyId).in('id', ids);
+    if (error) return { ok: false, reason: `projects: ${error.message}` };
+    for (const p of (data ?? []) as Array<{ id: number; code: string | null; name: string | null }>) {
+      project.set(String(p.id), String(p.name || p.code || `Project ${p.id}`));
+    }
+  }
+  return { ok: true, value: { unit, project } };
 }
 
 const byDateThenEntry = (a: GlLine, b: GlLine): number =>
@@ -163,13 +204,19 @@ export const ledgerReport = async (c: any): Promise<Response> => {
 
   /* Every posted line on those accounts up to the period's end — the ones
      before `from` are the balance brought forward. */
-  const ledger = await paginateAll<GlLine>((f, t) => {
-    let q = sb.from('v_gl_entries').select(SELECT).eq('company_id', co.companyId).lte('entry_date', to);
+  const readLedger = (select: string) => paginateAll<GlLine>((f, t) => {
+    let q = sb.from('v_gl_entries').select(select).eq('company_id', co.companyId).lte('entry_date', to);
     if (!readAll) q = q.in('account_code', codes.length > 0 ? codes : ['—none—']);
     // Conts (spec 3.5): only the chosen department's lines; the other side of each entry is read in full below.
     if (department) q = q.eq('department', department);
     return q.order('line_id').range(f, t);
   });
+  let select = SELECT_TAGGED;
+  let ledger = await readLedger(select);
+  if (ledger.error && missingColumn(ledger.error)) {
+    select = SELECT;
+    ledger = await readLedger(select);
+  }
   if (ledger.error) return c.json({ error: 'load_failed', reason: String((ledger.error as { message?: string }).message ?? ledger.error) }, 500);
   const lines = (ledger.data ?? []).filter((l) => codeSet.has(l.account_code));
   const period = lines.filter((l) => l.entry_date >= from);
@@ -188,7 +235,7 @@ export const ledgerReport = async (c: any): Promise<Response> => {
       /* Paged: 150 entries average about 1,050 lines (an imported AutoCount journal runs to 269), and one
          read stops at 1,000, so entries late in a batch lost their other side. */
       const { data, error } = await paginateAll<GlLine>((f, t) =>
-        sb.from('v_gl_entries').select(SELECT).eq('company_id', co.companyId).in('je_no', ns).order('line_id').range(f, t));
+        sb.from('v_gl_entries').select(select).eq('company_id', co.companyId).in('je_no', ns).order('line_id').range(f, t));
       if (error) return c.json({ error: 'load_failed', reason: String((error as { message?: string }).message ?? error) }, 500);
       for (const l of data ?? []) remember(l);
     }
@@ -208,6 +255,11 @@ export const ledgerReport = async (c: any): Promise<Response> => {
   }));
   if (!refs.ok) return c.json({ error: 'load_failed', reason: refs.reason }, 500);
   const cash = (await resolveRoles(sb, co.companyId)).CASH;
+  const tags = await tagLabels(sb, co.companyId, period.filter((l) => showReversed || counted(l)));
+  if (!tags.ok) return c.json({ error: 'load_failed', reason: tags.reason }, 500);
+  const unitOf = (l: GlLine): string | null => (l.unit_id ? tags.value.unit.get(String(l.unit_id)) ?? String(l.unit_id) : null);
+  const projectOf = (l: GlLine): string | null =>
+    (l.project_id != null && l.project_id !== '' ? tags.value.project.get(String(Number(l.project_id))) ?? `Project ${l.project_id}` : null);
 
   const blocks: LedgerBlock[] = [];
   for (const a of scoped) {
@@ -240,6 +292,8 @@ export const ledgerReport = async (c: any): Promise<Response> => {
         doc2: ref?.doc2 ?? null,
         description: (l.notes && String(l.notes)) || narration.get(l.je_no) || null,
         who: ref?.who ?? l.party_name ?? null,
+        unit: unitOf(l),
+        project: projectOf(l),
         debitSen,
         creditSen,
         balanceSen: balance,

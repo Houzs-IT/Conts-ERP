@@ -85,7 +85,7 @@ import { useDebouncedSearchTerm, useSearchResultTransition } from "../../hooks/u
 import { useMfgSalesOrdersPaged, useSoCustomerNames, useUpdateMfgSalesOrderStatus, useMfgSalesOrderDetail, useEnrichedSoListRows, useSoLineCoverage } from "../../vendor/scm/lib/sales-order-queries";
 import { useSetDocumentHold } from "../../vendor/scm/lib/document-hold-queries";
 import { holdPrompt } from "./use-hold-action";
-import { useCancelRequestAction } from "./use-cancel-request-action";
+import { useSoCancelAction } from "./use-so-cancel-action";
 import { makeCloseAction } from "./use-close-action";
 import { StatusWithHold, type HoldFields } from "../../vendor/scm/components/HoldChip";
 import { ScanOrderModal } from "../../vendor/scm/components/ScanOrderModal";
@@ -292,7 +292,7 @@ function SplitDropdown({
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="menu"
         aria-expanded={open}
-        className="inline-flex h-9 items-center rounded-md border border-primary/60 bg-primary/10 px-2.5 text-primary hover:bg-primary/20"
+        className="inline-flex h-9 items-center rounded-md rounded-l-none border-l border-white/25 bg-primary px-2.5 text-white hover:bg-primary/90"
       >
         <ChevronDown size={14} />
       </button>
@@ -1118,7 +1118,7 @@ export function MfgSalesOrdersListV2() {
   // Conts: a failed load says so on the cards, with Retry, instead of "Loading…" for ever.
   const statsFail = { failed: Boolean(error), onRetry: () => void refetch() };
   const updateStatus = useUpdateMfgSalesOrderStatus();
-  const requestCancel = useCancelRequestAction("so");
+  const { cancelSo } = useSoCancelAction();
   const setHold = useSetDocumentHold("so");
 
   // The server already filtered (status + search) and sorted this page; the
@@ -1281,8 +1281,8 @@ export function MfgSalesOrdersListV2() {
   /* Not setSoStatus: the WORDS are the point — Close sits one menu entry from
      Cancel and they do opposite things to the money. Both live in ./use-close-action. */
   const doCloseSo = makeCloseAction({ askConfirm, notify, mutate: updateStatus.mutate });
-  /* Cancel is a REQUEST (owner 2026-09-08): reason + two approvals, in ./use-cancel-request-action. */
-  const doCancelSo = (r: SoRow) => void requestCancel(r.doc_no, r.doc_no);
+  /* Cancel needs a reason and no approval: the prompt lives in ./use-so-cancel-action. */
+  const doCancelSo = (r: SoRow) => void cancelSo(r.doc_no, r.status);
   /* Put On Hold / Take Off Hold — the mig-0324 MARKER, never the status. The
      wording lives in ./use-hold-action; this screen runs it through askConfirm
      because every other action here does. */
@@ -1981,37 +1981,38 @@ export function MfgSalesOrdersListV2() {
           --page-header-offset (published by PageHeader alone), so the freeze
           geometry could never account for it. Mobile flow keeps its own
           sticky search below. */}
+      <div className="hidden md:contents">
+        <PageHeader
+          eyebrow="Sales"
+          title="Sales orders"
+          description={`Every ${shortCompanyName(branding.companyName)} sales order — Draft to Delivered. Click any row for the quick view; double-click to open the full page and edit.`}
+          primaryAction={
+            <div className="flex items-stretch">
+              <Button
+                variant="primary"
+                icon={<Plus size={14} />}
+                onClick={goNewSo}
+                className="rounded-r-none"
+              >
+                New Sales Order
+              </Button>
+              <SplitDropdown
+                onFromQuotation={goFromQuotation}
+                onImport={goImport}
+                canMaintain={canMaintain}
+              />
+            </div>
+          }
+          secondaryActions={[
+            { label: "Scan Order", icon: ScanLine, onClick: goScanOrder },
+            ...(canMaintain
+              ? [{ label: "SO Maintenance", icon: Wrench, onClick: goSoMaintenance }]
+              : []),
+          ]}
+        />
+      </div>
       <div className="-mx-4 hidden pb-3 sm:-mx-6 md:block">
         <div className="px-4 sm:px-6">
-          <PageHeader
-            eyebrow="Sales"
-            title="Sales orders"
-            description={`Every ${shortCompanyName(branding.companyName)} sales order — Draft to Delivered. Click any row for the quick view; open the full page to edit.`}
-            primaryAction={
-              <div className="flex items-stretch">
-                <Button
-                  variant="primary"
-                  icon={<Plus size={14} />}
-                  onClick={goNewSo}
-                  className="rounded-r-none"
-                >
-                  New Sales Order
-                </Button>
-                <SplitDropdown
-                  onFromQuotation={goFromQuotation}
-                  onImport={goImport}
-                  canMaintain={canMaintain}
-                />
-              </div>
-            }
-            secondaryActions={[
-              { label: "Scan Order", icon: ScanLine, onClick: goScanOrder },
-              ...(canMaintain
-                ? [{ label: "SO Maintenance", icon: Wrench, onClick: goSoMaintenance }]
-                : []),
-            ]}
-          />
-
           {/* No data-freeze-anchor here: the owner revised the SO ruling to
               match Service Cases — cards + status pills scroll away, and the
               freeze keeps only the DataTable's own toolbar + header + pager
@@ -2171,6 +2172,7 @@ export function MfgSalesOrdersListV2() {
               isCancelledDocStatus(r.status) ? "dt-row-cancelled" : undefined
             }
             onRowClick={(r) => setSelected(r)}
+            onRowDoubleClick={goFullPage}
             expandable={{
               render: (r) => <SoLinesExpansion docNo={r.doc_no} />,
               rowKey: (r) => r.doc_no,

@@ -25,6 +25,7 @@
 //   • react-router → react-router-dom.
 //   • flow-queries hooks → the vendored sales-order-queries slice.
 //   • The dead `supabase` import is dropped; flushPendingPhotos reads the
+import { isMeasuredUom, qtySaveFields } from '../../vendor/scm/lib/so-line-measure';
 import { cascadeLineDeliveryDate } from '../../vendor/scm/lib/line-delivery-date-cascade';
 import { postScanLearningSample, reportScanLearningSkipped } from '../../vendor/scm/lib/scan-learning';
 import {
@@ -40,14 +41,14 @@ import {
 //   • Navigation repointed to /scm/sales-orders/*.
 // ----------------------------------------------------------------------------
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useRenovationDraft } from '../../lib/renovation/renovationFormDraft';
 import { useFormDraft } from '../../lib/formDraft';
 import { FormDraftBar } from '../../components/FormDraftBar';
 import { RenovationDraftBanner } from '../renovation/renovationDraftBanner';
 import { useQuery as useTanstackQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Camera, ChevronDown, Save, X } from 'lucide-react';
+import { ArrowLeft, Camera, ChevronDown, Package, Save, X } from 'lucide-react';
 import { AddLineButton } from '../../vendor/scm/components/AddLineButton';
 import { useAddLineHotkey } from '../../vendor/scm/lib/useAddLineHotkey';
 import { Button } from '../../components/Button';
@@ -133,15 +134,17 @@ import { useBranding } from '../../hooks/useBranding';
 import styles from './SalesOrderNew.module.css';
 import { CustomerBlock } from '../projects/renovation/CustomerBlock';
 import { RenovationSoRooms, roomLayoutKey, roomLayoutOf } from './RenovationSoRooms';
-import { autoRoomsPlan, placeRows } from '../renovation/roomSections';
+import { autoRoomsPlan, moveKeyNear, placeRows } from '../renovation/roomSections';
 import {
-  instalmentsForSave, refusalOf, renoSend, sectionsForSave, useBrands, useQuotation, useRenoMutation, useTemplates, useTerms,
-  type DocHeader, type DocLine, type Instalment,
+  instalmentsForSave, instalmentsFromTermLines, refusalOf, renoSend, saveSoInstalments, sectionsForSave, useBrands, useQuotation, useRenoMutation, useTemplates, useTerms,
+  type DocHeader, type Instalment,
 } from '../../lib/renovation/api';
 import { headerFromParty } from '../renovation/QuotationCustomerCard';
 import { QuotationCards, QuotationNotices } from './renovationQuotationChrome';
-import { blockFromQuote, grossSen, partyFromBlock, qtyFields, sectionsFromForm, seedQuoteForm, soFieldsFromBlock, type QuoteSources } from './renovationQuotationForm';
-import { SoInstalments } from './renovationSoInstalments';
+import { blockFromQuote, grossSen, packageIntoForm, partyFromBlock, sectionsFromForm, seedQuoteForm, soFieldsFromBlock, withoutPackageRows, type QuoteSources } from './renovationQuotationForm';
+import { PaymentTermPicker } from './renovationSoInstalments';
+import { PackageConfirmDialog, PackagePickerDialog, type PackageAdd } from '../renovation/renovationPackagePick';
+import { usePackages } from '../../lib/renovation/renovationPackagesApi';
 import { soInfoApi, useSoInfoLists, useSoRooms } from '../projects/renovation/customerPropertyApi';
 import {
   EMPTY_CUSTOMER_PROPERTY, mergeProjectIntoSo, missingFields, quoteBrandFor, toRenovationBlock,
@@ -177,6 +180,12 @@ const subtotalStyle = {
   fontWeight: 800,
   color: 'var(--c-burnt)',
 } as const;
+
+/* Auto-derived fields (Country, Sales Location): same 36px box as the inputs beside them, in the locked look. */
+const READ_ONLY_FIELD: CSSProperties = {
+  display: 'inline-flex', alignItems: 'center',
+  background: 'var(--input-bg-locked)', borderColor: 'var(--input-border-locked)', color: 'var(--input-fg-muted)',
+};
 
 /* New Quotation is this page (owner, 5 Nov 2026: "它就是 sales order 来的"): the same blocks and rooms, saved as a quotation. */
 export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean } = {}) => {
@@ -327,8 +336,17 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
   const quoteView = savedQuote.data;
   const quoteSave = useRenoMutation((body: { version: number; payload: object }) => renoSend<{ version: number }>(`/quotations/${quoteId}`, 'PUT', { version: body.version, ...body.payload }));
   const quoteSources = useRef<QuoteSources>({ lines: {}, openedDiscountSen: {}, rooms: {} });
+  const [isPackagePickerOpen, setIsPackagePickerOpen] = useState(false);
+  const [packageIdToConfirm, setPackageIdToConfirm] = useState<string | null>(null);
+  const [packageIdToSwap, setPackageIdToSwap] = useState<string | null>(null);
+  const packageList = usePackages();
   const [quoteHeader, setQuoteHeader] = useState<DocHeader | null>(null);
   const [quoteInstalments, setQuoteInstalments] = useState<Instalment[]>([]);
+  const [soInstalments, setSoInstalments] = useState<Instalment[]>([]);
+  useEffect(() => {
+    if (defaultTerms && soInstalments.length === 0) setSoInstalments(instalmentsFromTermLines(defaultTerms.lines));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [defaultTerms]);
   const canQuote = can('scm.renovation.quote');
   const quoteEditable = Boolean(quoteView?.editable) && canQuote;
   useEffect(() => {
@@ -845,6 +863,40 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
   const addLine  = () => setLines((prev) => [...prev, newLine(deliveryDate || null)]);
   useAddLineHotkey(addLine);
   const dropLine = (rid: string) => setLines((prev) => prev.filter((l) => l.rid !== rid));
+  const packageOfRow = (rid: string): string | null =>
+    Object.hasOwn(quoteSources.current.lines, rid) ? quoteSources.current.lines[rid].fromPackageId ?? null : null;
+  const formWithoutPackage = (packageId: string) => withoutPackageRows({ rooms: renoRooms, lineRoom: renoLineRoom, lines }, packageId, packageOfRow);
+  const addPackageLines = (added: PackageAdd) => {
+    const base = packageIdToSwap ? formWithoutPackage(packageIdToSwap) : { rooms: renoRooms, lineRoom: renoLineRoom, lines };
+    const fromPackage = packageIntoForm(added.sections, base.rooms, base.rooms[base.rooms.length - 1] ?? '', () => newLine().rid);
+    quoteSources.current = { ...quoteSources.current, lines: { ...quoteSources.current.lines, ...fromPackage.sourceLines } };
+    const isUntouchedLine = (l: DraftLine) => !l.itemCode.trim() && !l.description.trim() && !l.remark.trim() && !quoteSources.current.lines[l.rid];
+    setRenoRooms(fromPackage.rooms);
+    setRenoLineRoom({ ...base.lineRoom, ...fromPackage.lineRoom });
+    setLines([
+      ...base.lines.filter((l) => !isUntouchedLine(l)),
+      ...fromPackage.lines.map((l) => ({ ...newLine(deliveryDate || null), ...l, itemGroup: 'others', priceAuthored: true })),
+    ]);
+    setPackageIdToConfirm(null);
+    setPackageIdToSwap(null);
+  };
+  const removePackageLines = async (packageId: string, label: string, lineCount: number) => {
+    const proceed = await serviceConfirm({ title: `Remove ${label}?`, body: `Its ${lineCount} line${lineCount === 1 ? '' : 's'} come off this form, with any changes made to them.`, confirmLabel: 'Remove lines', danger: true });
+    if (!proceed) return;
+    const base = formWithoutPackage(packageId);
+    setRenoRooms(base.rooms);
+    setRenoLineRoom(base.lineRoom);
+    setLines(base.lines.length ? base.lines : [newLine(deliveryDate || null)]);
+  };
+  const packagesOnForm = [...new Set(lines.map((l) => packageOfRow(l.rid)).filter((packageId): packageId is string => packageId !== null))]
+    .map((packageId) => {
+      const savedPackage = (packageList.data?.packages ?? []).find((pkg) => pkg.id === packageId);
+      return {
+        packageId,
+        label: savedPackage ? `${savedPackage.code} · ${savedPackage.name}` : 'Package',
+        lineCount: lines.filter((l) => packageOfRow(l.rid) === packageId).length,
+      };
+    });
 
   /* Desktop sofa multi-add (MobileSkuPicker.onPickMany parity). SoLineCard's
      multi-select commits the FIRST tick to the current line and hands the REST
@@ -1633,21 +1685,9 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     }
     setQuoteBusy(true);
     try {
-      const placed = placeRows(renoRooms, lines.map((l) => ({ key: l.rid, room: renoLineRoom[l.rid] ?? '' })));
       const filled = lines.filter((l) => l.itemCode.trim() !== '');
       /* A package template brings its own sections when no line was entered here. */
-      const sections = quoteTemplateId && filled.length === 0 ? undefined : placed.rooms.map((heading) => ({
-        heading, bandColor: null, lumpSumSen: null, pageBreakBefore: false,
-        lines: filled.filter((l) => placed.roomOf[l.rid] === heading).map((l): DocLine => {
-          const gross = grossSen(l.qty, l.unitPriceSen);
-          return {
-            kind: 'ITEM', room: heading, itemCode: l.itemCode, description: [l.description, l.remark].filter((t) => t?.trim()).join(' - '),
-            ...qtyFields(l.qty, l.uom), uom: l.uom || null, unitPriceSen: l.unitPriceSen, listPriceSen: null,
-            discountBp: gross > 0 ? Math.min(10000, Math.round((l.discountSen / gross) * 10000)) : 0, amountOverrideSen: null,
-            isFoc: false, supplyByOwner: false, highlight: 'NONE', supplierId: null, unitCostSen: l.unitCostSen, stageCode: null, pageBreakBefore: false,
-          };
-        }),
-      }));
+      const sections = quoteTemplateId && filled.length === 0 ? undefined : sectionsFromForm(renoRooms, lines, renoLineRoom, quoteSources.current);
       const num = (t: string) => (t.trim() === '' || Number.isNaN(Number(t.replace(/,/g, ''))) ? null : Number(t.replace(/,/g, '')));
       const r = await renoSend<{ id: string }>('/quotations', 'POST', {
         projectId: renoInfo.projectId, brandId: quoteBrandId, templateId: quoteTemplateId || null,
@@ -1727,7 +1767,11 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
       // failure must not block the operator, and the create call below is the
       // authoritative gate that surfaces any real refusal.
     }
-    const problems = [...serverProblems, ...scannedExtras, ...slipDateExtras];
+    const instalmentSumBp = soInstalments.reduce((sum, row) => sum + row.pctBp, 0);
+    const instalmentExtras: SaveProblem[] = reno && soInstalments.length > 0 && instalmentSumBp !== 10000
+      ? [{ code: 'instalments_not_100', message: 'The payment percentages must add up to 100%.', field: 'Payment schedule' }]
+      : [];
+    const problems = [...serverProblems, ...scannedExtras, ...slipDateExtras, ...instalmentExtras];
     if (problems.length > 0) {
       void notify({ title: saveProblemsTitle(problems.length), body: <SaveProblemsList problems={problems} />, tone: 'error' });
       return false;
@@ -1852,7 +1896,8 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
           itemCode:       l.itemCode,
           description:    l.description,
           uom:            l.uom,
-          qty:            l.qty,
+          /* A decimal qty is one measured piece (vendor/scm/lib/so-line-measure). */
+          ...qtySaveFields(l.qty, false),
           unitPriceSen: l.unitPriceSen,
           /* A TYPED 0 is a free line; an untouched 0 is an unpriced SKU the server must still price. */
           ...zeroPriceClaim(l.unitPriceSen, l.priceAuthored === true),
@@ -1883,6 +1928,13 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
       settleOutcome(idemKeys, {
         onSuccess: async (res: { docNo: string; renovationInfoSaved?: boolean }) => {
           soDraft.clear();
+          if (reno && soInstalments.length > 0) {
+            try {
+              await saveSoInstalments(res.docNo, soInstalments);
+            } catch {
+              void notify({ title: `Sales order ${res.docNo} is saved`, body: 'Its payment percentages did not save. Open the order and set them in Payments.', tone: 'error' });
+            }
+          }
           if (res.renovationInfoSaved === false) {
             void notify({ title: `Sales order ${res.docNo} is saved`, body: 'Its order information did not save. Open the order, press Edit and save the Order information again.', tone: 'error' });
           }
@@ -1978,7 +2030,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     fillAddressLater, address1, address2, state, city, postcode, salesLocation,
     emergencyName, emergencyRel, emergencyPhone,
     pickedVenueId, fairPick, noFair,
-    renoInfo, renoProject, renoRooms, renoLineRoom,
+    renoInfo, renoProject, renoRooms, renoLineRoom, soInstalments,
     lines: lines.map(({ pendingPhotoFiles: _f, photoUrls: _p, ...l }) => l),
   };
   const soDraft = useFormDraft('so-new', 'new', soDraftValue, {
@@ -1995,6 +2047,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     setEmergencyName(v.emergencyName); setEmergencyRel(v.emergencyRel); setEmergencyPhone(v.emergencyPhone);
     setPickedVenueId(v.pickedVenueId); setFairPick(v.fairPick); setNoFair(v.noFair);
     setRenoInfo(v.renoInfo); setRenoProject(v.renoProject); setRenoRooms(v.renoRooms); setRenoLineRoom(v.renoLineRoom);
+    if (Array.isArray(v.soInstalments) && v.soInstalments.length > 0) setSoInstalments(v.soInstalments);
     if (Array.isArray(v.lines) && v.lines.length > 0) {
       setLines(v.lines.map((l) => ({ ...emptySoLine(), ...l, photoUrls: [], pendingPhotoFiles: [] })));
     }
@@ -2097,7 +2150,8 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
               <div key={line.rid} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1)' }}>
                 <SoLineCard
                   compact={reno}
-                  decimalQty={asQuotation}
+                  /* A quotation, or a SKU sold by length or area (20.5 FT, owner 2 Dec 2026), takes a decimal qty. */
+                  decimalQty={asQuotation || isMeasuredUom(line.uom)}
                   actions={reno ? move : undefined}
                   index={idx}
                   draft={line}
@@ -2328,7 +2382,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
                 value={processingDate}
                 min={today}
                 onChange={(iso) => setProcessingDate(iso)}
-                style={datesXor && !processingDate ? { borderColor: 'var(--c-festive-b, #B8331F)' } : undefined}
+                style={datesXor && !processingDate ? { borderColor: 'var(--c-error, #b23a3a)' } : undefined}
               />
             </label>
             <label className={styles.field} style={{ gridColumn: 'span 2' }}>
@@ -2339,7 +2393,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
                 value={deliveryDate}
                 min={today}
                 onChange={(iso) => setDeliveryDate(iso)}
-                style={datesXor && !deliveryDate ? { borderColor: 'var(--c-festive-b, #B8331F)' } : undefined}
+                style={datesXor && !deliveryDate ? { borderColor: 'var(--c-error, #b23a3a)' } : undefined}
               />
             </label>
             <label className={styles.field} style={{ gridColumn: 'span 4' }}>
@@ -2369,7 +2423,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
       <section className={styles.card}>
         <header className={styles.cardHeader}>
           <h2 className={styles.cardTitle}>Emergency contact</h2>
-          <span style={{ fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' }}>
+          <span style={{ fontSize: 'var(--fs-12)', color: 'rgb(var(--eng-ink-muted))' }}>
             Used only if we cannot reach the customer on delivery day
           </span>
         </header>
@@ -2431,8 +2485,8 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
             style={{
               display: 'flex', alignItems: 'flex-start', gap: 'var(--space-3)',
               padding: 'var(--space-3)',
-              background: fillAddressLater ? 'rgba(22, 105, 95, 0.08)' : 'var(--c-cream)',
-              border: '1px solid ' + (fillAddressLater ? 'var(--c-orange)' : 'var(--line)'),
+              background: fillAddressLater ? 'rgb(var(--eng-primary-soft))' : 'rgb(var(--eng-surface-2))',
+              border: '1px solid ' + (fillAddressLater ? 'var(--c-orange)' : 'rgb(var(--eng-border))'),
               borderRadius: 'var(--radius-md)',
               marginBottom: 'var(--space-3)',
               cursor: 'pointer',
@@ -2446,7 +2500,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
             />
             <div>
               <div style={{ fontWeight: 600, fontSize: 'var(--fs-14)' }}>Fill in address later</div>
-              <div style={{ fontSize: 'var(--fs-12)', color: 'var(--fg-muted)', marginTop: 2 }}>
+              <div style={{ fontSize: 'var(--fs-12)', color: 'rgb(var(--eng-ink-muted))', marginTop: 2 }}>
                 Customer hasn't confirmed delivery address yet — we'll capture it before dispatch.
               </div>
             </div>
@@ -2531,10 +2585,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
                 it onto the SO header on POST. */}
             <div className={styles.field}>
               <span className={styles.fieldLabel}>Country</span>
-              <span className={styles.fieldInput} style={{
-                display: 'inline-flex', alignItems: 'center', height: 26,
-                color: 'var(--fg-muted)',
-              }}>
+              <span className={styles.fieldInput} style={READ_ONLY_FIELD}>
                 {country}
               </span>
             </div>
@@ -2544,10 +2595,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
                 state has no warehouse wired up yet. */}
             <div className={styles.field}>
               <span className={styles.fieldLabel}>Sales Location</span>
-              <span className={styles.fieldInput} style={{
-                display: 'inline-flex', alignItems: 'center', height: 26,
-                color: 'var(--fg-muted)',
-              }}
+              <span className={styles.fieldInput} style={READ_ONLY_FIELD}
                 title={salesLocation
                   ? `Auto-set from State → Warehouse mapping for "${state}"`
                   : 'Pick a State above to auto-set'}
@@ -2722,6 +2770,21 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
           Renovation mode: each room is a card of its own in place of this one. */}
       {reno ? (
         <>
+          {(!quoteView || quoteEditable) && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end', gap: 'var(--space-2)' }}>
+              {packagesOnForm.map((onForm) => (
+                <div key={onForm.packageId} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 'var(--space-2)', padding: 'var(--space-1) var(--space-1) var(--space-1) var(--space-3)', border: '1px solid var(--line)', borderRadius: 'var(--radius-md)', background: 'var(--c-cream)', fontSize: 'var(--fs-13)', color: 'var(--fg)' }}>
+                  <Package size={14} aria-hidden="true" />
+                  <span><strong>{onForm.label}</strong> · {onForm.lineCount} line{onForm.lineCount === 1 ? '' : 's'}</span>
+                  <Button variant="secondary" className="min-h-11" onClick={() => { setPackageIdToSwap(onForm.packageId); setIsPackagePickerOpen(true); }} aria-label={`Swap ${onForm.label} for another package`}>Swap</Button>
+                  <Button variant="secondary" className="min-h-11" onClick={() => { void removePackageLines(onForm.packageId, onForm.label, onForm.lineCount); }} aria-label={`Remove ${onForm.label}`}>Remove</Button>
+                </div>
+              ))}
+              <Button variant="secondary" icon={<Package size={15} aria-hidden="true" />} onClick={() => { setPackageIdToSwap(null); setIsPackagePickerOpen(true); }}>From package</Button>
+            </div>
+          )}
+          <PackagePickerDialog open={isPackagePickerOpen} onClose={() => { setIsPackagePickerOpen(false); setPackageIdToSwap(null); }} onPick={(hit) => { setIsPackagePickerOpen(false); setPackageIdToConfirm(hit.id); }} />
+          <PackageConfirmDialog packageId={packageIdToConfirm} defaultArea={renoRooms[renoRooms.length - 1] ?? ''} onClose={() => { setPackageIdToConfirm(null); setPackageIdToSwap(null); }} onAdd={addPackageLines} />
           <RenovationSoRooms
             card={{ section: styles.card, header: styles.cardHeader, title: styles.cardTitle, body: styles.cardBody }}
             rooms={renoRooms}
@@ -2731,6 +2794,10 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
             }}
             rows={lines.map((line) => ({ key: line.rid, room: renoLineRoom[line.rid] ?? '', amountSen: Math.max(0, grossSen(line.qty, line.unitPriceSen) - line.discountSen), render: (n: number, move?: ReactNode) => renderNewLine(line, n, move) }))}
             onRowRoom={(rid, room) => setRenoLineRoom((m) => ({ ...m, [rid]: room }))}
+            onRowMove={(movedRid, targetRid, room, place) => {
+              setLines((prev) => moveKeyNear(prev, (line) => line.rid, movedRid, targetRid, place));
+              setRenoLineRoom((lineRooms) => ({ ...lineRooms, [movedRid]: room }));
+            }}
             onAddLine={(room) => {
               const l = newLine(deliveryDate || null);
               /* The page opens with one empty line in the first room. Starting in another room replaces it, or the
@@ -2765,7 +2832,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
             ...subtotalStyle,
             marginTop: 'var(--space-2)',
             paddingTop: 'var(--space-3)',
-            borderTop: '1px solid var(--line)',
+            borderTop: '1px solid rgb(var(--eng-border))',
           }}>
             Subtotal: {fmtRm(subtotalSen)}
           </div>
@@ -2788,10 +2855,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
         <section className={styles.card}>
           <header className={styles.cardHeader}><h2 className={styles.cardTitle}>Payment schedule</h2></header>
           <div className={styles.cardBody}>
-            <SoInstalments
-              rows={defaultTerms.lines.map((l) => ({ seq: l.seq, label: l.label, pctBp: l.pctBp, amountSen: Math.round((subtotalSen * l.pctBp) / 10000), paidSen: 0 }))}
-              money={fmtRm}
-            />
+            <PaymentTermPicker rows={soInstalments} onChange={setSoInstalments} canCustomise={can('scm.renovation.terms')} totalSen={subtotalSen} />
           </div>
         </section>
       )}

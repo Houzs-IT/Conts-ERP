@@ -1,7 +1,7 @@
 /* Home and Calendar render from a board answer: the words the mockup shows, the step filter and its counts, the row opening a project,
    the Deadlines groups, and + Add project going to the New project form. */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { BetaBoard } from "./renovationBetaBoardApi";
@@ -82,9 +82,9 @@ function renderAt(url: string): void {
     <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={[url]}>
         <Routes>
-          <Route path="/beta/projects" element={<><RenovationBetaHome /><Spy /></>} />
-          <Route path="/beta/calendar" element={<><RenovationBetaCalendar /><Spy /></>} />
-          <Route path="/beta/projects/:id" element={<Spy />} />
+          <Route path="/renovation/projects" element={<><RenovationBetaHome /><Spy /></>} />
+          <Route path="/renovation/calendar" element={<><RenovationBetaCalendar /><Spy /></>} />
+          <Route path="/renovation/projects/:id" element={<Spy />} />
           <Route path="/projects" element={<Spy />} />
         </Routes>
       </MemoryRouter>
@@ -94,7 +94,7 @@ function renderAt(url: string): void {
 
 describe("Beta Home", () => {
   it("shows the title, counts, tabs and rows as the mockup does", async () => {
-    renderAt("/beta/projects?brand=Dream%20Crafter");
+    renderAt("/renovation/projects?brand=Dream%20Crafter");
     expect(await screen.findByRole("heading", { name: "All projects" })).toBeTruthy();
     expect(screen.getAllByText("3 projects").length).toBeGreaterThan(0);
     const row = within(await screen.findByRole("group", { name: "Project stages" })).getAllByRole("button");
@@ -109,16 +109,16 @@ describe("Beta Home", () => {
   });
 
   it("lists the newest project first, and keeps the order chosen in the address", async () => {
-    renderAt("/beta/projects?brand=Dream%20Crafter");
+    renderAt("/renovation/projects?brand=Dream%20Crafter");
     await screen.findByRole("heading", { name: "All projects" });
     const names = (): string[] => within(screen.getByRole("table")).getAllByRole("link").map((a) => String(a.textContent));
     expect(names()).toEqual(["Bukit Jalil The Park 2", "Seri Riana C-12-03", "Baron C-20-08"]);
     fireEvent.change(screen.getByRole("combobox", { name: "Sort projects" }), { target: { value: "due" } });
-    expect(where).toBe("/beta/projects?brand=Dream+Crafter&sort=due");
+    expect(where).toBe("/renovation/projects?brand=Dream+Crafter&sort=due");
   });
 
   it("sorts oldest first from the address and offers every sort", async () => {
-    renderAt("/beta/projects?brand=Dream%20Crafter&sort=oldest");
+    renderAt("/renovation/projects?brand=Dream%20Crafter&sort=oldest");
     await screen.findByRole("heading", { name: "All projects" });
     const box = screen.getByRole("combobox", { name: "Sort projects" }) as HTMLSelectElement;
     expect(Array.from(box.options).map((o) => o.textContent)).toEqual(["Newest first", "Oldest first", "Due soonest", "Handover soonest", "Building A-Z"]);
@@ -130,7 +130,7 @@ describe("Beta Home", () => {
   });
 
   it("lists every brand; the Brand filter leaves off a The Conts project and keeps one with no brand", async () => {
-    renderAt("/beta/projects");
+    renderAt("/renovation/projects");
     await screen.findByRole("heading", { name: "All projects" });
     expect(screen.getByText("Skyline Embassy B-3-1")).toBeTruthy();
     expect(screen.getAllByText("4 projects").length).toBeGreaterThan(0);
@@ -140,13 +140,13 @@ describe("Beta Home", () => {
   });
 
   it("finds a project as you type, by unit, client, code, SO number or person, and keeps it in the address", async () => {
-    renderAt("/beta/projects?brand=Dream%20Crafter&q=c-12");
+    renderAt("/renovation/projects?brand=Dream%20Crafter&q=c-12");
     await screen.findByRole("heading", { name: "All projects" });
     expect(screen.getByRole("status").textContent).toBe("1 of 3");
     expect(within(screen.getByRole("table")).getAllByRole("link").map((a) => a.textContent)).toEqual(["Seri Riana C-12-03"]);
     const box = screen.getByRole("searchbox", { name: "Search projects" });
     fireEvent.change(box, { target: { value: "TC-SO-2610" } });
-    expect(where).toBe("/beta/projects?brand=Dream+Crafter&q=TC-SO-2610");
+    expect(where).toBe("/renovation/projects?brand=Dream+Crafter&q=TC-SO-2610");
     expect(within(screen.getByRole("table")).getAllByRole("link").map((a) => a.textContent)).toEqual(["Baron C-20-08"]);
     fireEvent.change(box, { target: { value: "jia" } });
     expect(screen.getByRole("status").textContent).toBe("2 of 3");
@@ -158,14 +158,14 @@ describe("Beta Home", () => {
 
   it("opens a project from its row and remembers it", async () => {
     window.localStorage.removeItem("beta:lastProject");
-    renderAt("/beta/projects");
+    renderAt("/renovation/projects");
     fireEvent.click((await screen.findAllByText("Baron C-20-08"))[0]);
-    expect(where).toBe("/beta/projects/4");
+    expect(where).toBe("/renovation/projects/4");
     expect(window.localStorage.getItem("beta:lastProject")).toBe("4");
   });
 
   it("filters by the current Design step; picking the lit step again shows every project", async () => {
-    renderAt("/beta/projects?brand=Dream%20Crafter");
+    renderAt("/renovation/projects?brand=Dream%20Crafter");
     await screen.findByRole("heading", { name: "All projects" });
     const names = (): string[] => within(screen.getByRole("table")).getAllByRole("link").map((a) => String(a.textContent));
     const step = (name: RegExp) => screen.getByRole("button", { name });
@@ -192,7 +192,7 @@ describe("Beta Home", () => {
     h.cats = [{ code: "WORKS", label: "Works" }, { code: "LIGHTING", label: "Lighting" }, { code: "SERVICE", label: "Service" }];
     h.row[ids[0]!] = { step: { key: "renovation", label: "Renovation" }, renovationCategories: [{ code: "WORKS", done: false }, { code: "LIGHTING", done: true }] };
     h.row[ids[1]!] = { step: { key: "renovation", label: "Renovation" }, renovationCategories: [{ code: "LIGHTING", done: false }] };
-    renderAt("/beta/projects?brand=Dream%20Crafter");
+    renderAt("/renovation/projects?brand=Dream%20Crafter");
     await screen.findByRole("heading", { name: "All projects" });
     const names = (): string[] => within(screen.getByRole("table")).getAllByRole("link").map((a) => String(a.textContent));
     fireEvent.click(await screen.findByRole("button", { name: "Renovation: 2 projects" }));
@@ -210,7 +210,7 @@ describe("Beta Home", () => {
   it("keeps a column set per filter: hiding a column on 3D leaves All projects alone", async () => {
     window.localStorage.clear();
     window.localStorage.setItem("dt:hidden:projects-home-step-w3d", JSON.stringify(["created"]));
-    renderAt("/beta/projects?brand=Dream%20Crafter");
+    renderAt("/renovation/projects?brand=Dream%20Crafter");
     await screen.findByRole("heading", { name: "All projects" });
     const heads = (): string[] => within(screen.getByRole("table")).getAllByRole("columnheader").map((c) => c.textContent ?? "");
     expect(heads().some((t) => t.includes("Created"))).toBe(true);
@@ -228,7 +228,7 @@ describe("Beta Home", () => {
 
   it("shows cards instead of the table on a phone", async () => {
     phone = true;
-    renderAt("/beta/projects");
+    renderAt("/renovation/projects");
     expect((await screen.findAllByText("1st payment")).length).toBeGreaterThan(0);
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.queryByText(/Needs team|Now:/)).toBeNull();
@@ -238,7 +238,7 @@ describe("Beta Home", () => {
 
 describe("Beta Calendar", () => {
   it("shows the SOP line, the viewer's deadlines and sends + Add project to the New project form", async () => {
-    renderAt("/beta/calendar");
+    renderAt("/renovation/calendar");
     expect(await screen.findByRole("heading", { name: "Calendar" })).toBeTruthy();
     expect(screen.getByText("Deadlines follow the ID SOP: 3D in 10 days, 2D in 12 days")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Jia Xin's deadlines" })).toBeTruthy();
@@ -247,9 +247,27 @@ describe("Beta Calendar", () => {
     expect(where).toBe("/projects?view=list&new=1");
   });
 
+  it("shows 3D or 2D deadlines alone with the Drawings filter", async () => {
+    renderAt("/renovation/calendar");
+    const pick = await screen.findByRole("combobox", { name: "Show 3D, 2D or both" });
+    fireEvent.change(pick, { target: { value: "2" } });
+    expect(screen.queryByText("Next 7 days · 1")).toBeNull();
+    fireEvent.change(pick, { target: { value: "3" } });
+    expect(screen.getByText("Next 7 days · 1")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Progress" }));
+    expect(screen.queryByRole("combobox", { name: "Show 3D, 2D or both" })).toBeNull();
+  });
+
+  it("leaves out the 3D deadline of a project the Projects list shows as Closed", async () => {
+    h.row[4] = { step: { key: "closed", label: "Closed" } };
+    renderAt("/renovation/calendar");
+    expect(await screen.findByRole("heading", { name: "Jia Xin's deadlines" })).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText("Next 7 days · 1")).toBeNull());
+  });
+
   it("hides the write buttons from people without projects.write", async () => {
     h.can = false;
-    renderAt("/beta/calendar");
+    renderAt("/renovation/calendar");
     expect(await screen.findByRole("heading", { name: "Calendar" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "+ Add project" })).toBeNull();
     fireEvent.click(screen.getByRole("tab", { name: "Calendar" }));
@@ -257,14 +275,14 @@ describe("Beta Calendar", () => {
   });
 
   it("marks the PO done from the to-do box", async () => {
-    renderAt("/beta/calendar");
+    renderAt("/renovation/calendar");
     fireEvent.click(await screen.findByRole("button", { name: "PO done" }));
     await screen.findByText("PO done", { selector: "[role=status]" });
     expect(h.puts).toEqual([{ path: "/api/beta/projects/7/design", body: { poDoneOn: "2026-10-23" } }]);
   });
 
   it("switches to Progress and to the month with its coming-up list", async () => {
-    renderAt("/beta/calendar");
+    renderAt("/renovation/calendar");
     fireEvent.click(await screen.findByRole("tab", { name: "Progress" }));
     expect(screen.getByRole("heading", { name: "Jia Xin's projects" })).toBeTruthy();
     fireEvent.click(screen.getByRole("tab", { name: "Calendar" }));

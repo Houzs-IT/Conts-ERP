@@ -150,6 +150,8 @@ const ContsRenoProjects = lazy(() => import("./conts/RenoProjects").then((m) => 
 const ContsCommission = lazy(() => import("./conts/Commission").then((m) => ({ default: m.ContsCommission })));
 const ContsRentalUnitCosts = lazy(() => import("./conts/RentalUnitCosts").then((m) => ({ default: m.RentalUnitCosts })));
 const ContsDepartmentSpend = lazy(() => import("./conts/DepartmentSpend").then((m) => ({ default: m.DepartmentSpend })));
+const ContsCleaningPnl = lazy(() => import("./conts/CleaningPnl").then((m) => ({ default: m.CleaningPnl })));
+const ContsMaintenanceSpend = lazy(() => import("./conts/MaintenanceSpend").then((m) => ({ default: m.MaintenanceSpend })));
 const ContsAiUsage = lazy(() => import("./conts/AiUsage").then((m) => ({ default: m.AiUsage })));
 const ScmOtherDebtorsV2 = lazy(() => import("./pages/scm-v2/OtherDebtors").then((m) => ({ default: m.OtherDebtors })));
 const ScmReceiptsV2 = lazy(() => import("./pages/scm-v2/Receipts").then((m) => ({ default: m.Receipts })));
@@ -376,6 +378,13 @@ function ContractMoved() {
   return <Navigate replace to={`/scm/sales-orders/${encodeURIComponent(docNo)}${hash}`} />;
 }
 
+/** Bookmarks and shared links from before the project screens left /beta/ open the same screen at /renovation/. */
+function BetaMoved() {
+  const { pathname, search, hash } = useLocation();
+  const renamed = pathname === "/beta/home" ? "/renovation/projects" : pathname.replace(/^\/beta\//, "/renovation/");
+  return <Navigate replace to={`${renamed}${search}${hash}`} />;
+}
+
 function ScmGuard({
   area,
   allowSales = false,
@@ -600,14 +609,20 @@ export default function App() {
           }
         />
         {/* Beta Home became the Project list (owner, 23 Oct 2026); its old address still opens it. */}
-        <Route path="/beta/home" element={<Navigate to="/beta/projects" replace />} />
-        <Route path="/beta/projects" element={<PageGuard page="projects.list"><RenovationBetaHome /></PageGuard>} />
-        <Route path="/beta/calendar" element={<PageGuard page="projects.list"><RenovationBetaCalendar /></PageGuard>} />
+        <Route path="/beta/home" element={<BetaMoved />} />
+        <Route path="/renovation/projects" element={<PageGuard page="projects.list"><RenovationBetaHome /></PageGuard>} />
+        <Route path="/renovation/calendar" element={<PageGuard page="projects.list"><RenovationBetaCalendar /></PageGuard>} />
         {/* Handover snag list (TODO item 17): the open defects of every project, and the company's handover checklists. */}
-        <Route path="/beta/defects" element={<PageGuard page="projects.defects"><RenovationBetaDefectQueue /></PageGuard>} />
-        <Route path="/beta/site-tasks" element={<PageGuard page="projects.list"><RenovationBetaSiteTasks /></PageGuard>} />
-        <Route path="/beta/handover-checklists" element={<PageGuard page="projects.handover"><RenovationBetaHandoverTemplates /></PageGuard>} />
-        <Route path="/beta/projects/:id" element={<PageGuard page="projects.list"><RenovationBetaWorkspace /></PageGuard>} />
+        <Route path="/renovation/defects" element={<PageGuard page="projects.defects"><RenovationBetaDefectQueue /></PageGuard>} />
+        <Route path="/renovation/site-tasks" element={<PageGuard page="projects.list"><RenovationBetaSiteTasks /></PageGuard>} />
+        <Route path="/renovation/handover-checklists" element={<PageGuard page="projects.handover"><RenovationBetaHandoverTemplates /></PageGuard>} />
+        <Route path="/renovation/projects/:id" element={<PageGuard page="projects.list"><RenovationBetaWorkspace /></PageGuard>} />
+        <Route path="/beta/projects" element={<BetaMoved />} />
+        <Route path="/beta/calendar" element={<BetaMoved />} />
+        <Route path="/beta/defects" element={<BetaMoved />} />
+        <Route path="/beta/site-tasks" element={<BetaMoved />} />
+        <Route path="/beta/handover-checklists" element={<BetaMoved />} />
+        <Route path="/beta/projects/:id" element={<BetaMoved />} />
         <Route
           path="/fair-report-fill"
           element={
@@ -837,9 +852,14 @@ export default function App() {
         <Route path="/scm/debtors" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ContsDebtors /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
         <Route path="/scm/einvoice" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ContsEInvoice /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
         <Route path="/scm/commission" element={<Guard anyPerm={["*"]}><Scm2990Shell><ContsCommission /></Scm2990Shell></Guard>} />
+        {/* Everyone signed in: the backend answers each person with only their own commission (a scheme's sales manager also
+            sees and sets that scheme; management sees all). */}
+        <Route path="/scm/my-commission" element={<Scm2990Shell><ContsCommission /></Scm2990Shell>} />
         <Route path="/scm/reno-projects" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ContsRenoProjects /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
         <Route path="/scm/rental-unit-costs" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ContsRentalUnitCosts /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
         <Route path="/scm/department-spend" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ContsDepartmentSpend /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
+        <Route path="/scm/cleaning-pnl" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ContsCleaningPnl /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
+        <Route path="/scm/maintenance-spend" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ContsMaintenanceSpend /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
         <Route path="/scm/ai-usage" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ContsAiUsage /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
         <Route path="/scm/other-debtors" element={<ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmOtherDebtorsV2 /></Scm2990Shell></ScmGuard>} />
         <Route path="/scm/receipts" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmReceiptsV2 /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />

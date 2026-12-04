@@ -28,6 +28,7 @@ import { todayMyt } from '../scm/lib/my-time';
 import { CONTROL_ROLES, resolveRoles } from '../acc/rules';
 import { projectLimit } from './project-limit';
 import { topUpAmount } from './petty-cash';
+import { linkTopUpRequest, openTopUpRequests } from './petty-cash-topup';
 import { postReceiptJournal, postWriteOffJournal } from './petty-cash-ledger';
 import { checkProjectsFit, resolveLinesSub } from './sub-departments';
 import { fileResponse } from './claims-files';
@@ -35,7 +36,7 @@ import { withTargetLabels } from './claims-lines';
 import { RECEIPT_CHARGED_STATUSES, fitRecoveries, recoveriesOf, unitCaps } from './owner-recovery';
 import type { Staff } from './staff-identity';
 import {
-  RECEIPT_COLS, allRows, departmentNames, filesOf, floatBalances, floatsOf, linesOf, monthRange, receiptView, staffNames,
+  RECEIPT_COLS, allRows, departmentNames, filesOf, floatBalances, floatsOf, linesOf, monthRange, poNumbersOf, receiptView, staffNames,
   type FloatRow, type ReceiptLineRow, type ReceiptRow,
 } from './petty-cash-store';
 
@@ -178,7 +179,8 @@ async function loadReceipt(c: Ctx, companyId: number, id: string): Promise<Recei
 /** Receipts with their lines, files, names, and an over-limit flag on any project already past its limit. */
 async function receiptViews(sb: any, companyId: number, rows: ReceiptRow[]) {
   const ids = rows.map(r => r.id);
-  const [lines, files, names, recovers] = await Promise.all([linesOf(sb, ids), filesOf(sb, ids), staffNames(sb), recoveriesOf(sb, ids, 'receipt')]);
+  const [lines, files, names, recovers, pos] = await Promise.all([linesOf(sb, ids), filesOf(sb, ids), staffNames(sb), recoveriesOf(sb, ids, 'receipt'),
+    poNumbersOf(sb, rows.map(r => r.purchase_order_id))]);
   const projects = [...new Set([...lines.values()].flat().map(l => l.project_id).filter((p): p is number => p != null))];
   const over = new Set<number>();
   for (const p of projects) {
@@ -187,7 +189,7 @@ async function receiptViews(sb: any, companyId: number, rows: ReceiptRow[]) {
   }
   return rows.map(r => {
     const ls = lines.get(r.id) ?? [];
-    return { ...receiptView(r, ls, files.get(r.id) ?? [], names), overLimit: ls.some(l => l.project_id != null && over.has(Number(l.project_id))),
+    return { ...receiptView(r, ls, files.get(r.id) ?? [], names, pos), overLimit: ls.some(l => l.project_id != null && over.has(Number(l.project_id))),
       recoveries: recovers.get(r.id) ?? [] };
   });
 }
@@ -208,10 +210,12 @@ export const listFloatsHandler = async (c: Ctx): Promise<Response> => {
   if (!co.ok) return c.json(co.refusal, 409);
   const sb = c.get('supabase');
   const floats = await floatsOf(sb, co.companyId);
-  const [bal, names, depts, accts, waiting] = await Promise.all([
+  const [bal, names, depts, accts, waiting, asked] = await Promise.all([
     floatBalances(sb, floats), staffNames(sb), departmentNames(sb),
     accountNames(sb, co.companyId, floats.map(f => f.account_code).filter((x): x is string => !!x)),
     allRows<{ float_id: string; amount_sen: number }>((f, t) => sb.from('staff_receipts').select('id, float_id, amount_sen').eq('company_id', co.companyId).eq('status', 'HANDED_IN').not('float_id', 'is', null).order('id').range(f, t)),
+    /* A keeper's top-up ask is a payment request (petty-cash-topup.ts): asked while one is open. */
+    openTopUpRequests(sb, co.companyId, floats.map(f => f.id)),
   ]);
   const rows = floats.map(f => {
     const w = waiting.filter(r => r.float_id === f.id);
@@ -221,7 +225,7 @@ export const listFloatsHandler = async (c: Ctx): Promise<Response> => {
       keeperName: names.get(f.keeper_user_id) ?? '', accountCode: f.account_code, accountName: f.account_code ? accts.get(f.account_code) ?? '' : null,
       openingSen: Number(f.opening_sen ?? 0), openingOn: f.opening_on ?? null,
       floatSen: Number(f.float_sen), warnPct: Number(f.warn_pct), active: f.active,
-      balanceSen: b.balanceSen, low: b.low, lastTopUpOn: b.lastTopUpOn, topUpRequested: f.topup_requested_at != null,
+      balanceSen: b.balanceSen, low: b.low, lastTopUpOn: b.lastTopUpOn, topUpRequested: asked.has(f.id), topUpRequestNo: asked.get(f.id)?.requestNo ?? null,
       waitingCheckSen: w.reduce((n, r) => n + Number(r.amount_sen), 0), waitingCheckCount: w.length,
     };
   });
@@ -335,11 +339,27 @@ export const floatReceiptsHandler = async (c: Ctx): Promise<Response> => {
   });
 };
 
+/** Who sent each reviewed renovation claim on to finance. Before migration 0379 runs the columns are missing (42703): none. */
+async function renoReviewersOf(sb: any, companyId: number): Promise<Map<string, { reno_reviewed_by: string | null; reno_reviewed_at: string | null }>> {
+  const reviewed = new Map<string, { reno_reviewed_by: string | null; reno_reviewed_at: string | null }>();
+  try {
+    const rows = await allRows<{ id: string; reno_reviewed_by: string | null; reno_reviewed_at: string | null }>((f, t) =>
+      sb.from('staff_receipts').select('id, reno_reviewed_by, reno_reviewed_at').eq('company_id', companyId).not('reno_reviewed_by', 'is', null).order('id').range(f, t));
+    for (const r of rows) reviewed.set(r.id, { reno_reviewed_by: r.reno_reviewed_by, reno_reviewed_at: r.reno_reviewed_at });
+  } catch (e) {
+    /* allRows keeps only the message: "column staff_receipts.reno_reviewed_by does not exist". */
+    if (!/reno_reviewed\S* does not exist/.test(e instanceof Error ? e.message : String(e))) throw e;
+  }
+  return reviewed;
+}
+
 export const financeReceiptsHandler = async (c: Ctx): Promise<Response> => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
   const sb = c.get('supabase');
-  const rows = (await receiptsWhere(sb, co.companyId, null, c.req.query('month'))).sort((a, b) => String(a.spend_date).localeCompare(String(b.spend_date)));
+  const found = (await receiptsWhere(sb, co.companyId, null, c.req.query('month'))).sort((a, b) => String(a.spend_date).localeCompare(String(b.spend_date)));
+  const reviewers = await renoReviewersOf(sb, co.companyId);
+  const rows = found.map(r => ({ ...r, ...reviewers.get(r.id) }));
   const [views, saved] = await Promise.all([receiptViews(sb, co.companyId, rows), savedBanksOf(sb, co.companyId, rows.map(r => r.submitter_user_id))]);
   /* Reading bank details is Ledger full's, as on GET /accounting/staff-bank (final review): view and edit see the bank,
      the name and the flags, with only the last four digits of the account. */
@@ -579,7 +599,14 @@ export const topUpHandler = async (c: Ctx): Promise<Response> => {
   if (!co.ok) return c.json(co.refusal, 409);
   const f = await loadFloat(c, co.companyId);
   if (!f || !f.active) return c.json({ error: 'not_found' }, 404);
-  const bank = String((await bodyOf(c))?.bankAccountCode ?? '').trim();
+  return raiseTopUp(c, co.companyId, f, String((await bodyOf(c))?.bankAccountCode ?? ''));
+};
+
+/** A draft voucher to the keeper bringing the float back to its amount, from the Petty cash page or by paying the
+ *  keeper's top-up request on Payment requests (petty-cash-topup.ts): either way the float's open request rides it. */
+export async function raiseTopUp(c: Ctx, companyId: number, f: FloatRow, bankAccountCode: string): Promise<Response> {
+  const co = { companyId };
+  const bank = bankAccountCode.trim();
   if (!bank) return c.json({ error: 'validation', message: 'Choose the bank the top-up is paid from.' }, 422);
   const sb = c.get('supabase');
   if (await isFloatAccountCode(sb, co.companyId, bank)) return c.json(NOT_A_BANK, 422);
@@ -609,9 +636,10 @@ export const topUpHandler = async (c: Ctx): Promise<Response> => {
   }
   /* The receipts this top-up covers are the ones checked now; a receipt checked later waits for the next one. */
   if (checked.length) await sb.from('staff_receipts').update({ topup_pv_id: made.id, updated_at: now() }).in('id', checked.map(r => r.id)).eq('status', 'CHECKED').is('topup_pv_id', null);
+  await linkTopUpRequest(sb, co.companyId, f.id, made.id, amount);
   await sb.from('petty_cash_floats').update({ topup_requested_at: null }).eq('id', f.id);
   return c.json({ pvId: made.id, pvNumber: made.pvNumber, amountSen: amount }, 201);
-};
+}
 
 type SavedBank = { bankName: string; accountNo: string; accountName: string | null };
 

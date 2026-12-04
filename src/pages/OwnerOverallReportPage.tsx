@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import PageHeader from '../components/PageHeader';
 import { Button } from '../components/Button';
@@ -8,6 +8,7 @@ import { Select } from '../components/Select';
 import { NumberInput } from '../components/inputs';
 import { Drawer } from '../components/Dialog';
 import { EmptyState } from '../components/States';
+import { StickyScrollbar } from '../components/StickyScrollbar';
 import Icon from '../components/Icon';
 import { TableSkeleton } from '../components/DataState';
 import { useApi } from '../lib/useApi';
@@ -16,7 +17,7 @@ import { saveBlob, toXlsx, type ExportCell, type ExportColumn } from '../lib/exp
 import { cx } from '../lib/design-tokens';
 import { count, dateShort, monthLabel, percent, plural, rm, todayMyt, buildingName } from '../lib/format';
 import { useConfirm } from '../components/ConfirmDialog';
-import { overallFigures, overallTotals, occupancyLabel, reportWords, GROUP_NAME, REPORT_GROUPS, type OverallInput, type OverallTotals, type ReportGroup } from '../lib/ownerOverall';
+import { overallFigures, overallTotals, occupancyLabel, reportWords, GROUP_NAME, REPORT_GROUPS, type OverallInput, type OverallTotals, type ReportGroup, type ReportItems } from '../lib/ownerOverall';
 import { GainLoss, LEVELS, OwnerOverallDetail, money, unitStatus, type Level, type ReportRow } from './OwnerOverallDetail';
 import { STAGES, STAGE_LABEL, type Stage } from '../lib/lockStages';
 import { ColumnButtons, FinalCell, LockCell, LockIcon, STAGE_OF, cellTone, useReportLocks, type CellState, type LockMay, type OwnerFinal } from './ownerReportLocks';
@@ -34,6 +35,8 @@ interface ApiRow extends OverallInput {
   steps?: Stage[]; locks?: ReportRow['locks']; toConfirm?: number; hints?: ReportRow['hints'];
   /** The company's share of late changes to an earlier, locked month counted this month, row by row (part 2b). */
   lateItems?: { label: string; amount: number }[];
+  /** What is in each amount, for the drawer (chew, 3 Dec 2026). */
+  items?: ReportItems;
 }
 interface Payload {
   month: string; rows: ApiRow[]; generatedAt: string;
@@ -102,7 +105,7 @@ function readLevel(): Level {
   try { return localStorage.getItem(LEVEL_KEY) === '2' ? 2 : 1; } catch { return 1; }
 }
 
-/** The last twelve months, newest first; last month (the latest complete one) is the default. */
+/** The last twelve months, newest first; this month is the default. */
 function monthOptions() {
   const t = todayMyt();
   let y = Number(t.slice(0, 4)), m = Number(t.slice(5, 7));
@@ -147,7 +150,7 @@ function Value({ c, v, locked }: { c: Col; v: number; locked?: boolean }) {
 export default function OwnerOverallReportPage() {
   const MONTHS = useMemo(monthOptions, []);
   const [params, setParams] = useSearchParams();
-  const month = MONTHS.some(o => o.value === params.get('month')) ? params.get('month')! : MONTHS[1].value;
+  const month = MONTHS.some(o => o.value === params.get('month')) ? params.get('month')! : MONTHS[0].value;
   const { data, loading, error, reload } = useApi<Payload>(`/portfolio/owner-report?month=${month}`);
   const [confirmUi, ask] = useConfirm();
 
@@ -170,14 +173,15 @@ export default function OwnerOverallReportPage() {
   const wide = useMedia('(min-width: 1600px)');
   const phone = useMedia('(max-width: 639.98px)');
   const [panelTop, setPanelTop] = useState(0);
+  const tableBox = useRef<HTMLDivElement>(null);
 
   const setLevel = useCallback((l: Level) => {
     setLevelState(l);
     try { localStorage.setItem(LEVEL_KEY, String(l)); } catch { /* private window: the level just isn't remembered */ }
   }, []);
 
-  const all = useMemo<ReportRow[]>(() => (data?.rows ?? []).map(({ unitId, ownerId, code, building, ownerName, group, contractCode, lateItems, steps, locks, toConfirm, hints, ...input }) =>
-    ({ ...overallFigures(input), lateItems: lateItems ?? [], unitId, ownerId, code, building, ownerName, group, contractCode,
+  const all = useMemo<ReportRow[]>(() => (data?.rows ?? []).map(({ unitId, ownerId, code, building, ownerName, group, contractCode, lateItems, items, steps, locks, toConfirm, hints, ...input }) =>
+    ({ ...overallFigures(input), lateItems: lateItems ?? [], items: items ?? null, unitId, ownerId, code, building, ownerName, group, contractCode,
       steps: steps ?? [], locks: locks ?? {}, toConfirm: toConfirm ?? 0, hints: hints ?? {} })), [data]);
   const hasLate = all.some(r => r.late !== 0);
   const owners = useMemo(() => data?.owners ?? {}, [data]);
@@ -562,7 +566,7 @@ export default function OwnerOverallReportPage() {
         </>}
         chips={lo !== null || hi !== null ? [{ key: 'range', label: `${range.label}: ${lo ?? 'any'} to ${hi ?? 'any'}`, onRemove: () => { setLo(null); setHi(null); } }] : []}
         date={{ label: 'Month', value: month, presets: MONTHS,
-          onChange: v => setParams(p => { const n = new URLSearchParams(p); if (v === MONTHS[1].value) n.delete('month'); else n.set('month', v); return n; }, { replace: true }) }}
+          onChange: v => setParams(p => { const n = new URLSearchParams(p); if (v === MONTHS[0].value) n.delete('month'); else n.set('month', v); return n; }, { replace: true }) }}
         onClearAll={() => setSort(null)}
         below={<>
           <Segmented label="Contract" value={contract} onChange={setContract}
@@ -588,11 +592,13 @@ export default function OwnerOverallReportPage() {
       {/* The table fills the screen below the tiles and scrolls on its own, and keeps at least about 12 rows (chew,
           13 Nov 2026: 3 rows was too small): 680px, or the screen below the top bar when that is less, so the whole table
           and its scroll bar still fit. On a shorter screen the page scrolls (the tiles go up), and a scroll that reaches
-          the table's top or end carries on to the page. A phone scrolls the page. */}
+          the table's top or end carries on to the page. A phone scrolls the page. While the table's own left-right bar
+          is below the fold, a copy of it stays at the bottom of the screen (chew, 2 Dec 2026). */}
       {phone && <div className="overflow-hidden rounded-card border border-solid border-line bg-card">{body}</div>}
-      <div hidden={phone} className="max-md:h-[72vh] max-md:shrink-0 md:flex-1 md:min-h-[min(680px,calc(100vh-130px))] overflow-auto overscroll-x-contain rounded-card border border-solid border-line bg-card" data-keep-scroll="owner-overall">
+      <div ref={tableBox} hidden={phone} className="max-md:h-[72vh] max-md:shrink-0 md:flex-1 md:min-h-[min(680px,calc(100vh-130px))] overflow-auto overscroll-x-contain rounded-card border border-solid border-line bg-card" data-keep-scroll="owner-overall">
         {phone ? null : body}
       </div>
+      {!phone && <StickyScrollbar target={tableBox} />}
       {panel && (
         <aside aria-labelledby="owner-overall-unit" className="fixed right-0 bottom-0 z-[20] bg-card [border-left:1px_solid_var(--color-line)] shadow-[var(--shadow-overlay)]"
           style={{ top: panelTop, width: PANEL }}>

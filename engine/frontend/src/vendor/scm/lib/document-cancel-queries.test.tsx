@@ -11,7 +11,7 @@ const fetchMock = vi.fn(async (_path: string, _init?: RequestInit) => ({}) as un
 vi.mock('./authed-fetch', () => ({ authedFetch: (p: string, i?: RequestInit) => fetchMock(p, i) }));
 
 const {
-  CANCEL_APPROVE_KEY, approveLabel, cancelRequestLine, docTypeOfRow, isFinalLevel, pendingLevel, signaturesGiven, isOpenCancelStatus,
+  CANCEL_APPROVE_KEY, approveLabel, levelsFor, cancelRequestLine, docTypeOfRow, isFinalLevel, pendingLevel, signaturesGiven, isOpenCancelStatus,
   viewerCanApprove, viewerCanReject, viewerCanWithdraw,
   useCancelRequest, useCancelRequests, useRaiseCancelRequest, useApproveCancelRequest,
   useRejectCancelRequest, useWithdrawCancelRequest,
@@ -34,19 +34,18 @@ describe('display rules', () => {
     expect(pendingLevel('L1_APPROVED')).toBe(2);
     expect(pendingLevel('APPROVED')).toBeNull();
     expect(signaturesGiven('so', 'L1_APPROVED')).toBe(1);
-    expect(signaturesGiven('so', 'EXECUTED')).toBe(2);
+    expect(signaturesGiven('so', 'EXECUTED')).toBe(0);
+    expect(levelsFor('so')).toBe(0);
     expect(signaturesGiven('po', 'APPROVED')).toBe(0);
-    expect(cancelRequestLine(row())).toBe('Waiting for level-1 approval (0 of 2)');
-    expect(cancelRequestLine(row({ status: 'L1_APPROVED' }))).toBe('Waiting for level-2 approval (1 of 2)');
-    expect(cancelRequestLine(row({ status: 'APPROVED' }))).toContain('2 of 2');
-    /* A Purchase Order takes one signature. */
+    expect(cancelRequestLine(row())).toBe('Waiting for approval (0 of 0)');
+    expect(cancelRequestLine(row({ status: 'APPROVED' }))).toContain('0 of 0');
     /* A purchase order signs nothing since 2026-09-09; the only state one of
        its rows can be in is the cancellation that already ran. */
     expect(cancelRequestLine(row({ doc_type: 'PO', status: 'EXECUTED' }))).toBe('Cancelled');
-    expect(approveLabel('so', 1)).toBe('Approve (level 1)');
-    expect(approveLabel('so', 2)).toBe('Approve & cancel (level 2)');
+    expect(approveLabel('so', 1)).toBe('Approve & cancel');
+    expect(approveLabel('so', 2)).toBe('Approve & cancel');
     expect(isFinalLevel('po', 1)).toBe(true);
-    expect(isFinalLevel('so', 1)).toBe(false);
+    expect(isFinalLevel('so', 1)).toBe(true);
     /* A delivery order signs nothing either (owner 2026-09-14): its row is the
        record of a cancel that already ran on its reason. */
     expect(docTypeOfRow(row({ doc_type: 'DO' }))).toBe('do');
@@ -59,13 +58,11 @@ describe('display rules', () => {
     expect(isOpenCancelStatus('WITHDRAWN')).toBe(false);
   });
 
-  it('shows Approve only to the right desk, never to the requester or the same signer twice', () => {
-    expect(viewerCanApprove(row(), viewer(21, ['scm.so_cancel.approve_l1']))).toBe(true);
-    expect(viewerCanApprove(row(), viewer(21, ['scm.so_cancel.approve_l2']))).toBe(false);
-    expect(viewerCanApprove(row(), viewer(11, ['*']))).toBe(false);
-    const l1Done = row({ status: 'L1_APPROVED', l1_by: 21 });
-    expect(viewerCanApprove(l1Done, viewer(21, ['*']))).toBe(false);
-    expect(viewerCanApprove(l1Done, viewer(31, ['*']))).toBe(true);
+  it('offers Approve to nobody on a sales order, since it is cancelled on its reason alone', () => {
+    expect(viewerCanApprove(row(), viewer(21, ['scm.so_cancel.approve_l1']))).toBe(false);
+    expect(viewerCanApprove(row(), viewer(21, ['*']))).toBe(false);
+    expect(viewerCanApprove(row({ status: 'L1_APPROVED', l1_by: 21 }), viewer(31, ['*']))).toBe(false);
+    expect(CANCEL_APPROVE_KEY.so).toEqual({});
     /* Nobody signs a purchase order's cancellation — it has no key at all. */
     expect(viewerCanApprove(row({ doc_type: 'PO' }), viewer(21, ['*']))).toBe(false);
     expect(CANCEL_APPROVE_KEY.po[1]).toBeUndefined();
@@ -73,8 +70,8 @@ describe('display rules', () => {
     expect(viewerCanApprove(row({ status: 'APPROVED' }), viewer(31, ['*']))).toBe(false);
   });
 
-  it('Reject for either desk while pending; Withdraw for the requester or a desk while open', () => {
-    expect(viewerCanReject(row(), viewer(31, ['scm.so_cancel.approve_l2']))).toBe(true);
+  it('Reject for no desk on a sales order; Withdraw for the requester while open', () => {
+    expect(viewerCanReject(row(), viewer(31, ['scm.so_cancel.approve_l2']))).toBe(false);
     expect(viewerCanReject(row({ doc_type: 'PO' }), viewer(31, ['*']))).toBe(false);
     expect(viewerCanReject(row(), viewer(51, []))).toBe(false);
     expect(viewerCanReject(row({ status: 'APPROVED' }), viewer(31, ['*']))).toBe(false);

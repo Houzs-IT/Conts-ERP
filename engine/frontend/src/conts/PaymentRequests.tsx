@@ -5,11 +5,12 @@
 //   a staff claim      a person's own spending with no float behind it, paid back by transfer (Claim to me).
 // Waiting ones come first, oldest first. Two ways to pay:
 //   Make voucher     opens the New voucher form filled in from one or several ticked (any payees, requests and claims
-//                    together), where finance chooses each line's account (a claim's comes from its check); each line
-//                    remembers what it pays;
+//                    together), where finance chooses each line's account (Apply to all sets every line); each line
+//                    remembers what it pays, and a claim handed in is checked by its voucher (chew, 30 Nov 2026);
 //   Make AP invoice  (requests only) opens the New AP invoice form filled in, one per request (a deposit's is its
 //                    quotation), where finance chooses the supplier and the accounts; paid on the Payment voucher page.
-// Finance also checks a claim (its accounts), rejects with a reason, or closes a request paid short.
+// Finance also rejects with a reason, or closes a request paid short. A claim has no Check of its own: its accounts are
+// chosen on the voucher (chew, 30 Nov 2026: 选account的动作本来就应该是在pv 还是ap invoice).
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { PageHeader } from "../components/Layout";
@@ -17,13 +18,12 @@ import { Button } from "../components/Button";
 import { DataTable, type Column } from "../components/DataTable";
 import { TabStrip } from "../components/TabStrip";
 import { usePrompt } from "../vendor/scm/components/PromptDialog";
-import { useChoice } from "../vendor/scm/components/ChoiceDialog";
 import { useAuth } from "../auth/AuthContext";
 import {
   REQUEST_STATUS, RECEIPT_STATUS, financeReceiptFileUrl, pettyPath, requestFileUrl, requestStatusNote, requestsPath, useFinanceAction, useFinanceReceipts,
   usePaymentRequests, type PaymentRequest, type Receipt,
 } from "./claimsQueries";
-import { FileButtons, Money, usePettyOptions } from "./ClaimsParts";
+import { FileButtons, Money } from "./ClaimsParts";
 import { recoveryOpen, recoveryUnits } from "./ownerRecovery";
 import { useLineDepartmentLabel } from "./SubDepartmentSelect";
 import type { ClaimsPrefill } from "../pages/scm-v2/PaymentVoucherNew";
@@ -40,8 +40,8 @@ const canVoucher = (r: PaymentRequest) => OPEN(r) && !r.apInvoice && !r.vouchers
 /** Make AP invoice: a payment while nothing pays it yet; a deposit while open or once paid (its quotation). Never a
  *  utility request: those are paid by voucher against their accrual (chew, 16 Nov 2026). */
 const canBill = (r: PaymentRequest) => !r.fromBills && !r.apInvoice && (r.type === "DEPOSIT" ? OPEN(r) || r.status === "PAID" : OPEN(r) && r.vouchers.every((v) => v.status === "CANCELLED"));
-/** A claim paid back now: checked, no voucher on it yet. */
-const claimPayable = (c: Receipt) => c.status === "CHECKED" && !c.paybackPvId;
+/** A claim paid back now: handed in or checked, no voucher on it yet (the voucher checks it; chew, 30 Nov 2026). */
+const claimPayable = (c: Receipt) => (c.status === "HANDED_IN" || c.status === "CHECKED") && !c.paybackPvId;
 
 /* The claims shown under each "Show" choice, beside the requests of that status. */
 const CLAIMS_SHOWN: Record<string, Receipt["status"][]> = {
@@ -62,10 +62,16 @@ const utilKindOf = (r: PaymentRequest): UtilKind | null => {
   return /indah water/i.test(d) ? "sewerage" : /^\s*electricity/im.test(d) ? "electricity" : /^\s*water/im.test(d) ? "water" : /^\s*internet/im.test(d) ? "internet" : null;
 };
 const no = (r: Row) => (r.kind === "request" ? r.q.requestNo : r.c.receiptNo);
+/** The PO a request pays, or a claim paid for (chew, 2 Dec 2026): two requests on one PO stand out. */
+const poOf = (r: Row) => (r.kind === "request" ? r.q.poNumber : r.c.poNumber) ?? null;
 const askedOn = (r: Row) => (r.kind === "request" ? r.q.createdAt.slice(0, 10) : r.c.spendDate);
 const by = (r: Row) => (r.kind === "request" ? r.q.requesterName : r.c.submitterName);
 const payee = (r: Row) => (r.kind === "request" ? r.q.payeeName : r.c.submitterName);
 const amount = (r: Row) => (r.kind === "request" ? r.q.amountSen : r.c.amountSen);
+/** The page's tabs: payment requests, staff claims, and utility bills (requests made from bills). */
+const TABS = ["requests", "claims", "utilities"] as const;
+type Tab = (typeof TABS)[number];
+const tabOf = (r: Row): Tab => (r.kind === "claim" ? "claims" : r.q.fromBills ? "utilities" : "requests");
 const waiting = (r: Row) => (r.kind === "request" ? OPEN(r.q) : r.c.status === "HANDED_IN" || r.c.status === "CHECKED");
 
 /* A utility request made before its lines carried their accrual account: the account from the line's kind, as the
@@ -109,9 +115,10 @@ const slotBtn = "h-8 w-full justify-center";
 export function PaymentRequests() {
   const [status, setStatus] = useState("SUBMITTED");
   /* Utility bills on a tab of their own (chew, 18 Nov 2026): they are paid against their accrual, by due date. */
-  /* ?tab=utilities (Finance's To do: utility bills due) opens on them. */
+  /* Staff claims on a tab of their own too (3 Dec 2026), apart from payment requests.
+     ?tab=utilities and ?tab=claims (Finance's To do) open on them. */
   const [searchParams] = useSearchParams();
-  const [tab, setTab] = useState<"other" | "utilities">(searchParams.get("tab") === "utilities" ? "utilities" : "other");
+  const [tab, setTab] = useState<Tab>(TABS.find((t) => t === searchParams.get("tab")) ?? "requests");
   /* Within utilities, by kind (chew, 18 Nov 2026): electricity, water, wifi, Indah Water. */
   const [utilKind, setUtilKind] = useState<UtilKind | "">("");
   const q = usePaymentRequests(serverStatus(status));
@@ -121,10 +128,8 @@ export function PaymentRequests() {
   const lineSummary = (ls: Line[]) => ls.map((l) => [deptLabel(l), l.accountCode, l.description].filter(Boolean).join(" · ")).join("; ");
   /* The units (or jobs, projects) the lines are for, each once: a column of its own (chew, 20 Nov 2026). */
   const unitsOf = (r: Row) => [...new Set((r.kind === "request" ? r.q.lines : r.c.lines).map((l) => l.targetLabel).filter((x): x is string => !!x))].join(", ");
-  const opts = usePettyOptions();
   const act = useFinanceAction();
   const prompt = usePrompt();
-  const choose = useChoice();
   const navigate = useNavigate();
   const { can } = useAuth();
   const full = can("scm.payment_voucher.approve");
@@ -132,20 +137,23 @@ export function PaymentRequests() {
   const [note, setNote] = useState<string | null>(null);
   const [ticked, setTicked] = useState<Set<string>>(new Set());
 
-  const rows = useMemo<Row[] | null>(() => {
+  /* Every request and claim the "Show" choice lists, before the tabs split them. */
+  const listed = useMemo<Row[] | null>(() => {
     if (!q.data) return null;
     const shown = status ? CLAIMS_SHOWN[status] ?? [] : null;
     const claims = (claimsQ.data?.receipts ?? []).filter((c) => (shown ? shown.includes(c.status) : c.status !== "REPLACED"));
     const every: Row[] = [...q.data.requests.map((x) => ({ kind: "request" as const, id: x.id, q: x })), ...claims.map((c) => ({ kind: "claim" as const, id: `claim:${c.id}`, c }))];
-    const all = status === "SUBMITTED" ? every.filter((r) => !proceeded(r)) : status === "PROCEEDED" ? every.filter(proceeded) : every;
-    const isUtility = (r: Row) => r.kind === "request" && r.q.fromBills;
-    const mine = all.filter((r) => (tab === "utilities" ? isUtility(r) && (!utilKind || (r.kind === "request" && utilKindOf(r.q) === utilKind)) : !isUtility(r)));
+    return status === "SUBMITTED" ? every.filter((r) => !proceeded(r)) : status === "PROCEEDED" ? every.filter(proceeded) : every;
+  }, [q.data, claimsQ.data, status]);
+  const rows = useMemo<Row[] | null>(() => {
+    if (!listed) return null;
+    const mine = listed.filter((r) => tabOf(r) === tab && (tab !== "utilities" || !utilKind || (r.kind === "request" && utilKindOf(r.q) === utilKind)));
     /* Utilities: the soonest due first. Otherwise waiting first, oldest first; the rest newest first. */
     if (tab === "utilities") return mine.sort((a, b) => (a.kind === "request" ? a.q.wantedOn ?? "9999" : "9999").localeCompare(b.kind === "request" ? b.q.wantedOn ?? "9999" : "9999"));
     return mine.sort((a, b) => Number(waiting(b)) - Number(waiting(a)) || (waiting(a) ? askedOn(a).localeCompare(askedOn(b)) : askedOn(b).localeCompare(askedOn(a))));
-  }, [q.data, claimsQ.data, status, tab, utilKind]);
-  /* A request counts on the tabs as the list shows it. */
-  const shownNow = (x: PaymentRequest) => (status === "SUBMITTED" ? !proceeded({ kind: "request", id: x.id, q: x }) : status === "PROCEEDED" ? proceeded({ kind: "request", id: x.id, q: x }) : true);
+  }, [listed, tab, utilKind]);
+  /* Each tab counts what it would list. */
+  const countOn = (t: Tab, also: (r: Row) => boolean = () => true) => (listed ?? []).filter((r) => tabOf(r) === t && also(r)).length || undefined;
   const tickedRows = (rows ?? []).filter((r) => ticked.has(r.id));
   const tickedRequests = tickedRows.flatMap((r) => (r.kind === "request" ? [r.q] : []));
 
@@ -166,25 +174,22 @@ export function PaymentRequests() {
       validate: (v) => (v.trim() ? null : "Say why.") });
     if (reason != null) await run(`${requestsPath}/${r.id}/close`, { reason });
   };
-  /* A claim is checked first: what each line was for, its account (as on Petty cash). */
-  const checkClaim = async (c: Receipt) => {
-    const accounts = opts.data?.expenseAccounts ?? [];
-    const lines = [];
-    for (const l of c.lines) {
-      const code = l.accountCode ?? await choose({ title: `What was ${l.description ?? c.vendorName ?? "this"} for?`, body: <Money sen={l.amountSen} />, options: accounts.map((a) => ({ value: a.code, label: `${a.code} ${a.name}` })) });
-      if (!code) return;
-      lines.push({ ...l, accountCode: code });
-    }
-    await run(`${pettyPath}/receipts/check`, { items: [{ id: c.id, lines }] });
-  };
   const rejectClaim = async (c: Receipt) => {
     const reason = await prompt({ title: `Reject ${c.receiptNo}?`, placeholder: "Why", multiline: true, confirmLabel: "Reject", validate: (v) => (v.trim() ? null : "Say why, so the person knows.") });
     if (reason != null) await run(`${pettyPath}/receipts/${c.id}/reject`, { reason });
   };
 
   const columns = useMemo<Column<Row>[]>(() => [
-    { key: "no", label: "Request", render: (r) => <span style={{ fontWeight: 600 }}>{no(r)}</span>, getValue: no },
-    { key: "on", label: "Asked on", render: askedOn, getValue: askedOn },
+    {
+      key: "no", label: tab === "claims" ? "Claim" : "Request", getValue: (r) => [no(r), poOf(r)].filter(Boolean).join(" "),
+      render: (r) => (
+        <span>
+          <span style={{ fontWeight: 600 }}>{no(r)}</span>
+          {poOf(r) && <span className="block text-xs text-ink-muted">{poOf(r)}</span>}
+        </span>
+      ),
+    },
+    { key: "on", label: tab === "claims" ? "Spent on" : "Asked on", render: askedOn, getValue: askedOn },
     { key: "by", label: "By", render: by, getValue: by },
     {
       key: "payee", label: "Pay", getValue: payee,
@@ -245,7 +250,7 @@ export function PaymentRequests() {
         </span>
       ) : (
         <span>
-          {RECEIPT_STATUS[r.c.status]}
+          {r.c.status === "HANDED_IN" ? "Waiting for a voucher" : RECEIPT_STATUS[r.c.status]}
           {r.c.rejectReason && <span className="block text-xs text-ink-muted">{r.c.rejectReason}</span>}
           {r.c.overLimit && <span className="block text-xs text-err">Project over its limit</span>}
           {r.c.paybackPvId && <Link className="block text-xs underline" to={`/scm/payment-vouchers/${r.c.paybackPvId}`}>Voucher</Link>}
@@ -257,13 +262,13 @@ export function PaymentRequests() {
       render: (r) => {
         if (r.kind === "claim") {
           const c = r.c;
-          const voucher = full && claimPayable(c), checkable = edit && c.status === "HANDED_IN";
-          if (!voucher && !checkable) return null;
+          const voucher = full && claimPayable(c), rejectable = edit && c.status === "HANDED_IN";
+          if (!voucher && !rejectable) return null;
           return (
             <span style={actionGrid}>
               {voucher ? <Button className={slotBtn} disabled={act.isPending} onClick={() => openVoucher([r])}>Make voucher</Button> : <span />}
-              {checkable ? <Button className={slotBtn} variant="secondary" disabled={act.isPending} onClick={() => void checkClaim(c)}>Check</Button> : <span />}
-              {checkable ? <Button className={slotBtn} variant="secondary" disabled={act.isPending} onClick={() => void rejectClaim(c)}>Reject</Button> : <span />}
+              <span />
+              {rejectable ? <Button className={slotBtn} variant="secondary" disabled={act.isPending} onClick={() => void rejectClaim(c)}>Reject</Button> : <span />}
             </span>
           );
         }
@@ -288,11 +293,11 @@ export function PaymentRequests() {
       },
     },
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the actions read the latest options and permissions through closures
-  ], [full, edit, act.isPending, opts.data, deptLabel, tab]);
+  ], [full, edit, act.isPending, deptLabel, tab]);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      <PageHeader eyebrow="Finance" title="Payment requests" description="What staff ask finance to pay: a supplier, a deposit, or their own spending paid back (claims). Make the voucher, then check and approve it as usual." />
+      <PageHeader eyebrow="Finance" title="Payment requests" description="What staff ask finance to pay: a supplier or a deposit (Payment requests), or their own spending paid back (Claims). Make the voucher, then check and approve it as usual." />
       <label className={styles.field} style={{ maxWidth: 220 }}>
         <span className={styles.fieldLabel}>Show</span>
         <select className={styles.fieldInput} value={status} onChange={(e) => setStatus(e.target.value)}>
@@ -306,12 +311,13 @@ export function PaymentRequests() {
           <option value="">All</option>
         </select>
       </label>
-      <TabStrip<"other" | "utilities">
+      <TabStrip<Tab>
         value={tab}
         onChange={(t) => { setTab(t); setTicked(new Set()); }}
         options={[
-          { value: "other", label: "Requests & claims" },
-          { value: "utilities", label: "Utility bills", count: (q.data?.requests ?? []).filter((x) => x.fromBills && shownNow(x)).length || undefined },
+          { value: "requests", label: "Payment requests", count: countOn("requests") },
+          { value: "claims", label: "Claims", count: countOn("claims") },
+          { value: "utilities", label: "Utility bills", count: countOn("utilities") },
         ]}
       />
       {tab === "utilities" && (
@@ -319,7 +325,7 @@ export function PaymentRequests() {
           value={utilKind}
           onChange={(k) => { setUtilKind(k); setTicked(new Set()); }}
           options={[{ value: "" as const, label: "All" }, ...UTIL_KINDS.map(([k, label]) => ({
-            value: k, label, count: (q.data?.requests ?? []).filter((x) => x.fromBills && shownNow(x) && utilKindOf(x) === k).length || undefined,
+            value: k, label, count: countOn("utilities", (r) => r.kind === "request" && utilKindOf(r.q) === k),
           }))]}
         />
       )}
@@ -330,7 +336,7 @@ export function PaymentRequests() {
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <span style={{ fontWeight: 600 }}>{tickedRows.length} ticked · <Money sen={tickedRows.reduce((n, r) => n + amount(r), 0)} /></span>
           {full && <Button className="h-8" disabled={act.isPending} onClick={() => openVoucher(tickedRows)}>Make one voucher</Button>}
-          {edit && (
+          {edit && tab === "requests" && (
             <Button className="h-8" variant="secondary" disabled={act.isPending || tickedRequests.length !== tickedRows.length || tickedRequests.some((r) => r.fromBills)}
               title={tickedRequests.length !== tickedRows.length ? "A claim is paid back by voucher, not an AP invoice: untick the claims."
                 : tickedRequests.some((r) => r.fromBills) ? "Utility bills are paid by voucher against their accrual: untick them." : undefined}
@@ -345,7 +351,7 @@ export function PaymentRequests() {
         rows={rows}
         loading={q.isLoading}
         error={q.isError ? "The requests did not load." : claimsQ.isError ? "The claims did not load." : null}
-        emptyLabel="No requests."
+        emptyLabel={tab === "claims" ? "No claims." : tab === "utilities" ? "No utility bills." : "No requests."}
         getRowKey={(r) => r.id}
         onRowDoubleClick={(r: Row) => navigate(r.kind === "request" ? `/scm/payment-requests/r/${r.q.id}` : `/scm/payment-requests/c/${r.c.id}`)}
         selection={{
@@ -375,9 +381,11 @@ function RowDetail({ r, lineText }: { r: Row; lineText: (l: Line) => string }) {
           {field("Asked on", askedOn(r))}
           {field("By", r.q.requesterName)}
           {field("Pay", <>{r.q.payeeName}{r.q.type === "DEPOSIT" ? " (deposit)" : ""}{r.q.payeeToCheck ? <span className="ml-1 text-xs text-err">to be checked</span> : null}</>)}
+          {r.q.poNumber && field("PO", r.q.poNumber)}
           {field(r.q.fromBills ? "Due" : "Wanted by", r.q.wantedOn)}
           {field("Amount", <Money sen={r.q.amountSen} />)}
           {field("Note", r.q.note)}
+          {r.q.renoReviewedBy && field("Reviewed by", r.q.renoReviewedBy)}
           {r.q.apInvoice && field("AP invoice", r.q.apInvoice.invoiceNumber)}
           {r.q.vouchers.length > 0 && field("Vouchers", r.q.vouchers.map((v) => (
             <Link key={v.id} className="block underline" to={`/scm/payment-vouchers/${v.id}`}>{v.pvNumber} ({v.status.toLowerCase()})</Link>
@@ -387,9 +395,11 @@ function RowDetail({ r, lineText }: { r: Row; lineText: (l: Line) => string }) {
       ) : (
         <>
           {field("Status", RECEIPT_STATUS[r.c.status])}
+          {r.c.renoReviewedBy && field("Reviewed by", r.c.renoReviewedBy)}
           {field("Spent on", r.c.spendDate)}
           {field("By", r.c.submitterName)}
           {field("Shop", r.c.vendorName)}
+          {r.c.poNumber && field("PO", r.c.poNumber)}
           {field("Bank", r.c.bank ? `${r.c.bank.bankName} ${r.c.bank.accountNo}` : <span className="text-err">No bank details</span>)}
           {field("Amount", <Money sen={r.c.amountSen} />)}
           {field("Note", r.c.note)}
@@ -450,7 +460,7 @@ function OwnerRecovery({ r }: { r: Row }) {
             <span>{u.label}:</span>
             {rec ? <strong><Money sen={rec.amountSen} /></strong> : <span className="text-ink-muted">nothing</span>}
             {rec?.charged && <span className="text-xs text-ink-muted">charged to the owner (O2)</span>}
-            {rec && !rec.charged && <span className="text-xs text-ink-muted">charged to the owner once {r.kind === "request" ? "paid" : "checked"}</span>}
+            {rec && !rec.charged && <span className="text-xs text-ink-muted">charged to the owner once {r.kind === "request" ? "paid" : "its voucher is made"}</span>}
             {open && !rec?.charged && <Button variant="secondary" className="h-7" disabled={act.isPending} onClick={() => void set(unitId, u.label, u.sen, rec?.amountSen ?? null)}>{rec ? "Change" : "Owner pays back"}</Button>}
           </span>
         );

@@ -15,7 +15,7 @@ import { QUEUE_TABS, inTab, matchesSearch, progressLine, queueByProject, queueDa
 import { dayMonth, mytDay } from "./renovationBetaModel";
 import { BETA } from "./renovationBetaTheme";
 
-const projectHref = (id: number): string => `/beta/projects/${id}?tab=defects`;
+const projectHref = (id: number): string => `/renovation/projects/${id}?tab=defects`;
 
 export function RenovationBetaDefectQueue(): ReactElement {
   return (

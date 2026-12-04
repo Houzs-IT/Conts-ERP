@@ -91,7 +91,8 @@ async function readClaims(sb: Db, companyId: number): Promise<Read<TodoFacts['cl
     value: rows.map((r) => ({
       no: String(r.receipt_no ?? ''), who: names.get(String(r.submitter_user_id)) ?? String(r.submitter_user_id ?? ''),
       amountSen: Number(r.amount_sen ?? 0), float: r.float_id != null,
-      stage: r.status === 'HANDED_IN' ? 'check' as const : 'pay' as const,
+      /* A claim paid back by voucher needs no Check of its own (chew, 30 Nov 2026): only a float's receipt is checked. */
+      stage: r.status === 'HANDED_IN' && r.float_id != null ? 'check' as const : 'pay' as const,
       since: (r.status === 'HANDED_IN' ? day(r.created_at) : day(r.checked_at) ?? day(r.created_at)) ?? '',
     })),
   };

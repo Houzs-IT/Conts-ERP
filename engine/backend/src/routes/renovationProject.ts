@@ -15,7 +15,7 @@
    link / unlink / project from SO, site tasks by category, crew and fulfilment.
    Every read and write is scoped to the active company. */
 
-import { MEDIA_TYPES, MEDIA_VIDEO_MAX_BYTES } from "../services/renovation/betaMedia";
+import { MEDIA_TYPES, MEDIA_VIDEO_SINGLE_MAX_BYTES } from "../services/renovation/betaMedia";
 import { Hono, type Context } from "hono";
 import type { Env } from "../types";
 import { requireAnyAccess, requirePageAccess, requirePermission } from "../middleware/auth";
@@ -42,6 +42,8 @@ import { FILL_SLA_DATES_SQL } from "../scm/lib/renovation-sla";
 import { SUPPLY_CONDITION_LABEL } from "../services/renovation/conditions";
 import { staffViewReady, syncPeopleFromUsers } from "../services/renovation/peopleSync";
 import { brandVisibleSql, loadBrandSide } from "../services/projectBrandScope";
+import { hasPermission } from "../services/permissions";
+import { DESIGN_OVERRIDE_PERMISSION, amendmentNeedsApproval, amendmentState } from "../services/renovation/designAmendments";
 
 type Ctx = Context<{ Bindings: Env }>;
 const app = new Hono<{ Bindings: Env }>();
@@ -824,7 +826,7 @@ app.post("/:id/site-measures/:recordId/files", requirePermission("projects.write
   if (video) {
     size = Number(c.req.header("content-length") ?? NaN);
     if (!Number.isFinite(size) || size <= 0 || !c.req.raw.body) return c.json({ error: "no_length", message: "The video arrived without its size. Try again." }, 411);
-    if (size > MEDIA_VIDEO_MAX_BYTES) return c.json({ error: "too_large", message: `A video can be up to ${MEDIA_VIDEO_MAX_BYTES / 1024 / 1024} MB.` }, 413);
+    if (size > MEDIA_VIDEO_SINGLE_MAX_BYTES) return c.json({ error: "too_large", message: `A video can be up to ${MEDIA_VIDEO_SINGLE_MAX_BYTES / 1024 / 1024} MB.` }, 413);
     await c.env.POD_BUCKET.put(key, c.req.raw.body, { httpMetadata: { contentType: type } });
   } else {
     const buf = await c.req.arrayBuffer();
@@ -1002,6 +1004,10 @@ app.post("/:id/design-notes", requirePermission("projects.write"), async (c) => 
   if (!v.ok) return c.json(v, 400);
   const n = v.value;
   if (await peopleRefusal(c, co, [n.requestedByPersonId])) return c.json({ error: "person_not_found", message: "Pick the person from the list." }, 400);
+  const state = await amendmentState(db(c), id, n.kind);
+  if (amendmentNeedsApproval(state.open, state.total) && !hasPermission(c.get("user").permissions_set, DESIGN_OVERRIDE_PERMISSION)) {
+    return c.json({ error: "approval_needed", message: "An amendment is still open or this stage has 3 already. Send a request for approval instead." }, 409);
+  }
   const row = await db(c).prepare(
     `INSERT INTO project_design_notes (project_id, company_id, kind, noted_on, requested_by_person_id, requested_by_text, note, created_by)
      VALUES (?, ?, ?, ?::date, ?, ?, ?, ?) RETURNING id::int AS id`,

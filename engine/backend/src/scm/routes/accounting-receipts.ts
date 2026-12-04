@@ -9,9 +9,9 @@
 // invoice issues and the project limit counts it (acc/receipt-confirm.ts).
 // ----------------------------------------------------------------------------
 
-import { hasHouzsPerm } from '../lib/houzs-perms';
+import { canReadBooks, hasHouzsPerm } from '../lib/houzs-perms';
 import { requireActiveCompanyId } from '../lib/companyScope';
-import { confirmBankRefusal, confirmBanks, ensureReceiptForPayment, formaliseReceipt, loadReceiptParties, withReceiptParty } from '../../acc/receipts';
+import { confirmBankRefusal, confirmBanks, ensureReceiptForPayment, formaliseReceipt, loadReceiptParties, withApprovalCodes, withReceiptParty } from '../../acc/receipts';
 import { bankChangeRefusal, nextInstalmentOffer, postConfirmedPayment, soOfPayment } from '../../acc/receipt-confirm';
 import { resolveRoles } from '../../acc/rules';
 import { linkReceiptInvoiceBestEffort } from '../../acc/receipt-invoice';
@@ -19,6 +19,7 @@ import { companyCodeById } from '../lib/doc-no';
 import { paginateAll } from '../lib/paginate-all';
 import { monthRange } from './accounting-receipts-check';
 import { fmtSen } from '../shared/format';
+import { withInstalments } from '../../acc/receipt-for';
 
 /* Receipts are a sales-side paper: the writer key covers recording payments,
    so it covers seeing and printing the receipt for one. */
@@ -33,7 +34,7 @@ const requireConfirmPerm = (c: any): boolean => hasHouzsPerm(c, 'scm.payment_vou
    payment day falls in it, oldest first, so the month reads whole beside its
    check (accounting-receipts-check.ts). */
 export const receiptsList = async (c: any): Promise<Response> => {
-  if (!requirePerm(c)) return c.json({ error: "You don't have permission to see receipts." }, 403);
+  if (!(canReadBooks(c) || hasHouzsPerm(c, 'scm.sales_order.write'))) return c.json({ error: "You don't have permission to see receipts." }, 403);
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
   const sb = c.get('supabase');
@@ -52,7 +53,7 @@ export const receiptsList = async (c: any): Promise<Response> => {
   /* Each row carries its customer's name, phone, address, order and brand for the print (ported from Houzs, 2026-11-09). */
   const withParties = async (rows: Array<Record<string, unknown>>) => {
     const parties = await loadReceiptParties(sb, co.companyId, rows);
-    return rows.map((r) => withReceiptParty(r, parties));
+    return withInstalments(c.env, sb, co.companyId, await withApprovalCodes(sb, co.companyId, rows.map((r) => withReceiptParty(r, parties))));
   };
   if (range) {
     const read = (cols: string) => paginateAll<Record<string, unknown>>((from, to) => scoped(sb.from('acc_official_receipts').select(cols)
@@ -95,7 +96,8 @@ export const receiptEnsure = async (c: any): Promise<Response> => {
   const { data: row, error: rowErr } = await sb.from('acc_official_receipts').select('*').eq('id', r.id).maybeSingle();
   if (rowErr || !row) return c.json({ error: 'ensure_failed', reason: rowErr?.message ?? 'receipt vanished after ensure' }, 500);
   /* RECEIVED FROM on the print: the order's phone and address, its name where the receipt has none, its brand. */
-  return c.json({ receipt: withReceiptParty(row as Record<string, unknown>, await loadReceiptParties(sb, co.companyId, [row as Record<string, unknown>])) });
+  const withParty = withReceiptParty(row as Record<string, unknown>, await loadReceiptParties(sb, co.companyId, [row as Record<string, unknown>]));
+  return c.json({ receipt: (await withInstalments(c.env, sb, co.companyId, await withApprovalCodes(sb, co.companyId, [withParty])))[0] });
 };
 
 /* ── GET /accounting/receipts/banks ─────────────────────────────────────────

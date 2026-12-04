@@ -33,7 +33,10 @@ function realColumns(): Set<string> {
     for (const f of readdirSync(migDir)) {
       if (!f.endsWith('.sql')) continue;
       const sql = readFileSync(path.join(migDir, f), 'utf8');
-      for (const m of sql.matchAll(/alter\s+table\s+(?:(?:scm|"scm")\.)?"?mfg_sales_orders"?\s+add\s+column\s+(?:if\s+not\s+exists\s+)?"?([a-z_][a-z0-9_]*)"?/gi)) cols.add(m[1]!);
+      /* Every column of the statement: one ALTER may add several (0112: building, unit_no, ...). */
+      for (const st of sql.matchAll(/alter\s+table\s+(?:(?:scm|"scm")\.)?"?mfg_sales_orders"?\s+([^;]*)/gi)) {
+        for (const m of st[1]!.matchAll(/add\s+column\s+(?:if\s+not\s+exists\s+)?"?([a-z_][a-z0-9_]*)"?/gi)) cols.add(m[1]!);
+      }
     }
   }
   return cols;

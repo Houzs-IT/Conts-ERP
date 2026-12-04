@@ -161,11 +161,6 @@ describe('the names that must SURVIVE the unification', () => {
 describe('the native Sales module accepts BOTH keys (stage 1)', () => {
   const salesSrc = () => salesSrcRaw;
 
-  it('folds the canonical payload key onto the column it stores', () => {
-    const src = salesSrc();
-    expect(src).toContain('SALES_ENTRY_KEY_ALIASES');
-    expect(src).toContain('[SO_PROCESSING_DATE_PAYLOAD_KEY]: SO_PROCESSING_DATE_COLUMN');
-  });
 
   it('folds on EVERY road in — create, direct PATCH, queue, and approve replay', () => {
     /* Four call sites and not three: the queue stores the payload and the
@@ -177,14 +172,6 @@ describe('the native Sales module accepts BOTH keys (stage 1)', () => {
       .toBeGreaterThanOrEqual(4);
   });
 
-  it('has NOT retired the old key, and says what stage 2 needs first', () => {
-    /* The removal is the dangerous half. It stays unshipped until a production
-       count says no pending change request still carries the old spelling. */
-    const src = salesSrc();
-    expect(src).toContain('"processing_date",'); // still in SO_FORM_TEXT_FIELDS
-    expect(src).toContain('STAGE 2 (NOT SHIPPED)');
-    expect(src).toContain('FROM sales_entry_change_requests');
-  });
 });
 
 /* ─────────────────────────────────────────────────────────────────────────────

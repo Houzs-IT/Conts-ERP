@@ -13,7 +13,8 @@
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { supabaseAuth } from '../middleware/auth';
-import { canViewAllSales, hasHouzsPerm } from '../lib/houzs-perms';
+import { canViewAllSales, canViewScmProductCost, hasHouzsPerm } from '../lib/houzs-perms';
+import { keepLineCosts, previousLines, stripLineCosts } from '../lib/renovation-cost-guard';
 import { soDocOutOfScope } from '../lib/salesScope';
 import { activeCompanyId, companyDocPrefix } from '../lib/companyScope';
 import type { Env, Variables } from '../env';
@@ -30,8 +31,8 @@ import { recomputeSiPaid } from '../lib/si-order-deposit';
 import { approveVo, createVoWithEdits, listPoFlags, quickVo, readVo, resolvePoFlag, saveVo, saveVoEdits, setVoStatus, type QuickLineEdit, type QuickLineAdd } from '../lib/renovation-vo';
 import { voucherForPoPayment } from '../lib/renovation-po-voucher';
 import { applyDefaultPoSchedule, readPoSchedule, recordPoPayment, releasePoInstalment, savePoSchedule, takeBackPoPayment } from '../lib/renovation-po-schedule';
-import { applyTermsToContract, listBrandProfiles, listTermTemplates, saveBrandProfile, saveTermTemplate } from '../lib/renovation-terms';
-import { normaliseHeader, normaliseInstalments, normalisePoSchedule, normaliseSections, PRINT_FORMATS } from '../lib/renovation-validate';
+import { applyTermsToContract, listBrandProfiles, listTermTemplates, saveBrandProfile, saveTermTemplate, setContractInstalments } from '../lib/renovation-terms';
+import { normaliseHeader, normaliseInstalments, normalisePoSchedule, normaliseSections, PRINT_FORMATS, type NormSection } from '../lib/renovation-validate';
 import { onRenovationSoLinesChanged } from '../lib/renovation-hooks';
 import { postSiRevenue } from '../lib/post-si-revenue';
 import { cancelGate, contractPostingState, postContractCancel, postContractChange } from '../../acc/reno-ledger';
@@ -104,6 +105,15 @@ export function handle(perm: string | null, fn: (c: C, ctx: { sqlRead: RenoDb; t
   };
 }
 
+/* A document answer for this caller: lines without their cost and supplier unless they may see product cost
+   (lib/renovation-cost-guard.ts). */
+const docOut = <T>(c: C, value: T): T => (canViewScmProductCost(c) ? value : stripLineCosts(value));
+/* Sections as the caller saved them, with cost and supplier from the database unless they may see product cost. */
+const docIn = async (c: C, db: RenoDb, sections: NormSection[] | undefined, before?: () => Promise<unknown>): Promise<NormSection[] | undefined> =>
+  sections === undefined || canViewScmProductCost(c)
+    ? sections
+    : keepLineCosts(db, sections, actorOf(c).companyId, before ? previousLines(await before()) : []);
+
 /* ── Quotations ─────────────────────────────────────────────────────────── */
 
 renovation.get('/quotations', handle(null, async (c, { sqlRead }) => {
@@ -119,17 +129,17 @@ renovation.get('/quotations', handle(null, async (c, { sqlRead }) => {
 renovation.post('/quotations', handle(PERM.quote, async (c, { tx, sqlRead }) => {
   const b = await json(c);
   const header = need(normaliseHeader(b.header));
-  const sections = b.sections !== undefined ? need(normaliseSections(b.sections, 'doc', await loadUomsSql(sqlRead))) : undefined;
+  const sections = await docIn(c, sqlRead, b.sections !== undefined ? need(normaliseSections(b.sections, 'doc', await loadUomsSql(sqlRead))) : undefined);
   const instalments = b.instalments !== undefined ? need(normaliseInstalments(b.instalments)) : undefined;
   const out = await tx((db) => createQuotation(db, actorOf(c), {
     projectId: b.projectId == null || b.projectId === '' ? null : intParam(b.projectId, 'projectId'), brandId: b.brandId ?? header.brandId ?? null, templateId: b.templateId ?? null, header, sections, instalments,
   }));
-  return c.json(out, 201);
+  return c.json(docOut(c, out), 201);
 }));
 
 renovation.get('/quotations/:id', handle(null, async (c, { sqlRead }) => {
   const rev = c.req.query('rev');
-  return c.json(await getQuotation(sqlRead, param(c, 'id'), actorOf(c).companyId, rev ? intParam(rev, 'rev') : undefined));
+  return c.json(docOut(c, await getQuotation(sqlRead, param(c, 'id'), actorOf(c).companyId, rev ? intParam(rev, 'rev') : undefined)));
 }));
 
 renovation.put('/quotations/:id', handle(PERM.quote, async (c, { tx, sqlRead }) => {
@@ -138,10 +148,11 @@ renovation.put('/quotations/:id', handle(PERM.quote, async (c, { tx, sqlRead }) 
     version: intParam(b.version, 'version'),
     projectId: b.projectId === undefined ? undefined : b.projectId == null || b.projectId === '' ? null : intParam(b.projectId, 'projectId'),
     header: b.header !== undefined ? need(normaliseHeader(b.header)) : undefined,
-    sections: b.sections !== undefined ? need(normaliseSections(b.sections, 'doc', await loadUomsSql(sqlRead))) : undefined,
+    sections: await docIn(c, sqlRead, b.sections !== undefined ? need(normaliseSections(b.sections, 'doc', await loadUomsSql(sqlRead))) : undefined,
+      () => getQuotation(sqlRead, param(c, 'id'), actorOf(c).companyId)),
     instalments: b.instalments !== undefined ? need(normaliseInstalments(b.instalments)) : undefined,
   };
-  return c.json(await tx((db) => saveRevision(db, actorOf(c), param(c, 'id'), body)));
+  return c.json(docOut(c, await tx((db) => saveRevision(db, actorOf(c), param(c, 'id'), body))));
 }));
 
 renovation.post('/quotations/:id/revisions', handle(PERM.quote, async (c, { tx }) => {
@@ -217,7 +228,7 @@ renovation.post('/quotations/:id/save-as-template', handle(PERM.quote, async (c,
 renovation.get('/templates', handle(null, async (c, { sqlRead }) =>
   c.json({ templates: await listTemplates(sqlRead, actorOf(c).companyId, c.req.query('all') === '1') })));
 
-renovation.get('/templates/:id', handle(null, async (c, { sqlRead }) => c.json(await getTemplate(sqlRead, param(c, 'id'), actorOf(c).companyId))));
+renovation.get('/templates/:id', handle(null, async (c, { sqlRead }) => c.json(docOut(c, await getTemplate(sqlRead, param(c, 'id'), actorOf(c).companyId)))));
 
 const templateFields = (b: Record<string, any>, uoms: readonly UomDef[]) => ({
   name: b.name, brandId: b.brandId, description: b.description, printFormat: b.printFormat && (PRINT_FORMATS as readonly string[]).includes(b.printFormat) ? b.printFormat : undefined,
@@ -229,12 +240,14 @@ const templateFields = (b: Record<string, any>, uoms: readonly UomDef[]) => ({
 renovation.post('/templates', handle(PERM.quote, async (c, { tx, sqlRead }) => {
   const b = await json(c);
   const fields = templateFields(b, await loadUomsSql(sqlRead));
-  return c.json(await tx((db) => createTemplate(db, actorOf(c), fields)), 201);
+  fields.sections = await docIn(c, sqlRead, fields.sections);
+  return c.json(docOut(c, await tx((db) => createTemplate(db, actorOf(c), fields))), 201);
 }));
 
 renovation.put('/templates/:id', handle(PERM.quote, async (c, { tx, sqlRead }) => {
   const b = await json(c);
   const fields = templateFields(b, await loadUomsSql(sqlRead));
+  fields.sections = await docIn(c, sqlRead, fields.sections, () => getTemplate(sqlRead, param(c, 'id'), actorOf(c).companyId));
   await tx((db) => saveTemplate(db, actorOf(c), param(c, 'id'), fields));
   return c.json({ ok: true });
 }));
@@ -268,6 +281,7 @@ renovation.put('/brands/:brandId', handle(PERM.terms, async (c, { tx }) => {
 
 renovation.get('/lookups/products', handle(null, async (c, { sqlRead }) => {
   const q = (c.req.query('q') ?? '').trim();
+  const seesCost = canViewScmProductCost(c);
   const rows = await sqlRead.q(
     `select p.code, p.name, p.category::text as category, to_jsonb(p) ->> 'sub_category' as sub_category, to_jsonb(p) ->> 'uom' as uom,
             p.cost_price_sen,
@@ -290,8 +304,8 @@ renovation.get('/lookups/products', handle(null, async (c, { sqlRead }) => {
   return c.json({
     products: rows.map((r) => ({
       code: r.code, name: r.name, category: r.category, group: categoryGroupOf(r.category), subCategory: r.sub_category, uom: r.uom,
-      costSen: Number(r.binding_cost_sen ?? r.cost_price_sen ?? 0), sellPriceSen: Number(r.sell_price_sen ?? 0),
-      supplierId: r.supplier_id, supplierName: r.supplier_name,
+      costSen: seesCost ? Number(r.binding_cost_sen ?? r.cost_price_sen ?? 0) : 0, sellPriceSen: Number(r.sell_price_sen ?? 0),
+      supplierId: seesCost ? r.supplier_id : null, supplierName: seesCost ? r.supplier_name : null,
     })),
   });
 }));
@@ -316,14 +330,18 @@ renovation.get('/sales-orders/:docNo', handle(null, async (c, { sqlRead }) => {
   const docNo = param(c, 'docNo');
   const companyId = actorOf(c).companyId;
   const contract = await readContract(sqlRead, docNo, companyId);
-  return c.json({ ...contract, billing: await billingView(sqlRead, docNo, companyId) });
+  return c.json(docOut(c, { ...contract, billing: await billingView(sqlRead, docNo, companyId) }));
 }));
 
 renovation.patch('/sales-orders/:docNo', handle(PERM.quote, async (c, { tx }) => {
   const b = await json(c);
   const header = b.header !== undefined ? need(normaliseHeader(b.header)) : undefined;
   return c.json(await tx((db) => patchContract(db, actorOf(c), param(c, 'docNo'), {
-    version: intParam(b.version, 'version'), header, sections: Array.isArray(b.sections) ? b.sections : undefined, lines: Array.isArray(b.lines) ? b.lines : undefined,
+    version: intParam(b.version, 'version'), header, sections: Array.isArray(b.sections) ? b.sections : undefined,
+    /* Cost and supplier are left as stored when the caller may not see product cost. */
+    lines: Array.isArray(b.lines)
+      ? (canViewScmProductCost(c) ? b.lines : b.lines.map(({ supplierId: _s, unitCostSen: _u, ...rest }: Record<string, unknown>) => rest))
+      : undefined,
   })));
 }));
 
@@ -397,7 +415,8 @@ async function postNoteAfterCommit(c: C, actor: RenoActor, creditNoteId: string)
   }
 }
 
-renovation.get('/sales-orders/:docNo/po-split', handle(null, async (c, { sqlRead }) =>
+/* The PO split preview prices each PO at cost: only for whoever raises the POs (owner, 27 Nov 2026: sales see no costs). */
+renovation.get('/sales-orders/:docNo/po-split', handle(PERM.poSplit, async (c, { sqlRead }) =>
   c.json(await previewPoSplit(sqlRead, param(c, 'docNo'), actorOf(c).companyId))));
 
 renovation.post('/sales-orders/:docNo/po-split', handle(PERM.poSplit, async (c, { tx }) => {
@@ -442,19 +461,29 @@ renovation.post('/sales-orders/:docNo/instalments/terms', handle(PERM.terms, asy
     salesperson, chew 21 Nov 2026) only an order in the caller's sales scope: their own, their downline's, one shared
     with them or open to all (the rule every sales-order read follows, lib/salesScope). An order out of scope answers
     as one that does not exist. */
-async function billRefusal(c: C, docNo: string): Promise<Response | null> {
-  if (hasHouzsPerm(c, PERM.bill)) return null;
-  if (!hasHouzsPerm(c, PERM.billOwn)) return c.json({ error: 'forbidden', message: `You need the "${PERM.bill}" permission for this.` }, 403);
+async function scopedRefusal(c: C, docNo: string, allPerm: string, ownPerm: string, verb: string): Promise<Response | null> {
+  if (hasHouzsPerm(c, allPerm)) return null;
+  if (!hasHouzsPerm(c, ownPerm)) return c.json({ error: 'forbidden', message: `You need the "${allPerm}" permission for this.` }, 403);
   const sb = c.get('supabase');
   const { data, error } = await sb.from('mfg_sales_orders').select('salesperson_id, access_staff_ids, open_to_all')
     .eq('doc_no', docNo).eq('company_id', actorOf(c).companyId).maybeSingle();
-  if (error) return c.json({ error: 'load_failed', message: 'The sales order could not be read; nothing was billed. Please try again.' }, 500);
+  if (error) return c.json({ error: 'load_failed', message: `The sales order could not be read; nothing was ${verb}. Please try again.` }, 500);
   const so = data as { salesperson_id?: string | null; access_staff_ids?: string[] | null; open_to_all?: boolean | null } | null;
   const out = !so || await soDocOutOfScope(sb, c.env, c.get('houzsUser')?.id, canViewAllSales(c), {
     salespersonId: so.salesperson_id, accessStaffIds: so.access_staff_ids, openToAll: so.open_to_all,
   });
   return out ? c.json({ error: 'so_not_found', message: `Sales order ${docNo} does not exist.` }, 404) : null;
 }
+
+const billRefusal = (c: C, docNo: string) => scopedRefusal(c, docNo, PERM.bill, PERM.billOwn, 'billed');
+
+renovation.put('/sales-orders/:docNo/instalments', handle(null, async (c, { tx }) => {
+  const refused = await scopedRefusal(c, param(c, 'docNo'), PERM.terms, PERM.quote, 'changed');
+  if (refused) return refused;
+  const requestBody = await json(c);
+  const rows = need(normaliseInstalments(requestBody.instalments));
+  return c.json(await tx((db) => setContractInstalments(db, actorOf(c), param(c, 'docNo'), rows, hasHouzsPerm(c, PERM.terms))));
+}));
 
 renovation.post('/sales-orders/:docNo/instalments/:id/bill', handle(null, async (c, { tx }) => {
   const refused = await billRefusal(c, param(c, 'docNo'));
@@ -493,24 +522,28 @@ renovation.post('/sales-orders/:docNo/variation-orders', handle(PERM.quote, asyn
   return c.json(await tx((db) => createVoWithEdits(db, actorOf(c), param(c, 'docNo'), s.data)), 201);
 }));
 
-renovation.get('/variation-orders/:id', handle(null, async (c, { sqlRead }) => c.json(await readVo(sqlRead, param(c, 'id'), actorOf(c).companyId))));
+renovation.get('/variation-orders/:id', handle(null, async (c, { sqlRead }) => c.json(docOut(c, await readVo(sqlRead, param(c, 'id'), actorOf(c).companyId)))));
 
 renovation.put('/variation-orders/:id', handle(PERM.quote, async (c, { tx, sqlRead }) => {
   const b = await json(c);
   const uoms = await loadUomsSql(sqlRead);
-  return c.json(await tx((db) => saveVo(db, actorOf(c), param(c, 'id'), {
+  const sections = await docIn(c, sqlRead, b.sections !== undefined ? need(normaliseSections(b.sections, 'vo', uoms)) : undefined,
+    () => readVo(sqlRead, param(c, 'id'), actorOf(c).companyId));
+  return c.json(docOut(c, await tx((db) => saveVo(db, actorOf(c), param(c, 'id'), {
     version: intParam(b.version, 'version'), title: typeof b.title === 'string' ? b.title : undefined, docDate: b.docDate ?? undefined,
-    sections: b.sections !== undefined ? need(normaliseSections(b.sections, 'vo', uoms)) : undefined,
-  })));
+    sections,
+  }))));
 }));
 
 const lineEditSchema = z.object({
-  soItemId: z.string().uuid(), qty: z.number().int().min(1).optional(), itemCode: z.string().max(80).optional(), unitPriceSen: z.number().int().min(0).optional(),
+  soItemId: z.string().uuid(), qty: z.number().int().min(1).optional(), measure: z.number().positive().max(1_000_000).nullable().optional(),
+  itemCode: z.string().max(80).optional(), unitPriceSen: z.number().int().min(0).optional(),
   remove: z.boolean().optional(), variants: z.record(z.string(), z.unknown()).optional(), remark: z.string().max(500).optional(),
   label: z.string().max(300).optional(),
 });
 const lineAddSchema = z.object({
-  room: z.string().max(120), itemCode: z.string().min(1).max(80), qty: z.number().int().min(1), unitPriceSen: z.number().int().min(0),
+  room: z.string().max(120), itemCode: z.string().min(1).max(80), qty: z.number().int().min(1), measure: z.number().positive().max(1_000_000).nullable().optional(),
+  unitPriceSen: z.number().int().min(0),
   variants: z.record(z.string(), z.unknown()).optional(), remark: z.string().max(500).optional(), fromPackageId: z.string().uuid().nullable().optional(),
   label: z.string().max(300).optional(),
 });

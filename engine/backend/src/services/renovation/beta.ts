@@ -102,12 +102,13 @@ export function defectMoveRefusal(move: DefectMove, flags: DefectFlags): { error
   return null;
 }
 
-export interface DesignSentInput { sentOn: string; dueOn: string }
+export interface DesignSentInput { sentOn: string; dueOn: string | null }
 
 /** `today` is the Malaysian day (todayMyt): a record cannot be dated after it. */
 export function cleanDesignSent(b: Json, today: string): BetaRefusal<DesignSentInput> {
   if (!isIsoDay(b.sentOn)) return no("date_invalid", "Give the day it was sent as YYYY-MM-DD.");
   if (b.sentOn > today) return no("date_in_future", "The sent day cannot be in the future.");
+  if (b.dueOn == null || b.dueOn === "") return { ok: true, value: { sentOn: b.sentOn, dueOn: null } };
   if (!isIsoDay(b.dueOn)) return no("date_invalid", "Give the day the answer is due as YYYY-MM-DD.");
   if (b.dueOn < b.sentOn) return no("due_before_sent", "The answer cannot be due before the day it was sent.");
   return { ok: true, value: { sentOn: b.sentOn, dueOn: b.dueOn } };
@@ -214,7 +215,11 @@ export function paymentsOf(view: BillingView | null, so?: { docNo: string; total
   const invoiceHeldSen = Math.max(0, view.receivedSen - view.orderPaidSen - bglExtra);
   /* A contract credit note lowered the order total, so it fills the instalments too; without it they add up to more
      than the order (click sweep F6b, 21 Nov 2026). */
-  let pool = Math.max(0, (so ? confirmedSen : view.orderPaidSen) - bglOnOrder) + (Number.isFinite(view.creditedSen) ? Math.max(0, view.creditedSen) : 0);
+  /* What AutoCount collected beyond the instalments its invoicing covers (all of it on a contract AutoCount never
+     invoiced: chew, 30 Nov 2026, ASTRUM R-16-22) fills the instalments in order, as money on the order does. */
+  const bglHeld = view.instalments.reduce((s, i) => s + (!i.bill && i.billedBeforeGoLive === true ? Math.max(0, Number(i.paidBeforeGoLiveSen) || 0) : 0), 0);
+  const bglLeft = Math.max(0, bglExtra - bglHeld);
+  let pool = Math.max(0, (so ? confirmedSen : view.orderPaidSen) - bglOnOrder) + bglLeft + (Number.isFinite(view.creditedSen) ? Math.max(0, view.creditedSen) : 0);
   let waitingPool = so ? receipts.filter((r) => r.confirmed === false).reduce((s, r) => s + r.amountSen, 0) : view.orderWaitingSen;
   const waitingTotalSen = view.waitingSen - view.orderWaitingSen + waitingPool;
   let seen = bglOnOrder;

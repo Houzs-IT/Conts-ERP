@@ -1,4 +1,5 @@
-import { lineAmounts } from '../../vendor/shared/renovation-money';
+import { lineAmounts, roundDiv } from '../../vendor/shared/renovation-money';
+import { isMeasuredUom } from '../../vendor/scm/lib/so-line-measure';
 import type { DocLine, DocSection, LineSpec, VoEdits, VoLineAdd, VoLineEdit } from '../../lib/renovation/api';
 
 // `gone`: an edit to a contract line another VO already took out; it can only be undone.
@@ -18,7 +19,10 @@ export interface RoomRow {
   oldQty: number | null;
   unitPriceSen: number;
   oldPriceSen: number | null;
+  /* The qty shown is a size (20.5 FT), and the price is per unit of it. */
   measured: boolean;
+  /* The SKU sells by length or area, so its qty may be a decimal (owner, 2 Dec 2026). */
+  sizable: boolean;
   amountSen: number;
   deltaSen: number;
   spec: LineSpec | null;
@@ -39,10 +43,15 @@ const netOf = (l: Pick<DocLine, 'kind' | 'qty' | 'measureMilli' | 'measureUom' |
   lineAmounts({ kind: l.kind, qty: l.qty, measureMilli: l.measureMilli ?? null, measureUom: l.measureUom, uom: l.uom, unitPriceSen: l.unitPriceSen, discountBp: l.discountBp, amountOverrideSen: l.amountOverrideSen, isFoc: l.isFoc }).netSen;
 
 export function editableLines(sections: DocSection[]): Array<{ room: string; line: DocLine; soItemId: string }> {
-  return sections.flatMap((section) => (section.lumpSumSen !== null ? [] : section.lines.flatMap((line) => (
+  const lines = sections.flatMap((section) => (section.lumpSumSen !== null ? [] : section.lines.flatMap((line) => (
     (line.kind === 'ITEM' || line.kind === 'CHILD') && line.soItemId && !line.omittedByVoId && !line.soItemCancelled
       ? [{ room: line.room.trim() || section.heading.trim() || NEW_ROOM_FALLBACK, line, soItemId: line.soItemId }]
       : []))));
+  /* In the sales order's own line order, as Edit SO shows it: each approved VO adds a section of its own, so section
+     order alone would keep a VO's lines below the rest whatever order they were dragged to (owner, 1 Dec 2026). */
+  return lines.map((x, i) => ({ x, i }))
+    .sort((a, b) => (a.x.line.soLineNo ?? Number.MAX_SAFE_INTEGER) - (b.x.line.soLineNo ?? Number.MAX_SAFE_INTEGER) || a.i - b.i)
+    .map(({ x }) => x);
 }
 
 // Lines reach the editor only through editableLines, so each has its SO line.
@@ -63,39 +72,46 @@ function rowOf(line: DocLine, soItemId: string, edit: VoLineEdit | undefined, sp
   const remark = e?.remark !== undefined ? e.remark : spec?.remark ?? null;
   const optionsChanged = e?.variants !== undefined && !sameOptions(e.variants, spec?.variants ?? {});
   const remarkChanged = e?.remark !== undefined && e.remark.trim() !== (spec?.remark ?? '').trim();
+  const lineSize = line.measureMilli != null ? line.measureMilli / 1000 : null;
+  const measuredNow = e?.measure !== undefined ? e.measure !== null : lineSize !== null;
   const base = {
     key: soItemId, line, soItemId, addIndex: null, oldSku: null, oldName: null, oldQty: null, oldPriceSen: null,
-    measured: line.measureMilli != null, spec, variants, optionsChanged, remark, oldRemark: remarkChanged ? spec?.remark ?? null : null,
+    measured: measuredNow, sizable: lineSize !== null || isMeasuredUom(line.measureUom ?? line.uom),
+    spec, variants, optionsChanged, remark, oldRemark: remarkChanged ? spec?.remark ?? null : null,
   };
+  const shownWas = lineSize ?? line.qty;
   if (e?.remove) {
-    return { ...base, kind: 'removed', sku: line.itemCode, name: line.description, qty: line.qty, unitPriceSen: line.unitPriceSen, amountSen: oldNet, deltaSen: -oldNet };
+    return { ...base, kind: 'removed', sku: line.itemCode, name: line.description, qty: shownWas, unitPriceSen: line.unitPriceSen, amountSen: oldNet, deltaSen: -oldNet };
   }
   const newCode = e?.itemCode !== undefined && e.itemCode !== line.itemCode ? e.itemCode : null;
   const swapped = newCode !== null;
-  const qty = e?.qty ?? line.qty;
+  const size = measuredNow ? (e?.measure ?? lineSize ?? 0) : null;
+  const qty = size ?? e?.qty ?? line.qty;
   const price = e?.unitPriceSen ?? line.unitPriceSen;
-  const moved = swapped || qty !== line.qty || price !== line.unitPriceSen;
+  const moved = swapped || qty !== shownWas || (size !== null) !== (lineSize !== null) || price !== line.unitPriceSen;
   if (!moved && (optionsChanged || remarkChanged)) {
     return { ...base, kind: 'changed', sku: line.itemCode, name: line.description, qty, unitPriceSen: price, amountSen: oldNet, deltaSen: 0 };
   }
   if (!moved) {
     return { ...base, kind: 'same', sku: line.itemCode, name: line.description, qty, unitPriceSen: price, amountSen: oldNet, deltaSen: 0 };
   }
-  const newNet = netOf({ ...line, qty, unitPriceSen: price, amountOverrideSen: null });
+  const newNet = netOf({ ...line, qty: size !== null ? 1 : qty, measureMilli: size !== null ? Math.round(size * 1000) : null, unitPriceSen: price, amountOverrideSen: null });
   return {
     ...base, kind: 'changed',
     sku: newCode ?? line.itemCode, oldSku: swapped ? line.itemCode : null,
     name: newCode !== null ? e?.label || newCode : line.description, oldName: swapped ? line.description : null,
-    qty, oldQty: qty !== line.qty ? line.qty : null, unitPriceSen: price, oldPriceSen: price !== line.unitPriceSen ? line.unitPriceSen : null,
+    qty, oldQty: qty !== shownWas ? shownWas : null, unitPriceSen: price, oldPriceSen: price !== line.unitPriceSen ? line.unitPriceSen : null,
     amountSen: newNet, deltaSen: newNet - oldNet,
   };
 }
 
 function addRow(a: VoLineAdd, i: number): RoomRow {
-  const amt = a.qty * a.unitPriceSen;
+  const sized = a.measure != null;
+  const amt = sized ? roundDiv(Math.round(Number(a.measure) * 1000) * a.unitPriceSen, 1000) : a.qty * a.unitPriceSen;
   return {
     key: `add-${i}`, kind: 'added', line: null, soItemId: null, addIndex: i, sku: a.itemCode, oldSku: null, name: a.label || a.itemCode, oldName: null,
-    qty: a.qty, oldQty: null, unitPriceSen: a.unitPriceSen, oldPriceSen: null, measured: false, amountSen: amt, deltaSen: amt,
+    qty: sized ? Number(a.measure) : a.qty, oldQty: null, unitPriceSen: a.unitPriceSen, oldPriceSen: null, measured: sized, sizable: isMeasuredUom(a.uom),
+    amountSen: amt, deltaSen: amt,
     spec: null, variants: {}, optionsChanged: false, remark: a.remark ?? null, oldRemark: null,
   };
 }
@@ -112,7 +128,7 @@ export function roomsOf(sections: DocSection[], edits: VoEdits, specs: Record<st
     put(GONE_ROOM, {
       key: `gone-${e.soItemId}`, kind: 'gone', line: null, soItemId: e.soItemId, addIndex: null, sku: e.itemCode ?? null, oldSku: null,
       name: e.label || 'A line another VO has changed or removed', oldName: null, qty: e.qty ?? 0, oldQty: null, unitPriceSen: e.unitPriceSen ?? 0,
-      oldPriceSen: null, measured: false, amountSen: 0, deltaSen: 0, spec: null, variants: {}, optionsChanged: false, remark: null, oldRemark: null,
+      oldPriceSen: null, measured: false, sizable: false, amountSen: 0, deltaSen: 0, spec: null, variants: {}, optionsChanged: false, remark: null, oldRemark: null,
     });
   }
   return [...rooms].map(([name, rows]) => ({ name, rows, deltaSen: rows.reduce((t, r) => t + r.deltaSen, 0) }));
@@ -136,6 +152,12 @@ function settle(edits: VoEdits, line: DocLine, e: VoLineEdit, spec?: LineSpec | 
   const out: VoLineEdit = { soItemId: e.soItemId };
   if (e.itemCode !== undefined && e.itemCode !== line.itemCode) { out.itemCode = e.itemCode; if (e.label) out.label = e.label; }
   if (e.qty !== undefined && e.qty !== line.qty) out.qty = e.qty;
+  /* A size only when it differs from the line's own; a size replaces the qty (the line is then one piece). */
+  if (e.measure !== undefined) {
+    const lineSize = line.measureMilli != null ? line.measureMilli / 1000 : null;
+    if (e.measure !== lineSize) out.measure = e.measure;
+    if (typeof out.measure === 'number') delete out.qty;
+  }
   if (e.unitPriceSen !== undefined && e.unitPriceSen !== line.unitPriceSen) out.unitPriceSen = e.unitPriceSen;
   // Without the line's spec, options and remark already on the edit are kept as they are.
   if (e.variants !== undefined && !(spec && sameOptions(e.variants, spec.variants))) out.variants = e.variants;
@@ -166,8 +188,18 @@ const editOf = (edits: VoEdits, line: DocLine): VoLineEdit => {
 };
 
 export function setLineQty(edits: VoEdits, line: DocLine, qty: number): VoEdits {
-  if (qty < 1) return removeLine(edits, line);
-  return settle(edits, line, { ...editOf(edits, line), qty: Math.trunc(qty) });
+  if (!(qty > 0)) return removeLine(edits, line);
+  const e = editOf(edits, line);
+  const lineSize = line.measureMilli != null ? line.measureMilli / 1000 : null;
+  /* A decimal on a SKU sold by length or area is a size (20.5 FT); a whole number is a count, which on a measured line
+     turns it back into one unless it is the same size as before (owner, 2 Dec 2026). */
+  if (!Number.isInteger(qty) && (lineSize !== null || isMeasuredUom(line.measureUom ?? line.uom))) {
+    return settle(edits, line, { ...e, qty: undefined, measure: Math.round(qty * 1000) / 1000 });
+  }
+  if (lineSize !== null) {
+    return settle(edits, line, qty === lineSize ? { ...e, qty: undefined, measure: undefined } : { ...e, qty: Math.trunc(qty), measure: null });
+  }
+  return settle(edits, line, { ...e, qty: Math.trunc(qty), measure: undefined });
 }
 
 export function setLinePrice(edits: VoEdits, line: DocLine, unitPriceSen: number): VoEdits {
@@ -188,13 +220,18 @@ export function undoLine(edits: VoEdits, soItemId: string): VoEdits {
   return { ...edits, lines: edits.lines.filter((x) => x.soItemId !== soItemId) };
 }
 
-export function addLine(edits: VoEdits, room: string, p: { code: string; name: string; sellPriceSen: number }, fromPackageId: string | null = null): VoEdits {
-  return { ...edits, adds: [...edits.adds, { room: room.trim() || NEW_ROOM_FALLBACK, itemCode: p.code, label: p.name, qty: 1, unitPriceSen: Math.max(0, p.sellPriceSen), fromPackageId }] };
+export function addLine(edits: VoEdits, room: string, p: { code: string; name: string; sellPriceSen: number; uom?: string | null }, fromPackageId: string | null = null): VoEdits {
+  return { ...edits, adds: [...edits.adds, { room: room.trim() || NEW_ROOM_FALLBACK, itemCode: p.code, label: p.name, qty: 1, uom: p.uom ?? null, unitPriceSen: Math.max(0, p.sellPriceSen), fromPackageId }] };
 }
 
 export function setAddQty(edits: VoEdits, i: number, qty: number): VoEdits {
   // Stops at 1: taking an added line out is dropAdd, never a minus tap.
-  return { ...edits, adds: edits.adds.map((a, j) => (j === i ? { ...a, qty: Math.max(1, Math.trunc(qty)) } : a)) };
+  return { ...edits, adds: edits.adds.map((a, j) => {
+    if (j !== i) return a;
+    /* A decimal on a SKU sold by length or area is a size: one piece of that size. */
+    if (!Number.isInteger(qty) && qty > 0 && isMeasuredUom(a.uom)) return { ...a, qty: 1, measure: Math.round(qty * 1000) / 1000 };
+    return { ...a, qty: Math.max(1, Math.trunc(qty)), measure: undefined };
+  }) };
 }
 
 export function setAddPrice(edits: VoEdits, i: number, unitPriceSen: number): VoEdits {

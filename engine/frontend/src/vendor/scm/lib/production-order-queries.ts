@@ -1,6 +1,6 @@
 // The Purchase Order hooks of suppliers-queries.ts, cloned for /production-orders (owner, 4 Nov 2026). Own query keys,
 // so nothing here refreshes or reads a real PO's cache.
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
 import { poListParams, type PoListFilterParams } from './po-list-export';
 import { writeFailed, writeFailedAs } from './mutation-error';
@@ -183,6 +183,7 @@ export type OutstandingSoItem = {
   processingDate:   string | null;
   salesLocation:    string | null;
   lineDeliveryDate: string | null;
+  remark?:          string | null;
   /* Commander 2026-05-28 — the SKU's MAIN supplier (null when unbound, i.e.
      the line can't be converted to a Production Order until it's assigned a supplier). */
   mainSupplierCode: string | null;
@@ -788,11 +789,26 @@ export function useMaterialStatus(id: string) {
     retry: retryUnlessClientError,
   });
 }
-export function useRawSkus(enabled: boolean) {
+export type RawSkuSupplier = { code: string; name: string | null; sku?: string | null };
+export type RawSkuRow = { code: string; name: string | null; uom: string | null; suppliers: RawSkuSupplier[] };
+export type RawSkuPage = { skus: RawSkuRow[]; total: number; more: boolean };
+export function useRawSkus(enabled: boolean, searchTerm = '') {
+  const term = searchTerm.trim();
   return useQuery({
-    queryKey: ['production-raw-skus'],
+    queryKey: ['production-raw-skus', term],
     enabled,
-    queryFn: () => authedFetch<{ skus: Array<{ code: string; name: string | null; uom: string | null }> }>(`/production-orders/raw-skus`).then((r) => r.skus),
+    queryFn: () => authedFetch<RawSkuPage>(`/production-orders/raw-skus?${new URLSearchParams(term ? { q: term } : {})}`),
+    placeholderData: keepPreviousData,
+    staleTime: 60_000,
+    retry: retryUnlessClientError,
+  });
+}
+export function useRawSkusByCode(codes: readonly string[]) {
+  const wanted = [...new Set(codes)].sort();
+  return useQuery({
+    queryKey: ['production-raw-skus', 'codes', wanted.join('|')],
+    enabled: wanted.length > 0,
+    queryFn: () => authedFetch<RawSkuPage>(`/production-orders/raw-skus?${new URLSearchParams(wanted.map((code) => ['codes', code]))}`).then((page) => page.skus),
     staleTime: 60_000,
     retry: retryUnlessClientError,
   });
@@ -916,7 +932,7 @@ export function useProductionHoursAction(id: string) {
 
 /** MRP's Proceed PO for raw materials. A repeat press finds nothing left to order and answers total 0. */
 export const createMaterialPos = ({ idempotencyKey, ...body }: {
-  idempotencyKey?: string; picks: Array<{ materialId: string; qty: number; supplierId: string | null }>; mode: 'combined' | 'per-so'; expectedAt?: string;
+  idempotencyKey?: string; picks: Array<{ materialId: string; qty: number; supplierId: string | null }>; mode: 'combined' | 'per-so'; expectedAt?: string; asDraft?: boolean;
 }) => authedFetch<{ total: number; created: Array<{ id: string; poNumber: string }>; alreadyOrdered?: boolean }>(
   `/production-orders/material-pos`, idempotentInit(idempotencyKey, { method: 'POST', body: JSON.stringify(body) }));
 

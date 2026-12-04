@@ -4,8 +4,8 @@
  *  stageLocks.ts. A new cost never lands in a locked month whatever writes it (the expenses trigger, migration 0303);
  *  these only say so. */
 import { type Env, one, all } from './db';
-import { monthLabel, rolledText, editedText, refusedText, movedO2Text, openMonthAfter, incomeNoticeText, quietly, costStageOf, type CostStage } from './stageLocks';
-import { closedMonthsFor, lockedMonthsFor } from './ownerLocks';
+import { monthLabel, rolledText, editedText, refusedText, movedO2Text, openMonthAfter, incomeNoticeText, quietly, costStageOf, carriesLate, type CostStage } from './stageLocks';
+import { closedMonthsFor, lockedMonthsFor, lateFromSetting } from './ownerLocks';
 import { stayMonths } from './airbnbConfirm';
 import { UNIT_SQL, unitForMonth, type UnitRow } from './ownerStatement';
 import { modelOf } from './revenueModel';
@@ -33,7 +33,8 @@ async function incomeNoticeOf(env: Env, unitId: string, months: string[]): Promi
     const closed = (await closedMonthsFor(env, [unitId], hit[0], 'o2')).get(unitId) ?? new Set<string>();
     to = monthLabel(openMonthAfter(hit[0], closed));
   }
-  return incomeNoticeText(await unitLabel(env, unitId), hit.map(monthLabel), to);
+  const lateFrom = await lateFromSetting(env);
+  return incomeNoticeText(await unitLabel(env, unitId), hit.map(monthLabel), to, hit.every(m => !carriesLate(m, lateFrom)));
 }
 
 /** The months a stay has nights in, from its stored dates. */
@@ -142,4 +143,17 @@ export async function releaseProblem(env: Env, a: { owner_id: string; unit_id: s
   if (!unit || !(await o2Locked(env, unit, month))) return null;
   const next = openMonthAfter(month, (await closedMonthsFor(env, [unit], month, 'o2')).get(unit) ?? new Set());
   return `${refusedText('o2', await unitLabel(env, unit), monthLabel(month))} Release it into ${monthLabel(next)} instead.`;
+}
+
+/** releaseProblem for a held debt released as monthly parts (functions/api/owners/[id]/adjustments/[adjId].ts): the first
+ *  of `months` that is final for the owner or has its O2 locked on the unit the debt counts on, or null. */
+export async function releaseMonthsProblem(env: Env, a: { owner_id: string; unit_id: string | null }, months: string[]): Promise<string | null> {
+  if (!months.length) return null;
+  const unit = await o2UnitFor(env, a.owner_id, a.unit_id, months[0]);
+  if (!unit) return null;
+  const closed = (await closedMonthsFor(env, [unit], months[0], 'o2')).get(unit) ?? new Set<string>();
+  const first = months.find(m => closed.has(m));
+  if (!first) return null;
+  const next = openMonthAfter(first, closed);
+  return `${monthLabel(first)} is closed for ${await unitLabel(env, unit)}: its owner statement is final or its O2 is locked. Start from ${monthLabel(next)} or later.`;
 }

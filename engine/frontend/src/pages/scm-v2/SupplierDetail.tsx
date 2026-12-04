@@ -45,6 +45,7 @@ import {
   useCreateBindingsBatch,
   useUpdateBinding,
   useDeleteBinding,
+  useDeleteBindings,
   useSetCostAnchor,
   useBindingPriceHistory,
   useScheduleBindingPrice,
@@ -495,7 +496,7 @@ export const SupplierDetail = () => {
         <section className={styles.card}>
           <header className={styles.cardHeader}>
             <h2 className={styles.cardTitle}>
-              <Tag {...ICON} style={{ color: '#0c3f39' }} />
+              <Tag {...ICON} style={{ color: 'rgb(var(--eng-primary-ink))' }} />
               Combo pricing · {supplier.name}
             </h2>
           </header>
@@ -606,7 +607,7 @@ const SupplierOverviewPanel = ({
     <section className={styles.card}>
       <header className={styles.cardHeader}>
         <h2 className={styles.cardTitle}>
-          <TrendingUp {...ICON} style={{ color: '#0c3f39' }} />
+          <TrendingUp {...ICON} style={{ color: 'rgb(var(--eng-primary-ink))' }} />
           Last 10 purchase orders
           <span className={styles.cardTitleCount}>({score?.totalPOs ?? 0} total)</span>
         </h2>
@@ -739,9 +740,9 @@ const SupplierSkuPricingPanel = ({
       >
         <h2 className={styles.cardTitle}>
           {open
-            ? <ChevronDown {...SM_ICON} style={{ color: '#767b6e' }} />
-            : <ChevronRight {...SM_ICON} style={{ color: '#767b6e' }} />}
-          <Package {...ICON} style={{ color: '#0c3f39' }} />
+            ? <ChevronDown {...SM_ICON} style={{ color: 'var(--fg-muted)' }} />
+            : <ChevronRight {...SM_ICON} style={{ color: 'var(--fg-muted)' }} />}
+          <Package {...ICON} style={{ color: 'rgb(var(--eng-primary-ink))' }} />
           SKU mappings
           <span className={styles.cardTitleCount}>
             {bindings.length === 0
@@ -853,7 +854,7 @@ const SupplierPricingPanel = ({
     <section className={styles.card}>
       <header className={styles.cardHeader}>
         <h2 className={styles.cardTitle}>
-          <Tag {...ICON} style={{ color: '#0c3f39' }} />
+          <Tag {...ICON} style={{ color: 'rgb(var(--eng-primary-ink))' }} />
           Maintenance · {supplierName}
           {supplierCategory && (
             <span className={styles.cardTitleCount}>
@@ -906,17 +907,17 @@ const CategorySection = ({
      to the .subGroupHead class (fs-9/700 letter-spacing 0.12em). Matches the
      other card eyebrows on this page. */
   return (
-    <div style={{ borderTop: '1px solid #d6d9d2' }}>
+    <div style={{ borderTop: '1px solid rgb(var(--eng-border))' }}>
       <button
         type="button"
         onClick={toggleOpen}
         aria-expanded={open}
         className={styles.subGroupHead}
-        style={{ borderBottom: open ? '1px solid #d6d9d2' : 'none' }}
+        style={{ borderBottom: open ? '1px solid rgb(var(--eng-border))' : 'none' }}
       >
         {open
-          ? <ChevronDown size={10} strokeWidth={1.75} style={{ color: '#767b6e' }} />
-          : <ChevronRight size={10} strokeWidth={1.75} style={{ color: '#767b6e' }} />}
+          ? <ChevronDown size={10} strokeWidth={1.75} style={{ color: 'var(--fg-muted)' }} />
+          : <ChevronRight size={10} strokeWidth={1.75} style={{ color: 'var(--fg-muted)' }} />}
         <span>{label}</span>
         <span className={styles.subGroupHeadCount}>
           {count} {count === 1 ? 'code' : 'codes'}
@@ -1034,6 +1035,69 @@ const CellStop = ({ children }: { children: React.ReactNode }) => (
 );
 
 const bindingRowKey = (b: BindingRow) => b.id;
+
+function useBindingBulkDelete(supplierId: string, bindings: BindingRow[]) {
+  const askConfirm = useConfirm();
+  const notify = useNotify();
+  const removeMany = useDeleteBindings();
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+
+  const liveSelectedIds = useMemo(
+    () => bindings.filter((binding) => selectedIds.has(binding.id)).map((binding) => binding.id),
+    [bindings, selectedIds],
+  );
+
+  const handleBulkDelete = async () => {
+    const count = liveSelectedIds.length;
+    const isConfirmed = await askConfirm({
+      title: `Remove ${count} SKU mapping${count === 1 ? '' : 's'}?`,
+      body: 'Mappings already used on a purchase order are kept.',
+      confirmLabel: 'Remove',
+      danger: true,
+    });
+    if (!isConfirmed) return;
+    const { failures } = await removeMany.mutateAsync({ supplierId, bindingIds: liveSelectedIds });
+    setSelectedIds(new Set(failures.map((failure) => failure.id)));
+    if (failures.length > 0) {
+      void notify({
+        title: `${count - failures.length} removed, ${failures.length} kept`,
+        body: failures[0]?.message ?? '',
+        tone: 'info',
+      });
+    }
+  };
+
+  const selectable = {
+    selectedKeys: selectedIds,
+    checkboxOnly: true,
+    onToggle: (bindingId: string) => setSelectedIds((previous) => {
+      const next = new Set(previous);
+      if (next.has(bindingId)) next.delete(bindingId); else next.add(bindingId);
+      return next;
+    }),
+    onToggleAll: (bindingIds: string[], isAllSelected: boolean) => setSelectedIds((previous) => {
+      const next = new Set(previous);
+      for (const bindingId of bindingIds) {
+        if (isAllSelected) next.delete(bindingId); else next.add(bindingId);
+      }
+      return next;
+    }),
+  };
+
+  const toolbar = liveSelectedIds.length > 0 ? (
+    <Button
+      variant="danger"
+      icon={<Trash2 {...SM_ICON} />}
+      disabled={removeMany.isPending}
+      // useDeleteBindings' onError already shows the failure dialog.
+      onClick={() => { handleBulkDelete().catch(() => undefined); }}
+    >
+      {removeMany.isPending ? 'Removing…' : `Delete ${liveSelectedIds.length} selected`}
+    </Button>
+  ) : null;
+
+  return { selectable, toolbar };
+}
 
 /** Leading columns shared by all three binding grids. */
 function bindingHeadColumns(
@@ -1169,6 +1233,7 @@ const DefaultSkuMappingsTable = ({
   const update = useUpdateBinding();
   const remove = useDeleteBinding();
   const setAnchor = useSetCostAnchor();
+  const bulkDelete = useBindingBulkDelete(supplierId, bindings);
 
   const columns = useMemo<GridColumn<BindingRow>[]>(() => [
     ...bindingHeadColumns(supplierId, update),
@@ -1198,6 +1263,8 @@ const DefaultSkuMappingsTable = ({
       rowKey={bindingRowKey}
       searchPlaceholder="Search mappings…"
       onRowDoubleClick={onEdit}
+      selectable={bulkDelete.selectable}
+      toolbar={bulkDelete.toolbar}
       groupBanner={false}
       emptyMessage="No SKU mappings yet for this supplier."
     />
@@ -1239,6 +1306,7 @@ const SofaSkuMappingsTable = ({
   const update = useUpdateBinding();
   const remove = useDeleteBinding();
   const setAnchor = useSetCostAnchor();
+  const bulkDelete = useBindingBulkDelete(supplierId, bindings);
   const [selectedTier, setSelectedTier] = useState<'P1' | 'P2' | 'P3'>('P2');
 
   // Read seat-heights from the master maintenance config (Products Maintenance
@@ -1294,11 +1362,11 @@ const SofaSkuMappingsTable = ({
           alignItems: 'center',
           gap: 'var(--space-2)',
           padding: '4px var(--space-3)',
-          borderBottom: '1px solid #d6d9d2',
-          background: '#fff',
+          borderBottom: '1px solid rgb(var(--eng-border))',
+          background: 'rgb(var(--eng-surface))',
         }}
       >
-        <span style={{ fontSize: 'var(--fs-9)', fontWeight: 700, color: '#767b6e', textTransform: 'uppercase', letterSpacing: '0.12em' }}>
+        <span style={{ fontSize: 'var(--fs-9)', fontWeight: 700, color: 'var(--fg-muted)', textTransform: 'uppercase', letterSpacing: '0.12em' }}>
           Fabric tier
         </span>
         {SOFA_TIER_CHIPS.map((c) => (
@@ -1312,9 +1380,9 @@ const SofaSkuMappingsTable = ({
               fontWeight: 600,
               padding: '1px 10px',
               borderRadius: 'var(--radius-pill)',
-              border: selectedTier === c.value ? '1px solid #11140f' : '1px solid #d6d9d2',
-              background: selectedTier === c.value ? '#11140f' : '#fff',
-              color: selectedTier === c.value ? '#f4f6f3' : '#11140f',
+              border: selectedTier === c.value ? '1px solid var(--badge-pill-chosen-line, #11140f)' : '1px solid rgb(var(--eng-border))',
+              background: selectedTier === c.value ? 'var(--badge-pill-chosen-bg, #11140f)' : 'rgb(var(--eng-surface))',
+              color: selectedTier === c.value ? 'var(--badge-pill-chosen-fg, #f4f6f3)' : 'rgb(var(--eng-ink))',
               cursor: 'pointer',
             }}
           >
@@ -1334,6 +1402,8 @@ const SofaSkuMappingsTable = ({
         rowKey={bindingRowKey}
         searchPlaceholder="Search mappings…"
         onRowDoubleClick={onEdit}
+        selectable={bulkDelete.selectable}
+        toolbar={bulkDelete.toolbar}
         groupBanner={false}
         emptyMessage="No SKU mappings yet for this supplier."
       />
@@ -1362,6 +1432,7 @@ const BedframeSkuMappingsTable = ({
   const update = useUpdateBinding();
   const remove = useDeleteBinding();
   const setAnchor = useSetCostAnchor();
+  const bulkDelete = useBindingBulkDelete(supplierId, bindings);
 
   const columns = useMemo<GridColumn<BindingRow>[]>(() => [
     ...bindingHeadColumns(supplierId, update),
@@ -1401,6 +1472,8 @@ const BedframeSkuMappingsTable = ({
       rowKey={bindingRowKey}
       searchPlaceholder="Search mappings…"
       onRowDoubleClick={onEdit}
+      selectable={bulkDelete.selectable}
+      toolbar={bulkDelete.toolbar}
       groupBanner={false}
       emptyMessage="No SKU mappings yet for this supplier."
     />
@@ -1439,7 +1512,7 @@ const MainStarCell = ({
         size={16}
         strokeWidth={1.75}
         fill={binding.is_main_supplier ? 'currentColor' : 'none'}
-        style={{ color: binding.is_main_supplier ? '#0c3f39' : '#767b6e' }}
+        style={{ color: binding.is_main_supplier ? 'rgb(var(--eng-primary-ink))' : 'var(--fg-muted)' }}
       />
     </button>
     {binding.is_main_supplier && <span className={styles.mainPill}>Main</span>}
@@ -1520,7 +1593,7 @@ const AnchorCell = ({
           size={16}
           strokeWidth={1.75}
           fill={anchored ? 'currentColor' : 'none'}
-          style={{ color: anchored ? '#0c3f39' : '#767b6e' }}
+          style={{ color: anchored ? 'rgb(var(--eng-primary-ink))' : 'var(--fg-muted)' }}
         />
       </button>
       {anchored && <span className={styles.mainPill}>Anchor</span>}
@@ -2121,17 +2194,17 @@ const SkuFormDialog = ({
               <div
                 className={styles.formGridFull}
                 style={{
-                  fontSize: 'var(--fs-11)', color: '#767b6e',
+                  fontSize: 'var(--fs-11)', color: 'var(--fg-muted)',
                   padding: '6px 2px', lineHeight: 1.5,
                 }}
               >
                 <span style={{
                   fontFamily: 'var(--font-button)', fontSize: 'var(--fs-10)',
-                  letterSpacing: '0.06em', textTransform: 'uppercase', color: '#0c3f39',
+                  letterSpacing: '0.06em', textTransform: 'uppercase', color: 'rgb(var(--eng-primary-ink))',
                 }}>Supplier SKU → </span>
-                <code style={{ fontWeight: 700, color: '#11140f' }}>{skuPreview.composed}</code>
+                <code style={{ fontWeight: 700, color: 'rgb(var(--eng-ink))' }}>{skuPreview.composed}</code>
                 {skuPreview.overridden && (
-                  <span> · overridden (using <code style={{ fontWeight: 700, color: '#11140f' }}>{skuPreview.current}</code>)</span>
+                  <span> · overridden (using <code style={{ fontWeight: 700, color: 'rgb(var(--eng-ink))' }}>{skuPreview.current}</code>)</span>
                 )}
               </div>
             )}
@@ -2245,7 +2318,7 @@ const BindingPriceTimeline = ({ supplierId, binding }: { supplierId: string; bin
   return (
     <div className={styles.formGridFull} style={{ marginTop: 'var(--space-4)', borderTop: '1px solid var(--line)', paddingTop: 'var(--space-3)' }}>
       <span className={styles.fieldLabel}>Supplier price timeline</span>
-      <p style={{ fontSize: 'var(--fs-11)', color: '#767b6e', margin: '2px 0 10px' }}>
+      <p style={{ fontSize: 'var(--fs-11)', color: 'var(--fg-muted)', margin: '2px 0 10px' }}>
         The unit cost this supplier charges, by date. Scheduling a future price never touches past orders — it applies from its own date.
       </p>
       <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end', flexWrap: 'wrap', marginBottom: 'var(--space-3)' }}>
@@ -2362,8 +2435,8 @@ const SupplierInfoCard = ({
       >
         <h2 className={styles.cardTitle}>
           {bodyVisible
-            ? <ChevronDown {...SM_ICON} style={{ color: '#767b6e' }} />
-            : <ChevronRight {...SM_ICON} style={{ color: '#767b6e' }} />}
+            ? <ChevronDown {...SM_ICON} style={{ color: 'var(--fg-muted)' }} />
+            : <ChevronRight {...SM_ICON} style={{ color: 'var(--fg-muted)' }} />}
           Supplier info
         </h2>
         {/* stopPropagation so the Edit / Save / Cancel buttons don't also
@@ -2854,7 +2927,7 @@ const ModelSkuPickerDialog = ({
             <label
               style={{
                 display: 'inline-flex', alignItems: 'center', gap: 6,
-                fontSize: 'var(--fs-12)', color: '#767b6e', cursor: 'pointer',
+                fontSize: 'var(--fs-12)', color: 'var(--fg-muted)', cursor: 'pointer',
               }}
               title="Switch to per-SKU picker (for Models needing different codes per size)"
             >
@@ -2884,9 +2957,9 @@ const ModelSkuPickerDialog = ({
                       fontFamily: 'var(--font-button)', fontSize: 'var(--fs-13)', fontWeight: 600,
                       padding: 'var(--space-2) var(--space-3)',
                       borderRadius: 'var(--radius-pill)',
-                      border: category === c.value ? '1px solid #11140f' : '1px solid #d6d9d2',
-                      background: category === c.value ? '#11140f' : '#fff',
-                      color: category === c.value ? '#f4f6f3' : '#11140f',
+                      border: category === c.value ? '1px solid var(--badge-pill-chosen-line, #11140f)' : '1px solid rgb(var(--eng-border))',
+                      background: category === c.value ? 'var(--badge-pill-chosen-bg, #11140f)' : 'rgb(var(--eng-surface))',
+                      color: category === c.value ? 'var(--badge-pill-chosen-fg, #f4f6f3)' : 'rgb(var(--eng-ink))',
                       cursor: 'pointer',
                     }}
                   >
@@ -2894,7 +2967,7 @@ const ModelSkuPickerDialog = ({
                   </button>
                 ))}
                 <div style={{ position: 'relative', flex: 1, minWidth: 200 }}>
-                  <Search {...ICON} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: '#767b6e', pointerEvents: 'none' }} />
+                  <Search {...ICON} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--fg-muted)', pointerEvents: 'none' }} />
                   <input
                     type="search"
                     placeholder="Search Model code / name / branding…"
@@ -2902,7 +2975,7 @@ const ModelSkuPickerDialog = ({
                     onChange={(e) => setSearch(e.target.value)}
                     style={{
                       width: '100%', fontFamily: 'var(--font-sans)', fontSize: 'var(--fs-14)',
-                      background: '#fff', border: '1px solid #d6d9d2',
+                      background: 'rgb(var(--eng-surface))', border: '1px solid rgb(var(--eng-border))',
                       borderRadius: 'var(--radius-md)',
                       padding: 'var(--space-2) var(--space-3) var(--space-2) var(--space-7)',
                       outline: 'none',
@@ -2910,7 +2983,7 @@ const ModelSkuPickerDialog = ({
                   />
                 </div>
               </div>
-              <div style={{ maxHeight: '50vh', overflowY: 'auto', border: '1px solid #d6d9d2', borderRadius: 'var(--radius-md)' }}>
+              <div style={{ maxHeight: '50vh', overflowY: 'auto', border: '1px solid rgb(var(--eng-border))', borderRadius: 'var(--radius-md)' }}>
                 <table className={styles.table}>
                   <thead>
                     <tr>
@@ -2968,7 +3041,7 @@ const ModelSkuPickerDialog = ({
                           <td>
                             {model.name}
                             {inactive && (
-                              <span style={{ marginLeft: 6, fontSize: 'var(--fs-11)', fontWeight: 700, color: '#0c3f39', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                              <span style={{ marginLeft: 6, fontSize: 'var(--fs-11)', fontWeight: 700, color: 'rgb(var(--eng-primary-ink))', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                                 · Inactive
                               </span>
                             )}
@@ -2982,10 +3055,10 @@ const ModelSkuPickerDialog = ({
                                 fontWeight: 600,
                                 color:
                                   status.tone === 'all'
-                                    ? 'var(--c-secondary-a, #2F5D4F)'
+                                    ? 'var(--c-secondary-a, var(--c-secondary-a))'
                                     : status.tone === 'mixed'
-                                      ? '#0c3f39'
-                                      : '#767b6e',
+                                      ? 'rgb(var(--eng-primary-ink))'
+                                      : 'var(--fg-muted)',
                               }}
                             >
                               {status.label}
@@ -3014,7 +3087,7 @@ const ModelSkuPickerDialog = ({
               <p className={styles.infoLabel} style={{ marginBottom: 'var(--space-2)' }}>
                 Fill each Model's supplier code + note. Save binds every active SKU under it (same code + price). Prices here are COST, not selling.
               </p>
-              <div style={{ maxHeight: '50vh', overflowY: 'auto', border: '1px solid #d6d9d2', borderRadius: 'var(--radius-md)' }}>
+              <div style={{ maxHeight: '50vh', overflowY: 'auto', border: '1px solid rgb(var(--eng-border))', borderRadius: 'var(--radius-md)' }}>
                 <table className={styles.table}>
                   <thead>
                     <tr>
@@ -3062,7 +3135,7 @@ const ModelSkuPickerDialog = ({
                                   marginTop: 2,
                                   fontSize: 'var(--fs-12)',
                                   cursor: d.skus.length === 0 ? 'default' : 'pointer',
-                                  color: expanded ? '#0c3f39' : '#767b6e',
+                                  color: expanded ? 'rgb(var(--eng-primary-ink))' : 'var(--fg-muted)',
                                   textDecoration: 'underline',
                                   textUnderlineOffset: 2,
                                 }}
@@ -3086,16 +3159,16 @@ const ModelSkuPickerDialog = ({
                                   to expand the SKU list below. */}
                               {previewMap && toMap.length > 0 && (
                                 <div style={{
-                                  marginTop: 4, fontSize: 'var(--fs-11)', color: '#767b6e',
+                                  marginTop: 4, fontSize: 'var(--fs-11)', color: 'var(--fg-muted)',
                                   lineHeight: 1.4,
                                 }}>
                                   <span style={{
                                     fontFamily: 'var(--font-button)', fontSize: 'var(--fs-10)',
-                                    letterSpacing: '0.06em', textTransform: 'uppercase', color: '#0c3f39',
+                                    letterSpacing: '0.06em', textTransform: 'uppercase', color: 'rgb(var(--eng-primary-ink))',
                                   }}>becomes → </span>
                                   {toMap.slice(0, 2).map((c, i) => (
                                     <span key={c}>
-                                      <code style={{ fontWeight: 700, color: '#11140f' }}>{previewMap[c]}</code>
+                                      <code style={{ fontWeight: 700, color: 'rgb(var(--eng-ink))' }}>{previewMap[c]}</code>
                                       {i < Math.min(2, toMap.length) - 1 ? ', ' : ''}
                                     </span>
                                   ))}
@@ -3148,9 +3221,9 @@ const ModelSkuPickerDialog = ({
                           {expanded && d.skus.length > 0 && (
                             <tr>
                               <td colSpan={7} style={{
-                                background: '#f4f6f3',
+                                background: 'rgb(var(--eng-surface-2))',
                                 padding: 'var(--space-2) var(--space-3)',
-                                borderTop: '1px dashed #d6d9d2',
+                                borderTop: '1px dashed rgb(var(--eng-border))',
                               }}>
                                 <SkuPreviewStrip
                                   toMap={toMap}
@@ -3331,9 +3404,9 @@ const MultiSkuPickerDialog = ({
                       fontFamily: 'var(--font-button)', fontSize: 'var(--fs-13)', fontWeight: 600,
                       padding: 'var(--space-2) var(--space-3)',
                       borderRadius: 'var(--radius-pill)',
-                      border: category === c.value ? '1px solid #11140f' : '1px solid #d6d9d2',
-                      background: category === c.value ? '#11140f' : '#fff',
-                      color: category === c.value ? '#f4f6f3' : '#11140f',
+                      border: category === c.value ? '1px solid var(--badge-pill-chosen-line, #11140f)' : '1px solid rgb(var(--eng-border))',
+                      background: category === c.value ? 'var(--badge-pill-chosen-bg, #11140f)' : 'rgb(var(--eng-surface))',
+                      color: category === c.value ? 'var(--badge-pill-chosen-fg, #f4f6f3)' : 'rgb(var(--eng-ink))',
                       cursor: 'pointer',
                     }}
                   >
@@ -3341,7 +3414,7 @@ const MultiSkuPickerDialog = ({
                   </button>
                 ))}
                 <div style={{ position: 'relative', flex: 1, minWidth: 200 }}>
-                  <Search {...ICON} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: '#767b6e', pointerEvents: 'none' }} />
+                  <Search {...ICON} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--fg-muted)', pointerEvents: 'none' }} />
                   <input
                     type="search"
                     placeholder="Search code / name / description…"
@@ -3349,7 +3422,7 @@ const MultiSkuPickerDialog = ({
                     onChange={(e) => setSearch(e.target.value)}
                     style={{
                       width: '100%', fontFamily: 'var(--font-sans)', fontSize: 'var(--fs-14)',
-                      background: '#fff', border: '1px solid #d6d9d2',
+                      background: 'rgb(var(--eng-surface))', border: '1px solid rgb(var(--eng-border))',
                       borderRadius: 'var(--radius-md)',
                       padding: 'var(--space-2) var(--space-3) var(--space-2) var(--space-7)',
                       outline: 'none',
@@ -3357,7 +3430,7 @@ const MultiSkuPickerDialog = ({
                   />
                 </div>
               </div>
-              <div style={{ maxHeight: '50vh', overflowY: 'auto', border: '1px solid #d6d9d2', borderRadius: 'var(--radius-md)' }}>
+              <div style={{ maxHeight: '50vh', overflowY: 'auto', border: '1px solid rgb(var(--eng-border))', borderRadius: 'var(--radius-md)' }}>
                 <table className={styles.table}>
                   <thead>
                     <tr>
@@ -3434,7 +3507,7 @@ const MultiSkuPickerDialog = ({
               <p className={styles.infoLabel} style={{ marginBottom: 'var(--space-3)' }}>
                 Fill in each product's supplier-side code + price + lead time. Leave Supplier SKU blank to use our internal code.
               </p>
-              <div style={{ maxHeight: '50vh', overflowY: 'auto', border: '1px solid #d6d9d2', borderRadius: 'var(--radius-md)' }}>
+              <div style={{ maxHeight: '50vh', overflowY: 'auto', border: '1px solid rgb(var(--eng-border))', borderRadius: 'var(--radius-md)' }}>
                 <table className={styles.table}>
                   <thead>
                     <tr>
@@ -3538,7 +3611,7 @@ export function SkuPreviewStrip({
     }}>
       <span style={{
         fontSize: 'var(--fs-11)',
-        color: '#767b6e',
+        color: 'var(--fg-muted)',
         textTransform: 'uppercase',
         letterSpacing: '0.04em',
         marginRight: 8,
@@ -3546,7 +3619,7 @@ export function SkuPreviewStrip({
         Will bulk-map →
       </span>
       {toMap.length === 0 ? (
-        <span style={{ color: '#767b6e', fontSize: 'var(--fs-12)' }}>
+        <span style={{ color: 'var(--fg-muted)', fontSize: 'var(--fs-12)' }}>
           All SKUs already mapped.
         </span>
       ) : toMap.map((c) => {
@@ -3557,17 +3630,17 @@ export function SkuPreviewStrip({
             style={{
               fontFamily: 'var(--font-mono)',
               fontSize: 'var(--fs-12)',
-              background: '#fff',
-              border: '1px solid #d6d9d2',
+              background: 'rgb(var(--eng-surface))',
+              border: '1px solid rgb(var(--eng-border))',
               borderRadius: 'var(--radius-sm)',
               padding: '2px 8px',
             }}
           >
             {c}
             {resolved && (
-              <span style={{ color: '#767b6e' }}>
+              <span style={{ color: 'var(--fg-muted)' }}>
                 {' → '}
-                <span style={{ color: '#0c3f39', fontWeight: 600 }}>{resolved}</span>
+                <span style={{ color: 'rgb(var(--eng-primary-ink))', fontWeight: 600 }}>{resolved}</span>
               </span>
             )}
           </code>
@@ -3577,7 +3650,7 @@ export function SkuPreviewStrip({
         <>
           <span style={{
             fontSize: 'var(--fs-11)',
-            color: '#767b6e',
+            color: 'var(--fg-muted)',
             textTransform: 'uppercase',
             letterSpacing: '0.04em',
             margin: '0 8px',
@@ -3590,11 +3663,11 @@ export function SkuPreviewStrip({
               style={{
                 fontFamily: 'var(--font-mono)',
                 fontSize: 'var(--fs-12)',
-                background: '#f4f6f3',
-                border: '1px dashed #d6d9d2',
+                background: 'rgb(var(--eng-surface-2))',
+                border: '1px dashed rgb(var(--eng-border))',
                 borderRadius: 'var(--radius-sm)',
                 padding: '2px 8px',
-                color: '#767b6e',
+                color: 'var(--fg-muted)',
                 textDecoration: 'line-through',
               }}
             >
@@ -3610,8 +3683,8 @@ export function SkuPreviewStrip({
 const smallInputStyle: React.CSSProperties = {
   fontFamily: 'var(--font-mono)',
   fontSize: 'var(--fs-13)',
-  background: '#f4f6f3',
-  border: '1px solid #d6d9d2',
+  background: 'rgb(var(--eng-surface-2))',
+  border: '1px solid rgb(var(--eng-border))',
   borderRadius: 'var(--radius-sm)',
   padding: '4px 8px',
   outline: 'none',

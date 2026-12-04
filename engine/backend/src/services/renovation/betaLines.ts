@@ -8,6 +8,7 @@
 
 import { isMissingRelation, type Db } from "./load";
 import { voGoesTo } from "../../scm/lib/renovation-po-split";
+import { effectiveNoPo } from "../../scm/lib/in-house-service";
 import { variantCategoryOf } from "../../scm/lib/renovation-flow-rules";
 import { photoList, skuPhotoList, type SkuPhoto } from "./betaVoPo";
 import { keepVisiblePos, lineVisible, type CategoryScope } from "../categoryAccess";
@@ -125,6 +126,15 @@ export interface LinesAnswer {
   categoryRestricted: boolean;
 }
 
+/** The SO tab for someone who may not see what we pay (owner, 27 Nov 2026: sales follow up POs and goods received,
+    but never see costs): every PO, goods receipt and supplier stays; only the supplier prices behind the pick go. */
+export function withoutCost(a: LinesAnswer): LinesAnswer {
+  return {
+    ...a,
+    lines: a.lines.map((l) => ({ ...l, supplierChoices: l.supplierChoices.map((ch) => ({ ...ch, priceSen: null })) })),
+  };
+}
+
 /* ---------- pure pieces (tested) ---------- */
 
 export function markOf(total: number, done: number): Mark {
@@ -150,6 +160,13 @@ function cleanDate(v: unknown): string | null | undefined {
 
 export interface LinePlanPatch { orderOn?: string | null; deliverOn?: string | null; noPo?: boolean }
 
+/** The plan as stored: noPo null = not chosen on the PO tab, so the SKU's default applies (in-house-service.ts). */
+export interface SavedPlan { orderOn: string | null; deliverOn: string | null; noPo: boolean | null }
+
+export function shownPlan(saved: SavedPlan | undefined, itemCode: string | null | undefined): ManagedLine["plan"] {
+  return { orderOn: saved?.orderOn ?? null, deliverOn: saved?.deliverOn ?? null, noPo: effectiveNoPo(saved?.noPo, itemCode) };
+}
+
 /** A plan edit from the screen: each field optional, a date YYYY-MM-DD or null to clear. */
 export function cleanLinePlan(b: Record<string, unknown>): { ok: true; patch: LinePlanPatch } | { ok: false; message: string } {
   const patch: LinePlanPatch = {};
@@ -167,7 +184,7 @@ export function cleanLinePlan(b: Record<string, unknown>): { ok: true; patch: Li
   return { ok: true, patch };
 }
 
-export function mergePlan(cur: ManagedLine["plan"], p: LinePlanPatch): ManagedLine["plan"] {
+export function mergePlan(cur: SavedPlan, p: LinePlanPatch): SavedPlan {
   const next = {
     orderOn: p.orderOn !== undefined ? p.orderOn : cur.orderOn,
     deliverOn: p.deliverOn !== undefined ? p.deliverOn : cur.deliverOn,
@@ -176,7 +193,7 @@ export function mergePlan(cur: ManagedLine["plan"], p: LinePlanPatch): ManagedLi
   return next;
 }
 
-export function planOrderRefusal(plan: ManagedLine["plan"]): string | null {
+export function planOrderRefusal(plan: SavedPlan): string | null {
   return plan.orderOn && plan.deliverOn && plan.orderOn > plan.deliverOn ? "The order date cannot be after the delivery date." : null;
 }
 
@@ -222,20 +239,20 @@ export function choicesOf(v: unknown): SupplierChoice[] {
 
 interface PickedSupplier { id: string; name: string; code: string }
 
-async function readPlans(db: Db, ids: readonly string[]): Promise<{ ready: boolean; byId: Map<string, ManagedLine["plan"]>; picked: Map<string, PickedSupplier>; saved: Set<string> }> {
-  const byId = new Map<string, ManagedLine["plan"]>();
+async function readPlans(db: Db, ids: readonly string[]): Promise<{ ready: boolean; byId: Map<string, SavedPlan>; picked: Map<string, PickedSupplier>; saved: Set<string> }> {
+  const byId = new Map<string, SavedPlan>();
   const picked = new Map<string, PickedSupplier>();
   const saved = new Set<string>();
   if (ids.length === 0) return { ready: true, byId, picked, saved };
   try {
-    const r = await rows<{ so_item_id: string; order_on: string | null; deliver_on: string | null; no_po: boolean; materials_saved: boolean; supplier_id: string | null; supplier_name: string | null; supplier_code: string | null }>(db,
+    const r = await rows<{ so_item_id: string; order_on: string | null; deliver_on: string | null; no_po: boolean | null; materials_saved: boolean; supplier_id: string | null; supplier_name: string | null; supplier_code: string | null }>(db,
       `SELECT p.so_item_id::text AS so_item_id, p.order_on::text AS order_on, p.deliver_on::text AS deliver_on, p.no_po, p.materials_saved,
               s.id::text AS supplier_id, s.name AS supplier_name, s.code AS supplier_code
          FROM scm.reno_beta_line_plans p LEFT JOIN scm.suppliers s ON s.id = p.supplier_id
         WHERE p.so_item_id::text IN (SELECT jsonb_array_elements_text(?::text::jsonb))`,
       JSON.stringify(ids));
     for (const p of r) {
-      byId.set(p.so_item_id, { orderOn: p.order_on, deliverOn: p.deliver_on, noPo: Boolean(p.no_po) });
+      byId.set(p.so_item_id, { orderOn: p.order_on, deliverOn: p.deliver_on, noPo: p.no_po });
       if (p.materials_saved) saved.add(p.so_item_id);
       if (p.supplier_id) picked.set(p.so_item_id, { id: p.supplier_id, name: p.supplier_name ?? p.supplier_code ?? "", code: p.supplier_code ?? "" });
     }
@@ -260,7 +277,9 @@ export async function loadProjectLines(
             i.uom, i.qty, i.unit_price_sen, i.discount_sen::bigint AS discount_sen, i.total_sen::bigint AS total_sen, i.remark,
             coalesce(nullif(trim(to_jsonb(i)->>'room'), ''), nullif(trim((SELECT l.room FROM scm.reno_doc_lines l WHERE l.so_item_id = i.id LIMIT 1)), ''), nullif(trim(i.location), '')) AS area,
             sup.name AS supplier_name, sup.code AS supplier_code, sup.id AS supplier_id,
-            i.warehouse_id::text AS warehouse_id, (SELECT w.name FROM scm.warehouses w WHERE w.id = i.warehouse_id) AS warehouse_name,
+            /* Once a live PO holds the line, the goods arrive where that PO says, not where the SO line was first set: a PO
+               made with one Receive-at for all its lines left the old SO line warehouse showing (owner, 2 Dec 2026). No apostrophes in here: the placeholder rewrite reads one as a string. */
+            wh.id AS warehouse_id, wh.name AS warehouse_name,
             cl.id AS contract_line_id, cl.supplier_id AS contract_supplier_id, cl.supplier_name AS contract_supplier_name,
             (SELECT coalesce(json_agg(json_build_object('id', s2.id::text, 'code', s2.code, 'name', s2.name, 'main', coalesce(b2.is_main_supplier, false), 'priceSen', b2.unit_price_sen)
                                       ORDER BY b2.is_main_supplier DESC NULLS LAST, s2.name), '[]'::json)::text
@@ -302,6 +321,10 @@ export async function loadProjectLines(
                            WHERE p.code = i.item_code AND p.company_id = so.company_id ORDER BY (p.status::text = 'ACTIVE') DESC LIMIT 1) prod ON true
        LEFT JOIN scm.product_category_groups cg ON cg.code = prod.category_group
        LEFT JOIN scm.product_sub_categories sc ON sc.group_code = cg.code AND sc.code = prod.sub_category
+       LEFT JOIN LATERAL (SELECT w.id::text AS id, w.name FROM scm.warehouses w
+                           WHERE w.id = coalesce((SELECT pi.warehouse_id FROM scm.purchase_order_items pi JOIN scm.purchase_orders po ON po.id = pi.purchase_order_id
+                                                   WHERE pi.so_item_id = i.id AND po.status::text <> 'CANCELLED' AND pi.warehouse_id IS NOT NULL
+                                                   ORDER BY po.po_date DESC, po.po_number DESC LIMIT 1), i.warehouse_id)) wh ON true
       WHERE ${PROJECT_SO} AND NOT coalesce(i.cancelled, false) AND i.item_code IS DISTINCT FROM 'RENO-CREDIT'
       ORDER BY so.so_date NULLS LAST, i.doc_no, i.line_no NULLS LAST`,
     projectId, companyId);
@@ -330,7 +353,7 @@ export async function loadProjectLines(
       variantCategory: x.prod_category ? variantCategoryOf(x.prod_category, x.prod_sub) : null,
       categoryLabel: x.cat_label ?? "Other", categorySort: x.cat_sort ?? 999, subLabel: x.sub_label ?? "General", subSort: x.sub_sort ?? 999,
       pos, photoKeys: photoList(x.photo_urls), skuPhotos: skuPhotoList(x.sku_photos), gr: grOf(pos), do: markOf(qty, Number(x.delivered ?? 0)),
-      plan: plans.byId.get(x.id) ?? { orderOn: null, deliverOn: null, noPo: false },
+      plan: shownPlan(plans.byId.get(x.id), x.item_code),
     };
   });
   const pending = await rows<{ id: string; amendment_no: string; po_id: string; po_number: string; source: string | null }>(db,
@@ -381,8 +404,8 @@ export async function projectLine(
 
 export async function saveLinePlan(db: Db, soItemId: string, companyId: number, userId: number, patch: LinePlanPatch): Promise<ManagedLine["plan"] | { refusal: string }> {
   const cur = await db.prepare(`SELECT order_on::text AS order_on, deliver_on::text AS deliver_on, no_po FROM scm.reno_beta_line_plans WHERE so_item_id::text = ?`)
-    .bind(soItemId).first<{ order_on: string | null; deliver_on: string | null; no_po: boolean }>();
-  const next = mergePlan(cur ? { orderOn: cur.order_on, deliverOn: cur.deliver_on, noPo: Boolean(cur.no_po) } : { orderOn: null, deliverOn: null, noPo: false }, patch);
+    .bind(soItemId).first<{ order_on: string | null; deliver_on: string | null; no_po: boolean | null }>();
+  const next = mergePlan(cur ? { orderOn: cur.order_on, deliverOn: cur.deliver_on, noPo: cur.no_po } : { orderOn: null, deliverOn: null, noPo: null }, patch);
   const refusal = planOrderRefusal(next);
   if (refusal) return { refusal };
   await db.prepare(
@@ -391,7 +414,8 @@ export async function saveLinePlan(db: Db, soItemId: string, companyId: number, 
      ON CONFLICT (so_item_id) DO UPDATE SET order_on = excluded.order_on, deliver_on = excluded.deliver_on, no_po = excluded.no_po,
        updated_by = excluded.updated_by, updated_at = now(), from_sla = false`,
   ).bind(soItemId, companyId, next.orderOn, next.deliverOn, next.noPo, userId).run();
-  return next;
+  const item = await db.prepare(`SELECT item_code FROM scm.mfg_sales_order_items WHERE id::text = ?`).bind(soItemId).first<{ item_code: string | null }>();
+  return shownPlan(next, item?.item_code);
 }
 
 /** One date on many lines in one read and one write: a band's date, which a request per line made slow (owner, 4 Nov
@@ -412,12 +436,12 @@ export async function saveLinePlans(
   ).bind(JSON.stringify(itemIds), projectId, companyId).all<{
     id: string; doc_no: string; item_code: string; cat_code: string | null; sub_code: string | null; order_on: string | null; deliver_on: string | null; no_po: boolean | null;
   }>();
-  const rows: { id: string; order_on: string | null; deliver_on: string | null; no_po: boolean }[] = [];
+  const rows: { id: string; order_on: string | null; deliver_on: string | null; no_po: boolean | null }[] = [];
   const refused: { itemCode: string; reason: string }[] = [];
   const docNos = new Set<string>();
   for (const r of results ?? []) {
     if (!lineVisible(scope, r.cat_code, r.sub_code)) continue;
-    const next = mergePlan({ orderOn: r.order_on, deliverOn: r.deliver_on, noPo: Boolean(r.no_po) }, patch);
+    const next = mergePlan({ orderOn: r.order_on, deliverOn: r.deliver_on, noPo: r.no_po }, patch);
     const refusal = planOrderRefusal(next);
     if (refusal) { refused.push({ itemCode: r.item_code, reason: refusal }); continue; }
     rows.push({ id: r.id, order_on: next.orderOn, deliver_on: next.deliverOn, no_po: next.noPo });

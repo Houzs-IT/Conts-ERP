@@ -79,6 +79,7 @@ import { loadLeadBuffers } from '../../services/agents/procurement-learning';
 import { tracePoDeliveredLedger } from '../lib/source-po-trace';
 import { chunkIn, paginateAll, UUID_CHUNK } from '../lib/paginate-all';
 import { eager } from '../lib/concurrency';
+import { createStepTimer, measureStep, serverTimingHeader, type StepTimer } from '../lib/step-timer';
 import type { Env, Variables } from '../env';
 
 export const poSoCoverage = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -472,8 +473,11 @@ poSoCoverage.get('/:type/:id', async (c) => {
   if (!TYPES.has(type)) return c.json({ error: 'bad_type' }, 400);
 
   const sb = c.get('supabase');
+  const routeTimer = createStepTimer('route');
+  const mrpTimer = createStepTimer('mrp');
   try {
     const po = await resolvePo(sb, c, type, id);
+    routeTimer.lap('resolve-po');
     // No PO behind this doc (manual PI, unresolved id, foreign company): honest
     // empty — every line renders a dash in the Assigned SO / delivery columns.
     if (!po) {
@@ -494,8 +498,10 @@ poSoCoverage.get('/:type/:id', async (c) => {
        is still a separate question from "did the stored-origin layer win": a
        delivered SKU outranks it, and an MRP-only SKU can show an SO with no
        stored link at all. */
+    routeTimer.lap('po-lines');
     const allocationsByItem = await loadAllocationLinksForItems(sb, lineRows.map((l) => l.id));
     const { soItemIds, linkedSkus } = effectiveStoredLinks(lineRows, allocationsByItem);
+    routeTimer.lap('allocations');
 
     // ── (b) STORED ORIGIN candidates (linkage B) ─────────────────────────────
     // (b1) exact raise-link SO doc_nos (2026-07-09+ MRP-linked flow).
@@ -521,7 +527,9 @@ poSoCoverage.get('/:type/:id', async (c) => {
     // Both computed here; the merge applies the precedence a > b > c. computeMrp
     // is the SAME single engine the SO detail reads via mrpLineCoverage — inverted
     // by mrpReverseCoverage — so SO->PO and PO->SO can never disagree.
+    routeTimer.lap('stored-candidates');
     const doLockRes = await resolveDeliveredSoLock(sb, c, po.poNumber);
+    routeTimer.lap('delivered-lock');
 
     let floating = new Map<string, OriginAssignment[]>();
     try {
@@ -531,6 +539,7 @@ poSoCoverage.get('/:type/:id', async (c) => {
         includeUndated: true,
         companyId: activeCompanyId(c),
         leadBuffers: await loadLeadBuffers(c.env.DB),
+        stepTimer: mrpTimer,
       });
       const forPo = mrpReverseCoverage(mrpResult).get(po.poNumber) ?? [];
       const byCode = new Map<string, Map<string, string | null>>();
@@ -555,6 +564,8 @@ poSoCoverage.get('/:type/:id', async (c) => {
     } catch {
       floating = new Map();
     }
+
+    routeTimer.lap('mrp');
 
     // ── (b) STORED ORIGIN resolution — validate candidates, build by SKU ─────
     let storedOrigin = new Map<string, OriginAssignment[]>();
@@ -583,10 +594,13 @@ poSoCoverage.get('/:type/:id', async (c) => {
     /* "Delivered" per SKU — the DO(s) that shipped this PO's goods + qty (owner
        2026-07-31). The forward companion of the delivered-lock above; the drill-
        down matches it into each line by item_code. */
+    routeTimer.lap('stored-origin');
     const deliveredBySku = await resolveDeliveredBySkuForPo(sb, c, po.poNumber);
+    routeTimer.lap('delivered');
     const delivered: Array<{ itemCode: string; dos: DeliveredDo[] }> = [...deliveredBySku.entries()]
       .map(([itemCode, dos]) => ({ itemCode, dos }))
       .sort((a, b) => a.itemCode.localeCompare(b.itemCode));
+    c.header('Server-Timing', serverTimingHeader(routeTimer, mrpTimer));
     return c.json({ poNumber: po.poNumber, poId: po.poId, origins, delivered });
   } catch (e) {
     return c.json({ error: 'load_failed', reason: e instanceof Error ? e.message : String(e) }, 500);
@@ -655,8 +669,9 @@ export async function resolvePoSoCoverageForPos(
   sb: any,
   c: Context<any>,
   poIds: Array<string | null | undefined>,
+  stepTimer?: StepTimer,
 ): Promise<Map<string, PoAssignedSummary>> {
-  const perSku = await resolvePoSoCoveragePerSkuForPos(sb, c, poIds);
+  const perSku = await resolvePoSoCoveragePerSkuForPos(sb, c, poIds, stepTimer);
   const out = new Map<string, PoAssignedSummary>();
   for (const [id, origins] of perSku.entries()) out.set(id, summarizeOrigins(origins));
   return out;
@@ -669,6 +684,7 @@ export async function resolvePoSoCoveragePerSkuForPos(
   sb: any,
   c: Context<any>,
   poIds: Array<string | null | undefined>,
+  stepTimer?: StepTimer,
 ): Promise<Map<string, SkuOrigin[]>> {
   const out = new Map<string, SkuOrigin[]>();
   const ids = [...new Set(poIds.filter((x): x is string => !!x))];
@@ -716,13 +732,14 @@ export async function resolvePoSoCoveragePerSkuForPos(
      caught it before and still degrades to the same empty map. The set of
      requests that run either read is unchanged too — both sit after the same
      two early returns they always sat after. */
-  const mrpProm = eager((async () => computeMrp(sb, {
+  const mrpProm = eager(measureStep(stepTimer, 'run', (async () => computeMrp(sb, {
     catFilter: null,
     whFilter: null,
     includeUndated: true,
     companyId: activeCompanyId(c),
     leadBuffers: await loadLeadBuffers(c.env.DB),
-  }))());
+    stepTimer,
+  }))()));
   const ledgerProm = eager(tracePoDeliveredLedger(sb, poNumbers));
 
   type PoLineLinkRow = { id: string; purchase_order_id: string; item_code: string | null; so_item_id: string | null };

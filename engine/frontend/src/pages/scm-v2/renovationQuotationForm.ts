@@ -80,6 +80,49 @@ export function seedQuoteForm(sections: readonly DocSection[], newRid: () => str
   return { rooms, lineRoom, lines, sources };
 }
 
+export function packageIntoForm(sections: readonly DocSection[], rooms: readonly string[], fallbackRoom: string, newRid: () => string) {
+  const nextRooms = [...rooms];
+  const lineRoom: Record<string, string> = {};
+  const lines: QuoteFormLine[] = [];
+  const sourceLines: Record<string, DocLine> = {};
+  for (const section of sections) {
+    const wanted = section.heading.trim() || fallbackRoom.trim() || DEFAULT_ROOM;
+    const room = nextRooms.find((r) => r.toLowerCase() === wanted.toLowerCase()) ?? wanted;
+    if (!nextRooms.includes(room)) nextRooms.push(room);
+    for (const packageLine of section.lines) {
+      if (!packageLine.itemCode) continue;
+      const rid = newRid();
+      lines.push({
+        rid, itemCode: packageLine.itemCode, description: packageLine.description, uom: (packageLine.measure ? packageLine.measureUom : null) ?? packageLine.uom ?? 'UNIT', qty: formQty(packageLine),
+        unitPriceSen: packageLine.unitPriceSen, discountSen: 0, unitCostSen: packageLine.unitCostSen, remark: '',
+      });
+      lineRoom[rid] = room;
+      sourceLines[rid] = { ...packageLine, voChange: null };
+    }
+  }
+  return { rooms: nextRooms, lineRoom, lines, sourceLines };
+}
+
+export function withoutPackageRows<Row extends { rid: string }>(
+  form: { rooms: readonly string[]; lineRoom: Readonly<Record<string, string>>; lines: readonly Row[] },
+  packageId: string,
+  packageOfRow: (rid: string) => string | null,
+): { rooms: string[]; lineRoom: Record<string, string>; lines: Row[] } {
+  const isFromPackage = (row: Row) => packageOfRow(row.rid) === packageId;
+  const roomRows = (rows: readonly Row[]) => placeRows(form.rooms, rows.map((row) => ({ key: row.rid, room: form.lineRoom[row.rid] ?? '' })));
+  const keptLines = form.lines.filter((row) => !isFromPackage(row));
+  const before = roomRows(form.lines);
+  const roomsLosingRows = new Set(form.lines.filter(isFromPackage).map((row) => before.roomOf[row.rid]));
+  const after = roomRows(keptLines);
+  const occupiedRooms = new Set(keptLines.map((row) => after.roomOf[row.rid]));
+  const keptRids = new Set(keptLines.map((row) => row.rid));
+  return {
+    rooms: form.rooms.filter((room) => !roomsLosingRows.has(room) || occupiedRooms.has(room)),
+    lineRoom: Object.fromEntries(Object.entries(form.lineRoom).filter(([rid]) => keptRids.has(rid))),
+    lines: keptLines,
+  };
+}
+
 const emptyDocLine = (room: string): DocLine => ({
   kind: 'ITEM', room, itemCode: null, description: '', qty: 1, measure: null, measureUom: null, uom: null, unitPriceSen: 0, listPriceSen: null,
   discountBp: 0, amountOverrideSen: null, isFoc: false, supplyByOwner: false, highlight: 'NONE', supplierId: null, unitCostSen: 0,

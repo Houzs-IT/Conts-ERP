@@ -87,6 +87,7 @@ import { StatusWithHold, rowIsHeld } from "../../vendor/scm/components/HoldChip"
 import { usePrintDocument } from "../../components/scm-v2/PrintChainProvider";
 import { PrintPreviewBatchModal, usePrintPreview } from "../../components/scm-v2/PrintPreviewModal";
 import type { PdfAction } from "../../vendor/scm/lib/pdf-common";
+import { useStaffLookup } from "../../hooks/useStaffLookup";
 import { purchaseOrderPrintChain } from "../../lib/printChain";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
@@ -272,7 +273,7 @@ function SplitDropdown({
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="menu"
         aria-expanded={open}
-        className="inline-flex h-9 items-center rounded-md border border-primary/60 bg-primary/10 px-2.5 text-primary hover:bg-primary/20"
+        className="inline-flex h-9 items-center rounded-md rounded-l-none border-l border-white/25 bg-primary px-2.5 text-white hover:bg-primary/90"
       >
         <ChevronDown size={14} />
       </button>
@@ -820,6 +821,7 @@ export function PurchaseOrdersListV2() {
   const [params, setParams] = useSearchParams();
   const queryClient = useQueryClient();
   const notify = useNotify();
+  const { actorNameOf } = useStaffLookup();
   const askChoice = useChoice();
   const warehousesQ = useWarehouses({ includeInactive: true });
 
@@ -1304,6 +1306,20 @@ export function PurchaseOrdersListV2() {
     },
     lineCols.erp_item_code!,
     lineCols.remarks!,
+    {
+      // The PO-level Notes typed on New Purchase Order; Remarks above is each line's own note.
+      key: "notes",
+      label: "Notes",
+      width: "220px",
+      defaultHidden: true,
+      disableSort: true,
+      getValue: (r) => r.notes ?? "",
+      render: (r) => (
+        <span className="block min-w-0 truncate text-[12.5px] text-ink-secondary" title={r.notes ?? undefined}>
+          {r.notes?.trim() || "—"}
+        </span>
+      ),
+    },
     lineCols.qty!,
     lineCols.received_qty!,
     lineCols.unit_price!,
@@ -1356,6 +1372,14 @@ export function PurchaseOrdersListV2() {
       render: (r) => (
         <span className="text-[12.5px] text-ink-secondary">{r.currency ?? "MYR"}</span>
       ),
+    },
+    {
+      key: "created_by",
+      label: "Created By",
+      width: "132px",
+      disableSort: true,
+      getValue: (r) => actorNameOf(r.created_by, ""),
+      render: (r) => <span className="text-[12.5px] text-ink-secondary">{actorNameOf(r.created_by)}</span>,
     },
     {
       // Owner 2026-07-31: the Sales Order(s) this PO's supply is assigned to, at
@@ -1500,11 +1524,11 @@ export function PurchaseOrdersListV2() {
         </div>
 
         {/* Desktop chrome */}
-        <div className="hidden md:block">
+        <div className="hidden md:contents">
           <PageHeader
             eyebrow="Procurement"
             title="Purchase orders"
-            description="Every PO raised to a supplier — Draft to Received. Click any row for the quick view; open the full page to edit or receive."
+            description="Every PO raised to a supplier — Draft to Received. Click any row for the quick view; double-click to open the full page and edit or receive."
             primaryAction={
               <div className="flex items-stretch gap-2">
                 <div className="flex items-stretch">
@@ -1675,6 +1699,7 @@ export function PurchaseOrdersListV2() {
                   isCancelledDocStatus(r.status) ? "dt-row-cancelled" : undefined
                 }
                 onRowClick={(r) => setSelected(r)}
+                onRowDoubleClick={goFullPage}
                 expandable={{
                   render: (r) => <PoLinesExpansion id={r.id} />,
                   rowKey: (r) => r.id,

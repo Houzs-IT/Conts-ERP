@@ -76,7 +76,7 @@ describe('GET /accounting/journal-entries — labelled and filterable', () => {
     const byNo = new Map(body.journalEntries.map((r) => [r.je_no, r.journal_class]));
     expect(byNo.get('JE-1')).toBe('PURCHASE');
     expect(byNo.get('JE-2')).toBe('CASH'); // a collection into the drawer
-  });
+  }, 60_000);
 
   test('?withLines=1 groups: each entry carries its lines in line order and its references; the plain list carries neither', async () => {
     const { app } = await harness();

@@ -122,6 +122,10 @@ import {
   useViewportClampedPos,
 } from "./dataTableHelpers";
 
+// Under the 500ms platform default so the quick view never feels laggy; a slower
+// double click still opens the full page, the drawer just shows first.
+const DOUBLE_CLICK_HOLD_MS = 250;
+
 export type { Column, ColumnLayoutPreset, DataTableProps } from "./dataTableTypes";
 
 type Props<T, L = never> = DataTableProps<T, L>;
@@ -1905,6 +1909,22 @@ function DataTableInner<T, L>({
   const [dragKey, setDragKey] = useState<string | null>(null);
   const [dropKey, setDropKey] = useState<string | null>(null);
   const dragScroll = useDragAutoScroll(() => scrollWrapRef.current);
+  /* A double click fires click, click, dblclick, so a row with both handlers
+     holds the single click for one double-click interval and drops it when the
+     second click lands. Without this the quick-view drawer flashes open before
+     the full page loads. */
+  const rowClickTimer = useRef<number | null>(null);
+  const cancelRowClick = () => {
+    if (rowClickTimer.current != null) { window.clearTimeout(rowClickTimer.current); rowClickTimer.current = null; }
+  };
+  useEffect(() => cancelRowClick, []);
+  const fireRowClick = (row: T, clickCount: number) => {
+    if (!onRowClick) return;
+    if (!onRowDoubleClick) { onRowClick(row); return; }
+    cancelRowClick();
+    if (clickCount > 1) return;
+    rowClickTimer.current = window.setTimeout(() => { rowClickTimer.current = null; onRowClick(row); }, DOUBLE_CLICK_HOLD_MS);
+  };
   const onRowDrop = (toKey: string) => {
     dragScroll.stop();
     if (dragKey && dragKey !== toKey && sortedRows) {
@@ -2245,9 +2265,15 @@ function DataTableInner<T, L>({
     boxStyle: freezeBoxStyle,
     scrollStyle: freezeScrollStyle,
   } = useFrozenTableHeader(showTable);
+  const loadedRootHeightRef = useRef(0);
+  useLayoutEffect(() => {
+    if (!effectiveLoading) loadedRootHeightRef.current = freezeRootRef.current?.offsetHeight ?? 0;
+  });
+  const heldRootStyle =
+    effectiveLoading && loadedRootHeightRef.current > 0 ? { minHeight: loadedRootHeightRef.current } : undefined;
 
   return (
-    <div ref={freezeRootRef}>
+    <div ref={freezeRootRef} style={heldRootStyle}>
       {urlFilterParam && inRouter && <UrlFilterResync param={urlFilterParam} value={serializeUrlColFilters(colFilters)} />}
       {/* ── Toolbar (always rendered; an embedded grid has none) ── */}
       <div className={cn("dt-bar mb-2.5 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between", embedded && "hidden")}>
@@ -2461,6 +2487,20 @@ function DataTableInner<T, L>({
             // sum (it scrolls) and at least the container (the filler takes it).
             style={layoutFixed ? { tableLayout: "fixed", minWidth: fixedTableWidth } : undefined}
           >
+            {/* The thead ::before band becomes an anonymous first row, so fixed widths must come from cols: https://www.w3.org/TR/CSS21/tables.html#anonymous-boxes */}
+            {layoutFixed && (
+              <colgroup>
+                {selection && <col style={{ width: 36 }} />}
+                {expandable && <col style={{ width: 32 }} />}
+                {displayColumns.map((c, i) => (
+                  <Fragment key={c.key}>
+                    {i === fillerAt && fillerCount > 0 && <col />}
+                    <col style={{ width: resolveWidth(c) }} />
+                  </Fragment>
+                ))}
+                {fillerAt === displayColumns.length && fillerCount > 0 && <col />}
+              </colgroup>
+            )}
             {/* z-30, ABOVE the body sticky cells (z-20): the thead's own z-index
                 opens a stacking context, so a frozen header <th>'s inline z-30 is
                 scoped to it and cannot out-stack a body sticky cell at the ROOT
@@ -2468,7 +2508,9 @@ function DataTableInner<T, L>({
                 the frozen header on scroll-down — the header's own corner showed
                 a data row where its heading should be. Lifting the whole thead
                 above z-20 keeps the frozen header on top on both axes. */}
-            <thead className="sticky top-0 z-30">
+            {/* The band above: while the page scrolls, useFrozenTableHeader moves this header a frame late, so rows
+                scrolled past showed in a strip above it. The table box clips the band, so it only ever covers those rows. */}
+            <thead className="sticky top-0 z-30 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-screen before:bg-surface-dim">
               <tr>
                 {selection && (
                   <th
@@ -2851,15 +2893,15 @@ function DataTableInner<T, L>({
                         }}
                         onClick={
                           onRowClick || rowClickTicks
-                            ? () => {
+                            ? (e) => {
                                 if (rowClickTicks && selKey != null && !selection.isDisabled?.(selKey)) {
                                   selection.onToggle(selKey);
                                 }
-                                onRowClick?.(row);
+                                fireRowClick(row, e.detail);
                               }
                             : undefined
                         }
-                        onDoubleClick={onRowDoubleClick ? () => onRowDoubleClick(row) : undefined}
+                        onDoubleClick={onRowDoubleClick ? () => { cancelRowClick(); onRowDoubleClick(row); } : undefined}
                         /* A clickable row is reachable from the keyboard: Enter is the
                            click, Shift+Enter the double-click (a keyboard has no
                            second click). Only on the row itself, never on a control

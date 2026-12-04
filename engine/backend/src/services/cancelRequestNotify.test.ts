@@ -27,29 +27,10 @@ describe('cancelRequestNotify', () => {
     expect(CANCEL_APPROVE_PERM).toEqual(CANCEL_APPROVE_KEY);
   });
 
-  it('raised → the level-1 desk, minus the person who raised it', async () => {
-    holders.mockResolvedValueOnce([11, 21, 22]);
-    await notifyCancelRequest(env, 'raised', { ...base, actorUserId: 11 });
-    expect(holders).toHaveBeenCalledWith(env, 'scm.so_cancel.approve_l1', { companyId: 1 });
-    expect(posted).toHaveBeenCalledTimes(1);
-    const call = posted.mock.calls[0]![1] as { userIds: number[]; title: string; body: string; source: string };
-    expect(call.userIds).toEqual([21, 22]);
-    expect(call.title).toContain('level-1');
-    expect(call.body).toContain('Amy');
-    expect(call.body).toContain('Customer cancelled');
-    expect(call.source).toBe('document_cancel');
-  });
-
-  it('level1 → the level-2 desk on a Sales Order; a Purchase Order has no desk to tell', async () => {
-    await notifyCancelRequest(env, 'level1', { ...base, actorUserId: 21, actorName: 'Ben' });
-    expect(holders).toHaveBeenCalledWith(env, 'scm.so_cancel.approve_l2', { companyId: 1 });
-    const call = posted.mock.calls[0]![1] as { userIds: number[]; title: string; body: string };
-    expect(call.userIds).toEqual([31]);
-    expect(call.title).toContain('Sales Order SO-1');
-    expect(call.title).toContain('level-2');
-    expect(call.body).toContain('by Ben');
-    posted.mockClear(); holders.mockClear();
-    await notifyCancelRequest(env, 'level1', { ...base, docType: 'PO', docNumber: 'PO-7', actorUserId: 21 });
+  it('a Sales Order tells nobody, at any step', async () => {
+    for (const event of ['raised', 'level1', 'approved'] as const) {
+      await notifyCancelRequest(env, event, { ...base, actorUserId: 11 });
+    }
     expect(holders).not.toHaveBeenCalled();
     expect(posted).not.toHaveBeenCalled();
   });

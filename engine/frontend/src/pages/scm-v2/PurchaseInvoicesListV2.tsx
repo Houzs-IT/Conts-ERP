@@ -203,7 +203,7 @@ function SplitDropdown({
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="menu"
         aria-expanded={open}
-        className="inline-flex h-9 items-center rounded-md border border-primary/60 bg-primary/10 px-2.5 text-primary hover:bg-primary/20"
+        className="inline-flex h-9 items-center rounded-md rounded-l-none border-l border-white/25 bg-primary px-2.5 text-white hover:bg-primary/90"
       >
         <ChevronDown size={14} />
       </button>
@@ -1210,11 +1210,11 @@ export function PurchaseInvoicesListV2() {
           </div>
         </div>
 
-        <div className="hidden md:block">
+        <div className="hidden md:contents">
           <PageHeader
             eyebrow="Procurement"
             title="Purchase invoices"
-            description="Every invoice raised by a supplier — Draft to Paid. Click any row for the quick view; open the full page to edit or record a payment."
+            description="Every invoice raised by a supplier — Draft to Paid. Click any row for the quick view; double-click to open the full page and edit or record a payment."
             primaryAction={
               <div className="flex items-stretch gap-2">
                 <Button variant="secondary" icon={<ArrowRightLeft size={14} />} onClick={goFromGrn}>
@@ -1365,6 +1365,7 @@ export function PurchaseInvoicesListV2() {
                   isCancelledDocStatus(r.status) ? "dt-row-cancelled" : undefined
                 }
                 onRowClick={(r) => setSelected(r)}
+                onRowDoubleClick={goFullPage}
                 contextMenu={piContextMenu}
                 expandable={{
                   render: (r) => <PiLinesExpansion id={r.id} />,

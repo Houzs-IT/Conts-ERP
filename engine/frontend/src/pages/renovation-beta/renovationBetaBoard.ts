@@ -40,6 +40,9 @@ export interface DesignTrack {
   done: string | null;
   ok: boolean;
   am: Amendment[];
+  skipped: string | null;
+  pendingRequests: number;
+  remarks: number;
 }
 
 /** who is the first of people, for screens that show one name. */
@@ -82,13 +85,22 @@ export interface DesignProject {
   payment: string | null;
   /** Instalments fully received; null when finance is hidden or there is no contract. */
   paid: number | null;
+  secondPaid: boolean;
   /** The newest booking of each work of the list, by its code. */
   works: Record<string, { d: string; t: string; done: boolean }>;
   /** Sales order lines and how many still miss a required variant. */
   variants: { lines: number; missing: number; pending: VariantPending[] };
   /** Money still owed on the sales order; null when there is none or money is hidden. */
   outstandingSen: number | null;
+  /** The project's flow step (the Projects list's Step) is past Design: Ordering, Renovation, Handover or Closed. */
+  movedOn: boolean;
 }
+
+/** The flow steps after Design (engine services/renovation/flow.ts). A project there has no design deadline left. */
+const PAST_DESIGN: ReadonlySet<string> = new Set(["ordering", "renovation", "handover", "closed"]);
+
+/** Which drawings the Deadlines list shows: 3D only, 2D only, or both (null). */
+export type KindFilter = Kind | null;
 
 export type EventGroup = "upd" | "meet" | "work";
 
@@ -113,6 +125,7 @@ export interface CalEvent {
 
 export interface BoardModel {
   today: string;
+  canOverride: boolean;
   mePersonId: number | null;
   sop: Record<Kind, number>;
   amd: number;
@@ -267,8 +280,9 @@ function track(p: BetaBoardProject, k: DesignKind, defaultDays: number, approval
     return { id: n.id, s: n.notedOn, days: n.days ?? defaultDays, done: n.closedOn ?? answer?.submittedOn ?? null };
   });
   /* Approved means the newest version is approved and every amendment is answered; a new amendment re-opens the stage. */
-  const ok = !!newest && reviewOf(newest.id) != null && am.every((a) => a.done != null);
-  return { s, done: first ? first.submittedOn : null, ok, am };
+  const skipped = p.skipped?.[k] ?? null;
+  const ok = skipped != null || (!!newest && reviewOf(newest.id) != null && am.every((a) => a.done != null));
+  return { s, done: first ? first.submittedOn : null, ok, am, skipped, pendingRequests: p.pendingAmendmentRequests?.[k] ?? 0, remarks: p.remarkCounts?.[k] ?? 0 };
 }
 
 function paymentText(p: BetaBoardProject): string | null {
@@ -277,7 +291,7 @@ function paymentText(p: BetaBoardProject): string | null {
 }
 
 /** The mockup's shape for every project, with real people ids. `site` can be null: it is then shown as "Site PIC" with no name. */
-export function toBoardProjects(board: BetaBoard): DesignProject[] {
+export function toBoardProjects(board: BetaBoard, flowSteps?: ReadonlyMap<number, string>): DesignProject[] {
   const people = personRefs(board.people);
   const ref = (r: BetaBoardRef | null): PersonRef | null => (r ? people.get(r.id) ?? { id: r.id, name: r.name } : null);
   const amd = board.settings.amendmentDays;
@@ -333,15 +347,22 @@ export function toBoardProjects(board: BetaBoard): DesignProject[] {
       appts,
       payment: paymentText(p),
       paid: p.payment.state === "ok" ? p.payment.paid ?? null : null,
+      secondPaid: p.secondPaymentReceived ?? (p.payment.state === "ok" && (p.payment.paid ?? 0) >= 2),
       works: Object.fromEntries((p.works ?? []).map((w) => [w.type, { d: w.onDate, t: w.atTime?.slice(0, 5) ?? "", done: !!w.done }])),
       variants: { lines: p.variants?.lines ?? 0, missing: p.variants?.missing ?? 0, pending: p.variants?.pending ?? [] },
       outstandingSen: p.payment.state === "ok" ? p.payment.outstandingSen ?? null : null,
+      movedOn: PAST_DESIGN.has(flowSteps?.get(p.id) ?? ""),
     };
   });
 }
 
-export function buildModel(board: BetaBoard): BoardModel {
-  const projects = toBoardProjects(board);
+/** Each project's flow step key from the board rows; undefined while they load. */
+export const flowStepsOf = (rows: ReadonlyArray<{ id: number; step: { key: string } }> | undefined): ReadonlyMap<number, string> | undefined =>
+  rows ? new Map(rows.map((r) => [r.id, r.step.key])) : undefined;
+
+/** flowSteps: each project's flow step key (GET /api/renovation/board-rows `step.key`), the Step the Projects list shows. */
+export function buildModel(board: BetaBoard, flowSteps?: ReadonlyMap<number, string>): BoardModel {
+  const projects = toBoardProjects(board, flowSteps);
   const byId = new Map(projects.map((p) => [p.id, p] as const));
   const person = personRefs(board.people);
   const everyone: BoardPerson[] = board.people.map((x) => ({
@@ -363,6 +384,7 @@ export function buildModel(board: BetaBoard): BoardModel {
   });
   return {
     today: board.today,
+    canOverride: board.canOverrideDesign ?? false,
     mePersonId: board.mePersonId == null ? null : person.get(board.mePersonId)?.id ?? board.mePersonId,
     sop: { "3": board.settings.design3dDays, "2": board.settings.design2dDays },
     amd: board.settings.amendmentDays,
@@ -399,6 +421,18 @@ export function stage(m: BoardModel, p: DesignProject, k: Kind): Stage {
   if (p.design[k].ok) return { st: "ok", rs };
   if (!r.done) return { st: "work", rs, r, due: add(r.s, r.days) };
   return { st: "wait", rs, r };
+}
+
+export const FREE_AMENDMENTS = 3;
+
+export function amendmentNeedsApproval(model: Pick<BoardModel, "canOverride">, project: DesignProject, stageKey: Kind): boolean {
+  if (model.canOverride) return false;
+  const amendments = project.design[stageKey].am;
+  return amendments.some((amendment) => amendment.done == null) || amendments.length >= FREE_AMENDMENTS;
+}
+
+export function pausedDaysLeft(round: Round): number | null {
+  return round.done ? round.days - diff(round.done, round.s) : null;
 }
 
 /** An appointment counts as done once its date has passed. */
@@ -446,7 +480,7 @@ export function stepDone(m: BoardModel, p: DesignProject, k: StepKey): boolean {
     case "measure": return pastMeasure(m, p) || adone(m, p.appts.msr);
     case "w3d": return p.design["3"].ok;
     case "w2d": return p.design["2"].ok;
-    case "payment_2": return (p.paid ?? 0) >= 2;
+    case "payment_2": return p.secondPaid;
     case "carpentry": return adone(m, p.appts.cm);
     case "briefing": return adone(m, p.appts.sb);
     case "variants": return p.variants.lines > 0 && p.variants.missing === 0;
@@ -498,18 +532,21 @@ export interface DueItem {
 
 export interface ApptItem { type: "appt"; p: DesignProject; ak: ApptKey; a: Appt; due: string; by: PersonRef | null }
 
-export function items(m: BoardModel, who: Viewing): DueItem[] {
+/** The kinds a Deadlines row may be about under the drawings filter. */
+const kindsOf = (only: KindFilter): readonly Kind[] => (only ? [only] : ["3", "2"]);
+
+export function items(m: BoardModel, who: Viewing, only: KindFilter = null): DueItem[] {
   const out: DueItem[] = [];
   for (const p of m.projects) {
-    for (const k of ["3", "2"] as const) {
+    for (const k of kindsOf(only)) {
       const g = stage(m, p, k);
-      if (g.st !== "work" || !mineAny(who, p.team[k])) continue;
+      if (p.movedOn || g.st !== "work" || !mineAny(who, p.team[k])) continue;
       out.push({
         type: "due", p, k, n: g.r.n, what: g.r.n ? `${k}D ${ord(g.r.n)} amendment` : `${k}D deadline`,
         due: g.due, from: g.r.s, days: g.r.days, by: p.by[k],
       });
     }
-    if (p.handover && p.handover >= m.today && mine(who, p.site?.id)) {
+    if (!only && p.handover && p.handover >= m.today && mine(who, p.site?.id)) {
       out.push({ type: "due", p, k: "h", n: 0, what: "Handover", due: p.handover, by: p.site });
     }
   }
@@ -545,22 +582,27 @@ export interface DeadlineGroups {
 
 const sortKey = (x: DueItem | ApptItem): string => x.due + (x.type === "appt" ? x.a.t : "");
 
-export function deadlineGroups(m: BoardModel, who: Viewing): DeadlineGroups {
-  const all = [...items(m, who), ...apptItems(m, who)].sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
+/** The Deadlines view. only: 3D or 2D rows alone (YH, 2 Dec 2026), which leaves out the bookings, handover and to-dos.
+    A project past Design on the Projects list (movedOn) has no design row, as its Step there says (YH, 2 Dec 2026). */
+export function deadlineGroups(m: BoardModel, who: Viewing, only: KindFilter = null): DeadlineGroups {
+  const all = [...items(m, who, only), ...(only ? [] : apptItems(m, who))].sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
   const g: DeadlineGroups = { late: [], week: [], two: [], later: [], waiting: [], ready: [], todo: [] };
   for (const x of all) {
     const l = diff(x.due, m.today);
     (l < 0 ? g.late : l <= 7 ? g.week : l <= 14 ? g.two : g.later).push(x);
   }
+  const wants = (k: Kind): boolean => !only || only === k;
   for (const p of m.projects) {
-    for (const k of ["3", "2"] as const) {
+    if (p.movedOn) continue;
+    for (const k of kindsOf(only)) {
       const s = stage(m, p, k);
       if (s.st === "wait" && mineAny(who, p.team[k]) && s.r.done) g.waiting.push({ p, k, n: s.r.n, sent: s.r.done });
     }
-    if (!p.unassigned && !p.design["3"].s && pastMeasure(m, p) && mineAny(who, p.team["3"])) g.ready.push({ p, k: "3" });
-    else if (p.design["3"].ok && !p.design["2"].s && mineAny(who, p.team["2"])) g.ready.push({ p, k: "2" });
+    if (!p.unassigned && !p.design["3"].s && pastMeasure(m, p) && mineAny(who, p.team["3"])) { if (wants("3")) g.ready.push({ p, k: "3" }); }
+    else if (p.design["3"].ok && !p.design["2"].s && mineAny(who, p.team["2"]) && wants("2")) g.ready.push({ p, k: "2" });
   }
   for (const p of m.projects) {
+    if (only || p.movedOn) continue;
     /* A project with no design lead belongs to nobody, so it is listed under Whole team only, like Progress's
        "Not assigned" (YH, 11 Nov 2026). Before, anyone who could assign saw it whoever Viewing named. */
     if (p.unassigned) {
@@ -610,7 +652,7 @@ export function nextFor(m: BoardModel, p: DesignProject): Next | null {
   let best: Next | null = null;
   for (const k of ["3", "2"] as const) {
     const g = stage(m, p, k);
-    if (g.st !== "work") continue;
+    if (p.movedOn || g.st !== "work") continue;
     const it: Next = { t: `${g.r.n ? `${k}D ${ord(g.r.n)} amendment` : `${k}D`} due`, d: g.due, by: p.by[k] };
     if (!best || (it.d ?? "") < (best.d ?? "")) best = it;
   }
@@ -622,7 +664,7 @@ export function nextFor(m: BoardModel, p: DesignProject): Next | null {
       if (!best || (it.d ?? "") < (best.d ?? "")) best = it;
     }
   }
-  if (!best) {
+  if (!best && !p.movedOn) {
     const w = (["3", "2"] as const).filter((k) => stage(m, p, k).st === "wait").map((k) => `${k}D`);
     if (w.length) best = { t: `${w.join(" & ")} waiting for client`, d: null, by: null };
   }

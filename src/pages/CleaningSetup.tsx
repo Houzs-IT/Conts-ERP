@@ -219,7 +219,8 @@ function UnitPriceEdit({ row, kind, guest, onClose, onSaved }: { row: UnitRow; k
 }
 
 /** Cleaning > Pay: each cleaner's pay for a month, from the cleans they finished: on our units the cleaner's pay of each
- *  clean, on external jobs the job's amount; a team's clean is split equally. */
+ *  clean, on external jobs the job's amount; a team's clean is split equally. By unit: what each owner is charged for
+ *  the month's cleans, each counted on its own day as the owner statement counts it, however late it was marked done. */
 export function PayView({ tabs }: { tabs: ReactNode }) {
   const [month, setMonth] = useState(mytDay(0).slice(0, 7));
   const [by, setBy] = useState<'staff' | 'unit'>('staff');
@@ -242,7 +243,7 @@ export function PayView({ tabs }: { tabs: ReactNode }) {
       {error && <StaleBanner message={error} onRetry={reload} />}
       {loading && !data ? <Skeleton height={160} /> : data && !data.ready ? (
         <EmptyState icon="Sparkles" title="Cleaner pay is not switched on yet." body="It needs a database update (migration 0126)." />
-      ) : rows.length === 0 ? <EmptyState icon="Sparkles" title={`No finished cleaning jobs in ${monthLabel(`${month}-01`)}.`} /> : by === 'unit' ? <UnitPayTable rows={data?.units ?? []} /> : (
+      ) : by === 'unit' ? <UnitPayTable rows={data?.units ?? []} /> : rows.length === 0 ? <EmptyState icon="Sparkles" title={`No finished cleaning jobs in ${monthLabel(`${month}-01`)}.`} /> : (
         <section className="bg-card rounded-card border border-solid border-line-soft shadow-[var(--shadow-card)] p-4 flex flex-col">
           <div className="hidden md:grid grid-cols-[minmax(0,1.4fr)_repeat(4,minmax(0,1fr))] gap-3 text-caption font-bold uppercase tracking-[0.09em] text-muted-ink pb-2">
             <span>Cleaner</span><span>Our units</span><span>External jobs</span><span>Not priced</span><span className="text-right" title="What each cleaner is paid: the internal cost of the cleaning jobs they finished.">Pay (internal cost)</span>
@@ -273,13 +274,14 @@ function UnitPayTable({ rows }: { rows: UnitPayRow[] }) {
   const count = (k: KindCharge) => <span className={k.unpriced ? 'text-warning' : undefined} title={k.unpriced ? `${k.unpriced} not priced` : undefined}>{k.jobs}</span>;
   return (
     <section className="bg-card rounded-card border border-solid border-line-soft shadow-[var(--shadow-card)] p-4 flex flex-col">
+      <p className="m-0 pb-3 text-meta text-muted-ink">Each cleaning job counts in the month of its own day, as on the owner statement and the jobs list, even when it was marked done later. Pay by staff counts the cleaning jobs finished in the month.</p>
       <table className="max-lg:hidden w-full table-fixed border-collapse text-copy tabular-nums">
         <colgroup><col className="w-[22%]" />{PAY_KINDS.map(([k]) => [0, 1, 2].map(n => <col key={`${k}${n}`} />))}<col className="w-[13%]" /></colgroup>
         <thead>
           <tr>
             <th rowSpan={2} scope="col" className="text-left align-bottom pb-1.5 pr-2 text-caption font-bold uppercase tracking-[0.09em] text-muted-ink">Unit</th>
             {PAY_KINDS.map(([k, title]) => <th key={k} colSpan={3} scope="colgroup" className={cx('text-center pb-1 text-copy font-semibold', PAY_GROUP)}>{title}</th>)}
-            <th rowSpan={2} scope="col" className={cx(PAY_HEAD, 'align-bottom', PAY_GROUP)} title="What the owner is charged: the owner price of the Basic and Deep cleaning jobs finished on the unit.">Total</th>
+            <th rowSpan={2} scope="col" className={cx(PAY_HEAD, 'align-bottom', PAY_GROUP)} title="What the owner is charged: the owner price of the unit's Basic and Deep cleaning jobs of this month.">Total</th>
           </tr>
           <tr>
             {PAY_KINDS.map(([k]) => <th key={k} scope="col" className={cx(PAY_HEAD, PAY_GROUP)}>Jobs</th>).flatMap((cleans, i) => [cleans,

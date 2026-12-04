@@ -18,7 +18,7 @@
 // the scm.payment_voucher.* flat permissions.
 // ----------------------------------------------------------------------------
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, ChevronDown, Copy, History, Pencil, Plus, Printer, RotateCcw, Save, Send, Ban, Trash2, X, XCircle } from 'lucide-react';
 import { Button } from '@2990s/design-system';
@@ -36,7 +36,7 @@ import {
   usePostPaymentVoucher,
   useSupplierAdvances, useApplyAdvance,
   usePvFiles, useUploadPvFile, useDeletePvFile, fetchPvFileBlobUrl,
-  usePvReservations, NO_RESERVATIONS,
+  usePvReservations, NO_RESERVATIONS, useUpdatePvLines,
 } from '../../vendor/scm/lib/payment-voucher-queries';
 import { isRefundPurpose, pvTypeLabel, pvTypeOf } from '../../vendor/scm/lib/pv-type-label';
 import { DocFilesCard } from '../../vendor/scm/components/DocFilesCard';
@@ -68,7 +68,7 @@ import { useUnsavedWork } from '../../lib/unsavedWork';
 
 import { fmtMoneySen } from '../../vendor/shared/format';
 import { ProjectLimitField } from '../../conts/ProjectLimitField';
-import { ProjectName, UnitName } from '../../conts/Pickers';
+import { ProjectName, UnitName, UnitPicker } from '../../conts/Pickers';
 import {
   DepartmentTag, LineSubSelect, LineTarget, lineDepartment, missingTarget, purposeOfNew, purposeOfSaved, purposePayload,
   repurpose, useProjectSides, voucherLineCss, type PurposeDraft,
@@ -114,7 +114,7 @@ const newLine = (purpose: PurposeDraft = purposeOfNew([])): EditLine => ({
   ...purpose,
 });
 
-function InfoCell({ label, value }: { label: string; value: string | null | undefined }) {
+function InfoCell({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div>
       <div style={{ fontSize: 'var(--fs-11)', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--fg-muted)', marginBottom: 2 }}>{label}</div>
@@ -142,6 +142,8 @@ export const PaymentVoucherDetail = () => {
   /* The projects its lines name. An AP payment over invoices of two or more projects is split over them (chew 11 Nov
      2026): it has no one project, and the edit sends none. */
   const lineProjectIds = [...new Set(lines.map((l) => l.project_id).filter((p) => p != null).map(Number))];
+  /* Conts (3 Dec 2026): the unit an AP payment pays for, when it names one instead of a project. */
+  const lineUnitId = (lines.find((l) => l.unit_id)?.unit_id as string | undefined) ?? null;
   // Migration 0202 — PIs this voucher settles (camelCase from the API).
   const allocations = (detailQ.data?.allocations ?? []) as Array<Record<string, any>>;
 
@@ -244,6 +246,9 @@ export const PaymentVoucherDetail = () => {
   const [notes, setNotes]                         = useState('');
   // Conts (finance phase 1.5; SOP 3.4): an AP payment's one project (on its lines), for its limit.
   const [editProjectId, setEditProjectId]         = useState<number | null>(null);
+  const [editUnitId, setEditUnitId]               = useState<string | null>(null);
+  const pickEditProject = (p: number | null) => { setEditProjectId(p); if (p != null) setEditUnitId(null); };
+  const pickEditUnit = (u: string | null) => { setEditUnitId(u); if (u) setEditProjectId(null); };
   /* Multi-currency (Phase 1-A) — MYR per 1 unit of the PV currency, string-typed.
      Seeded from the voucher on enter-edit; shown only for a foreign currency. */
   const [exchangeRate, setExchangeRate]           = useState('1');
@@ -285,6 +290,7 @@ export const PaymentVoucherDetail = () => {
     setVoucherDate(pv.voucher_date ?? '');
     setNotes(pv.notes ?? '');
     setEditProjectId(lineProjectIds.length === 1 ? lineProjectIds[0]! : null);
+    setEditUnitId(lineUnitId);
     setExchangeRate(String(pv.exchange_rate ?? '1'));
     /* Cleared on entering edit, never back-derived from the stored rate: the MYR
        field means "this is what I actually paid", and inventing it from a rate would
@@ -320,6 +326,51 @@ export const PaymentVoucherDetail = () => {
     setEditLines(loaded);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isEditing, pv?.id]);
+
+  /* Edit lines (chew, 2 Dec 2026: 我要什么阶段都可以改): what each line is for, at any stage — a posted or approved
+     voucher, or a draft made from a request, a claim or a top-up whose lines the full edit keeps. The amounts stay; a
+     posted voucher's journal entry changes in place (same number, the bank line as it was). A supplier payment's and a
+     refund's lines sit on a control account: only their descriptions. */
+  const updateLines = useUpdatePvLines();
+  const [linesEdit, setLinesEdit] = useState<EditLine[] | null>(null);
+  const madeFrom = Boolean(pv?.payment_request_id || pv?.staff_receipt_id || pv?.petty_cash_float_id);
+  const linesDescOnly = isRefundPurpose(pv?.purpose) || pvTypeOf(pv?.purpose) === 'SUPPLIER_PAYMENT';
+  const canEditLines = canWrite && !!pv && pv.status !== 'CANCELLED' && !isEditing && lines.length > 0
+    && (pv.status === 'POSTED' || isApprovedPv || (isDraft && madeFrom));
+  const startLinesEdit = () => setLinesEdit(lines.map((l) => ({
+    rid: `l${l.id}`, description: l.description ?? '', debitAccountCode: l.debit_account_code ?? '', amountSen: Number(l.amount_sen ?? 0),
+    ...purposeOfSaved({
+      department: departmentOf(l.department),
+      unitId: l.unit_id ? String(l.unit_id) : null,
+      projectId: l.project_id == null ? null : Number(l.project_id),
+      subDepartmentId: l.sub_department_id ? String(l.sub_department_id) : null,
+    }),
+  })));
+  const setEditLine = (rid: string, patch: Partial<EditLine>) =>
+    setLinesEdit((prev) => (prev ?? []).map((l) => (l.rid === rid ? { ...l, ...patch } : l)));
+  const setEditLinePurpose = (rid: string, patch: Partial<Pick<PurposeDraft, 'lineFor' | 'unitId' | 'projectId' | 'subDepartmentId'>>) =>
+    setLinesEdit((prev) => (prev ?? []).map((l) => (l.rid === rid ? repurpose(l, patch, sideOf, subs) : l)));
+  const onSaveLines = async () => {
+    if (!linesEdit || !pv) return;
+    if (!linesDescOnly && linesEdit.some((l) => !l.debitAccountCode)) { void notify({ title: 'Pick an account', body: 'Each line needs its debit account.', tone: 'error' }); return; }
+    try {
+      const r = await updateLines.mutateAsync({
+        id: String(pv.id),
+        lines: linesEdit.map((l, i) => {
+          const p = purposePayload(l, sideOf(l.projectId));
+          return {
+            lineNo: Number(lines[i]!.line_no),
+            description: l.description,
+            ...(linesDescOnly ? {} : { debitAccountCode: l.debitAccountCode, subDepartmentId: p.subDepartmentId ?? null, unitId: p.unitId, projectId: p.projectId }),
+          };
+        }),
+      });
+      setLinesEdit(null);
+      if (r.changed > 0) void notify({ title: 'Lines saved', body: r.journal ? `Journal ${r.journal.jeNo} now reads the same; its number and the bank line are as they were.` : 'Saved.', tone: 'info' });
+    } catch (err) {
+      void notify({ title: 'Save failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+    }
+  };
 
   const setLine  = (rid: string, patch: Partial<EditLine>) =>
     setEditLines((prev) => prev.map((l) => (l.rid === rid ? { ...l, ...patch } : l)));
@@ -483,6 +534,7 @@ export const PaymentVoucherDetail = () => {
         editAdvanceSen > 0 ? `prepay ${(editAdvanceSen / 100).toFixed(2)}` : null,
       ].filter(Boolean).join(' + ') + ` — ${payeeName.trim()}`,
       debitAccountCode: apAccountCode, amountSen: editTotalSen,
+      unitId: editUnitId,
     }];
     try {
       await update.mutateAsync({
@@ -601,6 +653,12 @@ export const PaymentVoucherDetail = () => {
                 <Copy {...ICON} /> Copy as new
               </Button>
             )}
+            {canEditLines && !linesEdit && (
+              <Button variant="ghost" size="md" onClick={startLinesEdit} disabled={busy}
+                title="Change each line's account, description, department, unit or project. The amounts stay.">
+                <Pencil {...ICON} /> Edit lines
+              </Button>
+            )}
             {!isEditing ? (
               <>
                 {/* The four layers: where the voucher stands, said once beside the pill. */}
@@ -609,9 +667,9 @@ export const PaymentVoucherDetail = () => {
                     {isChecked ? `Checked · ${String(pv.checked_by ?? '')} — awaiting approval` : `Prepared · ${String(pv.submitted_by ?? '')}`}
                   </span>
                 )}
-                {/* Editable until the FIRST YES — a merely prepared voucher
-                    still takes corrections (owner: prepare 还可以改). */}
-                {isDraft && canWrite && !isChecked && (
+                {/* Editable until APPROVAL — a prepared voucher still takes corrections (owner: prepare 还可以改), and a
+                    checked one too (chew, 2 Dec 2026: 在checked 的时候还能改); it stays checked. */}
+                {isDraft && canWrite && !isApprovedPv && (
                   <Button variant="ghost" size="md" onClick={() => setIsEditing(true)} disabled={busy}>
                     <Pencil {...ICON} /> Edit
                   </Button>
@@ -732,6 +790,9 @@ export const PaymentVoucherDetail = () => {
               {!isRefundPv && pvTypeOf(pv.purpose) === 'SUPPLIER_PAYMENT' && lineProjectIds.length > 1 && (
                 <InfoCell label="Projects" value={`Split over ${lineProjectIds.length} projects, as the invoices are — see the lines`} />
               )}
+              {!isRefundPv && pvTypeOf(pv.purpose) === 'SUPPLIER_PAYMENT' && lineUnitId && (
+                <InfoCell label="Unit" value={<UnitName id={lineUnitId} />} />
+              )}
             </div>
           ) : (
             <div className={styles.formGrid2}>
@@ -808,8 +869,15 @@ export const PaymentVoucherDetail = () => {
                 <textarea value={notes} onChange={(e) => setNotes(e.target.value)} className={styles.fieldInput} rows={2} style={{ resize: 'vertical', minHeight: 60 }} />
               </label>
               {apEdit && (
-                <ProjectLimitField projectId={editProjectId} onChange={setEditProjectId} amountSen={viewTotalSen} exceptPvId={id}
+                <ProjectLimitField projectId={editProjectId} onChange={pickEditProject} amountSen={viewTotalSen} exceptPvId={id}
                   fieldClass={styles.field} labelClass={styles.fieldLabel} inputClass={styles.fieldInput} />
+              )}
+              {apEdit && (
+                <div className={styles.field} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <span className={styles.fieldLabel}>Unit</span>
+                  <UnitPicker value={editUnitId} onChange={pickEditUnit} inputClass={styles.fieldInput}
+                    placeholder="None, or the unit this pays for" />
+                </div>
               )}
               {apEdit && editProjectId == null && lineProjectIds.length > 1 && (
                 <InfoCell label="Projects" value={`Split over ${lineProjectIds.length} projects, as the invoices are. Leave Project empty.`} />
@@ -833,6 +901,56 @@ export const PaymentVoucherDetail = () => {
               One line, written by the system on save: Dr {accountLabel(apAccountCode)} {fmtRm(editTotalSen, currency)}
               {editAdvanceSen > 0 ? ` (incl. prepay ${fmtRm(editAdvanceSen, currency)})` : ''} — pick the invoices below.
             </p>
+          ) : linesEdit ? (
+            <>
+              <p style={{ color: 'var(--fg-muted)', fontSize: 'var(--fs-13)', margin: 0 }}>
+                {linesDescOnly
+                  ? 'Only the descriptions change here: these lines sit on a control account. Change the account, project or unit on the bill it pays.'
+                  : 'The amounts stay as they are.'}
+                {pv.status === 'POSTED' ? ' Its journal entry changes in place: the same number, the bank line as it was.' : ''}
+              </p>
+              <div className={voucherLineCss.lines}>
+              {linesEdit.map((l, idx) => (
+                <div key={l.rid} className={voucherLineCss.row}>
+                  <div className={`${voucherLineCss.cell} ${voucherLineCss.forCell}`}>
+                    <span className={styles.fieldLabel}>Line {idx + 1} · Department</span>
+                    {linesDescOnly
+                      ? <DepartmentTag n={idx + 1} department={lineDepartment(l, sideOf(l.projectId))} />
+                      : <LineSubSelect n={idx + 1} line={l} subs={subs} className={styles.fieldInput} onChange={(id) => setEditLinePurpose(l.rid, { subDepartmentId: id })} />}
+                  </div>
+                  <div className={voucherLineCss.cell}>
+                    <span className={styles.fieldLabel}>{l.department === 'shared' ? 'Paid for' : l.department === 'rental' ? 'Unit or project' : 'Project'}</span>
+                    {linesDescOnly
+                      ? <span style={{ fontSize: 'var(--fs-13)', color: 'var(--fg-muted)' }}>{l.unitId ? <UnitName id={l.unitId} /> : l.projectId != null ? <ProjectName id={l.projectId} /> : '—'}</span>
+                      : <LineTarget n={idx + 1} line={l} subs={subs} inputClass={styles.fieldInput}
+                          onUnit={(u) => setEditLinePurpose(l.rid, { unitId: u })} onProject={(p) => setEditLinePurpose(l.rid, { projectId: p })} />}
+                  </div>
+                  <label className={voucherLineCss.cell}>
+                    <span className={styles.fieldLabel}>Account (Debit)</span>
+                    {linesDescOnly
+                      ? <span style={{ fontSize: 'var(--fs-13)' }}>{accountLabel(l.debitAccountCode)}</span>
+                      : <AccountSelect accounts={accounts} value={l.debitAccountCode} onChange={(v) => setEditLine(l.rid, { debitAccountCode: v })} className={styles.fieldInput} />}
+                  </label>
+                  <label className={voucherLineCss.cell}>
+                    <span className={styles.fieldLabel}>Description</span>
+                    <input type="text" value={l.description} onChange={(e) => setEditLine(l.rid, { description: e.target.value })} className={styles.fieldInput} />
+                  </label>
+                  <div className={voucherLineCss.cell}>
+                    <span className={styles.fieldLabel}>Amount (MYR)</span>
+                    <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-13)' }}>{fmtRm(l.amountSen, currency)}</span>
+                  </div>
+                </div>
+              ))}
+              </div>
+              <div style={{ display: 'flex', gap: 'var(--space-2)', justifyContent: 'flex-end' }}>
+                <Button variant="ghost" size="md" onClick={() => setLinesEdit(null)} disabled={updateLines.isPending}>
+                  <X {...ICON} /> Cancel
+                </Button>
+                <Button variant="primary" size="md" onClick={() => void onSaveLines()} disabled={updateLines.isPending}>
+                  <Save {...ICON} /> Save lines
+                </Button>
+              </div>
+            </>
           ) : !isEditing || isRefundPv ? (
             lines.length === 0 ? (
               <p style={{ color: 'var(--fg-muted)', fontSize: 'var(--fs-13)' }}>No lines.</p>
@@ -1093,7 +1211,7 @@ export const PaymentVoucherDetail = () => {
           here). Scan attaches automatically; this card takes manual adds,
           views, and deletes — deleting only until CHECKED: evidence locks
           with the document (server enforces both). */}
-      <PvFilesCard pvId={String(pv.id)} canWrite={canWrite} locked={isChecked} cancelled={pv.status === 'CANCELLED'} />
+      <PvFilesCard pvId={String(pv.id)} canWrite={canWrite} locked={isApprovedPv || pv.status === 'POSTED'} cancelled={pv.status === 'CANCELLED'} />
 
       {/* ── The advance this voucher holds, and the knock-off that spends it
           (预付挂在 supplier, 2026-09-02). Rendered only when a posted supplier
@@ -1286,7 +1404,7 @@ const PvFilesCard = ({ pvId, canWrite, locked, cancelled }: { pvId: string; canW
     <DocFilesCard
       files={filesQ.data?.files ?? []}
       canWrite={canWrite} locked={locked} closed={cancelled}
-      lockedNote=" · locked with the checked voucher"
+      lockedNote=" · locked with the approved voucher"
       emptyNote="No files yet. A voucher opened from Scan bills attaches its scans here by itself; use Attach file for anything else."
       removeBody="The stored file is deleted with its row. A checked voucher refuses this — evidence locks with the document."
       attachAriaLabel="Attach voucher files"

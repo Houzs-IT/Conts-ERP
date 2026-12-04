@@ -51,7 +51,7 @@ import type { Env, Variables } from '../env';
 import { docMonthTag, mintMonthlyDocNo, insertWithDocNoRetry } from '../lib/doc-no';
 import { isDocumentHeld } from '../lib/document-hold';
 import { dateOrNull } from '../lib/date-coerce';
-import { postJournal, reverseJournal } from '../../acc/engine';
+import { postJournal, reverseJournal, validateJournal } from '../../acc/engine';
 import { apControlOf, pvLines, customerRefundLines, resolveRoles, settlementDepartments, DEFAULT_DEPARTMENT, isDepartment, type Department } from '../../acc/rules';
 import { resolveDebtorRoles } from '../../conts/parties';
 import { customerPartyCode } from '../../acc/payments';
@@ -66,9 +66,12 @@ import { scopeToCompany, activeCompanyId, stampCompany, companyDocPrefix,
 import { hasHouzsPerm } from '../lib/houzs-perms';
 import { postNowHandler } from '../../conts/pv-post-now';
 import { afterVoucherCancelledBestEffort, afterVoucherPostedBestEffort, settleRequestsOfBillBestEffort } from "../../conts/claims-voucher-hooks";
-import { checkClaimLinks, linkClaimsToVoucher } from "../../conts/combined-voucher";
+import { checkClaimLinks, checkClaimsOnVoucher, linkClaimsToVoucher, whoOf } from "../../conts/combined-voucher";
 import { copyPapers, toVoucher } from "../../conts/copy-papers";
 import { syncFromVoucherBestEffort } from "../../conts/voucher-sync";
+import { recoveriesOf } from "../../conts/owner-recovery";
+import { carryOwnerCharges, type ChargeMove } from "../../conts/owner-charges-carry";
+import { runScmPgCommand } from '../lib/pg-supabase-transaction';
 import { normalizeCurrency, normalizeExchangeRate, masterRateForCurrency } from '../lib/fx';
 import { todayMyt } from '../lib/my-time';
 import { recordEntityAudit, diffFields, compactChanges, fieldChange, statusChange, assertAuditWritable, auditUnavailableBody } from '../lib/entity-audit';
@@ -102,7 +105,7 @@ const PV_AUDIT_FIELDS: Array<[string, string]> = [
 ];
 
 const HEADER =
-  'id, pv_number, voucher_date, payee_name, supplier_id, credit_account_code, currency, exchange_rate, purpose, notes, total_sen, status, posted_at, created_at, created_by, updated_at, company_id, submitted_at, submitted_by, checked_at, checked_by, approved_at, approved_by, refund_source_type, refund_source_doc_no, customer_id, debtor_code';
+  'id, pv_number, voucher_date, payee_name, supplier_id, credit_account_code, currency, exchange_rate, purpose, notes, total_sen, status, posted_at, created_at, created_by, updated_at, company_id, submitted_at, submitted_by, checked_at, checked_by, approved_at, approved_by, refund_source_type, refund_source_doc_no, customer_id, debtor_code, payment_request_id, staff_receipt_id, petty_cash_float_id';
 
 const LINE = 'id, pv_id, line_no, description, debit_account_code, amount_sen, created_at, department, project_id, unit_id, sub_department_id';
 
@@ -320,6 +323,14 @@ export async function lineProjects(sb: any, companyId: number, rows: Array<PvLin
     r.department = savedDepartment(r) ?? lineDepartmentOfProject(p);
   }
   return { ok: true };
+}
+
+/** Conts (3 Dec 2026): an AP payment may name the unit it pays for instead of a project. Bills that belong to a project
+    pay that project (its limit counts them), so a unit on a voucher paying them is refused. */
+export function unitOnProjectBills(rows: ReadonlyArray<{ unit_id?: string | null }>, paysBills: boolean, voucherProject: number | null | undefined, split: boolean): Record<string, unknown> | null {
+  if (!paysBills || !rows.some((r) => r.unit_id)) return null;
+  if (voucherProject == null && !split) return null;
+  return { error: 'unit_and_project', message: 'The invoices this voucher pays belong to a project. Leave Unit empty: the payment goes to that project.' };
 }
 
 export function buildLines(
@@ -845,6 +856,10 @@ export const createPaymentVoucherCore = async (c: any, body: Record<string, unkn
   const vp = await resolveVoucherProject(sb, activeCompanyId(c) ?? 0, body.projectId, { piIds: piIdsOf(allocBuilt.rows), apInvoiceIds: apInvoiceIdsOf(allocBuilt.rows) });
   if (!vp.ok) return c.json(vp.body, vp.status);
   const voucherProject = vp.projectId;
+  {
+    const clash = unitOnProjectBills(built.rows as Array<PvLineRow>, allocBuilt.rows.length > 0, voucherProject, vp.split);
+    if (clash) return c.json(clash, 409);
+  }
   /* Bills of two or more projects: its AP line split by project (chew 11 Nov 2026), worked out before anything is written. */
   let lineRows = built.rows as Array<PvLineRow>;
   if (vp.split && allocBuilt.rows.length > 0) {
@@ -953,7 +968,9 @@ export const createPaymentVoucherCore = async (c: any, body: Record<string, unkn
       await sb.from('payment_vouchers').update({ status: 'CANCELLED', updated_at: new Date().toISOString() }).eq('id', h.id).eq('status', 'DRAFT');
       return c.json({ error: 'already_vouchered', message: lost }, 409);
     }
-    /* What finance changed on the form goes back to them (chew, 16 Nov 2026). */
+    /* A handed-in claim is checked by its voucher (chew, 30 Nov 2026), then what finance changed on the form goes back
+       to them (chew, 16 Nov 2026). */
+    await checkClaimsOnVoucher(sb, h.id, [...new Set(claims.links.map((l) => l.staffReceiptId).filter((x): x is string => !!x))], whoOf(c));
     await syncFromVoucherBestEffort(sb, h.id);
     /* The papers handed in with them come onto the voucher (chew, 16 Nov 2026). */
     if (claimCo != null) {
@@ -1122,6 +1139,8 @@ export const updatePaymentVoucherHandler = async (c: any) => {
       if (!ls.ok) return c.json(ls.body, ls.status);
       const lp = await lineProjects(sb, co.companyId, built.rows, (r) => { const o = old.get(r.line_no); return o && o.project_id === r.project_id ? o.department : null; }, ls.list);
       if (!lp.ok) return c.json(lp.body, lp.status);
+      const clash = unitOnProjectBills(built.rows, paysBills, voucherProject, splitBills);
+      if (clash) return c.json(clash, 409);
     }
     /* Same self-debit door as the create path, against the EFFECTIVE Paid
        From (the incoming one when this edit changes it, else the stored). */
@@ -1277,6 +1296,221 @@ export const updatePaymentVoucherHandler = async (c: any) => {
   return c.json({ paymentVoucher: data });
 };
 paymentVouchers.patch('/:id', updatePaymentVoucherHandler);
+
+/* ────────────────────────────────────────────────────────────────────────
+   Lines — what each line is for, at any stage (chew, 2 Dec 2026: 我要什么阶段都可以改)
+   ──────────────────────────────────────────────────────────────────────── */
+
+type PvEditLine = PvLineRow & { payment_request_id?: string | null; staff_receipt_id?: string | null };
+const LINE_FIELDS: Array<[keyof PvEditLine, string]> = [
+  ['debit_account_code', 'account'], ['description', 'description'], ['department', 'department'],
+  ['sub_department_id', 'subDepartment'], ['project_id', 'project'], ['unit_id', 'unit'],
+];
+const same = (a: unknown, b: unknown) => String(a ?? '') === String(b ?? '');
+/** Absent = unchanged; null or blank = none. */
+const optText = (v: unknown): string | null | undefined => (v === undefined ? undefined : v === null || String(v).trim() === '' ? null : String(v).trim());
+
+/** PATCH /:id/lines — each line's account, description, sub-department (and with it the department), project and unit,
+ *  at any stage: draft at any layer (a voucher made from a request, a claim or a top-up too, whose lines the full edit
+ *  keeps), approved, or posted (chew, 2 Dec 2026). Never an amount, a line added or removed, the bank, the payee or the
+ *  date: the money moved as it was (cancel the voucher for that). A voucher paying supplier bills or refunding a customer
+ *  changes only its descriptions: its lines sit on a control account, and the bill booked the cost (change that on the
+ *  AP invoice). A voucher whose journal entry is in changes that entry IN PLACE, in one transaction: the same entry and
+ *  number (bank reconciliation claims an entry by its number), its lines rebuilt from the voucher's lines as posting
+ *  builds them, so the bank is credited the same account and amount, split by department again. An entry that would
+ *  come out with other totals is refused. The audit trail keeps each line's before and after. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the Hono context, untyped as every handler in this file
+export const updatePvLinesHandler = async (c: any) => {
+  if (!hasHouzsPerm(c, 'scm.payment_voucher.write')) {
+    return c.json({ error: "You don't have permission to do that." }, 403);
+  }
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  let body: Record<string, unknown>;
+  try { body = (await c.req.json()) as Record<string, unknown>; } catch { return c.json({ error: 'invalid_json' }, 400); }
+  if (!Array.isArray(body.lines) || body.lines.length === 0) return c.json({ error: 'lines_required' }, 400);
+  const id = c.req.param('id');
+  const sb = c.get('supabase');
+  const { data: pvRaw } = await scopeToCompanyId(sb.from('payment_vouchers')
+    .select(`${HEADER}, supplier:suppliers(code, name, control_account)`).eq('id', id), co.companyId).maybeSingle();
+  if (!pvRaw) return c.json(NOT_THIS_COMPANY, 404);
+  const pv = pvRaw as unknown as {
+    id: string; pv_number: string; voucher_date: string; payee_name: string; credit_account_code: string; exchange_rate: string | number | null;
+    status: string; purpose: string | null; company_id: number | null; supplier: { code: string | null; name: string | null; control_account?: string | null } | null;
+  };
+  if (pv.status === 'CANCELLED') return c.json({ error: 'cancelled', message: 'This voucher is cancelled.' }, 409);
+
+  const { data: curRaw, error: curErr } = await sb.from('payment_voucher_lines')
+    .select('line_no, description, debit_account_code, amount_sen, department, project_id, unit_id, sub_department_id, payment_request_id, staff_receipt_id')
+    .eq('pv_id', id).order('line_no');
+  if (curErr) return c.json({ error: 'load_failed', reason: curErr.message }, 500);
+  const before = ((curRaw ?? []) as PvEditLine[]).map((l) => ({ ...l, line_no: Number(l.line_no), amount_sen: Number(l.amount_sen) }));
+  const next = before.map((l) => ({ ...l }));
+  const purpose = normalizePurpose(pv.purpose);
+  /* A supplier payment's and a refund's lines sit on a control account: only their descriptions change. */
+  const descriptionOnly = purpose === 'SUPPLIER_PAYMENT' || purpose === 'CUSTOMER_REFUND';
+
+  for (const raw of body.lines as Array<Record<string, unknown>>) {
+    const n = Number(raw.lineNo);
+    const at = next.find((l) => l.line_no === n);
+    if (!at) return c.json({ error: 'line_unknown', message: `Line ${String(raw.lineNo)} is not on this voucher.` }, 400);
+    if (raw.amountSen !== undefined && parseAmountSen(raw.amountSen) !== at.amount_sen) {
+      return c.json({ error: 'amount_fixed', message: `Line ${n}: the amount stays as it is. Cancel the voucher to pay another amount.` }, 400);
+    }
+    if (raw.description !== undefined) at.description = optText(raw.description) ?? null;
+    const account = optText(raw.debitAccountCode);
+    const sub = optText(raw.subDepartmentId);
+    const unit = optText(raw.unitId);
+    const projectRaw = raw.projectId;
+    const project = projectRaw === undefined ? undefined : projectRaw === null || projectRaw === '' ? null : Number(projectRaw);
+    if (project != null && (!Number.isInteger(project) || project <= 0)) return c.json({ error: 'project_invalid' }, 400);
+    const moves = (account !== undefined && !same(account, at.debit_account_code)) || (sub !== undefined && !same(sub, at.sub_department_id))
+      || (unit !== undefined && !same(unit, at.unit_id)) || (project !== undefined && !same(project, at.project_id));
+    if (moves && descriptionOnly) {
+      return c.json({ error: 'description_only', message: purpose === 'CUSTOMER_REFUND'
+        ? 'A refund line stays on the customer’s account: only its description changes.'
+        : 'A supplier payment’s lines stay on the supplier’s account: change the account, project or unit on the bill it pays.' }, 400);
+    }
+    if (account !== undefined) {
+      if (!account) return c.json({ error: 'debit_account_required' }, 400);
+      at.debit_account_code = account;
+    }
+    if (sub !== undefined) at.sub_department_id = sub;
+    if (unit !== undefined) at.unit_id = unit;
+    if (project !== undefined) at.project_id = project;
+    if (at.unit_id && at.project_id != null) return c.json({ error: 'unit_and_project', message: `Line ${n}: a unit or a project, not both.` }, 400);
+    if (at.unit_id) at.department = 'rental';
+  }
+
+  const changed = next.filter((l, i) => LINE_FIELDS.some(([k]) => !same(l[k], before[i]![k])));
+  if (changed.length === 0) return c.json({ ok: true, changed: 0 });
+
+  if (!descriptionOnly) {
+    const bad = await unknownUnits(sb, next);
+    if (!Array.isArray(bad)) return c.json({ error: 'load_failed', reason: bad.error }, 500);
+    if (bad.length > 0) return c.json({ error: 'unit_unknown', message: 'Choose the unit from the list.' }, 400);
+    const was = new Map(before.map((l) => [l.line_no, l]));
+    const ls = await lineSubs(sb, co.companyId, next, (r) => was.get(r.line_no)?.sub_department_id ?? null);
+    if (!ls.ok) return c.json(ls.body, ls.status);
+    const lp = await lineProjects(sb, co.companyId, next, (r) => { const o = was.get(r.line_no); return o && o.project_id === r.project_id ? o.department : null; }, ls.list);
+    if (!lp.ok) return c.json(lp.body, lp.status);
+    if (next.some((r) => r.debit_account_code === pv.credit_account_code)) {
+      return c.json({ error: 'same_account', message: 'A line cannot debit the Paid From account itself — pick a different destination.' }, 400);
+    }
+    for (const code of [...new Set(changed.map((r) => r.debit_account_code))]) {
+      const leafErr = await requireLeafAccount(c, co.companyId, code);
+      if (leafErr) return leafErr;
+    }
+    /* An owner already charged back for a unit (0352, 0363) stays charged for it: a line paying that request or claim
+       keeps its unit, and the owner's statement takes the correction. */
+    const unitMoved = next.filter((l, i) => !same(l.unit_id, before[i]!.unit_id) && before[i]!.unit_id && (l.payment_request_id || l.staff_receipt_id));
+    if (unitMoved.length) {
+      const [byReq, byRec] = await Promise.all([
+        recoveriesOf(sb, [...new Set(unitMoved.map((l) => l.payment_request_id).filter((x): x is string => !!x))]),
+        recoveriesOf(sb, [...new Set(unitMoved.map((l) => l.staff_receipt_id).filter((x): x is string => !!x))], 'receipt'),
+      ]);
+      for (const l of unitMoved) {
+        const old = before.find((b) => b.line_no === l.line_no)!;
+        const rec = l.payment_request_id ? byReq.get(l.payment_request_id) : byRec.get(String(l.staff_receipt_id));
+        if ((rec ?? []).some((r) => r.charged && r.unitId === old.unit_id)) {
+          return c.json({ error: 'unit_charged', message: `Line ${l.line_no}: its unit's owner was already charged back for it. Keep the unit, and correct the owner's statement.` }, 409);
+        }
+      }
+    }
+  }
+
+  const pf = await assertAuditWritable(sb, { entityType: 'PAYMENT_VOUCHER', entityId: id, action: 'UPDATE', companyId: pv.company_id ?? null });
+  if (!pf.ok) return c.json(auditUnavailableBody(), 409);
+
+  /* The voucher's journal entry, when it is in: posted, or approved and posted halfway. */
+  const { data: jes, error: jeErr } = await scopeToCompanyId(sb.from('journal_entries')
+    .select('id, je_no, total_debit_sen, total_credit_sen, reversed').eq('source_type', 'PV').eq('source_doc_no', pv.pv_number), co.companyId);
+  if (jeErr) return c.json({ error: 'load_failed', reason: jeErr.message }, 500);
+  const je = ((jes ?? []) as Array<{ id: string; je_no: string; total_debit_sen: number | null; total_credit_sen: number | null; reversed: boolean | null }>).find((j) => !j.reversed) ?? null;
+  let journalRows: Array<Record<string, unknown>> | null = null;
+  /* A refund's entry is written from its refund, not its lines' descriptions: it stays as it is. */
+  if (je && purpose !== 'CUSTOMER_REFUND') {
+    const rawRate = Number(pv.exchange_rate ?? 1);
+    const rate = Number.isFinite(rawRate) && rawRate > 0 ? rawRate : 1;
+    const debitLegs = next.map((l) => ({ ...l, myrSen: Math.round(Number(l.amount_sen) * rate) }));
+    const supplier = pv.supplier ?? { code: null, name: null };
+    const companyId = pv.company_id ?? null;
+    const apControlCode = purpose === 'SUPPLIER_PAYMENT' && supplier.code ? apControlOf(await resolveRoles(sb, companyId), supplier) : null;
+    const rule = pvLines(pv, apControlCode ? await settledDepartmentLegs(sb, companyId, id, debitLegs, apControlCode, rate) : debitLegs, supplier, apControlCode);
+    const checked = await validateJournal(sb, { companyId, entryDate: pv.voucher_date, sourceType: 'PV', sourceDocNo: pv.pv_number, narration: '', lines: rule });
+    if (!checked.ok) return c.json({ error: 'journal_invalid', message: `The journal entry would not balance or names an account it cannot: ${checked.reason ?? checked.status}` }, 400);
+    if (Number(je.total_debit_sen ?? checked.totalSen) !== checked.totalSen) {
+      return c.json({ error: 'journal_total_changed', message: `${je.je_no} would come out at another total. Nothing was changed.` }, 409);
+    }
+    journalRows = rule.map((l, i) => ({
+      ...(companyId != null ? { company_id: companyId } : {}),
+      journal_entry_id: je.id, line_no: i + 1, account_code: l.accountCode, debit_sen: l.debitSen, credit_sen: l.creditSen,
+      party_type: l.partyType ?? null, party_code: l.partyCode ?? null, party_name: l.partyName ?? null, notes: l.notes ?? null,
+      department: l.department ?? DEFAULT_DEPARTMENT, project_id: l.projectId ?? null,
+      ...(l.unitId ? { unit_id: l.unitId } : {}), ...(l.subDepartmentId ? { sub_department_id: l.subDepartmentId } : {}),
+    }));
+  }
+  /* What finance charged owners on the entry's lines (Maintenance spend, Paid by finance) moves to the rebuilt lines,
+     so the O2 charges and deductions it made stay as they are (conts/owner-charges-carry.ts). */
+  let chargeMoves: ChargeMove[] = [];
+  if (journalRows && je) {
+    try {
+      const carried = await carryOwnerCharges(sb, je.id, journalRows);
+      if (!carried.ok) return c.json({ error: 'owner_charged', message: carried.message }, 409);
+      journalRows = carried.rows;
+      chargeMoves = carried.moves;
+    } catch (e) {
+      return c.json({ error: 'load_failed', reason: e instanceof Error ? e.message : String(e) }, 500);
+    }
+  }
+
+  const written = await runScmPgCommand(c, async (tx) => {
+    for (const l of changed) {
+      const { error } = await tx.from('payment_voucher_lines').update({
+        debit_account_code: l.debit_account_code, description: l.description, department: l.department,
+        sub_department_id: l.sub_department_id ?? null, project_id: l.project_id ?? null, unit_id: l.unit_id ?? null,
+      }).eq('pv_id', id).eq('line_no', l.line_no);
+      if (error) return c.json({ error: 'lines_update_failed', reason: error.message }, 500);
+    }
+    if (journalRows && je) {
+      const gone = await tx.from('journal_entry_lines').delete().eq('journal_entry_id', je.id);
+      if (gone.error) return c.json({ error: 'journal_update_failed', reason: gone.error.message }, 500);
+      const ins = await tx.from('journal_entry_lines').insert(journalRows);
+      if (ins.error) return c.json({ error: 'journal_update_failed', reason: ins.error.message }, 500);
+      for (const m of chargeMoves) {
+        const moved = await tx.from('ledger_owner_charges').update({ line_id: m.to }).eq('line_id', m.from);
+        if (moved.error) return c.json({ error: 'journal_update_failed', reason: moved.error.message }, 500);
+      }
+    }
+    return c.json({ ok: true });
+  });
+  if (!written.ok) return written;
+
+  await recordEntityAudit(sb, {
+    entityType: 'PAYMENT_VOUCHER',
+    entityId: id,
+    entityDocNo: pv.pv_number,
+    action: 'UPDATE',
+    actor: c.get('houzsUser'),
+    companyId: pv.company_id ?? null,
+    statusSnapshot: pv.status,
+    note: journalRows && je
+      ? `Lines changed; journal ${je.je_no} rewritten in place (same entry and number, bank unchanged)${chargeMoves.length ? '; the owner charges on its lines kept on the rebuilt lines' : ''}`
+      : 'Lines changed',
+    fieldChanges: compactChanges(changed.flatMap((l) => {
+      const b = before.find((x) => x.line_no === l.line_no)!;
+      return LINE_FIELDS.map(([k, label]) => fieldChange(`line${l.line_no}.${label}`, b[k] ?? null, l[k] ?? null));
+    })),
+  });
+  if (changed.some((l) => !same(l.debit_account_code, before.find((b) => b.line_no === l.line_no)!.debit_account_code))) {
+    await learnVendorMemory(sb, c, { payeeName: pv.payee_name, purpose: pv.purpose, lines: next });
+  }
+  /* A draft's corrections go back to the requests and claims it pays, as the full edit's do (voucher-sync.ts); a paid
+     request or claim keeps what it was paid as. */
+  await syncFromVoucherBestEffort(sb, id);
+  return c.json({ ok: true, changed: changed.length, journal: journalRows && je ? { id: je.id, jeNo: je.je_no, rewritten: true } : null });
+};
+paymentVouchers.patch('/:id/lines', updatePvLinesHandler);
 
 /* ────────────────────────────────────────────────────────────────────────
    POST /:id/post — write the balanced GL entry, flip DRAFT → POSTED

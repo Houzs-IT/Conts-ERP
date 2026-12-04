@@ -42,6 +42,10 @@ export const LEDGER_SCREENS: readonly LedgerScreen[] = [
   { slug: 'merchant-recon', label: 'Merchant recon', enginePath: '/scm/merchant-recon' },
   { slug: 'rental-unit-costs', label: 'Rental unit costs', enginePath: '/scm/rental-unit-costs' },
   { slug: 'department-spend', label: 'Spending by department', enginePath: '/scm/department-spend' },
+  // A month's cleaning jobs less the Cleaning team's costs (chew, 2 Dec 2026: the report belongs in Finance).
+  { slug: 'cleaning-pnl', label: 'Cleaning P&L', enginePath: '/scm/cleaning-pnl' },
+  // What staff spent on maintenance in a month, receipt line by receipt line (chew, 4 Dec 2026).
+  { slug: 'maintenance-spend', label: 'Maintenance spend', enginePath: '/scm/maintenance-spend' },
   { slug: 'renovation-projects', label: 'Renovation projects', enginePath: '/scm/reno-projects' },
   // Sales commission on renovation contracts (owner, 25 Nov 2026); management only.
   { slug: 'commission', label: 'Commission', enginePath: '/scm/commission' },
@@ -61,13 +65,13 @@ export const ENGINE_PATH: Record<string, string> = {
   '/service/metrics': '/assr?view=metrics',
   '/service/maintenance': '/assr?view=settings',
   '/service/my-cases': '/my-cases',
+  '/supply/my-commission': '/scm/my-commission',
   // The renovation project list and calendar (Beta's Home and Calendar until 3 Nov 2026) at the old Project list and
   // Schedule addresses, so old links open them. Project monitor's old links move to the Calendar (App.tsx).
-  '/projects/list': '/beta/projects',
-  '/projects/calendar': '/beta/calendar',
-  '/projects/defects': '/beta/defects',
-  '/supply/operations/renovation': '/beta/site-tasks',
-  '/projects/handover-checklists': '/beta/handover-checklists',
+  '/projects/list': '/renovation/projects',
+  '/projects/calendar': '/renovation/calendar',
+  '/projects/defects': '/renovation/defects',
+  '/projects/handover-checklists': '/renovation/handover-checklists',
   '/projects/finances': '/projects?view=finances',
   '/projects/maintenance': '/projects?view=maintenance',
   '/sales/quotations': '/scm/renovation/quotations',
@@ -110,6 +114,9 @@ export const ENGINE_PATH: Record<string, string> = {
   '/accounting/credit-notes': '/scm/credit-notes',
   '/mail': '/mail-center',
   '/mail/mailboxes': '/team?tab=mail2',
+  // Maintenance spend opens from Maintenance's Spend button too, the menu staying on Maintenance (chew, 4 Dec 2026:
+  // put it on Maintenance). Before the ledger's addresses, so the screen opened from elsewhere sits under Finance.
+  '/operations/maintenance/spend': '/scm/maintenance-spend',
   ...ledgerPaths('/finance'),
   ...ledgerPaths('/supply/finance'),
 };
@@ -137,4 +144,19 @@ export function menuPathFor(enginePath: string, current?: string | null): string
      the menu it was opened from: the sidebar stays where the user is (chew, 19 Nov 2026). */
   if (current && sameSide.length === 0) return current;
   return (sameSide.length ? sameSide : tied)[(sameSide.length ? sameSide : tied).length - 1];
+}
+
+/** A Property OS page the engine's frame may open with { type: 'conts:open', path } (engine conts/embed.ts
+ *  openInPropertyOs): only a maintenance job, by its id, from Maintenance spend's Job column (chew, 4 Dec 2026: the job
+ *  opens from the list). Anything else is null and nothing opens, so a page inside the frame cannot send someone elsewhere. */
+export function openablePath(path: unknown): string | null {
+  if (typeof path !== 'string') return null;
+  const job = /^\/operations\/maintenance\?id=([A-Za-z0-9_-]{1,80})$/.exec(path);
+  return job ? `/operations/maintenance?id=${job[1]}` : null;
+}
+
+/** The address for an engine screen under a menu item: the menu alone for its own screen, else the screen in ?engine=
+ *  (App.tsx opens it inside the frame), so an open record can be refreshed, bookmarked and shared. */
+export function engineAddress(menu: string, enginePath: string): string {
+  return ENGINE_PATH[menu] === enginePath ? menu : `${menu}?engine=${encodeURIComponent(enginePath)}`;
 }

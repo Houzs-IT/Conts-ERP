@@ -21,17 +21,18 @@ export const occupancyLabel = (pct: number): string => `${pct.toFixed(2)}%`;
 
 export type Contract = 'LT' | 'PS';
 
-/** PS: Package A, B and D. LT: Package C. NONE: a unit with no contract for the month, listed so its income is not
+/** PS: Package A, B and D. LT: Package C. OWN: a showroom or warehouse the company keeps for its own use, its owner
+ *  paid a rent like a long-term let (chew, 1 Dec 2026). NONE: a unit with no contract for the month, listed so its income is not
  *  lost while the contract is still to be added (owner, 19 Nov 2026); its owner payout is not worked out. */
-export type ReportGroup = 'PS' | 'LT' | 'RTR' | 'MANAGE' | 'NONE';
-export const REPORT_GROUPS: readonly ReportGroup[] = ['PS', 'LT', 'MANAGE', 'RTR', 'NONE'];
+export type ReportGroup = 'PS' | 'LT' | 'RTR' | 'MANAGE' | 'OWN' | 'NONE';
+export const REPORT_GROUPS: readonly ReportGroup[] = ['PS', 'LT', 'MANAGE', 'RTR', 'OWN', 'NONE'];
 export const GROUP_NAME: Record<ReportGroup, string> = {
-  PS: 'Profit sharing', LT: 'Long term', RTR: 'Rent to rent', MANAGE: 'Listing management', NONE: 'No contract',
+  PS: 'Profit sharing', LT: 'Long term', RTR: 'Rent to rent', MANAGE: 'Listing management', OWN: 'Own use', NONE: 'No contract',
 };
 /** What the LT / GRR column holds for the group. */
 export const OWNER_BASE_NAME: Record<ReportGroup, string> = {
   PS: 'GRR (guaranteed minimum)', LT: "Owner's part of the rent", RTR: 'Rent to owner', MANAGE: 'GRR (guaranteed minimum)',
-  NONE: 'No contract yet (all shown as the owner part)',
+  OWN: 'Rent to owner', NONE: 'No contract yet (all shown as the owner part)',
 };
 
 /** The words for income, deductions, what is left and the company's part, by kind (owner, 19 Nov 2026): stays are
@@ -39,17 +40,39 @@ export const OWNER_BASE_NAME: Record<ReportGroup, string> = {
 export type ReportView = ReportGroup | 'all';
 export interface ReportWords { income: string; deduction: string; net: string; result: string; company: string }
 export function reportWords(view: ReportView): ReportWords {
-  const kind = view === 'MANAGE' || view === 'RTR' ? 'Rental' : view === 'all' ? '' : 'Reservation';
+  const kind = view === 'MANAGE' || view === 'RTR' ? 'Rental' : view === 'all' || view === 'OWN' ? '' : 'Reservation';
   // The company's part (owner, 19 Nov 2026): on a share it is Management Income (its Operator share before the agent); on a
-  // unit the company trades and pays the owner a fixed rent it is the rent income it makes: LT / RTR Rent Income.
+  // unit the company trades and pays the owner a fixed rent it is the rent income it makes: LT / RTR Rent Income. A unit
+  // kept for its own use earns nothing: what is left is its cost (Own use cost).
   const fee = view === 'PS' || view === 'MANAGE';
-  const rent = view === 'LT' ? 'LT Rent Income' : view === 'RTR' ? 'RTR Rent Income' : view === 'NONE' ? 'Company Income' : null;
+  const rent = view === 'LT' ? 'LT Rent Income' : view === 'RTR' ? 'RTR Rent Income' : view === 'OWN' ? 'Own use cost' : view === 'NONE' ? 'Company Income' : null;
   const result = fee ? 'Operator share' : rent ?? 'Operator share / Rent Income';
   const company = fee ? 'Management Income' : rent ?? 'Management Income / Rent Income';
   return kind
     ? { income: `${kind} Income`, deduction: `${kind} Deduction`, net: `Net ${kind} Income`, result, company }
     : { income: 'Income', deduction: 'Deduction', net: 'Net Income', result, company };
 }
+
+/** What is in a unit's amounts, listed in the Unit report's drawer (chew, 3 Dec 2026: open the drawer's lines to see
+ *  all the income, deductions and so on): each stay (or the month's rent), each charge, the misc charge and each owner
+ *  adjustment, as the row adds them up. `on` is the day (a stay's check-in), `to` a stay's check-out; amounts in sen, a deduction
+ *  positive, an owner adjustment signed. `pieces`: on a stay the month cuts, what its part of the month is worked out from. */
+export interface ReportItem { on?: string; to?: string; label: string; note?: string; amount: number; pieces?: StayPiece[] }
+export const ITEM_KEYS = ['income', 'cleaning', 'electricity', 'water', 'internet', 'sewerage', 'additional', 'misc', 'o2'] as const;
+export type ItemKey = typeof ITEM_KEYS[number];
+export type ReportItems = Record<ItemKey, ReportItem[]>;
+
+/** One payment of a stay the month cuts: its whole amount (sen), its nights in the month and all the nights it covers. A
+ *  stay's part of the month is each payment times its nights in the month over all its nights (ownerStatement.ts
+ *  computeUnitMonth). Most stays are one payment over the whole stay; a long stay the owner workbook paid in monthly
+ *  instalments has one per instalment. */
+export interface StayPiece { amount: number; nights: number; of: number }
+
+/** "RM 414.57 × 1/3 nights": how a cut stay's part of the month is worked out, from its whole amount (chew, 3 Dec 2026:
+ *  on a stay the month cuts, show the original amount or the sum). A stay paid in instalments shows each, joined by
+ *  "+". `money` writes an amount in sen (format.ts rm). */
+export const stayCalc = (pieces: readonly StayPiece[], money: (sen: number) => string): string =>
+  pieces.map(p => `${money(p.amount)} × ${p.nights}/${p.of} ${p.of === 1 ? 'night' : 'nights'}`).join(' + ');
 
 export interface OverallInput {
   contract: Contract;

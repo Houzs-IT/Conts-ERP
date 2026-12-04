@@ -1,7 +1,7 @@
 import { mayWork } from '../../../_lib/access';
 import { type Env, one, run, json, fail, audit, nowIso, transaction } from '../../../_lib/db';
 import { requireSession } from '../../../_lib/auth';
-import { followWorker, followDepartment } from '../../../_lib/fieldAccess';
+import { type FieldDetails, followWorker, followDepartment, followWorkerDetails } from '../../../_lib/fieldAccess';
 
 const EMPLOYMENT = ['internal', 'outsourced'];
 const MANAGE = ['management']; // everyone else follows the area's level (mayWork / maySee / mayRun)
@@ -23,12 +23,14 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   const args: unknown[] = [];
   const before: Record<string, unknown> = {};
   const after: Record<string, unknown> = {};
+  const loginDetails: FieldDetails = {};
 
   if (typeof b?.name === 'string') {
     const name = b.name.trim();
     if (!name) return fail('VALIDATION', 'The name cannot be empty.', 422, { name: 'Enter a name.' });
     sets.push('full_name = ?'); args.push(name.slice(0, 120));
     before.name = c.full_name; after.name = name.slice(0, 120);
+    loginDetails.fullName = name.slice(0, 120);
   }
   if (typeof b?.employmentType === 'string') {
     if (!EMPLOYMENT.includes(b.employmentType)) return fail('VALIDATION', 'Pick internal or outsourced.', 422, { employmentType: 'Internal or outsourced.' });
@@ -47,6 +49,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     const p = b.phone.trim() ? b.phone.trim().slice(0, 40) : null;
     sets.push('phone = ?'); args.push(p);
     before.phone = c.phone; after.phone = p;
+    loginDetails.phone = p;
   }
   if (b?.isActive === true || b?.isActive === false) {
     sets.push('is_active = ?'); args.push(b.isActive ? 1 : 0);
@@ -60,6 +63,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   const loginActive = b?.employmentType === 'outsourced' ? false : typeof b?.isActive === 'boolean' ? b.isActive && internal : null;
   await transaction(env, async tx => {
     await run(tx, `UPDATE cleaners SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`, ...args, nowIso(), id);
+    await followWorkerDetails(tx, c.user_id, loginDetails);
     if (loginActive !== null && await followWorker(tx, c.user_id, loginActive)) after.appLogin = loginActive ? 'on' : 'off';
     const department = loginActive === null ? null : await followDepartment(tx, c.user_id);
     if (department) after.loginDepartment = department;

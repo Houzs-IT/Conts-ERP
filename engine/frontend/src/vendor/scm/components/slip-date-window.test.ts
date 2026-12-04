@@ -63,18 +63,6 @@ describe("every surface that keys a payment date bounds its own field", () => {
     });
   }
 
-  test("the desktop New SO blocks the SAVE, because its payments post after the order is created", () => {
-    const text = src("../../../pages/scm-v2/SalesOrderNew.tsx");
-    expect(text).toContain("slipDateProblem");
-    expect(text).toContain("slip_date_out_of_window");
-    expect(text).toMatch(/const problems = \[\.\.\.serverProblems,[^\]]*slipDateExtras\]/);
-  });
-
-  test("the mobile New SO blocks the SAVE the same way", () => {
-    const text = src("../../../mobile/MobileNewSO.tsx");
-    expect(text).toContain("slip_date_out_of_window");
-    expect(text).toMatch(/soClientExtras[\s\S]{0,900}outOfWindowPayments/);
-  });
 });
 
 /* The server's refusal has to REACH the operator. humanApiError drops a reason

@@ -340,7 +340,7 @@ export const ProductionOrderFromSo = () => {
       accessor: (r) =>
         r.mainSupplierCode
           ? <span>{r.mainSupplierCode}{r.mainSupplierName ? ` · ${r.mainSupplierName}` : ''}</span>
-          : <span className={styles.muted} style={{ color: 'var(--c-festive-b, #B8331F)' }}>— none —</span>,
+          : <span className={styles.muted} style={{ color: 'var(--c-festive-b, var(--c-festive-b))' }}>— none —</span>,
       searchValue: (r) => `${r.mainSupplierCode ?? ''} ${r.mainSupplierName ?? ''}`.trim(),
       groupValue: (r) => r.mainSupplierName ?? r.mainSupplierCode ?? '(none)',
     },
@@ -374,6 +374,12 @@ export const ProductionOrderFromSo = () => {
         );
       },
       searchValue: (r) => r.description ?? '',
+    },
+    {
+      key: 'remark', label: 'Remark', width: 220, sortable: true,
+      accessor: (r) => r.remark || '—',
+      searchValue: (r) => r.remark ?? '',
+      sortFn: (a, b) => (a.remark ?? '').localeCompare(b.remark ?? ''),
     },
     {
       key: 'lineStatus', label: 'Stock & orders', width: 320, sortable: false,

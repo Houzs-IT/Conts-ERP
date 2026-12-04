@@ -5,14 +5,19 @@
    Only money finance has confirmed is paid (chew, 21 Nov 2026; SOP 4.2): what is recorded but not confirmed yet fills
    the instalments the same way as "waiting for finance", so the salesperson still sees it.
    Conts only: an order with no instalment schedule shows nothing and Add Payment keeps the balance default. */
-import type { ReactElement } from "react";
+import { useState, type ReactElement } from "react";
 import { Link } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "../../components/Button";
 import { authedFetch } from "../../vendor/scm/lib/authed-fetch";
+import { InstalmentEditor } from "../renovation/DocParts";
+import { Field, inputCls } from "../renovation/shared";
+import { cn } from "../../lib/utils";
+import { instalmentsFromTermLines, refusalOf, saveSoInstalments, useTerms, type Instalment, type TermTemplate } from "../../lib/renovation/api";
 
 interface BillingInstalment {
   id: string; seq: number; label: string; pctBp: number; amountSen: number; isNext?: boolean;
+  description?: string; stageCode?: string | null; trigger?: Instalment["trigger"];
   /** Invoiced by AutoCount before go-live: its share of that invoicing, and what was paid on it there (chew, 23 Nov 2026). */
   billedBeforeGoLive?: boolean; beforeGoLiveSen?: number; paidBeforeGoLiveSen?: number;
   bill: {
@@ -22,7 +27,7 @@ interface BillingInstalment {
     salesInvoiceId?: string | null; invoiceNumber?: string | null; noteNumber?: string | null;
   } | null;
 }
-interface BillingView {
+export interface BillingView {
   /** Confirmed money, on the order and its invoices. */
   receivedSen: number;
   /** Confirmed / not yet confirmed money recorded on the order itself. */
@@ -41,6 +46,7 @@ export interface SoInstalmentRow {
   waitingSen?: number;
   /** Invoiced by AutoCount before go-live (never billed here); paidBeforeGoLive: paid in full there. */
   beforeGoLive?: boolean; paidBeforeGoLive?: boolean;
+  partBeforeGoLiveSen?: number;
   id?: string; billable?: boolean; document?: { number: string; invoiceId: string | null };
 }
 
@@ -60,13 +66,18 @@ export function useSoInstalments(docNo: string | null, enabled: boolean) {
     them the same way, as waitingSen. */
 export function instalmentRows(view: BillingView | undefined): SoInstalmentRow[] {
   if (!view || view.instalments.length === 0) return [];
-  let pool = Math.max(0, view.orderPoolSen ?? view.orderPaidSen ?? 0);
+  /* What AutoCount collected beyond the instalments its invoicing covers (all of it on a contract AutoCount never
+     invoiced: chew, 30 Nov 2026, ASTRUM R-16-22) fills the instalments in order, as money on the order does. */
+  const heldBefore = view.instalments.reduce((s, i) => s + (!i.bill && i.billedBeforeGoLive === true ? Math.max(0, i.paidBeforeGoLiveSen ?? 0) : 0), 0);
+  let pool = Math.max(0, view.orderPoolSen ?? view.orderPaidSen ?? 0) + Math.max(0, (view.paidBeforeGoLiveSen ?? 0) - heldBefore);
   let waitingPool = Math.max(0, view.orderWaitingSen ?? 0);
   return [...view.instalments].sort((a, b) => a.seq - b.seq).map((i) => {
     const beforeGoLive = !i.bill && i.billedBeforeGoLive === true;
-    const amountSen = i.bill ? i.bill.amountSen : beforeGoLive ? i.beforeGoLiveSen ?? 0 : i.amountSen;
+    const partBeforeGoLiveSen = beforeGoLive ? 0 : Math.max(0, i.beforeGoLiveSen ?? 0);
+    const partPaidSen = Math.min(Math.max(0, i.paidBeforeGoLiveSen ?? 0), partBeforeGoLiveSen);
+    const amountSen = (i.bill ? i.bill.amountSen : beforeGoLive ? i.beforeGoLiveSen ?? 0 : i.amountSen) + partBeforeGoLiveSen;
     const paidBefore = beforeGoLive ? Math.min(Math.max(0, i.paidBeforeGoLiveSen ?? 0), amountSen) : 0;
-    let paidSen = i.bill?.kind === "INVOICE" ? i.bill.paidSen : paidBefore;
+    let paidSen = (i.bill?.kind === "INVOICE" ? i.bill.paidSen : paidBefore) + partPaidSen;
     if (paidSen < amountSen && pool > 0) {
       const take = Math.min(pool, amountSen - paidSen);
       pool -= take;
@@ -82,6 +93,7 @@ export function instalmentRows(view: BillingView | undefined): SoInstalmentRow[]
     return {
       seq: i.seq, label: i.label || `Instalment ${i.seq}`, pctBp: i.pctBp, amountSen, paidSen, id: i.id, billable: Boolean(i.isNext && !i.bill),
       ...(waitingSen > 0 ? { waitingSen } : {}),
+      ...(partBeforeGoLiveSen > 0 ? { partBeforeGoLiveSen } : {}),
       ...(beforeGoLive ? { beforeGoLive: true, ...(amountSen > 0 && paidBefore >= amountSen ? { paidBeforeGoLive: true } : {}) } : {}),
       ...(number ? { document: { number, invoiceId: i.bill?.salesInvoiceId ?? null } } : {}),
     };
@@ -126,6 +138,8 @@ export function SoInstalments({ rows, money, onBill, onPrintInvoice }: {
         const paid = r.amountSen > 0 && r.paidSen >= r.amountSen;
         const part = !paid && r.paidSen > 0;
         const due = !paid && Boolean(r.billable);
+        const partSen = r.partBeforeGoLiveSen ?? 0;
+        const toBillHere = partSen > 0 && !r.document;
         return (
           <div key={r.seq} className={`flex min-w-0 flex-col gap-1 rounded-lg border p-3 ${paid ? "border-synced/30 bg-synced-bg/40" : due || part ? "border-warning-text/40" : "border-border-subtle"}`}>
             <div className="flex items-center justify-between gap-2">
@@ -134,7 +148,7 @@ export function SoInstalments({ rows, money, onBill, onPrintInvoice }: {
             </div>
             <div className="text-[17px] font-bold tabular-nums text-ink">{r.slot && r.amountSen === 0 ? "-" : money(r.amountSen)}</div>
             <div className={`text-[12px] font-semibold ${paid ? "text-synced" : part || due ? "text-warning-text" : "text-ink-muted"}`}>
-              {paid ? (r.slot ? "Received" : r.paidBeforeGoLive ? "Paid before go-live" : "Paid") : part ? `${money(r.paidSen)} paid, ${money(toCollectSen(r))} to collect` : r.slot ? "Not received" : r.beforeGoLive ? "Billed before go-live, not paid" : "Not paid"}
+              {paid ? (r.slot ? "Received" : r.paidBeforeGoLive ? "Paid before go-live" : "Paid") : toBillHere ? `${money(partSen)} billed before go-live${r.paidSen >= partSen ? " and paid" : ""}, ${money(r.amountSen - partSen)} to bill` : part ? `${money(r.paidSen)} paid, ${money(toCollectSen(r))} to collect` : r.slot ? "Not received" : r.beforeGoLive ? "Billed before go-live, not paid" : "Not paid"}
             </div>
             {(r.waitingSen ?? 0) > 0 && (
               <div className="text-[11.5px] font-medium text-ink-secondary">{money(r.waitingSen ?? 0)} waiting for finance</div>
@@ -153,6 +167,78 @@ export function SoInstalments({ rows, money, onBill, onPrintInvoice }: {
           </div>
         );
       })}
+    </div>
+  );
+}
+
+const INSTALMENT_TOTAL_BP = 10000;
+
+export function instalmentsFromBilling(view: BillingView | undefined): Instalment[] {
+  return [...(view?.instalments ?? [])].sort((a, b) => a.seq - b.seq).map((row) => ({
+    seq: row.seq, label: row.label, pctBp: row.pctBp, description: row.description ?? "", stageCode: row.stageCode ?? null,
+    trigger: row.trigger ?? "stage_start",
+  }));
+}
+
+const CUSTOM_TERM_VALUE = "custom";
+
+export function findMatchingTerm(rows: readonly Instalment[], templates: readonly TermTemplate[]): TermTemplate | undefined {
+  return templates.find((template) => template.lines.length === rows.length && template.lines.every((line, index) => {
+    const row = rows.at(index);
+    return row !== undefined && row.pctBp === line.pctBp && row.label.trim().toLowerCase() === line.label.trim().toLowerCase();
+  }));
+}
+
+export function PaymentTermPicker({ rows, onChange, canCustomise, totalSen, isDisabled }: {
+  rows: Instalment[]; onChange: (rows: Instalment[]) => void; canCustomise: boolean; totalSen: number; isDisabled?: boolean;
+}): ReactElement {
+  const terms = useTerms();
+  const shopTemplates = (terms.data?.templates ?? []).filter((template) => template.kind === "CUSTOMER" && template.active && template.brandId == null);
+  const matchedTerm = findMatchingTerm(rows, shopTemplates);
+  const isCustom = matchedTerm === undefined;
+  const pickTerm = (value: string): void => {
+    const picked = shopTemplates.find((template) => template.id === value);
+    if (picked) onChange(instalmentsFromTermLines(picked.lines));
+  };
+  return (
+    <div className="space-y-3">
+      <Field label="Payment term">
+        <select className={cn(inputCls, "h-11 md:h-9")} disabled={isDisabled} value={matchedTerm?.id ?? CUSTOM_TERM_VALUE} onChange={(event) => pickTerm(event.target.value)}>
+          {shopTemplates.map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}
+          {(canCustomise || isCustom) && <option value={CUSTOM_TERM_VALUE} disabled={!canCustomise}>Custom</option>}
+        </select>
+      </Field>
+      <InstalmentEditor rows={rows} onChange={onChange} disabled={isDisabled || !canCustomise} terms={[]} totalSen={totalSen} />
+    </div>
+  );
+}
+
+export function SoInstalmentsEdit({ docNo, view, totalSen, canCustomise, onClose, onError }: {
+  docNo: string; view: BillingView | undefined; totalSen: number; canCustomise: boolean; onClose: () => void; onError: (message: string) => void;
+}): ReactElement {
+  const queryClient = useQueryClient();
+  const [rows, setRows] = useState<Instalment[]>(() => instalmentsFromBilling(view));
+  const [isSaving, setIsSaving] = useState(false);
+  const sumBp = rows.reduce((sum, row) => sum + row.pctBp, 0);
+  const save = async (): Promise<void> => {
+    setIsSaving(true);
+    try {
+      await saveSoInstalments(docNo, rows);
+      await queryClient.invalidateQueries({ queryKey: ["renovation-so-billing", docNo] });
+      onClose();
+    } catch (err) {
+      onError(refusalOf(err).message);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+  return (
+    <div className="mb-3 space-y-3 rounded-lg border border-border-subtle p-3">
+      <PaymentTermPicker rows={rows} onChange={setRows} canCustomise={canCustomise} totalSen={totalSen} isDisabled={isSaving} />
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button variant="secondary" className="min-h-11 md:h-7 md:min-h-0" disabled={isSaving} onClick={onClose}>Cancel</Button>
+        <Button className="min-h-11 md:h-7 md:min-h-0" disabled={isSaving || sumBp !== INSTALMENT_TOTAL_BP} onClick={() => { void save(); }}>Save</Button>
+      </div>
     </div>
   );
 }

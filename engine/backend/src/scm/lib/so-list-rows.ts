@@ -25,6 +25,7 @@ import { approvalCodesByOrder } from './so-list-approval-codes';
 import { attachLineCategories } from './so-readiness-category';
 import { canViewScmFinance } from './houzs-perms';
 import { chunkIn } from './paginate-all';
+import { measureStep, type StepTimer } from './step-timer';
 import { migratedSoListGate } from './migrated-so-readonly';
 import { pgrestIn } from './pgrest-in-list';
 import { readinessLinesByDoc } from './so-line-effective-stock';
@@ -44,7 +45,9 @@ export async function buildSoListRows(
   sb: Variables['supabase'],
   c: Context<{ Bindings: Env; Variables: Variables }>,
   rows: SoListRow[],
+  stepTimer?: StepTimer,
 ): Promise<SoDeliverableMap | null> {
+  const timed = <T>(step: string, pending: PromiseLike<T>): Promise<T> => measureStep(stepTimer, step, pending);
   /* Returned so the line attach (lib/so-list-lines.ts) reuses the delivered /
      returned / remaining reading this builder already made, instead of a second
      identical read. */
@@ -60,26 +63,26 @@ export async function buildSoListRows(
        error propagation are unchanged. This was the SO list's dominant cost
        (~390ms desktop / ~650ms mobile, almost all serial DB latency). */
     /* chunkIn on every `docNos` read below — the LEGACY arm reads `.limit(500)`, so each URL carried 500 doc numbers (~9.5KB). All feed doc-keyed maps. */
-    const payRowsProm = (async () =>
+    const payRowsProm = timed('payments', (async () =>
       (await chunkIn(docNos, (batch, from, to) => sb.from('mfg_sales_order_payments')
-        .select('so_doc_no, method, online_type, approval_code, paid_at, created_at').in('so_doc_no', batch).order('so_doc_no').range(from, to))).data)();
+        .select('so_doc_no, method, online_type, approval_code, paid_at, created_at').in('so_doc_no', batch).order('so_doc_no').range(from, to))).data)());
     // DO No. rides this read rather than a query of its own — the list's cost
     // is round-trips, not rows (see so-delivery-order-nos.ts).
-    const downstreamProm = Promise.all([
+    const downstreamProm = timed('downstream', Promise.all([
       chunkIn(docNos, (batch, from, to) => sb.from('delivery_orders').select('id, so_doc_no, do_number, do_date, created_at').in('so_doc_no', batch).neq('status', 'CANCELLED').order('so_doc_no').range(from, to)),
       chunkIn(docNos, (batch, from, to) => sb.from('sales_invoices').select('id, so_doc_no, invoice_number').in('so_doc_no', batch).neq('status', 'CANCELLED').order('so_doc_no').range(from, to)),
-    ]);
-    const deliverableProm = soDeliverableRemaining(sb, docNos);
-    const lifecycleProm = Promise.all([
+    ]));
+    const deliverableProm = timed('deliverable', soDeliverableRemaining(sb, docNos, { stepTimer }));
+    const lifecycleProm = timed('lifecycle', Promise.all([
       computeSoLifecycle(sb, docNos),
       soCurrentDocNo(sb, docNos),
-    ]);
-    const whRowsProm = (async () =>
-      (await sb.from('warehouses').select('id, code, name')).data ?? [])();
-    const baseRowsProm = (async () =>
+    ]));
+    const whRowsProm = timed('warehouses', (async () =>
+      (await sb.from('warehouses').select('id, code, name')).data ?? [])());
+    const baseRowsProm = timed('base-rows', (async () =>
       (await chunkIn(docNos, (batch, from, to) => sb.from('mfg_sales_orders')
-        .select('doc_no, delivery_state, amended_delivery_date, linked_ac_docno, project_id').in('doc_no', batch).order('doc_no').range(from, to))).data)();
-    const projectByDoc = (async (): Promise<Map<string, { code: string; name: string | null }>> => {
+        .select('doc_no, delivery_state, amended_delivery_date, linked_ac_docno, project_id').in('doc_no', batch).order('doc_no').range(from, to))).data)());
+    const projectByDoc = timed('projects', (async (): Promise<Map<string, { code: string; name: string | null }>> => {
       const links = (await baseRowsProm) as Array<{ doc_no: string; project_id: number | null }>;
       const ids = [...new Set(links.map((b) => b.project_id).filter((id): id is number => id != null))];
       const res = await chunkIn<{ id: number; code: string | null; name: string | null }, number>(ids, (batch, from, to) =>
@@ -92,13 +95,13 @@ export async function buildSoListRows(
         if (project?.code) byDoc.set(doc_no, project);
       }
       return byDoc;
-    })();
+    })());
     /* PO No. column (owner 2026-07-24): the system Purchase Order numbers this
        SO was converted into. Its own SO-line→PO-item→PO chain, independent of
        every other enrichment above, so it rides the same concurrent wave.
        Since 2026-08-02 this is the TOOLTIP-only legacy raise-link — the visible
        chips come from source_po_union below. */
-    const convertedPoProm = soConvertedPoNumbers(sb, docNos, activeCompanyId(c) ?? null);
+    const convertedPoProm = timed('converted-po', soConvertedPoNumbers(sb, docNos, activeCompanyId(c) ?? null, stepTimer));
     /* Source-PO union (owner 2026-08-02, "他拿的货是谁的货"): the list "PO No."
        column shows the union of per-line source chips the drill shows —
        SHIPPED/DELIVERED consumed batches ∪ READY projections. Only the SHIPPED
@@ -119,7 +122,7 @@ export async function buildSoListRows(
     /* chunkIn, not paginateAll: the latter bounded the ROWS and re-sent all 500 doc numbers
        in every page's URL. Splitting on doc_no keeps each SO's lines together and ordered
        as before, so the "first line per doc_no" rule below picks the same row. */
-    const { data: itemRows } = await chunkIn<{ id: string; doc_no: string; item_group: string | null; stock_status: string | null; cancelled: boolean; branding: string | null; item_code: string | null; warehouse_id: string | null; created_at: string; qty: number | null; allocated_batch_no: string | null }>(docNos, (batch, from, to) => sb
+    const { data: itemRows } = await timed('items', chunkIn<{ id: string; doc_no: string; item_group: string | null; stock_status: string | null; cancelled: boolean; branding: string | null; item_code: string | null; warehouse_id: string | null; created_at: string; qty: number | null; allocated_batch_no: string | null }>(docNos, (batch, from, to) => sb
       .from('mfg_sales_order_items')
       // id / qty / allocated_batch_no ride along for the source-PO union below
       // (per-line shipped trace + READY projection — the drill's exact inputs).
@@ -129,11 +132,11 @@ export async function buildSoListRows(
       .order('doc_no')
       .order('line_no', { ascending: true, nullsFirst: false })
       .order('created_at', { ascending: true })
-      .range(from, to));
+      .range(from, to)));
     /* Per-line SHIPPED source trace for the whole page — the same resolver call
        the drill makes per SO, batched once (chunked internally). Fired now so it
        overlaps the remaining enrichment reads; awaited at the union below. */
-    const shippedTraceProm = soLineShippedSources(sb, itemRows.map((it) => it.id));
+    const shippedTraceProm = timed('shipped-trace', soLineShippedSources(sb, itemRows.map((it) => it.id), { orderDocNos: docNos }));
     const agg = new Map<string, Map<string, { total: number; ready: number }>>();
     /* Branding auto-derive (Commander 2026-05-28, refined PR #266): the SO list
        grid derives its Branding pill from the SO's FIRST line item — no longer
@@ -200,12 +203,12 @@ export async function buildSoListRows(
     for (let i = 0; i < codeList.length; i += 300) {
       const chunk = codeList.slice(i, i + 300);
       if (chunk.length === 0) continue;
-      const { data: prodRows } = await scopeToCompany(
+      const { data: prodRows } = await timed('products', scopeToCompany(
         pgrestIn(sb
           .from('mfg_products')
           .select('code, category, branding'), 'code', chunk),
         c,
-      );
+      ));
       for (const p of (prodRows ?? []) as Array<{ code: string; category: string | null; branding: string | null }>) {
         if (p.category) productCategory.set(p.code, normCategory(p.category));
         if (p.branding && p.branding.trim()) productBranding.set(p.code, p.branding);
@@ -353,7 +356,7 @@ export async function buildSoListRows(
     const planningToday = todayMyt();
 
     // PO No. — SO doc_no → system PO numbers it was converted into (see wave).
-    const [convertedPoByDoc, migratedGate] = await Promise.all([convertedPoProm, migratedSoListGate(c, await baseRowsProm)]);
+    const [convertedPoByDoc, migratedGate] = await Promise.all([convertedPoProm, timed('migrated-gate', migratedSoListGate(c, await baseRowsProm))]);
 
     /* Source-PO union per SO (defect 2026-08-02-A): SHIPPED arm only on this
        path — shipped trace from `shippedTraceProm` (cheap real-batch reads),
@@ -378,6 +381,7 @@ export async function buildSoListRows(
       }
     })();
     const projectsByDoc = await projectByDoc;
+    stepTimer?.lap('reads');
 
     for (const r of rows) {
       const docNo = r.doc_no ?? '';
@@ -472,5 +476,6 @@ export async function buildSoListRows(
       for (const k of SO_FINANCE_KEYS) delete (r as Record<string, unknown>)[k];
     }
   }
+  stepTimer?.lap('assemble');
   return deliverable;
 }

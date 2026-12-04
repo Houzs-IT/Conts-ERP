@@ -175,7 +175,7 @@ describe('the rollup the owner reads, fed the two ways', () => {
   });
 });
 
-/* Source assertions, the same idiom stockAllocationDurabilityScope.test.ts uses.
+/* Source assertions.
    The rule above is only worth anything if the LIST goes through it — the whole
    defect was a surface holding a second opinion, and a green unit test on a
    helper nobody calls is exactly how that ships again.
@@ -247,5 +247,11 @@ describe('the SO list rolls up the shared rule, not a raw stored column', () => 
        flattens it with the pure mrpLineCoverage — never a second computeMrp. */
     expect(listEnrichmentRoute.split('computeMrp(').length - 1).toBe(1);
     expect(listEnrichmentRoute).toContain('mrpLineCoverage(mrp)');
+  });
+
+  it('one order\'s coverage plans only that order\'s item codes, not the whole company', () => {
+    expect(mfgSalesOrders).toContain('soCoverage(c, sb, itemRows)');
+    expect(listEnrichmentRoute).toContain('soCoverage(c, sb, lineRows, mrpTimer)');
+    expect(mfgSalesOrders).toContain('itemCodes, focusLineIds:');
   });
 });

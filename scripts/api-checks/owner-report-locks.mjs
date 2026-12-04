@@ -28,8 +28,30 @@ const SIX = ['income', 'cleaning', 'utilities', 'additional', 'misc', 'o2'];
 const OWNER = 'orl-owner', PROP = 'orl-prop', UNIT = 'orl-u', CODE = 'HMORLCHK01', FILE = 'owner-report-locks-check.csv';
 // A master-lease unit of its own owner, in the same building (chew, 13 Nov 2026: no Make final where nothing is due).
 const ML_OWNER = 'orl-ml-owner', ML_UNIT = 'orl-ml-u';
+// A profit-share unit of its own owner with a direct stay in October and nothing to confirm, so Lock all on Revenue always
+// has a unit to lock. It used to rely on another check's unit: unit-costs records last month's costs, which reached
+// October only while the checks ran in November (1 Dec 2026).
+const OK_OWNER = 'orl-ok-owner', OK_UNIT = 'orl-ok-u';
+// A showroom the company keeps for its own use, its owner paid a fixed rent: listed as Own use (chew, 1 Dec 2026).
+const OWN_OWNER = 'orl-own-owner', OWN_UNIT = 'orl-own-u';
 const dropAll = async () => {
   const ofOwner = 'SELECT id FROM units WHERE owner_id = $1';
+  for (const table of ['owner_report_locks', 'company_late_changes', 'expenses', 'reservations']) await db(`DELETE FROM ${table} WHERE unit_id IN (${ofOwner})`, OWN_OWNER).catch(() => {});
+  await db(`DELETE FROM statement_lines WHERE statement_id IN (SELECT id FROM owner_statements WHERE owner_id = $1)`, OWN_OWNER);
+  await db(`DELETE FROM statement_units WHERE statement_id IN (SELECT id FROM owner_statements WHERE owner_id = $1)`, OWN_OWNER);
+  await db(`DELETE FROM owner_statements WHERE owner_id = $1`, OWN_OWNER);
+  await db(`UPDATE units SET contract_id = NULL WHERE owner_id = $1`, OWN_OWNER);
+  await db(`DELETE FROM owner_contracts WHERE owner_id = $1`, OWN_OWNER);
+  await db(`DELETE FROM units WHERE owner_id = $1`, OWN_OWNER);
+  await db(`DELETE FROM owners WHERE id = $1`, OWN_OWNER);
+  for (const table of ['owner_report_locks', 'company_late_changes', 'expenses', 'reservations']) await db(`DELETE FROM ${table} WHERE unit_id IN (${ofOwner})`, OK_OWNER).catch(() => {});
+  await db(`DELETE FROM statement_lines WHERE statement_id IN (SELECT id FROM owner_statements WHERE owner_id = $1)`, OK_OWNER);
+  await db(`DELETE FROM statement_units WHERE statement_id IN (SELECT id FROM owner_statements WHERE owner_id = $1)`, OK_OWNER);
+  await db(`DELETE FROM owner_statements WHERE owner_id = $1`, OK_OWNER);
+  await db(`UPDATE units SET contract_id = NULL WHERE owner_id = $1`, OK_OWNER);
+  await db(`DELETE FROM owner_contracts WHERE owner_id = $1`, OK_OWNER);
+  await db(`DELETE FROM units WHERE owner_id = $1`, OK_OWNER);
+  await db(`DELETE FROM owners WHERE id = $1`, OK_OWNER);
   await db(`DELETE FROM reservations WHERE unit_id IN (${ofOwner})`, ML_OWNER);
   await db(`UPDATE units SET contract_id = NULL WHERE owner_id = $1`, ML_OWNER);
   await db(`DELETE FROM owner_contracts WHERE owner_id = $1`, ML_OWNER);
@@ -67,6 +89,22 @@ await db(`INSERT INTO owner_contracts (id, owner_id, unit_id, management_fee_pct
 await db(`UPDATE units SET contract_id = 'orl-ml-c' WHERE id = $1`, ML_UNIT);
 await db(`INSERT INTO reservations (id, unit_id, channel, external_ref, state, check_in, check_out, guests_count, gross_booking_value, channel_fee, collected_revenue, created_at, updated_at)
   VALUES ('orl-ml-s', $1, 'direct', 'orl-ml-s', 'checked_out', '2026-10-05', '2026-10-09', 2, 40000, 0, 40000, $2, $2)`, ML_UNIT, now);
+// The unit with nothing to confirm: a share contract and a direct stay in October.
+await db(`INSERT INTO owners (id, display_name, email, created_at, updated_at) VALUES ($1, 'Ready Owner', 'ready-owner@example.invalid', $2, $2)`, OK_OWNER, now);
+await db(`INSERT INTO units (id, property_id, owner_id, unit_number, base_rate, misc_charges, created_at, updated_at) VALUES ($1, $2, $3, 'K-03', 0, 0, $4, $4)`, OK_UNIT, PROP, OK_OWNER, now);
+await db(`INSERT INTO owner_contracts (id, owner_id, unit_id, management_fee_pct, starts_on, ends_on, created_at, model, revenue_model, grr_amount, minimum_guarantee, misc_charges)
+  VALUES ('orl-ok-c', $1, $2, $3, '2020-01-01', NULL, $4, 'management', 'management', 0, 0, 0)`, OK_OWNER, OK_UNIT, fee, now);
+await db(`UPDATE units SET contract_id = 'orl-ok-c' WHERE id = $1`, OK_UNIT);
+// The showroom: a long-term contract paying its owner RM 1,700 a month, no stays.
+await db(`INSERT INTO owners (id, display_name, email, created_at, updated_at) VALUES ($1, 'Showroom Owner', 'showroom-owner@example.invalid', $2, $2)`, OWN_OWNER, now);
+await db(`INSERT INTO units (id, property_id, owner_id, unit_number, base_rate, misc_charges, purpose, created_at, updated_at) VALUES ($1, $2, $3, 'K-04', 0, 0, 'showroom', $4, $4)`, OWN_UNIT, PROP, OWN_OWNER, now);
+await db(`INSERT INTO owner_contracts (id, owner_id, unit_id, management_fee_pct, starts_on, ends_on, created_at, model, revenue_model, grr_amount, minimum_guarantee, misc_charges)
+  VALUES ('orl-own-c', $1, $2, 0, '2026-01-01', NULL, $3, 'management', 'long_term', 170000, 0, 0)`, OWN_OWNER, OWN_UNIT, now);
+await db(`UPDATE units SET contract_id = 'orl-own-c' WHERE id = $1`, OWN_UNIT);
+// Its second stay runs into November: 2 of its 3 nights, RM 200 of RM 300, are October's.
+await db(`INSERT INTO reservations (id, unit_id, channel, external_ref, state, check_in, check_out, guests_count, gross_booking_value, channel_fee, collected_revenue, created_at, updated_at)
+  VALUES ('orl-ok-s', $1, 'direct', 'orl-ok-s', 'checked_out', '2026-10-15', '2026-10-17', 2, 30000, 0, 30000, $2, $2),
+         ('orl-ok-cut', $1, 'direct', 'orl-ok-cut', 'checked_out', '2026-10-30', '2026-11-02', 2, 30000, 0, 30000, $2, $2)`, OK_UNIT, now);
 
 // October: an Airbnb stay that Airbnb paid differently (to confirm), a direct stay, a clean, an electricity bill and an
 // aircon service charged to the owner.
@@ -112,6 +150,13 @@ check('the unit is on all six categories, none locked yet', !!row && JSON.string
 // the Final cell says so instead of offering Make final; the share owner is not.
 check('an owner with no statement this month is marked so; the share owner is not',
   j?.owners?.[ML_OWNER]?.noStatement === true && j?.owners?.[OWNER]?.noStatement === false, JSON.stringify({ lease: j?.owners?.[ML_OWNER], share: j?.owners?.[OWNER] }));
+// chew, 1 Dec 2026: a showroom or warehouse is on the report, in its own group (Own use), its owner's rent as the owner base.
+{
+  const own = j?.rows?.find(x => x.unitId === OWN_UNIT);
+  check('a showroom is listed as Own use, its rent the owner base', own?.group === 'OWN' && own?.contract === 'LT' && own?.ltGrr === 170000 && own?.revenue === 0,
+    JSON.stringify(own ?? null));
+  check('a rental unit keeps its own group', rowOf(j)?.group !== 'OWN', JSON.stringify(rowOf(j)?.group));
+}
 // chew, 13 Nov 2026: a month that has not ended shows no locks; the report says why. October can be locked.
 {
   const thisMonth = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 7); // MYT
@@ -126,6 +171,28 @@ check('each amount says what is in it', /2 reservations/.test(row?.hints?.income
   JSON.stringify(row?.hints));
 check('O2 is what the statement takes: the late September charge and the October credit, not the paid September credit',
   row?.o2 === -2500, String(row?.o2));
+// chew, 3 Dec 2026: the drawer opens each amount to list what is in it: the two October stays, the clean, the
+// electricity bill, the aircon service, the misc charge and the two owner adjustments. Each list adds up to its amount,
+// on this unit and on every other unit of the month.
+{
+  const it = row?.items ?? {};
+  const sum = k => (it[k] ?? []).reduce((n, x) => n + x.amount, 0);
+  check('each amount lists what is in it', it.income?.length === 2 && it.income.every(x => x.on && x.to && x.note) && it.cleaning?.length === 1
+    && it.electricity?.length === 1 && it.additional?.length === 1 && it.misc?.length === 1 && it.o2?.length === 2, JSON.stringify(it));
+  check('each list adds up to its amount', sum('income') === row?.revenue && sum('cleaning') === row?.cleaning && sum('electricity') === row?.electricity
+    && sum('additional') === row?.additional && sum('misc') === row?.misc && sum('o2') === row?.o2, JSON.stringify({ items: it, row }));
+  const KEYS = ['cleaning', 'electricity', 'water', 'internet', 'sewerage', 'additional', 'misc', 'o2'];
+  const total = (x, k) => (x.items?.[k] ?? []).reduce((n, i) => n + i.amount, 0);
+  const off = (j?.rows ?? []).filter(x => !x.items || total(x, 'income') !== x.revenue || KEYS.some(k => total(x, k) !== x[k]));
+  check('on every unit of the month, each list adds up to its amount', off.length === 0, JSON.stringify(off.slice(0, 2)));
+  // chew, 3 Dec 2026: "有cut off 的我要original amount或算法". The stay November cuts carries its whole amount and nights
+  // (RM 300 × 2/3 nights = RM 200); a stay inside the month carries none.
+  const stays = j?.rows?.find(x => x.unitId === OK_UNIT)?.items?.income ?? [];
+  const cut = stays.find(x => x.to === '2026-11-02'), whole = stays.find(x => x.to === '2026-10-17');
+  check('a stay the month cuts shows its whole amount and nights; a stay inside the month does not',
+    cut?.amount === 20000 && /^2 of 3 nights/.test(cut?.note ?? '') && JSON.stringify(cut?.pieces) === JSON.stringify([{ amount: 30000, nights: 2, of: 3 }])
+      && whole?.amount === 30000 && whole.pieces === undefined, JSON.stringify(stays));
+}
 check('the month has its counts, its Airbnb file and what management may do',
   SIX.every(s => typeof j?.counts?.[s]?.total === 'number') && (j?.airbnbFiles ?? 0) >= 1 && SIX.every(s => j?.may?.lock?.[s] === true) && j?.may?.unlock === true
     && j?.may?.makeFinal === true && j?.may?.generate === true, JSON.stringify({ counts: j?.counts, files: j?.airbnbFiles, may: j?.may }));
@@ -179,7 +246,7 @@ r = await lock('income', 'all');
 const lockedIncome = r.json?.locked ?? [];
 check('Lock all on Revenue skips the unit still to confirm, names why, and locks the others', r.status === 201
   && !lockedIncome.includes(UNIT) && (r.json?.notReady ?? []).some(x => x.unitId === UNIT && x.reason === '1 Airbnb reservation still to confirm on Airbnb reconciliation.')
-  && lockedIncome.length >= 1 && (r.json?.notReady ?? []).every(x => !lockedIncome.includes(x.unitId)), r.text.slice(0, 400));
+  && lockedIncome.includes(OK_UNIT) && (r.json?.notReady ?? []).every(x => !lockedIncome.includes(x.unitId)), r.text.slice(0, 400));
 await unlock('income', lockedIncome.filter(id => !incomeBefore.has(id)));
 
 // Remove everything the check made.

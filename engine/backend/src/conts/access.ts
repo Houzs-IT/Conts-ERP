@@ -52,7 +52,9 @@ export const LEDGER_AREA = "ledger";
 /** Mail Center (CONTS-0004): like the Ledger, outside the eight above and none when a sign-on leaves it out.
  *  View or Edit opens the inbox (what each person reads is still set per mailbox); Full also manages mailboxes. */
 export const MAIL_AREA = "mail";
-const OPTIONAL_AREAS = [LEDGER_AREA, MAIL_AREA];
+/** Design overrides: given one by one on Property OS, none when a sign-on leaves it out. Edit or Full holds the key. */
+export const DESIGN_OVERRIDE_AREA = "designOverride";
+const OPTIONAL_AREAS = [LEDGER_AREA, MAIL_AREA, DESIGN_OVERRIDE_AREA];
 
 /** Reads the levels out of a sign-on, refusing anything that is not a known area and level. */
 export function parseContsAccess(raw: unknown): ContsAccess | null {
@@ -117,9 +119,10 @@ export function contsPermissions(a: ContsAccess): string[] {
   // Full on Finances opens the Finances view, which Property OS's menu offers at Full (owner, 16 Oct 2026).
   keys.push(...ladder(a.projects, ["projects.read"], ["projects.write", "projects.chat"], ["projects.manage", "projects.approve"]));
   if ((a.projectFinances ?? a.projects) === "full") keys.push("projects.finance.view");
-  // Renovation sales documents: quoting with Sales at edit, approving VOs and terms at full; POs with
-  // Procurement at edit; billing with Invoices at edit.
-  keys.push(...ladder(a.scSales, [], ["scm.renovation.quote"], ["scm.renovation.vo.apply", "scm.renovation.terms"]));
+  keys.push(...ladder(a[DESIGN_OVERRIDE_AREA] ?? "none", [], ["projects.design.override"], []));
+  // Renovation sales documents: quoting and applying a signed VO with Sales at edit (a VO needs no
+  // approver), terms at full; POs with Procurement at edit; billing with Invoices at edit.
+  keys.push(...ladder(a.scSales, [], ["scm.renovation.quote", "scm.renovation.vo.apply"], ["scm.renovation.terms"]));
   // VOs on a confirmed sales order (owner, 24 Oct 2026): whoever may edit a sales order records the VO, and it
   // applies at once, so the same person holds the engine's amendment keys (scm/lib/renovation-vo-rule.ts).
   keys.push(...ladder(a.scSales, [], ["scm.amendment.create", "scm.amendment.approve_lines", "scm.amendment.approve_delivery", "scm.amendment.approve_price"], []));
@@ -128,6 +131,14 @@ export function contsPermissions(a: ContsAccess): string[] {
   // Every salesperson bills the instalments of their own renovation contracts (chew, 21 Nov 2026): Sales at edit, the
   // bill route holding them to the orders in their sales scope (scm/routes/renovation.ts).
   keys.push(...ladder(a.scSales, [], ["scm.renovation.bill_own"], []));
+  // Finance sees every salesperson's orders and invoices (chew, 1 Dec 2026: the Finance Admin, Sales at View and
+  // Invoices at Full, could not see the sales orders other salespeople made). Anyone without this key, and not Full
+  // everywhere, is shown only their own sales documents, plus, for sales orders, those open to all or with no
+  // salesperson (scm/lib/salesScope.ts): a Conts account has no title, department or manager in the engine, so Invoices
+  // at Full saw no order another salesperson made and no sales invoice at all, though it may bill any order
+  // (scm.renovation.bill above). It widens whose documents show, never what may be done to them: a change still needs
+  // Edit on the area (scm/middleware/area-guard.ts), so Sales at View stays read-only.
+  keys.push(...ladder(a.scInvoices, ["scm.so.view_all"], [], []));
   keys.push(...ledgerPermissions(ledgerOf(a)));
   keys.push(...ladder(mailOf(a), ["mail_center.read"], [], ["mail_center.manage", "users.read"]));
   return keys;

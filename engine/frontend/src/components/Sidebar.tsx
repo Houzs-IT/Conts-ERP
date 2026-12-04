@@ -349,26 +349,26 @@ export const ALL_NAV_TABS: NavTab[] = [
     children: [
       // The renovation list and calendar (Beta until 3 Nov 2026) replaced the old Project List and Calendar.
       {
-        to: "/beta/projects",
+        to: "/renovation/projects",
         label: "Projects",
         icon: ClipboardList,
         pageAccess: "projects.list",
       },
       {
-        to: "/beta/calendar",
+        to: "/renovation/calendar",
         label: "Calendar",
         icon: Calendar,
         pageAccess: "projects.list",
       },
       // Handover snag list (TODO item 17): every project's open defects, and the checklists a handover check starts from.
       {
-        to: "/beta/defects",
+        to: "/renovation/defects",
         label: "Defects",
         icon: ClipboardCheck,
         pageAccess: "projects.list",
       },
       {
-        to: "/beta/handover-checklists",
+        to: "/renovation/handover-checklists",
         label: "Handover checklists",
         icon: ListChecks,
         pageAccess: "projects.list",
@@ -729,6 +729,8 @@ export const ALL_NAV_TABS: NavTab[] = [
           { to: "/scm/reno-projects", label: "Renovation projects", icon: AlertCircle, anyPerm: ["*", "scm.access", "scm.payment_voucher.post"], anyAccess: ["scm.finance.accounting"], badge: "reno-cost-alerts" },
           { to: "/scm/rental-unit-costs", label: "Rental unit costs", icon: FileText, anyPerm: ["*", "scm.access", "scm.payment_voucher.post"], anyAccess: ["scm.finance.accounting"] },
           { to: "/scm/department-spend", label: "Spending by department", icon: FileText, anyPerm: ["*", "scm.payment_voucher.post"], anyAccess: ["scm.finance.accounting"] },
+          { to: "/scm/cleaning-pnl", label: "Cleaning P&L", icon: FileText, anyPerm: ["*", "scm.payment_voucher.post"], anyAccess: ["scm.finance.accounting"] },
+          { to: "/scm/maintenance-spend", label: "Maintenance spend", icon: FileText, anyPerm: ["*", "scm.access", "scm.payment_voucher.create", "scm.payment_voucher.write"], anyAccess: ["scm.finance.accounting"] },
           { to: "/scm/other-debtors", label: "Other debtors", icon: SettingsIcon, anyPerm: ["*", "scm.access", "scm.payment_voucher.create"], anyAccess: ["scm.finance.accounting"] },
           { to: "/scm/outstanding", label: "Outstanding", icon: AlertCircle, anyPerm: ["*", "scm.access"], anyAccess: ["scm.finance.outstanding"] },
           { to: "/scm/unbilled-deliveries", label: "Not yet billed", icon: HandCoins, anyPerm: ["*", "scm.access"], anyAccess: ["scm.finance.outstanding"] },
@@ -879,6 +881,7 @@ export const ALL_NAV_TABS: NavTab[] = [
     label: "Mail center",
     icon: Mail,
     anyPerm: ["mail_center.read"],
+    badge: "mail-waiting",
   },
 
   // ── Announcements — office-wide notices + read receipts (ported from Hookka).
@@ -1209,7 +1212,7 @@ export function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose }: Prop
         onMouseEnter={() => prefetchRoute(to)}
         title={
           tab.badge && badgeCounts[tab.badge] > 0
-            ? `${tab.label} · ${badgeCounts[tab.badge]} awaiting your approval`
+            ? `${tab.label} · ${badgeCounts[tab.badge]} ${tab.badge === "mail-waiting" ? "waiting for your reply" : "awaiting your approval"}`
             : collapsed
               ? tab.label
               : undefined

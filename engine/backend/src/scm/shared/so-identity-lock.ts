@@ -14,13 +14,22 @@
    the replacement could not even SEE them, because SO row-level visibility keys
    off this very column. It is now gated rather than frozen: only
    `scm.so.attribute_other` may move it (see salespersonReattributed). */
+/* Conts (owner, 2 Dec 2026): the customer's name, phone, email, address lines and emergency contact can change at any
+   time, a delivered order included; a DO / SI already issued keeps the copy it printed. State, city and postcode stay
+   here: the state picks the order's warehouse. */
 export const SO_IDENTITY_LOCK_COLS: ReadonlySet<string> = new Set<string>([
-  'debtor_code', 'debtor_name', 'agent', 'sales_location', 'ref',
-  'venue', 'venue_id', 'branding', 'address1', 'address2', 'address3', 'address4',
-  'phone', 'currency', 'so_date', 'customer_id', 'customer_state',
+  'debtor_code', 'agent', 'sales_location', 'ref',
+  'venue', 'venue_id', 'branding',
+  'currency', 'so_date', 'customer_id', 'customer_state',
   'customer_po_image_b64', 'customer_so_no',
-  'hub_id', 'hub_name', 'ship_to_address', 'bill_to_address', 'install_to_address',
-  'email', 'customer_type', 'city', 'postcode', 'building_type',
+  'hub_id', 'hub_name',
+  'customer_type', 'city', 'postcode', 'building_type',
+]);
+
+/** The contact columns that are no longer frozen by a DO / SI (owner, 2 Dec 2026). */
+export const SO_CONTACT_COLS: ReadonlySet<string> = new Set<string>([
+  'debtor_name', 'phone', 'email', 'address1', 'address2', 'address3', 'address4',
+  'ship_to_address', 'bill_to_address', 'install_to_address',
   'emergency_contact_name', 'emergency_contact_phone', 'emergency_contact_relationship',
 ]);
 

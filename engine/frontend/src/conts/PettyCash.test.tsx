@@ -105,17 +105,24 @@ describe("Payment requests", () => {
     expect(await screen.findByText("opened ACE Q1:500000")).toBeTruthy();
     expect(act).not.toHaveBeenCalled();
   });
-  it("a staff claim is on the list too: checked first, then paid by voucher with the requests (chew, 16 Nov 2026)", async () => {
+  it("a staff claim is on the Claims tab, apart from the requests, paid by voucher; no Check first (chew, 16 and 30 Nov 2026; 3 Dec 2026)", async () => {
     claims = [claim("HANDED_IN")];
     const { unmount } = render(<MemoryRouter><PaymentRequests /></MemoryRouter>);
+    expect(screen.queryByText("CLM-2611-001")).toBeNull();
+    expect(screen.getByText("PRQ-2610-001")).toBeTruthy();
+    fireEvent.click(screen.getByText(/^Claims/));
     expect(screen.getByText("CLM-2611-001")).toBeTruthy();
-    expect(screen.getByText("Check")).toBeTruthy();
+    expect(screen.queryByText("PRQ-2610-001")).toBeNull();
+    expect(screen.queryByText("Check")).toBeNull();
+    expect(screen.getByText("Waiting for a voucher")).toBeTruthy();
     expect(screen.getAllByText("Make voucher")).toHaveLength(1);
+    expect(screen.queryByText("Make AP invoice")).toBeNull();
     unmount();
     claims = [claim("CHECKED")];
     const Probe = () => { const st = useLocation().state as { claimsPrefill?: { lines: Array<{ staffReceiptId?: string; accountCode?: string | null }> } } | null; return <div>{`opened ${st?.claimsPrefill?.lines.map((l) => `${l.staffReceiptId}:${l.accountCode}`).join(",")}`}</div>; };
-    render(<MemoryRouter initialEntries={["/r"]}><Routes><Route path="/r" element={<PaymentRequests />} /><Route path="/scm/payment-vouchers/new" element={<Probe />} /></Routes></MemoryRouter>);
-    fireEvent.click(screen.getAllByText("Make voucher").at(-1)!);
+    /* ?tab=claims (Finance's To do: staff claims) opens on the Claims tab. */
+    render(<MemoryRouter initialEntries={["/r?tab=claims"]}><Routes><Route path="/r" element={<PaymentRequests />} /><Route path="/scm/payment-vouchers/new" element={<Probe />} /></Routes></MemoryRouter>);
+    fireEvent.click(screen.getByText("Make voucher"));
     expect(await screen.findByText("opened R1:906-0000")).toBeTruthy();
     claims = [];
   });

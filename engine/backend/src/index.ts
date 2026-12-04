@@ -29,6 +29,7 @@ import udf from "./routes/udf";
 import authRoutes from "./routes/auth";
 import contsSso from "./conts/sso";
 import renovationGlobalSearch from "./routes/renovationGlobalSearch";
+import contsMailWaiting from "./conts/mail-waiting-route";
 import contsMailCron from "./conts/mail-cron";
 import { myClaimsRouter } from "./conts/my-claims-routes";
 import { claimsClient, staffFromAssertion, staffFromSession } from "./conts/staff-identity";
@@ -90,6 +91,12 @@ import supplierPortal from "./routes/supplierPortal";
 // read/reply/compose/label/address/access/scope router.
 import mailCenter from "./routes/mail-center";
 import mailInbound from "./routes/mail-inbound";
+import mailAcks from "./routes/mail-acks";
+import mailAccessLog from "./routes/mail-access-log";
+import mailReplyGuard from "./routes/mail-reply-guard";
+import mailPersonal from "./routes/mail-personal";
+import mailSenders from "./routes/mail-senders";
+import mailClaim from "./routes/mail-claim";
 // 2990 → Houzs LIVE SO mirror receiver. PRE-AUTH (secret-guarded, called by the
 // 2990 DB via pg_net, no user JWT) — mounted at the top level, outside /api/scm.
 import { soMirror } from "./scm/routes/so-mirror";
@@ -138,8 +145,10 @@ import renovation from "./routes/renovation";
 import renovationBeta from "./routes/renovationBeta";
 import { projectBrandGuard } from "./services/projectBrandScope";
 import renovationBetaSheets from "./routes/renovationBetaSheets";
+import renovationBetaDesign from "./routes/renovationBetaDesign";
 import renovationBetaHandover from "./routes/renovationBetaHandover";
 import renovationBetaSiteTasks from "./routes/renovationBetaSiteTasks";
+import renovationBetaMediaUpload from "./routes/renovationBetaMediaUpload";
 import { drainEmailOutbox, sendEmail } from "./services/email";
 import { sweepAllCostAlerts } from "./acc/reno-cost-alerts";
 import { runClientErrorDigest } from "./services/clientErrors";
@@ -425,6 +434,9 @@ app.route("/api/claims-forward", myClaimsRouter("forward"));
 // Conts: the supply chain half of Property OS's top-bar search, server to server with a signed statement of who is asking
 // and what their role may open (routes/renovationGlobalSearch.ts). No engine session is made.
 app.route("/api/conts-search", renovationGlobalSearch);
+// Conts only: Mail Center's waiting count for Property OS's AI Connector daily brief. Read-only: never makes an
+// engine account, session or mailbox (conts/mail-waiting-route.ts).
+app.route("/api/conts-mail-waiting", contsMailWaiting);
 
 app.use("/api/*", auth);
 
@@ -506,9 +518,11 @@ app.use("/api/beta/*", etag());
 app.use("/api/beta/*", betaCacheHeaders);
 app.route("/api/beta", renovationBeta);
 app.route("/api/beta", renovationBetaSheets);
+app.route("/api/beta", renovationBetaDesign);
 // Handover checklists, the checks walked from them and the defect queue (TODO item 17, migration 0296).
 app.route("/api/beta", renovationBetaHandover);
 app.route("/api/beta", renovationBetaSiteTasks);
+app.route("/api/beta", renovationBetaMediaUpload);
 app.route("/api/sales", sales);
 app.route("/api/finance", finance);
 app.route("/api/stockitems", stockItems);
@@ -522,6 +536,12 @@ app.route("/api/inbox", inbox);
 // ownership; alias/access/scope-level admin gate on mail_center.manage inside
 // the handlers (owner passes via "*"). The pre-auth /api/mail-center/inbound
 // route is mounted above, before the auth gate, and is not shadowed by this.
+app.route("/api/mail-center", mailAcks);
+app.route("/api/mail-center", mailAccessLog);
+app.route("/api/mail-center", mailReplyGuard);
+app.route("/api/mail-center", mailPersonal);
+app.route("/api/mail-center", mailClaim);
+app.route("/api/mail-center", mailSenders);
 app.route("/api/mail-center", mailCenter);
 // Announcements — the banner GET, the LIST GET and the ack POST are open to
 // every authed user (the route handles it internally: the list is audience- and

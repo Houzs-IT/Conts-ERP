@@ -56,6 +56,22 @@ check('one building only', r.status === 200 && r.json?.units?.length > 0 && r.js
 const by = Object.fromEntries((j.bills ?? []).map(x => [x.id, x]));
 check('a bill on a final statement is final', by[charged]?.final === true && by[charged]?.chargeTo === 'owner', JSON.stringify(by[charged]));
 check('a bill not yet deducted is not final', by[pending]?.final === false, JSON.stringify(by[pending]));
+check('a bill on a final statement is on an owner report; one not yet deducted is not', by[charged]?.reported === true && by[pending]?.reported === false,
+  JSON.stringify({ charged: by[charged], pending: by[pending] }));
+// A month paid outside the system (settings report.lateFrom; October 2026 was paid from the owner workbook) has its bills
+// on an owner report though its statement is not final (chew, 1 Dec 2026). The setting is put back after.
+const [lateWas] = await db(`SELECT value FROM settings WHERE key = 'report.lateFrom'`);
+await db(`INSERT INTO settings (key, value, updated_at) VALUES ('report.lateFrom', '2029-03', now()::text) ON CONFLICT (key) DO UPDATE SET value = excluded.value`);
+try {
+  r = await call('GET', `/api/expenses/utility-listing?from=2029-01&to=2029-06&unit=${a.id}`);
+  const late = Object.fromEntries((r.json?.bills ?? []).map(x => [x.id, x]));
+  check('a bill deducted in a month paid outside the system is on an owner report, its statement not final',
+    r.status === 200 && late[pending]?.reported === true && late[pending]?.final === false, `${r.status} ${JSON.stringify(late[pending])}`);
+  check('a bill deducted after that month is not on one yet', late[rolled]?.reported === false && late[rolled]?.deductMonth === '2029-05', JSON.stringify(late[rolled]));
+} finally {
+  if (lateWas) await db(`UPDATE settings SET value = $1 WHERE key = 'report.lateFrom'`, lateWas.value);
+  else await db(`DELETE FROM settings WHERE key = 'report.lateFrom'`);
+}
 check('a company-paid bill says so', by[company]?.chargeTo !== 'owner', JSON.stringify(by[company]));
 check('a record-only bill says so', by[record]?.recordOnly === true, JSON.stringify(by[record]));
 check('a late bill sits in its bill month with its deduction month', by[rolled]?.billMonth === '2029-04' && by[rolled]?.deductMonth === '2029-05' && by[rolled]?.rolled === true, JSON.stringify(by[rolled]));

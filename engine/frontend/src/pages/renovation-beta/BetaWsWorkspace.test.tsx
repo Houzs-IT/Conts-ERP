@@ -21,10 +21,15 @@ vi.mock("../../api/client", async (importOriginal) => {
   };
   return { ...actual, api: { ...actual.api, get, put, post, postBinary, fetchBlobUrl: async () => "blob:x" } };
 });
-vi.mock("../../auth/AuthContext", () => ({ useAuth: () => ({ can: () => true }) }));
+const auth = vi.hoisted(() => ({ procurement: "full" as string }));
+vi.mock("../../auth/AuthContext", () => ({ useAuth: () => ({ can: () => true, pageAccess: (page: string) => (page === "scm.procurement" ? auth.procurement : "full") }) }));
 
 import { DialogProvider } from "../../hooks/useDialog";
 import { RenovationBetaWorkspace } from "./RenovationBetaWorkspace";
+
+window.matchMedia = ((query: string) => ({
+  matches: false, media: query, addEventListener: () => undefined, removeEventListener: () => undefined,
+})) as unknown as typeof window.matchMedia;
 
 const day = (offset: number): string => new Date(Date.now() + 8 * 3600e3 + offset * 86_400_000).toISOString().slice(0, 10);
 
@@ -147,14 +152,14 @@ h.routes = {
 
 const qc = (): QueryClient => new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
-function open(url = "/beta/projects/7"): void {
+function open(url = "/renovation/projects/7"): void {
   render(
     <QueryClientProvider client={qc()}>
       <DialogProvider>
         <MemoryRouter initialEntries={[url]}>
           <Routes>
-            <Route path="/beta/projects/:id" element={<RenovationBetaWorkspace />} />
-            <Route path="/beta/projects" element={<p>Project list</p>} />
+            <Route path="/renovation/projects/:id" element={<RenovationBetaWorkspace />} />
+            <Route path="/renovation/projects" element={<p>Project list</p>} />
           </Routes>
         </MemoryRouter>
       </DialogProvider>
@@ -191,7 +196,7 @@ describe("Beta project workspace", () => {
     const tabs = screen.getByRole("navigation", { name: "Project sections" });
     expect(within(tabs).getAllByRole("button").map((b) => b.textContent)).toEqual(["Overview", "Drawings", "VO", "SO", "Client PO", "DO", "GR", "Site & photos", "Defects", "Timeline"]);
     expect(within(tabs).getByRole("button", { name: "Overview" }).getAttribute("aria-current")).toBe("page");
-    expect(screen.getByRole("link", { name: "Back to the project list" }).getAttribute("href")).toBe("/beta/projects");
+    expect(screen.getByRole("link", { name: "Back to the project list" }).getAttribute("href")).toBe("/renovation/projects");
     expect(localStorage.getItem("beta:lastProject")).toBe("7");
   });
 
@@ -299,7 +304,7 @@ describe("Beta project workspace", () => {
   });
 
   it("shows the defect pipeline with overdue in red and opens a ticket", async () => {
-    open("/beta/projects/7?tab=defects");
+    open("/renovation/projects/7?tab=defects");
     const pipe = await screen.findByRole("region", { name: "Defect pipeline" });
     expect(within(pipe).getByRole("region", { name: "To fix, 1" })).toBeTruthy();
     expect(within(pipe).getByRole("region", { name: "Check, 1" })).toBeTruthy();
@@ -317,18 +322,18 @@ describe("Beta project workspace", () => {
   });
 
   it("asks for the area from the project's areas, with Other for one typed by hand", async () => {
-    open("/beta/projects/7?tab=defects");
+    open("/renovation/projects/7?tab=defects");
     fireEvent.click(await screen.findByRole("button", { name: /Report a problem/ }));
     const form = screen.getByRole("form", { name: "Report a problem" });
     const area = within(form).getByRole("combobox", { name: "Area" });
     expect(within(area).getAllByRole("option").map((o) => o.textContent)).toEqual(["Choose the area", "Kitchen", "Master bedroom", "Other..."]);
     fireEvent.change(area, { target: { value: "__other__" } });
     expect(within(form).getByRole("textbox", { name: "Area, other" })).toBeTruthy();
-    expect(within(form).getByText(/videos up to 95 MB/)).toBeTruthy();
+    expect(within(form).getByText(/videos up to 500 MB/)).toBeTruthy();
   });
 
   it("shows each delivery order and goods receipt on its own tab, with its photos", async () => {
-    open("/beta/projects/7?tab=do");
+    open("/renovation/projects/7?tab=do");
     const doCard = await screen.findByRole("listitem", { name: "Delivery order DO-001" });
     expect(within(doCard).getByRole("list", { name: "Photos of DO-001: 1 item" })).toBeTruthy();
     expect(within(doCard).getByText("POD")).toBeTruthy();
@@ -352,7 +357,7 @@ describe("Beta project workspace", () => {
   });
 
   it("shows every photo on one timeline, newest first, filtered by category and area", async () => {
-    open("/beta/projects/7?tab=site");
+    open("/renovation/projects/7?tab=site");
     const line = await screen.findByRole("list", { name: "Photo timeline" });
     const cards = within(line).getAllByRole("listitem").filter((li) => li.getAttribute("aria-label"));
     expect(cards.map((c) => c.getAttribute("aria-label"))).toEqual([
@@ -390,7 +395,7 @@ describe("Beta project workspace", () => {
     h.routes["design-sheets"] = { ready: true, canRemove: true, sheets: [sheet(1, "Layout"), sheet(2, "Ceiling"), sheet(3, "Plumbing")] };
     h.posts = [];
     try {
-      open("/beta/projects/7?tab=drawings");
+      open("/renovation/projects/7?tab=drawings");
       await screen.findByRole("button", { name: /Replace changed pages/ });
       fireEvent.change(await screen.findByTestId("replace-picker"), { target: { files: [pdf] } });
       const dlg = await screen.findByRole("dialog", { name: /Replace changed pages/ });
@@ -418,7 +423,7 @@ describe("Beta project workspace", () => {
     h.routes["design-records"] = { measures: [], files: [file(1, 1), file(2, 2), file(3, 3)], notes: [] };
     h.routes["design-sheets"] = { ready: true, canRemove: true, sheets: [sheet(1, 1, "Layout"), sheet(2, 1, "Ceiling"), sheet(3, 2, "Ceiling"), sheet(4, 3, "Layout")] };
     try {
-      open("/beta/projects/7?tab=drawings");
+      open("/renovation/projects/7?tab=drawings");
       const row = await screen.findByRole("group", { name: "View version" });
       expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["V1", "V2", "V3 · latest"]);
       fireEvent.click(within(row).getByRole("button", { name: "V2" }));
@@ -435,7 +440,7 @@ describe("Beta project workspace", () => {
   });
 
   it("never shows a stored code on the Timeline", async () => {
-    open("/beta/projects/7?tab=timeline");
+    open("/renovation/projects/7?tab=timeline");
     expect(await screen.findByText("Pre-reno works & item delivery")).toBeTruthy();
     const region = screen.getByRole("region", { name: "Timeline" });
     expect(String(region.textContent)).not.toMatch(/INTERNAL:|\bsite_measure\b/);

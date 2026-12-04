@@ -5,7 +5,8 @@ import { useApi } from '../lib/useApi';
 import { useSession } from '../lib/session';
 import { useNavCounts } from '../lib/navBadges';
 import Icon, { toPascal } from './Icon';
-import { activeKey, readWs, saveWs, withoutOffItems } from './Sidebar';
+import { activeKey, LOOKS, readWs, saveWs, sidebarLookKey, useDarkTheme, withoutOffItems } from './Sidebar';
+import { glassColourVars } from './TopBar';
 import { count as countLabel } from '../lib/format';
 import { useMeetingsUnread } from '../lib/meetingsUnread';
 
@@ -39,8 +40,9 @@ export function mainTabs(groups: NavGroup[]): Tab[] {
   return out;
 }
 
-export default function MobileTabBar({ path, navigate }: { path: string; navigate: (p: string) => void }) {
+export default function MobileTabBar({ path, navigate, dreamCrafter = false }: { path: string; navigate: (p: string) => void; dreamCrafter?: boolean }) {
   const { user } = useSession();
+  const glassLook = LOOKS[sidebarLookKey(true, useDarkTheme())];
   const [moreOpen, setMoreOpen] = useState(false);
   const tabs = useMemo(() => (user ? mainTabs(navFor(user.role, false, user.access)) : []), [user]);
   const under = (p: string) => path === p || path.startsWith(p + '/');
@@ -52,7 +54,10 @@ export default function MobileTabBar({ path, navigate }: { path: string; navigat
         position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 40,
         height: `calc(${TAB_BAR_HEIGHT}px + env(safe-area-inset-bottom))`,
         paddingBottom: 'env(safe-area-inset-bottom)', boxShadow: '0 -6px 20px rgba(0,0,0,0.06)',
-        display: 'grid', gridTemplateColumns: `repeat(${tabs.length + 1}, minmax(0, 1fr))`, alignItems: 'stretch', background: color.card, borderTop: `1px solid ${color.border}`,
+        display: 'grid', gridTemplateColumns: `repeat(${tabs.length + 1}, minmax(0, 1fr))`, alignItems: 'stretch',
+        ...(dreamCrafter
+          ? { ...glassLook.card, borderRadius: 0, border: 'none', borderTop: `1px solid ${glassLook.rule}`, ...glassColourVars(glassLook) }
+          : { background: color.card, borderTop: `1px solid ${color.border}` }),
       }}>
         {tabs.map(t => {
           const on = onTab(t);
@@ -84,6 +89,8 @@ export default function MobileTabBar({ path, navigate }: { path: string; navigat
 
 /** Everyone has My account, so the Settings hub is always offered. */
 const SETTINGS_ROW: NavItem = { key: 'settingsHub', label: 'Settings', icon: 'settings', path: '/settings' };
+/** The System entries that keep their own row on a phone, on either side; the rest open from the Settings hub. */
+const PHONE_SYSTEM_ROWS = ['itSupport', 'meetings', 'itSupportSupply', 'meetingsSupply', 'categoryAccess'];
 
 /** `keys`: the sub-tabs a tabbed entry's row stands for, so the row is lit on any of them. */
 type MenuRow = { key: string; label: string; icon: string; path: string; count: number; keys?: string[] };
@@ -114,7 +121,7 @@ function MoreSheet({ path, navigate, onClose }: { path: string; navigate: (p: st
     .filter(g => g.items.length > 0)
     // The Settings hub (/settings) holds the account and every system page on a phone (MobileSettingsHub); it is a row
     // here, since the tab bar has room only for the four main screens and Menu (owner, 12 Nov 2026).
-    .map(g => g.workspace === 'rental' && g.label === 'SYSTEM' ? { ...g, label: 'SETTINGS AND SUPPORT', items: [SETTINGS_ROW, ...g.items.filter(it => it.key === 'itSupport' || it.key === 'meetings')] } : g),
+    .map(g => g.label === 'SYSTEM' ? { ...g, label: 'SETTINGS AND SUPPORT', items: [SETTINGS_ROW, ...g.items.filter(it => PHONE_SYSTEM_ROWS.includes(it.key))] } : g),
   [user, engine.data?.enabled, counts?.approvalsOn]);
   // Highlights the row a record or sub-page belongs to, the same rule as the desk sidebar.
   const current = useMemo(() => activeKey(all, path), [all, path]);

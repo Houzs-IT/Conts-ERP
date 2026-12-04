@@ -57,7 +57,7 @@ export interface BillingInstalment {
   trigger: string; bill: BillRow | null; isNext: boolean;
   /** Covered by what AutoCount invoiced before go-live: shown as billed before go-live, never billed here. */
   billedBeforeGoLive: boolean;
-  /** A covered instalment's share of what AutoCount invoiced (its cumulative target less the one before); 0 otherwise. */
+  // Share of the AutoCount invoice: whole step when covered; on the instalment it ends inside (billedBeforeGoLive false) only the part reached, the rest still to bill.
   beforeGoLiveSen: number;
   /** What was paid on it in AutoCount before go-live, filled oldest first (at most beforeGoLiveSen); 0 otherwise. */
   paidBeforeGoLiveSen: number;
@@ -96,6 +96,9 @@ export interface BillingView {
   nextSeq: number | null; instalments: BillingInstalment[];
 }
 
+// The uploaded invoiced figure wins: the cut-over contract sum would mark every instalment billed on a part-invoiced contract.
+const INVOICED_BEFORE_GOLIVE_SQL = `(case when coalesce(c.billed_before_golive_sen, 0) > 0 then c.billed_before_golive_sen else coalesce(c.golive_contract_sen, 0) end)`;
+
 /* Is the payment row `p` (of `source`) money finance has confirmed? acc/receipts confirmedPaymentIds and
    awaitsConfirmation, as one SQL condition. */
 const confirmedSql = (p: string, source: 'SOPAY' | 'SIPAY'): string =>
@@ -120,7 +123,7 @@ export async function billingViews(runner: RenoDb | UnsafeRunner, soDocNos: read
   /* The five reads are independent: sent together, one round trip instead of five. */
   const [sos, instRows, bills, creditRows, orderPaid, preGoLive] = await Promise.all([
     db.q<{ doc_no: string; status: string; original_contract_sen: number | null; revised_sen: number; billed_before_golive_sen: number | string | null }>(
-      `select o.doc_no, o.status::text as status, c.original_contract_sen, greatest(coalesce(c.billed_before_golive_sen, 0), coalesce(c.golive_contract_sen, 0)) as billed_before_golive_sen,
+      `select o.doc_no, o.status::text as status, c.original_contract_sen, ${INVOICED_BEFORE_GOLIVE_SQL} as billed_before_golive_sen,
               (select coalesce(sum(i.total_sen), 0)::int from scm.mfg_sales_order_items i where i.doc_no = o.doc_no and not i.cancelled) as revised_sen
          from scm.mfg_sales_orders o
          left join scm.reno_so_contracts c on c.so_doc_no = o.doc_no
@@ -178,18 +181,22 @@ export async function billingViews(runner: RenoDb | UnsafeRunner, soDocNos: read
          select distinct o.company_id, o.debtor_code from scm.mfg_sales_orders o
           where o.doc_no in (select jsonb_array_elements_text($1::text::jsonb)) and ($2::bigint is null or o.company_id = $2)
             and nullif(trim(o.debtor_code), '') is not null)
-       select 'C' as kind, o.company_id, o.debtor_code, o.doc_no, o.so_date::text as so_date, greatest(coalesce(k.billed_before_golive_sen, 0), coalesce(k.golive_contract_sen, 0))::bigint as sen
+       select 'C' as kind, o.company_id, o.debtor_code, o.doc_no, o.so_date::text as so_date, greatest(coalesce(k.billed_before_golive_sen, 0), coalesce(k.golive_contract_sen, 0))::bigint as sen,
+              (select coalesce(sum(i.total_sen), 0) from scm.mfg_sales_order_items i where i.doc_no = o.doc_no and not i.cancelled)::bigint as contract_sen,
+              k.autocount_received_sen::bigint as received_sen
          from scm.mfg_sales_orders o
          join mine m on m.company_id = o.company_id and m.debtor_code = o.debtor_code
          join scm.reno_so_contracts k on k.so_doc_no = o.doc_no
-        where greatest(coalesce(k.billed_before_golive_sen, 0), coalesce(k.golive_contract_sen, 0)) > 0 and o.status::text <> 'CANCELLED'
+        where (greatest(coalesce(k.billed_before_golive_sen, 0), coalesce(k.golive_contract_sen, 0)) > 0 or k.autocount_received_sen is not null)
+          and o.status::text <> 'CANCELLED'
        union all
        select 'O' as kind, m.company_id, m.debtor_code, null as doc_no, null as so_date,
               (coalesce((select sum(si.total_sen) from scm.sales_invoices si
                           where si.company_id = m.company_id and si.debtor_code = m.debtor_code and si.opening_balance
                             and upper(coalesce(si.status::text, '')) not in ('DRAFT', 'CANCELLED', 'VOID')), 0)
              - coalesce((select sum(cc.amount_sen) from scm.customer_credits cc
-                          where cc.company_id = m.company_id and cc.debtor_code = m.debtor_code and cc.source_type = 'OPENING'), 0))::bigint as sen
+                          where cc.company_id = m.company_id and cc.debtor_code = m.debtor_code and cc.source_type = 'OPENING'), 0))::bigint as sen,
+              null::bigint as contract_sen, null::bigint as received_sen
          from mine m`,
       [docsJson, companyId ?? null],
     ),
@@ -197,6 +204,7 @@ export async function billingViews(runner: RenoDb | UnsafeRunner, soDocNos: read
   if (sos.length === 0) return out;
   const orderPaidOf = new Map(orderPaid.map((r) => [r.so_doc_no, { paidSen: Number(r.paid_sen), waitingSen: Number(r.waiting_sen), beforeSen: Number(r.before_golive_sen ?? 0) }]));
   const paidBeforeOf = paidBeforeGoLiveOfRows(preGoLive);
+  const autocountCollected = new Set(preGoLive.filter((r) => r.kind === 'C' && r.doc_no && r.received_sen != null).map((r) => String(r.doc_no)));
   for (const so of sos) {
     const instalments = instRows
       .filter((r) => r.so_doc_no === so.doc_no)
@@ -208,13 +216,19 @@ export async function billingViews(runner: RenoDb | UnsafeRunner, soDocNos: read
     const creditedSen = credits.reduce((s, c) => s + c.amountSen, 0);
     const paid = orderPaidOf.get(so.doc_no);
     out.set(so.doc_no, assembleView(so.doc_no, so.status, so.original_contract_sen, Number(so.revised_sen ?? 0), instalments, soBills, creditedSen, credits,
-      Number(so.billed_before_golive_sen ?? 0), paid?.paidSen ?? 0, paid?.waitingSen ?? 0, paidBeforeOf.get(so.doc_no) ?? 0, paid?.beforeSen ?? 0));
+      Number(so.billed_before_golive_sen ?? 0), paid?.paidSen ?? 0, paid?.waitingSen ?? 0, paidBeforeOf.get(so.doc_no) ?? 0, paid?.beforeSen ?? 0,
+      autocountCollected.has(so.doc_no)));
   }
   return out;
 }
 
 /** One row of billingViews' pre-go-live read: a contract AutoCount invoiced (C) or what a customer still owed at go-live (O). */
-export interface PreGoLiveRow { kind: 'C' | 'O'; company_id: number | string; debtor_code: string; doc_no: string | null; so_date: string | null; sen: number | string | null }
+export interface PreGoLiveRow {
+  kind: 'C' | 'O'; company_id: number | string; debtor_code: string; doc_no: string | null; so_date: string | null; sen: number | string | null;
+  contract_sen?: number | string | null;
+  /** What AutoCount collected on the contract before go-live, from its AR collection list (acc/reno-paid-before-golive). */
+  received_sen?: number | string | null;
+}
 
 /** That read as paid before go-live per contract (acc/reno-paid-before-golive allocatePaidBeforeGoLive). A customer is
     its company and its code, so two companies' same code never mix. Exported for tests. */
@@ -223,6 +237,8 @@ export function paidBeforeGoLiveOfRows(rows: readonly PreGoLiveRow[]): Map<strin
   const owed = new Map(rows.filter((r) => r.kind === 'O').map((r) => [key(r), Number(r.sen ?? 0)]));
   return allocatePaidBeforeGoLive(rows.filter((r) => r.kind === 'C' && r.doc_no).map((r) => ({
     soDocNo: String(r.doc_no), debtorCode: key(r), soDate: r.so_date ? String(r.so_date).slice(0, 10) : null, billedBeforeGoLiveSen: Number(r.sen ?? 0),
+    contractSen: r.contract_sen == null ? null : Number(r.contract_sen),
+    autocountReceivedSen: r.received_sen == null ? null : Number(r.received_sen),
   })), owed);
 }
 
@@ -251,6 +267,10 @@ export function assembleView(
   paidBeforeGoLiveSen = 0,
   /** The confirmed order payments dated before go-live (inside orderPaidSen). */
   orderPaidBeforeGoLiveSen = 0,
+  /** paidBeforeGoLiveSen is AutoCount's own AR collection (reno_so_contracts.autocount_received_sen): money received,
+      counted whole even past the contract (chew, 25 Nov 2026: "我现在看的是收钱哦"; FORESTA 19-05 RM 103,768 on a
+      RM 96,399 contract), as the SO list counts it. */
+  autocountCollected = false,
 ): BillingView {
   const waitingOf = (b: { waiting_sen?: number | string | null }) => Math.max(0, Number(b.waiting_sen ?? 0));
   const paidOf = (b: { paid_sen: number | null; waiting_sen?: number | string | null }) => Math.max(0, Number(b.paid_sen ?? 0) - waitingOf(b));
@@ -267,10 +287,13 @@ export function assembleView(
   const nextSeq = [...instalments].sort((a, b) => a.seq - b.seq).find((i) => !billByInst.has(i.id) && !covered.has(i.seq))?.seq ?? null;
   /* A covered instalment's share of what AutoCount invoiced: its cumulative target (the one instalmentPreview tested
      against it) less the previous instalment's; what was paid before go-live fills those shares oldest first. */
-  const paidBefore = Math.min(Math.max(0, Math.trunc(Number(paidBeforeGoLiveSen) || 0)), Math.max(0, billedBeforeGoLiveSen));
+  /* Never past the contract: what AutoCount invoiced, or the contract sum when money was paid ahead of its invoicing
+     (acc/reno-paid-before-golive; chew, 25 Nov 2026). A contract AutoCount never invoiced has none. */
+  const paidBeforeRaw = Math.max(0, Math.trunc(Number(paidBeforeGoLiveSen) || 0));
+  const paidBefore = autocountCollected ? paidBeforeRaw : Math.min(paidBeforeRaw, billedBeforeGoLiveSen > 0 ? Math.max(billedBeforeGoLiveSen, revised) : 0);
   const shareOf = new Map<number, number>();
   const paidOfSeq = new Map<number, number>();
-  if (covered.size > 0) {
+  if (billedBeforeGoLiveSen > 0) {
     const sched = [...instalments].sort((a, b) => a.seq - b.seq).map((i) => ({ seq: i.seq, pctBp: i.pctBp }));
     let prevTarget = 0;
     let left = paidBefore;
@@ -278,6 +301,12 @@ export function assembleView(
       const target = nextInstalmentAmount({ instalments: sched, seq: r.seq, revisedContractSen: revised, billedSen: 0 }).targetSen;
       if (covered.has(r.seq)) {
         const share = Math.max(0, target - prevTarget);
+        const take = Math.min(left, share);
+        left -= take;
+        shareOf.set(r.seq, share);
+        paidOfSeq.set(r.seq, take);
+      } else if (prevTarget < billedBeforeGoLiveSen && billedBeforeGoLiveSen < target) {
+        const share = billedBeforeGoLiveSen - prevTarget;
         const take = Math.min(left, share);
         left -= take;
         shareOf.set(r.seq, share);
@@ -291,8 +320,8 @@ export function assembleView(
     cum += i.pctBp;
     const b = billByInst.get(i.id);
     const before = !b && covered.has(i.seq);
-    const share = before ? shareOf.get(i.seq) ?? 0 : 0;
-    const paidHere = before ? paidOfSeq.get(i.seq) ?? 0 : 0;
+    const share = shareOf.get(i.seq) ?? 0;
+    const paidHere = paidOfSeq.get(i.seq) ?? 0;
     return {
       id: i.id, seq: i.seq, label: i.label, pctBp: i.pctBp, cumBp: cum, description: i.description, stageCode: i.stageCode, trigger: i.trigger,
       isNext: i.seq === nextSeq,
@@ -482,7 +511,7 @@ export async function netBilledSql(db: RenoDb, soDocNo: string): Promise<number>
     `select (
         coalesce((select sum(si.total_sen) from scm.sales_invoices si
                    where si.so_doc_no = $1 and si.status::text not in ('DRAFT', 'CANCELLED')), 0)
-      + coalesce((select greatest(coalesce(c.billed_before_golive_sen, 0), coalesce(c.golive_contract_sen, 0)) from scm.reno_so_contracts c where c.so_doc_no = $1), 0)
+      + coalesce((select ${INVOICED_BEFORE_GOLIVE_SQL} from scm.reno_so_contracts c where c.so_doc_no = $1), 0)
       - coalesce((select sum(cc.amount_sen) from scm.reno_contract_credits cc
                     left join scm.acc_credit_notes cn on cn.id = cc.credit_note_id
                    where cc.so_doc_no = $1 and coalesce(cn.status, '') <> 'CANCELLED'), 0)

@@ -111,6 +111,74 @@ export async function paginateAll<T = Record<string, unknown>>(
  * ~350 subrequests one MRP load already spends here. 4KB is the point where
  * both failure modes have room.
  */
+const PAGES_AHEAD = 4;
+
+export async function paginateAhead<T = Record<string, unknown>>(
+  makeQuery: (from: number, to: number) => PromiseLike<PageResult<T>>,
+): Promise<PageResult<T>> {
+  const firstPageResult = await makeQuery(0, PAGE - 1);
+  if (firstPageResult.error) return { data: null, error: firstPageResult.error };
+  const all: T[] = [...(firstPageResult.data ?? [])];
+  if (all.length < PAGE) return { data: all, error: null };
+  for (let firstPage = 1; firstPage < MAX_PAGES; firstPage += PAGES_AHEAD) {
+    const pageNumbers: number[] = [];
+    for (let pageNumber = firstPage; pageNumber < Math.min(firstPage + PAGES_AHEAD, MAX_PAGES); pageNumber++) pageNumbers.push(pageNumber);
+    const pageResults = await Promise.all(pageNumbers.map((pageNumber) => makeQuery(pageNumber * PAGE, pageNumber * PAGE + PAGE - 1)));
+    for (const { data, error } of pageResults) {
+      if (error) return { data: null, error };
+      const rows = data ?? [];
+      all.push(...rows);
+      if (rows.length < PAGE) return { data: all, error: null };
+    }
+  }
+  return { data: all, error: null };
+}
+
+export type IdWindow = { fromId: string | null; afterId: string | null; beforeId: string | null };
+
+type IdRow = { id: string };
+
+async function readOneIdRange<T extends IdRow>(
+  lowerId: string | null,
+  upperId: string | null,
+  makeQuery: (window: IdWindow) => PromiseLike<PageResult<T>>,
+): Promise<T[] | null> {
+  const rangeRows: T[] = [];
+  let afterId: string | null = null;
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const { data, error } = await makeQuery({ fromId: afterId == null ? lowerId : null, afterId, beforeId: upperId });
+    if (error || !data || data.length > PAGE) return null;
+    const isOutsideWindow = (row: T): boolean =>
+      (lowerId != null && row.id < lowerId) || (upperId != null && row.id >= upperId) || (afterId != null && row.id <= afterId);
+    if (data.some(isOutsideWindow)) return null;
+    rangeRows.push(...data);
+    const lastRow = data.at(-1);
+    if (data.length < PAGE || !lastRow) return rangeRows;
+    afterId = lastRow.id;
+  }
+  return null;
+}
+
+export async function readIdRangesInParallel<T extends IdRow>(
+  splitIds: readonly string[],
+  makeQuery: (window: IdWindow) => PromiseLike<PageResult<T>>,
+): Promise<PageResult<T> | null> {
+  const bounds = [null, ...splitIds, null];
+  const ranges = bounds.slice(0, -1).map((lowerId, rangeIndex) => ({ lowerId, upperId: bounds[rangeIndex + 1] ?? null }));
+  try {
+    const rowsByRange = await Promise.all(ranges.map(({ lowerId, upperId }) => readOneIdRange(lowerId, upperId, makeQuery)));
+    const allRows: T[] = [];
+    for (const rangeRows of rowsByRange) {
+      if (rangeRows == null) return null;
+      allRows.push(...rangeRows);
+    }
+    const isStrictlyAscending = allRows.every((row, rowIndex) => rowIndex === 0 || (allRows[rowIndex - 1]?.id ?? '') < row.id);
+    return allRows.length > 0 && isStrictlyAscending ? { data: allRows, error: null } : null;
+  } catch {
+    return null;
+  }
+}
+
 export const URL_QUERY_BUDGET = 4000;
 
 /** What PostgREST can carry in an `in.(…)` list. Numbers are here because the
@@ -178,12 +246,13 @@ export const UUID_CHUNK = chunkSizeForUrl(['00000000-0000-4000-8000-000000000000
  * but it does change how many hit the pool at once, and 6 is the figure the MRP
  * engine already settled on in mrp.ts for the same reason.
  */
-const CHUNK_CONCURRENCY = 6;
+export const CHUNK_CONCURRENCY = 6;
 
 export async function chunkIn<T = Record<string, unknown>, V extends InValue = string>(
   codes: readonly V[],
   makeQuery: (batch: V[], from: number, to: number) => PromiseLike<PageResult<T>>,
   size = chunkSizeForUrl(codes),
+  paginate: typeof paginateAll = paginateAll,
 ): Promise<{ data: T[]; error: { message: string; code?: string } | null }> {
   const batches: V[][] = [];
   for (let i = 0; i < codes.length; i += size) batches.push(codes.slice(i, i + size));
@@ -194,7 +263,7 @@ export async function chunkIn<T = Record<string, unknown>, V extends InValue = s
      That is load-bearing: several callers rely on the merged order matching the
      order they passed their ids in. */
   const results = await mapBounded(batches, CHUNK_CONCURRENCY, (batch) =>
-    paginateAll<T>((from, to) => makeQuery(batch, from, to)),
+    paginate<T>((from, to) => makeQuery(batch, from, to)),
   );
 
   /* Error semantics preserved exactly: the sequential form returned at the

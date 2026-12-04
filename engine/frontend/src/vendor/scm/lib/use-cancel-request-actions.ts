@@ -81,7 +81,7 @@ export function useCancelRequestActions(
 
   const executeNow = async (row: CancelRequestRow) => {
     if (row.doc_type === 'SO') {
-      await cancelSo.mutateAsync({ docNo: row.doc_key, status: 'CANCELLED', expectedStatus: row.doc_status_at_request ?? null });
+      await cancelSo.mutateAsync({ docNo: row.doc_key, status: 'CANCELLED', expectedStatus: row.doc_status_at_request ?? null, reason: row.reason });
     } else {
       /* The row's own words are the reason the cancel now requires (owner
          2026-09-09). Only a request raised before the PO's approval was cut can

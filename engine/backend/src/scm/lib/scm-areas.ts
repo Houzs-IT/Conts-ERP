@@ -175,6 +175,8 @@ export const SCM_UNGUARDED_PREFIXES: readonly string[] = [
      its own PR, not smuggled in with the feed. */
   "/venture-portal-feed",
   "/currencies",
+  // Renovation sales commission: management only, checked inside the route, no SCM page of its own.
+  "/commission",
   "/hr",
   "/localities",
   // SG postcode -> address via OneMap (2026-09-11): a shared reference lookup

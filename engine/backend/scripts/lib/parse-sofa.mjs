@@ -668,9 +668,8 @@ function parseSofa(d2raw, model, recl = false, opts = {}) {
 
          SAFE BY MEASUREMENT, not by argument: across the committed cutover
          snapshots — 41,953 lines carrying a Desc2 — NOT ONE uses `LL` or `LR`
-         as a token. Adding them cannot change how any existing text reads,
-         which the decode fingerprint in tests/sofaDecodeBaseline.test.ts
-         asserts over all 15,950 SO values. */
+         as a token. Adding them cannot change how any existing text
+         reads. */
       else if ((m = /^L([LR])$/.exec(t))) U.push({ k: "chaise", side: m[1], raw: t });
       else if (t === "L") U.push({ k: "chaise", raw: t });
       /* owner 2026-09-04: "ELT" is L, the chaise — "1 ELT" written first is
@@ -685,8 +684,7 @@ function parseSofa(d2raw, model, recl = false, opts = {}) {
       else if (t === "LSHAPE") { U.push({ k: "nL", n: "2", dir: "R", raw: t }); o._photo = "L-shape≈2L,左右随放—看图可换"; }
       /* ── 2026-08-30 placeholder-sweep vocabulary ─────────────────────────
          Every arm below is a real book spelling from the 103-placeholder
-         audit (run 33251287997); the gold cases live in
-         parseSofaGrammar.test.ts under the same date. */
+         audit (run 33251287997). */
       else if (/^([12])CT$/.test(t)) U.push({ k: "console", raw: t });        // "1Console"→1CT (SO-012695)
       else if ((m = /^([12])EF([LR])$/.exec(t))) U.push({ k: "armed", n: m[1], side: m[2], raw: t }); // 1EFL=1EL (SO-010324)
       else if ((m = /^([12])BSEATERS?$/.exec(t))) U.push({ k: "bseat", n: m[1], raw: t }); // "1B/S seater" glued (SO-013329)

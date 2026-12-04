@@ -11,8 +11,8 @@ import { bankProblem, type ClaimBank } from './claimBank';
 import type { StatusTone } from './status';
 
 export type LineDepartment = 'rental' | 'supply' | 'shared';
-export type ReceiptStatus = 'HANDED_IN' | 'CHECKED' | 'TOPPED_UP' | 'PAID_BACK' | 'REJECTED' | 'REPAID' | 'WRITTEN_OFF' | 'REPLACED';
-export type RequestStatus = 'SUBMITTED' | 'PART_PAID' | 'PAID' | 'REJECTED' | 'CLOSED' | 'WITHDRAWN';
+export type ReceiptStatus = 'HANDED_IN' | 'CHECKED' | 'TOPPED_UP' | 'PAID_BACK' | 'REJECTED' | 'REPAID' | 'WRITTEN_OFF' | 'REPLACED' | 'RENO_REVIEW';
+export type RequestStatus = 'RENO_REVIEW' | 'SUBMITTED' | 'PART_PAID' | 'PAID' | 'REJECTED' | 'CLOSED' | 'WITHDRAWN';
 export interface ClaimLine {
   department: LineDepartment; unitId: string | null; maintenanceIssueId: string | null; projectId: number | null; accountCode: string | null; amountSen: number; description: string | null;
   targetLabel?: string | null; subDepartmentId?: string | null;
@@ -20,9 +20,13 @@ export interface ClaimLine {
 export interface ClaimFile { id: string; fileName: string; mime: string }
 export interface Receipt {
   id: string; receiptNo: string; submitterName: string; floatId: string | null; spendDate: string; amountSen: number; vendorName: string | null;
-  note: string | null; status: ReceiptStatus; rejectReason: string | null; lines: ClaimLine[]; files: ClaimFile[];
+  note: string | null; status: ReceiptStatus; rejectReason: string | null; lines: ClaimLine[]; files: ClaimFile[]; renoReviewedBy?: string | null; renoReviewedAt?: string | null;
   /** What each unit's owner pays back (0363): charged to the owner as O2 once finance checks the claim (`charged`). */
   recoveries?: { unitId: string; amountSen: number; charged: boolean }[];
+  /** The bank given on a Direct Claim to Me (the receipt's payee bank); absent when the engine does not send it. */
+  bank?: ClaimBank | null;
+  /** The supplier and the PO a Claim to Me names, as a request does (chew, 2 Dec 2026), and the PO's number. */
+  supplierId?: string | null; purchaseOrderId?: string | null; poNumber?: string | null;
 }
 export interface PaymentRequest {
   id: string; requestNo: string; type: 'PAYMENT' | 'DEPOSIT'; payeeName: string; amountSen: number; status: RequestStatus; reason: string | null;
@@ -31,6 +35,9 @@ export interface PaymentRequest {
   recoveries?: { unitId: string; amountSen: number; charged: boolean }[];
   /** As asked: the supplier on the list, or the PO, and who decided last (a rejection). */
   supplierId?: string | null; purchaseOrderId?: string | null; decidedBy?: string | null;
+  /** The number of the PO it pays. */
+  poNumber?: string | null;
+  requesterName?: string | null; renoReviewedBy?: string | null; renoReviewedAt?: string | null;
   /** Made from utility bills: fixed and sent again on Utility bills (lib/requestResubmit.ts). */
   fromBills?: boolean;
   /** The AP invoice it is paid through (chew, 15 Nov 2026; lib/requestApInvoice.ts): a quotation until the formal invoice
@@ -42,7 +49,7 @@ export interface PaymentRequest {
   askedAmountSen?: number | null;
 }
 export interface Me { userId: string; name: string; field: boolean; lineDepartment: LineDepartment; route: 'float' | 'finance'; keepsFloat: boolean }
-export interface MyFloat { float: { id: string; floatSen: number; balanceSen: number; low: boolean; lastTopUpOn: string | null; topUpRequested: boolean }; receipts: Receipt[] }
+export interface MyFloat { float: { id: string; floatSen: number; balanceSen: number; low: boolean; lastTopUpOn: string | null; topUpRequested: boolean; topUpRequestNo?: string | null }; receipts: Receipt[] }
 /** A line as staff send it: the engine sets the department from the person and finance sets the account (2 Nov 2026). */
 export interface NewLine { unitId?: string; maintenanceIssueId?: string; projectId?: number; amountSen: number; description?: string; subDepartmentId?: string;
   /** On a line for a unit (a payment request, or a claim): what its owner pays back (chew, 20 and 23 Nov 2026). */
@@ -55,10 +62,10 @@ export interface LineSubDepartment { id: string; department: LineDepartment; nam
 export const DEPARTMENT: Record<LineDepartment, string> = { rental: 'Rental', supply: 'Renovation', shared: 'Shared' };
 export const RECEIPT_STATUS: Record<ReceiptStatus, string> = {
   HANDED_IN: 'Waiting for a check', CHECKED: 'Checked', TOPPED_UP: 'Paid back', PAID_BACK: 'Paid back',
-  REJECTED: 'Rejected', REPAID: 'Repaid', WRITTEN_OFF: 'Written off', REPLACED: 'Replaced',
+  REJECTED: 'Rejected', REPAID: 'Repaid', WRITTEN_OFF: 'Written off', REPLACED: 'Replaced', RENO_REVIEW: 'With renovation review',
 };
 export const REQUEST_STATUS: Record<RequestStatus, string> = {
-  SUBMITTED: 'Waiting for payment', PART_PAID: 'Part paid', PAID: 'Paid', REJECTED: 'Rejected', CLOSED: 'Closed', WITHDRAWN: 'Withdrawn',
+  RENO_REVIEW: 'With renovation review', SUBMITTED: 'Waiting for payment', PART_PAID: 'Part paid', PAID: 'Paid', REJECTED: 'Rejected', CLOSED: 'Closed', WITHDRAWN: 'Withdrawn',
 };
 export function describeClaimLine(line: ClaimLine): string {
   if (line.maintenanceIssueId) return `Maintenance job: ${line.targetLabel ?? 'not found'}`;
@@ -68,14 +75,15 @@ export function describeClaimLine(line: ClaimLine): string {
 }
 export const RECEIPT_TONE: Record<ReceiptStatus, StatusTone> = {
   HANDED_IN: 'warning', CHECKED: 'info', TOPPED_UP: 'success', PAID_BACK: 'success',
-  REJECTED: 'danger', REPAID: 'neutral', WRITTEN_OFF: 'neutral', REPLACED: 'neutral',
+  REJECTED: 'danger', REPAID: 'neutral', WRITTEN_OFF: 'neutral', REPLACED: 'neutral', RENO_REVIEW: 'info',
 };
 export const REQUEST_TONE: Record<RequestStatus, StatusTone> = {
-  SUBMITTED: 'warning', PART_PAID: 'info', PAID: 'success', REJECTED: 'danger', CLOSED: 'neutral', WITHDRAWN: 'neutral',
+  RENO_REVIEW: 'info', SUBMITTED: 'warning', PART_PAID: 'info', PAID: 'success', REJECTED: 'danger', CLOSED: 'neutral', WITHDRAWN: 'neutral',
 };
 
 /** A receipt's file, opened in the browser (the session cookie goes with it). */
 export const receiptFileHref = (receiptId: string, fileId: string) => `/api/claims/receipts/${receiptId}/files/${fileId}`;
+export const renoReviewFileHref = (requestId: string, fileId: string) => `/api/claims/reno-review/${requestId}/files/${fileId}`;
 export const requestFileHref = (requestId: string, fileId: string) => `/api/claims/requests/${requestId}/files/${fileId}`;
 
 /** What the photo says: the amount, the date and the shop, or nothing when it cannot be read. */
@@ -106,7 +114,7 @@ export async function myBank(): Promise<ClaimBank | null> {
 }
 
 /** Hands a receipt in (or asks finance to pay, or sends a changed request again): the fields as JSON beside the files. */
-export function postWithFiles<T>(path: '/claims/receipts' | '/claims/requests' | `/claims/requests/${string}/resubmit` | `/claims/requests/${string}/balance`, data: Record<string, unknown>, files: File[]): Promise<T> {
+export function postWithFiles<T>(path: '/claims/receipts' | '/claims/requests' | `/claims/requests/${string}/resubmit` | `/claims/requests/${string}/balance` | `/claims/reno-review/${string}/send`, data: Record<string, unknown>, files: File[]): Promise<T> {
   const form = new FormData();
   form.set('data', JSON.stringify(data));
   for (const f of files) form.append('file', f);

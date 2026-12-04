@@ -1,6 +1,7 @@
 // /mfg-sales-orders — B2B sales orders (HOUZS pattern).
 // Separate from retail `orders` (POS) — different lifecycle, different ID format.
 
+import { measuresForLines, measuredLineFields, measuredSen, NO_MEASURE, type LineMeasure } from '../lib/so-line-measure';
 import { activeSoEditLease, soCallerUserId, soHeaderLeaseIntent, soLineWriteLeaseMatches, soEditLeaseExpiryIso, soEditLeaseRefusal, soEditLeaseTakeoverAllowed, type SoEditLeaseRow } from '../lib/so-edit-lease';
 import { Hono } from 'hono';
 import type { Context } from 'hono';
@@ -37,7 +38,7 @@ import { dateOrNull, effectiveDateAfterPatch, isDateColumn } from '../lib/date-c
 import { zodValidationFailedBody } from '../lib/form-problems';
 import { soStatusAfterProcessingDateChange } from '../lib/so-proceed-status-change';
 import { soIsMigrated, withSoMigratedReadonly } from '../lib/migrated-so-readonly';
-import { readSoLineFreeze, soLineWriteRefusal, soBuildLineIds, soLineFrozen, SO_FULLY_FROZEN_REFUSAL, SO_LINE_FROZEN_REFUSAL } from '../lib/downstream-lock'; // own line: autocountWritebackWiring asserts the import above verbatim
+import { readSoLineFreeze, soLineWriteRefusal, soBuildLineIds, soLineFrozen, SO_FULLY_FROZEN_REFUSAL, SO_LINE_FROZEN_REFUSAL } from '../lib/downstream-lock';
 import { isSoLineOverDelivered } from '../lib/so-remaining-by-item';
 /* Status-transition table + the discard guards — lifted out of this file, which
    may only shrink. See lib/so-lifecycle-guards.ts. */
@@ -268,7 +269,7 @@ import {
   findFreeTextSoLines, freeTextSoLineResponse,
 } from '../lib/validate-item-codes';
 import { collectSoConfirmProblems, soConfirmProblemsForDoc } from '../lib/so-confirm-gate';
-import { applyRenovationSoInfo, projectOrderTaken, readRenovationBlock, renovationSoAvailable, renovationSoProblems, stampCreatedProcessingDates, stampCreatedRooms } from './renovation-so-info';
+import { applyRenovationSoInfo, readRenovationBlock, renovationSoAvailable, renovationSoProblems, stampCreatedProcessingDates, stampCreatedRooms } from './renovation-so-info';
 import type { Db as RenoInfoDb } from '../../services/renovation/load';
 import { companyRequiresStockLocation, soLocationProblem, soLocationProblemForDoc, fillSoLocationFromState } from '../lib/so-location-gate';
 import { collectSoSubmitProblems, soPaymentSubFieldGap } from '../shared/so-submit-problems';
@@ -299,6 +300,7 @@ import { poEtasByNumber, soLineBoundPoNumbers } from '../lib/so-converted-po';
    (the mobile Orders-list card's status) from the SAME helper the Delivery
    Planning board uses, so the two can never drift. */
 import { computeMrp, mrpLineCoverage, type MrpResult } from './mrp';
+import { createStepTimer, serverTimingHeader, type StepTimer } from '../lib/step-timer';
 import type { Env, Variables } from '../env';
 /* scan-bg-job — the headless createDraftSalesOrder below runs the create core
    without a request-scoped client; it uses the scm-scoped service client. */
@@ -421,14 +423,14 @@ async function queueAcSoEdit(
 }
 
 /* -- SO line coverage (the Stock column) ------------------------------------
-   The MRP allocation is GLOBAL by design: a line's coverage depends on what
-   every higher-priority line already claimed, so asking it for ONE order would
-   answer a different question, not the same one faster. It therefore cannot be
-   narrowed — but it also does not DEPEND on the per-line reads that follow it in
-   both handlers below, so it is returned as a promise and awaited ALONGSIDE
-   them instead of in front of them. Same reads, same result, one wait instead
-   of two. `mrp` is handed on to soLineReadySourcePos, which genuinely needs it
-   and so genuinely stays behind it.
+   A line's coverage depends on what every higher-priority line already claimed,
+   but only lines of the same item code share a bucket. So `scope` plans the
+   order's own codes in full (every line of each code, from every order) and
+   gives the same figures as the whole-company run for those lines; null plans
+   every code. It does not DEPEND on the per-line reads that follow it in both
+   handlers below, so it is awaited ALONGSIDE them instead of in front of them.
+   `mrp` is handed on to soLineReadySourcePos, which reads only the buckets
+   holding the order's lines.
 
    `sb` is `unknown` rather than the file's usual `any`: nothing here does more
    than hand it straight to computeMrp, so there is no reason to turn the
@@ -437,11 +439,12 @@ type SoCoverage = { coverage: Map<string, { source: string; po: string | null; e
 /* Exported for the deferred `GET /:docNo/coverage` handler, which lives in
    mfg-sales-orders-list-enrichment.ts (this file is at its size ceiling). Same
    engine, same call — it must not re-implement the MRP logic. */
-export async function soCoverage(c: any, sb: unknown): Promise<SoCoverage> {
+export async function soCoverage(c: Context<{ Bindings: Env; Variables: Variables }>, sb: unknown, scope: ReadonlyArray<{ id: string; item_code?: string | null }> | null, stepTimer?: StepTimer): Promise<SoCoverage> {
   /* Best-effort, exactly as before: a failed allocation drops every line to
      Pending and the page still loads. */
   try {
-    const mrp = await computeMrp(sb, { catFilter: null, whFilter: null, includeUndated: true, companyId: activeCompanyId(c), leadBuffers: await loadLeadBuffers(c.env.DB) });
+    const itemCodes = scope?.flatMap((line) => (line.item_code ? [line.item_code] : [])) ?? null;
+    const mrp = await computeMrp(sb, { catFilter: null, whFilter: null, includeUndated: true, companyId: activeCompanyId(c), leadBuffers: await loadLeadBuffers(c.env.DB), itemCodes, focusLineIds: scope?.map((line) => line.id) ?? null, stepTimer });
     return { coverage: mrpLineCoverage(mrp), mrp };
   } catch {
     return { coverage: new Map(), mrp: null };
@@ -964,6 +967,8 @@ const ITEM =
      Read so a READY sofa line can name the PO its goods sit in (owner
      2026-08-01: READY must always trace to a PO). Non-sofa lines are NULL. */
   'allocated_batch_no, ' +
+  /* Mig 0419 — a measured line's size, unit and rate per unit (lib/so-line-measure.ts). */
+  'measure, measure_uom, measure_rate_sen, ' +
   'created_at';
 
 /* ─────────────────────────── Country auto-derive (Task #121) ──────────
@@ -1145,6 +1150,7 @@ export async function soListMoneyKpis(
 
 mfgSalesOrders.get('/', async (c) => {
   const sb = c.get('supabase');
+  const routeTimer = createStepTimer('route');
 
   /* Row-level visibility scope — list of allowed salesperson_ids (scm.staff
      uuids), or null = unrestricted. Single source of truth in
@@ -1156,6 +1162,7 @@ mfgSalesOrders.get('/', async (c) => {
      bridge's pinned system staff uuid and feeding it to the scope lookup
      was the non-admin 500 (uuid bound to an integer column). */
   const scopeIds = await resolveSalesScopeIds(sb, c.env, c.get('houzsUser')?.id, canViewAllSales(c));
+  routeTimer.lap('sales-scope');
 
   /* Dashboard summary mode (`?summary=1`): the landing page only needs to bucket
      SOs by status and count "new today" — it does NOT need the payment-totals
@@ -1254,6 +1261,7 @@ mfgSalesOrders.get('/', async (c) => {
        (lib/so-list-read.ts). The status counts take its `scoped` half. */
     const read = await prepareSoListRead(sb, c, readSoListParams((k) => c.req.query(k), (k) => c.req.queries(k)), scopeIds, c.get('houzsUser')?.id ?? null, new Date());
     if (!read.ok) return c.json(read.body, read.status);
+    routeTimer.lap('prepare-read');
     let q = read.header(orderSoList(fromSoList(sb, LIST_COLS, { count: 'exact' }), c.req.query('sort') ?? null));
     q = q.range(page * pageSize, page * pageSize + pageSize - 1);
 
@@ -1328,7 +1336,11 @@ mfgSalesOrders.get('/', async (c) => {
        the same filter params, none reads the page result — yet they were paying
        three sequential DB round-trips. Fire them together; only the per-doc
        enrichment below actually needs the page rows, so it still follows. */
-    const [res, counted, moneyRes, heldCount] = await Promise.all([q, countsProm, moneyProm, heldProm]);
+    const [res, counted, moneyRes, heldCount] = await Promise.all([
+      routeTimer.measure<Awaited<typeof q>>('page', q), routeTimer.measure('counts', countsProm),
+      routeTimer.measure('money', moneyProm), routeTimer.measure('held', heldProm),
+    ]);
+    routeTimer.lap('wave');
     data = res.data;
     error = res.error;
     total = res.count ?? (res.data?.length ?? 0);
@@ -1337,12 +1349,19 @@ mfgSalesOrders.get('/', async (c) => {
        satisfiable" instead of an empty 200, and this handler turned that into a
        500 — which the grid masked as "No sales orders yet" (the 2026-08-18
        incident: `?status=all` matched zero rows, so page 1 exceeded the count).
-       Empty status tab, no-match search, last page + 1 all land here; `res.count`
-       still carries the true total via PostgREST's `Content-Range` header. */
+       Empty status tab, no-match search, last page + 1 all land here.
+       postgrest-js parses `Content-Range` only on a 2xx, so `res.count` is null
+       on the 416 and the true total needs its own head-only count; without it
+       the pager reads "0 of 0" and cannot step back to the last real page. */
     if (error && isRangeNotSatisfiable(error)) {
       data = [];
-      total = res.count ?? 0;
       error = null;
+      if (res.count != null) total = res.count;
+      else {
+        const headCount = await read.header(fromSoList(sb, 'doc_no', { count: 'exact', head: true }));
+        error = headCount.error;
+        total = headCount.count ?? 0;
+      }
     }
     /* Every status in the vocabulary gets a bucket (lowercase keys, the wire
        shape the tabs read), plus `other` for anything OUTSIDE it (legacy
@@ -1391,7 +1410,9 @@ mfgSalesOrders.get('/', async (c) => {
   /* Every per-row field the list shows — ONE builder the list and the line
      export share (lib/so-list-rows.ts), so a screen cell and a file cell come
      from the same reads. The finance gate runs inside it. */
-  const deliverable = await buildSoListRows(sb, c, rows);
+  const rowsTimer = createStepTimer('rows');
+  const deliverable = await buildSoListRows(sb, c, rows, rowsTimer);
+  routeTimer.lap('row-fields');
   if (paginate) {
     /* The page's lines and AutoCount header spellings, for the grid's line
        columns — the same read the export uses (lib/so-list-lines.ts), so the
@@ -1399,7 +1420,9 @@ mfgSalesOrders.get('/', async (c) => {
        carry them: its callers never render a line column. */
     const withLines = await attachSoLines(sb, c, rows, deliverable);
     if (withLines.error) return c.json({ error: 'lines_read_failed', reason: withLines.error }, 500);
+    routeTimer.lap('lines');
   }
+  c.header('Server-Timing', serverTimingHeader(routeTimer, rowsTimer));
 
   if (paginate) return c.json({ salesOrders: rows, total, page, pageSize, statusCounts, statusMoneySen, aggregates });
   return c.json({ salesOrders: rows });
@@ -1739,6 +1762,14 @@ mfgSalesOrders.get('/:docNo', async (c) => {
   const paidOnInvoicesSen = invRec.ok ? invRec.sen.get(docNo) ?? 0 : 0;
   const paidInputs = soPaidInputsOf(h.data as Record<string, unknown>, paidLedgerSen, depositInLedger, paidOnInvoicesSen);
   const paidSenTotal = soPaidSen(paidInputs);
+  /* Conts: what AutoCount collected on an order with no renovation contract (0403; chew, 30 Nov 2026). The page shows it
+     as paid before go-live beside the payments; a contract's comes with its billing view instead. */
+  let autocountReceivedSen: number | null = null;
+  {
+    const { data: ar, error: arErr } = await sb.from('so_autocount_received').select('received_sen').eq('so_doc_no', docNo).maybeSingle();
+    if (arErr) console.error('[so-detail] AutoCount collection read failed:', docNo, arErr.message);
+    else if (ar) autocountReceivedSen = Number((ar as { received_sen: number }).received_sen);
+  }
   /* SO amendment gate (port of 2990 110a472 — flags only, no 409 change).
      `amendment_eligible` tells the frontend that direct edits here must instead
      go through the amendment request flow: the SO IS processing-locked (already
@@ -1826,6 +1857,7 @@ mfgSalesOrders.get('/:docNo', async (c) => {
     paid_outside_ledger_sen: paidSenTotal - paidLedgerSen - paidOnInvoicesSen,
     /* Receipts taken on this order's live invoices, inside paid_sen_total; the print lists them as their own rows. */
     paid_on_invoices_sen: paidOnInvoicesSen,
+    autocount_received_sen: autocountReceivedSen,
     /* SIGNED (owner 2026-08-16) — negative = over-collected, painted red by the
        detail page, the mobile detail and the SO print. The write-back keeps the
        CLAMPED `soOutstandingSen`: a screen can say "you hold RM 250 of his
@@ -1875,6 +1907,19 @@ mfgSalesOrders.get('/:docNo', async (c) => {
       (r) => r.item_group as string | null | undefined,
     ),
   );
+  /* Each line's SKU unit, so Edit SO lets a measured SKU (FT, SQFT, M ...) take a size like 20.5 even on a line saved
+     with the old default 'UNIT' (owner, 2 Dec 2026). One read; a failure only leaves the field off. */
+  {
+    const codes = [...new Set(itemRows.map((r) => String(r.item_code).trim()).filter(Boolean))];
+    if (codes.length > 0) {
+      let uq = sb.from('mfg_products').select('code, uom').in('code', codes);
+      const cid = activeCompanyId(c);
+      if (cid != null) uq = uq.eq('company_id', cid);
+      const { data: uomRows } = await uq;
+      const uomOf = new Map(((uomRows ?? []) as Array<{ code: string; uom: string | null }>).map((p) => [p.code, p.uom]));
+      for (const r of itemRows) (r as Record<string, unknown>).sku_uom = uomOf.get(String(r.item_code).trim()) ?? null;
+    }
+  }
   /* Display branding for the detail view — derive the SAME `first_item_branding`
      the SO LIST shows (single source of truth: deriveDisplayBrandingByDoc, the
      helper the Fair/Sales Report detail already uses). The header `branding`
@@ -2113,7 +2158,7 @@ mfgSalesOrders.get('/:docNo/items', async (c) => {
     soDeliverableRemaining(sb, [docNo]),
     soLineDeliveries(sb, itemRows.map((it) => it.id)),
     soLineShippedSources(sb, itemRows.map((it) => it.id)),
-    soCoverage(c, sb),
+    soCoverage(c, sb, itemRows),
     // Where the live-'stock' promotion fires, so it must know which
     // warehouses may not promise (owner ruling 2026-09-08).
     loadNonSellingWarehouses(sb),
@@ -2423,6 +2468,10 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
     const badExtra = unexplainedExtraAddonResponse(items[i]?.variants, items[i]?.itemCode, i);
     if (badExtra) return c.json(badExtra, 422);
   }
+  /* A line sized by length or area (20.5 FT) is one piece priced measure x rate (lib/so-line-measure.ts). */
+  const measuresAsked = await measuresForLines(sb, companyId, items as Array<{ itemCode?: unknown; measure?: unknown }>);
+  if (!measuresAsked.ok) return c.json({ error: 'invalid_measure', reason: measuresAsked.reason, lineIdx: measuresAsked.lineIdx, itemCode: measuresAsked.itemCode }, 422);
+  const measureByIdx = measuresAsked.byIdx;
 
   /* PR — Commander 2026-05-28 — SO composition rules, enforced on the CREATE
      path so the API matches what the SO Detail edit page already blocks.
@@ -3310,7 +3359,9 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
     const qtyI = Number(it.qty ?? 1);
     const unitI = freeItemByIdx.has(i) ? 0 : (r ? r.unit_price_sen : Number(it.unitPriceSen ?? 0));
     const discI = Number(it.discountSen ?? 0);
-    if (!Number.isFinite(discI) || discI < 0 || discI > qtyI * unitI) {
+    const measureI = measureByIdx.get(i);
+    const grossI = measureI ? measuredSen(measureI.milli, unitI) : qtyI * unitI;
+    if (!Number.isFinite(discI) || discI < 0 || discI > grossI) {
       await rollbackPwpClaims();  // don't burn a voucher on a rejected order
       return c.json({
         error:    'invalid_discount',
@@ -3318,7 +3369,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
         lineIdx:  i,
         itemCode: String(it.itemCode ?? ''),
         discount: discI,
-        max:      qtyI * unitI,
+        max:      grossI,
       }, 422);
     }
   }
@@ -3371,7 +3422,8 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
      Build itemRows sequentially with Promise.all so the cost lookup runs
      in parallel across lines but each row still has its own awaited cost. */
   const itemRows = await Promise.all(items.map(async (it, idx) => {
-    const qty = Number(it.qty ?? 1);
+    const measure = measureByIdx.get(idx);
+    const qty = measure ? 1 : Number(it.qty ?? 1);
     const recomputed = recomputes[idx] ?? null;
     /* The server-computed selling price (the bound price-list figure) is always
        persisted — the Backend is costing-only and sends no real selling price,
@@ -3380,9 +3432,11 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
     // Free Item Campaign (mig 0176): a validated free-item line is forced to 0
     // (server-validated above), which zeroes the non-sofa row AND, via
     // buildUnitPriceSen below, every sofa module row of the build.
-    const unit = freeItemByIdx.has(idx)
+    const rate = freeItemByIdx.has(idx)
       ? 0
       : (recomputed ? recomputed.unit_price_sen : Number(it.unitPriceSen ?? 0));
+    /* A measured line's unit price is the whole piece's, so every later qty x price sum stays right. */
+    const unit = measure ? measuredSen(measure.milli, rate) : rate;
     const discount = Number(it.discountSen ?? 0);
     /* senOrZero at the DEFINITION, not just at the accumulator: lineTotal also
        lands on the persisted row (total_sen / total_inc_sen / balance_sen)
@@ -3399,7 +3453,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
         ? recomputed.unit_cost_sen
         : await snapshotUnitCostSen(sb, itemCode, Number(it.unitCostSen ?? 0), c),
     );
-    const lineCost = senOrZero(unitCost * qty);
+    const lineCost = senOrZero(measure ? measuredSen(measure.milli, unitCost) : unitCost * qty);
     const group = String(it.itemGroup ?? '').toLowerCase();
     /* lineTotal / lineCost are senOrZero'd above. recomputeTotals (the
        re-derive path) has always folded with `it.total_sen || 0` /
@@ -3450,13 +3504,14 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
       /* Spec 2026-06-06 — per-line operator remark from the POS product page.
          Same column SoLineCard edits (mfg_sales_order_items.remark). */
       remark: soLineRemarkOf(it),
-      uom: (it.uom as string) ?? 'UNIT',
+      uom: measure ? measure.uom : ((it.uom as string) ?? 'UNIT'),
       qty,
       unit_price_sen: unit,
       discount_sen: discount,
       total_sen: lineTotal,
       total_inc_sen: lineTotal,
       balance_sen: lineTotal,
+      ...(measure ? { ...measuredLineFields(measure, rate, unitCost), unit_price_sen: unit } : {}),
       /* Variants-vocabulary unification (port of 2990 73aeeb1e) — canonicalize
          at the LAST step before the DB write. Every depth-keyed read
          (recompute, split, fabricCode/fabricId loads) above ran on the raw
@@ -3464,7 +3519,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
          canonical Backend keys (seatHeight/legHeight/fabricCode) and the read
          seams in DO/SI/PO/GRN/PI/PR editors never render blank dropdowns. */
       variants: canonicalizeVariants(String(it.itemGroup ?? ''), (it.variants as Record<string, unknown> | null) ?? null),
-      unit_cost_sen: unitCost,
+      unit_cost_sen: measure ? lineCost : unitCost,
       line_cost_sen: lineCost,
       line_margin_sen: lineTotal - lineCost,
       // MFG-PRICING-ENGINE — Persist the line-level breakdown columns from
@@ -4863,9 +4918,7 @@ mfgSalesOrders.post('/', async (c) => {
     /* These refusals run before anything is written: release the idempotency claim so the corrected Save goes through. */
     const avail = await renovationSoAvailable(c.env.DB as unknown as RenoInfoDb);
     if (!avail.ok) { markIdempotencyNoWrite(c); return c.json(avail.body, avail.status); }
-    const taken = await projectOrderTaken(c.env.DB as unknown as RenoInfoDb, renoBlock.projectId);
-    if (taken) markIdempotencyNoWrite(c);
-    if (taken) return c.json({ error: 'project_taken', message: `This project already has sales order ${taken}.`, problems: [{ code: 'project_taken', message: `This project already has sales order ${taken}.`, field: 'Project' }] }, 409);
+    /* A project may hold more than one sales order (owner, 26 Nov 2026): picking one that already has an order is fine. */
     if (peek!.asDraft !== true) {
       const problems = renovationSoProblems(renoBlock, {
         customerName: String(peek!.debtorName ?? peek!.customerName ?? ''),
@@ -4893,7 +4946,7 @@ mfgSalesOrders.post('/', async (c) => {
     const createdDocNo = out.body.docNo;
     const applied = await applyRenovationSoInfo(c.env.DB as unknown as RenoInfoDb, createdDocNo, { ...renoBlock, roomSections: null }, {
       companyId: activeCompanyId(c) ?? 1, companySql: activeCompanySql(c, 'p.company_id'),
-      actorId: Number(c.get('houzsUser')?.id ?? 0),
+      actorId: Number(c.get('houzsUser')?.id ?? 0), newOrder: true,
     }).then(async (r) => {
       /* Rooms: the room list and each line's room (body.items[i].room), matched to the inserted lines. */
       if (r.ok) await stampCreatedRooms(c.env.DB as unknown as RenoInfoDb, createdDocNo, renoBlock.roomSections, peek!.items);
@@ -6317,7 +6370,7 @@ export const patchMfgSalesOrderHeaderHandler = async (c: any) => {
        transaction as the CAS, so a losing stale editor half-moves nothing. */
     const reboundWh = await deriveWarehouseIdFromState(sb, body['customerState'] as string | null, c);
     if (reboundWh) {
-      const plan = await planStateRebindForDoc(sb, docNo, reboundWh);
+      const plan = await planStateRebindForDoc(sb, docNo, reboundWh, activeCompanyId(c));
       if (plan.offenders.length > 0) {
         return c.json(stateChangeConflictBody(reboundWh, plan.offenders), 409);
       }
@@ -7213,7 +7266,11 @@ mfgSalesOrders.post('/:docNo/items', async (c) => {
      "add line", which is exactly how the qty gate above was found short. */
   const badExtra = unexplainedExtraAddonResponse(it.variants, it.itemCode);
   if (badExtra) return refuseWithoutWriting(c, badExtra, 422);
-  const qty = Number(it.qty ?? 1);
+  /* A line sized by length or area (lib/so-line-measure.ts). */
+  const addMeasureAsked = await measuresForLines(sb, activeCompanyId(c), [it as { itemCode?: unknown; measure?: unknown }]);
+  if (!addMeasureAsked.ok) return refuseWithoutWriting(c, { error: 'invalid_measure', reason: addMeasureAsked.reason, itemCode: addMeasureAsked.itemCode }, 422);
+  const addMeasure = addMeasureAsked.byIdx.get(0);
+  const qty = addMeasure ? 1 : Number(it.qty ?? 1);
   const discount = Number(it.discountSen ?? 0);
   // MFG-PRICING-ENGINE — Recompute unit price server-side. Same path as
   // POST /. Drift > 0.5% returns HTTP 400 with the breakdown so the UI can
@@ -7451,7 +7508,8 @@ mfgSalesOrders.post('/:docNo/items', async (c) => {
   /* Carry the bound price-list figure out (costing-only Backend sends no real
      selling price). POS drift rejects above; Backend drift saves silently.
      Free Item Campaign (Task 4) — forced to 0 when validated above. */
-  const unit = addLineFreeItem ? 0 : recomputed.unit_price_sen;
+  const addRate = addLineFreeItem ? 0 : recomputed.unit_price_sen;
+  const unit = addMeasure ? measuredSen(addMeasure.milli, addRate) : addRate;
   /* Audit 2026-06-11 C-2 — same discount gate as POST /: client-authored
      discount must sit in [0, qty × unit] (422, reject-don't-normalize). */
   if (!Number.isFinite(discount) || discount < 0 || discount > qty * unit) {
@@ -7472,7 +7530,7 @@ mfgSalesOrders.post('/:docNo/items', async (c) => {
   const unitCost = recomputed.unit_cost_sen > 0
     ? recomputed.unit_cost_sen
     : await snapshotUnitCostSen(sb, itemCodeStr, Number(it.unitCostSen ?? 0), c);
-  const lineCost = unitCost * qty;
+  const lineCost = addMeasure ? measuredSen(addMeasure.milli, unitCost) : unitCost * qty;
   /* Same size-variant description guard the create path runs — an added line
      must not be able to smuggle in another size's SKU name either. */
   const sizeSkuMap = await loadSizeSkuMap(sb, [itemCodeStr], c);
@@ -7519,13 +7577,14 @@ mfgSalesOrders.post('/:docNo/items', async (c) => {
     item_code: it.itemCode,
     description: correctedSizeDescription(itemCodeStr, it.description as string | null, sizeSkuMap)
       ?? ((it.description as string) ?? null),
-    uom: (it.uom as string) ?? 'UNIT',
+    uom: addMeasure ? addMeasure.uom : ((it.uom as string) ?? 'UNIT'),
     qty,
     unit_price_sen: unit,
     discount_sen: discount,
     total_sen: lineTotal,
     total_inc_sen: lineTotal,
     balance_sen: lineTotal,
+    ...(addMeasure ? { measure: measuredLineFields(addMeasure, addRate, unitCost).measure, measure_uom: addMeasure.uom, measure_rate_sen: addRate } : {}),
     venue: header.venue,
     branding: header.branding,
     /* Anti-tamper (Task 6) — strip any client-supplied freeItem marker from a
@@ -7545,7 +7604,7 @@ mfgSalesOrders.post('/:docNo/items', async (c) => {
         ? { ...(stripFreeItem(it.variants) as Record<string, unknown> | null ?? {}), freeItem: addLineFreeItem }
         : ((stripFreeItem(it.variants) as Record<string, unknown> | null) ?? null),
     ),
-    unit_cost_sen: unitCost,
+    unit_cost_sen: addMeasure ? lineCost : unitCost,
     line_cost_sen: lineCost,
     line_margin_sen: lineTotal - lineCost,
     // MFG-PRICING-ENGINE — Persist breakdown columns (same as POST /).
@@ -7804,7 +7863,7 @@ mfgSalesOrders.patch('/:docNo/items/:itemId', async (c) => {
   // human-facing columns (item_code, description, uom) for the audit diff.
   const { data: prev } = await scopeSoItemToDocument(
     sb.from('mfg_sales_order_items')
-      .select('qty, unit_price_sen, discount_sen, unit_cost_sen, item_code, item_group, description, description2, uom, variants, remark, cancelled'),
+      .select('qty, unit_price_sen, discount_sen, unit_cost_sen, item_code, item_group, description, description2, uom, variants, remark, cancelled, measure'),
     docNo,
     itemId,
   ).maybeSingle();
@@ -7825,7 +7884,18 @@ mfgSalesOrders.patch('/:docNo/items/:itemId', async (c) => {
      clearing a note while keeping the amount has to be refused too. */
   const badExtra = unexplainedExtraAddonResponse(it.variants, prev.item_code);
   if (badExtra) return c.json(badExtra, 422);
-  const qty = it.qty !== undefined ? Number(it.qty) : prev.qty;
+  /* A size (20.5 FT) sets the line as one measured piece; a request that names no size but changes qty, price or SKU
+     of a measured line turns it back into a count, which is what the caller saw and sent (lib/so-line-measure.ts). */
+  const sentMeasure = Object.prototype.hasOwnProperty.call(it, 'measure');
+  const patchMeasureAsked = sentMeasure
+    ? await measuresForLines(sb, activeCompanyId(c), [{ itemCode: it.itemCode ?? prev.item_code, measure: it.measure }])
+    : null;
+  if (patchMeasureAsked && !patchMeasureAsked.ok) return c.json({ error: 'invalid_measure', reason: patchMeasureAsked.reason, itemCode: patchMeasureAsked.itemCode }, 422);
+  const patchMeasure: LineMeasure | undefined = patchMeasureAsked?.ok ? patchMeasureAsked.byIdx.get(0) : undefined;
+  const prevMeasured = (prev as { measure?: string | number | null }).measure != null;
+  const clearMeasure = prevMeasured && !patchMeasure
+    && (sentMeasure || it.qty !== undefined || it.unitPriceSen !== undefined || (it.itemCode !== undefined && it.itemCode !== prev.item_code));
+  const qty = patchMeasure ? 1 : it.qty !== undefined ? Number(it.qty) : prev.qty;
   /* One code = one redemption = ONE unit (Loo 2026-06-12) — mirror of the
      create-path claim-loop gate. A qty-only PATCH skips the recompute, so a
      reward line bumped to qty N would book N units at the stored PWP grant
@@ -8011,7 +8081,7 @@ mfgSalesOrders.patch('/:docNo/items/:itemId', async (c) => {
      Backend sends no real selling price). POS drift rejects above; Backend
      drift saves silently. Task 6 — a persisted free-item line is grandfathered
      at RM 0 regardless of what the current recompute produced. */
-  const unit = isFreeItemLine(prev.variants)
+  const unitRate = isFreeItemLine(prev.variants)
     ? 0
     /* PWP reward — keep the grant price locked at claim time. Recompute (no
        pwpBaseSen on the edit path) would reset it to full retail and the
@@ -8020,6 +8090,8 @@ mfgSalesOrders.patch('/:docNo/items/:itemId', async (c) => {
     : prevIsReward
     ? prev.unit_price_sen
     : unitAfterLineEdit(recomputedPatch ? recomputedPatch.unit_price_sen : clientUnit, prev.unit_price_sen, patchTrust);
+  const patchRate = unitRate;
+  const unit = patchMeasure ? measuredSen(patchMeasure.milli, patchRate) : patchRate;
   /* Audit 2026-06-11 C-2 — same discount gate as POST /: the effective
      (patch-else-stored) discount must sit in [0, qty × unit] against the
      effective unit price (422, reject-don't-normalize). */
@@ -8059,12 +8131,19 @@ mfgSalesOrders.patch('/:docNo/items/:itemId', async (c) => {
        header roll-up. Unknown prior cost = 0. */
     unitCost = senOrZero(prev.unit_cost_sen);
   }
+  /* A measured line keeps cost per measured unit; the stored unit cost of a measured row is the whole piece's, so a
+     re-measured row with no fresh cost re-reads the SKU's per-unit cost instead of multiplying the piece again. */
+  if (patchMeasure && prevMeasured && !(explicitCost > 0) && !(recomputedPatch && recomputedPatch.unit_cost_sen > 0)) {
+    unitCost = await snapshotUnitCostSen(sb, String(it.itemCode ?? prev.item_code ?? ''), 0, c);
+  }
   const lineTotal = senOrZero((qty * unit) - discount);
-  const lineCost = senOrZero(unitCost * qty);
+  const lineCost = senOrZero(patchMeasure ? measuredSen(patchMeasure.milli, unitCost) : unitCost * qty);
 
   const updates: Record<string, unknown> = {
-    qty, unit_price_sen: unit, discount_sen: discount, unit_cost_sen: unitCost,
+    qty, unit_price_sen: unit, discount_sen: discount, unit_cost_sen: patchMeasure ? lineCost : unitCost,
     total_sen: lineTotal, total_inc_sen: lineTotal, balance_sen: lineTotal,
+    ...(patchMeasure ? { measure: measuredLineFields(patchMeasure, patchRate, unitCost).measure, measure_uom: patchMeasure.uom, measure_rate_sen: patchRate, uom: patchMeasure.uom }
+      : clearMeasure ? NO_MEASURE : {}),
     line_cost_sen: lineCost, line_margin_sen: lineTotal - lineCost,
   };
   // MFG-PRICING-ENGINE — Refresh the persisted breakdown columns when we
@@ -11142,11 +11221,29 @@ mfgSalesOrders.post('/:docNo/amendments', async (c) => {
       newItemCode?: string | null;
       newVariants?: unknown;
       newQty?: number | null;
+      newMeasure?: number | string | null;
       newUnitPriceSen?: number | null;
       oldSnapshot?: unknown;
     }>;
   };
   try { body = (await c.req.json()) as typeof body; } catch { return c.json({ error: 'invalid_json' }, 400); }
+
+  /* A size (20.5 FT) is only for an item measured by length or area (lib/so-line-measure.ts): refused here, before
+     anything is written, rather than dropped at apply. */
+  {
+    const sized = (body.lines ?? []).filter((l) => l.newMeasure != null && l.newMeasure !== '');
+    if (sized.length > 0) {
+      const ids = sized.filter((l) => !l.newItemCode && l.salesOrderItemId).map((l) => String(l.salesOrderItemId));
+      const { data: codeRows } = ids.length > 0
+        ? await sb.from('mfg_sales_order_items').select('id, item_code').in('id', ids).eq('doc_no', docNo)
+        : { data: [] };
+      const codeOf = new Map(((codeRows ?? []) as Array<{ id: string; item_code: string | null }>).map((r) => [r.id, r.item_code ?? '']));
+      const asked = await measuresForLines(sb, activeCompanyId(c), sized.map((l) => ({
+        itemCode: l.newItemCode ?? codeOf.get(String(l.salesOrderItemId ?? '')) ?? '', measure: l.newMeasure,
+      })));
+      if (!asked.ok) return c.json({ error: 'invalid_measure', reason: asked.reason, itemCode: asked.itemCode }, 422);
+    }
+  }
 
   /* Guard 0 (owner 2026-09-15, 「SO amendment reason 换成一定 fill in」) — the
      reason is REQUIRED. The approver reads it before the lines, and the notice
