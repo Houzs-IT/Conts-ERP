@@ -10,9 +10,10 @@
 --   HR, Units and Growth. Group rows and their areas (the AREAS list in access.ts) both. 'none' rows are left alone.
 --
 -- APPLY: with the code that drops the department side check, staging first (node scripts/migrate-pg.mjs).
--- BACKUP: the rows removed are copied to access_rules_backup_0451 first.
--- REVERSAL: INSERT INTO pos.access_rules SELECT * FROM pos.access_rules_backup_0451 ON CONFLICT DO NOTHING;
---           DROP TABLE pos.access_rules_backup_0451;
+-- BACKUP: the rows removed are copied to backup.access_rules_0451 first (its own schema: every pos table needs a
+--         demo_pos view, scripts/api-checks/demo-mode.mjs).
+-- REVERSAL: INSERT INTO pos.access_rules SELECT * FROM backup.access_rules_0451 ON CONFLICT DO NOTHING;
+--           DROP TABLE backup.access_rules_0451;
 set local search_path = pos;
 
 CREATE TEMP TABLE closed_by_company (side TEXT NOT NULL, area TEXT NOT NULL) ON COMMIT DROP;
@@ -43,7 +44,8 @@ SELECT r.scope, r.scope_id, r.area
    AND d.kind = 'staff'
    AND r.level <> 'none';
 
-CREATE TABLE access_rules_backup_0451 AS
+CREATE SCHEMA IF NOT EXISTS backup;
+CREATE TABLE backup.access_rules_0451 AS
 SELECT r.* FROM access_rules r
   JOIN role_rules_to_untick t ON t.scope = r.scope AND t.scope_id = r.scope_id AND t.area = r.area;
 
