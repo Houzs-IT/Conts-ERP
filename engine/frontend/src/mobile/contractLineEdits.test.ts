@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { contractDiscountSen, contractLineEdits } from './contractLineEdits';
+import { CONTRACT_HAS_DISCOUNT_MESSAGE, contractDiscountSen, contractLineEdits, parseDiscountInputSen } from './contractLineEdits';
 
 const items = [{ id: 'a', item_code: 'X', qty: 2, unit_price_sen: 1000 }];
 
@@ -34,12 +34,38 @@ describe('the contract discount row', () => {
     const out = contractLineEdits([{ salesOrderItemId: 'd', changeType: 'REMOVE' }, { salesOrderItemId: 'a', changeType: 'QTY', newQty: 3 }], withDiscount);
     expect(out).toEqual({ edits: [{ soItemId: 'a', qty: 3 }], adds: [], discountSen: 0 });
   });
-  it('a positive price or a qty change on it is refused', () => {
-    expect(() => contractDiscountSen([{ salesOrderItemId: 'd', changeType: 'SPEC', newUnitPriceSen: 100 }], withDiscount)).toThrow(/negative amount/);
+  it('a positive price on it is the new discount too', () => {
+    expect(contractDiscountSen([{ salesOrderItemId: 'd', changeType: 'SPEC', newUnitPriceSen: 156000 }], withDiscount).discountSen).toBe(156000);
+  });
+  it('a qty change on it is refused', () => {
     expect(() => contractDiscountSen([{ salesOrderItemId: 'd', changeType: 'QTY', newQty: 2 }], withDiscount)).toThrow(/only takes a new amount/);
+  });
+  it('a RENO-DISCOUNT line added to a contract with no discount becomes the discount, not a line', () => {
+    expect(contractLineEdits([{ changeType: 'ADD', newItemCode: 'RENO-DISCOUNT', newQty: 1, newUnitPriceSen: -156000 }], items)).toEqual({ edits: [], adds: [], discountSen: 156000 });
+    expect(contractLineEdits([{ changeType: 'ADD', newItemCode: 'RENO-DISCOUNT', newQty: 1, newUnitPriceSen: 156000 }], items).discountSen).toBe(156000);
+  });
+  it('a second RENO-DISCOUNT line is refused', () => {
+    expect(() => contractDiscountSen([{ changeType: 'ADD', newItemCode: 'RENO-DISCOUNT', newUnitPriceSen: 1000 }], withDiscount)).toThrow(CONTRACT_HAS_DISCOUNT_MESSAGE);
+  });
+  it('a stray zero RENO-DISCOUNT line is a plain line; the negative one is the discount', () => {
+    const withStray = [{ id: 's', item_code: 'RENO-DISCOUNT', qty: 1, unit_price_sen: 0 }, ...withDiscount];
+    expect(contractLineEdits([{ salesOrderItemId: 's', changeType: 'REMOVE' }], withStray)).toEqual({ edits: [{ soItemId: 's', remove: true }], adds: [], discountSen: undefined });
   });
   it('a discount row a VO already removed is left alone', () => {
     const removed = [{ id: 'd', item_code: 'RENO-DISCOUNT', qty: 1, unit_price_sen: -897900, cancelled: true }];
     expect(contractDiscountSen([{ salesOrderItemId: 'd', changeType: 'REMOVE' }], removed).discountSen).toBeUndefined();
+  });
+});
+
+describe('the Discount box', () => {
+  it('takes a positive RM amount as sen', () => {
+    expect(parseDiscountInputSen('1560')).toBe(156000);
+    expect(parseDiscountInputSen(' 1,560.50 ')).toBe(156050);
+  });
+  it('empty means no discount', () => {
+    expect(parseDiscountInputSen('')).toBe(0);
+  });
+  it('refuses a negative amount, letters and three decimals', () => {
+    for (const typed of ['-1560', 'abc', '1.005']) expect(() => parseDiscountInputSen(typed)).toThrow(/positive amount/);
   });
 });

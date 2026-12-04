@@ -17,24 +17,39 @@ export type ContractAdd = { room: string; itemCode: string; qty: number; unitPri
 export const CONTRACT_DISCOUNT_CODE = 'RENO-DISCOUNT';
 
 /** The contract's document discount is one negative RENO-DISCOUNT row, not a contract line, so the VO takes its new
-    amount on its own: 0 when the row is binned, the typed amount when it is repriced. Throws the sentence to show when
-    the row is changed in a way a discount cannot be. */
+    amount on its own, always as a positive number: 0 when the row is binned, the typed amount when it is repriced or
+    added as a line. Throws the sentence to show when the row is changed in a way a discount cannot be. */
 export function contractDiscountSen<L extends PhoneLineChange>(lines: readonly L[], items: readonly (Snap & { cancelled?: boolean | null })[]): { discountSen?: number; lineChanges: L[] } {
-  const discountRow = items.find((it) => it.item_code === CONTRACT_DISCOUNT_CODE && it.cancelled !== true);
-  if (!discountRow) return { lineChanges: [...lines] };
+  const liveDiscountRows = items.filter((it) => it.item_code === CONTRACT_DISCOUNT_CODE && it.cancelled !== true);
+  const discountRow = liveDiscountRows.find((it) => (it.unit_price_sen ?? 0) < 0) ?? liveDiscountRows.at(0);
   let discountSen: number | undefined;
   const lineChanges: L[] = [];
   for (const l of lines) {
-    if (l.salesOrderItemId !== discountRow.id) { lineChanges.push(l); continue; }
+    if (l.changeType === 'ADD' && l.newItemCode === CONTRACT_DISCOUNT_CODE) {
+      if (discountRow) throw new Error(CONTRACT_HAS_DISCOUNT_MESSAGE);
+      discountSen = Math.abs(Math.round(l.newUnitPriceSen ?? 0));
+      continue;
+    }
+    if (!discountRow || l.salesOrderItemId !== discountRow.id) { lineChanges.push(l); continue; }
     if (l.changeType === 'REMOVE') { discountSen = 0; continue; }
     const codeMoved = l.newItemCode != null && l.newItemCode !== discountRow.item_code;
     const qtyMoved = l.newQty != null && l.newQty !== discountRow.qty;
     if (codeMoved || qtyMoved) throw new Error('The discount row only takes a new amount, or the bin to remove it.');
     if (l.newUnitPriceSen == null || l.newUnitPriceSen === discountRow.unit_price_sen) continue;
-    if (l.newUnitPriceSen > 0) throw new Error('A discount is a negative amount, for example -5000.00. Use the bin to remove it.');
-    discountSen = -Math.round(l.newUnitPriceSen);
+    discountSen = Math.abs(Math.round(l.newUnitPriceSen));
   }
   return { discountSen, lineChanges };
+}
+
+export const CONTRACT_HAS_DISCOUNT_MESSAGE = 'This contract already has a discount. Change its amount instead of adding another discount line.';
+
+const DISCOUNT_INPUT_PATTERN = /^\d+(\.\d{1,2})?$/;
+
+export function parseDiscountInputSen(input: string): number {
+  const typed = input.trim().replace(/,/g, '');
+  if (typed === '') return 0;
+  if (!DISCOUNT_INPUT_PATTERN.test(typed)) throw new Error('Type the discount as a positive amount in RM, for example 1560 or 1560.50.');
+  return Math.round(Number(typed) * 100);
 }
 
 export function contractLineEdits(allLines: readonly PhoneLineChange[], items: readonly Snap[]): { edits: ContractEdit[]; adds: ContractAdd[]; discountSen?: number } {

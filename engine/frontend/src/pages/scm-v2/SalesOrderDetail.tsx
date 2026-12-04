@@ -186,7 +186,7 @@ import {
   readVersionConflict, SoVersionConflictBanner, type SoVersionConflict,
 } from './so-version-conflict';
 import { RevisionsTab } from './so-revisions-tab';
-import { contractDiscountSen } from '../../mobile/contractLineEdits';
+import { CONTRACT_DISCOUNT_CODE, contractDiscountSen, parseDiscountInputSen } from '../../mobile/contractLineEdits';
 import styles from './SalesOrderDetail.module.css';
 import { CustomerBlock } from '../projects/renovation/CustomerBlock';
 import { soInfoApi, useSoInfoLists, useSoRooms } from '../projects/renovation/customerPropertyApi';
@@ -943,6 +943,7 @@ export const SalesOrderDetail = () => {
     pickChoice: pickChainChoice,
   } = useSoRelationshipMap(header);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [documentDiscountInput, setDocumentDiscountInput] = useState<string | null>(null);
   /* The order moved under this editor. Held as STATE, not written straight into
      loadedVersionRef, because adopting the server's version is the operator's
      decision — see so-version-conflict.tsx for why silently adopting it is a
@@ -1008,6 +1009,7 @@ export const SalesOrderDetail = () => {
   };
   const endEditSession = () => {
     lineDraft.clear();
+    setDocumentDiscountInput(null);
     amendKeyRef.current = null;
     activeLineLeaseRef.current = null;
     returnToDetail();
@@ -1466,7 +1468,15 @@ export const SalesOrderDetail = () => {
     const contractDatesMoved = Object.keys(contractDates.processing).length + Object.keys(contractDates.delivery).length > 0;
     /* Rooms are layout, not money: a contract's room changes save directly, never as a VO (click sweep F9). */
     const contractRoomsMoved = renoLines && renoRoomsDirty.current;
-    if (lines.length === 0 && !headerMoved && !handle.hasDirectHeaderChanges() && !contractDatesMoved && !contractRoomsMoved) { finishEditWithoutVo(); return; }
+    let boxDiscountSen: number | undefined;
+    try {
+      boxDiscountSen = documentDiscountInput === null ? undefined : parseDiscountInputSen(documentDiscountInput);
+    } catch (e) {
+      setSaveError(e instanceof Error ? e.message : String(e));
+      return;
+    }
+    if (boxDiscountSen === contractQ.data?.header.docDiscountSen) boxDiscountSen = undefined;
+    if (lines.length === 0 && boxDiscountSen === undefined && !headerMoved && !handle.hasDirectHeaderChanges() && !contractDatesMoved && !contractRoomsMoved) { finishEditWithoutVo(); return; }
     type Edit = { soItemId: string; qty?: number; measure?: number | null; itemCode?: string; unitPriceSen?: number; remove?: boolean; variants?: Record<string, unknown>; remark?: string };
     const edits: Edit[] = [];
     const adds: Array<{ room: string; itemCode: string; qty: number; measure?: number; unitPriceSen: number; variants?: Record<string, unknown>; remark?: string }> = [];
@@ -1478,7 +1488,7 @@ export const SalesOrderDetail = () => {
       setSaveError(e instanceof Error ? e.message : String(e));
       return;
     }
-    const { discountSen } = discount;
+    const discountSen = boxDiscountSen ?? discount.discountSen;
     for (const l of discount.lineChanges) {
       const variants = (l.newVariants ?? undefined) as Record<string, unknown> | undefined;
       if (l.changeType === 'ADD') {
@@ -2347,6 +2357,7 @@ export const SalesOrderDetail = () => {
               // lingers in `items` until the re-fetch — skip rendering it.
               if (!editDraft) return null;
               const cb = rowCallbacks.get(it.id), frozen = soItemFrozen(it), goodsIn = Number(it.received_qty ?? 0) > 0;
+              const isContractDiscountRow = it.item_code === CONTRACT_DISCOUNT_CODE && (it.unit_price_sen ?? 0) < 0;
               return (
                 <div key={it.id} style={frozen ? FROZEN_LINE_STYLE : undefined} data-frozen={frozen || undefined}>
                   {/* Per-line action — Override price ($). Removal is handled
@@ -2373,8 +2384,8 @@ export const SalesOrderDetail = () => {
                     compact={renoLines}
                     actions={renoLines ? <>
                       <button type="button" className={renovationLineStyles.iconBtn} title="Override price" aria-label="Override price"
-                        disabled={overrideLocked || frozen || goodsIn}
-                        onClick={() => !overrideLocked && !frozen && !goodsIn && setOverriding(it)}>
+                        disabled={overrideLocked || frozen || goodsIn || isContractDiscountRow}
+                        onClick={() => !overrideLocked && !frozen && !goodsIn && !isContractDiscountRow && setOverriding(it)}>
                         <DollarSign {...SM_ICON} />
                       </button>
                       {!frozen && move}
@@ -2386,13 +2397,13 @@ export const SalesOrderDetail = () => {
                     specLockedNote={goodsIn ? SPEC_LOCKED_NOTE : undefined}
                     onChange={cb?.onChange ?? ((patch) => patchEditingDraft(it.id, patch))}
                     onRemove={cb?.onRemove ?? (() => removeEditingLine(it.id))}
-                    canRemove={!linesLocked && !frozen}
+                    canRemove={!linesLocked && !frozen && !isContractDiscountRow}
                     /* PR-F (#79) wiring — enable photo upload on already-saved
                        lines. New lines (addingDraft) have no itemId yet so
                        their photos defer to after the first save. */
                     docNo={header.doc_no}
                     itemId={it.id}
-                    isEditing={!linesLocked && !frozen}
+                    isEditing={!linesLocked && !frozen && !isContractDiscountRow}
                     remarkOpen={!linesLocked && header.so_kind === 'RENOVATION'}
                     /* Variants are mandatory only once a Processing Date is set
                        (matches this page's Save gate + the backend), so the ` *`
@@ -2434,8 +2445,10 @@ export const SalesOrderDetail = () => {
   /* What the sections show. `items` above is the raw list the edit logic works on; `lineRows` is the live lines with
      their stock coverage laid over them, for the read-only table, the totals and the PDF. */
   const statusShown = displayStatusFor(header);
-  const subtotalSen = lineRows.reduce((s, l) => s + l.total_sen + l.discount_sen, 0);
-  const discountSen = header.discount_sen ?? lineRows.reduce((s, l) => s + l.discount_sen, 0);
+  const isContractDiscountLine = (l: (typeof lineRows)[number]) => l.item_code === CONTRACT_DISCOUNT_CODE;
+  const documentDiscountSen = -lineRows.filter(isContractDiscountLine).reduce((s, l) => s + l.total_sen, 0);
+  const subtotalSen = lineRows.filter((l) => !isContractDiscountLine(l)).reduce((s, l) => s + l.total_sen + l.discount_sen, 0);
+  const discountSen = (header.discount_sen ?? lineRows.reduce((s, l) => s + l.discount_sen, 0)) + documentDiscountSen;
   const totalSen = header.local_total_sen;
   const focCount = lineRows.filter((l) => l.unit_price_sen === 0 && l.total_sen === 0).length;
   const { renoMode, printRooms, categoryView } = printLayoutState;
@@ -2827,6 +2840,20 @@ export const SalesOrderDetail = () => {
                   <span style={{ fontSize: 11, fontWeight: 600, letterSpacing: '.04em', color: '#a6471e' }}>
                     {addingDrafts.length} new · not saved yet
                   </span>
+                )}
+                {header.so_kind === 'RENOVATION' && (
+                  <label className="flex items-center gap-2 text-[12px] font-semibold text-ink-muted">
+                    Discount (RM)
+                    <input
+                      className={styles.fieldInput}
+                      style={{ width: 120, minHeight: 44, textAlign: 'right' }}
+                      inputMode="decimal"
+                      placeholder="0.00"
+                      disabled={linesLocked || !contractQ.data}
+                      value={documentDiscountInput ?? ((contractQ.data?.header.docDiscountSen ?? 0) / 100).toFixed(2)}
+                      onChange={(e) => setDocumentDiscountInput(e.target.value.replace(/[^\d.,]/g, ''))}
+                    />
+                  </label>
                 )}
                 {/* Owner 2026-08-16: "it should be able to keep adding lines". `linesLocked` still refuses. */}
                 <Button variant="primary" icon={<Plus size={14} />} onClick={() => startAddLine()} disabled={linesLocked}>{ADD_LINE_LABEL}</Button>
