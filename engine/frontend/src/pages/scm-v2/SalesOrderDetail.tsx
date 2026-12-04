@@ -1471,11 +1471,18 @@ export const SalesOrderDetail = () => {
     let boxDiscountSen: number | undefined;
     try {
       boxDiscountSen = documentDiscountInput === null ? undefined : parseDiscountInputSen(documentDiscountInput);
-    } catch (e) {
-      setSaveError(e instanceof Error ? e.message : String(e));
+    } catch (parseError) {
+      setSaveError(parseError instanceof Error ? parseError.message : String(parseError));
       return;
     }
     if (boxDiscountSen === contractQ.data?.header.docDiscountSen) boxDiscountSen = undefined;
+    const contractWorkSen = items
+      .filter((line) => line.item_code !== CONTRACT_DISCOUNT_CODE && !line.cancelled)
+      .reduce((sumSen, line) => sumSen + line.total_sen + line.discount_sen, 0);
+    if (boxDiscountSen !== undefined && boxDiscountSen > contractWorkSen) {
+      setSaveError(`The discount cannot be more than the contract's work, ${fmtMoney(contractWorkSen, header.currency)}.`);
+      return;
+    }
     if (lines.length === 0 && boxDiscountSen === undefined && !headerMoved && !handle.hasDirectHeaderChanges() && !contractDatesMoved && !contractRoomsMoved) { finishEditWithoutVo(); return; }
     type Edit = { soItemId: string; qty?: number; measure?: number | null; itemCode?: string; unitPriceSen?: number; remove?: boolean; variants?: Record<string, unknown>; remark?: string };
     const edits: Edit[] = [];
@@ -2357,7 +2364,8 @@ export const SalesOrderDetail = () => {
               // lingers in `items` until the re-fetch — skip rendering it.
               if (!editDraft) return null;
               const cb = rowCallbacks.get(it.id), frozen = soItemFrozen(it), goodsIn = Number(it.received_qty ?? 0) > 0;
-              const isContractDiscountRow = it.item_code === CONTRACT_DISCOUNT_CODE && (it.unit_price_sen ?? 0) < 0;
+              const isDiscountCodeRow = it.item_code === CONTRACT_DISCOUNT_CODE;
+              const isContractDiscountRow = isDiscountCodeRow && (it.unit_price_sen ?? 0) < 0;
               return (
                 <div key={it.id} style={frozen ? FROZEN_LINE_STYLE : undefined} data-frozen={frozen || undefined}>
                   {/* Per-line action — Override price ($). Removal is handled
@@ -2403,7 +2411,7 @@ export const SalesOrderDetail = () => {
                        their photos defer to after the first save. */
                     docNo={header.doc_no}
                     itemId={it.id}
-                    isEditing={!linesLocked && !frozen && !isContractDiscountRow}
+                    isEditing={!linesLocked && !frozen && !isDiscountCodeRow}
                     remarkOpen={!linesLocked && header.so_kind === 'RENOVATION'}
                     /* Variants are mandatory only once a Processing Date is set
                        (matches this page's Save gate + the backend), so the ` *`
@@ -2445,10 +2453,10 @@ export const SalesOrderDetail = () => {
   /* What the sections show. `items` above is the raw list the edit logic works on; `lineRows` is the live lines with
      their stock coverage laid over them, for the read-only table, the totals and the PDF. */
   const statusShown = displayStatusFor(header);
-  const isContractDiscountLine = (l: (typeof lineRows)[number]) => l.item_code === CONTRACT_DISCOUNT_CODE;
-  const documentDiscountSen = -lineRows.filter(isContractDiscountLine).reduce((s, l) => s + l.total_sen, 0);
-  const subtotalSen = lineRows.filter((l) => !isContractDiscountLine(l)).reduce((s, l) => s + l.total_sen + l.discount_sen, 0);
-  const discountSen = (header.discount_sen ?? lineRows.reduce((s, l) => s + l.discount_sen, 0)) + documentDiscountSen;
+  const isContractDiscountLine = (line: (typeof lineRows)[number]) => line.item_code === CONTRACT_DISCOUNT_CODE;
+  const documentDiscountSen = -lineRows.filter(isContractDiscountLine).reduce((sumSen, line) => sumSen + line.total_sen, 0);
+  const subtotalSen = lineRows.filter((line) => !isContractDiscountLine(line)).reduce((sumSen, line) => sumSen + line.total_sen + line.discount_sen, 0);
+  const discountSen = (header.discount_sen ?? lineRows.reduce((sumSen, line) => sumSen + line.discount_sen, 0)) + documentDiscountSen;
   const totalSen = header.local_total_sen;
   const focCount = lineRows.filter((l) => l.unit_price_sen === 0 && l.total_sen === 0).length;
   const { renoMode, printRooms, categoryView } = printLayoutState;
@@ -2851,7 +2859,7 @@ export const SalesOrderDetail = () => {
                       placeholder="0.00"
                       disabled={linesLocked || !contractQ.data}
                       value={documentDiscountInput ?? ((contractQ.data?.header.docDiscountSen ?? 0) / 100).toFixed(2)}
-                      onChange={(e) => setDocumentDiscountInput(e.target.value.replace(/[^\d.,]/g, ''))}
+                      onChange={(event) => setDocumentDiscountInput(event.target.value.replace(/[^\d.,]/g, ''))}
                     />
                   </label>
                 )}

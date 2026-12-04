@@ -20,8 +20,9 @@ export const CONTRACT_DISCOUNT_CODE = 'RENO-DISCOUNT';
     amount on its own, always as a positive number: 0 when the row is binned, the typed amount when it is repriced or
     added as a line. Throws the sentence to show when the row is changed in a way a discount cannot be. */
 export function contractDiscountSen<L extends PhoneLineChange>(lines: readonly L[], items: readonly (Snap & { cancelled?: boolean | null })[]): { discountSen?: number; lineChanges: L[] } {
-  const liveDiscountRows = items.filter((it) => it.item_code === CONTRACT_DISCOUNT_CODE && it.cancelled !== true);
-  const discountRow = liveDiscountRows.find((it) => (it.unit_price_sen ?? 0) < 0) ?? liveDiscountRows.at(0);
+  const isLiveDiscountCode = (it: (typeof items)[number]) => it.item_code === CONTRACT_DISCOUNT_CODE && it.cancelled !== true;
+  const discountRow = items.find((it) => isLiveDiscountCode(it) && (it.unit_price_sen ?? 0) < 0);
+  const strayDiscountIds = new Set(items.filter((it) => isLiveDiscountCode(it) && it.id !== discountRow?.id).map((it) => it.id));
   let discountSen: number | undefined;
   const lineChanges: L[] = [];
   for (const l of lines) {
@@ -29,6 +30,9 @@ export function contractDiscountSen<L extends PhoneLineChange>(lines: readonly L
       if (discountRow) throw new Error(CONTRACT_HAS_DISCOUNT_MESSAGE);
       discountSen = Math.abs(Math.round(l.newUnitPriceSen ?? 0));
       continue;
+    }
+    if (l.salesOrderItemId && strayDiscountIds.has(l.salesOrderItemId) && l.changeType !== 'REMOVE' && l.newUnitPriceSen != null) {
+      throw new Error(STRAY_DISCOUNT_LINE_MESSAGE);
     }
     if (!discountRow || l.salesOrderItemId !== discountRow.id) { lineChanges.push(l); continue; }
     if (l.changeType === 'REMOVE') { discountSen = 0; continue; }
@@ -40,6 +44,8 @@ export function contractDiscountSen<L extends PhoneLineChange>(lines: readonly L
   }
   return { discountSen, lineChanges };
 }
+
+export const STRAY_DISCOUNT_LINE_MESSAGE = 'This RM 0 discount line is not the contract discount. Bin it and type the amount in the Discount box.';
 
 export const CONTRACT_HAS_DISCOUNT_MESSAGE = 'This contract already has a discount. Change its amount instead of adding another discount line.';
 

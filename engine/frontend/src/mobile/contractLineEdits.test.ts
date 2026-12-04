@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CONTRACT_HAS_DISCOUNT_MESSAGE, contractDiscountSen, contractLineEdits, parseDiscountInputSen } from './contractLineEdits';
+import { CONTRACT_HAS_DISCOUNT_MESSAGE, STRAY_DISCOUNT_LINE_MESSAGE, contractDiscountSen, contractLineEdits, parseDiscountInputSen } from './contractLineEdits';
 
 const items = [{ id: 'a', item_code: 'X', qty: 2, unit_price_sen: 1000 }];
 
@@ -50,6 +50,15 @@ describe('the contract discount row', () => {
   it('a stray zero RENO-DISCOUNT line is a plain line; the negative one is the discount', () => {
     const withStray = [{ id: 's', item_code: 'RENO-DISCOUNT', qty: 1, unit_price_sen: 0 }, ...withDiscount];
     expect(contractLineEdits([{ salesOrderItemId: 's', changeType: 'REMOVE' }], withStray)).toEqual({ edits: [{ soItemId: 's', remove: true }], adds: [], discountSen: undefined });
+  });
+  it('a lone stray zero RENO-DISCOUNT line can be binned as a plain line but takes no price', () => {
+    const loneStray = [...items, { id: 's', item_code: 'RENO-DISCOUNT', qty: 1, unit_price_sen: 0 }];
+    expect(contractLineEdits([{ salesOrderItemId: 's', changeType: 'REMOVE' }], loneStray)).toEqual({ edits: [{ soItemId: 's', remove: true }], adds: [], discountSen: undefined });
+    expect(() => contractDiscountSen([{ salesOrderItemId: 's', changeType: 'SPEC', newUnitPriceSen: -156000 }], loneStray)).toThrow(STRAY_DISCOUNT_LINE_MESSAGE);
+  });
+  it('a RENO-DISCOUNT line added beside a lone stray zero line becomes the discount', () => {
+    const loneStray = [...items, { id: 's', item_code: 'RENO-DISCOUNT', qty: 1, unit_price_sen: 0 }];
+    expect(contractDiscountSen([{ changeType: 'ADD', newItemCode: 'RENO-DISCOUNT', newUnitPriceSen: 156000 }], loneStray).discountSen).toBe(156000);
   });
   it('a discount row a VO already removed is left alone', () => {
     const removed = [{ id: 'd', item_code: 'RENO-DISCOUNT', qty: 1, unit_price_sen: -897900, cancelled: true }];
