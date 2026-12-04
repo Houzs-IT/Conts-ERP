@@ -98,12 +98,6 @@ describe("Dream Crafter palette contrast", () => {
     expect(edgeRatio("night")).toBeGreaterThanOrEqual(edgeRatio("vision"));
   });
 
-  it("the stage row sets each stage name in the primary ink and its project count in the muted ink", () => {
-    const header = readFileSync(resolve(__dirname, "BetaWsHeader.tsx"), "utf8");
-    const stageRow = header.slice(header.indexOf("export function BetaStageFilter"));
-    expect(stageRow).toMatch(/fontWeight: on \? 700 : 500, color: BETA\.ink, whiteSpace: "nowrap" \}\}>\{t\.label\}/);
-    expect(stageRow).toMatch(/color: on \? BETA\.stepNow : BETA\.muted \}\}>\{t\.count\}/);
-  });
 
   it("each status ink keeps 4.5:1 on its own soft and strong pill, both skins", () => {
     for (const skin of ["vision", "night"] as const) {

@@ -17,7 +17,7 @@ import { withInstalments } from '../../../acc/receipt-for';
 import type { Context, Hono } from 'hono';
 import type { Env, Variables } from '../../env';
 import { activeCompanyId, scopeToCompany } from '../../lib/companyScope';
-import { awaitsConfirmation, confirmedPaymentIds, ensureReceiptForPayment, loadReceiptParties, withReceiptParty } from '../../../acc/receipts';
+import { awaitsConfirmation, confirmedPaymentIds, ensureReceiptForPayment, loadReceiptParties, withApprovalCodes, withReceiptParty } from '../../../acc/receipts';
 import { linkReceiptInvoiceBestEffort } from '../../../acc/receipt-invoice';
 
 type C = Context<{ Bindings: Env; Variables: Variables }>;
@@ -102,7 +102,9 @@ export function registerPaymentReceiptRoutes(
     const co = companyOf(c);
     const rec = row as Record<string, unknown>;
     if (co == null) return c.json({ receipt: rec });
-    /* Its building, unit and instalment for the description (chew, 30 Nov 2026). */
-    return c.json({ receipt: (await withInstalments(c.env, sb, co, [withReceiptParty(rec, await loadReceiptParties(sb, co, [rec]))]))[0] });
+    /* Its building, unit and instalment for the description (chew, 30 Nov 2026); its payment's approval code, the
+       Ref No. a The Conts receipt prints (3 Dec 2026). */
+    const withParty = withReceiptParty(rec, await loadReceiptParties(sb, co, [rec]));
+    return c.json({ receipt: (await withInstalments(c.env, sb, co, await withApprovalCodes(sb, co, [withParty])))[0] });
   });
 }

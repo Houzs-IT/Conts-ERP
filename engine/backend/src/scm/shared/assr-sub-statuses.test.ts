@@ -2,8 +2,7 @@
    sub-statuses, and that copy never learned Pending Customer Pickup (added for
    the Pickup / Return stage on 2026-09-01). The screens offered it and the
    stage entry seeded it, so the save refused a value the system itself chose.
-   These pin what the one list answers; backend/tests/assrSubStatusOneHome.test.ts
-   pins that the server's files read it instead of keeping copies. */
+   These pin what the one list answers. */
 
 import { describe, expect, test } from 'vitest';
 import {

@@ -4,6 +4,7 @@ import { requireSession, isFieldRole, type Session } from '../../_lib/auth';
 import { hasEmployees, listEmployees, findEmployee, hasRenovationDepartment, hasRenovatorBrand, isActiveRenovationBrand, saveRenovationPerson, moveIntoRenovation, isInRenovation } from '../../_lib/hr';
 import { employeeInput, renovationPersonInput, type Employee, type EmployeeInput, type RenovationPersonInput } from '../../_lib/hrFields';
 import { hasPayroll } from '../../_lib/payroll';
+import { followLeaderTick } from '../../_lib/fieldAccess';
 
 const MANAGE = ['management']; // everyone else follows their level in HR (functions/_lib/access.ts)
 const NOT_MIGRATED = 'The employee record needs a database update (migration 0165) that has not been applied yet.';
@@ -89,6 +90,7 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env }) => {
   }
 
   const after = await findEmployee(env, by);
+  if (!renovation && before.position !== e.position) await followLeaderTick(env, after?.userId ?? null, e.position === 'leader');
   await audit(env, {
     actorId: session.userId, actorLabel: session.fullName, action: before.id ? 'hr.employee_update' : 'hr.employee_create',
     entityTable: 'employees', entityId: id, before: before.id ? forAudit(before) : undefined, after: after ? forAudit(after) : undefined,

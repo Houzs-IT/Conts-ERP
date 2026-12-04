@@ -379,7 +379,7 @@ export function apInvoiceLines(
   roles: RoleCodes,
   inv: { invoice_number: string },
   supplier: { code: string | null; name: string | null; control_account?: string | null },
-  debits: Array<{ accountCode: string; myrSen: number; description: string | null; department?: Department | null; projectId?: number | null; subDepartmentId?: string | null }>,
+  debits: Array<{ accountCode: string; myrSen: number; description: string | null; department?: Department | null; projectId?: number | null; unitId?: string | null; subDepartmentId?: string | null }>,
 ): RuleLine[] {
   return [
     ...debits.map((d) => ({
@@ -392,6 +392,9 @@ export function apInvoiceLines(
       notes: d.description ?? `AP invoice ${inv.invoice_number}`,
       department: d.department ?? DEFAULT_DEPARTMENT,
       projectId: d.projectId ?? null,
+      // A Rental line's unit, as on a voucher (pvLines): the bill's line names it (from its payment request), and
+      // the ledger keeps it (chew, 4 Dec 2026: the General Ledger shows each line's unit). Only Rental lines carry one.
+      unitId: (d.department ?? DEFAULT_DEPARTMENT) !== 'rental' ? null : (d.unitId ?? null),
       subDepartmentId: d.subDepartmentId ?? null,
     })),
     // Conts: the supplier's AP is credited per department (one line when the bill has one), so each balances.

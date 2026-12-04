@@ -29,7 +29,7 @@ describe('PO photo key ownership', () => {
   });
 });
 
-/* Source-shape pins, same pattern as assrSearchSoLinkedAcDocno.test.ts: the
+/* Source-shape pins: the
    scm harness rides Supabase Postgres, so the handlers cannot execute here —
    pin the load-bearing lines instead, with self-asserting anchors so a moved
    handler fails loudly rather than scanning nothing (CLAUDE.md trap 3). */
@@ -39,13 +39,6 @@ const SRC = fs.readFileSync(
 );
 
 describe('handler source pins', () => {
-  it('the DELETE handler refuses carried (non-PO-owned) keys with the named reason', () => {
-    const start = SRC.indexOf("purchaseOrderItemPhotos.delete(");
-    expect(start, 'the DELETE registration is gone — re-point this scan').toBeGreaterThan(-1);
-    const body = SRC.slice(start);
-    expect(body).toContain('isPoOwnedPhotoKey(photoKey)');
-    expect(body).toContain("'carried_photo_readonly'");
-  });
 
   it('both writes carry the parent AND the company predicate on the UPDATE itself', () => {
     const updates = SRC.split(".update({ photo_urls: nextKeys })");

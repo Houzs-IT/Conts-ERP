@@ -278,7 +278,7 @@ const mapped = (s) => codeMap.get(norm(s)) ?? norm(s);
        ONE side has a model is still a real finding and stays one. */
 const isSofaCode = (s) => /SOFA/i.test(String(s ?? ""));
 /* `modelOf` now lives in lib/item-code-class.mjs, with the alias fold and the
-   "5535 is its own model" rule pinned by tests/itemCodeClass.test.mjs. */
+   "5535 is its own model" rule. */
 
 /* ── the book's own build text (the VARIANT half) ─────────────────────────── */
 /* A snapshot cut before 2026-09-07 carries no Desc2 at all, and a variant
@@ -1292,8 +1292,8 @@ for (const cfg of TYPES) {
            of which is the shape that put a REGAL in front of a customer whose
            book line says TRION (docs/bugs/0668, 0671, 0689).
 
-           The split itself is stated ONCE, in lib/item-code-class.mjs, and
-           pinned by tests/itemCodeClass.test.mjs. It is not restated here,
+           The split itself is stated ONCE, in lib/item-code-class.mjs. It
+           is not restated here,
            because two statements of one rule is how the mapping sheet came to
            have two parsers that disagreed. */
         const groupSize = erpPerKey.get(String(al.dtlKey)) ?? 1;

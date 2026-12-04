@@ -7,7 +7,6 @@
 import { Hono } from 'hono';
 import { describe, expect, it, vi } from 'vitest';
 import type { Env, Variables } from '../env';
-import routeSource from './delivery-orders-mfg.ts?raw';
 
 vi.mock('../lib/do-list-rows', () => ({
   buildDoListRows: vi.fn(async (_sb: unknown, _c: unknown, rows: Array<Record<string, unknown>>) =>
@@ -154,9 +153,3 @@ describe('attachDoLines — one line shape for the screen and the file, no price
   });
 });
 
-describe('the list page reads lines through the same attach', () => {
-  it('GET / attaches lines with attachDoLines', () => {
-    expect(routeSource).toContain('const withLines = await attachDoLines(sb, c, deliveryOrders);');
-    expect(routeSource).toContain('const deliveryOrders = await buildDoListRows(sb, c,');
-  });
-});

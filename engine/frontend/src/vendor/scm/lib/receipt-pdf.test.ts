@@ -165,6 +165,62 @@ describe('the receipt description (chew, 30 Nov 2026) and its unit (chew, 1 Dec 
   });
 });
 
+describe('a The Conts receipt needs no signature or chop (chew, 3 Dec 2026)', () => {
+  const NOTE = 'This receipt is computer generated, no signature and chop needed.';
+
+  test('The Conts: the note in place of Received by and Company chop', async () => {
+    const { draws } = await render({ branding: 'The Conts' });
+    expect(has(draws, NOTE)).toBe(true);
+    expect(has(draws, 'Received by')).toBe(false);
+    expect(has(draws, 'Company chop')).toBe(false);
+    expect(Math.max(...draws.map((d) => d.y))).toBeLessThan(148);
+  });
+
+  test('another brand, or none, keeps the boxes', async () => {
+    for (const branding of ['Dream Crafter', null]) {
+      const { draws } = await render({ branding });
+      expect(has(draws, 'Received by')).toBe(true);
+      expect(has(draws, 'Company chop')).toBe(true);
+      expect(has(draws, NOTE)).toBe(false);
+    }
+  });
+});
+
+describe('a The Conts receipt prints the approval code as Ref No. (chew, 3 Dec 2026)', () => {
+  test('The Conts: a Ref No. column with the code', async () => {
+    const { draws } = await render({ branding: 'The Conts', approval_code: 'HLB-778812' });
+    expect(has(draws, 'Ref No.')).toBe(true);
+    expect(has(draws, 'HLB-778812')).toBe(true);
+    expect(has(draws, 'RM 1,115.00')).toBe(true);
+  });
+
+  test('no code yet: a dash; another brand: no Ref No. column', async () => {
+    const none = await render({ branding: 'The Conts', approval_code: null });
+    expect(has(none.draws, 'Ref No.')).toBe(true);
+    expect(none.draws.some((d) => d.text === '—')).toBe(true);
+    const dc = await render({ branding: 'Dream Crafter', approval_code: 'HLB-778812' });
+    expect(has(dc.draws, 'Ref No.')).toBe(false);
+    expect(has(dc.draws, 'HLB-778812')).toBe(false);
+  });
+});
+
+describe('a The Conts receipt prints no phone (chew, 3 Dec 2026)', () => {
+  test('The Conts: no Phone line under RECEIVED FROM; the name and address still print', async () => {
+    const { draws } = await render({ branding: 'The Conts', phone: '012-345 6789', address_lines: ['12 Jalan Satu'] });
+    expect(has(draws, '012-345 6789')).toBe(false);
+    expect(draws.some((d) => d.text === 'Phone')).toBe(false);
+    expect(has(draws, 'Larding Chen')).toBe(true);
+    expect(has(draws, '12 Jalan Satu')).toBe(true);
+  });
+
+  test('another brand, or none, keeps the phone', async () => {
+    for (const branding of ['Dream Crafter', null]) {
+      const { draws } = await render({ branding, phone: '012-345 6789' });
+      expect(has(draws, '012-345 6789')).toBe(true);
+    }
+  });
+});
+
 describe('receiptFileName', () => {
   test('a renovation receipt is named by its building, unit and instalment, without the percent', async () => {
     const { receiptFileName } = await import('./receipt-pdf');

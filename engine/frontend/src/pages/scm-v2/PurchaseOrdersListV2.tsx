@@ -1524,7 +1524,7 @@ export function PurchaseOrdersListV2() {
         </div>
 
         {/* Desktop chrome */}
-        <div className="hidden md:block">
+        <div className="hidden md:contents">
           <PageHeader
             eyebrow="Procurement"
             title="Purchase orders"

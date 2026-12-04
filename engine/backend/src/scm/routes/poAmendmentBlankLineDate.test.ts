@@ -22,6 +22,12 @@ import type { User } from '@supabase/supabase-js';
 
 import { fakeSb, type Row } from '../lib/fake-postgrest';
 import type { Env, Variables } from '../env';
+import { fakeRunScmPgCommand } from '../../../tests/lib/fake-scm-command';
+
+vi.mock('../lib/pg-supabase-transaction', async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  runScmPgCommand: fakeRunScmPgCommand,
+}));
 
 const sb = fakeSb({
   purchase_orders: [],

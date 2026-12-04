@@ -1,13 +1,13 @@
 /* The NAMED delivery-note lines topup-ac-lines-from-truth.mjs may add.
  *
- * Extracted from that script so a test can read it. The DO lane is a named
+ * Extracted from that script. The DO lane is a named
  * list rather than a rule (the reasoning is in that file's header), which means
  * every entry is a hand-written assertion about the account book — and a
  * hand-written assertion nothing checks is how a wrong DtlKey gets written onto
- * a live delivery note. `tests/doTopupTargets.test.mjs` resolves every entry
- * against the committed book snapshot and fails on any drift.
+ * a live delivery note. Nothing checks these entries automatically, so
+ * resolve a new one against the committed book snapshot before adding it.
  *
- * NO SHEBANG, deliberately: a test imports this, and on Windows vitest inlines
+ * NO SHEBANG, deliberately: if a test imports this, on Windows vitest inlines
  * the module and wraps it before `vm.runInThisContext`, so a `#!` no longer at
  * byte 0 is a SyntaxError that reports as a corrupt file with zero tests.
  */

@@ -55,8 +55,8 @@ describe('staff claims', () => {
   it('handed in is a Check — on Petty cash when every one is a float\'s; checked with no voucher is a Pay back', () => {
     const { mine } = raiseJobs(facts({ claims: [claim('Ah Wai', 'check'), claim('Siti', 'check', true), claim('Ah Keong', 'pay')] }), FINANCE);
     expect(mine.map((j) => [j.rule, j.title, j.action.to])).toEqual([
-      ['claims-check', 'Check 2 staff claims', '/scm/payment-requests'],
-      ['claims-pay', 'Pay back 1 staff claim', '/scm/payment-requests'],
+      ['claims-check', 'Check 2 staff claims', '/scm/payment-requests?tab=claims'],
+      ['claims-pay', 'Pay back 1 staff claim', '/scm/payment-requests?tab=claims'],
     ]);
     expect(mine[0]!.detail).toBe('Handed in by Ah Wai · Siti');
     expect(raiseJobs(facts({ claims: [claim('Siti', 'check', true)] }), FINANCE).mine[0]!.action.to).toBe('/scm/petty-cash');

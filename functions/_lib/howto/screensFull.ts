@@ -85,6 +85,7 @@ export const FULL_SCREENS: ScreenEntry[] = [
       { label: 'Mark done', kind: 'button', does: 'Closes the job with its final cost, who pays and the billing date (Full on Maintenance).', permission: 'area:maintenance:full', sideEffects: 'Records the cost on the unit for the billing month.' },
       { label: 'Approval rules', kind: 'button', does: 'Which jobs need the owner\'s approval first.' },
       { label: 'Profit by job', kind: 'button', does: 'What each job earned against its cost.' },
+      { label: 'Spend', kind: 'button', does: 'Opens Maintenance spend: the receipts staff handed in for maintenance in a month, each with its unit, job, what the job charges the owner, shop and amount; a job opens from its row, and a receipt with no job gets one with Choose job (Ledger access).' },
       { label: 'Technicians', kind: 'button', does: 'Opens HR > Employees for the technician roster.' },
     ],
   },

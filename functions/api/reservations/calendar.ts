@@ -75,12 +75,14 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const scoped = (col: string) => (property ? ` AND ${col} IN (SELECT id FROM ${t.units} WHERE property_id = ?)` : '');
   const scopeArgs = property ? [property] : [];
 
+  // `to` is the last night shown, so a stay that starts on it is on the board too (it was left out: the last day
+  // looked free, e.g. an owner stay checking in on 30 Dec in a 1–30 Dec view).
   const blocks = await all<any>(env, `
     SELECT r.id, r.unit_id, r.channel, r.state, r.check_in, r.check_out, r.gross_booking_value, r.channel_fee,
            r.external_ref, r.notes, r.block_reason, COALESCE(g.full_name, '') AS guest_name, ${sourceSql(demo, 'r')} AS demo_source
     FROM ${t.reservations} r
     LEFT JOIN ${t.guests} g ON g.id = r.guest_id
-    WHERE r.check_out > ? AND r.check_in < ? AND r.state NOT IN ('cancelled', 'no_show')${scoped('r.unit_id')}
+    WHERE r.check_out > ? AND r.check_in <= ? AND r.state NOT IN ('cancelled', 'no_show')${scoped('r.unit_id')}
     ORDER BY r.check_in`, from, to, ...scopeArgs);
 
   const [rates, uplifts, restr] = await Promise.all([

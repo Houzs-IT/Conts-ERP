@@ -10,7 +10,9 @@
      • a reversal pair is neither listed nor counted; asked for, its lines are
        listed and marked but move no balance and no total;
      • picked accounts, a code range, the whole chart; bad dates; the
-       statements' permission.
+       statements' permission;
+     • each line's unit and project by name (chew, 4 Dec 2026), and the ledger
+       as before when the view has neither column (before 0438).
    Real handler, fake PostgREST (fakeSb). */
 
 import { Hono } from 'hono';
@@ -33,7 +35,7 @@ const SALES = ['501-0000', 'SALES - BEDDING', 'INCOME'] as const;
 const ACC = ['502-0000', 'SALES - ACCESSORIES', 'INCOME'] as const;
 const ADVERT = ['900-A001', 'ADVERTISEMENT', 'EXPENSE'] as const;
 
-const world = () => fakeSb({
+const world = (missing: Record<string, string[]> = {}) => fakeSb({
   accounts: [
     { company_id: CO, account_code: BANK[0], account_name: BANK[1], account_type: BANK[2], is_active: true },
     { company_id: CO, account_code: CASH[0], account_name: CASH[1], account_type: CASH[2], is_active: true },
@@ -89,10 +91,10 @@ const world = () => fakeSb({
   acc_official_receipts: [{ company_id: CO, payment_source: 'SOPAY', payment_id: 'pay-2', or_number: '2990COR-2608-003', status: 'ISSUED' }],
   payment_vouchers: [{ company_id: CO, pv_number: '2990-HPV-2608-017', payee_name: 'LOO WEN WEI', refund_source_doc_no: null }],
   sales_invoices: [{ company_id: CO, invoice_number: '2990-SI-2608-001', so_doc_no: '2990-SO-2608-067', debtor_name: 'NG KAH YEE' }],
-});
+}, missing);
 
-function harness(perms: string[] = ['scm.payment_voucher.post'], edit?: (sb: ReturnType<typeof world>) => void) {
-  const sb = world();
+function harness(perms: string[] = ['scm.payment_voucher.post'], edit?: (sb: ReturnType<typeof world>) => void, missing?: Record<string, string[]>) {
+  const sb = world(missing);
   edit?.(sb);
   const app = new Hono();
   app.use('*', async (c, next) => {
@@ -213,5 +215,51 @@ describe('the general ledger by department', () => {
     expect(r.blocks.map((b) => b.code)).not.toContain('900-A001');
     expect(block(r, '310-0010')!.openingSen).toBe(100_000);
     expect((await app.request('/accounting/gl/ledger?from=2026-08-01&to=2026-08-31&department=hq')).status).toBe(400);
+  });
+});
+
+/* Each line's unit and project (chew, 4 Dec 2026: "我要显示每笔还的钱的 unit 和 project"): the line keeps both, the view
+   carries them from 0438, and the ledger names them, a unit as building and unit, a project by name. */
+describe('each line names its unit and project', () => {
+  const tagged = (sb: ReturnType<typeof world>) => {
+    const line = (jeNo: string, code: string) => sb.tables.v_gl_entries.find((l) => l.je_no === jeNo && l.account_code === code)!;
+    Object.assign(line('2990-JE-2608-0002', ADVERT[0]), { unit_id: 'u-d1803', project_id: 7 });
+    Object.assign(line('2990-JE-2608-0003', SALES[0]), { unit_id: 'u-213', project_id: null });
+    Object.assign(line('2990-JE-2608-0003', ACC[0]), { unit_id: 'u-gone', project_id: 99 });
+    sb.tables.conts_units = [
+      { id: 'u-d1803', building: 'M VERTICA', unit_number: 'D-18-3', unit_code: 'D-18-03' },
+      { id: 'u-213', building: 'SS2', unit_number: '213', unit_code: null },
+    ];
+    sb.tables.projects = [
+      { id: 7, company_id: CO, code: 'RP-007', name: 'B-22-03A renovation' },
+      { id: 99, company_id: CO + 1, code: 'RP-099', name: "Another company's project" },
+    ];
+  };
+
+  test('a unit as building and unit (its code, else its number), a project by name; a line with neither names none', async () => {
+    const r = await fetchLedger(harness(undefined, tagged), 'from=2026-08-01&to=2026-08-31');
+    expect(block(r, '900-A001')!.lines.map((l) => [l.jeNo, l.unit, l.project])).toEqual([['2990-JE-2608-0002', 'M VERTICA D-18-03', 'B-22-03A renovation']]);
+    expect(block(r, '501-0000')!.lines.map((l) => [l.unit, l.project])).toEqual([['SS2 213', null]]);
+    /* The bank side of the same voucher names neither. */
+    expect(block(r, '310-0010')!.lines.map((l) => [l.unit, l.project])).toEqual([[null, null]]);
+    /* A unit that is not found shows its id; another company's project is not read, and shows its number. */
+    expect(block(r, '502-0000')!.lines.map((l) => [l.unit, l.project])).toEqual([['u-gone', 'Project 99']]);
+  });
+
+  test('before 0438 the view has neither column: the ledger reads as before and names none', async () => {
+    /* The view before 0438: no such columns (asking for one is a 42703), so no row carries them. */
+    const before0438 = (sb: ReturnType<typeof world>) => {
+      tagged(sb);
+      for (const l of sb.tables.v_gl_entries) { delete l.unit_id; delete l.project_id; }
+    };
+    const before = await fetchLedger(harness(undefined, before0438, { v_gl_entries: ['unit_id', 'project_id'] }), 'from=2026-08-01&to=2026-08-31');
+    const now = await fetchLedger(harness(undefined, tagged), 'from=2026-08-01&to=2026-08-31');
+    expect(before.blocks.flatMap((b) => b.lines.map((l) => [l.unit, l.project]))).toEqual(before.blocks.flatMap((b) => b.lines.map(() => [null, null])));
+    const figures = (r: LedgerReport) => r.blocks.map((b) => [b.code, b.openingSen, b.closingSen, b.lines.map((l) => [l.jeNo, l.balanceSen, l.counter?.code])]);
+    expect(figures(before)).toEqual(figures(now));
+    expect(before.totals).toEqual(now.totals);
+    /* Picked accounts read the other side of each entry separately, with the same columns. */
+    const one = await fetchLedger(harness(undefined, before0438, { v_gl_entries: ['unit_id', 'project_id'] }), 'from=2026-08-01&to=2026-08-31&accounts=310-0010');
+    expect(one.blocks[0]!.lines[0]!.counter).toEqual({ code: '900-A001', name: 'ADVERTISEMENT', more: 0 });
   });
 });

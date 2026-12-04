@@ -1,7 +1,6 @@
 /* What the shared PMS vocabulary answers.
  *
- * The one-home half — that neither surface keeps its own copy — is pinned by
- * pms-vocabulary-one-home.test.ts. This file pins the WORDS, including the two
+ * This file pins the WORDS, including the two
  * that had already drifted between desktop and mobile.
  */
 import { describe, expect, test } from "vitest";

@@ -11,8 +11,7 @@ import { assrOpenStageSql } from "./assrStages";
  *     VOIDED case keep escalating: the cron stamped escalated_at, wrote an
  *     activity row and emailed the assignee plus every service_cases.manage
  *     holder about a case somebody had closed precisely so it would stop
- *     demanding attention. (The literal is not quoted here on purpose —
- *     `tests/assrOpenStageNoHandCopies.test.ts` bans it from this file.)
+ *     demanding attention.
  *   - skips ARCHIVED cases. Archiving is the other way a case leaves the
  *     workload, and it was not checked either, so an archived case past its
  *     deadline mailed the same people.

@@ -42,3 +42,31 @@ test('one-side screens still switch the sidebar to their side', () => {
   assert.equal(workspaceOf('/properties/units'), 'rental');
   assert.equal(workspaceOf('/sales/orders'), 'supply');
 });
+
+const { areaOfPath, screenClosed, findNav } = await import('./navigation.ts');
+const { ENGINE_PATH, menuPathFor, openablePath } = await import('./scmEngine.ts');
+
+test('The frame may open a maintenance job and nothing else', () => {
+  // chew, 4 Dec 2026: the job opens from Maintenance spend's Job column (engine conts/embed.ts openInPropertyOs).
+  const id = 'efdbee82-8604-497d-86d3-bd35f3c9c120';
+  assert.equal(openablePath(`/operations/maintenance?id=${id}`), `/operations/maintenance?id=${id}`);
+  for (const bad of [
+    undefined, 42, '', '/operations/maintenance', '/operations/maintenance?id=', `/operations/maintenance?id=${id}&tab=done`,
+    `/operations/maintenance?id=${id}/../../system/users`, '/operations/maintenance?id=a%2F..', '/system/users', 'https://evil.example/x',
+    `//evil.example/operations/maintenance?id=${id}`, `/operations/maintenance?id=${'a'.repeat(81)}`,
+  ]) assert.equal(openablePath(bad), null, String(bad));
+});
+
+test('Maintenance spend opens from Maintenance: Ledger decides who opens it, the menu stays on Maintenance', () => {
+  // chew, 4 Dec 2026: the list belongs on Maintenance. It is the engine's ledger screen, as under Finance > Reports.
+  const path = '/operations/maintenance/spend';
+  assert.equal(ENGINE_PATH[path], '/scm/maintenance-spend');
+  assert.equal(areaOfPath(path), 'ledger');
+  assert.equal(screenClosed(path, { maintenance: 'full', finance: 'full', ledger: 'none' }), true);
+  assert.equal(screenClosed(path, { maintenance: 'view', finance: 'view', ledger: 'view' }), false);
+  assert.equal(workspaceOf(path), 'rental');
+  assert.deepEqual(findNav(path), { group: 'Operations', item: 'Maintenance', label: 'Maintenance', page: 'Spend' });
+  // Opened from Maintenance it stays there; opened from Finance it is Finance's own screen.
+  assert.equal(menuPathFor('/scm/maintenance-spend', path), path);
+  assert.equal(menuPathFor('/scm/maintenance-spend', '/finance/cleaning-pnl'), '/finance/maintenance-spend');
+});

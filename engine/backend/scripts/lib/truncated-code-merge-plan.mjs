@@ -35,7 +35,8 @@
 // A PAIR IS ALL OR NOTHING. Any refusal in a pair empties that pair's plan, so
 // no apply can leave one code half-moved.
 //
-// NO SHEBANG: tests/truncatedCodeMergePlan.test.mjs imports this module.
+// NO SHEBANG: keep it importable from a vitest test (see
+// lib/so-item-code-correction.mjs for the Windows vitest reason).
 
 import { normCode } from "./ac-mapping-csv.mjs";
 

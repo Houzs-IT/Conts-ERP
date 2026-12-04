@@ -2,12 +2,13 @@
  *  same income (owner, 19 Nov 2026). */
 import { type Env, all } from './db';
 import { hasColumn } from './auth';
-import { unitForMonth, type UnitRow, type UnitMonth } from './ownerStatement';
+import { unitForMonth, classifyCost, costLabel, type UnitRow, type UnitMonth } from './ownerStatement';
 import { type RevenueModel } from './revenueModel';
 import { codeOf } from './unitPurpose';
 import type { ContractTypeRow } from './contractTypes';
 import { monthEndExclusive } from './revenue';
-import type { ReportGroup } from '../../src/lib/ownerOverall';
+import { CHANNEL_LABEL } from './hostplatformImport';
+import { ITEM_KEYS, type ItemKey, type ReportGroup, type ReportItem, type ReportItems } from '../../src/lib/ownerOverall';
 
 /** A type is grouped by its income model; one whose owner is paid a fixed amount is in the MANAGE group. GRR is no
  *  longer a contract type (contractTypes.ts NO_GRR), so it has no group of its own. */
@@ -78,4 +79,44 @@ export async function rentOutIncome(env: Env, months: readonly string[]): Promis
     }
   }
   return out;
+}
+
+const nightsBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 864e5);
+
+/** What is in each amount of a unit's row, for the drawer (chew, 3 Dec 2026: open a line to see all its income or
+ *  deductions). `f` is the month the row's income and deductions come from (a traded unit's trading), `m` the owner's
+ *  statement month its O2 comes from, `rentIn` a rent to rent's rent from its tenant. Each list adds up to its amount on
+ *  the row: the stays (or a long-term let's rent) and `rentIn` to revenue, each charge to its category, the misc charge
+ *  to misc, the owner's credits and charges to O2. */
+export function reportItems(f: UnitMonth, m: UnitMonth, rentIn: number, miscMonthly: number): ReportItems {
+  const items = Object.fromEntries(ITEM_KEYS.map(k => [k, [] as ReportItem[]])) as ReportItems;
+  const rent = f.lines.find(l => l.type === 'gross' && l.category === 'long_term_rent');
+  if (rent) {
+    // "Lock Court K-01 · monthly rent from Ali (20 of 31 days)": the unit is plain from the drawer.
+    const text = rent.description.split(' · ').slice(1).join(' · ') || 'Monthly rent';
+    items.income.push({ on: rent.occurredOn, label: text.charAt(0).toUpperCase() + text.slice(1), amount: rent.amount });
+  }
+  for (const s of f.stayIncome) {
+    const all = nightsBetween(s.checkIn, s.checkOut), cut = s.nights !== all;
+    const nights = cut ? `${s.nights} of ${all} nights` : `${s.nights} ${s.nights === 1 ? 'night' : 'nights'}`;
+    // A stay the month cuts shows what its part is worked out from: its whole amount and nights (chew, 3 Dec 2026).
+    items.income.push({ on: s.checkIn, to: s.checkOut, label: s.guestName || 'Guest',
+      note: `${nights} · ${(CHANNEL_LABEL as Record<string, string>)[s.channel] ?? s.channel}`, amount: s.amount,
+      ...(cut && s.pieces.length ? { pieces: s.pieces } : {}) });
+  }
+  if (rentIn) items.income.push({ on: `${f.month}-01`, label: 'Rent from the tenant', note: 'rent to rent', amount: rentIn });
+  const costs = Object.values(f.stageCosts).flat().sort((a, b) => a.incurred_on.localeCompare(b.incurred_on));
+  for (const c of costs) {
+    const category = classifyCost(c);
+    const key = (category.startsWith('cleaning') ? 'cleaning' : category) as ItemKey;
+    items[key].push({ on: c.incurred_on.slice(0, 10), label: costLabel(c), ...(c.reference ? { note: c.reference } : {}), amount: Number(c.amount) });
+  }
+  if (f.miscCharge.amount) {
+    items.misc.push({ label: `RM ${(miscMonthly / 100).toFixed(2)} × ${(f.miscCharge.occupancy * 100).toFixed(2)}% occupancy`, amount: f.miscCharge.amount });
+  }
+  for (const l of m.lines) {
+    if (l.type !== 'adjustment' || (l.category !== 'owner_credit' && l.category !== 'owner_charge')) continue;
+    items.o2.push({ on: l.occurredOn.slice(0, 10), label: l.description, ...(l.reference ? { note: l.reference } : {}), amount: l.amount });
+  }
+  return items;
 }

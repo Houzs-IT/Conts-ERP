@@ -90,18 +90,20 @@ check('Edit on Units: the Finance department reaches the inventory form checks (
 r = await call('POST', '/api/users', {}, 'finance_admin');
 check('inviting users stays with management whatever the rules say (403)', r.status === 403, `${r.status}`);
 
-// Works on (owner, 23 Oct 2026): it must fit the department, a department on both sides leaves it to the person, and
-// cleaners and technicians are added on HR > Employees, never through Users and roles.
+// Works on (owner, 23 Oct 2026): it must fit the department, and a department on both sides leaves it to the person.
 const cleaning = start.departments.find(d => d.kind === 'cleaning'), admin = dept('Admin');
 const adminPos = admin.positions[0];
-r = await call('POST', '/api/users', { fullName: 'Field Test', email: `field-${Date.now()}@example.com`, side: 'conts', departmentId: cleaning.id });
-check('a cleaner cannot be invited through Users (422)', r.status === 422 && /Employees/.test(r.text), r.text);
+r = await call('POST', '/api/users', { fullName: 'Field Test', phone: null, departmentId: cleaning.id });
+check('adding a cleaner through Users needs a position (422)', r.status === 422 && !!r.json?.error?.fields?.positionId, r.text);
+r = await call('POST', '/api/users', { fullName: `Field Test ${Date.now()}`, phone: null, departmentId: cleaning.id, positionId: cleaning.positions[0]?.id });
+check('...with a position it makes a phone login and returns the employee ID and PIN once (201)', r.status === 201 && !!r.json?.employeeId && !!r.json?.pin, r.text);
 r = await call('POST', '/api/users', { fullName: 'Side Test', email: `side-${Date.now()}@example.com`, side: 'dream_crafter', departmentId: ops.id });
 check('Works on must fit the department: Operations is The Conts only (422)', r.status === 422, r.text);
 r = await call('POST', '/api/users', { fullName: 'No Side', email: `noside-${Date.now()}@example.com`, departmentId: admin.id });
 check('Works on is required (422)', r.status === 422 && /side/.test(r.text), r.text);
 r = await call('GET', '/api/users');
-check('Users and roles lists no cleaners or technicians', r.status === 200 && !r.json.data.some(u => u.role === 'housekeeper' || u.role === 'technician'), r.text.slice(0, 160));
+check('Users and roles lists cleaners and technicians', r.status === 200 && r.json.data.some(u => u.role === 'housekeeper'), r.text.slice(0, 160));
+const seededCleanerName = r.json?.data?.find(u => u.id === '11111111-1111-4111-8111-000000000005')?.fullName;
 await put([{ scope: 'department', scopeId: admin.id, key: 'reservations', level: 'view' }]);
 r = await call('PATCH', `/api/users/${staff.userId}`, { side: 'dream_crafter', departmentId: admin.id, positionId: adminPos?.id ?? null });
 check('a person moves to Admin (on both sides) working on Dream Crafter only', r.status === 200, r.text);
@@ -136,8 +138,12 @@ r = await call('DELETE', `/api/departments/${temp?.id}`, { moveTo: { departmentI
 check('nobody is moved into Cleaning by a delete (422)', !!temp && r.status === 422, r.text);
 r = await call('DELETE', `/api/departments/${temp?.id}`);
 check('...and the empty department still deletes', r.status === 200, r.text);
+r = await call('PATCH', '/api/users/11111111-1111-4111-8111-000000000005', { email: 'field-moved@example.com' });
+check('a cleaner account keeps its phone sign-in: no email under Users (422)', r.status === 422, r.text);
 r = await call('PATCH', '/api/users/11111111-1111-4111-8111-000000000005', { fullName: 'Renamed Here' });
-check('a cleaner account cannot be changed under Users (422)', r.status === 422 && /Employees/.test(r.text), r.text);
+check('a cleaner account can be renamed under Users', r.status === 200, r.text);
+r = await call('PATCH', '/api/users/11111111-1111-4111-8111-000000000005', { fullName: seededCleanerName ?? 'Cleaner' });
+check('...and renamed back', r.status === 200, r.text);
 
 // Back to how it was.
 r = await put(keep);

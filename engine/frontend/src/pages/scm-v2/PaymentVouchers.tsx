@@ -87,6 +87,15 @@ const buildPvColumns = (): GridColumn<PaymentVoucherRow>[] => [
     sortFn: (a, b) => (a.payee_bank?.accountNo ?? '').localeCompare(b.payee_bank?.accountNo ?? ''),
   },
   {
+    /* The unit or project each voucher is for (chew, 4 Dec 2026), as Payment requests shows it. */
+    key: 'targets', label: 'Unit / Project', width: 200, sortable: true, groupable: true,
+    accessor: (r) => (r.targets?.length ? r.targets.join(', ') : <span style={{ color: 'var(--fg-muted)' }}>—</span>),
+    searchValue: (r) => (r.targets ?? []).join(' '),
+    exportValue: (r) => (r.targets ?? []).join(', '),
+    groupValue: (r) => (r.targets?.length ? r.targets.join(', ') : '(none)'),
+    sortFn: (a, b) => (a.targets ?? []).join(', ').localeCompare((b.targets ?? []).join(', ')),
+  },
+  {
     key: 'credit_account_code', serverSortable: true, label: 'Paid From', width: 120, sortable: true, groupable: true,
     accessor: (r) => r.credit_account_code ?? '—',
     searchValue: (r) => r.credit_account_code ?? '',
@@ -98,6 +107,15 @@ const buildPvColumns = (): GridColumn<PaymentVoucherRow>[] => [
     searchValue: (r) => r.voucher_date ?? '',
     sortFn: (a, b) => String(a.voucher_date ?? '').localeCompare(String(b.voucher_date ?? '')),
     filterType: 'date', dateValue: (r) => r.voucher_date,
+  },
+  {
+    /* The payment request's Wanted by (chew, 4 Dec 2026): the soonest of the requests the voucher pays. */
+    key: 'wanted_on', label: 'Wanted by', width: 120, sortable: true,
+    accessor: (r) => fmtDateOrDash(r.wanted_on ?? null),
+    searchValue: (r) => r.wanted_on ?? '',
+    exportValue: (r) => r.wanted_on ?? '',
+    sortFn: (a, b) => String(a.wanted_on ?? '9999').localeCompare(String(b.wanted_on ?? '9999')),
+    filterType: 'date', dateValue: (r) => r.wanted_on ?? null,
   },
   {
     key: 'total_sen', serverSortable: true, label: 'Total', width: 130, sortable: true, align: 'right', groupable: false,

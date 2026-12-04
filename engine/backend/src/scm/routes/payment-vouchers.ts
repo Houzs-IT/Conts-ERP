@@ -44,7 +44,7 @@
 // source_type='PV' + the pv_number; a cancel reverses that JE (contra) keyed on
 // the original JE's reversed flag — re-cancels / retries no-op.
 
-import { paymentListingHandler, payeeBanksOf, type PayeeBank } from './payment-vouchers-listing';
+import { paymentListingHandler, payeeBanksOf, voucherSources, type PayeeBank } from './payment-vouchers-listing';
 import { Hono, type Context } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
@@ -71,6 +71,7 @@ import { checkClaimLinks, checkClaimsOnVoucher, linkClaimsToVoucher, whoOf } fro
 import { copyPapers, toVoucher } from "../../conts/copy-papers";
 import { syncFromVoucherBestEffort } from "../../conts/voucher-sync";
 import { recoveriesOf } from "../../conts/owner-recovery";
+import { carryOwnerCharges, type ChargeMove } from "../../conts/owner-charges-carry";
 import { runScmPgCommand } from '../lib/pg-supabase-transaction';
 import { normalizeCurrency, normalizeExchangeRate, masterRateForCurrency } from '../lib/fx';
 import { todayMyt } from '../lib/my-time';
@@ -325,6 +326,14 @@ export async function lineProjects(sb: any, companyId: number, rows: Array<PvLin
     r.department = savedDepartment(r) ?? lineDepartmentOfProject(p);
   }
   return { ok: true };
+}
+
+/** Conts (3 Dec 2026): an AP payment may name the unit it pays for instead of a project. Bills that belong to a project
+    pay that project (its limit counts them), so a unit on a voucher paying them is refused. */
+export function unitOnProjectBills(rows: ReadonlyArray<{ unit_id?: string | null }>, paysBills: boolean, voucherProject: number | null | undefined, split: boolean): Record<string, unknown> | null {
+  if (!paysBills || !rows.some((r) => r.unit_id)) return null;
+  if (voucherProject == null && !split) return null;
+  return { error: 'unit_and_project', message: 'The invoices this voucher pays belong to a project. Leave Unit empty: the payment goes to that project.' };
 }
 
 export function buildLines(
@@ -647,7 +656,8 @@ async function enrichPvRows(sb: PvSupabase, c: PvCtx, rows: Array<Record<string,
     }
     for (const [id, bank] of await payeeBanksOf(sb, activeCompanyId(c) ?? null, chunk)) banks.set(id, bank);
   }
-  return { rows: rows.map((r) => ({ ...r, advance_remaining_sen: remaining.get(r.id) ?? 0, payee_bank: banks.get(r.id) ?? null })), error: null };
+  const targets = await voucherSources(sb, c, rows);
+  return { rows: rows.map((r) => ({ ...r, advance_remaining_sen: remaining.get(r.id) ?? 0, payee_bank: banks.get(r.id) ?? null, targets: targets.get(r.id)?.targets ?? [], wanted_on: targets.get(r.id)?.wantedOn ?? null })), error: null };
 }
 
 async function listPaymentVouchersFiltered(c: PvCtx, paginate: boolean): Promise<Response> {
@@ -714,8 +724,8 @@ export const listPaymentVouchersHandler = async (c: any): Promise<Response> => {
       if (left > 0) remaining.set(a.pv_id, (remaining.get(a.pv_id) ?? 0) + left);
     }
   }
-  const banks = await payeeBanksOf(sb, activeCompanyId(c) ?? null, rows);
-  return c.json({ paymentVouchers: rows.map((r) => ({ ...r, advance_remaining_sen: remaining.get(r.id) ?? 0, payee_bank: banks.get(r.id) ?? null })) });
+  const [banks, targets] = await Promise.all([payeeBanksOf(sb, activeCompanyId(c) ?? null, rows), voucherSources(sb, c, rows)]);
+  return c.json({ paymentVouchers: rows.map((r) => ({ ...r, advance_remaining_sen: remaining.get(r.id) ?? 0, payee_bank: banks.get(r.id) ?? null, targets: targets.get(r.id)?.targets ?? [], wanted_on: targets.get(r.id)?.wantedOn ?? null })) });
 };
 paymentVouchers.get('/', listPaymentVouchersHandler);
 
@@ -1015,6 +1025,10 @@ export const createPaymentVoucherCore = async (c: any, body: Record<string, unkn
   const vp = await resolveVoucherProject(sb, activeCompanyId(c) ?? 0, body.projectId, { piIds: piIdsOf(allocBuilt.rows), apInvoiceIds: apInvoiceIdsOf(allocBuilt.rows) });
   if (!vp.ok) return c.json(vp.body, vp.status);
   const voucherProject = vp.projectId;
+  {
+    const clash = unitOnProjectBills(built.rows as Array<PvLineRow>, allocBuilt.rows.length > 0, voucherProject, vp.split);
+    if (clash) return c.json(clash, 409);
+  }
   /* Bills of two or more projects: its AP line split by project (chew 11 Nov 2026), worked out before anything is written. */
   let lineRows = built.rows as Array<PvLineRow>;
   if (vp.split && allocBuilt.rows.length > 0) {
@@ -1294,6 +1308,8 @@ export const updatePaymentVoucherHandler = async (c: any) => {
       if (!ls.ok) return c.json(ls.body, ls.status);
       const lp = await lineProjects(sb, co.companyId, built.rows, (r) => { const o = old.get(r.line_no); return o && o.project_id === r.project_id ? o.department : null; }, ls.list);
       if (!lp.ok) return c.json(lp.body, lp.status);
+      const clash = unitOnProjectBills(built.rows, paysBills, voucherProject, splitBills);
+      if (clash) return c.json(clash, 409);
     }
     /* Same self-debit door as the create path, against the EFFECTIVE Paid
        From (the incoming one when this edit changes it, else the stored). */
@@ -1603,6 +1619,19 @@ export const updatePvLinesHandler = async (c: any) => {
       ...(l.unitId ? { unit_id: l.unitId } : {}), ...(l.subDepartmentId ? { sub_department_id: l.subDepartmentId } : {}),
     }));
   }
+  /* What finance charged owners on the entry's lines (Maintenance spend, Paid by finance) moves to the rebuilt lines,
+     so the O2 charges and deductions it made stay as they are (conts/owner-charges-carry.ts). */
+  let chargeMoves: ChargeMove[] = [];
+  if (journalRows && je) {
+    try {
+      const carried = await carryOwnerCharges(sb, je.id, journalRows);
+      if (!carried.ok) return c.json({ error: 'owner_charged', message: carried.message }, 409);
+      journalRows = carried.rows;
+      chargeMoves = carried.moves;
+    } catch (e) {
+      return c.json({ error: 'load_failed', reason: e instanceof Error ? e.message : String(e) }, 500);
+    }
+  }
 
   const written = await runScmPgCommand(c, async (tx) => {
     for (const l of changed) {
@@ -1617,6 +1646,10 @@ export const updatePvLinesHandler = async (c: any) => {
       if (gone.error) return c.json({ error: 'journal_update_failed', reason: gone.error.message }, 500);
       const ins = await tx.from('journal_entry_lines').insert(journalRows);
       if (ins.error) return c.json({ error: 'journal_update_failed', reason: ins.error.message }, 500);
+      for (const m of chargeMoves) {
+        const moved = await tx.from('ledger_owner_charges').update({ line_id: m.to }).eq('line_id', m.from);
+        if (moved.error) return c.json({ error: 'journal_update_failed', reason: moved.error.message }, 500);
+      }
     }
     return c.json({ ok: true });
   });
@@ -1630,7 +1663,9 @@ export const updatePvLinesHandler = async (c: any) => {
     actor: c.get('houzsUser'),
     companyId: pv.company_id ?? null,
     statusSnapshot: pv.status,
-    note: journalRows && je ? `Lines changed; journal ${je.je_no} rewritten in place (same entry and number, bank unchanged)` : 'Lines changed',
+    note: journalRows && je
+      ? `Lines changed; journal ${je.je_no} rewritten in place (same entry and number, bank unchanged)${chargeMoves.length ? '; the owner charges on its lines kept on the rebuilt lines' : ''}`
+      : 'Lines changed',
     fieldChanges: compactChanges(changed.flatMap((l) => {
       const b = before.find((x) => x.line_no === l.line_no)!;
       return LINE_FIELDS.map(([k, label]) => fieldChange(`line${l.line_no}.${label}`, b[k] ?? null, l[k] ?? null));

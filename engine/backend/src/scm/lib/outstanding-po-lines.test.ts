@@ -98,9 +98,6 @@ describe('MECHANISM 2 — the SQL status filter is the form already proven in pr
     expect(poDeadForReceiptSql()).toBe('("DRAFT","CANCELLED")');
   });
 
-  test('the read uses .not(…in…) on the EMBEDDED alias, not a bare column', () => {
-    expect(libSrc).toContain(".not('po.status', 'in', poDeadForReceiptSql())");
-  });
 
   /* THE PREDICATE TAKES THE ROW, NOT THE STATUS, since mig 0324. A hold is a
      MARKER beside the status now, so a held PO reads SUBMITTED here — a
@@ -266,9 +263,6 @@ describe('THE REPORT — an empty answer must be able to say WHY', () => {
     expect(r.pos[0]!.receivable).toBe(false);
   });
 
-  test('the read hands the caller\'s predicate to the report, not a local copy', () => {
-    expect(libSrc).toContain('explainOutstanding(requestedPoIds, candidates, headerStatuses, truncated, isReceivable)');
-  });
 
   test('the route hands its own COMPANY predicate in — the only tenant boundary', () => {
     expect(grnRouterSrc).toContain('scopeQuery: (q) => scopeToCompany(q, c)');

@@ -478,6 +478,25 @@ describe('projects on an AP invoice', () => {
   });
 });
 
+/* The unit on each line (chew, 4 Dec 2026: the General Ledger shows the unit a bill's line was for). A Rental line's
+   unit rides to its expense leg, as a voucher's does (pvLines); a line on another department carries none. */
+describe('units on an AP invoice', () => {
+  test('a Rental line carries its unit to the ledger; a Renovation line and the AP side carry none', async () => {
+    const { app, sb } = harness();
+    const created = await (await json(app, '/ap-invoices', 'POST', { ...BILL, lines: [
+      { description: 'Service A/C 1HP', debitAccountCode: '900-A001', amountSen: 12_000, department: 'rental', unitId: 'u-b2203a' },
+      { description: 'Top up gas', debitAccountCode: '900-A002', amountSen: 10_000, department: 'supply', unitId: 'u-b2203a' },
+    ] })).json() as { invoice: Row };
+    expect(sb.tables.ap_invoice_lines.map((l) => l.unit_id ?? null)).toEqual(['u-b2203a', 'u-b2203a']);
+    expect((await json(app, `/ap-invoices/${created.invoice.id}/post`, 'POST')).status).toBe(200);
+    const je = sb.tables.journal_entries.find((j) => j.source_type === 'API')!;
+    const legs = sb.tables.journal_entry_lines.filter((l) => l.journal_entry_id === je.id);
+    expect(legs.find((l) => l.account_code === '900-A001')!.unit_id).toBe('u-b2203a');
+    expect(legs.find((l) => l.account_code === '900-A002')!.unit_id ?? null).toBeNull();
+    expect(legs.filter((l) => Number(l.credit_sen) > 0).map((l) => l.unit_id ?? null)).toEqual(legs.filter((l) => Number(l.credit_sen) > 0).map(() => null));
+  });
+});
+
 /* Each line's sub-department (SOP 1.1; chew 4 Nov 2026): it sets the department, rides to the journal's cost line. */
 describe('sub-departments on an AP invoice', () => {
   test('a Maintenance line saves Rental and its sub-department, and the journal carries it', async () => {

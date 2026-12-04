@@ -25,7 +25,7 @@ import { auditSo, refuse, todayKl, type RenoDb } from './renovation-db';
 import { insertSections, readSections, toMoneyLine, type DocLineOut } from './renovation-doc-lines';
 import { insertSoItems, mirrorRowsFor, readContractHead, recomputeSoHeader, RENO_LIVE_STATUSES } from './renovation-so';
 import type { RenoActor } from './renovation-quotation';
-import type { NormLine, NormSection } from './renovation-validate';
+import { RESERVED_ITEM_CODES, type NormLine, type NormSection } from './renovation-validate';
 import { lineAmounts, lineCostSen, parseMeasureMilli, soMirrorRow } from '../shared/renovation-money';
 import { isMeasuredUom } from './so-line-measure';
 import { fmtSen } from '../shared/format';
@@ -578,6 +578,11 @@ export async function buildEditSections(db: RenoDb, actor: RenoActor, soDocNo: s
   /* A same-SKU re-specification needs its own product's group, to canonicalize and print the new options. */
   const editCode = (e: QuickLineEdit): string | undefined => e.itemCode?.trim() || (e.variants !== undefined ? bySoItem.get(e.soItemId)?.itemCode ?? undefined : undefined);
   const codes = [...new Set([...edits.map(editCode), ...newLines.map((a) => a.itemCode.trim())].filter((c): c is string => !!c))];
+  const pickedReservedCodes = [...edits.map((e) => e.itemCode?.trim()), ...newLines.map((a) => a.itemCode.trim())]
+    .filter((code): code is string => !!code && (RESERVED_ITEM_CODES as readonly string[]).includes(code));
+  if (pickedReservedCodes.length) {
+    throw refuse(422, 'reserved_item_code', `${[...new Set(pickedReservedCodes)].join(', ')} is written by the system and cannot be picked. Change the discount in the Discount box.`);
+  }
   const products = new Map<string, QuickProduct>();
   if (codes.length) {
     const rows = await db.q(

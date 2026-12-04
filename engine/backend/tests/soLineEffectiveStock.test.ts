@@ -175,7 +175,7 @@ describe('the rollup the owner reads, fed the two ways', () => {
   });
 });
 
-/* Source assertions, the same idiom stockAllocationDurabilityScope.test.ts uses.
+/* Source assertions.
    The rule above is only worth anything if the LIST goes through it — the whole
    defect was a surface holding a second opinion, and a green unit test on a
    helper nobody calls is exactly how that ships again.

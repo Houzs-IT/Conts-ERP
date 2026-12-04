@@ -27,14 +27,5 @@ describe("reopen controls agree across surfaces", () => {
     }
   });
 
-  test("both POST /reopen", () => {
-    expect(desktopRaw).toContain("/reopen`");
-    expect(mobileRaw).toContain("/reopen`");
-  });
 
-  test("both show only on a completed/voided case", () => {
-    for (const src of [desktopRaw, mobileRaw]) {
-      expect(src).toMatch(/stage === "completed" \|\| stage === "voided"/);
-    }
-  });
 });

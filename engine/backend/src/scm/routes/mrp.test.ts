@@ -1800,12 +1800,17 @@ describe('MRP reads a contract line settings', () => {
   });
   const tables = () => ({
     ...BASE_TABLES,
-    mfg_sales_order_items: [
-      { ...line('s-goods', 'F-1'), contract: [{ id: 'a', supplier_id: null, supply_by_owner: true }] },
-      { ...line('s-works', 'W-1'), contract: [{ id: 'b', supplier_id: null, supply_by_owner: true }] },
-      { ...line('s-sup', 'F-2'), contract: [{ id: 'c2', supplier_id: 'S9', supply_by_owner: false }, { id: 'c1', supplier_id: 'S1', supply_by_owner: true }] },
-      { ...line('s-no-po', 'F-3'), plan: { order_on: null, deliver_on: '2026-12-01', no_po: true, supplier_id: null } },
-      { ...line('s-plan-sup', 'F-4'), plan: [{ order_on: null, deliver_on: '2026-12-01', no_po: false, supplier_id: 'S9' }] },
+    mfg_sales_order_items: [line('s-goods', 'F-1'), line('s-works', 'W-1'), line('s-sup', 'F-2'), line('s-no-po', 'F-3'), line('s-plan-sup', 'F-4')],
+    reno_doc_lines: [
+      { id: 'a', so_item_id: 's-goods', supplier_id: null, supply_by_owner: true },
+      { id: 'b', so_item_id: 's-works', supplier_id: null, supply_by_owner: true },
+      { id: 'c2', so_item_id: 's-sup', supplier_id: 'S9', supply_by_owner: false },
+      { id: 'c1', so_item_id: 's-sup', supplier_id: 'S1', supply_by_owner: true },
+      { id: 'z-other', so_item_id: 'line-of-another-order', supplier_id: 'S1', supply_by_owner: true },
+    ],
+    reno_beta_line_plans: [
+      { so_item_id: 's-no-po', order_on: null, deliver_on: '2026-12-01', no_po: true, supplier_id: null },
+      { so_item_id: 's-plan-sup', order_on: null, deliver_on: '2026-12-01', no_po: false, supplier_id: 'S9' },
     ],
     mfg_products: [{ id: 'p1', code: 'F-1', category: 'FURNITURE', sub_category: null }, { id: 'p2', code: 'W-1', category: 'WORKS', sub_category: null }, { id: 'p3', code: 'F-2', category: 'FURNITURE', sub_category: null }],
     suppliers: [{ id: 'S9', code: 'ACME', name: 'Acme' }],

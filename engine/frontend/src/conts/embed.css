@@ -25,6 +25,11 @@ html.conts-embedded .page-head {
   background: var(--conts-page);
   background-attachment: fixed;
 }
+/* The Finance screens (financeScreens.ts) sit on The Conts's plain canvas instead, as the rest of The Conts does
+   (finance, 4 Dec 2026). Night keeps the night page. */
+html.conts-embedded[data-conts-area="finance"]:not([data-beta-skin="night"]) :is(main.paper-grain, .page-head) {
+  background: #EEF0EC;
+}
 
 /* The controls above the table (stat cards, filter strips, the table's search and buttons, header buttons) take the
    look of /projects/list's search bar and tab strip: Beta glass on a solid base, so a menu that opens from one stays
@@ -67,7 +72,7 @@ html.conts-embedded[data-beta-skin="night"] {
 html.conts-embedded[data-beta-skin="night"] .page-head { border-color: rgba(150,175,255,.18); }
 /* Inks written as fixed colours (not --eng-*) that would vanish on night, with their slash-opacity variants. */
 html.conts-embedded[data-beta-skin="night"] :is(.text-err, [class*="text-err/"], .hover\:text-err:hover, .group:hover .group-hover\:text-err) { color: #FF9B90; }
-html.conts-embedded[data-beta-skin="night"] :is(.text-synced, [class*="text-synced/"]) { color: #7BE8D8; }
+html.conts-embedded[data-beta-skin="night"] :is(.text-synced, [class*="text-synced/"]) { color: #7FD1A8; }
 html.conts-embedded[data-beta-skin="night"] :is(.text-accent, [class*="text-accent/"], :is(.hover\:text-accent, .hover\:text-accent-hover):hover, .group:hover .group-hover\:text-accent) { color: #C8A46A; }
 html.conts-embedded[data-beta-skin="night"] :is(.text-learning, [class*="text-learning/"]) { color: #A9C4FF; }
 /* The hover: and group-hover: forms of these fixed inks too, or hovered text drops back to the dark light-mode ink. */
@@ -127,7 +132,8 @@ html.conts-embedded[data-beta-skin="night"] .dt-table :is([style*="color: rgb(17
 html.conts-embedded[data-beta-skin="night"] .dt-table :is([style*="color: rgb(161, 106, 46)"], [style*="color: rgb(138, 90, 0)"], [style*="color: rgb(138, 106, 47)"], [style*="color: rgb(183, 121, 31)"], [style*="color: rgb(138, 90, 18)"], [style*="color: rgb(117, 88, 31)"]) { color: #F7CD73 !important; }
 html.conts-embedded[data-beta-skin="night"] .dt-table [style*="color: rgb(166, 71, 30)"] { color: #F2A27A !important; }
 /* Inline inks written as a colour token (status pills, voucher checks): the token stays, only the text colour changes. */
-html.conts-embedded[data-beta-skin="night"] .dt-table :is([style*="color: var(--c-orange"], [style*="color: var(--c-burnt"]) { color: #7FD6C8 !important; }
+html.conts-embedded[data-beta-skin="night"] .dt-table [style*="color: var(--c-orange"] { color: #7FD6C8 !important; }
+html.conts-embedded[data-beta-skin="night"] .dt-table [style*="color: var(--c-burnt"] { color: #EEF1F8 !important; }
 html.conts-embedded[data-beta-skin="night"] .dt-table :is([style*="color: var(--c-green"], [style*="color: var(--c-secondary-a"]) { color: #7FD1A8 !important; }
 html.conts-embedded[data-beta-skin="night"] .dt-table [style*="color: var(--c-festive-b"] { color: #FF9B90 !important; }
 html.conts-embedded[data-beta-skin="night"] .dt-table [style*="color: var(--fg-muted"] { color: #ADB4C5 !important; }

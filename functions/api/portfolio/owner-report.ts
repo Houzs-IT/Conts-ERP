@@ -4,7 +4,7 @@ import { todayMyt } from '../../_lib/ops';
 import { loadInputs, withYearToDate, computeMonth, statementSettings, hasActivity, type Query, type UnitMonth } from '../../_lib/ownerStatement';
 import { unitCode } from '../../_lib/ownerReport';
 import { isTenancy } from '../../_lib/revenueModel';
-import { asTrading, isTraded, reportGroupOf, nonRentalUnits, rentOutIncome } from '../../_lib/unitReport';
+import { asTrading, isTraded, reportGroupOf, nonRentalUnits, rentOutIncome, reportItems } from '../../_lib/unitReport';
 import { contractTypes } from '../../_lib/contractTypes';
 import { monthEndExclusive } from '../../_lib/revenue';
 import { companyLateFor, finalReadiness, monthSteps } from '../../_lib/ownerLocks';
@@ -155,6 +155,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       // owner stays and HostPlatform free stays (both owner_stay), so occupancy matches the misc charge (owner, 4 Nov 2026).
       o2: m.adjustmentsTotal, nights: f.nights, days: f.days,
       late: lateOf?.amount ?? 0, lateItems: lateOf?.items ?? [],
+      // What is in each amount, for the drawer (chew, 3 Dec 2026): each list adds up to its amount above.
+      items: reportItems(f, m, rentIn, settings.miscMonthly),
     }];
   });
   const ids = JSON.stringify(statements.map(s => s.id));

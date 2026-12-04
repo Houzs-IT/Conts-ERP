@@ -20,18 +20,19 @@ export function ledgerTable(r: LedgerReport): { head: string[]; lines: LedgerPdf
   const lines: LedgerPdfLine[] = [];
   const blank = (n: number): string[] => Array.from({ length: n }, () => '');
   for (const b of r.blocks) {
-    lines.push({ kind: 'account', cells: [`${b.code}  ${b.name}`, ...blank(9)] });
-    lines.push({ kind: 'bf', cells: [...blank(6), 'BALANCE B/F', '', '', fmtLedger(b.openingSen)] });
+    lines.push({ kind: 'account', cells: [`${b.code}  ${b.name}`, ...blank(LEDGER_COLUMNS.length - 1)] });
+    lines.push({ kind: 'bf', cells: [...blank(6), 'BALANCE B/F', '', '', '', '', fmtLedger(b.openingSen)] });
     for (const l of b.lines) {
       lines.push({
         kind: 'line',
         cells: [fmtDocDate(l.date), l.jeNo, journalLabel(l.journal), counterLabel(l.counter), l.doc ?? '', l.doc2 ?? '',
-          `${l.description ?? ''}${l.reversal ? ` [${l.reversal}]` : ''}`, fmtSide(l.debitSen), fmtSide(l.creditSen), fmtLedger(l.balanceSen)],
+          `${l.description ?? ''}${l.reversal ? ` [${l.reversal}]` : ''}`, l.unit ?? '', l.project ?? '',
+          fmtSide(l.debitSen), fmtSide(l.creditSen), fmtLedger(l.balanceSen)],
       });
     }
-    lines.push({ kind: 'total', cells: [...blank(6), 'TOTAL', fmtLedger(b.debitSen), fmtLedger(b.creditSen), fmtLedger(b.closingSen)] });
+    lines.push({ kind: 'total', cells: [...blank(6), 'TOTAL', '', '', fmtLedger(b.debitSen), fmtLedger(b.creditSen), fmtLedger(b.closingSen)] });
   }
-  lines.push({ kind: 'grand', cells: [...blank(6), 'GRAND TOTAL', fmtLedger(r.totals.debitSen), fmtLedger(r.totals.creditSen), ''] });
+  lines.push({ kind: 'grand', cells: [...blank(6), 'GRAND TOTAL', '', '', fmtLedger(r.totals.debitSen), fmtLedger(r.totals.creditSen), ''] });
   return { head: [...LEDGER_COLUMNS], lines };
 }
 
@@ -61,7 +62,9 @@ export async function generateLedgerPdf(r: LedgerReport, opts?: { action?: PdfAc
     rowPageBreak: 'avoid',
     styles: { ...DOC_TABLE_STYLES, fontSize: 7 },
     headStyles: DOC_TABLE_HEAD_STYLES,
-    columnStyles: { 0: { cellWidth: 18 }, 1: { cellWidth: 30 }, 2: { cellWidth: 16 }, 3: { cellWidth: 40 }, 4: { cellWidth: 34 }, 5: { cellWidth: 26 }, 7: { halign: 'right', cellWidth: 22 }, 8: { halign: 'right', cellWidth: 22 }, 9: { halign: 'right', cellWidth: 24 } },
+    /* Landscape A4 inside 14 mm margins is about 269 mm; the description takes what the rest leave (about 31 mm), and a
+       long unit or project name wraps in its cell. */
+    columnStyles: { 0: { cellWidth: 17 }, 1: { cellWidth: 22 }, 2: { cellWidth: 15 }, 3: { cellWidth: 34 }, 4: { cellWidth: 24 }, 5: { cellWidth: 20 }, 7: { cellWidth: 22 }, 8: { cellWidth: 24 }, 9: { halign: 'right', cellWidth: 19 }, 10: { halign: 'right', cellWidth: 19 }, 11: { halign: 'right', cellWidth: 22 } },
     didParseCell: (data) => {
       const line = t.lines.at(data.row.index);
       if (data.section !== 'body' || !line) return;
