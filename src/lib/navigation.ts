@@ -65,7 +65,7 @@ const LEDGER_ICON: Record<string, string> = {
   'not-yet-billed': 'hourglass', 'e-invoice': 'badge-check', 'official-receipts': 'receipt-text', 'debtors': 'contact',
   'customer-ledger': 'book-user', 'outstanding': 'clock', 'daily-bank': 'calendar-days', 'merchant-recon': 'credit-card',
   'to-do': 'list-checks', 'branding': 'stamp', 'payment-listing': 'list-ordered', 'unmatched-payments': 'search-x',
-  'rental-unit-costs': 'building-2', 'department-spend': 'chart-pie', 'cleaning-pnl': 'spray-can', 'renovation-projects': 'hammer', 'commission': 'percent', 'ai-usage': 'sparkles',
+  'rental-unit-costs': 'building-2', 'department-spend': 'chart-pie', 'cleaning-pnl': 'spray-can', 'maintenance-spend': 'wrench', 'renovation-projects': 'hammer', 'commission': 'percent', 'ai-usage': 'sparkles',
 };
 
 /** The Finance groups, in order, each by its screens: finance's own desk screens by key, the ledger's by slug
@@ -77,7 +77,7 @@ const FINANCE_LAYOUT: Array<[part: string, entries: string[]]> = [
   ['Billing', ['deposit-invoices', 'other-debtors', 'credit-debit-notes', 'not-yet-billed', 'e-invoice']],
   ['Collections', ['money-received', 'official-receipts', 'debtors', 'customer-ledger', 'outstanding', 'debtor-ageing']],
   ['Bank', ['daily-bank', 'bank-reconciliation', 'merchant-recon', 'unmatched-payments', 'desk:airbnbRecon']],
-  ['Reports', ['profit-and-loss', 'balance-sheet', 'trial-balance', 'general-ledger', 'journal-entries', 'desk:unitPnl', 'rental-unit-costs', 'department-spend', 'cleaning-pnl', 'renovation-projects', 'commission', 'ai-usage']],
+  ['Reports', ['profit-and-loss', 'balance-sheet', 'trial-balance', 'general-ledger', 'journal-entries', 'desk:unitPnl', 'rental-unit-costs', 'department-spend', 'cleaning-pnl', 'maintenance-spend', 'renovation-projects', 'commission', 'ai-usage']],
   ['Setup', ['chart-of-accounts', 'item-group-accounts', 'ledger-setup', 'branding', 'staff-banks']],
 ];
 
