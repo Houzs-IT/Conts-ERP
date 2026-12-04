@@ -7,7 +7,7 @@ import { plural, personName } from '../../lib/format';
 import type { AccessChart, Department, PermissionPerson, UserSide } from '../../lib/types';
 import { GroupToggle } from './GroupToggle';
 import {
-  DEPARTMENT_HEADING, DEPARTMENT_LABEL, LIST_ROW, NO_POSITION_LABEL, SELECTED_ROW, SIDE_OPTIONS, TAG, isFieldKind, useToggleSet, type ToggleSet,
+  byName, DEPARTMENT_HEADING, DEPARTMENT_LABEL, LIST_ROW, NO_POSITION_LABEL, SELECTED_ROW, SIDE_OPTIONS, TAG, isFieldKind, useToggleSet, type ToggleSet,
 } from './shared';
 
 export interface PeopleViewProps {
@@ -71,8 +71,9 @@ export default function PeopleView({ chart, selectedPersonId, onOpen }: PeopleVi
   const peopleIn = (department: Department) => deskPeople.filter(person =>
     person.departmentId === department.id
     && (sideFilter === 'all' || person.side === sideFilter)
-    && (!isSearching || person.fullName.toLowerCase().includes(searchText)));
-  const departments = deskDepartments.filter(department => peopleIn(department).length > 0);
+    && (!isSearching || person.fullName.toLowerCase().includes(searchText)))
+    .sort((a, b) => byName(a.fullName, b.fullName));
+  const departments = deskDepartments.filter(department => peopleIn(department).length > 0).sort((a, b) => byName(a.name, b.name));
 
   return (
     <>

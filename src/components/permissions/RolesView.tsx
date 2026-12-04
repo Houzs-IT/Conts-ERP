@@ -5,7 +5,7 @@ import { areaKeysOf, countGrants, resolveRoleLevels } from '../../lib/roleGrid';
 import type { AccessChart, Department, Position } from '../../lib/types';
 import { SideBadge } from './CompanyBadges';
 import {
-  LIST_ROW, NO_POSITION_LABEL, SELECTED_ROW, SIDE_OPTIONS, TAG, hasPeopleWithoutPosition, isFieldKind, headCountWithoutPosition, isSameRole, type RoleTarget,
+  byName, LIST_ROW, NO_POSITION_LABEL, SELECTED_ROW, SIDE_OPTIONS, TAG, hasPeopleWithoutPosition, isFieldKind, headCountWithoutPosition, isSameRole, type RoleTarget,
 } from './shared';
 
 export interface RolesViewProps {
@@ -24,14 +24,11 @@ interface RoleRowProps {
   onOpen: () => void;
 }
 
-interface DepartmentRolesProps {
-  chart: AccessChart;
+interface RoleEntry {
+  name: string;
   department: Department;
-  selectedRole: RoleTarget | null;
-  onOpen: (target: RoleTarget) => void;
+  position: Position | null;
 }
-
-const byName = (a: string, b: string): number => a.localeCompare(b, 'en', { sensitivity: 'base' });
 
 function summaryFor(chart: AccessChart, position: Position | null, department: Department): string {
   const areaKeys = areaKeysOf(chart.categories);
@@ -59,39 +56,35 @@ function RoleRow({ name, department, isLocked, isSelected, people, summary, onOp
   );
 }
 
-function DepartmentRoles({ chart, department, selectedRole, onOpen }: DepartmentRolesProps) {
-  if (department.kind === 'management') {
-    return <RoleRow name="Management" department={department} isLocked isSelected={false} people={department.headCount} summary="Full on everything. Cannot be changed." onOpen={() => undefined} />;
-  }
-  const positions = [...department.positions].sort((a, b) => byName(a.name, b.name));
-  const positionsShown: (Position | null)[] = hasPeopleWithoutPosition(department) ? [null, ...positions] : positions;
-  return (
-    <>
-      {positionsShown.map(position => {
-        const target = { departmentId: department.id, positionId: position?.id ?? null };
-        return (
-          <RoleRow key={position?.id ?? 'no-position'} name={position?.name ?? NO_POSITION_LABEL} department={department} isLocked={false}
-            isSelected={isSameRole(selectedRole, target)}
-            people={position ? position.headCount : headCountWithoutPosition(department)}
-            summary={summaryFor(chart, position, department)} onOpen={() => onOpen(target)} />
-        );
-      })}
-    </>
-  );
+function roleEntriesOf(department: Department): RoleEntry[] {
+  if (department.kind === 'management') return [{ name: 'Management', department, position: null }];
+  const positionEntries = department.positions.map(position => ({ name: position.name, department, position }));
+  return hasPeopleWithoutPosition(department) ? [{ name: NO_POSITION_LABEL, department, position: null }, ...positionEntries] : positionEntries;
 }
 
 export default function RolesView({ chart, selectedRole, onOpen }: RolesViewProps) {
   const companyRank = (department: Department): number => SIDE_OPTIONS.findIndex(option => option.value === department.side);
-  const departments = chart.departments.filter(department => !isFieldKind(department.kind)).sort((a, b) => companyRank(a) - companyRank(b) || byName(a.name, b.name));
+  const departments = chart.departments.filter(department => !isFieldKind(department.kind));
+  const roleEntries = departments.flatMap(roleEntriesOf)
+    .sort((a, b) => companyRank(a.department) - companyRank(b.department) || byName(a.name, b.name) || byName(a.department.name, b.department.name));
 
   if (departments.length === 0) {
     return <div className="p-5 text-copy text-muted-ink">No departments yet. Add one under Setup.</div>;
   }
   return (
     <>
-      {departments.map(department => (
-        <DepartmentRoles key={department.id} chart={chart} department={department} selectedRole={selectedRole} onOpen={onOpen} />
-      ))}
+      {roleEntries.map(({ name, department, position }) => {
+        if (department.kind === 'management') {
+          return <RoleRow key={department.id} name={name} department={department} isLocked isSelected={false} people={department.headCount} summary="Full on everything. Cannot be changed." onOpen={() => undefined} />;
+        }
+        const target = { departmentId: department.id, positionId: position?.id ?? null };
+        return (
+          <RoleRow key={`${department.id}:${position?.id ?? 'no-position'}`} name={name} department={department} isLocked={false}
+            isSelected={isSameRole(selectedRole, target)}
+            people={position ? position.headCount : headCountWithoutPosition(department)}
+            summary={summaryFor(chart, position, department)} onOpen={() => onOpen(target)} />
+        );
+      })}
     </>
   );
 }

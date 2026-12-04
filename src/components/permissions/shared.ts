@@ -82,6 +82,8 @@ export const headCountWithoutPosition = (department: Department): number =>
 
 export const NO_POSITION_LABEL = 'No position';
 
+export const byName = (a: string, b: string): number => a.localeCompare(b, 'en', { sensitivity: 'base' });
+
 export const hasPeopleWithoutPosition = (department: Department): boolean => headCountWithoutPosition(department) > 0;
 
 /** Small tag next to a value, e.g. Override or Dept. */
