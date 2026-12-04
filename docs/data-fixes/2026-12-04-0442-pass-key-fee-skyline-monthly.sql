@@ -1,3 +1,12 @@
+-- APPLIED to production on 4 Dec 2026 (14:19 Malaysian time) as migration 0442 (migrate-production.yml, --only=0442).
+-- Kept here, not in migrations-pg: a one-off set-up of production rows; public.pos_migrations keeps its row.
+-- Checked after: Star Residences One 1-45-10's pass key fee is RM 20.00, and November 2026 has five pass key charges,
+-- pk-0442-*, on 4, 7, 14, 20 and 24 Nov, RM 20.00 each (RM 100.00), owner pays, deducted in November before the split;
+-- the Pass key jobs of 14, 20 and 24 Nov carry RM 20.00. Skyline C-10-13 has seven charges of RM 1,000.00,
+-- adj-0442-c1013-*, November 2026 to May 2027, and C-12-10 (A) six of RM 2,000.00, adj-0442-c1210a-*, November 2026 to
+-- April 2027, all open and after the split; both held debts are settled with their notes. The live unit page of
+-- 1-45-10 and the owner pages of both Skyline owners show the November charges.
+--
 -- REVERSAL (data only, while November 2026 is not final for these owners):
 --   delete from pos.expenses where id like 'pk-0442-%';
 --   update pos.maintenance_issues set final_amount = 0, billing_date = null
