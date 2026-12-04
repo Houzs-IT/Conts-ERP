@@ -101,8 +101,10 @@ await db(`INSERT INTO units (id, property_id, owner_id, unit_number, base_rate, 
 await db(`INSERT INTO owner_contracts (id, owner_id, unit_id, management_fee_pct, starts_on, ends_on, created_at, model, revenue_model, grr_amount, minimum_guarantee, misc_charges)
   VALUES ('orl-own-c', $1, $2, 0, '2026-01-01', NULL, $3, 'management', 'long_term', 170000, 0, 0)`, OWN_OWNER, OWN_UNIT, now);
 await db(`UPDATE units SET contract_id = 'orl-own-c' WHERE id = $1`, OWN_UNIT);
+// Its second stay runs into November: 2 of its 3 nights, RM 200 of RM 300, are October's.
 await db(`INSERT INTO reservations (id, unit_id, channel, external_ref, state, check_in, check_out, guests_count, gross_booking_value, channel_fee, collected_revenue, created_at, updated_at)
-  VALUES ('orl-ok-s', $1, 'direct', 'orl-ok-s', 'checked_out', '2026-10-15', '2026-10-17', 2, 30000, 0, 30000, $2, $2)`, OK_UNIT, now);
+  VALUES ('orl-ok-s', $1, 'direct', 'orl-ok-s', 'checked_out', '2026-10-15', '2026-10-17', 2, 30000, 0, 30000, $2, $2),
+         ('orl-ok-cut', $1, 'direct', 'orl-ok-cut', 'checked_out', '2026-10-30', '2026-11-02', 2, 30000, 0, 30000, $2, $2)`, OK_UNIT, now);
 
 // October: an Airbnb stay that Airbnb paid differently (to confirm), a direct stay, a clean, an electricity bill and an
 // aircon service charged to the owner.
@@ -169,6 +171,28 @@ check('each amount says what is in it', /2 reservations/.test(row?.hints?.income
   JSON.stringify(row?.hints));
 check('O2 is what the statement takes: the late September charge and the October credit, not the paid September credit',
   row?.o2 === -2500, String(row?.o2));
+// chew, 3 Dec 2026: the drawer opens each amount to list what is in it: the two October stays, the clean, the
+// electricity bill, the aircon service, the misc charge and the two owner adjustments. Each list adds up to its amount,
+// on this unit and on every other unit of the month.
+{
+  const it = row?.items ?? {};
+  const sum = k => (it[k] ?? []).reduce((n, x) => n + x.amount, 0);
+  check('each amount lists what is in it', it.income?.length === 2 && it.income.every(x => x.on && x.to && x.note) && it.cleaning?.length === 1
+    && it.electricity?.length === 1 && it.additional?.length === 1 && it.misc?.length === 1 && it.o2?.length === 2, JSON.stringify(it));
+  check('each list adds up to its amount', sum('income') === row?.revenue && sum('cleaning') === row?.cleaning && sum('electricity') === row?.electricity
+    && sum('additional') === row?.additional && sum('misc') === row?.misc && sum('o2') === row?.o2, JSON.stringify({ items: it, row }));
+  const KEYS = ['cleaning', 'electricity', 'water', 'internet', 'sewerage', 'additional', 'misc', 'o2'];
+  const total = (x, k) => (x.items?.[k] ?? []).reduce((n, i) => n + i.amount, 0);
+  const off = (j?.rows ?? []).filter(x => !x.items || total(x, 'income') !== x.revenue || KEYS.some(k => total(x, k) !== x[k]));
+  check('on every unit of the month, each list adds up to its amount', off.length === 0, JSON.stringify(off.slice(0, 2)));
+  // chew, 3 Dec 2026: "有cut off 的我要original amount或算法". The stay November cuts carries its whole amount and nights
+  // (RM 300 × 2/3 nights = RM 200); a stay inside the month carries none.
+  const stays = j?.rows?.find(x => x.unitId === OK_UNIT)?.items?.income ?? [];
+  const cut = stays.find(x => x.to === '2026-11-02'), whole = stays.find(x => x.to === '2026-10-17');
+  check('a stay the month cuts shows its whole amount and nights; a stay inside the month does not',
+    cut?.amount === 20000 && /^2 of 3 nights/.test(cut?.note ?? '') && JSON.stringify(cut?.pieces) === JSON.stringify([{ amount: 30000, nights: 2, of: 3 }])
+      && whole?.amount === 30000 && whole.pieces === undefined, JSON.stringify(stays));
+}
 check('the month has its counts, its Airbnb file and what management may do',
   SIX.every(s => typeof j?.counts?.[s]?.total === 'number') && (j?.airbnbFiles ?? 0) >= 1 && SIX.every(s => j?.may?.lock?.[s] === true) && j?.may?.unlock === true
     && j?.may?.makeFinal === true && j?.may?.generate === true, JSON.stringify({ counts: j?.counts, files: j?.airbnbFiles, may: j?.may }));

@@ -34,13 +34,7 @@ export const closedBySide = (kind: DepartmentKind, side: UserSide, group: string
 export const categorySide = (group: string): UserSide =>
   CLOSED_BY_SIDE.dream_crafter.includes(group) ? 'conts' : CLOSED_BY_SIDE.conts.includes(group) ? 'dream_crafter' : 'both';
 
-/** The Cleaning and Maintenance departments hold the cleaners' and technicians' logins, which are managed on Workers
- *  only: Users and roles never lists, offers or changes them. */
 export const isFieldKind = (kind: DepartmentKind): boolean => kind === 'cleaning' || kind === 'maintenance';
-
-/** The office departments, in company order. The lists no longer split them by company (owner, 23 Nov 2026). */
-export const deskDepartmentsOf = (departments: Department[]): Department[] =>
-  SIDE_OPTIONS.flatMap(option => departments.filter(department => !isFieldKind(department.kind) && department.side === option.value));
 
 export const COMPANY_LABEL = 'text-caption font-semibold uppercase tracking-wide';
 export const DEPARTMENT_LABEL = 'text-copy font-semibold text-ink';
@@ -51,6 +45,7 @@ export const KIND_OPTIONS: { value: DepartmentKind; label: string }[] = [
   { value: 'staff', label: 'Staff (office work)' },
   { value: 'management', label: 'Management (full access)' },
 ];
+export const FIELD_APP_NOTE = 'Field app only. Added and edited under Users.';
 /** Short note for the kinds that are not set by rules. */
 export const KIND_NOTE: Partial<Record<DepartmentKind, string>> = {
   management: 'Management always has full access to everything.',

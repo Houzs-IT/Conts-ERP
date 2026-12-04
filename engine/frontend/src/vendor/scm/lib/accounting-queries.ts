@@ -556,7 +556,7 @@ export const useVoidReceipt = () => {
    a fresh one on the new date, the number kept). */
 export type ReceiptDetail = {
   receipt: { id: string; receipt_number: string; payer_name: string; receipt_date: string; bank_account_code: string; total_sen: number; status: string; notes: string | null };
-  lines: Array<{ id: string; line_no: number; description: string | null; credit_account_code: string; amount_sen: number }>;
+  lines: Array<{ id: string; line_no: number; description: string | null; credit_account_code: string; amount_sen: number; project_id?: number | null; unit_id?: string | null }>;
 };
 export const useReceiptDetail = (id: string | null) => useQuery({
   queryKey: ['receipt-detail', id],

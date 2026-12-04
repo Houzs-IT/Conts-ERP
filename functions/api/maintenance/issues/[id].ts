@@ -198,7 +198,8 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
 
 /** DELETE /api/maintenance/issues/:id — remove an open job raised by mistake, with its photos, windows and items.
  *  A Pass key job from a reservation marks the booking "Guest checks in by themselves" so the sync does not make it again.
- *  Any other job is refused while it has a cost on the books or stock drawn for it, since deleting would lose that link. */
+ *  A job is refused while it has a cost on the books (a Pass key job too, once it charged its pass key fee) or, any other
+ *  job, stock drawn for it, since deleting would lose that link. */
 export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -209,6 +210,8 @@ export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params
     'SELECT job_type, state, title, unit_id, blocks_unit FROM maintenance_issues WHERE id = ?', id);
   if (!job) return fail('NOT_FOUND', 'That job no longer exists. Refresh the list.', 404);
   if (job.state === 'resolved') return fail('CONFLICT', 'That job is done. A finished job stays in History.', 409);
+  // A Pass key job reopened after it charged the owner its pass key fee keeps that charge, so it stays too.
+  if (await one(env, 'SELECT 1 AS x FROM expenses WHERE maintenance_id = ? OR invoice_maintenance_id = ? LIMIT 1', id, id)) return fail('CONFLICT', 'This job has a cost on the books, so it cannot be deleted.', 409);
 
   if (job.job_type === 'pass_key') {
     const deleted = await deletePassKeyJob(env, id, session);
@@ -217,7 +220,6 @@ export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params
     return json({ ok: true, bookingMarkedSelfCheckIn: deleted.reservationId !== null });
   }
 
-  if (await one(env, 'SELECT 1 AS x FROM expenses WHERE maintenance_id = ? OR invoice_maintenance_id = ? LIMIT 1', id, id)) return fail('CONFLICT', 'This job has a cost on the books, so it cannot be deleted.', 409);
   if (await one(env, 'SELECT 1 AS x FROM maintenance_stock_moves WHERE issue_id = ? LIMIT 1', id)) return fail('CONFLICT', 'Parts were taken from stock for this job, so it cannot be deleted.', 409);
 
   await releaseRepairBlocks(env, [id], { id: session.userId, label: session.fullName });

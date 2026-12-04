@@ -7,7 +7,9 @@ import { unitCosts } from '../../_lib/unitCosts';
  *  Charges every finished clean of the unit in that month that has no cost yet (the same charge a finished clean makes,
  *  functions/_lib/cleaning.ts chargeClean), each dated the day the clean was finished. Cleans imported as done without
  *  a price never went through Finish, so they never charged the unit. A clean on a day the unit already carries a
- *  cleaning cost, or in a month whose owner statement is final, is skipped and reported. */
+ *  cleaning cost, or in a month whose owner statement is final, is skipped and reported. A clean the owner workbook
+ *  already charged (a cleaning cost with no job on the clean's own day or the day it was finished) is never charged:
+ *  unitCosts does not list it and chargeClean refuses it (68 October cleans closed on 2 Nov, 3 Dec 2026). */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

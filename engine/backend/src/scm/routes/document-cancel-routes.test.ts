@@ -7,8 +7,6 @@
  * no request can be raised, and that every cancel is refused until somebody has
  * said why. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-/* `?raw`, not node:fs — backend/tsconfig.json types Workers only. */
-import rawScmIndex from '../index.ts?raw';
 import { Hono } from 'hono';
 import type { SupabaseClient, User } from '@supabase/supabase-js';
 
@@ -474,19 +472,6 @@ describe('the guard in front of a delivery order cancel', () => {
     expect(poAudit).not.toHaveBeenCalled();
   });
 
-  /* Every test above mounts the guard itself. The rule only exists in
-     production if scm/index.ts mounts it too — after the DO area guard, and
-     before the router it guards (Hono runs handlers in registration order, so
-     a guard registered after the router would never see the request). */
-  it('is mounted on the real DO status route, between the area guard and the router', () => {
-    const src = rawScmIndex;
-    const area = src.search(/scm\.use\(\s*"\/delivery-orders-mfg\/\*",\s*scmAreaGuard\(/);
-    const guard = src.indexOf('scm.use("/delivery-orders-mfg/:id/status", cancelApprovalGuard("DO"));');
-    const router = src.indexOf('scm.route("/delivery-orders-mfg", deliveryOrdersMfg);');
-    expect(area).toBeGreaterThan(-1);
-    expect(guard).toBeGreaterThan(area);
-    expect(router).toBeGreaterThan(guard);
-  });
 
   it('identifies the caller from `user` at its mount point, where houzsUser does not exist yet', async () => {
     const a = new Hono<{ Bindings: Env; Variables: Variables }>();

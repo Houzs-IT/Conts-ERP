@@ -17,7 +17,7 @@ import { saveBlob, toXlsx, type ExportCell, type ExportColumn } from '../lib/exp
 import { cx } from '../lib/design-tokens';
 import { count, dateShort, monthLabel, percent, plural, rm, todayMyt, buildingName } from '../lib/format';
 import { useConfirm } from '../components/ConfirmDialog';
-import { overallFigures, overallTotals, occupancyLabel, reportWords, GROUP_NAME, REPORT_GROUPS, type OverallInput, type OverallTotals, type ReportGroup } from '../lib/ownerOverall';
+import { overallFigures, overallTotals, occupancyLabel, reportWords, GROUP_NAME, REPORT_GROUPS, type OverallInput, type OverallTotals, type ReportGroup, type ReportItems } from '../lib/ownerOverall';
 import { GainLoss, LEVELS, OwnerOverallDetail, money, unitStatus, type Level, type ReportRow } from './OwnerOverallDetail';
 import { STAGES, STAGE_LABEL, type Stage } from '../lib/lockStages';
 import { ColumnButtons, FinalCell, LockCell, LockIcon, STAGE_OF, cellTone, useReportLocks, type CellState, type LockMay, type OwnerFinal } from './ownerReportLocks';
@@ -35,6 +35,8 @@ interface ApiRow extends OverallInput {
   steps?: Stage[]; locks?: ReportRow['locks']; toConfirm?: number; hints?: ReportRow['hints'];
   /** The company's share of late changes to an earlier, locked month counted this month, row by row (part 2b). */
   lateItems?: { label: string; amount: number }[];
+  /** What is in each amount, for the drawer (chew, 3 Dec 2026). */
+  items?: ReportItems;
 }
 interface Payload {
   month: string; rows: ApiRow[]; generatedAt: string;
@@ -178,8 +180,8 @@ export default function OwnerOverallReportPage() {
     try { localStorage.setItem(LEVEL_KEY, String(l)); } catch { /* private window: the level just isn't remembered */ }
   }, []);
 
-  const all = useMemo<ReportRow[]>(() => (data?.rows ?? []).map(({ unitId, ownerId, code, building, ownerName, group, contractCode, lateItems, steps, locks, toConfirm, hints, ...input }) =>
-    ({ ...overallFigures(input), lateItems: lateItems ?? [], unitId, ownerId, code, building, ownerName, group, contractCode,
+  const all = useMemo<ReportRow[]>(() => (data?.rows ?? []).map(({ unitId, ownerId, code, building, ownerName, group, contractCode, lateItems, items, steps, locks, toConfirm, hints, ...input }) =>
+    ({ ...overallFigures(input), lateItems: lateItems ?? [], items: items ?? null, unitId, ownerId, code, building, ownerName, group, contractCode,
       steps: steps ?? [], locks: locks ?? {}, toConfirm: toConfirm ?? 0, hints: hints ?? {} })), [data]);
   const hasLate = all.some(r => r.late !== 0);
   const owners = useMemo(() => data?.owners ?? {}, [data]);

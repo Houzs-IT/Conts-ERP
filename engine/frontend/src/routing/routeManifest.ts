@@ -107,6 +107,7 @@ export const STAFF_ROUTE_PATTERNS = [
   "/scm/credit-notes",
   "/scm/department-spend",
   "/scm/cleaning-pnl",
+  "/scm/maintenance-spend",
   "/scm/ai-usage",
   "/scm/deposit-invoices",
   "/scm/forecast",

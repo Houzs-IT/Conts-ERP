@@ -4,7 +4,7 @@ import { RowsSkeleton } from './Loading';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { api, errorMessage } from '../lib/api';
 import { findNav } from '../lib/navigation';
-import { ENGINE_PATH, engineAddress, menuPathFor } from '../lib/scmEngine';
+import { ENGINE_PATH, engineAddress, menuPathFor, openablePath } from '../lib/scmEngine';
 import { isResume, lastEnginePath, rememberEnginePath } from '../lib/enginePlaces';
 import { useSession } from '../lib/session';
 import { color } from '../theme';
@@ -173,6 +173,12 @@ export default function SupplyChainEngine({ enginePath, active = true }: { engin
         const address = engineAddress(menu, e.data.path);
         // The frame can say so twice before the address changes: a second navigate would steer it back to the list.
         if (address !== hereAddress.current && address !== followed.current) { followed.current = address; navigate(address, { replace: true }); }
+      }
+      // A Property OS page the frame asks to open (Maintenance spend's job: chew, 4 Dec 2026), only one openablePath
+      // allows. A new history entry, so Back returns to the frame's screen.
+      if (e.data?.type === 'conts:open' && isActive.current) {
+        const to = openablePath(e.data.path);
+        if (to) navigate(to);
       }
     };
     window.addEventListener('message', onMessage);

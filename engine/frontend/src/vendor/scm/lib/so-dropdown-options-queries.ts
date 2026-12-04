@@ -81,9 +81,8 @@ export function useAllSoDropdownOptions() {
   });
 }
 
-const invalidateAll = (qc: ReturnType<typeof useQueryClient>) => {
+const invalidateAll = (qc: ReturnType<typeof useQueryClient>) =>
   qc.invalidateQueries({ queryKey: ['so-dropdown-options'] });
-};
 
 export function useCreateSoDropdownOption() {
   const qc = useQueryClient();

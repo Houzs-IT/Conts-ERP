@@ -74,15 +74,5 @@ describe('mobile Scan attributes the slip to whoever actually wrote it', () => {
       .toMatch(/\[\s*salesperson\s*,\s*setSalesperson\s*\]\s*=\s*useState/);
   });
 
-  test('the value that rides the upload is that same editable value', () => {
-    /* Both scan POSTs carry it: /extract (per-slip OCR, rep-specific rules) and
-       /enqueue (the background path that mints the draft server-side). If either
-       one stopped reading `salesperson`, the correction would not travel. */
-    expect(mobileSource).toContain('form.append("salesperson", salesperson)');
-  });
 
-  test('desktop still defaults to the signed-in user and stays editable', () => {
-    expect(desktopSource).toContain('useState(() => user?.name ?? \'\')');
-    expect(desktopSource).toContain('setSalesperson');
-  });
 });

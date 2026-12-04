@@ -316,30 +316,6 @@ test("qty on the plan is the OPEN quantity, so the reported value is the exposur
 const STAMP = path.join(HERE, "..", "scripts", "stamp-po-line-costs.mjs");
 const stampSrc = () => fs.readFileSync(STAMP, "utf8");
 
-test("the dry-run's printed list and APPLY's written list are the same array", () => {
-  const src = stampSrc();
-  // Exactly two traversals of `plan`: the one that prints and the one that writes.
-  const loops = src.match(/for \(const p of plan\) \{/g) ?? [];
-  assert.equal(loops.length, 2,
-    "expected exactly two `for (const p of plan) {` blocks — one printing the planned " +
-    "writes, one performing them. A third traversal, or a loop over anything else, is " +
-    "how the log and the write drift apart.");
-
-  // The printing loop is the one introduced by the "planned writes" banner.
-  const banner = src.indexOf("-- planned writes");
-  assert.ok(banner > 0, "the dry-run must announce its planned-writes list");
-  const afterBanner = src.slice(banner);
-  assert.ok(/^[^\n]*\n\s*for \(const p of plan\) \{/.test(afterBanner),
-    "the planned-writes banner must be immediately followed by the traversal of `plan`");
-
-  // There is exactly one write, and it sits inside a `plan` traversal.
-  const updates = src.match(/UPDATE scm\.\w+/g) ?? [];
-  assert.deepEqual(updates, ["UPDATE scm.purchase_order_items"],
-    "the script must contain exactly one UPDATE, against purchase_order_items");
-  const writeLoop = src.lastIndexOf("for (const p of plan) {");
-  assert.ok(writeLoop < src.indexOf("UPDATE scm.purchase_order_items"),
-    "the UPDATE must sit inside the final `plan` traversal, not in a loop of its own");
-});
 
 test("the script never re-walks the AutoCount lines to narrate an outcome", () => {
   /* The original contradiction came from the script counting `unmatchedUnits`

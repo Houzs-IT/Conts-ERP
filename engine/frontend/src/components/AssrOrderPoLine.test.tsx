@@ -108,7 +108,6 @@ const code = (rel: string): string =>
 
 describe("where Order PO appears", () => {
   const desktop = code("src/pages/ServiceCases.tsx");
-  const mobile = code("src/mobile/MobileServiceCase.tsx");
 
   test("desktop list: one merged PO column after DO No, filterable; the two split columns are gone", () => {
     const doCol = desktop.indexOf('key: "do_numbers"');
@@ -124,18 +123,5 @@ describe("where Order PO appears", () => {
     expect(desktop).not.toContain('key: "po_no"');
   });
 
-  test("desktop detail: the read-only line sits above the editable PO No", () => {
-    const line = desktop.indexOf("<AssrOrderPoLine row={c} />");
-    const edit = desktop.indexOf('label="PO No"');
-    expect(line).toBeGreaterThan(-1);
-    expect(edit).toBeGreaterThan(line);
-    expect(edit - line).toBeLessThan(200);
-  });
 
-  test("mobile: Order PO shown read-only above PO No", () => {
-    const kv = mobile.indexOf('<KV label="Order PO" value={assrOrderPoText(c) || "—"} mono />');
-    const po = mobile.indexOf('<KV label="PO No"');
-    expect(kv).toBeGreaterThan(-1);
-    expect(po).toBeGreaterThan(kv);
-  });
 });

@@ -123,6 +123,20 @@ describe('editing a posted bill re-posts', () => {
     expect(active.length).toBeGreaterThanOrEqual(1);
   });
 
+  test('the re-post keeps each Rental line\'s unit on its expense leg (chew, 4 Dec 2026)', async () => {
+    const { app, sb } = harness();
+    const id = await raise(app);
+    expect((await json(app, `/ap-invoices/${id}/post`, 'POST')).status).toBe(200);
+    const res = await json(app, `/ap-invoices/${id}`, 'PATCH', {
+      lines: [{ description: 'Service A/C 1HP', debitAccountCode: '900-A001', amountSen: 12_000, department: 'rental', unitId: 'u-d1803' }],
+    });
+    expect(res.status, await res.clone().text()).toBe(200);
+    const api = sb.tables.journal_entries.filter((j) => j.source_type === 'API');
+    const fresh = api[api.length - 1]!;
+    const lines = sb.tables.journal_entry_lines.filter((l) => l.journal_entry_id === fresh.id);
+    expect(lines.map((l) => [l.account_code, l.unit_id ?? null])).toEqual([['900-A001', 'u-d1803'], ['405-0000', null]]);
+  });
+
   test('money on the bill caps the edit: a total below what is paid refuses, and the supplier cannot move; a cancelled bill refuses', async () => {
     const { app, sb } = harness();
     const id = await raise(app);

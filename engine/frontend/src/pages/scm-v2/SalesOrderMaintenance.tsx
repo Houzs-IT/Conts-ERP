@@ -19,13 +19,13 @@
 import { SoBrandsSection } from './SoBrandsSection';
 import { LetterheadsSection, PaymentTermsSection } from '../renovation/RenovationSettings';
 import { PackageTemplatesSection } from '../renovation/QuotationTemplates';
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { useSoInfoLists } from '../projects/renovation/customerPropertyApi';
-import { Link } from 'react-router-dom';
-import { ArrowLeft, Plus, Trash2, ChevronDown, ChevronRight, MapPin, Lock } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { ArrowDown, ArrowLeft, ArrowUp, Plus, Trash2, ChevronDown, ChevronRight, GripVertical, MapPin, Lock } from 'lucide-react';
 import { isCorePaymentMethodRow } from '@2990s/shared/payment-methods';
 import { Button } from '../../components/Button';
-import { CollapsibleSection, useOpenSections } from '../../components/CollapsibleSection';
+import { TabStrip } from '../../components/TabStrip';
 import { PageHeader } from '../../components/Layout';
 import { useAuth as useHouzsAuth } from '../../auth/AuthContext';
 import { useToast } from '../../vendor/scm/components/Toast';
@@ -68,26 +68,32 @@ import {
   type SoDropdownCategory,
   type SoDropdownOption,
 } from '../../vendor/scm/lib/so-dropdown-options-queries';
+import { parseInstallmentMonths } from '../../vendor/scm/components/PaymentsTable';
 import styles from './SalesOrderMaintenance.module.css';
 
-/* Owner, 2026-08-01: every maintenance sub-module must be openable and closable.
-   This page has always been a scroll-tower of three unrelated config surfaces;
-   they are the same three, now collapsible. They default to OPEN because that is
-   how the page has always behaved - closing is the new ability, not the new
-   default. */
-const SECTIONS = [
-  { key: 'venues', label: 'Venues' },
-  { key: 'geo', label: 'Geo & Warehouses' },
-  { key: 'brands', label: 'Brands' },
-  { key: 'package-templates', label: 'Package templates' },
-  { key: 'payment-terms', label: 'Payment terms' },
-  { key: 'letterheads', label: 'Letterheads' },
-  { key: 'dropdowns', label: 'Dropdowns' },
+/* One section per tab, like the Property OS settings page: the tab shows only
+   that section. The tab lives in ?tab= so a link or a reload keeps it. */
+const SECTION_TABS = [
+  'venues', 'geo', 'brands', 'package-templates', 'payment-terms', 'letterheads', 'dropdowns', 'handover',
 ] as const;
-const ALL_SECTION_KEYS = SECTIONS.map((s) => s.key);
+type SectionTab = (typeof SECTION_TABS)[number];
+const DEFAULT_SECTION_TAB: SectionTab = 'venues';
+const isSectionTab = (value: string | null): value is SectionTab =>
+  SECTION_TABS.some((tab) => tab === value);
 
 export const SalesOrderMaintenance = () => {
-  const open = useOpenSections(ALL_SECTION_KEYS as unknown as string[]);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedTab = searchParams.get('tab');
+  const canAttributeOther = useHouzsAuth().can('scm.so.attribute_other');
+  const activeTab: SectionTab =
+    isSectionTab(requestedTab) && (requestedTab !== 'handover' || canAttributeOther)
+      ? requestedTab
+      : DEFAULT_SECTION_TAB;
+  const selectTab = (tab: SectionTab) => {
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.set('tab', tab);
+    setSearchParams(nextParams, { replace: true });
+  };
   /* The write gate. `scm_config_writer` is the BACKEND's own answer to
      "may you write SCM master data" (services/positionPolicy.userCanWriteScmConfig),
      which scm/lib/houzs-perms.canWriteScmConfig — the gate every write on this
@@ -103,7 +109,6 @@ export const SalesOrderMaintenance = () => {
      The explicit `undefined` check (not `??` on a boolean) is deliberate: it
      distinguishes "an older backend did not send the field" — fall back to the
      flat key, i.e. exactly the old behaviour — from a real `false`. */
-  const allOpen = ALL_SECTION_KEYS.every((k) => open.isOpen(k));
   const { can, user } = useHouzsAuth();
   const canEdit = user?.scm_config_writer === undefined
     ? can('scm.config.write')
@@ -125,40 +130,20 @@ export const SalesOrderMaintenance = () => {
         }
       />
 
-      {/* Section-jump sub-nav — Nick 2026-07-09 "帮我整理容易看和修改的".
-          The page is a scroll-tower of distinct config surfaces; these anchor
-          pills let the operator jump directly to the section they want to
-          edit. Styled as the reference FilterPills slab (inactive state) so
-          the page reads like the PO/DO lists. */}
-      <nav
-        className="mb-4 inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-md border border-border bg-surface p-1 shadow-stone"
-        aria-label="Sections"
-      >
-        {SECTIONS.map((sec) => (
-          <button
-            key={sec.key}
-            type="button"
-            onClick={() => { open.ensureOpen(sec.key); requestAnimationFrame(() => document.getElementById(sec.key)?.scrollIntoView({ block: 'start' })); }}
-            className="whitespace-nowrap rounded px-3.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-secondary transition-all duration-150 hover:bg-primary-soft hover:text-primary"
-          >
-            {sec.label}
-          </button>
-        ))}
-        {/* Collapse all — owner 2026-08-01, of the maintenance pages generally:
-            "可以折叠、可以开关... 要不然页面拉得太长了". The three sections were
-            already foldable one at a time; getting the whole tower out of the way
-            still meant three clicks. The DEFAULT is untouched (all open, as this
-            page has always behaved) — this only adds the one-click way back. */}
-        <span className="ml-1 border-l border-border pl-1">
-          <button
-            type="button"
-            onClick={() => open.setAll(allOpen ? [] : (ALL_SECTION_KEYS as unknown as string[]))}
-            className="whitespace-nowrap rounded px-3.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-secondary transition-all duration-150 hover:bg-primary-soft hover:text-primary"
-          >
-            {allOpen ? 'Collapse all' : 'Expand all'}
-          </button>
-        </span>
-      </nav>
+      <TabStrip<SectionTab>
+        value={activeTab}
+        onChange={selectTab}
+        options={[
+          { value: 'venues', label: 'Venues' },
+          { value: 'geo', label: 'Geo & warehouses' },
+          { value: 'brands', label: 'Brands' },
+          { value: 'package-templates', label: 'Package templates' },
+          { value: 'payment-terms', label: 'Payment terms' },
+          { value: 'letterheads', label: 'Letterheads' },
+          { value: 'dropdowns', label: 'Dropdowns' },
+          { value: 'handover', label: 'Salesperson handover', show: canAttributeOther },
+        ]}
+      />
 
       {!canEdit && (
         <div className="mb-4 rounded-lg border border-primary/30 bg-primary-soft px-4 py-2.5 text-[12.5px] text-ink-secondary">
@@ -166,7 +151,7 @@ export const SalesOrderMaintenance = () => {
         </div>
       )}
 
-      <MaintenanceBody canEdit={canEdit} open={open} />
+      <MaintenanceBody canEdit={canEdit} activeTab={activeTab} />
     </div>
   );
 };
@@ -205,11 +190,11 @@ const LoadError = ({ what, error }: { what: string; error: unknown }) => (
    - Bottom: Geo registry — Country L1 → State L2 → City L3 drill-down
      (replaces the old flat 2933-row States/Cities/Postcodes table). */
 
-const MaintenanceBody = ({ canEdit, open }: { canEdit: boolean; open: ReturnType<typeof useOpenSections> }) => {
-  /* Separate from `canEdit` on purpose: re-attributing an order is a sales
-     permission, not a reference-data one, and the two are held by different
-     people (a coordinator maintains localities; a director moves orders). */
-  const canAttributeOther = useHouzsAuth().can('scm.so.attribute_other');
+const SectionPanel = ({ children }: { children: ReactNode }) => (
+  <section className="rounded-lg border border-border bg-surface px-4 py-4">{children}</section>
+);
+
+const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: SectionTab }) => {
   const mappings = useStateWarehouseMappings();
   const warehouses = useWarehouses();
   const localities = useLocalities();
@@ -473,9 +458,11 @@ const MaintenanceBody = ({ canEdit, open }: { canEdit: boolean; open: ReturnType
           Parallel-to-warehouses master list. Sales-side staff get a
           venue_id; every POS-created SO is stamped with the salesperson's
           venue for venue-level reporting. */}
-      <CollapsibleSection id="venues" title="Venues" open={open.isOpen('venues')} onToggle={() => open.toggle('venues')}>
-        <VenuesSection canEdit={canEdit} />
-      </CollapsibleSection>
+      {activeTab === 'venues' && (
+        <SectionPanel>
+          <VenuesSection canEdit={canEdit} />
+        </SectionPanel>
+      )}
 
       {/* ── Unified Geo + Warehouse drill-down (Commander 2026-05-27) ──
           Commander folded the separate State→Warehouse table and the Geo
@@ -494,7 +481,8 @@ const MaintenanceBody = ({ canEdit, open }: { canEdit: boolean; open: ReturnType
           L4  — Postcodes in city, columns: Postcode / delete
 
           Each level also has its own Add form at the bottom. */}
-      <CollapsibleSection id="geo" title="Geo & warehouses" open={open.isOpen('geo')} onToggle={() => open.toggle('geo')}>
+      {activeTab === 'geo' && (
+      <SectionPanel>
 
       {/* Warehouse master lives at Inventory → Warehouses — commander
           2026-05-27 "这个 warehouse 是 inventory 那边 create 的 这边 create 不到
@@ -1055,36 +1043,20 @@ const MaintenanceBody = ({ canEdit, open }: { canEdit: boolean; open: ReturnType
           (migration 0081) — replaces the four hardcoded TS consts that
           used to drive customer type / building type / relationship /
           payment method dropdowns. */}
-      </CollapsibleSection>
-
-      <CollapsibleSection id="brands" title="Brands" open={open.isOpen('brands')} onToggle={() => open.toggle('brands')}>
-        <SoBrandsSection />
-      </CollapsibleSection>
-
-      <CollapsibleSection id="package-templates" title="Package templates" open={open.isOpen('package-templates')} onToggle={() => open.toggle('package-templates')}>
-        <PackageTemplatesSection />
-      </CollapsibleSection>
-
-      <CollapsibleSection id="payment-terms" title="Payment terms" open={open.isOpen('payment-terms')} onToggle={() => open.toggle('payment-terms')}>
-        <PaymentTermsSection />
-      </CollapsibleSection>
-
-      <CollapsibleSection id="letterheads" title="Letterheads" open={open.isOpen('letterheads')} onToggle={() => open.toggle('letterheads')}>
-        <LetterheadsSection />
-      </CollapsibleSection>
-
-      <CollapsibleSection id="dropdowns" title="Dropdowns" open={open.isOpen('dropdowns')} onToggle={() => open.toggle('dropdowns')}>
-        <DropdownsSection canEdit={canEdit} />
-      </CollapsibleSection>
-
-      {/* Salesperson handover (owner 2026-08-17, on a resignation). Gated on the
-          same permission the API enforces, so a maintainer who may not
-          re-attribute orders is not shown a tool that would 403. */}
-      {canAttributeOther && (
-        <CollapsibleSection id="handover" title="Salesperson handover" open={open.isOpen('handover')} onToggle={() => open.toggle('handover')}>
-          <SalespersonHandover />
-        </CollapsibleSection>
+      </SectionPanel>
       )}
+
+      {activeTab === 'brands' && <SectionPanel><SoBrandsSection /></SectionPanel>}
+      {activeTab === 'package-templates' && <SectionPanel><PackageTemplatesSection /></SectionPanel>}
+      {activeTab === 'payment-terms' && <SectionPanel><PaymentTermsSection /></SectionPanel>}
+      {activeTab === 'letterheads' && <SectionPanel><LetterheadsSection /></SectionPanel>}
+      {activeTab === 'dropdowns' && <SectionPanel><DropdownsSection canEdit={canEdit} /></SectionPanel>}
+
+      {/* Salesperson handover (owner 2026-08-17, on a resignation). The page only
+          lets activeTab be 'handover' for someone holding the permission the API
+          enforces, so a maintainer who may not re-attribute orders never sees a
+          tool that would 403. */}
+      {activeTab === 'handover' && <SectionPanel><SalespersonHandover /></SectionPanel>}
     </div>
   );
 };
@@ -1275,25 +1247,79 @@ const DropdownCategoryCard = ({
     });
   };
 
-  const addRow = () => {
+  const [pendingRowOrder, setPendingRowOrder] = useState<string[] | null>(null);
+  const [draggingRowId, setDraggingRowId] = useState<string | null>(null);
+  const [dropTargetRowId, setDropTargetRowId] = useState<string | null>(null);
+  const orderedRows = pendingRowOrder
+    ? pendingRowOrder.flatMap((rowId) => rows.filter((row) => row.id === rowId))
+    : rows;
+  const isReordering = pendingRowOrder !== null;
+
+  const moveRow = async (fromIndex: number, toIndex: number) => {
+    if (fromIndex === toIndex || toIndex < 0 || toIndex >= orderedRows.length) return;
+    const reorderedRows = orderedRows.slice();
+    reorderedRows.splice(toIndex, 0, ...reorderedRows.splice(fromIndex, 1));
+    setPendingRowOrder(reorderedRows.map((row) => row.id));
+    const sortOrderChanges = reorderedRows.flatMap((row, index) =>
+      row.sortOrder === index + 1 ? [] : [{ id: row.id, sortOrder: index + 1 }],
+    );
+    try {
+      await Promise.all(sortOrderChanges.map((change) => updateOpt.mutateAsync(change)));
+    } catch (err) {
+      void notify({ title: 'Reorder failed', body: err instanceof Error ? err.message : String(err), tone: 'error' });
+    } finally {
+      setPendingRowOrder(null);
+    }
+  };
+
+  const handleRowDrop = (targetRowId: string) => {
+    const fromIndex = orderedRows.findIndex((row) => row.id === draggingRowId);
+    const toIndex = orderedRows.findIndex((row) => row.id === targetRowId);
+    setDraggingRowId(null);
+    setDropTargetRowId(null);
+    if (fromIndex >= 0 && toIndex >= 0) void moveRow(fromIndex, toIndex);
+  };
+
+  /* Where a new row lands, only at create time. A new installment plan goes in
+     by month count, so "5 months" sits between 3 and 6; plans with no month
+     count (One-off) sort first. A new bank goes in A to Z by its label. The
+     arrows still move rows by hand afterwards; other lists append as before. */
+  const findInsertIndex = (value: string, label: string): number | null => {
+    let insertIndex = -1;
+    if (category === 'installment_plan') {
+      const newPlanMonths = parseInstallmentMonths(value);
+      if (newPlanMonths === null) return null;
+      insertIndex = rows.findIndex((row) => (parseInstallmentMonths(row.value) ?? 0) > newPlanMonths);
+    } else if (category === 'payment_merchant') {
+      insertIndex = rows.findIndex((row) => row.label.localeCompare(label, undefined, { sensitivity: 'base' }) > 0);
+    }
+    return insertIndex === -1 ? null : insertIndex;
+  };
+
+  const addRow = async () => {
     const value = newValue.trim();
     const label = newLabel.trim();
     if (!value || !label) {
-      notify({ title: 'Both Value and Label are required.', tone: 'error' });
+      void notify({ title: 'Both Value and Label are required.', tone: 'error' });
       return;
     }
     /* Auto-append: new row gets sort_order = max(existing) + 1 so it
        lands at the bottom. Commander hid the Sort field — order is
        managed by add sequence, not by manual numbers. */
     const maxSort = rows.reduce((m, r) => Math.max(m, r.sortOrder), 0);
-    const sortOrder = maxSort + 1;
-    createOpt.mutate(
-      { category, value, label, sortOrder },
-      {
-        onSuccess: () => { setNewValue(''); setNewLabel(''); },
-        onError:   (err) => notify({ title: 'Add failed', body: `${(err as Error).message ?? err}`, tone: 'error' }),
-      },
+    const insertIndex = findInsertIndex(value, label);
+    const sortOrder = insertIndex === null ? maxSort + 1 : insertIndex + 1;
+    const shiftedRows = insertIndex === null ? [] : rows.flatMap((row, index) =>
+      index < insertIndex || row.sortOrder === index + 2 ? [] : [{ id: row.id, sortOrder: index + 2 }],
     );
+    try {
+      await Promise.all(shiftedRows.map((change) => updateOpt.mutateAsync(change)));
+      await createOpt.mutateAsync({ category, value, label, sortOrder });
+      setNewValue('');
+      setNewLabel('');
+    } catch (err) {
+      void notify({ title: 'Add failed', body: err instanceof Error ? err.message : String(err), tone: 'error' });
+    }
   };
 
   return (
@@ -1323,9 +1349,11 @@ const DropdownCategoryCard = ({
           {rows.length === 0 ? (
             <div className={styles.empty}>No options yet — add one below.</div>
           ) : (
-            <table className={styles.table}>
+            <div className={styles.tableScroll}>
+            <table className={`${styles.table} ${styles.optionsTable}`}>
               <thead>
                 <tr>
+                  {canEdit && <th className={styles.handleCell} aria-label="Drag to reorder" />}
                   <th style={{ width: '30%' }}>Value</th>
                   <th style={{ width: '50%' }}>Label</th>
                   {/* Sort column hidden — commander 2026-05-27 "sort 1/2
@@ -1333,11 +1361,11 @@ const DropdownCategoryCard = ({
                       sort_order ASC, but new rows auto-append (handled in
                       addRow below) so users never type sort numbers. */}
                   <th style={{ width: 80 }}>Active</th>
-                  {canEdit && <th style={{ width: 60 }} aria-label="actions" />}
+                  {canEdit && <th className={styles.actionsCell} aria-label="actions" />}
                 </tr>
               </thead>
               <tbody>
-                {rows.map((row) => {
+                {orderedRows.map((row, rowIndex) => {
                   /* 2026-06-06 payment-method unify — the four core method
                      rows are a locked set: label + order editable, value /
                      active / delete blocked (the API mirrors this with a
@@ -1354,8 +1382,42 @@ const DropdownCategoryCard = ({
                     curValue     !== row.value ||
                     curLabel     !== row.label ||
                     curSortOrder !== row.sortOrder;
+                  const draggingIndex = orderedRows.findIndex((r) => r.id === draggingRowId);
+                  const dropRowClass =
+                    dropTargetRowId !== row.id || draggingIndex === rowIndex
+                      ? ''
+                      : draggingIndex < rowIndex ? styles.dropBelow : styles.dropAbove;
                   return (
-                    <tr key={row.id}>
+                    <tr
+                      key={row.id}
+                      className={`${draggingRowId === row.id ? styles.dragging : ''} ${dropRowClass}`}
+                      onDragOver={(e) => {
+                        if (!draggingRowId) return;
+                        e.preventDefault();
+                        if (dropTargetRowId !== row.id) setDropTargetRowId(row.id);
+                      }}
+                      onDrop={(e) => { e.preventDefault(); handleRowDrop(row.id); }}
+                    >
+                      {canEdit && (
+                        <td className={styles.handleCell}>
+                          <span
+                            className={styles.dragHandle}
+                            draggable={!isReordering}
+                            title="Drag to reorder"
+                            aria-hidden
+                            onDragStart={(e) => {
+                              e.dataTransfer.effectAllowed = 'move';
+                              e.dataTransfer.setData('text/plain', row.id);
+                              const rowElement = e.currentTarget.closest('tr');
+                              if (rowElement) e.dataTransfer.setDragImage(rowElement, 16, 16);
+                              setDraggingRowId(row.id);
+                            }}
+                            onDragEnd={() => { setDraggingRowId(null); setDropTargetRowId(null); }}
+                          >
+                            <GripVertical size={14} strokeWidth={1.75} />
+                          </span>
+                        </td>
+                      )}
                       <td>
                         <input
                           className={styles.input}
@@ -1397,13 +1459,33 @@ const DropdownCategoryCard = ({
                       </td>
                       {canEdit && (
                         <td>
+                          <div className={styles.rowActions}>
+                          <button
+                            type="button"
+                            className={`${styles.editBtn} ${styles.moveBtn}`}
+                            disabled={isReordering || rowIndex === 0}
+                            onClick={() => void moveRow(rowIndex, rowIndex - 1)}
+                            aria-label={`Move ${row.label} up`}
+                            title="Move up"
+                          >
+                            <ArrowUp size={14} strokeWidth={1.75} />
+                          </button>
+                          <button
+                            type="button"
+                            className={`${styles.editBtn} ${styles.moveBtn}`}
+                            disabled={isReordering || rowIndex === orderedRows.length - 1}
+                            onClick={() => void moveRow(rowIndex, rowIndex + 1)}
+                            aria-label={`Move ${row.label} down`}
+                            title="Move down"
+                          >
+                            <ArrowDown size={14} strokeWidth={1.75} />
+                          </button>
                           {dirty && (
                             <button
                               type="button"
                               className={styles.editBtn}
                               disabled={updateOpt.isPending}
                               onClick={() => commitRow(row)}
-                              style={{ marginRight: 4 }}
                             >
                               Save
                             </button>
@@ -1427,6 +1509,7 @@ const DropdownCategoryCard = ({
                             <Trash2 size={14} strokeWidth={1.75} />
                           </button>
                           )}
+                          </div>
                         </td>
                       )}
                     </tr>
@@ -1434,6 +1517,7 @@ const DropdownCategoryCard = ({
                 })}
               </tbody>
             </table>
+            </div>
           )}
 
           {/* 2026-06-06 payment-method unify — no Add for the locked
@@ -1475,8 +1559,8 @@ const DropdownCategoryCard = ({
               />
               <Button
                 variant="primary"
-                onClick={addRow}
-                disabled={createOpt.isPending}
+                onClick={() => void addRow()}
+                disabled={createOpt.isPending || updateOpt.isPending}
               >
                 <Plus size={14} strokeWidth={1.75} />
                 Add

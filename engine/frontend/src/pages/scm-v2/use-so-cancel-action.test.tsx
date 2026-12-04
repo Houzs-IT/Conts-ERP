@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const prompt = vi.fn(async (_opts: unknown): Promise<string | null> => '  Customer cancelled the order ');
 vi.mock('../../vendor/scm/components/PromptDialog', () => ({ usePrompt: () => prompt }));
+const confirm = vi.fn(async (_opts: unknown): Promise<boolean> => true);
+vi.mock('../../vendor/scm/components/ConfirmDialog', () => ({ useConfirm: () => confirm }));
 const notify = vi.fn(async (_opts: unknown) => undefined);
 vi.mock('../../vendor/scm/lib/dialog-service', () => ({ serviceNotify: (opts: unknown) => notify(opts) }));
 const mutateAsync = vi.fn(async (_vars: unknown) => ({}));
@@ -12,7 +14,7 @@ vi.mock('../../vendor/scm/lib/sales-order-queries', () => ({
 
 const { useSoCancelAction, soCancelPrompt, MIN_SO_CANCEL_REASON } = await import('./use-so-cancel-action');
 
-beforeEach(() => { prompt.mockClear(); notify.mockClear(); mutateAsync.mockClear(); });
+beforeEach(() => { prompt.mockClear(); confirm.mockClear(); notify.mockClear(); mutateAsync.mockClear(); });
 
 describe('useSoCancelAction', () => {
   it('asks for the reason, cancels at once with it, and says it is cancelled', async () => {
@@ -29,6 +31,14 @@ describe('useSoCancelAction', () => {
     expect(await result.current.cancelSo('SO-1', null)).toBe(false);
     expect(mutateAsync).not.toHaveBeenCalled();
     expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('a draft is cancelled on a plain confirm, with no reason asked', async () => {
+    const { result } = renderHook(() => useSoCancelAction());
+    expect(await result.current.cancelSo('SO-2', 'DRAFT')).toBe(true);
+    expect(prompt).not.toHaveBeenCalled();
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'Cancel draft SO-2?' }));
+    expect(mutateAsync).toHaveBeenCalledWith({ docNo: 'SO-2', status: 'CANCELLED', expectedStatus: 'DRAFT', reason: undefined });
   });
 
   it('answers false when the server refuses and does not claim it was cancelled', async () => {

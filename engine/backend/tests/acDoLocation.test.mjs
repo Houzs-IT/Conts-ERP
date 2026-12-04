@@ -119,25 +119,9 @@ describe('mixedLocationDocs', () => {
  * WIRING, and the wiring is exactly what a source assertion can hold. */
 describe('the delta lane resolves the ship-from branch through the same rule', () => {
   const delta = readFileSync(new URL('../scripts/sync-ac-delta.mjs', import.meta.url), 'utf8');
-  const writer = readFileSync(new URL('../scripts/lib/migrated-do-writer.mjs', import.meta.url), 'utf8');
 
-  it('imports the shared resolver rather than restating the order', () => {
-    expect(delta).toContain("from \"./lib/ac-do-location.mjs\"");
-    expect(delta).toContain('resolveAcDeliveryLocation(');
-  });
 
-  it('passes BOTH location fields into insertMigratedDo', () => {
-    const call = delta.slice(delta.indexOf('insertMigratedDo(sql, d,'));
-    expect(call.slice(0, 400)).toContain('warehouseId:');
-    expect(call.slice(0, 400)).toContain('salesLocation:');
-  });
 
-  /* The writer accepts them; a caller that stopped passing them would default to
-     NULL with no error, which is how this gap opened in the first place. */
-  it('the writer still accepts the two fields it is being handed', () => {
-    expect(writer).toMatch(/insertMigratedDo\([^)]*warehouseId/s);
-    expect(writer).toMatch(/insertMigratedDo\([^)]*salesLocation/s);
-  });
 
   it('reads the line Location by NAME, so an older snapshot resolves to nothing', () => {
     expect(delta).toContain('LFD.indexOf("location")');

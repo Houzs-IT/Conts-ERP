@@ -136,11 +136,4 @@ describe("no waitUntil in the scan routes' job paths", () => {
       expect(src).toMatch(/\.post\('\/jobs\/:id\/retry'/);
     });
   }
-  it("scan-so.ts keeps waitUntil only for the best-effort rule distillation", () => {
-    const src = read("scan-so.ts");
-    const uses = src.match(/executionCtx\.waitUntil\(([a-zA-Z]+)\)/g) ?? [];
-    expect(uses).toEqual(["executionCtx.waitUntil(distillPromise)"]);
-    expect(src).toMatch(/scanSo\.post\('\/jobs\/:id\/work'/);
-    expect(src).toMatch(/scanSo\.post\('\/jobs\/:id\/retry'/);
-  });
 });

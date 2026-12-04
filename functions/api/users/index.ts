@@ -6,13 +6,12 @@ import { userJobReady } from '../../_lib/userJob';
 import { hasEmployeeIds } from '../../_lib/fieldPin';
 import { userSideReady } from '../../_lib/userSide';
 import { isFieldKind, isSide, maySee, needsPosition, roleForKind, sideFits, userRolesReady } from '../../_lib/access';
+import { addFieldPerson } from '../../_lib/fieldAccess';
+import { checkPhone } from '../../_lib/validate';
 import { isRecord, loadDepartment } from '../../_lib/accessRules';
 
 const MANAGE = ['management'];
 
-/** GET /api/users — every office and owner account, with who each reports to. Cleaners and technicians are not here:
- *  they are added, given app access and switched off on HR > Employees. Never the password hash or attempt counter; only
- *  whether a lock is on now. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -32,7 +31,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       COALESCE(locked_until::timestamptz > now(), false) AS is_locked, ${totp ? 'totp_enabled_at IS NOT NULL' : 'false'} AS two_step,
       (SELECT max(a.occurred_at) FROM audit_log a WHERE a.entity_table = 'users' AND a.entity_id = users.id
          AND a.action IN ('user.invite', 'user.resend_invite')) AS last_invited_at
-    FROM users WHERE role NOT IN ('housekeeper', 'technician', 'renovator') ORDER BY role, full_name`);
+    FROM users WHERE role <> 'renovator' ORDER BY role, full_name`);
   return json({
     generatedAt: nowIso(),
     jobFields: job,
@@ -48,10 +47,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   });
 };
 
-/** POST /api/users { fullName, email, side, departmentId, positionId?, managerId?, phone? } — an invitation. The
- *  department decides the hidden role; `side` (Works on) must fit it, and only a department on both sides leaves the
- *  choice open (sideFits). Cleaners and technicians are added on HR > Employees, not here. The temporary password is emailed
- *  and is never in the response. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -65,6 +60,21 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const email = typeof body.email === 'string' ? body.email.toLowerCase().trim() : '';
   const phone = typeof body.phone === 'string' ? body.phone : null;
   const managerId = typeof body.managerId === 'string' && body.managerId ? body.managerId : null;
+  const fieldDepartment = typeof departmentId === 'string' && departmentId ? await loadDepartment(env, departmentId) : null;
+  if (fieldDepartment && isFieldKind(fieldDepartment.kind)) {
+    const fieldErrors: Record<string, string> = {};
+    if (!fullName) fieldErrors.fullName = 'A name is required.';
+    checkPhone(fieldErrors, 'phone', phone);
+    const fieldPosition = typeof positionId === 'string' ? fieldDepartment.positions.find(p => p.id === positionId) ?? null : null;
+    if (!fieldPosition) fieldErrors.positionId = `Pick a position in ${fieldDepartment.name}.`;
+    if (managerId && !(await one(env, 'SELECT 1 AS x FROM users WHERE id = ?', managerId))) fieldErrors.managerId = 'Pick a manager from the list.';
+    if (Object.keys(fieldErrors).length || !fieldPosition) return fail('VALIDATION', 'Check the details.', 422, fieldErrors);
+    return addFieldPerson(env, session, {
+      kind: fieldDepartment.kind === 'cleaning' ? 'cleaning' : 'maintenance', fullName: fullName.slice(0, 80), phone: phone?.trim() || null,
+      positionId: fieldPosition.id, positionName: fieldPosition.name, managerId,
+    });
+  }
+
   const fields: Record<string, string> = {};
   if (!email.includes('@')) fields.email = 'Enter a valid work email address.';
   if (!fullName) fields.fullName = 'A name is required.';
@@ -75,7 +85,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   const department = await loadDepartment(env, departmentId);
   if (!department) return fail('VALIDATION', 'That department does not exist.', 422, { departmentId: 'Choose a department from the list.' });
-  if (isFieldKind(department.kind)) return fail('VALIDATION', 'Cleaners and technicians are added on HR > Employees.', 422, { departmentId: 'Add cleaners and technicians on HR > Employees.' });
   if (!sideFits(department.side, side)) return fail('VALIDATION', `${department.name} works on one side only.`, 422, { departmentId: `${department.name} is not on that side.` });
   const position = typeof positionId === 'string' && positionId ? department.positions.find(p => p.id === positionId) ?? null : null;
   if (typeof positionId === 'string' && positionId && !position) return fail('VALIDATION', 'That position is not in the department.', 422, { positionId: 'Choose a position of this department.' });

@@ -1,12 +1,12 @@
-import { type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { cx } from '../lib/design-tokens';
-import { amount, percent, plural, buildingName, personName } from '../lib/format';
+import { amount, percent, plural, buildingName, personName, dateShort, rm } from '../lib/format';
 import { StatusBadge } from '../components/StatusBadge';
 import { Segmented } from '../components/Metric';
 import { CloseButton } from '../components/CloseButton';
 import { Button } from '../components/Button';
 import Icon from '../components/Icon';
-import { overallTotals, occupancyLabel, reportWords, GROUP_NAME, OWNER_BASE_NAME, type OverallFigures, type ReportGroup } from '../lib/ownerOverall';
+import { overallTotals, occupancyLabel, reportWords, stayCalc, GROUP_NAME, OWNER_BASE_NAME, type OverallFigures, type ReportGroup, type ReportItem, type ReportItems } from '../lib/ownerOverall';
 import type { Stage } from '../lib/lockStages';
 
 /** The overall owner report's unit drawer: L1 breakdown, L2 full detail. Every figure comes from
@@ -16,6 +16,8 @@ export type Level = 1 | 2;
 export interface ReportRow extends OverallFigures {
   unitId: string; ownerId?: string; code: string; building: string; ownerName: string; group: ReportGroup; contractCode: string | null;
   lateItems?: { label: string; amount: number }[];
+  /** What is in each amount (each stay, charge and owner adjustment), opened from its line; null on an older answer. */
+  items?: ReportItems | null;
   /** The categories that list the unit, who locked each and when, its Airbnb reservations still to confirm (Revenue
    *  waits for them) and what is in each amount (Unit report locks). */
   steps?: Stage[]; locks?: Partial<Record<Stage, { by: string; at: string }>>; toConfirm?: number; hints?: Partial<Record<Stage, string>>;
@@ -54,6 +56,52 @@ function Line({ label, value, note, tone }: { label: string; value: string; note
   );
 }
 
+/** The head of a line that opens to list what is in it (chew, 3 Dec 2026: open a line to see all its income or
+ *  deductions): the label, how many there are and the amount. A line with nothing to list stays plain. */
+function OpenHead({ label, note, count, value, tone, open, onToggle }: {
+  label: string; note?: string; count?: string; value: string; tone?: string; open: boolean; onToggle?: () => void;
+}) {
+  const body = (
+    <>
+      <span className="inline-flex min-w-0 items-center gap-1.5">
+        <span className="text-muted-ink group-hover:text-ink">{label}</span>
+        {note && <span className="text-meta text-faint">{note}</span>}
+        {onToggle && count && <span className="text-meta text-faint">{count}</span>}
+        {onToggle && <Icon name={open ? 'ChevronUp' : 'ChevronDown'} size="sm" color="var(--color-faint)" />}
+      </span>
+      <span className={cx('tabular-nums whitespace-nowrap', tone ?? 'text-ink')}>{value}</span>
+    </>
+  );
+  return onToggle
+    ? <button type="button" aria-expanded={open} onClick={onToggle}
+        className="group flex w-full items-baseline justify-between gap-3 bg-transparent border-none p-0 cursor-pointer text-left font-sans text-copy">{body}</button>
+    : <div className="flex items-baseline justify-between gap-3">{body}</div>;
+}
+
+/** What is in an amount, each with its day (a stay's check-in to check-out), as the row adds them up. A stay the month
+ *  cuts says under it what its part is worked out from ("RM 414.57 × 1/3 nights"). */
+function ItemList({ items, signedAmounts }: { items: ReportItem[]; signedAmounts?: boolean }) {
+  return (
+    <ul className="m-0 mt-1.5 flex list-none flex-col gap-1 py-0 pr-0 pl-3 text-meta [border-left:2px_solid_var(--color-line-soft)]">
+      {items.map((x, i) => (
+        <li key={i} className="flex items-baseline justify-between gap-3">
+          <span className="min-w-0 text-muted-ink">
+            {x.on && <span className="tabular-nums text-faint">{x.to ? `${dateShort(x.on)} – ${dateShort(x.to)}` : dateShort(x.on)} · </span>}
+            {x.label}{x.note && <span className="text-faint"> · {x.note}</span>}
+            {!!x.pieces?.length && <span className="block tabular-nums text-faint">{stayCalc(x.pieces, rm)}</span>}
+          </span>
+          <span className="tabular-nums whitespace-nowrap text-ink">{signedAmounts ? signed(x.amount) : money(x.amount)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** "5 stays", "1 clean": how many are in a line; nothing for a line that is one sum (misc). */
+const countOf = (items: ReportItem[], noun: string) => (noun && items.length ? plural(items.length, noun) : undefined);
+
+interface Deduction { key: string; label: string; value: number; items: ReportItem[]; noun: string }
+
 function Section({ title, level, children }: { title: string; level: Level; children: ReactNode }) {
   return (
     <section className="px-5 py-4 [border-top:1px_solid_var(--color-line-soft)]">
@@ -81,12 +129,23 @@ export function OwnerOverallDetail({ row, all, level, onLevel, onClose, onStep, 
   onStep: (by: -1 | 1) => void; position: number; total: number;
 }) {
   const r = row, lt = r.contract === 'LT', st = unitStatus(r), w = reportWords(r.group);
+  // The lines opened to list what is in them; they stay open from unit to unit (Previous, Next).
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
+  const toggle = (key: string) => () => setOpen(o => { const n = new Set(o); if (n.has(key)) n.delete(key); else n.add(key); return n; });
+  const it = r.items;
+  const bills = it ? [...it.electricity, ...it.water, ...it.internet, ...it.sewerage].sort((a, b) => (a.on ?? '').localeCompare(b.on ?? '')) : [];
   // Full detail splits utilities into its bills.
-  const utilityItems: [string, number][] = level === 2
-    ? [['Electricity', r.electricity], ['Water', r.water], ['Internet', r.internet], ['Indah Water', r.sewerage]]
-    : [['Utilities', r.utilities]];
-  const deductionItems: [string, number][] = [['Cleaning', r.cleaning], ...utilityItems, ['Additional deduction', r.additional], ['Misc. charges', r.misc]];
-  const biggest = Math.max(1, ...deductionItems.map(([, v]) => v));
+  const utilityItems: Deduction[] = level === 2
+    ? [{ key: 'electricity', label: 'Electricity', value: r.electricity, items: it?.electricity ?? [], noun: 'bill' },
+      { key: 'water', label: 'Water', value: r.water, items: it?.water ?? [], noun: 'bill' },
+      { key: 'internet', label: 'Internet', value: r.internet, items: it?.internet ?? [], noun: 'bill' },
+      { key: 'sewerage', label: 'Indah Water', value: r.sewerage, items: it?.sewerage ?? [], noun: 'bill' }]
+    : [{ key: 'utilities', label: 'Utilities', value: r.utilities, items: bills, noun: 'bill' }];
+  const deductionItems: Deduction[] = [{ key: 'cleaning', label: 'Cleaning', value: r.cleaning, items: it?.cleaning ?? [], noun: 'clean' }, ...utilityItems,
+    { key: 'additional', label: 'Additional deduction', value: r.additional, items: it?.additional ?? [], noun: 'item' },
+    { key: 'misc', label: 'Misc. charges', value: r.misc, items: it?.misc ?? [], noun: '' }];
+  const biggest = Math.max(1, ...deductionItems.map(d => d.value));
+  const income = it?.income ?? [];
   // The split bar: what the deductions took, what the owner is owed, and what is left (nothing when losing).
   const scale = Math.max(r.revenue, r.deductions + r.ownerBase, 1);
   const width = (v: number) => `${(Math.max(v, 0) / scale) * 100}%`;
@@ -149,7 +208,11 @@ export function OwnerOverallDetail({ row, all, level, onLevel, onClose, onStep, 
         </div>
 
         <Section title="Revenue and profitability" level={1}>
-          <Line label={w.income} value={r.revenue ? money(r.revenue) : '—'} tone={r.revenue ? undefined : 'text-faint'} />
+          <div className="py-1.5">
+            <OpenHead label={w.income} count={countOf(income, income.every(x => x.to) ? 'stay' : 'item')} value={r.revenue ? money(r.revenue) : '—'}
+              tone={r.revenue ? undefined : 'text-faint'} open={open.has('income')} onToggle={income.length ? toggle('income') : undefined} />
+            {open.has('income') && income.length > 0 && <ItemList items={income} />}
+          </div>
           <Line label={w.net} value={money(r.gp)} tone={r.gp < 0 ? 'text-danger' : undefined} />
           {r.late !== 0 && (
             <div className="py-1.5">
@@ -170,13 +233,12 @@ export function OwnerOverallDetail({ row, all, level, onLevel, onClose, onStep, 
           <Line label={w.company} value={signed(r.company)} tone={r.company < 0 ? 'text-danger' : 'text-success'} note={r.agent !== 0 ? `${w.result} less the agent` : undefined} />
         </Section>
         <Section title="Itemized deductions" level={1}>
-          {deductionItems.map(([label, v]) => (
-            <div key={label} className="py-1.5">
-              <div className="flex items-baseline justify-between gap-3">
-                <span className="text-muted-ink">{label}</span>
-                <span className={cx('tabular-nums', v ? 'text-ink' : 'text-faint')}>{v ? money(v) : '—'}</span>
-              </div>
-              <div className="mt-1 h-1 rounded-full bg-muted overflow-hidden"><span className="block h-full bg-warning-line" style={{ width: `${(v / biggest) * 100}%` }} /></div>
+          {deductionItems.map(d => (
+            <div key={d.key} className="py-1.5">
+              <OpenHead label={d.label} count={countOf(d.items, d.noun)} value={d.value ? money(d.value) : '—'} tone={d.value ? undefined : 'text-faint'}
+                open={open.has(d.key)} onToggle={d.items.length ? toggle(d.key) : undefined} />
+              <div className="mt-1 h-1 rounded-full bg-muted overflow-hidden"><span className="block h-full bg-warning-line" style={{ width: `${(d.value / biggest) * 100}%` }} /></div>
+              {open.has(d.key) && d.items.length > 0 && <ItemList items={d.items} />}
             </div>
           ))}
           <div className="mt-2 flex items-baseline justify-between pt-2 font-semibold [border-top:1px_dashed_var(--color-line)]">
@@ -187,7 +249,11 @@ export function OwnerOverallDetail({ row, all, level, onLevel, onClose, onStep, 
           <Line label="Owner %" value={lt ? '—' : `${r.ownerPct}%`} note={lt ? `not used on ${GROUP_NAME[r.group].toLowerCase()}` : 'of GP'} tone={lt ? 'text-faint' : undefined} />
           <Line label={OWNER_BASE_NAME[r.group]} value={r.ltGrr ? money(r.ltGrr) : '—'} tone={r.ltGrr ? undefined : 'text-faint'} />
           <Line label="O1" value={r.o1 ? money(r.o1) : '—'} note={lt ? undefined : 'GP × owner %'} tone={r.o1 ? undefined : 'text-faint'} />
-          <Line label="O2" value={r.o2 ? money(r.o2) : '—'} note="adjustments" tone={r.o2 < 0 ? 'text-danger' : r.o2 ? undefined : 'text-faint'} />
+          <div className="py-1.5">
+            <OpenHead label="O2" note="adjustments" count={countOf(it?.o2 ?? [], 'item')} value={r.o2 ? money(r.o2) : '—'}
+              tone={r.o2 < 0 ? 'text-danger' : r.o2 ? undefined : 'text-faint'} open={open.has('o2')} onToggle={it?.o2.length ? toggle('o2') : undefined} />
+            {open.has('o2') && !!it?.o2.length && <ItemList items={it.o2} signedAmounts />}
+          </div>
           <div className="mt-2 flex items-baseline justify-between rounded-control bg-muted px-3 py-2 font-semibold">
             <span>Final owner payout</span><span className="tabular-nums text-heading">{money(r.payout)}</span>
           </div>
@@ -197,7 +263,7 @@ export function OwnerOverallDetail({ row, all, level, onLevel, onClose, onStep, 
           <Section title="How the numbers are worked out" level={2}>
             <Ledger rows={[
               ['', w.income, money(r.revenue)],
-              ...deductionItems.map(([label, v]): LedgerRow => ['−', label, money(v)]),
+              ...deductionItems.map((d): LedgerRow => ['−', d.label, money(d.value)]),
               ['=', w.net, money(r.gp), true],
               ...(lt ? [] : [['×', `Owner share ${r.ownerPct}% gives O1`, money(r.o1)] as LedgerRow]),
               ['−', lt ? `Owner base = ${OWNER_BASE_NAME[r.group].toLowerCase()}` : r.o1 >= r.ltGrr ? `Owner base = O1 (GRR is ${money(r.ltGrr)})` : `Owner base = GRR (O1 is ${money(r.o1)})`, money(r.ownerBase)],

@@ -5,7 +5,8 @@
 // BALANCE B/F row, every line of the period with a running balance, the
 // block's totals; the grand totals at the foot. The columns are his: Date ·
 // Entry · Journal · Other side · Ref. 1 · Ref. 2 · Description · Debit ·
-// Credit · Balance.
+// Credit · Balance, with the line's Unit and Project after the description
+// (chew, 4 Dec 2026: "我要显示每笔还的钱的 unit 和 project").
 //
 // The filters live in the URL (/scm/accounting?tab=gl&accounts=…&from=…&to=…)
 // so a figure on the P&L or the balance sheet opens this page on its account
@@ -23,7 +24,7 @@ import { DateField } from '../../vendor/scm/components/DateField';
 import { SearchCombo } from '../../vendor/scm/components/SearchCombo';
 import { useAccounts } from '../../vendor/scm/lib/accounting-queries';
 import {
-  counterLabel, downloadLedgerCsv, fmtLedger, fmtSide, journalLabel, useLedger,
+  LEDGER_COLUMNS, counterLabel, downloadLedgerCsv, fmtLedger, fmtSide, journalLabel, useLedger,
   type LedgerBlock, type LedgerLine, type LedgerParams,
 } from '../../vendor/scm/lib/ledger-queries';
 import { fmtDate } from '../../vendor/shared/format';
@@ -62,6 +63,8 @@ export const ledgerParamsFromSearch = (params: URLSearchParams): LedgerParams =>
 };
 
 const REVERSAL_WORD = { reversed: 'reversed', contra: 'contra', '': '' } as const;
+/** The cells before Debit, Credit and Balance, which a BALANCE B/F or TOTAL row spans with its label. */
+const LABEL_SPAN = LEDGER_COLUMNS.length - 3;
 
 const LineRow = ({ l }: { l: LedgerLine }) => (
   <tr data-reversal={l.reversal || undefined} style={l.reversal ? { color: 'var(--text-soft, #8a8578)' } : undefined}>
@@ -77,6 +80,8 @@ const LineRow = ({ l }: { l: LedgerLine }) => (
       {l.description ?? '—'}
       {l.reversal && <span className={styles.codeChip} style={{ marginLeft: 6 }}>{REVERSAL_WORD[l.reversal]}</span>}
     </td>
+    <td style={td} data-col="unit">{l.unit ?? '—'}</td>
+    <td style={td} data-col="project">{l.project ?? '—'}</td>
     <td style={num}>{fmtSide(l.debitSen)}</td>
     <td style={num}>{fmtSide(l.creditSen)}</td>
     <td style={num}>{fmtLedger(l.balanceSen)}</td>
@@ -86,18 +91,18 @@ const LineRow = ({ l }: { l: LedgerLine }) => (
 const Block = ({ b }: { b: LedgerBlock }) => (
   <tbody data-account={b.code}>
     <tr>
-      <td colSpan={10} style={{ padding: '12px 8px 4px', fontWeight: 700, background: 'var(--c-cream-2, rgba(34,31,32,0.03))' }}>
+      <td colSpan={LEDGER_COLUMNS.length} style={{ padding: '12px 8px 4px', fontWeight: 700, background: 'var(--c-cream-2, rgba(34,31,32,0.03))' }}>
         <AccountCell code={b.code} name={b.name} />
       </td>
     </tr>
     <tr>
-      <td colSpan={7} style={{ ...td, fontStyle: 'italic', ...soft }}>BALANCE B/F</td>
+      <td colSpan={LABEL_SPAN} style={{ ...td, fontStyle: 'italic', ...soft }}>BALANCE B/F</td>
       <td style={num} /><td style={num} />
       <td style={{ ...num, fontStyle: 'italic' }}>{fmtLedger(b.openingSen)}</td>
     </tr>
     {b.lines.map((l) => <LineRow key={l.lineId} l={l} />)}
     <tr style={{ borderTop: '1px solid var(--border-weak, #e3e1da)' }}>
-      <td colSpan={7} style={{ ...td, fontWeight: 600 }}>TOTAL</td>
+      <td colSpan={LABEL_SPAN} style={{ ...td, fontWeight: 600 }}>TOTAL</td>
       <td style={{ ...num, fontWeight: 700 }}>{fmtLedger(b.debitSen)}</td>
       <td style={{ ...num, fontWeight: 700 }}>{fmtLedger(b.creditSen)}</td>
       <td style={{ ...num, fontWeight: 700 }}>{fmtLedger(b.closingSen)}</td>
@@ -196,6 +201,8 @@ export const GeneralLedger = () => {
                 <th style={th}>Ref. 1</th>
                 <th style={th}>Ref. 2</th>
                 <th style={th}>Description</th>
+                <th style={th}>Unit</th>
+                <th style={th}>Project</th>
                 <th style={{ ...th, textAlign: 'right' }}>Debit</th>
                 <th style={{ ...th, textAlign: 'right' }}>Credit</th>
                 <th style={{ ...th, textAlign: 'right' }}>Balance</th>
@@ -204,7 +211,7 @@ export const GeneralLedger = () => {
             {r.blocks.map((b) => <Block key={b.code} b={b} />)}
             <tfoot>
               <tr style={{ borderTop: '2px solid var(--c-ink, #221f20)' }}>
-                <td colSpan={7} style={{ ...td, fontWeight: 700, borderBottom: 0 }}>GRAND TOTAL</td>
+                <td colSpan={LABEL_SPAN} style={{ ...td, fontWeight: 700, borderBottom: 0 }}>GRAND TOTAL</td>
                 <td style={{ ...num, fontWeight: 700, borderBottom: 0 }}>{fmtLedger(r.totals.debitSen)}</td>
                 <td style={{ ...num, fontWeight: 700, borderBottom: 0 }}>{fmtLedger(r.totals.creditSen)}</td>
                 <td style={{ ...num, borderBottom: 0 }} />

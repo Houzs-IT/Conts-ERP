@@ -3,19 +3,13 @@ import { requireSession, isFieldRole } from '../../_lib/auth';
 import { checkPhone } from '../../_lib/validate';
 import { forgetRules, isFieldKind, isSide, roleForKind, sideFits, userRolesReady } from '../../_lib/access';
 import { loadDepartment, otherManagers, parseExtraPositions } from '../../_lib/accessRules';
+import { followLogin } from '../../_lib/fieldAccess';
 
 interface Before {
   role: string; is_active: number; manager_id: string | null; full_name: string; email: string; phone: string | null;
   department_id: string | null; position_id: string | null; department: string | null; position: string | null; side: string;
 }
 
-/** PATCH /api/users/:id { isActive?, managerId?, fullName?, email?, phone?, side?, departmentId?, positionId?, extraPositionIds? } — management
- *  only. The department decides the hidden role, so `role` in the body is ignored; `side` (Works on) must fit the
- *  department (sideFits), and a department on one side puts the person on that side. Moving a person to another
- *  department clears their position unless a position of the new department is sent with it. Cleaners and technicians
- *  are managed on HR > Employees, so their department cannot be changed here, and nobody is moved into a field department.
- *  Cannot deactivate yourself, and cannot leave the system without an active management account.
- *  `extraPositionIds` replaces the person's extra roles (migration 0349): desk positions only, for a desk account. */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -40,8 +34,12 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
 
   const before = await one<Before>(env, 'SELECT role, is_active, manager_id, full_name, email, phone, department_id, position_id, department, position, side FROM users WHERE id = ?', id);
   if (!before) return fail('NOT_FOUND', 'That account no longer exists.', 404);
-  // Switching off, renaming and the PIN all happen on HR > Employees, which keeps the worker entry and its login together.
-  if (isFieldRole(before.role)) return fail('VALIDATION', 'Cleaners, technicians and Renovation staff are managed on HR > Employees.', 422);
+  const isFieldLogin = before.role === 'housekeeper' || before.role === 'technician';
+  if (isFieldRole(before.role) && !isFieldLogin) return fail('VALIDATION', 'Renovation staff are managed on HR > Employees.', 422);
+  if (isFieldLogin && (b.email !== undefined || b.side !== undefined || b.extraPositionIds !== undefined
+      || (b.departmentId !== undefined && b.departmentId !== before.department_id))) {
+    return fail('VALIDATION', 'A cleaner or technician keeps their department and signs in with a phone PIN. Change their name, phone, position or on/off here.', 422);
+  }
   if (b.managerId && !(await one(env, 'SELECT 1 AS x FROM users WHERE id = ?', b.managerId))) return fail('VALIDATION', 'That manager does not exist.', 422, { managerId: 'Pick a manager from the list.' });
   if (b.email !== undefined && b.email.trim().toLowerCase() !== before.email.toLowerCase()
       && await one(env, 'SELECT 1 AS x FROM users WHERE lower(email) = lower(?) AND id != ?', b.email.trim(), id)) {
@@ -110,6 +108,16 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     if (job) {
       await run(tx, 'UPDATE users SET department_id = ?, position_id = ?, department = ?, position = ?, side = ?, role = ? WHERE id = ?',
         job.departmentId, job.positionId, job.department, job.position, job.side, job.role, id);
+    }
+    if (isFieldLogin) {
+      const fieldDepartment = before.department_id ? await loadDepartment(tx, before.department_id) : null;
+      const kind = fieldDepartment?.kind === 'cleaning' || fieldDepartment?.kind === 'maintenance' ? fieldDepartment.kind : null;
+      await followLogin(tx, id, kind, {
+        fullName: b.fullName?.trim() || undefined,
+        phone: b.phone === undefined ? undefined : b.phone?.trim() || null,
+        isActive: b.isActive === undefined || b.isActive === !!before.is_active ? undefined : b.isActive,
+        position: job && job.positionId !== before.position_id ? job.position ?? '' : undefined,
+      });
     }
     if (extraRoles) {
       await run(tx, 'DELETE FROM user_roles WHERE user_id = ?', id);

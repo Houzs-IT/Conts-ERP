@@ -183,11 +183,11 @@ export default function UnitsPage({ unitId }: { unitId: string }) {
     const before = original.find(u => u.id === form.id);
     // The contract is saved on its own tab (PUT /units/:id/contract); never sent from here, so an older copy in
     // this form cannot overwrite it.
-    // Owner and payout details belong to the owner and are edited on the owner's page; the old monthly costs list and
-    // the cleaning price are saved on the Financials tab. None of them is sent from this form.
+    // Owner and payout details belong to the owner and are edited on the owner's page; the old monthly costs list,
+    // the cleaning prices and the pass key fee are saved on the Financials tab. None of them is sent from this form.
     // The nightly price is set on the Pricing page (PUT /rates), never from this form.
     const { baseRate: _rate, contract: _contract, revenueModel: _model, termsLabel: _terms, ownerName: _on, ic: _ic, bankName: _bn, bankAccount: _ba,
-      accountHolder: _ah, expenses: _ex, cleaningPrice: _cp, deepCleaningPrice: _dcp, bedsLabel: _bl, parkingLabel: _pl, contractCode: _cc, ownerId, ...rest } = form;
+      accountHolder: _ah, expenses: _ex, cleaningPrice: _cp, deepCleaningPrice: _dcp, passKeyFee: _pkf, bedsLabel: _bl, parkingLabel: _pl, contractCode: _cc, ownerId, ...rest } = form;
     // An empty layout takes the one proposed from the bedrooms, as the form shows it.
     // The purpose, beds and bays go only when changed: a database without migration 0125 never sees them.
     const changed = (k: 'purpose' | 'usedBy' | 'beds' | 'parkingBays') => JSON.stringify(rest[k] ?? null) !== JSON.stringify(before?.[k] ?? null);
@@ -609,7 +609,8 @@ function UnitRecord({ d, form, buildings, building, unitLabel, tab, setTab, canE
             onClose={() => setUtilityBill(false)} onSaved={() => { setBillsSaved(n => n + 1); reloadDetail(); reload(); }} />}
           <FinancialsTab key={`fin.${u.id}.${billsSaved}`} unitId={u.id} month={fmonth} />
           <UnitCostsCard key={`costs.${u.id}.${billsSaved}`} unitId={u.id} ownerId={u.owner.id} unitLabel={unitLabel} canEdit={canEdit} cleaningPrice={form?.cleaningPrice} month={fmonth}
-            deepCleaningPrice={form?.deepCleaningPrice} legacyCosts={form?.expenses ?? []} onChanged={() => { reloadDetail(); reload(); }} />
+            deepCleaningPrice={form?.deepCleaningPrice} passKeyFee={form?.passKeyFee} needsPassKey={building?.needsPassKey === true}
+            legacyCosts={form?.expenses ?? []} onChanged={() => { reloadDetail(); reload(); }} />
         </>
       )}
 

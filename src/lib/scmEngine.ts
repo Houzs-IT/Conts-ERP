@@ -44,6 +44,8 @@ export const LEDGER_SCREENS: readonly LedgerScreen[] = [
   { slug: 'department-spend', label: 'Spending by department', enginePath: '/scm/department-spend' },
   // A month's cleaning jobs less the Cleaning team's costs (chew, 2 Dec 2026: the report belongs in Finance).
   { slug: 'cleaning-pnl', label: 'Cleaning P&L', enginePath: '/scm/cleaning-pnl' },
+  // What staff spent on maintenance in a month, receipt line by receipt line (chew, 4 Dec 2026).
+  { slug: 'maintenance-spend', label: 'Maintenance spend', enginePath: '/scm/maintenance-spend' },
   { slug: 'renovation-projects', label: 'Renovation projects', enginePath: '/scm/reno-projects' },
   // Sales commission on renovation contracts (owner, 25 Nov 2026); management only.
   { slug: 'commission', label: 'Commission', enginePath: '/scm/commission' },
@@ -112,6 +114,9 @@ export const ENGINE_PATH: Record<string, string> = {
   '/accounting/credit-notes': '/scm/credit-notes',
   '/mail': '/mail-center',
   '/mail/mailboxes': '/team?tab=mail2',
+  // Maintenance spend opens from Maintenance's Spend button too, the menu staying on Maintenance (chew, 4 Dec 2026:
+  // put it on Maintenance). Before the ledger's addresses, so the screen opened from elsewhere sits under Finance.
+  '/operations/maintenance/spend': '/scm/maintenance-spend',
   ...ledgerPaths('/finance'),
   ...ledgerPaths('/supply/finance'),
 };
@@ -139,6 +144,15 @@ export function menuPathFor(enginePath: string, current?: string | null): string
      the menu it was opened from: the sidebar stays where the user is (chew, 19 Nov 2026). */
   if (current && sameSide.length === 0) return current;
   return (sameSide.length ? sameSide : tied)[(sameSide.length ? sameSide : tied).length - 1];
+}
+
+/** A Property OS page the engine's frame may open with { type: 'conts:open', path } (engine conts/embed.ts
+ *  openInPropertyOs): only a maintenance job, by its id, from Maintenance spend's Job column (chew, 4 Dec 2026: the job
+ *  opens from the list). Anything else is null and nothing opens, so a page inside the frame cannot send someone elsewhere. */
+export function openablePath(path: unknown): string | null {
+  if (typeof path !== 'string') return null;
+  const job = /^\/operations\/maintenance\?id=([A-Za-z0-9_-]{1,80})$/.exec(path);
+  return job ? `/operations/maintenance?id=${job[1]}` : null;
 }
 
 /** The address for an engine screen under a menu item: the menu alone for its own screen, else the screen in ?engine=
