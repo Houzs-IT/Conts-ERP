@@ -20,8 +20,8 @@ import { PAYER_LABEL } from '../../lib/revenueModel';
 import { useUrlState, shiftMonth } from './listKit';
 import { ListToolbar } from '../../components/ListToolbar';
 import {
-  KINDS, KIND_LABEL, billState, buildCells, buildRequestCells, months as monthsOf, notAdded, reportMonths, requestState, sentBack, unitAverages, unusual,
-  type Cell, type GridBill, type SentBackRequest, type UtilityKind, type UnusualRow,
+  KINDS, KIND_LABEL, billState, buildCells, buildRequestCells, cellParts, months as monthsOf, notAdded, reportMonths, requestState, sentBack, unitAverages, unusual,
+  type Cell, type CellPart, type GridBill, type SentBackRequest, type UtilityKind, type UnusualRow,
 } from '../../lib/utilityGrid';
 import { api, errorMessage } from '../../lib/api';
 import { useToast } from '../../components/Toast';
@@ -60,6 +60,29 @@ const notAddedText = (c: Cell | undefined, mode: Mode) => {
   const n = c && mode === 'bill' ? notAdded(c).length : 0;
   return n ? `${n === 1 ? '1 record-only bill' : `${n} record-only bills`} not added` : '';
 };
+/** A by-bill-month cell's parts (cellParts) in words, for its hint and the export: "RM 42.13 Charged to owner, RM 15.32
+ *  Not charged yet (a late bill, on the Nov 2026 statement)". */
+const partsText = (parts: CellPart[]) => parts.map(p => {
+  const state = statusLabel(ENTITY.bill, p.state);
+  const on = p.deductMonth ? ` (${p.late ? 'a late bill, ' : ''}on the ${monthLabel(p.deductMonth)} statement)` : '';
+  return `${rm(p.amount)} ${state}${on}`;
+}).join(', ');
+
+/** A cell whose bills are told apart (chew, 4 Dec 2026): each part on its own line in its own colour, a late part with
+ *  the month whose statement deducts it ("→ Nov"); with `labels`, each part's state under its amount. */
+function CellParts({ parts, labels = false }: { parts: CellPart[]; labels?: boolean }) {
+  return (
+    <span className="flex flex-col items-end gap-0.5">
+      {parts.map(p => (
+        <span key={`${p.state}|${p.deductMonth ?? ''}`} className="block rounded-sm px-1" style={cellStyle({ amount: p.amount, state: p.state, bills: [] })}>
+          {amountText(p.amount)}
+          {p.late && p.deductMonth && <span className="text-caption"> → {monthLabel(p.deductMonth).split(' ')[0]}</span>}
+          {labels && <span className="block text-caption font-normal opacity-90">{statusLabel(ENTITY.bill, p.state)}</span>}
+        </span>
+      ))}
+    </span>
+  );
+}
 
 export default function UtilityListing() {
   const url = useUrlState();
@@ -181,9 +204,12 @@ function AllBills({ units, months, kinds, cells, nights, loading, filtered, mode
   const cols: (UtilityKind | 'total')[] = kinds.length > 1 ? [...kinds, 'total'] : kinds;
   const label = (k: UtilityKind | 'total') => (k === 'total' ? 'Total' : KIND_LABEL[k]);
   const byBill = mode === 'bill';
-  // A bill not charged yet says which owner report takes it (its deduction month), in the cell's hint and the export.
+  // A bill not charged yet says which owner report takes it (its deduction month), in the cell's hint and the export; a
+  // cell whose bills are told apart (cellParts) gives each part.
   const stateText = (c: Cell | undefined) => {
     if (!c?.state) return '';
+    const parts = byBill ? cellParts(c) : [];
+    if (parts.length) return partsText(parts);
     const text = statusLabel(ENTITY[mode], c.state);
     const on = byBill && c.state === 'pending' ? reportMonths(c) : [];
     return on.length ? `${text}, goes on the ${on.map(m => monthLabel(m)).join(' and ')} owner report${on.length > 1 ? 's' : ''}` : text;
@@ -245,11 +271,12 @@ function AllBills({ units, months, kinds, cells, nights, loading, filtered, mode
                     const c = cells.get(`${u.id}|${k}|${m}`);
                     const state = stateText(c);
                     const left = notAddedText(c, mode);
+                    const parts = byBill && k !== 'total' && c ? cellParts(c) : [];
                     return (
-                      <td key={`${m}${k}`} style={cellStyle(c, mode)} title={c ? `${label(k)} ${monthLabel(m)}: ${rm(c.amount)}${state ? ` · ${state}` : ''}${left ? ` · ${left}` : ''}` : undefined}
+                      <td key={`${m}${k}`} style={parts.length ? undefined : cellStyle(c, mode)} title={c ? `${label(k)} ${monthLabel(m)}: ${rm(c.amount)}${state ? ` · ${state}` : ''}${left ? ` · ${left}` : ''}` : undefined}
                         className={cx(TD, i === 0 && '[border-left:1px_solid_var(--color-line)]', k === 'total' && 'font-semibold', c && 'cursor-pointer')}
                         onClick={c ? () => onOpen(u, m, k, c) : undefined}>
-                        {c ? amountText(c.amount) : <span className="text-muted-ink">–</span>}
+                        {parts.length ? <CellParts parts={parts} /> : c ? amountText(c.amount) : <span className="text-muted-ink">–</span>}
                       </td>
                     );
                   }))}
@@ -270,7 +297,7 @@ function AllBills({ units, months, kinds, cells, nights, loading, filtered, mode
         </table>
       </div>
       <p className="m-0 text-meta text-muted-ink">{byBill
-        ? 'Amounts in RM. A bill sits in the month it is for; its colour follows the owner statement that deducts it. Average per night leaves out months with no nights booked.'
+        ? 'Amounts in RM. A bill sits in the month it is for; its colour follows the owner statement that deducts it. A month whose bills are not all charged the same way shows each part, a late bill with the month whose statement deducts it (→ Nov). Average per night leaves out months with no nights booked.'
         : 'Amounts in RM, as asked for on the payment request (a bill split at the contract start goes at its whole bill). A bill sits in the month its payment request was made; its colour follows that request. Bills with no payment request are not shown here.'}</p>
     </div>
   );
@@ -310,11 +337,15 @@ function OneUnit({ unit, months, cells, nights, mode = 'bill', onBack, onOpen }:
                 <th scope="row" className={cx(TD, STICKY, k === 'total' ? 'font-semibold' : 'font-normal')}>{k === 'total' ? 'Total' : KIND_LABEL[k]}</th>
                 {months.map(m => {
                   const c = cells.get(`${unit.id}|${k}|${m}`);
+                  const parts = mode === 'bill' && k !== 'total' && c ? cellParts(c) : [];
+                  const hint = [parts.length ? partsText(parts) : '', notAddedText(c, mode)].filter(Boolean).join(' · ');
                   return (
-                    <td key={m} style={cellStyle(c, mode)} title={notAddedText(c, mode) || undefined}
+                    <td key={m} style={parts.length ? undefined : cellStyle(c, mode)} title={hint || undefined}
                       className={cx(TD, k === 'total' && 'font-semibold', c && 'cursor-pointer')} onClick={c ? () => onOpen(m, k, c) : undefined}>
-                      {c ? amountText(c.amount) : <span className="text-muted-ink">–</span>}
-                      {c?.state && <span className="block text-caption font-normal opacity-90">{statusLabel(ENTITY[mode], c.state)}</span>}
+                      {parts.length ? <CellParts parts={parts} labels /> : <>
+                        {c ? amountText(c.amount) : <span className="text-muted-ink">–</span>}
+                        {c?.state && <span className="block text-caption font-normal opacity-90">{statusLabel(ENTITY[mode], c.state)}</span>}
+                      </>}
                     </td>
                   );
                 })}
@@ -566,7 +597,11 @@ function BillPanel({ unit, month, kind, cell, mode = 'bill', onClose, onSaved }:
             <Row label="Bill month">{monthLabel(b.billMonth)}</Row>
             <Row label="Deducted on">{monthLabel(b.deductMonth)} statement{b.rolled ? ' (late bill)' : ''}</Row>
             <Row label="Who pays">{PAYER_LABEL[b.chargeTo] ?? b.chargeTo}</Row>
-            {b.ownerPaid && <Row label="Provider paid by">The owner (the whole bill given back as O2)</Row>}
+            {/* What an owner-paid bill comes to (chew, 4 Dec 2026): deducted, then the whole bill given back, so the owner
+                pays nothing for it on the statement. */}
+            {b.ownerPaid && <Row label="Provider paid by">{b.chargeTo === 'owner' && !b.recordOnly
+              ? `The owner: ${rm(b.amount)} deducted and the whole ${rm(b.whole ?? b.amount)} given back as O2, so nothing is taken from the owner for it`
+              : 'The owner (the whole bill given back as O2)'}</Row>}
             {b.reference && <Row label="Account or reference">{b.reference}</Row>}
             {b.receiptId
               ? <div><Button size="sm" variant="secondary" icon={<Icon name="FileText" size="sm" />}
