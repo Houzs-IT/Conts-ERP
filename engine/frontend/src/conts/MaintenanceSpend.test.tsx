@@ -8,7 +8,8 @@ import { MemoryRouter } from "react-router-dom";
 // status, who and amount, in Finance's table ("你可以套用finance 的table"). The job opens in Property OS ("从这里我也要可以
 // 点开task"); a line with no job can be put on one of its unit's jobs ("就放在到时让他们选job"). Below, what finance paid
 // itself on 650-0120, where finance charges the owners ("2. 我这边直接做付款的", "或者说直接fully cover by owner",
-// "每笔让财务自己选": O2 or Add. ded., O2 first).
+// "每笔让财务自己选": O2 or Add. ded., O2 first). A payment opens with a double-click, its row one tidy line
+// ("做好看整齐，要可以双击点开").
 const FINANCE = {
   account: "650-0120", listedFrom: "2026-11", listed: true, ready: true,
   rows: [
@@ -84,16 +85,20 @@ vi.mock("./Pickers", () => ({
     </select>
   ),
 }));
-/* Finance's table, drawn plainly: each column's cell, and its footer total. */
+/* Finance's table, drawn plainly: each column's cell, and its footer total; a row's double-click as the table has it. */
 vi.mock("../components/DataTable", () => ({
-  DataTable: ({ rows, columns, caption, emptyLabel }: {
-    rows: Array<{ lineId: string }> | null; caption?: string; emptyLabel?: string;
+  DataTable: ({ rows, columns, caption, emptyLabel, onRowDoubleClick }: {
+    rows: Array<{ lineId: string }> | null; caption?: string; emptyLabel?: string; onRowDoubleClick?: (r: unknown) => void;
     columns: Array<{ key: string; defaultHidden?: boolean; render: (r: unknown) => React.ReactNode; total?: (rs: unknown[]) => React.ReactNode }>;
   }) => (
     rows && rows.length === 0 ? <p>{emptyLabel}</p> : (
       <table aria-label={caption}>
         <tbody>
-          {(rows ?? []).map((r) => <tr key={r.lineId}>{columns.filter((c) => !c.defaultHidden).map((c) => <td key={c.key} data-col={c.key}>{c.render(r)}</td>)}</tr>)}
+          {(rows ?? []).map((r) => (
+            <tr key={r.lineId} onDoubleClick={onRowDoubleClick ? () => onRowDoubleClick(r) : undefined}>
+              {columns.filter((c) => !c.defaultHidden).map((c) => <td key={c.key} data-col={c.key}>{c.render(r)}</td>)}
+            </tr>
+          ))}
           <tr data-row="total">{columns.filter((c) => !c.defaultHidden).map((c) => <td key={c.key}>{c.total?.(rows ?? [])}</td>)}</tr>
         </tbody>
       </table>
@@ -233,6 +238,14 @@ describe("paid by finance, and Charge owner", () => {
     if (tab.getAttribute("aria-selected") !== "true") fireEvent.click(tab);
   };
   const financeRow = async (docNo: string) => { await openFinance(); return (await screen.findByText(docNo)).closest("tr")!; };
+  /* A payment opens with a double-click on its row. */
+  const openPayment = async (docNo: string, name = "Charge owner") => {
+    fireEvent.doubleClick(await financeRow(docNo));
+    return screen.findByRole("dialog", { name });
+  };
+  const figure = (dialog: HTMLElement, name: string) => within(within(dialog).getByRole("group", { name })).getByText(/^RM /).textContent;
+  const placement = (dialog: HTMLElement, line: number, name: string) =>
+    within(within(dialog).getByRole("radiogroup", { name: `On the owner's statement, line ${line}` })).getByRole("radio", { name });
   const lastPut = () => fetched.filter((f) => f.init?.method === "PUT").at(-1);
 
   it("reads RM as typed, and checks the charges", () => {
@@ -274,22 +287,26 @@ describe("paid by finance, and Charge owner", () => {
     expect(await screen.findByRole("table", { name: "Receipt lines" })).toBeTruthy();
   });
 
-  it("lists finance's payments with what each owner is charged, and where it went", async () => {
+  it("lists finance's payments, one tidy line each: where it stands with the owners, and what they pay", async () => {
     answer = SPEND;
     draw();
     const service = await financeRow("HPV-2611-082");
     expect(service.textContent).toContain("AutoCount · JE-2611-0191");
     expect(cell(service, "paidTo").textContent).toBe("LAW HUI SHAN");
-    expect(cell(service, "owner").textContent).toContain("389.85");
-    expect(cell(service, "owner").textContent).toContain("SKYLINE KL A-40-05 · 389.85 · O2 · November 2026");
-    expect(within(service).getByRole("button", { name: "Change" })).toBeTruthy();
-    expect(within(await financeRow("HPV-2611-083")).getByRole("button", { name: "Charge owner" })).toBeTruthy();
-    expect(cell(await financeRow("HPV-2611-083"), "owner").textContent).toContain("Not charged");
+    expect(cell(service, "status").textContent).toBe("Charged");
+    expect(cell(service, "owner").textContent).toBe("389.85O2 · Nov 2026");
+    expect(cell(service, "owner").querySelector("[title]")!.getAttribute("title")).toBe("SKYLINE KL A-40-05 · 389.85 · O2 · November 2026");
+    /* No button on a row: the payment opens with a double-click. */
+    expect(within(service).queryByRole("button")).toBeNull();
+    const sinking = await financeRow("HPV-2611-083");
+    expect(cell(sinking, "status").textContent).toBe("Not charged");
+    expect(cell(sinking, "owner").textContent).toBe("—");
     const gas = await financeRow("TC-API-2611-111");
-    expect(cell(gas, "owner").textContent).toContain("M VERTICA B-22-03A · 120.00 · paid back on the payment request");
+    expect(cell(gas, "status").textContent).toBe("On the request");
+    expect(cell(gas, "owner").textContent).toBe("—120.00 on the request");
     const reversed = await financeRow("TC-API-2611-150");
-    expect(reversed.textContent).toContain("Reversed in the ledger");
-    expect(within(reversed).getByRole("button", { name: "Remove charge" })).toBeTruthy();
+    expect(cell(reversed, "status").textContent).toBe("Reversed");
+    expect(within(reversed).queryByRole("button")).toBeNull();
     const table = screen.getByRole("table", { name: "Finance's payments" });
     /* The total leaves out the reversed payment; what owners are charged counts every charge still there. */
     expect(table.querySelector('[data-row="total"]')!.textContent).toContain("1,148.84");
@@ -306,16 +323,41 @@ describe("paid by finance, and Charge owner", () => {
     expect(notCharged.textContent).toContain("2 payments");
   });
 
+  it("opens with a double-click, laid out as the payment, who pays, and what each bears", async () => {
+    answer = SPEND;
+    draw();
+    const dialog = await openPayment("HPV-2611-083");
+    expect(dialog.textContent).toContain("Charge owner · HPV-2611-083AutoCount · JE-2611-0191");
+    const payment = within(dialog).getByRole("region", { name: "Payment" });
+    expect(payment.textContent).toContain("SINKING FUND NOV26");
+    expect(payment.textContent).toContain("Not charged");
+    expect(payment.textContent).toContain("RM 38.99");
+    expect(payment.textContent).toContain("2026-11-04");
+    expect(payment.textContent).toContain("LAW HUI SHAN");
+    expect(payment.textContent).toContain("SKYLINE KL A-40-05");
+    /* The payment's unit first, as O2; nothing wrong said before anything is typed, and nothing to save yet. */
+    expect((within(dialog).getByLabelText("Unit 1") as HTMLSelectElement).value).toBe("u-a4005");
+    expect(placement(dialog, 1, "O2").getAttribute("aria-checked")).toBe("true");
+    expect(placement(dialog, 1, "Add. ded.").getAttribute("aria-checked")).toBe("false");
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+    expect((within(dialog).getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(figure(dialog, "Payment")).toBe("RM 38.99");
+    expect(figure(dialog, "Owners pay")).toBe("RM 0.00");
+    expect(figure(dialog, "Company bears")).toBe("RM 38.99");
+    expect(dialog.textContent).toContain("statement for November 2026");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
   it("Owner pays all: the whole payment on its unit, as O2", async () => {
     answer = SPEND;
     fetched.length = 0;
     draw();
-    fireEvent.click(within(await financeRow("HPV-2611-083")).getByRole("button", { name: "Charge owner" }));
-    const dialog = await screen.findByRole("dialog", { name: "Charge owner" });
-    expect(dialog.textContent).toContain("Charge owner: HPV-2611-083, RM 38.99");
-    expect((within(dialog).getByLabelText("On the owner's statement, line 1") as HTMLSelectElement).value).toBe("o2");
+    const dialog = await openPayment("HPV-2611-083");
     fireEvent.click(within(dialog).getByRole("button", { name: "Owner pays all (RM 38.99)" }));
-    expect(within(dialog).getByLabelText("Owners pay").textContent).toContain("Owners pay RM 38.99 of RM 38.99");
+    expect((within(dialog).getByLabelText("Owner pays (RM), line 1") as HTMLInputElement).value).toBe("38.99");
+    expect(figure(dialog, "Owners pay")).toBe("RM 38.99");
+    expect(figure(dialog, "Company bears")).toBe("RM 0.00");
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(lastPut()).toBeTruthy());
     expect(lastPut()!.url).toBe("/accounting/reports/maintenance-spend/finance-lines/gl-2/charges");
@@ -327,18 +369,24 @@ describe("paid by finance, and Charge owner", () => {
     answer = SPEND;
     fetched.length = 0;
     draw();
-    fireEvent.click(within(await financeRow("HPV-2611-028")).getByRole("button", { name: "Charge owner" }));
-    const dialog = await screen.findByRole("dialog", { name: "Charge owner" });
-    expect(dialog.textContent).toContain("November 2026");
-    fireEvent.change(within(dialog).getByLabelText("Owner pays (RM), line 1"), { target: { value: "400" } });
+    const dialog = await openPayment("HPV-2611-028");
+    const first = within(dialog).getByLabelText("Owner pays (RM), line 1") as HTMLInputElement;
+    fireEvent.change(first, { target: { value: "400" } });
+    fireEvent.blur(first);
+    expect(first.value).toBe("400.00");
     fireEvent.click(within(dialog).getByRole("button", { name: "Add a unit" }));
     fireEvent.change(within(dialog).getByLabelText("Unit 2"), { target: { value: "u-c1513" } });
     fireEvent.change(within(dialog).getByLabelText("Owner pays (RM), line 2"), { target: { value: "300.00" } });
     expect(within(dialog).getByRole("alert").textContent).toBe("The owners pay no more than the payment, RM 600.00.");
+    expect(figure(dialog, "Owners pay")).toBe("RM 700.00");
     expect((within(dialog).getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(within(dialog).getByLabelText("Owner pays (RM), line 2"), { target: { value: "150.50" } });
-    fireEvent.change(within(dialog).getByLabelText("On the owner's statement, line 2"), { target: { value: "deduction" } });
-    expect(within(dialog).getByLabelText("Owners pay").textContent).toContain("Owners pay RM 550.50 of RM 600.00; the company bears RM 49.50.");
+    fireEvent.click(placement(dialog, 2, "Add. ded."));
+    expect(placement(dialog, 2, "Add. ded.").getAttribute("aria-checked")).toBe("true");
+    expect(placement(dialog, 1, "O2").getAttribute("aria-checked")).toBe("true");
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+    expect(figure(dialog, "Owners pay")).toBe("RM 550.50");
+    expect(figure(dialog, "Company bears")).toBe("RM 49.50");
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(lastPut()).toBeTruthy());
     expect(JSON.parse(String(lastPut()!.init!.body))).toEqual({ charges: [
@@ -350,16 +398,19 @@ describe("paid by finance, and Charge owner", () => {
     answer = SPEND;
     fetched.length = 0;
     draw();
-    fireEvent.click(within(await financeRow("TC-API-2611-111")).getByRole("button", { name: "Charge owner" }));
-    let dialog = await screen.findByRole("dialog", { name: "Charge owner" });
+    let dialog = await openPayment("TC-API-2611-111");
     expect(dialog.textContent).toContain("already has M VERTICA B-22-03A (RM 120.00) pay it back");
+    expect(within(dialog).getByRole("region", { name: "Payment" }).textContent).toContain("On the request");
+    /* Its unit's owner pays the request back, so the first line starts with no unit. */
+    expect((within(dialog).getByLabelText("Unit 1") as HTMLSelectElement).value).toBe("");
+    fireEvent.change(within(dialog).getByLabelText("Unit 1"), { target: { value: "u-b2203" } });
     fireEvent.change(within(dialog).getByLabelText("Owner pays (RM), line 1"), { target: { value: "10" } });
     expect(within(dialog).getByRole("alert").textContent).toContain("M VERTICA B-22-03A's owner already pays this back");
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     refusal = "The O2 charge is on a closed owner statement or kept by a lock, so it stays. Change it on the owner's statement.";
-    fireEvent.click(within(await financeRow("HPV-2611-082")).getByRole("button", { name: "Change" }));
-    dialog = await screen.findByRole("dialog", { name: "Charge owner" });
+    dialog = await openPayment("HPV-2611-082");
     expect((within(dialog).getByLabelText("Owner pays (RM), line 1") as HTMLInputElement).value).toBe("389.85");
+    expect(figure(dialog, "Owners pay")).toBe("RM 389.85");
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove line 1" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove the charges" }));
     await waitFor(() => expect(within(dialog).getByRole("alert").textContent).toBe(refusal));
@@ -371,24 +422,42 @@ describe("paid by finance, and Charge owner", () => {
     answer = SPEND;
     fetched.length = 0;
     draw();
-    fireEvent.click(within(await financeRow("TC-API-2611-150")).getByRole("button", { name: "Remove charge" }));
-    const dialog = await screen.findByRole("dialog", { name: "Charge owner" });
+    const dialog = await openPayment("TC-API-2611-150");
+    expect(dialog.textContent).toContain("Remove charges · TC-API-2611-150");
     expect(dialog.textContent).toContain("reversed in the ledger");
+    const charges = within(dialog).getByRole("table", { name: "Owners charged" });
+    expect(charges.textContent).toContain("M VERTICA D-18-03");
+    expect(charges.textContent).toContain("120.00");
+    expect(charges.textContent).toContain("Add. ded.");
+    expect(charges.textContent).toContain("November 2026");
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove the charges" }));
     await waitFor(() => expect(lastPut()).toBeTruthy());
     expect(lastPut()!.url).toBe("/accounting/reports/maintenance-spend/finance-lines/gl-5/charges");
     expect(JSON.parse(String(lastPut()!.init!.body))).toEqual({ charges: [] });
   });
 
-  it("a viewer, or before the database update, sees no Charge owner", async () => {
+  it("a viewer, or before the database update, opens the payment and its charges, with nothing to change", async () => {
     answer = { ...SPEND, mayChargeOwner: false };
     const { unmount } = draw();
-    expect(within(await financeRow("HPV-2611-083")).queryByRole("button", { name: "Charge owner" })).toBeNull();
+    let dialog = await openPayment("HPV-2611-082", "Payment");
+    const charges = within(dialog).getByRole("table", { name: "Owners charged" });
+    expect(charges.textContent).toContain("SKYLINE KL A-40-05");
+    expect(charges.textContent).toContain("389.85");
+    expect(charges.textContent).toContain("O2");
+    expect(charges.textContent).toContain("November 2026");
+    expect(within(dialog).queryByRole("textbox")).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: "Save" })).toBeNull();
+    expect(dialog.textContent).toContain("Charging owners needs the right to write payment vouchers.");
+    /* The cross in its head, and Close at its foot. */
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "Close" }).at(-1)!);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     unmount();
     answer = { ...SPEND, finance: { ...FINANCE, ready: false } };
     draw();
-    expect(within(await financeRow("HPV-2611-083")).queryByRole("button", { name: "Charge owner" })).toBeNull();
-    expect(screen.getByText(/cannot be charged here yet/)).toBeTruthy();
+    dialog = await openPayment("HPV-2611-083", "Payment");
+    expect(dialog.textContent).toContain("No owner is charged for this payment.");
+    expect(dialog.textContent).toContain("cannot be charged here yet");
+    expect(screen.getAllByText(/cannot be charged here yet/)).toHaveLength(2);
   });
 
   it("before November 2026, says where those were settled", async () => {
