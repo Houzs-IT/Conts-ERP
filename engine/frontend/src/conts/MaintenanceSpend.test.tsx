@@ -227,7 +227,12 @@ describe("maintenance spend", () => {
 });
 
 describe("paid by finance, and Charge owner", () => {
-  const financeRow = async (docNo: string) => (await screen.findByText(docNo)).closest("tr")!;
+  /* Finance's payments are on a tab of their own ("在这边做tab， 别做在claim 表下面"). */
+  const openFinance = async () => {
+    const tab = await screen.findByRole("tab", { name: /^Paid by finance/ });
+    if (tab.getAttribute("aria-selected") !== "true") fireEvent.click(tab);
+  };
+  const financeRow = async (docNo: string) => { await openFinance(); return (await screen.findByText(docNo)).closest("tr")!; };
   const lastPut = () => fetched.filter((f) => f.init?.method === "PUT").at(-1);
 
   it("reads RM as typed, and checks the charges", () => {
@@ -245,6 +250,28 @@ describe("paid by finance, and Charge owner", () => {
     expect(checkCharges([{ unitId: "u-1", amount: "1", placement: "o2" }, { unitId: "u-1", amount: "2", placement: "o2" }], 60000).problem).toContain("Each unit once");
     expect(checkCharges([{ unitId: "u-2", amount: "1", placement: "o2" }], 60000, new Map([["u-2", "B-22-03A"]])).problem).toContain("B-22-03A's owner already pays");
     expect(checkCharges([], 60000)).toEqual({ charges: [], totalSen: 0, problem: null });
+  });
+
+  it("is a tab of its own: Staff claims first, Paid by finance beside it", async () => {
+    answer = SPEND;
+    draw();
+    const claims = await screen.findByRole("tab", { name: /^Staff claims/ });
+    const paid = screen.getByRole("tab", { name: /^Paid by finance/ });
+    expect(claims.getAttribute("aria-selected")).toBe("true");
+    expect(paid.getAttribute("aria-selected")).toBe("false");
+    await waitFor(() => expect(paid.textContent).toContain("Paid by finance · 4"));
+    expect(claims.textContent).toContain(`Staff claims · ${SPEND.totals.lines}`);
+    expect(screen.getByRole("table", { name: "Receipt lines" })).toBeTruthy();
+    expect(screen.queryByRole("table", { name: "Finance's payments" })).toBeNull();
+    expect(screen.getByRole("group", { name: "Spent" })).toBeTruthy();
+    fireEvent.click(paid);
+    expect(await screen.findByRole("table", { name: "Finance's payments" })).toBeTruthy();
+    expect(paid.getAttribute("aria-selected")).toBe("true");
+    expect(screen.queryByRole("table", { name: "Receipt lines" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Spent" })).toBeNull();
+    expect(screen.getByText(/What finance paid itself on 650-0120, one line per ledger line/)).toBeTruthy();
+    fireEvent.click(claims);
+    expect(await screen.findByRole("table", { name: "Receipt lines" })).toBeTruthy();
   });
 
   it("lists finance's payments with what each owner is charged, and where it went", async () => {
@@ -267,9 +294,16 @@ describe("paid by finance, and Charge owner", () => {
     /* The total leaves out the reversed payment; what owners are charged counts every charge still there. */
     expect(table.querySelector('[data-row="total"]')!.textContent).toContain("1,148.84");
     expect(table.querySelector('[data-row="total"]')!.textContent).toContain("509.85");
-    const card = screen.getByRole("group", { name: "Paid by finance" });
-    expect(within(card).getByText("1,148.84")).toBeTruthy();
-    expect(card.textContent).toContain("4 payments, RM 509.85 charged to owners");
+    const paid = screen.getByRole("group", { name: "Paid by finance" });
+    expect(within(paid).getByText("1,148.84")).toBeTruthy();
+    expect(paid.textContent).toContain("4 payments");
+    const charged = screen.getByRole("group", { name: "Charged to owners" });
+    expect(within(charged).getByText("509.85")).toBeTruthy();
+    expect(charged.textContent).toContain("2 payments");
+    /* Not charged: neither charged here nor paid back on its payment request, and not reversed. */
+    const notCharged = screen.getByRole("group", { name: "Not charged" });
+    expect(within(notCharged).getByText("638.99")).toBeTruthy();
+    expect(notCharged.textContent).toContain("2 payments");
   });
 
   it("Owner pays all: the whole payment on its unit, as O2", async () => {
@@ -360,8 +394,10 @@ describe("paid by finance, and Charge owner", () => {
   it("before November 2026, says where those were settled", async () => {
     answer = { ...SPEND, finance: { ...FINANCE, listed: false, rows: [], totals: { lines: 0, amountSen: 0, chargedSen: 0 } } };
     draw();
+    await openFinance();
     expect(await screen.findByText(/Listed from November 2026/)).toBeTruthy();
     expect(screen.queryByRole("table", { name: "Finance's payments" })).toBeNull();
-    expect(screen.getByRole("group", { name: "Paid by finance" }).textContent).toContain("From November 2026");
+    expect(screen.queryByRole("group", { name: "Paid by finance" })).toBeNull();
+    expect(screen.getByRole("tab", { name: /^Paid by finance/ }).textContent).toBe("Paid by finance");
   });
 });
