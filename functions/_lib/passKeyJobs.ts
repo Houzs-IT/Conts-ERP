@@ -4,6 +4,7 @@ import { LIVE_STAY_SQL } from './cleaning';
 import { rentalOnly } from './unitPurpose';
 import { repairNotice } from './notices';
 import { MYT_DAY } from './maintenance';
+import { openDeduction } from './expenses';
 
 export type PassKeyScope = { from: string; to: string } | { reservationIds: string[] };
 
@@ -173,4 +174,40 @@ export async function deletePassKeyJob(env: Env, issueId: string, actor: PassKey
     }
     return { reservationId, storageKeys: files.map(file => file.storage_key) };
   });
+}
+
+/** Migration 0441: units.pass_key_fee, what the unit's owner pays each time a guest's pass key is handed over (sen). */
+export const hasPassKeyFee = (env: Env): Promise<boolean> => hasColumn(env, 'units', 'pass_key_fee');
+
+/** The description of a pass key charge, which the unit's Costs card lists with Other fees (unitCosts.ts kindOf). */
+export const PASS_KEY_CHARGE = 'Pass key';
+
+export interface PassKeyCharge { expenseId: string; amount: number; incurredOn: string; deductMonth: string; rolled: boolean }
+
+/** Charges the unit's pass key fee to its owner for a Pass key job marked done (chew, 4 Dec 2026: set on the unit, it
+ *  follows the job; only a job marked done is charged, its photo shows the key was handed over). One owner-paid expense
+ *  'other' "Pass key", dated the guest's check-in day (the job's due day), linked to the job, with the booking code as
+ *  its reference. It comes off before the split with the statement's Additional Deduction, as the owner workbook charged
+ *  "PASS KEY 6 TIMES". A month already final takes it on the next open statement, like a late bill. Nothing is charged
+ *  when the unit has no fee, the job is not on a unit or not paid by the owner, or the job already has a cost (a job
+ *  reopened and done again is charged once). Run inside the transaction that marks the job done. */
+export async function chargePassKey(tx: Env, actor: PassKeyJobActor, jobId: string): Promise<PassKeyCharge | null> {
+  const job = await one<{ unit_id: string | null; due_on: string | null; charge_to: string | null; fee: number | null; code: string | null }>(tx, `
+    SELECT m.unit_id, m.due_on, m.charge_to, u.pass_key_fee AS fee, NULLIF(trim(r.external_ref), '') AS code
+    FROM maintenance_issues m JOIN units u ON u.id = m.unit_id LEFT JOIN reservations r ON r.id = m.reservation_id
+    WHERE m.id = ? AND m.job_type = 'pass_key'`, jobId);
+  const amount = Number(job?.fee ?? 0);
+  if (!job?.unit_id || !(amount > 0) || (job.charge_to ?? 'owner') !== 'owner') return null;
+  if (await one(tx, 'SELECT 1 AS x FROM expenses WHERE maintenance_id = ? LIMIT 1', jobId)) return null;
+  const day = job.due_on && /^\d{4}-\d{2}-\d{2}$/.test(job.due_on) ? job.due_on : mytToday();
+  const { deductMonth, rolled } = await openDeduction(tx, job.unit_id, day);
+  const id = crypto.randomUUID();
+  const made = await one<{ deduct_month: string; rolled: boolean }>(tx, `
+    INSERT INTO expenses (id, unit_id, maintenance_id, category, description, amount, currency, incurred_on, deduct_month, rolled, charge_to, reference, created_by, created_at)
+    VALUES (?, ?, ?, 'other', ?, ?, 'MYR', ?, ?, ?, 'owner', ?, ?, ?)
+    RETURNING deduct_month, rolled`, id, job.unit_id, jobId, PASS_KEY_CHARGE, amount, day, deductMonth, rolled, job.code, actor.userId, nowIso());
+  const charge = { expenseId: id, amount, incurredOn: day, deductMonth: made?.deduct_month ?? deductMonth, rolled: made?.rolled ?? rolled };
+  await audit(tx, { actorId: actor.userId, actorLabel: actor.fullName, action: 'expense.create', entityTable: 'expenses', entityId: id,
+    after: { unitId: job.unit_id, maintenanceId: jobId, category: 'other', description: PASS_KEY_CHARGE, amount, incurredOn: day, deductMonth: charge.deductMonth, chargeTo: 'owner', reason: 'Pass key done' } });
+  return charge;
 }

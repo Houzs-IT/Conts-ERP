@@ -52,10 +52,14 @@ const KIND = new Map(KINDS.map(k => [k.key, k]));
 export const BUILDING_FEE = /^building maintenance fee\b/i;
 /** A maintenance-fee owner charge: "MAINTENANCE FEE SEPT 26", from the workbook ("O2: ...") or added here. */
 export const MAINTENANCE_FEE_CHARGE = /^(o2:\s*)?maintenance fee\b/i;
+/** A pass key fee: 'other' "Pass key", charged when the unit's Pass key job is done (passKeyJobs.ts chargePassKey). It is
+ *  linked to that job but is no repair: Other fees, as the workbook's "PASS KEY 6 TIMES". */
+export const PASS_KEY_FEE = /^pass key\b/i;
 
 export function kindOf(e: { category: string; description: string | null; maintenance_id: string | null }): string {
   const c = e.category;
   if (c === 'cleaning' || c === 'housekeeping') return 'cleaning';
+  if (c === 'other' && PASS_KEY_FEE.test(e.description ?? '')) return 'other';
   if (c === 'maintenance' || e.maintenance_id) return 'maintenance';
   if (c === 'water' || c === 'electricity' || c === 'internet' || c === 'sewerage') return c;
   if (c === 'other' && BUILDING_FEE.test(e.description ?? '')) return 'building_fee';

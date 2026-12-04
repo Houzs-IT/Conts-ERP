@@ -565,6 +565,16 @@ function IssueDetail({ issue: i, billing, money, skus, onClose, onChanged }: { i
     if (ok === null) return;
     void act('remove', () => api.del(`/maintenance/issues/${i.id}/photos/${m.id}`), m.kind === 'video' ? 'Video removed.' : 'Photo removed.');
   }
+  // A unit with a pass key fee charges its owner when the job is done (functions/_lib/passKeyJobs.ts): the toast says so.
+  async function passKeyDone() {
+    setBusy('passKeyDone');
+    try {
+      const r = await api.post<{ charged?: { amount: number; incurredOn: string } | null }>(`/maintenance/issues/${i.id}/pass-key-done`, {});
+      toast({ tone: 'success', title: 'Pass key done.', body: r?.charged ? `${rm(r.charged.amount)} charged to the owner, dated ${date(r.charged.incurredOn)}, the check-in day.` : undefined });
+      refresh();
+    } catch (e) { toast({ tone: 'critical', title: 'Not saved.', body: errorMessage(e, 'Try again in a moment.') }); }
+    finally { setBusy(null); }
+  }
   async function deletePassKeyJob() {
     const ok = await ask({ title: 'Delete this Pass key job?', confirmLabel: 'Delete job', danger: true,
       body: i.reservationId
@@ -877,7 +887,7 @@ function IssueDetail({ issue: i, billing, money, skus, onClose, onChanged }: { i
           {/* Phones have no hover, so the reason a button is off is written out. The bar sticks to the bottom of a long sheet on phones. */}
           {isPassKey ? <section className="flex flex-col gap-2 pt-4 [border-top:1px_solid_var(--color-line-soft)] max-sm:order-last max-sm:sticky max-sm:bottom-0 max-sm:z-[2] max-sm:-mx-5 max-sm:-mb-5 max-sm:px-5! max-sm:pb-4! max-sm:rounded-none! max-sm:border-x-0! max-sm:border-b-0! max-sm:bg-card max-sm:shadow-[0_-6px_12px_-8px_rgba(0,0,0,0.25)]">
             <Button variant="primary" icon={<Icon name="KeyRound" size="sm" />} loading={busy === 'passKeyDone'} disabled={media.length === 0} disabledReason="Add a photo first."
-              onClick={() => void act('passKeyDone', () => api.post(`/maintenance/issues/${i.id}/pass-key-done`, {}), 'Pass key done.')}>Pass key done</Button>
+              onClick={() => void passKeyDone()}>Pass key done</Button>
             {media.length === 0 && <span className="text-meta text-muted-ink">Add a photo first.</span>}
           </section> : (!started(i) || money) && <section className="flex flex-col gap-2 pt-4 [border-top:1px_solid_var(--color-line-soft)] max-sm:order-last max-sm:sticky max-sm:bottom-0 max-sm:z-[2] max-sm:-mx-5 max-sm:-mb-5 max-sm:px-5! max-sm:pb-4! max-sm:rounded-none! max-sm:border-x-0! max-sm:border-b-0! max-sm:bg-card max-sm:shadow-[0_-6px_12px_-8px_rgba(0,0,0,0.25)]">
             <div className="grid grid-flow-col auto-cols-fr gap-3">

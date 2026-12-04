@@ -407,8 +407,10 @@ export function CostTotals({ lines }: { lines: CostLine[] }) {
  *  functions/_lib/unitCosts.ts, the rows and month rule the owner statement uses). Costs arrive three ways: a finished
  *  cleaning job, a maintenance job on its billing date, and Add a bill (utilities, the condo fee, anything else). The
  *  cards total the table. Finished cleans that carry no cost are offered to charge. */
-export function UnitCostsCard({ unitId, ownerId, unitLabel, canEdit, cleaningPrice, deepCleaningPrice, legacyCosts, onChanged, month: shownMonth }: {
+export function UnitCostsCard({ unitId, ownerId, unitLabel, canEdit, cleaningPrice, deepCleaningPrice, passKeyFee, needsPassKey, legacyCosts, onChanged, month: shownMonth }: {
   unitId: string; ownerId: string; unitLabel: string; canEdit: boolean; cleaningPrice: number | null | undefined; deepCleaningPrice?: number | null;
+  /** What the owner pays per pass key (sen); offered where the building needs pass keys, or once a fee is set. */
+  passKeyFee?: number | null; needsPassKey?: boolean;
   legacyCosts: { category: string; amount: number }[]; onChanged: () => void;
   /** The month to show, when the page around the card picks it (unit Financials); without it the card steps its own. */
   month?: string;
@@ -500,6 +502,7 @@ export function UnitCostsCard({ unitId, ownerId, unitLabel, canEdit, cleaningPri
       )}
       <div className="px-5 pb-5">
         <CleaningPrice unitId={unitId} price={cleaningPrice} deepPrice={deepCleaningPrice} legacy={legacyCosts} canEdit={canEdit} onSaved={onChanged} />
+        {(needsPassKey || (passKeyFee ?? 0) > 0) && <PassKeyFee unitId={unitId} fee={passKeyFee} canEdit={canEdit} onSaved={changed} />}
       </div>
       {modal === 'bill' && <BillModal units={[{ id: unitId, label: unitLabel }]} defaultUnitId={unitId} ownerId={ownerId} canAdjust={!!data?.canChangeAdjustments}
         month={month} onClose={() => setModal(null)} onSaved={changed} />}
@@ -569,6 +572,38 @@ function CleaningPrice({ unitId, price, deepPrice, legacy, canEdit, onSaved }: {
       </div>
       <span className="text-meta text-muted-ink">Charged to the unit, owner pays, when a clean of that type is finished.{!current || !currentDeep ? ' A price not set falls back to the last price used on this unit, or the default in Settings.' : ''}</span>
       {notDeductedNote}
+    </div>
+  );
+}
+
+/** What the owner pays each time a guest's pass key is handed over (units.pass_key_fee, migration 0441; chew, 4 Dec 2026).
+ *  A Pass key job on the unit marked done charges it once, owner pays, dated the check-in day (functions/_lib/passKeyJobs.ts). */
+function PassKeyFee({ unitId, fee, canEdit, onSaved }: { unitId: string; fee: number | null | undefined; canEdit: boolean; onSaved: () => void }) {
+  const toast = useToast();
+  const current = fee && fee > 0 ? fee : null;
+  const [draft, setDraft] = useState<number | null | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  const shown = draft === undefined ? current : draft;
+  const dirty = draft !== undefined && (draft || null) !== current;
+  async function save() {
+    setBusy(true);
+    try {
+      await api.patch(`/units/${encodeURIComponent(unitId)}`, { passKeyFee: draft || null });
+      toast({ tone: 'success', title: 'Pass key fee saved.', body: draft ? `Each Pass key job marked done charges the owner ${rm(draft)}.` : 'Pass key jobs on this unit charge the owner nothing.' });
+      setDraft(undefined); onSaved();
+    } catch (e) { notifyFailure(e); } finally { setBusy(false); }
+  }
+  return (
+    <div className="flex flex-col gap-3 pt-4 mt-4 [border-top:1px_solid_var(--color-line-soft)]">
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="w-[200px] max-w-full">
+          <MoneyInput label="Pass key (RM)" placeholder="Not charged" valueSen={shown ?? null} onChangeSen={v => setDraft(v)} disabled={!canEdit} />
+        </div>
+        {canEdit && <Button size="sm" variant="secondary" loading={busy} disabled={!dirty} disabledReason="Nothing has changed" onClick={() => void save()}>Save pass key fee</Button>}
+      </div>
+      <span className="text-meta text-muted-ink text-pretty">
+        Charged to the owner each time a Pass key job on this unit is marked done, dated the guest's check-in day. A job not marked done charges nothing.
+      </span>
     </div>
   );
 }
