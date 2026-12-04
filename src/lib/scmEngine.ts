@@ -146,6 +146,15 @@ export function menuPathFor(enginePath: string, current?: string | null): string
   return (sameSide.length ? sameSide : tied)[(sameSide.length ? sameSide : tied).length - 1];
 }
 
+/** A Property OS page the engine's frame may open with { type: 'conts:open', path } (engine conts/embed.ts
+ *  openInPropertyOs): only a maintenance job, by its id, from Maintenance spend's Job column (chew, 4 Dec 2026: the job
+ *  opens from the list). Anything else is null and nothing opens, so a page inside the frame cannot send someone elsewhere. */
+export function openablePath(path: unknown): string | null {
+  if (typeof path !== 'string') return null;
+  const job = /^\/operations\/maintenance\?id=([A-Za-z0-9_-]{1,80})$/.exec(path);
+  return job ? `/operations/maintenance?id=${job[1]}` : null;
+}
+
 /** The address for an engine screen under a menu item: the menu alone for its own screen, else the screen in ?engine=
  *  (App.tsx opens it inside the frame), so an open record can be refreshed, bookmarked and shared. */
 export function engineAddress(menu: string, enginePath: string): string {

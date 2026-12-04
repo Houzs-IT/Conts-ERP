@@ -36,7 +36,7 @@ import { listUnitsHandler } from '../../conts/units-route';
 import { rentalUnitCostsHandler } from '../../acc/rental-unit-costs';
 import { noUnitCostsHandler, subDepartmentSpendHandler } from '../../acc/sub-department-spend';
 import { cleaningPnlHandler } from '../../acc/cleaning-pnl';
-import { maintenanceSpendHandler } from '../../conts/maintenance-spend';
+import { chooseJobHandler, maintenanceSpendHandler } from '../../conts/maintenance-spend';
 import {
   changeExpectedCostHandler, expectedCostLogHandler, getAlertSettingsHandler, keepCostAlertHandler, listCostAlertsHandler,
   pendingCostAlertsHandler, putAlertSettingsHandler,
@@ -265,6 +265,8 @@ accounting.get('/no-unit-costs', noUnitCostsHandler);
 accounting.get('/reports/cleaning-pnl', cleaningPnlHandler);
 /* Maintenance spend: the month's receipt lines for maintenance jobs or on Maintenance (chew 4 Dec 2026) — conts/maintenance-spend.ts. */
 accounting.get('/reports/maintenance-spend', maintenanceSpendHandler);
+/* ...and a no-job line put on one of its unit's jobs there ("就放在到时让他们选job", chew 4 Dec 2026). */
+accounting.post('/reports/maintenance-spend/lines/:lineId/job', chooseJobHandler);
 accounting.get('/everyday-expense', listEverydayExpenseHandler);
 accounting.put('/everyday-expense', setEverydayExpenseHandler);
 accounting.get('/project-limit-settings', getLimitSettingsHandler);

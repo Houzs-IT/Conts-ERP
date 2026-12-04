@@ -44,7 +44,18 @@ test('one-side screens still switch the sidebar to their side', () => {
 });
 
 const { areaOfPath, screenClosed, findNav } = await import('./navigation.ts');
-const { ENGINE_PATH, menuPathFor } = await import('./scmEngine.ts');
+const { ENGINE_PATH, menuPathFor, openablePath } = await import('./scmEngine.ts');
+
+test('The frame may open a maintenance job and nothing else', () => {
+  // chew, 4 Dec 2026: the job opens from Maintenance spend's Job column (engine conts/embed.ts openInPropertyOs).
+  const id = 'efdbee82-8604-497d-86d3-bd35f3c9c120';
+  assert.equal(openablePath(`/operations/maintenance?id=${id}`), `/operations/maintenance?id=${id}`);
+  for (const bad of [
+    undefined, 42, '', '/operations/maintenance', '/operations/maintenance?id=', `/operations/maintenance?id=${id}&tab=done`,
+    `/operations/maintenance?id=${id}/../../system/users`, '/operations/maintenance?id=a%2F..', '/system/users', 'https://evil.example/x',
+    `//evil.example/operations/maintenance?id=${id}`, `/operations/maintenance?id=${'a'.repeat(81)}`,
+  ]) assert.equal(openablePath(bad), null, String(bad));
+});
 
 test('Maintenance spend opens from Maintenance: Ledger decides who opens it, the menu stays on Maintenance', () => {
   // chew, 4 Dec 2026: the list belongs on Maintenance. It is the engine's ledger screen, as under Finance > Reports.
