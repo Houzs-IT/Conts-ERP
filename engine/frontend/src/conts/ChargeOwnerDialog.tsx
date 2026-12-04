@@ -6,7 +6,9 @@
 // split. Nothing is charged until Save.
 // The payment opens from its row with a double-click, laid out as a document: the payment, who pays, then what the
 // owners and the company bear ("做好看整齐，要可以双击点开"). Anyone who may not charge owners sees it without the editing.
-import { useState, type CSSProperties } from "react";
+// A payment no owner is charged for yet opens with the whole of it on its own unit, as O2, the amount picked so a
+// figure typed replaces it ("那个amount 可以让他自动填吗，就是我点开时"); not when an owner pays the request back.
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { Modal } from "../vendor/scm/components/Modal";
 import { Badge } from "../components/Badge";
@@ -224,15 +226,25 @@ export function ChargeOwnerDialog({ row, may, whyNot, onClose, onSaved }: {
   const paidBack = new Map(row.requestRecoveries.map((x) => [x.unitId, x.unitLabel ?? "This unit"]));
   /* The payment's own unit to start with, unless its owner already pays the request back. */
   const ownUnit = row.unitId && !paidBack.has(row.unitId) ? row.unitId : null;
+  /* Nothing charged yet: the whole payment, filled in. Left empty when an owner already pays the request back, so a
+     Save never charges a second owner for it unasked. */
+  const fill = row.requestRecoveries.length ? "" : fmtSenPlain(row.amountSen);
   const start: Draft[] = row.charges.length
     ? row.charges.map((c, i) => ({ key: i, unitId: c.unitId, amount: fmtSenPlain(c.amountSen), placement: c.placement }))
-    : [{ key: 0, unitId: ownUnit, amount: "", placement: "o2" }];
+    : [{ key: 0, unitId: ownUnit, amount: fill, placement: "o2" }];
   const [drafts, setDrafts] = useState<Draft[]>(start);
   const [nextKey, setNextKey] = useState(start.length);
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   /* What is wrong shows once something is typed or chosen, not on opening. */
   const [touched, setTouched] = useState(false);
+  /* On opening, the first amount has the cursor, picked, so a figure typed replaces it. */
+  const firstAmount = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (row.charges.length) return;
+    firstAmount.current?.focus();
+    firstAmount.current?.select();
+  }, [row.charges.length]);
   const check = checkCharges(drafts, row.amountSen, paidBack);
   const full = fmtSenPlain(row.amountSen);
 
@@ -321,7 +333,7 @@ export function ChargeOwnerDialog({ row, may, whyNot, onClose, onSaved }: {
                   <td style={td}>
                     <input aria-label={`Owner pays (RM), line ${i + 1}`} inputMode="decimal" className={styles.fieldInput}
                       style={{ ...num, textAlign: "right", width: "100%", boxSizing: "border-box" }}
-                      value={d.amount} placeholder="0.00" autoFocus={i === 0 && !row.charges.length}
+                      value={d.amount} placeholder="0.00" ref={i === 0 ? firstAmount : undefined}
                       onChange={(e) => change(d.key, { amount: e.target.value })} onBlur={() => tidy(d)} />
                   </td>
                   <td style={td}>
