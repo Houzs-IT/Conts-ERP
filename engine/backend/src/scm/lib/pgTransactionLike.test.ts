@@ -16,7 +16,8 @@ function fakeSql() {
     if (/journal_entries/.test(text)) return [{ je_no: 'JE-2611-0006' }];
     return [];
   };
-  return { sql: { unsafe, json: (v: unknown) => v, typed: (v: unknown) => v } as never, statements };
+  const sql = { unsafe, json: (v: unknown) => v, typed: (v: unknown) => v } as unknown as Parameters<typeof pgTransactionSupabase>[0];
+  return { sql, statements };
 }
 
 describe('like() inside a command (the journal number of a re-post)', () => {
