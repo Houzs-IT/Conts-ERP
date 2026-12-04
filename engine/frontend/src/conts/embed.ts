@@ -69,6 +69,15 @@ const tellLocation = () => {
   try { window.parent.postMessage({ type: "conts:location", path: here() }, parentOrigin); } catch { /* no parent */ }
 };
 
+/** Opens a Property OS screen from inside the frame: { type: "conts:open", path } asks the Property OS page holding the
+ *  frame to go there (chew, 4 Dec 2026: from Maintenance spend, "我也要可以点开task"). Property OS opens only the
+ *  addresses it allows (its scmEngine.ts openablePath), as a new page, so Back comes back here. False when this app is
+ *  not inside Property OS. */
+export function openInPropertyOs(path: string): boolean {
+  if (!CONTS_EMBEDDED || !parentOrigin || !path.startsWith("/") || path.startsWith("//")) return false;
+  try { window.parent.postMessage({ type: "conts:open", path }, parentOrigin); return true; } catch { return false; }
+}
+
 /** The Dream Crafter screens' look for the theme Property OS is in: its dark theme is the "night" skin, anything else
  *  the light "vision" one. null when the message is not a theme the ERP can send. */
 export function betaSkinFor(theme: unknown): "night" | "vision" | null {

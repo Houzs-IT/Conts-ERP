@@ -51,6 +51,9 @@ export const ENTITY_TYPES = [
   /* A credit note's knock-off (ported from Houzs): what each invoice took off the note, from -> to in sen, when the
      knock-off is changed, given back or cancelled. Write-only so far. */
   'CREDIT_NOTE',
+  /* Conts (chew, 4 Dec 2026): a staff claim (scm.staff_receipts) whose line Maintenance spend put on a maintenance job
+     (conts/maintenance-spend.ts), who and to which job. Write-only so far; entity_id is the receipt's id. */
+  'STAFF_RECEIPT',
 ] as const;
 export type EntityType = (typeof ENTITY_TYPES)[number];
 
