@@ -2365,7 +2365,7 @@ export const SalesOrderDetail = () => {
               if (!editDraft) return null;
               const cb = rowCallbacks.get(it.id), frozen = soItemFrozen(it), goodsIn = Number(it.received_qty ?? 0) > 0;
               const isDiscountCodeRow = it.item_code === CONTRACT_DISCOUNT_CODE;
-              const isContractDiscountRow = isDiscountCodeRow && (it.unit_price_sen ?? 0) < 0;
+              const isContractDiscountRow = isDiscountCodeRow && it.unit_price_sen < 0;
               return (
                 <div key={it.id} style={frozen ? FROZEN_LINE_STYLE : undefined} data-frozen={frozen || undefined}>
                   {/* Per-line action — Override price ($). Removal is handled
