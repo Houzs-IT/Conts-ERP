@@ -13,11 +13,11 @@
 // repointed to the parallel /scm/* routes.
 // ----------------------------------------------------------------------------
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Plus } from 'lucide-react';
 import { Button } from '@2990s/design-system';
-import { usePaymentVouchers, useCancelPaymentVoucher, useSubmitPaymentVoucher, useCheckPaymentVoucher, useApprovePaymentVoucher, fetchPvPrintDetail, fetchPvPrintBundle, type PaymentVoucherRow } from '../../vendor/scm/lib/payment-voucher-queries';
+import { usePaymentVouchersPaged, fetchPaymentVouchersForExport, useCancelPaymentVoucher, useSubmitPaymentVoucher, useCheckPaymentVoucher, useApprovePaymentVoucher, fetchPvPrintDetail, fetchPvPrintBundle, type PaymentVoucherRow } from '../../vendor/scm/lib/payment-voucher-queries';
 import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
 import { deliverPdfBlob, type PdfAction } from '../../vendor/scm/lib/pdf-common';
 import { DataGridCompat, type GridColumn } from '../../components/DataGridCompat';
@@ -31,6 +31,13 @@ import { fmtDateOrDash, fmtMoneySen } from '@2990s/shared';
 import styles from './Suppliers.module.css';
 import { PageHeader } from '../../components/Layout';
 import { FilterPills } from '../../components/FilterPills';
+import { ListPager } from '../../components/ListPager';
+import { SearchScopeHint } from '../../components/SearchScopeHint';
+import { SearchProgress } from '../../components/SearchProgress';
+import { useLocalStorage } from '../../hooks/useLocalStorage';
+import { useDebouncedSearchTerm, useSearchResultTransition } from '../../hooks/useServerSearch';
+import { useServerColumnFunnels, funnelValues } from '../../hooks/useServerColumnFunnels';
+import { conditionDateRange } from '../../components/dataTableConditionFilters';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -46,16 +53,6 @@ const STATUS_CHIPS = ['all', 'DRAFT', 'PREPARED', 'CHECKED', 'POSTED', 'ADVANCE'
 const advanceOpenSen = (r: PaymentVoucherRow): number => Number(r.advance_remaining_sen ?? 0);
 const ADVANCE_BLUE = 'var(--c-blue, #1d4ed8)';
 
-const chipMatches = (chip: string, r: PaymentVoucherRow): boolean => {
-  switch (chip) {
-    case 'DRAFT':    return r.status === 'DRAFT' && r.submitted_at == null;
-    case 'PREPARED': return r.status === 'DRAFT' && r.submitted_at != null && r.checked_at == null;
-    case 'CHECKED':  return r.status === 'DRAFT' && r.checked_at != null;
-    case 'ADVANCE':  return advanceOpenSen(r) > 0;
-    default:         return r.status === chip;
-  }
-};
-
 const CHIP_LABELS: Record<string, string> = {
   all: 'All', DRAFT: 'Draft', PREPARED: 'Prepared', CHECKED: 'Checked',
   POSTED: 'Approved', ADVANCE: 'Advance open', CANCELLED: 'Cancelled',
@@ -67,14 +64,14 @@ const PV_LIST_STORAGE_KEY = 'pv-list.layout.v1';
 
 const buildPvColumns = (): GridColumn<PaymentVoucherRow>[] => [
   {
-    key: 'pv_number', label: 'Voucher No.', width: 150, sortable: true,
+    key: 'pv_number', serverSortable: true, label: 'Voucher No.', width: 150, sortable: true,
     accessor: (r) => <span className={cancelledDocNoClass(r.status)} style={{ fontWeight: 700, color: '#16695f', fontVariantNumeric: 'tabular-nums' }}>{r.pv_number}</span>,
     searchValue: (r) => r.pv_number,
     exportValue: (r) => r.pv_number,
     sortFn: (a, b) => a.pv_number.localeCompare(b.pv_number),
   },
   {
-    key: 'payee_name', label: 'Payee', width: 240, sortable: true, groupable: true,
+    key: 'payee_name', serverSortable: true, label: 'Payee', width: 240, sortable: true, groupable: true,
     accessor: (r) => r.payee_name || r.supplier?.name || '—',
     searchValue: (r) => `${r.payee_name ?? ''} ${r.supplier?.name ?? ''}`.trim(),
     groupValue: (r) => r.payee_name || r.supplier?.name || '(none)',
@@ -99,13 +96,13 @@ const buildPvColumns = (): GridColumn<PaymentVoucherRow>[] => [
     sortFn: (a, b) => (a.targets ?? []).join(', ').localeCompare((b.targets ?? []).join(', ')),
   },
   {
-    key: 'credit_account_code', label: 'Paid From', width: 120, sortable: true, groupable: true,
+    key: 'credit_account_code', serverSortable: true, label: 'Paid From', width: 120, sortable: true, groupable: true,
     accessor: (r) => r.credit_account_code ?? '—',
     searchValue: (r) => r.credit_account_code ?? '',
     groupValue: (r) => r.credit_account_code ?? '(none)',
   },
   {
-    key: 'voucher_date', label: 'Date', width: 120, sortable: true,
+    key: 'voucher_date', serverSortable: true, label: 'Date', width: 120, sortable: true,
     accessor: (r) => fmtDateOrDash(r.voucher_date),
     searchValue: (r) => r.voucher_date ?? '',
     sortFn: (a, b) => String(a.voucher_date ?? '').localeCompare(String(b.voucher_date ?? '')),
@@ -121,7 +118,7 @@ const buildPvColumns = (): GridColumn<PaymentVoucherRow>[] => [
     filterType: 'date', dateValue: (r) => r.wanted_on ?? null,
   },
   {
-    key: 'total_sen', label: 'Total', width: 130, sortable: true, align: 'right', groupable: false,
+    key: 'total_sen', serverSortable: true, label: 'Total', width: 130, sortable: true, align: 'right', groupable: false,
     accessor: (r) => (
       <span style={{ fontFamily: 'var(--font-mark)', color: '#16695f', fontWeight: 800 }}>
         {fmtMoney(Number(r.total_sen ?? 0), r.currency)}
@@ -133,7 +130,7 @@ const buildPvColumns = (): GridColumn<PaymentVoucherRow>[] => [
     sortFn: (a, b) => Number(a.total_sen ?? 0) - Number(b.total_sen ?? 0),
   },
   {
-    key: 'status', label: 'Status', width: 160, sortable: true, groupable: true,
+    key: 'status', serverSortable: true, label: 'Status', width: 160, sortable: true, groupable: true,
     /* The four layers' marks ride BESIDE the pill, never inside the status
        enum (the 0324 lesson). A checked DRAFT reads differently from a
        prepared one, and the list is where each layer finds what is waiting
@@ -196,13 +193,53 @@ export const PaymentVouchers = () => {
   const { can } = useHouzsAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const statusChip = searchParams.get('status') ?? 'all';
+  const search = searchParams.get('q') ?? '';
+  const page = Math.max(0, parseInt(searchParams.get('page') ?? '0', 10) || 0);
+  const [pageSize, setPageSize] = useLocalStorage<number>('scm:perpage:payment-vouchers', 50);
+  const [sort, setSort] = useState<string | undefined>(undefined);
+  const setPageParam = (nextPage: number) => {
+    const next = new URLSearchParams(searchParams);
+    if (nextPage <= 0) next.delete('page'); else next.set('page', String(nextPage));
+    setSearchParams(next, { replace: true });
+  };
   const setStatusChip = (s: string) => {
     const next = new URLSearchParams(searchParams);
     if (s === 'all') next.delete('status'); else next.set('status', s);
+    next.delete('page');
     setSearchParams(next, { replace: true });
   };
+  const setSearch = (term: string) => {
+    const next = new URLSearchParams(searchParams);
+    if (!term.trim()) next.delete('q'); else next.set('q', term);
+    next.delete('page');
+    setSearchParams(next, { replace: true });
+  };
+  const sortSyncedRef = useRef(false);
+  const handleSortChange = (next: { key: string; dir: 'asc' | 'desc' } | null) => {
+    setSort(next ? `${next.key}:${next.dir}` : undefined);
+    if (!sortSyncedRef.current) {
+      sortSyncedRef.current = true;
+      return;
+    }
+    setPageParam(0);
+  };
+  const { serverFunnels, onColFiltersChange } = useServerColumnFunnels(
+    (columnFilters) => ({ ...conditionDateRange(columnFilters['voucher_date']), paidFrom: funnelValues(columnFilters, 'credit_account_code') }),
+    () => setPageParam(0),
+  );
+  const { requestTerm: debouncedSearch } = useDebouncedSearchTerm(search);
+  const listFilters = { chip: statusChip, q: debouncedSearch, sort, ...serverFunnels };
 
-  const { data, isLoading, error } = usePaymentVouchers();
+  const { data, isLoading, isFetching, isPlaceholderData, error } = usePaymentVouchersPaged({ ...listFilters, page, pageSize });
+  const searchTransition = useSearchResultTransition({
+    inputTerm: search,
+    requestTerm: debouncedSearch,
+    isFetching,
+    isPlaceholderData,
+    hasData: data !== undefined,
+    hasError: Boolean(error),
+  });
+  const total = data?.total ?? 0;
   const cancelPv = useCancelPaymentVoucher();
   const preparePv = useSubmitPaymentVoucher();
   const checkPv = useCheckPaymentVoucher();
@@ -215,10 +252,7 @@ export const PaymentVouchers = () => {
   const canApprove = can('scm.payment_voucher.approve');
 
   const allRows = useMemo<PaymentVoucherRow[]>(() => (data?.paymentVouchers ?? []) as PaymentVoucherRow[], [data]);
-  const rows = useMemo<PaymentVoucherRow[]>(
-    () => (statusChip === 'all' ? allRows : allRows.filter((r) => chipMatches(statusChip, r))),
-    [allRows, statusChip],
-  );
+  const rows = allRows;
   const columns = useMemo(() => buildPvColumns(), []);
 
   /* ── 批量tick yes (the owner, 2026-09-02) — tick the rows whose yes is
@@ -227,6 +261,9 @@ export const PaymentVouchers = () => {
      the whole post) — a failure names itself and the rest carry on. */
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [batchRunning, setBatchRunning] = useState(false);
+  useEffect(() => {
+    setSelected(new Set());
+  }, [statusChip, page, debouncedSearch, sort, serverFunnels]);
   const byId = useMemo(() => new Map(allRows.map((r) => [r.id, r])), [allRows]);
   const tickedRows = useMemo(
     () => [...selected].map((k) => byId.get(k)).filter((r): r is PaymentVoucherRow => Boolean(r)),
@@ -394,8 +431,27 @@ export const PaymentVouchers = () => {
       />
 
       <p className={styles.eyebrow}>
-        {isLoading ? 'Loading vouchers…' : `${rows.length} payment vouchers`}
+        {isLoading ? 'Loading vouchers…' : `${total.toLocaleString()} payment vouchers`}
       </p>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search voucher no, payee, paid from…"
+          aria-label="Search payment vouchers"
+          className="h-11 w-full min-w-0 rounded-md border border-border bg-surface px-3.5 text-[13px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/20 sm:h-9 sm:max-w-[320px]"
+        />
+        <SearchProgress active={searchTransition.isSearching} label={searchTransition.statusText} />
+        <SearchScopeHint
+          scope="server"
+          searching={searchTransition.isSearching}
+          countPending={isLoading || isPlaceholderData || Boolean(error) || searchTransition.resultsAreStale}
+          resultCount={total}
+          term={search}
+        />
+      </div>
 
       {error && !isLoading && (
         <div className={styles.bannerWarn}>
@@ -457,7 +513,7 @@ export const PaymentVouchers = () => {
       )}
 
       <DataGridCompat<PaymentVoucherRow>
-        rows={rows}
+        rows={searchTransition.resultsAreStale ? [] : rows}
         columns={columns}
         storageKey={PV_LIST_STORAGE_KEY}
         exportName="Payment Vouchers"
@@ -480,8 +536,16 @@ export const PaymentVouchers = () => {
              a double-click opens, right-click menus; nothing else ticks. */
           checkboxOnly: true,
         }}
-        searchPlaceholder="Search voucher no, payee…"
-        loadedSearchLimit={500}
+        hideSearch
+        serverSort
+        onSortChange={handleSortChange}
+        onColFiltersChange={onColFiltersChange}
+        exportLines={{
+          fetchRows: () => fetchPaymentVouchersForExport(listFilters),
+          linesOf: () => [],
+          sheetName: 'Payment Vouchers',
+          onError: (e) => void notify({ title: 'Export failed', body: e.message, tone: 'error' }),
+        }}
         groupBanner={false}
         onRowDoubleClick={(r) => navigate(`/scm/payment-vouchers/${r.id}`)}
         getRowClassName={(r) => cancelledRowClass(r.status)}
@@ -515,9 +579,18 @@ export const PaymentVouchers = () => {
           }
           return menu;
         }}
-        isLoading={isLoading}
+        isLoading={isLoading || searchTransition.isSearching}
         emptyMessage="No payment vouchers yet — create one with “New Payment Voucher”."
       />
+      {!searchTransition.resultsAreStale && (
+        <ListPager
+          page={page}
+          pageSize={pageSize}
+          total={total}
+          onPageChange={setPageParam}
+          onPageSizeChange={(size) => { setPageSize(size); setPageParam(0); }}
+        />
+      )}
     </div>
   );
 };

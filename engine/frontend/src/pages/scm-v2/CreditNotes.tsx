@@ -20,6 +20,8 @@ import { Button } from '@2990s/design-system';
 import { AddLineButton } from '../../vendor/scm/components/AddLineButton';
 import { PageHeader } from '../../components/Layout';
 import { DataTable, type Column } from '../../components/DataTable';
+import { ListPager } from '../../components/ListPager';
+import { useLocalStorage } from '../../hooks/useLocalStorage';
 import { cancelledDocNoClass, cancelledRowClass } from '../../lib/scm';
 import { Modal } from '../../vendor/scm/components/Modal';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
@@ -95,9 +97,12 @@ export const CreditNotes = () => {
   const [status, setStatus] = useState<NoteStatus | 'ALL'>('ALL');
   const [openId, setOpenId] = useState<string | null>(null);
   const [form, setForm] = useState<{ mode: 'new' | 'edit'; id?: string; values: FormValues } | null>(null);
-  const listQ = useCreditNotes(kind, status);
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useLocalStorage<number>('scm:perpage:credit-notes', 50);
+  const listQ = useCreditNotes(kind, status, { page, pageSize });
   const rows = listQ.data?.rows ?? [];
   const [ticked, setTicked] = useState<Set<string>>(new Set());
+  const goToPage = (nextPage: number) => { setPage(nextPage); setTicked(new Set()); };
   const [printing, setPrinting] = useState(false);
   const [printError, setPrintError] = useState<string | null>(null);
   const toggle = (id: string) => setTicked((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
@@ -127,13 +132,13 @@ export const CreditNotes = () => {
       <div style={{ display: 'flex', gap: 'var(--space-3)', alignItems: 'center', flexWrap: 'wrap' }}>
         <div role="tablist" aria-label="Note kind" style={{ display: 'inline-flex', border: '1px solid var(--badge-pill-edge, #e3e1da)', borderRadius: 6, overflow: 'hidden' }}>
           {KIND_TABS.map((k) => (
-            <button key={k} type="button" role="tab" aria-selected={kind === k} onClick={() => setKind(k)}
+            <button key={k} type="button" role="tab" aria-selected={kind === k} onClick={() => { setKind(k); goToPage(0); }}
               style={{ padding: '4px 12px', fontSize: 'var(--fs-12)', border: 'none', cursor: 'pointer', background: kind === k ? 'var(--badge-pill-chosen-bg, var(--c-ink, #221f20))' : 'transparent', color: kind === k ? 'var(--badge-pill-chosen-fg, #fff)' : 'inherit' }}>
               {k === 'ALL' ? 'All' : k}
             </button>
           ))}
         </div>
-        <select value={status} onChange={(e) => setStatus(e.target.value as NoteStatus | 'ALL')} aria-label="Note status" style={{ padding: '4px 6px', fontSize: 'var(--fs-12)' }}>
+        <select value={status} onChange={(e) => { setStatus(e.target.value as NoteStatus | 'ALL'); goToPage(0); }} aria-label="Note status" style={{ padding: '4px 6px', fontSize: 'var(--fs-12)' }}>
           <option value="ALL">Any status</option>
           <option value="DRAFT">Draft</option>
           <option value="POSTED">Posted</option>
@@ -170,6 +175,9 @@ export const CreditNotes = () => {
           rowLabel: (n) => `Tick ${n.note_number}`,
         }}
       />
+      {listQ.data && (
+        <ListPager page={page} pageSize={pageSize} total={listQ.data.total ?? rows.length} onPageChange={goToPage} onPageSizeChange={(size) => { setPageSize(size); goToPage(0); }} />
+      )}
 
       {openId && (
         <NoteDetail id={openId} onClose={() => setOpenId(null)}

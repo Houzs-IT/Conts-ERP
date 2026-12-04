@@ -38,7 +38,7 @@ import { Button } from '@2990s/design-system';
 import { useAccounts, postableAccounts, type Account } from '../../vendor/scm/lib/accounting-queries';
 import { useSuppliers } from '../../vendor/scm/lib/suppliers-queries';
 import {
-  useApInvoices, useApInvoiceDetail, useCreateApInvoice, useUpdateApInvoice, usePostApInvoice, useCancelApInvoice,
+  useApInvoicesPaged, fetchAllApInvoices, useApInvoiceDetail, useCreateApInvoice, useUpdateApInvoice, usePostApInvoice, useCancelApInvoice,
   useApInvoiceFiles, useUploadApInvoiceFile, useDeleteApInvoiceFile, fetchApInvoiceFileBlobUrl,
   type ApListKind, type ApListRow, type ApInvoiceHeader, type ApInvoiceLine, type ApInvoiceRequest,
 } from '../../vendor/scm/lib/ap-invoice-queries';
@@ -60,6 +60,11 @@ import styles from './SalesOrderDetail.module.css';
 import { PageHeader } from '../../components/Layout';
 import { humaniseStatusKey } from '../../vendor/scm/lib/status-pill';
 import { DataTable, type Column } from '../../components/DataTable';
+import { ListPager } from '../../components/ListPager';
+import { useLocalStorage } from '../../hooks/useLocalStorage';
+import { useDebouncedSearchTerm, useSearchResultTransition } from '../../hooks/useServerSearch';
+import { funnelTicked, useServerColumnFunnels } from '../../hooks/useServerColumnFunnels';
+import { conditionDateRange } from '../../components/dataTableConditionFilters';
 import { cancelledDocNoClass, cancelledRowClass } from '../../lib/scm';
 import { departmentOf } from '../../conts/department';
 import { UnitName } from '../../conts/Pickers';
@@ -143,8 +148,24 @@ export const ApInvoices = () => {
   const canCancel = can('scm.payment_voucher.cancel');
 
   const [kind, setKind] = useState<ApListKind>('ALL');
-  const listQ = useApInvoices(kind);
+  const [supplierFilter, setSupplierFilter] = useState('');
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useLocalStorage<number>('scm:perpage:ap-invoices', 50);
+  const { serverFunnels, onColFiltersChange } = useServerColumnFunnels(
+    (colFilters) => ({ statuses: funnelTicked(colFilters, 'status'), ...conditionDateRange(colFilters['date']) }),
+    () => setPage(0),
+  );
+  const { requestTerm: debouncedSearch } = useDebouncedSearchTerm(search);
+  const listFilters = { kind, supplierId: supplierFilter, q: debouncedSearch, ...serverFunnels };
+  const listQ = useApInvoicesPaged(listFilters, page, pageSize);
+  const searchTransition = useSearchResultTransition({
+    inputTerm: search, requestTerm: debouncedSearch, isFetching: listQ.isFetching, isPlaceholderData: listQ.isPlaceholderData,
+    hasData: listQ.data !== undefined, hasError: listQ.isError,
+  });
   const rows = listQ.data?.rows ?? [];
+  const total = listQ.data?.total ?? 0;
+  const isFiltered = kind !== 'ALL' || supplierFilter !== '' || search.trim() !== '' || Object.values(serverFunnels).some(Boolean);
   /* ?open=<id> opens a bill straight away: the link from a payment request (chew, 15 Nov 2026). */
   const [searchParams, setSearchParams] = useSearchParams();
   const [detailId, setDetailId] = useState<string | null>(searchParams.get('open'));
@@ -161,19 +182,14 @@ export const ApInvoices = () => {
   const detailQ = useApInvoiceDetail(detailId);
   const detail = detailQ.data;
 
-  /* The supplier filter (owner: supplier 筛选) — the suppliers ON the list,
-     never the whole registry, so every choice shows something. */
-  const [supplierFilter, setSupplierFilter] = useState('');
+  /* The supplier filter (owner: supplier 筛选): the whole registry, since the list is paged and one page no longer shows every supplier. */
+  const allSuppliersQ = useSuppliers();
   const supplierOptions = useMemo(() => {
-    const seen = new Map<string, string>();
-    for (const r of rows) if (r.supplierId && r.supplierName) seen.set(r.supplierId, `${r.supplierCode ? `${r.supplierCode} · ` : ''}${r.supplierName}`);
-    const named = [...seen].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
+    const named = (allSuppliersQ.data ?? []).map((s) => ({ value: s.id, label: `${s.code ? `${s.code} · ` : ''}${s.name}` }))
+      .sort((a, b) => a.label.localeCompare(b.label));
     return [{ value: '', label: 'All suppliers' }, ...named];
-  }, [rows]);
-  const visibleRows = useMemo(() => (supplierFilter ? rows.filter((r) => r.supplierId === supplierFilter) : rows), [rows, supplierFilter]);
-  /* What the table shows after its own funnels: the listing prints exactly that. */
-  const [shownRows, setShownRows] = useState<ApListRow[] | null>(null);
-  const filteredSupplierName = supplierFilter ? (rows.find((r) => r.supplierId === supplierFilter)?.supplierName ?? null) : null;
+  }, [allSuppliersQ.data]);
+  const filteredSupplierName = supplierFilter ? (allSuppliersQ.data?.find((s) => s.id === supplierFilter)?.name ?? null) : null;
 
   const suppliersQ = useSuppliers({ status: 'ACTIVE' });
   const accountsQ = useAccounts();
@@ -353,12 +369,18 @@ export const ApInvoices = () => {
     }
   };
 
-  /* Print listing (owner: print listing 功能我也想要) — exactly the rows on
-     screen, kind and supplier filters applied, totalled. */
-  const printListing = () => {
-    void generateApListingPdf(shownRows ?? visibleRows, { kind, supplierName: filteredSupplierName }).catch((e: unknown) => {
+  /* Print listing (owner: print listing 功能我也想要): every row the filters match
+     (all pages, not just the one on screen), totalled. */
+  const [isPrintingListing, setIsPrintingListing] = useState(false);
+  const printListing = async () => {
+    setIsPrintingListing(true);
+    try {
+      await generateApListingPdf(await fetchAllApInvoices(listFilters), { kind, supplierName: filteredSupplierName });
+    } catch (e) {
       void notify({ title: 'Listing not printed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
-    });
+    } finally {
+      setIsPrintingListing(false);
+    }
   };
 
   const apColumns = useMemo<Column<ApListRow>[]>(() => [
@@ -432,14 +454,14 @@ export const ApInvoices = () => {
           <h2 className={styles.cardTitle}>Supplier invoices — both kinds</h2>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
             {([['ALL', 'All'], ['API', 'AP invoices'], ['PI', 'Purchase invoices']] as const).map(([v, label]) => (
-              <button key={v} type="button" style={chip(kind === v)} onClick={() => setKind(v)}>{label}</button>
+              <button key={v} type="button" style={chip(kind === v)} onClick={() => { setKind(v); setPage(0); }}>{label}</button>
             ))}
             <div style={{ minWidth: 260 }}>
-              <SearchCombo options={supplierOptions} value={supplierFilter} onChange={setSupplierFilter}
+              <SearchCombo options={supplierOptions} value={supplierFilter} onChange={(next) => { setSupplierFilter(next); setPage(0); }}
                 className={styles.fieldInput} aria-label="Filter by supplier" placeholder="All suppliers" />
             </div>
-            <Button variant="secondary" size="sm" onClick={printListing} disabled={(shownRows ?? visibleRows).length === 0}>
-              <Printer {...ICON} /> Print listing
+            <Button variant="secondary" size="sm" onClick={() => void printListing()} disabled={total === 0 || isPrintingListing}>
+              <Printer {...ICON} /> {isPrintingListing ? 'Preparing…' : 'Print listing'}
             </Button>
           </div>
         </div>
@@ -449,21 +471,40 @@ export const ApInvoices = () => {
           <DataTable<ApListRow>
             tableId="ap-invoices"
             exportName="ap-invoices"
-            exportXlsx
+            exportLines={{
+              fetchRows: () => fetchAllApInvoices(listFilters),
+              linesOf: () => [],
+              sheetName: 'AP Invoices',
+              onError: (e) => void notify({ title: 'Export failed', body: e.message, tone: 'error' }),
+            }}
             columns={apColumns}
-            rows={listQ.data ? visibleRows : null}
-            loading={listQ.isLoading}
+            rows={listQ.data ? rows : null}
+            loading={listQ.isLoading || searchTransition.isSearching}
             error={listQ.isError ? `The list could not be loaded — ${listQ.error instanceof Error ? listQ.error.message : 'something went wrong.'}` : null}
-            emptyLabel={rows.length > 0
+            emptyLabel={isFiltered
               ? 'No supplier invoices match this filter — pick another supplier or kind.'
               : 'No supplier invoices here yet — purchase invoices show once posted on the Procurement side; raise an AP invoice for a non-stock bill.'}
+            search={{
+              value: search,
+              onChange: (next) => { setSearch(next); setPage(0); },
+              placeholder: 'Search no, supplier, ref, description…',
+              debounceMs: 0,
+              searching: searchTransition.isSearching,
+              countPending: listQ.isLoading || listQ.isPlaceholderData || listQ.isError || searchTransition.resultsAreStale,
+              scope: 'server',
+              totalRecords: total,
+            }}
+            onColFiltersChange={onColFiltersChange}
             getRowKey={(r) => `${r.kind}-${r.id}`}
             /* Double-click opens it (chew, 19 Nov 2026): a purchase invoice on its own page, an AP invoice in its pop-out. */
             onRowDoubleClick={(r) => (r.kind === 'PI' ? navigate(`/scm/purchase-invoices/${r.id}`) : setDetailId(r.id))}
             getRowClassName={(r) => cancelledRowClass(r.status)}
             getRowStyle={(r) => (r.status === 'CANCELLED' ? { opacity: 0.55 } : undefined)}
-            onFilteredRowsChange={setShownRows}
           />
+          {!searchTransition.resultsAreStale && (
+            <ListPager page={page} pageSize={pageSize} total={total} onPageChange={setPage}
+              onPageSizeChange={(size) => { setPageSize(size); setPage(0); }} />
+          )}
         </div>
       </section>
 

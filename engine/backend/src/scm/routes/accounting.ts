@@ -21,6 +21,7 @@
 import { Hono, type Context } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
+import { escapeForOr } from '../lib/postgrest-search';
 import { postSiRevenue } from '../lib/post-si-revenue';
 import { MIGRATED_NO_GL_MESSAGE } from '../lib/migrated-chain';
 
@@ -746,9 +747,15 @@ export const journalEntriesList = async (c: any): Promise<Response> => {
   const from = c.req.query('from');
   const to = c.req.query('to');
   const posted = c.req.query('posted');
+  const pageRaw = c.req.query('page');
+  const paginate = pageRaw !== undefined && pageRaw !== '';
+  const pageIndex = Math.max(0, Math.trunc(Number(pageRaw)) || 0);
+  const pageSizeRaw = Number(c.req.query('pageSize'));
+  const pageSize = Number.isFinite(pageSizeRaw) && pageSizeRaw > 0 ? Math.min(100, Math.trunc(pageSizeRaw)) : 50;
+  const searchTerm = escapeForOr(String(c.req.query('q') ?? ''));
 
   let q = sb.from('journal_entries')
-    .select('id, je_no, entry_date, source_type, source_doc_no, narration, total_debit_sen, total_credit_sen, posted, posted_at, reversed, created_at')
+    .select('id, je_no, entry_date, source_type, source_doc_no, narration, total_debit_sen, total_credit_sen, posted, posted_at, reversed, created_at', paginate ? { count: 'exact' } : undefined)
     .order('entry_date', { ascending: false })
     .order('je_no', { ascending: false });
 
@@ -758,9 +765,12 @@ export const journalEntriesList = async (c: any): Promise<Response> => {
   if (to)          q = q.lte('entry_date', to);
   if (posted === 'true')  q = q.eq('posted', true);
   if (posted === 'false') q = q.eq('posted', false);
+  if (paginate && searchTerm) {
+    q = q.or(['je_no', 'source_type', 'source_doc_no', 'narration'].map((column) => `${column}.ilike.%${searchTerm}%`).join(','));
+  }
   q = scopeToCompany(q, c); // multi-company: isolate JEs to the active company
 
-  const { data, error } = await q.limit(500);
+  const { data, error, count } = await (paginate ? q.range(pageIndex * pageSize, pageIndex * pageSize + pageSize - 1) : q.limit(500));
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
 
   /* THE FIVE JOURNALS (GL redesign item 7) — each entry labelled the
@@ -807,7 +817,8 @@ export const journalEntriesList = async (c: any): Promise<Response> => {
   }));
   const journal = String(c.req.query('journal') ?? '').trim().toUpperCase();
   const page = journal ? classed.filter((r) => r.journal_class === journal) : classed;
-  if (!withLines || companyId == null) return c.json({ journalEntries: page });
+  const pagedMeta = paginate ? { total: count ?? rows.length, page: pageIndex, pageSize } : {};
+  if (!withLines || companyId == null) return c.json({ journalEntries: page, ...pagedMeta });
 
   const refs = await resolveJournalRefs(sb, companyId, page.map((r) => {
     const ls = (linesByJe.get(r.id) ?? []).sort((a, b) => a.line_no - b.line_no);
@@ -819,6 +830,7 @@ export const journalEntriesList = async (c: any): Promise<Response> => {
       const ref = refs.refs.get(String(r.je_no));
       return { ...r, lines: (linesByJe.get(r.id) ?? []).sort((a, b) => a.line_no - b.line_no), doc: ref?.doc ?? r.source_doc_no ?? null, doc2: ref?.doc2 ?? null, who: ref?.who ?? null, reference: ref?.reference ?? null };
     }),
+    ...pagedMeta,
   });
 };
 accounting.get('/journal-entries', journalEntriesList);

@@ -3,7 +3,7 @@
    through the one gate, cancelled by contra. The server half is
    backend/src/scm/routes/credit-notes.ts. */
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
 import { idempotentInit } from '../../../lib/idempotency';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
@@ -82,9 +82,13 @@ const invalidate = (qc: ReturnType<typeof useQueryClient>) => {
   void qc.invalidateQueries({ queryKey: ['gl-entries'] });
 };
 
-export const useCreditNotes = (kind: NoteKind | 'ALL', status: NoteStatus | 'ALL') => useQuery({
-  queryKey: [KEY, kind, status],
-  queryFn: () => authedFetch<{ rows: CreditNote[] }>(`/credit-notes?kind=${kind === 'ALL' ? '' : kind}&status=${status === 'ALL' ? '' : status}`),
+export const useCreditNotes = (kind: NoteKind | 'ALL', status: NoteStatus | 'ALL', paging?: { page: number; pageSize: number }) => useQuery({
+  queryKey: [KEY, kind, status, paging?.page ?? null, paging?.pageSize ?? null],
+  queryFn: ({ signal }) => authedFetch<{ rows: CreditNote[]; total?: number }>(
+    `/credit-notes?kind=${kind === 'ALL' ? '' : kind}&status=${status === 'ALL' ? '' : status}${paging ? `&page=${paging.page}&pageSize=${paging.pageSize}` : ''}`,
+    { signal },
+  ),
+  placeholderData: paging ? keepPreviousData : undefined,
   staleTime: 15_000,
   retry: retryUnlessClientError,
 });

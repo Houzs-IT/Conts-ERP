@@ -15,7 +15,7 @@
 // A Delivery Return = goods coming BACK from the customer → creating one
 // INCREASES stock (handled server-side on create).
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
 import { idempotentInit } from '../../../lib/idempotency';
 import { serviceNotify } from './dialog-service';
@@ -39,6 +39,25 @@ export const useDeliveryReturns = (status?: string) =>
     retry: retryUnlessClientError,
     retryDelay: 800,
   });
+export type DeliveryReturnTab = 'draft' | 'open' | 'inspected' | 'refunded' | 'cancelled';
+export type DeliveryReturnTabCounts = Record<DeliveryReturnTab | 'all', number>;
+export type DeliveryReturnListSummary = { refundSen: number; pendingCount: number; refundedCount: number };
+
+/* One page of the list, searched and tabbed on the server, with the tab counts and the tiles over the tab + search. */
+export const useDeliveryReturnsPaged = (params: { page: number; pageSize: number; tab?: DeliveryReturnTab; q?: string }) => {
+  const { page, pageSize, tab, q } = params;
+  const usp = new URLSearchParams({ page: String(page), pageSize: String(pageSize), summary: '1' });
+  if (tab) usp.set('bucket', tab);
+  if (q?.trim()) usp.set('q', q.trim());
+  return useQuery({
+    queryKey: ['delivery-returns', 'paged', page, pageSize, tab ?? '', q?.trim() ?? ''],
+    queryFn: ({ signal }) => authedFetch<{ deliveryReturns: Array<Record<string, unknown>>; total: number; page: number; pageSize: number; statusCounts: DeliveryReturnTabCounts; summary: DeliveryReturnListSummary }>(`/delivery-returns?${usp.toString()}`, { signal }),
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+    retry: retryUnlessClientError,
+    retryDelay: 800,
+  });
+};
 export const useDeliveryReturnDetail = (id: string | null) => useQuery({
   queryKey: ['delivery-return-detail', id],
   queryFn: () => authedFetch<{ deliveryReturn: any; items: any[] }>(`/delivery-returns/${id}`),

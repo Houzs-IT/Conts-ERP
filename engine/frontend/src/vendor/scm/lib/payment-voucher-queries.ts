@@ -82,6 +82,51 @@ export const usePaymentVouchers = (status?: string) => baseQuery<{ paymentVouche
   ['payment-vouchers', status ?? 'all'], `/payment-vouchers${status ? `?status=${status}` : ''}`,
 );
 
+export type PaymentVoucherListFilters = {
+  chip?: string;
+  q?: string;
+  from?: string;
+  to?: string;
+  paidFrom?: string[];
+  sort?: string;
+};
+
+const paymentVoucherListParams = (f: PaymentVoucherListFilters): URLSearchParams => {
+  const usp = new URLSearchParams();
+  if (f.chip && f.chip !== 'all') usp.set('chip', f.chip);
+  if (f.q && f.q.trim()) usp.set('q', f.q.trim());
+  if (f.from) usp.set('from', f.from);
+  if (f.to) usp.set('to', f.to);
+  if (f.paidFrom && f.paidFrom.length > 0) usp.set('paidFrom', JSON.stringify(f.paidFrom));
+  if (f.sort) usp.set('sort', f.sort);
+  return usp;
+};
+
+/* Server paging: sending `page` switches GET /payment-vouchers to one page + `total`; the unpaged usePaymentVouchers above stays for its other readers. */
+export const usePaymentVouchersPaged = (params: PaymentVoucherListFilters & { page: number; pageSize: number }) => {
+  const { page, pageSize, ...filters } = params;
+  const usp = paymentVoucherListParams(filters);
+  usp.set('page', String(page));
+  usp.set('pageSize', String(pageSize));
+  return useQuery({
+    queryKey: ['payment-vouchers', 'paged', page, pageSize, usp.toString()],
+    queryFn: ({ signal }) => authedFetch<{ paymentVouchers: PaymentVoucherRow[]; total: number; page: number; pageSize: number }>(`/payment-vouchers?${usp.toString()}`, { signal }),
+    placeholderData: (previous) => previous,
+    staleTime: 30_000,
+    retry: retryUnlessClientError,
+    retryDelay: 800,
+  });
+};
+
+/* Every voucher the list's filters match, for Export: the same filters as the page, no page. */
+export const fetchPaymentVouchersForExport = async (filters: PaymentVoucherListFilters): Promise<PaymentVoucherRow[]> => {
+  const usp = paymentVoucherListParams(filters);
+  usp.set('export', '1');
+  const body = await authedFetch<{ paymentVouchers: PaymentVoucherRow[]; truncated?: boolean }>(`/payment-vouchers?${usp.toString()}`);
+  if (body.truncated) throw new Error('Too many payment vouchers to export at once. Narrow the date range and export again.');
+  return body.paymentVouchers;
+};
+
 /* The Payment listing (ported from Houzs): the vouchers to pay, a line each, with what each is for, the departments and
    projects its lines are for, and the bank it pays into. Server: GET /payment-vouchers/listing (payment-vouchers-listing.ts). */
 export type PaymentListingStage = 'DRAFT' | 'PREPARED' | 'CHECKED' | 'POSTED' | 'CANCELLED';
