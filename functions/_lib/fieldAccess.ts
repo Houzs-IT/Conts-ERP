@@ -174,14 +174,14 @@ export async function followWorkerDetails(env: Env, userId: string | null, detai
 export async function followLogin(env: Env, userId: string, kind: FieldKind | null, details: FieldDetails & { isActive?: boolean; position?: string }): Promise<void> {
   const now = nowIso();
   if (details.position !== undefined) await followLoginPosition(env, userId, details.position);
-  for (const roster of ['cleaners', 'technicians'] as const) {
-    if (details.fullName !== undefined || details.phone !== undefined) {
-      await run(env, `UPDATE ${roster} SET full_name = COALESCE(?, full_name), phone = CASE WHEN ? THEN ? ELSE phone END, updated_at = ? WHERE user_id = ?`,
-        details.fullName ?? null, details.phone !== undefined, details.phone ?? null, now, userId);
-    }
-    if (details.isActive === false) {
-      await run(env, `UPDATE ${roster} SET is_active = 0, updated_at = ? WHERE user_id = ? AND is_active = 1`, now, userId);
-    }
+  if (details.fullName !== undefined || details.phone !== undefined) {
+    const detailArgs = [details.fullName ?? null, details.phone !== undefined, details.phone ?? null, now, userId];
+    await run(env, 'UPDATE cleaners SET full_name = COALESCE(?, full_name), phone = CASE WHEN ? THEN ? ELSE phone END, updated_at = ? WHERE user_id = ?', ...detailArgs);
+    await run(env, 'UPDATE technicians SET full_name = COALESCE(?, full_name), phone = CASE WHEN ? THEN ? ELSE phone END, updated_at = ? WHERE user_id = ?', ...detailArgs);
+  }
+  if (details.isActive === false) {
+    await run(env, 'UPDATE cleaners SET is_active = 0, updated_at = ? WHERE user_id = ? AND is_active = 1', now, userId);
+    await run(env, 'UPDATE technicians SET is_active = 0, updated_at = ? WHERE user_id = ? AND is_active = 1', now, userId);
   }
   if (details.fullName !== undefined) {
     await run(env, `UPDATE maintenance_issues SET vendor_name = ?, updated_at = ?
