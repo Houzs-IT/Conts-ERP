@@ -353,16 +353,14 @@ describe("paid by finance, and Charge owner", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
-  it("Save charges the whole payment on its unit, as O2; Owner pays all puts the whole of it back", async () => {
+  it("Save charges the whole payment on its unit, as O2, as it opens; there is no Owner pays all", async () => {
     answer = SPEND;
     fetched.length = 0;
     draw();
     const dialog = await openPayment("HPV-2611-083");
-    const amount = within(dialog).getByLabelText("Owner pays (RM), line 1") as HTMLInputElement;
-    fireEvent.change(amount, { target: { value: "10" } });
-    expect(figure(dialog, "Company bears")).toBe("RM 28.99");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Owner pays all (RM 38.99)" }));
-    expect(amount.value).toBe("38.99");
+    /* What it opens with is the whole payment, so the button that put it in is gone (chew: "拿掉"). */
+    expect(within(dialog).queryByRole("button", { name: /Owner pays all/ })).toBeNull();
+    expect(within(dialog).getByRole("button", { name: "Add a unit" })).toBeTruthy();
     expect(figure(dialog, "Owners pay")).toBe("RM 38.99");
     expect(figure(dialog, "Company bears")).toBe("RM 0.00");
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));

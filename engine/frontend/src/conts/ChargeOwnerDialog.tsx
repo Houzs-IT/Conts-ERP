@@ -7,7 +7,8 @@
 // The payment opens from its row with a double-click, laid out as a document: the payment, who pays, then what the
 // owners and the company bear ("做好看整齐，要可以双击点开"). Anyone who may not charge owners sees it without the editing.
 // A payment no owner is charged for yet opens with the whole of it on its own unit, as O2, the amount picked so a
-// figure typed replaces it ("那个amount 可以让他自动填吗，就是我点开时"); not when an owner pays the request back.
+// figure typed replaces it ("那个amount 可以让他自动填吗，就是我点开时"); not when an owner pays the request back. That
+// is what Owner pays all did, so the button is gone (chew: "拿掉").
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { Modal } from "../vendor/scm/components/Modal";
@@ -246,13 +247,10 @@ export function ChargeOwnerDialog({ row, may, whyNot, onClose, onSaved }: {
     firstAmount.current?.select();
   }, [row.charges.length]);
   const check = checkCharges(drafts, row.amountSen, paidBack);
-  const full = fmtSenPlain(row.amountSen);
 
   const edit = (next: (ds: Draft[]) => Draft[]) => { setTouched(true); setProblem(null); setDrafts(next); };
   const change = (key: number, part: Partial<Draft>) => edit((ds) => ds.map((d) => (d.key === key ? { ...d, ...part } : d)));
   const add = () => { edit((ds) => [...ds, { key: nextKey, unitId: null, amount: "", placement: "o2" }]); setNextKey((k) => k + 1); };
-  /* The whole payment on one owner ("直接fully cover by owner"): the first line's unit, else the payment's own. */
-  const ownerPaysAll = () => edit((ds) => [{ key: ds[0]?.key ?? 0, unitId: ds[0]?.unitId ?? ownUnit, amount: full, placement: ds[0]?.placement ?? "o2" }]);
   /* An amount typed as "400" reads "400.00" once the field is left. */
   const tidy = (d: Draft) => { const sen = senOf(d.amount); if (sen != null && fmtSenPlain(sen) !== d.amount) change(d.key, { amount: fmtSenPlain(sen) }); };
   const save = async (charges: Wanted[]) => {
@@ -309,10 +307,7 @@ export function ChargeOwnerDialog({ row, may, whyNot, onClose, onSaved }: {
       <section aria-label="Who pays" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
           <span style={{ fontWeight: 600, fontSize: "var(--fs-14)" }}>Who pays</span>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <Button type="button" variant="secondary" className="h-8 px-3" onClick={ownerPaysAll}>{`Owner pays all (RM ${full})`}</Button>
-            <Button type="button" variant="secondary" className="h-8 px-3" icon={<Plus size={14} strokeWidth={2} />} onClick={add}>Add a unit</Button>
-          </div>
+          <Button type="button" variant="secondary" className="h-8 px-3" icon={<Plus size={14} strokeWidth={2} />} onClick={add}>Add a unit</Button>
         </div>
         <div style={box}>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "var(--fs-13)" }}>
