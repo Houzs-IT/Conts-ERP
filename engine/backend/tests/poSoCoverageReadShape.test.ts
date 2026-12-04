@@ -290,6 +290,8 @@ describe('resolvePoSoCoveragePerSkuForPos — the answer, the cost and the overl
       mrp_category_lead_times: 1,
       mrp_supplier_category_lead_times: 1, // owner's per-supplier lead override, loaded beside the base
       production_order_materials: 1,      // raw materials of open production orders, as MRP demand
+      reno_beta_line_plans: 1,
+      reno_doc_lines: 1,
 
       /* 3, not 2, since fix/unbounded-in-list-chunking landed. The deliverable-
          remaining read of this table was previously unbounded at BOTH ends: no
@@ -301,7 +303,7 @@ describe('resolvePoSoCoveragePerSkuForPos — the answer, the cost and the overl
       delivery_orders: 2,                 // DO-lock headers + MRP committed shipments
       delivery_return_items: 1,
     });
-    expect(db.totalReads()).toBe(28); // +1: raw materials of production orders. +1: the per-supplier lead override, loaded beside the base. -2: MRP's delivered read skips the SO lines and headers
+    expect(db.totalReads()).toBe(30); // +1: raw materials of production orders. +1: the per-supplier lead override, loaded beside the base. -2: MRP's delivered read skips the SO lines and headers. +2: line plans and contract lines, read beside the demand instead of embedded in it
   });
 
   it('has the delivered ledger and the MRP engine in flight before the stored-origin chain validates its SOs', async () => {

@@ -243,8 +243,6 @@ export type DemandRow = {
     project_id?: number | null;
     sales_location: string | null;       // the SO's OWN warehouse of record (lib/so-warehouse.ts)
   } | null;
-  plan?: LinePlan | LinePlan[] | null;
-  contract?: EmbeddedContractLine[] | null;
 };
 
 type PoLineRow = {
@@ -355,6 +353,34 @@ async function ownerSuppliedGoods(sb: any, scoped: <Q>(q: Q) => Q, lines: Demand
     const p = products.get(l.item_code);
     return siteGroupOf(categoryGroupOf(p?.category ?? null), p?.sub_category) !== 'WORKS';
   }).map((l) => l.id));
+}
+
+type LinePlanRow = LinePlan & { so_item_id: string };
+type ContractLineRow = EmbeddedContractLine & { so_item_id: string };
+type ProjectLineSettings = { planOf: Map<string, LinePlan>; contractLineOf: Map<string, ContractLineSetting> };
+
+type LineSettingRows = { linePlans: LinePlanRow[]; contractLines: ContractLineRow[] };
+
+async function readLineSettingRows(sb: Parameters<typeof ownerSuppliedGoods>[0], scoped: <Q>(q: Q) => Q): Promise<LineSettingRows> {
+  const [linePlans, contractLines] = await Promise.all([
+    paginateAll<LinePlanRow>((from, to) =>
+      scoped(sb.from('reno_beta_line_plans').select('so_item_id, order_on, deliver_on, no_po, supplier_id')).order('so_item_id').range(from, to)),
+    paginateAhead<ContractLineRow>((from, to) =>
+      scoped(sb.from('reno_doc_lines').select('id, so_item_id, supplier_id, supply_by_owner').not('so_item_id', 'is', null)).order('id').range(from, to)),
+  ]);
+  const readError = linePlans.error ?? contractLines.error;
+  if (readError) throw new Error(`mrp_load_failed: ${readError.message}`);
+  return { linePlans: linePlans.data ?? [], contractLines: contractLines.data ?? [] };
+}
+
+function projectLineSettings(rows: LineSettingRows, projectLineIds: ReadonlySet<string>): ProjectLineSettings {
+  const planOf = new Map(rows.linePlans.filter((linePlan) => projectLineIds.has(linePlan.so_item_id)).map((linePlan) => [linePlan.so_item_id, linePlan] as const));
+  const contractLineOf = new Map<string, ContractLineSetting>();
+  const ownContractLines = rows.contractLines.filter((contractLine) => projectLineIds.has(contractLine.so_item_id));
+  for (const contractLine of ownContractLines.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
+    contractLineOf.set(contractLine.so_item_id, { so_item_id: contractLine.so_item_id, supplier_id: contractLine.supplier_id, supply_by_owner: contractLine.supply_by_owner });
+  }
+  return { planOf, contractLineOf };
 }
 
 export const saveMaterialWarehouse = (sb: any, materialId: string, warehouseId: string, companyId: number) =>
@@ -735,6 +761,7 @@ export async function computeMrp(
       const q = scoped(sb.from('inventory_balances').select('item_code, warehouse_id, variant_key, qty'));
       return q.order('item_code').order('warehouse_id').order('variant_key').order('company_id').range(from, to);
     }));
+  const lineSettingRowsProm = eager(readLineSettingRows(sb, scoped));
   const poRawProm = eager(paginateAll<PoLineRow>((from, to) => scoped(sb
     .from('purchase_order_items')
     .select(`
@@ -807,9 +834,7 @@ export async function computeMrp(
   // order); PAGED so the plan sees every open line, not the first 1000.
   const DEMAND_SELECT = `
       id, doc_no, item_code, description, item_group, variants, remark, qty, warehouse_id, line_delivery_date, line_delivery_date_overridden, line_no, created_at, cancelled, allocated_batch_no,
-      so:mfg_sales_orders!inner ( debtor_name, status, on_hold, so_date, customer_delivery_date, amended_delivery_date, processing_date, customer_state, sales_location, project_id ),
-      plan:reno_beta_line_plans ( order_on, deliver_on, no_po, supplier_id ),
-      contract:reno_doc_lines ( id, supplier_id, supply_by_owner )
+      so:mfg_sales_orders!inner ( debtor_name, status, on_hold, so_date, customer_delivery_date, amended_delivery_date, processing_date, customer_state, sales_location, project_id )
     `;
   /* FOCUS (PO-from-SO paging): a code with no stock row and no live PO line has nothing to allocate, so each of its lines
      is short by exactly what it still needs, whatever the other lines of that code do (a dedicated PO is keyed by the
@@ -891,21 +916,11 @@ export async function computeMrp(
      PO tab, scm.reno_beta_line_plans.deliver_on, else the order's) or a processing date (order_on), unless the PO tab
      marks it "No PO". A processing date alone stays undated: counted, and shown only under Show no-date. Orders with
      no project keep the rule above. */
-  const projectLines = demandOpen.filter((r) => r.so?.project_id != null);
-  const planOf = new Map(projectLines.flatMap((r) => {
-    const linePlan = Array.isArray(r.plan) ? r.plan[0] : r.plan;
-    return linePlan ? [[r.id, linePlan] as const] : [];
-  }));
-  opts.stepTimer?.lap('line-plans');
+  const projectLineIds = new Set(demandOpen.filter((r) => r.so?.project_id != null).map((r) => r.id));
   /* The contract line's own settings: its supplier is the planned one unless the PO tab names another, and goods the
      owner supplies are not bought (the rule raisePos follows, renovation-po-split.ts). */
-  const contractLineOf = new Map(projectLines.flatMap((r): Array<[string, ContractLineSetting]> => {
-    const latestContractLine = [...(r.contract ?? [])].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).at(-1);
-    return latestContractLine
-      ? [[r.id, { so_item_id: r.id, supplier_id: latestContractLine.supplier_id, supply_by_owner: latestContractLine.supply_by_owner }]]
-      : [];
-  }));
-  opts.stepTimer?.lap('contract-lines');
+  const { planOf, contractLineOf } = projectLineSettings((await lineSettingRowsProm)(), projectLineIds);
+  opts.stepTimer?.lap('line-plans');
   const ownerSuppliedProm = eager(ownerSuppliedGoods(sb, scoped, demandOpen, contractLineOf));
   const plannedSupplierIdOf = (soItemId: string): string | null => planOf.get(soItemId)?.supplier_id ?? contractLineOf.get(soItemId)?.supplier_id ?? null;
   const plannedIds = [...new Set(demandOpen.flatMap((r) => { const id = plannedSupplierIdOf(r.id); return id ? [id] : []; }))];
@@ -1258,7 +1273,6 @@ export async function computeMrp(
   /* A PO bought for a production order's material is that material's. In the pool an earlier line could take it, the
      material then read short, and the buy route refused because its quantity is already on a PO. */
   // A PO raised for a project order's line is that line's, never pooled supply for another order with the same SKU.
-  const projectLineIds = new Set(projectLines.map((d) => d.id));
   const dedicatedLineOf = (r: PoLineRow): string | null => {
     if (r.production_material_id) return r.production_material_id;
     if (r.so_item_id && projectLineIds.has(String(r.so_item_id))) return String(r.so_item_id);
