@@ -4,7 +4,8 @@
 // several units is split between them. The owners may pay more than the payment, a markup (chew: "这个我要可以markup",
 // migration 0444): the dialog shows it, and how much it is on top of the payment. Each charge says where it goes on the
 // owner's statement ("每笔让财务自己选"): O2, the owner's alone after the split (the default), or Add. ded., shared
-// before the split. Nothing is charged until Save.
+// before the split. The statement lists an O2 charge with what was paid for, and an Add. ded. only as "Additional
+// Deduction" ("O2可以list， deduction 不要detail"); the dialog says so. Nothing is charged until Save.
 // The payment opens from its row with a double-click, laid out as a document: the payment, who pays, then what the
 // owners and the company bear ("做好看整齐，要可以双击点开"). Anyone who may not charge owners sees it without the editing.
 // A payment no owner is charged for yet opens with the whole of it on its own unit, as O2, the amount picked so a
@@ -360,7 +361,7 @@ export function ChargeOwnerDialog({ row, may, whyNot, onClose, onSaved }: {
       </section>
       <Figures paymentSen={row.amountSen} ownersSen={check.totalSen} />
       <p style={note}>
-        {`O2 is the owner's alone, after the split; Add. ded. is shared, before the split. Each charge goes on the owner's statement for ${monthName(row.date.slice(0, 7))}, or on the next month not yet final or locked for that owner.`}
+        {`O2 is the owner's alone, after the split, and the statement lists what was paid for; Add. ded. is shared, before the split, and the statement shows only "Additional Deduction". Each charge goes on the owner's statement for ${monthName(row.date.slice(0, 7))}, or on the next month not yet final or locked for that owner.`}
       </p>
       {alert(problem ?? (touched ? check.problem : null))}
       <div style={footer}>

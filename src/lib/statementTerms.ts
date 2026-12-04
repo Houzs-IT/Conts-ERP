@@ -105,5 +105,8 @@ export function lineDetail(l: TermLine & { unitLabel?: string | null }): string 
   const term = lineTerm(l);
   if (d.toLowerCase().startsWith(`${term.toLowerCase()} · `)) d = d.slice(term.length + 3);
   if (!d || d.toLowerCase() === term.toLowerCase() || /^miscellaneous charges/i.test(d) || /^monthly rent$/i.test(d)) return null;
+  // A deduction whose own words are only its term (Charge owner's "Additional Deduction", 0444), deducted after its
+  // month: "Late bill", not the term twice.
+  if (d.toLowerCase() === `${term.toLowerCase()} (late bill)`) return 'Late bill';
   return d;
 }

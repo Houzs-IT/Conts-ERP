@@ -353,6 +353,9 @@ describe("paid by finance, and Charge owner", () => {
     expect(figure(dialog, "Owners pay")).toBe("RM 38.99");
     expect(figure(dialog, "Company bears")).toBe("RM 0.00");
     expect(dialog.textContent).toContain("statement for November 2026");
+    /* What the owner reads: O2 with what was paid for, Add. ded. without ("O2可以list， deduction 不要detail"). */
+    expect(dialog.textContent).toContain("the statement lists what was paid for");
+    expect(dialog.textContent).toContain('the statement shows only "Additional Deduction"');
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });

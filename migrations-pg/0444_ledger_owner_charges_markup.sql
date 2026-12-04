@@ -1,5 +1,7 @@
 -- 0444_ledger_owner_charges_markup: Charge owner may charge a payment's owners more than the payment, a markup (chew,
 -- 4 Dec 2026, on TC-API-2611-109, an aircon service of RM 160.00 whose owner was to pay RM 240.00: "这个我要可以markup").
+-- And an additional deduction it makes says only "Additional Deduction" on the owner's statement, not what was paid
+-- for ("O2可以list， deduction 不要detail").
 --
 -- 0440 charged a line's owners no more than the line, and refused the rest ("The owners are charged no more than the
 -- line"). That check goes: what finance types is what the owner is charged. Everything else stays as 0440 has it: only a
@@ -7,10 +9,17 @@
 -- whose owner already pays the payment request back; a unit with an owner; an amount above RM 0.00; and the take-backs
 -- on removal. The O2 charge or the deduction is the amount charged, as before.
 --
---   scm.ledger_owner_charge_trigger()   0440's, without the check on the line's total.
+-- What the owner reads: an O2 charge keeps 0440's words, what was paid for and the document ("Paid by the company,
+-- recovered from the owner: SERVICE CHARGE NOV26 (HPV-2611-082)"). A deduction's description is "Additional Deduction",
+-- the owner's report's own name for the row it goes in, so the owner portal shows no second line under it
+-- (statementTerms.ts lineDetail); its reference stays the document's number, for finance to find it. Deductions made
+-- before 0444 keep their words.
+--
+--   scm.ledger_owner_charge_trigger()   0440's, without the check on the line's total, and a deduction's description
+--                                       "Additional Deduction".
 --
 -- REVERSAL: apply 0440's scm.ledger_owner_charge_trigger() again (that function only). Charges made above their line
---   meanwhile stay; remove them in Charge owner if they must go.
+--   meanwhile stay; remove them in Charge owner if they must go. Deductions made meanwhile keep "Additional Deduction".
 --
 -- APPLY: production through the GitHub workflow "Apply migrations to production" with only=0444, dry run first.
 
@@ -126,7 +135,7 @@ begin
     v_day := pos.owner_charge_day(new.unit_id, v_owner, 'additional', ln.entry_date);
     insert into pos.expenses (id, unit_id, category, description, amount, currency, incurred_on, reference, charge_to,
                               created_by, created_at, deduct_month, rolled)
-    values (v_id, new.unit_id, 'maintenance', left(format('%s (%s)', v_what, ln.source_doc_no), 300), new.amount_sen::integer,
+    values (v_id, new.unit_id, 'maintenance', 'Additional Deduction', new.amount_sen::integer,
             'MYR', to_char(ln.entry_date, 'YYYY-MM-DD'), ln.source_doc_no, 'owner', v_by, v_stamp, substr(v_day, 1, 7),
             substr(v_day, 1, 7) <> to_char(ln.entry_date, 'YYYY-MM'));
     new.expense_id := v_id;
