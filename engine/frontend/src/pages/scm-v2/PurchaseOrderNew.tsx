@@ -21,7 +21,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 // HOUZS VENDOR — Link lives on 'react-router-dom' in react-router v6 (the
 // version Houzs ships). Only the import specifier changed.
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Save, Trash2, X, ArrowRightLeft, Plus, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Package } from 'lucide-react';
+import { Save, X, ArrowRightLeft, Plus, ChevronsDownUp, ChevronsUpDown, Package } from 'lucide-react';
 import { PackagePickerDialog } from '../renovation/renovationPackagePick';
 import { expandPackage, type ExpandedPackage, type PackageHit } from '../../lib/renovation/renovationPackagesApi';
 import { describePackageItems, groupPackageLinesByMainSupplier, packageLinesForSupplier, type PackageSupplierGroup } from './poPackageLines';
@@ -66,6 +66,7 @@ import { MoneyInput } from '../../vendor/scm/components/MoneyInput';
 import { NumberInput } from '../../vendor/scm/components/NumberInput';
 import { DiscountInput } from '../../vendor/scm/components/DiscountInput';
 import { SpecialOrders } from '../../vendor/scm/components/SpecialOrders';
+import { PO_LINE_CONTROL, PO_LINE_IDENTITY_GRID, PO_LINE_PRICING_GRID, PoLineCardBody, PoLineCardFrame, PoLineCategoryBadge, PoLineField, PoLineFieldLabel, PoLineHeader, PoLineRemoveButton } from '../../vendor/scm/components/PoLineCardShell';
 import { specialOrderSurface } from '../../vendor/scm/lib/special-order-surface';
 import { ActionResultDialog } from '../../vendor/scm/components/ActionResultDialog';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
@@ -1288,156 +1289,53 @@ export const PurchaseOrderNew = () => {
               pickedSpecialCount: 0,
             });
 
-            const removeButton = (
-              <button
-                type="button"
-                onClick={() => dropLine(l.rid)}
-                title="Remove line"
-                aria-label={`Remove line ${idx + 1}`}
-                style={{
-                  background: 'transparent',
-                  border: 'none',
-                  cursor: 'pointer',
-                  color: 'var(--c-festive-b, var(--c-festive-b))',
-                  minWidth: 44,
-                  minHeight: 44,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <Trash2 {...ICON} />
-              </button>
-            );
-
-            if (collapsedRids.has(l.rid)) {
-              return (
-                <div
-                  key={l.rid}
-                  className="flex items-center gap-1 rounded-[var(--radius-lg)] border border-[var(--line)] bg-[var(--c-paper)] pl-1"
-                >
-                  <button
-                    type="button"
-                    onClick={() => toggleLineCollapsed(l.rid)}
-                    aria-expanded={false}
-                    aria-label={`Line ${idx + 1}, ${l.itemCode || 'no item'}. Expand to edit`}
-                    className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-3 bg-transparent py-2 pl-2 text-left"
-                  >
-                    <ChevronRight {...SM_ICON} aria-hidden className="shrink-0 text-[color:var(--fg-muted)]" />
-                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <span className="flex min-w-0 items-baseline gap-2">
-                        <span className="shrink-0 text-[length:var(--fs-12)] font-bold text-[color:var(--fg-muted)]">#{idx + 1}</span>
-                        <span className="truncate text-[length:var(--fs-13)] font-semibold" style={{ fontFamily: 'var(--font-mono)' }}>
-                          {l.itemCode || 'No item'}
-                        </span>
-                      </span>
-                      <span className="truncate text-[length:var(--fs-12)] text-[color:var(--fg-muted)]">
-                        {l.materialName || 'No description'}
-                      </span>
-                      {l.soSourceLabel && (
-                        <span className="truncate text-[length:var(--fs-12)] font-semibold text-[color:var(--fg-muted)]">
-                          {l.soSourceLabel}
-                        </span>
-                      )}
-                    </span>
-                    <span className="flex shrink-0 flex-col items-end gap-0.5">
-                      <span className={styles.previewPrice}>{fmtRm(lineTotalSen, currency)}</span>
-                      <span className="text-[length:var(--fs-12)] tabular-nums text-[color:var(--fg-muted)]">Qty {l.qty}</span>
-                    </span>
-                  </button>
-                  {removeButton}
-                </div>
-              );
-            }
+            const isLineCollapsed = collapsedRids.has(l.rid);
 
             return (
-              <div
+              <PoLineCardFrame
                 key={l.rid}
-                style={{
-                  background: 'var(--c-paper)',
-                  border: '1px solid var(--line)',
-                  borderRadius: 'var(--radius-lg)',
-                  padding: 'var(--space-4)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 'var(--space-3)',
-                }}
+                header={
+                  <PoLineHeader
+                    lineNumber={idx + 1}
+                    isCollapsed={isLineCollapsed}
+                    onToggleCollapsed={() => toggleLineCollapsed(l.rid)}
+                    badges={l.category ? <PoLineCategoryBadge label={categoryLabel} /> : null}
+                    summary={{
+                      itemCode: l.itemCode,
+                      description: l.materialName,
+                      qty: l.qty,
+                      unitPriceLabel: fmtRm(l.unitPriceSen, currency),
+                    }}
+                    totalLabel={fmtRm(lineTotalSen, currency)}
+                    removeButton={<PoLineRemoveButton lineNumber={idx + 1} onRemove={() => dropLine(l.rid)} />}
+                  />
+                }
               >
-                {/* Card header — Line N · category badge · line total · remove */}
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--space-3)' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
-                    <button
-                      type="button"
-                      onClick={() => toggleLineCollapsed(l.rid)}
-                      aria-expanded
-                      aria-label={`Collapse line ${idx + 1}`}
-                      className="-ml-2 inline-flex min-h-11 cursor-pointer items-center gap-2 bg-transparent px-2"
-                      style={{
-                        fontFamily: 'var(--font-button)',
-                        fontSize: 'var(--fs-12)',
-                        fontWeight: 700,
-                        letterSpacing: '0.10em',
-                        color: 'var(--fg-muted)',
-                      }}
-                    >
-                      <ChevronDown {...SM_ICON} aria-hidden />
-                      LINE {idx + 1}
-                    </button>
-                    {l.category && (
-                      <span style={{
-                        fontFamily: 'var(--font-button)',
-                        fontSize: 'var(--fs-11)',
-                        fontWeight: 700,
-                        letterSpacing: '0.10em',
-                        padding: '2px 8px',
-                        borderRadius: 'var(--radius-pill)',
-                        background: 'rgba(166, 71, 30, 0.12)',
-                        color: 'var(--c-burnt)',
-                      }}>
-                        {categoryLabel}
-                      </span>
-                    )}
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
-                    <span className={styles.previewPrice}>{fmtRm(lineTotalSen, currency)}</span>
-                    {removeButton}
-                  </div>
-                </div>
                 {l.soSourceLabel && (
-                  <div className="-mt-2 text-[length:var(--fs-12)] font-semibold text-[color:var(--fg-muted)]">
+                  <div className={`truncate px-3 pt-2 text-xs font-semibold text-ink-muted ${isLineCollapsed ? 'pb-2' : ''}`}>
                     {l.soSourceLabel}
                   </div>
                 )}
-
-                {/* Identity row — Internal code + Supplier SKU side by side */}
-                <div className={styles.formGrid2}>
-                  <div className={styles.field}>
-                    <span className={styles.fieldLabel}>Item Code (Internal)</span>
+                {!isLineCollapsed && (
+                <PoLineCardBody>
+                <div className={PO_LINE_IDENTITY_GRID}>
+                  <div className="flex min-w-0 flex-col gap-1 lg:col-span-3">
+                    <PoLineFieldLabel>Item Code</PoLineFieldLabel>
                     <button
                       type="button"
                       onClick={() => setItemPicker({ mode: 'replace', rid: l.rid })}
                       disabled={allSkus.isLoading}
                       aria-label={`Line ${idx + 1} item code: ${l.itemCode || 'none'}. Change item`}
-                      className={`${styles.fieldInput} field-trigger`}
-                      style={{
-                        fontFamily: 'var(--font-mono)', display: 'flex', alignItems: 'center',
-                        justifyContent: 'space-between', gap: 'var(--space-2)', cursor: 'pointer', textAlign: 'left',
-                      }}
+                      className={`${styles.fieldInput} field-trigger ${PO_LINE_CONTROL} flex cursor-pointer items-center justify-between gap-2 text-left`}
+                      style={{ fontFamily: 'var(--font-mono)' }}
                     >
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: l.itemCode ? undefined : 'var(--fg-muted)' }}>
+                      <span className={`truncate ${l.itemCode ? '' : 'text-ink-muted'}`}>
                         {l.itemCode || 'Pick an item…'}
                       </span>
-                      <ArrowRightLeft {...ICON} aria-hidden />
+                      <ArrowRightLeft {...SM_ICON} aria-hidden className="shrink-0" />
                     </button>
                   </div>
-                  <label className={styles.field}>
-                    <span className={styles.fieldLabel}>Supplier SKU</span>
-                    {/* PR #134 — Bi-directional picker: typing/picking a
-                        supplier_sku reverse-fills the matching binding's
-                        internal itemCode + name + price (same as
-                        picking from the Item Code side). Commander: "怎么
-                        不能选 Supplier Code 呢". Requires supplier picked
-                        first (we only know which bindings to search). */}
+                  <PoLineField label="Supplier SKU" className="lg:col-span-3">
                     <input
                       type="text"
                       list={`supplier-skus-${l.rid}`}
@@ -1458,7 +1356,7 @@ export const PurchaseOrderNew = () => {
                       placeholder={supplierId
                         ? 'Type or pick supplier’s code…'
                         : 'Pick a supplier first to enable picker'}
-                      className={styles.fieldInput}
+                      className={`${styles.fieldInput} ${PO_LINE_CONTROL}`}
                       style={{ fontFamily: 'var(--font-mono)' }}
                     />
                     <datalist id={`supplier-skus-${l.rid}`}>
@@ -1468,34 +1366,17 @@ export const PurchaseOrderNew = () => {
                         </option>
                       ))}
                     </datalist>
-                  </label>
+                  </PoLineField>
+                  <PoLineField label="Description" className="sm:col-span-2 lg:col-span-6">
+                    <input
+                      type="text"
+                      value={l.materialName}
+                      onChange={(e) => setLine(l.rid, { materialName: e.target.value })}
+                      placeholder="(auto-filled if bound — editable for one-off purchases)"
+                      className={`${styles.fieldInput} ${PO_LINE_CONTROL}`}
+                    />
+                  </PoLineField>
                 </div>
-
-                {/* Description — full width */}
-                <label className={styles.field}>
-                  <span className={styles.fieldLabel}>Description</span>
-                  <input
-                    type="text"
-                    value={l.materialName}
-                    onChange={(e) => setLine(l.rid, { materialName: e.target.value })}
-                    placeholder="(auto-filled if bound — editable for one-off purchases)"
-                    className={styles.fieldInput}
-                  />
-                </label>
-
-                {/* Remarks — full width. Same box PoLineCard renders on Edit,
-                    so a note typed on Create survives into the edit view rather
-                    than appearing only after someone re-opens the line. */}
-                <label className={styles.field}>
-                  <span className={styles.fieldLabel}>Remarks</span>
-                  <input
-                    type="text"
-                    value={l.notes ?? ''}
-                    onChange={(e) => setLine(l.rid, { notes: e.target.value })}
-                    placeholder="Type remarks…"
-                    className={styles.fieldInput}
-                  />
-                </label>
 
                 {/* Per-category variant editor (PR #126 logic, PR #129 card layout) */}
                 {specialSurface.block && (
@@ -1685,69 +1566,70 @@ export const PurchaseOrderNew = () => {
                   </div>
                 )}
 
-                {/* Pricing row — Qty · Unit Price · Discount · Delivery · Ship-to */}
-                <div className={styles.formGrid4} style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))' }}>
-                  <label className={styles.field}>
-                    <span className={styles.fieldLabel}>Qty</span>
+                <div className={PO_LINE_PRICING_GRID}>
+                  <PoLineField label="Qty" className="lg:col-span-1">
                     <NumberInput
                       value={l.qty}
                       sign="unsigned"
                       decimal={false}
                       onValueChange={(n) => setLine(l.rid, { qty: n ?? 0 })}
-                      className={styles.fieldInput}
+                      className={`${styles.fieldInput} ${PO_LINE_CONTROL} tabular-nums`}
                       style={{ textAlign: 'right' }}
                     />
-                  </label>
-                  <label className={styles.field}>
-                    <span className={styles.fieldLabel}>Unit Price ({currency})</span>
-                    {/* MoneyInput — free typing, no mid-keystroke reformat
-                        (Commander "500→5" fix). Phase 3 — manual edit wins:
-                        flag priceTouched so supplier-price auto-fill stops
-                        overwriting this line. */}
+                  </PoLineField>
+                  <PoLineField label={`Unit Price (${currency})`} className="lg:col-span-2">
                     <MoneyInput
                       bare
                       valueSen={l.unitPriceSen}
                       onCommit={(sen) => setLine(l.rid, { unitPriceSen: sen ?? 0, priceTouched: true })}
-                      inputClassName={styles.fieldInput}
+                      inputClassName={`${styles.fieldInput} ${PO_LINE_CONTROL} tabular-nums`}
                       selectOnFocus
                     />
-                  </label>
-                  <label className={styles.field}>
-                    <span className={styles.fieldLabel}>Discount ({currency})</span>
+                  </PoLineField>
+                  <PoLineField label={`Discount (${currency})`} className="lg:col-span-2">
                     <DiscountInput
                       bare
                       valueSen={l.discountSen ?? 0}
                       baseSen={l.qty * l.unitPriceSen}
                       onCommit={(sen) => setLine(l.rid, { discountSen: sen ?? 0 })}
-                      inputClassName={styles.fieldInput}
+                      inputClassName={`${styles.fieldInput} ${PO_LINE_CONTROL} tabular-nums`}
                       selectOnFocus
                       currency={currency}
                     />
-                  </label>
-                  <label className={styles.field}>
-                    <span className={styles.fieldLabel}>Delivery Date</span>
+                  </PoLineField>
+                  <PoLineField label="Delivery Date" className="lg:col-span-2">
                     <DateField
                       fullWidth
                       value={l.deliveryDate ?? ''}
                       onChange={(iso) => setLine(l.rid, { deliveryDate: iso })}
-                      className={styles.fieldInput}
+                      className={`${styles.fieldInput} ${PO_LINE_CONTROL}`}
                     />
-                  </label>
-                  <label className={styles.field}>
-                    <span className={styles.fieldLabel}>Ship-to Location</span>
+                  </PoLineField>
+                  <PoLineField label="Ship-to" className="col-span-2 lg:col-span-3">
                     <select
                       value={l.warehouseId ?? ''}
                       onChange={(e) => setLine(l.rid, { warehouseId: e.target.value })}
-                      className={styles.fieldInput}
+                      className={`${styles.fieldInput} ${PO_LINE_CONTROL}`}
                     >
                       <option value="">— Inherit Purchase Location —</option>
                       {sortByText(warehouses.data ?? []).map((w) => (
                         <option key={w.id} value={w.id}>{w.code}</option>
                       ))}
                     </select>
-                  </label>
+                  </PoLineField>
+                  <PoLineField label="Remarks" className="col-span-2 lg:col-span-2">
+                    <input
+                      type="text"
+                      value={l.notes ?? ''}
+                      onChange={(e) => setLine(l.rid, { notes: e.target.value })}
+                      placeholder="Type remarks…"
+                      className={`${styles.fieldInput} ${PO_LINE_CONTROL}`}
+                    />
+                  </PoLineField>
                 </div>
-              </div>
+                </PoLineCardBody>
+                )}
+              </PoLineCardFrame>
             );
           })}
 
