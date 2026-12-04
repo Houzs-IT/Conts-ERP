@@ -824,7 +824,7 @@ export function PurchaseReturnsListV2() {
           </div>
         </div>
 
-        <div className="hidden md:block">
+        <div className="hidden md:contents">
           <PageHeader
             eyebrow="Procurement"
             title="Purchase returns"
