@@ -114,6 +114,9 @@ export const ENGINE_PATH: Record<string, string> = {
   '/accounting/credit-notes': '/scm/credit-notes',
   '/mail': '/mail-center',
   '/mail/mailboxes': '/team?tab=mail2',
+  // Maintenance spend opens from Maintenance's Spend button too, the menu staying on Maintenance (chew, 4 Dec 2026:
+  // put it on Maintenance). Before the ledger's addresses, so the screen opened from elsewhere sits under Finance.
+  '/operations/maintenance/spend': '/scm/maintenance-spend',
   ...ledgerPaths('/finance'),
   ...ledgerPaths('/supply/finance'),
 };

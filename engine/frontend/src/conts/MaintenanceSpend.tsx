@@ -62,7 +62,7 @@ export function MaintenanceSpend() {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16, maxWidth: 1280 }}>
       <PageHeader
-        eyebrow="Finance"
+        eyebrow="Maintenance"
         title="Maintenance spend"
         description={`${monthName(month)}. What staff spent on maintenance, one line per receipt line, by the day on the receipt. Amounts in RM.`}
         actions={(

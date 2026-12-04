@@ -390,7 +390,7 @@ export function areaOfPath(path: string): string | null {
     const child = it.children?.find(c => c.path === path);
     if (child) return areaOfChild(it, child);
   }
-  return SUPPLY_OFF_MENU[path]?.[2] ?? null;
+  return SUPPLY_OFF_MENU[path]?.[2] ?? RENTAL_OFF_MENU[path]?.area ?? null;
 }
 
 /** Whether a screen is closed to this person: No access on its area, or a Full-only screen below Full. */
@@ -509,8 +509,12 @@ const SUB_PAGES: [RegExp, string][] = [
 /** A menu group's name in a sentence ("Operations"); an acronym stays as it is ("HR", not "Hr"). */
 export const groupName = (label: string): string => label === 'HR' ? label : label.charAt(0) + label.slice(1).toLowerCase();
 
-/** Rental screens reached from another screen rather than the menu: their breadcrumb, instead of "Home". */
-const RENTAL_OFF_MENU: Record<string, { group: string; item: string; page?: string }> = {
+/** Rental screens reached from another screen rather than the menu: their breadcrumb, instead of "Home", and the
+ *  permission area that decides who opens them (areaOfPath), when it is not the menu entry's. */
+const RENTAL_OFF_MENU: Record<string, { group: string; item: string; page?: string; area?: string }> = {
+  // Maintenance spend, from Maintenance's Spend button (chew, 4 Dec 2026): the engine's ledger screen (scmEngine.ts
+  // ENGINE_PATH), so Ledger decides who opens it, as under Finance > Reports.
+  '/operations/maintenance/spend': { group: 'Operations', item: 'Maintenance', page: 'Spend', area: 'ledger' },
 };
 
 /** Breadcrumbs: group, menu entry and, on a record or sub-page, the page itself. */
@@ -523,7 +527,7 @@ export function findNav(path: string): { group: string; item: string; label: str
   const off = SUPPLY_OFF_MENU[path];
   if (off) return { group: off[0], item: off[1], label: off[1] };
   const rental = RENTAL_OFF_MENU[path];
-  if (rental) return { ...rental, label: rental.item };
+  if (rental) return { group: rental.group, item: rental.item, label: rental.item, ...(rental.page ? { page: rental.page } : {}) };
   const sub = SUB_PAGES.find(([re]) => re.test(path));
   const parent = path.replace(/\/[^/]+$/, '');
   if (parent && parent !== path) {

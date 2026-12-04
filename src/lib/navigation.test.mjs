@@ -42,3 +42,20 @@ test('one-side screens still switch the sidebar to their side', () => {
   assert.equal(workspaceOf('/properties/units'), 'rental');
   assert.equal(workspaceOf('/sales/orders'), 'supply');
 });
+
+const { areaOfPath, screenClosed, findNav } = await import('./navigation.ts');
+const { ENGINE_PATH, menuPathFor } = await import('./scmEngine.ts');
+
+test('Maintenance spend opens from Maintenance: Ledger decides who opens it, the menu stays on Maintenance', () => {
+  // chew, 4 Dec 2026: the list belongs on Maintenance. It is the engine's ledger screen, as under Finance > Reports.
+  const path = '/operations/maintenance/spend';
+  assert.equal(ENGINE_PATH[path], '/scm/maintenance-spend');
+  assert.equal(areaOfPath(path), 'ledger');
+  assert.equal(screenClosed(path, { maintenance: 'full', finance: 'full', ledger: 'none' }), true);
+  assert.equal(screenClosed(path, { maintenance: 'view', finance: 'view', ledger: 'view' }), false);
+  assert.equal(workspaceOf(path), 'rental');
+  assert.deepEqual(findNav(path), { group: 'Operations', item: 'Maintenance', label: 'Maintenance', page: 'Spend' });
+  // Opened from Maintenance it stays there; opened from Finance it is Finance's own screen.
+  assert.equal(menuPathFor('/scm/maintenance-spend', path), path);
+  assert.equal(menuPathFor('/scm/maintenance-spend', '/finance/cleaning-pnl'), '/finance/maintenance-spend');
+});
