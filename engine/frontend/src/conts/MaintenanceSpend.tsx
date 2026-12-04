@@ -7,18 +7,22 @@
 // In Finance's table (chew: "你可以套用finance 的table"). The job opens in Property OS ("从这里我也要可以点开task"), where
 // its owner charge is set: Who pays, the amount and the billing date, then Mark done ("点开job 就是放charge回owner多少").
 // A line with no job can be put on one of its unit's jobs here ("就放在到时让他们选job").
+// A line opens with a double-click ("这个staffclaim 也要可以双击点开"): the line, its receipt's photos, its job, and what
+// the owner pays and why, in whole sentences. A line with no job can be put on its job there as well.
 // A second tab, Paid by finance: what finance paid itself on 650-0120, where finance charges the owners ("2. 我这边直接做
 // 付款的", "那边他们会计算要 charge 多少，或者说直接fully cover by owner"; ChargeOwnerDialog.tsx). A tab of its own, not
 // under the claims ("在这边做tab， 别做在claim 表下面"). One line a payment, with a word for where it stands with the
 // owners; a double-click opens it, where the owners are charged ("做好看整齐，要可以双击点开").
-import { useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useState, type CSSProperties, type MouseEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PageHeader } from "../components/Layout";
+import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
 import { StatCard } from "../components/StatCard";
 import { DataTable, type Column } from "../components/DataTable";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 import { useChoice } from "../vendor/scm/components/ChoiceDialog";
+import { Modal } from "../vendor/scm/components/Modal";
 import { fmtSenPlain } from "../vendor/shared/format";
 import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
 import {
@@ -106,6 +110,37 @@ export function ownerPays(r: SpendRow, jobsToChoose = 0): { sen: number | null; 
   return { sen: null, why: r.canChooseJob && jobsToChoose > 0 ? "Choose the job first" : "No job" };
 }
 
+/** Who pays a job, as a sentence names it. */
+const PAYER_NAMED: Record<string, string> = { owner: "the owner", the_conts: "the company", guest_deposit: "the guest's deposit", warranty: "the warranty" };
+
+/** What the owner pays for a line and why, in whole sentences, for the line's dialog: the cases of ownerPays. */
+export function ownerPaysInFull(r: SpendRow, jobsToChoose = 0): string {
+  if (r.jobId) {
+    const j = r.jobCharge;
+    if (!j) return "What the owner pays is set in the job, in Maintenance.";
+    if (j.ownerChargedSen) {
+      return `The owner is charged RM ${fmtSenPlain(j.ownerChargedSen)} through the job${j.billingDate ? `, billed ${j.billingDate}` : ""}. `
+        + "This receipt is part of the job's cost, so it is not charged on its own.";
+    }
+    const payer = j.chargeTo && j.chargeTo !== "owner" ? PAYER_NAMED[j.chargeTo] ?? j.chargeTo : null;
+    if (j.stage === "done") return payer ? `Nothing: the job is Done, and ${payer} pays.` : "Nothing: the job was marked Done with no charge to the owner.";
+    const now = j.stage === "repaired" ? "the repair is finished but the job is not Done yet" : "the job is still open";
+    if (payer) return `Nothing so far: the job says ${payer} pays, and ${now}.`;
+    const quote = j.quoteSen != null ? ` The job's quote is RM ${fmtSenPlain(j.quoteSen)}.` : "";
+    return `Not yet: ${now}, and the owner is charged through the job only once it is marked Done.${quote} `
+      + "Set Who pays and the amount in the job, then mark it Done.";
+  }
+  if (r.recovery) {
+    return `The owner pays RM ${fmtSenPlain(r.recovery.amountSen)} back on the claim, as finance set it in Petty cash, `
+      + (r.recovery.charged ? "and it is charged." : "charged once the claim is checked.");
+  }
+  if (r.canChooseJob && jobsToChoose > 0) return "Not yet: choose the job first, and the owner is then charged through the job.";
+  return "Nothing: this line is on no job, and its claim has no owner recovery for it.";
+}
+
+/** A control in a row keeps its own double-click: it does not also open the line. */
+const keepInRow = (e: MouseEvent) => e.stopPropagation();
+
 function JobCell({ r, choices, mayChoose, onChoose, busy }: {
   r: SpendRow; choices: JobChoice[]; mayChoose: boolean; onChoose: (r: SpendRow) => void; busy: boolean;
 }) {
@@ -115,7 +150,10 @@ function JobCell({ r, choices, mayChoose, onChoose, busy }: {
     return (
       <span style={stack}>
         {CONTS_EMBEDDED
-          ? <button type="button" style={linkButton} title="Open the job in Maintenance" onClick={(e) => { e.stopPropagation(); openInPropertyOs(jobPath(r.jobId!)); }}>{title}</button>
+          ? (
+            <button type="button" style={linkButton} title="Open the job in Maintenance" onDoubleClick={keepInRow}
+              onClick={(e) => { e.stopPropagation(); openInPropertyOs(jobPath(r.jobId!)); }}>{title}</button>
+          )
           : <span>{title}</span>}
         {stage && <span style={small}>{stage}</span>}
       </span>
@@ -125,10 +163,129 @@ function JobCell({ r, choices, mayChoose, onChoose, busy }: {
     <span style={stack}>
       <span style={{ color: MUTED }}>No job named</span>
       {r.canChooseJob && mayChoose && choices.length > 0 && (
-        <button type="button" style={{ ...button, fontSize: "var(--fs-12)" }} disabled={busy} onClick={(e) => { e.stopPropagation(); onChoose(r); }}>Choose job</button>
+        <button type="button" style={{ ...button, fontSize: "var(--fs-12)" }} disabled={busy} onDoubleClick={keepInRow}
+          onClick={(e) => { e.stopPropagation(); onChoose(r); }}>Choose job</button>
       )}
       {r.canChooseJob && choices.length === 0 && <span style={small}>No repair job on this unit</span>}
     </span>
+  );
+}
+
+/** A receipt's status as a badge: done with, rejected, or still with finance (neutral). */
+const RECEIPT_TONE: Record<string, "success" | "error"> = { CHECKED: "success", TOPPED_UP: "success", PAID_BACK: "success", REPAID: "success", REJECTED: "error" };
+/** A job's stage as a badge. */
+const STAGE_TONE: Record<JobStage, "neutral" | "accent" | "success"> = { open: "neutral", repaired: "accent", done: "success" };
+
+const box: CSSProperties = { border: "1px solid var(--line)", borderRadius: 10 };
+const panel: CSSProperties = { ...box, background: "var(--c-paper)", padding: "12px 16px", display: "flex", flexDirection: "column", gap: 12 };
+const boxRow: CSSProperties = { ...box, padding: "10px 16px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" };
+const part: CSSProperties = { display: "flex", flexDirection: "column", gap: 8 };
+const partHead: CSSProperties = { fontWeight: 600, fontSize: "var(--fs-14)" };
+const sentence: CSSProperties = { margin: 0, fontSize: "var(--fs-13)", lineHeight: 1.5 };
+const clip: CSSProperties = { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
+const footer: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: 8, borderTop: "1px solid var(--line)", paddingTop: 12 };
+
+/** Why a line has no job, and what can be done about it, in the line's dialog. */
+function noJobWhy(r: SpendRow, jobsToChoose: number, mayChoose: boolean): string {
+  if (r.canChooseJob && jobsToChoose > 0) {
+    return mayChoose
+      ? `No job named. Choose one of ${r.unitLabel ?? "the unit"}'s jobs: its cost then counts on the job, and the owner is charged through the job.`
+      : "No job named. Choosing its job needs the right to write payment vouchers.";
+  }
+  if (r.canChooseJob) return "No repair job on this unit.";
+  if (r.recovery) return "No job named. The owner pays it back on the claim instead, so it is not put on a job.";
+  if (!r.unitId) return "No job named, and the line names no unit.";
+  return "No job named.";
+}
+
+/** A receipt line, opened from its row with a double-click ("这个staffclaim 也要可以双击点开"), laid out as the payment
+ *  is on Paid by finance: the line and its receipt's photos, its job, then what the owner pays and why. `onChoose` puts
+ *  a line with no job on one of its unit's jobs, and says what went wrong, if anything. */
+function SpendLineDialog({ r, choices, mayChoose, busy, onChoose, onClose }: {
+  r: SpendRow; choices: JobChoice[]; mayChoose: boolean; busy: boolean;
+  onChoose: (r: SpendRow, say: (problem: string | null) => void) => Promise<void>; onClose: () => void;
+}) {
+  const [problem, setProblem] = useState<string | null>(null);
+  /* While its job is being chosen, Esc leaves this dialog be: the choice box is not on the Esc stack, so Esc would close
+     this dialog under it. */
+  const [choosing, setChoosing] = useState(false);
+  const pick = async () => {
+    setChoosing(true);
+    try { await onChoose(r, setProblem); } finally { setChoosing(false); }
+  };
+  const owner = ownerPays(r, choices.length);
+  const facts: Array<[string, string]> = [["Date", r.spendDate], ["Unit", r.unitLabel ?? "—"], ["Shop", r.shop ?? "—"], ["Handed in by", r.handedInBy || "—"]];
+  const title = (
+    <span>
+      {r.receiptNo}
+      <span style={{ marginLeft: 10, fontWeight: 400, fontSize: "var(--fs-12)", color: MUTED }}>Staff claim</span>
+    </span>
+  );
+  return (
+    <Modal title={title} onClose={() => { if (!choosing) onClose(); }} width="min(680px, 100%)" ariaLabel="Receipt line">
+      <section aria-label="Line" style={panel}>
+        <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 16 }}>
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 6, minWidth: 0 }}>
+            <span style={{ fontWeight: 600, fontSize: "var(--fs-14)", lineHeight: 1.35 }}>{r.what ?? "Receipt line"}</span>
+            <Badge tone={RECEIPT_TONE[r.status] ?? "neutral"} size="sm" caseless>{statusLabel(r.status)}</Badge>
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 2 }}>
+            <span className={styles.fieldLabel}>Amount</span>
+            <span style={{ ...num, fontWeight: 700, fontSize: "var(--fs-18)" }}>{`RM ${fmtSenPlain(r.amountSen)}`}</span>
+          </div>
+        </div>
+        {/* Each as wide as it needs, so a unit is never cut short; a long shop name is, and shows whole on hover. */}
+        <dl style={{ display: "flex", flexWrap: "wrap", gap: "8px 32px", margin: 0 }}>
+          {facts.map(([k, v]) => (
+            <div key={k} style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0, maxWidth: k === "Shop" ? 280 : "100%" }}>
+              <dt className={styles.fieldLabel}>{k}</dt>
+              <dd title={v} style={{ ...clip, margin: 0, fontSize: "var(--fs-13)" }}>{v}</dd>
+            </div>
+          ))}
+        </dl>
+        <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
+          <span className={styles.fieldLabel}>Receipt photos</span>
+          {r.files.length > 0
+            ? <FileButtons files={r.files} open={(fid, mime) => financeReceiptFileUrl(r.receiptId, fid, mime)} />
+            : <span style={{ ...sentence, color: MUTED }}>No photo or file came with this receipt.</span>}
+        </div>
+      </section>
+
+      <section aria-label="Job" style={part}>
+        <span style={partHead}>Job</span>
+        {r.jobId ? (
+          <div style={boxRow}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", minWidth: 0 }}>
+              <span style={{ fontWeight: 600, fontSize: "var(--fs-13)" }}>{r.jobTitle ?? "A job no longer listed"}</span>
+              {r.jobCharge && <Badge tone={STAGE_TONE[r.jobCharge.stage]} size="sm" caseless>{STAGE[r.jobCharge.stage]}</Badge>}
+            </div>
+            {CONTS_EMBEDDED && (
+              <Button type="button" variant="secondary" className="h-8 px-3" onClick={() => openInPropertyOs(jobPath(r.jobId!))}>
+                Open the job in Maintenance
+              </Button>
+            )}
+          </div>
+        ) : (
+          <div style={boxRow}>
+            <p style={{ ...sentence, flex: "1 1 280px" }}>{noJobWhy(r, choices.length, mayChoose)}</p>
+            {r.canChooseJob && mayChoose && choices.length > 0 && (
+              <Button type="button" variant="primary" className="h-8 px-3" disabled={busy || choosing} onClick={() => void pick()}>Choose job</Button>
+            )}
+          </div>
+        )}
+      </section>
+
+      <section aria-label="What the owner pays" style={part}>
+        <span style={partHead}>What the owner pays</span>
+        <div style={{ ...box, padding: "10px 16px", display: "flex", flexDirection: "column", gap: 4 }}>
+          {owner.sen != null && <span style={{ ...num, fontWeight: 700, fontSize: "var(--fs-15)" }}>{`RM ${fmtSenPlain(owner.sen)}`}</span>}
+          <p style={sentence}>{ownerPaysInFull(r, choices.length)}</p>
+        </div>
+      </section>
+
+      {problem && <div role="alert" style={{ color: "var(--c-error)", fontSize: "var(--fs-13)" }}>{problem}</div>}
+      <div style={footer}><Button type="button" variant="secondary" onClick={onClose}>Close</Button></div>
+    </Modal>
   );
 }
 
@@ -182,8 +339,15 @@ export function MaintenanceSpend() {
   const mayCharge = !!d?.mayChargeOwner && !!finance?.ready;
   const [charging, setCharging] = useState<FinanceRow | null>(null);
   const [tab, setTab] = useState<Tab>("claims");
+  /* The receipt line open in its dialog, by its id: the dialog shows the line as the list now has it, so a job chosen
+     there shows at once. */
+  const [openLine, setOpenLine] = useState<string | null>(null);
+  const lineOpen = openLine ? d?.rows.find((r) => r.lineId === openLine) ?? null : null;
+  /* A line gone from the list (rejected meanwhile) closes its dialog for good. */
+  useEffect(() => { if (openLine && d && !d.rows.some((r) => r.lineId === openLine)) setOpenLine(null); }, [d, openLine]);
 
-  const pickJob = async (r: SpendRow) => {
+  /** Puts a line with no job on the job chosen from its unit's jobs; `say` shows what went wrong, or clears it. */
+  const pickJob = async (r: SpendRow, say: (problem: string | null) => void) => {
     const jobs = r.unitId ? choices[r.unitId] ?? [] : [];
     const jobId = await choose({
       title: `Which job is ${r.receiptNo}'s RM ${fmtSenPlain(r.amountSen)} for?`,
@@ -191,9 +355,9 @@ export function MaintenanceSpend() {
       options: jobs.map((j) => ({ value: j.id, label: j.title, detail: [j.reportedOn ? `Reported ${j.reportedOn}` : null, STAGE[j.stage]].filter(Boolean).join(" · ") })),
     });
     if (!jobId) return;
-    setProblem(null);
+    say(null);
     try { await link.mutateAsync({ lineId: r.lineId, jobId }); }
-    catch (e) { setProblem(`${r.receiptNo}: ${e instanceof Error ? e.message : "Not saved. Try again."}`); }
+    catch (e) { say(e instanceof Error ? e.message : "Not saved. Try again."); }
   };
 
   /* Not charged: a payment that stands, with no owner charged and no payment request paid back by an owner. */
@@ -224,7 +388,10 @@ export function MaintenanceSpend() {
     { key: "unit", label: "Unit", render: (r) => (r.unitLabel ? <span style={{ whiteSpace: "nowrap", fontWeight: 600 }}>{r.unitLabel}</span> : dash), getValue: (r) => r.unitLabel ?? "" },
     {
       key: "job", label: "Job", width: "240px",
-      render: (r) => <JobCell r={r} choices={r.unitId ? choices[r.unitId] ?? [] : []} mayChoose={mayChoose} onChoose={(x) => void pickJob(x)} busy={link.isPending} />,
+      render: (r) => (
+        <JobCell r={r} choices={r.unitId ? choices[r.unitId] ?? [] : []} mayChoose={mayChoose} busy={link.isPending}
+          onChoose={(x) => void pickJob(x, (p) => setProblem(p && `${x.receiptNo}: ${p}`))} />
+      ),
       getValue: (r) => (r.jobId ? r.jobTitle ?? "A job no longer listed" : "No job named"),
     },
     {
@@ -251,7 +418,9 @@ export function MaintenanceSpend() {
         <span style={stack}>
           <span style={{ fontFamily: "var(--font-mono)", whiteSpace: "nowrap" }}>{r.receiptNo}</span>
           <span style={{ ...small, whiteSpace: "nowrap" }}>{statusLabel(r.status)}</span>
-          <FileButtons compact files={r.files} open={(fid, mime) => financeReceiptFileUrl(r.receiptId, fid, mime)} />
+          <span onDoubleClick={keepInRow}>
+            <FileButtons compact files={r.files} open={(fid, mime) => financeReceiptFileUrl(r.receiptId, fid, mime)} />
+          </span>
         </span>
       ),
       getValue: (r) => r.receiptNo, searchValue: (r) => `${r.receiptNo} ${statusLabel(r.status)}`,
@@ -312,7 +481,7 @@ export function MaintenanceSpend() {
         eyebrow="Maintenance"
         title="Maintenance spend"
         description={tab === "claims"
-          ? `${monthName(month)}. What staff spent on maintenance, one line per receipt line, by the day on the receipt.`
+          ? `${monthName(month)}. What staff spent on maintenance, one line per receipt line, by the day on the receipt. Double-click a line to open it.`
           : `${monthName(month)}. What finance paid itself on ${finance?.account ?? "650-0120"}, one line per ledger line, by the day in the ledger. Double-click a payment to open it and charge its owners.`}
         actions={(
           <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
@@ -363,6 +532,7 @@ export function MaintenanceSpend() {
             error={q.isError ? "The list did not load." : null}
             emptyLabel={`No maintenance receipts for ${monthName(month)}.`}
             getRowKey={(r) => r.lineId}
+            onRowDoubleClick={(r) => setOpenLine(r.lineId)}
             clientSearch={{ placeholder: "Unit, job, shop or receipt" }}
           />
           <p style={note}>
@@ -370,7 +540,8 @@ export function MaintenanceSpend() {
             and replaced receipts are left out. A receipt kept on a job only as a photo or a file has no amount, so it is not
             here: ask for it to be handed in from the job's Claim box. What the owner pays is set in the job: open it, set Who
             pays, the amount and the billing date, then mark it Done. A line with no job: choose its job, so its cost and the
-            owner's charge go through the job.
+            owner's charge go through the job. Double-click a line to open it: its receipt's photos, its job, and what the
+            owner pays and why.
           </p>
         </div>
       )}
@@ -408,6 +579,18 @@ export function MaintenanceSpend() {
             saved.
           </p>
         </div>
+      )}
+
+      {lineOpen && (
+        <SpendLineDialog
+          key={lineOpen.lineId}
+          r={lineOpen}
+          choices={lineOpen.unitId ? choices[lineOpen.unitId] ?? [] : []}
+          mayChoose={mayChoose}
+          busy={link.isPending}
+          onChoose={pickJob}
+          onClose={() => setOpenLine(null)}
+        />
       )}
 
       {charging && (
