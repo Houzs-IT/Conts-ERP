@@ -14,6 +14,7 @@ const b64url = (s: string) => btoa(unescape(encodeURIComponent(s))).replace(/\+/
 const ENGINE_SIGN_IN_MAX_AGE_MS = 24 * 3600e3;
 const BELOW_ENGINE_SESSION_PASS_LIFETIME_MS = 7 * 3600e3;
 const USED_SUPPLY_CHAIN_KEY = 'conts.usedSupplyChain';
+const SCREENS_NOT_OPENED = 'The supply chain screens could not be opened.';
 const requestEngineSession = () => api.post<EngineSession>('/supply-chain/engine-session');
 // Asked for before the session is read, so who it was made for is known only from the server's answer.
 let signInAtLoad: Promise<EngineSession> | null = null;
@@ -132,7 +133,7 @@ export default function SupplyChainEngine({ enginePath, active = true }: { engin
         // In the fragment: never sent to a server, and the engine removes it as soon as it has read it.
         setSrc(`${engineSession.site}/#conts=${b64url(JSON.stringify({ t: engineSession.token, sp: engineSession.sessionPass ?? undefined, p: wanted.current }))}`);
       })
-      .catch(e => { if (live) setError(errorMessage(e, 'The supply chain screens could not be opened.')); });
+      .catch(e => { if (live) setError(errorMessage(e, SCREENS_NOT_OPENED)); });
     return () => { live = false; };
   }, [attempt]);
 
@@ -184,7 +185,7 @@ export default function SupplyChainEngine({ enginePath, active = true }: { engin
         forgetEngineSignIn();
         frameLoaded.current = false;
         if (isOnKeptSignIn.current) setAttempt(n => n + 1);
-        else setError('The supply chain screens could not sign you in.');
+        else setError(SCREENS_NOT_OPENED);
       }
       // A link inside the frame moved it: the address (with the open record) and the menu follow, without a new history entry.
       if (e.data?.type === 'conts:location' && typeof e.data.path === 'string' && isActive.current) {

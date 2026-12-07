@@ -37,7 +37,7 @@ test('only a page tab click resumes', () => {
 });
 
 const DAY_MS = 24 * 3600e3;
-const SESSION = { site: 'https://engine.example', token: 'tok', sessionPass: null, userId: 'u1' };
+const SESSION = { site: 'https://engine.example', token: 'tok', sessionPass: null };
 
 test('a kept engine sign-in serves the same person with the same access until it is a day old', () => {
   store.clear();

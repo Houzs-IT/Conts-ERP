@@ -39,19 +39,14 @@ export type KeptEngineSignIn = { session: EngineSession; signedInAt: number };
 export const engineSignInOwner = (user: SessionUser): string =>
   JSON.stringify([user.id, user.role, user.permissions, user.access ?? null]);
 
-const isEngineSession = (candidate: unknown): candidate is EngineSession =>
-  typeof candidate === 'object' && candidate !== null
-  && 'site' in candidate && typeof candidate.site === 'string'
-  && 'token' in candidate && typeof candidate.token === 'string'
-  && 'sessionPass' in candidate && (candidate.sessionPass === null || typeof candidate.sessionPass === 'string');
-
 export function keptEngineSignIn(owner: string | null, maxAgeMs: number): KeptEngineSignIn | null {
   try {
     const kept: unknown = JSON.parse(sessionStorage.getItem(ENGINE_SIGN_IN_KEY) ?? 'null');
-    if (typeof kept !== 'object' || kept === null || !('owner' in kept) || !('signedInAt' in kept) || !('session' in kept)) return null;
-    if (typeof kept.signedInAt !== 'number' || Date.now() - kept.signedInAt >= maxAgeMs || !isEngineSession(kept.session)) return null;
-    if (owner !== null && kept.owner !== owner) return null;
-    return { session: kept.session, signedInAt: kept.signedInAt };
+    if (!Array.isArray(kept)) return null;
+    const [keptOwner, signedInAt, site, token, sessionPass]: unknown[] = kept;
+    if (typeof signedInAt !== 'number' || Date.now() - signedInAt >= maxAgeMs || typeof site !== 'string' || typeof token !== 'string') return null;
+    if (owner !== null && keptOwner !== owner) return null;
+    return { session: { site, token, sessionPass: typeof sessionPass === 'string' ? sessionPass : null }, signedInAt };
   } catch {
     return null;
   }
@@ -59,7 +54,7 @@ export function keptEngineSignIn(owner: string | null, maxAgeMs: number): KeptEn
 
 export function keepEngineSignIn(owner: string, kept: KeptEngineSignIn): void {
   try {
-    sessionStorage.setItem(ENGINE_SIGN_IN_KEY, JSON.stringify({ owner, ...kept }));
+    sessionStorage.setItem(ENGINE_SIGN_IN_KEY, JSON.stringify([owner, kept.signedInAt, kept.session.site, kept.session.token, kept.session.sessionPass]));
   } catch { /* storage blocked: the next load signs in again */ }
 }
 
