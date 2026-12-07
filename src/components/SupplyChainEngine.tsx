@@ -2,64 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import { StaleBanner } from './DataState';
 import { RowsSkeleton } from './Loading';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { api, errorMessage } from '../lib/api';
+import { errorMessage } from '../lib/api';
 import { findNav } from '../lib/navigation';
-import { ENGINE_PATH, engineAddress, menuPathFor, openablePath } from '../lib/scmEngine';
-import { isResume, lastEnginePath, rememberEnginePath } from '../lib/enginePlaces';
+import { engineAddress, menuPathFor, openablePath } from '../lib/scmEngine';
+import { engineSignInOwner, forgetEngineSignIn, isResume, lastEnginePath, rememberEnginePath } from '../lib/enginePlaces';
+import { ENGINE_SIGN_IN_MAX_AGE_MS, openEngineSignIn } from '../lib/engineSignIn';
 import { useSession } from '../lib/session';
 import { color } from '../theme';
 
 const b64url = (s: string) => btoa(unescape(encodeURIComponent(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-// Well inside the engine's 7-day session (engine/backend/src/services/auth.ts), so a tab left open never shows its sign-in.
-const ENGINE_SIGN_IN_MAX_AGE_MS = 24 * 3600e3;
-const USED_SUPPLY_CHAIN_KEY = 'conts.usedSupplyChain';
-type EngineSession = { site: string; token: string; sessionPass: string | null; userId?: string };
-const requestEngineSession = () => api.post<EngineSession>('/supply-chain/engine-session');
-// Asked for before the session is read, so who it was made for is known only from the server's answer.
-let signInAtLoad: Promise<EngineSession> | null = null;
-// Kept with the person it was made for, so someone signing in next on the same tab never receives it.
-let earlySignIn: { userId: string; at: number; session: Promise<EngineSession> } | null = null;
-let frameOpenedBy: string | null = null;
-// Who may be signed in early: set by the app shell once it knows the engine is on for this person, else null.
-let armedFor: string | null = null;
-// The menu can ask (its effects run before the shell's) before the shell knows the engine is on.
-let askedBeforeArmed = false;
-const earlyFor = (userId: string) =>
-  earlySignIn?.userId === userId && Date.now() - earlySignIn.at < ENGINE_SIGN_IN_MAX_AGE_MS ? earlySignIn.session : null;
-
-/** For people who have used Supply chain on this browser before: signs in to the engine just before they need it
- *  (engineSoon below), so their first Supply chain click does not wait for it. One sign-in serves until it is a day
- *  old (ENGINE_SIGN_IN_MAX_AGE_MS), however often it is asked for. */
-export function signInToEngineEarly(userId: string) {
-  let usedBefore = false;
-  try { usedBefore = localStorage.getItem(USED_SUPPLY_CHAIN_KEY) === '1'; } catch { /* storage blocked */ }
-  if (!usedBefore || frameOpenedBy === userId || earlyFor(userId)) return;
-  const session = requestEngineSession();
-  session.catch(() => { /* the frame asks again when it opens */ });
-  earlySignIn = { userId, at: Date.now(), session };
-}
-
-// A load that opens on a supply chain screen signs in beside the session read: the frame cannot start until it answers.
-export function signInToEngineAtLoad(path: string) {
-  if (!ENGINE_PATH[path]) return;
-  signInAtLoad = requestEngineSession();
-  signInAtLoad.catch(() => { /* the frame asks again when it opens */ });
-}
-
-/** The app shell says whether this person may use the engine here (null: not, or not known yet). */
-export function armEngineSignIn(userId: string | null) {
-  armedFor = userId;
-  if (userId && askedBeforeArmed) signInToEngineEarly(userId);
-  askedBeforeArmed = false;
-}
-
-/** A supply chain screen is about to be wanted (the Supply chain side of the menu is open, or the pointer is on an
- *  engine menu item): sign in early then, never on every page load (performance, 12 Nov 2026: the sign-in took about
- *  1s on every Rental page load, for screens that never use it). */
-export function engineSoon() {
-  if (armedFor) signInToEngineEarly(armedFor);
-  else askedBeforeArmed = true;
-}
+const SCREENS_NOT_OPENED = 'The supply chain screens could not be opened.';
 
 /** The supply chain engine's screen for the current menu item, shown inside this app. The server signs
  *  the person into the engine once; after that the frame stays loaded and is told where to go as the
@@ -98,27 +50,27 @@ export default function SupplyChainEngine({ enginePath, active = true }: { engin
   const isActive = useRef(active);
   isActive.current = active;
   const signedInAt = useRef(0);
-  const userId = useSession().user?.id ?? '';
+  const sessionUser = useSession().user;
+  const userId = sessionUser?.id ?? '';
+  const signInOwner = useRef('');
+  signInOwner.current = sessionUser ? engineSignInOwner(sessionUser) : '';
+  const isOnKeptSignIn = useRef(false);
 
   useEffect(() => {
     let live = true;
     setError(null);
     setStarted(false);
-    frameOpenedBy = userId;
-    try { localStorage.setItem(USED_SUPPLY_CHAIN_KEY, '1'); } catch { /* storage blocked */ }
-    const atLoad = signInAtLoad;
-    signInAtLoad = null;
-    const early = earlyFor(userId) ?? atLoad?.then(r => (r.userId === userId ? r : requestEngineSession())) ?? null;
-    earlySignIn = null;
-    (early ? early.catch(requestEngineSession) : requestEngineSession())
-      .then(r => {
+    const { isKept, signIn } = openEngineSignIn(userId, signInOwner.current);
+    isOnKeptSignIn.current = isKept;
+    signIn
+      .then(({ session: engineSession, signedInAt: mintedAt }) => {
         if (!live) return;
-        site.current = r.site;
-        signedInAt.current = Date.now();
+        site.current = engineSession.site;
+        signedInAt.current = mintedAt;
         // In the fragment: never sent to a server, and the engine removes it as soon as it has read it.
-        setSrc(`${r.site}/#conts=${b64url(JSON.stringify({ t: r.token, sp: r.sessionPass ?? undefined, p: wanted.current }))}`);
+        setSrc(`${engineSession.site}/#conts=${b64url(JSON.stringify({ t: engineSession.token, sp: engineSession.sessionPass ?? undefined, p: wanted.current }))}`);
       })
-      .catch(e => { if (live) setError(errorMessage(e, 'The supply chain screens could not be opened.')); });
+      .catch(e => { if (live) setError(errorMessage(e, SCREENS_NOT_OPENED)); });
     return () => { live = false; };
   }, [attempt]);
 
@@ -166,6 +118,12 @@ export default function SupplyChainEngine({ enginePath, active = true }: { engin
         tellTheme();
       }
       if (e.data?.type === 'conts:shown') setStarted(true);
+      if (e.data?.type === 'conts:signed-out') {
+        forgetEngineSignIn();
+        frameLoaded.current = false;
+        if (isOnKeptSignIn.current) setAttempt(n => n + 1);
+        else setError(SCREENS_NOT_OPENED);
+      }
       // A link inside the frame moved it: the address (with the open record) and the menu follow, without a new history entry.
       if (e.data?.type === 'conts:location' && typeof e.data.path === 'string' && isActive.current) {
         // A screen in both sidebars (Finance) resolves to the one open now, so the sidebar does not jump.

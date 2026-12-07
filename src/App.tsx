@@ -35,7 +35,8 @@ const OperationsTodayPage = lazy(() => import('./pages/OperationsTodayPage'));
 const CleaningPage = lazy(() => import('./pages/CleaningPage'));
 const EmployeesPage = lazy(() => import('./pages/EmployeesPage'));
 const MaintenancePage = lazy(() => import('./pages/MaintenancePage'));
-import SupplyChainEngine, { armEngineSignIn } from './components/SupplyChainEngine';
+import { armEngineSignIn, loadEngineFrame } from './lib/engineSignIn';
+const SupplyChainEngine = lazy(loadEngineFrame);
 import { ENGINE_PATH } from './lib/scmEngine';
 import { useApi } from './lib/useApi';
 import { prefetchScreen } from './lib/routePrefetch';
@@ -186,7 +187,7 @@ function AppLayout() {
       <HighlightFromUrl />
       {lastEnginePath.current && (
         <div style={{ display: engineShown ? 'flex' : 'none', flex: 1, minHeight: 0, flexDirection: 'column' }}>
-          <SupplyChainEngine enginePath={lastEnginePath.current} active={engineShown} />
+          <Suspense fallback={<Fallback />}><SupplyChainEngine enginePath={lastEnginePath.current} active={engineShown} /></Suspense>
         </div>
       )}
       {closed ? <NoAccess />

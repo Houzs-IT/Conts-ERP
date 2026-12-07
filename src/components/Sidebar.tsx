@@ -17,7 +17,7 @@ import { cx } from '../lib/design-tokens';
 import { count as countLabel } from '../lib/format';
 import { opensInPlace } from '../lib/linkClick';
 import { ENGINE_PATH } from '../lib/scmEngine';
-import { engineSoon } from './SupplyChainEngine';
+import { engineSoon } from '../lib/engineSignIn';
 import { preloadRoute } from '../lib/routeChunks';
 
 /** The pointer is on a menu link: start its screen's code downloading (lib/routeChunks.ts), and sign in to the

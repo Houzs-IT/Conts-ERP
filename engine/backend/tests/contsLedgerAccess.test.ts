@@ -161,6 +161,23 @@ describe('the engine role at sign-on', () => {
     expect(JSON.parse(env.settings.get(`conts_access:${name}`)!)).toEqual(access);
   });
 
+  test('a new role saves its page access before sign-on, an existing role leaves the save for after it', async () => {
+    const env = fakeDb([{ ...OWNER }]);
+    const access = parseContsAccess(levels('edit'));
+    if (!access) throw new Error('levels did not parse');
+    const deferredWrites: Array<() => Promise<unknown>> = [];
+    await roleIdFor(env as never, 'operations_staff', access, (write) => deferredWrites.push(write));
+    expect(deferredWrites).toHaveLength(0);
+    expect(env.settings.size).toBe(1);
+
+    env.settings.clear();
+    await roleIdFor(env as never, 'operations_staff', access, (write) => deferredWrites.push(write));
+    expect(env.settings.size).toBe(0);
+    expect(deferredWrites).toHaveLength(1);
+    await Promise.all(deferredWrites.map((write) => write()));
+    expect(env.settings.size).toBe(1);
+  });
+
   test('a role with only the ledger can still sign in', async () => {
     const env = fakeDb([{ ...OWNER }]);
     const id = await roleIdFor(env as never, 'finance_admin', parseContsAccess({ ...levels('none'), ledger: 'view' })!);
