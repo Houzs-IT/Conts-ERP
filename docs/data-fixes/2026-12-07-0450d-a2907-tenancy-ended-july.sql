@@ -1,3 +1,14 @@
+-- APPLIED to production on 7 Dec 2026 (20:02 Malaysian time) as migration 0450d (migrate-production.yml,
+-- --only=0450c,0450d, the dry run first), after #1597 was merged. 0450c, the not_renewed column, went just before it and
+-- stays in migrations-pg. Kept here, not in migrations-pg: a one-off change of production rows; public.pos_migrations
+-- keeps its row. That run then stopped at 0451 ("edited after it ran"), not part of this fix.
+-- Checked after (read only): wb-contract-8th-a2907 ends on 2026-07-31 with not_renewed 1, still the unit's current
+-- contract, RM 2,500.00 a month from 1 Nov 2024, with its history line ("Data fix 0450d"); it is the only contract
+-- marked not renewed. The owner's statements are as they were: October final at RM 2,500.00, November a draft at
+-- RM 2,420.00 (made on 13 Nov 2026). The live Unit report: July RM 2,500.00 as before; August and September not listed;
+-- October RM 2,500.00 (locked); November no rent, the 13 Nov Basic clean (RM 80.00) as a company cost; December not
+-- listed.
+--
 -- 0450d_a2907_tenancy_ended_july: 8TH-A2907 (A-29-07, 8th Stellar)'s long-term let ends on 31 Jul 2026, not renewed.
 -- chew, 7 Dec 2026, of its RM 2,500.00 on the Unit report's Own use: "已经不付了", then "付到7月罢了": the company paid
 -- its owner the rent until July 2026.
