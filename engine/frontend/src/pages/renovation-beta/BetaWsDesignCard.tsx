@@ -11,7 +11,7 @@ import type { BetaDialog } from "./BetaForms";
 import { WS, WsCard } from "./BetaWsUi";
 import type { BoardView } from "./betaShared";
 import {
-  add, adone, amendmentNeedsApproval, APPT_LABEL, apptKindOf, apptWithDefault, conditionText, designKind, designSteps, diff, ds, measured, ord, projectBookings, stage, status, stepDone,
+  add, adone, amendmentNeedsApproval, APPT_LABEL, apptKindOf, apptWithDefault, conditionText, designKind, designSteps, diff, ds, measured, ord, projectBookings, secondPaymentText, stage, status, stepDone,
   type ApptKey, type Kind,
 } from "./renovationBetaBoard";
 import { approveNewest, boardApi } from "./renovationBetaBoardApi";
@@ -152,7 +152,7 @@ export function BetaWsDesignCard({ board, canWrite, openDialog, onDone, onError 
       case "w2d": return { key: code, label: `${workOf.get(code)?.label ?? "2D"} · by ${p.by["2"]?.name ?? "not set"}`, ...design("2") };
       case "payment_2": return {
         key: code, label: workOf.get(code)?.label ?? "Second payment",
-        body: p.paid == null ? mut(p.payment ?? "No SO yet") : (p.secondPaid ? ok("Received") : mut(p.payment ?? "Not received")), buttons: null,
+        body: p.secondPaid ? ok("Received") : mut(secondPaymentText(p)), buttons: null,
       };
       case "carpentry": return { key: code, label: workOf.get(code)?.label ?? "Carpentry measure", ...appt("cm", "After 2D approved") };
       case "briefing": return { key: code, label: `${workOf.get(code)?.label ?? "Site briefing"} · ${siteName}`, ...appt("sb", "After carpentry measure") };
