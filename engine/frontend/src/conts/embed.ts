@@ -86,6 +86,10 @@ export function betaSkinFor(theme: unknown): "night" | "vision" | null {
   return null;
 }
 
+export function contsSideFor(side: unknown): "conts" | "dream-crafter" | null {
+  return side === "conts" || side === "dream-crafter" ? side : null;
+}
+
 /** Follows Property OS's menu: { type: "conts:navigate", path } moves this app without reloading it, and
  *  { type: "conts:theme", theme: "light" | "dark" } sets the Beta screens' look.
  *  Tells Property OS where it is after every move ({ type: "conts:location", path }), so its menu follows links
@@ -95,16 +99,18 @@ export function listenForContsNavigation(): void {
   window.addEventListener("message", (e: MessageEvent) => {
     if (!trusted(e.origin)) return;
     parentOrigin = e.origin;
-    const d = e.data as { type?: string; path?: string; theme?: unknown } | null;
+    const parentMessage = e.data as { type?: string; path?: string; theme?: unknown; side?: unknown } | null;
     // Property OS's light or dark theme: the Beta screens read it as data-beta-skin on <html> (renovationBetaTheme.ts).
     // Opened on its own this app never hears it, so it stays light.
-    if (d?.type === "conts:theme") {
-      const skin = betaSkinFor(d.theme);
+    if (parentMessage?.type === "conts:theme") {
+      const skin = betaSkinFor(parentMessage.theme);
       if (skin) document.documentElement.dataset.betaSkin = skin;
+      const side = contsSideFor(parentMessage.side);
+      if (side) document.documentElement.dataset.contsSide = side;
       return;
     }
-    if (d?.type !== "conts:navigate" || typeof d.path !== "string" || !d.path.startsWith("/") || d.path.startsWith("//")) return;
-    if (d.path !== here()) window.history.pushState(null, "", d.path);
+    if (parentMessage?.type !== "conts:navigate" || typeof parentMessage.path !== "string" || !parentMessage.path.startsWith("/") || parentMessage.path.startsWith("//")) return;
+    if (parentMessage.path !== here()) window.history.pushState(null, "", parentMessage.path);
     // Also on the same address: the phone screens keep the open record out of the address, so this takes them
     // back to the menu item's own screen.
     window.dispatchEvent(new PopStateEvent("popstate"));

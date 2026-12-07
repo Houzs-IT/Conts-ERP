@@ -27,7 +27,7 @@ html.conts-embedded .page-head {
 }
 /* The Finance screens (financeScreens.ts) sit on The Conts's plain canvas instead, as the rest of The Conts does
    (finance, 4 Dec 2026). Night keeps the night page. */
-html.conts-embedded[data-conts-area="finance"]:not([data-beta-skin="night"]) :is(main.paper-grain, .page-head) {
+html.conts-embedded[data-conts-area="finance"]:not([data-conts-side]):not([data-beta-skin="night"]) :is(main.paper-grain, .page-head) {
   background: #EEF0EC;
 }
 
@@ -326,4 +326,34 @@ html.conts-embedded[data-beta-skin="night"] .hz-m {
   --line: rgba(150,175,255,.18); --line-card: rgba(150,175,255,.24); --line2: rgba(150,175,255,.11);
   --bg: #151823; --card: #1C2030; --app-bg: #151823;
   color-scheme: dark;
+}
+/* The Conts's side wears The Conts's own look, not the Dream Crafter page: the colours of src/styles/tokens.css (light)
+   and theme-dark.css (dark) in Property OS. Dream Crafter's side, and a Property OS that names no side, keep the rules above. */
+html.conts-embedded[data-conts-side="conts"]:not([data-beta-skin="night"]) {
+  --conts-glass: #FFFFFF; --conts-edge: #D6D9D2; --conts-glow: none;
+}
+html.conts-embedded[data-conts-side="conts"]:not([data-beta-skin="night"]) :is(main.paper-grain, .page-head) { background: #EEF0EC; }
+html.conts-embedded[data-conts-side="conts"][data-beta-skin="night"] {
+  --eng-bg: 18 18 17; --eng-surface: 27 27 25; --eng-surface-2: 34 34 31; --eng-surface-dim: 42 42 39;
+  --eng-border: 51 50 46; --eng-border-subtle: 42 42 39; --eng-border-strong: 74 72 68;
+  --eng-ink: 241 238 232; --eng-ink-secondary: 207 202 193; --eng-ink-muted: 163 158 149;
+  --eng-primary-soft: 42 42 39; --eng-primary-ink: 241 238 232; --eng-accent-soft: 58 49 34; --eng-accent-ink: 224 196 143;
+  --dt-row: #1B1B19; --dt-row-alt: #22221F;
+  --c-cream: #1B1B19; --c-paper: #22221F; --c-beige: #2A2A27; --bg-subtle: #22221F;
+  --c-ink: #F1EEE8; --c-ink-soft: #A39E95; --text-soft: #A39E95; --fg-muted: #A39E95; --fg-soft: #A39E95; --fg-strong: #CFCAC1;
+  --c-burnt: #F1EEE8; --conts-pick-fill: #F1EEE8; --conts-pick-ink: #121211;
+  --line: #33322E; --line-strong: #4A4844; --border-weak: #2A2A27;
+  --conts-glass: #1B1B19; --conts-edge: #33322E; --conts-glow: none;
+  --input-bg: #121211; --input-bg-muted: #121211; --input-bg-locked: #22221F; --input-fg: #F1EEE8; --input-fg-muted: #A39E95;
+  --input-border: #7A766E; --input-border-soft: #7A766E; --input-border-locked: #33322E;
+}
+html.conts-embedded[data-conts-side="conts"][data-beta-skin="night"] :is(main.paper-grain, .page-head) { background: #121211; }
+html.conts-embedded[data-conts-side="conts"][data-beta-skin="night"] .page-head { border-color: #33322E; }
+html.conts-embedded[data-conts-side="conts"][data-beta-skin="night"] .bg-primary { background: #F1EEE8; color: #121211; border-color: #F1EEE8; }
+html.conts-embedded[data-conts-side="conts"][data-beta-skin="night"] .mail-center .bg-surface { background: #1B1B19; }
+html.conts-embedded[data-conts-side="conts"][data-beta-skin="night"] .mail-center :is(.border-border, [class*="border-border/"], .divide-border > *) { border-color: #33322E; }
+html.conts-embedded[data-conts-side="conts"][data-beta-skin="night"] .coa-card { background: #1B1B19; border-color: #33322E; color: #F1EEE8; }
+html.conts-embedded[data-conts-side="conts"][data-beta-skin="night"] .coa-card > div:first-child { background: #22221F; border-color: #33322E; }
+html.conts-embedded[data-conts-side="conts"][data-beta-skin="night"] .hz-m {
+  --line: #33322E; --line-card: #33322E; --line2: #2A2A27; --bg: #121211; --card: #1B1B19; --app-bg: #121211;
 }

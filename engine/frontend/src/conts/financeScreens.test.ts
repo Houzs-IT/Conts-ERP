@@ -19,8 +19,8 @@ describe("Finance screens", () => {
     expect(isFinanceScreen("/settings")).toBe(false);
   });
 
-  it("embed.css gives Finance screens the plain canvas in the light theme only", () => {
+  it("embed.css gives Finance screens the plain canvas in the light theme only, when Property OS names no side", () => {
     const css = readFileSync(resolve(__dirname, "embed.css"), "utf8");
-    expect(css).toMatch(/html\.conts-embedded\[data-conts-area="finance"\]:not\(\[data-beta-skin="night"\]\) :is\(main\.paper-grain, \.page-head\) \{\s*background: #EEF0EC;/);
+    expect(css).toMatch(/html\.conts-embedded\[data-conts-area="finance"\]:not\(\[data-conts-side\]\):not\(\[data-beta-skin="night"\]\) :is\(main\.paper-grain, \.page-head\) \{\s*background: #EEF0EC;/);
   });
 });

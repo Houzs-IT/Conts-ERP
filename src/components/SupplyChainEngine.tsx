@@ -136,11 +136,12 @@ export default function SupplyChainEngine({ enginePath, active = true }: { engin
   // The frame's Dream Crafter screens follow the theme: told when it is ready (below) and whenever data-theme changes.
   const tellTheme = () => {
     const theme = document.documentElement.dataset.theme === 'theconts-dark' ? 'dark' : 'light';
-    if (site.current && frameLoaded.current) frame.current?.contentWindow?.postMessage({ type: 'conts:theme', theme }, site.current);
+    const side = document.documentElement.dataset.side === 'dream-crafter' ? 'dream-crafter' : 'conts';
+    if (site.current && frameLoaded.current) frame.current?.contentWindow?.postMessage({ type: 'conts:theme', theme, side }, site.current);
   };
   useEffect(() => {
     const mo = new MutationObserver(tellTheme);
-    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-side'] });
     return () => mo.disconnect();
   }, []);
   const steer = () => { if (site.current && frameLoaded.current) frame.current?.contentWindow?.postMessage({ type: 'conts:navigate', path: wanted.current }, site.current); };
