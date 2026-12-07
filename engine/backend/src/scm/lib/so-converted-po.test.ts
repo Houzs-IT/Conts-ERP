@@ -8,17 +8,24 @@ import { soConvertedPoNumbers, soConvertedPos, soLineBoundPoNumbers } from './so
 
 type Row = Record<string, unknown>;
 
-function fakeSb(tables: Record<string, Row[]>) {
+const columnValue = (row: Row, column: string): unknown => {
+  const dotAt = column.indexOf('.');
+  if (dotAt < 0) return row[column];
+  return (row[column.slice(0, dotAt)] as Row | null | undefined)?.[column.slice(dotAt + 1)];
+};
+
+function fakeSb(tables: Record<string, Row[]>, { failEmbeddedRead = false } = {}) {
   class Q {
     rows: Row[];
+    selected = '';
     constructor(rows: Row[]) { this.rows = [...rows]; }
-    select() { return this; }
+    select(columns = '') { this.selected = columns; return this; }
     eq(col: string, val: unknown) {
-      this.rows = this.rows.filter((r) => r[col] === val);
+      this.rows = this.rows.filter((r) => columnValue(r, col) === val);
       return this;
     }
     in(col: string, vals: unknown[]) {
-      this.rows = this.rows.filter((r) => (vals as unknown[]).includes(r[col]));
+      this.rows = this.rows.filter((r) => (vals as unknown[]).includes(columnValue(r, col)));
       return this;
     }
     not(col: string, op: string, val: unknown) {
@@ -31,8 +38,11 @@ function fakeSb(tables: Record<string, Row[]>) {
     }
     window: [number, number] | null = null;
     range(from: number, to: number) { this.window = [from, to]; return this; }
-    then<T>(onFulfilled: (v: { data: Row[]; error: null }) => T, onRejected?: (e: unknown) => T) {
+    then<T>(onFulfilled: (v: { data: Row[] | null; error: { message: string } | null }) => T, onRejected?: (e: unknown) => T) {
       /* Like PostgREST: one response carries at most 1,000 rows, ranged or not. */
+      if (failEmbeddedRead && this.selected.includes('so_line')) {
+        return Promise.resolve({ data: null, error: { message: 'relationship not found' } }).then(onFulfilled, onRejected);
+      }
       const [from, to] = this.window ?? [0, 999];
       const data = this.rows.slice(from, Math.min(to, from + 999) + 1);
       return Promise.resolve({ data, error: null }).then(onFulfilled, onRejected);
@@ -44,6 +54,40 @@ function fakeSb(tables: Record<string, Row[]>) {
 const soItem = (id: string, docNo: string): Row => ({ id, doc_no: docNo });
 const poItem = (soItemId: string, poId: string): Row => ({ so_item_id: soItemId, purchase_order_id: poId });
 const po = (id: string, poNumber: string, status: string): Row => ({ id, po_number: poNumber, status });
+
+const poItemOnSo = (soItemId: string, poId: string, soDocNo: string, companyId = 1): Row => ({
+  so_item_id: soItemId, purchase_order_id: poId, company_id: companyId, so_line: { doc_no: soDocNo, company_id: companyId },
+});
+
+describe('soConvertedPoNumbers read by SO number', () => {
+  const tables = () => ({
+    mfg_sales_order_items: [{ ...soItem('si-1', 'SO-1'), company_id: 1 }, { ...soItem('si-2', 'SO-1'), company_id: 1 }, { ...soItem('si-3', 'SO-2'), company_id: 1 }],
+    purchase_order_items: [poItemOnSo('si-1', 'po-2', 'SO-1'), poItemOnSo('si-2', 'po-1', 'SO-1'), poItemOnSo('si-3', 'po-dead', 'SO-2')],
+    purchase_orders: [{ ...po('po-1', 'PO-2607-013', 'SUBMITTED'), company_id: 1 }, { ...po('po-2', 'PO-2607-014', 'DRAFT'), company_id: 1 }, { ...po('po-dead', 'PO-2607-001', 'CANCELLED'), company_id: 1 }],
+  });
+
+  test('gives the same numbers as the read by SO line', async () => {
+    const byLine = await soConvertedPoNumbers(fakeSb(tables()), ['SO-1', 'SO-2'], 1);
+    const bySoNumber = await soConvertedPoNumbers(fakeSb(tables()), ['SO-1', 'SO-2'], 1, undefined, true);
+    expect(bySoNumber).toEqual(byLine);
+    expect(bySoNumber.get('SO-1')).toEqual(['PO-2607-013', 'PO-2607-014']);
+    expect(bySoNumber.has('SO-2')).toBe(false);
+  });
+
+  test('falls back to the read by SO line when the joined read fails', async () => {
+    const out = await soConvertedPoNumbers(fakeSb(tables(), { failEmbeddedRead: true }), ['SO-1'], 1, undefined, true);
+    expect(out.get('SO-1')).toEqual(['PO-2607-013', 'PO-2607-014']);
+  });
+
+  test("leaves out a PO line whose SO line belongs to another company", async () => {
+    const sb = fakeSb({
+      purchase_order_items: [poItemOnSo('si-1', 'po-1', 'SO-1'), { ...poItemOnSo('si-9', 'po-2', 'SO-1'), so_line: { doc_no: 'SO-1', company_id: 2 } }],
+      purchase_orders: [{ ...po('po-1', 'PO-2607-013', 'SUBMITTED'), company_id: 1 }, { ...po('po-2', 'PO-2607-014', 'SUBMITTED'), company_id: 1 }],
+    });
+    const out = await soConvertedPoNumbers(sb, ['SO-1'], 1, undefined, true);
+    expect(out.get('SO-1')).toEqual(['PO-2607-013']);
+  });
+});
 
 describe('soConvertedPoNumbers', () => {
   test('maps an SO to the live PO it was converted into', async () => {

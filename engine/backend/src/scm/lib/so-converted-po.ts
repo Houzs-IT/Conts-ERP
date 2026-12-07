@@ -54,9 +54,10 @@ export async function soConvertedPoNumbers(
   docNos: Array<string | null | undefined>,
   companyId: number | null,
   stepTimer?: StepTimer,
+  readBySoNumber = false,
 ): Promise<Map<string, string[]>> {
   const out = new Map<string, string[]>();
-  for (const [doc, pos] of await soConvertedPos(sb, docNos, companyId, stepTimer)) {
+  for (const [doc, pos] of await soConvertedPos(sb, docNos, companyId, stepTimer, readBySoNumber)) {
     out.set(doc, [...new Set(pos.map((p) => p.po_number))]);
   }
   return out;
@@ -159,12 +160,39 @@ export async function soLineBoundPoNumbers(
   }
 }
 
+type PoLinkBySoDoc = { so_item_id: string | null; purchase_order_id: string | null; so_line: { doc_no: string | null } | null };
+
+async function readPoLinksBySoDoc(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  sb: any,
+  docs: string[],
+  companyId: number | null,
+  stepTimer?: StepTimer,
+): Promise<PoLinkBySoDoc[] | null> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const scopedToCompany = (query: any) => (companyId == null ? query : query.eq('company_id', companyId).eq('so_line.company_id', companyId));
+  try {
+    const { data, error } = await measureStep(stepTimer, 'converted-po-po-lines-by-so', chunkIn<PoLinkBySoDoc>(docs, (part, from, to) =>
+      scopedToCompany(sb.from('purchase_order_items').select('so_item_id, purchase_order_id, so_line:mfg_sales_order_items!inner(doc_no)'))
+        .in('so_line.doc_no', part).not('purchase_order_id', 'is', null).order('id').range(from, to)));
+    if (!error) return data;
+    // eslint-disable-next-line no-console
+    console.error('[so-converted-po] PO lines by SO number failed; reading by SO line instead:', error.message);
+    return null;
+  } catch (readError) {
+    // eslint-disable-next-line no-console
+    console.error('[so-converted-po] PO lines by SO number failed; reading by SO line instead:', readError);
+    return null;
+  }
+}
+
 export async function soConvertedPos(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   sb: any,
   docNos: Array<string | null | undefined>,
   companyId: number | null,
   stepTimer?: StepTimer,
+  readBySoNumber = false,
 ): Promise<Map<string, SoConvertedPo[]>> {
   const out = new Map<string, SoConvertedPo[]>();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -173,35 +201,45 @@ export async function soConvertedPos(
   if (docs.length === 0) return out;
 
   try {
-    // 1. SO line id → its SO doc_no. (Not filtered on `cancelled`: a PO raised
-    //    against a line that was later cancelled still exists and still counts
-    //    as a conversion of that SO.)
-    /* Paged per batch (chunkIn): the SO list hands over up to 500 orders, and 200 orders already carry several
-       thousand lines while one read stops at 1,000, so orders past that showed no PO number at all. */
     const docByItemId = new Map<string, string>();
-    {
-      const { data, error } = await measureStep(stepTimer, 'converted-po-so-lines', chunkIn<{ id: string | null; doc_no: string | null }>(docs, (part, from, to) =>
-        scoped(sb.from('mfg_sales_order_items').select('id, doc_no')).in('doc_no', part).order('id').range(from, to)));
-      if (error) return out;
-      for (const r of data) {
-        if (r.id && r.doc_no) docByItemId.set(r.id, r.doc_no);
-      }
-    }
-    const itemIds = [...docByItemId.keys()];
-    if (itemIds.length === 0) return out;
-
-    // 2. PO lines raised from those SO lines → (SO line id, PO id). chunkIn sizes the line-id batches by URL bytes.
     const links: Array<{ so_item_id: string; purchase_order_id: string }> = [];
     const poIds = new Set<string>();
-    {
-      const { data, error } = await measureStep(stepTimer, 'converted-po-po-lines', chunkIn<{ so_item_id: string | null; purchase_order_id: string | null }>(itemIds, (part, from, to) =>
-        measureStep(stepTimer, 'converted-po-po-line-batch', scoped(sb.from('purchase_order_items').select('so_item_id, purchase_order_id'))
-          .in('so_item_id', part).not('purchase_order_id', 'is', null).order('id').range(from, to))));
-      if (error) return out;
-      for (const r of data) {
-        if (r.so_item_id && r.purchase_order_id) {
-          links.push({ so_item_id: r.so_item_id, purchase_order_id: r.purchase_order_id });
-          poIds.add(r.purchase_order_id);
+    const linksBySoDoc = readBySoNumber ? await readPoLinksBySoDoc(sb, docs, companyId, stepTimer) : null;
+    for (const link of linksBySoDoc ?? []) {
+      const soDocNo = link.so_line?.doc_no;
+      if (!link.so_item_id || !link.purchase_order_id || !soDocNo) continue;
+      docByItemId.set(link.so_item_id, soDocNo);
+      links.push({ so_item_id: link.so_item_id, purchase_order_id: link.purchase_order_id });
+      poIds.add(link.purchase_order_id);
+    }
+    if (!linksBySoDoc) {
+      // 1. SO line id → its SO doc_no. (Not filtered on `cancelled`: a PO raised
+      //    against a line that was later cancelled still exists and still counts
+      //    as a conversion of that SO.)
+      /* Paged per batch (chunkIn): the SO list hands over up to 500 orders, and 200 orders already carry several
+         thousand lines while one read stops at 1,000, so orders past that showed no PO number at all. */
+      {
+        const { data, error } = await measureStep(stepTimer, 'converted-po-so-lines', chunkIn<{ id: string | null; doc_no: string | null }>(docs, (part, from, to) =>
+          scoped(sb.from('mfg_sales_order_items').select('id, doc_no')).in('doc_no', part).order('id').range(from, to)));
+        if (error) return out;
+        for (const r of data) {
+          if (r.id && r.doc_no) docByItemId.set(r.id, r.doc_no);
+        }
+      }
+      const itemIds = [...docByItemId.keys()];
+      if (itemIds.length === 0) return out;
+
+      // 2. PO lines raised from those SO lines → (SO line id, PO id). chunkIn sizes the line-id batches by URL bytes.
+      {
+        const { data, error } = await measureStep(stepTimer, 'converted-po-po-lines', chunkIn<{ so_item_id: string | null; purchase_order_id: string | null }>(itemIds, (part, from, to) =>
+          measureStep(stepTimer, 'converted-po-po-line-batch', scoped(sb.from('purchase_order_items').select('so_item_id, purchase_order_id'))
+            .in('so_item_id', part).not('purchase_order_id', 'is', null).order('id').range(from, to))));
+        if (error) return out;
+        for (const r of data) {
+          if (r.so_item_id && r.purchase_order_id) {
+            links.push({ so_item_id: r.so_item_id, purchase_order_id: r.purchase_order_id });
+            poIds.add(r.purchase_order_id);
+          }
         }
       }
     }

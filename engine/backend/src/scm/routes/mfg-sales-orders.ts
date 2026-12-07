@@ -300,7 +300,7 @@ import { poEtasByNumber, soLineBoundPoNumbers } from '../lib/so-converted-po';
    (the mobile Orders-list card's status) from the SAME helper the Delivery
    Planning board uses, so the two can never drift. */
 import { computeMrp, mrpLineCoverage, type MrpResult } from './mrp';
-import { createStepTimer, serverTimingHeader, type StepTimer } from '../lib/step-timer';
+import { createStepTimer, measureStep, serverTimingHeader, type StepTimer } from '../lib/step-timer';
 import type { Env, Variables } from '../env';
 /* scan-bg-job — the headless createDraftSalesOrder below runs the create core
    without a request-scoped client; it uses the scm-scoped service client. */
@@ -1411,14 +1411,17 @@ mfgSalesOrders.get('/', async (c) => {
      export share (lib/so-list-rows.ts), so a screen cell and a file cell come
      from the same reads. The finance gate runs inside it. */
   const rowsTimer = createStepTimer('rows');
-  const deliverable = await buildSoListRows(sb, c, rows, rowsTimer);
+  const deliverableRead = buildSoListRows(sb, c, rows, rowsTimer);
+  const linesRead = paginate ? measureStep(rowsTimer, 'lines', attachSoLines(sb, c, rows, deliverableRead)) : null;
+  await Promise.allSettled([deliverableRead, linesRead]);
+  await deliverableRead;
   routeTimer.lap('row-fields');
-  if (paginate) {
+  if (linesRead) {
     /* The page's lines and AutoCount header spellings, for the grid's line
        columns — the same read the export uses (lib/so-list-lines.ts), so the
        screen and the file agree cell for cell. The legacy unpaged path does not
        carry them: its callers never render a line column. */
-    const withLines = await attachSoLines(sb, c, rows, deliverable);
+    const withLines = await linesRead;
     if (withLines.error) return c.json({ error: 'lines_read_failed', reason: withLines.error }, 500);
     routeTimer.lap('lines');
   }
