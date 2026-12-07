@@ -2820,7 +2820,7 @@ function DataTableInner<T, L>({
               )}
               {canVirtualize && vStart > 0 && (
                 <tr aria-hidden>
-                  <td colSpan={totalColSpan} style={{ height: winRange.top, padding: 0, border: 0 }} />
+                  <td colSpan={totalColSpan} style={{ height: winRange.top, padding: 0, border: 0, transition: "none" }} />
                 </tr>
               )}
               {!effectiveLoading &&
@@ -3117,7 +3117,7 @@ function DataTableInner<T, L>({
                 })}
               {canVirtualize && vEnd < renderList.length && (
                 <tr aria-hidden>
-                  <td colSpan={totalColSpan} style={{ height: winRange.bottom, padding: 0, border: 0 }} />
+                  <td colSpan={totalColSpan} style={{ height: winRange.bottom, padding: 0, border: 0, transition: "none" }} />
                 </tr>
               )}
               {/* The pager rides the last row, like "Load more": outside the table it sat under the frozen table box and missed the night inks. */}
