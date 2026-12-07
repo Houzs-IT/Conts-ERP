@@ -48,7 +48,7 @@ export function StockCell({ status, needed, uom }: { status: MaterialStatus | un
   return (
     <>
       <span className="inline-block whitespace-nowrap"><Badge tone="error" size="xs">{status.issued > 0 ? "Short" : "No PO yet"}</Badge></span>
-      {under(`Short ${fmtNeed(status.shortQty ?? needed)} ${uom}`, <Link to="/scm/mrp" className="font-semibold text-primary hover:underline">Order in MRP</Link>)}
+      {under(`Short ${fmtNeed(status.shortQty ?? needed)} ${uom}`, <Link to="/scm/purchase-orders" className="font-semibold text-primary hover:underline">Order in PO</Link>)}
     </>
   );
 }
