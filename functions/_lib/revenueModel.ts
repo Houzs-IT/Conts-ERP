@@ -153,3 +153,7 @@ export function draftColumns(d: ContractDraft, options: ContractTypeOptions) {
   };
 }
 export type ContractColumns = ReturnType<typeof draftColumns>;
+/** owner_contracts.not_renewed (0450c) for a draft: only a rent has one to stop, and only with an end date. Kept out of
+ *  draftColumns, which every save writes, so a save still works before that column is there. */
+export const notRenewedColumn = (d: ContractDraft, c: Pick<ContractColumns, 'revenue_model' | 'ends_on'>): 0 | 1 =>
+  d.notRenewed === true && !isShare(c.revenue_model) && !!c.ends_on ? 1 : 0;

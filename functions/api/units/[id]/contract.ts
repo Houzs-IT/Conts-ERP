@@ -3,7 +3,7 @@ import { requireSession, hasColumn } from '../../../_lib/auth';
 import { can } from '../../../_lib/access';
 import { todayMyt } from '../../../_lib/ops';
 import { statementSettings, type Query } from '../../../_lib/ownerStatement';
-import { invalidDraft, draftColumns, rentToRentColumns, modelOf, isRevenueModel, isShare, MODEL_LABEL, type ContractDraft } from '../../../_lib/revenueModel';
+import { invalidDraft, draftColumns, notRenewedColumn, rentToRentColumns, modelOf, isRevenueModel, MODEL_LABEL, type ContractDraft } from '../../../_lib/revenueModel';
 import { contractView, unitExample, lastMonth } from '../../../_lib/unitContract';
 import { heldContract } from '../../../_lib/datedRows';
 import { purposeReady, codeOf, offeredTypes, type Purpose } from '../../../_lib/unitPurpose';
@@ -91,7 +91,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   if (!u) return fail('NOT_FOUND', 'That unit no longer exists.', 404);
   if (isPlaceholderOwner(u.owner_name)) return fail('VALIDATION', PICK_OWNER, 422);
   const month = MONTH.test(b.month ?? '') ? b.month! : lastMonth(todayMyt());
-  const example = await unitExample((sql, ...args) => all(env, sql, ...args), id, month, draftColumns(draft, options));
+  const columns = draftColumns(draft, options);
+  const example = await unitExample((sql, ...args) => all(env, sql, ...args), id, month, { ...columns, not_renewed: notRenewedColumn(draft, columns) });
   return json({ month, example });
 };
 
@@ -133,8 +134,8 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env, params })
   const c = {
     ...columns, ...((await purposeReady(env)) ? { contract_code: code } : {}),
     ...((await hasColumn(env, 'owner_contracts', 'rent_out_amount')) ? rentToRentColumns(b) : {}),
-    // Not renewed (0450c): a rent stops at the end date. Only a rent has one to stop, and only with an end date.
-    ...((await hasColumn(env, 'owner_contracts', 'not_renewed')) ? { not_renewed: b.notRenewed === true && !isShare(model) && columns.ends_on ? 1 : 0 } : {}),
+    // Not renewed (0450c): a rent stops at the end date.
+    ...((await hasColumn(env, 'owner_contracts', 'not_renewed')) ? { not_renewed: notRenewedColumn(b, columns) } : {}),
   }, now = nowIso();
   const shared = cur ? Number((await one<{ n: number }>(env, 'SELECT COUNT(*) AS n FROM units WHERE contract_id = ? AND id <> ?', cur.id, id))?.n ?? 0) : 0;
   const mode = b.mode === 'new' ? 'new' : 'update';
