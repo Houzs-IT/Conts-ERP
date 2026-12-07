@@ -353,6 +353,40 @@ async function renoReviewersOf(sb: any, companyId: number): Promise<Map<string, 
   return reviewed;
 }
 
+/** A claim to me from someone who keeps a petty cash float (finance, 7 Dec 2026): ALEX GOH's CLM-2611-008, a monthly
+ *  claim for receipts his float's top-up TC-HPV-2611-195 had already paid. The claim cannot be matched receipt by
+ *  receipt (one summary PDF against many float receipts), so finance is told the person keeps a float and when it was
+ *  last topped up, to check the claim is not the same spending. Best effort: a failed read warns of nothing. */
+export type FloatKeeperNote = { department: string | null; lastTopUp: { pvNumber: string; amountSen: number; date: string | null; status: string } | null };
+export async function floatKeepersOf(sb: any, companyId: number, userIds: string[]): Promise<Map<string, FloatKeeperNote>> {
+  const out = new Map<string, FloatKeeperNote>();
+  const wanted = new Set(userIds.map(String));
+  if (wanted.size === 0) return out;
+  try {
+    const floats = (await floatsOf(sb, companyId, { activeOnly: true })).filter(f => wanted.has(String(f.keeper_user_id)));
+    if (floats.length === 0) return out;
+    const [depts, { data: pvs, error }] = await Promise.all([
+      departmentNames(sb),
+      sb.from('payment_vouchers').select('pv_number, total_sen, voucher_date, status, petty_cash_float_id').eq('company_id', companyId)
+        .in('petty_cash_float_id', floats.map(f => f.id)).neq('status', 'CANCELLED').order('voucher_date', { ascending: false }),
+    ]);
+    if (error) throw new Error(error.message);
+    for (const f of floats) {
+      const last = ((pvs ?? []) as Array<{ pv_number: string; total_sen: number; voucher_date: string | null; status: string; petty_cash_float_id: string }>)
+        .find(v => v.petty_cash_float_id === f.id);
+      const key = String(f.keeper_user_id);
+      if (out.has(key) && !last) continue;
+      out.set(key, {
+        department: depts.get(f.department_id) ?? null,
+        lastTopUp: last ? { pvNumber: last.pv_number, amountSen: Number(last.total_sen), date: last.voucher_date, status: last.status } : null,
+      });
+    }
+  } catch (e) {
+    console.warn('[petty-cash] float keepers not read:', e instanceof Error ? e.message : e);
+  }
+  return out;
+}
+
 export const financeReceiptsHandler = async (c: Ctx): Promise<Response> => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
@@ -360,7 +394,13 @@ export const financeReceiptsHandler = async (c: Ctx): Promise<Response> => {
   const found = (await receiptsWhere(sb, co.companyId, null, c.req.query('month'))).sort((a, b) => String(a.spend_date).localeCompare(String(b.spend_date)));
   const reviewers = await renoReviewersOf(sb, co.companyId);
   const rows = found.map(r => ({ ...r, ...reviewers.get(r.id) }));
-  const [views, saved] = await Promise.all([receiptViews(sb, co.companyId, rows), savedBanksOf(sb, co.companyId, rows.map(r => r.submitter_user_id))]);
+  /* Only a claim still to be paid back carries the float note: one paid, rejected or in a float needs no warning. */
+  const toPay = (r: { float_id: string | null; status: string; payback_pv_id: string | null }) =>
+    !r.float_id && (r.status === 'HANDED_IN' || r.status === 'CHECKED') && !r.payback_pv_id;
+  const [views, saved, keepers] = await Promise.all([
+    receiptViews(sb, co.companyId, rows), savedBanksOf(sb, co.companyId, rows.map(r => r.submitter_user_id)),
+    floatKeepersOf(sb, co.companyId, rows.filter(toPay).map(r => String(r.submitter_user_id))),
+  ]);
   /* Reading bank details is Ledger full's, as on GET /accounting/staff-bank (final review): view and edit see the bank,
      the name and the flags, with only the last four digits of the account. */
   const full = hasHouzsPerm(c, FULL_KEY);
@@ -369,7 +409,8 @@ export const financeReceiptsHandler = async (c: Ctx): Promise<Response> => {
   return c.json({
     receipts: labelled.map((v, i) => {
       const bank = payBackBank(rows[i], saved.get(rows[i].submitter_user_id) ?? null);
-      return { ...v, bank: bank && !full ? { ...bank, accountNo: lastFour(bank.accountNo) } : bank };
+      const keeps = toPay(rows[i]) ? keepers.get(String(rows[i].submitter_user_id)) ?? null : null;
+      return { ...v, bank: bank && !full ? { ...bank, accountNo: lastFour(bank.accountNo) } : bank, keepsFloat: keeps };
     }),
   });
 };

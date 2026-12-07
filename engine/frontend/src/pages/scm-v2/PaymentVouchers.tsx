@@ -79,7 +79,7 @@ const buildPvColumns = (): GridColumn<PaymentVoucherRow>[] => [
   },
   {
     /* Who asked for the payment (chew, 7 Dec 2026): the payment request's requester, the claim's submitter, the float's keeper. */
-    key: 'requesters', label: 'Requester', width: 150, sortable: true, groupable: true,
+    key: 'requesters', serverSortable: true, label: 'Requester', width: 150, sortable: true, groupable: true,
     accessor: (r) => (r.requesters?.length ? r.requesters.join(', ') : <span style={{ color: 'var(--fg-muted)' }}>—</span>),
     searchValue: (r) => (r.requesters ?? []).join(' '),
     exportValue: (r) => (r.requesters ?? []).join(', '),
@@ -87,7 +87,7 @@ const buildPvColumns = (): GridColumn<PaymentVoucherRow>[] => [
     sortFn: (a, b) => (a.requesters ?? []).join(', ').localeCompare((b.requesters ?? []).join(', ')),
   },
   {
-    key: 'payee_bank', label: 'Bank Account', width: 200, sortable: true,
+    key: 'payee_bank', serverSortable: true, label: 'Bank Account', width: 200, sortable: true,
     accessor: (r) => (r.payee_bank
       ? <span style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }} title={[r.payee_bank.bankName, r.payee_bank.accountName].filter(Boolean).join(' · ')}>{r.payee_bank.bankName} {r.payee_bank.accountNo}</span>
       : <span style={{ color: 'var(--c-error, #b3261e)', fontSize: 12 }}>No bank details</span>),
@@ -97,7 +97,7 @@ const buildPvColumns = (): GridColumn<PaymentVoucherRow>[] => [
   },
   {
     /* The unit or project each voucher is for (chew, 4 Dec 2026), as Payment requests shows it. */
-    key: 'targets', label: 'Unit / Project', width: 200, sortable: true, groupable: true,
+    key: 'targets', serverSortable: true, label: 'Unit / Project', width: 200, sortable: true, groupable: true,
     accessor: (r) => (r.targets?.length ? r.targets.join(', ') : <span style={{ color: 'var(--fg-muted)' }}>—</span>),
     searchValue: (r) => (r.targets ?? []).join(' '),
     exportValue: (r) => (r.targets ?? []).join(', '),
@@ -119,7 +119,7 @@ const buildPvColumns = (): GridColumn<PaymentVoucherRow>[] => [
   },
   {
     /* The payment request's Wanted by (chew, 4 Dec 2026): the soonest of the requests the voucher pays. */
-    key: 'wanted_on', label: 'Wanted by', width: 120, sortable: true,
+    key: 'wanted_on', serverSortable: true, label: 'Wanted by', width: 120, sortable: true,
     accessor: (r) => fmtDateOrDash(r.wanted_on ?? null),
     searchValue: (r) => r.wanted_on ?? '',
     exportValue: (r) => r.wanted_on ?? '',
@@ -448,7 +448,7 @@ export const PaymentVouchers = () => {
           type="search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search voucher no, payee, paid from…"
+          placeholder="Search voucher, payee, claim, request, requester, unit…"
           aria-label="Search payment vouchers"
           className="h-11 w-full min-w-0 rounded-md border border-border bg-surface px-3.5 text-[13px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/20 sm:h-9 sm:max-w-[320px]"
         />

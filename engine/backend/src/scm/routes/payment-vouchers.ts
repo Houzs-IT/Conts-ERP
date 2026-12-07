@@ -44,7 +44,7 @@
 // source_type='PV' + the pv_number; a cancel reverses that JE (contra) keyed on
 // the original JE's reversed flag — re-cancels / retries no-op.
 
-import { paymentListingHandler, payeeBanksOf, voucherSources, type PayeeBank } from './payment-vouchers-listing';
+import { paymentListingHandler, payeeBanksOf, voucherSources, pvIdsMatching, sortByComputed, PV_COMPUTED_SORT_COLS, type PayeeBank } from './payment-vouchers-listing';
 import { Hono, type Context } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
@@ -619,7 +619,7 @@ function readPvListFilters(query: (key: string) => string | undefined): PvListFi
 }
 
 /* The chip's meaning is the page's own (PaymentVouchers.tsx chipMatches): Prepared and Checked are DRAFTs wearing marks. */
-function filterPvList(q: PvListFilterable, f: PvListFilters, advancePvIds: string[], supplierIds: string[]): PvListFilterable {
+function filterPvList(q: PvListFilterable, f: PvListFilters, advancePvIds: string[], supplierIds: string[], matchedPvIds: string[] = []): PvListFilterable {
   let out = q;
   switch (f.chip) {
     case 'all': break;
@@ -633,6 +633,8 @@ function filterPvList(q: PvListFilterable, f: PvListFilters, advancePvIds: strin
     out = out.or([
       `pv_number.ilike.%${f.q}%`, `payee_name.ilike.%${f.q}%`, `credit_account_code.ilike.%${f.q}%`,
       ...(supplierIds.length > 0 ? [`supplier_id.in.(${supplierIds.join(',')})`] : []),
+      /* What it pays: a request or claim number, a requester, a unit or project (pvIdsMatching). */
+      ...(matchedPvIds.length > 0 ? [`id.in.(${matchedPvIds.join(',')})`] : []),
       ...(PV_ISO_DATE.test(f.q) ? [`voucher_date.eq.${f.q}`] : []),
     ].join(','));
   }
@@ -689,20 +691,43 @@ async function enrichPvRows(sb: PvSupabase, c: PvCtx, rows: Array<Record<string,
 async function listPaymentVouchersFiltered(c: PvCtx, paginate: boolean): Promise<Response> {
   const sb = c.get('supabase');
   const filters = readPvListFilters((k) => c.req.query(k));
-  const [advances, suppliers] = await Promise.all([
+  const [advances, suppliers, matched] = await Promise.all([
     filters.chip === 'ADVANCE' ? openAdvancePvIds(sb, c) : Promise.resolve({ ids: [] as string[], error: null }),
     supplierIdsByName(sb, filters.q),
+    filters.q ? pvIdsMatching(sb, c, c.req.query('q') ?? '') : Promise.resolve([] as string[]),
   ]);
   if (advances.error || suppliers.error) return c.json({ error: 'load_failed', reason: advances.error ?? suppliers.error }, 500);
   const base = () => filterPvList(
     scopeToCompany(sb.from('payment_vouchers').select(PV_LIST_SELECT, { count: 'exact' }) as unknown as PvListFilterable, c),
-    filters, advances.ids, suppliers.ids,
+    filters, advances.ids, suppliers.ids, matched,
   );
+  /* A column the list works out (Requester, Unit / Project, Wanted by, Bank Account) sorts the whole list here, not the
+     page shown (finance, 7 Dec 2026). */
+  const [sortKey = '', sortDir] = (filters.sort ?? '').split(':');
+  const computedSort = PV_COMPUTED_SORT_COLS.has(sortKey) ? { key: sortKey, ascending: sortDir === 'asc' } : null;
+  const readAll = async (): Promise<{ rows: Array<Record<string, unknown> & { id: string }>; error: string | null }> => {
+    const all: Array<Record<string, unknown> & { id: string }> = [];
+    for (let from = 0; from < PV_LIST_EXPORT_MAX_ROWS; from += PV_LIST_EXPORT_CHUNK) {
+      const { data, error } = await base().range(from, from + PV_LIST_EXPORT_CHUNK - 1) as unknown as { data: Array<Record<string, unknown> & { id: string }> | null; error: { message: string } | null };
+      if (error) return { rows: [], error: error.message };
+      all.push(...(data ?? []));
+      if ((data?.length ?? 0) < PV_LIST_EXPORT_CHUNK) break;
+    }
+    return { rows: all, error: null };
+  };
 
   if (paginate) {
     const page = Math.max(0, Math.trunc(Number(c.req.query('page'))) || 0);
     const sizeRaw = Number(c.req.query('pageSize'));
     const pageSize = Number.isFinite(sizeRaw) && sizeRaw > 0 ? Math.min(PV_LIST_PAGE_SIZE_MAX, Math.max(1, Math.trunc(sizeRaw))) : PV_LIST_PAGE_SIZE_DEFAULT;
+    if (computedSort) {
+      const read = await readAll();
+      if (read.error) return c.json({ error: 'load_failed', reason: read.error }, 500);
+      const enrichedAll = await enrichPvRows(sb, c, read.rows);
+      if (enrichedAll.error) return c.json({ error: 'load_failed', reason: enrichedAll.error }, 500);
+      const sorted = sortByComputed(enrichedAll.rows, computedSort.key, computedSort.ascending);
+      return c.json({ paymentVouchers: sorted.slice(page * pageSize, page * pageSize + pageSize), total: sorted.length, page, pageSize });
+    }
     const { data, error, count } = await base().range(page * pageSize, page * pageSize + pageSize - 1) as unknown as { data: Array<Record<string, unknown> & { id: string }> | null; error: { message: string } | null; count: number | null };
     if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
     const enriched = await enrichPvRows(sb, c, data ?? []);
@@ -710,16 +735,13 @@ async function listPaymentVouchersFiltered(c: PvCtx, paginate: boolean): Promise
     return c.json({ paymentVouchers: enriched.rows, total: count ?? (data?.length ?? 0), page, pageSize });
   }
 
-  const all: Array<Record<string, unknown> & { id: string }> = [];
-  for (let from = 0; from < PV_LIST_EXPORT_MAX_ROWS; from += PV_LIST_EXPORT_CHUNK) {
-    const { data, error } = await base().range(from, from + PV_LIST_EXPORT_CHUNK - 1) as unknown as { data: Array<Record<string, unknown> & { id: string }> | null; error: { message: string } | null };
-    if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
-    all.push(...(data ?? []));
-    if ((data?.length ?? 0) < PV_LIST_EXPORT_CHUNK) break;
-  }
+  const read = await readAll();
+  if (read.error) return c.json({ error: 'load_failed', reason: read.error }, 500);
+  const all = read.rows;
   const enriched = await enrichPvRows(sb, c, all);
   if (enriched.error) return c.json({ error: 'load_failed', reason: enriched.error }, 500);
-  return c.json({ paymentVouchers: enriched.rows, truncated: all.length >= PV_LIST_EXPORT_MAX_ROWS });
+  const exported = computedSort ? sortByComputed(enriched.rows, computedSort.key, computedSort.ascending) : enriched.rows;
+  return c.json({ paymentVouchers: exported, truncated: all.length >= PV_LIST_EXPORT_MAX_ROWS });
 }
 
 export const listPaymentVouchersHandler = async (c: any): Promise<Response> => {
