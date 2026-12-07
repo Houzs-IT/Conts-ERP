@@ -215,7 +215,7 @@ renovationSoInfo.get('/so/:docNo', async (c: C) => {
   routeTimer.lap('available');
   if (!avail.ok) return c.json(avail.body, avail.status);
   const r = await db.prepare(
-    `SELECT project_id::int AS project_id, branding, (SELECT k.brand_id::int FROM scm.reno_so_contracts k WHERE k.so_doc_no = doc_no) AS contract_brand_id, debtor_name, phone, email, address1, address2, building, unit_no, property_type, layout_label,
+    `SELECT project_id::int AS project_id, so_kind, branding, (SELECT k.brand_id::int FROM scm.reno_so_contracts k WHERE k.so_doc_no = doc_no) AS contract_brand_id, debtor_name, phone, email, address1, address2, building, unit_no, property_type, layout_label,
             bedrooms, bathrooms, built_up_sqft::float8 AS built_up_sqft, land_area_sqft::float8 AS land_area_sqft, land_size
        FROM scm.mfg_sales_orders WHERE doc_no = ?${activeCompanySql(c)}`,
   ).bind(c.req.param('docNo') ?? '').first<Record<string, unknown>>();
@@ -232,6 +232,7 @@ renovationSoInfo.get('/so/:docNo', async (c: C) => {
   c.header('Server-Timing', serverTimingHeader(routeTimer));
   return c.json({
     ...rooms,
+    soKind: r.so_kind == null ? null : String(r.so_kind),
     brand: { id: r.contract_brand_id == null ? null : Number(r.contract_brand_id), name: r.branding == null ? null : String(r.branding) },
     info: {
       projectId: project ? project.id : null, customerName: t(r.debtor_name), customerPhone: t(r.phone), customerEmail: t(r.email),
