@@ -196,7 +196,11 @@ select.appearance-none:focus {
   *,
   *::before,
   *::after {
-    transition-duration: 0.01ms !important;
+    /* 0s, not 0.01ms (finance, 7 Dec 2026: the voucher list stuttered on scroll). Every element's
+       transition-property is `all` by default, so any non-zero duration made EVERY property animate,
+       height included: a list's spacer row kept its old height for one frame, the page came up short,
+       the browser pulled the scroll back and then let it go. Nothing here waits on transitionend. */
+    transition-duration: 0s !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     scroll-behavior: auto !important;
