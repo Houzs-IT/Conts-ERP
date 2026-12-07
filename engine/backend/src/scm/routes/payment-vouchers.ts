@@ -683,7 +683,7 @@ async function enrichPvRows(sb: PvSupabase, c: PvCtx, rows: Array<Record<string,
     for (const [id, bank] of await payeeBanksOf(sb, activeCompanyId(c) ?? null, chunk)) banks.set(id, bank);
   }
   const targets = await voucherSources(sb, c, rows);
-  return { rows: rows.map((r) => ({ ...r, advance_remaining_sen: remaining.get(r.id) ?? 0, payee_bank: banks.get(r.id) ?? null, targets: targets.get(r.id)?.targets ?? [], wanted_on: targets.get(r.id)?.wantedOn ?? null })), error: null };
+  return { rows: rows.map((r) => ({ ...r, advance_remaining_sen: remaining.get(r.id) ?? 0, payee_bank: banks.get(r.id) ?? null, targets: targets.get(r.id)?.targets ?? [], wanted_on: targets.get(r.id)?.wantedOn ?? null, requesters: targets.get(r.id)?.requesters ?? [] })), error: null };
 }
 
 async function listPaymentVouchersFiltered(c: PvCtx, paginate: boolean): Promise<Response> {

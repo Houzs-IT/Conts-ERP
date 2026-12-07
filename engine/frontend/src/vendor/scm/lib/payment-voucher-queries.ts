@@ -61,6 +61,9 @@ export type PaymentVoucherRow = Record<string, unknown> & {
   targets?: string[];
   /** The soonest "wanted by" of the payment requests the voucher pays (chew, 4 Dec 2026; list only). */
   wanted_on?: string | null;
+  /** Who asked for it: the requesters of the payment requests it pays, whose claim it pays back, or who keeps the
+   *  float it tops up (chew, 7 Dec 2026; list only). */
+  requesters?: string[];
   /** Conts (chew, 18 Nov 2026): where the money goes: the supplier's bank, or for a claim paid back the claim's or the
    *  person's saved bank (list only). */
   payee_bank?: { bankName: string; accountNo: string; accountName: string | null } | null;

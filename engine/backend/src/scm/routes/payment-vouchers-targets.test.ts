@@ -25,10 +25,13 @@ const world = () => ({
     { id: 'u-2', building: 'ASTRUM', unit_number: 'R1622', unit_code: 'R-16-22' },
   ],
   conts_maintenance_jobs: [],
+  conts_staff: [{ id: 's-ivy', full_name: 'Ivy' }, { id: 's-anson', full_name: 'Anson' }, { id: 's-fong', full_name: 'Fong' }, { id: 's-kim', full_name: 'Kim' }],
+  staff_receipts: [{ id: 'sr-1', company_id: 1, submitter_user_id: 's-fong' }],
+  petty_cash_floats: [{ id: 'pcf-1', company_id: 1, keeper_user_id: 's-kim' }],
   payment_requests: [
-    { id: 'prq-1', company_id: 1, ap_invoice_id: null, wanted_on: '2026-12-10' },
-    { id: 'prq-2', company_id: 1, ap_invoice_id: null, wanted_on: '2026-12-05' },
-    { id: 'prq-3', company_id: 1, ap_invoice_id: 'api-1', wanted_on: '2026-12-08' },
+    { id: 'prq-1', company_id: 1, ap_invoice_id: null, wanted_on: '2026-12-10', requester_user_id: 's-ivy' },
+    { id: 'prq-2', company_id: 1, ap_invoice_id: null, wanted_on: '2026-12-05', requester_user_id: 's-ivy' },
+    { id: 'prq-3', company_id: 1, ap_invoice_id: 'api-1', wanted_on: '2026-12-08', requester_user_id: 's-anson' },
     { id: 'prq-4', company_id: 1, ap_invoice_id: null, wanted_on: null },
   ],
   projects: [{ id: 7, company_id: 1, code: 'P-007', name: 'Chen reno' }],
@@ -52,5 +55,14 @@ describe('the units and projects each voucher is for', () => {
   test('a read that fails leaves the column empty, not the list', async () => {
     const got = await voucherSources(fakeSb(world(), { payment_voucher_lines: ['unit_id'] }), ctx(1), [{ id: 'pv-1' }]);
     expect(got.size).toBe(0);
+  });
+
+  test('Requester: who asked for each request it pays, whose claim it pays back, who keeps the float it tops up', async () => {
+    const got = await voucherSources(fakeSb(world()), ctx(1), [
+      { id: 'pv-1' }, { id: 'pv-2', staff_receipt_id: 'sr-1' }, { id: 'pv-3', payment_request_id: 'prq-4', petty_cash_float_id: 'pcf-1' },
+    ]);
+    expect(got.get('pv-1')?.requesters).toEqual(['Ivy']);
+    expect(got.get('pv-2')?.requesters).toEqual(['Anson', 'Fong']);
+    expect(got.get('pv-3')?.requesters).toEqual(['Kim']);
   });
 });

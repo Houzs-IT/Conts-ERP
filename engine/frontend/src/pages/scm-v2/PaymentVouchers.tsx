@@ -78,6 +78,15 @@ const buildPvColumns = (): GridColumn<PaymentVoucherRow>[] => [
     sortFn: (a, b) => (a.payee_name ?? '').localeCompare(b.payee_name ?? ''),
   },
   {
+    /* Who asked for the payment (chew, 7 Dec 2026): the payment request's requester, the claim's submitter, the float's keeper. */
+    key: 'requesters', label: 'Requester', width: 150, sortable: true, groupable: true,
+    accessor: (r) => (r.requesters?.length ? r.requesters.join(', ') : <span style={{ color: 'var(--fg-muted)' }}>—</span>),
+    searchValue: (r) => (r.requesters ?? []).join(' '),
+    exportValue: (r) => (r.requesters ?? []).join(', '),
+    groupValue: (r) => (r.requesters?.length ? r.requesters.join(', ') : '(none)'),
+    sortFn: (a, b) => (a.requesters ?? []).join(', ').localeCompare((b.requesters ?? []).join(', ')),
+  },
+  {
     key: 'payee_bank', label: 'Bank Account', width: 200, sortable: true,
     accessor: (r) => (r.payee_bank
       ? <span style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }} title={[r.payee_bank.bankName, r.payee_bank.accountName].filter(Boolean).join(' · ')}>{r.payee_bank.bankName} {r.payee_bank.accountNo}</span>
