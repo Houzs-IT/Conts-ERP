@@ -429,3 +429,23 @@ describe('what the owner pays back on a claim (chew, 23 Nov 2026; 0363)', () => 
     expect(sb2.tables.staff_receipt_recoveries).toHaveLength(0);
   });
 });
+
+/* A claim to me from someone who keeps a float (finance, 7 Dec 2026: CLM-2611-008 claimed what TC-HPV-2611-195 paid). */
+describe('a claim from a float keeper', () => {
+  test("carries the keeper's float and its last top-up while it waits to be paid; others carry nothing", async () => {
+    const sb = world();
+    const rows = (sb as any).tables.staff_receipts as Array<Record<string, unknown>>;
+    rows.push(receipt({ id: 'R3', receipt_no: 'CLM-2611-008', float_id: null, submitter_user_id: 'u-keeper', amount_sen: 1032480 }));
+    rows.push(receipt({ id: 'R4', receipt_no: 'CLM-2611-009', float_id: null, submitter_user_id: 'u-keeper', status: 'REJECTED' }));
+    (sb as any).tables.payment_vouchers.push(
+      { id: 'PVa', company_id: CO, pv_number: 'TC-HPV-2611-100', total_sen: 5000, voucher_date: '2026-11-02', status: 'POSTED', petty_cash_float_id: 'F1' },
+      { id: 'PVb', company_id: CO, pv_number: 'TC-HPV-2611-195', total_sen: 1026265, voucher_date: '2026-11-30', status: 'POSTED', petty_cash_float_id: 'F1' },
+      { id: 'PVc', company_id: CO, pv_number: 'TC-HPV-2612-001', total_sen: 999, voucher_date: '2026-12-01', status: 'CANCELLED', petty_cash_float_id: 'F1' },
+    );
+    const res = await (await app(sb, [FULL_KEY]).request('/receipts')).json() as any;
+    const by = (no: string) => res.receipts.find((r: any) => r.receiptNo === no);
+    expect(by('CLM-2611-008').keepsFloat).toEqual({ department: 'Maintenance', lastTopUp: { pvNumber: 'TC-HPV-2611-195', amountSen: 1026265, date: '2026-11-30', status: 'POSTED' } });
+    expect(by('CLM-2611-009').keepsFloat).toBeNull();
+    expect(by('CLM-2611-002').keepsFloat).toBeNull();
+  });
+});

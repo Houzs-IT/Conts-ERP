@@ -108,6 +108,17 @@ const billsPrefill = (rs: PaymentRequest[]): RequestForBill[] => rs.map((r) => (
   files: r.files,
 }));
 
+/** A claim from someone who keeps a petty cash float (finance, 7 Dec 2026: CLM-2611-008 claimed what the float's top-up
+ *  TC-HPV-2611-195 had already paid): said in words, with the last top-up, so finance checks before paying it. */
+export const floatWarningText = (k: NonNullable<Receipt["keepsFloat"]>): string => {
+  const float = `Keeps a petty cash float${k.department ? ` (${k.department})` : ""}.`;
+  const t = k.lastTopUp;
+  if (!t) return `${float} Check this claim is not spending handed in to the float.`;
+  const on = t.date ? ` on ${new Date(`${t.date.slice(0, 10)}T00:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}` : "";
+  const rm = `RM ${(t.amountSen / 100).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  return `${float} Last topped up ${rm} by ${t.pvNumber}${on}${t.status === "POSTED" ? "" : " (not posted yet)"}. Check this claim is not the same spending.`;
+};
+
 /* The row's buttons in fixed places and widths, so every row lines up (chew, 16 Nov 2026). */
 const actionGrid: React.CSSProperties = { display: "grid", gridTemplateColumns: "repeat(3, 128px)", gap: 6, alignItems: "center" };
 const slotBtn = "h-8 w-full justify-center";
@@ -204,6 +215,7 @@ export function PaymentRequests() {
           {r.c.submitterName} <span className="text-xs text-ink-muted">(claim)</span>
           {r.c.bank ? <span className="block text-xs text-ink-muted">{r.c.bank.bankName} {r.c.bank.accountNo}{r.c.bank.differsFromSaved ? " · not the saved account" : ""}</span>
             : <span className="block text-xs text-err">No bank details</span>}
+          {r.c.keepsFloat && <span className="block text-xs text-err" style={{ maxWidth: 260, whiteSpace: "normal" }}>{floatWarningText(r.c.keepsFloat)}</span>}
         </span>
       )),
     },
@@ -399,7 +411,7 @@ function RowDetail({ r, lineText }: { r: Row; lineText: (l: Line) => string }) {
           {field("Status", RECEIPT_STATUS[r.c.status])}
           {r.c.renoReviewedBy && field("Reviewed by", r.c.renoReviewedBy)}
           {field("Spent on", r.c.spendDate)}
-          {field("By", r.c.submitterName)}
+          {field("By", <>{r.c.submitterName}{r.c.keepsFloat && <span className="block text-xs text-err">{floatWarningText(r.c.keepsFloat)}</span>}</>)}
           {field("Shop", r.c.vendorName)}
           {r.c.poNumber && field("PO", r.c.poNumber)}
           {field("Bank", r.c.bank ? `${r.c.bank.bankName} ${r.c.bank.accountNo}` : <span className="text-err">No bank details</span>)}

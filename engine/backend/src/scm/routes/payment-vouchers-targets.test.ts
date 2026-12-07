@@ -2,7 +2,7 @@
  * from the lines of the AP invoices it pays, each once in line order; a failed read leaves the column empty. */
 import { describe, expect, test } from 'vitest';
 import { fakeSb } from '../lib/fake-postgrest';
-import { voucherSources } from './payment-vouchers-listing';
+import { pvIdsMatching, sortByComputed, voucherSources } from './payment-vouchers-listing';
 import type { CompanyScopeCtx } from '../lib/companyScope';
 
 const ctx = (companyId: number | undefined): CompanyScopeCtx => ({ get: (k: string) => (k === 'companyId' ? companyId : undefined) }) as unknown as CompanyScopeCtx;
@@ -64,5 +64,58 @@ describe('the units and projects each voucher is for', () => {
     expect(got.get('pv-1')?.requesters).toEqual(['Ivy']);
     expect(got.get('pv-2')?.requesters).toEqual(['Anson', 'Fong']);
     expect(got.get('pv-3')?.requesters).toEqual(['Kim']);
+  });
+});
+
+/* Searching the voucher list by what it pays (finance, 7 Dec 2026): a claim or request number, a requester, a unit. */
+describe('search by what each voucher pays', () => {
+  const searchWorld = () => {
+    const w = world() as Record<string, Array<Record<string, unknown>>>;
+    w.payment_vouchers = [
+      { id: 'pv-1', company_id: 1, voucher_date: '2026-12-01', payment_request_id: null, staff_receipt_id: null, petty_cash_float_id: null },
+      { id: 'pv-2', company_id: 1, voucher_date: '2026-12-02', payment_request_id: null, staff_receipt_id: 'sr-1', petty_cash_float_id: null },
+      { id: 'pv-3', company_id: 1, voucher_date: '2026-12-03', payment_request_id: null, staff_receipt_id: null, petty_cash_float_id: 'pcf-1' },
+    ];
+    w.payment_requests = w.payment_requests!.map((r, i) => ({ ...r, request_no: `PRQ-2612-00${i + 1}` }));
+    w.staff_receipts = [{ id: 'sr-1', company_id: 1, submitter_user_id: 's-fong', receipt_no: 'CLM-2611-008', payback_pv_id: null, float_id: null }];
+    return w;
+  };
+  const find = (term: string) => pvIdsMatching(fakeSb(searchWorld()), ctx(1), term).then((ids) => [...ids].sort());
+
+  test('a claim number finds the voucher paying it back; a request number the voucher whose line pays it', async () => {
+    expect(await find('CLM-2611-008')).toEqual(['pv-2']);
+    expect(await find('prq-2612-002')).toEqual(['pv-1']);
+  });
+  test("a requester's name finds the vouchers for their requests, claims and float", async () => {
+    expect(await find('ivy')).toEqual(['pv-1']);
+    expect(await find('Fong')).toEqual(['pv-2']);
+    expect(await find('Kim')).toEqual(['pv-3']);
+    /* Anson's request is behind the AP invoice pv-2 pays. */
+    expect(await find('anson')).toEqual(['pv-2']);
+  });
+  test('a unit as the Unit / Project column names it, or a project', async () => {
+    expect(await find('ASTRUM R-16-22')).toEqual(['pv-2']);
+    expect(await find('skyline embassy')).toEqual(['pv-1']);
+    expect(await find('Chen reno')).toEqual(['pv-1', 'pv-2']);
+  });
+  test('one letter, or nothing that matches, finds nothing more', async () => {
+    expect(await find('a')).toEqual([]);
+    expect(await find('ZZZ-NOTHING')).toEqual([]);
+  });
+});
+
+describe('sorting by a column the list works out', () => {
+  const rows = [
+    { id: 'a', voucher_date: '2026-12-01', wanted_on: '2026-12-09', requesters: ['Kim'], targets: [], payee_bank: { accountNo: '222' } },
+    { id: 'b', voucher_date: '2026-12-02', wanted_on: null, requesters: [], targets: ['ASTRUM R-16-22'], payee_bank: null },
+    { id: 'c', voucher_date: '2026-12-03', wanted_on: '2026-12-05', requesters: ['Anson'], targets: ['SKYLINE'], payee_bank: { accountNo: '111' } },
+  ];
+  const order = (key: string, asc: boolean) => sortByComputed(rows, key, asc).map((r) => r.id);
+  test('either way, the empty ones last', () => {
+    expect(order('wanted_on', true)).toEqual(['c', 'a', 'b']);
+    expect(order('wanted_on', false)).toEqual(['a', 'c', 'b']);
+    expect(order('requesters', true)).toEqual(['c', 'a', 'b']);
+    expect(order('targets', true)).toEqual(['b', 'c', 'a']);
+    expect(order('payee_bank', false)).toEqual(['a', 'c', 'b']);
   });
 });
