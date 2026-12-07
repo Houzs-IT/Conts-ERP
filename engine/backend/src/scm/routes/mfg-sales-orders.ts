@@ -1686,6 +1686,7 @@ mfgSalesOrders.get('/customer-search', async (c) => {
 
 mfgSalesOrders.get('/:docNo', async (c) => {
   const sb = c.get('supabase'); const docNo = c.req.param('docNo');
+  const detailTimer = createStepTimer('detail');
   const [h, i] = await Promise.all([
     /* amend_date_from_customer / amended_delivery_date / amend_reason (mig 0053)
        are appended here rather than in the shared HEADER: the payment-totals
@@ -1719,6 +1720,7 @@ mfgSalesOrders.get('/:docNo', async (c) => {
   }
   /* has_children = any live DO / SI (cancel + the header identity lock). The per-line verdict
      (shared/so-line-freeze.ts) decides which LINES are frozen and whether anything is left to convert. */
+  detailTimer.lap('header-lines');
   const [{ count: doCount }, { count: siCount }, freezeRes] = await Promise.all([
     sb.from('delivery_orders')
       .select('id', { head: true, count: 'exact' })
@@ -1794,6 +1796,7 @@ mfgSalesOrders.get('/:docNo', async (c) => {
      before. Skipped entirely when the date lock already answered true: the
      result is identical and this is a per-request round trip on the hottest SO
      read in the app. */
+  detailTimer.lap('counts-payments');
   const amendPoLocked = amendDateLocked ? false : await soPoLocked(sb, docNo);
   const amendVoLocked = soVoLocked(h.data as { status?: string | null });
   const amendProcessingLocked = amendDateLocked || amendPoLocked || amendVoLocked;
@@ -1990,6 +1993,7 @@ mfgSalesOrders.get('/:docNo', async (c) => {
      stands as the verdict, and the client fetches the live coverage from
      `GET /:docNo/coverage` after the doc renders. The computation is UNCHANGED,
      just moved off the critical path — see that endpoint below. */
+  detailTimer.lap('amendments-branding');
   const [remainingMap, deliveriesMap, shippedTraceMap, nonSellingWh, boundPoMap, receivedMap] = await Promise.all([
     soDeliverableRemaining(sb, [docNo]),
     soLineDeliveries(sb, itemRows.map((it) => it.id)),
@@ -2010,6 +2014,7 @@ mfgSalesOrders.get('/:docNo', async (c) => {
     /* Goods received on the line: the editor shows its spec locked before the save would be refused. */
     soLineReceivedQty(sb, itemRows.map((it) => it.id)),
   ]);
+  detailTimer.lap('line-reads');
   const detailEtas = await poEtasByNumber(sb, [...boundPoMap.values()].flat(), activeCompanyId(c) ?? null);
   const orderProcessed = !!(h.data as { processing_date?: string | null }).processing_date;
   const items = itemRows.map((it) => {
@@ -2068,6 +2073,7 @@ mfgSalesOrders.get('/:docNo', async (c) => {
   (salesOrder as Record<string, unknown>).shipped_qty = totalDelivered;       // §0.4b
   (salesOrder as Record<string, unknown>).deliverable_qty = totalDelivered + totalRemaining;
   /* Status badge driver — same "latest event wins" engine as the list. */
+  detailTimer.lap('po-etas');
   const [lifecycleByDoc, currentByDoc] = await Promise.all([
     computeSoLifecycle(sb, [docNo]),
     soCurrentDocNo(sb, [docNo]),
@@ -2104,7 +2110,10 @@ mfgSalesOrders.get('/:docNo', async (c) => {
   }
   // Stamp each line's supplier fabric code so the on-screen line reads
   // "BF-01 (PC151-01)" (owner 2026-07-24). ONE batched query; fail-soft.
+  detailTimer.lap('lifecycle-plans');
   await enrichLinesWithFabricSupplierCode(sb, c, items);
+  detailTimer.lap('fabric-codes');
+  c.header('Server-Timing', serverTimingHeader(detailTimer));
   return c.json({ salesOrder: await withSoMigratedReadonly(c, salesOrder as Record<string, unknown>, (h.data as { linked_ac_docno?: string | null }).linked_ac_docno ?? null), items, pwpCodes });
 });
 

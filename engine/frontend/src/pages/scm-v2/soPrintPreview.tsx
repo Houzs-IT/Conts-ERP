@@ -17,7 +17,7 @@ import { SoLinesViewToggle, type SoLinesView } from "./renovationSoAreaLines";
 type LineLike = { id: string; item_code: string };
 
 /** The order's rooms, its lines by category, the chosen PDF layout and what the PDF generator needs for it. */
-export function useSoPrintLayout(docNo: string | null | undefined, items: readonly LineLike[]) {
+export function useSoPrintLayout(docNo: string | null | undefined, items: readonly LineLike[], isCategoryShown = false) {
   /* Renovation mode (Conts, mig 0112): an order with rooms is shown and printed room by room. */
   const renoMode = useSoInfoLists().data?.ready === true;
   const renoRooms = useSoRooms(docNo ?? undefined, renoMode).data ?? null;
@@ -31,7 +31,7 @@ export function useSoPrintLayout(docNo: string | null | undefined, items: readon
   const renoDates = renoMode && renoRooms ? projectDatesText(renoRooms.project, "so") : null;
   const pdfText = (t: string) => t.replace(/—/g, "-");
   const printProjectDates = renoDates ? { start: pdfText(renoDates.start), end: pdfText(renoDates.end) } : undefined;
-  const catalogQ = useMfgProducts({ enabled: !!printRooms });
+  const catalogQ = useMfgProducts({ enabled: !!printRooms && (isCategoryShown || printLayout === "category") });
   const catalogNames = useRenovationCatalog();
   const categoryView = useMemo(() => {
     if (!printRooms || !catalogQ.data) return undefined;

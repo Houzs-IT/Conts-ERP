@@ -836,7 +836,7 @@ export const SalesOrderDetail = () => {
   );
   /* The read page's PDF layout picker and room order, from the same hook (soPrintPreview.tsx): the editor and Submit
      VO print exactly as the read page does (owner, 3 Nov 2026). */
-  const printLayoutState = useSoPrintLayout(docNo, lineRows);
+  const printLayoutState = useSoPrintLayout(docNo, lineRows, linesView === 'category');
   /* `?print=1`-style deep link into the same preview. */
   useOpenPrintPreviewFromUrl(print.openPreview, !!header);
   /* The renovation contract's four instalments (owner, 1 Nov 2026), as the project's payments strip shows them. */
