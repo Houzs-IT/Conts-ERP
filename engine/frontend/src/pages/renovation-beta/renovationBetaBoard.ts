@@ -471,6 +471,14 @@ export function designSteps(m: Pick<BoardModel, "workTypes">): Array<readonly [S
   return [...works.map((w) => [w.code, SHORT[w.code] ?? w.label] as const), ["variants", "Variants"] as const];
 }
 
+const SECOND_PAYMENT_SEQ = 2;
+
+export function secondPaymentText(p: DesignProject): string {
+  if (p.paid == null) return p.payment ?? "No SO yet";
+  if (p.secondPaid) return "Received";
+  return `${Math.min(p.paid, SECOND_PAYMENT_SEQ)} of ${SECOND_PAYMENT_SEQ} paid`;
+}
+
 /** Whether a Design step is done (owner, 19 Nov 2026): Site measure, Carpentry measure, Site briefing and every
     booked work once their booked day has passed (a recorded measure counts too); 3D and 2D on Record approval; Second
     payment once the second instalment is received; Variants when every sales order line has its variants. */

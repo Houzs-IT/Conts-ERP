@@ -2,7 +2,7 @@
    Only Design and Renovation have one: Design = the works in Design in Project Maintenance, then Variants; Renovation =
    every catalog category, the ones on this project lit. The other stages show one line saying when they complete. */
 
-import { designSteps, ds, measured, stage, stepDone, type BoardModel, type DesignProject, type VariantPending } from "./renovationBetaBoard";
+import { designSteps, ds, measured, secondPaymentText, stage, stepDone, type BoardModel, type DesignProject, type VariantPending } from "./renovationBetaBoard";
 
 export type SubState = "done" | "current" | "later" | "off";
 /** items: what is still open under the step, listed when the step is pressed (Variants: the SKUs still to pick). */
@@ -37,7 +37,7 @@ function detail(m: BoardModel, p: DesignProject, code: string): string {
       const g = stage(m, p, code === "w3d" ? "3" : "2");
       return g.st === "ok" ? "Approved" : g.st === "wait" ? `Sent ${g.r.done ? ds(g.r.done) : ""}` : g.st === "work" ? `Due ${ds(g.due)}` : "Not started";
     }
-    case "payment_2": return p.paid == null ? p.payment ?? "No SO yet" : p.paid >= 2 ? "Received" : p.payment ?? "Not received";
+    case "payment_2": return secondPaymentText(p);
     case "carpentry": return p.appts.cm?.d ? ds(p.appts.cm.d) : "Not booked";
     case "briefing": return p.appts.sb?.d ? ds(p.appts.sb.d) : "Not booked";
     case "variants": return p.variants.lines === 0 ? "No lines yet" : `${p.variants.lines - p.variants.missing} of ${p.variants.lines}`;
