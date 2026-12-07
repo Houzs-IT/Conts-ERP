@@ -15,6 +15,7 @@ SESSION_FALLBACK_TTL_MS = "60000"
 HOUZS_OWNS_2990 = "true"
 PUBLIC_APP_URL = "https://erp.theconts.com"
 EMAIL_FROM = "The Conts <noreply@theconts.com>"
+MAIL_EXTRA_DOMAINS = "dreamcrafter.my"
 SO_ITEM_PHOTOS_BUCKET_NAME = "theconts-scm"
 SENTRY_ENVIRONMENT = "production"
 
