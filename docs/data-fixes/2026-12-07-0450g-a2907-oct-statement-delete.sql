@@ -1,3 +1,16 @@
+-- APPLIED to production on 7 Dec 2026 (21:04 Malaysian time) as migration 0450g (migrate-production.yml,
+-- --only=0450g, the dry run first), after #1603 was merged. Kept here, not in migrations-pg: a one-off change of
+-- production rows; public.pos_migrations keeps its row. That run then stopped at 0451 ("edited after it ran"), not part
+-- of this fix. It said: "0450g: deleted the October 2026 statement of 8TH-A2907's owner (final, RM 2,500.00) with its
+-- 1 line and 1 unit row, and the unit's 6 October locks".
+-- Checked after (read only): the statement 258ae981-1b23-4661-bf97-2b9cb24e9520, its line and its unit row are gone, and
+-- the unit has no lock left in any month. Seven history lines ("Data fix 0450g") hold full copies: six
+-- owner_report.unlock (Revenue with the rent, RM 2,500.00 for 31 days; Cleaning, Utilities, Add. ded., Misc and O2
+-- empty) and statement.delete (final, net RM 2,500.00, 1 line, 1 unit row). The owner's statements are now May and
+-- June 2026, paid, RM 2,500.00 each; the contract is as 0450d left it (ends 2026-07-31, not renewed). Live: the
+-- Statements list for October 2026 has 114 statements, none of them this owner's; the Unit report no longer lists
+-- A-29-07 in October, and November is as before (no rent; the 13 Nov Basic clean, RM 80.00, as a company cost).
+--
 -- 0450g_a2907_oct_statement_delete: the October 2026 statement of 8TH-A2907's owner (final, RM 2,500.00, the long-term
 -- let's rent) is deleted, with the unit's six October locks. chew, 7 Dec 2026: the company paid the owner's rent
 -- "付到7月罢了"; of October's RM 2,500.00: "要拿掉"; and, asked whether it went out with October's payments from the
