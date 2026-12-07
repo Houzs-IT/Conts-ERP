@@ -149,7 +149,7 @@ app.post("/", async (c) => {
   }
   const token = await createSession(c.env, user.id);
   routeTimer.lap("session");
-  const sessionPass = await mintSessionPass(c.env, token, Date.now());
+  const sessionPass = await mintSessionPass(c.env, token, Date.now(), user.id);
   routeTimer.lap("pass");
   for (const write of writesAfterSignIn) {
     c.executionCtx.waitUntil(write().catch((saveError) => console.error("[conts-sso] role access save failed:", saveError)));
