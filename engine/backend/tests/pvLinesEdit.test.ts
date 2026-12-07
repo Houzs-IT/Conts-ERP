@@ -181,14 +181,17 @@ describe('lines on a control account', () => {
 });
 
 describe('a draft', () => {
-  test("one made from a payment request takes line corrections here, though its full edit keeps the lines", async () => {
+  test("one made from a payment request takes line corrections here; its full edit changes only the accounts (chew, 7 Dec 2026)", async () => {
     const { app, t } = harness({ pv: { status: 'DRAFT', approved_at: null, payment_request_id: 'req-1' }, journal: false });
-    const full = await patch(app, '/pv/pv-1', { lines: [{ description: 'Fix tap', debitAccountCode: '601-0002', amountSen: 20_000 }, { description: 'Wash', debitAccountCode: '601-0002', amountSen: 10_000 }] });
-    expect(full.status).toBe(409);
-    const res = await patch(app, '/pv/pv-1/lines', { lines: [{ lineNo: 1, debitAccountCode: '601-0002' }] });
+    const amount = await patch(app, '/pv/pv-1', { lines: [{ description: 'Fix tap', debitAccountCode: '601-0001', amountSen: 25_000 }, { description: 'Wash', debitAccountCode: '601-0002', amountSen: 10_000 }] });
+    expect(amount.status).toBe(409);
+    const account = await patch(app, '/pv/pv-1', { lines: [{ description: 'Fix tap', debitAccountCode: '601-0002', amountSen: 20_000 }, { description: 'Wash', debitAccountCode: '601-0002', amountSen: 10_000 }] });
+    expect(account.status).toBe(200);
+    expect(t.payment_voucher_lines!.find((l) => l.line_no === 1)).toMatchObject({ debit_account_code: '601-0002', unit_id: 'UNIT-A', amount_sen: 20_000 });
+    const res = await patch(app, '/pv/pv-1/lines', { lines: [{ lineNo: 1, debitAccountCode: '601-0001' }] });
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ ok: true, changed: 1, journal: null });
-    expect(t.payment_voucher_lines!.find((l) => l.line_no === 1)!.debit_account_code).toBe('601-0002');
+    expect(t.payment_voucher_lines!.find((l) => l.line_no === 1)!.debit_account_code).toBe('601-0001');
   });
   test('a cancelled voucher is left alone', async () => {
     const { app } = harness({ pv: { status: 'CANCELLED' } });

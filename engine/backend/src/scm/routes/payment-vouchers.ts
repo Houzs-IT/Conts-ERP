@@ -336,6 +336,32 @@ export function unitOnProjectBills(rows: ReadonlyArray<{ unit_id?: string | null
   return { error: 'unit_and_project', message: 'The invoices this voucher pays belong to a project. Leave Unit empty: the payment goes to that project.' };
 }
 
+/** A voucher made from a payment request, a claim or a petty cash top-up keeps its lines (each pays what its source
+ *  owes, on its project and unit), but finance chooses the account (chew, 7 Dec 2026). The edit must name the same
+ *  lines with the same amount, description, unit, project and sub-department; only the accounts may differ. Returns
+ *  the accounts that change, or the refusal. A field the edit does not send is unchanged. */
+export async function madeFromAccountsOnly(
+  sb: any, pvId: string, rows: readonly PvLineRow[], // eslint-disable-line @typescript-eslint/no-explicit-any -- PostgREST client
+): Promise<{ changes: Array<{ lineNo: number; code: string }>; lines: Array<{ line_no: number; debit_account_code: string }> } | { resp: { body: Record<string, unknown>; status: 400 | 409 | 500 } }> {
+  const { data, error } = await sb.from('payment_voucher_lines')
+    .select('line_no, description, debit_account_code, amount_sen, unit_id, project_id, sub_department_id').eq('pv_id', pvId).order('line_no');
+  if (error) return { resp: { body: { error: 'load_failed', reason: error.message }, status: 500 } };
+  const had = (data ?? []) as Array<{ line_no: number; description: string | null; debit_account_code: string; amount_sen: number; unit_id: string | null; project_id: number | null; sub_department_id: string | null }>;
+  const refuse = { resp: { body: { error: 'lines_fixed', message: 'This voucher was made from a request, a receipt or a petty cash top-up: only each line\'s account can change here. To change anything else, cancel it and make it again from there.' }, status: 409 as const } };
+  if (had.length !== rows.length) return refuse;
+  const text = (v: unknown) => String(v ?? '').replace(/\s+/g, ' ').trim();
+  const changes: Array<{ lineNo: number; code: string }> = [];
+  for (const [i, r] of rows.entries()) {
+    const h = had[i]!;
+    if (Number(h.amount_sen) !== r.amount_sen || text(h.description) !== text(r.description)) return refuse;
+    if (r.unit_id !== undefined && (r.unit_id ?? null) !== (h.unit_id ?? null)) return refuse;
+    if (r.project_id !== undefined && (r.project_id ?? null) !== (h.project_id == null ? null : Number(h.project_id))) return refuse;
+    if (r.sub_department_id !== undefined && (r.sub_department_id ?? null) !== (h.sub_department_id ?? null)) return refuse;
+    if (r.debit_account_code !== h.debit_account_code) changes.push({ lineNo: Number(h.line_no), code: r.debit_account_code });
+  }
+  return { changes, lines: had.map((h, i) => ({ line_no: Number(h.line_no), debit_account_code: rows[i]!.debit_account_code })) };
+}
+
 export function buildLines(
   raw: unknown,
 ): { rows: Array<PvLineRow>; total: number } | { error: string } {
@@ -1293,11 +1319,27 @@ export const updatePaymentVoucherHandler = async (c: any) => {
        with (each carries its request line's project and unit, and pays only what is owed). Cancel it and make it again. */
     const { data: made } = await sb.from('payment_vouchers').select('payment_request_id, staff_receipt_id, petty_cash_float_id').eq('id', id).maybeSingle();
     const m = made as { payment_request_id?: string | null; staff_receipt_id?: string | null; petty_cash_float_id?: string | null } | null;
-    if (m?.payment_request_id || m?.staff_receipt_id || m?.petty_cash_float_id) {
-      return c.json({ error: 'lines_fixed', message: 'This voucher was made from a request, a receipt or a petty cash top-up, so its lines are fixed. Cancel it and make it again from there.' }, 409);
-    }
     const built = buildLines(body.lines);
     if ('error' in built) return c.json({ error: built.error }, 400);
+    /* Finance chooses the account, not the person who asked (chew, 7 Dec 2026: "the account code is decided by
+       finance, not by the submitter"): on such a voucher each line's account may change, and nothing else. */
+    if (m?.payment_request_id || m?.staff_receipt_id || m?.petty_cash_float_id) {
+      const fixed = await madeFromAccountsOnly(sb, id, built.rows);
+      if ('resp' in fixed) return c.json(fixed.resp.body, fixed.resp.status);
+      const effective = updates.credit_account_code != null ? String(updates.credit_account_code) : String(before.credit_account_code ?? '');
+      if (fixed.changes.some((x) => x.code === effective)) {
+        return c.json({ error: 'same_account', message: 'A line cannot debit the Paid From account itself — pick a different destination.' }, 400);
+      }
+      for (const code of [...new Set(fixed.changes.map((x) => x.code))]) {
+        const leafErr = await requireLeafAccount(c, co.companyId, code);
+        if (leafErr) return leafErr;
+      }
+      for (const x of fixed.changes) {
+        const { error: aErr } = await sb.from('payment_voucher_lines').update({ debit_account_code: x.code }).eq('pv_id', id).eq('line_no', x.lineNo);
+        if (aErr) return c.json({ error: 'lines_update_failed', reason: aErr.message }, 500);
+      }
+      newLines = fixed.lines;
+    } else {
     {
       const bad = await unknownUnits(sb, built.rows);
       if (!Array.isArray(bad)) return c.json({ error: 'load_failed', reason: bad.error }, 500);
@@ -1370,6 +1412,7 @@ export const updatePaymentVoucherHandler = async (c: any) => {
     updates.total_sen = built.total;
     newTotal = built.total;
     newLines = built.rows;
+    }
   }
 
   // Allocations (optional, 0202) — full replace. Σ ≤ the effective PV total.
