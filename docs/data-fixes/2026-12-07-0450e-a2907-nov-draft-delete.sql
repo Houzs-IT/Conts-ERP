@@ -1,3 +1,14 @@
+-- APPLIED to production on 7 Dec 2026 (20:21 Malaysian time) as migration 0450e (migrate-production.yml,
+-- --only=0450e, the dry run first), after #1599 was merged. Kept here, not in migrations-pg: a one-off change of
+-- production rows; public.pos_migrations keeps its row. That run then stopped at 0451 ("edited after it ran"), not part
+-- of this fix. It said: "0450e: deleted the November 2026 draft of 8TH-A2907's owner (RM 2,420.00, made on
+-- 13 Nov 2026) with its 2 lines and 1 unit row".
+-- Checked after (read only): the draft c59886df-c811-40a3-bd65-00ed29710bb7, its lines and its unit row are gone. Its
+-- history line ("Data fix 0450e", statement.delete) holds the draft as it was (provisional, net RM 2,420.00) with its
+-- 2 lines and 1 unit row. The 13 Nov Basic clean (expense b353bd96-2cb7-4b8e-a6e1-3115d2411065, RM 80.00) is still
+-- there. The owner's statements are now May and June 2026 paid and October final, each RM 2,500.00. The live
+-- Statements list for November 2026 has 101 statements, none of them this owner's.
+--
 -- 0450e_a2907_nov_draft_delete: the November 2026 draft statement of 8TH-A2907's owner, made on 13 Nov 2026 while the
 -- long-term let still ran, is deleted. chew, 7 Dec 2026: "删掉".
 --
