@@ -272,7 +272,7 @@ export const PV_SEARCH_ID_CAP = 300;
  *  keeper, and the units and projects on its lines or on the lines of the AP invoices it pays ("ASTRUM R-16-22", as the
  *  Unit / Project column names it). Best effort: a failed read finds nothing more, never fails the list. */
 export async function pvIdsMatching(sb: any, c: CompanyScopeCtx, rawTerm: string): Promise<string[]> {
-  const term = String(rawTerm ?? '').replace(/\s+/g, ' ').trim();
+  const term = rawTerm.replace(/\s+/g, ' ').trim();
   const companyId = activeCompanyId(c);
   if (term.length < 2 || companyId == null) return [];
   const like = `%${term}%`;
@@ -281,7 +281,7 @@ export async function pvIdsMatching(sb: any, c: CompanyScopeCtx, rawTerm: string
   try {
     /* Who: staff whose name holds the term. */
     const names = await staffNames(sb);
-    const userIds = [...names].filter(([, n]) => String(n ?? '').toLowerCase().includes(lower)).map(([id]) => id);
+    const userIds = [...names].filter(([, n]) => String(n).toLowerCase().includes(lower)).map(([id]) => id);
     /* Where: units ("building code") and projects ("code name") whose label holds the term. */
     const tokens = once(term.split(' ')).map((t) => t.replace(/[,(){}%_*]/g, '')).filter(Boolean);
     const [unitsRes, projectsRes] = tokens.length === 0 ? [{ data: [] }, { data: [] }] : await Promise.all([
