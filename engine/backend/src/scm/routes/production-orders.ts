@@ -940,7 +940,7 @@ productionOrders.delete('/:id/materials/:materialId', async (c) => {
   if (m.qty_issued > 0) return c.json({ error: 'validation', message: `${m.item_code} has left stock: use Return stock instead.` }, 409);
   const { data: poLines, error: refErr } = await sb.from('purchase_order_items').select('id, po:purchase_orders!inner (status)').eq('production_material_id', m.id);
   if (refErr) return c.json({ error: 'load_failed', reason: refErr.message }, 500);
-  const linkedPoLines = (poLines ?? []) as unknown as Array<{ id: string; po: { status: string } | null }>;
+  const linkedPoLines = poLines as unknown as Array<{ id: string; po: { status: string } | null }>;
   if (linkedPoLines.some((line) => line.po?.status !== 'CANCELLED')) return c.json({ error: 'validation', message: `${m.item_code} is on a purchase order, so it stays here.` }, 409);
   if (linkedPoLines.length > 0) {
     const { error: unlinkErr } = await sb.from('purchase_order_items').update({ production_material_id: null }).in('id', linkedPoLines.map((line) => line.id));
