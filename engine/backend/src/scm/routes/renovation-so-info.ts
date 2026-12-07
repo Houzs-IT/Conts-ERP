@@ -224,8 +224,7 @@ renovationSoInfo.get('/so/:docNo', async (c: C) => {
   const t = (v: unknown) => (v == null ? '' : String(v));
   const projectId = r.project_id == null ? null : Number(r.project_id);
   /* project_id on a Houzs order can name an exhibition (its fair): only a renovation project counts here. */
-  if (projectId != null) await refreshProjectDates(db, projectId, activeCompanySql(c, 'p.company_id'));
-  routeTimer.lap('project-dates');
+  if (projectId != null) c.executionCtx.waitUntil(refreshProjectDates(db, projectId, activeCompanySql(c, 'p.company_id')));
   const project = projectId != null ? await readProjectShared(db, projectId, activeCompanySql(c, 'p.company_id')) : null;
   routeTimer.lap('project');
   const rooms = await readSoRooms(db, c.req.param('docNo') ?? '');
