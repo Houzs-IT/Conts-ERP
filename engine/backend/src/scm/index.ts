@@ -43,6 +43,7 @@ import {
   soCancelRequests,
 } from "./routes/document-cancel-routes";
 import { grns } from "./routes/grns";
+import { soReceiptPrintBypass } from "./routes/mfg-sales-orders/payment-receipts";
 import { grnsListEnrichment } from "./routes/grns-list-enrichment";
 import { grnExports } from "./routes/grn-exports";
 import { purchaseInvoices } from "./routes/purchase-invoices";
@@ -412,9 +413,11 @@ scm.route("/purchase-invoices", purchaseInvoices);
 // signs level 2 with Sales Orders at `view` and must still be able to run the
 // cancel they just approved (docs/bugs/0717).
 scm.use("/mfg-sales-orders/:docNo/status", cancelApprovalGuard("SO"));
+/* Printing a payment's receipt is a POST that changes nothing on the order: `view` is enough (soReceiptPrintBypass). */
+const soCancelBypass = cancelExecutionBypass("SO");
 scm.use("/mfg-sales-orders/*", scmAreaGuard("scm.sales.orders", {
   openReadPaths: [CANCEL_REQUEST_OPEN_READ_PATH],
-  writeBypass: cancelExecutionBypass("SO"),
+  writeBypass: (c) => soCancelBypass(c) || soReceiptPrintBypass(c),
 }));
 /* MIGRATED sales orders are READ-ONLY while the cutover finishes (owner
    2026-09-08, 「只开新单，旧单暂时不能改」). A NEW order saves normally; one

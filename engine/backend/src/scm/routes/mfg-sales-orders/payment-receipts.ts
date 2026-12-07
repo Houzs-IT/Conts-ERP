@@ -17,10 +17,21 @@ import { withInstalments } from '../../../acc/receipt-for';
 import type { Context, Hono } from 'hono';
 import type { Env, Variables } from '../../env';
 import { activeCompanyId, scopeToCompany } from '../../lib/companyScope';
+import { scmAreaAllows } from '../../middleware/area-guard';
 import { awaitsConfirmation, confirmedPaymentIds, ensureReceiptForPayment, loadReceiptParties, withApprovalCodes, withReceiptParty } from '../../../acc/receipts';
 import { linkReceiptInvoiceBestEffort } from '../../../acc/receipt-invoice';
 
 type C = Context<{ Bindings: Env; Variables: Variables }>;
+
+const RECEIPT_PRINT_PATH = /\/mfg-sales-orders\/[^/]+\/payments\/[^/]+\/receipt\/?$/;
+
+/** The Sales Orders guard's write bypass for printing a payment's receipt (finance, 7 Dec 2026: Anson, Finance, has
+ *  Sales Orders at `view` and was refused "needs edit access to scm.sales.orders"). The print is a POST only because
+ *  it may heal a missing receipt row; it changes nothing on the order, so `view` is the level it needs, as the route's
+ *  own "anyone who may see the order" says. The handler still applies the order's row scope. */
+export const soReceiptPrintBypass = (c: C): boolean =>
+  c.req.method.toUpperCase() === 'POST' && RECEIPT_PRINT_PATH.test(c.req.path)
+  && scmAreaAllows(c.get('user'), 'scm.sales.orders', 'view');
 type Sb = Variables['supabase'];
 
 export interface PaymentReceiptFacts {
