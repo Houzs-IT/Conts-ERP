@@ -60,7 +60,7 @@ import { refundDepositInvoicesBestEffort, releaseRefundNotesBestEffort } from '.
 import { mirrorRefundBestEffort, removeMirrorRowsBestEffort } from '../lib/so-payment-row';
 import { CASH_SERIES_LETTER } from '../../acc/receipts';
 import { allocationHeadroomBreach, pendingReservationsHandler } from '../lib/pv-reservations';
-import { uploadPvFileHandler, listPvFilesHandler, streamPvFileHandler, deletePvFileHandler, printPvBundleHandler } from './pv-files';
+import { uploadPvFileHandler, listPvFilesHandler, streamPvFileHandler, deletePvFileHandler, reorderPvFilesHandler, printPvBundleHandler } from './pv-files';
 import { escapeForOr } from '../lib/postgrest-search';
 import { scopeToCompany, activeCompanyId, stampCompany, companyDocPrefix,
   requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY } from '../lib/companyScope';
@@ -788,6 +788,7 @@ paymentVouchers.post('/:id/files', uploadPvFileHandler);
 paymentVouchers.get('/:id/files', listPvFilesHandler);
 paymentVouchers.get('/:id/files/:fileId', streamPvFileHandler);
 paymentVouchers.delete('/:id/files/:fileId', deletePvFileHandler);
+paymentVouchers.put('/:id/files/order', reorderPvFilesHandler);
 
 paymentVouchers.get('/:id', async (c) => {
   const sb = c.get('supabase'); const id = c.req.param('id');

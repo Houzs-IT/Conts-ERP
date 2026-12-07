@@ -72,7 +72,7 @@ vi.mock('../../vendor/scm/lib/payment-voucher-queries', async (importOriginal) =
   useUpdatePvLines: () => ({ mutateAsync: linesAsync, isPending: false }),
   useCancelPaymentVoucher: idle, useSubmitPaymentVoucher: idle, useWithdrawPaymentVoucher: idle,
   useCheckPaymentVoucher: idle, useApprovePaymentVoucher: idle, usePostNowPaymentVoucher: idle, useRejectPaymentVoucher: idle, usePostPaymentVoucher: idle,
-  useApplyAdvance: idle, useUploadPvFile: idle, useDeletePvFile: idle,
+  useApplyAdvance: idle, useUploadPvFile: idle, useDeletePvFile: idle, useReorderPvFiles: idle,
   useSupplierAdvances: () => ({ data: { advances: [], totalRemainingSen: 0 }, isLoading: false }),
   usePvFiles: () => ({ data: { files: [] }, isLoading: false, refetch: async () => ({ data: { files: [] } }) }),
   fetchPvFileBlobUrl: async () => ({ url: '', contentType: '' }),

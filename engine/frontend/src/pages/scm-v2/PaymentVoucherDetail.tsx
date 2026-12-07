@@ -35,7 +35,7 @@ import {
   useRejectPaymentVoucher,
   usePostPaymentVoucher,
   useSupplierAdvances, useApplyAdvance,
-  usePvFiles, useUploadPvFile, useDeletePvFile, fetchPvFileBlobUrl,
+  usePvFiles, useUploadPvFile, useDeletePvFile, useReorderPvFiles, fetchPvFileBlobUrl,
   usePvReservations, NO_RESERVATIONS, useUpdatePvLines,
 } from '../../vendor/scm/lib/payment-voucher-queries';
 import { isRefundPurpose, pvTypeLabel, pvTypeOf } from '../../vendor/scm/lib/pv-type-label';
@@ -1400,6 +1400,7 @@ const PvFilesCard = ({ pvId, canWrite, locked, cancelled }: { pvId: string; canW
   const filesQ = usePvFiles(pvId);
   const upload = useUploadPvFile();
   const remove = useDeletePvFile();
+  const reorder = useReorderPvFiles();
   return (
     <DocFilesCard
       files={filesQ.data?.files ?? []}
@@ -1411,6 +1412,8 @@ const PvFilesCard = ({ pvId, canWrite, locked, cancelled }: { pvId: string; canW
       uploading={upload.isPending} removing={remove.isPending}
       onUpload={(file) => upload.mutateAsync({ pvId, file })}
       onRemove={(fileId) => remove.mutateAsync({ pvId, fileId })}
+      reordering={reorder.isPending}
+      onReorder={(fileIds) => reorder.mutateAsync({ pvId, fileIds })}
       openUrl={(fileId) => fetchPvFileBlobUrl(pvId, fileId)}
     />
   );

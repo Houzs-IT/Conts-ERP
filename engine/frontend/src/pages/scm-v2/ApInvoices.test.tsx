@@ -71,6 +71,7 @@ vi.mock('../../vendor/scm/lib/ap-invoice-queries', () => ({
   useApInvoiceFiles: (id: string | null) => ({ data: id ? { files: [{ id: 'f1', file_name: 'rent.pdf', mime: 'application/pdf', size_bytes: 120_000, sort_no: 1, created_at: '2026-09-06T02:00:00Z' }] } : undefined, isLoading: false }),
   useUploadApInvoiceFile: () => ({ mutateAsync: uploadAsync, isPending: false }),
   useDeleteApInvoiceFile: () => ({ mutateAsync: deleteAsync, isPending: false }),
+  useReorderApInvoiceFiles: () => ({ mutateAsync: vi.fn(), isPending: false }),
   fetchApInvoiceFileBlobUrl: vi.fn(),
 }));
 vi.mock('../../vendor/scm/lib/payment-voucher-queries', () => ({

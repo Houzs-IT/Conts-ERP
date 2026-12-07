@@ -6,6 +6,7 @@
 //   POST   /payment-vouchers/:id/files          {fileName, mime, dataBase64}
 //   GET    /payment-vouchers/:id/files          the index rows
 //   GET    /payment-vouchers/:id/files/:fileId  streams the bytes from R2
+//   PUT    /payment-vouchers/:id/files/order     {fileIds} the print order (same lock as delete)
 //   DELETE /payment-vouchers/:id/files/:fileId  until CHECKED — evidence
 //          locks with the document (the owner's own four-layer rule).
 //
@@ -52,6 +53,7 @@ export const uploadPvFileHandler = handlers.upload;
 export const listPvFilesHandler = handlers.list;
 export const streamPvFileHandler = handlers.stream;
 export const deletePvFileHandler = handlers.remove;
+export const reorderPvFilesHandler = handlers.reorder;
 
 /* ── POST /payment-vouchers/print-bundle ────────────────────────────────────
    The print's merge, done WHERE THE FILES LIVE (see lib/pdf-attach.ts for

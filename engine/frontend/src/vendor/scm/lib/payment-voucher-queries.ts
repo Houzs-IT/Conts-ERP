@@ -412,6 +412,18 @@ export const useDeletePvFile = () => {
   });
 };
 
+/* The files in the order they print (finance, 7 Dec 2026): the Files card's up and down arrows. */
+export const useReorderPvFiles = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ pvId, fileIds }: { pvId: string; fileIds: string[] }) =>
+      authedFetch<{ ok: true }>(`/payment-vouchers/${pvId}/files/order`, { method: 'PUT', body: JSON.stringify({ fileIds }) }),
+    onSettled: (_d, _e, vars) => {
+      void qc.invalidateQueries({ queryKey: ['pv-files', vars.pvId] });
+    },
+  });
+};
+
 /* The authed byte fetch behind every attachment reader (authedFetch
    JSON-parses, so it can't carry these) — the voucher's files and, since
    2026-09-06, the AP invoice's (ap-invoice-queries.ts hands its own path

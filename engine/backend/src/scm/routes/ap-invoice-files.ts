@@ -48,3 +48,4 @@ export const uploadApInvoiceFileHandler = handlers.upload;
 export const listApInvoiceFilesHandler = handlers.list;
 export const streamApInvoiceFileHandler = handlers.stream;
 export const deleteApInvoiceFileHandler = handlers.remove;
+export const reorderApInvoiceFilesHandler = handlers.reorder;
