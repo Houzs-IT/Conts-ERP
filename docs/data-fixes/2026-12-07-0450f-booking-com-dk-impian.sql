@@ -1,3 +1,19 @@
+-- APPLIED to production on 7 Dec 2026 (20:55 Malaysian time) as migration 0450f (migrate-production.yml,
+-- --only=0450f, the dry run first), after #1602 was merged. Written as 0452 (#1570), which never ran: every run stops at
+-- 0451 ("edited after it ran"). Kept here, not in migrations-pg: a one-off change of production rows;
+-- public.pos_migrations keeps its row (no row for 0452). That run then stopped at 0451 again, not part of this fix.
+-- It said:
+--   0450f: B-04-11 2026-11-01 to 2026-11-02 (6608028484, hp-res-5966711292): brings in RM 136.23; SST RM 6.45 becomes
+--     RM 6.05 and the RM 10.00 city tax is added: RM 145.83, updated_at was 2026-12-04T13:25:55.789Z
+--   0450f: B-04-11 2026-12-18 to 2026-12-29 (6647660837, hp-res-6833804033): brings in RM 1,825.28; SST RM 158.51
+--     becomes RM 158.11 and the RM 10.00 city tax is added: RM 1,834.88, updated_at was 2026-12-04T13:25:55.790Z
+--   0450f: DK IMPIAN's SST and city tax on 2 Booking.com stays, RM 19.20 more
+-- Checked after (read only): the 1-2 Nov stay is 176.65 with SST 6.05 and city tax 10.00, bringing in 145.83
+-- (Booking.com paid 145.82); the 18-29 Dec stay is 2,229.51 with SST 158.11 and city tax 10.00, bringing in 1,834.88;
+-- the 5-6 Dec stay, already right, is as it was. When it ran, B-04-11's November had a utilities and a misc lock (taken
+-- by YUAN MIN that evening) but no income lock, so the change counts in November as usual. The live Unit report shows
+-- the 1-2 Nov stay at RM 145.83 in November and the 18-29 Dec stay at RM 1,834.88 in December.
+--
 -- 0450f_booking_com_dk_impian (written as 0452, #1570): DK IMPIAN's Booking.com stays from the HostPlatform API get the
 -- SST as Booking.com works it out there and DK IMPIAN's RM 10 city tax (chew, 4 Dec 2026: B-04-11's 1-2 Nov stay was
 -- paid 145.82, not the 136.23 0450 gave it; shown Booking.com's price details for it, "要，补上").
