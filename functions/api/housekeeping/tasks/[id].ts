@@ -1,13 +1,18 @@
-import { type Env, all, one, run, json, fail, audit, nowIso } from '../../../_lib/db';
+import { type Env, all, one, run, json, fail, audit, nowIso, transaction } from '../../../_lib/db';
 import { parkingFor } from '../../../_lib/unitPurpose';
 import { isOnTask, currentCleaners } from '../../../_lib/taskCleaners';
 import { unitLayoutSql, unitMattressesSql, unitLayout } from '../../../_lib/unitLayout';
 import { requireSession, isFieldRole } from '../../../_lib/auth';
-import { cleanPrice } from '../../../_lib/cleaning';
+import { cleanPrice, priceForKind, kindPriceColumns, writeKindCharge, type KindPrice } from '../../../_lib/cleaning';
+import { editNotices } from '../../../_lib/lockGuards';
+import { costStageOf } from '../../../_lib/stageLocks';
 import { hasCleanPrices, cleanAmounts } from '../../../_lib/cleaningPrices';
 import { mayEditCredentials, usedBySql } from '../../../_lib/credentials';
 import { cleanStage } from '../../../_lib/media';
 import { reviseInvoice } from '../../../_lib/cleaningBilling';
+
+/** The types the office picks between on the board and in History. */
+const PICKABLE = ['turnover', 'deep_clean'] as const;
 
 /** GET /api/housekeeping/tasks/:id — what the clean's detail panel needs in one answer: the proof
  *  photos and videos, the unit's access (the code in the clear for the cleaner on the job; masked for the office, whose
@@ -40,6 +45,12 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   const own = t.amount ?? table?.external ?? null;
   const price = own != null ? { amount: Number(own), source: t.amount != null ? 'job' : table?.source ?? 'table' }
     : t.unit_id ? await cleanPrice(env, t.unit_id, t.kind) : { amount: 0, source: 'job' };
+  // What the clean is charged and paid as each type the office picks between, on its own day (as priceForKind prices a
+  // type change), so a change of type shows its figures before it is saved. Office only.
+  const asKind = t.unit_id && priced && !field ? Object.fromEntries(await Promise.all(PICKABLE.map(async k => {
+    const a = await cleanAmounts(env, t.unit_id, k, t.day_at);
+    return [k, { amount: a.external ?? (await cleanPrice(env, t.unit_id, k)).amount, cleanerPay: a.internal }] as const;
+  }))) : null;
   const damage = await all<any>(env, `SELECT id, title, state, reported_at FROM maintenance_issues WHERE source_task_id = ? ORDER BY reported_at`, id);
   const mask = (s: string | null) => (s ? '•'.repeat(Math.max(2, s.length - 2)) + s.slice(-2) : '');
 
@@ -55,7 +66,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
     parking: await parkingFor(env, t.unit_id),
     // Amounts are for the office only.
     cost: field ? null : { amount: charged ? Number(charged.amount) : price.amount, source: price.source, charged: !!charged,
-      cleanerPay: t.cleaner_pay ?? table?.internal ?? null, priceSet: own != null },
+      cleanerPay: t.cleaner_pay ?? table?.internal ?? null, priceSet: own != null, asKind },
     external: t.unit_id ? null : { address: t.external_address, clientName: t.external_client ?? null, clientPhone: field ? null : t.external_phone ?? null },
     damage: damage.map(d => ({ id: d.id, title: d.title, state: d.state, reportedAt: d.reported_at })),
     cleaners: await currentCleaners(env, id),
@@ -71,7 +82,10 @@ const CLEAN_KINDS = ['turnover', 'deep_clean', 'light_clean'];
  *  Reschedule: { scheduledFor, dueAt } (HH:MM, Malaysia, on the task's own day).
  *  Edit:       { title, instructions, kind, amount } — any subset (amount in sen, the office's own figure for this clean,
  *              until it is charged); blanks the instructions
- *              when an empty string is sent. The two shapes may be combined.
+ *              when an empty string is sent. The two shapes may be combined. A new kind re-prices the clean as that
+ *              type (cleaning.ts priceForKind): a charged clean's charge to the unit and the cleaner's pay change with it,
+ *              refused when its owner statement is final. The answer says what the charge became and any locked month's
+ *              notice.
  *  History:    { day: YYYY-MM-DD, completedAt: ISO } corrects a job after the fact; day keeps each time's clock time,
  *              completedAt is for finished jobs only and decides the month the clean counts in Pay. */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
@@ -142,8 +156,15 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     sets.push('instructions = ?'); args.push(instructions);
     before.instructions = t.instructions; after.instructions = instructions;
   }
+  // A new type brings its own price: the charge to the unit, the cleaner's pay and the price-list item (priceForKind).
+  let kindPrice: KindPrice | null = null;
   if (typeof b?.kind === 'string') {
     if (!CLEAN_KINDS.includes(b.kind)) return fail('VALIDATION', 'Pick a cleaning kind.', 422, { kind: 'Basic, deep or light clean.' });
+    if (b.kind !== t.kind) {
+      const priced = await priceForKind(env, id, b.kind);
+      if (priced && 'refused' in priced) return fail('PERIOD_LOCKED', priced.refused, 409);
+      kindPrice = priced;
+    }
     sets.push('kind = ?'); args.push(b.kind);
     before.kind = t.kind; after.kind = b.kind;
   }
@@ -160,17 +181,35 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     before.amount = cur?.amount ?? null; after.amount = b.amount;
   }
 
+  if (kindPrice) {
+    // An amount typed in the same request wins over the new type's (a clean not charged yet).
+    const cols = kindPriceColumns(kindPrice, b?.amount !== undefined);
+    sets.push(...cols.sets); args.push(...cols.args);
+    Object.assign(before, cols.before); Object.assign(after, cols.after);
+  }
+
   if (!sets.length) return fail('VALIDATION', 'Nothing to change.', 422);
   if (reprice) {
     const refused = await reviseInvoice(env, session, reprice.invoiceId, { amount: { id, sen: reprice.sen } });
     if (refused) return refused;
   }
 
-  await run(env, `UPDATE tasks SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`, ...args, nowIso(), id);
-  await audit(env, {
-    actorId: session.userId, actorLabel: session.fullName,
-    action: wantsReschedule && Object.keys(after).length > 2 ? 'task.edit' : wantsReschedule ? 'task.reschedule' : 'task.edit',
-    entityTable: 'tasks', entityId: id, before, after,
+  const charge = kindPrice?.charge ?? null;
+  await transaction(env, async tx => {
+    await run(tx, `UPDATE tasks SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`, ...args, nowIso(), id);
+    if (charge) await writeKindCharge(tx, session, id, charge);
+    await audit(tx, {
+      actorId: session.userId, actorLabel: session.fullName,
+      action: wantsReschedule && Object.keys(after).length > 2 ? 'task.edit' : wantsReschedule ? 'task.reschedule' : 'task.edit',
+      entityTable: 'tasks', entityId: id, before, after,
+    });
   });
-  return json({ ok: true });
+  // The charge that followed the type, and what a locked Cleaning month does with it (as PATCH /api/expenses/:id says).
+  const notice = charge ? await editNotices(env, { unitId: charge.unitId, deductMonth: charge.deductMonth, stage: costStageOf(charge.category, charge.now.description) }, null) : null;
+  return json({
+    ok: true,
+    charge: charge ? { was: charge.was.amount, now: charge.now.amount, description: charge.now.description } : null,
+    cleanerPay: kindPrice ? kindPrice.cleanerPay : undefined,
+    notice,
+  });
 };
