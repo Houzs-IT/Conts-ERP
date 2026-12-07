@@ -57,6 +57,37 @@ export const useApInvoices = (kind: ApListKind = 'ALL') => useQuery({
   staleTime: 15_000,
 });
 
+export type ApListFilters = { kind: ApListKind; supplierId?: string; statuses?: string[]; from?: string; to?: string; q?: string };
+export type ApListPage = { rows: ApListRow[]; total: number; page: number; pageSize: number };
+
+const apListParams = (filters: ApListFilters, page: number, pageSize: number): string => {
+  const usp = new URLSearchParams({ kind: filters.kind, page: String(page), pageSize: String(pageSize) });
+  if (filters.supplierId) usp.set('supplierId', filters.supplierId);
+  if (filters.statuses?.length) usp.set('status', filters.statuses.join(','));
+  if (filters.from) usp.set('from', filters.from);
+  if (filters.to) usp.set('to', filters.to);
+  if (filters.q?.trim()) usp.set('q', filters.q.trim());
+  return usp.toString();
+};
+
+export const useApInvoicesPaged = (filters: ApListFilters, page: number, pageSize: number) => useQuery({
+  queryKey: ['ap-invoices', 'paged', filters, page, pageSize],
+  queryFn: ({ signal }) => authedFetch<ApListPage>(`/ap-invoices?${apListParams(filters, page, pageSize)}`, { signal }),
+  placeholderData: (previous) => previous,
+  staleTime: 15_000,
+});
+
+const EXPORT_PAGE_SIZE = 100;
+
+export const fetchAllApInvoices = async (filters: ApListFilters): Promise<ApListRow[]> => {
+  const all: ApListRow[] = [];
+  for (let page = 0; ; page += 1) {
+    const read = await authedFetch<ApListPage>(`/ap-invoices?${apListParams(filters, page, EXPORT_PAGE_SIZE)}`);
+    all.push(...read.rows);
+    if (read.rows.length === 0 || all.length >= read.total) return all;
+  }
+};
+
 /** A supplier bill number booked on more than one live invoice of the same
     supplier (server: routes/ap-duplicate-bills.ts, ported from Houzs).
     Read-only; Finance cancels the wrong copy on its own page. `quotation`: the
