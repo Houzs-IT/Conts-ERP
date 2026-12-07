@@ -88,7 +88,9 @@ interface Detail {
   completedBy: string | null; createdAt: string | null; reservationId: string | null;
   media: MediaItem[];
   access: { id: string; kind: string; label: string; instruction: string; masked: string; hasCode: boolean }[]; mayReveal: boolean; parking?: string | null;
-  cost: { amount: number; source: 'unit' | 'history' | 'default' | 'job' | 'table'; charged: boolean; cleanerPay?: number | null; priceSet?: boolean } | null;
+  cost: { amount: number; source: 'unit' | 'history' | 'default' | 'job' | 'table'; charged: boolean; cleanerPay?: number | null; priceSet?: boolean;
+    /** What the clean is charged and paid as each type the office picks between: a change of type re-prices it. */
+    asKind?: Record<string, { amount: number; cleanerPay: number | null }> | null } | null;
   external?: { address: string; clientName: string | null; clientPhone: string | null } | null;
   damage: { id: string; title: string; state: string; reportedAt: string }[];
   day?: string | null;
@@ -1592,6 +1594,8 @@ function HistoryEditModal({ row, onClose, onSaved }: { row: HistoryRow; onClose:
   const finished = row.state === 'resolved';
   const names: Record<string, string> = Object.fromEntries((data?.cleaners ?? []).filter(c => c.cleanerId).map(c => [c.cleanerId!, c.name]));
   const charged = data?.cost?.charged ? data.cost.amount : null;
+  // A new type is priced as that type (chew, 7 Dec 2026): what it will be charged and paid, shown before it is saved.
+  const asNew = form && start && form.kind !== start.kind ? data?.cost?.asKind?.[form.kind] ?? null : null;
   const unitLabel = historyLabel(row);
 
   async function save() {
@@ -1607,9 +1611,13 @@ function HistoryEditModal({ row, onClose, onSaved }: { row: HistoryRow; onClose:
     if (!teamChanged && !Object.keys(patch).length) { onClose(); return; }
     setBusy(true);
     try {
-      if (Object.keys(patch).length) await api.patch(`/housekeeping/tasks/${row.id}`, patch);
+      const res = Object.keys(patch).length
+        ? await api.patch<{ charge?: { was: number; now: number } | null; notice?: string | null }>(`/housekeeping/tasks/${row.id}`, patch) : null;
       if (teamChanged) await api.post(`/housekeeping/tasks/${row.id}/assign`, { cleanerIds: form.team, force: true });
-      toast({ tone: 'success', title: 'Cleaning job updated.', body: unitLabel });
+      const repriced = res?.charge ? ` Charge ${rm(res.charge.was)} → ${rm(res.charge.now)}.` : '';
+      // A month whose Cleaning is locked keeps the old charge; the notice says where the difference goes.
+      toast(res?.notice ? { tone: 'info', title: 'Cleaning job updated.', body: `${unitLabel}.${repriced} ${res.notice}` }
+        : { tone: 'success', title: 'Cleaning job updated.', body: `${unitLabel}${repriced ? `.${repriced}` : ''}` });
       onSaved();
     } catch (e) {
       toast({ tone: 'critical', title: 'Not saved.', body: errorMessage(e, 'Try again in a moment.') });
@@ -1641,8 +1649,13 @@ function HistoryEditModal({ row, onClose, onSaved }: { row: HistoryRow; onClose:
               </div>
             </FormRow>
           )}
-          {charged != null && (
-            <p className="m-0 text-meta text-warning">Already charged to the unit at {rm(charged)}. Changing the type or day here does not change that charge: change the cost on the unit.</p>
+          {asNew ? (
+            <p className="m-0 text-meta text-warning">
+              {charged != null ? `Charged to the unit at ${rm(charged)}. As ${KIND_NAME[form.kind] ?? 'this type'} it is charged ${rm(asNew.amount)}` : `As ${KIND_NAME[form.kind] ?? 'this type'} it is priced ${rm(asNew.amount)}`}
+              {asNew.cleanerPay != null ? `, and the cleaner is paid ${rm(asNew.cleanerPay)}.` : '.'}
+            </p>
+          ) : charged != null && (
+            <p className="m-0 text-meta text-muted-ink">Charged to the unit at {rm(charged)}. A new type changes the charge and the cleaner's pay to that type's price; a new day does not.</p>
           )}
         </div>
       )}

@@ -1,6 +1,7 @@
-import { type Env, one, json, fail, audit, nowIso } from '../../../../_lib/db';
+import { type Env, one, json, fail, audit, nowIso, transaction } from '../../../../_lib/db';
 import { requireSession, isFieldRole } from '../../../../_lib/auth';
 import { isOnTask } from '../../../../_lib/taskCleaners';
+import { priceForKind, kindPriceColumns, writeKindCharge } from '../../../../_lib/cleaning';
 
 /** The two types a cleaner picks between: Basic clean (BC, the default) and Deep clean (DC). */
 const PICKABLE = ['turnover', 'deep_clean'] as const;
@@ -11,7 +12,8 @@ const TITLE: Record<string, string> = { turnover: 'Basic clean', deep_clean: 'De
 /** PATCH /api/field/tasks/:id/kind { kind: 'turnover' | 'deep_clean' }
  *  CS asks for the clean; Basic or Deep is the cleaning team's call (26 Oct 2026), so a cleaner on the job may switch
  *  it until the job is finished. A title that only names the type follows it; a typed title stays. The price follows
- *  the type when the clean is charged (cleaning.ts chargeClean). Cleaners only: /api/field is in no access area, and
+ *  the type: the clean is priced as its type when it is finished (cleaning.ts chargeClean), and a figure it already
+ *  carries changes with the type (priceForKind), as in the office. Cleaners only: /api/field is in no access area, and
  *  the office changes the type through PATCH /housekeeping/tasks/:id, which Operations access guards. */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }): Promise<Response> => {
   const { session, response } = await requireSession(request, env);
@@ -30,11 +32,20 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   if (t.kind === kind) return json({ ok: true, kind });
 
   const title = Object.values(TITLE).includes(t.title) ? TITLE[kind] : t.title;
-  const changed = await one(env, `UPDATE tasks SET kind = ?, title = ?, updated_at = ? WHERE id = ? AND state <> 'resolved' RETURNING id`, kind, title, nowIso(), id);
-  if (!changed) return fail('CONFLICT', 'This job is already finished.', 409);
-  await audit(env, {
-    actorId: session.userId, actorLabel: session.fullName, action: 'task.edit', entityTable: 'tasks', entityId: id,
-    before: { kind: t.kind, title: t.title }, after: { kind, title }, source: 'field_app',
+  const priced = await priceForKind(env, id, kind);
+  if (priced && 'refused' in priced) return fail('PERIOD_LOCKED', priced.refused, 409);
+  const cols = priced ? kindPriceColumns(priced, false) : { sets: [], args: [], before: {}, after: {} };
+  const sets = ['kind = ?', 'title = ?', ...cols.sets, 'updated_at = ?'].join(', ');
+  const changed = await transaction(env, async tx => {
+    const row = await one(tx, `UPDATE tasks SET ${sets} WHERE id = ? AND state <> 'resolved' RETURNING id`, kind, title, ...cols.args, nowIso(), id);
+    if (!row) return false;
+    if (priced?.charge) await writeKindCharge(tx, session, id, priced.charge, 'field_app');
+    await audit(tx, {
+      actorId: session.userId, actorLabel: session.fullName, action: 'task.edit', entityTable: 'tasks', entityId: id,
+      before: { kind: t.kind, title: t.title, ...cols.before }, after: { kind, title, ...cols.after }, source: 'field_app',
+    });
+    return true;
   });
+  if (!changed) return fail('CONFLICT', 'This job is already finished.', 409);
   return json({ ok: true, kind });
 };
