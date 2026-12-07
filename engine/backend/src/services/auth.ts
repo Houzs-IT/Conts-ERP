@@ -360,10 +360,13 @@ export async function mintSessionPass(
   env: Env,
   token: string,
   nowMs: number,
+  sessionOwnerId?: number,
 ): Promise<string | null> {
   const secret = sessionSigningSecret(env);
   if (!secret) return null;
-  const user = await getUserBySession(env, token);
+  const user = sessionOwnerId === undefined
+    ? await getUserBySession(env, token)
+    : await getUserById(env, sessionOwnerId);
   if (!user) return null;
   const sid = await sidFor(token);
   return issueSessionPass(user, secret, nowMs, sid);
