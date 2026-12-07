@@ -938,9 +938,14 @@ productionOrders.delete('/:id/materials/:materialId', async (c) => {
   const m = await materialOf(sb, co.companyId, c.req.param('id'), c.req.param('materialId'));
   if (!m) return c.json(NOT_THIS_COMPANY, 404);
   if (m.qty_issued > 0) return c.json({ error: 'validation', message: `${m.item_code} has left stock: use Return stock instead.` }, 409);
-  const { count, error: refErr } = await sb.from('purchase_order_items').select('id', { count: 'exact', head: true }).eq('production_material_id', m.id);
+  const { data: poLines, error: refErr } = await sb.from('purchase_order_items').select('id, po:purchase_orders!inner (status)').eq('production_material_id', m.id);
   if (refErr) return c.json({ error: 'load_failed', reason: refErr.message }, 500);
-  if ((count ?? 0) > 0) return c.json({ error: 'validation', message: `${m.item_code} is on a purchase order, so it stays here.` }, 409);
+  const linkedPoLines = poLines as unknown as Array<{ id: string; po: { status: string } | null }>;
+  if (linkedPoLines.some((line) => line.po?.status !== 'CANCELLED')) return c.json({ error: 'validation', message: `${m.item_code} is on a purchase order, so it stays here.` }, 409);
+  if (linkedPoLines.length > 0) {
+    const { error: unlinkErr } = await sb.from('purchase_order_items').update({ production_material_id: null }).in('id', linkedPoLines.map((line) => line.id));
+    if (unlinkErr) return c.json({ error: 'delete_failed', reason: unlinkErr.message }, 500);
+  }
   const { error } = await sb.from('production_order_materials').delete().eq('id', m.id);
   if (error) return c.json({ error: 'delete_failed', reason: error.message }, 500);
   await recordEntityAudit(sb, {
