@@ -162,15 +162,22 @@ export async function soLineBoundPoNumbers(
 
 type PoLinkBySoDoc = { so_item_id: string | null; purchase_order_id: string | null; so_line: { doc_no: string | null } | null };
 
+type PoLinkQuery = {
+  select: (columns: string) => PoLinkQuery;
+  eq: (column: string, value: number) => PoLinkQuery;
+  in: (column: string, values: string[]) => PoLinkQuery;
+  not: (column: string, operator: 'is', value: null) => PoLinkQuery;
+  order: (column: string) => PoLinkQuery;
+  range: (from: number, to: number) => PromiseLike<{ data: PoLinkBySoDoc[] | null; error: { message: string; code?: string } | null }>;
+};
+
 async function readPoLinksBySoDoc(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  sb: any,
+  sb: { from: (table: 'purchase_order_items') => PoLinkQuery },
   docs: string[],
   companyId: number | null,
   stepTimer?: StepTimer,
 ): Promise<PoLinkBySoDoc[] | null> {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const scopedToCompany = (query: any) => (companyId == null ? query : query.eq('company_id', companyId).eq('so_line.company_id', companyId));
+  const scopedToCompany = (query: PoLinkQuery): PoLinkQuery => (companyId == null ? query : query.eq('company_id', companyId).eq('so_line.company_id', companyId));
   try {
     const { data, error } = await measureStep(stepTimer, 'converted-po-po-lines-by-so', chunkIn<PoLinkBySoDoc>(docs, (part, from, to) =>
       scopedToCompany(sb.from('purchase_order_items').select('so_item_id, purchase_order_id, so_line:mfg_sales_order_items!inner(doc_no)'))
@@ -222,8 +229,8 @@ export async function soConvertedPos(
         const { data, error } = await measureStep(stepTimer, 'converted-po-so-lines', chunkIn<{ id: string | null; doc_no: string | null }>(docs, (part, from, to) =>
           scoped(sb.from('mfg_sales_order_items').select('id, doc_no')).in('doc_no', part).order('id').range(from, to)));
         if (error) return out;
-        for (const r of data) {
-          if (r.id && r.doc_no) docByItemId.set(r.id, r.doc_no);
+        for (const soLine of data) {
+          if (soLine.id && soLine.doc_no) docByItemId.set(soLine.id, soLine.doc_no);
         }
       }
       const itemIds = [...docByItemId.keys()];
@@ -235,10 +242,10 @@ export async function soConvertedPos(
           measureStep(stepTimer, 'converted-po-po-line-batch', scoped(sb.from('purchase_order_items').select('so_item_id, purchase_order_id'))
             .in('so_item_id', part).not('purchase_order_id', 'is', null).order('id').range(from, to))));
         if (error) return out;
-        for (const r of data) {
-          if (r.so_item_id && r.purchase_order_id) {
-            links.push({ so_item_id: r.so_item_id, purchase_order_id: r.purchase_order_id });
-            poIds.add(r.purchase_order_id);
+        for (const poLine of data) {
+          if (poLine.so_item_id && poLine.purchase_order_id) {
+            links.push({ so_item_id: poLine.so_item_id, purchase_order_id: poLine.purchase_order_id });
+            poIds.add(poLine.purchase_order_id);
           }
         }
       }

@@ -21,11 +21,11 @@ function fakeSb(tables: Record<string, Row[]>, { failEmbeddedRead = false } = {}
     constructor(rows: Row[]) { this.rows = [...rows]; }
     select(columns = '') { this.selected = columns; return this; }
     eq(col: string, val: unknown) {
-      this.rows = this.rows.filter((r) => columnValue(r, col) === val);
+      this.rows = this.rows.filter((row) => columnValue(row, col) === val);
       return this;
     }
     in(col: string, vals: unknown[]) {
-      this.rows = this.rows.filter((r) => (vals as unknown[]).includes(columnValue(r, col)));
+      this.rows = this.rows.filter((row) => (vals as unknown[]).includes(columnValue(row, col)));
       return this;
     }
     not(col: string, op: string, val: unknown) {
