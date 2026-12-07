@@ -92,7 +92,7 @@ const FIELD: Record<string, [string, Kind?]> = {
   // A contract's terms (contract.update / renew / extend).
   contractCode: ['Contract type'], code: ['Code'], revenueModel: ['Income model'], agentPct: ['Agent share', 'pct'], agentName: ['Agent'],
   rent: ['Rent', 'money'], guarantee: ['Monthly minimum', 'money'], yearlyGuarantee: ['Yearly minimum', 'money'], tenantName: ['Tenant'],
-  endsOn: ['Ends on', 'date'], agreement: ['Agreement'],
+  endsOn: ['Ends on', 'date'], notRenewed: ['Not renewed', 'bool'], agreement: ['Agreement'],
   countryCode: ['Nationality'], idType: ['ID type'], idNumber: ['ID number'], dateOfBirth: ['Date of birth'], language: ['Language'],
 };
 const ID_TYPE: Record<string, string> = { mykad: 'MyKad', passport: 'Passport', other: 'Other ID' };

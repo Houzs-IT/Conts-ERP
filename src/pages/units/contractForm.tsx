@@ -3,7 +3,7 @@ import { Field } from '../../components/Field';
 import { Select } from '../../components/Select';
 import { MoneyInput, PercentInput, DateField } from '../../components/inputs';
 import { StatusBadge } from '../../components/StatusBadge';
-import { rm } from '../../lib/format';
+import { rm, date } from '../../lib/format';
 import { cx } from '../../lib/design-tokens';
 import { MODEL, MODEL_TONE, typeOf, codeName, codeFromModel, isTenancy, isShare, offeredTypes, optionsOfType, type ContractType, type ContractTypeOptions, type RevenueModel, type ContractCode } from '../../lib/revenueModel';
 
@@ -21,6 +21,8 @@ export interface ContractView {
   typeStored?: boolean;
   monthlyRent: number; deposit: number | null; tenantName: string | null;
   startsOn: string | null; endsOn: string | null; renewsOn: string | null; miscCharges: boolean; sharedWith: number; createdAt: string | null;
+  /** Ended for good on its end date: no rent after it. */
+  notRenewed?: boolean;
   /** MANAGE: the owner's amount a month, sen. */
   ownerAmount?: number | null;
   /** Rent to rent (0161), recorded only. Sen or null. */
@@ -31,7 +33,7 @@ export interface Draft {
   revenueModel: RevenueModel; contractCode: ContractCode; yearlyGuarantee: number | null; ownerPct: number | null; managementPct: number | null; agentPct: number | null; agentName: string;
   minimumGuarantee: number | null; guaranteeStartsOn: string; guaranteeEndsOn: string;
   monthlyRent: number | null; deposit: number | null; tenantName: string;
-  startsOn: string; endsOn: string; renewsOn: string; miscCharges: boolean;
+  startsOn: string; endsOn: string; renewsOn: string; miscCharges: boolean; notRenewed: boolean;
   ownerAmount: number | null;
   depositUtilities: number | null; depositCard: number | null;
   rentOutAmount: number | null; rentOutDeposit: number | null; rentOutDepositUtilities: number | null; rentOutDepositCard: number | null;
@@ -47,7 +49,7 @@ export function draftOf(c: ContractView, types: readonly ContractType[]): Draft 
     agentPct: pctOf(c.agentPct ?? 0), agentName: c.agentName ?? '',
     minimumGuarantee: senOrEmpty(c.minimumGuarantee), guaranteeStartsOn: c.guaranteeStartsOn ?? '', guaranteeEndsOn: c.guaranteeEndsOn ?? '',
     monthlyRent: senOrEmpty(c.monthlyRent), deposit: senOrEmpty(c.deposit), tenantName: c.tenantName ?? '',
-    startsOn: c.startsOn?.slice(0, 10) ?? '', endsOn: c.endsOn?.slice(0, 10) ?? '', renewsOn: c.renewsOn?.slice(0, 10) ?? '', miscCharges: c.miscCharges,
+    startsOn: c.startsOn?.slice(0, 10) ?? '', endsOn: c.endsOn?.slice(0, 10) ?? '', renewsOn: c.renewsOn?.slice(0, 10) ?? '', miscCharges: c.miscCharges, notRenewed: !!c.notRenewed,
     ownerAmount: senOrEmpty(c.ownerAmount),
     depositUtilities: c.rentToRent?.depositUtilities ?? null, depositCard: c.rentToRent?.depositCard ?? null,
     rentOutAmount: c.rentToRent?.rentOutAmount ?? null, rentOutDeposit: c.rentToRent?.rentOutDeposit ?? null,
@@ -58,7 +60,7 @@ export function blankDraft(type?: ContractType): Draft {
   return {
     revenueModel: type?.revenueModel ?? 'management', contractCode: type?.code ?? '', yearlyGuarantee: null, ownerPct: 75, managementPct: 25, agentPct: 0, agentName: '',
     minimumGuarantee: null, guaranteeStartsOn: '', guaranteeEndsOn: '', monthlyRent: null, deposit: null, tenantName: '',
-    startsOn: '', endsOn: '', renewsOn: '', miscCharges: false, ownerAmount: null,
+    startsOn: '', endsOn: '', renewsOn: '', miscCharges: false, notRenewed: false, ownerAmount: null,
     depositUtilities: null, depositCard: null, rentOutAmount: null, rentOutDeposit: null, rentOutDepositUtilities: null, rentOutDepositCard: null,
   };
 }
@@ -67,7 +69,7 @@ export interface ContractBody extends Partial<Record<RentToRentKey, number | nul
   yearlyGuarantee?: number; ownerPct?: number; managementPct?: number; agentPct?: number; agentName?: string | null; miscCharges?: boolean;
   minimumGuarantee?: number; guaranteeStartsOn?: string | null; guaranteeEndsOn?: string | null;
   monthlyRent?: number; ownerAmount?: number; deposit?: number | null; tenantName?: string;
-  startsOn: string; endsOn: string | null; renewsOn: string | null;
+  startsOn: string; endsOn: string | null; renewsOn: string | null; notRenewed?: boolean;
 }
 export function bodyOf(d: Draft, options: ContractTypeOptions): ContractBody {
   const m = d.revenueModel, share = isShare(m);
@@ -82,6 +84,7 @@ export function bodyOf(d: Draft, options: ContractTypeOptions): ContractBody {
     ...(options.hasRentOutGrid ? Object.fromEntries(RENT_TO_RENT_KEYS.map(k => [k, d[k]])) : {}),
     ...(isTenancy(m) ? { tenantName: d.tenantName, managementPct: options.hasNoOperatorShare ? 0 : d.managementPct ?? 0 } : {}),
     startsOn: d.startsOn, endsOn: d.endsOn || null, renewsOn: d.renewsOn || null,
+    ...(!share && d.endsOn ? { notRenewed: d.notRenewed } : {}),
   };
 }
 /** Problems the form can see before asking the server (the server checks the same and more). */
@@ -237,6 +240,13 @@ export function ContractFields({ d, set, errors, types, offered, label = 'Income
             <label className="flex items-start gap-2 pt-[26px] text-copy cursor-pointer">
               <input type="checkbox" checked={d.miscCharges} onChange={e => set({ miscCharges: e.target.checked })} className="mt-[3px] accent-[var(--color-gold-ink)]" />
               <span>Deduct miscellaneous charges <span className="block text-meta text-muted-ink">RM 100 x the occupancy rate, never more than RM 100 (e.g. 80% occupied = RM 80)</span></span>
+            </label>
+          )}
+          {/* A rent past its end date runs on until the contract is renewed; ticked, it stops at the end date. */}
+          {!share && d.endsOn && (
+            <label className="flex items-start gap-2 pt-[26px] text-copy cursor-pointer">
+              <input type="checkbox" checked={d.notRenewed} onChange={e => set({ notRenewed: e.target.checked })} className="mt-[3px] accent-[var(--color-gold-ink)]" />
+              <span>Not renewed: no rent after {date(d.endsOn)} <span className="block text-meta text-muted-ink">Unticked, the rent carries on after the end date until the contract is renewed.</span></span>
             </label>
           )}
         </div>

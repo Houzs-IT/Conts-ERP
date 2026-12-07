@@ -23,6 +23,8 @@ export interface ContractView {
   /** MANAGE: the owner's amount a month, sen; null on every other code. */
   ownerAmount: number | null;
   startsOn: string | null; endsOn: string | null; renewsOn: string | null; miscCharges: boolean;
+  /** Ended for good on its end date (not renewed, 0450c): no rent after it. */
+  notRenewed: boolean;
   /** Rent to rent (0161), recorded only: the other deposits we pay, and what we rent the unit out for. Sen or null. */
   rentToRent: Record<RentToRentKey, number | null>;
   /** Other units on the same contract record (older agreements covered every unit of an owner). */
@@ -43,7 +45,7 @@ export function contractView(c: any | null, unit: { split_kind?: string | null; 
     return {
       id: null, revenueModel: model, termsLabel: termsLabel(model, { ownerPct, rent }), ownerPct, managementPct: ownerPct == null ? null : 100 - ownerPct, agentPct: null, agentName: null,
       minimumGuarantee: 0, guaranteeStartsOn: null, guaranteeEndsOn: null, yearlyGuarantee: 0, contractCode: codeOf(types, model), typeStored: false, agreementDocumentId: null, monthlyRent: rent, deposit: null, tenantName: null, ownerAmount: null,
-      startsOn: null, endsOn: null, renewsOn: null, miscCharges: Number(unit.misc_charges ?? 0) === 1, rentToRent: noRentToRent(), sharedWith: 0, createdAt: null,
+      startsOn: null, endsOn: null, renewsOn: null, miscCharges: Number(unit.misc_charges ?? 0) === 1, notRenewed: false, rentToRent: noRentToRent(), sharedWith: 0, createdAt: null,
     };
   }
   const model = modelOf({ ...c, package: unit.package });
@@ -62,6 +64,7 @@ export function contractView(c: any | null, unit: { split_kind?: string | null; 
     ownerAmount: types.find(type => type.code === code)?.hasFixedOwnerAmount ? Number(c.grr_amount ?? 0) : null,
     monthlyRent: share ? 0 : Number(c.grr_amount ?? 0), deposit: c.deposit_amount == null ? null : Number(c.deposit_amount), tenantName: c.tenant_name ?? null,
     startsOn: c.starts_on ?? null, endsOn: c.ends_on ?? null, renewsOn: c.renews_on ?? null, miscCharges: Number(c.misc_charges ?? 0) === 1,
+    notRenewed: Number(c.not_renewed ?? 0) === 1 && !!c.ends_on,
     rentToRent: rentToRentOf(c), sharedWith, createdAt: c.created_at ?? null,
   };
 }

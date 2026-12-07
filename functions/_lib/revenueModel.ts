@@ -63,6 +63,8 @@ export interface ContractDraft {
    *  management fee is this times the management %. How the statement pays it out is still open (PLAN-units-form.md Q6b). */
   ownerAmount?: number | null;
   startsOn?: string; endsOn?: string | null; renewsOn?: string | null; miscCharges?: boolean;
+  /** The contract ends for good on its end date (0450c): no rent after it. Kept only on a rent with an end date. */
+  notRenewed?: boolean;
   /** Rent to rent, recorded only (0161): the other deposits we pay the owner, and what we rent the unit out for. Sen. */
   depositUtilities?: number | null; depositCard?: number | null;
   rentOutAmount?: number | null; rentOutDeposit?: number | null; rentOutDepositUtilities?: number | null; rentOutDepositCard?: number | null;
