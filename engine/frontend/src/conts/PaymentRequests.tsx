@@ -262,7 +262,9 @@ export function PaymentRequests() {
       render: (r) => {
         if (r.kind === "claim") {
           const c = r.c;
-          const voucher = full && claimPayable(c), rejectable = edit && c.status === "HANDED_IN";
+          /* A checked claim nothing pays yet is rejectable too (finance, 7 Dec 2026: CLM-2611-008, paid some other way). */
+          const voucher = full && claimPayable(c);
+          const rejectable = edit && (c.status === "HANDED_IN" || (c.status === "CHECKED" && !c.floatId && !c.paybackPvId));
           if (!voucher && !rejectable) return null;
           return (
             <span style={actionGrid}>

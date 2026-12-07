@@ -184,6 +184,23 @@ describe('rejecting, repaying, writing off', () => {
     expect((await post(a, '/receipts/R1/repaid')).status).toBe(409);
     expect((await (await a.request('/floats')).json() as any).floats[0].balanceSen).toBe(100000);
   });
+  test('finance, 7 Dec 2026 (CLM-2611-008): a checked claim nothing pays yet can be rejected; one with a voucher or a float cannot', async () => {
+    const sb = world();
+    (sb as any).tables.staff_receipt_recoveries = [];
+    const rows = (sb as any).tables.staff_receipts as Array<Record<string, unknown>>;
+    rows.find(r => r.id === 'R2')!.status = 'CHECKED';
+    rows.find(r => r.id === 'R1')!.status = 'CHECKED';
+    const a = app(sb, [EDIT_KEY]);
+    expect((await post(a, '/receipts/R1/reject', { reason: 'Paid by top-up' })).status).toBe(409); // a float's: its check posted a journal
+    rows.find(r => r.id === 'R2')!.payback_pv_id = 'PV1';
+    expect((await post(a, '/receipts/R2/reject', { reason: 'Paid already' })).status).toBe(409); // a voucher pays it
+    rows.find(r => r.id === 'R2')!.payback_pv_id = null;
+    (sb as any).tables.staff_receipt_recoveries.push({ receipt_id: 'R2', unit_id: 'U1', amount_sen: 3000, adjustment_id: 'ADJ1' });
+    expect((await post(a, '/receipts/R2/reject', { reason: 'Paid already' })).status).toBe(409); // an owner is charged
+    (sb as any).tables.staff_receipt_recoveries.length = 0;
+    expect((await post(a, '/receipts/R2/reject', { reason: 'Paid by the float top-up' })).status).toBe(200);
+    expect(rows.find(r => r.id === 'R2')).toMatchObject({ status: 'REJECTED', reject_reason: 'Paid by the float top-up' });
+  });
   test("a write-off needs full access and posts Dr the chosen account, Cr the float's account", async () => {
     const sb = world();
     await post(app(sb, [EDIT_KEY]), '/receipts/R1/reject', { reason: 'Lost' });

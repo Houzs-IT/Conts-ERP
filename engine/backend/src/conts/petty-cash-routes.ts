@@ -528,8 +528,20 @@ export const rejectReceiptHandler = async (c: Ctx): Promise<Response> => {
   if (!reason) return c.json({ error: 'reason_required', message: 'Say why the receipt is rejected.' }, 422);
   const r = await loadReceipt(c, co.companyId, c.req.param('id'));
   if (!r) return c.json({ error: 'not_found' }, 404);
-  if (!(await claim(c.get('supabase'), r.id, 'HANDED_IN', { status: 'REJECTED', reject_reason: reason.slice(0, 500), checked_by: who(c), checked_at: now() }))) {
-    return c.json({ error: 'not_waiting', message: 'Only a receipt waiting for a check can be rejected.' }, 409);
+  const sb = c.get('supabase');
+  /* finance, 7 Dec 2026: CLM-2611-008, a claim checked under the old Check step and paid some other way, sat under
+     Make voucher with no way off the list. A checked claim nothing has paid is still rejectable: no float (its check
+     posted a journal), no voucher paying it back, and no owner charged for it yet. */
+  let from = 'HANDED_IN';
+  if (r.status === 'CHECKED' && !r.float_id && !r.payback_pv_id) {
+    const { data: charged } = await sb.from('staff_receipt_recoveries').select('adjustment_id').eq('receipt_id', r.id).not('adjustment_id', 'is', null).limit(1);
+    if (((charged as unknown[] | null) ?? []).length > 0) {
+      return c.json({ error: 'charged', message: `An owner is already charged for ${r.receipt_no}: undo that on the owner's statement first.` }, 409);
+    }
+    from = 'CHECKED';
+  }
+  if (!(await claim(sb, r.id, from, { status: 'REJECTED', reject_reason: reason.slice(0, 500), checked_by: who(c), checked_at: now() }))) {
+    return c.json({ error: 'not_waiting', message: 'Only a receipt waiting for a check, or a checked claim nothing pays yet, can be rejected.' }, 409);
   }
   return c.json({ ok: true });
 };
