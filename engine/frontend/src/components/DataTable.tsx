@@ -54,7 +54,7 @@ import { withSingleActive } from "./LayoutSection";
 import { showAllColumnPrefs, toggleColumnPrefs, type ColumnPrefs } from "./dataTableColumnPrefs";
 import { UdfCell } from "./UdfCell";
 import { useLocalStorage } from "../hooks/useLocalStorage";
-import { useInVisitColFilters } from "./dataTableColFilterMemory";
+import { readInVisitSearch, useInVisitColFilters, writeInVisitSearch } from "./dataTableColFilterMemory";
 import { useFrozenTableHeader } from "./useFrozenTableHeader";
 import { useSmallViewport } from "../hooks/useSmallViewport";
 import { inferColumnGroup } from "../lib/columnGroups";
@@ -210,7 +210,10 @@ function DataTableInner<T, L>({
   const isSmallViewport = useSmallViewport();
   /* `clientSearch`: the grid owns the box and filters the loaded rows itself
      (SCM DataGrid parity). A page-controlled `search` always wins. */
-  const [clientQuery, setClientQuery] = useState("");
+  /* Remembered for this visit like the funnels: opening a row and coming Back finds the same search (chew, 7 Dec 2026). */
+  const searchMemoryKey = tableId && persistFilters ? `search:${tableId}` : null;
+  const [clientQuery, setClientQueryState] = useState(() => (searchMemoryKey ? readInVisitSearch(searchMemoryKey) : ""));
+  const setClientQuery = useCallback((q: string) => { setClientQueryState(q); if (searchMemoryKey) writeInVisitSearch(searchMemoryKey, q); }, [searchMemoryKey]);
   const clientSearching = !!clientSearch && !searchProp;
   const search: Props<T, L>["search"] =
     searchProp ??
