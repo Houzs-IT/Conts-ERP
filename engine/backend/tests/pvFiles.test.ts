@@ -10,7 +10,7 @@ import { Hono } from 'hono';
 import { describe, expect, test } from 'vitest';
 import { PDFDocument } from 'pdf-lib';
 import {
-  uploadPvFileHandler, listPvFilesHandler, streamPvFileHandler, deletePvFileHandler, printPvBundleHandler,
+  uploadPvFileHandler, listPvFilesHandler, streamPvFileHandler, deletePvFileHandler, reorderPvFilesHandler, printPvBundleHandler,
 } from '../src/scm/routes/pv-files';
 
 type Row = Record<string, any>;
@@ -18,7 +18,8 @@ const CO = 1;
 
 class FakeQuery {
   private preds: Array<(r: Row) => boolean> = [];
-  private op: 'select' | 'insert' | 'delete' = 'select';
+  private op: 'select' | 'insert' | 'delete' | 'update' = 'select';
+  private patch: Row = {};
   private inserted: Row[] = [];
   constructor(private rows: Row[], private table: string) {}
   select() { return this; }
@@ -26,6 +27,7 @@ class FakeQuery {
   limit() { return this; }
   insert(p: Row | Row[]) { this.op = 'insert'; this.inserted = Array.isArray(p) ? p : [p]; return this; }
   delete() { this.op = 'delete'; return this; }
+  update(p: Row) { this.op = 'update'; this.patch = p; return this; }
   eq(col: string, val: unknown) { this.preds.push((r) => String(r[col]) === String(val)); return this; }
   in(col: string, vals: unknown[]) {
     const s = new Set((vals ?? []).map(String));
@@ -40,6 +42,7 @@ class FakeQuery {
     }
     const hit = this.rows.filter((r) => this.preds.every((p) => p(r)));
     if (this.op === 'delete') for (const r of hit) this.rows.splice(this.rows.indexOf(r), 1);
+    if (this.op === 'update') for (const r of hit) Object.assign(r, this.patch);
     return hit;
   }
   maybeSingle() { const h = this.run(); return Promise.resolve({ data: h[0] ?? null, error: null }); }
@@ -84,6 +87,7 @@ function harness(tables: Record<string, Row[]>, r2 = fakeR2()) {
   app.get('/pv/:id/files', (c) => listPvFilesHandler(c));
   app.get('/pv/:id/files/:fileId', (c) => streamPvFileHandler(c));
   app.delete('/pv/:id/files/:fileId', (c) => deletePvFileHandler(c));
+  app.put('/pv/:id/files/order', (c) => reorderPvFilesHandler(c));
   app.post('/print-bundle', (c) => printPvBundleHandler(c));
   return { app: { request: (path: string, init?: RequestInit) => app.request(path, init, { SLIPS: r2 } as never) }, r2 };
 }
@@ -192,6 +196,33 @@ describe('PV attachments — the bill lives with its voucher', () => {
     await upload(app);
     tables.payment_vouchers[0]!.approved_at = '2026-09-03T13:00:00Z';
     const locked = await app.request(`/pv/pv-9/files/${tables.acc_pv_files[0]!.id}`, { method: 'DELETE' });
+    expect(locked.status).toBe(409);
+    expect((await locked.json() as { error: string }).error).toBe('evidence_locked');
+  });
+
+  test('reorder: the files print in the order given; a stale list or an approved voucher refuses', async () => {
+    const tables: Record<string, Row[]> = { payment_vouchers: [PV()], acc_pv_files: [] };
+    const { app } = harness(tables);
+    await upload(app, 'a.pdf', 'application/pdf');
+    await upload(app, 'b.pdf', 'application/pdf');
+    await upload(app, 'c.pdf', 'application/pdf');
+    const [a, b, c] = tables.acc_pv_files.map((f) => String(f.id));
+    const put = (fileIds: unknown) => app.request('/pv/pv-9/files/order', { method: 'PUT', body: JSON.stringify({ fileIds }), headers: { 'content-type': 'application/json' } });
+
+    expect((await put([c, a, b])).status).toBe(200);
+    const order = () => [...tables.acc_pv_files].sort((x, y) => x.sort_no - y.sort_no).map((f) => f.file_name);
+    expect(order()).toEqual(['c.pdf', 'a.pdf', 'b.pdf']);
+
+    /* A file missing, twice, or not this voucher's: the page is stale. */
+    for (const stale of [[c, a], [c, a, a], [c, a, 'other']]) {
+      const r = await put(stale);
+      expect(r.status).toBe(409);
+      expect((await r.json() as { error: string }).error).toBe('files_changed');
+    }
+    expect(order()).toEqual(['c.pdf', 'a.pdf', 'b.pdf']);
+
+    tables.payment_vouchers[0]!.approved_at = '2026-09-03T13:00:00Z';
+    const locked = await put([a, b, c]);
     expect(locked.status).toBe(409);
     expect((await locked.json() as { error: string }).error).toBe('evidence_locked');
   });

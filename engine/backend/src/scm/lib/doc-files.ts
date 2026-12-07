@@ -175,7 +175,36 @@ export function makeDocFileHandlers(spec: DocFilesSpec) {
     return c.json({ ok: true });
   };
 
-  return { upload, list, stream, remove };
+  /* PUT /:id/files/order { fileIds } — the files in the order they print (finance, 7 Dec 2026: the print follows the
+     Files card, so the card can be put in order). Every file of the document, each once; the same lock as remove. */
+  const reorder = async (c: any): Promise<Response> => {
+    if (!canWrite(c)) return noPerm(c);
+    const found = await spec.load(c);
+    if ('resp' in found) return found.resp;
+    if (found.doc.closed) return c.json(spec.closedRefusal, 409);
+    if (found.doc.locked) return c.json(spec.lockedRefusal, 409);
+    let body: any;
+    try { body = await c.req.json(); } catch { return c.json({ error: 'invalid_json' }, 400); }
+    const wanted: unknown[] = Array.isArray(body?.fileIds) ? body.fileIds : [];
+    const ids = wanted.map(String);
+    const sb = c.get('supabase');
+    const { data, error } = await scopeToCompany(sb.from(spec.table).select('id, company_id, sort_no').eq(spec.fkColumn, found.doc.id), c);
+    if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
+    const rows = (data ?? []) as Row[];
+    const have = new Set(rows.map((r) => String(r.id)));
+    if (ids.length !== rows.length || new Set(ids).size !== ids.length || !ids.every((id) => have.has(id))) {
+      return c.json({ error: 'files_changed', message: 'The files changed since the page loaded. Reload and try again.' }, 409);
+    }
+    const before = new Map(rows.map((r) => [String(r.id), Number(r.sort_no)]));
+    for (const [i, id] of ids.entries()) {
+      if (before.get(id) === i + 1) continue;
+      const { error: upErr } = await sb.from(spec.table).update({ sort_no: i + 1 }).eq('company_id', rows[0]!.company_id).eq('id', id);
+      if (upErr) return c.json({ error: 'save_failed', reason: upErr.message }, 500);
+    }
+    return c.json({ ok: true });
+  };
+
+  return { upload, list, stream, remove, reorder };
 }
 
 /**

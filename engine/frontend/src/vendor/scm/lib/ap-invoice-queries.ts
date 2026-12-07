@@ -199,5 +199,17 @@ export const useDeleteApInvoiceFile = () => {
   });
 };
 
+/* The files in the order they print (finance, 7 Dec 2026). */
+export const useReorderApInvoiceFiles = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ invoiceId, fileIds }: { invoiceId: string; fileIds: string[] }) =>
+      authedFetch<{ ok: true }>(`/ap-invoices/${invoiceId}/files/order`, { method: 'PUT', body: JSON.stringify({ fileIds }) }),
+    onSettled: (_d, _e, vars) => {
+      void qc.invalidateQueries({ queryKey: ['ap-invoice-files', vars.invoiceId] });
+    },
+  });
+};
+
 export const fetchApInvoiceFileBlobUrl = (invoiceId: string, fileId: string): Promise<{ url: string; contentType: string }> =>
   fetchDocFileBlobUrl(`/ap-invoices/${invoiceId}/files/${fileId}`);

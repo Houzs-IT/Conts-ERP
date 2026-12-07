@@ -39,7 +39,7 @@ import { useAccounts, postableAccounts, type Account } from '../../vendor/scm/li
 import { useSuppliers } from '../../vendor/scm/lib/suppliers-queries';
 import {
   useApInvoicesPaged, fetchAllApInvoices, useApInvoiceDetail, useCreateApInvoice, useUpdateApInvoice, usePostApInvoice, useCancelApInvoice,
-  useApInvoiceFiles, useUploadApInvoiceFile, useDeleteApInvoiceFile, fetchApInvoiceFileBlobUrl,
+  useApInvoiceFiles, useUploadApInvoiceFile, useDeleteApInvoiceFile, useReorderApInvoiceFiles, fetchApInvoiceFileBlobUrl,
   type ApListKind, type ApListRow, type ApInvoiceHeader, type ApInvoiceLine, type ApInvoiceRequest,
 } from '../../vendor/scm/lib/ap-invoice-queries';
 import { fileToBase64, PV_FILE_ACCEPT, useExtractBills, type PvFilePayload, type BillExtraction, type VendorMemory } from '../../vendor/scm/lib/payment-voucher-queries';
@@ -619,6 +619,7 @@ const ApInvoiceFilesCard = ({ invoiceId, canWrite, locked, closed }: { invoiceId
   const filesQ = useApInvoiceFiles(invoiceId);
   const upload = useUploadApInvoiceFile();
   const remove = useDeleteApInvoiceFile();
+  const reorder = useReorderApInvoiceFiles();
   return (
     <DocFilesCard
       files={filesQ.data?.files ?? []}
@@ -630,6 +631,8 @@ const ApInvoiceFilesCard = ({ invoiceId, canWrite, locked, closed }: { invoiceId
       uploading={upload.isPending} removing={remove.isPending}
       onUpload={(file) => upload.mutateAsync({ invoiceId, file })}
       onRemove={(fileId) => remove.mutateAsync({ invoiceId, fileId })}
+      reordering={reorder.isPending}
+      onReorder={(fileIds) => reorder.mutateAsync({ invoiceId, fileIds })}
       openUrl={(fileId) => fetchApInvoiceFileBlobUrl(invoiceId, fileId)}
     />
   );
