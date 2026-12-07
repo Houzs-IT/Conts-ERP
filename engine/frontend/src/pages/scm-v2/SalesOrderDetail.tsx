@@ -39,6 +39,7 @@ import { useOpenPrintPreviewFromUrl, usePrintPreview } from '../../components/sc
 import { scmListReturnTo } from '../../lib/scmListReturn';
 import { useStaffLookup } from '../../hooks/useStaffLookup';
 import { overlaySoLineCoverage } from '../../vendor/scm/lib/so-coverage-overlay';
+import { useDocumentFlow } from '../../vendor/scm/lib/flow-queries';
 import { DocAttachments } from '../../components/doc-attachments/DocAttachments';
 import { MigratedReadonlyBanner } from '../../vendor/scm/components/MigratedReadonlyBanner';
 import { SoSharedWith } from '../../vendor/scm/components/SoSharedWith';
@@ -841,7 +842,9 @@ export const SalesOrderDetail = () => {
   useOpenPrintPreviewFromUrl(print.openPreview, !!header);
   /* The renovation contract's four instalments (owner, 1 Nov 2026), as the project's payments strip shows them. */
   const instalmentsQ = useSoInstalments(docNo ?? null, printLayoutState.renoMode);
-  const contractQ = useContract(header?.so_kind === 'RENOVATION' ? docNo : undefined);
+  const soKind = header?.so_kind ?? printLayoutState.renoRooms?.soKind;
+  const contractQ = useContract(soKind === 'RENOVATION' ? docNo : undefined);
+  useDocumentFlow('so', docNo ?? null);
   const brandsQ = useBrands();
   const [billingId, setBillingId] = useState<string | null>(null);
   const [isEditingInstalments, setIsEditingInstalments] = useState(false);
