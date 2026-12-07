@@ -62,6 +62,8 @@ export interface UnitRow {
   minimum_guarantee_annual?: number | null;
   /** The staff's code for the current contract (0125), null on older rows. */
   contract_code?: string | null;
+  /** 0450c: 1 when the contract ended for good on its end date (not renewed), so no rent runs on after it. */
+  not_renewed?: number | null;
   /** PS YGRR: the owner's shares for the earlier months of the contract year, filled by withYearToDate. Absent: the
    *  true-up is not worked out (the statement says so). */
   year_shares_before?: number;
@@ -72,6 +74,7 @@ export interface ContractRow {
   id: string; unit_id: string; revenue_model: string | null; model: string | null; management_fee_pct: number | null; grr_amount: number | null;
   starts_on: string | null; ends_on: string | null; minimum_guarantee: number | null; guarantee_starts_on: string | null; guarantee_ends_on: string | null;
   misc_charges: number | null; tenant_name: string | null; agent_fee_pct: number | null; minimum_guarantee_annual?: number | null;
+  not_renewed?: number | null;
 }
 export interface StayRow {
   id: string; unit_id: string; check_in: string; check_out: string; collected_revenue: number; channel: string; external_ref: string | null; guest_name: string | null;
@@ -113,6 +116,8 @@ export interface Terms {
   miscCharges: boolean;
   /** PS YGRR only: the guarantee for each contract year, sen. */
   yearlyGuarantee?: number;
+  /** The contract ended for good on activeTo (not renewed, 0450c): no rent after it (rentRunsOn, endedBefore). */
+  notRenewed?: boolean;
 }
 export interface YearlyGuarantee {
   /** The guarantee for the whole year, and the part that applies (prorated when the contract ends early). */
@@ -149,7 +154,8 @@ export function yearlyFor(month: string, startsOn: string | null, endsOn: string
  *  start date have no contract record); else the organisation's default fee. */
 export function termsFor(u: UnitRow, defaultFeePct: number): Terms {
   const miscCharges = Number(u.contract_misc ?? 0) === 1 || Number(u.unit_misc ?? 0) === 1;
-  const base = { activeFrom: u.starts_on, activeTo: u.ends_on, guaranteeFrom: u.guarantee_starts_on, guaranteeTo: u.guarantee_ends_on, miscCharges };
+  const base = { activeFrom: u.starts_on, activeTo: u.ends_on, guaranteeFrom: u.guarantee_starts_on, guaranteeTo: u.guarantee_ends_on, miscCharges,
+    notRenewed: Number(u.not_renewed ?? 0) === 1 && !!u.ends_on };
   if (u.contract_id) {
     const model = modelOf(u);
     const agentPct = u.agent_fee_pct == null ? null : Number(u.agent_fee_pct);
@@ -184,15 +190,20 @@ export function unitForMonth(u: UnitRow, month: string): UnitRow {
     ...u, contract_id: c.id, revenue_model: c.revenue_model, model: c.model, management_fee_pct: c.management_fee_pct, grr_amount: c.grr_amount,
     starts_on: c.starts_on, ends_on: c.ends_on, minimum_guarantee: c.minimum_guarantee, guarantee_starts_on: c.guarantee_starts_on,
     guarantee_ends_on: c.guarantee_ends_on, contract_misc: c.misc_charges, tenant_name: c.tenant_name, agent_fee_pct: c.agent_fee_pct,
-    minimum_guarantee_annual: c.minimum_guarantee_annual ?? null,
+    minimum_guarantee_annual: c.minimum_guarantee_annual ?? null, not_renewed: c.not_renewed ?? null,
   };
 }
 
 /** A long-term let's rent for `month`: the days of the month the tenancy covers and that share of the monthly rent.
  *  A contract that ended before the month and was never replaced keeps paying (owner, 19 Nov 2026: the workbook pays
  *  CONTINEW-A2005 and B17-03A their rent though their contracts ran out in 2025): a month inside or after the end
- *  month of a later contract would have read that one instead (unitForMonth), so this only runs on a lapsed contract. */
-export const rentRunsOn = (month: string, terms: Pick<Terms, 'activeTo'>): boolean => !!terms.activeTo && terms.activeTo.slice(0, 10) < `${month}-01`;
+ *  month of a later contract would have read that one instead (unitForMonth), so this only runs on a lapsed contract.
+ *  One marked not renewed (0450c) stops at its end date instead (chew, 7 Dec 2026, of 8TH-A2907: "付到7月罢了"). */
+export const rentRunsOn = (month: string, terms: Pick<Terms, 'activeTo' | 'notRenewed'>): boolean =>
+  !terms.notRenewed && !!terms.activeTo && terms.activeTo.slice(0, 10) < `${month}-01`;
+/** The contract ended for good (not renewed, 0450c) before `month`: no rent that month, whatever its model. */
+export const endedBefore = (month: string, terms: Pick<Terms, 'activeTo' | 'notRenewed'>): boolean =>
+  !!terms.notRenewed && !!terms.activeTo && terms.activeTo.slice(0, 10) < `${month}-01`;
 export function tenancyRentFor(month: string, terms: Terms): { tenancyDays: number; rentExact: number } {
   const tenancyDays = daysCovered(month, terms.activeFrom, rentRunsOn(month, terms) ? null : terms.activeTo);
   return { tenancyDays, rentExact: (terms.fixedRent * tenancyDays) / daysInMonth(month) };
@@ -404,8 +415,10 @@ export function computeUnitMonth(month: string, unit: UnitRow, terms: Terms, sta
     ownerShare = payoutBeforeAdjustments = net - operatorShare;
   } else if (terms.basis === 'fixed_rent') {
     // The workbook pays the whole month's rent whatever the contract dates say (rents run on past their end date
-    // and a new one is paid in full from its first month), so the rent is not prorated.
-    fixedRent = payoutBeforeAdjustments = roundSen(terms.fixedRent);
+    // and a new one is paid in full from its first month), so the rent is not prorated. A contract that ended for
+    // good (not renewed) pays nothing after its end month, but a month whose income was locked keeps the rent it was
+    // locked with: the Unit report reads a long-term let this way (unitReport.ts asTrading), and a lock never changes.
+    fixedRent = payoutBeforeAdjustments = endedBefore(month, terms) && !frozen ? 0 : roundSen(terms.fixedRent);
     operatorShare = net - fixedRent;
   } else {
     // The owner's share is taken from the net income as printed (2,647.45 x 85% = 2,250.33 on the sample report), so
@@ -478,8 +491,12 @@ export function computeUnitMonth(month: string, unit: UnitRow, terms: Terms, sta
   const warnings: string[] = [];
   const unpaid = mine.filter(x => !(x.paid > 0));
   if (unpaid.length) warnings.push(`${unpaid.length} ${unpaid.length === 1 ? 'reservation has' : 'reservations have'} no host payout recorded (${unpaid.reduce((n, x) => n + x.n, 0)} nights counted at RM 0): ${unpaid.map(x => `${x.s.check_in} to ${x.s.check_out}`).join(', ')}.`);
-  if (isTenancy(terms.model) && !gross) warnings.push('Long-term let with no rent this month: check the tenancy dates on the contract.');
+  if (isTenancy(terms.model) && !gross && !endedBefore(month, terms)) warnings.push('Long-term let with no rent this month: check the tenancy dates on the contract.');
   if (isTenancy(terms.model) && rentRunsOn(month, terms)) warnings.push(`Long-term let: the contract ended on ${terms.activeTo!.slice(0, 10)} and has not been renewed, so the rent runs on as before. Renew the contract on the unit.`);
+  if ((isTenancy(terms.model) || terms.basis === 'fixed_rent') && endedBefore(month, terms)) {
+    const kept = isTenancy(terms.model) ? rentExact > 0 : fixedRent > 0;
+    warnings.push(`The contract ended on ${terms.activeTo!.slice(0, 10)} and was not renewed, ${kept ? 'but this month\'s income was locked with the rent in it.' : 'so there is no rent.'}`);
+  }
   if (yearly?.trueUp && yearly.yearShares === null) warnings.push(`Yearly guarantee: this is the last month of the contract year (${yearly.yearFrom} to ${yearly.yearTo}), but the earlier months were not worked out here, so no top-up is shown.`);
   if (terms.source === 'default') warnings.push(`No contract or split on this unit: the default ${fmtPct(100 - (terms.ownerPct ?? 0))} operator share was used.`);
 
@@ -548,12 +565,15 @@ export async function hasCompanyLateTable(q: Query): Promise<boolean> {
   return companyLateTable;
 }
 
+/** Each unit with its current contract, as the statement reads it. not_renewed (0450c) is read through to_jsonb, so
+ *  this runs before that column exists (null then). */
 export const UNIT_SQL = `
   SELECT u.id, u.owner_id, o.display_name AS owner_name, COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit_number, u.unit_code, p.name AS property_name, u.address,
          u.package, u.term, u.split_kind, u.split_value, u.misc_charges AS unit_misc,
          c.id AS contract_id, c.model, c.management_fee_pct, c.grr_amount, c.starts_on, c.ends_on,
          c.minimum_guarantee, c.guarantee_starts_on, c.guarantee_ends_on, c.misc_charges AS contract_misc,
-         c.revenue_model, c.tenant_name, c.agent_fee_pct, c.minimum_guarantee_annual, c.contract_code
+         c.revenue_model, c.tenant_name, c.agent_fee_pct, c.minimum_guarantee_annual, c.contract_code,
+         (to_jsonb(c)->>'not_renewed')::int AS not_renewed
   FROM units u JOIN properties p ON p.id = u.property_id JOIN owners o ON o.id = u.owner_id
   LEFT JOIN owner_contracts c ON c.id = u.contract_id`;
 
@@ -591,7 +611,8 @@ export async function loadInputs(q: Query, from: string, toExclusive: string, sc
         WHERE a.state <> 'held' AND a.occurred_on < ? AND a.owner_id IN (SELECT owner_id FROM su)) x) AS adjustments,
       (SELECT json_agg(x ORDER BY c.starts_on DESC, c.created_at DESC) FROM owner_contracts c CROSS JOIN LATERAL (
         SELECT c.id, c.unit_id, c.revenue_model, c.model, c.management_fee_pct, c.grr_amount, c.starts_on, c.ends_on, c.minimum_guarantee,
-               c.guarantee_starts_on, c.guarantee_ends_on, c.misc_charges, c.tenant_name, c.agent_fee_pct, c.minimum_guarantee_annual) x
+               c.guarantee_starts_on, c.guarantee_ends_on, c.misc_charges, c.tenant_name, c.agent_fee_pct, c.minimum_guarantee_annual,
+               (to_jsonb(c)->>'not_renewed')::int AS not_renewed) x
         WHERE c.unit_id IN (SELECT id FROM su)) AS history,
       -- The payments recorded against these stays (migration 0091).
       (SELECT json_agg(x) FROM (

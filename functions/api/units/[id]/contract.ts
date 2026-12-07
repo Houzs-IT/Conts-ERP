@@ -3,7 +3,7 @@ import { requireSession, hasColumn } from '../../../_lib/auth';
 import { can } from '../../../_lib/access';
 import { todayMyt } from '../../../_lib/ops';
 import { statementSettings, type Query } from '../../../_lib/ownerStatement';
-import { invalidDraft, draftColumns, rentToRentColumns, modelOf, isRevenueModel, MODEL_LABEL, type ContractDraft } from '../../../_lib/revenueModel';
+import { invalidDraft, draftColumns, notRenewedColumn, rentToRentColumns, modelOf, isRevenueModel, MODEL_LABEL, type ContractDraft } from '../../../_lib/revenueModel';
 import { contractView, unitExample, lastMonth } from '../../../_lib/unitContract';
 import { heldContract } from '../../../_lib/datedRows';
 import { purposeReady, codeOf, offeredTypes, type Purpose } from '../../../_lib/unitPurpose';
@@ -23,6 +23,7 @@ function termsOf(r: Record<string, unknown>): Record<string, unknown> {
     fee: num(r.management_fee_pct), agentPct: num(r.agent_fee_pct), agentName: r.agent_name ?? null,
     rent: num(r.grr_amount), guarantee: num(r.minimum_guarantee), yearlyGuarantee: num(r.minimum_guarantee_annual),
     tenantName: r.tenant_name ?? null, startsOn: day(r.starts_on), endsOn: day(r.ends_on), renewsOn: day(r.renews_on),
+    notRenewed: r.not_renewed == null ? null : Number(r.not_renewed) === 1,
   };
 }
 
@@ -90,7 +91,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   if (!u) return fail('NOT_FOUND', 'That unit no longer exists.', 404);
   if (isPlaceholderOwner(u.owner_name)) return fail('VALIDATION', PICK_OWNER, 422);
   const month = MONTH.test(b.month ?? '') ? b.month! : lastMonth(todayMyt());
-  const example = await unitExample((sql, ...args) => all(env, sql, ...args), id, month, draftColumns(draft, options));
+  const columns = draftColumns(draft, options);
+  const example = await unitExample((sql, ...args) => all(env, sql, ...args), id, month, { ...columns, not_renewed: notRenewedColumn(draft, columns) });
   return json({ month, example });
 };
 
@@ -128,9 +130,12 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env, params })
     const allowed = offeredTypes(types, curCode).map(t => t.code);
     return fail('VALIDATION', `${code} (${type.label}) is hidden, so a contract cannot take it. A unit can take ${allowed.join(', ')}.`, 422, { contractCode: `Pick ${allowed.join(' or ')}.` });
   }
+  const columns = draftColumns(b, options);
   const c = {
-    ...draftColumns(b, options), ...((await purposeReady(env)) ? { contract_code: code } : {}),
+    ...columns, ...((await purposeReady(env)) ? { contract_code: code } : {}),
     ...((await hasColumn(env, 'owner_contracts', 'rent_out_amount')) ? rentToRentColumns(b) : {}),
+    // Not renewed (0450c): a rent stops at the end date.
+    ...((await hasColumn(env, 'owner_contracts', 'not_renewed')) ? { not_renewed: notRenewedColumn(b, columns) } : {}),
   }, now = nowIso();
   const shared = cur ? Number((await one<{ n: number }>(env, 'SELECT COUNT(*) AS n FROM units WHERE contract_id = ? AND id <> ?', cur.id, id))?.n ?? 0) : 0;
   const mode = b.mode === 'new' ? 'new' : 'update';

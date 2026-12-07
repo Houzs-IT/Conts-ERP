@@ -90,13 +90,68 @@ const costs = [cost('e1', 'electricity', 30000), cost('c1', 'cleaning', 8000), c
 {
   const u = unit({ revenue_model: 'long_term', grr_amount: 300000, management_fee_pct: 10, tenant_name: 'Tenant A' });
   const m = month(u, stays, costs);
-  check('long_term: rent 3,000.00, owner-paid costs 468.00 off, 10% fee of the rent; bookings ignored',
-    m.gross === 300000 && m.nights === 0 && m.deductions === 46800 && m.operatorShare === 30000 && m.payoutBeforeAdjustments === 300000 - 46800 - 30000 && adds(m) && M.hasActivity(m),
+  // Its costs are the company's, none off the owner (owner, 19 Nov 2026: "long term 是我们自己出的").
+  check('long_term: rent 3,000.00, no owner-paid costs off, 10% fee of the rent; bookings ignored',
+    m.gross === 300000 && m.nights === 0 && m.deductions === 0 && m.operatorShare === 30000 && m.payoutBeforeAdjustments === 300000 - 30000 && adds(m) && M.hasActivity(m),
     `income ${rm(m.gross)} costs ${rm(m.deductions)} fee ${rm(m.operatorShare)} payout ${rm(m.payoutBeforeAdjustments)}`);
   check('long_term: one rent line names the tenant', m.lines.some(l => l.type === 'gross' && l.category === 'long_term_rent' && /Tenant A/.test(l.description)));
   const half = month({ ...u, starts_on: '2026-09-16' }, [], []);
   check('long_term: tenancy from 16 Sep -> 15 of 30 days of rent', half.gross === 150000 && half.operatorShare === 15000, `income ${rm(half.gross)}`);
   check('long_term: no miscellaneous charge even if flagged', month({ ...u, contract_misc: 1 }, [], []).deductionGroups.find(g => g.category === 'misc').amount === 0);
+}
+
+/* ---------- 3b. A contract that ended for good (not renewed, 0450c) ---------- */
+console.log('\n3b. Not renewed: the rent stops at the end date (0450c)');
+{
+  // 8TH-A2907: a long-term let of RM 2,500.00 whose rent was paid until July (chew, 7 Dec 2026).
+  const lt = unit({ revenue_model: 'long_term', grr_amount: 250000, management_fee_pct: 0, starts_on: '2024-11-01', ends_on: '2026-07-31' });
+  const runsOn = month(lt, [], []);
+  check('long_term ended in July, not marked: the rent runs on in September (owner, 19 Nov 2026)',
+    runsOn.gross === 250000 && runsOn.warnings.some(w => /runs on as before/.test(w)), `income ${rm(runsOn.gross)}`);
+  const ended = month({ ...lt, not_renewed: 1 }, [], []);
+  check('long_term ended in July, not renewed: no rent in September, nothing to list, a line says why',
+    ended.gross === 0 && ended.netPayout === 0 && !M.hasActivity(ended) && ended.warnings.some(w => /ended on 2026-07-31 and was not renewed/.test(w)) && !ended.warnings.some(w => /runs on/.test(w)),
+    `income ${rm(ended.gross)} :: ${ended.warnings.join(' | ')}`);
+  const clean = month({ ...lt, not_renewed: 1 }, [], [cost('c1', 'cleaning', 8000, '2026-09-13', 'Basic clean')]);
+  check('long_term not renewed: a clean after the end is the company\'s, as every long-term cost, so nothing to list',
+    clean.gross === 0 && clean.deductions === 0 && clean.netPayout === 0 && !M.hasActivity(clean) && adds(clean), `payout ${rm(clean.netPayout)}`);
+  check('long_term not renewed: no "check the tenancy dates" line', !ended.warnings.some(w => /check the tenancy dates/.test(w)));
+  const mid = month({ ...lt, ends_on: '2026-09-15', not_renewed: 1 }, [], []);
+  check('long_term not renewed, ending 15 Sep: 15 of 30 days of rent, as before', mid.gross === 125000, `income ${rm(mid.gross)}`);
+  const july = M.computeUnitMonth('2026-07', { ...lt, not_renewed: 1 }, M.termsFor({ ...lt, not_renewed: 1 }, 25), [], [], [], 10000);
+  check('long_term not renewed: July, its last month, keeps its whole rent', july.gross === 250000, `income ${rm(july.gross)}`);
+  check('not renewed without an end date changes nothing', !M.termsFor({ ...lt, ends_on: null, not_renewed: 1 }, 25).notRenewed);
+  // October 2026 of 8TH-A2907: its income was locked with the rent before the contract was ended. A lock never changes.
+  const ltDone = { ...lt, not_renewed: 1 };
+  const lockedLt = M.computeUnitMonth('2026-10', ltDone, M.termsFor(ltDone, 25), [], [], [], 10000, { stays: [], rent: { rentExact: 250000, tenancyDays: 31 } });
+  check('long_term not renewed: a month locked with its rent keeps it, and says so',
+    lockedLt.gross === 250000 && lockedLt.warnings.some(w => /not renewed, but this month's income was locked with the rent in it/.test(w)) && !lockedLt.warnings.some(w => /so there is no rent/.test(w)),
+    `income ${rm(lockedLt.gross)} :: ${lockedLt.warnings.join(' | ')}`);
+  // The Unit report reads a long-term let as GRR (unitReport.ts asTrading): the same locked month keeps the rent there too.
+  const asGrr = { ...ltDone, revenue_model: 'grr' };
+  const lockedGrr = M.computeUnitMonth('2026-10', asGrr, M.termsFor(asGrr, 25), [], [], [], 10000, { stays: [], rent: { rentExact: 250000, tenancyDays: 31 } });
+  const openGrr = M.computeUnitMonth('2026-10', asGrr, M.termsFor(asGrr, 25), [], [], [], 10000);
+  check('as the Unit report reads it: the locked month keeps the rent, an open one has none',
+    lockedGrr.fixedRent === 250000 && openGrr.fixedRent === 0 && !M.hasActivity(openGrr) && lockedGrr.warnings.some(w => /locked with the rent/.test(w)),
+    `locked ${rm(lockedGrr.fixedRent)} open ${rm(openGrr.fixedRent)}`);
+  const cleanGrr = M.computeUnitMonth('2026-11', asGrr, M.termsFor(asGrr, 25), [], [cost('c1', 'cleaning', 8000, '2026-11-13', 'Basic clean')], [], 10000);
+  check('as the Unit report reads it: a clean after the end is listed as the company\'s cost, no rent',
+    cleanGrr.fixedRent === 0 && cleanGrr.deductions === 8000 && cleanGrr.operatorShare === -8000 && cleanGrr.payoutBeforeAdjustments === 0 && M.hasActivity(cleanGrr),
+    `rent ${rm(cleanGrr.fixedRent)} company ${rm(cleanGrr.operatorShare)}`);
+
+  const grr = unit({ revenue_model: 'grr', model: 'grr', grr_amount: 280000, management_fee_pct: 0, ends_on: '2026-07-31' });
+  check('grr ended in July, not marked: the whole rent runs on in September', month(grr, [], []).fixedRent === 280000);
+  const grrEnded = month({ ...grr, not_renewed: 1 }, stays, []);
+  check('grr ended in July, not renewed: no rent in September; stays after it are the operator\'s',
+    grrEnded.fixedRent === 0 && grrEnded.payoutBeforeAdjustments === 0 && grrEnded.operatorShare === grrEnded.net && grrEnded.net > 0,
+    `rent ${rm(grrEnded.fixedRent)} operator ${rm(grrEnded.operatorShare)}`);
+  check('grr not renewed, ending 15 Sep: the end month keeps its whole rent, as before', month({ ...grr, ends_on: '2026-09-15', not_renewed: 1 }, [], []).fixedRent === 280000);
+  check('rentRunsOn: not for a contract that was not renewed',
+    M.rentRunsOn('2026-09', { activeTo: '2026-07-31' }) && !M.rentRunsOn('2026-09', { activeTo: '2026-07-31', notRenewed: true }));
+  const hist = unit({ contract_id: 'new', starts_on: '2026-10-01', revenue_model: 'management', ends_on: null,
+    history: [{ id: 'old', unit_id: 'u', revenue_model: 'long_term', model: 'management', management_fee_pct: 0, grr_amount: 250000, starts_on: '2024-11-01', ends_on: '2026-07-31',
+      minimum_guarantee: 0, guarantee_starts_on: null, guarantee_ends_on: null, misc_charges: 0, tenant_name: 'T', agent_fee_pct: null, not_renewed: 1 }] });
+  check('an earlier contract keeps its not renewed (unitForMonth)', M.unitForMonth(hist, '2026-07').not_renewed === 1);
 }
 
 /* ---------- 4. Contract history ---------- */

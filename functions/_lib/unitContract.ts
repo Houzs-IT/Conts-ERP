@@ -1,6 +1,6 @@
 /** A unit's contract as the Contract tab edits it (one revenue model, only that model's fields), its history, and
  *  the "how this month's statement works" example worked out by the statement engine on real figures. */
-import { loadInputs, withYearToDate, computeMonth, statementSettings, termsFor, unitForMonth, type Query, type UnitRow, type UnitMonth } from './ownerStatement';
+import { loadInputs, withYearToDate, computeMonth, statementSettings, termsFor, unitForMonth, endedBefore, type Query, type UnitRow, type UnitMonth } from './ownerStatement';
 import { modelOf, isRevenueModel, termsLabel, isShare, isTenancy, RENT_TO_RENT, RENT_TO_RENT_KEYS, type RevenueModel, type ContractColumns, type RentToRentKey } from './revenueModel';
 import { monthEndExclusive } from './revenue';
 import { shiftMonth } from './expenses';
@@ -23,6 +23,8 @@ export interface ContractView {
   /** MANAGE: the owner's amount a month, sen; null on every other code. */
   ownerAmount: number | null;
   startsOn: string | null; endsOn: string | null; renewsOn: string | null; miscCharges: boolean;
+  /** Ended for good on its end date (not renewed, 0450c): no rent after it. */
+  notRenewed: boolean;
   /** Rent to rent (0161), recorded only: the other deposits we pay, and what we rent the unit out for. Sen or null. */
   rentToRent: Record<RentToRentKey, number | null>;
   /** Other units on the same contract record (older agreements covered every unit of an owner). */
@@ -43,7 +45,7 @@ export function contractView(c: any | null, unit: { split_kind?: string | null; 
     return {
       id: null, revenueModel: model, termsLabel: termsLabel(model, { ownerPct, rent }), ownerPct, managementPct: ownerPct == null ? null : 100 - ownerPct, agentPct: null, agentName: null,
       minimumGuarantee: 0, guaranteeStartsOn: null, guaranteeEndsOn: null, yearlyGuarantee: 0, contractCode: codeOf(types, model), typeStored: false, agreementDocumentId: null, monthlyRent: rent, deposit: null, tenantName: null, ownerAmount: null,
-      startsOn: null, endsOn: null, renewsOn: null, miscCharges: Number(unit.misc_charges ?? 0) === 1, rentToRent: noRentToRent(), sharedWith: 0, createdAt: null,
+      startsOn: null, endsOn: null, renewsOn: null, miscCharges: Number(unit.misc_charges ?? 0) === 1, notRenewed: false, rentToRent: noRentToRent(), sharedWith: 0, createdAt: null,
     };
   }
   const model = modelOf({ ...c, package: unit.package });
@@ -62,6 +64,7 @@ export function contractView(c: any | null, unit: { split_kind?: string | null; 
     ownerAmount: types.find(type => type.code === code)?.hasFixedOwnerAmount ? Number(c.grr_amount ?? 0) : null,
     monthlyRent: share ? 0 : Number(c.grr_amount ?? 0), deposit: c.deposit_amount == null ? null : Number(c.deposit_amount), tenantName: c.tenant_name ?? null,
     startsOn: c.starts_on ?? null, endsOn: c.ends_on ?? null, renewsOn: c.renews_on ?? null, miscCharges: Number(c.misc_charges ?? 0) === 1,
+    notRenewed: Number(c.not_renewed ?? 0) === 1 && !!c.ends_on,
     rentToRent: rentToRentOf(c), sharedWith, createdAt: c.created_at ?? null,
   };
 }
@@ -81,7 +84,7 @@ export interface Example {
 
 /** Last month (or `month`) for one unit, by the statement engine. `draftTerms` replaces the unit's contract terms, so the
  *  screen shows what the statement would be under terms not yet saved. */
-export async function unitExample(q: Query, unitId: string, month: string, draftTerms?: ContractColumns): Promise<Example | null> {
+export async function unitExample(q: Query, unitId: string, month: string, draftTerms?: ContractColumns & { not_renewed?: 0 | 1 }): Promise<Example | null> {
   const [settings, inputs] = await Promise.all([statementSettings(q), loadInputs(q, `${month}-01`, monthEndExclusive(month), { unitId })]);
   const base = inputs.units.find(u => u.id === unitId);
   if (!base) return null;
@@ -92,7 +95,7 @@ export async function unitExample(q: Query, unitId: string, month: string, draft
       ...base, history: undefined, contract_id: base.contract_id ?? 'draft', revenue_model: c.revenue_model, model: c.model, management_fee_pct: c.management_fee_pct,
       agent_fee_pct: c.agent_fee_pct, grr_amount: c.grr_amount, minimum_guarantee: c.minimum_guarantee, guarantee_starts_on: c.guarantee_starts_on,
       guarantee_ends_on: c.guarantee_ends_on, starts_on: c.starts_on, ends_on: c.ends_on, tenant_name: c.tenant_name, contract_misc: c.misc_charges,
-      minimum_guarantee_annual: c.minimum_guarantee_annual ?? base.minimum_guarantee_annual ?? null,
+      minimum_guarantee_annual: c.minimum_guarantee_annual ?? base.minimum_guarantee_annual ?? null, not_renewed: c.not_renewed ?? 0,
     };
   }
   // Owner credits and charges dated in the month, as the year-to-date page shows them.
@@ -108,7 +111,8 @@ export async function unitExample(q: Query, unitId: string, month: string, draft
   if (terms.model === 'grr' || terms.model === 'master_lease') {
     // What the unit traded: the same night split of the stays, on a share basis with nothing to the owner.
     const trading = computeMonth(month, { ...inputs, units: [{ ...unit, contract_id: 'trading', revenue_model: 'management', model: 'management', management_fee_pct: 100, minimum_guarantee: 0, contract_misc: 0, unit_misc: 0, history: undefined }] }, settings, 'dated')[0];
-    const rent = Math.round(terms.fixedRent);
+    // No rent after a contract that was not renewed, unless the month was locked with it (computeUnitMonth).
+    const rent = endedBefore(month, terms) && !inputs.frozen?.has(`${unitId}|${month}`) ? 0 : Math.round(terms.fixedRent);
     company = { income: trading.gross, costs: allCosts, rentToOwner: rent, result: trading.gross - allCosts - rent };
   }
   const agentPct = terms.agentPct ?? 0;

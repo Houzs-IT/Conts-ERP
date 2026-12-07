@@ -63,6 +63,8 @@ export interface ContractDraft {
    *  management fee is this times the management %. How the statement pays it out is still open (PLAN-units-form.md Q6b). */
   ownerAmount?: number | null;
   startsOn?: string; endsOn?: string | null; renewsOn?: string | null; miscCharges?: boolean;
+  /** The contract ends for good on its end date (0450c): no rent after it. Kept only on a rent with an end date. */
+  notRenewed?: boolean;
   /** Rent to rent, recorded only (0161): the other deposits we pay the owner, and what we rent the unit out for. Sen. */
   depositUtilities?: number | null; depositCard?: number | null;
   rentOutAmount?: number | null; rentOutDeposit?: number | null; rentOutDepositUtilities?: number | null; rentOutDepositCard?: number | null;
@@ -151,3 +153,7 @@ export function draftColumns(d: ContractDraft, options: ContractTypeOptions) {
   };
 }
 export type ContractColumns = ReturnType<typeof draftColumns>;
+/** owner_contracts.not_renewed (0450c) for a draft: only a rent has one to stop, and only with an end date. Kept out of
+ *  draftColumns, which every save writes, so a save still works before that column is there. */
+export const notRenewedColumn = (d: ContractDraft, c: Pick<ContractColumns, 'revenue_model' | 'ends_on'>): 0 | 1 =>
+  d.notRenewed === true && !isShare(c.revenue_model) && !!c.ends_on ? 1 : 0;
