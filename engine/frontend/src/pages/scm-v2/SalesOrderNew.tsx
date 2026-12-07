@@ -141,7 +141,7 @@ import {
 } from '../../lib/renovation/api';
 import { headerFromParty } from '../renovation/QuotationCustomerCard';
 import { QuotationCards, QuotationNotices } from './renovationQuotationChrome';
-import { blockFromQuote, grossSen, packageIntoForm, partyFromBlock, sectionsFromForm, seedQuoteForm, soFieldsFromBlock, withoutPackageRows, type QuoteSources } from './renovationQuotationForm';
+import { blockFromQuote, discountLinesToHeader, grossSen, packageIntoForm, partyFromBlock, sectionsFromForm, seedQuoteForm, soFieldsFromBlock, withoutPackageRows, type QuoteSources } from './renovationQuotationForm';
 import { PaymentTermPicker } from './renovationSoInstalments';
 import { PackageConfirmDialog, PackagePickerDialog, type PackageAdd } from '../renovation/renovationPackagePick';
 import { usePackages } from '../../lib/renovation/renovationPackagesApi';
@@ -1666,9 +1666,11 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     const { header, problems } = quoteHeaderNow();
     if (!quoteView || !header) return null;
     if (problems.length) { void notify({ title: 'The quotation did not save', body: problems.join(' '), tone: 'error' }); return null; }
+    const discounted = discountLinesToHeader(quoteSections, header);
     try {
       const r = await quoteSave.mutateAsync({ version: quoteView.quotation.version, payload: {
-        projectId: blockRef.current.projectId, header: { ...header, brandId: quoteBrandId }, sections: sectionsForSave(quoteSections), instalments: instalmentsForSave(quoteInstalments),
+        projectId: blockRef.current.projectId, header: { ...header, docDiscountSen: discounted.docDiscountSen, docDiscountLabel: discounted.docDiscountLabel, brandId: quoteBrandId },
+        sections: sectionsForSave(discounted.sections), instalments: instalmentsForSave(quoteInstalments),
       } });
       quoteDraft.clear();
       return r.version;
@@ -1687,7 +1689,9 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     try {
       const filled = lines.filter((l) => l.itemCode.trim() !== '');
       /* A package template brings its own sections when no line was entered here. */
-      const sections = quoteTemplateId && filled.length === 0 ? undefined : sectionsFromForm(renoRooms, lines, renoLineRoom, quoteSources.current);
+      const formSections = quoteTemplateId && filled.length === 0 ? undefined : sectionsFromForm(renoRooms, lines, renoLineRoom, quoteSources.current);
+      const discounted = formSections ? discountLinesToHeader(formSections, { docDiscountSen: 0, docDiscountLabel: '' }) : null;
+      const sections = discounted?.sections;
       const num = (t: string) => (t.trim() === '' || Number.isNaN(Number(t.replace(/,/g, ''))) ? null : Number(t.replace(/,/g, '')));
       const r = await renoSend<{ id: string }>('/quotations', 'POST', {
         projectId: renoInfo.projectId, brandId: quoteBrandId, templateId: quoteTemplateId || null,
@@ -1696,6 +1700,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
           siteAddress: [address1, address2].filter(Boolean).join('\n'), propertyType: renoInfo.propertyType, layoutLabel: renoInfo.layoutLabel,
           bedrooms: num(renoInfo.bedrooms), bathrooms: num(renoInfo.bathrooms), builtUpSqft: num(renoInfo.builtUpSqft),
           landAreaSqft: num(renoInfo.landAreaSqft), landSize: renoInfo.landSize, ...soFieldsFromBlock(blockRef.current),
+          ...(discounted && discounted.docDiscountSen > 0 ? { docDiscountSen: discounted.docDiscountSen, docDiscountLabel: discounted.docDiscountLabel } : {}),
         },
         ...(sections ? { sections: sectionsForSave(sections) } : {}),
       });

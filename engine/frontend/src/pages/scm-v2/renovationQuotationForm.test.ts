@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { DocLine, DocSection } from '../../lib/renovation/api';
-import { blockFromQuote, grossSen, packageIntoForm, partyFromBlock, withoutPackageRows, qtyFields, quotationLines, sectionsFromForm, seedQuoteForm } from './renovationQuotationForm';
+import { blockFromQuote, discountLinesToHeader, grossSen, packageIntoForm, partyFromBlock, withoutPackageRows, qtyFields, quotationLines, sectionsFromForm, seedQuoteForm } from './renovationQuotationForm';
 
 const line = (p: Partial<DocLine> = {}): DocLine => ({
   kind: 'ITEM', room: '', itemCode: 'RN-DESIGN', description: 'Design fee', qty: 2, measure: null, measureUom: null, uom: 'UNIT', unitPriceSen: 10000, listPriceSen: 12000,
@@ -123,5 +123,28 @@ describe('removing a package from the sales order form', () => {
 
   test('keeps a room that still has other lines, and an empty room the package never used', () => {
     expect(remove('pkg-b').rooms).toEqual(['Common area', 'Room 2', 'Master bedroom']);
+  });
+});
+
+describe('a Discount line on the quotation', () => {
+  const disc = (p: Partial<DocLine> = {}) => line({ itemCode: 'RENO-DISCOUNT', description: 'Discount', qty: 1, unitPriceSen: -250000, discountBp: 0, ...p });
+
+  test('becomes the document discount and leaves the sections, with its own section when nothing else is in it', () => {
+    const out = discountLinesToHeader([section('WORKS', [line()]), section('Special promotion', [disc()])], { docDiscountSen: 0, docDiscountLabel: '' });
+    expect(out.docDiscountSen).toBe(250000);
+    expect(out.docDiscountLabel).toBe('');
+    expect(out.sections.map((s) => [s.heading, s.lines.length])).toEqual([['WORKS', 1]]);
+  });
+
+  test('a positive amount counts the same, replaces the old discount, and a typed description becomes the label', () => {
+    const out = discountLinesToHeader([section('WORKS', [line(), disc({ unitPriceSen: 100000, description: 'Year end promo' })])], { docDiscountSen: 5000, docDiscountLabel: '' });
+    expect([out.docDiscountSen, out.docDiscountLabel]).toEqual([100000, 'Year end promo']);
+    expect(out.sections[0].lines.map((l) => l.itemCode)).toEqual(['RN-DESIGN']);
+  });
+
+  test('no Discount line leaves everything as it was', () => {
+    const sections = [section('WORKS', [line()]), section('EMPTY', [])];
+    const out = discountLinesToHeader(sections, { docDiscountSen: 5000, docDiscountLabel: 'Showroom' });
+    expect(out).toEqual({ sections, docDiscountSen: 5000, docDiscountLabel: 'Showroom' });
   });
 });
