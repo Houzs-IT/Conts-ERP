@@ -1721,24 +1721,105 @@ mfgSalesOrders.get('/:docNo', async (c) => {
   /* has_children = any live DO / SI (cancel + the header identity lock). The per-line verdict
      (shared/so-line-freeze.ts) decides which LINES are frozen and whether anything is left to convert. */
   detailTimer.lap('header-lines');
-  const [{ count: doCount }, { count: siCount }, freezeRes] = await Promise.all([
-    sb.from('delivery_orders')
-      .select('id', { head: true, count: 'exact' })
-      .eq('so_doc_no', docNo)
-      .neq('status', 'CANCELLED'),
-    sb.from('sales_invoices')
-      .select('id', { head: true, count: 'exact' })
-      .eq('so_doc_no', docNo)
-      .neq('status', 'CANCELLED'),
-    readSoLineFreeze(sb, docNo),
+  const itemRows = orderSofaModuleRowsWithinBuilds(
+    sortSoLinesByGroupRank(
+      (i.data ?? []) as unknown as Array<Record<string, unknown> & { id: string; item_code: string; qty?: number | null }>,
+      (row) => row.item_group as string | null | undefined,
+    ),
+  );
+  const itemIds = itemRows.map((it) => it.id);
+  const companyId = activeCompanyId(c) ?? null;
+  const debtorCode = (h.data as { debtor_code?: string | null }).debtor_code ?? null;
+  const amendDateLocked = soProcessingLocked(h.data as { processing_date?: string | null; status: string | null });
+  const salespersonId = (h.data as { salesperson_id?: string | null }).salesperson_id ?? null;
+  const skuCodes = [...new Set(itemRows.map((it) => String(it.item_code).trim()).filter(Boolean))];
+  const skuUomQuery = sb.from('mfg_products').select('code, uom').in('code', skuCodes);
+  const salespersonRead = salespersonId
+    ? measureStep(detailTimer, 'salesperson', sb.from('staff').select('name, phone').eq('id', salespersonId).maybeSingle())
+    : null;
+  const brandRowsRead = measureStep(detailTimer, 'brand-logos', c.env.DB.prepare(
+    `SELECT name, logo_r2_key FROM project_brands WHERE active = 1${activeCompanySql(c)}`
+  ).all<{ name: string; logo_r2_key: string | null }>());
+  const pwpCodesRead = measureStep(detailTimer, 'pwp-codes', sb
+    .from('pwp_codes')
+    .select('code, status, trigger_item_code, redeemed_doc_no, cart_line_key')
+    .eq('source_doc_no', docNo)
+    // Deterministic batch order for allocatePwpTriggerNotes — codes earned
+    // by the first-added trigger line print on the first matching line.
+    .order('created_at', { ascending: true }));
+  void salespersonRead?.catch(() => undefined);
+  void brandRowsRead.catch(() => undefined);
+  void pwpCodesRead.catch(() => undefined);
+  const [
+    [{ count: doCount }, { count: siCount }, freezeRes],
+    customerCreditSen, paymentRows, invRec, autocountRow, amendPoLocked, amendmentRows, linkedFair, skuUomRows, displayBranding,
+    [remainingMap, deliveriesMap, shippedTraceMap, nonSellingWh, boundPoMap, receivedMap],
+    [lifecycleByDoc, currentByDoc],
+    linePlanRows,
+  ] = await Promise.all([
+    measureStep(detailTimer, 'counts-freeze', Promise.all([
+      sb.from('delivery_orders')
+        .select('id', { head: true, count: 'exact' })
+        .eq('so_doc_no', docNo)
+        .neq('status', 'CANCELLED'),
+      sb.from('sales_invoices')
+        .select('id', { head: true, count: 'exact' })
+        .eq('so_doc_no', docNo)
+        .neq('status', 'CANCELLED'),
+      readSoLineFreeze(sb, docNo),
+    ])),
+    measureStep(detailTimer, 'customer-credit', debtorCode ? getCustomerCreditBalance(sb, debtorCode, companyId) : Promise.resolve(0)),
+    measureStep(detailTimer, 'payments', sb.from('mfg_sales_order_payments').select('amount_sen, is_deposit').eq('so_doc_no', docNo)),
+    measureStep(detailTimer, 'invoice-receipts', readSoInvoiceReceipts(sb, [docNo], companyId)),
+    measureStep(detailTimer, 'autocount-received', sb.from('so_autocount_received').select('received_sen').eq('so_doc_no', docNo).maybeSingle()),
+    measureStep(detailTimer, 'po-lock', amendDateLocked ? Promise.resolve(false) : soPoLocked(sb, docNo)),
+    measureStep(detailTimer, 'open-amendments', scopeToCompany(sb
+      .from('so_amendments')
+      .select('id, status, amendment_no, lane')
+      .eq('so_doc_no', docNo), c)
+      .not('status', 'in', '("SENT","REJECTED")')
+      .or('lane.is.null,status.eq.REQUESTED')
+      .order('created_at', { ascending: false })
+      .limit(4)),
+    measureStep(detailTimer, 'fair', loadLinkedFair(c.env.DB as unknown as FairDb, activeCompanySql(c, 'p.company_id'), (h.data as { project_id?: unknown }).project_id)),
+    measureStep(detailTimer, 'sku-uoms', skuCodes.length === 0
+      ? Promise.resolve(null)
+      : (companyId != null ? skuUomQuery.eq('company_id', companyId) : skuUomQuery).then((read) => read.data)),
+    measureStep(detailTimer, 'display-branding', deriveDisplayBrandingRowByDoc(sb, c, [docNo])),
+    measureStep(detailTimer, 'line-reads', Promise.all([
+      soDeliverableRemaining(sb, [docNo]),
+      soLineDeliveries(sb, itemIds),
+      /* Traceability — the source PO(s) each line's SHIPPED goods came from,
+         recovered from the DO OUT movements' batch_no ∪ consumed lots (the ONE
+         shared resolver, GRN-healed + adjustment-classified). Cheap batched query,
+         NOT MRP — stays inline so the detail keeps showing the source PO even
+         after the line is delivered (MRP coverage drops off once satisfied). */
+      soLineShippedSources(sb, itemIds),
+      // Owner ruling 2026-09-08: a 16-row read, alongside the three above so the
+      // detail's critical path costs no extra round trip.
+      loadNonSellingWarehouses(sb),
+      /* Owner 2026-09-22: the line's OWN incoming PO (the PO raised against this
+         so_item), so the "Incoming PO" chip names this order's PO, not the PO whose
+         FIFO batch its goods happened to ship from (another order's PO on shared
+         stock). Same cheap batched link, scoped to the company. */
+      soLineBoundPoNumbers(sb, itemIds, companyId),
+      /* Goods received on the line: the editor shows its spec locked before the save would be refused. */
+      soLineReceivedQty(sb, itemIds),
+    ])),
+    measureStep(detailTimer, 'lifecycle', Promise.all([
+      computeSoLifecycle(sb, [docNo]),
+      soCurrentDocNo(sb, [docNo]),
+    ])),
+    measureStep(detailTimer, 'line-plans', itemIds.length === 0
+      ? Promise.resolve(null)
+      : sb.from('reno_beta_line_plans').select('so_item_id, order_on').in('so_item_id', itemIds).then((read) => read.data)),
   ]);
+  detailTimer.lap('reads');
   /* An unreadable verdict paints the old order-wide lock — the server refuses the write anyway. */
   const fullyFrozen = freezeRes.ok ? freezeRes.fullyFrozen : (doCount ?? 0) > 0 || (siCount ?? 0) > 0;
   /* Edge #D — surface the customer's current credit balance on the SO Detail
      response so the page can show "Customer has RM X available" without a
      second round-trip. 0 when no debtor / no credit history. */
-  const debtorCode = (h.data as { debtor_code?: string | null }).debtor_code ?? null;
-  const customerCreditSen = debtorCode ? await getCustomerCreditBalance(sb, debtorCode, activeCompanyId(c) ?? null) : 0;
   /* Live paid rollup — same rule as the LIST route (lines ~678): sum the
      payments ledger, and add the header deposit ONLY for legacy SOs whose
      deposit never reached the ledger (is_deposit marker distinguishes them).
@@ -1749,10 +1830,7 @@ mfgSalesOrders.get('/:docNo', async (c) => {
   let paidLedgerSen = 0;
   let depositInLedger = false;
   {
-    const { data: payRows } = await sb
-      .from('mfg_sales_order_payments')
-      .select('amount_sen, is_deposit')
-      .eq('so_doc_no', docNo);
+    const { data: payRows } = paymentRows;
     for (const p of (payRows ?? []) as Array<{ amount_sen: number; is_deposit?: boolean | null }>) {
       paidLedgerSen += p.amount_sen ?? 0;
       if (p.is_deposit) depositInLedger = true;
@@ -1762,7 +1840,6 @@ mfgSalesOrders.get('/:docNo', async (c) => {
      book and this page cannot disagree. Why not `balance_sen`: so-outstanding.ts. */
   /* Money taken on this order's invoices is paid on the order too (click sweep F31). An unreadable read counts
      nothing and is logged: the balance then over-states, the direction that sends someone to check. */
-  const invRec = await readSoInvoiceReceipts(sb, [docNo], activeCompanyId(c) ?? null);
   if (!invRec.ok) console.error('[so-detail] invoice receipts read failed:', docNo, invRec.reason);
   const paidOnInvoicesSen = invRec.ok ? invRec.sen.get(docNo) ?? 0 : 0;
   const paidInputs = soPaidInputsOf(h.data as Record<string, unknown>, paidLedgerSen, depositInLedger, paidOnInvoicesSen);
@@ -1771,7 +1848,7 @@ mfgSalesOrders.get('/:docNo', async (c) => {
      as paid before go-live beside the payments; a contract's comes with its billing view instead. */
   let autocountReceivedSen: number | null = null;
   {
-    const { data: ar, error: arErr } = await sb.from('so_autocount_received').select('received_sen').eq('so_doc_no', docNo).maybeSingle();
+    const { data: ar, error: arErr } = autocountRow;
     if (arErr) console.error('[so-detail] AutoCount collection read failed:', docNo, arErr.message);
     else if (ar) autocountReceivedSen = Number((ar as { received_sen: number }).received_sen);
   }
@@ -1784,9 +1861,6 @@ mfgSalesOrders.get('/:docNo', async (c) => {
      in-flight amendment (status NOT IN SENT/REJECTED) for the pending banner.
      Reuses the SAME soProcessingLocked helper the edit endpoints use + the
      doCount/siCount already computed above for the hard-lock signal. */
-  const amendDateLocked = soProcessingLocked(
-    h.data as { processing_date?: string | null; status: string | null },
-  );
   /* Owner 2026-08-12 — the PO lock feeds the SAME flag, so a 2990 SO with a live
      PO flips the FE's Save into "Submit amendment request" exactly as an elapsed
      processing date does. Shipped as its own header field (`po_locked`) too: the
@@ -1796,8 +1870,6 @@ mfgSalesOrders.get('/:docNo', async (c) => {
      before. Skipped entirely when the date lock already answered true: the
      result is identical and this is a per-request round trip on the hottest SO
      read in the app. */
-  detailTimer.lap('counts-payments');
-  const amendPoLocked = amendDateLocked ? false : await soPoLocked(sb, docNo);
   const amendVoLocked = soVoLocked(h.data as { status?: string | null });
   const amendProcessingLocked = amendDateLocked || amendPoLocked || amendVoLocked;
   const amendHardLocked = fullyFrozen; // a partly delivered order can still amend its unfrozen lines (owner 2026-09-15)
@@ -1818,14 +1890,7 @@ mfgSalesOrders.get('/:docNo', async (c) => {
        over an SO's life, so a bare newest-N read could push the one genuinely
        OPEN row past the limit. (lane IS NULL OR status = REQUESTED) AND status
        NOT IN (SENT, REJECTED) returns at most 2 lane rows + any legacy chain. */
-    const { data: amRows } = await scopeToCompany(sb
-      .from('so_amendments')
-      .select('id, status, amendment_no, lane')
-      .eq('so_doc_no', docNo), c)
-      .not('status', 'in', '("SENT","REJECTED")')
-      .or('lane.is.null,status.eq.REQUESTED')
-      .order('created_at', { ascending: false })
-      .limit(4);
+    const { data: amRows } = amendmentRows;
     openAmendments = ((amRows ?? []) as Array<Record<string, unknown>>)
       .map((am) => ({
         // Postgres.js/PostgREST may surface columns camelCased; dual-read to be safe.
@@ -1871,7 +1936,7 @@ mfgSalesOrders.get('/:docNo', async (c) => {
     balance_sen: soBalanceSen(paidInputs),
     /* The event the order is linked to, so a recorded pick reads back as venue,
        organizer and dates (owner 2026-09-24). Null = show the venue alone. */
-    fair: await loadLinkedFair(c.env.DB as unknown as FairDb, activeCompanySql(c, 'p.company_id'), (h.data as { project_id?: unknown }).project_id),
+    fair: linkedFair,
   };
   /* Owner batch 2026-07 — resolve the salesperson's display name + contact
      phone (scm.staff) so the SO PDF's ORDER DETAILS can print "Salesperson:
@@ -1883,11 +1948,7 @@ mfgSalesOrders.get('/:docNo', async (c) => {
     let spPhone: string | null = null;
     if (spId) {
       try {
-        const { data: sp } = await sb
-          .from('staff')
-          .select('name, phone')
-          .eq('id', spId)
-          .maybeSingle();
+        const { data: sp } = salespersonRead ? await salespersonRead : { data: null };
         const row = sp as { name?: string | null; phone?: string | null } | null;
         spName = (row?.name ?? '').trim() || null;
         spPhone = (row?.phone ?? '').trim() || null;
@@ -1907,21 +1968,11 @@ mfgSalesOrders.get('/:docNo', async (c) => {
      (mains → accessories → services) + each build's left-to-right walk are
      re-derived from the rows themselves; within-rank residual order keeps the
      read-back order (usually the cart order). */
-  const itemRows = orderSofaModuleRowsWithinBuilds(
-    sortSoLinesByGroupRank(
-      (i.data ?? []) as unknown as Array<Record<string, unknown> & { id: string; item_code: string; qty?: number | null }>,
-      (r) => r.item_group as string | null | undefined,
-    ),
-  );
   /* Each line's SKU unit, so Edit SO lets a measured SKU (FT, SQFT, M ...) take a size like 20.5 even on a line saved
      with the old default 'UNIT' (owner, 2 Dec 2026). One read; a failure only leaves the field off. */
   {
-    const codes = [...new Set(itemRows.map((r) => String(r.item_code).trim()).filter(Boolean))];
-    if (codes.length > 0) {
-      let uq = sb.from('mfg_products').select('code, uom').in('code', codes);
-      const cid = activeCompanyId(c);
-      if (cid != null) uq = uq.eq('company_id', cid);
-      const { data: uomRows } = await uq;
+    if (skuCodes.length > 0) {
+      const uomRows = skuUomRows;
       const uomOf = new Map(((uomRows ?? []) as Array<{ code: string; uom: string | null }>).map((p) => [p.code, p.uom]));
       for (const r of itemRows) (r as Record<string, unknown>).sku_uom = uomOf.get(String(r.item_code).trim()) ?? null;
     }
@@ -1943,7 +1994,7 @@ mfgSalesOrders.get('/:docNo', async (c) => {
        so it printed a dash for any order whose rep line carries no brand text,
        which is every sofa. It now calls the shared brandingLabel, and that needs
        both inputs. */
-    const derived = await deriveDisplayBrandingRowByDoc(sb, c, [docNo]);
+    const derived = displayBranding;
     const row = derived.get(docNo);
     if (row) {
       (salesOrder as Record<string, unknown>).first_item_category = row.category;
@@ -1972,9 +2023,7 @@ mfgSalesOrders.get('/:docNo', async (c) => {
   {
     let brandLogoKey: string | null = null;
     try {
-      const brandRows = await c.env.DB.prepare(
-        `SELECT name, logo_r2_key FROM project_brands WHERE active = 1${activeCompanySql(c)}`
-      ).all<{ name: string; logo_r2_key: string | null }>();
+      const brandRows = await brandRowsRead;
       brandLogoKey = resolveBrandLetterheadKey({
         brands: (brandRows.results ?? []) as Array<Record<string, unknown>>,
         itemGroups: itemRows.map((it) => (it as { item_group?: string | null }).item_group ?? null),
@@ -1993,29 +2042,8 @@ mfgSalesOrders.get('/:docNo', async (c) => {
      stands as the verdict, and the client fetches the live coverage from
      `GET /:docNo/coverage` after the doc renders. The computation is UNCHANGED,
      just moved off the critical path — see that endpoint below. */
-  detailTimer.lap('amendments-branding');
-  const [remainingMap, deliveriesMap, shippedTraceMap, nonSellingWh, boundPoMap, receivedMap] = await Promise.all([
-    soDeliverableRemaining(sb, [docNo]),
-    soLineDeliveries(sb, itemRows.map((it) => it.id)),
-    /* Traceability — the source PO(s) each line's SHIPPED goods came from,
-       recovered from the DO OUT movements' batch_no ∪ consumed lots (the ONE
-       shared resolver, GRN-healed + adjustment-classified). Cheap batched query,
-       NOT MRP — stays inline so the detail keeps showing the source PO even
-       after the line is delivered (MRP coverage drops off once satisfied). */
-    soLineShippedSources(sb, itemRows.map((it) => it.id)),
-    // Owner ruling 2026-09-08: a 16-row read, alongside the three above so the
-    // detail's critical path costs no extra round trip.
-    loadNonSellingWarehouses(sb),
-    /* Owner 2026-09-22: the line's OWN incoming PO (the PO raised against this
-       so_item), so the "Incoming PO" chip names this order's PO, not the PO whose
-       FIFO batch its goods happened to ship from (another order's PO on shared
-       stock). Same cheap batched link, scoped to the company. */
-    soLineBoundPoNumbers(sb, itemRows.map((it) => it.id), activeCompanyId(c) ?? null),
-    /* Goods received on the line: the editor shows its spec locked before the save would be refused. */
-    soLineReceivedQty(sb, itemRows.map((it) => it.id)),
-  ]);
-  detailTimer.lap('line-reads');
-  const detailEtas = await poEtasByNumber(sb, [...boundPoMap.values()].flat(), activeCompanyId(c) ?? null);
+  const detailEtas = await poEtasByNumber(sb, [...boundPoMap.values()].flat(), companyId);
+  detailTimer.lap('po-etas');
   const orderProcessed = !!(h.data as { processing_date?: string | null }).processing_date;
   const items = itemRows.map((it) => {
     const rem = remainingMap.get(it.id);
@@ -2073,11 +2101,6 @@ mfgSalesOrders.get('/:docNo', async (c) => {
   (salesOrder as Record<string, unknown>).shipped_qty = totalDelivered;       // §0.4b
   (salesOrder as Record<string, unknown>).deliverable_qty = totalDelivered + totalRemaining;
   /* Status badge driver — same "latest event wins" engine as the list. */
-  detailTimer.lap('po-etas');
-  const [lifecycleByDoc, currentByDoc] = await Promise.all([
-    computeSoLifecycle(sb, [docNo]),
-    soCurrentDocNo(sb, [docNo]),
-  ]);
   (salesOrder as Record<string, unknown>).lifecycle_state = lifecycleByDoc.get(docNo) ?? 'none';
   (salesOrder as Record<string, unknown>).current_doc_no = currentByDoc.get(docNo) ?? (docNo || null);
   /* PWP vouchers THIS order's trigger items issued (Loo 2026-06-05) — the
@@ -2087,13 +2110,7 @@ mfgSalesOrders.get('/:docNo', async (c) => {
      Best-effort: a failed lookup never blocks the SO detail. */
   let pwpCodes: Array<Record<string, unknown>> = [];
   try {
-    const { data: codeRows } = await sb
-      .from('pwp_codes')
-      .select('code, status, trigger_item_code, redeemed_doc_no, cart_line_key')
-      .eq('source_doc_no', docNo)
-      // Deterministic batch order for allocatePwpTriggerNotes — codes earned
-      // by the first-added trigger line print on the first matching line.
-      .order('created_at', { ascending: true });
+    const { data: codeRows } = await pwpCodesRead;
     pwpCodes = (codeRows ?? []) as Array<Record<string, unknown>>;
   } catch {
     pwpCodes = [];
@@ -2101,16 +2118,12 @@ mfgSalesOrders.get('/:docNo', async (c) => {
   gateSoFinance(c, salesOrder, items);
   /* A line's processing date lives on its plan, the row MRP and the project's PO tab read. */
   {
-    const ids = (items as Array<{ id?: string }>).map((l) => l.id).filter((x): x is string => !!x);
-    const { data: plans } = ids.length
-      ? await sb.from('reno_beta_line_plans').select('so_item_id, order_on').in('so_item_id', ids)
-      : { data: [] };
+    const plans = linePlanRows;
     const orderOn = new Map(((plans ?? []) as Array<{ so_item_id: string; order_on: string | null }>).map((p) => [p.so_item_id, p.order_on]));
     for (const l of items as Array<Record<string, unknown>>) l.line_processing_date = orderOn.get(String(l.id)) ?? null;
   }
   // Stamp each line's supplier fabric code so the on-screen line reads
   // "BF-01 (PC151-01)" (owner 2026-07-24). ONE batched query; fail-soft.
-  detailTimer.lap('lifecycle-plans');
   await enrichLinesWithFabricSupplierCode(sb, c, items);
   detailTimer.lap('fabric-codes');
   c.header('Server-Timing', serverTimingHeader(detailTimer));
