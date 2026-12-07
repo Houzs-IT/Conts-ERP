@@ -223,13 +223,13 @@ export default function ListView({ onGoToRoles }: { onGoToRoles: () => void }) {
       )}
 
       {GROUPS.map(g => {
-        const list = departments.filter(d => d.side === g.side);
+        const list = data.departments.filter(d => d.side === g.side);
         if (list.length === 0) return null;
         return (
           <section key={g.side} aria-label={g.label}>
             <div className="py-2 px-5 bg-muted [border-bottom:1px_solid_var(--color-line)] text-caption font-semibold tracking-[0.06em] uppercase text-muted-ink">{g.label}</div>
             {list.map(d => (
-              <DepartmentCard key={d.id} d={d} canEdit={canEdit} busy={busy} deptDrag={deptDrag} posDrag={posDrag}
+              <DepartmentCard key={d.id} d={d} canEdit={canEdit && !isFieldKind(d.kind)} busy={busy} deptDrag={deptDrag} posDrag={posDrag}
                 canUp={departments.indexOf(d) > 0} canDown={departments.indexOf(d) < departments.length - 1}
                 onMove={delta => moveDepartment(d.id, delta)}
                 onPatch={(patch, fail) => run(() => api.patch(`/departments/${d.id}`, patch), fail)}
