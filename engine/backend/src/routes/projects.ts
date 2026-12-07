@@ -837,7 +837,7 @@ app.post("/:id/fair-report/apply", requirePermission("projects.write"), async (c
 // organizer's projects, and returns the pure `reconcileSchedule` diff (MATCH /
 // DATE_CHANGED / NEW / MISSING). Writes NOTHING — the owner applies approved date
 // changes via the normal project PATCH.
-const RECONCILE_MODEL = "claude-sonnet-4-6";
+const RECONCILE_MODEL = "claude-sonnet-5-5";
 const RECONCILE_URL = "https://api.anthropic.com/v1/messages";
 app.post("/schedule-reconcile/scan", requirePermission("projects.write"), async (c) => {
   const apiKey = (c.env as { ANTHROPIC_API_KEY?: string }).ANTHROPIC_API_KEY;
