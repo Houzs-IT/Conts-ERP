@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { canAskBalance, balanceSen, billLabel, onBill, updatedFromBill } = await import('./requestApInvoice.ts');
+const { canAskBalance, balanceSen, billLabel, onBill, updatedFromBill, quoteTotalOfNote } = await import('./requestApInvoice.ts');
 
 const bill = { invoiceNumber: 'HCAPI-2611-004', provisional: true, totalSen: 10_000, paidSen: 3_000 };
 
@@ -27,4 +27,19 @@ test('the request shows its bill, and that the bill changed it', () => {
   assert.equal(onBill({ type: 'PAYMENT', status: 'SUBMITTED', apInvoice: bill }), true);
   assert.equal(updatedFromBill({ amountSen: 6_800, askedAmountSen: 10_000, askedLines: [{ amountSen: 10_000 }] }), true);
   assert.equal(updatedFromBill({ amountSen: 10_000, askedLines: null }), false);
+});
+
+/* Finance, 7 Dec 2026: PRQ-2611-258, a 50% deposit paid by voucher with no bill, could not ask for its balance. */
+test('a deposit paid with no bill asks for the rest of the total its note names, once', () => {
+  assert.equal(quoteTotalOfNote('Deposit 50% of RM 2,040.87 · PLASTER CEILING'), 204_087);
+  assert.equal(quoteTotalOfNote('Deposit of RM 1,580.00'), 158_000);
+  assert.equal(quoteTotalOfNote('PLASTER CEILING'), null);
+  const dep = { type: 'DEPOSIT', status: 'PAID', amountSen: 102_044, note: 'Deposit 50% of RM 2,040.87 · PLASTER CEILING', apInvoice: null };
+  assert.equal(balanceSen(dep), 102_043);
+  assert.equal(canAskBalance(dep), true);
+  assert.equal(canAskBalance({ ...dep, balanceRequests: [{ status: 'SUBMITTED' }] }), false);
+  assert.equal(canAskBalance({ ...dep, balanceRequests: [{ status: 'PAID' }] }), false);
+  assert.equal(canAskBalance({ ...dep, balanceRequests: [{ status: 'REJECTED' }] }), true);
+  assert.equal(canAskBalance({ ...dep, note: 'PLASTER CEILING' }), false);
+  assert.equal(canAskBalance({ ...dep, status: 'SUBMITTED' }), false);
 });

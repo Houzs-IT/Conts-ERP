@@ -122,14 +122,47 @@ export type RequestForBill = {
   /** Its papers: read by the bill reader when the form opens (chew, 16 Nov 2026). */
   files?: Array<{ id: string; fileName: string; mime: string }>;
 };
-const formFromRequest = (r: RequestForBill): ApFormValues => ({
-  supplierId: r.supplierId ?? '', supplierRef: '', invoiceDate: myt(), dueDate: r.wantedOn ?? '',
-  description: `Payment request ${r.requestNo}${r.type === 'DEPOSIT' ? ' (deposit)' : ''}${r.note ? ` — ${r.note}` : ''}`,
-  /* A deposit is paid on a quotation: its bill is the quotation until the formal invoice comes (SOP 3.8). */
-  provisional: r.type === 'DEPOSIT',
-  lines: r.lines.map((l, i) => ({ rid: i + 1, description: l.description ?? '', debitAccountCode: '', amountSen: l.amountSen, department: departmentOf(l.department),
-    projectId: l.projectId, subDepartmentId: l.subDepartmentId ?? null, unitId: l.unitId, sourceRequestLineId: l.id ?? null })),
-});
+/** The total a deposit was asked against, from the note its form writes ("Deposit 50% of RM 1,580.00"); null when it
+ *  says none (as the engine reads it: conts/request-ap-invoice.ts quoteTotalOfNote). */
+export function quoteTotalOfNote(note: string | null | undefined): number | null {
+  const m = /^\s*Deposit (?:[\d.]+% )?of RM\s?([\d,]+(?:\.\d{1,2})?)/i.exec(note ?? '');
+  if (!m) return null;
+  const sen = Math.round(Number(m[1]!.replace(/,/g, '')) * 100);
+  return Number.isFinite(sen) && sen > 0 ? sen : null;
+}
+/** A deposit's quotation is the whole quotation (finance, 7 Dec 2026: three were booked at the 50% deposit alone, and
+ *  their balance could not be asked for): its lines spread up to the total in whole sen. Null when nothing to spread. */
+export function depositQuoteAmounts(r: Pick<RequestForBill, 'type' | 'note' | 'lines'>): { totalSen: number; amounts: number[] } | null {
+  if (r.type !== 'DEPOSIT') return null;
+  const asked = r.lines.reduce((n, l) => n + Math.max(0, l.amountSen), 0);
+  const total = quoteTotalOfNote(r.note);
+  if (total == null || asked <= 0 || total <= asked) return null;
+  let given = 0;
+  const amounts = r.lines.map((l, i) => {
+    const sen = i === r.lines.length - 1 ? total - given : Math.floor((Math.max(0, l.amountSen) * total) / asked);
+    given += sen;
+    return sen;
+  });
+  return { totalSen: total, amounts };
+}
+const formFromRequest = (r: RequestForBill): ApFormValues => {
+  const quote = depositQuoteAmounts(r);
+  return {
+    supplierId: r.supplierId ?? '', supplierRef: '', invoiceDate: myt(), dueDate: r.wantedOn ?? '',
+    description: `Payment request ${r.requestNo}${r.type === 'DEPOSIT' ? ' (deposit)' : ''}${r.note ? ` — ${r.note}` : ''}`,
+    /* A deposit is paid on a quotation: its bill is the quotation until the formal invoice comes (SOP 3.8). */
+    provisional: r.type === 'DEPOSIT',
+    lines: r.lines.map((l, i) => ({ rid: i + 1, description: l.description ?? '', debitAccountCode: '', amountSen: quote?.amounts[i] ?? l.amountSen, department: departmentOf(l.department),
+      projectId: l.projectId, subDepartmentId: l.subDepartmentId ?? null, unitId: l.unitId, sourceRequestLineId: l.id ?? null })),
+  };
+};
+/** What the form says of a deposit booked at its whole quotation. */
+const quoteNote = (r: RequestForBill): string => {
+  const quote = depositQuoteAmounts(r);
+  if (!quote) return '';
+  const deposit = r.lines.reduce((n, l) => n + l.amountSen, 0);
+  return ` Booked at the whole quotation, ${fmtSen(quote.totalSen)}: the deposit asked is ${fmtSen(deposit)}, the rest is its balance.`;
+};
 
 type FormState = {
   mode: ApFormMode; initial: ApFormValues; invoiceId?: string; invoiceNumber?: string; posted?: boolean; paidSen?: number;
@@ -257,6 +290,7 @@ export const ApInvoices = () => {
         note = `From ${first.requestNo}: its papers could not be read — fill in from them. Choose each line's account, then save.${missingSupplier}`;
       }
     }
+    note += quoteNote(first);
     setForm({ mode: 'new', initial, fromRequest: { request: first, n: of - rest.length, of }, scan: { files: [], note } });
   };
   useEffect(() => {

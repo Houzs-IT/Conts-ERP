@@ -12,7 +12,7 @@ import { describe, expect, test, vi } from 'vitest';
 import { fakeSb, publicTablesOnly } from '../scm/lib/fake-postgrest';
 import { linkedRequestStatus, spreadSen } from './payment-requests';
 import { settleRequest } from './claims-voucher-hooks';
-import { afterBillSavedBestEffort, releaseRequestsOfBillBestEffort } from './request-ap-invoice';
+import { afterBillSavedBestEffort, balanceLine, balanceNote, quoteTotalOfNote, releaseRequestsOfBillBestEffort } from './request-ap-invoice';
 import { myClaimsRouter } from './my-claims-routes';
 import { makeRequestApInvoiceHandler, rejectRequestHandler, requestVoucherHandler } from './payment-request-routes';
 import { EDIT_KEY, FULL_KEY } from './petty-cash-routes';
@@ -234,5 +234,71 @@ describe('the project limit', () => {
     sb.tables.pv_allocations.push({ pv_id: 'PV9', ap_invoice_id: 'API-1', amount_sen: 4_000 });
     sb.tables.payment_voucher_lines.push({ pv_id: 'PV9', company_id: CO, project_id: 7, amount_sen: 4_000, debit_account_code: '400-0000' });
     expect(await projectLimit(sb, CO, 7)).toMatchObject({ reservedSen: 10_000 });
+  });
+});
+
+/* Finance, 7 Dec 2026: three GL Glass quotations were booked at the 50% deposit alone, and PRQ-2611-258 was paid by voucher
+   with no bill; neither could ask for its balance. The total the deposit was asked against is in its note. */
+describe('a deposit is a share of a total', () => {
+  test('the total is read from the note its form writes; none when it says none', () => {
+    expect(quoteTotalOfNote('Deposit 50% of RM 1,580.00 · Supply & install PT door')).toBe(158_000);
+    expect(quoteTotalOfNote('Deposit of RM 2,040.87')).toBe(204_087);
+    expect(quoteTotalOfNote('Supply & install PT door aluminium')).toBeNull();
+    expect(quoteTotalOfNote(null)).toBeNull();
+  });
+  test("its quotation is booked at the whole total, lines spread up from the deposit's; the deposit stays the deposit", async () => {
+    const sb = world();
+    req(sb, 'D1').note = 'Deposit 50% of RM 60.00 · Glass';
+    expect((await post(finance(sb), '/r/D1/ap-invoice', { debitAccountCode: '601-0009' })).status).toBe(201);
+    expect(sb.tables.ap_invoices[0].total_sen).toBe(6_000);
+    expect(req(sb, 'D1').amount_sen).toBe(3_000);
+  });
+  test('paid by its own voucher with no bill: the balance is the rest of the total, on the deposit\'s lines; once', async () => {
+    const sb = world();
+    req(sb, 'D1').note = 'Deposit 50% of RM 60.00 · Glass';
+    const res = await post(staffApp(sb), '/requests/D1/balance', {});
+    expect(res.status).toBe(201);
+    const made = await res.json() as { id: string; amountSen: number };
+    expect(made.amountSen).toBe(3_000);
+    const bal = req(sb, made.id);
+    expect(bal).toMatchObject({ type: 'PAYMENT', parent_request_id: 'D1', ap_invoice_id: null, owes_formal_invoice: true, status: 'SUBMITTED' });
+    expect(sb.tables.payment_request_lines.filter(l => l.request_id === made.id).map(l => [l.project_id, l.amount_sen])).toEqual([[7, 3_000]]);
+    expect((await post(staffApp(sb), '/requests/D1/balance', {})).status).toBe(409);
+    bal.status = 'PAID';
+    expect((await post(staffApp(sb), '/requests/D1/balance', {})).status).toBe(409);
+  });
+  test('a direct pay to an outsourced person owes no invoice for its balance either', async () => {
+    const sb = world();
+    Object.assign(req(sb, 'D1'), { note: 'Deposit 50% of RM 60.00 · Plaster ceiling', owes_formal_invoice: false });
+    const made = await (await post(staffApp(sb), '/requests/D1/balance', {})).json() as { id: string };
+    expect(req(sb, made.id).owes_formal_invoice).toBe(false);
+  });
+  test('no bill and no total named: finance books the quotation first', async () => {
+    const sb = world();
+    const res = await post(staffApp(sb), '/requests/D1/balance', {});
+    expect(res.status).toBe(409);
+    expect((await res.json() as { error: string }).error).toBe('no_bill');
+  });
+});
+
+/* Finance, 7 Dec 2026: the balance request, and the voucher made from it, say it pays the balance. */
+describe('the balance says it is the balance', () => {
+  test('the remark: what is paid of what total, the deposit paid, then what the work is; the requester\'s own words after', () => {
+    expect(balanceNote('PRQ-2611-258', 'Deposit 50% of RM 2,040.87 · PLASTER CEILING WITH PAINTING', 102_043, 204_087, 102_044))
+      .toBe('Balance payment for PRQ-2611-258 — RM 1,020.43 of RM 2,040.87, deposit RM 1,020.44 paid · PLASTER CEILING WITH PAINTING');
+    expect(balanceNote('PRQ-2611-027', 'Customize mirror', 52_555, 105_110, 52_555, 'Work done 5 Dec'))
+      .toBe('Balance payment for PRQ-2611-027 — RM 525.55 of RM 1,051.10, deposit RM 525.55 paid · Customize mirror · Work done 5 Dec');
+  });
+  test('each line reads as the balance', () => {
+    expect(balanceLine('PLASTER CEILING WITH PAINTING')).toBe('Balance: PLASTER CEILING WITH PAINTING');
+    expect(balanceLine('Deposit')).toBe('Balance');
+    expect(balanceLine(null)).toBe('Balance');
+  });
+  test('a direct pay balance carries it on the request and its lines', async () => {
+    const sb = world();
+    Object.assign(req(sb, 'D1'), { note: 'Deposit 50% of RM 60.00 · Plaster ceiling', owes_formal_invoice: false });
+    const made = await (await post(staffApp(sb), '/requests/D1/balance', {})).json() as { id: string };
+    expect(req(sb, made.id).note).toBe('Balance payment for PRQ-2611-002 — RM 30.00 of RM 60.00, deposit RM 30.00 paid · Plaster ceiling');
+    expect(sb.tables.payment_request_lines.filter(l => l.request_id === made.id).map(l => l.description)).toEqual(['Balance']);
   });
 });

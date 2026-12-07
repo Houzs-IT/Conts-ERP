@@ -17,6 +17,7 @@ import { spreadSen } from './payment-requests';
 import { requestPayments } from './request-vouchers';
 import { copyPapers, toBill } from './copy-papers';
 import type { Staff } from './staff-identity';
+import { fmtSen } from '../scm/shared/format';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- Hono context and PostgREST client, untyped as in the routes they sit beside */
 type Ctx = any;
@@ -29,6 +30,33 @@ const bodyOf = async (c: Ctx): Promise<Record<string, unknown> | null> => { try 
 type ReqLine = { id: string; department: string; sub_department_id?: string | null; unit_id: string | null; maintenance_issue_id: string | null; project_id: number | null; account_code: string | null; amount_sen: number; description: string | null; sort: number };
 type BillLine = { id: string; line_no: number; description: string | null; debit_account_code: string; amount_sen: number; department: string | null; project_id: number | null; sub_department_id: string | null; unit_id: string | null; source_request_line_id: string | null };
 const BILL_LINE = 'id, line_no, description, debit_account_code, amount_sen, department, project_id, sub_department_id, unit_id, source_request_line_id';
+
+/** The bill or quotation total a deposit request was asked against, from the note its form writes ("Deposit 50% of
+ *  RM 1,580.00", or "Deposit of RM 1,580.00" when the amount was typed); null when the note says none. The deposit is a
+ *  share of it, so its quotation is booked at this total and the balance is the rest (finance, 7 Dec 2026: three GL
+ *  Glass quotations were booked at the 50% deposit alone, and their balance could not be asked for). */
+export function quoteTotalOfNote(note: string | null | undefined): number | null {
+  const m = /^\s*Deposit (?:[\d.]+% )?of RM\s?([\d,]+(?:\.\d{1,2})?)/i.exec(note ?? '');
+  if (!m) return null;
+  const sen = Math.round(Number(m[1]!.replace(/,/g, '')) * 100);
+  return Number.isFinite(sen) && sen > 0 ? sen : null;
+}
+
+/** The remark a balance request carries, so finance and the voucher it is paid by say it is the balance (finance,
+ *  7 Dec 2026): "Balance payment for PRQ-2611-258 — RM 1,020.43 of RM 2,040.87, deposit RM 1,020.44 paid · PLASTER
+ *  CEILING WITH PAINTING", then anything the requester typed. The deposit's own "Deposit 50% of RM …" is left out. */
+export function balanceNote(depRequestNo: string, depNote: string | null, owedSen: number, totalSen: number, paidSen: number, typed?: string | null): string {
+  const what = (depNote ?? '').replace(/^\s*Deposit (?:[\d.]+% )?of RM\s?[\d,]+(?:\.\d{1,2})?\s*(?:·\s*)?/i, '').trim();
+  return [
+    `Balance payment for ${depRequestNo} — ${fmtSen(owedSen)} of ${fmtSen(totalSen)}, deposit ${fmtSen(paidSen)} paid`,
+    what || null, typed?.trim() || null,
+  ].filter(Boolean).join(' · ').slice(0, 500);
+}
+/** A balance line's description: "Balance: PLASTER CEILING WITH PAINTING". */
+export const balanceLine = (description: string | null): string => {
+  const d = (description ?? '').replace(/^\s*deposit\b[:\s-]*/i, '').trim();
+  return d ? `Balance: ${d}` : 'Balance';
+};
 
 /** The live bill a request is paid through, or null: withdraw, reject, send again, Make voucher and a supplier change
  *  refuse a request that has one (change the bill, or cancel it first). */
@@ -209,6 +237,12 @@ export const makeRequestApInvoiceHandler = async (c: Ctx): Promise<Response> => 
   const fallback = b.debitAccountCode ? String(b.debitAccountCode).trim() : '';
   const accountOf = (l: ReqLine) => String(chosen[l.id] ?? '').trim() || l.account_code || fallback;
   if (lines.some(l => !accountOf(l))) return c.json({ error: 'account_missing', message: `${r.request_no}: choose the account for each line.` }, 422);
+  /* A deposit's quotation is booked at the whole quotation, its lines spread up from the deposit's (quoteTotalOfNote). */
+  const askedSen = lines.reduce((n, l) => n + Number(l.amount_sen), 0);
+  const quoteSen = deposit ? quoteTotalOfNote(r.note) : null;
+  const billLines = quoteSen != null && quoteSen > askedSen
+    ? spreadSen(lines.map(l => ({ ...l, amountSen: Number(l.amount_sen) })), quoteSen)
+    : lines.map(l => ({ ...l, amountSen: Number(l.amount_sen) }));
 
   const { createApInvoiceCore } = await import('../scm/routes/ap-invoices');
   const made = await createApInvoiceCore(c, {
@@ -218,8 +252,8 @@ export const makeRequestApInvoiceHandler = async (c: Ctx): Promise<Response> => 
     /* A deposit is paid on a quotation: its bill is the quotation until the formal invoice comes (SOP 3.8). */
     provisional: deposit ? b.provisional !== false : b.provisional === true,
     notes: `Payment request ${r.request_no}${deposit ? ' (deposit)' : ''}${r.note ? ` — ${r.note}` : ''}`,
-    lines: lines.map(l => ({
-      description: l.description ?? r.request_no, debitAccountCode: accountOf(l), amountSen: Number(l.amount_sen),
+    lines: billLines.map(l => ({
+      description: l.description ?? r.request_no, debitAccountCode: accountOf(l), amountSen: l.amountSen,
       department: l.department, subDepartmentId: l.sub_department_id ?? undefined, projectId: l.project_id, unitId: l.unit_id, sourceRequestLineId: l.id,
     })),
   }, { paymentRequestId: r.id });
@@ -241,18 +275,28 @@ export const balanceRequestHandler = async (c: Ctx): Promise<Response> => {
   if (staff.field) return c.json({ error: 'forbidden', message: 'The balance is asked for by the office.' }, 403);
   const sb = c.get('supabase');
   const b = (await bodyOf(c)) ?? {};
-  const { data: q } = await sb.from('payment_requests').select('id, request_no, type, status, supplier_id, payee_name, purchase_order_id, ap_invoice_id, requester_user_id')
+  const { data: q } = await sb.from('payment_requests').select('id, request_no, type, status, supplier_id, payee_name, purchase_order_id, ap_invoice_id, requester_user_id, amount_sen, note, wanted_on, owes_formal_invoice')
     .eq('company_id', co.companyId).eq('id', c.req.param('id')).eq('requester_user_id', staff.userId).maybeSingle();
-  const dep = q as { id: string; request_no: string; type: string; status: string; supplier_id: string | null; payee_name: string; purchase_order_id: string | null; ap_invoice_id: string | null } | null;
+  const dep = q as { id: string; request_no: string; type: string; status: string; supplier_id: string | null; payee_name: string; purchase_order_id: string | null; ap_invoice_id: string | null; amount_sen: number; note: string | null; wanted_on: string | null; owes_formal_invoice: boolean | null } | null;
   if (!dep) return c.json({ error: 'not_found' }, 404);
   if (dep.type !== 'DEPOSIT' || !(dep.status === 'PAID' || dep.status === 'PART_PAID')) {
     return c.json({ error: 'not_paid_deposit', message: 'The balance is asked for on a deposit that has been paid.' }, 409);
   }
   const bill = await liveBillOf(sb, dep.id);
-  if (!bill) return c.json({ error: 'no_bill', message: 'Finance has not booked the quotation for this deposit yet. Ask finance to make its AP invoice first.' }, 409);
+  const quoteSen = quoteTotalOfNote(dep.note);
+  /* No bill: a deposit paid by its own voucher (finance, 7 Dec 2026: PRQ-2611-258) still asks for the rest of the total
+     its request named. With none named, finance books the quotation first. */
+  if (!bill && !(dep.status === 'PAID' && quoteSen != null && quoteSen > Number(dep.amount_sen))) {
+    return c.json({ error: 'no_bill', message: 'Finance has not booked the quotation for this deposit yet. Ask finance to make its AP invoice first.' }, 409);
+  }
   const { data: kids } = await sb.from('payment_requests').select('id, request_no, status').eq('parent_request_id', dep.id);
   const open = ((kids ?? []) as Array<{ request_no: string; status: string }>).find(k => k.status === 'SUBMITTED' || k.status === 'PART_PAID');
   if (open) return c.json({ error: 'balance_open', message: `The balance is already asked for on ${open.request_no}.` }, 409);
+  if (!bill) {
+    const paidBefore = ((kids ?? []) as Array<{ request_no: string; status: string }>).find(k => k.status === 'PAID');
+    if (paidBefore) return c.json({ error: 'nothing_owed', message: `The balance was already paid on ${paidBefore.request_no}.` }, 409);
+    return balanceWithoutBill(c, sb, co.companyId, staff, dep, quoteSen! - Number(dep.amount_sen), b);
+  }
   const { data: billRow } = await sb.from('ap_invoices').select('id, total_sen, paid_sen, provisional, due_date').eq('id', bill.id).maybeSingle();
   const inv = billRow as { id: string; total_sen: number; paid_sen: number | null; provisional: boolean; due_date: string | null } | null;
   if (!inv) return c.json({ error: 'no_bill' }, 409);
@@ -293,7 +337,7 @@ export const balanceRequestHandler = async (c: Ctx): Promise<Response> => {
     no => sb.from('payment_requests').insert({
       id, company_id: co.companyId, request_no: no, type: 'PAYMENT', requester_user_id: staff.userId, supplier_id: dep.supplier_id, payee_name: dep.payee_name,
       payee_to_check: !dep.supplier_id, purchase_order_id: dep.purchase_order_id, wanted_on: wanted, owes_formal_invoice: inv.provisional === true && stored.length === 0,
-      note: (b.note ? String(b.note).slice(0, 500) : null) ?? `Balance of ${dep.request_no}`, amount_sen: owed, status: 'SUBMITTED',
+      note: balanceNote(dep.request_no, dep.note, owed, Number(inv.total_sen), covered, b.note ? String(b.note) : null), amount_sen: owed, status: 'SUBMITTED',
       /* The deposit, knocked off later, is not this request's: it counts from what the bill has covered. */
       ap_invoice_id: inv.id, ap_paid_before_sen: covered, parent_request_id: dep.id,
     }).select('id, request_no').single(),
@@ -304,7 +348,7 @@ export const balanceRequestHandler = async (c: Ctx): Promise<Response> => {
   }
   const ins = await sb.from('payment_request_lines').insert(spread.map((l, i) => ({
     id: crypto.randomUUID(), request_id: id, department: l.department ?? 'supply', sub_department_id: l.sub_department_id ?? null, unit_id: l.unit_id ?? null,
-    maintenance_issue_id: null, project_id: l.project_id ?? null, account_code: l.debit_account_code, amount_sen: l.amountSen, description: l.description ?? null, sort: i,
+    maintenance_issue_id: null, project_id: l.project_id ?? null, account_code: l.debit_account_code, amount_sen: l.amountSen, description: balanceLine(l.description), sort: i,
   })));
   if (ins.error) return fail(ins.error.message);
   if (stored.length) {
@@ -313,3 +357,58 @@ export const balanceRequestHandler = async (c: Ctx): Promise<Response> => {
   }
   return c.json({ id, requestNo: row.request_no, amountSen: owed, apInvoiceNumber: bill.invoiceNumber }, 201);
 };
+
+/** The balance of a deposit paid by its own voucher, with no bill (finance, 7 Dec 2026: PRQ-2611-258): a PAYMENT request
+ *  for the rest of the total the deposit request named, its lines spread from the deposit's (project, unit, department
+ *  and account kept), linked to the deposit. It is paid by voucher like any request (a direct pay to an outsourced person has no invoice: it owes one only if the deposit did), or finance books its bill. */
+async function balanceWithoutBill(
+  c: Ctx, sb: Db, companyId: number, staff: Staff,
+  dep: { id: string; request_no: string; supplier_id: string | null; payee_name: string; purchase_order_id: string | null; wanted_on: string | null; owes_formal_invoice: boolean | null; note: string | null; amount_sen: number },
+  owed: number, b: Record<string, unknown>,
+): Promise<Response> {
+  const { data: dl } = await sb.from('payment_request_lines').select('*').eq('request_id', dep.id);
+  const spread = spreadSen(((dl ?? []) as ReqLine[]).sort((x, y) => x.sort - y.sort).map(l => ({ ...l, amountSen: Number(l.amount_sen) })), owed);
+  if (spread.length === 0) return c.json({ error: 'lines_required', message: 'The deposit request has no lines.' }, 409);
+  const bucket = c.env?.SLIPS;
+  let stored: Awaited<ReturnType<typeof storeFiles>> = [];
+  const id = crypto.randomUUID();
+  if (Array.isArray(b.files) && b.files.length > 0) {
+    if (!bucket) return c.json({ error: 'not_configured', message: 'File storage is not set up yet.' }, 501);
+    const decoded = decodeFiles(b.files, 'the formal invoice');
+    if (!decoded.ok) return c.json({ error: decoded.error, message: decoded.message }, decoded.status);
+    try { stored = await storeFiles(bucket, `payment-requests/${companyId}/${id}`, decoded.files); } catch {
+      return c.json({ error: 'upload_failed', message: 'The files could not be saved. Try again.' }, 502);
+    }
+  }
+  const fail = async (reason: string) => {
+    if (bucket) await removeFiles(bucket, stored.map(s => s.r2_key));
+    await sb.from('payment_requests').delete().eq('id', id).eq('status', 'SUBMITTED');
+    return c.json({ error: 'save_failed', reason }, 500);
+  };
+  const today = todayMyt();
+  const wanted = DATE.test(String(b.wantedOn ?? '')) ? String(b.wantedOn) : (dep.wanted_on && dep.wanted_on >= today ? dep.wanted_on : today);
+  const { data: row, error } = await insertWithDocNoRetry<{ id: string; request_no: string }>(
+    () => mintMonthlyDocNo(sb, 'payment_requests', 'request_no', `PRQ-${docMonthTag(today)}`),
+    no => sb.from('payment_requests').insert({
+      id, company_id: companyId, request_no: no, type: 'PAYMENT', requester_user_id: staff.userId, supplier_id: dep.supplier_id, payee_name: dep.payee_name,
+      payee_to_check: !dep.supplier_id, purchase_order_id: dep.purchase_order_id, wanted_on: wanted, owes_formal_invoice: dep.owes_formal_invoice === true && stored.length === 0,
+      note: balanceNote(dep.request_no, dep.note, owed, owed + Number(dep.amount_sen), Number(dep.amount_sen), b.note ? String(b.note) : null), amount_sen: owed, status: 'SUBMITTED',
+      ap_invoice_id: null, ap_paid_before_sen: 0, parent_request_id: dep.id,
+    }).select('id, request_no').single(),
+  );
+  if (error || !row) {
+    if (bucket) await removeFiles(bucket, stored.map(s => s.r2_key));
+    return c.json({ error: 'save_failed', reason: error?.message ?? 'insert returned nothing' }, 500);
+  }
+  const ins = await sb.from('payment_request_lines').insert(spread.map((l, i) => ({
+    id: crypto.randomUUID(), request_id: id, department: l.department, sub_department_id: l.sub_department_id ?? null, unit_id: l.unit_id ?? null,
+    maintenance_issue_id: l.maintenance_issue_id ?? null, project_id: l.project_id ?? null, account_code: l.account_code ?? null, amount_sen: l.amountSen,
+    description: balanceLine(l.description), sort: i,
+  })));
+  if (ins.error) return fail(ins.error.message);
+  if (stored.length) {
+    const fr = await sb.from('payment_request_files').insert(stored.map(s => ({ ...s, request_id: id })));
+    if (fr.error) return fail(fr.error.message);
+  }
+  return c.json({ id, requestNo: row.request_no, amountSen: owed, apInvoiceNumber: null }, 201);
+}

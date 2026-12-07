@@ -29,7 +29,7 @@ import {
   type ClaimBank, type ClaimFile, type ClaimLine, type Me, type MyFloat, type PaymentRequest, type Receipt
 } from '../lib/claims';
 import { canResubmit, fixOnUtilityBills, lineDraftOf, reasonNote, wantedOnAgain } from '../lib/requestResubmit';
-import { balanceSen, billLabel, canAskBalance, onBill, updatedFromBill } from '../lib/requestApInvoice';
+import { balanceSen, billLabel, canAskBalance, onBill, quoteTotalOfNote, updatedFromBill } from '../lib/requestApInvoice';
 import { depositSen, percentOf } from '../lib/deposit';
 import { ClaimBankFields, useSavedBank } from '../components/ops/ClaimBankFields';
 import { usePortalText } from '../lib/portalI18n';
@@ -597,7 +597,7 @@ function BalanceDialog({ request, onClose, onSent }: { request: PaymentRequest; 
     setBusy(true); setProblem(null);
     try {
       const made = await postWithFiles<{ requestNo: string }>(`/claims/requests/${request.id}/balance`, {}, files);
-      toast({ tone: 'success', title: `Balance asked for on ${made.requestNo}`, body: files.length ? 'The formal invoice goes to finance with it.' : undefined });
+      toast({ tone: 'success', title: `Balance asked for on ${made.requestNo}`, body: files.length ? `The ${request.apInvoice ? 'formal invoice goes' : 'papers go'} to finance with it.` : undefined });
       onSent();
     } catch (e) { setProblem(errorMessage(e)); } finally { setBusy(false); }
   };
@@ -608,10 +608,12 @@ function BalanceDialog({ request, onClose, onSent }: { request: PaymentRequest; 
         <Button variant="primary" loading={busy} onClick={() => void send()}>Ask for the balance</Button>
       </>}>
       <p className="m-0 text-copy">
-        Finance is asked to pay {request.payeeName} the rest of {billLabel(request) ?? 'the invoice'}: <b className="tabular-nums">{rm(balanceSen(request))}</b>.
-        The lines, projects and units come from the invoice; nothing to fill in again.
+        Finance is asked to pay {request.payeeName} the rest of {billLabel(request) ?? `the ${rm(quoteTotalOfNote(request.note) ?? 0)} total`}: <b className="tabular-nums">{rm(balanceSen(request))}</b>.
+        {request.apInvoice ? ' The lines, projects and units come from the invoice;' : ' The lines, projects and units come from the deposit request;'} nothing to fill in again.
       </p>
-      <FileDropRow label="Attach the formal invoice (optional)" hint="Photos or a PDF. Finance replaces the quotation with it." accept="image/*,application/pdf" multiple
+      {/* No bill: a direct pay (an outsourced person's deposit and balance terms) has no invoice to replace a quotation with. */}
+      <FileDropRow label={request.apInvoice ? 'Attach the formal invoice (optional)' : 'Attach a paper for finance (optional)'}
+        hint={request.apInvoice ? 'Photos or a PDF. Finance replaces the quotation with it.' : 'Photos or a PDF, e.g. the work done or a signed balance note.'} accept="image/*,application/pdf" multiple
         onPick={l => setFiles(f => [...f, ...Array.from(l)].slice(0, 8))} chosen={files.length ? files.map(f => f.name).join(', ') : null} disabled={busy} />
       {files.length > 0 && <div><Button variant="tertiary" size="sm" onClick={() => setFiles([])} disabled={busy}>Remove the files</Button></div>}
       {problem && <Problem text={problem} />}
