@@ -43,7 +43,7 @@ export type DocFilesCardProps = {
 };
 
 const arrowBtn = (off: boolean): CSSProperties => ({
-  border: '1px solid var(--border, #ddd)', borderRadius: 4, background: 'none', padding: 2, lineHeight: 0,
+  border: '1px solid var(--border)', borderRadius: 4, background: 'none', padding: 2, lineHeight: 0,
   cursor: off ? 'default' : 'pointer', color: 'var(--fg-muted)', opacity: off ? 0.35 : 1,
 });
 

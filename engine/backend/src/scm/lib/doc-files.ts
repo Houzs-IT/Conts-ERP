@@ -177,14 +177,14 @@ export function makeDocFileHandlers(spec: DocFilesSpec) {
 
   /* PUT /:id/files/order { fileIds } — the files in the order they print (finance, 7 Dec 2026: the print follows the
      Files card, so the card can be put in order). Every file of the document, each once; the same lock as remove. */
-  const reorder = async (c: any): Promise<Response> => {
+  const reorder = async (c: Parameters<typeof remove>[0]): Promise<Response> => {
     if (!canWrite(c)) return noPerm(c);
     const found = await spec.load(c);
     if ('resp' in found) return found.resp;
     if (found.doc.closed) return c.json(spec.closedRefusal, 409);
     if (found.doc.locked) return c.json(spec.lockedRefusal, 409);
-    let body: any;
-    try { body = await c.req.json(); } catch { return c.json({ error: 'invalid_json' }, 400); }
+    let body: { fileIds?: unknown } | null;
+    try { body = await c.req.json() as { fileIds?: unknown } | null; } catch { return c.json({ error: 'invalid_json' }, 400); }
     const wanted: unknown[] = Array.isArray(body?.fileIds) ? body.fileIds : [];
     const ids = wanted.map(String);
     const sb = c.get('supabase');
