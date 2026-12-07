@@ -222,17 +222,21 @@ describe('a The Conts receipt prints no phone (chew, 3 Dec 2026)', () => {
 });
 
 describe('receiptFileName', () => {
-  test('a renovation receipt is named by its building, unit and instalment, without the percent', async () => {
+  test('finance, 7 Dec 2026: a renovation receipt is named {PROJECT} {PAYMENT TERM} PAYMENT RECEIPT', async () => {
     const { receiptFileName } = await import('./receipt-pdf');
     expect(receiptFileName({ ...OR, building: 'M ASTRA', unit_no: 'A-26-05', instalment: '4TH PAYMENT (5%)' }))
-      .toBe('M ASTRA A-26-05 4TH PAYMENT.pdf');
+      .toBe('M ASTRA A-26-05 4TH PAYMENT RECEIPT.pdf');
     expect(receiptFileName({ ...OR, building: 'M ASTRA', unit_no: 'A-26-05', instalment: '3RD PAYMENT (30%) & 4TH PAYMENT (5%)' }))
-      .toBe('M ASTRA A-26-05 3RD PAYMENT & 4TH PAYMENT.pdf');
+      .toBe('M ASTRA A-26-05 3RD & 4TH PAYMENT RECEIPT.pdf');
+    expect(receiptFileName({ ...OR, building: 'M ASTRA', unit_no: 'A-26-05', instalment: '1ST PAYMENT (65%) & 2ND PAYMENT (30%) · RM528.03 advance paid' }))
+      .toBe('M ASTRA A-26-05 1ST & 2ND PAYMENT RECEIPT.pdf');
+    expect(receiptFileName({ ...OR, building: 'M ASTRA', unit_no: 'A-26-05', instalment: 'DEPOSIT (10%)' }))
+      .toBe('M ASTRA A-26-05 DEPOSIT PAYMENT RECEIPT.pdf');
   });
 
-  test('a unit with no instalment reads PAYMENT', async () => {
+  test('a unit with no instalment reads PAYMENT RECEIPT', async () => {
     const { receiptFileName } = await import('./receipt-pdf');
-    expect(receiptFileName({ ...OR, building: 'M ASTRA', unit_no: 'A-26-05', instalment: null })).toBe('M ASTRA A-26-05 PAYMENT.pdf');
+    expect(receiptFileName({ ...OR, building: 'M ASTRA', unit_no: 'A-26-05', instalment: null })).toBe('M ASTRA A-26-05 PAYMENT RECEIPT.pdf');
   });
 
   test('an order without a unit keeps the OR number and customer name', async () => {

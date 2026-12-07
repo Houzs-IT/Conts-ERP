@@ -83,11 +83,20 @@ export const receiptDescription = (r: ReceiptPdfData, order: string | null, forL
 const UNIT_FILE_NAME_MAX_LENGTH = 80;
 const INSTALMENT_PERCENT = /\s*\(\d+(?:\.\d+)?%\)/g;
 
+/** "3RD & 4TH" from "3RD PAYMENT (30%) & 4TH PAYMENT (5%) · RM74.95 advance paid": the payment terms alone, with no
+    percent, no advance and no PAYMENT word (the file name adds its own); empty when there is none. */
+const paymentTerms = (instalment: string | null | undefined): string =>
+  (instalment ?? '').split(' · ')[0]!
+    .split('&')
+    .map((t) => t.replace(INSTALMENT_PERCENT, '').replace(/\s*\bPAYMENT\s*$/i, '').trim())
+    .filter(Boolean)
+    .join(' & ');
+
+/** finance, 7 Dec 2026: "{PROJECT} {PAYMENT TERM} PAYMENT RECEIPT", e.g. "M ASTRA A-26-05 4TH PAYMENT RECEIPT.pdf". */
 export const receiptFileName = (r: ReceiptPdfData): string => {
   const unit = receiptUnit(r);
   if (unit) {
-    const description = (r.instalment ?? '').replace(INSTALMENT_PERCENT, '').trim() || 'PAYMENT';
-    return `${safeName(`${unit} ${description}`, UNIT_FILE_NAME_MAX_LENGTH)}.pdf`;
+    return `${safeName([unit, paymentTerms(r.instalment), 'PAYMENT RECEIPT'].filter(Boolean).join(' '), UNIT_FILE_NAME_MAX_LENGTH)}.pdf`;
   }
   const fileNo = r.status.toUpperCase() === 'DRAFT' ? `Receipt-${r.sales_order ?? (r.payment_source === 'SIPAY' ? '' : r.doc_no ?? '')}`.replace(/-$/, '') : r.or_number;
   return `${fileNo}-${safeName(r.customer_name ?? r.doc_no ?? 'receipt')}.pdf`;
