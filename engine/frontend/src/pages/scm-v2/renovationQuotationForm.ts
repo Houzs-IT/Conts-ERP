@@ -47,6 +47,28 @@ export function qtyFields(qty: number, uom: string, keepMeasure = false): Pick<D
   return { qty: 1, measure: String(qty), measureUom: uom.trim().toUpperCase() || 'FT' };
 }
 
+export const QUOTE_DISCOUNT_CODE = 'RENO-DISCOUNT';
+
+/** A Discount line added on the quotation is the quotation's document discount, as on the contract SO (PR #1537): the
+    server refuses RENO-DISCOUNT as a line, so the line leaves the sections and its amount, as a positive number,
+    replaces the Document discount. A section left with nothing but that line goes with it. No such line: unchanged. */
+export function discountLinesToHeader(sections: readonly DocSection[], header: Pick<DocHeader, 'docDiscountSen' | 'docDiscountLabel'>): {
+  sections: DocSection[]; docDiscountSen: number; docDiscountLabel: string;
+} {
+  const isDiscount = (l: DocLine) => (l.itemCode ?? '').trim().toUpperCase() === QUOTE_DISCOUNT_CODE;
+  const found = sections.flatMap((s) => s.lines.filter(isDiscount));
+  if (found.length === 0) return { sections: [...sections], docDiscountSen: header.docDiscountSen, docDiscountLabel: header.docDiscountLabel };
+  const docDiscountSen = found.reduce((sum, l) => sum + Math.abs(l.amountOverrideSen ?? grossSen(formQty(l), l.unitPriceSen)), 0);
+  const typed = found.map((l) => l.description.trim()).find((d) => d !== '' && d.toLowerCase() !== 'discount') ?? '';
+  return {
+    sections: sections
+      .filter((s) => s.lumpSumSen != null || s.lines.length === 0 || s.lines.some((l) => !isDiscount(l)))
+      .map((s) => ({ ...s, lines: s.lines.filter((l) => !isDiscount(l)) })),
+    docDiscountSen,
+    docDiscountLabel: header.docDiscountLabel.trim() || typed,
+  };
+}
+
 const openingDiscount = (l: DocLine): number => {
   const gross = grossSen(formQty(l), l.unitPriceSen);
   return l.amountOverrideSen != null ? gross - l.amountOverrideSen : Math.round((gross * l.discountBp) / 10000);
