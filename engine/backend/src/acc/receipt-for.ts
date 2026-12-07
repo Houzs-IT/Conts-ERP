@@ -6,15 +6,22 @@
 // the SO page's payment cards fill them (renovationSoInstalments), and the instalments it lands in are its own.
 
 import type { BillingView } from '../scm/lib/renovation-billing';
+import { fmtSen } from '../scm/shared/format';
 
 export interface OrderPayment { id: string; amountSen: number; paidAt: string | null; createdAt: string | null }
-export interface InstalmentPart { label: string; pctBp: number }
+/** `advanceSen`: the payment only part-pays this instalment after finishing others: the extra is an advance towards it. */
+export interface InstalmentPart { label: string; pctBp: number; advanceSen?: number }
 
 const pct = (bp: number): string => `${Number((bp / 100).toFixed(2))}%`;
+const part = (p: InstalmentPart): string => `${p.label.trim()} (${pct(p.pctBp)})`;
 
-/** "4TH PAYMENT (5%)", "3RD PAYMENT (30%) & 4TH PAYMENT (5%)"; null for none. */
+/** "4TH PAYMENT (5%)", "3RD PAYMENT (30%) & 4TH PAYMENT (5%)"; an overpayment (chew, 4 Dec 2026: a customer overpaid the 1st
+ *  and 2nd payment and the receipt named the 3rd too) reads "1ST PAYMENT (65%) & 2ND PAYMENT (30%) · RM528.03 advance
+ *  paid" (finance, 7 Dec 2026: the advance alone, not the instalment it goes towards); null for none. */
 export function instalmentText(parts: readonly InstalmentPart[]): string | null {
-  return parts.length ? parts.map((p) => `${p.label.trim()} (${pct(p.pctBp)})`).join(' & ') : null;
+  const full = parts.filter((p) => !p.advanceSen).map(part).join(' & ');
+  const adv = parts.filter((p) => p.advanceSen).map((p) => `${fmtSen(p.advanceSen!).replace('RM ', 'RM')} advance paid`).join(' · ');
+  return [full, adv].filter(Boolean).join(' · ') || null;
 }
 
 /** The instalments an order payment lands in (see the header). A payment past every instalment lands in none. */
@@ -30,13 +37,18 @@ export function instalmentsOfPayment(view: BillingView, payments: readonly Order
   const fill = (sen: number, mine: boolean): InstalmentPart[] => {
     const out: InstalmentPart[] = [];
     let left = sen;
+    let short = 0;
     for (let k = 0; k < insts.length && left > 0; k++) {
       const take = Math.min(left, room[k]!);
       if (take <= 0) continue;
+      short = take < room[k]! ? take : 0;
       room[k]! -= take;
       left -= take;
       if (mine) out.push({ label: insts[k]!.label || `Instalment ${insts[k]!.seq}`, pctBp: insts[k]!.pctBp });
     }
+    /* The money finished one or more instalments and only started the next: that next one is an advance, not a payment
+       of it. A payment that only part-pays one instalment is still that instalment's part payment. */
+    if (out.length > 1 && short > 0) out[out.length - 1]!.advanceSen = short;
     return out;
   };
   /* AutoCount's money the instalments it invoiced do not hold goes first: it was paid before any order payment here. An

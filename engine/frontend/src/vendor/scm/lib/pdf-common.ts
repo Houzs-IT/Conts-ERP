@@ -387,8 +387,9 @@ export async function ensurePdfCjkFont(
 }
 
 /* ── Amount in words (AutoCount footer convention) ─────────────────────
-   "RINGGIT MALAYSIA ONE THOUSAND TWO HUNDRED THIRTY-FOUR AND SEN
-    FIFTY-SIX ONLY" — integer ringgit + sen, both spelled out. */
+   "RINGGIT MALAYSIA ONE THOUSAND TWO HUNDRED THIRTY-FOUR AND CENTS
+    FIFTY-SIX ONLY" — integer ringgit + sen, both spelled out. The sen
+   part reads CENTS (finance, 7 Dec 2026), not AutoCount's SEN. */
 const ONES = [
   'ZERO', 'ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX', 'SEVEN', 'EIGHT', 'NINE',
   'TEN', 'ELEVEN', 'TWELVE', 'THIRTEEN', 'FOURTEEN', 'FIFTEEN', 'SIXTEEN',
@@ -434,12 +435,12 @@ export const intToWords = (n: number): string => {
   return parts.join(' ');
 };
 
-/** Sen amount → "RINGGIT MALAYSIA … AND SEN … ONLY" (AutoCount footer). */
+/** Sen amount → "RINGGIT MALAYSIA … AND CENTS … ONLY". */
 export const amountInWordsMyr = (centi: number | null | undefined): string => {
   const v = Math.max(0, Math.round(centi ?? 0));
   const rm = Math.floor(v / 100);
   const sen = v % 100;
-  const senPart = sen > 0 ? ` AND SEN ${intToWords(sen)}` : '';
+  const senPart = sen > 0 ? ` AND CENTS ${intToWords(sen)}` : '';
   return `RINGGIT MALAYSIA ${intToWords(rm)}${senPart} ONLY`;
 };
 
