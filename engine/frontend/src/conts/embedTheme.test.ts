@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { betaSkinFor } from "./embed";
+import { betaSkinFor, contsSideFor } from "./embed";
 import { BETA_SKIN_CSS } from "../pages/renovation-beta/renovationBetaTheme";
 
 describe("Theme hand-off", () => {
@@ -10,6 +10,20 @@ describe("Theme hand-off", () => {
     expect(betaSkinFor("light")).toBe("vision");
     expect(betaSkinFor("sepia")).toBeNull();
     expect(betaSkinFor(undefined)).toBeNull();
+  });
+
+  it("Property OS names its side, The Conts or Dream Crafter, and anything else is ignored", () => {
+    expect(contsSideFor("conts")).toBe("conts");
+    expect(contsSideFor("dream-crafter")).toBe("dream-crafter");
+    expect(contsSideFor("rental")).toBeNull();
+    expect(contsSideFor(undefined)).toBeNull();
+  });
+
+  it("The Conts's side takes Property OS's own canvas and dark colours, Dream Crafter's keeps the Beta page", () => {
+    const css = readFileSync(resolve(__dirname, "embed.css"), "utf8");
+    expect(css).toMatch(/\[data-conts-side="conts"\]:not\(\[data-beta-skin="night"\]\) :is\(main\.paper-grain, \.page-head\) \{ background: #EEF0EC; \}/);
+    expect(css).toMatch(/\[data-conts-side="conts"\]\[data-beta-skin="night"\] :is\(main\.paper-grain, \.page-head\) \{ background: #121211; \}/);
+    expect(css).not.toContain('data-conts-side="dream-crafter"');
   });
 
   it("every screen's page backdrop (embed.css) is the Beta screens' page, light and night", () => {
