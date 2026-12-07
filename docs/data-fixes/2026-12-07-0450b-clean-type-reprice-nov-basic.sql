@@ -1,3 +1,11 @@
+-- APPLIED to production on 7 Dec 2026 (18:58 Malaysian time) as migration 0450b (migrate-production.yml, --only=0450b,
+-- the dry run first), after #1595 was merged. Kept here, not in migrations-pg: a one-off change of production rows;
+-- public.pos_migrations keeps its row. That run then stopped at 0451 ("edited after it ran"), not part of this fix.
+-- It priced both cleans as Basic cleans: B1-18-11's of 25 Nov 2026 and 08-07's of 19 Nov 2026. Checked after (read
+-- only): each job is RM 80.00 to the owner and RM 70.00 to the cleaner, item svc-clean-standard; each charge is
+-- "Basic clean" RM 80.00, still deducted in November 2026; each job and charge has its history line ("Data fix 0450b").
+-- November was provisional for both owners and neither unit's November Cleaning was locked, so no late update.
+--
 -- 0450b_clean_type_reprice_nov_basic: two November cleans the office set back from Deep clean to Basic clean after they
 -- were charged, priced as Basic cleans. chew, 7 Dec 2026: "上一次说到的改cleaning 的task，重dc变bs，从bs变dc，价钱也要跟着更新".
 --
