@@ -9,7 +9,7 @@ globalThis.sessionStorage = {
   removeItem: k => store.delete(k),
 };
 
-const { lastEnginePath, rememberEnginePath, isResume, RESUME, ENGINE_PLACES_KEY } = await import('./enginePlaces.ts');
+const { lastEnginePath, rememberEnginePath, isResume, RESUME, ENGINE_PLACES_KEY, keepEngineSignIn, keptEngineSignIn, forgetEngineSignIn, engineSignInOwner } = await import('./enginePlaces.ts');
 
 test('each menu keeps its own last record', () => {
   store.clear();
@@ -34,4 +34,29 @@ test('only a page tab click resumes', () => {
   assert.equal(isResume(null), false);
   assert.equal(isResume(undefined), false);
   assert.equal(isResume({ resume: 'yes' }), false);
+});
+
+const DAY_MS = 24 * 3600e3;
+const SESSION = { site: 'https://engine.example', token: 'tok', sessionPass: null, userId: 'u1' };
+
+test('a kept engine sign-in serves the same person with the same access until it is a day old', () => {
+  store.clear();
+  const owner = engineSignInOwner({ id: 'u1', role: 'management', permissions: ['a'], access: { scSales: 'full' } });
+  keepEngineSignIn(owner, { session: SESSION, signedInAt: Date.now() - 1000 });
+  assert.deepEqual(keptEngineSignIn(owner, DAY_MS)?.session, SESSION);
+  assert.notEqual(keptEngineSignIn(null, DAY_MS), null);
+  const demoted = engineSignInOwner({ id: 'u1', role: 'management', permissions: ['a'], access: { scSales: 'view' } });
+  assert.equal(keptEngineSignIn(demoted, DAY_MS), null);
+  keepEngineSignIn(owner, { session: SESSION, signedInAt: Date.now() - DAY_MS });
+  assert.equal(keptEngineSignIn(owner, DAY_MS), null);
+});
+
+test('a forgotten or broken engine sign-in is not used', () => {
+  store.clear();
+  const owner = engineSignInOwner({ id: 'u1', role: 'management', permissions: [], access: undefined });
+  keepEngineSignIn(owner, { session: SESSION, signedInAt: Date.now() });
+  forgetEngineSignIn();
+  assert.equal(keptEngineSignIn(owner, DAY_MS), null);
+  store.set('conts.engineSignIn.v1', JSON.stringify({ owner, signedInAt: Date.now(), session: { site: 'x' } }));
+  assert.equal(keptEngineSignIn(owner, DAY_MS), null);
 });

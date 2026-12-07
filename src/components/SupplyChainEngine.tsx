@@ -5,15 +5,15 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { api, errorMessage } from '../lib/api';
 import { findNav } from '../lib/navigation';
 import { ENGINE_PATH, engineAddress, menuPathFor, openablePath } from '../lib/scmEngine';
-import { isResume, lastEnginePath, rememberEnginePath } from '../lib/enginePlaces';
+import { type EngineSession, engineSignInOwner, forgetEngineSignIn, isResume, keepEngineSignIn, keptEngineSignIn, lastEnginePath, rememberEnginePath } from '../lib/enginePlaces';
 import { useSession } from '../lib/session';
 import { color } from '../theme';
 
 const b64url = (s: string) => btoa(unescape(encodeURIComponent(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 // Well inside the engine's 7-day session (engine/backend/src/services/auth.ts), so a tab left open never shows its sign-in.
 const ENGINE_SIGN_IN_MAX_AGE_MS = 24 * 3600e3;
+const BELOW_ENGINE_SESSION_PASS_LIFETIME_MS = 7 * 3600e3;
 const USED_SUPPLY_CHAIN_KEY = 'conts.usedSupplyChain';
-type EngineSession = { site: string; token: string; sessionPass: string | null; userId?: string };
 const requestEngineSession = () => api.post<EngineSession>('/supply-chain/engine-session');
 // Asked for before the session is read, so who it was made for is known only from the server's answer.
 let signInAtLoad: Promise<EngineSession> | null = null;
@@ -33,7 +33,7 @@ const earlyFor = (userId: string) =>
 export function signInToEngineEarly(userId: string) {
   let usedBefore = false;
   try { usedBefore = localStorage.getItem(USED_SUPPLY_CHAIN_KEY) === '1'; } catch { /* storage blocked */ }
-  if (!usedBefore || frameOpenedBy === userId || earlyFor(userId)) return;
+  if (!usedBefore || frameOpenedBy === userId || earlyFor(userId) || keptEngineSignIn(null, BELOW_ENGINE_SESSION_PASS_LIFETIME_MS)) return;
   const session = requestEngineSession();
   session.catch(() => { /* the frame asks again when it opens */ });
   earlySignIn = { userId, at: Date.now(), session };
@@ -41,7 +41,7 @@ export function signInToEngineEarly(userId: string) {
 
 // A load that opens on a supply chain screen signs in beside the session read: the frame cannot start until it answers.
 export function signInToEngineAtLoad(path: string) {
-  if (!ENGINE_PATH[path]) return;
+  if (!ENGINE_PATH[path] || keptEngineSignIn(null, BELOW_ENGINE_SESSION_PASS_LIFETIME_MS)) return;
   signInAtLoad = requestEngineSession();
   signInAtLoad.catch(() => { /* the frame asks again when it opens */ });
 }
@@ -98,7 +98,11 @@ export default function SupplyChainEngine({ enginePath, active = true }: { engin
   const isActive = useRef(active);
   isActive.current = active;
   const signedInAt = useRef(0);
-  const userId = useSession().user?.id ?? '';
+  const sessionUser = useSession().user;
+  const userId = sessionUser?.id ?? '';
+  const signInOwner = useRef('');
+  signInOwner.current = sessionUser ? engineSignInOwner(sessionUser) : '';
+  const isOnKeptSignIn = useRef(false);
 
   useEffect(() => {
     let live = true;
@@ -108,15 +112,25 @@ export default function SupplyChainEngine({ enginePath, active = true }: { engin
     try { localStorage.setItem(USED_SUPPLY_CHAIN_KEY, '1'); } catch { /* storage blocked */ }
     const atLoad = signInAtLoad;
     signInAtLoad = null;
+    const owner = signInOwner.current;
+    const kept = owner ? keptEngineSignIn(owner, BELOW_ENGINE_SESSION_PASS_LIFETIME_MS) : null;
+    isOnKeptSignIn.current = kept !== null;
     const early = earlyFor(userId) ?? atLoad?.then(r => (r.userId === userId ? r : requestEngineSession())) ?? null;
     earlySignIn = null;
-    (early ? early.catch(requestEngineSession) : requestEngineSession())
-      .then(r => {
+    const signIn: Promise<{ session: EngineSession; signedInAt: number }> = kept
+      ? Promise.resolve(kept)
+      : (early ? early.catch(requestEngineSession) : requestEngineSession()).then(session => {
+        const fresh = { session, signedInAt: Date.now() };
+        if (owner) keepEngineSignIn(owner, fresh);
+        return fresh;
+      });
+    signIn
+      .then(({ session: engineSession, signedInAt: mintedAt }) => {
         if (!live) return;
-        site.current = r.site;
-        signedInAt.current = Date.now();
+        site.current = engineSession.site;
+        signedInAt.current = mintedAt;
         // In the fragment: never sent to a server, and the engine removes it as soon as it has read it.
-        setSrc(`${r.site}/#conts=${b64url(JSON.stringify({ t: r.token, sp: r.sessionPass ?? undefined, p: wanted.current }))}`);
+        setSrc(`${engineSession.site}/#conts=${b64url(JSON.stringify({ t: engineSession.token, sp: engineSession.sessionPass ?? undefined, p: wanted.current }))}`);
       })
       .catch(e => { if (live) setError(errorMessage(e, 'The supply chain screens could not be opened.')); });
     return () => { live = false; };
@@ -166,6 +180,12 @@ export default function SupplyChainEngine({ enginePath, active = true }: { engin
         tellTheme();
       }
       if (e.data?.type === 'conts:shown') setStarted(true);
+      if (e.data?.type === 'conts:signed-out') {
+        forgetEngineSignIn();
+        frameLoaded.current = false;
+        if (isOnKeptSignIn.current) setAttempt(n => n + 1);
+        else setError('The supply chain screens could not sign you in.');
+      }
       // A link inside the frame moved it: the address (with the open record) and the menu follow, without a new history entry.
       if (e.data?.type === 'conts:location' && typeof e.data.path === 'string' && isActive.current) {
         // A screen in both sidebars (Finance) resolves to the one open now, so the sidebar does not jump.

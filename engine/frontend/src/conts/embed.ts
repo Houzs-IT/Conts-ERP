@@ -69,6 +69,11 @@ const tellLocation = () => {
   try { window.parent.postMessage({ type: "conts:location", path: here() }, parentOrigin); } catch { /* no parent */ }
 };
 
+export function tellSignedOut(): void {
+  if (!CONTS_EMBEDDED) return;
+  try { window.parent.postMessage({ type: "conts:signed-out" }, "*"); } catch { /* no parent */ }
+}
+
 /** Opens a Property OS screen from inside the frame: { type: "conts:open", path } asks the Property OS page holding the
  *  frame to go there (chew, 4 Dec 2026: from Maintenance spend, "我也要可以点开task"). Property OS opens only the
  *  addresses it allows (its scmEngine.ts openablePath), as a new page, so Back comes back here. False when this app is
