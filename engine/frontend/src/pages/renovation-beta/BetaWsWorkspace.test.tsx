@@ -406,8 +406,38 @@ describe("Beta project workspace", () => {
       fireEvent.click(within(dlg).getByRole("checkbox", { name: /Ceiling/ }));
       fireEvent.click(within(dlg).getByRole("button", { name: "Replace sheets" }));
       await waitFor(() => expect(h.posts.find(([path]) => path.endsWith("/design-2d-sets"))).toBeTruthy());
-      const body = h.posts.find(([path]) => path.endsWith("/design-2d-sets"))?.[1] as { sheets: Array<{ name: string }> };
+      const body = h.posts.find(([path]) => path.endsWith("/design-2d-sets"))?.[1] as { sheets: Array<{ name: string }>; startsSet: boolean };
       expect(body.sheets.map((x) => x.name)).toEqual(["Ceiling"]);
+      expect(body.startsSet).toBe(false);
+    } finally {
+      Object.assign(h.routes, saved);
+    }
+  });
+
+  it("Upload 2D PDF on a set that exists starts a new full set by default, and a sheet may reuse an old name", async () => {
+    const { jsPDF } = await import("jspdf");
+    const pdf = new File([new jsPDF().output("arraybuffer")], "Layout.pdf", { type: "application/pdf" });
+    const sheet = (id: number, name: string) => ({ id, fileId: 1, name, fileName: `${name}.pdf`, contentType: "application/pdf", size: 1000, key: `s${id}`, uploadedAt: "2026-10-20T02:00:00Z" });
+    const saved = { "design-records": h.routes["design-records"], "design-sheets": h.routes["design-sheets"] };
+    h.routes["design-records"] = {
+      measures: [], notes: [],
+      files: [{ id: 1, kind: "2d", version: 1, file_name: "set", r2_key: "k1", external_url: null, person_name: null, uploaded_by_name: "Jia Xin", uploaded_at: "2026-10-20T02:00:00Z",
+        note: null, submitted_on: "2026-10-20", next_person_id: null, next_person_name: null }],
+    };
+    h.routes["design-sheets"] = { ready: true, canRemove: true, canStartSet: true, sheets: [sheet(1, "Layout"), sheet(2, "Ceiling")] };
+    h.posts = [];
+    try {
+      open("/beta/projects/7?tab=drawings");
+      fireEvent.click((await screen.findAllByRole("button", { name: "Upload 2D PDF" }))[0]);
+      const dlg = await screen.findByRole("dialog", { name: /New 2D set \(V2\)/ });
+      expect((within(dlg).getByRole("radio", { name: /New full set/ }) as HTMLInputElement).checked).toBe(true);
+      fireEvent.change(within(dlg).getByLabelText(/one sheet per file/), { target: { files: [pdf] } });
+      expect(await within(dlg).findByDisplayValue("Layout")).toBeTruthy();
+      fireEvent.click(within(dlg).getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(h.posts.find(([path]) => path.endsWith("/design-2d-sets"))).toBeTruthy());
+      const body = h.posts.find(([path]) => path.endsWith("/design-2d-sets"))?.[1] as { sheets: Array<{ name: string }>; startsSet: boolean };
+      expect(body.sheets.map((x) => x.name)).toEqual(["Layout"]);
+      expect(body.startsSet).toBe(true);
     } finally {
       Object.assign(h.routes, saved);
     }

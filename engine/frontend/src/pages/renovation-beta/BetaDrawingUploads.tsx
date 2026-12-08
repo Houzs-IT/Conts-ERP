@@ -72,12 +72,12 @@ async function uploadEach(files: File[], send: (f: File) => Promise<unknown>): P
 const idsOf = (people: NamedRef[] | undefined, single: number | null | undefined): number[] =>
   people?.length ? people.map((x) => x.id) : single ? [single] : [];
 
-export function BetaUploadDialog({ p, dialog, sheets, onClose, onSaved }: {
-  p: BetaTabProps; dialog: UploadDialog; sheets: readonly BetaSheet[]; onClose: () => void; onSaved: (text: string, failed?: string) => void;
+export function BetaUploadDialog({ p, dialog, sheets, canStartSet = false, onClose, onSaved }: {
+  p: BetaTabProps; dialog: UploadDialog; sheets: readonly BetaSheet[]; canStartSet?: boolean; onClose: () => void; onSaved: (text: string, failed?: string) => void;
 }): ReactElement {
   if (dialog.t === "measure") return <MeasureForm p={p} onClose={onClose} onSaved={onSaved} />;
   if (dialog.t === "measure-files") return <MeasureFilesForm p={p} measure={dialog.measure} onClose={onClose} onSaved={onSaved} />;
-  if (dialog.t === "sheets") return <SheetsForm p={p} sheets={sheets} mode={dialog.mode ?? "full"} forSheet={dialog.sheet} initial={dialog.files} onClose={onClose} onSaved={onSaved} />;
+  if (dialog.t === "sheets") return <SheetsForm p={p} sheets={sheets} canStartSet={canStartSet} mode={dialog.mode ?? "full"} forSheet={dialog.sheet} initial={dialog.files} onClose={onClose} onSaved={onSaved} />;
   if (dialog.t === "links") return <LinksForm p={p} sheets={sheets} onClose={onClose} onSaved={onSaved} />;
   return <DesignForm p={p} kind={dialog.t === "link" ? "3d" : dialog.kind} link={dialog.t === "link"} onClose={onClose} onSaved={onSaved} />;
 }
@@ -227,7 +227,7 @@ const NEW_SHEET = "+new";
  *  sheet is only suggested for it. The Replace on one sheet of the grid opens the same dialog for that sheet alone.
  *  Only the sheets picked change, the rest are kept. Files already uploaded are not sent again when Save is pressed
  *  again after a failure. */
-function SheetsForm({ p, sheets, mode, forSheet, initial, onClose, onSaved }: FormProps & { sheets: readonly BetaSheet[]; mode: "full" | "replace"; forSheet?: string; initial?: File[] }): ReactElement {
+function SheetsForm({ p, sheets, canStartSet, mode, forSheet, initial, onClose, onSaved }: FormProps & { sheets: readonly BetaSheet[]; canStartSet: boolean; mode: "full" | "replace"; forSheet?: string; initial?: File[] }): ReactElement {
   const twoD = p.records.files.filter((x) => x.kind === "2d").sort((a, b) => b.version - a.version);
   const last = twoD.at(0);
   const nextVersion = (last?.version ?? 0) + 1;
@@ -237,6 +237,9 @@ function SheetsForm({ p, sheets, mode, forSheet, initial, onClose, onSaved }: Fo
   const listed = forSheet ? current.filter((s) => s.name === forSheet) : current;
   // Replace changed pages: the files are picked first, then each one is matched to the sheet it replaces.
   const pickMode = replacing && !forSheet;
+  const [isNewSetPicked, setIsNewSetPicked] = useState(true);
+  const canPickSetMode = canStartSet && !first && !replacing;
+  const startsNewSet = canPickSetMode && isNewSetPicked;
   const [rows, setRows] = useState<SheetRow[]>([]);
   const [seq, setSeq] = useState(1);
   const [on, setOn] = useState(p.today);
@@ -254,7 +257,7 @@ function SheetsForm({ p, sheets, mode, forSheet, initial, onClose, onSaved }: Fo
     return n;
   };
   async function addNew(picked: File[]): Promise<void> {
-    const taken = new Set([...current.map((s) => s.name.toLowerCase()), ...rows.map((r) => r.name.trim().toLowerCase())]);
+    const taken = new Set([...(startsNewSet ? [] : current.map((setSheet) => setSheet.name.toLowerCase())), ...rows.map((row) => row.name.trim().toLowerCase())]);
     const out: Array<{ file: File; name: string; base: string }> = [];
     for (const file of picked) {
       const base = sheetNameOf(file.name);
@@ -289,6 +292,15 @@ function SheetsForm({ p, sheets, mode, forSheet, initial, onClose, onSaved }: Fo
     : choice === "" || choice === NEW_SHEET ? { ...x, choice, replaces: false, name: x.own }
     : { ...x, choice, replaces: true, name: choice })));
   const unmatched = rows.filter((x) => x.choice === "").length;
+  const pickSetMode = (isNewSet: boolean): void => {
+    setIsNewSetPicked(isNewSet);
+    const taken = new Set(isNewSet ? [] : current.map((setSheet) => setSheet.name.toLowerCase()));
+    setRows((currentRows) => currentRows.map((row) => {
+      if (row.name !== row.own) { taken.add(row.name.trim().toLowerCase()); return row; }
+      const name = freeName(sheetNameOf(row.file.name), taken);
+      return { ...row, name, own: name };
+    }));
+  };
   /** Ticking a sheet gives it to the first file still without one; unticking frees it. */
   const tick = (name: string): void => setRows((r) => {
     const owner = r.find((x) => x.choice === name);
@@ -305,7 +317,8 @@ function SheetsForm({ p, sheets, mode, forSheet, initial, onClose, onSaved }: Fo
   }, []);
   const byName = new Map(rows.filter((x) => x.replaces).map((x) => [x.name, x]));
   const added = rows.filter((x) => !x.replaces);
-  const title = forSheet ? `Replace ${forSheet} (2D V${nextVersion})` : first ? `Upload 2D set (V${nextVersion})` : replacing ? `Replace changed pages (2D V${nextVersion})` : `Add sheets to the 2D set (V${nextVersion})`;
+  const title = forSheet ? `Replace ${forSheet} (2D V${nextVersion})` : first ? `Upload 2D set (V${nextVersion})` : replacing ? `Replace changed pages (2D V${nextVersion})`
+    : startsNewSet ? `New 2D set (V${nextVersion})` : `Add sheets to the 2D set (V${nextVersion})`;
 
   return (
     <BetaModal
@@ -320,7 +333,7 @@ function SheetsForm({ p, sheets, mode, forSheet, initial, onClose, onSaved }: Fo
         const lower = names.map((x) => x.toLowerCase());
         const dup = lower.find((x, i) => lower.indexOf(x) !== i);
         if (dup) { f.setError(`Two sheets are both named "${names[lower.indexOf(dup)]}". Rename one of them.`); return; }
-        const clash = rows.find((x, i) => !x.replaces && current.some((s) => s.name.toLowerCase() === lower[i]));
+        const clash = startsNewSet ? undefined : rows.find((row, index) => !row.replaces && current.some((setSheet) => setSheet.name.toLowerCase() === lower[index]));
         if (clash) { f.setError(`"${clash.name}" is already a sheet in the set. Rename the new one, or use Replace on that sheet.`); return; }
         const uploaded: Array<UploadedSheet & { name: string }> = [];
         try {
@@ -337,8 +350,8 @@ function SheetsForm({ p, sheets, mode, forSheet, initial, onClose, onSaved }: Fo
             uploaded.push({ ...up, name: names[i]! });
           }
           setProgress("Saving the version...");
-          const r = await sheetsApi.saveVersion(p.projectId, { submittedOn: on, personIds: people, note: note.trim() || null, sheets: uploaded });
-          await savedAndSent(p, r.id, first ? `2D V${r.version} uploaded with ${plural(uploaded.length, "sheet")}.` : `2D V${r.version} saved: ${plural(uploaded.length, "sheet")} changed.`, onSaved);
+          const r = await sheetsApi.saveVersion(p.projectId, { submittedOn: on, personIds: people, note: note.trim() || null, sheets: uploaded, startsSet: startsNewSet });
+          await savedAndSent(p, r.id, first || startsNewSet ? `2D V${r.version} uploaded with ${plural(uploaded.length, "sheet")}.` : `2D V${r.version} saved: ${plural(uploaded.length, "sheet")} changed.`, onSaved);
         } finally {
           setProgress(null);
         }
@@ -410,6 +423,24 @@ function SheetsForm({ p, sheets, mode, forSheet, initial, onClose, onSaved }: Fo
               );
             })}
           </ul>
+        </div>
+      )}
+      {canPickSetMode && (
+        <div role="radiogroup" aria-label="What this upload is" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          {([
+            [true, "New full set", `Only these sheets are in V${nextVersion}. V${last?.version ?? 1} keeps its ${plural(current.length, "sheet")} in the history.`],
+            [false, "Add sheets", `These sheets join the ${plural(current.length, "sheet")} already in the set.`],
+          ] as const).map(([isNewSet, label, hint]) => (
+            <label key={label} style={{ display: "flex", alignItems: "flex-start", gap: 10, minHeight: 44, padding: "10px 12px", borderRadius: 8, cursor: "pointer",
+              border: isNewSetPicked === isNewSet ? `2px solid ${BETA.accent}` : `1px solid ${BETA.line}`, background: isNewSetPicked === isNewSet ? WS.tealSoft : BETA.surface }}>
+              <input type="radio" name="sheet-set-mode" checked={isNewSetPicked === isNewSet} onChange={() => pickSetMode(isNewSet)}
+                style={{ flex: "none", width: 18, height: 18, marginTop: 2, accentColor: BETA.accent }} />
+              <span style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
+                <span style={{ fontWeight: 600 }}>{label}</span>
+                <span style={{ fontSize: 12, color: BETA.muted }}>{hint}</span>
+              </span>
+            </label>
+          ))}
         </div>
       )}
       {!forSheet && (

@@ -43,6 +43,8 @@ async function projectCompany(c: Ctx, id: number): Promise<number | null> {
   return r ? Number(r.company_id) : null;
 }
 
+const isMissingColumn = (e: unknown): boolean => (e as { code?: string } | null)?.code === "42703";
+
 async function peopleMissing(c: Ctx, companyId: number, ids: number[]): Promise<boolean> {
   if (ids.length === 0) return false;
   const r = await db(c).prepare(
@@ -87,12 +89,20 @@ app.post("/projects/:id/design-2d-sets", requirePermission("projects.write"), as
     throw e;
   }
   const first = d.sheets[0]!;
-  const row = await db(c).prepare(
-    `INSERT INTO project_design_files (project_id, company_id, kind, version, file_name, content_type, size_bytes, r2_key, person_id, uploaded_by, note, submitted_on)
-     SELECT ?, ?, '2d', coalesce(max(version), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?::date FROM project_design_files WHERE project_id = ? AND kind = '2d'
-     RETURNING id::int AS id, version::int AS version`,
-  ).bind(id, co, sheetVersionName(Number(prior?.n ?? 0) === 0, d.sheets.length), first.contentType, first.size, first.key, d.personIds[0] ?? null, userId(c),
-    d.note, d.submittedOn, id).first<{ id: number; version: number }>();
+  const isFirstSet = Number(prior?.n ?? 0) === 0;
+  const startsSet = d.startsSet && !isFirstSet;
+  let row: { id: number; version: number } | null;
+  try {
+    row = await db(c).prepare(
+      `INSERT INTO project_design_files (project_id, company_id, kind, version, file_name, content_type, size_bytes, r2_key, person_id, uploaded_by, note, submitted_on${startsSet ? ", starts_set" : ""})
+       SELECT ?, ?, '2d', coalesce(max(version), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?::date${startsSet ? ", true" : ""} FROM project_design_files WHERE project_id = ? AND kind = '2d'
+       RETURNING id::int AS id, version::int AS version`,
+    ).bind(id, co, sheetVersionName(isFirstSet || startsSet, d.sheets.length), first.contentType, first.size, first.key, d.personIds[0] ?? null, userId(c),
+      d.note, d.submittedOn, id).first<{ id: number; version: number }>();
+  } catch (e) {
+    if (isMissingColumn(e)) return c.json({ error: "not_ready", message: "A new full 2D set is not switched on yet (database update 0452). Use Add sheets for now." }, 503);
+    throw e;
+  }
   if (!row) return c.json({ error: "not_saved" }, 500);
   const stmts = [
     db(c).prepare(
@@ -124,8 +134,6 @@ app.post("/projects/:id/design-2d-sets", requirePermission("projects.write"), as
   return c.json({ id: row.id, version: row.version }, 201);
 });
 
-const isMissingColumn = (e: unknown): boolean => (e as { code?: string } | null)?.code === "42703";
-
 app.get("/projects/:id/design-sheets", requirePageAccess("projects.list"), async (c) => {
   const id = parseId(c.req.param("id"));
   if (!id) return c.json({ error: "invalid_id" }, 400);
@@ -136,24 +144,27 @@ app.get("/projects/:id/design-sheets", requirePageAccess("projects.list"), async
     let r: { results?: Record<string, unknown>[] } | null = null;
     let canRemove = true;
     let canLink = true;
+    let canStartSet = true;
     // Newest database first; before 0155 there are no 3D links, before 0153 no sheet can be removed.
-    for (const [extra, remove, link] of [
-      [`removed_at::text AS "removedAt", external_url AS url`, true, true],
-      [`removed_at::text AS "removedAt", NULL::text AS url`, true, false],
-      [`NULL::text AS "removedAt", NULL::text AS url`, false, false],
+    for (const [extra, remove, link, startSet] of [
+      [`removed_at::text AS "removedAt", external_url AS url, (SELECT f.starts_set FROM project_design_files f WHERE f.id = project_design_sheets.file_id) AS "startsSet"`, true, true, true],
+      [`removed_at::text AS "removedAt", external_url AS url`, true, true, false],
+      [`removed_at::text AS "removedAt", NULL::text AS url`, true, false, false],
+      [`NULL::text AS "removedAt", NULL::text AS url`, false, false, false],
     ] as const) {
       try {
         r = await db(c).prepare(`SELECT ${cols}, ${extra} FROM project_design_sheets WHERE project_id = ? ORDER BY id`).bind(id).all<Record<string, unknown>>();
         canRemove = remove;
         canLink = link;
+        canStartSet = startSet;
         break;
       } catch (e) {
         if (!isMissingColumn(e)) throw e;
       }
     }
-    return c.json({ ready: true, canRemove, canLink, sheets: r?.results ?? [] });
+    return c.json({ ready: true, canRemove, canLink, canStartSet, sheets: r?.results ?? [] });
   } catch (e) {
-    if (isMissingRelation(e)) return c.json({ ready: false, canRemove: false, canLink: false, sheets: [] });
+    if (isMissingRelation(e)) return c.json({ ready: false, canRemove: false, canLink: false, canStartSet: false, sheets: [] });
     throw e;
   }
 });
