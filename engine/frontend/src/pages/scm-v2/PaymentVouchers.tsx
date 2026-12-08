@@ -469,33 +469,38 @@ export const PaymentVouchers = () => {
           resultCount={total}
           term={search}
         />
-        {/* One month of voucher dates (owner, 7 Dec 2026); empty is every month. */}
-        <div className="flex items-center gap-1" role="group" aria-label="Voucher month">
-          <button type="button" aria-label="Previous month" title="Previous month"
-            onClick={() => setMonth(shiftMonth(month ?? todayMyt().slice(0, 7), month ? -1 : 0))}
-            className="grid h-11 w-9 place-items-center rounded-md border border-border bg-surface text-ink hover:bg-primary-soft sm:h-9">
-            <ChevronLeft size={16} />
-          </button>
+      </div>
+
+      {/* One month of voucher dates, empty is every month (owner, 7 Dec 2026). Compact (8 Dec 2026: "make it smaller"), on its own line under the search: ‹ Nov 2026 ›. The label opens the month picker. */}
+      <div className="-ml-1.5 flex h-11 w-fit items-center rounded-md text-[13px] text-ink sm:h-9" role="group" aria-label="Voucher month">
+        <button type="button" aria-label="Previous month" title="Previous month"
+          onClick={() => setMonth(shiftMonth(month ?? todayMyt().slice(0, 7), month ? -1 : 0))}
+          className="grid h-full w-7 place-items-center rounded-md text-ink-muted hover:bg-primary-soft hover:text-ink">
+          <ChevronLeft size={16} />
+        </button>
+        <label className="relative inline-flex h-full cursor-pointer items-center rounded-md px-1.5 font-semibold tabular-nums hover:bg-primary-soft"
+          title={month ? `Vouchers dated in ${monthLabel(month)}: click to pick another month` : 'Every month: click to pick one'}>
+          <span className={month ? '' : 'font-normal text-ink-muted'}>{month ? monthLabel(month) : 'All months'}</span>
           <input
             type="month"
             value={month ?? ''}
             onChange={(e) => setMonth(validMonth(e.target.value))}
+            onClick={(e) => { try { e.currentTarget.showPicker(); } catch { /* the browser opens it itself */ } }}
             aria-label="Month"
-            title={month ? `Vouchers dated in ${monthLabel(month)}` : 'Every month: pick one to see its vouchers'}
-            className="h-11 rounded-md border border-border bg-surface px-2.5 text-[13px] text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 sm:h-9"
+            className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
           />
-          <button type="button" aria-label="Next month" title="Next month"
-            onClick={() => setMonth(shiftMonth(month ?? todayMyt().slice(0, 7), month ? 1 : 0))}
-            className="grid h-11 w-9 place-items-center rounded-md border border-border bg-surface text-ink hover:bg-primary-soft sm:h-9">
-            <ChevronRight size={16} />
+        </label>
+        <button type="button" aria-label="Next month" title="Next month"
+          onClick={() => setMonth(shiftMonth(month ?? todayMyt().slice(0, 7), month ? 1 : 0))}
+          className="grid h-full w-7 place-items-center rounded-md text-ink-muted hover:bg-primary-soft hover:text-ink">
+          <ChevronRight size={16} />
+        </button>
+        {month && (
+          <button type="button" onClick={() => setMonth(null)} aria-label="Show every month" title="Show every month"
+            className="grid h-full w-6 place-items-center rounded-md text-ink-muted hover:text-ink">
+            <X size={13} />
           </button>
-          {month && (
-            <button type="button" onClick={() => setMonth(null)} title="Show every month"
-              className="inline-flex h-11 items-center gap-1 rounded-md px-2 text-[13px] text-ink-muted hover:text-ink sm:h-9">
-              <X size={14} /> All months
-            </button>
-          )}
-        </div>
+        )}
       </div>
 
       {error && !isLoading && (
