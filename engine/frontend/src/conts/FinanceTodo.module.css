@@ -109,7 +109,7 @@
 .actionPrimary:hover { background: rgba(22, 105, 95, 0.16); }
 .actionSecondary { border: 1px solid var(--fin-line, var(--line, rgba(34, 31, 32, 0.12))); background: var(--fin-surface, var(--bg, #ffffff)); color: var(--fin-text, var(--fg-muted, #767b6e)); }
 .actionSecondary:hover { background: var(--fin-head, var(--c-paper, #f4f6f3)); }
-@media (max-width: 639px) { .action { height: 44px; } }
+@media (max-width: 639px) { .action { height: 44px; } .checkRow { min-height: 44px; } .checkReview { height: 44px; } }
 
 .pill {
   display: inline-flex; align-items: center; height: 20px; box-sizing: border-box; padding: 0 7px; border-radius: 4px;

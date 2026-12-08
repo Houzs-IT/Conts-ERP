@@ -175,7 +175,7 @@ function ViewToggle({ value, onChange }: { value: "table" | "cards"; onChange: (
         onClick={() => onChange(which)}
         aria-pressed={active}
         className={cn(
-          "inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider transition-colors",
+          "inline-flex items-center gap-1.5 rounded px-3 py-1.5 max-sm:min-h-11 text-[11px] font-semibold uppercase tracking-wider transition-colors",
           active ? "bg-primary text-white shadow-sm" : "text-ink-secondary hover:bg-primary-soft hover:text-primary"
         )}
       >

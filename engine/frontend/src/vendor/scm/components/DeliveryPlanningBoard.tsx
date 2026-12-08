@@ -1531,7 +1531,7 @@ export function DeliveryPlanningBoard({
                 key={t.key}
                 type="button"
                 className={[
-                  'inline-flex h-[34px] items-center gap-2 whitespace-nowrap border-b-2 px-3 text-[12px] font-semibold transition-colors duration-150',
+                  'inline-flex h-[34px] items-center gap-2 whitespace-nowrap border-b-2 px-3 max-sm:h-11 text-[12px] font-semibold transition-colors duration-150',
                   overdue
                     ? 'text-err'
                     : active

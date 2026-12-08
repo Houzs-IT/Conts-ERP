@@ -452,3 +452,7 @@
   line-height: 1.3;
   color: var(--c-festive-b, #B8331F);
 }
+
+@media (max-width: 639px) {
+  .addBtn { height: 44px; }
+}

@@ -28,8 +28,8 @@ export interface RoomLayout { label: string; bedrooms: number; bathrooms: number
 /** The page's own card classes, so a room looks like the page's other sections. */
 export interface RoomCard { section: string; header: string; title: string; body: string }
 
-const btn = 'inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-3 text-[12px] font-semibold text-ink-secondary hover:border-primary hover:text-primary disabled:cursor-not-allowed disabled:opacity-50';
-const iconBtn = 'rounded p-1 text-ink-secondary hover:bg-surface-dim hover:text-ink disabled:opacity-30';
+const btn = 'inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-3 max-sm:h-11 text-[12px] font-semibold text-ink-secondary hover:border-primary hover:text-primary disabled:cursor-not-allowed disabled:opacity-50';
+const iconBtn = 'grid place-items-center rounded p-1 max-sm:min-h-11 max-sm:min-w-11 text-ink-secondary hover:bg-surface-dim hover:text-ink disabled:opacity-30';
 
 function RoomName({ name, disabled, inTitle, onRename }: { name: string; disabled?: boolean; inTitle?: boolean; onRename: (to: string) => boolean }) {
   const [draft, setDraft] = useState(name);

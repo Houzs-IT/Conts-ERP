@@ -528,7 +528,7 @@ export function DocEditor({ sections, onChange, disabled, showCost: showCostAske
           {!layout && <span className="text-[12px] text-ink-muted">{(roomLayout as { missing: string }).missing}</span>}
           <button type="button" onClick={generateRooms} disabled={!layout}
             title={layout ? `${layout.label}: Living hall, ${layout.bedrooms} bedroom(s), ${layout.bathrooms} bathroom(s), Common area` : undefined}
-            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-3 text-[12px] font-semibold text-ink-secondary hover:border-primary hover:text-primary disabled:cursor-not-allowed disabled:opacity-50">
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-3 max-sm:h-11 text-[12px] font-semibold text-ink-secondary hover:border-primary hover:text-primary disabled:cursor-not-allowed disabled:opacity-50">
             <LayoutGrid size={14} /> Generate rooms from layout
           </button>
         </div>

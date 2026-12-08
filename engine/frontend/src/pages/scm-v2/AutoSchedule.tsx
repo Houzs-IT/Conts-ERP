@@ -252,7 +252,7 @@ export const AutoSchedule = () => {
             type="button"
             onClick={() => { setDateSide(side); setQueueSel(new Set()); }}
             className={[
-              'rounded-full border px-3 py-1 text-[12px]',
+              'rounded-full border px-3 py-1 text-[12px] max-sm:min-h-11',
               dateSide === side
                 ? 'border-accent bg-accent/10 font-semibold text-accent'
                 : 'border-border text-ink-secondary',
@@ -417,7 +417,7 @@ export const AutoSchedule = () => {
                   type="button"
                   onClick={() => setMapRegion(r.key)}
                   className={[
-                    'rounded-full border px-2.5 py-0.5 text-[11px]',
+                    'rounded-full border px-2.5 py-0.5 text-[11px] max-sm:min-h-11',
                     mapRegion === r.key ? 'border-accent bg-accent/10 font-semibold text-accent' : 'border-border text-ink-secondary',
                   ].join(' ')}
                 >

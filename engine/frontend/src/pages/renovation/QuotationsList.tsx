@@ -61,7 +61,7 @@ function QuotationLinesExpansion({ id }: { id: string }) {
 function ViewToggle({ value, onChange }: { value: ListView; onChange: (v: ListView) => void }) {
   const btn = (which: ListView, label: string, Icon: typeof TableIcon) => (
     <button type="button" onClick={() => onChange(which)} aria-pressed={value === which}
-      className={cn('inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider transition-colors',
+      className={cn('inline-flex items-center gap-1.5 rounded px-3 py-1.5 max-sm:min-h-11 text-[11px] font-semibold uppercase tracking-wider transition-colors',
         value === which ? 'bg-primary text-white shadow-sm' : 'text-ink-secondary hover:bg-primary-soft hover:text-primary')}>
       <Icon size={13} />{label}
     </button>

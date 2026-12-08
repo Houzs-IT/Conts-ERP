@@ -283,3 +283,8 @@
   .row > :nth-child(2) > button { min-height: 44px; }
   .iconBtn { width: 44px; height: 44px; }
 }
+
+@media (max-width: 639px) {
+  .actions { gap: 8px; }
+  .iconBtn { width: 44px; height: 44px; }
+}

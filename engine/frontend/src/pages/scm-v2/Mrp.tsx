@@ -54,7 +54,7 @@ const ICON = { size: 14, strokeWidth: 1.75 } as const;
    button so the MRP toolbar reads as native header chrome (the page's own
    .ghostBtn / .primaryBtn only resolved via the removed .page cascade). */
 const TOOLBAR_BTN =
-  'inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-3 text-[11px] font-semibold uppercase tracking-wider text-ink-secondary transition-colors hover:border-primary/40 hover:bg-primary-soft hover:text-primary disabled:cursor-default disabled:opacity-50';
+  'inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-3 max-sm:h-11 text-[11px] font-semibold uppercase tracking-wider text-ink-secondary transition-colors hover:border-primary/40 hover:bg-primary-soft hover:text-primary disabled:cursor-default disabled:opacity-50';
 
 
 /* The Delivery cell for an SO line. A missing delivery date is NOT the same
@@ -946,8 +946,8 @@ export const Mrp = () => {
                   title={title}
                   className={
                     poMode === mode
-                      ? 'whitespace-nowrap rounded bg-primary px-3.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-white shadow-sm transition-all duration-150'
-                      : 'whitespace-nowrap rounded px-3.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-secondary transition-all duration-150 hover:bg-primary-soft hover:text-primary'
+                      ? 'whitespace-nowrap rounded bg-primary px-3.5 py-1.5 max-sm:min-h-11 text-[11px] font-semibold uppercase tracking-wider text-white shadow-sm transition-all duration-150'
+                      : 'whitespace-nowrap rounded px-3.5 py-1.5 max-sm:min-h-11 text-[11px] font-semibold uppercase tracking-wider text-ink-secondary transition-all duration-150 hover:bg-primary-soft hover:text-primary'
                   }
                 >
                   {label}

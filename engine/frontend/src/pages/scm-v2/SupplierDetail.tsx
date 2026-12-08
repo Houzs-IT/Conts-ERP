@@ -559,8 +559,8 @@ const SupplierTabButton = ({
     onClick={onClick}
     className={
       active
-        ? 'inline-flex items-center whitespace-nowrap rounded bg-primary px-3.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-white transition-all duration-150'
-        : 'inline-flex items-center whitespace-nowrap rounded px-3.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-secondary transition-all duration-150 hover:bg-primary-soft hover:text-primary'
+        ? 'inline-flex items-center whitespace-nowrap rounded bg-primary px-3.5 py-1.5 max-sm:min-h-11 text-[11px] font-semibold uppercase tracking-wider text-white transition-all duration-150'
+        : 'inline-flex items-center whitespace-nowrap rounded px-3.5 py-1.5 max-sm:min-h-11 text-[11px] font-semibold uppercase tracking-wider text-ink-secondary transition-all duration-150 hover:bg-primary-soft hover:text-primary'
     }
   >
     {children}

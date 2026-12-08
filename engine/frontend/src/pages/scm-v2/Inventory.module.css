@@ -508,3 +508,7 @@
     min-width: 520px;
   }
 }
+
+@media (max-width: 639px) {
+  .chip { min-height: 44px; }
+}
