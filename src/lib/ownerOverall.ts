@@ -57,7 +57,31 @@ export function reportWords(view: ReportView): ReportWords {
  *  all the income, deductions and so on): each stay (or the month's rent), each charge, the misc charge and each owner
  *  adjustment, as the row adds them up. `on` is the day (a stay's check-in), `to` a stay's check-out; amounts in sen, a deduction
  *  positive, an owner adjustment signed. `pieces`: on a stay the month cuts, what its part of the month is worked out from. */
-export interface ReportItem { on?: string; to?: string; label: string; note?: string; amount: number; pieces?: StayPiece[] }
+export interface ReportItem {
+  on?: string; to?: string; label: string; note?: string; amount: number; pieces?: StayPiece[];
+  /** On a stay: its booking, which the drawer opens to move the stay's income to another unit. */
+  stayId?: string;
+  /** On a stay whose guest moved to another unit part way through: this unit's part of it. */
+  moved?: ItemMoved;
+}
+/** A stay whose guest moved between units (the Unit report's Move to another unit): `side` 'from' is the unit they left,
+ *  'to' the unit they moved to; `otherCode` the other unit; `nights` and `amount` this unit's share of the whole stay's
+ *  `stayNights` and `stayAmount` (sen). */
+export interface ItemMoved { side: 'from' | 'to'; otherCode: string; movedOn: string; nights: number; amount: number; stayNights: number; stayAmount: number }
+/** "Moved to C-20-08 on 10/11" or "Moved from B-31-02 on 10/11". */
+export const movedText = (m: ItemMoved, day: (d: string) => string): string =>
+  `${m.side === 'from' ? 'Moved to' : 'Moved from'} ${m.otherCode} on ${day(m.movedOn)}`;
+const nightsFrom = (a: string, b: string) => Math.max(0, Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 864e5));
+/** A moved stay's income by unit, as the statement splits it (functions/_lib/ownerStatement.ts splitMovedStay): the unit
+ *  left takes its nights' share rounded to the sen, the unit moved to the rest, so the two add up to the amount. */
+export function moveSplit(amount: number, checkIn: string, movedOn: string, checkOut: string): { nights: number; amount: number }[] {
+  const all = nightsFrom(checkIn, checkOut), before = nightsFrom(checkIn, movedOn);
+  const first = all ? Math.round((amount * before) / all) : 0;
+  return [{ nights: before, amount: first }, { nights: all - before, amount: amount - first }];
+}
+/** "RM 1,943.04 × 4/12 nights = RM 647.68": this unit's share of a moved stay. */
+export const movedCalc = (m: ItemMoved, money: (sen: number) => string): string =>
+  `${money(m.stayAmount)} × ${m.nights}/${m.stayNights} ${m.stayNights === 1 ? 'night' : 'nights'} = ${money(m.amount)}`;
 export const ITEM_KEYS = ['income', 'cleaning', 'electricity', 'water', 'internet', 'sewerage', 'additional', 'misc', 'o2'] as const;
 export type ItemKey = typeof ITEM_KEYS[number];
 export type ReportItems = Record<ItemKey, ReportItem[]>;

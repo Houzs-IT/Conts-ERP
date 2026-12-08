@@ -16,7 +16,7 @@ import { useApi } from '../../lib/useApi';
 import { useToast } from '../Toast';
 import { incomeLockedToast } from '../../lib/lockNotice';
 import { api, ApiFailure, errorMessage } from '../../lib/api';
-import { rm, date, dateRange, dateTime, time, nights as fmtNights, guests as fmtGuests, greetName, buildingName } from '../../lib/format';
+import { rm, date, dateRange, dateShort, dateTime, time, nights as fmtNights, guests as fmtGuests, greetName, buildingName } from '../../lib/format';
 import { CHANNEL_META, cx } from '../../lib/design-tokens';
 import { channelNote, deliveryToast, stayPhase, type ChannelSync } from '../../lib/bookingStatus';
 import { statusLabel } from '../../lib/status';
@@ -76,6 +76,9 @@ interface Detail extends Required<Omit<BookingSummary, 'guestPhone'>> {
   documents?: GuestDocument[]; approvals?: Approval[];
   review?: Review | null; threadId?: string | null;
   passKey?: PassKeyStatus | null;
+  /** The guest moved to another unit part-way (Unit report); counts is false when the dates changed since and the move
+   *  day is no longer inside them. */
+  unitMove?: { movedOn: string; from: { building: string; unit: string }; to: { building: string; unit: string }; counts: boolean } | null;
   can: { changeDates: boolean; changeDatesReason: string | null; recordPayment: boolean; editDetails: boolean; paymentsReady: boolean; issueDocuments?: boolean; invoiceReason?: string | null };
 }
 
@@ -952,6 +955,16 @@ function Panel({ id, summary, onClose, onChanged, onDuplicated }: {
           ['Length', fmtNights(nights)],
           ['Guests', s.guestsCount > 0 ? fmtGuests(s.guestsCount) : '—'],
         ]} />
+        {d?.unitMove && !block && (() => {
+          const m = d.unitMove, to = `${buildingName(m.to.building)} ${m.to.unit}`, from = `${buildingName(m.from.building)} ${m.from.unit}`;
+          return (
+            <div className="-mt-2 text-meta text-warning">
+              {m.counts
+                ? `Guest moved to ${to} on ${dateShort(m.movedOn)}: each unit's owner is credited with their own nights. Undo it on the Unit report.`
+                : `The move to ${to} on ${dateShort(m.movedOn)} is no longer inside these dates, so all the income stays on ${from}. Undo it on the Unit report.`}
+            </div>
+          );
+        })()}
         {d && live && !block && (
           <button type="button" onClick={() => setTimesOpen(true)}
             className="self-start -mt-3 p-0 border-none bg-transparent [font-family:inherit] text-meta text-ink underline cursor-pointer">Change check-in or checkout time</button>

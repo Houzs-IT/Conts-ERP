@@ -328,6 +328,7 @@ export const ROUTE_AREAS: { method: string; path: RegExp; area: string | string[
   // Pricing (Full to change) or Employees (edit to change), whichever the person has (functions/_lib/holidays.ts).
   ...(['GET', 'POST', 'PUT', 'DELETE'] as const).map(method => ({ method, path: /^\/api\/holidays(\/[^/]+)?$/, area: null, why: 'The public holiday list is shared by Pricing and HR; its handlers check either area.' })),
   { method: 'POST', path: /^\/api\/owner-close\/(lock|unlock)$/, area: null, why: 'Each category has its own lock power and unlocking has its own (lockIncome, lockDeductions, lockO2, unlockStep); the handlers check them.' },
+  { method: '*', path: /^\/api\/reservations\/[^/]+\/unit-move$/, area: null, why: 'Moving a reservation\'s income to the unit its guest moved to is done on the Unit report by whoever may lock income (lockIncome); the handler checks it.' },
   { method: 'GET', path: /^\/api\/owner-close\/summary$/, area: null, why: 'The lock bars on the work pages: anyone with a lock power or Unlock a step, and finance and management; the handler checks.' },
   { method: 'POST', path: /^\/api\/statements\/(finalise|unlock-final)$/, area: null, why: 'Make final and Unlock final are powers given one by one (makeFinal, unlockFinal); the handlers check them.' },
   { method: 'POST', path: /^\/api\/housekeeping\/guest-left$/, area: ['operations', 'cleaning'], why: 'Today and Cleaning both mark a guest as left.' },
