@@ -55,6 +55,8 @@ function describe(a: { action: string; actor_label: string; before_state: string
     case 'reservation.create': return { label: 'Reservation created', actor: a.actor_label };
     case 'reservation.block': return { label: after.channel === 'owner_stay' ? 'Owner stay created' : 'Block created', detail: after.reason ? `Note: ${after.reason}` : undefined, actor: a.actor_label };
     case 'reservation.duplicate': return { label: 'Created as a copy of another reservation', actor: a.actor_label };
+    // A data fix that makes a reservation an owner stay (0450i): the owner's own stay sent as a direct reservation.
+    case 'reservation.channel': return { label: after.channel === 'owner_stay' ? 'Marked as owner stay' : `Channel changed to ${CHANNEL_LABEL[after.channel] ?? after.channel}`, detail: after.reason || undefined, actor: a.actor_label };
     case 'reservation.status':
     case 'reservation.cancel': {
       const to = STATE_LABEL[after.state] ?? after.state;
