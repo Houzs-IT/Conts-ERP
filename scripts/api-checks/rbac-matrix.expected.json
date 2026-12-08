@@ -220,6 +220,7 @@
  "GET /api/payroll": "AFFFFFFU",
  "GET /api/penalties": "AFFFFFFU",
  "GET /api/penalties/jobs": "AFFFFFFU",
+ "GET /api/portfolio/bank-details": "AAFAFFFU",
  "GET /api/portfolio/owner-report": "AAFAFFFU",
  "GET /api/portfolio/performance": "AAFAFFFU",
  "GET /api/pricing/rules": "AAFAFFFU",
