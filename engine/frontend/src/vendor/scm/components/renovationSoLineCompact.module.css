@@ -213,20 +213,31 @@
 @container (max-width: 939px) {
   .head { display: none; }
   .row {
-    grid-template-columns: 56px repeat(10, minmax(0, 1fr)) auto;
+    grid-template-columns: 64px minmax(0, 1fr) minmax(0, 1fr) 64px;
     grid-template-areas:
-      "no    item  item   item   item   item   item   item   item   item   item   act"
-      "rem   rem   rem    rem    rem    rem    rem    rem    rem    rem    rem    rem"
-      "qtyL  qtyL  priceL priceL priceL priceL priceL discL  discL  discL  discL  discL"
-      "qty   qty   price  price  price  price  price  disc   disc   disc   disc   disc"
-      "procL procL procL  procL  procL  procL  delL   delL   delL   delL   delL   delL"
-      "proc  proc  proc   proc   proc   proc   del    del    del    del    del    del"
-      "photo photo photo  amt    amt    amt    amt    amt    amt    amt    amt    amt";
+      "no    item   item   act"
+      "rem   rem    rem    rem"
+      "qtyL  qtyL   priceL priceL"
+      "qty   qty    price  price"
+      "discL discL  amtL   amtL"
+      "disc  disc   amt    amt"
+      "procL procL  delL   delL"
+      "proc  proc   del    del"
+      "photo photo  .      .";
+    column-gap: 10px;
     row-gap: 4px;
   }
   .lines [data-room-row] { position: relative; }
   .lines [data-room-row] > :first-child { position: absolute; top: 10px; left: 0; z-index: 1; }
-  .row > :nth-child(1) { grid-area: no; justify-self: end; }
+  .row > :nth-child(1) {
+    grid-area: no;
+    justify-self: end;
+    padding: 2px 6px;
+    border-radius: var(--radius-sm);
+    background: var(--c-cream);
+    color: var(--fg-muted);
+  }
+  .row > :nth-child(1)::before { content: "#"; }
   .row > :nth-child(2) { grid-area: item; }
   .row > :nth-child(3) { grid-area: rem; }
   .row > :nth-child(4) { grid-area: qty; }
@@ -234,7 +245,17 @@
   .row > :nth-child(6) { grid-area: disc; }
   .row > :nth-child(7) { grid-area: proc; }
   .row > :nth-child(8) { grid-area: del; }
-  .row > :nth-child(9) { grid-area: amt; justify-self: end; }
+  .row > :nth-child(9) {
+    grid-area: amt;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    height: 44px;
+    padding: 0 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--c-cream);
+  }
   .row > :nth-child(10) { grid-area: photo; justify-self: start; }
   .row > :nth-child(11) { grid-area: act; }
   .row > :nth-child(12) { grid-area: qtyL; }
@@ -242,6 +263,8 @@
   .row > :nth-child(14) { grid-area: discL; }
   .row > :nth-child(15) { grid-area: procL; }
   .row > :nth-child(16) { grid-area: delL; }
+  .row > :nth-child(17) { grid-area: amtL; }
+  .actions { flex-wrap: wrap; justify-content: center; }
   .label {
     display: block;
     margin-top: 4px;

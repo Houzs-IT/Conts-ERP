@@ -1317,8 +1317,9 @@ const SoLineCardInner = ({
         <span className={compact ? compactStyles.label : styles.cellLabel}>Qty</span>
         <span className={compact ? compactStyles.label : styles.cellLabel}>Unit price</span>
         <span className={compact ? compactStyles.label : styles.cellLabel}>Discount</span>
-        {compact && <span className={compactStyles.label}>Processing</span>}
-        <span className={compact ? compactStyles.label : styles.cellLabel}>{compact ? 'Delivery' : 'Delivery date'}</span>
+        {compact && <span className={compactStyles.label}>Processing date</span>}
+        <span className={compact ? compactStyles.label : styles.cellLabel}>Delivery date</span>
+        {compact && <span className={compactStyles.label}>Line total</span>}
       </div>
 
       {amountNote?.lineKey === amountLineKey && (
