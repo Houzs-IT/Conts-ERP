@@ -232,6 +232,8 @@ export function PaymentRequests() {
       key: "what", label: "For",
       render: (r) => (r.kind === "request" ? lineSummary(r.q.lines) : [r.c.vendorName, lineSummary(r.c.lines)].filter(Boolean).join(" — ")),
       getValue: (r) => (r.kind === "request" ? lineSummary(r.q.lines) : r.c.vendorName ?? ""),
+      /* The search reads what the cell shows: a claim's shop and its lines. */
+      searchValue: (r) => (r.kind === "request" ? lineSummary(r.q.lines) : [r.c.vendorName, lineSummary(r.c.lines)].filter(Boolean).join(" — ")),
     },
     { key: "amount", label: "Amount", align: "right", render: (r) => <Money sen={amount(r)} strong />, getValue: amount },
     { key: "wanted", label: tab === "utilities" ? "Due" : "Wanted by", render: (r) => (r.kind === "request" ? r.q.wantedOn ?? "—" : "—"), getValue: (r) => (r.kind === "request" ? r.q.wantedOn ?? "" : "") },
@@ -243,6 +245,8 @@ export function PaymentRequests() {
     },
     {
       key: "status", label: "Status", getValue: (r) => (r.kind === "request" ? r.q.status : r.c.status),
+      /* The status as shown, and a request's voucher numbers, so a search for a PV finds its request. */
+      searchValue: (r) => (r.kind === "request" ? [REQUEST_STATUS[r.q.status], ...r.q.vouchers.map((v) => v.pvNumber)].join(" ") : r.c.status),
       render: (r) => (r.kind === "request" ? (
         <span>
           {REQUEST_STATUS[r.q.status]}
@@ -367,6 +371,8 @@ export function PaymentRequests() {
         error={q.isError ? "The requests did not load." : claimsQ.isError ? "The claims did not load." : null}
         emptyLabel={tab === "claims" ? "No claims." : tab === "utilities" ? "No utility bills." : "No requests."}
         getRowKey={(r) => r.id}
+        /* A search under the tabs (owner, 8 Dec 2026): request or claim no., who asked, payee, unit, what for, amount. */
+        clientSearch={{ placeholder: tab === "claims" ? "Search claim, staff, shop, unit…" : tab === "utilities" ? "Search bill, payee, unit, account…" : "Search request, requester, payee, unit…" }}
         onRowDoubleClick={(r: Row) => navigate(r.kind === "request" ? `/scm/payment-requests/r/${r.q.id}` : `/scm/payment-requests/c/${r.c.id}`)}
         selection={{
           selectedIds: ticked,
