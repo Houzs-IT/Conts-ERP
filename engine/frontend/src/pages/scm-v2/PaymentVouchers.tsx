@@ -15,7 +15,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Plus } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, X } from 'lucide-react';
 import { Button } from '@2990s/design-system';
 import { usePaymentVouchersPaged, fetchPaymentVouchersForExport, useCancelPaymentVoucher, useSubmitPaymentVoucher, useCheckPaymentVoucher, useApprovePaymentVoucher, fetchPvPrintDetail, fetchPvPrintBundle, type PaymentVoucherRow } from '../../vendor/scm/lib/payment-voucher-queries';
 import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
@@ -38,6 +38,8 @@ import { useLocalStorage } from '../../hooks/useLocalStorage';
 import { useDebouncedSearchTerm, useSearchResultTransition } from '../../hooks/useServerSearch';
 import { useServerColumnFunnels, funnelValues } from '../../hooks/useServerColumnFunnels';
 import { conditionDateRange } from '../../components/dataTableConditionFilters';
+import { monthLabel, shiftMonth, validMonth, withMonth } from './pvMonth';
+import { todayMyt } from '../../vendor/scm/lib/dates';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -203,6 +205,7 @@ export const PaymentVouchers = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const statusChip = searchParams.get('status') ?? 'all';
   const search = searchParams.get('q') ?? '';
+  const month = validMonth(searchParams.get('month'));
   const page = Math.max(0, parseInt(searchParams.get('page') ?? '0', 10) || 0);
   const [pageSize, setPageSize] = useLocalStorage<number>('scm:perpage:payment-vouchers', 50);
   const [sort, setSort] = useState<string | undefined>(undefined);
@@ -214,6 +217,12 @@ export const PaymentVouchers = () => {
   const setStatusChip = (s: string) => {
     const next = new URLSearchParams(searchParams);
     if (s === 'all') next.delete('status'); else next.set('status', s);
+    next.delete('page');
+    setSearchParams(next, { replace: true });
+  };
+  const setMonth = (m: string | null) => {
+    const next = new URLSearchParams(searchParams);
+    if (!m) next.delete('month'); else next.set('month', m);
     next.delete('page');
     setSearchParams(next, { replace: true });
   };
@@ -237,7 +246,7 @@ export const PaymentVouchers = () => {
     () => setPageParam(0),
   );
   const { requestTerm: debouncedSearch } = useDebouncedSearchTerm(search);
-  const listFilters = { chip: statusChip, q: debouncedSearch, sort, ...serverFunnels };
+  const listFilters = { chip: statusChip, q: debouncedSearch, sort, ...serverFunnels, ...withMonth(month, { from: serverFunnels.from, to: serverFunnels.to }) };
 
   const { data, isLoading, isFetching, isPlaceholderData, error } = usePaymentVouchersPaged({ ...listFilters, page, pageSize });
   const searchTransition = useSearchResultTransition({
@@ -272,7 +281,7 @@ export const PaymentVouchers = () => {
   const [batchRunning, setBatchRunning] = useState(false);
   useEffect(() => {
     setSelected(new Set());
-  }, [statusChip, page, debouncedSearch, sort, serverFunnels]);
+  }, [statusChip, page, debouncedSearch, sort, serverFunnels, month]);
   const byId = useMemo(() => new Map(allRows.map((r) => [r.id, r])), [allRows]);
   const tickedRows = useMemo(
     () => [...selected].map((k) => byId.get(k)).filter((r): r is PaymentVoucherRow => Boolean(r)),
@@ -460,6 +469,33 @@ export const PaymentVouchers = () => {
           resultCount={total}
           term={search}
         />
+        {/* One month of voucher dates (owner, 7 Dec 2026); empty is every month. */}
+        <div className="flex items-center gap-1" role="group" aria-label="Voucher month">
+          <button type="button" aria-label="Previous month" title="Previous month"
+            onClick={() => setMonth(shiftMonth(month ?? todayMyt().slice(0, 7), month ? -1 : 0))}
+            className="grid h-11 w-9 place-items-center rounded-md border border-border bg-surface text-ink hover:bg-primary-soft sm:h-9">
+            <ChevronLeft size={16} />
+          </button>
+          <input
+            type="month"
+            value={month ?? ''}
+            onChange={(e) => setMonth(validMonth(e.target.value))}
+            aria-label="Month"
+            title={month ? `Vouchers dated in ${monthLabel(month)}` : 'Every month: pick one to see its vouchers'}
+            className="h-11 rounded-md border border-border bg-surface px-2.5 text-[13px] text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 sm:h-9"
+          />
+          <button type="button" aria-label="Next month" title="Next month"
+            onClick={() => setMonth(shiftMonth(month ?? todayMyt().slice(0, 7), month ? 1 : 0))}
+            className="grid h-11 w-9 place-items-center rounded-md border border-border bg-surface text-ink hover:bg-primary-soft sm:h-9">
+            <ChevronRight size={16} />
+          </button>
+          {month && (
+            <button type="button" onClick={() => setMonth(null)} title="Show every month"
+              className="inline-flex h-11 items-center gap-1 rounded-md px-2 text-[13px] text-ink-muted hover:text-ink sm:h-9">
+              <X size={14} /> All months
+            </button>
+          )}
+        </div>
       </div>
 
       {error && !isLoading && (
