@@ -9,9 +9,14 @@ import { rentalOnly } from './unitPurpose';
 import { jobPlaceJoin } from './maintenance';
 import { syncPassKeyJobs } from './passKeyJobs';
 import { TASK_DAY_SQL } from './reviews';
+import { hasColumn } from './auth';
+import { payerOf } from '../../src/lib/cleanPayer';
 
 export const CLEAN_KINDS = ['turnover', 'deep_clean', 'light_clean'] as const;
 export const CLEAN_KINDS_SQL = `('turnover','deep_clean','light_clean')`;
+
+/** Whether a cleaning job keeps who pays for it (tasks.charge_to, migration 0455): until then every clean is the owner's. */
+export const hasTaskPayer = (env: Env) => hasColumn(env, 'tasks', 'charge_to');
 
 /** The cleaning costs on unit `unit` with no job, dated on any of `days` (SQL expressions). One stands in for a finished
  *  clean of that day: the clean is already charged, so it is never charged again. In practice these are the owner
@@ -79,8 +84,10 @@ export async function cleanPrice(env: Env, unitId: string, kind: string): Promis
   return { amount: Number.isInteger(def) && def >= 0 ? def : deep ? 13800 : 8000, source: 'default' };
 }
 
-/** Charges a finished clean to its unit once (category cleaning, owner pays), dated the day it was finished (today,
- *  unless `day` says otherwise): that date decides the month and the owner statement it lands on. Skipped when the
+/** Charges a finished clean to its unit once (category cleaning), dated the day it was finished (today, unless `day` says
+ *  otherwise): that date decides the month and the owner statement it lands on. Paid by whoever the job names (Paid by on
+ *  the job, migration 0455): the owner, else The Conts, whose charge stays on the unit's costs as the record and never
+ *  reaches the owner statement. Skipped when the
  *  clean already has an expense, when the unit already carries a cleaning expense with no job that day or on the
  *  clean's own day (the owner workbook import records cleans too: chargedWithoutJobSql), or when that month's statement
  *  is final. Never throws: the clean is already finished. */
@@ -113,14 +120,15 @@ export async function chargeClean(env: Env, session: Session, task: { id: string
     const price = set ?? await cleanPrice(env, task.unit_id, task.kind);
     if (await isPeriodLocked(env, task.unit_id, day)) return { amount: price.amount, created: false, reason: "this month's owner statement is already final" };
     if (price.amount <= 0) return { amount: 0, created: false, reason: 'no price' };
+    const chargeTo = (await hasTaskPayer(env)) ? payerOf((await one<{ charge_to: string | null }>(env, 'SELECT charge_to FROM tasks WHERE id = ?', task.id))?.charge_to) : 'owner';
     const id = crypto.randomUUID();
-    // A month whose deductions are locked (owner statement close) takes no new cost: the charge goes on the next open
-    // month (the expenses trigger, migration 0303), as a late bill.
+    // A month whose deductions are locked (owner statement close) takes no new owner cost: the charge goes on the next
+    // open month (the expenses trigger, migration 0303), as a late bill. One The Conts pays stays in its own month.
     const row = await one<{ deduct_month: string }>(env, `
       INSERT INTO expenses (id, unit_id, task_id, category, description, amount, currency, incurred_on, charge_to, created_by, created_at)
-      VALUES (?, ?, ?, 'cleaning', ?, ?, 'MYR', ?, 'owner', ?, ?) RETURNING deduct_month`,
-      id, task.unit_id, task.id, chargeLabel(task.kind), price.amount, day, session.userId, nowIso());
-    await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'expense.create', entityTable: 'expenses', entityId: id, after: { unitId: task.unit_id, taskId: task.id, category: 'cleaning', amount: price.amount, source: price.source } });
+      VALUES (?, ?, ?, 'cleaning', ?, ?, 'MYR', ?, ?, ?, ?) RETURNING deduct_month`,
+      id, task.unit_id, task.id, chargeLabel(task.kind), price.amount, day, chargeTo, session.userId, nowIso());
+    await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'expense.create', entityTable: 'expenses', entityId: id, after: { unitId: task.unit_id, taskId: task.id, category: 'cleaning', amount: price.amount, source: price.source, chargeTo } });
     return { amount: price.amount, created: true, reason: null, rolledTo: row && row.deduct_month !== day.slice(0, 7) ? row.deduct_month : null };
   } catch (e) {
     await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'expense.clean_charge_failed', entityTable: 'tasks', entityId: task.id, after: { error: e instanceof Error ? e.message : String(e) } }).catch(() => {});
@@ -141,7 +149,7 @@ export interface KindPrice {
   itemId?: string | null;
   was: { amount: number | null; cleanerPay: number | null };
   /** The clean's charge to its unit, when its amount or wording changes. */
-  charge: { id: string; unitId: string; deductMonth: string; category: string;
+  charge: { id: string; unitId: string; deductMonth: string; category: string; chargeTo: string;
     was: { amount: number; description: string | null }; now: { amount: number; description: string | null } } | null;
 }
 
@@ -161,8 +169,8 @@ export async function priceForKind(env: Env, taskId: string, kind: string): Prom
   const was = { amount: t.amount == null ? null : Number(t.amount), cleanerPay: t.cleaner_pay == null ? null : Number(t.cleaner_pay) };
   const p = await cleanAmounts(env, t.unit_id, kind, t.day_at);
   const item = p.itemId !== undefined ? { itemId: p.itemId } : {};
-  const c = await one<{ id: string; unit_id: string; amount: number; description: string | null; deduct_month: string; category: string }>(env,
-    `SELECT id, unit_id, amount, description, deduct_month, category FROM expenses WHERE task_id = ? AND category = 'cleaning' ORDER BY created_at LIMIT 1`, taskId);
+  const c = await one<{ id: string; unit_id: string; amount: number; description: string | null; deduct_month: string; category: string; charge_to: string }>(env,
+    `SELECT id, unit_id, amount, description, deduct_month, category, charge_to FROM expenses WHERE task_id = ? AND category = 'cleaning' ORDER BY created_at LIMIT 1`, taskId);
   if (!c && t.state !== 'resolved') return { amount: null, cleanerPay: null, ...item, was, charge: null };
   const out: KindPrice = { amount: p.external, cleanerPay: p.internal, ...item, was, charge: null };
   if (!c) return out;
@@ -174,7 +182,7 @@ export async function priceForKind(env: Env, taskId: string, kind: string): Prom
   if (await isExpenseLocked(env, { unit_id: c.unit_id, deduct_month: c.deduct_month })) {
     return { refused: `The owner statement for ${monthLabel(c.deduct_month)} is final, so this clean's charge of ${rmText(Number(c.amount))} cannot change. The type stays as it was.` };
   }
-  out.charge = { id: c.id, unitId: c.unit_id, deductMonth: c.deduct_month, category: c.category,
+  out.charge = { id: c.id, unitId: c.unit_id, deductMonth: c.deduct_month, category: c.category, chargeTo: c.charge_to,
     was: { amount: Number(c.amount), description: c.description }, now: { amount, description } };
   return out;
 }

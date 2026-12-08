@@ -3,9 +3,11 @@ import { parkingFor } from '../../../_lib/unitPurpose';
 import { isOnTask, currentCleaners } from '../../../_lib/taskCleaners';
 import { unitLayoutSql, unitMattressesSql, unitLayout } from '../../../_lib/unitLayout';
 import { requireSession, isFieldRole } from '../../../_lib/auth';
-import { cleanPrice, priceForKind, kindPriceColumns, writeKindCharge, type KindPrice } from '../../../_lib/cleaning';
-import { editNotices } from '../../../_lib/lockGuards';
-import { costStageOf } from '../../../_lib/stageLocks';
+import { cleanPrice, priceForKind, kindPriceColumns, writeKindCharge, hasTaskPayer, type KindPrice } from '../../../_lib/cleaning';
+import { costNotice, editNotices } from '../../../_lib/lockGuards';
+import { costStageOf, monthLabel } from '../../../_lib/stageLocks';
+import { isExpenseLocked } from '../../../_lib/expenses';
+import { CLEAN_PAYER_LABEL, isCleanPayer, payerOf } from '../../../../src/lib/cleanPayer';
 import { hasCleanPrices, cleanAmounts } from '../../../_lib/cleaningPrices';
 import { mayEditCredentials, usedBySql } from '../../../_lib/credentials';
 import { cleanStage } from '../../../_lib/media';
@@ -24,8 +26,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   const layoutSql = await unitLayoutSql(env);
   const mattressSql = await unitMattressesSql(env);
   const priced = await hasCleanPrices(env);
+  const payerReady = await hasTaskPayer(env);
   const t = await one<any>(env, `
-    SELECT ${priced ? 't.amount, t.cleaner_pay, t.external_address, t.external_client, t.external_phone,' : ''} t.id, t.kind, t.state, t.unit_id, t.assignee_id, u.bedrooms, u.bathrooms, ${layoutSql} AS layout_type, ${mattressSql} AS mattresses, t.instructions, t.started_at, t.completed_at, t.guest_left_at,
+    SELECT ${priced ? 't.amount, t.cleaner_pay, t.external_address, t.external_client, t.external_phone,' : ''}${payerReady ? ' t.charge_to,' : ''} t.id, t.kind, t.state, t.unit_id, t.assignee_id, u.bedrooms, u.bathrooms, ${layoutSql} AS layout_type, ${mattressSql} AS mattresses, t.instructions, t.started_at, t.completed_at, t.guest_left_at,
            t.created_at, t.reservation_id, cb.full_name AS completed_by_name,
            COALESCE(t.scheduled_for, t.due_at, t.created_at) AS day_at, COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit_number, p.name AS property_name
     FROM tasks t LEFT JOIN units u ON u.id = t.unit_id LEFT JOIN properties p ON p.id = u.property_id
@@ -39,7 +42,19 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
     FROM documents d LEFT JOIN users u ON u.id = d.uploaded_by
     WHERE d.task_id = ? AND d.kind IN ('photo','video') ORDER BY d.created_at`, id);
   const creds = await all<any>(env, `SELECT id, kind, label, instruction, secret FROM access_credentials c WHERE unit_id = ?${await usedBySql(env, 'c', 'cleaner')} ORDER BY label`, t.unit_id);
-  const charged = await one<{ amount: number }>(env, `SELECT amount FROM expenses WHERE task_id = ? LIMIT 1`, id);
+  const charged = await one<{ id: string; amount: number; charge_to: string; unit_id: string; deduct_month: string }>(env,
+    `SELECT id, amount, charge_to, unit_id, deduct_month FROM expenses WHERE task_id = ? ORDER BY created_at LIMIT 1`, id);
+  // Who pays (Paid by, migration 0455): the charge's payer once charged, else the job's own choice. Office only; a clean
+  // already charged changes with Full Operations access, and not once its owner statement is final.
+  const payer = field || !t.unit_id ? null : {
+    chargeTo: charged ? String(charged.charge_to) : payerOf(t.charge_to),
+    chargeId: charged?.id ?? null,
+    ready: payerReady,
+    mayChange: payerReady && (!charged || !!session.manage),
+    fixed: !charged ? null
+      : !isCleanPayer(charged.charge_to) ? 'Paid by another payer: change it on the unit\'s costs.'
+      : (await isExpenseLocked(env, charged)) ? `The owner statement for ${monthLabel(charged.deduct_month)} is final, so who pays cannot change.` : null,
+  };
   // The job's own amount, else the price table's, else (price not set) the old pricing. An external job has only its own.
   const table = t.unit_id && priced ? await cleanAmounts(env, t.unit_id, t.kind, t.day_at) : null;
   const own = t.amount ?? table?.external ?? null;
@@ -66,7 +81,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
     parking: await parkingFor(env, t.unit_id),
     // Amounts are for the office only.
     cost: field ? null : { amount: charged ? Number(charged.amount) : price.amount, source: price.source, charged: !!charged,
-      cleanerPay: t.cleaner_pay ?? table?.internal ?? null, priceSet: own != null, asKind },
+      cleanerPay: t.cleaner_pay ?? table?.internal ?? null, priceSet: own != null, asKind, payer },
     external: t.unit_id ? null : { address: t.external_address, clientName: t.external_client ?? null, clientPhone: field ? null : t.external_phone ?? null },
     damage: damage.map(d => ({ id: d.id, title: d.title, state: d.state, reportedAt: d.reported_at })),
     cleaners: await currentCleaners(env, id),
@@ -87,7 +102,13 @@ const CLEAN_KINDS = ['turnover', 'deep_clean', 'light_clean'];
  *              refused when its owner statement is final. The answer says what the charge became and any locked month's
  *              notice.
  *  History:    { day: YYYY-MM-DD, completedAt: ISO } corrects a job after the fact; day keeps each time's clock time,
- *              completedAt is for finished jobs only and decides the month the clean counts in Pay. */
+ *              completedAt is for finished jobs only and decides the month the clean counts in Pay.
+ *  Paid by:    { chargeTo: 'owner' | 'the_conts' } who pays for the clean (migration 0455; chew, 8 Dec 2026). Before the
+ *              clean is charged it is the job's own choice, which chargeClean charges to. A clean already charged
+ *              changes its charge too, as PATCH /api/expenses/:id changes who pays a cost: Full Operations access only,
+ *              refused once its owner statement is final; a month whose Cleaning is locked keeps its figure and the
+ *              difference goes to the next open month (the notice says so). The Conts' charge stays on the unit's costs
+ *              as the record and never reaches the owner statement. Not for an external job (its client pays). */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -97,8 +118,8 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   const b = await request.json<any>().catch(() => null);
   const ok = (v: unknown) => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
 
-  const t = await one<{ day: string; scheduled_for: string | null; due_at: string | null; created_at: string; completed_at: string | null; state: string; title: string; instructions: string | null; kind: string }>(env, `
-    SELECT to_char((COALESCE(scheduled_for, due_at, created_at))::timestamptz AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD') AS day, scheduled_for, due_at, created_at, completed_at, state, title, instructions, kind
+  const t = await one<{ day: string; scheduled_for: string | null; due_at: string | null; created_at: string; completed_at: string | null; state: string; title: string; instructions: string | null; kind: string; unit_id: string | null }>(env, `
+    SELECT to_char((COALESCE(scheduled_for, due_at, created_at))::timestamptz AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD') AS day, scheduled_for, due_at, created_at, completed_at, state, title, instructions, kind, unit_id
     FROM tasks WHERE id = ?`, id);
   if (!t) return fail('NOT_FOUND', 'That cleaning job no longer exists. Refresh the list.', 404);
 
@@ -188,6 +209,28 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     Object.assign(before, cols.before); Object.assign(after, cols.after);
   }
 
+  // Who pays: the job's choice, and the clean's charge with it once it is charged.
+  let payerCharge: { id: string; unit_id: string; deduct_month: string; charge_to: string; category: string; description: string | null } | null = null;
+  if (b?.chargeTo !== undefined) {
+    if (!isCleanPayer(b.chargeTo)) return fail('VALIDATION', 'Pick who pays: the owner or the company.', 422, { chargeTo: 'Owner or Company.' });
+    if (!(await hasTaskPayer(env))) return fail('NOT_CONFIGURED', 'Who pays for a clean needs a database update (migration 0455) that is not applied yet.', 501);
+    if (!t.unit_id) return fail('VALIDATION', 'An external job is paid by its client.', 422, { chargeTo: 'An external job is paid by its client.' });
+    const job = await one<{ charge_to: string | null }>(env, 'SELECT charge_to FROM tasks WHERE id = ?', id);
+    const c = await one<{ id: string; unit_id: string; deduct_month: string; charge_to: string; category: string; description: string | null }>(env,
+      'SELECT id, unit_id, deduct_month, charge_to, category, description FROM expenses WHERE task_id = ? ORDER BY created_at LIMIT 1', id);
+    const was = c ? c.charge_to : payerOf(job?.charge_to);
+    if (b.chargeTo !== was) {
+      if (c) {
+        if (!session.manage) return fail('FORBIDDEN', 'Only people with Full Operations access can change who pays for a clean already charged to the unit.', 403);
+        if (!isCleanPayer(c.charge_to)) return fail('CONFLICT', `This clean's charge is paid by another payer. Change it on the unit's costs.`, 409);
+        if (await isExpenseLocked(env, c)) return fail('PERIOD_LOCKED', `The owner statement for ${monthLabel(c.deduct_month)} is final, so who pays for this clean cannot change.`, 409);
+        payerCharge = c;
+      }
+      sets.push('charge_to = ?'); args.push(b.chargeTo);
+      before.chargeTo = was; after.chargeTo = b.chargeTo;
+    }
+  }
+
   if (!sets.length) return fail('VALIDATION', 'Nothing to change.', 422);
   if (reprice) {
     const refused = await reviseInvoice(env, session, reprice.invoiceId, { amount: { id, sen: reprice.sen } });
@@ -195,21 +238,45 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   }
 
   const charge = kindPrice?.charge ?? null;
-  await transaction(env, async tx => {
+  const moved = await transaction(env, async tx => {
     await run(tx, `UPDATE tasks SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`, ...args, nowIso(), id);
     if (charge) await writeKindCharge(tx, session, id, charge);
+    // The charge follows who pays. Made the owner's in a month whose Cleaning is locked, the expenses trigger (0303)
+    // moves it to the next open month as a late bill; made The Conts', it stays where it is, off the statement.
+    let now: { unit_id: string; incurred_on: string; deduct_month: string; charge_to: string; category: string; description: string | null } | null = null;
+    if (payerCharge) {
+      now = await one(tx, `UPDATE expenses SET charge_to = ? WHERE id = ? RETURNING unit_id, incurred_on, deduct_month, charge_to, category, description`, b.chargeTo, payerCharge.id);
+      await audit(tx, {
+        actorId: session.userId, actorLabel: session.fullName, action: 'expense.update', entityTable: 'expenses', entityId: payerCharge.id,
+        before: { chargeTo: payerCharge.charge_to, deductMonth: payerCharge.deduct_month },
+        after: { chargeTo: b.chargeTo, deductMonth: now?.deduct_month ?? payerCharge.deduct_month, taskId: id, reason: `Paid by ${CLEAN_PAYER_LABEL[b.chargeTo as 'owner' | 'the_conts']} on the cleaning job` },
+      });
+    }
     await audit(tx, {
       actorId: session.userId, actorLabel: session.fullName,
       action: wantsReschedule && Object.keys(after).length > 2 ? 'task.edit' : wantsReschedule ? 'task.reschedule' : 'task.edit',
       entityTable: 'tasks', entityId: id, before, after,
     });
+    return now;
   });
-  // The charge that followed the type, and what a locked Cleaning month does with it (as PATCH /api/expenses/:id says).
-  const notice = charge ? await editNotices(env, { unitId: charge.unitId, deductMonth: charge.deductMonth, stage: costStageOf(charge.category, charge.now.description) }, null) : null;
+  // What a locked Cleaning month does with the change, as PATCH /api/expenses/:id says it: the charge that followed the
+  // type (the owner's only: The Conts' is on no statement), and the charge that changed who pays, before and after.
+  let notice: string | null = null;
+  if (payerCharge) {
+    const stage = costStageOf(payerCharge.category, payerCharge.description);
+    notice = (await editNotices(env,
+      payerCharge.charge_to === 'owner' ? { unitId: payerCharge.unit_id, deductMonth: payerCharge.deduct_month, stage } : null,
+      moved && moved.charge_to === 'owner' ? { unitId: moved.unit_id, deductMonth: moved.deduct_month, stage } : null))
+      ?? (moved && moved.charge_to === 'owner' && moved.deduct_month !== payerCharge.deduct_month
+        ? await costNotice(env, { unitId: moved.unit_id, incurredOn: String(moved.incurred_on).slice(0, 10), deductMonth: moved.deduct_month, category: moved.category, description: moved.description }) : null);
+  } else if (charge && charge.chargeTo === 'owner') {
+    notice = await editNotices(env, { unitId: charge.unitId, deductMonth: charge.deductMonth, stage: costStageOf(charge.category, charge.now.description) }, null);
+  }
   return json({
     ok: true,
     charge: charge ? { was: charge.was.amount, now: charge.now.amount, description: charge.now.description } : null,
     cleanerPay: kindPrice ? kindPrice.cleanerPay : undefined,
+    chargeTo: b?.chargeTo !== undefined ? b.chargeTo : undefined,
     notice,
   });
 };
