@@ -1,3 +1,14 @@
+-- APPLIED to production on 8 Dec 2026 (16:30 Malaysian time) as migration 0450i (migrate-production.yml,
+-- --only=0450i, the dry run first), after #1619 was merged. Kept here, not in migrations-pg: a one-off change of
+-- production rows; public.pos_migrations keeps its row. The run ended green ("Applied 1."). It said:
+-- "0450i: KX12FNK86 (A-39-01, 15-16 Nov 2026) is an owner stay: November income - RM 100.00" and
+-- "0450i: the clean of 16 Nov 2026 is paid by The Conts: November cleaning - RM 100.00".
+-- Checked after (read only): hp-res-KX12FNK86 is owner_stay; the charge f825b80c-1ac9-4f8d-911b-3a7de5b7d44c (Basic
+-- clean, RM 100.00, November 2026) is paid by the_conts; the job a8463302-43ca-4264-977a-23ca41fffb37 is kept, done.
+-- Two history lines ("Data fix 0450i"): reservation.channel and expense.update. Live: the Unit report for November 2026
+-- lists no Mr Gaberial income for SKYLINE-A3901 (income RM 4,789.13, 23 nights) and 7 Basic cleans (RM 700.00, no
+-- 16 Nov line); the owner's share is unchanged at RM 2,174.97 (70% of income less cleaning, utilities and Add. ded.).
+-- The reservation's history reads "Marked as owner stay", with the reason.
 -- 0450i_owner_stay_kx12fnk86: the owner's own free stay at SKYLINE A-39-01, 15-16 Nov 2026, came in from HostPlatform as a
 -- direct reservation (KX12FNK86, "Mr Gaberial", RM 0.00 a night plus a cleaning fee of RM 100.00). chew, 8 Dec 2026:
 -- "owner是FOC的，给的100就是cleaning fee"; "owner report是不算的"; "对，照这样改". The RM 100.00 is the cleaning fee the owner
