@@ -213,19 +213,19 @@
 @container (max-width: 939px) {
   .head { display: none; }
   .row {
-    grid-template-columns: repeat(12, minmax(0, 1fr));
+    grid-template-columns: 56px repeat(10, minmax(0, 1fr)) auto;
     grid-template-areas:
-      "no    no    item   item   item   item   item   item   item   act    act    act"
+      "no    item  item   item   item   item   item   item   item   item   item   act"
       "rem   rem   rem    rem    rem    rem    rem    rem    rem    rem    rem    rem"
-      "qtyL  qtyL  qtyL   priceL priceL priceL priceL discL  discL  discL  discL  discL"
-      "qty   qty   qty    price  price  price  price  disc   disc   disc   disc   disc"
+      "qtyL  qtyL  priceL priceL priceL priceL priceL discL  discL  discL  discL  discL"
+      "qty   qty   price  price  price  price  price  disc   disc   disc   disc   disc"
       "procL procL procL  procL  procL  procL  delL   delL   delL   delL   delL   delL"
       "proc  proc  proc   proc   proc   proc   del    del    del    del    del    del"
       "photo photo photo  amt    amt    amt    amt    amt    amt    amt    amt    amt";
     row-gap: 4px;
   }
   .lines [data-room-row] { position: relative; }
-  .lines [data-room-row] > :first-child { position: absolute; top: 8px; left: 0; z-index: 1; }
+  .lines [data-room-row] > :first-child { position: absolute; top: 10px; left: 0; z-index: 1; }
   .row > :nth-child(1) { grid-area: no; justify-self: end; }
   .row > :nth-child(2) { grid-area: item; }
   .row > :nth-child(3) { grid-area: rem; }
