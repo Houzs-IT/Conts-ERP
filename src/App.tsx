@@ -38,7 +38,7 @@ const MaintenancePage = lazy(() => import('./pages/MaintenancePage'));
 import { armEngineSignIn, loadEngineFrame } from './lib/engineSignIn';
 const SupplyChainEngine = lazy(loadEngineFrame);
 import { ENGINE_PATH } from './lib/scmEngine';
-import { useApi } from './lib/useApi';
+import { useScmEngine } from './lib/useScmEngine';
 import { prefetchScreen } from './lib/routePrefetch';
 const UnitsPage = lazy(() => import('./pages/UnitsPage'));
 const AddUnitPage = lazy(() => import('./pages/units/AddUnitPage'));
@@ -168,7 +168,7 @@ function AppLayout() {
   const deepEngine = new URLSearchParams(location.search).get('engine');
   const enginePath = ENGINE_PATH[location.pathname] && deepEngine && deepEngine.startsWith('/') && !deepEngine.startsWith('//')
     ? deepEngine : ENGINE_PATH[location.pathname];
-  const engine = useApi<{ enabled: boolean }>('/supply-chain/engine');
+  const engine = useScmEngine();
   const viaEngine = !!enginePath && !!engine.data?.enabled;
   const lastEnginePath = useRef<string | null>(null);
   if (viaEngine) lastEnginePath.current = enginePath;
@@ -192,7 +192,7 @@ function AppLayout() {
       )}
       {closed ? <NoAccess />
         : viaEngine ? null
-        : enginePath && !engine.data && engine.loading ? <Fallback />
+        : enginePath && !engine.data && (engine.loading || engine.error) ? <Fallback />
         // Settings categories share one page, so an unsaved edit in one survives a visit to another.
         : <CrashScreen inline key={location.pathname.replace(/^\/system\/settings\/.*/, '/system/settings')}><Suspense fallback={<Fallback />}><PageShown /><Outlet /></Suspense></CrashScreen>}
     </AppShell>

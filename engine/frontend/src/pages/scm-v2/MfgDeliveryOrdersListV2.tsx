@@ -69,8 +69,6 @@ import { PullToRefresh } from "../../components/PullToRefresh";
 import { ListErrorPanel, SearchPendingPanel, SearchProgress } from "../../components/SearchProgress";
 import { SearchScopeHint } from "../../components/SearchScopeHint";
 import { useStaffLookup } from "../../hooks/useStaffLookup";
-import { useBranding } from "../../hooks/useBranding";
-import { shortCompanyName } from "../../lib/branding";
 import { useDebouncedSearchTerm, useSearchResultTransition } from "../../hooks/useServerSearch";
 import {
   useMfgDeliveryOrdersPaged,
@@ -818,7 +816,6 @@ export function MfgDeliveryOrdersListV2() {
   const askChoice = useChoice();
   // Active company (top-bar switcher) — the header subtitle reflects it so a
   // per-company list is never mislabelled as another company's (e.g. Houzs).
-  const branding = useBranding();
   // Finance-viewer gate (auth/me = isFinanceViewer). Finance columns below are
   // DECLARED only for a finance-viewer; the backend also omits their keys from
   // the payload for everyone else (canViewScmFinance).
@@ -1623,7 +1620,7 @@ export function MfgDeliveryOrdersListV2() {
         <PageHeader
           eyebrow="Sales"
           title="Delivery orders"
-          description={`Every ${shortCompanyName(branding.companyName)} delivery order — Loaded to Delivered. Click any row for the quick view; double-click to open the full page and edit.`}
+          dense
           primaryAction={
             canWriteDo ? (
               <div className="flex items-stretch gap-2">

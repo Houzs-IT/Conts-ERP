@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { color, radius } from '../theme';
 import { navFor, workspaceOf, WORKSPACE_LABEL, type BadgeKey, type NavGroup, type NavItem, type Workspace } from '../lib/navigation';
-import { useApi } from '../lib/useApi';
+import { useScmEngine } from '../lib/useScmEngine';
 import { useSession } from '../lib/session';
 import { useNavCounts } from '../lib/navBadges';
 import Icon, { toPascal } from './Icon';
@@ -101,7 +101,7 @@ type MenuSection = { key: string; label: string; rows: MenuRow[] };
  *  each of its screens is a row with its own icon. System pages live under Settings. */
 function MoreSheet({ path, navigate, onClose }: { path: string; navigate: (p: string) => void; onClose: () => void }) {
   const { user } = useSession();
-  const engine = useApi<{ enabled: boolean }>('/supply-chain/engine');
+  const engine = useScmEngine();
   const counts = useNavCounts(path);
   const [q, setQ] = useState('');
   useEffect(() => {

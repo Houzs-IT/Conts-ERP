@@ -2,7 +2,7 @@ import { type CSSProperties, useEffect, useMemo, useRef, useState, useSyncExtern
 import { flushSync } from 'react-dom';
 import { color, dcGlass, shell, radius, motion, text } from '../theme';
 import { entryPath, groupName, navFor, withoutOffItems, workspaceOf, WORKSPACE_LABEL, type BadgeKey, type NavGroup, type Workspace } from '../lib/navigation';
-import { useApi } from '../lib/useApi';
+import { useScmEngine } from '../lib/useScmEngine';
 import { useSession } from '../lib/session';
 import { confirmLeaving } from '../lib/useLeaveGuard';
 import { useNavCounts } from '../lib/navBadges';
@@ -161,7 +161,7 @@ export default function Sidebar({ path, navigate, open, onToggle }: Props) {
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
   const [profileOpen, setProfileOpen] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
-  const engine = useApi<{ enabled: boolean }>('/supply-chain/engine');
+  const engine = useScmEngine();
   const counts = useNavCounts(path);
   const approvalsOn = counts?.approvalsOn === true;
   // A phone-only screen stays out of the desktop menu; the phone menu reads the full list.

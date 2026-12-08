@@ -78,7 +78,7 @@ import { ListErrorPanel, SearchPendingPanel, SearchProgress } from "../../compon
 import { SearchScopeHint } from "../../components/SearchScopeHint";
 import { useStaffLookup } from "../../hooks/useStaffLookup";
 import { useBranding } from "../../hooks/useBranding";
-import { shortCompanyName, getBrandingCompanyCode } from "../../lib/branding";
+import { getBrandingCompanyCode } from "../../lib/branding";
 import { brandingLabel, isPlaceholderBrandText } from "../../vendor/shared/so-branding-label";
 import { soCanRaiseDo } from "../../vendor/shared/so-deliverable-states";
 import { useDebouncedSearchTerm, useSearchResultTransition } from "../../hooks/useServerSearch";
@@ -1966,8 +1966,12 @@ export function MfgSalesOrdersListV2() {
             Sales orders
           </h1>
           <div className="mt-0.5 text-[12.5px] text-ink-muted">
-            {total} order{total === 1 ? "" : "s"} ·{" "}
-            <span className="font-money">{fmtRm(stats.revenueSen)}</span>
+            {data === undefined ? "Loading…" : (
+              <>
+                {total} order{total === 1 ? "" : "s"} ·{" "}
+                <span className="font-money">{fmtRm(stats.revenueSen)}</span>
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -1985,7 +1989,7 @@ export function MfgSalesOrdersListV2() {
         <PageHeader
           eyebrow="Sales"
           title="Sales orders"
-          description={`Every ${shortCompanyName(branding.companyName)} sales order — Draft to Delivered. Click any row for the quick view; double-click to open the full page and edit.`}
+          dense
           primaryAction={
             <div className="flex items-stretch">
               <Button
@@ -2022,7 +2026,6 @@ export function MfgSalesOrdersListV2() {
               pending={statsPending} {...statsFail}
               label="Total Orders"
               value={total.toLocaleString("en-MY")}
-              subtitle="All matching orders"
               rail="bg-primary"
               active
             />
@@ -2030,14 +2033,14 @@ export function MfgSalesOrdersListV2() {
               pending={statsPending} {...statsFail}
               label="Revenue"
               value={fmtRm(stats.revenueSen)}
-              subtitle={stats.fullSet ? "All matching orders" : "Sum on this page"}
+              subtitle={stats.fullSet ? undefined : "Sum on this page"}
               rail="bg-accent"
             />
             <StatCard
               pending={statsPending} {...statsFail}
               label="Outstanding"
               value={fmtRm(stats.outstandingSen)}
-              subtitle={stats.fullSet ? "Balance due" : "Balance on this page"}
+              subtitle={stats.fullSet ? undefined : "Balance on this page"}
               tone="error"
               rail="bg-err"
             />
@@ -2045,7 +2048,7 @@ export function MfgSalesOrdersListV2() {
               pending={statsPending} {...statsFail}
               label="Paid"
               value={fmtRm(stats.paidSen)}
-              subtitle={stats.fullSet ? "Receipts to date" : "Receipts on this page"}
+              subtitle={stats.fullSet ? undefined : "Receipts on this page"}
               tone="success"
               rail="bg-synced"
             />
@@ -2095,12 +2098,14 @@ export function MfgSalesOrdersListV2() {
       <div className="md:hidden">
         {error ? (
           <ListErrorPanel message={(error as Error).message} />
+        ) : data === undefined ? (
+          <SearchPendingPanel label="Loading orders…" />
         ) : searchTransition.resultsAreStale ? (
           <SearchPendingPanel label={searchTransition.statusText} />
         ) : (
           <CardsGrid rows={rows} onOpen={(r) => setSelected(r)} />
         )}
-        {!searchTransition.resultsAreStale && <div className="pb-24">
+        {data !== undefined && !searchTransition.resultsAreStale && <div className="pb-24">
           <ListPager
             page={page}
             pageSize={pageSize}
