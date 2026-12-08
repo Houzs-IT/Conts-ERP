@@ -42,7 +42,7 @@ import { statusOf } from '../lib/status';
 import { cleanRowTone, type CleanRowTone } from '../lib/cleanRowTone';
 import { StatusBadge } from '../components/StatusBadge';
 import { ChoiceChips } from '../components/ChoiceChips';
-import { CLEAN_PAYERS, CLEAN_PAYER_LABEL, isCleanPayer, type CleanPayer } from '../lib/cleanPayer';
+import { CLEAN_PAYERS, CLEAN_PAYER_LABEL, isCleanPayer, payerEffect, payerLock, type CleanPayer } from '../lib/cleanPayer';
 import { KeyFacts } from '../components/KeyFacts';
 import { PhoneJobCard, PhoneJobList, PhoneStayTime } from '../components/ops/PhoneJobCard';
 import { CleanProof, stageCounts, stageOf } from '../components/ops/CleanProof';
@@ -1248,15 +1248,12 @@ function CleanAmount({ taskId, cost, external, done, kindName, onSaved }: {
     setPaying(true);
     try {
       const r = await api.patch<{ notice?: string | null }>(`/housekeeping/tasks/${taskId}`, { chargeTo });
-      const said = chargeTo === 'the_conts'
-        ? cost.charged ? "The charge stays on the unit's costs as a record, off the owner statement." : "When complete, it is recorded on the unit's costs, off the owner statement."
-        : cost.charged ? 'The owner statement deducts the charge before the share.' : 'When complete, it is charged to the unit for the owner statement.';
-      toast({ tone: r?.notice ? 'info' : 'success', title: `Paid by: ${CLEAN_PAYER_LABEL[chargeTo]}.`, body: r?.notice ?? said });
+      toast({ tone: r?.notice ? 'info' : 'success', title: `Paid by: ${CLEAN_PAYER_LABEL[chargeTo]}.`, body: r?.notice ?? payerEffect(chargeTo, cost.charged, done) });
       onSaved();
     } catch (e) { toast({ tone: 'critical', title: 'Not saved.', body: errorMessage(e, 'Try again in a moment.') }); }
     finally { setPaying(false); }
   }
-  const payerLocked = payer && (payer.fixed ?? (payer.mayChange ? null : 'Only people with Full Operations access can change who pays once the clean is charged.'));
+  const payerLocked = payer && payerLock(payer);
   return (
     <section className="rounded-control border border-solid border-line p-3 flex flex-col gap-1.5">
       <div className="flex items-baseline gap-2">
@@ -1653,7 +1650,7 @@ function HistoryView({ onTab }: { onTab: (t: Tab) => void }) {
   );
 }
 
-interface HistoryForm { team: string[]; kind: string; day: string; doneDay: string; doneTime: string }
+interface HistoryForm { team: string[]; kind: string; day: string; doneDay: string; doneTime: string; payer: CleanPayer | '' }
 
 /** Malaysian day and HH:MM of a stored time. */
 const mytParts = (iso: string | null) => {
@@ -1662,16 +1659,21 @@ const mytParts = (iso: string | null) => {
   return { day: d.slice(0, 10), time: d.slice(11, 16) };
 };
 
-/** History: corrects a cleaning job after the fact (who cleaned it, the type, the day, when it was finished), or opens
- *  its delete (`onDelete`, when the person may delete it). */
+/** History: corrects a cleaning job after the fact (who cleaned it, the type, the day, when it was finished, who pays),
+ *  or opens its delete (`onDelete`, when the person may delete it). Paid by (chew, 8 Dec 2026) is the clean's panel's
+ *  choice: saved with the rest, refused as the panel refuses it. */
 function HistoryEditModal({ row, onClose, onSaved, onDelete }: { row: HistoryRow; onClose: () => void; onSaved: () => void; onDelete?: () => void }) {
   const toast = useToast();
   const { data, error, reload } = useApi<Detail>(`/housekeeping/tasks/${row.id}`);
   const { cleaners } = useCleaners(true);
+  // Who pays, once migration 0455 is applied; an external job has no payer (its client pays).
+  const payer = data && !data.external && data.cost?.payer?.ready ? data.cost.payer : null;
+  const payerLocked = payer && payerLock(payer);
   const start = useMemo<HistoryForm | null>(() => {
     if (!data) return null;
     const done = mytParts(data.completedAt);
-    return { team: (data.cleaners ?? []).map(c => c.cleanerId).filter((x): x is string => !!x), kind: data.kind, day: data.day ?? row.date, doneDay: done.day, doneTime: done.time };
+    const paidBy = data.cost?.payer?.ready && isCleanPayer(data.cost.payer.chargeTo) ? data.cost.payer.chargeTo : '';
+    return { team: (data.cleaners ?? []).map(c => c.cleanerId).filter((x): x is string => !!x), kind: data.kind, day: data.day ?? row.date, doneDay: done.day, doneTime: done.time, payer: paidBy };
   }, [data, row.date]);
   const [form, setForm] = useState<HistoryForm | null>(null);
   useEffect(() => { if (start) setForm(start); }, [start]);
@@ -1694,6 +1696,7 @@ function HistoryEditModal({ row, onClose, onSaved, onDelete }: { row: HistoryRow
       if (!form.doneDay || !form.doneTime) { toast({ tone: 'critical', title: 'Pick the day and time it was finished.' }); return; }
       patch.completedAt = `${form.doneDay}T${form.doneTime}:00+08:00`;
     }
+    if (form.payer && form.payer !== start.payer) patch.chargeTo = form.payer;
     const teamChanged = form.team.join('|') !== start.team.join('|');
     if (!teamChanged && !Object.keys(patch).length) { onClose(); return; }
     setBusy(true);
@@ -1702,9 +1705,10 @@ function HistoryEditModal({ row, onClose, onSaved, onDelete }: { row: HistoryRow
         ? await api.patch<{ charge?: { was: number; now: number } | null; notice?: string | null }>(`/housekeeping/tasks/${row.id}`, patch) : null;
       if (teamChanged) await api.post(`/housekeeping/tasks/${row.id}/assign`, { cleanerIds: form.team, force: true });
       const repriced = res?.charge ? ` Charge ${rm(res.charge.was)} → ${rm(res.charge.now)}.` : '';
+      const said = `${repriced}${isCleanPayer(patch.chargeTo) ? ` Paid by: ${CLEAN_PAYER_LABEL[patch.chargeTo]}.` : ''}`;
       // A month whose Cleaning is locked keeps the old charge; the notice says where the difference goes.
-      toast(res?.notice ? { tone: 'info', title: 'Cleaning job updated.', body: `${unitLabel}.${repriced} ${res.notice}` }
-        : { tone: 'success', title: 'Cleaning job updated.', body: `${unitLabel}${repriced ? `.${repriced}` : ''}` });
+      toast(res?.notice ? { tone: 'info', title: 'Cleaning job updated.', body: `${unitLabel}.${said} ${res.notice}` }
+        : { tone: 'success', title: 'Cleaning job updated.', body: `${unitLabel}${said ? `.${said}` : ''}` });
       onSaved();
     } catch (e) {
       toast({ tone: 'critical', title: 'Not saved.', body: errorMessage(e, 'Try again in a moment.') });
@@ -1737,13 +1741,23 @@ function HistoryEditModal({ row, onClose, onSaved, onDelete }: { row: HistoryRow
               </div>
             </FormRow>
           )}
+          {payer && (payerLocked
+            ? <FormRow label="Paid by" hint={payerLocked}>
+                <span>{isCleanPayer(payer.chargeTo) ? CLEAN_PAYER_LABEL[payer.chargeTo] : payer.chargeTo}</span>
+              </FormRow>
+            : <ChoiceChips<CleanPayer> label="Paid by" value={form.payer} disabled={busy} onChange={p => set({ payer: p })}
+                options={CLEAN_PAYERS.map(p => ({ value: p, label: CLEAN_PAYER_LABEL[p] }))}
+                help={form.payer && form.payer !== start?.payer ? payerEffect(form.payer, !!data?.cost?.charged, finished) : undefined} />)}
           {asNew ? (
             <p className="m-0 text-meta text-warning">
               {charged != null ? `Charged to the unit at ${rm(charged)}. As ${KIND_NAME[form.kind] ?? 'this type'} it is charged ${rm(asNew.amount)}` : `As ${KIND_NAME[form.kind] ?? 'this type'} it is priced ${rm(asNew.amount)}`}
               {asNew.cleanerPay != null ? `, and the cleaner is paid ${rm(asNew.cleanerPay)}.` : '.'}
             </p>
           ) : charged != null && (
-            <p className="m-0 text-meta text-muted-ink">Charged to the unit at {rm(charged)}. A new type changes the charge and the cleaner's pay to that type's price; a new day does not.</p>
+            <p className="m-0 text-meta text-muted-ink">
+              {start?.payer === 'the_conts' ? `Recorded on the unit at ${rm(charged)}, paid by the company: not on the owner statement.` : `Charged to the unit at ${rm(charged)}.`}
+              {' '}A new type changes the charge and the cleaner's pay to that type's price; a new day does not.
+            </p>
           )}
         </div>
       )}

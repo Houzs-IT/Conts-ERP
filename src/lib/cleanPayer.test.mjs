@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { cleanBilled, isCleanPayer, payerOf, CLEAN_PAYERS, CLEAN_PAYER_LABEL } = await import('./cleanPayer.ts');
+const { cleanBilled, isCleanPayer, payerOf, payerEffect, payerLock, CLEAN_PAYERS, CLEAN_PAYER_LABEL } = await import('./cleanPayer.ts');
 
 const job = (o = {}) => ({ ownerCharge: null, companyCharge: false, jobPayer: null, jobAmount: null, listPrice: null, onUnit: true, ...o });
 
@@ -36,4 +36,23 @@ test('a clean not charged yet bills its own amount, else the list price', () => 
 
 test('an external job bills its client\'s price whatever is stored as payer', () => {
   assert.deepEqual(cleanBilled(job({ onUnit: false, jobAmount: 25000, jobPayer: 'the_conts' })), { billed: 25000, billedSource: 'charged' });
+});
+
+test('what choosing who pays does, before and after the clean is charged, as the panel and History say it', () => {
+  assert.equal(payerEffect('the_conts', true), "The charge stays on the unit's costs as a record, off the owner statement.");
+  assert.equal(payerEffect('the_conts', false), "When complete, it is recorded on the unit's costs, off the owner statement.");
+  assert.equal(payerEffect('owner', true), 'The owner statement deducts the charge before the share.');
+  assert.equal(payerEffect('owner', false), 'When complete, it is charged to the unit for the owner statement.');
+  // A finished clean not charged yet is charged later, from the unit's costs.
+  assert.equal(payerEffect('the_conts', false, true), "Once charged, it is recorded on the unit's costs, off the owner statement.");
+  assert.equal(payerEffect('owner', false, true), 'Once charged, the owner statement deducts the charge before the share.');
+  assert.equal(payerEffect('the_conts', true, true), "The charge stays on the unit's costs as a record, off the owner statement.");
+});
+
+test('who pays is locked by a final month or a charge with another payer, and once charged without Full Operations', () => {
+  assert.equal(payerLock({ fixed: null, mayChange: true }), null);
+  assert.equal(payerLock({ fixed: null, mayChange: false }), 'Only people with Full Operations access can change who pays once the clean is charged.');
+  const final = 'The owner statement for November 2026 is final, so who pays cannot change.';
+  assert.equal(payerLock({ fixed: final, mayChange: true }), final);
+  assert.equal(payerLock({ fixed: final, mayChange: false }), final);
 });
