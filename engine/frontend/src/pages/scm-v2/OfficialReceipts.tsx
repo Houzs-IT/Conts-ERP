@@ -89,7 +89,7 @@ const btn = (primary?: boolean, disabled?: boolean): React.CSSProperties => ({
   padding: '4px 10px',
   border: '1px solid var(--c-line, rgba(34,31,32,0.2))',
   borderRadius: 'var(--radius-sm, 6px)',
-  background: primary ? 'var(--c-ink)' : 'var(--c-cream, #ffffff)',
+  background: primary ? 'var(--c-ink)' : 'var(--c-cream)',
   color: primary ? 'var(--c-cream)' : 'var(--c-ink)',
   fontSize: 'var(--fs-13)',
   cursor: disabled ? 'not-allowed' : 'pointer',

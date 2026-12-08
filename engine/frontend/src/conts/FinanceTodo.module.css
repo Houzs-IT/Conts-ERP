@@ -105,10 +105,10 @@
   justify-self: end; height: 30px; display: inline-flex; align-items: center; gap: 3px; padding: 0 7px 0 12px;
   border-radius: 6px; font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap; text-decoration: none;
 }
-.actionPrimary { border: 1px solid rgba(22, 105, 95, 0.3); background: var(--fin-petrol-soft, rgba(22, 105, 95, 0.1)); color: var(--fin-petrol-ink, var(--c-burnt, #0c3f39)); }
+.actionPrimary { border: 1px solid rgba(22, 105, 95, 0.3); background: var(--fin-petrol-soft, rgba(22, 105, 95, 0.1)); color: var(--fin-petrol-ink, var(--c-burnt)); }
 .actionPrimary:hover { background: rgba(22, 105, 95, 0.16); }
-.actionSecondary { border: 1px solid var(--fin-line, var(--line, rgba(34, 31, 32, 0.12))); background: var(--fin-surface, var(--bg, #ffffff)); color: var(--fin-text, var(--fg-muted, #767b6e)); }
-.actionSecondary:hover { background: var(--fin-head, var(--c-paper, #f4f6f3)); }
+.actionSecondary { border: 1px solid var(--fin-line, var(--line, rgba(34, 31, 32, 0.12))); background: var(--fin-surface, var(--bg)); color: var(--fin-text, var(--fg-muted)); }
+.actionSecondary:hover { background: var(--fin-head, var(--c-paper)); }
 @media (max-width: 639px) { .action { height: 44px; } .checkRow { min-height: 44px; } .checkReview { height: 44px; } }
 
 .pill {

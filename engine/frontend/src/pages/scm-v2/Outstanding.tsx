@@ -209,7 +209,7 @@ const FilterChip = ({ label, active, onClick }: { label: string; active: boolean
       padding: '4px 12px',
       border: '1px solid var(--c-line, rgba(34,31,32,0.12))',
       borderRadius: 'var(--radius-pill)',
-      background: active ? 'var(--c-orange)' : 'var(--c-cream, #ffffff)',
+      background: active ? 'var(--c-orange)' : 'var(--c-cream)',
       color: active ? 'var(--c-cream)' : 'var(--c-ink)',
       fontSize: 'var(--fs-13)',
       cursor: 'pointer',
