@@ -171,7 +171,10 @@ export function yearlyFor(month: string, startsOn: string | null, endsOn: string
 /** The split a unit is on. Its contract when it has one; else the unit's own split (Unit资料 rows with no contract
  *  start date have no contract record); else the organisation's default fee. */
 export function termsFor(u: UnitRow, defaultFeePct: number): Terms {
-  const miscCharges = Number(u.contract_misc ?? 0) === 1 || Number(u.unit_misc ?? 0) === 1;
+  // Misc is charged as the contract tab shows it: the contract's "Deduct miscellaneous charges" box when the unit has a
+  // contract, else the unit's own setting. The unit's setting (from the HostPlatform import) no longer overrides a
+  // contract whose box is clear: A-35-03A was charged RM 96.67 for November 2026 with its box clear (chew, 8 Dec 2026).
+  const miscCharges = u.contract_id ? Number(u.contract_misc ?? 0) === 1 : Number(u.unit_misc ?? 0) === 1;
   const base = { activeFrom: u.starts_on, activeTo: u.ends_on, guaranteeFrom: u.guarantee_starts_on, guaranteeTo: u.guarantee_ends_on, miscCharges,
     notRenewed: Number(u.not_renewed ?? 0) === 1 && !!u.ends_on };
   if (u.contract_id) {
