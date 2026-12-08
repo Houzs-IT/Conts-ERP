@@ -1,3 +1,13 @@
+-- APPLIED to production on 8 Dec 2026 (21:54 Malaysian time) as migration 0453 (migrate-production.yml,
+-- --only=0453, the dry run first), after #1627 was merged. Kept here, not in migrations-pg: a one-off change of
+-- production rows; public.pos_migrations keeps its row. The run ended green ("Applied 1."). It said:
+-- "0453: 16 Basic cleans of D-15-05 and D-45-12 (1 Nov to 6 Dec 2026) re-priced RM 110.00 -> RM 100.00: November
+-- cleaning - RM 70.00 a unit, December - RM 10.00 a unit".
+-- Checked after (read only): the 16 charges are RM 100.00 each, charged to the owner, each in its own month (for each
+-- unit 7 in November 2026, RM 700.00, and 1 in December 2026, RM 100.00); their jobs' amounts are RM 100.00 and the
+-- cleaners' pay is unchanged at RM 85.00. 16 history lines ("Data fix 0453", expense.update).
+-- Live: the Unit report for November 2026 shows cleaning RM 700.00 for SKYLINE-D1505 (26 nights) and for
+-- SKYLINE-D4512 (27 nights).
 -- 0453_clean_price_d1505_d4512_rm100: the Basic cleans of SKYLINE D-15-05 and D-45-12 from 1 Nov 2026 were charged to
 -- their owners at RM 110.00 each; they are RM 100.00. The owner workbook charged both units RM 100.00 a clean in
 -- October 2026 (wb-cleanexp-skyline-d1505-* and the D-45-12 lines), but the unit price table still said RM 110.00, so
