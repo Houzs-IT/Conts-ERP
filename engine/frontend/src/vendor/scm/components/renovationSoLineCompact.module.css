@@ -89,6 +89,19 @@
   color: var(--fg-muted);
 }
 
+:global(html[data-beta-skin="night"]) .row > :nth-child(2) > button,
+:global(html[data-beta-skin="night"]) .row > :nth-child(7),
+:global(html[data-beta-skin="night"]) .row > :nth-child(8) {
+  background: var(--input-bg);
+  border-color: var(--input-border);
+}
+
+:global(html[data-beta-skin="night"]) .row > :nth-child(7):has(input:disabled),
+:global(html[data-beta-skin="night"]) .row > :nth-child(8):has(input:disabled) {
+  background: var(--input-bg-locked);
+  border-color: var(--input-border-locked);
+}
+
 .head > :nth-child(n + 2):nth-child(-n + 8) { padding-inline: 8px; }
 
 .right { text-align: right; }
@@ -200,18 +213,20 @@
 @container (max-width: 939px) {
   .head { display: none; }
   .row {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(12, minmax(0, 1fr));
     grid-template-areas:
-      "no    item   item   item   item   act"
-      "rem   rem    rem    rem    rem    rem"
-      "qtyL  qtyL   priceL priceL discL  discL"
-      "qty   qty    price  price  disc   disc"
-      "procL procL  procL  delL   delL   delL"
-      "proc  proc   proc   del    del    del"
-      "photo photo  amt    amt    amt    amt";
+      "no    no    item   item   item   item   item   item   item   act    act    act"
+      "rem   rem   rem    rem    rem    rem    rem    rem    rem    rem    rem    rem"
+      "qtyL  qtyL  qtyL   priceL priceL priceL priceL discL  discL  discL  discL  discL"
+      "qty   qty   qty    price  price  price  price  disc   disc   disc   disc   disc"
+      "procL procL procL  procL  procL  procL  delL   delL   delL   delL   delL   delL"
+      "proc  proc  proc   proc   proc   proc   del    del    del    del    del    del"
+      "photo photo photo  amt    amt    amt    amt    amt    amt    amt    amt    amt";
     row-gap: 4px;
   }
-  .row > :nth-child(1) { grid-area: no; }
+  .lines [data-room-row] { position: relative; }
+  .lines [data-room-row] > :first-child { position: absolute; top: 8px; left: 0; z-index: 1; }
+  .row > :nth-child(1) { grid-area: no; justify-self: end; }
   .row > :nth-child(2) { grid-area: item; }
   .row > :nth-child(3) { grid-area: rem; }
   .row > :nth-child(4) { grid-area: qty; }

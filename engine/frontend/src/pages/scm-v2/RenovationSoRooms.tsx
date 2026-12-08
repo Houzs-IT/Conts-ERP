@@ -317,8 +317,8 @@ export function RenovationSoRooms({ rooms, onRoomsChange, rows, onRowRoom, onRow
           const p = roomParts(g, i);
           return (
             <section key={g.room} aria-label={g.room} className={card.section}>
-              <header className={card.header}>
-                <h2 className={cn(card.title, 'min-w-0 flex-1')}>{p.name}</h2>
+              <header className={cn(card.header, 'flex-wrap gap-y-1')}>
+                <h2 className={cn(card.title, 'min-w-0 flex-1 basis-36')}>{p.name}</h2>
                 <div className="flex flex-none items-center gap-1">{p.controls}</div>
               </header>
               <div className={card.body}>{p.lines}</div>
