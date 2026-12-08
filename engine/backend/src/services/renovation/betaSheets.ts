@@ -11,7 +11,7 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 export const SHEETS_MAX = 100;
 
 export interface SheetInput { name: string; key: string; fileName: string; contentType: string; size: number }
-export interface SheetSetInput { submittedOn: string; personIds: number[]; note: string | null; sheets: SheetInput[] }
+export interface SheetSetInput { submittedOn: string; personIds: number[]; note: string | null; sheets: SheetInput[]; startsSet: boolean }
 
 /** The R2 key a sheet upload of this project gets; a sheet in a version must be one of these. */
 export const sheetKeyPrefix = (projectId: number): string => `renovation/${projectId}/sheet-`;
@@ -55,7 +55,7 @@ export function cleanSheetSet(b: Record<string, unknown>, projectId: number, tod
     const fileName = String(s.fileName ?? "").trim().slice(0, 200) || name;
     sheets.push({ name, key, fileName, contentType, size });
   }
-  return { ok: true, value: { submittedOn, personIds, note, sheets } };
+  return { ok: true, value: { submittedOn, personIds, note, sheets, startsSet: b.startsSet === true } };
 }
 
 /** What a 2D version holding sheets is called in lists: the first set, or the sheets that changed. */

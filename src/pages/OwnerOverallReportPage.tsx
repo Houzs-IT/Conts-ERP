@@ -20,6 +20,7 @@ import { useConfirm } from '../components/ConfirmDialog';
 import { overallFigures, overallTotals, occupancyLabel, reportWords, GROUP_NAME, REPORT_GROUPS, type OverallInput, type OverallTotals, type ReportGroup, type ReportItems } from '../lib/ownerOverall';
 import { GainLoss, LEVELS, OwnerOverallDetail, money, unitStatus, type Level, type ReportRow } from './OwnerOverallDetail';
 import { STAGES, STAGE_LABEL, type Stage } from '../lib/lockStages';
+import { PickBox, useBulkPick } from './bulkPaymentPick';
 import { ColumnButtons, FinalCell, LockCell, LockIcon, STAGE_OF, cellTone, useReportLocks, type CellState, type LockMay, type OwnerFinal } from './ownerReportLocks';
 
 /** /portfolio/owner-report — the overall owner report (the owner workbook's overall report sheet) for one month: every
@@ -198,6 +199,11 @@ export default function OwnerOverallReportPage() {
     return { min: Math.min(...vs), max: Math.max(...vs) };
   }, [all, rangeKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Export Bulk Payment: tick boxes beside the units while it is on (bulkPaymentPick.tsx); a new month starts again.
+  const pick = useBulkPick(month, all);
+  const stopPick = pick.stop;
+  useEffect(() => { stopPick(); }, [month]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
     const list = all.filter(r => (contract === 'all' || r.group === contract)
@@ -345,7 +351,7 @@ export default function OwnerOverallReportPage() {
   const chips: ReportGroup[] = REPORT_GROUPS.filter(g => g === 'RTR' || present.some(p => p.group === g));
   const detail = row && (
     <OwnerOverallDetail row={row} all={all} level={level} onLevel={setLevel} onClose={() => setSelected(null)}
-      onStep={step} position={at + 1} total={order.length} />
+      onStep={step} position={at + 1} total={order.length} mayMove={!!data?.may?.lock?.income} onChanged={reload} />
   );
   const panel = wide && !!detail;
   useLayoutEffect(() => {
@@ -376,17 +382,20 @@ export default function OwnerOverallReportPage() {
             {g.rows.map(r => {
               const st = unitStatus(r);
               return (
-                <button key={r.unitId} type="button" data-unit-row={r.unitId} onClick={() => setSelected(r.unitId)}
+                <button key={r.unitId} type="button" data-unit-row={r.unitId} aria-pressed={pick.picking ? pick.ticked.has(r.unitId) : undefined}
+                  onClick={() => (pick.picking ? pick.toggle([r.unitId], !pick.ticked.has(r.unitId)) : setSelected(r.unitId))}
                   className={cx('w-full min-h-[64px] flex flex-col gap-1 px-4 py-2.5 text-left font-sans bg-card border-0 [border-top:1px_solid_var(--color-line-soft)] cursor-pointer', r.unitId === selected && 'shadow-[inset_3px_0_0_var(--color-gold)]')}>
                   <span className="flex items-baseline justify-between gap-3 w-full min-w-0">
                     <span className="flex items-center gap-2 min-w-0">
                       <span aria-hidden className={cx('h-1.5 w-1.5 shrink-0 rounded-full self-center', st.tone === 'success' ? 'bg-success-line' : st.tone === 'critical' ? 'bg-danger-line' : 'bg-neutral-line')} />
+                      {pick.picking && <span aria-hidden className={cx('inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] border border-solid', pick.ticked.has(r.unitId) ? 'border-ink bg-ink text-card' : 'border-line-strong', !pick.ready(r.unitId) && 'opacity-40')}>{pick.ticked.has(r.unitId) && <Icon name="Check" size="sm" />}</span>}
                       <b className="text-copy font-semibold text-ink truncate">{r.code}</b>
                       <span className="text-meta text-muted-ink truncate">{buildingName(r.building)}</span>
                     </span>
                     <b className="text-copy text-ink tabular-nums whitespace-nowrap">{rm(r.payout)}</b>
                   </span>
                   <span className="text-meta text-muted-ink tabular-nums truncate w-full">{line(r)}</span>
+                  {pick.picking && pick.loaded && pick.problem(r.unitId) && <span className="text-meta text-danger truncate w-full">{pick.problem(r.unitId)}</span>}
                   {showClose && (() => {
                     // A phone shows how many of the unit's categories are locked; locking is done on a wider screen.
                     const listed = r.steps ?? [], done = listed.filter(s => lockWord(r, s) === 'Locked').length;
@@ -414,7 +423,11 @@ export default function OwnerOverallReportPage() {
       <thead className="sticky top-0 z-[3]">
         <tr>
           <th scope="col" rowSpan={2} aria-sort={ariaSort('code')}
-            className={cx(CELL, UNIT_EDGE, 'z-[4] bg-muted text-left align-bottom [border-bottom:1px_solid_var(--color-line)]')}>{sortButton('code', 'Unit')}</th>
+            className={cx(CELL, UNIT_EDGE, 'z-[4] bg-muted text-left align-bottom [border-bottom:1px_solid_var(--color-line)]')}>
+            {pick.picking
+              ? <span className="flex items-center gap-2"><PickBox ids={filtered.map(r => r.unitId)} pick={pick} label="Tick every unit shown" />{sortButton('code', 'Unit')}</span>
+              : sortButton('code', 'Unit')}
+          </th>
           {bands.map((b, i) => (
             <th key={b.group} scope="colgroup" colSpan={b.span}
               className={cx('px-3 pt-2 pb-1 bg-muted text-center text-caption font-semibold uppercase tracking-[0.09em] [border-bottom:1px_solid_var(--color-line-soft)]', GROUP_TONE[b.group] ?? 'text-muted-ink', i > 0 && DIVIDER)}>
@@ -454,7 +467,8 @@ export default function OwnerOverallReportPage() {
           <Fragment key={g.group}>
             <tr>
               <td colSpan={cols.length + 1 + (showClose ? 1 : 0)} className={cx('px-3 py-1.5 bg-sunken', gi > 0 && '[border-top:1px_solid_var(--color-line)]')}>
-                <span className="sticky left-3 text-caption font-semibold uppercase tracking-[0.09em] text-muted-ink">
+                <span className="sticky left-3 inline-flex items-center gap-2 text-caption font-semibold uppercase tracking-[0.09em] text-muted-ink">
+                  {pick.picking && <PickBox ids={g.rows.map(r => r.unitId)} pick={pick} label={`Tick every ${GROUP_NAME[g.group]} unit`} />}
                   {GROUP_NAME[g.group]}<span className="ml-2 normal-case tracking-normal font-normal">{plural(g.rows.length, 'unit')}</span>
                 </span>
               </td>
@@ -467,11 +481,13 @@ export default function OwnerOverallReportPage() {
                   onClick={() => setSelected(r.unitId)} onKeyDown={e => { if (e.key === 'Enter' && e.target === e.currentTarget) setSelected(r.unitId); }}>
                   <td className={cx(CELL, UNIT_EDGE, bg, '[border-top:1px_solid_var(--color-line-soft)] max-sm:whitespace-normal', on && 'shadow-[inset_3px_0_0_var(--color-gold)]', FOCUS_FIRST)}>
                     {/* A phone wraps the code at its hyphen (CONTINEW- / B1703A) so the Unit column stays narrow. */}
-                    <span className="flex items-center gap-2 min-w-0 max-sm:max-w-[92px] sm:max-w-[200px]">
+                    <span className={cx('flex items-center gap-2 min-w-0 max-sm:max-w-[92px]', pick.picking ? 'sm:max-w-[240px]' : 'sm:max-w-[200px]')}>
+                      {pick.picking && <PickBox ids={[r.unitId]} pick={pick} label={`Pay ${r.code}`} />}
                       <span aria-hidden className={cx('h-1.5 w-1.5 shrink-0 rounded-full', st.tone === 'success' ? 'bg-success-line' : st.tone === 'critical' ? 'bg-danger-line' : 'bg-neutral-line')} />
                       <span className="flex flex-col min-w-0" title={`${r.code} · ${buildingName(r.building)}`}>
                         <span className="font-semibold sm:truncate leading-tight">{r.code}</span>
                         <span className="max-sm:hidden text-meta text-muted-ink truncate leading-tight">{buildingName(r.building)}{r.contractCode ? ` · ${r.contractCode}` : ''}</span>
+                        {pick.picking && pick.loaded && pick.problem(r.unitId) && <span className="text-meta text-danger truncate leading-tight" title={pick.problem(r.unitId) ?? undefined}>{pick.problem(r.unitId)}</span>}
                       </span>
                     </span>
                   </td>
@@ -523,6 +539,9 @@ export default function OwnerOverallReportPage() {
           <span className="block text-meta">{words.result} = {words.net} − owner base (the fixed rent, or the higher of O1 and GRR), before O2{hasLate ? ', plus late changes: the company’s share of changes to an earlier, locked month' : ''}</span>
         </> : 'Every unit\'s month, as on the owner statements'}
         actions={<>
+          <Button variant={pick.picking ? 'primary' : 'secondary'} icon={<Icon name="Banknote" size="sm" />} onClick={() => (pick.picking ? pick.stop() : void pick.start())}
+            aria-pressed={pick.picking} title="Tick units beside the table, then download the bank's bulk payment file of their owner payouts."
+            disabled={!all.length} disabledReason="No units this month.">Export Bulk Payment</Button>
           <Button variant="secondary" icon={<Icon name="Download" size="sm" />} onClick={exportExcel}
             title="The units shown, with these filters and this sort, every column, and the totals."
             disabled={!filtered.length} disabledReason="No units to export for this month and these filters.">Export</Button>
@@ -575,6 +594,8 @@ export default function OwnerOverallReportPage() {
         </>}
         count={<span className="tabular-nums">Showing {count(filtered.length)} of {count(all.length)} · {monthLabel(month, { long: true })}</span>}
       />
+
+      {pick.bar}
 
       {notYet && (
         <p className="m-0 flex items-start gap-2 text-meta text-muted-ink">

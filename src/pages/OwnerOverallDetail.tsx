@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useState, type KeyboardEvent, type ReactNode } from 'react';
 import { cx } from '../lib/design-tokens';
 import { amount, percent, plural, buildingName, personName, dateShort, rm } from '../lib/format';
 import { StatusBadge } from '../components/StatusBadge';
@@ -6,8 +6,9 @@ import { Segmented } from '../components/Metric';
 import { CloseButton } from '../components/CloseButton';
 import { Button } from '../components/Button';
 import Icon from '../components/Icon';
-import { overallTotals, occupancyLabel, reportWords, stayCalc, GROUP_NAME, OWNER_BASE_NAME, type OverallFigures, type ReportGroup, type ReportItem, type ReportItems } from '../lib/ownerOverall';
+import { overallTotals, occupancyLabel, reportWords, stayCalc, movedText, movedCalc, GROUP_NAME, OWNER_BASE_NAME, type OverallFigures, type ReportGroup, type ReportItem, type ReportItems } from '../lib/ownerOverall';
 import type { Stage } from '../lib/lockStages';
+import { StayMoveDialog } from './StayMoveDialog';
 
 /** The overall owner report's unit drawer: L1 breakdown, L2 full detail. Every figure comes from
  *  ownerOverall.ts; this file only lays them out. */
@@ -79,20 +80,27 @@ function OpenHead({ label, note, count, value, tone, open, onToggle }: {
 }
 
 /** What is in an amount, each with its day (a stay's check-in to check-out), as the row adds them up. A stay the month
- *  cuts says under it what its part is worked out from ("RM 414.57 × 1/3 nights"). */
-function ItemList({ items, signedAmounts }: { items: ReportItem[]; signedAmounts?: boolean }) {
+ *  cuts says under it what its part is worked out from ("RM 414.57 × 1/3 nights"); a stay whose guest moved to another
+ *  unit, where they moved and this unit's share ("Moved to C-20-08 on 10/11 · RM 1,943.04 × 4/12 nights = RM 647.68").
+ *  `onOpen`: a stay opens on double-click (or Enter) to move its income to the unit its guest moved to (chew, 8 Dec 2026). */
+function ItemList({ items, signedAmounts, onOpen }: { items: ReportItem[]; signedAmounts?: boolean; onOpen?: (x: ReportItem) => void }) {
   return (
     <ul className="m-0 mt-1.5 flex list-none flex-col gap-1 py-0 pr-0 pl-3 text-meta [border-left:2px_solid_var(--color-line-soft)]">
-      {items.map((x, i) => (
-        <li key={i} className="flex items-baseline justify-between gap-3">
-          <span className="min-w-0 text-muted-ink">
-            {x.on && <span className="tabular-nums text-faint">{x.to ? `${dateShort(x.on)} – ${dateShort(x.to)}` : dateShort(x.on)} · </span>}
-            {x.label}{x.note && <span className="text-faint"> · {x.note}</span>}
-            {!!x.pieces?.length && <span className="block tabular-nums text-faint">{stayCalc(x.pieces, rm)}</span>}
-          </span>
-          <span className="tabular-nums whitespace-nowrap text-ink">{signedAmounts ? signed(x.amount) : money(x.amount)}</span>
-        </li>
-      ))}
+      {items.map((x, i) => {
+        const open = onOpen && x.stayId ? () => onOpen(x) : undefined;
+        return (
+          <li key={i} className={cx('flex items-baseline justify-between gap-3', open && '-mx-1 cursor-pointer select-none rounded-[4px] px-1 hover:bg-muted focus-visible:bg-muted')}
+            {...(open ? { tabIndex: 0, title: 'Double-click if the guest moved to another unit', onDoubleClick: open, onKeyDown: (e: KeyboardEvent) => { if (e.key === 'Enter') open(); } } : {})}>
+            <span className="min-w-0 text-muted-ink">
+              {x.on && <span className="tabular-nums text-faint">{x.to ? `${dateShort(x.on)} – ${dateShort(x.to)}` : dateShort(x.on)} · </span>}
+              {x.label}{x.note && <span className="text-faint"> · {x.note}</span>}
+              {x.moved && <span className="block tabular-nums text-warning">{movedText(x.moved, dateShort)} · {movedCalc(x.moved, rm)}</span>}
+              {!!x.pieces?.length && <span className="block tabular-nums text-faint">{stayCalc(x.pieces, rm)}</span>}
+            </span>
+            <span className="tabular-nums whitespace-nowrap text-ink">{signedAmounts ? signed(x.amount) : money(x.amount)}</span>
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -124,14 +132,18 @@ function Tile({ label, value, tone }: { label: string; value: string; tone?: str
 
 const avg = (rows: ReportRow[], pick: (r: ReportRow) => number) => (rows.length ? rows.reduce((n, r) => n + pick(r), 0) / rows.length : 0);
 
-export function OwnerOverallDetail({ row, all, level, onLevel, onClose, onStep, position, total }: {
+export function OwnerOverallDetail({ row, all, level, onLevel, onClose, onStep, position, total, mayMove, onChanged }: {
   row: ReportRow; all: ReportRow[]; level: Level; onLevel: (l: Level) => void; onClose: () => void;
   onStep: (by: -1 | 1) => void; position: number; total: number;
+  /** Whether this person may move a stay's income to another unit (who may lock Revenue), and what to do after. */
+  mayMove?: boolean; onChanged?: () => void;
 }) {
   const r = row, lt = r.contract === 'LT', st = unitStatus(r), w = reportWords(r.group);
   // The lines opened to list what is in them; they stay open from unit to unit (Previous, Next).
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   const toggle = (key: string) => () => setOpen(o => { const n = new Set(o); if (n.has(key)) n.delete(key); else n.add(key); return n; });
+  // The stay opened to move its income to another unit (Move to another unit).
+  const [moving, setMoving] = useState<string | null>(null);
   const it = r.items;
   const bills = it ? [...it.electricity, ...it.water, ...it.internet, ...it.sewerage].sort((a, b) => (a.on ?? '').localeCompare(b.on ?? '')) : [];
   // Full detail splits utilities into its bills.
@@ -211,7 +223,7 @@ export function OwnerOverallDetail({ row, all, level, onLevel, onClose, onStep, 
           <div className="py-1.5">
             <OpenHead label={w.income} count={countOf(income, income.every(x => x.to) ? 'stay' : 'item')} value={r.revenue ? money(r.revenue) : '—'}
               tone={r.revenue ? undefined : 'text-faint'} open={open.has('income')} onToggle={income.length ? toggle('income') : undefined} />
-            {open.has('income') && income.length > 0 && <ItemList items={income} />}
+            {open.has('income') && income.length > 0 && <ItemList items={income} onOpen={mayMove ? x => setMoving(x.stayId ?? null) : undefined} />}
           </div>
           <Line label={w.net} value={money(r.gp)} tone={r.gp < 0 ? 'text-danger' : undefined} />
           {r.late !== 0 && (
@@ -310,6 +322,7 @@ export function OwnerOverallDetail({ row, all, level, onLevel, onClose, onStep, 
         )}
       </div>
 
+      {moving && <StayMoveDialog stayId={moving} onClose={() => setMoving(null)} onDone={() => { setMoving(null); onChanged?.(); }} />}
       <footer className="flex items-center justify-between gap-2 px-5 py-3 [border-top:1px_solid_var(--color-line)]">
         <Button variant="secondary" size="sm" icon={<Icon name="ArrowUp" size="sm" />} disabled={position <= 1} onClick={() => onStep(-1)}>Previous</Button>
         <span className="text-meta text-muted-ink tabular-nums">{position} / {total}</span>

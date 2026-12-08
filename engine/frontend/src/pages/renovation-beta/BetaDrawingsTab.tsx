@@ -129,7 +129,7 @@ export function BetaDrawingsTab(p: BetaTabProps): ReactElement {
       {editing?.type === "send" && <SendDialog p={p} editing={editing} onClose={() => setEditing(null)} />}
       {editing?.type === "approve" && <ApproveDialog p={p} editing={editing} onClose={() => setEditing(null)} />}
       {viewing && <FileDialog projectId={p.projectId} file={viewing} onClose={() => setViewing(null)} />}
-      {uploading && <BetaUploadDialog p={p} dialog={uploading} sheets={sheets} onClose={() => setUploading(null)} onSaved={uploaded} />}
+      {uploading && <BetaUploadDialog p={p} dialog={uploading} sheets={sheets} canStartSet={sheetsQ.data?.canStartSet ?? false} onClose={() => setUploading(null)} onSaved={uploaded} />}
     </>
   );
 }

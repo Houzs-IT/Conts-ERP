@@ -11,6 +11,7 @@ import { applyMove, isRefusal, movesFor, enteredOn, mytDay, dayLabel, type State
 import { documentsFor, invoiceRefusal } from '../../_lib/guestDocuments';
 import { pendingFor } from '../../_lib/approvals';
 import { passKeyFor } from '../../_lib/passKeyJobs';
+import { unitMoveNote } from '../../_lib/unitMoves';
 
 /** Per-booking money columns added by migration 0052. Read only where they exist, so this works before and after it. */
 const OPTIONAL_MONEY = {
@@ -54,6 +55,8 @@ function describe(a: { action: string; actor_label: string; before_state: string
     case 'reservation.create': return { label: 'Reservation created', actor: a.actor_label };
     case 'reservation.block': return { label: after.channel === 'owner_stay' ? 'Owner stay created' : 'Block created', detail: after.reason ? `Note: ${after.reason}` : undefined, actor: a.actor_label };
     case 'reservation.duplicate': return { label: 'Created as a copy of another reservation', actor: a.actor_label };
+    // A data fix that makes a reservation an owner stay (0450i): the owner's own stay sent as a direct reservation.
+    case 'reservation.channel': return { label: after.channel === 'owner_stay' ? 'Marked as owner stay' : `Channel changed to ${CHANNEL_LABEL[after.channel] ?? after.channel}`, detail: after.reason || undefined, actor: a.actor_label };
     case 'reservation.status':
     case 'reservation.cancel': {
       const to = STATE_LABEL[after.state] ?? after.state;
@@ -186,6 +189,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
     notes: row.notes ?? null,
     staffNotes: hasStaffNotes ? row.staff_notes ?? null : null,
     passKey: await passKeyFor(env, id),
+    // The guest moved to another unit part-way (Unit report): each unit's owner is credited with their own nights.
+    unitMove: demo ? null : await unitMoveNote(env, id),
     money,
     ledger: ledger({ ...money, channel: row.channel, state: row.state, nights: n.nights, fromWorkbook }, payments, CHANNEL_LABEL[row.channel] ?? row.channel),
     timeline,

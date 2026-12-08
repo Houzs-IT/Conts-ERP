@@ -6,6 +6,7 @@ import { rentalOnly } from '../../_lib/unitPurpose';
 import { requireSession, isFieldRole } from '../../_lib/auth';
 import { accessFor, canManage, refusalFor } from '../../_lib/access';
 import { demoOn, tablesFor, sourceSql, sampleOf } from '../../_lib/demo';
+import { movesReadyIn, reservationParts, partMoney } from '../../_lib/unitMoves';
 
 /** A unit counts as on a booking site if it had a booking from it within this many days. */
 const CHANNEL_LOOKBACK_DAYS = 180;
@@ -77,11 +78,17 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
 
   // `to` is the last night shown, so a stay that starts on it is on the board too (it was left out: the last day
   // looked free, e.g. an owner stay checking in on 30 Dec in a 1–30 Dec view).
+  // A guest who moved to another unit part-way (Unit report, unitMoves.ts) shows on each unit for its own nights
+  // (chew, 8 Dec 2026). Demo mode's sample tables have no moves.
+  const parts = reservationParts(['id', 'channel', 'state', 'gross_booking_value', 'channel_fee', 'external_ref', 'notes', 'block_reason', 'guest_id',
+    ...(demo ? ['demo_source'] : [])], !demo && await movesReadyIn(env), t.reservations);
   const blocks = await all<any>(env, `
     SELECT r.id, r.unit_id, r.channel, r.state, r.check_in, r.check_out, r.gross_booking_value, r.channel_fee,
-           r.external_ref, r.notes, r.block_reason, COALESCE(g.full_name, '') AS guest_name, ${sourceSql(demo, 'r')} AS demo_source
-    FROM ${t.reservations} r
+           r.external_ref, r.notes, r.block_reason, COALESCE(g.full_name, '') AS guest_name, ${sourceSql(demo, 'r')} AS demo_source,
+           r.stay_in, r.stay_out, r.moved_on, r.moved_side, op.name AS moved_building, COALESCE(NULLIF(ou.unit_code, ''), ou.unit_number) AS moved_unit
+    FROM ${parts} r
     LEFT JOIN ${t.guests} g ON g.id = r.guest_id
+    LEFT JOIN units ou ON ou.id = r.moved_other LEFT JOIN properties op ON op.id = ou.property_id
     WHERE r.check_out > ? AND r.check_in <= ? AND r.state NOT IN ('cancelled', 'no_show')${scoped('r.unit_id')}
     ORDER BY r.check_in`, from, to, ...scopeArgs);
 
@@ -140,14 +147,21 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     rates: Object.fromEntries(rates.map(r => [`${r.unit_id}:${r.channel}:${r.rate_date}`, Number(r.rate)])),
     // Nights with a minimum stay above one or closed for sale, keyed "unitId:date".
     restrictions: Object.fromEntries(restr.map(r => [`${r.unit_id}:${r.rate_date}`, { minStay: r.min_stay ?? 1, stopSell: !!r.stop_sell }])),
-    blocks: blocks.map(b => ({
-      id: b.id, ...(sampleOf(b.demo_source) ? { sample: sampleOf(b.demo_source) } : {}), unitId: b.unit_id, channel: b.channel, state: b.state,
-      guestName: b.guest_name || (b.channel === 'maintenance_block' ? (b.notes ?? 'Blocked') : ''),
-      checkIn: b.check_in, checkOut: b.check_out,
-      grossBookingValue: Number(b.gross_booking_value), channelFee: Number(b.channel_fee ?? 0), ref: b.external_ref,
-      // The note is already the block's name when there is no guest; sending it twice doubles the payload.
-      reason: b.guest_name || b.channel !== 'maintenance_block' ? b.notes : null,
-      blockReason: b.block_reason ?? null,
-    })),
+    blocks: blocks.map(b => {
+      const gross = Number(b.gross_booking_value), fee = Number(b.channel_fee ?? 0);
+      // A moved guest's bar is this unit's nights and their share of the host payout; `moved` keeps the whole reservation.
+      const part = b.moved_side ? partMoney(gross, fee, { side: b.moved_side, movedOn: b.moved_on, stayIn: b.stay_in, stayOut: b.stay_out }) : null;
+      return {
+        id: b.id, ...(sampleOf(b.demo_source) ? { sample: sampleOf(b.demo_source) } : {}), unitId: b.unit_id, channel: b.channel, state: b.state,
+        guestName: b.guest_name || (b.channel === 'maintenance_block' ? (b.notes ?? 'Blocked') : ''),
+        checkIn: b.check_in, checkOut: b.check_out,
+        grossBookingValue: part ? part.gross : gross, channelFee: part ? part.fee : fee, ref: b.external_ref,
+        // The note is already the block's name when there is no guest; sending it twice doubles the payload.
+        reason: b.guest_name || b.channel !== 'maintenance_block' ? b.notes : null,
+        blockReason: b.block_reason ?? null,
+        ...(part ? { moved: { side: b.moved_side, on: b.moved_on, building: b.moved_building ?? '', unit: b.moved_unit ?? '',
+          stay: { checkIn: b.stay_in, checkOut: b.stay_out, grossBookingValue: gross, channelFee: fee } } } : {}),
+      };
+    }),
   });
 };

@@ -41,6 +41,7 @@ import { modelOf, isTenancy, type RevenueModel } from './revenueModel';
 import { DEDUCTION_TERMS } from '../../src/lib/statementTerms';
 import type { StayPiece } from '../../src/lib/ownerOverall';
 import { COST_STAGES, costStageOf, type CostStage, type Stage } from './stageLocks';
+import { byNights, movesReady } from './unitMoves';
 
 export type Query = <T = any>(sql: string, ...args: unknown[]) => Promise<T[]>;
 
@@ -84,8 +85,25 @@ export interface StayRow {
   /** The host payout the calendar shows: booking value less the booking site's fee, never below 0. The income from
    *  NET_INCOME_FROM on (see stayIncomeParts). Absent when the caller did not load it. */
   host_payout?: number;
+  /** Set on the part of a stay spent in this unit when the guest moved to another unit part way through
+   *  (reservation_unit_moves, splitMovedStay): the row then holds only its own nights and their share of the money. */
+  moved?: StayMoved;
 }
 export interface StayPart { check_in: string; check_out: string; amount: number }
+/** A booking whose guest moved to another unit part way through (migration 0450h), as loadInputs reads it: the first
+ *  night in the new unit, the unit left and the unit moved to (each with its building and number, for the drawer). */
+export interface StayMoveRow {
+  reservation_id: string; moved_on: string; from_unit_id: string; to_unit_id: string;
+  from_property: string; from_number: string; to_property: string; to_number: string;
+}
+/** Where a moved stay's row came from: the move, the whole stay with the amount its income is split from, and this
+ *  unit's nights and share of that amount. */
+export interface StayMoved {
+  movedOn: string; fromUnitId: string; toUnitId: string;
+  fromProperty: string; fromNumber: string; toProperty: string; toNumber: string;
+  stay: { checkIn: string; checkOut: string; nights: number; amount: number };
+  nights: number; amount: number;
+}
 /** A unit's month whose income is locked (owner report close, migration 0302): the stays it was worked out from, as
  *  they were loaded when it was locked, and a long-term let's rent. The month is worked out from these instead of the
  *  live bookings, so its income never changes; a later change reaches the owner through functions/_lib/ownerLocks.ts. */
@@ -153,7 +171,10 @@ export function yearlyFor(month: string, startsOn: string | null, endsOn: string
 /** The split a unit is on. Its contract when it has one; else the unit's own split (Unit资料 rows with no contract
  *  start date have no contract record); else the organisation's default fee. */
 export function termsFor(u: UnitRow, defaultFeePct: number): Terms {
-  const miscCharges = Number(u.contract_misc ?? 0) === 1 || Number(u.unit_misc ?? 0) === 1;
+  // Misc is charged as the contract tab shows it: the contract's "Deduct miscellaneous charges" box when the unit has a
+  // contract, else the unit's own setting. The unit's setting (from the HostPlatform import) no longer overrides a
+  // contract whose box is clear: A-35-03A was charged RM 96.67 for November 2026 with its box clear (chew, 8 Dec 2026).
+  const miscCharges = u.contract_id ? Number(u.contract_misc ?? 0) === 1 : Number(u.unit_misc ?? 0) === 1;
   const base = { activeFrom: u.starts_on, activeTo: u.ends_on, guaranteeFrom: u.guarantee_starts_on, guaranteeTo: u.guarantee_ends_on, miscCharges,
     notRenewed: Number(u.not_renewed ?? 0) === 1 && !!u.ends_on };
   if (u.contract_id) {
@@ -287,7 +308,7 @@ export interface UnitMonth {
   /** Each stay with nights in the month and its part of `gross`, whatever the basis (the Unit report's drawer lists them,
    *  chew 3 Dec 2026). A long-term let has none: its income is the rent. `pieces`: the payments the part is worked out
    *  from that have nights in the month and money on them (the drawer shows the sum on a stay the month cuts). */
-  stayIncome: Array<{ id: string; checkIn: string; checkOut: string; guestName: string | null; channel: string; nights: number; amount: number; pieces: StayPiece[] }>;
+  stayIncome: Array<{ id: string; checkIn: string; checkOut: string; guestName: string | null; channel: string; nights: number; amount: number; pieces: StayPiece[]; moved?: StayMoved }>;
 }
 
 const ymd = (d: string) => d.slice(0, 10);
@@ -326,6 +347,43 @@ export function stayParts(s: StayRow, pieces: PaymentPiece[]): StayPart[] | unde
   const parts = lines.length ? lines : [whole(Number(s.collected_revenue))];
   if (typed) parts.push(whole(typed));
   return parts;
+}
+
+/** A booking whose guest moved to another unit part way through (reservation_unit_moves, 0450h; chew, 8 Dec 2026): the
+ *  stay as two rows, the nights before the move in the unit left and the rest in the unit moved to, each with its own
+ *  nights' share of the money (host payout, collected revenue and each payment piece, split by nights: B-31-02 RM
+ *  1,943.04 / 12 x 4 = RM 647.68, C-20-08 the other 8 nights, RM 1,295.36), so each owner is credited with their unit's
+ *  nights and the two add up to the whole. The unit left is the move's, not HostPlatform's (whose unit the import may
+ *  change later). A move day outside the stay (its dates changed since) leaves the stay as it is. */
+export function splitMovedStay(s: StayRow, m: StayMoveRow): StayRow[] {
+  const ci = ymd(s.check_in), co = ymd(s.check_out), on = ymd(m.moved_on);
+  if (!(on > ci && on < co)) return [s];
+  const segs = [{ unit: m.from_unit_id, check_in: ci, check_out: on }, { unit: m.to_unit_id, check_in: on, check_out: co }];
+  const nights = segs.map(g => nightsInWindow(g.check_in, g.check_out, g.check_in, g.check_out));
+  const payout = s.host_payout == null ? null : byNights(Number(s.host_payout), nights);
+  const collected = byNights(Number(s.collected_revenue), nights);
+  // Each payment piece over the nights it covers that fall in each part of the stay.
+  const parts: StayPart[][] = segs.map(() => []);
+  for (const p of s.parts ?? []) {
+    const inSeg = segs.map(g => nightsInWindow(p.check_in, p.check_out, g.check_in, g.check_out));
+    byNights(Number(p.amount), inSeg).forEach((amount, i) => {
+      if (inSeg[i] > 0) parts[i].push({ check_in: p.check_in > segs[i].check_in ? p.check_in : segs[i].check_in, check_out: p.check_out < segs[i].check_out ? p.check_out : segs[i].check_out, amount });
+    });
+  }
+  // What the drawer shows the split from: the host payout where there is one (the income from NET_INCOME_FROM), else
+  // the money recorded against the stay.
+  const amount = Number(s.host_payout) > 0 ? Number(s.host_payout) : partsOf(s).reduce((n, p) => n + Number(p.amount), 0);
+  const shares = byNights(amount, nights);
+  const move = {
+    movedOn: on, fromUnitId: m.from_unit_id, toUnitId: m.to_unit_id,
+    fromProperty: m.from_property, fromNumber: m.from_number, toProperty: m.to_property, toNumber: m.to_number,
+    stay: { checkIn: ci, checkOut: co, nights: nights[0] + nights[1], amount },
+  };
+  return segs.map((g, i) => ({
+    ...s, unit_id: g.unit, check_in: g.check_in, check_out: g.check_out, collected_revenue: collected[i],
+    ...(payout ? { host_payout: payout[i] } : {}), ...(s.parts ? { parts: parts[i] } : {}),
+    moved: { ...move, nights: nights[i], amount: shares[i] },
+  }));
 }
 
 /** One unit, one month. `stays`, `costs` and `adjustments` may hold other months and units: only what belongs here is used.
@@ -507,7 +565,8 @@ export function computeUnitMonth(month: string, unit: UnitRow, terms: Terms, sta
     payoutBeforeAdjustments, adjustmentsTotal, netPayout: payoutBeforeAdjustments + adjustmentsTotal,
     lines, adjustmentIds: mineAdj.map(a => a.id), warnings,
     unpaidStays: unpaid.map(x => ({ id: x.s.id, checkIn: x.s.check_in, checkOut: x.s.check_out, nights: x.n, guestName: x.s.guest_name })),
-    stayIncome: mine.map((x, i) => ({ id: x.s.id, checkIn: ymd(x.s.check_in), checkOut: ymd(x.s.check_out), guestName: x.s.guest_name, channel: x.s.channel, nights: x.n, amount: floors[i], pieces: x.pieces })),
+    stayIncome: mine.map((x, i) => ({ id: x.s.id, checkIn: ymd(x.s.check_in), checkOut: ymd(x.s.check_out), guestName: x.s.guest_name, channel: x.s.channel, nights: x.n, amount: floors[i], pieces: x.pieces,
+      ...(x.s.moved ? { moved: x.s.moved } : {}) })),
     stageCosts, miscCharge: { amount: misc, exact: miscExact, occupancy: miscOccupancy },
   };
 }
@@ -558,6 +617,9 @@ export async function hasLocksTable(q: Query): Promise<boolean> {
   return locksTable;
 }
 
+/** Whether the table of bookings moved between units exists yet (migration 0450h), asked the same way (unitMoves.ts). */
+export const hasMovesTable = (q: Query): Promise<boolean> => movesReady(sql => q<{ ok: boolean }>(sql));
+
 /** Whether the table of the company's share of late changes exists yet (migration 0308), asked the same way. */
 let companyLateTable = false;
 export async function hasCompanyLateTable(q: Query): Promise<boolean> {
@@ -584,20 +646,24 @@ export async function loadInputs(q: Query, from: string, toExclusive: string, sc
     : scope.ownerIds ? 'WHERE u.owner_id IN (SELECT jsonb_array_elements_text(?::text::jsonb))' : '';
   const unitArg = scope.unitId ? [scope.unitId] : scope.unitIds ? [JSON.stringify(scope.unitIds)] : scope.ownerIds ? [JSON.stringify(scope.ownerIds)] : [];
   const withLocks = await hasLocksTable(q);
+  const withMoves = await hasMovesTable(q);
   // One statement, each list as json (json, not jsonb, keeps the columns in order). With prepare: false (db.ts) the
   // database library waits on every statement that carries a value twice and holds the next one back meanwhile, so the
   // six lists this used to read one by one were twelve waits in a row; the Dashboard waits on this. Stays come in a
   // fixed order, so two check-ins on the same day always list (and share out a rounding sen) the same way.
   const [loaded] = await q<{ units: UnitRow[] | null; stays: StayRow[] | null; costs: CostRow[] | null; adjustments: AdjustmentRow[] | null; history: ContractRow[] | null; pieces: PaymentPiece[] | null;
     locks: { id: string; unit_id: string; month: string; stage: string; frozen: Partial<FrozenIncome> & Partial<FrozenCosts> & Partial<FrozenMisc> & Partial<FrozenO2> }[] | null; kept_elsewhere: string[] | null;
-    owner_stays: OwnerStayRow[] | null }>(`
+    owner_stays: OwnerStayRow[] | null; moves: StayMoveRow[] | null }>(`
     WITH su AS (SELECT u.id, u.owner_id FROM units u JOIN properties p ON p.id = u.property_id JOIN owners o ON o.id = u.owner_id ${unitWhere}),
     st AS (
       SELECT r.id, r.unit_id, r.check_in, r.check_out, r.collected_revenue, r.channel, r.external_ref, g.full_name AS guest_name,
              GREATEST(0, r.gross_booking_value - COALESCE(r.channel_fee, 0)) AS host_payout
       FROM reservations r LEFT JOIN guests g ON g.id = r.guest_id
       WHERE r.state IN ('confirmed','checked_in','checked_out') AND r.channel NOT IN ('maintenance_block','owner_stay')
-        AND r.check_in < ? AND r.check_out > ? AND r.unit_id IN (SELECT id FROM su))
+        AND r.check_in < ? AND r.check_out > ?
+        -- A booking whose guest moved between units (0450h) belongs to both: each takes its own nights (splitMovedStay).
+        AND (r.unit_id IN (SELECT id FROM su)${withMoves ? `
+          OR r.id IN (SELECT m.reservation_id FROM reservation_unit_moves m WHERE m.from_unit_id IN (SELECT id FROM su) OR m.to_unit_id IN (SELECT id FROM su))` : ''}))
     SELECT
       (SELECT json_agg(x ORDER BY x.property_name, x.unit_number) FROM (${UNIT_SQL} WHERE u.id IN (SELECT id FROM su)) x) AS units,
       (SELECT json_agg(x ORDER BY x.check_in, x.id) FROM st x) AS stays,
@@ -630,7 +696,16 @@ export async function loadInputs(q: Query, from: string, toExclusive: string, sc
       (SELECT json_agg(x ORDER BY x.check_in) FROM (
         SELECT r.unit_id, r.check_in, r.check_out FROM reservations r
         WHERE r.state IN ('confirmed','checked_in','checked_out') AND r.channel = 'owner_stay'
-          AND r.check_in < ? AND r.check_out > ? AND r.unit_id IN (SELECT id FROM su)) x) AS owner_stays`,
+          AND r.check_in < ? AND r.check_out > ? AND r.unit_id IN (SELECT id FROM su)) x) AS owner_stays,
+      -- The moves of these bookings (0450h), with each unit's building and number for the drawer.
+      ${withMoves ? `(SELECT json_agg(x) FROM (
+        SELECT m.reservation_id, m.moved_on, m.from_unit_id, m.to_unit_id,
+               fp.name AS from_property, COALESCE(NULLIF(fu.unit_code, ''), fu.unit_number) AS from_number,
+               tp.name AS to_property, COALESCE(NULLIF(tu.unit_code, ''), tu.unit_number) AS to_number
+        FROM reservation_unit_moves m
+        JOIN units fu ON fu.id = m.from_unit_id JOIN properties fp ON fp.id = fu.property_id
+        JOIN units tu ON tu.id = m.to_unit_id JOIN properties tp ON tp.id = tu.property_id
+        WHERE m.reservation_id IN (SELECT id FROM st)) x)` : 'NULL::json'} AS moves`,
     ...unitArg, toExclusive, from, from, toExclusive, toExclusive, ...(withLocks ? [from, toExclusive, from, toExclusive] : []), toExclusive, from);
   const [units, stays, costs, adjustments, history, pieces] = [loaded.units ?? [], loaded.stays ?? [], loaded.costs ?? [], loaded.adjustments ?? [], loaded.history ?? [], loaded.pieces ?? []];
   const frozen = new Map<string, FrozenIncome & { lockId: string }>();
@@ -669,12 +744,17 @@ export async function loadInputs(q: Query, from: string, toExclusive: string, sc
   for (const h of history) { const l = historyOf.get(h.unit_id); if (l) l.push(h); else historyOf.set(h.unit_id, [h]); }
   const piecesOf = new Map<string, PaymentPiece[]>();
   for (const p of pieces) { const l = piecesOf.get(p.reservation_id); if (l) l.push(p); else piecesOf.set(p.reservation_id, [p]); }
+  const moveOf = new Map((loaded.moves ?? []).map(m => [m.reservation_id, m]));
+  const loadedUnits = new Set(units.map(u => u.id));
   return {
     units: units.map(u => (historyOf.get(u.id)?.length ? { ...u, history: historyOf.get(u.id) } : u)),
-    stays: stays.map(s => {
+    stays: stays.flatMap(s => {
       const row = { ...s, check_in: ymd(s.check_in), check_out: ymd(s.check_out), collected_revenue: Number(s.collected_revenue), host_payout: Number(s.host_payout) };
       const parts = stayParts(row, piecesOf.get(s.id) ?? []);
-      return parts ? { ...row, parts } : row;
+      const stay = parts ? { ...row, parts } : row;
+      const move = moveOf.get(s.id);
+      // A moved booking: each unit loaded takes its own nights, if any fall in the period.
+      return move ? splitMovedStay(stay, move).filter(x => loadedUnits.has(x.unit_id) && x.check_in < toExclusive && x.check_out > from) : [stay];
     }),
     costs: costs.map(c => ({ ...c, incurred_on: ymd(c.incurred_on), amount: Number(c.amount) })),
     adjustments: adjustments.map(a => ({ ...a, amount: Number(a.amount) })),
