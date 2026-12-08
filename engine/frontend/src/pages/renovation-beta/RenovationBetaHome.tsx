@@ -333,7 +333,7 @@ function HomeScreen(): ReactElement {
         } : null} />
 
       {!phone && filter === VARIANTS_FILTER ? (
-        <VariantsSkuList projects={list} canWrite={can("projects.write")} cardStyle={{ ...CARD, overflow: "hidden" }} onSaved={() => { q.reload(); steps.reload(); }} />
+        <VariantsSkuList projects={list} canWrite={can("projects.write")} cardStyle={{ ...CARD, overflow: "hidden", padding: 12 }} onSaved={() => { q.reload(); steps.reload(); }} />
       ) : phone ? (
         <ol className="stag" style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 10 }}>
           {rows.length === 0 && <li style={{ color: MUTED }}>{query.trim() ? `No project matches "${query.trim()}".` : "No projects here."}</li>}
@@ -342,7 +342,7 @@ function HomeScreen(): ReactElement {
           {rows.length > PAGE && <li className="dc-glass rounded-md border border-border bg-surface px-3 pb-3"><Pagination page={phoneNo} perPage={PAGE} total={rows.length} onPageChange={(n) => setPhonePage({ view: viewKey, n })} /></li>}
         </ol>
       ) : (
-        <div style={{ ...CARD, overflow: "hidden" }}>
+        <div style={{ ...CARD, overflow: "hidden", padding: 12 }}>
           <DataTable<TableRow>
             key={`${tableKey}|${sort}`}
             tableId={tableKey}
