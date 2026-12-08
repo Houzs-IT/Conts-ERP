@@ -2,6 +2,7 @@ import { type Env, all } from './db';
 import { hasColumn } from './auth';
 import { hasBilling } from './maintenance';
 import { priceBook, layoutKey } from './cleaningPrices';
+import { cleanBilled } from '../../src/lib/cleanPayer';
 
 /** Billing, actual cost and profit of a job (owner, 17 Oct 2026). Billing is what the payer is charged: for an owner-paid
  *  job, the amount on the owner statement. The actual cost is the supplier's, contractor's or cleaner's invoices against
@@ -72,28 +73,31 @@ export async function maintenanceMoney(env: Env, ids: string[]): Promise<Map<str
   return out;
 }
 
-/** Cleaning jobs: billing (the owner charge on the statement once charged, else the job's amount or the list price),
+/** Cleaning jobs: billing (the owner charge on the statement once charged; nothing for a clean The Conts pays, its
+ *  charge or the job's own choice before it is charged, migration 0455; else the job's amount or the list price: cleanBilled),
  *  actual cost (invoices, else the cleaner's pay) and profit. */
 export async function cleaningMoney(env: Env, ids: string[]): Promise<Map<string, JobMoney>> {
   const out = new Map<string, JobMoney>();
   if (!ids.length) return out;
   const ready = await hasJobInvoices(env);
   const layout = (await hasColumn(env, 'units', 'layout_type')) ? 'u.layout_type' : 'NULL::text';
+  const payer = (await hasColumn(env, 'tasks', 'charge_to')) ? 't.charge_to' : 'NULL::text';
   const json = JSON.stringify(ids);
   const [jobs, charged, invoices] = await Promise.all([
-    all<any>(env, `SELECT t.id, t.kind, t.unit_id, COALESCE(t.cleaning_billed_sen, t.amount) AS amount, t.cleaner_pay, u.bedrooms, ${layout} AS layout_type, COALESCE(t.scheduled_for, t.due_at, t.created_at) AS day_at
+    all<any>(env, `SELECT t.id, t.kind, t.unit_id, COALESCE(t.cleaning_billed_sen, t.amount) AS amount, t.cleaner_pay, ${payer} AS charge_to, u.bedrooms, ${layout} AS layout_type, COALESCE(t.scheduled_for, t.due_at, t.created_at) AS day_at
       FROM tasks t LEFT JOIN units u ON u.id = t.unit_id WHERE t.id IN (SELECT jsonb_array_elements_text(?::text::jsonb))`, json),
-    all<any>(env, `SELECT task_id, SUM(amount) AS amount FROM expenses WHERE task_id IN (SELECT jsonb_array_elements_text(?::text::jsonb)) AND charge_to = 'owner' GROUP BY task_id`, json),
+    // The owner's charge, and whether The Conts pays one (its charge stays as the record, off the statement).
+    all<any>(env, `SELECT task_id, SUM(amount) FILTER (WHERE charge_to = 'owner') AS amount, bool_or(charge_to = 'the_conts') AS company
+      FROM expenses WHERE task_id IN (SELECT jsonb_array_elements_text(?::text::jsonb)) AND charge_to IN ('owner', 'the_conts') GROUP BY task_id`, json),
     ready ? invoicesFor(env, 'invoice_task_id', ids) : Promise.resolve(new Map<string, Invoice[]>()),
   ]);
   const price = await priceBook(env, jobs.map(j => j.unit_id).filter(Boolean));
-  const chargedAt = new Map(charged.map(c => [c.task_id, Number(c.amount)]));
+  const chargedAt = new Map(charged.map(c => [c.task_id, { owner: c.amount == null ? null : Number(c.amount), company: !!c.company }]));
   for (const j of jobs) {
     const p = j.unit_id ? price(j.unit_id, j.kind, layoutKey(j.layout_type, j.bedrooms), j.day_at) : { external: null, internal: null };
     const c = chargedAt.get(j.id);
-    const billedRaw = c ?? (j.amount != null ? Number(j.amount) : p.external);
-    const billed = billedRaw ?? 0;
-    const billedSource = c != null ? 'statement' : j.amount != null ? (j.unit_id ? 'quote' : 'charged') : p.external != null ? 'price' : 'none';
+    const { billed, billedSource } = cleanBilled({ ownerCharge: c?.owner ?? null, companyCharge: !!c?.company, jobPayer: j.charge_to ?? null,
+      jobAmount: j.amount != null ? Number(j.amount) : null, listPrice: p.external ?? null, onUnit: !!j.unit_id });
     const pay = j.cleaner_pay != null ? Number(j.cleaner_pay) : p.internal;
     const inv = invoices.get(j.id) ?? [];
     const actual = inv.length ? sum(inv.map(i => i.amount)) : pay;

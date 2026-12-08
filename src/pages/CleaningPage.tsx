@@ -42,6 +42,7 @@ import { statusOf } from '../lib/status';
 import { cleanRowTone, type CleanRowTone } from '../lib/cleanRowTone';
 import { StatusBadge } from '../components/StatusBadge';
 import { ChoiceChips } from '../components/ChoiceChips';
+import { CLEAN_PAYERS, CLEAN_PAYER_LABEL, isCleanPayer, type CleanPayer } from '../lib/cleanPayer';
 import { KeyFacts } from '../components/KeyFacts';
 import { PhoneJobCard, PhoneJobList, PhoneStayTime } from '../components/ops/PhoneJobCard';
 import { CleanProof, stageCounts, stageOf } from '../components/ops/CleanProof';
@@ -90,7 +91,9 @@ interface Detail {
   access: { id: string; kind: string; label: string; instruction: string; masked: string; hasCode: boolean }[]; mayReveal: boolean; parking?: string | null;
   cost: { amount: number; source: 'unit' | 'history' | 'default' | 'job' | 'table'; charged: boolean; cleanerPay?: number | null; priceSet?: boolean;
     /** What the clean is charged and paid as each type the office picks between: a change of type re-prices it. */
-    asKind?: Record<string, { amount: number; cleanerPay: number | null }> | null } | null;
+    asKind?: Record<string, { amount: number; cleanerPay: number | null }> | null;
+    /** Who pays (migration 0455): the charge's payer once charged, else the job's choice; null for an external job. */
+    payer?: { chargeTo: string; chargeId: string | null; ready: boolean; mayChange: boolean; fixed: string | null } | null } | null;
   external?: { address: string; clientName: string | null; clientPhone: string | null } | null;
   damage: { id: string; title: string; state: string; reportedAt: string }[];
   day?: string | null;
@@ -1219,7 +1222,9 @@ function CleanDetail({ row, now, onClose, onChanged, onGuestLeft, onCheckIn, sav
 }
 
 /** The clean's amount: what it is charged (the cleaning fee on the unit's costs, or the external job's price) and what the
- *  cleaner is paid. The office may type its own figure until the clean is charged. */
+ *  cleaner is paid. The office may type its own figure until the clean is charged. Paid by (migration 0455; chew, 8 Dec
+ *  2026): the owner, on the owner statement as before, or the company, whose charge stays on the unit's costs as the
+ *  record and off the owner statement; chosen before or after the clean is done. */
 function CleanAmount({ taskId, cost, external, done, kindName, onSaved }: {
   taskId: string; cost: NonNullable<Detail['cost']>; external: boolean; done: boolean; kindName: string; onSaved: () => void;
 }) {
@@ -1227,7 +1232,10 @@ function CleanAmount({ taskId, cost, external, done, kindName, onSaved }: {
   const [editing, setEditing] = useState(false);
   const [sen, setSen] = useState<number | null>(cost.amount);
   const [busy, setBusy] = useState(false);
+  const [paying, setPaying] = useState(false);
   const notSet = cost.priceSet === false;
+  const payer = !external && cost.payer?.ready ? cost.payer : null;
+  const company = payer?.chargeTo === 'the_conts';
   async function save() {
     if (external && sen == null) { toast({ tone: 'critical', title: 'An external job needs its amount.' }); return; }
     setBusy(true);
@@ -1235,6 +1243,20 @@ function CleanAmount({ taskId, cost, external, done, kindName, onSaved }: {
     catch (e) { toast({ tone: 'critical', title: 'Not saved.', body: errorMessage(e, 'Try again in a moment.') }); }
     finally { setBusy(false); }
   }
+  async function pay(chargeTo: CleanPayer) {
+    if (!payer || chargeTo === payer.chargeTo) return;
+    setPaying(true);
+    try {
+      const r = await api.patch<{ notice?: string | null }>(`/housekeeping/tasks/${taskId}`, { chargeTo });
+      const said = chargeTo === 'the_conts'
+        ? cost.charged ? "The charge stays on the unit's costs as a record, off the owner statement." : "When complete, it is recorded on the unit's costs, off the owner statement."
+        : cost.charged ? 'The owner statement deducts the charge before the share.' : 'When complete, it is charged to the unit for the owner statement.';
+      toast({ tone: r?.notice ? 'info' : 'success', title: `Paid by: ${CLEAN_PAYER_LABEL[chargeTo]}.`, body: r?.notice ?? said });
+      onSaved();
+    } catch (e) { toast({ tone: 'critical', title: 'Not saved.', body: errorMessage(e, 'Try again in a moment.') }); }
+    finally { setPaying(false); }
+  }
+  const payerLocked = payer && (payer.fixed ?? (payer.mayChange ? null : 'Only people with Full Operations access can change who pays once the clean is charged.'));
   return (
     <section className="rounded-control border border-solid border-line p-3 flex flex-col gap-1.5">
       <div className="flex items-baseline gap-2">
@@ -1254,9 +1276,20 @@ function CleanAmount({ taskId, cost, external, done, kindName, onSaved }: {
       )}
       <span className="text-meta text-muted-ink">
         {external ? 'The price of this external job.'
+          : company ? `${cost.charged ? 'Recorded on the unit' : 'Recorded on the unit when complete'}, paid by the company: ${kindName}. Not on the owner statement.`
           : cost.charged ? `Charged to the unit: ${kindName}.` : `Charged to the unit when complete: ${kindName} (${COST_SOURCE[cost.source] ?? cost.source}).`}
         {cost.cleanerPay != null ? ` Internal cost ${rm(cost.cleanerPay)}.` : ''}
       </span>
+      {payer && (payerLocked
+        ? <div className="flex items-baseline gap-2 pt-1">
+            <span className="flex-1 font-semibold">Paid by</span>
+            <span>{isCleanPayer(payer.chargeTo) ? CLEAN_PAYER_LABEL[payer.chargeTo] : payer.chargeTo}</span>
+          </div>
+        : <div className="pt-1">
+            <ChoiceChips<CleanPayer> label="Paid by" value={isCleanPayer(payer.chargeTo) ? payer.chargeTo : ''} disabled={paying}
+              onChange={v => void pay(v)} options={CLEAN_PAYERS.map(p => ({ value: p, label: CLEAN_PAYER_LABEL[p] }))} />
+          </div>)}
+      {payer && payerLocked && <span className="text-meta text-muted-ink">{payerLocked}</span>}
     </section>
   );
 }
