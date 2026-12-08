@@ -204,12 +204,12 @@ export const Outstanding = () => {
 };
 
 const FilterChip = ({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) => (
-  <button type="button" onClick={onClick}
+  <button type="button" onClick={onClick} className="max-sm:min-h-11"
     style={{
       padding: '4px 12px',
       border: '1px solid var(--c-line, rgba(34,31,32,0.12))',
       borderRadius: 'var(--radius-pill)',
-      background: active ? 'var(--c-orange)' : 'transparent',
+      background: active ? 'var(--c-orange)' : 'var(--c-cream, #ffffff)',
       color: active ? 'var(--c-cream)' : 'var(--c-ink)',
       fontSize: 'var(--fs-13)',
       cursor: 'pointer',

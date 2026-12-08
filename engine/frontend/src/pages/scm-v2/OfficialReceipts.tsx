@@ -89,7 +89,7 @@ const btn = (primary?: boolean, disabled?: boolean): React.CSSProperties => ({
   padding: '4px 10px',
   border: '1px solid var(--c-line, rgba(34,31,32,0.2))',
   borderRadius: 'var(--radius-sm, 6px)',
-  background: primary ? 'var(--c-ink)' : 'transparent',
+  background: primary ? 'var(--c-ink)' : 'var(--c-cream, #ffffff)',
   color: primary ? 'var(--c-cream)' : 'var(--c-ink)',
   fontSize: 'var(--fs-13)',
   cursor: disabled ? 'not-allowed' : 'pointer',
@@ -231,14 +231,14 @@ export const OfficialReceipts = () => {
       <PageHeader eyebrow="Finance" title="Official receipts" />
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
         {([['', 'All'], ['DRAFT', 'Waiting for confirmation'], ['FORMAL', 'Confirmed']] as const).map(([v, label]) => (
-          <button key={v || 'all'} type="button" style={btn(status === v)} onClick={() => setStatus(v)}>{label}</button>
+          <button key={v || 'all'} type="button" className="max-sm:min-h-11" style={btn(status === v)} onClick={() => setStatus(v)}>{label}</button>
         ))}
         <span style={{ width: 12 }} />
         <input type="month" value={month} aria-label="Receipts month" onChange={(e) => setMonth(e.target.value)}
           style={{ fontSize: 'var(--fs-13)', padding: '3px 6px', border: '1px solid var(--c-line, rgba(34,31,32,0.2))', borderRadius: 'var(--radius-sm, 6px)' }} />
         {month
-          ? <button type="button" style={btn()} onClick={() => setMonth('')}>Any month</button>
-          : <button type="button" style={btn()} onClick={() => setMonth(mytMonth())}>This month</button>}
+          ? <button type="button" className="max-sm:min-h-11" style={btn()} onClick={() => setMonth('')}>Any month</button>
+          : <button type="button" className="max-sm:min-h-11" style={btn()} onClick={() => setMonth(mytMonth())}>This month</button>}
         <span style={soft}>Cash and transfers: finance checks the bank statement, then Confirm received. Card payments are confirmed by merchant reconciliation.</span>
       </div>
 
