@@ -79,7 +79,7 @@ interface Detail extends Required<Omit<BookingSummary, 'guestPhone'>> {
   /** The guest moved to another unit part-way (Unit report); counts is false when the dates changed since and the move
    *  day is no longer inside them. */
   unitMove?: { movedOn: string; from: { building: string; unit: string }; to: { building: string; unit: string }; counts: boolean } | null;
-  can: { changeDates: boolean; changeDatesReason: string | null; recordPayment: boolean; editDetails: boolean; paymentsReady: boolean; issueDocuments?: boolean; invoiceReason?: string | null };
+  can: { changeDates: boolean; changeDatesReason: string | null; changeAmount?: boolean; recordPayment: boolean; editDetails: boolean; paymentsReady: boolean; issueDocuments?: boolean; invoiceReason?: string | null };
 }
 
 export interface PassKeyStatus { buildingNeedsKey: boolean; selfCheckIn: boolean; jobId: string | null; jobState: string | null; technician: string | null }
@@ -128,7 +128,7 @@ const KIND_LABEL: Record<Payment['kind'], string> = { guest_payment: 'Guest paym
  *  channel's commission, then one line saying where the payout stands. Expected / Received / Outstanding, each payment
  *  and where every figure came from sit behind Details. The server works the figures out (functions/_lib/bookingMoney.ts);
  *  this only lays them out, so the numbers are the ledger's own. */
-function MoneyPanel({ d, onRecord, onRemove }: { d: Detail; onRecord: () => void; onRemove: (p: Payment) => void }) {
+function MoneyPanel({ d, onRecord, onRemove, onChangeAmount }: { d: Detail; onRecord: () => void; onRemove: (p: Payment) => void; onChangeAmount: () => void }) {
   const L = d.ledger;
   const [details, setDetails] = useState(false);
   const dead = d.state === 'cancelled' || d.state === 'no_show';
@@ -249,8 +249,15 @@ function MoneyPanel({ d, onRecord, onRemove }: { d: Detail; onRecord: () => void
           </Group>
         </div>
       )}
-      {d.can.recordPayment && !dead && (
-        <Button size="sm" variant="secondary" icon={<Icon name="Banknote" size="sm" />} onClick={onRecord}>Record payment</Button>
+      {((d.can.recordPayment && !dead) || d.can.changeAmount) && (
+        <div className="flex gap-2 flex-wrap">
+          {d.can.recordPayment && !dead && (
+            <Button size="sm" variant="secondary" style={{ flex: 1 }} icon={<Icon name="Banknote" size="sm" />} onClick={onRecord}>Record payment</Button>
+          )}
+          {d.can.changeAmount && (
+            <Button size="sm" variant="secondary" style={{ flex: 1 }} icon={<Icon name="Pencil" size="sm" />} onClick={onChangeAmount}>Change guest total</Button>
+          )}
+        </div>
       )}
     </div>
   );
@@ -417,6 +424,63 @@ function ChangeDatesModal({ d, onClose, onSaved }: { d: Detail; onClose: () => v
         <ModalActions>
           <Button type="button" size="sm" variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
           <Button type="submit" size="sm" variant="primary" loading={busy} disabled={!valid} disabledReason="Pick a new, valid date range first.">Save new dates</Button>
+        </ModalActions>
+      </form>
+    </CentreModal>
+  );
+}
+
+/** A direct reservation's guest total, after the guest has left too (chew, 8 Dec 2026: an amount recorded wrong). The fees
+ *  and taxes listed stay as they are; the accommodation takes the difference. */
+function ChangeAmountModal({ d, onClose, onSaved }: { d: Detail; onClose: () => void; onSaved: (sen: number) => void }) {
+  const toast = useToast();
+  const [totalSen, setTotalSen] = useState<number | null>(d.money.gross);
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const valid = totalSen != null && totalSen >= 0 && totalSen !== d.money.gross;
+  const feesSen = d.ledger.guestLines.filter(l => l.key !== 'room').reduce((n, l) => n + l.amount, 0);
+  const liveInvoice = (d.documents ?? []).find(x => x.type === 'invoice' && !x.voidedAt);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!valid || totalSen == null) return;
+    setBusy(true); setError(null); setFieldErrors({});
+    try {
+      const res = await api.patch<{ effects?: { invoice?: string | null }; notice?: string | null }>(`/reservations/${d.id}/amount`, {
+        grossBookingValue: totalSen, ...(reason.trim() ? { reason: reason.trim() } : {}),
+      });
+      onSaved(totalSen);
+      if (res?.notice) toast(incomeLockedToast(res.notice));
+      if (res?.effects?.invoice) toast({ tone: 'info', title: 'Invoice replaced.', body: res.effects.invoice });
+    } catch (err) {
+      setError(failMessage(err));
+      if (err instanceof ApiFailure && err.fields) setFieldErrors(err.fields);
+      toast({ tone: 'critical', title: 'Guest total was not changed.', body: failMessage(err) });
+    }
+    setBusy(false);
+  }
+
+  return (
+    <CentreModal eyebrow="Reservations" title="Change guest total" sub="The owner statement's income follows the new total. The guest is not messaged." onClose={() => { if (!busy) onClose(); }}>
+      <form onSubmit={submit} className="px-[22px] py-4 flex flex-col gap-[14px] overflow-y-auto min-h-0">
+        <div className="py-[9px] px-[11px] rounded-control bg-page border border-solid border-line text-meta text-muted-ink">
+          Now: {dateRange(d.checkIn, d.checkOut)} · {fmtNights(d.nights)} · {rm(d.money.gross)}
+        </div>
+        {liveInvoice && (
+          <div className="py-[9px] px-[11px] rounded-control bg-warning-bg border border-solid border-line text-meta text-warning">
+            Invoice {liveInvoice.docNo} was issued for the old total. Saving voids it and issues a new invoice for the new total.
+          </div>
+        )}
+        <MoneyInput label="Guest total (RM)" valueSen={totalSen} onChangeSen={setTotalSen} required
+          error={totalSen == null ? 'Enter the guest total, or 0.00.' : fieldErrors.grossBookingValue}
+          help={feesSen > 0 ? `Includes ${rm(feesSen)} in fees and taxes, which stay as they are: the accommodation takes the difference.` : undefined} />
+        <Field label="Reason (optional)" value={reason} onChange={e => setReason(e.target.value)} maxLength={500} placeholder="e.g. Guest was given a discount" />
+        {error && <p role="alert" className="m-0 text-meta text-danger">{error}</p>}
+        <ModalActions>
+          <Button type="button" size="sm" variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button type="submit" size="sm" variant="primary" loading={busy} disabled={!valid} disabledReason="Enter a new guest total first.">Save guest total</Button>
         </ModalActions>
       </form>
     </CentreModal>
@@ -832,6 +896,7 @@ function Panel({ id, summary, onClose, onChanged, onDuplicated }: {
   const [payOpen, setPayOpen] = useState(false);
   const [removing, setRemoving] = useState<Payment | null>(null);
   const [messageOpen, setMessageOpen] = useState(false);
+  const [amountOpen, setAmountOpen] = useState(false);
 
   const s = d ?? summary;
   if (!s) {
@@ -1001,7 +1066,7 @@ function Panel({ id, summary, onClose, onChanged, onDuplicated }: {
           </div>
         ) : d ? <>
           {(d.approvals?.length ?? 0) > 0 && <ApprovalBanner items={d.approvals!} compact onChanged={() => { reload(); onChanged?.(id); }} />}
-          <MoneyPanel d={d} onRecord={() => setPayOpen(true)} onRemove={setRemoving} />
+          <MoneyPanel d={d} onRecord={() => setPayOpen(true)} onRemove={setRemoving} onChangeAmount={() => setAmountOpen(true)} />
           {d.can.issueDocuments && (
             <DocumentsSection reservationId={d.id} documents={d.documents ?? []} payments={d.ledger.payments}
               invoiceReason={d.can.invoiceReason ?? null} onChanged={reload} />
@@ -1081,6 +1146,7 @@ function Panel({ id, summary, onClose, onChanged, onDuplicated }: {
           }} />
       )}
       {timesOpen && d && <TimesModal d={d} onClose={() => setTimesOpen(false)} onSaved={msg => { setTimesOpen(false); saved(msg); }} />}
+      {amountOpen && d && <ChangeAmountModal d={d} onClose={() => setAmountOpen(false)} onSaved={sen => { setAmountOpen(false); saved(`Guest total changed to ${rm(sen)}.`); }} />}
       {payOpen && d && <RecordPaymentModal d={d} onClose={() => setPayOpen(false)} onSaved={msg => { setPayOpen(false); if (msg) saved(msg); else { reload(); onChanged?.(id); } }} />}
       <ConfirmDialog busy={busy} onClose={() => { if (!busy) setRemoving(null); }}
         spec={removing ? {
