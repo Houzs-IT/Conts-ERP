@@ -36,7 +36,7 @@ import { normaliseHeader, normaliseInstalments, normalisePoSchedule, normaliseSe
 import { onRenovationSoLinesChanged } from '../lib/renovation-hooks';
 import { postSiRevenue } from '../lib/post-si-revenue';
 import { cancelGate, contractPostingState, postContractCancel, postContractChange } from '../../acc/reno-ledger';
-import { GOLIVE_CORRECTION_TITLE, goLiveCorrectionPreview, goLiveCorrectionProblems, readGoLiveCorrectionState, seedGoLiveCorrection } from '../../acc/reno-golive-correction';
+import { applyGoLiveCorrection, goLiveCorrectionPreview, goLiveCorrectionProblems, readGoLiveCorrectionState } from '../../acc/reno-golive-correction';
 import { paidBeforeGoLiveOf } from '../../acc/reno-paid-before-golive';
 import { CREDIT_NOTE_HEADER, postCreditNote } from '../../acc/credit-notes';
 import { einvoiceWarning, type DocKind } from '../../acc/einvoice-outbox';
@@ -597,9 +597,9 @@ renovation.post('/sales-orders/:docNo/line-edits', handle(PERM.voApply, async (c
 }));
 
 /* A contract AutoCount booked before go-live whose amount was seeded wrong (acc/reno-golive-correction; finance, 8 Dec
-   2026: KL 48). { contractSen, receivedSen, dryRun? } → dryRun: { ok, preview }; else the seeded amount, paid and the
-   line are corrected in one transaction, the line as a VO that posts nothing. Finance's alone (the ledger's post
-   permission) on top of applying VOs. */
+   2026: KL 48). { contractSen, receivedSen, dryRun? } → dryRun: { ok, preview }; else the package price, the seeded
+   amount and paid are corrected in one transaction, with a History entry; the ledger has nothing to post (the posting
+   check is returned to show it). Finance's alone (the ledger's post permission) on top of applying VOs. */
 renovation.post('/sales-orders/:docNo/golive-correction', handle(PERM.voApply, async (c, { tx, sqlRead }) => {
   if (!hasHouzsPerm(c, 'scm.payment_voucher.post')) {
     return c.json({ error: 'forbidden', message: "Only finance (the ledger's post permission) can correct a contract to AutoCount's figures." }, 403);
@@ -612,19 +612,18 @@ renovation.post('/sales-orders/:docNo/golive-correction', handle(PERM.voApply, a
   const preview = goLiveCorrectionPreview(await readGoLiveCorrectionState(sqlRead, actor.companyId, input.soDocNo), input, paidNow);
   if (s.data.dryRun) return c.json({ ok: true, preview });
   if (preview.problems.length) return c.json({ error: 'goLive_correction_refused', message: `Nothing was changed: ${preview.problems.join(' ')}`, preview }, 409);
-  const out = await tx(async (db) => {
+  await tx(async (db) => {
     const state = await readGoLiveCorrectionState(db, actor.companyId, input.soDocNo, true);
     const problems = goLiveCorrectionProblems(state, input);
     if (problems.length) throw new RenoError(409, 'goLive_correction_refused', `Nothing was changed: ${problems.join(' ')}`);
-    await seedGoLiveCorrection(db, input);
-    if (input.contractSen === state.contractSen) return null;
-    return quickVo(db, actor, input.soDocNo, [{ soItemId: state.pricedLines[0].id, unitPriceSen: input.contractSen }], [], GOLIVE_CORRECTION_TITLE);
+    await applyGoLiveCorrection(db, actor.companyId, state, input, actor.name);
   });
-  if (out) await onRenovationSoLinesChanged(out.soDocNo, sqlRead);
-  /* The VO's difference from the new seeded amount is 0: this posts nothing, and says so. */
-  const posting = out ? await postContractAfterCommit(c, actor, out.soDocNo, out.docDate) : null;
-  const paidAfter = (await paidBeforeGoLiveOf(c.get('supabase'), actor.companyId, [input.soDocNo])).get(input.soDocNo) ?? null;
-  return c.json({ ok: true, voNo: out?.voNo ?? null, revisedContractSen: out?.revisedContractSen ?? input.contractSen, paidSen: paidAfter, posting });
+  await onRenovationSoLinesChanged(input.soDocNo, sqlRead);
+  const sb = c.get('supabase');
+  const paidAfter = (await paidBeforeGoLiveOf(sb, actor.companyId, [input.soDocNo])).get(input.soDocNo) ?? null;
+  /* The contract now equals its seeded amount: 'in_step', nothing to post. */
+  const posting = await contractPostingState(sb, { companyId: actor.companyId, soDocNo: input.soDocNo });
+  return c.json({ ok: true, contractSen: input.contractSen, paidSen: paidAfter, posting });
 }));
 
 async function runQuickVo(
