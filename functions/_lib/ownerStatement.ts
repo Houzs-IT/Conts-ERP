@@ -386,6 +386,11 @@ export function splitMovedStay(s: StayRow, m: StayMoveRow): StayRow[] {
   }));
 }
 
+/** The last month whose misc charge counts the owner's own nights in its occupancy: the owner workbook's months did
+ *  (chew, 1 Dec 2026: "excel 有算就算"). From November 2026 an owner's own stay does not count (chew, 8 Dec 2026:
+ *  "owner stay misc charge不算"). */
+export const OWNER_NIGHTS_IN_MISC_UNTIL = '2026-10';
+
 /** One unit, one month. `stays`, `costs` and `adjustments` may hold other months and units: only what belongs here is used.
  *  adjustments: pass the ones to put on this statement (the caller decides: open ones for a new statement, dated ones for history). */
 export function computeUnitMonth(month: string, unit: UnitRow, terms: Terms, stays: StayRow[], costs: CostRow[], adjustments: AdjustmentRow[], miscMonthly: number, frozen?: FrozenIncome, kept?: KeptDeductions, ownerNights = 0): UnitMonth {
@@ -432,10 +437,10 @@ export function computeUnitMonth(month: string, unit: UnitRow, terms: Terms, sta
   const myCosts = COST_STAGES.flatMap(s => stageCosts[s]).sort((a, b) => a.incurred_on.localeCompare(b.incurred_on));
   const occupancy = nights / days;
   // RM 100 (the setting) times the occupancy rate, never more than the RM 100 (staff sheet UNIT, 26 Oct 2026). The
-  // occupancy counts the owner's own nights too, as the owner workbook did (chew, 1 Dec 2026: "excel 有算就算"); they
-  // earn nothing, so income and the unit's nights stay the guests'.
+  // owner's own nights count only in the owner workbook's months (OWNER_NIGHTS_IN_MISC_UNTIL); they earn nothing, so
+  // income and the unit's nights stay the guests'.
   const keptMisc = kept?.misc?.misc ?? null;
-  const liveMiscOccupancy = (nights + ownerNights) / days;
+  const liveMiscOccupancy = (nights + (month <= OWNER_NIGHTS_IN_MISC_UNTIL ? ownerNights : 0)) / days;
   const miscExact = keptMisc ? keptMisc.exact : terms.miscCharges && terms.basis === 'share' ? miscMonthly * Math.min(1, liveMiscOccupancy) : 0;
   const misc = keptMisc ? keptMisc.amount : roundSen(miscExact);
   const miscOccupancy = keptMisc ? keptMisc.occupancy : liveMiscOccupancy;
@@ -592,7 +597,8 @@ export interface Inputs {
   o2?: Map<string, FrozenO2 & { lockId: string }>;
   /** The owner adjustments an O2 lock of a month outside this load keeps: only that month's statement takes them. */
   keptElsewhere?: Set<string>;
-  /** The owners' own stays (channel owner_stay): no income, but the misc charge counts their nights. */
+  /** The owners' own stays (channel owner_stay): no income; the misc charge counts their nights up to October 2026 only
+   *  (OWNER_NIGHTS_IN_MISC_UNTIL). */
   ownerStays?: OwnerStayRow[];
 }
 
