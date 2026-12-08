@@ -63,13 +63,17 @@ export function useSoInstalments(docNo: string | null, enabled: boolean) {
 
 /** Each instalment's amount and what is paid against it: what its invoice holds (or, on one AutoCount invoiced before
     go-live, what was paid on it there), then the confirmed money on the order in order. Money not confirmed yet fills
-    them the same way, as waitingSen. */
-export function instalmentRows(view: BillingView | undefined): SoInstalmentRow[] {
+    them the same way, as waitingSen. `autocountReceivedSen`: what AutoCount collected on an order with no renovation
+    contract (the order's own so_autocount_received, which the billing view does not carry): it fills them in order too,
+    as the payments list already counts it in Paid (chew, 8 Dec 2026: TC-SO-2611-052's 1st payment, paid in AutoCount,
+    still read "waiting for finance"). */
+export function instalmentRows(view: BillingView | undefined, autocountReceivedSen = 0): SoInstalmentRow[] {
   if (!view || view.instalments.length === 0) return [];
   /* What AutoCount collected beyond the instalments its invoicing covers (all of it on a contract AutoCount never
      invoiced: chew, 30 Nov 2026, ASTRUM R-16-22) fills the instalments in order, as money on the order does. */
   const heldBefore = view.instalments.reduce((s, i) => s + (!i.bill && i.billedBeforeGoLive === true ? Math.max(0, i.paidBeforeGoLiveSen ?? 0) : 0), 0);
-  let pool = Math.max(0, view.orderPoolSen ?? view.orderPaidSen ?? 0) + Math.max(0, (view.paidBeforeGoLiveSen ?? 0) - heldBefore);
+  let pool = Math.max(0, view.orderPoolSen ?? view.orderPaidSen ?? 0) + Math.max(0, (view.paidBeforeGoLiveSen ?? 0) - heldBefore)
+    + Math.max(0, Math.trunc(autocountReceivedSen) || 0);
   let waitingPool = Math.max(0, view.orderWaitingSen ?? 0);
   return [...view.instalments].sort((a, b) => a.seq - b.seq).map((i) => {
     const beforeGoLive = !i.bill && i.billedBeforeGoLive === true;
