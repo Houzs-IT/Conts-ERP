@@ -52,6 +52,15 @@ describe("renovation SO instalments", () => {
     const v = { ...view(5_000), paidBeforeGoLiveSen: 62_000 };
     expect(instalmentRows(v).map((r) => r.paidSen)).toEqual([30_000, 30_000, 7_000, 0]);
   });
+  it("AutoCount's collection on an order with no contract pays the first instalment; new money waits on the next (chew, 8 Dec 2026)", () => {
+    // TC-SO-2611-052: 10/50/35/5 of RM 20,499.00; RM 2,049.90 paid in AutoCount; RM 16,749.50 recorded, not confirmed.
+    const amounts = [204_990, 1_024_950, 717_465, 102_495];
+    const v = { ...view(0, 1_674_950), instalments: amounts.map((amountSen, k) => ({ id: `i${k + 1}`, seq: k + 1, label: "", pctBp: 0, amountSen, bill: null })) };
+    const rows = instalmentRows(v, 204_990);
+    expect(rows.map((r) => r.paidSen)).toEqual([204_990, 0, 0, 0]);
+    expect(rows.map((r) => r.waitingSen ?? 0)).toEqual([0, 1_024_950, 650_000, 0]);
+    expect(instalmentRows(v).map((r) => r.waitingSen ?? 0)).toEqual([204_990, 1_024_950, 445_010, 0]);
+  });
   it("AutoCount's collection held by the instalments it invoiced fills nothing again", () => {
     const base = view(10_000);
     const v = { ...base, paidBeforeGoLiveSen: 30_000,

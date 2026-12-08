@@ -852,7 +852,9 @@ export const SalesOrderDetail = () => {
      to the orders in their sales scope; this page only opens for an order they may see. */
   const canBill = (can('scm.renovation.bill') || can('scm.renovation.bill_own')) && ['RENO_CONFIRMED', 'RENO_IN_PROGRESS', 'RENO_COMPLETED'].includes(contractQ.data?.status ?? '');
   /* Paid = confirmed by finance; what is recorded but not confirmed yet shows as waiting for finance (chew, 21 Nov 2026). */
-  const instalments = useMemo(() => instalmentRows(instalmentsQ.data), [instalmentsQ.data]);
+  /* What AutoCount collected on an order with no contract fills the cards too, as it counts in Paid below. */
+  const autocountReceivedSen = Math.max(0, Number(header?.autocount_received_sen ?? 0));
+  const instalments = useMemo(() => instalmentRows(instalmentsQ.data, autocountReceivedSen), [instalmentsQ.data, autocountReceivedSen]);
   /* Saved payments finance has not confirmed: they are not paid, so the next row's default leaves them out. */
   const waitingRecordedSen = useMemo(
     () => (printPaymentsQ.data ?? []).filter((p) => p.confirmed === false).reduce((sum, p) => sum + (p.amount_sen || 0), 0),
