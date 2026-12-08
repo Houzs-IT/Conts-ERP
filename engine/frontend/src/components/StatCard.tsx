@@ -52,7 +52,7 @@ export function StatCard({ label, value, subtitle, tone = "default", onClick, ac
       aria-pressed={clickable ? !!active : undefined}
       className={cn(
         "dc-glass group relative h-full overflow-hidden rounded-lg border border-border bg-surface text-left shadow-stone transition-all duration-200 hover:-translate-y-px hover:shadow-slab",
-        compact ? "min-w-36 px-3 py-2.5 sm:px-4" : "px-4 py-4 sm:px-5 sm:py-5",
+        compact ? "min-w-36 flex-1 px-3 py-2.5 sm:min-w-44 sm:flex-none sm:px-4" : "px-4 py-4 sm:px-5 sm:py-5",
         clickable &&
           "cursor-pointer hover:border-primary/40 focus:outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/30",
         active && "border-primary/60 bg-primary-soft/50 ring-1 ring-primary/30"

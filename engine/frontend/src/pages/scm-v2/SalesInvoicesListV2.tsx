@@ -1737,8 +1737,12 @@ export function SalesInvoicesListV2() {
             Sales invoices
           </h1>
           <div className="mt-0.5 text-[12.5px] text-ink-muted">
-            {total} invoice{total === 1 ? "" : "s"} ·{" "}
-            <span className="font-money">{fmtSen(money.revenueSen)}</span> billed
+            {data === undefined ? "Loading…" : (
+              <>
+                {total} invoice{total === 1 ? "" : "s"} ·{" "}
+                <span className="font-money">{fmtSen(money.revenueSen)}</span> billed
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -1856,8 +1860,8 @@ export function SalesInvoicesListV2() {
       </div>
 
       <div className="md:hidden">
-        {error ? <ListErrorPanel message={(error as Error).message} /> : searchTransition.resultsAreStale ? <SearchPendingPanel label={searchTransition.statusText} /> : <CardsGrid rows={rows} onOpen={(r) => setSelected(r)} />}
-        {!searchTransition.resultsAreStale && <div className="pb-24">
+        {error ? <ListErrorPanel message={(error as Error).message} /> : data === undefined ? <SearchPendingPanel label="Loading invoices…" /> : searchTransition.resultsAreStale ? <SearchPendingPanel label={searchTransition.statusText} /> : <CardsGrid rows={rows} onOpen={(r) => setSelected(r)} />}
+        {data !== undefined && !searchTransition.resultsAreStale && <div className="pb-24">
           <ListPager
             page={page}
             pageSize={pageSize}
