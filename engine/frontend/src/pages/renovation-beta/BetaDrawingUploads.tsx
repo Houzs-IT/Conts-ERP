@@ -350,8 +350,8 @@ function SheetsForm({ p, sheets, canStartSet, mode, forSheet, initial, onClose, 
             uploaded.push({ ...up, name: names[i]! });
           }
           setProgress("Saving the version...");
-          const r = await sheetsApi.saveVersion(p.projectId, { submittedOn: on, personIds: people, note: note.trim() || null, sheets: uploaded, startsSet: startsNewSet });
-          await savedAndSent(p, r.id, first || startsNewSet ? `2D V${r.version} uploaded with ${plural(uploaded.length, "sheet")}.` : `2D V${r.version} saved: ${plural(uploaded.length, "sheet")} changed.`, onSaved);
+          const savedVersion = await sheetsApi.saveVersion(p.projectId, { submittedOn: on, personIds: people, note: note.trim() || null, sheets: uploaded, startsSet: startsNewSet });
+          await savedAndSent(p, savedVersion.id, first || startsNewSet ? `2D V${savedVersion.version} uploaded with ${plural(uploaded.length, "sheet")}.` : `2D V${savedVersion.version} saved: ${plural(uploaded.length, "sheet")} changed.`, onSaved);
         } finally {
           setProgress(null);
         }
