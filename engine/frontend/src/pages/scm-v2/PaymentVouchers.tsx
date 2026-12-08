@@ -226,6 +226,13 @@ export const PaymentVouchers = () => {
     next.delete('page');
     setSearchParams(next, { replace: true });
   };
+  const monthInputRef = useRef<HTMLInputElement>(null);
+  /* One click opens the month picker every time. Where the browser has no showPicker, focusing the field and clicking it does. */
+  const openMonthPicker = () => {
+    const el = monthInputRef.current;
+    if (!el) return;
+    try { el.showPicker(); } catch { el.focus(); el.click(); }
+  };
   const setSearch = (term: string) => {
     const next = new URLSearchParams(searchParams);
     if (!term.trim()) next.delete('q'); else next.set('q', term);
@@ -478,18 +485,25 @@ export const PaymentVouchers = () => {
           className="grid h-full w-7 place-items-center rounded-md text-ink-muted hover:bg-primary-soft hover:text-ink">
           <ChevronLeft size={16} />
         </button>
-        <label className="relative inline-flex h-full cursor-pointer items-center rounded-md px-1.5 font-semibold tabular-nums hover:bg-primary-soft"
-          title={month ? `Vouchers dated in ${monthLabel(month)}: click to pick another month` : 'Every month: click to pick one'}>
-          <span className={month ? '' : 'font-normal text-ink-muted'}>{month ? monthLabel(month) : 'All months'}</span>
+        {/* The label is a button that opens the picker; the month input sits hidden under it, only to anchor the picker
+            and take the choice. Clicking the see-through input itself opened the picker only now and then (finance,
+            8 Dec 2026): its own click landed on a part of the field, and the browser's toggle fought showPicker. */}
+        <span className="relative inline-flex h-full">
+          <button type="button" onClick={openMonthPicker} aria-label={month ? `Month: ${monthLabel(month)}. Pick another` : 'Pick a month'}
+            title={month ? `Vouchers dated in ${monthLabel(month)}: click to pick another month` : 'Every month: click to pick one'}
+            className="inline-flex h-full items-center rounded-md px-1.5 font-semibold tabular-nums hover:bg-primary-soft">
+            <span className={month ? '' : 'font-normal text-ink-muted'}>{month ? monthLabel(month) : 'All months'}</span>
+          </button>
           <input
+            ref={monthInputRef}
             type="month"
             value={month ?? ''}
             onChange={(e) => setMonth(validMonth(e.target.value))}
-            onClick={(e) => { try { e.currentTarget.showPicker(); } catch { /* the browser opens it itself */ } }}
-            aria-label="Month"
-            className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+            tabIndex={-1}
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 h-full w-full opacity-0"
           />
-        </label>
+        </span>
         <button type="button" aria-label="Next month" title="Next month"
           onClick={() => setMonth(shiftMonth(month ?? todayMyt().slice(0, 7), month ? 1 : 0))}
           className="grid h-full w-7 place-items-center rounded-md text-ink-muted hover:bg-primary-soft hover:text-ink">
