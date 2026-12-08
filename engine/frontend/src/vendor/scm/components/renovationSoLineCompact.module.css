@@ -15,23 +15,23 @@
 .head {
   display: grid;
   grid-template-columns:
-    28px                  /* No */
-    minmax(180px, 340px)  /* Item */
-    minmax(120px, 1fr)    /* Remarks */
-    60px                  /* Qty */
-    96px                  /* Unit price */
-    100px                 /* Disc */
-    124px                 /* Processing */
-    124px                 /* Delivery */
-    96px                  /* Amount */
-    36px                  /* Photos */
-    84px;                 /* Override / move / remove */
+    22px                  /* No */
+    minmax(134px, 2fr)    /* Item */
+    minmax(72px, 1fr)     /* Remarks */
+    56px                  /* Qty */
+    84px                  /* Unit price */
+    86px                  /* Disc */
+    106px                 /* Processing */
+    106px                 /* Delivery */
+    88px                  /* Amount */
+    32px                  /* Photos */
+    60px;                 /* Move / remove */
   align-items: center;
-  column-gap: 8px;
+  column-gap: 4px;
 }
 
 .head {
-  padding: 0 8px 4px;
+  padding: 0 4px 8px;
   border-bottom: 1px solid var(--line);
   font-family: var(--font-sans);
   font-size: var(--fs-11);
@@ -40,11 +40,62 @@
   white-space: nowrap;
 }
 
+.row > input,
+.row > :nth-child(2) > input,
+.row > :nth-child(4) input,
+.row > :nth-child(6) input,
+.row > :nth-child(7),
+.row > :nth-child(8) {
+  box-sizing: border-box;
+  height: 34px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--c-paper);
+  color: var(--c-ink);
+  font-family: var(--font-sans);
+  font-size: var(--fs-12);
+  font-weight: 400;
+  box-shadow: none;
+}
+
+.row > :nth-child(7),
+.row > :nth-child(8) { padding: 0 4px 0 8px; }
+
+.row > :nth-child(2) > button {
+  min-height: 34px;
+  border-color: var(--line-strong);
+  background: var(--c-paper);
+}
+
+.row > :nth-child(7) input,
+.row > :nth-child(8) input { font-size: var(--fs-12); font-weight: 400; }
+
+.row > input:focus,
+.row > :nth-child(2) > input:focus,
+.row > :nth-child(4) input:focus,
+.row > :nth-child(6) input:focus,
+.row > :nth-child(7):focus-within,
+.row > :nth-child(8):focus-within {
+  border-color: var(--c-orange);
+  background: var(--c-paper);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--c-orange) 18%, transparent);
+}
+
+.row > input:disabled,
+.row > :nth-child(2) > input:disabled,
+.row > :nth-child(4) input:disabled,
+.row > :nth-child(6) input:disabled {
+  background: var(--c-cream);
+  color: var(--fg-muted);
+}
+
+.head > :nth-child(n + 2):nth-child(-n + 8) { padding-inline: 8px; }
+
 .right { text-align: right; }
 .center { text-align: center; }
 
 .card {
-  padding: 6px 8px;
+  padding: 8px 4px;
   border-bottom: 1px solid var(--line);
   display: flex;
   flex-direction: column;
@@ -146,7 +197,7 @@
 }
 
 /* A narrow list (a phone, or a window beside a menu): each line stacks into labelled rows. */
-@container (max-width: 860px) {
+@container (max-width: 939px) {
   .head { display: none; }
   .row {
     grid-template-columns: repeat(6, minmax(0, 1fr));
@@ -185,4 +236,12 @@
     color: var(--fg-muted);
   }
   .card { padding: 10px 4px; }
+  .row > input,
+  .row > :nth-child(2) > input,
+  .row > :nth-child(4) input,
+  .row > :nth-child(6) input,
+  .row > :nth-child(7),
+  .row > :nth-child(8) { height: 44px; }
+  .row > :nth-child(2) > button { min-height: 44px; }
+  .iconBtn { width: 44px; height: 44px; }
 }

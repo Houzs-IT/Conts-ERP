@@ -1000,7 +1000,7 @@ const SoLineCardInner = ({
             <button
               type="button"
               className={styles.input}
-              style={{ textAlign: 'left', cursor: specOpen ? 'pointer' : 'not-allowed', padding: '2px 8px', height: 'auto', minHeight: 28 }}
+              style={{ textAlign: 'left', cursor: specOpen ? 'pointer' : 'not-allowed', padding: '2px 8px', height: 'auto', minHeight: compact ? undefined : 28 }}
               disabled={!specOpen}
               /* Owner 2026-08-09 — opening the picker must NOT lose the
                  current SKU: keep the description visible (select-all so

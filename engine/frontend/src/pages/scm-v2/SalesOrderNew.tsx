@@ -2820,7 +2820,12 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
           />
           {!quoteView && (
           <section className={styles.card}>
-            <div className={styles.cardBody} style={{ ...subtotalStyle, flexDirection: 'row' }}>Subtotal: {fmtRm(subtotalSen)}</div>
+            <div className={styles.cardBody}>
+              <dl className="ml-auto flex w-full max-w-xs items-center justify-between gap-4 rounded-md border border-border bg-primary-soft px-4 py-3">
+                <dt className="text-[12.5px] font-semibold text-ink-secondary">Subtotal</dt>
+                <dd className="font-money text-[18px] font-bold text-ink">{fmtRm(subtotalSen)}</dd>
+              </dl>
+            </div>
           </section>
           )}
         </>
