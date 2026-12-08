@@ -31,3 +31,21 @@ describe("DataTableConditionSection — date range", () => {
     expect(onChange).toHaveBeenCalledWith({ kind: "dateRange", from: null, to: "2026-11-30" });
   });
 });
+
+/* finance, 8 Dec 2026: a date range once applied had no way off but Reset, which clears every column. */
+describe("DataTableConditionSection — Clear", () => {
+  it("takes an applied date range off, and is not there while none is applied", () => {
+    const onChange = vi.fn();
+    const { rerender } = render(<DataTableConditionSection filterType="date" current={null} onChange={onChange} />);
+    expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
+    rerender(<DataTableConditionSection filterType="date" current={{ kind: "dateRange", from: "2026-12-07", to: "2026-12-07" }} onChange={onChange} />);
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(onChange).toHaveBeenCalledWith(null);
+  });
+  it("takes a number range off", () => {
+    const onChange = vi.fn();
+    render(<DataTableConditionSection filterType="number" current={{ kind: "numRange", min: 1, max: null }} onChange={onChange} />);
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(onChange).toHaveBeenCalledWith(null);
+  });
+});
