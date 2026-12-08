@@ -612,12 +612,19 @@ renovation.post('/sales-orders/:docNo/golive-correction', handle(PERM.voApply, a
   const preview = goLiveCorrectionPreview(await readGoLiveCorrectionState(sqlRead, actor.companyId, input.soDocNo), input, paidNow);
   if (s.data.dryRun) return c.json({ ok: true, preview });
   if (preview.problems.length) return c.json({ error: 'goLive_correction_refused', message: `Nothing was changed: ${preview.problems.join(' ')}`, preview }, 409);
-  await tx(async (db) => {
-    const state = await readGoLiveCorrectionState(db, actor.companyId, input.soDocNo, true);
-    const problems = goLiveCorrectionProblems(state, input);
-    if (problems.length) throw new RenoError(409, 'goLive_correction_refused', `Nothing was changed: ${problems.join(' ')}`);
-    await applyGoLiveCorrection(db, actor.companyId, state, input, actor.name);
-  });
+  try {
+    await tx(async (db) => {
+      const state = await readGoLiveCorrectionState(db, actor.companyId, input.soDocNo, true);
+      const problems = goLiveCorrectionProblems(state, input);
+      if (problems.length) throw new RenoError(409, 'goLive_correction_refused', `Nothing was changed: ${problems.join(' ')}`);
+      await applyGoLiveCorrection(db, actor.companyId, state, input, actor.name);
+    });
+  } catch (err) {
+    if (err instanceof RenoError) throw err;
+    /* Finance's own tool: say what the database refused, so it can be fixed (the transaction rolled back). */
+    console.error('[renovation] go-live correction failed:', err);
+    return c.json({ error: 'goLive_correction_failed', message: `Nothing was changed: ${err instanceof Error ? err.message : String(err)}` }, 500);
+  }
   await onRenovationSoLinesChanged(input.soDocNo, sqlRead);
   const sb = c.get('supabase');
   const paidAfter = (await paidBeforeGoLiveOf(sb, actor.companyId, [input.soDocNo])).get(input.soDocNo) ?? null;

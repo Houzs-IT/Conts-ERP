@@ -141,18 +141,19 @@ export async function applyGoLiveCorrection(db: RenoDb, companyId: number, s: Go
   const line = s.pricedLines[0];
   const delta = input.contractSen - line.totalSen;
   if (delta !== 0 && s.lumpSum) {
-    await db.q('update scm.reno_doc_sections set lump_sum_sen = $2 where id = $1', [s.lumpSum.sectionId, input.contractSen]);
+    await db.q('update scm.reno_doc_sections set lump_sum_sen = $2::bigint where id = $1::uuid', [s.lumpSum.sectionId, input.contractSen]);
     await db.q(
-      `update scm.mfg_sales_order_items set unit_price_sen = $2, total_sen = $2, total_inc_sen = $2, balance_sen = balance_sen + $3,
-          line_margin_sen = $2 - coalesce(line_cost_sen, 0)
-        where id = $1 and company_id = $4`,
+      /* Every figure cast: one parameter feeding int and bigint columns cannot have its type deduced. */
+      `update scm.mfg_sales_order_items set unit_price_sen = $2::bigint, total_sen = $2::bigint, total_inc_sen = $2::bigint,
+          balance_sen = balance_sen + $3::bigint, line_margin_sen = $2::bigint - coalesce(line_cost_sen, 0)
+        where id = $1::uuid and company_id = $4::int`,
       [line.id, input.contractSen, delta, companyId]);
     await recomputeSoHeader(db, input.soDocNo);
   }
   await db.q(
-    `update scm.reno_so_contracts set golive_contract_sen = $2, billed_before_golive_sen = $3, autocount_received_sen = $3,
-        original_contract_sen = case when original_contract_sen = $4 then $2 else original_contract_sen end, updated_at = now()
-      where so_doc_no = $1`,
+    `update scm.reno_so_contracts set golive_contract_sen = $2::bigint, billed_before_golive_sen = $3::bigint, autocount_received_sen = $3::bigint,
+        original_contract_sen = case when original_contract_sen = $4::bigint then $2::bigint else original_contract_sen end, updated_at = now()
+      where so_doc_no = $1::text`,
     [input.soDocNo, input.contractSen, input.receivedSen, line.totalSen]);
   await auditSo(db, {
     companyId, docNo: input.soDocNo, action: 'golive_correction', actorName, status: s.status,
