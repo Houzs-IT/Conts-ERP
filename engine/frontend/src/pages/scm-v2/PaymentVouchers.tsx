@@ -495,12 +495,11 @@ export const PaymentVouchers = () => {
           className="grid h-full w-7 place-items-center rounded-md text-ink-muted hover:bg-primary-soft hover:text-ink">
           <ChevronRight size={16} />
         </button>
-        {month && (
-          <button type="button" onClick={() => setMonth(null)} aria-label="Show every month" title="Show every month"
-            className="grid h-full w-6 place-items-center rounded-md text-ink-muted hover:text-ink">
-            <X size={13} />
-          </button>
-        )}
+        {/* Always there (owner, 8 Dec 2026: "add a X button to clear filter"); it does nothing while every month shows. */}
+        <button type="button" onClick={() => setMonth(null)} disabled={!month} aria-label="Clear the month" title={month ? 'Clear the month: show every month' : 'No month picked'}
+          className="grid h-full w-7 place-items-center rounded-md text-ink-muted hover:bg-primary-soft hover:text-ink disabled:pointer-events-none disabled:opacity-40">
+          <X size={14} />
+        </button>
       </div>
 
       {error && !isLoading && (
@@ -639,6 +638,8 @@ export const PaymentVouchers = () => {
           total={total}
           onPageChange={setPageParam}
           onPageSizeChange={(size) => { setPageSize(size); setPageParam(0); }}
+          /* Every voucher on one page (finance, 8 Dec 2026), up to the route's 1000. */
+          allSize={1000}
         />
       )}
     </div>
