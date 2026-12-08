@@ -13,6 +13,22 @@ export const payerOf = (v: string | null | undefined): CleanPayer => (v === 'the
 /** The choices in the clean's panel, in Maintenance's "Who pays" words. */
 export const CLEAN_PAYER_LABEL: Record<CleanPayer, string> = { owner: 'Owner (sharing)', the_conts: 'Company' };
 
+/** What choosing who pays does to the clean, as the clean's panel and History's edit say it: `charged` once the clean
+ *  has its charge to the unit; `done` for a finished clean not charged yet (charged later, from the unit's costs). */
+export function payerEffect(chargeTo: CleanPayer, charged: boolean, done = false): string {
+  if (chargeTo === 'the_conts') {
+    if (charged) return "The charge stays on the unit's costs as a record, off the owner statement.";
+    return `${done ? 'Once charged' : 'When complete'}, it is recorded on the unit's costs, off the owner statement.`;
+  }
+  if (charged) return 'The owner statement deducts the charge before the share.';
+  return done ? 'Once charged, the owner statement deducts the charge before the share.' : 'When complete, it is charged to the unit for the owner statement.';
+}
+
+/** Why this person cannot change who pays (the clean's `cost.payer` from GET /api/housekeeping/tasks/:id), or null when
+ *  they can: a final month, a charge paid by another payer, or a clean already charged without Full Operations access. */
+export const payerLock = (p: { fixed: string | null; mayChange: boolean }): string | null =>
+  p.fixed ?? (p.mayChange ? null : 'Only people with Full Operations access can change who pays once the clean is charged.');
+
 export type BilledSource = 'statement' | 'charged' | 'quote' | 'price' | 'none';
 
 /** What a clean bills, for its job profit (functions/_lib/jobProfit.ts cleaningMoney): the owner's charge on the
