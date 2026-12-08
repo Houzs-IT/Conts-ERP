@@ -30,6 +30,8 @@ interface Props {
   onPageSizeChange?: (size: number) => void;
   /** Page-size options. Default 25 / 50 / 100 (the SCM list routes cap at 100). */
   perPageOptions?: number[];
+  /** Adds an "All" choice that asks for this many rows a page (the route's cap); past it the pager still pages. */
+  allSize?: number;
   /** Accepted for call-site compatibility only — NOT rendered. The pager
    *  matches Pagination exactly, which shows no noun ("1–50 of 795", not
    *  "Showing 1–50 of 795 orders"). Kept so the ten call sites need no edit. */
@@ -43,6 +45,7 @@ export function ListPager({
   onPageChange,
   onPageSizeChange,
   perPageOptions = DEFAULT_PER_PAGE,
+  allSize,
 }: Props) {
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const lastPageIndex = totalPages - 1;
@@ -80,6 +83,7 @@ export function ListPager({
                   {n}
                 </option>
               ))}
+              {allSize != null && !perPageOptions.includes(allSize) && <option value={allSize}>All</option>}
             </select>
             <span className="hidden text-[10px] font-semibold uppercase tracking-wider text-ink-muted sm:inline">
               per page

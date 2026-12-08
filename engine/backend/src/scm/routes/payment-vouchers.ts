@@ -593,7 +593,8 @@ type PvAdvanceRow = { pv_id: string; amount_sen: number; applied_sen: number };
 
 const PV_SORT_COLS = new Set(['pv_number', 'voucher_date', 'total_sen', 'credit_account_code', 'payee_name', 'status']);
 const PV_LIST_PAGE_SIZE_DEFAULT = 50;
-const PV_LIST_PAGE_SIZE_MAX = 100;
+/* 1000: the list's "All" (finance, 8 Dec 2026), one read of the database's own row cap. */
+const PV_LIST_PAGE_SIZE_MAX = 1000;
 const PV_LIST_EXPORT_CHUNK = 1000;
 const PV_LIST_EXPORT_MAX_ROWS = 10_000;
 const PV_ENRICH_CHUNK = 200;
