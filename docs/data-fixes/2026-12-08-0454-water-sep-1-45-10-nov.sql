@@ -1,3 +1,13 @@
+-- APPLIED to production on 8 Dec 2026 (21:55 Malaysian time) as migration 0454 (migrate-production.yml,
+-- --only=0454, the dry run first), after #1627 was merged. Kept here, not in migrations-pg: a one-off change of
+-- production rows; public.pos_migrations keeps its row. The run ended green ("Applied 1."). It said:
+-- "0454: 1-45-10 water Sep 2026 RM 10.00 charged to the owner on November 2026 (late bill): November utilities +
+-- RM 10.00".
+-- Checked after (read only): the bill 3f5a8fcb-c6a5-41c6-91ea-8e070360d6f9 (water, RM 10.00, 30 Sep 2026,
+-- HPV-2610-027) is charged to the owner, not record only, deducted in November 2026 as a late bill, described
+-- "Water Sep 2026". One history line ("Data fix 0454", expense.update).
+-- Live: the Unit report for November 2026, STAR-14510: water RM 19.75 ("Water Sep 2026 (late bill)" RM 10.00 and
+-- "Water Nov 2026 (Air Selangor)" RM 9.75), utilities RM 275.95.
 -- 0454_water_sep_1_45_10_nov: the September 2026 water bill of Star Residences One 1-45-10 (RM 10.00, paid by the company
 -- on HPV-2610-027) was kept record only when October 2026 was closed from the owner workbook, which charged RM 6.50 for
 -- October's water and nothing for September's. The owner was never charged for it. chew, 8 Dec 2026: "Starresidence 9月的
