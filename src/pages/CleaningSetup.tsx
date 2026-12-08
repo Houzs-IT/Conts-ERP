@@ -2,7 +2,8 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import PageHeader from '../components/PageHeader';
 import { Button } from '../components/Button';
-import { MoneyInput } from '../components/inputs';
+import { MoneyInput, DateField } from '../components/inputs';
+import { useConfirm } from '../components/ConfirmDialog';
 import { StaleBanner } from '../components/DataState';
 import { EmptyState, Skeleton } from '../components/States';
 import { useToast } from '../components/Toast';
@@ -10,7 +11,8 @@ import { useApi } from '../lib/useApi';
 import { api, errorMessage } from '../lib/api';
 import { useSeedOnce } from '../lib/useSeedOnce';
 import { cx } from '../lib/design-tokens';
-import { rm, monthLabel, plural, buildingName } from '../lib/format';
+import { rm, monthLabel, plural, buildingName, date, todayMyt } from '../lib/format';
+import { repriceSummary, type RepricePreview } from '../lib/cleanReprice';
 import { INPUT, mytDay } from '../components/ops/OpsUi';
 import { Segmented } from '../components/Metric';
 import { ToolbarSearch } from '../components/ListToolbar';
@@ -186,22 +188,45 @@ function UnitPricesCard({ rows, mayEdit, byBed, byCount, guest, onSaved }: { row
 
 function UnitPriceEdit({ row, kind, guest, onClose, onSaved }: { row: UnitRow; kind: string; guest: boolean; onClose: () => void; onSaved: () => void }) {
   const toast = useToast();
+  const [dialog, ask] = useConfirm();
   const p = row.prices[kind];
   const [pay, setPay] = useState<number | null>(p?.override?.internalCost ?? null);
   const [charge, setCharge] = useState<number | null>(p?.override?.externalCharge ?? null);
   const [guestCharge, setGuestCharge] = useState<number | null>(p?.override?.guestCharge ?? null);
+  /* Effective from (chew, 8 Dec 2026): empty = from now on, as before; a day still to come is scheduled; today or a day
+     before it also changes the cleans already charged from that day (PUT /api/housekeeping/unit-prices, previewed first). */
+  const [from, setFrom] = useState('');
   const [busy, setBusy] = useState(false);
+  const today = todayMyt();
+  const begun = !!from && from <= today;
   async function save(clear = false) {
     setBusy(true);
+    const body = { unitId: row.unitId, kind, internalCost: clear ? null : pay, externalCharge: clear ? null : charge,
+      ...(guest ? { guestCharge: clear ? null : guestCharge } : {}), ...(from ? { effectiveFrom: from } : {}) };
     try {
-      await api.put('/housekeeping/unit-prices', { unitId: row.unitId, kind, internalCost: clear ? null : pay, externalCharge: clear ? null : charge,
-        ...(guest ? { guestCharge: clear ? null : guestCharge } : {}) });
-      toast({ tone: 'success', title: clear ? `${row.unitNumber} uses the list price again.` : `${row.unitNumber}: own price saved.` });
+      if (begun) {
+        const preview = await api.put<RepricePreview>('/housekeeping/unit-prices', { ...body, dryRun: true });
+        const said = repriceSummary(preview);
+        if (said.blocked) { toast({ tone: 'warning', title: 'Not saved.', body: said.blocked }); setBusy(false); return; }
+        const sure = await ask({
+          title: `${clear ? 'Use the list price' : 'Change the price'} for ${row.unitNumber} from ${date(from)}?`,
+          body: <div className="flex flex-col gap-1.5">{said.lines.map(l => <p key={l} className="m-0">{l}</p>)}</div>,
+          confirmLabel: preview.change.length ? `Change ${plural(preview.change.length, 'charge')}` : 'Save the price',
+        });
+        if (sure === null) { setBusy(false); return; }
+      }
+      const saved = await api.put<{ change?: RepricePreview['change'] }>('/housekeeping/unit-prices', body);
+      const changed = saved?.change ?? [];
+      const diff = changed.reduce((n, l) => n + l.now - l.was, 0);
+      toast({ tone: 'success',
+        title: clear ? `${row.unitNumber} uses the list price again${from ? ` from ${date(from)}` : ''}.` : `${row.unitNumber}: own price saved${from ? ` from ${date(from)}` : ''}.`,
+        ...(begun ? { body: changed.length ? `${plural(changed.length, 'charged cleaning job')} changed: ${rm(Math.abs(diff))} ${diff < 0 ? 'less' : 'more'} for the owner.` : 'No cleaning job already charged changed.' } : {}) });
       onSaved();
     } catch (e) { toast({ tone: 'critical', title: 'Not saved.', body: errorMessage(e, 'Try again in a moment.') }); setBusy(false); }
   }
   return (
     <div className="py-3 [border-top:1px_solid_var(--color-line-soft)] flex flex-col gap-2 bg-page -mx-4 px-4">
+      {dialog}
       <b><span className="font-mono">{row.unitNumber}</span> <span className="font-normal text-muted-ink">{buildingName(row.propertyName)} · {KIND[kind]} clean</span></b>
       <div className={cx('grid gap-3', guest ? 'grid-cols-[repeat(auto-fit,minmax(140px,1fr))]' : 'grid-cols-2')}>
         <label className="flex flex-col gap-1 text-meta text-muted-ink">Owner price<MoneyInput className={INPUT} valueSen={charge} onChangeSen={setCharge} placeholder={p?.source === 'table' && p.externalCharge != null ? `List ${(p.externalCharge / 100).toFixed(2)}` : 'Not set'} aria-label="Owner price" /></label>
@@ -209,6 +234,14 @@ function UnitPriceEdit({ row, kind, guest, onClose, onSaved }: { row: UnitRow; k
         <label className="flex flex-col gap-1 text-meta text-muted-ink">Internal cost<MoneyInput className={INPUT} valueSen={pay} onChangeSen={setPay} placeholder={p?.source === 'table' && p.internalCost != null ? `List ${(p.internalCost / 100).toFixed(2)}` : 'Not set'} aria-label="Internal cost" /></label>
       </div>
       <span className="text-meta text-muted-ink">Leave a box empty to use the list price for that figure.</span>
+      <div className="max-w-[260px]">
+        <DateField label="Effective from (optional)" value={from} onChange={setFrom} />
+      </div>
+      <span className="text-meta text-muted-ink">{!from
+        ? 'Empty: cleaning jobs charged from now on take these figures; those already charged keep their charge.'
+        : begun
+          ? `Cleaning jobs already charged from ${date(from)} change to the new owner price; a month whose owner statement is final keeps its charge. The cleaner's pay of finished cleaning jobs stays as it was. You see the change before it is saved.`
+          : `Takes over on ${date(from)}. Cleaning jobs already charged keep their charge.`}</span>
       <div className="flex gap-2 justify-end flex-wrap">
         {p?.override && <Button size="sm" variant="secondary" disabled={busy} onClick={() => void save(true)}>Use the list price</Button>}
         <Button size="sm" variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
