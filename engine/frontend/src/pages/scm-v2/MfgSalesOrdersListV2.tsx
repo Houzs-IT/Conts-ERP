@@ -2021,36 +2021,32 @@ export function MfgSalesOrdersListV2() {
               match Service Cases — cards + status pills scroll away, and the
               freeze keeps only the DataTable's own toolbar + header + pager
               (the component-root default). */}
-          <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="mb-3 flex flex-wrap gap-2">
             <StatCard
-              pending={statsPending} {...statsFail}
+              pending={statsPending} {...statsFail} compact
               label="Total Orders"
               value={total.toLocaleString("en-MY")}
-              rail="bg-primary"
               active
             />
             <StatCard
-              pending={statsPending} {...statsFail}
+              pending={statsPending} {...statsFail} compact
               label="Revenue"
               value={fmtRm(stats.revenueSen)}
               subtitle={stats.fullSet ? undefined : "Sum on this page"}
-              rail="bg-accent"
             />
             <StatCard
-              pending={statsPending} {...statsFail}
+              pending={statsPending} {...statsFail} compact
               label="Outstanding"
               value={fmtRm(stats.outstandingSen)}
               subtitle={stats.fullSet ? undefined : "Balance on this page"}
               tone="error"
-              rail="bg-err"
             />
             <StatCard
-              pending={statsPending} {...statsFail}
+              pending={statsPending} {...statsFail} compact
               label="Paid"
               value={fmtRm(stats.paidSen)}
               subtitle={stats.fullSet ? undefined : "Receipts on this page"}
               tone="success"
-              rail="bg-synced"
             />
           </div>
 
