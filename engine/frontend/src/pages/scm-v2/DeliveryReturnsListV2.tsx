@@ -1533,38 +1533,34 @@ export function DeliveryReturnsListV2() {
       </div>
       <div className="-mx-4 hidden pb-3 sm:-mx-6 md:block">
         <div className="px-4 sm:px-6">
-          <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <StatCard
+          <div className="mb-3 flex flex-wrap gap-2">
+            <StatCard compact
               pending={statsPending} {...statsFail}
               label="Total Returns"
               value={stats.total.toLocaleString("en-MY")}
               subtitle="All matching returns"
-              rail="bg-primary"
               active
             />
-            <StatCard
+            <StatCard compact
               pending={statsPending} {...statsFail}
               label="Refund Value"
               value={fmtRm(stats.refundSen)}
               subtitle="Money owed back"
               tone="error"
-              rail="bg-err"
             />
-            <StatCard
+            <StatCard compact
               pending={statsPending} {...statsFail}
               label="Pending"
               value={stats.pendingCount.toLocaleString("en-MY")}
               subtitle="Received · awaiting refund"
               tone="warning"
-              rail="bg-accent-bright"
             />
-            <StatCard
+            <StatCard compact
               pending={statsPending} {...statsFail}
               label="Refunded"
               value={stats.refundedCount.toLocaleString("en-MY")}
               subtitle="Refunded / credit noted"
               tone="success"
-              rail="bg-synced"
             />
           </div>
 

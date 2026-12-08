@@ -1390,12 +1390,12 @@ export function ProductionOrdersListV2() {
         </div>
 
         {/* Stat strip */}
-        <div className="mb-5 hidden grid-cols-2 gap-3 md:grid lg:grid-cols-5">
-          <StatCard pending={statsPending} {...statsFail} label="Pending" value={counts.pending.toLocaleString("en-MY")} subtitle="Not started yet" tone="warning" rail="bg-accent-bright" />
-          <StatCard pending={statsPending} {...statsFail} label="In Progress" value={counts.in_progress.toLocaleString("en-MY")} subtitle="Started, not finished" rail="bg-accent" />
-          <StatCard pending={statsPending} {...statsFail} label="Overdue" value={counts.overdue.toLocaleString("en-MY")} subtitle="Past plan finish" tone={counts.overdue > 0 ? "error" : undefined} rail="bg-err" />
-          <StatCard pending={statsPending} {...statsFail} label="On Hold" value={(counts.on_hold ?? 0).toLocaleString("en-MY")} subtitle="Stopped for now" rail="bg-ink-muted" />
-          <StatCard pending={statsPending} {...statsFail} label="Completed" value={counts.completed.toLocaleString("en-MY")} subtitle="Sent for GR and DO" tone="success" rail="bg-synced" />
+        <div className="mb-3 hidden flex-wrap gap-2 md:flex">
+          <StatCard compact pending={statsPending} {...statsFail} label="Pending" value={counts.pending.toLocaleString("en-MY")} subtitle="Not started yet" tone="warning" />
+          <StatCard compact pending={statsPending} {...statsFail} label="In Progress" value={counts.in_progress.toLocaleString("en-MY")} subtitle="Started, not finished" />
+          <StatCard compact pending={statsPending} {...statsFail} label="Overdue" value={counts.overdue.toLocaleString("en-MY")} subtitle="Past plan finish" tone={counts.overdue > 0 ? "error" : undefined} />
+          <StatCard compact pending={statsPending} {...statsFail} label="On Hold" value={(counts.on_hold ?? 0).toLocaleString("en-MY")} subtitle="Stopped for now" />
+          <StatCard compact pending={statsPending} {...statsFail} label="Completed" value={counts.completed.toLocaleString("en-MY")} subtitle="Sent for GR and DO" tone="success" />
         </div>
 
         {/* Mobile sticky search */}

@@ -266,11 +266,11 @@ export function QuotationsList() {
         ]}
       />
 
-      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard pending={pending} {...failed} label="Total Quotations" value={all.length.toLocaleString('en-MY')} subtitle="All matching quotations" rail="bg-primary" active />
-        <StatCard pending={pending} {...failed} label="Open Value" value={rm(sumSen([...of('DRAFT'), ...of('SENT')]))} subtitle={`${of('DRAFT').length + of('SENT').length} draft or sent`} rail="bg-accent" />
-        <StatCard pending={pending} {...failed} label="Accepted" value={rm(sumSen(of('ACCEPTED')))} subtitle={`${of('ACCEPTED').length} quotations`} tone="success" rail="bg-synced" />
-        <StatCard pending={pending} {...failed} label="Rejected / Expired" value={rm(sumSen([...of('REJECTED'), ...of('EXPIRED')]))} subtitle={`${of('REJECTED').length + of('EXPIRED').length} quotations`} tone="error" rail="bg-err" />
+      <div className="mb-3 flex flex-wrap gap-2">
+        <StatCard compact pending={pending} {...failed} label="Total Quotations" value={all.length.toLocaleString('en-MY')} subtitle="All matching quotations" active />
+        <StatCard compact pending={pending} {...failed} label="Open Value" value={rm(sumSen([...of('DRAFT'), ...of('SENT')]))} subtitle={`${of('DRAFT').length + of('SENT').length} draft or sent`} />
+        <StatCard compact pending={pending} {...failed} label="Accepted" value={rm(sumSen(of('ACCEPTED')))} subtitle={`${of('ACCEPTED').length} quotations`} tone="success" />
+        <StatCard compact pending={pending} {...failed} label="Rejected / Expired" value={rm(sumSen([...of('REJECTED'), ...of('EXPIRED')]))} subtitle={`${of('REJECTED').length + of('EXPIRED').length} quotations`} tone="error" />
       </div>
 
       <div className="mb-4 flex flex-wrap items-center gap-3">

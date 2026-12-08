@@ -419,37 +419,33 @@ export function UnbilledDeliveriesV2() {
         />
       </div>
 
-      <div className="mb-5 hidden grid-cols-2 gap-3 md:grid lg:grid-cols-4">
+      <div className="mb-3 hidden flex-wrap gap-2 md:flex">
         {/* THE headline — absolute, not filter-scoped (see stats memo). */}
-        <StatCard
+        <StatCard compact
           label="Over 12 months"
           value={fmtRm(stats.over365Value)}
           subtitle={`${stats.over365Count.toLocaleString("en-MY")} deliveries never billed`}
           tone={stats.over365Value > 0 ? "error" : undefined}
-          rail="bg-err"
           active
           pending={statsPending} {...statsFail}
         />
-        <StatCard
+        <StatCard compact
           label="Not billed"
           value={fmtRm(stats.unbilled)}
           subtitle="Scoped to current filter"
-          rail="bg-primary"
           pending={statsPending} {...statsFail}
         />
-        <StatCard
+        <StatCard compact
           label="Partly billed"
           value={fmtRm(stats.partlyValue)}
           subtitle={`${stats.partlyCount.toLocaleString("en-MY")} part-invoiced deliveries`}
           tone={stats.partlyValue > 0 ? "warning" : undefined}
-          rail="bg-accent-bright"
           pending={statsPending} {...statsFail}
         />
-        <StatCard
+        <StatCard compact
           label="Oldest"
           value={stats.oldest > 0 ? `${stats.oldest.toLocaleString("en-MY")} days` : "—"}
           subtitle={data?.as_of ? `As at ${fmtDate(data.as_of)}` : "Scoped to current filter"}
-          rail="bg-accent"
           pending={statsPending} {...statsFail}
         />
       </div>

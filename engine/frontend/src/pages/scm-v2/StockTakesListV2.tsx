@@ -372,16 +372,15 @@ export function StockTakesListV2() {
         />
       </div>
 
-      <div className="mb-5 hidden grid-cols-2 gap-3 md:grid lg:grid-cols-4">
-        <StatCard label="Total Takes" value={stats.total.toLocaleString("en-MY")} subtitle="Scoped to current filter" rail="bg-primary" active />
-        <StatCard label="Open" value={stats.open.toLocaleString("en-MY")} subtitle="Currently counting" tone="warning" rail="bg-accent-bright" />
-        <StatCard label="Lines counted" value={stats.lines.toLocaleString("en-MY")} subtitle="Sum across takes" rail="bg-accent" />
-        <StatCard
+      <div className="mb-3 hidden flex-wrap gap-2 md:flex">
+        <StatCard compact label="Total Takes" value={stats.total.toLocaleString("en-MY")} subtitle="Scoped to current filter" active />
+        <StatCard compact label="Open" value={stats.open.toLocaleString("en-MY")} subtitle="Currently counting" tone="warning" />
+        <StatCard compact label="Lines counted" value={stats.lines.toLocaleString("en-MY")} subtitle="Sum across takes" />
+        <StatCard compact
           label="Net variance"
           value={`${stats.variance > 0 ? "+" : ""}${stats.variance.toLocaleString("en-MY")}`}
           subtitle="Counted − system"
           tone={stats.variance < 0 ? "error" : stats.variance > 0 ? "success" : undefined}
-          rail={stats.variance < 0 ? "bg-err" : "bg-synced"}
         />
       </div>
 

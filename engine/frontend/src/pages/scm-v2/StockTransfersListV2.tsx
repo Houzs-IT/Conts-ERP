@@ -380,10 +380,10 @@ export function StockTransfersListV2() {
         />
       </div>
 
-      <div className="mb-5 hidden grid-cols-2 gap-3 md:grid lg:grid-cols-3">
-        <StatCard label="Total Transfers" value={stats.total.toLocaleString("en-MY")} subtitle="Scoped to current filter" rail="bg-primary" active />
-        <StatCard label="Line count" value={stats.lines.toLocaleString("en-MY")} subtitle="Total lines moved" rail="bg-accent" />
-        <StatCard label="Posted" value={counts.posted.toLocaleString("en-MY")} subtitle="Movements written" tone="success" rail="bg-synced" />
+      <div className="mb-3 hidden flex-wrap gap-2 md:flex">
+        <StatCard compact label="Total Transfers" value={stats.total.toLocaleString("en-MY")} subtitle="Scoped to current filter" active />
+        <StatCard compact label="Line count" value={stats.lines.toLocaleString("en-MY")} subtitle="Total lines moved" />
+        <StatCard compact label="Posted" value={counts.posted.toLocaleString("en-MY")} subtitle="Movements written" tone="success" />
       </div>
 
       <div className="dc-glass sticky top-2 z-10 mb-3 rounded-xl border border-border bg-surface p-2 shadow-stone md:hidden">

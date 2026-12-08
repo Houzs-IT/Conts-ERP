@@ -1788,42 +1788,38 @@ export function SalesInvoicesListV2() {
       </div>
       <div className="-mx-4 hidden pb-3 sm:-mx-6 md:block">
         <div className="px-4 sm:px-6">
-          <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="mb-3 flex flex-wrap gap-2">
             {/* Every tile describes the rows ON SCREEN and says so while a
                 column funnel narrows them (owner 2026-08-13). The count tile
                 switches SOURCE, not just wording: `total` is the server's full
                 match count and contradicts the table the moment a client-side
                 funnel hides part of the page. */}
-            <StatCard
+            <StatCard compact
               pending={statsPending} {...statsFail}
               label="Total Invoices"
               value={(visible.filtered ? visible.rows.length : total).toLocaleString("en-MY")}
               subtitle={visible.filtered ? "Filtered · shown below" : "All matching invoices"}
-              rail="bg-primary"
               active
             />
-            <StatCard
+            <StatCard compact
               pending={statsPending} {...statsFail}
               label="Billed"
               value={fmtSen(money.revenueSen)}
               subtitle={visible.filtered ? "Filtered · sum shown below" : "Sum on this page"}
-              rail="bg-accent"
             />
-            <StatCard
+            <StatCard compact
               pending={statsPending} {...statsFail}
               label="Outstanding"
               value={fmtSen(money.outstandingSen)}
               subtitle={visible.filtered ? "Balance · filtered" : "Balance on this page"}
               tone="error"
-              rail="bg-err"
             />
-            <StatCard
+            <StatCard compact
               pending={statsPending} {...statsFail}
               label="Paid"
               value={fmtSen(money.paidSen)}
               subtitle={visible.filtered ? "Receipts · filtered" : "Receipts on this page"}
               tone="success"
-              rail="bg-synced"
             />
           </div>
 

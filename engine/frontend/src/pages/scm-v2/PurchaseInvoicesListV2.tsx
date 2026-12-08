@@ -1235,28 +1235,26 @@ export function PurchaseInvoicesListV2() {
           />
         </div>
 
-        <div className="mb-5 hidden grid-cols-2 gap-3 md:grid lg:grid-cols-4">
+        <div className="mb-3 hidden flex-wrap gap-2 md:flex">
           {/* Every tile describes the rows ON SCREEN and says so while a column
               funnel narrows them (owner 2026-08-13). The count tile switches
               SOURCE, not just wording: `total` is the server's full match count
               and contradicts the table the moment a client-side funnel hides
               part of the page. */}
-          <StatCard
+          <StatCard compact
             pending={statsPending} {...statsFail}
             label="Total Invoices"
             value={(visible.filtered ? visible.rows.length : total).toLocaleString("en-MY")}
             subtitle={visible.filtered ? "Filtered · shown below" : "All matching invoices"}
-            rail="bg-primary"
             active
           />
-          <StatCard
+          <StatCard compact
             pending={statsPending} {...statsFail}
             label="Billed"
             value={fmtRm(money.billed)}
             subtitle={visible.filtered ? "Filtered · sum shown below" : "Sum on this page"}
-            rail="bg-accent"
           />
-          <StatCard
+          <StatCard compact
             pending={statsPending} {...statsFail}
             label="Owed"
             value={fmtRm(money.owed)}
@@ -1264,15 +1262,13 @@ export function PurchaseInvoicesListV2() {
               visible.filtered ? "Balance owed · filtered" : "Balance owed · on this page"
             }
             tone="error"
-            rail="bg-err"
           />
-          <StatCard
+          <StatCard compact
             pending={statsPending} {...statsFail}
             label="Paid"
             value={fmtRm(money.paid)}
             subtitle={visible.filtered ? "Cash out · filtered" : "Cash out · on this page"}
             tone="success"
-            rail="bg-synced"
           />
         </div>
 

@@ -1040,11 +1040,11 @@ export function GoodsReceivedListV2() {
           />
         </div>
 
-        <div className="mb-5 hidden grid-cols-2 gap-3 md:grid lg:grid-cols-4">
-          <StatCard pending={statsPending} {...statsFail} label="Total Receipts" value={total.toLocaleString("en-MY")} subtitle="All matching receipts" rail="bg-primary" active />
-          <StatCard pending={statsPending} {...statsFail} label="Received Value" value={fmtRm(money.received)} subtitle="Value on this page" tone="success" rail="bg-synced" />
-          <StatCard pending={statsPending} {...statsFail} label="Awaiting PI" value={fmtRm(money.awaitingPi)} subtitle="Not yet invoiced · on this page" tone="warning" rail="bg-accent-bright" />
-          <StatCard pending={statsPending} {...statsFail} label="Draft" value={fmtRm(money.draft)} subtitle="Not yet submitted · on this page" rail="bg-accent" />
+        <div className="mb-3 hidden flex-wrap gap-2 md:flex">
+          <StatCard compact pending={statsPending} {...statsFail} label="Total Receipts" value={total.toLocaleString("en-MY")} subtitle="All matching receipts" active />
+          <StatCard compact pending={statsPending} {...statsFail} label="Received Value" value={fmtRm(money.received)} subtitle="Value on this page" tone="success" />
+          <StatCard compact pending={statsPending} {...statsFail} label="Awaiting PI" value={fmtRm(money.awaitingPi)} subtitle="Not yet invoiced · on this page" tone="warning" />
+          <StatCard compact pending={statsPending} {...statsFail} label="Draft" value={fmtRm(money.draft)} subtitle="Not yet submitted · on this page" />
         </div>
 
         <div className="dc-glass sticky top-2 z-10 mb-3 rounded-xl border border-border bg-surface p-2 shadow-stone md:hidden">

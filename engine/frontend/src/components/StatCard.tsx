@@ -99,7 +99,7 @@ export function StatCard({ label, value, subtitle, tone = "default", onClick, ac
           )}
         </div>
       ) : subtitle && (
-        <div className="mt-2 text-[11px] font-medium text-ink-secondary">
+        <div className={cn("text-[11px] font-medium text-ink-secondary", compact ? "mt-1" : "mt-2")}>
           {pending ? "Loading…" : subtitle}
         </div>
       )}

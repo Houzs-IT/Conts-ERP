@@ -1657,28 +1657,26 @@ export function MfgDeliveryOrdersListV2() {
       </div>
       <div className="-mx-4 hidden pb-3 sm:-mx-6 md:block">
         <div className="px-4 sm:px-6">
-          <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="mb-3 flex flex-wrap gap-2">
             {/* Every tile describes the rows ON SCREEN and says so while a
                 column funnel narrows them (owner 2026-08-13). The count tiles
                 switch SOURCE, not just wording: the server's counts are right
                 until a client-side funnel hides part of the page, at which
                 point they contradict the table beneath them. */}
-            <StatCard
+            <StatCard compact
               pending={statsPending} {...statsFail}
               label="Total Orders"
               value={(visible.filtered ? visible.rows.length : total).toLocaleString("en-MY")}
               subtitle={visible.filtered ? "Filtered · shown below" : "All matching orders"}
-              rail="bg-primary"
               active
             />
-            <StatCard
+            <StatCard compact
               pending={statsPending} {...statsFail}
               label="Revenue"
               value={fmtRm(revenueSen)}
               subtitle={visible.filtered ? "Filtered · sum shown below" : "Sum on this page"}
-              rail="bg-accent"
             />
-            <StatCard
+            <StatCard compact
               pending={statsPending} {...statsFail}
               label="In transit"
               value={(visible.filtered
@@ -1687,9 +1685,8 @@ export function MfgDeliveryOrdersListV2() {
               ).toLocaleString("en-MY")}
               subtitle={visible.filtered ? "En route · filtered" : "Loaded · en route"}
               tone="warning"
-              rail="bg-accent-bright"
             />
-            <StatCard
+            <StatCard compact
               pending={statsPending} {...statsFail}
               label="Delivered"
               value={(visible.filtered
@@ -1700,7 +1697,6 @@ export function MfgDeliveryOrdersListV2() {
                 visible.filtered ? "Delivered · filtered" : "Delivered · including invoiced"
               }
               tone="success"
-              rail="bg-synced"
             />
           </div>
 

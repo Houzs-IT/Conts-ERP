@@ -844,11 +844,11 @@ export function PurchaseReturnsListV2() {
           />
         </div>
 
-        <div className="mb-5 hidden grid-cols-2 gap-3 md:grid lg:grid-cols-4">
-          <StatCard pending={statsPending} {...statsFail} label="Total Returns" value={stats.total.toLocaleString("en-MY")} subtitle="Scoped to current filter" rail="bg-primary" active />
-          <StatCard pending={statsPending} {...statsFail} label="Credit Value" value={fmtRm(stats.credit)} subtitle="Money owed back to us" tone="success" rail="bg-synced" />
-          <StatCard pending={statsPending} {...statsFail} label="Pending" value={fmtRm(stats.pending)} subtitle="Draft + Posted · awaiting credit note" tone="warning" rail="bg-accent-bright" />
-          <StatCard pending={statsPending} {...statsFail} label="Settled" value={fmtRm(stats.settled)} subtitle="Completed · loop closed" rail="bg-accent" />
+        <div className="mb-3 hidden flex-wrap gap-2 md:flex">
+          <StatCard compact pending={statsPending} {...statsFail} label="Total Returns" value={stats.total.toLocaleString("en-MY")} subtitle="Scoped to current filter" active />
+          <StatCard compact pending={statsPending} {...statsFail} label="Credit Value" value={fmtRm(stats.credit)} subtitle="Money owed back to us" tone="success" />
+          <StatCard compact pending={statsPending} {...statsFail} label="Pending" value={fmtRm(stats.pending)} subtitle="Draft + Posted · awaiting credit note" tone="warning" />
+          <StatCard compact pending={statsPending} {...statsFail} label="Settled" value={fmtRm(stats.settled)} subtitle="Completed · loop closed" />
         </div>
 
         <div className="dc-glass sticky top-2 z-10 mb-3 rounded-xl border border-border bg-surface p-2 shadow-stone md:hidden">

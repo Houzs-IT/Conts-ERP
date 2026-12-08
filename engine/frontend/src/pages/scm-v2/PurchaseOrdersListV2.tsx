@@ -1552,28 +1552,26 @@ export function PurchaseOrdersListV2() {
         </div>
 
         {/* Stat strip */}
-        <div className="mb-5 hidden grid-cols-2 gap-3 md:grid lg:grid-cols-4">
+        <div className="mb-3 hidden flex-wrap gap-2 md:flex">
           {/* Owner 2026-08-12 — every tile now describes the rows ON SCREEN, and
               says so when a column funnel is narrowing them. The count tile is
               the one that has to switch source: `total` is the server's full
               match count and is right until a client-side funnel hides part of
               the page, at which point it contradicts the table underneath. */}
-          <StatCard
+          <StatCard compact
             pending={statsPending} {...statsFail}
             label="Total Orders"
             value={(visible.filtered ? visible.rows.length : total).toLocaleString("en-MY")}
             subtitle={visible.filtered ? "Filtered · shown below" : "All matching orders"}
-            rail="bg-primary"
             active
           />
-          <StatCard
+          <StatCard compact
             pending={statsPending} {...statsFail}
             label="Committed"
             value={fmtRm(money.committed)}
             subtitle={visible.filtered ? "Filtered · sum shown below" : "Sum on this page"}
-            rail="bg-accent"
           />
-          <StatCard
+          <StatCard compact
             pending={statsPending} {...statsFail}
             label="Outstanding"
             value={fmtRm(money.outstanding)}
@@ -1583,9 +1581,8 @@ export function PurchaseOrdersListV2() {
                 : "Submitted + partial · on this page"
             }
             tone="warning"
-            rail="bg-accent-bright"
           />
-          <StatCard
+          <StatCard compact
             pending={statsPending} {...statsFail}
             label="Received"
             value={fmtRm(money.received)}
@@ -1593,7 +1590,6 @@ export function PurchaseOrdersListV2() {
               visible.filtered ? "Fully received · filtered" : "Fully received · on this page"
             }
             tone="success"
-            rail="bg-synced"
           />
         </div>
 
