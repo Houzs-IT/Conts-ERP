@@ -121,7 +121,7 @@ export function StayMoveDialog({ stayId, onClose, onDone }: { stayId: string; on
   }
 
   return (
-    <Modal title={move ? 'Guest moved to another unit' : 'Move to another unit'} sub="Each owner is credited with their unit's nights. Calendar and cleaning stay as HostPlatform has them."
+    <Modal title={move ? 'Guest moved to another unit' : 'Move to another unit'} sub="Each owner is credited with their unit's nights, and the calendar shows the guest in each unit. Cleaning jobs and the Airbnb reconciliation do not change."
       onClose={onClose} busy={busy} dirty={dirty} onSubmit={() => { if (!move && canMove) void send('move'); }}
       footer={<>
         {problem && <span className="mr-auto text-meta text-danger">{problem}</span>}

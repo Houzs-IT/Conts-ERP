@@ -11,6 +11,7 @@ import { applyMove, isRefusal, movesFor, enteredOn, mytDay, dayLabel, type State
 import { documentsFor, invoiceRefusal } from '../../_lib/guestDocuments';
 import { pendingFor } from '../../_lib/approvals';
 import { passKeyFor } from '../../_lib/passKeyJobs';
+import { unitMoveNote } from '../../_lib/unitMoves';
 
 /** Per-booking money columns added by migration 0052. Read only where they exist, so this works before and after it. */
 const OPTIONAL_MONEY = {
@@ -186,6 +187,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
     notes: row.notes ?? null,
     staffNotes: hasStaffNotes ? row.staff_notes ?? null : null,
     passKey: await passKeyFor(env, id),
+    // The guest moved to another unit part-way (Unit report): each unit's owner is credited with their own nights.
+    unitMove: demo ? null : await unitMoveNote(env, id),
     money,
     ledger: ledger({ ...money, channel: row.channel, state: row.state, nights: n.nights, fromWorkbook }, payments, CHANNEL_LABEL[row.channel] ?? row.channel),
     timeline,

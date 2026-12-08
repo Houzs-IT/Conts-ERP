@@ -12,6 +12,8 @@ register('data:text/javascript,' + encodeURIComponent(`export async function res
 const S = await import('../../functions/_lib/ownerStatement.ts');
 const R = await import('../../functions/_lib/unitReport.ts');
 const O = await import('./ownerOverall.ts');
+const M = await import('../../functions/_lib/unitMoves.ts');
+const T = await import('../components/calendar/types.ts');
 
 const unit = (id, number) => ({
   id, owner_id: `o-${id}`, owner_name: 'Owner', unit_number: number, unit_code: null, property_name: 'Trion KL', address: null,
@@ -86,4 +88,43 @@ test('odd sen: the unit moved to takes what the rounding leaves, so nothing is l
     assert.equal(parts[0].host_payout + parts[1].host_payout, amount);
     assert.deepEqual(O.moveSplit(amount, '2026-11-01', '2026-11-02', '2026-11-04').map(p => p.amount), parts.map(p => p.host_payout));
   }
+});
+
+test("the calendar bar: each unit gets its nights' share of the host payout, the same as on the Unit report", () => {
+  // HMQEMNCEE5, 6 to 18 Nov, RM 1,943.04 with no site fee recorded: B-31-02 4 nights, C-20-08 8 nights.
+  const part = side => M.partMoney(194304, 0, { side, movedOn: '2026-11-10', stayIn: '2026-11-06', stayOut: '2026-11-18' });
+  assert.deepEqual([part('from'), part('to')], [{ gross: 64768, fee: 0 }, { gross: 129536, fee: 0 }]);
+  // With a site fee (value RM 2,000.00, fee RM 300.00, payout RM 1,700.00), 1 night of 7 before the move: each part's
+  // payout is its share, and value and fee each add up.
+  const withFee = side => M.partMoney(200000, 30000, { side, movedOn: '2026-11-30', stayIn: '2026-11-29', stayOut: '2026-12-06' });
+  const [a, b] = [withFee('from'), withFee('to')];
+  assert.deepEqual([a.gross - a.fee, b.gross - b.fee], O.moveSplit(170000, '2026-11-29', '2026-11-30', '2026-12-06').map(p => p.amount));
+  assert.equal(a.gross + b.gross, 200000);
+  assert.equal(a.fee + b.fee, 30000);
+});
+
+test('the split by nights adds up whatever the sen', () => {
+  for (const amount of [0, 1, 7, 99999, 152437]) {
+    const parts = M.byNights(amount, [1, 6]);
+    assert.equal(parts[0] + parts[1], amount);
+  }
+  assert.deepEqual(M.byNights(500, [0, 0]), [0, 0]);
+  assert.deepEqual(M.byNights(500, [3, 0]), [500, 0]);
+});
+
+test('reservation parts: one row per reservation without the moves table, two for a moved one with it', () => {
+  const plain = M.reservationParts(['id', 'state'], false);
+  assert.doesNotMatch(plain, /reservation_unit_moves|UNION/);
+  assert.match(plain, /^\(SELECT r\.id, r\.state, r\.unit_id, r\.check_in, r\.check_out, r\.check_in AS stay_in/);
+  const split = M.reservationParts(['id', 'state'], true, 'demo_reservations');
+  assert.equal(split.match(/UNION ALL/g)?.length, 2);
+  assert.match(split, /mv\.from_unit_id, r\.check_in, mv\.moved_on, r\.check_in, r\.check_out, mv\.moved_on, 'from', mv\.to_unit_id/);
+  assert.match(split, /mv\.to_unit_id, mv\.moved_on, r\.check_out, r\.check_in, r\.check_out, mv\.moved_on, 'to', mv\.from_unit_id/);
+  assert.equal(split.match(/FROM demo_reservations r/g)?.length, 3);
+});
+
+test('the calendar and the reservation say which unit the guest moved to', () => {
+  const m = { side: 'from', on: '2026-11-10', building: 'Trion KL', unit: 'C-20-08', stay: { checkIn: '2026-11-06', checkOut: '2026-11-18', grossBookingValue: 194304, channelFee: 0 } };
+  assert.equal(T.movedLine(m, 'Trion KL C-20-08', () => '10/11'), 'Moved to Trion KL C-20-08 on 10/11');
+  assert.equal(T.movedLine({ ...m, side: 'to' }, 'Trion KL B-31-02', () => '10/11'), 'Moved from Trion KL B-31-02 on 10/11');
 });

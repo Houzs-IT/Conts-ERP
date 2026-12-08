@@ -41,6 +41,7 @@ import { modelOf, isTenancy, type RevenueModel } from './revenueModel';
 import { DEDUCTION_TERMS } from '../../src/lib/statementTerms';
 import type { StayPiece } from '../../src/lib/ownerOverall';
 import { COST_STAGES, costStageOf, type CostStage, type Stage } from './stageLocks';
+import { byNights, movesReady } from './unitMoves';
 
 export type Query = <T = any>(sql: string, ...args: unknown[]) => Promise<T[]>;
 
@@ -345,16 +346,6 @@ export function stayParts(s: StayRow, pieces: PaymentPiece[]): StayPart[] | unde
   return parts;
 }
 
-/** `amount` split over `nights` (each part's nights, one or more of them 0): every part but the last that has nights
- *  rounded to the sen, that last one the rest, so the parts always add up to the amount. */
-function byNights(amount: number, nights: number[]): number[] {
-  const all = nights.reduce((a, b) => a + b, 0), last = nights.map(n => n > 0).lastIndexOf(true);
-  if (!all || last < 0) return nights.map(() => 0);
-  const out = nights.map((n, i) => (i === last ? 0 : Math.round((amount * n) / all)));
-  out[last] = amount - out.reduce((a, b) => a + b, 0);
-  return out;
-}
-
 /** A booking whose guest moved to another unit part way through (reservation_unit_moves, 0450h; chew, 8 Dec 2026): the
  *  stay as two rows, the nights before the move in the unit left and the rest in the unit moved to, each with its own
  *  nights' share of the money (host payout, collected revenue and each payment piece, split by nights: B-31-02 RM
@@ -623,12 +614,8 @@ export async function hasLocksTable(q: Query): Promise<boolean> {
   return locksTable;
 }
 
-/** Whether the table of bookings moved between units exists yet (migration 0450h), asked the same way. */
-let movesTable = false;
-export async function hasMovesTable(q: Query): Promise<boolean> {
-  if (!movesTable) movesTable = !!(await q<{ ok: boolean }>(`SELECT to_regclass('reservation_unit_moves') IS NOT NULL AS ok`))[0]?.ok;
-  return movesTable;
-}
+/** Whether the table of bookings moved between units exists yet (migration 0450h), asked the same way (unitMoves.ts). */
+export const hasMovesTable = (q: Query): Promise<boolean> => movesReady(sql => q<{ ok: boolean }>(sql));
 
 /** Whether the table of the company's share of late changes exists yet (migration 0308), asked the same way. */
 let companyLateTable = false;

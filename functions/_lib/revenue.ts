@@ -10,6 +10,7 @@
  *  ADR = gross / booked nights; RevPAR = gross / available nights.
  *  Owner statements use the same night split and the same money (functions/_lib/ownerStatement.ts stayIncomeParts). */
 import { type Env, all } from './db';
+import { movesReadyIn, reservationParts } from './unitMoves';
 
 /** SQL condition for a stay that counts, on reservations aliased `r`. */
 export const COUNTED_STAY = `r.state IN ('confirmed','checked_in','checked_out') AND r.channel NOT IN ('maintenance_block','owner_stay')`;
@@ -42,10 +43,12 @@ export const NET_INCOME_FROM = '2026-10';
 export interface StayMonthRow { month: string; unit_id: string; channel: string; nights: number; gross: number; collected: number }
 
 /** Booked nights, gross and collected revenue per month, unit and channel for stays overlapping
- *  [from, toExclusive), each stay split by night into the months it covers (amounts in sen, not rounded). */
+ *  [from, toExclusive), each stay split by night into the months it covers (amounts in sen, not rounded). A stay whose
+ *  guest moved to another unit part-way (unitMoves.ts) counts each unit's own nights, with that share of the money. */
 export async function stayMonths(env: Env, from: string, toExclusive: string, opts: { unitId?: string; listedOnly?: boolean } = {}): Promise<StayMonthRow[]> {
   const args: unknown[] = [toExclusive, from, from, toExclusive, toExclusive, from];
   if (opts.unitId) args.push(opts.unitId);
+  const parts = reservationParts(['channel', 'state', 'collected_revenue', 'gross_booking_value', 'channel_fee'], await movesReadyIn(env));
   const rows = await all<StayMonthRow>(env, `
     WITH m AS (
       SELECT LEAST((d + interval '1 month')::date, ?::date) AS me, GREATEST(d::date, ?::date) AS mf, to_char(d, 'YYYY-MM') AS month
@@ -55,9 +58,9 @@ export async function stayMonths(env: Env, from: string, toExclusive: string, op
              -- The host payout as ownerStatement.ts loadInputs reads it: the booking value less the site's fee.
              CASE WHEN m.month >= '${NET_INCOME_FROM}' AND r.gross_booking_value - COALESCE(r.channel_fee, 0) > 0
                THEN r.gross_booking_value - COALESCE(r.channel_fee, 0) ELSE r.collected_revenue END AS income,
-             (r.check_out::date - r.check_in::date) AS total,
+             (r.stay_out::date - r.stay_in::date) AS total,
              (LEAST(r.check_out::date, m.me) - GREATEST(r.check_in::date, m.mf)) AS nights
-      FROM reservations r JOIN m ON r.check_in::date < m.me AND r.check_out::date > m.mf
+      FROM ${parts} r JOIN m ON r.check_in::date < m.me AND r.check_out::date > m.mf
       ${opts.listedOnly ? 'JOIN units lu ON lu.id = r.unit_id AND lu.is_listed = 1' : ''}
       WHERE ${COUNTED_STAY} AND r.check_in < ? AND r.check_out > ? ${opts.unitId ? 'AND r.unit_id = ?' : ''}
     )

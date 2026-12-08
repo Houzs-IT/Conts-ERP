@@ -5,8 +5,10 @@
 --   reservation_unit_moves   one row per moved booking: the night the guest moved (moved_on, the first night in the new
 --                            unit), the unit they left and the unit they moved to, a note, and who recorded it and when.
 --
--- The booking itself is left as HostPlatform has it (the import keeps overwriting its unit, money and dates), so the
--- calendar, cleaning and the Airbnb reconciliation do not change. Only the owners' income does: the statement engine
+-- The booking itself is left as HostPlatform has it (the import keeps overwriting its unit, money and dates), so
+-- cleaning and the Airbnb reconciliation do not change. The calendar, the dashboards, Performance and the owner portal
+-- count each unit's own nights (functions/_lib/unitMoves.ts; chew, 8 Dec 2026: "可以，照建议改"), and a Revenue lock waits
+-- for both units while the booking's Airbnb payout is still to confirm. The owners' income: the statement engine
 -- (functions/_lib/ownerStatement.ts loadInputs) splits a moved booking by nights, each unit taking its own nights' share
 -- of the payout, the last unit the cents left over, so the two add up to the payout. chew's example, HMQEMNCEE5 at Trion,
 -- 6 to 18 Nov 2026, host payout RM 1,943.04, moved from B-31-02 to C-20-08 on 10 Nov: B-31-02 RM 1,943.04 / 12 x 4 =

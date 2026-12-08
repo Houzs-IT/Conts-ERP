@@ -1,11 +1,19 @@
 // A guest who moved to another unit part way through a stay (chew, 8 Dec 2026; migration 0450h): recorded on the Unit
 // report (GET, POST and DELETE /api/reservations/:id/unit-move), the stay's income is split by nights between the two
 // units' owners, the reservation itself is left as it is, a month locked before the change keeps its figures and the
-// difference goes to the next open month as a late change, and undoing the move puts the whole stay back.
+// difference goes to the next open month as a late change, and undoing the move puts the whole stay back. The calendar,
+// Performance, the owner portal and the reservation itself show each unit's own nights too (chew, 8 Dec 2026), and an
+// Airbnb payout still to confirm holds back both units' Revenue lock.
 // Needs a fresh local database (see harness.mjs) and DB_URL pointing at it, e.g.
 //   DB_URL=postgres://pos_app:local@127.0.0.1:55441/postgres API_BASE=http://localhost:8795 node scripts/api-checks/stay-unit-move.mjs
 import postgres from 'postgres';
 import { call, check, done } from './harness.mjs';
+import { register } from 'node:module';
+
+register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
+  try { return await next(s, c); } catch (e) { if (s.startsWith('.') && !/\\.[a-z]+$/.test(s)) return next(s + '.ts', c); throw e; }
+}`));
+const { movedUnits } = await import('../../functions/_lib/unitMoves.ts');
 
 const DB_URL = process.env.DB_URL;
 if (!DB_URL || !/@(127\.0\.0\.1|localhost)[:/]/.test(DB_URL)) { console.error('Set DB_URL to the local test database.'); process.exit(2); }
@@ -40,7 +48,7 @@ const dropAll = async () => {
 await dropAll();
 await db(`INSERT INTO owners (id, display_name, email, created_at, updated_at) VALUES ($1, 'Move Owner A', 'move-a@example.invalid', $3, $3), ($2, 'Move Owner B', 'move-b@example.invalid', $3, $3)`, OA, OB, now);
 await db(`INSERT INTO properties (id, name, address_line, city, state, created_at, updated_at) VALUES ($1, 'Move Court', 'Check', 'Check', 'Check', $2, $2)`, PROP, now);
-await db(`INSERT INTO units (id, property_id, owner_id, unit_number, base_rate, misc_charges, created_at, updated_at) VALUES ($1, $3, $4, 'M-01', 0, 0, $6, $6), ($2, $3, $5, 'M-02', 0, 0, $6, $6)`, A, B, PROP, OA, OB, now);
+await db(`INSERT INTO units (id, property_id, owner_id, unit_number, base_rate, misc_charges, is_listed, created_at, updated_at) VALUES ($1, $3, $4, 'M-01', 0, 0, 1, $6, $6), ($2, $3, $5, 'M-02', 0, 0, 1, $6, $6)`, A, B, PROP, OA, OB, now);
 const settings = Object.fromEntries((await db(`SELECT key, value FROM settings WHERE key IN ('locale.managementFeePct', 'finance.default_fee_pct')`)).map(s => [s.key, s.value]));
 const defaultFee = Number(settings['locale.managementFeePct'] ?? settings['finance.default_fee_pct'] ?? 25);
 for (const [id, unitId, ownerId] of [['mov-ca', A, OA], ['mov-cb', B, OB]]) {
@@ -104,6 +112,40 @@ check('the drawer says where the guest went and how the part is worked out',
     && itemB?.moved?.side === 'to' && itemB?.moved?.otherCode === 'MOVE-M01' && itemB?.moved?.amount === 129536 && itemB?.on === '2026-11-10' && itemB?.to === '2026-11-18',
   JSON.stringify({ itemA, itemB }));
 check('every income line can be opened to move it', (a?.items?.income ?? []).every(x => !!x.stayId), JSON.stringify(a?.items?.income));
+
+// ── The calendar, Performance, the owner portal and the reservation follow the move (chew, 8 Dec 2026) ──
+r = await call('GET', `/api/reservations/calendar?from=2026-11-01&to=2026-11-30&property=${PROP}`);
+const bars = (r.json?.blocks ?? []).filter(x => x.id === R1);
+const barA = bars.find(x => x.unitId === A), barB = bars.find(x => x.unitId === B);
+const payoutOf = x => (x?.grossBookingValue ?? 0) - (x?.channelFee ?? 0);
+check('the calendar shows M-01 until 10 Nov and M-02 from 10 Nov, each with its share of the payout', r.status === 200 && bars.length === 2
+  && barA?.checkIn === '2026-11-06' && barA?.checkOut === '2026-11-10' && payoutOf(barA) === 64768 && barA?.moved?.side === 'from' && barA?.moved?.unit === 'M-02'
+  && barB?.checkIn === '2026-11-10' && barB?.checkOut === '2026-11-18' && payoutOf(barB) === 129536 && barB?.moved?.side === 'to' && barB?.moved?.unit === 'M-01'
+  && barB?.moved?.on === '2026-11-10' && barB?.moved?.stay?.checkIn === '2026-11-06' && barB?.moved?.stay?.checkOut === '2026-11-18' && barB?.moved?.stay?.grossBookingValue === 194304,
+  JSON.stringify(bars));
+const plainBars = (r.json?.blocks ?? []).filter(x => x.id === R2);
+check('a reservation not moved is one bar, as before', plainBars.length === 1 && plainBars[0].unitId === A && !plainBars[0].moved && payoutOf(plainBars[0]) === 152437, JSON.stringify(plainBars));
+
+r = await call('GET', `/api/portfolio/performance?period=${NOV}`);
+const perfA = r.json?.rows?.find(x => x.unitId === A), perfB = r.json?.rows?.find(x => x.unitId === B);
+check('Performance: M-01 has its 4 nights (and 2 of the other reservation), M-02 the 8 it hosted', perfA?.nights === 6 && perfB?.nights === 8
+  && Math.abs(perfB?.revenue - 129536) <= 1 && Math.abs(perfA?.revenue - (64768 + 43553)) <= 1, JSON.stringify({ perfA, perfB }));
+
+r = await call('GET', `/api/owner/summary?period=${NOV}&ownerId=${OB}`);
+check("the owner portal gives M-02's owner its 8 nights", r.status === 200 && r.json?.stats?.bookings === 1 && Math.abs(r.json?.stats?.occupancy - 26.7) < 0.05
+  && r.json?.stats?.adr === Math.round(129536 / 8), JSON.stringify(r.json?.stats));
+r = await call('GET', `/api/owner/summary?period=${NOV}&ownerId=${OA}`);
+check("… and M-01's owner keeps 4 (with the other reservation's 7)", r.status === 200 && r.json?.stats?.bookings === 2 && Math.abs(r.json?.stats?.occupancy - 36.7) < 0.05, JSON.stringify(r.json?.stats));
+
+r = await call('GET', `/api/reservations/${R1}`);
+check('the reservation says where the guest moved, and stays on its own unit', r.status === 200 && r.json?.unitId === A && r.json?.unitMove?.movedOn === '2026-11-10'
+  && r.json?.unitMove?.from?.unit === 'M-01' && r.json?.unitMove?.to?.unit === 'M-02' && r.json?.unitMove?.counts === true, JSON.stringify(r.json?.unitMove));
+r = await call('GET', `/api/reservations/${R2}`);
+check('… and one not moved says nothing', r.status === 200 && r.json?.unitMove === null, JSON.stringify(r.json?.unitMove));
+
+const env = { HYPERDRIVE: { connectionString: DB_URL }, DB_SEARCH_PATH: 'pos' };
+const shared = await movedUnits(env, [R1, R2]);
+check('both units sharing a moved reservation are found, so an Airbnb payout still to confirm holds back both Revenue locks', shared.get(R1)?.join() === `${A},${B}` && !shared.has(R2), JSON.stringify([...shared]));
 
 // ── Across the month end: 1 night in M-01, 6 in M-02, M-02's part shared by night between November and December ──
 r = await call('POST', path(R2), { movedOn: '2026-11-30', toUnitId: B });

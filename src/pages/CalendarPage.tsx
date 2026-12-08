@@ -27,7 +27,7 @@ import { BlockWizard, RateUpdate, SetPriceModal, type BlockKind } from '../compo
 import { SelectionPopover, type NightSelection } from '../components/calendar/SelectionPopover';
 import { BarContent, BarHoverCard, barStyle, displayName, holdName, phaseOf, PHASE_LABEL, type StayPhase } from '../components/calendar/ReservationBar';
 import { CalendarRangeControl, addDaysIso, daysBetween, isDay, LEAD_DAYS, MAX_WINDOW } from '../components/calendar/DatePicker';
-import { type CalendarBlock as Block, type CalendarUnit as Unit } from '../components/calendar/types';
+import { movedLine, type CalendarBlock as Block, type CalendarUnit as Unit } from '../components/calendar/types';
 import UnitMonthCalendar from '../components/calendar/UnitMonthCalendar';
 import { useFillHeight } from '../lib/useFillHeight';
 import { go } from '../lib/go';
@@ -754,7 +754,8 @@ function CalendarBoard() {
                             const phase = phaseOf(b, todayIso);
                             const inquiry = phase === 'inquiry';
                             const ota = OTA_CHANNELS.includes(b.channel);
-                            const movable = !inquiry && !ota;
+                            // A guest who moved unit part-way is split over two rows: its dates change only as one reservation.
+                            const movable = !inquiry && !ota && !b.moved;
                             const clipL = ci < 0, clipR = co > span;
                             const inset = 2;
                             const left = s * COL + (clipL ? 0 : inset), width = (e - s) * COL - (clipL ? 0 : inset) - (clipR ? 0 : inset);
@@ -765,7 +766,7 @@ function CalendarBoard() {
                                 onPointerEnter={e => { if (e.pointerType === 'mouse') setHover({ b, phase, unit: `${buildingName(u.propertyName)} ${u.unitNumber}`, x: e.clientX, y: e.clientY }); }}
                                 onPointerMove={e => { e.stopPropagation(); if (e.pointerType === 'mouse') setHover(h => (h && h.b.id === b.id ? { ...h, x: e.clientX, y: e.clientY } : h)); }}
                                 onPointerLeave={() => setHover(null)}
-                                aria-label={`${name} · ${phase === 'hold' ? holdName(b) : ch.label} · ${PHASE_LABEL[phase]} · ${dateRange(b.checkIn, b.checkOut)}`}
+                                aria-label={`${name} · ${phase === 'hold' ? holdName(b) : ch.label} · ${PHASE_LABEL[phase]} · ${dateRange(b.checkIn, b.checkOut)}${b.moved ? ` · ${movedLine(b.moved, `${buildingName(b.moved.building)} ${b.moved.unit}`, dateShort)}` : ''}`}
                                 onDragStart={ev => {
                                   setHover(null);
                                   // Dates are not moved from a saved snapshot: the booking may have changed since.
@@ -775,7 +776,8 @@ function CalendarBoard() {
                                     ev.preventDefault();
                                     refusedDrag.current = true;
                                     window.setTimeout(() => { refusedDrag.current = false; }, 400);
-                                    if (ota) toast({ tone: 'info', title: `Change dates on ${ch.label}.`, body: `This reservation came from ${ch.label}. Change its dates there; the new dates then show here.` });
+                                    if (b.moved) toast({ tone: 'info', title: 'Guest moved unit.', body: `These nights are split between two units from ${dateShort(b.moved.on)}. To change the dates, undo the move on the Unit report first.` });
+                                    else if (ota) toast({ tone: 'info', title: `Change dates on ${ch.label}.`, body: `This reservation came from ${ch.label}. Change its dates there; the new dates then show here.` });
                                     return;
                                   }
                                   ev.dataTransfer.effectAllowed = 'move';
@@ -872,11 +874,18 @@ function CalendarBoard() {
       {addingSample && <DemoReservationModal onClose={() => setAddingSample(false)} onSaved={() => { setAddingSample(false); reload(); }} />}
       {/* One booking drawer for reservations and blocks, the same one the Bookings list uses. */}
       <BookingDrawer id={openBlock?.id ?? null} onClose={() => setOpenBlock(null)} onChanged={() => reload()}
-        summary={openBlock ? (() => { const u = allUnits.find(x => x.id === openBlock.unitId); return {
-          id: openBlock.id, externalRef: openBlock.ref, guestName: openBlock.guestName, guestsCount: 0, unitNumber: u?.unitNumber ?? '',
-          propertyName: u?.propertyName ?? '', channel: openBlock.channel, state: openBlock.state, checkIn: openBlock.checkIn, checkOut: openBlock.checkOut,
-          grossBookingValue: openBlock.grossBookingValue,
-        }; })() : null} />
+        summary={openBlock ? (() => {
+          // A moved guest's bar is one unit's part: the drawer is the whole reservation, on the unit it was made for.
+          const whole = openBlock.moved?.stay;
+          const u = openBlock.moved?.side === 'to' ? undefined : allUnits.find(x => x.id === openBlock.unitId);
+          return {
+            id: openBlock.id, externalRef: openBlock.ref, guestName: openBlock.guestName, guestsCount: 0,
+            unitNumber: u?.unitNumber ?? (openBlock.moved?.side === 'to' ? openBlock.moved.unit : ''),
+            propertyName: u?.propertyName ?? (openBlock.moved?.side === 'to' ? openBlock.moved.building : ''), channel: openBlock.channel, state: openBlock.state,
+            checkIn: whole?.checkIn ?? openBlock.checkIn, checkOut: whole?.checkOut ?? openBlock.checkOut,
+            grossBookingValue: whole?.grossBookingValue ?? openBlock.grossBookingValue,
+          };
+        })() : null} />
 
       {hover && !phone && <BarHoverCard {...hover} />}
       <ConfirmDialog spec={dialog} busy={busy} onClose={() => { if (!busy) setDialog(null); }} />
