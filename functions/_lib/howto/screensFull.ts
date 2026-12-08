@@ -21,6 +21,7 @@ export const FULL_SCREENS: ScreenEntry[] = [
       { label: 'Record payment', kind: 'button', does: 'In the drawer: records a guest payment, a host payout or a refund on the reservation.', permission: 'POST /api/reservations/x/payments', sideEffects: 'Money recorded; a refund may wait for approval.' },
       { label: 'Issue invoice', kind: 'button', does: 'In the drawer: issues the guest invoice for the reservation.', permission: 'POST /api/guest-documents' },
       { label: 'Change dates', kind: 'button', does: 'In the drawer: moves or extends a direct reservation (channel reservations change on the channel).', permission: 'PATCH /api/reservations/x/dates' },
+      { label: 'Change guest total', kind: 'button', does: 'In the drawer: changes what the guest pays on a direct reservation, after checkout too (channel reservations change on the channel).', permission: 'PATCH /api/reservations/x/amount', sideEffects: 'The owner statement income follows the new total; an issued invoice is replaced.' },
       { label: 'Cancel reservation', kind: 'button', does: 'In the drawer: cancels with a reason and frees the dates.', permission: 'PATCH /api/reservations/x', sideEffects: 'Dates released on every channel.' },
       { label: 'Message guest', kind: 'button', does: 'In the drawer: sends the guest a message on their channel.', permission: 'POST /api/messages' },
       { label: 'Duplicate', kind: 'button', does: 'In the drawer: starts a new reservation with this guest and unit filled in.' },

@@ -30,6 +30,7 @@ interface Payload { data: HistoryEntry[]; total: number; page: number; pageSize:
 const ACTION: Record<string, string> = {
   'reservation.create': 'created this reservation', 'reservation.duplicate': 'created this reservation as a copy',
   'reservation.status': 'changed the status', 'reservation.cancel': 'cancelled the reservation', 'reservation.dates': 'changed the dates',
+  'reservation.amount': 'changed the guest total',
   'reservation.details': 'changed the details', 'reservation.prepare': 'prepared the check-in', 'reservation.payment': 'recorded a payment',
   'reservation.late_checkout': 'requested a late checkout', 'reservation.late_checkout_paid': 'recorded a paid late checkout',
   'reservation.late_checkout_cancelled': 'cancelled a late checkout request',

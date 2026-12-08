@@ -374,6 +374,7 @@
  "PATCH /api/racks/[id]": "AFFFFFFU",
  "PATCH /api/rate-cards/[id]": "AFFFFFFU",
  "PATCH /api/reservations/[id]": "AAAFFFFU",
+ "PATCH /api/reservations/[id]/amount": "AAAFFFFU",
  "PATCH /api/reservations/[id]/dates": "AAAFFFFU",
  "PATCH /api/reservations/[id]/details": "AAAFFFFU",
  "PATCH /api/residence-rules/[id]": "AAFFFFFU",

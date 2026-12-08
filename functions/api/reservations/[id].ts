@@ -79,6 +79,11 @@ function describe(a: { action: string; actor_label: string; before_state: string
           after.grossBookingValue != null ? `Guest total ${ringgit(before.grossBookingValue ?? 0)} to ${ringgit(after.grossBookingValue)}` : null,
         ].filter(Boolean).join(' · ') || undefined,
       };
+    case 'reservation.amount':
+      return {
+        label: 'Guest total changed', actor: a.actor_label,
+        detail: [`${ringgit(before.grossBookingValue ?? 0)} to ${ringgit(after.grossBookingValue ?? 0)}`, after.reason ? `Reason: ${after.reason}` : null].filter(Boolean).join(' · '),
+      };
     case 'reservation.prepare': return { label: 'Check-in prepared', detail: 'A cleaning job was added for the unit', actor: a.actor_label };
     case 'reservation.payment': return { label: after.kind === 'refund' ? 'Refund recorded' : after.kind === 'ota_payout' ? 'Host payout recorded' : 'Payment recorded', detail: after.amount != null ? `${ringgit(after.amount)}${after.receivedOn ? ` on ${dayLabel(after.receivedOn)}` : ''}` : undefined, actor: a.actor_label };
     case 'document.issue': return { label: `${after.type === 'receipt' ? 'Official receipt' : 'Invoice'} ${after.docNo} issued`, detail: after.amount != null ? ringgit(after.amount) : undefined, actor: a.actor_label };
@@ -203,6 +208,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
       // A booking site owns its bookings' dates and price: they change on the site and come back through Channex.
       changeDates: live && !ota,
       changeDatesReason: !live ? 'A past, cancelled or no-show reservation cannot move.' : ota ? `This reservation came from ${CHANNEL_LABEL[row.channel]}: its dates and price are set on ${CHANNEL_LABEL[row.channel]}. Change them there; the change comes back here by itself.` : null,
+      // A direct reservation's guest total, after the guest has left too (PATCH .../amount).
+      changeAmount: !ota && row.channel !== 'maintenance_block' && row.channel !== 'owner_stay' && row.state !== 'cancelled' && row.state !== 'no_show'
+        && can(session, 'reservations', 'edit'),
       recordPayment: schema.payments && can(session, 'finance', 'edit') && row.channel !== 'maintenance_block' && row.channel !== 'owner_stay',
       editDetails: true,
       paymentsReady: schema.payments,
