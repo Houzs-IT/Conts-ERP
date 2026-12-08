@@ -2069,7 +2069,7 @@ function DataTableInner<T, L>({
   // 44 px on mobile (touch-target floor), compresses to 32 px on sm+ where
   // mouse precision is available.
   const toolbarBtn =
-    "inline-flex h-11 sm:h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-3 text-[11px] font-semibold uppercase tracking-wider text-ink-secondary transition-colors hover:border-primary/40 hover:bg-primary-soft hover:text-primary disabled:opacity-40 disabled:hover:border-border disabled:hover:bg-surface disabled:hover:text-ink-secondary";
+    "inline-flex h-11 sm:h-8 items-center gap-1.5 rounded-xl border border-border bg-surface px-3 text-[11px] font-semibold uppercase tracking-wider text-ink-secondary transition-colors hover:border-primary/40 hover:bg-primary-soft hover:text-primary disabled:opacity-40 disabled:hover:border-border disabled:hover:bg-surface disabled:hover:text-ink-secondary";
 
   const rowCount = sortedRows?.length ?? 0;
   const visibleCount = chooserOptions.filter((o) => !effectiveHidden.has(o.key)).length;
@@ -2475,7 +2475,7 @@ function DataTableInner<T, L>({
       )}
       {showTable && (
         <div
-          className="dt-table isolate rounded-lg border border-border bg-surface shadow-stone sm:block sm:overflow-hidden"
+          className="dt-table isolate rounded-xl border border-border bg-surface shadow-stone sm:block sm:overflow-hidden"
           style={freezeBoxStyle}
         >
           <div
