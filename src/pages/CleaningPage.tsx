@@ -406,8 +406,8 @@ function BoardView({ onTab }: { onTab: (t: Tab) => void }) {
           onDone={(title, body) => { setBulk(null); setPicks(new Set()); toast({ tone: 'success', title, body }); reload(); }} />
       )}
       {bulk === 'delete' && (
-        <DeleteCleansModal jobs={pickedRows} onClose={() => setBulk(null)}
-          onDone={(title, body) => { setBulk(null); setPicks(new Set()); toast({ tone: body ? 'warning' : 'success', title, body }); reload(); }} />
+        <DeleteCleansModal jobs={pickedRows.map(boardJob)} onClose={() => setBulk(null)}
+          onDone={({ title, body, tone }) => { setBulk(null); setPicks(new Set()); toast({ tone, title, body }); reload(); }} />
       )}
       {creating && <NewCleanModal date={date} onClose={() => setCreating(false)} onDone={(title, body, tone) => { setCreating(false); if (title) toast({ tone: tone ?? 'success', title, body }); reload(); }} />}
       {assignJobs && <BulkAssignCleaner taskIds={assignJobs.ids} onClose={() => setAssignJobs(null)}
@@ -450,48 +450,87 @@ function BulkCloseModal({ jobs, onClose, onDone }: { jobs: Row[]; onClose: () =>
     <OpsModal title={`Mark ${plural(n, 'overdue cleaning job')} done?`} eyebrow="Cleaning" size="sm" onClose={onClose} busy={busy}
       sub="Recorded as done by you, now, with the note 'closed in bulk'. No photo is asked for. Each one is charged to its unit like a finished clean, on the job's own day."
       footer={<><Button size="sm" variant="secondary" onClick={onClose} disabled={busy}>Back</Button><Button size="sm" variant="primary" loading={busy} onClick={() => void save()}>Mark {plural(n, 'job')} done</Button></>}>
-      <CleanJobList jobs={jobs} />
+      <CleanJobList jobs={jobs.map(boardJob)} />
       {estimate > 0 && <p className="m-0 text-copy text-muted-ink">About {rm(estimate)} to units ({plural(priced.length, 'priced job')}). A unit already charged for a clean that day is not charged twice.</p>}
       {error && <p role="alert" className="m-0 text-copy text-danger">{error}</p>}
     </OpsModal>
   );
 }
 
-interface DeleteCleansResult { deleted: number; skipped: { id: string; unitNumber: string | null; reason: string }[] }
+interface DeleteCleansResult {
+  deleted: number; skipped: { id: string; unitNumber: string | null; reason: string }[];
+  /** The finished jobs' charges taken off their units: how many, and their total in sen. */
+  uncharged?: { count: number; amount: number };
+}
 
-function DeleteCleansModal({ jobs, onClose, onDone }: { jobs: Row[]; onClose: () => void; onDone: (title: string, body?: string) => void }) {
+/** A job as the delete list shows it, from the board or from History. `files`: its photos and videos. */
+interface DeleteJob { id: string; unitNumber: string; propertyName: string; day: string; done: boolean; files: number }
+const boardJob = (r: Row): DeleteJob => ({ id: r.id, unitNumber: r.unitNumber, propertyName: r.propertyName, day: r.day, done: r.status === 'done', files: r.photoCount + r.videoCount });
+const historyJob = (r: HistoryRow): DeleteJob => ({ id: r.id, unitNumber: r.unitNumber, propertyName: r.propertyName, day: r.date, done: r.state === 'resolved', files: r.photoCount });
+
+/** What a delete did: the toast, and how many jobs went (the job panel closes only when its job did). */
+interface DeletedCleans { title: string; body?: string; tone: 'success' | 'warning'; deleted: number }
+
+/** Deletes cleaning jobs: functions/api/housekeeping/cancel.ts. A finished one (management only) takes its charge to the
+ *  unit, the cleaner's pay for it and its photos and videos with it. */
+function DeleteCleansModal({ jobs, onClose, onDone }: { jobs: DeleteJob[]; onClose: () => void; onDone: (done: DeletedCleans) => void }) {
   const [reason, setReason] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const jobCount = jobs.length;
+  const finished = jobs.filter(job => job.done);
+  const files = finished.reduce((sum, job) => sum + job.files, 0);
   async function save() {
     if (!reason.trim()) { setError(jobCount === 1 ? 'Say why the job is deleted.' : 'Say why these jobs are deleted.'); return; }
     setBusy(true);
-    try {
-      const result = await api.post<DeleteCleansResult>('/housekeeping/cancel', { taskIds: jobs.map(job => job.id), reason: reason.trim() });
-      const keptNote = skippedNote(result.skipped.map(kept => ({ label: kept.unitNumber ?? 'A job', reason: kept.reason })));
-      onDone(`${plural(result.deleted, 'cleaning job')} deleted.`, keptNote || undefined);
-    } catch (e) { setError(errorMessage(e, 'Not deleted. Try again in a moment.')); setBusy(false); }
+    // In parts of 50: each finished job is deleted on its own on the server, so a part stays a short request.
+    const result = { deleted: 0, skipped: [] as DeleteCleansResult['skipped'], uncharged: { count: 0, amount: 0 } };
+    let failed: string | null = null;
+    for (let i = 0; i < jobs.length && !failed; i += 50) {
+      try {
+        const part = await api.post<DeleteCleansResult>('/housekeeping/cancel', { taskIds: jobs.slice(i, i + 50).map(job => job.id), reason: reason.trim() });
+        result.deleted += part.deleted; result.skipped.push(...part.skipped);
+        result.uncharged.count += part.uncharged?.count ?? 0; result.uncharged.amount += part.uncharged?.amount ?? 0;
+      } catch (e) { failed = errorMessage(e, 'Try again in a moment.'); }
+    }
+    if (failed && !result.deleted) { setError(`Not deleted. ${failed}`); setBusy(false); return; }
+    const keptNote = skippedNote(result.skipped.map(kept => ({ label: kept.unitNumber ?? 'A job', reason: kept.reason })));
+    const unchargedNote = result.uncharged.count ? `${plural(result.uncharged.count, 'charge to the unit', 'charges to units')} taken off, ${rm(result.uncharged.amount)}.` : '';
+    const failedNote = failed ? `The rest were not deleted: ${failed}` : '';
+    onDone({ title: `${plural(result.deleted, 'cleaning job')} deleted.`, body: [unchargedNote, keptNote, failedNote].filter(Boolean).join(' ') || undefined,
+      tone: keptNote || failedNote ? 'warning' : 'success', deleted: result.deleted });
   }
+  const one = finished.length === 1;
+  const whose = finished.length === jobCount ? (one ? 'Its' : 'Their') : one ? 'The finished job\'s' : 'The finished jobs\'';
+  const charges = `${whose} ${one ? 'charge to the unit' : 'charges to the units'}`;
+  const pay = one ? 'the cleaner\'s pay' : 'the cleaners\' pay';
+  const media = `${one ? 'its' : 'their'} ${files === 1 ? 'photo or video' : `${count(files)} photos and videos`}`;
+  const goes = files ? `${charges}, ${pay} and ${media} go too.` : `${charges} and ${pay} go too.`;
+  const sub = !finished.length
+    ? 'Removed for everyone and nothing is charged. The reason is kept in the history, and the checkout is not planned again. A job a cleaner started, or one with photos, is kept: mark it done instead.'
+    : ['Removed for everyone, and the reason is kept in the history.', goes,
+      'A finished job is kept when its owner statement is final or its cleaning is locked on the unit report.',
+      finished.length < jobCount ? 'An unfinished job a cleaner started, or one with photos, is kept: mark it done instead.' : ''].filter(Boolean).join(' ');
   return (
     <OpsModal title={jobCount === 1 ? 'Delete this cleaning job?' : `Delete ${plural(jobCount, 'cleaning job')}?`} eyebrow="Cleaning" size="sm" onClose={onClose} busy={busy}
-      sub="Removed for everyone and nothing is charged. The reason is kept in the history, and the checkout is not planned again. A job a cleaner started, or one with photos, is kept: mark it done instead."
+      sub={sub}
       footer={<><Button size="sm" variant="secondary" onClick={onClose} disabled={busy}>Back</Button><Button size="sm" variant="danger" loading={busy} onClick={() => void save()}>{jobCount === 1 ? 'Delete job' : `Delete ${plural(jobCount, 'job')}`}</Button></>}>
       <CleanJobList jobs={jobs} />
       <FormRow label="Reason" error={error}>
-        <textarea className={TEXTAREA} value={reason} maxLength={500} onChange={e => { setReason(e.target.value); setError(null); }} placeholder="e.g. Guest extended, the unit is not turned over today" />
+        <textarea className={TEXTAREA} value={reason} maxLength={500} onChange={e => { setReason(e.target.value); setError(null); }}
+          placeholder={finished.length ? 'e.g. Marked done on the wrong unit; no clean that day' : 'e.g. Guest extended, the unit is not turned over today'} />
       </FormRow>
     </OpsModal>
   );
 }
 
-function CleanJobList({ jobs }: { jobs: Row[] }) {
+function CleanJobList({ jobs }: { jobs: DeleteJob[] }) {
   return (
     <ul className="m-0 p-0 list-none max-h-[180px] overflow-y-auto rounded-control border border-solid border-line divide-y divide-[var(--color-line-soft)]">
       {jobs.map(j => (
         <li key={j.id} className="px-3 py-1.5 text-copy flex items-baseline gap-2">
           <b>{j.unitNumber}</b><span className="text-muted-ink truncate">{buildingName(j.propertyName)}</span>
-          <span className="ml-auto text-meta text-muted-ink whitespace-nowrap">{dayLabel(j.day)}</span>
+          <span className="ml-auto text-meta text-muted-ink whitespace-nowrap">{j.done ? `Done${j.files ? ` · ${count(j.files)} proof` : ''} · ` : ''}{dayLabel(j.day)}</span>
         </li>
       ))}
     </ul>
@@ -976,8 +1015,10 @@ function CleanDetail({ row, now, onClose, onChanged, onGuestLeft, onCheckIn, sav
   const [damage, setDamage] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const { user } = useSession();
-  const canDeleteJob = mayRun(user, 'cleaning') && row.status !== 'done';
-  const isCleanStarted = !!row.startedAt || row.state === 'in_progress';
+  // A finished job only for management: its charge to the unit and the cleaner's pay go with it.
+  const isDone = row.status === 'done';
+  const canDeleteJob = mayRun(user, 'cleaning') && (!isDone || user?.role === 'management');
+  const isCleanStarted = !isDone && (!!row.startedAt || row.state === 'in_progress');
   const openAdd = useRef<(() => void) | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -1170,8 +1211,8 @@ function CleanDetail({ row, now, onClose, onChanged, onGuestLeft, onCheckIn, sav
           onDone={() => { setDamage(false); toast({ tone: 'success', title: 'Damage reported.', body: 'A Maintenance job is open on this unit.' }); refresh(); }} />
       )}
       {isDeleting && (
-        <DeleteCleansModal jobs={[row]} onClose={() => setIsDeleting(false)}
-          onDone={(title, body) => { setIsDeleting(false); toast({ tone: body ? 'warning' : 'success', title, body }); onClose(); onChanged(); }} />
+        <DeleteCleansModal jobs={[boardJob(row)]} onClose={() => setIsDeleting(false)}
+          onDone={({ title, body, tone, deleted }) => { setIsDeleting(false); toast({ tone, title, body }); if (deleted) { onClose(); onChanged(); } else refresh(); }} />
       )}
     </div>
   );
@@ -1438,6 +1479,9 @@ function HistoryView({ onTab }: { onTab: (t: Tab) => void }) {
   const toast = useToast();
   const { user } = useSession();
   const canBulk = !!user && !FIELD_ROLES.includes(user.role);
+  // Deleting: an unfinished job for whoever runs Cleaning, a finished one for management only.
+  const mayDelete = mayRun(user, 'cleaning');
+  const isManagement = user?.role === 'management';
   const [params, setParams] = useSearchParams();
   const update = (mut: (p: URLSearchParams) => void) => setParams(prev => { const n = new URLSearchParams(prev); mut(n); n.delete('page'); return n; }, { replace: true });
   const setParam = (k: string, v: string) => update(p => { if (v) p.set(k, v); else p.delete(k); });
@@ -1469,6 +1513,7 @@ function HistoryView({ onTab }: { onTab: (t: Tab) => void }) {
   const [confirmDone, setConfirmDone] = useState<{ rows: HistoryRow[]; clear: () => void } | null>(null);
   const [bulkBusy, setBulkBusy] = useState<string | null>(null);
   const [editing, setEditing] = useState<HistoryRow | null>(null);
+  const [deleting, setDeleting] = useState<{ rows: HistoryRow[]; clear: () => void } | null>(null);
 
   async function fetchAll(onProgress: (got: number, of: number) => void) {
     const r = await fetchAllPages<HistoryRow>(async (page, size) => {
@@ -1538,6 +1583,9 @@ function HistoryView({ onTab }: { onTab: (t: Tab) => void }) {
           <Button size="sm" variant="secondary" icon={<Icon name="UserPlus" size="sm" />} onClick={() => setBulkAssign({ ids: picked.map(r => r.id), clear })}>Assign cleaner</Button>
           <Button size="sm" variant="secondary" icon={<Icon name="Play" size="sm" />} loading={bulkBusy === 'start'} onClick={() => void bulkMove(picked, 'start', clear)}>Start</Button>
           <Button size="sm" variant="primary" icon={<Icon name="CheckCircle2" size="sm" />} onClick={() => setConfirmDone({ rows: picked, clear })}>Mark done</Button>
+          {mayDelete && (isManagement || show === 'active') && (
+            <Button size="sm" variant="secondary" icon={<Icon name="Trash2" size="sm" />} onClick={() => setDeleting({ rows: picked, clear })}>Delete</Button>
+          )}
         </>}
         toolbar={<ListToolbar bare className="w-full" filters={historyGroups} onClearAll={clearAll}
           search={{ value: draft, onChange: setDraft, placeholder: 'Search unit or building', label: 'Search', debounce: false }}
@@ -1550,7 +1598,12 @@ function HistoryView({ onTab }: { onTab: (t: Tab) => void }) {
             badge={show ? <StatusBadge tone={TASK_STATE[r.state]?.tone ?? 'neutral'} size="sm">{TASK_STATE[r.state]?.label ?? r.state}</StatusBadge> : undefined} />
         )}
       />
-      {editing && <HistoryEditModal row={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload(); }} />}
+      {editing && <HistoryEditModal row={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload(); }}
+        onDelete={mayDelete && (isManagement || editing.state !== 'resolved') ? () => { setDeleting({ rows: [editing], clear: () => {} }); setEditing(null); } : undefined} />}
+      {deleting && (
+        <DeleteCleansModal jobs={deleting.rows.map(historyJob)} onClose={() => setDeleting(null)}
+          onDone={({ title, body, tone }) => { deleting.clear(); setDeleting(null); toast({ tone, title, body }); reload(); }} />
+      )}
       {bulkAssign && <BulkAssignCleaner taskIds={bulkAssign.ids} onClose={() => setBulkAssign(null)}
         onDone={() => { bulkAssign.clear(); setBulkAssign(null); reload(); }} />}
       {confirmDone && (
@@ -1576,8 +1629,9 @@ const mytParts = (iso: string | null) => {
   return { day: d.slice(0, 10), time: d.slice(11, 16) };
 };
 
-/** History: corrects a cleaning job after the fact (who cleaned it, the type, the day, when it was finished). */
-function HistoryEditModal({ row, onClose, onSaved }: { row: HistoryRow; onClose: () => void; onSaved: () => void }) {
+/** History: corrects a cleaning job after the fact (who cleaned it, the type, the day, when it was finished), or opens
+ *  its delete (`onDelete`, when the person may delete it). */
+function HistoryEditModal({ row, onClose, onSaved, onDelete }: { row: HistoryRow; onClose: () => void; onSaved: () => void; onDelete?: () => void }) {
   const toast = useToast();
   const { data, error, reload } = useApi<Detail>(`/housekeeping/tasks/${row.id}`);
   const { cleaners } = useCleaners(true);
@@ -1629,6 +1683,7 @@ function HistoryEditModal({ row, onClose, onSaved }: { row: HistoryRow; onClose:
     <OpsModal title={`Edit ${unitLabel}`} eyebrow="Cleaning history" size="sm" onClose={onClose} busy={busy}
       sub={finished ? 'Fix this finished cleaning job. Cleaners are not notified.' : 'Fix this cleaning job.'}
       footer={<>
+        {onDelete && <Button size="sm" variant="tertiary" className="mr-auto" icon={<Icon name="Trash2" size="sm" />} onClick={onDelete} disabled={busy}>Delete job</Button>}
         <Button size="sm" variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
         <Button size="sm" variant="primary" loading={busy} disabled={!form} onClick={() => void save()}>Save</Button>
       </>}>

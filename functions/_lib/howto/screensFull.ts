@@ -67,7 +67,7 @@ export const FULL_SCREENS: ScreenEntry[] = [
       { label: 'Mark done', kind: 'button', does: 'With cards ticked: marks those cleaning jobs done.', permission: 'PATCH /api/housekeeping/tasks/x' }, // vocab-ok: a search keyword staff type, not a label
       { label: 'Guest left', kind: 'button', does: 'Marks the guest out on that unit so cleaning can start.', permission: 'POST /api/housekeeping/guest-left' }, // vocab-ok: an API path, not a word on screen
       { label: 'Report damage', kind: 'button', does: 'Opens a maintenance job for the unit from its cleaning job.', permission: 'POST /api/maintenance/issues' },
-      { label: 'Delete job', kind: 'button', does: 'Removes the cleaning job.', permission: 'POST /api/housekeeping/cancel', sideEffects: 'Gone from the cleaner\'s app at once.' }, // vocab-ok: a search keyword staff type, not a label
+      { label: 'Delete job', kind: 'button', does: 'Removes the cleaning job: from its panel on the Board, or on History (tick jobs and Delete, or open one). A finished job only for management.', permission: 'POST /api/housekeeping/cancel', sideEffects: 'Gone from the cleaner\'s app at once. A finished job takes its charge to the unit, the cleaner\'s pay and its photos and videos with it; it is kept when its owner statement is final or its cleaning is locked.' }, // vocab-ok: a search keyword staff type, not a label
     ],
   },
   {
