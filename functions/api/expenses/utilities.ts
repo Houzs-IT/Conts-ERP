@@ -142,8 +142,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         AND incurred_on >= ? AND incurred_on < ?`, JSON.stringify(unitBills.map(r => r.unitId)), from, to) : Promise.resolve([]),
     // The bills this save would replace, and the statement each is deducted on.
     picked.length ? all<{ id: string; unit_id: string; category: string; reference: string; deduct_month: string; payment_request_id: string | null; payment_request_no: string | null;
-      requested: boolean; request_status: string | null; amount: number; charge_to: string; owner_paid: boolean; record_only: boolean; scan_id: string | null; bill_sen: number | null; split: boolean }>(env, `
-      SELECT e.id, e.unit_id, e.category, e.reference, e.deduct_month, e.payment_request_id, e.payment_request_no, e.payment_request_id IS NOT NULL AS requested, r.status AS request_status,
+      requested: boolean; request_status: string | null; amount: number; charge_to: string; owner_paid: boolean; record_only: boolean; scan_id: string | null; bill_sen: number | null; split: boolean; paid_at: string | null }>(env, `
+      SELECT e.id, e.unit_id, e.category, e.reference, e.deduct_month, e.payment_request_id, e.payment_request_no, e.payment_request_id IS NOT NULL AS requested, r.status AS request_status, e.paid_at,
              e.amount, e.charge_to, e.owner_paid, coalesce(e.record_only, false) AS record_only, s.id AS scan_id, s.bill_sen,
              (e.split_of IS NOT NULL OR EXISTS (SELECT 1 FROM expenses x WHERE x.split_of = e.id)) AS split
       FROM expenses e LEFT JOIN utility_payment_requests() r ON r.id = e.payment_request_id LEFT JOIN utility_bill_scans s ON s.expense_id = e.id
@@ -168,6 +168,9 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const cameBack = (x: { requested: boolean; request_status: string | null }) => x.requested && RETURNED.has(String(x.request_status ?? ''));
   const onRequest = new Set(current.filter(x => x.requested && !cameBack(x)).map(keyOfBill));
   const keptRequest = new Map(current.filter(cameBack).map(x => [keyOfBill(x), { id: x.payment_request_id, no: x.payment_request_no }]));
+  // A bill the company has paid already ("Already paid", chew, 8 Dec 2026) keeps its paid day when it is fixed here, so
+  // the new entry is not sent for payment either.
+  const keptPaid = new Map(current.filter(x => !!x.paid_at).map(x => [keyOfBill(x), x.paid_at]));
   // Review, 13 Nov 2026. A scanned bill split at the contract (the share inside it here, the rest an owner line, the whole
   // bill on its scan) or kept record only is not replaced from this screen: a new entry would drop the split and the
   // owner line, and the request would ask for the share. A returned bill sent as it already is stays as it is. A scanned
@@ -185,7 +188,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const saved: string[] = [], locked: string[] = [], elsewhere: string[] = [], requested: string[] = [], rolled: { key: string; deductMonth: string }[] = [], now = nowIso();
   const scanned: string[] = [], unchanged: string[] = [], followScans: { scanId: string; expenseId: string; amount: number }[] = [];
   // One bill per unit, kind and account number: a later row for the same account replaces an earlier one, as before.
-  const bills = new Map<string, { id: string; unit_id: string; kind: string; description: string; amount: number; account_no: string; charge_to: string; receipt: string | null; accountId: string; deduct_month: string; rolled: boolean; owner_paid: boolean; payment_request_id: string | null; payment_request_no: string | null }>();
+  const bills = new Map<string, { id: string; unit_id: string; kind: string; description: string; amount: number; account_no: string; charge_to: string; receipt: string | null; accountId: string; deduct_month: string; rolled: boolean; owner_paid: boolean; payment_request_id: string | null; payment_request_no: string | null; paid_at: string | null }>();
   for (const { r, a } of picked) {
     if (onFinal.has(`${a.unit_id}|${a.kind}|${a.account_no}`) || onKept.has(`${a.unit_id}|${a.kind}|${a.account_no}`)) { locked.push(a.account_no); continue; }
     if (onSplit.has(`${a.unit_id}|${a.kind}|${a.account_no}`)) { scanned.push(a.account_no); continue; }
@@ -203,6 +206,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       owner_paid: r.ownerPaid === true,
       payment_request_id: keptRequest.get(`${a.unit_id}|${a.kind}|${a.account_no}`)?.id ?? null,
       payment_request_no: keptRequest.get(`${a.unit_id}|${a.kind}|${a.account_no}`)?.no ?? null,
+      paid_at: r.ownerPaid === true ? null : keptPaid.get(`${a.unit_id}|${a.kind}|${a.account_no}`) ?? null,
     });
     if (a.account_no === '') blank.add(`${a.unit_id}|${a.kind}`); // an empty account number reads as recorded elsewhere next time
     saved.push(id);
@@ -243,9 +247,9 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         WHERE e.unit_id = x.unit_id AND e.reference = x.account_no AND e.category = x.kind AND e.incurred_on >= ? AND e.incurred_on < ?`,
         JSON.stringify(rowsOut.map(b => ({ unit_id: b.unit_id, kind: b.kind, account_no: b.account_no }))), from, to);
       await run(tx, `
-        INSERT INTO expenses (id, unit_id, category, description, amount, currency, incurred_on, deduct_month, rolled, reference, charge_to, receipt_document_id, created_by, created_at, owner_paid, payment_request_id, payment_request_no)
-        SELECT x.id, x.unit_id, x.kind, x.description, x.amount, 'MYR', ?, x.deduct_month, x.rolled, x.account_no, x.charge_to, x.receipt, ?, ?, x.owner_paid, x.payment_request_id, x.payment_request_no
-        FROM jsonb_to_recordset(?::text::jsonb) AS x(id text, unit_id text, kind text, description text, amount bigint, account_no text, charge_to text, receipt text, deduct_month text, rolled boolean, owner_paid boolean, payment_request_id text, payment_request_no text)`,
+        INSERT INTO expenses (id, unit_id, category, description, amount, currency, incurred_on, deduct_month, rolled, reference, charge_to, receipt_document_id, created_by, created_at, owner_paid, payment_request_id, payment_request_no, paid_at)
+        SELECT x.id, x.unit_id, x.kind, x.description, x.amount, 'MYR', ?, x.deduct_month, x.rolled, x.account_no, x.charge_to, x.receipt, ?, ?, x.owner_paid, x.payment_request_id, x.payment_request_no, x.paid_at
+        FROM jsonb_to_recordset(?::text::jsonb) AS x(id text, unit_id text, kind text, description text, amount bigint, account_no text, charge_to text, receipt text, deduct_month text, rolled boolean, owner_paid boolean, payment_request_id text, payment_request_no text, paid_at text)`,
         date, session.userId, now, JSON.stringify(rowsOut));
     }
     // A scanned whole bill fixed here keeps its scan, at the new amount (the delete above let go of it).

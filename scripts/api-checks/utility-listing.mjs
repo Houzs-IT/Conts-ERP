@@ -238,6 +238,24 @@ check('in Demo mode, Send again sends nothing to finance', r.status === 409 && /
 r = await inDemo('/api/expenses/utilities/payment-requests', { expenseIds: [june2?.id], provider: 'TNB' });
 check('in Demo mode, bills are not sent to finance either', r.status === 409 && /Demo/.test(r.text), `${r.status} ${r.text.slice(0, 200)}`);
 
+// "Already paid" (chew, 8 Dec 2026): a bill the company has paid already is recorded and charged as usual, with the day it
+// was paid, and nothing goes to finance for it; fixed on the month screen it stays paid.
+const today = new Date().toISOString().slice(0, 10);
+r = await call('POST', '/api/expenses', { unitId: a.id, category: 'internet', amount: 8800, incurredOn: '2029-10-31', chargeTo: 'the_conts', paidAt: today, description: 'Utility check' });
+const [paidAlready] = r.json?.id ? await db(`SELECT paid_at, payment_request_id FROM expenses WHERE id = $1`, r.json.id) : [];
+check('already paid by hand: recorded with the day it was paid, nothing to send for payment',
+  r.status === 201 && paidAlready?.paid_at === today && paidAlready?.payment_request_id === null && (r.json?.toPay ?? []).length === 0, JSON.stringify({ r: r.json, paidAlready }));
+r = await call('POST', '/api/expenses', { unitId: a.id, category: 'internet', amount: 8800, incurredOn: '2029-10-31', chargeTo: 'the_conts', paidAt: '2099-01-01', description: 'Utility check' });
+check('a paid day after today is refused', r.status === 422 && !!r.json?.error?.fields?.paidAt, r.text.slice(0, 200));
+r = await call('POST', '/api/expenses', { unitId: a.id, category: 'water', amount: 1200, incurredOn: '2029-10-31', chargeTo: 'the_conts', ownerPaid: true, paidAt: today, description: 'Utility check' });
+check('"Owner paid this bill" and "Already paid" are not ticked together', r.status === 422 && !!r.json?.error?.fields?.paidAt, r.text.slice(0, 200));
+const paidBill = await bill({ kind: 'electricity', amount: 5200, date: '2029-10-31', chargeTo: 'the_conts' });
+await db(`UPDATE expenses SET reference = 'CHK-ACC-1', paid_at = $1 WHERE id = $2`, today, paidBill);
+r = await call('POST', '/api/expenses/utilities', { month: '2029-10', rows: [{ accountId: acc, amount: 5300, chargeTo: 'the_conts' }] });
+const [paidFixed] = await db(`SELECT amount, paid_at FROM expenses WHERE unit_id = $1 AND reference = 'CHK-ACC-1' AND incurred_on >= '2029-10-01' AND incurred_on < '2029-11-01'`, a.id);
+check('an already paid bill fixed on the month screen stays paid and is not sent for payment',
+  r.status === 201 && r.json?.saved === 1 && (r.json?.toPay ?? []).length === 0 && paidFixed?.amount === 5300 && paidFixed?.paid_at === today, JSON.stringify({ r: r.json, paidFixed }));
+
 await db(`DELETE FROM owner_adjustments WHERE expense_id IN (SELECT id FROM expenses WHERE unit_id = $1 AND incurred_on >= '2029-01-01' AND incurred_on < '2030-01-01')`, a.id);
 await db(`DELETE FROM unit_utility_accounts WHERE id = $1`, acc);
 await db(`DELETE FROM utility_bill_scans WHERE batch_id = 'chk-sent-back'`);

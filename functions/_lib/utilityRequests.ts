@@ -23,7 +23,8 @@ const PAY_SEN = `(CASE WHEN ${HAS_PARTS} THEN (SELECT coalesce(sum(${PART_SEN('x
 export interface RequestBill { expenseId: string; unitId: string; kind: string; billMonth: string; billDate: string | null; dueDate: string | null; accountNo: string | null; amountSen: number }
 
 /** The bills among `expenseIds` still to be sent for payment, by provider: utility bills not paid by the owner, above
- *  zero and not on a request yet. The company pays the provider the whole bill: a scanned bill split at the contract
+ *  zero, not on a request yet and not paid already (expenses.paid_at: "Already paid" on Add a bill, chew, 8 Dec 2026,
+ *  or the paid day set on Accounts payable). The company pays the provider the whole bill: a scanned bill split at the contract
  *  start, or kept record only, goes at its full printed amount (utility_bill_scans.bill_sen), as Scan bills sends it.
  *  The provider is the scan's, else the bill's account's, else the kind ("Indah Water"); `provider` keeps one group. */
 export async function billsToRequest(env: Env, expenseIds: string[], provider?: string): Promise<{ provider: string; bills: RequestBill[] }[]> {
@@ -34,7 +35,7 @@ export async function billsToRequest(env: Env, expenseIds: string[], provider?: 
              AND coalesce(a.provider, '') <> '' ORDER BY a.created_at LIMIT 1)) AS provider
     FROM expenses e LEFT JOIN utility_bill_scans s ON s.expense_id = e.id
     WHERE e.id IN (SELECT jsonb_array_elements_text(?::text::jsonb)) AND e.category IN ('electricity','water','internet','sewerage')
-      AND e.split_of IS NULL AND (${HAS_PARTS} OR NOT e.owner_paid) AND ${PAY_SEN} > 0 AND e.payment_request_id IS NULL
+      AND e.split_of IS NULL AND (${HAS_PARTS} OR NOT e.owner_paid) AND ${PAY_SEN} > 0 AND e.payment_request_id IS NULL AND e.paid_at IS NULL
     ORDER BY e.incurred_on, e.unit_id, e.category`, JSON.stringify(expenseIds));
   const out = new Map<string, RequestBill[]>();
   for (const r of rows) {

@@ -1,4 +1,4 @@
-import { type Env, one, json, fail, audit, nowIso, transaction } from '../../_lib/db';
+import { type Env, one, json, fail, audit, nowIso, mytToday, transaction } from '../../_lib/db';
 import { costNotice } from '../../_lib/lockGuards';
 import { rmText } from '../../_lib/format';
 import { requireSession } from '../../_lib/auth';
@@ -9,12 +9,14 @@ import { approvalSettings, approvalsEnabled, stage } from '../../_lib/approvals'
 import { receiptRequired, RECEIPT_REQUIRED } from '../../../src/lib/receipts';
 import { billsToRequest, ownerOwnPart, ownerPaidCredit } from '../../_lib/utilityRequests';
 
-/** POST /api/expenses { unitId | unitNumber (+propertyName), category, amount, incurredOn, description, reference, chargeTo, receiptDocumentId, ownerPaid? }
+/** POST /api/expenses { unitId | unitNumber (+propertyName), category, amount, incurredOn, description, reference, chargeTo, receiptDocumentId, ownerPaid?, paidAt? }
  *  Every deduction needs a category, an amount and a date: that is what makes an owner statement explainable. A bill
  *  the owner pays also needs its receipt (src/lib/receipts.ts). A utility bill for a month whose statement is final is
  *  deducted on the next open statement; anything else needs an open month. A utility bill may be marked "Owner paid this
  *  bill" (chew, 5 Nov 2026; SOP 3.10): the full bill goes back to the owner as an O2 credit, as on Scan bills; one the
- *  company pays comes back in `toPay`, for POST /api/expenses/utilities/payment-requests. A cost dated in a month whose
+ *  company pays comes back in `toPay`, for POST /api/expenses/utilities/payment-requests, unless it is "Already paid"
+ *  (`paidAt`, the day it was paid, today or before; chew, 8 Dec 2026): then it is charged as usual and nothing goes to
+ *  finance. A cost dated in a month whose
  *  deductions are locked (owner statement close) goes on the next open statement; `notice` says so. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
@@ -31,6 +33,11 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (b?.receiptDocumentId !== undefined && b.receiptDocumentId !== null && typeof b.receiptDocumentId !== 'string') fields.receipt = 'Upload the receipt again.';
   if (b?.ownerPaid !== undefined && typeof b.ownerPaid !== 'boolean') fields.ownerPaid = 'Tick or untick "Owner paid this bill".';
   if (b?.ownerPaid === true && !isUtility(b?.category)) fields.ownerPaid = 'Only a utility bill can be marked as paid by the owner.';
+  /* "Already paid" (chew, 8 Dec 2026): the company paid the bill already, so it is recorded and charged as usual with the
+     day it was paid, and no payment request goes to finance for it (billsToRequest leaves paid bills out). */
+  const paidAt = b?.paidAt == null || b.paidAt === '' ? null : String(b.paidAt);
+  if (paidAt && (!isIsoDate(paidAt) || paidAt > mytToday())) fields.paidAt = 'Pick the day the bill was paid: today or before.';
+  else if (paidAt && b?.ownerPaid === true) fields.paidAt = 'The owner paid this bill, so the company has nothing to pay.';
   /* The part the owner bears alone, after the share (chew, 19 Nov 2026): a shared utility bill only, up to the bill. */
   const ownerPart = b?.ownerPartSen == null || b.ownerPartSen === 0 ? 0 : b.ownerPartSen;
   if (ownerPart && (!Number.isInteger(ownerPart) || ownerPart < 0 || ownerPart > b?.amount)) fields.ownerPartSen = "The owner's own part must be between RM 0.00 and the bill.";
@@ -60,7 +67,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       reason: String(b.reason ?? '').trim() || String(b.description ?? '').trim() || `${expenseCategoryLabel(b.category)} expense`,
       summary: `Expense ${rmText(b.amount)} on ${label?.name ?? 'unit'} (${expenseCategoryLabel(b.category)}, ${expenseDayLabel(b.incurredOn)})${b.description ? `: ${String(b.description).slice(0, 120)}` : ''}`,
       payload: { op: 'create', unitId: unit.id, category: b.category, description: String(b.description ?? '').slice(0, 300), amount: b.amount, incurredOn: b.incurredOn,
-        reference: b.reference ?? null, chargeTo: b.chargeTo ?? 'owner', receiptDocumentId: b.receiptDocumentId ?? null, ownerPaid, ownerPartSen: ownerPart,
+        reference: b.reference ?? null, chargeTo: b.chargeTo ?? 'owner', receiptDocumentId: b.receiptDocumentId ?? null, ownerPaid, ownerPartSen: ownerPart, paidAt,
         maintenanceId: b.maintenanceId ?? null, taskId: b.taskId ?? null, parentExpenseId: b.parentExpenseId ?? null },
     });
     return json(staged, 202);
@@ -72,10 +79,10 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const now = nowIso();
   const saved = await transaction(env, async tx => {
     const row = await one<{ deduct_month: string; rolled: boolean }>(tx, `
-      INSERT INTO expenses (id, unit_id, maintenance_id, task_id, parent_expense_id, category, description, amount, currency, incurred_on, deduct_month, rolled, reference, charge_to, receipt_document_id, created_by, created_at, owner_paid)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'MYR', ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING deduct_month, rolled`,
+      INSERT INTO expenses (id, unit_id, maintenance_id, task_id, parent_expense_id, category, description, amount, currency, incurred_on, deduct_month, rolled, reference, charge_to, receipt_document_id, created_by, created_at, owner_paid, paid_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'MYR', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING deduct_month, rolled`,
       id, unit.id, b.maintenanceId ?? null, b.taskId ?? null, b.parentExpenseId ?? null, b.category, String(b.description ?? '').slice(0, 300), b.amount - ownerPart,
-      b.incurredOn, deduction?.deductMonth ?? null, deduction?.rolled ?? false, b.reference ?? null, b.chargeTo ?? 'owner', b.receiptDocumentId ?? null, session.userId, now, ownerPaid);
+      b.incurredOn, deduction?.deductMonth ?? null, deduction?.rolled ?? false, b.reference ?? null, b.chargeTo ?? 'owner', b.receiptDocumentId ?? null, session.userId, now, ownerPaid, paidAt);
     if (ownerPaid && b.amount > 0) {
       await ownerPaidCredit(tx, { expenseId: id, unitId: unit.id, ownerId: ownerId!, kind: b.category, label: String(b.description ?? '').trim() || expenseCategoryLabel(b.category),
         amountSen: b.amount, deductMonth: row?.deduct_month ?? b.incurredOn.slice(0, 7), accountNo: b.reference ?? null }, session.userId, now);
@@ -84,7 +91,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       await ownerOwnPart(tx, { expenseId: id, unitId: unit.id, ownerId: ownerId!, label: String(b.description ?? '').trim() || expenseCategoryLabel(b.category),
         amountSen: ownerPart, deductMonth: row?.deduct_month ?? b.incurredOn.slice(0, 7), accountNo: b.reference ?? null }, session.userId, now);
     }
-    await audit(tx, { actorId: session.userId, actorLabel: session.fullName, action: 'expense.create', entityTable: 'expenses', entityId: id, after: { unitId: unit.id, category: b.category, amount: b.amount, incurredOn: b.incurredOn, chargeTo: b.chargeTo ?? 'owner', ownerPaid } });
+    await audit(tx, { actorId: session.userId, actorLabel: session.fullName, action: 'expense.create', entityTable: 'expenses', entityId: id, after: { unitId: unit.id, category: b.category, amount: b.amount, incurredOn: b.incurredOn, chargeTo: b.chargeTo ?? 'owner', ownerPaid, paidAt } });
     return { deductMonth: row?.deduct_month ?? b.incurredOn.slice(0, 7), rolled: !!row?.rolled };
   });
   const toPay = isUtility(b.category) ? (await billsToRequest(env, [id])).map(g => ({ provider: g.provider, count: g.bills.length, amountSen: g.bills.reduce((n, x) => n + x.amountSen, 0), expenseIds: g.bills.map(x => x.expenseId) })) : [];
