@@ -386,13 +386,13 @@ export function StockTransfersListV2() {
         <StatCard label="Posted" value={counts.posted.toLocaleString("en-MY")} subtitle="Movements written" tone="success" rail="bg-synced" />
       </div>
 
-      <div className="sticky top-0 z-10 -mx-4 mb-3 bg-bg/95 px-4 py-2 backdrop-blur-sm md:hidden">
+      <div className="dc-glass sticky top-2 z-10 mb-3 rounded-xl border border-border bg-surface p-2 shadow-stone md:hidden">
         <input
           type="search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Search transfer, warehouse…"
-          className="h-10 w-full rounded-lg border border-border bg-surface px-3.5 text-[14px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/20"
+          className="h-11 w-full rounded-lg border border-border bg-surface px-3.5 text-[14px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/20"
         />
       </div>
 

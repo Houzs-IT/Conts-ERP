@@ -230,6 +230,7 @@ export function PageHeader({
 }: PageHeaderProps) {
   const secondary = secondaryActions ?? [];
   const hasSecondary = secondary.length > 0;
+  const hasSingleSecondary = secondary.length === 1;
   const hasActions = !!actions || !!primaryAction || hasSecondary;
 
   const navigate = useNavigate();
@@ -360,7 +361,7 @@ export function PageHeader({
               the rail renders at two sizes. The 11px uppercase label is what
               keeps it reading as secondary; the height is not. */}
           {hasSecondary && (
-            <div className="hidden items-center gap-1.5 sm:flex sm:gap-2">
+            <div className={hasSingleSecondary ? "flex items-center gap-1.5 sm:gap-2" : "hidden items-center gap-1.5 sm:flex sm:gap-2"}>
               {secondary.map((it, i) => {
                 const Icon = it.icon;
                 return (
@@ -368,7 +369,7 @@ export function PageHeader({
                     key={i}
                     type="button"
                     onClick={it.onClick}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border bg-surface px-3 text-[11px] font-semibold uppercase tracking-wider text-ink-secondary transition-colors hover:border-accent/40 hover:bg-accent-soft/50 hover:text-accent"
+                    className="inline-flex h-11 items-center gap-1.5 rounded-md border border-border bg-surface px-3 text-[11px] font-semibold uppercase sm:h-9 tracking-wider text-ink-secondary transition-colors hover:border-accent/40 hover:bg-accent-soft/50 hover:text-accent"
                   >
                     <Icon size={13} />
                     {it.label}
@@ -380,7 +381,7 @@ export function PageHeader({
           {primaryAction}
           {/* Mobile (<sm): secondary actions collapse into a kebab so the
               header stays one row. Trigger sized to the 44 px touch floor. */}
-          {hasSecondary && (
+          {hasSecondary && !hasSingleSecondary && (
             <div className="sm:hidden">
               <RowActionsMenu items={secondary} title="More actions" size={44} />
             </div>
