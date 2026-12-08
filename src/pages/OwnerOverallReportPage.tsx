@@ -345,7 +345,7 @@ export default function OwnerOverallReportPage() {
   const chips: ReportGroup[] = REPORT_GROUPS.filter(g => g === 'RTR' || present.some(p => p.group === g));
   const detail = row && (
     <OwnerOverallDetail row={row} all={all} level={level} onLevel={setLevel} onClose={() => setSelected(null)}
-      onStep={step} position={at + 1} total={order.length} />
+      onStep={step} position={at + 1} total={order.length} mayMove={!!data?.may?.lock?.income} onChanged={reload} />
   );
   const panel = wide && !!detail;
   useLayoutEffect(() => {
