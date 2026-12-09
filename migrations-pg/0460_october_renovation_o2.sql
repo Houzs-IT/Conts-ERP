@@ -1,4 +1,4 @@
--- 0459_october_renovation_o2: one-off data fix, October 2026's renovation balance deductions as finance paid them
+-- 0460_october_renovation_o2: one-off data fix, October 2026's renovation balance deductions as finance paid them
 -- (finance, 9 Dec 2026: "add the 2000 renovation deduction to october C-12-10"; C-10-13's RM 1,000.00: "Yes, add both").
 -- Finance's OIR YTD PACKD statements of 31 Oct 2026 take "RENOVATION BALANCE DEDUCTION" after GRR ("C1013 扣rm 1000 -
 -- 10 月balance renovation 是RM7000 / C1210 扣rm2000- 10 月balance renovation 是RM12000"); the ERP's October statements
@@ -8,19 +8,19 @@
 --   SKYLINE-C1210(A)  statement 366b7a6f  RENOVATION BALANCE DEDUCTION  -2,000.00  net payout of A 2,084.19 -> 84.19
 --   SKYLINE-C1013     statement 7ed207ad  RENOVATION BALANCE DEDUCTION  -1,000.00  net payout 2,401.26 -> 1,401.26
 --
--- Each is an owner charge (owner_adjustments, adj-0459-<tag>-oct, dated 1 Oct 2026) held by its October statement, as a
+-- Each is an owner charge (owner_adjustments, adj-0460-<tag>-oct, dated 1 Oct 2026) held by its October statement, as a
 -- generated statement holds the charges it takes, with its O2 line on the statement after the unit's other lines; the
 -- unit's net payout and the statement's totals are worked out again from the lines, as 0458 does.
 --
 -- Pre-checks: both statements finalised, made here, October, no payout; each unit on its statement with no O2 yet and
 -- its payout before O2 as on 9 Dec 2026 (after 0458). Already applied: nothing changes. On an empty database nothing
--- changes. One history line per statement ("Data fix 0459", statement.update) with the statement, units and lines before.
+-- changes. One history line per statement ("Data fix 0460", statement.update) with the statement, units and lines before.
 --
--- REVERSAL: for each statement, DELETE FROM pos.statement_lines WHERE adjustment_id LIKE 'adj-0459-%'; DELETE FROM
--- pos.owner_adjustments WHERE id LIKE 'adj-0459-%'; then net_payout of the unit back to its payout_before_adjustments
+-- REVERSAL: for each statement, DELETE FROM pos.statement_lines WHERE adjustment_id LIKE 'adj-0460-%'; DELETE FROM
+-- pos.owner_adjustments WHERE id LIKE 'adj-0460-%'; then net_payout of the unit back to its payout_before_adjustments
 -- and the statement totals from its history line.
 --
--- APPLY: production through the GitHub workflow "Apply migrations to production" with only=0459, dry run first.
+-- APPLY: production through the GitHub workflow "Apply migrations to production" with only=0460, dry run first.
 set local search_path = pos;
 set local lock_timeout = '5s';
 
@@ -41,31 +41,31 @@ declare
   done_already int := 0;
 begin
   if not exists (select 1 from units where id = fix[1][2]) then
-    raise notice '0459: the units are not here (an empty database): nothing to do';
+    raise notice '0460: the units are not here (an empty database): nothing to do';
     return;
   end if;
 
   for i in 1 .. array_length(fix, 1) loop
-    aid := 'adj-0459-' || fix[i][4] || '-oct';
+    aid := 'adj-0460-' || fix[i][4] || '-oct';
     select * into s from owner_statements where id = fix[i][1] for update;
-    if not found then raise exception '0459: statement % is not here', fix[i][1]; end if;
+    if not found then raise exception '0460: statement % is not here', fix[i][1]; end if;
     if s.state <> 'finalised' or s.source <> 'generated' or s.period_start <> '2026-10-01' or s.owner_id <> fix[i][3] then
-      raise exception '0459: statement % is % (%), %, owner %: not the finalised October statement made here', fix[i][1], s.state, s.source, s.period_start, s.owner_id;
+      raise exception '0460: statement % is % (%), %, owner %: not the finalised October statement made here', fix[i][1], s.state, s.source, s.period_start, s.owner_id;
     end if;
-    if exists (select 1 from payouts where statement_id = fix[i][1]) then raise exception '0459: statement % has a payout', fix[i][1]; end if;
+    if exists (select 1 from payouts where statement_id = fix[i][1]) then raise exception '0460: statement % has a payout', fix[i][1]; end if;
     select * into u from statement_units where statement_id = fix[i][1] and unit_id = fix[i][2] for update;
-    if not found then raise exception '0459: unit % is not on statement %', fix[i][2], fix[i][1]; end if;
+    if not found then raise exception '0460: unit % is not on statement %', fix[i][2], fix[i][1]; end if;
     if exists (select 1 from owner_adjustments where id = aid) then
       if not exists (select 1 from statement_lines where statement_id = fix[i][1] and adjustment_id = aid and amount = fix[i][5]::int)
          or u.net_payout <> u.payout_before_adjustments + fix[i][5]::int then
-        raise exception '0459: % is there but statement % does not carry it as written', aid, fix[i][1];
+        raise exception '0460: % is there but statement % does not carry it as written', aid, fix[i][1];
       end if;
       done_already := done_already + 1;
       continue;
     end if;
     if u.payout_before_adjustments <> fix[i][6]::int or u.net_payout <> u.payout_before_adjustments
        or exists (select 1 from statement_lines where statement_id = fix[i][1] and unit_id = fix[i][2] and line_type = 'adjustment' and category not in ('guarantee_top_up', 'fixed_rent')) then
-      raise exception '0459: unit % on statement % is payout RM %, net RM %, not RM % with no O2', fix[i][2], fix[i][1],
+      raise exception '0460: unit % on statement % is payout RM %, net RM %, not RM % with no O2', fix[i][2], fix[i][1],
         u.payout_before_adjustments / 100.0, u.net_payout / 100.0, fix[i][6]::int / 100.0;
     end if;
 
@@ -87,16 +87,16 @@ begin
            coalesce(sum(amount), 0) as net
       into t from statement_lines where statement_id = s.id;
     if t.net <> (select sum(net_payout) from statement_units where statement_id = s.id) then
-      raise exception '0459: statement % lines add up to RM %, its units to RM %', s.id, t.net / 100.0, (select sum(net_payout) from statement_units where statement_id = s.id) / 100.0;
+      raise exception '0460: statement % lines add up to RM %, its units to RM %', s.id, t.net / 100.0, (select sum(net_payout) from statement_units where statement_id = s.id) / 100.0;
     end if;
     update owner_statements set gross_booking_value = t.gross, management_fee = t.fee, expenses_total = t.costs, adjustments_total = t.adjust, net_payout = t.net where id = s.id;
     insert into audit_log (actor_id, actor_label, action, entity_table, entity_id, before_state, after_state, source, occurred_at) values
-      (null, 'Data fix 0459', 'statement.update', 'owner_statements', s.id, copy::text,
+      (null, 'Data fix 0460', 'statement.update', 'owner_statements', s.id, copy::text,
        jsonb_build_object('net_payout', t.net, 'reason', 'October renovation balance deduction as on finance''s statement, finance 9 Dec 2026')::text,
        'system', stamp);
   end loop;
 
-  if done_already = array_length(fix, 1) then raise notice '0459: already applied: nothing to do'; return; end if;
-  if done_already > 0 then raise exception '0459: % of the October deductions are there already and the others are not', done_already; end if;
-  raise notice '0459: October renovation deductions added: C-12-10 (A) RM 2,000.00, C-10-13 RM 1,000.00';
+  if done_already = array_length(fix, 1) then raise notice '0460: already applied: nothing to do'; return; end if;
+  if done_already > 0 then raise exception '0460: % of the October deductions are there already and the others are not', done_already; end if;
+  raise notice '0460: October renovation deductions added: C-12-10 (A) RM 2,000.00, C-10-13 RM 1,000.00';
 end $$;

@@ -144,26 +144,26 @@ x = await runSql(undo);
 check('the undo run again changes nothing', x.ok && (await snapshot(oct.id)) === octAsGenerated
   && (await db(`SELECT count(*)::int AS n FROM audit_log WHERE entity_id = $1 AND actor_label = 'Data fix 0458 undone'`, oct.id))[0].n === 1, x.error);
 
-// Data fix 0459 (October's renovation deductions) on SA's October: an O2 charge held by the final statement, once.
-let sql59 = readFileSync(new URL('../../migrations-pg/0459_october_renovation_o2.sql', import.meta.url), 'utf8');
-const re59 = /(  fix constant text\[\]\[\] := array\[\r?\n)[\s\S]*?(\r?\n  \];)/;
-check('0459 has its fix list', re59.test(sql59));
-sql59 = sql59.replace(re59, (_, a, b) => a + `    [${[oct.id, SA, OWNER, 'grt', '-10000', '75000'].map(lit).join(', ')}]` + b);
-x = await runSql(sql59);
-check('0459 runs', x.ok, x.error);
+// Data fix 0460 (October's renovation deductions) on SA's October: an O2 charge held by the final statement, once.
+let sql60 = readFileSync(new URL('../../migrations-pg/0460_october_renovation_o2.sql', import.meta.url), 'utf8');
+const re60 = /(  fix constant text\[\]\[\] := array\[\r?\n)[\s\S]*?(\r?\n  \];)/;
+check('0460 has its fix list', re60.test(sql60));
+sql60 = sql60.replace(re60, (_, a, b) => a + `    [${[oct.id, SA, OWNER, 'grt', '-10000', '75000'].map(lit).join(', ')}]` + b);
+x = await runSql(sql60);
+check('0460 runs', x.ok, x.error);
 su = (await unitsOf(oct.id))[SA];
 const o2 = await db(`SELECT l.amount, l.category, l.description, a.state, a.statement_id FROM statement_lines l JOIN owner_adjustments a ON a.id = l.adjustment_id WHERE l.statement_id = $1 AND l.unit_id = $2`, oct.id, SA);
 const oct3 = await statementOf('2026-10');
-check('0459: SA October takes RENOVATION BALANCE DEDUCTION -100.00 after O2: net 650.00, the statement still final and held by it',
+check('0460: SA October takes RENOVATION BALANCE DEDUCTION -100.00 after O2: net 650.00, the statement still final and held by it',
   su?.net_payout === 65000 && su?.payout_before_adjustments === 75000 && o2.length === 1 && o2[0].amount === -10000 && o2[0].category === 'owner_charge'
   && o2[0].state === 'open' && o2[0].statement_id === oct.id && oct3.net_payout === 65000 && oct3.state === 'finalised', JSON.stringify({ su, o2, oct3 }));
 r = await call('GET', `/api/statements/${oct.id}/report?unit=${SA}`);
-check("0459: the report's O2 shows it", r.json?.data?.units?.[0]?.adjustments?.some(a => a.amount === -10000 && a.description === 'RENOVATION BALANCE DEDUCTION') && r.json.data.units[0].netPayout === 65000, r.text?.slice(0, 300));
-x = await runSql(sql59);
-check('0459 run again changes nothing', x.ok && (await unitsOf(oct.id))[SA]?.net_payout === 65000
-  && (await db(`SELECT count(*)::int AS n FROM owner_adjustments WHERE id = 'adj-0459-grt-oct'`))[0].n === 1, x.error);
+check("0460: the report's O2 shows it", r.json?.data?.units?.[0]?.adjustments?.some(a => a.amount === -10000 && a.description === 'RENOVATION BALANCE DEDUCTION') && r.json.data.units[0].netPayout === 65000, r.text?.slice(0, 300));
+x = await runSql(sql60);
+check('0460 run again changes nothing', x.ok && (await unitsOf(oct.id))[SA]?.net_payout === 65000
+  && (await db(`SELECT count(*)::int AS n FROM owner_adjustments WHERE id = 'adj-0460-grt-oct'`))[0].n === 1, x.error);
 r = await generate('2026-11');
-check("0459: November does not take October's charge again", !(await db(`SELECT 1 FROM statement_lines l JOIN owner_statements s ON s.id = l.statement_id WHERE s.period_start = '2026-11-01' AND l.adjustment_id = 'adj-0459-grt-oct'`)).length, r.text?.slice(0, 200));
+check("0460: November does not take October's charge again", !(await db(`SELECT 1 FROM statement_lines l JOIN owner_statements s ON s.id = l.statement_id WHERE s.period_start = '2026-11-01' AND l.adjustment_id = 'adj-0460-grt-oct'`)).length, r.text?.slice(0, 200));
 
 await dropAll();
 done();
