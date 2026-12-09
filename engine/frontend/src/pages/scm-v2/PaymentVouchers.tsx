@@ -197,6 +197,29 @@ const myrSen = (r: PaymentVoucherRow): number => {
   return Math.round(Number(r.total_sen ?? 0) * rate);
 };
 
+/** The ticked vouchers' count and total, pinned to the bottom of the list. */
+export function TickedTotalBar({ rows }: { rows: readonly PaymentVoucherRow[] }) {
+  const totalSen = rows.reduce((s, r) => s + myrSen(r), 0);
+  const foreign = rows.some((r) => (r.currency ?? 'MYR') !== 'MYR');
+  return (
+    <div
+      role="status"
+      aria-label="Ticked vouchers"
+      data-testid="pv-ticked-total"
+      style={{
+        position: 'sticky', bottom: 0, zIndex: 20, /* above the grid, which is sticky at 10 */ display: 'flex', alignItems: 'baseline', gap: 'var(--space-3, 12px)',
+        padding: '10px 16px', border: '1px solid var(--c-secondary-a)', borderRadius: 8,
+        background: 'var(--bg)', boxShadow: '0 -2px 10px rgba(0,0,0,0.08)', fontSize: 'var(--fs-14, 14px)',
+      }}
+    >
+      <span><strong>{rows.length}</strong> {rows.length === 1 ? 'item' : 'items'} ticked</span>
+      <span style={{ flex: 1 }} />
+      <span style={{ color: 'var(--fg-muted)' }}>Total{foreign ? ' (MYR equivalent)' : ''}</span>
+      <strong style={{ fontSize: 'var(--fs-16, 16px)', fontVariantNumeric: 'tabular-nums' }}>{fmtMoney(totalSen, 'MYR')}</strong>
+    </div>
+  );
+}
+
 export const PaymentVouchers = () => {
   const navigate = useNavigate();
   const askConfirm = useConfirm();
@@ -656,6 +679,9 @@ export const PaymentVouchers = () => {
           allSize={1000}
         />
       )}
+      {/* What is ticked, at the bottom (finance, 9 Dec 2026): how many and their total, pinned so it stays in view
+          while scrolling a long list. A foreign-currency voucher counts at its MYR equivalent (myrSen). */}
+      {tickedRows.length > 0 && <TickedTotalBar rows={tickedRows} />}
     </div>
   );
 };
