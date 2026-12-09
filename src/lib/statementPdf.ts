@@ -42,14 +42,15 @@ const dayMonYear = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${is
 
 // ponytail: the built-in Times font only has Western European letters, so a Chinese name prints as "?". Embed a
 // Unicode TTF through @pdf-lib/fontkit when an owner's name or the company address needs other scripts.
-export const safe = (s: string) => s.replace(/[\t\r\n]+/g, ' ').replace(/[^\x20-\x7E\xA0-\xFF]/g, '?');
+export const safe = (s: string) => s.replace(/[\t\r\n]+/g, ' ').replace(/[^\x20-\x7E\xA0-\xFF–]/g, '?');
 
 interface Ctx { doc: PDFDocument; font: PDFFont; bold: PDFFont; logo: PDFImage | null; r: Report; phone: (raw: string | null) => string }
 /** One A4 sheet being drawn, `y` the top of the next thing, in points from the bottom. */
 interface Sheet { page: PDFPage; y: number }
 
 type Align = 'l' | 'c' | 'r';
-interface Cell { t: string; bold?: boolean; u?: boolean; align?: Align; indent?: boolean }
+/** rule: a line across the cell above or below it (the owner's report rules the figures a total is taken from). */
+interface Cell { t: string; bold?: boolean; u?: boolean; align?: Align; indent?: boolean; rule?: 'top' | 'bottom' }
 interface Row { cells: (string | Cell)[]; gap?: boolean }
 const row = (...cells: (string | Cell)[]): Row => ({ cells });
 const gapRow = (...cells: (string | Cell)[]): Row => ({ cells, gap: true });
@@ -128,7 +129,7 @@ function parties(s: Sheet, ctx: Ctx, left: [string, string][], right: Pair[]) {
 
 /** A bordered table: a shaded header, then rows. `grid` rules every row (the year tables); otherwise only the
  *  columns are ruled, as on the monthly page. Column widths are fractions of the page's text width. */
-function table(s: Sheet, ctx: Ctx, cols: { w: number; align: Align }[], head: string[], rows: Row[], grid: boolean) {
+function table(s: Sheet, ctx: Ctx, cols: { w: number; align: Align; fill?: ReturnType<typeof rgb> }[], head: string[], rows: Row[], grid: boolean) {
   const xs: number[] = [LEFT];
   for (const c of cols) xs.push(xs[xs.length - 1] + c.w * WIDTH);
   const top = s.y, size = 9, pad = 1.5 * MM;
@@ -144,8 +145,10 @@ function table(s: Sheet, ctx: Ctx, cols: { w: number; align: Align }[], head: st
   const rowH = grid ? 5.5 * MM : 4.6 * MM;
   for (const r of rows) {
     if (r.gap) y -= 1.8 * MM;
+    cols.forEach((c, i) => { if (c.fill) s.page.drawRectangle({ x: xs[i], y: y - rowH, width: xs[i + 1] - xs[i], height: rowH, color: c.fill }); });
     r.cells.forEach((raw, i) => {
       const c: Cell = typeof raw === 'string' ? { t: raw } : raw;
+      if (c.rule) hline(s, c.rule === 'top' ? y : y - rowH, xs[i], xs[i + 1]);
       if (!c.t) return;
       const x = xs[i] + pad + (c.indent ? 3 * MM : 0), w = xs[i + 1] - xs[i] - 2 * pad - (c.indent ? 3 * MM : 0);
       const align = c.align ?? cols[i].align, base = y - rowH + (rowH - size) / 2 + 1.5;
@@ -203,11 +206,22 @@ function monthPage(ctx: Ctx, u: Unit) {
     rows.push(row('', '', '', b('Total Deduction', { align: 'c' }), b(money(u.deductionsTotal, { dash: false }))));
     rows.push(gapRow(b('Net Income Before Deduct Management Fees'), '', '', '', money(u.net, { dash: false })));
     rows.push(row(b(`${pct(u.operatorPct ?? 0)} To Operator`), '', '', pct(u.operatorPct ?? 0), money(-u.operatorShare, { dash: false })));
-    if (u.topUp > 0) rows.push(row(b('Minimum Guarantee Top-up'), '', '', money(u.guarantee), money(u.topUp)));
+    if (u.grr) {
+      // Package D, as finance's own statements print it: the guarantee earned so far against what the owner has had.
+      rows.push(row(b('Owner Share – This Month'), '', '', '', { t: money(u.payoutBeforeAdjustments - u.topUp, { dash: false }), rule: 'top' }));
+      rows.push(gapRow(b(`Cumulative GRR (${monthSpan(u.grr.fromMonth, r.period)})`), '', '', money(u.grr.cumulative, { dash: false }), ''));
+      rows.push(row(b('Less: Owner Received To Date (incl. this month)'), '', '', { t: money(-u.grr.receivedToDate, { dash: false }), rule: 'bottom' }, ''));
+      rows.push(row(b('GRR Top-up Due to Owner'), '', '', '', money(u.topUp)));
+    } else if (u.topUp > 0) rows.push(row(b('Minimum Guarantee Top-up'), '', '', money(u.guarantee), money(u.topUp)));
   }
-  rows.push(row(b('Payout Before O2 Adjustment'), '', '', '', b(money(u.payoutBeforeAdjustments, { dash: false }))));
-  u.adjustments.forEach((a, i) => rows.push({ cells: [a.description.toUpperCase(), '', '', '', money(a.amount)], gap: i === 0 }));
-  rows.push(row(b('Net Payout to Owner'), '', '', '', b(money(u.netPayout, { dash: false }))));
+  // Package D prints Payout Before O2 only when an O2 line follows it, as the owner's report does.
+  const o2 = u.adjustments.length > 0;
+  if (!u.grr || o2) {
+    rows.push(row(b('Payout Before O2 Adjustment'), '', '', '', b(money(u.payoutBeforeAdjustments, { dash: false }), u.grr ? { rule: 'top' } : {})));
+    u.adjustments.forEach((a, i) => rows.push({ cells: [a.description.toUpperCase(), '', '', '', money(a.amount)], gap: i === 0 && !u.grr }));
+  }
+  const net = money(u.netPayout, { dash: false });
+  rows.push(row(b('Net Payout to Owner'), '', '', '', !u.grr ? b(net) : o2 ? { t: net, rule: 'top' } : b(net, { rule: 'top' })));
   table(s, ctx, [{ w: 0.44, align: 'l' }, { w: 0.09, align: 'c' }, { w: 0.11, align: 'c' }, { w: 0.18, align: 'r' }, { w: 0.18, align: 'r' }],
     ['DESCRIPTION', 'QTY', 'UOM', 'PRICE (RM)', 'AMOUNT (RM)'], rows, false);
   termsAndSignatures(s, ctx, r.settings.monthlyTerms);
@@ -227,6 +241,29 @@ function yearPage(ctx: Ctx, u: Unit) {
   table(s, ctx, YEAR_COLS, YEAR_HEAD, rows, true);
   if (u.year.some(y => y.source === 'workbook')) note(s, ctx, '* Paid before Property OS: the owner workbook records the payout for this month, not its breakdown.');
   termsAndSignatures(s, ctx, r.settings.yearTerms);
+}
+
+const monLabel = (m: string) => MON[Number(m.slice(5, 7)) - 1];
+/** 'Jun – Oct' (or 'Oct' alone): the months a cumulative figure covers. */
+const monthSpan = (from: string, to: string) => {
+  const t = (m: string) => monLabel(m).charAt(0) + monLabel(m).slice(1).toLowerCase();
+  return from === to ? t(to) : `${t(from)} – ${t(to)}`;
+};
+const OWNER_FILL = rgb(0xee / 255, 0xf3 / 255, 0xe8 / 255);
+
+/** Package D's third page: the contract year's Guaranteed Rent Subsidy Tracker, month by month (grrTracker.ts). */
+function trackerPage(ctx: Ctx, u: Unit) {
+  const { r } = ctx, g = u.grr!;
+  const yr = (m: string) => `${monLabel(m)} ${m.slice(0, 4)}`;
+  const s = sheet(ctx, `GUARANTEED RENT SUBSIDY TRACKER (${yr(g.fromMonth)} - ${yr(g.toMonth)})`);
+  parties(s, ctx, ownerLeft(ctx, u), [['REF. NO.', g.refNo], null, ['DATE', dayMonYear(r.periodEnd)], ['MONTHS', MON[Number(r.period.slice(5, 7)) - 1]]]);
+  const rows = g.rows.map(x => row(b(`${monLabel(x.month)} '${x.month.slice(2, 4)}`), money(x.monthlyRental), money(x.grrMonthly), money(x.lastTotal), money(x.beforeGrr), money(x.owner), money(x.subsidy)));
+  const done = g.rows.filter(x => x.owner != null);
+  const sum = (f: (x: typeof done[number]) => number | null) => done.reduce((n, x) => n + (f(x) ?? 0), 0);
+  rows.push(row(b('TOTAL'), b(money(sum(x => x.monthlyRental))), b(money(g.rows[g.rows.length - 1]?.grrMonthly ?? 0)), '', '', b(money(done[done.length - 1]?.owner ?? 0)), b(money(sum(x => x.subsidy)))));
+  table(s, ctx, [{ w: 0.09, align: 'l' }, { w: 0.135, align: 'r' }, { w: 0.125, align: 'r' }, { w: 0.15, align: 'r' }, { w: 0.15, align: 'r' }, { w: 0.15, align: 'r', fill: OWNER_FILL }, { w: 0.2, align: 'r' }],
+    ['MONTH', 'Monthly Rental', 'GRR Monthly', 'Last Month Total', 'Before GRR', 'Owner', 'Subsidy'], rows, true);
+  termsAndSignatures(s, ctx, r.settings.monthlyTerms);
 }
 
 function ownerMonthPage(ctx: Ctx) {
@@ -282,6 +319,6 @@ export async function statementPdf(r: Report, opts: StatementPdfOptions = {}): P
   };
   const shouldDrawYearPages = (opts.pages ?? 'monthAndYear') === 'monthAndYear';
   if (r.units.length > 1) { ownerMonthPage(ctx); if (shouldDrawYearPages) ownerYearPage(ctx); }
-  for (const u of r.units) { monthPage(ctx, u); if (shouldDrawYearPages) yearPage(ctx, u); }
+  for (const u of r.units) { monthPage(ctx, u); if (shouldDrawYearPages) yearPage(ctx, u); if (u.grr) trackerPage(ctx, u); }
   return doc.save();
 }

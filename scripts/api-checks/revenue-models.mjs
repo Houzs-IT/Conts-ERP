@@ -209,17 +209,34 @@ console.log('5b. Yearly guarantee');
   check('Aug 2026 is inside the year, no true-up', M.yearlyFor('2026-08', '2025-10-01', null, 3600000)?.trueUp === false);
   check('a contract ending in Mar 2026 trues up in Mar, guarantee prorated 6/12', (() => { const z = M.yearlyFor('2026-03', '2025-10-01', '2026-03-31', 3600000); return z?.trueUp && z.due === 1800000; })());
   const s1 = [stay('2026-09-01', '2026-09-11', 200000)];
-  const mid = M.computeUnitMonth('2026-08', yu(), M.termsFor(yu(), 25), [stay('2026-08-01', '2026-08-11', 200000)], [], [], 10000);
-  check('a month inside the year: plain 75% share, no top-up', mid.topUp === 0 && mid.payoutBeforeAdjustments === 150000 && mid.guarantee === 0, `${mid.topUp} ${mid.payoutBeforeAdjustments}`);
-  const short = { ...yu(), year_shares_before: 1650000 };
-  const end = M.computeUnitMonth('2026-09', short, M.termsFor(short, 25), s1, [], [], 10000);
-  check('year-end below the guarantee: tops up RM 36,000 - (16,500 + 1,500) = RM 18,000', end.topUp === 1800000 && end.payoutBeforeAdjustments === 150000 + 1800000 && end.guarantee === 3600000 && adds(end), `${rm(end.topUp)} ${rm(end.payoutBeforeAdjustments)}`);
-  check('the top-up line names the year and the shares', end.lines.some(l => l.category === 'guarantee_top_up' && /2025-10 to 2026-09/.test(l.description)));
-  const over = { ...yu(), year_shares_before: 3500000 };
-  const end2 = M.computeUnitMonth('2026-09', over, M.termsFor(over, 25), s1, [], [], 10000);
-  check('year-end above the guarantee: no top-up', end2.topUp === 0 && end2.payoutBeforeAdjustments === 150000);
-  const unknown = M.computeUnitMonth('2026-09', yu(), M.termsFor(yu(), 25), s1, [], [], 10000);
-  check('year-end with earlier months not worked out: no top-up and a warning', unknown.topUp === 0 && unknown.warnings.some(w => /Yearly guarantee/.test(w)));
+  // Package D (9 Dec 2026, from November 2026): the guarantee is earned month by month and topped up at once (grrTracker.ts).
+  const before = M.computeUnitMonth('2026-09', { ...yu(), grr_last_total: 1650000 }, M.termsFor(yu(), 25), s1, [], [], 10000);
+  check('before Nov 2026: no top-up here (the owner workbook paid any)', before.topUp === 0 && before.payoutBeforeAdjustments === 150000, rm(before.topUp));
+  const y2 = (over = {}) => unit({ revenue_model: 'management_yearly_guarantee', starts_on: '2026-10-01', minimum_guarantee_annual: 3600000, ...over });
+  const s9 = [stay('2027-09-01', '2027-09-11', 200000)];
+  const mid = M.computeUnitMonth('2027-08', y2(), M.termsFor(y2(), 25), [stay('2027-08-01', '2027-08-11', 200000)], [], [], 10000);
+  check('earlier months not worked out: plain 75% share, no top-up, a warning', mid.topUp === 0 && mid.payoutBeforeAdjustments === 150000 && mid.guarantee === 0 && mid.warnings.some(w => /Yearly guarantee/.test(w)), `${mid.topUp} ${mid.payoutBeforeAdjustments}`);
+  const short = y2({ grr_last_total: 1650000 });
+  const end = M.computeUnitMonth('2027-09', short, M.termsFor(short, 25), s9, [], [], 10000);
+  check('12th month: earned RM 36,000, received RM 16,500 + 1,500, tops up RM 18,000', end.topUp === 1800000 && end.payoutBeforeAdjustments === 150000 + 1800000 && end.guarantee === 3600000 && adds(end), `${rm(end.topUp)} ${rm(end.payoutBeforeAdjustments)}`);
+  check('the top-up line says what was earned and received', end.lines.some(l => l.category === 'guarantee_top_up' && /2026-10 to 2027-09/.test(l.description)));
+  const aug = y2({ grr_last_total: 2000000 });
+  const mAug = M.computeUnitMonth('2027-08', aug, M.termsFor(aug, 25), [stay('2027-08-01', '2027-08-11', 200000)], [], [], 10000);
+  check('11th month: earned RM 33,000, received RM 20,000 + 1,500, tops up RM 11,500 at once', mAug.topUp === 1150000, rm(mAug.topUp));
+  const over = y2({ grr_last_total: 3500000 });
+  const end2 = M.computeUnitMonth('2027-09', over, M.termsFor(over, 25), s9, [], [], 10000);
+  check('above the guarantee earned: no top-up', end2.topUp === 0 && end2.payoutBeforeAdjustments === 150000);
+  const pd = (over) => unit({ revenue_model: 'management_yearly_guarantee', starts_on: '2026-11-21', minimum_guarantee_annual: 3720000, ...over });
+  const nov = M.computeUnitMonth('2026-11', pd({ grr_last_total: 0 }), M.termsFor(pd(), 25), [stay('2026-11-21', '2026-11-23', 88722)], [], [], 10000);
+  check('first month by its days: 10 of 30 days of RM 3,100 = RM 1,033.33; operator 221.805 -> 221.81, share 665.41, top-up 367.92', nov.topUp === 36792 && nov.payoutBeforeAdjustments === 103333 && nov.ownerShare === 66541, `${rm(nov.ownerShare)} ${rm(nov.topUp)}`);
+  const jan = M.computeUnitMonth('2027-01', pd({ grr_last_total: 452917 }), M.termsFor(pd(), 25), [stay('2027-01-01', '2027-01-31', 386986)], [], [], 10000);
+  check("the operator's 25% is rounded, the owner has the rest: 967.465 -> 967.47, owner 2,902.39", jan.operatorShare === 96747 && jan.ownerShare === 290239 && jan.topUp === 0, `${rm(jan.operatorShare)} ${rm(jan.ownerShare)}`);
+  const pd6 = (over) => unit({ revenue_model: 'management_yearly_guarantee', starts_on: '2026-06-21', ends_on: '2028-06-20', minimum_guarantee_annual: 3720000, ...over });
+  const yr = m => M.computeUnitMonth(m, pd6({ grr_last_total: 0 }), M.termsFor(pd6(), 25), [], [], [], 10000).yearly;
+  check('contract year by the start day: 21 Jun 2026 to 20 Jun 2027, RM 13,433.33 earned by Oct', (() => { const y = yr('2026-10'); return y.yearFrom === '2026-06' && y.yearTo === '2027-06' && y.due === 3720000 && y.cumulative === 1343333; })());
+  check('the anniversary month ends the old year: Jun 2027 counts to 20 Jun, RM 37,200.00', (() => { const y = yr('2027-06'); return y.yearFrom === '2026-06' && y.cumulative === 3720000; })());
+  check('the next year starts on 1 Jul 2027 (21-30 Jun not counted again) and ends on the contract end date, 20 Jun 2028', (() => {
+    const j = yr('2027-07'), e = yr('2028-06'); return j.yearFrom === '2027-07' && j.cumulative === 310000 && e.yearTo === '2028-06' && e.cumulative === 3616667; })());
   check('existing models unchanged: PS GRR still tops up monthly', (() => { const g = unit({ revenue_model: 'management_guarantee', minimum_guarantee: 300000 }); const m = month(g, s1, []); return m.topUp === 150000 && m.payoutBeforeAdjustments === 300000; })());
 }
 

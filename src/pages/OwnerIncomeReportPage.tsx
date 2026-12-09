@@ -21,6 +21,9 @@ export interface Unit {
   operatorShare: number; guarantee: number; topUp: number; fixedRent: number; payoutBeforeAdjustments: number;
   adjustments: { id: string; description: string; amount: number }[]; netPayout: number;
   year: YearRow[]; yearTotal: { gross: number; deductions: number; operator: number; net: number };
+  /** Package D (PS YGRR): the contract year's Guaranteed Rent Subsidy Tracker (functions/_lib/grrTracker.ts), for page 1 and page 3. */
+  grr?: { fromMonth: string; toMonth: string; refNo: string; cumulative: number; receivedToDate: number;
+    rows: { month: string; monthlyRental: number | null; grrMonthly: number; lastTotal: number | null; beforeGrr: number | null; owner: number | null; subsidy: number | null }[] };
 }
 export interface Report {
   statementId: string; period: string; periodEnd: string; state: string;
@@ -111,6 +114,7 @@ export default function OwnerIncomeReportPage() {
               <div key={u.unitId}>
                 <MonthPage r={r} u={u} />
                 <YearPage r={r} u={u} />
+                {u.grr && <TrackerPage r={r} u={u} />}
               </div>
             ))}
           </div>
@@ -187,7 +191,7 @@ export function StatementsPrintPage() {
           {printable.map(r => (
             <Fragment key={r.statementId}>
               {r.units.length > 1 && <div><OwnerMonthPage r={r} /><OwnerYearPage r={r} /></div>}
-              {r.units.map(u => <div key={u.unitId}><MonthPage r={r} u={u} /><YearPage r={r} u={u} /></div>)}
+              {r.units.map(u => <div key={u.unitId}><MonthPage r={r} u={u} /><YearPage r={r} u={u} />{u.grr && <TrackerPage r={r} u={u} />}</div>)}
             </Fragment>
           ))}
         </div>
@@ -274,12 +278,59 @@ function MonthPage({ r, u }: { r: Report; u: Unit }) {
             <tr><td /><td /><td /><td className="c"><b>Total Deduction</b></td><td className="r oir-box oir-closed"><b>{money(u.deductionsTotal, { dash: false })}</b></td></tr>
             <tr className="oir-gap"><td><b>Net Income Before Deduct Management Fees</b></td><td /><td /><td /><td className="r">{money(u.net, { dash: false })}</td></tr>
             <tr><td><b>{pct(u.operatorPct ?? 0)} To Operator</b></td><td /><td /><td className="r">{pct(u.operatorPct ?? 0)}</td><td className="r">{money(-u.operatorShare, { dash: false })}</td></tr>
-            {u.topUp > 0 && <tr><td><b>Minimum Guarantee Top-up</b></td><td /><td /><td className="r">{money(u.guarantee)}</td><td className="r">{money(u.topUp)}</td></tr>}
+            {u.grr ? <>
+              {/* Package D, as finance's own statements print it (statementPdf.ts draws the same). */}
+              <tr><td><b>Owner Share – This Month</b></td><td /><td /><td /><td className="r oir-box">{money(u.payoutBeforeAdjustments - u.topUp, { dash: false })}</td></tr>
+              <tr className="oir-gap"><td><b>Cumulative GRR ({monthSpan(u.grr.fromMonth, r.period)})</b></td><td /><td /><td className="r">{money(u.grr.cumulative, { dash: false })}</td><td /></tr>
+              <tr><td><b>Less: Owner Received To Date (incl. this month)</b></td><td /><td /><td className="r" style={{ borderBottom: '1.5px solid #000' }}>{money(-u.grr.receivedToDate, { dash: false })}</td><td /></tr>
+              <tr><td><b>GRR Top-up Due to Owner</b></td><td /><td /><td /><td className="r">{money(u.topUp)}</td></tr>
+            </> : u.topUp > 0 && <tr><td><b>Minimum Guarantee Top-up</b></td><td /><td /><td className="r">{money(u.guarantee)}</td><td className="r">{money(u.topUp)}</td></tr>}
           </>}
-          <tr><td><b>Payout Before O2 Adjustment</b></td><td /><td /><td /><td className="r oir-box"><b>{money(u.payoutBeforeAdjustments, { dash: false })}</b></td></tr>
-          {u.adjustments.map((a, i) => <tr key={a.id} className={i === 0 ? 'oir-gap' : undefined}><td>{a.description.toUpperCase()}</td><td /><td /><td /><td className="r">{money(a.amount)}</td></tr>)}
+          {(!u.grr || u.adjustments.length > 0) && <>
+            <tr><td><b>Payout Before O2 Adjustment</b></td><td /><td /><td /><td className="r oir-box"><b>{money(u.payoutBeforeAdjustments, { dash: false })}</b></td></tr>
+            {u.adjustments.map((a, i) => <tr key={a.id} className={i === 0 && !u.grr ? 'oir-gap' : undefined}><td>{a.description.toUpperCase()}</td><td /><td /><td /><td className="r">{money(a.amount)}</td></tr>)}
+          </>}
           <tr><td><b>Net Payout to Owner</b></td><td /><td /><td /><td className="r oir-box">{money(u.netPayout, { dash: false })}</td></tr>
           <tr className="oir-fill"><td /><td /><td /><td /><td className="oir-box" /></tr>
+        </tbody>
+      </table>
+      <Terms items={r.settings.monthlyTerms} />
+      <Signatures />
+    </article>
+  );
+}
+
+/** 'Jun – Oct' (or 'Oct' alone): the months a cumulative figure covers. */
+const monthSpan = (from: string, to: string) => {
+  const t = (m: string) => MON_TITLE[Number(m.slice(5, 7)) - 1];
+  return from === to ? t(to) : `${t(from)} – ${t(to)}`;
+};
+
+/** Package D's third page: the contract year's Guaranteed Rent Subsidy Tracker (functions/_lib/grrTracker.ts). */
+function TrackerPage({ r, u }: { r: Report; u: Unit }) {
+  const g = u.grr!;
+  const yr = (m: string) => `${MON[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
+  const done = g.rows.filter(x => x.owner != null);
+  const sum = (f: (x: typeof done[number]) => number | null) => done.reduce((n, x) => n + (f(x) ?? 0), 0);
+  const owner = { background: '#eef3e8' };
+  return (
+    <article className="oir-sheet">
+      <Letterhead r={r} />
+      <h1>GUARANTEED RENT SUBSIDY TRACKER ({yr(g.fromMonth)} - {yr(g.toMonth)})</h1>
+      <Parties r={r} u={u} right={[['REF. NO.', g.refNo], null, ['DATE', dayMonYear(r.periodEnd)], ['MONTHS', MON[Number(r.period.slice(5, 7)) - 1]]]} />
+      <table className="oir-table oir-ytd">
+        <colgroup><col style={{ width: '9%' }} /><col style={{ width: '13.5%' }} /><col style={{ width: '12.5%' }} /><col style={{ width: '15%' }} /><col style={{ width: '15%' }} /><col style={{ width: '15%' }} /><col style={{ width: '20%' }} /></colgroup>
+        <thead><tr><th>MONTH</th><th>Monthly Rental</th><th>GRR Monthly</th><th>Last Month Total</th><th>Before GRR</th><th>Owner</th><th>Subsidy</th></tr></thead>
+        <tbody>
+          {g.rows.map(x => (
+            <tr key={x.month}>
+              <td><b>{MON[Number(x.month.slice(5, 7)) - 1]}</b> <small>'{x.month.slice(2, 4)}</small></td>
+              <td className="r">{money(x.monthlyRental)}</td><td className="r">{money(x.grrMonthly)}</td><td className="r">{money(x.lastTotal)}</td>
+              <td className="r">{money(x.beforeGrr)}</td><td className="r" style={owner}>{money(x.owner)}</td><td className="r">{money(x.subsidy)}</td>
+            </tr>
+          ))}
+          <tr className="oir-total"><td><b>TOTAL</b></td><td className="r"><b>{money(sum(x => x.monthlyRental))}</b></td><td className="r"><b>{money(g.rows[g.rows.length - 1]?.grrMonthly ?? 0)}</b></td><td /><td />
+            <td className="r" style={owner}><b>{money(done[done.length - 1]?.owner ?? 0)}</b></td><td className="r"><b>{money(sum(x => x.subsidy))}</b></td></tr>
         </tbody>
       </table>
       <Terms items={r.settings.monthlyTerms} />
