@@ -89,7 +89,7 @@ export function ageing(items: { days: number; sen: number }[]): Record<string, n
 
 /* ---------- arrears_summary: /api/reservations?todo=unpaid + /api/sales-invoices ---------- */
 
-const SI_OPEN = (s: string) => !['PAID', 'CANCELLED'].includes(s);
+const SI_OPEN = (s: string) => !['DRAFT', 'PAID', 'CANCELLED'].includes(s);
 
 export function summariseArrears(today: string, origin: string, guests: unknown, invoices: unknown) {
   const out: Obj = {
@@ -194,7 +194,7 @@ export function summariseAttendance(today: string, att: unknown, leaves: unknown
 
 /* ---------- payables_summary: /api/purchase-invoices + /api/finance/payables ---------- */
 
-const PI_OPEN = (s: string) => !['PAID', 'CANCELLED'].includes(s);
+const PI_OPEN = (s: string) => !['DRAFT', 'PAID', 'CANCELLED'].includes(s);
 
 export function summarisePayables(today: string, origin: string, invoices: unknown, claims: unknown) {
   const out: Obj = {

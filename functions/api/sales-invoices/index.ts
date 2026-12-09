@@ -1,31 +1,13 @@
 import { type Env, all, one, run, json, fail, nowIso, audit, mytToday, isNumberClash } from '../../_lib/db';
 import { refuseUnknownItemCodes } from '../../_lib/products';
 import { requireSession } from '../../_lib/auth';
-import { nextSiNumber, toSiHeaderPayload, type SiHeaderRow } from '../../_lib/sales-invoices';
+import { respondWithEngineList, SALES_INVOICES_LIST } from '../../_lib/engineLists';
+import { nextSiNumber } from '../../_lib/sales-invoices';
 import { strOrNull, intOrNull, genId } from '../../_lib/scm-util';
 import { checkSen, checkDate, invalid, type Fields } from '../../_lib/validate';
 
-const LIST_SQL = `
-  SELECT si.id, si.invoice_number, si.delivery_order_id, si.sales_order_id, si.customer_name, si.invoice_date, si.due_date,
-         si.currency, si.subtotal_sen, si.tax_sen, si.total_sen, si.paid_sen, si.status, si.notes, si.created_at, si.updated_at,
-         d.do_number, so.doc_no AS so_doc_no
-  FROM sales_invoices si LEFT JOIN delivery_orders d ON d.id = si.delivery_order_id LEFT JOIN sales_orders so ON so.id = si.sales_order_id`;
 
-export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
-  const { session, response } = await requireSession(request, env);
-  if (!session) return response!;
-  const url = new URL(request.url);
-  const status = url.searchParams.get('status');
-  const search = (url.searchParams.get('search') ?? '').trim();
-
-  const where: string[] = ['1 = 1'];
-  const args: unknown[] = [];
-  if (['SENT', 'PARTIALLY_PAID', 'PAID', 'OVERDUE', 'CANCELLED'].includes(status ?? '')) { where.push('si.status = ?'); args.push(status); }
-  if (search) { where.push('(lower(si.invoice_number) LIKE ? OR lower(si.customer_name) LIKE ?)'); const q = `%${search.toLowerCase()}%`; args.push(q, q); }
-
-  const rows = await all<SiHeaderRow>(env, `${LIST_SQL} WHERE ${where.join(' AND ')} ORDER BY si.invoice_date DESC, si.invoice_number DESC`, ...args);
-  return json({ generatedAt: nowIso(), data: rows.map(toSiHeaderPayload) });
-};
+export const onRequestGet: PagesFunction<Env> = ({ request, env }) => respondWithEngineList(request, env, SALES_INVOICES_LIST);
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
