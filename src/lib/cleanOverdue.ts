@@ -60,10 +60,13 @@ export function isCleanOverdue({ day, checkIn, done }: CleanOverdueInput, now: n
   return Number.isFinite(at) && now >= at;
 }
 
-/** The free cleans a cleaner may still take: an overdue one is not offered (feedback list, 11 Nov 2026). Same rule as the
- *  portal's Overdue section: the next guest's check-in on the job's day, else the end of that day. */
-export function openToTake<T extends { day: string; next?: { checkInTime: string } | null; done: boolean }>(jobs: T[], now: number): T[] {
-  return jobs.filter(j => !isCleanOverdue({ day: j.day, checkIn: j.next?.checkInTime ?? null, done: j.done }, now));
+/** The free cleans a cleaner may still take: until the end of the job's own day, whatever the next guest's check-in
+ *  (chew, 9 Dec 2026). Since 11 Nov a free clean left the phones at the check-in (15:00), so the cleaner doing it could no
+ *  longer take it, add its photos or finish it. A free clean from an earlier day is still not offered (feedback list,
+ *  11 Nov 2026): the office gives it to someone on the Cleaning page. Being overdue (isCleanOverdue, the check-in time)
+ *  still marks the job late on the phone and on the office's Overdue list; it only no longer hides it. */
+export function openToTake<T extends { day: string; done: boolean }>(jobs: T[], now: number): T[] {
+  return jobs.filter(j => !isCleanOverdue({ day: j.day, checkIn: null, done: j.done }, now));
 }
 
 /** Whole days between the job's day and today (Malaysia), 0 for today or later: "Overdue · 2 days". */
