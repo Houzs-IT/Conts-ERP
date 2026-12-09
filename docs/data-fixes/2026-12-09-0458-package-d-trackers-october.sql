@@ -1,3 +1,9 @@
+-- APPLIED to production on 9 Dec 2026 as migration 0458 (migrate-production.yml, --only=0458, the dry run first), after
+-- 0457 and #1648 were merged. Kept here, not in migrations-pg: a one-off change of production rows; public.pos_migrations
+-- keeps its row. It said: "0458: 172 tracker months and 5 grr_units stored; 28 October units on 27 statements as
+-- finance's (top-ups RM 4,194.20)". Checked after (live): A-39-01 October share 2,603.25, top-up 496.75, payout 3,100.00.
+-- Undo: 2026-12-09-0458-undo.sql.
+--
 -- 0458_package_d_trackers_october: one-off data fix, Package D (PS YGRR) as on finance's October 2026 statements
 -- (finance, 9 Dec 2026: "10月和之前可以照着我的版本更改数目，要不然我做11月的报告是那个历史数据会不同"; the list
 -- PACKAGE_D_HISTORY_CHECK.xlsx: "the list is good"). Needs 0457.

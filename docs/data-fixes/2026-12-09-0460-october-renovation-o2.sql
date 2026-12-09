@@ -1,3 +1,9 @@
+-- APPLIED to production on 9 Dec 2026 as migration 0460 (migrate-production.yml, --only=0460, the dry run first), after
+-- #1651 and #1652 were merged (written as 0459, renumbered: 0459 is maintenance task types). Kept here, not in
+-- migrations-pg: a one-off change of production rows; public.pos_migrations keeps its row. It said: "0460: October
+-- renovation deductions added: C-12-10 (A) RM 2,000.00, C-10-13 RM 1,000.00". Checked after (live): C-12-10 (A+B)
+-- October net payout 1,496.42; C-10-13 1,401.26.
+--
 -- 0460_october_renovation_o2: one-off data fix, October 2026's renovation balance deductions as finance paid them
 -- (finance, 9 Dec 2026: "add the 2000 renovation deduction to october C-12-10"; C-10-13's RM 1,000.00: "Yes, add both").
 -- Finance's OIR YTD PACKD statements of 31 Oct 2026 take "RENOVATION BALANCE DEDUCTION" after GRR ("C1013 扣rm 1000 -
