@@ -224,8 +224,8 @@
   border-color: #323A55;
 }
 
-:root[data-theme="theconts-dark"] .meetings-ui,
-:root[data-theme="dark"] .meetings-ui {
+:root[data-theme="theconts-dark"][data-side="dream-crafter"] .meetings-ui,
+:root[data-theme="dark"][data-side="dream-crafter"] .meetings-ui {
   --color-page: #0F1722;
   --color-card: #141D2B;
   --color-meet-canvas: #141D2B;
@@ -265,8 +265,8 @@
   --meet-ended-opacity: 0.8;
   --meet-event-saturate: 1.25;
 }
-:root[data-theme="theconts-dark"]:has(.meetings-ui),
-:root[data-theme="dark"]:has(.meetings-ui) {
+:root[data-theme="theconts-dark"][data-side="dream-crafter"]:has(.meetings-ui),
+:root[data-theme="dark"][data-side="dream-crafter"]:has(.meetings-ui) {
   --color-toast: #1E293B;
   --color-on-toast: #FFFFFF;
   --color-toast-action: #334155;
