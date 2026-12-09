@@ -117,7 +117,10 @@ export async function buildReport(q: Query, statementId: string, onlyUnit: strin
     });
   }
   // A split pair is one unit on the owner's report (finance, 9 Dec 2026: "units that have (A) and (B) combine together").
-  let units2 = mergePairs(out, pairs);
+  const pairIds = [...pairs.values()].flat();
+  const names = new Map((pairIds.length ? await q<any>(`SELECT u.id, COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit_number, p.name AS property_name FROM units u JOIN properties p ON p.id = u.property_id
+    WHERE u.id IN (SELECT jsonb_array_elements_text(?::text::jsonb))`, JSON.stringify(pairIds)) : []).map(r => [r.id, { code: unitCode(r.property_name, r.unit_number), unitNumber: String(r.unit_number) }]));
+  let units2 = mergePairs(out, pairs, names);
   if (wanted && !onlyUnit) units2 = units2.filter(u => (u.unitIds ?? [u.unitId]).includes(wanted));
   out.length = 0; out.push(...units2);
   for (const u of out) if (u.model === 'management_yearly_guarantee') await addGrr(q, u, period);
@@ -141,7 +144,7 @@ export function pairName(names: string[]): string {
 
 /** Each split pair's units as one (finance's C-12-10 (A+B)): nights, days, income, every deduction row, operator's
  *  share, top-up, payout and O2 added together, the year page month by month; the lead's address and model. */
-export function mergePairs(units: ReportUnit[], pairs: Map<string, string[]>): ReportUnit[] {
+export function mergePairs(units: ReportUnit[], pairs: Map<string, string[]>, names = new Map<string, { code: string; unitNumber: string }>()): ReportUnit[] {
   const out: ReportUnit[] = [];
   const done = new Set<string>();
   const add = (a: number | null, b: number | null) => (a === null && b === null ? null : (a ?? 0) + (b ?? 0));
@@ -149,14 +152,16 @@ export function mergePairs(units: ReportUnit[], pairs: Map<string, string[]>): R
     if (done.has(u.unitId)) continue;
     const ids = [...pairs.values()].find(x => x.includes(u.unitId));
     const group = ids ? ids.map(id => units.find(x => x.unitId === id)).filter((x): x is ReportUnit => !!x) : [];
-    if (group.length < 2) { out.push(u); continue; }
+    // A half with nothing on this month's statement still names the pair (the tracker is the pair's).
+    if (!ids || ids.length < 2) { out.push(u); continue; }
     for (const g of group) done.add(g.unitId);
     const lead = group[0], sum = (k: 'nights' | 'days' | 'gross' | 'deductionsTotal' | 'net' | 'operatorShare' | 'guarantee' | 'topUp' | 'fixedRent' | 'payoutBeforeAdjustments' | 'netPayout') => group.reduce((n, g) => n + g[k], 0);
-    const code = pairName(group.map(g => g.code));
+    const nameOf = (id: string) => names.get(id) ?? { code: units.find(x => x.unitId === id)?.code ?? id, unitNumber: units.find(x => x.unitId === id)?.unitNumber ?? '' };
+    const code = pairName(ids.map(id => nameOf(id).code));
     const nights = sum('nights'), days = sum('days');
     out.push({
-      ...lead, unitIds: group.map(g => g.unitId), code, refNo: `${lead.refNo.slice(0, 4)}-${code}`,
-      unitNumber: pairName(group.map(g => g.unitNumber)).replace(/\(.*\)$/, '').trim() || lead.unitNumber,
+      ...lead, unitIds: ids, code, refNo: `${lead.refNo.slice(0, 4)}-${code}`,
+      unitNumber: pairName(ids.map(id => nameOf(id).unitNumber)).replace(/\(.*\)$/, '').trim() || lead.unitNumber,
       nights, days, occupancy: days ? nights / days : 0,
       gross: sum('gross'), deductionsTotal: sum('deductionsTotal'), net: sum('net'), operatorShare: sum('operatorShare'),
       guarantee: sum('guarantee'), topUp: sum('topUp'), fixedRent: sum('fixedRent'), payoutBeforeAdjustments: sum('payoutBeforeAdjustments'), netPayout: sum('netPayout'),
