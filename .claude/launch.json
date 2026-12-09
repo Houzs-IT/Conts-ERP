@@ -4,60 +4,20 @@
     {
       "name": "rental",
       "runtimeExecutable": "npm",
-      "runtimeArgs": [
-        "run",
-        "dev:staging"
-      ],
+      "runtimeArgs": ["run", "dev:staging"],
       "port": 8788
     },
     {
       "name": "engine-api",
       "runtimeExecutable": "node",
-      "runtimeArgs": [
-        "--env-file=engine/backend/.dev.vars",
-        "engine/backend/node_modules/wrangler/bin/wrangler.js",
-        "dev",
-        "--config",
-        "engine/backend/wrangler.toml",
-        "--port",
-        "8787"
-      ],
+      "runtimeArgs": ["--env-file=engine/backend/.dev.vars", "engine/backend/node_modules/wrangler/bin/wrangler.js", "dev", "--config", "engine/backend/wrangler.toml", "--port", "8787"],
       "port": 8787
     },
     {
       "name": "engine-web",
       "runtimeExecutable": "npm",
-      "runtimeArgs": [
-        "--prefix",
-        "engine/frontend",
-        "run",
-        "dev",
-        "--",
-        "--port",
-        "5173",
-        "--strictPort"
-      ],
+      "runtimeArgs": ["--prefix", "engine/frontend", "run", "dev", "--", "--port", "5173", "--strictPort"],
       "port": 5173
-    },
-    {
-      "name": "ap-unit-preview",
-      "runtimeExecutable": "node",
-      "runtimeArgs": [
-        "engine/frontend/demo/ap-unit-dev.mjs"
-      ],
-      "port": 5174
-    },
-    {
-      "name": "bulk-preview",
-      "runtimeExecutable": "node",
-      "runtimeArgs": [
-        "node_modules/vite/bin/vite.js",
-        "--port",
-        "5175",
-        "--strictPort"
-      ],
-      "port": 5175,
-      "url": "http://localhost:5175"
     }
   ]
 }
