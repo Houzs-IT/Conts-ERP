@@ -155,6 +155,11 @@ jobs:
         env:
           API_BASE: http://localhost:8788
           DB_URL: postgres://postgres@127.0.0.1:5432/ci
+      - name: Package D trackers, split pairs and data fix 0458 (grr-trackers)
+        run: node scripts/api-checks/grr-trackers.mjs
+        env:
+          API_BASE: http://localhost:8788
+          DB_URL: postgres://postgres@127.0.0.1:5432/ci
       - name: Unit report locks, click and Lock all (owner-report-locks)
         run: node scripts/api-checks/owner-report-locks.mjs
         env:

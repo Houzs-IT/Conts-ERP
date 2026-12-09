@@ -182,7 +182,7 @@ export function ContractFields({ d, set, errors, types, offered, label = 'Income
             {day('guaranteeEndsOn', 'Minimum applies until')}
           </>}
           {m === 'management_yearly_guarantee' && money('yearlyGuarantee', 'Guarantee per contract year (RM)',
-            `${(d.yearlyGuarantee ?? 0) > 0 ? `${rm(d.yearlyGuarantee ?? 0)} a year / 12 months = ${rm(Math.round((d.yearlyGuarantee ?? 0) / 12))} per month. ` : ''}Checked once a year: on the last statement of each contract year the company tops up any shortfall.`)}
+            `${(d.yearlyGuarantee ?? 0) > 0 ? `${rm(d.yearlyGuarantee ?? 0)} a year / 12 months = ${rm(Math.round((d.yearlyGuarantee ?? 0) / 12))} per month. ` : ''}Earned month by month from the contract's start day (a part month by its days): whenever the owner has received less than the guarantee earned so far in the contract year, the company tops up that month.`)}
           {m === 'grr' && money('monthlyRent', 'Monthly rent to owner (RM)', 'Paid whatever the unit earns.')}
           {m === 'master_lease' && !options.hasRentOutGrid && <>
             {money('monthlyRent', 'Monthly rent to the owner (RM)', 'Recorded as a company cost; no owner statement.')}

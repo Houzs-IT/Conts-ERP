@@ -44,7 +44,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     rows.push({
       unitId: unit.id, code: unitCode(unit.property_name, unit.unit_number), building: unit.property_name, number: unit.unit_number, owner: unit.owner_name,
       ownerPct: unitMonth.terms.ownerPct ?? 0, annual: yearly.annual, due: yearly.due,
-      yearFrom: yearly.yearFrom, yearTo: yearly.yearTo, shares, topUp: yearly.trueUp ? unitMonth.topUp : 0,
+      yearFrom: yearly.yearFrom, yearTo: yearly.yearTo, shares, topUp: unitMonth.topUp,
     });
   }
   rows.sort((a, b) => a.building.localeCompare(b.building) || a.number.localeCompare(b.number, 'en', { numeric: true }));

@@ -30,7 +30,7 @@ export interface Example {
   ownerPct: number | null; ownerShare: number; operatorShare: number; managementShare: number; agentShare: number;
   guarantee: number; topUp: number; rent: number; payout: number; adjustments: number; netPayout: number;
   company: { income: number; costs: number; rentToOwner: number; result: number } | null; otherPayers: number;
-  yearly?: { annual: number; due: number; yearFrom: string; yearTo: string; trueUp: boolean; sharesBefore: number | null; yearShares: number | null } | null;
+  yearly?: { annual: number; due: number; yearFrom: string; yearTo: string; trueUp: boolean; sharesBefore: number | null; yearShares: number | null; cumulative?: number; lastTotal?: number | null } | null;
 }
 interface Payload {
   month: string; unit: { id: string; label: string; ownerName: string; purpose?: UnitPurpose };
@@ -230,11 +230,11 @@ export function StatementExample({ example: x, month, draft, busy }: { example: 
             <Row label={x.agentShare ? 'Management' : `Management ${pctText(100 - (x.ownerPct ?? 0))}%`} sen={x.managementShare} sub />
             {x.agentShare > 0 && <Row label="Agent" sen={x.agentShare} sub />}
             {x.guarantee > 0 && !x.yearly && <Row label={x.topUp > 0 ? `Below the ${rm(x.guarantee)} minimum: company tops up` : `Above the ${rm(x.guarantee)} minimum: no top-up`} sen={x.topUp} />}
-            {x.yearly?.trueUp && x.yearly.yearShares != null && <Row label={x.topUp > 0 ? `Contract year ${x.yearly.yearFrom} to ${x.yearly.yearTo}: owner's shares ${rm(x.yearly.yearShares)}, below the ${rm(x.yearly.due)} yearly guarantee, company tops up` : `Contract year ${x.yearly.yearFrom} to ${x.yearly.yearTo}: owner's shares ${rm(x.yearly.yearShares)}, above the ${rm(x.yearly.due)} yearly guarantee`} sen={x.topUp} />}
+            {x.yearly?.yearShares != null && x.yearly.cumulative != null && <Row label={x.topUp > 0 ? `Owner received ${rm(x.yearly.yearShares)} since ${x.yearly.yearFrom}, below the ${rm(x.yearly.cumulative)} guarantee earned so far: company tops up` : `Owner received ${rm(x.yearly.yearShares)} since ${x.yearly.yearFrom}, above the ${rm(x.yearly.cumulative)} guarantee earned so far: no top-up`} sen={x.topUp} />}
             {x.adjustments !== 0 && <Row label="Owner Adjustments" sen={x.adjustments} />}
             <Row label="Net Payout to Owner" sen={x.netPayout} strong />
           </>}
-          {x.yearly && !x.yearly.trueUp && <p className="m-0 mt-2 text-meta text-muted-ink">Yearly guarantee {rm(x.yearly.due)}: checked on the {x.yearly.yearTo} statement, the last of the contract year from {x.yearly.yearFrom}.</p>}
+          {x.yearly && <p className="m-0 mt-2 text-meta text-muted-ink">Yearly guarantee {rm(x.yearly.due)} for {x.yearly.yearFrom} to {x.yearly.yearTo}, earned month by month (a part month by its days): any month the owner falls short of what is earned so far, the company tops up at once.</p>}
           {x.otherPayers > 0 && <p className="m-0 mt-2 text-meta text-muted-ink">{rm(x.otherPayers)} of costs paid by the company, a tenant or a guest are not on the statement.</p>}
         </div>
       )}
