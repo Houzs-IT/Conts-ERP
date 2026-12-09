@@ -223,3 +223,52 @@
   background-color: #232736;
   border-color: #323A55;
 }
+
+:root[data-theme="theconts-dark"] .meetings-ui,
+:root[data-theme="dark"] .meetings-ui {
+  --color-page: #0F1722;
+  --color-card: #141D2B;
+  --color-meet-canvas: #141D2B;
+  --color-meet-grid: #192334;
+  --color-muted: #1E293B;
+  --color-sunken: #1E293B;
+  --color-line: #243247;
+  --color-line-soft: rgba(148, 163, 184, 0.14);
+  --color-line-strong: #334155;
+  --color-line-input: #64748B;
+  --color-ink: #E2E8F0;
+  --color-ink-2: #CBD5E1;
+  --color-muted-ink: #94A3B8;
+  --color-faint: #8B9AB0;
+  --color-tab: #38BDF8;
+  --color-primary: #14B8A6;
+  --color-primary-hover: #2DD4BF;
+  --color-primary-soft: #123A3F;
+  --color-primary-ink: #99F6E4;
+  --color-on-primary: #0F1722;
+  --color-meet-accent: #10B981;
+  --color-meet-accent-hover: #34D399;
+  --color-on-meet-accent: #0F1722;
+  --color-meet-now: #10B981;
+  --color-meet-live-edge: rgba(255, 255, 255, 0.45);
+  --color-surface-card: #141D2B;
+  --color-surface-muted: #1E293B;
+  --color-surface-sunken: #1E293B;
+  --color-surface-hover: #1E293B;
+  --color-surface-elevated: #1E293B;
+  --color-border-default: #243247;
+  --color-border-hairline: rgba(148, 163, 184, 0.14);
+  --color-border-strong: #334155;
+  --color-text-primary: #E2E8F0;
+  --color-text-secondary: #CBD5E1;
+  --color-text-muted: #94A3B8;
+  --meet-ended-opacity: 0.8;
+  --meet-event-saturate: 1.25;
+}
+:root[data-theme="theconts-dark"]:has(.meetings-ui),
+:root[data-theme="dark"]:has(.meetings-ui) {
+  --color-toast: #1E293B;
+  --color-on-toast: #FFFFFF;
+  --color-toast-action: #334155;
+  --color-on-toast-action: #FFFFFF;
+}
