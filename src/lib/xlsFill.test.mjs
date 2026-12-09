@@ -49,3 +49,20 @@ test('a sheet the template does not have is refused', () => {
   const entry = X.CFB.find(cfb, 'Workbook');
   assert.throws(() => fillSheet(Uint8Array.from(entry.content), { sheet: 'Nope', firstRow: 2, rows: [] }), /no sheet/);
 });
+
+test('the account numbers carry no quote prefix, so Excel shows D7026735601, not a leading apostrophe', () => {
+  const cfb = X.CFB.read(template, { type: 'buffer' });
+  const entry = X.CFB.find(cfb, 'Workbook');
+  const out = fillSheet(Uint8Array.from(entry.content), { sheet: 'Data', firstRow: 2, rows: [line(1)] });
+  const u16 = (d, o) => d[o] | (d[o + 1] << 8);
+  const xfs = [];
+  let account = -1;
+  for (let o = 0; o + 4 <= out.length;) {
+    const type = u16(out, o), len = u16(out, o + 2), d = out.subarray(o + 4, o + 4 + len);
+    if (type === 0x00e0) xfs.push(u16(d, 4));
+    if (type === 0x00fd && u16(d, 0) === 2 && u16(d, 2) === 3) account = u16(d, 4);
+    o += 4 + len;
+  }
+  assert.ok(account >= 0);
+  assert.equal(xfs[account] & 0x08, 0);
+});

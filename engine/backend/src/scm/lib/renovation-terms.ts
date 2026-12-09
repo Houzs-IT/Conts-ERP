@@ -159,7 +159,11 @@ async function matchesActiveCustomerTemplate(db: RenoDb, companyId: number, rows
   return matchesTermTemplate(orderedRows, templates.filter((template) => template.active));
 }
 
-export async function setContractInstalments(db: RenoDb, actor: RenoActor, soDocNo: string, rows: NormInstalment[], allowCustom = true): Promise<{ soDocNo: string; instalments: number }> {
+/** `afterPayment`: finance may change the split of an order that already has a payment recorded (finance, 9 Dec 2026:
+    ASTRUM R-13-03 from 10/50/35/5 to 10/40/45/5 with a transfer waiting). Payments are not tied to an instalment, they
+    fill them in order, so only the split moves; the rows are changed in place, same number, same seq, never replaced.
+    Anything billed, in the ERP or in AutoCount before go-live, still refuses. */
+export async function setContractInstalments(db: RenoDb, actor: RenoActor, soDocNo: string, rows: NormInstalment[], allowCustom = true, afterPayment = false): Promise<{ soDocNo: string; instalments: number }> {
   const so = await db.q<{ doc_no: string }>(
     `select doc_no from scm.mfg_sales_orders where doc_no = $1 and company_id = $2 and status::text <> 'CANCELLED'`, [soDocNo, actor.companyId]);
   if (!so.length) throw refuse(404, 'not_found', `${soDocNo} is not a live sales order.`);
@@ -171,8 +175,20 @@ export async function setContractInstalments(db: RenoDb, actor: RenoActor, soDoc
   const lockedByPayment = await db.q<{ doc_no: string }>(
     `select so_doc_no as doc_no from scm.mfg_sales_order_payments where so_doc_no = $1 and amount_sen > 0
         and exists (select 1 from scm.reno_doc_instalments where so_doc_no = $1) limit 1`, [soDocNo]);
-  if (lockedByPayment.length) throw refuse(409, 'payment_recorded', `${soDocNo} already has a payment recorded; its payment terms can no longer change.`);
+  if (lockedByPayment.length && !afterPayment) throw refuse(409, 'payment_recorded', `${soDocNo} already has a payment recorded; its payment terms can no longer change.`);
   if (!rows.length) throw refuse(422, 'empty_terms', 'Add at least one instalment.');
+  if (lockedByPayment.length) {
+    const saved = await db.q<{ seq: number }>(`select seq from scm.reno_doc_instalments where so_doc_no = $1 order by seq`, [soDocNo]);
+    const same = saved.length === rows.length && saved.every((r, i) => Number(r.seq) === rows[i].seq);
+    if (!same) throw refuse(409, 'payment_recorded_rows', `${soDocNo} has a payment recorded: keep its ${saved.length} instalments and change only their split.`);
+    for (const r of rows) {
+      await db.q(`update scm.reno_doc_instalments set label = $3, pct_bp = $4::int, description = $5, stage_code = $6, trigger = $7
+                   where so_doc_no = $1 and seq = $2::int`, [soDocNo, r.seq, r.label, r.pctBp, r.description, r.stageCode, r.trigger]);
+    }
+    await auditSo(db, { companyId: actor.companyId, docNo: soDocNo, action: 'UPDATE', actorName: actor.name,
+      note: `Payment terms changed after a payment to ${rows.map((r) => r.pctBp / 100).join('/')}%` });
+    return { soDocNo, instalments: rows.length };
+  }
   if (!allowCustom && !(await matchesActiveCustomerTemplate(db, actor.companyId, rows))) {
     throw refuse(403, 'custom_terms_forbidden', 'Only someone with the "scm.renovation.terms" permission can set a custom payment split. Pick a payment term instead.');
   }

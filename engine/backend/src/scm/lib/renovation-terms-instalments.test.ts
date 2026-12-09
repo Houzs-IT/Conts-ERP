@@ -10,11 +10,12 @@ const rows: NormInstalment[] = [
   { seq: 2, label: 'Balance', pctBp: 6000, description: '', stageCode: null, trigger: 'so_confirmed' },
 ];
 
-const fakeDb = (opts: { live: boolean; billed: number; isBilledInAutoCount?: boolean; hasRecordedPayment?: boolean; hasSavedTerms?: boolean }) => {
+const fakeDb = (opts: { live: boolean; billed: number; isBilledInAutoCount?: boolean; hasRecordedPayment?: boolean; hasSavedTerms?: boolean; savedSeqs?: number[] }) => {
   const statements: string[] = [];
   const db = {
     q: async (sql: string) => {
       statements.push(sql);
+      if (/^select seq from scm.reno_doc_instalments/.test(sql)) return (opts.savedSeqs ?? []).map((seq) => ({ seq }));
       if (/mfg_sales_order_payments/.test(sql)) return opts.hasRecordedPayment && opts.hasSavedTerms ? [{ doc_no: 'SO-1' }] : [];
       if (/from scm\.mfg_sales_orders/.test(sql)) return opts.live ? [{ doc_no: 'SO-1' }] : [];
       if (/reno_instalment_bills/.test(sql)) return [{ n: opts.billed }];
@@ -47,6 +48,24 @@ describe('setContractInstalments', () => {
     const { db, statements } = fakeDb({ live: true, billed: 0, hasRecordedPayment: true, hasSavedTerms: true });
     await expect(setContractInstalments(db, actor, 'SO-1', rows)).rejects.toMatchObject({ status: 409, code: 'payment_recorded' });
     expect(statements.some((sql) => /delete from/.test(sql))).toBe(false);
+  });
+
+  it('after a payment, finance changes the split in place: no row deleted or added', async () => {
+    const { db, statements } = fakeDb({ live: true, billed: 0, hasRecordedPayment: true, hasSavedTerms: true, savedSeqs: [1, 2] });
+    await expect(setContractInstalments(db, actor, 'SO-1', rows, true, true)).resolves.toEqual({ soDocNo: 'SO-1', instalments: 2 });
+    expect(statements.some((sql) => /delete from|insert into scm.reno_doc_instalments/.test(sql))).toBe(false);
+    expect(statements.filter((sql) => /update scm.reno_doc_instalments/.test(sql))).toHaveLength(2);
+  });
+
+  it('after a payment, a different number of instalments is refused', async () => {
+    const { db, statements } = fakeDb({ live: true, billed: 0, hasRecordedPayment: true, hasSavedTerms: true, savedSeqs: [1, 2, 3] });
+    await expect(setContractInstalments(db, actor, 'SO-1', rows, true, true)).rejects.toMatchObject({ status: 409, code: 'payment_recorded_rows' });
+    expect(statements.some((sql) => /update scm.reno_doc_instalments/.test(sql))).toBe(false);
+  });
+
+  it('after a payment, a billed order is still refused', async () => {
+    const { db } = fakeDb({ live: true, billed: 1, hasRecordedPayment: true, hasSavedTerms: true, savedSeqs: [1, 2] });
+    await expect(setContractInstalments(db, actor, 'SO-1', rows, true, true)).rejects.toMatchObject({ status: 409, code: 'already_billed' });
   });
 
   it('sets the first terms on an order with a recorded payment and no terms yet', async () => {
