@@ -595,7 +595,7 @@ function PersonPayoutPanel({ person, monthName, picked, onPick, paidOn, onPaidOn
         <div role="group" aria-label="Record payment" className="rounded-lg border border-border bg-surface"
           style={{ position: "sticky", bottom: 0, zIndex: 20, display: "flex", flexWrap: "wrap", alignItems: "flex-end", gap: "var(--space-3, 12px)", padding: "var(--space-3, 12px)" }}>
           <span style={{ ...num, flex: 1, minWidth: 180, alignSelf: "center", fontWeight: 600 }}>
-            {ticked.length > 0 ? `${ticked.length} ticked · RM ${rm(claimSum(ticked))}` : "Tick the orders you are paying"}
+            {ticked.length > 0 && `${ticked.length} ticked · RM ${rm(claimSum(ticked))}`}
           </span>
           <label className={styles.field} style={{ width: 170 }}>
             <span className={styles.fieldLabel}>Paid on</span>
