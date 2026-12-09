@@ -186,6 +186,9 @@ r = await call('GET', `/api/statements/${nov.id}/report?unit=${SA}`);
 fu = r.json?.data?.units?.[0];
 check("figures: November's page 2 keeps finance's October and March; its own page 1 and TOTAL", fu?.year.find(y => y.month === '2026-10')?.gross === 210000 && fu.year.find(y => y.month === '2026-03')?.net === 90833
   && fu.code !== 'FIN-G01' && fu.yearTotal.net === fu.year.reduce((n, y) => n + (y.net ?? 0), 0), JSON.stringify(fu?.year?.slice(0, 11)));
+r = await call('GET', `/api/statements/${nov.id}/report`);
+const rowsOff = (r.json?.data?.units ?? []).filter(u => u.model === 'management_guarantee').flatMap(u => u.year.filter(y => y.gross != null && (y.gross - (y.deductions ?? 0) - (y.operator ?? 0)) !== y.net).map(y => `${u.code} ${y.month}`));
+check("page 2: every month adds up, the gross deduction being the operator's share less any top-up", r.status === 200 && !rowsOff.length, rowsOff.join(', '));
 x = await runSql(readFileSync(new URL('../../docs/data-fixes/2026-12-09-0463-owner-report-figures-oct26.sql', import.meta.url), 'utf8'));
 check("0463 on a database without finance's units changes nothing", x.ok && x.notes.some(n => /nothing to do/.test(n)), x.error);
 
