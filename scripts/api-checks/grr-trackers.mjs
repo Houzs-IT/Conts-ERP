@@ -186,7 +186,7 @@ r = await call('GET', `/api/statements/${nov.id}/report?unit=${SA}`);
 fu = r.json?.data?.units?.[0];
 check("figures: November's page 2 keeps finance's October and March; its own page 1 and TOTAL", fu?.year.find(y => y.month === '2026-10')?.gross === 210000 && fu.year.find(y => y.month === '2026-03')?.net === 90833
   && fu.code !== 'FIN-G01' && fu.yearTotal.net === fu.year.reduce((n, y) => n + (y.net ?? 0), 0), JSON.stringify(fu?.year?.slice(0, 11)));
-x = await runSql(readFileSync(new URL('../../migrations-pg/0463_owner_report_figures_oct26.sql', import.meta.url), 'utf8'));
+x = await runSql(readFileSync(new URL('../../docs/data-fixes/2026-12-09-0463-owner-report-figures-oct26.sql', import.meta.url), 'utf8'));
 check("0463 on a database without finance's units changes nothing", x.ok && x.notes.some(n => /nothing to do/.test(n)), x.error);
 
 await dropAll();
