@@ -87,6 +87,9 @@ export const AREAS: Area[] = [
   { key: 'operations', label: 'Today', group: 'Operations', api: ['operations'] },
   { key: 'cleaning', label: 'Cleaning', group: 'Operations', api: ['housekeeping', 'tasks'] },
   { key: 'maintenance', label: 'Maintenance', group: 'Operations', api: ['maintenance'] },
+  // Changing the maintenance job list and its prices (migration 0459): management only, unless given (chew, 9 Dec 2026,
+  // "只有管理层"). The rest of the office reads the list through Maintenance.
+  { key: 'maintenanceJobList', label: 'Maintenance job list', group: 'Operations', api: [], managed: true, ownGrant: true },
   // Field staff's HR record: IC, bank, salary and statutory (PLAN-hr-employees.md). Its own group so Operations staff do
   // not see pay by default. The cleaner and technician rosters themselves stay under Operations.
   { key: 'hr', label: 'Employees', group: 'HR', api: ['employees', 'attendance', 'punch-sites', 'leaves', 'payroll', 'working-hours', 'penalties', 'labor-cost'], strictRead: true },
@@ -331,6 +334,8 @@ export const ROUTE_AREAS: { method: string; path: RegExp; area: string | string[
   { method: '*', path: /^\/api\/reservations\/[^/]+\/unit-move$/, area: null, why: 'Moving a reservation\'s income to the unit its guest moved to is done on the Unit report by whoever may lock income (lockIncome); the handler checks it.' },
   { method: 'GET', path: /^\/api\/owner-close\/summary$/, area: null, why: 'The lock bars on the work pages: anyone with a lock power or Unlock a step, and finance and management; the handler checks.' },
   { method: 'POST', path: /^\/api\/statements\/(finalise|unlock-final)$/, area: null, why: 'Make final and Unlock final are powers given one by one (makeFinal, unlockFinal); the handlers check them.' },
+  ...(['POST', 'PATCH', 'PUT', 'DELETE'] as const).map(method => ({ method, path: /^\/api\/maintenance\/task-types(\/.*)?$/, area: null,
+    why: 'Changing the maintenance job list is a power given one by one (maintenanceJobList); the handlers check it.' })),
   { method: 'POST', path: /^\/api\/housekeeping\/guest-left$/, area: ['operations', 'cleaning'], why: 'Today and Cleaning both mark a guest as left.' },
   { method: '*', path: /^\/api\/housekeeping\/(price-raise|unit-prices)$/, area: ['cleaning', 'maintenance'], why: 'The price list and its scheduled raises sit on Cleaning and Maintenance.' },
   { method: '*', path: /^\/api\/maintenance\/skus(\/[^/]+)?$/, area: ['cleaning', 'maintenance'], why: 'The service price list on Cleaning and Maintenance edits the repair SKUs.' },

@@ -9,7 +9,7 @@ import { levelsFor } from '../../_lib/access';
 const ENTITY_AREA: Record<string, string> = {
   reservations: 'reservations', guests: 'guests',
   units: 'properties', properties: 'properties', access_credentials: 'properties',
-  tasks: 'cleaning', maintenance_issues: 'maintenance', cleaners: 'cleaning',
+  tasks: 'cleaning', maintenance_issues: 'maintenance', cleaners: 'cleaning', maintenance_task_types: 'maintenance',
   owners: 'owners', owner_contracts: 'contracts', owner_adjustments: 'owners',
   owner_statements: 'finance', payouts: 'finance', expenses: 'finance',
   users: 'users',
