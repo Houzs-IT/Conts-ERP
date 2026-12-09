@@ -484,7 +484,12 @@ renovation.put('/sales-orders/:docNo/instalments', handle(null, async (c, { tx }
   if (refused) return refused;
   const requestBody = await json(c);
   const rows = need(normaliseInstalments(requestBody.instalments));
-  return c.json(await tx((db) => setContractInstalments(db, actorOf(c), param(c, 'docNo'), rows, hasHouzsPerm(c, PERM.terms))));
+  /* After a payment is recorded only finance may change the split (lib/renovation-terms setContractInstalments). */
+  const afterPayment = requestBody.afterPayment === true;
+  if (afterPayment && !(hasHouzsPerm(c, PERM.terms) && hasHouzsPerm(c, 'scm.payment_voucher.post'))) {
+    return c.json({ error: 'forbidden', message: 'Changing the payment terms after a payment needs the "scm.renovation.terms" and "scm.payment_voucher.post" permissions.' }, 403);
+  }
+  return c.json(await tx((db) => setContractInstalments(db, actorOf(c), param(c, 'docNo'), rows, hasHouzsPerm(c, PERM.terms), afterPayment)));
 }));
 
 renovation.post('/sales-orders/:docNo/instalments/:id/bill', handle(null, async (c, { tx }) => {

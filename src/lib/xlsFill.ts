@@ -6,6 +6,7 @@
  *    on, each cell in the format of the template's first data row,
  *    and formatted empty cells below the data kept as formatted empty cells;
  *  - new text goes on the end of the shared string table (SST), in CONTINUE records;
+ *  - the formats the written cells use lose Excel's quote-prefix flag (see step 6);
  *  - the sheet offsets in BOUNDSHEET, and the absolute offsets in each sheet's INDEX, follow the shifted bytes.
  *  No imports, so node --test can run it. The workbook stream goes in and out of the .xls container with SheetJS CFB. */
 
@@ -13,7 +14,7 @@ type Rec = { type: number; data: Uint8Array };
 export type Cell = string | number | null | undefined;
 
 const BOF = 0x0809, EOF = 0x000a, BOUNDSHEET = 0x0085, SST = 0x00fc, CONTINUE = 0x003c;
-const INDEX = 0x020b, DIMENSIONS = 0x0200, ROW = 0x0208, DBCELL = 0x00d7;
+const XF = 0x00e0, INDEX = 0x020b, DIMENSIONS = 0x0200, ROW = 0x0208, DBCELL = 0x00d7;
 const BLANK = 0x0201, MULBLANK = 0x00be, NUMBER = 0x0203, RK = 0x027e, MULRK = 0x00bd, LABELSST = 0x00fd, LABEL = 0x0204;
 const FORMULA = 0x0006, STRING = 0x0207, BOOLERR = 0x0205, RSTRING = 0x00d6, SHRFMLA = 0x04bc, ARRAY = 0x0221, TABLE = 0x0236;
 const CELLS = new Set([BLANK, MULBLANK, NUMBER, RK, MULRK, LABELSST, LABEL, FORMULA, BOOLERR, RSTRING]);
@@ -148,7 +149,7 @@ export function fillSheet(stream: Uint8Array, { sheet, firstRow, rows }: FillOpt
   // Every written row takes the first data row's format, so the lines look alike even where the template's rows
   // differ (leftovers of pasting); a formatted empty row below the data keeps its own.
   const xfAt = (row: number, c: number, filled: boolean) => (filled ? xf.get(`${firstRow}:${c}`) : undefined) ?? xf.get(`${row}:${c}`) ?? xf.get(`${firstRow}:${c}`) ?? 15;
-  const newRows: Rec[] = [], newCells: Rec[] = [];
+  const newRows: Rec[] = [], newCells: Rec[] = [], usedXf = new Set<number>();
   for (let row = firstRow; row <= lastRow; row++) {
     const values = rows[row - firstRow];
     const cols: number[] = [];
@@ -156,6 +157,7 @@ export function fillSheet(stream: Uint8Array, { sheet, firstRow, rows }: FillOpt
     if (!cols.length) continue;
     for (const c of cols) {
       const v = values?.[c], f = xfAt(row, c, !!values);
+      if (values) usedXf.add(f);
       if (typeof v === 'number' && Number.isFinite(v)) {
         const d = new Uint8Array(14); put16(d, 0, row); put16(d, 2, c); put16(d, 4, f);
         new DataView(d.buffer).setFloat64(6, v, true);
@@ -220,7 +222,17 @@ export function fillSheet(stream: Uint8Array, { sheet, firstRow, rows }: FillOpt
       return rec(INDEX, d);
     });
   }
+  /* The bank's template marks its account-number column with the quote prefix, so Excel showed every account as
+     'D7619496647 (finance, 9 Dec 2026: it may upset the bank's upload). The value is text either way: the prefix
+     only tells Excel to keep a number-looking entry as text, so it comes off the formats the written cells use. */
+  let xfIndex = -1;
   const out = globalsOut.map(r => {
+    if (r.type === XF) {
+      xfIndex++;
+      if (!usedXf.has(xfIndex) || !(u16(r.data, 4) & 0x08)) return r;
+      const d = r.data.slice(); put16(d, 4, u16(d, 4) & ~0x08);
+      return rec(XF, d);
+    }
     if (r.type !== BOUNDSHEET) return r;
     const k = sheetsAt.indexOf(u32(r.data, 0));
     if (k < 0) return r;

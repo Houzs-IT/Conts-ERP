@@ -71,7 +71,14 @@ export function instalmentRows(view: BillingView | undefined, autocountReceivedS
   if (!view || view.instalments.length === 0) return [];
   /* What AutoCount collected beyond the instalments its invoicing covers (all of it on a contract AutoCount never
      invoiced: chew, 30 Nov 2026, ASTRUM R-16-22) fills the instalments in order, as money on the order does. */
-  const heldBefore = view.instalments.reduce((s, i) => s + (!i.bill && i.billedBeforeGoLive === true ? Math.max(0, i.paidBeforeGoLiveSen ?? 0) : 0), 0);
+  /* Every instalment's own share of it is held there, the one AutoCount invoiced only part of too (its partPaidSen
+     below): leaving that out counted it twice, once on its instalment and again from the pool on the next (finance,
+     9 Dec 2026: TC-SO-2610-012's 3rd payment read "RM 1,575.00 paid" with nothing paid on it). */
+  const heldBefore = view.instalments.reduce((s, i) => {
+    const paid = Math.max(0, i.paidBeforeGoLiveSen ?? 0);
+    if (!i.bill && i.billedBeforeGoLive === true) return s + paid;
+    return s + Math.min(paid, Math.max(0, i.beforeGoLiveSen ?? 0));
+  }, 0);
   let pool = Math.max(0, view.orderPoolSen ?? view.orderPaidSen ?? 0) + Math.max(0, (view.paidBeforeGoLiveSen ?? 0) - heldBefore)
     + Math.max(0, Math.trunc(autocountReceivedSen) || 0);
   let waitingPool = Math.max(0, view.orderWaitingSen ?? 0);

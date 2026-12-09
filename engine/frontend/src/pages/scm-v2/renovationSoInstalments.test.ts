@@ -130,3 +130,21 @@ describe("an instalment AutoCount invoiced before go-live", () => {
     expect(toCollectSen(rows[1]!)).toBe(15_000);
   });
 });
+
+/* Finance, 9 Dec 2026: TC-SO-2610-012 paid its 1st and 2nd payments (RM 21,768.50) before go-live, but AutoCount had
+   invoiced only RM 6,598.50 of them: all of the 1st and RM 1,575 of the 2nd. The 3rd payment read "RM 1,575.00 paid". */
+describe("an instalment AutoCount invoiced only part of before go-live", () => {
+  const view = {
+    receivedSen: 2_176_850, orderPaidSen: 0, orderPoolSen: 0, paidBeforeGoLiveSen: 2_176_850, revisedContractSen: 3_349_000,
+    instalments: [
+      { id: "a", seq: 1, label: "1ST", pctBp: 1500, amountSen: 0, bill: null, billedBeforeGoLive: true, beforeGoLiveSen: 502_350, paidBeforeGoLiveSen: 502_350 },
+      { id: "b", seq: 2, label: "2ND", pctBp: 5000, amountSen: 1_517_000, bill: null, billedBeforeGoLive: false, beforeGoLiveSen: 157_500, paidBeforeGoLiveSen: 157_500, isNext: true },
+      { id: "c", seq: 3, label: "3RD", pctBp: 3000, amountSen: 1_004_700, bill: null },
+      { id: "d", seq: 4, label: "4TH", pctBp: 500, amountSen: 167_450, bill: null },
+    ],
+  };
+  it("counts its part paid there once: the next instalment has nothing paid on it", () => {
+    const rows = instalmentRows(view);
+    expect(rows.map((r) => [r.amountSen, r.paidSen])).toEqual([[502_350, 502_350], [1_674_500, 1_674_500], [1_004_700, 0], [167_450, 0]]);
+  });
+});
