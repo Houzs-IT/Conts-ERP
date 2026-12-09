@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { color, radius } from '../theme';
 import { findNav } from '../lib/navigation';
-import { close, pageOf, readTabs, visit, writeTabs, type PageTab } from '../lib/pageTabs';
+import { close, pageOf, readTabs, tabKey, visit, writeTabs, type PageTab } from '../lib/pageTabs';
 import { RESUME } from '../lib/enginePlaces';
 import Icon from './Icon';
 import { LOOKS, sidebarLookKey, useDarkTheme } from './Sidebar';
@@ -50,7 +50,7 @@ export default function PageTabs({ navigate, dreamCrafter = false }: { navigate:
   };
 
   if (tabs.length < 2) return null;
-  const open = pageOf(here);
+  const open = tabKey(here);
   return (
     <div ref={row} data-print-hide role="navigation" aria-label="Open pages" style={{
       flex: 'none', display: 'flex', overflowX: 'auto', overflowY: 'hidden', scrollbarWidth: 'thin',
@@ -59,9 +59,9 @@ export default function PageTabs({ navigate, dreamCrafter = false }: { navigate:
         : { gap: 2, padding: '6px 20px 0', background: color.card, borderBottom: `1px solid ${color.border}` }),
     }}>
       {tabs.map(t => {
-        const on = pageOf(t.path) === open;
+        const on = tabKey(t.path) === open;
         return (
-          <span key={pageOf(t.path)} data-on={on || undefined} style={{
+          <span key={tabKey(t.path)} data-on={on || undefined} style={{
             flex: 'none', display: 'inline-flex', alignItems: 'center', maxWidth: 230,
             ...(dreamCrafter
               ? { height: 30, borderRadius: radius.pill, border: `1px solid ${on ? look.tabOnBorder : 'transparent'}`, background: on ? look.tabOnBg : look.wash, boxShadow: on ? look.tabOnShadow : undefined }

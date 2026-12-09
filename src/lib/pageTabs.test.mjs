@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { visit, close, pageOf, MAX_TABS } = await import('./pageTabs.ts');
+const { visit, close, pageOf, tabKey, dedupe, MAX_TABS } = await import('./pageTabs.ts');
 
 test('a new page goes on the end; the same page with another query keeps its place and takes the query', () => {
   let t = visit([], '/finance/payment-requests', 'Payment requests', 1);
@@ -28,4 +28,29 @@ test('closing the open tab goes to the one on its right, else its left; another 
   assert.deepEqual(close(t, '/c', '/c').go, '/b');
   assert.deepEqual(close(t, '/a', '/c'), { tabs: [t[1], t[2]], go: null });
   assert.deepEqual(close([t[0]], '/a', '/a').go, '/');
+});
+
+test('the Supply menu copy of a page is the same tab (finance, 9 Dec 2026: Payment vouchers showed twice)', () => {
+  let t = visit([], '/finance/to-do', 'To do', 1);
+  t = visit(t, '/finance/payment-vouchers', 'Payment vouchers', 2);
+  t = visit(t, '/supply/my-claims', 'My claims', 3);
+  t = visit(t, '/supply/finance/payment-vouchers?status=DRAFT', 'Payment vouchers', 4);
+  t = visit(t, '/my-claims', 'My claims', 5);
+  t = visit(t, '/supply/finance/to-do', 'To do', 6);
+  assert.deepEqual(t.map(x => x.path), ['/supply/finance/to-do', '/supply/finance/payment-vouchers?status=DRAFT', '/my-claims']);
+  assert.equal(tabKey('/supply/finance/ap-invoices/'), '/finance/ap-invoices');
+  assert.equal(tabKey('/supply'), '/supply');
+  assert.equal(tabKey('/supplyx/y'), '/supplyx/y');
+  // Closing either copy closes the one tab.
+  assert.deepEqual(close(t, '/finance/payment-vouchers', '/my-claims').tabs.map(x => x.path), ['/supply/finance/to-do', '/my-claims']);
+});
+
+test('a row saved with both copies keeps one tab per page, the one used last, where the first stood', () => {
+  const saved = [
+    { path: '/finance/ap-invoices', title: 'AP invoices', at: 1 },
+    { path: '/finance/payment-vouchers', title: 'Payment vouchers', at: 2 },
+    { path: '/supply/finance/ap-invoices?x=1', title: 'AP invoices', at: 5 },
+    { path: '/supply/finance/payment-vouchers', title: 'Payment vouchers', at: 1 },
+  ];
+  assert.deepEqual(dedupe(saved).map(x => x.path), ['/supply/finance/ap-invoices?x=1', '/finance/payment-vouchers']);
 });
