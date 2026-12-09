@@ -6,8 +6,13 @@ import { DEDUCTIONS, loadInputs, withYearToDate, computeMonth, statementSettings
 import { grrRows, grrSummary } from './grrTracker';
 import { monthEndExclusive } from './revenue';
 import { companyFrom, type Company } from './letterhead';
+import { loadFigures, applyFigures } from './reportFigures';
 
 const MON = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+
+/** One apartment the ERP has as two units, a second listing beside it, that finance's report prints as one (its
+ *  October 2026 report of SKYLINE-A4712 counts the bookings of 'SKYLINE KL A-47-12 (2)' with A-47-12's). The lead first. */
+const SAME_UNIT: string[][] = [['hp-unit-69e602e5d1f1ac31ef841ded', 'hp-unit-6a9e6a2bbc31a704516e8906']];
 
 /** 'Trion KL (2)' + 'A35-03A' -> 'TRION-A3503A', the way the owner workbook names units. */
 export function unitCode(propertyName: string, unitNumber: string): string {
@@ -82,6 +87,7 @@ export async function buildReport(q: Query, statementId: string, onlyUnit: strin
   const owned = await q<{ id: string; property_id: string; unit_number: string }>(
     `SELECT u.id, u.property_id, COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit_number FROM units u WHERE u.owner_id = ?`, s.owner_id);
   for (const [k, ids] of namePairs(owned)) if (ids.some(id => onStatement.includes(id)) && !ids.some(id => inPair.has(id))) pairs.set(k, ids);
+  for (const ids of SAME_UNIT) if (ids.some(id => onStatement.includes(id)) && !ids.some(id => inPair.has(id))) pairs.set(`same:${ids[0]}`, ids);
   const wanted = onlyUnit;
   if (wanted && [...pairs.values()].some(ids => ids.includes(wanted))) onlyUnit = null;
   const period = String(s.period_start).slice(0, 7), year = period.slice(0, 4);
@@ -127,14 +133,20 @@ export async function buildReport(q: Query, statementId: string, onlyUnit: strin
   const pairIds = [...pairs.values()].flat();
   const names = new Map((pairIds.length ? await q<any>(`SELECT u.id, COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit_number, p.name AS property_name FROM units u JOIN properties p ON p.id = u.property_id
     WHERE u.id IN (SELECT jsonb_array_elements_text(?::text::jsonb))`, JSON.stringify(pairIds)) : []).map(r => [r.id, { code: unitCode(r.property_name, r.unit_number), unitNumber: String(r.unit_number) }]));
+  // A second listing prints under its apartment's own name.
+  for (const ids of SAME_UNIT) { const lead = names.get(ids[0]); if (lead) for (const id of ids.slice(1)) names.set(id, lead); }
   let units2 = mergePairs(out, pairs, names);
   if (wanted && !onlyUnit) units2 = units2.filter(u => (u.unitIds ?? [u.unitId]).includes(wanted));
   out.length = 0; out.push(...units2);
   for (const u of out) if (u.model === 'management_yearly_guarantee') await addGrr(q, u, period);
+  // January to October 2026 as finance's own reports printed them, where those are kept (reportFigures.ts, 0462).
+  const figures = await loadFigures(q, out.map(u => u.unitId), period);
   for (const u of out) {
+    const total = applyFigures(u, figures, period);
     for (const r of u.year) {
       u.yearTotal.gross += r.gross ?? 0; u.yearTotal.deductions += r.deductions ?? 0; u.yearTotal.operator += r.operator ?? 0; u.yearTotal.net += r.net ?? 0;
     }
+    if (total) u.yearTotal = { ...total };
   }
   return {
     statementId, period, periodEnd: s.period_end, state: s.state, settings,
@@ -165,6 +177,8 @@ export function namePairs(units: { id: string; property_id: string; unit_number:
 
 /** 'SKYLINE-C1210(A)' + 'SKYLINE-C1210(B)' -> 'SKYLINE-C1210(A+B)', as finance's report names a pair. */
 export function pairName(names: string[]): string {
+  // One apartment under two listings (SAME_UNIT): its one name.
+  if (new Set(names).size === 1) return names[0] ?? '';
   const m = names.map(n => n.match(/^(.*?)\s*\(([^)]+)\)\s*$/));
   if (m.every(x => x && x[1] === m[0]![1])) return `${m[0]![1]}(${m.map(x => x![2]).join('+')})`;
   return names.join(' + ');

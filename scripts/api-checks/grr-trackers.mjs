@@ -165,5 +165,29 @@ check('0460 run again changes nothing', x.ok && (await unitsOf(oct.id))[SA]?.net
 r = await generate('2026-11');
 check("0460: November does not take October's charge again", !(await db(`SELECT 1 FROM statement_lines l JOIN owner_statements s ON s.id = l.statement_id WHERE s.period_start = '2026-11-01' AND l.adjustment_id = 'adj-0460-grt-oct'`)).length, r.text?.slice(0, 200));
 
+// Finance's own reports as the report's figures (owner_report_figures, 0462): SA's October as finance printed it.
+const fig = (unit, month, kind, data) => db(`INSERT INTO owner_report_figures (unit_id, month, kind, data, source, created_at) VALUES ($1, $2, $3, $4::jsonb, 'check', $5)`, unit, month, kind, JSON.stringify(data), now);
+await fig(SA, '2026-03', 'year', { gross: 123456, deductions: 2345, operator: 30278, net: 90833 });
+await fig(SA, '2026-10', 'year', { gross: 210000, deductions: 10000, operator: 50000, net: 150000 });
+await fig(SA, '2026-10', 'page1', { code: 'FIN-G01', refNo: '2610-FIN-G01', nights: 9, occupancy: 0.1452, gross: 210000, deductionsTotal: 10000, net: 200000, operatorPct: 25,
+  operatorShare: 50000, guarantee: 0, topUp: 0, payoutBeforeAdjustments: 150000, netPayout: 140000, adjustments: [{ description: 'WATER SEPT 26 (A)', amount: -10000 }],
+  deductions: [{ key: 'cleaning_basic', quantity: 2, price: 5000, amount: 10000 }], yearTotal: { gross: 333457, deductions: 12345, operator: 80278, net: 240834 } });
+await fig(SA, '2026-10', 'grr', { fromMonth: '2026-10', toMonth: '2027-09', refNo: 'PD26-FIN-G01', cumulative: 200000, receivedToDate: 150000,
+  rows: [{ month: '2026-10', monthlyRental: 150000, grrMonthly: 200000, lastTotal: null, beforeGrr: 150000, owner: 150000, subsidy: null }] });
+r = await call('GET', `/api/statements/${oct.id}/report?unit=${SA}`);
+let fu = r.json?.data?.units?.[0];
+check("figures: October's page 1 is finance's (name, nights, income, cleaning, O2, payout)", fu?.code === 'FIN-G01' && fu.refNo === '2610-FIN-G01' && fu.nights === 9 && fu.gross === 210000
+  && fu.deductions.find(d => d.key === 'cleaning_basic')?.quantity === 2 && fu.deductions.find(d => d.key === 'electricity')?.amount === 0
+  && fu.adjustments.length === 1 && fu.adjustments[0].description === 'WATER SEPT 26 (A)' && fu.netPayout === 140000 && fu.payoutBeforeAdjustments === 150000, r.text?.slice(0, 400));
+check("figures: page 2's months and TOTAL are finance's", fu?.year.find(y => y.month === '2026-03')?.gross === 123456 && fu.year.find(y => y.month === '2026-10')?.net === 150000
+  && fu.yearTotal.net === 240834 && fu.yearTotal.gross === 333457, JSON.stringify(fu?.year?.slice(0, 10)));
+check("figures: page 3 is finance's tracker", fu?.grr?.refNo === 'PD26-FIN-G01' && fu.grr.cumulative === 200000 && fu.grr.rows.length === 1 && fu.grr.rows[0].owner === 150000, JSON.stringify(fu?.grr));
+r = await call('GET', `/api/statements/${nov.id}/report?unit=${SA}`);
+fu = r.json?.data?.units?.[0];
+check("figures: November's page 2 keeps finance's October and March; its own page 1 and TOTAL", fu?.year.find(y => y.month === '2026-10')?.gross === 210000 && fu.year.find(y => y.month === '2026-03')?.net === 90833
+  && fu.code !== 'FIN-G01' && fu.yearTotal.net === fu.year.reduce((n, y) => n + (y.net ?? 0), 0), JSON.stringify(fu?.year?.slice(0, 11)));
+x = await runSql(readFileSync(new URL('../../migrations-pg/0463_owner_report_figures_oct26.sql', import.meta.url), 'utf8'));
+check("0463 on a database without finance's units changes nothing", x.ok && x.notes.some(n => /nothing to do/.test(n)), x.error);
+
 await dropAll();
 done();
