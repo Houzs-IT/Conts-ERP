@@ -3,10 +3,11 @@ import { Calendar, MapPin, Paperclip, Pencil, Repeat, StickyNote, Trash2, Users,
 import { RemovableChip, cn } from "./kit";
 import { DateField, TimeField } from "./kit";
 import {
-  DAY, DAY_NAMES, DEFAULT_REPEAT_SPAN_DAYS, HOUR, MIN, STATUS_BADGE_TONE, addDays, atHour, busySentences, directoryTree, floorLabel, fmtDay, fmtDayLong, fmtMinutes, fmtRange, fmtTime,
+  DAY, DAY_NAMES, DEFAULT_REPEAT_SPAN_DAYS, GRID_FROM, GRID_TO, HOUR, MIN, minutesToClock, STATUS_BADGE_TONE, addDays, atHour, busySentences, directoryTree, floorLabel, fmtDay, fmtDayLong, fmtMinutes, fmtRange, fmtTime,
   hhmm, hourLabel, inUsualHours, isoDay, minutesOfDay, ms, peopleOf, personLine, personName, remLabel, snapMinutes, startOfDay, withTime,
   type ConflictReply, type Draft, type Meeting, type Person, type Room, bestRoom } from "../../lib/meetings";
 import { AttachmentsField, RemindersField } from "./MeetingEditorFields";
+import { listEndMinutes, listStartMinutes } from "./guest-booking";
 import { BTN, CHIP, FIELD_BOX, FIELD_HINT, FIELD_LABEL, ICON_BTN, LABEL_ROW, chip } from "./meeting-styles";
 import { prefersReducedMotion } from "./kit";
 import { StatusBadge } from "../../components/StatusBadge";
@@ -219,7 +220,7 @@ function RoomPicker({ rooms, d: draft, busyRooms, compact, canMakeMeet, onChange
   const [online, setOnline] = useState(draft.roomId === null && draft.id !== null);
   const [isAddingVideo, setIsAddingVideo] = useState(draft.videoType !== "none");
   const [savedMeetUrl] = useState(draft.videoType === "meet" ? draft.videoUrl : "");
-  const [videoBeforeOnline, setVideoBeforeOnline] = useState<Pick<Draft, "videoType" | "videoUrl">>({ videoType: "none", videoUrl: "" });
+  const [videoBeforeOnline, setVideoBeforeOnline] = useState<Pick<Draft, "videoType" | "videoUrl">>(draft.roomId === null && draft.id !== null ? { videoType: draft.videoType, videoUrl: draft.videoUrl } : { videoType: "none", videoUrl: "" });
   const count = 1 + draft.attendees.length;
   const best = bestRoom(rooms, count, busyRooms);
   const room = rooms.find((roomOption) => roomOption.id === draft.roomId);
@@ -278,11 +279,35 @@ function RoomPicker({ rooms, d: draft, busyRooms, compact, canMakeMeet, onChange
   );
 }
 
+const BOOKED_END_HINT_COUNT = 2;
+const QUICK_BOOK_SLOT_MINUTES = 15;
+
 export function QuickBook(props: {
-  draft: Draft; rooms: Room[]; people: Person[]; busyRooms: Set<number>; saving: boolean; canMakeMeet: boolean;
+  draft: Draft; rooms: Room[]; people: Person[]; busyRoomsFor: (draft: Draft) => Set<number>; saving: boolean; canMakeMeet: boolean;
   onClose: () => void; onMore: (draft: Draft) => void; onSave: (draft: Draft) => void;
 }) {
   const [draft, setDraft] = useState(props.draft);
+  const startMinute = minutesOfDay(draft.start);
+  const endMinute = minutesOfDay(draft.end);
+  const atMinute = (minute: number): number => atHour(draft.start, 0) + minute * MIN;
+  const isTaken = (fromMinute: number, toMinute: number): boolean => draft.roomId !== null && props.busyRoomsFor({ ...draft, start: atMinute(fromMinute), end: atMinute(toMinute) }).has(draft.roomId);
+  const endsFrom = (fromMinute: number): number[] => listEndMinutes(fromMinute, GRID_TO * 60, (GRID_TO - GRID_FROM) * 60);
+  const freeEndsFrom = (fromMinute: number): number[] => {
+    const freeEnds: number[] = [];
+    for (const candidateEnd of endsFrom(fromMinute)) {
+      if (isTaken(fromMinute, candidateEnd)) break;
+      freeEnds.push(candidateEnd);
+    }
+    return freeEnds;
+  };
+  const shownEnds = endsFrom(startMinute).slice(0, freeEndsFrom(startMinute).length + BOOKED_END_HINT_COUNT);
+  const endChoices = shownEnds.includes(endMinute) ? shownEnds : [...shownEnds, endMinute];
+  const handleStartChange = (newStartMinute: number): void => {
+    const lengthMinutes = endMinute - startMinute;
+    const newFreeEnds = freeEndsFrom(newStartMinute);
+    const newEndMinute = newFreeEnds.length ? Math.min(newStartMinute + lengthMinutes, newFreeEnds[newFreeEnds.length - 1]) : Math.min(GRID_TO * 60, newStartMinute + lengthMinutes);
+    setDraft({ ...draft, start: atMinute(newStartMinute), end: atMinute(newEndMinute) });
+  };
   return (
     <>
       <div className="fixed inset-0 z-[39]" onPointerDown={props.onClose} />
@@ -296,9 +321,22 @@ export function QuickBook(props: {
           <label className={FIELD_LABEL}><span className={LABEL_ROW}><Pencil size={14} className="text-muted-ink" aria-hidden="true" />Title</span>
             <input autoFocus required className={FIELD_CONTROL} placeholder="Weekly catch-up" value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
           </label>
-          <div className={cn(LABEL_ROW, "text-copy text-ink-2")}><Calendar size={14} className="text-muted-ink" aria-hidden="true" />{fmtDayLong(draft.start)} · <b className="font-semibold text-ink">{fmtRange(draft.start, draft.end)}</b></div>
+          <div className={FIELD_LABEL}><span className={LABEL_ROW}><Calendar size={14} className="text-muted-ink" aria-hidden="true" />{fmtDayLong(draft.start)}</span>
+            <div className="grid grid-cols-2 gap-2.5">
+              <label className={FIELD_LABEL}>From
+                <select /* ds-allow-native-select */ className={FIELD_SELECT} value={startMinute} onChange={(event) => handleStartChange(Number(event.target.value))}>
+                  {listStartMinutes(GRID_FROM * 60, GRID_TO * 60).map((minute) => <option key={minute} value={minute} disabled={isTaken(minute, minute + QUICK_BOOK_SLOT_MINUTES)}>{minutesToClock(minute)}{isTaken(minute, minute + QUICK_BOOK_SLOT_MINUTES) ? " (booked)" : ""}</option>)}
+                </select>
+              </label>
+              <label className={FIELD_LABEL}>To
+                <select /* ds-allow-native-select */ className={FIELD_SELECT} value={endMinute} onChange={(event) => setDraft({ ...draft, end: atMinute(Number(event.target.value)) })}>
+                  {endChoices.map((minute) => <option key={minute} value={minute} disabled={isTaken(startMinute, minute)}>{minutesToClock(minute)} ({isTaken(startMinute, minute) ? "booked" : fmtMinutes(minute - startMinute, "long")})</option>)}
+                </select>
+              </label>
+            </div>
+          </div>
           <div className={FIELD_LABEL}><span className={LABEL_ROW}><MapPin size={14} className="text-muted-ink" aria-hidden="true" />Where</span>
-            <RoomPicker rooms={props.rooms} d={draft} busyRooms={props.busyRooms} compact canMakeMeet={props.canMakeMeet} onChange={(patch) => setDraft((current) => ({ ...current, ...patch }))} />
+            <RoomPicker rooms={props.rooms} d={draft} busyRooms={props.busyRoomsFor(draft)} compact canMakeMeet={props.canMakeMeet} onChange={(patch) => setDraft((current) => ({ ...current, ...patch }))} />
           </div>
           <div className="grid grid-cols-2 gap-2.5">
             <label className={FIELD_LABEL}><span className={LABEL_ROW}><Repeat size={14} className="text-muted-ink" aria-hidden="true" />Repeat</span>

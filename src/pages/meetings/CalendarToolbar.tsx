@@ -1,6 +1,6 @@
 import { ChevronDown, ChevronLeft, ChevronRight, PanelLeft, Search, SlidersHorizontal, X } from "lucide-react";
 import { cn } from "./kit";
-import { VIEWS, VIEW_LABELS, startOfDay, type CalView } from "../../lib/meetings";
+import { VIEW_LABELS, startOfDay, type CalView } from "../../lib/meetings";
 import { MiniMonth } from "./MeetingsCalendar";
 import { BTN, PRI } from "./MeetingsDialogs";
 
@@ -24,6 +24,8 @@ type CalendarToolbarProps = {
   onOpenFilters: () => void;
   onViewChange: (view: string) => void;
 };
+
+const SWITCHER_VIEWS = ["day", "week", "month", "list"] as const satisfies readonly CalView[];
 
 export function CalendarToolbar({ view, anchor, title, isPanelOpen, onTogglePanel, onBook, onAnchorChange, onStep, isDatePickerOpen, onDatePickerOpenChange, query, onQueryChange, isSearchOpen, onSearchOpenChange, isFilterSheetShown, hasActiveFilters, onOpenFilters, onViewChange }: CalendarToolbarProps) {
   return (
@@ -56,10 +58,10 @@ export function CalendarToolbar({ view, anchor, title, isPanelOpen, onTogglePane
           </button>
           <button type="button" aria-label="Search meetings" className="hidden min-h-11 min-w-11 items-center justify-center rounded-full text-ink-2 hover:bg-muted sm:inline-flex sm:min-h-9 sm:min-w-9 xl:hidden" onClick={() => onSearchOpenChange(true)}><Search size={18} /></button>
           <select aria-label="View" value={view} onChange={(event) => onViewChange(event.target.value)} className="h-11 w-[5.5rem] rounded-full border border-line bg-primary-soft pl-3 pr-1 text-copy font-semibold text-primary-ink sm:hidden">
-            {VIEWS.filter((v) => v !== "workweek").map((v) => <option key={v} value={v}>{VIEW_LABELS[v]}</option>)}
+            {SWITCHER_VIEWS.map((v) => <option key={v} value={v}>{VIEW_LABELS[v]}</option>)}
           </select>
           <div className="hidden overflow-hidden rounded-full border border-line sm:flex" role="group" aria-label="View">
-            {VIEWS.map((v) => (
+            {SWITCHER_VIEWS.map((v) => (
               <button key={v} type="button" onClick={() => onViewChange(v)} className={cn("h-9 px-3 text-copy font-medium", view === v ? "bg-primary-soft font-semibold text-primary-ink" : "bg-card text-ink")}>{VIEW_LABELS[v]}</button>
             ))}
           </div>
