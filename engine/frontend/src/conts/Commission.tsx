@@ -620,17 +620,20 @@ function PersonPayoutPanel({ person, monthName, picked, onPick, paidOn, onPaidOn
         : shownOrders.length === 0 ? <div style={{ color: MUTED }}>Nothing waiting.</div>
         : <ClaimTable orders={shownOrders} showSalesperson={view === "team"} picked={picked} onPick={onPick} onOpen={onOpen} />}
       {both.length > 0 && (
-        <div role="group" aria-label="Record payment" className="rounded-lg border border-border bg-surface"
-          style={{ position: "sticky", bottom: 0, zIndex: 20, display: "flex", flexWrap: "wrap", alignItems: "flex-end", gap: "var(--space-3, 12px)", padding: "var(--space-3, 12px)" }}>
-          <span style={{ ...num, flex: 1, minWidth: 180, alignSelf: "center", fontWeight: 600 }}>
-            {ticked.length > 0 && `${ticked.length} ticked · RM ${rm(claimSum(ticked))}`}
+        <div role="group" aria-label="Record payment"
+          className={`flex items-center gap-2 rounded-lg border border-border bg-surface p-2 sm:flex-wrap sm:items-end sm:gap-3 sm:p-3 ${ticked.length === 0 ? "max-sm:hidden" : ""}`}
+          style={{ position: "sticky", bottom: 0, zIndex: 20 }}>
+          <span className="min-w-0 flex-1 sm:min-w-[180px] sm:self-center" style={{ ...num, fontWeight: 600 }}>
+            {ticked.length > 0 && <>{ticked.length} ticked<br className="sm:hidden" /><span className="max-sm:hidden"> · </span>RM {rm(claimSum(ticked))}</>}
           </span>
-          <label className={styles.field} style={{ width: 170 }}>
-            <span className={styles.fieldLabel}>Paid on</span>
+          <label className={`${styles.field} w-[140px] shrink-0 sm:w-[170px]`}>
+            <span className={`${styles.fieldLabel} max-sm:sr-only`}>Paid on</span>
             <DateField value={paidOn} onChange={onPaidOnChange} fullWidth className={PAY_BAR_CONTROL_HEIGHT} />
           </label>
-          <Button variant="secondary" className={PAY_BAR_CONTROL_HEIGHT} onClick={() => onPick(both, false)} disabled={ticked.length === 0}>Clear</Button>
-          <Button className={PAY_BAR_CONTROL_HEIGHT} onClick={onPay} disabled={isSaving || ticked.length === 0}>{isSaving ? "Saving…" : "Record payment"}</Button>
+          <Button variant="secondary" className={`${PAY_BAR_CONTROL_HEIGHT} max-sm:hidden`} onClick={() => onPick(both, false)} disabled={ticked.length === 0}>Clear</Button>
+          <Button className={`${PAY_BAR_CONTROL_HEIGHT} shrink-0`} onClick={onPay} disabled={isSaving || ticked.length === 0}>
+            {isSaving ? "Saving…" : <>Record<span className="max-sm:hidden"> payment</span></>}
+          </Button>
         </div>
       )}
     </div>
