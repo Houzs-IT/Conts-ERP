@@ -1,3 +1,9 @@
+-- APPLIED to production on 9 Dec 2026 as migration 0463 (migrate-production.yml, --only=0463, the dry run first), after
+-- 0462 and #1656 were merged. Kept here, not in migrations-pg: a one-off load of production rows; public.pos_migrations
+-- keeps its row. It said: "0463: 890 report rows from finance's October 2026 reports". Checked after (live): all 77
+-- units' October reports equal finance's figures on page 1, every page 2 month, page 2's TOTAL and page 3; A-47-12
+-- prints as one unit; November's report still works its own month out.
+--
 -- 0463_owner_report_figures_oct26: one-off data fix, finance's October 2026 Owner Income Reports (78 PDFs, "OIR YTD",
 -- sent 9 Dec 2026) as the report's figures (0462): "just make the historical data (Jan26 - Oct26) on live same as the
 -- PDFs I provided, everything including page 1 page 2 and page 3 need to be same".
