@@ -205,7 +205,7 @@ function VideoCallField({ draft, canMakeMeet, isOnline, savedMeetUrl, onChange, 
         <button type="button" className={chip(draft.videoType === "meet")} onClick={() => pickVideo("meet")}>Google Meet</button>
         <button type="button" className={chip(draft.videoType === "link")} onClick={() => pickVideo("link")}>Paste a link</button>
         {!isOnline && <button type="button" aria-label="Remove video call" className={ICON_BTN} onClick={onRemove}><X size={15} /></button>}
-        {isMeetMadeOnSave && <span className={FIELD_HINT}>Link made when you save</span>}
+        {isMeetMadeOnSave && <span className={FIELD_HINT}>Link made when you create the meeting</span>}
       </div>
       {draft.videoType !== "none" && !isMeetMadeOnSave && <input type="url" required={isOnline} className={FIELD_CONTROL} aria-label="Video link"
         placeholder={isOnline ? (draft.videoType === "meet" && !canMakeMeet ? "Meet is not connected here. Paste a Meet link" : "https://...") : "https://... (you can add it later)"}
