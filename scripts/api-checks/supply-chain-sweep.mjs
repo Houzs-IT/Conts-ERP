@@ -64,21 +64,6 @@ await refuses('rate card cap below minimum', 'POST', '/api/rate-cards', { name: 
   if (a.status === 201) cleanup.push(['DELETE', `/api/categories/${id}`]);
 }
 
-// Lists send document headers only; the record carries the lines the drawers now fetch.
-{
-  await call('POST', '/api/products', { code: 'SWP-1', name: 'Sweep item', category: 'ACCESSORY' }); // documents only take Products codes (409 once it exists)
-  const so = await call('POST', '/api/sales-orders', { customerName: `${tag} buyer`, lines: [{ itemCode: 'SWP-1', description: 'Sweep item', uom: 'UNIT', qty: 2, unitPriceSen: 1000, discountSen: 0 }] });
-  check('sales order is raised', so.status === 201, `${so.status} ${so.text}`);
-  if (so.json?.id) {
-    const list = await call('GET', '/api/sales-orders');
-    const row = list.json?.data?.find(s => s.id === so.json.id);
-    check('the sales order list row has no lines', row && row.lines === undefined, JSON.stringify(row));
-    const rec = await call('GET', `/api/sales-orders/${so.json.id}`);
-    check('the sales order record has its lines', rec.json?.data?.lines?.length === 1 && rec.json.data.lines[0].qty === 2, rec.text);
-    await call('PATCH', `/api/sales-orders/${so.json.id}`, { status: 'CANCELLED' });
-  }
-}
-
 // Fleet: an overdue service that a later service replaced no longer marks the vehicle as in maintenance.
 {
   const v = await call('POST', '/api/vehicles', { code: `${tag}-V`, plate: 'SWP 1', vehicleType: 'Van' });

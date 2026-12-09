@@ -106,7 +106,7 @@ const FIELD_ALLOWED: [string, RegExp][] = [
 
 /** Supply chain endpoints only check for a signed-in user, and carry prices and costs;
  *  field accounts have no supply chain screens, so they are refused here in one place. */
-const SUPPLY_CHAIN = /^\/api\/(consignment-notes|customers|delivery-orders|delivery-schedule|delivery-zones|driver-leave|drivers|fabrics|fleet-health|coverage-fleet|goods-receipts|loading-list|mrp|payment-vouchers|product-models|products|purchase-consignment|purchase-invoices|purchase-orders|purchase-returns|racks|rate-cards|sales-invoices|sales-orders|sales-returns|so-amendments|stock|stock-takes|stock-transfers|suppliers|threepl-companies|unbilled-deliveries|vehicles|warehouses|credit-notes|accounting)(\/|$)/;
+const SUPPLY_CHAIN = /^\/api\/(customers|delivery-zones|driver-leave|drivers|fabrics|fleet-health|coverage-fleet|payment-vouchers|product-models|purchase-invoices|purchase-orders|rate-cards|sales-invoices|sales-orders|suppliers|threepl-companies|unbilled-deliveries|vehicles|accounting)(\/|$)/;
 /** Invoices and payments: what is owed and paid. Finance roles only, like Accounting. */
 const MONEY_ONLY = /^\/api\/(payment-vouchers|purchase-invoices|sales-invoices|unbilled-deliveries|credit-notes|accounting)(\/|$)/;
 
