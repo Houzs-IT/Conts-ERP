@@ -117,7 +117,9 @@ check("DX: its guarantee year from 1 Sep 2026, so RM 3,000.00 earned to November
 
 r = await call('GET', `/api/statements/${nov.id}/report`);
 const rep = Object.fromEntries((r.json?.data?.units ?? []).map(u => [u.unitId, u]));
-check('the report: one tracker for the pair, on A, for A + B', rep[PA]?.grr?.cumulative === 400000 && rep[PA]?.grr?.receivedToDate === 400000 && !rep[PB]?.grr, JSON.stringify([rep[PA]?.grr && { ...rep[PA].grr, rows: undefined }, !!rep[PB]?.grr]));
+// Received to date is before this month's top-up, as finance's page 1 (D-49-03A: 16,582.00): RM 1,500.00 + both shares (0).
+check('the report: one tracker for the pair, on A, for A + B (earned 4,000.00, received 1,500.00, top-up 2,500.00)', rep[PA]?.grr?.cumulative === 400000 && rep[PA]?.grr?.receivedToDate === 150000
+  && rep[PA]?.grr?.rows?.find(x => x.month === '2026-11')?.subsidy === 250000 && !rep[PB]?.grr, JSON.stringify([rep[PA]?.grr && { ...rep[PA].grr, rows: undefined }, !!rep[PB]?.grr]));
 check("the report: DX's tracker runs Sep 2026 to Aug 2027", rep[DX]?.grr?.fromMonth === '2026-09' && rep[DX]?.grr?.toMonth === '2027-08', JSON.stringify(rep[DX]?.grr && { ...rep[DX].grr, rows: undefined }));
 check("the report: SA's tracker keeps the tracker's months", rep[SA]?.grr?.rows?.find(x => x.month === '2026-10')?.owner === 500000, JSON.stringify(rep[SA]?.grr?.rows?.slice(0, 6)));
 
