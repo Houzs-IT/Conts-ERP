@@ -1,3 +1,10 @@
+-- APPLIED to production on 9 Dec 2026 (16:31 Malaysian time) as migration 0456 (migrate-production.yml, --only=0456,
+-- the dry run first), after #1644 was merged. Kept here, not in migrations-pg: a one-off change of production rows;
+-- public.pos_migrations keeps its row. It said: "0456: 9 workbook statement lines corrected on 9 statements ...:
+-- payouts RM 26,470.34 -> RM 24,447.06, C-12-10 July payout deleted".
+-- Checked after (live): A-13A-03 Aug 2,613.25; D-25-11 Aug 2,732.18; D-45-12 Aug 2,976.55; D-49-03A Aug 2,986.65;
+-- C-12-10 Jul -302.30 (no payout), Aug 1,712.15; C-30-10 Jul 3,545.66, Aug 4,692.23; D-38-07 Jun 3,188.39.
+--
 -- 0456_package_d_workbook_payouts: one-off data fix of 9 owner statements imported from the owner workbook (Package D,
 -- "Split + yearly minimum"), finance 9 Dec 2026 ("Yes, correct all 9"; D-38-07 June: "3188.39").
 --
