@@ -174,7 +174,11 @@ export function dragRangeToSlot(day: number, startMinute: number, endMinute: num
   return { start, end: end - start < MIN_DRAG_SLOT_MS ? start + DEFAULT_SLOT_MS : end };
 }
 export const floorLabel = (floor: string) => (/^\d+$/.test(floor.trim()) ? `Level ${floor.trim()}` : floor);
-export const fmtRange = (startTime: number, endTime: number) => `${fmtTime(startTime)} - ${fmtTime(endTime)}`;
+export const fmtRange = (startTime: number, endTime: number, isCompact = false): string => {
+  const [startClock, endClock] = [fmtTime(startTime), fmtTime(endTime)];
+  const shownStart = isCompact && startClock.slice(-3) === endClock.slice(-3) ? startClock.slice(0, -3) : startClock;
+  return `${shownStart} - ${endClock}`;
+};
 export function fmtDay(timestamp: number): string {
   const date = new Date(timestamp);
   return `${DAY_NAMES[date.getDay()]}, ${date.getDate()} ${MONTH_NAMES[date.getMonth()].slice(0, 3)}`;
