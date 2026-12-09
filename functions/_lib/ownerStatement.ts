@@ -517,6 +517,17 @@ export function computeUnitMonth(month: string, unit: UnitRow, terms: Terms, sta
     } else {
       payoutBeforeAdjustments = ownerShare;
     }
+    // Two units under one monthly guarantee (grr_units: A-47-12 and A-47-12 (2), finance 9 Dec 2026: "combine together
+    // and have a guarantee only"): the lead's guarantee is the pair's, topped up on both shares together; the other
+    // unit pays its own share, no guarantee of its own. From November 2026 (Jan–Oct are finance's own figures).
+    const onePair = terms.model === 'management_guarantee' && month >= GRR_MONTHLY_FROM;
+    if (onePair && unit.grr_role === 'member') {
+      guarantee = 0; topUp = 0; payoutBeforeAdjustments = ownerShare;
+    } else if (onePair && unit.grr_role === 'lead' && unit.grr_partner_share !== undefined) {
+      const shares = ownerShare + unit.grr_partner_share;
+      topUp = terms.guarantee > 0 && guarantee > shares ? guarantee - shares : 0;
+      payoutBeforeAdjustments = ownerShare + topUp;
+    }
     operatorShare = net - ownerShare;
     // PS YGRR (Package D), as finance's statements work it (9 Dec 2026): the operator's share is rounded and the owner
     // has the rest (3,869.86 x 25% = 967.465, so 967.47 and 2,902.39), and the yearly guarantee is earned month by

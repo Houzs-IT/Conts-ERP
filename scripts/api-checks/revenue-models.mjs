@@ -242,6 +242,18 @@ console.log('5b. Yearly guarantee');
   const pl = M.computeUnitMonth('2027-01', lead, M.termsFor(lead, 25), [stay('2027-01-01', '2027-01-31', 277894)], [], [], 10000);
   check('pair: 25% of 4,661.91 = 1,165.48 (not 694.74 + 470.74 = 1,165.49), owner 3,496.43 on A + B', pl.operatorShare === 116548 - 47074 && pl.ownerShare + 141223 === 349643, `${rm(pl.operatorShare)} ${rm(pl.ownerShare)}`);
   check('existing models unchanged: PS GRR still tops up monthly', (() => { const g = unit({ revenue_model: 'management_guarantee', minimum_guarantee: 300000 }); const m = month(g, s1, []); return m.topUp === 150000 && m.payoutBeforeAdjustments === 300000; })());
+  // A-47-12 and A-47-12 (2): one monthly guarantee for the two (grr_units), from November 2026.
+  const mg = (over) => unit({ revenue_model: 'management_guarantee', minimum_guarantee: 310000, ...over });
+  const run = (m, u, s) => M.computeUnitMonth(m, u, M.termsFor(u, 25), s, [], [], 10000);
+  const s4 = [stay('2026-11-03', '2026-11-08', 100000)];
+  const mem = run('2026-11', mg({ grr_role: 'member' }), s4);
+  check('pair: the other unit pays its own share, no guarantee of its own', mem.topUp === 0 && mem.guarantee === 0 && mem.payoutBeforeAdjustments === mem.ownerShare, `${rm(mem.payoutBeforeAdjustments)} ${rm(mem.topUp)}`);
+  const low = run('2026-11', mg({ grr_role: 'lead', grr_partner_share: 79614 }), s4);
+  check('pair: the lead tops up to the one guarantee on both shares', low.topUp === 310000 - (low.ownerShare + 79614) && low.payoutBeforeAdjustments + 79614 === 310000, `${rm(low.ownerShare)} ${rm(low.topUp)}`);
+  const high = run('2026-11', mg({ grr_role: 'lead', grr_partner_share: 300000 }), s4);
+  check('pair: both shares above the guarantee: no top-up', high.topUp === 0 && high.payoutBeforeAdjustments === high.ownerShare);
+  const oct = run('2026-10', mg({ grr_role: 'member' }), s4);
+  check("pair: before November each unit's own guarantee as before", oct.topUp > 0 && oct.payoutBeforeAdjustments === 310000);
 }
 
 /* ---------- 6. Against the local database (optional) ---------- */
