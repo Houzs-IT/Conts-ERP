@@ -132,13 +132,13 @@ export const AREAS: Area[] = [
   // department only; the engine answers each person with their own share whatever the menu shows.
   // vocab-ok: a salesperson's commission on renovation sales, not the channel's service fee
   { key: 'myCommission', label: 'My commission', group: 'Supply chain', api: [] },
-  { key: 'scSales', label: 'Sales order', group: 'Supply chain', api: ['sales-orders', 'so-amendments', 'delivery-orders', 'sales-returns', 'customers'] },
-  { key: 'scInvoices', label: 'Invoices and payments', group: 'Supply chain', api: ['payment-vouchers', 'purchase-invoices', 'sales-invoices', 'unbilled-deliveries', 'credit-notes', 'accounting'], managed: true, strictRead: true },
-  { key: 'scConsignment', label: 'Consignment', group: 'Supply chain', api: ['consignment-notes', 'purchase-consignment'], hidden: true },
-  { key: 'scProcurement', label: 'Procurement', group: 'Supply chain', api: ['products', 'product-models', 'categories', 'fabrics', 'suppliers', 'mrp', 'purchase-orders', 'goods-receipts', 'purchase-returns'] },
+  { key: 'scSales', label: 'Sales order', group: 'Supply chain', api: ['sales-orders', 'customers'] },
+  { key: 'scInvoices', label: 'Invoices and payments', group: 'Supply chain', api: ['payment-vouchers', 'purchase-invoices', 'sales-invoices', 'unbilled-deliveries', 'accounting'], managed: true, strictRead: true },
+  { key: 'scConsignment', label: 'Consignment', group: 'Supply chain', api: [], hidden: true },
+  { key: 'scProcurement', label: 'Procurement', group: 'Supply chain', api: ['product-models', 'categories', 'fabrics', 'suppliers', 'purchase-orders'] },
   { key: 'scProduction', label: 'Production', group: 'Supply chain', api: [] },
-  { key: 'scTransportPlan', label: 'Transportation', group: 'Supply chain', api: ['delivery-schedule', 'delivery-zones', 'driver-leave', 'drivers', 'fleet-health', 'coverage-fleet', 'vehicles', 'threepl-companies', 'rate-cards'] },
-  { key: 'scWarehouse', label: 'Warehouse', group: 'Supply chain', api: ['loading-list', 'warehouses', 'racks', 'stock', 'stock-takes', 'stock-transfers'] },
+  { key: 'scTransportPlan', label: 'Transportation', group: 'Supply chain', api: ['delivery-zones', 'driver-leave', 'drivers', 'fleet-health', 'coverage-fleet', 'vehicles', 'threepl-companies', 'rate-cards'] },
+  { key: 'scWarehouse', label: 'Warehouse', group: 'Supply chain', api: [] },
   // 'owner': the owner portal's endpoints, which finance and management also open as an owner (?ownerId=).
   { key: 'finance', label: 'Finance', group: 'Finance', api: ['finance', 'expenses', 'statements', 'payouts', 'approvals', 'owner'], managed: true, strictRead: true },
   // The company ledger in the engine (finance phase 1): no Property OS routes, sent to the engine at sign-on.
