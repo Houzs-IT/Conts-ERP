@@ -74,7 +74,14 @@ export async function buildReport(q: Query, statementId: string, onlyUnit: strin
   const s = (await q<any>(`SELECT s.*, o.display_name, o.legal_name, o.phone, o.email FROM owner_statements s JOIN owners o ON o.id = s.owner_id WHERE s.id = ?`, statementId))[0];
   if (!s) return null;
   // One half of a split pair asked for: the report is the pair's, so both halves are read.
-  const pairs = await grrPairs(q, (await q<{ unit_id: string }>(`SELECT unit_id FROM statement_units WHERE statement_id = ?`, statementId)).map(r => r.unit_id));
+  const onStatement = (await q<{ unit_id: string }>(`SELECT unit_id FROM statement_units WHERE statement_id = ?`, statementId)).map(r => r.unit_id);
+  const pairs = await grrPairs(q, onStatement);
+  // Every other (A)/(B) unit of the owner's is one unit on the report too (finance, 9 Dec 2026: "any unit that has (A)
+  // and (B) need to do the same").
+  const inPair = new Set([...pairs.values()].flat());
+  const owned = await q<{ id: string; property_id: string; unit_number: string }>(
+    `SELECT u.id, u.property_id, COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit_number FROM units u WHERE u.owner_id = ?`, s.owner_id);
+  for (const [k, ids] of namePairs(owned)) if (ids.some(id => onStatement.includes(id)) && !ids.some(id => inPair.has(id))) pairs.set(k, ids);
   const wanted = onlyUnit;
   if (wanted && [...pairs.values()].some(ids => ids.includes(wanted))) onlyUnit = null;
   const period = String(s.period_start).slice(0, 7), year = period.slice(0, 4);
@@ -133,6 +140,27 @@ export async function buildReport(q: Query, statementId: string, onlyUnit: strin
     statementId, period, periodEnd: s.period_end, state: s.state, settings,
     owner: { name: s.legal_name || s.display_name, phone: s.phone || null, email: s.email || null }, units: out,
   };
+}
+
+/** Units named 'B-16-05 (A)', 'B-16-05 (B)' in one building: one pair, (A) first. Left apart while a unit named just
+ *  'B-16-05' is there too (Trion B-61-06: its guarantee unit and two rooms; finance, 9 Dec 2026: "skip this first"), and
+ *  (1)/(2) are not pairs ("regalia dont need"). */
+export function namePairs(units: { id: string; property_id: string; unit_number: string }[]): Map<string, string[]> {
+  const norm = (x: string) => x.toUpperCase().replace(/\s+/g, '');
+  const groups = new Map<string, { id: string; letter: string }[]>();
+  for (const u of units) {
+    const m = String(u.unit_number ?? '').match(/^(.*?)\s*\(([A-Z])\)\s*$/i);
+    if (!m) continue;
+    const key = `name:${u.property_id}:${norm(m[1])}`;
+    groups.set(key, [...(groups.get(key) ?? []), { id: u.id, letter: m[2].toUpperCase() }]);
+  }
+  const out = new Map<string, string[]>();
+  for (const [key, g] of groups) {
+    const base = key.split(':').slice(2).join(':'), property = key.split(':')[1];
+    if (g.length < 2 || units.some(u => u.property_id === property && norm(String(u.unit_number ?? '')) === base)) continue;
+    out.set(key, g.sort((a, b) => a.letter.localeCompare(b.letter)).map(x => x.id));
+  }
+  return out;
 }
 
 /** 'SKYLINE-C1210(A)' + 'SKYLINE-C1210(B)' -> 'SKYLINE-C1210(A+B)', as finance's report names a pair. */
