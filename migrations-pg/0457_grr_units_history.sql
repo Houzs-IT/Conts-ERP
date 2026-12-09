@@ -47,5 +47,9 @@ ALTER TABLE grr_units ENABLE ROW LEVEL SECURITY;
 ALTER TABLE grr_history ENABLE ROW LEVEL SECURITY;
 GRANT SELECT, INSERT, UPDATE, DELETE ON grr_units TO pos_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON grr_history TO pos_app;
+-- Owned by the API's role, as every pos table (0450h): row security does not hold back the owner, so the API reads
+-- the rows (CI, 9 Dec 2026: the engine saw none while the tables belonged to the migrating role).
+ALTER TABLE grr_units OWNER TO pos_app;
+ALTER TABLE grr_history OWNER TO pos_app;
 -- Demo mode mirrors every pos table (0203): its views take the new ones.
 select demo.sync();
