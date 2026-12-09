@@ -35,7 +35,7 @@ export async function completeSignIn(env: Env, request: Request, user: SignInUse
       twoStepSetupRequired: await twoStepSetupDue(env, settings, { role: user.role, departmentId, extraDepartmentIds: place.extraDepartmentIds }, !!user.totp_enabled_at),
       access: await levelsFor(env, { userId: user.id, role: user.role, side, departmentId, positionId, kind }),
     },
-    home: user.must_change_password ? '/change-password' : homeFor({ role: user.role, kind, side, department: place.department }),
+    home: user.must_change_password ? '/change-password' : homeFor({ role: user.role, kind, side, department: place.department }, request),
   }, 200, { 'set-cookie': cookie(request, token, ttlHours * 3600) });
 }
 

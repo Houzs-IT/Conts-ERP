@@ -1,10 +1,17 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { betaSkinFor, contsSideFor } from "./embed";
+import { betaSkinFor, contsSideFor, trusted } from "./embed";
 import { BETA_SKIN_CSS } from "../pages/renovation-beta/renovationBetaTheme";
 
 describe("Theme hand-off", () => {
+  it("Dream Crafter's address may hold the frame as erp.theconts.com does; look-alikes may not (CONTS-0082)", () => {
+    expect(trusted("https://erp.theconts.com")).toBe(true);
+    expect(trusted("https://erp.dreamcrafter.my")).toBe(true);
+    expect(trusted("https://erp.dreamcrafter.my.evil.com")).toBe(false);
+    expect(trusted("http://erp.dreamcrafter.my")).toBe(false);
+  });
+
   it("Property OS's dark theme is the night skin, light the vision one, anything else nothing", () => {
     expect(betaSkinFor("dark")).toBe("night");
     expect(betaSkinFor("light")).toBe("vision");

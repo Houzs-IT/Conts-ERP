@@ -11,10 +11,12 @@ import { isFinanceScreen } from "./financeScreens";
 /** Pages allowed to hold this app in a frame and steer it. */
 const PARENTS = [
   /^https:\/\/erp\.theconts\.com$/,
+  // Dream Crafter's own address for the same app (CONTS-0082).
+  /^https:\/\/erp\.dreamcrafter\.my$/,
   /^https:\/\/([a-z0-9-]+\.)?theconts-os\.pages\.dev$/,
   /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/,
 ];
-const trusted = (origin: string) => PARENTS.some((p) => p.test(origin));
+export const trusted = (origin: string) => PARENTS.some((p) => p.test(origin));
 
 export const CONTS_EMBEDDED: boolean = (() => {
   try { return window.self !== window.top; } catch { return true; }

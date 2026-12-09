@@ -1,7 +1,7 @@
 import { type CSSProperties, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { color, dcGlass, shell, radius, motion, text } from '../theme';
-import { entryPath, groupName, navFor, withoutOffItems, workspaceOf, WORKSPACE_LABEL, type BadgeKey, type NavGroup, type Workspace } from '../lib/navigation';
+import { entryPath, groupName, isDreamCrafterHost, navFor, withoutOffItems, workspaceOf, WORKSPACE_LABEL, type BadgeKey, type NavGroup, type Workspace } from '../lib/navigation';
 import { useScmEngine } from '../lib/useScmEngine';
 import { useSession } from '../lib/session';
 import { confirmLeaving } from '../lib/useLeaveGuard';
@@ -31,7 +31,11 @@ interface Props { path: string; navigate: (p: string) => void; open: boolean; on
 
 /** The chosen workspace survives a reload. Storage can throw (private mode), so every access is guarded. */
 const WS_KEY = 'conts.shell.workspace';
-export const readWs = (): Workspace => { try { return localStorage.getItem(WS_KEY) === 'supply' ? 'supply' : 'rental'; } catch { return 'rental'; } };
+/** With no saved choice, Dream Crafter's address (erp.dreamcrafter.my, CONTS-0082) opens on Dream Crafter's side. */
+const defaultWs = (): Workspace => isDreamCrafterHost(window.location.hostname) ? 'supply' : 'rental';
+export const readWs = (): Workspace => {
+  try { const saved = localStorage.getItem(WS_KEY); return saved === 'supply' || saved === 'rental' ? saved : defaultWs(); } catch { return defaultWs(); }
+};
 export const saveWs = (w: Workspace) => { try { localStorage.setItem(WS_KEY, w); } catch { /* not kept */ } };
 
 /** Whether the dark theme is on. theme.ts writes data-theme on <html>, and the top bar's switch changes it at any time. */
