@@ -4,7 +4,9 @@
 -- (2) pays its own share (ownerStatement.ts, from November 2026). Nothing on an empty database.
 --
 -- Undo: DELETE FROM pos.grr_units WHERE grr_key = 'SKYLINE-A4712';
-do $$
+set local search_path = pos;
+
+do $
 declare
   stamp text := to_char(now() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');
   ids text[] := array['hp-unit-69e602e5d1f1ac31ef841ded', 'hp-unit-6a9e6a2bbc31a704516e8906'];
