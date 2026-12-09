@@ -5,7 +5,8 @@ import { notify } from '../../_lib/notify';
 import { resolveUnit } from '../../_lib/ops';
 import { windowsFor, staysOverlapping, type RepairWindow } from '../../_lib/cleaning';
 import { onOpenTab, openOrder, isUrgent, needsSupport, awaitingOwner, typeOf } from '../../../src/lib/maintenanceOrder';
-import { CATEGORIES, URGENCIES, SOURCES, CHARGE_TO, JOB_TYPES, SEVERITIES, DAY, assigneeUserId, pickAssignee, hasTechnicianList, hasBilling, hasBuildingJobs, jobPlaceJoin, toInstant, hasJobType, urgencyOf, approvalRules, ruleNeedsApproval } from '../../_lib/maintenance';
+import { CATEGORIES, URGENCIES, SOURCES, CHARGE_TO, JOB_TYPES, SEVERITIES, DAY, assigneeUserId, pickAssignee, hasTechnicianList, hasBilling, hasBuildingJobs, jobPlaceJoin, toInstant, hasJobType, urgencyOf, approvalRules, ruleNeedsApproval, hasJobKind } from '../../_lib/maintenance';
+import { checkTaskJob } from '../../../src/lib/maintenanceTaskTypes';
 import { repairNotice } from '../../_lib/notices';
 import { applyPassKeyUrgency, hasUrgentByHand } from '../../_lib/passKeyJobs';
 import { hasServicePrices, serviceBook } from '../../_lib/servicePrices';
@@ -69,6 +70,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       title: r.title, detail: r.detail, state: r.state,
       category: r.category ?? 'other', urgency: r.urgency ?? 'normal',
       jobType: r.job_type ?? (r.urgency === 'urgent' ? 'urgent' : 'normal'), severity: r.severity ?? 'minor', dueOn: r.due_on ?? null,
+      taskTypeId: r.task_type_id ?? null,
       needsParts: !!r.needs_parts, partsArrivedAt: r.parts_arrived_at ?? null,
       supportRequestedAt: r.support_requested_at ?? null, supportNote: r.support_note ?? null,
       urgentByHand: r.urgent_by_hand === true,
@@ -135,13 +137,35 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
  *  approval rules say so for its category, severity or quote. jobType: urgent | normal | pass_key; severity: minor | major;
  *  needsParts and dueOn (YYYY-MM-DD) are the office's.
  *  The office may set who does it (assigneeName) and a first repair window ({ window: { startsAt, endsAt, note? } },
- *  same rules as POST /issues/:id/windows) in the same request; the answer lists the stays that window overlaps. */
+ *  same rules as POST /issues/:id/windows) in the same request; the answer lists the stays that window overlaps.
+ *  taskTypeId (migration 0461, the one Add screen): a kind from Maintenance > Job list. The kind sets the title and
+ *  category (checkTarget for a kind that asks what to check; title only for one that asks for the job in words); such a
+ *  job has no items, quote or owner approval, and a kind sent straight to a contractor takes a contractor or nobody. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   const field = isFieldRole(session.role);
 
   const b = await request.json<any>().catch(() => null);
+  // A job from Maintenance > Job list (0461): the kind sets the title and category, so every job of it reads the same.
+  let kind: { id: string; name: string; direct_outsource: number } | null = null;
+  if (b && b.taskTypeId != null) {
+    if (field) return fail('FORBIDDEN', 'The office adds jobs from the job list.', 403);
+    if (!(await hasJobKind(env))) return fail('NOT_CONFIGURED', 'Adding a job from the job list needs a database update (migration 0461) that is not applied yet.', 501);
+    const row = typeof b.taskTypeId === 'string' ? await one<{ id: string; code: string | null; name: string; active: number; needs_check_target: number; needs_free_text: number; direct_outsource: number }>(env,
+      'SELECT id, code, name, active, needs_check_target, needs_free_text, direct_outsource FROM maintenance_task_types WHERE id = ?', b.taskTypeId) : null;
+    const { value, errors } = checkTaskJob(row && { id: row.id, code: row.code, name: row.name, active: !!row.active,
+      needsCheckTarget: !!row.needs_check_target, needsFreeText: !!row.needs_free_text, directOutsource: !!row.direct_outsource }, { checkTarget: b.checkTarget, title: b.title });
+    if (!value || !row) return fail('VALIDATION', Object.values(errors)[0] ?? 'Pick a job from the job list.', 422, errors);
+    if (b.jobType === 'pass_key') return fail('VALIDATION', 'A Pass key job has its own form: the key, the day and time.', 422, { jobType: 'Normal or Urgent.' });
+    if ((Array.isArray(b.items) && b.items.length) || b.skuId || b.quotedAmount != null || b.contractorAmount != null || b.ownerApprovalRequired) {
+      return fail('VALIDATION', 'A job from the job list has no items, quote or owner approval: its prices are on the job list.', 422);
+    }
+    kind = row;
+    // The rest of the handler reads the title and category from the body.
+    b.title = value.title;
+    b.category = value.category;
+  }
   if (!b?.title?.trim()) return fail('VALIDATION', 'A short title is required.', 422, { title: 'Enter a short title.' });
   const propertyId = typeof b.propertyId === 'string' && b.propertyId ? b.propertyId : null;
   if (propertyId && b.unitId) return fail('VALIDATION', 'Pick a unit or the building, not both.', 422, { unitId: 'Pick a unit or the building, not both.' });
@@ -230,10 +254,14 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   // Sent to the owner on purpose, or held for the owner by management's approval rules (Maintenance > Approval rules).
   const asked = !!b.ownerApprovalRequired;
-  const approval = asked || (cols && chargeTo === 'owner' && ruleNeedsApproval(await approvalRules(env), category, severity, quoted));
+  const approval = asked || (cols && !kind && chargeTo === 'owner' && ruleNeedsApproval(await approvalRules(env), category, severity, quoted));
   const typed = typeof b.assigneeName === 'string' && b.assigneeName.trim() && !field ? b.assigneeName : null;
   const who = typed ? await pickAssignee(env, session, typed) : null;
   if (typeof who === 'string') return fail('VALIDATION', who, 422, { assigneeName: who });
+  if (kind?.direct_outsource && who && who.kind !== 'contractor') {
+    const msg = `${kind.name} goes straight to a contractor. Pick a contractor, or leave it empty for the office to arrange one.`;
+    return fail('VALIDATION', msg, 422, { assigneeName: msg });
+  }
   const vendor = who?.name ?? null;
   const state = approval ? 'waiting' : vendor ? 'assigned' : 'open';
 
@@ -245,13 +273,13 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     INSERT INTO maintenance_issues
       (id, unit_id${propertyId ? ', property_id' : ''}, reported_by, state, title, detail, sku_id, quoted_amount, owner_approval_required,
        blocks_unit, blocked_from, blocked_to, charge_to, category, urgency, source, source_task_id, vendor_name, assignee_kind,
-       reported_at, created_at, updated_at${withUser ? ', assignee_user_id' : ''}${listed ? ', technician_id' : ''}${cols ? ', job_type, severity, needs_parts, due_on' : ''}${billingCols ? ', contractor_amount' : ''})
-    VALUES (?, ?${propertyId ? ', ?' : ''}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${withUser ? ', ?' : ''}${listed ? ', ?' : ''}${cols ? ', ?, ?, ?, ?' : ''}${billingCols ? ', ?' : ''})`,
+       reported_at, created_at, updated_at${withUser ? ', assignee_user_id' : ''}${listed ? ', technician_id' : ''}${cols ? ', job_type, severity, needs_parts, due_on' : ''}${billingCols ? ', contractor_amount' : ''}${kind ? ', task_type_id' : ''})
+    VALUES (?, ?${propertyId ? ', ?' : ''}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${withUser ? ', ?' : ''}${listed ? ', ?' : ''}${cols ? ', ?, ?, ?, ?' : ''}${billingCols ? ', ?' : ''}${kind ? ', ?' : ''})`,
     id, unit?.id ?? null, ...(propertyId ? [propertyId] : []), session.userId, state, b.title.trim().slice(0, 160), b.detail ? String(b.detail).slice(0, 2000) : null, skuId,
     quoted, approval ? 1 : 0,
     b.blocksUnit ? 1 : 0, b.blocksUnit ? (b.blockedFrom ?? mytToday()) : null, b.blockedTo ?? null,
     chargeTo, category, urgency, source, sourceTaskId, vendor, who?.kind ?? null,
-    now, now, now, ...(withUser ? [userId] : []), ...(listed ? [who?.technicianId ?? null] : []), ...(cols ? [jobType, severity, b.needsParts ? 1 : 0, b.dueOn ?? null] : []), ...(billingCols ? [internal] : []));
+    now, now, now, ...(withUser ? [userId] : []), ...(listed ? [who?.technicianId ?? null] : []), ...(cols ? [jobType, severity, b.needsParts ? 1 : 0, b.dueOn ?? null] : []), ...(billingCols ? [internal] : []), ...(kind ? [kind.id] : []));
 
   if (lines.length) await writeLines(env, id, lines, session.userId);
   if (jobType === 'pass_key') {
@@ -266,11 +294,11 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     if (unit) overlaps = await staysOverlapping(env, unit.id, win.startsAt, win.endsAt);
   }
 
-  await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'maintenance.create', entityTable: 'maintenance_issues', entityId: id, after: { unitId: unit?.id ?? null, propertyId, title: b.title, category, urgency, jobType, severity, needsParts: !!b.needsParts, dueOn: b.dueOn ?? null, approvalByRule: approval && !asked, source, sourceTaskId, blocksUnit: !!b.blocksUnit, approval, skuId, quotedAmount: quoted, internalCost: internal, items: lines, assignee: vendor, window: win }, source: field ? 'field_app' : b.source ?? 'web' });
+  await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'maintenance.create', entityTable: 'maintenance_issues', entityId: id, after: { unitId: unit?.id ?? null, propertyId, title: b.title, category, urgency, jobType, severity, needsParts: !!b.needsParts, dueOn: b.dueOn ?? null, approvalByRule: approval && !asked, source, sourceTaskId, blocksUnit: !!b.blocksUnit, approval, skuId, quotedAmount: quoted, internalCost: internal, items: lines, assignee: vendor, window: win, ...(kind ? { taskTypeId: kind.id, taskType: kind.name } : {}) }, source: field ? 'field_app' : b.source ?? 'web' });
   await notify(env, {
     template: 'ops.damage_reported', recipient: 'operations@theconts.com', channel: 'in_app',
-    subject: b.blocksUnit ? 'Unit blocked' : urgency === 'urgent' ? 'Urgent repair reported' : 'Damage reported',
-    body: `${b.title} reported by ${session.fullName}.${b.blocksUnit ? ' The unit is now out of service.' : ''}`,
+    subject: b.blocksUnit ? 'Unit blocked' : kind ? (urgency === 'urgent' ? 'Urgent job added' : 'Job added') : urgency === 'urgent' ? 'Urgent repair reported' : 'Damage reported',
+    body: `${b.title} ${kind ? 'added' : 'reported'} by ${session.fullName}.${b.blocksUnit ? ' The unit is now out of service.' : ''}`,
     entityTable: 'maintenance_issues', entityId: id, urgent: !!b.blocksUnit || urgency === 'urgent',
   });
   await repairNotice(env, id, 'reported', session.userId);

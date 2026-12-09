@@ -1,6 +1,6 @@
 import { type Env, all, one, json, fail } from '../../../_lib/db';
 import { requireSession, isFieldRole } from '../../../_lib/auth';
-import { mineSql, hasAssigneeUser, UNASSIGNED_SQL, hasJobType, fieldVisibleSql } from '../../../_lib/maintenance';
+import { mineSql, hasAssigneeUser, pickableSql, hasJobKind, hasJobType, fieldVisibleSql } from '../../../_lib/maintenance';
 import { fieldRepairs } from '../../../_lib/fieldRepairs';
 import { usedBySql } from '../../../_lib/credentials';
 import { parkingFor } from '../../../_lib/unitPurpose';
@@ -16,7 +16,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
 
   const byId = await hasAssigneeUser(env);
   const flags = await one<{ mine: boolean; unassigned: boolean; reported: boolean; visible: boolean }>(env, `
-    SELECT ${fieldVisibleSql(await hasJobType(env))} AS visible, ${mineSql(byId)} AS mine, (${UNASSIGNED_SQL} AND m.state IN ('open','reopened')) AS unassigned, (m.reported_by IS NOT DISTINCT FROM ?) AS reported
+    SELECT ${fieldVisibleSql(await hasJobType(env))} AS visible, ${mineSql(byId)} AS mine, (${pickableSql(await hasJobKind(env))} AND m.state IN ('open','reopened')) AS unassigned, (m.reported_by IS NOT DISTINCT FROM ?) AS reported
     FROM maintenance_issues m WHERE m.id = ?`, ...(byId ? [session.userId, session.userId] : [session.userId]), session.userId, id);
   if (!flags) return fail('NOT_FOUND', 'That job no longer exists.', 404);
   const field = isFieldRole(session.role);

@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 
 const {
   TASK_CATEGORIES, TASK_CATEGORY_LABEL, TASK_FLAGS, FIRST_PRICE_FROM, priceOn, nextPrice, defaultPriceFrom, flagSummary, checkTaskType, checkTaskPrice,
+  CHECK_TARGETS, checkTaskJob,
 } = await import('./maintenanceTaskTypes.ts');
 
 const p = (effectiveFrom, deptCharge, techPay) => ({ effectiveFrom, deptCharge, techPay });
@@ -88,4 +89,35 @@ test('a dated price: a real date, amounts in whole sen, at least one of the two'
   assert.equal(checkTaskPrice({ effectiveFrom: '2026-11-01', deptCharge: -100 }).errors.deptCharge, 'Enter RM 0.00 or more.');
   assert.equal(checkTaskPrice({ effectiveFrom: '2026-11-01', techPay: 12.5 }).errors.techPay, 'Enter RM 0.00 or more.');
   assert.equal(checkTaskPrice(null).value, null);
+});
+
+// Step 2 of the task flow (migration 0461): the one Add screen adds a job from a kind on the list.
+const kind = (over = {}) => ({ id: 'mtt-x', code: null, name: 'Duplicate key', active: true, needsCheckTarget: false, needsFreeText: false, directOutsource: false, ...over });
+
+test('a job from the list takes the kind\'s name as its title and files as Other', () => {
+  assert.deepEqual(checkTaskJob(kind(), {}), { value: { title: 'Duplicate key', category: 'other' }, errors: {} });
+  assert.deepEqual(checkTaskJob(kind(), { title: 'something else', checkTarget: 'plumbing' }).value, { title: 'Duplicate key', category: 'other' },
+    'words and a target are ignored when the kind does not ask for them');
+});
+
+test('Check item asks what to check: a repair category, kept as the job\'s category and in its title', () => {
+  const check = kind({ code: 'check_item', name: 'Check item', needsCheckTarget: true });
+  assert.deepEqual([...CHECK_TARGETS], ['plumbing', 'electrical', 'aircon', 'furniture', 'appliance', 'other']);
+  assert.deepEqual(checkTaskJob(check, { checkTarget: 'aircon' }).value, { title: 'Check item: Aircon', category: 'aircon' });
+  assert.deepEqual(checkTaskJob(check, {}).errors, { checkTarget: 'Pick what to check.' });
+  assert.deepEqual(checkTaskJob(check, { checkTarget: 'roof' }).errors, { checkTarget: 'Pick what to check.' });
+});
+
+test('Other (type it) takes the office\'s words as the title, tidied', () => {
+  const other = kind({ code: 'other', name: 'Other (type it)', needsFreeText: true });
+  assert.deepEqual(checkTaskJob(other, { title: '  Collect   parcel from guard house ' }).value, { title: 'Collect parcel from guard house', category: 'other' });
+  assert.deepEqual(checkTaskJob(other, { title: '   ' }).errors, { title: 'Say what the job is.' });
+  assert.match(checkTaskJob(other, { title: 'x'.repeat(161) }).errors.title, /160 characters/);
+});
+
+test('no kind, a retired kind or Pass key cannot add a job from the list', () => {
+  assert.deepEqual(checkTaskJob(null, {}).errors, { taskTypeId: 'Pick a job from the job list.' });
+  assert.match(checkTaskJob(kind({ active: false }), {}).errors.taskTypeId, /Duplicate key is retired/);
+  assert.match(checkTaskJob(kind({ code: 'pass_key', name: 'Pass key' }), {}).errors.taskTypeId, /its own form/);
+  assert.equal(checkTaskJob(kind({ active: false }), {}).value, null);
 });

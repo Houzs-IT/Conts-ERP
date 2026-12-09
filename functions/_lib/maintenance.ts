@@ -110,6 +110,15 @@ export async function isAssignee(env: Env, id: string, userId: string): Promise<
 /** A job nobody has: no technician or contractor named and no account linked. Only these can be picked up on the phone. */
 export const UNASSIGNED_SQL = "(m.vendor_name IS NULL OR trim(m.vendor_name) = '')";
 
+/** Migration 0461: a job keeps its kind on Maintenance > Job list (maintenance_issues.task_type_id). */
+export const hasJobKind = (env: Env) => hasColumn(env, 'maintenance_issues', 'task_type_id');
+
+/** SQL true for a job the technicians may pick up: nobody named, and not of a kind sent straight to a contractor (Pest
+ *  control), which stays with the office until a contractor is named. `withKinds`: hasJobKind. */
+export const pickableSql = (withKinds: boolean): string => withKinds
+  ? `(${UNASSIGNED_SQL} AND NOT EXISTS (SELECT 1 FROM maintenance_task_types tt WHERE tt.id = m.task_type_id AND tt.direct_outsource = 1))`
+  : UNASSIGNED_SQL;
+
 /** SQL true when the unit (column `unitCol`) has no open job blocking it: only then may anything put it back on sale
  *  or mark it cleaning, else a closed second job or a finished clean would sell a unit still under repair. */
 export const noOpenBlockerSql = (unitCol: string) =>

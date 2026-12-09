@@ -212,23 +212,27 @@ export const CATEGORY: Record<string, string> = { plumbing: 'Plumbing', electric
 
 interface CatalogItem { id: string; code: string; name: string; category: string; active: boolean; defaultPrice?: number | null; internalCost?: number | null }
 const FIELD = ['housekeeper', 'technician'];
-const IN_BUILDING = { id: 'others', label: 'Others (not in a unit)' } as const;
+export const IN_BUILDING = { id: 'others', label: 'Others (not in a unit)' } as const;
 
 /** The one maintenance job form (owner, Oct 2026). "Add maintenance job" on Maintenance and "Report damage" from a
  *  clean are the same form and send the same fields; from a clean the unit is filled in and locked, and the job is
  *  linked to the cleaning task. The office also picks the catalog item (or Other), who does it and a first repair
  *  window here (request M6); the quote and who pays are decided in the job. Cleaners and technicians see the problem
  *  fields only. */
-export function MaintenanceJobForm({ unit, units, taskId, onClose, onDone }: {
+export function MaintenanceJobForm({ unit, units, unitId: firstUnitId, building: firstBuilding, taskId, onClose, onDone, onPassKey }: {
   /** Fixed unit (from a clean or a unit page). Leave out to pick one. */
   unit?: { id: string; label: string };
   /** Units to pick from when `unit` is not given. */
   units?: RosterUnit[];
+  /** The unit (or Others and its building) already picked, when Add maintenance job hands over to this form. */
+  unitId?: string; building?: string;
   taskId?: string; onClose: () => void; onDone: (id: string) => void;
+  /** Opens the Pass key form instead: offered when this form stands in for Add maintenance job (pages/MaintenanceAddJob). */
+  onPassKey?: () => void;
 }) {
   const { user } = useSession();
   const office = !!user && !FIELD.includes(user.role) && user.role !== 'owner';
-  const [f, setF] = useState({ unitId: unit?.id ?? '', building: '', skuId: '', title: '', category: '', jobType: 'normal' as 'normal' | 'urgent', severity: 'minor' as 'minor' | 'major', dueOn: '', needsParts: false, detail: '', assignee: '', from: '', to: '', windowNote: '',
+  const [f, setF] = useState({ unitId: unit?.id ?? firstUnitId ?? '', building: firstBuilding ?? '', skuId: '', title: '', category: '', jobType: 'normal' as 'normal' | 'urgent', severity: 'minor' as 'minor' | 'major', dueOn: '', needsParts: false, detail: '', assignee: '', from: '', to: '', windowNote: '',
     /* Who pays, chosen by the office when the job is added (chew, 21 Nov 2026); the field app never sees it. */
     chargeTo: 'owner' as 'owner' | 'the_conts' | 'guest_deposit' });
   const [lines, setLines] = useState<DraftLine[]>([]);
@@ -311,6 +315,7 @@ export function MaintenanceJobForm({ unit, units, taskId, onClose, onDone }: {
   return (
     <OpsModal title={label} eyebrow="Maintenance" size="md" sub={unit ? `${unit.label}. Opens a Maintenance job on this unit.` : office ? 'The unit, the problem and, if known, who fixes it and when. Who pays can be changed in the job later; the quote is set there.' : 'Pick the unit and say what is wrong.'}
       onClose={onClose} busy={busy}
+      footNote={onPassKey && <span>A key hand-over or collection? <button type="button" className="text-accent cursor-pointer font-medium" disabled={busy} onClick={onPassKey}>Add a Pass key job</button></span>}
       footer={<><Button size="sm" variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button><Button size="sm" variant="primary" loading={busy} onClick={() => void submit()}>{label}</Button></>}>
       {!unit && (
         <FormRow label="Unit" error={error.unitId} hint={inBuilding ? 'A job in the lobby, lift or corridor. The Conts pays, no owner is charged.' : 'Grouped by building. Type the building or the unit, e.g. agile 13a. Others for a spot outside the units.'}>
@@ -424,8 +429,10 @@ const PASS_KEY_ACTION = { hand_over: 'Hand over', collect: 'Collect' } as const;
 type PassKeyAction = keyof typeof PASS_KEY_ACTION;
 const PHONE_INPUT = cx(INPUT, 'max-md:h-11 max-md:text-[16px]');
 
-export function PassKeyJobForm({ units, onClose, onDone }: { units: RosterUnit[]; onClose: () => void; onDone: (id: string) => void }) {
-  const [form, setForm] = useState({ unitId: '', action: 'hand_over' as PassKeyAction, startsAt: `${mytDay(0)}T15:00`, guestName: '', assignee: '', note: '', urgentByHand: false });
+/** One key hand-over or collection. Opened from Add maintenance job's Pass key (step 2 of the task flow), with the unit
+ *  picked there (`unitId`) and Back to the other jobs (`onBack`). */
+export function PassKeyJobForm({ units, unitId: firstUnitId, onBack, onClose, onDone }: { units: RosterUnit[]; unitId?: string; onBack?: () => void; onClose: () => void; onDone: (id: string) => void }) {
+  const [form, setForm] = useState({ unitId: firstUnitId ?? '', action: 'hand_over' as PassKeyAction, startsAt: `${mytDay(0)}T15:00`, guestName: '', assignee: '', note: '', urgentByHand: false });
   const [isBusy, setIsBusy] = useState(false);
   const [error, setError] = useState<{ unitId?: string; startsAt?: string; form?: string }>({});
   const techs = useTechnicians();
@@ -456,7 +463,7 @@ export function PassKeyJobForm({ units, onClose, onDone }: { units: RosterUnit[]
 
   return (
     <OpsModal title="Add pass key job" eyebrow="Maintenance" size="md" sub="One key hand-over or collection on one unit." onClose={onClose} busy={isBusy}
-      footer={<><Button size="sm" variant="secondary" onClick={onClose} disabled={isBusy}>Cancel</Button><Button size="sm" variant="primary" loading={isBusy} onClick={() => void submit()}>Add pass key job</Button></>}>
+      footer={<><Button size="sm" variant="secondary" onClick={onBack ?? onClose} disabled={isBusy}>{onBack ? 'Back' : 'Cancel'}</Button><Button size="sm" variant="primary" loading={isBusy} onClick={() => void submit()}>Add pass key job</Button></>}>
       <FormRow label="Unit" error={error.unitId} hint="Type the building or the unit, e.g. agile 13a.">
         <UnitPicker units={units} value={form.unitId} error={error.unitId} onChange={unitId => { update({ unitId }); setError(current => ({ ...current, unitId: undefined })); }} />
       </FormRow>
