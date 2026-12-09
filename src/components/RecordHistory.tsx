@@ -10,6 +10,7 @@ import { CATEGORY as REPAIR_CATEGORY } from './ops/OpsUi';
 import { PAYER_LABEL, CATEGORY_LABEL, MODEL, typeOf, codeName, type ContractType } from '../lib/revenueModel';
 import { useContractTypes } from '../lib/useContractTypes';
 import { statusLabel, type StatusEntity } from '../lib/status';
+import { TASK_CATEGORY_LABEL, TASK_FLAG_LABEL, isTaskCategory } from '../lib/maintenanceTaskTypes';
 import { CloseButton } from './CloseButton';
 import { useMedia } from '../lib/useMedia';
 
@@ -59,6 +60,8 @@ const ACTION: Record<string, string> = {
   'maintenance.window_add': 'planned a visit', 'maintenance.window_remove': 'removed a visit', 'maintenance.photo': 'added a photo', 'maintenance.document': 'added a document',
   'maintenance.exchange': 'swapped a part', 'maintenance.block_released': 'gave the blocked nights back',
   'maintenance.support': 'asked the office for support', 'maintenance.support_given': 'cleared the support request',
+  'maintenance.job_list.add': 'added this job to the job list', 'maintenance.job_list.update': 'edited the job', 'maintenance.job_list.retire': 'retired the job',
+  'maintenance.job_list.price': 'set the prices', 'maintenance.job_list.price_remove': 'took away a dated price',
   'user.invite': 'invited this person', 'user.update': 'edited the account', 'user.reset_link': 'made a password reset link', 'user.resend_invite': 'resent the invitation',
   'user.permission_change': 'changed permissions', 'user.category_access_change': 'changed the product categories they can see', 'department.category_access_change': 'changed the product categories this department can see', 'user.view_as': 'viewed the system as this person',
   'account.password_changed': 'changed the password', 'account.password_reset_completed': 'reset the password',
@@ -95,6 +98,10 @@ const FIELD: Record<string, [string, Kind?]> = {
   rent: ['Rent', 'money'], guarantee: ['Monthly minimum', 'money'], yearlyGuarantee: ['Yearly minimum', 'money'], tenantName: ['Tenant'],
   endsOn: ['Ends on', 'date'], notRenewed: ['Not renewed', 'bool'], agreement: ['Agreement'],
   countryCode: ['Nationality'], idType: ['ID type'], idNumber: ['ID number'], dateOfBirth: ['Date of birth'], language: ['Language'],
+  // A kind of job on the maintenance job list (migration 0459).
+  name: ['Name'], deptCharge: ['Department charge', 'money'], techPay: ['Technician pay', 'money'], effectiveFrom: ['From', 'date'],
+  asksOutsource: [TASK_FLAG_LABEL.asksOutsource, 'bool'], needsCheckTarget: [TASK_FLAG_LABEL.needsCheckTarget, 'bool'], needsFreeText: [TASK_FLAG_LABEL.needsFreeText, 'bool'],
+  directOutsource: [TASK_FLAG_LABEL.directOutsource, 'bool'], withHelper: [TASK_FLAG_LABEL.withHelper, 'bool'], sortOrder: ['Place in the list'], active: ['Active', 'bool'],
 };
 const ID_TYPE: Record<string, string> = { mykad: 'MyKad', passport: 'Passport', other: 'Other ID' };
 const countryLabel = (code: string) => { try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(code) ?? code; } catch { return code; } };
@@ -120,6 +127,7 @@ function known(k: string, v: string, table: string, types: readonly ContractType
   if (table === 'tasks' && k === 'kind' && CLEAN_KIND[v]) return CLEAN_KIND[v];
   if (table === 'tasks' && (k === 'state' || k === 'status') && v === 'resolved') return 'Done';
   if (k === 'chargeTo') return PAYER_LABEL[v] ?? null;
+  if (k === 'category' && table === 'maintenance_task_types') return isTaskCategory(v) ? TASK_CATEGORY_LABEL[v] : null;
   if (k === 'category') return (table === 'expenses' ? CATEGORY_LABEL[v] : REPAIR_CATEGORY[v] ?? CATEGORY_LABEL[v]) ?? null;
   if (k === 'assigneeKind') return ASSIGNEE_KIND[v] ?? null;
   if (k === 'model' || k === 'revenueModel') return MODEL[v as keyof typeof MODEL]?.label ?? null;
