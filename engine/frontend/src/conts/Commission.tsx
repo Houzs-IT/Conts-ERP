@@ -496,8 +496,10 @@ function OrderButton({ soDocNo, onOpen }: { soDocNo: string; onOpen: (soDocNo: s
   return <button type="button" className="font-semibold text-primary hover:underline" onClick={() => onOpen(soDocNo)} style={{ ...plainButton, whiteSpace: "nowrap" }}>{soDocNo}</button>;
 }
 
-function ClaimTable({ orders, showSalesperson, roleOf, picked, onPick, onOpen }: {
-  orders: Claim[]; showSalesperson: boolean; roleOf?: (claim: Claim) => string; picked: Record<string, boolean>; onPick: (orders: Claim[], isTicked: boolean) => void; onOpen: (soDocNo: string) => void;
+type ClaimGroup = { label: string; orders: Claim[]; isTeam: boolean };
+
+function ClaimTable({ orders, showSalesperson, groups, picked, onPick, onOpen }: {
+  orders: Claim[]; showSalesperson: boolean; groups?: ClaimGroup[]; picked: Record<string, boolean>; onPick: (orders: Claim[], isTicked: boolean) => void; onOpen: (soDocNo: string) => void;
 }) {
   const isEveryTicked = orders.every((c) => picked[c.key]);
   return (
@@ -510,36 +512,45 @@ function ClaimTable({ orders, showSalesperson, roleOf, picked, onPick, onOpen }:
           <th className="bg-surface" style={{ ...panelHead, textAlign: "left" }}>Order</th>
           <th className="bg-surface hidden sm:table-cell" style={{ ...panelHead, textAlign: "left" }}>Project</th>
           {showSalesperson && <th className="bg-surface hidden sm:table-cell" style={{ ...panelHead, textAlign: "left" }}>Salesperson</th>}
-          {roleOf && <th className="bg-surface hidden sm:table-cell" style={{ ...panelHead, textAlign: "left" }}>As</th>}
           <th className="bg-surface" style={panelHead}>Released</th>
           <th className="bg-surface hidden sm:table-cell" style={panelHead}>Total comm</th>
           <th className="bg-surface hidden sm:table-cell" style={panelHead}>Paid before</th>
           <th className="bg-surface" style={panelHead}>Claim now</th>
         </tr></thead>
         <tbody>
-          {orders.map((c) => {
-            const projectName = c.row.projectName || c.row.customerName;
-            return (
-              <tr key={c.key} style={{ borderTop: "1px solid var(--border)", background: picked[c.key] ? "var(--c-success-bg)" : undefined }}>
-                <td style={{ width: 44 }}>
-                  <label style={tickArea}><input type="checkbox" aria-label={`Pay ${c.row.soDocNo}`} checked={!!picked[c.key]} onChange={(e) => onPick([c], e.target.checked)} /></label>
-                </td>
-                <td style={panelCell}>
-                  <OrderButton soDocNo={c.row.soDocNo} onOpen={onOpen} />
-                  <div className="sm:hidden" style={{ color: MUTED, fontSize: "var(--fs-12, 12px)" }}>{roleOf ? `${projectName} · ${roleOf(c)}` : projectName}</div>
-                </td>
-                <td className="hidden sm:table-cell" style={panelCell}>{projectName}</td>
-                {showSalesperson && <td className="hidden sm:table-cell" style={panelCell}>{c.row.salespersonName ?? <span style={{ color: MUTED }}>None</span>}</td>}
-                {roleOf && <td className="hidden sm:table-cell" style={{ ...panelCell, color: MUTED }}>{roleOf(c)}</td>}
-                <td style={{ ...panelCell, textAlign: "right" }}>
-                  <Badge tone={c.row.releasedBp < 10_000 ? "warning" : "success"} size="sm" caseless>{pctText(c.row.releasedBp)}</Badge>
-                </td>
-                <td className="hidden sm:table-cell" style={panelMoney}>{rm(c.share.totalSen)}</td>
-                <td className="hidden sm:table-cell" style={{ ...panelMoney, color: c.share.paidSen > 0 ? undefined : MUTED }}>{rm(c.share.paidSen)}</td>
-                <td style={{ ...panelMoney, fontWeight: 600 }}>{rm(c.share.claimableSen)}</td>
-              </tr>
-            );
-          })}
+          {(groups ?? [{ label: "", orders, isTeam: false }]).filter((group) => group.orders.length > 0).map((group) => (
+            <Fragment key={group.label || "orders"}>
+              {group.label && (
+                <tr style={{ borderTop: "1px solid var(--border)", background: "var(--bg-subtle, var(--surface-2))", fontWeight: 600 }}>
+                  <td colSpan={showSalesperson ? 7 : 6} style={{ ...panelCell, height: 36 }}>{group.label} <span style={{ color: MUTED, fontWeight: 400 }}>({group.orders.length})</span></td>
+                  <td style={panelMoney}>{rm(claimSum(group.orders))}</td>
+                </tr>
+              )}
+              {group.orders.map((c) => {
+                const projectName = c.row.projectName || c.row.customerName;
+                const salespersonNote = group.isTeam && !showSalesperson ? ` · ${c.row.salespersonName ?? "team"}` : "";
+                return (
+                  <tr key={c.key} style={{ borderTop: "1px solid var(--border)", background: picked[c.key] ? "var(--c-success-bg)" : undefined }}>
+                    <td style={{ width: 44 }}>
+                      <label style={tickArea}><input type="checkbox" aria-label={`Pay ${c.row.soDocNo}`} checked={!!picked[c.key]} onChange={(e) => onPick([c], e.target.checked)} /></label>
+                    </td>
+                    <td style={panelCell}>
+                      <OrderButton soDocNo={c.row.soDocNo} onOpen={onOpen} />
+                      <div className="sm:hidden" style={{ color: MUTED, fontSize: "var(--fs-12, 12px)" }}>{projectName}{salespersonNote}</div>
+                    </td>
+                    <td className="hidden sm:table-cell" style={panelCell}>{projectName}{salespersonNote && <span style={{ color: MUTED }}>{salespersonNote}</span>}</td>
+                    {showSalesperson && <td className="hidden sm:table-cell" style={panelCell}>{c.row.salespersonName ?? <span style={{ color: MUTED }}>None</span>}</td>}
+                    <td style={{ ...panelCell, textAlign: "right" }}>
+                      <Badge tone={c.row.releasedBp < 10_000 ? "warning" : "success"} size="sm" caseless>{pctText(c.row.releasedBp)}</Badge>
+                    </td>
+                    <td className="hidden sm:table-cell" style={panelMoney}>{rm(c.share.totalSen)}</td>
+                    <td className="hidden sm:table-cell" style={{ ...panelMoney, color: c.share.paidSen > 0 ? undefined : MUTED }}>{rm(c.share.paidSen)}</td>
+                    <td style={{ ...panelMoney, fontWeight: 600 }}>{rm(c.share.claimableSen)}</td>
+                  </tr>
+                );
+              })}
+            </Fragment>
+          ))}
         </tbody>
       </table>
     </div>
@@ -579,7 +590,10 @@ function PersonPayoutPanel({ person, monthName, picked, onPick, paidOn, onPaidOn
 }) {
   const [view, setView] = useState<PayoutView>("all");
   const both = [...person.own, ...person.team];
-  const roleOf = (claim: Claim): string => (person.own.includes(claim) ? "Own sale" : `Manager · ${claim.row.salespersonName ?? "team"}`);
+  const groups: ClaimGroup[] = [
+    { label: "Own sales", orders: person.own, isTeam: false },
+    { label: "Team orders, as manager", orders: person.team, isTeam: true },
+  ];
   const ticked = both.filter((c) => picked[c.key]);
   const shownOrders = view === "own" ? person.own : person.team;
   return (
@@ -595,7 +609,7 @@ function PersonPayoutPanel({ person, monthName, picked, onPick, paidOn, onPaidOn
       {view === "all" ? (
         <>
           {both.length === 0 ? <div style={{ color: MUTED }}>Nothing waiting.</div>
-            : <ClaimTable orders={both} showSalesperson={false} roleOf={roleOf} picked={picked} onPick={onPick} onOpen={onOpen} />}
+            : <ClaimTable orders={both} showSalesperson={false} groups={groups} picked={picked} onPick={onPick} onOpen={onOpen} />}
           <div style={{ fontWeight: 700 }}>Paid in {monthName}: RM {rm(paidSum(person.paid))}</div>
           <PaidTable payouts={person.paid} projectOf={projectOf} onOpen={onOpen} />
         </>
