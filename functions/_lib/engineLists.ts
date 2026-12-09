@@ -75,6 +75,7 @@ export async function respondWithEngineList<Shaped>(request: Request, env: Env, 
   const status = (url.searchParams.get('status') ?? '').trim();
   const engineQuery = /^[A-Z_]{1,40}$/.test(status) ? `?status=${status}` : '';
   const read = await readEngineRows(env, session, `${list.enginePath}${engineQuery}`, list.rowsKey);
+  if (!read.ok && read.status === 501) return json({ generatedAt: nowIso(), source: 'none', data: [] });
   if (!read.ok) return fail(read.status === 403 ? 'FORBIDDEN' : read.status === 501 ? 'NOT_CONFIGURED' : 'ENGINE_UNREACHABLE', read.message, read.status);
   const shapedRows = filterShaped(list, read.rows.map(list.shape), url.searchParams.get('search') ?? '', (url.searchParams.get('supplierId') ?? '').trim());
   return json({ generatedAt: nowIso(), source: 'engine', data: shapedRows });
