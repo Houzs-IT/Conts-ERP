@@ -123,7 +123,7 @@ check('the report: one tracker for the pair, on A, for A + B (earned 4,000.00, r
 // Finance's C-12-10 (A+B): the pair is one unit on the owner's report, both halves added together, named A+B.
 const pairUnit = rep[PA];
 check('the report: the pair is one unit, A+B, B not apart', !rep[PB] && JSON.stringify(pairUnit?.unitIds) === JSON.stringify([PA, PB])
-  && /(A+B)$/.test(pairUnit?.code ?? '') && /^PD26-.*(A+B)$/.test(pairUnit?.grr?.refNo ?? '') && pairUnit?.topUp === 250000
+  && (pairUnit?.code ?? "").endsWith("(A+B)") && (pairUnit?.grr?.refNo ?? "").startsWith("PD26-") && (pairUnit?.grr?.refNo ?? "").endsWith("(A+B)") && pairUnit?.topUp === 250000
   && pairUnit?.payoutBeforeAdjustments === Number(n[PA]?.payout_before_adjustments) + Number(n[PB]?.payout_before_adjustments ?? 0),
   JSON.stringify(pairUnit && { ids: pairUnit.unitIds, code: pairUnit.code, ref: pairUnit.grr?.refNo, topUp: pairUnit.topUp, payout: pairUnit.payoutBeforeAdjustments }));
 r = await call('GET', `/api/statements/${nov.id}/report?unit=${PB}`);
