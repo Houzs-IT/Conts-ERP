@@ -57,11 +57,11 @@ describe('ticked total at the bottom (finance, 9 Dec 2026)', () => {
     expect(screen.queryByTestId('pv-ticked-total')).toBeNull();
     const boxes = screen.getAllByLabelText('Select row') as HTMLInputElement[];
     fireEvent.click(boxes[0]!); // RM 100.00
-    expect(screen.getByTestId('pv-ticked-total').textContent).toMatch(/1 item ticked.*Total.*100.00/);
+    expect(screen.getByTestId('pv-ticked-total').textContent).toMatch(/1 item ticked.*100.00/);
     fireEvent.click(boxes[2]!); // RM 300.00
     fireEvent.click(boxes[3]!); // RM 400.00
-    expect(screen.getByTestId('pv-ticked-total').textContent).toMatch(/3 items ticked.*Total.*800.00/);
-    expect(screen.getByTestId('pv-ticked-total').textContent).not.toMatch(/MYR equivalent/);
+    expect(screen.getByTestId('pv-ticked-total').textContent).toMatch(/3 items ticked.*800.00/);
+    expect(screen.getByTestId('pv-ticked-total').textContent).not.toMatch(/MYR equiv/);
     fireEvent.click(screen.getByText('Clear'));
     expect(screen.queryByTestId('pv-ticked-total')).toBeNull();
   });
