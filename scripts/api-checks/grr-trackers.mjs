@@ -30,6 +30,7 @@ const dropAll = async () => {
   await db(`DELETE FROM statement_lines WHERE statement_id IN (SELECT id FROM owner_statements WHERE owner_id = $1)`, OWNER);
   await db(`DELETE FROM statement_units WHERE statement_id IN (SELECT id FROM owner_statements WHERE owner_id = $1)`, OWNER);
   await db(`DELETE FROM owner_statements WHERE owner_id = $1`, OWNER);
+  await db(`DELETE FROM owner_adjustments WHERE owner_id = $1`, OWNER);
   for (const table of ['owner_report_locks', 'expenses', 'reservations']) await db(`DELETE FROM ${table} WHERE unit_id IN (${ofOwner})`, OWNER);
   await db(`UPDATE units SET contract_id = NULL WHERE owner_id = $1`, OWNER);
   await db(`DELETE FROM owner_contracts WHERE owner_id = $1`, OWNER);
