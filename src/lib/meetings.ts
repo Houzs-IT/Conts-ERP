@@ -250,14 +250,12 @@ export function layoutDay<T extends { start: number; end: number }>(items: T[]):
   return out;
 }
 
-export const STATUS_TONE = {
-  live: "bg-success-bg text-success",
-  ended: "bg-muted text-ink-2",
-  scheduled: "bg-primary-soft text-primary-ink",
-} satisfies Record<Meeting["status"], string>;
+export const STATUS_BADGE_TONE = { live: "success", ended: "neutral", scheduled: "info" } as const satisfies Record<Meeting["status"], string>;
 
 export type ColorBy = "room" | "company" | "me";
 // Companies reuse these in order (orange first, so Houzs green and the next company differ).
+export const INVITED_COLOR = "#039be5";
+export const OTHERS_COLOR = "#9aa0a6";
 export const ROOM_COLORS = ["#0b8043", "#3f51b5", "#f4511e", "#8e24aa", "#039be5", "#d81b60", "#616161", "#e67c00"];
 const COMPANY_COLORS = [0, 7, 3, 1, 5, 4, 6].map((i) => ROOM_COLORS[i]);
 export function companyColor(company: string, companies: string[]): string {
@@ -266,7 +264,7 @@ export function companyColor(company: string, companies: string[]): string {
 }
 export function meetingColor(meeting: Meeting, by: ColorBy, me: string, rooms: Room[], people: Map<string, Person>, companies: string[]): string {
   if (by === "company") return meeting.guest ? "#616161" : companyColor(people.get(meeting.organizer)?.company ?? "", companies);
-  if (by === "me") return meeting.organizer === me || meeting.bookedBy === me ? "var(--meet-mine)" : peopleOf(meeting).includes(me) ? "#039be5" : "#9aa0a6";
+  if (by === "me") return meeting.organizer === me || meeting.bookedBy === me ? "var(--meet-mine)" : peopleOf(meeting).includes(me) ? INVITED_COLOR : OTHERS_COLOR;
   return rooms.find((room) => room.id === meeting.roomId)?.color ?? "#616161";
 }
 

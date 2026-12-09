@@ -2,11 +2,12 @@ import { useState } from "react";
 import { X } from "lucide-react";
 import { RemovableChip, cn } from "./kit";
 import {
-  DAY_NAMES, ROOM_COLORS, STATUS_TONE, addDays, daysLabel, floorLabel, fmtDay, fmtDayLong, fmtMinutes, fmtTime, guestLinkUrl, isoDay, ms, occupancy, personName, startOfDay, startOfWeek,
+  DAY_NAMES, ROOM_COLORS, STATUS_BADGE_TONE, addDays, daysLabel, floorLabel, fmtDay, fmtDayLong, fmtMinutes, fmtTime, guestLinkUrl, isoDay, ms, occupancy, personName, startOfDay, startOfWeek,
   type Closure, type GuestLink, type Meeting, type Notice, type Person, type Room,
 } from "../../lib/meetings";
 import { BTN, CONTROL, LABEL, PRI, Veil, chip, copyText } from "./MeetingsDialogs";
 import { DateField, NumberInput } from "./kit";
+import { StatusBadge } from "../../components/StatusBadge";
 
 const EQUIPMENT = ["TV", "Video call", "Whiteboard", "Projector", "Speakerphone"];
 const CARD = "overflow-hidden rounded-2xl border border-line bg-card";
@@ -34,9 +35,7 @@ export function MyMeetings({ meetings, notices, rooms, people, me, now, onOpen, 
               <button type="button" onClick={() => onOpen(meeting)} className={cn("grid w-full grid-cols-[70px_minmax(0,1fr)_auto] items-center gap-3 border-t border-line/60 px-4 py-3 text-left", meeting.status === "ended" && "opacity-60")}>
                 <span className="tabular-nums"><b className="block text-heading">{fmtTime(ms(meeting.start))}</b><span className="text-meta text-muted-ink">{fmtTime(ms(meeting.end))}</span></span>
                 <span className="min-w-0"><b>{meeting.title}</b><br /><span className="text-copy text-ink-2">{room ? room.name : "No room"} · {mine ? "You organise" : `By ${personName(meeting.organizer, people)}`}{meeting.video.url ? " · video" : ""}</span></span>
-                <span className={cn("whitespace-nowrap rounded-full px-2 py-0.5 text-caption font-semibold", meeting.status === "scheduled" && !mine ? "bg-muted text-ink" : STATUS_TONE[meeting.status])}>
-                  {statusLabel[meeting.status]}
-                </span>
+                <StatusBadge size="sm" tone={meeting.status === "scheduled" && !mine ? "neutral" : STATUS_BADGE_TONE[meeting.status]} label={statusLabel[meeting.status]} />
               </button>
             </div>
           );
@@ -88,12 +87,12 @@ export function RoomsPage({ rooms, meetings, now, canManage, onEdit, onAdd, onBo
                       <div className="flex-1"><div className="text-title font-bold">{room.name}</div><div className="text-copy text-ink-2">{floorLabel(room.floor) || "No floor set"}</div></div>
                       <div className="text-right"><div className="text-title font-bold leading-none">{room.seats}</div><div className="text-caption text-muted-ink">seats</div></div>
                     </div>
-                    {room.closures.filter((closure) => closure.to >= isoDay(now)).map((closure, i) => <span key={i} className="self-start rounded-full bg-warning-bg px-2 py-0.5 text-caption font-semibold text-warning">Closed {closure.from === closure.to ? closure.from : `${closure.from} to ${closure.to}`}{closure.reason ? ` · ${closure.reason}` : ""}</span>)}
+                    {room.closures.filter((closure) => closure.to >= isoDay(now)).map((closure, i) => <StatusBadge key={i} size="sm" tone="warning" className="self-start" label={`Closed ${closure.from === closure.to ? closure.from : `${closure.from} to ${closure.to}`}${closure.reason ? ` · ${closure.reason}` : ""}`} />)}
                     <div className="flex flex-wrap gap-1.5">{room.equipment.length ? room.equipment.map((equipmentName) => <span key={equipmentName} className="rounded-full bg-muted px-2 py-0.5 text-caption font-semibold">{equipmentName}</span>) : <span className="text-meta text-muted-ink">No equipment</span>}</div>
                     <div className="text-copy">
-                      {!room.active ? <span className="rounded-full bg-muted px-2 py-0.5 text-caption font-semibold">Closed for booking</span>
-                        : liveMeeting ? <><span className="rounded-full bg-primary-soft px-2 py-0.5 text-caption font-semibold text-primary-ink">In use</span> until {fmtTime(ms(liveMeeting.end))}</>
-                        : <><span className="rounded-full bg-success-bg px-2 py-0.5 text-caption font-semibold text-success">Free now</span>{next ? ` next ${fmtTime(ms(next.start))}` : " rest of today"}</>}
+                      {!room.active ? <StatusBadge size="sm" tone="neutral" label="Closed for booking" />
+                        : liveMeeting ? <><StatusBadge size="sm" tone="info" label="In use" /> until {fmtTime(ms(liveMeeting.end))}</>
+                        : <><StatusBadge size="sm" tone="success" label="Free now" />{next ? ` next ${fmtTime(ms(next.start))}` : " rest of today"}</>}
                     </div>
                     <div>
                       <div className="relative h-4 overflow-hidden rounded bg-muted">{todays.map((meeting) => <div key={meeting.id} title={meeting.title} className="absolute inset-y-0 opacity-85" style={{ left: `${percentOfDay(ms(meeting.start))}%`, width: `${Math.max(1, percentOfDay(ms(meeting.end)) - percentOfDay(ms(meeting.start)))}%`, background: room.color }} />)}</div>
@@ -160,7 +159,7 @@ export function RoomDialog({ initial, locations, futureBookings, saving, error, 
         <div className={LABEL}>Closed dates (repairs, events, holidays)
           {roomDraft.closures.map((closure, i) => (
             <div key={i} className="flex items-center gap-2 font-normal normal-case tracking-normal text-ink">
-              <span className="rounded-full bg-warning-bg px-2 py-0.5 text-caption font-semibold text-warning">{closure.from === closure.to ? closure.from : `${closure.from} to ${closure.to}`}</span>{closure.reason}
+              <StatusBadge size="sm" tone="warning" label={closure.from === closure.to ? closure.from : `${closure.from} to ${closure.to}`} />{closure.reason}
               <button type="button" aria-label="Remove closed dates" className="tap inline-flex items-center justify-center rounded-full p-1 hover:bg-muted" onClick={() => setRoomDraft({ ...roomDraft, closures: roomDraft.closures.filter((_, j) => j !== i) })}><X size={14} /></button>
             </div>
           ))}
@@ -212,7 +211,7 @@ export function LinksPage({ links, error, hasMore, isLoadingMore, onRetry, onLoa
                   <td className="px-3 py-2.5">{link.hosts.length ? link.hosts.map((h) => personName(h, people)).join(", ") : <span className="text-muted-ink">Nobody</span>}</td>
                   <td className="whitespace-nowrap px-3 py-2.5">{link.days.length === 7 && link.from === 0 && link.to === 24 ? "Room opening hours" : `${daysLabel(link.days)}, ${link.from}:00 - ${link.to}:00`}<br /><span className="text-meta text-muted-ink">{link.until ? `until ${link.until}` : "no end date"}</span></td>
                   <td className="px-3 py-2.5">{link.booked}</td>
-                  <td className="px-3 py-2.5"><span className={cn("rounded-full px-2 py-0.5 text-caption font-semibold", link.active ? "bg-success-bg text-success" : "bg-muted")}>{link.active ? "Active" : "Off"}</span></td>
+                  <td className="px-3 py-2.5"><StatusBadge size="sm" tone={link.active ? "success" : "neutral"} label={link.active ? "Active" : "Off"} /></td>
                   <td className="whitespace-nowrap px-3 py-2.5">
                     <button type="button" className={cn(BTN, "h-8")} onClick={async () => flash((await copyText(url)) ? "Link copied" : "Copy is blocked here. Select the link text instead.")}>Copy</button>{" "}
                     <a className={cn(BTN, "h-8 no-underline")} href={url} target="_blank" rel="noopener noreferrer">Open</a>{" "}

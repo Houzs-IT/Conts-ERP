@@ -120,7 +120,7 @@ export function Meetings({ erpName = "Houzs ERP", embedded = false }: { erpName?
   );
 
   return (
-    <div className={cn("flex flex-col lg:min-h-0", !embedded && "lg:h-full")} style={{ "--meet-mine": "rgb(var(--primary))", ...(embedded && { height: "100%" }) } as CSSProperties}>
+    <div className={cn("flex flex-col lg:min-h-0", !embedded && "lg:h-full")} style={{ "--meet-mine": "var(--color-primary)", ...(embedded && { height: "100%" }) } as CSSProperties}>
       <div className={cn("px-4 sm:px-6", embedded ? "pt-1" : "pt-4")}>
         {!embedded && <h1 className="text-title font-bold text-ink">Meetings</h1>}
         {!embedded && <p className="mb-2 hidden text-copy text-ink-2 sm:block">Meeting rooms shared by every company. Book anyone from any company; they see it in their own ERP.</p>}

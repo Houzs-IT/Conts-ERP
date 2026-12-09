@@ -133,8 +133,8 @@ export function TimeGrid(props: CalProps & {
                   </div>
                 )}
                 {day === today && new Date(now).getHours() >= GRID_FROM && new Date(now).getHours() < GRID_TO && (
-                  <div className="pointer-events-none absolute -left-px right-0 z-[3] h-0.5 bg-[#ea4335]" style={{ top: timeToGridTop(now) }}>
-                    <span className="absolute -left-1.5 -top-[5px] h-3 w-3 rounded-full bg-[#ea4335]" />
+                  <div className="pointer-events-none absolute -left-px right-0 z-[3] h-0.5 bg-meet-now" style={{ top: timeToGridTop(now) }}>
+                    <span className="absolute -left-1.5 -top-[5px] h-3 w-3 rounded-full bg-meet-now" />
                   </div>
                 )}
               </div>
@@ -297,7 +297,7 @@ function RoomCard({ room, bookings, day, fromHour, toHour, now, colorOf, onOpen 
             className={cn("absolute inset-y-0 min-w-6 rounded saturate-(--meet-event-saturate)", meeting.status === "ended" && "opacity-(--meet-ended-opacity)")}
             style={{ left: `${percentOf(ms(meeting.start))}%`, width: `${percentOf(ms(meeting.end)) - percentOf(ms(meeting.start))}%`, background: colorOf(meeting) }} />
         ))}
-        {startOfDay(now) === day && nowPercent >= 0 && nowPercent <= 100 && <div className="pointer-events-none absolute inset-y-0 w-0.5 bg-[#ea4335]" style={{ left: `${nowPercent}%` }} />}
+        {startOfDay(now) === day && nowPercent >= 0 && nowPercent <= 100 && <div className="pointer-events-none absolute inset-y-0 w-0.5 bg-meet-now" style={{ left: `${nowPercent}%` }} />}
       </div>
       <div className="flex justify-between text-caption text-muted-ink">
         <span>{hourLabel(fromHour)}</span><span>{hourLabel(Math.round((fromHour + toHour) / 2))}</span><span>{hourLabel(toHour)}</span>
@@ -376,7 +376,7 @@ export function RoomsTimeline(props: CalProps & { day: number; onCreate: (s: num
                 <div className="pointer-events-none absolute bottom-2.5 top-2.5 rounded-md bg-primary px-2 py-1 text-caption text-on-primary opacity-85"
                   style={{ left: `${((drag.a - fromHour * 60) / rangeMinutes) * 100}%`, width: `${((drag.b - drag.a) / rangeMinutes) * 100}%` }}><b>(No title)</b></div>
               )}
-              {startOfDay(props.now) === props.day && <div className="pointer-events-none absolute inset-y-0 w-0.5 bg-[#ea4335]" style={{ left: `${pct(props.now)}%` }} />}
+              {startOfDay(props.now) === props.day && <div className="pointer-events-none absolute inset-y-0 w-0.5 bg-meet-now" style={{ left: `${pct(props.now)}%` }} />}
             </div>
           </div>
         ))}

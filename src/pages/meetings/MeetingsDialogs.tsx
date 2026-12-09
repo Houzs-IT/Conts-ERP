@@ -3,12 +3,13 @@ import { Calendar, MapPin, Paperclip, Pencil, Repeat, StickyNote, Trash2, Users,
 import { RemovableChip, cn } from "./kit";
 import { DateField, TimeField } from "./kit";
 import {
-  DAY, DAY_NAMES, DEFAULT_REPEAT_SPAN_DAYS, HOUR, MIN, STATUS_TONE, addDays, atHour, busySentences, directoryTree, floorLabel, fmtDay, fmtDayLong, fmtMinutes, fmtRange, fmtTime,
+  DAY, DAY_NAMES, DEFAULT_REPEAT_SPAN_DAYS, HOUR, MIN, STATUS_BADGE_TONE, addDays, atHour, busySentences, directoryTree, floorLabel, fmtDay, fmtDayLong, fmtMinutes, fmtRange, fmtTime,
   hhmm, hourLabel, inUsualHours, isoDay, minutesOfDay, ms, peopleOf, personLine, personName, remLabel, snapMinutes, startOfDay, withTime,
   type ConflictReply, type Draft, type Meeting, type Person, type Room, bestRoom } from "../../lib/meetings";
 import { AttachmentsField, RemindersField } from "./MeetingEditorFields";
 import { BTN, CHIP, FIELD_BOX, FIELD_HINT, FIELD_LABEL, ICON_BTN, LABEL_ROW, chip } from "./meeting-styles";
 import { prefersReducedMotion } from "./kit";
+import { StatusBadge } from "../../components/StatusBadge";
 
 export const CONTROL =
   "w-full rounded-md border border-line bg-card px-3 py-2 text-copy text-ink placeholder:text-muted-ink focus:border-primary focus:outline-none";
@@ -135,7 +136,7 @@ export function MeetingDetail(props: {
             <div className="text-title leading-7 text-ink">{meeting.title || "(No title)"}</div>
             <div className="text-ink-2">{fmtDayLong(ms(meeting.start))} · {fmtRange(ms(meeting.start), ms(meeting.end))}{meeting.seriesId ? " · repeats" : ""}</div>
             <div className="mt-1.5">
-              <span className={cn("rounded-full px-2 py-0.5 text-caption font-semibold", STATUS_TONE[meeting.status])}>{statusLabel[meeting.status]}</span>
+              <StatusBadge size="sm" tone={STATUS_BADGE_TONE[meeting.status]} label={statusLabel[meeting.status]} />
             </div>
           </div>
           {row(<MapPin size={17} />, room ? [room.name, floorLabel(room.floor), `${room.seats} seats`].filter(Boolean).join(" · ") : "No room")}
@@ -282,7 +283,7 @@ export function QuickBook(props: {
         </div>
         <div className="flex min-h-0 flex-col gap-3 overflow-auto p-4">
           <label className={FIELD_LABEL}><span className={LABEL_ROW}><Pencil size={14} className="text-muted-ink" aria-hidden="true" />Title</span>
-            <input autoFocus required className={FIELD_CONTROL} placeholder="Weekly IT sync" value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
+            <input autoFocus required className={FIELD_CONTROL} placeholder="Weekly IT catch-up" value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
           </label>
           <div className={cn(LABEL_ROW, "text-copy text-ink-2")}><Calendar size={14} className="text-muted-ink" aria-hidden="true" />{fmtDayLong(draft.start)} · <b className="font-semibold text-ink">{fmtRange(draft.start, draft.end)}</b></div>
           <div className={FIELD_LABEL}><span className={LABEL_ROW}><MapPin size={14} className="text-muted-ink" aria-hidden="true" />Where</span>
@@ -347,7 +348,7 @@ export function ConflictDialog(props: {
             {suggestRooms.map((a, i) => (
               <div key={a.id} className={cn("flex items-center gap-3 rounded-xl border p-3", i === 0 ? "border-primary bg-primary-soft/40" : "border-line")}>
                 <span className="h-2.5 w-2.5 rounded-full" style={{ background: props.rooms.find((x) => x.id === a.id)?.color }} />
-                <div className="flex-1"><b>{a.name}</b>{i === 0 && <span className="ml-1.5 rounded-full bg-success-bg px-2 py-0.5 text-caption font-semibold text-success">Best fit</span>}
+                <div className="flex-1"><b>{a.name}</b>{i === 0 && <StatusBadge size="sm" tone="success" className="ml-1.5" label="Best fit" />}
                   <div className="text-meta text-ink-2">{[`${a.seats} seats`, a.equipment.join(", ") || "No equipment", floorLabel(a.floor)].filter(Boolean).join(" · ")}</div></div>
                 <button type="button" className={i === 0 ? PRI : BTN} onClick={() => props.onApply({ ...draft, roomId: a.id })}>Use {a.name}</button>
               </div>
@@ -373,7 +374,7 @@ export function ConflictDialog(props: {
 function Alert({ tone, title, children }: { tone: "warn" | "err"; title: string; children: ReactNode }) {
   return (
     <div className="mb-3.5 flex items-start gap-3">
-      <span className={cn("flex h-8 w-8 flex-none items-center justify-center rounded-full font-bold", tone === "err" ? "bg-danger-bg text-danger" : "bg-warning-bg text-warning")}>!</span>
+      <span aria-hidden className={cn("flex h-8 w-8 flex-none items-center justify-center rounded-full font-bold", tone === "err" ? "text-danger" : "text-warning")} style={{ background: tone === "err" ? "var(--color-danger-bg)" : "var(--color-warning-bg)" }}>!</span>
       <div className="flex-1"><h3 className="text-title font-bold text-ink">{title}</h3>{children}</div>
     </div>
   );
@@ -568,7 +569,7 @@ export function MeetingEditor(props: {
         <div /* ds-allow-hardcode */ className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,400px)]">
           <div className="flex min-w-0 flex-col gap-3 p-4">
             <label className={FIELD_LABEL}><span className={LABEL_ROW}><Pencil size={14} className="text-muted-ink" aria-hidden="true" />Title</span>
-              <input autoFocus required className={FIELD_CONTROL} placeholder="Weekly IT sync" value={draft.title} onChange={(event) => set({ title: event.target.value })} />
+              <input autoFocus required className={FIELD_CONTROL} placeholder="Weekly IT catch-up" value={draft.title} onChange={(event) => set({ title: event.target.value })} />
             </label>
             <label className={FIELD_LABEL}><span className={LABEL_ROW}><Calendar size={14} className="text-muted-ink" aria-hidden="true" />Date</span>
               <DateField fullWidth min={isoDay(Date.now())} value={day} onChange={(pickedDay) => { if (!pickedDay) return; set({ start: withTime(pickedDay, hhmm(draft.start)), end: withTime(pickedDay, hhmm(draft.end)) }); }} />

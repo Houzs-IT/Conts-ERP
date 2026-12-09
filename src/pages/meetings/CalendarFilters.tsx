@@ -1,6 +1,6 @@
 import { Link2 } from "lucide-react";
 import { cn } from "./kit";
-import { companyColor, type ColorBy, type Person, type Room } from "../../lib/meetings";
+import { INVITED_COLOR, OTHERS_COLOR, companyColor, type ColorBy, type Person, type Room } from "../../lib/meetings";
 import { BTN, PersonSearch } from "./MeetingsDialogs";
 
 type CalendarFiltersProps = {
@@ -38,7 +38,7 @@ export function CalendarFilters({ rooms, roomFilter, onRoomFilterChange, colorBy
         <div className="flex overflow-hidden rounded-full border border-line">
           {([["room", "Room"], ["company", "Company"], ["me", "Me"]] as const).map(([k, l]) => <button key={k} type="button" onClick={() => onColorByChange(k)} className={cn("h-10 flex-1 text-meta lg:h-8", colorBy === k ? "bg-primary-soft font-semibold text-primary-ink" : "bg-card")}>{l}</button>)}
         </div>
-        {colorBy === "me" && <div className="mt-1.5 flex flex-col gap-0.5 text-meta"><span><span className="mr-2 inline-block h-2.5 w-2.5 rounded-full bg-primary" />I organise</span><span><span className="mr-2 inline-block h-2.5 w-2.5 rounded-full bg-[#039be5]" />I'm invited</span><span><span className="mr-2 inline-block h-2.5 w-2.5 rounded-full bg-[#9aa0a6]" />Others (room taken)</span></div>}
+        {colorBy === "me" && <div className="mt-1.5 flex flex-col gap-0.5 text-meta"><span><span className="mr-2 inline-block h-2.5 w-2.5 rounded-full bg-primary" />I organise</span><span><span className="mr-2 inline-block h-2.5 w-2.5 rounded-full" style={{ background: INVITED_COLOR }} />I'm invited</span><span><span className="mr-2 inline-block h-2.5 w-2.5 rounded-full" style={{ background: OTHERS_COLOR }} />Others (room taken)</span></div>}
         {colorBy === "company" && <div className="mt-1.5 flex flex-col gap-0.5 text-meta">{companies.map((c) => <span key={c}><span className="mr-2 inline-block h-2.5 w-2.5 rounded-full" style={{ background: companyColor(c, companies) }} />{c}</span>)}</div>}
       </div>
       <div>
