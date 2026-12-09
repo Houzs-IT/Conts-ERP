@@ -300,6 +300,7 @@ accounting.post('/petty-cash/floats/:id/top-up', pettyCash.topUpHandler);
 accounting.post('/petty-cash/floats/:id/returned', pettyCash.returnedHandler);
 accounting.get('/petty-cash/receipts', pettyCash.financeReceiptsHandler);
 accounting.post('/petty-cash/receipts/check', pettyCash.checkReceiptsHandler);
+accounting.post('/petty-cash/receipts/:id/accounts', pettyCash.changeReceiptAccountsHandler);
 accounting.post('/petty-cash/receipts/:id/reject', pettyCash.rejectReceiptHandler);
 accounting.post('/petty-cash/receipts/:id/repaid', pettyCash.repaidReceiptHandler);
 accounting.post('/petty-cash/receipts/:id/write-off', pettyCash.writeOffReceiptHandler);

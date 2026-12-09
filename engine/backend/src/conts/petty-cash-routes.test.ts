@@ -9,13 +9,13 @@ import { afterEach, describe, expect, test } from 'vitest';
 import { fakeSb, publicTablesOnly } from '../scm/lib/fake-postgrest';
 import {
 /* eslint-disable @typescript-eslint/no-explicit-any -- Hono context and PostgREST client, untyped as in the routes they sit beside */
-  checkReceiptsHandler, claimsDeps, createFloatHandler, financeReceiptsHandler, listFloatsHandler, optionsHandler, receiptVoucherHandler, rejectReceiptHandler,
+  changeReceiptAccountsHandler, checkReceiptsHandler, claimsDeps, createFloatHandler, financeReceiptsHandler, listFloatsHandler, optionsHandler, receiptVoucherHandler, rejectReceiptHandler,
   repaidReceiptHandler, setReceiptRecoveryHandler, topUpHandler, updateFloatHandler, writeOffReceiptHandler, EDIT_KEY, FULL_KEY,
 } from './petty-cash-routes';
 
 const CO = 1;
 const CHART = [
-  ...['905-0000', '305-0100'].map(code => ({ account_code: code, account_name: code, account_type: 'ASSET', parent_code: null, is_active: true, company_id: CO })),
+  ...['905-0000', '305-0100', '906-0000'].map(code => ({ account_code: code, account_name: code, account_type: 'ASSET', parent_code: null, is_active: true, company_id: CO })),
   { account_code: '310-0010', account_name: 'MAYBANK', account_type: 'ASSET', parent_code: null, is_active: true, acc_money: true, special_type: 'SBK', company_id: CO },
   { account_code: '315-0100', account_name: 'PETTY CASH - ALEX (RENO)', account_type: 'ASSET', parent_code: null, is_active: true, acc_money: true, special_type: 'SCH', company_id: CO },
   { account_code: '315-0101', account_name: 'PETTY CASH - AMIN', account_type: 'ASSET', parent_code: null, is_active: true, acc_money: true, special_type: 'SCH', company_id: CO },
@@ -56,6 +56,7 @@ const app = (sb: ReturnType<typeof world>, perms: string[]) => {
   a.get('/options', optionsHandler);
   a.post('/floats/:id/top-up', topUpHandler);
   a.post('/receipts/check', checkReceiptsHandler);
+  a.post('/receipts/:id/accounts', changeReceiptAccountsHandler);
   a.post('/receipts/:id/reject', rejectReceiptHandler);
   a.post('/receipts/:id/repaid', repaidReceiptHandler);
   a.post('/receipts/:id/write-off', writeOffReceiptHandler);
@@ -170,6 +171,43 @@ describe('checking', () => {
     const res = await (await post(app(sb, [EDIT_KEY]), '/receipts/check', { items: [{ id: 'R1' }] })).json() as any;
     expect(res.results[0]).toMatchObject({ ok: false, error: 'account_missing' });
     expect(sb.tables.journal_entries).toHaveLength(0);
+  });
+});
+
+describe('changing the account after the first save (finance, 9 Dec 2026)', () => {
+  test('waiting for a check: the line changes, nothing is booked', async () => {
+    const sb = world();
+    const res = await post(app(sb, [EDIT_KEY]), '/receipts/R1/accounts', { lines: [{ id: 'L1', accountCode: '906-0000' }] });
+    expect(res.status).toBe(200);
+    expect(sb.tables.staff_receipt_lines.find(l => l.id === 'L1')?.account_code).toBe('906-0000');
+    expect(sb.tables.journal_entries).toHaveLength(0);
+  });
+  test('checked: the journal is reversed on its own day and booked again on the new account', async () => {
+    const sb = world();
+    await post(app(sb, [EDIT_KEY]), '/receipts/check', { items: [{ id: 'R1' }] });
+    const res = await post(app(sb, [EDIT_KEY]), '/receipts/R1/accounts', { lines: [{ id: 'L1', accountCode: '906-0000' }] });
+    expect(res.status).toBe(200);
+    expect(sb.tables.staff_receipt_lines.find(l => l.id === 'L1')?.account_code).toBe('906-0000');
+    const live = sb.tables.journal_entries.filter(j => j.source_type === 'CLM' && !j.reversed);
+    expect(live).toHaveLength(1);
+    expect(live[0]!.entry_date).toBe('2026-11-03');
+    expect(sb.tables.journal_entry_lines.filter(l => l.journal_entry_id === live[0]!.id).map(l => [l.account_code, l.debit_sen, l.credit_sen]))
+      .toEqual([['906-0000', 4500, 0], ['315-0101', 0, 4500]]);
+    expect(sb.tables.staff_receipts.find(r => r.id === 'R1')?.je_id).toBe(live[0]!.id);
+  });
+  test('an account a receipt may not book to is refused and nothing moves', async () => {
+    const sb = world();
+    await post(app(sb, [EDIT_KEY]), '/receipts/check', { items: [{ id: 'R1' }] });
+    const res = await post(app(sb, [EDIT_KEY]), '/receipts/R1/accounts', { lines: [{ id: 'L1', accountCode: '310-0010' }] });
+    expect(res.status).toBe(422);
+    expect(sb.tables.staff_receipt_lines.find(l => l.id === 'L1')?.account_code).toBe('905-0000');
+    expect(sb.tables.journal_entries.filter(j => !j.reversed)).toHaveLength(1);
+  });
+  test('a rejected receipt is refused, and so is someone without edit rights', async () => {
+    const sb = world();
+    sb.tables.staff_receipts[0].status = 'REJECTED';
+    expect((await post(app(sb, [EDIT_KEY]), '/receipts/R1/accounts', { lines: [{ id: 'L1', accountCode: '906-0000' }] })).status).toBe(409);
+    expect((await post(app(sb, []), '/receipts/R1/accounts', { lines: [{ id: 'L1', accountCode: '906-0000' }] })).status).toBe(403);
   });
 });
 

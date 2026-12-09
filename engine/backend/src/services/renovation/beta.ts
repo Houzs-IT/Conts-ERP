@@ -217,7 +217,10 @@ export function paymentsOf(view: BillingView | null, so?: { docNo: string; total
      than the order (click sweep F6b, 21 Nov 2026). */
   /* What AutoCount collected beyond the instalments its invoicing covers (all of it on a contract AutoCount never
      invoiced: chew, 30 Nov 2026, ASTRUM R-16-22) fills the instalments in order, as money on the order does. */
-  const bglHeld = view.instalments.reduce((s, i) => s + (!i.bill && i.billedBeforeGoLive === true ? Math.max(0, Number(i.paidBeforeGoLiveSen) || 0) : 0), 0);
+  /* The instalment AutoCount invoiced only part of holds its part too, or it is counted again (finance, 9 Dec 2026). */
+  const bglHeld = view.instalments.reduce((s, i) => s + (!i.bill && i.billedBeforeGoLive === true
+    ? Math.max(0, Number(i.paidBeforeGoLiveSen) || 0)
+    : Math.min(Math.max(0, Number(i.paidBeforeGoLiveSen) || 0), Math.max(0, Number(i.beforeGoLiveSen) || 0))), 0);
   const bglLeft = Math.max(0, bglExtra - bglHeld);
   let pool = Math.max(0, (so ? confirmedSen : view.orderPaidSen) - bglOnOrder) + bglLeft + (Number.isFinite(view.creditedSen) ? Math.max(0, view.creditedSen) : 0);
   let waitingPool = so ? receipts.filter((r) => r.confirmed === false).reduce((s, r) => s + r.amountSen, 0) : view.orderWaitingSen;

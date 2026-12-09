@@ -33,7 +33,12 @@ export function instalmentsOfPayment(view: BillingView, payments: readonly Order
     const held = i.bill?.kind === 'INVOICE' ? i.bill.paidSen : before ? Math.min(Math.max(0, i.paidBeforeGoLiveSen), amount) : 0;
     return Math.max(0, amount - held);
   });
-  const heldBefore = insts.reduce((s, i) => s + (!i.bill && i.billedBeforeGoLive ? Math.max(0, i.paidBeforeGoLiveSen) : 0), 0);
+  /* What each instalment holds of it, the one AutoCount invoiced only part of too: leaving that part out filled it again
+     from the pool on the next instalment (finance, 9 Dec 2026: SKYLINE EMBASSY C-35-03's RM 10,347.00, its 3rd payment,
+     read "3RD PAYMENT (30%) & 4TH PAYMENT (5%)"). That part is not in its room above, so it is paid there already. */
+  const heldBefore = insts.reduce((s, i) => s + (!i.bill && i.billedBeforeGoLive
+    ? Math.max(0, i.paidBeforeGoLiveSen)
+    : Math.min(Math.max(0, i.paidBeforeGoLiveSen), Math.max(0, i.beforeGoLiveSen))), 0);
   const fill = (sen: number, mine: boolean): InstalmentPart[] => {
     const out: InstalmentPart[] = [];
     let left = sen;
