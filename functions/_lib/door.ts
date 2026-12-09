@@ -15,6 +15,9 @@ export function doorFor(request: Request): Door {
   return 'any';
 }
 
+/** dreamcrafter.my or any address under it (erp.dreamcrafter.my): the same app, opened on Dream Crafter's side. */
+export const isDreamCrafterHost = (host: string): boolean => /(^|\.)dreamcrafter\.my$/i.test(host);
+
 /** null when the role may use this door, otherwise the user-safe refusal. */
 export function doorRefusal(door: Door, role: string): string | null {
   if (door === 'owner' && role !== 'owner') {
@@ -31,13 +34,15 @@ export function doorRefusal(door: Door, role: string): string | null {
  *  the Finance department the owner statements, every other staff account the day's operations, field accounts their
  *  app, owners their portal. A Dream Crafter-only account would land on a rental screen its side closes (access.ts),
  *  so it starts on the sales orders instead. */
-export function homeFor(who: { role: string; kind?: DepartmentKind | null; side?: string; department?: string | null }): string {
+export function homeFor(who: { role: string; kind?: DepartmentKind | null; side?: string; department?: string | null }, request?: Request): string {
   const { role, side, department } = who;
   if (role === 'owner') return '/owner';
   if (role === 'renovator') return '/portal/today';
   const kind = kindOf({ role, kind: who.kind });
-  if (kind === 'management') return '/';
   if (kind === 'cleaning' || kind === 'maintenance') return '/portal/today';
+  // On Dream Crafter's address an office account that may see Dream Crafter starts on its side (CONTS-0082).
+  if (request && isDreamCrafterHost(new URL(request.url).hostname) && side !== 'conts') return '/sales/orders';
+  if (kind === 'management') return '/';
   if (department?.trim().toLowerCase() === 'finance') return '/owners?view=statements';
   return side === 'dream_crafter' ? '/sales/orders' : '/operations/today';
 }

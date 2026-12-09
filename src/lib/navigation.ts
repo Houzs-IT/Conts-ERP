@@ -451,6 +451,10 @@ const SUPPLY_OFF_MENU: Record<string, [group: string, label: string, area: strin
   '/accounting/credit-notes': ['Accounting', 'Credit / debit notes', 'scInvoices'],
 };
 
+/** dreamcrafter.my or an address under it (erp.dreamcrafter.my, CONTS-0082): the app opens on Dream Crafter's side.
+ *  Keep in step with isDreamCrafterHost in functions/_lib/door.ts. */
+export const isDreamCrafterHost = (host: string): boolean => /(^|\.)dreamcrafter\.my$/i.test(host);
+
 /** Which workspace an address belongs to; addresses outside the menu (records, profile) stay where they are. */
 export function workspaceOf(path: string): Workspace | null {
   if (SUPPLY_OFF_MENU[path]) return 'supply';

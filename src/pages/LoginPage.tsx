@@ -4,6 +4,7 @@ import { useSession, type TwoStep } from '../lib/session';
 import { ApiFailure, api } from '../lib/api';
 import Icon from '../components/Icon';
 import { Logo } from '../components/Logo';
+import { isDreamCrafterHost } from '../lib/navigation';
 import { Button } from '../components/Button';
 import { Field, PasswordField } from '../components/Field';
 import { CodeInput } from '../components/inputs/CodeInput';
@@ -91,6 +92,8 @@ export default function LoginPage({ forceChangePassword = false, resetToken = nu
   }, [resetToken]);
   // owner.theconts.com is the owners' door; the server refuses staff there too.
   const ownerDoor = window.location.hostname.split('.')[0] === 'owner';
+  // Dream Crafter's address (CONTS-0082) shows Dream Crafter's logo.
+  const brand = isDreamCrafterHost(window.location.hostname) ? 'dreamCrafter' : 'theConts';
   // Office or Worker tab. The address follows it (/portal is the workers' door), so a refresh or a bookmark opens
   // the same tab, and the choice is remembered for the next sign-in on this device.
   const navigate = useNavigate();
@@ -171,7 +174,7 @@ export default function LoginPage({ forceChangePassword = false, resetToken = nu
 
         {/* Desktop composition */}
         <div className="relative hidden lg:flex h-full box-border py-[52px] px-[64px] flex-col justify-between gap-9">
-          <div className="login-in login-in-1"><Logo variant="full" size="lg" onDark /></div>
+          <div className="login-in login-in-1"><Logo variant="full" size="lg" onDark brand={brand} /></div>
 
           <div className="login-in login-in-2 flex flex-col gap-[26px] max-w-[620px]">
             <div className="login-rule h-px w-[72px] bg-gold" />
@@ -189,7 +192,7 @@ export default function LoginPage({ forceChangePassword = false, resetToken = nu
 
         {/* Phone and tablet: compact image header, same wording */}
         <div className="relative lg:hidden h-full box-border px-5 pt-6 pb-11 sm:px-10 flex flex-col justify-between">
-          <div className="login-in login-in-1"><Logo variant="full" size="sm" onDark /></div>
+          <div className="login-in login-in-1"><Logo variant="full" size="sm" onDark brand={brand} /></div>
           <div className="login-in login-in-2 flex flex-col gap-3">
             <div className="login-rule h-px w-12 bg-gold" />
             <h2 className="login-display m-0 text-[30px] sm:text-[38px] leading-[1.06] text-white text-pretty">{headline}</h2>
