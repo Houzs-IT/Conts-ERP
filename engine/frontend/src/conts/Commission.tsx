@@ -522,7 +522,8 @@ function ClaimTable({ orders, showSalesperson, groups, picked, onPick, onOpen }:
             <Fragment key={group.label || "orders"}>
               {group.label && (
                 <tr style={{ borderTop: "1px solid var(--border)", background: "var(--bg-subtle, var(--surface-2))", fontWeight: 600 }}>
-                  <td colSpan={showSalesperson ? 7 : 6} style={{ ...panelCell, height: 36 }}>{group.label} <span style={{ color: MUTED, fontWeight: 400 }}>({group.orders.length})</span></td>
+                  <td colSpan={3} style={{ ...panelCell, height: 36 }}>{group.label} <span style={{ color: MUTED, fontWeight: 400 }}>({group.orders.length})</span></td>
+                  <td colSpan={showSalesperson ? 4 : 3} className="hidden sm:table-cell" />
                   <td style={panelMoney}>{rm(claimSum(group.orders))}</td>
                 </tr>
               )}
@@ -704,13 +705,13 @@ function Payouts({ data, claims, onOpen }: { data: CommissionData; claims: Claim
 
       {/* No sideways scroll box on phones: it would trap the sticky pay bar inside the card instead of the screen. */}
       <div className="rounded-xl border border-border bg-surface shadow-stone sm:overflow-x-auto">
-        <table className="sm:min-w-[720px]" style={{ width: "100%", borderCollapse: "collapse" }}>
+        <table className="max-sm:table-fixed sm:min-w-[720px]" style={{ width: "100%", borderCollapse: "collapse" }}>
           <thead><tr style={{ color: MUTED }}>
             <th style={{ ...th, textAlign: "left", paddingLeft: 14 }}>Person</th>
             <th className="hidden sm:table-cell" style={th}>Paid in {monthLabel(month)}</th>
             <th className="hidden sm:table-cell" style={th}>Own orders to claim</th>
             <th className="hidden sm:table-cell" style={th}>Team orders to claim</th>
-            <th style={{ ...th, paddingRight: 14 }}>Can claim now</th>
+            <th className="max-sm:w-32" style={{ ...th, paddingRight: 14 }}>Can claim now</th>
           </tr></thead>
           <tbody>
             {list.length === 0 && <tr><td colSpan={5} style={{ padding: 14, color: MUTED }}>Nothing paid or waiting.</td></tr>}
@@ -731,7 +732,7 @@ function Payouts({ data, claims, onOpen }: { data: CommissionData; claims: Claim
                     <td style={{ ...td, paddingRight: 14, fontWeight: 700, color: both.length ? GOOD : MUTED }}>RM {rm(claimSum(both))}</td>
                   </tr>
                   {opened && (
-                    <tr><td colSpan={5} style={{ padding: "4px 14px 16px" }}>
+                    <tr><td colSpan={5} className="px-3.5 pb-4 pt-1 max-sm:px-1">
                       <PersonPayoutPanel
                         person={x} monthName={monthLabel(month)} picked={picked} onPick={pick} paidOn={paidOn} onPaidOnChange={setPaidOn}
                         isSaving={settle.isPending} onPay={() => pay(x)} onOpen={onOpen} projectOf={project}
