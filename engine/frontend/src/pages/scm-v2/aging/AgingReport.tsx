@@ -50,7 +50,11 @@ const sumOf = <T,>(rows: readonly T[], sen: (r: T) => number): number => rows.re
 const daysText = (days: number | null): string => (days != null && days > 0 ? String(days) : '—');
 const partyLabel = (code: string | null, name: string): string => (code && code !== name ? `${code} · ${name}` : name);
 
-const selectStyle: CSSProperties = { padding: '4px 8px', fontSize: 'var(--fs-13)' };
+const selectStyle: CSSProperties = {
+  height: 30, boxSizing: 'border-box', padding: '0 10px', fontSize: 'var(--fs-13)',
+  border: '1px solid var(--input-border-soft)', borderRadius: 'var(--radius-md)',
+  background: 'var(--input-bg-muted)', color: 'var(--input-fg)',
+};
 
 function Pill({ tone, children }: { tone: BucketTone | 'brass'; children: React.ReactNode }) {
   const c = TONE[tone];
