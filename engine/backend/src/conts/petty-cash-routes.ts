@@ -11,6 +11,7 @@
 //   GET   /accounting/petty-cash/receipts?month=           receipts finance pays back (no float), each with the bank it goes to
 //   GET   /accounting/petty-cash/receipts/:id/files/:fileId
 //   POST  /accounting/petty-cash/receipts/check            { items: [{ id, amountSen?, lines? }] }
+//   POST  /accounting/petty-cash/receipts/:id/accounts     { lines: [{ id, accountCode }] }  change the accounts, checked or not
 //   POST  /accounting/petty-cash/receipts/:id/reject       { reason }
 //   POST  /accounting/petty-cash/receipts/:id/repaid       { date? }
 //   POST  /accounting/petty-cash/receipts/:id/write-off    { accountCode, date? }
@@ -30,6 +31,7 @@ import { projectLimit } from './project-limit';
 import { topUpAmount } from './petty-cash';
 import { linkTopUpRequest, openTopUpRequests } from './petty-cash-topup';
 import { postReceiptJournal, postWriteOffJournal } from './petty-cash-ledger';
+import { reverseJournal } from '../acc/engine';
 import { checkProjectsFit, resolveLinesSub } from './sub-departments';
 import { fileResponse } from './claims-files';
 import { withTargetLabels } from './claims-lines';
@@ -526,6 +528,74 @@ export const checkReceiptsHandler = async (c: Ctx): Promise<Response> => {
   const results: CheckResult[] = [];
   for (const it of items) results.push(await checkOne(c, co.companyId, it));
   return c.json({ results }, results.every(x => x.ok) ? 200 : 207);
+};
+
+/** POST /accounting/petty-cash/receipts/:id/accounts { lines: [{ id, accountCode }] } — finance changes the account a
+ *  receipt's lines book to after it was first saved (finance, 9 Dec 2026). Waiting for a check: the lines change. Checked
+ *  on a float: its journal is reversed on the day it was booked and booked again on the new accounts, so the ledger
+ *  reads as if the right account had been chosen at the check. Anything else (rejected, repaid, written off, paid back
+ *  by voucher) is refused. Lines not named keep their account. */
+const fromJournal = (l: ReceiptLineRow) => ({ accountCode: String(l.account_code), amountSen: Number(l.amount_sen), department: l.department, description: l.description,
+  projectId: l.project_id == null ? null : Number(l.project_id), subDepartmentId: l.sub_department_id ?? null, unitId: l.unit_id ?? null });
+export const changeReceiptAccountsHandler = async (c: Ctx): Promise<Response> => {
+  if (!hasHouzsPerm(c, EDIT_KEY)) return forbid(c);
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  const sb = c.get('supabase');
+  const b = await bodyOf(c);
+  const asked = Array.isArray(b?.lines) ? (b!.lines as Array<{ id?: unknown; accountCode?: unknown }>) : [];
+  const want = new Map(asked.map(l => [String(l.id ?? ''), String(l.accountCode ?? '').trim()]));
+  if (want.size === 0 || [...want.values()].some(v => !v)) return c.json({ error: 'validation', message: 'Choose the account for each line.' }, 422);
+  const r = await loadReceipt(c, co.companyId, c.req.param('id'));
+  if (!r) return c.json({ error: 'not_found' }, 404);
+  const checkedOnFloat = r.status === 'CHECKED' && !!r.float_id;
+  if (r.status !== 'HANDED_IN' && !checkedOnFloat) {
+    return c.json({ error: 'not_changeable', message: `${r.receipt_no} is ${String(r.status).toLowerCase().replace(/_/g, ' ')}: its account can no longer change here.` }, 409);
+  }
+  const current = (await linesOf(sb, [r.id])).get(r.id) ?? [];
+  if ([...want.keys()].some(id => !current.some(l => l.id === id))) return c.json({ error: 'validation', message: 'A line is not on this receipt.' }, 422);
+  const next = current.map(l => (want.has(l.id) ? { ...l, account_code: want.get(l.id)! } : l));
+  if (next.every((l, i) => l.account_code === current[i]!.account_code)) return c.json({ ok: true, changed: 0 });
+  if (checkedOnFloat && next.some(l => !l.account_code)) return c.json({ error: 'account_missing', message: 'Choose the account on every line.' }, 422);
+  const bad = await receiptAccountProblem(sb, co.companyId, next.filter(l => l.account_code).map(l => String(l.account_code)));
+  if (bad) return c.json({ error: 'account_not_allowed', message: bad }, 422);
+
+  const setCodes = async (rows: ReceiptLineRow[]) => {
+    for (const l of rows) {
+      const { error } = await sb.from('staff_receipt_lines').update({ account_code: l.account_code }).eq('id', l.id).eq('receipt_id', r.id);
+      if (error) return error.message as string;
+    }
+    return null;
+  };
+  if (!checkedOnFloat) {
+    const err = await setCodes(next);
+    return err ? c.json({ error: 'update_failed', message: err }, 500) : c.json({ ok: true, changed: want.size });
+  }
+
+  /* Checked: the journal goes back and is booked again, dated as it was. */
+  const { data: jes, error: jeErr } = await sb.from('journal_entries').select('id, entry_date, reversed').eq('company_id', co.companyId).eq('source_type', 'CLM').eq('source_doc_no', r.receipt_no);
+  if (jeErr) return c.json({ error: 'journal_read_failed', message: jeErr.message }, 500);
+  const live = ((jes ?? []) as Array<{ id: string; entry_date: string; reversed: boolean | null }>).find(j => !j.reversed);
+  if (!live) return c.json({ error: 'journal_missing', message: `${r.receipt_no} has no journal to correct; nothing was changed.` }, 409);
+  const floatAccountCode = await floatAccountOf(sb, co.companyId, String(r.float_id));
+  const err = await setCodes(next);
+  if (err) { await setCodes(current); return c.json({ error: 'update_failed', message: err }, 500); }
+  const rev = await reverseJournal(sb, { sourceType: 'CLM', jeId: live.id, companyId: co.companyId, entryDate: String(live.entry_date).slice(0, 10),
+    narration: (o) => `Reversal of ${o.je_no}: petty cash receipt ${r.receipt_no} booked to another account` });
+  if (!rev.ok || rev.status !== 'reversed') {
+    await setCodes(current);
+    return c.json({ error: 'journal_failed', message: `${r.receipt_no}: the journal could not be reversed (${rev.status}); nothing was changed.` }, 500);
+  }
+  const je = await postReceiptJournal(sb, co.companyId, { receiptNo: r.receipt_no, spendDate: String(r.spend_date).slice(0, 10), floatAccountCode, lines: next.map(fromJournal) });
+  if (!je.ok) {
+    /* Booked again as it was, so the receipt is never left without a journal. */
+    await setCodes(current);
+    const back = await postReceiptJournal(sb, co.companyId, { receiptNo: r.receipt_no, spendDate: String(r.spend_date).slice(0, 10), floatAccountCode, lines: current.map(fromJournal) });
+    if (back.ok) await sb.from('staff_receipts').update({ je_id: (back as { jeId?: string }).jeId ?? null }).eq('id', r.id);
+    return c.json({ error: 'journal_failed', message: `${r.receipt_no}: ${(je as { reason?: string }).reason ?? je.status}. The old account stays.` }, 500);
+  }
+  await sb.from('staff_receipts').update({ je_id: (je as { jeId?: string }).jeId ?? null, updated_at: now() }).eq('id', r.id);
+  return c.json({ ok: true, changed: want.size });
 };
 
 /** PUT /accounting/petty-cash/receipts/:id/recoveries { unitId, amountSen | null } — finance sets or clears what a unit's

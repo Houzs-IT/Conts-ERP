@@ -17,6 +17,8 @@ import { RECEIPT_STATUS, financeReceiptFileUrl, pettyPath, useFinanceAction, use
 import { FileButtons, Money, thisMonth, useChooseBank, usePettyOptions } from "./ClaimsParts";
 import { useLineDepartmentLabel } from "./SubDepartmentSelect";
 import { exportPettyCash } from "./pettyCashExport";
+import { projectLabel } from "./Pickers";
+import { useProjectOptions } from "./projectLimitQueries";
 import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
 
 const ringgitToSen = (v: string): number | null => {
@@ -54,6 +56,13 @@ export function PettyCashFloat() {
 
   const f = q.data?.float;
   const receipts = q.data?.receipts ?? [];
+  /* A line's project by its name and code, on screen and in the export (finance, 9 Dec 2026: "project 315" said
+     nothing about which project it was). */
+  const projects = useProjectOptions();
+  const projectName = (id: number) => {
+    const p = projects.data?.projects.find((x) => x.id === id);
+    return p ? projectLabel(p) : `project ${id}`;
+  };
   const waiting = receipts.filter((r) => r.status === "HANDED_IN");
   const accountName = (code: string | null) => (code ? opts.data?.expenseAccounts.find((a) => a.code === code)?.name ?? code : "—");
 
@@ -87,6 +96,24 @@ export function PettyCashFloat() {
     const ask = waiting.length - ready.length;
     if (!(await confirm({ title: `Check ${ready.length} receipt${ready.length === 1 ? "" : "s"}?`, body: ask ? `${ask} more need an account chosen first; check those one by one.` : "Each is booked on the account it names.", confirmLabel: "Check" }))) return;
     if (ready.length) await run(`${pettyPath}/receipts/check`, { items: ready.map((r) => ({ id: r.id })) });
+  };
+  /** Finance changes a line's account after it was first saved (finance, 9 Dec 2026): before the check, or after it,
+      when the receipt's journal is reversed and booked again on the new account, on the day it was booked. */
+  const changeAccount = async (r: Receipt) => {
+    const lines = [];
+    for (const l of r.lines) {
+      if (!l.id) continue;
+      const code = await choose({
+        title: `Account for ${l.description ?? r.vendorName ?? r.receiptNo}`,
+        body: `RM ${fmtSenPlain(l.amountSen)} — now ${l.accountCode ? `${l.accountCode} ${accountName(l.accountCode)}` : "no account"}`,
+        options: (opts.data?.expenseAccounts ?? []).map((a) => ({ value: a.code, label: `${a.code} ${a.name}` })),
+      });
+      if (!code) return;
+      lines.push({ id: l.id, accountCode: code });
+    }
+    if (!lines.length || lines.every((x) => r.lines.find((l) => l.id === x.id)?.accountCode === x.accountCode)) return;
+    if (r.status === "CHECKED" && !(await confirm({ title: `Book ${r.receiptNo} again?`, body: "Its journal is reversed and booked again on the new account, on the same date.", confirmLabel: "Change account" }))) return;
+    await run(`${pettyPath}/receipts/${r.id}/accounts`, { lines });
   };
   const reject = async (r: Receipt) => {
     const reason = await prompt({ title: `Reject ${r.receiptNo}?`, body: `${r.submitterName} owes the float RM ${fmtSenPlain(r.amountSen)} until a proper receipt or the money comes back.`,
@@ -145,12 +172,19 @@ export function PettyCashFloat() {
         <span>
           {[r.vendorName, r.lines.map((l) => l.description).filter(Boolean).join("; ")].filter(Boolean).join(" — ") || "—"}
           <span className="block text-xs text-ink-muted">
-            {r.lines.map((l) => [deptLabel(l), l.maintenanceIssueId ? "maintenance job" : null, l.projectId != null ? `project ${l.projectId}` : null].filter(Boolean).join(" · ")).join("; ")}
+            {r.lines.map((l) => [deptLabel(l), l.maintenanceIssueId ? "maintenance job" : null, l.projectId != null ? projectName(l.projectId) : null].filter(Boolean).join(" · ")).join("; ")}
           </span>
         </span>
       ),
     },
-    { key: "account", label: "Account", render: (r) => r.lines.map((l) => accountName(l.accountCode)).join("; "), getValue: (r) => r.lines[0]?.accountCode ?? "" },
+    { key: "account", label: "Account", render: (r) => (
+      <span>
+        {r.lines.map((l) => accountName(l.accountCode)).join("; ")}
+        {edit && r.status === "HANDED_IN" && r.lines.some((l) => l.accountCode) && (
+          <button type="button" className="block text-xs underline text-ink-muted" disabled={act.isPending} onClick={() => void changeAccount(r)}>Change</button>
+        )}
+      </span>
+    ), getValue: (r) => r.lines[0]?.accountCode ?? "" },
     { key: "amount", label: "Amount", align: "right", render: (r) => <Money sen={r.amountSen} strong />, getValue: (r) => r.amountSen },
     { key: "files", label: "Receipt", render: (r) => <FileButtons files={r.files} open={(fid, mime) => financeReceiptFileUrl(r.id, fid, mime)} />, getValue: (r) => r.files.length },
     {
@@ -170,6 +204,7 @@ export function PettyCashFloat() {
           {edit && r.status === "HANDED_IN" && <Button className="h-8" disabled={act.isPending} onClick={() => void check(r)}>Check</Button>}
           {edit && r.status === "HANDED_IN" && r.lines.length === 1 && <Button className="h-8" variant="secondary" disabled={act.isPending} onClick={() => void correct(r)}>Correct amount</Button>}
           {edit && r.status === "HANDED_IN" && <Button className="h-8" variant="secondary" disabled={act.isPending} onClick={() => void reject(r)}>Reject</Button>}
+          {edit && r.status === "CHECKED" && <Button className="h-8" variant="secondary" disabled={act.isPending} onClick={() => void changeAccount(r)}>Change account</Button>}
           {edit && r.status === "REJECTED" && <Button className="h-8" variant="secondary" disabled={act.isPending} onClick={() => void repaid(r)}>Repaid</Button>}
           {full && r.status === "REJECTED" && <Button className="h-8" variant="ghost" disabled={act.isPending} onClick={() => void writeOff(r)}>Write off</Button>}
         </span>
@@ -186,7 +221,7 @@ export function PettyCashFloat() {
         back="/scm/petty-cash"
         actions={
           <span style={{ display: "inline-flex", gap: 8, flexWrap: "wrap" }}>
-            <Button variant="secondary" disabled={!receipts.length} onClick={() => void exportPettyCash(f?.departmentName ?? "float", month, receipts)}>Export to Excel</Button>
+            <Button variant="secondary" disabled={!receipts.length} onClick={() => void exportPettyCash(f?.departmentName ?? "float", month, receipts, { project: projectName })}>Export to Excel</Button>
             {edit && <Button variant="secondary" onClick={() => void returned()}>Cash returned</Button>}
             {full && <Button variant="secondary" onClick={() => void changeFloat()}>Change float</Button>}
             {full && <Button disabled={!f || act.isPending || !f.accountCode} title={f && !f.accountCode ? "Choose this float's account first (Change float → The account)." : undefined} onClick={() => void topUp()}>Top up</Button>}

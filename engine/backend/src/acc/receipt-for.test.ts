@@ -12,6 +12,14 @@ describe('the instalment an official receipt is for', () => {
     const parts = instalmentsOfPayment(view, [pay('P1', 102_495, '2026-11-14')], 'P1');
     expect(instalmentText(parts)).toBe('3RD PAYMENT (30%) · RM74.95 advance paid');
   });
+  it('finance, 9 Dec 2026: SKYLINE EMBASSY C-35-03, AutoCount invoiced RM 4,098.50 of the 1st; paid 22,418.50 before; the RM 10,347.00 is the 3rd only', () => {
+    const view = assembleView('TC-SO-2610-022', 'RENO_CONFIRMED', 3_349_000, 3_449_000, insts, [], 0, [], 409_850, 0, 0, 2_241_850, 0, true);
+    expect(instalmentText(instalmentsOfPayment(view, [pay('P', 1_034_700, '2026-12-08')], 'P'))).toBe('3RD PAYMENT (30%)');
+  });
+  it('finance, 9 Dec 2026: SKYLINE EMBASSY C-39-08, AutoCount invoiced RM 1,575.00 of the 2nd; the RM 10,047.00 is the 3rd, no advance', () => {
+    const view = assembleView('TC-SO-2610-012', 'RENO_CONFIRMED', 3_499_000, 3_349_000, insts, [], 0, [], 659_850, 0, 0, 2_176_850, 0, true);
+    expect(instalmentText(instalmentsOfPayment(view, [pay('P', 1_004_700, '2026-12-08')], 'P'))).toBe('3RD PAYMENT (30%)');
+  });
   it('payments fill the instalments in date order: the second one is the 2nd payment', () => {
     const view = assembleView('TC-SO-1', 'RENO_CONFIRMED', null, 100_000, insts, [], 0, [], 0, 65_000, 0, 0, 0, false);
     const payments = [pay('B', 50_000, '2026-11-20'), pay('A', 15_000, '2026-11-10')];
