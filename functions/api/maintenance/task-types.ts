@@ -1,6 +1,7 @@
 import { type Env, one, run, json, fail, audit, nowIso, mytToday, transaction } from '../../_lib/db';
 import { requireSession, isFieldRole } from '../../_lib/auth';
 import { hasTaskTypes, loadTaskTypes, mayEditJobList, isNameClash } from '../../_lib/maintenanceTaskTypes';
+import { hasJobKind } from '../../_lib/maintenance';
 import { checkTaskType, checkTaskPrice, type TaskPrice } from '../../../src/lib/maintenanceTaskTypes';
 
 /** GET /api/maintenance/task-types — the maintenance job list (migration 0459): every kind of job a technician can be
@@ -12,8 +13,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   if (!session) return response!;
   if (isFieldRole(session.role)) return fail('FORBIDDEN', 'Only the office sees the job list.', 403);
   const today = mytToday();
-  if (!(await hasTaskTypes(env))) return json({ ready: false, today, types: [], mayEdit: false });
-  return json({ ready: true, today, types: await loadTaskTypes(env, today), mayEdit: mayEditJobList(session) });
+  if (!(await hasTaskTypes(env))) return json({ ready: false, jobsReady: false, today, types: [], mayEdit: false });
+  // jobsReady: a job can be added from the list (migration 0461); until then Add maintenance job opens the old form.
+  return json({ ready: true, jobsReady: await hasJobKind(env), today, types: await loadTaskTypes(env, today), mayEdit: mayEditJobList(session) });
 };
 
 /** POST /api/maintenance/task-types { category, name, asksOutsource?, needsCheckTarget?, needsFreeText?, directOutsource?,

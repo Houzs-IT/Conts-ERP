@@ -18,12 +18,12 @@ import { useSeedOnce } from '../lib/useSeedOnce';
 import { refreshNavCounts } from '../lib/navBadges';
 import { api, ApiFailure, errorMessage } from '../lib/api';
 import { useSession } from '../lib/session';
-import { useUnitRoster, type RosterUnit } from '../lib/useUnitRoster';
+import { useUnitRoster } from '../lib/useUnitRoster';
 import { cx } from '../lib/design-tokens';
 import { rm, plural, dateShort, date, monthLabel, buildingName } from '../lib/format';
 import { runEach, skippedNote } from '../lib/bulk';
 import {
-  Segmented, OpsModal, FormRow, INPUT, CloseButton, uploadTo, CATEGORY, stamp, hm, mytDay, type MediaItem, MaintenanceJobForm, PassKeyJobForm, AssigneePicker, useTechnicians, KIND_WORD, PASS_KEY_URGENCY_HINT } from '../components/ops/OpsUi';
+  Segmented, OpsModal, FormRow, INPUT, CloseButton, uploadTo, CATEGORY, stamp, hm, mytDay, type MediaItem, AssigneePicker, useTechnicians, KIND_WORD, PASS_KEY_URGENCY_HINT } from '../components/ops/OpsUi';
 import type { AnyTone } from '../lib/status';
 import { StatusBadge } from '../components/StatusBadge';
 import { Segmented as MetricSegmented } from '../components/Metric';
@@ -31,6 +31,7 @@ import { ChoiceChips } from '../components/ChoiceChips';
 import { PhoneCard, ToolbarSearch } from '../components/ListToolbar';
 import { CatalogPanel, ExchangeModal, type Sku, type SkuPayload, type CatalogInput } from './MaintenanceCatalog';
 import { MaintenanceJobList } from './MaintenanceJobList';
+import { AddJobForm } from './MaintenanceAddJob';
 import { ServicePrices } from './ServicePrices';
 import { PriceChangePanel } from './units/PriceChangePanel';
 import { JobMoneyPanel, JobProfitView } from '../components/ops/JobMoney';
@@ -58,6 +59,8 @@ interface Issue {
   jobType?: JobType; severity?: 'minor' | 'major'; dueOn?: string | null; needsParts?: boolean; partsArrivedAt?: string | null;
   approvalStatus?: 'needed' | 'approved' | 'not_needed';
   supportRequestedAt?: string | null; supportNote?: string | null; urgentByHand?: boolean;
+  /** Migration 0461: the kind on Maintenance > Job list the job was added as; null for repairs, reports and Pass key. */
+  taskTypeId?: string | null;
 }
 const JOB_TYPE: Record<JobType, string> = { urgent: 'Urgent', pass_key: 'Pass key', normal: 'Normal' };
 const APPROVAL: Record<string, { label: string; tone: AnyTone }> = {
@@ -126,8 +129,6 @@ export default function MaintenancePage() {
   const selected = params.get('id');
   const setSelected = (id: string | null) => setParams(p => { const n = new URLSearchParams(p); if (id) n.set('id', id); else n.delete('id'); return n; }, { replace: true });
   const [creating, setCreating] = useState(false);
-  const [isAddingPassKey, setIsAddingPassKey] = useState(false);
-  const canAddPassKey = !!user && !FIELD_ROLES.includes(user.role) && user.role !== 'owner';
 
   const { data, loading, error, reload: reloadData, fromSnapshot } = useApi<Payload>('/maintenance/issues');
   // Asked at the same time as the full list and much smaller, so the header, the tab counts and the Open tab's first rows
@@ -236,7 +237,6 @@ export default function MaintenancePage() {
           {SHOW_CATALOG && <Button size="sm" variant={tab === 'catalog' ? 'primary' : 'secondary'} icon={<Icon name="Package" size="sm" />} onClick={() => setTab(tab === 'catalog' ? 'open' : 'catalog')}>Item catalog</Button>}
         </>}
         primary={<>
-          {canAddPassKey && <Button size="sm" variant="secondary" className="max-sm:-order-1!" icon={<Icon name="KeyRound" size="sm" />} onClick={() => setIsAddingPassKey(true)}>Add pass key job</Button>}
           <Button size="sm" variant="primary" icon={<Icon name="Plus" size="sm" />} onClick={() => setCreating(true)}>Add maintenance job</Button>
         </>} />
 
@@ -261,8 +261,8 @@ export default function MaintenancePage() {
         </>} />
       )}
 
-      {creating && <NewJobModal units={roster} onClose={() => setCreating(false)} onDone={id => { setCreating(false); reload(); setTab('open'); setSelected(id); }} />}
-      {isAddingPassKey && <PassKeyJobForm units={roster} onClose={() => setIsAddingPassKey(false)} onDone={id => { setIsAddingPassKey(false); reload(); setTab('open'); setSelected(id); }} />}
+      {/* One Add screen (step 2 of the task flow): a job from the job list, Pass key, or the repair form one link away. */}
+      {creating && <AddJobForm units={roster} onClose={() => setCreating(false)} onDone={id => { setCreating(false); reload(); setTab('open'); setSelected(id); }} />}
     </div>
   );
 }
@@ -948,11 +948,6 @@ function footer(onClose: () => void, busy: boolean, label: string, onSave: () =>
 }
 const errText = (e: unknown) => errorMessage(e, 'Not saved. Try again.');
 
-/** Same form as "Report damage" from a clean (components/ops/OpsUi MaintenanceJobForm), with a unit picker. */
-function NewJobModal({ units, onClose, onDone }: { units: RosterUnit[]; onClose: () => void; onDone: (id: string) => void }) {
-  return <MaintenanceJobForm units={units} onClose={onClose} onDone={onDone} />;
-}
-
 function WindowModal({ issue, onClose, onDone }: { issue: Issue; onClose: () => void; onDone: (overlaps: number) => void }) {
   const day = mytDay(0);
   const [start, setStart] = useState(`${day}T11:30`);
@@ -1038,7 +1033,7 @@ function JobPlan({ i, busy, act }: { i: Issue; busy: string | null; act: (key: s
       <h3 className="m-0 text-meta font-bold uppercase tracking-[0.12em] text-ink-2">Job</h3>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <ChoiceChips<JobType> label="Type" value={typeOf(i)} disabled={busy === 'type' || isBookingPassKey}
-          options={(Object.keys(JOB_TYPE) as JobType[]).map(t => ({ value: t, label: JOB_TYPE[t] }))}
+          options={(Object.keys(JOB_TYPE) as JobType[]).filter(t => !(i.taskTypeId && t === 'pass_key')).map(t => ({ value: t, label: JOB_TYPE[t] }))}
           onChange={v => { if (v !== typeOf(i)) patch('type', { jobType: v }, 'Job type saved.'); }} />
         {isPassKey && (
           <ChoiceChips<'normal' | 'urgent'> label="Urgency" help={PASS_KEY_URGENCY_HINT} value={i.urgentByHand ? 'urgent' : 'normal'} disabled={busy === 'urgency'}

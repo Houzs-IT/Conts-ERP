@@ -114,6 +114,50 @@ export function checkTaskType(b: unknown, creating: boolean, current?: Partial<T
   return { value, errors };
 }
 
+/* ---------- a job added from the job list (migration 0461, step 2 of the task flow) ---------- */
+
+/** What a Check item is about: the repair categories (functions/_lib/maintenance.ts CATEGORIES), kept as the job's
+ *  category, so a repair it leads to later files under the same one. */
+export const CHECK_TARGETS = ['plumbing', 'electrical', 'aircon', 'furniture', 'appliance', 'other'] as const;
+export type CheckTarget = (typeof CHECK_TARGETS)[number];
+export const CHECK_TARGET_LABEL: Record<CheckTarget, string> = { plumbing: 'Plumbing', electrical: 'Electrical', aircon: 'Aircon', furniture: 'Furniture', appliance: 'Appliance', other: 'Other' };
+const isCheckTarget = (v: unknown): v is CheckTarget => typeof v === 'string' && (CHECK_TARGETS as readonly string[]).includes(v);
+
+/** The kind of Pass key jobs. They keep their own form and job type, so a job never names this kind. */
+export const PASS_KEY_CODE = 'pass_key';
+export const TITLE_MAX = 160;
+
+/** The kind as a job is added from it. */
+export interface TaskKindForJob extends Pick<TaskFlags, 'needsCheckTarget' | 'needsFreeText' | 'directOutsource'> {
+  id: string; code: string | null; name: string; active: boolean;
+}
+
+/** A job added from a kind on the job list: its title and category, set from the kind so every job of a kind reads the
+ *  same on the office list and the technician's phone ("Duplicate key", "Check item: Plumbing"). Only a kind that asks
+ *  for the job in words takes the office's words as its title. `kind` null: the id named no kind. */
+export function checkTaskJob(kind: TaskKindForJob | null, input: { checkTarget?: unknown; title?: unknown }): {
+  value: { title: string; category: CheckTarget } | null; errors: Record<string, string>;
+} {
+  const errors: Record<string, string> = {};
+  if (!kind) return { value: null, errors: { taskTypeId: 'Pick a job from the job list.' } };
+  if (!kind.active) return { value: null, errors: { taskTypeId: `${kind.name} is retired from the job list. Pick another job.` } };
+  if (kind.code === PASS_KEY_CODE) return { value: null, errors: { taskTypeId: 'A Pass key job has its own form: the key, the day and time.' } };
+  let category: CheckTarget = 'other';
+  let title = kind.name;
+  if (kind.needsCheckTarget) {
+    if (isCheckTarget(input.checkTarget)) { category = input.checkTarget; title = `${kind.name}: ${CHECK_TARGET_LABEL[category]}`; }
+    else errors.checkTarget = 'Pick what to check.';
+  }
+  if (kind.needsFreeText) {
+    const typed = typeof input.title === 'string' ? input.title.replace(/\s+/g, ' ').trim() : '';
+    if (!typed) errors.title = 'Say what the job is.';
+    else if (typed.length > TITLE_MAX) errors.title = `Keep it to ${TITLE_MAX} characters.`;
+    else title = typed;
+  }
+  if (Object.keys(errors).length) return { value: null, errors };
+  return { value: { title: title.slice(0, TITLE_MAX), category }, errors };
+}
+
 /** A dated price as sent to PUT: the date and the two amounts in sen (null = not set; at least one set). */
 export function checkTaskPrice(b: unknown): { value: TaskPrice | null; errors: Record<string, string> } {
   const errors: Record<string, string> = {};

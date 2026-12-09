@@ -54,6 +54,11 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     if (!name.trim()) return fail('VALIDATION', 'Pick the technician or contractor.', 422, { assigneeName: 'Pick who does the job.' });
     const who = await pickAssignee(env, session, name);
     if (typeof who === 'string') return fail('VALIDATION', who, 422, { assigneeName: who });
+    // A job of a kind sent straight to a contractor (Pest control, migration 0461) has no technician.
+    if (who.kind !== 'contractor' && cur.task_type_id) {
+      const direct = await one<{ name: string }>(env, 'SELECT name FROM maintenance_task_types WHERE id = ? AND direct_outsource = 1', cur.task_type_id);
+      if (direct) { const msg = `${direct.name} goes straight to a contractor. Pick a contractor.`; return fail('VALIDATION', msg, 422, { assigneeName: msg }); }
+    }
     put('vendor_name', 'assignee', who.name);
     put('assignee_kind', 'assigneeKind', who.kind);
     if (who.userId !== undefined) put('assignee_user_id', 'assigneeUserId', who.userId);
@@ -67,6 +72,10 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   const nextJobType: unknown = b?.jobType ?? cur.job_type;
   if (cur.source === 'booking' && cur.job_type === 'pass_key' && b?.jobType !== undefined && b.jobType !== 'pass_key') {
     return fail('VALIDATION', 'A Pass key job from a reservation stays a Pass key job. Use Urgency to make it urgent.', 422, { jobType: 'Keep it a Pass key job.' });
+  }
+  // A job added from the job list (0461) is that kind of job; Pass key is a kind of its own, with its own form.
+  if (cur.task_type_id && b?.jobType === 'pass_key' && cur.job_type !== 'pass_key') {
+    return fail('VALIDATION', 'A job from the job list cannot become a Pass key job. Add a Pass key job instead.', 422, { jobType: 'Normal or Urgent.' });
   }
   const isClearingCheckInDay = b?.dueOn === null || (b?.jobType === 'pass_key' && cur.job_type !== 'pass_key' && !(b?.dueOn ?? cur.due_on));
   if (nextJobType === 'pass_key' && isClearingCheckInDay) return fail('VALIDATION', 'Pick the check-in day.', 422, { dueOn: 'Pick the check-in day.' });
@@ -176,7 +185,8 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     // Management's approval rules: a change of category, severity, quote or payer can make a job need the owner's approval
     // before anyone has started or approved it. Rules only ever add the wait; taking a job off it is the payer's change above.
     const touched = ['category', 'severity', 'quotedAmount', 'chargeTo'].some(k => k in after);
-    if (cols && touched && payer === 'owner' && !cur.owner_approval_required && !cur.owner_approved_at && !cur.started_at
+    // A job from the job list (0461) is priced on the list, so the rules (about a repair's cost) leave it alone.
+    if (cols && touched && payer === 'owner' && !cur.task_type_id && !cur.owner_approval_required && !cur.owner_approved_at && !cur.started_at
       && ruleNeedsApproval(await approvalRules(env), String(after.category ?? cur.category), String(after.severity ?? cur.severity), (after.quotedAmount ?? cur.quoted_amount) as number | null)) {
       put('owner_approval_required', 'ownerApprovalRequired', 1);
       state = 'waiting';

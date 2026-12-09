@@ -90,11 +90,11 @@ export function MaintenanceJobList() {
               <input type="checkbox" checked={showRetired} onChange={e => setShowRetired(e.target.checked)} />
               Show retired
             </label>
-            {mayEdit && <Button size="sm" variant="primary" icon={<Icon name="Plus" size="sm" />} onClick={() => setCreating(true)}>Add job</Button>}
+            {mayEdit && <Button size="sm" variant="primary" icon={<Icon name="Plus" size="sm" />} onClick={() => setCreating(true)}>Add to job list</Button>}
           </>}
           empty={{ title: 'No jobs on the list yet', icon: 'ListChecks',
             body: mayEdit ? 'Add the kinds of job a technician can be sent to do, with their charge and pay.' : 'Management adds the kinds of job a technician can be sent to do.',
-            action: mayEdit ? { label: 'Add job', onClick: () => setCreating(true) } : undefined }}
+            action: mayEdit ? { label: 'Add to job list', onClick: () => setCreating(true) } : undefined }}
         />
       )}
 
@@ -194,7 +194,7 @@ function JobKindModal({ kind, today, mayEdit, onClose, onChanged, onSaved }: {
           disabled={!ready || (!!kind && !detailsChanged && !priceTyped)}
           disabledReason={!trimmed ? 'Enter the job\'s name.' : !category ? 'Pick a category.' : !from ? 'Pick the date the prices start.'
             : priceTyped && charge == null && pay == null ? 'Enter the department charge, the technician pay or both.' : 'Change something first.'}>
-          {kind ? 'Save' : 'Add job'}
+          {kind ? 'Save' : 'Add to job list'}
         </Button>
       </> : <Button size="sm" variant="secondary" onClick={onClose}>Close</Button>}>
       <Field label="Name" value={name} onChange={e => setName(e.target.value)} maxLength={NAME_MAX} placeholder="Change holder & battery"

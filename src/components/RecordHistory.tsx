@@ -102,11 +102,13 @@ const FIELD: Record<string, [string, Kind?]> = {
   name: ['Name'], deptCharge: ['Department charge', 'money'], techPay: ['Technician pay', 'money'], effectiveFrom: ['From', 'date'],
   asksOutsource: [TASK_FLAG_LABEL.asksOutsource, 'bool'], needsCheckTarget: [TASK_FLAG_LABEL.needsCheckTarget, 'bool'], needsFreeText: [TASK_FLAG_LABEL.needsFreeText, 'bool'],
   directOutsource: [TASK_FLAG_LABEL.directOutsource, 'bool'], withHelper: [TASK_FLAG_LABEL.withHelper, 'bool'], sortOrder: ['Place in the list'], active: ['Active', 'bool'],
+  // A job added from the job list (migration 0461): the kind, by name.
+  taskType: ['Job list'],
 };
 const ID_TYPE: Record<string, string> = { mykad: 'MyKad', passport: 'Passport', other: 'Other ID' };
 const countryLabel = (code: string) => { try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(code) ?? code; } catch { return code; } };
 /** Kept in the record for the system's own use; nothing a person needs to read. */
-const HIDDEN = new Set(['moveId', 'documentId', 'windowId', 'channexBookingId', 'statementId', 'amountSource', 'sourceTaskId', 'reservationId', 'maintenanceIssueId', 'issueId', 'paymentId', 'otaBookingId', 'clashingReservationId', 'checked', 'created', 'fields', 'hasEmail', 'hasPhone', 'overlaps', 'splitFrom', 'previous', 'sharedPrevious']);
+const HIDDEN = new Set(['taskTypeId', 'moveId', 'documentId', 'windowId', 'channexBookingId', 'statementId', 'amountSource', 'sourceTaskId', 'reservationId', 'maintenanceIssueId', 'issueId', 'paymentId', 'otaBookingId', 'clashingReservationId', 'checked', 'created', 'fields', 'hasEmail', 'hasPhone', 'overlaps', 'splitFrom', 'previous', 'sharedPrevious']);
 
 /** Who reported a repair, in the words the Maintenance screen uses. */
 const REPORTED_BY: Record<string, string> = { guest: 'Guest', cleaner: 'Cleaner', inspection: 'Inspection', staff: 'Office' };
