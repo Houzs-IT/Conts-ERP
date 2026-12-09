@@ -480,7 +480,7 @@ const PAYOUT_COLUMNS: Column<CommissionPayout>[] = [
   { key: "by", label: "Recorded by", render: (r) => r.createdBy || "—", getValue: (r) => r.createdBy ?? "" },
   { key: "state", label: "", render: (r) => (r.voidedAt ? <span style={{ color: BAD }}>Taken back</span> : ""), getValue: (r) => (r.voidedAt ? 1 : 0) },
 ];
-type PayoutView = "own" | "team" | "paid";
+type PayoutView = "all" | "own" | "team" | "paid";
 type PayoutPerson = { id: string; name: string; paid: CommissionPayout[]; own: Claim[]; team: Claim[] };
 const paidSum = (payouts: CommissionPayout[]): number => payouts.reduce((t, p) => t + p.amountSen, 0);
 const claimSum = (orders: Claim[]): number => orders.reduce((t, c) => t + c.share.claimableSen, 0);
@@ -496,8 +496,8 @@ function OrderButton({ soDocNo, onOpen }: { soDocNo: string; onOpen: (soDocNo: s
   return <button type="button" className="font-semibold text-primary hover:underline" onClick={() => onOpen(soDocNo)} style={{ ...plainButton, whiteSpace: "nowrap" }}>{soDocNo}</button>;
 }
 
-function ClaimTable({ orders, showSalesperson, picked, onPick, onOpen }: {
-  orders: Claim[]; showSalesperson: boolean; picked: Record<string, boolean>; onPick: (orders: Claim[], isTicked: boolean) => void; onOpen: (soDocNo: string) => void;
+function ClaimTable({ orders, showSalesperson, roleOf, picked, onPick, onOpen }: {
+  orders: Claim[]; showSalesperson: boolean; roleOf?: (claim: Claim) => string; picked: Record<string, boolean>; onPick: (orders: Claim[], isTicked: boolean) => void; onOpen: (soDocNo: string) => void;
 }) {
   const isEveryTicked = orders.every((c) => picked[c.key]);
   return (
@@ -510,6 +510,7 @@ function ClaimTable({ orders, showSalesperson, picked, onPick, onOpen }: {
           <th className="bg-surface" style={{ ...panelHead, textAlign: "left" }}>Order</th>
           <th className="bg-surface hidden sm:table-cell" style={{ ...panelHead, textAlign: "left" }}>Project</th>
           {showSalesperson && <th className="bg-surface hidden sm:table-cell" style={{ ...panelHead, textAlign: "left" }}>Salesperson</th>}
+          {roleOf && <th className="bg-surface hidden sm:table-cell" style={{ ...panelHead, textAlign: "left" }}>As</th>}
           <th className="bg-surface" style={panelHead}>Released</th>
           <th className="bg-surface hidden sm:table-cell" style={panelHead}>Total comm</th>
           <th className="bg-surface hidden sm:table-cell" style={panelHead}>Paid before</th>
@@ -525,10 +526,11 @@ function ClaimTable({ orders, showSalesperson, picked, onPick, onOpen }: {
                 </td>
                 <td style={panelCell}>
                   <OrderButton soDocNo={c.row.soDocNo} onOpen={onOpen} />
-                  <div className="sm:hidden" style={{ color: MUTED, fontSize: "var(--fs-12, 12px)" }}>{projectName}</div>
+                  <div className="sm:hidden" style={{ color: MUTED, fontSize: "var(--fs-12, 12px)" }}>{roleOf ? `${projectName} · ${roleOf(c)}` : projectName}</div>
                 </td>
                 <td className="hidden sm:table-cell" style={panelCell}>{projectName}</td>
                 {showSalesperson && <td className="hidden sm:table-cell" style={panelCell}>{c.row.salespersonName ?? <span style={{ color: MUTED }}>None</span>}</td>}
+                {roleOf && <td className="hidden sm:table-cell" style={{ ...panelCell, color: MUTED }}>{roleOf(c)}</td>}
                 <td style={{ ...panelCell, textAlign: "right" }}>
                   <Badge tone={c.row.releasedBp < 10_000 ? "warning" : "success"} size="sm" caseless>{pctText(c.row.releasedBp)}</Badge>
                 </td>
@@ -575,20 +577,29 @@ function PersonPayoutPanel({ person, monthName, picked, onPick, paidOn, onPaidOn
   paidOn: string; onPaidOnChange: (paidOn: string) => void; isSaving: boolean; onPay: () => void;
   onOpen: (soDocNo: string) => void; projectOf: (soDocNo: string) => string;
 }) {
-  const [view, setView] = useState<PayoutView>(person.own.length > 0 ? "own" : person.team.length > 0 ? "team" : "paid");
+  const [view, setView] = useState<PayoutView>("all");
   const both = [...person.own, ...person.team];
+  const roleOf = (claim: Claim): string => (person.own.includes(claim) ? "Own sale" : `Manager · ${claim.row.salespersonName ?? "team"}`);
   const ticked = both.filter((c) => picked[c.key]);
   const shownOrders = view === "own" ? person.own : person.team;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-3, 12px)" }}>
       <div>
         <FilterPills<PayoutView> value={view} onChange={setView} options={[
+          { value: "all", label: "All", count: both.length, moneySen: claimSum(both) },
           { value: "own", label: "Own orders", count: person.own.length, moneySen: claimSum(person.own) },
           { value: "team", label: "Team orders, as manager", count: person.team.length, moneySen: claimSum(person.team) },
           { value: "paid", label: `Paid in ${monthName}`, count: person.paid.length, moneySen: paidSum(person.paid) },
         ]} />
       </div>
-      {view === "paid" ? <PaidTable payouts={person.paid} projectOf={projectOf} onOpen={onOpen} />
+      {view === "all" ? (
+        <>
+          {both.length === 0 ? <div style={{ color: MUTED }}>Nothing waiting.</div>
+            : <ClaimTable orders={both} showSalesperson={false} roleOf={roleOf} picked={picked} onPick={onPick} onOpen={onOpen} />}
+          <div style={{ fontWeight: 700 }}>Paid in {monthName}: RM {rm(paidSum(person.paid))}</div>
+          <PaidTable payouts={person.paid} projectOf={projectOf} onOpen={onOpen} />
+        </>
+      ) : view === "paid" ? <PaidTable payouts={person.paid} projectOf={projectOf} onOpen={onOpen} />
         : shownOrders.length === 0 ? <div style={{ color: MUTED }}>Nothing waiting.</div>
         : <ClaimTable orders={shownOrders} showSalesperson={view === "team"} picked={picked} onPick={onPick} onOpen={onOpen} />}
       {both.length > 0 && (
