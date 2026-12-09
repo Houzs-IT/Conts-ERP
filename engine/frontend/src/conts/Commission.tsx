@@ -485,7 +485,7 @@ type PayoutPerson = { id: string; name: string; paid: CommissionPayout[]; own: C
 const paidSum = (payouts: CommissionPayout[]): number => payouts.reduce((t, p) => t + p.amountSen, 0);
 const claimSum = (orders: Claim[]): number => orders.reduce((t, c) => t + c.share.claimableSen, 0);
 const plainButton: React.CSSProperties = { border: 0, background: "none", padding: 0, cursor: "pointer", font: "inherit" };
-const panelHead: React.CSSProperties = { ...th, padding: "var(--space-2, 8px) var(--space-3, 12px)", position: "sticky", top: 0, zIndex: 1 };
+const panelHead: React.CSSProperties = { ...th, padding: "var(--space-2, 8px) var(--space-3, 12px)", position: "sticky", top: "var(--payout-head-top, 0px)", zIndex: 1 };
 const panelCell: React.CSSProperties = { padding: "0 var(--space-3, 12px)", verticalAlign: "middle" };
 const panelMoney: React.CSSProperties = { ...panelCell, ...num, textAlign: "right", whiteSpace: "nowrap" };
 // DateField is ~30px by default and Button is h-9, so the date box and the buttons share one explicit height.
@@ -503,7 +503,7 @@ function ClaimTable({ orders, showSalesperson, groups, picked, onPick, onOpen }:
 }) {
   const isEveryTicked = orders.every((c) => picked[c.key]);
   return (
-    <div className="rounded-lg border border-border sm:max-h-[60vh]" style={{ overflow: "auto" }}>
+    <div className="rounded-lg border border-border" style={{ overflow: "clip" }}>
       <table style={{ width: "100%", borderCollapse: "collapse" }}>
         <thead><tr style={{ color: MUTED }}>
           <th className="bg-surface" style={{ ...panelHead, width: 44, padding: 0 }}>
@@ -584,6 +584,8 @@ function PaidTable({ payouts, projectOf, onOpen }: { payouts: CommissionPayout[]
   );
 }
 
+const PAYOUT_PILLS_HEIGHT_PX = 56;
+
 function PersonPayoutPanel({ person, monthName, picked, onPick, paidOn, onPaidOnChange, isSaving, onPay, onOpen, projectOf }: {
   person: PayoutPerson; monthName: string; picked: Record<string, boolean>; onPick: (orders: Claim[], isTicked: boolean) => void;
   paidOn: string; onPaidOnChange: (paidOn: string) => void; isSaving: boolean; onPay: () => void;
@@ -598,8 +600,8 @@ function PersonPayoutPanel({ person, monthName, picked, onPick, paidOn, onPaidOn
   const ticked = both.filter((c) => picked[c.key]);
   const shownOrders = view === "own" ? person.own : person.team;
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-3, 12px)" }}>
-      <div>
+    <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-3, 12px)", ["--payout-head-top" as string]: `calc(var(--page-header-offset, 7rem) + ${PAYOUT_PILLS_HEIGHT_PX}px)` }}>
+      <div className="bg-surface" style={{ position: "sticky", top: "var(--page-header-offset, 7rem)", zIndex: 5, height: PAYOUT_PILLS_HEIGHT_PX, display: "flex", alignItems: "center" }}>
         <FilterPills<PayoutView> value={view} onChange={setView} options={[
           { value: "all", label: "All", count: both.length, moneySen: claimSum(both) },
           { value: "own", label: "Own orders", count: person.own.length, moneySen: claimSum(person.own) },
@@ -704,7 +706,7 @@ function Payouts({ data, claims, onOpen }: { data: CommissionData; claims: Claim
       {done && <div role="status" style={{ color: GOOD }}>{done}</div>}
 
       {/* No sideways scroll box on phones: it would trap the sticky pay bar inside the card instead of the screen. */}
-      <div className="rounded-xl border border-border bg-surface shadow-stone sm:overflow-x-auto">
+      <div className="rounded-xl border border-border bg-surface shadow-stone sm:max-md:overflow-x-auto">
         <table className="max-sm:table-fixed sm:min-w-[720px]" style={{ width: "100%", borderCollapse: "collapse" }}>
           <thead><tr style={{ color: MUTED }}>
             <th style={{ ...th, textAlign: "left", paddingLeft: 14 }}>Person</th>
