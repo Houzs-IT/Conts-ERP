@@ -78,7 +78,7 @@ import { ListErrorPanel, SearchPendingPanel, SearchProgress } from "../../compon
 import { SearchScopeHint } from "../../components/SearchScopeHint";
 import { useStaffLookup } from "../../hooks/useStaffLookup";
 import { useBranding } from "../../hooks/useBranding";
-import { shortCompanyName, getBrandingCompanyCode } from "../../lib/branding";
+import { getBrandingCompanyCode } from "../../lib/branding";
 import { brandingLabel, isPlaceholderBrandText } from "../../vendor/shared/so-branding-label";
 import { soCanRaiseDo } from "../../vendor/shared/so-deliverable-states";
 import { useDebouncedSearchTerm, useSearchResultTransition } from "../../hooks/useServerSearch";
@@ -355,7 +355,7 @@ function ViewToggle({
         onClick={() => onChange(which)}
         aria-pressed={active}
         className={cn(
-          "inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider transition-colors",
+          "inline-flex items-center gap-1.5 rounded px-3 py-1.5 max-sm:min-h-11 text-[11px] font-semibold uppercase tracking-wider transition-colors",
           active
             ? "bg-primary text-white shadow-sm"
             : "text-ink-secondary hover:bg-primary-soft hover:text-primary"
@@ -1966,8 +1966,12 @@ export function MfgSalesOrdersListV2() {
             Sales orders
           </h1>
           <div className="mt-0.5 text-[12.5px] text-ink-muted">
-            {total} order{total === 1 ? "" : "s"} ·{" "}
-            <span className="font-money">{fmtRm(stats.revenueSen)}</span>
+            {data === undefined ? "Loading…" : (
+              <>
+                {total} order{total === 1 ? "" : "s"} ·{" "}
+                <span className="font-money">{fmtRm(stats.revenueSen)}</span>
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -1985,7 +1989,7 @@ export function MfgSalesOrdersListV2() {
         <PageHeader
           eyebrow="Sales"
           title="Sales orders"
-          description={`Every ${shortCompanyName(branding.companyName)} sales order — Draft to Delivered. Click any row for the quick view; double-click to open the full page and edit.`}
+          dense
           primaryAction={
             <div className="flex items-stretch">
               <Button
@@ -2017,37 +2021,32 @@ export function MfgSalesOrdersListV2() {
               match Service Cases — cards + status pills scroll away, and the
               freeze keeps only the DataTable's own toolbar + header + pager
               (the component-root default). */}
-          <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="mb-3 flex flex-wrap gap-2">
             <StatCard
-              pending={statsPending} {...statsFail}
+              pending={statsPending} {...statsFail} compact
               label="Total Orders"
               value={total.toLocaleString("en-MY")}
-              subtitle="All matching orders"
-              rail="bg-primary"
               active
             />
             <StatCard
-              pending={statsPending} {...statsFail}
+              pending={statsPending} {...statsFail} compact
               label="Revenue"
               value={fmtRm(stats.revenueSen)}
-              subtitle={stats.fullSet ? "All matching orders" : "Sum on this page"}
-              rail="bg-accent"
+              subtitle={stats.fullSet ? undefined : "Sum on this page"}
             />
             <StatCard
-              pending={statsPending} {...statsFail}
+              pending={statsPending} {...statsFail} compact
               label="Outstanding"
               value={fmtRm(stats.outstandingSen)}
-              subtitle={stats.fullSet ? "Balance due" : "Balance on this page"}
+              subtitle={stats.fullSet ? undefined : "Balance on this page"}
               tone="error"
-              rail="bg-err"
             />
             <StatCard
-              pending={statsPending} {...statsFail}
+              pending={statsPending} {...statsFail} compact
               label="Paid"
               value={fmtRm(stats.paidSen)}
-              subtitle={stats.fullSet ? "Receipts to date" : "Receipts on this page"}
+              subtitle={stats.fullSet ? undefined : "Receipts on this page"}
               tone="success"
-              rail="bg-synced"
             />
           </div>
 
@@ -2065,20 +2064,20 @@ export function MfgSalesOrdersListV2() {
       </div>
 
       {/* Mobile-only sticky search — sits above the pill row on phones. */}
-      <div className="sticky top-0 z-10 -mx-4 mb-3 bg-bg/95 px-4 py-2 backdrop-blur-sm md:hidden">
+      <div className="dc-glass sticky top-2 z-10 mb-3 rounded-xl border border-border bg-surface p-2 shadow-stone md:hidden">
         <input
           type="search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Search SO, customer, phone, ref, approval code…"
-          className="h-10 w-full rounded-lg border border-border bg-surface px-3.5 text-[14px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/20"
+          className="h-11 w-full rounded-lg border border-border bg-surface px-3.5 text-[14px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/20"
         />
         <SearchProgress
           active={searchTransition.isSearching}
           label={searchTransition.statusText}
           className="mt-1.5"
         />
-        <SearchScopeHint scope="server" searching={searchTransition.isSearching} countPending={isLoading || isPlaceholderData || Boolean(error) || searchTransition.resultsAreStale} resultCount={total} term={search} className="mt-1" />
+        <SearchScopeHint scope="server" searching={searchTransition.isSearching} countPending={isLoading || isPlaceholderData || Boolean(error) || searchTransition.resultsAreStale} resultCount={total} term={search} className="mt-1 px-1" />
       </div>
 
       {/* Mobile filter row — desktop pills live inside the sticky chrome above. */}
@@ -2095,12 +2094,14 @@ export function MfgSalesOrdersListV2() {
       <div className="md:hidden">
         {error ? (
           <ListErrorPanel message={(error as Error).message} />
+        ) : data === undefined ? (
+          <SearchPendingPanel label="Loading orders…" />
         ) : searchTransition.resultsAreStale ? (
           <SearchPendingPanel label={searchTransition.statusText} />
         ) : (
           <CardsGrid rows={rows} onOpen={(r) => setSelected(r)} />
         )}
-        {!searchTransition.resultsAreStale && <div className="pb-24">
+        {data !== undefined && !searchTransition.resultsAreStale && <div className="pb-24">
           <ListPager
             page={page}
             pageSize={pageSize}

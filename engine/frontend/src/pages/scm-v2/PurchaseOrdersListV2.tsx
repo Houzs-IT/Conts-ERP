@@ -342,7 +342,7 @@ function ViewToggle({
         onClick={() => onChange(which)}
         aria-pressed={active}
         className={cn(
-          "inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider transition-colors",
+          "inline-flex items-center gap-1.5 rounded px-3 py-1.5 max-sm:min-h-11 text-[11px] font-semibold uppercase tracking-wider transition-colors",
           active
             ? "bg-primary text-white shadow-sm"
             : "text-ink-secondary hover:bg-primary-soft hover:text-primary"
@@ -1552,28 +1552,26 @@ export function PurchaseOrdersListV2() {
         </div>
 
         {/* Stat strip */}
-        <div className="mb-5 hidden grid-cols-2 gap-3 md:grid lg:grid-cols-4">
+        <div className="mb-3 hidden flex-wrap gap-2 md:flex">
           {/* Owner 2026-08-12 — every tile now describes the rows ON SCREEN, and
               says so when a column funnel is narrowing them. The count tile is
               the one that has to switch source: `total` is the server's full
               match count and is right until a client-side funnel hides part of
               the page, at which point it contradicts the table underneath. */}
-          <StatCard
+          <StatCard compact
             pending={statsPending} {...statsFail}
             label="Total Orders"
             value={(visible.filtered ? visible.rows.length : total).toLocaleString("en-MY")}
             subtitle={visible.filtered ? "Filtered · shown below" : "All matching orders"}
-            rail="bg-primary"
             active
           />
-          <StatCard
+          <StatCard compact
             pending={statsPending} {...statsFail}
             label="Committed"
             value={fmtRm(money.committed)}
             subtitle={visible.filtered ? "Filtered · sum shown below" : "Sum on this page"}
-            rail="bg-accent"
           />
-          <StatCard
+          <StatCard compact
             pending={statsPending} {...statsFail}
             label="Outstanding"
             value={fmtRm(money.outstanding)}
@@ -1583,9 +1581,8 @@ export function PurchaseOrdersListV2() {
                 : "Submitted + partial · on this page"
             }
             tone="warning"
-            rail="bg-accent-bright"
           />
-          <StatCard
+          <StatCard compact
             pending={statsPending} {...statsFail}
             label="Received"
             value={fmtRm(money.received)}
@@ -1593,21 +1590,20 @@ export function PurchaseOrdersListV2() {
               visible.filtered ? "Fully received · filtered" : "Fully received · on this page"
             }
             tone="success"
-            rail="bg-synced"
           />
         </div>
 
         {/* Mobile sticky search */}
-        <div className="sticky top-0 z-10 -mx-4 mb-3 bg-bg/95 px-4 py-2 backdrop-blur-sm md:hidden">
+        <div className="dc-glass sticky top-2 z-10 mb-3 rounded-xl border border-border bg-surface p-2 shadow-stone md:hidden">
           <input
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search PO no or notes…"
-            className="h-10 w-full rounded-lg border border-border bg-surface px-3.5 text-[14px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/20"
+            className="h-11 w-full rounded-lg border border-border bg-surface px-3.5 text-[14px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/20"
           />
           <SearchProgress active={searchTransition.isSearching} label={searchTransition.statusText} className="mt-1.5" />
-          <SearchScopeHint scope="server" searching={searchTransition.isSearching} countPending={isLoading || isPlaceholderData || Boolean(error) || searchTransition.resultsAreStale} resultCount={total} term={search} className="mt-1" />
+          <SearchScopeHint scope="server" searching={searchTransition.isSearching} countPending={isLoading || isPlaceholderData || Boolean(error) || searchTransition.resultsAreStale} resultCount={total} term={search} className="mt-1 px-1" />
         </div>
 
         {/* Filter row */}

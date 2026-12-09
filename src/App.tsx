@@ -38,27 +38,13 @@ const MaintenancePage = lazy(() => import('./pages/MaintenancePage'));
 import { armEngineSignIn, loadEngineFrame } from './lib/engineSignIn';
 const SupplyChainEngine = lazy(loadEngineFrame);
 import { ENGINE_PATH } from './lib/scmEngine';
-import { useApi } from './lib/useApi';
+import { useScmEngine } from './lib/useScmEngine';
 import { prefetchScreen } from './lib/routePrefetch';
 const UnitsPage = lazy(() => import('./pages/UnitsPage'));
 const AddUnitPage = lazy(() => import('./pages/units/AddUnitPage'));
-const ProductsPage = lazy(() => import('./pages/ProductsPage'));
-const SuppliersPage = lazy(() => import('./pages/SuppliersPage'));
 const ProductModelsPage = lazy(() => import('./pages/ProductModelsPage'));
 const CategoriesPage = lazy(() => import('./pages/CategoriesPage'));
-const WarehousesPage = lazy(() => import('./pages/WarehousesPage'));
-const PurchaseOrdersPage = lazy(() => import('./pages/PurchaseOrdersPage'));
-const GoodsReceiptsPage = lazy(() => import('./pages/GoodsReceiptsPage'));
-const PurchaseInvoicesPage = lazy(() => import('./pages/PurchaseInvoicesPage'));
-const PurchaseReturnsPage = lazy(() => import('./pages/PurchaseReturnsPage'));
-const PurchaseConsignmentPage = lazy(() => import('./pages/PurchaseConsignmentPage'));
-const StockPage = lazy(() => import('./pages/StockPage'));
 const CustomersPage = lazy(() => import('./pages/CustomersPage'));
-const SalesOrdersPage = lazy(() => import('./pages/SalesOrdersPage'));
-const DeliveryOrdersPage = lazy(() => import('./pages/DeliveryOrdersPage'));
-const SalesInvoicesPage = lazy(() => import('./pages/SalesInvoicesPage'));
-const SalesReturnsPage = lazy(() => import('./pages/SalesReturnsPage'));
-const SalesOrderAmendmentPage = lazy(() => import('./pages/SalesOrderAmendmentPage'));
 const UnbilledDeliveriesPage = lazy(() => import('./pages/UnbilledDeliveriesPage'));
 const DriversPage = lazy(() => import('./pages/DriversPage'));
 const VehiclesPage = lazy(() => import('./pages/VehiclesPage'));
@@ -67,23 +53,10 @@ const DriverLeavePage = lazy(() => import('./pages/DriverLeavePage'));
 const DeliveryZonesPage = lazy(() => import('./pages/DeliveryZonesPage'));
 const DeliveryResidenceRulesPage = lazy(() => import('./pages/DeliveryResidenceRulesPage'));
 const RateCardsPage = lazy(() => import('./pages/RateCardsPage'));
-const RacksBinsPage = lazy(() => import('./pages/RacksBinsPage'));
-const AdjustmentsPage = lazy(() => import('./pages/AdjustmentsPage'));
-const LoadingListPage = lazy(() => import('./pages/LoadingListPage'));
 const FleetHealthPage = lazy(() => import('./pages/FleetHealthPage'));
 const CoverageFleetPage = lazy(() => import('./pages/CoverageFleetPage'));
-const DpOrdersPage = lazy(() => import('./pages/DpOrdersPage'));
-const DeliveryPlanningPage = lazy(() => import('./pages/DeliveryPlanningPage'));
-const DeliveryDateArrangementPage = lazy(() => import('./pages/DeliveryDateArrangementPage'));
-const DeliveryTimeArrangementPage = lazy(() => import('./pages/DeliveryTimeArrangementPage'));
-const LastMileDeliveryPage = lazy(() => import('./pages/LastMileDeliveryPage'));
 const FabricsPage = lazy(() => import('./pages/FabricsPage'));
-const MrpPage = lazy(() => import('./pages/MrpPage'));
-const CreditNotesPage = lazy(() => import('./pages/CreditNotesPage'));
 const AirbnbReturnPage = lazy(() => import('./pages/AirbnbReturnPage'));
-const ConsignmentNotesPage = lazy(() => import('./pages/ConsignmentNotesPage'));
-const StockTransfersPage = lazy(() => import('./pages/StockTransfersPage'));
-const StockTakesPage = lazy(() => import('./pages/StockTakesPage'));
 const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage'));
 const ExpensesPage = lazy(() => import('./pages/ExpensesPage'));
 const UnitPnlPage = lazy(() => import('./pages/UnitPnlPage'));
@@ -129,7 +102,6 @@ function HighlightFromUrl() {
 }
 const AiConnectPage = lazy(() => import('./pages/AiConnectPage'));
 const NotDesignedPage = lazy(() => import('./pages/NotDesignedPage'));
-const PlaceholderPage = lazy(() => import('./pages/PlaceholderPage'));
 // The portal's shell carries its four-language strings (src/lib/portalI18n.ts): only cleaners and technicians load it.
 const FieldShell = lazy(() => import('./components/FieldShell'));
 const FieldHome = lazy(() => import('./pages/FieldHome'));
@@ -168,7 +140,7 @@ function AppLayout() {
   const deepEngine = new URLSearchParams(location.search).get('engine');
   const enginePath = ENGINE_PATH[location.pathname] && deepEngine && deepEngine.startsWith('/') && !deepEngine.startsWith('//')
     ? deepEngine : ENGINE_PATH[location.pathname];
-  const engine = useApi<{ enabled: boolean }>('/supply-chain/engine');
+  const engine = useScmEngine();
   const viaEngine = !!enginePath && !!engine.data?.enabled;
   const lastEnginePath = useRef<string | null>(null);
   if (viaEngine) lastEnginePath.current = enginePath;
@@ -192,10 +164,20 @@ function AppLayout() {
       )}
       {closed ? <NoAccess />
         : viaEngine ? null
-        : enginePath && !engine.data && engine.loading ? <Fallback />
+        : enginePath && !engine.data && (engine.loading || engine.error) ? <Fallback />
+        : enginePath ? <EngineNotConnected />
         // Settings categories share one page, so an unsaved edit in one survives a visit to another.
         : <CrashScreen inline key={location.pathname.replace(/^\/system\/settings\/.*/, '/system/settings')}><Suspense fallback={<Fallback />}><PageShown /><Outlet /></Suspense></CrashScreen>}
     </AppShell>
+  );
+}
+
+function EngineNotConnected() {
+  return (
+    <div className="p-10 text-center">
+      <h1 className="m-0 text-[18px] font-semibold">Supply chain is not connected here</h1>
+      <p className="mt-2 text-[13px] text-muted-ink">This screen opens from the supply chain system, which is not set up for this account or environment.</p>
+    </div>
   );
 }
 
@@ -365,38 +347,11 @@ function Routed() {
         <Route path="/properties/units/new" element={<AddUnitPage />} />
         <Route path="/properties/units/:id" element={<UnitsRoute />} />
         <Route path="/properties/access" element={<ToUnits tab="access" />} />
-        <Route path="/procurement/products" element={<ProductsPage />} />
-        <Route path="/procurement/suppliers" element={<SuppliersPage />} />
         <Route path="/procurement/product-models" element={<ProductModelsPage />} />
         <Route path="/procurement/categories" element={<CategoriesPage />} />
-        <Route path="/procurement/warehouses" element={<WarehousesPage />} />
-        <Route path="/procurement/purchase-orders" element={<PurchaseOrdersPage />} />
-        <Route path="/procurement/goods-received" element={<GoodsReceiptsPage />} />
-        <Route path="/procurement/purchase-invoices" element={<PurchaseInvoicesPage />} />
         {/* Payment vouchers and Payables & receivables moved to Finance, in the engine (finance phase 1). */}
         <Route path="/procurement/payment-vouchers" element={<Moved to="/finance/payment-vouchers" />} />
-        <Route path="/procurement/purchase-returns" element={<PurchaseReturnsPage />} />
-        <Route path="/procurement/consignment" element={<PurchaseConsignmentPage />} />
-        <Route path="/procurement/stock" element={<StockPage />} />
-        <Route path="/procurement/racks" element={<RacksBinsPage />} />
-        <Route path="/procurement/adjustments" element={<AdjustmentsPage />} />
-        <Route path="/procurement/loading-list" element={<LoadingListPage />} />
         <Route path="/sales/customers" element={<CustomersPage />} />
-        <Route path="/sales/orders" element={<SalesOrdersPage />} />
-        <Route path="/sales/delivery-orders" element={<DeliveryOrdersPage />} />
-        <Route path="/sales/invoices" element={<SalesInvoicesPage />} />
-        <Route path="/sales/returns" element={<SalesReturnsPage />} />
-        <Route path="/sales/amendments" element={<SalesOrderAmendmentPage />} />
-        {/* Target-nav items whose screens are being built out (placeholders keep nav complete). */}
-        <Route path="/consignment/order" element={<PlaceholderPage title="Consignment order" />} />
-        <Route path="/consignment/return" element={<PlaceholderPage title="Consignment return" />} />
-        <Route path="/consignment/purchase-receive" element={<PlaceholderPage title="Purchase consignment receive" />} />
-        <Route path="/consignment/purchase-return" element={<PlaceholderPage title="Purchase consignment return" />} />
-        <Route path="/procurement/po-amendments" element={<PlaceholderPage title="PO amendments" />} />
-        <Route path="/production/production-orders" element={<PlaceholderPage title="Production orders" />} />
-        <Route path="/production/sku-composition" element={<PlaceholderPage title="SKU composition" />} />
-        <Route path="/production/draft-delivery" element={<PlaceholderPage title="Draft delivery" />} />
-        <Route path="/procurement/cancellations" element={<PlaceholderPage title="Cancellation requests" />} />
         <Route path="/sales/unbilled" element={<UnbilledDeliveriesPage />} />
         <Route path="/transport/drivers" element={<DriversPage />} />
         <Route path="/transport/vehicles" element={<VehiclesPage />} />
@@ -407,19 +362,9 @@ function Routed() {
         <Route path="/transport/rate-cards" element={<RateCardsPage />} />
         <Route path="/transport/fleet-health" element={<FleetHealthPage />} />
         <Route path="/transport/coverage" element={<CoverageFleetPage />} />
-        <Route path="/transport/planning" element={<DeliveryPlanningPage />} />
-        <Route path="/transport/dp-orders" element={<DpOrdersPage />} />
-        <Route path="/transport/delivery-dates" element={<DeliveryDateArrangementPage />} />
-        <Route path="/transport/delivery-times" element={<DeliveryTimeArrangementPage />} />
-        <Route path="/transport/last-mile" element={<LastMileDeliveryPage />} />
         <Route path="/furniture/fabrics" element={<FabricsPage />} />
-        <Route path="/procurement/mrp" element={<MrpPage />} />
         <Route path="/accounting" element={<Moved to="/finance/creditor-ageing" />} />
-        <Route path="/accounting/credit-notes" element={<CreditNotesPage />} />
         <Route path="/channex/airbnb-return" element={<AirbnbReturnPage />} />
-        <Route path="/sales/consignment-notes" element={<ConsignmentNotesPage />} />
-        <Route path="/procurement/stock-transfers" element={<StockTransfersPage />} />
-        <Route path="/procurement/stock-takes" element={<StockTakesPage />} />
         {/* Revenue was the same screen as Performance > Analytics (UI audit); one route, the old address redirects. */}
         <Route path="/finance/revenue" element={<Navigate to="/performance/analytics" replace />} />
         <Route path="/performance" element={<Navigate to="/performance/analytics" replace />} />

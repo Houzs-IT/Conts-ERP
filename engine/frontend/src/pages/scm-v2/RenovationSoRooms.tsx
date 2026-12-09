@@ -28,8 +28,8 @@ export interface RoomLayout { label: string; bedrooms: number; bathrooms: number
 /** The page's own card classes, so a room looks like the page's other sections. */
 export interface RoomCard { section: string; header: string; title: string; body: string }
 
-const btn = 'inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-3 text-[12px] font-semibold text-ink-secondary hover:border-primary hover:text-primary disabled:cursor-not-allowed disabled:opacity-50';
-const iconBtn = 'rounded p-1 text-ink-secondary hover:bg-surface-dim hover:text-ink disabled:opacity-30';
+const btn = 'inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-3 max-sm:h-11 text-[12px] font-semibold text-ink-secondary hover:border-primary hover:text-primary disabled:cursor-not-allowed disabled:opacity-50';
+const iconBtn = 'grid place-items-center rounded p-1 max-sm:min-h-11 max-sm:min-w-11 text-ink-secondary hover:bg-surface-dim hover:text-ink disabled:opacity-30';
 
 function RoomName({ name, disabled, inTitle, onRename }: { name: string; disabled?: boolean; inTitle?: boolean; onRename: (to: string) => boolean }) {
   const [draft, setDraft] = useState(name);
@@ -204,7 +204,7 @@ export function RenovationSoRooms({ rooms, onRoomsChange, rows, onRowRoom, onRow
     ),
     controls: (
       <>
-        <span className="whitespace-nowrap px-1 text-[11px] text-ink-secondary">{g.rows.length} line{g.rows.length === 1 ? '' : 's'}</span>
+        <span className="whitespace-nowrap rounded-full border border-border bg-surface px-2 py-0.5 text-[11px] font-semibold text-ink-secondary">{g.rows.length} line{g.rows.length === 1 ? '' : 's'}</span>
         {money && <span aria-label={`${g.room} total`} className="whitespace-nowrap px-1 font-money text-[12px] font-bold text-ink">{money(g.rows.reduce((t, r) => t + (r.amountSen ?? 0), 0))}</span>}
         {!disabled && (
           <>
@@ -301,7 +301,7 @@ export function RenovationSoRooms({ rooms, onRoomsChange, rows, onRowRoom, onRow
         )}
         {!disabled && (
           <button type="button" onClick={() => onAddLine(g.room)}
-            className="mt-1 inline-flex items-center gap-1.5 self-start rounded-md px-2 py-1 text-[12.5px] font-semibold text-primary hover:bg-primary-soft">
+            className="mt-2 inline-flex min-h-11 items-center gap-1.5 self-start rounded-md border border-border bg-surface px-3 text-[12.5px] font-semibold text-ink hover:border-primary hover:text-primary sm:min-h-9">
             <Plus size={14} /> Add line to {g.room}
           </button>
         )}
@@ -317,8 +317,8 @@ export function RenovationSoRooms({ rooms, onRoomsChange, rows, onRowRoom, onRow
           const p = roomParts(g, i);
           return (
             <section key={g.room} aria-label={g.room} className={card.section}>
-              <header className={card.header}>
-                <h2 className={cn(card.title, 'min-w-0 flex-1')}>{p.name}</h2>
+              <header className={cn(card.header, 'flex-wrap gap-y-1')}>
+                <h2 className={cn(card.title, 'min-w-0 flex-1 basis-36')}>{p.name}</h2>
                 <div className="flex flex-none items-center gap-1">{p.controls}</div>
               </header>
               <div className={card.body}>{p.lines}</div>

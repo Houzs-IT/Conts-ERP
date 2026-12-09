@@ -69,8 +69,6 @@ import { PullToRefresh } from "../../components/PullToRefresh";
 import { ListErrorPanel, SearchPendingPanel, SearchProgress } from "../../components/SearchProgress";
 import { SearchScopeHint } from "../../components/SearchScopeHint";
 import { useStaffLookup } from "../../hooks/useStaffLookup";
-import { useBranding } from "../../hooks/useBranding";
-import { shortCompanyName } from "../../lib/branding";
 import { useDebouncedSearchTerm, useSearchResultTransition } from "../../hooks/useServerSearch";
 import {
   useMfgDeliveryOrdersPaged,
@@ -284,7 +282,7 @@ function ViewToggle({
         onClick={() => onChange(which)}
         aria-pressed={active}
         className={cn(
-          "inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider transition-colors",
+          "inline-flex items-center gap-1.5 rounded px-3 py-1.5 max-sm:min-h-11 text-[11px] font-semibold uppercase tracking-wider transition-colors",
           active
             ? "bg-primary text-white shadow-sm"
             : "text-ink-secondary hover:bg-primary-soft hover:text-primary"
@@ -818,7 +816,6 @@ export function MfgDeliveryOrdersListV2() {
   const askChoice = useChoice();
   // Active company (top-bar switcher) — the header subtitle reflects it so a
   // per-company list is never mislabelled as another company's (e.g. Houzs).
-  const branding = useBranding();
   // Finance-viewer gate (auth/me = isFinanceViewer). Finance columns below are
   // DECLARED only for a finance-viewer; the backend also omits their keys from
   // the payload for everyone else (canViewScmFinance).
@@ -1623,7 +1620,7 @@ export function MfgDeliveryOrdersListV2() {
         <PageHeader
           eyebrow="Sales"
           title="Delivery orders"
-          description={`Every ${shortCompanyName(branding.companyName)} delivery order — Loaded to Delivered. Click any row for the quick view; double-click to open the full page and edit.`}
+          dense
           primaryAction={
             canWriteDo ? (
               <div className="flex items-stretch gap-2">
@@ -1660,28 +1657,26 @@ export function MfgDeliveryOrdersListV2() {
       </div>
       <div className="-mx-4 hidden pb-3 sm:-mx-6 md:block">
         <div className="px-4 sm:px-6">
-          <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="mb-3 flex flex-wrap gap-2">
             {/* Every tile describes the rows ON SCREEN and says so while a
                 column funnel narrows them (owner 2026-08-13). The count tiles
                 switch SOURCE, not just wording: the server's counts are right
                 until a client-side funnel hides part of the page, at which
                 point they contradict the table beneath them. */}
-            <StatCard
+            <StatCard compact
               pending={statsPending} {...statsFail}
               label="Total Orders"
               value={(visible.filtered ? visible.rows.length : total).toLocaleString("en-MY")}
               subtitle={visible.filtered ? "Filtered · shown below" : "All matching orders"}
-              rail="bg-primary"
               active
             />
-            <StatCard
+            <StatCard compact
               pending={statsPending} {...statsFail}
               label="Revenue"
               value={fmtRm(revenueSen)}
               subtitle={visible.filtered ? "Filtered · sum shown below" : "Sum on this page"}
-              rail="bg-accent"
             />
-            <StatCard
+            <StatCard compact
               pending={statsPending} {...statsFail}
               label="In transit"
               value={(visible.filtered
@@ -1690,9 +1685,8 @@ export function MfgDeliveryOrdersListV2() {
               ).toLocaleString("en-MY")}
               subtitle={visible.filtered ? "En route · filtered" : "Loaded · en route"}
               tone="warning"
-              rail="bg-accent-bright"
             />
-            <StatCard
+            <StatCard compact
               pending={statsPending} {...statsFail}
               label="Delivered"
               value={(visible.filtered
@@ -1703,7 +1697,6 @@ export function MfgDeliveryOrdersListV2() {
                 visible.filtered ? "Delivered · filtered" : "Delivered · including invoiced"
               }
               tone="success"
-              rail="bg-synced"
             />
           </div>
 
@@ -1721,16 +1714,16 @@ export function MfgDeliveryOrdersListV2() {
       </div>
 
       {/* Mobile sticky search */}
-      <div className="sticky top-0 z-10 -mx-4 mb-3 bg-bg/95 px-4 py-2 backdrop-blur-sm md:hidden">
+      <div className="dc-glass sticky top-2 z-10 mb-3 rounded-xl border border-border bg-surface p-2 shadow-stone md:hidden">
         <input
           type="search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Search DO, customer, phone, driver…"
-          className="h-10 w-full rounded-lg border border-border bg-surface px-3.5 text-[14px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/20"
+          className="h-11 w-full rounded-lg border border-border bg-surface px-3.5 text-[14px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/20"
         />
         <SearchProgress active={searchTransition.isSearching} label={searchTransition.statusText} className="mt-1.5" />
-        <SearchScopeHint scope="server" searching={searchTransition.isSearching} countPending={isLoading || isPlaceholderData || Boolean(error) || searchTransition.resultsAreStale} resultCount={total} term={search} className="mt-1" />
+        <SearchScopeHint scope="server" searching={searchTransition.isSearching} countPending={isLoading || isPlaceholderData || Boolean(error) || searchTransition.resultsAreStale} resultCount={total} term={search} className="mt-1 px-1" />
       </div>
 
       {/* Mobile filter row — desktop pills live inside the sticky chrome above. */}

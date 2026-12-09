@@ -101,6 +101,27 @@ export default function TopBar({
   }, [compact]);
   const searchSquare = compact || searchIcon;
 
+  const crumbs = nav ? [...(dreamCrafter ? ['Dream Crafter'] : []), nav.group, ...(nav.group !== nav.item ? [nav.item] : []), ...(nav.label !== nav.item ? [nav.label] : []), ...(nav.page ? [nav.page] : [])] : [path === '/account' ? 'My account' : path === '/notifications' ? 'Notifications' : 'Home'];
+  const crumbTrail = crumbs.join('/');
+  const crumbNav = useRef<HTMLElement>(null);
+  const [isCrumbTrailShort, setIsCrumbTrailShort] = useState(false);
+  const crumbShortBarWidth = useRef(0);
+  useEffect(() => { setIsCrumbTrailShort(false); }, [crumbTrail]);
+  useLayoutEffect(() => {
+    const el = crumbNav.current;
+    if (!el || isCrumbTrailShort) return;
+    const isCut = Array.from(el.children).some((crumb) => crumb.scrollWidth > crumb.clientWidth + 1);
+    if (isCut) { crumbShortBarWidth.current = el.parentElement?.clientWidth ?? 0; setIsCrumbTrailShort(true); }
+  });
+  useEffect(() => {
+    const bar = crumbNav.current?.parentElement;
+    if (compact || !bar || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => { if (bar.clientWidth > crumbShortBarWidth.current + 1) setIsCrumbTrailShort(false); });
+    ro.observe(bar);
+    return () => ro.disconnect();
+  }, [compact]);
+  const shownCrumbs = isCrumbTrailShort ? crumbs.slice(-1) : crumbs;
+
   /* On Dream Crafter's desk the bar floats as a glass pill, as the designs draw their top bar. The colour tokens are
      re-set on the bar only, so the search box, the theme switch and the bell follow it without changing anywhere else.
      The View as button keeps its amber: it warns that the screen is being seen as someone else. */
@@ -126,16 +147,13 @@ export default function TopBar({
       ? { flex: 'none', display: 'flex', alignItems: 'center', gap: 8 }
       : dc ? dcBar
       : { flex: 'none', background: color.card, borderBottom: `1px solid ${color.border}`, padding: '14px 28px', display: 'flex', alignItems: 'center', gap: 20, flexWrap: 'wrap' }}>
-      {!compact && <nav aria-label="Breadcrumb" style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: '0 1 auto', overflow: 'hidden' }}>
-        {(() => {
-          const crumbs = nav ? [nav.group, ...(nav.group !== nav.item ? [nav.item] : []), ...(nav.label !== nav.item ? [nav.label] : []), ...(nav.page ? [nav.page] : [])] : [path === '/account' ? 'My account' : path === '/notifications' ? 'Notifications' : 'Home'];
-          return crumbs.map((c, i) => (
-            <Fragment key={`${c}-${i}`}>
-              {i > 0 && <span aria-hidden style={{ fontSize: text.meta, color: color.faint, flex: 'none' }}>/</span>}
-              <span style={{ fontSize: text.meta, fontWeight: i === crumbs.length - 1 ? 600 : 400, color: i === crumbs.length - 1 ? color.ink : color.textMuted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c}</span>
-            </Fragment>
-          ));
-        })()}
+      {!compact && <nav ref={crumbNav} aria-label="Breadcrumb" title={isCrumbTrailShort ? crumbs.join(' / ') : undefined} style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: '0 1 auto', overflow: 'hidden' }}>
+        {shownCrumbs.map((crumb, index) => (
+          <Fragment key={`${crumb}-${index}`}>
+            {index > 0 && <span aria-hidden style={{ fontSize: text.meta, color: color.faint, flex: 'none' }}>/</span>}
+            <span style={{ fontSize: text.meta, fontWeight: index === shownCrumbs.length - 1 ? 600 : 400, color: index === shownCrumbs.length - 1 ? color.ink : color.textMuted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{crumb}</span>
+          </Fragment>
+        ))}
       </nav>}
 
       <div ref={searchRow} style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: compact ? 'none' : '1 1 auto', justifyContent: 'flex-end', whiteSpace: 'nowrap' }}>

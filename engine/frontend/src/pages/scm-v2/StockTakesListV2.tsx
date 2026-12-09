@@ -67,7 +67,7 @@ function ViewToggle({ value, onChange }: { value: "table" | "cards"; onChange: (
         onClick={() => onChange(which)}
         aria-pressed={active}
         className={cn(
-          "inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider transition-colors",
+          "inline-flex items-center gap-1.5 rounded px-3 py-1.5 max-sm:min-h-11 text-[11px] font-semibold uppercase tracking-wider transition-colors",
           active ? "bg-primary text-white shadow-sm" : "text-ink-secondary hover:bg-primary-soft hover:text-primary"
         )}
       >
@@ -372,26 +372,25 @@ export function StockTakesListV2() {
         />
       </div>
 
-      <div className="mb-5 hidden grid-cols-2 gap-3 md:grid lg:grid-cols-4">
-        <StatCard label="Total Takes" value={stats.total.toLocaleString("en-MY")} subtitle="Scoped to current filter" rail="bg-primary" active />
-        <StatCard label="Open" value={stats.open.toLocaleString("en-MY")} subtitle="Currently counting" tone="warning" rail="bg-accent-bright" />
-        <StatCard label="Lines counted" value={stats.lines.toLocaleString("en-MY")} subtitle="Sum across takes" rail="bg-accent" />
-        <StatCard
+      <div className="mb-3 hidden flex-wrap gap-2 md:flex">
+        <StatCard compact label="Total Takes" value={stats.total.toLocaleString("en-MY")} subtitle="Scoped to current filter" active />
+        <StatCard compact label="Open" value={stats.open.toLocaleString("en-MY")} subtitle="Currently counting" tone="warning" />
+        <StatCard compact label="Lines counted" value={stats.lines.toLocaleString("en-MY")} subtitle="Sum across takes" />
+        <StatCard compact
           label="Net variance"
           value={`${stats.variance > 0 ? "+" : ""}${stats.variance.toLocaleString("en-MY")}`}
           subtitle="Counted − system"
           tone={stats.variance < 0 ? "error" : stats.variance > 0 ? "success" : undefined}
-          rail={stats.variance < 0 ? "bg-err" : "bg-synced"}
         />
       </div>
 
-      <div className="sticky top-0 z-10 -mx-4 mb-3 bg-bg/95 px-4 py-2 backdrop-blur-sm md:hidden">
+      <div className="dc-glass sticky top-2 z-10 mb-3 rounded-xl border border-border bg-surface p-2 shadow-stone md:hidden">
         <input
           type="search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Search take, warehouse…"
-          className="h-10 w-full rounded-lg border border-border bg-surface px-3.5 text-[14px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/20"
+          className="h-11 w-full rounded-lg border border-border bg-surface px-3.5 text-[14px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/20"
         />
       </div>
 

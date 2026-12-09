@@ -602,7 +602,7 @@ export function DeliveryMapPanel({
               ? 'The board shows only the essential columns while the map is open — click for your full column set (any change in the Columns panel also switches this off)'
               : 'Click to narrow the board to the essential columns while the map is open'}
             className={[
-              'rounded-full border px-2.5 py-0.5 text-[11px]',
+              'rounded-full border px-2.5 py-0.5 text-[11px] max-sm:min-h-11',
               compactColumns
                 ? 'border-accent bg-accent/10 font-semibold text-accent'
                 : 'border-border text-ink-secondary',
@@ -616,7 +616,7 @@ export function DeliveryMapPanel({
           onClick={onClose}
           title="Close the map — the board returns to full width"
           aria-label="Close map"
-          className="rounded p-1 text-ink-secondary hover:bg-surface-raised hover:text-ink"
+          className="grid place-items-center rounded p-1 text-ink-secondary hover:bg-surface-raised hover:text-ink max-sm:min-h-11 max-sm:min-w-11"
         >
           <X size={14} strokeWidth={1.75} />
         </button>

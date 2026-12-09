@@ -10,7 +10,7 @@ const rowClass = 'flex gap-1.5 max-sm:overflow-x-auto max-sm:[scrollbar-width:no
 
 const chipClass = (active: boolean, small = false) =>
   [
-    'shrink-0 whitespace-nowrap rounded-full border font-semibold tracking-wide transition-all duration-150',
+    'shrink-0 whitespace-nowrap rounded-full border font-semibold tracking-wide transition-all duration-150 max-sm:min-h-11',
     small ? 'px-3 py-1 text-[12px]' : 'px-4 py-1.5 text-[13px]',
     active
       ? 'border-primary bg-primary text-white shadow-sm'

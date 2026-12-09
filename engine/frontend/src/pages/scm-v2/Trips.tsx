@@ -437,7 +437,7 @@ export function Trips() {
             type="button"
             onClick={() => setTimeSide(side)}
             className={cn(
-              'rounded-full border px-3 py-1 text-[12px]',
+              'rounded-full border px-3 py-1 text-[12px] max-sm:min-h-11',
               timeSide === side ? 'border-accent bg-accent/10 font-semibold text-accent' : 'border-border text-ink-secondary',
             )}
           >

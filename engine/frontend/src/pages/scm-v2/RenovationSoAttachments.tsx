@@ -99,7 +99,7 @@ export function RenovationSoAttachments({ docNo, canEdit }: { docNo: string; can
           <input ref={input} type="file" accept="image/*,application/pdf" multiple className="hidden" aria-label="Attach files"
             onChange={(e) => { void upload(e.target.files); }} />
           <button type="button" disabled={busy} onClick={() => input.current?.click()}
-            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-3 text-[12px] font-semibold text-ink-secondary hover:border-primary hover:text-primary disabled:opacity-50">
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-3 max-sm:h-11 text-[12px] font-semibold text-ink-secondary hover:border-primary hover:text-primary disabled:opacity-50">
             <Paperclip size={14} /> {busy ? 'Uploading...' : 'Attach photos or PDF'}
           </button>
         </div>

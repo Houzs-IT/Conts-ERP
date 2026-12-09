@@ -175,7 +175,7 @@ function ViewToggle({ value, onChange }: { value: "table" | "cards"; onChange: (
         onClick={() => onChange(which)}
         aria-pressed={active}
         className={cn(
-          "inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider transition-colors",
+          "inline-flex items-center gap-1.5 rounded px-3 py-1.5 max-sm:min-h-11 text-[11px] font-semibold uppercase tracking-wider transition-colors",
           active ? "bg-primary text-white shadow-sm" : "text-ink-secondary hover:bg-primary-soft hover:text-primary"
         )}
       >
@@ -1040,23 +1040,23 @@ export function GoodsReceivedListV2() {
           />
         </div>
 
-        <div className="mb-5 hidden grid-cols-2 gap-3 md:grid lg:grid-cols-4">
-          <StatCard pending={statsPending} {...statsFail} label="Total Receipts" value={total.toLocaleString("en-MY")} subtitle="All matching receipts" rail="bg-primary" active />
-          <StatCard pending={statsPending} {...statsFail} label="Received Value" value={fmtRm(money.received)} subtitle="Value on this page" tone="success" rail="bg-synced" />
-          <StatCard pending={statsPending} {...statsFail} label="Awaiting PI" value={fmtRm(money.awaitingPi)} subtitle="Not yet invoiced · on this page" tone="warning" rail="bg-accent-bright" />
-          <StatCard pending={statsPending} {...statsFail} label="Draft" value={fmtRm(money.draft)} subtitle="Not yet submitted · on this page" rail="bg-accent" />
+        <div className="mb-3 hidden flex-wrap gap-2 md:flex">
+          <StatCard compact pending={statsPending} {...statsFail} label="Total Receipts" value={total.toLocaleString("en-MY")} subtitle="All matching receipts" active />
+          <StatCard compact pending={statsPending} {...statsFail} label="Received Value" value={fmtRm(money.received)} subtitle="Value on this page" tone="success" />
+          <StatCard compact pending={statsPending} {...statsFail} label="Awaiting PI" value={fmtRm(money.awaitingPi)} subtitle="Not yet invoiced · on this page" tone="warning" />
+          <StatCard compact pending={statsPending} {...statsFail} label="Draft" value={fmtRm(money.draft)} subtitle="Not yet submitted · on this page" />
         </div>
 
-        <div className="sticky top-0 z-10 -mx-4 mb-3 bg-bg/95 px-4 py-2 backdrop-blur-sm md:hidden">
+        <div className="dc-glass sticky top-2 z-10 mb-3 rounded-xl border border-border bg-surface p-2 shadow-stone md:hidden">
           <input
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search GRN no, delivery note or notes…"
-            className="h-10 w-full rounded-lg border border-border bg-surface px-3.5 text-[14px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/20"
+            className="h-11 w-full rounded-lg border border-border bg-surface px-3.5 text-[14px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/20"
           />
           <SearchProgress active={searchTransition.isSearching} label={searchTransition.statusText} className="mt-1.5" />
-          <SearchScopeHint scope="server" searching={searchTransition.isSearching} countPending={isLoading || isPlaceholderData || Boolean(error) || searchTransition.resultsAreStale} resultCount={total} term={search} className="mt-1" />
+          <SearchScopeHint scope="server" searching={searchTransition.isSearching} countPending={isLoading || isPlaceholderData || Boolean(error) || searchTransition.resultsAreStale} resultCount={total} term={search} className="mt-1 px-1" />
         </div>
 
         <div className="mb-4 flex flex-wrap items-center gap-3">

@@ -138,7 +138,7 @@ export function InstalmentEditor({ rows, onChange, disabled, terms, totalSen }: 
         })}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        {!disabled && <button type="button" onClick={() => onChange([...rows, { seq: rows.length + 1, label: '', pctBp: Math.max(0, 10000 - sum), description: '', stageCode: null, trigger: 'stage_start' }])} className="inline-flex items-center gap-1 text-[12.5px] font-semibold text-primary"><Plus size={14} /> Add instalment</button>}
+        {!disabled && <button type="button" onClick={() => onChange([...rows, { seq: rows.length + 1, label: '', pctBp: Math.max(0, 10000 - sum), description: '', stageCode: null, trigger: 'stage_start' }])} className="inline-flex items-center gap-1 text-[12.5px] font-semibold text-primary max-sm:min-h-11"><Plus size={14} /> Add instalment</button>}
         <span className={cn('ml-auto text-[12.5px] font-semibold', sum === 10000 ? 'text-synced' : 'text-err')}>Total {pctLabel(sum)}{sum !== 10000 ? ' (must be 100%)' : ''}</span>
       </div>
     </div>

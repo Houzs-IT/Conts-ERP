@@ -9,7 +9,10 @@
 // The math is the backend's (scm/shared/renovation-commission.ts); this page only sums for display.
 import { Fragment, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { PageHeader } from "../components/Layout";
+import { Badge } from "../components/Badge";
+import { FilterPills } from "../components/FilterPills";
 import { DataTable, type Column } from "../components/DataTable";
 import { TabStrip } from "../components/TabStrip";
 import { Button } from "../components/Button";
@@ -477,6 +480,166 @@ const PAYOUT_COLUMNS: Column<CommissionPayout>[] = [
   { key: "by", label: "Recorded by", render: (r) => r.createdBy || "—", getValue: (r) => r.createdBy ?? "" },
   { key: "state", label: "", render: (r) => (r.voidedAt ? <span style={{ color: BAD }}>Taken back</span> : ""), getValue: (r) => (r.voidedAt ? 1 : 0) },
 ];
+type PayoutView = "all" | "own" | "team" | "paid";
+type PayoutPerson = { id: string; name: string; paid: CommissionPayout[]; own: Claim[]; team: Claim[] };
+const paidSum = (payouts: CommissionPayout[]): number => payouts.reduce((t, p) => t + p.amountSen, 0);
+const claimSum = (orders: Claim[]): number => orders.reduce((t, c) => t + c.share.claimableSen, 0);
+const plainButton: React.CSSProperties = { border: 0, background: "none", padding: 0, cursor: "pointer", font: "inherit" };
+const panelHead: React.CSSProperties = { ...th, padding: "var(--space-2, 8px) var(--space-3, 12px)", position: "sticky", top: "var(--payout-head-top, 0px)", zIndex: 1 };
+const panelCell: React.CSSProperties = { padding: "0 var(--space-3, 12px)", verticalAlign: "middle" };
+const panelMoney: React.CSSProperties = { ...panelCell, ...num, textAlign: "right", whiteSpace: "nowrap" };
+// DateField is ~30px by default and Button is h-9, so the date box and the buttons share one explicit height.
+const PAY_BAR_CONTROL_HEIGHT = "h-9 max-sm:h-11";
+const tickArea: React.CSSProperties ={ display: "flex", alignItems: "center", justifyContent: "center", minWidth: 44, minHeight: 44, cursor: "pointer" };
+
+function OrderButton({ soDocNo, onOpen }: { soDocNo: string; onOpen: (soDocNo: string) => void }) {
+  return <button type="button" className="font-semibold text-primary hover:underline" onClick={() => onOpen(soDocNo)} style={{ ...plainButton, whiteSpace: "nowrap" }}>{soDocNo}</button>;
+}
+
+type ClaimGroup = { label: string; orders: Claim[]; isTeam: boolean };
+
+function ClaimTable({ orders, showSalesperson, groups, picked, onPick, onOpen }: {
+  orders: Claim[]; showSalesperson: boolean; groups?: ClaimGroup[]; picked: Record<string, boolean>; onPick: (orders: Claim[], isTicked: boolean) => void; onOpen: (soDocNo: string) => void;
+}) {
+  const isEveryTicked = orders.every((c) => picked[c.key]);
+  return (
+    <div className="rounded-lg border border-border" style={{ overflow: "clip" }}>
+      <table style={{ width: "100%", borderCollapse: "collapse" }}>
+        <thead><tr style={{ color: MUTED }}>
+          <th className="bg-surface" style={{ ...panelHead, width: 44, padding: 0 }}>
+            <label style={tickArea}><input type="checkbox" aria-label="Tick every order shown" checked={isEveryTicked} onChange={(e) => onPick(orders, e.target.checked)} /></label>
+          </th>
+          <th className="bg-surface" style={{ ...panelHead, textAlign: "left" }}>Order</th>
+          <th className="bg-surface hidden sm:table-cell" style={{ ...panelHead, textAlign: "left" }}>Project</th>
+          {showSalesperson && <th className="bg-surface hidden sm:table-cell" style={{ ...panelHead, textAlign: "left" }}>Salesperson</th>}
+          <th className="bg-surface" style={panelHead}>Released</th>
+          <th className="bg-surface hidden sm:table-cell" style={panelHead}>Total comm</th>
+          <th className="bg-surface hidden sm:table-cell" style={panelHead}>Paid before</th>
+          <th className="bg-surface" style={panelHead}>Claim now</th>
+        </tr></thead>
+        <tbody>
+          {(groups ?? [{ label: "", orders, isTeam: false }]).filter((group) => group.orders.length > 0).map((group) => (
+            <Fragment key={group.label || "orders"}>
+              {group.label && (
+                <tr style={{ borderTop: "1px solid var(--border)", background: "var(--bg-subtle, var(--surface-2))", fontWeight: 600 }}>
+                  <td colSpan={3} style={{ ...panelCell, height: 36 }}>{group.label} <span style={{ color: MUTED, fontWeight: 400 }}>({group.orders.length})</span></td>
+                  <td colSpan={showSalesperson ? 4 : 3} className="hidden sm:table-cell" />
+                  <td style={panelMoney}>{rm(claimSum(group.orders))}</td>
+                </tr>
+              )}
+              {group.orders.map((c) => {
+                const projectName = c.row.projectName || c.row.customerName;
+                const salespersonNote = group.isTeam && !showSalesperson ? ` · ${c.row.salespersonName ?? "team"}` : "";
+                return (
+                  <tr key={c.key} style={{ borderTop: "1px solid var(--border)", background: picked[c.key] ? "var(--c-success-bg)" : undefined }}>
+                    <td style={{ width: 44 }}>
+                      <label style={tickArea}><input type="checkbox" aria-label={`Pay ${c.row.soDocNo}`} checked={!!picked[c.key]} onChange={(e) => onPick([c], e.target.checked)} /></label>
+                    </td>
+                    <td style={panelCell}>
+                      <OrderButton soDocNo={c.row.soDocNo} onOpen={onOpen} />
+                      <div className="sm:hidden" style={{ color: MUTED, fontSize: "var(--fs-12, 12px)" }}>{projectName}{salespersonNote}</div>
+                    </td>
+                    <td className="hidden sm:table-cell" style={panelCell}>{projectName}{salespersonNote && <span style={{ color: MUTED }}>{salespersonNote}</span>}</td>
+                    {showSalesperson && <td className="hidden sm:table-cell" style={panelCell}>{c.row.salespersonName ?? <span style={{ color: MUTED }}>None</span>}</td>}
+                    <td style={{ ...panelCell, textAlign: "right" }}>
+                      <Badge tone={c.row.releasedBp < 10_000 ? "warning" : "success"} size="sm" caseless>{pctText(c.row.releasedBp)}</Badge>
+                    </td>
+                    <td className="hidden sm:table-cell" style={panelMoney}>{rm(c.share.totalSen)}</td>
+                    <td className="hidden sm:table-cell" style={{ ...panelMoney, color: c.share.paidSen > 0 ? undefined : MUTED }}>{rm(c.share.paidSen)}</td>
+                    <td style={{ ...panelMoney, fontWeight: 600 }}>{rm(c.share.claimableSen)}</td>
+                  </tr>
+                );
+              })}
+            </Fragment>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function PaidTable({ payouts, projectOf, onOpen }: { payouts: CommissionPayout[]; projectOf: (soDocNo: string) => string; onOpen: (soDocNo: string) => void }) {
+  if (payouts.length === 0) return <div style={{ color: MUTED }}>Nothing paid this month.</div>;
+  return (
+    <div className="rounded-lg border border-border" style={{ overflowX: "auto" }}>
+      <table style={{ width: "100%", borderCollapse: "collapse" }}>
+        <thead><tr style={{ color: MUTED }}>
+          <th style={{ ...panelHead, position: "static", textAlign: "left" }}>Paid on</th>
+          <th style={{ ...panelHead, position: "static", textAlign: "left" }}>Order</th>
+          <th className="hidden sm:table-cell" style={{ ...panelHead, position: "static", textAlign: "left" }}>Project</th>
+          <th style={{ ...panelHead, position: "static" }}>Amount</th>
+        </tr></thead>
+        <tbody>
+          {payouts.map((p) => (
+            <tr key={p.id} style={{ borderTop: "1px solid var(--border)", height: 44 }}>
+              <td style={{ ...panelCell, color: MUTED, whiteSpace: "nowrap" }}>{p.paidOn}</td>
+              <td style={panelCell}><OrderButton soDocNo={p.soDocNo} onOpen={onOpen} /></td>
+              <td className="hidden sm:table-cell" style={panelCell}>{projectOf(p.soDocNo)}</td>
+              <td style={{ ...panelMoney, fontWeight: 600 }}>{rm(p.amountSen)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+const PAYOUT_PILLS_HEIGHT_PX = 56;
+
+function PersonPayoutPanel({ person, monthName, picked, onPick, paidOn, onPaidOnChange, isSaving, onPay, onOpen, projectOf }: {
+  person: PayoutPerson; monthName: string; picked: Record<string, boolean>; onPick: (orders: Claim[], isTicked: boolean) => void;
+  paidOn: string; onPaidOnChange: (paidOn: string) => void; isSaving: boolean; onPay: () => void;
+  onOpen: (soDocNo: string) => void; projectOf: (soDocNo: string) => string;
+}) {
+  const [view, setView] = useState<PayoutView>("all");
+  const both = [...person.own, ...person.team];
+  const groups: ClaimGroup[] = [
+    { label: "Own sales", orders: person.own, isTeam: false },
+    { label: "Team orders, as manager", orders: person.team, isTeam: true },
+  ];
+  const ticked = both.filter((c) => picked[c.key]);
+  const shownOrders = view === "own" ? person.own : person.team;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-3, 12px)", ["--payout-head-top" as string]: `calc(var(--page-header-offset, 7rem) + ${PAYOUT_PILLS_HEIGHT_PX}px)` }}>
+      <div className="bg-surface" style={{ position: "sticky", top: "var(--page-header-offset, 7rem)", zIndex: 5, height: PAYOUT_PILLS_HEIGHT_PX, display: "flex", alignItems: "center" }}>
+        <FilterPills<PayoutView> value={view} onChange={setView} options={[
+          { value: "all", label: "All", count: both.length, moneySen: claimSum(both) },
+          { value: "own", label: "Own orders", count: person.own.length, moneySen: claimSum(person.own) },
+          { value: "team", label: "Team orders, as manager", count: person.team.length, moneySen: claimSum(person.team) },
+          { value: "paid", label: `Paid in ${monthName}`, count: person.paid.length, moneySen: paidSum(person.paid) },
+        ]} />
+      </div>
+      {view === "all" ? (
+        <>
+          {both.length === 0 ? <div style={{ color: MUTED }}>Nothing waiting.</div>
+            : <ClaimTable orders={both} showSalesperson={false} groups={groups} picked={picked} onPick={onPick} onOpen={onOpen} />}
+          <div style={{ fontWeight: 700 }}>Paid in {monthName}: RM {rm(paidSum(person.paid))}</div>
+          <PaidTable payouts={person.paid} projectOf={projectOf} onOpen={onOpen} />
+        </>
+      ) : view === "paid" ? <PaidTable payouts={person.paid} projectOf={projectOf} onOpen={onOpen} />
+        : shownOrders.length === 0 ? <div style={{ color: MUTED }}>Nothing waiting.</div>
+        : <ClaimTable orders={shownOrders} showSalesperson={view === "team"} picked={picked} onPick={onPick} onOpen={onOpen} />}
+      {both.length > 0 && (
+        <div role="group" aria-label="Record payment"
+          className={`flex items-center gap-2 rounded-lg border border-border bg-surface p-2 sm:flex-wrap sm:items-end sm:gap-3 sm:p-3 ${ticked.length === 0 ? "max-sm:hidden" : ""}`}
+          style={{ position: "sticky", bottom: 0, zIndex: 20 }}>
+          <span className="min-w-0 flex-1 sm:min-w-[180px] sm:self-center" style={{ ...num, fontWeight: 600 }}>
+            {ticked.length > 0 && <>{ticked.length} ticked<br className="sm:hidden" /><span className="max-sm:hidden"> · </span>RM {rm(claimSum(ticked))}</>}
+          </span>
+          <label className={`${styles.field} w-[140px] shrink-0 sm:w-[170px]`}>
+            <span className={`${styles.fieldLabel} max-sm:sr-only`}>Paid on</span>
+            <DateField value={paidOn} onChange={onPaidOnChange} fullWidth className={PAY_BAR_CONTROL_HEIGHT} />
+          </label>
+          <Button variant="secondary" className={`${PAY_BAR_CONTROL_HEIGHT} max-sm:hidden`} onClick={() => onPick(both, false)} disabled={ticked.length === 0}>Clear</Button>
+          <Button className={`${PAY_BAR_CONTROL_HEIGHT} shrink-0`} onClick={onPay} disabled={isSaving || ticked.length === 0}>
+            {isSaving ? "Saving…" : <>Record<span className="max-sm:hidden"> payment</span></>}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /* Payouts: the month's panel HR pays from (owner, 26 Nov 2026). Per person: what was paid that month, and what can be
    claimed now split into the person's own orders and the team orders they earn on as manager. HR ticks and records the
    payment here; it then shows under the month it was paid in. */
@@ -500,8 +663,6 @@ function Payouts({ data, claims, onOpen }: { data: CommissionData; claims: Claim
   for (const p of inMonth) at(p.staffId, p.staffName).paid.push(p);
   for (const c of claims) { const x = at(c.share.staffId, c.share.staffName); (isOwn(c) ? x.own : x.team).push(c); }
   const list = [...people.values()].sort((a, b) => a.name.localeCompare(b.name));
-  const paidSum = (xs: CommissionPayout[]) => xs.reduce((t, p) => t + p.amountSen, 0);
-  const claimSum = (xs: Claim[]) => xs.reduce((t, c) => t + c.share.claimableSen, 0);
   const allPaid = list.flatMap((x) => x.paid);
   const allOpen = claims;
 
@@ -519,32 +680,11 @@ function Payouts({ data, claims, onOpen }: { data: CommissionData; claims: Claim
     } catch (e) { setNote(errText(e)); }
   };
 
-  const claimTable = (title: string, rows: Claim[]) => rows.length === 0 ? null : (
-    <>
-      <tr style={{ background: "var(--bg-subtle, rgba(0,0,0,0.03))" }}>
-        <td colSpan={6} style={{ padding: "6px 10px", fontWeight: 600 }}>{title} ({rows.length})</td>
-        <td style={{ ...td, paddingRight: 10, fontWeight: 600 }}>{rm(claimSum(rows))}</td>
-      </tr>
-      {rows.map((c) => (
-        <tr key={c.key} style={{ borderTop: "1px solid var(--border)" }}>
-          <td style={{ padding: "6px 0 6px 10px", width: 28 }}>
-            <input type="checkbox" aria-label={`Pay ${c.row.soDocNo}`} checked={!!picked[c.key]} onChange={(e) => setPicked({ ...picked, [c.key]: e.target.checked })} />
-          </td>
-          <td style={{ paddingLeft: 8, whiteSpace: "nowrap" }}>
-            <button type="button" className="font-semibold text-primary hover:underline" onClick={() => onOpen(c.row.soDocNo)} style={{ border: 0, background: "none", padding: 0, cursor: "pointer", font: "inherit" }}>{c.row.soDocNo}</button>
-          </td>
-          <td style={{ paddingLeft: 8 }}>{c.row.projectName || c.row.customerName}</td>
-          <td style={{ paddingLeft: 8, color: MUTED }}>{isOwn(c) ? "Own sale" : `Manager · ${c.row.salespersonName ?? "team"}`}</td>
-          <td style={td}>{rm(c.share.totalSen)}</td>
-          <td style={td}>{rm(c.share.paidSen)}</td>
-          <td style={{ ...td, paddingRight: 10 }}>
-            <div style={{ fontWeight: 600, color: GOOD }}>{rm(c.share.claimableSen)}</div>
-            {c.row.releasedBp < 10_000 && <div style={{ color: MUTED, fontSize: "var(--fs-12, 12px)" }}>{pctText(c.row.releasedBp)} released</div>}
-          </td>
-        </tr>
-      ))}
-    </>
-  );
+  const pick = (orders: Claim[], isTicked: boolean) => setPicked((prev) => {
+    const next = { ...prev };
+    for (const c of orders) next[c.key] = isTicked;
+    return next;
+  });
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-4)", fontSize: "var(--fs-13)" }}>
@@ -568,69 +708,40 @@ function Payouts({ data, claims, onOpen }: { data: CommissionData; claims: Claim
       {note && <div role="alert" style={{ color: BAD }}>{note}</div>}
       {done && <div role="status" style={{ color: GOOD }}>{done}</div>}
 
-      <div className="rounded-xl border border-border bg-surface shadow-stone" style={{ overflowX: "auto" }}>
-        <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 720 }}>
+      {/* No sideways scroll box on phones: it would trap the sticky pay bar inside the card instead of the screen. */}
+      <div className="rounded-xl border border-border bg-surface shadow-stone sm:max-md:overflow-x-auto">
+        <table className="max-sm:table-fixed sm:min-w-[720px]" style={{ width: "100%", borderCollapse: "collapse" }}>
           <thead><tr style={{ color: MUTED }}>
             <th style={{ ...th, textAlign: "left", paddingLeft: 14 }}>Person</th>
-            <th style={th}>Paid in {monthLabel(month)}</th>
-            <th style={th}>Own orders to claim</th>
-            <th style={th}>Team orders to claim</th>
-            <th style={{ ...th, paddingRight: 14 }}>Can claim now</th>
+            <th className="hidden sm:table-cell" style={th}>Paid in {monthLabel(month)}</th>
+            <th className="hidden sm:table-cell" style={th}>Own orders to claim</th>
+            <th className="hidden sm:table-cell" style={th}>Team orders to claim</th>
+            <th className="max-sm:w-32" style={{ ...th, paddingRight: 14 }}>Can claim now</th>
           </tr></thead>
           <tbody>
             {list.length === 0 && <tr><td colSpan={5} style={{ padding: 14, color: MUTED }}>Nothing paid or waiting.</td></tr>}
             {list.map((x) => {
               const opened = openPerson === x.id;
               const both = [...x.own, ...x.team];
-              const ticked = both.filter((c) => picked[c.key]);
               return (
                 <Fragment key={x.id}>
                   <tr style={{ borderTop: "1px solid var(--border)", cursor: "pointer" }} onClick={() => setOpenPerson(opened ? null : x.id)}>
-                    <td style={{ padding: "8px 0 8px 14px", fontWeight: 600 }}>{opened ? "▾" : "▸"} {x.name}</td>
-                    <td style={td}>RM {rm(paidSum(x.paid))} <span style={{ color: MUTED }}>({x.paid.length})</span></td>
-                    <td style={td}>RM {rm(claimSum(x.own))} <span style={{ color: MUTED }}>({x.own.length})</span></td>
-                    <td style={td}>RM {rm(claimSum(x.team))} <span style={{ color: MUTED }}>({x.team.length})</span></td>
+                    <td style={{ padding: "8px 0 8px 14px", fontWeight: 600 }}>
+                      <button type="button" aria-expanded={opened} style={{ ...plainButton, display: "inline-flex", alignItems: "center", gap: "var(--space-2, 8px)", minHeight: 44, color: "inherit" }}>
+                        {opened ? <ChevronDown size={16} aria-hidden /> : <ChevronRight size={16} aria-hidden />}{x.name}
+                      </button>
+                    </td>
+                    <td className="hidden sm:table-cell" style={td}>RM {rm(paidSum(x.paid))} <span style={{ color: MUTED }}>({x.paid.length})</span></td>
+                    <td className="hidden sm:table-cell" style={td}>RM {rm(claimSum(x.own))} <span style={{ color: MUTED }}>({x.own.length})</span></td>
+                    <td className="hidden sm:table-cell" style={td}>RM {rm(claimSum(x.team))} <span style={{ color: MUTED }}>({x.team.length})</span></td>
                     <td style={{ ...td, paddingRight: 14, fontWeight: 700, color: both.length ? GOOD : MUTED }}>RM {rm(claimSum(both))}</td>
                   </tr>
                   {opened && (
-                    <tr><td colSpan={5} style={{ padding: "4px 14px 16px" }}>
-                      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                        <div style={{ fontWeight: 700 }}>Can claim now: RM {rm(claimSum(both))}</div>
-                        {both.length === 0 ? <div style={{ color: MUTED }}>Nothing waiting.</div> : (
-                          <div style={{ border: "1px solid var(--border)", borderRadius: 8, overflowX: "auto" }}>
-                            <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 760 }}>
-                              <thead><tr style={{ color: MUTED }}>
-                                <th style={{ ...th, textAlign: "left", paddingLeft: 10 }}>
-                                  <input type="checkbox" aria-label="Tick every order" checked={ticked.length === both.length}
-                                    onChange={(e) => { const p = { ...picked }; for (const c of both) p[c.key] = e.target.checked; setPicked(p); }} />
-                                </th>
-                                <th style={{ ...th, textAlign: "left" }}>Order</th><th style={{ ...th, textAlign: "left" }}>Project</th><th style={{ ...th, textAlign: "left" }}>As</th>
-                                <th style={th}>Total comm</th><th style={th}>Paid before</th><th style={{ ...th, paddingRight: 10 }}>Claim now</th>
-                              </tr></thead>
-                              <tbody>
-                                {claimTable("Own orders", x.own)}
-                                {claimTable("Team orders, as manager", x.team)}
-                              </tbody>
-                            </table>
-                          </div>
-                        )}
-                        {both.length > 0 && (
-                          <div style={{ display: "flex", gap: 12, alignItems: "flex-end", flexWrap: "wrap" }}>
-                            <label className={styles.field} style={{ width: 170 }}><span className={styles.fieldLabel}>Paid on</span><DateField value={paidOn} onChange={(v) => setPaidOn(v)} /></label>
-                            <span style={{ paddingBottom: 8, fontWeight: 600 }}>{ticked.length} ticked, RM {rm(claimSum(ticked))}</span>
-                            <Button onClick={() => pay(x)} disabled={settle.isPending || ticked.length === 0}>{settle.isPending ? "Saving…" : "Record payment"}</Button>
-                          </div>
-                        )}
-                        <div style={{ fontWeight: 700, marginTop: 6 }}>Paid in {monthLabel(month)}: RM {rm(paidSum(x.paid))}</div>
-                        {x.paid.length === 0 ? <div style={{ color: MUTED }}>Nothing paid this month.</div> : x.paid.map((p) => (
-                          <div key={p.id} style={{ display: "flex", gap: 10, padding: "4px 0", borderTop: "1px solid var(--border)" }}>
-                            <span style={{ color: MUTED, whiteSpace: "nowrap" }}>{p.paidOn}</span>
-                            <button type="button" className="font-semibold text-primary hover:underline" onClick={() => onOpen(p.soDocNo)} style={{ border: 0, background: "none", padding: 0, cursor: "pointer", font: "inherit" }}>{p.soDocNo}</button>
-                            <span style={{ flex: 1, color: MUTED }}>{project(p.soDocNo)}</span>
-                            <span style={{ ...num, fontWeight: 600 }}>{rm(p.amountSen)}</span>
-                          </div>
-                        ))}
-                      </div>
+                    <tr><td colSpan={5} className="px-3.5 pb-4 pt-1 max-sm:px-1">
+                      <PersonPayoutPanel
+                        person={x} monthName={monthLabel(month)} picked={picked} onPick={pick} paidOn={paidOn} onPaidOnChange={setPaidOn}
+                        isSaving={settle.isPending} onPay={() => pay(x)} onOpen={onOpen} projectOf={project}
+                      />
                     </td></tr>
                   )}
                 </Fragment>

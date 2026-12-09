@@ -50,6 +50,31 @@ html.conts-embedded :is(.page-head .bg-surface, .dt-bar:not(.bg-surface .dt-bar)
   box-shadow: var(--conts-glow);
 }
 
+/* A ghost button drawn straight on the page (a document's header actions: Print PDF, Cancel PO, History) has no fill of
+   its own, so its label sat on the gradient. Off a card, dialog or menu it takes the same glass as the controls above. */
+html.conts-embedded [data-variant="ghost"]:not(:is(.bg-surface, [role="dialog"], [role="menu"], .dt-table) *) {
+  background: var(--conts-glass);
+  border-color: var(--conts-edge);
+  box-shadow: var(--conts-glow);
+}
+html.conts-embedded [data-variant="ghost"]:not(:is(.bg-surface, [role="dialog"], [role="menu"], .dt-table) *):hover:not(:disabled) {
+  border-color: var(--line-strong, #C9CDD6);
+  color: rgb(var(--eng-ink));
+}
+/* Header actions some screens write as bare text links (style background: none, e.g. AP invoices' Scan bills) get the
+   same glass, a button's padding and a 44px tap height on a phone. */
+html.conts-embedded .page-head :is(button, a)[style*="background: none"] {
+  background: var(--conts-glass) !important;
+  border: 1px solid var(--conts-edge) !important;
+  box-shadow: var(--conts-glow);
+  border-radius: 6px;
+  padding: 0 12px !important;
+  min-height: 36px;
+}
+@media (max-width: 639px) {
+  html.conts-embedded .page-head :is(button, a)[style*="background: none"] { min-height: 44px; }
+}
+
 /* Night: the neutral colours, the design-system tokens the screens read and the shared table rows. */
 html.conts-embedded[data-beta-skin="night"] {
   --eng-bg: 21 24 35; --eng-surface: 28 32 48; --eng-surface-2: 35 39 54; --eng-surface-dim: 42 47 66;

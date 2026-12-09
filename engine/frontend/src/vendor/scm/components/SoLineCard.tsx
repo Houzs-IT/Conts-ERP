@@ -1000,7 +1000,7 @@ const SoLineCardInner = ({
             <button
               type="button"
               className={styles.input}
-              style={{ textAlign: 'left', cursor: specOpen ? 'pointer' : 'not-allowed', padding: '2px 8px', height: 'auto', minHeight: 28 }}
+              style={{ textAlign: 'left', cursor: specOpen ? 'pointer' : 'not-allowed', padding: '2px 8px', height: 'auto', minHeight: compact ? undefined : 28 }}
               disabled={!specOpen}
               /* Owner 2026-08-09 — opening the picker must NOT lose the
                  current SKU: keep the description visible (select-all so
@@ -1317,8 +1317,9 @@ const SoLineCardInner = ({
         <span className={compact ? compactStyles.label : styles.cellLabel}>Qty</span>
         <span className={compact ? compactStyles.label : styles.cellLabel}>Unit price</span>
         <span className={compact ? compactStyles.label : styles.cellLabel}>Discount</span>
-        {compact && <span className={compactStyles.label}>Processing</span>}
-        <span className={compact ? compactStyles.label : styles.cellLabel}>{compact ? 'Delivery' : 'Delivery date'}</span>
+        {compact && <span className={compactStyles.label}>Processing date</span>}
+        <span className={compact ? compactStyles.label : styles.cellLabel}>Delivery date</span>
+        {compact && <span className={compactStyles.label}>Line total</span>}
       </div>
 
       {amountNote?.lineKey === amountLineKey && (

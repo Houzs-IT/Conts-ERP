@@ -301,7 +301,7 @@ function ViewToggle({
         onClick={() => onChange(which)}
         aria-pressed={active}
         className={cn(
-          "inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider transition-colors",
+          "inline-flex items-center gap-1.5 rounded px-3 py-1.5 max-sm:min-h-11 text-[11px] font-semibold uppercase tracking-wider transition-colors",
           active
             ? "bg-primary text-white shadow-sm"
             : "text-ink-secondary hover:bg-primary-soft hover:text-primary"
@@ -1533,38 +1533,34 @@ export function DeliveryReturnsListV2() {
       </div>
       <div className="-mx-4 hidden pb-3 sm:-mx-6 md:block">
         <div className="px-4 sm:px-6">
-          <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <StatCard
+          <div className="mb-3 flex flex-wrap gap-2">
+            <StatCard compact
               pending={statsPending} {...statsFail}
               label="Total Returns"
               value={stats.total.toLocaleString("en-MY")}
               subtitle="All matching returns"
-              rail="bg-primary"
               active
             />
-            <StatCard
+            <StatCard compact
               pending={statsPending} {...statsFail}
               label="Refund Value"
               value={fmtRm(stats.refundSen)}
               subtitle="Money owed back"
               tone="error"
-              rail="bg-err"
             />
-            <StatCard
+            <StatCard compact
               pending={statsPending} {...statsFail}
               label="Pending"
               value={stats.pendingCount.toLocaleString("en-MY")}
               subtitle="Received · awaiting refund"
               tone="warning"
-              rail="bg-accent-bright"
             />
-            <StatCard
+            <StatCard compact
               pending={statsPending} {...statsFail}
               label="Refunded"
               value={stats.refundedCount.toLocaleString("en-MY")}
               subtitle="Refunded / credit noted"
               tone="success"
-              rail="bg-synced"
             />
           </div>
 
@@ -1581,13 +1577,13 @@ export function DeliveryReturnsListV2() {
       </div>
 
       {/* Mobile sticky search */}
-      <div className="sticky top-0 z-10 -mx-4 mb-3 bg-bg/95 px-4 py-2 backdrop-blur-sm md:hidden">
+      <div className="dc-glass sticky top-2 z-10 mb-3 rounded-xl border border-border bg-surface p-2 shadow-stone md:hidden">
         <input
           type="search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Search return, customer, project, reason…"
-          className="h-10 w-full rounded-lg border border-border bg-surface px-3.5 text-[14px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/20"
+          className="h-11 w-full rounded-lg border border-border bg-surface px-3.5 text-[14px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/20"
         />
         <SearchScopeHint scope="server" searching={searchTransition.isSearching} countPending={statsPending} resultCount={total} term={search} className="mt-1 px-1" />
       </div>

@@ -493,10 +493,10 @@ export const PaymentVouchers = () => {
       </div>
 
       {/* One month of voucher dates, empty is every month (owner, 7 Dec 2026). Compact (8 Dec 2026: "make it smaller"), on its own line under the search: ‹ Nov 2026 ›. The label opens the month picker. */}
-      <div className="-ml-1.5 flex h-11 w-fit items-center rounded-md text-[13px] text-ink sm:h-9" role="group" aria-label="Voucher month">
+      <div className="dc-glass flex h-11 w-fit items-center rounded-md border border-border bg-surface px-0.5 text-[13px] text-ink sm:h-9" role="group" aria-label="Voucher month">
         <button type="button" aria-label="Previous month" title="Previous month"
           onClick={() => setMonth(shiftMonth(month ?? todayMyt().slice(0, 7), month ? -1 : 0))}
-          className="grid h-full w-7 place-items-center rounded-md text-ink-muted hover:bg-primary-soft hover:text-ink">
+          className="grid h-full w-10 place-items-center rounded-md text-ink-muted hover:bg-primary-soft hover:text-ink sm:w-7">
           <ChevronLeft size={16} />
         </button>
         {/* The label is a button that opens the picker; the month input sits hidden under it, only to anchor the picker
@@ -520,12 +520,12 @@ export const PaymentVouchers = () => {
         </span>
         <button type="button" aria-label="Next month" title="Next month"
           onClick={() => setMonth(shiftMonth(month ?? todayMyt().slice(0, 7), month ? 1 : 0))}
-          className="grid h-full w-7 place-items-center rounded-md text-ink-muted hover:bg-primary-soft hover:text-ink">
+          className="grid h-full w-10 place-items-center rounded-md text-ink-muted hover:bg-primary-soft hover:text-ink sm:w-7">
           <ChevronRight size={16} />
         </button>
         {/* Always there (owner, 8 Dec 2026: "add a X button to clear filter"); it does nothing while every month shows. */}
         <button type="button" onClick={() => setMonth(null)} disabled={!month} aria-label="Clear the month" title={month ? 'Clear the month: show every month' : 'No month picked'}
-          className="grid h-full w-7 place-items-center rounded-md text-ink-muted hover:bg-primary-soft hover:text-ink disabled:pointer-events-none disabled:opacity-40">
+          className="grid h-full w-10 place-items-center rounded-md text-ink-muted hover:bg-primary-soft hover:text-ink sm:w-7 disabled:pointer-events-none disabled:opacity-40">
           <X size={14} />
         </button>
       </div>

@@ -523,3 +523,11 @@ tr.dt-row-cancelled:hover > td.dt-cancel-keep > * {
   color: #8c968a;
   opacity: 0.85;
 }
+
+/* Phone tap height for the tabs, pills and buttons screens write with inline styles (Credit notes' CN / DN tabs, AP
+   invoices' kind pills, Daily bank's Board): 44px, the same as FilterPills and Button. Tables keep their compact rows. */
+@media (max-width: 639px) {
+  main :is([role="tab"], button[style*="border-radius: 999px"], button[style*="padding: 6px 14px"]):not(table *) {
+    min-height: 44px;
+  }
+}

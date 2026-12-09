@@ -72,7 +72,7 @@ export function Pagination({
           disabled={page <= 1}
           onClick={() => onPageChange(page - 1)}
           className={cn(
-            "flex h-8 w-8 items-center justify-center rounded-md border border-border bg-surface transition-colors sm:h-7 sm:w-7",
+            "flex h-11 w-11 items-center justify-center rounded-md border border-border bg-surface transition-colors sm:h-7 sm:w-7",
             page <= 1
               ? "text-ink-muted opacity-40"
               : "hover:border-accent/40 hover:bg-accent-soft/50 hover:text-accent"
@@ -88,7 +88,7 @@ export function Pagination({
           aria-label="Next page"
           onClick={() => onPageChange(page + 1)}
           className={cn(
-            "flex h-8 w-8 items-center justify-center rounded-md border border-border bg-surface transition-colors sm:h-7 sm:w-7",
+            "flex h-11 w-11 items-center justify-center rounded-md border border-border bg-surface transition-colors sm:h-7 sm:w-7",
             page >= totalPages
               ? "text-ink-muted opacity-40"
               : "hover:border-accent/40 hover:bg-accent-soft/50 hover:text-accent"
