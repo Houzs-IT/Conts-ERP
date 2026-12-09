@@ -233,10 +233,7 @@ export default function Sidebar({ path, navigate, open, onToggle }: Props) {
   /** What a count means, for the tooltip and screen readers ("2 awaiting owner approval"). */
   const countWords = (k: BadgeKey | undefined, n: number): string => {
     if (!n) return '';
-    if (k === 'maintenance') {
-      const waiting = Math.min(n, counts?.maintenanceAwaiting ?? 0), openJobs = n - waiting;
-      return [openJobs ? `${openJobs} open` : '', waiting ? `${waiting} awaiting owner approval` : ''].filter(Boolean).join(', ');
-    }
+    if (k === 'maintenance') return `${n} waiting for the office`;
     if (k === 'inbox') return `${n} unread`;
     if (k === 'today') return `${n} check-ins and checkouts`;
     if (k === 'cleaning') return `${n} to clean`;

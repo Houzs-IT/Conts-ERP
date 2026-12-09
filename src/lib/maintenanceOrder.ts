@@ -9,6 +9,10 @@ export interface OrderFacts {
   state: string; urgency: string; jobType?: JobType | null; dueOn?: string | null; reportedAt: string;
   ownerApprovalRequired: boolean; ownerApprovedAt: string | null; chargeTo: string;
   endedAt: string | null; supportRequestedAt?: string | null;
+  /** Who does it (a technician's or contractor's name); empty = nobody yet. */
+  vendorName?: string | null;
+  /** Why it waits for the office (migration 0462), and whether only a contractor does it (a kind like Pest control). */
+  officeReason?: string | null; contractorOnly?: boolean;
 }
 
 export const JOB_ORDER: Record<JobType, number> = { urgent: 0, pass_key: 1, normal: 2 };
@@ -20,8 +24,21 @@ export const isOffDayPassKey = (i: OrderFacts, tomorrow: string): boolean => typ
 export const needsSupport = (i: OrderFacts): boolean => i.state !== 'resolved' && !i.endedAt && !!i.supportRequestedAt;
 export const awaitingOwner = (i: OrderFacts) => i.state !== 'resolved' && i.ownerApprovalRequired && !i.ownerApprovedAt && i.chargeTo === 'owner';
 
-/** The Open tab: not finished, not waiting for its owner, not a pass key for a later day. */
-export const onOpenTab = (i: OrderFacts, tomorrow: string): boolean => i.state !== 'resolved' && !awaitingOwner(i) && !isOffDayPassKey(i, tomorrow);
+/** Why a job waits for the office before anyone works on it (step 3 of the task flow, 9 Dec 2026): a report the office
+ *  has not sorted yet - damage from a clean, and later a technician's Need outsource or Hand to office (0462) - or a
+ *  job only a contractor does with none named. Null when it does not wait. */
+export type WaitingReason = 'damage_report' | 'need_outsource' | 'hand_over' | 'contractor';
+export const waitingFor = (i: OrderFacts): WaitingReason | null =>
+  i.state === 'resolved' ? null
+    : i.officeReason ? i.officeReason as WaitingReason
+    : i.contractorOnly && !i.vendorName?.trim() ? 'contractor' : null;
+/** The Waiting for office tab, and the menu's count (officeWaitingSql in functions/_lib/maintenance.ts): those, and a
+ *  technician asking for support. */
+export const onOfficeTab = (i: OrderFacts): boolean => !!waitingFor(i) || needsSupport(i);
+
+/** The Open tab: not finished, not waiting for its owner or for the office, not a pass key for a later day. A
+ *  technician asking for support keeps his job under Open too: it is his, under way. */
+export const onOpenTab = (i: OrderFacts, tomorrow: string): boolean => i.state !== 'resolved' && !awaitingOwner(i) && !isOffDayPassKey(i, tomorrow) && !waitingFor(i);
 
 /** Open jobs in the order they are worked: Urgent, Pass key, then Normal one by one by due date (the day reported when none). */
 export const openOrder = (a: OrderFacts, b: OrderFacts): number =>

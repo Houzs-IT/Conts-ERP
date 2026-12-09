@@ -2,7 +2,7 @@ import { type Env, one, fail } from '../../../_lib/db';
 import { isOnTask } from '../../../_lib/taskCleaners';
 import { requireSession, isFieldRole } from '../../../_lib/auth';
 import { levelsFor, type Actor } from '../../../_lib/access';
-import { isAssignee, pickableSql, hasJobKind } from '../../../_lib/maintenance';
+import { isAssignee, pickableFor } from '../../../_lib/maintenance';
 import { VISIBLE } from '../../../_lib/ownerScope';
 
 const INLINE_TYPES = /^(?:image\/(?:png|jpe?g|gif|webp|heic|heif|avif)|video\/(?:mp4|quicktime|webm)|application\/pdf)$/;
@@ -34,7 +34,7 @@ async function mayOpen(env: Env, s: Actor, d: Doc, id: string): Promise<boolean>
       // The person who reported the repair, the one doing it, and (to look before picking it up) any technician while nobody has it.
       if (await one(env, 'SELECT 1 AS x FROM maintenance_issues WHERE id = ? AND reported_by = ?', d.maintenance_id, s.userId)) return true;
       if (await isAssignee(env, d.maintenance_id, s.userId)) return true;
-      return s.role === 'technician' && !!(await one(env, `SELECT 1 AS x FROM maintenance_issues m WHERE m.id = ? AND ${pickableSql(await hasJobKind(env))} AND m.state IN ('open','reopened')`, d.maintenance_id));
+      return s.role === 'technician' && !!(await one(env, `SELECT 1 AS x FROM maintenance_issues m WHERE m.id = ? AND ${await pickableFor(env)} AND m.state IN ('open','reopened')`, d.maintenance_id));
     }
     return false;
   }

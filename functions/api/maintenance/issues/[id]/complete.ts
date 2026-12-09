@@ -1,6 +1,6 @@
 import { type Env, one, run, json, fail, audit, nowIso } from '../../../../_lib/db';
 import { requireSession } from '../../../../_lib/auth';
-import { CHARGE_TO, DAY, hasBilling } from '../../../../_lib/maintenance';
+import { CHARGE_TO, DAY, hasBilling, hasOfficeReason } from '../../../../_lib/maintenance';
 import { isPeriodLocked } from '../../../../_lib/expenses';
 import { keptCostProblem } from '../../../../_lib/lockGuards';
 import { releaseRepairBlocks } from '../../../../_lib/repairBlocks';
@@ -27,10 +27,12 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   if (b?.billingDate != null && (typeof b.billingDate !== 'string' || !DAY.test(b.billingDate))) return fail('VALIDATION', 'Pick the billing date.', 422, { billingDate: 'Pick the billing date.' });
   const billing = await hasBilling(env);
 
-  const cur = await one<any>(env, `SELECT id, state, job_type, unit_id, title, blocks_unit, charge_to, owner_approval_required, owner_approved_at${billing ? ', billing_date' : ''} FROM maintenance_issues WHERE id = ?`, id);
+  const cur = await one<any>(env, `SELECT id, state, job_type, unit_id, title, blocks_unit, charge_to, owner_approval_required, owner_approved_at${billing ? ', billing_date' : ''}${await hasOfficeReason(env) ? ', office_reason' : ''} FROM maintenance_issues WHERE id = ?`, id);
   if (!cur) return fail('NOT_FOUND', 'That job no longer exists.', 404);
   if (cur.job_type === 'pass_key') return fail('CONFLICT', PASS_KEY_DONE_ONLY, 409);
   if (cur.state === 'resolved') return json({ ok: true });
+  // A report waiting for the office (0462) is made a job (or closed with no job) first: it has no work to close yet.
+  if (cur.office_reason) return fail('CONFLICT', 'This report is waiting for the office. Make it a job, or close it with No job needed.', 409);
   const chargeTo: string = b?.chargeTo ?? cur.charge_to;
   if (!cur.unit_id && chargeTo !== 'the_conts') return fail('VALIDATION', 'A job in the building is paid by The Conts.', 422, { chargeTo: 'A job in the building is paid by The Conts.' });
   if (cur.owner_approval_required && !cur.owner_approved_at && chargeTo === 'owner') return fail('APPROVAL_PENDING', 'The owner has not approved this quote yet.', 409);

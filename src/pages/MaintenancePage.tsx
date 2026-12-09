@@ -40,7 +40,7 @@ import { PORTAL_ENGLISH } from '../lib/portalI18n';
 import type { Me } from '../lib/claims';
 import { HistoryDisclosure, PhoneHistory, RecordHistory } from '../components/RecordHistory';
 import { passKeyStatus, passKeyDay, type PassKeyStatus, type PassKeyDay } from '../lib/passKeyStatus';
-import { typeOf, isUrgent, needsSupport, awaitingOwner, isOffDayPassKey as offDayPassKey, openOrder, type JobType } from '../lib/maintenanceOrder';
+import { typeOf, isUrgent, needsSupport, awaitingOwner, isOffDayPassKey as offDayPassKey, openOrder, waitingFor, onOfficeTab, type JobType, type WaitingReason } from '../lib/maintenanceOrder';
 
 /* ---------- the API's shape (functions/api/maintenance/issues.ts) ---------- */
 
@@ -61,6 +61,9 @@ interface Issue {
   supportRequestedAt?: string | null; supportNote?: string | null; urgentByHand?: boolean;
   /** Migration 0461: the kind on Maintenance > Job list the job was added as; null for repairs, reports and Pass key. */
   taskTypeId?: string | null;
+  /** Migration 0462: why it waits for the office (a damage report from a clean...); a finished job that still has one was
+   *  closed with No job needed. contractorOnly: a kind only a contractor does (Pest control). */
+  officeReason?: WaitingReason | null; contractorOnly?: boolean;
 }
 const JOB_TYPE: Record<JobType, string> = { urgent: 'Urgent', pass_key: 'Pass key', normal: 'Normal' };
 const APPROVAL: Record<string, { label: string; tone: AnyTone }> = {
@@ -77,10 +80,10 @@ const waitingParts = (i: Issue) => i.state !== 'resolved' && i.approvalStatus ==
 /** `billing` is false until migration 0108 is applied; billing date, collected and contractor payment are then hidden. */
 interface Payload { billing?: boolean; jobTypes?: boolean; data: Issue[] }
 /** ?view=open: the Open tab's first rows and the counts, which show while the full list is still on its way. */
-interface FirstView extends Payload { partial: true; summary: { open: number; urgent: number; support: number; approval: number; passKeys: number; monthCost: number | null } }
+interface FirstView extends Payload { partial: true; summary: { open: number; urgent: number; support: number; office?: number; approval: number; passKeys: number; monthCost: number | null } }
 interface FileItem extends MediaItem { stage: 'before' | 'after' | null; uploadedAt: string; byteSize?: number }
 
-type Tab = 'open' | 'pass_key' | 'support' | 'approval' | 'done' | 'history' | 'catalog' | 'rules' | 'profit' | 'job_list';
+type Tab = 'open' | 'pass_key' | 'office' | 'approval' | 'done' | 'history' | 'catalog' | 'rules' | 'profit' | 'job_list';
 type JobTab = Exclude<Tab, 'catalog' | 'rules' | 'profit' | 'job_list'>;
 const PAYER: Record<ChargeTo, string> = { owner: 'Owner (sharing)', the_conts: 'Company', guest_deposit: 'Guest (from the deposit)', warranty: 'Warranty' };
 const PAYER_SHORT: Record<ChargeTo, string> = { owner: 'owner pays', the_conts: 'company pays', guest_deposit: 'guest pays', warranty: 'warranty' };
@@ -99,9 +102,19 @@ const PASS_KEY_STATUS: Record<PassKeyStatus, { label: string; tone: AnyTone }> =
   new: { label: 'New', tone: 'neutral' }, assigned: { label: 'Assigned', tone: 'neutral' }, needs_support: { label: 'Needs support', tone: 'critical' },
   missed: { label: 'Missed', tone: 'critical' }, done: { label: 'Pass key done', tone: 'success' },
 };
+/** Why a job waits for the office, on screen (Waiting for office, step 3 of the task flow). */
+const WAITING: Record<WaitingReason, { label: string; body: (i: Issue) => string }> = {
+  damage_report: { label: 'Damage report', body: i => `Reported from a clean${i.reporter ? ` by ${i.reporter}` : ''}. Make it a job for a technician or a contractor, or close it if nothing needs doing.` },
+  need_outsource: { label: 'Needs a contractor', body: () => 'A technician checked it: it needs a contractor. Name one under Assigned to, make it a job, or close it if nothing needs doing.' },
+  hand_over: { label: 'Handed to the office', body: () => 'A technician found it and handed it to the office. Make it a job, or close it if nothing needs doing.' },
+  contractor: { label: 'Needs a contractor', body: () => 'Only a contractor does this job, and none is named yet. Pick one under Assigned to: until then it waits here, and the technicians do not see it.' },
+};
 function statusOf(i: Issue): { label: string; tone: AnyTone } {
   if (typeOf(i) === 'pass_key') return PASS_KEY_STATUS[passKeyStatus({ state: i.state, assigneeName: i.vendorName, dueOn: i.dueOn ?? null, supportRequestedAt: i.supportRequestedAt ?? null }, mytDay(0))];
-  if (i.state === 'resolved') return { label: i.finalAmount ? `Done · ${PAYER_SHORT[i.chargeTo]}` : 'Done', tone: 'success' };
+  // A report closed straight from Waiting for office keeps its reason: nothing was done.
+  if (i.state === 'resolved') return i.officeReason ? { label: 'No job needed', tone: 'neutral' } : { label: i.finalAmount ? `Done · ${PAYER_SHORT[i.chargeTo]}` : 'Done', tone: 'success' };
+  const why = waitingFor(i);
+  if (why) return { label: WAITING[why].label, tone: 'warning' };
   if (awaitingOwner(i)) return { label: 'Awaiting owner approval', tone: 'warning' };
   if (waitingParts(i)) return { label: 'Waiting for parts', tone: 'warning' };
   if (needsSupport(i)) return { label: 'Needs support', tone: 'critical' };
@@ -123,7 +136,8 @@ export default function MaintenancePage() {
   const spend = money && maySee(user, 'ledger') && !!engine.data?.enabled;
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
-  const [tab, setTab] = useState<Tab>('open');
+  // ?tab=office: the bell's "waiting for the office" opens that tab.
+  const [tab, setTab] = useState<Tab>(() => params.get('tab') === 'office' ? 'office' : 'open');
   const [passKeyDayShown, setPassKeyDayShown] = useState<PassKeyDay>('today');
   const [q, setQ] = useState('');
   const selected = params.get('id');
@@ -144,27 +158,30 @@ export default function MaintenancePage() {
   useEffect(() => {
     const it = issues.find(i => i.id === selected);
     if (it && it.state !== 'resolved' && isOffDayPassKey(it)) { setTab('history'); return; }
-    if (it && tab !== 'history' && tab !== 'catalog' && tab !== 'rules' && tab !== 'profit' && tab !== 'job_list' && tab !== 'pass_key') setTab(it.state === 'resolved' ? 'done' : awaitingOwner(it) ? 'approval' : 'open');
+    if (it && tab !== 'history' && tab !== 'catalog' && tab !== 'rules' && tab !== 'profit' && tab !== 'job_list' && tab !== 'pass_key') setTab(it.state === 'resolved' ? 'done' : awaitingOwner(it) ? 'approval' : waitingFor(it) ? 'office' : tab === 'office' && needsSupport(it) ? 'office' : 'open');
   }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const monthStart = mytDay(0).slice(0, 7);
   const open = issues.filter(i => i.state !== 'resolved');
   const approval = open.filter(awaitingOwner);
   const recentDone = issues.filter(i => i.state === 'resolved' && i.resolvedAt && Date.parse(i.resolvedAt) > Date.now() - 30 * 864e5);
-  // The header counts what the tabs count: a job waiting for its owner sits under that tab, not under Open.
-  const openTab = open.filter(i => !awaitingOwner(i) && !isOffDayPassKey(i));
+  // The header counts what the tabs count: a job waiting for its owner or for the office sits under that tab, not under
+  // Open (the same rule as onOpenTab, which counts the first view on the server).
+  const openTab = open.filter(i => !awaitingOwner(i) && !isOffDayPassKey(i) && !waitingFor(i));
   const urgent = openTab.filter(isUrgent).length;
   const passKeys = openTab.filter(i => typeOf(i) === 'pass_key');
   const passKeysOn = (day: PassKeyDay): Issue[] => passKeys.filter(i => passKeyDay(i.dueOn ?? null, mytDay(1)) === day);
   const support = openTab.filter(needsSupport);
+  // Waiting for office: reports to sort, jobs that need a contractor, technicians asking for support (the menu's count).
+  const office = open.filter(onOfficeTab);
   const monthCost = issues.filter(i => i.state === 'resolved' && (i.resolvedAt ?? '').slice(0, 7) === monthStart).reduce((s, i) => s + (i.finalAmount ?? 0), 0);
 
-  const base = tab === 'open' ? openTab : tab === 'pass_key' ? passKeysOn(passKeyDayShown) : tab === 'support' ? support : tab === 'approval' ? approval : tab === 'done' ? recentDone : issues;
+  const base = tab === 'open' ? openTab : tab === 'pass_key' ? passKeysOn(passKeyDayShown) : tab === 'office' ? office : tab === 'approval' ? approval : tab === 'done' ? recentDone : issues;
   const ql = q.trim().toLowerCase();
   const rows = base.filter(i => (!ql || `${unitText(i)} ${i.propertyName} ${i.title} ${i.vendorName ?? ''}`.toLowerCase().includes(ql)))
     // Open jobs in the order they are worked: Urgent, Pass key, then Normal one by one by due date (the day reported when none).
     .sort((a, b) => tab === 'pass_key' ? checkInAt(a).localeCompare(checkInAt(b))
-      : tab === 'open' ? openOrder(a, b)
+      : tab === 'open' || tab === 'office' ? openOrder(a, b)
       : b.reportedAt.localeCompare(a.reportedAt));
   // Every building with units, not only those with a job loaded (request M1): a filter that lists a building with no
   // jobs simply shows none.
@@ -185,10 +202,10 @@ export default function MaintenancePage() {
   const historySpend = tab === 'history' ? rows.reduce((s, i) => s + (i.finalAmount ?? 0), 0) : 0;
 
   // Until the full list lands, the counts are the first view's (the same rules, counted on the server).
-  const counts = data ? { open: openTab.length, urgent, support: support.length, approval: approval.length, passKeys: passKeys.length, monthCost }
-    : early ? { ...early.summary, monthCost: early.summary.monthCost ?? 0 } : null;
+  const counts = data ? { open: openTab.length, urgent, support: support.length, office: office.length, approval: approval.length, passKeys: passKeys.length, monthCost }
+    : early ? { ...early.summary, office: early.summary.office ?? early.summary.support, monthCost: early.summary.monthCost ?? 0 } : null;
   const sub = counts
-    ? `${counts.open} open · ${counts.urgent} urgent${counts.support ? ` · ${counts.support} need support` : ''} · ${counts.approval} awaiting owner approval${money && !fromSnapshot && !first.fromSnapshot ? ` · this month ${rm(counts.monthCost)}` : ''}`
+    ? `${counts.open} open · ${counts.urgent} urgent${counts.office ? ` · ${counts.office} waiting for the office` : ''} · ${counts.approval} awaiting owner approval${money && !fromSnapshot && !first.fromSnapshot ? ` · this month ${rm(counts.monthCost)}` : ''}`
     : 'Maintenance jobs on every unit';
   // The first view only fills the Open tab with no search; any other view waits for the full list.
   const earlyRows = early && tab === 'open' && !ql ? early.data : null;
@@ -220,7 +237,7 @@ export default function MaintenancePage() {
         above={tab === 'history' && rows.length > 0 && money ? (
           <div className="text-copy text-muted-ink py-2 px-[22px] max-md:px-4 [border-bottom:1px_solid_var(--color-line-soft)]">{rows.length} {rows.length === 1 ? 'job' : 'jobs'} · {rm(historySpend)} spent{q ? ` matching "${q}"` : ''}</div>
         ) : undefined}
-        empty={{ title: tab === 'pass_key' ? `No pass key handovers ${passKeyDayShown}.` : tab === 'support' ? 'No technician is waiting for support.' : tab === 'approval' ? 'Nothing is waiting for an owner.' : tab === 'done' ? 'No job finished in the last 30 days.' : tab === 'history' ? 'No jobs yet.' : 'No open maintenance jobs.',
+        empty={{ title: tab === 'pass_key' ? `No pass key handovers ${passKeyDayShown}.` : tab === 'office' ? 'Nothing is waiting for the office.' : tab === 'approval' ? 'Nothing is waiting for an owner.' : tab === 'done' ? 'No job finished in the last 30 days.' : tab === 'history' ? 'No jobs yet.' : 'No open maintenance jobs.',
           action: tab === 'open' ? { label: 'Add maintenance job', onClick: () => setCreating(true) } : undefined }} />
     </>
   );
@@ -251,7 +268,7 @@ export default function MaintenancePage() {
             <MetricSegmented<JobTab> label="Jobs" value={tab as JobTab} onChange={t => { setTab(t); setSelected(null); }} options={[
               { key: 'open', label: 'Open', count: counts?.open },
               ...((data ?? early)?.jobTypes ? [{ key: 'pass_key' as const, label: 'Pass key', count: counts?.passKeys ?? 0 }] : []),
-              { key: 'support', label: 'Needs support', count: counts?.support, tone: counts?.support ? 'warning' as const : undefined },
+              { key: 'office', label: 'Waiting for office', short: 'For office', count: counts?.office, tone: counts?.office ? 'warning' as const : undefined },
               { key: 'approval', label: 'Awaiting owner approval', short: 'Owner approval', count: counts?.approval },
               { key: 'done', label: 'Done' },
               { key: 'history', label: 'History' },
@@ -525,7 +542,11 @@ function IssueDetail({ issue: i, billing, money, skus, onClose, onChanged }: { i
   const [blockOpen, setBlockOpen] = useState(false);
   const [completeOpen, setCompleteOpen] = useState(false);
   const [exchange, setExchange] = useState(false);
+  const [makingJob, setMakingJob] = useState(false);
   const done = i.state === 'resolved';
+  // Waiting for office (0462): a report is made a job or closed first; a contractor-only job waits for its contractor.
+  const why = waitingFor(i);
+  const isReport = !!why && why !== 'contractor';
   const isTypedAssignee = !!assignee.trim() && !techs.some(t => t.name === assignee);
   const media = (files.data?.data ?? []).filter(f => f.kind === 'photo' || f.kind === 'video');
   const docs = (files.data?.data ?? []).filter(f => f.kind !== 'photo' && f.kind !== 'video');
@@ -576,6 +597,13 @@ function IssueDetail({ issue: i, billing, money, skus, onClose, onChanged }: { i
       refresh();
     } catch (e) { toast({ tone: 'critical', title: 'Not saved.', body: errorMessage(e, 'Try again in a moment.') }); }
     finally { setBusy(null); }
+  }
+  async function noJobNeeded() {
+    const ok = await ask({ title: 'Close this report with no job?', confirmLabel: 'No job needed',
+      body: 'Nothing is done and nobody is charged. The report and its photos stay under History, and Reopen brings it back here.',
+      meta: <>{jobLabel(i)} · {i.title}</> });
+    if (ok === null) return;
+    void act('noJob', () => api.post(`/maintenance/issues/${i.id}/no-job`, {}), 'Report closed: no job needed.');
   }
   async function deletePassKeyJob() {
     const ok = await ask({ title: 'Delete this Pass key job?', confirmLabel: 'Delete job', danger: true,
@@ -672,6 +700,19 @@ function IssueDetail({ issue: i, billing, money, skus, onClose, onChanged }: { i
           </li>
         ))}
       </ol>
+
+      {why && (
+        <div className="rounded-control bg-warning-bg text-warning p-3 flex flex-col gap-2">
+          <span className="font-semibold">{WAITING[why].label} · waiting for the office</span>
+          <span>{WAITING[why].body(i)}</span>
+          {isReport && <div className="flex gap-2 flex-wrap">
+            <Button size="sm" variant="primary" className="max-sm:min-h-11" onClick={() => setMakingJob(true)}>Make it a job</Button>
+            <Button size="sm" variant="secondary" className="max-sm:min-h-11" loading={busy === 'noJob'} onClick={() => void noJobNeeded()}>No job needed</Button>
+          </div>}
+        </div>
+      )}
+      {makingJob && <AddJobForm units={[]} report={{ id: i.id, place: `${buildingName(i.propertyName)} ${unitText(i)}`, title: i.title, category: i.category, urgent: isUrgent(i) }}
+        onClose={() => setMakingJob(false)} onDone={() => { setMakingJob(false); toast({ tone: 'success', title: 'Made a job.', body: 'It is under Open now.' }); refresh(); }} />}
 
       {awaitingOwner(i) && (
         <div className="rounded-control bg-warning-bg text-warning p-3 flex flex-col gap-2">
@@ -891,7 +932,7 @@ function IssueDetail({ issue: i, billing, money, skus, onClose, onChanged }: { i
             <Button variant="primary" icon={<Icon name="KeyRound" size="sm" />} loading={busy === 'passKeyDone'} disabled={media.length === 0} disabledReason="Add a photo first."
               onClick={() => void passKeyDone()}>Pass key done</Button>
             {media.length === 0 && <span className="text-meta text-muted-ink">Add a photo first.</span>}
-          </section> : (!started(i) || money) && <section className="flex flex-col gap-2 pt-4 [border-top:1px_solid_var(--color-line-soft)] max-sm:order-last max-sm:sticky max-sm:bottom-0 max-sm:z-[2] max-sm:-mx-5 max-sm:-mb-5 max-sm:px-5! max-sm:pb-4! max-sm:rounded-none! max-sm:border-x-0! max-sm:border-b-0! max-sm:bg-card max-sm:shadow-[0_-6px_12px_-8px_rgba(0,0,0,0.25)]">
+          </section> : !isReport && (!started(i) || money) && <section className="flex flex-col gap-2 pt-4 [border-top:1px_solid_var(--color-line-soft)] max-sm:order-last max-sm:sticky max-sm:bottom-0 max-sm:z-[2] max-sm:-mx-5 max-sm:-mb-5 max-sm:px-5! max-sm:pb-4! max-sm:rounded-none! max-sm:border-x-0! max-sm:border-b-0! max-sm:bg-card max-sm:shadow-[0_-6px_12px_-8px_rgba(0,0,0,0.25)]">
             <div className="grid grid-flow-col auto-cols-fr gap-3">
               {/* One black button, the next step: Start repair until it is under way, then Mark done. */}
               {!started(i) && <Button variant="primary" icon={<Icon name="Play" size="sm" />} loading={busy === 'start'} disabled={awaitingOwner(i)} disabledReason="Waiting for the owner's approval."

@@ -105,7 +105,7 @@ async function issue(env: Env, id: string): Promise<Issue | null> {
   } catch { return null; }
 }
 
-export type RepairEvent = 'reported' | 'assigned' | 'picked' | 'dropped' | 'ended' | 'window' | 'done' | 'overdue' | 'approval_requested' | 'approval_decided' | 'support' | 'pass_key_today';
+export type RepairEvent = 'reported' | 'waiting_office' | 'assigned' | 'picked' | 'dropped' | 'ended' | 'window' | 'done' | 'overdue' | 'approval_requested' | 'approval_decided' | 'support' | 'pass_key_today';
 
 /** A repair job was reported, given to someone, given a time to enter the unit, finished, ran late, or needs /
  *  got the owner's approval. `detail` adds a line (the window's time, the decision). */
@@ -120,6 +120,10 @@ export async function repairNotice(env: Env, id: string, event: RepairEvent, by:
   switch (event) {
     case 'reported':
       await notifyUsers(env, 'ops', { ...base, kind: 'maintenance.reported', title: `${urgent} reported: ${m.unit}`, body: m.title, dedupeKey: `repair-reported-${id}` });
+      break;
+    // Damage reported from a clean (0462): the office decides whether it becomes a job (Maintenance > Waiting for office).
+    case 'waiting_office':
+      await notifyUsers(env, 'ops', { ...base, kind: 'maintenance.reported', title: `Damage report waiting for the office: ${m.unit}`, body: m.title, dedupeKey: `repair-office-${id}` });
       break;
     case 'assigned': {
       // A job held for the owner (or its parts) is not in the technician's app yet, so they are not told about it yet.

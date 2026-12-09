@@ -19,19 +19,25 @@ interface Kind { id: string; code: string | null; category: TaskCategory; name: 
 interface KindsPayload { ready: boolean; jobsReady?: boolean; types: Kind[] }
 type Errors = Partial<Record<'unitId' | 'building' | 'category' | 'kindId' | 'checkTarget' | 'title' | 'detail' | 'dueOn' | 'assignee' | 'form', string>>;
 
+/** A report waiting for the office (Maintenance > Waiting for office, step 3 of the task flow) to make a job of: where
+ *  it is, what it said, its kind of problem and whether it is urgent. */
+export interface ReportToJob { id: string; place: string; title: string; category: string; urgent: boolean }
+
 /** Add maintenance job (step 2 of chew's task flow, 9 Dec 2026): the unit, then the job from Maintenance > Job list -
  *  a category, then one of its jobs - and, when the job asks, what to check or the job in words. Normal or Urgent, who
  *  does it (nobody: every technician sees it and the first to pick it up gets it), a due date, notes and photos.
  *  Pass key opens its own form with the unit kept. A job sent straight to a contractor (Pest control) takes a contractor
  *  or nobody, and then stays with the office. A repair with items, a price or who pays uses the repair form, one link
  *  away, until arranging a contractor has its own step. Before the job list can be used (migrations 0459 and 0461),
- *  this is the repair form, as before. */
-export function AddJobForm({ units, onClose, onDone }: { units: RosterUnit[]; onClose: () => void; onDone: (id: string) => void }) {
+ *  this is the repair form, as before.
+ *  With `report`, Make it a job: the same steps for a report waiting for the office, without the unit, notes and photos
+ *  it already has; the kind sets the title and the report's words move to the job's notes (PATCH, step 3). */
+export function AddJobForm({ units, report, onClose, onDone }: { units: RosterUnit[]; report?: ReportToJob; onClose: () => void; onDone: (id: string) => void }) {
   const list = useApi<KindsPayload>('/maintenance/task-types');
   const [mode, setMode] = useState<'list' | 'repair' | 'pass_key'>('list');
   const [f, setF] = useState({
     unitId: '', building: '', category: '' as TaskCategory | '', kindId: '', checkTarget: '' as CheckTarget | '', title: '',
-    urgent: false, assignee: '', dueOn: '', detail: '',
+    urgent: report?.urgent ?? false, assignee: '', dueOn: '', detail: '',
   });
   const [error, setError] = useState<Errors>({});
   const [busy, setBusy] = useState(false);
@@ -47,13 +53,14 @@ export function AddJobForm({ units, onClose, onDone }: { units: RosterUnit[]; on
   if (mode === 'pass_key') {
     return <PassKeyJobForm units={units} unitId={f.unitId === IN_BUILDING.id ? '' : f.unitId} onBack={() => { setMode('list'); set({ kindId: '' }); }} onClose={onClose} onDone={onDone} />;
   }
-  if (mode === 'repair' || list.error || (list.data && !(list.data.ready && list.data.jobsReady))) {
+  if (!report && (mode === 'repair' || list.error || (list.data && !(list.data.ready && list.data.jobsReady)))) {
     // Until jobs can be added from the list (0461), the repair form stands in, with Pass key one link away as before.
     const passKey = mode === 'list' && list.data ? () => setMode('pass_key') : undefined;
     return <MaintenanceJobForm units={units} unitId={f.unitId} building={f.building} onClose={onClose} onDone={onDone} onPassKey={passKey} />;
   }
 
-  const kinds = (list.data?.types ?? []).filter(k => k.active);
+  // A report becomes a job of any kind but Pass key, which has its own form.
+  const kinds = (list.data?.types ?? []).filter(k => k.active && !(report && k.code === PASS_KEY_CODE));
   const inCategory = kinds.filter(k => k.category === f.category);
   const kind = kinds.find(k => k.id === f.kindId) ?? null;
   const inBuilding = f.unitId === IN_BUILDING.id;
@@ -66,12 +73,15 @@ export function AddJobForm({ units, onClose, onDone }: { units: RosterUnit[]; on
     if (k?.code === PASS_KEY_CODE) { set({ kindId: id }); setMode('pass_key'); return; }
     // A contractor-only job drops an in-house technician picked for another job.
     const keep = !k?.directOutsource || !f.assignee || contractors.some(t => t.name === f.assignee);
-    set({ kindId: id, ...(keep ? {} : { assignee: '' }) }, ['kindId', 'checkTarget', 'title', 'assignee']);
+    // From a report: what to check is its kind of problem, the job in words is what it said.
+    const target = report && k?.needsCheckTarget && !f.checkTarget && report.category !== 'other' && (CHECK_TARGETS as readonly string[]).includes(report.category) ? report.category as CheckTarget : null;
+    const words = report && k?.needsFreeText && !f.title.trim() ? report.title.slice(0, TITLE_MAX) : null;
+    set({ kindId: id, ...(keep ? {} : { assignee: '' }), ...(target ? { checkTarget: target } : {}), ...(words ? { title: words } : {}) }, ['kindId', 'checkTarget', 'title', 'assignee']);
   }
 
   async function submit() {
     const bad: Errors = {
-      unitId: f.unitId ? undefined : 'Pick the unit.',
+      unitId: report || f.unitId ? undefined : 'Pick the unit.',
       building: inBuilding && !f.building ? 'Pick the building.' : undefined,
       category: f.category ? undefined : 'Pick a category.',
       kindId: f.category && !kind ? 'Pick the job.' : undefined,
@@ -81,6 +91,26 @@ export function AddJobForm({ units, onClose, onDone }: { units: RosterUnit[]; on
     };
     if (!kind || Object.values(bad).some(Boolean)) { setError(bad); return; }
     setBusy(true); setError({});
+    if (report) {
+      try {
+        await api.patch(`/maintenance/issues/${report.id}`, {
+          taskTypeId: kind.id,
+          ...(kind.needsCheckTarget ? { checkTarget: f.checkTarget } : {}),
+          ...(kind.needsFreeText ? { title: f.title.trim() } : {}),
+          jobType: f.urgent ? 'urgent' : 'normal',
+          ...(f.dueOn ? { dueOn: f.dueOn } : {}),
+          ...(f.assignee.trim() ? { assigneeName: f.assignee.trim() } : {}),
+        });
+      } catch (e) {
+        const fields = e instanceof ApiFailure ? e.fields ?? {} : {};
+        const mapped: Errors = { kindId: fields.taskTypeId, checkTarget: fields.checkTarget, title: fields.title, dueOn: fields.dueOn, assignee: fields.assigneeName };
+        setError({ ...mapped, form: Object.values(mapped).some(Boolean) ? undefined : errorMessage(e, 'Not saved. Try again.') });
+        setBusy(false);
+        return;
+      }
+      onDone(report.id);
+      return;
+    }
     let id: string;
     try {
       ({ id } = await api.post<{ id: string }>('/maintenance/issues', {
@@ -114,13 +144,15 @@ export function AddJobForm({ units, onClose, onDone }: { units: RosterUnit[]; on
     onDone(id);
   }
 
+  const action = report ? 'Make it a job' : 'Add maintenance job';
   return (
-    <OpsModal title="Add maintenance job" eyebrow="Maintenance" size="md" sub="The unit and the job, from the job list." onClose={onClose} busy={busy}
-      footer={<><Button size="sm" variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button><Button size="sm" variant="primary" loading={busy || sending} onClick={() => void submit()}>Add maintenance job</Button></>}>
-      <FormRow label="Unit" error={error.unitId} hint={inBuilding ? 'A job in the lobby, lift or corridor. No owner is charged.' : 'Type the building or the unit, e.g. agile 13a. Others for a spot outside the units.'}>
+    <OpsModal title={action} eyebrow="Maintenance" size="md" sub={report ? `${report.place}: ${report.title}` : 'The unit and the job, from the job list.'} onClose={onClose} busy={busy}
+      footer={<><Button size="sm" variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button><Button size="sm" variant="primary" loading={busy || sending} onClick={() => void submit()}>{action}</Button></>}>
+      {!report && <FormRow label="Unit" error={error.unitId} hint={inBuilding ? 'A job in the lobby, lift or corridor. No owner is charged.' : 'Type the building or the unit, e.g. agile 13a. Others for a spot outside the units.'}>
         <UnitPicker units={units} value={f.unitId} error={error.unitId} pinned={IN_BUILDING} placeholder="Search building or unit, or Others"
           onChange={v => set({ unitId: v }, ['unitId'])} />
-      </FormRow>
+      </FormRow>}
+      {report && list.error && <span className="text-meta text-danger" role="alert">The job list did not load. Close this and try again.</span>}
       {inBuilding && (
         <FormRow label="Building" error={error.building}>
           <select className={INPUT} value={f.building} onChange={e => set({ building: e.target.value }, ['building'])}>
@@ -177,18 +209,22 @@ export function AddJobForm({ units, onClose, onDone }: { units: RosterUnit[]; on
               <AssigneePicker value={f.assignee} onChange={v => set({ assignee: v }, ['assignee'])} techs={techs} />
             </FormRow>
           )}
-          <FormRow label={inBuilding ? 'Where in the building' : 'Notes (optional)'} error={error.detail}>
-            <textarea className={TEXTAREA} value={f.detail} maxLength={2000} onChange={e => set({ detail: e.target.value }, ['detail'])}
-              placeholder={inBuilding ? 'e.g. Lobby, lift B, level 12 corridor' : 'e.g. Key at the guard house, guest in until 2 pm'} />
-          </FormRow>
-          <ProblemPhotos picked={picked} sending={sending} />
+          {/* A report keeps its own notes and photos: what it said moves to the notes. */}
+          {!report && <>
+            <FormRow label={inBuilding ? 'Where in the building' : 'Notes (optional)'} error={error.detail}>
+              <textarea className={TEXTAREA} value={f.detail} maxLength={2000} onChange={e => set({ detail: e.target.value }, ['detail'])}
+                placeholder={inBuilding ? 'e.g. Lobby, lift B, level 12 corridor' : 'e.g. Key at the guard house, guest in until 2 pm'} />
+            </FormRow>
+            <ProblemPhotos picked={picked} sending={sending} />
+          </>}
+          {report && <span className="text-meta text-muted-ink">What the report said and its photos stay with the job.</span>}
         </>
       )}
       {error.form && <span className="text-meta text-danger" role="alert">{error.form}</span>}
-      <span className="text-meta text-muted-ink">
+      {!report && <span className="text-meta text-muted-ink">
         A repair with items, a price or who pays?{' '}
         <button type="button" className="text-accent cursor-pointer font-medium" disabled={busy} onClick={() => setMode('repair')}>Use the repair form</button>
-      </span>
+      </span>}
     </OpsModal>
   );
 }

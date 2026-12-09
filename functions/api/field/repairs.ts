@@ -1,6 +1,6 @@
 import { type Env, all, json, nowIso } from '../../_lib/db';
 import { requireSession } from '../../_lib/auth';
-import { mineSql, hasAssigneeUser, pickableSql, hasJobKind, hasJobType, fieldVisibleSql, passKeyShownSql, jobPlaceJoin, CATEGORIES } from '../../_lib/maintenance';
+import { mineSql, hasAssigneeUser, pickableFor, hasJobType, fieldVisibleSql, passKeyShownSql, jobPlaceJoin, CATEGORIES } from '../../_lib/maintenance';
 import { fieldRepairs } from '../../_lib/fieldRepairs';
 
 const POOL_PAGE = 200;
@@ -41,7 +41,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const teamSql = `m.assignee_kind = 'in_house' AND ${heldByTechnicianSql(byId)} AND NOT COALESCE(${mineSql(byId)}, FALSE) AND ${visible} AND m.state != 'resolved' AND m.ended_at IS NULL`;
 
   // A job waiting for the owner's approval cannot be started, so it is not offered; nor is one sent straight to a contractor.
-  const poolSql = `${pickableSql(await hasJobKind(env))} AND ${visible} AND m.state IN ('open','reopened')`;
+  const poolSql = `${await pickableFor(env)} AND ${visible} AND m.state IN ('open','reopened')`;
   const filters = [
     ...(category ? [{ sql: 'm.category = ?', arg: category }] : []),
     ...(unitKey ? [{ sql: `${UNIT_KEY_SQL} ILIKE ?`, arg: `%${unitKey}%` }] : []),

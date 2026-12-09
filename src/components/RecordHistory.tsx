@@ -60,6 +60,7 @@ const ACTION: Record<string, string> = {
   'maintenance.window_add': 'planned a visit', 'maintenance.window_remove': 'removed a visit', 'maintenance.photo': 'added a photo', 'maintenance.document': 'added a document',
   'maintenance.exchange': 'swapped a part', 'maintenance.block_released': 'gave the blocked nights back',
   'maintenance.support': 'asked the office for support', 'maintenance.support_given': 'cleared the support request',
+  'maintenance.no_job': 'closed the report: no job needed',
   'maintenance.job_list.add': 'added this job to the job list', 'maintenance.job_list.update': 'edited the job', 'maintenance.job_list.retire': 'retired the job',
   'maintenance.job_list.price': 'set the prices', 'maintenance.job_list.price_remove': 'took away a dated price',
   'user.invite': 'invited this person', 'user.update': 'edited the account', 'user.reset_link': 'made a password reset link', 'user.resend_invite': 'resent the invitation',
@@ -104,6 +105,8 @@ const FIELD: Record<string, [string, Kind?]> = {
   directOutsource: [TASK_FLAG_LABEL.directOutsource, 'bool'], withHelper: [TASK_FLAG_LABEL.withHelper, 'bool'], sortOrder: ['Place in the list'], active: ['Active', 'bool'],
   // A job added from the job list (migration 0461): the kind, by name.
   taskType: ['Job list'],
+  // Why a job waits for the office (migration 0462): Damage report until the office makes it a job.
+  officeReason: ['Waiting for office', 'state'],
 };
 const ID_TYPE: Record<string, string> = { mykad: 'MyKad', passport: 'Passport', other: 'Other ID' };
 const countryLabel = (code: string) => { try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(code) ?? code; } catch { return code; } };
