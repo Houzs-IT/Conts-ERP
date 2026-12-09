@@ -262,7 +262,7 @@ export const AgingReport = ({ side }: { side: AgingSide }) => {
     <div className="space-y-3">
       <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
         <span className={styles.subtitle}>As at</span>
-        <DateField value={asOf} onChange={(v) => setAsOf(v || todayMyt())} aria-label={`${words.title} as at`} />
+        <DateField value={asOf} onChange={(v) => setAsOf(v || todayMyt())} aria-label={`${words.title} as at`} className={PHONE_TAP_TARGET} />
         <select aria-label="Age by" value={basis} onChange={(e) => setBasis(e.target.value as AgingBasis)} style={selectStyle} className={PHONE_TAP_TARGET}>
           <option value="invoice">Age by bill date</option>
           <option value="due">Age by due date</option>
