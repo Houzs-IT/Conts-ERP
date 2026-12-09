@@ -212,16 +212,20 @@ function monthPage(ctx: Ctx, u: Unit) {
       rows.push(gapRow(b(`Cumulative GRR (${monthSpan(u.grr.fromMonth, r.period)})`), '', '', money(u.grr.cumulative, { dash: false }), ''));
       rows.push(row(b('Less: Owner Received To Date (incl. this month)'), '', '', { t: money(-u.grr.receivedToDate, { dash: false }), rule: 'bottom' }, ''));
       rows.push(row(b('GRR Top-up Due to Owner'), '', '', '', money(u.topUp)));
-    } else if (u.topUp > 0) rows.push(row(b('Minimum Guarantee Top-up'), '', '', money(u.guarantee), money(u.topUp)));
+    } else if (u.topUp > 0) {
+      // Split + minimum topped up, as finance's report: the owner's share under a rule, then the operator's addition.
+      rows.push(row('', '', '', '', { t: money(u.payoutBeforeAdjustments - u.topUp, { dash: false }), rule: 'top' }));
+      rows.push(gapRow(b('Operator Addition Payout Due to GRR'), '', '', money(u.guarantee), money(u.topUp)));
+    }
   }
-  // Package D prints Payout Before O2 only when an O2 line follows it, as the owner's report does.
+  // Payout Before O2 only when an O2 line follows it, as finance's reports print every kind (9 Dec 2026).
   const o2 = u.adjustments.length > 0;
-  if (!u.grr || o2) {
-    rows.push(row(b('Payout Before O2 Adjustment'), '', '', '', b(money(u.payoutBeforeAdjustments, { dash: false }), u.grr ? { rule: 'top' } : {})));
+  if (o2) {
+    rows.push(row(b('Payout Before O2 Adjustment'), '', '', '', b(money(u.payoutBeforeAdjustments, { dash: false }), { rule: 'top' })));
     u.adjustments.forEach((a, i) => rows.push({ cells: [a.description.toUpperCase(), '', '', '', money(a.amount)], gap: i === 0 && !u.grr }));
   }
   const net = money(u.netPayout, { dash: false });
-  rows.push(row(b('Net Payout to Owner'), '', '', '', !u.grr ? b(net) : o2 ? { t: net, rule: 'top' } : b(net, { rule: 'top' })));
+  rows.push(row(b('Net Payout to Owner'), '', '', '', o2 ? { t: net, rule: 'top' } : b(net, { rule: 'top' })));
   table(s, ctx, [{ w: 0.44, align: 'l' }, { w: 0.09, align: 'c' }, { w: 0.11, align: 'c' }, { w: 0.18, align: 'r' }, { w: 0.18, align: 'r' }],
     ['DESCRIPTION', 'QTY', 'UOM', 'PRICE (RM)', 'AMOUNT (RM)'], rows, false);
   termsAndSignatures(s, ctx, r.settings.monthlyTerms);

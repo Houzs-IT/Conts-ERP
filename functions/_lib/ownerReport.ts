@@ -182,6 +182,9 @@ export function mergePairs(units: ReportUnit[], pairs: Map<string, string[]>, na
     const group = ids ? ids.map(id => units.find(x => x.unitId === id)).filter((x): x is ReportUnit => !!x) : [];
     // A half with nothing on this month's statement still names the pair (the tracker is the pair's).
     if (!ids || ids.length < 2) { out.push(u); continue; }
+    // Long-term tenancies stay apart, each its own tenant and rent (finance, 9 Dec 2026: "trion b5606 and trion b6106
+    // and regalia dont need combine as they are long term").
+    if (group.some(g => g.model === 'long_term')) { out.push(u); continue; }
     for (const g of group) done.add(g.unitId);
     const lead = group[0], sum = (k: 'nights' | 'days' | 'gross' | 'deductionsTotal' | 'net' | 'operatorShare' | 'guarantee' | 'topUp' | 'fixedRent' | 'payoutBeforeAdjustments' | 'netPayout') => group.reduce((n, g) => n + g[k], 0);
     const nameOf = (id: string) => names.get(id) ?? { code: units.find(x => x.unitId === id)?.code ?? id, unitNumber: units.find(x => x.unitId === id)?.unitNumber ?? '' };

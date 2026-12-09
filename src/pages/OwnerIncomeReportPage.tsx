@@ -284,13 +284,17 @@ function MonthPage({ r, u }: { r: Report; u: Unit }) {
               <tr className="oir-gap"><td><b>Cumulative GRR ({monthSpan(u.grr.fromMonth, r.period)})</b></td><td /><td /><td className="r">{money(u.grr.cumulative, { dash: false })}</td><td /></tr>
               <tr><td><b>Less: Owner Received To Date (incl. this month)</b></td><td /><td /><td className="r" style={{ borderBottom: '1.5px solid #000' }}>{money(-u.grr.receivedToDate, { dash: false })}</td><td /></tr>
               <tr><td><b>GRR Top-up Due to Owner</b></td><td /><td /><td /><td className="r">{money(u.topUp)}</td></tr>
-            </> : u.topUp > 0 && <tr><td><b>Minimum Guarantee Top-up</b></td><td /><td /><td className="r">{money(u.guarantee)}</td><td className="r">{money(u.topUp)}</td></tr>}
+            </> : u.topUp > 0 && <>
+              {/* Split + minimum topped up, as finance's report (statementPdf.ts draws the same). */}
+              <tr><td /><td /><td /><td /><td className="r oir-box">{money(u.payoutBeforeAdjustments - u.topUp, { dash: false })}</td></tr>
+              <tr className="oir-gap"><td><b>Operator Addition Payout Due to GRR</b></td><td /><td /><td className="r">{money(u.guarantee)}</td><td className="r">{money(u.topUp)}</td></tr>
+            </>}
           </>}
-          {(!u.grr || u.adjustments.length > 0) && <>
+          {u.adjustments.length > 0 && <>
             <tr><td><b>Payout Before O2 Adjustment</b></td><td /><td /><td /><td className="r oir-box"><b>{money(u.payoutBeforeAdjustments, { dash: false })}</b></td></tr>
             {u.adjustments.map((a, i) => <tr key={a.id} className={i === 0 && !u.grr ? 'oir-gap' : undefined}><td>{a.description.toUpperCase()}</td><td /><td /><td /><td className="r">{money(a.amount)}</td></tr>)}
           </>}
-          <tr><td><b>Net Payout to Owner</b></td><td /><td /><td /><td className="r oir-box">{money(u.netPayout, { dash: false })}</td></tr>
+          <tr><td><b>Net Payout to Owner</b></td><td /><td /><td /><td className="r oir-box">{u.adjustments.length > 0 ? money(u.netPayout, { dash: false }) : <b>{money(u.netPayout, { dash: false })}</b>}</td></tr>
           <tr className="oir-fill"><td /><td /><td /><td /><td className="oir-box" /></tr>
         </tbody>
       </table>

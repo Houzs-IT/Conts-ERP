@@ -71,7 +71,7 @@ const snapshot = async id => JSON.stringify({
 const octAsGenerated = await snapshot(oct.id);
 
 // Data fix 0458 on this check's rows: its own SQL with its lists swapped for these.
-const fix0458 = readFileSync(new URL('../../migrations-pg/0458_package_d_trackers_october.sql', import.meta.url), 'utf8');
+const fix0458 = readFileSync(new URL('../../docs/data-fixes/2026-12-09-0458-package-d-trackers-october.sql', import.meta.url), 'utf8');
 const lists = {
   grr: [[PA, PAIR, null, 'check pair'], [PB, PAIR, null, 'check pair'], [DX, DX, '2026-09-01', 'check year']],
   hist: [[SA, '2026-06', 0, 100000], [SA, '2026-07', 0, 100000], [SA, '2026-08', 0, 100000], [SA, '2026-09', 0, 100000], [SA, '2026-10', 75000, 100000], [PAIR, '2026-10', 0, 150000]],
@@ -145,7 +145,7 @@ check('the undo run again changes nothing', x.ok && (await snapshot(oct.id)) ===
   && (await db(`SELECT count(*)::int AS n FROM audit_log WHERE entity_id = $1 AND actor_label = 'Data fix 0458 undone'`, oct.id))[0].n === 1, x.error);
 
 // Data fix 0460 (October's renovation deductions) on SA's October: an O2 charge held by the final statement, once.
-let sql60 = readFileSync(new URL('../../migrations-pg/0460_october_renovation_o2.sql', import.meta.url), 'utf8');
+let sql60 = readFileSync(new URL('../../docs/data-fixes/2026-12-09-0460-october-renovation-o2.sql', import.meta.url), 'utf8');
 const re60 = /(  fix constant text\[\]\[\] := array\[\r?\n)[\s\S]*?(\r?\n  \];)/;
 check('0460 has its fix list', re60.test(sql60));
 sql60 = sql60.replace(re60, (_, a, b) => a + `    [${[oct.id, SA, OWNER, 'grt', '-10000', '75000'].map(lit).join(', ')}]` + b);
