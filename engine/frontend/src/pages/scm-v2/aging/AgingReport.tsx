@@ -55,6 +55,7 @@ const selectStyle: CSSProperties = {
   border: '1px solid var(--input-border-soft)', borderRadius: 'var(--radius-md)',
   background: 'var(--input-bg-muted)', color: 'var(--input-fg)',
 };
+const PHONE_TAP_TARGET = 'max-sm:min-h-11';
 
 function Pill({ tone, children }: { tone: BucketTone | 'brass'; children: React.ReactNode }) {
   const c = TONE[tone];
@@ -262,31 +263,31 @@ export const AgingReport = ({ side }: { side: AgingSide }) => {
       <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
         <span className={styles.subtitle}>As at</span>
         <DateField value={asOf} onChange={(v) => setAsOf(v || todayMyt())} aria-label={`${words.title} as at`} />
-        <select aria-label="Age by" value={basis} onChange={(e) => setBasis(e.target.value as AgingBasis)} style={selectStyle}>
+        <select aria-label="Age by" value={basis} onChange={(e) => setBasis(e.target.value as AgingBasis)} style={selectStyle} className={PHONE_TAP_TARGET}>
           <option value="invoice">Age by bill date</option>
           <option value="due">Age by due date</option>
         </select>
-        <select aria-label="Columns" value={buckets} onChange={(e) => setBuckets(e.target.value as AgingBuckets)} style={selectStyle}>
+        <select aria-label="Columns" value={buckets} onChange={(e) => setBuckets(e.target.value as AgingBuckets)} style={selectStyle} className={PHONE_TAP_TARGET}>
           <option value="month">Columns by month</option>
           <option value="day">Columns by days</option>
         </select>
-        <select aria-label="Accounts" value={control} onChange={(e) => setControl(e.target.value)} style={selectStyle}>
+        <select aria-label="Accounts" value={control} onChange={(e) => setControl(e.target.value)} style={selectStyle} className={PHONE_TAP_TARGET}>
           <option value="all">All {side === 'ar' ? 'customer' : 'supplier'} controls</option>
           {hasOther && <option value="trade">All but {side === 'ar' ? 'Other Debtors' : 'Other Creditors'}</option>}
           {accounts.map((a) => <option key={a.code} value={a.code}>{a.code} {a.name}</option>)}
         </select>
-        <DepartmentSelect label={`${words.title} department`} blank="All departments" value={department} onChange={setDepartment} style={selectStyle} />
-        <select aria-label="View" value={view} onChange={(e) => setView(e.target.value as View)} style={selectStyle}>
+        <DepartmentSelect label={`${words.title} department`} blank="All departments" value={department} onChange={setDepartment} style={selectStyle} className={PHONE_TAP_TARGET} />
+        <select aria-label="View" value={view} onChange={(e) => setView(e.target.value as View)} style={selectStyle} className={PHONE_TAP_TARGET}>
           <option value="party">By {party}</option>
           <option value="invoice">By bill</option>
         </select>
         {view === 'party' && (
-          <button type="button" style={selectStyle}
+          <button type="button" style={selectStyle} className={PHONE_TAP_TARGET}
             onClick={() => setOpenRows(allOpen ? new Set() : new Set(parties.map((row) => row.key)))}>
             {allOpen ? 'Collapse all' : 'Expand all'}
           </button>
         )}
-        <input value={find} onChange={(e) => setFind(e.target.value)} placeholder={`Find a ${party}`} aria-label={`Find a ${party}`} style={{ ...selectStyle, width: 200 }} />
+        <input type="search" className={PHONE_TAP_TARGET} value={find} onChange={(e) => setFind(e.target.value)} placeholder={`Find a ${party}`} aria-label={`Find a ${party}`} style={{ ...selectStyle, width: 200 }} />
       </div>
 
       {q.isError ? (
