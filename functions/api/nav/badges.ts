@@ -7,6 +7,7 @@ import { waitingCount, approvalsEnabled } from '../../_lib/approvals';
 import { levelsFor } from '../../_lib/access';
 import { STAY_SQL } from '../../_lib/reviewStays';
 import { GUEST_REVIEW_WINDOW_DAYS } from '../../../src/lib/reviewRules';
+import { officeWaitingSql } from '../../_lib/maintenance';
 import { forwardClaims } from '../../_lib/claimsForward';
 
 /** Payment requests and claims waiting for finance to pay, from the engine (chew, 19 Nov 2026). 0 when the engine is
@@ -20,7 +21,7 @@ async function paymentRequestsWaiting(env: Env, session: Parameters<typeof forwa
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en-MY')} ${n === 1 ? one : many}`;
 
-/** GET /api/nav/badges — live counts for the side menu: today's check-ins and checkouts, open clean jobs up to today, open maintenance, unread inbox
+/** GET /api/nav/badges — live counts for the side menu: today's check-ins and checkouts, open clean jobs up to today, maintenance jobs waiting for the office, unread inbox
  *  threads, statements finalised but not sent (finance roles only), the channel sync state, and `alerts`: the
  *  same live events as a short list for the bell, each with where to go. One request feeds the whole shell. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
@@ -28,16 +29,18 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   if (!session) return response!;
   if (isFieldRole(session.role)) return json({ today: 0, cleaning: 0, maintenance: 0, inbox: 0, reviews: 0, statements: 0, channels: { units: 0, lastSentAt: null, failed: 0 }, alerts: [] });
 
+  // Maintenance counts what waits for the office (Maintenance > Waiting for office, the task flow's step 3), not every
+  // open job: the technicians pick those up themselves.
+  const office = await officeWaitingSql(env);
   // Every menu load and every open tab once a minute asks this: the four reads go out together, not one after another.
-  const [c, ch, approvals, approvalsOn, lv, rv] = await Promise.all([one<{ today: number; cleaning: number; overdue: number; maintenance: number; maintenance_awaiting: number; inbox: number; statements: number; payouts_failed: number; payouts_pending: number; mail_failed: number }>(env, `
+  const [c, ch, approvals, approvalsOn, lv, rv] = await Promise.all([one<{ today: number; cleaning: number; overdue: number; maintenance: number; inbox: number; statements: number; payouts_failed: number; payouts_pending: number; mail_failed: number }>(env, `
     SELECT
       (SELECT count(*)::int FROM reservations r WHERE ${LIVE_STAY_SQL('r')} AND r.check_in = to_char(now() AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD'))
         + (SELECT count(*)::int FROM reservations r WHERE ${LIVE_STAY_SQL('r')} AND r.check_out = to_char(now() AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD')) AS today,
       (SELECT count(*)::int FROM tasks WHERE state != 'resolved' AND kind IN ${CLEAN_KINDS_SQL}
          AND ${MYT_DATE('COALESCE(scheduled_for, due_at, created_at)')} <= to_char(now() AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD')) AS cleaning,
       (SELECT count(*)::int FROM tasks WHERE state != 'resolved' AND kind NOT IN ${CLEAN_KINDS_SQL} AND (state = 'overdue' OR (due_at IS NOT NULL AND due_at < ?))) AS overdue,
-      (SELECT count(*)::int FROM maintenance_issues WHERE state != 'resolved') AS maintenance,
-      (SELECT count(*)::int FROM maintenance_issues WHERE state != 'resolved' AND owner_approval_required = 1 AND owner_approved_at IS NULL AND charge_to = 'owner') AS maintenance_awaiting,
+      (SELECT count(*)::int FROM maintenance_issues m WHERE ${office}) AS maintenance,
       (SELECT count(*)::int FROM message_threads WHERE is_read = 0) AS inbox,
       (SELECT count(*)::int FROM owner_statements WHERE state = 'finalised') AS statements,
       (SELECT count(*)::int FROM payouts WHERE state = 'failed') AS payouts_failed,
@@ -84,14 +87,13 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   add(money && n.payouts_pending > 0, { key: 'payouts_pending', tone: 'info', count: n.payouts_pending, title: `${plural(n.payouts_pending, 'owner payout')} waiting for a payout run`, body: 'Start a run once the transfers are made at the bank.', target: '/owners?view=payouts&state=pending' });
   add(reviewsOn && rd > 0, { key: 'reviews_due', tone: 'info', count: rd, title: `${plural(rd, 'Airbnb guest')} to review`, body: `Airbnb closes the review ${GUEST_REVIEW_WINDOW_DAYS} days after checkout.`, target: '/performance/reviews?tab=guests' });
   add(reviewsOn && rr > 0, { key: 'reviews_reply', tone: 'info', count: rr, title: `${plural(rr, 'review')} waiting for a reply`, body: 'Guests and future guests read your replies.', target: '/performance/reviews?tab=all&reply=needs_reply' });
+  add(repairs && n.maintenance > 0, { key: 'maintenance_office', tone: 'warning', count: n.maintenance, title: `${plural(n.maintenance, 'maintenance job')} waiting for the office`, body: 'Damage reports to sort, jobs that need a contractor and technicians asking for support.', target: '/operations/maintenance?tab=office' });
   add(inbox > 0, { key: 'inbox', tone: 'info', count: inbox, title: `${plural(inbox, 'unread conversation')}`, body: 'Guest messages waiting for a reply.', target: '/communication/inbox' });
 
 
   // Today counts the day's check-ins and checkouts; Cleaning counts the open clean jobs up to today (carried-over ones included).
   return json({
     channels, today: ops ? n.today : 0, reviews, cleaning: cleans ? n.cleaning : 0, maintenance: repairs ? n.maintenance : 0, inbox,
-    // What the maintenance count is made of, for the menu's tooltip: the same split as the Maintenance header.
-    maintenanceAwaiting: repairs ? n.maintenance_awaiting : 0,
     statements: money ? n.statements : 0, approvals, approvalsOn, alerts, paymentRequests,
   });
 };

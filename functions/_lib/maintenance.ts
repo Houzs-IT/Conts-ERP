@@ -113,11 +113,38 @@ export const UNASSIGNED_SQL = "(m.vendor_name IS NULL OR trim(m.vendor_name) = '
 /** Migration 0461: a job keeps its kind on Maintenance > Job list (maintenance_issues.task_type_id). */
 export const hasJobKind = (env: Env) => hasColumn(env, 'maintenance_issues', 'task_type_id');
 
-/** SQL true for a job the technicians may pick up: nobody named, and not of a kind sent straight to a contractor (Pest
- *  control), which stays with the office until a contractor is named. `withKinds`: hasJobKind. */
-export const pickableSql = (withKinds: boolean): string => withKinds
-  ? `(${UNASSIGNED_SQL} AND NOT EXISTS (SELECT 1 FROM maintenance_task_types tt WHERE tt.id = m.task_type_id AND tt.direct_outsource = 1))`
-  : UNASSIGNED_SQL;
+/** Migration 0462: why a job waits for the office before anyone works on it (Maintenance > Waiting for office).
+ *  damage_report: damage reported from a clean; need_outsource: a technician's check found work for a contractor;
+ *  hand_over: a problem a technician handed to the office. Empty: not waiting. */
+export const OFFICE_REASONS = ['damage_report', 'need_outsource', 'hand_over'] as const;
+export type OfficeReason = typeof OFFICE_REASONS[number];
+export const hasOfficeReason = (env: Env) => hasColumn(env, 'maintenance_issues', 'office_reason');
+
+/** A job of a kind sent straight to a contractor (Pest control, 0461), as SQL. */
+const CONTRACTOR_ONLY_SQL = 'EXISTS (SELECT 1 FROM maintenance_task_types tt WHERE tt.id = m.task_type_id AND tt.direct_outsource = 1)';
+
+/** SQL true for a job the technicians may pick up: nobody named, not of a kind sent straight to a contractor (Pest
+ *  control), which stays with the office until a contractor is named, and not waiting for the office (0462).
+ *  `withKinds`: hasJobKind; `withOffice`: hasOfficeReason. */
+export const pickableSql = (withKinds: boolean, withOffice = false): string => {
+  const parts = [UNASSIGNED_SQL, ...(withKinds ? [`NOT ${CONTRACTOR_ONLY_SQL}`] : []), ...(withOffice ? ['m.office_reason IS NULL'] : [])];
+  return parts.length > 1 ? `(${parts.join(' AND ')})` : UNASSIGNED_SQL;
+};
+/** pickableSql for this database's columns. */
+export const pickableFor = async (env: Env): Promise<string> => pickableSql(await hasJobKind(env), await hasOfficeReason(env));
+
+/** SQL true for an unfinished job under Maintenance > Waiting for office, the menu's count (the screen's rule is
+ *  onOfficeTab in src/lib/maintenanceOrder.ts): a report the office has not sorted yet (0462), a job only a contractor
+ *  does with none named (0461), or a technician asking for support (0253). */
+export async function officeWaitingSql(env: Env): Promise<string> {
+  const [kinds, office, support] = await Promise.all([hasJobKind(env), hasOfficeReason(env), hasSupportRequest(env)]);
+  const why = [
+    ...(office ? ['m.office_reason IS NOT NULL'] : []),
+    ...(kinds ? [`(${UNASSIGNED_SQL} AND ${CONTRACTOR_ONLY_SQL})`] : []),
+    ...(support ? ['(m.support_requested_at IS NOT NULL AND m.ended_at IS NULL)'] : []),
+  ];
+  return why.length ? `(m.state != 'resolved' AND (${why.join(' OR ')}))` : 'FALSE';
+}
 
 /** SQL true when the unit (column `unitCol`) has no open job blocking it: only then may anything put it back on sale
  *  or mark it cleaning, else a closed second job or a finished clean would sell a unit still under repair. */

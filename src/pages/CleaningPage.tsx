@@ -1211,7 +1211,7 @@ function CleanDetail({ row, now, onClose, onChanged, onGuestLeft, onCheckIn, sav
 
       {damage && row.unitId && (
         <ReportDamageModal unitId={row.unitId} unitLabel={unitLabel} taskId={row.id} onClose={() => setDamage(false)}
-          onDone={() => { setDamage(false); toast({ tone: 'success', title: 'Damage reported.', body: 'A Maintenance job is open on this unit.' }); refresh(); }} />
+          onDone={() => { setDamage(false); toast({ tone: 'success', title: 'Damage reported.', body: 'It is on the Maintenance page. With nobody named to do it, it waits under Waiting for office.' }); refresh(); }} />
       )}
       {isDeleting && (
         <DeleteCleansModal jobs={[boardJob(row)]} onClose={() => setIsDeleting(false)}

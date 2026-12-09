@@ -1,6 +1,7 @@
 // Side-menu counts are live numbers from the database, not fixed figures. Field accounts get
 // zeros (they have no side menu); statements are only counted for finance roles. Read-only.
 import { call, callAsUser, check, done } from './harness.mjs';
+import { onOfficeTab } from '../../src/lib/maintenanceOrder.ts';
 
 const isCount = n => Number.isInteger(n) && n >= 0;
 let r = await call('GET', '/api/nav/badges');
@@ -8,7 +9,8 @@ check('management gets five counts', r.status === 200 && ['today', 'cleaning', '
 const day = (await call('GET', '/api/operations/day')).json;
 check('today count is the Today screen\'s check-ins plus checkouts', r.json.today === (day?.arrivals?.length ?? NaN) + (day?.departures?.length ?? NaN), `badge=${r.json.today} arrivals=${day?.arrivals?.length} departures=${day?.departures?.length}`);
 const mnt = (await call('GET', '/api/maintenance/issues')).json?.data ?? [];
-check('maintenance count matches open jobs', r.json.maintenance === mnt.filter(m => m.state !== 'resolved').length, `badge=${r.json.maintenance}`);
+// Maintenance counts what waits for the office (Waiting for office, 0462), not every open job.
+check('maintenance count is the jobs waiting for the office', r.json.maintenance === mnt.filter(onOfficeTab).length, `badge=${r.json.maintenance}`);
 
 r = await call('GET', '/api/nav/badges', undefined, 'housekeeper');
 check('housekeeper gets zeros', r.status === 200 && r.json.today === 0 && r.json.cleaning === 0 && r.json.statements === 0, r.text);
