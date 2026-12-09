@@ -283,7 +283,7 @@ export function QuickBook(props: {
         </div>
         <div className="flex min-h-0 flex-col gap-3 overflow-auto p-4">
           <label className={FIELD_LABEL}><span className={LABEL_ROW}><Pencil size={14} className="text-muted-ink" aria-hidden="true" />Title</span>
-            <input autoFocus required className={FIELD_CONTROL} placeholder="Weekly IT catch-up" value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
+            <input autoFocus required className={FIELD_CONTROL} placeholder="Weekly catch-up" value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
           </label>
           <div className={cn(LABEL_ROW, "text-copy text-ink-2")}><Calendar size={14} className="text-muted-ink" aria-hidden="true" />{fmtDayLong(draft.start)} · <b className="font-semibold text-ink">{fmtRange(draft.start, draft.end)}</b></div>
           <div className={FIELD_LABEL}><span className={LABEL_ROW}><MapPin size={14} className="text-muted-ink" aria-hidden="true" />Where</span>
@@ -569,7 +569,7 @@ export function MeetingEditor(props: {
         <div /* ds-allow-hardcode */ className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,400px)]">
           <div className="flex min-w-0 flex-col gap-3 p-4">
             <label className={FIELD_LABEL}><span className={LABEL_ROW}><Pencil size={14} className="text-muted-ink" aria-hidden="true" />Title</span>
-              <input autoFocus required className={FIELD_CONTROL} placeholder="Weekly IT catch-up" value={draft.title} onChange={(event) => set({ title: event.target.value })} />
+              <input autoFocus required className={FIELD_CONTROL} placeholder="Weekly catch-up" value={draft.title} onChange={(event) => set({ title: event.target.value })} />
             </label>
             <label className={FIELD_LABEL}><span className={LABEL_ROW}><Calendar size={14} className="text-muted-ink" aria-hidden="true" />Date</span>
               <DateField fullWidth min={isoDay(Date.now())} value={day} onChange={(pickedDay) => { if (!pickedDay) return; set({ start: withTime(pickedDay, hhmm(draft.start)), end: withTime(pickedDay, hhmm(draft.end)) }); }} />
