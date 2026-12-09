@@ -485,7 +485,19 @@ type PayoutPerson = { id: string; name: string; paid: CommissionPayout[]; own: C
 const paidSum = (payouts: CommissionPayout[]): number => payouts.reduce((t, p) => t + p.amountSen, 0);
 const claimSum = (orders: Claim[]): number => orders.reduce((t, c) => t + c.share.claimableSen, 0);
 const plainButton: React.CSSProperties = { border: 0, background: "none", padding: 0, cursor: "pointer", font: "inherit" };
-const panelHead: React.CSSProperties = { ...th, padding: "var(--space-2, 8px) var(--space-3, 12px)", position: "sticky", top: "var(--payout-head-top, 0px)", zIndex: 1 };
+// Pinned layers stack under the page header in this order; each one's top is the sum of the heights above it.
+const PEOPLE_HEAD_HEIGHT_PX = 40;
+const PERSON_ROW_HEIGHT_PX = 60;
+const PAYOUT_PILLS_HEIGHT_PX = 56;
+const CLAIM_HEAD_HEIGHT_PX = 44;
+const pinnedTop = (offsetPx: number): string => `calc(var(--page-header-offset, 7rem) + ${offsetPx}px)`;
+const PERSON_ROW_TOP = pinnedTop(PEOPLE_HEAD_HEIGHT_PX);
+const PAYOUT_PILLS_TOP = pinnedTop(PEOPLE_HEAD_HEIGHT_PX + PERSON_ROW_HEIGHT_PX);
+const CLAIM_HEAD_TOP = pinnedTop(PEOPLE_HEAD_HEIGHT_PX + PERSON_ROW_HEIGHT_PX + PAYOUT_PILLS_HEIGHT_PX);
+const CLAIM_GROUP_TOP = pinnedTop(PEOPLE_HEAD_HEIGHT_PX + PERSON_ROW_HEIGHT_PX + PAYOUT_PILLS_HEIGHT_PX + CLAIM_HEAD_HEIGHT_PX);
+const peopleHead: React.CSSProperties = { ...th, position: "sticky", top: pinnedTop(0), zIndex: 8, height: PEOPLE_HEAD_HEIGHT_PX, whiteSpace: "nowrap" };
+const panelHead: React.CSSProperties = { ...th, padding: "var(--space-2, 8px) var(--space-3, 12px)", position: "sticky", top: CLAIM_HEAD_TOP, zIndex: 3, height: CLAIM_HEAD_HEIGHT_PX };
+const claimGroupCell: React.CSSProperties = { position: "sticky", top: CLAIM_GROUP_TOP, zIndex: 2, background: "var(--bg-subtle, var(--surface-2))" };
 const panelCell: React.CSSProperties = { padding: "0 var(--space-3, 12px)", verticalAlign: "middle" };
 const panelMoney: React.CSSProperties = { ...panelCell, ...num, textAlign: "right", whiteSpace: "nowrap" };
 // DateField is ~30px by default and Button is h-9, so the date box and the buttons share one explicit height.
@@ -522,9 +534,9 @@ function ClaimTable({ orders, showSalesperson, groups, picked, onPick, onOpen }:
             <Fragment key={group.label || "orders"}>
               {group.label && (
                 <tr style={{ borderTop: "1px solid var(--border)", background: "var(--bg-subtle, var(--surface-2))", fontWeight: 600 }}>
-                  <td colSpan={3} style={{ ...panelCell, height: 36 }}>{group.label} <span style={{ color: MUTED, fontWeight: 400 }}>({group.orders.length})</span></td>
-                  <td colSpan={showSalesperson ? 4 : 3} className="hidden sm:table-cell" />
-                  <td style={panelMoney}>{rm(claimSum(group.orders))}</td>
+                  <td colSpan={3} style={{ ...panelCell, ...claimGroupCell, height: 36 }}>{group.label} <span style={{ color: MUTED, fontWeight: 400 }}>({group.orders.length})</span></td>
+                  <td colSpan={showSalesperson ? 4 : 3} className="hidden sm:table-cell" style={claimGroupCell} />
+                  <td style={{ ...panelMoney, ...claimGroupCell }}>{rm(claimSum(group.orders))}</td>
                 </tr>
               )}
               {group.orders.map((c) => {
@@ -584,8 +596,6 @@ function PaidTable({ payouts, projectOf, onOpen }: { payouts: CommissionPayout[]
   );
 }
 
-const PAYOUT_PILLS_HEIGHT_PX = 56;
-
 function PersonPayoutPanel({ person, monthName, picked, onPick, paidOn, onPaidOnChange, isSaving, onPay, onOpen, projectOf }: {
   person: PayoutPerson; monthName: string; picked: Record<string, boolean>; onPick: (orders: Claim[], isTicked: boolean) => void;
   paidOn: string; onPaidOnChange: (paidOn: string) => void; isSaving: boolean; onPay: () => void;
@@ -600,8 +610,8 @@ function PersonPayoutPanel({ person, monthName, picked, onPick, paidOn, onPaidOn
   const ticked = both.filter((c) => picked[c.key]);
   const shownOrders = view === "own" ? person.own : person.team;
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-3, 12px)", ["--payout-head-top" as string]: `calc(var(--page-header-offset, 7rem) + ${PAYOUT_PILLS_HEIGHT_PX}px)` }}>
-      <div className="bg-surface" style={{ position: "sticky", top: "var(--page-header-offset, 7rem)", zIndex: 5, height: PAYOUT_PILLS_HEIGHT_PX, display: "flex", alignItems: "center" }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-3, 12px)" }}>
+      <div className="bg-surface" style={{ position: "sticky", top: PAYOUT_PILLS_TOP, zIndex: 5, height: PAYOUT_PILLS_HEIGHT_PX, display: "flex", alignItems: "center" }}>
         <FilterPills<PayoutView> value={view} onChange={setView} options={[
           { value: "all", label: "All", count: both.length, moneySen: claimSum(both) },
           { value: "own", label: "Own orders", count: person.own.length, moneySen: claimSum(person.own) },
@@ -711,30 +721,34 @@ function Payouts({ data, claims, onOpen }: { data: CommissionData; claims: Claim
       {/* No sideways scroll box on phones: it would trap the sticky pay bar inside the card instead of the screen. */}
       <div className="rounded-xl border border-border bg-surface shadow-stone sm:max-md:overflow-x-auto">
         <table className="max-sm:table-fixed sm:min-w-[720px]" style={{ width: "100%", borderCollapse: "collapse" }}>
+          {/* The open panel row spans all 5 columns, so on a phone the 3 hidden ones would still take a share of the fixed width. */}
+          <colgroup><col /><col className="max-sm:w-0" /><col className="max-sm:w-0" /><col className="max-sm:w-0" /><col className="max-sm:w-36" /></colgroup>
           <thead><tr style={{ color: MUTED }}>
-            <th style={{ ...th, textAlign: "left", paddingLeft: 14 }}>Person</th>
-            <th className="hidden sm:table-cell" style={th}>Paid in {monthLabel(month)}</th>
-            <th className="hidden sm:table-cell" style={th}>Own orders to claim</th>
-            <th className="hidden sm:table-cell" style={th}>Team orders to claim</th>
-            <th className="max-sm:w-32" style={{ ...th, paddingRight: 14 }}>Can claim now</th>
+            <th className="bg-surface" style={{ ...peopleHead, textAlign: "left", paddingLeft: 14 }}>Person</th>
+            <th className="bg-surface hidden sm:table-cell" style={peopleHead}>Paid in {monthLabel(month)}</th>
+            <th className="bg-surface hidden sm:table-cell" style={peopleHead}>Own orders to claim</th>
+            <th className="bg-surface hidden sm:table-cell" style={peopleHead}>Team orders to claim</th>
+            <th className="bg-surface" style={{ ...peopleHead, paddingRight: 14 }}>Can claim now</th>
           </tr></thead>
           <tbody>
             {list.length === 0 && <tr><td colSpan={5} style={{ padding: 14, color: MUTED }}>Nothing paid or waiting.</td></tr>}
             {list.map((x) => {
               const opened = openPerson === x.id;
               const both = [...x.own, ...x.team];
+              const pinned: React.CSSProperties = opened ? { position: "sticky", top: PERSON_ROW_TOP, zIndex: 7, height: PERSON_ROW_HEIGHT_PX } : {};
+              const pinnedClass = opened ? "bg-surface" : undefined;
               return (
                 <Fragment key={x.id}>
                   <tr style={{ borderTop: "1px solid var(--border)", cursor: "pointer" }} onClick={() => setOpenPerson(opened ? null : x.id)}>
-                    <td style={{ padding: "8px 0 8px 14px", fontWeight: 600 }}>
+                    <td className={pinnedClass} style={{ padding: "8px 0 8px 14px", fontWeight: 600, ...pinned }}>
                       <button type="button" aria-expanded={opened} style={{ ...plainButton, display: "inline-flex", alignItems: "center", gap: "var(--space-2, 8px)", minHeight: 44, color: "inherit" }}>
                         {opened ? <ChevronDown size={16} aria-hidden /> : <ChevronRight size={16} aria-hidden />}{x.name}
                       </button>
                     </td>
-                    <td className="hidden sm:table-cell" style={td}>RM {rm(paidSum(x.paid))} <span style={{ color: MUTED }}>({x.paid.length})</span></td>
-                    <td className="hidden sm:table-cell" style={td}>RM {rm(claimSum(x.own))} <span style={{ color: MUTED }}>({x.own.length})</span></td>
-                    <td className="hidden sm:table-cell" style={td}>RM {rm(claimSum(x.team))} <span style={{ color: MUTED }}>({x.team.length})</span></td>
-                    <td style={{ ...td, paddingRight: 14, fontWeight: 700, color: both.length ? GOOD : MUTED }}>RM {rm(claimSum(both))}</td>
+                    <td className={`hidden sm:table-cell ${pinnedClass ?? ""}`} style={{ ...td, ...pinned }}>RM {rm(paidSum(x.paid))} <span style={{ color: MUTED }}>({x.paid.length})</span></td>
+                    <td className={`hidden sm:table-cell ${pinnedClass ?? ""}`} style={{ ...td, ...pinned }}>RM {rm(claimSum(x.own))} <span style={{ color: MUTED }}>({x.own.length})</span></td>
+                    <td className={`hidden sm:table-cell ${pinnedClass ?? ""}`} style={{ ...td, ...pinned }}>RM {rm(claimSum(x.team))} <span style={{ color: MUTED }}>({x.team.length})</span></td>
+                    <td className={pinnedClass} style={{ ...td, paddingRight: 14, fontWeight: 700, whiteSpace: "nowrap", color: both.length ? GOOD : MUTED, ...pinned }}>RM {rm(claimSum(both))}</td>
                   </tr>
                   {opened && (
                     <tr><td colSpan={5} className="px-3.5 pb-4 pt-1 max-sm:px-1">
