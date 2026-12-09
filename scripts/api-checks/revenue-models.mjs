@@ -237,6 +237,10 @@ console.log('5b. Yearly guarantee');
   check('the anniversary month ends the old year: Jun 2027 counts to 20 Jun, RM 37,200.00', (() => { const y = yr('2027-06'); return y.yearFrom === '2026-06' && y.cumulative === 3720000; })());
   check('the next year starts on 1 Jul 2027 (21-30 Jun not counted again) and ends on the contract end date, 20 Jun 2028', (() => {
     const j = yr('2027-07'), e = yr('2028-06'); return j.yearFrom === '2027-07' && j.cumulative === 310000 && e.yearTo === '2028-06' && e.cumulative === 3616667; })());
+  // A split pair (C-12-10 (A+B)): the operator's 25% is rounded once on the two nets together, the lead takes the sen.
+  const lead = pd({ grr_role: 'lead', grr_last_total: 0, grr_partner_share: 141223, grr_partner_net: 188297, grr_partner_operator: 47074 });
+  const pl = M.computeUnitMonth('2027-01', lead, M.termsFor(lead, 25), [stay('2027-01-01', '2027-01-31', 277894)], [], [], 10000);
+  check('pair: 25% of 4,661.91 = 1,165.48 (not 694.74 + 470.74 = 1,165.49), owner 3,496.43 on A + B', pl.operatorShare === 116548 - 47074 && pl.ownerShare + 141223 === 349643, `${rm(pl.operatorShare)} ${rm(pl.ownerShare)}`);
   check('existing models unchanged: PS GRR still tops up monthly', (() => { const g = unit({ revenue_model: 'management_guarantee', minimum_guarantee: 300000 }); const m = month(g, s1, []); return m.topUp === 150000 && m.payoutBeforeAdjustments === 300000; })());
 }
 

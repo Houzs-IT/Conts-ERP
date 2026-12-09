@@ -21,7 +21,7 @@ const now = new Date().toISOString();
 //   PA + PB  a split pair from 1 Oct 2026, one guarantee (RM 24,000.00 a year), RM 1,500.00 received in October
 //   DX  contract from 1 Jul 2026, its guarantee year from 1 Sep 2026 (grr_units.year_starts_on)
 const OWNER = 'grt-owner', PROP = 'grt-prop', SA = 'grt-sa', PA = 'grt-pa', PB = 'grt-pb', DX = 'grt-dx', PAIR = 'grt-pair';
-const UNITS = [[SA, 'G-01', '2026-06-01'], [PA, 'G-02A', '2026-10-01'], [PB, 'G-02B', '2026-10-01'], [DX, 'G-03', '2026-07-01']];
+const UNITS = [[SA, 'G-01', '2026-06-01'], [PA, 'G-02 (A)', '2026-10-01'], [PB, 'G-02 (B)', '2026-10-01'], [DX, 'G-03', '2026-07-01']];
 const dropAll = async () => {
   const ofOwner = 'SELECT id FROM units WHERE owner_id = $1';
   await db(`DELETE FROM grr_history WHERE grr_key IN ($1, $2, $3)`, SA, PAIR, DX);
@@ -119,7 +119,15 @@ r = await call('GET', `/api/statements/${nov.id}/report`);
 const rep = Object.fromEntries((r.json?.data?.units ?? []).map(u => [u.unitId, u]));
 // Received to date is before this month's top-up, as finance's page 1 (D-49-03A: 16,582.00): RM 1,500.00 + both shares (0).
 check('the report: one tracker for the pair, on A, for A + B (earned 4,000.00, received 1,500.00, top-up 2,500.00)', rep[PA]?.grr?.cumulative === 400000 && rep[PA]?.grr?.receivedToDate === 150000
-  && rep[PA]?.grr?.rows?.find(x => x.month === '2026-11')?.subsidy === 250000 && !rep[PB]?.grr, JSON.stringify([rep[PA]?.grr && { ...rep[PA].grr, rows: undefined }, !!rep[PB]?.grr]));
+  && rep[PA]?.grr?.rows?.find(x => x.month === '2026-11')?.subsidy === 250000, JSON.stringify(rep[PA]?.grr && { ...rep[PA].grr, rows: undefined }));
+// Finance's C-12-10 (A+B): the pair is one unit on the owner's report, both halves added together, named A+B.
+const pairUnit = rep[PA];
+check('the report: the pair is one unit, A+B, B not apart', !rep[PB] && JSON.stringify(pairUnit?.unitIds) === JSON.stringify([PA, PB])
+  && /(A+B)$/.test(pairUnit?.code ?? '') && /^PD26-.*(A+B)$/.test(pairUnit?.grr?.refNo ?? '') && pairUnit?.topUp === 250000
+  && pairUnit?.payoutBeforeAdjustments === n[PA].payout_before_adjustments + n[PB].payout_before_adjustments,
+  JSON.stringify(pairUnit && { ids: pairUnit.unitIds, code: pairUnit.code, ref: pairUnit.grr?.refNo, topUp: pairUnit.topUp, payout: pairUnit.payoutBeforeAdjustments }));
+r = await call('GET', `/api/statements/${nov.id}/report?unit=${PB}`);
+check("the report for B alone is the pair's", r.status === 200 && r.json?.data?.units?.length === 1 && r.json.data.units[0].unitId === PA && r.json.data.units[0].unitIds?.includes(PB), r.text?.slice(0, 300));
 check("the report: DX's tracker runs Sep 2026 to Aug 2027", rep[DX]?.grr?.fromMonth === '2026-09' && rep[DX]?.grr?.toMonth === '2027-08', JSON.stringify(rep[DX]?.grr && { ...rep[DX].grr, rows: undefined }));
 check("the report: SA's tracker keeps the tracker's months", rep[SA]?.grr?.rows?.find(x => x.month === '2026-10')?.owner === 500000, JSON.stringify(rep[SA]?.grr?.rows?.slice(0, 6)));
 

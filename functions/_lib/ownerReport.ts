@@ -2,7 +2,7 @@
  *  Figures come from the statement as generated (statement_units + statement_lines), so the report shows exactly
  *  what was finalised; earlier months of the year come from their own statements, else are worked out from the
  *  data by the same rules (ownerStatement.ts), else, for months only the owner workbook knows, show what was paid. */
-import { DEDUCTIONS, loadInputs, withYearToDate, computeMonth, statementSettings, grrHistory, withGrrUnits, type Query } from './ownerStatement';
+import { DEDUCTIONS, loadInputs, withYearToDate, computeMonth, statementSettings, grrHistory, withGrrUnits, grrPairs, type Query } from './ownerStatement';
 import { grrRows, grrSummary } from './grrTracker';
 import { monthEndExclusive } from './revenue';
 import { companyFrom, type Company } from './letterhead';
@@ -56,6 +56,8 @@ export interface ReportUnit {
   guarantee: number; topUp: number; fixedRent: number; payoutBeforeAdjustments: number;
   adjustments: { id: string; description: string; amount: number }[]; netPayout: number;
   year: YearRow[]; yearTotal: { gross: number; deductions: number; operator: number; net: number };
+  /** A split pair printed as one unit (grr_units, 0457): its units, the lead first. */
+  unitIds?: string[];
   /** Package D (PS YGRR): the contract year's Guaranteed Rent Subsidy Tracker (functions/_lib/grrTracker.ts), for page 1 and page 3. */
   grr?: { fromMonth: string; toMonth: string; refNo: string; cumulative: number; receivedToDate: number;
     rows: { month: string; monthlyRental: number | null; grrMonthly: number; lastTotal: number | null; beforeGrr: number | null; owner: number | null; subsidy: number | null }[] };
@@ -71,6 +73,10 @@ export interface Report {
 export async function buildReport(q: Query, statementId: string, onlyUnit: string | null): Promise<Report | null> {
   const s = (await q<any>(`SELECT s.*, o.display_name, o.legal_name, o.phone, o.email FROM owner_statements s JOIN owners o ON o.id = s.owner_id WHERE s.id = ?`, statementId))[0];
   if (!s) return null;
+  // One half of a split pair asked for: the report is the pair's, so both halves are read.
+  const pairs = await grrPairs(q, (await q<{ unit_id: string }>(`SELECT unit_id FROM statement_units WHERE statement_id = ?`, statementId)).map(r => r.unit_id));
+  const wanted = onlyUnit;
+  if (wanted && [...pairs.values()].some(ids => ids.includes(wanted))) onlyUnit = null;
   const period = String(s.period_start).slice(0, 7), year = period.slice(0, 4);
   const [settings, units, lines] = await Promise.all([
     reportSettings(q),
@@ -110,7 +116,11 @@ export async function buildReport(q: Query, statementId: string, onlyUnit: strin
       yearTotal: { gross: 0, deductions: 0, operator: 0, net: 0 },
     });
   }
-  for (const u of out) if (u.model === 'management_yearly_guarantee') await addGrr(q, u, period, out);
+  // A split pair is one unit on the owner's report (finance, 9 Dec 2026: "units that have (A) and (B) combine together").
+  let units2 = mergePairs(out, pairs);
+  if (wanted && !onlyUnit) units2 = units2.filter(u => (u.unitIds ?? [u.unitId]).includes(wanted));
+  out.length = 0; out.push(...units2);
+  for (const u of out) if (u.model === 'management_yearly_guarantee') await addGrr(q, u, period);
   for (const u of out) {
     for (const r of u.year) {
       u.yearTotal.gross += r.gross ?? 0; u.yearTotal.deductions += r.deductions ?? 0; u.yearTotal.operator += r.operator ?? 0; u.yearTotal.net += r.net ?? 0;
@@ -122,29 +132,77 @@ export async function buildReport(q: Query, statementId: string, onlyUnit: strin
   };
 }
 
+/** 'SKYLINE-C1210(A)' + 'SKYLINE-C1210(B)' -> 'SKYLINE-C1210(A+B)', as finance's report names a pair. */
+export function pairName(names: string[]): string {
+  const m = names.map(n => n.match(/^(.*?)\s*\(([^)]+)\)\s*$/));
+  if (m.every(x => x && x[1] === m[0]![1])) return `${m[0]![1]}(${m.map(x => x![2]).join('+')})`;
+  return names.join(' + ');
+}
+
+/** Each split pair's units as one (finance's C-12-10 (A+B)): nights, days, income, every deduction row, operator's
+ *  share, top-up, payout and O2 added together, the year page month by month; the lead's address and model. */
+export function mergePairs(units: ReportUnit[], pairs: Map<string, string[]>): ReportUnit[] {
+  const out: ReportUnit[] = [];
+  const done = new Set<string>();
+  const add = (a: number | null, b: number | null) => (a === null && b === null ? null : (a ?? 0) + (b ?? 0));
+  for (const u of units) {
+    if (done.has(u.unitId)) continue;
+    const ids = [...pairs.values()].find(x => x.includes(u.unitId));
+    const group = ids ? ids.map(id => units.find(x => x.unitId === id)).filter((x): x is ReportUnit => !!x) : [];
+    if (group.length < 2) { out.push(u); continue; }
+    for (const g of group) done.add(g.unitId);
+    const lead = group[0], sum = (k: 'nights' | 'days' | 'gross' | 'deductionsTotal' | 'net' | 'operatorShare' | 'guarantee' | 'topUp' | 'fixedRent' | 'payoutBeforeAdjustments' | 'netPayout') => group.reduce((n, g) => n + g[k], 0);
+    const code = pairName(group.map(g => g.code));
+    const nights = sum('nights'), days = sum('days');
+    out.push({
+      ...lead, unitIds: group.map(g => g.unitId), code, refNo: `${lead.refNo.slice(0, 4)}-${code}`,
+      unitNumber: pairName(group.map(g => g.unitNumber)).replace(/\(.*\)$/, '').trim() || lead.unitNumber,
+      nights, days, occupancy: days ? nights / days : 0,
+      gross: sum('gross'), deductionsTotal: sum('deductionsTotal'), net: sum('net'), operatorShare: sum('operatorShare'),
+      guarantee: sum('guarantee'), topUp: sum('topUp'), fixedRent: sum('fixedRent'), payoutBeforeAdjustments: sum('payoutBeforeAdjustments'), netPayout: sum('netPayout'),
+      deductions: lead.deductions.map(r => {
+        const rows = group.map(g => g.deductions.find(x => x.key === r.key)!).filter(Boolean);
+        const amount = rows.reduce((n, x) => n + x.amount, 0), had = rows.filter(x => x.amount !== 0);
+        if (r.uom === 'sessions') {
+          const quantity = had.reduce((n, x) => n + (x.quantity ?? 0), 0);
+          const price = had.length && had.every(x => x.price !== null && x.price === had[0].price) ? had[0].price : null;
+          return { ...r, quantity: quantity || 1, price, amount };
+        }
+        return { ...r, quantity: 1, price: had.length ? amount : null, amount };
+      }),
+      adjustments: group.flatMap(g => g.adjustments),
+      year: lead.year.map(r => {
+        const rows = group.map(g => g.year.find(x => x.month === r.month)!).filter(Boolean);
+        return { ...r, gross: rows.reduce<number | null>((n, x) => add(n, x.gross), null), deductions: rows.reduce<number | null>((n, x) => add(n, x.deductions), null),
+          operator: rows.reduce<number | null>((n, x) => add(n, x.operator), null), net: rows.reduce<number | null>((n, x) => add(n, x.net), null),
+          source: rows.every(x => x.source === 'none') ? 'none' as const : rows.find(x => x.source !== 'none')!.source };
+      }),
+    });
+  }
+  return out;
+}
+
 /** Package D (PS YGRR): the Guaranteed Rent Subsidy Tracker for the statement's month (page 1's GRR lines and page 3),
  *  this month as the statement has it; and, on page 2, each month of the contract year as the owner had it before O2
  *  (share and top-up; the operator's column is what is left, below 0 in a month topped up), with the income and
  *  deductions the owner workbook paid on where it has them. */
-async function addGrr(q: Query, u: ReportUnit, period: string, all: ReportUnit[]) {
+async function addGrr(q: Query, u: ReportUnit, period: string) {
   const [settings, inputs] = await Promise.all([statementSettings(q), loadInputs(q, `${period}-01`, monthEndExclusive(period), { unitId: u.unitId })]);
   const unit = (await withGrrUnits(q, inputs.units, period, period))[0];
   // A split pair (grr_units, 0457) has one tracker, on its lead, for both halves; the other half has none.
   if (!unit || unit.grr_role === 'member') return;
   const h = (await grrHistory(q, [unit], period, settings)).get(u.unitId);
   if (!h) return;
-  const pair = [u, ...all.filter(x => (unit.grr_partners ?? []).some(p => p.id === x.unitId))];
-  const share = pair.reduce((n, x) => n + x.payoutBeforeAdjustments - x.topUp, 0), received = pair.reduce((n, x) => n + x.payoutBeforeAdjustments, 0);
+  // A pair is already one unit here (mergePairs): its figures are both halves'.
+  const share = u.payoutBeforeAdjustments - u.topUp, received = u.payoutBeforeAdjustments;
   const rows = grrRows(h.year, h.annual, [...h.months, { month: period, share, received }]);
   const sum = grrSummary(rows, period);
   if (!sum) return;
-  u.grr = { fromMonth: h.year.fromMonth, toMonth: h.year.toMonth, refNo: `PD${h.year.fromMonth.slice(2, 4)}-${u.code.replace(/(.)$/, '')}`, cumulative: sum.cumulative, receivedToDate: sum.receivedToDate, rows };
-  // The year page stays each half's own for a pair; the tracker carries the two together.
-  if (unit.grr_role === 'lead') return;
+  u.grr = { fromMonth: h.year.fromMonth, toMonth: h.year.toMonth, refNo: `PD${h.year.fromMonth.slice(2, 4)}-${u.code}`, cumulative: sum.cumulative, receivedToDate: sum.receivedToDate, rows };
   const wb = await q<{ month: string; line_type: string; amount: number }>(`
     SELECT substr(s.period_start, 1, 7) AS month, l.line_type, SUM(l.amount) AS amount FROM statement_lines l JOIN owner_statements s ON s.id = l.statement_id
-    WHERE s.source = 'owner_workbook' AND l.unit_id = ? AND l.line_type IN ('gross', 'expense') AND s.period_start >= ? AND s.period_start < ? GROUP BY 1, 2`,
-    u.unitId, `${h.year.fromMonth}-01`, `${period}-01`);
+    WHERE s.source = 'owner_workbook' AND l.unit_id IN (SELECT jsonb_array_elements_text(?::text::jsonb)) AND l.line_type IN ('gross', 'expense') AND s.period_start >= ? AND s.period_start < ? GROUP BY 1, 2`,
+    JSON.stringify(u.unitIds ?? [u.unitId]), `${h.year.fromMonth}-01`, `${period}-01`);
   for (const r of rows) {
     const y = u.year.find(x => x.month === r.month);
     if (!y || r.owner == null) continue;

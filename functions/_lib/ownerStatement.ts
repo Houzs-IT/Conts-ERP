@@ -79,6 +79,11 @@ export interface UnitRow {
   grr_role?: 'lead' | 'member';
   grr_partners?: UnitRow[];
   grr_partner_share?: number;
+  /** The others' net income and operator's share this month: the lead's operator share is the pair's rounded on the
+   *  two nets together less the others' (finance's C-12-10 (A+B): 4,661.90 x 25% = 1,165.48), so the pair's share
+   *  is finance's to the sen. */
+  grr_partner_net?: number;
+  grr_partner_operator?: number;
   /** The unit's other contracts (history), newest start first: used for a month before the current contract began. */
   history?: ContractRow[];
 }
@@ -521,6 +526,8 @@ export function computeUnitMonth(month: string, unit: UnitRow, terms: Terms, sta
       const live = month >= GRR_MONTHLY_FROM;
       if (live) {
         operatorShare = roundSen((net * (100 - (terms.ownerPct ?? 0))) / 100);
+        if (unit.grr_role === 'lead' && unit.grr_partner_net !== undefined)
+          operatorShare = roundSen(((net + unit.grr_partner_net) * (100 - (terms.ownerPct ?? 0))) / 100) - (unit.grr_partner_operator ?? 0);
         ownerShare = payoutBeforeAdjustments = net - operatorShare;
       }
       // A pair sharing one guarantee: the lead works it out on both shares; the other half shows its share only.
@@ -907,6 +914,17 @@ export async function withGrrUnits(q: Query, units: UnitRow[], from: string, to:
   });
 }
 
+/** The split pairs among some units (grr_units, 0457): key -> unit ids, first the lead. Empty before 0457. */
+export async function grrPairs(q: Query, unitIds: string[]): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>();
+  if (!unitIds.length || !(await hasGrrTables(q))) return out;
+  const rows = await q<{ unit_id: string; grr_key: string }>(`
+    SELECT unit_id, grr_key FROM grr_units WHERE grr_key IN (SELECT grr_key FROM grr_units WHERE unit_id IN (SELECT jsonb_array_elements_text(?::text::jsonb)))`, JSON.stringify(unitIds));
+  for (const r of rows) out.set(r.grr_key, [...(out.get(r.grr_key) ?? []), r.unit_id].sort());
+  for (const [k, ids] of out) if (ids.length < 2) out.delete(k);
+  return out;
+}
+
 /** The others' shares this month for each pair lead among the units (grr_partner_share), worked out from `inputs`
  *  where the other half is loaded, otherwise from its own read. */
 async function withPartnerShares(q: Query, units: UnitRow[], inputs: Inputs, month: string, settings: { defaultFeePct: number; miscMonthly: number }): Promise<UnitRow[]> {
@@ -916,13 +934,15 @@ async function withPartnerShares(q: Query, units: UnitRow[], inputs: Inputs, mon
   const loaded = new Set(inputs.units.map(u => u.id));
   const here = partners.filter(p => loaded.has(p.id)), away = partners.filter(p => !loaded.has(p.id));
   const plain = (l: UnitRow[]) => l.map(p => ({ ...p, grr_role: 'member' as const, grr_last_total: undefined }));
-  const share = new Map<string, number>();
-  if (here.length) for (const r of computeMonth(month, { ...inputs, units: plain(here) }, settings, 'dated')) share.set(r.unitId, r.ownerShare);
+  const of = new Map<string, UnitMonth>();
+  if (here.length) for (const r of computeMonth(month, { ...inputs, units: plain(here) }, settings, 'dated')) of.set(r.unitId, r);
   if (away.length) {
     const own = await loadInputs(q, `${month}-01`, monthEndExclusive(month), { unitIds: away.map(p => p.id) });
-    for (const r of computeMonth(month, { ...own, units: plain(own.units) }, settings, 'dated')) share.set(r.unitId, r.ownerShare);
+    for (const r of computeMonth(month, { ...own, units: plain(own.units) }, settings, 'dated')) of.set(r.unitId, r);
   }
-  return units.map(u => (u.grr_role === 'lead' ? { ...u, grr_partner_share: (u.grr_partners ?? []).reduce((n, p) => n + (share.get(p.id) ?? 0), 0) } : u));
+  const sum = (u: UnitRow, k: 'ownerShare' | 'net' | 'operatorShare') => (u.grr_partners ?? []).reduce((n, p) => n + (of.get(p.id)?.[k] ?? 0), 0);
+  return units.map(u => (u.grr_role === 'lead'
+    ? { ...u, grr_partner_share: sum(u, 'ownerShare'), grr_partner_net: sum(u, 'net'), grr_partner_operator: sum(u, 'operatorShare') } : u));
 }
 
 type GrrData = {
