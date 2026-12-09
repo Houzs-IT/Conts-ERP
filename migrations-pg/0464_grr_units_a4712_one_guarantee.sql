@@ -6,7 +6,7 @@
 -- Undo: DELETE FROM pos.grr_units WHERE grr_key = 'SKYLINE-A4712';
 set local search_path = pos;
 
-do $
+do $$
 declare
   stamp text := to_char(now() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');
   ids text[] := array['hp-unit-69e602e5d1f1ac31ef841ded', 'hp-unit-6a9e6a2bbc31a704516e8906'];
