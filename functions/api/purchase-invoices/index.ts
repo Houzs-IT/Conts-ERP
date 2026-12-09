@@ -1,37 +1,13 @@
-import { type Env, all, one, run, json, fail, nowIso, audit, mytToday, isNumberClash } from '../../_lib/db';
+import { type Env, one, run, json, fail, nowIso, audit, mytToday, isNumberClash } from '../../_lib/db';
 import { requireSession } from '../../_lib/auth';
-import { nextInvoiceNumber, toPiHeaderPayload, type PiHeaderRow } from '../../_lib/purchase-invoices';
+import { respondWithEngineList, PURCHASE_INVOICES_LIST } from '../../_lib/engineLists';
+import { nextInvoiceNumber } from '../../_lib/purchase-invoices';
 import { strOrNull, intOrNull, genId } from '../../_lib/scm-util';
 import { checkDate, checkInt, checkSen, invalid, type Fields } from '../../_lib/validate';
 
-const LIST_SQL = `
-  SELECT pi.id, pi.invoice_number, pi.supplier_invoice_ref, pi.supplier_id, pi.purchase_order_id, pi.grn_id, pi.invoice_date,
-         pi.due_date, pi.currency, pi.subtotal_sen, pi.tax_sen, pi.total_sen, pi.paid_sen, pi.status, pi.notes,
-         pi.created_at, pi.updated_at, s.code AS supplier_code, s.name AS supplier_name, g.grn_number, po.po_number
-  FROM purchase_invoices pi
-  JOIN suppliers s ON s.id = pi.supplier_id
-  LEFT JOIN goods_receipts g ON g.id = pi.grn_id
-  LEFT JOIN purchase_orders po ON po.id = pi.purchase_order_id`;
 
 /** GET /api/purchase-invoices?status=&supplierId=&search= — headers, newest first. */
-export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
-  const { session, response } = await requireSession(request, env);
-  if (!session) return response!;
-
-  const url = new URL(request.url);
-  const status = url.searchParams.get('status');
-  const supplierId = url.searchParams.get('supplierId');
-  const search = (url.searchParams.get('search') ?? '').trim();
-
-  const where: string[] = ['1 = 1'];
-  const args: unknown[] = [];
-  if (['POSTED', 'PARTIALLY_PAID', 'PAID', 'CANCELLED'].includes(status ?? '')) { where.push('pi.status = ?'); args.push(status); }
-  if (supplierId) { where.push('pi.supplier_id = ?'); args.push(supplierId); }
-  if (search) { where.push('(lower(pi.invoice_number) LIKE ? OR lower(coalesce(pi.supplier_invoice_ref, \'\')) LIKE ? OR lower(s.name) LIKE ?)'); const q = `%${search.toLowerCase()}%`; args.push(q, q, q); }
-
-  const rows = await all<PiHeaderRow>(env, `${LIST_SQL} WHERE ${where.join(' AND ')} ORDER BY pi.invoice_date DESC, pi.invoice_number DESC`, ...args);
-  return json({ generatedAt: nowIso(), data: rows.map(toPiHeaderPayload) });
-};
+export const onRequestGet: PagesFunction<Env> = ({ request, env }) => respondWithEngineList(request, env, PURCHASE_INVOICES_LIST);
 
 /** POST /api/purchase-invoices { grnId?, supplierId?, supplierInvoiceRef?, invoiceDate?, dueDate?, notes?, taxSen?, lines[] } */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {

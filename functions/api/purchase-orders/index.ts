@@ -1,37 +1,16 @@
-import { type Env, all, one, run, json, fail, nowIso, audit, mytToday, isNumberClash } from '../../_lib/db';
+import { type Env, one, run, json, fail, nowIso, audit, mytToday, isNumberClash } from '../../_lib/db';
 import { refuseUnknownItemCodes } from '../../_lib/products';
 import { requireSession } from '../../_lib/auth';
-import { isPoStatus, normalizeLines, computeTotals, toPoHeaderPayload, checkPricedBody, type PoHeaderRow } from '../../_lib/purchase-orders';
+import { respondWithEngineList, PURCHASE_ORDERS_LIST } from '../../_lib/engineLists';
+import { normalizeLines, computeTotals, checkPricedBody } from '../../_lib/purchase-orders';
 import { invalid, type Fields } from '../../_lib/validate';
 import { strOrNull, intOrNull, genId } from '../../_lib/scm-util';
 
 const today = () => mytToday();
 
-const LIST_SQL = `
-  SELECT po.id, po.po_number, po.supplier_id, po.status, po.po_date, po.expected_at, po.warehouse_id, po.currency,
-         po.subtotal_sen, po.tax_sen, po.total_sen, po.notes, po.submitted_at, po.received_at, po.cancelled_at,
-         po.created_at, po.updated_at, s.code AS supplier_code, s.name AS supplier_name
-  FROM purchase_orders po JOIN suppliers s ON s.id = po.supplier_id`;
 
 /** GET /api/purchase-orders?status=&supplierId=&search= — headers only, newest first. */
-export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
-  const { session, response } = await requireSession(request, env);
-  if (!session) return response!;
-
-  const url = new URL(request.url);
-  const status = url.searchParams.get('status');
-  const supplierId = url.searchParams.get('supplierId');
-  const search = (url.searchParams.get('search') ?? '').trim();
-
-  const where: string[] = ['1 = 1'];
-  const args: unknown[] = [];
-  if (isPoStatus(status)) { where.push('po.status = ?'); args.push(status); }
-  if (supplierId) { where.push('po.supplier_id = ?'); args.push(supplierId); }
-  if (search) { where.push('(lower(po.po_number) LIKE ? OR lower(s.name) LIKE ? OR lower(s.code) LIKE ?)'); const q = `%${search.toLowerCase()}%`; args.push(q, q, q); }
-
-  const rows = await all<PoHeaderRow>(env, `${LIST_SQL} WHERE ${where.join(' AND ')} ORDER BY po.po_date DESC, po.po_number DESC`, ...args);
-  return json({ generatedAt: nowIso(), data: rows.map(toPoHeaderPayload) });
-};
+export const onRequestGet: PagesFunction<Env> = ({ request, env }) => respondWithEngineList(request, env, PURCHASE_ORDERS_LIST);
 
 /** Next PO number: PO-<year>-<seq4>, sequential within the year. */
 async function nextPoNumber(env: Env): Promise<string> {

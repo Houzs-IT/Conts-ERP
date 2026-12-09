@@ -258,7 +258,7 @@ export function computeAlerts(x: AlertInputs): Alert[] {
       });
     }
     for (const r of rowsOf(x.invoices)) {
-      if (['PAID', 'CANCELLED'].includes(str(r.status))) continue;
+      if (['DRAFT', 'PAID', 'CANCELLED'].includes(str(r.status))) continue;
       const sen = visibleSen(r, 'outstandingSen');
       const late = newlyPast(ymd(r.dueDate), cfg.arrearsDays);
       if (!late || sen === null || sen < cfg.arrearsMinSen) continue;

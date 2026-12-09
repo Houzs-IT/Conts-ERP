@@ -573,7 +573,7 @@ export function summariseContsReport(p: Period, i: ContsReportInput) {
 /** Dream Crafter from its sales and purchase invoices (the Sales invoices and Purchase invoices lists): invoiced, paid,
  *  open in the period against the period before, top customers / suppliers. */
 export function summariseDreamCrafterReport(p: Period, origin: string, sales: unknown, purchases: unknown) {
-  const live = (r: Obj) => str(r.status) !== 'CANCELLED';
+  const live = (r: Obj) => !['DRAFT', 'CANCELLED'].includes(str(r.status));
   const inRange = (r: Obj, from: string, to: string) => { const d = ymd(r.invoiceDate); return !!d && d >= from && d <= to; };
   const fig = (rows: Obj[], from: string, to: string, who: string) => {
     const xs = rows.filter(r => live(r) && inRange(r, from, to));

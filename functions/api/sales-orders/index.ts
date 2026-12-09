@@ -1,29 +1,14 @@
-import { type Env, all, one, run, json, fail, nowIso, audit, mytToday, isNumberClash } from '../../_lib/db';
+import { type Env, one, run, json, fail, nowIso, audit, mytToday, isNumberClash } from '../../_lib/db';
 import { refuseUnknownItemCodes } from '../../_lib/products';
 import { requireSession } from '../../_lib/auth';
-import { isSoStatus, normalizeLines, computeTotals, toSoHeaderPayload, type SoHeaderRow } from '../../_lib/sales-orders';
+import { respondWithEngineList, SALES_ORDERS_LIST } from '../../_lib/engineLists';
+import { normalizeLines, computeTotals } from '../../_lib/sales-orders';
 import { strOrNull, intOrNull, genId } from '../../_lib/scm-util';
 import { checkSen, checkInt, checkDate, checkPhone, invalid, type Fields } from '../../_lib/validate';
 
 const today = () => mytToday();
-const COLS = `id, doc_no, customer_name, customer_phone, customer_po, so_date, target_date, status, currency,
-              subtotal_sen, tax_sen, total_sen, deposit_sen, paid_sen, notes, created_at, updated_at`;
 
-export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
-  const { session, response } = await requireSession(request, env);
-  if (!session) return response!;
-  const url = new URL(request.url);
-  const status = url.searchParams.get('status');
-  const search = (url.searchParams.get('search') ?? '').trim();
-
-  const where: string[] = ['1 = 1'];
-  const args: unknown[] = [];
-  if (isSoStatus(status)) { where.push('status = ?'); args.push(status); }
-  if (search) { where.push('(lower(doc_no) LIKE ? OR lower(customer_name) LIKE ? OR lower(coalesce(customer_po, \'\')) LIKE ?)'); const q = `%${search.toLowerCase()}%`; args.push(q, q, q); }
-
-  const rows = await all<SoHeaderRow>(env, `SELECT ${COLS} FROM sales_orders WHERE ${where.join(' AND ')} ORDER BY so_date DESC, doc_no DESC`, ...args);
-  return json({ generatedAt: nowIso(), data: rows.map(toSoHeaderPayload) });
-};
+export const onRequestGet: PagesFunction<Env> = ({ request, env }) => respondWithEngineList(request, env, SALES_ORDERS_LIST);
 
 async function nextDocNo(env: Env): Promise<string> {
   const year = today().slice(0, 4);
