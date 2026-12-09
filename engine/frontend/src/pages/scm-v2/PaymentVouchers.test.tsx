@@ -51,6 +51,22 @@ import { PaymentVouchers } from './PaymentVouchers';
 
 const draw = () => render(<MemoryRouter><PaymentVouchers /></MemoryRouter>);
 
+describe('ticked total at the bottom (finance, 9 Dec 2026)', () => {
+  test('shows how many are ticked and their total, and goes when nothing is', () => {
+    draw();
+    expect(screen.queryByTestId('pv-ticked-total')).toBeNull();
+    const boxes = screen.getAllByLabelText('Select row') as HTMLInputElement[];
+    fireEvent.click(boxes[0]!); // RM 100.00
+    expect(screen.getByTestId('pv-ticked-total').textContent).toMatch(/1 item ticked.*Total.*100.00/);
+    fireEvent.click(boxes[2]!); // RM 300.00
+    fireEvent.click(boxes[3]!); // RM 400.00
+    expect(screen.getByTestId('pv-ticked-total').textContent).toMatch(/3 items ticked.*Total.*800.00/);
+    expect(screen.getByTestId('pv-ticked-total').textContent).not.toMatch(/MYR equivalent/);
+    fireEvent.click(screen.getByText('Clear'));
+    expect(screen.queryByTestId('pv-ticked-total')).toBeNull();
+  });
+});
+
 describe('批量 tick yes', () => {
   test('EVERY row ticks — a POSTED voucher joins the batch print, and only Print applies to it', () => {
     draw();
