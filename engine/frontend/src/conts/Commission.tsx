@@ -721,8 +721,8 @@ function Payouts({ data, claims, onOpen }: { data: CommissionData; claims: Claim
       {/* No sideways scroll box on phones: it would trap the sticky pay bar inside the card instead of the screen. */}
       <div className="rounded-xl border border-border bg-surface shadow-stone sm:max-md:overflow-x-auto">
         <table className="max-sm:table-fixed sm:min-w-[720px]" style={{ width: "100%", borderCollapse: "collapse" }}>
-          {/* The open panel row spans all 5 columns, so on a phone the 3 hidden ones would still take a share of the fixed width. */}
-          <colgroup><col /><col className="max-sm:w-0" /><col className="max-sm:w-0" /><col className="max-sm:w-0" /><col className="max-sm:w-36" /></colgroup>
+          {/* On a phone the 3 middle cells are display:none, so each row fills only columns 1-2; columns 3-5 exist just for the 5-wide panel row and must take no width. */}
+          <colgroup><col /><col className="max-sm:w-36" /><col className="max-sm:w-0" /><col className="max-sm:w-0" /><col className="max-sm:w-0" /></colgroup>
           <thead><tr style={{ color: MUTED }}>
             <th className="bg-surface" style={{ ...peopleHead, textAlign: "left", paddingLeft: 14 }}>Person</th>
             <th className="bg-surface hidden sm:table-cell" style={peopleHead}>Paid in {monthLabel(month)}</th>
