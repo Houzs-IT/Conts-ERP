@@ -8,7 +8,7 @@ import { mailSoon, mailFromBadge } from '../../_lib/meetingMail';
  * meetingsHub.ts), which decides every booking rule; this file checks the shape of what is sent, keeps the room and
  * change-log calls to people with Manage meeting rooms, and writes an audit row for each change the hub accepted.
  *
- *   GET  status | bootstrap | calendar?from&to | mine | unread-count | meetings/:id | meetings/:id/files/:fid | links | log
+ *   GET  status | bootstrap | calendar?from&to | mine | unread-count | meetings/:id | meetings/:id/files/:fid | links?cursor | log
  *   POST notifications/read | meet-link | meetings | meetings/:id/(cancel|start|end) | meetings/:id/files | rooms | links
  *   PATCH meetings/:id | rooms/:id | links/:id
  */
@@ -52,7 +52,10 @@ export const onRequest: PagesFunction<Env> = async ({ request, env, params, wait
   if (method === 'GET') {
     if (route === 'bootstrap') { maybePushDirectory(env, waitUntil); return send('/bootstrap'); }
     if (route === 'mine') return send('/mine');
-    if (route === 'links') return send('/links');
+    if (route === 'links') {
+      const cursor = url.searchParams.get('cursor') ?? '';
+      return send(ID.test(cursor) ? `/links?cursor=${cursor}` : '/links');
+    }
     if (route === 'log') return manage ? send('/log') : fail('FORBIDDEN', MANAGE_ONLY, 403);
     if (route === 'calendar') {
       const from = url.searchParams.get('from') ?? '';

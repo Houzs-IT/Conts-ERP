@@ -38,7 +38,7 @@ test("a 409 with a conflict body opens the dialog; anything else does not", () =
   const err = Object.assign(new Error("x"), { status: 409, rawBody: JSON.stringify({ error: "conflict", conflict: { room: null, people: [{ key: "adrian@x", meeting: { id: 3, title: "Supplier visit", start: at("2026-11-23", 13, 30), end: at("2026-11-23", 15) } }], rules: [] }, suggestTime: null, suggestRooms: [] }) });
   const c = readConflict(err);
   const people = new Map([["adrian@x", { key: "adrian@x", name: "Adrian", email: null, company: "", department: "" }]]);
-  assert.deepEqual(busySentences(c.conflict, people), ["Adrian is in Supplier visit from 1:30pm to 3pm."]);
+  assert.deepEqual(busySentences(c.conflict, people), ["Adrian is in Supplier visit from 1:30 PM to 3:00 PM."]);
   assert.equal(readConflict(Object.assign(new Error("x"), { status: 500, rawBody: "{}" })), null);
 });
 

@@ -186,3 +186,14 @@
 .meet-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
 .meet-scroll::-webkit-scrollbar-track { background: transparent; }
 .meet-scroll::-webkit-scrollbar-thumb { background: var(--color-line-strong); border-radius: 999px; }
+
+/* Meetings: the phone sheets slide up from the bottom (Houzs IT Hub's sheet keyframes, the page files use them by name). */
+@keyframes sheet-in { from { transform: translateY(100%); } }
+@keyframes sheet-out { to { transform: translateY(100%); } }
+@keyframes sheet-fade-in { from { opacity: 0; } }
+@keyframes sheet-fade-out { to { opacity: 0; } }
+@keyframes sheet-item-in { from { opacity: 0; transform: translateY(12px); } }
+.meetings-ui { --meet-ended-opacity: 0.55; --meet-event-saturate: 1; }
+@media (pointer: coarse) {
+  .meetings-ui .tap { min-height: 2.75rem; min-width: 2.75rem; }
+}
