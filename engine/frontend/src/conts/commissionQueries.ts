@@ -21,7 +21,7 @@ export type CommissionPortion = {
   lockedAt: string | null;
 };
 export type CommissionRow = {
-  soDocNo: string; soDate: string | null; projectName: string; customerName: string; status: string; branding: string | null;
+  soDocNo: string; soDate: string | null; projectName: string; projectCode?: string | null; customerName: string; status: string; branding: string | null;
   salespersonId: string | null; salespersonName: string | null; schemeId: string | null; schemeName: string | null;
   problem: "no_salesperson" | "no_scheme" | null;
   baseSen: number; collectedSen: number; collectedBp: number; releasedBp: number; companyPoolSen: number;

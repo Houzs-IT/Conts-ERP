@@ -368,6 +368,16 @@ dpOrders.get('/', async (c) => {
       r.so_total_sen = s ? Number((s.localTotalSen ?? s.local_total_sen) ?? 0) : null;
     }
   }
+  {
+    const projectIds = [...new Set(rows.map((r) => Number(r.project_id)).filter(Boolean))];
+    if (projectIds.length > 0) {
+      const { data: projects, error: projectErr } = await sb.schema('public').from('projects').select('id, code, name').in('id', projectIds);
+      if (projectErr) console.error('[dp-orders] project read failed; Source shows the project id only:', projectErr.message);
+      const labels = new Map(((projects ?? []) as Array<{ id: number; code: string | null; name: string | null }>)
+        .map((project) => [Number(project.id), [project.code, project.name].filter(Boolean).join(' · ')]));
+      for (const r of rows) r.project_label = labels.get(Number(r.project_id)) || null;
+    }
+  }
   if (scope.mode === 'all') return c.json({ dpOrders: rows });
   const tripCrew = await tripCrewByIds(sb, rows.map((r) => (r.trip_id ?? r.tripId) ?? null));
   return c.json({ dpOrders: filterDpOrdersByScope(scope, rows, tripCrew) });

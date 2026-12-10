@@ -54,7 +54,7 @@ const moneyCol = <T,>(key: string, label: string, get: (r: T) => number, opts: {
 const ORDER_COLUMNS: Column<CommissionRow>[] = [
   { key: "so", label: "SO", render: (r) => <Link to={`/scm/sales-orders/${encodeURIComponent(r.soDocNo)}`} onClick={(e) => e.stopPropagation()}>{r.soDocNo}</Link>, getValue: (r) => r.soDocNo },
   { key: "date", label: "SO date", render: (r) => r.soDate ?? "—", getValue: (r) => r.soDate ?? "" },
-  { key: "project", label: "Project", render: (r) => <span style={{ fontWeight: 600 }}>{r.projectName || r.customerName}</span>, getValue: (r) => `${r.projectName} ${r.customerName}` },
+  { key: "project", label: "Project", render: (r) => <span style={{ fontWeight: 600 }}>{r.projectName || r.customerName}</span>, getValue: (r) => `${r.projectCode ?? ""} ${r.projectName} ${r.customerName}` },
   { key: "brand", label: "Brand", render: (r) => r.branding ?? "—", getValue: (r) => r.branding ?? "" },
   { key: "sp", label: "Salesperson", render: (r) => r.salespersonName ?? <span style={{ color: BAD }}>None</span>, getValue: (r) => r.salespersonName ?? "" },
   { key: "scheme", label: "Scheme", defaultHidden: true, render: (r) => r.schemeName ?? <span style={{ color: BAD }}>{r.problem ? PROBLEM[r.problem] : "—"}</span>, getValue: (r) => r.schemeName ?? "" },
@@ -360,7 +360,7 @@ function Settle({ claims, onOpen }: { claims: Claim[]; onOpen: (soDocNo: string)
   const q = query.trim().toLowerCase();
   const shown = claims
     .filter((c) => (!person || c.share.staffId === person) && (!role || c.share.role === role) && (!brand || (c.row.branding ?? "") === brand)
-      && (!q || `${c.row.soDocNo} ${c.row.projectName} ${c.row.customerName}`.toLowerCase().includes(q)))
+      && (!q || `${c.row.soDocNo} ${c.row.projectCode ?? ""} ${c.row.projectName} ${c.row.customerName}`.toLowerCase().includes(q)))
     .sort((x, y) => {
       const a = SETTLE_SORT[sort.key](x), b = SETTLE_SORT[sort.key](y);
       const d = typeof a === "number" && typeof b === "number" ? a - b : String(a).localeCompare(String(b));
@@ -1012,7 +1012,7 @@ function PersonPane({ data, person, onOpen }: { data: CommissionData; person: Pe
   const orders = data.rows
     .map((r) => ({ row: r, share: r.shares.find((s) => s.staffId === staffId) }))
     .filter((x): x is MyOrder => x.share != null)
-    .filter((x) => (!onlyClaimable || x.share.claimableSen > 0) && (!q || `${x.row.soDocNo} ${x.row.projectName} ${x.row.customerName}`.toLowerCase().includes(q)))
+    .filter((x) => (!onlyClaimable || x.share.claimableSen > 0) && (!q || `${x.row.soDocNo} ${x.row.projectCode ?? ""} ${x.row.projectName} ${x.row.customerName}`.toLowerCase().includes(q)))
     .sort((a, b) => (sort.desc ? -1 : 1) * cmp(ORDER_SORT[sort.key](a), ORDER_SORT[sort.key](b)));
   const [openDoc, setOpenDoc] = useState<string | null>(null);
   const maxSales = Math.max(1, ...months.map((x) => x.salesSen + teamIn(x)));

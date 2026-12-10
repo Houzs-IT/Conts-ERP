@@ -29,7 +29,7 @@ type Row = Record<string, any>;
 export const WORK_AHEAD_BP = 2000;
 
 export interface RenoProjectRow {
-  soDocNo: string; projectId: number | null; projectName: string; customerCode: string | null; customerName: string;
+  soDocNo: string; projectId: number | null; projectName: string; projectCode: string | null; customerCode: string | null; customerName: string;
   salesperson: string | null; brand: string | null; kind: 'RENOVATION' | 'INHOUSE_RENOVATION'; status: string; stage: string | null;
   handoverDate: string | null; delayed: boolean; handedOver: boolean;
   contractSen: number; voSen: number; revisedContractSen: number;
@@ -279,7 +279,7 @@ export async function renoProjectRows(sb: Db, companyId: number, asOf: string): 
     const collectedBp = bp(receivedSen, c.revisedContractSen);
     const parent = String(k.advance_account_code ?? '').slice(0, 3);
     return {
-      soDocNo: c.soDocNo, projectId: c.projectId, projectName: String(p?.name ?? k.customer_name ?? c.soDocNo),
+      soDocNo: c.soDocNo, projectId: c.projectId, projectName: String(p?.name ?? k.customer_name ?? c.soDocNo), projectCode: p?.code ? String(p.code) : null,
       customerCode: o.debtor_code ?? null, customerName: String(o.debtor_name ?? k.customer_name ?? ''),
       salesperson: p?.salesperson_name ?? o.agent ?? null, brand: BRAND_OF_PARENT[parent] ?? null,
       kind: String(o.debtor_code ?? '').startsWith('302-') ? 'INHOUSE_RENOVATION' : 'RENOVATION',
