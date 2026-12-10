@@ -353,8 +353,23 @@ export function BetaStageFilter({ stages, selected, onSelect, layer }: {
       })}
     </ol>
   );
+  const picker = (label: string, allLabel: string, list: FilterStep[], pick: string | null, onPick: (k: string | null) => void): ReactElement => (
+    <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: BETA.muted }}>
+      <span style={{ flex: "none", minWidth: 48 }}>{label}</span>
+      <select aria-label={`${label} filter`} value={pick ?? ""} onChange={(e) => onPick(e.target.value || null)}
+        style={{ flex: 1, minWidth: 0, minHeight: 44, padding: "0 12px", border: `1px solid ${BETA.glassEdge}`, borderRadius: 999, background: BETA.field, font: "inherit", fontSize: 14, color: BETA.ink }}>
+        <option value="">{allLabel}</option>
+        {list.map((t) => <option key={t.key} value={t.key}>{`${t.label} · ${t.count} ${t.count === 1 ? "project" : "projects"}`}</option>)}
+      </select>
+    </label>
+  );
   return (
-    <div role="group" aria-label="Project stages" className="no-bar" style={{ ...GLASS, borderRadius: 26, padding: "20px 8px 16px", overflowX: "auto" }}>
+    <>
+    <div role="group" aria-label="Project stages" className="sm:hidden" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      {picker("Stage", "All stages", stages, selected, onSelect)}
+      {layer && picker(layer.label, `All ${layer.label.toLowerCase()} steps`, layer.steps, layer.selected, layer.onSelect)}
+    </div>
+    <div role="group" aria-label="Project stages" className="no-scrollbar hidden sm:block" style={{ ...GLASS, borderRadius: 26, padding: "20px 8px 16px", overflowX: "auto" }}>
       <div style={{ minWidth: 560, paddingTop: 4 }}>{row(stages, selected, onSelect, false)}</div>
       {layer && (
         <div style={{ margin: "14px 8px 0", padding: "16px 8px 12px", borderRadius: 20, background: BETA.panel, border: `1px solid ${BETA.lineSoft}` }}>
@@ -366,5 +381,6 @@ export function BetaStageFilter({ stages, selected, onSelect, layer }: {
         </div>
       )}
     </div>
+    </>
   );
 }
