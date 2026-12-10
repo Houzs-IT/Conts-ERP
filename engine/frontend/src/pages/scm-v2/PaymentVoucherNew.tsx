@@ -799,7 +799,7 @@ export const PaymentVoucherNew = () => {
 
   return (
     <div className="space-y-4">
-      <PageHeader back
+      <PageHeader back="/scm/payment-vouchers"
         eyebrow="Finance"
         title={isRefund ? 'New customer refund' : isAp ? 'New AP payment' : 'New payment voucher'}
         actions={

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { backFrom, isPassThrough, recordVisit } from './backTrail';
+import { backFrom, backTo, isPassThrough, recordVisit } from './backTrail';
 
 const walk = (pages: string[]) => pages.reduce<string[]>((t, p) => recordVisit(t, p), []);
 
@@ -23,5 +23,28 @@ describe('Back goes to where the page was opened from', () => {
     expect(isPassThrough('/scm/payment-vouchers/pv-1?print=1')).toBe(true);
     expect(isPassThrough('/scm/payment-vouchers/new/from-request')).toBe(true);
     expect(isPassThrough('/scm/payment-vouchers?status=DRAFT')).toBe(false);
+  });
+});
+
+describe('finance: Back opens the page\'s own list (finance, 10 Dec 2026)', () => {
+  test('a voucher opened from the AP invoices list or a ledger: Back goes to the voucher list, not there', () => {
+    expect(backTo(walk(['/scm/ap-invoices', '/scm/payment-vouchers/pv-1']), '/scm/payment-vouchers/pv-1')).toBeNull();
+    expect(backTo(walk(['/scm/party-ledger?s=400-T001', '/scm/payment-vouchers/pv-1']), '/scm/payment-vouchers/pv-1')).toBeNull();
+  });
+  test('opened from its own list: the list\'s filter is kept', () => {
+    const t = walk(['/scm/payment-vouchers?status=DRAFT', '/scm/payment-vouchers/new?type=ap', '/scm/payment-vouchers/pv-9']);
+    expect(backTo(t, '/scm/payment-vouchers/pv-9')?.to).toBe('/scm/payment-vouchers?status=DRAFT');
+  });
+  test('an AP invoice opened from a voucher goes back to the voucher', () => {
+    const t = walk(['/scm/payment-vouchers', '/scm/payment-vouchers/pv-1', '/scm/ap-invoices?open=ap-7']);
+    expect(backTo(t, '/scm/ap-invoices?open=ap-7')?.to).toBe('/scm/payment-vouchers/pv-1');
+  });
+  test('an AP invoice opened from a payment request stays on the AP invoices list', () => {
+    const t = walk(['/scm/payment-requests', '/scm/payment-requests/r/pr-3', '/scm/ap-invoices?open=ap-7']);
+    expect(backTo(t, '/scm/ap-invoices?open=ap-7')).toBeNull();
+  });
+  test('outside finance, Back still goes to where the page was opened from', () => {
+    const t = walk(['/scm/sales-orders/so-1', '/scm/purchase-orders/po-2']);
+    expect(backTo(t, '/scm/purchase-orders/po-2')?.to).toBe('/scm/sales-orders/so-1');
   });
 });
