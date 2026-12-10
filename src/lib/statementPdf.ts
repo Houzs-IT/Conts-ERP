@@ -149,6 +149,8 @@ function table(s: Sheet, ctx: Ctx, cols: { w: number; align: Align; fill?: Retur
   hline(s, top - headH);
   let y = top - headH;
   const rowH = lineH + 2 * padY;
+  // The row rules are drawn after every row, so a shaded column (the tracker's Owner) never paints over half of one.
+  const rules: number[] = [];
   for (const r of rows) {
     if (r.gap) y -= 2.6 * MM;
     // A cell too long for its column (an O2 line's wording) wraps inside it, the row growing to fit, as the screen
@@ -170,8 +172,10 @@ function table(s: Sheet, ctx: Ctx, cols: { w: number; align: Align; fill?: Retur
       });
     });
     y -= h;
-    if (grid) hline(s, y);
+    if (grid) rules.push(y);
   }
+  for (const at of rules) hline(s, at);
+  hline(s, top - headH);
   s.page.drawRectangle({ x: LEFT, y, width: WIDTH, height: top - y, borderColor: BLACK, borderWidth: 1.5 });
   for (const x of xs.slice(1, -1)) vline(s, x, top, y);
   s.y = y - 2 * MM;
