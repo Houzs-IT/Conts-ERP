@@ -48,7 +48,7 @@ import { escapeForOr } from '../lib/postgrest-search';
 import { klToday, materialDates } from '../lib/production-material-dates';
 import { scmAreaAllows } from '../middleware/area-guard';
 import { checkReturn, filterProductionTab, holidaySet, materialPoWarehouse, materialVerdict, progressOf, stockStatusOf, validHours, wholeNeed, type MaterialState, type PoLink, type ReturnLine } from '../lib/renovation-production';
-import { filterProductionList } from '../lib/production-list-read';
+import { filterProductionList, withProductionSearch } from '../lib/production-list-read';
 import { materialsToOrder, type PickerMaterial, type PickerOrder, type PickerPoLine, type PickerSupplier } from '../lib/renovation-material-picker';
 import { PRODUCTION_DOC, issueMaterials, returnMaterial, reverseIssues } from '../lib/renovation-production-stock';
 import { deferAllocationRecompute } from '../lib/stock-allocation-job';
@@ -293,7 +293,7 @@ productionOrders.get('/', async (c) => {
     const psRaw = Number(c.req.query('pageSize'));
     pageSize = Number.isFinite(psRaw) && psRaw > 0 ? Math.min(100, Math.max(1, Math.trunc(psRaw))) : 50;
 
-    const filters = readPoListFilters((k) => c.req.query(k));
+    const filters = await withProductionSearch(supabase, c, readPoListFilters((k) => c.req.query(k)));
     const q = filterProductionList(
       orderPoList(supabase.from('production_orders').select(productionListSelect(filters), { count: 'exact' }), filters.sort),
       filters,
@@ -415,13 +415,13 @@ async function loadLinkedSo(sb: any, c: any, items: Array<{ so_item_id?: string 
 }
 
 productionOrders.get('/export/rows', async (c) => {
-  const out = await buildPoExportRows(c.get('supabase'), c, readPoListFilters((k) => c.req.query(k)), VALID_STATUSES);
+  const out = await buildPoExportRows(c.get('supabase'), c, await withProductionSearch(c.get('supabase'), c, readPoListFilters((k) => c.req.query(k))), VALID_STATUSES);
   if (out.error !== null) return c.json({ error: 'export_failed', reason: out.error }, 500);
   return c.json(out);
 });
 
 productionOrders.get('/facets', async (c) => {
-  const out = await buildPoFacets(c.get('supabase'), c, readPoListFilters((k) => c.req.query(k)), VALID_STATUSES);
+  const out = await buildPoFacets(c.get('supabase'), c, await withProductionSearch(c.get('supabase'), c, readPoListFilters((k) => c.req.query(k))), VALID_STATUSES);
   if (out.error !== null) return c.json({ error: 'facets_failed', reason: out.error }, 500);
   return c.json(out);
 });

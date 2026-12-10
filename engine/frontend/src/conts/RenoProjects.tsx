@@ -58,7 +58,7 @@ const gap = (which: "gapsByInvoiceDays" | "gapsByPaymentDays", i: number, label:
 });
 
 const COLUMNS: Column<RenoProjectRow>[] = [
-  { key: "project", label: "Project", render: (r) => <span style={{ fontWeight: 600 }}>{r.projectName}</span>, getValue: (r) => r.projectName },
+  { key: "project", label: "Project", render: (r) => <span style={{ fontWeight: 600 }}>{r.projectName}</span>, getValue: (r) => `${r.projectCode ?? ""} ${r.projectName}` },
   { key: "so", label: "SO", defaultHidden: true, render: (r) => <span style={{ fontFamily: "var(--font-mono)" }}>{r.soDocNo}</span>, getValue: (r) => r.soDocNo },
   {
     key: "customer", label: "Customer",

@@ -170,7 +170,7 @@ renovationCommission.get('/', async (c) => {
         }
       }
       return {
-        soDocNo: k.soDocNo, soDate, projectName: k.projectName, customerName: k.customerName, status: k.status, branding,
+        soDocNo: k.soDocNo, soDate, projectName: k.projectName, projectCode: k.projectCode, customerName: k.customerName, status: k.status, branding,
         salespersonId: spId, salespersonName: spId ? staffName.get(spId) ?? k.salesperson : null,
         schemeId: scheme?.id ?? null, schemeName: scheme?.name ?? null, problem,
         baseSen: k.revisedContractSen, collectedSen: k.receivedSen,

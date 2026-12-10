@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 
 export type RenoProjectRow = {
-  soDocNo: string; projectId: number | null; projectName: string; customerCode: string | null; customerName: string;
+  soDocNo: string; projectId: number | null; projectName: string; projectCode: string | null; customerCode: string | null; customerName: string;
   salesperson: string | null; brand: string | null; kind: "RENOVATION" | "INHOUSE_RENOVATION"; status: string; stage: string | null;
   handoverDate: string | null; delayed: boolean; handedOver: boolean;
   contractSen: number; voSen: number; revisedContractSen: number;

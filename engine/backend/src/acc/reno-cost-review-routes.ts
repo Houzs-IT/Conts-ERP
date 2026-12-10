@@ -51,7 +51,7 @@ async function describe(sb: Db, companyId: number, alerts: Row[]): Promise<Row[]
   };
   const projectIds = [...new Set(docs.map(projectIdOf).filter((p): p is number => p != null))];
   const projects = await inChunks(projectIds, (b, f, t) => sb.schema('public').from('projects').select('id, code, name').eq('company_id', companyId).in('id', b).order('id').range(f, t), 'projects');
-  const projectName = new Map(projects.map((p) => [Number(p.id), String(p.name ?? p.code ?? '')]));
+  const projectName = new Map(projects.map((p) => [Number(p.id), [p.code, p.name].filter(Boolean).join(' · ')]));
   const lineOf = new Map(items.map((i) => [String(i.id), String(i.description ?? '')]));
   const poOf = new Map(pos.map((p) => [String(p.id), p]));
   const posFor = new Map<string, string[]>();

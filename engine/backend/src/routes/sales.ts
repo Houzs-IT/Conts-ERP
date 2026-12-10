@@ -279,10 +279,11 @@ app.get("/entries", requirePageAccessOrSalesView("sales"), async (c) => {
   }
   if (search) {
     where.push(
-      "(s.customer_name LIKE ? OR s.customer_phone LIKE ? OR s.ref_no LIKE ? OR s.notes LIKE ?)"
+      "(s.customer_name LIKE ? OR s.customer_phone LIKE ? OR s.ref_no LIKE ? OR s.notes LIKE ?" +
+        " OR s.project_id IN (SELECT id FROM projects WHERE code LIKE ? OR name LIKE ?))"
     );
     const like = `%${search}%`;
-    binds.push(like, like, like, like);
+    binds.push(like, like, like, like, like, like);
   }
   if (quickLogParam === "1") {
     where.push("s.customer_name = ?");
@@ -424,7 +425,9 @@ app.get("/entries/export", requirePageAccess("sales"), async (c) => {
         ilike(sales_entries.customer_name, likeStr),
         ilike(sales_entries.customer_phone, likeStr),
         ilike(sales_entries.ref_no, likeStr),
-        ilike(sales_entries.notes, likeStr)
+        ilike(sales_entries.notes, likeStr),
+        ilike(projects.code, likeStr),
+        ilike(projects.name, likeStr)
       )!
     );
   }

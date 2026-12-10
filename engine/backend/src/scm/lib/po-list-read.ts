@@ -67,6 +67,8 @@ export type PoListFilters = {
   soRefPoIds: string[];
   /** Suppliers whose name or code matches `q` (withSoRefPoIds); their POs match the search too. */
   supplierIds?: string[];
+  // Only production orders carry project_id; the purchase order list never sets this.
+  projectIds?: string[];
 };
 
 const param = (v: string | undefined): string | null => (v === undefined || v === '' ? null : v);
@@ -187,7 +189,7 @@ export function filterPoList<Q>(q: Q, f: PoListFilters, c: CompanyScopeCtx, vali
      ilike'd here. */
   if (f.q) {
     const s = escapeForOr(f.q);
-    if (s) out = out.or([`po_number.ilike.%${s}%`, `notes.ilike.%${s}%`, ...inArm('id', f.soRefPoIds), ...inArm('supplier_id', f.supplierIds ?? [])].join(','));
+    if (s) out = out.or([`po_number.ilike.%${s}%`, `notes.ilike.%${s}%`, ...inArm('id', f.soRefPoIds), ...inArm('supplier_id', f.supplierIds ?? []), ...inArm('project_id', f.projectIds ?? [])].join(','));
   }
   if (f.from) out = out.gte('po_date', f.from);
   if (f.to) out = out.lte('po_date', f.to);
