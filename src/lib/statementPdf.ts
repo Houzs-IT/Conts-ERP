@@ -143,19 +143,27 @@ function table(s: Sheet, ctx: Ctx, cols: { w: number; align: Align; fill?: Retur
   hline(s, top - headH);
   let y = top - headH;
   const rowH = grid ? 5.5 * MM : 4.6 * MM;
+  const lineH = 10.5;
   for (const r of rows) {
     if (r.gap) y -= 1.8 * MM;
-    cols.forEach((c, i) => { if (c.fill) s.page.drawRectangle({ x: xs[i], y: y - rowH, width: xs[i + 1] - xs[i], height: rowH, color: c.fill }); });
-    r.cells.forEach((raw, i) => {
+    // A cell too long for its column (an O2 line's wording) wraps inside it, the row growing to fit, as the screen
+    // report wraps it; the other cells stay on the row's first line.
+    const cells = r.cells.map((raw, i) => {
       const c: Cell = typeof raw === 'string' ? { t: raw } : raw;
-      if (c.rule) hline(s, c.rule === 'top' ? y : y - rowH, xs[i], xs[i + 1]);
-      if (!c.t) return;
       const x = xs[i] + pad + (c.indent ? 3 * MM : 0), w = xs[i + 1] - xs[i] - 2 * pad - (c.indent ? 3 * MM : 0);
-      const align = c.align ?? cols[i].align, base = y - rowH + (rowH - size) / 2 + 1.5;
-      const tw = text(s, ctx, c.t, x, base, { size, bold: c.bold, align, width: w });
-      if (c.u) hline(s, base - 1.2, x, x + tw, 0.6);
+      return { c, x, w, lines: c.t ? wrap(c.t, c.bold ? ctx.bold : ctx.font, size, w) : [] };
     });
-    y -= rowH;
+    const h = rowH + (Math.max(1, ...cells.map(k => k.lines.length)) - 1) * lineH;
+    cols.forEach((c, i) => { if (c.fill) s.page.drawRectangle({ x: xs[i], y: y - h, width: xs[i + 1] - xs[i], height: h, color: c.fill }); });
+    cells.forEach(({ c, x, w, lines }, i) => {
+      if (c.rule) hline(s, c.rule === 'top' ? y : y - h, xs[i], xs[i + 1]);
+      const align = c.align ?? cols[i].align, base = y - rowH + (rowH - size) / 2 + 1.5;
+      lines.forEach((l, j) => {
+        const tw = text(s, ctx, l, x, base - j * lineH, { size, bold: c.bold, align, width: w });
+        if (c.u) hline(s, base - j * lineH - 1.2, x, x + tw, 0.6);
+      });
+    });
+    y -= h;
     if (grid) hline(s, y);
   }
   s.page.drawRectangle({ x: LEFT, y, width: WIDTH, height: top - y, borderColor: BLACK, borderWidth: 1.5 });
