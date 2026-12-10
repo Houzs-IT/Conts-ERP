@@ -229,13 +229,12 @@ export const OfficialReceipts = () => {
           onDownload={async () => { await generateReceiptPdf(printFor, { action: 'save' }); setPrintFor(null); }} />
       )}
       <PageHeader eyebrow="Finance" title="Official receipts" />
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
         {([['', 'All'], ['DRAFT', 'Waiting for confirmation'], ['FORMAL', 'Confirmed']] as const).map(([v, label]) => (
           <button key={v || 'all'} type="button" className="max-sm:min-h-11" style={btn(status === v)} onClick={() => setStatus(v)}>{label}</button>
         ))}
-        <span style={{ width: 12 }} />
-        <input type="month" value={month} aria-label="Receipts month" onChange={(e) => setMonth(e.target.value)}
-          style={{ fontSize: 'var(--fs-13)', padding: '3px 6px', border: '1px solid var(--c-line, rgba(34,31,32,0.2))', borderRadius: 'var(--radius-sm, 6px)' }} />
+        <input type="month" value={month} aria-label="Receipts month" onChange={(e) => setMonth(e.target.value)} className="max-sm:min-h-11"
+          style={{ fontSize: 'var(--fs-13)', padding: '4px 10px', border: '1px solid var(--input-border-soft)', borderRadius: 'var(--radius-sm, 6px)', background: 'var(--input-bg-muted)', color: 'var(--input-fg)' }} />
         {month
           ? <button type="button" className="max-sm:min-h-11" style={btn()} onClick={() => setMonth('')}>Any month</button>
           : <button type="button" className="max-sm:min-h-11" style={btn()} onClick={() => setMonth(mytMonth())}>This month</button>}
