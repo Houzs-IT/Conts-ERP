@@ -107,7 +107,14 @@ r = await upload(`/api/maintenance/issues/${openId}/documents`, 'technician', { 
 check('the second box keeps a receipt or proof of work and product on the job', r.status === 201 && (await filesNow()) === filesBefore + 2, r.text);
 r = await call('POST', `/api/field/repairs/${openId}/note`, { note: 'Washer replaced.' }, 'technician');
 check('technician leaves a note', r.status === 201, r.text);
-r = await call('POST', `/api/maintenance/issues/${openId}/end`, { note: 'Tested, no drip.' }, 'technician');
+// Since migration 0465 a job with no kind (the office added it without one) is named one from the job list at Done.
+const options = (await call('GET', '/api/field/repair-options', undefined, 'technician')).json;
+const kindAtDone = options?.ready ? options.kinds.find(k => !k.withHelper)?.id : undefined;
+if (kindAtDone) {
+  r = await call('POST', `/api/maintenance/issues/${openId}/end`, { note: 'Tested, no drip.' }, 'technician');
+  check('done asks what the job was when it has no kind', r.status === 422 && !!r.json?.error?.fields?.taskTypeId, r.text);
+}
+r = await call('POST', `/api/maintenance/issues/${openId}/end`, { note: 'Tested, no drip.', ...(kindAtDone ? { taskTypeId: kindAtDone } : {}) }, 'technician');
 check('technician marks the repair done', r.status === 200 && !!r.json.endedAt, r.text);
 r = await call('GET', `/api/field/repairs/${openId}`, undefined, 'technician');
 check('the job shows Before, After, the claim and both notes',

@@ -6,7 +6,7 @@ import { resolveUnit } from '../../_lib/ops';
 import { windowsFor, staysOverlapping, type RepairWindow } from '../../_lib/cleaning';
 import { onOpenTab, onOfficeTab, openOrder, isUrgent, needsSupport, awaitingOwner, typeOf } from '../../../src/lib/maintenanceOrder';
 import { CATEGORIES, URGENCIES, SOURCES, CHARGE_TO, JOB_TYPES, SEVERITIES, DAY, assigneeUserId, pickAssignee, hasTechnicianList, hasBilling, hasBuildingJobs, jobPlaceJoin, toInstant, hasJobType, urgencyOf, approvalRules, ruleNeedsApproval, hasJobKind, hasOfficeReason,
-  mayPriceOutsource, OUTSOURCE_MONEY_ONLY } from '../../_lib/maintenance';
+  mayPriceOutsource, OUTSOURCE_MONEY_ONLY, phoneOutcomesReady, selfAssignee, hasPhoneOutcomes } from '../../_lib/maintenance';
 import { checkTaskJob } from '../../../src/lib/maintenanceTaskTypes';
 import { repairNotice } from '../../_lib/notices';
 import { applyPassKeyUrgency, hasUrgentByHand } from '../../_lib/passKeyJobs';
@@ -36,12 +36,15 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const placeJoin = await jobPlaceJoin(env);
   // A job of a kind only a contractor does (0461) waits for the office until one is named.
   const kinds = await hasJobKind(env);
+  // Stage 5 (0465): the check a job came from, the helper on a "Big item + helper" job, and who handed a problem over.
+  const outcomes = await hasPhoneOutcomes(env);
   const rows = await all<any>(env, `
     SELECT m.*, COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit_number, p.id AS building_id, p.name AS property_name, COALESCE(r.full_name, '') AS reporter,
            s.code AS sku_code, s.name AS sku_name, ${kinds ? 'COALESCE(tt.direct_outsource, 0) = 1' : 'FALSE'} AS contractor_only,
            COALESCE(dc.photo_count, 0) AS photo_count, COALESCE(dc.document_count, 0) AS document_count,
            COALESCE(ex.expensed, 0) AS expensed, ex.expensed_on,
-           (o.user_id IS NOT NULL) AS owner_has_login
+           (o.user_id IS NOT NULL) AS owner_has_login${outcomes ? `,
+           fi.title AS from_title, fi.vendor_name AS from_by, hl.full_name AS helper_name, ho.full_name AS handed_over_name` : ''}
     FROM maintenance_issues m
     ${placeJoin}
     -- Counted once per table, not once per job (performance, 12 Nov 2026: four subqueries per row, with no index on
@@ -55,6 +58,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     LEFT JOIN users r ON r.id = m.reported_by
     LEFT JOIN maintenance_skus s ON s.id = m.sku_id
     ${kinds ? 'LEFT JOIN maintenance_task_types tt ON tt.id = m.task_type_id' : ''}
+    ${outcomes ? `LEFT JOIN maintenance_issues fi ON fi.id = m.from_issue_id
+    LEFT JOIN technicians hl ON hl.id = m.helper_technician_id
+    LEFT JOIN users ho ON ho.id = m.handed_over_by` : ''}
     ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
     ORDER BY m.reported_at DESC`, ...args);
 
@@ -77,6 +83,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       taskTypeId: r.task_type_id ?? null,
       // Why it waits for the office (0462; empty when it does not), and whether only a contractor does it (0461).
       officeReason: r.office_reason ?? null, contractorOnly: r.contractor_only === true,
+      // Stage 5 (0465): the technician's check this job came from (Need outsource), who helped, who handed it over.
+      fromIssue: r.from_issue_id ? { id: r.from_issue_id, title: r.from_title ?? null, by: r.from_by ?? null } : null,
+      helperName: r.helper_name ?? null, handedOverBy: r.handed_over_name ?? null,
       needsParts: !!r.needs_parts, partsArrivedAt: r.parts_arrived_at ?? null,
       supportRequestedAt: r.support_requested_at ?? null, supportNote: r.support_note ?? null,
       urgentByHand: r.urgent_by_hand === true,
@@ -149,23 +158,44 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
  *  category (checkTarget for a kind that asks what to check; title only for one that asks for the job in words); such a
  *  job has no items, quote or owner approval, and a kind sent straight to a contractor takes a contractor or nobody.
  *  A damage report from a clean that names nobody (migration 0462) waits for the office (office_reason damage_report):
- *  it is not offered to the technicians, and the office decides whether it becomes a job. */
+ *  it is not offered to the technicians, and the office decides whether it becomes a job.
+ *  A technician's Report a problem (stage 5 of the task flow, migration 0465) says which of two it is:
+ *    { mine: true, taskTypeId, checkTarget?, title? }   "I'll do it": a kind from the job list (not Pass key, not one only a
+ *                                                       contractor does); the job is his at once, nobody else picks it up
+ *    { handToOffice: true }                             "Hand to the office": no kind; it waits for the office (office_reason
+ *                                                       hand_over) and keeps who handed it over (handed_over_by): his
+ *                                                       checking pays one Check per unit per day (chew, 9 Dec 2026). */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   const field = isFieldRole(session.role);
 
   const b = await request.json<any>().catch(() => null);
+  // The phone's Report a problem (stage 5): "I'll do it" (the technician's own job) or "Hand to the office".
+  const mine = b?.mine === true, handOver = b?.handToOffice === true;
+  if (b?.mine !== undefined || b?.handToOffice !== undefined) {
+    if (session.role !== 'technician') return fail('FORBIDDEN', 'Only a technician reports a problem as his own job or hands it to the office.', 403);
+    if ((b.mine !== undefined && !mine) || (b.handToOffice !== undefined && !handOver) || mine === handOver) {
+      return fail('VALIDATION', 'Say whether you will do it or hand it to the office.', 422, { mine: "I'll do it, or Hand to the office." });
+    }
+    if (!(await phoneOutcomesReady(env))) return fail('NOT_CONFIGURED', 'This needs a database update (migration 0465) that is not applied yet.', 501);
+    if (mine && b.taskTypeId == null) return fail('VALIDATION', 'Pick what you will do from the job list.', 422, { taskTypeId: 'Pick what you will do.' });
+    if (handOver && b.taskTypeId != null) return fail('VALIDATION', 'A problem handed to the office has no job from the list: the office picks it.', 422, { taskTypeId: 'Leave it to the office.' });
+  }
   // A job from Maintenance > Job list (0461): the kind sets the title and category, so every job of it reads the same.
   let kind: { id: string; name: string; direct_outsource: number } | null = null;
   if (b && b.taskTypeId != null) {
-    if (field) return fail('FORBIDDEN', 'The office adds jobs from the job list.', 403);
+    if (field && !mine) return fail('FORBIDDEN', 'The office adds jobs from the job list.', 403);
     if (!(await hasJobKind(env))) return fail('NOT_CONFIGURED', 'Adding a job from the job list needs a database update (migration 0461) that is not applied yet.', 501);
     const row = typeof b.taskTypeId === 'string' ? await one<{ id: string; code: string | null; name: string; active: number; needs_check_target: number; needs_free_text: number; direct_outsource: number }>(env,
       'SELECT id, code, name, active, needs_check_target, needs_free_text, direct_outsource FROM maintenance_task_types WHERE id = ?', b.taskTypeId) : null;
     const { value, errors } = checkTaskJob(row && { id: row.id, code: row.code, name: row.name, active: !!row.active,
       needsCheckTarget: !!row.needs_check_target, needsFreeText: !!row.needs_free_text, directOutsource: !!row.direct_outsource }, { checkTarget: b.checkTarget, title: b.title });
     if (!value || !row) return fail('VALIDATION', Object.values(errors)[0] ?? 'Pick a job from the job list.', 422, errors);
+    if (mine && row.direct_outsource) {
+      const msg = `${row.name} is done by a contractor. Hand it to the office instead.`;
+      return fail('VALIDATION', msg, 422, { taskTypeId: msg });
+    }
     if (b.jobType === 'pass_key') return fail('VALIDATION', 'A Pass key job has its own form: the key, the day and time.', 422, { jobType: 'Normal or Urgent.' });
     if ((Array.isArray(b.items) && b.items.length) || b.skuId || b.quotedAmount != null || b.contractorAmount != null || b.ownerApprovalRequired) {
       return fail('VALIDATION', 'A job from the job list has no items, quote or owner approval: its prices are on the job list.', 422);
@@ -264,7 +294,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   // Sent to the owner on purpose, or held for the owner by management's approval rules (Maintenance > Approval rules).
   const asked = !!b.ownerApprovalRequired;
   const typed = typeof b.assigneeName === 'string' && b.assigneeName.trim() && !field ? b.assigneeName : null;
-  const who = typed ? await pickAssignee(env, session, typed) : null;
+  // "I'll do it": the job is the technician's at once, as if he had picked it up (pick.ts).
+  const who = typed ? await pickAssignee(env, session, typed) : mine ? await selfAssignee(env, session) : null;
   if (typeof who === 'string') return fail('VALIDATION', who, 422, { assigneeName: who });
   if (kind?.direct_outsource && who && who.kind !== 'contractor') {
     const msg = `${kind.name} goes straight to a contractor. Pick a contractor, or leave it empty for the office to arrange one.`;
@@ -278,7 +309,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const vendor = who?.name ?? null;
   // Damage reported from a clean (the Cleaning page or the cleaner's phone) waits for the office to decide whether it
   // becomes a job (chew, 9 Dec 2026), unless the office already named who does it or sent it to the owner.
-  const officeReason = source === 'cleaner' && !vendor && !kind && !asked && jobType !== 'pass_key' && await hasOfficeReason(env) ? 'damage_report' : null;
+  const officeReason = handOver ? 'hand_over'
+    : source === 'cleaner' && !vendor && !kind && !asked && jobType !== 'pass_key' && await hasOfficeReason(env) ? 'damage_report' : null;
   // The approval rules are about a repair's cost, so they wait until the office has made the report a job.
   const approval = asked || (cols && !kind && !officeReason && chargeTo === 'owner' && ruleNeedsApproval(await approvalRules(env), category, severity, quoted));
   const state = approval ? 'waiting' : vendor ? 'assigned' : 'open';
@@ -291,13 +323,13 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     INSERT INTO maintenance_issues
       (id, unit_id${propertyId ? ', property_id' : ''}, reported_by, state, title, detail, sku_id, quoted_amount, owner_approval_required,
        blocks_unit, blocked_from, blocked_to, charge_to, category, urgency, source, source_task_id, vendor_name, assignee_kind,
-       reported_at, created_at, updated_at${withUser ? ', assignee_user_id' : ''}${listed ? ', technician_id' : ''}${cols ? ', job_type, severity, needs_parts, due_on' : ''}${billingCols ? ', contractor_amount' : ''}${kind ? ', task_type_id' : ''}${officeReason ? ', office_reason' : ''})
-    VALUES (?, ?${propertyId ? ', ?' : ''}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${withUser ? ', ?' : ''}${listed ? ', ?' : ''}${cols ? ', ?, ?, ?, ?' : ''}${billingCols ? ', ?' : ''}${kind ? ', ?' : ''}${officeReason ? ', ?' : ''})`,
+       reported_at, created_at, updated_at${withUser ? ', assignee_user_id' : ''}${listed ? ', technician_id' : ''}${cols ? ', job_type, severity, needs_parts, due_on' : ''}${billingCols ? ', contractor_amount' : ''}${kind ? ', task_type_id' : ''}${officeReason ? ', office_reason' : ''}${handOver ? ', handed_over_by' : ''})
+    VALUES (?, ?${propertyId ? ', ?' : ''}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${withUser ? ', ?' : ''}${listed ? ', ?' : ''}${cols ? ', ?, ?, ?, ?' : ''}${billingCols ? ', ?' : ''}${kind ? ', ?' : ''}${officeReason ? ', ?' : ''}${handOver ? ', ?' : ''})`,
     id, unit?.id ?? null, ...(propertyId ? [propertyId] : []), session.userId, state, b.title.trim().slice(0, 160), b.detail ? String(b.detail).slice(0, 2000) : null, skuId,
     quoted, approval ? 1 : 0,
     b.blocksUnit ? 1 : 0, b.blocksUnit ? (b.blockedFrom ?? mytToday()) : null, b.blockedTo ?? null,
     chargeTo, category, urgency, source, sourceTaskId, vendor, who?.kind ?? null,
-    now, now, now, ...(withUser ? [userId] : []), ...(listed ? [who?.technicianId ?? null] : []), ...(cols ? [jobType, severity, b.needsParts ? 1 : 0, b.dueOn ?? null] : []), ...(billingCols ? [internal] : []), ...(kind ? [kind.id] : []), ...(officeReason ? [officeReason] : []));
+    now, now, now, ...(withUser ? [userId] : []), ...(listed ? [who?.technicianId ?? null] : []), ...(cols ? [jobType, severity, b.needsParts ? 1 : 0, b.dueOn ?? null] : []), ...(billingCols ? [internal] : []), ...(kind ? [kind.id] : []), ...(officeReason ? [officeReason] : []), ...(handOver ? [session.userId] : []));
 
   if (lines.length) await writeLines(env, id, lines, session.userId);
   if (jobType === 'pass_key') {
@@ -312,7 +344,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     if (unit) overlaps = await staysOverlapping(env, unit.id, win.startsAt, win.endsAt);
   }
 
-  await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'maintenance.create', entityTable: 'maintenance_issues', entityId: id, after: { unitId: unit?.id ?? null, propertyId, title: b.title, category, urgency, jobType, severity, needsParts: !!b.needsParts, dueOn: b.dueOn ?? null, approvalByRule: approval && !asked, source, sourceTaskId, blocksUnit: !!b.blocksUnit, approval, skuId, quotedAmount: quoted, internalCost: internal, items: lines, assignee: vendor, window: win, ...(kind ? { taskTypeId: kind.id, taskType: kind.name } : {}), ...(officeReason ? { officeReason } : {}) }, source: field ? 'field_app' : b.source ?? 'web' });
+  await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'maintenance.create', entityTable: 'maintenance_issues', entityId: id, after: { unitId: unit?.id ?? null, propertyId, title: b.title, category, urgency, jobType, severity, needsParts: !!b.needsParts, dueOn: b.dueOn ?? null, approvalByRule: approval && !asked, source, sourceTaskId, blocksUnit: !!b.blocksUnit, approval, skuId, quotedAmount: quoted, internalCost: internal, items: lines, assignee: vendor, window: win, ...(kind ? { taskTypeId: kind.id, taskType: kind.name } : {}), ...(officeReason ? { officeReason } : {}), ...(handOver ? { handedOverBy: session.fullName } : {}) }, source: field ? 'field_app' : b.source ?? 'web' });
   await notify(env, {
     template: 'ops.damage_reported', recipient: 'operations@theconts.com', channel: 'in_app',
     subject: b.blocksUnit ? 'Unit blocked' : kind ? (urgency === 'urgent' ? 'Urgent job added' : 'Job added') : urgency === 'urgent' ? 'Urgent repair reported' : 'Damage reported',
@@ -320,7 +352,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     entityTable: 'maintenance_issues', entityId: id, urgent: !!b.blocksUnit || urgency === 'urgent',
   });
   // A report waiting for the office tells the office so; any other job is reported as before.
-  await repairNotice(env, id, officeReason ? 'waiting_office' : 'reported', session.userId);
+  await repairNotice(env, id, officeReason ? 'waiting_office' : 'reported', session.userId, officeReason ?? undefined);
   // Held by a rule with no quote yet: the office adds the quote and presses Send to owner, so the owner never sees a blank.
   if (approval && (asked || quoted != null)) await repairNotice(env, id, 'approval_requested', session.userId);
   return json({ id, state, ownerApprovalRequired: approval, overlaps }, 201);

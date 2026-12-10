@@ -65,6 +65,9 @@ interface Issue {
   /** Migration 0462: why it waits for the office (a damage report from a clean...); a finished job that still has one was
    *  closed with No job needed. contractorOnly: a kind only a contractor does (Pest control). */
   officeReason?: WaitingReason | null; contractorOnly?: boolean;
+  /** Migration 0465 (stage 5): the technician's check this job came from (his Need outsource), the technician who helped
+   *  on a "Big item + helper" job, and who handed a problem over to the office. */
+  fromIssue?: { id: string; title: string | null; by: string | null } | null; helperName?: string | null; handedOverBy?: string | null;
 }
 const JOB_TYPE: Record<JobType, string> = { urgent: 'Urgent', pass_key: 'Pass key', normal: 'Normal' };
 const APPROVAL: Record<string, { label: string; tone: AnyTone }> = {
@@ -106,8 +109,8 @@ const PASS_KEY_STATUS: Record<PassKeyStatus, { label: string; tone: AnyTone }> =
 /** Why a job waits for the office, on screen (Waiting for office, step 3 of the task flow). */
 const WAITING: Record<WaitingReason, { label: string; body: (i: Issue) => string }> = {
   damage_report: { label: 'Damage report', body: i => `Reported from a clean${i.reporter ? ` by ${i.reporter}` : ''}. Make it a job for a technician or a contractor, or close it if nothing needs doing.` },
-  need_outsource: { label: 'Needs a contractor', body: () => 'A technician checked it: it needs a contractor. Arrange one below, make it a job, or close it if nothing needs doing.' },
-  hand_over: { label: 'Handed to the office', body: () => 'A technician found it and handed it to the office. Make it a job, or close it if nothing needs doing.' },
+  need_outsource: { label: 'Needs a contractor', body: i => `${i.fromIssue?.by ?? 'A technician'} checked it${i.fromIssue?.title ? ` (${i.fromIssue.title})` : ''}: it needs a contractor. Arrange one below, make it a job, or close it if nothing needs doing.` },
+  hand_over: { label: 'Handed to the office', body: i => `${i.handedOverBy ?? 'A technician'} found it and handed it to the office. Make it a job, or close it if nothing needs doing.` },
   contractor: { label: 'Needs a contractor', body: () => 'Only a contractor does this job, and none is named yet. Arrange one below: until then it waits here, and the technicians do not see it.' },
 };
 function statusOf(i: Issue): { label: string; tone: AnyTone } {
@@ -705,6 +708,13 @@ function IssueDetail({ issue: i, billing, money, skus, onClose, onChanged }: { i
           : <StatusBadge tone="warning">Not collected</StatusBadge>)}
       </div>
       {i.detail && <p className="m-0 text-ink whitespace-pre-wrap">{i.detail}</p>}
+      {(i.fromIssue || i.helperName || (i.handedOverBy && !why)) && (
+        <div className="flex flex-col gap-0.5 text-meta text-muted-ink">
+          {i.fromIssue && <span>From {i.fromIssue.by ? `${i.fromIssue.by}'s check` : 'a check'}{i.fromIssue.title ? `: ${i.fromIssue.title}` : ''}</span>}
+          {i.handedOverBy && !why && <span>Handed to the office by {i.handedOverBy}</span>}
+          {i.helperName && <span>Helped by {i.helperName}</span>}
+        </div>
+      )}
 
       <ol className="m-0 p-0 list-none flex flex-col">
         {steps.map((s, n) => (

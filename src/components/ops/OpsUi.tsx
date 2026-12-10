@@ -534,7 +534,7 @@ export function usePickedMedia() {
 
 /** "Photos of the problem" in a create form: thumbnails of what was picked, a remove button on each, and an add tile.
  *  While sending, each tile shows waiting, uploading, added or not added. */
-export function ProblemPhotos({ picked, sending }: { picked: ReturnType<typeof usePickedMedia>; sending: boolean }) {
+export function ProblemPhotos({ picked, sending, label = 'Photos of the problem (optional)' }: { picked: ReturnType<typeof usePickedMedia>; sending: boolean; label?: string }) {
   const input = useRef<HTMLInputElement>(null);
   const cam = useRef<HTMLInputElement>(null);
   const vid = useRef<HTMLInputElement>(null);
@@ -545,7 +545,7 @@ export function ProblemPhotos({ picked, sending }: { picked: ReturnType<typeof u
   const done = picked.files.filter(f => f.state === 'done').length;
   return (
     <div className="flex flex-col gap-1.5 min-w-0">
-      <span className="text-meta font-medium text-muted-ink">Photos of the problem (optional)</span>
+      <span className="text-meta font-medium text-muted-ink">{label}</span>
       <div className="grid grid-cols-4 max-[420px]:grid-cols-3 gap-2">
         {picked.files.map(f => (
           <div key={f.key} title={f.error ?? f.file.name} className={cx('relative aspect-square rounded-control overflow-hidden bg-sunken', f.state === 'failed' && 'border border-solid border-danger-line')}>
