@@ -37,8 +37,9 @@ const money = (sen: number | null, opts: { brackets?: boolean; dash?: boolean } 
   return sen < 0 || opts.brackets ? `(${v})` : v;
 };
 const pct = (n: number) => `${Number(n.toFixed(2))}%`;
-/** 30/09/2026, the one date rule (day first, YH 11 Nov 2026). */
-const dayMonYear = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+/** 30-Nov-2026, as the Owner Income Report on screen prints it (finance, 10 Dec 2026: the zip looks like that report). */
+const MON_TITLE = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const dayMonYear = (iso: string) => `${iso.slice(8, 10)}-${MON_TITLE[Number(iso.slice(5, 7)) - 1]}-${iso.slice(0, 4)}`;
 
 // ponytail: the built-in Times font only has Western European letters, so a Chinese name prints as "?". Embed a
 // Unicode TTF through @pdf-lib/fontkit when an owner's name or the company address needs other scripts.
@@ -50,7 +51,7 @@ interface Sheet { page: PDFPage; y: number }
 
 type Align = 'l' | 'c' | 'r';
 /** rule: a line across the cell above or below it (the owner's report rules the figures a total is taken from). */
-interface Cell { t: string; bold?: boolean; u?: boolean; align?: Align; indent?: boolean; rule?: 'top' | 'bottom' }
+interface Cell { t: string; bold?: boolean; u?: boolean; align?: Align; indent?: boolean; rule?: 'top' | 'bottom' | 'both' }
 interface Row { cells: (string | Cell)[]; gap?: boolean }
 const row = (...cells: (string | Cell)[]): Row => ({ cells });
 const gapRow = (...cells: (string | Cell)[]): Row => ({ cells, gap: true });
@@ -109,20 +110,22 @@ function sheet(ctx: Ctx, title: string): Sheet {
 }
 
 type Pair = [string, string] | null;
+/** 9.5pt at the screen's line height of 1.3. */
+const PARTY_LINE = 9.5 * 1.3;
 /** The owner's details left, the report's right, row for row; TEL and EMAIL stand a little apart, as printed. */
 function parties(s: Sheet, ctx: Ctx, left: [string, string][], right: Pair[]) {
   const size = 9.5, rightX = LEFT + WIDTH * 0.625;
   left.forEach(([k, v], i) => {
     if (k === 'TEL' || k === 'EMAIL') s.y -= 2.6 * MM - 1.1 * MM;
-    const lines = wrap(v, ctx.font, size, rightX - (LEFT + 20 * MM) - 6 * MM);
+    const lines = wrap(v, ctx.font, size, rightX - (LEFT + 20 * MM) - 20 * MM - 3);
     text(s, ctx, k, LEFT, s.y - size, { size, bold: true });
-    (lines.length ? lines : ['']).forEach((l, j) => text(s, ctx, `${j === 0 ? ': ' : '  '}${l}`, LEFT + 20 * MM, s.y - size - j * 11.5, { size }));
+    (lines.length ? lines : ['']).forEach((l, j) => text(s, ctx, `${j === 0 ? ': ' : '  '}${l}`, LEFT + 20 * MM, s.y - size - j * PARTY_LINE, { size }));
     const rv = right[i];
     if (rv) {
       const kw = text(s, ctx, rv[0], rightX, s.y - size, { size, bold: true });
       text(s, ctx, `: ${rv[1]}`, rightX + Math.max(15.2 * MM, kw + 3), s.y - size, { size });
     }
-    s.y -= size + 2 + 1.1 * MM + (Math.max(1, lines.length) - 1) * 11.5;
+    s.y -= PARTY_LINE + 1.1 * MM + (Math.max(1, lines.length) - 1) * PARTY_LINE;
   });
   s.y -= 3 * MM;
 }
@@ -133,19 +136,23 @@ function table(s: Sheet, ctx: Ctx, cols: { w: number; align: Align; fill?: Retur
   const xs: number[] = [LEFT];
   for (const c of cols) xs.push(xs[xs.length - 1] + c.w * WIDTH);
   const top = s.y, size = 9, pad = 1.5 * MM;
+  // As the screen report's CSS (OwnerIncomeReportPage.tsx): 9pt at line height 1.3; a cell padded .8mm top and bottom,
+  // 1.4mm on the year tables; a gap row 2.6mm more above. 
+  const lineH = size * 1.3, padY = grid ? 1.4 * MM : 0.8 * MM;
   const heads = head.map((h, i) => wrap(h, ctx.bold, size, xs[i + 1] - xs[i] - 2 * pad));
-  const headH = Math.max(...heads.map(l => l.length)) * 10 + 2 * MM;
+  const headH = Math.max(...heads.map(l => l.length)) * lineH + 2 * MM;
   s.page.drawRectangle({ x: LEFT, y: top - headH, width: WIDTH, height: headH, color: HEAD_FILL });
   heads.forEach((lines, i) => {
-    const first = top - headH / 2 + (lines.length * 10) / 2 - 8;
-    lines.forEach((l, j) => text(s, ctx, l, xs[i], first - j * 10, { size, bold: true, align: 'c', width: xs[i + 1] - xs[i] }));
+    const first = top - headH / 2 + (lines.length * lineH) / 2 - lineH + 2.6;
+    lines.forEach((l, j) => text(s, ctx, l, xs[i], first - j * lineH, { size, bold: true, align: 'c', width: xs[i + 1] - xs[i] }));
   });
   hline(s, top - headH);
   let y = top - headH;
-  const rowH = grid ? 5.5 * MM : 4.6 * MM;
-  const lineH = 10.5;
+  const rowH = lineH + 2 * padY;
+  // The row rules are drawn after every row, so a shaded column (the tracker's Owner) never paints over half of one.
+  const rules: number[] = [];
   for (const r of rows) {
-    if (r.gap) y -= 1.8 * MM;
+    if (r.gap) y -= 2.6 * MM;
     // A cell too long for its column (an O2 line's wording) wraps inside it, the row growing to fit, as the screen
     // report wraps it; the other cells stay on the row's first line.
     const cells = r.cells.map((raw, i) => {
@@ -156,16 +163,19 @@ function table(s: Sheet, ctx: Ctx, cols: { w: number; align: Align; fill?: Retur
     const h = rowH + (Math.max(1, ...cells.map(k => k.lines.length)) - 1) * lineH;
     cols.forEach((c, i) => { if (c.fill) s.page.drawRectangle({ x: xs[i], y: y - h, width: xs[i + 1] - xs[i], height: h, color: c.fill }); });
     cells.forEach(({ c, x, w, lines }, i) => {
-      if (c.rule) hline(s, c.rule === 'top' ? y : y - h, xs[i], xs[i + 1]);
-      const align = c.align ?? cols[i].align, base = y - rowH + (rowH - size) / 2 + 1.5;
+      if (c.rule === 'top' || c.rule === 'both') hline(s, y, xs[i], xs[i + 1]);
+      if (c.rule === 'bottom' || c.rule === 'both') hline(s, y - h, xs[i], xs[i + 1]);
+      const align = c.align ?? cols[i].align, base = y - padY - (lineH + size) / 2 + 2.2;
       lines.forEach((l, j) => {
         const tw = text(s, ctx, l, x, base - j * lineH, { size, bold: c.bold, align, width: w });
         if (c.u) hline(s, base - j * lineH - 1.2, x, x + tw, 0.6);
       });
     });
     y -= h;
-    if (grid) hline(s, y);
+    if (grid) rules.push(y);
   }
+  for (const at of rules) hline(s, at);
+  hline(s, top - headH);
   s.page.drawRectangle({ x: LEFT, y, width: WIDTH, height: top - y, borderColor: BLACK, borderWidth: 1.5 });
   for (const x of xs.slice(1, -1)) vline(s, x, top, y);
   s.y = y - 2 * MM;
@@ -177,7 +187,7 @@ function note(s: Sheet, ctx: Ctx, str: string) {
 
 function termsAndSignatures(s: Sheet, ctx: Ctx, items: string[]) {
   if (items.length) {
-    s.y -= 3 * MM;
+    s.y -= 3 * MM; // with the table's 2mm after it: the screen's 5mm
     const w = text(s, ctx, 'Term & Conditions:-', LEFT, s.y - 9, { bold: true });
     hline(s, s.y - 10.2, LEFT, LEFT + w, 0.6);
     s.y -= 9 + 1.5 * MM;
@@ -187,7 +197,7 @@ function termsAndSignatures(s: Sheet, ctx: Ctx, items: string[]) {
       s.y -= 1.2 * MM;
     });
   }
-  s.y -= 10 * MM;
+  s.y -= 8 * MM;
   for (const [x, label] of [[LEFT, 'Authorised Signature'], [RIGHT - 53 * MM, 'Acknowledge By']] as const) {
     hline(s, s.y, x, x + 53 * MM, 1.5);
     text(s, ctx, label, x, s.y - 1.5 * MM - 10, { size: 10 });
@@ -211,7 +221,7 @@ function monthPage(ctx: Ctx, u: Unit) {
   if (share) {
     rows.push(gapRow(b('(-) Expense Deduction', { u: true })));
     for (const d of u.deductions) rows.push(row({ t: d.label, indent: true }, d.quantity == null ? '' : String(d.quantity), d.uom ?? '', money(d.price), money(d.amount)));
-    rows.push(row('', '', '', b('Total Deduction', { align: 'c' }), b(money(u.deductionsTotal, { dash: false }))));
+    rows.push(row('', '', '', b('Total Deduction', { align: 'c' }), b(money(u.deductionsTotal, { dash: false }), { rule: 'both' })));
     rows.push(gapRow(b('Net Income Before Deduct Management Fees'), '', '', '', money(u.net, { dash: false })));
     rows.push(row(b(`${pct(u.operatorPct ?? 0)} To Operator`), '', '', pct(u.operatorPct ?? 0), money(-u.operatorShare, { dash: false })));
     if (u.grr) {
@@ -234,6 +244,7 @@ function monthPage(ctx: Ctx, u: Unit) {
   }
   const net = money(u.netPayout, { dash: false });
   rows.push(row(b('Net Payout to Owner'), '', '', '', o2 ? { t: net, rule: 'top' } : b(net, { rule: 'top' })));
+  rows.push(row('', '', '', '', { t: '', rule: 'top' }));
   table(s, ctx, [{ w: 0.44, align: 'l' }, { w: 0.09, align: 'c' }, { w: 0.11, align: 'c' }, { w: 0.18, align: 'r' }, { w: 0.18, align: 'r' }],
     ['DESCRIPTION', 'QTY', 'UOM', 'PRICE (RM)', 'AMOUNT (RM)'], rows, false);
   termsAndSignatures(s, ctx, r.settings.monthlyTerms);

@@ -8,8 +8,15 @@
  *  setting), the box's bar takes no room and none is shown: a swipe already moves the table sideways.
  *  Returns the clean-up. */
 export function followBox(box: HTMLElement, bar: HTMLElement, fill: HTMLElement, view: HTMLElement | null): () => void {
+  // Each side's scroll event comes a frame after its scrollLeft is set. Without telling an echo of our own setting from
+  // a real scroll, the bar's late echo set the box back to where it was a frame ago, mid-way through a wheel or trackpad
+  // scroll, cutting its smooth scrolling short every frame: the table stuttered sideways (chew, 10 Dec 2026).
+  const echo = new Map<HTMLElement, number>();
   const sync = (from: HTMLElement, to: HTMLElement) => {
-    if (Math.abs(to.scrollLeft - from.scrollLeft) >= 1) to.scrollLeft = from.scrollLeft;
+    const was = echo.get(from);
+    echo.delete(from);
+    if (was !== undefined && Math.abs(from.scrollLeft - was) < 1) return;
+    if (Math.abs(to.scrollLeft - from.scrollLeft) >= 1) { to.scrollLeft = from.scrollLeft; echo.set(to, to.scrollLeft); }
   };
   const place = () => {
     const cs = getComputedStyle(box);
