@@ -630,7 +630,7 @@ export const PaymentVoucherDetail = () => {
 
   return (
     <div className="space-y-4">
-      <PageHeader back
+      <PageHeader back="/scm/payment-vouchers"
         eyebrow="Finance"
         title={pv.pv_number}
         actions={
