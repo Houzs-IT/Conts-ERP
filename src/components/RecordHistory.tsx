@@ -60,7 +60,7 @@ const ACTION: Record<string, string> = {
   'maintenance.window_add': 'planned a visit', 'maintenance.window_remove': 'removed a visit', 'maintenance.photo': 'added a photo', 'maintenance.document': 'added a document',
   'maintenance.exchange': 'swapped a part', 'maintenance.block_released': 'gave the blocked nights back',
   'maintenance.support': 'asked the office for support', 'maintenance.support_given': 'cleared the support request',
-  'maintenance.no_job': 'closed the report: no job needed',
+  'maintenance.no_job': 'closed the report: no job needed', 'maintenance.need_outsource': 'finished the check: it needs a contractor',
   'maintenance.job_list.add': 'added this job to the job list', 'maintenance.job_list.update': 'edited the job', 'maintenance.job_list.retire': 'retired the job',
   'maintenance.job_list.price': 'set the prices', 'maintenance.job_list.price_remove': 'took away a dated price',
   'user.invite': 'invited this person', 'user.update': 'edited the account', 'user.reset_link': 'made a password reset link', 'user.resend_invite': 'resent the invitation',
@@ -107,11 +107,13 @@ const FIELD: Record<string, [string, Kind?]> = {
   taskType: ['Job list'],
   // Why a job waits for the office (migration 0462): Damage report until the office makes it a job.
   officeReason: ['Waiting for office', 'state'],
+  // The phone's Done, Need outsource and Hand to the office (migration 0465).
+  helper: ['Helped by'], handedOverBy: ['Handed to the office by'], categories: ['Repairs needed'],
 };
 const ID_TYPE: Record<string, string> = { mykad: 'MyKad', passport: 'Passport', other: 'Other ID' };
 const countryLabel = (code: string) => { try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(code) ?? code; } catch { return code; } };
 /** Kept in the record for the system's own use; nothing a person needs to read. */
-const HIDDEN = new Set(['taskTypeId', 'moveId', 'documentId', 'windowId', 'channexBookingId', 'statementId', 'amountSource', 'sourceTaskId', 'reservationId', 'maintenanceIssueId', 'issueId', 'paymentId', 'otaBookingId', 'clashingReservationId', 'checked', 'created', 'fields', 'hasEmail', 'hasPhone', 'overlaps', 'splitFrom', 'previous', 'sharedPrevious']);
+const HIDDEN = new Set(['taskTypeId', 'helperTechnicianId', 'fromIssueId', 'jobs', 'moveId', 'documentId', 'windowId', 'channexBookingId', 'statementId', 'amountSource', 'sourceTaskId', 'reservationId', 'maintenanceIssueId', 'issueId', 'paymentId', 'otaBookingId', 'clashingReservationId', 'checked', 'created', 'fields', 'hasEmail', 'hasPhone', 'overlaps', 'splitFrom', 'previous', 'sharedPrevious']);
 
 /** Who reported a repair, in the words the Maintenance screen uses. */
 const REPORTED_BY: Record<string, string> = { guest: 'Guest', cleaner: 'Cleaner', inspection: 'Inspection', staff: 'Office' };

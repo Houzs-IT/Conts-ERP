@@ -47,6 +47,14 @@ export async function assigneeUserId(env: Env, name: string | null): Promise<str
   return ids.length === 1 ? ids[0] : null;
 }
 
+/** The signed-in technician as a job's assignee, named as a pick-up names him (pick.ts): the phone's "I'll do it"
+ *  (stage 5 of the task flow). */
+export async function selfAssignee(env: Env, session: Session): Promise<Assignee> {
+  const [byId, listed] = await Promise.all([hasColumn(env, 'maintenance_issues', 'assignee_user_id'), hasTechnicianList(env)]);
+  const t = listed ? await one<{ id: string }>(env, 'SELECT id FROM technicians WHERE user_id = ? ORDER BY is_active DESC, created_at LIMIT 1', session.userId) : null;
+  return { name: session.fullName, kind: 'in_house', userId: byId ? session.userId : undefined, technicianId: listed ? t?.id ?? null : undefined };
+}
+
 export const CATEGORIES = ['plumbing', 'electrical', 'aircon', 'furniture', 'appliance', 'other'] as const;
 export const URGENCIES = ['normal', 'urgent'] as const;
 export const SOURCES = ['guest', 'cleaner', 'inspection', 'staff'] as const;
@@ -120,6 +128,42 @@ export const hasJobKind = (env: Env) => hasColumn(env, 'maintenance_issues', 'ta
 export const OFFICE_REASONS = ['damage_report', 'need_outsource', 'hand_over'] as const;
 export type OfficeReason = typeof OFFICE_REASONS[number];
 export const hasOfficeReason = (env: Env) => hasColumn(env, 'maintenance_issues', 'office_reason');
+
+/** Migration 0465 (stage 5 of the task flow): what the phone records when a job ends or a problem is reported.
+ *  from_issue_id: the check a Need outsource job came from; helper_technician_id: the second technician on a "Big item +
+ *  helper" job (the pay is split equally); handed_over_by: the technician who handed a problem to the office (his
+ *  checking pays one Check per unit per day). */
+export const hasPhoneOutcomes = (env: Env) => hasColumn(env, 'maintenance_issues', 'handed_over_by');
+/** Whether the phone offers stage 5: Report a problem as "I'll do it" or "Hand to the office", Done / Need outsource,
+ *  and naming the kind and the helper when a job is done. Before 0465 the phone works as it did. */
+export const phoneOutcomesReady = async (env: Env): Promise<boolean> =>
+  (await Promise.all([hasJobKind(env), hasOfficeReason(env), hasPhoneOutcomes(env)])).every(Boolean);
+
+/** A kind from Maintenance > Job list as the phone shows it: never its prices (the technicians do not see their pay,
+ *  chew 9 Dec 2026 "只有办公室看"). */
+export interface PhoneKind { id: string; code: string | null; category: string; name: string; needsCheckTarget: boolean; needsFreeText: boolean; asksOutsource: boolean; withHelper: boolean }
+/** The kinds a technician names on the phone, as SQL on alias `tt`: active, not Pass key (its jobs come from the bookings
+ *  and the office's Pass key form) and not one only a contractor does (Pest control: he hands it to the office). */
+const PHONE_KIND_SQL = "tt.active = 1 AND COALESCE(tt.code, '') <> 'pass_key' AND tt.direct_outsource = 0";
+const phoneKindOf = (r: any): PhoneKind => ({ id: r.id, code: r.code ?? null, category: r.category, name: r.name, needsCheckTarget: !!r.needs_check_target,
+  needsFreeText: !!r.needs_free_text, asksOutsource: !!r.asks_outsource, withHelper: !!r.with_helper });
+export async function phoneKinds(env: Env): Promise<PhoneKind[]> {
+  return (await all<any>(env, `SELECT tt.* FROM maintenance_task_types tt WHERE ${PHONE_KIND_SQL} ORDER BY tt.sort_order, tt.name`)).map(phoneKindOf);
+}
+/** One kind a technician may name on the phone, or null. */
+export async function phoneKind(env: Env, id: unknown): Promise<PhoneKind | null> {
+  if (typeof id !== 'string' || !id) return null;
+  const r = await one<any>(env, `SELECT tt.* FROM maintenance_task_types tt WHERE tt.id = ? AND ${PHONE_KIND_SQL}`, id);
+  return r ? phoneKindOf(r) : null;
+}
+/** The flags of the kind a job has (any kind, retired ones too), or null for a job with none. */
+export async function kindFlags(env: Env, taskTypeId: string | null | undefined): Promise<PhoneKind | null> {
+  if (!taskTypeId) return null;
+  const r = await one<any>(env, 'SELECT tt.* FROM maintenance_task_types tt WHERE tt.id = ?', taskTypeId);
+  return r ? phoneKindOf(r) : null;
+}
+/** The kind a technician's check is when a job without one ends in Need outsource: what he did was check it. */
+export const CHECK_ITEM_CODE = 'check_item';
 
 /** A contractor job (stage 4 of the task flow, chew 10 Dec 2026): what we pay the contractor (contractor_amount), the quote
  *  (what goes on the unit's costs, which may be more) and who pays are set by management only, or by whoever is given

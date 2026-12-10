@@ -121,10 +121,13 @@ export async function repairNotice(env: Env, id: string, event: RepairEvent, by:
     case 'reported':
       await notifyUsers(env, 'ops', { ...base, kind: 'maintenance.reported', title: `${urgent} reported: ${m.unit}`, body: m.title, dedupeKey: `repair-reported-${id}` });
       break;
-    // Damage reported from a clean (0462): the office decides whether it becomes a job (Maintenance > Waiting for office).
-    case 'waiting_office':
-      await notifyUsers(env, 'ops', { ...base, kind: 'maintenance.reported', title: `Damage report waiting for the office: ${m.unit}`, body: m.title, dedupeKey: `repair-office-${id}` });
+    // A report waiting for the office (Maintenance > Waiting for office), `detail` its reason: damage reported from a clean
+    // (0462), a technician's check that needs a contractor, or a problem a technician handed over (0465).
+    case 'waiting_office': {
+      const title = detail === 'need_outsource' ? `Needs a contractor: ${m.unit}` : detail === 'hand_over' ? `Handed to the office: ${m.unit}` : `Damage report waiting for the office: ${m.unit}`;
+      await notifyUsers(env, 'ops', { ...base, kind: 'maintenance.reported', title, body: m.title, dedupeKey: `repair-office-${id}` });
       break;
+    }
     case 'assigned': {
       // A job held for the owner (or its parts) is not in the technician's app yet, so they are not told about it yet.
       const shown = await one(env, `SELECT 1 AS x FROM maintenance_issues m WHERE m.id = ? AND ${fieldVisibleSql(await hasJobType(env).catch(() => false))}`, id).catch(() => ({ x: 1 }));
