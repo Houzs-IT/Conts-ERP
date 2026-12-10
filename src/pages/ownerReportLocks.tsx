@@ -88,10 +88,12 @@ export function useReportLocks(o: { month: string; may?: LockMay; rows: ReportRo
   };
   // The locks cover every unit the month's statements list, and the report leaves out a unit with no contract for the
   // month (owner-report.ts), so a whole column can lock or unlock units the table does not show: they are counted apart.
-  const onReport = (id: string) => o.rows.some(r => r.unitId === id);
+  // A row may stand for two listings of one unit (unitIds, src/lib/listingFold.ts): either listing is on the report.
+  const rowOf = (id: string) => o.rows.find(r => r.unitId === id || !!r.unitIds?.includes(id));
+  const onReport = (id: string) => !!rowOf(id);
   const names = (ids: string[]) => {
     const off = ids.filter(id => !onReport(id)).length;
-    return listed([...ids.filter(onReport).map(id => o.rows.find(r => r.unitId === id)!.code), ...(off ? [`${plural(off, 'unit')} not on this report`] : [])], 7);
+    return listed([...new Set(ids.filter(onReport).map(id => rowOf(id)!.code)), ...(off ? [`${plural(off, 'unit')} not on this report`] : [])], 7);
   };
   const offReport = (ids: string[]) => {
     const n = ids.filter(id => !onReport(id)).length;
@@ -129,13 +131,13 @@ export function useReportLocks(o: { month: string; may?: LockMay; rows: ReportRo
       if (was) {
         mark(r.unitId, stage, null);
         try {
-          const res = await api.post<{ unlocked: string[]; notLocked: string[]; regenerate: string[] }>('/owner-close/unlock', { month: o.month, stage, unitIds: [r.unitId] });
+          const res = await api.post<{ unlocked: string[]; notLocked: string[]; regenerate: string[] }>('/owner-close/unlock', { month: o.month, stage, unitIds: r.unitIds ?? [r.unitId] });
           if (res.regenerate?.length) toast({ tone: 'warning', title: `${r.code} ${name} unlocked.`, body: stale(res.regenerate) });
         } catch (err) { mark(r.unitId, stage, was); notifyFailure(err); }
       } else {
         mark(r.unitId, stage, { by: 'You', at: new Date().toISOString() });
         try {
-          const res = await api.post<{ locked: string[]; already: string[]; notLockable: string[]; final: string[]; notReady: { unitId: string; reason: string }[] }>('/owner-close/lock', { month: o.month, stage, unitIds: [r.unitId] });
+          const res = await api.post<{ locked: string[]; already: string[]; notLockable: string[]; final: string[]; notReady: { unitId: string; reason: string }[] }>('/owner-close/lock', { month: o.month, stage, unitIds: r.unitIds ?? [r.unitId] });
           if (!res.locked.length && !res.already.length) {
             mark(r.unitId, stage, null);
             toast({ tone: 'warning', title: `${r.code} ${name} was not locked.`,
@@ -166,7 +168,7 @@ export function useReportLocks(o: { month: string; may?: LockMay; rows: ReportRo
       } else {
         const res = await api.post<{ unlocked: string[]; refused: { unitId: string; label: string; problem: string }[]; regenerate?: string[] }>('/owner-close/unlock', { month: o.month, stage, unitIds: 'all' });
         // The units left locked by name: the report's code, or the name the statement uses for one not on the report.
-        const kept = listed(res.refused.map(x => o.rows.find(r => r.unitId === x.unitId)?.code ?? x.label), 7);
+        const kept = listed([...new Set(res.refused.map(x => rowOf(x.unitId)?.code ?? x.label))], 7);
         toast({ tone: res.refused.length ? 'warning' : 'success',
           title: res.unlocked.length ? `${name}: ${plural(res.unlocked.length, 'unit')} unlocked.` : res.refused.length ? `${name}: nothing unlocked.` : `${name}: nothing to unlock.`,
           body: [offReport(res.unlocked), res.refused.length ? `Still locked, their owner's statement is final: ${kept}. Unlock the final first.` : '', stale(res.regenerate)]

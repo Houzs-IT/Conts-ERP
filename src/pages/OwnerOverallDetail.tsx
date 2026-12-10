@@ -22,7 +22,13 @@ export interface ReportRow extends OverallFigures {
   /** The categories that list the unit, who locked each and when, its Airbnb reservations still to confirm (Revenue
    *  waits for them) and what is in each amount (Unit report locks). */
   steps?: Stage[]; locks?: Partial<Record<Stage, { by: string; at: string }>>; toConfirm?: number; hints?: Partial<Record<Stage, string>>;
+  /** One unit under two listings shown as one row (src/lib/listingFold.ts): every listing's unit and code, main first.
+   *  A lock on the row locks them all. Absent on a row of one listing. */
+  unitIds?: string[]; listings?: string[];
 }
+
+/** "2 listings" on a row that stands for two listings of one unit, beside its building; empty on a row of one. */
+export const listingsNote = (r: Pick<ReportRow, 'listings'>): string => ((r.listings?.length ?? 0) > 1 ? `${r.listings!.length} listings` : '');
 
 export const LEVELS: { key: `${Level}`; label: string }[] = [
   { key: '1', label: 'L1 Breakdown' }, { key: '2', label: 'L2 Full detail' },
@@ -178,6 +184,7 @@ export function OwnerOverallDetail({ row, all, level, onLevel, onClose, onStep, 
             <div className="text-caption font-semibold uppercase tracking-[0.09em] text-muted-ink">{GROUP_NAME[r.group]}{r.contractCode && ` · ${r.contractCode}`}</div>
             <h2 id="owner-overall-unit" className="text-title font-semibold truncate">{r.code}</h2>
             <div className="text-meta text-muted-ink truncate">{buildingName(r.building)} · {personName(r.ownerName)}</div>
+            {listingsNote(r) && <div className="text-meta text-muted-ink truncate" title={r.listings!.join(', ')}>One unit, {listingsNote(r)}: {r.listings!.join(', ')}</div>}
             <div className="mt-1.5"><StatusBadge size="sm" tone={st.tone} label={st.label} /></div>
           </div>
           <CloseButton onClick={onClose} />

@@ -12,6 +12,7 @@ import { unconfirmedRevenue } from '../../_lib/lockReadiness';
 import { lockMay } from '../../_lib/lockPowers';
 import { can } from '../../_lib/access';
 import { PLACEHOLDER_OWNER } from '../../_lib/hostplatformImport';
+import { foldListings } from '../../../src/lib/listingFold';
 import {
   LOCK_FROM, STAGES, finalWaiting, waitingText, cleaningChecks, utilitiesChecks, o2Checks, notReadyText, monthLabel, lockMonthProblem, type FinalUnit, type Stage,
 } from '../../_lib/stageLocks';
@@ -54,7 +55,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
 
   const q: Query = (sql, ...args) => all(env, sql, ...args);
   const lockable = month >= LOCK_FROM;
-  const [settings, loaded, types, late, statements, revenue, nonRental, rentOut] = await Promise.all([
+  const [settings, loaded, types, late, statements, revenue, nonRental, rentOut, listings] = await Promise.all([
     statementSettings(q), loadInputs(q, `${month}-01`, monthEndExclusive(month)), contractTypes(env),
     // The company's share of late changes to an earlier, locked month that counts this month (part 2b, choice A).
     companyLateFor(env, null, month, month),
@@ -62,7 +63,10 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     // Revenue waits while the month's Airbnb reservations are still to confirm (Unit report locks, spec goal 4).
     lockable ? unconfirmedRevenue(env, month) : Promise.resolve({ byUnit: new Map<string, number>(), files: 0 }),
     nonRentalUnits(env), rentOutIncome(env, [month]),
+    // A unit's second listing (A-47-12 (2)): its row is folded into its main listing's (src/lib/listingFold.ts).
+    all<{ id: string; parent_unit_id: string }>(env, 'SELECT id, parent_unit_id FROM units WHERE parent_unit_id IS NOT NULL'),
   ]);
+  const parentOf = new Map(listings.map(l => [l.id, l.parent_unit_id]));
   const inputs = await withYearToDate(q, loaded, month, settings);
   const dated = computeMonth(month, inputs, settings, 'dated');
   // From October 2026 the report shows O2 as the owner's statement takes it, the set the O2 lock keeps (builder check
@@ -115,14 +119,16 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const trading = new Map(leased.length
     ? computeMonth(month, { ...inputs, units: leased.map(asTrading), adjustments: [] }, settings, 'dated').map(t => [t.unitId, t])
     : []);
+  const figuresOf = (m: UnitMonth) => (isTraded(m.terms.model) ? trading.get(m.unitId) ?? m : m);
+  // A rent to rent earns the contract's rent-out amount from its tenant as well as any stays (owner, 19 Nov 2026).
+  const rentInOf = (m: UnitMonth) => (m.terms.model === 'master_lease' ? rentOut.get(`${m.unitId}|${month}`) ?? 0 : 0);
+  const active = (m: UnitMonth) => hasActivity(figuresOf(m)) || !!rentInOf(m) || m.adjustmentIds.length > 0 || late.has(`${m.unitId}|${month}`);
+  // A main listing is on the report whenever its second listing is, so the two show as one row (listingFold.ts).
+  const leadOfListed = new Set(months.filter(m => parentOf.has(m.unitId) && active(m)).map(m => parentOf.get(m.unitId)!));
 
   const rows = months.flatMap(m => {
-    const traded = isTraded(m.terms.model);
-    const f = traded ? trading.get(m.unitId) ?? m : m;
-    // A rent to rent earns the contract's rent-out amount from its tenant as well as any stays (owner, 19 Nov 2026).
-    const rentIn = m.terms.model === 'master_lease' ? rentOut.get(`${m.unitId}|${month}`) ?? 0 : 0;
-    const lateOf = late.get(`${m.unitId}|${month}`);
-    if (!hasActivity(f) && !rentIn && !m.adjustmentIds.length && !lateOf) return [];
+    if (!active(m) && !leadOfListed.has(m.unitId)) return [];
+    const f = figuresOf(m), rentIn = rentInOf(m), lateOf = late.get(`${m.unitId}|${month}`);
     const u = unitOf.get(m.unitId)!;
     // A showroom or warehouse is the company's own use: listed on its own, as Own use (reportGroupOf).
     const { group, code } = reportGroupOf(types, u, m, month, nonRental);
@@ -135,7 +141,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       code: unitCode(u.property_name, u.unit_number), building: u.property_name, ownerName: u.owner_name,
       group, contractCode: code,
       // No contract: the company's part is not claimed until the contract is added, so it reads 0 (the owner's for now).
-      contract: share || none ? 'PS' : 'LT', revenue: f.gross + rentIn,
+      contract: share || none ? 'PS' as const : 'LT' as const, revenue: f.gross + rentIn,
       cleaning: sum(c => c.startsWith('cleaning')), utilities: sum(c => UTILITIES.has(c)),
       electricity: sum(c => c === 'electricity'), water: sum(c => c === 'water'), internet: sum(c => c === 'internet'), sewerage: sum(c => c === 'sewerage'),
       additional: sum(c => c === 'additional'), misc: sum(c => c === 'misc'),
@@ -165,6 +171,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       items: reportItems(f, m, rentIn, settings.miscMonthly),
     }];
   });
+  // One unit under two listings is one row: its occupancy and owner payout are the unit's (chew, 10 Dec 2026).
+  const shown = foldListings(rows, parentOf);
   const ids = JSON.stringify(statements.map(s => s.id));
   const [finals, payouts] = statements.length ? await Promise.all([
     all<{ entity_id: string; actor_label: string; occurred_at: string }>(env, `SELECT DISTINCT ON (entity_id) entity_id, actor_label, occurred_at FROM audit_log
@@ -177,7 +185,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const unknownOwner = new Set(inputs.units.filter(u => u.owner_name.toLowerCase() === PLACEHOLDER_OWNER.toLowerCase()).map(u => u.owner_id));
   const withStatement = new Set(months.filter(m => hasActivity(m) && !unknownOwner.has(m.ownerId)).map(m => m.ownerId));
   const owners: Record<string, OwnerFinal> = {};
-  for (const ownerId of new Set(rows.map(r => r.ownerId))) {
+  for (const ownerId of new Set(shown.map(r => r.ownerId))) {
     const st = statements.find(s => s.owner_id === ownerId);
     const units = ready.get(ownerId) ?? [];
     const open = lockable ? finalWaiting(units) : [];
@@ -193,7 +201,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     };
   }
   return json({
-    generatedAt: nowIso(), month, rows, owners, lockFrom: LOCK_FROM,
+    generatedAt: nowIso(), month, rows: shown, owners, lockFrom: LOCK_FROM,
     // Why the month cannot be locked (a month not yet ended, or before the locks start): the screen shows no locks then.
     lockProblem: lockMonthProblem(month, todayMyt()),
     // The Whole column row: per category how many of the units it lists are locked; and the month's Airbnb files.
