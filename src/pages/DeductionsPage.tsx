@@ -18,7 +18,7 @@ import { statusOf, statusLabel } from '../lib/status';
 import { useUrlState, SearchBox, MonthStepper, shiftMonth } from './finance/listKit';
 import { DeductionPanel, type DeductionType } from './units/DeductionPanel';
 
-/** Units > Deductions (PLAN-deduction-panel.md): the owner workbook's misc deductions sheet for one month. Additional
+/** Unit report > Deductions (PLAN-deduction-panel.md): the owner workbook's misc deductions sheet for one month. Additional
  *  deductions (owner-paid costs before the operator's share) and owner adjustments (O2, after it), as the statement
  *  takes them (GET /api/finance/deductions). "Add deduction" opens the side panel. Pill words: src/lib/status.ts. */
 

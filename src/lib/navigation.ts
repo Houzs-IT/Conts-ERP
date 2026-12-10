@@ -180,6 +180,10 @@ export const NAV: NavGroup[] = [
       // Airbnb's payments are confirmed here before the month's Revenue is locked, so it sits beside Monthly (chew,
       // 13 Nov 2026: take it out of Finance and put it under the Unit report). It keeps its address and permission area.
       { key: 'unitReportAirbnb', label: 'Airbnb reconciliation', path: '/finance/airbnb-reconciliation', area: 'airbnbRecon', phone: false },
+      // The workbook's misc deductions sheet: additional deductions and O2 by month (owner, 4 Nov 2026). Its lock bar
+      // locks Cleaning, Add. ded., Misc and O2, so it sits beside Airbnb reconciliation (chew, 10 Dec 2026: take it out
+      // of Owners and put it there). It keeps its address and permission area.
+      { key: 'deductions', label: 'Deductions', path: '/properties/deductions', area: 'deductions' },
       { key: 'yearlyReport', label: 'Yearly', path: '/reports/yearly', area: 'reports', phone: false },
       { key: 'ygrrReport', label: 'YGRR', path: '/reports/ygrr', area: 'reports', phone: false },
     ] },
@@ -203,8 +207,6 @@ export const NAV: NavGroup[] = [
       { key: 'contracts', label: 'Contracts', path: '/owners/contracts', area: 'contracts' },
       // The bank list the owner payout pickers offer, kept by staff (chew, 2 Dec 2026). Money is not worked on the phone.
       { key: 'ownerBanks', label: 'Banks', path: '/owners/banks', area: 'owners', phone: false },
-      // The workbook's misc deductions sheet: additional deductions and O2 by month (owner, 4 Nov 2026).
-      { key: 'deductions', label: 'Deductions', path: '/properties/deductions', area: 'deductions' },
       // Owner B folded into Owners (owner, 12 Nov 2026): the company showcase and portal access. It keeps Owner B's
       // permission area (Performance), which is what sales staff open. View as owner is on the owner profile.
       { key: 'ownerPortal', label: 'Owner portal and showcase', path: '/owners/portal', area: 'performance' },

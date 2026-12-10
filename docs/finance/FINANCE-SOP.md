@@ -772,7 +772,7 @@
 
 1. 上传 Airbnb 文件，在 **Unit report › Airbnb reconciliation**（这一页从 Finance 搬到 Unit report 的分页，在 Monthly 旁边）确认完 → 用那页上面的锁条 **Lock all** 锁 Revenue，或在 Monthly 一格一格点。
 2. **Finance › Utility bills** 输入或扫描完水电账单 → 用那页的锁条锁 Utilities（锁条有自己的月份，默认上个月，可以前后切换）。
-3. **Owners › Deductions** 加完 Add. ded. 和 O2 → 用那页的锁条锁 Add. ded.、O2；Cleaning 和 Misc 也在这页锁。
+3. **Unit report › Deductions**（2026-12-10 起从 Owners 搬到 Unit report，在 Airbnb reconciliation 旁边；chew：「只移 Deductions」）加完 Add. ded. 和 O2 → 用那页的锁条锁 Add. ded.、O2；Cleaning 和 Misc 也在这页锁。
 4. 回到 **Unit report › Monthly** 看数字：锁了的金额是青色、左边有锁头。一个业主的单位全部锁了，Final 那一格出现 **Make final**，按下去就 final。
 
 两边是同一个锁（「两边是互通的」）：在工作页面锁了，Unit report 马上看到；在 Unit report 锁了，工作页面的锁条也会算进去。
