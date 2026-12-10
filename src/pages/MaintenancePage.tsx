@@ -23,7 +23,8 @@ import { cx } from '../lib/design-tokens';
 import { rm, plural, dateShort, date, monthLabel, buildingName } from '../lib/format';
 import { runEach, skippedNote } from '../lib/bulk';
 import {
-  Segmented, OpsModal, FormRow, INPUT, CloseButton, uploadTo, CATEGORY, stamp, hm, mytDay, type MediaItem, AssigneePicker, useTechnicians, KIND_WORD, PASS_KEY_URGENCY_HINT } from '../components/ops/OpsUi';
+  Segmented, OpsModal, FormRow, INPUT, CloseButton, uploadTo, CATEGORY, stamp, hm, mytDay, type MediaItem, AssigneePicker, useTechnicians, KIND_WORD, PASS_KEY_URGENCY_HINT,
+  windowEndFor, type Technician } from '../components/ops/OpsUi';
 import type { AnyTone } from '../lib/status';
 import { StatusBadge } from '../components/StatusBadge';
 import { Segmented as MetricSegmented } from '../components/Metric';
@@ -40,7 +41,7 @@ import { PORTAL_ENGLISH } from '../lib/portalI18n';
 import type { Me } from '../lib/claims';
 import { HistoryDisclosure, PhoneHistory, RecordHistory } from '../components/RecordHistory';
 import { passKeyStatus, passKeyDay, type PassKeyStatus, type PassKeyDay } from '../lib/passKeyStatus';
-import { typeOf, isUrgent, needsSupport, awaitingOwner, isOffDayPassKey as offDayPassKey, openOrder, waitingFor, onOfficeTab, type JobType, type WaitingReason } from '../lib/maintenanceOrder';
+import { typeOf, isUrgent, needsSupport, awaitingOwner, isOffDayPassKey as offDayPassKey, openOrder, waitingFor, onOfficeTab, isContractorJob, type JobType, type WaitingReason } from '../lib/maintenanceOrder';
 
 /* ---------- the API's shape (functions/api/maintenance/issues.ts) ---------- */
 
@@ -105,9 +106,9 @@ const PASS_KEY_STATUS: Record<PassKeyStatus, { label: string; tone: AnyTone }> =
 /** Why a job waits for the office, on screen (Waiting for office, step 3 of the task flow). */
 const WAITING: Record<WaitingReason, { label: string; body: (i: Issue) => string }> = {
   damage_report: { label: 'Damage report', body: i => `Reported from a clean${i.reporter ? ` by ${i.reporter}` : ''}. Make it a job for a technician or a contractor, or close it if nothing needs doing.` },
-  need_outsource: { label: 'Needs a contractor', body: () => 'A technician checked it: it needs a contractor. Name one under Assigned to, make it a job, or close it if nothing needs doing.' },
+  need_outsource: { label: 'Needs a contractor', body: () => 'A technician checked it: it needs a contractor. Arrange one below, make it a job, or close it if nothing needs doing.' },
   hand_over: { label: 'Handed to the office', body: () => 'A technician found it and handed it to the office. Make it a job, or close it if nothing needs doing.' },
-  contractor: { label: 'Needs a contractor', body: () => 'Only a contractor does this job, and none is named yet. Pick one under Assigned to: until then it waits here, and the technicians do not see it.' },
+  contractor: { label: 'Needs a contractor', body: () => 'Only a contractor does this job, and none is named yet. Arrange one below: until then it waits here, and the technicians do not see it.' },
 };
 function statusOf(i: Issue): { label: string; tone: AnyTone } {
   if (typeOf(i) === 'pass_key') return PASS_KEY_STATUS[passKeyStatus({ state: i.state, assigneeName: i.vendorName, dueOn: i.dueOn ?? null, supportRequestedAt: i.supportRequestedAt ?? null }, mytDay(0))];
@@ -543,6 +544,18 @@ function IssueDetail({ issue: i, billing, money, skus, onClose, onChanged }: { i
   const [completeOpen, setCompleteOpen] = useState(false);
   const [exchange, setExchange] = useState(false);
   const [makingJob, setMakingJob] = useState(false);
+  // The fields start from the job and follow it when it changes under them (Arrange a contractor, the items, someone
+  // else), so a later Save never sends back an old figure. Adjusted while rendering, so nothing shows the old one.
+  const [seen, setSeen] = useState(i);
+  if (seen !== i) {
+    setSeen(i);
+    if (i.vendorName !== seen.vendorName) setAssignee(i.vendorName ?? '');
+    if (i.skuId !== seen.skuId) setItem(i.skuId ?? 'other');
+    if (i.quotedAmount !== seen.quotedAmount) setQuoteSen(i.quotedAmount);
+    if (i.billingDate !== seen.billingDate) setBillingDate(i.billingDate ?? '');
+    if (i.chargeTo !== seen.chargeTo) setPayer(i.chargeTo);
+    if (i.contractorAmount !== seen.contractorAmount) setOwedSen(i.contractorAmount);
+  }
   const done = i.state === 'resolved';
   // Waiting for office (0462): a report is made a job or closed first; a contractor-only job waits for its contractor.
   const why = waitingFor(i);
@@ -559,7 +572,13 @@ function IssueDetail({ issue: i, billing, money, skus, onClose, onChanged }: { i
   const isPassKey = typeOf(i) === 'pass_key';
   const { user } = useSession();
   const canDeletePassKey = isPassKey && !done && !!user && !FIELD_ROLES.includes(user.role) && user.role !== 'owner';
-  const doneWhy = awaitingOwner(i) ? "Waiting for the owner's approval." : counts.after === 0 ? 'Add a photo of the fixed job first (Photos, Fixed).' : null;
+  // Arrange a contractor (stage 4 of the task flow): a job waiting for one has its own box in place of Assigned to.
+  const arranging = !done && (why === 'contractor' || why === 'need_outsource');
+  // On a contractor job, what we pay the contractor, the quote and who pays are management's (maintenanceOutsource).
+  const mayPrice = mayWork(user, 'maintenanceOutsource');
+  const priceLocked = isContractorJob(i) && !mayPrice;
+  const doneWhy = priceLocked ? 'Only management marks a contractor job done: it sets the final amount and who pays.'
+    : awaitingOwner(i) ? "Waiting for the owner's approval." : counts.after === 0 ? 'Add a photo of the fixed job first (Photos, Fixed).' : null;
 
   const refresh = useCallback(() => { files.reload(); onChanged(); }, [files, onChanged]);
   // Inside its own box a file shows its date only; an older kind (a claim, invoice or receipt) keeps its name too.
@@ -711,6 +730,7 @@ function IssueDetail({ issue: i, billing, money, skus, onClose, onChanged }: { i
           </div>}
         </div>
       )}
+      {arranging && <ArrangeContractor issue={i} techs={techs} billing={billing} mayPrice={mayPrice} onDone={refresh} />}
       {makingJob && <AddJobForm units={[]} report={{ id: i.id, place: `${buildingName(i.propertyName)} ${unitText(i)}`, title: i.title, category: i.category, urgent: isUrgent(i) }}
         onClose={() => setMakingJob(false)} onDone={() => { setMakingJob(false); toast({ tone: 'success', title: 'Made a job.', body: 'It is under Open now.' }); refresh(); }} />}
 
@@ -739,18 +759,19 @@ function IssueDetail({ issue: i, billing, money, skus, onClose, onChanged }: { i
       {!done && i.jobType && <JobPlan i={i} busy={busy} act={act} />}
       {waitingParts(i) && <div className="rounded-control bg-warning-bg text-warning p-3">The owner approved. The technicians see this job once the parts are ticked as arrived.</div>}
 
-      {!done && (
+      {!done && !arranging && (
         <section className="flex flex-col gap-2">
           <h3 className="m-0 text-copy font-semibold">Assigned to</h3>
-          <div className="max-sm:[&>div>span:last-child>button]:min-h-11"><AssigneePicker value={assignee} onChange={pickAssignee} techs={techs} /></div>
+          <div className="max-sm:[&>div>span:last-child>button]:min-h-11"><AssigneePicker key={i.vendorName ?? ''} value={assignee} onChange={pickAssignee} techs={techs} /></div>
           {isTypedAssignee && <Button size="sm" variant="secondary" className="self-start" disabled={assignee.trim() === (i.vendorName ?? '')} disabledReason="Type a different name."
             loading={busy === 'assign'} onClick={() => assignTo(assignee.trim())}>Save</Button>}
         </section>
       )}
       {!isPassKey && <section className="flex flex-col gap-2 rounded-card border border-solid border-line p-3.5">
         <h3 className="m-0 text-copy font-semibold">Items, cost and profit</h3>
-        <JobMoneyPanel kind="maintenance" jobId={i.id} unitId={i.unitId} catalog={skus} onChanged={onChanged}
-          itemsLocked={done ? 'The job is finished; reopen it to change its items.' : i.ownerApprovedAt && i.chargeTo === 'owner' ? 'The owner approved this quote, so its items stay as they are.' : null}
+        <JobMoneyPanel key={[i.quotedAmount, i.contractorAmount, i.finalAmount, i.chargeTo, i.state].join('|')} kind="maintenance" jobId={i.id} unitId={i.unitId} catalog={skus} onChanged={onChanged}
+          itemsLocked={done ? 'The job is finished; reopen it to change its items.' : priceLocked ? 'Only management changes the items of a contractor job: their total is its quote.'
+            : i.ownerApprovedAt && i.chargeTo === 'owner' ? 'The owner approved this quote, so its items stay as they are.' : null}
           fallback={<>
       {!done && (
           <section className="flex flex-col gap-2">
@@ -767,23 +788,24 @@ function IssueDetail({ issue: i, billing, money, skus, onClose, onChanged }: { i
       </section>}
       {done && i.vendorName && <p className="m-0 text-muted-ink">Done by {i.vendorName}{i.assigneeKind ? ` (${KIND_WORD[i.assigneeKind].toLowerCase()})` : ''}.</p>}
 
-      {isPassKey ? null : money ? (
+      {isPassKey || arranging ? null : money ? (
         <section className="flex flex-col gap-2.5 rounded-card border border-solid border-line p-3.5">
           <h3 className="m-0 text-copy font-semibold">Quote and billing</h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <FormRow label={done ? 'Final amount' : 'Quote, RM'}>
-              {done ? <span className="h-10 flex items-center tabular-nums">{i.finalAmount != null ? rm(i.finalAmount) : '—'}</span>
+              {done || priceLocked ? <span className="h-10 flex items-center tabular-nums">{(done ? i.finalAmount : i.quotedAmount) != null ? rm((done ? i.finalAmount : i.quotedAmount)!) : '—'}</span>
                 : <MoneyInput prefix className={INPUT} valueSen={quoteSen} onChangeSen={setQuoteSen} aria-label="Quote in RM" />}
             </FormRow>
             {billing && <FormRow label="Billing date" hint="The cost goes on the unit in this month.">
               <DateField aria-label="Billing date" className={INPUT} value={billingDate} onChange={setBillingDate} />
             </FormRow>}
-            {done || !i.unitId
+            {done || !i.unitId || priceLocked
               ? <FormRow label="Who pays"><span className="h-10 flex items-center">{PAYER[i.chargeTo]}</span></FormRow>
               : <ChoiceChips<ChargeTo> label="Who pays" value={payer} onChange={setPayer}
                   options={(['owner', 'the_conts', 'guest_deposit'] as ChargeTo[]).concat(i.chargeTo === 'warranty' ? ['warranty'] : []).map(p => ({ value: p, label: PAYER[p] }))} />}
           </div>
-          {(!done || billing) && <Button size="sm" variant="secondary" className="self-start" disabled={!Object.keys(billingDelta).length} disabledReason="Change something first."
+          {priceLocked && <span className="text-meta text-muted-ink">Only management sets the contractor's price, the quote and who pays on a contractor job.</span>}
+          {(billing || (!done && !priceLocked)) && <Button size="sm" variant="secondary" className="self-start" disabled={!Object.keys(billingDelta).length} disabledReason="Change something first."
             loading={busy === 'billing'} onClick={() => void act('billing', () => api.patch(`/maintenance/issues/${i.id}`, billingDelta), 'Saved.',
               done && billingDelta.billingDate ? 'The cost on the unit moved to the new billing date.' : undefined)}>Save</Button>}
 
@@ -809,11 +831,11 @@ function IssueDetail({ issue: i, billing, money, skus, onClose, onChanged }: { i
               ) : <span className="text-meta text-muted-ink">{PAYER[i.chargeTo]} pays: nothing to collect.</span>}
               <div className="flex flex-col gap-1.5">
                 <span className="font-medium">Owed to {i.vendorName ?? 'the technician or contractor'}</span>
-                <div className="flex gap-2">
+                {priceLocked ? <span className="tabular-nums">{i.contractorAmount != null ? rm(i.contractorAmount) : '—'}</span> : <div className="flex gap-2">
                   <div className="flex-1 min-w-0"><MoneyInput prefix className={INPUT} valueSen={owedSen} onChangeSen={setOwedSen} aria-label="Amount owed to the technician or contractor in RM" /></div>
                   <Button size="sm" variant="secondary" className="h-10" disabled={owedSen === i.contractorAmount} disabledReason="Change the amount first."
                     loading={busy === 'owed'} onClick={() => void act('owed', () => api.patch(`/maintenance/issues/${i.id}`, { contractorAmount: owedSen }), 'Amount owed saved.')}>Save</Button>
-                </div>
+                </div>}
                 <span className="text-meta text-muted-ink">What their claim says. Attach the claim below so accounts can pay it.</span>
               </div>
               {!!i.staffPurchasesSen && (
@@ -932,7 +954,7 @@ function IssueDetail({ issue: i, billing, money, skus, onClose, onChanged }: { i
             <Button variant="primary" icon={<Icon name="KeyRound" size="sm" />} loading={busy === 'passKeyDone'} disabled={media.length === 0} disabledReason="Add a photo first."
               onClick={() => void passKeyDone()}>Pass key done</Button>
             {media.length === 0 && <span className="text-meta text-muted-ink">Add a photo first.</span>}
-          </section> : !isReport && (!started(i) || money) && <section className="flex flex-col gap-2 pt-4 [border-top:1px_solid_var(--color-line-soft)] max-sm:order-last max-sm:sticky max-sm:bottom-0 max-sm:z-[2] max-sm:-mx-5 max-sm:-mb-5 max-sm:px-5! max-sm:pb-4! max-sm:rounded-none! max-sm:border-x-0! max-sm:border-b-0! max-sm:bg-card max-sm:shadow-[0_-6px_12px_-8px_rgba(0,0,0,0.25)]">
+          </section> : !isReport && !arranging && (!started(i) || money) && <section className="flex flex-col gap-2 pt-4 [border-top:1px_solid_var(--color-line-soft)] max-sm:order-last max-sm:sticky max-sm:bottom-0 max-sm:z-[2] max-sm:-mx-5 max-sm:-mb-5 max-sm:px-5! max-sm:pb-4! max-sm:rounded-none! max-sm:border-x-0! max-sm:border-b-0! max-sm:bg-card max-sm:shadow-[0_-6px_12px_-8px_rgba(0,0,0,0.25)]">
             <div className="grid grid-flow-col auto-cols-fr gap-3">
               {/* One black button, the next step: Start repair until it is under way, then Mark done. */}
               {!started(i) && <Button variant="primary" icon={<Icon name="Play" size="sm" />} loading={busy === 'start'} disabled={awaitingOwner(i)} disabledReason="Waiting for the owner's approval."
@@ -955,6 +977,102 @@ function IssueDetail({ issue: i, billing, money, skus, onClose, onChanged }: { i
       {exchange && <ExchangeModal jobLabel={`${jobLabel(i)} · ${i.title}`} skus={skus.filter(s => s.active)} onClose={() => setExchange(false)}
         onExchange={(s, qty) => { setExchange(false); void act('exchange', () => api.post(`/maintenance/issues/${i.id}/exchange`, { skuId: s.id, qty }), 'Drawn from stock.', `${qty} x ${s.name}.`); }} />}
     </div>
+  );
+}
+
+/** Arrange a contractor (stage 4 of the task flow, chew 10 Dec 2026), on a job waiting for one: anyone in the office
+ *  names the contractor and the visit; management (maintenanceOutsource) also fills what we pay the contractor, the quote
+ *  and who pays. Example: the contractor charges RM 500, the owner's quote is RM 600; the RM 600 goes on the unit's costs
+ *  and the RM 100 between is the company's. One Assign saves it all, and the job leaves Waiting for office, assigned;
+ *  the visit is a repair window on the job. */
+function ArrangeContractor({ issue: i, techs, billing, mayPrice, onDone }: { issue: Issue; techs: Technician[]; billing: boolean; mayPrice: boolean; onDone: () => void }) {
+  const toast = useToast();
+  const [name, setName] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [price, setPrice] = useState<number | null>(i.contractorAmount);
+  const [quote, setQuote] = useState<number | null>(i.quotedAmount);
+  // The quote follows the contractor's price until it is typed: the owner may be charged more.
+  const [ownQuote, setOwnQuote] = useState(i.quotedAmount != null);
+  const [payer, setPayer] = useState<ChargeTo>(i.chargeTo);
+  const [error, setError] = useState<{ name?: string; visit?: string; form?: string }>({});
+  const [busy, setBusy] = useState(false);
+  const more = price != null && quote != null && payer !== 'the_conts' ? quote - price : 0;
+
+  async function assign() {
+    const who = name.trim();
+    const bad = {
+      name: who ? undefined : 'Pick the contractor, or type a new one.',
+      visit: (from || to) && !(from && to) ? 'Give the visit a start and an end, or leave both empty.' : from && to && to <= from ? 'The visit must end after it starts.' : undefined,
+    };
+    if (bad.name || bad.visit) { setError(bad); return; }
+    setBusy(true); setError({});
+    const body: Record<string, unknown> = { assigneeName: who, outsource: true };
+    if (mayPrice) {
+      if (billing && price !== i.contractorAmount) body.contractorAmount = price;
+      if (quote !== i.quotedAmount) body.quotedAmount = quote;
+      if (i.unitId && payer !== i.chargeTo) body.chargeTo = payer;
+    }
+    let state = '';
+    try { ({ state } = await api.patch<{ state: string }>(`/maintenance/issues/${i.id}`, body)); }
+    catch (e) {
+      const fields = e instanceof ApiFailure ? e.fields ?? {} : {};
+      setError({ name: fields.assigneeName, form: fields.assigneeName ? undefined : errorMessage(e, 'Not saved. Try again.') });
+      setBusy(false);
+      return;
+    }
+    const next = state === 'waiting' ? "The quote waits for the owner's approval." : 'It is under Open now.';
+    let toastBody = next, tone: 'success' | 'warning' = 'success';
+    // Assigned first, so a visit that fails is named, not a reason to undo the assignment.
+    if (from && to) {
+      try {
+        const w = await api.post<{ overlaps: unknown[] }>(`/maintenance/issues/${i.id}/windows`, { startsAt: from, endsAt: to });
+        if (w.overlaps.length) { tone = 'warning'; toastBody = `The visit overlaps ${plural(w.overlaps.length, 'reservation')}. Make sure the guest agreed. ${next}`; }
+      } catch (e) {
+        tone = 'warning'; toastBody = `The visit was not saved (${errorMessage(e, 'try again')}). Add it under Repair windows.`;
+      }
+    }
+    toast({ tone, title: `Assigned to ${who}.`, body: toastBody });
+    setBusy(false);
+    onDone();
+  }
+
+  return (
+    <section className="flex flex-col gap-3 rounded-card border border-solid border-line p-3.5">
+      <h3 className="m-0 text-copy font-semibold">Arrange a contractor</h3>
+      <FormRow label="Contractor" error={error.name}>
+        <div className="max-sm:[&>div>span:last-child>button]:min-h-11">
+          <AssigneePicker contractors value={name} techs={techs} onChange={v => { setName(v); setError(x => ({ ...x, name: undefined, form: undefined })); }} />
+        </div>
+      </FormRow>
+      <FormRow label="Visit (optional)" error={error.visit} hint="When the contractor comes, Malaysia time. It is kept under Repair windows.">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <DateTimeField aria-label="Visit from" className={INPUT} value={from}
+            onChange={v => { setFrom(v); if (v && !to) setTo(windowEndFor(v)); setError(x => ({ ...x, visit: undefined })); }} />
+          <DateTimeField aria-label="Visit to" className={INPUT} value={to} min={from || undefined}
+            onChange={v => { setTo(v); setError(x => ({ ...x, visit: undefined })); }} />
+        </div>
+      </FormRow>
+      {mayPrice ? (
+        <>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {billing && <FormRow label="Contractor's price, RM" hint="What we pay the contractor.">
+              <MoneyInput prefix className={INPUT} valueSen={price} onChangeSen={v => { setPrice(v); if (!ownQuote) setQuote(v); }} aria-label="Contractor's price in RM" />
+            </FormRow>}
+            <FormRow label="Quote, RM" hint="What goes on the unit's costs when it is done. It can be more than the contractor's price.">
+              <MoneyInput prefix className={INPUT} valueSen={quote} onChangeSen={v => { setQuote(v); setOwnQuote(true); }} aria-label="Quote in RM" />
+            </FormRow>
+          </div>
+          {more > 0 && <span className="text-meta text-muted-ink">{rm(more)} more than the contractor's price: the difference is the company's.</span>}
+          {i.unitId
+            ? <ChoiceChips<ChargeTo> label="Who pays" value={payer} onChange={setPayer}
+                options={(['owner', 'the_conts', 'guest_deposit'] as ChargeTo[]).concat(i.chargeTo === 'warranty' ? ['warranty'] : []).map(p => ({ value: p, label: PAYER[p] }))} />
+            : <FormRow label="Who pays"><span className="h-10 flex items-center">{PAYER.the_conts}</span></FormRow>}
+        </>
+      ) : <span className="text-meta text-muted-ink">Management fills in the contractor's price, the quote and who pays.</span>}
+      {error.form && <span className="text-meta text-danger" role="alert">{error.form}</span>}
+      <Button variant="primary" className="self-start max-sm:self-stretch max-sm:min-h-11" icon={<Icon name="UserCheck" size="sm" />} loading={busy} onClick={() => void assign()}>Assign</Button>
+    </section>
   );
 }
 

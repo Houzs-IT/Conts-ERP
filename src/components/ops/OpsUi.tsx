@@ -181,26 +181,33 @@ export function useTechnicians(on = true) {
   return r.data?.data ?? [];
 }
 
-export function AssigneePicker({ value, onChange, techs, autoFocus }: { value: string; onChange: (name: string) => void; techs: Technician[]; autoFocus?: boolean }) {
-  const known = techs.some(t => t.name === value);
-  const [typing, setTyping] = useState(!!value && !known && techs.length > 0);
-  const picked = techs.find(t => t.name.toLowerCase() === value.trim().toLowerCase());
+/** A repair window's end once its start is picked: three hours on, the same day (local "YYYY-MM-DDTHH:MM"). */
+export const windowEndFor = (start: string) => `${start.slice(0, 11)}${String(Math.min(23, Number(start.slice(11, 13)) + 3)).padStart(2, '0')}${start.slice(13)}`;
+
+/** `contractors`: only contractors are listed (Arrange a contractor); with none on the list yet, a new one is typed. */
+export function AssigneePicker({ value, onChange, techs, autoFocus, contractors }: { value: string; onChange: (name: string) => void; techs: Technician[]; autoFocus?: boolean; contractors?: boolean }) {
+  const list = contractors ? techs.filter(t => t.kind === 'contractor') : techs;
+  const known = list.some(t => t.name === value);
+  const [typing, setTyping] = useState(!!value && !known && list.length > 0);
+  const typed = typing || (!!contractors && list.length === 0);
+  const picked = list.find(t => t.name.toLowerCase() === value.trim().toLowerCase());
   const kind = picked?.kind ?? (value.trim() ? 'contractor' : null);
   return (
     <div className="flex flex-col gap-1.5 min-w-0">
-      {typing ? (
+      {typed ? (
         <input className={INPUT} value={value} onChange={e => onChange(e.target.value)} placeholder="Contractor or company name" aria-label="New contractor name" maxLength={80} autoFocus={autoFocus} />
       ) : (
-        <SearchSelect label="Technician or contractor" value={known ? value : ''} onChange={onChange} size="md" placeholder="Search technicians and contractors"
-          options={techs.map(t => ({ value: t.name, label: t.name, group: t.kind === 'in_house' ? 'In-house' : 'Contractors' }))} />
+        <SearchSelect label={contractors ? 'Contractor' : 'Technician or contractor'} value={known ? value : ''} onChange={onChange} size="md"
+          placeholder={contractors ? 'Search contractors' : 'Search technicians and contractors'}
+          options={list.map(t => ({ value: t.name, label: t.name, group: t.kind === 'in_house' ? 'In-house' : 'Contractors' }))} />
       )}
       <span className="text-meta text-muted-ink flex gap-1.5 flex-wrap items-center">
-        {kind && <span>{KIND_WORD[kind]}{kind === 'in_house' && picked?.userId ? ', a staff account' : ''}.</span>}
+        {kind && !contractors && <span>{KIND_WORD[kind]}{kind === 'in_house' && picked?.userId ? ', a staff account' : ''}.</span>}
         {kind === 'in_house' && picked && !picked.userId && <span className="text-warning">No app access: they will not see this job on a phone. Give it under HR &gt; Employees.</span>}
         {kind === 'contractor' && value.trim() && <span>No app: tell them about the job yourself.</span>}
-        <button type="button" className="text-accent cursor-pointer font-medium" onClick={() => { setTyping(!typing); onChange(''); }}>
+        {(!contractors || list.length > 0) && <button type="button" className="text-accent cursor-pointer font-medium" onClick={() => { setTyping(!typing); onChange(''); }}>
           {typing ? 'Pick from the list' : 'New contractor'}
-        </button>
+        </button>}
       </span>
     </div>
   );
@@ -263,8 +270,6 @@ export function MaintenanceJobForm({ unit, units, unitId: firstUnitId, building:
       setError(x => ({ ...x, category: undefined, title: undefined }));
     }
   }
-  /** A window's end three hours after its start, the same day, when the start is picked first. */
-  const endFor = (start: string) => `${start.slice(0, 11)}${String(Math.min(23, Number(start.slice(11, 13)) + 3)).padStart(2, '0')}${start.slice(13)}`;
   async function submit() {
     // A damage report may leave the kind empty when the cleaner is not sure: it goes in as Other for the office to sort.
     const kinds = multi ? (cats.length ? cats : ['other']) : f.category ? [f.category] : fromClean ? ['other'] : [];
@@ -405,7 +410,7 @@ export function MaintenanceJobForm({ unit, units, unitId: firstUnitId, building:
         <FormRow label="Repair window (optional)" error={error.window} hint="When the technician may enter, Malaysia time. Leave empty to plan it later.">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <DateTimeField aria-label="Window from" className={INPUT} value={f.from}
-              onChange={v => { set({ from: v, ...(v && !f.to ? { to: endFor(v) } : {}) }); setError(x => ({ ...x, window: undefined })); }} />
+              onChange={v => { set({ from: v, ...(v && !f.to ? { to: windowEndFor(v) } : {}) }); setError(x => ({ ...x, window: undefined })); }} />
             <DateTimeField aria-label="Window to" className={INPUT} value={f.to} min={f.from || undefined}
               onChange={v => { set({ to: v }); setError(x => ({ ...x, window: undefined })); }} />
           </div>

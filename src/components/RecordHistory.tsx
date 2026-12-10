@@ -73,7 +73,7 @@ type Kind = 'money' | 'pct' | 'date' | 'when' | 'state' | 'role' | 'channel' | '
 const FIELD: Record<string, [string, Kind?]> = {
   state: ['Status', 'state'], status: ['Status', 'state'], readiness: ['Readiness', 'state'], reason: ['Reason'],
   checkIn: ['Check-in', 'date'], checkOut: ['Checkout', 'date'], checkInTime: ['Check-in time'], checkOutTime: ['Checkout time'],
-  grossBookingValue: ['Guest total', 'money'], amount: ['Amount', 'money'], finalAmount: ['Final amount', 'money'], quotedAmount: ['Quote', 'money'],
+  grossBookingValue: ['Guest total', 'money'], amount: ['Amount', 'money'], finalAmount: ['Final amount', 'money'], quotedAmount: ['Quote', 'money'], contractorAmount: ['Amount owed', 'money'],
   // vocab-ok: Net Payout to Owner is the owner report's exact wording
   netPayout: ['Net Payout to Owner', 'money'], grossSen: ['Guest total', 'money'], feeSen: ['Service fee', 'money'], managementFee: ['Operator share', 'money'],
   expensesTotal: ['Expenses', 'money'], adjustmentsTotal: ['Owner Adjustments', 'money'],

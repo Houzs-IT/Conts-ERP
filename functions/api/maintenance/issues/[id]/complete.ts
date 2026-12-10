@@ -1,6 +1,6 @@
 import { type Env, one, run, json, fail, audit, nowIso } from '../../../../_lib/db';
 import { requireSession } from '../../../../_lib/auth';
-import { CHARGE_TO, DAY, hasBilling, hasOfficeReason } from '../../../../_lib/maintenance';
+import { CHARGE_TO, DAY, hasBilling, hasOfficeReason, hasJobKind, isContractorJob, mayPriceOutsource } from '../../../../_lib/maintenance';
 import { isPeriodLocked } from '../../../../_lib/expenses';
 import { keptCostProblem } from '../../../../_lib/lockGuards';
 import { releaseRepairBlocks } from '../../../../_lib/repairBlocks';
@@ -11,11 +11,14 @@ import { PASS_KEY_DONE_ONLY } from '../../../../_lib/passKeyJobs';
  *  on sale and raises the expense on the unit with the payer chosen (owner through the statement, the company, the guest's
  *  deposit, a warranty). The expense is dated the billing date (sent, or saved on the job), else today, so the cost lands
  *  in the month it is billed. A month whose owner statement is final takes no new expense: the job is refused, not
- *  half-closed. A job finished before and reopened keeps one expense: it is updated, not doubled. */
+ *  half-closed. A job finished before and reopened keeps one expense: it is updated, not doubled. Closing sets the final
+ *  amount and who pays, so a contractor job is closed by management only (maintenanceOutsource, stage 4 of the task
+ *  flow); any other job by people with Full Operations access. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
-  if (!session.manage) return fail('FORBIDDEN', 'Only people with Full Operations access can close a job.', 403);
+  const mayPrice = mayPriceOutsource(session);
+  if (!session.manage && !mayPrice) return fail('FORBIDDEN', 'Only people with Full Operations access can close a job.', 403);
 
   const id = String(params.id);
   const b = await request.json<any>().catch(() => null);
@@ -27,12 +30,15 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   if (b?.billingDate != null && (typeof b.billingDate !== 'string' || !DAY.test(b.billingDate))) return fail('VALIDATION', 'Pick the billing date.', 422, { billingDate: 'Pick the billing date.' });
   const billing = await hasBilling(env);
 
-  const cur = await one<any>(env, `SELECT id, state, job_type, unit_id, title, blocks_unit, charge_to, owner_approval_required, owner_approved_at${billing ? ', billing_date' : ''}${await hasOfficeReason(env) ? ', office_reason' : ''} FROM maintenance_issues WHERE id = ?`, id);
+  const cur = await one<any>(env, `SELECT id, state, job_type, unit_id, title, blocks_unit, charge_to, owner_approval_required, owner_approved_at, vendor_name, assignee_kind${billing ? ', billing_date' : ''}${await hasOfficeReason(env) ? ', office_reason' : ''}${await hasJobKind(env) ? ', task_type_id' : ''} FROM maintenance_issues WHERE id = ?`, id);
   if (!cur) return fail('NOT_FOUND', 'That job no longer exists.', 404);
   if (cur.job_type === 'pass_key') return fail('CONFLICT', PASS_KEY_DONE_ONLY, 409);
   if (cur.state === 'resolved') return json({ ok: true });
   // A report waiting for the office (0462) is made a job (or closed with no job) first: it has no work to close yet.
   if (cur.office_reason) return fail('CONFLICT', 'This report is waiting for the office. Make it a job, or close it with No job needed.', 409);
+  const contractorJob = await isContractorJob(env, cur);
+  if (contractorJob ? !mayPrice : !session.manage) return fail('FORBIDDEN', contractorJob
+    ? 'Only management marks a contractor job done: it sets the final amount and who pays.' : 'Only people with Full Operations access can close a job.', 403);
   const chargeTo: string = b?.chargeTo ?? cur.charge_to;
   if (!cur.unit_id && chargeTo !== 'the_conts') return fail('VALIDATION', 'A job in the building is paid by The Conts.', 422, { chargeTo: 'A job in the building is paid by The Conts.' });
   if (cur.owner_approval_required && !cur.owner_approved_at && chargeTo === 'owner') return fail('APPROVAL_PENDING', 'The owner has not approved this quote yet.', 409);

@@ -1,5 +1,6 @@
 import { type Env, all, one, run, audit, nowIso } from './db';
 import { type Session, hasColumn } from './auth';
+import { can } from './access';
 import { technicianFor } from './notify';
 
 /** Migration 0144: the technician list (HR > Employees) and each job's link to it. */
@@ -119,6 +120,22 @@ export const hasJobKind = (env: Env) => hasColumn(env, 'maintenance_issues', 'ta
 export const OFFICE_REASONS = ['damage_report', 'need_outsource', 'hand_over'] as const;
 export type OfficeReason = typeof OFFICE_REASONS[number];
 export const hasOfficeReason = (env: Env) => hasColumn(env, 'maintenance_issues', 'office_reason');
+
+/** A contractor job (stage 4 of the task flow, chew 10 Dec 2026): what we pay the contractor (contractor_amount), the quote
+ *  (what goes on the unit's costs, which may be more) and who pays are set by management only, or by whoever is given
+ *  "Contractor jobs: price and who pays" one by one; the rest of the office names the contractor and the visit. */
+export const OUTSOURCE_AREA = 'maintenanceOutsource';
+export const mayPriceOutsource = (session: Parameters<typeof can>[0]): boolean => can(session, OUTSOURCE_AREA, 'edit');
+export const OUTSOURCE_MONEY_ONLY = "Only management sets the contractor's price, the quote and who pays on a contractor job.";
+
+/** Whether a job is a contractor job: a contractor is named, or nobody is and it waits for one (a kind only a contractor
+ *  does, such as Pest control, or a technician's Need outsource). Pass the job as it is, or as a change will leave it.
+ *  The screen keeps the same rule (isContractorJob in src/lib/maintenanceOrder.ts). */
+export async function isContractorJob(env: Env, job: { vendor_name?: string | null; assignee_kind?: string | null; task_type_id?: string | null; office_reason?: string | null }): Promise<boolean> {
+  if (job.vendor_name?.trim()) return job.assignee_kind === 'contractor';
+  if (job.office_reason === 'need_outsource') return true;
+  return !!job.task_type_id && !!(await one(env, 'SELECT 1 AS x FROM maintenance_task_types WHERE id = ? AND direct_outsource = 1', job.task_type_id));
+}
 
 /** A job of a kind sent straight to a contractor (Pest control, 0461), as SQL. */
 const CONTRACTOR_ONLY_SQL = 'EXISTS (SELECT 1 FROM maintenance_task_types tt WHERE tt.id = m.task_type_id AND tt.direct_outsource = 1)';
