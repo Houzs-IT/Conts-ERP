@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 're
 import Icon from './Icon';
 import { cx } from '../lib/design-tokens';
 import { revealInRow } from '../lib/revealInRow';
-import { Select } from './Select';
+import { Select } from './NativeSelect';
 
 export interface TabItem<K extends string> { key: K; label: string; icon?: string }
 
