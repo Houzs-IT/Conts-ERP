@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { o2Label } from './o2Label.ts';
 
 test('the owner report prints only the item', () => {
-  assert.equal(o2Label('Paid by the company, recovered from the owner: SERVICE CHARGE NOV26 (HPV-2611-082)'), 'SERVICE CHARGE NOV26 (HPV-2611-082)');
+  assert.equal(o2Label('Paid by the company, recovered from the owner: SERVICE CHARGE NOV26 (HPV-2611-082)'), 'SERVICE CHARGE NOV26');
+  assert.equal(o2Label('Paid by the company, recovered from the owner: SERVICE CHARGE AND SINKING FUND NOV26 - CONTINEW B3-1 (TC-HPV-2611-5)'), 'SERVICE CHARGE AND SINKING FUND NOV26 - CONTINEW B3-1');
   assert.equal(o2Label('Water Oct 2026 (PERBADANAN PENGURUSAN RESIDENSI SKYLINE), paid by the owner'), 'Water Oct 2026');
   assert.equal(o2Label('Water Oct 2026 (Pantai Berkat Sdn Bhd (The Management of DK Impian)), paid by the owner'), 'Water Oct 2026');
   assert.equal(o2Label('Internet Nov 2026 (Unifi (TM Technology Services Sdn Bhd)): the owner\'s own part'), 'Internet Nov 2026');
