@@ -8,6 +8,7 @@ import { Button } from '../components/Button';
 import Icon from '../components/Icon';
 import { overallTotals, occupancyLabel, reportWords, stayCalc, movedText, movedCalc, GROUP_NAME, OWNER_BASE_NAME, type OverallFigures, type ReportGroup, type ReportItem, type ReportItems } from '../lib/ownerOverall';
 import type { Stage } from '../lib/lockStages';
+import { listingsNote } from '../lib/listingFold';
 import { StayMoveDialog } from './StayMoveDialog';
 
 /** The overall owner report's unit drawer: L1 breakdown, L2 full detail. Every figure comes from
@@ -26,9 +27,6 @@ export interface ReportRow extends OverallFigures {
    *  A lock on the row locks them all. Absent on a row of one listing. */
   unitIds?: string[]; listings?: string[];
 }
-
-/** "2 listings" on a row that stands for two listings of one unit, beside its building; empty on a row of one. */
-export const listingsNote = (r: Pick<ReportRow, 'listings'>): string => ((r.listings?.length ?? 0) > 1 ? `${r.listings!.length} listings` : '');
 
 export const LEVELS: { key: `${Level}`; label: string }[] = [
   { key: '1', label: 'L1 Breakdown' }, { key: '2', label: 'L2 Full detail' },

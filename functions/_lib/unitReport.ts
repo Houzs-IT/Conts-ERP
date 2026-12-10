@@ -48,6 +48,14 @@ export function reportGroupOf(types: readonly ContractTypeRow[], u: UnitRow, m: 
   return ownUse.has(u.id) && kind.group !== 'NONE' ? { group: 'OWN', code: kind.code } : kind;
 }
 
+/** Each second listing and its main listing (units.parent_unit_id: A-47-12 (2) of A-47-12) when the two have one owner:
+ *  the unit reports show them as one unit (src/lib/listingFold.ts; chew, 10 Dec 2026). */
+export async function secondListings(env: Env, units: readonly { id: string; owner_id: string }[]): Promise<Map<string, string>> {
+  const ownerOf = new Map(units.map(u => [u.id, u.owner_id]));
+  const rows = await all<{ id: string; parent_unit_id: string }>(env, 'SELECT id, parent_unit_id FROM units WHERE parent_unit_id IS NOT NULL');
+  return new Map(rows.filter(r => ownerOf.has(r.id) && ownerOf.get(r.id) === ownerOf.get(r.parent_unit_id)).map(r => [r.id, r.parent_unit_id]));
+}
+
 /** Showroom and warehouse units: not rentals, the company's own use. The Unit report lists them on their own, as OWN
  *  (reportGroupOf; chew, 1 Dec 2026), no longer leaves them out (owner, 19 Nov 2026). */
 export async function nonRentalUnits(env: Env): Promise<Set<string>> {

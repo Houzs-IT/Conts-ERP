@@ -4,7 +4,7 @@ import { todayMyt } from '../../_lib/ops';
 import { loadInputs, withYearToDate, computeMonth, statementSettings, hasActivity, GRR_MONTHLY_FROM, type Query, type UnitMonth } from '../../_lib/ownerStatement';
 import { unitCode } from '../../_lib/ownerReport';
 import { isTenancy } from '../../_lib/revenueModel';
-import { asTrading, isTraded, reportGroupOf, nonRentalUnits, rentOutIncome, reportItems } from '../../_lib/unitReport';
+import { asTrading, isTraded, reportGroupOf, nonRentalUnits, rentOutIncome, reportItems, secondListings } from '../../_lib/unitReport';
 import { contractTypes } from '../../_lib/contractTypes';
 import { monthEndExclusive } from '../../_lib/revenue';
 import { companyLateFor, finalReadiness, monthSteps } from '../../_lib/ownerLocks';
@@ -55,7 +55,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
 
   const q: Query = (sql, ...args) => all(env, sql, ...args);
   const lockable = month >= LOCK_FROM;
-  const [settings, loaded, types, late, statements, revenue, nonRental, rentOut, listings] = await Promise.all([
+  const [settings, loaded, types, late, statements, revenue, nonRental, rentOut] = await Promise.all([
     statementSettings(q), loadInputs(q, `${month}-01`, monthEndExclusive(month)), contractTypes(env),
     // The company's share of late changes to an earlier, locked month that counts this month (part 2b, choice A).
     companyLateFor(env, null, month, month),
@@ -63,10 +63,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     // Revenue waits while the month's Airbnb reservations are still to confirm (Unit report locks, spec goal 4).
     lockable ? unconfirmedRevenue(env, month) : Promise.resolve({ byUnit: new Map<string, number>(), files: 0 }),
     nonRentalUnits(env), rentOutIncome(env, [month]),
-    // A unit's second listing (A-47-12 (2)): its row is folded into its main listing's (src/lib/listingFold.ts).
-    all<{ id: string; parent_unit_id: string }>(env, 'SELECT id, parent_unit_id FROM units WHERE parent_unit_id IS NOT NULL'),
   ]);
-  const parentOf = new Map(listings.map(l => [l.id, l.parent_unit_id]));
   const inputs = await withYearToDate(q, loaded, month, settings);
   const dated = computeMonth(month, inputs, settings, 'dated');
   // From October 2026 the report shows O2 as the owner's statement takes it, the set the O2 lock keeps (builder check
@@ -123,7 +120,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   // A rent to rent earns the contract's rent-out amount from its tenant as well as any stays (owner, 19 Nov 2026).
   const rentInOf = (m: UnitMonth) => (m.terms.model === 'master_lease' ? rentOut.get(`${m.unitId}|${month}`) ?? 0 : 0);
   const active = (m: UnitMonth) => hasActivity(figuresOf(m)) || !!rentInOf(m) || m.adjustmentIds.length > 0 || late.has(`${m.unitId}|${month}`);
-  // A main listing is on the report whenever its second listing is, so the two show as one row (listingFold.ts).
+  // A unit's second listing (A-47-12 (2)) is folded into its main listing's row (src/lib/listingFold.ts), so the main
+  // listing is on the report whenever its second listing is.
+  const parentOf = await secondListings(env, inputs.units);
   const leadOfListed = new Set(months.filter(m => parentOf.has(m.unitId) && active(m)).map(m => parentOf.get(m.unitId)!));
 
   const rows = months.flatMap(m => {
