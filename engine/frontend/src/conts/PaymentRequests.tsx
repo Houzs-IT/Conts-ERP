@@ -50,8 +50,9 @@ const CLAIMS_SHOWN: Record<string, Receipt["status"][]> = {
 /** Finance has taken it on (chew, 20 Nov 2026): a voucher (not cancelled) or an AP invoice is on the request, or a
  *  voucher pays the claim back. "Waiting for payment" lists only what nobody has started; these go under "Voucher
  *  made" until paid. The person who asked still sees it waiting on My claims. */
-/* A balance request is born on its deposit's bill: that bill is not finance starting on it (finance, 10 Dec 2026). */
-const proceeded = (r: Row) => (r.kind === "request" ? (!!r.q.apInvoice && !r.q.parentRequestNo) || r.q.vouchers.some((v) => v.status !== "CANCELLED") : !!r.c.paybackPvId);
+/* A balance request is born on its deposit's bill: that bill is not finance starting on it, an unposted voucher paying
+   the bill is (finance, 10 Dec 2026). */
+const proceeded = (r: Row) => (r.kind === "request" ? (r.q.parentRequestNo ? (r.q.apInvoice?.draftVouchers?.length ?? 0) > 0 : !!r.q.apInvoice) || r.q.vouchers.some((v) => v.status !== "CANCELLED") : !!r.c.paybackPvId);
 /** The engine's status for a "Show" choice: "Voucher made" is part of what is still waiting. */
 const serverStatus = (s: string) => (s === "PROCEEDED" ? "SUBMITTED" : s);
 
@@ -175,6 +176,13 @@ export function PaymentRequests() {
   };
   /* Paid exactly as the forms say: the accounts (and a payee's supplier) are chosen there (chew, 16 Nov 2026). */
   const openVoucher = (rs: Row[]) => { setTicked(new Set()); navigate("/scm/payment-vouchers/new", { state: { claimsPrefill: voucherPrefill(rs) } }); };
+  /* Make voucher on a request paid through its bill (finance, 10 Dec 2026: so a balance is paid from here, like any
+     request): an AP Payment to its supplier, the bill ticked for what the request asks (at most what the bill owes). */
+  const payBill = (x: PaymentRequest) => {
+    const q = new URLSearchParams({ type: "ap", supplier: x.supplierId ?? "", pi: x.apInvoice?.id ?? "" });
+    if (x.status === "SUBMITTED") q.set("amount", String(x.amountSen));
+    navigate(`/scm/payment-vouchers/new?${q.toString()}`);
+  };
   const openBills = (rs: PaymentRequest[]) => { setTicked(new Set()); navigate("/scm/ap-invoices", { state: { fromRequests: billsPrefill(rs) } }); };
   const reject = async (r: PaymentRequest) => {
     const reason = await prompt({ title: `Reject ${r.requestNo}?`, body: `${r.requesterName} asked to pay ${r.payeeName}.`, placeholder: "Why", multiline: true, confirmLabel: "Reject",
@@ -292,8 +300,29 @@ export function PaymentRequests() {
           );
         }
         const x = r.q;
-        /* Paid through its AP invoice: on the Payment voucher page, against the bill. */
-        if (x.apInvoice && OPEN(x)) return <span className="text-xs text-ink-muted">Pay {x.apInvoice.invoiceNumber} on Payment vouchers</span>;
+        /* Paid through its AP invoice: an AP Payment against the bill, opened from here (Make voucher); a bill still in
+           draft is posted first; a voucher already paying it is named. */
+        if (x.apInvoice && OPEN(x)) {
+          const b = x.apInvoice, held = b.draftVouchers ?? [];
+          if (held.length > 0) return (
+            <span className="text-xs text-ink-muted">
+              {held.map((v) => <Link key={v.id} className="underline mr-1" to={`/scm/payment-vouchers/${v.id}`}>{v.pvNumber}</Link>)}
+              pays {b.invoiceNumber}
+            </span>
+          );
+          if (!full || !x.supplierId) return <span className="text-xs text-ink-muted">Pay {b.invoiceNumber} on Payment vouchers</span>;
+          const posted = b.status === "POSTED" || b.status === "PARTIALLY_PAID";
+          return (
+            <span style={actionGrid}>
+              {posted
+                ? <Button className={slotBtn} disabled={act.isPending} onClick={() => payBill(x)}>Make voucher</Button>
+                : <Button className={slotBtn} variant="secondary" title={`${b.invoiceNumber} is not posted yet: post it, then Make voucher`}
+                    onClick={() => navigate(`/scm/ap-invoices?open=${encodeURIComponent(b.id)}`)}>Post the bill</Button>}
+              <span />
+              <span />
+            </span>
+          );
+        }
         const voucher = full && canVoucher(x), bill = edit && canBill(x);
         /* A cancelled voucher does not count (the engine's live()): PRQ-2611-025 kept its cancelled draft and could not be rejected. */
         const rejectable = edit && x.status === "SUBMITTED" && x.vouchers.every((v) => v.status === "CANCELLED") && !x.apInvoice;
