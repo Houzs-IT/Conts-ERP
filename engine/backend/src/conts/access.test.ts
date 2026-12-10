@@ -21,11 +21,16 @@ describe("Conts Invoices area and whose sales documents show", () => {
     for (const scInvoices of ["view", "edit", "full"]) expect(keys({ scInvoices })).toContain("scm.so.view_all");
   });
 
-  it("Sales alone keeps a salesperson to their own orders", () => {
-    for (const scSales of ["view", "edit", "full"]) {
+  it("Sales at view or edit keeps a salesperson to their own orders", () => {
+    for (const scSales of ["view", "edit"]) {
       expect(keys({ scSales })).not.toContain("scm.so.view_all");
       expect(seesEveryOrder(keys({ scSales }))).toBe(false);
     }
+  });
+
+  it("Sales at full sees every salesperson's documents, once", () => {
+    expect(seesEveryOrder(keys({ scSales: "full" }))).toBe(true);
+    expect(keys({ scSales: "full", scInvoices: "full" }).filter((key) => key === "scm.so.view_all")).toHaveLength(1);
   });
 
   it("the Finance Admin's levels see every order and stay read-only on Sales", () => {
