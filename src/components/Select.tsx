@@ -30,7 +30,7 @@ const CONTROL = 'h-9 rounded-control border border-solid border-line bg-card tex
  */
 export function Select({ value, onChange, options, label, showLabel, placeholder, className, disabled, size = 'sm' }: {
   value: string; onChange: (v: string) => void; options: SelectOption[]; label: string;
-  showLabel?: boolean; placeholder?: string; className?: string; disabled?: boolean; size?: 'sm' | 'md';
+  showLabel?: boolean; placeholder?: string; className?: string; disabled?: boolean; size?: 'sm' | 'md' | 'lg';
 }) {
   const id = useId();
   const groups = useMemo(() => {
@@ -43,7 +43,7 @@ export function Select({ value, onChange, options, label, showLabel, placeholder
       <label htmlFor={id} className={showLabel ? 'text-meta font-medium text-muted-ink' : 'absolute w-px h-px overflow-hidden [clip:rect(0_0_0_0)]'}>{label}</label>
       <div className="relative flex items-center min-w-0">
         <select id={id} value={value} disabled={disabled} onChange={e => onChange(e.target.value)}
-          className={cx(CONTROL, 'w-full appearance-none pl-3 pr-8 truncate disabled:cursor-not-allowed disabled:text-faint', size === 'md' && 'h-10')}>
+          className={cx(CONTROL, 'w-full appearance-none pl-3 pr-8 truncate disabled:cursor-not-allowed disabled:text-faint', size === 'md' && 'h-10', size === 'lg' && 'h-11 font-semibold')}>
           {placeholder !== undefined && <option value="">{placeholder}</option>}
           {groups.map(([g, opts]) => g
             ? <optgroup key={g} label={g}>{opts.map(o => <option key={o.value} value={o.value} disabled={o.disabled} style={o.color ? { color: o.color } : undefined}>{o.label}</option>)}</optgroup>
