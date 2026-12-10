@@ -647,7 +647,7 @@ function Mine({ month, onMonthChange, onHandIn, onEdit }: { month: string; onMon
       return note?.now ? note.text : pvs || billLabel(q) || note?.text || '';
     } },
     {
-      key: 'act', label: '', value: () => '', phone: 'hide', noExport: true,
+      key: 'act', label: '', value: () => '', phone: 'action', noExport: true,
       render: q => (canWithdraw(q) ? (
         <Button variant="secondary" size="sm" icon={<Icon name="Undo2" size="sm" />} onClick={e => { e.stopPropagation(); setWithdraw(q); }}>Withdraw</Button>
       ) : canResubmit(q) ? (

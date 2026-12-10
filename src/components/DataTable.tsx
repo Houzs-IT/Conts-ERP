@@ -105,8 +105,9 @@ export interface Column<R> {
   hideable?: boolean;
   /** Header tooltip explaining the figure. */
   title?: string;
-  /** Phone card role: title (bold first line), right (top right, e.g. the amount), badge, meta (default), hide. */
-  phone?: 'title' | 'right' | 'badge' | 'meta' | 'hide';
+  /** Phone card role: title (bold first line), right (top right, e.g. the amount), badge, meta (default), hide, or
+   *  action: the column's own render (a row's button) under the card, so a phone can do what the desk row's button does. */
+  phone?: 'title' | 'right' | 'badge' | 'meta' | 'hide' | 'action';
 }
 
 export interface ServerMode<R> {
@@ -995,6 +996,8 @@ function DefaultCard<R>({ columns, r }: { columns: Column<R>[]; r: R }) {
   const right = columns.find((c, i) => role(c, i) === 'right') ?? columns.find((c, i) => role(c, i) === 'meta' && typeOf(c) === 'money' && c.phone === undefined);
   const badge = columns.find((c, i) => role(c, i) === 'badge');
   const meta = columns.filter((c, i) => role(c, i) === 'meta' && c !== right && !c.noExport).slice(0, 4);
+  const action = columns.find(c => c.phone === 'action');
+  const act = action?.render ? action.render(r) : null;
   return (
     <span className="flex flex-col gap-[3px] min-w-0">
       <span className="flex items-start justify-between gap-2">
@@ -1013,6 +1016,7 @@ function DefaultCard<R>({ columns, r }: { columns: Column<R>[]; r: R }) {
         </span>
       )}
       {badge && <span className="pt-[2px]">{cellFace(badge, r)}</span>}
+      {act != null && act !== false && <span className="pt-2 flex">{act}</span>}
     </span>
   );
 }
