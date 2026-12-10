@@ -35,7 +35,7 @@ const extractAsync = vi.fn(async (_bills: unknown) => ({ bills: [{
 let detailStatus = 'DRAFT';
 
 const ROWS = [
-  { kind: 'API', id: 'api-1', invoiceNumber: '2990-API-2609-001', supplierId: 'sup-h', supplierCode: '405-H001', supplierName: 'HOUZS VENTURE HOLDING SDN BHD', supplierInvoiceRef: 'HVH-0912', description: 'Rent September', invoiceDate: '2026-09-01', dueDate: '2026-09-30', currency: 'MYR', totalSen: 420_000, paidSen: 0, outstandingSen: 420_000, status: 'DRAFT' },
+  { kind: 'API', id: 'api-1', invoiceNumber: '2990-API-2609-001', supplierId: 'sup-h', supplierCode: '405-H001', supplierName: 'HOUZS VENTURE HOLDING SDN BHD', supplierInvoiceRef: 'HVH-0912', description: 'Rent September', invoiceDate: '2026-09-01', dueDate: '2026-09-30', currency: 'MYR', totalSen: 420_000, paidSen: 0, outstandingSen: 420_000, status: 'DRAFT', projects: ['Astrum R-13-03 renovation'], units: ['SKYLINE A-39-01'] },
   { kind: 'PI', id: 'pi-1', invoiceNumber: '2990-PI-2607-005', supplierId: 'sup-t', supplierCode: '400-H004', supplierName: 'HOOKKA INDUSTRIES SDN. BHD.', supplierInvoiceRef: null, description: null, invoiceDate: '2026-06-27', dueDate: '2026-07-27', currency: 'MYR', totalSen: 300_000, paidSen: 100_000, outstandingSen: 200_000, status: 'PARTIALLY_PAID' },
 ];
 
@@ -125,6 +125,13 @@ describe('both kinds on one list', () => {
     expect(screen.getByText('2990-PI-2607-005').closest('a')!.getAttribute('href')).toBe('/scm/purchase-invoices/pi-1');
     expect(screen.getByText('2990-PI-2607-005').closest('tr')!.textContent).toContain('2,000.00');
     expect(screen.getByText('Rent September')).toBeTruthy();
+  });
+
+  test('Project / unit names what each bill is for: the project, then the unit; a purchase invoice shows a dash', () => {
+    draw();
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(expect.arrayContaining([expect.stringMatching(/^Project \/ unit$/i)]));
+    expect(screen.getByText('Astrum R-13-03 renovation, SKYLINE A-39-01')).toBeTruthy();
+    expect(screen.getByText('2990-PI-2607-005').closest('tr')!.textContent).toContain('—');
   });
 
   test('an AP invoice opens in a pop-out OVER the list with its lines and description; Post confirms then calls the post', async () => {

@@ -417,6 +417,7 @@ export const ApInvoices = () => {
     }
   };
 
+  const projectUnit = (r: ApListRow): string => [...(r.projects ?? []), ...(r.units ?? [])].join(', ');
   const apColumns = useMemo<Column<ApListRow>[]>(() => [
     { key: 'kind', label: 'Kind', render: (r) => <span style={{ fontSize: 'var(--fs-11)', fontWeight: 600 }}>{KIND_LABEL[r.kind]}</span>, getValue: (r) => KIND_LABEL[r.kind] },
     {
@@ -438,6 +439,12 @@ export const ApInvoices = () => {
       getValue: (r) => (r.provisional ? 'Quotation' : (r.supplierInvoiceRef ?? '')),
     },
     { key: 'description', label: 'Description', width: '260px', render: (r) => r.description ?? '—', getValue: (r) => r.description ?? '' },
+    {
+      /* Finance (10 Dec 2026): what each bill is for, from its lines: the project, then the unit. */
+      key: 'tags', label: 'Project / unit', width: '180px',
+      render: (r) => (projectUnit(r) || '—'),
+      getValue: (r) => projectUnit(r),
+    },
     { key: 'date', label: 'Date', render: (r) => fmtDateOrDash(r.invoiceDate), getValue: (r) => r.invoiceDate, exportFormat: 'date' },
     { key: 'due', label: 'Due', render: (r) => fmtDateOrDash(r.dueDate), getValue: (r) => r.dueDate, exportFormat: 'date' },
     {
