@@ -8,6 +8,7 @@ import { Button } from '../components/Button';
 import Icon from '../components/Icon';
 import { overallTotals, occupancyLabel, reportWords, stayCalc, movedText, movedCalc, GROUP_NAME, OWNER_BASE_NAME, type OverallFigures, type ReportGroup, type ReportItem, type ReportItems } from '../lib/ownerOverall';
 import type { Stage } from '../lib/lockStages';
+import { listingsNote } from '../lib/listingFold';
 import { StayMoveDialog } from './StayMoveDialog';
 
 /** The overall owner report's unit drawer: L1 breakdown, L2 full detail. Every figure comes from
@@ -22,6 +23,9 @@ export interface ReportRow extends OverallFigures {
   /** The categories that list the unit, who locked each and when, its Airbnb reservations still to confirm (Revenue
    *  waits for them) and what is in each amount (Unit report locks). */
   steps?: Stage[]; locks?: Partial<Record<Stage, { by: string; at: string }>>; toConfirm?: number; hints?: Partial<Record<Stage, string>>;
+  /** One unit under two listings shown as one row (src/lib/listingFold.ts): every listing's unit and code, main first.
+   *  A lock on the row locks them all. Absent on a row of one listing. */
+  unitIds?: string[]; listings?: string[];
 }
 
 export const LEVELS: { key: `${Level}`; label: string }[] = [
@@ -178,6 +182,7 @@ export function OwnerOverallDetail({ row, all, level, onLevel, onClose, onStep, 
             <div className="text-caption font-semibold uppercase tracking-[0.09em] text-muted-ink">{GROUP_NAME[r.group]}{r.contractCode && ` · ${r.contractCode}`}</div>
             <h2 id="owner-overall-unit" className="text-title font-semibold truncate">{r.code}</h2>
             <div className="text-meta text-muted-ink truncate">{buildingName(r.building)} · {personName(r.ownerName)}</div>
+            {listingsNote(r) && <div className="text-meta text-muted-ink truncate" title={r.listings!.join(', ')}>One unit, {listingsNote(r)}: {r.listings!.join(', ')}</div>}
             <div className="mt-1.5"><StatusBadge size="sm" tone={st.tone} label={st.label} /></div>
           </div>
           <CloseButton onClick={onClose} />

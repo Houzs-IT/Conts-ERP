@@ -112,6 +112,12 @@ export interface OverallInput {
   agentPct?: number;
   /** LT: the fixed monthly rent. PS: the monthly guaranteed minimum (GRR), 0 when there is none. */
   ltGrr: number;
+  /** PS, a row standing for one unit's two listings (listingFold.ts): O1 as the statement works it, each listing's share
+   *  rounded on its own and added up, which can be a sen off GP x owner % on the two together. Absent: GP x owner %. */
+  o1Sen?: number;
+  /** A row standing for one unit's two listings: the owner base the statement pays for the two together
+   *  (listingFold.ts foldedOwnerBase). Absent: the higher of O1 and the minimum (PS), or the rent (LT). */
+  ownerBaseSen?: number;
   o2: number;
   /** PS YGRR: the top-up the guarantee tracker pays the owner this month (sen), on top of the owner base; 0 when absent. */
   topUp?: number;
@@ -143,8 +149,8 @@ const roundSen = (x: number): number => Math.sign(x) * Math.round(Number(Math.ab
 export function overallFigures(i: OverallInput): OverallFigures {
   const deductions = i.cleaning + i.utilities + i.additional + i.misc;
   const gp = i.revenue - deductions;
-  const o1 = i.contract !== 'PS' ? 0 : i.operatorRounds ? gp - roundSen((gp * (100 - i.ownerPct)) / 100) : roundSen((gp * i.ownerPct) / 100);
-  const ownerBase = i.contract === 'PS' ? Math.max(o1, i.ltGrr) : i.ltGrr;
+  const o1 = i.contract !== 'PS' ? 0 : i.o1Sen ?? (i.operatorRounds ? gp - roundSen((gp * (100 - i.ownerPct)) / 100) : roundSen((gp * i.ownerPct) / 100));
+  const ownerBase = i.ownerBaseSen ?? (i.contract === 'PS' ? Math.max(o1, i.ltGrr) : i.ltGrr);
   const late = i.late ?? 0, topUp = i.topUp ?? 0;
   const gainLoss = gp - ownerBase - topUp + late;
   const agent = i.contract === 'PS' ? Math.max(0, roundSen((gp * (i.agentPct ?? 0)) / 100)) : 0;

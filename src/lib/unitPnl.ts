@@ -28,16 +28,23 @@ export interface UnitMonthInput {
   recordOnlyElectricity?: number;
   /** The company's share of late changes to an earlier, locked month that counts this month (part 2b). 0 when absent. */
   late?: number;
+  /** A row standing for one unit's two listings: the owner's portion the statement pays for the two together
+   *  (listingFold.ts foldedOwnerBase). Absent: the higher of GP x owner % and the guarantee (PS), or the rent (LT). */
+  ownerBaseSen?: number;
 }
 export type Pnl = Record<LineKey, number>;
 
 /** To the sen, halves away from zero (ownerOverall.ts roundSen). */
 const roundSen = (x: number): number => Math.sign(x) * Math.round(Number(Math.abs(x).toFixed(6)));
 
+const gpOf = (i: UnitMonthInput): number => i.gross - (i.cleaning + i.electricity + i.water + i.internet + i.sewerage + i.other + i.misc);
+/** PS: GP x owner %; LT: 0. */
+export const ownerShareOf = (i: UnitMonthInput): number => (i.contract === 'PS' ? roundSen((gpOf(i) * i.ownerPct) / 100) : 0);
+
 export function pnl(i: UnitMonthInput): Pnl {
-  const gp = i.gross - (i.cleaning + i.electricity + i.water + i.internet + i.sewerage + i.other + i.misc);
+  const gp = gpOf(i);
   // PS: the higher of GP x owner % and the guarantee; LT: the fixed rent.
-  const owner = i.contract === 'PS' ? Math.max(roundSen((gp * i.ownerPct) / 100), i.ltGrr) : i.ltGrr;
+  const owner = i.ownerBaseSen ?? (i.contract === 'PS' ? Math.max(ownerShareOf(i), i.ltGrr) : i.ltGrr);
   return {
     guestPaid: i.guestPaid, fees: i.guestPaid - i.gross, cleaning: i.cleaning, electricity: i.electricity, water: i.water,
     internet: i.internet, sewerage: i.sewerage, other: i.other, misc: i.misc,

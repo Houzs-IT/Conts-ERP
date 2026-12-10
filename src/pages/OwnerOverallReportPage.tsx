@@ -19,6 +19,7 @@ import { count, dateShort, monthLabel, percent, plural, rm, todayMyt, buildingNa
 import { useConfirm } from '../components/ConfirmDialog';
 import { overallFigures, overallTotals, occupancyLabel, reportWords, GROUP_NAME, REPORT_GROUPS, type OverallInput, type OverallTotals, type ReportGroup, type ReportItems } from '../lib/ownerOverall';
 import { GainLoss, LEVELS, OwnerOverallDetail, money, unitStatus, type Level, type ReportRow } from './OwnerOverallDetail';
+import { listingsNote } from '../lib/listingFold';
 import { STAGES, STAGE_LABEL, type Stage } from '../lib/lockStages';
 import { PickBox, useBulkPick } from './bulkPaymentPick';
 import { ColumnButtons, FinalCell, LockCell, LockIcon, STAGE_OF, cellTone, useReportLocks, type CellState, type LockMay, type OwnerFinal } from './ownerReportLocks';
@@ -38,6 +39,8 @@ interface ApiRow extends OverallInput {
   lateItems?: { label: string; amount: number }[];
   /** What is in each amount, for the drawer (chew, 3 Dec 2026). */
   items?: ReportItems;
+  /** One unit under two listings shown as one row (src/lib/listingFold.ts): every listing's unit and code, main first. */
+  unitIds?: string[]; listings?: string[];
 }
 interface Payload {
   month: string; rows: ApiRow[]; generatedAt: string;
@@ -183,9 +186,9 @@ export default function OwnerOverallReportPage() {
     try { localStorage.setItem(LEVEL_KEY, String(l)); } catch { /* private window: the level just isn't remembered */ }
   }, []);
 
-  const all = useMemo<ReportRow[]>(() => (data?.rows ?? []).map(({ unitId, ownerId, code, building, ownerName, group, contractCode, lateItems, items, steps, locks, toConfirm, hints, ...input }) =>
+  const all = useMemo<ReportRow[]>(() => (data?.rows ?? []).map(({ unitId, ownerId, code, building, ownerName, group, contractCode, lateItems, items, steps, locks, toConfirm, hints, unitIds, listings, ...input }) =>
     ({ ...overallFigures(input), lateItems: lateItems ?? [], items: items ?? null, unitId, ownerId, code, building, ownerName, group, contractCode,
-      steps: steps ?? [], locks: locks ?? {}, toConfirm: toConfirm ?? 0, hints: hints ?? {} })), [data]);
+      steps: steps ?? [], locks: locks ?? {}, toConfirm: toConfirm ?? 0, hints: hints ?? {}, unitIds, listings })), [data]);
   const hasLate = all.some(r => r.late !== 0);
   const hasTopUp = all.some(r => r.topUp !== 0);
   const owners = useMemo(() => data?.owners ?? {}, [data]);
@@ -393,7 +396,7 @@ export default function OwnerOverallReportPage() {
                       <span aria-hidden className={cx('h-1.5 w-1.5 shrink-0 rounded-full self-center', st.tone === 'success' ? 'bg-success-line' : st.tone === 'critical' ? 'bg-danger-line' : 'bg-neutral-line')} />
                       {pick.picking && <span aria-hidden className={cx('inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] border border-solid', pick.ticked.has(r.unitId) ? 'border-ink bg-ink text-card' : 'border-line-strong', !pick.ready(r.unitId) && 'opacity-40')}>{pick.ticked.has(r.unitId) && <Icon name="Check" size="sm" />}</span>}
                       <b className="text-copy font-semibold text-ink truncate">{r.code}</b>
-                      <span className="text-meta text-muted-ink truncate">{buildingName(r.building)}</span>
+                      <span className="text-meta text-muted-ink truncate">{buildingName(r.building)}{listingsNote(r) && ` · ${listingsNote(r)}`}</span>
                     </span>
                     <b className="text-copy text-ink tabular-nums whitespace-nowrap">{rm(r.payout)}</b>
                   </span>
@@ -487,9 +490,9 @@ export default function OwnerOverallReportPage() {
                     <span className={cx('flex items-center gap-2 min-w-0 max-sm:max-w-[92px]', pick.picking ? 'sm:max-w-[240px]' : 'sm:max-w-[200px]')}>
                       {pick.picking && <PickBox ids={[r.unitId]} pick={pick} label={`Pay ${r.code}`} />}
                       <span aria-hidden className={cx('h-1.5 w-1.5 shrink-0 rounded-full', st.tone === 'success' ? 'bg-success-line' : st.tone === 'critical' ? 'bg-danger-line' : 'bg-neutral-line')} />
-                      <span className="flex flex-col min-w-0" title={`${r.code} · ${buildingName(r.building)}`}>
+                      <span className="flex flex-col min-w-0" title={[r.code, buildingName(r.building), ...(listingsNote(r) ? [`Listings: ${r.listings!.join(', ')}`] : [])].join(' · ')}>
                         <span className="font-semibold sm:truncate leading-tight">{r.code}</span>
-                        <span className="max-sm:hidden text-meta text-muted-ink truncate leading-tight">{buildingName(r.building)}{r.contractCode ? ` · ${r.contractCode}` : ''}</span>
+                        <span className="max-sm:hidden text-meta text-muted-ink truncate leading-tight">{buildingName(r.building)}{r.contractCode ? ` · ${r.contractCode}` : ''}{listingsNote(r) && ` · ${listingsNote(r)}`}</span>
                         {pick.picking && pick.loaded && pick.problem(r.unitId) && <span className="text-meta text-danger truncate leading-tight" title={pick.problem(r.unitId) ?? undefined}>{pick.problem(r.unitId)}</span>}
                       </span>
                     </span>
