@@ -10,7 +10,9 @@
 --   journal_entry_lines              the debit leg and the 315-0040 credit leg, 61000 -> 57620
 --   journal_entries.total_*_sen      61000 -> 57620
 -- No account, date, department, project or unit moves. The float's balance and the ledger each come out RM 33.80 less
--- spent. Nothing else is touched.
+-- spent. Nothing else is touched. The float balance follows by itself (it is worked out from the claims), and so does
+-- the next top-up (the float amount less that balance). A top-up voucher already approved stays as paid: the float then
+-- holds RM 33.80 more and the next top-up is that much smaller. One not yet approved stops this fix (cancel it first).
 --
 -- Pre-checks: exactly one claim matches (December, checked, Touch 'n Go, RM 610.00, on the 315-0040 float, no payback
 -- voucher, no write-off, no owner recovery); it has exactly one line of RM 610.00; its journal is the one it names, CLM,
@@ -65,6 +67,10 @@ begin
 
   if exists (select 1 from staff_receipts where id = rid and (payback_pv_id is not null or writeoff_je_id is not null)) then
     raise exception '0466: % is paid back or written off; nothing changed', rno;
+  end if;
+  -- A top-up voucher not yet approved was worked out at RM 610.00 for this claim: cancel it and top up again after.
+  if exists (select 1 from staff_receipts r join payment_vouchers v on v.id = r.topup_pv_id where r.id = rid and v.status = 'DRAFT') then
+    raise exception '0466: % is on a top-up voucher not yet approved; cancel that voucher first; nothing changed', rno;
   end if;
   if exists (select 1 from staff_receipt_recoveries where receipt_id = rid) then
     raise exception '0466: % has an owner recovery; nothing changed', rno;
