@@ -41,6 +41,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const rows = await all<any>(env, `
     SELECT m.*, COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit_number, p.id AS building_id, p.name AS property_name, COALESCE(r.full_name, '') AS reporter,
            s.code AS sku_code, s.name AS sku_name, ${kinds ? 'COALESCE(tt.direct_outsource, 0) = 1' : 'FALSE'} AS contractor_only,
+           ${kinds ? 'tt.name' : 'NULL::text'} AS task_type_name,
            COALESCE(dc.photo_count, 0) AS photo_count, COALESCE(dc.document_count, 0) AS document_count,
            COALESCE(ex.expensed, 0) AS expensed, ex.expensed_on,
            (o.user_id IS NOT NULL) AS owner_has_login${outcomes ? `,
@@ -80,7 +81,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       title: r.title, detail: r.detail, state: r.state,
       category: r.category ?? 'other', urgency: r.urgency ?? 'normal',
       jobType: r.job_type ?? (r.urgency === 'urgent' ? 'urgent' : 'normal'), severity: r.severity ?? 'minor', dueOn: r.due_on ?? null,
-      taskTypeId: r.task_type_id ?? null,
+      taskTypeId: r.task_type_id ?? null, taskTypeName: r.task_type_name ?? null,
       // Why it waits for the office (0462; empty when it does not), and whether only a contractor does it (0461).
       officeReason: r.office_reason ?? null, contractorOnly: r.contractor_only === true,
       // Stage 5 (0465): the technician's check this job came from (Need outsource), who helped, who handed it over.

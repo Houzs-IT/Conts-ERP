@@ -32,6 +32,7 @@ import { ChoiceChips } from '../components/ChoiceChips';
 import { PhoneCard, ToolbarSearch } from '../components/ListToolbar';
 import { CatalogPanel, ExchangeModal, type Sku, type SkuPayload, type CatalogInput } from './MaintenanceCatalog';
 import { MaintenanceJobList } from './MaintenanceJobList';
+import { MaintenanceTechnicianPay } from './MaintenanceTechnicianPay';
 import { AddJobForm } from './MaintenanceAddJob';
 import { ServicePrices } from './ServicePrices';
 import { PriceChangePanel } from './units/PriceChangePanel';
@@ -41,6 +42,7 @@ import { PORTAL_ENGLISH } from '../lib/portalI18n';
 import type { Me } from '../lib/claims';
 import { HistoryDisclosure, PhoneHistory, RecordHistory } from '../components/RecordHistory';
 import { passKeyStatus, passKeyDay, type PassKeyStatus, type PassKeyDay } from '../lib/passKeyStatus';
+import { TASK_CATEGORY_LABEL, PASS_KEY_CODE, type TaskCategory } from '../lib/maintenanceTaskTypes';
 import { typeOf, isUrgent, needsSupport, awaitingOwner, isOffDayPassKey as offDayPassKey, openOrder, waitingFor, onOfficeTab, isContractorJob, type JobType, type WaitingReason } from '../lib/maintenanceOrder';
 
 /* ---------- the API's shape (functions/api/maintenance/issues.ts) ---------- */
@@ -60,8 +62,9 @@ interface Issue {
   jobType?: JobType; severity?: 'minor' | 'major'; dueOn?: string | null; needsParts?: boolean; partsArrivedAt?: string | null;
   approvalStatus?: 'needed' | 'approved' | 'not_needed';
   supportRequestedAt?: string | null; supportNote?: string | null; urgentByHand?: boolean;
-  /** Migration 0461: the kind on Maintenance > Job list the job was added as; null for repairs, reports and Pass key. */
-  taskTypeId?: string | null;
+  /** Migration 0461: the kind on Maintenance > Job list the job was added as; null for repairs, reports and Pass key. The
+   *  office can name it later (stage 6: what the technician is paid for). */
+  taskTypeId?: string | null; taskTypeName?: string | null;
   /** Migration 0462: why it waits for the office (a damage report from a clean...); a finished job that still has one was
    *  closed with No job needed. contractorOnly: a kind only a contractor does (Pest control). */
   officeReason?: WaitingReason | null; contractorOnly?: boolean;
@@ -87,8 +90,8 @@ interface Payload { billing?: boolean; jobTypes?: boolean; data: Issue[] }
 interface FirstView extends Payload { partial: true; summary: { open: number; urgent: number; support: number; office?: number; approval: number; passKeys: number; monthCost: number | null } }
 interface FileItem extends MediaItem { stage: 'before' | 'after' | null; uploadedAt: string; byteSize?: number }
 
-type Tab = 'open' | 'pass_key' | 'office' | 'approval' | 'done' | 'history' | 'catalog' | 'rules' | 'profit' | 'job_list';
-type JobTab = Exclude<Tab, 'catalog' | 'rules' | 'profit' | 'job_list'>;
+type Tab = 'open' | 'pass_key' | 'office' | 'approval' | 'done' | 'history' | 'catalog' | 'rules' | 'profit' | 'job_list' | 'tech_pay';
+type JobTab = Exclude<Tab, 'catalog' | 'rules' | 'profit' | 'job_list' | 'tech_pay'>;
 const PAYER: Record<ChargeTo, string> = { owner: 'Owner (sharing)', the_conts: 'Company', guest_deposit: 'Guest (from the deposit)', warranty: 'Warranty' };
 const PAYER_SHORT: Record<ChargeTo, string> = { owner: 'owner pays', the_conts: 'company pays', guest_deposit: 'guest pays', warranty: 'warranty' };
 const SOURCE: Record<string, string> = { guest: 'Guest', cleaner: 'Cleaner', inspection: 'Inspection', staff: 'Office', booking: 'Reservation' };
@@ -162,7 +165,7 @@ export default function MaintenancePage() {
   useEffect(() => {
     const it = issues.find(i => i.id === selected);
     if (it && it.state !== 'resolved' && isOffDayPassKey(it)) { setTab('history'); return; }
-    if (it && tab !== 'history' && tab !== 'catalog' && tab !== 'rules' && tab !== 'profit' && tab !== 'job_list' && tab !== 'pass_key') setTab(it.state === 'resolved' ? 'done' : awaitingOwner(it) ? 'approval' : waitingFor(it) ? 'office' : tab === 'office' && needsSupport(it) ? 'office' : 'open');
+    if (it && tab !== 'history' && tab !== 'catalog' && tab !== 'rules' && tab !== 'profit' && tab !== 'job_list' && tab !== 'tech_pay' && tab !== 'pass_key') setTab(it.state === 'resolved' ? 'done' : awaitingOwner(it) ? 'approval' : waitingFor(it) ? 'office' : tab === 'office' && needsSupport(it) ? 'office' : 'open');
   }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const monthStart = mytDay(0).slice(0, 7);
@@ -253,6 +256,7 @@ export default function MaintenancePage() {
           <Button size="sm" variant="secondary" icon={<Icon name="Users" size="sm" />} onClick={() => navigate('/hr/employees?tab=employee-master')}>Technicians</Button>
           {(data ?? early)?.jobTypes && <Button size="sm" variant={tab === 'rules' ? 'primary' : 'secondary'} icon={<Icon name="ShieldCheck" size="sm" />} onClick={() => setTab(tab === 'rules' ? 'open' : 'rules')}>Approval rules</Button>}
           <Button size="sm" variant={tab === 'job_list' ? 'primary' : 'secondary'} icon={<Icon name="ListChecks" size="sm" />} onClick={() => setTab(tab === 'job_list' ? 'open' : 'job_list')}>Job list</Button>
+          {!FIELD_ROLES.includes(user!.role) && <Button size="sm" variant={tab === 'tech_pay' ? 'primary' : 'secondary'} icon={<Icon name="Wallet" size="sm" />} onClick={() => setTab(tab === 'tech_pay' ? 'open' : 'tech_pay')}>Technician pay</Button>}
           {money && <Button size="sm" variant={tab === 'profit' ? 'primary' : 'secondary'} icon={<Icon name="TrendingUp" size="sm" />} onClick={() => setTab(tab === 'profit' ? 'open' : 'profit')}>Profit by job</Button>}
           {spend && <Button size="sm" variant="secondary" icon={<Icon name="Receipt" size="sm" />} onClick={() => navigate('/operations/maintenance/spend')}>Spend</Button>}
           {SHOW_CATALOG && <Button size="sm" variant={tab === 'catalog' ? 'primary' : 'secondary'} icon={<Icon name="Package" size="sm" />} onClick={() => setTab(tab === 'catalog' ? 'open' : 'catalog')}>Item catalog</Button>}
@@ -261,7 +265,7 @@ export default function MaintenancePage() {
           <Button size="sm" variant="primary" icon={<Icon name="Plus" size="sm" />} onClick={() => setCreating(true)}>Add maintenance job</Button>
         </>} />
 
-      {tab === 'rules' ? <ApprovalRulesPanel /> : tab === 'job_list' ? <MaintenanceJobList /> : tab === 'profit' ? <div className="flex-1 min-h-0 overflow-y-auto"><JobProfitView kind="maintenance" onOpen={id => { setTab('history'); setSelected(id); }} /></div> : tab === 'catalog' ? (
+      {tab === 'rules' ? <ApprovalRulesPanel /> : tab === 'job_list' ? <MaintenanceJobList /> : tab === 'tech_pay' ? <MaintenanceTechnicianPay onOpenJob={id => { setTab('history'); setSelected(id); }} /> : tab === 'profit' ? <div className="flex-1 min-h-0 overflow-y-auto"><JobProfitView kind="maintenance" onOpen={id => { setTab('history'); setSelected(id); }} /></div> : tab === 'catalog' ? (
         <MaintenanceItems fallback={<CatalogPanel skus={sku.data?.data ?? []} loading={sku.loading} canWrite={mayWork(user, 'maintenance')} onCreate={createSku} onUpdate={updateSku} />} onChanged={sku.reload} />
       ) : (
         <SplitPane open={!!sel} onClose={() => setSelected(null)} width={580}
@@ -1191,6 +1195,33 @@ function CompleteModal({ issue, billing, onClose, onDone }: { issue: Issue; bill
   );
 }
 
+/** A job from Maintenance > Job list (stage 6 of the task flow): what the technician is paid for. The office names it for a
+ *  job that has none, most of all one finished before the job list had kinds (chew, 10 Dec 2026: the office picks), or corrects
+ *  it. The same kinds as the phone; the job keeps its title. A contractor's job keeps the one it was added as. */
+function JobKindPick({ i, busy, save }: { i: Issue; busy: boolean; save: (taskTypeId: string) => void }) {
+  const list = useApi<{ ready: boolean; types: { id: string; code: string | null; category: TaskCategory; name: string; active: boolean; directOutsource: boolean }[] }>(
+    i.assigneeKind === 'contractor' ? null : '/maintenance/task-types');
+  if (i.assigneeKind === 'contractor') {
+    return i.taskTypeName ? <span className="text-copy text-muted-ink">From the job list: <b className="text-ink">{i.taskTypeName}</b></span> : null;
+  }
+  const options: SelectOption[] = (list.data?.types ?? [])
+    .filter(k => k.active && k.code !== PASS_KEY_CODE && !k.directOutsource)
+    .map(k => ({ value: k.id, label: k.name, group: TASK_CATEGORY_LABEL[k.category] }));
+  // A kind no longer offered (retired, or one only a contractor does) still shows as the job's own.
+  if (i.taskTypeId && i.taskTypeName && !options.some(o => o.value === i.taskTypeId)) options.push({ value: i.taskTypeId, label: i.taskTypeName, disabled: true });
+  const missing = !i.taskTypeId && !!i.endedAt;
+  // Not a FormRow: its <label> would open the list from a click on the hint.
+  return (
+    <div className="flex flex-col gap-1.5 min-w-0">
+      <SearchSelect label="From the job list" showLabel size="md" value={i.taskTypeId ?? ''} options={options} placeholder="Search the job list"
+        onChange={v => { if (v && v !== i.taskTypeId && !busy) save(v); }} />
+      {missing
+        ? <span className="text-meta text-warning">Finished with no job picked, so the technician is not paid for it yet. Pick what it was.</span>
+        : <span className="text-meta text-muted-ink">What the technician is paid for, at the pay on the job list on the day they finish it.</span>}
+    </div>
+  );
+}
+
 /** The job's plan, saved as it is picked: its type, how serious it is (management's approval rules can look at it), the
  *  due date Normal jobs are worked in, and the parts it waits for. */
 function JobPlan({ i, busy, act }: { i: Issue; busy: string | null; act: (key: string, fn: () => Promise<unknown>, ok: string, body?: string) => Promise<boolean> }) {
@@ -1200,6 +1231,9 @@ function JobPlan({ i, busy, act }: { i: Issue; busy: string | null; act: (key: s
   return (
     <section className="flex flex-col gap-2.5 rounded-card border border-solid border-line p-3.5">
       <h3 className="m-0 text-meta font-bold uppercase tracking-[0.12em] text-ink-2">Job</h3>
+      {!isPassKey && i.taskTypeId !== undefined && <JobKindPick i={i} busy={busy === 'kind'}
+        save={taskTypeId => void act('kind', () => api.put(`/maintenance/issues/${i.id}/kind`, { taskTypeId }), 'Job saved.',
+          i.endedAt ? 'The technician is paid for it in the month they finished it.' : undefined)} />}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <ChoiceChips<JobType> label="Type" value={typeOf(i)} disabled={busy === 'type' || isBookingPassKey}
           options={(Object.keys(JOB_TYPE) as JobType[]).filter(t => !(i.taskTypeId && t === 'pass_key')).map(t => ({ value: t, label: JOB_TYPE[t] }))}
