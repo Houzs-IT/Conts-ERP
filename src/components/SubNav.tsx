@@ -6,7 +6,7 @@ import { useNavCounts } from '../lib/navBadges';
 import { count as countLabel } from '../lib/format';
 import { opensInPlace } from '../lib/linkClick';
 import { revealInRow } from '../lib/revealInRow';
-import { Select } from './Select';
+import { Select } from './NativeSelect';
 
 /**
  * The sub-tabs above a page whose menu entry holds several screens (Unit report, Units, Owners, Settings; owner,
