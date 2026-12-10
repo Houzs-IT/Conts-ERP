@@ -151,11 +151,12 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       toConfirm: revenue.byUnit.get(m.unitId) ?? 0,
       hints: lockable ? hintsFor(m) : {},
       // A long-term let's owner base is the rent its statement pays (by the tenancy's days, as locked); a master lease's, the fixed rent.
-      // A yearly guarantee (PS YGRR) in a month its tracker tops up: the owner's share plus the top-up, as the statement pays it,
-      // so Owner payout (and the bulk payment file) matches the statement (finance, 10 Dec 2026). ASTRUM-R1622 Nov 2026:
-      // share 316.70 + top-up 333.30 = 650.00, less O2 69.53 = 580.47. With no top-up the share stands (O1), so "—".
-      ltGrr: none ? 0 : isTenancy(m.terms.model) ? m.payoutBeforeAdjustments : !share ? f.fixedRent : f.terms.model === 'management_guarantee' ? f.guarantee
-        : f.terms.model === 'management_yearly_guarantee' && m.topUp > 0 ? m.payoutBeforeAdjustments : 0,
+      ltGrr: none ? 0 : isTenancy(m.terms.model) ? m.payoutBeforeAdjustments : !share ? f.fixedRent : f.terms.model === 'management_guarantee' ? f.guarantee : 0,
+      // A yearly guarantee (PS YGRR): the top-up its tracker pays this month, in its own Top-up column, so Owner payout (and
+      // the bulk payment file) is the statement's (finance, 10 Dec 2026). SKYLINE-A3901 Nov 2026: earned Jun to Nov 17,463.33
+      // less received before 14,363.33 = 3,100.00; share 2,174.97, so top-up 925.03 and payout 3,100.00. A pair's lead carries it.
+      topUp: share && f.terms.model === 'management_yearly_guarantee' ? m.topUp : 0,
+      grrTracker: share && m.yearly?.cumulative != null && m.yearly.lastTotal != null ? { earned: m.yearly.cumulative, before: m.yearly.lastTotal, from: m.yearly.yearFrom } : null,
       // A tenancy is let by the month, not by the night, so it stays out of occupancy. The statement's nights leave out
       // owner stays and HostPlatform free stays (both owner_stay), so occupancy matches the misc charge (owner, 4 Nov 2026).
       o2: m.adjustmentsTotal, nights: f.nights, days: f.days,

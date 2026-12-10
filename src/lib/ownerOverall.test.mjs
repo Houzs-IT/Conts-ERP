@@ -152,17 +152,19 @@ test('a one-night piece says night', () => {
   assert.equal(stayCalc([{ amount: 9_000, nights: 1, of: 1 }], money), 'RM 90.00 × 1/1 night');
 });
 
-// finance, 10 Dec 2026: a yearly-GRR unit's Owner payout is what its statement pays, the tracker's top-up included, so the
-// bulk payment file pays it. ASTRUM-R1622 Nov 2026: GP 395.87 at 80%, share 316.70 + top-up 333.30 in LT / GRR = 650.00.
-test('PS YGRR: the top-up in LT / GRR makes Owner payout the statement\'s net payout', () => {
+// finance, 10 Dec 2026: a yearly-GRR unit's Owner payout is what its statement pays, the tracker's top-up included in its own
+// column, so the bulk payment file pays it. ASTRUM-R1622 Nov 2026: GP 395.87 at 80%, share 316.70 + top-up 333.30, O2 -69.53.
+test('PS YGRR: the top-up makes Owner payout the statement\'s net payout, and comes off the operator share', () => {
   const base = { contract: 'PS', revenue: 52_654, cleaning: 13_000, utilities: 67, additional: 0, misc: 0, electricity: 0, water: 67, internet: 0, sewerage: 0,
-    ownerPct: 80, o2: -6_953, nights: 0, days: 30, operatorRounds: true };
-  const none = overallFigures({ ...base, ltGrr: 0 });
+    ownerPct: 80, ltGrr: 0, o2: -6_953, nights: 0, days: 30, operatorRounds: true };
+  const none = overallFigures(base);
+  assert.equal(none.topUp, 0);
   assert.equal(none.payout, 24_717);
-  const topped = overallFigures({ ...base, ltGrr: 65_000 });
-  assert.equal(topped.ownerBase, 65_000);
+  const topped = overallFigures({ ...base, topUp: 33_330 });
+  assert.equal(topped.ownerBase, 31_670);
   assert.equal(topped.payout, 58_047);
-  assert.equal(topped.gainLoss, 39_587 - 65_000);
+  assert.equal(topped.gainLoss, 39_587 - 31_670 - 33_330);
+  assert.equal(overallTotals([none, topped]).topUp, 33_330);
 });
 
 // SKYLINE-D4608 Nov 2026: GP 5,571.50 at 75%. The statement rounds the operator's 25% (1,392.875 → 1,392.88) and pays the
