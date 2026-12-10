@@ -670,6 +670,10 @@ describe('the waiting count on the Payment requests menu', () => {
     sb.tables.payment_vouchers[0].status = 'CANCELLED';
     sb.tables.ap_invoices[0].status = 'CANCELLED';
     expect(await (await get(appFor(sb, OPS), '/finance-waiting')).json()).toEqual({ count: 3, requests: 2, claims: 1 });
+    /* A balance request is born on its deposit's bill (finance, 10 Dec 2026): it still waits until a voucher pays it. */
+    sb.tables.ap_invoices[0].status = 'OPEN';
+    sb.tables.payment_requests.find((r: any) => r.id === 'R3')!.parent_request_id = 'R2';
+    expect(await (await get(appFor(sb, OPS), '/finance-waiting')).json()).toEqual({ count: 3, requests: 2, claims: 1 });
   });
 });
 

@@ -50,7 +50,8 @@ const CLAIMS_SHOWN: Record<string, Receipt["status"][]> = {
 /** Finance has taken it on (chew, 20 Nov 2026): a voucher (not cancelled) or an AP invoice is on the request, or a
  *  voucher pays the claim back. "Waiting for payment" lists only what nobody has started; these go under "Voucher
  *  made" until paid. The person who asked still sees it waiting on My claims. */
-const proceeded = (r: Row) => (r.kind === "request" ? !!r.q.apInvoice || r.q.vouchers.some((v) => v.status !== "CANCELLED") : !!r.c.paybackPvId);
+/* A balance request is born on its deposit's bill: that bill is not finance starting on it (finance, 10 Dec 2026). */
+const proceeded = (r: Row) => (r.kind === "request" ? (!!r.q.apInvoice && !r.q.parentRequestNo) || r.q.vouchers.some((v) => v.status !== "CANCELLED") : !!r.c.paybackPvId);
 /** The engine's status for a "Show" choice: "Voucher made" is part of what is still waiting. */
 const serverStatus = (s: string) => (s === "PROCEEDED" ? "SUBMITTED" : s);
 
