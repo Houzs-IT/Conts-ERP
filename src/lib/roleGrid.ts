@@ -63,6 +63,12 @@ export function lowerBelow(levels: RoleLevels, areaKeys: string[], tier: TierLev
   return next;
 }
 
+export function withoutEdit(levels: RoleLevels, noEditKeys: string[]): RoleLevels {
+  const next = { ...levels };
+  for (const key of noEditKeys) if (next[key] === 'edit') next[key] = 'view';
+  return next;
+}
+
 export function countGrants(levels: RoleLevels, areaKeys: string[]): RoleGrants {
   return {
     granted: areaKeys.filter(key => RANK[levels[key]] > 0).length,
