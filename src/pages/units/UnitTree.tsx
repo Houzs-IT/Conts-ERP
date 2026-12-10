@@ -97,7 +97,8 @@ export default function UnitTree({ buildings, units, selectedId, readiness, canE
   };
 
   return (
-    <Card style={fill ? { height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 } : undefined}>
+    // clip, not hidden: a hidden card is a scroll box of its own, so the building headers could not stick to the page on a phone.
+    <Card style={fill ? { height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 } : { overflow: 'clip' }}>
       <div className="py-[10px] px-3 [border-bottom:1px_solid_var(--color-line)] flex flex-col gap-2 flex-none">
         <div className="relative flex items-center">
           <span className="absolute left-[10px] text-muted-ink flex pointer-events-none"><Icon name="Search" size="sm" /></span>
@@ -120,11 +121,11 @@ export default function UnitTree({ buildings, units, selectedId, readiness, canE
           )}
         </div>
       </div>
-      <div ref={listRef} className={cx('relative overflow-y-auto overscroll-contain [scrollbar-width:thin]', fill ? 'flex-1 min-h-0' : 'max-h-[68vh]')}>
+      <div ref={listRef} className={cx('relative [scrollbar-width:thin]', fill ? 'flex-1 min-h-0 overflow-y-auto overscroll-contain' : 'md:max-h-[68vh] md:overflow-y-auto md:overscroll-contain')}>
         {shownGroups.length === 0 && <div className="p-6 text-center text-copy text-muted-ink">{needle ? 'Nothing matches that search.' : 'No buildings yet.'}</div>}
         {shownGroups.map(([state, list]) => (
           <div key={state}>
-            <div className="sticky top-0 z-[1] py-[8px] px-4 bg-page [border-bottom:1px_solid_var(--color-line-soft)] text-caption font-semibold uppercase tracking-[0.06em] text-muted-ink flex justify-between">
+            <div className="sticky top-0 max-md:-top-4 z-[1] py-[8px] px-4 bg-page [border-bottom:1px_solid_var(--color-line-soft)] text-caption font-semibold uppercase tracking-[0.06em] text-muted-ink flex justify-between">
               <span>{state.toUpperCase()}</span>
               <span className="[font-variant-numeric:tabular-nums]">{list.reduce((s, b) => s + topUnitsOf(b).length, 0)} units</span>
             </div>
