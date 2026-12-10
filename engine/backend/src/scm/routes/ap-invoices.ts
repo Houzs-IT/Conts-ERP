@@ -179,8 +179,52 @@ export const listApInvoicesHandler = async (c: any): Promise<Response> => {
     for (const r of (data ?? []) as Row[]) rows.push(shape('PI', r));
   }
   rows.sort(compareApListRows);
+  const tagged = await withTags(sb, co.companyId, rows);
+  if ('error' in tagged) return c.json({ error: 'load_failed', reason: tagged.error }, 500);
   return c.json({ rows });
 };
+
+/** Each AP invoice's projects and units, from its lines (finance, 10 Dec 2026: a Project / unit column on the list):
+    a project by name, a unit as building and unit, as the ledger names them. A purchase invoice has none. Fills
+    `projects` and `units` on the rows given, in place. */
+async function withTags(sb: ApSupabase, companyId: number, rows: Row[]): Promise<{ ok: true } | { error: string }> {
+  for (const r of rows) { r.projects = []; r.units = []; }
+  const api = rows.filter((r) => r.kind === 'API');
+  if (api.length === 0) return { ok: true };
+  const lines: Array<{ invoice_id: string; project_id: number | null; unit_id: string | null }> = [];
+  for (let i = 0; i < api.length; i += 100) {
+    const { data, error } = await sb.from('ap_invoice_lines').select('invoice_id, project_id, unit_id, line_no').eq('company_id', companyId)
+      .in('invoice_id', api.slice(i, i + 100).map((r) => String(r.id))).order('line_no');
+    if (error) return { error: error.message };
+    lines.push(...(data as typeof lines));
+  }
+  const projectIds = [...new Set(lines.map((l) => l.project_id).filter((p): p is number => p != null).map(Number))];
+  const unitIds = [...new Set(lines.map((l) => l.unit_id).filter((u): u is string => !!u).map(String))];
+  const project = new Map<number, string>();
+  const unit = new Map<string, string>();
+  for (let i = 0; i < projectIds.length; i += 100) {
+    const { data, error } = await sb.schema('public').from('projects').select('id, code, name').eq('company_id', companyId).in('id', projectIds.slice(i, i + 100));
+    if (error) return { error: error.message };
+    for (const p of data as Array<{ id: number; code: string | null; name: string | null }>) project.set(Number(p.id), String(p.name || p.code || `Project ${p.id}`));
+  }
+  for (let i = 0; i < unitIds.length; i += 100) {
+    const { data, error } = await sb.schema('public').from('conts_units').select('id, building, unit_number, unit_code').in('id', unitIds.slice(i, i + 100));
+    if (error) return { error: error.message };
+    for (const u of data as Array<{ id: string; building: string | null; unit_number: string | null; unit_code: string | null }>) {
+      unit.set(String(u.id), `${u.building ?? ''} ${u.unit_code || u.unit_number || ''}`.trim() || String(u.id));
+    }
+  }
+  const byId = new Map(api.map((r) => [String(r.id), r]));
+  for (const l of lines) {
+    const r = byId.get(String(l.invoice_id));
+    if (!r) continue;
+    const pn = l.project_id != null ? project.get(Number(l.project_id)) : undefined;
+    if (pn && !(r.projects as string[]).includes(pn)) (r.projects as string[]).push(pn);
+    const un = l.unit_id ? unit.get(String(l.unit_id)) ?? 'Unit' : undefined;
+    if (un && !(r.units as string[]).includes(un)) (r.units as string[]).push(un);
+  }
+  return { ok: true };
+}
 
 const compareApListRows = (a: Row, b: Row): number =>
   String(b.invoiceDate ?? '').localeCompare(String(a.invoiceDate ?? '')) || String(b.invoiceNumber).localeCompare(String(a.invoiceNumber));
@@ -261,7 +305,10 @@ async function listApInvoicesPaged(c: ApCtx, sb: ApSupabase, companyId: number, 
 
   const merged = reads.flatMap((read) => read.data.map((r) => shape(read.source.kind, r))).sort(compareApListRows);
   const total = reads.reduce((sum, read) => sum + read.count, 0);
-  return c.json({ rows: merged.slice(page * pageSize, (page + 1) * pageSize), total, page, pageSize });
+  const rows = merged.slice(page * pageSize, (page + 1) * pageSize);
+  const tagged = await withTags(sb, companyId, rows);
+  if ('error' in tagged) return c.json({ error: 'load_failed', reason: tagged.error }, 500);
+  return c.json({ rows, total, page, pageSize });
 }
 
 function shape(kind: 'API' | 'PI', r: Row): Row {

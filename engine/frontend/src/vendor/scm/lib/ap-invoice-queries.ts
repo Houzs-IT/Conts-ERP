@@ -34,6 +34,9 @@ export type ApListRow = {
   status: string;
   /** Conts (chew, 15 Nov 2026): a quotation booked before its formal invoice (SOP 3.8). */
   provisional?: boolean;
+  /** Conts (finance, 10 Dec 2026): the projects and units its lines are on, by name (none on a purchase invoice). */
+  projects?: string[];
+  units?: string[];
 };
 
 export type ApInvoiceHeader = {
