@@ -401,9 +401,11 @@ export default function BookingsPage() {
           {TODOS.map(t => {
             const c = data?.todos?.[t.key];
             const warn = t.money && (c?.count ?? 0) > 0;
+            const showsMoney = !!c && t.money && c.count > 0 && !fromSnapshot;
             return (
               <StatTile key={t.key} label={t.label} onClick={() => setTodo(t.key)} active={todo === t.key} tone={warn ? 'warning' : undefined}
-                value={c ? `${num(c.count)}${t.money && c.count > 0 && !fromSnapshot ? ` · ${rm(c.outstanding)}` : ''}` : '–'} loading={loading && !data} />
+                value={c ? (showsMoney ? rm(c.outstanding) : num(c.count)) : '–'}
+                hint={c && showsMoney ? plural(c.count, 'reservation') : undefined} loading={loading && !data} />
             );
           })}
         </StatRow>
