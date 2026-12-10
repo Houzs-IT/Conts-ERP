@@ -90,6 +90,10 @@ export const AREAS: Area[] = [
   // Changing the maintenance job list and its prices (migration 0459): management only, unless given (chew, 9 Dec 2026,
   // "只有管理层"). The rest of the office reads the list through Maintenance.
   { key: 'maintenanceJobList', label: 'Maintenance job list', group: 'Operations', api: [], managed: true, ownGrant: true },
+  // On a contractor job: what we pay the contractor, the quote and who pays, and so its close (stage 4 of the task flow):
+  // management only, unless given (chew, 9 Dec 2026 "只有管理层", the money model confirmed 10 Dec 2026). The rest of the
+  // office names the contractor and the visit; the handlers check it (isContractorJob in maintenance.ts).
+  { key: 'maintenanceOutsource', label: 'Contractor jobs: price and who pays', group: 'Operations', api: [], managed: true, ownGrant: true },
   // Field staff's HR record: IC, bank, salary and statutory (PLAN-hr-employees.md). Its own group so Operations staff do
   // not see pay by default. The cleaner and technician rosters themselves stay under Operations.
   { key: 'hr', label: 'Employees', group: 'HR', api: ['employees', 'attendance', 'punch-sites', 'leaves', 'payroll', 'working-hours', 'penalties', 'labor-cost'], strictRead: true },

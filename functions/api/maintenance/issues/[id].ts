@@ -1,7 +1,8 @@
 import { type Env, one, all, run, json, fail, audit, nowIso, mytToday } from '../../../_lib/db';
 import { can } from '../../../_lib/access';
 import { requireSession, isFieldRole } from '../../../_lib/auth';
-import { CATEGORIES, URGENCIES, CHARGE_TO, DAY, JOB_TYPES, SEVERITIES, pickAssignee, hasBilling, hasJobType, urgencyOf, approvalRules, ruleNeedsApproval, hasJobKind } from '../../../_lib/maintenance';
+import { CATEGORIES, URGENCIES, CHARGE_TO, DAY, JOB_TYPES, SEVERITIES, pickAssignee, hasBilling, hasJobType, urgencyOf, approvalRules, ruleNeedsApproval, hasJobKind,
+  isContractorJob, mayPriceOutsource, OUTSOURCE_MONEY_ONLY } from '../../../_lib/maintenance';
 import { checkTaskJob } from '../../../../src/lib/maintenanceTaskTypes';
 import { isPeriodLocked } from '../../../_lib/expenses';
 import { repairNotice } from '../../../_lib/notices';
@@ -17,6 +18,8 @@ const MONEY_KEYS = ['billingDate', 'collectedAt', 'contractorAmount', 'contracto
 /** PATCH /api/maintenance/issues/:id — any of:
  *   { assigneeName }                             the technician or contractor (a NAME: outside vendors are not accounts);
  *                                                in-house or contractor follows from whether the name is a staff account
+ *   { assigneeName, outsource: true }            Arrange a contractor (stage 4 of the task flow): the name must be a
+ *                                                contractor, not one of our technicians
  *   { category, urgency, chargeTo, title, detail, quotedAmount }
  *   { skuId }                                    the item from the maintenance catalog; null = Other (not on the list)
  *   { billingDate, collectedAt, contractorAmount, contractorPaidAt }   also on a finished job
@@ -27,6 +30,8 @@ const MONEY_KEYS = ['billingDate', 'collectedAt', 'contractorAmount', 'contracto
  *                                                office makes a job: the kind sets the title and category as when a job
  *                                                is added, and the words the job had move to its notes
  *  A report waiting for the office (0462) stops waiting once it is made a job or someone is named.
+ *  On a contractor job (isContractorJob, as this change leaves it) the quote, who pays and what we pay the contractor
+ *  are management's (maintenanceOutsource); elsewhere the quote and the money keys stay with finance view.
  *  Nothing here sends a job to the owner: that is "Send to owner for approval" (request-approval.ts) only.
  *  A new billing date on a finished job moves its expense to that day, unless either month's owner statement is final. */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
@@ -79,10 +84,16 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   }
 
   const name = typeof b?.assigneeName === 'string' ? b.assigneeName : typeof b?.assigneeId === 'string' ? b.assigneeId : undefined;
+  if (b?.outsource !== undefined && (b.outsource !== true || name === undefined)) return fail('VALIDATION', 'Pick the contractor.', 422, { assigneeName: 'Pick the contractor.' });
   if (name !== undefined) {
     if (!name.trim()) return fail('VALIDATION', 'Pick the technician or contractor.', 422, { assigneeName: 'Pick who does the job.' });
     const who = await pickAssignee(env, session, name);
     if (typeof who === 'string') return fail('VALIDATION', who, 422, { assigneeName: who });
+    // Arrange a contractor (stage 4): a name picked there that turns out to be one of our technicians is not a contractor.
+    if (b.outsource === true && who.kind !== 'contractor') {
+      const msg = `${who.name} is one of our technicians. Pick a contractor.`;
+      return fail('VALIDATION', msg, 422, { assigneeName: msg });
+    }
     // A job of a kind sent straight to a contractor (Pest control, migration 0461) has no technician.
     if (who.kind !== 'contractor' && (kind || cur.task_type_id)) {
       const direct = kind ? (kind.direct_outsource ? kind : null)
@@ -94,6 +105,13 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     if (who.userId !== undefined) put('assignee_user_id', 'assigneeUserId', who.userId);
     if (who.technicianId !== undefined) put('technician_id', 'technicianId', who.technicianId);
   }
+  // A contractor job's money is management's (stage 4 of the task flow), judged as this change leaves the job, so naming a
+  // contractor and pricing the job in one go asks the same as pricing it later. Read only when money is in the change.
+  const pricing = ['quotedAmount', 'chargeTo', 'contractorAmount'].some(k => b?.[k] !== undefined) || b?.skuId != null;
+  const contractorJob = pricing && await isContractorJob(env, name !== undefined
+    ? { vendor_name: String(after.assignee ?? ''), assignee_kind: String(after.assigneeKind ?? '') }
+    : { vendor_name: cur.vendor_name, assignee_kind: cur.assignee_kind, task_type_id: kind?.id ?? cur.task_type_id, office_reason: kind ? null : cur.office_reason });
+  const mayPrice = contractorJob ? mayPriceOutsource(session) : moneyRole;
   // With a kind, the kind sets the category and title.
   if (b?.category !== undefined && !kind) {
     if (!CATEGORIES.includes(b.category)) return fail('VALIDATION', 'Pick a category.', 422, { category: 'Pick a category.' });
@@ -150,6 +168,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     }
   }
   if (b?.chargeTo !== undefined) {
+    if (contractorJob && !mayPrice) return fail('FORBIDDEN', OUTSOURCE_MONEY_ONLY, 403);
     if (!CHARGE_TO.includes(b.chargeTo)) return fail('VALIDATION', 'Pick who pays.', 422, { chargeTo: 'Pick who pays.' });
     if (!cur.unit_id && b.chargeTo !== 'the_conts') return fail('VALIDATION', 'A job in the building is paid by The Conts.', 422, { chargeTo: 'A job in the building is paid by The Conts.' });
     put('charge_to', 'chargeTo', b.chargeTo);
@@ -162,7 +181,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     if (b.skuId !== null && !(await one(env, 'SELECT 1 AS x FROM maintenance_skus WHERE id = ?', String(b.skuId)))) return fail('NOT_FOUND', 'That catalog item does not exist.', 404, { skuId: 'Pick an item from the catalog, or Other.' });
     put('sku_id', 'skuId', b.skuId === null ? null : String(b.skuId));
     // A newly picked item fills a quote and an internal cost not yet set, from its prices in force today.
-    if (b.skuId !== null && moneyRole && cur.unit_id && await hasServicePrices(env)) {
+    if (b.skuId !== null && mayPrice && cur.unit_id && await hasServicePrices(env)) {
       const u = await one<{ layout_type: string | null; bedrooms: number | null }>(env, 'SELECT * FROM units WHERE id = ?', cur.unit_id);
       const a = (await serviceBook(env, [cur.unit_id])).amounts(String(b.skuId), cur.unit_id, layoutKey(u?.layout_type, u?.bedrooms), mytToday());
       if (cur.quoted_amount == null && b.quotedAmount === undefined && a.owner != null) put('quoted_amount', 'quotedAmount', a.owner);
@@ -171,14 +190,16 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   }
   if (typeof b?.detail === 'string') put('detail', 'detail', b.detail.trim().slice(0, 2000) || null);
   if (b?.quotedAmount !== undefined) {
-    if (!moneyRole) return fail('FORBIDDEN', 'Only operations managers, finance and management can set a quote.', 403);
+    if (!mayPrice) return fail('FORBIDDEN', contractorJob ? OUTSOURCE_MONEY_ONLY : 'Only operations managers, finance and management can set a quote.', 403);
     if (b.quotedAmount !== null && (!Number.isInteger(b.quotedAmount) || b.quotedAmount < 0)) return fail('VALIDATION', 'Enter the quote in sen, RM 0.00 or more.', 422, { quotedAmount: 'Enter the quote.' });
     put('quoted_amount', 'quotedAmount', b.quotedAmount);
   }
 
   const money = MONEY_KEYS.filter(k => b?.[k] !== undefined);
   if (money.length) {
-    if (!moneyRole) return fail('FORBIDDEN', 'Only operations managers, finance and management can record billing and payments.', 403);
+    // What we pay a contractor follows the contractor job's rule; the dates stay with finance view.
+    if (b?.contractorAmount !== undefined && contractorJob && !mayPrice) return fail('FORBIDDEN', OUTSOURCE_MONEY_ONLY, 403);
+    if (!moneyRole && !(contractorJob && money.every(k => k === 'contractorAmount'))) return fail('FORBIDDEN', 'Only operations managers, finance and management can record billing and payments.', 403);
     if (!(await hasBilling(env))) return fail('NOT_CONFIGURED', 'Billing dates and payments need a database update (migration 0108) that is not applied yet.', 501);
     for (const [key, col, label] of [['billingDate', 'billing_date', 'the billing date'], ['collectedAt', 'collected_at', 'the day the money came in'], ['contractorPaidAt', 'contractor_paid_at', 'the day the contractor was paid']] as const) {
       if (b?.[key] === undefined) continue;

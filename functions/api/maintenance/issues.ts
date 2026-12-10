@@ -5,7 +5,8 @@ import { notify } from '../../_lib/notify';
 import { resolveUnit } from '../../_lib/ops';
 import { windowsFor, staysOverlapping, type RepairWindow } from '../../_lib/cleaning';
 import { onOpenTab, onOfficeTab, openOrder, isUrgent, needsSupport, awaitingOwner, typeOf } from '../../../src/lib/maintenanceOrder';
-import { CATEGORIES, URGENCIES, SOURCES, CHARGE_TO, JOB_TYPES, SEVERITIES, DAY, assigneeUserId, pickAssignee, hasTechnicianList, hasBilling, hasBuildingJobs, jobPlaceJoin, toInstant, hasJobType, urgencyOf, approvalRules, ruleNeedsApproval, hasJobKind, hasOfficeReason } from '../../_lib/maintenance';
+import { CATEGORIES, URGENCIES, SOURCES, CHARGE_TO, JOB_TYPES, SEVERITIES, DAY, assigneeUserId, pickAssignee, hasTechnicianList, hasBilling, hasBuildingJobs, jobPlaceJoin, toInstant, hasJobType, urgencyOf, approvalRules, ruleNeedsApproval, hasJobKind, hasOfficeReason,
+  mayPriceOutsource, OUTSOURCE_MONEY_ONLY } from '../../_lib/maintenance';
 import { checkTaskJob } from '../../../src/lib/maintenanceTaskTypes';
 import { repairNotice } from '../../_lib/notices';
 import { applyPassKeyUrgency, hasUrgentByHand } from '../../_lib/passKeyJobs';
@@ -269,6 +270,11 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     const msg = `${kind.name} goes straight to a contractor. Pick a contractor, or leave it empty for the office to arrange one.`;
     return fail('VALIDATION', msg, 422, { assigneeName: msg });
   }
+  // A contractor job (stage 4 of the task flow): what we pay the contractor, the quote and who pays are management's. The
+  // rest of the office adds it with the contractor named and the payer left as it is; management fills in the money.
+  if (!field && (who ? who.kind === 'contractor' : !!kind?.direct_outsource) && !mayPriceOutsource(session)
+    && (b.quotedAmount != null || b.contractorAmount != null || !!b.skuId || (Array.isArray(b.items) && b.items.length > 0)
+      || (b.chargeTo != null && b.chargeTo !== (propertyId ? 'the_conts' : 'owner')))) return fail('FORBIDDEN', OUTSOURCE_MONEY_ONLY, 403);
   const vendor = who?.name ?? null;
   // Damage reported from a clean (the Cleaning page or the cleaner's phone) waits for the office to decide whether it
   // becomes a job (chew, 9 Dec 2026), unless the office already named who does it or sent it to the owner.

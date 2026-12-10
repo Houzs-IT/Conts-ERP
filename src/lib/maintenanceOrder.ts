@@ -9,8 +9,8 @@ export interface OrderFacts {
   state: string; urgency: string; jobType?: JobType | null; dueOn?: string | null; reportedAt: string;
   ownerApprovalRequired: boolean; ownerApprovedAt: string | null; chargeTo: string;
   endedAt: string | null; supportRequestedAt?: string | null;
-  /** Who does it (a technician's or contractor's name); empty = nobody yet. */
-  vendorName?: string | null;
+  /** Who does it (a technician's or contractor's name); empty = nobody yet. And which of the two. */
+  vendorName?: string | null; assigneeKind?: 'in_house' | 'contractor' | null;
   /** Why it waits for the office (migration 0462), and whether only a contractor does it (a kind like Pest control). */
   officeReason?: string | null; contractorOnly?: boolean;
 }
@@ -32,6 +32,12 @@ export const waitingFor = (i: OrderFacts): WaitingReason | null =>
   i.state === 'resolved' ? null
     : i.officeReason ? i.officeReason as WaitingReason
     : i.contractorOnly && !i.vendorName?.trim() ? 'contractor' : null;
+/** A contractor job (stage 4 of the task flow, chew 10 Dec 2026): a contractor is named, or nobody is and it waits for
+ *  one (a kind only a contractor does, or a technician's Need outsource). What we pay the contractor, the quote and who
+ *  pays on it are management's. The server keeps the same rule (isContractorJob in functions/_lib/maintenance.ts). */
+export const isContractorJob = (i: OrderFacts): boolean =>
+  i.vendorName?.trim() ? i.assigneeKind === 'contractor' : i.officeReason === 'need_outsource' || !!i.contractorOnly;
+
 /** The Waiting for office tab, and the menu's count (officeWaitingSql in functions/_lib/maintenance.ts): those, and a
  *  technician asking for support. */
 export const onOfficeTab = (i: OrderFacts): boolean => !!waitingFor(i) || needsSupport(i);
