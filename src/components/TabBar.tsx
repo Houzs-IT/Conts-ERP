@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 're
 import Icon from './Icon';
 import { cx } from '../lib/design-tokens';
 import { revealInRow } from '../lib/revealInRow';
+import { Select } from './Select';
 
 export interface TabItem<K extends string> { key: K; label: string; icon?: string }
 
@@ -67,7 +68,10 @@ export function TabBar<K extends string>({ tabs, value, onChange, label, id }: T
   const mask = `linear-gradient(to right, ${edges.start ? 'transparent' : 'black'} 0, black ${FADE}px, black calc(100% - ${FADE}px), ${edges.end ? 'transparent' : 'black'} 100%)`;
 
   return (
-    <div className="relative flex-none [border-bottom:1px_solid_var(--color-line)]">
+    <>
+    <Select className="md:hidden" size="lg" label={label} value={value} options={tabs.map(t => ({ value: t.key, label: t.label }))}
+      onChange={picked => { const next = tabs.find(t => t.key === picked); if (next) onChange(next.key); }} />
+    <div className="relative flex-none max-md:hidden [border-bottom:1px_solid_var(--color-line)]">
       <div ref={scroller} role="tablist" aria-label={label} aria-orientation="horizontal" onKeyDown={onKeyDown}
         className="flex gap-1 md:gap-0 px-4 md:px-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         style={{ maskImage: mask, WebkitMaskImage: mask }}>
@@ -87,6 +91,7 @@ export function TabBar<K extends string>({ tabs, value, onChange, label, id }: T
         })}
       </div>
     </div>
+    </>
   );
 }
 
