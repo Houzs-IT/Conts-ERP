@@ -1,6 +1,7 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFImage, type PDFPage } from 'pdf-lib';
 import type { Report, Unit } from '../pages/OwnerIncomeReportPage';
 import { isTenancy } from './revenueModel';
+import { o2Label } from './o2Label';
 
 /**
  * One owner statement as a real PDF file, drawn page for page like the Owner Income Report on screen
@@ -240,7 +241,7 @@ function monthPage(ctx: Ctx, u: Unit) {
   const o2 = u.adjustments.length > 0;
   if (o2) {
     rows.push(row(b('Payout Before O2 Adjustment'), '', '', '', b(money(u.payoutBeforeAdjustments, { dash: false }), { rule: 'top' })));
-    u.adjustments.forEach((a, i) => rows.push({ cells: [a.description.toUpperCase(), '', '', '', money(a.amount)], gap: i === 0 && !u.grr }));
+    u.adjustments.forEach((a, i) => rows.push({ cells: [o2Label(a.description).toUpperCase(), '', '', '', money(a.amount)], gap: i === 0 && !u.grr }));
   }
   const net = money(u.netPayout, { dash: false });
   rows.push(row(b('Net Payout to Owner'), '', '', '', o2 ? { t: net, rule: 'top' } : b(net, { rule: 'top' })));

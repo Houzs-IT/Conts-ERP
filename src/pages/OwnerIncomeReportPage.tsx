@@ -6,6 +6,7 @@ import { useSession } from '../lib/session';
 import { amount } from '../lib/format';
 import { parsePhone } from '../lib/phone';
 import { isTenancy } from '../lib/revenueModel';
+import { o2Label } from '../lib/o2Label';
 
 /** `/finance/statements/:id/report[?unit=|?view=owner]` — the Owner Income Report, laid out as the owner's own report:
  *  page 1 the unit's month (OWNER INCOME REPORT), page 2 its year to date. `view=owner` puts the owner's whole
@@ -292,7 +293,7 @@ function MonthPage({ r, u }: { r: Report; u: Unit }) {
           </>}
           {u.adjustments.length > 0 && <>
             <tr><td><b>Payout Before O2 Adjustment</b></td><td /><td /><td /><td className="r oir-box"><b>{money(u.payoutBeforeAdjustments, { dash: false })}</b></td></tr>
-            {u.adjustments.map((a, i) => <tr key={a.id} className={i === 0 && !u.grr ? 'oir-gap' : undefined}><td>{a.description.toUpperCase()}</td><td /><td /><td /><td className="r">{money(a.amount)}</td></tr>)}
+            {u.adjustments.map((a, i) => <tr key={a.id} className={i === 0 && !u.grr ? 'oir-gap' : undefined}><td>{o2Label(a.description).toUpperCase()}</td><td /><td /><td /><td className="r">{money(a.amount)}</td></tr>)}
           </>}
           <tr><td><b>Net Payout to Owner</b></td><td /><td /><td /><td className="r oir-box">{u.adjustments.length > 0 ? money(u.netPayout, { dash: false }) : <b>{money(u.netPayout, { dash: false })}</b>}</td></tr>
           <tr className="oir-fill"><td /><td /><td /><td /><td className="oir-box" /></tr>
