@@ -196,7 +196,7 @@ async function withTags(sb: ApSupabase, companyId: number, rows: Row[]): Promise
     const { data, error } = await sb.from('ap_invoice_lines').select('invoice_id, project_id, unit_id, line_no').eq('company_id', companyId)
       .in('invoice_id', api.slice(i, i + 100).map((r) => String(r.id))).order('line_no');
     if (error) return { error: error.message };
-    lines.push(...((data ?? []) as typeof lines));
+    lines.push(...(data as typeof lines));
   }
   const projectIds = [...new Set(lines.map((l) => l.project_id).filter((p): p is number => p != null).map(Number))];
   const unitIds = [...new Set(lines.map((l) => l.unit_id).filter((u): u is string => !!u).map(String))];
@@ -205,12 +205,12 @@ async function withTags(sb: ApSupabase, companyId: number, rows: Row[]): Promise
   for (let i = 0; i < projectIds.length; i += 100) {
     const { data, error } = await sb.schema('public').from('projects').select('id, code, name').eq('company_id', companyId).in('id', projectIds.slice(i, i + 100));
     if (error) return { error: error.message };
-    for (const p of (data ?? []) as Array<{ id: number; code: string | null; name: string | null }>) project.set(Number(p.id), String(p.name || p.code || `Project ${p.id}`));
+    for (const p of data as Array<{ id: number; code: string | null; name: string | null }>) project.set(Number(p.id), String(p.name || p.code || `Project ${p.id}`));
   }
   for (let i = 0; i < unitIds.length; i += 100) {
     const { data, error } = await sb.schema('public').from('conts_units').select('id, building, unit_number, unit_code').in('id', unitIds.slice(i, i + 100));
     if (error) return { error: error.message };
-    for (const u of (data ?? []) as Array<{ id: string; building: string | null; unit_number: string | null; unit_code: string | null }>) {
+    for (const u of data as Array<{ id: string; building: string | null; unit_number: string | null; unit_code: string | null }>) {
       unit.set(String(u.id), `${u.building ?? ''} ${u.unit_code || u.unit_number || ''}`.trim() || String(u.id));
     }
   }
