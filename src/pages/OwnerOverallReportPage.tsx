@@ -157,7 +157,8 @@ export default function OwnerOverallReportPage() {
   const MONTHS = useMemo(monthOptions, []);
   const [params, setParams] = useSearchParams();
   const month = MONTHS.some(o => o.value === params.get('month')) ? params.get('month')! : MONTHS[0].value;
-  const { data, loading, error, reload } = useApi<Payload>(`/portfolio/owner-report?month=${month}`);
+  // Kept open while a unit, contract or charge is changed in another tab: coming back reads it again (chew, 10 Dec 2026).
+  const { data, loading, error, reload } = useApi<Payload>(`/portfolio/owner-report?month=${month}`, undefined, { refreshOnReturn: true });
   const [confirmUi, ask] = useConfirm();
 
   const [q, setQ] = useState('');
