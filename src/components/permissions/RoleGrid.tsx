@@ -3,14 +3,14 @@ import { screensLinesFor } from '../../lib/areaScreens';
 import { cx } from '../../lib/design-tokens';
 import { plural } from '../../lib/format';
 import {
-  TIER_LEVELS, bulkKeysOf, lowerBelow, raiseTo, resetToRole, tierState, type RoleLevels, type TierLevel, type TierState,
+  TIER_LEVELS, bulkKeysOf, lowerBelow, raiseTo, resetToRole, tierState, withoutEdit, type RoleLevels, type TierLevel, type TierState,
 } from '../../lib/roleGrid';
 import { RoleDifferenceMark } from './RoleDifferenceMark';
 import { COMPANY_LABEL, SIDE_OPTIONS, categorySide } from './shared';
 import { TIER_HINT, TIER_LABEL, TierBoxes } from './TierBoxes';
 
 /** `ownGrant`: given one by one, so the group row's ticks leave it alone (owner statement close part 2b). */
-export interface GridArea { key: string; label: string; ownGrant?: boolean }
+export interface GridArea { key: string; label: string; ownGrant?: boolean; noEdit?: boolean }
 export interface GridCategory { group: string; areas: GridArea[] }
 export interface RoleCompany { key: string; label: string; categories: GridCategory[] }
 
@@ -75,16 +75,22 @@ export default function RoleGrid({ companies, levels, savedLevels, isLocked, onC
       onReset={() => onChange(resetToRole(levels, roleLevels, keys))} />
   );
 
-  const boxesFor = (label: string, keys: string[]) => (
-    <TierBoxes
-      states={statesFor(levels, keys)}
-      label={label}
-      isDisabled={isLocked}
-      isChanged={keys.some(key => levels[key] !== savedLevels[key])}
-      onRaise={tier => onChange(raiseTo(levels, keys, tier))}
-      onLower={tier => onChange(lowerBelow(levels, keys, tier))}
-    />
-  );
+  const boxesFor = (label: string, areas: GridArea[]) => {
+    const keys = areas.map(area => area.key);
+    const noEditKeys = areas.filter(area => area.noEdit).map(area => area.key);
+    const editKeys = keys.filter(key => !noEditKeys.includes(key));
+    return (
+      <TierBoxes
+        states={{ ...statesFor(levels, keys), edit: tierState(levels, editKeys, 'edit') }}
+        label={label}
+        hasEdit={editKeys.length > 0}
+        isDisabled={isLocked}
+        isChanged={keys.some(key => levels[key] !== savedLevels[key])}
+        onRaise={tier => onChange(withoutEdit(raiseTo(levels, keys, tier), noEditKeys))}
+        onLower={tier => onChange(withoutEdit(lowerBelow(levels, keys, tier), noEditKeys))}
+      />
+    );
+  };
 
   if (!selectedCategory) return null;
   const selectedGranted = grantedCountOf(levels, selectedCategory);
@@ -125,7 +131,7 @@ export default function RoleGrid({ companies, levels, savedLevels, isLocked, onC
             <span>All of {selectedCategory.group}</span>
             {differenceFor(`All of ${selectedCategory.group}`, bulkKeysOf(selectedCategory))}
           </div>
-          {boxesFor(`All of ${selectedCategory.group}`, bulkKeysOf(selectedCategory))}
+          {boxesFor(`All of ${selectedCategory.group}`, selectedCategory.areas.filter(area => !area.ownGrant))}
         </div>
       )}
       {selectedCategory.areas.map(area => (
@@ -139,7 +145,7 @@ export default function RoleGrid({ companies, levels, savedLevels, isLocked, onC
             {differenceFor(area.label, [area.key])}
             <ScreensLines key={area.key} areaKey={area.key} areaLabel={area.label} />
           </div>
-          {boxesFor(area.label, [area.key])}
+          {boxesFor(area.label, [area])}
         </div>
       ))}
     </div>

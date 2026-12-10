@@ -206,9 +206,9 @@ export async function loadRuleBook(env: Env): Promise<RuleBook> {
   return book;
 }
 
-export interface CategoryList { group: string; areas: { key: string; label: string; managed: boolean; ownGrant: boolean }[] }
+export interface CategoryList { group: string; areas: { key: string; label: string; managed: boolean; ownGrant: boolean; noEdit: boolean }[] }
 export const categoryList = (): CategoryList[] =>
-  GROUPS.map(group => ({ group, areas: AREAS.filter(a => a.group === group && !a.hidden).map(({ key, label, managed, ownGrant }) => ({ key, label, managed: !!managed, ownGrant: !!ownGrant })) }));
+  GROUPS.map(group => ({ group, areas: AREAS.filter(a => a.group === group && !a.hidden).map(({ key, label, managed, ownGrant, noEdit }) => ({ key, label, managed: !!managed, ownGrant: !!ownGrant, noEdit: !!noEdit })) }));
 
 /** The body of GET and PUT /api/users/access. */
 export interface PermissionPerson {
@@ -246,6 +246,7 @@ export interface PersonArea {
   inherited: { level: Level; origin: InheritedOrigin };
   /** Given one by one (Area.ownGrant): the group's ticks leave it alone. */
   ownGrant: boolean;
+  noEdit: boolean;
 }
 export interface PersonAccess {
   user: { id: string; fullName: string; departmentId: string; departmentName: string; positionId: string | null; positionName: string | null; kind: DepartmentKind; side: Side };
@@ -277,7 +278,7 @@ export async function personAccess(env: Env, userId: string, canEdit: boolean): 
     // Management is fixed Full from its department, so "what you would get" names the department.
     const origin: InheritedOrigin = base.origin === 'position' ? 'position' : base.origin === 'none' ? 'none' : 'department';
     return {
-      key: a.key, label: a.label, group: a.group, ownGrant: !!a.ownGrant,
+      key: a.key, label: a.label, group: a.group, ownGrant: !!a.ownGrant, noEdit: !!a.noEdit,
       level: now.level, origin: now.origin,
       override: isLevel(own) ? own : null,
       inherited: { level: base.level, origin },

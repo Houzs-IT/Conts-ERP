@@ -23,6 +23,8 @@ export interface Area {
   ownGrant?: boolean;
   /** Off the Permissions chart: its pages are switched off for everyone (SWITCHED_OFF_AREAS in src/lib/navigation.ts). */
   hidden?: boolean;
+  // Its handlers ask session.manage for every write, so Edit would act as View: the chart offers no Edit box.
+  noEdit?: boolean;
 }
 
 /** Which side of the business an account works on (migration 0143): The Conts is rental, Dream Crafter the supply
@@ -99,14 +101,14 @@ export const AREAS: Area[] = [
   { key: 'hr', label: 'Employees', group: 'HR', api: ['employees', 'attendance', 'punch-sites', 'leaves', 'payroll', 'working-hours', 'penalties', 'labor-cost'], strictRead: true },
   // The yearly unit report. Its figures are Finance's, so it stays management-only like Finance.
   { key: 'reports', label: 'Unit report: yearly and YGRR', group: 'Units', api: [], managed: true, strictRead: true },
-  { key: 'properties', label: 'Units', group: 'Units', api: ['properties', 'units', 'unit-layout-types', 'unit-bed-sizes', 'contract-types', 'inventory', 'access-credentials', 'residence-rules', 'lettings'] },
+  { key: 'properties', label: 'Units', group: 'Units', api: ['properties', 'units', 'unit-layout-types', 'unit-bed-sizes', 'contract-types', 'inventory', 'access-credentials', 'residence-rules', 'lettings'], noEdit: true },
   { key: 'scheduledChanges', label: 'Scheduled changes', group: 'Units', api: [] },
-  { key: 'agentToLet', label: 'Agent to let', group: 'Units', api: [] },
-  { key: 'unitSettings', label: 'Unit settings', group: 'Units', api: [] },
+  { key: 'agentToLet', label: 'Agent to let', group: 'Units', api: [], noEdit: true },
+  { key: 'unitSettings', label: 'Unit settings', group: 'Units', api: [], noEdit: true },
   // ownGrant keeps Pass key closed until it is given person by person; Full also reveals codes.
   { key: 'passKeys', label: 'Pass key', group: 'Units', api: [], ownGrant: true },
-  { key: 'owners', label: 'Owners', group: 'Units', api: ['owners', 'banks'] },
-  { key: 'contracts', label: 'Contracts', group: 'Units', api: ['contracts'] },
+  { key: 'owners', label: 'Owners', group: 'Units', api: ['owners', 'banks'], noEdit: true },
+  { key: 'contracts', label: 'Contracts', group: 'Units', api: ['contracts'], noEdit: true },
   { key: 'deductions', label: 'Deductions', group: 'Units', api: [], managed: true, strictRead: true },
   // Owner statement close (chew, 11 Nov 2026): each month's owner statements locked in stages, unit by unit. The page is its
   // own area; locking each stage and unlocking are separate powers chew gives person by person ("lock 的功能我会自己
@@ -157,11 +159,11 @@ export const AREAS: Area[] = [
   // Staff claims with a line on a flagged Renovation sub-department wait here before finance. Reviewing writes, so a
   // view level does not count (mayReviewRenoClaims). Given one by one; management always has it.
   { key: 'renoClaimReview', label: 'Review renovation claims', group: 'Finance', api: [], managed: true, ownGrant: true },
-  { key: 'pricing', label: 'Pricing', group: 'Growth', api: ['pricing', 'rates'] },
+  { key: 'pricing', label: 'Pricing', group: 'Growth', api: ['pricing', 'rates'], noEdit: true },
   { key: 'reviews', label: 'Reviews', group: 'Growth', api: ['reviews'] },
   // Messages sat under Reservations from 30 Oct to 2 Nov 2026; migration 0200 pinned its stored levels when it moved here.
   { key: 'comms', label: 'Messages', group: 'Growth', api: ['messages'] },
-  { key: 'automations', label: 'Automations', group: 'Growth', api: ['automations'] },
+  { key: 'automations', label: 'Automations', group: 'Growth', api: ['automations'], noEdit: true },
   // The shared email inbox (CONTS-0004): engine screens only, sent to the engine at sign-on like the Ledger. Its own
   // category, so no existing baseline opens it: management has it, everyone else waits until they are given it.
   { key: 'mail', label: 'Mail Center', group: 'Mail', api: [] },

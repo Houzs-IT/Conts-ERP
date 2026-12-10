@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   resolveRoleLevels, rulesToWrite, tierState, raiseTo, lowerBelow, countGrants, countChanged, areaKeysOf,
-  differenceFromRole, countDifferences, resetToRole, personChanges, bulkKeysOf,
+  differenceFromRole, countDifferences, resetToRole, personChanges, bulkKeysOf, withoutEdit,
 } from './roleGrid.ts';
 
 const categories = [
@@ -134,4 +134,10 @@ test('an untouched area sends nothing, even when it differs from the role', () =
   const roleLevels = { operations: 'edit', properties: 'view', owners: 'none', finance: 'none' };
   const saved = { ...roleLevels, finance: 'full' };
   assert.deepEqual(personChanges(saved, { ...saved }, roleLevels, keys), []);
+});
+
+test('an area with no Edit box takes View when a group tick raises it to Edit, and keeps Full', () => {
+  const raised = withoutEdit(raiseTo({ operations: 'none', properties: 'none', owners: 'full' }, ['operations', 'properties', 'owners'], 'edit'), ['properties', 'owners']);
+  assert.deepEqual(raised, { operations: 'edit', properties: 'view', owners: 'full' });
+  assert.deepEqual(withoutEdit(lowerBelow({ properties: 'full' }, ['properties'], 'full'), ['properties']), { properties: 'view' });
 });
