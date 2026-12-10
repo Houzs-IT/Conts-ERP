@@ -6,8 +6,8 @@
  *    GP              = revenue - total deduction
  *    PS: O1 = GP x owner %, owner base = the higher of O1 and GRR
  *    LT: owner base = LT (owner % and O1 unused)
- *    owner payout    = owner base + O2
- *    gain/loss       = GP - owner base + late (O2 is passed straight to the owner and does not change it; late is
+ *    owner payout    = owner base + top-up + O2
+ *    gain/loss       = GP - owner base - top-up + late (O2 is passed straight to the owner and does not change it; late is
  *                      the company's share of changes to an earlier, locked month that counts this month: part 2b)
  *    agent           = PS: GP x the contract's agent %, never below 0 (the owner workbook's A PAYOUT, a guarantee
  *                      top-up included); LT: 0. Part 3, spec call 12.
@@ -105,11 +105,18 @@ export interface OverallInput {
   electricity: number; water: number; internet: number; sewerage: number;
   /** PS only: the owner's percentage of GP (80 for 80%). */
   ownerPct: number;
+  /** PS only: the operator's share is rounded and the owner has the rest (PS YGRR from November 2026, as its statement works
+   *  it: 3,869.86 x 25% = 967.465, so 967.47 and 2,902.39), not the owner's share rounded. Left out: the owner's is rounded. */
+  operatorRounds?: boolean;
   /** PS only: the agent's percentage of GP (10 for 10%), part of the operator's share; 0 when the contract has none. */
   agentPct?: number;
   /** LT: the fixed monthly rent. PS: the monthly guaranteed minimum (GRR), 0 when there is none. */
   ltGrr: number;
   o2: number;
+  /** PS YGRR: the top-up the guarantee tracker pays the owner this month (sen), on top of the owner base; 0 when absent. */
+  topUp?: number;
+  /** PS YGRR: the tracker's guarantee earned so far in the contract year and what the owner had before this month (sen), for the drawer. */
+  grrTracker?: { earned: number; before: number; from: string } | null;
   /** The company's share (sen) of late changes to an earlier month whose income or deductions were locked, counted
    *  this month (owner statement close part 2b, chew's choice A). 0 when absent. */
   late?: number;
@@ -117,7 +124,7 @@ export interface OverallInput {
 }
 
 export interface OverallFigures extends OverallInput {
-  late: number;
+  late: number; topUp: number;
   deductions: number; gp: number; o1: number; ownerBase: number; payout: number; gainLoss: number;
   /** Gain / Loss split: the agent's part and what the company keeps (agent + company = gainLoss). */
   agent: number; company: number;
@@ -136,14 +143,14 @@ const roundSen = (x: number): number => Math.sign(x) * Math.round(Number(Math.ab
 export function overallFigures(i: OverallInput): OverallFigures {
   const deductions = i.cleaning + i.utilities + i.additional + i.misc;
   const gp = i.revenue - deductions;
-  const o1 = i.contract === 'PS' ? roundSen((gp * i.ownerPct) / 100) : 0;
+  const o1 = i.contract !== 'PS' ? 0 : i.operatorRounds ? gp - roundSen((gp * (100 - i.ownerPct)) / 100) : roundSen((gp * i.ownerPct) / 100);
   const ownerBase = i.contract === 'PS' ? Math.max(o1, i.ltGrr) : i.ltGrr;
-  const late = i.late ?? 0;
-  const gainLoss = gp - ownerBase + late;
+  const late = i.late ?? 0, topUp = i.topUp ?? 0;
+  const gainLoss = gp - ownerBase - topUp + late;
   const agent = i.contract === 'PS' ? Math.max(0, roundSen((gp * (i.agentPct ?? 0)) / 100)) : 0;
   return {
-    ...i, late, deductions, gp, o1, ownerBase,
-    payout: ownerBase + i.o2,
+    ...i, late, topUp, deductions, gp, o1, ownerBase,
+    payout: ownerBase + topUp + i.o2,
     gainLoss, agent, company: gainLoss - agent,
     occupancy: i.days ? (i.nights / i.days) * 100 : 0,
     revPerNight: i.nights ? Math.round(i.revenue / i.nights) : 0,
@@ -153,7 +160,7 @@ export function overallFigures(i: OverallInput): OverallFigures {
 }
 
 /** The columns that add up across units. */
-export const SUMMED = ['revenue', 'cleaning', 'utilities', 'electricity', 'water', 'internet', 'sewerage', 'additional', 'misc', 'deductions', 'gp', 'ltGrr', 'o1', 'o2', 'late',
+export const SUMMED = ['revenue', 'cleaning', 'utilities', 'electricity', 'water', 'internet', 'sewerage', 'additional', 'misc', 'deductions', 'gp', 'ltGrr', 'o1', 'topUp', 'o2', 'late',
   'ownerBase', 'payout', 'gainLoss', 'agent', 'company', 'breakEven', 'nights', 'days'] as const;
 export type Summed = typeof SUMMED[number];
 

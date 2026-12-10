@@ -74,6 +74,8 @@ const COLS: Col[] = [
   { key: 'ownerPct', label: 'Owner %', level: 1, group: 'pay', kind: 'ownpct' },
   { key: 'ltGrr', label: 'LT / GRR', level: 1, group: 'pay', kind: 'money' },
   { key: 'o1', label: 'O1', level: 1, group: 'pay', kind: 'money' },
+  // PS YGRR: what the guarantee tracker tops the owner up by this month (finance, 10 Dec 2026). Shown only in a month that has one.
+  { key: 'topUp', label: 'Yearly GRR top-up', level: 1, group: 'pay', kind: 'money' },
   { key: 'o2', label: 'O2', level: 1, group: 'pay', kind: 'money' },
   { key: 'payout', label: 'Owner payout', level: 1, group: 'pay', kind: 'money' },
   // The company's share of late changes to an earlier, locked month (part 2b, chew's choice A), in Gain / Loss. The column
@@ -185,6 +187,7 @@ export default function OwnerOverallReportPage() {
     ({ ...overallFigures(input), lateItems: lateItems ?? [], items: items ?? null, unitId, ownerId, code, building, ownerName, group, contractCode,
       steps: steps ?? [], locks: locks ?? {}, toConfirm: toConfirm ?? 0, hints: hints ?? {} })), [data]);
   const hasLate = all.some(r => r.late !== 0);
+  const hasTopUp = all.some(r => r.topUp !== 0);
   const owners = useMemo(() => data?.owners ?? {}, [data]);
   // The locks (Unit report locks): a click shows at once, and the report reloads behind it.
   const lk = useReportLocks({ month, may: data?.may, rows: all, owners, reload, ask });
@@ -230,7 +233,7 @@ export default function OwnerOverallReportPage() {
   const row = at >= 0 ? order[at] : null;
   const totals = overallTotals(filtered);
   // Full detail shows the four bills, so their Utilities total would only repeat them.
-  const cols = COLS.filter(c => c.level <= level && (level === 1 || c.key !== 'utilities') && (c.key !== 'late' || hasLate));
+  const cols = COLS.filter(c => c.level <= level && (level === 1 || c.key !== 'utilities') && (c.key !== 'late' || hasLate) && (c.key !== 'topUp' || hasTopUp));
   const groupStart = (i: number) => i > 0 && cols[i - 1].group !== cols[i].group;
   // The band header: one cell per run of columns in the same group.
   const bands: { group: Group; span: number }[] = [];
