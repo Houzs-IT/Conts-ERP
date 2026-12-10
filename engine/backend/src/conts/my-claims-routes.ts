@@ -418,7 +418,7 @@ export const financeWaitingHandler = async (c: Ctx): Promise<Response> => {
   const sb = c.get('supabase');
   try {
     const [rows, cl] = await Promise.all([
-      allRows<{ id: string; ap_invoice_id: string | null }>((f, t) => sb.from('payment_requests').select('id, ap_invoice_id').eq('company_id', co.companyId).eq('status', 'SUBMITTED').order('id').range(f, t)),
+      allRows<{ id: string; ap_invoice_id: string | null; parent_request_id: string | null }>((f, t) => sb.from('payment_requests').select('id, ap_invoice_id, parent_request_id').eq('company_id', co.companyId).eq('status', 'SUBMITTED').order('id').range(f, t)),
       sb.from('staff_receipts').select('id', { count: 'exact', head: true }).eq('company_id', co.companyId).is('float_id', null).is('payback_pv_id', null).in('status', [...CLAIM_WAITING_STATUSES]),
     ]);
     if (cl.error) throw new Error(cl.error.message);

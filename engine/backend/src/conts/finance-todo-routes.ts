@@ -61,10 +61,10 @@ async function readRulesOff(sb: Db, companyId: number): Promise<Read<string[]>> 
 
 async function readRequests(sb: Db, companyId: number): Promise<Read<TodoFacts['requests']>> {
   const all = await paginateAll<Record<string, any>>((lo, hi) => sb.from('payment_requests')
-    .select('id, request_no, payee_name, amount_sen, created_at, wanted_on, source_key, ap_invoice_id')
+    .select('id, request_no, payee_name, amount_sen, created_at, wanted_on, source_key, ap_invoice_id, parent_request_id')
     .eq('company_id', companyId).eq('status', 'SUBMITTED').order('id').range(lo, hi));
   if (all.error) return fail('payment requests', msg(all.error));
-  const waiting = await stillWaiting(sb, (all.data ?? []) as Array<{ id: string; ap_invoice_id: string | null } & Record<string, any>>);
+  const waiting = await stillWaiting(sb, (all.data ?? []) as Array<{ id: string; ap_invoice_id: string | null; parent_request_id: string | null } & Record<string, any>>);
   return {
     ok: true,
     value: waiting.map((r) => ({
