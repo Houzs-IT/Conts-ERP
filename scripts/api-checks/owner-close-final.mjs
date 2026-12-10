@@ -3,7 +3,8 @@
 // docs/superpowers/plans/2026-11-12-owner-report-locks-part3-final.md).
 //   - Make final: refused while a step that lists one of the owner's units is not locked, the units and steps named
 //     ("Waiting: …"); a unit that joins a step after the others were locked waits too; a month before the locks
-//     (September 2026) is made final as before; Make final is a power given one by one.
+//     (September 2026) is made final as before; Make final is a power given one by one; a draft made before a contract of
+//     the owner's units was made or changed is not made final (Trion KL A-11-06, 10 Dec 2026).
 //   - Unlock final: a reason is needed; September cannot be unlocked; final or sent with the payout pending goes back to
 //     draft and the payout is cancelled (it cannot be paid, a payout run waiting for approval skips it, the payouts list
 //     keeps it apart, and a fresh payout comes when the statement is sent again); a transfer under way refuses it; a paid
@@ -74,6 +75,8 @@ const LOCK_FIRST = 'Lock every category on the Unit report before marking it fin
 const SIX = ['income', 'cleaning', 'utilities', 'additional', 'misc', 'o2'];
 // Review C1: a draft made before the last lock, or before Unlock final, prints figures the locks may not hold.
 const STALE_DRAFT = 'A step was locked, or the statement unlocked, after this draft was made. Generate the statement again, then mark it final.';
+// A draft prints the contract terms it was made with; the Unit report reads the contract as it is now.
+const CONTRACT_CHANGED = 'The contract changed after this draft was made. Generate the statement again, then mark it final.';
 
 let r = await generate(OCT);
 check('the October draft is made', r.status < 300 && !!(await statementOf(OCT)), r.text);
@@ -111,6 +114,27 @@ for (const stage of SIX) {
 }
 r = await finalise(OCT);
 check('a draft made before the last lock is not made final', r.status === 200 && r.json?.finalised === 0 && r.json?.failed?.[0]?.reason === STALE_DRAFT, r.text);
+await generate(OCT);
+
+// ── A contract made or changed after the draft (Trion KL A-11-06, 10 Dec 2026) ──
+// The November draft printed 30%; the contract was then changed to 25%, which the Unit report showed at once. Mark final
+// on the statement page, the owner's money tab or Owner statements must not freeze the old terms.
+const ps = managementPct => ({ revenueModel: 'management', contractCode: 'PS', ownerPct: 100 - managementPct, managementPct, agentPct: 0, startsOn: '2026-01-01', mode: 'update' });
+r = await call('PUT', `/api/units/${U1}/contract`, ps(30));
+check('a contract is made for the first unit after the draft', r.status === 200, r.text);
+r = await finalise(OCT);
+check('… so the draft made before it is not made final', r.status === 200 && r.json?.finalised === 0 && r.json?.failed?.[0]?.reason === CONTRACT_CHANGED
+  && (await statementOf(OCT))?.state === 'provisional', r.text);
+await generate(OCT);
+// Changed in place, as on 10 Dec: the record is older than the draft, and only the history says it changed.
+r = await call('PUT', `/api/units/${U1}/contract`, ps(25));
+check("the unit's contract is changed from 30% to 25% after the next draft", r.status === 200 && r.json?.split === false, r.text);
+r = await finalise(OCT);
+check('… so the draft that prints 30% is not made final', r.status === 200 && r.json?.finalised === 0 && r.json?.failed?.[0]?.reason === CONTRACT_CHANGED
+  && (await statementOf(OCT))?.state === 'provisional', r.text);
+// The rest of this check works with no contract (the default fee): the contract goes, and the draft is made again.
+await db(`UPDATE units SET contract_id = NULL WHERE id = $1`, U1);
+await db(`DELETE FROM owner_contracts WHERE unit_id = $1`, U1);
 await generate(OCT);
 r = await finalise(OCT);
 check('finalise passes once every category is locked', r.status === 200 && r.json?.finalised === 1, r.text);
