@@ -1,7 +1,7 @@
 import { type Env, all, json, fail, nowIso } from '../../_lib/db';
 import { requireSession } from '../../_lib/auth';
 import { todayMyt } from '../../_lib/ops';
-import { loadInputs, withYearToDate, computeMonth, statementSettings, hasActivity, type Query, type UnitMonth } from '../../_lib/ownerStatement';
+import { loadInputs, withYearToDate, computeMonth, statementSettings, hasActivity, GRR_MONTHLY_FROM, type Query, type UnitMonth } from '../../_lib/ownerStatement';
 import { unitCode } from '../../_lib/ownerReport';
 import { isTenancy } from '../../_lib/revenueModel';
 import { asTrading, isTraded, reportGroupOf, nonRentalUnits, rentOutIncome, reportItems } from '../../_lib/unitReport';
@@ -140,6 +140,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       electricity: sum(c => c === 'electricity'), water: sum(c => c === 'water'), internet: sum(c => c === 'internet'), sewerage: sum(c => c === 'sewerage'),
       additional: sum(c => c === 'additional'), misc: sum(c => c === 'misc'),
       ownerPct: none ? 100 : share ? f.terms.ownerPct ?? 0 : 0,
+      // PS YGRR from November 2026 rounds the operator's share, as its statement does, so O1 is the statement's share to the sen.
+      operatorRounds: share && f.terms.model === 'management_yearly_guarantee' && month >= GRR_MONTHLY_FROM,
       // The agent's part of the operator's share (Agent = GP x agent %, part 3); a long-term let or fixed rent has none.
       agentPct: share ? Number(f.terms.agentPct ?? 0) : 0,
       // Unit report locks (13 Nov 2026): the categories that list the unit, who locked each and when, its Airbnb
@@ -148,9 +150,12 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       locks: Object.fromEntries(Object.entries(locks).map(([s, l]) => [s, { by: l!.locked_by_name, at: l!.locked_at }])),
       toConfirm: revenue.byUnit.get(m.unitId) ?? 0,
       hints: lockable ? hintsFor(m) : {},
-      // A yearly guarantee is checked once a year (its true-up lands on the statement as a top-up), not month by month.
       // A long-term let's owner base is the rent its statement pays (by the tenancy's days, as locked); a master lease's, the fixed rent.
-      ltGrr: none ? 0 : isTenancy(m.terms.model) ? m.payoutBeforeAdjustments : !share ? f.fixedRent : f.terms.model === 'management_guarantee' ? f.guarantee : 0,
+      // A yearly guarantee (PS YGRR) in a month its tracker tops up: the owner's share plus the top-up, as the statement pays it,
+      // so Owner payout (and the bulk payment file) matches the statement (finance, 10 Dec 2026). ASTRUM-R1622 Nov 2026:
+      // share 316.70 + top-up 333.30 = 650.00, less O2 69.53 = 580.47. With no top-up the share stands (O1), so "—".
+      ltGrr: none ? 0 : isTenancy(m.terms.model) ? m.payoutBeforeAdjustments : !share ? f.fixedRent : f.terms.model === 'management_guarantee' ? f.guarantee
+        : f.terms.model === 'management_yearly_guarantee' && m.topUp > 0 ? m.payoutBeforeAdjustments : 0,
       // A tenancy is let by the month, not by the night, so it stays out of occupancy. The statement's nights leave out
       // owner stays and HostPlatform free stays (both owner_stay), so occupancy matches the misc charge (owner, 4 Nov 2026).
       o2: m.adjustmentsTotal, nights: f.nights, days: f.days,

@@ -105,6 +105,9 @@ export interface OverallInput {
   electricity: number; water: number; internet: number; sewerage: number;
   /** PS only: the owner's percentage of GP (80 for 80%). */
   ownerPct: number;
+  /** PS only: the operator's share is rounded and the owner has the rest (PS YGRR from November 2026, as its statement works
+   *  it: 3,869.86 x 25% = 967.465, so 967.47 and 2,902.39), not the owner's share rounded. Left out: the owner's is rounded. */
+  operatorRounds?: boolean;
   /** PS only: the agent's percentage of GP (10 for 10%), part of the operator's share; 0 when the contract has none. */
   agentPct?: number;
   /** LT: the fixed monthly rent. PS: the monthly guaranteed minimum (GRR), 0 when there is none. */
@@ -136,7 +139,7 @@ const roundSen = (x: number): number => Math.sign(x) * Math.round(Number(Math.ab
 export function overallFigures(i: OverallInput): OverallFigures {
   const deductions = i.cleaning + i.utilities + i.additional + i.misc;
   const gp = i.revenue - deductions;
-  const o1 = i.contract === 'PS' ? roundSen((gp * i.ownerPct) / 100) : 0;
+  const o1 = i.contract !== 'PS' ? 0 : i.operatorRounds ? gp - roundSen((gp * (100 - i.ownerPct)) / 100) : roundSen((gp * i.ownerPct) / 100);
   const ownerBase = i.contract === 'PS' ? Math.max(o1, i.ltGrr) : i.ltGrr;
   const late = i.late ?? 0;
   const gainLoss = gp - ownerBase + late;
