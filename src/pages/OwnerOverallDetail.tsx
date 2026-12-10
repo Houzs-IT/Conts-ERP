@@ -262,7 +262,7 @@ export function OwnerOverallDetail({ row, all, level, onLevel, onClose, onStep, 
           <Line label="Owner %" value={lt ? '—' : `${r.ownerPct}%`} note={lt ? `not used on ${GROUP_NAME[r.group].toLowerCase()}` : 'of GP'} tone={lt ? 'text-faint' : undefined} />
           <Line label={OWNER_BASE_NAME[r.group]} value={r.ltGrr ? money(r.ltGrr) : '—'} tone={r.ltGrr ? undefined : 'text-faint'} />
           <Line label="O1" value={r.o1 ? money(r.o1) : '—'} note={lt ? undefined : 'GP × owner %'} tone={r.o1 ? undefined : 'text-faint'} />
-          {(r.topUp !== 0 || r.grrTracker) && <Line label="GRR top-up" value={r.topUp ? money(r.topUp) : '—'} tone={r.topUp ? undefined : 'text-faint'}
+          {(r.topUp !== 0 || r.grrTracker) && <Line label="Yearly GRR top-up" value={r.topUp ? money(r.topUp) : '—'} tone={r.topUp ? undefined : 'text-faint'}
             note={r.grrTracker ? `earned ${money(r.grrTracker.earned)} − received before ${money(r.grrTracker.before)} − O1` : undefined} />}
           <div className="py-1.5">
             <OpenHead label="O2" note="adjustments" count={countOf(it?.o2 ?? [], 'item')} value={r.o2 ? money(r.o2) : '—'}

@@ -75,7 +75,7 @@ const COLS: Col[] = [
   { key: 'ltGrr', label: 'LT / GRR', level: 1, group: 'pay', kind: 'money' },
   { key: 'o1', label: 'O1', level: 1, group: 'pay', kind: 'money' },
   // PS YGRR: what the guarantee tracker tops the owner up by this month (finance, 10 Dec 2026). Shown only in a month that has one.
-  { key: 'topUp', label: 'Top-up', level: 1, group: 'pay', kind: 'money' },
+  { key: 'topUp', label: 'Yearly GRR top-up', level: 1, group: 'pay', kind: 'money' },
   { key: 'o2', label: 'O2', level: 1, group: 'pay', kind: 'money' },
   { key: 'payout', label: 'Owner payout', level: 1, group: 'pay', kind: 'money' },
   // The company's share of late changes to an earlier, locked month (part 2b, chew's choice A), in Gain / Loss. The column
