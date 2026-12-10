@@ -377,6 +377,10 @@ export default function BookingsPage() {
   : counts
     ? `${num(counts.upcoming)} upcoming · ${num(counts.inhouse)} currently hosting · ${plural(counts.all, 'reservation')} in total${searching ? ' matching the filters' : ''}`
     : 'Loading reservations';
+  const dateButton = (
+    <ToolbarDateButton date={rangeDate({ label: 'Reservations that touch these dates', from: params.get('from') ?? '', to: params.get('to') ?? '',
+      onChange: (f, t) => updateParams(p => { if (f) p.set('from', f); else p.delete('from'); if (t) p.set('to', t); else p.delete('to'); p.delete('page'); }) })} />
+  );
 
   return (
     <>
@@ -401,9 +405,11 @@ export default function BookingsPage() {
           {TODOS.map(t => {
             const c = data?.todos?.[t.key];
             const warn = t.money && (c?.count ?? 0) > 0;
+            const showsMoney = !!c && t.money && c.count > 0 && !fromSnapshot;
             return (
               <StatTile key={t.key} label={t.label} onClick={() => setTodo(t.key)} active={todo === t.key} tone={warn ? 'warning' : undefined}
-                value={c ? `${num(c.count)}${t.money && c.count > 0 && !fromSnapshot ? ` · ${rm(c.outstanding)}` : ''}` : '–'} loading={loading && !data} />
+                value={c ? (showsMoney ? rm(c.outstanding) : num(c.count)) : '–'}
+                hint={c && showsMoney ? plural(c.count, 'reservation') : undefined} loading={loading && !data} />
             );
           })}
         </StatRow>
@@ -427,14 +433,16 @@ export default function BookingsPage() {
         </>}
         header={
           <div className="flex items-center gap-2 flex-wrap py-3 px-[22px] max-md:px-4 [border-bottom:1px_solid_var(--color-line)]">
-            <Segmented<ViewKey> label="Reservation views" value={todo ? '' : view} onChange={setView}
-              options={VIEWS.map(v => ({ key: v.key, label: v.label, count: counts?.[v.key] }))} />
+            <div className="contents max-md:flex max-md:flex-1 max-md:min-w-0">
+              <Segmented<ViewKey> label="Reservation views" value={todo ? '' : view} onChange={setView}
+                options={VIEWS.map(v => ({ key: v.key, label: v.label, count: counts?.[v.key] }))} />
+            </div>
+            {phone && dateButton}
           </div>
         }
         toolbar={<>
           <ToolbarSearch debounce={false} value={draft} onChange={setSearch} placeholder="Guest, phone, reference, unit or building" label="Search reservations" />
-          <ToolbarDateButton date={rangeDate({ label: 'Reservations that touch these dates', from: params.get('from') ?? '', to: params.get('to') ?? '',
-            onChange: (f, t) => updateParams(p => { if (f) p.set('from', f); else p.delete('from'); if (t) p.set('to', t); else p.delete('to'); p.delete('page'); }) })} />
+          {!phone && dateButton}
           {(params.get('cancelledFrom') || params.get('cancelledTo')) && (
             <button type="button" aria-label={`Remove filter: ${cancelledLabel(params.get('cancelledFrom') ?? '', params.get('cancelledTo') ?? '')}`}
               onClick={() => updateParams(p => { p.delete('cancelledFrom'); p.delete('cancelledTo'); p.delete('page'); })}
@@ -449,9 +457,12 @@ export default function BookingsPage() {
             {todoMeta && <span className="font-semibold text-ink">{todoMeta.label}</span>}
             <Total label="Reservations" value={num(totals.bookings)} />
             <Total label="Nights" value={num(totals.nights)} />
-            <Total label="Guest total" value={rm(totals.gross)} />
-            <Total label="Service fee" value={rm(totals.fees)} />
-            {totals.payout !== undefined && <Total label="Host payout" value={rm(totals.payout)} />}
+            {/* Phones do no money work, so the period's money totals stay on the desk; a to-do card's owed figure stays. */}
+            {!phone && <>
+              <Total label="Guest total" value={rm(totals.gross)} />
+              <Total label="Service fee" value={rm(totals.fees)} />
+              {totals.payout !== undefined && <Total label="Host payout" value={rm(totals.payout)} />}
+            </>}
             {todoMeta?.money && <Total label={todo === 'unpaid' ? 'Owed by guests' : 'Owed by channels'} value={rm(totals.outstanding)}
               title={todo === 'unpaid' ? 'Guest total less what has been received, for these direct reservations.' : 'The host payout expected less what has arrived, for these past reservations.'} />}
             {todo === 'payout' && canMoney && <span className="text-muted-ink">Tick the reservations the channel has paid out, then mark them received.</span>}
