@@ -157,3 +157,17 @@ export type ContractColumns = ReturnType<typeof draftColumns>;
  *  draftColumns, which every save writes, so a save still works before that column is there. */
 export const notRenewedColumn = (d: ContractDraft, c: Pick<ContractColumns, 'revenue_model' | 'ends_on'>): 0 | 1 =>
   d.notRenewed === true && !isShare(c.revenue_model) && !!c.ends_on ? 1 : 0;
+
+/** Whether a save changes what the statements are worked out on: the type, the shares, the rent, the minimums or the
+ *  misc box; not dates, names or the rent-to-rent record. Only such a change can apply from a later month (the
+ *  Contract tab's "From which month?", chew 11 Dec 2026). `cur`: the owner_contracts row in force, with its model and
+ *  code as read (modelOf, codeOf); `c` and `code`: the save's columns and code. */
+export function termsDiffer(cur: Record<string, unknown>, curModel: RevenueModel, curCode: string | null,
+  c: Pick<ContractColumns, 'revenue_model' | 'management_fee_pct' | 'agent_fee_pct' | 'grr_amount' | 'minimum_guarantee' | 'misc_charges'> & { minimum_guarantee_annual?: number }, code: string): boolean {
+  const n = (v: unknown) => Number(v ?? 0);
+  return curModel !== c.revenue_model || (curCode ?? code) !== code
+    || n(cur.management_fee_pct) !== n(c.management_fee_pct) || n(cur.agent_fee_pct) !== n(c.agent_fee_pct)
+    || n(cur.grr_amount) !== n(c.grr_amount) || n(cur.minimum_guarantee) !== n(c.minimum_guarantee)
+    || (c.minimum_guarantee_annual !== undefined && n(cur.minimum_guarantee_annual) !== n(c.minimum_guarantee_annual))
+    || n(cur.misc_charges) !== n(c.misc_charges);
+}

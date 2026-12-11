@@ -231,6 +231,30 @@ export function unitForMonth(u: UnitRow, month: string): UnitRow {
   };
 }
 
+/** PS YGRR: the day a contract's guarantee years count from. Its own start; or, for terms changed from a later month
+ *  (the Contract tab's "From which month?", chew 11 Dec 2026), the day the contract they carry on from counted from,
+ *  kept on guarantee_starts_on (the form has no guarantee dates for PS YGRR, so nothing else writes them). */
+export const ygrrFrom = (c: { starts_on: string | null; guarantee_starts_on: string | null }): string | null =>
+  (c.guarantee_starts_on || c.starts_on)?.slice(0, 10) ?? null;
+
+/** PS YGRR: the guarantee years of the contract in force (`asOf`, from unitForMonth) run from its ygrrFrom to the end of
+ *  the last of the unit's yearly-guarantee contracts that count from the same day. Terms changed from a later month end
+ *  one contract the day before and start the next on its 1st; the guarantee year runs on across them, and what the
+ *  owner received under each counts together. `ids`: those contracts. A contract with nothing carried on from it or
+ *  to it gives its own start, end and id, as before. */
+export function ygrrSpan(asOf: UnitRow): { from: string | null; to: string | null; ids: Set<string> } {
+  const from = ygrrFrom(asOf);
+  const ids = new Set<string>(asOf.contract_id ? [asOf.contract_id] : []);
+  let to = asOf.ends_on?.slice(0, 10) ?? null, open = !asOf.ends_on;
+  for (const h of asOf.history ?? []) {
+    if (!from || ids.has(h.id) || ygrrFrom(h) !== from || modelOf({ ...h, contract_id: h.id }) !== 'management_yearly_guarantee') continue;
+    ids.add(h.id);
+    if (!h.ends_on) open = true;
+    else if (!to || h.ends_on.slice(0, 10) > to) to = h.ends_on.slice(0, 10);
+  }
+  return { from, to: open ? null : to, ids };
+}
+
 /** A long-term let's rent for `month`: the days of the month the tenancy covers and that share of the monthly rent.
  *  A contract that ended before the month and was never replaced keeps paying (owner, 19 Nov 2026: the workbook pays
  *  CONTINEW-A2005 and B17-03A their rent though their contracts ran out in 2025): a month inside or after the end
@@ -543,7 +567,8 @@ export function computeUnitMonth(month: string, unit: UnitRow, terms: Terms, sta
       }
       // A pair sharing one guarantee: the lead works it out on both shares; the other half shows its share only.
       const annual = unit.grr_role === 'member' ? 0 : grrAnnualOf(unit, month, terms.yearlyGuarantee ?? 0);
-      const cy = annual ? contractYearOf(month, unit.grr_year_from ?? terms.activeFrom, terms.activeTo) : null;
+      const span = ygrrSpan(unit);
+      const cy = annual ? contractYearOf(month, unit.grr_year_from ?? span.from, span.to) : null;
       if (cy && annual) {
         const cumulative = grrEarned(month, cy, annual);
         const lastTotal = unit.grr_last_total ?? null;
@@ -883,13 +908,14 @@ export function grrAnnualOf(u: UnitRow, month: string, own: number): number {
 
 /** PS YGRR: the unit's guarantee year for `month` and the guarantee it works out (a pair's lead: the pair's), or null
  *  for any other unit and for the other half of a pair. */
-function grrYearOf(u: UnitRow, month: string, settings: { defaultFeePct: number }): { year: ContractYear; annual: number; contractId: string | null; ownerPct: number } | null {
+function grrYearOf(u: UnitRow, month: string, settings: { defaultFeePct: number }): { year: ContractYear; annual: number; contractId: string | null; ids: Set<string>; ownerPct: number } | null {
   if (u.grr_role === 'member') return null;
   const asOf = unitForMonth(u, month);
   const t = termsFor(asOf, settings.defaultFeePct);
   if (t.model !== 'management_yearly_guarantee' || !t.yearlyGuarantee) return null;
-  const year = contractYearOf(month, u.grr_year_from ?? t.activeFrom, t.activeTo);
-  return year ? { year, annual: grrAnnualOf(u, month, t.yearlyGuarantee), contractId: asOf.contract_id, ownerPct: t.ownerPct ?? 0 } : null;
+  const span = ygrrSpan(asOf);
+  const year = contractYearOf(month, u.grr_year_from ?? span.from, span.to);
+  return year ? { year, annual: grrAnnualOf(u, month, t.yearlyGuarantee), contractId: asOf.contract_id, ids: span.ids, ownerPct: t.ownerPct ?? 0 } : null;
 }
 
 let grrTables = false;
@@ -994,9 +1020,9 @@ async function loadGrrData(q: Query, units: UnitRow[], from: string, to: string)
  *  the owner before O2: one made here (statement_units: the share and any top-up), or one from the owner workbook (its
  *  lines less the O2 it took; the share from its income and deductions, the operator's share rounded, or, with no
  *  breakdown, shareOfPaid). A month with no statement is worked out here and topped up by the rule. A pair's lead adds
- *  the other halves' months to its own; the other halves are left out. Months under another contract are left out.
- *  Units must have been through withGrrUnits. `data`: already loaded for these units from at least their years' first
- *  months (computeMonthsWithYearToDate). */
+ *  the other halves' months to its own; the other halves are left out. Months under another contract are left out,
+ *  but not those of the same guarantee years (ygrrSpan). Units must have been through withGrrUnits. `data`: already
+ *  loaded for these units from at least their years' first months (computeMonthsWithYearToDate). */
 export async function grrHistory(q: Query, units: UnitRow[], month: string, settings: { defaultFeePct: number; miscMonthly: number }, data?: GrrData): Promise<Map<string, { year: ContractYear; annual: number; months: GrrMonth[]; lastTotal: number }>> {
   units = await withGrrUnits(q, units, month, month);
   const out = new Map<string, { year: ContractYear; annual: number; months: GrrMonth[]; lastTotal: number }>();
@@ -1024,8 +1050,11 @@ export async function grrHistory(q: Query, units: UnitRow[], month: string, sett
       const sids = new Set(wb.map(r => r.statement_id));
       const received = wb.reduce((n, r) => n + Number(r.amount), 0) - d.o2.filter(a => a.unit_id === u.id && sids.has(a.statement_id)).reduce((n, a) => n + Number(a.amount), 0);
       const income = wb.filter(r => r.line_type === 'gross' || r.line_type === 'expense').reduce((n, r) => n + Number(r.amount), 0);
+      // A month under an earlier contract of the same guarantee years (terms changed from a later month) at its own %.
+      const asOf = unitForMonth(u, m);
+      const pct = asOf.contract_id !== g.contractId && g.ids.has(asOf.contract_id ?? '') ? termsFor(asOf, settings.defaultFeePct).ownerPct ?? g.ownerPct : g.ownerPct;
       const share = wb.some(r => r.line_type === 'gross')
-        ? income - roundSen((income * (100 - g.ownerPct)) / 100)
+        ? income - roundSen((income * (100 - pct)) / 100)
         : shareOfPaid(received, last, grrEarned(m, g.year, g.annual), shareOf(m, u.id));
       return { month: m, share, received };
     }
@@ -1037,7 +1066,8 @@ export async function grrHistory(q: Query, units: UnitRow[], month: string, sett
     const months: GrrMonth[] = [];
     let last = 0;
     for (let m = g.year.fromMonth; m < month; m = nextMonth(m, 1)) {
-      if (unitForMonth(u, m).contract_id !== g.contractId) continue;
+      // Months under another contract are left out, but not those of the same guarantee years (ygrrSpan).
+      if (!g.ids.has(unitForMonth(u, m).contract_id ?? '')) continue;
       const kept = m < GRR_MONTHLY_FROM ? d.history.find(r => r.grr_key === (u.grr_key ?? u.id) && r.month === m) : undefined;
       let x: GrrMonth;
       if (kept) x = { month: m, share: Number(kept.share), received: Number(kept.received) };
