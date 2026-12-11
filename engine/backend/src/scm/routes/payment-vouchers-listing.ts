@@ -26,6 +26,7 @@
 import { payBackBank, savedBanksOf } from '../../conts/petty-cash-routes';
 import { withTargetLabels } from '../../conts/claims-lines';
 import { staffNames } from '../../conts/petty-cash-store';
+import { staffEmailsOf } from '../../conts/staff-emails';
 import { scopeToCompany, activeCompanyId, type CompanyScopeCtx } from '../lib/companyScope';
 import { paginateAll } from '../lib/paginate-all';
 import { todayMyt } from '../lib/my-time';
@@ -189,7 +190,8 @@ export async function describeVouchers(
  *  And who asked for it (chew, 7 Dec 2026): the requester of each payment request it pays (as for Wanted by), the staff
  *  member whose claim it pays back (on the voucher or a line), or the keeper of the petty cash float it tops up.
  *  Best effort: a failed read leaves the columns empty rather than the list. */
-export type VoucherSources = { targets: string[]; wantedOn: string | null; requesters: string[] };
+/*  And each requester's email (finance, 11 Dec 2026), as Finance > Staff emails keeps it (staff-emails.ts), in the same order. */
+export type VoucherSources = { targets: string[]; wantedOn: string | null; requesters: string[]; requesterEmails: string[] };
 export async function voucherSources(
   sb: any, c: CompanyScopeCtx, rows: ReadonlyArray<{ id: string; payment_request_id?: unknown; staff_receipt_id?: unknown; petty_cash_float_id?: unknown }>,
 ): Promise<Map<string, VoucherSources>> {
@@ -227,21 +229,25 @@ export async function voucherSources(
     /* Who asked: the claims it pays back and the floats it tops up, beside the requests. */
     const claimIds = once([...rows.map((r) => r.staff_receipt_id), ...lines.rows.map((l) => l.staff_receipt_id)]);
     const floatIds = once(rows.map((r) => r.petty_cash_float_id));
-    const [claims, floats, names] = await Promise.all([
+    const [claims, floats, names, emails] = await Promise.all([
       inHundreds(claimIds, (batch) => scopeToCompany(sb.from('staff_receipts').select('id, submitter_user_id'), c).in('id', batch)),
       inHundreds(floatIds, (batch) => scopeToCompany(sb.from('petty_cash_floats').select('id, keeper_user_id'), c).in('id', batch)),
       staffNames(sb),
+      staffEmailsOf(sb, companyId),
     ]);
     if (!claims.ok || !floats.ok) throw new Error(claims.ok ? (floats as { reason: string }).reason : claims.reason);
     const nameOf = (userId: unknown) => (userId == null ? null : names.get(String(userId)) ?? null);
-    const requestersOf = (r: { id: string; payment_request_id?: unknown; staff_receipt_id?: unknown; petty_cash_float_id?: unknown }): string[] => {
+    /* The requesters' user ids, each once; their names and emails follow. */
+    const requesterIdsOf = (r: { id: string; payment_request_id?: unknown; staff_receipt_id?: unknown; petty_cash_float_id?: unknown }): string[] => {
       const mineClaims = new Set(once([r.staff_receipt_id, ...lines.rows.filter((l) => l.pv_id === r.id).map((l) => l.staff_receipt_id)]));
       return once([
-        ...requestsOf(r).map((q) => nameOf(q.requester_user_id)),
-        ...claims.rows.filter((x) => mineClaims.has(String(x.id))).map((x) => nameOf(x.submitter_user_id)),
-        ...floats.rows.filter((x) => String(x.id) === String(r.petty_cash_float_id ?? '')).map((x) => nameOf(x.keeper_user_id)),
-      ]);
+        ...requestsOf(r).map((q) => q.requester_user_id),
+        ...claims.rows.filter((x) => mineClaims.has(String(x.id))).map((x) => x.submitter_user_id),
+        ...floats.rows.filter((x) => String(x.id) === String(r.petty_cash_float_id ?? '')).map((x) => x.keeper_user_id),
+      ]).filter((id) => nameOf(id) != null);
     };
+    const requestersOf = (r: Parameters<typeof requesterIdsOf>[0]): string[] => once(requesterIdsOf(r).map(nameOf));
+    const requesterEmailsOf = (r: Parameters<typeof requesterIdsOf>[0]): string[] => once(requesterIdsOf(r).map((id) => emails.get(id)?.email ?? null));
     const target = (l: Record<string, unknown>) => ({
       unitId: l.unit_id ? String(l.unit_id) : null, maintenanceIssueId: null,
       projectId: l.project_id == null ? null : Number(l.project_id),
@@ -255,7 +261,7 @@ export async function voucherSources(
       ],
     }));
     const labelled = await withTargetLabels(sb, companyId, items);
-    rows.forEach((r, i) => out.set(r.id, { targets: once(labelled[i]!.lines.map((l) => l.targetLabel)), wantedOn: wantedOf(r), requesters: requestersOf(r) }));
+    rows.forEach((r, i) => out.set(r.id, { targets: once(labelled[i]!.lines.map((l) => l.targetLabel)), wantedOn: wantedOf(r), requesters: requestersOf(r), requesterEmails: requesterEmailsOf(r) }));
   } catch (e) {
     console.warn('[payment-vouchers] units, projects, wanted-by dates and requesters not read:', e instanceof Error ? e.message : e);
   }

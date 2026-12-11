@@ -701,7 +701,7 @@ async function enrichPvRows(sb: PvSupabase, c: PvCtx, rows: Array<Record<string,
     for (const [id, bank] of await payeeBanksOf(sb, activeCompanyId(c) ?? null, chunk)) banks.set(id, bank);
   }
   const targets = await voucherSources(sb, c, rows);
-  return { rows: rows.map((r) => ({ ...r, advance_remaining_sen: remaining.get(r.id) ?? 0, payee_bank: banks.get(r.id) ?? null, targets: targets.get(r.id)?.targets ?? [], wanted_on: targets.get(r.id)?.wantedOn ?? null, requesters: targets.get(r.id)?.requesters ?? [] })), error: null };
+  return { rows: rows.map((r) => ({ ...r, advance_remaining_sen: remaining.get(r.id) ?? 0, payee_bank: banks.get(r.id) ?? null, targets: targets.get(r.id)?.targets ?? [], wanted_on: targets.get(r.id)?.wantedOn ?? null, requesters: targets.get(r.id)?.requesters ?? [], requester_emails: targets.get(r.id)?.requesterEmails ?? [] })), error: null };
 }
 
 async function listPaymentVouchersFiltered(c: PvCtx, paginate: boolean): Promise<Response> {
@@ -823,7 +823,7 @@ export const listPaymentVouchersHandler = async (c: any): Promise<Response> => {
     }
   }
   const [banks, targets] = await Promise.all([payeeBanksOf(sb, activeCompanyId(c) ?? null, rows), voucherSources(sb, c, rows)]);
-  return c.json({ paymentVouchers: rows.map((r) => ({ ...r, advance_remaining_sen: remaining.get(r.id) ?? 0, payee_bank: banks.get(r.id) ?? null, targets: targets.get(r.id)?.targets ?? [], wanted_on: targets.get(r.id)?.wantedOn ?? null })) });
+  return c.json({ paymentVouchers: rows.map((r) => ({ ...r, advance_remaining_sen: remaining.get(r.id) ?? 0, payee_bank: banks.get(r.id) ?? null, targets: targets.get(r.id)?.targets ?? [], wanted_on: targets.get(r.id)?.wantedOn ?? null, requesters: targets.get(r.id)?.requesters ?? [], requester_emails: targets.get(r.id)?.requesterEmails ?? [] })) });
 };
 paymentVouchers.get('/', listPaymentVouchersHandler);
 
