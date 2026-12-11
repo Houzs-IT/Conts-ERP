@@ -10,7 +10,7 @@ import { hasLeaves } from '../../_lib/leave';
 import type { LeaveType } from '../../_lib/leaveRules';
 
 export interface AttendanceLine {
-  employee: Pick<Employee, 'id' | 'name' | 'employeeId' | 'cleanerId' | 'technicianId' | 'isActive' | 'status'>;
+  employee: Pick<Employee, 'id' | 'name' | 'employeeId' | 'cleanerId' | 'technicianId' | 'renovatorId' | 'isActive' | 'status'>;
   punch: PunchView | null;
   /** Where they clocked in and out against the buildings and their radiuses (placeOf); null without GPS or without one. */
   inPlace: Nearest | null;
@@ -47,7 +47,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     .map(p => {
       const r = p.id ? byEmployee.get(p.id) : undefined;
       return {
-        employee: { id: p.id, name: p.name, employeeId: p.employeeId, cleanerId: p.cleanerId, technicianId: p.technicianId, isActive: p.isActive, status: p.status },
+        employee: { id: p.id, name: p.name, employeeId: p.employeeId, cleanerId: p.cleanerId, technicianId: p.technicianId, renovatorId: p.renovatorId, isActive: p.isActive, status: p.status },
         punch: r ? toView(r) : null,
         inPlace: r ? at(r.in_lat, r.in_lng) : null,
         outPlace: r ? at(r.out_lat, r.out_lng) : null,
