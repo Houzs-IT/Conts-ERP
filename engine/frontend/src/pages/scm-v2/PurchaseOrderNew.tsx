@@ -1069,7 +1069,7 @@ export const PurchaseOrderNew = () => {
                 await authedFetch(`/accounting/petty-cash/receipts/${fromReceipt}/purchase-order`, { method: 'PUT', body: JSON.stringify({ purchaseOrderId: res.id }) });
                 removeScmHandoff('poFromReceipt');
               } catch (e) {
-                notify({ title: 'The receipt does not name this PO yet', body: `The purchase order is saved. ${e instanceof Error ? e.message : ''}`.trim(), tone: 'error' });
+                void notify({ title: 'The receipt does not name this PO yet', body: `The purchase order is saved. ${e instanceof Error ? e.message : ''}`.trim(), tone: 'error' });
               }
             }
             navigate(`/scm/purchase-orders/${res.id}`);
