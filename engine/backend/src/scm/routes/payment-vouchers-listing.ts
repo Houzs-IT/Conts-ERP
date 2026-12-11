@@ -399,3 +399,82 @@ export const paymentListingHandler = async (c: any): Promise<Response> => {
     }),
   });
 };
+
+/* ── Utility vouchers, and what falls due on a day (finance, 11 Dec 2026) ── */
+
+/** The utility accruals (conts/utility-bill-routes.ts UTILITY_ACCRUAL): electricity, water, internet, Indah Water. */
+export const UTILITY_ACCRUAL_CODES = ['420-0010', '420-0020', '420-0030', '420-0040'] as const;
+
+/** The vouchers that pay utility bills, as the Payment requests page's Utility bills tab names them: a line debits a
+ *  utility accrual, or the voucher (or a line) pays a request made from utility bills. */
+export async function utilityPvIds(sb: any, c: CompanyScopeCtx): Promise<{ ids: Set<string>; error: string | null }> {
+  const [byAccount, requests] = await Promise.all([
+    paginateAll<Record<string, unknown>>((f, t) => scopeToCompany(sb.from('payment_voucher_lines').select('pv_id'), c)
+      .in('debit_account_code', [...UTILITY_ACCRUAL_CODES]).order('pv_id').range(f, t)),
+    paginateAll<Record<string, unknown>>((f, t) => scopeToCompany(sb.from('payment_requests').select('id'), c)
+      .like('source_key', 'utility:%').order('id').range(f, t)),
+  ]);
+  if (byAccount.error || requests.error) return { ids: new Set(), error: (byAccount.error ?? requests.error)!.message };
+  const uniq = (xs: unknown[]): string[] => [...new Set(xs.filter((x) => x != null && x !== '').map(String))];
+  const requestIds = uniq((requests.data ?? []).map((r) => r.id));
+  const [headers, lines] = await Promise.all([
+    inHundreds(requestIds, (batch) => scopeToCompany(sb.from('payment_vouchers').select('id'), c).in('payment_request_id', batch)),
+    inHundreds(requestIds, (batch) => scopeToCompany(sb.from('payment_voucher_lines').select('pv_id'), c).in('payment_request_id', batch)),
+  ]);
+  if (!headers.ok || !lines.ok) return { ids: new Set(), error: headers.ok ? (lines as { reason: string }).reason : headers.reason };
+  return {
+    ids: new Set(uniq([...(byAccount.data ?? []).map((l) => l.pv_id), ...headers.rows.map((r) => r.id), ...lines.rows.map((l) => l.pv_id)])),
+    error: null,
+  };
+}
+
+/** The vouchers still to pay (DRAFT, any of prepared / checked) whose Wanted by is `on`: the list's own Wanted by, the
+ *  soonest "wanted by" of the payment requests each pays. */
+export async function pvIdsDueOn(sb: any, c: CompanyScopeCtx, on: string): Promise<{ ids: string[]; error: string | null }> {
+  const due = await paginateAll<Record<string, unknown>>((f, t) => scopeToCompany(sb.from('payment_requests').select('id, ap_invoice_id'), c)
+    .eq('wanted_on', on).order('id').range(f, t));
+  if (due.error) return { ids: [], error: due.error.message };
+  const requestIds = once((due.data ?? []).map((r) => r.id));
+  const apIds = once((due.data ?? []).map((r) => r.ap_invoice_id));
+  if (requestIds.length === 0) return { ids: [], error: null };
+  const [headers, lines, allocations] = await Promise.all([
+    inHundreds(requestIds, (batch) => scopeToCompany(sb.from('payment_vouchers').select('id'), c).in('payment_request_id', batch)),
+    inHundreds(requestIds, (batch) => scopeToCompany(sb.from('payment_voucher_lines').select('pv_id'), c).in('payment_request_id', batch)),
+    inHundreds(apIds, (batch) => scopeToCompany(sb.from('pv_allocations').select('pv_id'), c).in('ap_invoice_id', batch)),
+  ]);
+  if (!headers.ok || !lines.ok || !allocations.ok) {
+    return { ids: [], error: [headers, lines, allocations].map((r) => (r.ok ? null : r.reason)).find(Boolean) ?? 'read failed' };
+  }
+  const candidates = once([...headers.rows.map((r) => r.id), ...lines.rows.map((l) => l.pv_id), ...allocations.rows.map((a) => a.pv_id)]);
+  const open = await inHundreds(candidates, (batch) => scopeToCompany(sb.from('payment_vouchers')
+    .select('id, status, payment_request_id, staff_receipt_id, petty_cash_float_id'), c).in('id', batch).eq('status', 'DRAFT'));
+  if (!open.ok) return { ids: [], error: open.reason };
+  const rows = open.rows.map((r) => ({ ...r, id: String(r.id) }));
+  const sources = await voucherSources(sb, c, rows);
+  return { ids: rows.filter((r) => sources.get(r.id)?.wantedOn === on).map((r) => r.id), error: null };
+}
+
+/** The vouchers still to pay (DRAFT) whose Wanted by is before `day`: overdue (finance, 11 Dec 2026). Read from the
+ *  open vouchers, which are few, rather than from every request ever due. */
+export async function pvIdsOverdue(sb: any, c: CompanyScopeCtx, day: string): Promise<{ ids: string[]; error: string | null }> {
+  return openPvIdsWanted(sb, c, (w) => w < day);
+}
+
+/** How many days ahead "Due soon" looks (finance, 11 Dec 2026: "can set the due in 3 days"). */
+export const PV_DUE_SOON_DAYS = 3;
+
+/** The vouchers still to pay whose Wanted by is after `day` and within PV_DUE_SOON_DAYS of it: due soon. */
+export async function pvIdsDueSoon(sb: any, c: CompanyScopeCtx, day: string): Promise<{ ids: string[]; error: string | null }> {
+  const last = new Date(Date.parse(`${day}T00:00:00Z`) + PV_DUE_SOON_DAYS * 86_400_000).toISOString().slice(0, 10);
+  return openPvIdsWanted(sb, c, (w) => w > day && w <= last);
+}
+
+/** The open (DRAFT) vouchers whose Wanted by passes `keep`. */
+async function openPvIdsWanted(sb: any, c: CompanyScopeCtx, keep: (wantedOn: string) => boolean): Promise<{ ids: string[]; error: string | null }> {
+  const open = await paginateAll<Record<string, unknown>>((f, t) => scopeToCompany(sb.from('payment_vouchers')
+    .select('id, payment_request_id, staff_receipt_id, petty_cash_float_id'), c).eq('status', 'DRAFT').order('id').range(f, t));
+  if (open.error) return { ids: [], error: open.error.message };
+  const rows = (open.data ?? []).map((r) => ({ ...r, id: String(r.id) }));
+  const sources = await voucherSources(sb, c, rows);
+  return { ids: rows.filter((r) => { const w = sources.get(r.id)?.wantedOn; return w != null && keep(w); }).map((r) => r.id), error: null };
+}
