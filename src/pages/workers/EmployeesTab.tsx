@@ -95,7 +95,7 @@ export default function EmployeesTab() {
       exportValue: e => (e.payBasis === 'daily' ? e.dailyRateSen : e.basicSalarySen),
       filter: { kind: 'number', hint: 'Monthly salary. Staff on a daily rate are left out.' },
       render: payLabelOf },
-    { key: 'go', label: '', noExport: true, sortable: false, filter: false, width: 240, align: 'right', render: e => actions(e) },
+    { key: 'go', label: '', noExport: true, sortable: false, filter: false, width: 440, align: 'right', render: e => actions(e) },
   ], [mayEdit, mayRoster, mayGrant]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** The roster entries a person is on: one per department, sharing a login when both. Switching off leaves alone a
