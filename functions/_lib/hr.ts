@@ -212,3 +212,32 @@ export async function employeeIdsFor(env: Env, refs: PersonRef[]): Promise<strin
     return id;
   });
 }
+
+export type DeleteRefusal = 'signed_in' | 'has_jobs' | 'has_history';
+
+const isForeignKeyViolation = (e: unknown): boolean => typeof e === 'object' && e !== null && 'code' in e && e.code === '23503';
+
+export async function deleteEmployee(env: Env, person: Employee): Promise<DeleteRefusal | null> {
+  if (person.userId && await one(env, 'SELECT 1 AS x FROM users WHERE id = ? AND last_login_at IS NOT NULL', person.userId)) return 'signed_in';
+  const hasCleanerJobs = !!person.cleanerId && !!(await one(env,
+    'SELECT 1 AS x FROM task_cleaners WHERE cleaner_id = ? UNION ALL SELECT 1 FROM tasks WHERE cleaner_id = ? LIMIT 1', person.cleanerId, person.cleanerId));
+  const hasRepairJobs = !!person.technicianId && !!(await one(env,
+    'SELECT 1 AS x FROM maintenance_issues WHERE technician_id = ? OR helper_technician_id = ? LIMIT 1', person.technicianId, person.technicianId));
+  if (hasCleanerJobs || hasRepairJobs) return 'has_jobs';
+  try {
+    await transaction(env, async tx => {
+      if (person.id) {
+        await run(tx, 'DELETE FROM employee_salary_history WHERE employee_id = ?', person.id);
+        await run(tx, 'DELETE FROM employees WHERE id = ?', person.id);
+      }
+      if (person.renovatorId) await run(tx, 'DELETE FROM renovators WHERE id = ?', person.renovatorId);
+      if (person.cleanerId) await run(tx, 'DELETE FROM cleaners WHERE id = ?', person.cleanerId);
+      if (person.technicianId) await run(tx, 'DELETE FROM technicians WHERE id = ?', person.technicianId);
+      if (person.userId) await run(tx, 'DELETE FROM users WHERE id = ?', person.userId);
+    });
+  } catch (e) {
+    if (isForeignKeyViolation(e)) return 'has_history';
+    throw e;
+  }
+  return null;
+}

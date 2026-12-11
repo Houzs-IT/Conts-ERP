@@ -134,7 +134,22 @@ export default function EmployeesTab() {
       ...(canSwitch
         ? [{ key: 'switch', label: e.isActive ? 'Switch off' : 'Switch on', icon: e.isActive ? 'UserMinus' : 'UserCheck', danger: e.isActive, run: () => { void toggleActive(e); } }]
         : []),
+      ...(mayEdit ? [{ key: 'delete', label: 'Delete', icon: 'Trash2', danger: true, run: () => { void deletePerson(e); } }] : []),
     ];
+  }
+
+  async function deletePerson(e: Employee) {
+    const isConfirmed = await ask({
+      title: `Delete ${e.name}?`,
+      body: 'This removes their employee record and app login for good and cannot be undone. It only works for someone who has never signed in to the app and has no jobs or pay records; for anyone else, set them to Resigned or switch them off.',
+      confirmLabel: 'Delete employee', danger: true,
+    }) !== null;
+    if (!isConfirmed) return;
+    try {
+      await api.del('/employees', { cleanerId: e.cleanerId, technicianId: e.technicianId, renovatorId: e.renovatorId });
+      toast({ tone: 'success', title: `${e.name} deleted.` });
+    } catch (err) { notifyFailure(err); }
+    reload();
   }
 
   function actions(e: Employee): ReactNode {
