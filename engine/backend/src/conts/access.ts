@@ -139,6 +139,9 @@ export function contsPermissions(a: ContsAccess): string[] {
   // (scm.renovation.bill above). It widens whose documents show, never what may be done to them: a change still needs
   // Edit on the area (scm/middleware/area-guard.ts), so Sales at View stays read-only.
   keys.push(...ladder(a.scInvoices, ["scm.so.view_all"], [], []));
+  // Sales at Full is a sales lead: they see the whole team's sales documents. The engine's director path (Sales Director
+  // by title) never fires for a Conts account, which carries no title, so the key is the only way in.
+  if (a.scSales === "full" && !keys.includes("scm.so.view_all")) keys.push("scm.so.view_all");
   keys.push(...ledgerPermissions(ledgerOf(a)));
   keys.push(...ladder(mailOf(a), ["mail_center.read"], [], ["mail_center.manage", "users.read"]));
   return keys;
