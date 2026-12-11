@@ -25,6 +25,9 @@ export const REQUIRED_VARIANT_AXES_BY_CATEGORY = {
   fabric_accessory: [
     { key: "fabricCode", label: "Fabrics", aliases: ["fabricCode", "colorCode", "colourCode", "fabricColor"] },
   ],
+  curtain: [
+    { key: "fabricCode", label: "Fabrics", aliases: ["fabricCode", "colorCode", "colourCode", "fabricColor"] },
+  ],
 };
 
 export const isDivanOnly = (itemCode) => /\bDIVAN\s*ONLY\b/i.test(itemCode ?? "");

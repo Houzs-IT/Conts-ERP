@@ -19,7 +19,7 @@
 //         of the import still lands. See NON_FABRIC_HEAD below for why.
 //   DELETE /fabric-tracking/:id           — delete one (PR #43)
 //   PATCH /fabric-tracking/:id/tier
-//         body: { field: 'sofaPriceTier' | 'bedframePriceTier', tier: 'PRICE_1'|'PRICE_2'|'PRICE_3' }
+//         body: { field: 'sofaPriceTier' | 'bedframePriceTier' | 'curtainPriceTier', tier: 'PRICE_1'|'PRICE_2'|'PRICE_3' }
 //   PATCH /fabric-tracking/:id/supplier-code
 //   PATCH /fabric-tracking/:id/description
 // ----------------------------------------------------------------------------
@@ -38,7 +38,7 @@ export const fabricTracking = new Hono<{ Bindings: Env; Variables: Variables }>(
 fabricTracking.use('*', supabaseAuth);
 
 const VALID_CATEGORIES = new Set(['B.M-FABR', 'S-FABR', 'S.M-FABR', 'LINING', 'WEBBING']);
-const VALID_TIER_FIELDS = new Set(['sofaPriceTier', 'bedframePriceTier']);
+const VALID_TIER_FIELDS = new Set(['sofaPriceTier', 'bedframePriceTier', 'curtainPriceTier']);
 const VALID_TIERS = new Set(['PRICE_1', 'PRICE_2', 'PRICE_3']);
 
 /* WHY A FABRIC WRITE PATH REFUSES A CODE AT ALL.
@@ -87,6 +87,7 @@ export function nonFabricCodeWord(code: string): string | null {
 const TIER_FIELD_TO_COL: Record<string, string> = {
   sofaPriceTier: 'sofa_price_tier',
   bedframePriceTier: 'bedframe_price_tier',
+  curtainPriceTier: 'curtain_price_tier',
 };
 
 /* Chairman 2026-06-01 — the POS SELLING fabric library (fabric_library +
@@ -204,6 +205,7 @@ fabricTracking.post('/', async (c) => {
     fabric_category: cat ?? null,
     sofa_price_tier: (body.sofaPriceTier as string) ?? null,
     bedframe_price_tier: (body.bedframePriceTier as string) ?? null,
+    curtain_price_tier: typeof body.curtainPriceTier === 'string' ? body.curtainPriceTier : 'PRICE_2',
     supplier_code: (body.supplierCode as string) ?? null,
     /* Migration 0063 — collection name. */
     series: (body.series as string) ?? null,
@@ -260,6 +262,7 @@ fabricTracking.post('/bulk-upsert', async (c) => {
     ['supplier',            'supplier'],
     ['sofaPriceTier',       'sofa_price_tier'],
     ['bedframePriceTier',   'bedframe_price_tier'],
+    ['curtainPriceTier',    'curtain_price_tier'],
     ['series',              'series'],
   ];
   const INT_COLS: Array<[string, string]> = [
@@ -410,7 +413,7 @@ fabricTracking.get('/', async (c) => {
     supabase,
     c,
     'id, fabric_code, fabric_description, fabric_category, price_tier, ' +
-      'sofa_price_tier, bedframe_price_tier, price_sen, soh_sen, ' +
+      'sofa_price_tier, bedframe_price_tier, curtain_price_tier, price_sen, soh_sen, ' +
       'po_outstanding_sen, last_month_usage_sen, one_week_usage_sen, ' +
       'two_weeks_usage_sen, one_month_usage_sen, shortage_sen, ' +
       'reorder_point_sen, supplier, supplier_code, lead_time_days, series, is_active',
@@ -446,7 +449,7 @@ fabricTracking.get('/lite', async (c) => {
     supabase,
     c,
     'id, fabric_code, fabric_description, supplier_code, fabric_category, ' +
-      'price_tier, sofa_price_tier, bedframe_price_tier, series, is_active',
+      'price_tier, sofa_price_tier, bedframe_price_tier, curtain_price_tier, series, is_active',
     category,
     search,
   );
@@ -690,7 +693,9 @@ export const patchFabricTierHandler = async (c: Context<{ Bindings: Env; Variabl
   if (fabricCode) {
     const targetCategories = body.field === 'bedframePriceTier'
       ? ['BEDFRAME']
-      : ['SOFA', 'ACCESSORY'];
+      : body.field === 'curtainPriceTier'
+        ? ['SOFT']
+        : ['SOFA', 'ACCESSORY'];
     const counted = readStatusCounts({
       affectedProducts: await scopeToCompany(
         supabase
