@@ -136,10 +136,10 @@ export default function AttendanceTab() {
   const departmentChips = useMemo(() => departmentChipsOf(lines), [lines]);
   const departmentInUrl = params.get(DEPARTMENT_FILTER_PARAM) ?? ALL_DEPARTMENTS;
   const pickedDepartment = departmentChips.some(chip => chip.key === departmentInUrl) ? departmentInUrl : '';
-  const pickDepartment = (name: string) => setParams(p => {
-    const n = new URLSearchParams(p);
-    if (name === ALL_DEPARTMENTS) n.delete(DEPARTMENT_FILTER_PARAM); else n.set(DEPARTMENT_FILTER_PARAM, name);
-    return n;
+  const pickDepartment = (name: string) => setParams(currentParams => {
+    const nextParams = new URLSearchParams(currentParams);
+    if (name === ALL_DEPARTMENTS) nextParams.delete(DEPARTMENT_FILTER_PARAM); else nextParams.set(DEPARTMENT_FILTER_PARAM, name);
+    return nextParams;
   }, { replace: true });
 
   const columns = useMemo<Column<AttendanceLine>[]>(() => [
@@ -201,7 +201,7 @@ export default function AttendanceTab() {
           <span className="flex flex-col gap-2 min-w-0">
             <PhoneCard title={l.employee.name}
               right={l.punch && !l.punch.forgotOut ? hm(l.punch.minutes) : undefined}
-              meta={l.punch ? `${time(l.punch.clockInAt)} – ${l.punch.clockOutAt ? time(l.punch.clockOutAt) : l.punch.forgotOut ? 'no clock-out' : 'in now'}${l.employee.employeeId ? ` · ${l.employee.employeeId}` : ''} · ${departmentLabelOf(l)}` : [l.employee.employeeId, departmentLabelOf(l)].filter(Boolean).join(' · ')}
+              meta={l.punch ? `${time(l.punch.clockInAt)} - ${l.punch.clockOutAt ? time(l.punch.clockOutAt) : l.punch.forgotOut ? 'no clock-out' : 'in now'}${l.employee.employeeId ? ` · ${l.employee.employeeId}` : ''} · ${departmentLabelOf(l)}` : [l.employee.employeeId, departmentLabelOf(l)].filter(Boolean).join(' · ')}
               badge={l.punch ? <StatusBadge tone={siteOf(l).tone} label={siteOf(l).label} size="sm" /> : absence(l)} />
             {l.punch && <MapLinks line={l} />}
             {(l.punch || mayFix) && (
