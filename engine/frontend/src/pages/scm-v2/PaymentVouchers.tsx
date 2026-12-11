@@ -17,7 +17,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, Plus, X } from 'lucide-react';
 import { Button } from '@2990s/design-system';
-import { usePaymentVouchersPaged, fetchPaymentVouchersForExport, useCancelPaymentVoucher, useSubmitPaymentVoucher, useCheckPaymentVoucher, useApprovePaymentVoucher, fetchPvPrintDetail, fetchPvPrintBundle, type PaymentVoucherRow } from '../../vendor/scm/lib/payment-voucher-queries';
+import { usePaymentVouchersPaged, usePaymentVouchersDueOn, fetchPaymentVouchersForExport, useCancelPaymentVoucher, useSubmitPaymentVoucher, useCheckPaymentVoucher, useApprovePaymentVoucher, fetchPvPrintDetail, fetchPvPrintBundle, type PaymentVoucherRow } from '../../vendor/scm/lib/payment-voucher-queries';
 import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
 import { deliverPdfBlob, type PdfAction } from '../../vendor/scm/lib/pdf-common';
 import { DataGridCompat, type GridColumn } from '../../components/DataGridCompat';
@@ -31,6 +31,7 @@ import { fmtDateOrDash, fmtMoneySen } from '@2990s/shared';
 import styles from './Suppliers.module.css';
 import { PageHeader } from '../../components/Layout';
 import { FilterPills } from '../../components/FilterPills';
+import { TabStrip } from '../../components/TabStrip';
 import { ListPager } from '../../components/ListPager';
 import { SearchScopeHint } from '../../components/SearchScopeHint';
 import { SearchProgress } from '../../components/SearchProgress';
@@ -211,6 +212,22 @@ export function TickedTotalBar({ rows }: { rows: readonly PaymentVoucherRow[] })
   );
 }
 
+/** The count of vouchers still to pay that fall due today, in the space right of the search (finance, 11 Dec 2026).
+    A click lists them; another click (or Show all vouchers) goes back. */
+export function DueTodayCard({ on, count, loading, active, onClick }: { on: string; count: number | undefined; loading: boolean; active: boolean; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} aria-pressed={active} data-testid="pv-due-today"
+      title={active ? 'Show every voucher again' : 'List the vouchers still to pay that are due today'}
+      className={`dc-glass min-w-[220px] rounded-lg border px-5 py-4 text-left transition-colors hover:border-primary ${active ? 'border-primary bg-primary-soft' : 'border-border bg-surface'}`}>
+      <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-muted">Due today · {fmtDateOrDash(on)}</div>
+      <div className="mt-1 text-[28px] font-semibold leading-tight tabular-nums text-ink">{loading ? '…' : count ?? '—'}</div>
+      <div className="text-[12px] text-ink-muted">
+        {active ? 'Showing them: click to show all' : count === 1 ? 'payment still to pay' : 'payments still to pay'}
+      </div>
+    </button>
+  );
+}
+
 export const PaymentVouchers = () => {
   const navigate = useNavigate();
   const askConfirm = useConfirm();
@@ -220,6 +237,24 @@ export const PaymentVouchers = () => {
   const statusChip = searchParams.get('status') ?? 'all';
   const search = searchParams.get('q') ?? '';
   const month = validMonth(searchParams.get('month'));
+  /* Payments and Utility bills on tabs of their own, as on Payment requests (finance, 11 Dec 2026). */
+  const group: 'payments' | 'utilities' = searchParams.get('tab') === 'utilities' ? 'utilities' : 'payments';
+  /* "Due today": the vouchers still to pay whose Wanted by is today, payments and utilities alike. */
+  const today = todayMyt();
+  const dueOn = searchParams.get('due') === today ? today : null;
+  const dueQ = usePaymentVouchersDueOn(today);
+  const setGroup = (g: 'payments' | 'utilities') => {
+    const next = new URLSearchParams(searchParams);
+    if (g === 'payments') next.delete('tab'); else next.set('tab', g);
+    next.delete('page');
+    setSearchParams(next, { replace: true });
+  };
+  const setDue = (on: string | null) => {
+    const next = new URLSearchParams(searchParams);
+    if (on) next.set('due', on); else next.delete('due');
+    next.delete('page');
+    setSearchParams(next, { replace: true });
+  };
   const page = Math.max(0, parseInt(searchParams.get('page') ?? '0', 10) || 0);
   const [pageSize, setPageSize] = useLocalStorage<number>('scm:perpage:payment-vouchers', 50);
   const [sort, setSort] = useState<string | undefined>(undefined);
@@ -267,7 +302,9 @@ export const PaymentVouchers = () => {
     () => setPageParam(0),
   );
   const { requestTerm: debouncedSearch } = useDebouncedSearchTerm(search);
-  const listFilters = { chip: statusChip, q: debouncedSearch, sort, ...serverFunnels, ...withMonth(month, { from: serverFunnels.from, to: serverFunnels.to }) };
+  const listFilters = dueOn
+    ? { due: dueOn, sort }
+    : { chip: statusChip, q: debouncedSearch, sort, group, ...serverFunnels, ...withMonth(month, { from: serverFunnels.from, to: serverFunnels.to }) };
 
   const { data, isLoading, isFetching, isPlaceholderData, error } = usePaymentVouchersPaged({ ...listFilters, page, pageSize });
   const searchTransition = useSearchResultTransition({
@@ -302,7 +339,7 @@ export const PaymentVouchers = () => {
   const [batchRunning, setBatchRunning] = useState(false);
   useEffect(() => {
     setSelected(new Set());
-  }, [statusChip, page, debouncedSearch, sort, serverFunnels, month]);
+  }, [statusChip, page, debouncedSearch, sort, serverFunnels, month, group, dueOn]);
   const byId = useMemo(() => new Map(allRows.map((r) => [r.id, r])), [allRows]);
   const tickedRows = useMemo(
     () => [...selected].map((k) => byId.get(k)).filter((r): r is PaymentVoucherRow => Boolean(r)),
@@ -473,6 +510,8 @@ export const PaymentVouchers = () => {
         {isLoading ? 'Loading vouchers…' : `${total.toLocaleString()} payment vouchers`}
       </p>
 
+      <div className="flex flex-wrap items-start justify-between gap-4">
+      <div className="min-w-0 flex-1 space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         <input
           type="search"
@@ -529,6 +568,9 @@ export const PaymentVouchers = () => {
           <X size={14} />
         </button>
       </div>
+      </div>
+      <DueTodayCard on={today} count={dueQ.data?.count} loading={dueQ.isLoading} active={dueOn != null} onClick={() => setDue(dueOn ? null : today)} />
+      </div>
 
       {error && !isLoading && (
         <div className={styles.bannerWarn}>
@@ -537,12 +579,31 @@ export const PaymentVouchers = () => {
         </div>
       )}
 
-      {/* The SO strip's own FilterPills slab (owner 2026-07-26). */}
-      <FilterPills
-        options={STATUS_CHIPS.map((s) => ({ value: s as string, label: CHIP_LABELS[s] ?? s }))}
-        value={statusChip}
-        onChange={(v) => setStatusChip(v)}
-      />
+      {dueOn ? (
+        <div role="status" data-testid="pv-due-banner" className="flex flex-wrap items-center gap-3 rounded-md border border-border bg-surface px-3.5 py-2 text-[13px]">
+          <span>
+            {isLoading ? 'Finding the payments due today…' : `${total} ${total === 1 ? 'payment' : 'payments'} still to pay, due today (${fmtDateOrDash(dueOn)}).`}
+          </span>
+          <Button variant="secondary" size="sm" onClick={() => setDue(null)}>Show all vouchers</Button>
+        </div>
+      ) : (
+        <>
+          <TabStrip<'payments' | 'utilities'>
+            value={group}
+            onChange={setGroup}
+            options={[
+              { value: 'payments', label: 'Payments', count: data?.groupCounts?.payments },
+              { value: 'utilities', label: 'Utility bills', count: data?.groupCounts?.utilities },
+            ]}
+          />
+          {/* The SO strip's own FilterPills slab (owner 2026-07-26). */}
+          <FilterPills
+            options={STATUS_CHIPS.map((s) => ({ value: s as string, label: CHIP_LABELS[s] ?? s }))}
+            value={statusChip}
+            onChange={(v) => setStatusChip(v)}
+          />
+        </>
+      )}
 
       {/* The batch bar — appears once something eligible is ticked. Each
           button says how many of the ticked rows ITS yes applies to. */}

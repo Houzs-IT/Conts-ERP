@@ -92,6 +92,10 @@ export type PaymentVoucherListFilters = {
   to?: string;
   paidFrom?: string[];
   sort?: string;
+  /** Payments or Utility bills (finance, 11 Dec 2026). */
+  group?: 'payments' | 'utilities';
+  /** Only the vouchers still to pay that fall due on this day (YYYY-MM-DD). */
+  due?: string;
 };
 
 const paymentVoucherListParams = (f: PaymentVoucherListFilters): URLSearchParams => {
@@ -102,6 +106,8 @@ const paymentVoucherListParams = (f: PaymentVoucherListFilters): URLSearchParams
   if (f.to) usp.set('to', f.to);
   if (f.paidFrom && f.paidFrom.length > 0) usp.set('paidFrom', JSON.stringify(f.paidFrom));
   if (f.sort) usp.set('sort', f.sort);
+  if (f.group) usp.set('group', f.group);
+  if (f.due) usp.set('due', f.due);
   return usp;
 };
 
@@ -113,13 +119,21 @@ export const usePaymentVouchersPaged = (params: PaymentVoucherListFilters & { pa
   usp.set('pageSize', String(pageSize));
   return useQuery({
     queryKey: ['payment-vouchers', 'paged', page, pageSize, usp.toString()],
-    queryFn: ({ signal }) => authedFetch<{ paymentVouchers: PaymentVoucherRow[]; total: number; page: number; pageSize: number }>(`/payment-vouchers?${usp.toString()}`, { signal }),
+    queryFn: ({ signal }) => authedFetch<{ paymentVouchers: PaymentVoucherRow[]; total: number; page: number; pageSize: number; groupCounts?: { payments: number; utilities: number } }>(`/payment-vouchers?${usp.toString()}`, { signal }),
     placeholderData: (previous) => previous,
     staleTime: 30_000,
     retry: retryUnlessClientError,
     retryDelay: 800,
   });
 };
+
+/** How many vouchers still to pay fall due on a day (the list's "Due today" count; finance, 11 Dec 2026). */
+export const usePaymentVouchersDueOn = (on: string) => useQuery({
+  queryKey: ['payment-vouchers', 'due-on', on],
+  queryFn: () => authedFetch<{ on: string; count: number }>(`/payment-vouchers/due-on?on=${on}`),
+  staleTime: 60_000,
+  retry: retryUnlessClientError,
+});
 
 /* Every voucher the list's filters match, for Export: the same filters as the page, no page. */
 export const fetchPaymentVouchersForExport = async (filters: PaymentVoucherListFilters): Promise<PaymentVoucherRow[]> => {

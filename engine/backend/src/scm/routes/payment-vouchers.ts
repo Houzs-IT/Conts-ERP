@@ -44,7 +44,7 @@
 // source_type='PV' + the pv_number; a cancel reverses that JE (contra) keyed on
 // the original JE's reversed flag — re-cancels / retries no-op.
 
-import { paymentListingHandler, payeeBanksOf, voucherSources, pvIdsMatching, sortByComputed, PV_COMPUTED_SORT_COLS, type PayeeBank } from './payment-vouchers-listing';
+import { paymentListingHandler, payeeBanksOf, voucherSources, pvIdsMatching, sortByComputed, utilityPvIds, pvIdsDueOn, PV_COMPUTED_SORT_COLS, type PayeeBank } from './payment-vouchers-listing';
 import { Hono, type Context } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
@@ -588,6 +588,10 @@ type PvListFilters = {
   to: string | null;
   paidFrom: string[];
   sort: string | null;
+  /** Payments or Utility bills (finance, 11 Dec 2026); null is both. */
+  group: 'payments' | 'utilities' | null;
+  /** Only the vouchers still to pay that fall due on this day; the chip and group then do not apply. */
+  due: string | null;
 };
 
 type PvAdvanceRow = { pv_id: string; amount_sen: number; applied_sen: number };
@@ -617,13 +621,16 @@ function readPvListFilters(query: (key: string) => string | undefined): PvListFi
     to: PV_ISO_DATE.test(query('to') ?? '') ? (query('to') ?? null) : null,
     paidFrom,
     sort: query('sort') || null,
+    group: query('group') === 'utilities' ? 'utilities' : query('group') === 'payments' ? 'payments' : null,
+    due: PV_ISO_DATE.test(query('due') ?? '') ? (query('due') ?? null) : null,
   };
 }
 
 /* The chip's meaning is the page's own (PaymentVouchers.tsx chipMatches): Prepared and Checked are DRAFTs wearing marks. */
-function filterPvList(q: PvListFilterable, f: PvListFilters, advancePvIds: string[], supplierIds: string[], matchedPvIds: string[] = []): PvListFilterable {
+function filterPvList(q: PvListFilterable, f: PvListFilters, advancePvIds: string[], supplierIds: string[], matchedPvIds: string[] = [], dueIds: string[] = []): PvListFilterable {
   let out = q;
-  switch (f.chip) {
+  if (f.due) out = out.in('id', dueIds.length > 0 ? dueIds : [PV_NO_MATCH_ID]);
+  switch (f.due ? 'all' : f.chip) {
     case 'all': break;
     case 'DRAFT': out = out.eq('status', 'DRAFT').is('submitted_at', null); break;
     case 'PREPARED': out = out.eq('status', 'DRAFT').not('submitted_at', 'is', null).is('checked_at', null); break;
@@ -693,16 +700,28 @@ async function enrichPvRows(sb: PvSupabase, c: PvCtx, rows: Array<Record<string,
 async function listPaymentVouchersFiltered(c: PvCtx, paginate: boolean): Promise<Response> {
   const sb = c.get('supabase');
   const filters = readPvListFilters((k) => c.req.query(k));
-  const [advances, suppliers, matched] = await Promise.all([
-    filters.chip === 'ADVANCE' ? openAdvancePvIds(sb, c) : Promise.resolve({ ids: [] as string[], error: null }),
+  const noIds = Promise.resolve({ ids: [] as string[], error: null as string | null });
+  const [advances, suppliers, matched, due, utilities] = await Promise.all([
+    filters.chip === 'ADVANCE' && !filters.due ? openAdvancePvIds(sb, c) : noIds,
     supplierIdsByName(sb, filters.q),
     filters.q ? pvIdsMatching(sb, c, c.req.query('q') ?? '') : Promise.resolve([] as string[]),
+    filters.due ? pvIdsDueOn(sb, c, filters.due) : noIds,
+    filters.group && !filters.due ? utilityPvIds(sb, c) : Promise.resolve({ ids: null as Set<string> | null, error: null as string | null }),
   ]);
-  if (advances.error || suppliers.error) return c.json({ error: 'load_failed', reason: advances.error ?? suppliers.error }, 500);
-  const base = () => filterPvList(
-    scopeToCompany(sb.from('payment_vouchers').select(PV_LIST_SELECT, { count: 'exact' }) as unknown as PvListFilterable, c),
-    filters, advances.ids, suppliers.ids, matched,
+  const loadError = advances.error ?? suppliers.error ?? due.error ?? utilities.error;
+  if (loadError) return c.json({ error: 'load_failed', reason: loadError }, 500);
+  const base = (select: string = PV_LIST_SELECT) => filterPvList(
+    scopeToCompany(sb.from('payment_vouchers').select(select, { count: 'exact' }) as unknown as PvListFilterable, c),
+    filters, advances.ids, suppliers.ids, matched, due.ids,
   );
+  /* Payments or Utility bills (finance, 11 Dec 2026: "the utilities payments are too many"). Which vouchers pay
+     utilities is worked out (utilityPvIds), so the split is made on the ids the other filters match, and the page cut
+     after it. Both tabs' counts ride along. */
+  const utilityIds = utilities.ids;
+  const inGroup = (id: string): boolean => utilityIds == null || (filters.group === 'utilities') === utilityIds.has(id);
+  const groupCounts = (ids: readonly string[]) => (utilityIds == null ? undefined : {
+    payments: ids.filter((id) => !utilityIds.has(id)).length, utilities: ids.filter((id) => utilityIds.has(id)).length,
+  });
   /* A column the list works out (Requester, Unit / Project, Wanted by, Bank Account) sorts the whole list here, not the
      page shown (finance, 7 Dec 2026). */
   const [sortKey = '', sortDir] = (filters.sort ?? '').split(':');
@@ -725,10 +744,32 @@ async function listPaymentVouchersFiltered(c: PvCtx, paginate: boolean): Promise
     if (computedSort) {
       const read = await readAll();
       if (read.error) return c.json({ error: 'load_failed', reason: read.error }, 500);
-      const enrichedAll = await enrichPvRows(sb, c, read.rows);
+      const enrichedAll = await enrichPvRows(sb, c, read.rows.filter((r) => inGroup(r.id)));
       if (enrichedAll.error) return c.json({ error: 'load_failed', reason: enrichedAll.error }, 500);
       const sorted = sortByComputed(enrichedAll.rows, computedSort.key, computedSort.ascending);
-      return c.json({ paymentVouchers: sorted.slice(page * pageSize, page * pageSize + pageSize), total: sorted.length, page, pageSize });
+      return c.json({ paymentVouchers: sorted.slice(page * pageSize, page * pageSize + pageSize), total: sorted.length, page, pageSize, groupCounts: groupCounts(read.rows.map((r) => r.id)) });
+    }
+    if (utilityIds != null) {
+      /* The ids in list order, split, then the page's rows read whole. */
+      const allIds: string[] = [];
+      for (let from = 0; from < PV_LIST_EXPORT_MAX_ROWS; from += PV_LIST_EXPORT_CHUNK) {
+        const { data, error } = await base('id').range(from, from + PV_LIST_EXPORT_CHUNK - 1) as unknown as { data: Array<{ id: string }> | null; error: { message: string } | null };
+        if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
+        allIds.push(...(data ?? []).map((r) => String(r.id)));
+        if ((data?.length ?? 0) < PV_LIST_EXPORT_CHUNK) break;
+      }
+      const mine = allIds.filter(inGroup);
+      const pageIds = mine.slice(page * pageSize, page * pageSize + pageSize);
+      let pageRows: Array<Record<string, unknown> & { id: string }> = [];
+      if (pageIds.length > 0) {
+        const { data, error } = await scopeToCompany(sb.from('payment_vouchers').select(PV_LIST_SELECT), c).in('id', pageIds) as unknown as { data: Array<Record<string, unknown> & { id: string }> | null; error: { message: string } | null };
+        if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
+        const at = new Map(pageIds.map((id, i) => [id, i]));
+        pageRows = [...(data ?? [])].sort((a, b) => (at.get(String(a.id)) ?? 0) - (at.get(String(b.id)) ?? 0));
+      }
+      const enrichedPage = await enrichPvRows(sb, c, pageRows);
+      if (enrichedPage.error) return c.json({ error: 'load_failed', reason: enrichedPage.error }, 500);
+      return c.json({ paymentVouchers: enrichedPage.rows, total: mine.length, page, pageSize, groupCounts: groupCounts(allIds) });
     }
     const { data, error, count } = await base().range(page * pageSize, page * pageSize + pageSize - 1) as unknown as { data: Array<Record<string, unknown> & { id: string }> | null; error: { message: string } | null; count: number | null };
     if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
@@ -739,11 +780,11 @@ async function listPaymentVouchersFiltered(c: PvCtx, paginate: boolean): Promise
 
   const read = await readAll();
   if (read.error) return c.json({ error: 'load_failed', reason: read.error }, 500);
-  const all = read.rows;
+  const all = read.rows.filter((r) => inGroup(r.id));
   const enriched = await enrichPvRows(sb, c, all);
   if (enriched.error) return c.json({ error: 'load_failed', reason: enriched.error }, 500);
   const exported = computedSort ? sortByComputed(enriched.rows, computedSort.key, computedSort.ascending) : enriched.rows;
-  return c.json({ paymentVouchers: exported, truncated: all.length >= PV_LIST_EXPORT_MAX_ROWS });
+  return c.json({ paymentVouchers: exported, truncated: read.rows.length >= PV_LIST_EXPORT_MAX_ROWS });
 }
 
 export const listPaymentVouchersHandler = async (c: any): Promise<Response> => {
@@ -778,6 +819,16 @@ export const listPaymentVouchersHandler = async (c: any): Promise<Response> => {
   return c.json({ paymentVouchers: rows.map((r) => ({ ...r, advance_remaining_sen: remaining.get(r.id) ?? 0, payee_bank: banks.get(r.id) ?? null, targets: targets.get(r.id)?.targets ?? [], wanted_on: targets.get(r.id)?.wantedOn ?? null })) });
 };
 paymentVouchers.get('/', listPaymentVouchersHandler);
+
+/** How many vouchers still to pay fall due on a day (finance, 11 Dec 2026: the "Due today" count on the list). */
+export const dueOnHandler = async (c: any): Promise<Response> => {
+  const on = c.req.query('on') ?? '';
+  if (!PV_ISO_DATE.test(on)) return c.json({ error: 'bad_date' }, 400);
+  const due = await pvIdsDueOn(c.get('supabase'), c, on);
+  if (due.error) return c.json({ error: 'load_failed', reason: due.error }, 500);
+  return c.json({ on, count: due.ids.length });
+};
+paymentVouchers.get('/due-on', dueOnHandler);
 
 /* PV attachments (0352) — the bill lives with its voucher. Registered BEFORE
    GET /:id so /:id/files never falls into the detail matcher. */
