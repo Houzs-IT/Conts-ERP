@@ -821,7 +821,7 @@ export const listPaymentVouchersHandler = async (c: any): Promise<Response> => {
 paymentVouchers.get('/', listPaymentVouchersHandler);
 
 /** How many vouchers still to pay fall due on a day (finance, 11 Dec 2026: the "Due today" count on the list). */
-export const dueOnHandler = async (c: any): Promise<Response> => {
+export const dueOnHandler = async (c: PvCtx): Promise<Response> => {
   const on = c.req.query('on') ?? '';
   if (!PV_ISO_DATE.test(on)) return c.json({ error: 'bad_date' }, 400);
   const due = await pvIdsDueOn(c.get('supabase'), c, on);
