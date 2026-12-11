@@ -5,6 +5,11 @@ import { hasColumn } from './auth';
  *  users.employee_id and a 6-digit PIN in users.password_hash. Only these roles may have one. */
 export const PIN_ROLES = ['housekeeper', 'technician', 'renovator'];
 
+export const RENOVATION_WORKER_POSITION = 'renovation worker';
+
+export const isRenovationWorkerPosition = (positionName: string | null | undefined): boolean =>
+  positionName?.trim().toLowerCase() === RENOVATION_WORKER_POSITION;
+
 /** A field account still needs a unique email; this one can never receive mail (.invalid is reserved). */
 export const NO_EMAIL_DOMAIN = '@no-email.invalid';
 export const hasRealEmail = (email: string | null | undefined): boolean => !!email && !email.toLowerCase().endsWith(NO_EMAIL_DOMAIN);

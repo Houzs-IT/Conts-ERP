@@ -1,7 +1,7 @@
 import { type Env, one, run, json, fail, audit, nowIso, transaction } from './db';
 import { type Session, hashPassword, revokeSessions } from './auth';
 import { can, roleForKind } from './access';
-import { NO_EMAIL_DOMAIN, PIN_ROLES, employeeIdFor, hasEmployeeIds, tempPin } from './fieldPin';
+import { NO_EMAIL_DOMAIN, PIN_ROLES, RENOVATION_WORKER_POSITION, employeeIdFor, hasEmployeeIds, tempPin } from './fieldPin';
 
 
 /** The rosters on HR > Employees: cleaners sign in as housekeepers, technicians as technicians, Renovation staff as
@@ -90,6 +90,9 @@ async function grantFieldLogin(env: Env, session: Session, list: WorkerList, id:
                              THEN 'Renovation' ELSE 'In-house Renovation' END
          LIMIT 1), updated_at = ?
       WHERE id = ? AND department_id IS NULL`, id, now, userId);
+    await run(env, `UPDATE users u SET position_id = p.id, position = p.name, updated_at = ?
+      FROM positions p WHERE u.id = ? AND u.position_id IS NULL AND p.department_id = u.department_id AND lower(trim(p.name)) = ?`,
+      now, userId, RENOVATION_WORKER_POSITION);
   }
 
   await audit(env, {
@@ -178,10 +181,15 @@ export async function followLogin(env: Env, userId: string, kind: FieldKind | nu
     const detailArgs = [details.fullName ?? null, details.phone !== undefined, details.phone ?? null, now, userId];
     await run(env, 'UPDATE cleaners SET full_name = COALESCE(?, full_name), phone = CASE WHEN ? THEN ? ELSE phone END, updated_at = ? WHERE user_id = ?', ...detailArgs);
     await run(env, 'UPDATE technicians SET full_name = COALESCE(?, full_name), phone = CASE WHEN ? THEN ? ELSE phone END, updated_at = ? WHERE user_id = ?', ...detailArgs);
+    await run(env, 'UPDATE renovators SET full_name = COALESCE(?, full_name), phone = CASE WHEN ? THEN ? ELSE phone END, updated_at = ? WHERE user_id = ?', ...detailArgs);
   }
   if (details.isActive === false) {
     await run(env, 'UPDATE cleaners SET is_active = 0, updated_at = ? WHERE user_id = ? AND is_active = 1', now, userId);
     await run(env, 'UPDATE technicians SET is_active = 0, updated_at = ? WHERE user_id = ? AND is_active = 1', now, userId);
+    await run(env, 'UPDATE renovators SET is_active = 0, updated_at = ? WHERE user_id = ? AND is_active = 1', now, userId);
+  }
+  if (details.isActive === true && !kind) {
+    await run(env, `UPDATE renovators SET is_active = 1, updated_at = ? WHERE user_id = ? AND employment_type = 'internal'`, now, userId);
   }
   if (details.fullName !== undefined) {
     await run(env, `UPDATE maintenance_issues SET vendor_name = ?, updated_at = ?
