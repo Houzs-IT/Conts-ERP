@@ -5,7 +5,7 @@ import { useState, type ReactElement, type ReactNode } from "react";
 import type { StageLayer } from "./betaStageLayers";
 import { Link } from "react-router-dom";
 import { ArrowLeft, MessageCircle, Pencil } from "lucide-react";
-import { motion } from "motion/react";
+import { motion, type Transition } from "motion/react";
 import { usePeople } from "../projects/renovation/PersonSelect";
 import type { ProjectDetailV2 } from "../projects/renovation/simpleApi";
 import type { AssignRole, BetaDialog } from "./BetaForms";
@@ -200,8 +200,8 @@ export function BetaWsStepper({ items, hold, layers, onPickVariant, skip }: {
           const now = s.state === "current";
           const dot = { position: "relative", boxSizing: "border-box", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center" } as const;
           return (
-            <motion.li key={s.key} ref={now ? scrollIntoRow : undefined} aria-current={now ? "step" : undefined} onClick={layers ? () => setPicked(s.key) : undefined} initial={{ opacity: 0, scale: 0.7, y: 8 }} animate={{ opacity: 1, scale: 1, y: 0 }} transition={{ type: "spring", stiffness: 380, damping: 26, delay: 0.05 + i * 0.05 }} style={{ flex: 1, position: "relative", display: "flex", flexDirection: "column", alignItems: "center", gap: 4, textAlign: "center", cursor: layers ? "pointer" : undefined }}>
-              {!last && <motion.div aria-hidden="true" initial={{ scaleX: 0 }} animate={{ scaleX: 1 }} transition={{ duration: 0.45, ease: "easeOut", delay: 0.2 + i * 0.07 }} style={{ position: "absolute", top: 13, left: "50%", width: "100%", height: 6, borderRadius: 6, transformOrigin: "left center", background: done ? LINE_DONE : BETA.stepTrack, boxShadow: done ? "0 0 10px rgba(47,107,255,.4)" : undefined }} />}
+            <motion.li key={s.key} ref={now ? scrollIntoRow : undefined} aria-current={now ? "step" : undefined} onClick={layers ? () => setPicked(s.key) : undefined} initial={{ opacity: 0, scale: 0.7, y: 8 }} animate={{ opacity: 1, scale: 1, y: 0 }} transition={{ duration: 0.26, ease: ENTRANCE_EASE, delay: i * 0.03 }} style={{ flex: 1, position: "relative", display: "flex", flexDirection: "column", alignItems: "center", gap: 4, textAlign: "center", cursor: layers ? "pointer" : undefined }}>
+              {!last && <motion.div aria-hidden="true" initial={{ scaleX: 0 }} animate={{ scaleX: 1 }} transition={{ duration: 0.24, ease: ENTRANCE_EASE, delay: 0.08 + i * 0.03 }} style={{ position: "absolute", top: 13, left: "50%", width: "100%", height: 6, borderRadius: 6, transformOrigin: "left center", background: done ? LINE_DONE : BETA.stepTrack, boxShadow: done ? "0 0 10px rgba(47,107,255,.4)" : undefined }} />}
               {done ? (
                 <div style={{ ...dot, zIndex: 1, width: 30, height: 30, background: DOT_DONE, boxShadow: "inset 0 2px 3px rgba(255,255,255,.6),inset 0 -3px 6px rgba(10,40,140,.3),0 6px 12px -4px rgba(47,107,255,.5)" }}><WsCheck /></div>
               ) : now ? (
@@ -325,6 +325,10 @@ export interface FilterStep { key: string; label: string; count: number }
 /** The project page's stage row as a filter: nothing lit until a stage is pressed; the pressed stage lights and the list
     shows the projects on it; pressing it again shows every project. A stage with steps (Design) opens its second layer,
     whose steps filter the same way. */
+const ENTRANCE_EASE = [0.22, 1, 0.36, 1] as const;
+const STAGE_DOT_OFF_SCALE = 0.82;
+const STAGE_DOT_SPRING: Transition = { type: "spring", stiffness: 520, damping: 36 };
+
 export function BetaStageFilter({ stages, selected, onSelect, layer }: {
   stages: FilterStep[]; selected: string | null; onSelect: (key: string | null) => void;
   layer?: { label: string; rule: string; steps: FilterStep[]; selected: string | null; onSelect: (key: string | null) => void } | null;
@@ -333,7 +337,8 @@ export function BetaStageFilter({ stages, selected, onSelect, layer }: {
     <ol style={{ listStyle: "none", margin: "0 auto", padding: 0, display: "grid", gridTemplateColumns: `repeat(${list.length}, minmax(${small ? 84 : 96}px, 1fr))`, maxWidth: small ? Math.max(360, list.length * 150) : undefined }}>
       {list.map((t, i) => {
         const on = t.key === pick;
-        const size = small ? (on ? 24 : 20) : on ? 34 : 28;
+        const size = small ? 24 : 34;
+        const dotScale = on ? 1 : STAGE_DOT_OFF_SCALE;
         const dot = on
           ? { background: DOT_NOW, boxShadow: "0 0 0 5px rgba(238,92,120,.13),0 6px 14px -4px rgba(238,92,120,.6)" }
           : { background: BETA.stepNext, border: `1.5px solid ${BETA.stepNextEdge}`, boxShadow: BETA.stepNextShadow };
@@ -342,9 +347,9 @@ export function BetaStageFilter({ stages, selected, onSelect, layer }: {
             {i > 0 && <span aria-hidden="true" style={{ position: "absolute", top: small ? 10 : 13, right: "50%", width: "100%", height: small ? 3 : 6, borderRadius: 6, background: BETA.stepTrack }} />}
             <button type="button" aria-pressed={on} onClick={() => onPick(on ? null : t.key)} aria-label={`${t.label}: ${t.count} ${t.count === 1 ? "project" : "projects"}`}
               style={{ position: "relative", zIndex: 1, display: "flex", flexDirection: "column", alignItems: "center", padding: 0, border: 0, background: "transparent", cursor: "pointer", font: "inherit" }}>
-              <span style={{ boxSizing: "border-box", width: size, height: size, marginTop: on ? 0 : small ? 2 : 3, borderRadius: "50%", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: small ? 10.5 : 12, fontWeight: 700, color: on ? "transparent" : BETA.muted, ...dot }}>
+              <motion.span initial={false} animate={{ scale: dotScale }} transition={STAGE_DOT_SPRING} style={{ boxSizing: "border-box", width: size, height: size, borderRadius: "50%", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: (small ? 10.5 : 12) / dotScale, fontWeight: 700, color: on ? "transparent" : BETA.muted, ...dot }}>
                 {on ? <span style={{ width: small ? 8 : 12, height: small ? 8 : 12, borderRadius: "50%", background: "radial-gradient(circle at 35% 30%,#FFFFFF,#FFE3EA)" }} /> : i + 1}
-              </span>
+              </motion.span>
               <span style={{ marginTop: small ? 8 : 10, fontSize: small ? 12.5 : 13, fontWeight: on ? 700 : 500, color: BETA.ink, whiteSpace: "nowrap" }}>{t.label}</span>
               <span style={{ marginTop: 2, fontSize: small ? 11.5 : 12, fontWeight: on ? 600 : 400, color: on ? BETA.stepNow : BETA.muted }}>{t.count} {t.count === 1 ? "project" : "projects"}</span>
             </button>

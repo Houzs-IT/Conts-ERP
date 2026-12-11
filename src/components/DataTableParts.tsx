@@ -79,7 +79,7 @@ export function Floating({ anchor, fallback, open, onClose, width = 260, maxHeig
     <div ref={panel} role="dialog" aria-label={label} tabIndex={-1} {...(live ? { 'data-live': '' } : {})}
       // Above every dialog (z 50 to 70) so a list opened inside one is never behind it; below ConfirmDialog (80).
       style={{ position: 'fixed', top: pos.top, bottom: pos.bottom, left: pos.left, width: pos.w, maxHeight: pos.maxH, zIndex: 75 }}
-      className="outline-none overflow-auto bg-card border border-solid border-line rounded-card shadow-[var(--shadow-overlay)] text-ink font-sans">
+      className="outline-none overflow-auto bg-card border border-solid border-line rounded-card shadow-[var(--shadow-overlay)] text-ink font-sans [animation:dialog-in_var(--motion-fast)_var(--ease-out)_both]">
       {children}
     </div>,
     document.body,
