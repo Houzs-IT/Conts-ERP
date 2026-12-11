@@ -584,8 +584,8 @@ export const PaymentVouchers = () => {
       </div>
       </div>
       <div className="flex flex-wrap gap-3">
-        {/* In time order: Overdue, Due today, Due soon (finance, 11 Dec 2026). */}
-        {(['overdue', 'today', 'soon'] as const).map((k) => (
+        {/* Due soon, Due today, Overdue (finance, 11 Dec 2026). */}
+        {(['soon', 'today', 'overdue'] as const).map((k) => (
           <DueTodayCard key={k} kind={k} on={today} soonDays={soonDays} loading={dueQ.isLoading} active={dueView === k}
             count={k === 'today' ? dueQ.data?.count : k === 'overdue' ? dueQ.data?.overdue : dueQ.data?.soon}
             onClick={() => setDue(dueView === k ? null : k)} />
