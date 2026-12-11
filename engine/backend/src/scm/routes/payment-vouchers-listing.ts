@@ -453,3 +453,14 @@ export async function pvIdsDueOn(sb: any, c: CompanyScopeCtx, on: string): Promi
   const sources = await voucherSources(sb, c, rows);
   return { ids: rows.filter((r) => sources.get(r.id)?.wantedOn === on).map((r) => r.id), error: null };
 }
+
+/** The vouchers still to pay (DRAFT) whose Wanted by is before `day`: overdue (finance, 11 Dec 2026). Read from the
+ *  open vouchers, which are few, rather than from every request ever due. */
+export async function pvIdsOverdue(sb: any, c: CompanyScopeCtx, day: string): Promise<{ ids: string[]; error: string | null }> {
+  const open = await paginateAll<Record<string, unknown>>((f, t) => scopeToCompany(sb.from('payment_vouchers')
+    .select('id, payment_request_id, staff_receipt_id, petty_cash_float_id'), c).eq('status', 'DRAFT').order('id').range(f, t));
+  if (open.error) return { ids: [], error: open.error.message };
+  const rows = (open.data ?? []).map((r) => ({ ...r, id: String(r.id) }));
+  const sources = await voucherSources(sb, c, rows);
+  return { ids: rows.filter((r) => { const w = sources.get(r.id)?.wantedOn; return w != null && w < day; }).map((r) => r.id), error: null };
+}

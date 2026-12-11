@@ -19,12 +19,16 @@ const world = () => publicTablesOnly(fakeSb({
     pv('pv-2', 'TC-PV-2', '2026-12-02'),                                    // TNB: debits the electricity accrual
     pv('pv-3', 'TC-PV-3', '2026-12-03', { payment_request_id: 'prq-3' }),   // Indah Water: pays a utility request, due 11 Dec
     pv('pv-4', 'TC-PV-4', '2026-12-04', { payment_request_id: 'prq-4', status: 'POSTED' }), // due 11 Dec but already paid
+    pv('pv-5', 'TC-PV-5', '2026-12-05', { payment_request_id: 'prq-5', submitted_at: '2026-12-06T01:00:00Z' }), // prepared, due 8 Dec: overdue
+    pv('pv-6', 'TC-PV-6', '2026-12-05', { payment_request_id: 'prq-6', status: 'POSTED' }), // due 8 Dec but paid
   ],
-  payment_voucher_lines: [line('pv-1', '601-0040'), line('pv-2', '420-0010'), line('pv-3', '640-0010'), line('pv-4', '601-0040')],
+  payment_voucher_lines: [line('pv-1', '601-0040'), line('pv-2', '420-0010'), line('pv-3', '640-0010'), line('pv-4', '601-0040'), line('pv-5', '601-0040'), line('pv-6', '601-0040')],
   suppliers: [], acc_supplier_advances: [], pv_allocations: [], ap_invoice_lines: [], petty_cash_floats: [], staff_receipts: [],
   payment_requests: [
     { id: 'prq-1', company_id: 1, request_no: 'PRQ-1', ap_invoice_id: null, wanted_on: '2026-12-11', requester_user_id: 's-1', source_key: null },
     { id: 'prq-3', company_id: 1, request_no: 'PRQ-3', ap_invoice_id: null, wanted_on: '2026-12-11', requester_user_id: 's-1', source_key: 'utility:abc' },
+    { id: 'prq-5', company_id: 1, request_no: 'PRQ-5', ap_invoice_id: null, wanted_on: '2026-12-08', requester_user_id: 's-1', source_key: null },
+    { id: 'prq-6', company_id: 1, request_no: 'PRQ-6', ap_invoice_id: null, wanted_on: '2026-12-08', requester_user_id: 's-1', source_key: null },
     { id: 'prq-4', company_id: 1, request_no: 'PRQ-4', ap_invoice_id: null, wanted_on: '2026-12-11', requester_user_id: 's-1', source_key: null },
   ],
   staff_bank_details: [], conts_employee_bank: [], conts_staff: [{ id: 's-1', full_name: 'Ivy' }], conts_units: [], conts_maintenance_jobs: [], projects: [],
@@ -46,9 +50,9 @@ describe('Payments and Utility bills', () => {
     const utilities = await get('/?page=0&pageSize=50&group=utilities');
     expect(nos(utilities)).toEqual(['TC-PV-2', 'TC-PV-3']);
     expect(utilities.total).toBe(2);
-    expect(utilities.groupCounts).toEqual({ payments: 2, utilities: 2 });
+    expect(utilities.groupCounts).toEqual({ payments: 4, utilities: 2 });
     const payments = await get('/?page=0&pageSize=50&group=payments');
-    expect(nos(payments)).toEqual(['TC-PV-1', 'TC-PV-4']);
+    expect(nos(payments)).toEqual(['TC-PV-1', 'TC-PV-4', 'TC-PV-5', 'TC-PV-6']);
   });
   test('the page is cut after the split', async () => {
     const first = await get('/?page=0&pageSize=1&group=utilities&sort=voucher_date:asc');
@@ -57,16 +61,24 @@ describe('Payments and Utility bills', () => {
     expect((await get('/?page=1&pageSize=1&group=utilities&sort=voucher_date:asc')).paymentVouchers.map((v) => v.pv_number)).toEqual(['TC-PV-3']);
   });
   test('with no group asked, the list is every voucher, as before', async () => {
-    expect((await get('/?page=0&pageSize=50')).total).toBe(4);
+    expect((await get('/?page=0&pageSize=50')).total).toBe(6);
   });
 });
 
 describe('Due today', () => {
   test('counts the vouchers still to pay whose Wanted by is the day, payments and utilities alike', async () => {
-    expect((await get('/due-on?on=2026-12-11')).count).toBe(2);
+    const today = await get('/due-on?on=2026-12-11');
+    expect(today.count).toBe(2);
+    expect((today as { overdue?: number }).overdue).toBe(1);
     expect((await get('/due-on?on=2026-12-12')).count).toBe(0);
   });
   test('due= lists them, whatever the tab', async () => {
     expect(nos(await get('/?page=0&pageSize=50&due=2026-12-11&group=payments'))).toEqual(['TC-PV-1', 'TC-PV-3']);
+  });
+});
+
+describe('Overdue', () => {
+  test('overdue= lists the vouchers still to pay whose Wanted by has passed; a paid one is not', async () => {
+    expect(nos(await get('/?page=0&pageSize=50&overdue=2026-12-11&group=utilities'))).toEqual(['TC-PV-5']);
   });
 });

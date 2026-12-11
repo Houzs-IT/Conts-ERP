@@ -214,13 +214,15 @@ export function TickedTotalBar({ rows }: { rows: readonly PaymentVoucherRow[] })
 
 /** The count of vouchers still to pay that fall due today, in the space right of the search (finance, 11 Dec 2026).
     A click lists them; another click (or Show all vouchers) goes back. */
-export function DueTodayCard({ on, count, loading, active, onClick }: { on: string; count: number | undefined; loading: boolean; active: boolean; onClick: () => void }) {
+export function DueTodayCard({ on, count, loading, active, onClick, overdue = false }: { on: string; count: number | undefined; loading: boolean; active: boolean; onClick: () => void; overdue?: boolean }) {
+  /* Overdue (finance, 11 Dec 2026): still to pay, Wanted by already past; its number in red when there are any. */
+  const late = overdue && (count ?? 0) > 0;
   return (
-    <button type="button" onClick={onClick} aria-pressed={active} data-testid="pv-due-today"
-      title={active ? 'Show every voucher again' : 'List the vouchers still to pay that are due today'}
-      className={`dc-glass min-w-[220px] rounded-lg border px-5 py-4 text-left transition-colors hover:border-primary ${active ? 'border-primary bg-primary-soft' : 'border-border bg-surface'}`}>
-      <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-muted">Due today · {fmtDateOrDash(on)}</div>
-      <div className="mt-1 text-[28px] font-semibold leading-tight tabular-nums text-ink">{loading ? '…' : count ?? '—'}</div>
+    <button type="button" onClick={onClick} aria-pressed={active} data-testid={overdue ? 'pv-overdue' : 'pv-due-today'}
+      title={active ? 'Show every voucher again' : overdue ? 'List the vouchers still to pay whose Wanted by has passed' : 'List the vouchers still to pay that are due today'}
+      className={`dc-glass min-w-[200px] rounded-lg border px-5 py-4 text-left transition-colors hover:border-primary ${active ? 'border-primary bg-primary-soft' : 'border-border bg-surface'}`}>
+      <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-muted">{overdue ? 'Overdue' : `Due today · ${fmtDateOrDash(on)}`}</div>
+      <div className={`mt-1 text-[28px] font-semibold leading-tight tabular-nums ${late ? 'text-err' : 'text-ink'}`}>{loading ? '…' : count ?? '—'}</div>
       <div className="text-[12px] text-ink-muted">
         {active ? 'Showing them: click to show all' : count === 1 ? 'payment still to pay' : 'payments still to pay'}
       </div>
@@ -241,7 +243,8 @@ export const PaymentVouchers = () => {
   const group: 'payments' | 'utilities' = searchParams.get('tab') === 'utilities' ? 'utilities' : 'payments';
   /* "Due today": the vouchers still to pay whose Wanted by is today, payments and utilities alike. */
   const today = todayMyt();
-  const dueOn = searchParams.get('due') === today ? today : null;
+  /* ?due=today or ?due=overdue (still to pay, Wanted by already past). */
+  const dueView: 'today' | 'overdue' | null = searchParams.get('due') === 'today' ? 'today' : searchParams.get('due') === 'overdue' ? 'overdue' : null;
   const dueQ = usePaymentVouchersDueOn(today);
   const setGroup = (g: 'payments' | 'utilities') => {
     const next = new URLSearchParams(searchParams);
@@ -249,9 +252,9 @@ export const PaymentVouchers = () => {
     next.delete('page');
     setSearchParams(next, { replace: true });
   };
-  const setDue = (on: string | null) => {
+  const setDue = (view: 'today' | 'overdue' | null) => {
     const next = new URLSearchParams(searchParams);
-    if (on) next.set('due', on); else next.delete('due');
+    if (view) next.set('due', view); else next.delete('due');
     next.delete('page');
     setSearchParams(next, { replace: true });
   };
@@ -302,8 +305,8 @@ export const PaymentVouchers = () => {
     () => setPageParam(0),
   );
   const { requestTerm: debouncedSearch } = useDebouncedSearchTerm(search);
-  const listFilters = dueOn
-    ? { due: dueOn, sort }
+  const listFilters = dueView
+    ? (dueView === 'today' ? { due: today, sort } : { overdue: today, sort })
     : { chip: statusChip, q: debouncedSearch, sort, group, ...serverFunnels, ...withMonth(month, { from: serverFunnels.from, to: serverFunnels.to }) };
 
   const { data, isLoading, isFetching, isPlaceholderData, error } = usePaymentVouchersPaged({ ...listFilters, page, pageSize });
@@ -339,7 +342,7 @@ export const PaymentVouchers = () => {
   const [batchRunning, setBatchRunning] = useState(false);
   useEffect(() => {
     setSelected(new Set());
-  }, [statusChip, page, debouncedSearch, sort, serverFunnels, month, group, dueOn]);
+  }, [statusChip, page, debouncedSearch, sort, serverFunnels, month, group, dueView]);
   const byId = useMemo(() => new Map(allRows.map((r) => [r.id, r])), [allRows]);
   const tickedRows = useMemo(
     () => [...selected].map((k) => byId.get(k)).filter((r): r is PaymentVoucherRow => Boolean(r)),
@@ -569,7 +572,10 @@ export const PaymentVouchers = () => {
         </button>
       </div>
       </div>
-      <DueTodayCard on={today} count={dueQ.data?.count} loading={dueQ.isLoading} active={dueOn != null} onClick={() => setDue(dueOn ? null : today)} />
+      <div className="flex flex-wrap gap-3">
+        <DueTodayCard on={today} count={dueQ.data?.count} loading={dueQ.isLoading} active={dueView === 'today'} onClick={() => setDue(dueView === 'today' ? null : 'today')} />
+        <DueTodayCard overdue on={today} count={dueQ.data?.overdue} loading={dueQ.isLoading} active={dueView === 'overdue'} onClick={() => setDue(dueView === 'overdue' ? null : 'overdue')} />
+      </div>
       </div>
 
       {error && !isLoading && (
@@ -579,10 +585,12 @@ export const PaymentVouchers = () => {
         </div>
       )}
 
-      {dueOn ? (
+      {dueView ? (
         <div role="status" data-testid="pv-due-banner" className="flex flex-wrap items-center gap-3 rounded-md border border-border bg-surface px-3.5 py-2 text-[13px]">
           <span>
-            {isLoading ? 'Finding the payments due today…' : `${total} ${total === 1 ? 'payment' : 'payments'} still to pay, due today (${fmtDateOrDash(dueOn)}).`}
+            {isLoading ? 'Finding the payments…' : dueView === 'today'
+              ? `${total} ${total === 1 ? 'payment' : 'payments'} still to pay, due today (${fmtDateOrDash(today)}).`
+              : `${total} ${total === 1 ? 'payment' : 'payments'} still to pay, overdue (Wanted by before ${fmtDateOrDash(today)}).`}
           </span>
           <Button variant="secondary" size="sm" onClick={() => setDue(null)}>Show all vouchers</Button>
         </div>

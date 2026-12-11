@@ -96,6 +96,8 @@ export type PaymentVoucherListFilters = {
   group?: 'payments' | 'utilities';
   /** Only the vouchers still to pay that fall due on this day (YYYY-MM-DD). */
   due?: string;
+  /** Only the vouchers still to pay that fell due before this day (overdue). */
+  overdue?: string;
 };
 
 const paymentVoucherListParams = (f: PaymentVoucherListFilters): URLSearchParams => {
@@ -108,6 +110,7 @@ const paymentVoucherListParams = (f: PaymentVoucherListFilters): URLSearchParams
   if (f.sort) usp.set('sort', f.sort);
   if (f.group) usp.set('group', f.group);
   if (f.due) usp.set('due', f.due);
+  if (f.overdue) usp.set('overdue', f.overdue);
   return usp;
 };
 
@@ -130,7 +133,7 @@ export const usePaymentVouchersPaged = (params: PaymentVoucherListFilters & { pa
 /** How many vouchers still to pay fall due on a day (the list's "Due today" count; finance, 11 Dec 2026). */
 export const usePaymentVouchersDueOn = (on: string) => useQuery({
   queryKey: ['payment-vouchers', 'due-on', on],
-  queryFn: () => authedFetch<{ on: string; count: number }>(`/payment-vouchers/due-on?on=${on}`),
+  queryFn: () => authedFetch<{ on: string; count: number; overdue?: number }>(`/payment-vouchers/due-on?on=${on}`),
   staleTime: 60_000,
   retry: retryUnlessClientError,
 });

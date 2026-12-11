@@ -17,7 +17,7 @@ import { describe, expect, test, vi } from 'vitest';
 const prepareAsync = vi.fn(async (_id: string) => ({}));
 const checkAsync = vi.fn(async (_id: string) => ({}));
 const approveAsync = vi.fn(async (_id: string) => ({}));
-const lastParams = vi.hoisted(() => ({ current: {} as { chip?: string; group?: string; due?: string } }));
+const lastParams = vi.hoisted(() => ({ current: {} as { chip?: string; group?: string; due?: string; overdue?: string } }));
 const pvRows = vi.hoisted(() => [
     { id: 'raw', pv_number: 'PV-2609-001', payee_name: 'Raw Draft Co', status: 'DRAFT', voucher_date: '2026-09-01', total_sen: 10000, currency: 'MYR', exchange_rate: 1, submitted_at: null, checked_at: null, approved_at: null },
     { id: 'prep', pv_number: 'PV-2609-002', payee_name: 'Prepared Co', status: 'DRAFT', voucher_date: '2026-09-01', total_sen: 20000, currency: 'MYR', exchange_rate: 1, submitted_at: '2026-09-02T01:00:00Z', checked_at: null, approved_at: null },
@@ -28,12 +28,12 @@ const pvRows = vi.hoisted(() => [
     { id: 'prep-early', pv_number: '2990-Draft-2607-009', payee_name: 'Earlier Prepared Co', status: 'DRAFT', voucher_date: '2026-07-05', total_sen: 5000, currency: 'MYR', exchange_rate: 1, submitted_at: '2026-09-02T01:00:00Z', checked_at: null, approved_at: null },
   ]);
 vi.mock('../../vendor/scm/lib/payment-voucher-queries', () => ({
-  usePaymentVouchersPaged: (params: { chip?: string; group?: string; due?: string }) => {
+  usePaymentVouchersPaged: (params: { chip?: string; group?: string; due?: string; overdue?: string }) => {
     lastParams.current = params;
     const paymentVouchers = params.chip === 'ADVANCE' ? pvRows.filter((row) => Number(row.advance_remaining_sen ?? 0) > 0) : pvRows;
     return { data: { paymentVouchers, total: paymentVouchers.length, page: 0, pageSize: 50, groupCounts: { payments: 6, utilities: 41 } }, isLoading: false, isFetching: false, isPlaceholderData: false, error: null };
   },
-  usePaymentVouchersDueOn: () => ({ data: { on: '2026-12-11', count: 3 }, isLoading: false }),
+  usePaymentVouchersDueOn: () => ({ data: { on: '2026-12-11', count: 3, overdue: 7 }, isLoading: false }),
   fetchPaymentVouchersForExport: vi.fn(async () => pvRows),
   useCancelPaymentVoucher: () => ({ mutate: vi.fn(), isPending: false }),
   useSubmitPaymentVoucher: () => ({ mutateAsync: prepareAsync, isPending: false }),
@@ -200,5 +200,14 @@ describe('Payments, Utility bills and Due today (finance, 11 Dec 2026)', () => {
     expect(screen.queryByRole('button', { name: /Utility bills/ })).toBeNull();
     fireEvent.click(screen.getByText('Show all vouchers'));
     expect(lastParams.current.due).toBeUndefined();
+  });
+  test('Overdue shows its count; a click lists the overdue ones', () => {
+    draw();
+    const card = screen.getByTestId('pv-overdue');
+    expect(card.textContent).toContain('7');
+    fireEvent.click(card);
+    expect(lastParams.current.overdue).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(lastParams.current.due).toBeUndefined();
+    expect(screen.getByTestId('pv-due-banner').textContent).toContain('overdue');
   });
 });

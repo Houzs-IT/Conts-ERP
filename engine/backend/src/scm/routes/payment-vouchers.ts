@@ -44,7 +44,7 @@
 // source_type='PV' + the pv_number; a cancel reverses that JE (contra) keyed on
 // the original JE's reversed flag — re-cancels / retries no-op.
 
-import { paymentListingHandler, payeeBanksOf, voucherSources, pvIdsMatching, sortByComputed, utilityPvIds, pvIdsDueOn, PV_COMPUTED_SORT_COLS, type PayeeBank } from './payment-vouchers-listing';
+import { paymentListingHandler, payeeBanksOf, voucherSources, pvIdsMatching, sortByComputed, utilityPvIds, pvIdsDueOn, pvIdsOverdue, PV_COMPUTED_SORT_COLS, type PayeeBank } from './payment-vouchers-listing';
 import { Hono, type Context } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
@@ -592,6 +592,8 @@ type PvListFilters = {
   group: 'payments' | 'utilities' | null;
   /** Only the vouchers still to pay that fall due on this day; the chip and group then do not apply. */
   due: string | null;
+  /** Only the vouchers still to pay that fell due before this day (overdue); as `due`, the chip and group do not apply. */
+  overdue: string | null;
 };
 
 type PvAdvanceRow = { pv_id: string; amount_sen: number; applied_sen: number };
@@ -623,14 +625,16 @@ function readPvListFilters(query: (key: string) => string | undefined): PvListFi
     sort: query('sort') || null,
     group: query('group') === 'utilities' ? 'utilities' : query('group') === 'payments' ? 'payments' : null,
     due: PV_ISO_DATE.test(query('due') ?? '') ? (query('due') ?? null) : null,
+    overdue: PV_ISO_DATE.test(query('overdue') ?? '') && !PV_ISO_DATE.test(query('due') ?? '') ? (query('overdue') ?? null) : null,
   };
 }
 
 /* The chip's meaning is the page's own (PaymentVouchers.tsx chipMatches): Prepared and Checked are DRAFTs wearing marks. */
 function filterPvList(q: PvListFilterable, f: PvListFilters, advancePvIds: string[], supplierIds: string[], matchedPvIds: string[] = [], dueIds: string[] = []): PvListFilterable {
   let out = q;
-  if (f.due) out = out.in('id', dueIds.length > 0 ? dueIds : [PV_NO_MATCH_ID]);
-  switch (f.due ? 'all' : f.chip) {
+  const dueOnly = f.due != null || f.overdue != null;
+  if (dueOnly) out = out.in('id', dueIds.length > 0 ? dueIds : [PV_NO_MATCH_ID]);
+  switch (dueOnly ? 'all' : f.chip) {
     case 'all': break;
     case 'DRAFT': out = out.eq('status', 'DRAFT').is('submitted_at', null); break;
     case 'PREPARED': out = out.eq('status', 'DRAFT').not('submitted_at', 'is', null).is('checked_at', null); break;
@@ -702,11 +706,11 @@ async function listPaymentVouchersFiltered(c: PvCtx, paginate: boolean): Promise
   const filters = readPvListFilters((k) => c.req.query(k));
   const noIds = Promise.resolve({ ids: [] as string[], error: null as string | null });
   const [advances, suppliers, matched, due, utilities] = await Promise.all([
-    filters.chip === 'ADVANCE' && !filters.due ? openAdvancePvIds(sb, c) : noIds,
+    filters.chip === 'ADVANCE' && !filters.due && !filters.overdue ? openAdvancePvIds(sb, c) : noIds,
     supplierIdsByName(sb, filters.q),
     filters.q ? pvIdsMatching(sb, c, c.req.query('q') ?? '') : Promise.resolve([] as string[]),
-    filters.due ? pvIdsDueOn(sb, c, filters.due) : noIds,
-    filters.group && !filters.due ? utilityPvIds(sb, c) : Promise.resolve({ ids: null as Set<string> | null, error: null as string | null }),
+    filters.due ? pvIdsDueOn(sb, c, filters.due) : filters.overdue ? pvIdsOverdue(sb, c, filters.overdue) : noIds,
+    filters.group && !filters.due && !filters.overdue ? utilityPvIds(sb, c) : Promise.resolve({ ids: null as Set<string> | null, error: null as string | null }),
   ]);
   const loadError = advances.error ?? suppliers.error ?? due.error ?? utilities.error;
   if (loadError) return c.json({ error: 'load_failed', reason: loadError }, 500);
@@ -824,9 +828,11 @@ paymentVouchers.get('/', listPaymentVouchersHandler);
 export const dueOnHandler = async (c: PvCtx): Promise<Response> => {
   const on = c.req.query('on') ?? '';
   if (!PV_ISO_DATE.test(on)) return c.json({ error: 'bad_date' }, 400);
-  const due = await pvIdsDueOn(c.get('supabase'), c, on);
-  if (due.error) return c.json({ error: 'load_failed', reason: due.error }, 500);
-  return c.json({ on, count: due.ids.length });
+  const [due, overdue] = await Promise.all([pvIdsDueOn(c.get('supabase'), c, on), pvIdsOverdue(c.get('supabase'), c, on)]);
+  const error = due.error ?? overdue.error;
+  if (error) return c.json({ error: 'load_failed', reason: error }, 500);
+  /* overdue: still to pay, Wanted by before the day (finance, 11 Dec 2026). */
+  return c.json({ on, count: due.ids.length, overdue: overdue.ids.length });
 };
 paymentVouchers.get('/due-on', dueOnHandler);
 
