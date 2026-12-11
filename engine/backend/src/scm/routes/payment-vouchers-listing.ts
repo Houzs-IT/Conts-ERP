@@ -457,10 +457,24 @@ export async function pvIdsDueOn(sb: any, c: CompanyScopeCtx, on: string): Promi
 /** The vouchers still to pay (DRAFT) whose Wanted by is before `day`: overdue (finance, 11 Dec 2026). Read from the
  *  open vouchers, which are few, rather than from every request ever due. */
 export async function pvIdsOverdue(sb: any, c: CompanyScopeCtx, day: string): Promise<{ ids: string[]; error: string | null }> {
+  return openPvIdsWanted(sb, c, (w) => w < day);
+}
+
+/** How many days ahead "Due soon" looks (finance, 11 Dec 2026: "can set the due in 3 days"). */
+export const PV_DUE_SOON_DAYS = 3;
+
+/** The vouchers still to pay whose Wanted by is after `day` and within PV_DUE_SOON_DAYS of it: due soon. */
+export async function pvIdsDueSoon(sb: any, c: CompanyScopeCtx, day: string): Promise<{ ids: string[]; error: string | null }> {
+  const last = new Date(Date.parse(`${day}T00:00:00Z`) + PV_DUE_SOON_DAYS * 86_400_000).toISOString().slice(0, 10);
+  return openPvIdsWanted(sb, c, (w) => w > day && w <= last);
+}
+
+/** The open (DRAFT) vouchers whose Wanted by passes `keep`. */
+async function openPvIdsWanted(sb: any, c: CompanyScopeCtx, keep: (wantedOn: string) => boolean): Promise<{ ids: string[]; error: string | null }> {
   const open = await paginateAll<Record<string, unknown>>((f, t) => scopeToCompany(sb.from('payment_vouchers')
     .select('id, payment_request_id, staff_receipt_id, petty_cash_float_id'), c).eq('status', 'DRAFT').order('id').range(f, t));
   if (open.error) return { ids: [], error: open.error.message };
   const rows = (open.data ?? []).map((r) => ({ ...r, id: String(r.id) }));
   const sources = await voucherSources(sb, c, rows);
-  return { ids: rows.filter((r) => { const w = sources.get(r.id)?.wantedOn; return w != null && w < day; }).map((r) => r.id), error: null };
+  return { ids: rows.filter((r) => { const w = sources.get(r.id)?.wantedOn; return w != null && keep(w); }).map((r) => r.id), error: null };
 }
