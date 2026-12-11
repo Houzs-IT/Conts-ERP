@@ -11,7 +11,7 @@ import { FormSection } from '../../components/Card';
 import { PhoneCard } from '../../components/ListToolbar';
 import { Field } from '../../components/Field';
 import { DateField, TimeField } from '../../components/inputs';
-import { StatTile, StatRow } from '../../components/Metric';
+import { StatTile, StatRow, Segmented, type SegmentOption } from '../../components/Metric';
 import { useToast } from '../../components/Toast';
 import { useApi } from '../../lib/useApi';
 import { api, ApiFailure, notifyFailure } from '../../lib/api';
@@ -22,7 +22,7 @@ import type { Nearest } from '../../../functions/_lib/attendanceCalc';
 import { mapLink } from '../../../functions/_lib/punchSites';
 import type { AttendanceLine } from '../../../functions/api/attendance/index';
 import type { HoursPayload } from '../../../functions/api/working-hours/index';
-import type { Employee } from '../../../functions/_lib/hrFields';
+import { DEPARTMENTS, DEPARTMENT_LABEL, departmentOf, type Employee } from '../../../functions/_lib/hrFields';
 
 /* ------------------------------------------------------------------ *
  * HR > Employees > Attendance: Hookka's Attendance tab. The month's
@@ -43,6 +43,22 @@ const place = (p: Nearest | null): string =>
   !p ? '' : p.onSite ? `At ${p.name}` : `${p.metres >= 1000 ? `${(p.metres / 1000).toFixed(1)} km` : `${p.metres} m`} from ${p.name}`;
 const mytDay = (iso: string): string => new Date(Date.parse(iso) + 8 * 3_600_000).toISOString().slice(0, 10);
 const rowKey = (l: AttendanceLine): string => l.employee.id ?? l.employee.cleanerId ?? l.employee.technicianId ?? l.employee.name;
+const departmentLabelOf = (l: AttendanceLine): string => DEPARTMENT_LABEL[departmentOf(l.employee)];
+const DEPARTMENT_FILTER_PARAM = 'f.department';
+const ALL_DEPARTMENTS = 'all';
+
+function departmentChipsOf(lines: AttendanceLine[]): SegmentOption<string>[] {
+  const headcountByDepartment = new Map<string, number>();
+  for (const line of lines) {
+    const name = departmentLabelOf(line);
+    headcountByDepartment.set(name, (headcountByDepartment.get(name) ?? 0) + 1);
+  }
+  const staffedDepartments = DEPARTMENTS.map(d => DEPARTMENT_LABEL[d]).filter(name => headcountByDepartment.has(name));
+  return [
+    { key: ALL_DEPARTMENTS, label: 'All', count: lines.length },
+    ...staffedDepartments.map(name => ({ key: name, label: name, count: headcountByDepartment.get(name) })),
+  ];
+}
 
 /** Hookka's location badge: at a building (within its radius), off-site, or no location. The clock-in
  *  decides; the clock-out stands in when the clock-in had no GPS. Soft only: it never blocks a punch. */
@@ -117,10 +133,19 @@ export default function AttendanceTab() {
   const offSite = punched.filter(l => siteOf(l).off).length;
   const onLeave = lines.filter(l => !l.punch && l.leave).length;
   const noOut = punched.filter(l => l.punch?.forgotOut).length;
+  const departmentChips = useMemo(() => departmentChipsOf(lines), [lines]);
+  const departmentInUrl = params.get(DEPARTMENT_FILTER_PARAM) ?? ALL_DEPARTMENTS;
+  const pickedDepartment = departmentChips.some(chip => chip.key === departmentInUrl) ? departmentInUrl : '';
+  const pickDepartment = (name: string) => setParams(currentParams => {
+    const nextParams = new URLSearchParams(currentParams);
+    if (name === ALL_DEPARTMENTS) nextParams.delete(DEPARTMENT_FILTER_PARAM); else nextParams.set(DEPARTMENT_FILTER_PARAM, name);
+    return nextParams;
+  }, { replace: true });
 
   const columns = useMemo<Column<AttendanceLine>[]>(() => [
     { key: 'name', label: 'Employee', value: l => l.employee.name, hideable: false, width: 190,
       render: l => <span className="flex flex-col"><span className="font-semibold">{l.employee.name}</span>{l.employee.employeeId && <span className="text-meta text-muted-ink">{l.employee.employeeId}</span>}</span> },
+    { key: 'department', label: 'Department', value: l => departmentLabelOf(l), filter: { kind: 'select' }, width: 150 },
     { key: 'in', label: 'Clock In', value: l => l.punch?.clockInAt ?? null, width: 100, render: l => l.punch ? <span className="tabular-nums">{time(l.punch.clockInAt)}</span> : absence(l) },
     { key: 'out', label: 'Clock Out', value: l => l.punch?.clockOutAt ?? null, width: 110,
       render: l => !l.punch ? '' : l.punch.clockOutAt ? <span className="tabular-nums">{time(l.punch.clockOutAt)}</span> : l.punch.forgotOut ? <StatusBadge tone="warning" label="No clock-out" size="sm" /> : <span className="text-muted-ink">In now</span> },
@@ -166,6 +191,9 @@ export default function AttendanceTab() {
                 {data.buildingsWithLocation === 0 ? ' · No building has a map location yet, so nobody can read as at a building.' : ''}
               </span>
             )}
+            {departmentChips.length > 2 && (
+              <Segmented<string> label="Department" options={departmentChips} value={pickedDepartment} onChange={pickDepartment} className="self-start" />
+            )}
           </div>
         }
         empty={{ title: 'Nobody to list.', body: 'Attendance lists the in-house cleaners and technicians on Employee Master. People clock in and out on their phone, with a selfie and their location.' }}
@@ -173,7 +201,7 @@ export default function AttendanceTab() {
           <span className="flex flex-col gap-2 min-w-0">
             <PhoneCard title={l.employee.name}
               right={l.punch && !l.punch.forgotOut ? hm(l.punch.minutes) : undefined}
-              meta={l.punch ? `${time(l.punch.clockInAt)} – ${l.punch.clockOutAt ? time(l.punch.clockOutAt) : l.punch.forgotOut ? 'no clock-out' : 'in now'}${l.employee.employeeId ? ` · ${l.employee.employeeId}` : ''}` : (l.employee.employeeId ?? '')}
+              meta={l.punch ? `${time(l.punch.clockInAt)} - ${l.punch.clockOutAt ? time(l.punch.clockOutAt) : l.punch.forgotOut ? 'no clock-out' : 'in now'}${l.employee.employeeId ? ` · ${l.employee.employeeId}` : ''} · ${departmentLabelOf(l)}` : [l.employee.employeeId, departmentLabelOf(l)].filter(Boolean).join(' · ')}
               badge={l.punch ? <StatusBadge tone={siteOf(l).tone} label={siteOf(l).label} size="sm" /> : absence(l)} />
             {l.punch && <MapLinks line={l} />}
             {(l.punch || mayFix) && (
