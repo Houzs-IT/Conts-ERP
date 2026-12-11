@@ -48,7 +48,7 @@ import {
 import { outcomeOfError, useContentBoundIdempotencyKey } from '../../lib/idempotency';
 import { serviceConfirm } from '../../vendor/scm/lib/dialog-service';
 import { readScmHandoff, removeScmHandoff, writeScmHandoff } from '../../lib/scmHandoffStorage';
-import { matchBinding, matchSupplier, rememberLocation, rememberedLocation } from './receiptPoAutofill';
+import { matchBinding, matchProduct, matchSupplier, rememberLocation, rememberedLocation } from './receiptPoAutofill';
 import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
 import { bindMaterialsTo, formPickOfProduction, mainSupplierHolding, type ProductionPick } from './renovation-po-from-production';
 import { rematchLinesToCreditor } from './po-creditor-rematch';
@@ -575,6 +575,7 @@ export const PurchaseOrderNew = () => {
      and each line's product by its description (receiptPoAutofill: only a clear match, else left blank). */
   const receiptFloatId = useRef<string | null>(null);
   const [receiptVendor, setReceiptVendor] = useState<string | null>(null);
+  const [creditorChecked, setCreditorChecked] = useState(false);
   /* A shop not yet in the creditor list (finance, 11 Dec 2026: "if the supplier is not added in supplier list, can
      help add automatically?"): one click adds it under its own name, coded and filed like any new creditor (the next
      code, trade creditors control), and picks it. Not on arrival, so a PO opened and then cancelled leaves no
@@ -595,7 +596,8 @@ export const PurchaseOrderNew = () => {
     if (!r || r.receiptId !== fromReceipt) return;
     receiptFloatId.current = r.floatId ?? null;
     receiptNoRef.current = r.receiptNo;
-    if (r.supplierId) setSupplierId(r.supplierId); else setReceiptVendor(r.vendorName);
+    if (r.supplierId) setSupplierId(r.supplierId);
+    if (!r.supplierId && r.vendorName) setReceiptVendor(r.vendorName); else setCreditorChecked(true);
     if (r.spendDate) { setPoDate(r.spendDate); setExpectedAt(r.spendDate); }
     const loc = rememberedLocation(r.floatId);
     if (loc) setPurchaseLocationId(loc);
@@ -611,17 +613,26 @@ export const PurchaseOrderNew = () => {
     if (s) setSupplierId((cur) => cur || s.id);
     else setNewShop({ name: receiptVendor.trim().toUpperCase(), receiptNo: receiptNoRef.current });
     setReceiptVendor(null);
+    setCreditorChecked(true);
   }, [receiptVendor, suppliers.data]);
+  /* Two ways (finance, 11 Dec 2026: "can also search for the item codes like 2 way? cause i doubt the creditors from
+     the petty cash are existing creditors"): first the creditor's own products (with its price link), then the whole
+     SKU Master, since item codes are company-wide and a petty cash shop often has no products linked. Waits until the
+     creditor is settled, so a creditor's own product is preferred over a look-alike in the master. */
+  const creditorSettled = creditorChecked && (!supplierId || !supplierDetail.isLoading);
   useEffect(() => {
-    if (!fromReceipt || pickable.length === 0) return;
+    if (!fromReceipt || !creditorSettled || !allSkus.data) return;
+    const skus = allSkus.data;
     setLines((prev) => prev.map((l) => {
       if (l.itemCode || !l.notes) return l;
       const b = matchBinding(l.notes, pickable);
-      if (!b) return l;
-      return { ...l, bindingId: b.id, materialKind: b.material_kind, itemCode: b.item_code, materialName: b.material_name, supplierSku: b.supplier_sku, category: categoryForCode(b.item_code) ?? l.category };
+      if (b) return { ...l, bindingId: b.id, materialKind: b.material_kind, itemCode: b.item_code, materialName: b.material_name, supplierSku: b.supplier_sku, category: categoryForCode(b.item_code) ?? l.category };
+      const p = matchProduct(l.notes, skus);
+      if (p) return { ...l, materialKind: 'mfg_product', itemCode: p.code, materialName: p.name, category: p.category.toLowerCase() };
+      return l;
     }));
   // eslint-disable-next-line react-hooks/exhaustive-deps -- categoryForCode is a stable code→category lookup, not a reactive trigger
-  }, [fromReceipt, pickable]);
+  }, [fromReceipt, creditorSettled, pickable, allSkus.data]);
   const copySource = usePurchaseOrderDetail(copyFrom);
   const copyApplied = useRef(false);
   useEffect(() => {

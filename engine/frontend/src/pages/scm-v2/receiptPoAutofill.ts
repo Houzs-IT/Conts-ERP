@@ -44,6 +44,13 @@ export function matchBinding<B extends { item_code: string; supplier_sku: string
   return tie ? null : best;
 }
 
+/** A product of the whole SKU Master the line describes, by the same rule (item code in the line, else a clear best
+ *  match by name): the second way, for a shop with no products linked. */
+export function matchProduct<P extends { code: string; name: string }>(description: string | null | undefined, products: readonly P[]): P | null {
+  const hit = matchBinding(description, products.map((p) => ({ item_code: p.code, supplier_sku: '', material_name: p.name, p })));
+  return hit ? hit.p : null;
+}
+
 /** The purchase location finance last used for a PO from this float's receipts. */
 const LOC_KEY = (floatId: string) => `conts.poFromReceipt.location.${floatId}`;
 export function rememberedLocation(floatId: string | null | undefined): string | null {

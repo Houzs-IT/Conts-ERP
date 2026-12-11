@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { matchBinding, matchSupplier } from './receiptPoAutofill';
+import { matchBinding, matchProduct, matchSupplier } from './receiptPoAutofill';
 
 const sup = (id: string, code: string, name: string) => ({ id, code, name });
 const bind = (item_code: string, material_name: string, supplier_sku = '') => ({ item_code, material_name, supplier_sku });
@@ -21,4 +21,10 @@ describe('matchBinding', () => {
   it('takes a one-word product named in the line', () => expect(matchBinding('silicone white', list)?.item_code).toBe('SIL'));
   it('leaves it blank on a tie', () => expect(matchBinding('screws', [bind('A', 'Screw black'), bind('B', 'Screw white')])).toBeNull());
   it('leaves it blank when nothing fits', () => expect(matchBinding('lunch', list)).toBeNull());
+});
+
+describe('matchProduct', () => {
+  const skus = [{ code: 'HW-SCR-440', name: 'Screw 4x40' }, { code: 'PT-EMU-W', name: 'Emulsion paint white 18L' }];
+  it('finds the product in the whole list', () => expect(matchProduct('Emulsion paint white 2 pails', skus)?.code).toBe('PT-EMU-W'));
+  it('leaves it blank when nothing fits', () => expect(matchProduct('lunch', skus)).toBeNull());
 });
