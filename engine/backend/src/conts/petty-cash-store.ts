@@ -14,6 +14,8 @@ export interface FloatRow {
   account_code: string | null;
   /** Cash the keeper held when the float started on the ERP (chew 29 Oct 2026), and the day it was counted. */
   opening_sen?: number | null; opening_on?: string | null;
+  /** Finance may issue a purchase order from this float's receipts (migration 0468; finance, 11 Dec 2026). */
+  can_issue_po?: boolean | null;
 }
 export interface ReceiptRow {
   id: string; receipt_no: string; submitter_user_id: string; float_id: string | null; spend_date: string; amount_sen: number;
