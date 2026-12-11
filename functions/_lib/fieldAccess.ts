@@ -86,7 +86,7 @@ async function grantFieldLogin(env: Env, session: Session, list: WorkerList, id:
   if (list === 'renovators') {
     await run(env, `UPDATE users SET department_id = (
         SELECT d.id FROM departments d
-         WHERE d.name = CASE WHEN (SELECT b.name FROM renovation_brands b JOIN renovators r ON r.brand_id = b.id WHERE r.id = ?) ILIKE '%dream%'
+         WHERE d.name = CASE WHEN (SELECT b.name FROM public.renovation_brands b JOIN renovators r ON r.brand_id = b.id WHERE r.id = ?) ILIKE '%dream%'
                              THEN 'Renovation' ELSE 'In-house Renovation' END
          LIMIT 1), updated_at = ?
       WHERE id = ? AND department_id IS NULL`, id, now, userId);

@@ -48,8 +48,11 @@ export const hasPunchRadius = (env: Env): Promise<boolean> => hasColumn(env, 'pr
 /** Every building with a map location, each with its own punch radius (migration 0183) or ON_SITE_METRES. */
 export async function punchSites(env: Env): Promise<Site[]> {
   const radius = (await hasPunchRadius(env)) ? `COALESCE(punch_radius_m, ${ON_SITE_METRES})` : String(ON_SITE_METRES);
-  return all<Site>(env, `SELECT id, name, latitude AS lat, longitude AS lng, ${radius} AS "radiusM" FROM properties WHERE latitude IS NOT NULL AND longitude IS NOT NULL`);
+  const activeOnly = (await hasPunchSiteToggle(env)) ? ' AND punch_site_active' : '';
+  return all<Site>(env, `SELECT id, name, latitude AS lat, longitude AS lng, ${radius} AS "radiusM" FROM properties WHERE latitude IS NOT NULL AND longitude IS NOT NULL${activeOnly}`);
 }
+
+export const hasPunchSiteToggle = (env: Env): Promise<boolean> => hasColumn(env, 'properties', 'punch_site_active');
 
 /** "20:15" in Malaysia time, for a message to the phone. */
 const mytClock = (iso: string): string => new Date(Date.parse(iso) + 8 * 3_600_000).toISOString().slice(11, 16);

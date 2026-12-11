@@ -13,6 +13,7 @@
  "DELETE /api/departments/positions/[id]": "AFFFFFFU",
  "DELETE /api/driver-leave/[id]": "AFFFFFFU",
  "DELETE /api/drivers/[id]": "AFFFFFFU",
+ "DELETE /api/employees": "AFFFFFFU",
  "DELETE /api/expenses/[id]": "AFFFFFFU",
  "DELETE /api/expenses/utilities/bills/[id]/split": "AFFAFFFU",
  "DELETE /api/fabrics/[id]": "AFFFFFFU",
