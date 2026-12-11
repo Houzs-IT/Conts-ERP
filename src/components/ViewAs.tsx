@@ -60,7 +60,7 @@ export default function ViewAs({ docked = false }: { docked?: boolean } = {}) {
   const owners = people.filter(u => u.role === 'owner' && u.hasUnit && !u.notSetUp);
   const placeOf = (u: Account) => (u.role === 'owner' ? 'Owner' : u.department?.trim() || 'No department');
   const places = [...new Set(people.map(placeOf))];
-  const pill = 'inline-flex items-center gap-1.5 h-8 rounded-full border border-solid cursor-pointer [font-family:inherit] text-[12px] font-semibold [box-shadow:var(--shadow-overlay)]';
+  const pill = 'inline-flex items-center gap-1.5 h-8 rounded-full border border-solid cursor-pointer [font-family:inherit] text-[12px] font-semibold [box-shadow:var(--shadow-overlay)] transition-[background-color,border-color,box-shadow] duration-[var(--motion-fast)] ease-[var(--ease-out)]';
   const warn = { background: 'var(--color-warning)', color: 'var(--color-warning-fg)', borderColor: 'var(--color-warning-line)' };
   const row = 'block w-full text-left px-3 py-1.5 bg-transparent border-none cursor-pointer [font:inherit] disabled:opacity-50 disabled:cursor-default hover:bg-muted';
   const heading = 'px-3 pt-2 pb-1 text-caption font-semibold tracking-[0.08em] uppercase text-muted-ink';

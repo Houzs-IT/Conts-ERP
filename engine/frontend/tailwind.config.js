@@ -212,8 +212,8 @@ const config = {
            the finished element computes `matrix(1,0,0,1,0,0)` and captures a fixed
            child; with `backwards` it computes `none` and the child latches to the
            viewport. */
-        rise: "rise 420ms cubic-bezier(0.16, 1, 0.3, 1) backwards",
-        "fade-in": "fadeIn 600ms ease both",
+        rise: "rise 200ms cubic-bezier(0.22, 1, 0.36, 1) backwards",
+        "fade-in": "fadeIn 180ms cubic-bezier(0.16, 1, 0.3, 1) both",
         shimmer: "shimmer 1.6s linear infinite",
         "toast-in": "toastIn 220ms cubic-bezier(0.16, 1, 0.3, 1) both",
         "modal-in": "modalIn 180ms cubic-bezier(0.16, 1, 0.3, 1) both",
