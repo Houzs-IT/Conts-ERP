@@ -62,6 +62,7 @@ import { CASH_SERIES_LETTER } from '../../acc/receipts';
 import { allocationHeadroomBreach, pendingReservationsHandler } from '../lib/pv-reservations';
 import { uploadPvFileHandler, listPvFilesHandler, streamPvFileHandler, deletePvFileHandler, reorderPvFilesHandler, printPvBundleHandler } from './pv-files';
 import { escapeForOr } from '../lib/postgrest-search';
+import { withTargetLabels } from '../../conts/claims-lines';
 import { scopeToCompany, activeCompanyId, stampCompany, companyDocPrefix,
   requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY } from '../lib/companyScope';
 import { hasHouzsPerm } from '../lib/houzs-perms';
@@ -847,7 +848,20 @@ paymentVouchers.get('/:id', async (c) => {
       if (((liveJe ?? []) as unknown[]).length > 0) unfinished = 'cancel';
     }
   }
-  return c.json({ paymentVoucher: h.data, lines: i.data ?? [], allocations, unfinished });
+  /* The unit or project each line names, by line id (finance, 11 Dec 2026: printed under the line's description), as
+     the list's Unit / Project column names them. Best effort: a failed read prints none. */
+  const lineRows = (i.data ?? []) as Array<{ id: string; unit_id?: string | null; project_id?: number | string | null }>;
+  const lineTargets: Record<string, string> = {};
+  const coId = activeCompanyId(c);
+  if (coId != null && lineRows.some((l) => l.unit_id || l.project_id != null)) {
+    try {
+      const [labelled] = await withTargetLabels(sb, coId, [{ lines: lineRows.map((l) => ({ unitId: l.unit_id ?? null, maintenanceIssueId: null, projectId: l.project_id == null ? null : Number(l.project_id) })) }]);
+      labelled!.lines.forEach((l, k) => { if (l.targetLabel) lineTargets[lineRows[k]!.id] = l.targetLabel; });
+    } catch (e) {
+      console.warn('[payment-vouchers] line units and projects not read:', e instanceof Error ? e.message : e);
+    }
+  }
+  return c.json({ paymentVoucher: h.data, lines: i.data ?? [], allocations, unfinished, lineTargets });
 });
 
 /* ────────────────────────────────────────────────────────────────────────
