@@ -95,6 +95,17 @@ html.conts-embedded[data-beta-skin="night"] {
   color-scheme: dark;
 }
 html.conts-embedded[data-beta-skin="night"] .page-head { border-color: rgba(150,175,255,.18); }
+html.conts-embedded [role="dialog"] > .bg-sidebar.text-sidebar-ink {
+  background: var(--conts-glass);
+  border-bottom: 1px solid var(--conts-edge);
+  color: rgb(var(--eng-ink));
+}
+html.conts-embedded [role="dialog"] > .bg-sidebar.text-sidebar-ink .text-sidebar-ink-muted { color: rgb(var(--eng-ink-muted)); }
+html.conts-embedded [role="dialog"] > .bg-sidebar.text-sidebar-ink .hover\:text-sidebar-ink:hover { color: rgb(var(--eng-ink)); }
+html.conts-embedded [role="dialog"] > .bg-sidebar.text-sidebar-ink .text-accent-bright, html.conts-embedded [role="dialog"] > .bg-sidebar.text-sidebar-ink .border-accent-bright\/40 { color: #0F5F58; border-color: rgba(15,95,88,.4); }
+html.conts-embedded [role="dialog"] > .bg-sidebar.text-sidebar-ink .hover\:bg-accent-bright\/10:hover { background: rgba(15,95,88,.08); }
+html.conts-embedded[data-beta-skin="night"] [role="dialog"] > .bg-sidebar.text-sidebar-ink .text-accent-bright, html.conts-embedded[data-beta-skin="night"] [role="dialog"] > .bg-sidebar.text-sidebar-ink .border-accent-bright\/40 { color: #9FC0FF; border-color: rgba(159,192,255,.4); }
+html.conts-embedded[data-beta-skin="night"] [role="dialog"] > .bg-sidebar.text-sidebar-ink .hover\:bg-accent-bright\/10:hover { background: rgba(159,192,255,.1); }
 /* Inks written as fixed colours (not --eng-*) that would vanish on night, with their slash-opacity variants. */
 html.conts-embedded[data-beta-skin="night"] :is(.text-err, [class*="text-err/"], .hover\:text-err:hover, .group:hover .group-hover\:text-err) { color: #FF9B90; }
 html.conts-embedded[data-beta-skin="night"] :is(.text-synced, [class*="text-synced/"]) { color: #7FD1A8; }
