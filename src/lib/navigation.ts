@@ -59,7 +59,7 @@ const LEDGER_ICON: Record<string, string> = {
   'payment-vouchers': 'banknote', 'money-received': 'hand-coins', 'bank-reconciliation': 'landmark',
   'journal-entries': 'notebook-pen', 'general-ledger': 'book-open-text', 'trial-balance': 'scale',
   'profit-and-loss': 'chart-line', 'balance-sheet': 'columns-2', 'debtor-ageing': 'user-round-check',
-  'creditor-ageing': 'truck', 'chart-of-accounts': 'list-tree', 'item-group-accounts': 'boxes', 'ledger-setup': 'settings', 'staff-banks': 'landmark',
+  'creditor-ageing': 'truck', 'chart-of-accounts': 'list-tree', 'item-group-accounts': 'boxes', 'ledger-setup': 'settings', 'staff-banks': 'landmark', 'staff-emails': 'mail',
   'payment-requests': 'file-input', 'limit-requests': 'gauge', 'petty-cash': 'piggy-bank', 'ap-invoices': 'file-text',
   'supplier-ledger': 'book-user', 'deposit-invoices': 'file-plus', 'other-debtors': 'users', 'credit-debit-notes': 'file-minus',
   'not-yet-billed': 'hourglass', 'e-invoice': 'badge-check', 'official-receipts': 'receipt-text', 'debtors': 'contact',
@@ -78,7 +78,7 @@ const FINANCE_LAYOUT: Array<[part: string, entries: string[]]> = [
   ['Collections', ['money-received', 'official-receipts', 'debtors', 'customer-ledger', 'outstanding', 'debtor-ageing']],
   ['Bank', ['daily-bank', 'bank-reconciliation', 'merchant-recon', 'unmatched-payments', 'desk:airbnbRecon']],
   ['Reports', ['profit-and-loss', 'balance-sheet', 'trial-balance', 'general-ledger', 'journal-entries', 'desk:unitPnl', 'rental-unit-costs', 'department-spend', 'cleaning-pnl', 'maintenance-spend', 'renovation-projects', 'commission', 'ai-usage']],
-  ['Setup', ['chart-of-accounts', 'item-group-accounts', 'ledger-setup', 'branding', 'staff-banks']],
+  ['Setup', ['chart-of-accounts', 'item-group-accounts', 'ledger-setup', 'branding', 'staff-banks', 'staff-emails']],
 ];
 
 export function financeGroups(prefix: '/finance' | '/supply/finance', keySuffix: '' | 'Supply', workspace: Workspace): NavGroup[] {
@@ -180,6 +180,10 @@ export const NAV: NavGroup[] = [
       // Airbnb's payments are confirmed here before the month's Revenue is locked, so it sits beside Monthly (chew,
       // 13 Nov 2026: take it out of Finance and put it under the Unit report). It keeps its address and permission area.
       { key: 'unitReportAirbnb', label: 'Airbnb reconciliation', path: '/finance/airbnb-reconciliation', area: 'airbnbRecon', phone: false },
+      // The workbook's misc deductions sheet: additional deductions and O2 by month (owner, 4 Nov 2026). Its lock bar
+      // locks Cleaning, Add. ded., Misc and O2, so it sits beside Airbnb reconciliation (chew, 10 Dec 2026: take it out
+      // of Owners and put it there). It keeps its address and permission area.
+      { key: 'deductions', label: 'Deductions', path: '/properties/deductions', area: 'deductions' },
       { key: 'yearlyReport', label: 'Yearly', path: '/reports/yearly', area: 'reports', phone: false },
       { key: 'ygrrReport', label: 'YGRR', path: '/reports/ygrr', area: 'reports', phone: false },
     ] },
@@ -203,8 +207,6 @@ export const NAV: NavGroup[] = [
       { key: 'contracts', label: 'Contracts', path: '/owners/contracts', area: 'contracts' },
       // The bank list the owner payout pickers offer, kept by staff (chew, 2 Dec 2026). Money is not worked on the phone.
       { key: 'ownerBanks', label: 'Banks', path: '/owners/banks', area: 'owners', phone: false },
-      // The workbook's misc deductions sheet: additional deductions and O2 by month (owner, 4 Nov 2026).
-      { key: 'deductions', label: 'Deductions', path: '/properties/deductions', area: 'deductions' },
       // Owner B folded into Owners (owner, 12 Nov 2026): the company showcase and portal access. It keeps Owner B's
       // permission area (Performance), which is what sales staff open. View as owner is on the owner profile.
       { key: 'ownerPortal', label: 'Owner portal and showcase', path: '/owners/portal', area: 'performance' },

@@ -95,6 +95,7 @@ export const STAFF_ROUTE_PATTERNS = [
   "/scm/payment-requests",
   "/scm/payment-requests/:kind/:id",
   "/scm/staff-banks",
+  "/scm/staff-emails",
   "/scm/petty-cash",
   "/scm/petty-cash/:id",
   "/scm/party-ledger",

@@ -26,6 +26,7 @@
 import { payBackBank, savedBanksOf } from '../../conts/petty-cash-routes';
 import { withTargetLabels } from '../../conts/claims-lines';
 import { staffNames } from '../../conts/petty-cash-store';
+import { staffEmailsOf } from '../../conts/staff-emails';
 import { scopeToCompany, activeCompanyId, type CompanyScopeCtx } from '../lib/companyScope';
 import { paginateAll } from '../lib/paginate-all';
 import { todayMyt } from '../lib/my-time';
@@ -189,7 +190,8 @@ export async function describeVouchers(
  *  And who asked for it (chew, 7 Dec 2026): the requester of each payment request it pays (as for Wanted by), the staff
  *  member whose claim it pays back (on the voucher or a line), or the keeper of the petty cash float it tops up.
  *  Best effort: a failed read leaves the columns empty rather than the list. */
-export type VoucherSources = { targets: string[]; wantedOn: string | null; requesters: string[] };
+/*  And each requester's email (finance, 11 Dec 2026), as Finance > Staff emails keeps it (staff-emails.ts), in the same order. */
+export type VoucherSources = { targets: string[]; wantedOn: string | null; requesters: string[]; requesterEmails: string[] };
 export async function voucherSources(
   sb: any, c: CompanyScopeCtx, rows: ReadonlyArray<{ id: string; payment_request_id?: unknown; staff_receipt_id?: unknown; petty_cash_float_id?: unknown }>,
 ): Promise<Map<string, VoucherSources>> {
@@ -227,21 +229,25 @@ export async function voucherSources(
     /* Who asked: the claims it pays back and the floats it tops up, beside the requests. */
     const claimIds = once([...rows.map((r) => r.staff_receipt_id), ...lines.rows.map((l) => l.staff_receipt_id)]);
     const floatIds = once(rows.map((r) => r.petty_cash_float_id));
-    const [claims, floats, names] = await Promise.all([
+    const [claims, floats, names, emails] = await Promise.all([
       inHundreds(claimIds, (batch) => scopeToCompany(sb.from('staff_receipts').select('id, submitter_user_id'), c).in('id', batch)),
       inHundreds(floatIds, (batch) => scopeToCompany(sb.from('petty_cash_floats').select('id, keeper_user_id'), c).in('id', batch)),
       staffNames(sb),
+      staffEmailsOf(sb, companyId),
     ]);
     if (!claims.ok || !floats.ok) throw new Error(claims.ok ? (floats as { reason: string }).reason : claims.reason);
     const nameOf = (userId: unknown) => (userId == null ? null : names.get(String(userId)) ?? null);
-    const requestersOf = (r: { id: string; payment_request_id?: unknown; staff_receipt_id?: unknown; petty_cash_float_id?: unknown }): string[] => {
+    /* The requesters' user ids, each once; their names and emails follow. */
+    const requesterIdsOf = (r: { id: string; payment_request_id?: unknown; staff_receipt_id?: unknown; petty_cash_float_id?: unknown }): string[] => {
       const mineClaims = new Set(once([r.staff_receipt_id, ...lines.rows.filter((l) => l.pv_id === r.id).map((l) => l.staff_receipt_id)]));
       return once([
-        ...requestsOf(r).map((q) => nameOf(q.requester_user_id)),
-        ...claims.rows.filter((x) => mineClaims.has(String(x.id))).map((x) => nameOf(x.submitter_user_id)),
-        ...floats.rows.filter((x) => String(x.id) === String(r.petty_cash_float_id ?? '')).map((x) => nameOf(x.keeper_user_id)),
-      ]);
+        ...requestsOf(r).map((q) => q.requester_user_id),
+        ...claims.rows.filter((x) => mineClaims.has(String(x.id))).map((x) => x.submitter_user_id),
+        ...floats.rows.filter((x) => String(x.id) === String(r.petty_cash_float_id ?? '')).map((x) => x.keeper_user_id),
+      ]).filter((id) => nameOf(id) != null);
     };
+    const requestersOf = (r: Parameters<typeof requesterIdsOf>[0]): string[] => once(requesterIdsOf(r).map(nameOf));
+    const requesterEmailsOf = (r: Parameters<typeof requesterIdsOf>[0]): string[] => once(requesterIdsOf(r).map((id) => emails.get(id)?.email ?? null));
     const target = (l: Record<string, unknown>) => ({
       unitId: l.unit_id ? String(l.unit_id) : null, maintenanceIssueId: null,
       projectId: l.project_id == null ? null : Number(l.project_id),
@@ -255,7 +261,7 @@ export async function voucherSources(
       ],
     }));
     const labelled = await withTargetLabels(sb, companyId, items);
-    rows.forEach((r, i) => out.set(r.id, { targets: once(labelled[i]!.lines.map((l) => l.targetLabel)), wantedOn: wantedOf(r), requesters: requestersOf(r) }));
+    rows.forEach((r, i) => out.set(r.id, { targets: once(labelled[i]!.lines.map((l) => l.targetLabel)), wantedOn: wantedOf(r), requesters: requestersOf(r), requesterEmails: requesterEmailsOf(r) }));
   } catch (e) {
     console.warn('[payment-vouchers] units, projects, wanted-by dates and requesters not read:', e instanceof Error ? e.message : e);
   }
@@ -399,3 +405,82 @@ export const paymentListingHandler = async (c: any): Promise<Response> => {
     }),
   });
 };
+
+/* ── Utility vouchers, and what falls due on a day (finance, 11 Dec 2026) ── */
+
+/** The utility accruals (conts/utility-bill-routes.ts UTILITY_ACCRUAL): electricity, water, internet, Indah Water. */
+export const UTILITY_ACCRUAL_CODES = ['420-0010', '420-0020', '420-0030', '420-0040'] as const;
+
+/** The vouchers that pay utility bills, as the Payment requests page's Utility bills tab names them: a line debits a
+ *  utility accrual, or the voucher (or a line) pays a request made from utility bills. */
+export async function utilityPvIds(sb: any, c: CompanyScopeCtx): Promise<{ ids: Set<string>; error: string | null }> {
+  const [byAccount, requests] = await Promise.all([
+    paginateAll<Record<string, unknown>>((f, t) => scopeToCompany(sb.from('payment_voucher_lines').select('pv_id'), c)
+      .in('debit_account_code', [...UTILITY_ACCRUAL_CODES]).order('pv_id').range(f, t)),
+    paginateAll<Record<string, unknown>>((f, t) => scopeToCompany(sb.from('payment_requests').select('id'), c)
+      .like('source_key', 'utility:%').order('id').range(f, t)),
+  ]);
+  if (byAccount.error || requests.error) return { ids: new Set(), error: (byAccount.error ?? requests.error)!.message };
+  const uniq = (xs: unknown[]): string[] => [...new Set(xs.filter((x) => x != null && x !== '').map(String))];
+  const requestIds = uniq((requests.data ?? []).map((r) => r.id));
+  const [headers, lines] = await Promise.all([
+    inHundreds(requestIds, (batch) => scopeToCompany(sb.from('payment_vouchers').select('id'), c).in('payment_request_id', batch)),
+    inHundreds(requestIds, (batch) => scopeToCompany(sb.from('payment_voucher_lines').select('pv_id'), c).in('payment_request_id', batch)),
+  ]);
+  if (!headers.ok || !lines.ok) return { ids: new Set(), error: headers.ok ? (lines as { reason: string }).reason : headers.reason };
+  return {
+    ids: new Set(uniq([...(byAccount.data ?? []).map((l) => l.pv_id), ...headers.rows.map((r) => r.id), ...lines.rows.map((l) => l.pv_id)])),
+    error: null,
+  };
+}
+
+/** The vouchers still to pay (DRAFT, any of prepared / checked) whose Wanted by is `on`: the list's own Wanted by, the
+ *  soonest "wanted by" of the payment requests each pays. */
+export async function pvIdsDueOn(sb: any, c: CompanyScopeCtx, on: string): Promise<{ ids: string[]; error: string | null }> {
+  const due = await paginateAll<Record<string, unknown>>((f, t) => scopeToCompany(sb.from('payment_requests').select('id, ap_invoice_id'), c)
+    .eq('wanted_on', on).order('id').range(f, t));
+  if (due.error) return { ids: [], error: due.error.message };
+  const requestIds = once((due.data ?? []).map((r) => r.id));
+  const apIds = once((due.data ?? []).map((r) => r.ap_invoice_id));
+  if (requestIds.length === 0) return { ids: [], error: null };
+  const [headers, lines, allocations] = await Promise.all([
+    inHundreds(requestIds, (batch) => scopeToCompany(sb.from('payment_vouchers').select('id'), c).in('payment_request_id', batch)),
+    inHundreds(requestIds, (batch) => scopeToCompany(sb.from('payment_voucher_lines').select('pv_id'), c).in('payment_request_id', batch)),
+    inHundreds(apIds, (batch) => scopeToCompany(sb.from('pv_allocations').select('pv_id'), c).in('ap_invoice_id', batch)),
+  ]);
+  if (!headers.ok || !lines.ok || !allocations.ok) {
+    return { ids: [], error: [headers, lines, allocations].map((r) => (r.ok ? null : r.reason)).find(Boolean) ?? 'read failed' };
+  }
+  const candidates = once([...headers.rows.map((r) => r.id), ...lines.rows.map((l) => l.pv_id), ...allocations.rows.map((a) => a.pv_id)]);
+  const open = await inHundreds(candidates, (batch) => scopeToCompany(sb.from('payment_vouchers')
+    .select('id, status, payment_request_id, staff_receipt_id, petty_cash_float_id'), c).in('id', batch).eq('status', 'DRAFT'));
+  if (!open.ok) return { ids: [], error: open.reason };
+  const rows = open.rows.map((r) => ({ ...r, id: String(r.id) }));
+  const sources = await voucherSources(sb, c, rows);
+  return { ids: rows.filter((r) => sources.get(r.id)?.wantedOn === on).map((r) => r.id), error: null };
+}
+
+/** The vouchers still to pay (DRAFT) whose Wanted by is before `day`: overdue (finance, 11 Dec 2026). Read from the
+ *  open vouchers, which are few, rather than from every request ever due. */
+export async function pvIdsOverdue(sb: any, c: CompanyScopeCtx, day: string): Promise<{ ids: string[]; error: string | null }> {
+  return openPvIdsWanted(sb, c, (w) => w < day);
+}
+
+/** How many days ahead "Due soon" looks (finance, 11 Dec 2026: "can set the due in 3 days"). */
+export const PV_DUE_SOON_DAYS = 3;
+
+/** The vouchers still to pay whose Wanted by is after `day` and within PV_DUE_SOON_DAYS of it: due soon. */
+export async function pvIdsDueSoon(sb: any, c: CompanyScopeCtx, day: string): Promise<{ ids: string[]; error: string | null }> {
+  const last = new Date(Date.parse(`${day}T00:00:00Z`) + PV_DUE_SOON_DAYS * 86_400_000).toISOString().slice(0, 10);
+  return openPvIdsWanted(sb, c, (w) => w > day && w <= last);
+}
+
+/** The open (DRAFT) vouchers whose Wanted by passes `keep`. */
+async function openPvIdsWanted(sb: any, c: CompanyScopeCtx, keep: (wantedOn: string) => boolean): Promise<{ ids: string[]; error: string | null }> {
+  const open = await paginateAll<Record<string, unknown>>((f, t) => scopeToCompany(sb.from('payment_vouchers')
+    .select('id, payment_request_id, staff_receipt_id, petty_cash_float_id'), c).eq('status', 'DRAFT').order('id').range(f, t));
+  if (open.error) return { ids: [], error: open.error.message };
+  const rows = (open.data ?? []).map((r) => ({ ...r, id: String(r.id) }));
+  const sources = await voucherSources(sb, c, rows);
+  return { ids: rows.filter((r) => { const w = sources.get(r.id)?.wantedOn; return w != null && keep(w); }).map((r) => r.id), error: null };
+}

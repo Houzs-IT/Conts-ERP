@@ -43,7 +43,7 @@ test('one-side screens still switch the sidebar to their side', () => {
   assert.equal(workspaceOf('/sales/orders'), 'supply');
 });
 
-const { areaOfPath, screenClosed, findNav } = await import('./navigation.ts');
+const { areaOfPath, screenClosed, findNav, subTabsFor } = await import('./navigation.ts');
 const { ENGINE_PATH, menuPathFor, openablePath } = await import('./scmEngine.ts');
 
 test('The frame may open a maintenance job and nothing else', () => {
@@ -69,4 +69,21 @@ test('Maintenance spend opens from Maintenance: Ledger decides who opens it, the
   // Opened from Maintenance it stays there; opened from Finance it is Finance's own screen.
   assert.equal(menuPathFor('/scm/maintenance-spend', path), path);
   assert.equal(menuPathFor('/scm/maintenance-spend', '/finance/cleaning-pnl'), '/finance/maintenance-spend');
+});
+
+test('Deductions is a Unit report tab beside Airbnb reconciliation, no longer an Owners tab', () => {
+  // chew, 10 Dec 2026: move Deductions next to Airbnb reconciliation. Its address and permission area stay the same.
+  const path = '/properties/deductions';
+  const groups = navFor('management', true);
+  const found = subTabsFor(groups, path);
+  assert.equal(found?.item.key, 'unitReport');
+  assert.deepEqual(found?.tabs.map(tab => tab.key), ['unitReportMonthly', 'unitReportAirbnb', 'deductions', 'yearlyReport', 'ygrrReport']);
+  assert.equal(found?.current, 'deductions');
+  // On a phone the money tabs marked phone: false drop out; Deductions stays, as it did under Owners.
+  assert.deepEqual(subTabsFor(groups, path, true)?.tabs.map(tab => tab.key), ['unitReportMonthly', 'deductions']);
+  assert.deepEqual(findNav(path), { group: 'Units', item: 'Unit report', label: 'Deductions' });
+  assert.equal(areaOfPath(path), 'deductions');
+  assert.equal(workspaceOf(path), 'rental');
+  const owners = groups.flatMap(group => group.items).find(item => item.key === 'ownerList');
+  assert.deepEqual(owners?.children?.map(tab => tab.key), ['owners', 'ownerStatements', 'ownerPayouts', 'contracts', 'ownerBanks', 'ownerPortal']);
 });
