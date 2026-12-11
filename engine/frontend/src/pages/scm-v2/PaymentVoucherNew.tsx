@@ -551,6 +551,20 @@ export const PaymentVoucherNew = () => {
       && r.outstandingSen - (reserved.byApInvoice[r.id] ?? 0) > 0);
   }, [applyToPi, apListQ.data, supplierId, reserved]);
 
+  /* ?pi= naming an AP invoice (Make voucher on a payment request paid through its bill; finance, 10 Dec 2026): ticked
+     once for ?amount=, what the request asks, at most what the bill still owes; with no amount, in full. */
+  const amountParam = isAp ? Number(searchParams.get('amount')) : NaN;
+  const apiTicked = useRef(false);
+  useEffect(() => {
+    if (!piParam || apiTicked.current) return;
+    const row = outstandingApiRows.find((r) => r.id === piParam);
+    if (!row) return;
+    apiTicked.current = true;
+    const left = row.outstandingSen - (reserved.byApInvoice[piParam] ?? 0);
+    const want = Number.isFinite(amountParam) && amountParam > 0 ? Math.min(amountParam, left) : left;
+    setAllocAmounts((prev) => ({ ...prev, [piParam]: want }));
+  }, [piParam, outstandingApiRows, reserved, amountParam]);
+
   const allocations: PiAlloc[] = useMemo(() => {
     const fromPis: PiAlloc[] = outstandingPiRows.map((r) => {
       const piId = String(r.id ?? '');

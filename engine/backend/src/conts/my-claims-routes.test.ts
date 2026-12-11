@@ -674,6 +674,10 @@ describe('the waiting count on the Payment requests menu', () => {
     sb.tables.ap_invoices[0].status = 'OPEN';
     sb.tables.payment_requests.find((r: any) => r.id === 'R3')!.parent_request_id = 'R2';
     expect(await (await get(appFor(sb, OPS), '/finance-waiting')).json()).toEqual({ count: 3, requests: 2, claims: 1 });
+    /* Make voucher on it opens an AP Payment against the bill: that unposted voucher is finance starting on it. */
+    sb.tables.payment_vouchers.push({ id: 'PV3', company_id: CO, pv_number: 'PV-3', status: 'DRAFT', payment_request_id: null });
+    sb.tables.pv_allocations = [{ pv_id: 'PV3', ap_invoice_id: 'AP1', amount_sen: 100, from_advance: false }];
+    expect(await (await get(appFor(sb, OPS), '/finance-waiting')).json()).toEqual({ count: 2, requests: 1, claims: 1 });
   });
 });
 
