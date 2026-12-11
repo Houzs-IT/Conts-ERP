@@ -213,11 +213,11 @@ export const PaymentVoucherDetail = () => {
     return (async () => {
       const rows = filesQ.data ? filesQ.data.files : (await filesQ.refetch()).data?.files;
       if (!rows) throw new Error("The voucher's file list could not be loaded — nothing was printed. Try again.");
-      const { generatePaymentVoucherPdf } = await import('../../vendor/scm/lib/payment-voucher-pdf');
+      const { generatePaymentVoucherPdf, withLineTargets } = await import('../../vendor/scm/lib/payment-voucher-pdf');
       type A = Parameters<typeof generatePaymentVoucherPdf>;
       await generatePaymentVoucherPdf(
         pv as unknown as A[0],
-        lines as unknown as A[1],
+        withLineTargets(lines, detailQ.data?.lineTargets) as unknown as A[1],
         allocations as unknown as A[2],
         accountNameOf,
         { action, withFilesOf: includeFiles && rows.length > 0 ? id : null },

@@ -374,7 +374,7 @@ export const PaymentVouchers = () => {
     if (targets.length === 0 || printing) return;
     setPrinting(true);
     try {
-      const [{ jsPDF }, { default: autoTable }, { renderPaymentVoucherInto, pdfBytesToBase64 }, accountsRes] = await Promise.all([
+      const [{ jsPDF }, { default: autoTable }, { renderPaymentVoucherInto, pdfBytesToBase64, withLineTargets }, accountsRes] = await Promise.all([
         import('jspdf'),
         import('jspdf-autotable'),
         import('../../vendor/scm/lib/payment-voucher-pdf'),
@@ -393,7 +393,7 @@ export const PaymentVouchers = () => {
           await renderPaymentVoucherInto(
             doc, autoTable,
             detail.paymentVoucher as unknown as A[2],
-            detail.lines as unknown as A[3],
+            withLineTargets(detail.lines, detail.lineTargets) as unknown as A[3],
             detail.allocations as unknown as A[4],
             nameOf,
           );
@@ -410,7 +410,7 @@ export const PaymentVouchers = () => {
         await renderPaymentVoucherInto(
           doc, autoTable,
           detail.paymentVoucher as unknown as A[2],
-          detail.lines as unknown as A[3],
+          withLineTargets(detail.lines, detail.lineTargets) as unknown as A[3],
           detail.allocations as unknown as A[4],
           nameOf,
         );

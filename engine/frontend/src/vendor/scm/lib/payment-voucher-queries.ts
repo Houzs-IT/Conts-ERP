@@ -163,6 +163,8 @@ export const usePaymentVoucherDetail = (id: string | null) => useQuery({
     paymentVoucher: Record<string, unknown>;
     lines: Array<Record<string, unknown>>;
     allocations: PaymentVoucherAllocation[];
+    /** The unit or project each line names, by line id (printed under its description). */
+    lineTargets?: Record<string, string>;
   }>(`/payment-vouchers/${id}`),
   enabled: !!id,
 });
@@ -489,6 +491,7 @@ export async function fetchPvPrintDetail(pvId: string): Promise<{
   paymentVoucher: Record<string, unknown>;
   lines: Array<Record<string, unknown>>;
   allocations: PaymentVoucherAllocation[];
+  lineTargets?: Record<string, string>;
 }> {
   return authedFetch(`/payment-vouchers/${pvId}`);
 }
