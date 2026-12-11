@@ -54,6 +54,11 @@ export async function punchSites(env: Env): Promise<Site[]> {
 
 export const hasPunchSiteToggle = (env: Env): Promise<boolean> => hasColumn(env, 'properties', 'punch_site_active');
 
+export const RENOVATION_LOCATION_CHECK_KEY = 'attendance.renovationLocationCheck';
+
+export const isRenovationLocationChecked = async (env: Env): Promise<boolean> =>
+  (await one<{ value: string }>(env, 'SELECT value FROM settings WHERE key = ?', RENOVATION_LOCATION_CHECK_KEY))?.value === 'on';
+
 /** "20:15" in Malaysia time, for a message to the phone. */
 const mytClock = (iso: string): string => new Date(Date.parse(iso) + 8 * 3_600_000).toISOString().slice(11, 16);
 
