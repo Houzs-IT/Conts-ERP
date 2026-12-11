@@ -34,6 +34,7 @@ export const FINANCE_ENGINE_PATHS: readonly string[] = [
   "/scm/reno-projects",
   "/scm/rental-unit-costs",
   "/scm/staff-banks",
+  "/scm/staff-emails",
   "/scm/unbilled-deliveries",
   "/scm/unmatched-payments",
 ];

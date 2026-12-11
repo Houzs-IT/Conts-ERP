@@ -89,6 +89,15 @@ const buildPvColumns = (): GridColumn<PaymentVoucherRow>[] => [
     sortFn: (a, b) => (a.requesters ?? []).join(', ').localeCompare((b.requesters ?? []).join(', ')),
   },
   {
+    /* The requester's email (finance, 11 Dec 2026), from Finance > Staff emails, else the one they sign in with. */
+    key: 'requester_emails', label: 'Requester email', width: 220, sortable: false,
+    accessor: (r) => (r.requester_emails?.length
+      ? r.requester_emails.map((e) => <a key={e} href={`mailto:${e}`} onClick={(ev) => ev.stopPropagation()} style={{ display: 'block', textDecoration: 'underline' }}>{e}</a>)
+      : <span style={{ color: 'var(--fg-muted)' }}>—</span>),
+    searchValue: (r) => (r.requester_emails ?? []).join(' '),
+    exportValue: (r) => (r.requester_emails ?? []).join(', '),
+  },
+  {
     key: 'payee_bank', serverSortable: true, label: 'Bank Account', width: 200, sortable: true,
     accessor: (r) => (r.payee_bank
       ? <span style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }} title={[r.payee_bank.bankName, r.payee_bank.accountName].filter(Boolean).join(' · ')}>{r.payee_bank.bankName} {r.payee_bank.accountNo}</span>

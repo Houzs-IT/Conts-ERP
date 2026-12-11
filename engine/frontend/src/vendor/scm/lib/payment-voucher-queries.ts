@@ -64,6 +64,8 @@ export type PaymentVoucherRow = Record<string, unknown> & {
   /** Who asked for it: the requesters of the payment requests it pays, whose claim it pays back, or who keeps the
    *  float it tops up (chew, 7 Dec 2026; list only). */
   requesters?: string[];
+  /** Each requester's email, as Finance > Staff emails keeps it (finance, 11 Dec 2026; list only). */
+  requester_emails?: string[];
   /** Conts (chew, 18 Nov 2026): where the money goes: the supplier's bank, or for a claim paid back the claim's or the
    *  person's saved bank (list only). */
   payee_bank?: { bankName: string; accountNo: string; accountName: string | null } | null;

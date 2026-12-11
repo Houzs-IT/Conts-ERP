@@ -147,6 +147,7 @@ export const LEDGER_PURPOSE: Record<string, string> = {
   'unmatched-payments': 'Payments received not yet matched to an invoice.',
   'payment-requests': 'Requests to pay (claims and direct pay) waiting for finance.',
   'staff-banks': "Staff bank details for paying claims.",
+  'staff-emails': 'Each staff member\'s email for finance to refer to.',
   'limit-requests': 'Requests to raise a project spending limit.',
   'petty-cash': 'Petty cash floats and their top-ups.',
   'ap-invoices': 'Supplier bills for things that are not stock (services, utilities).',

@@ -25,6 +25,7 @@ export const LEDGER_SCREENS: readonly LedgerScreen[] = [
   { slug: 'unmatched-payments', label: 'Unmatched payments', enginePath: '/scm/unmatched-payments' },
   { slug: 'payment-requests', label: 'Payment requests', enginePath: '/scm/payment-requests' },
   { slug: 'staff-banks', label: 'Staff bank details', enginePath: '/scm/staff-banks' },
+  { slug: 'staff-emails', label: 'Staff emails', enginePath: '/scm/staff-emails' },
   { slug: 'limit-requests', label: 'Limit requests', enginePath: '/scm/limit-requests' },
   { slug: 'petty-cash', label: 'Petty cash', enginePath: '/scm/petty-cash' },
   { slug: 'ap-invoices', label: 'AP invoices', enginePath: '/scm/ap-invoices' },
