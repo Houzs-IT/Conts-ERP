@@ -4,6 +4,7 @@
 // float up, and exports the month to Excel. SOP 6; design §4.5, §4.7.
 import { useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { writeScmHandoff } from "../lib/scmHandoffStorage";
 import { PageHeader } from "../components/Layout";
 import { Button } from "../components/Button";
 import { StatCard } from "../components/StatCard";
@@ -140,7 +141,7 @@ export function PettyCashFloat() {
   };
   const changeFloat = async () => {
     if (!f) return;
-    const how = await choose({ title: "Change the float", options: [{ value: "amount", label: "The amount" }, { value: "keeper", label: "Who keeps it" }, { value: "account", label: "The account" }, { value: "opening", label: "Cash at the start" }, { value: "close", label: "Close this float" }] });
+    const how = await choose({ title: "Change the float", options: [{ value: "amount", label: "The amount" }, { value: "keeper", label: "Who keeps it" }, { value: "account", label: "The account" }, { value: "opening", label: "Cash at the start" }, { value: "po", label: f.canIssuePo ? "Purchase orders: on" : "Purchase orders: off" }, { value: "close", label: "Close this float" }] });
     if (how === "amount") {
       const v = await prompt({ title: "The new float", defaultValue: fmtSenPlain(f.floatSen).replace(/,/g, ""), validate: (x) => (ringgitToSen(x) == null ? "Enter an amount in RM." : null) });
       if (v != null) await run(`${pettyPath}/floats/${id}`, { floatSen: ringgitToSen(v) }, "PATCH");
@@ -157,9 +158,25 @@ export function PettyCashFloat() {
       const v = await prompt({ title: "Cash the keeper held at the start", body: "Only before any receipt, top-up or cash returned on this float.", defaultValue: fmtSenPlain(f.openingSen ?? 0).replace(/,/g, ""),
         validate: (x) => (ringgitToSen0(x) == null ? "Enter an amount in RM, or 0." : null) });
       if (v != null) await run(`${pettyPath}/floats/${id}`, { openingSen: ringgitToSen0(v) }, "PATCH");
+    } else if (how === "po") {
+      /* Finance only (finance, 11 Dec 2026): when on, each receipt offers "Issue PO". */
+      const on = await choose({ title: "Issue purchase orders from this float's receipts?", body: "When on, finance sees Issue PO on each receipt: a new purchase order filled from the receipt, which then names it.",
+        options: [{ value: "on", label: "On" }, { value: "off", label: "Off" }] });
+      if (on) await run(`${pettyPath}/floats/${id}`, { canIssuePo: on === "on" }, "PATCH");
     } else if (how === "close") {
       if (await confirm({ title: "Close this float?", body: "Receipts can no longer be handed in on it. Record the cash given back first.", confirmLabel: "Close", danger: true })) await run(`${pettyPath}/floats/${id}`, { active: false }, "PATCH");
     }
+  };
+
+  /* Issue PO (finance, 11 Dec 2026): the receipt rides to the New purchase order page, which fills itself from it and,
+     once saved, has the receipt name the PO. */
+  const issuePo = (r: Receipt) => {
+    const ok = writeScmHandoff("poFromReceipt", {
+      receiptId: r.id, receiptNo: r.receiptNo, keeperName: f?.keeperName ?? "", vendorName: r.vendorName, supplierId: r.supplierId ?? null,
+      lines: r.lines.map((l) => ({ description: l.description ?? "", amountSen: l.amountSen })),
+    });
+    if (!ok) { setNote("This browser could not pass the receipt on. Free some browser storage and try again."); return; }
+    navigate(`/scm/purchase-orders/new?fromReceipt=${r.id}`);
   };
 
   const columns = useMemo<Column<Receipt>[]>(() => [
@@ -194,6 +211,7 @@ export function PettyCashFloat() {
           {RECEIPT_STATUS[r.status]}
           {r.rejectReason && <span className="block text-xs text-ink-muted">{r.rejectReason}</span>}
           {r.overLimit && <span className="block text-xs text-err">Project over its limit</span>}
+          {r.poNumber && <span className="block text-xs text-ink-muted">PO {r.poNumber}</span>}
         </span>
       ),
     },
@@ -207,11 +225,12 @@ export function PettyCashFloat() {
           {edit && r.status === "CHECKED" && <Button className="h-8" variant="secondary" disabled={act.isPending} onClick={() => void changeAccount(r)}>Change account</Button>}
           {edit && r.status === "REJECTED" && <Button className="h-8" variant="secondary" disabled={act.isPending} onClick={() => void repaid(r)}>Repaid</Button>}
           {full && r.status === "REJECTED" && <Button className="h-8" variant="ghost" disabled={act.isPending} onClick={() => void writeOff(r)}>Write off</Button>}
+          {edit && f?.canIssuePo && r.status !== "REJECTED" && !r.purchaseOrderId && <Button className="h-8" variant="secondary" onClick={() => issuePo(r)}>Issue PO</Button>}
         </span>
       ),
     },
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the actions read the latest options and permissions through closures
-  ], [edit, full, act.isPending, opts.data]);
+  ], [edit, full, act.isPending, opts.data, f?.canIssuePo, f?.keeperName]);
 
   const spent = receipts.filter((r) => r.status !== "REPLACED").reduce((n, r) => n + r.amountSen, 0);
   return (

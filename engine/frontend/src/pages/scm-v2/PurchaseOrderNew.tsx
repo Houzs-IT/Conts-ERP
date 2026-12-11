@@ -47,6 +47,7 @@ import {
 import { outcomeOfError, useContentBoundIdempotencyKey } from '../../lib/idempotency';
 import { serviceConfirm } from '../../vendor/scm/lib/dialog-service';
 import { readScmHandoff, removeScmHandoff, writeScmHandoff } from '../../lib/scmHandoffStorage';
+import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
 import { bindMaterialsTo, formPickOfProduction, mainSupplierHolding, type ProductionPick } from './renovation-po-from-production';
 import { rematchLinesToCreditor } from './po-creditor-rematch';
 import { CreditorRematchSummary } from './CreditorRematchSummary';
@@ -562,6 +563,23 @@ export const PurchaseOrderNew = () => {
      rule the SO copy applies, so auto-pricing does not silently re-cost it. */
   const [searchParams] = useSearchParams();
   const copyFrom = searchParams.get('copyFrom');
+  /* Issue PO from a petty cash receipt (finance, 11 Dec 2026): the float page hands the receipt over; its supplier (when
+     it named one), a note, and a line per receipt line with its description and amount. Finance picks each line's
+     product. Once saved, the receipt names the PO. */
+  const fromReceipt = searchParams.get('fromReceipt');
+  const receiptApplied = useRef(false);
+  useEffect(() => {
+    if (!fromReceipt || receiptApplied.current) return;
+    receiptApplied.current = true;
+    const r = readScmHandoff<{ receiptId: string; receiptNo: string; keeperName: string; vendorName: string | null; supplierId: string | null; lines: Array<{ description: string; amountSen: number }> }>('poFromReceipt');
+    if (!r || r.receiptId !== fromReceipt) return;
+    if (r.supplierId) setSupplierId(r.supplierId);
+    setNotes(`Paid by petty cash: ${r.receiptNo}${r.keeperName ? ` (${r.keeperName})` : ''}${r.vendorName ? `, ${r.vendorName}` : ''}. Not to be paid again.`);
+    if (r.lines.length > 0) {
+      setLines(r.lines.map((l) => ({ ...newLine(), materialName: l.description, notes: l.description, qty: 1, unitPriceSen: l.amountSen, priceTouched: true })));
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on arrival from the float page
+  }, [fromReceipt]);
   const copySource = usePurchaseOrderDetail(copyFrom);
   const copyApplied = useRef(false);
   useEffect(() => {
@@ -1046,6 +1064,14 @@ export const PurchaseOrderNew = () => {
                (a creditor code, a duplicate item to retire) is master data this
                buyer does not own. */
             await notifyAcNotSent(notify, res, 'Purchase order');
+            if (fromReceipt) {
+              try {
+                await authedFetch(`/accounting/petty-cash/receipts/${fromReceipt}/purchase-order`, { method: 'PUT', body: JSON.stringify({ purchaseOrderId: res.id }) });
+                removeScmHandoff('poFromReceipt');
+              } catch (e) {
+                notify({ title: 'The receipt does not name this PO yet', body: `The purchase order is saved. ${e instanceof Error ? e.message : ''}`.trim(), tone: 'error' });
+              }
+            }
             navigate(`/scm/purchase-orders/${res.id}`);
           },
           onError: async (err) => {

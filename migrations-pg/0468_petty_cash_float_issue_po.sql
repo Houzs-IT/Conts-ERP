@@ -1,0 +1,12 @@
+-- 0468_petty_cash_float_issue_po: a petty cash float on which finance may issue a purchase order from a receipt (finance,
+-- 11 Dec 2026: "for alex and CK1 petty cash, i want to add on a function for finance side only to issue purchase order";
+-- "can add a setting for the floats, but this is only visible for finance side").
+--
+--   scm.petty_cash_floats.can_issue_po   when true, finance sees "Issue PO" on the float's receipts: a new purchase
+--                                        order prefilled from the receipt, linked back to it through
+--                                        scm.staff_receipts.purchase_order_id (0424). Off for every float until finance
+--                                        ticks it in Change float.
+--
+-- GRANTS: the table's (0178) cover the new column.
+-- REVERSAL: alter table scm.petty_cash_floats drop column can_issue_po;
+alter table scm.petty_cash_floats add column if not exists can_issue_po boolean not null default false;

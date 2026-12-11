@@ -1,0 +1,59 @@
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import type { FloatSummary, Receipt } from "./claimsQueries";
+
+// Issue PO from a petty cash receipt (finance, 11 Dec 2026): only on a float with the setting on, only for finance,
+// not on a rejected receipt or one already naming a PO; the receipt rides to the New purchase order page.
+const handoff = vi.fn((_key: string, _payload: unknown) => true);
+let canIssuePo = true;
+let edit = true;
+const receipt = (over: Partial<Receipt>): Receipt => ({
+  id: "R1", receiptNo: "CLM-2612-010", submitterUserId: "u9", submitterName: "Alex", floatId: "F1", spendDate: "2026-12-05", amountSen: 4800,
+  vendorName: "HARDWARE SHOP", note: null, status: "CHECKED", rejectReason: null, checkedAt: null, checkedBy: null, topUpPvId: null, paybackPvId: null, replacesId: null,
+  source: "web", lines: [{ id: "L1", department: "supply", unitId: null, maintenanceIssueId: null, projectId: null, accountCode: "905-0000", amountSen: 4800, description: "Screws 2 boxes" }],
+  files: [], ...over,
+});
+const receipts = [receipt({}), receipt({ id: "R2", receiptNo: "CLM-2612-011", status: "REJECTED" }), receipt({ id: "R3", receiptNo: "CLM-2612-012", purchaseOrderId: "P1", poNumber: "TC-PO-2612-001" })];
+vi.mock("./claimsQueries", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./claimsQueries")>()),
+  useFloatReceipts: () => ({ data: { float: { id: "F1", floatSen: 100000, balanceSen: 50000, low: false, lastTopUpOn: null, accountCode: "315-0100", accountName: "PETTY CASH - ALEX", keeperName: "Alex", departmentName: "Renovation", canIssuePo } as FloatSummary, receipts }, isLoading: false, isError: false, refetch: vi.fn() }),
+  useFinanceAction: () => ({ mutateAsync: vi.fn(async () => ({ ok: true })), isPending: false }),
+}));
+vi.mock("./ClaimsParts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./ClaimsParts")>()),
+  usePettyOptions: () => ({ data: { departments: [], staff: [], banks: [], expenseAccounts: [], writeOffAccounts: [], floatAccounts: [] } }),
+}));
+vi.mock("./subDepartmentQueries", () => ({ useSubDepartments: () => ({ data: { subDepartments: [] } }) }));
+vi.mock("./projectLimitQueries", () => ({ useProjectOptions: () => ({ data: [] }) }));
+vi.mock("../lib/scmHandoffStorage", () => ({ writeScmHandoff: (k: string, p: unknown) => handoff(k, p) }));
+vi.mock("../auth/AuthContext", () => ({ useAuth: () => ({ can: () => edit }) }));
+vi.mock("../vendor/scm/components/PromptDialog", () => ({ usePrompt: () => vi.fn() }));
+vi.mock("../vendor/scm/components/ChoiceDialog", () => ({ useChoice: () => vi.fn() }));
+vi.mock("../vendor/scm/components/ConfirmDialog", () => ({ useConfirm: () => async () => true }));
+
+const { PettyCashFloat } = await import("./PettyCashFloat");
+function Probe() { const l = useLocation(); return <div data-testid="at">{l.pathname}{l.search}</div>; }
+const draw = () => render(<MemoryRouter initialEntries={["/f/F1"]}><Routes><Route path="/f/:id" element={<PettyCashFloat />} /><Route path="/scm/purchase-orders/new" element={<Probe />} /></Routes></MemoryRouter>);
+
+describe("Issue PO on a petty cash receipt", () => {
+  it("shows once, on the open receipt with no PO; a click hands the receipt to the New purchase order page", () => {
+    canIssuePo = true; edit = true;
+    draw();
+    const buttons = screen.getAllByRole("button", { name: "Issue PO" });
+    expect(buttons).toHaveLength(1);
+    expect(screen.getByText("PO TC-PO-2612-001")).toBeTruthy();
+    fireEvent.click(buttons[0]!);
+    expect(handoff).toHaveBeenCalledWith("poFromReceipt", expect.objectContaining({ receiptId: "R1", receiptNo: "CLM-2612-010", lines: [{ description: "Screws 2 boxes", amountSen: 4800 }] }));
+    expect(screen.getByTestId("at").textContent).toBe("/scm/purchase-orders/new?fromReceipt=R1");
+  });
+  it("is not there on a float without the setting, or for someone who is not finance", () => {
+    canIssuePo = false; edit = true;
+    const a = draw();
+    expect(screen.queryByRole("button", { name: "Issue PO" })).toBeNull();
+    a.unmount();
+    canIssuePo = true; edit = false;
+    draw();
+    expect(screen.queryByRole("button", { name: "Issue PO" })).toBeNull();
+  });
+});
