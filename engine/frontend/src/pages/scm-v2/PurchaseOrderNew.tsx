@@ -32,6 +32,7 @@ import { Button } from '@2990s/design-system';
 import {
   useCreateBinding,
   useCreatePurchaseOrder,
+  useCreateSupplier,
   usePurchaseOrderDetail,
   useSuppliers,
   useSupplierDetail,
@@ -574,12 +575,26 @@ export const PurchaseOrderNew = () => {
      and each line's product by its description (receiptPoAutofill: only a clear match, else left blank). */
   const receiptFloatId = useRef<string | null>(null);
   const [receiptVendor, setReceiptVendor] = useState<string | null>(null);
+  /* A shop not yet in the creditor list (finance, 11 Dec 2026: "if the supplier is not added in supplier list, can
+     help add automatically?"): one click adds it under its own name, coded and filed like any new creditor (the next
+     code, trade creditors control), and picks it. Not on arrival, so a PO opened and then cancelled leaves no
+     creditor behind. */
+  const [newShop, setNewShop] = useState<{ name: string; receiptNo: string } | null>(null);
+  const receiptNoRef = useRef('');
+  const createSupplier = useCreateSupplier();
+  const addShopAsCreditor = () => {
+    if (!newShop) return;
+    createSupplier.mutate({ name: newShop.name, notes: `Added from petty cash receipt ${newShop.receiptNo}.` }, {
+      onSuccess: (res) => { setSupplierId(res.supplier.id); setNewShop(null); },
+    });
+  };
   useEffect(() => {
     if (!fromReceipt || receiptApplied.current) return;
     receiptApplied.current = true;
     const r = readScmHandoff<{ receiptId: string; receiptNo: string; keeperName: string; vendorName: string | null; supplierId: string | null; floatId?: string | null; spendDate?: string; lines: Array<{ description: string; amountSen: number }> }>('poFromReceipt');
     if (!r || r.receiptId !== fromReceipt) return;
     receiptFloatId.current = r.floatId ?? null;
+    receiptNoRef.current = r.receiptNo;
     if (r.supplierId) setSupplierId(r.supplierId); else setReceiptVendor(r.vendorName);
     if (r.spendDate) { setPoDate(r.spendDate); setExpectedAt(r.spendDate); }
     const loc = rememberedLocation(r.floatId);
@@ -594,6 +609,7 @@ export const PurchaseOrderNew = () => {
     if (!receiptVendor || !suppliers.data) return;
     const s = matchSupplier(receiptVendor, suppliers.data);
     if (s) setSupplierId((cur) => cur || s.id);
+    else setNewShop({ name: receiptVendor.trim().toUpperCase(), receiptNo: receiptNoRef.current });
     setReceiptVendor(null);
   }, [receiptVendor, suppliers.data]);
   useEffect(() => {
@@ -1200,6 +1216,15 @@ export const PurchaseOrderNew = () => {
         notes={notes}
         onNotesChange={setNotes}
       />
+
+      {newShop && !supplierId && (
+        <div style={{ padding: 'var(--space-3) var(--space-4)', background: 'var(--c-cream)', border: '1px solid var(--line)', borderRadius: 'var(--radius-md)', fontSize: 'var(--fs-13)', color: 'var(--fg)', display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
+          <span style={{ flex: 1, minWidth: 240 }}>The receipt's shop <strong>{newShop.name}</strong> is not in the creditor list. Pick it above if it is there under another name, or add it.</span>
+          <Button variant="secondary" disabled={createSupplier.isPending} onClick={addShopAsCreditor}>
+            {createSupplier.isPending ? 'Adding…' : `Add ${newShop.name} as a new creditor`}
+          </Button>
+        </div>
+      )}
 
       {/* Item-first lookup hint — only renders when commander picked an item
           before a supplier and the reverse lookup found >1 bound suppliers
