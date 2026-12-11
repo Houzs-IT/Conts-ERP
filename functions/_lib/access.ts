@@ -343,6 +343,8 @@ export const ROUTE_AREAS: { method: string; path: RegExp; area: string | string[
   ...(['POST', 'PATCH', 'PUT', 'DELETE'] as const).map(method => ({ method, path: /^\/api\/maintenance\/task-types(\/.*)?$/, area: null,
     why: 'Changing the maintenance job list is a power given one by one (maintenanceJobList); the handlers check it.' })),
   { method: 'POST', path: /^\/api\/housekeeping\/guest-left$/, area: ['operations', 'cleaning'], why: 'Today and Cleaning both mark a guest as left.' },
+  { method: 'PATCH', path: /^\/api\/reservations\/[^/]+\/details$/, area: ['reservations', 'operations', 'cleaning'],
+    why: 'Today and Cleaning change the next guest\'s check-in time; staff notes and self check-in still need Reservations (the handler checks).' },
   { method: '*', path: /^\/api\/housekeeping\/(price-raise|unit-prices)$/, area: ['cleaning', 'maintenance'], why: 'The price list and its scheduled raises sit on Cleaning and Maintenance.' },
   { method: '*', path: /^\/api\/maintenance\/skus(\/[^/]+)?$/, area: ['cleaning', 'maintenance'], why: 'The service price list on Cleaning and Maintenance edits the repair SKUs.' },
   { method: '*', path: /^\/api\/operations\/(service-prices|job-money|job-invoices|job-profit)(\/.*)?$/, area: ['cleaning', 'maintenance'], why: 'Service prices and job money are shown on both Cleaning and Maintenance.' },
