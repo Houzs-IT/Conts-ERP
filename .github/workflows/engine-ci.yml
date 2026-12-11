@@ -1,7 +1,8 @@
-# Checks every pull request that changes the engine (engine/backend, engine/frontend) before it can merge: types and the
-# lint ratchet. The ratchet's per-file ceilings may only fall, so new lint debt fails here while the old debt is paid
-# down over time. Ceilings were re-baselined to main on 21 Nov 2026 (owner's choice: block new debt, clear old debt
-# gradually); before this job existed nothing ran the ratchet, and it had drifted ~100 file/rule pairs over.
+# Checks every pull request that changes the engine (engine/backend, engine/frontend) before it can merge: types, the
+# lint ratchet and the tests (npm test: backend's light suite, frontend's vitest). The ratchet's per-file ceilings may
+# only fall, so new lint debt fails here while the old debt is paid down over time. Ceilings were re-baselined to main
+# on 21 Nov 2026 (owner's choice: block new debt, clear old debt gradually); before this job existed nothing ran the
+# ratchet, and it had drifted ~100 file/rule pairs over.
 name: Engine CI
 on:
   pull_request:
@@ -21,7 +22,7 @@ concurrency:
 jobs:
   backend:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     defaults:
       run:
         working-directory: engine/backend
@@ -37,9 +38,11 @@ jobs:
         run: npx tsc -b
       - name: Lint ratchet
         run: npm run lint
+      - name: Tests
+        run: npm test
   frontend:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     defaults:
       run:
         working-directory: engine/frontend
@@ -59,3 +62,5 @@ jobs:
         run: npm run test:hex-ratchet
       - name: Raw fetch inventory
         run: npm run check:raw-fetch
+      - name: Tests
+        run: npm test
