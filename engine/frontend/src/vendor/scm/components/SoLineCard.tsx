@@ -500,7 +500,7 @@ const SoLineCardInner = ({
     const seedVariants = seedFollowerVariants(inheritVariantsByCategory?.[category]);
     onChange({
       itemCode:       p.code,
-      itemGroup:      category === 'curtain' ? String(p.category ?? '').toLowerCase() : category,
+      itemGroup:      category === 'curtain' ? p.category.toLowerCase() : category,
       description:    p.name,
       /* The line sells in the SKU's own unit (RN-PLASTER_CEILING by the SQFT); a SKU with no unit keeps the line's. */
       ...(p.uom ? { uom: p.uom } : {}),

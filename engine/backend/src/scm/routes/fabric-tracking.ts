@@ -205,7 +205,7 @@ fabricTracking.post('/', async (c) => {
     fabric_category: cat ?? null,
     sofa_price_tier: (body.sofaPriceTier as string) ?? null,
     bedframe_price_tier: (body.bedframePriceTier as string) ?? null,
-    curtain_price_tier: (body.curtainPriceTier as string) ?? 'PRICE_2',
+    curtain_price_tier: typeof body.curtainPriceTier === 'string' ? body.curtainPriceTier : 'PRICE_2',
     supplier_code: (body.supplierCode as string) ?? null,
     /* Migration 0063 — collection name. */
     series: (body.series as string) ?? null,
