@@ -4,7 +4,7 @@ import { type Env, all, one, run, json, fail, audit, nowIso, mytToday } from '..
 import { requireSession, isFieldRole } from '../../_lib/auth';
 import { hasEmployees, listEmployees, employeeIdsFor } from '../../_lib/hr';
 import type { Employee } from '../../_lib/hrFields';
-import { hasAttendance, NOT_MIGRATED, punchSites, payslipLocked, toView, ROW_COLS, type AttendanceRow, type PunchView } from '../../_lib/attendance';
+import { hasAttendance, NOT_MIGRATED, punchSites, isRenovationLocationChecked, payslipLocked, toView, ROW_COLS, type AttendanceRow, type PunchView } from '../../_lib/attendance';
 import { placeOf, mytInstant, type Nearest } from '../../_lib/attendanceCalc';
 import { hasLeaves } from '../../_lib/leave';
 import type { LeaveType } from '../../_lib/leaveRules';
@@ -15,6 +15,7 @@ export interface AttendanceLine {
   /** Where they clocked in and out against the buildings and their radiuses (placeOf); null without GPS or without one. */
   inPlace: Nearest | null;
   outPlace: Nearest | null;
+  isSiteWork: boolean;
   /** Approved leave covering the day, so "not in" reads "on leave". */
   leave: LeaveType | null;
 }
@@ -30,13 +31,14 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const today = mytToday();
   const asked = new URL(request.url).searchParams.get('date');
   const day = asked && /^\d{4}-\d{2}-\d{2}$/.test(asked) ? asked : today;
-  const [people, rows, sites, away] = await Promise.all([
+  const [people, rows, sites, away, renovationCheck] = await Promise.all([
     listEmployees(env),
     all<AttendanceRow>(env, `SELECT ${ROW_COLS} FROM attendance WHERE work_date = ?`, day),
     punchSites(env),
     hasLeaves(env).then(ok => ok
       ? all<{ employee_id: string; type: LeaveType }>(env, `SELECT employee_id, type FROM leaves WHERE status = 'approved' AND start_date <= ? AND end_date >= ?`, day, day)
       : []),
+    isRenovationLocationChecked(env),
   ]);
   const byEmployee = new Map(rows.map(r => [r.employee_id, r]));
   const onLeave = new Map(away.map(l => [l.employee_id, l.type]));
@@ -51,6 +53,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
         punch: r ? toView(r) : null,
         inPlace: r ? at(r.in_lat, r.in_lng) : null,
         outPlace: r ? at(r.out_lat, r.out_lng) : null,
+        isSiteWork: !!p.renovatorId && !renovationCheck,
         leave: (p.id && onLeave.get(p.id)) || null,
       };
     });

@@ -66,7 +66,7 @@ function siteOf(l: AttendanceLine): { label: string; tone: 'success' | 'warning'
   const p = l.punch;
   if (!p) return { label: '', tone: 'neutral', off: false };
   if (!p.inGps && !p.outGps) return { label: p.edited && !p.inPhoto ? 'Keyed by the office' : 'No GPS', tone: 'neutral', off: false };
-  if (l.employee.renovatorId) return { label: 'Site work', tone: 'neutral', off: false };
+  if (l.isSiteWork) return { label: 'Site work', tone: 'neutral', off: false };
   const near = (p.inGps ? l.inPlace : null) ?? l.outPlace;
   if (!near) return { label: 'No building to compare', tone: 'neutral', off: false };
   return near.onSite ? { label: `At ${near.name}`, tone: 'success', off: false } : { label: `Off-site · ${place(near)}`, tone: 'warning', off: true };

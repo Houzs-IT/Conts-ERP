@@ -577,6 +577,7 @@
  "PUT /api/payroll/advances/[id]": "AFFFFFFU",
  "PUT /api/payroll/rules": "AFFFFFFU",
  "PUT /api/penalties/[id]": "AFFFFFFU",
+ "PUT /api/punch-sites": "AFFFFFFU",
  "PUT /api/rates": "AAFAFFFU",
  "PUT /api/reviews/settings": "AAFAFFFU",
  "PUT /api/settings": "AFFFFFFU",
