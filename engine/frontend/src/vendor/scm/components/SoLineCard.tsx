@@ -500,7 +500,7 @@ const SoLineCardInner = ({
     const seedVariants = seedFollowerVariants(inheritVariantsByCategory?.[category]);
     onChange({
       itemCode:       p.code,
-      itemGroup:      category,
+      itemGroup:      category === 'curtain' ? String(p.category ?? '').toLowerCase() : category,
       description:    p.name,
       /* The line sells in the SKU's own unit (RN-PLASTER_CEILING by the SQFT); a SKU with no unit keeps the line's. */
       ...(p.uom ? { uom: p.uom } : {}),
@@ -809,7 +809,7 @@ const SoLineCardInner = ({
   /* fabric_accessory = "Sofa Accessory" (owner 2026-09-14): colour ONLY, from the same
      fabric master and the same picker as a sofa. tasks/PLAN-sofa-accessories-category.md */
   const hasVariants = Boolean(draft.itemCode) && Boolean(maint)
-    && (category === 'bedframe' || category === 'sofa' || category === 'fabric_accessory');
+    && (category === 'bedframe' || category === 'sofa' || category === 'fabric_accessory' || category === 'curtain');
   const specials = specialsList(draft.variants.specials ?? draft.variants.special);
   /* SO-parity (Loo 2026-06-06) — mattress lines can carry Special Add-ons too
      (POS prices MATTRESS specials since PR #456). Render JUST the accordion for
@@ -1422,6 +1422,22 @@ const SoLineCardInner = ({
       {hasVariants && category === 'fabric_accessory' && (
         <div className={styles.variants}>
           <div className={styles.variantsHead}>SOFA ACCESSORY FABRIC</div>
+          <div className={styles.variantsGrid}>
+            <FabricColourCombobox
+              label="Fabrics" required={variantsRequired}
+              value={String(draft.variants.fabricCode ?? '')}
+              disabled={!specOpen}
+              pool={allowOpts?.fabrics ?? null}
+              inactiveCodes={inactiveFabricCodes}
+              itemCode={draft.itemCode || null}
+              onSelect={pickFabricColour}
+            />
+          </div>
+        </div>
+      )}
+      {hasVariants && category === 'curtain' && (
+        <div className={styles.variants}>
+          <div className={styles.variantsHead}>CURTAIN FABRIC</div>
           <div className={styles.variantsGrid}>
             <FabricColourCombobox
               label="Fabrics" required={variantsRequired}
