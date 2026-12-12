@@ -57,12 +57,13 @@ import {
   FETCH_SPECS, PROMPTS, PROMPT_TOOLS, docTitle, findById, monthEnd, myToday, normaliseMonth, parseFetchId, pickFields, prevMonth, promptText,
   searchResults, summariseReservations, summariseBusiness, summariseToday, validRange,
 } from './mcpQuick';
+import { ALL_PAGES_MAX_ROWS, joinedReply, readAllPages } from './mcpAllPages';
 
 export { originOf };
 
 export const MCP_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
-/** erp_get's cap. Was 60k; quick answers and `fields` make most replies far smaller. */
-export const MAX_RESULT_CHARS = 30_000;
+/** erp_get's cap (owner 2026-12-12: read a whole page's data in one call). */
+export const MAX_RESULT_CHARS = 100_000;
 const SERVER_INFO = { name: 'conts-erp', title: 'The Conts ERP', version: '1.5.0' };
 
 /** The GET routes as list_modules and list_endpoints show them. */
@@ -125,13 +126,14 @@ const TOOLS = [
   },
   {
     name: 'erp_get', title: 'Read from the ERP',
-    description: 'Read one ERP API address as the signed-in person (GET only) and return its JSON. Try a quick answer first. Large replies are cut; pass "fields" and narrow them with query parameters.',
+    description: `Read one ERP API address as the signed-in person (GET only) and return its JSON. Try a quick answer first. Large replies are cut at ${MAX_RESULT_CHARS} characters; pass "fields" and narrow them with query parameters. For a paged list set all_pages to read every page in one call (up to ${ALL_PAGES_MAX_ROWS} rows, counted as one lookup).`,
     inputSchema: {
       type: 'object',
       properties: {
         path: { type: 'string', description: 'API path without query string, with real ids in place of :id, e.g. /api/reservations' },
         query: { type: 'object', description: 'Query parameters, e.g. {"from":"2026-11-01","to":"2026-11-30"}', additionalProperties: { type: ['string', 'number', 'boolean'] } },
         fields: { type: 'array', items: { type: 'string' }, description: 'Only keep these keys (at any depth), e.g. ["externalRef","checkIn","checkOut","state"]. Makes big replies small and fast.' },
+        all_pages: { type: 'boolean', description: `Read page 1, 2, 3... of a paged list (query "page") and join the rows, up to ${ALL_PAGES_MAX_ROWS} rows. Keep any page-size parameter (pageSize, limit) at its largest. The reply starts with allPages: rowsRead, total, nextPage (continue from there with query.page) and why reading stopped.` },
       },
       required: ['path'],
       additionalProperties: false,
@@ -214,6 +216,42 @@ export async function readEndpoint(request: Request, env: Env, waitUntil: (p: Pr
   if (r.removed.length) notes.push(`Credential fields removed: ${r.removed.join(', ')}.`);
   if (cut) notes.push(`Reply cut at ${MAX_RESULT_CHARS} characters. Pass "fields" and narrow it with query parameters (dates, page / pageSize, search), or use a quick answer.`);
   return { result: text((notes.length ? `${notes.join(' ')}\n` : '') + out), status: r.status, note: cut ? 'cut' : '', target: r.target, body: r.value, removed: r.removed };
+}
+
+/** erp_get with all_pages: every page of one list endpoint, joined, cut at a whole row when too long. */
+export async function readAllPagesEndpoint(request: Request, env: Env, waitUntil: (p: Promise<unknown>) => void, token: string, rawPath: string, query: Record<string, unknown> | undefined, fields: string[]): Promise<{ result: ToolResult; status: number; note: string; target: string }> {
+  const startPage = Math.max(1, Math.floor(Number(query?.page ?? 1)) || 1);
+  let target = String(rawPath ?? '').slice(0, 300);
+  const removed = new Set<string>();
+  const r = await readAllPages(async (page) => {
+    const v = await readValue(request, env, waitUntil, token, rawPath, { ...(query ?? {}), page });
+    if (page === startPage) target = v.target;
+    if (!v.ok) return v;
+    for (const k of v.removed) removed.add(k);
+    return { ok: true, value: v.value };
+  }, startPage);
+  if (!r.ok) return { result: text(r.message, true), status: r.status, note: r.note, target };
+  const picked = r.rows.map((row) => pickFields(row, fields));
+  const render = (n: number): string => {
+    const joined = joinedReply({ ...r, rows: picked.slice(0, n) }) as { allPages: Record<string, unknown> };
+    if (n < picked.length) joined.allPages = { ...joined.allPages, rowsReturned: n, cutBecause: `reply over ${MAX_RESULT_CHARS} characters: pass fields, or continue with query.page` };
+    return JSON.stringify(fields.length ? { allPages: joined.allPages, ...(pickFields(joined, fields) as Record<string, unknown>) } : joined);
+  };
+  let keep = picked.length;
+  let out = render(keep);
+  if (out.length > MAX_RESULT_CHARS) {
+    let lo = 0;
+    let hi = keep;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (render(mid).length <= MAX_RESULT_CHARS) lo = mid;
+      else hi = mid - 1;
+    }
+    keep = lo;
+    out = render(keep);
+  }
+  const note = removed.size ? `Credential fields removed: ${[...removed].join(', ')}.\n` : '';
+  return { result: text(note + out), status: 200, note: `all_pages: ${r.pagesRead} pages, ${r.rows.length} rows`, target: `${target} [all_pages]` };
 }
 
 /** A quick answer: the summary as JSON, or the first refusal / error among the reads it cannot do without. */
@@ -329,7 +367,10 @@ async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unkno
       else result = text(JSON.stringify({ prefix: d.path, endpoints: readablePaths(mcpRouteInfo(), d.path).slice(0, 300) }));
     } else if (name === 'erp_get') {
       const fields = Array.isArray(args.fields) ? (args.fields as unknown[]).map(String).filter(Boolean).slice(0, 40) : [];
-      const r = await readEndpoint(request, env, waitUntil, token, String(args.path ?? ''), args.query as Record<string, unknown> | undefined, fields);
+      const query = args.query as Record<string, unknown> | undefined;
+      const r = args.all_pages === true
+        ? await readAllPagesEndpoint(request, env, waitUntil, token, String(args.path ?? ''), query, fields)
+        : await readEndpoint(request, env, waitUntil, token, String(args.path ?? ''), query, fields);
       ({ result, status, note, target } = r);
     } else if (name === 'business_summary') {
       const today = myToday();
