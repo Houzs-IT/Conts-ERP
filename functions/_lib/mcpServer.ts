@@ -51,6 +51,7 @@ import { scmEngineConfigured } from './scmEngine';
 import { AnswerCache, QUICK_OUTPUT_SCHEMA, STRUCTURED_TOOLS, cacheKey, noAccessText, parseQuickText, readToolAllowed, withLinksAndRm } from './mcpVisibility';
 import { MORE_TOOLS, runMoreTool } from './mcpMoreTools';
 import { CONTS4_TOOLS, runConts4Tool } from './mcpConts4Tools';
+import { GET_DOCUMENT_TOOLS, runGetDocumentTool } from './mcpGetDocumentTools';
 import { HOWTO_TOOLS, SCREEN_TOOLS, SHOW_ME_TOOLS, runHowtoTool } from './mcpHowtoTools';
 import { RATE_LIMITED_STATUS, limitVerdict, todayStays } from './mcpMore';
 import {
@@ -76,11 +77,12 @@ const INSTRUCTIONS = `You are connected to The Conts ERP as the signed-in staff 
 Everything is limited to what this person may see and do in the ERP. Never guess figures a call did not return.
 READ-ONLY, except the confirm-first actions management switched on (only those appear in your tool list): propose_meeting / propose_email prepare a meeting or an email; propose_mail_reply prepares a reply to a Mail Center email waiting for the person (thread_id from daily_brief); propose_note prepares a note on a reservation or a cleaning job. Each returns a summary and a confirmationId and changes NOTHING. Show the person that summary word for word and ask them to confirm; call confirm_action ONLY after they explicitly say yes in this conversation; if they say no or want changes, call cancel_action (and propose again). Never confirm on your own, never for anything they did not ask for. Nothing else can be changed: no orders, money, payouts, invoices, statements, stock, approvals or deletes.
 Document chains: document_flow {number_or_id} (a reservation's invoice, receipts, payments, owner and owner statement). PDFs: get_pdf {type, id}.
+When the person asks for a document or record by its number or name ("send me HMA123456", "the statement for Tan 2026-11", "the photos of that repair"), call get_document {number}: it returns the key data, the PDF where the ERP makes one, and the list of files; then call get_file {id} for each file they want. Never pick a near match for them: if it lists close matches, ask which one.
 ANSWER FAST: use a quick answer first. It is one call and already summarised:
 - Occupancy, reservation income, average nightly price, earnings per available night, income per unit, owner payout estimate, split by channel, against last month: business_summary {month: "YYYY-MM"} (default this month).
 - Reservations for a period (how many, nights, guest total, fees, expected payout, still owed, by channel and status, direct guests still owing, host payouts outstanding): reservations_summary {from, to} (default this month).
 - Today (check-ins and checkouts with guest names, cleaning pending, open repairs, unread guest messages, what needs someone now): today_summary.
-- A reservation by reference, or a guest, unit, building, owner, job or bill by name or phone: search {query}, then fetch {id} for the full record.
+- A reservation by reference, or a guest, unit, building, owner, job or bill by name or phone: search {query}, then fetch {id} for the full record (or get_document when they want the document or its files).
 - "What do I need to look at today?": daily_brief.
 - Occupancy by building and unit: occupancy_summary {month}. Money owed to us (guests, customers): arrears_summary. Owner statements for a month: owner_statement_summary {month}. What we owe suppliers and contractors: payables_summary. Who is on leave or not in today (HR only): attendance_today.
 - One unit (guest now, next reservation, tenant, arrears, owner): unit_overview {unit}. Contracts and tenancies ending: leases_expiring {days}. Earnings, average nightly price and earnings per available night by building: revenue_summary {period}. Cleaning and repairs today: housekeeping_today. Reservation pace (on the books for the next 30 / 60 / 90 days against last month / year): booking_pace. Channel mix: channel_mix {period}. Cancellations and no-shows: cancellations_summary {period}. Guest reviews and ratings: reviews_summary {period}. Units empty tonight, vacancy: vacancy_summary {days}. One owner's statements and payouts: owner_statement_summary {owner}. The management report for a company: company_report {period, company}. What data is missing: data_gaps.
@@ -147,6 +149,7 @@ const TOOLS = [
   ...SHOW_ME_TOOLS,
   ...ACTION_TOOLS,
   ...WRITE_TOOLS,
+  ...GET_DOCUMENT_TOOLS,
   {
     name: 'search', title: 'Search the ERP',
     description: 'Find reservations (by reference, guest name or phone), guests, units, buildings, owners, maintenance and cleaning jobs, expenses and utility bills, and supply chain records, by number or name. Returns ids to open with fetch.',
@@ -337,7 +340,7 @@ async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unkno
     const hidden = !over && !ACTION_NAMES.has(name) && TOOLS.some(t => t.name === name) && !(await (await toolAccess(env, id))(name));
     const key = over || hidden ? null : cacheKey(id.user.id, id.user.role, name, args);
     const cached = key ? answerCache.get(key) : null;
-    const acted = over || hidden || cached ? null : (await runMoreTool(name, args, ctx)) ?? (await runConts4Tool(name, args, ctx)) ?? (await runHowtoTool(name, args, ctx)) ?? (await runActionTool(name, args, ctx));
+    const acted = over || hidden || cached ? null : (await runMoreTool(name, args, ctx)) ?? (await runConts4Tool(name, args, ctx)) ?? (await runHowtoTool(name, args, ctx)) ?? (await runActionTool(name, args, ctx)) ?? (await runGetDocumentTool(name, args, ctx));
     if (over) {
       result = text(over, true);
       status = RATE_LIMITED_STATUS;
