@@ -491,8 +491,8 @@ export function cellValue(v: unknown, money: boolean): string | number | null {
 
 /* ---------- rate limit (per person, tools/call only) ---------- */
 
-export const RATE_PER_MINUTE = 30;
-export const RATE_PER_DAY = 600;
+export const RATE_PER_MINUTE = 60;
+export const RATE_PER_DAY = 3000;
 /** The status a refused call is logged with; such rows do not count toward the limit. */
 export const RATE_LIMITED_STATUS = 429;
 /** Round 4d: the morning brief / test brief run daily_brief + data_gaps as the person under this client (mcpProactiveRun.ts).

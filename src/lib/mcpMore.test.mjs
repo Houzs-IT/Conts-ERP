@@ -281,10 +281,12 @@ test('xlsx: a valid zip with the workbook parts, header, numbers and RM', async 
 });
 
 test('rate limit: per minute, per day, and the count query', () => {
-  assert.equal(M.limitVerdict({ minute: 29, day: 599 }), null);
-  assert.match(M.limitVerdict({ minute: 30, day: 100 }), /^Too many requests — wait a minute/);
-  assert.match(M.limitVerdict({ minute: 0, day: 600 }), /^Daily limit reached/);
-  assert.match(M.limitVerdict({ minute: 31, day: 600 }), /^Daily limit reached/);
+  assert.equal(M.RATE_PER_DAY, 3000);
+  assert.equal(M.RATE_PER_MINUTE, 60);
+  assert.equal(M.limitVerdict({ minute: 59, day: 2999 }), null);
+  assert.match(M.limitVerdict({ minute: 60, day: 100 }), /^Too many requests — wait a minute/);
+  assert.match(M.limitVerdict({ minute: 0, day: 3000 }), /^Daily limit reached: 3000/);
+  assert.match(M.limitVerdict({ minute: 61, day: 3000 }), /^Daily limit reached/);
   assert.equal(M.limitVerdict({ minute: 2, day: 2 }, 2, 10) !== null, true);
   assert.match(M.RATE_SQL, /status IS DISTINCT FROM 429/);
 });
