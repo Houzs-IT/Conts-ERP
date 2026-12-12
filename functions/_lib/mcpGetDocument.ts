@@ -102,11 +102,15 @@ const hitsOf = (body: unknown): SearchHit[] => arr(body)
   .filter(h => str(h.kind) && str(h.kind) !== 'notice' && str(h.id))
   .map(h => ({ kind: str(h.kind), id: str(h.id), label: str(h.label), ref: str(h.ref), sub: str(h.sub), date: str(h.date ?? h.checkIn).slice(0, 10), target: str(h.target) }));
 
+const LABEL_IS_NOT_NAME = new Set(['cleaning']);
+
 /** The one search hit whose number, reference or name equals `number` (case and spaces ignored). Never a near miss:
  *  several different exact hits, or none, give no pick, and the hits come back as choices (with ids to call again). */
 export function pickHit(searchBody: unknown, number: string): { hit: SearchHit | null; exact: SearchHit[]; choices: string[] } {
   const hits = hitsOf(searchBody);
-  const exact = hits.filter(h => sameNumber(h.ref, number) || sameNumber(h.label, number) || sameNumber(h.id, number));
+  // A cleaning job's label is its unit's name, not its own: typing a unit's name means the unit, so a cleaning job matches
+  // only by its id.
+  const exact = hits.filter(h => sameNumber(h.ref, number) || (!LABEL_IS_NOT_NAME.has(h.kind) && sameNumber(h.label, number)) || sameNumber(h.id, number));
   const choices = (exact.length > 1 ? exact : hits).slice(0, 10).map(h => `${h.kind}:${h.id} (${[h.label, h.sub, h.ref ? `ref ${h.ref}` : '', h.date].filter(Boolean).join(' · ')})`);
   return { hit: exact.length === 1 ? exact[0] : null, exact, choices };
 }

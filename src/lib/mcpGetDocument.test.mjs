@@ -80,6 +80,8 @@ test('pickHit: exact number, reference or name only (case and spaces ignored), n
   const two = G.pickHit(SEARCH.twin, 'twin');
   assert.equal(two.hit, null); assert.equal(two.exact.length, 2);
   assert.equal(G.pickHit([{ kind: 'notice', id: 'engine', label: 'HMA123' }], 'HMA123').hit, null);
+  // A cleaning job is labelled with its unit's name: the unit's name opens the unit (seen on the local demo data).
+  assert.equal(G.pickHit([{ kind: 'unit', id: 'u1', label: 'Skyline D25-13' }, { kind: 'cleaning', id: 't1', label: 'Skyline D25-13' }], 'skyline d25-13').hit.id, 'u1');
 });
 
 test('digest strips data-URLs, cuts strings over 2000 characters and long lists', () => {
