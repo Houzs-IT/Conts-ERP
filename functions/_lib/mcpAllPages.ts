@@ -60,7 +60,7 @@ export async function readAllPages(read: (page: number) => Promise<PageRead>, st
     }
     const s = pageShape(r.value);
     if (!s) {
-      if (pagesRead === 0) return { ok: false, status: 400, message: "This endpoint does not return a list, so all_pages cannot page it. Call erp_get without all_pages.", note: "all_pages: not a list" };
+      if (pagesRead === 0) return { ok: false, status: 400, message: "This address does not return a list, so all_pages cannot page it. Call erp_get without all_pages.", note: "all_pages: not a list" };
       stoppedBecause = `page ${page} was not a list`;
       break;
     }
@@ -71,7 +71,7 @@ export async function readAllPages(read: (page: number) => Promise<PageRead>, st
       pageSize = s.rows.length;
       firstKey = s.rows.length ? JSON.stringify(s.rows[0]) : "";
     } else if (s.rows.length && JSON.stringify(s.rows[0]) === firstKey) {
-      stoppedBecause = "this endpoint ignores the page parameter: the first page is all it gives";
+      stoppedBecause = "this address ignores the page parameter: the first page is all it gives";
       pagesRead--;
       break;
     }
