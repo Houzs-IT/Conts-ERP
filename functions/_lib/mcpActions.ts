@@ -377,6 +377,8 @@ export function statementFlow(origin: string, statementId: string, report: unkno
 
 /** Where connector PDFs are kept in the MEDIA bucket. */
 export const EXPORT_PREFIX = 'mcp-exports/';
+/** get_file's copies of uploaded files: served as downloads only, never as a page (functions/api/mcp/export.ts). */
+export const EXPORT_FILES_PREFIX = `${EXPORT_PREFIX}files/`;
 export const EXPORT_TTL_MS = 15 * 60_000;
 
 async function hmacHex(secret: string, text: string): Promise<string> {

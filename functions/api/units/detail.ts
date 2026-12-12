@@ -231,6 +231,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     coverPhotoId: documents.find(d => d.kind === 'photo' && !d.maintenance_id && !d.task_id && String(d.mime_type).startsWith('image/'))?.id ?? null,
     documents: documents.map(d => ({
       id: d.id, name: d.file_name, kind: d.kind, sizeLabel: sizeLabel(d.file_name, Number(d.byte_size)), updatedAt: d.created_at,
+      mimeType: d.mime_type, byteSize: Number(d.byte_size),
     })),
     // Secrets are never in this payload. Reveal is a separate, audited request.
     access: access.map(a => ({

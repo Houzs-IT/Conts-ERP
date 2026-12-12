@@ -1,0 +1,227 @@
+// node --test src/lib/mcpGetDocument.test.mjs. AI Connector get_document + get_file (functions/_lib/mcpGetDocument.ts),
+// against a stand-in ERP whose replies have the shapes the real handlers return. `deny` makes a path answer 403 (a role
+// without that access), so the tests prove a refused record gives no data and no files, and get_file never serves a
+// file the record does not list.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { register } from 'node:module';
+
+register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
+  try { return await next(s, c); } catch (e) { if (s.startsWith('.') && !/\\.[a-z]+$/.test(s)) return next(s + '.ts', c); throw e; }
+}`));
+const G = await import('../../functions/_lib/mcpGetDocument.ts');
+
+const O = 'https://erp.example';
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+const PDF = new TextEncoder().encode('%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF');
+
+const SEARCH = {
+  hma123: [{ kind: 'reservation', id: 'r1', label: 'Ali Baba', ref: 'HMA123', sub: 'Skyline D25-13', checkIn: '2026-11-02', target: '/reservations/bookings?view=all&ref=HMA123&open=r1' }],
+  'skyline d25-13': [{ kind: 'unit', id: 'u1', label: 'Skyline D25-13', sub: '2 bedrooms', target: '/properties/units/u1' }],
+  'skyline d25': [{ kind: 'unit', id: 'u1', label: 'Skyline D25-13', sub: '2 bedrooms', target: '/properties/units/u1' }],
+  'leaking tap': [{ kind: 'maintenance', id: 'm1', label: 'Leaking tap', sub: 'Skyline D25-13', target: '/operations/maintenance?id=m1' }],
+  twin: [{ kind: 'guest', id: 'g1', label: 'Twin', sub: 'a@x' }, { kind: 'guest', id: 'g2', label: 'twin', sub: 'b@x' }],
+  'so-2611-001': [{ kind: 'sales_order', id: 'SO-2611-001', label: 'SO-2611-001', sub: 'Dream Crafter', target: '/sales/orders?engine=x' }],
+  'do-2611-009': [{ kind: 'delivery_order', id: 'e9', label: 'DO-2611-009', sub: 'to Ali', target: '/delivery?engine=y' }],
+};
+
+function erp(deny = []) {
+  const reads = [];
+  const fetched = [];
+  const stored = [];
+  const denied = p => deny.some(d => p === d || p.startsWith(d));
+  const routes = {
+    '/api/reservations/r1': () => ({ id: 'r1', externalRef: 'HMA123', guestName: 'Ali Baba', checkIn: '2026-11-02', checkOut: '2026-11-05', notes: 'x'.repeat(3000),
+      documents: [{ id: 'gd1', type: 'invoice', docNo: 'INV-0001', pdf: '/api/guest-documents/gd1/pdf' }] }),
+    '/api/units/detail': () => ({ unit: { id: 'u1', propertyName: 'Skyline', unitNumber: 'D25-13', cover: 'data:image/png;base64,AAAA' },
+      documents: [{ id: 'd1', name: 'front.jpg', kind: 'photo', mimeType: 'image/jpeg', byteSize: 20480 }, { id: 'd2', name: 'contract.docx', kind: 'contract', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', byteSize: 4096 }, { id: 'd3', name: 'big.mp4', kind: 'video', mimeType: 'video/mp4', byteSize: 16 * 1024 * 1024 }] }),
+    '/api/maintenance/issues': () => ({ data: [{ id: 'm1', title: 'Leaking tap', state: 'open' }] }),
+    '/api/maintenance/issues/m1/documents': () => ({ data: [{ id: 'd4', fileName: 'before-1.png', mimeType: 'image/png', byteSize: 7 }] }),
+    '/api/statements': () => ({ data: [{ id: 's1', ownerName: 'Tan Ah Kow', period: '2026-11' }, { id: 's2', ownerName: 'Tan Ah Kow Jr', period: '2026-11' }] }),
+    '/api/statements/s1': () => ({ data: { id: 's1', period: '2026-11', owner: { name: 'Tan Ah Kow' }, lines: [{ description: 'TNB bill', receipt: { id: 'd5', name: 'tnb.pdf' } }, { description: 'again', receipt: { id: 'd5', name: 'tnb.pdf' } }] } }),
+    '/api/guest-documents': () => ({ data: [{ id: 'gd1', docNo: 'INV-0001', type: 'invoice', reservationId: 'r1', pdf: '/api/guest-documents/gd1/pdf' }] }),
+    '/api/sales-orders': () => ({ data: [{ id: 'SO-2611-001', docNo: 'SO-2611-001', customerName: 'Ali', totalSen: 100000 }] }),
+    '/api/expenses/e1': () => ({ id: 'e1', reference: 'TNB-77', incurredOn: '2026-11-03', receiptDocumentId: 'd6' }),
+  };
+  const files = {
+    '/api/documents/d1/download': { status: 200, contentType: 'image/jpeg', body: PNG },
+    '/api/documents/d2/download': { status: 200, contentType: 'application/octet-stream', body: new Uint8Array([80, 75, 3, 4]) },
+    '/api/documents/d3/download': { status: 200, contentType: 'video/mp4', body: new Uint8Array(16 * 1024 * 1024) },
+    '/api/documents/d4/download': { status: 404, contentType: 'application/json', body: new Uint8Array() },
+    '/api/documents/d5/download': { status: 200, contentType: 'application/pdf', body: PDF },
+  };
+  const deps = {
+    origin: O,
+    async read(path, q) {
+      reads.push({ path, q });
+      if (denied(path)) return { ok: false, status: 403, message: 'Not available to your role.', note: 'no access' };
+      if (path === '/api/search') return { ok: true, status: 200, value: SEARCH[String(q.q).toLowerCase()] ?? [] };
+      const r = routes[path];
+      return r ? { ok: true, status: 200, value: r() } : { ok: false, status: 404, message: 'The ERP answered: not found', note: 'not found' };
+    },
+    async fetchFile(path) { fetched.push(path); return files[path] ?? { status: 404, contentType: '', body: new Uint8Array() }; },
+    async statementPdf(id) {
+      if (denied('/api/statements')) return { ok: false, refused: true, status: 403, message: 'no', note: 'no access' };
+      return { ok: true, bytes: PDF, fileName: `Owner statement ${id}.pdf`, url: `${O}/api/mcp/export?k=x`, expiresAt: '2026-12-12T00:15:00Z' };
+    },
+    async store(bytes, type, name) { stored.push({ bytes: bytes.byteLength, type, name }); return { url: `${O}/api/mcp/export?k=${stored.length}`, expiresAt: 'later' }; },
+  };
+  return { deps, reads, fetched, stored };
+}
+
+const body = r => JSON.parse(r.text);
+
+test('pickHit: exact number, reference or name only (case and spaces ignored), never a near miss', () => {
+  assert.equal(G.pickHit(SEARCH.hma123, 'hma 123').hit.id, 'r1');
+  assert.equal(G.pickHit(SEARCH['skyline d25-13'], 'SKYLINE D25-13').hit.id, 'u1');
+  const near = G.pickHit(SEARCH['skyline d25'], 'Skyline D25');
+  assert.equal(near.hit, null);
+  assert.match(near.choices[0], /^unit:u1 /);
+  const two = G.pickHit(SEARCH.twin, 'twin');
+  assert.equal(two.hit, null); assert.equal(two.exact.length, 2);
+  assert.equal(G.pickHit([{ kind: 'notice', id: 'engine', label: 'HMA123' }], 'HMA123').hit, null);
+});
+
+test('digest strips data-URLs, cuts strings over 2000 characters and long lists', () => {
+  const d = G.digest({ pic: 'data:image/png;base64,iVBORw0KGgo=', note: 'y'.repeat(2500), rows: Array.from({ length: 40 }, (_, i) => i) });
+  assert.equal(d.pic, '[picture left out]');
+  assert.ok(d.note.length <= G.MAX_STRING_CHARS + 6 && d.note.endsWith('[cut]'));
+  assert.equal(d.rows.length, 31);
+  assert.ok(!JSON.stringify(d).includes('base64'));
+});
+
+test('get_document: a reservation by reference, with its guest invoice as a print page, no files, no bytes', async () => {
+  const { deps } = erp();
+  const r = await G.runGetDocument(deps, 'hma123', true);
+  assert.equal(r.isError, false);
+  const b = body(r);
+  assert.equal(b.type, 'reservation'); assert.equal(b.number, 'HMA123');
+  assert.equal(b.page, `${O}/reservations/bookings?view=all&open=r1`);
+  assert.equal(b.data.guestDocuments[0].printPage, `${O}/api/guest-documents/gd1/pdf`);
+  assert.ok(b.data.notes.endsWith('[cut]'));
+  assert.deepEqual(b.files, []);
+  assert.equal(r.attached.length, 0);
+});
+
+test('get_document: an owner statement by "<owner> YYYY-MM" embeds its PDF and lists its receipts once', async () => {
+  const { deps, fetched } = erp();
+  const r = await G.runGetDocument(deps, 'tan ah kow 2026-11', true);
+  assert.equal(r.isError, false, r.text);
+  const b = body(r);
+  assert.equal(b.type, 'owner_statement'); assert.equal(b.number, 'Tan Ah Kow 2026-11');
+  assert.deepEqual(b.pdf, { filename: 'Owner statement s1.pdf', downloadUrl: `${O}/api/mcp/export?k=x`, expiresAt: '2026-12-12T00:15:00Z', embedded: true });
+  assert.equal(r.attached.length, 1);
+  const res = r.attached[0];
+  assert.equal(res.type, 'resource');
+  assert.equal(res.resource.mimeType, 'application/pdf');
+  assert.equal(res.resource.uri, b.pdf.downloadUrl);
+  assert.ok(res.resource.blob.startsWith('JVBERi0'));
+  assert.deepEqual(b.files, [{ fileId: 'statement:s1:receipt/d5', name: 'tnb.pdf', mimeType: null, sizeKB: null }]);
+  assert.equal(fetched.length, 0, 'get_document never reads a file');
+});
+
+test('get_document: a unit lists its files with fileIds and attaches none of them', async () => {
+  const { deps, fetched } = erp();
+  const r = await G.runGetDocument(deps, 'Skyline D25-13', true);
+  const b = body(r);
+  assert.equal(b.type, 'unit');
+  assert.deepEqual(b.files.map(f => f.fileId), ['unit:u1:doc/d1', 'unit:u1:doc/d2', 'unit:u1:doc/d3']);
+  assert.deepEqual(b.files[0], { fileId: 'unit:u1:doc/d1', name: 'front.jpg', mimeType: 'image/jpeg', sizeKB: 20 });
+  assert.equal(b.data.unit.cover, '[picture left out]');
+  assert.equal(r.attached.length, 0);
+  assert.equal(fetched.length, 0);
+  const noFiles = body(await G.runGetDocument(deps, 'Skyline D25-13', false));
+  assert.equal(typeof noFiles.files, 'string');
+});
+
+test('get_document: a near miss or several exact matches pick nothing', async () => {
+  const { deps } = erp();
+  const near = await G.runGetDocument(deps, 'Skyline D25', true);
+  assert.equal(near.isError, true); assert.equal(near.status, 404);
+  assert.match(near.text, /unit:u1/);
+  const two = await G.runGetDocument(deps, 'twin', true);
+  assert.equal(two.status, 409); assert.match(two.text, /guest:g1.*guest:g2/);
+});
+
+test('get_document: a guest invoice number, and a supply chain number', async () => {
+  const { deps } = erp();
+  const inv = body(await G.runGetDocument(deps, 'inv-0001', true));
+  assert.equal(inv.type, 'guest_invoice'); assert.equal(inv.page, `${O}/api/guest-documents/gd1/pdf`);
+  assert.equal(inv.pdf, null); assert.match(inv.notes[0], /print page/);
+  const so = body(await G.runGetDocument(deps, 'SO-2611-001', true));
+  assert.equal(so.type, 'sales_order'); assert.equal(so.data.customerName, 'Ali'); assert.equal(so.page, `${O}/sales/orders?engine=x`);
+  const dlv = body(await G.runGetDocument(deps, 'DO-2611-009', true));
+  assert.equal(dlv.type, 'delivery_order'); assert.equal(dlv.data.label, 'DO-2611-009');
+});
+
+test('get_document: a record the person cannot open gives no data and no files', async () => {
+  const { deps } = erp(['/api/units/detail']);
+  const r = await G.runGetDocument(deps, 'Skyline D25-13', true);
+  assert.equal(r.isError, true); assert.equal(r.status, 403);
+  assert.ok(!r.text.includes('front.jpg') && !r.text.includes('fileId'));
+  assert.equal(r.attached.length, 0);
+  const st = await G.runGetDocument(erp(['/api/statements']).deps, 'Tan Ah Kow 2026-11', true);
+  assert.equal(st.isError, true); assert.equal(st.attached.length, 0);
+  const files = body(await G.runGetDocument(erp(['/api/maintenance/issues/m1/documents']).deps, 'Leaking tap', true));
+  assert.deepEqual(files.files, []); assert.match(files.filesError, /cannot open/);
+});
+
+test('get_file: an image comes back as an image, other files as a resource with their real type, always with a link', async () => {
+  const { deps, stored } = erp();
+  const img = await G.runGetFile(deps, 'unit:u1:doc/d1');
+  assert.equal(img.isError, false);
+  assert.deepEqual(img.attached[0], { type: 'image', data: Buffer.from(PNG).toString('base64'), mimeType: 'image/jpeg' });
+  assert.equal(body(img).downloadUrl, `${O}/api/mcp/export?k=1`);
+  const doc = await G.runGetFile(deps, 'unit:u1:doc/d2');
+  assert.equal(doc.attached[0].type, 'resource');
+  assert.equal(doc.attached[0].resource.mimeType, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+  assert.equal(doc.attached[0].resource.uri, `${O}/api/mcp/export?k=2`);
+  const pdf = await G.runGetFile(deps, 'statement:s1:receipt/d5');
+  assert.equal(pdf.attached[0].resource.mimeType, 'application/pdf');
+  assert.ok(pdf.attached[0].resource.blob.startsWith('JVBERi0'));
+  assert.equal(stored.length, 3);
+});
+
+test('get_file: over 15 MB is a link only', async () => {
+  const { deps } = erp();
+  const r = await G.runGetFile(deps, 'unit:u1:doc/d3');
+  assert.equal(r.isError, false);
+  assert.equal(r.attached.length, 0);
+  const b = body(r);
+  assert.equal(b.embedded, false); assert.ok(b.downloadUrl); assert.match(b.why, /15 MB/);
+});
+
+test('get_file: the record read refused is a refusal, and the file is never fetched', async () => {
+  const { deps, fetched } = erp(['/api/units/detail']);
+  const r = await G.runGetFile(deps, 'unit:u1:doc/d1');
+  assert.equal(r.isError, true); assert.equal(r.status, 403);
+  assert.equal(fetched.length, 0); assert.equal(r.attached.length, 0);
+});
+
+test('get_file: an id not on the record\'s list is refused without fetching; a malformed id too', async () => {
+  const { deps, fetched } = erp();
+  const r = await G.runGetFile(deps, 'unit:u1:doc/d5');
+  assert.equal(r.isError, true); assert.equal(r.status, 404); assert.equal(r.note, 'not listed');
+  const other = await G.runGetFile(deps, 'maintenance:m1:doc/d1');
+  assert.equal(other.isError, true); assert.equal(other.note, 'not listed');
+  for (const bad of ['d1', 'unit:u1', 'unit:u1:../x', 'unit:u 1:doc/d1', '/api/documents/d1/download']) {
+    assert.equal((await G.runGetFile(deps, bad)).status, 400, bad);
+  }
+  assert.equal(fetched.length, 0);
+});
+
+test('get_file: the ERP refusing the file itself (its own mayOpen) passes through', async () => {
+  const { deps, stored } = erp();
+  const r = await G.runGetFile(deps, 'maintenance:m1:doc/d4');
+  assert.equal(r.isError, true); assert.equal(r.status, 404); assert.equal(r.attached.length, 0);
+  assert.equal(stored.length, 0);
+});
+
+test('get_file: an expense receipt; a file id parses only in the shape get_document makes', async () => {
+  const { deps, fetched } = erp();
+  const r = await G.runGetFile(deps, 'expense:e1:receipt/d6');
+  assert.equal(r.isError, true);
+  assert.deepEqual(fetched, ['/api/documents/d6/download']);
+  assert.deepEqual(G.parseFileId('bill:e1:receipt/d6'), { kind: 'bill', id: 'e1', key: 'receipt/d6' });
+  assert.equal(G.parseFileId('bill:e1:receipt'), null);
+});

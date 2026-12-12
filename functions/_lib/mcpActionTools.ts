@@ -24,8 +24,11 @@ import {
 } from './mcpStore';
 import { confirmWrite, proposeWrite, type WriteDeps } from './mcpWrite';
 
-/** A tool's content: text, or (show_me) an image. */
-export type ToolContent = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string };
+/** A tool's content: text, an image (show_me, get_file), or a file embedded as a resource (get_document's PDF, get_file). */
+export type ToolContent =
+  | { type: 'text'; text: string }
+  | { type: 'image'; data: string; mimeType: string }
+  | { type: 'resource'; resource: { uri: string; mimeType: string; blob: string } };
 type ToolResult = { content: ToolContent[]; isError?: boolean };
 const text = (t: string, isError = false): ToolResult => ({ content: [{ type: 'text', text: t }], ...(isError ? { isError: true } : {}) });
 export type Outcome = { result: ToolResult; status: number; note: string; target: string };
@@ -346,6 +349,32 @@ async function printedPhoneFn(): Promise<(raw: string | null) => string> {
   };
 }
 
+export type RenderedStatement =
+  | { ok: true; bytes: Uint8Array; fileName: string; url: string; expiresAt: string }
+  | { ok: false; refused: boolean; status: number; message: string; note: string; url?: string };
+
+/** An owner statement as the Owners page's PDF, made on the server after the person's own read of its report, stored in
+ *  MEDIA under mcp-exports/ behind a 15-minute signed link (get_pdf, get_document). A statement from before Property OS
+ *  has no report to draw: its print page instead (url, not refused). */
+export async function renderStatementPdf(c: ToolCtx, rid: string): Promise<RenderedStatement> {
+  // Read as the person first: the report endpoint's own checks decide, as for the Download button.
+  const r = await c.read(`/api/statements/${enc(rid)}/report`);
+  if (!r.ok) return { ok: false, refused: true, status: r.status, message: r.message, note: r.note };
+  const report = obj(r.value).data as { units?: unknown[]; owner?: { name?: string }; period?: string; settings?: { company?: { logo?: string } } } | undefined;
+  if (!report || !Array.isArray(report.units)) return { ok: false, refused: true, status: 502, message: 'That statement could not be read.', note: 'unreadable' };
+  if (!report.units.length) {
+    return { ok: false, refused: false, status: 200, url: `${c.origin}/api/statements/${enc(rid)}/pdf`, note: 'print page', message: 'This statement was made before Property OS and has no report to draw as a PDF. Open this link while signed in to the ERP and press Print / Save as PDF.' };
+  }
+  if (!c.env.MEDIA) return { ok: false, refused: false, status: 501, note: 'no storage', message: 'File storage is not set up on this system, so no PDF link can be made. Open the statement in the ERP and press Download.' };
+  const { statementPdf } = await import('../../src/lib/statementPdf');
+  const bytes = await statementPdf(report as never, { logo: await logoPng(c.origin, String(report.settings?.company?.logo ?? '')), phone: await printedPhoneFn() });
+  const exp = Date.now() + EXPORT_TTL_MS;
+  const name = safeFileName(`Owner statement ${report.owner?.name ?? ''} ${report.period ?? ''}`);
+  const key = `${EXPORT_PREFIX}${mytToday()}/${randomToken(12)}/${name}.pdf`;
+  await c.env.MEDIA.put(key, bytes, { httpMetadata: { contentType: 'application/pdf' }, customMetadata: { userId: c.id.user.id, expiresAt: new Date(exp).toISOString() } });
+  return { ok: true, bytes, fileName: `${name}.pdf`, url: `${c.origin}/api/mcp/export?${await signExport(c.env.SESSION_SECRET, key, exp)}`, expiresAt: new Date(exp).toISOString() };
+}
+
 async function getPdfTool(c: ToolCtx, args: Record<string, unknown>): Promise<Outcome> {
   const type = String(args.type ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_');
   const raw = String(args.id ?? '').trim();
@@ -354,25 +383,12 @@ async function getPdfTool(c: ToolCtx, args: Record<string, unknown>): Promise<Ou
   if (!/^[A-Za-z0-9._-]{1,100}$/.test(rid)) return refuse('Give the document id (from document_flow or search).', 400, target, 'invalid');
 
   if (type === 'statement' || type === 'owner_statement') {
-    // Read as the person first: the report endpoint's own checks decide, as for the Download button.
-    const r = await c.read(`/api/statements/${enc(rid)}/report`);
-    if (!r.ok) return refuse(r.message, r.status, target, r.note);
-    const report = obj(r.value).data as { units?: unknown[]; owner?: { name?: string }; period?: string; settings?: { company?: { logo?: string } } } | undefined;
-    if (!report || !Array.isArray(report.units)) return refuse('That statement could not be read.', 502, target);
-    if (!report.units.length) {
-      return done({ url: `${c.origin}/api/statements/${enc(rid)}/pdf`, how: 'This statement was made before Property OS and has no report to draw as a PDF. Open this link while signed in to the ERP and press Print / Save as PDF.' }, target, 'print page');
+    const p = await renderStatementPdf(c, rid);
+    if (p.ok) {
+      return done({ url: p.url, fileName: p.fileName, expiresAt: p.expiresAt, how: 'A download link for the PDF, the same one the Owners page draws, valid for 15 minutes. Give the person the link.' }, target);
     }
-    if (!c.env.MEDIA) return refuse('File storage is not set up on this system, so no download link can be made. Open the statement in the ERP and press Download.', 501, target);
-    const { statementPdf } = await import('../../src/lib/statementPdf');
-    const bytes = await statementPdf(report as never, { logo: await logoPng(c.origin, String(report.settings?.company?.logo ?? '')), phone: await printedPhoneFn() });
-    const exp = Date.now() + EXPORT_TTL_MS;
-    const name = safeFileName(`Owner statement ${report.owner?.name ?? ''} ${report.period ?? ''}`);
-    const key = `${EXPORT_PREFIX}${mytToday()}/${randomToken(12)}/${name}.pdf`;
-    await c.env.MEDIA.put(key, bytes, { httpMetadata: { contentType: 'application/pdf' }, customMetadata: { userId: c.id.user.id, expiresAt: new Date(exp).toISOString() } });
-    return done({
-      url: `${c.origin}/api/mcp/export?${await signExport(c.env.SESSION_SECRET, key, exp)}`, fileName: `${name}.pdf`, expiresAt: new Date(exp).toISOString(),
-      how: 'A download link for the PDF, the same one the Owners page draws, valid for 15 minutes. Give the person the link.',
-    }, target);
+    if (p.url) return done({ url: p.url, how: p.message }, target, p.note);
+    return refuse(p.message, p.status, target, p.note);
   }
   if (type === 'guest_document' || type === 'invoice' || type === 'receipt') {
     // Issued guest invoices and receipts are print pages made in the browser (no server-side PDF): check the person may
