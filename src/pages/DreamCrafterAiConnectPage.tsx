@@ -3,7 +3,7 @@ import { Button } from '../components/Button';
 import Icon from '../components/Icon';
 import { api, errorMessage } from '../lib/api';
 
-interface Consent { app: string; clientName: string; redirectHost: string; user: { name: string; email: string }; allowed: boolean; refusal: string | null }
+interface Consent { app: string; clientName: string; unverifiedAppName?: string; appVerified?: boolean; warning?: string | null; redirectHost: string; user: { name: string; email: string }; allowed: boolean; refusal: string | null }
 
 /**
  * /dream-crafter-ai-connect?request=... : the "Allow?" screen Claude or ChatGPT sends a person to when they add the
@@ -65,10 +65,17 @@ export default function DreamCrafterAiConnectPage() {
 
         {data?.allowed && (
           <>
-            <h1 className="m-0 text-[18px] font-semibold text-ink">{data.app} wants to read Dream Crafter ERP as you</h1>
+            <h1 className="m-0 text-[18px] font-semibold text-ink">{data.app} wants to use Dream Crafter ERP as you</h1>
             <p className="m-0 text-copy text-muted-ink">Signed in as <b className="text-ink">{data.user.name}</b></p>
+            {/* Security review 12: the app is named by its return address; the name it registered with is anyone's to set. */}
+            {data.unverifiedAppName && <p className="m-0 text-meta text-muted-ink">Unverified app name: {data.unverifiedAppName}</p>}
+            {(data.warning || data.appVerified === false) && (
+              <p role="alert" className="m-0 rounded-md border border-danger/40 bg-danger/5 p-3 text-copy text-danger">
+                {data.warning ?? 'This is not an app we recognise. Do not allow it unless IT told you to.'}
+              </p>
+            )}
             <ul className="m-0 p-0 list-none flex flex-col gap-3 text-copy text-muted-ink">
-              {point('Check', 'Read only.', 'It can look up projects, quotations, orders, invoices and their files. It cannot create, change or delete anything.')}
+              {point('Check', 'Changes only when you confirm.', 'It can look up projects, quotations, orders, invoices and their files. It changes something only after you confirm that change in the chat, and only where your administrator has switched changes on. High-risk changes (money, deleting, approving, sending outside) are never made from the chat: you approve each one yourself on the AI actions page in Dream Crafter ERP. It can never change accounts, sign-in, roles or bank details.')}
               {point('Check', 'Only what you can see.', 'The same supply chain screens and figures your own login opens, nothing more. If your access changes, the connection follows within the hour.')}
               {point('Check', 'Recorded.', 'Every lookup is recorded with your name.')}
               {point('Info', 'Sent to the AI app.', `What it reads is sent to ${data.app} to answer you. Remove the connector in ${data.app} to stop it.`)}

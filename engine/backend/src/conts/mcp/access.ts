@@ -14,6 +14,7 @@ export const MCP_BLOCKED_PREFIXES = [
   "/api/field-pin",
   "/api/push",
   "/api/mcp",
+  "/api/ai-actions",
   "/api/mail-center",
   "/api/mail-personal",
   "/api/mail-access-log",
@@ -47,7 +48,10 @@ export type PathDecision = { ok: true; path: string } | { ok: false; reason: str
 export function classifyPath(raw: string): PathDecision {
   const p = raw.trim().split("?")[0].split("#")[0];
   if (!p.startsWith("/api/")) return { ok: false, reason: "Paths start with /api/. Use list_endpoints to find one." };
-  if (p.length > 300 || /\.\.|\/\/|%2e|%2f|\\/i.test(p)) return { ok: false, reason: "Invalid path." };
+  // Security review 1 (13 Dec 2026): no percent sign at all. Hono decodes %XX before routing (/api/%6dail-personal
+  // reaches /api/mail-personal), so any escape could slip past the prefix checks below; no connector path needs one.
+  if (p.includes("%")) return { ok: false, reason: "Invalid path: percent-encoded characters are not accepted." };
+  if (p.length > 300 || /\.\.|\/\/|\\/.test(p)) return { ok: false, reason: "Invalid path." };
   if (MCP_BLOCKED_PREFIXES.some((b) => p === b || p.startsWith(b + "/"))) {
     return { ok: false, reason: "That part of Dream Crafter ERP is not available through the AI connector (sign-in, private mail and system sync are never shared)." };
   }

@@ -81,6 +81,8 @@ const FleetHealth = lazy(() => import("./pages/FleetHealth").then((m) => ({ defa
 const LorryRecord = lazy(() => import("./pages/LorryRecord").then((m) => ({ default: m.LorryRecord })));
 const Agents = lazy(() => import("./pages/Agents").then((m) => ({ default: m.Agents })));
 const Assistant = lazy(() => import("./pages/Assistant").then((m) => ({ default: m.Assistant })));
+// Conts: approve the AI Connector's high-risk changes, the proposer only (backend src/conts/mcp/write-conts/approvals-route.ts).
+const AiActions = lazy(() => import("./pages/AiActions").then((m) => ({ default: m.AiActions })));
 // Mail Center — in-ERP shared inbox (ported from Hookka). Inbox + thread detail;
 // Compose is a modal opened from the inbox (no standalone route).
 const MailInbox = lazy(() => import("./pages/MailCenter/Inbox").then((m) => ({ default: m.MailInbox })));
@@ -665,6 +667,8 @@ export default function App() {
             (services/assistant-scope.ts). Gating the door again here would only
             hide the feature from the people the scoping already protects. */}
         <Route path="/assistant" element={<AssistantGuard><Assistant /></AssistantGuard>} />
+        {/* No permission gate: any signed-in person sees only their OWN waiting AI changes (the server filters). */}
+        <Route path="/ai-actions" element={<AiActions />} />
         <Route
           path="/system-health"
           element={

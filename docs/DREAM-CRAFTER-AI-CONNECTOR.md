@@ -28,7 +28,9 @@ address is set by the `MCP_PUBLIC_URL` var in `engine/backend/wrangler*.toml`. T
   that call and only for GET/HEAD. Each route then runs with the person's own engine role (set from their
   Property OS Permissions chart), page access, company scope and brand scope. Cost and margin fields are also
   stripped unless the person may see them (`access.ts` `redactMoney`).
-- **It is read only.** Nothing can be created, changed or deleted.
+- **Changes are confirm first, then do.** Nothing changes until the person says yes in the chat, and every change
+  runs through the engine's own route as that person (see "Write actions" below). A connector token still cannot
+  write in any other way.
 - **Files come back as the file itself, never as a link** (`src/conts/mcp/file-parts.ts`):
   - Files over 10 MiB come in parts (`part` 1..N). PDFs are split by pages into whole PDFs named
     `<stem>-pages-<a>-<b>-of-<N>.pdf`.
@@ -75,9 +77,12 @@ minute and 3,000 a day per person.
 | `get_document` | One record by its exact number or code. It returns: the key data; a link to the page on Property OS; the list of the record's files (the document's own files, its lines' files, a project's document files, a service case's photos, a product's photos); and the server printout where there is one. |
 | `get_file` | One listed file, by its `fileId`. The record is re-opened as the person first, and only a file that is still on its list is served. |
 | `list_modules`, `list_endpoints`, `erp_get` | Any readable GET endpoint, optionally with `fields` and `all_pages`. |
+| `how_to`, `where_is`, `explain_screen`, `show_me` | Help over the engine's own screens. |
+| `get_pdf` | A document's PDF by its number (see Live-test fixes). |
+| `list_write_actions`, `propose_change`, `confirm_action`, `cancel_action` and the quick actions | Changes, confirm first (above). |
 
-**There is no `get_pdf` tool.** The engine renders no PDF on the server: quotation, order and invoice PDFs are
-drawn in the browser with jsPDF. The only server printouts are HTML:
+The engine renders no PDF on the server: quotation, order and invoice PDFs are drawn in the browser with jsPDF, and
+the latest one printed for each document is kept (PDF option (c), below). The only server printouts are HTML:
 
 - the service case customer copy, `/api/assr-print/:id?variant=customer`;
 - a renovation project's delivery and completion note, `/api/renovation/:id/pod/print`.
@@ -85,7 +90,81 @@ drawn in the browser with jsPDF. The only server printouts are HTML:
 `get_document` attaches these as `text/html` files. For every other record it returns the page link and the
 files, and says that the PDF is drawn on the page.
 
+## Live-test fixes (13 Dec 2026)
+
+- **Every document opens by its number.** `get_document` and `get_pdf` first take an exact match from the record
+  search. A number the search does not settle (`[company prefix-]SO|PO|SI|DO|GRN|PI-YYMM-NNN`, a PO's `_R<n>` too)
+  is opened through the document's own route, as the person: a sales or purchase order by the number, the others by
+  their list's search. The search only looks at the kinds the person's saved Property OS levels open
+  (`search-route.ts`); it now returns `notSearched` with the reason, and a refusal says it (for example "your role has
+  no access level for Purchasing in Property OS's Permissions chart") instead of "Nothing numbered".
+- **PDFs.** The engine draws document PDFs in the browser (jsPDF) and there is no server generator (ruled out in
+  `scm/lib/do-email.ts`). Superseded by PDF option (c) below; the document's stored files still follow the PDF
+  (PDFs first, up to 10 MB; the rest listed for `get_file`). A service case's
+  printout and a project's delivery and completion note still come back as the file itself.
+- **File lists** never give a type as null: a row that stored no type or size (service case attachments, product
+  photos, proof-of-delivery photos stored as size 0) is asked of the file's own route (first byte only), and a type
+  still unknown comes from the file name.
+- **`erp_get` fields** that appear nowhere in the reply are named in the answer, never dropped silently.
+
+## Write actions (13 Dec 2026)
+
+Every POST / PUT / PATCH / DELETE route the engine registers is in one catalog,
+`engine/backend/src/conts/mcp/write-conts/catalog.generated.ts`, generated from `app.routes` by
+`npm run gen:mcp-write-catalog` (the same list as a CSV: `engine/docs/generated/mcp-write-catalog.csv`). Each entry has
+its method and path, module, tier, a one-line summary, the permission its own middleware checks, the body keys its
+handler reads, and the GET route that reads the record before and after.
+
+- **Tiers** (`write-conts/rules.ts`, the generic words in `write/classify.ts`):
+  - **excluded**, never offered: sign-in, tokens, sessions, webhooks and anything mounted above the staff sign-in
+    gate, cron / sync / internal maintenance, the connector itself, private mail, file uploads and imports, and the
+    connector's own switches.
+  - **high**: deletes, cancels, voids, archives; money (the whole accounting module, refunds, prices, invoices);
+    users, roles and access; HR; announcements to all staff; anything that sends outside (emails to suppliers,
+    WhatsApp to customers, outside portals, share links).
+  - **normal**: everything else.
+- **The ratchet** (`tests/mcpWriteCatalog.test.ts`, Engine CI): a write route with no catalog entry fails, and the
+  committed catalog must be what the generator builds now.
+- **Tools**: `list_write_actions {module?}` (read only); `propose_change {action_id, target, changes}` checks the
+  switches, the person's permission, the body and the daily limit, reads the record **as the person**, stores one
+  pending proposal for 10 minutes and answers before -> after per field. It writes no business data.
+  `confirm_action {confirmationId}` claims the proposal once, re-reads the record and refuses if it changed, then
+  makes ONE call through the route itself, in-process, as the person, so the route's own permission and company
+  checks run again. High tier (security review round 2): never made from the chat. `confirm_action` only moves the
+  proposal to "awaiting approval" for 24 hours; it runs when the person who proposed it clicks Approve on the engine's
+  **AI actions** page (`/ai-actions`, their own session; `write-conts/approvals-route.ts`), with the same stale check,
+  claimed once. Reject or expiry never runs it. No code, phrase or link reaches the AI app. `cancel_action` drops a
+  proposal. A proposal belongs to the person and the token that made it. Values are shown in full (over 4,000
+  characters or binary: refused, never cut). The daily limit (30 normal, 10 high per person per Malaysia day) is taken
+  with one atomic upsert in `mcp_write_counts`.
+  Quick actions (`write-conts/wrappers.ts`): `add_service_case_note`, `move_service_case`, `add_project_note`,
+  `start_project_stage`, `complete_project_stage`, `set_project_hold`, `clear_project_hold`, `add_project_defect`,
+  `close_project_defect`, `start_trade_task`, `complete_trade_task`, `hold_sales_order`, `hold_purchase_order`,
+  `hold_delivery_order`, `set_delivery_order_status`. Each is a thin `propose_change` whose catalog entry takes only
+  its own fields.
+- **The write fence** (`write/permit.ts`, `middleware/auth.ts`): a connector token passes a non-GET only with the
+  inner secret AND a single-use, 60-second permit that `confirm_action` grants for exactly that person, method, path
+  and body.
+- **Switches**, all default off, on the engine's Settings > AI Connector (`settings.manage`):
+  `mcp.write.<module>` per module and `mcp.write.high`. A high-tier change needs both.
+- **Daily limit**: 30 confirmed changes and 10 high-risk changes per person per 24 hours (`write/limits.ts`, the
+  only write limit).
+- **Audit**: every confirmed change writes a row in `audit_events` (`services/audit.ts`): the person as actor,
+  `action = 'ai_connector.<action id>'`, and `meta` with `via: 'ai_connector'`, the confirmationId, the status,
+  `before`, `after` and the fields sent.
+- **Help tools**: `how_to`, `where_is`, `explain_screen` and `show_me` over the engine's own screens
+  (`help/screens.ts`, checked against `engine/frontend/src/routing/routeManifest.ts`), each naming the AI action that
+  does the same where there is one.
+
+**Reuse in the Carres engine.** `src/conts/mcp/write/` imports nothing outside itself. A system supplies a
+`WriteAdapter` (`write/types.ts`): its catalog, module labels, quick actions, database handle, where the switches
+are stored, the advisory permission check, a read and a write as the person, and its audit writer. The table name
+and columns are the same in both engines.
+
 ## Database
+
+Migration `migrations-pg/0476_dream_crafter_ai_write_actions.sql` adds `public.mcp_pending_actions` (the proposals;
+additive, owned by `scm_engine`, row level security on, no grant). Apply it before deploying the engine.
 
 Migration `migrations-pg/0474_dream_crafter_ai_connector.sql` adds five tables in schema `public`:
 `mcp_oauth_clients`, `mcp_auth_requests`, `mcp_oauth_codes`, `mcp_tokens` and `mcp_calls`.
@@ -113,3 +192,68 @@ Migration `migrations-pg/0474_dream_crafter_ai_connector.sql` adds five tables i
 | `src/pages/DreamCrafterAiConnectPage.tsx` | The Allow screen. |
 
 Tests are in `engine/backend/src/conts/mcp/*.test.ts` (light suite).
+
+## PDF option (c): the latest printed PDF (owner, 13 Dec 2026)
+
+- When the screen prints, saves or previews a document PDF, `pdf-common.ts` `deliverPdf` / `deliverPdfBlob` (the one
+  exit every document PDF leaves through) sends that exact PDF in the background to `POST /api/doc-pdfs?number=`
+  (`frontend/src/lib/printedPdfArchive.ts`). The print never waits for it; a failed upload is ignored. Only numbered
+  documents (SO, PO, SI, DO, GRN, PI, by the number the file name starts with) are kept.
+- The engine (`conts/mcp/pdf-copies.ts`, `pdf-copies-route.ts`) keeps it only if the person can open that document
+  through its own route now, as ONE latest copy per document (a new print replaces it): bytes in R2 `POD_BUCKET`
+  `doc-pdfs/<kind>/<number>/<printed at>.pdf`, the row in `public.mcp_doc_pdf_copies` (migration 0476: kind, number, company,
+  the document's `updated_at` when drawn, who printed it, when, size, whether it may show cost).
+- `get_pdf` / `get_document` return it as the file (10 MB parts) to a person who may open the document now, in a
+  company they hold, and who sees cost when the copy may show it (purchase orders, goods received, purchase invoices
+  always count as showing cost); otherwise the reason. If the document changed after the print: "printed on <MYT
+  time> by <name>; the document was changed after that, print again for the current version". None yet: said
+  plainly, and the document's other stored files are sent. Never a link.
+- Storage and the document route sit behind `PdfCopyStore` and `open`, so the Carres engine plugs in its own.
+- Server-drawn printouts not covered: the service case print and a project's delivery and completion note are HTML
+  printouts made on the server, returned as files already (with the cost check of security item 3).
+
+## Independent review of 8cbe2dde (14 Dec 2026)
+
+- Tiers are inverted: a write is normal ONLY when it is on the reviewed low-risk list
+  (`conts/mcp/write-conts/normal-allow.ts`: notes, comments, defects, checklists, stage and task progress, holds,
+  scheduling and crew, site measures, mileage and breakdown logs). Every other route that is not excluded is high, so a
+  new route starts high. High words now also include status, credit, release, revert, submit, apply, any `-link`,
+  override, cost-anchor and cost-rates; warehouse stock moves, site receipts, stock takes, project finance and cost
+  rates, PO instalments and consignment purchase orders are high by prefix. The ratchet in
+  `conts/mcp/security.test.ts` lists every normal entry. Counts: 1215 routes, 68 normal, 883 high, 264 excluded.
+- Position capabilities and position policy are excluded (a person on the Settings screen only).
+- A high entry is offered only when it has a route that reads the record first (for "before" on the approval screen
+  and the stale check); a few reads are named by hand (`CONTS_READ_OVERRIDES` in `rules.ts`). 383 high entries are
+  offered, 500 are not (the app only).
+- Link-making routes (portal sales-link / supplier-link, share links) answer the AI app with status and id only.
+- Printed PDF copies: kept only for someone who may edit (and so print) that document; the screen sends the
+  `updated_at` it drew from, which becomes the copy's version (refused if newer than the server's; the stale notice
+  compares against it); the PDF must carry the document number; a refused or failed upload leaves the previous copy
+  (new object first, then the row, then the old object deleted: `doc-pdfs/<kind>/<number>/<printed at>.pdf`); every
+  kept copy is in the audit log (`doc_pdf.kept`). The body is capped by the bytes read. The browser no longer says
+  whether the copy shows cost; the engine decides that from the document type.
+- OAuth: exact hosts only (claude.ai, claude.com, chatgpt.com), no subdomains; loopback unchanged. The app is named by
+  the return address the connection was actually authorised through (`mcp_tokens.redirect_uri`, migration 0476).
+- A credential-shaped key is refused at any depth of a write's body.
+
+## Re-review of c86e7181 (14 Dec 2026)
+
+- Normal-tier body limits (`NORMAL_BODY_LIMITS` in `normal-allow.ts`, checked before anything is stored): a service
+  case note or correction with category "customer" (it shows on the customer's tracking page) and a trade-task change
+  carrying `supplierId` are refused; the `add_service_case_note` tool no longer offers "customer". Fleet component
+  events (they carry a cost) are high. Counts: 1215 routes, 67 normal, 884 high, 264 excluded.
+- PDF copies: the upload check runs the document edit route's own TAGGED permission gates in-process (the covering
+  `use` middleware and the route's own: requirePermission, scmAreaGuard and the like); its handler never runs, so any
+  check written inside a handler is NOT enforced for uploads; any refusal or error refuses; inflating streams stops at 30 MB in total (decompression bomb); the number must
+  appear as a whole token; the screen writes the number into the PDF Subject so CJK-font PDFs pass; a failed row
+  write, or a copy that lost to a newer one, deletes its own object, and the winner deletes only objects with an
+  earlier key. The row moves only to a strictly later key (time, then the random part), so two uploads in the same
+  millisecond never leave the row pointing at a deleted object (check of a76a41b1).
+- Residual forged-PDF risk: the content check proves labelling only. The Subject (and all text) is set by the client,
+  so someone with edit rights on a document can still upload a hand-made PDF that carries its number. Mitigations:
+  edit rights on that document are required, every kept copy is audited with the uploader (`doc_pdf.kept`), and every
+  connector answer says who printed the copy and when.
+- Mail Center reply: `POST /api/mail-center/threads/:id/reply` takes an optional `strictAfter` (boolean, default
+  false). When true, any newer message on the thread (inbound or outbound, anyone's, the caller's own included) or a
+  missing / unknown `afterMessageId` returns 409 (`newer_message`, `after_message_required`,
+  `after_message_unknown`); `force` does not override it.

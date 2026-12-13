@@ -19,6 +19,7 @@
 // is compressed. Conts keeps its own: the invoice prints under its brand (The
 // Conts / Dream Crafter) and a renovation invoice carries its project, unit
 // and rooms; "where to pay" is the brand's bank line when it has one.
+import { noteRenderedFrom } from '../../../lib/printedPdfArchive';
 import { formatPhone } from '@2990s/shared/phone';
 import { siCreditNotesSen, siDepositAppliedSen } from './si-outstanding';
 import { PAYMENT_METHOD_DEFAULT_LABELS } from './payment-methods';
@@ -325,6 +326,8 @@ export async function generateSalesInvoicePdf(
   const autoTable = (await import('jspdf-autotable')).default;
   const doc = new jsPDF({ ...PDF_COMPRESS, unit: 'mm', format: 'a4' });
   await renderSalesInvoiceInto(doc, autoTable, header, items, opts?.renovation);
+  // Conts: the kept copy records the version this PDF was drawn from (lib/printedPdfArchive.ts).
+  noteRenderedFrom(header);
   deliverPdf(doc, `${header.invoice_number}-${safeName(header.debtor_name)}.pdf`, opts?.action);
 }
 
