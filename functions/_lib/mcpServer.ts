@@ -26,8 +26,10 @@
  * revenue_summary, housekeeping_today, booking_pace, channel_mix, cancellations_summary, reviews_summary,
  * vacancy_summary, company_report, data_gaps; owner_statement_summary takes `owner`; daily_brief reads the Mail Center
  * waiting count (GET /api/supply-chain/mail-waiting). Period tools share one `period` convention (resolvePeriod).
- * Rate limit per person on tools/call only: 30 a minute, 600 a day, counted from mcp_calls (limitVerdict); over it the
- * AI app gets a normal tool result with isError, never a 500. The admin leak check reads through readEndpoint, never
+ * Rate limit per person on tools/call only: 60 a minute, 3000 a day, counted from mcp_calls (limitVerdict), each call
+ * of a JSON-RPC batch counted (batches capped at MAX_BATCH, api/mcp/index.ts); over it the AI app gets a normal tool
+ * result with isError, never a 500. When the counts cannot be read the call is refused (fail closed, security review
+ * 14 Dec 2026). The admin leak check reads through readEndpoint, never
  * callTool, so it is not counted or limited.
  * Round 4b (owner, 26 Nov 2026; mcpWrite.ts): propose_mail_reply and propose_note, confirmed with confirm_action, each
  * behind its own switch (default off) and the main one. Round 4c (mcpVisibility.ts): tools/list and prompts/list show
@@ -38,7 +40,8 @@
  * gate. Unanswered questions are logged (note no-guide) and listed on System > AI Connector.
  */
 import { type Env } from './db';
-import { MCP_INNER_HEADER, mcpInnerSecret } from './mcpInner';
+import { MCP_INNER_HEADER, mcpInnerSecret, recallVerified, rememberVerified } from './mcpInner';
+import { SEES_NOTHING, finishResult, redactForRole, seesFrom, stripQuoted, type Sees } from './mcpRedact';
 import { classifyPath, moduleCatalog, readablePaths, redactSecrets, type RouteInfo } from './mcpAccess';
 import { logCall, type McpIdentity } from './mcpStore';
 import { dispatchGet } from './mcpDispatch';
@@ -56,7 +59,7 @@ import { CONTS4_TOOLS, runConts4Tool } from './mcpConts4Tools';
 import { GET_DOCUMENT_TOOLS, runGetDocumentTool } from './mcpGetDocumentTools';
 import { AUDIT_TRAIL_TOOLS, runAuditTrailTool } from './mcpAuditTrailTool';
 import { HOWTO_TOOLS, SCREEN_TOOLS, SHOW_ME_TOOLS, runHowtoTool } from './mcpHowtoTools';
-import { RATE_LIMITED_STATUS, limitVerdict, todayStays } from './mcpMore';
+import { LIMIT_UNKNOWN_TEXT, RATE_LIMITED_STATUS, rateDecision, todayStays } from './mcpMore';
 import {
   FETCH_SPECS, PROMPTS, PROMPT_TOOLS, docTitle, findById, monthEnd, myToday, normaliseMonth, parseFetchId, pickFields, prevMonth, promptText,
   searchResults, summariseReservations, summariseBusiness, summariseToday, validRange,
@@ -177,8 +180,29 @@ export const MCP_TOOL_NAMES = TOOLS.map(t => ({ name: t.name, title: t.title }))
 export interface ReadResult { result: ToolResult; status: number; note: string; target: string; body: unknown; removed: string[] }
 
 type ReadValue =
-  | { ok: true; status: number; value: unknown; removed: string[]; target: string }
+  | { ok: true; status: number; value: unknown; removed: string[]; masked?: string[]; target: string }
   | { ok: false; status: number; message: string; note: string; target: string };
+
+/** What the person behind `token` sees (mcpRedact.ts seesFrom: management, or the Finance and Guests levels the
+ *  screens use), for 60 s per token. A token not checked at the door in this isolate, or levels that cannot be read,
+ *  see nothing extra: fail closed. */
+const seesMemo = new Map<string, { p: Promise<Sees>; exp: number }>();
+export function seesForToken(env: Env, token: string, now = Date.now()): Promise<Sees> {
+  const hit = seesMemo.get(token);
+  if (hit && hit.exp > now) return hit.p;
+  const id = recallVerified<McpIdentity>(token, now);
+  if (!id) return Promise.resolve(SEES_NOTHING);
+  if (seesMemo.size > 500) for (const [k, v] of seesMemo) if (v.exp <= now) seesMemo.delete(k);
+  const gate = gateFor(env, id.user.id);
+  const p = Promise.all([gate.level('finance'), gate.level('guests')])
+    .then(([f, g]) => seesFrom(id.user.role, f, g))
+    .catch(e => { console.error('AI Connector: levels could not be read; masking', e); return SEES_NOTHING; });
+  seesMemo.set(token, { p, exp: now + 60_000 });
+  return p;
+}
+
+/** The text an AI app gets for a fault on the ERP side (a 5xx): never the ERP's own message, which is logged here. */
+export const SERVER_FAULT_TEXT = 'The ERP could not answer this just now (a fault on the ERP side, logged for IT). Try again in a little while.';
 
 /** Reads one endpoint as the person behind `token`: the path gate, the in-process GET (the middleware and the handler
  *  decide access, as for their browser), then credential fields stripped. Every read goes through here: erp_get, the
@@ -199,6 +223,10 @@ async function readValue(request: Request, env: Env, waitUntil: (p: Promise<unkn
   const ctype = res.headers.get('content-type') ?? '';
   const body = ctype.includes('json') ? await res.json().catch(() => null) : null;
   const message = (body as { error?: { message?: unknown } } | null)?.error?.message;
+  if (res.status >= 500) {
+    console.error('AI Connector read failed', res.status, d.path, typeof message === 'string' ? message.slice(0, 500) : ctype);
+    return { ok: false, status: res.status, message: SERVER_FAULT_TEXT, note: `server error ${res.status}`, target };
+  }
   if (res.status === 401 || res.status === 403) {
     const why = typeof message === 'string' ? ` The ERP says: ${message}` : '';
     return { ok: false, status: res.status, message: `Not available to your role: your ERP account does not have access to this.${why}`, note: 'no access', target };
@@ -210,8 +238,11 @@ async function readValue(request: Request, env: Env, waitUntil: (p: Promise<unkn
     const msg = typeof message === 'string' ? message : `the request failed (${res.status})`;
     return { ok: false, status: res.status, message: `The ERP answered: ${msg}`, note: msg.slice(0, 120), target };
   }
-  const { value, removed } = redactSecrets(body);
-  return { ok: true, status: res.status, value, removed: [...removed], target };
+  const { value: clean, removed } = redactSecrets(body);
+  // Security review (14 Dec 2026): what the person's role does not see on the ERP's screens is masked here too, so no
+  // summary, export or proposal is built from it.
+  const { value, masked } = redactForRole(clean, await seesForToken(env, token), d.path);
+  return { ok: true, status: res.status, value, removed: [...removed], ...(masked.size ? { masked: [...masked] } : {}), target };
 }
 
 /** erp_get: one endpoint as JSON text, only `fields` when given, cut at MAX_RESULT_CHARS. Shared with the leak check
@@ -224,6 +255,7 @@ export async function readEndpoint(request: Request, env: Env, waitUntil: (p: Pr
   if (cut) out = out.slice(0, MAX_RESULT_CHARS);
   const notes: string[] = [];
   if (r.removed.length) notes.push(`Credential fields removed: ${r.removed.join(', ')}.`);
+  if (r.masked?.length) notes.push(`Not shown to your role: ${r.masked.join(', ')}.`);
   if (cut) notes.push(`Reply cut at ${MAX_RESULT_CHARS} characters. Pass "fields" and narrow it with query parameters (dates, page / pageSize, search), or use a quick answer.`);
   return { result: text((notes.length ? `${notes.join(' ')}\n` : '') + out), status: r.status, note: cut ? 'cut' : '', target: r.target, body: r.value, removed: r.removed };
 }
@@ -232,12 +264,13 @@ export async function readEndpoint(request: Request, env: Env, waitUntil: (p: Pr
 export async function readAllPagesEndpoint(request: Request, env: Env, waitUntil: (p: Promise<unknown>) => void, token: string, rawPath: string, query: Record<string, unknown> | undefined, fields: string[]): Promise<{ result: ToolResult; status: number; note: string; target: string }> {
   const startPage = Math.max(1, Math.floor(Number(query?.page ?? 1)) || 1);
   let target = String(rawPath ?? '').slice(0, 300);
-  const removed = new Set<string>();
+  const removed = new Set<string>(), masked = new Set<string>();
   const r = await readAllPages(async (page) => {
     const v = await readValue(request, env, waitUntil, token, rawPath, { ...(query ?? {}), page });
     if (page === startPage) target = v.target;
     if (!v.ok) return v;
     for (const k of v.removed) removed.add(k);
+    for (const k of v.masked ?? []) masked.add(k);
     return { ok: true, value: v.value };
   }, startPage);
   if (!r.ok) return { result: text(r.message, true), status: r.status, note: r.note, target };
@@ -260,7 +293,7 @@ export async function readAllPagesEndpoint(request: Request, env: Env, waitUntil
     keep = lo;
     out = render(keep);
   }
-  const note = removed.size ? `Credential fields removed: ${[...removed].join(', ')}.\n` : '';
+  const note = (removed.size ? `Credential fields removed: ${[...removed].join(', ')}.\n` : '') + (masked.size ? `Not shown to your role: ${[...masked].join(', ')}.\n` : '');
   return { result: text(note + out), status: 200, note: `all_pages: ${r.pagesRead} pages, ${r.rows.length} rows`, target: `${target} [all_pages]` };
 }
 
@@ -345,12 +378,16 @@ async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unkno
   let status = 200, note = '', target = '';
   let result: ToolResult;
   const read = (path: string, q?: Record<string, unknown>) => readValue(request, env, waitUntil, token, path, q);
+  // The reads below (and their role masking) know this person by the token.
+  rememberVerified(token, id);
+  // A value an AI app copied from a quoted record never carries the label into the ERP.
+  args = stripQuoted(args);
   try {
     const ctx = { request, env, waitUntil, id, token, origin: originOf(request), read };
     // Counts read at the door with the token (one query), plus the calls this same request already made (a batch);
-    // without them, one count query. A failed count lets the call through: the limit never breaks a lookup.
-    const base = id.recent ?? await recentCallCounts(env, id.user.id).catch(() => ({ minute: 0, day: 0 }));
-    const over = limitVerdict({ minute: base.minute + (calledInRequest.get(id) ?? 0), day: base.day + (calledInRequest.get(id) ?? 0) });
+    // without them, one count query. A failed count refuses the call (fail closed, security review 14 Dec 2026).
+    const base = id.recent ?? await recentCallCounts(env, id.user.id).catch(e => { console.error('AI Connector rate count failed', e); return null; });
+    const over = rateDecision(base, calledInRequest.get(id) ?? 0);
     calledInRequest.set(id, (calledInRequest.get(id) ?? 0) + 1);
     // Round 4c P1: a read tool hidden from this person's tools/list answers "no access" when called directly (the same
     // gate the list uses). Action tools keep their own plain refusals (switched off, the ERP's permission).
@@ -361,7 +398,7 @@ async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unkno
     if (over) {
       result = text(over, true);
       status = RATE_LIMITED_STATUS;
-      note = over.startsWith('Daily') ? 'daily limit' : 'rate limited';
+      note = over === LIMIT_UNKNOWN_TEXT ? 'limit check failed' : over.startsWith('Daily') ? 'daily limit' : 'rate limited';
     } else if (hidden) {
       result = text(noAccessText(name), true);
       status = 403;
@@ -473,6 +510,7 @@ async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unkno
   const ckey = cacheKey(id.user.id, id.user.role, name, args);
   if (ckey && !note.startsWith('cached') && !result.isError && status === 200) answerCache.set(ckey, { result, target, note });
   if (STRUCTURED_TOOLS.has(name) && !result.isError) result = structured(name, result, originOf(request));
+  result = finishResult(name, result, await seesForToken(env, token));
   waitUntil(logCall(env, { tokenId: id.tokenId, userId: id.user.id, clientId: id.clientId, tool: name, target, status, ok: !result.isError, note, ms: Date.now() - t0 }));
   return result;
 }

@@ -204,3 +204,15 @@ test('pending-action lifecycle on real SQL: single use, lapse, wrong owner, canc
   await assert.rejects(() => q("INSERT INTO mcp_pending_actions (id, token_id, user_id, kind, payload_json, summary, created_at, expires_at) VALUES ('z', 't', 'u1', 'order', '{}', 's', 'x', 'y')"), /check/i);
   await db.close();
 });
+
+test('propose_email marks every recipient outside the company and counts them (security review)', () => {
+  const p = A.proposeEmail({ to: ['ops@theconts.com', 'zztest@gmail.com'], cc: ['buyer@erp.dreamcrafter.my', 'zztest@example.test'], subject: 's', body: 'b' }, 'me@theconts.com');
+  assert.match(p.summary, /To: ops@theconts.com, OUTSIDE: zztest@gmail.com/);
+  assert.match(p.summary, /Cc: buyer@erp.dreamcrafter.my, OUTSIDE: zztest@example.test/);
+  assert.match(p.summary, /2 of 4 recipients are OUTSIDE the company/);
+  const inside = A.proposeEmail({ to: ['ops@theconts.com'], subject: 's', body: 'b' }, 'me@theconts.com');
+  assert.match(inside.summary, /All 1 recipient is inside the company/);
+  assert.doesNotMatch(inside.summary, /OUTSIDE/);
+  assert.equal(A.isOutside('a@notheconts.com'), true, 'a look-alike domain is outside');
+  assert.equal(A.isOutside('a@sub.theconts.com'), false);
+});

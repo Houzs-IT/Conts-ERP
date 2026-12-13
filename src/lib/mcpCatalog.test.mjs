@@ -357,7 +357,11 @@ test('migration 0475 on real SQL: change proposals, arming, single use, per-tier
   await db.exec(`CREATE TABLE audit_log (id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, actor_id TEXT, actor_label TEXT NOT NULL, action TEXT NOT NULL,
     entity_table TEXT NOT NULL, entity_id TEXT NOT NULL, before_state TEXT, after_state TEXT, source TEXT NOT NULL DEFAULT 'web', occurred_at TEXT NOT NULL, on_behalf_of TEXT);
     CREATE FUNCTION pos.audit_mask(j jsonb) RETURNS jsonb LANGUAGE sql AS 'select j';`);
+  // 0378's AI apps table, as 0475 adds the registration throttle's column to it.
+  await db.exec('CREATE TABLE mcp_oauth_clients (client_id TEXT PRIMARY KEY, client_name TEXT, redirect_uris TEXT NOT NULL, created_at TEXT NOT NULL)');
   await db.exec(strip('0475_mcp_write_catalog.sql'));
+  await db.exec("INSERT INTO mcp_oauth_clients VALUES ('c1', 'ZZTEST', '[]', '2026-12-14T00:00:00Z')");
+  await q('UPDATE mcp_oauth_clients SET registered_ip_hash = ? WHERE client_id = ?', 'h1', 'c1');
   await db.exec(strip('0475_mcp_write_catalog.sql')); // RE-RUN: safe
 
   const ins = (id, tier) => q(A.PENDING_SQL.insertChange, id, 't1', 'u1', '{"phrase":"X"}', 's', iso(NOW), iso(NOW + A.ACTION_TTL_MS), tier, 'reservation_status');

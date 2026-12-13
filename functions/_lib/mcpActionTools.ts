@@ -7,6 +7,7 @@
  * stripping). The only writes are confirm_action's, through the ERP's own endpoints as the person, fenced by the
  * write catalog entry a single-use permit names (mcpCatalog.ts, mcpActions.ts, mcpInner.ts, functions/api/_middleware.ts).
  */
+import { seesFrom, serverFault } from './mcpRedact';
 import { type Env, audit } from './db';
 import { sessionState } from './auth';
 import { accessFor, levelAt, refusalFor } from './access';
@@ -61,6 +62,8 @@ async function inner(c: ToolCtx, method: string, path: string, o: { body?: unkno
 }
 
 const errorOf = (b: unknown, status: number): string => {
+  const fault = serverFault(status, b, 'AI Connector action');
+  if (fault) return fault;
   const e = (b as { error?: unknown } | null)?.error;
   if (e && typeof e === 'object' && typeof (e as { message?: unknown }).message === 'string') return (e as { message: string }).message;
   if (typeof e === 'string') return e;
@@ -398,6 +401,10 @@ async function printPage(c: ToolCtx, path: string, fileName: string, what: strin
 /** An owner statement as the Owners page's PDF, made on the server after the person's own read of its report
  *  (get_pdf, get_document). A statement from before Property OS has no report to draw: its print-ready HTML instead. */
 export async function renderStatementPdf(c: ToolCtx, rid: string): Promise<RenderedStatement> {
+  // Security review (14 Dec 2026): a statement is all owner amounts, so the file goes only to someone who sees them on
+  // the ERP's screens (mcpRedact.ts seesFrom: management or Finance at View); a masked PDF would be no statement.
+  const finance = await gateFor(c.env, c.id.user.id).level('finance').catch(() => 'none');
+  if (!seesFrom(c.id.user.role, finance, 'none').money) return { ok: false, status: 403, message: 'Owner statement amounts are not shown to your role, so the statement file is not either. Ask Finance or management.', note: 'no money access' };
   // Read as the person first: the report endpoint's own checks decide, as for the Download button.
   const r = await c.read(`/api/statements/${enc(rid)}/report`);
   if (!r.ok) return { ok: false, status: r.status, message: r.message, note: r.note };

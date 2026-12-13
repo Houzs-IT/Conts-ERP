@@ -1,6 +1,6 @@
 import { type Env, audit, fail, json } from '../../../_lib/db';
 import { actorOf, connectorGate } from '../../../_lib/aiConnector';
-import { appLabel } from '../../../_lib/mcpAccess';
+import { appForRedirect } from '../../../_lib/mcpAccess';
 import { createCode, getAuthRequest, getClient, hasMcpAccess, takeAuthRequest } from '../../../_lib/mcpStore';
 
 const EXPIRED = 'This connect request has expired. Start again from the AI app.';
@@ -15,9 +15,14 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   const req = await getAuthRequest(env, String(params.id));
   if (!req) return fail('NOT_FOUND', EXPIRED, 404);
   const cl = await getClient(env, req.clientId);
+  // Security review (14 Dec 2026): the app is named by where it returns to (claude.ai / claude.com / chatgpt.com), never
+  // by the name it registered with; that name is shown only as unverified, with a warning for an app we do not know.
+  const known = appForRedirect(req.redirectUri);
   return json({
-    app: appLabel(cl?.clientName ?? ''),
+    app: known ?? 'An unknown app',
+    verified: !!known,
     clientName: cl?.clientName ?? 'AI app',
+    clientNameUnverified: true,
     redirectHost: hostOf(req.redirectUri),
     user: { name: session.fullName, email: session.email },
     allowed: await hasMcpAccess(env, { id: session.userId, role: session.role }),
@@ -45,9 +50,11 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     back.searchParams.set('error', 'access_denied');
     return json({ redirect: back.toString() });
   }
+  // Only Claude and ChatGPT get a code (their return addresses); any other app is refused here as well as at /authorize.
+  if (!appForRedirect(req.redirectUri)) return fail('FORBIDDEN', 'This app is not one the AI Connector accepts (only Claude and ChatGPT).', 403);
   const code = await createCode(env, { clientId: req.clientId, userId: session.userId, redirectUri: req.redirectUri, codeChallenge: req.codeChallenge });
   back.searchParams.set('code', code);
   const cl = await getClient(env, req.clientId);
-  await audit(env, { ...actorOf(session), action: 'ai_connector.connect', entityTable: 'mcp_oauth_clients', entityId: req.clientId, after: { app: appLabel(cl?.clientName ?? '') } });
+  await audit(env, { ...actorOf(session), action: 'ai_connector.connect', entityTable: 'mcp_oauth_clients', entityId: req.clientId, after: { app: appForRedirect(req.redirectUri) ?? 'unknown', nameGiven: (cl?.clientName ?? '').slice(0, 80) } });
   return json({ redirect: back.toString() });
 };

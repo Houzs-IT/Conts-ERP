@@ -19,6 +19,7 @@
 import { type Env, nowIso, run } from './db';
 import { notify } from './notify';
 import { gateFor } from './mcpActionTools';
+import { rememberVerified } from './mcpInner';
 import { issueTokens, resolveAccessToken, revokeToken, type McpIdentity } from './mcpStore';
 import { BRIEF_CLIENT_ID } from './mcpMore';
 import { readAsPerson, runToolAs, type PersonRead } from './mcpServer';
@@ -63,6 +64,8 @@ export async function withPersonToken<T>(c: RunCtx, userId: string, fn: (id: Mcp
   try {
     const id = await resolveAccessToken(c.env, tok.accessToken);
     if (!id) return null;
+    // Its reads mask by the person's own role (mcpRedact.ts), as their own tool calls do.
+    rememberVerified(tok.accessToken, id);
     return await fn(id, tok.accessToken);
   } finally {
     await revokeToken(c.env, tok.tokenId, null).catch(() => 0);

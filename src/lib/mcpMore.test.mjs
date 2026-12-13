@@ -361,3 +361,13 @@ test('rate limit count on a real Postgres (PGlite) with the 0378 table and index
   assert.deepEqual({ minute: Number(door.minute), day: Number(door.day) }, { minute: 3, day: 5 });
   await pg.close();
 });
+
+test('rate limit: 60 a minute, 3000 a day per person, each call of a batch counted, closed when the counts are unknown (security review)', () => {
+  assert.equal(M.RATE_PER_MINUTE, 60);
+  assert.equal(M.RATE_PER_DAY, 3000);
+  assert.equal(M.MAX_BATCH, 20);
+  assert.equal(M.rateDecision({ minute: 40, day: 100 }, 19), null, 'the 60th call goes');
+  assert.match(M.rateDecision({ minute: 40, day: 100 }, 20), /Too many requests/, 'the 61st, inside one batch, does not');
+  assert.match(M.rateDecision({ minute: 0, day: 2990 }, 10), /Daily limit/);
+  assert.equal(M.rateDecision(null, 0), M.LIMIT_UNKNOWN_TEXT, 'fail closed');
+});

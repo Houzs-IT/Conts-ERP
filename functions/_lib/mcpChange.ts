@@ -19,6 +19,7 @@
  * Pure over ChangeDeps (the real I/O is in mcpActionTools.ts changeDeps), so it is unit-tested with stand-ins
  * (src/lib/mcpCatalog.test.mjs).
  */
+import { serverFault } from './mcpRedact';
 import {
   CATALOG, MODULE_LABELS, WRITE_MODULES, bodyAllowed, catalogEntry, confirmPhrase, dailyLimitRefusal, fillPath, isWriteModule,
   paramNames, samePhrase, switchRefusal, tierFor, type CatalogEntry, type Tier,
@@ -260,6 +261,8 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
 /* ---------- confirm_action for a 'change' ---------- */
 
 const errorText = (b: unknown, status: number) => {
+  const fault = serverFault(status, b, 'AI Connector change');
+  if (fault) return fault;
   const o = isObj(b) ? b : {};
   const err = isObj(o.error) ? o.error : o;
   return str(err.message ?? o.error ?? '') || `HTTP ${status}`;

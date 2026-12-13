@@ -9,7 +9,7 @@ import { register } from 'node:module';
 register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
   try { return await next(s, c); } catch (e) { if (s.startsWith('.') && !/\\.[a-z]+$/.test(s)) return next(s + '.ts', c); throw e; }
 }`));
-const { classifyPath, redactSecrets, pkceS256, validRedirectUri, readablePaths, moduleCatalog, leakCheckPaths, analyseBody, appLabel } = await import('../../functions/_lib/mcpAccess.ts');
+const { classifyPath, redactSecrets, pkceS256, validRedirectUri, readablePaths, moduleCatalog, leakCheckPaths, analyseBody, appLabel, appForRedirect, registerVerdict, REGISTER_PER_IP_PER_HOUR, REGISTER_PER_HOUR } = await import('../../functions/_lib/mcpAccess.ts');
 const { isMcpInner, mcpInnerSecret } = await import('../../functions/_lib/mcpInner.ts');
 const { matchRoute } = await import('../../functions/_lib/mcpRoutes.ts');
 
@@ -50,16 +50,25 @@ test('secrets: credential-shaped keys are removed at any depth, the rest kept', 
   assert.deepEqual(redactSecrets([1, 'a', null]).value, [1, 'a', null]);
 });
 
-test('redirect URIs: https anywhere, http only on loopback, no fragments', () => {
+test('redirect URIs: https on claude.ai, claude.com and chatgpt.com only (security review)', () => {
   assert.equal(validRedirectUri('https://claude.ai/api/mcp/auth_callback'), true);
+  assert.equal(validRedirectUri('https://claude.com/api/mcp/auth_callback'), true);
   assert.equal(validRedirectUri('https://chatgpt.com/connector_platform_oauth_redirect'), true);
-  assert.equal(validRedirectUri('http://localhost:6274/oauth/callback'), true);
-  assert.equal(validRedirectUri('http://127.0.0.1/cb'), true);
-  assert.equal(validRedirectUri('http://[::1]:3000/cb'), true);
-  assert.equal(validRedirectUri('http://evil.example/cb'), false);
-  assert.equal(validRedirectUri('https://claude.ai/cb#frag'), false);
-  assert.equal(validRedirectUri('javascript:alert(1)'), false);
-  assert.equal(validRedirectUri('not a url'), false);
+  assert.equal(validRedirectUri('https://CLAUDE.AI/api/mcp/auth_callback'), true);
+  for (const bad of [
+    'http://localhost:6274/oauth/callback', 'http://127.0.0.1/cb', 'http://claude.ai/api/mcp/auth_callback',
+    'https://claude.ai:8443/cb', 'https://evil.claude.ai.example/cb', 'https://notclaude.ai/cb', 'https://claude.ai.evil.example/cb',
+    'https://user@claude.ai/cb', 'https://claude.ai/cb#frag', 'https://evil.example/cb', 'javascript:alert(1)', 'not a url',
+  ]) assert.equal(validRedirectUri(bad), false, bad);
+  assert.equal(appForRedirect('https://chatgpt.com/connector_platform_oauth_redirect'), 'ChatGPT');
+  assert.equal(appForRedirect('https://claude.com/api/mcp/auth_callback'), 'Claude');
+});
+
+test('/register throttle: per address and overall, refusing when the counts are unknown', () => {
+  assert.equal(registerVerdict({ ip: 0, all: 0 }), null);
+  assert.match(registerVerdict({ ip: REGISTER_PER_IP_PER_HOUR, all: 0 }), /this address/);
+  assert.match(registerVerdict({ ip: 0, all: REGISTER_PER_HOUR }), /Too many registrations/);
+  assert.match(registerVerdict(null), /not available/);
 });
 
 test('inner secret: only this isolate\'s own value matches', () => {

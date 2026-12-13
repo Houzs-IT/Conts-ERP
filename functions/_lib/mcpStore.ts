@@ -66,11 +66,32 @@ export async function getClient(env: Env, clientId: string): Promise<McpClient |
   return { clientId: r.client_id, clientName: r.client_name || 'AI app', redirectUris: uris };
 }
 
-export async function registerClient(env: Env, name: string, redirectUris: string[]): Promise<McpClient> {
+/** Registrations in the last hour: from one address (its hash, migration 0475) and in all. Null when they cannot be
+ *  counted (the register endpoint then refuses: fail closed). Before 0475 only the overall count is kept. */
+export async function registrationCounts(env: Env, ipHash: string): Promise<{ ip: number; all: number } | null> {
+  try {
+    const since = new Date(Date.now() - 3600_000).toISOString();
+    const withIp = await changeReady(env);
+    const r = await one<{ ip: number; n: number }>(env,
+      `SELECT ${withIp ? 'COUNT(*) FILTER (WHERE registered_ip_hash = ?)' : '0'} AS ip, COUNT(*) AS n FROM mcp_oauth_clients WHERE created_at > ?`,
+      ...(withIp ? [ipHash] : []), since);
+    return { ip: Number(r?.ip ?? 0), all: Number(r?.n ?? 0) };
+  } catch (e) {
+    console.error('AI Connector registration count failed', e);
+    return null;
+  }
+}
+
+export async function registerClient(env: Env, name: string, redirectUris: string[], ipHash = ''): Promise<McpClient> {
   const clientId = `mcpc_${randomToken(18)}`;
   const clientName = (name || 'AI app').slice(0, 80);
-  await run(env, 'INSERT INTO mcp_oauth_clients (client_id, client_name, redirect_uris, created_at) VALUES (?, ?, ?, ?)',
-    clientId, clientName, JSON.stringify(redirectUris), nowIso());
+  if (ipHash && await changeReady(env)) {
+    await run(env, 'INSERT INTO mcp_oauth_clients (client_id, client_name, redirect_uris, created_at, registered_ip_hash) VALUES (?, ?, ?, ?, ?)',
+      clientId, clientName, JSON.stringify(redirectUris), nowIso(), ipHash);
+  } else {
+    await run(env, 'INSERT INTO mcp_oauth_clients (client_id, client_name, redirect_uris, created_at) VALUES (?, ?, ?, ?)',
+      clientId, clientName, JSON.stringify(redirectUris), nowIso());
+  }
   return { clientId, clientName, redirectUris };
 }
 

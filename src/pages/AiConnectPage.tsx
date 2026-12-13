@@ -3,7 +3,7 @@ import { Button } from '../components/Button';
 import Icon from '../components/Icon';
 import { api, errorMessage } from '../lib/api';
 
-interface Consent { app: string; clientName: string; redirectHost: string; user: { name: string; email: string }; allowed: boolean }
+interface Consent { app: string; verified?: boolean; clientName: string; redirectHost: string; user: { name: string; email: string }; allowed: boolean }
 
 /**
  * /ai-connect?request=... : the "Allow?" screen Claude or ChatGPT sends a person to when they add the Conts ERP AI
@@ -82,6 +82,11 @@ export default function AiConnectPage() {
           <>
             <h1 className="m-0 text-[18px] font-semibold text-ink">{data.app} wants to read The Conts ERP as you</h1>
             <p className="m-0 text-copy text-muted-ink">Signed in as <b className="text-ink">{data.user.name}</b></p>
+            {/* Security review (14 Dec 2026): the name an app registers with is its own claim, never shown as trusted. */}
+            <p className="m-0 text-meta text-muted-ink">Name the app gave itself (not verified): {data.clientName}</p>
+            {data.verified === false && (
+              <p className="m-0 rounded-control bg-danger-bg text-copy text-ink p-3">This is not Claude or ChatGPT. Do not allow it unless IT told you to; press Cancel.</p>
+            )}
             <ul className="m-0 p-0 list-none flex flex-col gap-3 text-copy text-muted-ink">
               {point('Check', 'Read only.', 'It can look things up. It cannot create, change or delete anything.')}
               {point('Check', 'Only what you can see.', 'The same screens and figures your own login shows you, nothing more.')}

@@ -11,13 +11,15 @@
 --   mcp_pending_actions.armed_at  when the first confirm_action of a high-risk proposal answered its phrase; only an
 --                                 armed proposal can be claimed with the phrase.
 --   mcp_pending_actions.action_id the catalog entry (functions/_lib/mcpCatalogData.ts) a 'change' proposal runs.
+--   mcp_oauth_clients.registered_ip_hash  the hashed address an AI app registered from: /register is throttled per
+--                                 address and overall (security review, 14 Dec 2026). Index on created_at for the count.
 --   pos.audit_row_change()        unchanged from 0473 but for its source: a write stamped with app.via (set local to the
 --                                 statement's transaction by functions/_lib/db.ts, 'ai_connector' for a confirmed AI
 --                                 Connector write, 'import' for a channel / OTA import or sync, by the person who ran
 --                                 it or by System) is recorded with that source instead of 'row' or 'system'. Imports
 --                                 before this is applied keep no history row: nothing is backfilled.
 --
--- Additive: one CHECK widened, three new nullable columns, one function replaced in place. No row changes.
+-- Additive: one CHECK widened, four new nullable columns, one index, one function replaced in place. No row changes.
 -- Until this is applied the new tools answer "not set up on this system yet (migration 0475)" (mcpStore.ts
 -- changeReady), their switches on System > AI Connector stay disabled, and the older actions and every read are
 -- unaffected; the trigger rows of a confirmed write say 'row' until then (the ai_connector audit row says it anyway).
@@ -30,6 +32,8 @@
 --     check (kind in ('meeting', 'email', 'mail_reply', 'reservation_note', 'cleaning_note'));
 --   alter table pos.mcp_pending_actions drop column if exists tier, drop column if exists armed_at,
 --     drop column if exists action_id;
+--   alter table pos.mcp_oauth_clients drop column if exists registered_ip_hash;
+--   drop index if exists pos.mcp_oauth_clients_created_idx;
 --   re-run the pos.audit_row_change() definition from 0473 (the only difference is the source line);
 --   select demo.sync();
 -- GRANTS: unchanged (pos_app owns mcp_pending_actions, 0380; the function runs as the caller, as in 0473).
@@ -45,6 +49,9 @@ ALTER TABLE mcp_pending_actions DROP CONSTRAINT IF EXISTS mcp_pending_actions_ti
 ALTER TABLE mcp_pending_actions ADD CONSTRAINT mcp_pending_actions_tier_check CHECK (tier IS NULL OR tier IN ('normal', 'high'));
 ALTER TABLE mcp_pending_actions ADD COLUMN IF NOT EXISTS armed_at TEXT;
 ALTER TABLE mcp_pending_actions ADD COLUMN IF NOT EXISTS action_id TEXT;
+-- Security review (14 Dec 2026): /api/mcp/oauth/register is throttled per address; the address is kept hashed only.
+ALTER TABLE mcp_oauth_clients ADD COLUMN IF NOT EXISTS registered_ip_hash TEXT;
+CREATE INDEX IF NOT EXISTS mcp_oauth_clients_created_idx ON mcp_oauth_clients (created_at);
 
 -- tg_argv[0]: the record the history belongs to (its audit entity_table); tg_argv[1]: the column holding its id.
 create or replace function pos.audit_row_change() returns trigger language plpgsql as $$

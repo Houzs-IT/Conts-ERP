@@ -229,6 +229,17 @@ export function proposeMeeting(args: Record<string, unknown>, dir: MeetingDirect
 /** The body Mail Center's Compose takes (engine/backend/src/routes/mail-center.ts POST /compose). No attachments. */
 export interface EmailPayload { fromAddress: string; to: string[]; cc: string[]; subject: string; text: string }
 
+/** The company's own mail domains (The Conts and Dream Crafter; a subdomain counts). Any other recipient is marked
+ *  OUTSIDE in propose_email's summary (security review, 14 Dec 2026). */
+export const COMPANY_DOMAINS = ['theconts.com', 'dreamcrafter.my'];
+const domainOf = (a: string) => a.slice(a.lastIndexOf('@') + 1).toLowerCase();
+/** Whether an address is outside the company's own domains (and the sending mailbox's own domain). */
+export function isOutside(address: string, fromAddress = ''): boolean {
+  const d = domainOf(address);
+  const own = [...COMPANY_DOMAINS, ...(fromAddress.includes('@') ? [domainOf(fromAddress)] : [])];
+  return !own.some(o => d === o || d.endsWith(`.${o}`));
+}
+
 /** propose_email's checks: the same as Mail Center's Compose (every address valid, a subject and a body), plus limits.
  *  Whether the person may send from that mailbox is Mail Center's own rule, checked when it sends. */
 export function proposeEmail(args: Record<string, unknown>, defaultFrom: string): Proposal<EmailPayload> {
@@ -249,11 +260,17 @@ export function proposeEmail(args: Record<string, unknown>, defaultFrom: string)
   if (problems.length) return { ok: false, problems };
   const uniq = (xs: string[]) => [...new Set(xs)];
   const mail: EmailPayload = { fromAddress, to: uniq(to), cc: uniq(cc).filter(c => !to.includes(c)), subject, text };
+  const label = (a: string) => (isOutside(a, mail.fromAddress) ? `OUTSIDE: ${a}` : a);
+  const everyone = [...mail.to, ...mail.cc];
+  const outside = everyone.filter(a => isOutside(a, mail.fromAddress));
   const summary = [
     'Send this email through Mail Center',
     `From: ${mail.fromAddress}`,
-    `To: ${mail.to.join(', ')}`,
-    mail.cc.length ? `Cc: ${mail.cc.join(', ')}` : '',
+    `To: ${mail.to.map(label).join(', ')}`,
+    mail.cc.length ? `Cc: ${mail.cc.map(label).join(', ')}` : '',
+    outside.length
+      ? `${outside.length} of ${everyone.length} recipient${everyone.length === 1 ? ' is' : 's are'} OUTSIDE the company (not ${COMPANY_DOMAINS.join(' or ')}): check each one before you confirm.`
+      : `All ${everyone.length} recipient${everyone.length === 1 ? ' is' : 's are'} inside the company.`,
     `Subject: ${subject}`,
     '',
     text,

@@ -28,6 +28,7 @@
  * Pure apart from `WriteDeps`, so the whole propose -> confirm path is unit-tested with a stand-in ERP
  * (src/lib/mcpWrite.test.mjs). mcpActionTools.ts supplies the real deps.
  */
+import { serverFault } from './mcpRedact';
 import { ACTIONS_OFF, actionBodyAllowed, validConfirmationId, type ActionKind } from './mcpActions';
 import { dailyLimitRefusal } from './mcpCatalog';
 
@@ -163,6 +164,8 @@ export function buildMailReply(args: Obj, threads: WaitingThread[]): { ok: true;
 /* ---------- outcomes (pure) ---------- */
 
 const errorOf = (b: unknown, status: number): string => {
+  const fault = serverFault(status, b, 'AI Connector write');
+  if (fault) return fault;
   const e = obj(b).error;
   if (e && typeof e === 'object' && typeof obj(e).message === 'string') return str(obj(e).message);
   if (typeof e === 'string') return e;

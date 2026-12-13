@@ -554,6 +554,18 @@ export const RATE_LIMITED_STATUS = 429;
  *  Its calls are logged in mcp_calls like any other, but never counted toward the person's own rate limit. */
 export const BRIEF_CLIENT_ID = 'mcpc_morning_brief';
 
+/** At most this many messages in one JSON-RPC batch (api/mcp/index.ts); each tools/call in it counts toward the limit. */
+export const MAX_BATCH = 20;
+/** The refusal when the counts cannot be read (security review, 14 Dec 2026: fail closed). */
+export const LIMIT_UNKNOWN_TEXT = 'The AI Connector could not check your usage limit just now, so this lookup was not run. Try again in a minute.';
+
+/** The rate decision for one tools/call: `base` the person's logged calls (null: they could not be read, so refused),
+ *  `inRequest` the calls this same request (a batch) already made. Null = go ahead. */
+export function rateDecision(base: { minute: number; day: number } | null, inRequest: number): string | null {
+  if (!base) return LIMIT_UNKNOWN_TEXT;
+  return limitVerdict({ minute: base.minute + inRequest, day: base.day + inRequest });
+}
+
 /** Null when the call may go ahead, else the plain message the AI app is given. */
 export function limitVerdict(c: { minute: number; day: number }, perMinute = RATE_PER_MINUTE, perDay = RATE_PER_DAY): string | null {
   if (c.day >= perDay) return `Daily limit reached: ${perDay} AI Connector lookups in 24 hours. It frees up gradually over the next day; use the ERP directly meanwhile.`;

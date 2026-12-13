@@ -123,6 +123,24 @@ export function analyseBody(path: string, status: number, isError: boolean, body
 }
 
 /** A friendly app name for the admin page, from the name the AI app registered with. */
+/** The AI apps whose return addresses the connector accepts (security review, 14 Dec 2026), by host: what each real
+ *  client registers. Claude (claude.ai and Claude Desktop): https://claude.ai/api/mcp/auth_callback, and the same path on
+ *  claude.com; ChatGPT: https://chatgpt.com/connector_platform_oauth_redirect. https only, the bare host, no port. */
+export const REDIRECT_HOSTS: Record<string, string> = { 'claude.ai': 'Claude', 'claude.com': 'Claude', 'chatgpt.com': 'ChatGPT' };
+
+/** The app a return address belongs to: 'Claude' or 'ChatGPT', or null for any other. This, never the name an app
+ *  registered with, is what the consent screen names. */
+export function appForRedirect(u: string): string | null {
+  try {
+    const url = new URL(u);
+    if (url.protocol !== 'https:' || url.port || url.username || url.password || url.hash) return null;
+    return REDIRECT_HOSTS[url.hostname.toLowerCase()] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** The name an app gave itself, kept only as an unverified label (anyone can register under any name). */
 export function appLabel(clientName: string): string {
   const n = (clientName || '').toLowerCase();
   if (n.includes('claude')) return 'Claude';
@@ -131,16 +149,20 @@ export function appLabel(clientName: string): string {
   return clientName || 'AI app';
 }
 
-/** A redirect URI an AI app may register: https anywhere, plain http only for this computer (loopback). */
+/** A redirect URI an AI app may register: https on claude.ai, claude.com or chatgpt.com only (REDIRECT_HOSTS). */
 export function validRedirectUri(u: string): boolean {
-  try {
-    const url = new URL(u);
-    if (url.hash) return false;
-    if (url.protocol === 'https:') return true;
-    return url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
-  } catch {
-    return false;
-  }
+  return appForRedirect(u) !== null;
+}
+
+/** /register throttles: per address (hashed) and for everyone, per hour. */
+export const REGISTER_PER_IP_PER_HOUR = 10;
+export const REGISTER_PER_HOUR = 200;
+/** Null when a registration may go ahead, else the refusal. Unknown counts refuse (fail closed). */
+export function registerVerdict(c: { ip: number; all: number } | null): string | null {
+  if (!c) return 'Registration is not available just now. Try again later.';
+  if (c.ip >= REGISTER_PER_IP_PER_HOUR) return `Too many registrations from this address: at most ${REGISTER_PER_IP_PER_HOUR} an hour.`;
+  if (c.all >= REGISTER_PER_HOUR) return 'Too many registrations right now. Try again later.';
+  return null;
 }
 
 /** PKCE S256 (RFC 7636): BASE64URL(SHA-256(verifier)). */
