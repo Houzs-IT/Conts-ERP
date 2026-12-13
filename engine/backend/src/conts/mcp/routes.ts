@@ -59,6 +59,7 @@ import {
   createCode,
   getAuthRequest,
   getClient,
+  tokenRedirect,
   issueTokens,
   logCall,
   pkceS256,
@@ -261,7 +262,7 @@ app.post("/oauth/token", async (c) => {
     if (f.redirect_uri && f.redirect_uri !== rec.redirectUri) return err("invalid_grant", "redirect_uri mismatch");
     if ((await pkceS256(f.code_verifier)) !== rec.codeChallenge) return err("invalid_grant", "PKCE check failed");
     userId = rec.userId;
-    issued = await issueTokens(c.env.DB, userId, clientId);
+    issued = await issueTokens(c.env.DB, userId, clientId, rec.redirectUri);
   } else if (f.grant_type === "refresh_token") {
     if (!f.refresh_token) return err("invalid_request", "refresh_token is required");
     const owner = await refreshOwner(c.env.DB, f.refresh_token, clientId);
@@ -690,8 +691,10 @@ async function writeTool(k: InnerCaller, id: McpIdentity, token: string, name: s
     },
     write: (method, path, body, permitId) => innerWrite(k, token, method, path, body, permitId),
   });
+  // The app is named by the return address this connection was actually authorised through (never client_name).
   const client = await getClient(k.env.DB, id.clientId).catch(() => null);
-  const appName = client ? appIdentity(client.clientName, client.redirectUris[0] ?? "").app : null;
+  const used = await tokenRedirect(k.env.DB, id.tokenId).catch(() => null);
+  const appName = client && used ? appIdentity(client.clientName, used).app : "an AI app (return address not recorded)";
   const r = await callWriteTool(ad, { person: personOf(id.user), tokenId: id.tokenId, clientId: id.clientId, appName }, name, args);
   return { result: text(JSON.stringify(r.value), !r.ok), status: r.status, note: r.note, target: r.target || name };
 }

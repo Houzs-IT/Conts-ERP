@@ -61,7 +61,7 @@ export async function getClient(db: Db, clientId: string): Promise<McpClient | n
  * The AI apps this connector is for, by the host their OAuth callback is on (security review 12, 13 Dec 2026). What the
  * real clients register: Claude https://claude.ai/api/mcp/auth_callback and https://claude.com/api/mcp/auth_callback;
  * ChatGPT https://chatgpt.com/connector_platform_oauth_redirect (older ChatGPT connectors
- * https://chatgpt.com/aip/<id>/oauth/callback). Exact host or a subdomain of it.
+ * https://chatgpt.com/aip/<id>/oauth/callback). Exact host only, no subdomains.
  */
 const REDIRECT_APPS: ReadonlyArray<{ host: string; app: string }> = [
   { host: "claude.ai", app: "Claude" },
@@ -76,7 +76,8 @@ export function redirectApp(u: string): string | null {
     const url = new URL(u);
     if (url.protocol !== "https:" || url.port || url.hash || url.username || url.password) return null;
     const h = url.hostname.toLowerCase();
-    return REDIRECT_APPS.find((a) => h === a.host || h.endsWith(`.${a.host}`))?.app ?? null;
+    // Exact host only (independent review of 8cbe2dde, item 6), as the other systems' connectors do.
+    return REDIRECT_APPS.find((a) => h === a.host)?.app ?? null;
   } catch {
     return null;
   }
@@ -220,15 +221,15 @@ export async function consumeCode(db: Db, code: string): Promise<{ clientId: str
 
 export type IssuedTokens = { accessToken: string; refreshToken: string; expiresIn: number; tokenId: string };
 
-export async function issueTokens(db: Db, userId: number, clientId: string): Promise<IssuedTokens> {
+export async function issueTokens(db: Db, userId: number, clientId: string, redirectUri: string | null = null): Promise<IssuedTokens> {
   const accessToken = MCP_TOKEN_PREFIX + randomToken(32);
   const refreshToken = MCP_REFRESH_PREFIX + randomToken(32);
   const tokenId = `mcpt_${randomToken(12)}`;
   const now = Date.now();
   await db
     .prepare(
-      `INSERT INTO mcp_tokens (id, user_id, client_id, access_hash, access_expires_at, refresh_hash, refresh_expires_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO mcp_tokens (id, user_id, client_id, access_hash, access_expires_at, refresh_hash, refresh_expires_at, created_at, redirect_uri)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       tokenId,
@@ -239,9 +240,16 @@ export async function issueTokens(db: Db, userId: number, clientId: string): Pro
       await sha256Hex(refreshToken),
       new Date(now + REFRESH_TTL_MS).toISOString(),
       new Date(now).toISOString(),
+      redirectUri,
     )
     .run();
   return { accessToken, refreshToken, expiresIn: Math.floor(ACCESS_TTL_MS / 1000), tokenId };
+}
+
+/** The return address the person actually authorised this connection through (null for one made before 0476). */
+export async function tokenRedirect(db: Db, tokenId: string): Promise<string | null> {
+  const r = await db.prepare("SELECT redirect_uri FROM mcp_tokens WHERE id = ?").bind(tokenId).first<Record<string, unknown>>();
+  return r && typeof r.redirect_uri === "string" && r.redirect_uri ? r.redirect_uri : null;
 }
 
 /** Who a live refresh token belongs to, without using it up: read before the Property OS re-check, so a refusal or an

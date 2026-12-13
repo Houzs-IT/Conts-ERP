@@ -4,9 +4,11 @@
 import Database from "better-sqlite3";
 import { beforeEach, describe, expect, it } from "vitest";
 import mcp from "../src/conts/mcp/routes";
+import { issueTokens, tokenRedirect } from "../src/conts/mcp/store";
 
 const DDL = `CREATE TABLE mcp_oauth_clients (client_id text primary key, client_name text, redirect_uris text not null, created_at text not null, registered_ip text);
-CREATE TABLE mcp_auth_requests (id text primary key, client_id text not null, redirect_uri text not null, state text, code_challenge text not null, expires_at text not null);`;
+CREATE TABLE mcp_auth_requests (id text primary key, client_id text not null, redirect_uri text not null, state text, code_challenge text not null, expires_at text not null);
+CREATE TABLE mcp_tokens (id text primary key, user_id bigint not null, client_id text not null, access_hash text not null, access_expires_at text not null, refresh_hash text not null, refresh_expires_at text not null, created_at text not null, last_used_at text, revoked_at text, redirect_uri text);`;
 
 let raw: Database.Database;
 const DB = {
@@ -60,5 +62,17 @@ describe("register and authorize: the redirect allow-list", () => {
     raw.prepare("INSERT INTO mcp_oauth_clients (client_id, client_name, redirect_uris, created_at) VALUES (?, ?, ?, ?)").run("mcpc_zztest_old", "ZZTEST", JSON.stringify(["https://evil.zztest.invalid/cb"]), new Date().toISOString());
     const a = await authorize("mcpc_zztest_old", "https://evil.zztest.invalid/cb");
     expect(a.status).toBe(400);
+  });
+  it("independent review item 6: exact hosts only, a subdomain of Claude's or ChatGPT's host is refused", async () => {
+    for (const u of ["https://www.chatgpt.com/connector_platform_oauth_redirect", "https://api.claude.ai/api/mcp/auth_callback", "https://zztest.claude.com/cb"]) {
+      expect((await register([u])).status, u).toBe(400);
+    }
+    expect((await register(["https://chatgpt.com/connector_platform_oauth_redirect"])).status).toBe(201);
+  });
+  it("a connection remembers the return address it was authorised through (the app is named by that one)", async () => {
+    const t = await issueTokens(DB as never, 7, "mcpc_zztest", "http://localhost:4100/callback");
+    expect(await tokenRedirect(DB as never, t.tokenId)).toBe("http://localhost:4100/callback");
+    const old = await issueTokens(DB as never, 7, "mcpc_zztest");
+    expect(await tokenRedirect(DB as never, old.tokenId)).toBeNull();
   });
 });

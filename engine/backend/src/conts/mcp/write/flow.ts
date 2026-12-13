@@ -51,6 +51,13 @@ export const moduleSwitch = (module: string): string => `mcp.write.${module}`;
 const answer = (ok: boolean, status: number, value: Record<string, unknown>, target = "", note = ""): FlowAnswer => ({ ok, status, value, note, target });
 const refuse = (message: string, status = 403, target = "", note = ""): FlowAnswer => answer(false, status, { refused: message }, target, note || message.slice(0, 120));
 
+/**
+ * Whether an entry is offered at all. Excluded never; a high-tier entry only with a read route (independent review of
+ * 8cbe2dde, item 4): without one there is no "before" for the approval screen and no stale check, so it is not offered.
+ */
+export const offered = (e: CatalogEntry): boolean => e.tier !== "excluded" && !(e.tier === "high" && !e.read);
+export const NO_READ_HIGH = "This high-risk action has no route that reads the record first, so its current values cannot be shown for approval or checked for changes. It is not offered through the AI connector; make it in the app directly.";
+
 export function entryById(ad: { catalog: readonly CatalogEntry[] }, id: string): CatalogEntry | null {
   return ad.catalog.find((e) => e.id === id) ?? null;
 }
@@ -83,15 +90,15 @@ export async function listWriteActions<P extends WritePerson>(ad: WriteAdapter<P
   const keys = [HIGH_SWITCH, ...Object.keys(ad.modules).map(moduleSwitch)];
   const on = await ad.switchesOn(keys);
   const module = typeof moduleArg === "string" ? moduleArg.trim() : "";
-  const offered = ad.catalog.filter((e) => e.tier !== "excluded");
+  const offeredList = ad.catalog.filter(offered);
   if (!module) {
-    const counts = catalogCounts(offered).modules.map((m) => ({
+    const counts = catalogCounts(offeredList).modules.map((m) => ({
       module: m.module,
       label: ad.modules[m.module] ?? m.module,
       switchedOn: on.has(moduleSwitch(m.module)),
       normal: m.normal,
       high: m.high,
-      youMay: offered.filter((e) => e.module === m.module && ad.personMay(caller.person, e.gates)).length,
+      youMay: offeredList.filter((e) => e.module === m.module && ad.personMay(caller.person, e.gates)).length,
     }));
     return answer(true, 200, {
       highRiskSwitchedOn: on.has(HIGH_SWITCH),
@@ -101,7 +108,7 @@ export async function listWriteActions<P extends WritePerson>(ad: WriteAdapter<P
     });
   }
   if (!(module in ad.modules)) return refuse(`No module "${module}". Call list_write_actions without a module for the list.`, 400, module);
-  const actions = offered
+  const actions = offeredList
     .filter((e) => e.module === module && ad.personMay(caller.person, e.gates))
     .map((e) => ({
       action_id: e.id,
@@ -132,6 +139,7 @@ export async function proposeChange<P extends WritePerson>(ad: WriteAdapter<P>, 
   if (!e) return refuse(`No action "${actionId}". Use list_write_actions to find one.`, 400, actionId);
   const tgt = `${e.id}`;
   if (e.tier === "excluded") return refuse(`This action is never available through the AI connector: ${e.reason ?? "excluded"}.`, 403, tgt, "excluded");
+  if (!offered(e)) return refuse(NO_READ_HIGH, 403, tgt, "high without read");
   const on = await ad.switchesOn(switchesFor(e));
   const off = switchRefusal(ad, e, on);
   if (off) return refuse(off, 403, tgt, "switched off");
@@ -204,7 +212,7 @@ export async function confirmAction<P extends WritePerson>(ad: WriteAdapter<P>, 
   const now = ad.now();
   if (row.expiresAt <= new Date(now).toISOString()) return refuse("That proposal has lapsed (10 minutes). Propose the change again.", 410, tgt, "lapsed");
   const e = entryById(ad, row.actionId);
-  if (!e || e.tier === "excluded") return refuse("This action is no longer available through the AI connector.", 403, tgt);
+  if (!e || !offered(e)) return refuse("This action is no longer available through the AI connector.", 403, tgt);
   const off = switchRefusal(ad, e, await ad.switchesOn(switchesFor(e)));
   if (off) return refuse(off, 403, tgt, "switched off");
 
@@ -381,7 +389,7 @@ export async function approveInApp<P extends WritePerson>(ad: WriteAdapter<P>, p
   const now = ad.now();
   if (row.expiresAt <= new Date(now).toISOString()) return refuse("This change has expired (24 hours) and will not run. Ask the AI app to propose it again if it is still needed.", 410, tgt, "expired");
   const e = entryById(ad, row.actionId);
-  if (!e || e.tier === "excluded") return refuse("This action is no longer available through the AI connector.", 403, tgt);
+  if (!e || !offered(e)) return refuse("This action is no longer available through the AI connector.", 403, tgt);
   const off = switchRefusal(ad, e, await ad.switchesOn(switchesFor(e)));
   if (off) return refuse(off, 403, tgt, "switched off");
   if (!(await decideAwaiting(ad.db, row.id, person.id, now, "running"))) return refuse("This change was already approved, rejected or has expired.", 409, tgt, "claim lost");

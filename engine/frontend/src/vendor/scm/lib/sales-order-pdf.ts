@@ -1,3 +1,4 @@
+import { noteRenderedFrom } from '../../../lib/printedPdfArchive';
 import { formatPhone } from '@2990s/shared/phone';
 import { buildVariantSummary } from '@2990s/shared';
 import type { RowInput, Styles } from 'jspdf-autotable';
@@ -1032,6 +1033,8 @@ export async function generateSalesOrderPdf(
 
   // Filename: SO-009001-DebtorName.pdf
   const filename = `${header.doc_no}-${safeName(header.debtor_name || 'customer')}.pdf`;
+  // Conts: the kept copy records the version this PDF was drawn from (lib/printedPdfArchive.ts).
+  noteRenderedFrom(header);
   deliverPdf(doc, filename, action);
 }
 

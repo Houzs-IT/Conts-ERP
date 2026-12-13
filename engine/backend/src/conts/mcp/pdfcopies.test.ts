@@ -3,14 +3,11 @@
 // may show it. Synthetic data only (ZZTEST).
 import { describe, expect, it } from "vitest";
 import { runGetPdf, type DocRead, type GetDocumentDeps, type StoredPdfAnswer } from "./documents";
-import { acceptPdfCopy, COPY_COMPANY_REFUSED, COPY_COST_REFUSED, mytTime, NO_COPY_YET, servePdfCopy, type Opened, type PdfCopyMeta, type PdfCopyStore } from "./pdf-copies";
+import { acceptPdfCopy, pdfMentions, COPY_COMPANY_REFUSED, COPY_COST_REFUSED, mytTime, NO_COPY_YET, servePdfCopy, type Opened, type PdfCopyMeta, type PdfCopyStore } from "./pdf-copies";
 import { portalLink } from "./shape";
 
-const PDF = (n = 64) => {
-  const b = new Uint8Array(n);
-  b.set([0x25, 0x50, 0x44, 0x46]);
-  return b;
-};
+/** A PDF-shaped byte string carrying `text` (jsPDF writes text uncompressed). */
+const PDF = (text = "") => new TextEncoder().encode(`%PDF-1.3\n1 0 obj << >> endobj\nBT (${text}) Tj ET\n%%EOF\n`);
 
 function memStore(): PdfCopyStore & { rows: Map<string, { meta: PdfCopyMeta; bytes: Uint8Array }> } {
   const rows = new Map<string, { meta: PdfCopyMeta; bytes: Uint8Array }>();
@@ -31,12 +28,27 @@ const opens = (docs: Record<string, { kind: string; version: string }>) => async
 const ALICE = { id: 1, name: "ZZTEST Alice" };
 const SO = "TC-SO-2612-901";
 const PO = "TC-PO-2612-902";
-const docs = { [SO]: { kind: "sales_order", version: "v1" }, [PO]: { kind: "purchase_order", version: "v1" } };
+const V1 = "2026-12-13T07:00:00.000Z";
+const V2 = "2026-12-13T09:00:00.000Z";
+const docs = { [SO]: { kind: "sales_order", version: V1 }, [PO]: { kind: "purchase_order", version: V1 } };
 const now = new Date("2026-12-13T08:05:00Z");
 const plain = { finance: false, productCost: false };
 
-async function printed(store: PdfCopyStore, number: string, companyId = 1, showsCost = false) {
-  return acceptPdfCopy({ store, open: opens(docs), number, bytes: PDF(), person: ALICE, companyId, showsCost, now });
+const audited: PdfCopyMeta[] = [];
+async function printed(store: PdfCopyStore, number: string, companyId = 1, over: Partial<Parameters<typeof acceptPdfCopy>[0]> = {}) {
+  return acceptPdfCopy({
+    store,
+    open: opens(docs),
+    mayPrint: () => true,
+    number,
+    bytes: PDF(`Sales order ${number}`),
+    renderedVersion: V1,
+    person: ALICE,
+    companyId,
+    now,
+    audit: async (m) => void audited.push(m),
+    ...over,
+  });
 }
 
 describe("upload on print", () => {
@@ -44,15 +56,33 @@ describe("upload on print", () => {
     const store = memStore();
     const r = await printed(store, SO);
     expect(r.ok).toBe(true);
-    expect(store.rows.get(`sales_order/${SO}`)!.meta).toMatchObject({ docVersion: "v1", printedById: 1, printedByName: "ZZTEST Alice", sizeBytes: 64, companyId: 1, showsCost: false, printedAt: now.toISOString() });
+    expect(store.rows.get(`sales_order/${SO}`)!.meta).toMatchObject({ docVersion: V1, printedById: 1, printedByName: "ZZTEST Alice", companyId: 1, showsCost: false, printedAt: now.toISOString() });
     await printed(store, SO);
     expect(store.rows.size).toBe(1);
+    expect(audited.at(-1)).toMatchObject({ docNumber: SO, printedById: 1 });
   });
   it("refuses a PDF for a document the person cannot open, and anything that is not a PDF", async () => {
     const store = memStore();
-    expect((await acceptPdfCopy({ store, open: opens({}), number: SO, bytes: PDF(), person: ALICE, companyId: 1, showsCost: false, now })).ok).toBe(false);
-    expect((await acceptPdfCopy({ store, open: opens(docs), number: SO, bytes: new Uint8Array([1, 2, 3, 4, 5]), person: ALICE, companyId: 1, showsCost: false, now })).ok).toBe(false);
+    expect((await printed(store, SO, 1, { open: opens({}) })).ok).toBe(false);
+    expect((await printed(store, SO, 1, { bytes: new Uint8Array([1, 2, 3, 4, 5]) })).ok).toBe(false);
     expect(store.rows.size).toBe(0);
+  });
+  it("blocker 3: a view-only person cannot keep a PDF; a forged PDF without the number or from a future version is refused, and the previous copy stays", async () => {
+    const store = memStore();
+    expect((await printed(store, SO)).ok).toBe(true);
+    const kept = store.rows.get(`sales_order/${SO}`)!;
+    expect(await printed(store, SO, 1, { mayPrint: () => false })).toMatchObject({ ok: false, status: 403 });
+    expect(await printed(store, SO, 1, { bytes: PDF("ZZTEST anything else") })).toMatchObject({ ok: false, status: 422 });
+    expect(await printed(store, SO, 1, { renderedVersion: V2 })).toMatchObject({ ok: false, status: 409 });
+    expect(store.rows.get(`sales_order/${SO}`)).toBe(kept);
+  });
+  it("the number is also found inside a compressed stream (a PDF merged with attachments)", async () => {
+    const deflated = new Uint8Array(await new Response(new Blob([new TextEncoder().encode(`BT (${SO}) Tj ET`)]).stream().pipeThrough(new CompressionStream("deflate"))).arrayBuffer());
+    const head = new TextEncoder().encode("%PDF-1.7\n1 0 obj << /Filter /FlateDecode >> stream\n");
+    const tail = new TextEncoder().encode("\nendstream endobj\n%%EOF\n");
+    const bytes = new Uint8Array([...head, ...deflated, ...tail]);
+    expect(await pdfMentions(bytes, SO)).toBe(true);
+    expect(await pdfMentions(bytes, PO)).toBe(false);
   });
   it("a purchasing document's copy is always marked as showing cost", async () => {
     const store = memStore();
@@ -68,7 +98,7 @@ describe("fetch", () => {
     const r = await servePdfCopy({ store, open: opens(docs), number: SO, sight: plain, allowedCompanyIds: [1] });
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    expect(r.bytes.byteLength).toBe(64);
+    expect(r.bytes.byteLength).toBe(PDF(`Sales order ${SO}`).byteLength);
     expect(r.current).toBe(true);
     expect(r.notice).toBe(`Printed on ${mytTime(now.toISOString())} by ZZTEST Alice; the document has not changed since.`);
     expect(r.notice).toContain("4:05 pm MYT");
@@ -82,10 +112,12 @@ describe("fetch", () => {
     expect(await servePdfCopy({ store, open: opens(docs), number: PO, sight: plain, allowedCompanyIds: [1] })).toMatchObject({ ok: false, status: 403, reason: COPY_COST_REFUSED });
     expect((await servePdfCopy({ store, open: opens(docs), number: PO, sight: { finance: false, productCost: true }, allowedCompanyIds: [1] })).ok).toBe(true);
   });
-  it("stale: the document changed after the print -> still returned, and said plainly", async () => {
+  it("stale: the document changed after the version the screen drew from -> still returned, and said plainly", async () => {
     const store = memStore();
-    await printed(store, SO);
-    const r = await servePdfCopy({ store, open: opens({ [SO]: { kind: "sales_order", version: "v2" } }), number: SO, sight: plain, allowedCompanyIds: null });
+    // The screen drew from V1 even though the server had moved on: the notice follows the version actually drawn.
+    await printed(store, SO, 1, { open: opens({ [SO]: { kind: "sales_order", version: V2 } }), renderedVersion: V1 });
+    expect(store.rows.get(`sales_order/${SO}`)!.meta.docVersion).toBe(V1);
+    const r = await servePdfCopy({ store, open: opens({ [SO]: { kind: "sales_order", version: V2 } }), number: SO, sight: plain, allowedCompanyIds: null });
     expect(r.ok && r.current).toBe(false);
     expect(r.ok && r.notice).toBe(`Printed on ${mytTime(now.toISOString())} by ZZTEST Alice; the document was changed after that, print again for the current version.`);
   });
@@ -114,7 +146,7 @@ describe("get_pdf returns the stored copy as the file itself", () => {
   });
 
   it("the PDF is attached as a PDF resource, with the printed / changed notice, then the other files", async () => {
-    const r = await runGetPdf(deps({ status: 200, bytes: PDF(), fileName: `${SO}.pdf`, notice: "Printed on ... by ZZTEST Alice; the document was changed after that, print again for the current version.", current: false }), SO, undefined);
+    const r = await runGetPdf(deps({ status: 200, bytes: PDF(SO), fileName: `${SO}.pdf`, notice: "Printed on ... by ZZTEST Alice; the document was changed after that, print again for the current version.", current: false }), SO, undefined);
     expect(r.isError).toBe(false);
     expect(r.attached[0]).toMatchObject({ type: "resource", resource: { mimeType: "application/pdf" } });
     const out = JSON.parse(r.text) as { pdf: { returned: boolean; printed: string; changedSincePrinted?: boolean } };

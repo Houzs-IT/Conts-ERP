@@ -3,6 +3,7 @@
 // line here changes the catalog: run `npm run gen:mcp-write-catalog` and commit the result.
 import type { TierRules } from "../write/classify";
 import { MCP_BLOCKED_PREFIXES } from "../access";
+import { NORMAL_ALLOW } from "./normal-allow";
 
 /** The read connector's blocked paths are never written either (sign-in, private mail, sync, outside portals, the
  *  connector itself), plus the engine's own internal doors. */
@@ -21,6 +22,8 @@ const EXCLUDED: ReadonlyArray<readonly [string, string]> = [
   ["/api/users", "user accounts, sign-in, invitations, passwords, two-factor and company access: only a person on the Team screen"],
   ["/api/roles", "roles and permissions: only a person on the Settings screen"],
   ["/api/positions", "positions and their permissions: only a person on the Settings screen"],
+  ["/api/position-capabilities", "what each position may do: only a person on the Settings screen"],
+  ["/api/position-policy", "each position's access policy: only a person on the Settings screen"],
   ["/api/scm/accounting/roles", "accounting roles and permissions: only a person on the Settings screen"],
   ["/api/scm/accounting/staff-bank", "staff bank accounts (where salaries and claims are paid)"],
   ["/api/ai-actions", "approving the AI connector's own high-risk changes: only the person, in the app"],
@@ -54,7 +57,16 @@ export const CONTS_TIER_RULES: TierRules = {
     ["/api/scm/purchase-returns", "returns goods to a supplier (stock and money)"],
     ["/api/scm/purchase-consignment-returns", "returns consignment goods to a supplier"],
     ["/api/scm/slips", "confirms a delivery slip"],
+    // Independent review of 8cbe2dde (blocker 1): stock, price and finance areas.
+    ["/api/scm/warehouse", "stock in, stock out and transfers between racks"],
+    ["/api/scm/site-receipts", "goods received on site (stock in)"],
+    ["/api/scm/stock-takes", "stock counts that adjust stock"],
+    ["/api/projects/finance", "a project's money lines"],
+    ["/api/projects/cost-rates", "cost rates used for every project"],
+    ["/api/scm/renovation/po-instalments", "releases a supplier instalment (money)"],
+    ["/api/scm/purchase-consignment-orders", "orders consignment stock from a supplier"],
   ],
+  normalAllow: NORMAL_ALLOW,
   overrides: {
     // Reviewed one by one: a plain-looking route that can cancel, charge or send outside.
     "POST /api/assr/:id/approve": { tier: "high", reason: "approves a service case (its charges and the work)" },
@@ -70,4 +82,20 @@ export const CONTS_TIER_RULES: TierRules = {
     "POST /api/renovation/:id/handover": { tier: "high", reason: "hands the property over and records the customer's signature" },
     "POST /api/scm/mfg-sales-orders/:docNo/money/refund": { tier: "high", reason: "refunds the customer" },
   },
+};
+
+/**
+ * The record a write reads "before" (and the stale check compares), where the generator cannot line one up by path
+ * (independent review of 8cbe2dde, item 4). "METHOD /path" -> the GET; its parameters fill from the write's by
+ * position. A high-tier entry with no read route is not offered at all (../write/flow.ts).
+ */
+export const CONTS_READ_OVERRIDES: Readonly<Record<string, string>> = {
+  "PUT /api/scm/renovation-so-info/:docNo": "/api/scm/renovation-so-info/so/:docNo",
+  "PUT /api/scm/renovation-so-info/:docNo/brand": "/api/scm/renovation-so-info/so/:docNo",
+  "PUT /api/scm/renovation-so-info/:docNo/line-order": "/api/scm/renovation-so-info/so/:docNo",
+  "PUT /api/scm/renovation-so-info/:docNo/lines/:itemId/spec": "/api/scm/renovation-so-info/so/:docNo",
+  "PUT /api/scm/renovation-so-info/:docNo/rooms": "/api/scm/renovation-so-info/so/:docNo",
+  "PUT /api/scm/renovation/purchase-orders/:poId/schedule": "/api/scm/renovation/purchase-orders/:poId/schedule",
+  "POST /api/scm/renovation/purchase-orders/:poId/schedule/default": "/api/scm/renovation/purchase-orders/:poId/schedule",
+  "PATCH /api/scm/categories/:id/hero-meta": "/api/scm/categories/:id/hero-meta",
 };

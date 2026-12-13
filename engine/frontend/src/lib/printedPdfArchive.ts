@@ -15,20 +15,33 @@ export function documentNumberOf(fileName: string): string | null {
   return m ? m[1].toUpperCase() : null;
 }
 
-/** Purchasing documents show supplier prices; the engine marks them as showing cost whatever this says. */
-const COST_DOC = /-(PO|GRN|PI)-/;
+/** The updated_at of the document the next PDF is drawn from, set by the generator just before it delivers
+ *  (noteRenderedFrom) and taken by the archive call that delivery makes. The engine keeps it as the copy's version, so
+ *  "changed since it was printed" compares against what the screen actually drew (independent review of 8cbe2dde). */
+let renderedVersion: string | null = null;
+
+/** Called by a document generator with the header it drew from, right before deliverPdf. */
+export function noteRenderedFrom(header: unknown): void {
+  const h = (header && typeof header === 'object' ? header : {}) as Record<string, unknown>;
+  const u = h.updated_at ?? h.updatedAt;
+  renderedVersion = typeof u === 'string' && u ? u : null;
+}
 
 export type ArchiveSend = (path: string, body: Blob) => Promise<unknown>;
 const defaultSend: ArchiveSend = (path, body) => api.postBinary(path, body, 'application/pdf');
 
 /** Starts the background upload of a printed document PDF. Returns at once; never throws. */
 export function archivePrintedPdf(pdf: Blob | (() => Blob), fileName: string, send: ArchiveSend = defaultSend): void {
+  // Taken now, synchronously inside the delivery, so a later print cannot pick up this one's version.
+  const version = renderedVersion;
+  renderedVersion = null;
   const number = documentNumberOf(fileName);
   if (!number) return;
   setTimeout(() => {
     try {
       const blob = typeof pdf === 'function' ? pdf() : pdf;
-      const q = new URLSearchParams({ number, ...(COST_DOC.test(number) ? { cost: '1' } : {}) });
+      // Whether the copy shows cost is decided by the engine from the document type alone.
+      const q = new URLSearchParams({ number, ...(version ? { version } : {}) });
       void send(`/api/doc-pdfs?${q.toString()}`, blob).catch(() => undefined);
     } catch {
       /* a copy not kept is not an error the person needs to see */

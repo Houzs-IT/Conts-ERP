@@ -93,8 +93,12 @@ function carriesSecret(v: unknown, depth = 0): boolean {
  * invite URL, reset link or secret (by key or by a URL with a token-like query) comes back as its status and the
  * record's id only. Everything else passes the usual secret strip.
  */
-export function writeReplyForModel(status: number, value: unknown): unknown {
-  if (carriesSecret(value)) {
+/** Routes whose whole purpose is to make a link someone outside can open (portal links, share links): their reply is
+ *  status and id only, whatever its keys are called (independent review of 8cbe2dde, blocker 1). */
+export const LINK_ROUTE = /(-link|\/share-link|\/portal-token|\/invite)(\/|$)/;
+
+export function writeReplyForModel(status: number, value: unknown, path = ""): unknown {
+  if (LINK_ROUTE.test(path) || carriesSecret(value)) {
     const o = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
     const id = o.id ?? o.uuid ?? o.docNo ?? o.doc_no ?? null;
     return { status, ...(id !== null && (typeof id === "string" || typeof id === "number") ? { id } : {}), note: "The reply carried a link, token or secret, so only its status and id are shown." };
@@ -118,7 +122,7 @@ export function contsWriteAdapter(d: ContsAdapterDeps): WriteAdapter<ContsPerson
     readAs: (_p, path) => d.read(path),
     async invoke(_p, call): Promise<InvokeResult> {
       const res = await d.write(call.method, call.path, call.body, call.permitId);
-      return { status: res.status, value: writeReplyForModel(res.status, await bodyOf(res)) };
+      return { status: res.status, value: writeReplyForModel(res.status, await bodyOf(res), call.path) };
     },
     async audit(row) {
       await writeAudit(d.env, {

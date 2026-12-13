@@ -201,7 +201,7 @@ Tests are in `engine/backend/src/conts/mcp/*.test.ts` (light suite).
   documents (SO, PO, SI, DO, GRN, PI, by the number the file name starts with) are kept.
 - The engine (`conts/mcp/pdf-copies.ts`, `pdf-copies-route.ts`) keeps it only if the person can open that document
   through its own route now, as ONE latest copy per document (a new print replaces it): bytes in R2 `POD_BUCKET`
-  `doc-pdfs/<kind>/<number>.pdf`, the row in `public.mcp_doc_pdf_copies` (migration 0476: kind, number, company,
+  `doc-pdfs/<kind>/<number>/<printed at>.pdf`, the row in `public.mcp_doc_pdf_copies` (migration 0476: kind, number, company,
   the document's `updated_at` when drawn, who printed it, when, size, whether it may show cost).
 - `get_pdf` / `get_document` return it as the file (10 MB parts) to a person who may open the document now, in a
   company they hold, and who sees cost when the copy may show it (purchase orders, goods received, purchase invoices
@@ -211,3 +211,27 @@ Tests are in `engine/backend/src/conts/mcp/*.test.ts` (light suite).
 - Storage and the document route sit behind `PdfCopyStore` and `open`, so the Carres engine plugs in its own.
 - Server-drawn printouts not covered: the service case print and a project's delivery and completion note are HTML
   printouts made on the server, returned as files already (with the cost check of security item 3).
+
+## Independent review of 8cbe2dde (14 Dec 2026)
+
+- Tiers are inverted: a write is normal ONLY when it is on the reviewed low-risk list
+  (`conts/mcp/write-conts/normal-allow.ts`: notes, comments, defects, checklists, stage and task progress, holds,
+  scheduling and crew, site measures, mileage and breakdown logs). Every other route that is not excluded is high, so a
+  new route starts high. High words now also include status, credit, release, revert, submit, apply, any `-link`,
+  override, cost-anchor and cost-rates; warehouse stock moves, site receipts, stock takes, project finance and cost
+  rates, PO instalments and consignment purchase orders are high by prefix. The ratchet in
+  `conts/mcp/security.test.ts` lists every normal entry. Counts: 1215 routes, 68 normal, 883 high, 264 excluded.
+- Position capabilities and position policy are excluded (a person on the Settings screen only).
+- A high entry is offered only when it has a route that reads the record first (for "before" on the approval screen
+  and the stale check); a few reads are named by hand (`CONTS_READ_OVERRIDES` in `rules.ts`). 383 high entries are
+  offered, 500 are not (the app only).
+- Link-making routes (portal sales-link / supplier-link, share links) answer the AI app with status and id only.
+- Printed PDF copies: kept only for someone who may edit (and so print) that document; the screen sends the
+  `updated_at` it drew from, which becomes the copy's version (refused if newer than the server's; the stale notice
+  compares against it); the PDF must carry the document number; a refused or failed upload leaves the previous copy
+  (new object first, then the row, then the old object deleted: `doc-pdfs/<kind>/<number>/<printed at>.pdf`); every
+  kept copy is in the audit log (`doc_pdf.kept`). The body is capped by the bytes read. The browser no longer says
+  whether the copy shows cost; the engine decides that from the document type.
+- OAuth: exact hosts only (claude.ai, claude.com, chatgpt.com), no subdomains; loopback unchanged. The app is named by
+  the return address the connection was actually authorised through (`mcp_tokens.redirect_uri`, migration 0476).
+- A credential-shaped key is refused at any depth of a write's body.

@@ -6,9 +6,11 @@
 // answers with the latest print and storage stays one file per document. Each copy records the document's version
 // (its updated_at) when it was drawn, who printed it, when, the company, the size and whether it may show cost.
 //
-// Both directions check the person through the document's OWN route (`open`): uploading needs the person to be able to
-// open that document now (so nobody can plant a PDF on a record they cannot see), and fetching needs the same, plus the
-// copy's company among the person's companies, plus cost visibility when the copy may show cost (security review 3).
+// Both directions check the person through the document's OWN route (`open`). Uploading (independent review of
+// 8cbe2dde, blocker 3) also needs edit access to that document (what its Print button needs on the screen), a version
+// the server has seen (the updated_at the screen drew from, never newer than the server's), and the PDF must carry the
+// document's number; a refused upload leaves the previous copy as it was, and every kept copy is audited. Fetching
+// needs the copy's company among the person's companies and cost visibility when the copy may show cost (review 3).
 // Storage and the document route are behind PdfCopyStore / open, so the Carres engine plugs in its own.
 
 export type PdfCopyMeta = {
@@ -66,30 +68,84 @@ export type Accepted = { ok: true; meta: PdfCopyMeta } | { ok: false; status: nu
 export async function acceptPdfCopy(x: {
   store: PdfCopyStore;
   open: (number: string) => Promise<Opened>;
+  /** Whether this person may edit / print this kind of document (the gate its Print button sits behind). */
+  mayPrint: (kind: string) => boolean;
   number: string;
   bytes: Uint8Array;
+  /** The document's updated_at the screen drew the PDF from (null when the screen did not have one). */
+  renderedVersion: string | null;
   person: { id: number; name: string };
   companyId: number | null;
-  showsCost: boolean;
   now: Date;
+  /** Writes the audit row of a kept copy. Must not throw. */
+  audit: (meta: PdfCopyMeta) => Promise<void>;
 }): Promise<Accepted> {
   if (x.bytes.byteLength === 0 || x.bytes.byteLength > PDF_COPY_MAX_BYTES) return { ok: false, status: 413, reason: "The PDF is empty or over 15 MB." };
   if (!isPdf(x.bytes)) return { ok: false, status: 415, reason: "That is not a PDF." };
   const doc = await x.open(x.number);
   if (!doc.ok) return { ok: false, status: doc.status, reason: doc.reason };
+  if (!x.mayPrint(doc.kind)) return { ok: false, status: 403, reason: "Only someone who may edit and print this document can keep its PDF." };
+  if (x.renderedVersion && doc.version && Date.parse(x.renderedVersion) > Date.parse(doc.version)) {
+    return { ok: false, status: 409, reason: "The PDF says it was drawn from a version newer than the document has." };
+  }
+  if (!(await pdfMentions(x.bytes, doc.number))) return { ok: false, status: 422, reason: `The PDF does not carry the document number ${doc.number}.` };
   const meta: PdfCopyMeta = {
     docKind: doc.kind,
     docNumber: doc.number,
     companyId: x.companyId,
-    docVersion: doc.version,
+    docVersion: x.renderedVersion,
     printedById: x.person.id,
     printedByName: x.person.name.slice(0, 120),
     printedAt: x.now.toISOString(),
     sizeBytes: x.bytes.byteLength,
-    showsCost: x.showsCost || COST_PDF_KINDS.has(doc.kind),
+    showsCost: COST_PDF_KINDS.has(doc.kind),
   };
   await x.store.put(meta, x.bytes);
+  await x.audit(meta);
   return { ok: true, meta };
+}
+
+const latin1 = (b: Uint8Array): string => {
+  let out = "";
+  for (let i = 0; i < b.length; i += 8192) out += String.fromCharCode(...b.subarray(i, i + 8192));
+  return out;
+};
+
+async function inflate(b: Uint8Array): Promise<Uint8Array | null> {
+  try {
+    const ds = new DecompressionStream("deflate");
+    const out = new Response(new Blob([b]).stream().pipeThrough(ds));
+    return new Uint8Array(await out.arrayBuffer());
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether the PDF carries the document number: in its plain text or metadata (jsPDF writes text and the document title
+ * uncompressed; the screen sets the title to the number), else inside its compressed streams (a PDF merged with stored
+ * attachments). At most 200 streams and 30 MB of inflated text are read.
+ */
+export async function pdfMentions(bytes: Uint8Array, number: string): Promise<boolean> {
+  const raw = latin1(bytes);
+  if (raw.includes(number)) return true;
+  const re = /stream\r?\n/g;
+  let m: RegExpExecArray | null;
+  let n = 0;
+  let total = 0;
+  while ((m = re.exec(raw)) && n < 200 && total < 30 * 1024 * 1024) {
+    const start = m.index + m[0].length;
+    const end = raw.indexOf("endstream", start);
+    if (end < 0) break;
+    n += 1;
+    const inflated = await inflate(bytes.subarray(start, end));
+    if (inflated) {
+      total += inflated.byteLength;
+      if (latin1(inflated).includes(number)) return true;
+    }
+    re.lastIndex = end;
+  }
+  return false;
 }
 
 export type Served =

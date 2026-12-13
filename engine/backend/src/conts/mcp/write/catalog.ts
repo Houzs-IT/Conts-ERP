@@ -119,13 +119,32 @@ export function catalogCounts(catalog: readonly CatalogEntry[]): { total: Module
 export const FORBIDDEN_BODY_KEY = /(password|passwd|secret|token|api_?key|pin_?hash|pin_?code|totp|otp|private_?key)/i;
 export const MAX_BODY_CHARS = 20_000;
 
+/** The first credential-shaped key anywhere in the body, nested objects and arrays included (independent review of
+ *  8cbe2dde: a password one level down was not seen). */
+export function forbiddenKeyIn(v: unknown, depth = 0): string | null {
+  if (depth > 20 || v === null || typeof v !== "object") return null;
+  if (Array.isArray(v)) {
+    for (const x of v) {
+      const k = forbiddenKeyIn(x, depth + 1);
+      if (k) return k;
+    }
+    return null;
+  }
+  for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+    if (FORBIDDEN_BODY_KEY.test(k)) return k;
+    const inner = forbiddenKeyIn(x, depth + 1);
+    if (inner) return inner;
+  }
+  return null;
+}
+
 export function checkBody(entry: CatalogEntry, changes: unknown): { ok: true; body: Record<string, unknown> | null } | { ok: false; error: string } {
   if (changes === undefined || changes === null) return { ok: true, body: entry.method === "DELETE" ? null : {} };
   if (typeof changes !== "object" || Array.isArray(changes)) return { ok: false, error: "changes must be an object of field: new value." };
   const body = changes as Record<string, unknown>;
   const keys = Object.keys(body);
   if (entry.method === "DELETE" && keys.length === 0) return { ok: true, body: null };
-  const bad = keys.find((k) => FORBIDDEN_BODY_KEY.test(k));
+  const bad = forbiddenKeyIn(body);
   if (bad) return { ok: false, error: `"${bad}" cannot be set through the AI connector.` };
   if (entry.body.strict) {
     const extra = keys.filter((k) => !entry.body.keys.includes(k));

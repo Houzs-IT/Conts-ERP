@@ -24,7 +24,7 @@
 -- from, so /api/mcp/oauth/register can be throttled per address (and overall) from the table itself, plus an index on
 -- created_at for those counts.
 --
--- Additive only: three new tables, one nullable column, four indexes.
+-- Additive only: three new tables, two nullable columns, four indexes.
 -- RE-RUN: safe (IF NOT EXISTS throughout).
 -- REVERSAL (revert the code first; engine/backend/src/conts/mcp/write and conts/mcp/store.ts read these):
 --   drop table if exists public.mcp_pending_actions;
@@ -32,6 +32,7 @@
 --   drop table if exists public.mcp_doc_pdf_copies;   (and the R2 objects under doc-pdfs/ in POD_BUCKET)
 --   drop index if exists public.mcp_oauth_clients_created_idx;
 --   alter table public.mcp_oauth_clients drop column if exists registered_ip;
+--   alter table public.mcp_tokens drop column if exists redirect_uri;
 -- GRANTS: none to restore; scm_engine owns the table.
 
 set local search_path = public, extensions;
@@ -95,6 +96,8 @@ create table if not exists public.mcp_doc_pdf_copies (
 );
 
 alter table public.mcp_oauth_clients add column if not exists registered_ip text;
+-- The return address a connection was authorised through, so the AI app is named by it (never by client_name).
+alter table public.mcp_tokens add column if not exists redirect_uri text;
 create index if not exists mcp_oauth_clients_created_idx on public.mcp_oauth_clients (created_at);
 
 do $$

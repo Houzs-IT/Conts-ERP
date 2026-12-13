@@ -11,7 +11,10 @@ import { MAX_BATCH, RATE_CHECK_FAILED, RATE_PER_MINUTE, rateLimitRefusal } from 
 import { QUOTED_DATA_PREFIX, readFailure, SERVER_ERROR_TEXT, quoteRecordData } from "./routes";
 import { portalLink } from "./shape";
 import { appIdentity, LOOPBACK_APP, redirectApp, REGISTER_GLOBAL, REGISTER_PER_IP, registerThrottle, validRedirectUri } from "./store";
-import { fillPattern } from "./write/catalog";
+import { checkBody, fillPattern, forbiddenKeyIn } from "./write/catalog";
+import { offered } from "./write/flow";
+import { NORMAL_ALLOW } from "./write-conts/normal-allow";
+import { readCapped } from "./pdf-copies-route";
 import { writePermitDecision } from "./write/permit";
 import { writeReplyForModel } from "./write-conts/adapter";
 import { WRITE_CATALOG } from "./write-conts/catalog.generated";
@@ -161,7 +164,9 @@ describe("12: client registration", () => {
     for (const u of ["http://claude.ai/cb", "https://claude.ai.evil.test/cb", "https://evilclaude.ai/cb", "https://claude.ai:8443/cb", "https://u:p@claude.ai/cb", "https://example.com/cb"]) {
       expect(validRedirectUri(u), u).toBe(false);
     }
-    expect(redirectApp("https://www.chatgpt.com/cb")).toBe("ChatGPT");
+    // Independent review of 8cbe2dde (item 6): exact host only, no subdomains.
+    expect(redirectApp("https://www.chatgpt.com/cb")).toBeNull();
+    expect(validRedirectUri("https://www.chatgpt.com/connector_platform_oauth_redirect")).toBe(false);
   });
   it("names the app by its return address; the registered name is unverified and a mismatch is warned", () => {
     expect(appIdentity("Claude", "https://claude.ai/api/mcp/auth_callback")).toMatchObject({ app: "Claude", verified: true, warning: null });
@@ -254,5 +259,133 @@ describe("round 2 (engine): accounts and access never offered; approvals are hig
     expect(writeReplyForModel(201, { id: 9, invite_url: "https://erp.zztest.invalid/accept?token=zz" })).toEqual({ status: 201, id: 9, note: expect.stringContaining("only its status and id") });
     expect(writeReplyForModel(200, { id: "x", link: "https://erp.zztest.invalid/p?token=abc" })).toMatchObject({ status: 200, id: "x" });
     expect(writeReplyForModel(200, { id: 3, note: "ZZTEST" })).toEqual({ id: 3, note: "ZZTEST" });
+    // A link-making route (portal sales-link / supplier-link) answers status and id only, whatever the keys are called.
+    expect(writeReplyForModel(201, { id: 4, url: "https://portal.zztest.invalid/s/abcdef" }, "/api/assr/4/sales-link")).toMatchObject({ status: 201, id: 4 });
+    expect(writeReplyForModel(201, { id: 4, url: "https://portal.zztest.invalid/s/abcdef" }, "/api/assr/4/supplier-link")).not.toHaveProperty("url");
+  });
+});
+
+/** Every normal entry, spelled out so a diff shows any route that becomes one (independent review of 8cbe2dde). */
+const NORMAL_LIST: readonly string[] = [
+  "PATCH /api/assr/:id/logistics/:logId",
+  "PATCH /api/beta/defects/:defectId",
+  "PATCH /api/beta/events/:id",
+  "PATCH /api/fleet-maintenance/breakdowns/:caseId",
+  "PATCH /api/projects/checklist/:itemId",
+  "PATCH /api/projects/defects/:defectId",
+  "PATCH /api/renovation/:id/stages/:key",
+  "PATCH /api/renovation/key-moves/:moveId",
+  "PATCH /api/renovation/site-measures/:recordId",
+  "PATCH /api/renovation/trade-tasks/:taskId",
+  "PATCH /api/scm/delivery-orders-mfg/:id/arrival",
+  "PATCH /api/scm/delivery-orders-mfg/:id/hold",
+  "PATCH /api/scm/delivery-planning/:type/:id/schedule",
+  "PATCH /api/scm/mfg-purchase-orders/:id/hold",
+  "PATCH /api/scm/mfg-sales-orders/:docNo/hold",
+  "PATCH /api/scm/production-orders/:id/hold",
+  "POST /api/assr/:id/logistics",
+  "POST /api/assr/:id/notes",
+  "POST /api/assr/:id/notes/:noteId/correct",
+  "POST /api/assr/:id{[0-9]+}/mark-opened",
+  "POST /api/assr/:id{[0-9]+}/sales-comment",
+  "POST /api/beta/defects/:defectId/close",
+  "POST /api/beta/defects/:defectId/fixed",
+  "POST /api/beta/defects/:defectId/redo",
+  "POST /api/beta/events",
+  "POST /api/beta/handover-check-items/:itemId",
+  "POST /api/beta/projects/:id/appointments/:kind/done",
+  "POST /api/beta/projects/:id/defects",
+  "POST /api/beta/projects/:id/design-remarks",
+  "POST /api/fleet-maintenance/components/:componentId/events",
+  "POST /api/fleet-maintenance/vehicles/:id/breakdowns",
+  "POST /api/fleet-maintenance/vehicles/:id/mileage",
+  "POST /api/projects/:id/checklist",
+  "POST /api/projects/:id/defects",
+  "POST /api/projects/:id/notes",
+  "POST /api/projects/:id/read",
+  "POST /api/renovation/:id/design-notes",
+  "POST /api/renovation/:id/hold",
+  "POST /api/renovation/:id/hold/clear",
+  "POST /api/renovation/:id/key-moves",
+  "POST /api/renovation/:id/site-measures",
+  "POST /api/renovation/:id/snags",
+  "POST /api/renovation/:id/stages/:key/complete",
+  "POST /api/renovation/:id/stages/:key/skip",
+  "POST /api/renovation/:id/stages/:key/start",
+  "POST /api/renovation/:id/stages/:key/unskip",
+  "POST /api/renovation/:id/tasks",
+  "POST /api/renovation/:id/timeline/notes",
+  "POST /api/renovation/checklist/:itemId/skip",
+  "POST /api/renovation/checklist/:itemId/unskip",
+  "POST /api/renovation/snags/:defectId/close",
+  "POST /api/renovation/trade-tasks/:taskId/complete",
+  "POST /api/renovation/trade-tasks/:taskId/skip",
+  "POST /api/renovation/trade-tasks/:taskId/start",
+  "POST /api/renovation/trade-tasks/:taskId/unskip",
+  "POST /api/scm/delivery-jobs/:sourceType/:sourceId/:leg/arrive",
+  "POST /api/scm/delivery-jobs/:sourceType/:sourceId/:leg/depart",
+  "POST /api/scm/production-orders/:id/hours/start",
+  "POST /api/scm/production-orders/:id/hours/stop",
+  "POST /api/scm/trips/:id/location",
+  "PUT /api/beta/design-notes/:noteId/days",
+  "PUT /api/beta/projects/:id/appointments/:kind",
+  "PUT /api/renovation/trade-tasks/:taskId/assignees",
+  "PUT /api/scm/delivery-orders-mfg/:id/crew",
+  "PUT /api/scm/delivery-planning-row-marks",
+  "PUT /api/scm/delivery-planning-row-order",
+  "PUT /api/scm/mfg-sales-orders/:docNo/line-delivery-dates",
+  "PUT /api/scm/mfg-sales-orders/:docNo/line-processing-dates",
+];
+
+describe("independent review of 8cbe2dde", () => {
+  const tierOf = (key: string) => WRITE_CATALOG.find((e) => `${e.method} ${e.path}` === key)?.tier;
+  it("blocker 1: cancel, money, stock, price and outside-link routes are high", () => {
+    for (const k of [
+      "POST /api/scm/renovation/sales-orders/:docNo/status",
+      "POST /api/scm/renovation/sales-orders/:docNo/credit",
+      "POST /api/scm/renovation/po-instalments/:id/release",
+      "POST /api/projects/:id/setup-invoice/apply",
+      "PATCH /api/projects/finance/lines/:lineId",
+      "PUT /api/projects/cost-rates/:brand",
+      "POST /api/scm/purchase-consignment-orders/:id/submit",
+      "POST /api/scm/delivery-orders-mfg/:id/revert",
+      "POST /api/scm/production-orders/:id/return-stock",
+    ]) {
+      const t = tierOf(k);
+      // A route renamed since the review is fine as long as nothing with that name is normal.
+      if (t) expect(t, k).toBe("high");
+    }
+    const linked = WRITE_CATALOG.filter((e) => /\/(sales-link|supplier-link|cost-anchor|override)$|\/scm\/(warehouse\/(stock-in|stock-out|transfer)|site-receipts|stock-takes)/.test(e.path));
+    expect(linked.length).toBeGreaterThan(0);
+    for (const e of linked) expect(e.tier, `${e.method} ${e.path}`).not.toBe("normal");
+    for (const e of WRITE_CATALOG.filter((x) => /\/(status|credit|release|revert|submit|apply)$/.test(x.path))) expect(e.tier, `${e.method} ${e.path}`).not.toBe("normal");
+  });
+  it("blocker 1 ratchet: normal only through the reviewed allow-list; every normal entry is listed here", () => {
+    // Changing this list is a review decision: add a route to write-conts/normal-allow.ts AND here, or it stays high.
+    const normal = WRITE_CATALOG.filter((e) => e.tier === "normal").map((e) => `${e.method} ${e.path}`).sort();
+    expect(normal).toEqual([...NORMAL_ALLOW].sort());
+    expect(normal).toEqual(NORMAL_LIST);
+  });
+  it("blocker 2: position capabilities and position policy are excluded", () => {
+    const pos = WRITE_CATALOG.filter((e) => /^\/api\/position-(capabilities|policy)/.test(e.path));
+    expect(pos.length).toBeGreaterThanOrEqual(3);
+    for (const e of pos) expect(e.tier, `${e.method} ${e.path}`).toBe("excluded");
+  });
+  it("item 4: a high entry is offered only with a read route; every offered high entry has one", () => {
+    for (const e of WRITE_CATALOG.filter((x) => x.tier === "high")) expect(offered(e), e.id).toBe(!!e.read);
+    expect(WRITE_CATALOG.filter((x) => x.tier === "high" && offered(x)).every((x) => x.read)).toBe(true);
+  });
+  it("nit: a credential-shaped key is refused at any depth", () => {
+    expect(forbiddenKeyIn({ a: { b: [{ c: 1 }, { user_password: "x" }] } })).toBe("user_password");
+    expect(forbiddenKeyIn({ note: "password reset done" })).toBeNull();
+    const e = WRITE_CATALOG.find((x) => x.tier === "normal" && !x.body.strict)!;
+    expect(checkBody(e, { meta: { apiKey: "x" } })).toMatchObject({ ok: false });
+  });
+  it("nit: the PDF upload is capped by the bytes actually read, with or without a content-length", async () => {
+    const big = new Uint8Array(2048);
+    const stream = () => new ReadableStream<Uint8Array>({ start(c) { c.enqueue(big); c.enqueue(big); c.close(); } });
+    expect(await readCapped(new Request("https://x.zztest.invalid/", { method: "POST", body: stream(), duplex: "half" } as RequestInit), 3000)).toBeNull();
+    expect((await readCapped(new Request("https://x.zztest.invalid/", { method: "POST", body: big }), 3000))?.byteLength).toBe(2048);
+    expect(await readCapped(new Request("https://x.zztest.invalid/", { method: "POST", body: big, headers: { "content-length": "999999" } }), 3000)).toBeNull();
   });
 });

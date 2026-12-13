@@ -7,7 +7,7 @@ import { classifyRoute } from "../write/classify";
 import { catalogCounts, parsePattern, writeRoutesOf, type PatternSeg } from "../write/catalog";
 import type { CatalogEntry, Gate, WriteMethod } from "../write/types";
 import { moduleOf, WRITE_MODULES } from "./modules";
-import { CONTS_TIER_RULES } from "./rules";
+import { CONTS_READ_OVERRIDES, CONTS_TIER_RULES } from "./rules";
 import { WRAPPER_BODIES } from "./wrappers";
 
 type RouteRow = { method: string; path: string; handler: unknown };
@@ -192,7 +192,7 @@ export function buildCatalog(routes: readonly RouteRow[], gate: unknown): Catalo
       permission: preAuth ? "none (outside the staff sign-in)" : words.length ? words.join(" + ") : "signed-in staff (the route checks the rest)",
       gates: preAuth ? [] : gates,
       body: strict ? { keys: [...strict].sort(), strict: true } : { keys: bodyKeysOf(sources), strict: false },
-      read: preAuth ? null : readRouteFor(w.path, gets),
+      read: preAuth ? null : (CONTS_READ_OVERRIDES[`${w.method} ${w.path}`] ?? readRouteFor(w.path, gets)),
       ...(reason ? { reason } : tier === "excluded" ? { reason: "excluded" } : {}),
     });
   }

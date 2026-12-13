@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
-import { archivePrintedPdf, documentNumberOf } from './printedPdfArchive';
+import { archivePrintedPdf, documentNumberOf, noteRenderedFrom } from './printedPdfArchive';
 
 describe('printed PDF archive (PDF option c)', () => {
   test('a document PDF is recognised by the number its file name starts with; lists and reports are not', () => {
@@ -19,10 +19,23 @@ describe('printed PDF archive (PDF option c)', () => {
     archivePrintedPdf(blob, 'TC-PO-2612-068-ZZTEST.pdf', send);
     expect(send).not.toHaveBeenCalled();
     await vi.runAllTimersAsync();
-    expect(send).toHaveBeenCalledWith('/api/doc-pdfs?number=TC-PO-2612-068&cost=1', blob);
+    // No cost flag from the browser: the engine decides that from the document type.
+    expect(send).toHaveBeenCalledWith('/api/doc-pdfs?number=TC-PO-2612-068', blob);
     archivePrintedPdf(blob, 'sales-orders.pdf', send);
     await vi.runAllTimersAsync();
     expect(send).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
+  test('the version the PDF was drawn from goes with it, once, and never leaks into the next print', async () => {
+    vi.useFakeTimers();
+    const send = vi.fn(async () => undefined);
+    const blob = new Blob(['%PDF-1.4'], { type: 'application/pdf' });
+    noteRenderedFrom({ doc_no: 'TC-SO-2612-006', updated_at: '2026-12-13T07:00:00.000Z' });
+    archivePrintedPdf(blob, 'TC-SO-2612-006-ZZTEST.pdf', send);
+    archivePrintedPdf(blob, 'TC-SO-2612-007-ZZTEST.pdf', send);
+    await vi.runAllTimersAsync();
+    expect(send).toHaveBeenNthCalledWith(1, '/api/doc-pdfs?number=TC-SO-2612-006&version=2026-12-13T07%3A00%3A00.000Z', blob);
+    expect(send).toHaveBeenNthCalledWith(2, '/api/doc-pdfs?number=TC-SO-2612-007', blob);
     vi.useRealTimers();
   });
 });
