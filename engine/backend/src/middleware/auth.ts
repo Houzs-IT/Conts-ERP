@@ -2,6 +2,10 @@ import type { MiddlewareHandler } from "hono";
 import type { Env } from "../types";
 import { getUserBySession, timingSafeEqualStr, type AuthUser, mintSessionPass } from "../services/auth";
 import { tryPassAuth } from "../services/session-pass";
+// Conts: the Dream Crafter AI Connector's read-only door (src/conts/mcp).
+import { MCP_TOKEN_PREFIX } from "../conts/mcp/store";
+import { MCP_INNER_HEADER, isMcpInner, recallVerified } from "../conts/mcp/inner";
+import { mcpIdentity, type McpIdentity } from "../conts/mcp/identity";
 import { hasPermission } from "../services/permissions";
 import { isSalesDirectorUser, isSalesUser, isDirectorUser } from "../services/pmsAccess";
 import {
@@ -132,6 +136,22 @@ export const auth: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
   const token = header.startsWith("Bearer ") ? header.slice(7) : "";
   if (!token) {
     return c.json({ error: "Your session has expired. Please sign in again." }, 401);
+  }
+
+  // Conts: a Dream Crafter AI Connector token (src/conts/mcp) works only on the connector's own in-process GET.
+  if (token.startsWith(MCP_TOKEN_PREFIX)) {
+    const method = c.req.method.toUpperCase();
+    if (!isMcpInner(c.req.header(MCP_INNER_HEADER)) || (method !== "GET" && method !== "HEAD")) {
+      return c.json({ error: "AI Connector tokens only work through the connector, and only to read." }, 403);
+    }
+    const id = recallVerified<McpIdentity>(token, Date.now()) ?? (await mcpIdentity(c.env, token));
+    if (!id) return c.json({ error: "Your session has expired. Please sign in again." }, 401);
+    c.set("authPath", "session-db");
+    c.set("user", id.user);
+    c.set("userId", id.user.id);
+    c.set("sessionOrigin", undefined);
+    await next();
+    return;
   }
 
   // Service-tier access. DASHBOARD_API_KEY = legacy shared key (tooling/cron);

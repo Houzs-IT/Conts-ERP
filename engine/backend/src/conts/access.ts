@@ -155,12 +155,21 @@ export async function saveContsRoleAccess(env: Env, roleName: string, a: ContsAc
   ).bind(settingKey(roleName), JSON.stringify(a)).run();
 }
 
+/** The Permissions chart levels last saved for a role that signs in from Property OS, or null (another role, or none
+ *  saved yet). */
+export async function contsSavedAccess(env: Env, roleName: string | null | undefined): Promise<ContsAccess | null> {
+  if (!roleName || !roleName.startsWith(ROLE_PREFIX)) return null;
+  const row = await env.DB.prepare(`SELECT value FROM app_settings WHERE key = ?`).bind(settingKey(roleName)).first<{ value: string | null }>();
+  try { return parseContsAccess(JSON.parse(row?.value ?? "null")); } catch { return null; }
+}
+
 /** The page access for a role that signs in from Property OS, or null for any other role. */
 export async function contsRoleAccess(env: Env, roleName: string | null | undefined): Promise<Record<string, AccessLevel> | null> {
   if (!roleName || !roleName.startsWith(ROLE_PREFIX)) return null;
-  const row = await env.DB.prepare(`SELECT value FROM app_settings WHERE key = ?`).bind(settingKey(roleName)).first<{ value: string | null }>();
-  let saved: ContsAccess | null = null;
-  try { saved = parseContsAccess(JSON.parse(row?.value ?? "null")); } catch { saved = null; }
+  const saved = await contsSavedAccess(env, roleName);
   // A Conts role with nothing saved is closed, not open: the levels arrive with every sign-on.
   return contsPageAccess(saved ?? Object.fromEntries(SPLIT_AREAS.map((k) => [k, "none" as ContsLevel])));
 }
+
+/** Every area at Full: the levels of an account whose engine role holds every key ("*"). */
+export const fullEverywhere = (): ContsAccess => Object.fromEntries([...SPLIT_AREAS, ...OPTIONAL_AREAS].map((k) => [k, "full" as ContsLevel]));

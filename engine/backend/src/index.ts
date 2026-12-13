@@ -28,6 +28,8 @@ import clientErrors from "./routes/clientErrors";
 import udf from "./routes/udf";
 import authRoutes from "./routes/auth";
 import contsSso from "./conts/sso";
+import contsMcp, { mcpWellKnown as contsMcpWellKnown, setMcpApp as setContsMcpApp } from "./conts/mcp/routes"; // Conts
+import contsRecordSearch from "./conts/mcp/search-route"; // Conts
 import renovationGlobalSearch from "./routes/renovationGlobalSearch";
 import contsMailWaiting from "./conts/mail-waiting-route";
 import contsMailCron from "./conts/mail-cron";
@@ -437,6 +439,10 @@ app.route("/api/conts-search", renovationGlobalSearch);
 // Conts only: Mail Center's waiting count for Property OS's AI Connector daily brief. Read-only: never makes an
 // engine account, session or mailbox (conts/mail-waiting-route.ts).
 app.route("/api/conts-mail-waiting", contsMailWaiting);
+// Conts: the Dream Crafter AI Connector (src/conts/mcp/routes.ts). Above the staff sign-in gate: it checks its own
+// token, and every tool call re-enters this app as a GET that the gate checks as the person.
+app.route("/api/mcp", contsMcp);
+app.route("/.well-known", contsMcpWellKnown);
 
 app.use("/api/*", auth);
 
@@ -457,6 +463,8 @@ app.use("/api/*", companyContext);
 // can never replay another user's or another company's response. Bookkeeping
 // failures are fail-closed for callers that explicitly request idempotency.
 app.use("/api/*", idempotency);
+// Conts: Property OS's record search for a signed-in engine session (the AI Connector's search reads it as the person).
+app.route("/api/record-search", contsRecordSearch);
 
 // Inbox snapshot self-heal — the /api/inbox GET caches a per-user aggregate of
 // ASSR + Projects + Trips for ~60s. After the acting user makes a successful
@@ -667,6 +675,8 @@ app.onError((err, c) => {
 // by a router mounted above the auth gate. The invariant is about mount
 // ORDER, so it can only be checked against the assembled app.
 export { app };
+// Conts: the Dream Crafter AI Connector re-enters the assembled app in-process.
+setContsMcpApp(app);
 
 export default {
   fetch: app.fetch,
