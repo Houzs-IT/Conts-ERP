@@ -152,6 +152,8 @@ export async function proposeChange<P extends WritePerson>(ad: WriteAdapter<P>, 
   if (!filled.ok) return refuse(filled.error, 400, tgt);
   const checked = checkBody(e, args.changes);
   if (!checked.ok) return refuse(checked.error, 400, tgt);
+  const risky = e.tier === "normal" && ad.normalBodyRefusal ? ad.normalBodyRefusal(e, checked.body) : null;
+  if (risky) return refuse(risky, 403, tgt, "normal body limit");
   const kind = kindOf(e);
   let before: unknown = null;
   if (e.read) {

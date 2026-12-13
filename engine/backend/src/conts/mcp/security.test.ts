@@ -13,8 +13,11 @@ import { portalLink } from "./shape";
 import { appIdentity, LOOPBACK_APP, redirectApp, REGISTER_GLOBAL, REGISTER_PER_IP, registerThrottle, validRedirectUri } from "./store";
 import { checkBody, fillPattern, forbiddenKeyIn } from "./write/catalog";
 import { offered } from "./write/flow";
-import { NORMAL_ALLOW } from "./write-conts/normal-allow";
-import { readCapped } from "./pdf-copies-route";
+import { NORMAL_ALLOW, NORMAL_BODY_LIMITS } from "./write-conts/normal-allow";
+import { CONTS_WRAPPERS } from "./write-conts/wrappers";
+import { putCopy, readCapped, routeGatesPass, type CopyBucket, type CopyDb } from "./pdf-copies-route";
+import { tagGate } from "../../lib/gate-tags";
+import type { Context } from "hono";
 import { writePermitDecision } from "./write/permit";
 import { writeReplyForModel } from "./write-conts/adapter";
 import { WRITE_CATALOG } from "./write-conts/catalog.generated";
@@ -296,7 +299,6 @@ const NORMAL_LIST: readonly string[] = [
   "POST /api/beta/projects/:id/appointments/:kind/done",
   "POST /api/beta/projects/:id/defects",
   "POST /api/beta/projects/:id/design-remarks",
-  "POST /api/fleet-maintenance/components/:componentId/events",
   "POST /api/fleet-maintenance/vehicles/:id/breakdowns",
   "POST /api/fleet-maintenance/vehicles/:id/mileage",
   "POST /api/projects/:id/checklist",
@@ -387,5 +389,84 @@ describe("independent review of 8cbe2dde", () => {
     expect(await readCapped(new Request("https://x.zztest.invalid/", { method: "POST", body: stream(), duplex: "half" } as RequestInit), 3000)).toBeNull();
     expect((await readCapped(new Request("https://x.zztest.invalid/", { method: "POST", body: big }), 3000))?.byteLength).toBe(2048);
     expect(await readCapped(new Request("https://x.zztest.invalid/", { method: "POST", body: big, headers: { "content-length": "999999" } }), 3000)).toBeNull();
+  });
+});
+
+type PdfCopyMetaLike = Parameters<typeof putCopy>[2];
+
+describe("re-review of c86e7181", () => {
+  const limit = (k: string, b: Record<string, unknown>) => NORMAL_BODY_LIMITS[k](b);
+  it("1: a customer note, a supplier change and a component cost never go through a normal entry", () => {
+    for (const k of ["POST /api/assr/:id/notes", "POST /api/assr/:id/notes/:noteId/correct"]) {
+      expect(WRITE_CATALOG.find((e) => `${e.method} ${e.path}` === k)?.tier, k).toBe("normal");
+      expect(limit(k, { note: "ZZTEST", category: "customer" }), k).toContain("tracking page");
+      expect(limit(k, { note: "ZZTEST", category: " Customer " }), k).toContain("tracking page");
+      expect(limit(k, { note: "ZZTEST", category: "service" }), k).toBeNull();
+    }
+    expect(limit("PATCH /api/renovation/trade-tasks/:taskId", { supplierId: null })).toContain("supplier");
+    expect(limit("PATCH /api/renovation/trade-tasks/:taskId", { notes: "ZZTEST" })).toBeNull();
+    expect(WRITE_CATALOG.find((e) => e.path === "/api/fleet-maintenance/components/:componentId/events" && e.method === "POST")?.tier).toBe("high");
+    const w = CONTS_WRAPPERS.find((x) => x.name === "add_service_case_note")!;
+    expect((w.params.category as { enum?: string[] }).enum).not.toContain("customer");
+    // Every limited route is a normal entry (a limit on a high or missing route would be a stale rule).
+    for (const k of Object.keys(NORMAL_BODY_LIMITS)) expect(NORMAL_ALLOW.has(k), k).toBe(true);
+  });
+  it("3: the upload check runs the edit route's own gates; a refusal, no gate, no route or an error is false", async () => {
+    const pass = tagGate(async (_c: Context, next: () => Promise<void>) => void (await next()), { kind: "scm" });
+    const deny = tagGate(async (_c: Context, _next: () => Promise<void>) => new Response("no", { status: 403 }), { kind: "scm" });
+    const boom = tagGate(async () => {
+      throw new Error("ZZTEST");
+    }, { kind: "scm" });
+    let handlerRan = false;
+    const handler = async () => {
+      handlerRan = true;
+    };
+    const c = {} as Context;
+    const routes = (gate: unknown) => [
+      { method: "ALL", path: "/api/scm/*", handler: gate },
+      { method: "PATCH", path: "/api/scm/zz/:id", handler: pass },
+      { method: "PATCH", path: "/api/scm/zz/:id", handler },
+    ];
+    expect(await routeGatesPass(c, routes(pass), "PATCH /api/scm/zz/:id")).toBe(true);
+    expect(await routeGatesPass(c, routes(deny), "PATCH /api/scm/zz/:id")).toBe(false);
+    expect(await routeGatesPass(c, routes(boom), "PATCH /api/scm/zz/:id")).toBe(false);
+    expect(await routeGatesPass(c, routes(pass), "PATCH /api/scm/other/:id")).toBe(false);
+    expect(await routeGatesPass(c, [{ method: "PATCH", path: "/api/scm/zz/:id", handler }], "PATCH /api/scm/zz/:id")).toBe(false);
+    expect(handlerRan).toBe(false);
+  });
+  it("4: a failed row write deletes the object just written; a copy that lost to a newer one deletes its own; older objects go", async () => {
+    const objects = new Map<string, Uint8Array>();
+    const bucket: CopyBucket = {
+      put: async (k, b) => void objects.set(k, b),
+      delete: async (k) => void objects.delete(k),
+      list: async ({ prefix }) => ({ objects: [...objects.keys()].filter((k) => k.startsWith(prefix)).map((key) => ({ key })) }),
+    };
+    let row: { r2_key: string; printed_at: string } | null = null;
+    let failWrite = false;
+    const db: CopyDb = {
+      prepare: (sql) => ({
+        bind: (...v: unknown[]) => ({
+          run: async () => {
+            if (failWrite) throw new Error("ZZTEST db down");
+            const [printedAt, key] = [String(v[6]), String(v[9])];
+            if (!row || row.printed_at <= printedAt) row = { r2_key: key, printed_at: printedAt };
+          },
+          first: async <T,>() => (sql.startsWith("SELECT") ? (row as T | null) : null),
+        }),
+      }),
+    };
+    const meta = (printedAt: string): PdfCopyMetaLike => ({ docKind: "sales_order", docNumber: "TC-SO-2612-006", companyId: 1, docVersion: null, printedById: 1, printedByName: "ZZTEST Alice", printedAt, sizeBytes: 4, showsCost: false });
+    const k1 = await putCopy(bucket, db, meta("2026-12-13T08:00:00.000Z"), new Uint8Array(4));
+    expect([...objects.keys()]).toEqual([k1]);
+    failWrite = true;
+    await expect(putCopy(bucket, db, meta("2026-12-13T09:00:00.000Z"), new Uint8Array(4))).rejects.toThrow();
+    expect([...objects.keys()]).toEqual([k1]);
+    failWrite = false;
+    // A newer copy is already kept: the late, older upload leaves no orphan and does not take the row.
+    const k3 = await putCopy(bucket, db, meta("2026-12-13T10:00:00.000Z"), new Uint8Array(4));
+    expect([...objects.keys()]).toEqual([k3]);
+    await putCopy(bucket, db, meta("2026-12-13T09:30:00.000Z"), new Uint8Array(4));
+    expect([...objects.keys()]).toEqual([k3]);
+    expect(row!.r2_key).toBe(k3);
   });
 });

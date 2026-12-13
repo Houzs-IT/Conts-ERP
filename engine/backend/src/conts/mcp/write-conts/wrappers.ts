@@ -27,7 +27,8 @@ export const CONTS_WRAPPERS: readonly WrapperSpec[] = [
     params: {
       case_id: { ...id("The service case id"), pathParam: "id" },
       note: { type: "string", description: "The note", required: true, bodyKey: "note" },
-      category: { type: "string", description: "Who the note is for (customer notes show on the customer's tracking page)", enum: ["service", "customer", "supplier", "sales"], bodyKey: "category" },
+      // No "customer": a customer note shows on the customer's tracking page (re-review of c86e7181).
+      category: { type: "string", description: "Who the note is for (internal: service, supplier or sales)", enum: ["service", "supplier", "sales"], bodyKey: "category" },
     },
   },
   {

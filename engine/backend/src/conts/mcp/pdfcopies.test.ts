@@ -3,7 +3,7 @@
 // may show it. Synthetic data only (ZZTEST).
 import { describe, expect, it } from "vitest";
 import { runGetPdf, type DocRead, type GetDocumentDeps, type StoredPdfAnswer } from "./documents";
-import { acceptPdfCopy, pdfMentions, COPY_COMPANY_REFUSED, COPY_COST_REFUSED, mytTime, NO_COPY_YET, servePdfCopy, type Opened, type PdfCopyMeta, type PdfCopyStore } from "./pdf-copies";
+import { acceptPdfCopy, mentionsToken, pdfMentions, COPY_COMPANY_REFUSED, COPY_COST_REFUSED, mytTime, NO_COPY_YET, servePdfCopy, type Opened, type PdfCopyMeta, type PdfCopyStore } from "./pdf-copies";
 import { portalLink } from "./shape";
 
 /** A PDF-shaped byte string carrying `text` (jsPDF writes text uncompressed). */
@@ -166,5 +166,29 @@ describe("get_pdf returns the stored copy as the file itself", () => {
     const r = await runGetPdf(deps({ status: 403, reason: COPY_COST_REFUSED, none: false }), SO, undefined);
     expect((JSON.parse(r.text) as { pdf: { why: string } }).pdf.why).toBe(COPY_COST_REFUSED);
     expect(r.attached.every((a) => a.type !== "resource" || (a as { resource: { mimeType: string } }).resource.mimeType !== "application/pdf")).toBe(true);
+  });
+});
+
+describe("re-review of c86e7181: the number check", () => {
+  it("matches the number as a whole token, not inside a longer number", () => {
+    expect(mentionsToken("BT (TC-SO-2612-006) Tj", "TC-SO-2612-006")).toBe(true);
+    expect(mentionsToken("/Subject (TC-SO-2612-006)", "TC-SO-2612-006")).toBe(true);
+    expect(mentionsToken("BT (TC-SO-2612-0061) Tj", "TC-SO-2612-006")).toBe(false);
+    expect(mentionsToken("BT (XTC-SO-2612-006) Tj", "TC-SO-2612-006")).toBe(false);
+  });
+  it("a decompression bomb stops at the budget: a tiny stream inflating far past it is not read to the end", async () => {
+    // 64 MB of zeros deflates to about 64 KB; the number sits after the zeros, so only a full inflate would find it.
+    const zeros = new Uint8Array(64 * 1024 * 1024);
+    const body = new Blob([zeros, new TextEncoder().encode(` (${SO}) `)]);
+    const deflated = new Uint8Array(await new Response(body.stream().pipeThrough(new CompressionStream("deflate"))).arrayBuffer());
+    expect(deflated.byteLength).toBeLessThan(1024 * 1024);
+    const head = new TextEncoder().encode("%PDF-1.7\n1 0 obj << /Filter /FlateDecode >> stream\n");
+    const tail = new TextEncoder().encode("\nendstream endobj\n%%EOF\n");
+    const bytes = new Uint8Array([...head, ...deflated, ...tail]);
+    const t = Date.now();
+    expect(await pdfMentions(bytes, SO, 1024 * 1024)).toBe(false);
+    expect(Date.now() - t).toBeLessThan(5000);
+    // With room for all of it the same stream does carry the number: the budget is what stopped it.
+    expect(await pdfMentions(bytes, SO, 80 * 1024 * 1024)).toBe(true);
   });
 });

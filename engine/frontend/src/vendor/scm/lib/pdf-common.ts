@@ -21,7 +21,7 @@ import { canonicalizeSinglePhone, formatPhone } from '../../shared/phone';
 import { drawDocLetterhead, getDocLetterhead } from '../../../lib/renovation/renovation-doc-theme';
 import { pushEscape } from '../../../lib/escapeStack';
 import { stampWatermark } from '../../../lib/renovation/doc-watermark';
-import { archivePrintedPdf } from '../../../lib/printedPdfArchive';
+import { archivePrintedPdf, markDocumentNumber } from '../../../lib/printedPdfArchive';
 
 /* HOUZS letterhead — name / reg no / address / phone / email now come from the
    centralised Branding config (one editable record in Settings → Branding),
@@ -687,6 +687,9 @@ export function deliverPdf(
   action: PdfAction = 'save',
 ): void {
   stampWatermark(doc);
+  // Conts: the document number in the PDF's properties, where the engine looks for it (text drawn in the CJK font is glyph
+  // codes, not letters).
+  markDocumentNumber(doc, filename);
   if (action === 'save') {
     doc.save(filename);
     // Conts: keep the copy the person just saved (lib/printedPdfArchive.ts); rendered after the save, off its path.

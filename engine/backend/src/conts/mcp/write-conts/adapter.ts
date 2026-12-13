@@ -10,6 +10,7 @@ import { isSalesUser } from "../../../services/pmsAccess";
 import { writeAudit } from "../../../services/audit";
 import { redactSecrets } from "../access";
 import type { Gate, InvokeResult, ReadResult, WriteAdapter, WriteDb, WritePerson } from "../write/types";
+import { NORMAL_BODY_LIMITS } from "./normal-allow";
 import { WRITE_CATALOG } from "./catalog.generated";
 import { WRITE_MODULES } from "./modules";
 import { CONTS_WRAPPERS } from "./wrappers";
@@ -123,6 +124,10 @@ export function contsWriteAdapter(d: ContsAdapterDeps): WriteAdapter<ContsPerson
     async invoke(_p, call): Promise<InvokeResult> {
       const res = await d.write(call.method, call.path, call.body, call.permitId);
       return { status: res.status, value: writeReplyForModel(res.status, await bodyOf(res), call.path) };
+    },
+    normalBodyRefusal: (e, body) => {
+      const limit = NORMAL_BODY_LIMITS[`${e.method} ${e.path}`] as ((b: Readonly<Record<string, unknown>>) => string | null) | undefined;
+      return limit ? limit(body ?? {}) : null;
     },
     async audit(row) {
       await writeAudit(d.env, {

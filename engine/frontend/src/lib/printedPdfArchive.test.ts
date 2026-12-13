@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
-import { archivePrintedPdf, documentNumberOf, noteRenderedFrom } from './printedPdfArchive';
+import { archivePrintedPdf, documentNumberOf, markDocumentNumber, noteRenderedFrom } from './printedPdfArchive';
 
 describe('printed PDF archive (PDF option c)', () => {
   test('a document PDF is recognised by the number its file name starts with; lists and reports are not', () => {
@@ -37,5 +37,12 @@ describe('printed PDF archive (PDF option c)', () => {
     expect(send).toHaveBeenNthCalledWith(1, '/api/doc-pdfs?number=TC-SO-2612-006&version=2026-12-13T07%3A00%3A00.000Z', blob);
     expect(send).toHaveBeenNthCalledWith(2, '/api/doc-pdfs?number=TC-SO-2612-007', blob);
     vi.useRealTimers();
+  });
+  test('the document number goes into the PDF Subject (found even when the text is in the CJK font); lists untouched', () => {
+    const doc = { setProperties: vi.fn() };
+    markDocumentNumber(doc, 'TC-PO-2612-068-ZZTEST Supplier.pdf');
+    expect(doc.setProperties).toHaveBeenCalledWith({ subject: 'TC-PO-2612-068' });
+    markDocumentNumber(doc, 'purchase-orders.pdf');
+    expect(doc.setProperties).toHaveBeenCalledTimes(1);
   });
 });

@@ -27,6 +27,14 @@ export function noteRenderedFrom(header: unknown): void {
   renderedVersion = typeof u === 'string' && u ? u : null;
 }
 
+/** Writes the document number into the PDF's Subject (left as plain text in the file's Info dictionary), so the
+ *  engine's "does this PDF carry the number" check also finds it when the page text is drawn in the CJK font, which
+ *  jsPDF writes as glyph codes. Lists and reports are left alone. */
+export function markDocumentNumber(doc: { setProperties: (p: { subject?: string }) => unknown }, fileName: string): void {
+  const number = documentNumberOf(fileName);
+  if (number) doc.setProperties({ subject: number });
+}
+
 export type ArchiveSend = (path: string, body: Blob) => Promise<unknown>;
 const defaultSend: ArchiveSend = (path, body) => api.postBinary(path, body, 'application/pdf');
 

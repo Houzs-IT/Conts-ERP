@@ -57,11 +57,10 @@ export const NORMAL_ALLOW: ReadonlySet<string> = new Set([
   "PATCH /api/projects/checklist/:itemId",
   "POST /api/projects/:id/defects",
   "PATCH /api/projects/defects/:defectId",
-  // Fleet: mileage and breakdown logs.
+  // Fleet: mileage and breakdown logs. (Component events are not here: they carry a cost, re-review of c86e7181.)
   "POST /api/fleet-maintenance/vehicles/:id/mileage",
   "POST /api/fleet-maintenance/vehicles/:id/breakdowns",
   "PATCH /api/fleet-maintenance/breakdowns/:caseId",
-  "POST /api/fleet-maintenance/components/:componentId/events",
   // Holds, dates, crew and planning (no money, no stock).
   "PATCH /api/scm/mfg-sales-orders/:docNo/hold",
   "PUT /api/scm/mfg-sales-orders/:docNo/line-delivery-dates",
@@ -81,3 +80,18 @@ export const NORMAL_ALLOW: ReadonlySet<string> = new Set([
   "POST /api/scm/production-orders/:id/hours/start",
   "POST /api/scm/production-orders/:id/hours/stop",
 ]);
+
+const isCustomer = (v: unknown): boolean => typeof v === "string" && v.trim().toLowerCase() === "customer";
+const CUSTOMER_NOTE =
+  "A customer note shows on the customer's tracking page, so it cannot be added after a chat yes. Add it as a service, supplier or sales note, or write the customer note in the app.";
+
+/**
+ * Fields that would make a listed route risky (re-review of c86e7181): a normal entry with one of these is refused, so
+ * the AI app cannot publish to a customer or change a supplier on a chat "yes". "METHOD /path" -> why, or null.
+ */
+export const NORMAL_BODY_LIMITS: Readonly<Record<string, (body: Readonly<Record<string, unknown>>) => string | null>> = {
+  "POST /api/assr/:id/notes": (b) => (isCustomer(b.category) ? CUSTOMER_NOTE : null),
+  "POST /api/assr/:id/notes/:noteId/correct": (b) => (isCustomer(b.category) ? CUSTOMER_NOTE : null),
+  "PATCH /api/renovation/trade-tasks/:taskId": (b) =>
+    "supplierId" in b ? "Changing a trade task's supplier decides who is paid, so it cannot be done after a chat yes; change it in the app." : null,
+};

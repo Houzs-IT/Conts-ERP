@@ -68,8 +68,9 @@ export type Accepted = { ok: true; meta: PdfCopyMeta } | { ok: false; status: nu
 export async function acceptPdfCopy(x: {
   store: PdfCopyStore;
   open: (number: string) => Promise<Opened>;
-  /** Whether this person may edit / print this kind of document (the gate its Print button sits behind). */
-  mayPrint: (kind: string) => boolean;
+  /** Whether this person may edit / print this kind of document (the gate its Print button sits behind). Any error
+   *  must come back as false. */
+  mayPrint: (kind: string) => boolean | Promise<boolean>;
   number: string;
   bytes: Uint8Array;
   /** The document's updated_at the screen drew the PDF from (null when the screen did not have one). */
@@ -84,7 +85,7 @@ export async function acceptPdfCopy(x: {
   if (!isPdf(x.bytes)) return { ok: false, status: 415, reason: "That is not a PDF." };
   const doc = await x.open(x.number);
   if (!doc.ok) return { ok: false, status: doc.status, reason: doc.reason };
-  if (!x.mayPrint(doc.kind)) return { ok: false, status: 403, reason: "Only someone who may edit and print this document can keep its PDF." };
+  if (!(await x.mayPrint(doc.kind))) return { ok: false, status: 403, reason: "Only someone who may edit and print this document can keep its PDF." };
   if (x.renderedVersion && doc.version && Date.parse(x.renderedVersion) > Date.parse(doc.version)) {
     return { ok: false, status: 409, reason: "The PDF says it was drawn from a version newer than the document has." };
   }
@@ -111,54 +112,72 @@ const latin1 = (b: Uint8Array): string => {
   return out;
 };
 
-/** The inflated bytes of one stream, as far as they go: some runtimes throw on the end-of-line a PDF puts before
- *  "endstream" (or on a damaged tail), so what was inflated before the error still counts. */
-async function inflate(b: Uint8Array): Promise<Uint8Array | null> {
+/** Most inflated bytes read across one PDF's streams (a decompression bomb stops here, re-review of c86e7181). */
+export const INFLATE_BUDGET_BYTES = 30 * 1024 * 1024;
+
+/** The inflated bytes of one stream, at most `budget` of them: reading stops (and the stream is cancelled) the moment
+ *  the budget is spent, so a small stream that inflates to gigabytes costs no more than the budget. Some runtimes
+ *  throw on the end-of-line a PDF puts before "endstream" (or on a damaged tail), so what was inflated before an
+ *  error still counts. */
+async function inflate(b: Uint8Array, budget: number): Promise<{ bytes: Uint8Array; spent: number; capped: boolean }> {
   let end = b.length;
   while (end > 0 && (b[end - 1] === 0x0a || b[end - 1] === 0x0d)) end -= 1;
   const parts: Uint8Array[] = [];
+  let spent = 0;
+  let capped = false;
   try {
     const reader = new Blob([b.subarray(0, end)]).stream().pipeThrough(new DecompressionStream("deflate")).getReader();
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      parts.push(value);
+      const room = budget - spent;
+      parts.push(value.byteLength > room ? value.subarray(0, room) : value);
+      spent += Math.min(value.byteLength, room);
+      if (spent >= budget) {
+        capped = true;
+        await reader.cancel().catch(() => undefined);
+        break;
+      }
     }
   } catch {
     /* keep what was inflated before the error */
   }
-  if (!parts.length) return null;
-  const out = new Uint8Array(parts.reduce((n, p) => n + p.byteLength, 0));
+  const out = new Uint8Array(spent);
   let at = 0;
   for (const p of parts) {
     out.set(p, at);
     at += p.byteLength;
   }
-  return out;
+  return { bytes: out, spent, capped };
 }
 
+const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** The number as a whole token: not a longer number that starts or ends with it ("...-006" is not in "...-0061"). */
+export const mentionsToken = (text: string, number: string): boolean =>
+  new RegExp(`(?<![A-Za-z0-9_-])${escapeRe(number)}(?![A-Za-z0-9])`).test(text);
+
 /**
- * Whether the PDF carries the document number: in its plain text or metadata (jsPDF writes text and the document title
- * uncompressed; the screen sets the title to the number), else inside its compressed streams (a PDF merged with stored
- * attachments). At most 200 streams and 30 MB of inflated text are read.
+ * Whether the PDF carries the document number as a whole token: in its plain text or metadata (jsPDF writes text and
+ * the document title uncompressed; the screen sets the title to the number), else inside its compressed streams (a
+ * PDF merged with stored attachments). At most 200 streams and INFLATE_BUDGET_BYTES of inflated bytes are read.
  */
-export async function pdfMentions(bytes: Uint8Array, number: string): Promise<boolean> {
+export async function pdfMentions(bytes: Uint8Array, number: string, budget = INFLATE_BUDGET_BYTES): Promise<boolean> {
   const raw = latin1(bytes);
-  if (raw.includes(number)) return true;
+  if (mentionsToken(raw, number)) return true;
   const re = /stream\r?\n/g;
   let m: RegExpExecArray | null;
   let n = 0;
-  let total = 0;
-  while ((m = re.exec(raw)) && n < 200 && total < 30 * 1024 * 1024) {
+  let left = budget;
+  while ((m = re.exec(raw)) && n < 200 && left > 0) {
     const start = m.index + m[0].length;
     const end = raw.indexOf("endstream", start);
     if (end < 0) break;
     n += 1;
-    const inflated = await inflate(bytes.subarray(start, end));
-    if (inflated) {
-      total += inflated.byteLength;
-      if (latin1(inflated).includes(number)) return true;
-    }
+    const r = await inflate(bytes.subarray(start, end), left);
+    left -= r.spent;
+    if (r.spent && mentionsToken(latin1(r.bytes), number)) return true;
+    if (r.capped) break;
     re.lastIndex = end;
   }
   return false;

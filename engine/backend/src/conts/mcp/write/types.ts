@@ -139,4 +139,8 @@ export interface WriteAdapter<P extends WritePerson = WritePerson> {
   /** Writes the audit row in the system's own audit trail. Must not throw. */
   audit(row: WriteAuditRow): Promise<void>;
   now(): number;
+  /** Why this body may not go through a normal-tier entry (a value that reaches outside the company, money, a
+   *  supplier), or null. Normal entries run on a chat "yes", so the few fields that would make one risky are refused
+   *  here and must be done in the app. Optional: none means no extra limit. */
+  normalBodyRefusal?(entry: CatalogEntry, body: Readonly<Record<string, unknown>> | null): string | null;
 }

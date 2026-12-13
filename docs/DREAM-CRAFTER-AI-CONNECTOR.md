@@ -235,3 +235,21 @@ Tests are in `engine/backend/src/conts/mcp/*.test.ts` (light suite).
 - OAuth: exact hosts only (claude.ai, claude.com, chatgpt.com), no subdomains; loopback unchanged. The app is named by
   the return address the connection was actually authorised through (`mcp_tokens.redirect_uri`, migration 0476).
 - A credential-shaped key is refused at any depth of a write's body.
+
+## Re-review of c86e7181 (14 Dec 2026)
+
+- Normal-tier body limits (`NORMAL_BODY_LIMITS` in `normal-allow.ts`, checked before anything is stored): a service
+  case note or correction with category "customer" (it shows on the customer's tracking page) and a trade-task change
+  carrying `supplierId` are refused; the `add_service_case_note` tool no longer offers "customer". Fleet component
+  events (they carry a cost) are high. Counts: 1215 routes, 67 normal, 884 high, 264 excluded.
+- PDF copies: the upload check runs the document edit route's own permission middleware in-process (its handler never
+  runs; any refusal or error refuses); inflating streams stops at 30 MB in total (decompression bomb); the number must
+  appear as a whole token; the screen writes the number into the PDF Subject so CJK-font PDFs pass; a failed row
+  write, or a copy that lost to a newer one, deletes its own object, and the winner deletes only older objects.
+- Residual risk: someone with edit rights on a document can still upload a hand-made PDF that carries its number.
+  Mitigations: edit rights are required, every kept copy is audited with the uploader, and the connector always says
+  who printed the copy and when.
+- Mail Center reply: `POST /api/mail-center/threads/:id/reply` takes an optional `strictAfter` (boolean, default
+  false). When true, any newer message on the thread (inbound or outbound, anyone's, the caller's own included) or a
+  missing / unknown `afterMessageId` returns 409 (`newer_message`, `after_message_required`,
+  `after_message_unknown`); `force` does not override it.

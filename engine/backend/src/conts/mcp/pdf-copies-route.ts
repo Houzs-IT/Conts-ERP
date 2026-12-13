@@ -9,43 +9,82 @@
 //        in a company they hold, and (when the copy may show cost) who sees cost. Meta in x-doc-pdf-meta.
 //
 // Storage: the row in public.mcp_doc_pdf_copies (migrations-pg/0476) and the bytes in the POD_BUCKET R2 bucket under
-// doc-pdfs/<kind>/<number>/<printed at>.pdf. A new copy is written first, the row then points at it, and only then is
-// the previous object deleted: a failed upload leaves the previous copy whole. Only the latest copy is kept.
+// doc-pdfs/<kind>/<number>/<printed at>-<random>.pdf. A new copy is written first, the row then points at it, and only
+// then are older objects deleted: a failed upload leaves the previous copy whole (putCopy). Only the latest is kept.
 import { Hono, type Context } from "hono";
 import type { Env } from "../../types";
 import type { AuthUser } from "../../services/auth";
 import { isFinanceViewer, isProductCostViewer } from "../../services/pmsAccess";
 import { writeAudit } from "../../services/audit";
-import { contsPersonMay } from "./write-conts/adapter";
-import { WRITE_CATALOG } from "./write-conts/catalog.generated";
+import { gateTagOf } from "../../lib/gate-tags";
+import { middlewareCovers } from "./write-conts/generate";
 import { openForPdf, type GetDocumentDeps } from "./documents";
 import { sameCaller } from "./inprocess";
 import { acceptPdfCopy, servePdfCopy, PDF_COPY_MAX_BYTES, type PdfCopyMeta, type PdfCopyStore } from "./pdf-copies";
-import { readThrough } from "./routes";
+import { mcpApp, readThrough } from "./routes";
 import { MCP_TOKEN_PREFIX } from "./store";
 
 type HonoEnv = { Bindings: Env; Variables: { user: AuthUser; companyId?: number; allowedCompanyIds?: number[] } };
 const app = new Hono<HonoEnv>();
 
-const keyOf = (m: Pick<PdfCopyMeta, "docKind" | "docNumber" | "printedAt">): string =>
-  `doc-pdfs/${m.docKind}/${m.docNumber}/${m.printedAt.replace(/[^0-9TZ]/g, "")}.pdf`;
+/** `doc-pdfs/<kind>/<number>/<printed at, digits>-<random>.pdf`: the time part sorts, the random part keeps two
+ *  uploads in the same millisecond apart. */
+const stampOf = (printedAt: string): string => printedAt.replace(/[^0-9]/g, "").padEnd(17, "0").slice(0, 17);
+const prefixOf = (m: Pick<PdfCopyMeta, "docKind" | "docNumber">): string => `doc-pdfs/${m.docKind}/${m.docNumber}/`;
+const newKey = (m: Pick<PdfCopyMeta, "docKind" | "docNumber" | "printedAt">): string =>
+  `${prefixOf(m)}${stampOf(m.printedAt)}-${crypto.randomUUID().slice(0, 8)}.pdf`;
+const stampOfKey = (key: string): string => key.slice(key.lastIndexOf("/") + 1, key.lastIndexOf("/") + 18);
+
+export type CopyBucket = {
+  put(key: string, bytes: Uint8Array, opts?: unknown): Promise<unknown>;
+  delete(key: string): Promise<unknown>;
+  list(opts: { prefix: string }): Promise<{ objects: { key: string }[] }>;
+};
+export type CopyDb = { prepare(sql: string): { bind(...v: unknown[]): { run(): Promise<unknown>; first<T>(): Promise<T | null> } } };
+
+/**
+ * Keeps one copy, safe against a failed write and against two uploads at once (re-review of c86e7181): the object is
+ * written under its own key first; the row moves to it only if this copy is not older than the one already kept; a
+ * failed row write deletes the object just written; then whoever's key the row holds is the latest, so a copy that
+ * lost deletes its own object, and the winner deletes every OLDER object of that document (never a newer one, which
+ * may belong to an upload whose row write is still on its way). Deletes are best effort.
+ */
+export async function putCopy(bucket: CopyBucket, db: CopyDb, meta: PdfCopyMeta, bytes: Uint8Array): Promise<string> {
+  const key = newKey(meta);
+  await bucket.put(key, bytes, { httpMetadata: { contentType: "application/pdf" } });
+  try {
+    await db
+      .prepare(
+        `INSERT INTO mcp_doc_pdf_copies (doc_kind, doc_number, company_id, doc_version, printed_by, printed_by_name, printed_at, size_bytes, shows_cost, r2_key)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (doc_kind, doc_number) DO UPDATE SET company_id = excluded.company_id, doc_version = excluded.doc_version,
+           printed_by = excluded.printed_by, printed_by_name = excluded.printed_by_name, printed_at = excluded.printed_at,
+           size_bytes = excluded.size_bytes, shows_cost = excluded.shows_cost, r2_key = excluded.r2_key
+         WHERE mcp_doc_pdf_copies.printed_at <= excluded.printed_at`,
+      )
+      .bind(meta.docKind, meta.docNumber, meta.companyId, meta.docVersion, meta.printedById, meta.printedByName, meta.printedAt, meta.sizeBytes, meta.showsCost ? 1 : 0, key)
+      .run();
+  } catch (e) {
+    await bucket.delete(key).catch(() => undefined);
+    throw e;
+  }
+  const row = await db.prepare(`SELECT r2_key FROM mcp_doc_pdf_copies WHERE doc_kind = ? AND doc_number = ?`).bind(meta.docKind, meta.docNumber).first<{ r2_key: string }>().catch(() => null);
+  if (row?.r2_key !== key) {
+    // A newer copy is kept (or the row cannot be read): this object would be an orphan.
+    if (row) await bucket.delete(key).catch(() => undefined);
+    return row?.r2_key ?? key;
+  }
+  const mine = stampOfKey(key);
+  const listed = await bucket.list({ prefix: prefixOf(meta) }).catch(() => ({ objects: [] as { key: string }[] }));
+  for (const o of listed.objects) if (o.key !== key && stampOfKey(o.key) <= mine) await bucket.delete(o.key).catch(() => undefined);
+  return key;
+}
 
 export function engineStore(env: Env): PdfCopyStore {
   const rowKeys = new Map<string, string>();
   return {
     async put(meta, bytes) {
-      const before = await env.DB.prepare(`SELECT r2_key FROM mcp_doc_pdf_copies WHERE doc_kind = ? AND doc_number = ?`).bind(meta.docKind, meta.docNumber).first<{ r2_key: string }>();
-      await env.POD_BUCKET.put(keyOf(meta), bytes, { httpMetadata: { contentType: "application/pdf" } });
-      await env.DB.prepare(
-        `INSERT INTO mcp_doc_pdf_copies (doc_kind, doc_number, company_id, doc_version, printed_by, printed_by_name, printed_at, size_bytes, shows_cost, r2_key)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (doc_kind, doc_number) DO UPDATE SET company_id = excluded.company_id, doc_version = excluded.doc_version,
-           printed_by = excluded.printed_by, printed_by_name = excluded.printed_by_name, printed_at = excluded.printed_at,
-           size_bytes = excluded.size_bytes, shows_cost = excluded.shows_cost, r2_key = excluded.r2_key`,
-      )
-        .bind(meta.docKind, meta.docNumber, meta.companyId, meta.docVersion, meta.printedById, meta.printedByName, meta.printedAt, meta.sizeBytes, meta.showsCost ? 1 : 0, keyOf(meta))
-        .run();
-      if (before?.r2_key && before.r2_key !== keyOf(meta)) await env.POD_BUCKET.delete(before.r2_key).catch(() => undefined);
+      await putCopy(env.POD_BUCKET as unknown as CopyBucket, env.DB as unknown as CopyDb, meta, bytes);
     },
     async meta(docKind, docNumber) {
       const r = await env.DB.prepare(
@@ -69,7 +108,8 @@ export function engineStore(env: Env): PdfCopyStore {
       return meta;
     },
     async bytes(meta) {
-      const key = rowKeys.get(`${meta.docKind}/${meta.docNumber}`) ?? keyOf(meta);
+      const key = rowKeys.get(`${meta.docKind}/${meta.docNumber}`);
+      if (!key) return null;
       const o = await env.POD_BUCKET.get(key);
       return o ? new Uint8Array(await o.arrayBuffer()) : null;
     },
@@ -130,10 +170,41 @@ const EDIT_ROUTE: Readonly<Record<string, string>> = {
   purchase_invoice: "PATCH /api/scm/purchase-invoices/:id",
 };
 
-export function mayPrintKind(user: AuthUser, kind: string): boolean {
+type RouteRow = { method: string; path: string; handler: unknown };
+type Gate = (c: Context, next: () => Promise<void>) => Promise<unknown>;
+
+/**
+ * Whether the edit route's OWN permission middleware lets this request through (re-review of c86e7181: not the
+ * advisory catalog check). Every tagged gate that guards `METHOD path` in the assembled app (the covering `use`
+ * middleware and the route's own) runs on this request's context with a `next` that only records it was reached; the
+ * route's handler itself never runs, so nothing is written. No route, no gate, a refusal or any error: false.
+ */
+export async function routeGatesPass(c: Context, routes: readonly RouteRow[], key: string): Promise<boolean> {
+  try {
+    const [method, path] = key.split(" ");
+    const idx = routes.findIndex((r) => r.method.toUpperCase() === method && r.path === path);
+    if (idx < 0) return false;
+    const covering = routes.filter((r, i) => i < idx && r.method === "ALL" && middlewareCovers(r.path, path)).map((r) => r.handler);
+    const own = routes.filter((r) => r.method.toUpperCase() === method && r.path === path).map((r) => r.handler);
+    const gates = [...covering, ...own].filter((h) => gateTagOf(h)) as Gate[];
+    if (!gates.length) return false;
+    for (const g of gates) {
+      const seen = { reached: false };
+      await g(c, async () => {
+        seen.reached = true;
+      });
+      if (!seen.reached) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function mayPrintKind(c: Context, kind: string): Promise<boolean> {
   const key = EDIT_ROUTE[kind] as string | undefined;
-  const e = key ? WRITE_CATALOG.find((x) => `${x.method} ${x.path}` === key) : undefined;
-  return !!e && contsPersonMay(user, e.gates);
+  const app = mcpApp();
+  return !!key && !!app && routeGatesPass(c, app.routes as unknown as readonly RouteRow[], key);
 }
 
 app.post("/", async (c) => {
@@ -147,7 +218,7 @@ app.post("/", async (c) => {
   const r = await acceptPdfCopy({
     store: engineStore(c.env),
     open: opener(c),
-    mayPrint: (kind) => mayPrintKind(user, kind),
+    mayPrint: (kind) => mayPrintKind(c as unknown as Context, kind),
     number,
     bytes,
     renderedVersion: version && !Number.isNaN(Date.parse(version)) ? version.slice(0, 40) : null,

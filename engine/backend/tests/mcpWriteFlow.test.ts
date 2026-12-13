@@ -136,6 +136,13 @@ describe("switches", () => {
 });
 
 describe("normal tier", () => {
+  test("re-review of c86e7181: a body the adapter marks risky is refused on a normal entry, and nothing is stored", async () => {
+    const ad = { ...adapter(), normalBodyRefusal: (_e: CatalogEntry, b: Readonly<Record<string, unknown>> | null) => (b && b.note === "ZZTEST customer" ? "ZZTEST refused" : null) };
+    const r = await proposeChange(ad, caller(ALICE), { action_id: "zz_note_patch", target: "ZZTEST1", changes: { note: "ZZTEST customer" } });
+    expect(r.ok).toBe(false);
+    expect(String(r.value.refused)).toContain("ZZTEST refused");
+    expect((await proposeChange(ad, caller(ALICE), { action_id: "zz_note_patch", target: "ZZTEST1", changes: { note: "fine" } })).ok).toBe(true);
+  });
   test("propose writes nothing; confirm runs once; the same id again is refused", async () => {
     const ad = adapter();
     const p = await proposeChange(ad, caller(ALICE), { action_id: "zz_note_patch", target: "ZZTEST1", changes: { note: "new" } });
