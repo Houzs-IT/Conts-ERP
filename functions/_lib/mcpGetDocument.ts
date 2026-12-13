@@ -156,7 +156,7 @@ const fromRead = (r: Extract<DocRead, { ok: false }>, what: string): Refusal => 
 const filesRefused = (r: Extract<DocRead, { ok: false }>, what: string): string => (r.status === 401 || r.status === 403 ? `Your account cannot open the ${what}.` : `The ${what} could not be read: ${r.message}`);
 
 const GUEST_DOC_NOTE = 'Guest invoices and receipts come as PDF files: the issued document, as the guest gets it.';
-const guestDocPath = (id: string) => `/api/guest-documents/${enc(id)}/pdf?format=pdf`;
+const guestDocPath = (id: string) => `/api/guest-documents/${enc(id)}/pdf?format=pdf&for=connector`;
 
 /** Opens one record AS THE PERSON through the reads its ERP page makes, with the list of files that page shows. */
 export async function openRecord(deps: GetDocumentDeps, kind: string, id: string, hit: SearchHit | null): Promise<Opened | Refusal> {

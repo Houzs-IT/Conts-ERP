@@ -2,14 +2,15 @@
 -- their permissions (owner, 13 Dec 2026), through the write catalog (functions/_lib/mcpCatalog.ts): propose_change and
 -- its named wrappers store the proposal here for 10 minutes, and only confirm_action, after the person said yes, makes
 -- the ONE write through the ERP's own route as that person. A high-risk action (delete, cancel, money, access, sending
--- outside) needs a second confirm_action with a typed phrase. Every row the confirmed write leaves in the audit trail
+-- outside) is never done from the chat (security review round 2): confirm_action only sends it for the person's own
+-- approval in the ERP (System > AI Connector), where they approve or reject it within 24 hours. Every row the confirmed write leaves in the audit trail
 -- says it came through the AI Connector.
 --
 --   mcp_pending_actions.kind      widened with 'change' (a catalog proposal). 0396 had widened it for the notes.
 --   mcp_pending_actions.tier      'normal' | 'high' for a catalog proposal (null for the older named actions, which count
 --                                 as normal): the daily limits are counted per tier.
---   mcp_pending_actions.armed_at  when the first confirm_action of a high-risk proposal answered its phrase; only an
---                                 armed proposal can be claimed with the phrase.
+--   mcp_pending_actions.armed_at  when confirm_action sent a high-risk proposal for approval in the ERP (expires_at is
+--                                 then 24 hours later); only such a proposal can be approved, by the person who proposed it.
 --   mcp_pending_actions.action_id the catalog entry (functions/_lib/mcpCatalogData.ts) a 'change' proposal runs.
 --   mcp_oauth_clients.registered_ip_hash  the hashed address an AI app registered from: /register is throttled per
 --                                 address and overall (security review, 14 Dec 2026). Index on created_at for the count.

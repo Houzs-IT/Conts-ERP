@@ -42,16 +42,21 @@ const HR_PLACE = /^(\/api\/(employees|payroll|hr|users|attendance|leaves|working
 /** Phone numbers: a guest's anywhere, any phone on a guest-facing read. */
 const PHONE_KEY = /(phone|mobile|whatsapp)/i;
 
+/** A bank account number: never sent to an AI app, whoever asks (security review round 2, Conts). A record's id,
+ *  the last digits the ERP itself shows, the holder's name and flags are not numbers and stay. */
+const BANK_KEY = /^(?!.*(id|last|last_?4|tail|ready|chosen|holder|name|ready)$).*(bank_?acc(ount)?(_?(no|num(ber)?|ref))?|account_?(no|num(ber)?)|iban|acct_?(no|num(ber)?))$/i;
+export const isBankKey = (k: string) => BANK_KEY.test(k);
+
 const scalar = (v: unknown) => v !== null && v !== undefined && v !== '' && typeof v !== 'object';
 
 /** `place`: the API path read ('/api/...') or 'tool:<name>' for a tool's result. */
 export function redactForRole(v: unknown, sees: Sees, place = ''): { value: unknown; masked: Set<string> } {
   const masked = new Set<string>();
-  if (sees.money && sees.guestContact) return { value: v, masked };
   const statement = STATEMENT_PATH.test(place) || STATEMENT_TOOL.test(place);
   const hr = HR_PLACE.test(place);
   const hide = (k: string, val: unknown): boolean => {
     if (!scalar(val) || typeof val === 'boolean') return false;
+    if (BANK_KEY.test(k)) return true;
     if (!sees.money && (MONEY_KEY.test(k) || (statement && AMOUNT_KEY.test(k) && (typeof val === 'number' || /^-?\d+(\.\d+)?$/.test(String(val)))))) return true;
     if (!sees.guestContact && !hr && (ID_KEY.test(k) || PHONE_KEY.test(k))) return true;
     return false;
@@ -70,6 +75,16 @@ export function redactForRole(v: unknown, sees: Sees, place = ''): { value: unkn
     return x;
   };
   return { value: walk(v, 0), masked };
+}
+
+/* ---------- the guest document PDF the connector returns ---------- */
+
+/** The copy of an issued guest document's snapshot the AI Connector's PDF is drawn from: for someone without guest
+ *  contact visibility (seesFrom), the guest's phone and any passport / IC number masked (security review follow-up,
+ *  14 Dec 2026). The guest's own copy and the ERP's print page use the snapshot as issued. */
+export function connectorSnapshot<S extends { guest?: Record<string, unknown> }>(snap: S, sees: Sees): S {
+  if (sees.guestContact || !snap.guest || typeof snap.guest !== 'object') return snap;
+  return { ...snap, guest: redactForRole(snap.guest, { money: true, guestContact: false }, '/api/guest-documents').value as Record<string, unknown> };
 }
 
 /* ---------- faults ---------- */

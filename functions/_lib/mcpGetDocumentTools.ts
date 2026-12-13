@@ -47,7 +47,10 @@ export const GET_DOCUMENT_TOOLS = [
 async function fetchFileAs(c: ToolCtx, rawPath: string): Promise<FetchedFile> {
   const d = classifyPath(rawPath);
   if (!d.ok) return { status: 400, contentType: '', body: new Uint8Array() };
-  const res = await dispatchGet(new Request(c.origin + d.path, {
+  // classifyPath checks the path alone; the query (e.g. ?format=pdf&for=connector) goes along unchanged.
+  const qi = rawPath.indexOf('?');
+  const query = qi >= 0 ? `?${new URLSearchParams(rawPath.slice(qi + 1).split('#')[0])}` : '';
+  const res = await dispatchGet(new Request(c.origin + d.path + query, {
     method: 'GET',
     headers: { authorization: `Bearer ${c.token}`, [MCP_INNER_HEADER]: mcpInnerSecret(), accept: '*/*', 'user-agent': 'Conts AI Connector' },
   }), c.env, c.waitUntil);

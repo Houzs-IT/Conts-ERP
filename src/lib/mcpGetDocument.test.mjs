@@ -50,7 +50,7 @@ function erp(deny = []) {
     '/api/documents/d3/download': { status: 200, contentType: 'video/mp4', body: new Uint8Array(16 * 1024 * 1024) },
     '/api/documents/d4/download': { status: 404, contentType: 'application/json', body: new Uint8Array() },
     '/api/documents/d5/download': { status: 200, contentType: 'application/pdf', body: PDF },
-    '/api/guest-documents/gd1/pdf?format=pdf': { status: 200, contentType: 'application/pdf', body: PDF },
+    '/api/guest-documents/gd1/pdf?format=pdf&for=connector': { status: 200, contentType: 'application/pdf', body: PDF },
   };
   const deps = {
     origin: O,

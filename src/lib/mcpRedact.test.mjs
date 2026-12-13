@@ -80,3 +80,28 @@ test('a 5xx is told in plain words, never the server\'s own message', () => {
   } finally { console.error = orig; }
   assert.match(errors.join('\n'), /relation .*x.* does not exist/, 'the detail is logged server-side');
 });
+
+test('guest document PDF for the connector: phone and ID masked without guest contact, the issued snapshot untouched', () => {
+  const snap = { docNo: 'ZZTEST-INV-1', guest: { name: 'ZZTEST Guest', email: 'zztest@example.test', phone: '+60 12-000 0000', idNumber: 'ZZTEST-IC' }, total: 100 };
+  const masked = R.connectorSnapshot(snap, { money: true, guestContact: false });
+  assert.deepEqual(masked.guest, { name: 'ZZTEST Guest', email: 'zztest@example.test', phone: R.MASKED, idNumber: R.MASKED });
+  assert.equal(snap.guest.phone, '+60 12-000 0000', 'the issued snapshot is not changed');
+  assert.equal(R.connectorSnapshot(snap, { money: true, guestContact: true }), snap);
+});
+
+test('round 2, Conts: a bank account number never reaches the AI app, whatever the role', () => {
+  const ALL = { money: true, guestContact: true };
+  const row = {
+    owner: { displayName: 'ZZTEST Owner', bankName: 'ZZTEST Bank', accountHolder: 'ZZTEST Owner', bankAccount: '0000111122223333', bank_account_number: '0000111122223333',
+      accountNumber: '0000111122223333', iban: 'ZZ00TEST', bankAccountRef: '9999', bank_account_id: 'ba1', bank_account_last: '3333', bankAccountsReady: true },
+  };
+  for (const sees of [ALL, R.SEES_NOTHING]) {
+    const { value, masked } = R.redactForRole(row, sees, '/api/owners');
+    const o = value.owner;
+    for (const k of ['bankAccount', 'bank_account_number', 'accountNumber', 'iban', 'bankAccountRef']) { assert.equal(o[k], R.MASKED, k); assert.ok(masked.has(k), k); }
+    assert.equal(JSON.stringify(value).includes('0000111122223333'), false);
+    assert.deepEqual([o.bankName, o.bank_account_id, o.bank_account_last, o.bankAccountsReady], ['ZZTEST Bank', 'ba1', '3333', true], 'the bank, the id, the last digits and flags stay');
+  }
+  const out = R.finishResult('erp_get', { content: [{ type: 'text', text: JSON.stringify({ data: [{ accountNumber: '0000111122223333' }] }) }] }, ALL);
+  assert.equal(out.content[0].text.includes('0000111122223333'), false);
+});

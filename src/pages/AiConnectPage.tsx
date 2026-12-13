@@ -3,7 +3,7 @@ import { Button } from '../components/Button';
 import Icon from '../components/Icon';
 import { api, errorMessage } from '../lib/api';
 
-interface Consent { app: string; verified?: boolean; clientName: string; redirectHost: string; user: { name: string; email: string }; allowed: boolean }
+interface Consent { app: string; verified?: boolean; local?: boolean; actions?: boolean; clientName: string; redirectHost: string; user: { name: string; email: string }; allowed: boolean }
 
 /**
  * /ai-connect?request=... : the "Allow?" screen Claude or ChatGPT sends a person to when they add the Conts ERP AI
@@ -80,16 +80,20 @@ export default function AiConnectPage() {
 
         {data?.allowed && (
           <>
-            <h1 className="m-0 text-[18px] font-semibold text-ink">{data.app} wants to read The Conts ERP as you</h1>
+            <h1 className="m-0 text-[18px] font-semibold text-ink">{data.app} wants to {data.actions ? 'use' : 'read'} The Conts ERP as you</h1>
             <p className="m-0 text-copy text-muted-ink">Signed in as <b className="text-ink">{data.user.name}</b></p>
             {/* Security review (14 Dec 2026): the name an app registers with is its own claim, never shown as trusted. */}
             <p className="m-0 text-meta text-muted-ink">Name the app gave itself (not verified): {data.clientName}</p>
             {data.verified === false && (
-              <p className="m-0 rounded-control bg-danger-bg text-copy text-ink p-3">This is not Claude or ChatGPT. Do not allow it unless IT told you to; press Cancel.</p>
+              <p className="m-0 rounded-control bg-danger-bg text-copy text-ink p-3">{data.local
+                ? 'This is an app on your own computer (for example Claude Code), not Claude or ChatGPT on the web, and it is not verified. Allow it only if you started it yourself just now; otherwise press Cancel.'
+                : 'This is not Claude or ChatGPT. Do not allow it unless IT told you to; press Cancel.'}</p>
             )}
             <ul className="m-0 p-0 list-none flex flex-col gap-3 text-copy text-muted-ink">
-              {point('Check', 'Read only.', 'It can look things up. It cannot create, change or delete anything.')}
-              {point('Check', 'Only what you can see.', 'The same screens and figures your own login shows you, nothing more.')}
+              {point('Check', 'Only what you can see.', 'It looks things up with your own permissions: the same screens and figures your own login shows you, nothing more.')}
+              {data.actions
+                ? point('Check', 'Changes only when you confirm.', 'It can propose changes your own account may make, only in what management switched on. Nothing changes until you confirm each one in the chat. A high-risk change (delete, cancel, money, sending outside) is never done from the chat: you approve it yourself in the ERP, on System > AI Connector, within 24 hours. User accounts, access, security settings and bank accounts are never changed by an AI app.')
+                : point('Check', 'Look-ups only for now.', 'It cannot change anything. If management switches AI actions on, it can propose changes: each one runs only after you confirm it in the chat, and a high-risk one only after you approve it yourself in the ERP.')}
               {point('Check', 'Recorded.', 'Management can see what was looked up and when, and can disconnect it.')}
               {point('Info', 'Sent to the AI app.', `What it reads is sent to ${data.app} to answer you. Stop any time on System > AI Connector.`)}
             </ul>

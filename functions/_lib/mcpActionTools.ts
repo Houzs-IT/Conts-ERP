@@ -241,6 +241,7 @@ export function changeDeps(c: ToolCtx): ChangeDeps {
       return { status: res.status, body: await res.json().catch(() => null) };
     },
     audit: row => audit(c.env, { actorId: uid, actorLabel: c.id.user.fullName, ...row, source: 'ai_connector' }),
+    origin: c.origin,
   };
 }
 
@@ -256,9 +257,9 @@ async function confirmTool(c: ToolCtx, args: Record<string, unknown>): Promise<O
   const cid = String(args.confirmationId ?? '').trim();
   const target = `confirm ${cid.slice(0, 40)}`;
   if (!validConfirmationId(cid)) return refuse('Give the confirmationId a propose_ tool returned.', 400, target, 'invalid');
-  // A catalog change (mcpChange.ts): its switches, tier, phrase and fence. Null: a named action.
+  // A catalog change (mcpChange.ts): its switches, tier and fence; a high-risk one only goes for approval in the ERP. Null: a named action.
   if (await mcpActionsReady(c.env)) {
-    const ch = await confirmChange(changeDeps(c), cid, args.second_confirmation);
+    const ch = await confirmChange(changeDeps(c), cid);
     if (ch) return changeOutcome(ch);
   }
   // A write action (round 4b): its own path, switches and fence (mcpWrite.ts). Null: a meeting or an email.
@@ -271,6 +272,7 @@ async function confirmTool(c: ToolCtx, args: Record<string, unknown>): Promise<O
   const limit = dailyLimitRefusal('normal', await confirmedInLastDay(c.env, c.id.user.id));
   if (limit) return refuse(limit, 429, target, 'daily limit');
   const row = await consumePendingAction(c.env, cid, c.id.tokenId, c.id.user.id);
+  if (row === 'limit') return refuse(dailyLimitRefusal('normal', { normal: Infinity, high: Infinity }) ?? 'Daily limit reached.', 429, target, 'daily limit');
   if (!row) return refuse('That confirmation is not open: it was already used or cancelled, lapsed after 10 minutes, or belongs to another connection. Propose it again.', 404, target, 'not open');
   const first = row.summary.split('\n')[0].slice(0, 120);
   const t = `confirm ${row.kind}: ${row.kind === 'email' ? targetOfEmail(row.payload as EmailPayload) : first}`;
@@ -436,7 +438,7 @@ async function getPdfTool(c: ToolCtx, args: Record<string, unknown>): Promise<Ou
   } else if (type === 'guest_document' || type === 'invoice' || type === 'receipt') {
     // The issued guest invoice or receipt as a real PDF, drawn from the same frozen snapshot as the print page the
     // guest gets (guestDocumentPdfFile.ts), read as the person.
-    got = await printPage(c, `/api/guest-documents/${enc(rid)}/pdf?format=pdf`, `Guest document ${rid}`, 'invoice or receipt');
+    got = await printPage(c, `/api/guest-documents/${enc(rid)}/pdf?format=pdf&for=connector`, `Guest document ${rid}`, 'invoice or receipt');
     if (!got.ok && (got.status === 401 || got.status === 403)) got = { ...got, message: 'Not available to your role: guest invoices and receipts are for people with Finance access.' };
     kind = 'guest-document';
   } else {
@@ -511,10 +513,10 @@ export const ACTION_TOOLS = [
   },
   {
     name: 'confirm_action', title: 'Do a confirmed action',
-    description: 'Do what a propose_ tool prepared (book the meeting, send the email or the Mail Center reply, add the note, make the change). ONLY call this after the person has seen the summary and explicitly said yes in this conversation. Works once; lapses 10 minutes after the proposal. A high-risk change: the first call does nothing and answers a phrase; ask the person to type it, then call again with second_confirmation set to what they typed.',
+    description: 'Do what a propose_ tool prepared (book the meeting, send the email or the Mail Center reply, add the note, make the change). ONLY call this after the person has seen the summary and explicitly said yes in this conversation. Works once; lapses 10 minutes after the proposal. A high-risk change is never done from the chat: confirm_action only sends it to the person for approval in the ERP (System > AI Connector, "AI actions waiting for your approval"), where they click Approve within 24 hours.',
     inputSchema: {
       type: 'object',
-      properties: { confirmationId: { type: 'string' }, second_confirmation: { type: 'string', description: 'High-risk changes only: the phrase the first confirm_action answered, as the person typed it.' } },
+      properties: { confirmationId: { type: 'string' } },
       required: ['confirmationId'], additionalProperties: false,
     },
     // It may delete, cancel, move money or send outside the company (whatever was confirmed).

@@ -211,7 +211,8 @@ export interface WriteDeps {
   switches: () => Promise<Record<WriteAction, boolean>>;
   createPending: (kind: WriteKind, payload: unknown, summary: string) => Promise<{ id: string; expiresAt: string }>;
   peekPending: (id: string) => Promise<ActionKind | null>;
-  consumePending: (id: string) => Promise<PendingRow | null>;
+  /** Claims it once, the daily limit in the same SQL step: the row, 'limit', or null. */
+  consumePending: (id: string) => Promise<PendingRow | 'limit' | null>;
   finishPending: (id: string, outcome: 'done' | 'failed', result: string) => Promise<void>;
   /** Confirmed actions of this person in 24 hours, normal and high apart (mcpCatalog.ts DAILY_LIMITS). */
   confirmedToday: () => Promise<{ normal: number; high: number }>;
@@ -341,6 +342,7 @@ export async function confirmWrite(d: WriteDeps, rawId: string): Promise<WriteOu
   const limit = dailyLimitRefusal('normal', await d.confirmedToday());
   if (limit) return { ok: false, status: 429, target, message: limit };
   const row = await d.consumePending(cid);
+  if (row === 'limit') return { ok: false, status: 429, target, message: dailyLimitRefusal('normal', { normal: Infinity, high: Infinity }) ?? 'Daily limit reached.' };
   if (!row || !isWriteKind(row.kind)) return { ok: false, status: 404, target, message: 'That confirmation is not open: it was already used or cancelled, lapsed after 10 minutes, or belongs to another connection. Propose it again.' };
   const kind = row.kind;
   const p = obj(row.payload);

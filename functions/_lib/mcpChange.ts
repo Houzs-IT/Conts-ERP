@@ -8,9 +8,11 @@
  *                    another company, or one their role cannot open, is refused here) and stores the proposal for
  *                    10 minutes: field by field "before -> after" (a new record: before none; a delete: after deleted),
  *                    the tier, a confirmationId. It writes no business data.
- *   confirm_action   the switches and the daily limit again; a high-risk proposal: the first call writes nothing and
- *                    answers the phrase to type ("CANCEL RESERVATION HMC5W8RENK"), only a second call with it runs.
- *                    Then the proposal is claimed once, the record read again (changed since: refused, propose again),
+ *   confirm_action   the switches and the daily limit again. A high-risk proposal is NEVER done from the chat (security
+ *                    review round 2, 14 Dec 2026): confirm_action only sends it for approval (24 hours) and says where;
+ *                    the person approves or rejects it in the ERP, signed in as themselves (approveChange below, from
+ *                    api/ai-connector/approvals). No code or phrase reaches the AI app. A normal one (or an approved
+ *                    high-risk one) is claimed once, with the daily limit in the same SQL step, the record read again (changed since: refused, propose again),
  *                    and ONE in-process call made through the ERP's own route as the person (its permission and
  *                    company checks run again, and the session middleware admits only this entry: mcpActions.ts
  *                    connectorDecision). The audit trail gets a row with before, after, the confirmationId and the
@@ -21,8 +23,8 @@
  */
 import { serverFault } from './mcpRedact';
 import {
-  CATALOG, MODULE_LABELS, WRITE_MODULES, bodyAllowed, catalogEntry, confirmPhrase, dailyLimitRefusal, fillPath, isWriteModule,
-  paramNames, samePhrase, switchRefusal, tierFor, type CatalogEntry, type Tier,
+  CATALOG, MODULE_LABELS, WRITE_MODULES, bodyAllowed, catalogEntry, dailyLimitRefusal, fillPath, isWriteModule,
+  paramNames, switchRefusal, tierFor, valueRefusal, type CatalogEntry, type Tier,
 } from './mcpCatalog';
 
 type Obj = Record<string, unknown>;
@@ -33,7 +35,10 @@ const cut = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` 
 export const NOT_SET_UP = 'AI write actions are not set up on this system yet (its database update, migration 0475, has not been applied).';
 const NOT_OPEN = 'That confirmation is not open: it was already used or cancelled, lapsed after 10 minutes, or belongs to another connection. Propose it again.';
 const CONFIRM_NOTE = 'Show this summary to the person word for word and ask them to confirm. Only call confirm_action after they explicitly say yes. It lapses in 10 minutes.';
-const HIGH_NOTE = 'High risk: confirm_action will first answer a phrase the person must type back; only a second confirm_action with that phrase does it.';
+const HIGH_NOTE = 'High risk: this is never done from the chat. After the person says yes, confirm_action sends it to them for approval in the ERP (System > AI Connector, "AI actions waiting for your approval", or the link given), where they click Approve within 24 hours.';
+/** Where a high-risk action is approved (the ERP page; its own section of System > AI Connector). */
+export const APPROVAL_PAGE = '/system/ai-connector?approvals=1';
+const approveText = (origin: string, expiresAt: string) => `Nothing was done from the chat: this is a high-risk action. It now waits for the person's own approval in the ERP. Ask them to open The Conts ERP > System > AI Connector > "AI actions waiting for your approval" (${origin}${APPROVAL_PAGE}) and click Approve, or Reject. It expires at ${expiresAt} if not approved.`;
 
 export type ReadResult = { ok: true; status: number; value: unknown } | { ok: false; status: number; message: string };
 export interface ChangeSwitches { main: boolean; modules: Record<string, boolean>; high: boolean }
@@ -49,8 +54,12 @@ export interface ChangeDeps {
   createPending: (p: { tier: 'normal' | 'high'; actionId: string; payload: ChangePayload; summary: string }) => Promise<{ id: string; expiresAt: string }>;
   /** A proposal this connection may still confirm (claims nothing), with its stored payload. */
   peekPending: (id: string) => Promise<{ kind: string; tier: 'normal' | 'high' | null; armed: boolean; actionId: string | null; payload: unknown } | null>;
-  arm: (id: string) => Promise<boolean>;
-  consumePending: (id: string) => Promise<{ id: string; kind: string; payload: unknown; summary: string } | null>;
+  /** Sends a high-risk proposal for approval in the ERP (once): its new expiry, or null when it is not open. */
+  arm: (id: string) => Promise<string | null>;
+  /** Claims a normal proposal once, the daily limit checked in the same SQL step: the row, 'limit', or null. */
+  consumePending: (id: string) => Promise<{ id: string; kind: string; payload: unknown; summary: string } | 'limit' | null>;
+  /** The ERP's address, for the approval link. */
+  origin?: string;
   finishPending: (id: string, outcome: 'done' | 'failed', result: string) => Promise<void>;
   confirmedToday: () => Promise<{ normal: number; high: number }>;
   /** THE one write: a single-use permit for this catalog entry, method, address and body, then the in-process call. */
@@ -60,7 +69,7 @@ export interface ChangeDeps {
 
 /** What a 'change' proposal stores: everything confirm_action needs, nothing read again from the AI app. */
 export interface ChangePayload {
-  entryId: string; method: string; path: string; body?: unknown; tier: 'normal' | 'high'; phrase: string;
+  entryId: string; method: string; path: string; body?: unknown; tier: 'normal' | 'high';
   readPath: string | null; readQuery: Record<string, string>; pickId: string | null;
   /** The fields the stale check compares (the changed ones, plus a record's updatedAt / state where it has them). */
   watch: Obj | null; before: Obj | null; label: string;
@@ -124,7 +133,7 @@ export function readPlan(e: CatalogEntry, params: Record<string, string>): { pat
   return { path, query, pickId };
 }
 
-async function readRecord(d: ChangeDeps, plan: { path: string; query: Record<string, string>; pickId: string | null }): Promise<{ ok: true; rec: Obj | null } | { ok: false; status: number; message: string }> {
+async function readRecord(d: Pick<ChangeDeps, 'read'>, plan: { path: string; query: Record<string, string>; pickId: string | null }): Promise<{ ok: true; rec: Obj | null } | { ok: false; status: number; message: string }> {
   const r = await d.read(plan.path, Object.keys(plan.query).length ? plan.query : undefined);
   if (!r.ok) return r;
   if (plan.pickId === null) return { ok: true, rec: recordOf(r.value) };
@@ -133,9 +142,10 @@ async function readRecord(d: ChangeDeps, plan: { path: string; query: Record<str
 
 /* ---------- the summary ---------- */
 
-const show = (v: unknown) => (v === undefined ? '(not shown)' : v === null || v === '' ? '(empty)' : cut(typeof v === 'string' ? v : JSON.stringify(v), 200));
+/** Every value in full (security review round 2, item B): a value too large to show is refused at proposal instead. */
+const show = (v: unknown) => (v === undefined ? '(not shown)' : v === null || v === '' ? '(empty)' : typeof v === 'string' ? v : JSON.stringify(v));
 
-export function changeSummary(e: CatalogEntry, x: { path: string; body: unknown; before: Obj | null; label: string; tier: Tier; phrase?: string }): string {
+export function changeSummary(e: CatalogEntry, x: { path: string; body: unknown; before: Obj | null; label: string; tier: Tier }): string {
   const lines = [`${e.summary}: ${x.label}`, `Action: ${e.id} (${e.method} ${x.path})`];
   if (e.method === 'DELETE') lines.push(`${x.label}: will be deleted`);
   else if (Array.isArray(x.body)) lines.push(`New list (${x.body.length} item${x.body.length === 1 ? '' : 's'}): ${show(x.body)}`);
@@ -213,6 +223,8 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
     return no(400, target0, `Not allowed: this action takes only these fields: ${allowed}.`);
   }
   if (e.method === 'PATCH' && isObj(changes) && !Object.keys(changes).length) return no(400, target0, 'Name at least one field to change.');
+  const big = valueRefusal(changes);
+  if (big) return no(400, target0, `Not proposed: ${big}`);
 
   const params = targetParams(e, args.target);
   if (!params) return no(400, target0, `Give target as {${paramNames(e.path).join(', ')}}.`);
@@ -240,18 +252,22 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
     if (!before && plan.pickId === null) return no(404, target, 'That record was not found, or your account cannot see it.');
   }
   const keys = isObj(changes) ? Object.keys(changes) : [];
+  const bigBefore = before ? valueRefusal(Object.fromEntries(keys.map(k => [k, fieldOf(before!, k)]))) : null;
+  if (bigBefore) return no(400, target, `Not proposed: the current ${bigBefore}`);
   const fallbackLabel = Object.values(params).join(' / ') || 'new record';
   const label = labelOf(before, fallbackLabel);
-  const phrase = tier === 'high' ? confirmPhrase(e, label, changes as Obj | unknown[]) : '';
   const summary = changeSummary(e, { path, body: changes, before, label, tier: tier as 'normal' | 'high' });
   const sendBody = e.method === 'DELETE' && isObj(changes) && !Object.keys(changes).length ? undefined : changes;
   const payload: ChangePayload = {
-    entryId: e.id, method: e.method, path, body: sendBody, tier: tier as 'normal' | 'high', phrase,
+    entryId: e.id, method: e.method, path, body: sendBody, tier: tier as 'normal' | 'high',
     readPath: plan?.path ?? null, readQuery: plan?.query ?? {}, pickId: plan?.pickId ?? null,
     watch: before ? watchOf(before, keys) : null, before: before ? Object.fromEntries(keys.map(k => [k, fieldOf(before!, k) ?? null])) : null, label,
     entityId: Object.values(params).pop() ?? null,
   };
   const row = await d.createPending({ tier: tier as 'normal' | 'high', actionId: e.id, payload, summary });
+  // A high-risk proposal is in the audit trail from the start: proposed (here), sent for approval, approved or
+  // rejected in the ERP, and the write itself (security review round 2, item A).
+  if (tier === 'high') await d.audit({ action: 'ai_connector.proposed', entityTable: e.path.split('/')[2] ?? e.module, entityId: payload.entityId ?? '-', before: payload.before, after: { confirmationId: row.id, actionId: e.id, tier, label, changes: sendBody ?? null, via: 'ai_connector' } });
   return {
     ok: true, status: 200, target,
     body: { confirmationId: row.id, tier, summary, expiresAt: row.expiresAt, instruction: tier === 'high' ? `${CONFIRM_NOTE} ${HIGH_NOTE}` : CONFIRM_NOTE },
@@ -274,7 +290,7 @@ const createdId = (b: unknown): string => {
 };
 
 /** Null when the confirmation is not a catalog 'change' (the named actions go their own way). */
-export async function confirmChange(d: ChangeDeps, cid: string, secondConfirmation: unknown): Promise<ChangeOutcome | null> {
+export async function confirmChange(d: ChangeDeps, cid: string): Promise<ChangeOutcome | null> {
   if (!(await d.ready())) return null;
   const peek = await d.peekPending(cid);
   if (!peek || peek.kind !== 'change') return null;
@@ -284,26 +300,21 @@ export async function confirmChange(d: ChangeDeps, cid: string, secondConfirmati
   if (!e || e.tier === 'excluded') return no(403, target, 'That action is not available through the AI Connector any more.');
   const off = switchRefusal(e, tier, await d.switches());
   if (off) return no(403, target, off);
+
+  if (tier === 'high') {
+    // Never done from the chat: sent once for the person's own approval in the ERP. Nothing else, and no secret back.
+    if (peek.armed) return no(409, target, 'This high-risk action already waits for approval in the ERP. Nothing more can be done from the chat: the person approves or rejects it on System > AI Connector, "AI actions waiting for your approval".');
+    const expiresAt = await d.arm(cid);
+    if (!expiresAt) return no(404, target, NOT_OPEN);
+    const p = peek.payload as Partial<ChangePayload> | null;
+    await d.audit({ action: 'ai_connector.sent_for_approval', entityTable: e.path.split('/')[2] ?? e.module, entityId: str(p?.entityId) || '-', before: null, after: { confirmationId: cid, actionId: e.id, tier, label: str(p?.label), expiresAt, via: 'ai_connector' } });
+    return { ok: true, status: 202, target: `sent for approval ${target}`, body: { done: false, awaitingApproval: true, expiresAt, message: approveText(d.origin ?? '', expiresAt) } };
+  }
+
   const limit = dailyLimitRefusal(tier, await d.confirmedToday());
   if (limit) return no(429, target, limit);
-
-  const phrase = str((peek.payload as Partial<ChangePayload> | null)?.phrase);
-  if (tier === 'high' && !peek.armed) {
-    // The first confirm of a high-risk action writes nothing: it answers the phrase the person must type back.
-    if (!phrase || !(await d.arm(cid))) return no(404, target, NOT_OPEN);
-    return {
-      ok: true, status: 200, target: `arm ${target}`,
-      body: {
-        done: false, needsSecondConfirmation: true, phrase,
-        message: `Nothing was done yet: this is a high-risk action. Ask the person to type this phrase exactly: ${phrase}. Then call confirm_action again with the same confirmationId and second_confirmation set to what they typed. It still lapses 10 minutes after it was proposed.`,
-      },
-    };
-  }
-  if (tier === 'high' && !samePhrase(secondConfirmation, phrase)) {
-    return no(400, target, `Not done: second_confirmation must be the phrase "${phrase}" exactly as the person typed it. Nothing was changed.`);
-  }
-
   const row = await d.consumePending(cid);
+  if (row === 'limit') return no(429, target, dailyLimitRefusal(tier, { normal: Infinity, high: Infinity }) ?? 'Daily limit reached.');
   if (!row || row.kind !== 'change') return no(404, target, NOT_OPEN);
   const p = row.payload as ChangePayload;
   let outcome: ChangeOutcome;
@@ -317,7 +328,60 @@ export async function confirmChange(d: ChangeDeps, cid: string, secondConfirmati
   return outcome;
 }
 
-async function runChange(d: ChangeDeps, e: CatalogEntry, cid: string, p: ChangePayload, target: string): Promise<ChangeOutcome> {
+/* ---------- a high-risk action, approved or rejected in the ERP (api/ai-connector/approvals) ---------- */
+
+/** What the approval page and its buttons need: the person's own session in the ERP, never the connector's token. */
+export interface ApprovalDeps {
+  switches: () => Promise<ChangeSwitches>;
+  /** A GET as the signed-in person, through the ERP's own route. */
+  read: ChangeDeps['read'];
+  /** The one write as the signed-in person, through the ERP's own route. */
+  write: ChangeDeps['write'];
+  audit: ChangeDeps['audit'];
+  /** Claims the proposal once if it is the person's own, sent for approval, not expired, with the high daily limit in
+   *  the same SQL step: the row, 'limit', or null. */
+  claim: (id: string) => Promise<{ id: string; kind: string; payload: unknown; summary: string; actionId: string | null } | 'limit' | null>;
+  /** Rejects it once (the person's own, waiting): whether it was. */
+  reject: (id: string) => Promise<boolean>;
+  finishPending: ChangeDeps['finishPending'];
+}
+
+const NOT_WAITING = 'That action is not waiting for your approval: it was approved or rejected already, it expired, or it is not yours.';
+
+export async function approveChange(d: ApprovalDeps, id: string): Promise<ChangeOutcome> {
+  const target = `approve ${id.slice(0, 40)}`;
+  const row = await d.claim(id);
+  if (row === 'limit') return no(429, target, dailyLimitRefusal('high', { normal: Infinity, high: Infinity }) ?? 'Daily limit reached.');
+  if (!row || row.kind !== 'change') return no(404, target, NOT_WAITING);
+  const e = catalogEntry(row.actionId ?? '');
+  const p = row.payload as ChangePayload;
+  let outcome: ChangeOutcome;
+  if (!e || e.tier === 'excluded') outcome = no(403, target, 'That action is not available through the AI Connector any more. Nothing was changed.');
+  else {
+    const off = switchRefusal(e, 'high', await d.switches());
+    if (off) outcome = no(403, target, `${off} Nothing was changed.`);
+    else {
+      try {
+        outcome = await runChange(d, e, row.id, p, target);
+      } catch (err) {
+        console.error('AI Connector approved change failed', e.id, err);
+        outcome = no(500, target, 'Something went wrong on the ERP side; it is not known whether it was done. Check the record before trying again.');
+      }
+    }
+  }
+  await d.audit({ action: 'ai_connector.approved', entityTable: e?.path.split('/')[2] ?? 'mcp_pending_actions', entityId: p?.entityId ?? '-', before: null, after: { confirmationId: row.id, actionId: e?.id ?? null, label: p?.label ?? '', result: outcome.ok ? 'done' : str(outcome.message) } });
+  await d.finishPending(row.id, outcome.ok ? 'done' : 'failed', outcome.ok ? str(outcome.body?.message) : str(outcome.message));
+  return outcome;
+}
+
+export async function rejectChange(d: ApprovalDeps, id: string): Promise<ChangeOutcome> {
+  const target = `reject ${id.slice(0, 40)}`;
+  if (!(await d.reject(id))) return no(404, target, NOT_WAITING);
+  await d.audit({ action: 'ai_connector.rejected', entityTable: 'mcp_pending_actions', entityId: id, before: null, after: { confirmationId: id, result: 'rejected in the ERP' } });
+  return { ok: true, status: 200, target, body: { done: false, message: 'Rejected. Nothing was changed.' } };
+}
+
+async function runChange(d: Pick<ChangeDeps, 'read' | 'write' | 'audit'>, e: CatalogEntry, cid: string, p: ChangePayload, target: string): Promise<ChangeOutcome> {
   // Stale: the record changed since the proposal (or is gone) -> refused, nothing written.
   if (p.readPath && p.watch) {
     const now = await readRecord(d, { path: p.readPath, query: p.readQuery, pickId: p.pickId });
@@ -368,7 +432,7 @@ const S = (description: string, extra: Partial<Prop> = {}): Prop => ({ type: 'st
 export const NAMED: readonly NamedWrapper[] = [
   {
     name: 'propose_reservation_status', entry: 'reservation_status', title: 'Propose a reservation status change (needs confirmation)',
-    description: 'Check a guest in or out, mark a no-show, cancel, or reinstate a reservation. Cancelling and no-show are high risk (a typed second confirmation).',
+    description: 'Check a guest in or out, mark a no-show, cancel, or reinstate a reservation. Cancelling and no-show are high risk: never done from the chat, the person approves them in the ERP.',
     args: { reservation_id: { ...S('The reservation id (from search or fetch).'), target: 'id' }, state: { ...S('The new status, as the ERP names it (checked_in, checked_out, cancelled, no_show, confirmed).') }, reason: S('Why (required by the ERP for a cancellation).') },
     required: ['reservation_id', 'state'],
   },
@@ -448,13 +512,13 @@ export const NAMED: readonly NamedWrapper[] = [
     required: ['leave_id', 'decision'],
   },
   {
-    name: 'propose_guest_message', entry: 'messages_create', title: 'Propose a message to a guest (needs a typed second confirmation)',
+    name: 'propose_guest_message', entry: 'messages_create', title: 'Propose a message to a guest (approved by the person in the ERP)',
     description: 'Send a message to a guest (it leaves the company: high risk). Name the conversation by reservationId or threadId.',
     args: { reservationId: S('The reservation id.'), threadId: S('An existing thread id.'), body: S('The message, plain text.') },
     required: ['body'], external: true,
   },
   {
-    name: 'propose_review_reply', entry: 'reviews_reply', title: 'Propose a public reply to a guest review (needs a typed second confirmation)',
+    name: 'propose_review_reply', entry: 'reviews_reply', title: 'Propose a public reply to a guest review (approved by the person in the ERP)',
     description: 'Reply to a guest review; it is posted on the channel (Airbnb, Booking.com) too: high risk.',
     args: { review_id: { ...S('The review id.'), target: 'id' }, body: S('The reply.') },
     required: ['review_id', 'body'], external: true,

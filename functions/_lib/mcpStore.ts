@@ -10,10 +10,10 @@
  * Migrations are applied by hand here (Apply migrations to production), so until 0378 is in, mcpReady() is false and
  * every connector endpoint says so instead of failing; nothing else in the app reads these tables.
  */
-import { type Env, all, one, run, nowIso } from './db';
+import { type Env, all, one, run, nowIso, transaction } from './db';
 import { hasColumn } from './auth';
 import { ACTIONS_SETTING_KEY, ACTION_KINDS, ACTION_TTL_MS, PENDING_SQL, type ActionKind } from './mcpActions';
-import { HIGH_SWITCH_KEY, SWITCH_KEYS, WRITE_MODULES, moduleSwitchKey, type WriteModule } from './mcpCatalog';
+import { APPROVAL_TTL_MS, DAILY_LIMITS, HIGH_SWITCH_KEY, SWITCH_KEYS, WRITE_MODULES, moduleSwitchKey, type WriteModule } from './mcpCatalog';
 import { WRITE_ACTIONS, writeSettingKey, type WriteAction } from './mcpWrite';
 import { RATE_COUNT_SQL, RATE_SQL } from './mcpMore';
 
@@ -303,9 +303,13 @@ const pendingOf = (r: PendingRow): PendingAction => {
 
 /** Single use: the UPDATE claims the proposal for this token and person, while it has not lapsed and was never used.
  *  A second confirm, another person's or another connection's id, or a lapsed one finds nothing. */
-export async function consumePendingAction(env: Env, id: string, tokenId: string, userId: string): Promise<PendingAction | null> {
-  const r = await one<PendingRow>(env, PENDING_SQL.consume, nowIso(), id, tokenId, userId, nowIso());
-  return r ? pendingOf(r) : null;
+export async function consumePendingAction(env: Env, id: string, tokenId: string, userId: string): Promise<PendingAction | 'limit' | null> {
+  // The day's limit in the claim itself, one person at a time (security review round 2, item C).
+  const since = new Date(Date.now() - 24 * 3600_000).toISOString();
+  const sql = (await changeReady(env)) ? PENDING_SQL.consumeLimitedTiers : PENDING_SQL.consumeLimited;
+  const r = await claimLocked(env, userId, sql, [nowIso(), id, tokenId, userId, nowIso(), userId, since, DAILY_LIMITS.normal]);
+  if (r) return pendingOf(r);
+  return (await confirmedInLastDay(env, userId)).normal >= DAILY_LIMITS.normal ? 'limit' : null;
 }
 
 /** Marks a proposal cancelled (unused only). Returns whether one was. */
@@ -333,7 +337,7 @@ export async function confirmedInLastDay(env: Env, userId: string): Promise<{ no
 
 /* ---------- the write catalog (migration 0475; functions/_lib/mcpCatalog.ts, mcpChange.ts) ---------- */
 
-/** Whether migration 0475 added the tier, phrase and catalog columns (and the 'change' kind with them). */
+/** Whether migration 0475 added the tier, approval and catalog columns (and the 'change' kind with them). */
 export const changeReady = (env: Env) => hasColumn(env, 'mcp_pending_actions', 'armed_at');
 
 /** The catalog switches: one per module and the high-risk one (settings mcp.write.*, '1' = on). Off unless management
@@ -351,7 +355,7 @@ export async function setSetting01(env: Env, key: string, on: boolean): Promise<
 
 export interface PendingPeek { kind: ActionKind; tier: 'normal' | 'high' | null; armed: boolean; actionId: string | null; payload: unknown }
 
-/** A proposal this connection may still confirm, with its tier and whether its phrase was given. Reads only. */
+/** A proposal this connection may still confirm, with its tier and whether it was sent for approval. Reads only. */
 export async function peekPending(env: Env, id: string, tokenId: string, userId: string): Promise<PendingPeek | null> {
   if (!(await changeReady(env))) {
     const k = await peekPendingKind(env, id, tokenId, userId);
@@ -372,15 +376,54 @@ export async function createPendingChange(env: Env, a: { tokenId: string; userId
   return { id, kind: 'change', payload: a.payload, summary: a.summary, expiresAt };
 }
 
-/** The first confirm_action of a high-risk proposal. Whether this call armed it (false: lapsed, used, already armed). */
-export async function armPending(env: Env, id: string, tokenId: string, userId: string): Promise<boolean> {
-  return (await all(env, PENDING_SQL.arm, nowIso(), id, tokenId, userId, nowIso())).length > 0;
+/** confirm_action on a high-risk proposal: sent for approval in the ERP for APPROVAL_TTL_MS. Its new expiry, or null. */
+export async function armPending(env: Env, id: string, tokenId: string, userId: string): Promise<string | null> {
+  const expiresAt = new Date(Date.now() + APPROVAL_TTL_MS).toISOString();
+  const r = await one<{ expires_at: string }>(env, PENDING_SQL.arm, nowIso(), expiresAt, id, tokenId, userId, nowIso());
+  return r ? String(r.expires_at) : null;
 }
 
-/** Claims a catalog proposal once (a high-risk one only once armed). */
-export async function consumePendingChange(env: Env, id: string, tokenId: string, userId: string): Promise<PendingAction | null> {
-  const r = await one<PendingRow>(env, PENDING_SQL.consumeChange, nowIso(), id, tokenId, userId, nowIso());
-  return r ? pendingOf(r) : null;
+/** One person's claims, one at a time (a transaction-scoped lock on their id), so the daily limit counted inside the
+ *  claim statement cannot be passed by parallel confirms (security review round 2, item C). */
+async function claimLocked(env: Env, userId: string, sql: string, args: unknown[]): Promise<PendingRow | null> {
+  return transaction(env, async tx => {
+    await one(tx, 'SELECT 1 AS x FROM (SELECT pg_advisory_xact_lock(hashtext(?::text))) l', `mcp-claim:${userId}`);
+    return one<PendingRow>(tx, sql, ...args);
+  });
+}
+
+/** Claims a normal catalog proposal once, the day's normal count in the same statement: the row, 'limit', or null. */
+export async function consumePendingChange(env: Env, id: string, tokenId: string, userId: string): Promise<PendingAction | 'limit' | null> {
+  const since = new Date(Date.now() - 24 * 3600_000).toISOString();
+  const r = await claimLocked(env, userId, PENDING_SQL.consumeChange, [nowIso(), id, tokenId, userId, nowIso(), userId, since, DAILY_LIMITS.normal]);
+  if (r) return pendingOf(r);
+  return (await confirmedInLastDay(env, userId)).normal >= DAILY_LIMITS.normal ? 'limit' : null;
+}
+
+/** The person's own high-risk proposal, approved in the ERP: claimed once with the day's high count: row, 'limit', null. */
+export async function approvePendingHigh(env: Env, id: string, userId: string): Promise<(PendingAction & { actionId: string | null }) | 'limit' | null> {
+  const since = new Date(Date.now() - 24 * 3600_000).toISOString();
+  const r = await claimLocked(env, userId, PENDING_SQL.approveHigh, [nowIso(), id, userId, nowIso(), userId, since, DAILY_LIMITS.high]);
+  if (r) return { ...pendingOf(r), actionId: (r as { action_id?: string | null }).action_id ?? null };
+  return (await confirmedInLastDay(env, userId)).high >= DAILY_LIMITS.high ? 'limit' : null;
+}
+
+export async function rejectPendingHigh(env: Env, id: string, userId: string): Promise<boolean> {
+  return !!(await one(env, PENDING_SQL.rejectHigh, nowIso(), id, userId));
+}
+
+export interface ApprovalRow {
+  id: string; actionId: string | null; summary: string; payload: unknown; proposedAt: string; sentAt: string; expiresAt: string;
+  usedAt: string | null; outcome: string | null; result: string | null; redirectUris: string[];
+}
+/** The person's high-risk actions sent for approval, newest first (System > AI Connector). */
+export async function listApprovals(env: Env, userId: string): Promise<ApprovalRow[]> {
+  const rows = await all<{ id: string; action_id: string | null; summary: string; payload_json: string; created_at: string; armed_at: string; expires_at: string; used_at: string | null; outcome: string | null; result: string | null; redirect_uris: string | null }>(env, PENDING_SQL.listApprovals, userId);
+  const parse = (t: string | null) => { try { return JSON.parse(t ?? '') as unknown; } catch { return null; } };
+  return rows.map(r => ({
+    id: r.id, actionId: r.action_id, summary: r.summary, payload: parse(r.payload_json), proposedAt: r.created_at, sentAt: r.armed_at, expiresAt: r.expires_at,
+    usedAt: r.used_at, outcome: r.outcome, result: r.result, redirectUris: (parse(r.redirect_uris) as string[] | null) ?? [],
+  }));
 }
 
 /* ---------- rate limit (round 3; functions/_lib/mcpMore.ts limitVerdict) ---------- */

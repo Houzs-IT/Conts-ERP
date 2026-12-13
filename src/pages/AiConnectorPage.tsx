@@ -9,6 +9,7 @@ import { Segmented } from '../components/Metric';
 import { useToast } from '../components/Toast';
 import { api, errorMessage } from '../lib/api';
 import { AiBriefSettings } from './AiBriefSettings';
+import { AiApprovals } from './AiApprovals';
 import { dateTimeShort, plural } from '../lib/format';
 
 type MyApp = { tokenId: string; app: string; connectedAt: string | null; lastUsedAt: string | null };
@@ -233,7 +234,7 @@ function AdminView({ ov, reload }: { ov: Overview; reload: () => void }) {
             <div className={ROW}>
               <div className="min-w-0">
                 <div className="text-copy font-medium text-danger">High-risk actions</div>
-                <div className="text-meta text-muted-ink">Deletes, cancellations, money (payments, refunds, payouts, bills, invoices, statements, payroll), users and access, and anything sent outside the company. Each also needs its module on, and the person must type a confirmation phrase back. At most 10 per person a day.</div>
+                <div className="text-meta text-muted-ink">Deletes, cancellations, money (payments, refunds, payouts, bills, invoices, statements, payroll), users and access, and anything sent outside the company. Each also needs its module on, and is never done from the chat: the person approves it here, under "AI actions waiting for your approval", within 24 hours. At most 10 per person a day.</div>
               </div>
               <Switch label="High-risk actions" checked={ov.writeCatalog.high} disabled={blocked}
                 onChange={next => void act('module-high', () => api.post('/ai-connector/admin/settings', { writeHigh: true, enabled: next }), next ? 'High-risk actions: on' : 'High-risk actions: off')} />
@@ -402,7 +403,7 @@ export default function AiConnectorPage() {
 
   return (
     <div className="flex flex-col gap-5 max-w-[1080px]">
-      <PageHeader title="AI Connector" sub="Ask Claude or ChatGPT about the ERP, only what your own login can see. Read only, unless management allows AI actions (a meeting, an email, a Mail Center reply or a note, each confirmed by you first)."
+      <PageHeader title="AI Connector" sub="Ask Claude or ChatGPT about the ERP, only what your own login can see. It changes nothing unless management allows AI actions: then each change runs only after you confirm it in the chat, and a high-risk one only after you approve it below."
         actions={<Button live onClick={reload}>Refresh</Button>} />
 
       {error && <div role="alert" className="rounded-control border border-solid border-danger-line bg-danger-bg text-danger text-copy p-3">{error}</div>}
@@ -415,6 +416,8 @@ export default function AiConnectorPage() {
             : <div><Button variant="primary" size="sm" onClick={() => void request()} loading={requesting} disabled={requesting} disabledReason="Sending">Request access</Button></div>}
         </Section>
       )}
+
+      {me && <AiApprovals key={`approvals-${tick}`} />}
 
       {me?.isAdmin && ov && <AdminView ov={ov} reload={reload} />}
 

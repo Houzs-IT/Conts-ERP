@@ -420,6 +420,18 @@ export const PENDING_SQL = {
   consume: `UPDATE mcp_pending_actions SET used_at = ?
       WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL AND expires_at > ?
       RETURNING id, kind, payload_json, summary, expires_at`,
+  /** args: usedAt, id, tokenId, userId, now, userId, since, max. `consume` with the day's count below max in the same
+   *  statement (security review round 2, item C), before migration 0475 (every action normal). */
+  consumeLimited: `UPDATE mcp_pending_actions SET used_at = ?
+      WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL AND expires_at > ?
+        AND (SELECT count(*) FROM mcp_pending_actions c WHERE c.user_id = ? AND c.used_at > ? AND (c.outcome IS NULL OR c.outcome <> 'cancelled')) < ?
+      RETURNING id, kind, payload_json, summary, expires_at`,
+  /** The same once 0475 is applied: the named actions count as normal, high-risk ones apart. */
+  consumeLimitedTiers: `UPDATE mcp_pending_actions SET used_at = ?
+      WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL AND expires_at > ? AND kind <> 'change'
+        AND (SELECT count(*) FROM mcp_pending_actions c WHERE c.user_id = ? AND c.used_at > ?
+               AND (c.outcome IS NULL OR c.outcome <> 'cancelled') AND c.tier IS DISTINCT FROM 'high') < ?
+      RETURNING id, kind, payload_json, summary, expires_at`,
   /** args: usedAt, id, tokenId, userId */
   cancel: `UPDATE mcp_pending_actions SET used_at = ?, outcome = 'cancelled'
       WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL RETURNING id`,
@@ -435,19 +447,41 @@ export const PENDING_SQL = {
   insertChange: `INSERT INTO mcp_pending_actions (id, token_id, user_id, kind, payload_json, summary, created_at, expires_at, tier, action_id)
     VALUES (?, ?, ?, 'change', ?, ?, ?, ?, ?, ?)`,
   /** args: id, tokenId, userId, now. A proposal this connection may still confirm, with its tier and whether its
-   *  phrase was given; claims nothing. */
+   *  it was sent for approval in the ERP; claims nothing. */
   peekFull: `SELECT kind, tier, armed_at, action_id, payload_json FROM mcp_pending_actions
       WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL AND expires_at > ?`,
-  /** args: armedAt, id, tokenId, userId, now. The first confirm_action of a high-risk proposal: answers its phrase,
-   *  claims nothing. Only once. */
-  arm: `UPDATE mcp_pending_actions SET armed_at = ?
+  /** args: armedAt, newExpiresAt, id, tokenId, userId, now. confirm_action on a high-risk proposal: sent for the
+   *  person's approval in the ERP (armed_at = when), waiting 24 hours from then; claims nothing. Only once. */
+  arm: `UPDATE mcp_pending_actions SET armed_at = ?, expires_at = ?
       WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL AND expires_at > ? AND tier = 'high' AND armed_at IS NULL
-      RETURNING id`,
-  /** args: usedAt, id, tokenId, userId, now. Single use, and a high-risk proposal only once armed. */
+      RETURNING id, expires_at`,
+  /** args: usedAt, id, tokenId, userId, now, userId, since, max. confirm_action claims a NORMAL proposal once (a
+   *  high-risk one never from the chat), with the day's normal count below max in the same statement (security review
+   *  round 2, item C; mcpStore runs it under a per-person transaction lock, so parallel confirms cannot pass it). */
   consumeChange: `UPDATE mcp_pending_actions SET used_at = ?
       WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL AND expires_at > ? AND kind = 'change'
-        AND (tier IS DISTINCT FROM 'high' OR armed_at IS NOT NULL)
+        AND tier IS DISTINCT FROM 'high'
+        AND (SELECT count(*) FROM mcp_pending_actions c WHERE c.user_id = ? AND c.used_at > ?
+               AND (c.outcome IS NULL OR c.outcome <> 'cancelled') AND c.tier IS DISTINCT FROM 'high') < ?
       RETURNING id, kind, payload_json, summary, expires_at, tier, action_id`,
+  /** args: usedAt, id, userId, now, userId, since, max. The person approves THEIR OWN high-risk proposal in the ERP:
+   *  waiting (sent for approval), not expired, claimed once, the day's high count below max in the same statement. */
+  approveHigh: `UPDATE mcp_pending_actions SET used_at = ?
+      WHERE id = ? AND user_id = ? AND used_at IS NULL AND expires_at > ? AND kind = 'change' AND tier = 'high' AND armed_at IS NOT NULL
+        AND (SELECT count(*) FROM mcp_pending_actions c WHERE c.user_id = ? AND c.used_at > ?
+               AND (c.outcome IS NULL OR c.outcome <> 'cancelled') AND c.tier = 'high') < ?
+      RETURNING id, kind, payload_json, summary, expires_at, tier, action_id`,
+  /** args: usedAt, id, userId. Rejected in the ERP by the person: never runs. */
+  rejectHigh: `UPDATE mcp_pending_actions SET used_at = ?, outcome = 'cancelled', result = 'rejected in the ERP'
+      WHERE id = ? AND user_id = ? AND used_at IS NULL AND kind = 'change' AND tier = 'high' AND armed_at IS NOT NULL
+      RETURNING id`,
+  /** args: userId. The person's high-risk actions sent for approval (waiting, expired, done, rejected), newest first,
+   *  with the AI app's return address (it names the app; the name an app gives itself is not trusted). */
+  listApprovals: `SELECT p.id, p.action_id, p.summary, p.payload_json, p.created_at, p.armed_at, p.expires_at, p.used_at, p.outcome, p.result,
+        c.redirect_uris
+      FROM mcp_pending_actions p LEFT JOIN mcp_tokens t ON t.id = p.token_id LEFT JOIN mcp_oauth_clients c ON c.client_id = t.client_id
+      WHERE p.user_id = ? AND p.kind = 'change' AND p.tier = 'high' AND p.armed_at IS NOT NULL
+      ORDER BY p.armed_at DESC LIMIT 50`,
   /** args: userId, since. Confirmed actions in 24 hours, normal (the named actions too) and high apart. */
   countDayTiers: `SELECT count(*) FILTER (WHERE tier IS DISTINCT FROM 'high')::int AS normal, count(*) FILTER (WHERE tier = 'high')::int AS high
       FROM mcp_pending_actions WHERE user_id = ? AND used_at > ? AND (outcome IS NULL OR outcome <> 'cancelled')`,

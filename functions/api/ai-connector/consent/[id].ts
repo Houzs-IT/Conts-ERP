@@ -1,7 +1,7 @@
 import { type Env, audit, fail, json } from '../../../_lib/db';
 import { actorOf, connectorGate } from '../../../_lib/aiConnector';
-import { appForRedirect } from '../../../_lib/mcpAccess';
-import { createCode, getAuthRequest, getClient, hasMcpAccess, takeAuthRequest } from '../../../_lib/mcpStore';
+import { LOCAL_APP_LABEL, appForRedirect, isLoopbackRedirect } from '../../../_lib/mcpAccess';
+import { actionsEnabled, createCode, getAuthRequest, getClient, hasMcpAccess, mcpActionsReady, takeAuthRequest } from '../../../_lib/mcpStore';
 
 const EXPIRED = 'This connect request has expired. Start again from the AI app.';
 const hostOf = (u: string) => { try { return new URL(u).host; } catch { return ''; } };
@@ -17,15 +17,23 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   const cl = await getClient(env, req.clientId);
   // Security review (14 Dec 2026): the app is named by where it returns to (claude.ai / claude.com / chatgpt.com), never
   // by the name it registered with; that name is shown only as unverified, with a warning for an app we do not know.
+  // An app returning to this computer (RFC 8252 loopback, e.g. Claude Code) is named as such, unverified, with the
+  // unknown-app warning (owner decision, 14 Dec 2026).
   const known = appForRedirect(req.redirectUri);
+  const local = !known && isLoopbackRedirect(req.redirectUri);
   return json({
-    app: known ?? 'An unknown app',
+    app: known ?? (local ? LOCAL_APP_LABEL : 'An unknown app'),
     verified: !!known,
+    local,
     clientName: cl?.clientName ?? 'AI app',
     clientNameUnverified: true,
     redirectHost: hostOf(req.redirectUri),
     user: { name: session.fullName, email: session.email },
     allowed: await hasMcpAccess(env, { id: session.userId, role: session.role }),
+    // Whether management has switched AI actions on: the screen says what the app may do either way (proposed changes
+    // that run only after the person confirms each one in the chat; high-risk ones only after the person approves them
+    // here in the ERP). A switch that cannot be read counts as on, so the screen never says less than the app may do.
+    actions: await mcpActionsReady(env).then(r => (r ? actionsEnabled(env) : false)).catch(() => true),
   });
 };
 
@@ -50,11 +58,12 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     back.searchParams.set('error', 'access_denied');
     return json({ redirect: back.toString() });
   }
-  // Only Claude and ChatGPT get a code (their return addresses); any other app is refused here as well as at /authorize.
-  if (!appForRedirect(req.redirectUri)) return fail('FORBIDDEN', 'This app is not one the AI Connector accepts (only Claude and ChatGPT).', 403);
+  // Only Claude, ChatGPT (their return addresses) and an app on the person's own computer (loopback) get a code; any
+  // other app is refused here as well as at /register and /authorize.
+  if (!appForRedirect(req.redirectUri) && !isLoopbackRedirect(req.redirectUri)) return fail('FORBIDDEN', 'This app is not one the AI Connector accepts (only Claude, ChatGPT, or an app on your own computer).', 403);
   const code = await createCode(env, { clientId: req.clientId, userId: session.userId, redirectUri: req.redirectUri, codeChallenge: req.codeChallenge });
   back.searchParams.set('code', code);
   const cl = await getClient(env, req.clientId);
-  await audit(env, { ...actorOf(session), action: 'ai_connector.connect', entityTable: 'mcp_oauth_clients', entityId: req.clientId, after: { app: appForRedirect(req.redirectUri) ?? 'unknown', nameGiven: (cl?.clientName ?? '').slice(0, 80) } });
+  await audit(env, { ...actorOf(session), action: 'ai_connector.connect', entityTable: 'mcp_oauth_clients', entityId: req.clientId, after: { app: appForRedirect(req.redirectUri) ?? (isLoopbackRedirect(req.redirectUri) ? 'local app (loopback)' : 'unknown'), nameGiven: (cl?.clientName ?? '').slice(0, 80) } });
   return json({ redirect: back.toString() });
 };

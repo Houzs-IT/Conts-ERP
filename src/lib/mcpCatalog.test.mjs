@@ -107,12 +107,18 @@ test('tool annotations: reads read-only; proposals not destructive; confirm_acti
   const src = fs.readFileSync(new URL('../../functions/_lib/mcpActionTools.ts', import.meta.url), 'utf8');
   const def = src.slice(src.indexOf("name: 'confirm_action'"), src.indexOf("name: 'cancel_action'"));
   assert.match(def, /annotations: \{ \.\.\.ACT, destructiveHint: true \}/);
-  assert.match(def, /second_confirmation/);
+  // Security review round 2 (item A): no second confirmation, phrase or code in the tool, the instructions or any reply.
+  assert.doesNotMatch(def, /second_confirmation|phrase/);
+  assert.match(def, /never done from the chat/);
+  const server = fs.readFileSync(new URL('../../functions/_lib/mcpServer.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(server, /second_confirmation|type the phrase/);
+  assert.equal(C.confirmPhrase, undefined);
+  assert.equal(C.samePhrase, undefined);
 });
 
 /* ---------- the rules ---------- */
 
-test('paths, tiers, bodies and the phrase', () => {
+test('paths, tiers and bodies', () => {
   const rs = C.catalogEntry('reservation_status');
   assert.equal(C.entryMatches(rs, 'patch', '/api/reservations/ZZTEST-R1'), true);
   for (const p of ['/api/reservations/../users', '/api/reservations/a/b', '/api/reservations/', '/api/reservations/..']) assert.equal(C.entryMatches(rs, 'PATCH', p), false, p);
@@ -124,11 +130,48 @@ test('paths, tiers, bodies and the phrase', () => {
   assert.equal(C.bodyAllowed(rs, { state: 'x', reason: 'y' }), true);
   assert.equal(C.bodyAllowed(rs, { state: 'x', checkOut: '2026-12-20' }), false);
   assert.equal(C.bodyAllowed(rs, [1]), false);
-  assert.equal(C.confirmPhrase(rs, 'ZZTESTHM1', { state: 'cancelled' }), 'CANCEL RESERVATION ZZTESTHM1');
-  assert.equal(C.confirmPhrase(C.catalogEntry('maintenance_issues_delete'), 'ZZTEST leak'), 'DELETE ISSUE ZZTEST LEAK');
-  assert.equal(C.confirmPhrase(C.catalogEntry('meetings_meetings_cancel'), 'ZZTEST sync'), 'CANCEL MEETING ZZTEST SYNC');
-  assert.equal(C.samePhrase('  cancel reservation   zztesthm1 ', 'CANCEL RESERVATION ZZTESTHM1'), true);
-  assert.equal(C.samePhrase('CANCEL RESERVATION ZZTESTHM2', 'CANCEL RESERVATION ZZTESTHM1'), false);
+});
+
+test('round 2, Conts: user accounts, access, security and approval settings, invites, reset links and bank accounts are excluded', () => {
+  const tierOf = (m, p) => C.CATALOG.find(e => e.method === m && e.path === p)?.tier;
+  for (const [m, p] of [
+    ['POST', '/api/users'], ['PATCH', '/api/users/:id'], ['PUT', '/api/users/:id/access'], ['PUT', '/api/users/access'], ['PUT', '/api/users/:id/category-access'],
+    ['POST', '/api/users/:id/security'], ['POST', '/api/users/:id/reset-link'], ['POST', '/api/users/:id/resend-invite'], ['PUT', '/api/users/org-chart'],
+    ['PUT', '/api/settings'], ['PUT', '/api/maintenance/approval-rules'],
+    ['POST', '/api/departments'], ['PATCH', '/api/departments/:id'], ['DELETE', '/api/departments/:id'], ['PUT', '/api/departments/:id/category-access'],
+    ['POST', '/api/access-credentials'], ['PATCH', '/api/access-credentials/:id'], ['POST', '/api/housekeeping/cleaners/:id/access'],
+    ['POST', '/api/maintenance/technicians/:id/access'], ['POST', '/api/employees/renovators/:id/access'],
+    ['POST', '/api/owners/:id/invite'], ['POST', '/api/owners/:id/resend-invite'], ['POST', '/api/owners/:id/reset-email'],
+    ['POST', '/api/owners/:id/accounts'], ['PATCH', '/api/owners/:id/accounts/:accountId'], ['DELETE', '/api/owners/:id/accounts/:accountId'],
+    ['PATCH', '/api/units/:id/bank-account'], ['PUT', '/api/employees'], ['POST', '/api/ai-connector/approvals/:id'],
+  ]) assert.equal(tierOf(m, p), 'excluded', `${m} ${p}`);
+  for (const id of ['user_access_set', 'department_category_access_set']) assert.equal(C.catalogEntry(id)?.tier ?? 'excluded', 'excluded', id);
+  // Money stays, only behind the person's own approval in the ERP (high tier).
+  for (const [m, p] of [['POST', '/api/payouts'], ['PATCH', '/api/payouts'], ['POST', '/api/payouts/run'], ['POST', '/api/payment-vouchers'], ['PATCH', '/api/payment-vouchers/:id'],
+    ['POST', '/api/reservations/:id/payments'], ['DELETE', '/api/reservations/:id/payments/:paymentId'], ['POST', '/api/reservations/mark-paid-out']]) assert.equal(tierOf(m, p), 'high', `${m} ${p}`);
+  // Owners: never their bank or IC details through an AI app.
+  for (const [m, p] of [['PATCH', '/api/owners/:id'], ['POST', '/api/owners']]) {
+    const e = C.CATALOG.find(x => x.method === m && x.path === p);
+    for (const k of ['bankName', 'accountHolder', 'bankAccount', 'accountNumber', 'ic']) assert.equal(e.body.includes(k), false, `${m} ${p} ${k}`);
+  }
+  // No entry that is not excluded takes a bank account (a utility account number for a unit is not a bank account).
+  for (const e of C.CATALOG) if (e.tier !== 'excluded' && Array.isArray(e.body)) assert.equal(e.body.some(k => /bank|iban|accountHolder/i.test(k)), false, e.id);
+});
+
+test('round 2, item B: values in full, a value too large or binary refused with the reason', async () => {
+  assert.equal(C.valueRefusal({ note: 'x'.repeat(C.MAX_VALUE_CHARS) }), null);
+  assert.match(C.valueRefusal({ note: 'x'.repeat(C.MAX_VALUE_CHARS + 1) }), /note is 4001 characters long: over the 4000/);
+  assert.match(C.valueRefusal({ note: 'ZZTEST\u0000bin' }), /not plain text/);
+  assert.equal(C.MAX_VALUE_CHARS, 4000);
+  const long = 'ZZTEST reason '.repeat(60); // 840 characters: was cut at 200
+  const { deps } = erp();
+  const p = await propose(deps, { state: 'cancelled', reason: long });
+  assert.equal(p.ok, true, p.message);
+  assert.ok(p.body.summary.includes(`reason: none -> ${long}`) || p.body.summary.includes(long), 'the whole value is shown');
+  assert.doesNotMatch(p.body.summary, /…/);
+  const big = await propose(erp().deps, { state: 'cancelled', reason: 'y'.repeat(4001) });
+  assert.equal(big.ok, false);
+  assert.match(big.message, /Not proposed: reason is 4001 characters long/);
 });
 
 test('the fence admits exactly the entry the permit names, its address, its body keys and query keys', () => {
@@ -179,12 +222,19 @@ function erp({ switches = ALL_ON, can = true, routeRefuses = false, doneToday = 
     },
     createPending: async ({ tier, actionId, payload, summary }) => {
       const id = `mcpx_zztest${String(++st.n).padStart(16, '0')}`;
-      st.pending.set(id, { kind: 'change', tier, actionId, payload, summary, used: false, armed: false });
+      st.pending.set(id, { kind: 'change', tier, actionId, payload, summary, used: false, armed: false, user: 'u1', expiresAt: NOW + 600_000 });
       return { id, expiresAt: new Date(NOW + 600_000).toISOString() };
     },
     peekPending: async (id) => { const p = st.pending.get(id); return p && !p.used ? { kind: p.kind, tier: p.tier, armed: p.armed, actionId: p.actionId, payload: p.payload } : null; },
-    arm: async (id) => { const p = st.pending.get(id); if (!p || p.used || p.armed || p.tier !== 'high') return false; p.armed = true; return true; },
-    consumePending: async (id) => { const p = st.pending.get(id); if (!p || p.used || (p.tier === 'high' && !p.armed)) return null; p.used = true; return { id, kind: p.kind, payload: p.payload, summary: p.summary }; },
+    arm: async (id) => { const p = st.pending.get(id); if (!p || p.used || p.armed || p.tier !== 'high') return null; p.armed = true; p.expiresAt = st.clock() + C.APPROVAL_TTL_MS; return new Date(p.expiresAt).toISOString(); },
+    // As PENDING_SQL.consumeChange: a normal one only, the day's count in the same step.
+    consumePending: async (id) => {
+      const p = st.pending.get(id);
+      if (!p || p.used || p.tier === 'high') return null;
+      p.used = true;
+      if ((await deps.confirmedToday()).normal > C.DAILY_LIMITS.normal) { p.used = false; return 'limit'; }
+      return { id, kind: p.kind, payload: p.payload, summary: p.summary };
+    },
     finishPending: async (id, outcome) => { st.pending.get(id).outcome = outcome; },
     confirmedToday: async () => {
       const used = [...st.pending.values()].filter(p => p.used);
@@ -198,8 +248,22 @@ function erp({ switches = ALL_ON, can = true, routeRefuses = false, doneToday = 
       return { status: 200, body: { ok: true } };
     },
     audit: async (row) => { st.audits.push(row); },
+    origin: 'https://zztest.example',
   };
-  return { st, deps };
+  st.clock = () => NOW;
+  /** The approval page's deps for one signed-in person (api/ai-connector/approvals/[id].ts): as PENDING_SQL.approveHigh. */
+  const approval = (userId = 'u1') => ({
+    switches: deps.switches, read: deps.read, write: deps.write, audit: deps.audit, finishPending: deps.finishPending,
+    claim: async (id) => {
+      const p = st.pending.get(id);
+      if (!p || p.used || p.tier !== 'high' || !p.armed || p.user !== userId || p.expiresAt <= st.clock()) return null;
+      p.used = true; // one SQL statement in the real store: nothing runs between the check and the claim
+      if ((await deps.confirmedToday()).high > C.DAILY_LIMITS.high) { p.used = false; return 'limit'; }
+      return { id, kind: p.kind, payload: p.payload, summary: p.summary, actionId: p.actionId };
+    },
+    reject: async (id) => { const p = st.pending.get(id); if (!p || p.used || p.tier !== 'high' || !p.armed || p.user !== userId) return false; p.used = true; p.outcome = 'cancelled'; return true; },
+  });
+  return { st, deps, approval };
 }
 
 const propose = (d, changes, id = 'ZZTEST-R1') => X.proposeChange(d, { action_id: 'reservation_status', target: id, changes });
@@ -292,25 +356,76 @@ test('fields the entry does not take are refused at propose', async () => {
   assert.match(ex.message, /Not available through the AI Connector/);
 });
 
-test('high: the first confirm writes nothing and answers the phrase; a wrong phrase is refused; the right one runs', async () => {
+test('high (round 2, item A): confirm in the chat writes nothing, returns no secret, and says where to approve', async () => {
   const { st, deps } = erp();
   const p = await propose(deps, { state: 'cancelled', reason: 'ZZTEST duplicate' });
   assert.equal(p.body.tier, 'high');
-  const first = await X.confirmChange(deps, p.body.confirmationId);
-  assert.equal(first.ok, true);
-  assert.equal(first.body.done, false);
-  assert.equal(first.body.phrase, 'CANCEL RESERVATION ZZTESTHM1');
+  assert.match(p.body.instruction, /never done from the chat/);
+  const c = await X.confirmChange(deps, p.body.confirmationId);
+  assert.equal(c.ok, true);
+  assert.equal(c.status, 202);
+  assert.equal(c.body.done, false);
+  assert.equal(c.body.awaitingApproval, true);
+  assert.match(c.body.message, /System > AI Connector > "AI actions waiting for your approval" \(https:\/\/zztest\.example\/system\/ai-connector\?approvals=1\) and click Approve/);
+  assert.equal(st.writes.length, 0, 'nothing written');
+  assert.equal(st.reservations['ZZTEST-R1'].state, 'confirmed');
+  const reply = JSON.stringify([p, c]);
+  assert.doesNotMatch(reply, /phrase|second_confirmation|CANCEL RESERVATION/i, 'no code or phrase ever reaches the model');
+  assert.equal(Object.keys(c.body).sort().join(), 'awaitingApproval,done,expiresAt,message');
+  const again = await X.confirmChange(deps, p.body.confirmationId);
+  assert.equal(again.ok, false, 'confirming again in the chat does nothing more');
   assert.equal(st.writes.length, 0);
-  const wrong = await X.confirmChange(deps, p.body.confirmationId, 'CANCEL RESERVATION ZZTESTHM9');
-  assert.equal(wrong.ok, false);
-  assert.equal(wrong.status, 400);
-  assert.equal(st.writes.length, 0);
-  const none = await X.confirmChange(deps, p.body.confirmationId);
-  assert.equal(none.ok, false, 'armed: a confirm without the phrase does not run it');
-  const right = await X.confirmChange(deps, p.body.confirmationId, 'cancel reservation zztesthm1');
-  assert.equal(right.ok, true, right.message);
+  assert.deepEqual(st.audits.map(a => a.action), ['ai_connector.proposed', 'ai_connector.sent_for_approval']);
+  assert.equal(st.audits[0].after.via, 'ai_connector');
+});
+
+test('high: approved in the ERP by the proposer runs once (double click safe); by another person refused', async () => {
+  const { st, deps, approval } = erp();
+  const p = await propose(deps, { state: 'cancelled', reason: 'ZZTEST duplicate' });
+  await X.confirmChange(deps, p.body.confirmationId);
+  const other = await X.approveChange(approval('u2'), p.body.confirmationId);
+  assert.equal(other.ok, false);
+  assert.equal(other.status, 404);
+  assert.equal(st.writes.length, 0, 'another person cannot approve it');
+  assert.equal((await X.rejectChange(approval('u2'), p.body.confirmationId)).ok, false, 'nor reject it');
+  const [a, b] = await Promise.all([X.approveChange(approval(), p.body.confirmationId), X.approveChange(approval(), p.body.confirmationId)]);
+  assert.equal([a, b].filter(o => o.ok).length, 1, 'one of two clicks runs it');
   assert.equal(st.writes.length, 1);
   assert.equal(st.reservations['ZZTEST-R1'].state, 'cancelled');
+  assert.deepEqual(st.audits.map(x => x.action), ['ai_connector.proposed', 'ai_connector.sent_for_approval', 'ai_connector.reservation_status', 'ai_connector.approved']);
+  const write = st.audits[2];
+  assert.deepEqual(write.before, { state: 'confirmed', reason: null });
+  assert.equal(write.after.state, 'cancelled');
+});
+
+test('high: rejected or expired never runs; a stale "before" is refused at approval', async () => {
+  const r = erp();
+  const p = await propose(r.deps, { state: 'cancelled', reason: 'x' });
+  await X.confirmChange(r.deps, p.body.confirmationId);
+  const rej = await X.rejectChange(r.approval(), p.body.confirmationId);
+  assert.equal(rej.ok, true);
+  assert.equal((await X.approveChange(r.approval(), p.body.confirmationId)).ok, false, 'rejected: never runs');
+  assert.equal(r.st.writes.length, 0);
+  assert.equal(r.st.audits.at(-1).action, 'ai_connector.rejected');
+
+  const e = erp();
+  const pe = await propose(e.deps, { state: 'cancelled', reason: 'x' });
+  const ce = await X.confirmChange(e.deps, pe.body.confirmationId);
+  assert.equal(Date.parse(ce.body.expiresAt), NOW + 24 * 3600_000, 'waits 24 hours');
+  e.st.clock = () => NOW + 24 * 3600_000 + 1;
+  const late = await X.approveChange(e.approval(), pe.body.confirmationId);
+  assert.equal(late.ok, false);
+  assert.equal(e.st.writes.length, 0, 'expired: never runs');
+
+  const s = erp();
+  const ps = await propose(s.deps, { state: 'cancelled', reason: 'x' });
+  await X.confirmChange(s.deps, ps.body.confirmationId);
+  s.st.reservations['ZZTEST-R1'].updatedAt = '2026-12-13T05:00:00Z';
+  const stale = await X.approveChange(s.approval(), ps.body.confirmationId);
+  assert.equal(stale.ok, false);
+  assert.equal(stale.status, 409);
+  assert.match(stale.message, /changed since this was proposed/);
+  assert.equal(s.st.writes.length, 0);
 });
 
 test('daily limit: normal and high counted apart; hit -> refused', async () => {
@@ -322,7 +437,9 @@ test('daily limit: normal and high counted apart; hit -> refused', async () => {
   assert.equal(full.st.writes.length, 0);
   const h = erp({ doneToday: { normal: C.DAILY_LIMITS.normal, high: C.DAILY_LIMITS.high } });
   const hp = await propose(h.deps, { state: 'cancelled', reason: 'x' });
-  assert.equal((await X.confirmChange(h.deps, hp.body.confirmationId)).status, 429);
+  assert.equal((await X.confirmChange(h.deps, hp.body.confirmationId)).status, 202, 'sending for approval is not an action');
+  assert.equal((await X.approveChange(h.approval(), hp.body.confirmationId)).status, 429, 'the approval is counted against the high limit');
+  assert.equal(h.st.writes.length, 0);
   assert.equal(C.DAILY_LIMITS.normal, 30);
   assert.equal(C.DAILY_LIMITS.high, 10);
   assert.equal(A.MAX_CONFIRMED_PER_DAY, C.DAILY_LIMITS.normal, 'the named actions use the same rule');
@@ -364,25 +481,50 @@ test('migration 0475 on real SQL: change proposals, arming, single use, per-tier
   await q('UPDATE mcp_oauth_clients SET registered_ip_hash = ? WHERE client_id = ?', 'h1', 'c1');
   await db.exec(strip('0475_mcp_write_catalog.sql')); // RE-RUN: safe
 
-  const ins = (id, tier) => q(A.PENDING_SQL.insertChange, id, 't1', 'u1', '{"phrase":"X"}', 's', iso(NOW), iso(NOW + A.ACTION_TTL_MS), tier, 'reservation_status');
+  const ins = (id, tier, user = 'u1') => q(A.PENDING_SQL.insertChange, id, 't1', user, '{"label":"X"}', 's', iso(NOW), iso(NOW + A.ACTION_TTL_MS), tier, 'reservation_status');
+  await db.exec("INSERT INTO users VALUES ('u2')");
   await ins('n1', 'normal');
   await ins('h1', 'high');
   await assert.rejects(() => ins('bad', 'extreme'), /check/i);
   const now = iso(NOW + 1000);
+  const since = iso(NOW - 24 * 3600_000);
+  const day = iso(NOW + 1000 + C.APPROVAL_TTL_MS);
+  const consume = (id, tok = 't1', at = now, max = C.DAILY_LIMITS.normal) => q(A.PENDING_SQL.consumeChange, at, id, tok, 'u1', at, 'u1', since, max);
+  const approve = (id, user = 'u1', at = now, max = C.DAILY_LIMITS.high) => q(A.PENDING_SQL.approveHigh, at, id, user, at, user, since, max);
   assert.deepEqual((await q(A.PENDING_SQL.peekFull, 'h1', 't1', 'u1', now)).map(r => [r.kind, r.tier, r.armed_at, r.action_id]), [['change', 'high', null, 'reservation_status']]);
-  assert.equal((await q(A.PENDING_SQL.consumeChange, now, 'h1', 't1', 'u1', now)).length, 0, 'high: not before it is armed');
-  assert.equal((await q(A.PENDING_SQL.arm, now, 'h1', 't9', 'u1', now)).length, 0, 'another connection cannot arm it');
-  assert.equal((await q(A.PENDING_SQL.arm, now, 'h1', 't1', 'u1', now)).length, 1);
-  assert.equal((await q(A.PENDING_SQL.arm, now, 'h1', 't1', 'u1', now)).length, 0, 'armed once');
-  assert.equal((await q(A.PENDING_SQL.arm, now, 'n1', 't1', 'u1', now)).length, 0, 'a normal one is never armed');
-  assert.equal((await q(A.PENDING_SQL.consumeChange, now, 'h1', 't1', 'u1', now)).length, 1);
-  assert.equal((await q(A.PENDING_SQL.consumeChange, now, 'h1', 't1', 'u1', now)).length, 0, 'single use');
-  assert.equal((await q(A.PENDING_SQL.consumeChange, now, 'n1', 't1', 'u1', iso(NOW + A.ACTION_TTL_MS + 1))).length, 0, 'lapsed');
-  assert.equal((await q(A.PENDING_SQL.consumeChange, now, 'n1', 't1', 'u1', now)).length, 1);
-  // The older named actions count as normal.
+  assert.equal((await consume('h1')).length, 0, 'high: never claimed from the chat');
+  assert.equal((await approve('h1')).length, 0, 'high: not approvable before it is sent for approval');
+  assert.equal((await q(A.PENDING_SQL.arm, now, day, 'h1', 't9', 'u1', now)).length, 0, 'another connection cannot send it');
+  assert.deepEqual((await q(A.PENDING_SQL.arm, now, day, 'h1', 't1', 'u1', now)).map(r => r.expires_at), [day]);
+  assert.equal((await q(A.PENDING_SQL.arm, now, day, 'h1', 't1', 'u1', now)).length, 0, 'sent once');
+  assert.equal((await q(A.PENDING_SQL.arm, now, day, 'n1', 't1', 'u1', now)).length, 0, 'a normal one is never sent for approval');
+  assert.equal((await consume('h1')).length, 0, 'sent for approval: still never claimed from the chat');
+  assert.equal((await approve('h1', 'u2')).length, 0, 'only the proposer approves');
+  assert.equal((await q(A.PENDING_SQL.rejectHigh, now, 'h1', 'u2')).length, 0, 'only the proposer rejects');
+  assert.equal((await approve('h1', 'u1', iso(NOW + 1000 + C.APPROVAL_TTL_MS + 1))).length, 0, 'expired: never runs');
+  assert.equal((await approve('h1', 'u1', now, 0)).length, 0, 'the high limit is in the claim itself');
+  assert.equal((await approve('h1')).length, 1);
+  assert.equal((await approve('h1')).length, 0, 'claimed once (double click)');
+  await ins('h2', 'high');
+  await q(A.PENDING_SQL.arm, now, day, 'h2', 't1', 'u1', now);
+  assert.equal((await q(A.PENDING_SQL.rejectHigh, now, 'h2', 'u1')).length, 1);
+  assert.equal((await approve('h2')).length, 0, 'rejected: never runs');
+  assert.equal((await consume('n1', 't1', iso(NOW + A.ACTION_TTL_MS + 1))).length, 0, 'lapsed');
+  assert.equal((await consume('n1', 't1', now, 0)).length, 0, 'the normal limit is in the claim itself');
+  assert.equal((await consume('n1')).length, 1);
+  assert.equal((await consume('n1')).length, 0, 'single use');
+  // The older named actions count as normal, limited in the claim the same way.
   await q(A.PENDING_SQL.insert, 'm1', 't1', 'u1', 'meeting', '{}', 's', iso(NOW), iso(NOW + A.ACTION_TTL_MS));
-  await q(A.PENDING_SQL.consume, now, 'm1', 't1', 'u1', now);
-  assert.deepEqual((await q(A.PENDING_SQL.countDayTiers, 'u1', iso(NOW - 1000)))[0], { normal: 2, high: 1 });
+  assert.equal((await q(A.PENDING_SQL.consumeLimitedTiers, now, 'm1', 't1', 'u1', now, 'u1', since, 1)).length, 0, 'one normal already today, limit 1');
+  assert.equal((await q(A.PENDING_SQL.consumeLimitedTiers, now, 'm1', 't1', 'u1', now, 'u1', since, 30)).length, 1);
+  assert.deepEqual((await q(A.PENDING_SQL.countDayTiers, 'u1', iso(NOW - 1000)))[0], { normal: 2, high: 1 }, 'a rejected one is not counted');
+  // The approval list: the person's own, with the AI app's return address.
+  await db.exec(`CREATE TABLE mcp_tokens (id TEXT PRIMARY KEY, client_id TEXT); INSERT INTO mcp_tokens VALUES ('t1', 'c1');
+    UPDATE mcp_oauth_clients SET redirect_uris = '["https://claude.ai/api/mcp/auth_callback"]' WHERE client_id = 'c1';`);
+  const list = await q(A.PENDING_SQL.listApprovals, 'u1');
+  assert.deepEqual(list.map(r => [r.id, r.outcome]).sort(), [['h1', null], ['h2', 'cancelled']]);
+  assert.equal(list[0].redirect_uris, '["https://claude.ai/api/mcp/auth_callback"]');
+  assert.equal((await q(A.PENDING_SQL.listApprovals, 'u2')).length, 0);
 
   // Row triggers: a write stamped with app.via says so; the others stay 'row' (a person) and 'system' (no one).
   await db.exec(`CREATE TABLE zztest_things (id TEXT PRIMARY KEY, label TEXT);
@@ -404,4 +546,21 @@ test('migration 0475 on real SQL: change proposals, arming, single use, per-tier
   assert.deepEqual(JSON.parse(rows[1].before_state), { label: 'a' });
   assert.deepEqual(JSON.parse(rows[1].after_state), { label: 'b' });
   await db.close();
+});
+
+test('round 2, item A: the approval routes run as the signed-in person (their own cookie session), only their own items', () => {
+  const src = f => fs.readFileSync(new URL(`../../functions/api/ai-connector/approvals/${f}`, import.meta.url), 'utf8');
+  const post = src('[id].ts');
+  assert.match(post, /connectorGate\(request, env, false\)/, 'a signed-in ERP session');
+  assert.match(post, /cookie: request\.headers\.get\('cookie'\)/, 'the write goes through the ERP route with the person\'s own session');
+  assert.doesNotMatch(post, /authorization|MCP_INNER|grantActionPermit|tokenId/i, 'never the connector token or its permit');
+  assert.match(post, /approvePendingHigh\(env, cid, session\.userId\)/);
+  assert.match(post, /rejectPendingHigh\(env, cid, session\.userId\)/);
+  assert.match(src('index.ts'), /listApprovals\(env, gate\.session\.userId\)/);
+  assert.match(src('index.ts'), /'expired'/);
+  // The connector's in-process route table never holds the approval routes (functions/api/ai-connector is left out).
+  assert.equal(fs.readFileSync(new URL('../../functions/_lib/apiRoutes.generated.ts', import.meta.url), 'utf8').includes('ai-connector'), false);
+  const rbac = JSON.parse(fs.readFileSync(new URL('../../scripts/api-checks/rbac-matrix.expected.json', import.meta.url), 'utf8'));
+  assert.equal(rbac['GET /api/ai-connector/approvals'], 'AAAAFFFU');
+  assert.equal(rbac['POST /api/ai-connector/approvals/[id]'], 'AAAAFFFU');
 });

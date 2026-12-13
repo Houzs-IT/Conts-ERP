@@ -149,9 +149,29 @@ export function appLabel(clientName: string): string {
   return clientName || 'AI app';
 }
 
-/** A redirect URI an AI app may register: https on claude.ai, claude.com or chatgpt.com only (REDIRECT_HOSTS). */
+/** What the consent screen calls an app that returns to this computer (never the name it gave itself). */
+export const LOCAL_APP_LABEL = 'Local app on your computer (e.g. Claude Code), unverified';
+
+/** A loopback return address for an app on the person's own computer (RFC 8252 section 7.3; owner decision,
+ *  14 Dec 2026): exactly http, host exactly "localhost" or "127.0.0.1", any port or none, any path. No other name,
+ *  no [::1], no other 127.x, no userinfo, no fragment. Checked on the raw text, so a URL parser's normalising
+ *  (http://127.1, http://LOCALHOST., backslashes) cannot widen it. */
+const LOOPBACK = /^http:\/\/(localhost|127\.0\.0\.1)(?::(\d{1,5}))?(?:[/?][^#\s\\]*)?$/;
+export function isLoopbackRedirect(u: string): boolean {
+  const m = LOOPBACK.exec(u);
+  if (!m || (m[2] !== undefined && Number(m[2]) > 65535)) return false;
+  try {
+    const url = new URL(u);
+    return url.protocol === 'http:' && url.hostname === m[1] && !url.username && !url.password && !url.hash;
+  } catch {
+    return false;
+  }
+}
+
+/** A redirect URI an AI app may register: https on claude.ai, claude.com or chatgpt.com (REDIRECT_HOSTS), or a
+ *  loopback address on the person's own computer (isLoopbackRedirect). Nothing else. */
 export function validRedirectUri(u: string): boolean {
-  return appForRedirect(u) !== null;
+  return appForRedirect(u) !== null || isLoopbackRedirect(u);
 }
 
 /** /register throttles: per address (hashed) and for everyone, per hour. */

@@ -16,8 +16,8 @@ import { WRITE_ACTIONS, writeSettingKey, type WriteAction } from '../../../_lib/
  *                               a connected AI app may propose any write of that module, done only after the person
  *                               confirms (functions/_lib/mcpChange.ts). Needs migration 0475.
  *  { writeHigh, enabled }       writeHigh: true. The high-risk switch (mcp.write.high; default off): deletes, cancels,
- *                               money, users and access, sending outside, each also needing its module's switch and
- *                               a typed second confirmation. */
+ *                               money, sending outside, each also needing its module's switch, and never done from the chat:
+ *                               the person approves each in the ERP (api/ai-connector/approvals). */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const gate = await connectorGate(request, env, true);
   if (gate.response) return gate.response;

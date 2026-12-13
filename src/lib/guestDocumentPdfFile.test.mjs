@@ -32,3 +32,15 @@ test('a guest invoice and receipt come out as real PDF files, voided ones too', 
     assert.match(doc.getTitle() ?? '', kind === 'receipt' ? /Official receipt ZZTEST-OR-0001/ : /Invoice ZZTEST-INV-0001/);
   }
 });
+
+test('the connector copy is drawn from the masked snapshot; the print page and plain ?format=pdf stay as issued', async () => {
+  const fs = await import('node:fs');
+  const route = fs.readFileSync(new URL('../../functions/api/guest-documents/[id]/pdf.ts', import.meta.url), 'utf8');
+  assert.match(route, /sp\.get\('for'\) === 'connector' \? connectorSnapshot\(snap, sees\) : snap/);
+  assert.match(route, /return renderDocument\(snap, voided\);/);
+  const { connectorSnapshot, SEES_NOTHING, MASKED } = await import('../../functions/_lib/mcpRedact.ts');
+  const s = { ...snap('invoice'), guest: { name: 'ZZTEST Guest', email: null, phone: '+60 12-000 0000' } };
+  const bytes = await guestDocumentPdf(connectorSnapshot(s, SEES_NOTHING), null);
+  assert.equal(Buffer.from(bytes.slice(0, 5)).toString('latin1'), '%PDF-');
+  assert.equal(connectorSnapshot(s, SEES_NOTHING).guest.phone, MASKED);
+});

@@ -4,10 +4,13 @@
  * mcpCatalogData.ts, one per POST / PUT / PATCH / DELETE route; src/lib/mcpCatalog.test.mjs keeps the two in step
  * with the functions/api file tree.
  *
- *   tiers       normal: one confirm_action. high (deletes, cancels, voids, money, users and access, sending outside the
- *               company): the first confirm_action writes nothing and answers a phrase naming the action and its
- *               target; only a second confirm_action carrying that phrase runs it. excluded: never (sign-in, OAuth,
- *               webhooks, cron, the connector itself, demo, file uploads), with the reason.
+ *   tiers       normal: one confirm_action. high (deletes, cancels, voids, money, sending outside the company): never
+ *               done from the chat (security review round 2, 14 Dec 2026). confirm_action only sends it for approval;
+ *               the person who proposed it approves or rejects it in the ERP itself (System > AI Connector, "AI
+ *               actions waiting for your approval"), signed in as themselves, within 24 hours. No code or phrase ever
+ *               reaches the AI app. excluded: never (sign-in, OAuth, webhooks, cron, the connector itself, demo, file
+ *               uploads, user accounts, access, security and approval settings, invites, reset links, bank accounts),
+ *               with the reason.
  *   switches    all off until management turns them on (System > AI Connector): one per module (settings
  *               mcp.write.<module>), plus mcp.write.high for every high-tier action (it needs both), and the existing
  *               main switch "Allow AI actions" over all of them, as the named actions have always had.
@@ -157,30 +160,28 @@ export function switchRefusal(e: Pick<CatalogEntry, 'module'>, tier: Tier, on: {
   return `Not available: switched off by your admin. Management can turn on ${off.join(' and ')} on System > AI Connector.`;
 }
 
-/* ---------- the phrase a high-tier action is confirmed with ---------- */
+/* ---------- values shown in full ---------- */
 
-const METHOD_VERB: Record<string, string> = { DELETE: 'DELETE', PUT: 'SET', PATCH: 'CHANGE', POST: 'ADD' };
-/** A route's last word that is already the action ("/api/reservations/:id/cancel"). */
-const ACTION_WORDS = new Set(['cancel', 'void', 'reverse', 'delete', 'archive', 'finalise', 'finalize', 'approve', 'reject', 'send', 'refund', 'pay', 'decide',
-  'reply', 'reset', 'revoke', 'close', 'reopen', 'lock', 'unlock', 'post', 'submit', 'complete', 'assign', 'move', 'merge', 'sync', 'connect', 'disconnect',
-  'charge', 'release', 'restore', 'end', 'start', 'confirm', 'mark', 'split', 'issue', 'resend', 'remind', 'publish', 'deactivate', 'activate', 'transfer']);
-/** A value that makes a change high-risk, said as the action ("state: cancelled" -> CANCEL). */
-const VALUE_VERB: Record<string, string> = { cancelled: 'CANCEL', canceled: 'CANCEL', no_show: 'NO SHOW', void: 'VOID', voided: 'VOID', deleted: 'DELETE', archived: 'ARCHIVE' };
-const singular = (w: string) => w.replace(/ies$/, 'y').replace(/(ss)$/, '$1').replace(/([^s])s$/, '$1');
+/** The largest value a proposal shows (security review round 2, item B: every value in full, never cut). A larger one,
+ *  or one that is not text (control characters), is refused with the reason instead. */
+export const MAX_VALUE_CHARS = 4000;
+/** How long a high-risk action waits for its approval in the ERP. */
+export const APPROVAL_TTL_MS = 24 * 3600_000;
 
-/** "CANCEL RESERVATION HMC5W8RENK": the action, the record and its reference. The action is the value that made the
- *  change high-risk, else the route's own last word when it is a verb, else the method's ("DELETE", "CHANGE", "ADD").
- *  Upper case, single spaces; compared the same way (samePhrase). */
-export function confirmPhrase(e: CatalogEntry, label: string, changes?: Record<string, unknown> | unknown[]): string {
-  const segs = e.path.split('/').slice(2);
-  let verb = METHOD_VERB[e.method];
-  const last = segs[segs.length - 1] ?? '';
-  if (e.method === 'POST' && !last.startsWith(':') && ACTION_WORDS.has(last) && segs.length > 1) { verb = last; segs.pop(); }
-  if (changes && !Array.isArray(changes) && e.highWhen) {
-    for (const k of Object.keys(e.highWhen)) { const v = changes[k]; if (typeof v === 'string' && VALUE_VERB[v]) { verb = VALUE_VERB[v]; break; } }
+/** Null when every value can be shown in full, else why the proposal is refused. */
+export function valueRefusal(values: Record<string, unknown> | unknown[] | unknown): string | null {
+  const walk = (v: unknown, key: string): string | null => {
+    if (v === null || v === undefined || typeof v === 'number' || typeof v === 'boolean') return null;
+    const t = typeof v === 'string' ? v : JSON.stringify(v);
+    // eslint-disable-next-line no-control-regex
+    if (typeof v === 'string' && /[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(v)) return `${key} is not plain text (binary data cannot be shown). Do it in the ERP.`;
+    if (t.length > MAX_VALUE_CHARS) return `${key} is ${t.length} characters long: over the ${MAX_VALUE_CHARS} a proposal can show in full. Do it in the ERP, or split it into smaller changes.`;
+    return null;
+  };
+  if (Array.isArray(values)) return walk(values, 'The list');
+  if (values && typeof values === 'object') {
+    for (const [k, v] of Object.entries(values as Record<string, unknown>)) { const r = walk(v, k); if (r) return r; }
+    return null;
   }
-  const statics = segs.filter(x => !x.startsWith(':'));
-  const noun = singular(statics[statics.length - 1] ?? 'record');
-  return `${verb} ${noun} ${label}`.replace(/[-_]+/g, ' ').replace(/[^A-Za-z0-9 .:/]/g, '').replace(/\s+/g, ' ').trim().toUpperCase().slice(0, 120);
+  return walk(values, 'The value');
 }
-export const samePhrase = (a: unknown, b: string) => String(a ?? '').replace(/\s+/g, ' ').trim().toUpperCase() === b;
