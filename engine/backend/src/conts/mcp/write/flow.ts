@@ -228,7 +228,9 @@ export async function confirmAction<P extends WritePerson>(ad: WriteAdapter<P>, 
   const permitId = await grantWritePermit({ userId: caller.person.id, method: row.method, path: row.path, body: row.body }, ad.now());
   const res = await ad.invoke(caller.person, { method: row.method, path: row.path, body: row.body, permitId });
   const ok = res.status >= 200 && res.status < 300;
+  // The full error is kept on the proposal row (server side); a 5xx reaches the AI app only as generic text.
   await recordOutcome(ad.db, row.id, "done", res.status, ok ? null : errorText(res.value));
+  if (res.status >= 500) console.error(`[mcp write] ${row.actionId} ${res.status}:`, errorText(res.value));
   let after: unknown = e.method === "DELETE" && ok ? "deleted" : null;
   if (ok && readPath && e.method !== "DELETE") {
     const r = await ad.readAs(caller.person, readPath);
@@ -253,7 +255,8 @@ export async function confirmAction<P extends WritePerson>(ad: WriteAdapter<P>, 
     ok,
   });
   if (!ok) {
-    return answer(false, res.status, { refused: `${ad.systemName} did not make the change: ${errorText(res.value)}`, status: res.status, confirmationId: row.id }, tgt, `route ${res.status}`);
+    const why = res.status >= 500 ? "something went wrong on the server (nothing was changed by this call; the details are logged)" : errorText(res.value);
+    return answer(false, res.status, { refused: `${ad.systemName} did not make the change: ${why}`, status: res.status, confirmationId: row.id }, tgt, `route ${res.status}`);
   }
   return answer(true, res.status, {
     done: e.summary,

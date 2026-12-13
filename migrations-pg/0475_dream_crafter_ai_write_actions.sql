@@ -18,10 +18,16 @@
 -- The audit row of each confirmed write goes to the engine's existing public.audit_events (action 'ai_connector.<id>',
 -- meta.via = 'ai_connector', before / after): no change to that table.
 --
--- Additive only: one new table and two indexes.
+-- Security review 12 (13 Dec 2026): mcp_oauth_clients (0474) gains registered_ip, the address a client registered
+-- from, so /api/mcp/oauth/register can be throttled per address (and overall) from the table itself, plus an index on
+-- created_at for those counts.
+--
+-- Additive only: one new table, one nullable column, three indexes.
 -- RE-RUN: safe (IF NOT EXISTS throughout).
--- REVERSAL (revert the code first; engine/backend/src/conts/mcp/write reads the table):
+-- REVERSAL (revert the code first; engine/backend/src/conts/mcp/write and conts/mcp/store.ts read these):
 --   drop table if exists public.mcp_pending_actions;
+--   drop index if exists public.mcp_oauth_clients_created_idx;
+--   alter table public.mcp_oauth_clients drop column if exists registered_ip;
 -- GRANTS: none to restore; scm_engine owns the table.
 
 set local search_path = public, extensions;
@@ -51,6 +57,9 @@ create table if not exists public.mcp_pending_actions (
 );
 create index if not exists mcp_pending_actions_user_idx on public.mcp_pending_actions (user_id, used_at);
 create index if not exists mcp_pending_actions_expires_idx on public.mcp_pending_actions (expires_at);
+
+alter table public.mcp_oauth_clients add column if not exists registered_ip text;
+create index if not exists mcp_oauth_clients_created_idx on public.mcp_oauth_clients (created_at);
 
 do $$
 begin

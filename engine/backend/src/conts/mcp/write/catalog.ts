@@ -30,7 +30,9 @@ export const paramNames = (pattern: string): string[] =>
   parsePattern(pattern).flatMap((s) => (s.kind === "param" ? [s.name] : []));
 
 /** One path value the person gives: no slash, no "..", no control or query characters, at most 120 characters. */
-const SAFE_VALUE = /^[^/\\?#\s\u0000-\u001f][^/\\?#\u0000-\u001f]{0,119}$/;
+/** A path value that needs no percent-encoding (security review 1: a filled path never carries a '%', so the write
+ *  fence compares exactly the path the router runs). Document numbers, ids, uuids and stage keys all fit. */
+const SAFE_VALUE = /^[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,119}$/;
 
 export type FillResult = { ok: true; path: string; params: string[] } | { ok: false; error: string };
 

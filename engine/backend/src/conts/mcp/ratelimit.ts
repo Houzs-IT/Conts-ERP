@@ -34,15 +34,25 @@ export async function recentCallCounts(db: Db, userId: number, now: number): Pro
   return { minute: Number(r?.m ?? 0) || 0, day: Number(r?.d ?? 0) || 0 };
 }
 
+export const RATE_CHECK_FAILED = "The AI connector could not check how many requests you have made just now, so this one was not run. Try again in a moment.";
+export const RATE_CHECK_FAILED_NOTE = "rate check failed";
+
+/** At most this many JSON-RPC messages in one batch (security review 2). */
+export const MAX_BATCH = 20;
+
 /**
- * The refusal text when this person is over a limit, else null. If the count cannot be read the call goes ahead
- * (and is logged): a broken counter must not take the connector down; the call log itself is the record.
+ * The refusal text when this person is over a limit, else null. `earlier` counts the calls already made in this
+ * same request (a JSON-RPC batch), whose log rows may not be written yet, so every call counts, not one per batch.
+ * FAILS CLOSED (security review 2, 13 Dec 2026): if the count cannot be read the call is refused.
  */
-export async function rateLimitRefusal(db: Db, userId: number, now: number): Promise<string | null> {
+export async function rateLimitRefusal(db: Db, userId: number, now: number, earlier = 0): Promise<{ message: string; note: string } | null> {
+  let n: CallCounts;
   try {
-    return rateDecision(await recentCallCounts(db, userId, now));
+    n = await recentCallCounts(db, userId, now);
   } catch (e) {
-    console.warn("[mcp] rate-limit count failed, call allowed:", e instanceof Error ? e.message : String(e));
-    return null;
+    console.error("[mcp] rate-limit count failed, call refused:", e instanceof Error ? e.message : String(e));
+    return { message: RATE_CHECK_FAILED, note: RATE_CHECK_FAILED_NOTE };
   }
+  const refused = rateDecision({ minute: n.minute + earlier, day: n.day + earlier });
+  return refused ? { message: refused, note: RATE_LIMITED_NOTE } : null;
 }

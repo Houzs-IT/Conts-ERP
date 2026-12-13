@@ -8,6 +8,7 @@ import { describe, expect, test } from "vitest";
 import { app } from "../src/index";
 import { auth } from "../src/middleware/auth";
 import { MCP_TOOLS } from "../src/conts/mcp/routes";
+import { MCP_INNER_HEADER, mcpInnerSecret } from "../src/conts/mcp/inner";
 import { catalogDrift, writeRoutesOf } from "../src/conts/mcp/write/catalog";
 import { buildCatalog } from "../src/conts/mcp/write-conts/generate";
 import { WRITE_CATALOG } from "../src/conts/mcp/write-conts/catalog.generated";
@@ -112,6 +113,15 @@ describe("help tools work against the engine's own screens", () => {
     expect((explainScreen({ path: "https://erp.example.invalid/sales/orders?engine=%2Fscm%2Fsales-orders%2FSO-2612-011" }, d).screen as { title: string }).title).toBe("Sales orders");
     expect((explainScreen({ visible_text: ["Defects", "Add defect", "Close"] }, d).screen as { title: string }).title).toBe("Defects");
     expect(showMe({ guide_id: "sales-order-hold", step: 2 }, d).press).toBe("Hold");
+  });
+});
+
+describe("security review 1: a percent-encoded path never passes the connector's door", () => {
+  test("the sign-in gate refuses a connector token on any '%' path, before the route runs", async () => {
+    for (const p of ["/api/%6dail-personal/1", "/api/%75sers", "/api/%256dail-personal/1", "/api/%4Dail-personal/1", "/api/scm/%6Dfg-sales-orders"]) {
+      const res = await app.fetch(new Request(`https://zztest.invalid${p}`, { headers: { authorization: "Bearer dcmcp_zztest", [MCP_INNER_HEADER]: mcpInnerSecret() } }), {} as never);
+      expect(res.status, p).toBe(400);
+    }
   });
 });
 

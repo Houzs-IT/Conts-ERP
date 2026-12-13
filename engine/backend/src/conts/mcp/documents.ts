@@ -280,7 +280,42 @@ export type GetDocumentDeps = {
   /** A file's type and size from its own route (the first byte only where the route answers ranges); for a list
    *  entry whose row stored none. Optional: without it the list keeps what the row had. */
   fileFacts?(path: string): Promise<{ status: number; contentType: string; size: number | null }>;
+  /** What money this person sees (./access.ts MoneySight). Files and printouts cannot go through the money strip, so
+   *  without it the cost-bearing ones are withheld. Absent = sees nothing. */
+  sight?: { finance: boolean; productCost: boolean };
 };
+
+/**
+ * Security review 3 (13 Dec 2026): a file or printout cannot be stripped of cost or margin the way a JSON reply is, so
+ * one that may carry them is withheld from a person outside the engine's finance and product-cost cohorts, and the
+ * reply says why. Cost-bearing: every file on a purchasing-side record (purchase orders, goods received, purchase
+ * invoices, purchase consignment: supplier prices), and any file another record carries FROM one (a delivery order's
+ * or goods received note's photos from the production or purchase order behind it). A server printout is read before
+ * it is sent: one naming cost, margin, profit or markup is withheld the same way.
+ */
+const COST_KINDS = new Set(["purchase_order", "grn", "purchase_invoice", "purchase_consignment_order", "purchase_consignment_receive", "purchase_consignment_return"]);
+const FROM_PURCHASING = /\bfrom (production order|purchase order|po|goods received|purchase invoice)\b/i;
+const seesCost = (deps: GetDocumentDeps): boolean => !!deps.sight && (deps.sight.finance || deps.sight.productCost);
+export const COST_WITHHELD =
+  "Withheld: this file may show supplier cost or margin, which your role does not see in Dream Crafter ERP, and a file cannot be stripped of them the way data is.";
+
+/** Why this file is withheld from this person, or null when it may be sent. */
+export function fileWithheld(deps: GetDocumentDeps, kind: string, f: FileRef): string | null {
+  if (seesCost(deps)) return null;
+  if (COST_KINDS.has(kind) || (f.on && FROM_PURCHASING.test(f.on))) return COST_WITHHELD;
+  return null;
+}
+
+const COST_WORDS = /\b(cost|costs|costing|margin|margins|profit|markup|mark-up|gp%?)\b/i;
+/** Why this server printout is withheld from this person, or null. Its visible text is read, tags and scripts dropped. */
+export function printoutWithheld(deps: GetDocumentDeps, body: Uint8Array): string | null {
+  if (deps.sight?.finance) return null;
+  const textOnly = new TextDecoder().decode(body).replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ");
+  const m = COST_WORDS.exec(textOnly);
+  if (!m) return null;
+  if (deps.sight?.productCost && !/margin|profit|markup|mark-up|gp/i.test(m[0])) return null;
+  return `Withheld: this printout shows ${m[0].toLowerCase()} figures, which your role does not see in Dream Crafter ERP, and a printout cannot be stripped of them.`;
+}
 
 export type GetDocumentReply = { text: string; isError: boolean; status: number; note: string; target: string; attached: FileItem[] };
 
@@ -379,6 +414,8 @@ async function printoutPart(deps: GetDocumentDeps, kind: string, id: string, pag
   if (r.status !== 200 || !r.contentType.includes("text/html")) {
     return { value: { serverPdf: false, page, howTo: `The ${p.title} could not be made here (HTTP ${r.status}). Open the page and print there.` }, note: `printout HTTP ${r.status}`, attached: [] };
   }
+  const held = printoutWithheld(deps, r.body);
+  if (held) return { value: { serverPdf: false, returned: false, why: held }, note: "printout withheld: cost", attached: [] };
   const sent = await filePart({ bytes: r.body, fileName: `${kind}-${id}-printout.html`, mimeType: "text/html", uriKind: kind, uriId: id, part, callFor: (k) => `get_document {number: "${number}", part: ${k}}` });
   if (!sent.ok) return { value: sent.message, note: "printout refused", attached: [] };
   return { value: { ...sent.meta, page, howTo: `The attached file is Dream Crafter ERP's own ${p.title} (HTML). Open it, then print or save as PDF.` }, note: sent.note, attached: [sent.item] };
@@ -494,7 +531,10 @@ export async function runGetDocument(deps: GetDocumentDeps, number: string, with
   if (withFiles) {
     const listed = await opened.refs();
     const refs = await fillFileFacts(deps, listed.refs);
-    out.files = refs.map((f) => fileEntry(rec.kind, rec.id, f));
+    out.files = refs.map((f) => {
+      const held = fileWithheld(deps, rec.kind, f);
+      return held ? { name: f.name, ...(f.on ? { on: f.on } : {}), withheld: held } : fileEntry(rec.kind, rec.id, f);
+    });
     if (listed.error) out.filesError = listed.error;
     if (refs.length) out.filesHowTo = "Call get_file {id: fileId} for the file the person wants; it comes back as the image or the file itself. A file over 10 MB comes in parts: get_file {id, part: 2} and so on.";
     notes.push(`files listed ${refs.length}`);
@@ -545,6 +585,11 @@ export async function runGetPdf(deps: GetDocumentDeps, number: string, partIn: u
   const notSent: Obj[] = [];
   let budget = PART_MAX_BYTES;
   for (const f of refs) {
+    const held = fileWithheld(deps, rec.kind, f);
+    if (held) {
+      notSent.push({ name: f.name, ...(f.on ? { on: f.on } : {}), why: held });
+      continue;
+    }
     const known = f.size != null && f.size > 0 ? f.size : null;
     if (known !== null && known > budget) {
       notSent.push({ ...fileEntry(rec.kind, rec.id, f), why: "over this reply's 10 MB: get_file {id: fileId}" });
@@ -593,6 +638,8 @@ export async function runGetFile(deps: GetDocumentDeps, fileId: string, partIn: 
   const { refs } = await opened.refs();
   const ref = refs.find((f) => f.key === parsed.key);
   if (!ref) return fail("That file is not on this record (or no longer is). Call get_document again for the current list.", 404, "not listed");
+  const held = fileWithheld(deps, parsed.kind, ref);
+  if (held) return fail(held, 403, "withheld: cost");
   const got = ref.inline ?? (await deps.fetchFile(ref.path));
   if (got.status === 401 || got.status === 403) return fail("Not available to your role: you do not have permission for this file in Dream Crafter ERP.", got.status, "no permission");
   if (got.status !== 200) return fail(`The file could not be read (HTTP ${got.status}). Open it on the page: ${opened.page}`, got.status, `file HTTP ${got.status}`);

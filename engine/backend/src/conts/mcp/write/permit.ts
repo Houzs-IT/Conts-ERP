@@ -64,7 +64,8 @@ export function writePermitDecision(x: {
   const method = x.method.toUpperCase();
   if (method === "GET" || method === "HEAD") return "read";
   const p = x.permit;
-  if (!p || x.userId === null) return "refuse";
+  // Security review 1: a write path with any '%' is refused before it is compared (Hono decodes it before routing).
+  if (!p || x.userId === null || x.path.includes("%") || p.path.includes("%")) return "refuse";
   if (p.exp <= x.now || p.userId !== x.userId || p.method !== method || norm(p.path) !== norm(x.path) || p.bodyHash !== x.bodyHash) return "refuse";
   return "write";
 }

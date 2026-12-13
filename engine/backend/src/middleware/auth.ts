@@ -148,6 +148,8 @@ export const auth: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
     const method = c.req.method.toUpperCase();
     const innerOk = isMcpInner(c.req.header(MCP_INNER_HEADER));
     const reading = method === "GET" || method === "HEAD";
+    // Security review 1: the connector never sends a percent-encoded path; Hono would decode it past the blocklist.
+    if (new URL(c.req.url).pathname.includes("%")) return c.json({ error: "Invalid path." }, 400);
     if (!innerOk || (!reading && !c.req.header(MCP_PERMIT_HEADER))) {
       return c.json({ error: "AI Connector tokens only work through the connector: reading, or a change the person confirmed." }, 403);
     }

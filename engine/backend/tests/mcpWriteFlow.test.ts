@@ -186,6 +186,15 @@ describe("normal tier", () => {
     expect(records.get("ZZTEST1")!.note).toBe("old");
     expect(audits[0].ok).toBe(false);
   });
+  test("security review 13: a route's 5xx reaches the AI app as generic text", async () => {
+    const ad = adapter();
+    const failing = { ...ad, invoke: async () => ({ status: 500, value: { error: 'relation "scm.zz" does not exist at query (pg.ts:41)' } }) };
+    const p = await proposeChange(failing, caller(ALICE), { action_id: "zz_note_patch", target: "ZZTEST1", changes: { note: "new" } });
+    const c = await confirmAction(failing, caller(ALICE), { confirmationId: cid(p.value) });
+    expect(c.ok).toBe(false);
+    expect(JSON.stringify(c.value)).not.toMatch(/relation|pg\.ts/);
+    expect(String(c.value.refused)).toContain("something went wrong on the server");
+  });
   test("someone else's confirmationId reads as not found", async () => {
     const ad = adapter();
     const p = await proposeChange(ad, caller(ALICE), { action_id: "zz_note_patch", target: "ZZTEST1", changes: { note: "new" } });

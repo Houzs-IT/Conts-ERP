@@ -57,36 +57,81 @@ export async function getClient(db: Db, clientId: string): Promise<McpClient | n
   return { clientId: str(r, "client_id"), clientName: str(r, "client_name") || "AI app", redirectUris: uris };
 }
 
-/** A redirect URI a client may register: https anywhere, http only for loopback; no fragment, no credentials. */
-export function validRedirectUri(u: string): boolean {
+/**
+ * The AI apps this connector is for, by the host their OAuth callback is on (security review 12, 13 Dec 2026). What the
+ * real clients register: Claude https://claude.ai/api/mcp/auth_callback and https://claude.com/api/mcp/auth_callback;
+ * ChatGPT https://chatgpt.com/connector_platform_oauth_redirect (older ChatGPT connectors
+ * https://chatgpt.com/aip/<id>/oauth/callback). Exact host or a subdomain of it.
+ */
+const REDIRECT_APPS: ReadonlyArray<{ host: string; app: string }> = [
+  { host: "claude.ai", app: "Claude" },
+  { host: "claude.com", app: "Claude" },
+  { host: "chatgpt.com", app: "ChatGPT" },
+];
+
+/** The AI app a redirect URI belongs to, or null when it is not one of REDIRECT_APPS (https, default port, no
+ *  credentials, no fragment). */
+export function redirectApp(u: string): string | null {
   try {
     const url = new URL(u);
-    if (url.hash || url.username || url.password) return false;
-    if (url.protocol === "https:") return true;
-    if (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) return true;
-    return false;
+    if (url.protocol !== "https:" || url.port || url.hash || url.username || url.password) return null;
+    const h = url.hostname.toLowerCase();
+    return REDIRECT_APPS.find((a) => h === a.host || h.endsWith(`.${a.host}`))?.app ?? null;
   } catch {
-    return false;
+    return null;
   }
 }
 
-export async function registerClient(db: Db, name: string, redirectUris: string[]): Promise<McpClient> {
+/** A redirect URI a client may register: only on Claude's or ChatGPT's own hosts (REDIRECT_APPS). */
+export const validRedirectUri = (u: string): boolean => redirectApp(u) !== null;
+
+/** Registrations allowed per address and overall in REGISTER_WINDOW_MS (security review 12). */
+export const REGISTER_PER_IP = 10;
+export const REGISTER_GLOBAL = 200;
+export const REGISTER_WINDOW_MS = 60 * 60 * 1000;
+
+/** Why /register refuses now, or null. Counted from mcp_oauth_clients itself; a count that cannot be read refuses. */
+export async function registerThrottle(db: Db, ip: string, now: number): Promise<string | null> {
+  try {
+    const since = new Date(now - REGISTER_WINDOW_MS).toISOString();
+    const r = await db
+      .prepare("SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN registered_ip = ? THEN 1 ELSE 0 END), 0) AS mine FROM mcp_oauth_clients WHERE created_at > ?")
+      .bind(ip, since)
+      .first<Record<string, unknown>>();
+    if (Number(r?.mine ?? 0) >= REGISTER_PER_IP) return "Too many app registrations from this address. Try again later.";
+    if (Number(r?.total ?? 0) >= REGISTER_GLOBAL) return "Too many app registrations just now. Try again later.";
+    return null;
+  } catch (e) {
+    console.error("[mcp] register throttle count failed, refused:", e instanceof Error ? e.message : String(e));
+    return "App registration is not available just now. Try again later.";
+  }
+}
+
+export async function registerClient(db: Db, name: string, redirectUris: string[], ip = ""): Promise<McpClient> {
   const clientId = `mcpc_${randomToken(18)}`;
-  const clientName = (name || "AI app").slice(0, 80);
+  const clientName = (name || "AI app").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 80) || "AI app";
   await db
-    .prepare("INSERT INTO mcp_oauth_clients (client_id, client_name, redirect_uris, created_at) VALUES (?, ?, ?, ?)")
-    .bind(clientId, clientName, JSON.stringify(redirectUris), new Date().toISOString())
+    .prepare("INSERT INTO mcp_oauth_clients (client_id, client_name, redirect_uris, created_at, registered_ip) VALUES (?, ?, ?, ?, ?)")
+    .bind(clientId, clientName, JSON.stringify(redirectUris), new Date().toISOString(), ip.slice(0, 64) || null)
     .run();
   return { clientId, clientName, redirectUris };
 }
 
 /** A friendly app name for the Allow screen, from the registered client name. */
-export function appLabel(clientName: string): string {
+/**
+ * What the consent screen calls the app (security review 12): the app its return address belongs to, never the name
+ * it registered with, which anyone can set. The registered name is shown only as "unverified app name", with a
+ * warning when it claims to be a different app (or the address is not one we know).
+ */
+export function appIdentity(clientName: string, redirectUri: string): { app: string; verified: boolean; unverifiedAppName: string; warning: string | null } {
+  const app = redirectApp(redirectUri);
   const n = clientName.toLowerCase();
-  if (n.includes("claude")) return "Claude";
-  if (n.includes("chatgpt") || n.includes("openai")) return "ChatGPT";
-  if (n.includes("gemini") || n.includes("google")) return "Gemini";
-  return clientName || "AI app";
+  const claims = n.includes("claude") ? "Claude" : n.includes("chatgpt") || n.includes("openai") ? "ChatGPT" : null;
+  if (!app) {
+    return { app: "An unknown app", verified: false, unverifiedAppName: clientName, warning: "This app's return address is not Claude's or ChatGPT's. Do not allow it unless IT told you to." };
+  }
+  const warning = claims && claims !== app ? `The app calls itself "${clientName}" but returns to ${app}. Allow it only if you started this from ${app}.` : null;
+  return { app, verified: true, unverifiedAppName: clientName, warning };
 }
 
 export type AuthRequest = { id: string; clientId: string; redirectUri: string; state: string; codeChallenge: string };

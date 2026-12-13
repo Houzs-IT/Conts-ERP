@@ -257,9 +257,9 @@ describe("who may connect", () => {
 });
 
 describe("sign-in checks", () => {
-  it("redirect addresses: https, or http on loopback only", () => {
+  it("redirect addresses: Claude's and ChatGPT's own https hosts only (security review 12)", () => {
     expect(validRedirectUri("https://claude.ai/api/mcp/auth_callback")).toBe(true);
-    expect(validRedirectUri("http://localhost:6274/cb")).toBe(true);
+    expect(validRedirectUri("http://localhost:6274/cb")).toBe(false);
     expect(validRedirectUri("http://evil.test/cb")).toBe(false);
     expect(validRedirectUri("https://a.test/cb#frag")).toBe(false);
   });
