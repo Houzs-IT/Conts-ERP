@@ -30,7 +30,7 @@ const OWNER = 'rgt-owner', PROP = 'rgt-prop', UNIT = 'rgt-u';
 const RES = 'rgt-direct', OTA_RES = 'rgt-airbnb', OWNER_STAY = 'rgt-owner-stay', CANCELLED = 'rgt-cancelled';
 const ofOwner = `SELECT id FROM units WHERE owner_id = '${OWNER}'`;
 await db(`DELETE FROM issued_documents WHERE reservation_id IN (SELECT id FROM reservations WHERE unit_id IN (${ofOwner}))`).catch(() => {});
-await db(`DELETE FROM audit_log WHERE entity_table = 'reservations' AND entity_id IN ($1, $2, $3, $4)`, RES, OTA_RES, OWNER_STAY, CANCELLED);
+// Their audit rows stay: audit_log is append-only (migration 0473).
 for (const table of ['owner_report_locks', 'company_late_changes', 'reservations']) await db(`DELETE FROM ${table} WHERE unit_id IN (${ofOwner})`).catch(() => {});
 await db(`UPDATE units SET contract_id = NULL WHERE owner_id = $1`, OWNER);
 await db(`DELETE FROM owner_contracts WHERE owner_id = $1`, OWNER);

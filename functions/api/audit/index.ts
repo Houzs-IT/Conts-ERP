@@ -2,6 +2,7 @@ import { type Env, all, one, json, fail } from '../../_lib/db';
 import { isOnTask } from '../../_lib/taskCleaners';
 import { requireSession, isFieldRole, hasColumn } from '../../_lib/auth';
 import { levelsFor } from '../../_lib/access';
+import { maskSecrets } from '../../_lib/auditMask';
 
 
 /** The area (functions/_lib/access.ts) whose records each history belongs to: a role that cannot open the
@@ -11,10 +12,11 @@ const ENTITY_AREA: Record<string, string> = {
   units: 'properties', properties: 'properties', access_credentials: 'properties',
   tasks: 'cleaning', maintenance_issues: 'maintenance', cleaners: 'cleaning', maintenance_task_types: 'maintenance',
   owners: 'owners', owner_contracts: 'contracts', owner_adjustments: 'owners',
-  owner_statements: 'finance', payouts: 'finance', expenses: 'finance',
-  users: 'users',
+  owner_statements: 'finance', payouts: 'finance', expenses: 'finance', issued_documents: 'finance',
+  users: 'users', role_access: 'users', access_rules: 'users', departments: 'users',
 };
 
+const isDay = (d: string | null): d is string => !!d && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d));
 const parse = (s: string | null) => { if (!s) return null; try { return JSON.parse(s); } catch { return s; } };
 
 /** person: someone signed in did it. import: a file import or a migration wrote it. system: Channex, the scheduled job, ... */
@@ -49,6 +51,9 @@ async function fieldOwns(env: Env, userId: string, table: string, id: string) {
  *    &also=units:abc,owners:def              more records shown in the same history (optional)
  *    &alsoActions=reservation.status         only these actions from the `also` records (optional)
  *    &page=1&pageSize=25                     newest first
+ *    &rows=1                                 also every field the database saw change (migration 0473's row
+ *                                            trigger, source 'row'): the AI Connector's audit_trail asks for them
+ *    &from=2026-12-01&to=2026-12-13          only what happened on those Kuala Lumpur days (optional, either end)
  *  Without a record it is the whole trail, for management and finance only. One record's history follows the
  *  role's access to that kind of record; housekeepers and technicians see only their own cleans and repairs. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
@@ -95,11 +100,18 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     entities.forEach(([t, id], i) => { args.push(t, id); if (i > 0) args.push(...alsoActions); });
   } else if (entityTable) { where.push('a.entity_table = ?'); args.push(entityTable); }
   if (actorId) { where.push('a.actor_id = ?'); args.push(actorId); }
+  if (url.searchParams.get('rows') !== '1') where.push("a.source <> 'row'");
+  const from = url.searchParams.get('from'), to = url.searchParams.get('to');
+  // Kuala Lumpur days: occurred_at is UTC, so a day starts at 16:00 UTC the day before.
+  const dayStart = (d: string, plus: number) => new Date(Date.parse(d) + plus * 86400e3 - 8 * 3600e3).toISOString();
+  if (isDay(from)) { where.push('a.occurred_at >= ?'); args.push(dayStart(from, 0)); }
+  if (isDay(to)) { where.push('a.occurred_at < ?'); args.push(dayStart(to, 1)); }
   const cond = where.length ? `WHERE ${where.join(' AND ')}` : '';
 
+  const behalf = await hasColumn(env, 'audit_log', 'on_behalf_of');
   const [rows, total] = await Promise.all([
     all<any>(env, `
-      SELECT a.id, a.actor_id, a.actor_label, a.action, a.entity_table, a.entity_id, a.before_state, a.after_state, a.source, a.occurred_at, u.role AS actor_role
+      SELECT a.id, a.actor_id, a.actor_label, a.action, a.entity_table, a.entity_id, a.before_state, a.after_state, a.source, a.occurred_at, u.role AS actor_role${behalf ? ', a.on_behalf_of' : ''}
       FROM audit_log a LEFT JOIN users u ON u.id = a.actor_id
       ${cond}
       ORDER BY a.occurred_at DESC, a.id DESC
@@ -110,8 +122,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const data = rows.map(r => ({
     id: Number(r.id), actorId: r.actor_id ?? null, actorLabel: r.actor_label, actorRole: r.actor_role ?? null, actorKind: actorKind(r),
     action: r.action, entityTable: r.entity_table, entityId: r.entity_id,
-    before: parse(r.before_state), after: parse(r.after_state),
-    source: r.source, occurredAt: r.occurred_at,
+    before: maskSecrets(parse(r.before_state)), after: maskSecrets(parse(r.after_state)),
+    source: r.source, occurredAt: r.occurred_at, onBehalfOf: r.on_behalf_of ?? null,
   }));
   return json({ generatedAt: new Date().toISOString(), page, pageSize, total: total?.n ?? 0, names: await namesFor(env, data), data });
 };

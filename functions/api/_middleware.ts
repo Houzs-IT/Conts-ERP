@@ -1,4 +1,4 @@
-import { type Env, fail, json, poolFull, transientDb, withRequestDb, runDemo, afterResponse } from '../_lib/db';
+import { type Env, fail, json, poolFull, transientDb, withRequestDb, runDemo, afterResponse, runAsActor } from '../_lib/db';
 import { readSession, readCookie, signSession, cookie, clearCookie, sessionLimits, sessionState, isFieldRole } from '../_lib/auth';
 import { doorFor, doorRefusal } from '../_lib/door';
 import { accessFor, refusalFor } from '../_lib/access';
@@ -170,6 +170,15 @@ async function connectorRequest(request: Request, env: Env): Promise<Request | R
   return new Request(request, { headers });
 }
 
+/** The person really at the keyboard when it is not the account signed in: the staging account switcher keeps who
+ *  really signed in in its own signed cookie (functions/api/auth/view-as.ts). "Name (user id)", or null. */
+async function realPerson(env: Env, request: Request, userId: string): Promise<string | null> {
+  const raw = (request.headers.get('cookie') ?? '').match(/tc_origin=([^;]+)/)?.[1];
+  if (!raw) return null;
+  const origin = await readSession(env.SESSION_SECRET, raw);
+  return origin && origin.userId !== userId ? `${origin.fullName || origin.email} (${origin.userId})` : null;
+}
+
 const handle: PagesFunction<Env> = async ({ request: asked, env, next, waitUntil }) => {
   const route = `${asked.method} ${new URL(asked.url).pathname.replace(/\/+$/, '')}`;
   if (asked.method === 'OPTIONS' || PUBLIC.has(route)) return next();
@@ -259,9 +268,11 @@ const handle: PagesFunction<Env> = async ({ request: asked, env, next, waitUntil
   }
 
   // A money or document write sent again with the same Idempotency-Key gets the first answer back (functions/_lib/idempotency.ts).
-  const answered = demoRun
-    ? await runDemo(() => once(env, forward, session.userId, () => next(forward)))
-    : await once(env, forward, session.userId, () => next(forward));
+  // Every write the handler makes is stamped with this person for the audit trail (db.ts runAsActor, migration 0473).
+  const actor = { id: session.userId, label: session.fullName || session.email, onBehalfOf: await realPerson(env, request, session.userId) };
+  const answered = await runAsActor(actor, () => (demoRun
+    ? runDemo(() => once(env, forward, session.userId, () => next(forward)))
+    : once(env, forward, session.userId, () => next(forward))));
   // A screen's timed re-read of an unchanged list gets 304 and no body (functions/_lib/pollEtag.ts).
   const response = isPolled(request.method, path)
     ? await withPollEtag(request, answered, `${session.userId}|${session.role}|${demoRun ? 'demo' : ''}`)

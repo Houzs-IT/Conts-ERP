@@ -1,4 +1,4 @@
-import { type Env, all, one, run, nowIso } from './db';
+import { type Env, all, one, run, nowIso, audit } from './db';
 import { hasColumn, timingSafeEqualStr } from './auth';
 
 /**
@@ -207,11 +207,21 @@ export async function addressRefusal(env: Env, request: Request): Promise<string
  *  just means this one attempt is not in the list. */
 export async function logLogin(env: Env, request: Request, e: { userId: string | null; email: string; result: LoginResult; method: LoginMethod }) {
   try {
-    if (!(await twoFactorTables(env))) return;
-    await run(env,
+    if (await twoFactorTables(env)) await run(env,
       'INSERT INTO login_events (id, user_id, email, at, ip, user_agent, result, method) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
       crypto.randomUUID(), e.userId, e.email.slice(0, 200), nowIso(),
       clientIp(request),
       (request.headers.get('user-agent') ?? '').slice(0, 300) || null, e.result, e.method);
   } catch { /* see above */ }
+  await audit(env, signInAudit(e));
+}
+
+/** The same attempt on the audit trail (owner, 13 Dec 2026: sign-ins, failed ones too, beside every other action), on
+ *  the account's own history; an address with no account is kept under that address. audit() never fails it. */
+export function signInAudit(e: { userId: string | null; email: string; result: LoginResult; method: LoginMethod }) {
+  const email = e.email.trim().toLowerCase().slice(0, 200);
+  return {
+    actorId: e.userId, actorLabel: email || 'unknown', action: e.result === 'success' ? 'auth.sign_in' : 'auth.sign_in_failed',
+    entityTable: 'users', entityId: e.userId ?? `email:${email}`, after: { result: e.result, method: e.method }, source: 'sign_in',
+  };
 }
