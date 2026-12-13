@@ -1,7 +1,9 @@
-/** Most rows one erp_get all_pages call collects (owner/Lim 2026-12-12: read a whole page's data in one lookup). */
-export const ALL_PAGES_MAX_ROWS = 2000;
+/** THE paging rule of every connector list tool (erp_get all_pages, export_excel): one helper (readAllPages), one cap
+ *  (owner/Lim 2026-12-12: read a whole page's data in one lookup; 13 Dec 2026: one rule instead of a cap per tool, set
+ *  at the larger one so the Excel export keeps its 5,000 rows; erp_get's reply is cut by size anyway). */
+export const ALL_PAGES_MAX_ROWS = 5000;
 /** Most pages one all_pages call requests, whatever the page size. */
-export const ALL_PAGES_MAX_PAGES = 40;
+export const ALL_PAGES_MAX_PAGES = 50;
 
 const TOTAL_KEYS = ["total", "totalCount", "total_count", "count", "totalRows", "total_rows"] as const;
 

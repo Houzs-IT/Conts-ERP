@@ -22,24 +22,26 @@ const O = 'https://erp.example';
 
 /* ---------- the fence ---------- */
 
-test('fence: the two note routes are allow-listed by pattern, nothing next to them is', () => {
-  assert.equal(A.isAllowlisted('PATCH', '/api/reservations/r_1/details'), true);
-  assert.equal(A.isAllowlisted('patch', '/api/housekeeping/tasks/t-9'), true);
+test('fence: a note permit names its catalog entry and opens nothing next to it', () => {
+  const permit = (entryId, method, path) => ({ userId: 'u1', entryId, method, path, exp: NOW + 60_000 });
+  const at = (method, path, entryId) => A.connectorDecision({ method, path, innerOk: true, actionId: 'mcpx_aaaaaaaaaaaaaaaaaaaa', permit: permit(entryId, method, path), userId: 'u1', now: NOW, body: undefined });
+  assert.equal(at('PATCH', '/api/reservations/r_1/details', 'reservation_details'), 'write');
+  assert.equal(at('PATCH', '/api/housekeeping/tasks/t-9', 'cleaning_job_update'), 'write');
   for (const [m, p] of [['PATCH', '/api/reservations/r1'], ['POST', '/api/reservations/r1/cancel'], ['PATCH', '/api/reservations/r1/dates'], ['PUT', '/api/reservations/r1/details'],
     ['PATCH', '/api/housekeeping/tasks/t1/assign'], ['POST', '/api/housekeeping/tasks/t1'], ['PATCH', '/api/maintenance/issues/m1'], ['PATCH', '/api/reservations/../users/details'],
     ['PATCH', '/api/reservations/a/b/details'], ['POST', '/api/payouts'], ['POST', '/api/statements/finalise']]) {
-    assert.equal(A.isAllowlisted(m, p), false, `${m} ${p}`);
+    assert.equal(at(m, p, 'reservation_details'), 'refuse', `${m} ${p}`);
   }
 });
 
 test('fence: a note permit lets through only a body with the note field, as a string', () => {
-  const permit = { userId: 'u1', method: 'PATCH', path: '/api/reservations/r1/details', exp: NOW + 60_000, fence: 'reservation_note' };
+  const permit = { userId: 'u1', entryId: 'reservation_details', method: 'PATCH', path: '/api/reservations/r1/details', exp: NOW + 60_000, fence: 'reservation_note' };
   const base = { method: 'PATCH', path: '/api/reservations/r1/details', innerOk: true, actionId: 'mcpx_aaaaaaaaaaaaaaaaaaaa', permit, userId: 'u1', now: NOW };
   assert.equal(A.connectorDecision({ ...base, body: { staffNotes: 'a\n[Note …]' } }), 'write');
   for (const body of [undefined, null, {}, [], { staffNotes: 'x', checkInTime: '15:00' }, { selfCheckIn: true }, { staffNotes: null }, { checkOutTime: '12:00' }]) {
     assert.equal(A.connectorDecision({ ...base, body }), 'refuse', JSON.stringify(body));
   }
-  const task = { ...permit, path: '/api/housekeeping/tasks/t1', fence: 'cleaning_note' };
+  const task = { ...permit, entryId: 'cleaning_job_update', path: '/api/housekeeping/tasks/t1', fence: 'cleaning_note' };
   const tb = { ...base, path: '/api/housekeeping/tasks/t1', permit: task };
   assert.equal(A.connectorDecision({ ...tb, body: { instructions: 'Use the side door' } }), 'write');
   for (const body of [{ instructions: 'x', amount: 1 }, { kind: 'deep_clean' }, { day: '2026-12-01' }, { title: 'x' }]) assert.equal(A.connectorDecision({ ...tb, body }), 'refuse', JSON.stringify(body));
@@ -112,7 +114,7 @@ function erp({ role = 'manager', opened = true, main = true, switches = { mail_r
     peekPending: async (id) => (st.pending.get(id) && !st.pending.get(id).used ? st.pending.get(id).kind : null),
     consumePending: async (id) => { const p = st.pending.get(id); if (!p || p.used) return null; p.used = true; return p; },
     finishPending: async (id, outcome, result) => { st.pending.get(id).outcome = outcome; st.pending.get(id).result = result; },
-    confirmedToday: async () => [...st.pending.values()].filter(p => p.used).length,
+    confirmedToday: async () => ({ normal: [...st.pending.values()].filter(p => p.used).length, high: 0 }),
     write: async (actionId, req) => {
       st.writes.push({ actionId, ...req });
       // The ERP's own session middleware: View refuses writes.

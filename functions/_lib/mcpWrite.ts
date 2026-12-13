@@ -28,7 +28,8 @@
  * Pure apart from `WriteDeps`, so the whole propose -> confirm path is unit-tested with a stand-in ERP
  * (src/lib/mcpWrite.test.mjs). mcpActionTools.ts supplies the real deps.
  */
-import { ACTIONS_OFF, MAX_CONFIRMED_PER_DAY, actionBodyAllowed, validConfirmationId, type ActionKind } from './mcpActions';
+import { ACTIONS_OFF, actionBodyAllowed, validConfirmationId, type ActionKind } from './mcpActions';
+import { dailyLimitRefusal } from './mcpCatalog';
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? v as Obj : {});
@@ -209,9 +210,10 @@ export interface WriteDeps {
   peekPending: (id: string) => Promise<ActionKind | null>;
   consumePending: (id: string) => Promise<PendingRow | null>;
   finishPending: (id: string, outcome: 'done' | 'failed', result: string) => Promise<void>;
-  confirmedToday: () => Promise<number>;
+  /** Confirmed actions of this person in 24 hours, normal and high apart (mcpCatalog.ts DAILY_LIMITS). */
+  confirmedToday: () => Promise<{ normal: number; high: number }>;
   /** THE one in-process write as the person: a single-use permit for exactly this method, path and body fence. */
-  write: (actionId: string, req: { method: 'PATCH'; path: string; body: Obj; fence: WriteKind }) => Promise<{ status: number; body: unknown }>;
+  write: (actionId: string, req: { method: 'PATCH'; path: string; body: Obj; fence: 'reservation_note' | 'cleaning_note' }) => Promise<{ status: number; body: unknown }>;
   /** Mail Center: the sign-on (single-use permit), the engine reply, sign out. */
   engineReply: (actionId: string, threadId: string, body: Obj) => Promise<{ status: number; body: unknown }>;
   /** The ERP audit trail (audit_log), as the person. */
@@ -333,7 +335,8 @@ export async function confirmWrite(d: WriteDeps, rawId: string): Promise<WriteOu
   if (!peek || !isWriteKind(peek)) return null;
   const blocked = await blockedFor(d, switchForKind(peek));
   if (blocked) return { ok: false, ...blocked, target };
-  if ((await d.confirmedToday()) >= MAX_CONFIRMED_PER_DAY) return { ok: false, status: 429, target, message: `Not done: the limit of ${MAX_CONFIRMED_PER_DAY} AI actions in 24 hours is reached. Do it in the ERP instead.` };
+  const limit = dailyLimitRefusal('normal', await d.confirmedToday());
+  if (limit) return { ok: false, status: 429, target, message: limit };
   const row = await d.consumePending(cid);
   if (!row || !isWriteKind(row.kind)) return { ok: false, status: 404, target, message: 'That confirmation is not open: it was already used or cancelled, lapsed after 10 minutes, or belongs to another connection. Propose it again.' };
   const kind = row.kind;

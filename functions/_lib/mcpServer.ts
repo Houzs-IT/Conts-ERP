@@ -46,7 +46,9 @@ import { apiRoutes } from './apiRoutes.generated';
 import { originOf } from './mcpDiscovery';
 import { ACTION_TOOLS, gateFor, runActionTool, type ToolContent } from './mcpActionTools';
 import { WRITE_TOOLS } from './mcpWrite';
-import { actionsEnabled, mcpActionsReady, recentCallCounts, writeKindsReady, writeSwitches } from './mcpStore';
+import { CHANGE_TOOLS, CHANGE_TOOL_NAMES, NAMED } from './mcpChange';
+import { catalogEntry, tierFor } from './mcpCatalog';
+import { actionsEnabled, catalogSwitches, changeReady, mcpActionsReady, recentCallCounts, writeKindsReady, writeSwitches } from './mcpStore';
 import { scmEngineConfigured } from './scmEngine';
 import { AnswerCache, QUICK_OUTPUT_SCHEMA, STRUCTURED_TOOLS, cacheKey, noAccessText, parseQuickText, readToolAllowed, withLinksAndRm } from './mcpVisibility';
 import { MORE_TOOLS, runMoreTool } from './mcpMoreTools';
@@ -76,7 +78,8 @@ const text = (t: string, isError = false): ToolResult => ({ content: [{ type: 't
 
 const INSTRUCTIONS = `You are connected to The Conts ERP as the signed-in staff member. The Conts manages short-stay rental units for their owners: units and buildings, owners and their contracts, reservations from Airbnb, Booking.com and Agoda, guests, cleaning and maintenance jobs, owner statements and payouts, expenses and utility bills, pricing and reviews, HR for field staff; plus the Dream Crafter supply chain screens (sales orders, purchasing, stock, transport).
 Everything is limited to what this person may see and do in the ERP. Never guess figures a call did not return.
-READ-ONLY, except the confirm-first actions management switched on (only those appear in your tool list): propose_meeting / propose_email prepare a meeting or an email; propose_mail_reply prepares a reply to a Mail Center email waiting for the person (thread_id from daily_brief); propose_note prepares a note on a reservation or a cleaning job. Each returns a summary and a confirmationId and changes NOTHING. Show the person that summary word for word and ask them to confirm; call confirm_action ONLY after they explicitly say yes in this conversation; if they say no or want changes, call cancel_action (and propose again). Never confirm on your own, never for anything they did not ask for. Nothing else can be changed: no orders, money, payouts, invoices, statements, stock, approvals or deletes.
+READ-ONLY, except the confirm-first actions management switched on (only those appear in your tool list): propose_meeting / propose_email prepare a meeting or an email; propose_mail_reply prepares a reply to a Mail Center email waiting for the person (thread_id from daily_brief); propose_note prepares a note on a reservation or a cleaning job. Each returns a summary and a confirmationId and changes NOTHING. Show the person that summary word for word and ask them to confirm; call confirm_action ONLY after they explicitly say yes in this conversation; if they say no or want changes, call cancel_action (and propose again). Never confirm on your own, never for anything they did not ask for.
+ANY OTHER CHANGE (only for the modules management switched on): list_write_actions shows every ERP action you may propose; propose_change {action_id, target, changes} (or a named one such as propose_reservation_status, propose_cleaning_assign, propose_maintenance_update) returns each field before -> after and a confirmationId, changing nothing. Same rule: show it, wait for an explicit yes, then confirm_action. HIGH-RISK actions (delete, cancel, money, users and access, sending outside the company): the first confirm_action does nothing and answers a phrase; ask the person to type it themselves, then call confirm_action again with second_confirmation set to exactly what they typed. Never type the phrase for them.
 Document chains: document_flow {number_or_id} (a reservation's invoice, receipts, payments, owner and owner statement). PDFs: get_pdf {type, id}.
 FILES: get_document, get_file, get_pdf, export_excel and show_me return the file itself IN the reply (an image, or an embedded file), never a download link. Big files come in parts: a reply over 10 MB says "Part 1 of N" and the next call; call again with part = 2..N (a PDF is split by pages, each part opens on its own; other files are byte ranges to join in order). Over 100 MB a file is refused with its name and size.
 When the person asks for a document or record by its number or name ("send me HMA123456", "the statement for Tan 2026-11", "the photos of that repair"), call get_document {number}: it returns the key data, the PDF where the ERP makes one, and the list of files; then call get_file {id} for each file they want. Never pick a near match for them: if it lists close matches, ask which one.
@@ -151,6 +154,7 @@ const TOOLS = [
   ...SHOW_ME_TOOLS,
   ...ACTION_TOOLS,
   ...WRITE_TOOLS,
+  ...CHANGE_TOOLS,
   ...GET_DOCUMENT_TOOLS,
   ...AUDIT_TRAIL_TOOLS,
   {
@@ -272,7 +276,7 @@ const calledInRequest = new WeakMap<McpIdentity, number>();
 
 /* ---------- round 4c: who may use which tool (P1), the answer cache (P4), structured output + links (P3, P5) ---------- */
 
-const ACTION_NAMES = new Set(['propose_meeting', 'propose_email', 'confirm_action', 'cancel_action', 'propose_mail_reply', 'propose_note']);
+const ACTION_NAMES = new Set(['propose_meeting', 'propose_email', 'confirm_action', 'cancel_action', 'propose_mail_reply', 'propose_note', ...CHANGE_TOOL_NAMES]);
 
 /** Which tools this person can use: read tools by the session middleware's own module gate on the endpoints they read
  *  (mcpVisibility.ts TOOL_NEEDS), action tools by their switches and the gate on the write they make. Memoised per
@@ -287,16 +291,26 @@ async function toolAccess(env: Env, id: McpIdentity): Promise<(name: string) => 
     return v;
   };
   // The switches are read only when an action tool is asked about (a read tool's call never reads them).
-  let state: Promise<{ main: boolean; writeReady: boolean; sw: { mail_reply: boolean; note: boolean } }> | null = null;
+  let state: Promise<{ main: boolean; writeReady: boolean; sw: { mail_reply: boolean; note: boolean }; cat: { modules: Record<string, boolean>; high: boolean } | null }> | null = null;
   const actions = () => (state ??= (async () => {
     const main = (await mcpActionsReady(env)) && (await actionsEnabled(env));
     const writeReady = main && (await writeKindsReady(env));
-    return { main, writeReady, sw: writeReady ? await writeSwitches(env) : { mail_reply: false, note: false } };
+    const cat = main && (await changeReady(env)) ? await catalogSwitches(env) : null;
+    return { main, writeReady, sw: writeReady ? await writeSwitches(env) : { mail_reply: false, note: false }, cat };
   })());
   return async (name: string) => {
     if (!ACTION_NAMES.has(name)) return readToolAllowed(name, p => can('GET', p));
-    const { main, writeReady, sw } = await actions();
+    const { main, writeReady, sw, cat } = await actions();
     if (name === 'propose_meeting' || name === 'confirm_action' || name === 'cancel_action') return main;
+    // The write catalog (mcpChange.ts): listed while a module is switched on; a named wrapper while its own module
+    // (and, for an always-high action, the high-risk switch) is on and the person may make that write.
+    if (name === 'list_write_actions' || name === 'propose_change') return !!cat && Object.values(cat.modules).some(Boolean);
+    const w = NAMED.find(x => x.name === name);
+    if (w) {
+      const e = catalogEntry(w.entry);
+      if (!e || !cat || !cat.modules[e.module] || (tierFor(e, {}) === 'high' && !cat.high)) return false;
+      return can(e.method, e.path.replace(/:\w+/g, 'x'));
+    }
     if (name === 'propose_email') return main && scmEngineConfigured(env) && (await can('POST', '/api/supply-chain/engine-session'));
     if (name === 'propose_mail_reply') {
       // The Mail Center area is checked by its handlers, not by path (GET /api/supply-chain/mail-waiting: levels.mail).
@@ -361,7 +375,10 @@ async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unkno
     } else if (name === 'whoami') {
       const actions = (await mcpActionsReady(env)) && (await actionsEnabled(env));
       const sw = actions && (await writeKindsReady(env)) ? await writeSwitches(env) : null;
-      const on = ['meetings', 'email', ...(sw?.mail_reply ? ['Mail Center replies'] : []), ...(sw?.note ? ['notes on reservations and cleaning jobs'] : [])];
+      const cat = actions && (await changeReady(env)) ? await catalogSwitches(env) : null;
+      const mods = cat ? Object.entries(cat.modules).filter(([, v]) => v).map(([k]) => k) : [];
+      const on = ['meetings', 'email', ...(sw?.mail_reply ? ['Mail Center replies'] : []), ...(sw?.note ? ['notes on reservations and cleaning jobs'] : []),
+        ...(mods.length ? [`changes in ${mods.join(', ')}${cat?.high ? ' (high-risk ones too, with a typed second confirmation)' : ''}`] : [])];
       result = text(JSON.stringify({ name: id.user.fullName, email: id.user.email, readOnly: !actions, actions: actions ? `${on.join(', ')}, each confirmed by you first, only where your ERP access allows` : 'off' }));
     } else if (name === 'list_modules') {
       result = text(JSON.stringify({ readOnly: true, modules: moduleCatalog(mcpRouteInfo()), tip: 'Try a quick answer first (business_summary, reservations_summary, today_summary, occupancy_summary, arrears_summary, owner_statement_summary, attendance_today, payables_summary, daily_brief, unit_overview, leases_expiring, revenue_summary, housekeeping_today, booking_pace, channel_mix, cancellations_summary, reviews_summary, vacancy_summary, company_report, data_gaps, search). Else call list_endpoints with a prefix, then erp_get with "fields". A module your account cannot open answers "not available to your role".' }));

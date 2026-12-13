@@ -18,6 +18,7 @@ type Overview = {
   connectorUrl: string;
   actions?: { ready: boolean; enabled: boolean };
   writeActions?: { ready: boolean; list: { key: string; label: string; enabled: boolean }[] };
+  writeCatalog?: { ready: boolean; high: boolean; modules: { key: string; label: string; enabled: boolean; normal: number; high: number }[] };
   limits?: { perMinute: number; perDay: number };
   tools?: { name: string; title: string }[];
   stats: { connectedPeople: number; callsToday: number; refusedToday: number; waiting: number };
@@ -182,7 +183,7 @@ function AdminView({ ov, reload }: { ov: Overview; reload: () => void }) {
         <StatTile label="Refused (24 h)" value={String(ov.stats.refusedToday)} />
       </StatRow>
 
-      <Section title="AI actions" sub="Off: the AI Connector only reads. On: a connected AI app may also book a meeting or send an email for the person, but only after showing them exactly what it will do and the person saying yes in the chat. Never orders, money, stock, approvals or deletes. Every proposal and confirmation shows in Recent lookups; at most 30 actions per person a day."
+      <Section title="AI actions" sub="Off: the AI Connector only reads. On: a connected AI app may also book a meeting or send an email for the person, but only after showing them exactly what it will do and the person saying yes in the chat. Anything more only through the module switches under AI changes by module. Every proposal and confirmation shows in Recent lookups; at most 30 actions per person a day (and 10 high-risk ones)."
         right={<div className="flex items-center gap-2">
           <span className="text-copy text-ink">Allow AI actions (meetings, email)</span>
           <Switch label="Allow AI actions (meetings, email)" checked={!!ov.actions?.enabled} disabled={blocked || !ov.actions?.ready}
@@ -191,7 +192,7 @@ function AdminView({ ov, reload }: { ov: Overview; reload: () => void }) {
         {!ov.actions?.ready && <Empty>Not available yet: its database update (migration 0380) has not been applied.</Empty>}
       </Section>
 
-      <Section title="AI write actions" sub="Each is off until you turn it on, and works only while Allow AI actions is on. The person always sees the exact change first and confirms it in the chat; their own ERP access decides whether it goes through, and it is logged in Recent lookups and in the record's history. Never payouts, invoices, statements, payments, stock or deletes.">
+      <Section title="AI write actions" sub="Each is off until you turn it on, and works only while Allow AI actions is on. The person always sees the exact change first and confirms it in the chat; their own ERP access decides whether it goes through, and it is logged in Recent lookups and in the record's history.">
         {!ov.writeActions?.ready ? <Empty>Not available yet: its database update (migration 0396) has not been applied.</Empty> : (
           <div>
             {ov.writeActions.list.map(w => (
@@ -209,6 +210,34 @@ function AdminView({ ov, reload }: { ov: Overview; reload: () => void }) {
                   onChange={next => void act(`write-${w.key}`, () => api.post('/ai-connector/admin/settings', { action: w.key, enabled: next }), next ? `${w.label}: on` : `${w.label}: off`)} />
               </div>
             ))}
+          </div>
+        )}
+      </Section>
+
+      <Section title="AI changes by module" sub="Each module is off until you turn it on, and works only while Allow AI actions is on. On: a connected AI app may propose any change in that module the person could make in the ERP themselves. Nothing changes until the person sees each field before and after and says yes in the chat; their own ERP access and company decide whether it goes through, and the record's history says it came through the AI Connector.">
+        {!ov.writeCatalog?.ready ? <Empty>Not available yet: its database update (migration 0475) has not been applied.</Empty> : (
+          <div>
+            {ov.writeCatalog.modules.map(m => (
+              <div key={m.key} className={ROW}>
+                <div className="min-w-0">
+                  <div className="text-copy font-medium text-ink">{m.label}</div>
+                  <div className="text-meta text-muted-ink">
+                    {`${plural(m.normal, 'action')}, plus ${plural(m.high, 'high-risk action')} (only with the switch below).`}
+                    {m.enabled && !ov.actions?.enabled ? ' On, but Allow AI actions is off, so it does nothing yet.' : ''}
+                  </div>
+                </div>
+                <Switch label={m.label} checked={m.enabled} disabled={blocked}
+                  onChange={next => void act(`module-${m.key}`, () => api.post('/ai-connector/admin/settings', { writeModule: m.key, enabled: next }), next ? `${m.label}: on` : `${m.label}: off`)} />
+              </div>
+            ))}
+            <div className={ROW}>
+              <div className="min-w-0">
+                <div className="text-copy font-medium text-danger">High-risk actions</div>
+                <div className="text-meta text-muted-ink">Deletes, cancellations, money (payments, refunds, payouts, bills, invoices, statements, payroll), users and access, and anything sent outside the company. Each also needs its module on, and the person must type a confirmation phrase back. At most 10 per person a day.</div>
+              </div>
+              <Switch label="High-risk actions" checked={ov.writeCatalog.high} disabled={blocked}
+                onChange={next => void act('module-high', () => api.post('/ai-connector/admin/settings', { writeHigh: true, enabled: next }), next ? 'High-risk actions: on' : 'High-risk actions: off')} />
+            </div>
           </div>
         )}
       </Section>

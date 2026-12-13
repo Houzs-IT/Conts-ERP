@@ -13,10 +13,11 @@ import { BAD_PART, filePart, partArg } from './mcpFileParts';
 import { normaliseMonth } from './mcpQuick';
 import type { Outcome, ReadValue, ToolCtx } from './mcpActionTools';
 import {
-  EXPORT_LISTS, EXPORT_MAX_ROWS, addDays, buildBrief, cellValue, exportColumns, exportQuery, morePages, rowsOf,
+  EXPORT_LISTS, EXPORT_MAX_ROWS, addDays, buildBrief, cellValue, exportColumns, exportQuery, rowsOf,
   summariseArrears, summariseAttendance, summariseOccupancy, summarisePayables, summariseStatements,
 } from './mcpMore';
 import { buildXlsx, XLSX_TYPE } from './mcpXlsx';
+import { readAllPages } from './mcpAllPages';
 import { summariseOwnerPayouts } from './mcpConts4';
 
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean };
@@ -149,33 +150,25 @@ async function exportTool(c: ToolCtx, args: Record<string, unknown>): Promise<Ou
   const part = partArg(args.part);
   if (part === null) return refuse(BAD_PART, 400, target, 'bad part');
 
-  // As the person, up to EXPORT_MAX_ROWS rows. The first page says how many match; the rest are then read four at a
-  // time. A list that gives no total is read page by page until a short page.
-  const first = await c.read(l.path, exportQuery(l, filters, 1, from, to));
-  if (!first.ok) return refuse(refused(first) ? `Your account does not have access to ${l.title}.` : first.message, first.status, target, first.note);
-  const rows: Record<string, unknown>[] = rowsOf(first.value);
-  const t0 = Number((first.value as { total?: unknown })?.total);
-  const total: number | null = Number.isFinite(t0) && t0 >= 0 ? t0 : null;
-  if (l.paging.kind !== 'none' && morePages(l, rows.length, rows.length, total)) {
-    const per = l.paging.max;
-    if (total !== null) {
-      const last = Math.ceil(Math.min(total, EXPORT_MAX_ROWS) / per);
-      for (let p = 2; p <= last; p += 4) {
-        const batch = await Promise.all(Array.from({ length: Math.min(4, last - p + 1) }, (_, i) => c.read(l.path, exportQuery(l, filters, p + i, from, to))));
-        for (const r of batch) if (r.ok) rows.push(...rowsOf(r.value));
-        if (batch.some(r => !r.ok)) break;
-      }
-    } else {
-      for (let page = 2; page <= 50; page++) {
-        const r = await c.read(l.path, exportQuery(l, filters, page, from, to));
-        if (!r.ok) break;
-        const got = rowsOf(r.value);
-        rows.push(...got);
-        if (!morePages(l, got.length, rows.length, null)) break;
-      }
-    }
+  // As the person, up to the one all_pages cap (mcpAllPages.ts readAllPages, the same rule as erp_get all_pages).
+  let rows: Record<string, unknown>[];
+  let total: number | null = null;
+  let capped = false;
+  if (l.paging.kind === 'none') {
+    const only = await c.read(l.path, exportQuery(l, filters, 1, from, to));
+    if (!only.ok) return refuse(refused(only) ? `Your account does not have access to ${l.title}.` : only.message, only.status, target, only.note);
+    rows = rowsOf(only.value);
+  } else {
+    const all = await readAllPages(async page => {
+      const r = await c.read(l.path, exportQuery(l, filters, page, from, to));
+      return r.ok ? { ok: true, value: r.value } : r;
+    }, 1);
+    if (!all.ok) return refuse(all.status === 403 ? `Your account does not have access to ${l.title}.` : all.message, all.status, target, all.note);
+    rows = all.rows.filter(x => !!x && typeof x === 'object') as Record<string, unknown>[];
+    total = all.total;
+    capped = /cap/.test(all.stoppedBecause);
   }
-  const truncated = rows.length > EXPORT_MAX_ROWS || (total !== null && total > EXPORT_MAX_ROWS);
+  const truncated = capped || rows.length > EXPORT_MAX_ROWS || (total !== null && total > EXPORT_MAX_ROWS);
   const kept = rows.slice(0, EXPORT_MAX_ROWS);
   const cols = exportColumns(l, kept, fields);
   const bytes = await buildXlsx(l.title, cols.map(x => ({ header: x.header, money: x.money })), kept.map(r => cols.map(x => cellValue(r[x.key], x.money))));

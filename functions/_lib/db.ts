@@ -187,7 +187,9 @@ async function query<T>(env: Env, sql: string, args: unknown[]): Promise<T[]> {
  * them to another request), the two sent together as in Demo mode. The row trigger pos.audit_row_change() reads them;
  * a write with none set (Channex, HostPlatform, the scheduled worker) is recorded as System.
  * ------------------------------------------------------------------ */
-export interface Actor { id: string; label: string; onBehalfOf?: string | null }
+/** `via`: 'ai_connector' for a write the AI Connector makes after the person confirmed it (the session middleware sets
+ *  it); the audit rows of that write carry it as their source (audit() below, and app.via for migration 0475's trigger). */
+export interface Actor { id: string; label: string; onBehalfOf?: string | null; via?: 'ai_connector' }
 const actorScope: Store<Actor> = new ALS();
 
 /** The signed-in person this request (or work it started) acts as, or null for system work. */
@@ -199,8 +201,8 @@ export const runAsActor = <T>(actor: Actor, fn: () => Promise<T>): Promise<T> =>
 /** A statement that may change rows (a plain read never needs the stamp, and is not slowed by it). */
 const WRITES = /\b(insert|update|delete|merge)\b/i;
 const stampFor = (sql: string): Actor | null => { const a = currentActor(); return a && WRITES.test(sql) ? a : null; };
-const STAMP_SQL = `select set_config('app.actor_id', $1, true), set_config('app.actor_label', $2, true), set_config('app.on_behalf_of', $3, true)`;
-const stampArgs = (a: Actor) => [a.id, a.label.slice(0, 200), (a.onBehalfOf ?? '').slice(0, 300)];
+const STAMP_SQL = `select set_config('app.actor_id', $1, true), set_config('app.actor_label', $2, true), set_config('app.on_behalf_of', $3, true), set_config('app.via', $4, true)`;
+const stampArgs = (a: Actor) => [a.id, a.label.slice(0, 200), (a.onBehalfOf ?? '').slice(0, 300), a.via ?? ''];
 
 async function plainStatement<T>(db: postgres.Sql, sql: string, args: unknown[], who: Actor | null): Promise<T[]> {
   if (!who) return (await db.unsafe(numbered(sql), args as never[])) as unknown as T[];
@@ -334,7 +336,7 @@ export async function audit(env: Env, e: {
   const values = [e.actorId, e.actorLabel, e.action, e.entityTable, e.entityId,
     e.before ? JSON.stringify(maskSecrets(e.before)) : null,
     e.after ? JSON.stringify(maskSecrets(e.after)) : null,
-    e.source ?? 'web', nowIso()];
+    e.source ?? (actor && actor.id === e.actorId && actor.via ? actor.via : 'web'), nowIso()];
   try {
     if (behalf && await auditBehalfReady(env)) {
       await run(env,

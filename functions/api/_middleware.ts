@@ -10,7 +10,7 @@ import { once } from '../_lib/idempotency';
 import { demoAsked, demoAllowed } from '../_lib/demo';
 import { isPolled, withPollEtag } from '../_lib/pollEtag';
 import { MCP_ACTION_HEADER, MCP_INNER_HEADER, isMcpInner, recallVerified, takeActionPermit } from '../_lib/mcpInner';
-import { connectorDecision } from '../_lib/mcpActions';
+import { UNREADABLE_BODY, connectorDecision } from '../_lib/mcpActions';
 import { MCP_TOKEN_PREFIX, resolveAccessToken, type McpIdentity } from '../_lib/mcpStore';
 
 /**
@@ -135,11 +135,12 @@ const SETUP_ALLOWED = /^(GET \/api\/auth\/session|POST \/api\/auth\/(logout|chan
  * this isolate's secret header (functions/_lib/mcpInner.ts), dispatched in-process by functions/_lib/mcpDispatch.ts.
  * It is turned into a short-lived session cookie for that person, so everything below and every handler's own checks
  * run exactly as for their browser. A token without the secret (copied out of an AI app and sent here directly) is
- * refused, and so is any write, with ONE exception (owner, 26 Nov 2026, "confirm first, then do"): the write
- * confirm_action is performing right now, for an action the person confirmed in the chat, on a method + path in
- * ACTION_ALLOWLIST (booking a meeting, the Mail Center sign-on, round 4b's reservation / cleaning-job notes, whose body
- * is fenced to the note field), with the single-use permit confirm_action granted in
- * this same request (functions/_lib/mcpActions.ts connectorDecision, mcpInner.ts). Null: not a connector request.
+ * refused, and so is any write, with ONE exception (owner, 26 Nov 2026, "confirm first, then do"; 13 Dec 2026, every
+ * write in the catalog): the write confirm_action is performing right now, for an action the person confirmed in the
+ * chat, with the single-use permit confirm_action granted in this same request for ONE write catalog entry, its exact
+ * address and its body keys (functions/_lib/mcpActions.ts connectorDecision, mcpCatalog.ts, mcpInner.ts). Its handler
+ * then checks the person's own permission and company as for their browser, and its audit rows say it came through
+ * the AI Connector (runAsActor's via). Null: not a connector request.
  */
 async function connectorRequest(request: Request, env: Env): Promise<Request | Response | null> {
   const token = /^Bearer\s+(\S+)$/i.exec(request.headers.get('authorization') ?? '')?.[1] ?? '';
@@ -157,9 +158,10 @@ async function connectorRequest(request: Request, env: Env): Promise<Request | R
   if (!who) return fail('UNAUTHENTICATED', 'This AI Connector sign-in has ended or was switched off. Connect the AI app again.', 401);
   // A write: the permit is taken (single use) whatever the outcome, then must match this person, method and path.
   const permit = write ? takeActionPermit(actionId) : null;
-  // A fenced write (round 4b notes): its body may carry only the keys the ERP screen sends for that action.
-  const body = permit?.fence ? await request.clone().json().catch(() => undefined) : undefined;
-  if (connectorDecision({ method: request.method, path, innerOk, actionId, permit, userId: who.user.id, now: Date.now(), body }) === 'refuse') return refused();
+  // The write's body may carry only the keys of the catalog entry the permit names (a named action's narrower fence).
+  const body = permit ? await bodyOf(request) : undefined;
+  const url = new URL(request.url);
+  if (connectorDecision({ method: request.method, path: path + url.search, innerOk, actionId, permit, userId: who.user.id, now: Date.now(), body }) === 'refuse') return refused();
   // Five minutes is plenty for one read; the cookie never leaves this isolate.
   const cookieValue = await signSession(env.SESSION_SECRET, { userId: who.user.id, email: who.user.email, role: who.user.role, fullName: who.user.fullName }, 5 / 60, 1);
   const headers = new Headers(request.headers);
@@ -168,6 +170,13 @@ async function connectorRequest(request: Request, env: Env): Promise<Request | R
   headers.delete(MCP_ACTION_HEADER);
   headers.set('cookie', `tc_session=${cookieValue}`);
   return new Request(request, { headers });
+}
+
+/** A write's JSON body for the fence: undefined when none was sent, UNREADABLE_BODY when it is not JSON. */
+async function bodyOf(request: Request): Promise<unknown> {
+  const raw = await request.clone().text().catch(() => '');
+  if (!raw.trim()) return undefined;
+  try { return JSON.parse(raw); } catch { return UNREADABLE_BODY; }
 }
 
 /** The person really at the keyboard when it is not the account signed in: the staging account switcher keeps who
@@ -269,7 +278,9 @@ const handle: PagesFunction<Env> = async ({ request: asked, env, next, waitUntil
 
   // A money or document write sent again with the same Idempotency-Key gets the first answer back (functions/_lib/idempotency.ts).
   // Every write the handler makes is stamped with this person for the audit trail (db.ts runAsActor, migration 0473).
-  const actor = { id: session.userId, label: session.fullName || session.email, onBehalfOf: await realPerson(env, request, session.userId) };
+  // A confirmed AI Connector write (the only connector request that can write) is marked via 'ai_connector' on every
+  // audit row it leaves, its handler's own and the row triggers' (migration 0475 reads app.via).
+  const actor = { id: session.userId, label: session.fullName || session.email, onBehalfOf: await realPerson(env, request, session.userId), ...(viaConnector ? { via: 'ai_connector' as const } : {}) };
   const answered = await runAsActor(actor, () => (demoRun
     ? runDemo(() => once(env, forward, session.userId, () => next(forward)))
     : once(env, forward, session.userId, () => next(forward))));

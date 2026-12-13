@@ -14,7 +14,7 @@ const A = await import('../../functions/_lib/mcpActions.ts');
 const { grantActionPermit, takeActionPermit } = await import('../../functions/_lib/mcpInner.ts');
 
 const NOW = Date.parse('2026-11-26T02:00:00Z'); // 10:00 Malaysia time
-const okPermit = { userId: 'u1', method: 'POST', path: '/api/meetings/meetings', exp: NOW + 60_000 };
+const okPermit = { userId: 'u1', entryId: 'meeting_book', method: 'POST', path: '/api/meetings/meetings', exp: NOW + 60_000 };
 const base = { method: 'POST', path: '/api/meetings/meetings', innerOk: true, actionId: 'mcpx_aaaaaaaaaaaaaaaaaaaa', permit: okPermit, userId: 'u1', now: NOW };
 
 test('write fence: a plain connector token POST (no inner secret) is refused', () => {
@@ -23,7 +23,7 @@ test('write fence: a plain connector token POST (no inner secret) is refused', (
   for (const m of ['PUT', 'PATCH', 'DELETE']) assert.equal(A.connectorDecision({ ...base, method: m, innerOk: false }), 'refuse');
 });
 
-test('write fence: reads from the tool runner pass; a write needs the action id, a permit and an allow-listed path', () => {
+test('write fence: reads from the tool runner pass; a write needs the action id, a permit and its catalog entry', () => {
   assert.equal(A.connectorDecision({ ...base, method: 'GET', actionId: '', permit: null }), 'read');
   assert.equal(A.connectorDecision({ ...base, method: 'GET', innerOk: false }), 'refuse');
   assert.equal(A.connectorDecision(base), 'write');
@@ -33,23 +33,23 @@ test('write fence: reads from the tool runner pass; a write needs the action id,
   assert.equal(A.connectorDecision({ ...base, permit: { ...okPermit, userId: 'u2' } }), 'refuse', 'another person');
   assert.equal(A.connectorDecision({ ...base, permit: { ...okPermit, exp: NOW } }), 'refuse', 'expired');
   assert.equal(A.connectorDecision({ ...base, method: 'PATCH' }), 'refuse', 'other method');
-  // A permit for the meeting route does not open the email route, and nothing opens a route off the list.
+  // A permit for the meeting entry opens no other route, even with a matching address in the permit.
   assert.equal(A.connectorDecision({ ...base, path: '/api/supply-chain/engine-session' }), 'refuse');
   for (const p of ['/api/reservations', '/api/statements/finalise', '/api/payouts', '/api/meetings/meetings/1/cancel', '/api/users']) {
     assert.equal(A.connectorDecision({ ...base, path: p, permit: { ...okPermit, path: p } }), 'refuse', p);
   }
 });
 
-test('the allow-list is exactly booking a meeting, the Mail Center sign-on and the two round 4b note saves', () => {
-  assert.deepEqual(A.ACTION_ALLOWLIST.map(([m, p]) => `${m} ${p}`), [
-    'POST /api/meetings/meetings', 'POST /api/supply-chain/engine-session', 'PATCH /api/reservations/:ref/details', 'PATCH /api/housekeeping/tasks/:ref',
-  ]);
-  assert.equal(A.isAllowlisted('post', '/api/meetings/meetings?x=1'), true);
-  assert.equal(A.isAllowlisted('GET', '/api/meetings/meetings'), false);
+test('the named actions write through their catalog entries', () => {
+  assert.deepEqual(A.NAMED_ENTRY, { meeting: 'meeting_book', engine_session: 'supply_chain_engine_session', reservation_note: 'reservation_details', cleaning_note: 'cleaning_job_update' });
+  // The Mail Center sign-on is excluded from propose_change, but its named actions may still use it.
+  const eng = { userId: 'u1', entryId: 'supply_chain_engine_session', method: 'POST', path: '/api/supply-chain/engine-session', exp: NOW + 60_000 };
+  assert.equal(A.connectorDecision({ ...base, path: '/api/supply-chain/engine-session', permit: eng }), 'write');
+  assert.equal(A.connectorDecision({ ...base, path: '/api/supply-chain/engine-session', permit: { ...eng, entryId: 'nope' } }), 'refuse', 'unknown entry');
 });
 
 test('permits are single use', () => {
-  grantActionPermit('mcpx_permit_test_123456', { userId: 'u1', method: 'post', path: '/api/meetings/meetings' });
+  grantActionPermit('mcpx_permit_test_123456', { userId: 'u1', entryId: 'meeting_book', method: 'post', path: '/api/meetings/meetings' });
   const p = takeActionPermit('mcpx_permit_test_123456');
   assert.equal(p?.method, 'POST');
   assert.equal(p?.userId, 'u1');

@@ -4,8 +4,8 @@
  * mcp_calls. The pure rules (validation, the write fence, flow shaping) are in mcpActions.ts.
  *
  * Every read here goes through the same readValue as erp_get (path gate, in-process GET as the person, credential
- * stripping). The only writes are confirm_action's, through the ERP's own endpoints as the person, fenced by
- * ACTION_ALLOWLIST and a single-use permit (mcpActions.ts, mcpInner.ts, functions/api/_middleware.ts).
+ * stripping). The only writes are confirm_action's, through the ERP's own endpoints as the person, fenced by the
+ * write catalog entry a single-use permit names (mcpCatalog.ts, mcpActions.ts, mcpInner.ts, functions/api/_middleware.ts).
  */
 import { type Env, audit } from './db';
 import { sessionState } from './auth';
@@ -14,15 +14,17 @@ import { MCP_ACTION_HEADER, MCP_INNER_HEADER, grantActionPermit, mcpInnerSecret 
 import { dispatchRequest } from './mcpDispatch';
 import { scmEngineConfigured } from './scmEngine';
 import {
-  ACTIONS_OFF, MAX_CONFIRMED_PER_DAY, conflictText, proposeEmail, proposeMeeting, reservationFlow,
+  ACTIONS_OFF, NAMED_ENTRY, conflictText, proposeEmail, proposeMeeting, reservationFlow,
   statementFlow, stayMonths, unitOwner, validConfirmationId, type EmailPayload, type MeetingDirectory, type MeetingPayload,
 } from './mcpActions';
 import { parseFetchId } from './mcpQuick';
 import {
-  actionsEnabled, cancelPendingAction, confirmedInLastDay, consumePendingAction, createPendingAction, finishPendingAction, mcpActionsReady,
+  actionsEnabled, armPending, catalogSwitches, cancelPendingAction, changeReady, confirmedInLastDay, consumePendingChange, createPendingChange, peekPending, consumePendingAction, createPendingAction, finishPendingAction, mcpActionsReady,
   peekPendingKind, writeKindsReady, writeSwitches, type McpIdentity,
 } from './mcpStore';
 import { confirmWrite, proposeWrite, type WriteDeps } from './mcpWrite';
+import { dailyLimitRefusal } from './mcpCatalog';
+import { CHANGE_TOOL_NAMES, confirmChange, runChangeTool, type ChangeDeps, type ChangeOutcome } from './mcpChange';
 import { BAD_PART, filePart, partArg, safeName, type FileItem } from './mcpFileParts';
 
 /** A tool's content: text, or a file itself (mcpFileParts.ts): an image item, or a resource with its bytes as a blob. */
@@ -42,14 +44,14 @@ export interface ToolCtx {
   read: (path: string, q?: Record<string, unknown>) => Promise<ReadValue>;
 }
 
-export const ACTION_TOOL_NAMES = ['propose_meeting', 'propose_email', 'confirm_action', 'cancel_action', 'document_flow', 'get_pdf', 'propose_mail_reply', 'propose_note'];
+export const ACTION_TOOL_NAMES = [...CHANGE_TOOL_NAMES, 'propose_meeting', 'propose_email', 'confirm_action', 'cancel_action', 'document_flow', 'get_pdf', 'propose_mail_reply', 'propose_note'];
 
 const CONFIRM_NOTE = 'Show this summary to the person and ask them to confirm. Only call confirm_action after they explicitly say yes. It lapses in 10 minutes.';
 const enc = encodeURIComponent;
 
 /** One request through the API in-process as the person (mcpDispatch.ts). A write carries the action id the middleware
  *  needs a permit for; nothing else can make one. */
-async function inner(c: ToolCtx, method: 'GET' | 'POST' | 'PATCH', path: string, o: { body?: unknown; actionId?: string } = {}): Promise<Response> {
+async function inner(c: ToolCtx, method: string, path: string, o: { body?: unknown; actionId?: string } = {}): Promise<Response> {
   const headers: Record<string, string> = {
     authorization: `Bearer ${c.token}`, [MCP_INNER_HEADER]: mcpInnerSecret(), accept: 'application/json', 'user-agent': 'Conts AI Connector',
   };
@@ -99,7 +101,7 @@ async function proposeEmailTool(c: ToolCtx, args: Record<string, unknown>): Prom
 
 /** Books the confirmed meeting through POST /api/meetings/meetings, exactly as the Meetings page's Book button. */
 async function bookMeeting(c: ToolCtx, actionId: string, meeting: MeetingPayload): Promise<{ ok: boolean; message: string }> {
-  grantActionPermit(actionId, { userId: c.id.user.id, method: 'POST', path: '/api/meetings/meetings' });
+  grantActionPermit(actionId, { userId: c.id.user.id, entryId: NAMED_ENTRY.meeting, method: 'POST', path: '/api/meetings/meetings' });
   const res = await inner(c, 'POST', '/api/meetings/meetings', { body: meeting, actionId });
   const b = await res.json().catch(() => null) as { ids?: unknown[]; created?: number } | null;
   if (res.ok) {
@@ -119,7 +121,7 @@ async function bookMeeting(c: ToolCtx, actionId: string, meeting: MeetingPayload
  *  session is signed out straight after. */
 async function sendEmail(c: ToolCtx, actionId: string, mail: EmailPayload): Promise<{ ok: boolean; message: string }> {
   if (!scmEngineConfigured(c.env)) return { ok: false, message: 'Not sent: Mail Center is not set up on this system.' };
-  grantActionPermit(actionId, { userId: c.id.user.id, method: 'POST', path: '/api/supply-chain/engine-session' });
+  grantActionPermit(actionId, { userId: c.id.user.id, entryId: NAMED_ENTRY.engine_session, method: 'POST', path: '/api/supply-chain/engine-session' });
   const s = await inner(c, 'POST', '/api/supply-chain/engine-session', { actionId });
   const sb = await s.json().catch(() => null) as { token?: string; sessionPass?: string | null } | null;
   if (!s.ok || !sb?.token) return { ok: false, message: `Not sent: Mail Center did not open for your account (${errorOf(sb, s.status)}).` };
@@ -163,7 +165,7 @@ export function gateFor(env: Env, userId: string): ((method: string, path: strin
  *  person's mailbox scope and the reply guard), then sign out. Never `force`. */
 async function engineReply(c: ToolCtx, actionId: string, threadId: string, body: Record<string, unknown>): Promise<{ status: number; body: unknown }> {
   if (!scmEngineConfigured(c.env)) return { status: 501, body: { error: 'Mail Center is not set up on this system.' } };
-  grantActionPermit(actionId, { userId: c.id.user.id, method: 'POST', path: '/api/supply-chain/engine-session' });
+  grantActionPermit(actionId, { userId: c.id.user.id, entryId: NAMED_ENTRY.engine_session, method: 'POST', path: '/api/supply-chain/engine-session' });
   const s = await inner(c, 'POST', '/api/supply-chain/engine-session', { actionId });
   const sb = await s.json().catch(() => null) as { token?: string; sessionPass?: string | null } | null;
   if (!s.ok || !sb?.token) return { status: s.status === 200 ? 502 : s.status, body: { error: `Mail Center did not open for your account (${errorOf(sb, s.status)})` } };
@@ -202,7 +204,7 @@ export function writeDeps(c: ToolCtx): WriteDeps {
     finishPending: (id, outcome, result) => finishPendingAction(c.env, id, outcome, result),
     confirmedToday: () => confirmedInLastDay(c.env, uid),
     write: async (actionId, req) => {
-      grantActionPermit(actionId, { userId: uid, method: req.method, path: req.path, fence: req.fence });
+      grantActionPermit(actionId, { userId: uid, entryId: NAMED_ENTRY[req.fence], method: req.method, path: req.path, fence: req.fence });
       const res = await inner(c, req.method, req.path, { body: req.body, actionId });
       return { status: res.status, body: await res.json().catch(() => null) };
     },
@@ -211,6 +213,35 @@ export function writeDeps(c: ToolCtx): WriteDeps {
     now: () => Date.now(),
   };
 }
+
+/** The real I/O behind mcpChange.ts: the same gate, store and one permitted write as writeDeps, for any catalog entry. */
+export function changeDeps(c: ToolCtx): ChangeDeps {
+  const uid = c.id.user.id;
+  const gate = gateFor(c.env, uid);
+  return {
+    ready: async () => (await mcpActionsReady(c.env)) && (await changeReady(c.env)),
+    switches: async () => ({ main: await actionsEnabled(c.env), ...(await catalogSwitches(c.env)) }),
+    can: (method, path) => gate(method, path),
+    read: async (path, q) => {
+      const r = await c.read(path, q);
+      return r.ok ? { ok: true, status: r.status, value: r.value } : { ok: false, status: r.status, message: r.message };
+    },
+    createPending: p => createPendingChange(c.env, { tokenId: c.id.tokenId, userId: uid, ...p }),
+    peekPending: id => peekPending(c.env, id, c.id.tokenId, uid),
+    arm: id => armPending(c.env, id, c.id.tokenId, uid),
+    consumePending: id => consumePendingChange(c.env, id, c.id.tokenId, uid),
+    finishPending: (id, outcome, result) => finishPendingAction(c.env, id, outcome, result),
+    confirmedToday: () => confirmedInLastDay(c.env, uid),
+    write: async (actionId, req) => {
+      grantActionPermit(actionId, { userId: uid, entryId: req.entryId, method: req.method, path: req.path });
+      const res = await inner(c, req.method, req.path, { body: req.body, actionId });
+      return { status: res.status, body: await res.json().catch(() => null) };
+    },
+    audit: row => audit(c.env, { actorId: uid, actorLabel: c.id.user.fullName, ...row, source: 'ai_connector' }),
+  };
+}
+
+const changeOutcome = (o: ChangeOutcome): Outcome => (o.ok ? done(o.body ?? {}, o.target) : refuse(o.message ?? 'Not done.', o.status, o.target, o.status === 403 ? 'action off' : o.status === 429 ? 'daily limit' : ''));
 
 async function proposeWriteTool(c: ToolCtx, name: 'propose_mail_reply' | 'propose_note', args: Record<string, unknown>): Promise<Outcome> {
   if (!(await mcpActionsReady(c.env))) return refuse('AI actions are not set up on this system yet (its database update, migration 0380, has not been applied).', 503, name, 'not set up');
@@ -222,6 +253,11 @@ async function confirmTool(c: ToolCtx, args: Record<string, unknown>): Promise<O
   const cid = String(args.confirmationId ?? '').trim();
   const target = `confirm ${cid.slice(0, 40)}`;
   if (!validConfirmationId(cid)) return refuse('Give the confirmationId a propose_ tool returned.', 400, target, 'invalid');
+  // A catalog change (mcpChange.ts): its switches, tier, phrase and fence. Null: a named action.
+  if (await mcpActionsReady(c.env)) {
+    const ch = await confirmChange(changeDeps(c), cid, args.second_confirmation);
+    if (ch) return changeOutcome(ch);
+  }
   // A write action (round 4b): its own path, switches and fence (mcpWrite.ts). Null: a meeting or an email.
   if (await mcpActionsReady(c.env)) {
     const w = await confirmWrite(writeDeps(c), cid);
@@ -229,9 +265,8 @@ async function confirmTool(c: ToolCtx, args: Record<string, unknown>): Promise<O
   }
   const blocked = await actionsBlocked(c, target);
   if (blocked) return blocked;
-  if ((await confirmedInLastDay(c.env, c.id.user.id)) >= MAX_CONFIRMED_PER_DAY) {
-    return refuse(`Not done: the limit of ${MAX_CONFIRMED_PER_DAY} AI actions in 24 hours is reached. Do it in the ERP instead.`, 429, target, 'daily limit');
-  }
+  const limit = dailyLimitRefusal('normal', await confirmedInLastDay(c.env, c.id.user.id));
+  if (limit) return refuse(limit, 429, target, 'daily limit');
   const row = await consumePendingAction(c.env, cid, c.id.tokenId, c.id.user.id);
   if (!row) return refuse('That confirmation is not open: it was already used or cancelled, lapsed after 10 minutes, or belongs to another connection. Propose it again.', 404, target, 'not open');
   const first = row.summary.split('\n')[0].slice(0, 120);
@@ -418,7 +453,11 @@ export async function runActionTool(name: string, args: Record<string, unknown>,
     case 'document_flow': return documentFlowTool(c, args);
     case 'get_pdf': return getPdfTool(c, args);
     case 'propose_mail_reply': case 'propose_note': return proposeWriteTool(c, name, args);
-    default: return null;
+    default: {
+      if (!CHANGE_TOOL_NAMES.includes(name)) return null;
+      const o = await runChangeTool(changeDeps(c), name, args);
+      return o ? changeOutcome(o) : null;
+    }
   }
 }
 
@@ -463,9 +502,14 @@ export const ACTION_TOOLS = [
   },
   {
     name: 'confirm_action', title: 'Do a confirmed action',
-    description: 'Do what a propose_ tool prepared (book the meeting, send the email or the Mail Center reply, add the note). ONLY call this after the person has seen the summary and explicitly said yes in this conversation. Works once; lapses 10 minutes after the proposal.',
-    inputSchema: { type: 'object', properties: { confirmationId: { type: 'string' } }, required: ['confirmationId'], additionalProperties: false },
-    annotations: ACT,
+    description: 'Do what a propose_ tool prepared (book the meeting, send the email or the Mail Center reply, add the note, make the change). ONLY call this after the person has seen the summary and explicitly said yes in this conversation. Works once; lapses 10 minutes after the proposal. A high-risk change: the first call does nothing and answers a phrase; ask the person to type it, then call again with second_confirmation set to what they typed.',
+    inputSchema: {
+      type: 'object',
+      properties: { confirmationId: { type: 'string' }, second_confirmation: { type: 'string', description: 'High-risk changes only: the phrase the first confirm_action answered, as the person typed it.' } },
+      required: ['confirmationId'], additionalProperties: false,
+    },
+    // It may delete, cancel, move money or send outside the company (whatever was confirmed).
+    annotations: { ...ACT, destructiveHint: true },
   },
   {
     name: 'cancel_action', title: 'Cancel a proposed action',

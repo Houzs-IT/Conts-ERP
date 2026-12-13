@@ -13,6 +13,7 @@
 import { type Env, all, one, run, nowIso } from './db';
 import { hasColumn } from './auth';
 import { ACTIONS_SETTING_KEY, ACTION_KINDS, ACTION_TTL_MS, PENDING_SQL, type ActionKind } from './mcpActions';
+import { HIGH_SWITCH_KEY, SWITCH_KEYS, WRITE_MODULES, moduleSwitchKey, type WriteModule } from './mcpCatalog';
 import { WRITE_ACTIONS, writeSettingKey, type WriteAction } from './mcpWrite';
 import { RATE_COUNT_SQL, RATE_SQL } from './mcpMore';
 
@@ -297,10 +298,68 @@ export async function finishPendingAction(env: Env, id: string, outcome: 'done' 
   catch (e) { console.error('AI Connector action result not saved', id, e); }
 }
 
-/** Confirmed actions (done or failed) of one person in the last 24 hours, for the daily limit. */
-export async function confirmedInLastDay(env: Env, userId: string): Promise<number> {
-  const r = await one<{ n: number }>(env, PENDING_SQL.countDay, userId, new Date(Date.now() - 24 * 3600_000).toISOString());
-  return Number(r?.n ?? 0);
+/** Confirmed actions (done or failed) of one person in the last 24 hours, normal and high apart, for the one daily
+ *  rule (mcpCatalog.ts DAILY_LIMITS). Before migration 0475 every action is normal. */
+export async function confirmedInLastDay(env: Env, userId: string): Promise<{ normal: number; high: number }> {
+  const since = new Date(Date.now() - 24 * 3600_000).toISOString();
+  if (await changeReady(env)) {
+    const r = await one<{ normal: number; high: number }>(env, PENDING_SQL.countDayTiers, userId, since);
+    return { normal: Number(r?.normal ?? 0), high: Number(r?.high ?? 0) };
+  }
+  const r = await one<{ n: number }>(env, PENDING_SQL.countDay, userId, since);
+  return { normal: Number(r?.n ?? 0), high: 0 };
+}
+
+/* ---------- the write catalog (migration 0475; functions/_lib/mcpCatalog.ts, mcpChange.ts) ---------- */
+
+/** Whether migration 0475 added the tier, phrase and catalog columns (and the 'change' kind with them). */
+export const changeReady = (env: Env) => hasColumn(env, 'mcp_pending_actions', 'armed_at');
+
+/** The catalog switches: one per module and the high-risk one (settings mcp.write.*, '1' = on). Off unless management
+ *  turned them on; the main "Allow AI actions" switch is checked as well by the callers. */
+export async function catalogSwitches(env: Env): Promise<{ modules: Record<WriteModule, boolean>; high: boolean }> {
+  const rows = await all<{ key: string; value: string }>(env, `SELECT key, value FROM settings WHERE key IN (${SWITCH_KEYS.map(() => '?').join(', ')})`, ...SWITCH_KEYS);
+  const on = new Set(rows.filter(r => r.value === '1').map(r => r.key));
+  return { modules: Object.fromEntries(WRITE_MODULES.map(m => [m, on.has(moduleSwitchKey(m))])) as Record<WriteModule, boolean>, high: on.has(HIGH_SWITCH_KEY) };
+}
+
+export async function setSetting01(env: Env, key: string, on: boolean): Promise<void> {
+  await run(env, 'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at',
+    key, on ? '1' : '0', nowIso());
+}
+
+export interface PendingPeek { kind: ActionKind; tier: 'normal' | 'high' | null; armed: boolean; actionId: string | null; payload: unknown }
+
+/** A proposal this connection may still confirm, with its tier and whether its phrase was given. Reads only. */
+export async function peekPending(env: Env, id: string, tokenId: string, userId: string): Promise<PendingPeek | null> {
+  if (!(await changeReady(env))) {
+    const k = await peekPendingKind(env, id, tokenId, userId);
+    return k ? { kind: k, tier: null, armed: false, actionId: null, payload: null } : null;
+  }
+  const r = await one<{ kind: string; tier: string | null; armed_at: string | null; action_id: string | null; payload_json: string }>(env, PENDING_SQL.peekFull, id, tokenId, userId, nowIso());
+  if (!r || !(ACTION_KINDS as readonly string[]).includes(r.kind)) return null;
+  let payload: unknown = null;
+  try { payload = JSON.parse(r.payload_json); } catch { payload = null; }
+  return { kind: r.kind as ActionKind, tier: r.tier === 'high' ? 'high' : r.tier === 'normal' ? 'normal' : null, armed: !!r.armed_at, actionId: r.action_id, payload };
+}
+
+export async function createPendingChange(env: Env, a: { tokenId: string; userId: string; tier: 'normal' | 'high'; actionId: string; payload: unknown; summary: string }): Promise<PendingAction> {
+  const id = `mcpx_${randomToken(18)}`;
+  const expiresAt = later(ACTION_TTL_MS);
+  await run(env, PENDING_SQL.sweep, new Date(Date.now() - 30 * 24 * 3600_000).toISOString());
+  await run(env, PENDING_SQL.insertChange, id, a.tokenId, a.userId, JSON.stringify(a.payload), a.summary.slice(0, 25_000), nowIso(), expiresAt, a.tier, a.actionId);
+  return { id, kind: 'change', payload: a.payload, summary: a.summary, expiresAt };
+}
+
+/** The first confirm_action of a high-risk proposal. Whether this call armed it (false: lapsed, used, already armed). */
+export async function armPending(env: Env, id: string, tokenId: string, userId: string): Promise<boolean> {
+  return (await all(env, PENDING_SQL.arm, nowIso(), id, tokenId, userId, nowIso())).length > 0;
+}
+
+/** Claims a catalog proposal once (a high-risk one only once armed). */
+export async function consumePendingChange(env: Env, id: string, tokenId: string, userId: string): Promise<PendingAction | null> {
+  const r = await one<PendingRow>(env, PENDING_SQL.consumeChange, nowIso(), id, tokenId, userId, nowIso());
+  return r ? pendingOf(r) : null;
 }
 
 /* ---------- rate limit (round 3; functions/_lib/mcpMore.ts limitVerdict) ---------- */

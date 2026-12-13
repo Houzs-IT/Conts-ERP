@@ -205,13 +205,8 @@ test('export_excel: allowlist, query, paging, columns, cells', () => {
     { view: 'all', st: 'confirmed', from: '2026-11-01', to: '2026-11-30', page: '2', size: '1000', export: '1' });
   assert.deepEqual(M.exportQuery(M.EXPORT_LISTS.statements, { period: '2026-10' }, 1), { period: '2026-10', page: '1', pageSize: '500' });
   assert.deepEqual(M.exportQuery(M.EXPORT_LISTS.sales_orders, { status: 'CONFIRMED' }, 1), { status: 'CONFIRMED' });
-  // Paging stops at the total, at a short page, at the cap, and never for a one-reply list.
-  assert.equal(M.morePages(r, 1000, 1000, 2500), true);
-  assert.equal(M.morePages(r, 500, 2500, 2500), false);
-  assert.equal(M.morePages(r, 1000, 1000, null), true);
-  assert.equal(M.morePages(r, 999, 999, null), false);
-  assert.equal(M.morePages(r, 1000, 5000, 9000), false);
-  assert.equal(M.morePages(M.EXPORT_LISTS.units, 50, 50, null), false);
+  // Paging is the one all_pages rule (mcpAllPages.ts readAllPages, tested in mcpAllPages.test.mjs), with its one cap.
+  assert.equal(M.EXPORT_MAX_ROWS, 5000);
   // Columns: defaults the rows have (no money keys for an account without finance), or the caller's fields.
   const rows = [{ externalRef: 'D-1', guestName: 'Ali', checkIn: '2026-11-01', nested: { a: 1 }, outstanding: 15050 }];
   assert.deepEqual(M.exportColumns(r, rows, []).map(c => c.key), ['externalRef', 'guestName', 'checkIn', 'outstanding']);

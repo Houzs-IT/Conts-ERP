@@ -428,7 +428,8 @@ export const EXPORT_LISTS: Record<string, ExportList> = {
   customers: { path: '/api/customers', title: 'Customers', paging: { kind: 'none' }, filters: ['status', 'search'], columns: [] },
 };
 
-export const EXPORT_MAX_ROWS = 5000;
+/** The one all_pages cap (mcpAllPages.ts), not a limit of its own. */
+export { ALL_PAGES_MAX_ROWS as EXPORT_MAX_ROWS } from './mcpAllPages';
 
 /** The query for one page of a list (or the only read, for `none`). Filters not on the list's allowlist are dropped. */
 export function exportQuery(l: ExportList, filters: Record<string, unknown>, page: number, from?: string, to?: string): Record<string, string> {
@@ -446,13 +447,6 @@ export function exportQuery(l: ExportList, filters: Record<string, unknown>, pag
     if (l.paging.exportFlag) q.export = '1';
   }
   return q;
-}
-
-/** Whether another page should be read after one that brought `got` rows (total so far `have`). */
-export function morePages(l: ExportList, got: number, have: number, total: number | null): boolean {
-  if (l.paging.kind === 'none' || got === 0 || have >= EXPORT_MAX_ROWS) return false;
-  if (total !== null) return have < total;
-  return got >= l.paging.max;
 }
 
 export type Column = { key: string; header: string; money: boolean };

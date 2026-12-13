@@ -1,7 +1,8 @@
 import { type Env, all, json, nowIso, one } from '../../../_lib/db';
 import { connectorGate, connectorUrl } from '../../../_lib/aiConnector';
 import { appLabel } from '../../../_lib/mcpAccess';
-import { LEAK_CLIENT_ID, actionsEnabled, mcpActionsReady, writeKindsReady, writeSwitches } from '../../../_lib/mcpStore';
+import { LEAK_CLIENT_ID, actionsEnabled, catalogSwitches, changeReady, mcpActionsReady, writeKindsReady, writeSwitches } from '../../../_lib/mcpStore';
+import { CATALOG, MODULE_LABELS, WRITE_MODULES } from '../../../_lib/mcpCatalog';
 import { WRITE_ACTION_LABELS } from '../../../_lib/mcpWrite';
 import { RATE_PER_DAY, RATE_PER_MINUTE } from '../../../_lib/mcpMore';
 import { MCP_TOOL_NAMES } from '../../../_lib/mcpServer';
@@ -64,10 +65,22 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   // Round 4b: each write action's own switch (default off; works only while the main switch is on).
   const writeReady = actionsReady && await writeKindsReady(env);
   const switches = writeReady ? await writeSwitches(env) : null;
+  // The write catalog (13 Dec 2026): one switch per module plus the high-risk one, all off by default.
+  const catalogReady = actionsReady && await changeReady(env);
+  const cat = catalogReady ? await catalogSwitches(env) : null;
   const person = (r: Person) => ({ userId: r.user_id, name: r.full_name, position: r.place || '' });
   return json({
     connectorUrl: connectorUrl(request),
     actions: { ready: actionsReady, enabled: actionsOn },
+    writeCatalog: {
+      ready: catalogReady,
+      high: !!cat?.high,
+      modules: WRITE_MODULES.map(m => ({
+        key: m, label: MODULE_LABELS[m], enabled: !!cat?.modules[m],
+        normal: CATALOG.filter(e => e.module === m && e.tier === 'normal').length,
+        high: CATALOG.filter(e => e.module === m && e.tier === 'high').length,
+      })),
+    },
     writeActions: { ready: writeReady, list: Object.entries(WRITE_ACTION_LABELS).map(([key, label]) => ({ key, label, enabled: !!switches?.[key as keyof typeof WRITE_ACTION_LABELS] })) },
     // Read-only on the page: fixed in code (functions/_lib/mcpMore.ts).
     limits: { perMinute: RATE_PER_MINUTE, perDay: RATE_PER_DAY },
