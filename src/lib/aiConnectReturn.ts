@@ -1,4 +1,4 @@
-/** The AI Connector's "Allow?" screen (/ai-connect?request=...) opened by someone who is not signed in yet: sign-in
+/** An AI Connector's "Allow?" screen (/ai-connect?request=..., or Dream Crafter's /dream-crafter-ai-connect) opened by someone who is not signed in yet: sign-in
  *  sends everyone to their home screen (session.tsx), so the address is kept here for the tab and taken back once. */
 const KEY = 'conts.aiConnectReturn';
 
@@ -11,7 +11,7 @@ export function takeAiConnect(): string | null {
   try {
     const v = sessionStorage.getItem(KEY);
     sessionStorage.removeItem(KEY);
-    return v && /^\/ai-connect\?request=[A-Za-z0-9_%-]+$/.test(v) ? v : null;
+    return v && /^\/(dream-crafter-)?ai-connect\?request=[A-Za-z0-9_%-]+$/.test(v) ? v : null;
   } catch {
     return null;
   }

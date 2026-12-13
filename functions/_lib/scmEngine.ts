@@ -16,15 +16,44 @@ const b64url = (bytes: ArrayBuffer | Uint8Array) =>
   btoa(String.fromCharCode(...new Uint8Array(bytes as ArrayBuffer))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
 /** A one-minute statement of who is signed in here, signed with the secret only the two servers hold.
- *  The engine checks it and opens a session for that person (engine/backend/src/conts/sso.ts). */
-export async function scmEngineAssertion(env: Env, session: Session): Promise<string> {
+ *  The engine checks it and opens a session for that person (engine/backend/src/conts/sso.ts). `extra` marks a
+ *  statement made for something else (the Dream Crafter AI Connector's `purpose`, api/supply-chain/mcp-*.ts), which the
+ *  engine never takes as a sign-on. */
+export async function scmEngineAssertion(env: Env, session: Session, extra: Record<string, unknown> | null = null): Promise<string> {
   const enc = new TextEncoder();
   // The role's level in each engine area travels with the sign-on, so the engine enforces the same chart.
   const levels = await levelsFor(env, session);
   const access = Object.fromEntries(ENGINE_AREAS.map(k => [k, levels[k]]));
-  const body = b64url(enc.encode(JSON.stringify({ email: session.email, name: session.fullName, role: session.role, access, exp: Date.now() + 45_000 })));
+  const body = b64url(enc.encode(JSON.stringify({ email: session.email, name: session.fullName, role: session.role, access, exp: Date.now() + 45_000, ...(extra ?? {}) })));
   const key = await crypto.subtle.importKey('raw', enc.encode(env.SCM_ENGINE_SSO_SECRET!), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   return `${body}.${b64url(await crypto.subtle.sign('HMAC', key, enc.encode(body)))}`;
+}
+
+/** Any statement the two servers exchange, in the sign-on's shape (`base64url(JSON).base64url(HMAC-SHA256)`), for the
+ *  Dream Crafter AI Connector's answers that have no signed-in session behind them (api/supply-chain/mcp-recheck.ts). */
+export async function signEngineStatement(secret: string, claims: Record<string, unknown>): Promise<string> {
+  const enc = new TextEncoder();
+  const body = b64url(enc.encode(JSON.stringify(claims)));
+  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return `${body}.${b64url(await crypto.subtle.sign('HMAC', key, enc.encode(body)))}`;
+}
+
+/** A statement the engine signed for `aud`, at most a minute old, naming an email; null for anything else. */
+export async function verifyEngineStatement(secret: string, token: string, aud: string, now = Date.now()): Promise<{ email: string } | null> {
+  const [body, sig] = token.split('.');
+  if (!body || !sig) return null;
+  const bytes = (v: string) => Uint8Array.from(atob(v.replace(/-/g, '+').replace(/_/g, '/')), ch => ch.charCodeAt(0));
+  try {
+    const enc = new TextEncoder();
+    const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
+    if (!(await crypto.subtle.verify('HMAC', key, bytes(sig), enc.encode(body)))) return null;
+    const a = JSON.parse(new TextDecoder().decode(bytes(body))) as { aud?: unknown; email?: unknown; exp?: unknown };
+    if (a.aud !== aud || typeof a.email !== 'string' || !a.email || typeof a.exp !== 'number') return null;
+    if (a.exp < now || a.exp > now + 60_000) return null;
+    return { email: a.email.trim().toLowerCase() };
+  } catch {
+    return null;
+  }
 }
 
 /** A one-minute statement, for the engine's staff claim routes, of which staff member a forwarded call is for: their

@@ -538,6 +538,8 @@
  "POST /api/statements/unlock-final": "AFFFFFFU",
  "POST /api/suppliers": "AFFFFFFU",
  "POST /api/supply-chain/engine-session": "EEEEFFFU",
+ "POST /api/supply-chain/mcp-consent": "EEEEFFFU",
+ "POST /api/supply-chain/mcp-recheck": "EEEEFFFE",
  "POST /api/system/health/hub-report": "UUFUFFFU",
  "POST /api/table-layouts": "AAAAFFFU",
  "POST /api/tasks/[id]/complete": "AAAFAAFU",
