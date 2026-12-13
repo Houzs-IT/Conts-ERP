@@ -212,7 +212,7 @@ test('audit_trail: a record the person can open gives who, when, the action and 
   const body = JSON.parse(r.text);
   assert.equal(body.record.number, 'HMA123');
   assert.equal(body.total, 2);
-  assert.deepEqual(body.entries[0], { at: '2026-12-13T02:00:00.000Z', who: 'Aina', whoId: 'u1', role: 'operations_staff', kind: 'person', onBehalfOf: null,
+  assert.deepEqual(body.entries[0], { at: '2026-12-13 10:00:00 MYT (UTC+8)', who: 'Aina', whoId: 'u1', role: 'operations_staff', kind: 'person', onBehalfOf: null,
     action: 'reservation.status', source: 'web', changes: [{ field: 'status', before: 'confirmed', after: 'cancelled' }] });
   assert.deepEqual(body.entries[1].changes.find(c => c.field === 'token'), { field: 'token', before: null, after: '***' });
   const asked = reads.find(x => x.path === '/api/audit').q;
@@ -230,4 +230,11 @@ test('audit_trail: a record the person may not open is refused, and its history 
   assert.equal((await T.runAuditTrail(erp().deps, { number: 'nothing-like-it' })).status, 404);
   assert.equal((await T.runAuditTrail(erp().deps, { number: 'SO-1' })).status, 404, 'supply chain history is not in this trail');
   assert.equal((await T.runAuditTrail(erp().deps, { number: 'hma123', from: '13/12/2026' })).status, 400);
+});
+
+test('imports run as an import: by System with nobody signed in, by the person who ran one (live test, 14 Dec 2026)', async () => {
+  assert.deepEqual(await D.runAsImport(async () => D.currentActor()), { id: '', label: 'System', onBehalfOf: null, via: 'import' });
+  const by = await D.runAsActor({ id: 'u9', label: 'ZZTEST Person' }, () => D.runAsImport(async () => D.currentActor()));
+  assert.deepEqual(by, { id: 'u9', label: 'ZZTEST Person', onBehalfOf: null, via: 'import' });
+  assert.equal(T.mytTime('2026-12-01T16:30:00.000Z'), '2026-12-02 00:30:00 MYT (UTC+8)');
 });

@@ -56,12 +56,19 @@ export type TrailEntry = {
   action: string; source: string | null; changes: { field: string; before: unknown; after: unknown }[];
 };
 
+/** An ISO time as Malaysia time, labelled (live test, 14 Dec 2026: the trail read in UTC). Anything else unchanged. */
+export function mytTime(iso: string): string {
+  const t = Date.parse(iso);
+  if (!iso || !Number.isFinite(t)) return iso;
+  return `${new Date(t + 8 * 3600e3).toISOString().slice(0, 19).replace('T', ' ')} MYT (UTC+8)`;
+}
+
 /** One audit row as the reply shows it: every field in before or after, each with both sides (masked again). */
 export function trailEntry(r: Obj): TrailEntry {
   const before = obj(maskSecrets(r.before)), after = obj(maskSecrets(r.after));
   const fields = [...new Set([...Object.keys(before), ...Object.keys(after)])];
   return {
-    at: str(r.occurredAt), who: str(r.actorLabel) || 'System', whoId: str(r.actorId) || null, role: str(r.actorRole) || null,
+    at: mytTime(str(r.occurredAt)), who: str(r.actorLabel) || 'System', whoId: str(r.actorId) || null, role: str(r.actorRole) || null,
     kind: str(r.actorKind) || 'system', onBehalfOf: str(r.onBehalfOf) || null, action: str(r.action), source: str(r.source) || null,
     changes: fields.map(field => ({ field, before: field in before ? before[field] : null, after: field in after ? after[field] : null })),
   };
@@ -121,7 +128,10 @@ export async function runAuditTrail(deps: GetDocumentDeps, args: Obj): Promise<T
   const rows = Array.isArray(body.data) ? body.data.map(obj) : [];
   const total = Number(body.total) || 0;
   const entries = rows.map(trailEntry);
-  const notes = ['Times are UTC (ISO 8601). "System" is work no signed-in person did: reservations arriving from the channels, imports, the scheduled jobs.'];
+  const notes = [
+    'Times are Malaysia time (MYT, UTC+8). "System" is work no signed-in person did: reservations arriving from the channels, the scheduled jobs.',
+    'Source "import": the record came in or was changed by a channel import (live updates from the channels, the scheduled pull or a person running one), with who ran it ("System" for the automatic ones). Recorded from 14 Dec 2026; imports before that have no history row (no backfill).',
+  ];
   if (total > page * 100) notes.push(`More history: call audit_trail again with page ${page + 1}.`);
   if (!total) notes.push('No change is recorded for this record in that period.');
   return {

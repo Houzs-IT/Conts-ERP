@@ -388,8 +388,15 @@ test('migration 0475 on real SQL: change proposals, arming, single use, per-tier
   await db.exec(`BEGIN; SELECT set_config('app.actor_id', 'u1', true), set_config('app.actor_label', 'ZZTEST Person', true), set_config('app.via', '', true);
     UPDATE zztest_things SET label = 'b' WHERE id = 'z1'; COMMIT;`);
   await db.exec(`INSERT INTO zztest_things VALUES ('z2', 'c')`);
-  const rows = (await db.query('SELECT entity_id, action, source, before_state, after_state FROM audit_log ORDER BY id')).rows;
-  assert.deepEqual(rows.map(r => [r.entity_id, r.action, r.source]), [['z1', 'zztest_things.insert', 'ai_connector'], ['z1', 'zztest_things.update', 'row'], ['z2', 'zztest_things.insert', 'system']]);
+  // Imports (live test, 14 Dec 2026): by System (a webhook, the worker) and by the person who ran one.
+  await db.exec(`BEGIN; SELECT set_config('app.actor_id', '', true), set_config('app.actor_label', 'System', true), set_config('app.via', 'import', true);
+    INSERT INTO zztest_things VALUES ('z3', 'd'); COMMIT;`);
+  await db.exec(`BEGIN; SELECT set_config('app.actor_id', 'u1', true), set_config('app.actor_label', 'ZZTEST Person', true), set_config('app.via', 'import', true);
+    UPDATE zztest_things SET label = 'e' WHERE id = 'z3'; COMMIT;`);
+  const rows = (await db.query('SELECT entity_id, action, source, actor_id, actor_label, before_state, after_state FROM audit_log ORDER BY id')).rows;
+  assert.deepEqual(rows.map(r => [r.entity_id, r.action, r.source]), [['z1', 'zztest_things.insert', 'ai_connector'], ['z1', 'zztest_things.update', 'row'], ['z2', 'zztest_things.insert', 'system'], ['z3', 'zztest_things.insert', 'import'], ['z3', 'zztest_things.update', 'import']]);
+  assert.deepEqual([rows[3].actor_id, rows[3].actor_label], [null, 'System']);
+  assert.deepEqual([rows[4].actor_id, rows[4].actor_label], ['u1', 'ZZTEST Person']);
   assert.deepEqual(JSON.parse(rows[1].before_state), { label: 'a' });
   assert.deepEqual(JSON.parse(rows[1].after_state), { label: 'b' });
   await db.close();

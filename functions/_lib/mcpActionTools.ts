@@ -391,7 +391,8 @@ async function printPage(c: ToolCtx, path: string, fileName: string, what: strin
   const res = await inner(c, 'GET', path);
   if (res.status === 401 || res.status === 403) return { ok: false, status: res.status, message: `Not available to your role: your account cannot open this ${what}.`, note: 'no access' };
   if (res.status !== 200) return { ok: false, status: res.status, message: res.status === 404 ? `That ${what} was not found.` : `The ERP answered ${res.status}.`, note: `print ${res.status}` };
-  return { ok: true, bytes: new Uint8Array(await res.arrayBuffer()), fileName: `${safeName(fileName)}.html`, mimeType: 'text/html' };
+  const pdf = (res.headers.get('content-type') ?? '').startsWith('application/pdf');
+  return { ok: true, bytes: new Uint8Array(await res.arrayBuffer()), fileName: `${safeName(fileName)}.${pdf ? 'pdf' : 'html'}`, mimeType: pdf ? 'application/pdf' : 'text/html' };
 }
 
 /** An owner statement as the Owners page's PDF, made on the server after the person's own read of its report
@@ -426,12 +427,13 @@ async function getPdfTool(c: ToolCtx, args: Record<string, unknown>): Promise<Ou
     got = await renderStatementPdf(c, rid);
     kind = 'statement';
   } else if (type === 'guest_document' || type === 'invoice' || type === 'receipt') {
-    // Issued guest invoices and receipts are print pages (no server-side PDF): read as the person, sent as the file.
-    got = await printPage(c, `/api/guest-documents/${enc(rid)}/pdf`, `Guest document ${rid}`, 'invoice or receipt');
+    // The issued guest invoice or receipt as a real PDF, drawn from the same frozen snapshot as the print page the
+    // guest gets (guestDocumentPdfFile.ts), read as the person.
+    got = await printPage(c, `/api/guest-documents/${enc(rid)}/pdf?format=pdf`, `Guest document ${rid}`, 'invoice or receipt');
     if (!got.ok && (got.status === 401 || got.status === 403)) got = { ...got, message: 'Not available to your role: guest invoices and receipts are for people with Finance access.' };
     kind = 'guest-document';
   } else {
-    return refuse('get_pdf makes "statement" (owner statement, a real PDF file) and "guest_document" (a guest invoice or official receipt, as a print-ready HTML file). Other documents: open them in the ERP and use its Print / Download button.', 400, target, 'unknown type');
+    return refuse('get_pdf makes "statement" (owner statement) and "guest_document" (a guest invoice or official receipt), each a real PDF file. Other documents: open them in the ERP and use its Print / Download button.', 400, target, 'unknown type');
   }
   if (!got.ok) return refuse(got.message, got.status, target, got.note);
   const fp = await filePart({
@@ -439,7 +441,7 @@ async function getPdfTool(c: ToolCtx, args: Record<string, unknown>): Promise<Ou
     callFor: k => `get_pdf {type: "${type}", id: ${JSON.stringify(raw)}, part: ${k}}`,
   });
   if (!fp.ok) return refuse(fp.message, fp.status, target, 'file part');
-  const how = got.mimeType === 'application/pdf' ? 'The PDF itself, the same one the Owners page draws.' : PRINT_NOTE;
+  const how = got.mimeType !== 'application/pdf' ? PRINT_NOTE : kind === 'statement' ? 'The PDF itself, the same one the Owners page draws.' : 'The PDF itself: the issued document, as the guest gets it.';
   return { result: { content: [{ type: 'text', text: JSON.stringify({ ...fp.meta, how }) }, fp.item] }, status: 200, note: fp.note, target };
 }
 
@@ -525,7 +527,7 @@ export const ACTION_TOOLS = [
   },
   {
     name: 'get_pdf', title: 'Get a PDF',
-    description: 'A document as a file, returned IN the reply (the file itself, no link): type "statement" (owner statement: the same PDF the Owners page makes) or "guest_document" (guest invoice or official receipt: its print-ready HTML file, to Print / Save as PDF). A file over 10 MB comes in parts: call again with part = 2..N (a PDF is split by pages, each part opens on its own). Only documents the person may open.',
+    description: 'A document as a file, returned IN the reply (the file itself, no link): type "statement" (owner statement: the same PDF the Owners page makes) or "guest_document" (guest invoice or official receipt: the issued document as a PDF). A file over 10 MB comes in parts: call again with part = 2..N (a PDF is split by pages, each part opens on its own). Only documents the person may open.',
     inputSchema: {
       type: 'object',
       properties: {

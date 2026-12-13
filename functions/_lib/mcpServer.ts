@@ -120,7 +120,7 @@ const TOOLS = [
   },
   {
     name: 'today_summary', title: 'Today (quick answer)',
-    description: "Today's check-ins and checkouts (counts and who: guest, unit, channel, link), cleaning pending, open maintenance jobs and unread guest messages, and the Dashboard's list of what needs someone now, in ONE call.",
+    description: "Today's check-ins and checkouts (counts and every one: guest, unit, channel, the reservation's own check-in or checkout time, link; \"showing N of M\" with how to get the rest if a list is ever cut), cleaning pending, open maintenance jobs and unread guest messages, and the Dashboard's list of what needs someone now, each with its date (statements ready to send by month), in ONE call.",
     inputSchema: NO_ARGS, annotations: RO,
   },
   { name: 'whoami', title: 'Who am I connected as', description: 'The ERP account this connection uses.', inputSchema: NO_ARGS, annotations: RO },
@@ -417,14 +417,16 @@ async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unkno
     } else if (name === 'today_summary') {
       target = 'today';
       // The counts, what needs someone, and who arrives and leaves today (the Reservations list's to-do cards), together.
-      const [t, ex, inn, out] = await Promise.all([
-        read('/api/dashboard/today'), read('/api/dashboard/exceptions'),
-        read('/api/reservations', { todo: 'arriving', size: 25 }), read('/api/reservations', { todo: 'departing', size: 25 }),
-      ]);
+      // Every arrival and departure (the one all_pages rule), never a silently cut list.
+      const every = (todo: string) => readAllPages(async page => {
+        const v = await read('/api/reservations', { todo, size: 200, page });
+        return v.ok ? { ok: true, value: v.value } : v;
+      }, 1);
+      const [t, ex, inn, out] = await Promise.all([read('/api/dashboard/today'), read('/api/dashboard/exceptions'), every('arriving'), every('departing')]);
       ({ result, status, note } = quickResult(() => ({
         ...summariseToday(t.ok ? t.value : null, ex.ok ? ex.value : null),
-        ...(inn.ok ? { checkInsToday: todayStays(originOf(request), inn.value) } : {}),
-        ...(out.ok ? { checkOutsToday: todayStays(originOf(request), out.value) } : {}),
+        ...(inn.ok ? { checkInsToday: todayStays(originOf(request), inn, 'in') } : {}),
+        ...(out.ok ? { checkOutsToday: todayStays(originOf(request), out, 'out') } : {}),
       }), [t]));
     } else if (name === 'search') {
       const q = String(args.query ?? args.q ?? '').trim().slice(0, 60);

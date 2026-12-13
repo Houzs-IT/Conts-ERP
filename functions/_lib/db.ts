@@ -189,7 +189,7 @@ async function query<T>(env: Env, sql: string, args: unknown[]): Promise<T[]> {
  * ------------------------------------------------------------------ */
 /** `via`: 'ai_connector' for a write the AI Connector makes after the person confirmed it (the session middleware sets
  *  it); the audit rows of that write carry it as their source (audit() below, and app.via for migration 0475's trigger). */
-export interface Actor { id: string; label: string; onBehalfOf?: string | null; via?: 'ai_connector' }
+export interface Actor { id: string; label: string; onBehalfOf?: string | null; via?: 'ai_connector' | 'import' }
 const actorScope: Store<Actor> = new ALS();
 
 /** The signed-in person this request (or work it started) acts as, or null for system work. */
@@ -197,6 +197,14 @@ export const currentActor = (): Actor | null => actorScope.getStore() ?? null;
 
 /** Runs `fn` as `actor`: every write it makes is stamped with them. Only the session middleware calls this. */
 export const runAsActor = <T>(actor: Actor, fn: () => Promise<T>): Promise<T> => actorScope.run(actor, fn);
+
+/** Runs `fn` as a channel / OTA import or sync (live test, 14 Dec 2026: an imported reservation had no history): every
+ *  row it writes is recorded with source 'import', by the person who ran it, or by System when nobody did (a webhook,
+ *  the scheduled worker). An empty actor id is System to the trigger (migration 0475). */
+export const runAsImport = <T>(fn: () => Promise<T>): Promise<T> => {
+  const by = currentActor();
+  return actorScope.run({ id: by?.id ?? '', label: by?.label ?? 'System', onBehalfOf: by?.onBehalfOf ?? null, via: 'import' }, fn);
+};
 
 /** A statement that may change rows (a plain read never needs the stamp, and is not slowed by it). */
 const WRITES = /\b(insert|update|delete|merge)\b/i;
@@ -336,7 +344,7 @@ export async function audit(env: Env, e: {
   const values = [e.actorId, e.actorLabel, e.action, e.entityTable, e.entityId,
     e.before ? JSON.stringify(maskSecrets(e.before)) : null,
     e.after ? JSON.stringify(maskSecrets(e.after)) : null,
-    e.source ?? (actor && actor.id === e.actorId && actor.via ? actor.via : 'web'), nowIso()];
+    e.source ?? (actor?.via === 'import' ? 'import' : actor && actor.id === e.actorId && actor.via ? actor.via : 'web'), nowIso()];
   try {
     if (behalf && await auditBehalfReady(env)) {
       await run(env,

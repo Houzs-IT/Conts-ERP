@@ -13,7 +13,9 @@
 --   mcp_pending_actions.action_id the catalog entry (functions/_lib/mcpCatalogData.ts) a 'change' proposal runs.
 --   pos.audit_row_change()        unchanged from 0473 but for its source: a write stamped with app.via (set local to the
 --                                 statement's transaction by functions/_lib/db.ts, 'ai_connector' for a confirmed AI
---                                 Connector write) is recorded with that source instead of 'row'.
+--                                 Connector write, 'import' for a channel / OTA import or sync, by the person who ran
+--                                 it or by System) is recorded with that source instead of 'row' or 'system'. Imports
+--                                 before this is applied keep no history row: nothing is backfilled.
 --
 -- Additive: one CHECK widened, three new nullable columns, one function replaced in place. No row changes.
 -- Until this is applied the new tools answer "not set up on this system yet (migration 0475)" (mcpStore.ts
@@ -77,7 +79,7 @@ begin
       coalesce(coalesce(n, o) ->> tg_argv[1], '?'),
       case when b = '{}'::jsonb then null else pos.audit_mask(b)::text end,
       case when a = '{}'::jsonb then null else pos.audit_mask(a)::text end,
-      case when actor is null then 'system' else coalesce(nullif(current_setting('app.via', true), ''), 'row') end,
+      coalesce(nullif(current_setting('app.via', true), ''), case when actor is null then 'system' else 'row' end),
       to_char(clock_timestamp() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
       nullif(current_setting('app.on_behalf_of', true), ''));
   exception when others then
