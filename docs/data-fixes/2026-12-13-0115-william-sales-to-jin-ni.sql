@@ -29,7 +29,7 @@
 --      the account book keeps naming William on orders already sent. Either re-send them from the app, or accept the mismatch.
 --   4. Migrated orders (linked_ac_docno not null) are read-only in the app while the migrated-SO lock is on. This script ignores
 --      the lock and moves them; the before count below shows how many there are so the owner can say if they should be left.
---   5. Cancelled and completed orders move too ("ALL"). Remove the status filter in step 2 to narrow it.
+--   5. Cancelled and completed orders move too ("ALL"). Add a status filter to both statements in step 2 to narrow it.
 --
 -- scm.mfg_sales_orders has no updated_by column, so only updated_at and version are stamped; who and why is in the audit rows
 -- (actor_name_snapshot = 'Data fix CONTS-0115').
