@@ -28,7 +28,9 @@ address is set by the `MCP_PUBLIC_URL` var in `engine/backend/wrangler*.toml`. T
   that call and only for GET/HEAD. Each route then runs with the person's own engine role (set from their
   Property OS Permissions chart), page access, company scope and brand scope. Cost and margin fields are also
   stripped unless the person may see them (`access.ts` `redactMoney`).
-- **It is read only.** Nothing can be created, changed or deleted.
+- **Changes are confirm first, then do.** Nothing changes until the person says yes in the chat, and every change
+  runs through the engine's own route as that person (see "Write actions" below). A connector token still cannot
+  write in any other way.
 - **Files come back as the file itself, never as a link** (`src/conts/mcp/file-parts.ts`):
   - Files over 10 MiB come in parts (`part` 1..N). PDFs are split by pages into whole PDFs named
     `<stem>-pages-<a>-<b>-of-<N>.pdf`.
@@ -75,6 +77,8 @@ minute and 3,000 a day per person.
 | `get_document` | One record by its exact number or code. It returns: the key data; a link to the page on Property OS; the list of the record's files (the document's own files, its lines' files, a project's document files, a service case's photos, a product's photos); and the server printout where there is one. |
 | `get_file` | One listed file, by its `fileId`. The record is re-opened as the person first, and only a file that is still on its list is served. |
 | `list_modules`, `list_endpoints`, `erp_get` | Any readable GET endpoint, optionally with `fields` and `all_pages`. |
+| `how_to`, `where_is`, `explain_screen`, `show_me` | Help over the engine's own screens. |
+| `list_write_actions`, `propose_change`, `confirm_action`, `cancel_action` and the quick actions | Changes, confirm first (above). |
 
 **There is no `get_pdf` tool.** The engine renders no PDF on the server: quotation, order and invoice PDFs are
 drawn in the browser with jsPDF. The only server printouts are HTML:
@@ -85,7 +89,59 @@ drawn in the browser with jsPDF. The only server printouts are HTML:
 `get_document` attaches these as `text/html` files. For every other record it returns the page link and the
 files, and says that the PDF is drawn on the page.
 
+## Write actions (13 Dec 2026)
+
+Every POST / PUT / PATCH / DELETE route the engine registers is in one catalog,
+`engine/backend/src/conts/mcp/write-conts/catalog.generated.ts`, generated from `app.routes` by
+`npm run gen:mcp-write-catalog` (the same list as a CSV: `engine/docs/generated/mcp-write-catalog.csv`). Each entry has
+its method and path, module, tier, a one-line summary, the permission its own middleware checks, the body keys its
+handler reads, and the GET route that reads the record before and after.
+
+- **Tiers** (`write-conts/rules.ts`, the generic words in `write/classify.ts`):
+  - **excluded**, never offered: sign-in, tokens, sessions, webhooks and anything mounted above the staff sign-in
+    gate, cron / sync / internal maintenance, the connector itself, private mail, file uploads and imports, and the
+    connector's own switches.
+  - **high**: deletes, cancels, voids, archives; money (the whole accounting module, refunds, prices, invoices);
+    users, roles and access; HR; announcements to all staff; anything that sends outside (emails to suppliers,
+    WhatsApp to customers, outside portals, share links).
+  - **normal**: everything else.
+- **The ratchet** (`tests/mcpWriteCatalog.test.ts`, Engine CI): a write route with no catalog entry fails, and the
+  committed catalog must be what the generator builds now.
+- **Tools**: `list_write_actions {module?}` (read only); `propose_change {action_id, target, changes}` checks the
+  switches, the person's permission, the body and the daily limit, reads the record **as the person**, stores one
+  pending proposal for 10 minutes and answers before -> after per field. It writes no business data.
+  `confirm_action {confirmationId}` claims the proposal once, re-reads the record and refuses if it changed, then
+  makes ONE call through the route itself, in-process, as the person, so the route's own permission and company
+  checks run again. High tier: the first `confirm_action` only answers a phrase such as `DELETE SALES ORDER SO-...`;
+  the change runs on a second call with `second_confirmation` equal to that phrase. `cancel_action` drops a proposal.
+  Quick actions (`write-conts/wrappers.ts`): `add_service_case_note`, `move_service_case`, `add_project_note`,
+  `start_project_stage`, `complete_project_stage`, `set_project_hold`, `clear_project_hold`, `add_project_defect`,
+  `close_project_defect`, `start_trade_task`, `complete_trade_task`, `hold_sales_order`, `hold_purchase_order`,
+  `hold_delivery_order`, `set_delivery_order_status`. Each is a thin `propose_change` whose catalog entry takes only
+  its own fields.
+- **The write fence** (`write/permit.ts`, `middleware/auth.ts`): a connector token passes a non-GET only with the
+  inner secret AND a single-use, 60-second permit that `confirm_action` grants for exactly that person, method, path
+  and body.
+- **Switches**, all default off, on the engine's Settings > AI Connector (`settings.manage`):
+  `mcp.write.<module>` per module and `mcp.write.high`. A high-tier change needs both.
+- **Daily limit**: 30 confirmed changes and 10 high-risk changes per person per 24 hours (`write/limits.ts`, the
+  only write limit).
+- **Audit**: every confirmed change writes a row in `audit_events` (`services/audit.ts`): the person as actor,
+  `action = 'ai_connector.<action id>'`, and `meta` with `via: 'ai_connector'`, the confirmationId, the status,
+  `before`, `after` and the fields sent.
+- **Help tools**: `how_to`, `where_is`, `explain_screen` and `show_me` over the engine's own screens
+  (`help/screens.ts`, checked against `engine/frontend/src/routing/routeManifest.ts`), each naming the AI action that
+  does the same where there is one.
+
+**Reuse in the Carres engine.** `src/conts/mcp/write/` imports nothing outside itself. A system supplies a
+`WriteAdapter` (`write/types.ts`): its catalog, module labels, quick actions, database handle, where the switches
+are stored, the advisory permission check, a read and a write as the person, and its audit writer. The table name
+and columns are the same in both engines.
+
 ## Database
+
+Migration `migrations-pg/0475_dream_crafter_ai_write_actions.sql` adds `public.mcp_pending_actions` (the proposals;
+additive, owned by `scm_engine`, row level security on, no grant). Apply it before deploying the engine.
 
 Migration `migrations-pg/0474_dream_crafter_ai_connector.sql` adds five tables in schema `public`:
 `mcp_oauth_clients`, `mcp_auth_requests`, `mcp_oauth_codes`, `mcp_tokens` and `mcp_calls`.

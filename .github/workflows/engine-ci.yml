@@ -37,6 +37,12 @@ jobs:
         run: npx tsc -b
       - name: Lint ratchet
         run: npm run lint
+      # The AI Connector (src/conts/mcp): the write catalog ratchet (every registered write route has an entry, read
+      # from app.routes at test time), the confirm-first write flow per tier, the write fence, and the help tools.
+      - name: AI connector tests
+        run: npm run test:mcp
+      - name: AI connector write catalog up to date
+        run: npm run audit:mcp-write-catalog
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 20

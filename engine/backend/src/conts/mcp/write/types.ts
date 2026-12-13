@@ -1,0 +1,134 @@
+// AI Connector write actions: the shared types (owner, 13 Dec 2026: "every write function is usable through the AI
+// connector, as the signed-in employee with exactly their permissions and company scope").
+//
+// This folder is the FRAMEWORK: confirm first, then do; one catalog entry per write route; a second confirm for the high
+// tier; switches; daily limits; the write fence's permits. It imports nothing outside this folder, so the Carres engine
+// (a copy of this engine, whose migration 2029 mirrors these tables) can take the folder as it is and plug in its own
+// adapter. Everything one system owns (its catalog, where its switches are stored, how it writes its audit trail, how it
+// re-enters its own app as the person) comes in through `WriteAdapter` below. The Conts adapter is ../write-conts/.
+
+export type Tier = "normal" | "high" | "excluded";
+export type WriteMethod = "POST" | "PUT" | "PATCH" | "DELETE";
+export const WRITE_METHODS: readonly WriteMethod[] = ["POST", "PUT", "PATCH", "DELETE"];
+
+/** What a route checks before it runs, as its own middleware records it (the system's gate-tags). The list only
+ *  uses these to say what a person may do; the route itself decides again when the write runs. */
+export type Gate =
+  | { kind: "perm"; any: string[] }
+  | { kind: "page"; key: string; level: string }
+  | { kind: "area"; key: string; writeLevel: string }
+  | { kind: "scm" };
+
+/** One write route. `path` is the route pattern exactly as the app registered it (":id", ":id{[0-9]+}", ...). */
+export interface CatalogEntry {
+  /** Stable snake id, e.g. "scm_grns_id_hold_patch". */
+  id: string;
+  method: WriteMethod;
+  path: string;
+  /** The switch group (mcp.write.<module>). */
+  module: string;
+  tier: Tier;
+  /** One line, plain English. */
+  summary: string;
+  /** The permission the route checks, in words ("projects.write", "page scm.sales.orders at edit", ...). */
+  permission: string;
+  gates: Gate[];
+  /** The body keys the route reads. strict: only these keys may be sent; otherwise they are what the route is known to
+   *  read and the route's own validation decides the rest. */
+  body: { keys: string[]; strict: boolean };
+  /** The GET pattern that reads the record "before" (and after), its params in the same order; null when none. */
+  read: string | null;
+  /** Why an excluded route is never offered. */
+  reason?: string;
+}
+
+/** A friendly tool for a common action: a thin call into propose_change. */
+export interface WrapperParam {
+  type: "string" | "integer" | "boolean";
+  description: string;
+  required?: boolean;
+  enum?: string[];
+  /** Fills this path parameter (by name) ... */
+  pathParam?: string;
+  /** ... or this body key. */
+  bodyKey?: string;
+}
+export interface WrapperSpec {
+  name: string;
+  title: string;
+  description: string;
+  actionId: string;
+  params: Record<string, WrapperParam>;
+  /** Body keys always sent (e.g. { onHold: true } for "put on hold"). */
+  fixed?: Record<string, unknown>;
+  /** Sends outside the company (email, WhatsApp): the MCP openWorldHint. */
+  openWorld?: boolean;
+}
+
+export interface WritePerson {
+  id: number;
+  name: string;
+  email: string;
+}
+
+/** The person's connection: who, and which token and AI app (for the pending row). */
+export interface WriteCaller<P extends WritePerson = WritePerson> {
+  person: P;
+  tokenId: string;
+  clientId: string;
+}
+
+export type ReadResult = { ok: true; status: number; value: unknown } | { ok: false; status: number; message: string };
+export type InvokeResult = { status: number; value: unknown };
+
+/** One audit row for one confirmed write (who, when, before, after, via ai_connector). */
+export interface WriteAuditRow {
+  via: "ai_connector";
+  personId: number;
+  personEmail: string;
+  actionId: string;
+  confirmationId: string;
+  module: string;
+  tier: Tier;
+  method: WriteMethod;
+  path: string;
+  summary: string;
+  before: unknown;
+  after: unknown;
+  changes: unknown;
+  status: number;
+  ok: boolean;
+}
+
+/** The D1-shaped database handle both engines use (prepare / bind / first / run / all). */
+export interface WriteDb {
+  prepare(sql: string): {
+    bind(...values: unknown[]): {
+      first<T = Record<string, unknown>>(): Promise<T | null>;
+      run(): Promise<unknown>;
+      all<T = Record<string, unknown>>(): Promise<{ results?: T[] }>;
+    };
+  };
+}
+
+/** Everything one system plugs in. */
+export interface WriteAdapter<P extends WritePerson = WritePerson> {
+  /** "Dream Crafter ERP": used in every message. */
+  systemName: string;
+  catalog: readonly CatalogEntry[];
+  /** module id -> label shown on the switches. */
+  modules: Readonly<Record<string, string>>;
+  wrappers: readonly WrapperSpec[];
+  db: WriteDb;
+  /** The switches that are ON among these settings keys (mcp.write.<module>, mcp.write.high). */
+  switchesOn(keys: readonly string[]): Promise<ReadonlySet<string>>;
+  /** Whether this person passes these gates (advisory: the route decides again). */
+  personMay(person: P, gates: readonly Gate[]): boolean;
+  /** One GET as the person through the app's own route. */
+  readAs(person: P, path: string): Promise<ReadResult>;
+  /** The ONE write, through the app's own route, in-process, as the person, carrying the permit. */
+  invoke(person: P, call: { method: WriteMethod; path: string; body: string | null; permitId: string }): Promise<InvokeResult>;
+  /** Writes the audit row in the system's own audit trail. Must not throw. */
+  audit(row: WriteAuditRow): Promise<void>;
+  now(): number;
+}

@@ -30,6 +30,7 @@ import authRoutes from "./routes/auth";
 import contsSso from "./conts/sso";
 import contsMcp, { mcpWellKnown as contsMcpWellKnown, setMcpApp as setContsMcpApp } from "./conts/mcp/routes"; // Conts
 import contsRecordSearch from "./conts/mcp/search-route"; // Conts
+import contsMcpWriteSettings from "./conts/mcp/write-conts/settings-route"; // Conts
 import renovationGlobalSearch from "./routes/renovationGlobalSearch";
 import contsMailWaiting from "./conts/mail-waiting-route";
 import contsMailCron from "./conts/mail-cron";
@@ -537,6 +538,8 @@ app.route("/api/stockitems", stockItems);
 app.route("/api/fleet", fleet);
 app.route("/api/fleet-maintenance", fleetWorkOrderPhotos);
 app.route("/api/fleet-maintenance", fleetMaintenance);
+// Conts: the AI Connector write switches (settings.manage), Settings > AI Connector (src/conts/mcp/write-conts).
+app.route("/api/settings/ai-connector", contsMcpWriteSettings);
 app.route("/api/settings", settings);
 app.route("/api/branding", branding);
 app.route("/api/inbox", inbox);
