@@ -6,9 +6,11 @@
  *
  *   propose_mail_reply  Mail Center's own Reply (engine POST /api/mail-center/threads/:id/reply) after the Mail Center
  *                       sign-on that Mail Center opens with (POST /api/supply-chain/engine-session, already the one
- *                       sign-on confirm_action may make, for propose_email). Body: { text, afterMessageId } only:
- *                       afterMessageId is the newest message the person was shown, so the engine's reply guard answers
- *                       409 already_replied when a colleague replied in between; `force` is never sent. It never makes
+ *                       sign-on confirm_action may make, for propose_email). Body: { text, afterMessageId, to,
+ *                       strictAfter: true } only: afterMessageId is the newest message the person was shown, `to` the
+ *                       exact stored recipient, and strictAfter (engine #1709) makes the engine answer 409 newer_message
+ *                       when ANY message arrived in between (409 already_replied on an older engine when a colleague
+ *                       replied); `force` is never sent. It never makes
  *                       a mailbox: someone whose Mail Center was never opened (no engine account or no mailbox of
  *                       their own, read-only via GET /api/supply-chain/mail-waiting) is told to open Mail Center first,
  *                       at propose AND again at confirm, before any sign-on.
@@ -188,6 +190,9 @@ export function describeWrite(kind: WriteKind, status: number, body: unknown, la
     if (status >= 200 && status < 300 && b.ok !== false) {
       return { ok: true, message: b.queued ? `Reply to ${label} queued: the first try did not go through; Mail Center retries it every 5 minutes and the thread shows whether it was delivered.` : `Reply sent to ${label}. It is in the email's thread in Mail Center.` };
     }
+    // Engine #1709 strictAfter: ANY message newer than the one the reply was proposed against (or that message
+    // missing / unknown) refuses it; force cannot bypass it.
+    if (status === 409 && (b.code === 'newer_message' || b.code === 'after_message_required' || b.code === 'after_message_unknown')) return { ok: false, message: 'Not sent: a newer message arrived on that email after this reply was proposed. Read it in Mail Center and propose the reply again.' };
     if (status === 409 && b.code === 'already_replied') return { ok: false, message: `Not sent: ${str(b.by) || 'a colleague'} already replied${b.at ? ` at ${str(b.at)}` : ''}. Read their reply in Mail Center first; propose again if you still want to send yours.` };
     if (status === 404) return { ok: false, message: 'Not sent: that email is not in your mailboxes in Mail Center.' };
     if (status === 401 || status === 403) return { ok: false, message: `Not sent: Mail Center refused it for your account (${errorOf(body, status)}).` };
@@ -443,7 +448,9 @@ async function doMailReply(d: Pick<WriteDeps, 'read' | 'engineReply'>, actionId:
   if (!t) return { ok: false, status: 409, message: 'Not sent: that email is no longer waiting for your reply (someone answered it, it was reassigned, or it is not among your 10 oldest waiting). Open it in Mail Center.' };
   if (t.newestMessageId !== str(p.afterMessageId)) return { ok: false, status: 409, message: 'Not sent: a newer message arrived on that email (or someone replied) after this reply was proposed. Read it in Mail Center and propose again.' };
   // The exact recipients go to the engine as its explicit `to` (one address: no Cc, no reply-all).
-  const body = { text: str(p.text), afterMessageId: str(p.afterMessageId), to: recipients.join(', ') };
+  // strictAfter (engine #1709): the engine itself refuses the reply if ANY message is newer than afterMessageId,
+  // closing the moment between this check and the send. An engine without it ignores the key.
+  const body = { text: str(p.text), afterMessageId: str(p.afterMessageId), to: recipients.join(', '), strictAfter: true };
   if (!actionBodyAllowed('mail_reply', body)) return { ok: false, status: 400, message: 'Not done: blocked by the AI Connector\'s write fence.' };
   const res = await d.engineReply(actionId, threadId, body);
   const out = describeWrite('mail_reply', res.status, res.body, recipients.join(', '));

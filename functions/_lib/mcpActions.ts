@@ -44,7 +44,7 @@ export const NAMED_ENTRY = {
 export const BODY_FENCE: Record<string, readonly string[]> = {
   reservation_note: ['staffNotes'],
   cleaning_note: ['instructions'],
-  mail_reply: ['text', 'afterMessageId', 'to'],
+  mail_reply: ['text', 'afterMessageId', 'to', 'strictAfter'],
 };
 
 /** Whether a fenced write's body carries only its allowed keys (at least one, strings only). No fence: any body. */
@@ -54,7 +54,8 @@ export function actionBodyAllowed(fence: string | undefined, body: unknown): boo
   if (!keys || !body || typeof body !== 'object' || Array.isArray(body)) return false;
   const b = body as Record<string, unknown>;
   const ks = Object.keys(b);
-  return ks.length > 0 && ks.every(k => keys.includes(k) && typeof b[k] === 'string');
+  // Strings only, but for the engine's strictAfter flag, which may only be `true` (never false: it cannot be switched off).
+  return ks.length > 0 && ks.every(k => keys.includes(k) && (k === 'strictAfter' ? b[k] === true : typeof b[k] === 'string'));
 }
 
 /** What confirm_action granted for one action: who, the catalog entry, the one address (path and query) it may call,

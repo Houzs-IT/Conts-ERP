@@ -134,6 +134,7 @@ function erp({ role = 'manager', opened = true, main = true, switches = { mail_r
     engineReply: async (actionId, threadId, body) => {
       st.signOns++;
       st.replies.push({ actionId, threadId, body });
+      if (typeof replyStatus === 'string') return { status: 409, body: { code: replyStatus, error: 'ZZTEST engine refusal' } };
       if (replyStatus === 409) return { status: 409, body: { code: 'already_replied', by: 'Siti', at: '2026-11-27T01:59:00Z', error: 'Siti already replied.' } };
       return { status: replyStatus, body: { ok: true, messageId: 'out1', queued: false } };
     },
@@ -258,7 +259,7 @@ test('without permission: the gate refuses the proposal; past the gate, the ERP\
 
 /* ---------- Mail Center reply ---------- */
 
-test('mail reply: shows who it goes to, stores afterMessageId, sends exactly { text, afterMessageId, to } once, never force', async () => {
+test('mail reply: shows who it goes to, stores afterMessageId, sends exactly { text, afterMessageId, to, strictAfter } once, never force', async () => {
   const { st, deps } = erp();
   const o = await W.proposeWrite(deps, 'propose_mail_reply', { thread_id: 'th1', body: 'Yes, 11pm is fine. The guard has your key.' });
   assert.equal(o.ok, true, o.message);
@@ -271,7 +272,7 @@ test('mail reply: shows who it goes to, stores afterMessageId, sends exactly { t
   assert.equal(c.ok, true, c.message);
   assert.match(c.message, /Reply sent to ann@dreamcrafter\.my/);
   // The exact recipient goes to the engine as its explicit `to`: never "whoever wrote last" at send time.
-  assert.deepEqual(st.replies, [{ actionId: o.body.confirmationId, threadId: 'th1', body: { text: 'Yes, 11pm is fine. The guard has your key.', afterMessageId: 'm7', to: 'ann@dreamcrafter.my' } }]);
+  assert.deepEqual(st.replies, [{ actionId: o.body.confirmationId, threadId: 'th1', body: { text: 'Yes, 11pm is fine. The guard has your key.', afterMessageId: 'm7', to: 'ann@dreamcrafter.my', strictAfter: true } }]);
   assert.equal(st.audits[0].action, 'ai_connector.mail_reply');
   assert.equal(st.audits[0].after.to, 'ann@dreamcrafter.my');
   assert.doesNotMatch(JSON.stringify(st.audits), /11pm/);
@@ -500,4 +501,26 @@ test('independent review item 7: a reply outside the company needs the "High-ris
   // An inside reply is unaffected (confirmed in the chat).
   const i = await W.proposeWrite(deps, 'propose_mail_reply', { thread_id: 'th1', body: 'ZZTEST' });
   assert.equal(i.ok, true, i.message);
+});
+
+test('engine #1709 strictAfter: always sent with afterMessageId and the explicit to; the fence admits only true; newer_message reads plainly', async () => {
+  assert.equal(A.actionBodyAllowed('mail_reply', { text: 'Hi', afterMessageId: 'm1', to: 'a@theconts.com', strictAfter: true }), true);
+  assert.equal(A.actionBodyAllowed('mail_reply', { text: 'Hi', afterMessageId: 'm1', strictAfter: false }), false, 'it can never be switched off');
+  assert.equal(A.actionBodyAllowed('mail_reply', { text: 'Hi', afterMessageId: 'm1', strictAfter: 'true' }), false);
+  // Confirmed in the chat (inside) and approved in the ERP (outside, runMailReply): both send strictAfter: true.
+  const { st, deps } = erp();
+  const o = await W.proposeWrite(deps, 'propose_mail_reply', { thread_id: 'th1', body: 'ZZTEST' });
+  await W.confirmWrite(deps, o.body.confirmationId);
+  const out = await W.proposeWrite(deps, 'propose_mail_reply', { thread_id: 'th2', body: 'ZZTEST' });
+  const run = await W.runMailReply(deps, 'mcpx_zztest0000000000000003', st.pending.get(out.body.confirmationId).payload);
+  assert.equal(run.ok, true, run.message);
+  assert.equal(st.replies.length, 2);
+  for (const r of st.replies) { assert.equal(r.body.strictAfter, true); assert.ok(r.body.afterMessageId); assert.ok(r.body.to); assert.equal('force' in r.body, false); }
+  for (const code of ['newer_message', 'after_message_required', 'after_message_unknown']) {
+    const e = erp({ replyStatus: code });
+    const p = await W.proposeWrite(e.deps, 'propose_mail_reply', { thread_id: 'th1', body: 'ZZTEST' });
+    const c = await W.confirmWrite(e.deps, p.body.confirmationId);
+    assert.equal(c.ok, false, code);
+    assert.match(c.message, /a newer message arrived.*propose the reply again/s, code);
+  }
 });
