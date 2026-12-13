@@ -111,14 +111,30 @@ const latin1 = (b: Uint8Array): string => {
   return out;
 };
 
+/** The inflated bytes of one stream, as far as they go: some runtimes throw on the end-of-line a PDF puts before
+ *  "endstream" (or on a damaged tail), so what was inflated before the error still counts. */
 async function inflate(b: Uint8Array): Promise<Uint8Array | null> {
+  let end = b.length;
+  while (end > 0 && (b[end - 1] === 0x0a || b[end - 1] === 0x0d)) end -= 1;
+  const parts: Uint8Array[] = [];
   try {
-    const ds = new DecompressionStream("deflate");
-    const out = new Response(new Blob([b]).stream().pipeThrough(ds));
-    return new Uint8Array(await out.arrayBuffer());
+    const reader = new Blob([b.subarray(0, end)]).stream().pipeThrough(new DecompressionStream("deflate")).getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      parts.push(value);
+    }
   } catch {
-    return null;
+    /* keep what was inflated before the error */
   }
+  if (!parts.length) return null;
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.byteLength, 0));
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.byteLength;
+  }
+  return out;
 }
 
 /**
