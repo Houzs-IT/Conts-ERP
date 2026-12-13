@@ -1,34 +1,32 @@
 /**
  * AI Connector tools added 26 Nov 2026 (owner): the confirm-first actions (propose_meeting, propose_email,
  * confirm_action, cancel_action), document_flow and get_pdf. Called from mcpServer.ts callTool, which logs every call in
- * mcp_calls. The pure rules (validation, the write fence, flow shaping, signed links) are in mcpActions.ts.
+ * mcp_calls. The pure rules (validation, the write fence, flow shaping) are in mcpActions.ts.
  *
  * Every read here goes through the same readValue as erp_get (path gate, in-process GET as the person, credential
  * stripping). The only writes are confirm_action's, through the ERP's own endpoints as the person, fenced by
  * ACTION_ALLOWLIST and a single-use permit (mcpActions.ts, mcpInner.ts, functions/api/_middleware.ts).
  */
-import { type Env, audit, mytToday } from './db';
+import { type Env, audit } from './db';
 import { sessionState } from './auth';
 import { accessFor, levelAt, refusalFor } from './access';
 import { MCP_ACTION_HEADER, MCP_INNER_HEADER, grantActionPermit, mcpInnerSecret } from './mcpInner';
 import { dispatchRequest } from './mcpDispatch';
 import { scmEngineConfigured } from './scmEngine';
 import {
-  ACTIONS_OFF, EXPORT_PREFIX, EXPORT_TTL_MS, MAX_CONFIRMED_PER_DAY, conflictText, proposeEmail, proposeMeeting, reservationFlow, safeFileName,
-  signExport, statementFlow, stayMonths, unitOwner, validConfirmationId, type EmailPayload, type MeetingDirectory, type MeetingPayload,
+  ACTIONS_OFF, MAX_CONFIRMED_PER_DAY, conflictText, proposeEmail, proposeMeeting, reservationFlow,
+  statementFlow, stayMonths, unitOwner, validConfirmationId, type EmailPayload, type MeetingDirectory, type MeetingPayload,
 } from './mcpActions';
 import { parseFetchId } from './mcpQuick';
 import {
   actionsEnabled, cancelPendingAction, confirmedInLastDay, consumePendingAction, createPendingAction, finishPendingAction, mcpActionsReady,
-  peekPendingKind, randomToken, writeKindsReady, writeSwitches, type McpIdentity,
+  peekPendingKind, writeKindsReady, writeSwitches, type McpIdentity,
 } from './mcpStore';
 import { confirmWrite, proposeWrite, type WriteDeps } from './mcpWrite';
+import { BAD_PART, filePart, partArg, safeName, type FileItem } from './mcpFileParts';
 
-/** A tool's content: text, an image (show_me, get_file), or a file embedded as a resource (get_document's PDF, get_file). */
-export type ToolContent =
-  | { type: 'text'; text: string }
-  | { type: 'image'; data: string; mimeType: string }
-  | { type: 'resource'; resource: { uri: string; mimeType: string; blob: string } };
+/** A tool's content: text, or a file itself (mcpFileParts.ts): an image item, or a resource with its bytes as a blob. */
+export type ToolContent = { type: 'text'; text: string } | FileItem;
 type ToolResult = { content: ToolContent[]; isError?: boolean };
 const text = (t: string, isError = false): ToolResult => ({ content: [{ type: 'text', text: t }], ...(isError ? { isError: true } : {}) });
 export type Outcome = { result: ToolResult; status: number; note: string; target: string };
@@ -350,30 +348,33 @@ async function printedPhoneFn(): Promise<(raw: string | null) => string> {
 }
 
 export type RenderedStatement =
-  | { ok: true; bytes: Uint8Array; fileName: string; url: string; expiresAt: string }
-  | { ok: false; refused: boolean; status: number; message: string; note: string; url?: string };
+  | { ok: true; bytes: Uint8Array; fileName: string; mimeType: string }
+  | { ok: false; status: number; message: string; note: string };
 
-/** An owner statement as the Owners page's PDF, made on the server after the person's own read of its report, stored in
- *  MEDIA under mcp-exports/ behind a 15-minute signed link (get_pdf, get_document). A statement from before Property OS
- *  has no report to draw: its print page instead (url, not refused). */
+/** A print page read in-process as the person: its bytes as an HTML file, or why not. */
+async function printPage(c: ToolCtx, path: string, fileName: string, what: string): Promise<RenderedStatement> {
+  const res = await inner(c, 'GET', path);
+  if (res.status === 401 || res.status === 403) return { ok: false, status: res.status, message: `Not available to your role: your account cannot open this ${what}.`, note: 'no access' };
+  if (res.status !== 200) return { ok: false, status: res.status, message: res.status === 404 ? `That ${what} was not found.` : `The ERP answered ${res.status}.`, note: `print ${res.status}` };
+  return { ok: true, bytes: new Uint8Array(await res.arrayBuffer()), fileName: `${safeName(fileName)}.html`, mimeType: 'text/html' };
+}
+
+/** An owner statement as the Owners page's PDF, made on the server after the person's own read of its report
+ *  (get_pdf, get_document). A statement from before Property OS has no report to draw: its print-ready HTML instead. */
 export async function renderStatementPdf(c: ToolCtx, rid: string): Promise<RenderedStatement> {
   // Read as the person first: the report endpoint's own checks decide, as for the Download button.
   const r = await c.read(`/api/statements/${enc(rid)}/report`);
-  if (!r.ok) return { ok: false, refused: true, status: r.status, message: r.message, note: r.note };
+  if (!r.ok) return { ok: false, status: r.status, message: r.message, note: r.note };
   const report = obj(r.value).data as { units?: unknown[]; owner?: { name?: string }; period?: string; settings?: { company?: { logo?: string } } } | undefined;
-  if (!report || !Array.isArray(report.units)) return { ok: false, refused: true, status: 502, message: 'That statement could not be read.', note: 'unreadable' };
-  if (!report.units.length) {
-    return { ok: false, refused: false, status: 200, url: `${c.origin}/api/statements/${enc(rid)}/pdf`, note: 'print page', message: 'This statement was made before Property OS and has no report to draw as a PDF. Open this link while signed in to the ERP and press Print / Save as PDF.' };
-  }
-  if (!c.env.MEDIA) return { ok: false, refused: false, status: 501, note: 'no storage', message: 'File storage is not set up on this system, so no PDF link can be made. Open the statement in the ERP and press Download.' };
+  if (!report || !Array.isArray(report.units)) return { ok: false, status: 502, message: 'That statement could not be read.', note: 'unreadable' };
+  const name = `Owner statement ${report.owner?.name ?? ''} ${report.period ?? ''}`;
+  if (!report.units.length) return printPage(c, `/api/statements/${enc(rid)}/pdf`, name, 'statement');
   const { statementPdf } = await import('../../src/lib/statementPdf');
   const bytes = await statementPdf(report as never, { logo: await logoPng(c.origin, String(report.settings?.company?.logo ?? '')), phone: await printedPhoneFn() });
-  const exp = Date.now() + EXPORT_TTL_MS;
-  const name = safeFileName(`Owner statement ${report.owner?.name ?? ''} ${report.period ?? ''}`);
-  const key = `${EXPORT_PREFIX}${mytToday()}/${randomToken(12)}/${name}.pdf`;
-  await c.env.MEDIA.put(key, bytes, { httpMetadata: { contentType: 'application/pdf' }, customMetadata: { userId: c.id.user.id, expiresAt: new Date(exp).toISOString() } });
-  return { ok: true, bytes, fileName: `${name}.pdf`, url: `${c.origin}/api/mcp/export?${await signExport(c.env.SESSION_SECRET, key, exp)}`, expiresAt: new Date(exp).toISOString() };
+  return { ok: true, bytes, fileName: `${safeName(name)}.pdf`, mimeType: 'application/pdf' };
 }
+
+const PRINT_NOTE = 'A print-ready HTML file (this document has no server PDF): open it and Print / Save as PDF.';
 
 async function getPdfTool(c: ToolCtx, args: Record<string, unknown>): Promise<Outcome> {
   const type = String(args.type ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_');
@@ -381,24 +382,30 @@ async function getPdfTool(c: ToolCtx, args: Record<string, unknown>): Promise<Ou
   const rid = parseFetchId(raw)?.rowId ?? raw;
   const target = `pdf ${type}:${rid.slice(0, 80)}`;
   if (!/^[A-Za-z0-9._-]{1,100}$/.test(rid)) return refuse('Give the document id (from document_flow or search).', 400, target, 'invalid');
+  const part = partArg(args.part);
+  if (part === null) return refuse(BAD_PART, 400, target, 'bad part');
 
+  let got: RenderedStatement;
+  let kind: string;
   if (type === 'statement' || type === 'owner_statement') {
-    const p = await renderStatementPdf(c, rid);
-    if (p.ok) {
-      return done({ url: p.url, fileName: p.fileName, expiresAt: p.expiresAt, how: 'A download link for the PDF, the same one the Owners page draws, valid for 15 minutes. Give the person the link.' }, target);
-    }
-    if (p.url) return done({ url: p.url, how: p.message }, target, p.note);
-    return refuse(p.message, p.status, target, p.note);
+    got = await renderStatementPdf(c, rid);
+    kind = 'statement';
+  } else if (type === 'guest_document' || type === 'invoice' || type === 'receipt') {
+    // Issued guest invoices and receipts are print pages (no server-side PDF): read as the person, sent as the file.
+    got = await printPage(c, `/api/guest-documents/${enc(rid)}/pdf`, `Guest document ${rid}`, 'invoice or receipt');
+    if (!got.ok && (got.status === 401 || got.status === 403)) got = { ...got, message: 'Not available to your role: guest invoices and receipts are for people with Finance access.' };
+    kind = 'guest-document';
+  } else {
+    return refuse('get_pdf makes "statement" (owner statement, a real PDF file) and "guest_document" (a guest invoice or official receipt, as a print-ready HTML file). Other documents: open them in the ERP and use its Print / Download button.', 400, target, 'unknown type');
   }
-  if (type === 'guest_document' || type === 'invoice' || type === 'receipt') {
-    // Issued guest invoices and receipts are print pages made in the browser (no server-side PDF): check the person may
-    // open it, then hand them the link.
-    const res = await inner(c, 'GET', `/api/guest-documents/${enc(rid)}/pdf`);
-    if (res.status === 401 || res.status === 403) return refuse('Not available to your role: guest invoices and receipts are for people with Finance access.', res.status, target, 'no access');
-    if (!res.ok) return refuse(res.status === 404 ? 'That invoice or receipt was not found.' : `The ERP answered ${res.status}.`, res.status, target);
-    return done({ url: `${c.origin}/api/guest-documents/${enc(rid)}/pdf`, how: 'This invoice or receipt is a print page, made in the browser. Open the link while signed in to the ERP and press Print / Save as PDF.' }, target, 'print page');
-  }
-  return refuse('get_pdf makes "statement" (owner statement, a real PDF file) and "guest_document" (a guest invoice or official receipt, as a print page). Other documents: open them in the ERP and use its Print / Download button.', 400, target, 'unknown type');
+  if (!got.ok) return refuse(got.message, got.status, target, got.note);
+  const fp = await filePart({
+    bytes: got.bytes, fileName: got.fileName, mimeType: got.mimeType, uriKind: kind, uriId: rid, part,
+    callFor: k => `get_pdf {type: "${type}", id: ${JSON.stringify(raw)}, part: ${k}}`,
+  });
+  if (!fp.ok) return refuse(fp.message, fp.status, target, 'file part');
+  const how = got.mimeType === 'application/pdf' ? 'The PDF itself, the same one the Owners page draws.' : PRINT_NOTE;
+  return { result: { content: [{ type: 'text', text: JSON.stringify({ ...fp.meta, how }) }, fp.item] }, status: 200, note: fp.note, target };
 }
 
 /** One of the tools above, or null when `name` is not one of them. */
@@ -474,10 +481,14 @@ export const ACTION_TOOLS = [
   },
   {
     name: 'get_pdf', title: 'Get a PDF',
-    description: 'A document as a PDF: type "statement" (owner statement: a download link valid 15 minutes, the same PDF the Owners page makes) or "guest_document" (guest invoice or official receipt: the ERP print page to Save as PDF). Only documents the person may open.',
+    description: 'A document as a file, returned IN the reply (the file itself, no link): type "statement" (owner statement: the same PDF the Owners page makes) or "guest_document" (guest invoice or official receipt: its print-ready HTML file, to Print / Save as PDF). A file over 10 MB comes in parts: call again with part = 2..N (a PDF is split by pages, each part opens on its own). Only documents the person may open.',
     inputSchema: {
       type: 'object',
-      properties: { type: { type: 'string', enum: ['statement', 'guest_document'] }, id: { type: 'string', description: 'The statement or document id (from document_flow or search).' } },
+      properties: {
+        type: { type: 'string', enum: ['statement', 'guest_document'] },
+        id: { type: 'string', description: 'The statement or document id (from document_flow or search).' },
+        part: { type: 'number', description: 'For a file over 10 MB: which part, 1..N (default 1). The reply says how many parts there are.' },
+      },
       required: ['type', 'id'], additionalProperties: false,
     },
     annotations: RO,

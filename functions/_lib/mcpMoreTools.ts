@@ -9,9 +9,8 @@
  * does not have access to ...") and the rest of the answer still comes back. All reads of one tool run in parallel.
  */
 import { mytToday } from './db';
-import { EXPORT_PREFIX, EXPORT_TTL_MS, safeFileName, signExport } from './mcpActions';
+import { BAD_PART, filePart, partArg } from './mcpFileParts';
 import { normaliseMonth } from './mcpQuick';
-import { randomToken } from './mcpStore';
 import type { Outcome, ReadValue, ToolCtx } from './mcpActionTools';
 import {
   EXPORT_LISTS, EXPORT_MAX_ROWS, addDays, buildBrief, cellValue, exportColumns, exportQuery, morePages, rowsOf,
@@ -147,7 +146,8 @@ async function exportTool(c: ToolCtx, args: Record<string, unknown>): Promise<Ou
   const to = YMD.test(String(args.to ?? '')) ? String(args.to) : undefined;
   const fields = Array.isArray(args.fields) ? (args.fields as unknown[]).map(String).filter(Boolean).slice(0, 60) : [];
   const target = `export ${name}`;
-  if (!c.env.MEDIA) return refuse('File storage is not set up on this system, so no download link can be made. Use the Export button on the list in the ERP.', 501, target);
+  const part = partArg(args.part);
+  if (part === null) return refuse(BAD_PART, 400, target, 'bad part');
 
   // As the person, up to EXPORT_MAX_ROWS rows. The first page says how many match; the rest are then read four at a
   // time. A list that gives no total is read page by page until a short page.
@@ -179,16 +179,19 @@ async function exportTool(c: ToolCtx, args: Record<string, unknown>): Promise<Ou
   const kept = rows.slice(0, EXPORT_MAX_ROWS);
   const cols = exportColumns(l, kept, fields);
   const bytes = await buildXlsx(l.title, cols.map(x => ({ header: x.header, money: x.money })), kept.map(r => cols.map(x => cellValue(r[x.key], x.money))));
-  const exp = Date.now() + EXPORT_TTL_MS;
-  const file = safeFileName(`${l.title} ${mytToday()}`);
-  const key = `${EXPORT_PREFIX}${mytToday()}/${randomToken(12)}/${file}.xlsx`;
-  await c.env.MEDIA.put(key, bytes, { httpMetadata: { contentType: XLSX_TYPE }, customMetadata: { userId: c.id.user.id, expiresAt: new Date(exp).toISOString() } });
-  return done({
-    url: `${c.origin}/api/mcp/export?${await signExport(c.env.SESSION_SECRET, key, exp)}`,
-    fileName: `${file}.xlsx`, rows: kept.length, ...(total !== null ? { totalMatching: total } : {}), truncated,
-    columns: cols.map(x => x.header), expiresAt: new Date(exp).toISOString(),
-    how: `An Excel file of ${l.title.toLowerCase()} as your account sees them, money in RM. The link works for 15 minutes; give it to the person.${truncated ? ` Only the first ${EXPORT_MAX_ROWS} rows are in it: narrow the filters for the rest.` : ''}`,
-  }, `${target}: ${kept.length} rows${truncated ? ' (truncated)' : ''}`, truncated ? 'truncated' : '');
+  const fp = await filePart({
+    bytes, fileName: `${l.title} ${mytToday()}.xlsx`, mimeType: XLSX_TYPE, uriKind: 'export', uriId: name, part,
+    callFor: k => `export_excel with the same arguments and part: ${k}`,
+  });
+  if (!fp.ok) return refuse(fp.message, fp.status, target, 'file part');
+  const body = {
+    ...fp.meta, rows: kept.length, ...(total !== null ? { totalMatching: total } : {}), truncated, columns: cols.map(x => x.header),
+    how: `The Excel file itself, attached to this reply: ${l.title.toLowerCase()} as your account sees them, money in RM.${truncated ? ` Only the first ${EXPORT_MAX_ROWS} rows are in it: narrow the filters for the rest.` : ''}`,
+  };
+  return {
+    result: { content: [{ type: 'text', text: JSON.stringify(body) }, fp.item] }, status: 200,
+    note: [fp.note, truncated ? 'truncated' : ''].filter(Boolean).join(' '), target: `${target}: ${kept.length} rows${truncated ? ' (truncated)' : ''}`,
+  };
 }
 
 /** One of the tools above, or null when `name` is not one of them. */
@@ -243,7 +246,7 @@ export const MORE_TOOLS = [
   },
   {
     name: 'export_excel', title: 'Export a list to Excel',
-    description: `An Excel (.xlsx) file of one ERP list as the person sees it, up to ${EXPORT_MAX_ROWS} rows, money in RM: a 15-minute download link, the row count, and "truncated" when there were more. Lists: ${Object.keys(EXPORT_LISTS).join(', ')}.`,
+    description: `An Excel (.xlsx) file of one ERP list as the person sees it, up to ${EXPORT_MAX_ROWS} rows, money in RM: the .xlsx file itself IN the reply (no download link), the row count, and "truncated" when there were more. A file over 10 MB comes in parts: call again with the same arguments and part = 2..N, then join the parts in order. Lists: ${Object.keys(EXPORT_LISTS).join(', ')}.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -253,6 +256,7 @@ export const MORE_TOOLS = [
         from: { type: 'string', description: 'YYYY-MM-DD (reservations: stays touching the range; tasks: task day).' },
         to: { type: 'string', description: 'YYYY-MM-DD.' },
         fields: { type: 'array', items: { type: 'string' }, description: 'Only these columns (row keys), in this order. Default: the list\'s usual columns.' },
+        part: { type: 'number', description: 'For a file over 10 MB: which part, 1..N (default 1). The reply says how many parts there are.' },
       },
       required: ['list'], additionalProperties: false,
     },
