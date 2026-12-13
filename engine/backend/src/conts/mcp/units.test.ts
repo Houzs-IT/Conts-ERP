@@ -118,14 +118,14 @@ describe("get_document lists files; get_file serves only a listed one", () => {
     expect(r.isError).toBe(false);
     expect(r.attached).toHaveLength(0);
     expect(fetched).toHaveLength(0);
-    const out = JSON.parse(r.text) as { page: string; files: unknown[]; pdf: { serverPdf: boolean; howTo: string } };
+    const out = JSON.parse(r.text) as { page: string; files: unknown[]; pdf: { serverPdf: boolean } };
     expect(out.page).toBe(`${PORTAL}/sales/orders?engine=%2Fscm%2Fsales-orders%2FSO-2612-011`);
     expect(out.files).toEqual([
       { fileId: "sales_order:SO-2612-011:att/f7", name: "customer quotation.jpg", mimeType: "image/jpeg", sizeKB: 2 },
       { fileId: "sales_order:SO-2612-011:att/f8", name: "fabric.jpg", on: "line 1 SOFA, from Quotation Q-1", mimeType: "image/jpeg", sizeKB: 1 },
     ]);
     expect(out.pdf.serverPdf).toBe(false);
-    expect(out.pdf.howTo).toContain("Print / PDF");
+    expect(JSON.stringify(out.pdf)).toContain("cannot return that PDF yet");
   });
 
   it("serves a listed image as the image itself, no link", async () => {

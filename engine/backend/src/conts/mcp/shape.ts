@@ -66,6 +66,26 @@ export function pickFields(v: unknown, fields: readonly string[]): unknown {
   return walk(v, 0);
 }
 
+/** The requested fields that appear nowhere in the reply (at any depth): named in the answer, never dropped silently
+ *  (live test item 13, 13 Dec 2026). */
+export function fieldsNotFound(v: unknown, fields: readonly string[]): string[] {
+  if (!fields.length) return [];
+  const seen = new Set<string>();
+  const walk = (x: unknown, depth: number): void => {
+    if (depth > 20 || !x || typeof x !== "object") return;
+    if (Array.isArray(x)) {
+      for (const y of x) walk(y, depth + 1);
+      return;
+    }
+    for (const [k, val] of Object.entries(x as Obj)) {
+      seen.add(k);
+      walk(val, depth + 1);
+    }
+  };
+  walk(v, 0);
+  return [...new Set(fields)].filter((f) => !seen.has(f));
+}
+
 const enc = encodeURIComponent;
 
 /** A record kind: its detail endpoint, its engine screen, and, for a transaction document, the prefix its

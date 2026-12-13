@@ -12,14 +12,22 @@
 // scm/routes/doc-attachments.ts), its lines' files included; a renovation project's are the roll-up of its documents'
 // files (routes/renovationDocumentFiles.ts); a service case's are its attachments; a product's its model photos.
 //
-// PDFs: the engine draws every trading document's PDF in the browser (the screen's Print / PDF button); no route makes
-// one on the server, so get_document answers with the screen's link for those and there is no get_pdf tool. Two
-// printouts ARE made by the server, as HTML: a service case (customer copy) and a renovation project's delivery and
-// completion note. They come back as that HTML file itself.
+// PDFs: the engine draws every trading document's PDF in the browser (the screen's Print / PDF button, jsPDF); no
+// route makes one on the server, and a second, server-side generator is ruled out (scm/lib/do-email.ts, 2026-07-17:
+// it would print Chinese names as '?'). So get_document and get_pdf say plainly that the connector cannot return that
+// PDF yet, and get_pdf returns the document's stored files as files instead; a link is never offered in place of the
+// PDF. Two printouts ARE made by the server, as HTML: a service case (customer copy) and a renovation project's
+// delivery and completion note. They come back as that HTML file itself.
+//
+// Opening by number (live test, 13 Dec 2026: TC-SO-2612-006, TC-PO-2612-068 and TC-SI-2612-001 would not open): the
+// record search only searches the kinds the person's saved Property OS levels open (./search-route.ts), and a kind
+// whose read failed came back as "Nothing numbered". Now a number the search does not settle is opened through the
+// document's own route, as the person, by the type in its number (SO, PO, SI, DO, GRN, PI); the route decides. A
+// refusal names its reason (no level for that area, the route's 403, a kind that could not be searched just now).
 //
 // Every file is in the reply itself, never a link, at most 10 MB a reply; a bigger one comes in parts (`part` 1..N,
 // ./file-parts.ts). Nothing is stored for it.
-import { filePart, partArg, type FileItem, type ImageItem, type ResourceItem } from "./file-parts";
+import { filePart, partArg, PART_MAX_BYTES, type FileItem, type ImageItem, type ResourceItem } from "./file-parts";
 import { arr, docTitle, fetchKind, obj, pickDateAmount, searchHits, str, typeWord, type SearchHit } from "./shape";
 
 export type { FileItem, ImageItem, ResourceItem };
@@ -215,6 +223,47 @@ export function productPhotoRefs(code: string, body: unknown): FileRef[] {
     .map((p, i) => ({ key: `photo/${str(p.id) || str(p.url)}`, name: `${code} photo ${i + 1}${p.is_primary ? " (main)" : ""}`, on: null, mimeType: null, size: null, path: str(p.url) }));
 }
 
+const MIME_BY_EXT: Record<string, string> = {
+  jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif", heic: "image/heic", heif: "image/heif",
+  pdf: "application/pdf", mp4: "video/mp4", mov: "video/quicktime", webm: "video/webm", html: "text/html", txt: "text/plain", csv: "text/csv",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", xls: "application/vnd.ms-excel",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", doc: "application/msword",
+};
+/** A file's type from its name's extension, or null. */
+export function mimeFromName(name: string): string | null {
+  const ext = /\.([a-z0-9]{1,5})$/i.exec(name.trim())?.[1]?.toLowerCase();
+  return ext && Object.prototype.hasOwnProperty.call(MIME_BY_EXT, ext) ? MIME_BY_EXT[ext] : null;
+}
+
+/** At most this many files a list asks their route about; the rest keep what their row had. */
+export const FACTS_MAX = 40;
+
+/**
+ * Live test item 13: a file list must not give a type or size as null. Rows that stored none (a service case's
+ * attachments, a product's photos, a proof-of-delivery photo stored as size 0) are asked of the file's own route, as
+ * the person: its content type and its size (content-range total, else content-length, else the bytes read). A type
+ * still unknown comes from the name's extension.
+ */
+export async function fillFileFacts(deps: GetDocumentDeps, refs: FileRef[]): Promise<FileRef[]> {
+  const unknown = (r: FileRef) => !r.inline && r.path && (!r.mimeType || r.size == null || r.size <= 0);
+  const ask = refs.filter(unknown).slice(0, FACTS_MAX);
+  const facts = new Map<FileRef, { contentType: string; size: number | null }>();
+  if (deps.fileFacts) {
+    const fileFacts = deps.fileFacts;
+    await Promise.all(ask.map(async (r) => {
+      const f = await fileFacts(r.path).catch(() => null);
+      if (f && f.status >= 200 && f.status < 300) facts.set(r, f);
+    }));
+  }
+  return refs.map((r) => {
+    const f = facts.get(r);
+    const ct = f ? f.contentType.split(";")[0].trim().toLowerCase() : "";
+    const mimeType = r.mimeType || (ct && ct !== "application/octet-stream" ? ct : null) || mimeFromName(r.name) || (ct || null);
+    const size = r.size != null && r.size > 0 ? r.size : f?.size ?? null;
+    return { ...r, mimeType, size };
+  });
+}
+
 export type DocRead = { ok: true; status: number; value: unknown } | { ok: false; status: number; message: string; note: string };
 
 /** Everything get_document / get_file read, each as the signed-in person (routes.ts binds them). */
@@ -228,6 +277,9 @@ export type GetDocumentDeps = {
   /** A server-printed HTML page, read as the person; its bytes only on HTTP 200. */
   printout(path: string): Promise<FetchedFile>;
   fetchFile(path: string): Promise<FetchedFile>;
+  /** A file's type and size from its own route (the first byte only where the route answers ranges); for a list
+   *  entry whose row stored none. Optional: without it the list keeps what the row had. */
+  fileFacts?(path: string): Promise<{ status: number; contentType: string; size: number | null }>;
 };
 
 export type GetDocumentReply = { text: string; isError: boolean; status: number; note: string; target: string; attached: FileItem[] };
@@ -321,7 +373,7 @@ type PrintoutPart = { value: unknown; note: string; attached: FileItem[] };
 async function printoutPart(deps: GetDocumentDeps, kind: string, id: string, page: string, part: number, number: string): Promise<PrintoutPart> {
   const p = printoutOf(kind);
   if (!p) {
-    return { value: { serverPdf: false, page, howTo: "Dream Crafter ERP draws this PDF on its screen: open the page and press Print / PDF. The record's files are listed below." }, note: "pdf: browser only", attached: [] };
+    return { value: { serverPdf: false, returned: false, why: BROWSER_PDF_NOTE, files: "get_pdf {number} sends this document's stored files themselves; the list is below." }, note: "pdf: browser only", attached: [] };
   }
   const r = await deps.printout(p.path(id));
   if (r.status !== 200 || !r.contentType.includes("text/html")) {
@@ -330,6 +382,89 @@ async function printoutPart(deps: GetDocumentDeps, kind: string, id: string, pag
   const sent = await filePart({ bytes: r.body, fileName: `${kind}-${id}-printout.html`, mimeType: "text/html", uriKind: kind, uriId: id, part, callFor: (k) => `get_document {number: "${number}", part: ${k}}` });
   if (!sent.ok) return { value: sent.message, note: "printout refused", attached: [] };
   return { value: { ...sent.meta, page, howTo: `The attached file is Dream Crafter ERP's own ${p.title} (HTML). Open it, then print or save as PDF.` }, note: sent.note, attached: [sent.item] };
+}
+
+/** The document types the engine mints numbers for: `[company prefix-]TYPE-YYMM-NNN` (scm/lib/companyScope.ts
+ *  companyDocPrefix; Conts mints under TC-), a PO revision suffixed `_R<n>`. Each opens through its own detail route:
+ *  a sales order and a purchase order by the number itself, the others by their list's search (`q`) to find the id. */
+const NUMBER_TYPES: Record<string, { kind: string; area: string; list?: { path: string; numberKey: string } }> = {
+  SO: { kind: "sales_order", area: "Sales" },
+  PO: { kind: "purchase_order", area: "Purchasing" },
+  SI: { kind: "sales_invoice", area: "Invoices", list: { path: "/api/scm/sales-invoices", numberKey: "invoice_number" } },
+  DO: { kind: "delivery_order", area: "Sales", list: { path: "/api/scm/delivery-orders-mfg", numberKey: "do_number" } },
+  GRN: { kind: "grn", area: "Purchasing", list: { path: "/api/scm/grns", numberKey: "grn_number" } },
+  PI: { kind: "purchase_invoice", area: "Invoices", list: { path: "/api/scm/purchase-invoices", numberKey: "invoice_number" } },
+};
+const NUMBER_RE = /^(?:[A-Z0-9]{1,6}-)?(SO|PO|SI|DO|GRN|PI)-\d{4}-\d{3,5}(?:_R\d{1,3})?$/;
+
+/** The type a document number names, or null: "TC-PO-2612-068" -> purchase order, base number "TC-PO-2612-068". */
+export function numberType(number: string): { type: string; kind: string; area: string; base: string } | null {
+  const n = number.replace(/\s+/g, "").toUpperCase();
+  const m = NUMBER_RE.exec(n);
+  if (!m) return null;
+  const t = NUMBER_TYPES[m[1]];
+  return { type: m[1], kind: t.kind, area: t.area, base: n.replace(/_R\d{1,3}$/, "") };
+}
+
+/** Why the record search did not look at a kind (./search-route.ts notSearched), by kind. */
+function notSearchedOf(body: unknown): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const x of arr(obj(body).notSearched).map(obj)) if (str(x.kind)) out.set(str(x.kind), str(x.reason));
+  const degraded = arr(obj(body).degraded).map(str).filter(Boolean);
+  for (const k of degraded) if (!out.has(k)) out.set(k, "it could not be searched just now (try again in a moment)");
+  return out;
+}
+
+const idOf = (detail: unknown): string => {
+  const top = obj(detail);
+  return str(top.id) || str(header(detail).id);
+};
+
+type Located = { kind: string; id: string } | { refused: { message: string; status: number; note: string } } | null;
+
+/** Opens a number the search did not settle, through the document's own route as the person. */
+async function locateByNumber(deps: GetDocumentDeps, number: string, why: Map<string, string>): Promise<Located> {
+  const t = numberType(number);
+  if (!t) return null;
+  const spec = NUMBER_TYPES[t.type];
+  const reason = why.get(t.kind);
+  const refusedFor = (status: number, message: string, note: string) =>
+    ({ refused: { message: reason ? `${message} (${typeWord(t.kind)} search: ${reason}.)` : message, status, note } });
+  if (!spec.list) {
+    const r = await deps.read(fetchKind(t.kind)!.api(t.base));
+    if (r.ok) return { kind: t.kind, id: t.kind === "purchase_order" ? idOf(r.value) || t.base : t.base };
+    if (r.status === 401 || r.status === 403) return refusedFor(r.status, `Not available to your role: you do not have permission for ${typeWord(t.kind).toLowerCase()}s (${t.area}) in Dream Crafter ERP.`, "no permission");
+    return null;
+  }
+  const list = await deps.read(spec.list.path, { q: t.base, page: 1, pageSize: 20 });
+  if (!list.ok) {
+    if (list.status === 401 || list.status === 403) return refusedFor(list.status, `Not available to your role: you do not have permission for ${typeWord(t.kind).toLowerCase()}s (${t.area}) in Dream Crafter ERP.`, "no permission");
+    return null;
+  }
+  const row = rowsOf(list.value).find((x) => norm(str(x[spec.list!.numberKey])) === norm(t.base));
+  return row && str(row.id) ? { kind: t.kind, id: str(row.id) } : null;
+}
+
+/** One record by its number: the record search first (exact match only), then the document's own route. */
+async function findRecord(deps: GetDocumentDeps, number: string): Promise<{ kind: string; id: string; via: string } | { fail: { message: string; status: number; note: string } }> {
+  const found = await deps.read("/api/record-search", { q: number, limit: 51 });
+  const why = found.ok ? notSearchedOf(found.value) : new Map<string, string>();
+  const { hit, candidates } = found.ok ? pickDocumentHit(found.value, number) : { hit: null, candidates: [] as string[] };
+  if (hit) return { kind: hit.kind, id: hit.id, via: "search" };
+  const direct = await locateByNumber(deps, number, why);
+  if (direct && "refused" in direct) return { fail: direct.refused };
+  if (direct) return { ...direct, via: "number" };
+  if (!found.ok) return { fail: { message: found.message, status: found.status, note: found.note } };
+  const t = numberType(number);
+  const reason = t ? why.get(t.kind) : undefined;
+  if (t && reason) {
+    return { fail: { message: `${number} could not be looked for: ${typeWord(t.kind).toLowerCase()}s were not searched because ${reason}.`, status: 403, note: "kind not searched" } };
+  }
+  const closed = [...why.entries()].map(([k, r]) => `${typeWord(k).toLowerCase()}s (${r})`);
+  const msg = candidates.length
+    ? `Nothing is numbered or named exactly "${number}". Close matches: ${candidates.join("; ")}.`
+    : `Nothing numbered "${number}" that you can open.`;
+  return { fail: { message: closed.length ? `${msg} Not searched: ${closed.slice(0, 8).join("; ")}.` : msg, status: 404, note: "not found" } };
 }
 
 /**
@@ -343,31 +478,102 @@ export async function runGetDocument(deps: GetDocumentDeps, number: string, with
   if (!number) return fail("Give a document number or a code, e.g. SO-2612-011.", 400, "");
   const part = partArg(partIn);
   if (part === null) return fail("part is a whole number from 1.", 400, "bad part");
-  const found = await deps.read("/api/record-search", { q: number, limit: 51 });
-  if (!found.ok) return fail(found.message, found.status, found.note);
-  const { hit, candidates } = pickDocumentHit(found.value, number);
-  if (!hit) {
-    return fail(candidates.length ? `Nothing is numbered or named exactly "${number}". Close matches: ${candidates.join("; ")}.` : `Nothing numbered "${number}" that you can open.`, 404, "not found");
-  }
-  const opened = await openRecord(deps, hit.kind, hit.id);
+  const rec = await findRecord(deps, number);
+  if ("fail" in rec) return fail(rec.fail.message, rec.fail.status, rec.fail.note);
+  const opened = await openRecord(deps, rec.kind, rec.id);
   if ("refused" in opened) return fail(opened.refused.message, opened.refused.status, opened.refused.note);
   const out: Obj = { ...opened.out, page: opened.page };
-  const notes: string[] = [];
+  const notes: string[] = rec.via === "number" ? ["opened by number"] : [];
   const attached: FileItem[] = [];
   if (opened.printable) {
-    const p = await printoutPart(deps, hit.kind, hit.id, opened.page, part, number);
+    const p = await printoutPart(deps, rec.kind, rec.id, opened.page, part, number);
     out.pdf = p.value;
     attached.push(...p.attached);
     if (p.note) notes.push(p.note);
   }
   if (withFiles) {
-    const { refs, error } = await opened.refs();
-    out.files = refs.map((f) => ({ fileId: fileIdOf(hit.kind, hit.id, f.key), name: f.name, ...(f.on ? { on: f.on } : {}), mimeType: f.mimeType, sizeKB: f.size == null ? null : Math.max(1, Math.round(f.size / 1024)) }));
-    if (error) out.filesError = error;
+    const listed = await opened.refs();
+    const refs = await fillFileFacts(deps, listed.refs);
+    out.files = refs.map((f) => fileEntry(rec.kind, rec.id, f));
+    if (listed.error) out.filesError = listed.error;
     if (refs.length) out.filesHowTo = "Call get_file {id: fileId} for the file the person wants; it comes back as the image or the file itself. A file over 10 MB comes in parts: get_file {id, part: 2} and so on.";
     notes.push(`files listed ${refs.length}`);
   }
-  return { text: JSON.stringify(out).slice(0, MAX_TEXT_CHARS), isError: false, status: 200, note: notes.filter(Boolean).join(" "), target: `${target} -> ${hit.kind}:${hit.id}`.slice(0, 200), attached };
+  return { text: JSON.stringify(out).slice(0, MAX_TEXT_CHARS), isError: false, status: 200, note: notes.filter(Boolean).join(" "), target: `${target} -> ${rec.kind}:${rec.id}`.slice(0, 200), attached };
+}
+
+/** One file as a list shows it: never a null type; a size the route could not tell is said, not left null silently. */
+function fileEntry(kind: string, id: string, f: FileRef): Obj {
+  return {
+    fileId: fileIdOf(kind, id, f.key),
+    name: f.name,
+    ...(f.on ? { on: f.on } : {}),
+    mimeType: f.mimeType ?? "application/octet-stream",
+    ...(f.size != null && f.size > 0 ? { sizeKB: Math.max(1, Math.round(f.size / 1024)) } : { sizeKB: null, sizeNote: "its route did not say its size" }),
+  };
+}
+
+/** The PDF of a document: what the screen draws cannot be returned yet; the stored files come as files. */
+export const BROWSER_PDF_NOTE =
+  "Dream Crafter ERP draws this document's PDF in the browser (the page's Print / PDF button), and the AI connector cannot return that PDF yet.";
+
+/**
+ * get_pdf: a document's PDF by its number. A server printout (service case, project delivery note) comes back as the
+ * file itself. Every other document's PDF is drawn in the browser, so the reply says plainly that it cannot be returned
+ * yet and sends the document's stored files themselves (PDFs first) within one 10 MB reply; the rest are listed by
+ * fileId. A link is never given in place of the PDF.
+ */
+export async function runGetPdf(deps: GetDocumentDeps, number: string, partIn: unknown): Promise<GetDocumentReply> {
+  const target = `pdf:${number}`.slice(0, 200);
+  const fail = (msg: string, status: number, note: string): GetDocumentReply => ({ text: msg, isError: true, status, note, target, attached: [] });
+  if (!number) return fail("Give a document number, e.g. SO-2612-011.", 400, "");
+  const part = partArg(partIn);
+  if (part === null) return fail("part is a whole number from 1.", 400, "bad part");
+  const rec = await findRecord(deps, number);
+  if ("fail" in rec) return fail(rec.fail.message, rec.fail.status, rec.fail.note);
+  const opened = await openRecord(deps, rec.kind, rec.id);
+  if ("refused" in opened) return fail(opened.refused.message, opened.refused.status, opened.refused.note);
+  const doc = str(opened.out.document) || str(opened.out.record) || number;
+  if (printoutOf(rec.kind)) {
+    const p = await printoutPart(deps, rec.kind, rec.id, opened.page, part, number);
+    return { text: JSON.stringify({ document: doc, printout: p.value }), isError: p.attached.length === 0, status: p.attached.length ? 200 : 502, note: p.note, target, attached: p.attached };
+  }
+  const listed = await opened.refs();
+  const refs = (await fillFileFacts(deps, listed.refs)).sort((a, b) => Number(b.mimeType === "application/pdf") - Number(a.mimeType === "application/pdf"));
+  const attached: FileItem[] = [];
+  const sent: Obj[] = [];
+  const notSent: Obj[] = [];
+  let budget = PART_MAX_BYTES;
+  for (const f of refs) {
+    const known = f.size != null && f.size > 0 ? f.size : null;
+    if (known !== null && known > budget) {
+      notSent.push({ ...fileEntry(rec.kind, rec.id, f), why: "over this reply's 10 MB: get_file {id: fileId}" });
+      continue;
+    }
+    const got = f.inline ?? (await deps.fetchFile(f.path));
+    if (got.status !== 200 || got.body.byteLength > budget) {
+      notSent.push({ ...fileEntry(rec.kind, rec.id, f), why: got.status !== 200 ? `could not be read (HTTP ${got.status})` : "over this reply's 10 MB: get_file {id: fileId}" });
+      continue;
+    }
+    const mime = (got.contentType.split(";")[0] || f.mimeType || "application/octet-stream").trim().toLowerCase();
+    const one = await filePart({ bytes: got.body, fileName: f.inline ? `${f.name}.${mime.split("/")[1] ?? "bin"}` : f.name, mimeType: mime, uriKind: rec.kind, uriId: rec.id, part: 1, callFor: () => `get_file {id: "${fileIdOf(rec.kind, rec.id, f.key)}"}` });
+    if (!one.ok) {
+      notSent.push({ ...fileEntry(rec.kind, rec.id, f), why: one.message });
+      continue;
+    }
+    budget -= got.body.byteLength;
+    attached.push(one.item);
+    sent.push({ name: f.name, mimeType: mime, sizeKB: Math.max(1, Math.round(got.body.byteLength / 1024)) });
+  }
+  const out: Obj = {
+    document: doc,
+    pdf: { returned: false, why: BROWSER_PDF_NOTE },
+    storedFilesAttached: sent,
+    ...(notSent.length ? { storedFilesNotAttached: notSent } : {}),
+    ...(refs.length ? {} : { storedFiles: "This document has no stored files." }),
+    ...(listed.error ? { filesError: listed.error } : {}),
+  };
+  return { text: JSON.stringify(out).slice(0, MAX_TEXT_CHARS), isError: false, status: 200, note: `pdf: browser only; files attached ${attached.length}`, target: `${target} -> ${rec.kind}:${rec.id}`.slice(0, 200), attached };
 }
 
 /**

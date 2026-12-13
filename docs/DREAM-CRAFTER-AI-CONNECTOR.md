@@ -78,6 +78,7 @@ minute and 3,000 a day per person.
 | `get_file` | One listed file, by its `fileId`. The record is re-opened as the person first, and only a file that is still on its list is served. |
 | `list_modules`, `list_endpoints`, `erp_get` | Any readable GET endpoint, optionally with `fields` and `all_pages`. |
 | `how_to`, `where_is`, `explain_screen`, `show_me` | Help over the engine's own screens. |
+| `get_pdf` | A document's PDF by its number (see Live-test fixes). |
 | `list_write_actions`, `propose_change`, `confirm_action`, `cancel_action` and the quick actions | Changes, confirm first (above). |
 
 **There is no `get_pdf` tool.** The engine renders no PDF on the server: quotation, order and invoice PDFs are
@@ -88,6 +89,23 @@ drawn in the browser with jsPDF. The only server printouts are HTML:
 
 `get_document` attaches these as `text/html` files. For every other record it returns the page link and the
 files, and says that the PDF is drawn on the page.
+
+## Live-test fixes (13 Dec 2026)
+
+- **Every document opens by its number.** `get_document` and `get_pdf` first take an exact match from the record
+  search. A number the search does not settle (`[company prefix-]SO|PO|SI|DO|GRN|PI-YYMM-NNN`, a PO's `_R<n>` too)
+  is opened through the document's own route, as the person: a sales or purchase order by the number, the others by
+  their list's search. The search only looks at the kinds the person's saved Property OS levels open
+  (`search-route.ts`); it now returns `notSearched` with the reason, and a refusal says it (for example "your role has
+  no access level for Purchasing in Property OS's Permissions chart") instead of "Nothing numbered".
+- **PDFs.** The engine draws document PDFs in the browser (jsPDF) and there is no server generator (ruled out in
+  `scm/lib/do-email.ts`). `get_pdf {number}` says plainly that the connector cannot return that PDF yet and sends the
+  document's stored files themselves (PDFs first, up to 10 MB; the rest listed for `get_file`). A service case's
+  printout and a project's delivery and completion note still come back as the file itself.
+- **File lists** never give a type as null: a row that stored no type or size (service case attachments, product
+  photos, proof-of-delivery photos stored as size 0) is asked of the file's own route (first byte only), and a type
+  still unknown comes from the file name.
+- **`erp_get` fields** that appear nowhere in the reply are named in the answer, never dropped silently.
 
 ## Write actions (13 Dec 2026)
 

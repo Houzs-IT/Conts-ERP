@@ -36,11 +36,11 @@ import { hasAnyAccess, parseContsAccess } from "../access";
 import { prepareAccount } from "../sso";
 import { classifyPath, moduleCatalog, readablePaths, redactMoney, redactSecrets, type RouteInfo } from "./access";
 import { ALL_PAGES_MAX_ROWS, joinedReply, pagingOf, readAllPages } from "./all-pages";
-import { MAX_TEXT_CHARS, runGetDocument, runGetFile, type FetchedFile, type FileItem, type GetDocumentDeps } from "./documents";
+import { MAX_TEXT_CHARS, runGetDocument, runGetFile, runGetPdf, type FetchedFile, type FileItem, type GetDocumentDeps } from "./documents";
 import { MCP_INNER_HEADER, mcpInnerSecret, recallVerified, rememberVerified } from "./inner";
 import { RATE_LIMITED_NOTE, rateLimitRefusal } from "./ratelimit";
 import { recheckWithPropertyOs, verifyConsent } from "./propertyOs";
-import { docTitle, fetchKind, parseFetchId, pickFields, portalLink, searchResults } from "./shape";
+import { docTitle, fetchKind, fieldsNotFound, parseFetchId, pickFields, portalLink, searchResults } from "./shape";
 import { callWriteTool, isWriteTool, writeToolDefs } from "./write/tools";
 import { entryById, switchesFor, switchRefusal } from "./write/flow";
 import { MCP_PERMIT_HEADER } from "./write/permit";
@@ -294,9 +294,9 @@ function callerOf(c: Context<HonoEnv>): InnerCaller {
 }
 
 /** One GET into the engine as the token's person. The only way a tool reaches engine data. */
-export function innerGet(k: InnerCaller, token: string, pathWithQuery: string): Promise<Response> {
+export function innerGet(k: InnerCaller, token: string, pathWithQuery: string, extra: Record<string, string> = {}): Promise<Response> {
   if (!appRef) throw new Error("MCP app not initialised");
-  const headers: Record<string, string> = { authorization: `Bearer ${token}`, [MCP_INNER_HEADER]: mcpInnerSecret(), accept: "application/json" };
+  const headers: Record<string, string> = { ...extra, authorization: `Bearer ${token}`, [MCP_INNER_HEADER]: mcpInnerSecret(), accept: "application/json" };
   return Promise.resolve(appRef.fetch(new Request(k.origin + pathWithQuery, { method: "GET", headers }), k.env, k.ctx));
 }
 
@@ -367,7 +367,7 @@ Everything is limited to what this person may see and do in Dream Crafter ERP: t
 - HELP: how_to {question} for steps with links, where_is {thing} for where a screen is, explain_screen {path or visible_text} for a screen the person is on (read the address bar or the engine= value of a screenshot), show_me for the button to press.
 - One record by number or name: search {query}, then fetch {id} for the full record.
 - When a person asks for a document by number ("send me SO-2612-011"), a project's files, a product's photos or a service case's photos, call get_document {number}: it returns the key data, the page link, the LIST of the record's files, and for a service case or a renovation project the server's printout itself. For a file the person wants (a signed quotation, a site photo, a supplier invoice scan), call get_file {id: fileId}; fetch only the files they ask for.
-- PDFs: Dream Crafter ERP draws its quotation, order, invoice and other document PDFs on the page (Print / PDF). The server makes no PDF, so for those get_document gives the page link and the files; say so plainly.
+- PDFs: Dream Crafter ERP draws its quotation, order, invoice and other document PDFs in the browser (Print / PDF), and the connector cannot return those PDFs yet. When a PDF is asked for, call get_pdf {number}: say plainly that the PDF cannot be returned yet, and pass on the stored files it sends. Never offer a link in place of the PDF.
 - FILES: every printout and file comes back as the file itself in the reply, never as a link. A file over 10 MB comes in parts: the reply says parts N and the call for the next part (part: 2, 3 ...); a PDF is cut into whole PDFs by pages, anything else into pieces to join in order.
 - Lists and reports: list_modules, then list_endpoints {prefix}, then erp_get {path, query}. Pass "fields" (only the keys you need) and query parameters (dates YYYY-MM-DD, search, status, page/limit or offset/limit). To read a whole list in one call set all_pages (up to ${ALL_PAGES_MAX_ROWS} rows); the reply says where to continue.
 Money in Dream Crafter ERP is integer sen (RM x 100) unless a field says RM. Dates are Malaysia time.
@@ -424,6 +424,22 @@ export const MCP_TOOLS = [
     },
     annotations: readOnly,
   },
+  {
+    name: "get_pdf",
+    title: "A document's PDF by its number",
+    description:
+      "The PDF of one document by its number (sales order, purchase order, invoice, delivery order, goods received note...). A service case's printout or a project's delivery and completion note comes back as the file itself. Every other document's PDF is drawn by the Dream Crafter ERP page in the browser and the connector cannot return it yet: the reply says so plainly and sends the document's stored files themselves (PDFs first, up to 10 MB; the rest listed for get_file). Never a link in place of the PDF.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        number: { type: "string", description: "The document number, e.g. TC-SO-2612-006" },
+        part: { type: "integer", minimum: 1, description: "Which part of a printout over 10 MB (default 1)." },
+      },
+      required: ["number"],
+      additionalProperties: false,
+    },
+    annotations: readOnly,
+  },
   { name: "list_modules", title: "List modules", description: "The parts of Dream Crafter ERP (API path prefixes) with how many read endpoints each has. Then list_endpoints for one of them.", inputSchema: { type: "object", properties: {}, additionalProperties: false }, annotations: readOnly },
   {
     name: "list_endpoints",
@@ -461,6 +477,8 @@ async function searchTool(k: InnerCaller, token: string, portal: string, query: 
   const degraded = (r.value as { degraded?: unknown }).degraded;
   const out: Record<string, unknown> = { results: searchResults(r.value, (p) => portalLink(portal, p), portal, 20) };
   if (Array.isArray(degraded) && degraded.length) out.couldNotSearch = degraded;
+  const notSearched = (r.value as { notSearched?: unknown }).notSearched;
+  if (Array.isArray(notSearched) && notSearched.length) out.notSearched = notSearched;
   return { result: text(JSON.stringify(out)), status: 200, note: "", target };
 }
 
@@ -496,6 +514,8 @@ export async function readEndpoint(k: InnerCaller, token: string, rawPath: strin
     cut = true;
   }
   const notes: string[] = [];
+  const missing = fieldsNotFound(r.value, fields).filter((f) => !r.removed.includes(f));
+  if (missing.length) notes.push(`Fields not found in this reply: ${missing.join(", ")}. Read it once without "fields" to see the names it has.`);
   if (r.removed.length) notes.push(`Fields removed (credentials, or cost your role does not see): ${r.removed.join(", ")}.`);
   if (cut) notes.push(`Reply cut at ${MAX_TEXT_CHARS} characters. Pass "fields" and narrow it with query parameters (dates, page/limit, search).`);
   return { result: text((notes.length ? notes.join(" ") + "\n" : "") + out), status: r.status, note: "", target: r.target };
@@ -533,7 +553,9 @@ export async function readAllPagesEndpoint(k: InnerCaller, token: string, rawPat
     keep = lo;
     out = render(keep);
   }
-  const note = removed.size ? `Fields removed (credentials, or cost your role does not see): ${[...removed].join(", ")}.\n` : "";
+  const missing = fieldsNotFound(r.rows, fields).filter((f) => !removed.has(f));
+  const note = (missing.length ? `Fields not found in these rows: ${missing.join(", ")}. Read one page without "fields" to see the names they have.\n` : "")
+    + (removed.size ? `Fields removed (credentials, or cost your role does not see): ${[...removed].join(", ")}.\n` : "");
   return { result: text(note + out), status: 200, note: `all_pages: ${r.pagesRead} pages, ${r.rows.length} rows`, target: `${target} [all_pages]` };
 }
 
@@ -552,6 +574,25 @@ async function readFileAs(k: InnerCaller, token: string, path: string): Promise<
   return { status: res.status, contentType: res.headers.get("content-type") ?? "", body: res.ok ? new Uint8Array(await res.arrayBuffer()) : new Uint8Array() };
 }
 
+/** A file's type and size from its own route, as the person: the first byte only (a route that answers ranges gives
+ *  the total in content-range), else content-length, else the bytes it sent. */
+export async function fileFactsAs(k: InnerCaller, token: string, path: string): Promise<{ status: number; contentType: string; size: number | null }> {
+  if (!classifyPath(path).ok) return { status: 400, contentType: "", size: null };
+  const res = await innerGet(k, token, path, { range: "bytes=0-0" });
+  const contentType = res.headers.get("content-type") ?? "";
+  const total = /\/(\d+)\s*$/.exec(res.headers.get("content-range") ?? "")?.[1];
+  if (total) {
+    await res.body?.cancel();
+    return { status: res.status === 206 ? 200 : res.status, contentType, size: Number(total) };
+  }
+  const len = Number(res.headers.get("content-length") ?? "");
+  if (res.ok && Number.isFinite(len) && len > 0) {
+    await res.body?.cancel();
+    return { status: res.status, contentType, size: len };
+  }
+  return { status: res.status, contentType, size: res.ok ? (await res.arrayBuffer()).byteLength : null };
+}
+
 function documentDeps(k: InnerCaller, token: string, portal: string): GetDocumentDeps {
   return {
     link: (page) => portalLink(portal, page),
@@ -567,6 +608,7 @@ function documentDeps(k: InnerCaller, token: string, portal: string): GetDocumen
     },
     printout: (path) => readFileAs(k, token, path),
     fetchFile: (path) => readFileAs(k, token, path),
+    fileFacts: (path) => fileFactsAs(k, token, path),
   };
 }
 
@@ -627,10 +669,11 @@ export async function callTool(k: InnerCaller, id: McpIdentity, token: string, n
       ({ result, status, note, target } = await searchTool(k, token, portal, String(args.query ?? args.q ?? "").trim()));
     } else if (name === "fetch") {
       ({ result, status, note, target } = await fetchTool(k, token, portal, args.id));
-    } else if (name === "get_document" || name === "get_file") {
-      const ref = String((name === "get_document" ? args.number : args.id) ?? "").trim();
+    } else if (name === "get_document" || name === "get_file" || name === "get_pdf") {
+      const ref = String((name === "get_file" ? args.id : args.number) ?? "").trim();
       const deps = documentDeps(k, token, portal);
-      const r = name === "get_document" ? await runGetDocument(deps, ref, args.attachments !== false, args.part) : await runGetFile(deps, ref, args.part);
+      const r = name === "get_document" ? await runGetDocument(deps, ref, args.attachments !== false, args.part)
+        : name === "get_pdf" ? await runGetPdf(deps, ref, args.part) : await runGetFile(deps, ref, args.part);
       result = text(r.text, r.isError);
       ({ status, note, target } = r);
       attached = r.attached;
