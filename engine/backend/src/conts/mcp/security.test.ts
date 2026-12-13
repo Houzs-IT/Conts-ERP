@@ -1,7 +1,7 @@
 // Security review fixes (owner, 13 Dec 2026): 1 percent-encoded paths, 2 batches / rate limit / access on every call,
 // 3 cost in files and printouts, 12 OAuth client registration, 13 quoted record data and generic server errors.
 // Synthetic data only (ZZTEST).
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { classifyPath } from "./access";
 import { forgetRechecks, RECHECK_TTL_MS, stillAllowedWith } from "./access-recheck";
 import { COST_WITHHELD, fileWithheld, numberType, printoutWithheld, runGetDocument, runGetFile, runGetPdf, type DocRead, type FetchedFile, type FileRef, type GetDocumentDeps } from "./documents";
@@ -449,7 +449,8 @@ describe("re-review of c86e7181", () => {
           run: async () => {
             if (failWrite) throw new Error("ZZTEST db down");
             const [printedAt, key] = [String(v[6]), String(v[9])];
-            if (!row || row.printed_at <= printedAt) row = { r2_key: key, printed_at: printedAt };
+            // The migration's conflict rule: the row moves only to a strictly later key.
+            if (!row || row.r2_key < key) row = { r2_key: key, printed_at: printedAt };
           },
           first: async <T,>() => (sql.startsWith("SELECT") ? (row as T | null) : null),
         }),
@@ -468,5 +469,23 @@ describe("re-review of c86e7181", () => {
     await putCopy(bucket, db, meta("2026-12-13T09:30:00.000Z"), new Uint8Array(4));
     expect([...objects.keys()]).toEqual([k3]);
     expect(row!.r2_key).toBe(k3);
+
+    // Re-review of a76a41b1: two uploads in the same millisecond. Upload B's object is already written but its row
+    // write is still on its way while A finishes; whichever random part B drew, the row never points at a deleted object.
+    const T = "2026-12-13T11:00:00.000Z";
+    const prefix = "doc-pdfs/sales_order/TC-SO-2612-006/";
+    for (const [mineRand, otherRand] of [["bbbbbbbb", "aaaaaaaa"], ["bbbbbbbb", "cccccccc"]]) {
+      const spy = vi.spyOn(crypto, "randomUUID");
+      const otherKey = `${prefix}20261213110000000-${otherRand}.pdf`;
+      objects.set(otherKey, new Uint8Array(4)); // B wrote its object
+      spy.mockReturnValueOnce(`${mineRand}-0000-4000-8000-000000000000`);
+      const a = await putCopy(bucket, db, meta(T), new Uint8Array(4)); // A runs start to finish
+      spy.mockReturnValueOnce(`${otherRand}-0000-4000-8000-000000000000`);
+      await putCopy(bucket, db, meta(T), new Uint8Array(4)); // B's row write lands
+      spy.mockRestore();
+      expect(objects.has(row!.r2_key), `${mineRand} vs ${otherRand}`).toBe(true);
+      expect([...objects.keys()], `${mineRand} vs ${otherRand}`).toEqual([row!.r2_key]);
+      expect(row!.r2_key).toBe(otherRand > mineRand ? otherKey : a);
+    }
   });
 });

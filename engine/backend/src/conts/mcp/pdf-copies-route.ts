@@ -27,13 +27,14 @@ import { MCP_TOKEN_PREFIX } from "./store";
 type HonoEnv = { Bindings: Env; Variables: { user: AuthUser; companyId?: number; allowedCompanyIds?: number[] } };
 const app = new Hono<HonoEnv>();
 
-/** `doc-pdfs/<kind>/<number>/<printed at, digits>-<random>.pdf`: the time part sorts, the random part keeps two
- *  uploads in the same millisecond apart. */
+/** `doc-pdfs/<kind>/<number>/<printed at, 17 digits>-<8 hex>.pdf`. The key itself is the order of copies: time
+ *  first, then the random part, so two uploads in the same millisecond still have a strict order (re-review of
+ *  a76a41b1). After the shared prefix the keys differ only in digits and lowercase hex, which sort the same in
+ *  JavaScript and under any database collation. */
 const stampOf = (printedAt: string): string => printedAt.replace(/[^0-9]/g, "").padEnd(17, "0").slice(0, 17);
 const prefixOf = (m: Pick<PdfCopyMeta, "docKind" | "docNumber">): string => `doc-pdfs/${m.docKind}/${m.docNumber}/`;
 const newKey = (m: Pick<PdfCopyMeta, "docKind" | "docNumber" | "printedAt">): string =>
   `${prefixOf(m)}${stampOf(m.printedAt)}-${crypto.randomUUID().slice(0, 8)}.pdf`;
-const stampOfKey = (key: string): string => key.slice(key.lastIndexOf("/") + 1, key.lastIndexOf("/") + 18);
 
 export type CopyBucket = {
   put(key: string, bytes: Uint8Array, opts?: unknown): Promise<unknown>;
@@ -44,10 +45,11 @@ export type CopyDb = { prepare(sql: string): { bind(...v: unknown[]): { run(): P
 
 /**
  * Keeps one copy, safe against a failed write and against two uploads at once (re-review of c86e7181): the object is
- * written under its own key first; the row moves to it only if this copy is not older than the one already kept; a
- * failed row write deletes the object just written; then whoever's key the row holds is the latest, so a copy that
- * lost deletes its own object, and the winner deletes every OLDER object of that document (never a newer one, which
- * may belong to an upload whose row write is still on its way). Deletes are best effort.
+ * written under its own key first; the row moves to it only if its key is strictly later than the kept one (time, then
+ * the random part: never a tie); a failed row write deletes the object just written; then whoever's key the row holds
+ * is the latest, so a copy that lost deletes its own object, and the winner deletes every object with an EARLIER key
+ * (never a later one, which may belong to an upload whose row write is still on its way and would win it). So the row
+ * never points at a deleted object. Deletes are best effort.
  */
 export async function putCopy(bucket: CopyBucket, db: CopyDb, meta: PdfCopyMeta, bytes: Uint8Array): Promise<string> {
   const key = newKey(meta);
@@ -60,7 +62,7 @@ export async function putCopy(bucket: CopyBucket, db: CopyDb, meta: PdfCopyMeta,
          ON CONFLICT (doc_kind, doc_number) DO UPDATE SET company_id = excluded.company_id, doc_version = excluded.doc_version,
            printed_by = excluded.printed_by, printed_by_name = excluded.printed_by_name, printed_at = excluded.printed_at,
            size_bytes = excluded.size_bytes, shows_cost = excluded.shows_cost, r2_key = excluded.r2_key
-         WHERE mcp_doc_pdf_copies.printed_at <= excluded.printed_at`,
+         WHERE mcp_doc_pdf_copies.r2_key < excluded.r2_key`,
       )
       .bind(meta.docKind, meta.docNumber, meta.companyId, meta.docVersion, meta.printedById, meta.printedByName, meta.printedAt, meta.sizeBytes, meta.showsCost ? 1 : 0, key)
       .run();
@@ -74,9 +76,8 @@ export async function putCopy(bucket: CopyBucket, db: CopyDb, meta: PdfCopyMeta,
     if (row) await bucket.delete(key).catch(() => undefined);
     return row?.r2_key ?? key;
   }
-  const mine = stampOfKey(key);
   const listed = await bucket.list({ prefix: prefixOf(meta) }).catch(() => ({ objects: [] as { key: string }[] }));
-  for (const o of listed.objects) if (o.key !== key && stampOfKey(o.key) <= mine) await bucket.delete(o.key).catch(() => undefined);
+  for (const o of listed.objects) if (o.key < key) await bucket.delete(o.key).catch(() => undefined);
   return key;
 }
 
