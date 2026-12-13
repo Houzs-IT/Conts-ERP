@@ -32,6 +32,12 @@ jobs:
         run: npx vite build
       - name: Standards checks
         run: npm run check
+      # The unit tests (src/lib/*.test.mjs), the AI Connector's write catalog ratchet among them: a new write route with
+      # no entry in functions/_lib/mcpCatalogData.ts fails here. They import TypeScript directly (type stripping).
+      - name: Unit tests
+        run: npm test
+        env:
+          NODE_OPTIONS: --experimental-strip-types
       # Recording scanned utility bills on a throwaway PGlite database (no server needed).
       - name: Scanned utility bills (utility-scan)
         run: node scripts/api-checks/utility-scan.mjs

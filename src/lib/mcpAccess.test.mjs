@@ -9,7 +9,7 @@ import { register } from 'node:module';
 register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
   try { return await next(s, c); } catch (e) { if (s.startsWith('.') && !/\\.[a-z]+$/.test(s)) return next(s + '.ts', c); throw e; }
 }`));
-const { classifyPath, redactSecrets, pkceS256, validRedirectUri, readablePaths, moduleCatalog, leakCheckPaths, analyseBody, appLabel } = await import('../../functions/_lib/mcpAccess.ts');
+const { classifyPath, redactSecrets, pkceS256, validRedirectUri, isLoopbackRedirect, LOCAL_APP_LABEL, readablePaths, moduleCatalog, leakCheckPaths, analyseBody, appLabel, appForRedirect, registerVerdict, REGISTER_PER_IP_PER_HOUR, REGISTER_PER_HOUR } = await import('../../functions/_lib/mcpAccess.ts');
 const { isMcpInner, mcpInnerSecret } = await import('../../functions/_lib/mcpInner.ts');
 const { matchRoute } = await import('../../functions/_lib/mcpRoutes.ts');
 
@@ -50,16 +50,56 @@ test('secrets: credential-shaped keys are removed at any depth, the rest kept', 
   assert.deepEqual(redactSecrets([1, 'a', null]).value, [1, 'a', null]);
 });
 
-test('redirect URIs: https anywhere, http only on loopback, no fragments', () => {
+test('redirect URIs: https on claude.ai, claude.com and chatgpt.com only (security review)', () => {
   assert.equal(validRedirectUri('https://claude.ai/api/mcp/auth_callback'), true);
+  assert.equal(validRedirectUri('https://claude.com/api/mcp/auth_callback'), true);
   assert.equal(validRedirectUri('https://chatgpt.com/connector_platform_oauth_redirect'), true);
-  assert.equal(validRedirectUri('http://localhost:6274/oauth/callback'), true);
-  assert.equal(validRedirectUri('http://127.0.0.1/cb'), true);
-  assert.equal(validRedirectUri('http://[::1]:3000/cb'), true);
-  assert.equal(validRedirectUri('http://evil.example/cb'), false);
-  assert.equal(validRedirectUri('https://claude.ai/cb#frag'), false);
-  assert.equal(validRedirectUri('javascript:alert(1)'), false);
-  assert.equal(validRedirectUri('not a url'), false);
+  assert.equal(validRedirectUri('https://CLAUDE.AI/api/mcp/auth_callback'), true);
+  for (const bad of [
+    'http://claude.ai/api/mcp/auth_callback',
+    'https://claude.ai:8443/cb', 'https://evil.claude.ai.example/cb', 'https://notclaude.ai/cb', 'https://claude.ai.evil.example/cb',
+    'https://user@claude.ai/cb', 'https://claude.ai/cb#frag', 'https://evil.example/cb', 'javascript:alert(1)', 'not a url',
+  ]) assert.equal(validRedirectUri(bad), false, bad);
+  assert.equal(appForRedirect('https://chatgpt.com/connector_platform_oauth_redirect'), 'ChatGPT');
+  assert.equal(appForRedirect('https://claude.com/api/mcp/auth_callback'), 'Claude');
+});
+
+test('redirect URIs: loopback on this computer, RFC 8252 (owner decision, 14 Dec 2026)', async () => {
+  const port = () => 1024 + Math.floor(Math.random() * 64000);
+  for (let i = 0; i < 20; i++) {
+    for (const ok of [`http://localhost:${port()}/callback`, `http://127.0.0.1:${port()}/oauth/callback?x=1`]) {
+      assert.equal(validRedirectUri(ok), true, ok);
+      assert.equal(isLoopbackRedirect(ok), true, ok);
+      assert.equal(appForRedirect(ok), null, 'never named as Claude or ChatGPT');
+    }
+  }
+  for (const ok of ['http://localhost/cb', 'http://127.0.0.1', 'http://localhost:65535/', 'http://localhost:6274/oauth/callback']) assert.equal(validRedirectUri(ok), true, ok);
+  for (const bad of [
+    'https://localhost.evil.com/cb', 'http://localhost.evil.com/cb', 'http://127.0.0.2/cb', 'http://127.0.0.2:8080/cb', 'http://[::1]/cb', 'http://[::1]:8080/cb',
+    'http://user@localhost/cb', 'http://user:pw@127.0.0.1:9000/cb', 'http://localhost#x', 'http://localhost:8080/cb#x', 'http://example.com/cb',
+    'http://evil.example:8080/cb', 'http://127.1/cb', 'http://0.0.0.0/cb', 'http://LOCALHOST/cb', 'http://localhost.:80/cb', 'http://localhost:99999/cb',
+    'http://localhost:80@evil.com/cb', 'http://localhost\\@evil.com/cb', 'https://localhost/cb', 'ftp://localhost/cb', 'http://2130706433/cb',
+  ]) {
+    assert.equal(validRedirectUri(bad), false, bad);
+    assert.equal(isLoopbackRedirect(bad), false, bad);
+  }
+  assert.match(LOCAL_APP_LABEL, /Local app on your computer \(e\.g\. Claude Code\), unverified/);
+  // /register and /authorize both apply validRedirectUri; the consent screen names a loopback app LOCAL_APP_LABEL, unverified.
+  const fs = await import('node:fs');
+  const src = f => fs.readFileSync(new URL(`../../functions/api/${f}`, import.meta.url), 'utf8');
+  assert.match(src('mcp/oauth/register.ts'), /!validRedirectUri\(u\)/);
+  assert.match(src('mcp/oauth/authorize.ts'), /!validRedirectUri\(redirectUri\)/);
+  const consent = src('ai-connector/consent/[id].ts');
+  assert.match(consent, /local \? LOCAL_APP_LABEL/);
+  assert.match(consent, /verified: !!known/);
+  assert.match(consent, /!appForRedirect\(req\.redirectUri\) && !isLoopbackRedirect\(req\.redirectUri\)/);
+});
+
+test('/register throttle: per address and overall, refusing when the counts are unknown', () => {
+  assert.equal(registerVerdict({ ip: 0, all: 0 }), null);
+  assert.match(registerVerdict({ ip: REGISTER_PER_IP_PER_HOUR, all: 0 }), /this address/);
+  assert.match(registerVerdict({ ip: 0, all: REGISTER_PER_HOUR }), /Too many registrations/);
+  assert.match(registerVerdict(null), /not available/);
 });
 
 test('inner secret: only this isolate\'s own value matches', () => {
@@ -123,4 +163,16 @@ test('app labels', () => {
   assert.equal(appLabel('ChatGPT connector'), 'ChatGPT');
   assert.equal(appLabel(''), 'AI app');
   assert.equal(appLabel('Cursor'), 'Cursor');
+});
+
+test('consent screen: says what the app may do in both switch states, never "read only" (security review follow-up)', async () => {
+  const fs = await import('node:fs');
+  const page = fs.readFileSync(new URL('../pages/AiConnectPage.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(page, /cannot create, change or delete/);
+  assert.match(page, /Nothing changes until you confirm each one in the chat\. A high-risk change .* is never done from the chat: you approve it yourself in the ERP/);
+  assert.match(page, /If management switches AI actions on, it can propose changes: each one runs only after you confirm it in the chat, and a high-risk one only after you approve it yourself in the ERP/);
+  assert.doesNotMatch(page, /second confirm/, 'round 2: no second confirm in the chat any more');
+  assert.match(page, /anything sent outside the company \(an email, a meeting invitation, a Mail Center reply\), is never done from the chat/, 'the Connect rule');
+  const api = fs.readFileSync(new URL('../../functions/api/ai-connector/consent/[id].ts', import.meta.url), 'utf8');
+  assert.match(api, /actions: await mcpActionsReady\(env\)/);
 });

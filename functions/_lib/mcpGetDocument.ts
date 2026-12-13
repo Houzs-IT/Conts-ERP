@@ -10,7 +10,7 @@
  *                          record is read through the route its page reads; a refusal passes through (no data, no files).
  *                          Reply: text JSON {type, number, page, data, pdf, files [{fileId, name, mimeType, sizeKB}],
  *                          notes}; an owner statement's PDF (the Owners page's generator, run on the server), or a
- *                          guest invoice / receipt's print-ready HTML, as the file itself (mcpFileParts.ts: 10 MB
+ *                          guest invoice / receipt's PDF (guestDocumentPdfFile.ts), as the file itself (mcpFileParts.ts: 10 MB
  *                          parts, `part`). Uploaded files are only LISTED.
  *   get_file {id}          fileId = "<kind>:<recordId>:<fileKey>". Re-opens that record as the person, rebuilds its
  *                          file list, serves the file only when it is on that list, through the route the page opens it
@@ -155,8 +155,8 @@ const notFound = (what: string): Refusal => refusal(`That ${what} was not found,
 const fromRead = (r: Extract<DocRead, { ok: false }>, what: string): Refusal => refusal(r.status === 404 ? `That ${what} was not found, or your account cannot see it.` : r.message, r.status, r.note);
 const filesRefused = (r: Extract<DocRead, { ok: false }>, what: string): string => (r.status === 401 || r.status === 403 ? `Your account cannot open the ${what}.` : `The ${what} could not be read: ${r.message}`);
 
-const GUEST_DOC_NOTE = 'Guest invoices and receipts are print-ready HTML files (the ERP has no server PDF for them): open the file and Print / Save as PDF.';
-const guestDocPath = (id: string) => `/api/guest-documents/${enc(id)}/pdf`;
+const GUEST_DOC_NOTE = 'Guest invoices and receipts come as PDF files: the issued document, as the guest gets it.';
+const guestDocPath = (id: string) => `/api/guest-documents/${enc(id)}/pdf?format=pdf&for=connector`;
 
 /** Opens one record AS THE PERSON through the reads its ERP page makes, with the list of files that page shows. */
 export async function openRecord(deps: GetDocumentDeps, kind: string, id: string, hit: SearchHit | null): Promise<Opened | Refusal> {
@@ -196,7 +196,7 @@ export async function openRecord(deps: GetDocumentDeps, kind: string, id: string
     return {
       ...base, type: 'reservation', number: str(v.externalRef) || hit?.ref || id, page: o + FETCH_SPECS.reservation.page(id),
       data: { ...v, guestDocuments },
-      refs: docs.map(d => ({ key: `gdoc/${str(d.id)}`, name: `${safeName(str(d.docNo) || str(d.id))}.html`, mimeType: 'text/html', size: null, path: guestDocPath(str(d.id)) })),
+      refs: docs.map(d => ({ key: `gdoc/${str(d.id)}`, name: `${safeName(str(d.docNo) || str(d.id))}.pdf`, mimeType: 'application/pdf', size: null, path: guestDocPath(str(d.id)) })),
       notes: guestDocuments.length ? [GUEST_DOC_NOTE] : ['A reservation has no PDF or uploaded files of its own. No guest invoice or receipt is listed for it (none issued, or your role does not see them).'],
     };
   }
@@ -313,6 +313,32 @@ export function parseFileId(raw: string): { kind: string; id: string; key: strin
   return m ? { kind: m[1], id: m[2], key: m[3] } : null;
 }
 
+/** A type from the file name, for a list row whose record does not keep one. */
+const EXT_MIME: Record<string, string> = {
+  pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', heic: 'image/heic',
+  mp4: 'video/mp4', mov: 'video/quicktime', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', xls: 'application/vnd.ms-excel',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', doc: 'application/msword', csv: 'text/csv', txt: 'text/plain', html: 'text/html', zip: 'application/zip',
+};
+export const mimeFromName = (name: string): string | null => EXT_MIME[(/\.([A-Za-z0-9]{1,5})$/.exec(name)?.[1] ?? '').toLowerCase()] ?? null;
+
+/** Live test, 14 Dec 2026: a file list never answers a type or size of null. Rows whose record does not keep them
+ *  (a statement's receipts, an expense's receipt, a guest document) are opened once as the person to measure them
+ *  (at most FILL_MAX per reply, four at a time); the type falls back to the file name, then to a plain file. */
+const FILL_MAX = 12;
+export async function fillFileMeta(deps: Pick<GetDocumentDeps, 'fetchFile'>, refs: FileRef[]): Promise<void> {
+  const todo = refs.filter(r => r.mimeType === null || r.size === null).slice(0, FILL_MAX);
+  for (let i = 0; i < todo.length; i += 4) {
+    await Promise.all(todo.slice(i, i + 4).map(async r => {
+      const got = await deps.fetchFile(r.path).catch(() => null);
+      if (!got || got.status !== 200) return;
+      const ct = got.contentType.split(';')[0].trim().toLowerCase();
+      if (r.mimeType === null && ct && ct !== 'application/octet-stream' && ct !== 'application/json') r.mimeType = ct;
+      if (r.size === null) r.size = got.body.byteLength;
+    }));
+  }
+  for (const r of refs) if (r.mimeType === null) r.mimeType = mimeFromName(r.name) ?? 'application/octet-stream';
+}
+
 const sizeKB = (n: number | null) => (n === null ? null : Math.max(1, Math.round(n / 1024)));
 
 /** The JSON text, cut to fit: fewer rows per list first, then a hard cut. */
@@ -335,7 +361,7 @@ async function documentFile(deps: GetDocumentDeps, which: 'statement' | { guestD
   const got = await deps.fetchFile(guestDocPath(which.guestDoc));
   if (got.status === 401 || got.status === 403) return { ok: false, status: got.status, message: 'Not available to your role: guest invoices and receipts are for people with Finance access.', note: 'no access' };
   if (got.status !== 200) return { ok: false, status: got.status, message: `The invoice or receipt could not be read (HTTP ${got.status}).`, note: `file ${got.status}` };
-  return { ok: true, bytes: got.body, fileName: `${safeName(number || which.guestDoc)}.html`, mimeType: 'text/html' };
+  return { ok: true, bytes: got.body, fileName: `${safeName(number || which.guestDoc)}.pdf`, mimeType: 'application/pdf' };
 }
 
 /** get_document: one record by its exact number, reference or name, as the person. */
@@ -401,6 +427,7 @@ export async function runGetDocument(deps: GetDocumentDeps, rawNumber: string, w
   }
 
   const kindForFile = FILE_KIND[rec.type] ?? rec.type;
+  if (withFiles) await fillFileMeta(deps, rec.refs);
   const files = rec.refs.map(f => ({ fileId: fileIdOf(kindForFile, recordId, f.key), name: safeName(f.name), mimeType: f.mimeType, sizeKB: sizeKB(f.size) }));
   if (withFiles && files.length) notes.push('Files are listed, not attached: call get_file {id: fileId} for the one the person wants.');
   const text = fitText(rows => ({

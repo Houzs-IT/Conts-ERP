@@ -39,7 +39,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     if (f.redirect_uri && f.redirect_uri !== rec.redirectUri) return err('invalid_grant', 'redirect_uri does not match');
     if ((await pkceS256(f.code_verifier)) !== rec.codeChallenge) return err('invalid_grant', 'PKCE check failed');
     userId = rec.userId;
-    issued = await issueTokens(env, userId, clientId);
+    issued = await issueTokens(env, userId, clientId, undefined, rec.redirectUri);
   } else if (f.grant_type === 'refresh_token') {
     if (!f.refresh_token) return err('invalid_request', 'refresh_token is required');
     const r = await refreshTokens(env, f.refresh_token, clientId);

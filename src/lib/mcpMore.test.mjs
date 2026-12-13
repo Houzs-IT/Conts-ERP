@@ -106,6 +106,27 @@ test('owner_statement_summary', () => {
   assert.equal(s.ownersOwingUs, 1);
   assert.equal(s.biggestPayouts[0].link, `${O}/finance/statements/s1`);
   assert.equal(s.recentMonths.length, 2);
+  assert.match(M.summariseStatements(O, reply, 'default').periodBasis, /^2026-10: the latest closed month/);
+});
+
+test('owner statements default to the latest closed month, not the month in progress (live test)', () => {
+  assert.equal(M.latestClosedMonth('2026-12-14'), '2026-11');
+  assert.equal(M.latestClosedMonth('2027-01-01'), '2026-12');
+});
+
+test('attendance_today: a Sunday or public holiday has nobody due; every name is listed (live test)', () => {
+  const people = Array.from({ length: 27 }, (_, i) => ({ employee: { name: `ZZTEST ${i}` }, punch: i < 2 ? { clockInAt: 'x', clockOutAt: null } : null, leave: i === 26 ? 'annual' : null }));
+  const sun = M.summariseAttendance('2026-12-13', { date: '2026-12-13', data: people }, null, null);
+  assert.equal(sun.restDay, 'Sunday');
+  assert.equal(sun.dueToWork, 0);
+  assert.equal(sun.notClockedIn.count, 0);
+  assert.equal(sun.workedOnRestDay.count, 2);
+  const hol = M.summariseAttendance('2026-12-25', { date: '2026-12-25', data: people }, null, { data: [{ date: '2026-12-25', name: 'Christmas' }] });
+  assert.equal(hol.restDay, 'public holiday (Christmas)');
+  const mon = M.summariseAttendance('2026-12-14', { date: '2026-12-14', data: people }, null, { data: [] });
+  assert.equal(mon.dueToWork, 26, 'the one on leave is not due');
+  assert.equal(mon.notClockedIn.count, 24);
+  assert.equal(mon.notClockedIn.people.length, 24, 'all names, not the first 20');
 });
 
 test('attendance_today', () => {
@@ -195,8 +216,37 @@ test('payables_summary: supplier invoices aged past due, due this week, contract
 });
 
 test('today lists: who checks in and out', () => {
-  const t = M.todayStays(O, { total: 1, data: [{ id: 'r9', externalRef: 'HM9', guestName: 'Siti', propertyName: 'Alpha', unitNumber: 'A-1', channel: 'airbnb', checkInTime: '15:00' }] });
+  const t = M.todayStays(O, { total: 1, rows: [{ id: 'r9', externalRef: 'HM9', guestName: 'Siti', propertyName: 'Alpha', unitNumber: 'A-1', channel: 'airbnb', checkInTime: '15:00', checkOutTime: '11:00' }] }, 'in');
   assert.deepEqual(t, { count: 1, list: [{ ref: 'HM9', guest: 'Siti', unit: 'Alpha A-1', channel: 'airbnb', time: '15:00', link: `${O}/reservations/bookings?view=all&open=r9` }] });
+});
+
+test('today lists: a checkout shows its own checkout time, a missing one the house time; a short list says so (live test)', () => {
+  const rows = [
+    { id: 'r1', externalRef: 'ZZTESTHM1', checkInTime: '15:00', checkOutTime: '11:00' },
+    { id: 'r2', externalRef: 'ZZTESTHM2', checkInTime: '16:00', checkOutTime: '' },
+  ];
+  const out = M.todayStays(O, { total: 34, rows, stoppedBecause: 'row cap (5000 rows) reached' }, 'out');
+  assert.equal(out.list[0].time, '11:00');
+  assert.match(out.list[1].time, /^11:00 \(house time/);
+  assert.equal(out.showing, 'showing 2 of 34');
+  assert.match(out.more, /todo: "departing"/);
+  const inn = M.todayStays(O, { total: 2, rows }, 'in');
+  assert.deepEqual(inn.list.map(x => x.time), ['15:00', '16:00']);
+  assert.equal(inn.showing, undefined, 'all of them: nothing to say');
+});
+
+test('export_excel: maintenance honours from / to on the Malaysian day reported; unknown fields are named (live test)', () => {
+  const l = M.EXPORT_LISTS.maintenance;
+  const rows = [
+    { id: 'm1', title: 'ZZTEST tap', reportedAt: '2026-11-30T16:30:00.000Z' }, // 1 Dec in Malaysia
+    { id: 'm2', title: 'ZZTEST door', reportedAt: '2026-12-10T03:00:00.000Z' },
+    { id: 'm3', title: 'ZZTEST bulb', reportedAt: '2026-11-15T03:00:00.000Z' },
+  ];
+  assert.deepEqual(M.rowsInRange(l, rows, '2026-12-01', '2026-12-05').map(r => r.id), ['m1']);
+  assert.deepEqual(M.rowsInRange(l, rows, '2026-12-01').map(r => r.id), ['m1', 'm2']);
+  assert.equal(M.rowsInRange(l, rows).length, 3);
+  assert.equal(M.rowsInRange(M.EXPORT_LISTS.reservations, rows, '2026-12-01', '2026-12-05').length, 3, 'a list whose address takes the dates is left alone');
+  assert.deepEqual(M.fieldsNotFound(rows, ['title', 'costRm', 'reportedAt', 'nope']), ['costRm', 'nope']);
 });
 
 test('export_excel: allowlist, query, paging, columns, cells', () => {
@@ -205,13 +255,8 @@ test('export_excel: allowlist, query, paging, columns, cells', () => {
     { view: 'all', st: 'confirmed', from: '2026-11-01', to: '2026-11-30', page: '2', size: '1000', export: '1' });
   assert.deepEqual(M.exportQuery(M.EXPORT_LISTS.statements, { period: '2026-10' }, 1), { period: '2026-10', page: '1', pageSize: '500' });
   assert.deepEqual(M.exportQuery(M.EXPORT_LISTS.sales_orders, { status: 'CONFIRMED' }, 1), { status: 'CONFIRMED' });
-  // Paging stops at the total, at a short page, at the cap, and never for a one-reply list.
-  assert.equal(M.morePages(r, 1000, 1000, 2500), true);
-  assert.equal(M.morePages(r, 500, 2500, 2500), false);
-  assert.equal(M.morePages(r, 1000, 1000, null), true);
-  assert.equal(M.morePages(r, 999, 999, null), false);
-  assert.equal(M.morePages(r, 1000, 5000, 9000), false);
-  assert.equal(M.morePages(M.EXPORT_LISTS.units, 50, 50, null), false);
+  // Paging is the one all_pages rule (mcpAllPages.ts readAllPages, tested in mcpAllPages.test.mjs), with its one cap.
+  assert.equal(M.EXPORT_MAX_ROWS, 5000);
   // Columns: defaults the rows have (no money keys for an account without finance), or the caller's fields.
   const rows = [{ externalRef: 'D-1', guestName: 'Ali', checkIn: '2026-11-01', nested: { a: 1 }, outstanding: 15050 }];
   assert.deepEqual(M.exportColumns(r, rows, []).map(c => c.key), ['externalRef', 'guestName', 'checkIn', 'outstanding']);
@@ -315,4 +360,14 @@ test('rate limit count on a real Postgres (PGlite) with the 0378 table and index
   const door = (await pg.query(`SELECT (${M.RATE_COUNT_SQL("'u1'").replace('?', '$1')}) AS minute, (${M.RATE_COUNT_SQL("'u1'").replace('?', '$2')}) AS day`, [at(60_000), at(24 * 3600_000)])).rows[0];
   assert.deepEqual({ minute: Number(door.minute), day: Number(door.day) }, { minute: 3, day: 5 });
   await pg.close();
+});
+
+test('rate limit: 60 a minute, 3000 a day per person, each call of a batch counted, closed when the counts are unknown (security review)', () => {
+  assert.equal(M.RATE_PER_MINUTE, 60);
+  assert.equal(M.RATE_PER_DAY, 3000);
+  assert.equal(M.MAX_BATCH, 20);
+  assert.equal(M.rateDecision({ minute: 40, day: 100 }, 19), null, 'the 60th call goes');
+  assert.match(M.rateDecision({ minute: 40, day: 100 }, 20), /Too many requests/, 'the 61st, inside one batch, does not');
+  assert.match(M.rateDecision({ minute: 0, day: 2990 }, 10), /Daily limit/);
+  assert.equal(M.rateDecision(null, 0), M.LIMIT_UNKNOWN_TEXT, 'fail closed');
 });

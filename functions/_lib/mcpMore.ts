@@ -137,7 +137,14 @@ export function summariseArrears(today: string, origin: string, guests: unknown,
 
 const STATUS: Record<string, string> = { provisional: 'draft', finalised: 'final', sent: 'sent', paid: 'paid' };
 
-export function summariseStatements(origin: string, reply: unknown) {
+/** The latest closed month: the one before the Malaysian month in progress (live test, 14 Dec 2026: the default was
+ *  the month still running, whose statements are not made yet). */
+export function latestClosedMonth(today: string): string {
+  const y = Number(today.slice(0, 4)), m = Number(today.slice(5, 7));
+  return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
+}
+
+export function summariseStatements(origin: string, reply: unknown, chosen: 'default' | 'asked' = 'asked') {
   const r = obj(reply);
   const period = str(r.period);
   const t = obj(r.totals);
@@ -147,7 +154,8 @@ export function summariseStatements(origin: string, reply: unknown) {
   const link = (x: Obj) => `${origin}/finance/statements/${encodeURIComponent(str(x.id))}`;
   return {
     period: period || null,
-    note: 'Owner statements for one month (default: the latest month that has any). Status: Draft -> Final -> Sent (the owner can see it) -> Paid. Money in RM.',
+    periodBasis: chosen === 'default' ? `${period}: the latest closed month (the month in progress has no statements yet). Pass month for another.` : `${period}: the month asked for.`,
+    note: 'Owner statements for one month. Status: Draft -> Final -> Sent (the owner can see it) -> Paid. finalNotSent = final, not sent yet: the same count today_summary gives per month under "ready to send". Money in RM.',
     statements: num(r.total),
     byStatus: { draft: num(cur.provisional), final: num(cur.finalised), sent: num(cur.sent), paid: num(cur.paid) },
     finalNotSent: num(obj(r.summary).notSent),
@@ -165,22 +173,40 @@ export function summariseStatements(origin: string, reply: unknown) {
 
 /* ---------- attendance_today: /api/attendance (today) + /api/leaves (pending and coming up) ---------- */
 
-export function summariseAttendance(today: string, att: unknown, leaves: unknown) {
+/** Whether a day is a working day under the payroll rule (payrollCalc.ts): Monday to Saturday, less public holidays.
+ *  The ERP keeps no rest days per person, so this is everyone's. */
+export function restDayOf(day: string, holidays: unknown): string | null {
+  if (new Date(`${day}T00:00:00Z`).getUTCDay() === 0) return 'Sunday';
+  const h = rowsOf(holidays).find(x => ymd(x.date) === day);
+  return h ? `public holiday${str(h.name) ? ` (${str(h.name)})` : ''}` : null;
+}
+
+/** Live test, 14 Dec 2026: every name is listed (no silent cut), and only people due to work count as "not clocked
+ *  in": nobody on a Sunday or a public holiday, never anyone on approved leave. */
+export function summariseAttendance(today: string, att: unknown, leaves: unknown, holidays: unknown = null) {
   const a = obj(att);
   const lines = arr(a.data);
+  const day = str(a.date) || today;
+  const rest = restDayOf(day, holidays);
   const name = (l: Obj) => str(obj(l.employee).name) || 'Unknown';
   const onLeave = lines.filter(l => l.leave);
   const punched = lines.filter(l => l.punch);
-  const notIn = lines.filter(l => !l.punch && !l.leave);
+  const due = rest ? [] : lines.filter(l => !l.leave);
+  const notIn = due.filter(l => !l.punch);
   const out: Obj = {
-    date: str(a.date) || today,
-    note: 'In-house staff on the attendance list (HR > Workers > Attendance). "Not clocked in" may simply mean their shift has not started yet.',
+    date: day,
+    note: rest
+      ? `${day} is a ${rest}: a rest day for everyone (payroll counts Monday to Saturday, less public holidays), so nobody is due to work. Anyone clocked in worked on their rest day.`
+      : 'In-house staff on the attendance list (HR > Workers > Attendance) due to work today: everyone not on approved leave. "Not clocked in" may simply mean their shift has not started yet.',
+    ...(rest ? { restDay: rest } : {}),
     people: lines.length,
+    dueToWork: due.length,
     clockedIn: punched.length,
     stillIn: punched.filter(l => !obj(l.punch).clockOutAt).length,
     forgotToClockOut: punched.filter(l => obj(l.punch).forgotOut).length,
-    onLeave: { count: onLeave.length, people: onLeave.slice(0, 20).map(l => ({ name: name(l), type: str(l.leave) })) },
-    notClockedIn: { count: notIn.length, people: notIn.slice(0, 20).map(name) },
+    onLeave: { count: onLeave.length, people: onLeave.map(l => ({ name: name(l), type: str(l.leave) })) },
+    notClockedIn: { count: notIn.length, people: notIn.map(name) },
+    ...(rest ? { workedOnRestDay: { count: punched.length, people: punched.map(name) } } : {}),
   };
   if (leaves) {
     const all = arr(obj(leaves).leaves);
@@ -238,16 +264,27 @@ export function summarisePayables(today: string, origin: string, invoices: unkno
 
 /* ---------- today lists (today_summary): /api/reservations?todo=arriving|departing ---------- */
 
-export function todayStays(origin: string, reply: unknown) {
-  const r = obj(reply);
-  const list = rowsOf(r);
+/** The ERP's own times when a reservation has none (reservations.check_in_time / check_out_time defaults, 0001). */
+export const HOUSE_TIMES = { in: '15:00', out: '11:00' } as const;
+
+/** Who arrives (side 'in') or leaves ('out') today: every row read (the one all_pages rule, mcpAllPages.ts), each with
+ *  its own check-in or checkout time (live test, 14 Dec 2026: checkouts showed the check-in time); the house time only
+ *  when the reservation has none, and then said so. When fewer rows came back than the list counts, it says
+ *  "showing N of M" and how to get the rest. */
+export function todayStays(origin: string, reply: { rows: unknown[]; total: number | null; stoppedBecause?: string }, side: 'in' | 'out') {
+  const list = reply.rows.filter(x => !!x && typeof x === 'object') as Obj[];
+  const count = Math.max(reply.total ?? 0, list.length);
   return {
-    count: num(r.total) || list.length,
-    list: list.slice(0, 25).map(x => ({
-      ref: str(x.externalRef), guest: str(x.guestName), unit: `${str(x.propertyName)} ${str(x.unitNumber)}`.trim(), channel: str(x.channel),
-      ...(str(x.checkInTime || x.checkOutTime) ? { time: str(x.checkInTime || x.checkOutTime) } : {}),
-      link: `${origin}/reservations/bookings?view=all&open=${encodeURIComponent(str(x.id))}`,
-    })),
+    count,
+    list: list.map(x => {
+      const own = str(side === 'in' ? x.checkInTime : x.checkOutTime);
+      return {
+        ref: str(x.externalRef), guest: str(x.guestName), unit: `${str(x.propertyName)} ${str(x.unitNumber)}`.trim(), channel: str(x.channel),
+        time: own || `${HOUSE_TIMES[side]} (house time; none set on the reservation)`,
+        link: `${origin}/reservations/bookings?view=all&open=${encodeURIComponent(str(x.id))}`,
+      };
+    }),
+    ...(list.length < count ? { showing: `showing ${list.length} of ${count}`, more: `The rest: erp_get /api/reservations with query {todo: "${side === 'in' ? 'arriving' : 'departing'}"} and all_pages: true${reply.stoppedBecause ? ` (stopped: ${reply.stoppedBecause})` : ''}.` } : {}),
   };
 }
 
@@ -366,6 +403,9 @@ export interface ExportList {
   headers?: Record<string, string>;
   /** Dates: [from key, to key] the list understands, when it takes a range. */
   range?: [string, string];
+  /** A list whose address takes no dates: the row key from / to are applied to here, on its Malaysian day (live test,
+   *  14 Dec 2026: the maintenance export ignored from / to). */
+  dateKey?: string;
 }
 
 export const EXPORT_LISTS: Record<string, ExportList> = {
@@ -389,7 +429,7 @@ export const EXPORT_LISTS: Record<string, ExportList> = {
     columns: ['date', 'propertyName', 'unitNumber', 'kind', 'title', 'state', 'assigneeName', 'scheduledFor', 'dueAt', 'completedAt'],
   },
   maintenance: {
-    path: '/api/maintenance/issues', title: 'Maintenance jobs', paging: { kind: 'none' }, filters: ['state', 'unitId'],
+    path: '/api/maintenance/issues', title: 'Maintenance jobs', paging: { kind: 'none' }, filters: ['state', 'unitId'], dateKey: 'reportedAt',
     columns: ['reportedAt', 'propertyName', 'unitNumber', 'title', 'category', 'jobType', 'state', 'dueOn', 'assigneeName', 'chargeTo', 'approvalStatus', 'quotedAmount', 'finalAmount', 'resolvedAt'],
     money: ['quotedAmount', 'finalAmount', 'expensed', 'contractorAmount'],
   },
@@ -428,7 +468,8 @@ export const EXPORT_LISTS: Record<string, ExportList> = {
   customers: { path: '/api/customers', title: 'Customers', paging: { kind: 'none' }, filters: ['status', 'search'], columns: [] },
 };
 
-export const EXPORT_MAX_ROWS = 5000;
+/** The one all_pages cap (mcpAllPages.ts), not a limit of its own. */
+export { ALL_PAGES_MAX_ROWS as EXPORT_MAX_ROWS } from './mcpAllPages';
 
 /** The query for one page of a list (or the only read, for `none`). Filters not on the list's allowlist are dropped. */
 export function exportQuery(l: ExportList, filters: Record<string, unknown>, page: number, from?: string, to?: string): Record<string, string> {
@@ -448,13 +489,6 @@ export function exportQuery(l: ExportList, filters: Record<string, unknown>, pag
   return q;
 }
 
-/** Whether another page should be read after one that brought `got` rows (total so far `have`). */
-export function morePages(l: ExportList, got: number, have: number, total: number | null): boolean {
-  if (l.paging.kind === 'none' || got === 0 || have >= EXPORT_MAX_ROWS) return false;
-  if (total !== null) return have < total;
-  return got >= l.paging.max;
-}
-
 export type Column = { key: string; header: string; money: boolean };
 
 const isScalar = (v: unknown) => v === null || ['string', 'number', 'boolean'].includes(typeof v);
@@ -466,6 +500,27 @@ export function headerOf(key: string, money: boolean): string {
 
 /** The columns: the caller's `fields` (only keys the rows have), else the list's defaults that the rows have (an
  *  account without finance access gets no money keys back, so those columns simply drop), else every plain key. */
+/** The Malaysian day (YYYY-MM-DD) of a date or an ISO time. */
+const mytDay = (v: unknown): string => {
+  const s = str(v);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const t = Date.parse(s);
+  return Number.isFinite(t) ? new Date(t + 8 * 3600e3).toISOString().slice(0, 10) : '';
+};
+
+/** Rows of a list with a dateKey kept to from..to (inclusive, Malaysian days); other lists unchanged. */
+export function rowsInRange(l: ExportList, rows: Obj[], from?: string, to?: string): Obj[] {
+  if (!l.dateKey || (!from && !to)) return rows;
+  return rows.filter(r => { const d = mytDay(r[l.dateKey!]); return !!d && (!from || d >= from) && (!to || d <= to); });
+}
+
+/** The fields a caller asked for that no row has (said in the reply, never dropped silently). */
+export function fieldsNotFound(rows: Obj[], fields: string[]): string[] {
+  const seen = new Set<string>();
+  for (const r of rows.slice(0, 200)) for (const [k, v] of Object.entries(r)) if (isScalar(v)) seen.add(k);
+  return fields.filter(f => !seen.has(f));
+}
+
 export function exportColumns(l: ExportList, rows: Obj[], fields: string[]): Column[] {
   const seen = new Set<string>();
   for (const r of rows.slice(0, 200)) for (const [k, v] of Object.entries(r)) if (isScalar(v)) seen.add(k);
@@ -498,6 +553,18 @@ export const RATE_LIMITED_STATUS = 429;
 /** Round 4d: the morning brief / test brief run daily_brief + data_gaps as the person under this client (mcpProactiveRun.ts).
  *  Its calls are logged in mcp_calls like any other, but never counted toward the person's own rate limit. */
 export const BRIEF_CLIENT_ID = 'mcpc_morning_brief';
+
+/** At most this many messages in one JSON-RPC batch (api/mcp/index.ts); each tools/call in it counts toward the limit. */
+export const MAX_BATCH = 20;
+/** The refusal when the counts cannot be read (security review, 14 Dec 2026: fail closed). */
+export const LIMIT_UNKNOWN_TEXT = 'The AI Connector could not check your usage limit just now, so this lookup was not run. Try again in a minute.';
+
+/** The rate decision for one tools/call: `base` the person's logged calls (null: they could not be read, so refused),
+ *  `inRequest` the calls this same request (a batch) already made. Null = go ahead. */
+export function rateDecision(base: { minute: number; day: number } | null, inRequest: number): string | null {
+  if (!base) return LIMIT_UNKNOWN_TEXT;
+  return limitVerdict({ minute: base.minute + inRequest, day: base.day + inRequest });
+}
 
 /** Null when the call may go ahead, else the plain message the AI app is given. */
 export function limitVerdict(c: { minute: number; day: number }, perMinute = RATE_PER_MINUTE, perDay = RATE_PER_DAY): string | null {

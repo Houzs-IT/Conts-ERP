@@ -13,10 +13,11 @@ import { BAD_PART, filePart, partArg } from './mcpFileParts';
 import { normaliseMonth } from './mcpQuick';
 import type { Outcome, ReadValue, ToolCtx } from './mcpActionTools';
 import {
-  EXPORT_LISTS, EXPORT_MAX_ROWS, addDays, buildBrief, cellValue, exportColumns, exportQuery, morePages, rowsOf,
-  summariseArrears, summariseAttendance, summariseOccupancy, summarisePayables, summariseStatements,
+  EXPORT_LISTS, EXPORT_MAX_ROWS, addDays, buildBrief, cellValue, exportColumns, exportQuery, fieldsNotFound, rowsInRange, rowsOf,
+  latestClosedMonth, summariseArrears, summariseAttendance, summariseOccupancy, summarisePayables, summariseStatements,
 } from './mcpMore';
 import { buildXlsx, XLSX_TYPE } from './mcpXlsx';
+import { readAllPages } from './mcpAllPages';
 import { summariseOwnerPayouts } from './mcpConts4';
 
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean };
@@ -70,7 +71,8 @@ async function statementsTool(c: ToolCtx, args: Record<string, unknown>): Promis
   const m = String(args.month ?? '').trim();
   const owner = String(args.owner ?? '').trim().slice(0, 80);
   const q: Record<string, unknown> = { pageSize: 200 };
-  if (/^\d{4}-(0[1-9]|1[0-2])$/.test(m)) q.period = m;
+  const asked = /^\d{4}-(0[1-9]|1[0-2])$/.test(m);
+  q.period = asked ? m : latestClosedMonth(mytToday());
   const target = `statements:${q.period ?? 'latest'}${owner ? `:${owner}` : ''}`;
   // One owner (round 4, C10): that owner's statements over the months and their payouts, beside the month's summary.
   const [r, os, op] = await Promise.all([
@@ -79,8 +81,9 @@ async function statementsTool(c: ToolCtx, args: Record<string, unknown>): Promis
     owner ? c.read('/api/payouts', { q: owner, pageSize: 24 }) : Promise.resolve(null),
   ]);
   if (!r.ok) return refuse(why('owner statements', r), r.status, target, r.note);
-  if (!os || !op) return done(summariseStatements(c.origin, r.value), target);
-  const out: Record<string, unknown> = { ...summariseStatements(c.origin, r.value), owner: summariseOwnerPayouts(c.origin, owner, os.ok ? os.value : null, op.ok ? op.value : null) };
+  const basis = asked ? 'asked' : 'default';
+  if (!os || !op) return done(summariseStatements(c.origin, r.value, basis), target);
+  const out: Record<string, unknown> = { ...summariseStatements(c.origin, r.value, basis), owner: summariseOwnerPayouts(c.origin, owner, os.ok ? os.value : null, op.ok ? op.value : null) };
   const missing = [{ what: "that owner's statements", r: os }, { what: 'Owner payouts', r: op }].filter(x => !x.r.ok).map(x => why(x.what, x.r));
   if (missing.length) out.notIncluded = missing;
   return done(out, target, missing.length ? 'partial' : '');
@@ -95,13 +98,15 @@ async function payablesTool(c: ToolCtx): Promise<Outcome> {
 
 async function attendanceTool(c: ToolCtx): Promise<Outcome> {
   const today = mytToday();
-  const [att, leaves] = await Promise.all([c.read('/api/attendance', { date: today }), c.read('/api/leaves', { year: today.slice(0, 4) })]);
+  const [att, leaves, holidays] = await Promise.all([
+    c.read('/api/attendance', { date: today }), c.read('/api/leaves', { year: today.slice(0, 4) }), c.read('/api/holidays', { year: today.slice(0, 4) }),
+  ]);
   if (!att.ok) {
     const msg = refused(att) ? 'Your account does not have access to attendance (HR). Ask HR or management.' : why('Attendance', att);
     return refuse(msg, att.status, 'attendance', att.note);
   }
   return partial('attendance', [{ what: 'Attendance', r: att }, { what: 'Leave', r: leaves }],
-    () => summariseAttendance(today, att.value, leaves.ok ? leaves.value : null));
+    () => summariseAttendance(today, att.value, leaves.ok ? leaves.value : null, holidays.ok ? holidays.value : null));
 }
 
 async function briefTool(c: ToolCtx): Promise<Outcome> {
@@ -149,35 +154,30 @@ async function exportTool(c: ToolCtx, args: Record<string, unknown>): Promise<Ou
   const part = partArg(args.part);
   if (part === null) return refuse(BAD_PART, 400, target, 'bad part');
 
-  // As the person, up to EXPORT_MAX_ROWS rows. The first page says how many match; the rest are then read four at a
-  // time. A list that gives no total is read page by page until a short page.
-  const first = await c.read(l.path, exportQuery(l, filters, 1, from, to));
-  if (!first.ok) return refuse(refused(first) ? `Your account does not have access to ${l.title}.` : first.message, first.status, target, first.note);
-  const rows: Record<string, unknown>[] = rowsOf(first.value);
-  const t0 = Number((first.value as { total?: unknown })?.total);
-  const total: number | null = Number.isFinite(t0) && t0 >= 0 ? t0 : null;
-  if (l.paging.kind !== 'none' && morePages(l, rows.length, rows.length, total)) {
-    const per = l.paging.max;
-    if (total !== null) {
-      const last = Math.ceil(Math.min(total, EXPORT_MAX_ROWS) / per);
-      for (let p = 2; p <= last; p += 4) {
-        const batch = await Promise.all(Array.from({ length: Math.min(4, last - p + 1) }, (_, i) => c.read(l.path, exportQuery(l, filters, p + i, from, to))));
-        for (const r of batch) if (r.ok) rows.push(...rowsOf(r.value));
-        if (batch.some(r => !r.ok)) break;
-      }
-    } else {
-      for (let page = 2; page <= 50; page++) {
-        const r = await c.read(l.path, exportQuery(l, filters, page, from, to));
-        if (!r.ok) break;
-        const got = rowsOf(r.value);
-        rows.push(...got);
-        if (!morePages(l, got.length, rows.length, null)) break;
-      }
-    }
+  // As the person, up to the one all_pages cap (mcpAllPages.ts readAllPages, the same rule as erp_get all_pages).
+  let rows: Record<string, unknown>[];
+  let total: number | null = null;
+  let capped = false;
+  if (l.paging.kind === 'none') {
+    const only = await c.read(l.path, exportQuery(l, filters, 1, from, to));
+    if (!only.ok) return refuse(refused(only) ? `Your account does not have access to ${l.title}.` : only.message, only.status, target, only.note);
+    rows = rowsOf(only.value);
+  } else {
+    const all = await readAllPages(async page => {
+      const r = await c.read(l.path, exportQuery(l, filters, page, from, to));
+      return r.ok ? { ok: true, value: r.value } : r;
+    }, 1);
+    if (!all.ok) return refuse(all.status === 403 ? `Your account does not have access to ${l.title}.` : all.message, all.status, target, all.note);
+    rows = all.rows.filter(x => !!x && typeof x === 'object') as Record<string, unknown>[];
+    total = all.total;
+    capped = /cap/.test(all.stoppedBecause);
   }
-  const truncated = rows.length > EXPORT_MAX_ROWS || (total !== null && total > EXPORT_MAX_ROWS);
-  const kept = rows.slice(0, EXPORT_MAX_ROWS);
+  const truncated = capped || rows.length > EXPORT_MAX_ROWS || (!l.dateKey && total !== null && total > EXPORT_MAX_ROWS);
+  const dated = rowsInRange(l, rows, from, to);
+  const kept = dated.slice(0, EXPORT_MAX_ROWS);
   const cols = exportColumns(l, kept, fields);
+  const missing = kept.length ? fieldsNotFound(kept, fields) : [];
+  const datesIgnored = (from || to) && !l.range && !l.dateKey;
   const bytes = await buildXlsx(l.title, cols.map(x => ({ header: x.header, money: x.money })), kept.map(r => cols.map(x => cellValue(r[x.key], x.money))));
   const fp = await filePart({
     bytes, fileName: `${l.title} ${mytToday()}.xlsx`, mimeType: XLSX_TYPE, uriKind: 'export', uriId: name, part,
@@ -185,7 +185,10 @@ async function exportTool(c: ToolCtx, args: Record<string, unknown>): Promise<Ou
   });
   if (!fp.ok) return refuse(fp.message, fp.status, target, 'file part');
   const body = {
-    ...fp.meta, rows: kept.length, ...(total !== null ? { totalMatching: total } : {}), truncated, columns: cols.map(x => x.header),
+    ...fp.meta, rows: kept.length, ...(total !== null && !l.dateKey ? { totalMatching: total } : {}), truncated, columns: cols.map(x => x.header),
+    ...(l.dateKey && (from || to) ? { dates: `${l.dateKey} from ${from ?? 'the start'} to ${to ?? 'today'} (Malaysian days)` } : {}),
+    ...(missing.length ? { fieldsNotFound: missing, fieldsNote: `No ${l.title.toLowerCase()} row has ${missing.join(', ')}: left out of the file. The other columns are there.` } : {}),
+    ...(datesIgnored ? { datesNote: `${l.title} has no date to filter by: from / to were not applied, every row is in the file.` } : {}),
     how: `The Excel file itself, attached to this reply: ${l.title.toLowerCase()} as your account sees them, money in RM.${truncated ? ` Only the first ${EXPORT_MAX_ROWS} rows are in it: narrow the filters for the rest.` : ''}`,
   };
   return {
@@ -231,7 +234,7 @@ export const MORE_TOOLS = [
   {
     name: 'owner_statement_summary', title: 'Owner statements (quick answer)',
     description: "One month's owner statements in ONE call: how many are Draft, Final, Sent and Paid, which are waiting to be sent, still draft or sent, totals (guest total, operator share, expenses, net payout to owner in RM), the biggest, owners in the negative, and the last 6 months. Default: the latest month that has statements. With owner: also that owner's statements month by month and their payouts (paid, pending, failed, still to pay). Finance access only (the ERP decides).",
-    inputSchema: { type: 'object', properties: { month: { type: 'string', description: 'YYYY-MM. Default: the latest month with statements.' }, owner: { type: 'string', description: "An owner's name (or part of it): adds that owner's statements and payouts." } }, additionalProperties: false },
+    inputSchema: { type: 'object', properties: { month: { type: 'string', description: 'YYYY-MM. Default: the latest closed month (last month).' }, owner: { type: 'string', description: "An owner's name (or part of it): adds that owner's statements and payouts." } }, additionalProperties: false },
     annotations: RO,
   },
   {
@@ -241,7 +244,7 @@ export const MORE_TOOLS = [
   },
   {
     name: 'attendance_today', title: 'Attendance today (quick answer)',
-    description: "Today's attendance from HR: who is on leave, who has not clocked in, who is in, forgotten clock-outs, leave requests waiting and leave in the next 7 days. HR access only; others are told they do not have access.",
+    description: "Today's attendance from HR: who is on leave, who is due to work and has not clocked in (nobody on a Sunday or public holiday, never anyone on approved leave), who is in, forgotten clock-outs, leave requests waiting and leave in the next 7 days. Every name, no cut. HR access only; others are told they do not have access.",
     inputSchema: NO_ARGS, annotations: RO,
   },
   {
@@ -253,7 +256,7 @@ export const MORE_TOOLS = [
         list: { type: 'string', enum: Object.keys(EXPORT_LISTS) },
         filters: { type: 'object', description: 'The list\'s own query filters, e.g. {"st":"confirmed","ch":"airbnb"} for reservations, {"status":"OVERDUE"} for sales_invoices, {"period":"2026-10"} for statements, {"month":"2026-10"} for expenses.', additionalProperties: { type: ['string', 'number', 'boolean'] } },
         search: { type: 'string', description: 'Free-text search, on lists that have one.' },
-        from: { type: 'string', description: 'YYYY-MM-DD (reservations: stays touching the range; tasks: task day).' },
+        from: { type: 'string', description: 'YYYY-MM-DD (reservations: stays touching the range; tasks: task day; maintenance: day reported).' },
         to: { type: 'string', description: 'YYYY-MM-DD.' },
         fields: { type: 'array', items: { type: 'string' }, description: 'Only these columns (row keys), in this order. Default: the list\'s usual columns.' },
         part: { type: 'number', description: 'For a file over 10 MB: which part, 1..N (default 1). The reply says how many parts there are.' },

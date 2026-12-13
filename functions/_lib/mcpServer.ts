@@ -26,8 +26,10 @@
  * revenue_summary, housekeeping_today, booking_pace, channel_mix, cancellations_summary, reviews_summary,
  * vacancy_summary, company_report, data_gaps; owner_statement_summary takes `owner`; daily_brief reads the Mail Center
  * waiting count (GET /api/supply-chain/mail-waiting). Period tools share one `period` convention (resolvePeriod).
- * Rate limit per person on tools/call only: 30 a minute, 600 a day, counted from mcp_calls (limitVerdict); over it the
- * AI app gets a normal tool result with isError, never a 500. The admin leak check reads through readEndpoint, never
+ * Rate limit per person on tools/call only: 60 a minute, 3000 a day, counted from mcp_calls (limitVerdict), each call
+ * of a JSON-RPC batch counted (batches capped at MAX_BATCH, api/mcp/index.ts); over it the AI app gets a normal tool
+ * result with isError, never a 500. When the counts cannot be read the call is refused (fail closed, security review
+ * 14 Dec 2026). The admin leak check reads through readEndpoint, never
  * callTool, so it is not counted or limited.
  * Round 4b (owner, 26 Nov 2026; mcpWrite.ts): propose_mail_reply and propose_note, confirmed with confirm_action, each
  * behind its own switch (default off) and the main one. Round 4c (mcpVisibility.ts): tools/list and prompts/list show
@@ -38,15 +40,18 @@
  * gate. Unanswered questions are logged (note no-guide) and listed on System > AI Connector.
  */
 import { type Env } from './db';
-import { MCP_INNER_HEADER, mcpInnerSecret } from './mcpInner';
+import { MCP_INNER_HEADER, mcpInnerSecret, recallVerified, rememberVerified } from './mcpInner';
+import { SEES_NOTHING, finishResult, redactForRole, seesFrom, stripQuoted, type Sees } from './mcpRedact';
 import { classifyPath, moduleCatalog, readablePaths, redactSecrets, type RouteInfo } from './mcpAccess';
-import { logCall, type McpIdentity } from './mcpStore';
+import { logCall, reserveCall, type McpIdentity } from './mcpStore';
 import { dispatchGet } from './mcpDispatch';
 import { apiRoutes } from './apiRoutes.generated';
 import { originOf } from './mcpDiscovery';
 import { ACTION_TOOLS, gateFor, runActionTool, type ToolContent } from './mcpActionTools';
 import { WRITE_TOOLS } from './mcpWrite';
-import { actionsEnabled, mcpActionsReady, recentCallCounts, writeKindsReady, writeSwitches } from './mcpStore';
+import { CHANGE_TOOLS, CHANGE_TOOL_NAMES, NAMED } from './mcpChange';
+import { catalogEntry, tierFor } from './mcpCatalog';
+import { actionsEnabled, catalogSwitches, changeReady, mcpActionsReady, writeKindsReady, writeSwitches } from './mcpStore';
 import { scmEngineConfigured } from './scmEngine';
 import { AnswerCache, QUICK_OUTPUT_SCHEMA, STRUCTURED_TOOLS, cacheKey, noAccessText, parseQuickText, readToolAllowed, withLinksAndRm } from './mcpVisibility';
 import { MORE_TOOLS, runMoreTool } from './mcpMoreTools';
@@ -54,7 +59,7 @@ import { CONTS4_TOOLS, runConts4Tool } from './mcpConts4Tools';
 import { GET_DOCUMENT_TOOLS, runGetDocumentTool } from './mcpGetDocumentTools';
 import { AUDIT_TRAIL_TOOLS, runAuditTrailTool } from './mcpAuditTrailTool';
 import { HOWTO_TOOLS, SCREEN_TOOLS, SHOW_ME_TOOLS, runHowtoTool } from './mcpHowtoTools';
-import { RATE_LIMITED_STATUS, limitVerdict, todayStays } from './mcpMore';
+import { LIMIT_UNKNOWN_TEXT, RATE_LIMITED_STATUS, rateDecision, todayStays } from './mcpMore';
 import {
   FETCH_SPECS, PROMPTS, PROMPT_TOOLS, docTitle, findById, monthEnd, myToday, normaliseMonth, parseFetchId, pickFields, prevMonth, promptText,
   searchResults, summariseReservations, summariseBusiness, summariseToday, validRange,
@@ -76,7 +81,8 @@ const text = (t: string, isError = false): ToolResult => ({ content: [{ type: 't
 
 const INSTRUCTIONS = `You are connected to The Conts ERP as the signed-in staff member. The Conts manages short-stay rental units for their owners: units and buildings, owners and their contracts, reservations from Airbnb, Booking.com and Agoda, guests, cleaning and maintenance jobs, owner statements and payouts, expenses and utility bills, pricing and reviews, HR for field staff; plus the Dream Crafter supply chain screens (sales orders, purchasing, stock, transport).
 Everything is limited to what this person may see and do in the ERP. Never guess figures a call did not return.
-READ-ONLY, except the confirm-first actions management switched on (only those appear in your tool list): propose_meeting / propose_email prepare a meeting or an email; propose_mail_reply prepares a reply to a Mail Center email waiting for the person (thread_id from daily_brief); propose_note prepares a note on a reservation or a cleaning job. Each returns a summary and a confirmationId and changes NOTHING. Show the person that summary word for word and ask them to confirm; call confirm_action ONLY after they explicitly say yes in this conversation; if they say no or want changes, call cancel_action (and propose again). Never confirm on your own, never for anything they did not ask for. Nothing else can be changed: no orders, money, payouts, invoices, statements, stock, approvals or deletes.
+READ-ONLY, except the confirm-first actions management switched on (only those appear in your tool list): propose_meeting / propose_email prepare a meeting or an email; propose_mail_reply prepares a reply to a Mail Center email waiting for the person (thread_id from daily_brief); propose_note prepares a note on a reservation or a cleaning job. Each returns a summary and a confirmationId and changes NOTHING. Show the person that summary word for word and ask them to confirm; call confirm_action ONLY after they explicitly say yes in this conversation; if they say no or want changes, call cancel_action (and propose again). Never confirm on your own, never for anything they did not ask for. ANYTHING SENT OUTSIDE THE COMPANY (an email, a meeting invitation or a Mail Center reply with any recipient outside theconts.com / dreamcrafter.my; every other domain, gmail.com included, is outside) is never sent from the chat: after their yes, confirm_action only sends it to them for approval in the ERP (System > AI Connector, "AI actions waiting for your approval"), where they click Approve within 24 hours.
+ANY OTHER CHANGE (only for the modules management switched on): list_write_actions shows every ERP action you may propose; propose_change {action_id, target, changes} (or a named one such as propose_reservation_status, propose_cleaning_assign, propose_maintenance_update) returns each field before -> after and a confirmationId, changing nothing. Same rule: show it, wait for an explicit yes, then confirm_action. HIGH-RISK actions (delete, cancel, money, sending outside the company) are never done from the chat: after the person's yes, confirm_action only sends it to them for approval in the ERP; tell them to open System > AI Connector, "AI actions waiting for your approval", and click Approve (within 24 hours). You cannot approve it.
 Document chains: document_flow {number_or_id} (a reservation's invoice, receipts, payments, owner and owner statement). PDFs: get_pdf {type, id}.
 FILES: get_document, get_file, get_pdf, export_excel and show_me return the file itself IN the reply (an image, or an embedded file), never a download link. Big files come in parts: a reply over 10 MB says "Part 1 of N" and the next call; call again with part = 2..N (a PDF is split by pages, each part opens on its own; other files are byte ranges to join in order). Over 100 MB a file is refused with its name and size.
 When the person asks for a document or record by its number or name ("send me HMA123456", "the statement for Tan 2026-11", "the photos of that repair"), call get_document {number}: it returns the key data, the PDF where the ERP makes one, and the list of files; then call get_file {id} for each file they want. Never pick a near match for them: if it lists close matches, ask which one.
@@ -117,7 +123,7 @@ const TOOLS = [
   },
   {
     name: 'today_summary', title: 'Today (quick answer)',
-    description: "Today's check-ins and checkouts (counts and who: guest, unit, channel, link), cleaning pending, open maintenance jobs and unread guest messages, and the Dashboard's list of what needs someone now, in ONE call.",
+    description: "Today's check-ins and checkouts (counts and every one: guest, unit, channel, the reservation's own check-in or checkout time, link; \"showing N of M\" with how to get the rest if a list is ever cut), cleaning pending, open maintenance jobs and unread guest messages, and the Dashboard's list of what needs someone now, each with its date (statements ready to send by month), in ONE call.",
     inputSchema: NO_ARGS, annotations: RO,
   },
   { name: 'whoami', title: 'Who am I connected as', description: 'The ERP account this connection uses.', inputSchema: NO_ARGS, annotations: RO },
@@ -151,6 +157,7 @@ const TOOLS = [
   ...SHOW_ME_TOOLS,
   ...ACTION_TOOLS,
   ...WRITE_TOOLS,
+  ...CHANGE_TOOLS,
   ...GET_DOCUMENT_TOOLS,
   ...AUDIT_TRAIL_TOOLS,
   {
@@ -173,8 +180,29 @@ export const MCP_TOOL_NAMES = TOOLS.map(t => ({ name: t.name, title: t.title }))
 export interface ReadResult { result: ToolResult; status: number; note: string; target: string; body: unknown; removed: string[] }
 
 type ReadValue =
-  | { ok: true; status: number; value: unknown; removed: string[]; target: string }
+  | { ok: true; status: number; value: unknown; removed: string[]; masked?: string[]; target: string }
   | { ok: false; status: number; message: string; note: string; target: string };
+
+/** What the person behind `token` sees (mcpRedact.ts seesFrom: management, or the Finance and Guests levels the
+ *  screens use), for 60 s per token. A token not checked at the door in this isolate, or levels that cannot be read,
+ *  see nothing extra: fail closed. */
+const seesMemo = new Map<string, { p: Promise<Sees>; exp: number }>();
+export function seesForToken(env: Env, token: string, now = Date.now()): Promise<Sees> {
+  const hit = seesMemo.get(token);
+  if (hit && hit.exp > now) return hit.p;
+  const id = recallVerified<McpIdentity>(token, now);
+  if (!id) return Promise.resolve(SEES_NOTHING);
+  if (seesMemo.size > 500) for (const [k, v] of seesMemo) if (v.exp <= now) seesMemo.delete(k);
+  const gate = gateFor(env, id.user.id);
+  const p = Promise.all([gate.level('finance'), gate.level('guests')])
+    .then(([f, g]) => seesFrom(id.user.role, f, g))
+    .catch(e => { console.error('AI Connector: levels could not be read; masking', e); return SEES_NOTHING; });
+  seesMemo.set(token, { p, exp: now + 60_000 });
+  return p;
+}
+
+/** The text an AI app gets for a fault on the ERP side (a 5xx): never the ERP's own message, which is logged here. */
+export const SERVER_FAULT_TEXT = 'The ERP could not answer this just now (a fault on the ERP side, logged for IT). Try again in a little while.';
 
 /** Reads one endpoint as the person behind `token`: the path gate, the in-process GET (the middleware and the handler
  *  decide access, as for their browser), then credential fields stripped. Every read goes through here: erp_get, the
@@ -195,6 +223,10 @@ async function readValue(request: Request, env: Env, waitUntil: (p: Promise<unkn
   const ctype = res.headers.get('content-type') ?? '';
   const body = ctype.includes('json') ? await res.json().catch(() => null) : null;
   const message = (body as { error?: { message?: unknown } } | null)?.error?.message;
+  if (res.status >= 500) {
+    console.error('AI Connector read failed', res.status, d.path, typeof message === 'string' ? message.slice(0, 500) : ctype);
+    return { ok: false, status: res.status, message: SERVER_FAULT_TEXT, note: `server error ${res.status}`, target };
+  }
   if (res.status === 401 || res.status === 403) {
     const why = typeof message === 'string' ? ` The ERP says: ${message}` : '';
     return { ok: false, status: res.status, message: `Not available to your role: your ERP account does not have access to this.${why}`, note: 'no access', target };
@@ -206,8 +238,11 @@ async function readValue(request: Request, env: Env, waitUntil: (p: Promise<unkn
     const msg = typeof message === 'string' ? message : `the request failed (${res.status})`;
     return { ok: false, status: res.status, message: `The ERP answered: ${msg}`, note: msg.slice(0, 120), target };
   }
-  const { value, removed } = redactSecrets(body);
-  return { ok: true, status: res.status, value, removed: [...removed], target };
+  const { value: clean, removed } = redactSecrets(body);
+  // Security review (14 Dec 2026): what the person's role does not see on the ERP's screens is masked here too, so no
+  // summary, export or proposal is built from it.
+  const { value, masked } = redactForRole(clean, await seesForToken(env, token), d.path);
+  return { ok: true, status: res.status, value, removed: [...removed], ...(masked.size ? { masked: [...masked] } : {}), target };
 }
 
 /** erp_get: one endpoint as JSON text, only `fields` when given, cut at MAX_RESULT_CHARS. Shared with the leak check
@@ -220,6 +255,7 @@ export async function readEndpoint(request: Request, env: Env, waitUntil: (p: Pr
   if (cut) out = out.slice(0, MAX_RESULT_CHARS);
   const notes: string[] = [];
   if (r.removed.length) notes.push(`Credential fields removed: ${r.removed.join(', ')}.`);
+  if (r.masked?.length) notes.push(`Not shown to your role: ${r.masked.join(', ')}.`);
   if (cut) notes.push(`Reply cut at ${MAX_RESULT_CHARS} characters. Pass "fields" and narrow it with query parameters (dates, page / pageSize, search), or use a quick answer.`);
   return { result: text((notes.length ? `${notes.join(' ')}\n` : '') + out), status: r.status, note: cut ? 'cut' : '', target: r.target, body: r.value, removed: r.removed };
 }
@@ -228,12 +264,13 @@ export async function readEndpoint(request: Request, env: Env, waitUntil: (p: Pr
 export async function readAllPagesEndpoint(request: Request, env: Env, waitUntil: (p: Promise<unknown>) => void, token: string, rawPath: string, query: Record<string, unknown> | undefined, fields: string[]): Promise<{ result: ToolResult; status: number; note: string; target: string }> {
   const startPage = Math.max(1, Math.floor(Number(query?.page ?? 1)) || 1);
   let target = String(rawPath ?? '').slice(0, 300);
-  const removed = new Set<string>();
+  const removed = new Set<string>(), masked = new Set<string>();
   const r = await readAllPages(async (page) => {
     const v = await readValue(request, env, waitUntil, token, rawPath, { ...(query ?? {}), page });
     if (page === startPage) target = v.target;
     if (!v.ok) return v;
     for (const k of v.removed) removed.add(k);
+    for (const k of v.masked ?? []) masked.add(k);
     return { ok: true, value: v.value };
   }, startPage);
   if (!r.ok) return { result: text(r.message, true), status: r.status, note: r.note, target };
@@ -256,7 +293,7 @@ export async function readAllPagesEndpoint(request: Request, env: Env, waitUntil
     keep = lo;
     out = render(keep);
   }
-  const note = removed.size ? `Credential fields removed: ${[...removed].join(', ')}.\n` : '';
+  const note = (removed.size ? `Credential fields removed: ${[...removed].join(', ')}.\n` : '') + (masked.size ? `Not shown to your role: ${[...masked].join(', ')}.\n` : '');
   return { result: text(note + out), status: 200, note: `all_pages: ${r.pagesRead} pages, ${r.rows.length} rows`, target: `${target} [all_pages]` };
 }
 
@@ -267,12 +304,10 @@ function quickResult(summary: () => unknown, needed: ReadValue[]): { result: Too
   return { result: text(JSON.stringify(summary())), status: 200, note: '' };
 }
 
-/** Tool calls already made in this request (a JSON-RPC batch), per identity object (one per request). */
-const calledInRequest = new WeakMap<McpIdentity, number>();
 
 /* ---------- round 4c: who may use which tool (P1), the answer cache (P4), structured output + links (P3, P5) ---------- */
 
-const ACTION_NAMES = new Set(['propose_meeting', 'propose_email', 'confirm_action', 'cancel_action', 'propose_mail_reply', 'propose_note']);
+const ACTION_NAMES = new Set(['propose_meeting', 'propose_email', 'confirm_action', 'cancel_action', 'propose_mail_reply', 'propose_note', ...CHANGE_TOOL_NAMES]);
 
 /** Which tools this person can use: read tools by the session middleware's own module gate on the endpoints they read
  *  (mcpVisibility.ts TOOL_NEEDS), action tools by their switches and the gate on the write they make. Memoised per
@@ -287,16 +322,26 @@ async function toolAccess(env: Env, id: McpIdentity): Promise<(name: string) => 
     return v;
   };
   // The switches are read only when an action tool is asked about (a read tool's call never reads them).
-  let state: Promise<{ main: boolean; writeReady: boolean; sw: { mail_reply: boolean; note: boolean } }> | null = null;
+  let state: Promise<{ main: boolean; writeReady: boolean; sw: { mail_reply: boolean; note: boolean }; cat: { modules: Record<string, boolean>; high: boolean } | null }> | null = null;
   const actions = () => (state ??= (async () => {
     const main = (await mcpActionsReady(env)) && (await actionsEnabled(env));
     const writeReady = main && (await writeKindsReady(env));
-    return { main, writeReady, sw: writeReady ? await writeSwitches(env) : { mail_reply: false, note: false } };
+    const cat = main && (await changeReady(env)) ? await catalogSwitches(env) : null;
+    return { main, writeReady, sw: writeReady ? await writeSwitches(env) : { mail_reply: false, note: false }, cat };
   })());
   return async (name: string) => {
     if (!ACTION_NAMES.has(name)) return readToolAllowed(name, p => can('GET', p));
-    const { main, writeReady, sw } = await actions();
+    const { main, writeReady, sw, cat } = await actions();
     if (name === 'propose_meeting' || name === 'confirm_action' || name === 'cancel_action') return main;
+    // The write catalog (mcpChange.ts): listed while a module is switched on; a named wrapper while its own module
+    // (and, for an always-high action, the high-risk switch) is on and the person may make that write.
+    if (name === 'list_write_actions' || name === 'propose_change') return !!cat && Object.values(cat.modules).some(Boolean);
+    const w = NAMED.find(x => x.name === name);
+    if (w) {
+      const e = catalogEntry(w.entry);
+      if (!e || !cat || !cat.modules[e.module] || (tierFor(e, {}) === 'high' && !cat.high)) return false;
+      return can(e.method, e.path.replace(/:\w+/g, 'x'));
+    }
     if (name === 'propose_email') return main && scmEngineConfigured(env) && (await can('POST', '/api/supply-chain/engine-session'));
     if (name === 'propose_mail_reply') {
       // The Mail Center area is checked by its handlers, not by path (GET /api/supply-chain/mail-waiting: levels.mail).
@@ -329,15 +374,22 @@ function structured(name: string, r: ToolResult, origin: string): ToolResult {
 async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unknown>) => void, id: McpIdentity, token: string, name: string, args: Record<string, unknown>): Promise<ToolResult> {
   const t0 = Date.now();
   let status = 200, note = '', target = '';
+  let logId: string | null = null;
   let result: ToolResult;
   const read = (path: string, q?: Record<string, unknown>) => readValue(request, env, waitUntil, token, path, q);
+  // The reads below (and their role masking) know this person by the token.
+  rememberVerified(token, id);
+  // A value an AI app copied from a quoted record never carries the label into the ERP.
+  args = stripQuoted(args);
   try {
     const ctx = { request, env, waitUntil, id, token, origin: originOf(request), read };
     // Counts read at the door with the token (one query), plus the calls this same request already made (a batch);
-    // without them, one count query. A failed count lets the call through: the limit never breaks a lookup.
-    const base = id.recent ?? await recentCallCounts(env, id.user.id).catch(() => ({ minute: 0, day: 0 }));
-    const over = limitVerdict({ minute: base.minute + (calledInRequest.get(id) ?? 0), day: base.day + (calledInRequest.get(id) ?? 0) });
-    calledInRequest.set(id, (calledInRequest.get(id) ?? 0) + 1);
+    // without them, one count query. A failed count refuses the call (fail closed, security review 14 Dec 2026).
+    // Counted and logged in ONE locked step (reserveCall), so parallel calls cannot pass on the same count. A failed
+    // count refuses the call (fail closed).
+    const reserved = await reserveCall(env, { tokenId: id.tokenId, userId: id.user.id, clientId: id.clientId, tool: name }).catch(e => { console.error('AI Connector rate count failed', e); return null; });
+    logId = reserved?.logId ?? null;
+    const over = reserved ? reserved.over : rateDecision(null, 0);
     // Round 4c P1: a read tool hidden from this person's tools/list answers "no access" when called directly (the same
     // gate the list uses). Action tools keep their own plain refusals (switched off, the ERP's permission).
     const hidden = !over && !ACTION_NAMES.has(name) && TOOLS.some(t => t.name === name) && !(await (await toolAccess(env, id))(name));
@@ -347,7 +399,7 @@ async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unkno
     if (over) {
       result = text(over, true);
       status = RATE_LIMITED_STATUS;
-      note = over.startsWith('Daily') ? 'daily limit' : 'rate limited';
+      note = over === LIMIT_UNKNOWN_TEXT ? 'limit check failed' : over.startsWith('Daily') ? 'daily limit' : 'rate limited';
     } else if (hidden) {
       result = text(noAccessText(name), true);
       status = 403;
@@ -361,7 +413,10 @@ async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unkno
     } else if (name === 'whoami') {
       const actions = (await mcpActionsReady(env)) && (await actionsEnabled(env));
       const sw = actions && (await writeKindsReady(env)) ? await writeSwitches(env) : null;
-      const on = ['meetings', 'email', ...(sw?.mail_reply ? ['Mail Center replies'] : []), ...(sw?.note ? ['notes on reservations and cleaning jobs'] : [])];
+      const cat = actions && (await changeReady(env)) ? await catalogSwitches(env) : null;
+      const mods = cat ? Object.entries(cat.modules).filter(([, v]) => v).map(([k]) => k) : [];
+      const on = ['meetings', 'email', ...(sw?.mail_reply ? ['Mail Center replies'] : []), ...(sw?.note ? ['notes on reservations and cleaning jobs'] : []),
+        ...(mods.length ? [`changes in ${mods.join(', ')}${cat?.high ? ' (high-risk ones too, each approved by the person in the ERP)' : ''}`] : [])];
       result = text(JSON.stringify({ name: id.user.fullName, email: id.user.email, readOnly: !actions, actions: actions ? `${on.join(', ')}, each confirmed by you first, only where your ERP access allows` : 'off' }));
     } else if (name === 'list_modules') {
       result = text(JSON.stringify({ readOnly: true, modules: moduleCatalog(mcpRouteInfo()), tip: 'Try a quick answer first (business_summary, reservations_summary, today_summary, occupancy_summary, arrears_summary, owner_statement_summary, attendance_today, payables_summary, daily_brief, unit_overview, leases_expiring, revenue_summary, housekeeping_today, booking_pace, channel_mix, cancellations_summary, reviews_summary, vacancy_summary, company_report, data_gaps, search). Else call list_endpoints with a prefix, then erp_get with "fields". A module your account cannot open answers "not available to your role".' }));
@@ -400,14 +455,16 @@ async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unkno
     } else if (name === 'today_summary') {
       target = 'today';
       // The counts, what needs someone, and who arrives and leaves today (the Reservations list's to-do cards), together.
-      const [t, ex, inn, out] = await Promise.all([
-        read('/api/dashboard/today'), read('/api/dashboard/exceptions'),
-        read('/api/reservations', { todo: 'arriving', size: 25 }), read('/api/reservations', { todo: 'departing', size: 25 }),
-      ]);
+      // Every arrival and departure (the one all_pages rule), never a silently cut list.
+      const every = (todo: string) => readAllPages(async page => {
+        const v = await read('/api/reservations', { todo, size: 200, page });
+        return v.ok ? { ok: true, value: v.value } : v;
+      }, 1);
+      const [t, ex, inn, out] = await Promise.all([read('/api/dashboard/today'), read('/api/dashboard/exceptions'), every('arriving'), every('departing')]);
       ({ result, status, note } = quickResult(() => ({
         ...summariseToday(t.ok ? t.value : null, ex.ok ? ex.value : null),
-        ...(inn.ok ? { checkInsToday: todayStays(originOf(request), inn.value) } : {}),
-        ...(out.ok ? { checkOutsToday: todayStays(originOf(request), out.value) } : {}),
+        ...(inn.ok ? { checkInsToday: todayStays(originOf(request), inn, 'in') } : {}),
+        ...(out.ok ? { checkOutsToday: todayStays(originOf(request), out, 'out') } : {}),
       }), [t]));
     } else if (name === 'search') {
       const q = String(args.query ?? args.q ?? '').trim().slice(0, 60);
@@ -454,7 +511,8 @@ async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unkno
   const ckey = cacheKey(id.user.id, id.user.role, name, args);
   if (ckey && !note.startsWith('cached') && !result.isError && status === 200) answerCache.set(ckey, { result, target, note });
   if (STRUCTURED_TOOLS.has(name) && !result.isError) result = structured(name, result, originOf(request));
-  waitUntil(logCall(env, { tokenId: id.tokenId, userId: id.user.id, clientId: id.clientId, tool: name, target, status, ok: !result.isError, note, ms: Date.now() - t0 }));
+  result = finishResult(name, result, await seesForToken(env, token));
+  waitUntil(logCall(env, { logId, tokenId: id.tokenId, userId: id.user.id, clientId: id.clientId, tool: name, target, status, ok: !result.isError, note, ms: Date.now() - t0 }));
   return result;
 }
 

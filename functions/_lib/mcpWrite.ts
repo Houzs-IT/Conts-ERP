@@ -6,9 +6,11 @@
  *
  *   propose_mail_reply  Mail Center's own Reply (engine POST /api/mail-center/threads/:id/reply) after the Mail Center
  *                       sign-on that Mail Center opens with (POST /api/supply-chain/engine-session, already the one
- *                       sign-on confirm_action may make, for propose_email). Body: { text, afterMessageId } only:
- *                       afterMessageId is the newest message the person was shown, so the engine's reply guard answers
- *                       409 already_replied when a colleague replied in between; `force` is never sent. It never makes
+ *                       sign-on confirm_action may make, for propose_email). Body: { text, afterMessageId, to,
+ *                       strictAfter: true } only: afterMessageId is the newest message the person was shown, `to` the
+ *                       exact stored recipient, and strictAfter (engine #1709) makes the engine answer 409 newer_message
+ *                       when ANY message arrived in between (409 already_replied on an older engine when a colleague
+ *                       replied); `force` is never sent. It never makes
  *                       a mailbox: someone whose Mail Center was never opened (no engine account or no mailbox of
  *                       their own, read-only via GET /api/supply-chain/mail-waiting) is told to open Mail Center first,
  *                       at propose AND again at confirm, before any sign-on.
@@ -28,7 +30,9 @@
  * Pure apart from `WriteDeps`, so the whole propose -> confirm path is unit-tested with a stand-in ERP
  * (src/lib/mcpWrite.test.mjs). mcpActionTools.ts supplies the real deps.
  */
-import { ACTIONS_OFF, MAX_CONFIRMED_PER_DAY, actionBodyAllowed, validConfirmationId, type ActionKind } from './mcpActions';
+import { serverFault } from './mcpRedact';
+import { ACTIONS_OFF, actionBodyAllowed, outsideRecipients, validConfirmationId, type ActionKind } from './mcpActions';
+import { OUTSIDE_APPROVAL_NOTE, addressesIn, approvalReplyText, dailyLimitRefusal, hasUnsafeText, textRefusal } from './mcpCatalog';
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? v as Obj : {});
@@ -128,7 +132,10 @@ export function readWaiting(v: unknown): { kind: 'not_opened'; note: string } | 
 export const OPEN_MAIL_FIRST = 'Open Mail Center in the ERP first (Mail, once) so your mailbox is set up. The AI Connector never creates a mailbox.';
 export const MAX_REPLY = 20_000;
 
-export type MailPayload = { threadId: string; text: string; afterMessageId: string; to: string; subject: string };
+/** `recipients` is the exact list the reply is sent to (independent review of 4ec5f9a7): passed to the engine as its
+ *  explicit `to`, so it can never become whoever wrote to the thread last. `to` is the same, for display. */
+export type MailPayload = { threadId: string; text: string; afterMessageId: string; to: string; recipients: string[]; subject: string; mailbox?: string };
+const EMAIL_ONE = /^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]+$/;
 
 /** propose_mail_reply's checks against the waiting threads read as the person. */
 export function buildMailReply(args: Obj, threads: WaitingThread[]): { ok: true; payload: MailPayload; summary: string } | { ok: false; error: string; status: number } {
@@ -143,25 +150,33 @@ export function buildMailReply(args: Obj, threads: WaitingThread[]): { ok: true;
     return { ok: false, status: 404, error: `That email is not one waiting for your reply (assigned to you, or unassigned in your own mailbox). Only those can be answered from here; open Mail Center for the rest.${list ? ` Waiting for you now: ${list}.` : ' Nothing is waiting for your reply now.'}` };
   }
   if (!t.newestMessageId) return { ok: false, status: 409, error: 'That email cannot be answered from here (its messages could not be checked for a colleague\'s reply). Open it in Mail Center.' };
+  const bad = textRefusal(text, 'The reply');
+  if (bad) return { ok: false, status: 400, error: bad };
+  // The exact recipient: the thread's sender address, one valid address or nothing (never a display name).
+  const recipients = addressesIn(t.fromEmail);
+  if (recipients.length !== 1 || !EMAIL_ONE.test(recipients[0])) return { ok: false, status: 409, error: 'That email has no single sender address to answer. Reply in Mail Center.' };
+  if (hasUnsafeText(t.subject) || hasUnsafeText(t.mailbox)) return { ok: false, status: 409, error: 'That email\'s subject contains a hidden or control character, so its reply cannot be shown safely. Reply in Mail Center.' };
   const subject = /^re:/i.test(t.subject) ? t.subject : `Re: ${t.subject}`;
-  const to = t.fromEmail || t.fromName;
+  const to = recipients[0];
+  // No text of the incoming email in the summary (independent review of 4ec5f9a7): it is the outside sender's words.
   const summary = [
     'Reply in Mail Center',
     `From: ${t.mailbox || 'the email\'s mailbox'}`,
-    `To: ${t.fromName ? `${t.fromName} <${t.fromEmail}>` : t.fromEmail}`,
+    `To: ${to}`,
     `Subject: ${subject}`,
-    t.snippet ? `Answering: "${cut(t.snippet, 240)}"` : '',
     '',
     text,
     '',
     'It leaves the company once sent and cannot be called back. If a colleague replies to this email before you confirm, it is NOT sent (Mail Center\'s reply guard). It is kept in the email\'s thread in Mail Center.',
   ].filter((l, i, a) => l !== '' || (i > 0 && a[i - 1] !== '')).join('\n');
-  return { ok: true, payload: { threadId: t.id, text, afterMessageId: t.newestMessageId, to, subject: t.subject }, summary };
+  return { ok: true, payload: { threadId: t.id, text, afterMessageId: t.newestMessageId, to, recipients, subject: t.subject, mailbox: t.mailbox }, summary };
 }
 
 /* ---------- outcomes (pure) ---------- */
 
 const errorOf = (b: unknown, status: number): string => {
+  const fault = serverFault(status, b, 'AI Connector write');
+  if (fault) return fault;
   const e = obj(b).error;
   if (e && typeof e === 'object' && typeof obj(e).message === 'string') return str(obj(e).message);
   if (typeof e === 'string') return e;
@@ -175,6 +190,9 @@ export function describeWrite(kind: WriteKind, status: number, body: unknown, la
     if (status >= 200 && status < 300 && b.ok !== false) {
       return { ok: true, message: b.queued ? `Reply to ${label} queued: the first try did not go through; Mail Center retries it every 5 minutes and the thread shows whether it was delivered.` : `Reply sent to ${label}. It is in the email's thread in Mail Center.` };
     }
+    // Engine #1709 strictAfter: ANY message newer than the one the reply was proposed against (or that message
+    // missing / unknown) refuses it; force cannot bypass it.
+    if (status === 409 && (b.code === 'newer_message' || b.code === 'after_message_required' || b.code === 'after_message_unknown')) return { ok: false, message: 'Not sent: a newer message arrived on that email after this reply was proposed. Read it in Mail Center and propose the reply again.' };
     if (status === 409 && b.code === 'already_replied') return { ok: false, message: `Not sent: ${str(b.by) || 'a colleague'} already replied${b.at ? ` at ${str(b.at)}` : ''}. Read their reply in Mail Center first; propose again if you still want to send yours.` };
     if (status === 404) return { ok: false, message: 'Not sent: that email is not in your mailboxes in Mail Center.' };
     if (status === 401 || status === 403) return { ok: false, message: `Not sent: Mail Center refused it for your account (${errorOf(body, status)}).` };
@@ -205,13 +223,25 @@ export interface WriteDeps {
   ready: () => Promise<boolean>;
   mainOn: () => Promise<boolean>;
   switches: () => Promise<Record<WriteAction, boolean>>;
-  createPending: (kind: WriteKind, payload: unknown, summary: string) => Promise<{ id: string; expiresAt: string }>;
+  /** tier 'high': it goes outside the company, so it is only ever approved in the ERP (needs migration 0475). */
+  createPending: (kind: WriteKind, payload: unknown, summary: string, tier?: 'high') => Promise<{ id: string; expiresAt: string }>;
+  /** Whether the in-app approval is set up (migration 0475). */
+  approvalReady: () => Promise<boolean>;
+  /** Null when a send outside the company is allowed for this person now: the main switch, the "High-risk actions"
+   *  switch and the module's switch (independent review of 4ec5f9a7, item 7). Else why not. */
+  outsideSendRefusal: (kind: 'email' | 'meeting' | 'mail_reply') => Promise<string | null>;
+  /** A proposal's tier and whether it was sent for approval; null when it is not open. */
+  pendingTier: (id: string) => Promise<{ tier: 'high' | 'normal' | null; armed: boolean } | null>;
+  /** Sends a high proposal for approval in the ERP once: its new expiry, or null. */
+  arm: (id: string) => Promise<string | null>;
   peekPending: (id: string) => Promise<ActionKind | null>;
-  consumePending: (id: string) => Promise<PendingRow | null>;
+  /** Claims it once, the daily limit in the same SQL step: the row, 'limit', or null. */
+  consumePending: (id: string) => Promise<PendingRow | 'limit' | null>;
   finishPending: (id: string, outcome: 'done' | 'failed', result: string) => Promise<void>;
-  confirmedToday: () => Promise<number>;
+  /** Confirmed actions of this person in 24 hours, normal and high apart (mcpCatalog.ts DAILY_LIMITS). */
+  confirmedToday: () => Promise<{ normal: number; high: number }>;
   /** THE one in-process write as the person: a single-use permit for exactly this method, path and body fence. */
-  write: (actionId: string, req: { method: 'PATCH'; path: string; body: Obj; fence: WriteKind }) => Promise<{ status: number; body: unknown }>;
+  write: (actionId: string, req: { method: 'PATCH'; path: string; body: Obj; fence: 'reservation_note' | 'cleaning_note' }) => Promise<{ status: number; body: unknown }>;
   /** Mail Center: the sign-on (single-use permit), the engine reply, sign out. */
   engineReply: (actionId: string, threadId: string, body: Obj) => Promise<{ status: number; body: unknown }>;
   /** The ERP audit trail (audit_log), as the person. */
@@ -283,10 +313,17 @@ export async function proposeWrite(d: WriteDeps, tool: 'propose_mail_reply' | 'p
     if (waiting.kind === 'not_listed') return { ok: false, status: 502, target, message: 'Mail Center cannot list your waiting emails yet (the supply chain engine needs its update). Reply in Mail Center instead.' };
     const p = buildMailReply(args, waiting.threads);
     if (!p.ok) return { ok: false, status: p.status, target, message: p.error };
-    const row = await d.createPending('mail_reply', p.payload, p.summary);
     const { threadId, to } = p.payload;
+    // The Connect rule (owner, 14 Dec 2026): a reply leaving the company is never sent from the chat.
+    const outside = outsideRecipients('mail_reply', p.payload);
+    if (outside.length && !(await d.approvalReady())) return { ok: false, status: 503, target, message: 'Not proposed: a reply outside the company needs the in-app approval, which is not set up on this system yet (migration 0475). Reply in Mail Center instead.' };
+    const sw = outside.length ? await d.outsideSendRefusal('mail_reply') : null;
+    if (sw) return { ok: false, status: 403, target, message: sw };
+    const summary = outside.length ? `${p.summary}\n\nOUTSIDE the company: ${outside.join(', ')}. ${OUTSIDE_APPROVAL_NOTE}` : p.summary;
+    const row = await d.createPending('mail_reply', p.payload, summary, outside.length ? 'high' : undefined);
+    if (outside.length) await d.audit('ai_connector.proposed', 'email_threads', threadId, { via: 'AI Connector', confirmationId: row.id, kind: 'mail_reply', to, outside, subject: p.payload.subject });
     // The log line names the thread and the recipient, never the text.
-    return { ok: true, status: 200, target: `propose mail_reply: thread ${threadId} to ${cut(to, 60)}`, message: '', body: { confirmationId: row.id, summary: p.summary, expiresAt: row.expiresAt, instruction: CONFIRM_NOTE } };
+    return { ok: true, status: 200, target: `propose mail_reply: thread ${threadId} to ${cut(to, 60)}`, message: '', body: { confirmationId: row.id, summary, expiresAt: row.expiresAt, instruction: outside.length ? `${CONFIRM_NOTE} ${OUTSIDE_APPROVAL_NOTE}` : CONFIRM_NOTE } };
   }
 
   const tt = str(args.target_type).trim().toLowerCase();
@@ -333,8 +370,20 @@ export async function confirmWrite(d: WriteDeps, rawId: string): Promise<WriteOu
   if (!peek || !isWriteKind(peek)) return null;
   const blocked = await blockedFor(d, switchForKind(peek));
   if (blocked) return { ok: false, ...blocked, target };
-  if ((await d.confirmedToday()) >= MAX_CONFIRMED_PER_DAY) return { ok: false, status: 429, target, message: `Not done: the limit of ${MAX_CONFIRMED_PER_DAY} AI actions in 24 hours is reached. Do it in the ERP instead.` };
+  // Outside the company: only sent for the person's approval in the ERP, never done here.
+  const tier = await d.pendingTier(cid);
+  if (tier?.tier === 'high') {
+    if (tier.armed) return { ok: false, status: 409, target, message: 'This already waits for approval in the ERP. Nothing more can be done from the chat: the person approves or rejects it on System > AI Connector, "AI actions waiting for your approval".' };
+    const expiresAt = await d.arm(cid);
+    if (!expiresAt) return { ok: false, status: 404, target, message: 'That confirmation is not open: it was already used or cancelled, lapsed after 10 minutes, or belongs to another connection. Propose it again.' };
+    await d.audit('ai_connector.sent_for_approval', 'mcp_pending_actions', cid, { via: 'AI Connector', confirmationId: cid, kind: peek, expiresAt });
+    const message = approvalReplyText(d.origin ?? '', expiresAt, 'it goes outside the company');
+    return { ok: true, status: 202, target: `sent for approval ${target}`, message, body: { done: false, awaitingApproval: true, expiresAt, message } };
+  }
+  const limit = dailyLimitRefusal('normal', await d.confirmedToday());
+  if (limit) return { ok: false, status: 429, target, message: limit };
   const row = await d.consumePending(cid);
+  if (row === 'limit') return { ok: false, status: 429, target, message: dailyLimitRefusal('normal', { normal: Infinity, high: Infinity }) ?? 'Daily limit reached.' };
   if (!row || !isWriteKind(row.kind)) return { ok: false, status: 404, target, message: 'That confirmation is not open: it was already used or cancelled, lapsed after 10 minutes, or belongs to another connection. Propose it again.' };
   const kind = row.kind;
   const p = obj(row.payload);
@@ -373,18 +422,38 @@ async function doNote(d: WriteDeps, actionId: string, kind: 'reservation_note' |
   return { ...out, status: res.status, after: { noteChars: str(p.text).length } };
 }
 
-async function doMailReply(d: WriteDeps, actionId: string, p: Obj): Promise<{ ok: boolean; message: string; status: number; after?: Obj }> {
+/** The Mail Center reply itself, for the ERP's approval page too (as the signed-in person). */
+export const runMailReply = (d: Pick<WriteDeps, 'read' | 'engineReply'>, actionId: string, p: Obj) => doMailReply(d, actionId, p);
+
+/** The recipients stored with a reply proposal: every one a single valid address, else null (an old or altered row). */
+export function storedRecipients(p: Obj): string[] | null {
+  const r = Array.isArray(p.recipients) ? p.recipients.map(x => str(x).trim().toLowerCase()) : [];
+  return r.length && r.every(a => EMAIL_ONE.test(a) && !hasUnsafeText(a)) ? r : null;
+}
+
+async function doMailReply(d: Pick<WriteDeps, 'read' | 'engineReply'>, actionId: string, p: Obj): Promise<{ ok: boolean; message: string; status: number; after?: Obj }> {
   const threadId = str(p.threadId);
-  if (!SAFE_ID.test(threadId) || !str(p.afterMessageId)) return { ok: false, status: 400, message: 'Not sent: the email to answer is not valid. Propose it again.' };
+  const recipients = storedRecipients(p);
+  if (!SAFE_ID.test(threadId) || !str(p.afterMessageId) || !recipients) return { ok: false, status: 400, message: 'Not sent: the email to answer is not valid. Propose it again.' };
   // Never a new mailbox: Mail Center must already be open for this person (read-only check) BEFORE the sign-on, which
-  // would otherwise give a first-time person a mailbox.
-  const w = await d.read('/api/supply-chain/mail-waiting');
+  // would otherwise give a first-time person a mailbox. The same read lists the thread's newest message.
+  const w = await d.read('/api/supply-chain/mail-waiting', { list: '1' });
   if (!w.ok) return { ok: false, status: w.status, message: w.status === 401 || w.status === 403 ? 'Not sent: your account does not have access to Mail Center.' : `Not sent: Mail Center could not be checked (${w.message}).` };
-  if (readWaiting(w.value).kind === 'not_opened') return { ok: false, status: 409, message: `Not sent. ${OPEN_MAIL_FIRST}` };
-  const body = { text: str(p.text), afterMessageId: str(p.afterMessageId) };
+  const waiting = readWaiting(w.value);
+  if (waiting.kind === 'not_opened') return { ok: false, status: 409, message: `Not sent. ${OPEN_MAIL_FIRST}` };
+  if (waiting.kind !== 'ok') return { ok: false, status: 502, message: 'Not sent: Mail Center cannot list your waiting emails, so it is not known whether anything arrived since. Reply in Mail Center.' };
+  // ANY message newer than the one the proposal was made against (an inbound email or anyone's reply), or the email no
+  // longer waiting for this person: refused (independent review of 4ec5f9a7, item 3).
+  const t = waiting.threads.find(x => x.id === threadId);
+  if (!t) return { ok: false, status: 409, message: 'Not sent: that email is no longer waiting for your reply (someone answered it, it was reassigned, or it is not among your 10 oldest waiting). Open it in Mail Center.' };
+  if (t.newestMessageId !== str(p.afterMessageId)) return { ok: false, status: 409, message: 'Not sent: a newer message arrived on that email (or someone replied) after this reply was proposed. Read it in Mail Center and propose again.' };
+  // The exact recipients go to the engine as its explicit `to` (one address: no Cc, no reply-all).
+  // strictAfter (engine #1709): the engine itself refuses the reply if ANY message is newer than afterMessageId,
+  // closing the moment between this check and the send. An engine without it ignores the key.
+  const body = { text: str(p.text), afterMessageId: str(p.afterMessageId), to: recipients.join(', '), strictAfter: true };
   if (!actionBodyAllowed('mail_reply', body)) return { ok: false, status: 400, message: 'Not done: blocked by the AI Connector\'s write fence.' };
   const res = await d.engineReply(actionId, threadId, body);
-  const out = describeWrite('mail_reply', res.status, res.body, str(p.to));
+  const out = describeWrite('mail_reply', res.status, res.body, recipients.join(', '));
   const rb = obj(res.body);
   return { ...out, status: res.status, after: { to: str(p.to), subject: cut(str(p.subject), 120), messageId: str(rb.messageId) || null, queued: rb.queued === true } };
 }

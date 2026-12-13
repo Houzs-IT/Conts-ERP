@@ -45,9 +45,9 @@ test("all_pages: an endpoint that ignores page is read once, rows not doubled", 
 });
 
 test("all_pages: row cap and page cap, with where to continue", async () => {
-  const big = await readAllPages(pagedList(5000, 500).read, 1);
+  const big = await readAllPages(pagedList(9000, 500).read, 1);
   assert.equal(big.rows.length, ALL_PAGES_MAX_ROWS);
-  assert.equal(joinedReply(big).allPages.nextPage, 5);
+  assert.equal(joinedReply(big).allPages.nextPage, 11);
   const many = await readAllPages(pagedList(100000, 10, false).read, 1);
   assert.equal(many.pagesRead, ALL_PAGES_MAX_PAGES);
 });

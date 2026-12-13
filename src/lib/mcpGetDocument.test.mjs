@@ -50,7 +50,7 @@ function erp(deny = []) {
     '/api/documents/d3/download': { status: 200, contentType: 'video/mp4', body: new Uint8Array(16 * 1024 * 1024) },
     '/api/documents/d4/download': { status: 404, contentType: 'application/json', body: new Uint8Array() },
     '/api/documents/d5/download': { status: 200, contentType: 'application/pdf', body: PDF },
-    '/api/guest-documents/gd1/pdf': { status: 200, contentType: 'text/html; charset=utf-8', body: HTML },
+    '/api/guest-documents/gd1/pdf?format=pdf&for=connector': { status: 200, contentType: 'application/pdf', body: PDF },
   };
   const deps = {
     origin: O,
@@ -107,11 +107,11 @@ test('get_document: a reservation by reference lists its guest invoice as a file
   assert.deepEqual(b.data.guestDocuments, [{ type: 'Guest invoice', number: 'INV-0001', status: 'issued' }]);
   assert.equal(b.data.documents, undefined);
   assert.ok(b.data.notes.endsWith('[cut]'));
-  assert.deepEqual(b.files, [{ fileId: 'reservation:r1:gdoc/gd1', name: 'INV-0001.html', mimeType: 'text/html', sizeKB: null }]);
+  assert.deepEqual(b.files, [{ fileId: 'reservation:r1:gdoc/gd1', name: 'INV-0001.pdf', mimeType: 'application/pdf', sizeKB: 1 }]);
   assert.equal(r.attached.length, 0);
   const f = await G.runGetFile(deps, 'reservation:r1:gdoc/gd1');
   assert.equal(f.isError, false, f.text);
-  assert.deepEqual(f.attached[0].resource, { uri: 'conts-file://reservation/gd1/INV-0001.html', mimeType: 'text/html', blob: Buffer.from(HTML).toString('base64') });
+  assert.deepEqual(f.attached[0].resource, { uri: 'conts-file://reservation/gd1/INV-0001.pdf', mimeType: 'application/pdf', blob: Buffer.from(PDF).toString('base64') });
   assert.doesNotMatch(JSON.stringify(f), NO_URL);
 });
 
@@ -128,10 +128,11 @@ test('get_document: an owner statement by "<owner> YYYY-MM" attaches its PDF its
   assert.equal(res.resource.mimeType, 'application/pdf');
   assert.equal(res.resource.uri, 'conts-file://statement/s1/Owner-statement-s1.pdf');
   assert.ok(res.resource.blob.startsWith('JVBERi0'));
-  assert.deepEqual(b.files, [{ fileId: 'statement:s1:receipt/d5', name: 'tnb.pdf', mimeType: null, sizeKB: null }]);
+  assert.deepEqual(b.files, [{ fileId: 'statement:s1:receipt/d5', name: 'tnb.pdf', mimeType: 'application/pdf', sizeKB: 1 }]);
   assert.doesNotMatch(JSON.stringify(b.pdf) + JSON.stringify(r.attached), NO_URL);
   assert.equal((await G.runGetDocument(deps, 'tan ah kow 2026-11', true, 2)).status, 400, 'a small PDF has one part');
-  assert.equal(fetched.length, 0, 'get_document never reads a file');
+  // A receipt whose record keeps no type or size is opened once to measure it (live test, 14 Dec 2026), never attached.
+  assert.deepEqual(fetched, ['/api/documents/d5/download']);
 });
 
 test('get_document: a unit lists its files with fileIds and attaches none of them', async () => {
@@ -157,13 +158,23 @@ test('get_document: a near miss or several exact matches pick nothing', async ()
   assert.equal(two.status, 409); assert.match(two.text, /guest:g1.*guest:g2/);
 });
 
+test('file lists never answer a type or size of null', async () => {
+  const refs = [
+    { key: 'receipt/x', name: 'scan.JPG', mimeType: null, size: null, path: '/missing' },
+    { key: 'receipt/y', name: 'bill', mimeType: null, size: null, path: '/ok' },
+  ];
+  await G.fillFileMeta({ fetchFile: async p => (p === '/ok' ? { status: 200, contentType: 'application/pdf; x=1', body: new Uint8Array(3000) } : { status: 404, contentType: '', body: new Uint8Array() }) }, refs);
+  assert.deepEqual(refs.map(r => [r.mimeType, r.size]), [['image/jpeg', null], ['application/pdf', 3000]]);
+  assert.equal(G.mimeFromName('a.xlsx'), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+});
+
 test('get_document: a guest invoice number, and a supply chain number', async () => {
   const { deps } = erp();
   const inv = body(await G.runGetDocument(deps, 'inv-0001', true));
   const invR = await G.runGetDocument(deps, 'inv-0001', true);
   assert.equal(inv.type, 'guest_invoice'); assert.equal(inv.page, `${O}/reservations/bookings?view=all&open=r1`);
-  assert.equal(inv.pdf.fileName, 'INV-0001.html'); assert.match(inv.notes[0], /print-ready HTML/);
-  assert.equal(invR.attached[0].resource.mimeType, 'text/html');
+  assert.equal(inv.pdf.fileName, 'INV-0001.pdf'); assert.match(inv.notes[0], /PDF files: the issued document/);
+  assert.equal(invR.attached[0].resource.mimeType, 'application/pdf');
   assert.ok(!JSON.stringify(inv.data).includes('/api/'));
   const denied = await G.runGetDocument(erp(['/api/guest-documents/gd1/pdf']).deps, 'inv-0001', true);
   assert.equal(denied.isError, true); assert.equal(denied.status, 403); assert.equal(denied.attached.length, 0);
