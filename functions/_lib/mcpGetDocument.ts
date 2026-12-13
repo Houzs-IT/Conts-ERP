@@ -279,7 +279,7 @@ export async function openRecord(deps: GetDocumentDeps, kind: string, id: string
 }
 
 /** A guest invoice or official receipt by its number (finance), from the Guest documents list. */
-async function openGuestDocument(deps: GetDocumentDeps, number: string): Promise<Opened | null> {
+export async function openGuestDocument(deps: GetDocumentDeps, number: string): Promise<Opened | null> {
   const r = await deps.read('/api/guest-documents', { q: number, pageSize: 5 });
   if (!r.ok) return null;
   const d = arr(obj(r.value).data).find(x => sameNumber(x.docNo, number));
@@ -294,7 +294,7 @@ async function openGuestDocument(deps: GetDocumentDeps, number: string): Promise
 }
 
 /** An owner statement by "<owner> YYYY-MM": the Statements list for that month, the row whose owner equals it. */
-async function findStatement(deps: GetDocumentDeps, number: string): Promise<string | null> {
+export async function findStatement(deps: GetDocumentDeps, number: string): Promise<string | null> {
   const s = statementName(number);
   if (!s) return null;
   const r = await deps.read('/api/statements', { period: s.period, q: s.owner, pageSize: 50 });
