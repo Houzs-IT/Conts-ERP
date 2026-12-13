@@ -7,7 +7,7 @@ const KL_TODAY = `to_char(now() AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD')`
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kuala_Lumpur' });
 const day = (d: string) => numericDate(d.slice(0, 10));
 /** The Malaysian day (YYYY-MM-DD) of an ISO time: every alert carries the date it is about (live test, 14 Dec 2026). */
-const mytDay = (iso: string) => new Date(Date.parse(iso) + 8 * 3600e3).toISOString().slice(0, 10);
+const mytDay = (iso: string) => { const t = Date.parse(String(iso)); return Number.isFinite(t) ? new Date(t + 8 * 3600e3).toISOString().slice(0, 10) : null; };
 
 /** GET /api/dashboard/exceptions — what needs a person, highest risk first. One action per row. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
@@ -70,7 +70,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   // sent" for one month (GET /api/statements summary.notSent), counted per month so the figure names its months (live
   // test, 14 Dec 2026: "217 ready to send" was every month together and read as this month's).
   const byPeriod = (session.manage || can(session, 'finance', 'view'))
-    ? await all<{ period: string; n: number }>(env, `SELECT period, COUNT(*) AS n FROM owner_statements WHERE state = 'finalised' GROUP BY period ORDER BY period DESC`)
+    ? await all<{ period: string; n: number }>(env, `SELECT substr(period_start, 1, 7) AS period, COUNT(*) AS n FROM owner_statements WHERE state = 'finalised' GROUP BY 1 ORDER BY 1 DESC`)
     : [];
   const n = byPeriod.reduce((s, r) => s + Number(r.n), 0);
   if (n > 0) {
