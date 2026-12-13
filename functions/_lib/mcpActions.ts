@@ -1,5 +1,5 @@
 /**
- * AI Connector actions, document flow and PDF links (owner, 26 Nov 2026): the pure rules, unit-tested in
+ * AI Connector actions and document flow (owner, 26 Nov 2026): the pure rules, unit-tested in
  * src/lib/mcpActions.test.mjs. The tools themselves are in mcpServer.ts.
  *
  * ACTIONS, "confirm first, then do" (先确认再做). The connector may book a meeting and send an email for the signed-in
@@ -372,38 +372,6 @@ export function statementFlow(origin: string, statementId: string, report: unkno
   }));
   return { start, chain, notes: units.length ? ['The reservations behind each unit\'s figures are listed on the statement report.'] : ['This statement has no report to draw (made before Property OS).'] };
 }
-
-/* ---------- PDF download links ---------- */
-
-/** Where connector PDFs are kept in the MEDIA bucket. */
-export const EXPORT_PREFIX = 'mcp-exports/';
-/** get_file's copies of uploaded files: served as downloads only, never as a page (functions/api/mcp/export.ts). */
-export const EXPORT_FILES_PREFIX = `${EXPORT_PREFIX}files/`;
-export const EXPORT_TTL_MS = 15 * 60_000;
-
-async function hmacHex(secret: string, text: string): Promise<string> {
-  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(`mcp-export|${secret}`), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(text));
-  return Array.from(new Uint8Array(sig), b => b.toString(16).padStart(2, '0')).join('');
-}
-
-/** The query string of a short-lived download link for one stored file. */
-export async function signExport(secret: string, key: string, exp: number): Promise<string> {
-  return `k=${enc(key)}&e=${exp}&s=${await hmacHex(secret, `${key}|${exp}`)}`;
-}
-
-/** 'ok', 'expired', or 'bad' (wrong signature, or not a connector export). Constant-time compare. */
-export async function verifyExport(secret: string, key: string, exp: string, sig: string, now: number): Promise<'ok' | 'expired' | 'bad'> {
-  if (!secret || !key.startsWith(EXPORT_PREFIX) || key.includes('..') || !/^\d{10,16}$/.test(exp) || !/^[0-9a-f]{64}$/.test(sig)) return 'bad';
-  const want = await hmacHex(secret, `${key}|${exp}`);
-  let diff = 0;
-  for (let i = 0; i < want.length; i++) diff |= want.charCodeAt(i) ^ sig.charCodeAt(i);
-  if (diff !== 0) return 'bad';
-  return Number(exp) > now ? 'ok' : 'expired';
-}
-
-/** A file name that is safe in a header and a bucket key. */
-export const safeFileName = (s: string) => (s.replace(/[^A-Za-z0-9 ._()-]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100) || 'document');
 
 /** The IT Hub's 409 for a booking (src/lib/meetings.ts ConflictReply) in one plain sentence, with its suggestion. */
 export function conflictText(body: unknown, dir: MeetingDirectory | null): string {

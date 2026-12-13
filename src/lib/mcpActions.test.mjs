@@ -164,18 +164,11 @@ test('reservation flow without finance access: money parts absent and the refusa
   assert.deepEqual(f.notes, ['Payments, invoices and receipts are not available to your role.']);
 });
 
-test('signed export links: valid, tampered, foreign key and expired', async () => {
-  const key = 'mcp-exports/2026-11-26/abc/Owner statement.pdf';
-  const qs = await A.signExport('secret-1', key, NOW + 1000);
-  const q = new URLSearchParams(qs);
-  assert.equal(q.get('k'), key);
-  assert.equal(await A.verifyExport('secret-1', q.get('k'), q.get('e'), q.get('s'), NOW), 'ok');
-  assert.equal(await A.verifyExport('secret-1', q.get('k'), q.get('e'), q.get('s'), NOW + 2000), 'expired');
-  assert.equal(await A.verifyExport('secret-2', q.get('k'), q.get('e'), q.get('s'), NOW), 'bad');
-  assert.equal(await A.verifyExport('secret-1', key, String(NOW + 99_000), q.get('s'), NOW), 'bad', 'expiry changed');
-  assert.equal(await A.verifyExport('secret-1', 'receipts/x.pdf', q.get('e'), q.get('s'), NOW), 'bad', 'outside mcp-exports');
-  assert.equal(await A.verifyExport('', key, q.get('e'), q.get('s'), NOW), 'bad');
-  assert.equal(A.safeFileName('Owner statement Tan/Ah "Kow" 2026-11'), 'Owner statement Tan Ah Kow 2026-11');
+test('no download links: the signed-export helpers and the GET /api/mcp/export route are gone', () => {
+  assert.equal(A.signExport, undefined);
+  assert.equal(A.verifyExport, undefined);
+  assert.equal(A.EXPORT_PREFIX, undefined);
+  assert.equal(fs.existsSync(new URL('../../functions/api/mcp/export.ts', import.meta.url)), false);
 });
 
 test('pending-action lifecycle on real SQL: single use, lapse, wrong owner, cancel, daily count', async () => {

@@ -69,20 +69,21 @@ test('the annotated picture: red box, arrow, escaped caption; the answer carries
   assert.match(svg, /stroke="red"/);
   assert.match(svg, /<polygon/);
   assert.match(svg, /Press &quot;New &lt;x&gt;&quot;/);
-  assert.match(M.annotatedHtml(svg, 't'), /<svg/);
-  const t = M.showMeText(hit, 'https://erp.test', 'c', 'https://erp.test/api/mcp/export?k=1', '2026-11-27');
+  assert.equal(M.annotatedHtml, undefined);
+  const t = M.showMeText(hit, 'https://erp.test', 'c', 'owners-payouts-Start-payout-run-annotated.svg', '2026-11-27');
   assert.equal(t.note, M.SHOT_NOTE);
   assert.match(t.note, /test data/);
   assert.equal(t.box.x, hit.box[0]);
   assert.equal(t.openThePage, 'https://erp.test/owners/payouts?highlight=Start%20payout%20run');
-  assert.equal(t.annotatedImageExpires, '15 minutes');
+  assert.match(t.annotatedImage, /^owners-payouts-Start-payout-run-annotated\.svg \(attached/);
+  assert.equal(t.annotatedImageExpires, undefined);
   assert.equal(M.SHOW_ME_TOOL.annotations.readOnlyHint, true);
 });
 
-test('show_me returns a plain WebP image, never SVG, and serves the annotated page with no scripts allowed', () => {
+test('show_me returns the WebP as an image item and the annotated SVG as an attached file, never a link', () => {
   const tools = readFileSync(`${ROOT}/functions/_lib/mcpHowtoTools.ts`, 'utf8');
   assert.match(tools, /mimeType: 'image\/webp'/);
-  assert.doesNotMatch(tools, /image\/svg\+xml/);
-  const exp = readFileSync(`${ROOT}/functions/api/mcp/export.ts`, 'utf8');
-  assert.match(exp, /default-src 'none'; img-src data:/);
+  assert.match(tools, /mimeType: 'image\/svg\+xml'/);
+  assert.doesNotMatch(tools, /signExport|MEDIA\.put|mcp\/export/);
+  assert.equal(existsSync(`${ROOT}/functions/api/mcp/export.ts`), false);
 });

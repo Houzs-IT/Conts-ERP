@@ -9,14 +9,16 @@
  *                          else "<owner> YYYY-MM" for an owner statement, else an id search gave ("unit:<id>"). The
  *                          record is read through the route its page reads; a refusal passes through (no data, no files).
  *                          Reply: text JSON {type, number, page, data, pdf, files [{fileId, name, mimeType, sizeKB}],
- *                          notes}; an owner statement's PDF (the Owners page's generator, run on the server) as an
- *                          embedded resource. Uploaded files are only LISTED.
+ *                          notes}; an owner statement's PDF (the Owners page's generator, run on the server), or a
+ *                          guest invoice / receipt's print-ready HTML, as the file itself (mcpFileParts.ts: 10 MB
+ *                          parts, `part`). Uploaded files are only LISTED.
  *   get_file {id}          fileId = "<kind>:<recordId>:<fileKey>". Re-opens that record as the person, rebuilds its
  *                          file list, serves the file only when it is on that list, through the route the page opens it
- *                          with (GET /api/documents/:id/download), as the person. Image -> image item; anything else ->
- *                          embedded resource with its real type; always a 15-minute link; over 15 MB the link only.
+ *                          with (GET /api/documents/:id/download), as the person. The file itself: image -> image item;
+ *                          anything else -> resource blob with its real type; over 10 MB in parts (`part`). No links.
  */
 import { FETCH_SPECS, findById, parseFetchId } from './mcpQuick';
+import { filePart, safeName, type FileItem } from './mcpFileParts';
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? v as Obj : {});
@@ -30,36 +32,27 @@ export const sameNumber = (a: unknown, b: unknown): boolean => {
   return n(a) !== '' && n(a) === n(b);
 };
 
-/** The text part's cap (mcpServer.ts MAX_RESULT_CHARS); embedded PDFs and files are outside it. */
+/** The text part's cap (mcpServer.ts MAX_RESULT_CHARS); attached files are outside it. */
 export const MAX_TEXT_CHARS = 100_000;
 /** A string in `data` longer than this is cut. */
 export const MAX_STRING_CHARS = 2000;
-/** The largest PDF get_document embeds; a bigger one is its download link only. */
-export const PDF_EMBED_MAX_BYTES = 8 * 1024 * 1024;
-/** get_file embeds a file up to this size; a bigger one is its download link only. */
-export const FILE_EMBED_MAX_BYTES = 15 * 1024 * 1024;
-
-export type ResourceItem = { type: 'resource'; resource: { uri: string; mimeType: string; blob: string } };
-export type ImageItem = { type: 'image'; data: string; mimeType: string };
 
 export type DocRead = { ok: true; status: number; value: unknown } | { ok: false; status: number; message: string; note: string };
 export type FetchedFile = { status: number; contentType: string; body: Uint8Array };
 export type StatementPdf =
-  | { ok: true; bytes: Uint8Array; fileName: string; url: string; expiresAt: string }
-  | { ok: false; refused: boolean; status: number; message: string; note: string; url?: string };
+  | { ok: true; bytes: Uint8Array; fileName: string; mimeType: string }
+  | { ok: false; status: number; message: string; note: string };
 
 export interface GetDocumentDeps {
   origin: string;
   read(path: string, query?: Record<string, unknown>): Promise<DocRead>;
   /** One file through the ERP route, as the person; the raw status, type and bytes. */
   fetchFile(path: string): Promise<FetchedFile>;
-  /** An owner statement's PDF (get_pdf's), with its 15-minute link. */
+  /** An owner statement's PDF (get_pdf's), or its print-ready HTML when it was made before Property OS. */
   statementPdf(id: string): Promise<StatementPdf>;
-  /** The bytes behind a 15-minute signed link, or null when file storage is not set up. */
-  store(bytes: Uint8Array, contentType: string, name: string): Promise<{ url: string; expiresAt: string } | null>;
 }
 
-export type GetDocumentReply = { text: string; isError: boolean; status: number; note: string; target: string; attached: Array<ImageItem | ResourceItem> };
+export type GetDocumentReply = { text: string; isError: boolean; status: number; note: string; target: string; attached: FileItem[] };
 
 /* ---------- the data digest ---------- */
 
@@ -155,14 +148,15 @@ export function statementReceiptRefs(detail: unknown): FileRef[] {
 
 /* ---------- opening one record as the person ---------- */
 
-type Opened = { type: string; number: string; page: string; data: unknown; refs: FileRef[]; filesError: string | null; notes: string[]; pdf: 'statement' | null };
+type Opened = { type: string; number: string; page: string; data: unknown; refs: FileRef[]; filesError: string | null; notes: string[]; pdf: 'statement' | { guestDoc: string } | null };
 type Refusal = { refused: { message: string; status: number; note: string } };
 const refusal = (message: string, status: number, note: string): Refusal => ({ refused: { message, status, note } });
 const notFound = (what: string): Refusal => refusal(`That ${what} was not found, or your account cannot see it.`, 404, 'not found');
 const fromRead = (r: Extract<DocRead, { ok: false }>, what: string): Refusal => refusal(r.status === 404 ? `That ${what} was not found, or your account cannot see it.` : r.message, r.status, r.note);
 const filesRefused = (r: Extract<DocRead, { ok: false }>, what: string): string => (r.status === 401 || r.status === 403 ? `Your account cannot open the ${what}.` : `The ${what} could not be read: ${r.message}`);
 
-const GUEST_DOC_NOTE = 'Guest invoices and receipts are print pages made in the browser (the ERP has no server PDF for them): open the link while signed in to the ERP and press Print / Save as PDF.';
+const GUEST_DOC_NOTE = 'Guest invoices and receipts are print-ready HTML files (the ERP has no server PDF for them): open the file and Print / Save as PDF.';
+const guestDocPath = (id: string) => `/api/guest-documents/${enc(id)}/pdf`;
 
 /** Opens one record AS THE PERSON through the reads its ERP page makes, with the list of files that page shows. */
 export async function openRecord(deps: GetDocumentDeps, kind: string, id: string, hit: SearchHit | null): Promise<Opened | Refusal> {
@@ -193,15 +187,17 @@ export async function openRecord(deps: GetDocumentDeps, kind: string, id: string
   if (kind === 'reservation') {
     const r = await deps.read(`/api/reservations/${enc(id)}`);
     if (!r.ok) return fromRead(r, 'reservation');
-    const v = obj(r.value);
-    const printPages = arr(v.documents).map(d => ({
+    const { documents, ...v } = obj(r.value);
+    const docs = arr(documents).filter(d => safeKeyPart(str(d.id)));
+    const guestDocuments = docs.map(d => ({
       type: str(d.type) === 'receipt' ? 'Official receipt' : str(d.type) === 'invoice' ? 'Guest invoice' : str(d.typeLabel) || 'Document',
-      number: str(d.docNo), status: d.voidedAt ? 'void' : 'issued', printPage: o + (str(d.pdf) || `/api/guest-documents/${enc(str(d.id))}/pdf`),
+      number: str(d.docNo), status: d.voidedAt ? 'void' : 'issued',
     }));
     return {
       ...base, type: 'reservation', number: str(v.externalRef) || hit?.ref || id, page: o + FETCH_SPECS.reservation.page(id),
-      data: { ...v, guestDocuments: printPages },
-      notes: printPages.length ? [GUEST_DOC_NOTE] : ['A reservation has no PDF or uploaded files of its own. No guest invoice or receipt is listed for it (none issued, or your role does not see them).'],
+      data: { ...v, guestDocuments },
+      refs: docs.map(d => ({ key: `gdoc/${str(d.id)}`, name: `${safeName(str(d.docNo) || str(d.id))}.html`, mimeType: 'text/html', size: null, path: guestDocPath(str(d.id)) })),
+      notes: guestDocuments.length ? [GUEST_DOC_NOTE] : ['A reservation has no PDF or uploaded files of its own. No guest invoice or receipt is listed for it (none issued, or your role does not see them).'],
     };
   }
   if (kind === 'cleaning') {
@@ -288,12 +284,12 @@ async function openGuestDocument(deps: GetDocumentDeps, number: string): Promise
   if (!r.ok) return null;
   const d = arr(obj(r.value).data).find(x => sameNumber(x.docNo, number));
   if (!d) return null;
-  const printPage = deps.origin + (str(d.pdf) || `/api/guest-documents/${enc(str(d.id))}/pdf`);
+  const { pdf: _printPath, ...row } = d;
   const rid = str(d.reservationId);
+  const reservation = rid ? deps.origin + FETCH_SPECS.reservation.page(rid) : null;
   return {
-    type: str(d.type) === 'receipt' ? 'official_receipt' : 'guest_invoice', number: str(d.docNo), page: printPage,
-    data: { ...d, printPage, reservation: rid ? deps.origin + FETCH_SPECS.reservation.page(rid) : null },
-    refs: [], filesError: null, pdf: null, notes: [GUEST_DOC_NOTE],
+    type: str(d.type) === 'receipt' ? 'official_receipt' : 'guest_invoice', number: str(d.docNo), page: reservation ?? deps.origin,
+    data: { ...row, reservation }, refs: [], filesError: null, pdf: safeKeyPart(str(d.id)) ? { guestDoc: str(d.id) } : null, notes: [GUEST_DOC_NOTE],
   };
 }
 
@@ -308,12 +304,6 @@ async function findStatement(deps: GetDocumentDeps, number: string): Promise<str
 }
 
 /* ---------- the replies ---------- */
-
-function base64(bytes: Uint8Array): string {
-  let bin = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(bin);
-}
 
 /** `<kind>:<recordId>:<fileKey>`: the owning record travels with the file, so get_file re-opens it first. */
 export const fileIdOf = (kind: string, id: string, key: string): string => `${kind}:${id}:${key}`;
@@ -337,8 +327,19 @@ function fitText(build: (rows: number) => unknown): string {
 /** The record kind as get_file names it in a fileId (search's kind). */
 const FILE_KIND: Record<string, string> = { owner_statement: 'statement', utility_bill: 'bill', maintenance_job: 'maintenance', cleaning_job: 'cleaning' };
 
+type DocFile = { ok: true; bytes: Uint8Array; fileName: string; mimeType: string } | { ok: false; status: number; message: string; note: string };
+
+/** The record's own document as the person: an owner statement's PDF, or a guest invoice / receipt's print-ready HTML. */
+async function documentFile(deps: GetDocumentDeps, which: 'statement' | { guestDoc: string }, recordId: string, number: string): Promise<DocFile> {
+  if (which === 'statement') return deps.statementPdf(recordId);
+  const got = await deps.fetchFile(guestDocPath(which.guestDoc));
+  if (got.status === 401 || got.status === 403) return { ok: false, status: got.status, message: 'Not available to your role: guest invoices and receipts are for people with Finance access.', note: 'no access' };
+  if (got.status !== 200) return { ok: false, status: got.status, message: `The invoice or receipt could not be read (HTTP ${got.status}).`, note: `file ${got.status}` };
+  return { ok: true, bytes: got.body, fileName: `${safeName(number || which.guestDoc)}.html`, mimeType: 'text/html' };
+}
+
 /** get_document: one record by its exact number, reference or name, as the person. */
-export async function runGetDocument(deps: GetDocumentDeps, rawNumber: string, withFiles: boolean): Promise<GetDocumentReply> {
+export async function runGetDocument(deps: GetDocumentDeps, rawNumber: string, withFiles: boolean, part = 1): Promise<GetDocumentReply> {
   const number = rawNumber.trim().slice(0, 100);
   const target = `document:${number}`.slice(0, 200);
   const fail = (text: string, status: number, note: string): GetDocumentReply => ({ text, isError: true, status, note, target, attached: [] });
@@ -374,29 +375,33 @@ export async function runGetDocument(deps: GetDocumentDeps, rawNumber: string, w
   if ('refused' in opened) return fail(opened.refused.message, opened.refused.status, opened.refused.note);
   const rec = opened;
 
-  const attached: Array<ImageItem | ResourceItem> = [];
+  const attached: FileItem[] = [];
   const notes = [...rec.notes];
   let pdf: Obj | null = null;
   let logNote = '';
-  if (rec.pdf === 'statement') {
-    const p = await deps.statementPdf(recordId);
-    if (p.ok) {
-      const fits = p.bytes.byteLength <= PDF_EMBED_MAX_BYTES;
-      if (fits) attached.push({ type: 'resource', resource: { uri: p.url, mimeType: 'application/pdf', blob: base64(p.bytes) } });
-      pdf = { filename: p.fileName, downloadUrl: p.url, expiresAt: p.expiresAt, embedded: fits };
-      if (!fits) notes.push('The PDF is too large to put in this reply: use its download link (15 minutes).');
-      logNote = `pdf ${p.bytes.byteLength}B`;
-    } else if (p.refused) {
-      return fail(p.message, p.status, p.note);
+  if (rec.pdf) {
+    const got = await documentFile(deps, rec.pdf, recordId, rec.number);
+    if (!got.ok) {
+      if (got.status === 401 || got.status === 403) return fail(got.message, got.status, got.note);
+      notes.push(got.message);
+      logNote = got.note;
     } else {
-      pdf = p.url ? { printPage: p.url } : null;
-      notes.push(p.message);
-      logNote = p.note;
+      const uriId = rec.pdf === 'statement' ? recordId : rec.pdf.guestDoc;
+      const fp = await filePart({
+        bytes: got.bytes, fileName: got.fileName, mimeType: got.mimeType, uriKind: rec.pdf === 'statement' ? 'statement' : 'guest-document', uriId, part,
+        callFor: k => `get_document {number: ${JSON.stringify(number)}, part: ${k}}`,
+      });
+      if (!fp.ok) return fail(fp.message, fp.status, 'file part');
+      attached.push(fp.item);
+      pdf = { ...fp.meta, attached: true };
+      logNote = fp.note;
     }
+  } else if (part !== 1) {
+    return fail(`${rec.number} has no file of its own to send in parts; ask for get_document without part.`, 400, 'no parts');
   }
 
   const kindForFile = FILE_KIND[rec.type] ?? rec.type;
-  const files = rec.refs.map(f => ({ fileId: fileIdOf(kindForFile, recordId, f.key), name: f.name, mimeType: f.mimeType, sizeKB: sizeKB(f.size) }));
+  const files = rec.refs.map(f => ({ fileId: fileIdOf(kindForFile, recordId, f.key), name: safeName(f.name), mimeType: f.mimeType, sizeKB: sizeKB(f.size) }));
   if (withFiles && files.length) notes.push('Files are listed, not attached: call get_file {id: fileId} for the one the person wants.');
   const text = fitText(rows => ({
     type: rec.type, number: rec.number, page: rec.page, data: digest(rec.data, rows), pdf,
@@ -409,10 +414,9 @@ export async function runGetDocument(deps: GetDocumentDeps, rawNumber: string, w
   };
 }
 
-const EMBEDDABLE_IMAGE = /^image\/(?:jpeg|png|webp|gif)$/;
-
-/** get_file: ONE file by the fileId get_document listed; the owning record is re-opened as the person first. */
-export async function runGetFile(deps: GetDocumentDeps, rawId: string): Promise<GetDocumentReply> {
+/** get_file: ONE file by the fileId get_document listed; the owning record is re-opened as the person first. The file
+ *  itself comes back (mcpFileParts.ts), part `part` when it is over 10 MB. */
+export async function runGetFile(deps: GetDocumentDeps, rawId: string, part = 1): Promise<GetDocumentReply> {
   const fileId = rawId.trim().slice(0, 300);
   const target = `file:${fileId}`.slice(0, 200);
   const fail = (text: string, status: number, note: string): GetDocumentReply => ({ text, isError: true, status, note, target, attached: [] });
@@ -429,17 +433,10 @@ export async function runGetFile(deps: GetDocumentDeps, rawId: string): Promise<
   if (got.status !== 200) return fail(`The file could not be read (HTTP ${got.status}). Open it on the ERP page: ${opened.page}`, got.status, `file ${got.status}`);
   const served = (got.contentType.split(';')[0] || '').trim().toLowerCase();
   const mime = (served && served !== 'application/octet-stream' ? served : ref.mimeType?.toLowerCase()) || 'application/octet-stream';
-  const stored = await deps.store(got.body, mime, ref.name);
-  const fits = got.body.byteLength <= FILE_EMBED_MAX_BYTES;
-  const uri = stored?.url ?? deps.origin + ref.path;
-  const attached: Array<ImageItem | ResourceItem> = !fits ? []
-    : EMBEDDABLE_IMAGE.test(mime) ? [{ type: 'image', data: base64(got.body), mimeType: mime }]
-      : [{ type: 'resource', resource: { uri, mimeType: mime, blob: base64(got.body) } }];
-  const out = {
-    name: ref.name, mimeType: mime, sizeKB: sizeKB(got.body.byteLength), downloadUrl: uri,
-    ...(stored ? { expiresAt: stored.expiresAt } : { linkNote: 'This link opens only while signed in to the ERP (file storage for 15-minute links is not set up).' }),
-    embedded: fits, ...(fits ? {} : { why: `Over ${FILE_EMBED_MAX_BYTES / 1024 / 1024} MB: use the download link.` }),
-    record: opened.page,
-  };
-  return { text: JSON.stringify(out), isError: false, status: 200, note: `${mime} ${got.body.byteLength}B${fits ? '' : ' link-only'}`, target, attached };
+  const fp = await filePart({
+    bytes: got.body, fileName: ref.name, mimeType: mime, uriKind: parsed.kind, uriId: parsed.key.split('/')[1], part,
+    callFor: k => `get_file {id: ${JSON.stringify(fileId)}, part: ${k}}`,
+  });
+  if (!fp.ok) return fail(fp.message, fp.status, 'file part');
+  return { text: JSON.stringify(fp.meta), isError: false, status: 200, note: fp.note, target, attached: [fp.item] };
 }

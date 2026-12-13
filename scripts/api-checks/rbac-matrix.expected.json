@@ -168,7 +168,6 @@
  "GET /api/maintenance/technician-pay": "AAAAFFFU",
  "GET /api/maintenance/technicians": "AAAAFFFU",
  "GET /api/mcp": "AAAAAAAA",
- "GET /api/mcp/export": "AAAAAAAA",
  "GET /api/mcp/oauth/authorize": "AAAAAAAA",
  "GET /api/mcp/proactive/unsubscribe": "AAAAAAAA",
  "GET /api/meetings/[[path]]": "EEEEFFFU",

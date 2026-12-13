@@ -14,6 +14,8 @@ const G = await import('../../functions/_lib/mcpGetDocument.ts');
 const O = 'https://erp.example';
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
 const PDF = new TextEncoder().encode('%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF');
+const HTML = new TextEncoder().encode('<!doctype html><title>INV-0001</title>');
+const NO_URL = /https?:\/\/|\/api\/|downloadUrl|expiresAt|%[0-9A-F]{2}/;
 
 const SEARCH = {
   hma123: [{ kind: 'reservation', id: 'r1', label: 'Ali Baba', ref: 'HMA123', sub: 'Skyline D25-13', checkIn: '2026-11-02', target: '/reservations/bookings?view=all&ref=HMA123&open=r1' }],
@@ -28,7 +30,6 @@ const SEARCH = {
 function erp(deny = []) {
   const reads = [];
   const fetched = [];
-  const stored = [];
   const denied = p => deny.some(d => p === d || p.startsWith(d));
   const routes = {
     '/api/reservations/r1': () => ({ id: 'r1', externalRef: 'HMA123', guestName: 'Ali Baba', checkIn: '2026-11-02', checkOut: '2026-11-05', notes: 'x'.repeat(3000),
@@ -49,6 +50,7 @@ function erp(deny = []) {
     '/api/documents/d3/download': { status: 200, contentType: 'video/mp4', body: new Uint8Array(16 * 1024 * 1024) },
     '/api/documents/d4/download': { status: 404, contentType: 'application/json', body: new Uint8Array() },
     '/api/documents/d5/download': { status: 200, contentType: 'application/pdf', body: PDF },
+    '/api/guest-documents/gd1/pdf': { status: 200, contentType: 'text/html; charset=utf-8', body: HTML },
   };
   const deps = {
     origin: O,
@@ -59,14 +61,17 @@ function erp(deny = []) {
       const r = routes[path];
       return r ? { ok: true, status: 200, value: r() } : { ok: false, status: 404, message: 'The ERP answered: not found', note: 'not found' };
     },
-    async fetchFile(path) { fetched.push(path); return files[path] ?? { status: 404, contentType: '', body: new Uint8Array() }; },
-    async statementPdf(id) {
-      if (denied('/api/statements')) return { ok: false, refused: true, status: 403, message: 'no', note: 'no access' };
-      return { ok: true, bytes: PDF, fileName: `Owner statement ${id}.pdf`, url: `${O}/api/mcp/export?k=x`, expiresAt: '2026-12-12T00:15:00Z' };
+    async fetchFile(path) {
+      fetched.push(path);
+      if (denied(path)) return { status: 403, contentType: 'application/json', body: new Uint8Array() };
+      return files[path] ?? { status: 404, contentType: '', body: new Uint8Array() };
     },
-    async store(bytes, type, name) { stored.push({ bytes: bytes.byteLength, type, name }); return { url: `${O}/api/mcp/export?k=${stored.length}`, expiresAt: 'later' }; },
+    async statementPdf(id) {
+      if (denied('/api/statements')) return { ok: false, status: 403, message: 'no', note: 'no access' };
+      return { ok: true, bytes: PDF, fileName: `Owner statement ${id}.pdf`, mimeType: 'application/pdf' };
+    },
   };
-  return { deps, reads, fetched, stored };
+  return { deps, reads, fetched };
 }
 
 const body = r => JSON.parse(r.text);
@@ -92,33 +97,40 @@ test('digest strips data-URLs, cuts strings over 2000 characters and long lists'
   assert.ok(!JSON.stringify(d).includes('base64'));
 });
 
-test('get_document: a reservation by reference, with its guest invoice as a print page, no files, no bytes', async () => {
+test('get_document: a reservation by reference lists its guest invoice as a file, attaches nothing', async () => {
   const { deps } = erp();
   const r = await G.runGetDocument(deps, 'hma123', true);
   assert.equal(r.isError, false);
   const b = body(r);
   assert.equal(b.type, 'reservation'); assert.equal(b.number, 'HMA123');
   assert.equal(b.page, `${O}/reservations/bookings?view=all&open=r1`);
-  assert.equal(b.data.guestDocuments[0].printPage, `${O}/api/guest-documents/gd1/pdf`);
+  assert.deepEqual(b.data.guestDocuments, [{ type: 'Guest invoice', number: 'INV-0001', status: 'issued' }]);
+  assert.equal(b.data.documents, undefined);
   assert.ok(b.data.notes.endsWith('[cut]'));
-  assert.deepEqual(b.files, []);
+  assert.deepEqual(b.files, [{ fileId: 'reservation:r1:gdoc/gd1', name: 'INV-0001.html', mimeType: 'text/html', sizeKB: null }]);
   assert.equal(r.attached.length, 0);
+  const f = await G.runGetFile(deps, 'reservation:r1:gdoc/gd1');
+  assert.equal(f.isError, false, f.text);
+  assert.deepEqual(f.attached[0].resource, { uri: 'conts-file://reservation/gd1/INV-0001.html', mimeType: 'text/html', blob: Buffer.from(HTML).toString('base64') });
+  assert.doesNotMatch(JSON.stringify(f), NO_URL);
 });
 
-test('get_document: an owner statement by "<owner> YYYY-MM" embeds its PDF and lists its receipts once', async () => {
+test('get_document: an owner statement by "<owner> YYYY-MM" attaches its PDF itself and lists its receipts once', async () => {
   const { deps, fetched } = erp();
   const r = await G.runGetDocument(deps, 'tan ah kow 2026-11', true);
   assert.equal(r.isError, false, r.text);
   const b = body(r);
   assert.equal(b.type, 'owner_statement'); assert.equal(b.number, 'Tan Ah Kow 2026-11');
-  assert.deepEqual(b.pdf, { filename: 'Owner statement s1.pdf', downloadUrl: `${O}/api/mcp/export?k=x`, expiresAt: '2026-12-12T00:15:00Z', embedded: true });
+  assert.deepEqual(b.pdf, { fileName: 'Owner-statement-s1.pdf', mimeType: 'application/pdf', size: PDF.byteLength, parts: 1, part: 1, partName: 'Owner-statement-s1.pdf', partSize: PDF.byteLength, attached: true });
   assert.equal(r.attached.length, 1);
   const res = r.attached[0];
   assert.equal(res.type, 'resource');
   assert.equal(res.resource.mimeType, 'application/pdf');
-  assert.equal(res.resource.uri, b.pdf.downloadUrl);
+  assert.equal(res.resource.uri, 'conts-file://statement/s1/Owner-statement-s1.pdf');
   assert.ok(res.resource.blob.startsWith('JVBERi0'));
   assert.deepEqual(b.files, [{ fileId: 'statement:s1:receipt/d5', name: 'tnb.pdf', mimeType: null, sizeKB: null }]);
+  assert.doesNotMatch(JSON.stringify(b.pdf) + JSON.stringify(r.attached), NO_URL);
+  assert.equal((await G.runGetDocument(deps, 'tan ah kow 2026-11', true, 2)).status, 400, 'a small PDF has one part');
   assert.equal(fetched.length, 0, 'get_document never reads a file');
 });
 
@@ -148,8 +160,13 @@ test('get_document: a near miss or several exact matches pick nothing', async ()
 test('get_document: a guest invoice number, and a supply chain number', async () => {
   const { deps } = erp();
   const inv = body(await G.runGetDocument(deps, 'inv-0001', true));
-  assert.equal(inv.type, 'guest_invoice'); assert.equal(inv.page, `${O}/api/guest-documents/gd1/pdf`);
-  assert.equal(inv.pdf, null); assert.match(inv.notes[0], /print page/);
+  const invR = await G.runGetDocument(deps, 'inv-0001', true);
+  assert.equal(inv.type, 'guest_invoice'); assert.equal(inv.page, `${O}/reservations/bookings?view=all&open=r1`);
+  assert.equal(inv.pdf.fileName, 'INV-0001.html'); assert.match(inv.notes[0], /print-ready HTML/);
+  assert.equal(invR.attached[0].resource.mimeType, 'text/html');
+  assert.ok(!JSON.stringify(inv.data).includes('/api/'));
+  const denied = await G.runGetDocument(erp(['/api/guest-documents/gd1/pdf']).deps, 'inv-0001', true);
+  assert.equal(denied.isError, true); assert.equal(denied.status, 403); assert.equal(denied.attached.length, 0);
   const so = body(await G.runGetDocument(deps, 'SO-2611-001', true));
   assert.equal(so.type, 'sales_order'); assert.equal(so.data.customerName, 'Ali'); assert.equal(so.page, `${O}/sales/orders?engine=x`);
   const dlv = body(await G.runGetDocument(deps, 'DO-2611-009', true));
@@ -168,29 +185,42 @@ test('get_document: a record the person cannot open gives no data and no files',
   assert.deepEqual(files.files, []); assert.match(files.filesError, /cannot open/);
 });
 
-test('get_file: an image comes back as an image, other files as a resource with their real type, always with a link', async () => {
-  const { deps, stored } = erp();
+test('get_file: an image comes back as an image item, other files as a resource blob with their real type, no link', async () => {
+  const { deps } = erp();
   const img = await G.runGetFile(deps, 'unit:u1:doc/d1');
   assert.equal(img.isError, false);
   assert.deepEqual(img.attached[0], { type: 'image', data: Buffer.from(PNG).toString('base64'), mimeType: 'image/jpeg' });
-  assert.equal(body(img).downloadUrl, `${O}/api/mcp/export?k=1`);
+  assert.equal(body(img).fileName, 'front.jpg');
+  assert.doesNotMatch(JSON.stringify(img), NO_URL);
   const doc = await G.runGetFile(deps, 'unit:u1:doc/d2');
   assert.equal(doc.attached[0].type, 'resource');
   assert.equal(doc.attached[0].resource.mimeType, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
-  assert.equal(doc.attached[0].resource.uri, `${O}/api/mcp/export?k=2`);
+  assert.equal(doc.attached[0].resource.uri, 'conts-file://unit/d2/contract.docx');
   const pdf = await G.runGetFile(deps, 'statement:s1:receipt/d5');
   assert.equal(pdf.attached[0].resource.mimeType, 'application/pdf');
   assert.ok(pdf.attached[0].resource.blob.startsWith('JVBERi0'));
-  assert.equal(stored.length, 3);
+  assert.doesNotMatch(JSON.stringify([doc, pdf]), NO_URL);
 });
 
-test('get_file: over 15 MB is a link only', async () => {
+test('get_file: a 16 MB video comes in two byte parts that join back; part 3 is refused', async () => {
   const { deps } = erp();
-  const r = await G.runGetFile(deps, 'unit:u1:doc/d3');
-  assert.equal(r.isError, false);
-  assert.equal(r.attached.length, 0);
-  const b = body(r);
-  assert.equal(b.embedded, false); assert.ok(b.downloadUrl); assert.match(b.why, /15 MB/);
+  const one = await G.runGetFile(deps, 'unit:u1:doc/d3');
+  assert.equal(one.isError, false, one.text);
+  const b = body(one);
+  assert.equal(b.parts, 2); assert.equal(b.partName, 'big.mp4.part1of2'); assert.match(b.next, /get_file \{id: "unit:u1:doc\/d3", part: 2\}/);
+  const two = await G.runGetFile(deps, 'unit:u1:doc/d3', 2);
+  const joined = Buffer.concat([one, two].map(r => Buffer.from(r.attached[0].resource.blob, 'base64')));
+  assert.equal(joined.length, 16 * 1024 * 1024);
+  assert.equal((await G.runGetFile(deps, 'unit:u1:doc/d3', 3)).status, 400);
+  assert.doesNotMatch(JSON.stringify(one), NO_URL);
+});
+
+test('get_file: the file route answering 403 returns nothing of the file', async () => {
+  const { deps, fetched } = erp(['/api/documents/d1/download']);
+  const r = await G.runGetFile(deps, 'unit:u1:doc/d1');
+  assert.equal(r.isError, true); assert.equal(r.status, 403); assert.equal(r.attached.length, 0);
+  assert.deepEqual(fetched, ['/api/documents/d1/download']);
+  assert.doesNotMatch(r.text, /base64|front\.jpg/);
 });
 
 test('get_file: the record read refused is a refusal, and the file is never fetched', async () => {
@@ -213,10 +243,9 @@ test('get_file: an id not on the record\'s list is refused without fetching; a m
 });
 
 test('get_file: the ERP refusing the file itself (its own mayOpen) passes through', async () => {
-  const { deps, stored } = erp();
+  const { deps } = erp();
   const r = await G.runGetFile(deps, 'maintenance:m1:doc/d4');
   assert.equal(r.isError, true); assert.equal(r.status, 404); assert.equal(r.attached.length, 0);
-  assert.equal(stored.length, 0);
 });
 
 test('get_file: an expense receipt; a file id parses only in the shape get_document makes', async () => {

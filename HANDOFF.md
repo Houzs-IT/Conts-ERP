@@ -591,6 +591,16 @@ phone: Settings > System). Connector address: `https://erp.theconts.com/api/mcp`
     `GET /api/documents/:id/download` as the person (its `mayOpen` still decides). Image = image item; else embedded
     resource with its real type; always a 15-minute link (copy under `mcp-exports/files/`, served by `/api/mcp/export`
     as a download only, the stored type only when a browser cannot run it); over 15 MB link only.
+- **Files IN the reply, no links (owner, 13 Dec 2026; as Houzs PR 6513).** Superseded the links above: get_document,
+  get_file, get_pdf, export_excel and show_me put the file itself in the reply through `functions/_lib/mcpFileParts.ts`
+  `filePart` (image -> MCP `image`; else `resource {uri: conts-file://<kind>/<id>/<name>, mimeType, blob}`). Over 10 MB
+  a file comes in parts (`part` = 1..N): a PDF by pages with pdf-lib (`<name>-pages-a-b-of-N.pdf`, each opens alone),
+  anything else as byte ranges (`<name>.partKofN`); over 100 MB refused. Names and URIs keep only `A-Za-z0-9._-` (any
+  other run becomes one `-`, never percent-encoding: the iPhone app fails on `%20`). Guest invoices / receipts and
+  pre-Property-OS statements are sent as their print-ready HTML file; show_me's annotated picture as an SVG file.
+  Removed: `GET /api/mcp/export`, the `mcp-exports/` copies in MEDIA, `signExport` / `verifyExport` / `EXPORT_*`.
+  Objects already under `mcp-exports/` in the MEDIA bucket are dead and can be deleted (nothing reads them).
+  Tests: `src/lib/mcpFileParts.test.mjs`, `src/lib/mcpGetDocument.test.mjs`.
 
 ## Mail Center re-synced with Houzs, 26 Nov 2026
 
