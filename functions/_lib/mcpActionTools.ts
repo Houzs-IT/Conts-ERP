@@ -315,6 +315,13 @@ export function changeDeps(c: ToolCtx): ChangeDeps {
       const r = await c.read(path, q);
       return r.ok ? { ok: true, status: r.status, value: r.value } : { ok: false, status: r.status, message: r.message };
     },
+    // Unmasked, only for the high-risk stale check's hash (mcpChange.ts recordHash): never returned to the AI app.
+    readRaw: async (path, q) => {
+      const qs = q && Object.keys(q).length ? `?${new URLSearchParams(q)}` : '';
+      const res = await inner(c, 'GET', path + qs);
+      const v = await res.json().catch(() => null);
+      return res.ok ? { ok: true, status: res.status, value: v } : { ok: false, status: res.status, message: `HTTP ${res.status}` };
+    },
     createPending: p => createPendingChange(c.env, { tokenId: c.id.tokenId, userId: uid, ...p }),
     peekPending: id => peekPending(c.env, id, c.id.tokenId, uid),
     arm: id => armPending(c.env, id, c.id.tokenId, uid),

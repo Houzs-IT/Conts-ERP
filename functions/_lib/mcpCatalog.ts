@@ -65,8 +65,16 @@ export interface CatalogEntry {
   /** Body keys that carry addresses something is sent or invited to: any address outside the company makes the
    *  proposal high (the Connect rule; outsideAddresses below). */
   readonly recipients?: readonly string[];
-  /** A POST that adds a new record (nothing to read before it: the card shows every field it will have). */
+  /** A POST that adds a new record (nothing to read before it: the card shows every field it will have). It must not
+   *  change any existing record (re-review of 76c24ac4); one that does is excluded or loses the field that does it. */
   readonly create?: boolean;
+  /** Fields of the STORED record (the read before) whose addresses the route notifies on any change (a meeting's guests
+   *  are emailed on a time, room or link change): any outside address there, or the field missing from the read, makes
+   *  the proposal high (re-review of 76c24ac4). */
+  readonly storedRecipients?: readonly string[];
+  /** The proposal is high when the STORED record's field has one of these values (reinstating a cancelled or no-show
+   *  reservation). */
+  readonly highWhenBefore?: Readonly<Record<string, readonly unknown[]>>;
 }
 
 export const moduleSwitchKey = (m: WriteModule) => `mcp.write.${m}`;
@@ -144,6 +152,25 @@ export function tierFor(e: CatalogEntry, changes: Record<string, unknown> | unkn
   return 'normal';
 }
 
+/** The tier once the record has been read (re-review of 76c24ac4): high when the stored record already notifies anyone
+ *  outside the company (or cannot be checked), or its current state makes the change high. Else the tier from the
+ *  change alone. */
+export function tierWithBefore(e: CatalogEntry, changes: Record<string, unknown> | unknown[], before: Record<string, unknown> | null): Tier {
+  const t = tierFor(e, changes);
+  if (t !== 'normal') return t;
+  if (e.storedRecipients?.length || e.highWhenBefore) {
+    if (!before) return 'high';
+    for (const k of e.storedRecipients ?? []) {
+      if (!(k in before)) { if (k === e.storedRecipients![0]) return 'high'; continue; }
+      if (outsideAddresses(before[k]).length) return 'high';
+    }
+    for (const [k, when] of Object.entries(e.highWhenBefore ?? {})) if (k in before && when.includes(before[k])) return 'high';
+  }
+  return 'normal';
+}
+/** The stored fields a normal proposal must find unchanged at confirm (who it would notify, the state that decided its tier). */
+export const tierWatchKeys = (e: CatalogEntry): string[] => [...(e.storedRecipients ?? []), ...Object.keys(e.highWhenBefore ?? {})];
+
 /** Whether a high-risk proposal of this entry can show what it changes (independent review of 4ec5f9a7): an entry with
  *  an address :param needs a read of that record (by id, or a list it is found in); one without needs to be a create
  *  (every field it will have is shown) or to read the whole thing it replaces. Anything else is never offered high. */
@@ -192,9 +219,17 @@ export const OUTSIDE_APPROVAL_NOTE = 'It goes OUTSIDE the company, so it is neve
 
 /** Characters that can make text on an approval card look like something else (independent review of 4ec5f9a7):
  *  zero-width and direction marks, bidi embeddings, overrides and isolates, line and paragraph separators, the BOM,
- *  and every C0 / C1 control except tab and newline. A value carrying one is refused, never shown. */
+ *  and every C0 / C1 control except tab, newline and carriage return (normalised). The zero-width joiner (U+200D) is
+ *  allowed: it joins emoji and some scripts and cannot reorder text (re-review of 76c24ac4). A value carrying one is refused, never shown. */
 // eslint-disable-next-line no-control-regex
-const UNSAFE_TEXT = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069\u2028\u2029\uFEFF]/;
+const UNSAFE_TEXT = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u200B\u200C\u200E\u200F\u202A-\u202E\u2066-\u2069\u2028\u2029\uFEFF]/;
+/** Line breaks as one: \r\n and a lone \r become \n (re-review of 76c24ac4: \r is allowed, normalised). */
+export function normaliseBreaks<T>(v: T): T {
+  if (typeof v === 'string') return v.replace(/\r\n?/g, '\n') as T;
+  if (Array.isArray(v)) return v.map(normaliseBreaks) as T;
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, x]) => [k, normaliseBreaks(x)])) as T;
+  return v;
+}
 export const hasUnsafeText = (t: string) => UNSAFE_TEXT.test(t);
 /** The first unsafe character's code (for the reason), as U+XXXX. */
 const unsafeCode = (t: string) => { const m = UNSAFE_TEXT.exec(t); return m ? `U+${m[0].charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}` : ''; };
@@ -270,7 +305,13 @@ export function addressesIn(v: unknown): string[] {
   const add = (x: unknown) => {
     if (Array.isArray(x)) { x.forEach(add); return; }
     if (x === null || x === undefined) return;
-    if (typeof x === 'object') { const o = x as Record<string, unknown>; add(o.email ?? o.address ?? o.to ?? ''); return; }
+    if (typeof x === 'object') {
+      // An object with no address in it (a guest with no email) cannot be checked: counted as outside.
+      const o = x as Record<string, unknown>;
+      const v = o.email ?? o.address ?? o.to;
+      if ((typeof v === 'string' && v.trim()) || Array.isArray(v)) add(v); else out.push('(no address)');
+      return;
+    }
     for (const part of String(x).split(/[,;\n]/)) {
       const p = part.trim();
       if (!p) continue;
@@ -304,13 +345,13 @@ export const outsideAddresses = (...values: unknown[]) => addressesIn(values).fi
  *  src/lib/mcpCatalog.test.mjs keeps the catalog data in step with this list. */
 export const NORMAL_ALLOW: ReadonlySet<string> = new Set([
   // cleaning
-  'housekeeping_assign_building', 'housekeeping_guest_left', 'housekeeping_plan', 'housekeeping_tasks_create', 'cleaning_job_update',
-  'housekeeping_tasks_assign', 'housekeeping_tasks_checklist_create', 'housekeeping_tasks_start', 'tasks_bulk_assign',
+  // (re-review of 76c24ac4: creating a job, assigning cleaners and planning feed cleaner pay: high or excluded)
+  'housekeeping_guest_left', 'cleaning_job_update', 'housekeeping_tasks_checklist_create', 'housekeeping_tasks_start',
   // messages and reviews: read flags and drafts only (nothing sent)
   'messages_threads_update', 'messages_threads_draft', 'reviews_draft',
   // maintenance
   'maintenance_issues_create', 'maintenance_job_update', 'maintenance_issues_kind_set', 'maintenance_issues_need_outsource',
-  'maintenance_issues_no_job', 'maintenance_issues_pass_key_done', 'maintenance_issues_start', 'maintenance_issues_support', 'maintenance_issues_windows_create',
+  'maintenance_issues_pass_key_done', 'maintenance_issues_start', 'maintenance_issues_support', 'maintenance_issues_windows_create',
   // meetings (inside the company; an outside guest makes it high)
   'meetings_meet_link', 'meeting_book', 'meetings_meetings_update', 'meetings_meetings_end', 'meetings_meetings_start',
   'meetings_notifications_read', 'meetings_rooms', 'meetings_rooms_update',

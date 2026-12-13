@@ -154,9 +154,9 @@ export function AiApprovals() {
           </div>
           {a.request && <div className="text-meta text-muted-ink">{a.request}</div>}
         </div>
-        {a.status === 'waiting' && !a.unsafe && (
+        {a.status === 'waiting' && (
           <div className="flex gap-2">
-            <Button variant="primary" size="sm" loading={busy === a.id} disabled={!!busy} disabledReason="Working" onClick={() => void decide(a, 'approve')}>Approve</Button>
+            {!a.unsafe && <Button variant="primary" size="sm" loading={busy === a.id} disabled={!!busy} disabledReason="Working" onClick={() => void decide(a, 'approve')}>Approve</Button>}
             <Button variant="secondary" size="sm" disabled={!!busy} disabledReason="Working" onClick={() => void decide(a, 'reject')}>Reject</Button>
           </div>
         )}

@@ -1,7 +1,8 @@
 import { type Env, json, nowIso } from '../../../_lib/db';
 import { connectorGate, refuseConnectorSession } from '../../../_lib/aiConnector';
 import { appNameFor } from '../../../_lib/mcpAccess';
-import { catalogEntry, hasUnsafeText, outsideAddresses } from '../../../_lib/mcpCatalog';
+import { catalogEntry, outsideAddresses } from '../../../_lib/mcpCatalog';
+import { approvalTextRefusal } from '../../../_lib/mcpChange';
 import { changeReady, listApprovals } from '../../../_lib/mcpStore';
 
 /**
@@ -23,15 +24,6 @@ type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? v as Obj : {});
 const strs = (v: unknown): string[] => (Array.isArray(v) ? v.map(x => String(x ?? '')) : v === undefined || v === null || v === '' ? [] : [String(v)]);
 const s = (v: unknown) => (v === undefined || v === null ? '' : String(v));
-
-/** Any text anywhere in a value with a hidden or control character (tab and newline aside). */
-function unsafeIn(v: unknown, depth = 0): boolean {
-  if (depth > 20) return true;
-  if (typeof v === 'string') return hasUnsafeText(v);
-  if (Array.isArray(v)) return v.some(x => unsafeIn(x, depth + 1));
-  if (v && typeof v === 'object') return Object.entries(v as Obj).some(([k, x]) => hasUnsafeText(k) || unsafeIn(x, depth + 1));
-  return false;
-}
 
 /** An email, invitation or reply as separate fields: every recipient on its own, the subject, the body. */
 export function namedMessage(kind: string, payload: unknown) {
@@ -71,7 +63,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
         target: named ? '' : s(p.label), request: named ? '' : `${method} ${s(p.path)}`.trim(),
         message, outside: message ? outsideAddresses(message.to, 'cc' in message ? message.cc : [], 'bcc' in message ? message.bcc : []) : [],
         fields: named ? null : changeFields(method, p.before, p.body), list: !named && Array.isArray(p.body) ? p.body : null,
-        unsafe: unsafeIn(r.payload),
+        // The same fields the card shows and the approval checks (mcpChange.ts approvalTextRefusal).
+        unsafe: approvalTextRefusal(r.kind, r.payload) !== null,
         app: appNameFor(r.redirectUsed, r.redirectUris, r.clientId ?? ''), proposedAt: r.proposedAt, sentAt: r.sentAt, expiresAt: r.expiresAt,
         decidedAt: r.usedAt, result: r.result,
       };

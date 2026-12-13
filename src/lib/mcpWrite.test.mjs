@@ -480,13 +480,13 @@ test('independent review item 3: a reply is refused when ANY message is newer th
 
 test('independent review item 4: a reply with a hidden or direction character is refused; the subject of a thread with one cannot be answered', () => {
   const t = { id: 'th1', subject: 'Late check-in?', mailbox: 'hello@theconts.com', fromEmail: 'ann@dreamcrafter.my', fromName: 'Ann', lastAt: null, snippet: '', newestMessageId: 'm7' };
-  for (const ch of ['​', '‎', '‮', '⁦', ' ', ' ', '﻿', '\u0007', '\u0085', '\u009B']) {
+  for (const ch of ['\u200B', '\u200E', '\u202E', '\u2066', '\u2028', '\u2029', '\uFEFF', '\u0007', '\u0085', '\u009B']) {
     const r = W.buildMailReply({ thread_id: 'th1', body: `ZZTEST ok${ch}Approved` }, [t]);
     assert.equal(r.ok, false, JSON.stringify(ch));
     assert.match(r.error, /hidden or control character/);
   }
   assert.equal(W.buildMailReply({ thread_id: 'th1', body: 'ZZTEST line one\n\tline two' }, [t]).ok, true, 'tab and newline are fine in a body');
-  assert.equal(W.buildMailReply({ thread_id: 'th1', body: 'Hi' }, [{ ...t, subject: 'Re‮evil' }]).ok, false);
+  assert.equal(W.buildMailReply({ thread_id: 'th1', body: 'Hi' }, [{ ...t, subject: 'Re\u202Eevil' }]).ok, false);
 });
 
 test('independent review item 7: a reply outside the company needs the "High-risk actions" and module switches at proposal', async () => {
