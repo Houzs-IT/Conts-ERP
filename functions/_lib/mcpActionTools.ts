@@ -15,7 +15,7 @@ import { MCP_ACTION_HEADER, MCP_INNER_HEADER, grantActionPermit, mcpInnerSecret 
 import { dispatchRequest } from './mcpDispatch';
 import { scmEngineConfigured } from './scmEngine';
 import {
-  ACTIONS_OFF, NAMED_ENTRY, conflictText, proposeEmail, proposeMeeting, reservationFlow,
+  ACTIONS_OFF, NAMED_ENTRY, conflictText, outsideRecipients, proposeEmail, proposeMeeting, reservationFlow,
   statementFlow, stayMonths, unitOwner, validConfirmationId, type EmailPayload, type MeetingDirectory, type MeetingPayload,
 } from './mcpActions';
 import { parseFetchId } from './mcpQuick';
@@ -23,8 +23,8 @@ import {
   actionsEnabled, armPending, catalogSwitches, cancelPendingAction, changeReady, confirmedInLastDay, consumePendingChange, createPendingChange, peekPending, consumePendingAction, createPendingAction, finishPendingAction, mcpActionsReady,
   peekPendingKind, writeKindsReady, writeSwitches, type McpIdentity,
 } from './mcpStore';
-import { confirmWrite, proposeWrite, type WriteDeps } from './mcpWrite';
-import { dailyLimitRefusal } from './mcpCatalog';
+import { confirmWrite, proposeWrite, runMailReply, type WriteDeps } from './mcpWrite';
+import { OUTSIDE_APPROVAL_NOTE, approvalReplyText, dailyLimitRefusal } from './mcpCatalog';
 import { CHANGE_TOOL_NAMES, confirmChange, runChangeTool, type ChangeDeps, type ChangeOutcome } from './mcpChange';
 import { BAD_PART, filePart, partArg, safeName, type FileItem } from './mcpFileParts';
 
@@ -61,6 +61,29 @@ async function inner(c: ToolCtx, method: string, path: string, o: { body?: unkno
   return dispatchRequest(new Request(c.origin + path, { method, headers, body: o.body === undefined ? undefined : JSON.stringify(o.body) }), c.env, c.waitUntil);
 }
 
+/** Who a named action runs as, and how: the connector (its token, a single-use permit per call) or, for an action
+ *  approved in the ERP, the signed-in person's own browser session (api/ai-connector/approvals). */
+export interface Runner {
+  env: Env; origin: string; userId: string; waitUntil: (p: Promise<unknown>) => void;
+  /** One call through the ERP's own route. `entryId`: the catalog entry the connector's permit names. */
+  call: (method: string, path: string, o: { body?: unknown; actionId: string; entryId: string }) => Promise<Response>;
+  read: (path: string, q?: Record<string, unknown>) => Promise<{ ok: true; status: number; value: unknown } | { ok: false; status: number; message: string }>;
+}
+
+function connectorRunner(c: ToolCtx): Runner {
+  return {
+    env: c.env, origin: c.origin, userId: c.id.user.id, waitUntil: c.waitUntil,
+    call: (method, path, o) => {
+      grantActionPermit(o.actionId, { userId: c.id.user.id, entryId: o.entryId, method, path });
+      return inner(c, method, path, { body: o.body, actionId: o.actionId });
+    },
+    read: async (path, q) => {
+      const r = await c.read(path, q);
+      return r.ok ? { ok: true, status: r.status, value: r.value } : { ok: false, status: r.status, message: r.message };
+    },
+  };
+}
+
 const errorOf = (b: unknown, status: number): string => {
   const fault = serverFault(status, b, 'AI Connector action');
   if (fault) return fault;
@@ -87,8 +110,7 @@ async function proposeMeetingTool(c: ToolCtx, args: Record<string, unknown>): Pr
   if (!dir || typeof dir.me !== 'string' || !Array.isArray(dir.people) || !Array.isArray(dir.rooms)) return refuse('Meetings answered in a way this connector does not understand.', 502, 'meeting');
   const p = proposeMeeting(args, dir, Date.now());
   if (!p.ok) return refuse(`Nothing was booked. Fix this first:\n- ${p.problems.join('\n- ')}`, 400, 'meeting', 'invalid');
-  const row = await createPendingAction(c.env, { tokenId: c.id.tokenId, userId: c.id.user.id, kind: 'meeting', payload: p.payload, summary: p.summary });
-  return done({ confirmationId: row.id, summary: p.summary, expiresAt: row.expiresAt, instruction: CONFIRM_NOTE }, `propose ${p.target}`);
+  return proposeNamed(c, 'meeting', p.payload, p.summary, p.target);
 }
 
 async function proposeEmailTool(c: ToolCtx, args: Record<string, unknown>): Promise<Outcome> {
@@ -97,15 +119,53 @@ async function proposeEmailTool(c: ToolCtx, args: Record<string, unknown>): Prom
   if (!scmEngineConfigured(c.env)) return refuse('Mail Center is not set up on this system.', 501, 'email');
   const p = proposeEmail(args, c.id.user.email);
   if (!p.ok) return refuse(`Nothing was sent. Fix this first:\n- ${p.problems.join('\n- ')}`, 400, 'email', 'invalid');
-  const row = await createPendingAction(c.env, { tokenId: c.id.tokenId, userId: c.id.user.id, kind: 'email', payload: p.payload, summary: p.summary });
   // The log line names the recipients and subject, never the body.
-  return done({ confirmationId: row.id, summary: p.summary, expiresAt: row.expiresAt, instruction: CONFIRM_NOTE }, `propose ${p.target}`);
+  return proposeNamed(c, 'email', p.payload, p.summary, p.target);
+}
+
+/** Stores a meeting or email proposal. The Connect rule (owner, 14 Dec 2026): with ANY recipient or guest outside the
+ *  company it is high tier, never sent from the chat, only approved by the person in the ERP; internal only: confirm in
+ *  the chat as before. */
+async function proposeNamed(c: ToolCtx, kind: 'meeting' | 'email', payload: MeetingPayload | EmailPayload, summary0: string, target: string): Promise<Outcome> {
+  const outside = outsideRecipients(kind, payload, c.id.user.email);
+  if (outside.length && !(await changeReady(c.env))) return refuse(`Not proposed: ${kind === 'email' ? 'an email' : 'an invitation'} to someone outside the company needs the in-app approval, which is not set up on this system yet (migration 0475). ${kind === 'email' ? 'Send it from Mail Center' : 'Book it on the Meetings page'} instead.`, 503, kind, 'not set up');
+  const summary = outside.length ? `${summary0}\n\nOUTSIDE the company: ${outside.join(', ')}. ${OUTSIDE_APPROVAL_NOTE}` : summary0;
+  const row = await createPendingAction(c.env, { tokenId: c.id.tokenId, userId: c.id.user.id, kind, payload, summary, tier: outside.length ? 'high' : undefined });
+  if (outside.length) await auditNamed(c.env, c.id.user.id, c.id.user.fullName, 'ai_connector.proposed', row.id, { kind, outside, ...namedFacts(kind, payload) });
+  return done({ confirmationId: row.id, summary, expiresAt: row.expiresAt, instruction: outside.length ? `${CONFIRM_NOTE} ${OUTSIDE_APPROVAL_NOTE}` : CONFIRM_NOTE }, `propose ${target}`);
+}
+
+/** What the audit trail keeps of a named action: who it goes to and its subject, never the body. */
+function namedFacts(kind: string, payload: unknown): Record<string, unknown> {
+  const p = (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>;
+  if (kind === 'email') return { from: p.fromAddress, to: p.to, cc: p.cc, subject: p.subject };
+  if (kind === 'meeting') return { title: p.title, start: p.start, end: p.end, guestEmails: p.guestEmails, attendees: p.attendees };
+  if (kind === 'mail_reply') return { threadId: p.threadId, to: p.to, subject: p.subject, mailbox: p.mailbox };
+  return {};
+}
+const auditNamed = (env: Env, userId: string, label: string, action: string, cid: string, after: Record<string, unknown>) =>
+  audit(env, { actorId: userId, actorLabel: label, action, entityTable: 'mcp_pending_actions', entityId: cid, after: { confirmationId: cid, via: 'ai_connector', ...after }, source: 'ai_connector' })
+    .catch(e => console.error('AI Connector audit failed', e));
+
+/** An email, a meeting or a Mail Center reply the person approved in the ERP, run as the signed-in person (`r` is their
+ *  own session). The switches are checked again; the outcome is audited. */
+export async function runApprovedNamed(r: Runner, who: { label: string }, kind: string, id: string, payload: unknown): Promise<{ ok: boolean; status: number; message: string }> {
+  if (!(await actionsEnabled(r.env))) return { ok: false, status: 403, message: `${ACTIONS_OFF} Nothing was sent.` };
+  if (kind === 'mail_reply' && !(await writeSwitches(r.env)).mail_reply) return { ok: false, status: 403, message: 'Mail Center replies by the AI Connector are switched off by management. Nothing was sent.' };
+  let out: { ok: boolean; message: string; status?: number };
+  if (kind === 'meeting') out = await bookMeeting(r, id, payload as MeetingPayload);
+  else if (kind === 'email') out = await sendEmail(r, id, payload as EmailPayload);
+  else if (kind === 'mail_reply') {
+    const p = (payload ?? {}) as Record<string, unknown>;
+    out = await runMailReply({ read: r.read, engineReply: (aid, threadId, body) => engineReply(r, aid, threadId, body) }, id, p);
+  } else out = { ok: false, status: 400, message: 'Unknown action.' };
+  await auditNamed(r.env, r.userId, who.label, out.ok ? `ai_connector.${kind}` : `ai_connector.${kind}_failed`, id, { approvedInErp: true, result: out.message.slice(0, 300), ...namedFacts(kind, payload) });
+  return { ok: out.ok, status: out.ok ? 200 : (out.status ?? 422), message: out.message };
 }
 
 /** Books the confirmed meeting through POST /api/meetings/meetings, exactly as the Meetings page's Book button. */
-async function bookMeeting(c: ToolCtx, actionId: string, meeting: MeetingPayload): Promise<{ ok: boolean; message: string }> {
-  grantActionPermit(actionId, { userId: c.id.user.id, entryId: NAMED_ENTRY.meeting, method: 'POST', path: '/api/meetings/meetings' });
-  const res = await inner(c, 'POST', '/api/meetings/meetings', { body: meeting, actionId });
+async function bookMeeting(c: Runner, actionId: string, meeting: MeetingPayload): Promise<{ ok: boolean; message: string }> {
+  const res = await c.call('POST', '/api/meetings/meetings', { body: meeting, actionId, entryId: NAMED_ENTRY.meeting });
   const b = await res.json().catch(() => null) as { ids?: unknown[]; created?: number } | null;
   if (res.ok) {
     const ids = (b?.ids ?? []).map(String);
@@ -122,10 +182,9 @@ async function bookMeeting(c: ToolCtx, actionId: string, meeting: MeetingPayload
  *  same one the Mail Center screen opens with), then POST /api/mail-center/compose on the engine, which applies the
  *  person's mailbox access (who may send from which mailbox) and keeps it in the mailbox's Sent history. The engine
  *  session is signed out straight after. */
-async function sendEmail(c: ToolCtx, actionId: string, mail: EmailPayload): Promise<{ ok: boolean; message: string }> {
+async function sendEmail(c: Runner, actionId: string, mail: EmailPayload): Promise<{ ok: boolean; message: string }> {
   if (!scmEngineConfigured(c.env)) return { ok: false, message: 'Not sent: Mail Center is not set up on this system.' };
-  grantActionPermit(actionId, { userId: c.id.user.id, entryId: NAMED_ENTRY.engine_session, method: 'POST', path: '/api/supply-chain/engine-session' });
-  const s = await inner(c, 'POST', '/api/supply-chain/engine-session', { actionId });
+  const s = await c.call('POST', '/api/supply-chain/engine-session', { actionId, entryId: NAMED_ENTRY.engine_session });
   const sb = await s.json().catch(() => null) as { token?: string; sessionPass?: string | null } | null;
   if (!s.ok || !sb?.token) return { ok: false, message: `Not sent: Mail Center did not open for your account (${errorOf(sb, s.status)}).` };
   const api = c.env.SCM_ENGINE_API!.replace(/\/+$/, '');
@@ -166,10 +225,9 @@ export function gateFor(env: Env, userId: string): ((method: string, path: strin
 /** Mail Center's own Reply as the person: the Mail Center sign-on (engine-session, single-use permit, the same one
  *  propose_email's confirmation uses), then engine POST /api/mail-center/threads/:id/reply (the engine checks the
  *  person's mailbox scope and the reply guard), then sign out. Never `force`. */
-async function engineReply(c: ToolCtx, actionId: string, threadId: string, body: Record<string, unknown>): Promise<{ status: number; body: unknown }> {
+async function engineReply(c: Runner, actionId: string, threadId: string, body: Record<string, unknown>): Promise<{ status: number; body: unknown }> {
   if (!scmEngineConfigured(c.env)) return { status: 501, body: { error: 'Mail Center is not set up on this system.' } };
-  grantActionPermit(actionId, { userId: c.id.user.id, entryId: NAMED_ENTRY.engine_session, method: 'POST', path: '/api/supply-chain/engine-session' });
-  const s = await inner(c, 'POST', '/api/supply-chain/engine-session', { actionId });
+  const s = await c.call('POST', '/api/supply-chain/engine-session', { actionId, entryId: NAMED_ENTRY.engine_session });
   const sb = await s.json().catch(() => null) as { token?: string; sessionPass?: string | null } | null;
   if (!s.ok || !sb?.token) return { status: s.status === 200 ? 502 : s.status, body: { error: `Mail Center did not open for your account (${errorOf(sb, s.status)})` } };
   const api = c.env.SCM_ENGINE_API!.replace(/\/+$/, '');
@@ -201,7 +259,14 @@ export function writeDeps(c: ToolCtx): WriteDeps {
     ready: async () => (await mcpActionsReady(c.env)) && (await writeKindsReady(c.env)),
     mainOn: () => actionsEnabled(c.env),
     switches: () => writeSwitches(c.env),
-    createPending: (kind, payload, summary) => createPendingAction(c.env, { tokenId: c.id.tokenId, userId: uid, kind, payload, summary }),
+    createPending: (kind, payload, summary, tier) => createPendingAction(c.env, { tokenId: c.id.tokenId, userId: uid, kind, payload, summary, tier }),
+    approvalReady: () => changeReady(c.env),
+    pendingTier: async id => {
+      if (!(await changeReady(c.env))) return { tier: null, armed: false };
+      const p = await peekPending(c.env, id, c.id.tokenId, uid);
+      return p ? { tier: p.tier, armed: p.armed } : null;
+    },
+    arm: id => armPending(c.env, id, c.id.tokenId, uid),
     peekPending: id => peekPendingKind(c.env, id, c.id.tokenId, uid),
     consumePending: id => consumePendingAction(c.env, id, c.id.tokenId, uid),
     finishPending: (id, outcome, result) => finishPendingAction(c.env, id, outcome, result),
@@ -211,7 +276,7 @@ export function writeDeps(c: ToolCtx): WriteDeps {
       const res = await inner(c, req.method, req.path, { body: req.body, actionId });
       return { status: res.status, body: await res.json().catch(() => null) };
     },
-    engineReply: (actionId, threadId, body) => engineReply(c, actionId, threadId, body),
+    engineReply: (actionId, threadId, body) => engineReply(connectorRunner(c), actionId, threadId, body),
     audit: (action, entityTable, entityId, after) => audit(c.env, { actorId: uid, actorLabel: c.id.user.fullName, action, entityTable, entityId, after, source: 'ai_connector' }),
     now: () => Date.now(),
   };
@@ -265,10 +330,22 @@ async function confirmTool(c: ToolCtx, args: Record<string, unknown>): Promise<O
   // A write action (round 4b): its own path, switches and fence (mcpWrite.ts). Null: a meeting or an email.
   if (await mcpActionsReady(c.env)) {
     const w = await confirmWrite(writeDeps(c), cid);
-    if (w) return w.ok ? done({ done: true, message: w.message }, w.target) : refuse(w.message, w.status, w.target, w.status === 403 ? 'action off' : 'action failed');
+    if (w) return w.ok ? done(w.body ?? { done: true, message: w.message }, w.target) : refuse(w.message, w.status, w.target, w.status === 403 ? 'action off' : 'action failed');
   }
   const blocked = await actionsBlocked(c, target);
   if (blocked) return blocked;
+  // A meeting or email going outside the company: only sent for the person's approval in the ERP, never done here.
+  if (await changeReady(c.env)) {
+    const peek = await peekPending(c.env, cid, c.id.tokenId, c.id.user.id);
+    if (peek && (peek.kind === 'meeting' || peek.kind === 'email') && peek.tier === 'high') {
+      if (peek.armed) return refuse('This already waits for approval in the ERP. Nothing more can be done from the chat: the person approves or rejects it on System > AI Connector, "AI actions waiting for your approval".', 409, target, 'awaiting approval');
+      const expiresAt = await armPending(c.env, cid, c.id.tokenId, c.id.user.id);
+      if (!expiresAt) return refuse('That confirmation is not open: it was already used or cancelled, lapsed after 10 minutes, or belongs to another connection. Propose it again.', 404, target, 'not open');
+      await auditNamed(c.env, c.id.user.id, c.id.user.fullName, 'ai_connector.sent_for_approval', cid, { kind: peek.kind, expiresAt, ...namedFacts(peek.kind, peek.payload) });
+      const message = approvalReplyText(c.origin, expiresAt, 'it goes outside the company');
+      return done({ done: false, awaitingApproval: true, expiresAt, message }, `sent for approval ${target}`);
+    }
+  }
   const limit = dailyLimitRefusal('normal', await confirmedInLastDay(c.env, c.id.user.id));
   if (limit) return refuse(limit, 429, target, 'daily limit');
   const row = await consumePendingAction(c.env, cid, c.id.tokenId, c.id.user.id);
@@ -278,8 +355,8 @@ async function confirmTool(c: ToolCtx, args: Record<string, unknown>): Promise<O
   const t = `confirm ${row.kind}: ${row.kind === 'email' ? targetOfEmail(row.payload as EmailPayload) : first}`;
   let r: { ok: boolean; message: string };
   try {
-    r = row.kind === 'meeting' ? await bookMeeting(c, row.id, row.payload as MeetingPayload)
-      : row.kind === 'email' ? await sendEmail(c, row.id, row.payload as EmailPayload)
+    r = row.kind === 'meeting' ? await bookMeeting(connectorRunner(c), row.id, row.payload as MeetingPayload)
+      : row.kind === 'email' ? await sendEmail(connectorRunner(c), row.id, row.payload as EmailPayload)
         : { ok: false, message: 'Unknown action.' };
   } catch (e) {
     console.error('AI Connector action failed', row.kind, e);

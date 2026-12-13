@@ -285,12 +285,13 @@ export async function peekPendingKind(env: Env, id: string, tokenId: string, use
 
 export interface PendingAction { id: string; kind: ActionKind; payload: unknown; summary: string; expiresAt: string }
 
-export async function createPendingAction(env: Env, a: { tokenId: string; userId: string; kind: ActionKind; payload: unknown; summary: string }): Promise<PendingAction> {
+export async function createPendingAction(env: Env, a: { tokenId: string; userId: string; kind: ActionKind; payload: unknown; summary: string; tier?: 'high' }): Promise<PendingAction> {
   const id = `mcpx_${randomToken(18)}`;
   const expiresAt = later(ACTION_TTL_MS);
   // Lapsed proposals nobody confirmed go when a new one is made (kept 30 days for the record), so the table stays small.
   await run(env, PENDING_SQL.sweep, new Date(Date.now() - 30 * 24 * 3600_000).toISOString());
-  await run(env, PENDING_SQL.insert, id, a.tokenId, a.userId, a.kind, JSON.stringify(a.payload), a.summary.slice(0, 25_000), nowIso(), expiresAt);
+  // Outside the company (mcpActions.ts outsideRecipients): high tier, only ever approved in the ERP. Needs 0475.
+  await run(env, a.tier === 'high' ? PENDING_SQL.insertNamedHigh : PENDING_SQL.insert, id, a.tokenId, a.userId, a.kind, JSON.stringify(a.payload), a.summary.slice(0, 25_000), nowIso(), expiresAt);
   return { id, kind: a.kind, payload: a.payload, summary: a.summary, expiresAt };
 }
 
@@ -402,6 +403,7 @@ export async function consumePendingChange(env: Env, id: string, tokenId: string
 
 /** The person's own high-risk proposal, approved in the ERP: claimed once with the day's high count: row, 'limit', null. */
 export async function approvePendingHigh(env: Env, id: string, userId: string): Promise<(PendingAction & { actionId: string | null }) | 'limit' | null> {
+  // Any kind sent for approval: a catalog change, or an email / meeting / Mail Center reply going outside.
   const since = new Date(Date.now() - 24 * 3600_000).toISOString();
   const r = await claimLocked(env, userId, PENDING_SQL.approveHigh, [nowIso(), id, userId, nowIso(), userId, since, DAILY_LIMITS.high]);
   if (r) return { ...pendingOf(r), actionId: (r as { action_id?: string | null }).action_id ?? null };
@@ -413,15 +415,15 @@ export async function rejectPendingHigh(env: Env, id: string, userId: string): P
 }
 
 export interface ApprovalRow {
-  id: string; actionId: string | null; summary: string; payload: unknown; proposedAt: string; sentAt: string; expiresAt: string;
+  id: string; kind: string; actionId: string | null; summary: string; payload: unknown; proposedAt: string; sentAt: string; expiresAt: string;
   usedAt: string | null; outcome: string | null; result: string | null; redirectUris: string[];
 }
 /** The person's high-risk actions sent for approval, newest first (System > AI Connector). */
 export async function listApprovals(env: Env, userId: string): Promise<ApprovalRow[]> {
-  const rows = await all<{ id: string; action_id: string | null; summary: string; payload_json: string; created_at: string; armed_at: string; expires_at: string; used_at: string | null; outcome: string | null; result: string | null; redirect_uris: string | null }>(env, PENDING_SQL.listApprovals, userId);
+  const rows = await all<{ id: string; kind: string; action_id: string | null; summary: string; payload_json: string; created_at: string; armed_at: string; expires_at: string; used_at: string | null; outcome: string | null; result: string | null; redirect_uris: string | null }>(env, PENDING_SQL.listApprovals, userId);
   const parse = (t: string | null) => { try { return JSON.parse(t ?? '') as unknown; } catch { return null; } };
   return rows.map(r => ({
-    id: r.id, actionId: r.action_id, summary: r.summary, payload: parse(r.payload_json), proposedAt: r.created_at, sentAt: r.armed_at, expiresAt: r.expires_at,
+    id: r.id, kind: r.kind, actionId: r.action_id, summary: r.summary, payload: parse(r.payload_json), proposedAt: r.created_at, sentAt: r.armed_at, expiresAt: r.expires_at,
     usedAt: r.used_at, outcome: r.outcome, result: r.result, redirectUris: (parse(r.redirect_uris) as string[] | null) ?? [],
   }));
 }

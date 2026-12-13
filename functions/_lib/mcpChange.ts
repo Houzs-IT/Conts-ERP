@@ -24,7 +24,7 @@
 import { serverFault } from './mcpRedact';
 import {
   CATALOG, MODULE_LABELS, WRITE_MODULES, bodyAllowed, catalogEntry, dailyLimitRefusal, fillPath, isWriteModule,
-  paramNames, switchRefusal, tierFor, valueRefusal, type CatalogEntry, type Tier,
+  approvalReplyText, paramNames, switchRefusal, tierFor, valueRefusal, type CatalogEntry, type Tier,
 } from './mcpCatalog';
 
 type Obj = Record<string, unknown>;
@@ -36,9 +36,7 @@ export const NOT_SET_UP = 'AI write actions are not set up on this system yet (i
 const NOT_OPEN = 'That confirmation is not open: it was already used or cancelled, lapsed after 10 minutes, or belongs to another connection. Propose it again.';
 const CONFIRM_NOTE = 'Show this summary to the person word for word and ask them to confirm. Only call confirm_action after they explicitly say yes. It lapses in 10 minutes.';
 const HIGH_NOTE = 'High risk: this is never done from the chat. After the person says yes, confirm_action sends it to them for approval in the ERP (System > AI Connector, "AI actions waiting for your approval", or the link given), where they click Approve within 24 hours.';
-/** Where a high-risk action is approved (the ERP page; its own section of System > AI Connector). */
-export const APPROVAL_PAGE = '/system/ai-connector?approvals=1';
-const approveText = (origin: string, expiresAt: string) => `Nothing was done from the chat: this is a high-risk action. It now waits for the person's own approval in the ERP. Ask them to open The Conts ERP > System > AI Connector > "AI actions waiting for your approval" (${origin}${APPROVAL_PAGE}) and click Approve, or Reject. It expires at ${expiresAt} if not approved.`;
+const approveText = (origin: string, expiresAt: string) => approvalReplyText(origin, expiresAt);
 
 export type ReadResult = { ok: true; status: number; value: unknown } | { ok: false; status: number; message: string };
 export interface ChangeSwitches { main: boolean; modules: Record<string, boolean>; high: boolean }
@@ -344,6 +342,8 @@ export interface ApprovalDeps {
   /** Rejects it once (the person's own, waiting): whether it was. */
   reject: (id: string) => Promise<boolean>;
   finishPending: ChangeDeps['finishPending'];
+  /** An email, meeting or Mail Center reply going outside the company (the Connect rule), sent as the person. */
+  runNamed?: (kind: string, id: string, payload: unknown) => Promise<{ ok: boolean; status: number; message: string }>;
 }
 
 const NOT_WAITING = 'That action is not waiting for your approval: it was approved or rejected already, it expired, or it is not yours.';
@@ -352,7 +352,20 @@ export async function approveChange(d: ApprovalDeps, id: string): Promise<Change
   const target = `approve ${id.slice(0, 40)}`;
   const row = await d.claim(id);
   if (row === 'limit') return no(429, target, dailyLimitRefusal('high', { normal: Infinity, high: Infinity }) ?? 'Daily limit reached.');
-  if (!row || row.kind !== 'change') return no(404, target, NOT_WAITING);
+  if (!row) return no(404, target, NOT_WAITING);
+  if (row.kind !== 'change') {
+    let o: ChangeOutcome;
+    try {
+      const r = d.runNamed ? await d.runNamed(row.kind, row.id, row.payload) : { ok: false, status: 400, message: 'Unknown action.' };
+      o = r.ok ? { ok: true, status: 200, target, body: { done: true, message: r.message } } : no(r.status, target, r.message);
+    } catch (err) {
+      console.error('AI Connector approved action failed', row.kind, err);
+      o = no(500, target, 'Something went wrong on the ERP side; it is not known whether it was sent. Check Mail Center or Meetings before trying again.');
+    }
+    await d.audit({ action: 'ai_connector.approved', entityTable: 'mcp_pending_actions', entityId: row.id, before: null, after: { confirmationId: row.id, kind: row.kind, result: o.ok ? 'done' : str(o.message) } });
+    await d.finishPending(row.id, o.ok ? 'done' : 'failed', o.ok ? str(o.body?.message) : str(o.message));
+    return o;
+  }
   const e = catalogEntry(row.actionId ?? '');
   const p = row.payload as ChangePayload;
   let outcome: ChangeOutcome;

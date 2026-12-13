@@ -403,7 +403,7 @@ export default function AiConnectorPage() {
 
   return (
     <div className="flex flex-col gap-5 max-w-[1080px]">
-      <PageHeader title="AI Connector" sub="Ask Claude or ChatGPT about the ERP, only what your own login can see. It changes nothing unless management allows AI actions: then each change runs only after you confirm it in the chat, and a high-risk one only after you approve it below."
+      <PageHeader title="AI Connector" sub="Ask Claude or ChatGPT about the ERP, only what your own login can see. It changes nothing unless management allows AI actions: then each change runs only after you confirm it in the chat, and a high-risk one, or anything sent outside the company, only after you approve it below."
         actions={<Button live onClick={reload}>Refresh</Button>} />
 
       {error && <div role="alert" className="rounded-control border border-solid border-danger-line bg-danger-bg text-danger text-copy p-3">{error}</div>}

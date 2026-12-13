@@ -172,6 +172,7 @@ test('consent screen: says what the app may do in both switch states, never "rea
   assert.match(page, /Nothing changes until you confirm each one in the chat\. A high-risk change .* is never done from the chat: you approve it yourself in the ERP/);
   assert.match(page, /If management switches AI actions on, it can propose changes: each one runs only after you confirm it in the chat, and a high-risk one only after you approve it yourself in the ERP/);
   assert.doesNotMatch(page, /second confirm/, 'round 2: no second confirm in the chat any more');
+  assert.match(page, /anything sent outside the company \(an email, a meeting invitation, a Mail Center reply\), is never done from the chat/, 'the Connect rule');
   const api = fs.readFileSync(new URL('../../functions/api/ai-connector/consent/[id].ts', import.meta.url), 'utf8');
   assert.match(api, /actions: await mcpActionsReady\(env\)/);
 });

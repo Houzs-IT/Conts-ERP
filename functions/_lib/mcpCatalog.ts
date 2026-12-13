@@ -167,6 +167,12 @@ export function switchRefusal(e: Pick<CatalogEntry, 'module'>, tier: Tier, on: {
 export const MAX_VALUE_CHARS = 4000;
 /** How long a high-risk action waits for its approval in the ERP. */
 export const APPROVAL_TTL_MS = 24 * 3600_000;
+/** Where a high-risk action is approved (the ERP page; its own section of System > AI Connector). */
+export const APPROVAL_PAGE = '/system/ai-connector?approvals=1';
+/** confirm_action's answer for anything sent for approval: where to approve it, never a code or phrase. */
+export const approvalReplyText = (origin: string, expiresAt: string, what = 'this is a high-risk action') => `Nothing was done from the chat: ${what}. It now waits for the person's own approval in the ERP. Ask them to open The Conts ERP > System > AI Connector > "AI actions waiting for your approval" (${origin}${APPROVAL_PAGE}) and click Approve, or Reject. It expires at ${expiresAt} if not approved.`;
+/** A proposal's note when it will need that approval. */
+export const OUTSIDE_APPROVAL_NOTE = 'It goes OUTSIDE the company, so it is never sent from the chat: after the person says yes, confirm_action sends it to them for approval in the ERP (System > AI Connector, "AI actions waiting for your approval"), where they click Approve within 24 hours.';
 
 /** Null when every value can be shown in full, else why the proposal is refused. */
 export function valueRefusal(values: Record<string, unknown> | unknown[] | unknown): string | null {

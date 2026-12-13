@@ -207,7 +207,7 @@ function erp({ switches = ALL_ON, can = true, routeRefuses = false, doneToday = 
       'ZZTEST-R1': { id: 'ZZTEST-R1', externalRef: 'ZZTESTHM1', company: 'A', state: 'confirmed', staffNotes: '', updatedAt: '2026-12-13T01:00:00Z' },
       'ZZTEST-R9': { id: 'ZZTEST-R9', externalRef: 'ZZTESTHM9', company: 'B', state: 'confirmed', staffNotes: '', updatedAt: '2026-12-13T01:00:00Z' },
     },
-    pending: new Map(), writes: [], audits: [], n: 0,
+    pending: new Map(), writes: [], audits: [], sent: [], n: 0,
   };
   const deps = {
     ready: async () => true,
@@ -257,10 +257,12 @@ function erp({ switches = ALL_ON, can = true, routeRefuses = false, doneToday = 
     claim: async (id) => {
       const p = st.pending.get(id);
       if (!p || p.used || p.tier !== 'high' || !p.armed || p.user !== userId || p.expiresAt <= st.clock()) return null;
+      // (named kinds are stored the same way: see the Connect rule test)
       p.used = true; // one SQL statement in the real store: nothing runs between the check and the claim
       if ((await deps.confirmedToday()).high > C.DAILY_LIMITS.high) { p.used = false; return 'limit'; }
       return { id, kind: p.kind, payload: p.payload, summary: p.summary, actionId: p.actionId };
     },
+    runNamed: async (kind, id, payload) => { st.sent.push({ kind, id, payload }); return { ok: true, status: 200, message: `Sent ${kind}` }; },
     reject: async (id) => { const p = st.pending.get(id); if (!p || p.used || p.tier !== 'high' || !p.armed || p.user !== userId) return false; p.used = true; p.outcome = 'cancelled'; return true; },
   });
   return { st, deps, approval };
@@ -518,11 +520,18 @@ test('migration 0475 on real SQL: change proposals, arming, single use, per-tier
   assert.equal((await q(A.PENDING_SQL.consumeLimitedTiers, now, 'm1', 't1', 'u1', now, 'u1', since, 1)).length, 0, 'one normal already today, limit 1');
   assert.equal((await q(A.PENDING_SQL.consumeLimitedTiers, now, 'm1', 't1', 'u1', now, 'u1', since, 30)).length, 1);
   assert.deepEqual((await q(A.PENDING_SQL.countDayTiers, 'u1', iso(NOW - 1000)))[0], { normal: 2, high: 1 }, 'a rejected one is not counted');
+  // The Connect rule: a named action going outside is high tier; never claimed from the chat, approved by the proposer.
+  await q(A.PENDING_SQL.insertNamedHigh, 'x1', 't1', 'u1', 'email', '{"to":["zztest@example.com"]}', 's', iso(NOW), iso(NOW + A.ACTION_TTL_MS));
+  assert.equal((await q(A.PENDING_SQL.consumeLimitedTiers, now, 'x1', 't1', 'u1', now, 'u1', since, 30)).length, 0, 'an outside email is never claimed from the chat');
+  assert.equal((await approve('x1')).length, 0, 'not before it is sent for approval');
+  await q(A.PENDING_SQL.arm, now, day, 'x1', 't1', 'u1', now);
+  assert.equal((await approve('x1', 'u2')).length, 0);
+  assert.deepEqual((await approve('x1')).map(r => r.kind), ['email']);
   // The approval list: the person's own, with the AI app's return address.
   await db.exec(`CREATE TABLE mcp_tokens (id TEXT PRIMARY KEY, client_id TEXT); INSERT INTO mcp_tokens VALUES ('t1', 'c1');
     UPDATE mcp_oauth_clients SET redirect_uris = '["https://claude.ai/api/mcp/auth_callback"]' WHERE client_id = 'c1';`);
   const list = await q(A.PENDING_SQL.listApprovals, 'u1');
-  assert.deepEqual(list.map(r => [r.id, r.outcome]).sort(), [['h1', null], ['h2', 'cancelled']]);
+  assert.deepEqual(list.map(r => [r.id, r.kind, r.outcome]).sort(), [['h1', 'change', null], ['h2', 'change', 'cancelled'], ['x1', 'email', null]]);
   assert.equal(list[0].redirect_uris, '["https://claude.ai/api/mcp/auth_callback"]');
   assert.equal((await q(A.PENDING_SQL.listApprovals, 'u2')).length, 0);
 
@@ -563,4 +572,30 @@ test('round 2, item A: the approval routes run as the signed-in person (their ow
   const rbac = JSON.parse(fs.readFileSync(new URL('../../scripts/api-checks/rbac-matrix.expected.json', import.meta.url), 'utf8'));
   assert.equal(rbac['GET /api/ai-connector/approvals'], 'AAAAFFFU');
   assert.equal(rbac['POST /api/ai-connector/approvals/[id]'], 'AAAAFFFU');
+});
+
+test('the Connect rule: an email / invitation / Mail Center reply going outside, sent for approval, runs only when the proposer approves it in the ERP', async () => {
+  const { st, approval } = erp();
+  const put = (id, kind, extra = {}) => st.pending.set(id, { kind, tier: 'high', actionId: null, payload: { to: ['zztest@example.com'], subject: 'ZZTEST' }, summary: 'To: zztest@example.com', used: false, armed: true, user: 'u1', expiresAt: NOW + C.APPROVAL_TTL_MS, ...extra });
+  put('e1', 'email'); put('e2', 'meeting'); put('e3', 'mail_reply'); put('e4', 'email', { armed: false }); put('e5', 'email', { expiresAt: NOW - 1 });
+  assert.equal((await X.approveChange(approval('u2'), 'e1')).ok, false, 'another person cannot send it');
+  assert.equal(st.sent.length, 0);
+  const [a, b] = await Promise.all([X.approveChange(approval(), 'e1'), X.approveChange(approval(), 'e1')]);
+  assert.equal([a, b].filter(o => o.ok).length, 1, 'sent once (double click)');
+  assert.equal((await X.approveChange(approval(), 'e2')).ok, true);
+  assert.equal((await X.rejectChange(approval(), 'e3')).ok, true);
+  assert.equal((await X.approveChange(approval(), 'e3')).ok, false, 'rejected: never sent');
+  assert.equal((await X.approveChange(approval(), 'e4')).ok, false, 'not sent for approval from the chat yet');
+  assert.equal((await X.approveChange(approval(), 'e5')).ok, false, 'expired: never sent');
+  assert.deepEqual(st.sent.map(x => [x.kind, x.id]), [['email', 'e1'], ['meeting', 'e2']]);
+  assert.deepEqual(st.audits.filter(x => x.action === 'ai_connector.approved').map(x => x.after.kind), ['email', 'meeting']);
+  // The connector side (mcpActionTools.ts, read as source: it imports the whole route table): the tier comes from the
+  // recipients; internal-only stays a chat confirm; a high one is only sent for approval, before any claim.
+  const src = fs.readFileSync(new URL('../../functions/_lib/mcpActionTools.ts', import.meta.url), 'utf8');
+  assert.match(src, /const outside = outsideRecipients\(kind, payload, c\.id\.user\.email\);/);
+  assert.match(src, /tier: outside\.length \? 'high' : undefined/);
+  const confirm = src.slice(src.indexOf('async function confirmTool'), src.indexOf('const targetOfEmail'));
+  assert.ok(confirm.indexOf('armPending(') > 0 && confirm.indexOf('armPending(') < confirm.indexOf('consumePendingAction('), 'sent for approval before any claim');
+  assert.match(confirm, /\(peek\.kind === 'meeting' \|\| peek\.kind === 'email'\) && peek\.tier === 'high'/);
+  assert.match(src, /export async function runApprovedNamed/);
 });

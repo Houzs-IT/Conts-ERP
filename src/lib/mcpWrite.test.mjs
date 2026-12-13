@@ -85,7 +85,9 @@ function erp({ role = 'manager', opened = true, main = true, switches = { mail_r
     reservations: { r1: { id: 'r1', externalRef: 'HM123', guestName: 'Ann Lee', propertyName: 'Vortex', unitNumber: 'A-12-03', checkIn: '2026-12-01', checkOut: '2026-12-04', state: 'confirmed', staffNotes: 'VIP guest' } },
     tasks: { t1: { id: 't1', kind: 'turnover', state: 'open', propertyName: 'Vortex', unitNumber: 'A-12-03', instructions: null } },
     threads: [
-      { id: 'th1', subject: 'Late check-in?', mailbox: 'hello@theconts.com', fromEmail: 'guest@x.com', fromName: 'Ann', lastAt: '2026-11-26T10:00:00Z', snippet: 'Can we arrive at 11pm?', newestMessageId: 'm7' },
+      // th1 from a colleague (inside the company: confirmed in the chat); th2 from a guest (outside: approved in the ERP).
+      { id: 'th1', subject: 'Late check-in?', mailbox: 'hello@theconts.com', fromEmail: 'ann@dreamcrafter.my', fromName: 'Ann', lastAt: '2026-11-26T10:00:00Z', snippet: 'Can we arrive at 11pm?', newestMessageId: 'm7' },
+      { id: 'th2', subject: 'Parking?', mailbox: 'hello@theconts.com', fromEmail: 'zztest.guest@example.com', fromName: 'ZZTEST Guest', lastAt: '2026-11-26T11:00:00Z', snippet: 'Is there parking?', newestMessageId: 'm9' },
     ],
     pending: new Map(), writes: [], replies: [], audits: [], signOns: 0, opened, main, switches, ready,
   };
@@ -110,9 +112,13 @@ function erp({ role = 'manager', opened = true, main = true, switches = { mail_r
     ready: async () => st.ready,
     mainOn: async () => st.main,
     switches: async () => ({ ...st.switches }),
-    createPending: async (kind, payload, summary) => { const id = `mcpx_test${String(++n).padStart(16, '0')}`; st.pending.set(id, { id, kind, payload, summary, used: false }); return { id, expiresAt: new Date(NOW + 600_000).toISOString() }; },
+    createPending: async (kind, payload, summary, tier) => { const id = `mcpx_test${String(++n).padStart(16, '0')}`; st.pending.set(id, { id, kind, payload, summary, used: false, tier: tier ?? null, armed: false }); return { id, expiresAt: new Date(NOW + 600_000).toISOString() }; },
+    approvalReady: async () => st.ready,
+    pendingTier: async (id) => { const p = st.pending.get(id); return p && !p.used ? { tier: p.tier, armed: p.armed } : null; },
+    arm: async (id) => { const p = st.pending.get(id); if (!p || p.used || p.armed || p.tier !== 'high') return null; p.armed = true; return new Date(NOW + 24 * 3600_000).toISOString(); },
     peekPending: async (id) => (st.pending.get(id) && !st.pending.get(id).used ? st.pending.get(id).kind : null),
-    consumePending: async (id) => { const p = st.pending.get(id); if (!p || p.used) return null; p.used = true; return p; },
+    // As PENDING_SQL.consumeLimitedTiers: a high one (outside the company) is never claimed from the chat.
+    consumePending: async (id) => { const p = st.pending.get(id); if (!p || p.used || p.tier === 'high') return null; p.used = true; return p; },
     finishPending: async (id, outcome, result) => { st.pending.get(id).outcome = outcome; st.pending.get(id).result = result; },
     confirmedToday: async () => ({ normal: [...st.pending.values()].filter(p => p.used).length, high: 0 }),
     write: async (actionId, req) => {
@@ -254,16 +260,16 @@ test('mail reply: shows who it goes to, stores afterMessageId, sends exactly { t
   const { st, deps } = erp();
   const o = await W.proposeWrite(deps, 'propose_mail_reply', { thread_id: 'th1', body: 'Yes, 11pm is fine. The guard has your key.' });
   assert.equal(o.ok, true, o.message);
-  assert.match(o.body.summary, /From: hello@theconts\.com\nTo: Ann <guest@x\.com>\nSubject: Re: Late check-in\?/);
+  assert.match(o.body.summary, /From: hello@theconts\.com\nTo: Ann <ann@dreamcrafter\.my>\nSubject: Re: Late check-in\?/);
   assert.match(o.body.summary, /reply guard/);
   assert.equal(st.signOns, 0, 'no Mail Center sign-on at propose');
   assert.doesNotMatch(o.target, /11pm/);
   const c = await W.confirmWrite(deps, o.body.confirmationId);
   assert.equal(c.ok, true, c.message);
-  assert.match(c.message, /Reply sent to guest@x\.com/);
+  assert.match(c.message, /Reply sent to ann@dreamcrafter\.my/);
   assert.deepEqual(st.replies, [{ actionId: o.body.confirmationId, threadId: 'th1', body: { text: 'Yes, 11pm is fine. The guard has your key.', afterMessageId: 'm7' } }]);
   assert.equal(st.audits[0].action, 'ai_connector.mail_reply');
-  assert.equal(st.audits[0].after.to, 'guest@x.com');
+  assert.equal(st.audits[0].after.to, 'ann@dreamcrafter.my');
   assert.doesNotMatch(JSON.stringify(st.audits), /11pm/);
 });
 
@@ -374,4 +380,48 @@ test('daily brief: waiting Mail Center emails are listed with their threadId (th
   assert.match(s.top[0].detail, /from Ann/);
   const old = M.buildBrief({ ...base, mail: { count: 3, opened: true } });
   assert.match(old.sections[0].top[0].title, /3 email threads waiting/);
+});
+
+test('the Connect rule: a Mail Center reply OUTSIDE the company is never sent from the chat; it waits for the person\'s approval in the ERP', async () => {
+  const { st, deps } = erp();
+  const o = await W.proposeWrite(deps, 'propose_mail_reply', { thread_id: 'th2', body: 'Yes, ZZTEST bay 12.' });
+  assert.equal(o.ok, true, o.message);
+  assert.match(o.body.summary, /OUTSIDE the company: zztest\.guest@example\.com/);
+  assert.match(o.body.instruction, /never sent from the chat/);
+  assert.equal([...st.pending.values()][0].tier, 'high');
+  assert.equal(st.audits[0].action, 'ai_connector.proposed');
+  const c = await W.confirmWrite(deps, o.body.confirmationId);
+  assert.equal(c.ok, true);
+  assert.equal(c.status, 202);
+  assert.deepEqual(Object.keys(c.body).sort(), ['awaitingApproval', 'done', 'expiresAt', 'message']);
+  assert.equal(c.body.done, false);
+  assert.match(c.message, /goes outside the company.*AI actions waiting for your approval.*click Approve/s);
+  assert.equal(st.signOns, 0, 'no Mail Center sign-on: nothing sent');
+  assert.equal(st.replies.length, 0);
+  const again = await W.confirmWrite(deps, o.body.confirmationId);
+  assert.equal(again.ok, false, 'once sent for approval, the chat can do nothing more');
+  assert.equal(st.replies.length, 0);
+  assert.deepEqual(st.audits.map(a => a.action), ['ai_connector.proposed', 'ai_connector.sent_for_approval']);
+  // Without migration 0475 (no in-app approval) a reply outside is refused, not sent.
+  const old = erp({ ready: true });
+  old.deps.approvalReady = async () => false;
+  const r = await W.proposeWrite(old.deps, 'propose_mail_reply', { thread_id: 'th2', body: 'Hi' });
+  assert.equal(r.ok, false);
+  assert.match(r.message, /needs the in-app approval/);
+  // The reply itself, run in the ERP as the person once approved: the same Mail Center call.
+  const run = await W.runMailReply(deps, 'mcpx_zztest0000000000000001', [...st.pending.values()][0].payload);
+  assert.equal(run.ok, true, run.message);
+  assert.deepEqual(st.replies.map(x => x.threadId), ['th2']);
+});
+
+test('the Connect rule: who is outside (emails, meeting guests, Mail Center replies)', () => {
+  assert.deepEqual(A.outsideRecipients('email', { fromAddress: 'hello@theconts.com', to: ['a@theconts.com'], cc: ['b@ops.dreamcrafter.my'] }), []);
+  assert.deepEqual(A.outsideRecipients('email', { fromAddress: 'hello@theconts.com', to: ['a@theconts.com', 'zztest@gmail.com'], cc: [] }), ['zztest@gmail.com']);
+  assert.deepEqual(A.outsideRecipients('email', { fromAddress: 'me@partner.example', to: ['x@partner.example'], cc: [] }), [], "the sender's own domain counts as inside");
+  assert.deepEqual(A.outsideRecipients('email', { fromAddress: 'hello@theconts.com', to: ['x@theconts.com.evil.example'], cc: [] }), ['x@theconts.com.evil.example']);
+  assert.deepEqual(A.outsideRecipients('meeting', { guestEmails: [] }, 'me@theconts.com'), []);
+  assert.deepEqual(A.outsideRecipients('meeting', { guestEmails: ['g@dreamcrafter.my', 'zztest@example.com'] }, 'me@theconts.com'), ['zztest@example.com']);
+  assert.deepEqual(A.outsideRecipients('mail_reply', { to: 'ann@dreamcrafter.my', mailbox: 'hello@theconts.com' }), []);
+  assert.deepEqual(A.outsideRecipients('mail_reply', { to: 'Ann', mailbox: 'hello@theconts.com' }), ['ann'], 'no address: treated as outside');
+  assert.deepEqual(A.outsideRecipients('reservation_note', { to: 'zztest@example.com' }), [], 'notes never');
 });

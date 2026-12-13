@@ -3,15 +3,17 @@ import { Button } from '../components/Button';
 import { useToast } from '../components/Toast';
 import { api, errorMessage } from '../lib/api';
 import { dateTimeShort } from '../lib/format';
+import { refreshNavCounts } from '../lib/navBadges';
 
 /**
  * "AI actions waiting for your approval" (security review round 2, 14 Dec 2026). A high-risk AI action (delete,
- * cancel, money, sending outside) is never done from the chat: the AI app only sends it here, and the person who
+ * cancel, money), and any email, meeting invitation or Mail Center reply going outside the company (the Connect rule),
+ * is never done from the chat: the AI app only sends it here, and the person who
  * proposed it approves or rejects it, signed in as themselves (api/ai-connector/approvals). Every value is shown in
  * full; an expired one shows as expired and can no longer run.
  */
 type Approval = {
-  id: string; status: 'waiting' | 'expired' | 'approved' | 'rejected' | 'failed' | 'running';
+  id: string; kind: string; status: 'waiting' | 'expired' | 'approved' | 'rejected' | 'failed' | 'running';
   action: string; actionId: string | null; target: string; request: string; summary: string;
   before: Record<string, unknown> | null; after: unknown; app: string;
   proposedAt: string; sentAt: string; expiresAt: string; decidedAt: string | null; result: string | null;
@@ -25,6 +27,8 @@ const STATUS: Record<Approval['status'], string> = {
 };
 
 function Changes({ a }: { a: Approval }) {
+  // An email, invitation or Mail Center reply: its whole summary (every recipient, the subject, the full text).
+  if (a.kind !== 'change') return <li className="list-none -ml-5 whitespace-pre-wrap break-words text-ink">{a.summary}</li>;
   const method = a.request.split(' ')[0];
   if (method === 'DELETE') return <li>{a.target || 'The record'}: will be deleted</li>;
   if (Array.isArray(a.after)) return <li className="whitespace-pre-wrap break-words">New list: {show(a.after)}</li>;
@@ -73,6 +77,7 @@ export function AiApprovals() {
     } finally {
       setBusy(null);
       setTick(t => t + 1);
+      void refreshNavCounts();
     }
   }, [busy, toast]);
 
@@ -90,7 +95,7 @@ export function AiApprovals() {
             Proposed by you through {a.app} on {when(a.proposedAt)} · sent for approval {when(a.sentAt)} · {a.status === 'waiting' ? `expires ${when(a.expiresAt)}` : STATUS[a.status]}
             {a.decidedAt && a.status !== 'waiting' && a.status !== 'expired' ? ` (${when(a.decidedAt)})` : ''}
           </div>
-          <div className="text-meta text-muted-ink">{a.request}</div>
+          {a.request && <div className="text-meta text-muted-ink">{a.request}</div>}
         </div>
         {a.status === 'waiting' && (
           <div className="flex gap-2">
@@ -108,7 +113,7 @@ export function AiApprovals() {
     <section ref={ref} id="approvals" className="rounded-card border border-solid border-line bg-card p-4 sm:p-5 flex flex-col gap-3 min-w-0">
       <div className="flex flex-col gap-1">
         <h2 className="m-0 text-[15px] font-semibold">AI actions waiting for your approval</h2>
-        <p className="m-0 text-meta text-muted-ink">High-risk changes an AI app proposed for you. Nothing was done in the chat; each runs only if you click Approve here, as you, within 24 hours. Check every value.</p>
+        <p className="m-0 text-meta text-muted-ink">High-risk changes an AI app proposed for you, and anything it would send outside the company (emails, meeting invitations, Mail Center replies). Nothing was done in the chat; each runs only if you click Approve here, as you, within 24 hours. Check every value.</p>
       </div>
       {error && <div role="alert" className="rounded-control border border-solid border-danger-line bg-danger-bg text-danger text-copy p-3">{error}</div>}
       {waiting.length ? <div>{waiting.map(card)}</div> : <p className="m-0 text-copy text-muted-ink">Nothing is waiting.</p>}

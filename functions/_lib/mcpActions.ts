@@ -240,6 +240,24 @@ export function isOutside(address: string, fromAddress = ''): boolean {
   return !own.some(o => d === o || d.endsWith(`.${o}`));
 }
 
+/** The Connect rule (owner, 14 Dec 2026), for the named actions too: anything the AI sends OUTSIDE the company needs
+ *  the person's own click in the ERP. The recipients of an email, a meeting's guest emails, or a Mail Center reply's
+ *  addressee that are outside the company's domains and the sender's own domain. Empty: internal only (confirm in the
+ *  chat as before). */
+export function outsideRecipients(kind: ActionKind, payload: unknown, senderAddress = ''): string[] {
+  const p = (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>;
+  const addrs = (v: unknown) => (Array.isArray(v) ? v.map(x => String(x ?? '').trim().toLowerCase()).filter(Boolean) : []);
+  let to: string[] = [], from = senderAddress;
+  if (kind === 'email') { to = [...addrs(p.to), ...addrs(p.cc)]; from = String(p.fromAddress ?? '') || senderAddress; }
+  else if (kind === 'meeting') to = addrs(p.guestEmails);
+  else if (kind === 'mail_reply') { to = addrs([p.to]); from = String(p.mailbox ?? '') || senderAddress; }
+  else return [];
+  // An addressee that is not an email address cannot be checked: treated as outside.
+  return to.filter(a => !a.includes('@') || isOutside(a, from));
+}
+/** The named kinds that can need the in-app approval. */
+export const APPROVAL_KINDS = ['change', 'meeting', 'email', 'mail_reply'] as const;
+
 /** propose_email's checks: the same as Mail Center's Compose (every address valid, a subject and a body), plus limits.
  *  Whether the person may send from that mailbox is Mail Center's own rule, checked when it sends. */
 export function proposeEmail(args: Record<string, unknown>, defaultFrom: string): Proposal<EmailPayload> {
@@ -429,6 +447,7 @@ export const PENDING_SQL = {
   /** The same once 0475 is applied: the named actions count as normal, high-risk ones apart. */
   consumeLimitedTiers: `UPDATE mcp_pending_actions SET used_at = ?
       WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL AND expires_at > ? AND kind <> 'change'
+        AND tier IS DISTINCT FROM 'high'
         AND (SELECT count(*) FROM mcp_pending_actions c WHERE c.user_id = ? AND c.used_at > ?
                AND (c.outcome IS NULL OR c.outcome <> 'cancelled') AND c.tier IS DISTINCT FROM 'high') < ?
       RETURNING id, kind, payload_json, summary, expires_at`,
@@ -444,6 +463,10 @@ export const PENDING_SQL = {
   countDay: `SELECT count(*)::int AS n FROM mcp_pending_actions
       WHERE user_id = ? AND used_at > ? AND (outcome IS NULL OR outcome <> 'cancelled')`,
   /* ---- the write catalog (migration 0475): a 'change' proposal with its tier and catalog entry ---- */
+  /** args: id, tokenId, userId, kind, payload, summary, createdAt, expiresAt. A named action that goes OUTSIDE the
+   *  company: high tier, so it is only ever sent for approval in the ERP, never claimed from the chat. */
+  insertNamedHigh: `INSERT INTO mcp_pending_actions (id, token_id, user_id, kind, payload_json, summary, created_at, expires_at, tier)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'high')`,
   insertChange: `INSERT INTO mcp_pending_actions (id, token_id, user_id, kind, payload_json, summary, created_at, expires_at, tier, action_id)
     VALUES (?, ?, ?, 'change', ?, ?, ?, ?, ?, ?)`,
   /** args: id, tokenId, userId, now. A proposal this connection may still confirm, with its tier and whether its
@@ -467,20 +490,21 @@ export const PENDING_SQL = {
   /** args: usedAt, id, userId, now, userId, since, max. The person approves THEIR OWN high-risk proposal in the ERP:
    *  waiting (sent for approval), not expired, claimed once, the day's high count below max in the same statement. */
   approveHigh: `UPDATE mcp_pending_actions SET used_at = ?
-      WHERE id = ? AND user_id = ? AND used_at IS NULL AND expires_at > ? AND kind = 'change' AND tier = 'high' AND armed_at IS NOT NULL
+      WHERE id = ? AND user_id = ? AND used_at IS NULL AND expires_at > ? AND kind IN ('change', 'meeting', 'email', 'mail_reply')
+        AND tier = 'high' AND armed_at IS NOT NULL
         AND (SELECT count(*) FROM mcp_pending_actions c WHERE c.user_id = ? AND c.used_at > ?
                AND (c.outcome IS NULL OR c.outcome <> 'cancelled') AND c.tier = 'high') < ?
       RETURNING id, kind, payload_json, summary, expires_at, tier, action_id`,
   /** args: usedAt, id, userId. Rejected in the ERP by the person: never runs. */
   rejectHigh: `UPDATE mcp_pending_actions SET used_at = ?, outcome = 'cancelled', result = 'rejected in the ERP'
-      WHERE id = ? AND user_id = ? AND used_at IS NULL AND kind = 'change' AND tier = 'high' AND armed_at IS NOT NULL
+      WHERE id = ? AND user_id = ? AND used_at IS NULL AND kind IN ('change', 'meeting', 'email', 'mail_reply') AND tier = 'high' AND armed_at IS NOT NULL
       RETURNING id`,
   /** args: userId. The person's high-risk actions sent for approval (waiting, expired, done, rejected), newest first,
    *  with the AI app's return address (it names the app; the name an app gives itself is not trusted). */
-  listApprovals: `SELECT p.id, p.action_id, p.summary, p.payload_json, p.created_at, p.armed_at, p.expires_at, p.used_at, p.outcome, p.result,
+  listApprovals: `SELECT p.id, p.kind, p.action_id, p.summary, p.payload_json, p.created_at, p.armed_at, p.expires_at, p.used_at, p.outcome, p.result,
         c.redirect_uris
       FROM mcp_pending_actions p LEFT JOIN mcp_tokens t ON t.id = p.token_id LEFT JOIN mcp_oauth_clients c ON c.client_id = t.client_id
-      WHERE p.user_id = ? AND p.kind = 'change' AND p.tier = 'high' AND p.armed_at IS NOT NULL
+      WHERE p.user_id = ? AND p.kind IN ('change', 'meeting', 'email', 'mail_reply') AND p.tier = 'high' AND p.armed_at IS NOT NULL
       ORDER BY p.armed_at DESC LIMIT 50`,
   /** args: userId, since. Confirmed actions in 24 hours, normal (the named actions too) and high apart. */
   countDayTiers: `SELECT count(*) FILTER (WHERE tier IS DISTINCT FROM 'high')::int AS normal, count(*) FILTER (WHERE tier = 'high')::int AS high
