@@ -11,6 +11,7 @@ import { demoAsked, demoAllowed } from '../_lib/demo';
 import { isPolled, withPollEtag } from '../_lib/pollEtag';
 import { MCP_ACTION_HEADER, MCP_INNER_HEADER, isMcpInner, recallVerified, takeActionPermit } from '../_lib/mcpInner';
 import { UNREADABLE_BODY, connectorDecision } from '../_lib/mcpActions';
+import { APPROVALS_PATH } from '../_lib/aiConnector';
 import { MCP_TOKEN_PREFIX, resolveAccessToken, type McpIdentity } from '../_lib/mcpStore';
 
 /**
@@ -147,6 +148,8 @@ async function connectorRequest(request: Request, env: Env): Promise<Request | R
   if (!token.startsWith(MCP_TOKEN_PREFIX)) return null;
   const path = new URL(request.url).pathname;
   if (path === '/api/mcp' || path.startsWith('/api/mcp/')) return null;
+  // The approval page is the person's own browser only: a connector token never reaches it (independent review).
+  if (APPROVALS_PATH.test(path)) return fail('FORBIDDEN', 'AI actions are approved only by the person, signed in to the ERP in their own browser.', 403);
   const refused = () => fail('FORBIDDEN', 'An AI Connector token works only through the AI Connector, and only to read (or to do an action the person confirmed).', 403);
   const innerOk = isMcpInner(request.headers.get(MCP_INNER_HEADER));
   const actionId = request.headers.get(MCP_ACTION_HEADER) ?? '';

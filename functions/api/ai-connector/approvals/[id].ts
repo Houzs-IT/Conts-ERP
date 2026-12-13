@@ -1,5 +1,5 @@
 import { type Env, audit, fail, json } from '../../../_lib/db';
-import { actorOf, connectorGate } from '../../../_lib/aiConnector';
+import { actorOf, connectorGate, refuseConnectorSession } from '../../../_lib/aiConnector';
 import { dispatchRequest } from '../../../_lib/mcpDispatch';
 import { approveChange, rejectChange, type ApprovalDeps } from '../../../_lib/mcpChange';
 import { runApprovedNamed, type Runner } from '../../../_lib/mcpActionTools';
@@ -15,6 +15,8 @@ import { actionsEnabled, approvePendingHigh, catalogSwitches, changeReady, finis
  * as the signed-in person (Mail Center's and Meetings' own checks apply). An expired one cannot be approved. Each is in the audit trail: who, when, and the write's before and after.
  */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params, waitUntil }) => {
+  const refused = refuseConnectorSession(request);
+  if (refused) return refused;
   const gate = await connectorGate(request, env, false);
   if (gate.response) return gate.response;
   const { session } = gate;

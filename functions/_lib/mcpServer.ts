@@ -43,7 +43,7 @@ import { type Env } from './db';
 import { MCP_INNER_HEADER, mcpInnerSecret, recallVerified, rememberVerified } from './mcpInner';
 import { SEES_NOTHING, finishResult, redactForRole, seesFrom, stripQuoted, type Sees } from './mcpRedact';
 import { classifyPath, moduleCatalog, readablePaths, redactSecrets, type RouteInfo } from './mcpAccess';
-import { logCall, type McpIdentity } from './mcpStore';
+import { logCall, reserveCall, type McpIdentity } from './mcpStore';
 import { dispatchGet } from './mcpDispatch';
 import { apiRoutes } from './apiRoutes.generated';
 import { originOf } from './mcpDiscovery';
@@ -51,7 +51,7 @@ import { ACTION_TOOLS, gateFor, runActionTool, type ToolContent } from './mcpAct
 import { WRITE_TOOLS } from './mcpWrite';
 import { CHANGE_TOOLS, CHANGE_TOOL_NAMES, NAMED } from './mcpChange';
 import { catalogEntry, tierFor } from './mcpCatalog';
-import { actionsEnabled, catalogSwitches, changeReady, mcpActionsReady, recentCallCounts, writeKindsReady, writeSwitches } from './mcpStore';
+import { actionsEnabled, catalogSwitches, changeReady, mcpActionsReady, writeKindsReady, writeSwitches } from './mcpStore';
 import { scmEngineConfigured } from './scmEngine';
 import { AnswerCache, QUICK_OUTPUT_SCHEMA, STRUCTURED_TOOLS, cacheKey, noAccessText, parseQuickText, readToolAllowed, withLinksAndRm } from './mcpVisibility';
 import { MORE_TOOLS, runMoreTool } from './mcpMoreTools';
@@ -81,7 +81,7 @@ const text = (t: string, isError = false): ToolResult => ({ content: [{ type: 't
 
 const INSTRUCTIONS = `You are connected to The Conts ERP as the signed-in staff member. The Conts manages short-stay rental units for their owners: units and buildings, owners and their contracts, reservations from Airbnb, Booking.com and Agoda, guests, cleaning and maintenance jobs, owner statements and payouts, expenses and utility bills, pricing and reviews, HR for field staff; plus the Dream Crafter supply chain screens (sales orders, purchasing, stock, transport).
 Everything is limited to what this person may see and do in the ERP. Never guess figures a call did not return.
-READ-ONLY, except the confirm-first actions management switched on (only those appear in your tool list): propose_meeting / propose_email prepare a meeting or an email; propose_mail_reply prepares a reply to a Mail Center email waiting for the person (thread_id from daily_brief); propose_note prepares a note on a reservation or a cleaning job. Each returns a summary and a confirmationId and changes NOTHING. Show the person that summary word for word and ask them to confirm; call confirm_action ONLY after they explicitly say yes in this conversation; if they say no or want changes, call cancel_action (and propose again). Never confirm on your own, never for anything they did not ask for. ANYTHING SENT OUTSIDE THE COMPANY (an email, a meeting invitation or a Mail Center reply with any recipient outside theconts.com / dreamcrafter.my / the sender's own domain) is never sent from the chat: after their yes, confirm_action only sends it to them for approval in the ERP (System > AI Connector, "AI actions waiting for your approval"), where they click Approve within 24 hours.
+READ-ONLY, except the confirm-first actions management switched on (only those appear in your tool list): propose_meeting / propose_email prepare a meeting or an email; propose_mail_reply prepares a reply to a Mail Center email waiting for the person (thread_id from daily_brief); propose_note prepares a note on a reservation or a cleaning job. Each returns a summary and a confirmationId and changes NOTHING. Show the person that summary word for word and ask them to confirm; call confirm_action ONLY after they explicitly say yes in this conversation; if they say no or want changes, call cancel_action (and propose again). Never confirm on your own, never for anything they did not ask for. ANYTHING SENT OUTSIDE THE COMPANY (an email, a meeting invitation or a Mail Center reply with any recipient outside theconts.com / dreamcrafter.my; every other domain, gmail.com included, is outside) is never sent from the chat: after their yes, confirm_action only sends it to them for approval in the ERP (System > AI Connector, "AI actions waiting for your approval"), where they click Approve within 24 hours.
 ANY OTHER CHANGE (only for the modules management switched on): list_write_actions shows every ERP action you may propose; propose_change {action_id, target, changes} (or a named one such as propose_reservation_status, propose_cleaning_assign, propose_maintenance_update) returns each field before -> after and a confirmationId, changing nothing. Same rule: show it, wait for an explicit yes, then confirm_action. HIGH-RISK actions (delete, cancel, money, sending outside the company) are never done from the chat: after the person's yes, confirm_action only sends it to them for approval in the ERP; tell them to open System > AI Connector, "AI actions waiting for your approval", and click Approve (within 24 hours). You cannot approve it.
 Document chains: document_flow {number_or_id} (a reservation's invoice, receipts, payments, owner and owner statement). PDFs: get_pdf {type, id}.
 FILES: get_document, get_file, get_pdf, export_excel and show_me return the file itself IN the reply (an image, or an embedded file), never a download link. Big files come in parts: a reply over 10 MB says "Part 1 of N" and the next call; call again with part = 2..N (a PDF is split by pages, each part opens on its own; other files are byte ranges to join in order). Over 100 MB a file is refused with its name and size.
@@ -304,8 +304,6 @@ function quickResult(summary: () => unknown, needed: ReadValue[]): { result: Too
   return { result: text(JSON.stringify(summary())), status: 200, note: '' };
 }
 
-/** Tool calls already made in this request (a JSON-RPC batch), per identity object (one per request). */
-const calledInRequest = new WeakMap<McpIdentity, number>();
 
 /* ---------- round 4c: who may use which tool (P1), the answer cache (P4), structured output + links (P3, P5) ---------- */
 
@@ -376,6 +374,7 @@ function structured(name: string, r: ToolResult, origin: string): ToolResult {
 async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unknown>) => void, id: McpIdentity, token: string, name: string, args: Record<string, unknown>): Promise<ToolResult> {
   const t0 = Date.now();
   let status = 200, note = '', target = '';
+  let logId: string | null = null;
   let result: ToolResult;
   const read = (path: string, q?: Record<string, unknown>) => readValue(request, env, waitUntil, token, path, q);
   // The reads below (and their role masking) know this person by the token.
@@ -386,9 +385,11 @@ async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unkno
     const ctx = { request, env, waitUntil, id, token, origin: originOf(request), read };
     // Counts read at the door with the token (one query), plus the calls this same request already made (a batch);
     // without them, one count query. A failed count refuses the call (fail closed, security review 14 Dec 2026).
-    const base = id.recent ?? await recentCallCounts(env, id.user.id).catch(e => { console.error('AI Connector rate count failed', e); return null; });
-    const over = rateDecision(base, calledInRequest.get(id) ?? 0);
-    calledInRequest.set(id, (calledInRequest.get(id) ?? 0) + 1);
+    // Counted and logged in ONE locked step (reserveCall), so parallel calls cannot pass on the same count. A failed
+    // count refuses the call (fail closed).
+    const reserved = await reserveCall(env, { tokenId: id.tokenId, userId: id.user.id, clientId: id.clientId, tool: name }).catch(e => { console.error('AI Connector rate count failed', e); return null; });
+    logId = reserved?.logId ?? null;
+    const over = reserved ? reserved.over : rateDecision(null, 0);
     // Round 4c P1: a read tool hidden from this person's tools/list answers "no access" when called directly (the same
     // gate the list uses). Action tools keep their own plain refusals (switched off, the ERP's permission).
     const hidden = !over && !ACTION_NAMES.has(name) && TOOLS.some(t => t.name === name) && !(await (await toolAccess(env, id))(name));
@@ -511,7 +512,7 @@ async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unkno
   if (ckey && !note.startsWith('cached') && !result.isError && status === 200) answerCache.set(ckey, { result, target, note });
   if (STRUCTURED_TOOLS.has(name) && !result.isError) result = structured(name, result, originOf(request));
   result = finishResult(name, result, await seesForToken(env, token));
-  waitUntil(logCall(env, { tokenId: id.tokenId, userId: id.user.id, clientId: id.clientId, tool: name, target, status, ok: !result.isError, note, ms: Date.now() - t0 }));
+  waitUntil(logCall(env, { logId, tokenId: id.tokenId, userId: id.user.id, clientId: id.clientId, tool: name, target, status, ok: !result.isError, note, ms: Date.now() - t0 }));
   return result;
 }
 

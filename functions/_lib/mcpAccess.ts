@@ -140,6 +140,19 @@ export function appForRedirect(u: string): string | null {
   }
 }
 
+/** The app's name for the ERP's own screens (independent review of 4ec5f9a7, item 8): from the return address the
+ *  sign-in actually used (`used`, kept on the token since 0475), else from the address(es) it registered when they all
+ *  name one app; never the name it gave itself. Special clients of the ERP's own (the morning brief) are named here. */
+export function appNameFor(used: string | null | undefined, registered: readonly string[], clientId = ''): string {
+  if (clientId === 'mcpc_morning_brief') return 'Morning brief (the ERP itself)';
+  const name = (u: string) => appForRedirect(u) ?? (isLoopbackRedirect(u) ? LOCAL_APP_LABEL : null);
+  if (used) return name(used) ?? 'An unknown app (unverified)';
+  const names = new Set(registered.map(u => name(u) ?? 'An unknown app (unverified)'));
+  return names.size === 1 ? [...names][0] : 'An unknown app (unverified)';
+}
+/** registered redirect_uris as stored (a JSON list). */
+export const redirectList = (raw: string | null | undefined): string[] => { try { const v = JSON.parse(raw ?? ''); return Array.isArray(v) ? v.map(String) : []; } catch { return []; } };
+
 /** The name an app gave itself, kept only as an unverified label (anyone can register under any name). */
 export function appLabel(clientName: string): string {
   const n = (clientName || '').toLowerCase();

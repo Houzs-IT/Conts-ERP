@@ -24,7 +24,7 @@ import {
   peekPendingKind, writeKindsReady, writeSwitches, type McpIdentity,
 } from './mcpStore';
 import { confirmWrite, proposeWrite, runMailReply, type WriteDeps } from './mcpWrite';
-import { OUTSIDE_APPROVAL_NOTE, approvalReplyText, dailyLimitRefusal } from './mcpCatalog';
+import { OUTSIDE_APPROVAL_NOTE, approvalReplyText, dailyLimitRefusal, payloadTextRefusal, switchRefusal } from './mcpCatalog';
 import { CHANGE_TOOL_NAMES, confirmChange, runChangeTool, type ChangeDeps, type ChangeOutcome } from './mcpChange';
 import { BAD_PART, filePart, partArg, safeName, type FileItem } from './mcpFileParts';
 
@@ -127,12 +127,24 @@ async function proposeEmailTool(c: ToolCtx, args: Record<string, unknown>): Prom
  *  company it is high tier, never sent from the chat, only approved by the person in the ERP; internal only: confirm in
  *  the chat as before. */
 async function proposeNamed(c: ToolCtx, kind: 'meeting' | 'email', payload: MeetingPayload | EmailPayload, summary0: string, target: string): Promise<Outcome> {
-  const outside = outsideRecipients(kind, payload, c.id.user.email);
+  const unsafe = payloadTextRefusal(payload);
+  if (unsafe) return refuse(`Not proposed: ${unsafe}`, 400, kind, 'invalid');
+  const outside = outsideRecipients(kind, payload);
+  const sw = outside.length ? await outsideSendRefusal(c.env, kind) : null;
+  if (sw) return refuse(sw, 403, kind, 'switched off');
   if (outside.length && !(await changeReady(c.env))) return refuse(`Not proposed: ${kind === 'email' ? 'an email' : 'an invitation'} to someone outside the company needs the in-app approval, which is not set up on this system yet (migration 0475). ${kind === 'email' ? 'Send it from Mail Center' : 'Book it on the Meetings page'} instead.`, 503, kind, 'not set up');
   const summary = outside.length ? `${summary0}\n\nOUTSIDE the company: ${outside.join(', ')}. ${OUTSIDE_APPROVAL_NOTE}` : summary0;
   const row = await createPendingAction(c.env, { tokenId: c.id.tokenId, userId: c.id.user.id, kind, payload, summary, tier: outside.length ? 'high' : undefined });
   if (outside.length) await auditNamed(c.env, c.id.user.id, c.id.user.fullName, 'ai_connector.proposed', row.id, { kind, outside, ...namedFacts(kind, payload) });
   return done({ confirmationId: row.id, summary, expiresAt: row.expiresAt, instruction: outside.length ? `${CONFIRM_NOTE} ${OUTSIDE_APPROVAL_NOTE}` : CONFIRM_NOTE }, `propose ${target}`);
+}
+
+/** The module switch a send outside the company comes under (System > AI Connector, AI write actions). */
+export const OUTSIDE_SEND_MODULE = { meeting: 'meetings', email: 'growth', mail_reply: 'growth' } as const;
+/** Null when a send outside the company may be proposed or approved now: "Allow AI actions", "High-risk actions" and
+ *  the module's switch, as for a high-risk catalog change (independent review of 4ec5f9a7, item 7). */
+export async function outsideSendRefusal(env: Env, kind: 'meeting' | 'email' | 'mail_reply'): Promise<string | null> {
+  return switchRefusal({ module: OUTSIDE_SEND_MODULE[kind] }, 'high', { main: await actionsEnabled(env), ...(await catalogSwitches(env)) });
 }
 
 /** What the audit trail keeps of a named action: who it goes to and its subject, never the body. */
@@ -151,6 +163,14 @@ const auditNamed = (env: Env, userId: string, label: string, action: string, cid
  *  own session). The switches are checked again; the outcome is audited. */
 export async function runApprovedNamed(r: Runner, who: { label: string }, kind: string, id: string, payload: unknown): Promise<{ ok: boolean; status: number; message: string }> {
   if (!(await actionsEnabled(r.env))) return { ok: false, status: 403, message: `${ACTIONS_OFF} Nothing was sent.` };
+  if (kind !== 'meeting' && kind !== 'email' && kind !== 'mail_reply') return { ok: false, status: 400, message: 'Unknown action.' };
+  // Checked again at approval: the stored payload's text, and the switches for sending outside (item 7).
+  const unsafe = payloadTextRefusal(payload);
+  if (unsafe) return { ok: false, status: 400, message: `Not sent: ${unsafe}` };
+  if (outsideRecipients(kind, payload).length) {
+    const sw = await outsideSendRefusal(r.env, kind);
+    if (sw) return { ok: false, status: 403, message: `${sw} Nothing was sent.` };
+  }
   if (kind === 'mail_reply' && !(await writeSwitches(r.env)).mail_reply) return { ok: false, status: 403, message: 'Mail Center replies by the AI Connector are switched off by management. Nothing was sent.' };
   let out: { ok: boolean; message: string; status?: number };
   if (kind === 'meeting') out = await bookMeeting(r, id, payload as MeetingPayload);
@@ -250,6 +270,7 @@ export function writeDeps(c: ToolCtx): WriteDeps {
   const gate = gateFor(c.env, uid);
   return {
     userName: c.id.user.fullName,
+    outsideSendRefusal: kind => outsideSendRefusal(c.env, kind),
     origin: c.origin,
     read: async (path, q) => {
       const r = await c.read(path, q);

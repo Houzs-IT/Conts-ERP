@@ -30,7 +30,7 @@
  */
 import { serverFault } from './mcpRedact';
 import { ACTIONS_OFF, actionBodyAllowed, outsideRecipients, validConfirmationId, type ActionKind } from './mcpActions';
-import { OUTSIDE_APPROVAL_NOTE, approvalReplyText, dailyLimitRefusal } from './mcpCatalog';
+import { OUTSIDE_APPROVAL_NOTE, addressesIn, approvalReplyText, dailyLimitRefusal, hasUnsafeText, textRefusal } from './mcpCatalog';
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? v as Obj : {});
@@ -130,7 +130,10 @@ export function readWaiting(v: unknown): { kind: 'not_opened'; note: string } | 
 export const OPEN_MAIL_FIRST = 'Open Mail Center in the ERP first (Mail, once) so your mailbox is set up. The AI Connector never creates a mailbox.';
 export const MAX_REPLY = 20_000;
 
-export type MailPayload = { threadId: string; text: string; afterMessageId: string; to: string; subject: string; mailbox?: string };
+/** `recipients` is the exact list the reply is sent to (independent review of 4ec5f9a7): passed to the engine as its
+ *  explicit `to`, so it can never become whoever wrote to the thread last. `to` is the same, for display. */
+export type MailPayload = { threadId: string; text: string; afterMessageId: string; to: string; recipients: string[]; subject: string; mailbox?: string };
+const EMAIL_ONE = /^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]+$/;
 
 /** propose_mail_reply's checks against the waiting threads read as the person. */
 export function buildMailReply(args: Obj, threads: WaitingThread[]): { ok: true; payload: MailPayload; summary: string } | { ok: false; error: string; status: number } {
@@ -145,20 +148,26 @@ export function buildMailReply(args: Obj, threads: WaitingThread[]): { ok: true;
     return { ok: false, status: 404, error: `That email is not one waiting for your reply (assigned to you, or unassigned in your own mailbox). Only those can be answered from here; open Mail Center for the rest.${list ? ` Waiting for you now: ${list}.` : ' Nothing is waiting for your reply now.'}` };
   }
   if (!t.newestMessageId) return { ok: false, status: 409, error: 'That email cannot be answered from here (its messages could not be checked for a colleague\'s reply). Open it in Mail Center.' };
+  const bad = textRefusal(text, 'The reply');
+  if (bad) return { ok: false, status: 400, error: bad };
+  // The exact recipient: the thread's sender address, one valid address or nothing (never a display name).
+  const recipients = addressesIn(t.fromEmail);
+  if (recipients.length !== 1 || !EMAIL_ONE.test(recipients[0])) return { ok: false, status: 409, error: 'That email has no single sender address to answer. Reply in Mail Center.' };
+  if (hasUnsafeText(t.subject) || hasUnsafeText(t.mailbox)) return { ok: false, status: 409, error: 'That email\'s subject contains a hidden or control character, so its reply cannot be shown safely. Reply in Mail Center.' };
   const subject = /^re:/i.test(t.subject) ? t.subject : `Re: ${t.subject}`;
-  const to = t.fromEmail || t.fromName;
+  const to = recipients[0];
+  // No text of the incoming email in the summary (independent review of 4ec5f9a7): it is the outside sender's words.
   const summary = [
     'Reply in Mail Center',
     `From: ${t.mailbox || 'the email\'s mailbox'}`,
-    `To: ${t.fromName ? `${t.fromName} <${t.fromEmail}>` : t.fromEmail}`,
+    `To: ${to}`,
     `Subject: ${subject}`,
-    t.snippet ? `Answering: "${cut(t.snippet, 240)}"` : '',
     '',
     text,
     '',
     'It leaves the company once sent and cannot be called back. If a colleague replies to this email before you confirm, it is NOT sent (Mail Center\'s reply guard). It is kept in the email\'s thread in Mail Center.',
   ].filter((l, i, a) => l !== '' || (i > 0 && a[i - 1] !== '')).join('\n');
-  return { ok: true, payload: { threadId: t.id, text, afterMessageId: t.newestMessageId, to, subject: t.subject, mailbox: t.mailbox }, summary };
+  return { ok: true, payload: { threadId: t.id, text, afterMessageId: t.newestMessageId, to, recipients, subject: t.subject, mailbox: t.mailbox }, summary };
 }
 
 /* ---------- outcomes (pure) ---------- */
@@ -213,6 +222,9 @@ export interface WriteDeps {
   createPending: (kind: WriteKind, payload: unknown, summary: string, tier?: 'high') => Promise<{ id: string; expiresAt: string }>;
   /** Whether the in-app approval is set up (migration 0475). */
   approvalReady: () => Promise<boolean>;
+  /** Null when a send outside the company is allowed for this person now: the main switch, the "High-risk actions"
+   *  switch and the module's switch (independent review of 4ec5f9a7, item 7). Else why not. */
+  outsideSendRefusal: (kind: 'email' | 'meeting' | 'mail_reply') => Promise<string | null>;
   /** A proposal's tier and whether it was sent for approval; null when it is not open. */
   pendingTier: (id: string) => Promise<{ tier: 'high' | 'normal' | null; armed: boolean } | null>;
   /** Sends a high proposal for approval in the ERP once: its new expiry, or null. */
@@ -300,6 +312,8 @@ export async function proposeWrite(d: WriteDeps, tool: 'propose_mail_reply' | 'p
     // The Connect rule (owner, 14 Dec 2026): a reply leaving the company is never sent from the chat.
     const outside = outsideRecipients('mail_reply', p.payload);
     if (outside.length && !(await d.approvalReady())) return { ok: false, status: 503, target, message: 'Not proposed: a reply outside the company needs the in-app approval, which is not set up on this system yet (migration 0475). Reply in Mail Center instead.' };
+    const sw = outside.length ? await d.outsideSendRefusal('mail_reply') : null;
+    if (sw) return { ok: false, status: 403, target, message: sw };
     const summary = outside.length ? `${p.summary}\n\nOUTSIDE the company: ${outside.join(', ')}. ${OUTSIDE_APPROVAL_NOTE}` : p.summary;
     const row = await d.createPending('mail_reply', p.payload, summary, outside.length ? 'high' : undefined);
     if (outside.length) await d.audit('ai_connector.proposed', 'email_threads', threadId, { via: 'AI Connector', confirmationId: row.id, kind: 'mail_reply', to, outside, subject: p.payload.subject });
@@ -406,18 +420,33 @@ async function doNote(d: WriteDeps, actionId: string, kind: 'reservation_note' |
 /** The Mail Center reply itself, for the ERP's approval page too (as the signed-in person). */
 export const runMailReply = (d: Pick<WriteDeps, 'read' | 'engineReply'>, actionId: string, p: Obj) => doMailReply(d, actionId, p);
 
+/** The recipients stored with a reply proposal: every one a single valid address, else null (an old or altered row). */
+export function storedRecipients(p: Obj): string[] | null {
+  const r = Array.isArray(p.recipients) ? p.recipients.map(x => str(x).trim().toLowerCase()) : [];
+  return r.length && r.every(a => EMAIL_ONE.test(a) && !hasUnsafeText(a)) ? r : null;
+}
+
 async function doMailReply(d: Pick<WriteDeps, 'read' | 'engineReply'>, actionId: string, p: Obj): Promise<{ ok: boolean; message: string; status: number; after?: Obj }> {
   const threadId = str(p.threadId);
-  if (!SAFE_ID.test(threadId) || !str(p.afterMessageId)) return { ok: false, status: 400, message: 'Not sent: the email to answer is not valid. Propose it again.' };
+  const recipients = storedRecipients(p);
+  if (!SAFE_ID.test(threadId) || !str(p.afterMessageId) || !recipients) return { ok: false, status: 400, message: 'Not sent: the email to answer is not valid. Propose it again.' };
   // Never a new mailbox: Mail Center must already be open for this person (read-only check) BEFORE the sign-on, which
-  // would otherwise give a first-time person a mailbox.
-  const w = await d.read('/api/supply-chain/mail-waiting');
+  // would otherwise give a first-time person a mailbox. The same read lists the thread's newest message.
+  const w = await d.read('/api/supply-chain/mail-waiting', { list: '1' });
   if (!w.ok) return { ok: false, status: w.status, message: w.status === 401 || w.status === 403 ? 'Not sent: your account does not have access to Mail Center.' : `Not sent: Mail Center could not be checked (${w.message}).` };
-  if (readWaiting(w.value).kind === 'not_opened') return { ok: false, status: 409, message: `Not sent. ${OPEN_MAIL_FIRST}` };
-  const body = { text: str(p.text), afterMessageId: str(p.afterMessageId) };
+  const waiting = readWaiting(w.value);
+  if (waiting.kind === 'not_opened') return { ok: false, status: 409, message: `Not sent. ${OPEN_MAIL_FIRST}` };
+  if (waiting.kind !== 'ok') return { ok: false, status: 502, message: 'Not sent: Mail Center cannot list your waiting emails, so it is not known whether anything arrived since. Reply in Mail Center.' };
+  // ANY message newer than the one the proposal was made against (an inbound email or anyone's reply), or the email no
+  // longer waiting for this person: refused (independent review of 4ec5f9a7, item 3).
+  const t = waiting.threads.find(x => x.id === threadId);
+  if (!t) return { ok: false, status: 409, message: 'Not sent: that email is no longer waiting for your reply (someone answered it, it was reassigned, or it is not among your 10 oldest waiting). Open it in Mail Center.' };
+  if (t.newestMessageId !== str(p.afterMessageId)) return { ok: false, status: 409, message: 'Not sent: a newer message arrived on that email (or someone replied) after this reply was proposed. Read it in Mail Center and propose again.' };
+  // The exact recipients go to the engine as its explicit `to` (one address: no Cc, no reply-all).
+  const body = { text: str(p.text), afterMessageId: str(p.afterMessageId), to: recipients.join(', ') };
   if (!actionBodyAllowed('mail_reply', body)) return { ok: false, status: 400, message: 'Not done: blocked by the AI Connector\'s write fence.' };
   const res = await d.engineReply(actionId, threadId, body);
-  const out = describeWrite('mail_reply', res.status, res.body, str(p.to));
+  const out = describeWrite('mail_reply', res.status, res.body, recipients.join(', '));
   const rb = obj(res.body);
   return { ...out, status: res.status, after: { to: str(p.to), subject: cut(str(p.subject), 120), messageId: str(rb.messageId) || null, queued: rb.queued === true } };
 }

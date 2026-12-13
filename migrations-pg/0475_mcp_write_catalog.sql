@@ -12,6 +12,8 @@
 --   mcp_pending_actions.armed_at  when confirm_action sent a high-risk proposal for approval in the ERP (expires_at is
 --                                 then 24 hours later); only such a proposal can be approved, by the person who proposed it.
 --   mcp_pending_actions.action_id the catalog entry (functions/_lib/mcpCatalogData.ts) a 'change' proposal runs.
+--   mcp_tokens.redirect_uri       the return address the sign-in actually used (the ERP names the app by it, never by
+--                                 the name the app gave itself; independent review of 4ec5f9a7). Null on older tokens.
 --   mcp_oauth_clients.registered_ip_hash  the hashed address an AI app registered from: /register is throttled per
 --                                 address and overall (security review, 14 Dec 2026). Index on created_at for the count.
 --   pos.audit_row_change()        unchanged from 0473 but for its source: a write stamped with app.via (set local to the
@@ -20,7 +22,7 @@
 --                                 it or by System) is recorded with that source instead of 'row' or 'system'. Imports
 --                                 before this is applied keep no history row: nothing is backfilled.
 --
--- Additive: one CHECK widened, four new nullable columns, one index, one function replaced in place. No row changes.
+-- Additive: one CHECK widened, five new nullable columns, one index, one function replaced in place. No row changes.
 -- Until this is applied the new tools answer "not set up on this system yet (migration 0475)" (mcpStore.ts
 -- changeReady), their switches on System > AI Connector stay disabled, and the older actions and every read are
 -- unaffected; the trigger rows of a confirmed write say 'row' until then (the ai_connector audit row says it anyway).
@@ -34,6 +36,7 @@
 --   alter table pos.mcp_pending_actions drop column if exists tier, drop column if exists armed_at,
 --     drop column if exists action_id;
 --   alter table pos.mcp_oauth_clients drop column if exists registered_ip_hash;
+--   alter table pos.mcp_tokens drop column if exists redirect_uri;
 --   drop index if exists pos.mcp_oauth_clients_created_idx;
 --   re-run the pos.audit_row_change() definition from 0473 (the only difference is the source line);
 --   select demo.sync();
@@ -53,6 +56,8 @@ ALTER TABLE mcp_pending_actions ADD COLUMN IF NOT EXISTS action_id TEXT;
 -- Security review (14 Dec 2026): /api/mcp/oauth/register is throttled per address; the address is kept hashed only.
 ALTER TABLE mcp_oauth_clients ADD COLUMN IF NOT EXISTS registered_ip_hash TEXT;
 CREATE INDEX IF NOT EXISTS mcp_oauth_clients_created_idx ON mcp_oauth_clients (created_at);
+-- Independent review of 4ec5f9a7: the return address each sign-in used, so the ERP names the app by it.
+ALTER TABLE mcp_tokens ADD COLUMN IF NOT EXISTS redirect_uri TEXT;
 
 -- tg_argv[0]: the record the history belongs to (its audit entity_table); tg_argv[1]: the column holding its id.
 create or replace function pos.audit_row_change() returns trigger language plpgsql as $$

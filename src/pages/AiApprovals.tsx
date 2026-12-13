@@ -12,10 +12,16 @@ import { refreshNavCounts } from '../lib/navBadges';
  * proposed it approves or rejects it, signed in as themselves (api/ai-connector/approvals). Every value is shown in
  * full; an expired one shows as expired and can no longer run.
  */
+type Message = { from?: string; to: string[]; cc?: string[]; bcc?: string[]; subject?: string; body: string; title?: string; start?: string; end?: string; attendees?: string[] };
 type Approval = {
   id: string; kind: string; status: 'waiting' | 'expired' | 'approved' | 'rejected' | 'failed' | 'running';
-  action: string; actionId: string | null; target: string; request: string; summary: string;
-  before: Record<string, unknown> | null; after: unknown; app: string;
+  action: string; actionId: string | null; target: string; request: string;
+  /** An email, invitation or reply, field by field (never a free-text summary: independent review of 4ec5f9a7). */
+  message: Message | null; outside: string[];
+  /** A change: one row per field, as it is now and as it would be. */
+  fields: { field: string; now: unknown; after: unknown }[] | null; list: unknown[] | null;
+  /** Some text carries a hidden or control character: shown, never approvable. */
+  unsafe: boolean; app: string;
   proposedAt: string; sentAt: string; expiresAt: string; decidedAt: string | null; result: string | null;
 };
 
@@ -26,23 +32,74 @@ const STATUS: Record<Approval['status'], string> = {
   failed: 'Approved, but the ERP refused it', running: 'Running',
 };
 
-function Changes({ a }: { a: Approval }) {
-  // An email, invitation or Mail Center reply: its whole summary (every recipient, the subject, the full text).
-  if (a.kind !== 'change') return <li className="list-none -ml-5 whitespace-pre-wrap break-words text-ink">{a.summary}</li>;
-  const method = a.request.split(' ')[0];
-  if (method === 'DELETE') return <li>{a.target || 'The record'}: will be deleted</li>;
-  if (Array.isArray(a.after)) return <li className="whitespace-pre-wrap break-words">New list: {show(a.after)}</li>;
-  const after = a.after && typeof a.after === 'object' ? (a.after as Record<string, unknown>) : {};
-  const keys = Object.keys(after);
-  if (!keys.length) return <li>No fields: the action itself.</li>;
+/** A value as plain preformatted text in its own bordered box: its line breaks are its own, never a new label. */
+function Val({ v, label }: { v: unknown; label: string }) {
+  return (
+    <pre aria-label={label} className="m-0 min-w-0 whitespace-pre-wrap break-words font-mono text-[12px] leading-5 text-ink rounded-control border border-solid border-line bg-page px-2 py-1">{show(v)}</pre>
+  );
+}
+
+function Label({ children }: { children: string }) {
+  return <dt className="text-meta font-semibold uppercase tracking-wide text-muted-ink">{children}</dt>;
+}
+
+function Recipients({ title, list, outside }: { title: string; list: string[] | undefined; outside: Set<string> }) {
+  if (!list?.length) return null;
   return (
     <>
-      {keys.map(k => (
-        <li key={k} className="whitespace-pre-wrap break-words">
-          <b className="text-ink">{k}</b>: {a.before ? show(a.before[k]) : 'none'} <span aria-label="becomes">→</span> {show(after[k])}
-        </li>
-      ))}
+      <Label>{title}</Label>
+      <dd className="m-0">
+        <ul className="m-0 pl-5 flex flex-col gap-0.5">
+          {list.map((a, i) => (
+            <li key={`${i}-${a}`} className="break-all text-copy text-ink">
+              <code>{a}</code>{outside.has(a.toLowerCase()) && <span className="ml-2 text-meta font-semibold text-danger">OUTSIDE the company</span>}
+            </li>
+          ))}
+        </ul>
+      </dd>
     </>
+  );
+}
+
+function Details({ a }: { a: Approval }) {
+  const out = new Set(a.outside.map(x => x.toLowerCase()));
+  const m = a.message;
+  if (m) {
+    return (
+      <dl className="m-0 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-2 items-start">
+        {m.from !== undefined && <><Label>From</Label><dd className="m-0 break-all text-copy text-ink"><code>{m.from || '(the mailbox of the email)'}</code></dd></>}
+        {m.title !== undefined && <><Label>Meeting</Label><dd className="m-0"><Val v={m.title} label="Meeting title" /></dd></>}
+        {m.start !== undefined && <><Label>When</Label><dd className="m-0 text-copy text-ink">{m.start} to {m.end}</dd></>}
+        <Recipients title={a.kind === 'meeting' ? 'Guests' : 'To'} list={m.to} outside={out} />
+        <Recipients title="Cc" list={m.cc} outside={out} />
+        <Recipients title="Bcc" list={m.bcc} outside={out} />
+        <Recipients title="Colleagues" list={m.attendees} outside={out} />
+        {m.subject !== undefined && <><Label>Subject</Label><dd className="m-0"><Val v={m.subject} label="Subject" /></dd></>}
+        <Label>{a.kind === 'meeting' ? 'Notes' : 'Body'}</Label>
+        <dd className="m-0"><Val v={m.body} label={a.kind === 'meeting' ? 'Notes' : 'Body'} /></dd>
+      </dl>
+    );
+  }
+  if (a.list) return <dl className="m-0 grid gap-1"><Label>New list</Label><dd className="m-0"><Val v={a.list} label="New list" /></dd></dl>;
+  const rows = a.fields ?? [];
+  if (!rows.length) return <p className="m-0 text-copy text-muted-ink">No fields: the action itself.</p>;
+  return (
+    <table className="w-full table-fixed border-collapse text-copy">
+      <thead>
+        <tr className="text-left text-meta text-muted-ink">
+          <th className="w-1/4 font-semibold pb-1">Field</th><th className="font-semibold pb-1 pl-2">Now</th><th className="font-semibold pb-1 pl-2">After</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((r, i) => (
+          <tr key={`${i}-${r.field}`} className="align-top">
+            <td className="py-1 break-all"><code className="text-ink">{r.field}</code></td>
+            <td className="py-1 pl-2"><Val v={r.now} label={`${r.field} now`} /></td>
+            <td className="py-1 pl-2"><Val v={r.after} label={`${r.field} after`} /></td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 
@@ -90,21 +147,22 @@ export function AiApprovals() {
     <div key={a.id} className="py-3 border-0 border-t border-solid border-line first:border-t-0 flex flex-col gap-2 min-w-0">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="text-copy font-medium text-ink">{a.action}{a.target ? `: ${a.target}` : ''}</div>
+          <div className="text-copy font-medium text-ink break-words">{a.action}{a.target ? `: ${a.target}` : ''}</div>
           <div className="text-meta text-muted-ink">
             Proposed by you through {a.app} on {when(a.proposedAt)} · sent for approval {when(a.sentAt)} · {a.status === 'waiting' ? `expires ${when(a.expiresAt)}` : STATUS[a.status]}
             {a.decidedAt && a.status !== 'waiting' && a.status !== 'expired' ? ` (${when(a.decidedAt)})` : ''}
           </div>
           {a.request && <div className="text-meta text-muted-ink">{a.request}</div>}
         </div>
-        {a.status === 'waiting' && (
+        {a.status === 'waiting' && !a.unsafe && (
           <div className="flex gap-2">
             <Button variant="primary" size="sm" loading={busy === a.id} disabled={!!busy} disabledReason="Working" onClick={() => void decide(a, 'approve')}>Approve</Button>
             <Button variant="secondary" size="sm" disabled={!!busy} disabledReason="Working" onClick={() => void decide(a, 'reject')}>Reject</Button>
           </div>
         )}
       </div>
-      <ul className="m-0 pl-5 flex flex-col gap-1 text-copy text-muted-ink"><Changes a={a} /></ul>
+      {a.unsafe && <div role="alert" className="rounded-control border border-solid border-danger-line bg-danger-bg text-danger text-copy p-2">Some text in this action contains a hidden or control character that can make it look like something else. It cannot be approved here: Reject it, and do it in the ERP yourself.</div>}
+      <Details a={a} />
       {a.result && a.status !== 'waiting' && <p className="m-0 text-meta text-muted-ink whitespace-pre-wrap break-words">{a.result}</p>}
     </div>
   );

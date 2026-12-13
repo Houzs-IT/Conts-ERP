@@ -147,8 +147,10 @@ test('round 2, Conts: user accounts, access, security and approval settings, inv
   ]) assert.equal(tierOf(m, p), 'excluded', `${m} ${p}`);
   for (const id of ['user_access_set', 'department_category_access_set']) assert.equal(C.catalogEntry(id)?.tier ?? 'excluded', 'excluded', id);
   // Money stays, only behind the person's own approval in the ERP (high tier).
-  for (const [m, p] of [['POST', '/api/payouts'], ['PATCH', '/api/payouts'], ['POST', '/api/payouts/run'], ['POST', '/api/payment-vouchers'], ['PATCH', '/api/payment-vouchers/:id'],
-    ['POST', '/api/reservations/:id/payments'], ['DELETE', '/api/reservations/:id/payments/:paymentId'], ['POST', '/api/reservations/mark-paid-out']]) assert.equal(tierOf(m, p), 'high', `${m} ${p}`);
+  for (const [m, p] of [['POST', '/api/payment-vouchers'], ['PATCH', '/api/payment-vouchers/:id'],
+    ['POST', '/api/reservations/:id/payments'], ['DELETE', '/api/reservations/:id/payments/:paymentId']]) assert.equal(tierOf(m, p), 'high', `${m} ${p}`);
+  // Whole runs with no preview the card could show (independent review of 4ec5f9a7): excluded.
+  for (const [m, p] of [['POST', '/api/payouts'], ['PATCH', '/api/payouts'], ['POST', '/api/payouts/run'], ['POST', '/api/reservations/mark-paid-out'], ['POST', '/api/payroll/generate']]) assert.equal(tierOf(m, p), 'excluded', `${m} ${p}`);
   // Owners: never their bank or IC details through an AI app.
   for (const [m, p] of [['PATCH', '/api/owners/:id'], ['POST', '/api/owners']]) {
     const e = C.CATALOG.find(x => x.method === m && x.path === p);
@@ -161,7 +163,7 @@ test('round 2, Conts: user accounts, access, security and approval settings, inv
 test('round 2, item B: values in full, a value too large or binary refused with the reason', async () => {
   assert.equal(C.valueRefusal({ note: 'x'.repeat(C.MAX_VALUE_CHARS) }), null);
   assert.match(C.valueRefusal({ note: 'x'.repeat(C.MAX_VALUE_CHARS + 1) }), /note is 4001 characters long: over the 4000/);
-  assert.match(C.valueRefusal({ note: 'ZZTEST\u0000bin' }), /not plain text/);
+  assert.match(C.valueRefusal({ note: 'ZZTEST\u0000bin' }), /hidden or control character \(U\+0000\)/);
   assert.equal(C.MAX_VALUE_CHARS, 4000);
   const long = 'ZZTEST reason '.repeat(60); // 840 characters: was cut at 200
   const { deps } = erp();
@@ -478,6 +480,8 @@ test('migration 0475 on real SQL: change proposals, arming, single use, per-tier
     CREATE FUNCTION pos.audit_mask(j jsonb) RETURNS jsonb LANGUAGE sql AS 'select j';`);
   // 0378's AI apps table, as 0475 adds the registration throttle's column to it.
   await db.exec('CREATE TABLE mcp_oauth_clients (client_id TEXT PRIMARY KEY, client_name TEXT, redirect_uris TEXT NOT NULL, created_at TEXT NOT NULL)');
+  // 0378's tokens table, as 0475 adds the return address each sign-in used.
+  await db.exec('CREATE TABLE mcp_tokens (id TEXT PRIMARY KEY, client_id TEXT)');
   await db.exec(strip('0475_mcp_write_catalog.sql'));
   await db.exec("INSERT INTO mcp_oauth_clients VALUES ('c1', 'ZZTEST', '[]', '2026-12-14T00:00:00Z')");
   await q('UPDATE mcp_oauth_clients SET registered_ip_hash = ? WHERE client_id = ?', 'h1', 'c1');
@@ -528,11 +532,13 @@ test('migration 0475 on real SQL: change proposals, arming, single use, per-tier
   assert.equal((await approve('x1', 'u2')).length, 0);
   assert.deepEqual((await approve('x1')).map(r => r.kind), ['email']);
   // The approval list: the person's own, with the AI app's return address.
-  await db.exec(`CREATE TABLE mcp_tokens (id TEXT PRIMARY KEY, client_id TEXT); INSERT INTO mcp_tokens VALUES ('t1', 'c1');
+  await db.exec(`INSERT INTO mcp_tokens (id, client_id, redirect_uri) VALUES ('t1', 'c1', 'https://claude.ai/api/mcp/auth_callback');
     UPDATE mcp_oauth_clients SET redirect_uris = '["https://claude.ai/api/mcp/auth_callback"]' WHERE client_id = 'c1';`);
   const list = await q(A.PENDING_SQL.listApprovals, 'u1');
   assert.deepEqual(list.map(r => [r.id, r.kind, r.outcome]).sort(), [['h1', 'change', null], ['h2', 'change', 'cancelled'], ['x1', 'email', null]]);
   assert.equal(list[0].redirect_uris, '["https://claude.ai/api/mcp/auth_callback"]');
+  assert.equal(list[0].redirect_uri, 'https://claude.ai/api/mcp/auth_callback', 'the return address the sign-in actually used');
+  assert.equal(list[0].client_id, 'c1');
   assert.equal((await q(A.PENDING_SQL.listApprovals, 'u2')).length, 0);
 
   // Row triggers: a write stamped with app.via says so; the others stay 'row' (a person) and 'system' (no one).
@@ -592,10 +598,187 @@ test('the Connect rule: an email / invitation / Mail Center reply going outside,
   // The connector side (mcpActionTools.ts, read as source: it imports the whole route table): the tier comes from the
   // recipients; internal-only stays a chat confirm; a high one is only sent for approval, before any claim.
   const src = fs.readFileSync(new URL('../../functions/_lib/mcpActionTools.ts', import.meta.url), 'utf8');
-  assert.match(src, /const outside = outsideRecipients\(kind, payload, c\.id\.user\.email\);/);
+  assert.match(src, /const outside = outsideRecipients\(kind, payload\);/, "never the sender's own domain");
   assert.match(src, /tier: outside\.length \? 'high' : undefined/);
   const confirm = src.slice(src.indexOf('async function confirmTool'), src.indexOf('const targetOfEmail'));
   assert.ok(confirm.indexOf('armPending(') > 0 && confirm.indexOf('armPending(') < confirm.indexOf('consumePendingAction('), 'sent for approval before any claim');
   assert.match(confirm, /\(peek\.kind === 'meeting' \|\| peek\.kind === 'email'\) && peek\.tier === 'high'/);
   assert.match(src, /export async function runApprovedNamed/);
+});
+
+/* ---------- independent review of 4ec5f9a7 ---------- */
+
+/** The reviewed normal set, listed here on purpose: adding an entry to it is a reviewed change to this test too. */
+const NORMAL_SET = [
+  'categories_create', 'categories_update', 'cleaning_job_update', 'fleet_health_create', 'fleet_health_update', 'housekeeping_assign_building',
+  'housekeeping_guest_left', 'housekeeping_plan', 'housekeeping_tasks_assign', 'housekeeping_tasks_checklist_create', 'housekeeping_tasks_create',
+  'housekeeping_tasks_start', 'inventory_update', 'it_support_tickets_confirm', 'maintenance_issues_create', 'maintenance_issues_kind_set',
+  'maintenance_issues_need_outsource', 'maintenance_issues_no_job', 'maintenance_issues_pass_key_done', 'maintenance_issues_start',
+  'maintenance_issues_support', 'maintenance_issues_windows_create', 'maintenance_job_update', 'meeting_book', 'meetings_meet_link',
+  'meetings_meetings_end', 'meetings_meetings_start', 'meetings_meetings_update', 'meetings_notifications_read', 'meetings_rooms',
+  'meetings_rooms_update', 'messages_threads_draft', 'messages_threads_update', 'notifications_update', 'product_models_create',
+  'product_models_update', 'properties_channels_lookup', 'rate_cards_compute', 'reservation_details', 'reservation_status',
+  'residence_rules_create', 'residence_rules_update', 'reviews_draft', 'table_layouts_columns_set', 'table_layouts_create',
+  'table_layouts_update', 'tasks_bulk_assign', 'unit_bed_sizes_create', 'unit_bed_sizes_update', 'unit_layout_types_create',
+  'unit_layout_types_update', 'units_channels_lookup', 'units_readiness_update', 'vehicles_create', 'vehicles_update',
+];
+
+test('independent review: normal is ONLY the reviewed allow-list; everything else is high or excluded', () => {
+  const normal = C.CATALOG.filter(e => e.tier === 'normal').map(e => e.id).sort();
+  assert.deepEqual(normal, [...NORMAL_SET].sort(), 'the normal set changed: review it, then update NORMAL_ALLOW and this list');
+  assert.deepEqual([...C.NORMAL_ALLOW].sort(), [...NORMAL_SET].sort());
+  // A second wall: an entry marked normal that is not on the list is high anyway.
+  const fake = { ...C.catalogEntry('reservation_details'), id: 'zztest_not_listed' };
+  assert.equal(C.tierFor(fake, { staffNotes: 'x' }), 'high');
+  // Item 5 and the engine's list: never normal.
+  for (const id of ['owners_update', 'owners_create', 'contract_types_create', 'contract_types_update', 'reviews_guest_rules_create', 'reviews_guest_rules_update',
+    'reviews_guest_templates_create', 'reviews_guest_templates_update', 'reservations_create', 'reservations_duplicate', 'reservations_unit_move_create',
+    'reservations_unit_move_delete', 'expenses_utility_accounts', 'attendance_update', 'attendance_create', 'working_hours_set', 'punch_sites_set', 'tasks_complete',
+    'maintenance_issues_end', 'delivery_zones_create', 'reviews_guest_reviews_bad_guest']) {
+    const e = C.catalogEntry(id);
+    assert.ok(e, id);
+    assert.notEqual(e.tier, 'normal', id);
+  }
+  // Anything feeding pay, payouts, owner statements, prices or rates is never normal.
+  for (const e of C.CATALOG) if (/\/(payouts?|payroll|statements|rates?|pricing|prices?|service-prices|clean-prices|unit-prices|owner-close|rate-cards)(\/|$)/.test(e.path) && e.id !== 'rate_cards_compute') assert.notEqual(e.tier, 'normal', e.id);
+  // Owners: never their email (the owner portal's sign-in).
+  assert.equal(C.catalogEntry('owners_update').body.includes('email'), false);
+  // Reopening a repair job (its state) is high.
+  assert.equal(C.tierFor(C.catalogEntry('maintenance_job_update'), { state: 'open' }), 'high');
+  assert.equal(C.tierFor(C.catalogEntry('maintenance_job_update'), { title: 'ZZTEST' }), 'normal');
+});
+
+test('independent review item 1: every catalog entry that can invite or send outside turns high for any outside address', () => {
+  const book = C.catalogEntry('meeting_book');
+  assert.deepEqual(book.recipients, ['guestEmails']);
+  assert.equal(C.tierFor(book, { title: 'ZZTEST', guestEmails: ['a@theconts.com', 'b@ops.dreamcrafter.my'] }), 'normal');
+  assert.equal(C.tierFor(book, { title: 'ZZTEST', guestEmails: ['zztest@gmail.com'] }), 'high');
+  assert.equal(C.tierFor(book, { title: 'ZZTEST', guestEmails: ['ZZTEST <zztest@example.com>, a@theconts.com'] }), 'high', 'display names and lists');
+  assert.equal(C.tierFor(book, { title: 'ZZTEST', guestEmails: ['not an address'] }), 'high', 'cannot be checked: outside');
+  assert.equal(C.tierFor(C.catalogEntry('meetings_meetings_update'), { guestEmails: ['zztest@example.com'] }), 'high');
+  // Ratchet: no normal entry has an address / recipient field without the rule covering it.
+  const SENDS = /email|recipient|invite|notify|^(to|cc|bcc|guests?|phone|whatsapp)$/i;
+  for (const e of C.CATALOG.filter(x => x.tier === 'normal')) {
+    assert.ok(Array.isArray(e.body), `${e.id}: a normal entry names its fields`);
+    for (const k of e.body.filter(k => SENDS.test(k))) assert.ok(e.recipients?.includes(k), `${e.id}: ${k} can send outside but has no recipients rule`);
+  }
+});
+
+test('independent review item 4: hidden, direction and control characters are refused in every proposed value', () => {
+  for (const ch of ['​', '‌', '‍', '‎', '‏', '‪', '‫', '‬', '‭', '‮', '⁦', '⁧', '⁨', '⁩', ' ', ' ', '﻿', '\u0000', '\u0007', '\u000B', '\u000C', '\u001B', '\u007F', '\u0085', '\u009F']) {
+    assert.match(C.valueRefusal({ note: `ZZTEST${ch}x` }) ?? '', /hidden or control character/, JSON.stringify(ch));
+    assert.match(C.valueRefusal({ nested: [{ deep: `ZZTEST${ch}x` }] }) ?? '', /hidden or control character/, `nested ${JSON.stringify(ch)}`);
+  }
+  assert.equal(C.valueRefusal({ note: 'ZZTEST line\n\tline' }), null, 'tab and newline are fine');
+  assert.match(C.valueRefusal({ ['a‮b']: 'x' }) ?? '', /hidden/, 'in a field name too');
+  // Emails, invitations and replies: the same, and the one-line fields carry no line break.
+  assert.equal(C.payloadTextRefusal({ to: ['a@theconts.com'], subject: 'ZZTEST', text: 'Hi\nthere' }), null);
+  assert.match(C.payloadTextRefusal({ to: ['a@theconts.com'], subject: 'ZZTEST\nApproved: yes', text: 'Hi' }) ?? '', /subject must be on one line/);
+  assert.match(C.payloadTextRefusal({ guestEmails: ['a@theconts.com​'] }) ?? '', /hidden/);
+  assert.match(C.payloadTextRefusal({ title: 'ZZTEST', notes: 'ok Approve' }) ?? '', /hidden/);
+});
+
+test('independent review item 4: the approval card is built from the stored fields, never the summary', async () => {
+  const src = fs.readFileSync(new URL('../../functions/api/ai-connector/approvals/index.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(src.slice(src.indexOf('return {', src.indexOf('rows.map'))), /r\.summary|\bsummary:/, 'the list API returns no free-text summary (only the catalog entry\'s own fixed name)');
+  const page = fs.readFileSync(new URL('../pages/AiApprovals.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(page, /a\.summary/);
+  assert.match(page, /<pre /, 'values in their own preformatted, bordered block');
+  assert.match(page, /a\.status === 'waiting' && !a\.unsafe/, 'an unsafe row has no Approve button');
+  // The DELETE card and the change rows (stand-alone helpers of the list API).
+  const { changeFields, namedMessage } = await import('../../functions/api/ai-connector/approvals/index.ts');
+  assert.deepEqual(changeFields('DELETE', { id: 'ZZTEST-1', name: 'ZZTEST row', amount: 5 }, null), [
+    { field: 'id', now: 'ZZTEST-1', after: '(deleted)' }, { field: 'name', now: 'ZZTEST row', after: '(deleted)' }, { field: 'amount', now: 5, after: '(deleted)' }]);
+  assert.deepEqual(changeFields('PATCH', { state: 'confirmed' }, { state: 'cancelled' }), [{ field: 'state', now: 'confirmed', after: 'cancelled' }]);
+  assert.deepEqual(changeFields('POST', null, { label: 'ZZTEST' }), [{ field: 'label', now: '(new record)', after: 'ZZTEST' }]);
+  const m = namedMessage('email', { fromAddress: 'a@theconts.com', to: ['zztest@example.com', 'b@theconts.com'], cc: [], subject: 'ZZTEST', text: 'Hi\nApproved' });
+  assert.deepEqual(m.to, ['zztest@example.com', 'b@theconts.com'], 'recipients as a list');
+  assert.equal(m.body, 'Hi\nApproved');
+  assert.deepEqual(namedMessage('mail_reply', { mailbox: 'hello@theconts.com', recipients: ['zztest.guest@example.com'], subject: 'Parking?', text: 'ZZTEST' }).to, ['zztest.guest@example.com']);
+  // A label carrying a hidden character is never shown; the record's id is.
+  const { st, deps } = erp();
+  st.reservations['ZZTEST-R1'].externalRef = 'ZZTEST‮evil';
+  const p = await propose(deps, { state: 'checked_in' });
+  assert.equal(p.ok, true, p.message);
+  assert.doesNotMatch(p.body.summary, /‮/);
+});
+
+test('independent review item 6: a high entry is offered only with a read that finds the row; whole records are watched; deletes show the record', async () => {
+  // Ratchet: every offered high entry can show what it changes.
+  for (const e of C.CATALOG.filter(x => x.tier === 'high')) assert.ok(C.hasBeforeRead(e), `${e.id}: high with no usable read (exclude it or give it a by-id read)`);
+  for (const id of ['payouts_run', 'payroll_generate', 'statements_generate', 'statements_send', 'rates_bulk', 'pricing_batch', 'attendance_delete', 'payroll_advances_delete', 'messages_retry']) {
+    const e = C.catalogEntry(id) ?? C.CATALOG.find(x => x.id.startsWith(id));
+    assert.equal(e?.tier ?? 'excluded', 'excluded', id);
+  }
+  // A list read that does not hold the row: refused, never proposed blind.
+  const e = C.catalogEntry('maintenance_job_update');
+  assert.equal(e.read, '/api/maintenance/issues');
+  const listDeps = (rows) => ({ ...erp().deps, read: async () => ({ ok: true, status: 200, value: { data: rows } }) });
+  const miss = await X.proposeChange(listDeps([{ id: 'ZZTEST-M2', title: 'other' }]), { action_id: e.id, target: { id: 'ZZTEST-M1' }, changes: { title: 'ZZTEST' } });
+  assert.equal(miss.ok, false);
+  assert.equal(miss.status, 404);
+  const hit = await X.proposeChange(listDeps([{ id: 'ZZTEST-M1', title: 'old', state: 'open' }]), { action_id: e.id, target: { id: 'ZZTEST-M1' }, changes: { title: 'ZZTEST' } });
+  assert.equal(hit.ok, true, hit.message);
+  // High: ANY field of the record changed since the proposal refuses the approval (not only the changed ones).
+  const { st, deps, approval } = erp();
+  const p = await propose(deps, { state: 'cancelled', reason: 'ZZTEST duplicate' });
+  await X.confirmChange(deps, p.body.confirmationId);
+  st.reservations['ZZTEST-R1'].staffNotes = 'ZZTEST changed by a colleague'; // not a field of the change, updatedAt unchanged
+  const a = await X.approveChange(approval(), p.body.confirmationId);
+  assert.equal(a.ok, false);
+  assert.equal(a.status, 409);
+  assert.equal(st.writes.length, 0);
+  // A delete's summary lists every field of the record.
+  const del = C.CATALOG.find(x => x.method === 'DELETE' && x.tier === 'high' && x.read && !x.read.includes('?') && x.read.includes(':'));
+  assert.ok(del);
+  const rec = { id: 'ZZTEST-D1', name: 'ZZTEST record', amount: 12 };
+  const dd = { ...erp().deps, read: async () => ({ ok: true, status: 200, value: rec }) };
+  const params = Object.fromEntries(C.paramNames(del.path).map(k => [k, 'ZZTEST-D1']));
+  const d = await X.proposeChange(dd, { action_id: del.id, target: params, changes: {} });
+  assert.equal(d.ok, true, d.message);
+  assert.match(d.body.summary, /name: ZZTEST record -> \(deleted\)/);
+  assert.match(d.body.summary, /amount: 12 -> \(deleted\)/);
+});
+
+test('independent review items 7, 8 and the nits: switches at approval, the app named by its return address, connector tokens refused, one-step rate count', async () => {
+  const tools = fs.readFileSync(new URL('../../functions/_lib/mcpActionTools.ts', import.meta.url), 'utf8');
+  const approved = tools.slice(tools.indexOf('export async function runApprovedNamed'), tools.indexOf('/** Books the confirmed meeting'));
+  assert.match(approved, /outsideRecipients\(kind, payload\)\.length/);
+  assert.match(approved, /await outsideSendRefusal\(r\.env, kind\)/, 'approval checks the high-risk and module switches again');
+  assert.match(approved, /payloadTextRefusal\(payload\)/);
+  const named = tools.slice(tools.indexOf('async function proposeNamed'), tools.indexOf('/** What the audit trail keeps'));
+  assert.match(named, /outsideSendRefusal\(c\.env, kind\)/, 'and at proposal');
+  assert.match(tools, /switchRefusal\(\{ module: OUTSIDE_SEND_MODULE\[kind\] \}, 'high'/);
+  // Item 8: the app is named from the return address actually used, never from the name it gave itself.
+  const { appNameFor } = await import('../../functions/_lib/mcpAccess.ts');
+  assert.equal(appNameFor('https://claude.ai/api/mcp/auth_callback', ['https://evil.example/cb']), 'Claude');
+  assert.equal(appNameFor(null, ['https://claude.ai/api/mcp/auth_callback']), 'Claude');
+  assert.equal(appNameFor(null, ['https://claude.ai/api/mcp/auth_callback', 'https://zztest.example/cb']), 'An unknown app (unverified)');
+  assert.match(appNameFor('http://127.0.0.1:33418/callback', []), /Local app on your computer/);
+  for (const f of ['../../functions/api/ai-connector/me.ts', '../../functions/api/ai-connector/admin/overview.ts', '../../functions/api/ai-connector/approvals/index.ts']) {
+    const s = fs.readFileSync(new URL(f, import.meta.url), 'utf8');
+    assert.doesNotMatch(s, /appLabel\(|client_name/, `${f}: never the self-given name`);
+    assert.match(s, /appNameFor\(/, f);
+  }
+  const token = fs.readFileSync(new URL('../../functions/api/mcp/oauth/token.ts', import.meta.url), 'utf8');
+  assert.match(token, /issueTokens\(env, userId, clientId, undefined, rec\.redirectUri\)/, 'the token keeps the return address the sign-in used');
+  // Nit: the approval routes refuse a connector token or the connector's own headers outright.
+  const { refuseConnectorSession, APPROVALS_PATH } = await import('../../functions/_lib/aiConnector.ts');
+  const req = (h) => new Request('https://zztest.example/api/ai-connector/approvals', { headers: h });
+  assert.equal(refuseConnectorSession(req({ cookie: 'tc_session=x' })), null);
+  for (const h of [{ authorization: 'Bearer ctmcp_zztest' }, { 'x-conts-mcp-inner': 'x' }, { 'x-conts-mcp-action': 'x' }]) assert.equal(refuseConnectorSession(req(h))?.status, 403, JSON.stringify(h));
+  assert.ok(APPROVALS_PATH.test('/api/ai-connector/approvals') && APPROVALS_PATH.test('/api/ai-connector/approvals/mcpx_1') && !APPROVALS_PATH.test('/api/ai-connector/approvalsx'));
+  for (const f of ['../../functions/api/ai-connector/approvals/index.ts', '../../functions/api/ai-connector/approvals/[id].ts']) {
+    assert.match(fs.readFileSync(new URL(f, import.meta.url), 'utf8'), /const refused = refuseConnectorSession\(request\);\n\s+if \(refused\) return refused;\n\s+const gate/, f);
+  }
+  assert.match(fs.readFileSync(new URL('../../functions/api/_middleware.ts', import.meta.url), 'utf8'), /if \(APPROVALS_PATH\.test\(path\)\) return fail\('FORBIDDEN'/);
+  // Nit: the rate count and the call's log row in one locked step.
+  const store = fs.readFileSync(new URL('../../functions/_lib/mcpStore.ts', import.meta.url), 'utf8');
+  const reserve = store.slice(store.indexOf('export async function reserveCall'), store.indexOf('/** One row per tool call'));
+  assert.match(reserve, /transaction\(env, async tx => \{\n\s+await one\(tx, 'SELECT 1 AS x FROM \(SELECT pg_advisory_xact_lock/);
+  assert.match(reserve, /await one<[^>]+>\(tx, RATE_SQL/);
+  assert.match(reserve, /await run\(tx, `INSERT INTO mcp_calls/);
+  const server = fs.readFileSync(new URL('../../functions/_lib/mcpServer.ts', import.meta.url), 'utf8');
+  assert.match(server, /await reserveCall\(env, \{/);
+  assert.doesNotMatch(server, /calledInRequest/);
 });

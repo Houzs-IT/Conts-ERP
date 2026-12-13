@@ -62,6 +62,11 @@ export interface CatalogEntry {
   readonly read?: string | null;
   readonly internal?: readonly string[];
   readonly reason?: string;
+  /** Body keys that carry addresses something is sent or invited to: any address outside the company makes the
+   *  proposal high (the Connect rule; outsideAddresses below). */
+  readonly recipients?: readonly string[];
+  /** A POST that adds a new record (nothing to read before it: the card shows every field it will have). */
+  readonly create?: boolean;
 }
 
 export const moduleSwitchKey = (m: WriteModule) => `mcp.write.${m}`;
@@ -125,13 +130,24 @@ export function queryAllowed(e: CatalogEntry, search: string): boolean {
 
 /** The tier of one proposed change: the entry's, raised to high by a key (or value) its highWhen names. */
 export function tierFor(e: CatalogEntry, changes: Record<string, unknown> | unknown[]): Tier {
-  if (e.tier !== 'normal' || !e.highWhen || Array.isArray(changes)) return e.tier;
+  if (e.tier === 'excluded') return 'excluded';
+  // Not on the reviewed allow-list: high, whatever the data file says (a second wall).
+  if (e.tier !== 'normal' || !NORMAL_ALLOW.has(e.id)) return 'high';
+  if (Array.isArray(changes)) return 'high';
+  // The Connect rule: any address outside the company in a recipient field.
+  for (const k of e.recipients ?? []) if (k in changes && outsideAddresses(changes[k]).length) return 'high';
+  if (!e.highWhen) return 'normal';
   for (const [k, when] of Object.entries(e.highWhen)) {
     if (!(k in changes)) continue;
     if (when === 'any' || when.includes(changes[k])) return 'high';
   }
   return 'normal';
 }
+
+/** Whether a high-risk proposal of this entry can show what it changes (independent review of 4ec5f9a7): an entry with
+ *  an address :param needs a read of that record (by id, or a list it is found in); one without needs to be a create
+ *  (every field it will have is shown) or to read the whole thing it replaces. Anything else is never offered high. */
+export const hasBeforeRead = (e: CatalogEntry) => (e.path.includes(':') ? !!e.read : !!(e.create || e.read));
 
 /** Whether the fence may admit a permit for this entry: every entry that is not excluded, plus the excluded ones a
  *  named propose_ tool uses inside its own confirmed step (`internal`). */
@@ -174,20 +190,138 @@ export const approvalReplyText = (origin: string, expiresAt: string, what = 'thi
 /** A proposal's note when it will need that approval. */
 export const OUTSIDE_APPROVAL_NOTE = 'It goes OUTSIDE the company, so it is never sent from the chat: after the person says yes, confirm_action sends it to them for approval in the ERP (System > AI Connector, "AI actions waiting for your approval"), where they click Approve within 24 hours.';
 
-/** Null when every value can be shown in full, else why the proposal is refused. */
+/** Characters that can make text on an approval card look like something else (independent review of 4ec5f9a7):
+ *  zero-width and direction marks, bidi embeddings, overrides and isolates, line and paragraph separators, the BOM,
+ *  and every C0 / C1 control except tab and newline. A value carrying one is refused, never shown. */
+// eslint-disable-next-line no-control-regex
+const UNSAFE_TEXT = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069\u2028\u2029\uFEFF]/;
+export const hasUnsafeText = (t: string) => UNSAFE_TEXT.test(t);
+/** The first unsafe character's code (for the reason), as U+XXXX. */
+const unsafeCode = (t: string) => { const m = UNSAFE_TEXT.exec(t); return m ? `U+${m[0].charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}` : ''; };
+/** Null when a text can be shown as it is; else why not. */
+export function textRefusal(t: string, key: string): string | null {
+  return hasUnsafeText(t) ? `${key} contains a hidden or control character (${unsafeCode(t)}) that could make it look like something else. Write it without one.` : null;
+}
+
+/** Null when no text anywhere in a named action's payload (email, meeting, reply) carries a hidden or control
+ *  character, and the one-line fields (subject, title, addresses) carry no line break either. Else why not. */
+export function payloadTextRefusal(payload: unknown): string | null {
+  const ONE_LINE = new Set(['subject', 'title', 'to', 'cc', 'bcc', 'guestEmails', 'recipients', 'fromAddress', 'mailbox', 'organizer', 'attendees', 'videoUrl', 'roomId']);
+  const walk = (v: unknown, key: string, line: boolean, depth: number): string | null => {
+    if (depth > 20) return `${key} is nested too deeply to show.`;
+    if (typeof v === 'string') {
+      if (hasUnsafeText(v)) return textRefusal(v, key);
+      if (line && /[\r\n\t]/.test(v)) return `${key} must be on one line.`;
+      return null;
+    }
+    if (Array.isArray(v)) { for (let i = 0; i < v.length; i++) { const r = walk(v[i], key, line, depth + 1); if (r) return r; } return null; }
+    if (v && typeof v === 'object') {
+      for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+        if (hasUnsafeText(k)) return textRefusal(k, 'A field name');
+        const r = walk(x, k, line || ONE_LINE.has(k), depth + 1); if (r) return r;
+      }
+    }
+    return null;
+  };
+  return walk(payload, 'The value', false, 0);
+}
+
+/** Null when every value can be shown in full, else why the proposal is refused. Walks nested lists and objects. */
 export function valueRefusal(values: Record<string, unknown> | unknown[] | unknown): string | null {
-  const walk = (v: unknown, key: string): string | null => {
+  const walk = (v: unknown, key: string, depth: number): string | null => {
     if (v === null || v === undefined || typeof v === 'number' || typeof v === 'boolean') return null;
+    if (depth > 20) return `${key} is nested too deeply to show. Do it in the ERP.`;
+    if (typeof v === 'string') {
+      if (hasUnsafeText(v)) return textRefusal(v, key);
+    } else if (Array.isArray(v)) {
+      for (let i = 0; i < v.length; i++) { const r = walk(v[i], `${key}[${i}]`, depth + 1); if (r) return r; }
+    } else if (typeof v === 'object') {
+      for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+        if (hasUnsafeText(k)) return textRefusal(k, `A field name in ${key}`);
+        const r = walk(x, `${key}.${k}`, depth + 1); if (r) return r;
+      }
+    }
     const t = typeof v === 'string' ? v : JSON.stringify(v);
-    // eslint-disable-next-line no-control-regex
-    if (typeof v === 'string' && /[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(v)) return `${key} is not plain text (binary data cannot be shown). Do it in the ERP.`;
     if (t.length > MAX_VALUE_CHARS) return `${key} is ${t.length} characters long: over the ${MAX_VALUE_CHARS} a proposal can show in full. Do it in the ERP, or split it into smaller changes.`;
     return null;
   };
-  if (Array.isArray(values)) return walk(values, 'The list');
+  if (Array.isArray(values)) return walk(values, 'The list', 0);
   if (values && typeof values === 'object') {
-    for (const [k, v] of Object.entries(values as Record<string, unknown>)) { const r = walk(v, k); if (r) return r; }
+    for (const [k, v] of Object.entries(values as Record<string, unknown>)) {
+      if (hasUnsafeText(k)) return textRefusal(k, 'A field name');
+      const r = walk(v, k, 0); if (r) return r;
+    }
     return null;
   }
-  return walk(values, 'The value');
+  return walk(values, 'The value', 0);
 }
+
+/* ---------- inside or outside the company (the Connect rule) ---------- */
+
+/** The company's own mail domains (The Conts and Dream Crafter; a subdomain counts). ONLY these are inside: the
+ *  sender's own domain is not (independent review of 4ec5f9a7); gmail.com and every other domain are outside. */
+export const COMPANY_DOMAINS = ['theconts.com', 'dreamcrafter.my'] as const;
+const ADDRESS = /[^\s<>"'(),;:\[\]\\]+@[^\s<>"'(),;:\[\]\\]+/g;
+/** Every address in a value: lists, "a@x.com, b@y.com; c@z.com", display names ("Boss <x@gmail.com>",
+ *  "boss@theconts.com" <x@gmail.com>: both found). A part with no address at all is kept as it is (cannot be checked:
+ *  counted as outside). Lower case. */
+export function addressesIn(v: unknown): string[] {
+  const out: string[] = [];
+  const add = (x: unknown) => {
+    if (Array.isArray(x)) { x.forEach(add); return; }
+    if (x === null || x === undefined) return;
+    if (typeof x === 'object') { const o = x as Record<string, unknown>; add(o.email ?? o.address ?? o.to ?? ''); return; }
+    for (const part of String(x).split(/[,;\n]/)) {
+      const p = part.trim();
+      if (!p) continue;
+      const found = p.match(ADDRESS);
+      if (found?.length) out.push(...found.map(a => a.toLowerCase().replace(/\.+$/, '')));
+      else out.push(p.toLowerCase());
+    }
+  };
+  add(v);
+  return [...new Set(out)];
+}
+/** Whether one address is outside the company: anything that is not exactly x@theconts.com / x@dreamcrafter.my or a
+ *  subdomain of them (a look-alike such as theconts.com.evil.example or notheconts.com is outside). */
+export function isOutside(address: string): boolean {
+  const a = address.trim().toLowerCase();
+  const at = a.lastIndexOf('@');
+  if (at <= 0 || a.indexOf('@') !== at) return true;
+  const d = a.slice(at + 1).replace(/\.+$/, '');
+  if (!/^[a-z0-9.-]+$/.test(d)) return true;
+  return !COMPANY_DOMAINS.some(o => d === o || d.endsWith(`.${o}`));
+}
+/** The addresses in these values that are outside the company. */
+export const outsideAddresses = (...values: unknown[]) => addressesIn(values).filter(isOutside);
+
+/* ---------- the normal tier: an explicit, reviewed allow-list ---------- */
+
+/** The ONLY catalog entries that may run on one confirm in the chat (independent review of 4ec5f9a7: the tiering is
+ *  inverted). Each was reviewed: an internal record, no money, pay, payouts, owner statements, prices or rates, no
+ *  access, nothing sent or invited outside (meeting_book / meetings_meetings_update turn high for any outside guest,
+ *  `recipients`). `highWhen` still raises some of them per call. Every other entry is high: never done from the chat.
+ *  src/lib/mcpCatalog.test.mjs keeps the catalog data in step with this list. */
+export const NORMAL_ALLOW: ReadonlySet<string> = new Set([
+  // cleaning
+  'housekeeping_assign_building', 'housekeeping_guest_left', 'housekeeping_plan', 'housekeeping_tasks_create', 'cleaning_job_update',
+  'housekeeping_tasks_assign', 'housekeeping_tasks_checklist_create', 'housekeeping_tasks_start', 'tasks_bulk_assign',
+  // messages and reviews: read flags and drafts only (nothing sent)
+  'messages_threads_update', 'messages_threads_draft', 'reviews_draft',
+  // maintenance
+  'maintenance_issues_create', 'maintenance_job_update', 'maintenance_issues_kind_set', 'maintenance_issues_need_outsource',
+  'maintenance_issues_no_job', 'maintenance_issues_pass_key_done', 'maintenance_issues_start', 'maintenance_issues_support', 'maintenance_issues_windows_create',
+  // meetings (inside the company; an outside guest makes it high)
+  'meetings_meet_link', 'meeting_book', 'meetings_meetings_update', 'meetings_meetings_end', 'meetings_meetings_start',
+  'meetings_notifications_read', 'meetings_rooms', 'meetings_rooms_update',
+  // reservations
+  'reservation_status', 'reservation_details',
+  // supply chain reference data
+  'categories_create', 'categories_update', 'product_models_create', 'product_models_update', 'residence_rules_create', 'residence_rules_update',
+  'unit_bed_sizes_create', 'unit_bed_sizes_update', 'unit_layout_types_create', 'unit_layout_types_update', 'vehicles_create', 'vehicles_update',
+  'fleet_health_create', 'fleet_health_update', 'rate_cards_compute',
+  // system: the person's own screen
+  'it_support_tickets_confirm', 'notifications_update', 'table_layouts_create', 'table_layouts_update', 'table_layouts_columns_set',
+  // units
+  'inventory_update', 'units_readiness_update', 'properties_channels_lookup', 'units_channels_lookup',
+]);

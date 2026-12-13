@@ -16,7 +16,7 @@
  * entry's body keys (a named action's narrower BODY_FENCE where it has one). The permit is single use and lives 60
  * seconds (mcpInner.ts). Anything else stays 403.
  */
-import { DAILY_LIMITS, bodyAllowed, catalogEntry, entryMatches, fenceAdmits, queryAllowed } from './mcpCatalog';
+import { COMPANY_DOMAINS, DAILY_LIMITS, bodyAllowed, catalogEntry, entryMatches, fenceAdmits, isOutside, outsideAddresses, queryAllowed } from './mcpCatalog';
 
 export const ACTION_KINDS = ['meeting', 'email', 'mail_reply', 'reservation_note', 'cleaning_note', 'change'] as const;
 export type ActionKind = typeof ACTION_KINDS[number];
@@ -44,7 +44,7 @@ export const NAMED_ENTRY = {
 export const BODY_FENCE: Record<string, readonly string[]> = {
   reservation_note: ['staffNotes'],
   cleaning_note: ['instructions'],
-  mail_reply: ['text', 'afterMessageId'],
+  mail_reply: ['text', 'afterMessageId', 'to'],
 };
 
 /** Whether a fenced write's body carries only its allowed keys (at least one, strings only). No fence: any body. */
@@ -229,31 +229,19 @@ export function proposeMeeting(args: Record<string, unknown>, dir: MeetingDirect
 /** The body Mail Center's Compose takes (engine/backend/src/routes/mail-center.ts POST /compose). No attachments. */
 export interface EmailPayload { fromAddress: string; to: string[]; cc: string[]; subject: string; text: string }
 
-/** The company's own mail domains (The Conts and Dream Crafter; a subdomain counts). Any other recipient is marked
- *  OUTSIDE in propose_email's summary (security review, 14 Dec 2026). */
-export const COMPANY_DOMAINS = ['theconts.com', 'dreamcrafter.my'];
-const domainOf = (a: string) => a.slice(a.lastIndexOf('@') + 1).toLowerCase();
-/** Whether an address is outside the company's own domains (and the sending mailbox's own domain). */
-export function isOutside(address: string, fromAddress = ''): boolean {
-  const d = domainOf(address);
-  const own = [...COMPANY_DOMAINS, ...(fromAddress.includes('@') ? [domainOf(fromAddress)] : [])];
-  return !own.some(o => d === o || d.endsWith(`.${o}`));
-}
+/** The company's own domains and the inside/outside rule: mcpCatalog.ts (only theconts.com / dreamcrafter.my, never
+ *  the sender's own domain; display names and lists parsed). Re-exported for the callers here. */
+export { COMPANY_DOMAINS, isOutside };
 
 /** The Connect rule (owner, 14 Dec 2026), for the named actions too: anything the AI sends OUTSIDE the company needs
- *  the person's own click in the ERP. The recipients of an email, a meeting's guest emails, or a Mail Center reply's
- *  addressee that are outside the company's domains and the sender's own domain. Empty: internal only (confirm in the
- *  chat as before). */
-export function outsideRecipients(kind: ActionKind, payload: unknown, senderAddress = ''): string[] {
+ *  the person's own click in the ERP. Every address of an email (to, cc, bcc), a meeting's guest emails, or a Mail
+ *  Center reply's recipients that is outside the company. Empty: internal only (confirm in the chat as before). */
+export function outsideRecipients(kind: ActionKind, payload: unknown): string[] {
   const p = (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>;
-  const addrs = (v: unknown) => (Array.isArray(v) ? v.map(x => String(x ?? '').trim().toLowerCase()).filter(Boolean) : []);
-  let to: string[] = [], from = senderAddress;
-  if (kind === 'email') { to = [...addrs(p.to), ...addrs(p.cc)]; from = String(p.fromAddress ?? '') || senderAddress; }
-  else if (kind === 'meeting') to = addrs(p.guestEmails);
-  else if (kind === 'mail_reply') { to = addrs([p.to]); from = String(p.mailbox ?? '') || senderAddress; }
-  else return [];
-  // An addressee that is not an email address cannot be checked: treated as outside.
-  return to.filter(a => !a.includes('@') || isOutside(a, from));
+  if (kind === 'email') return outsideAddresses(p.to, p.cc, p.bcc);
+  if (kind === 'meeting') return outsideAddresses(p.guestEmails);
+  if (kind === 'mail_reply') return outsideAddresses(p.to, p.recipients);
+  return [];
 }
 /** The named kinds that can need the in-app approval. */
 export const APPROVAL_KINDS = ['change', 'meeting', 'email', 'mail_reply'] as const;
@@ -278,9 +266,9 @@ export function proposeEmail(args: Record<string, unknown>, defaultFrom: string)
   if (problems.length) return { ok: false, problems };
   const uniq = (xs: string[]) => [...new Set(xs)];
   const mail: EmailPayload = { fromAddress, to: uniq(to), cc: uniq(cc).filter(c => !to.includes(c)), subject, text };
-  const label = (a: string) => (isOutside(a, mail.fromAddress) ? `OUTSIDE: ${a}` : a);
+  const label = (a: string) => (isOutside(a) ? `OUTSIDE: ${a}` : a);
   const everyone = [...mail.to, ...mail.cc];
-  const outside = everyone.filter(a => isOutside(a, mail.fromAddress));
+  const outside = everyone.filter(a => isOutside(a));
   const summary = [
     'Send this email through Mail Center',
     `From: ${mail.fromAddress}`,
@@ -502,7 +490,7 @@ export const PENDING_SQL = {
   /** args: userId. The person's high-risk actions sent for approval (waiting, expired, done, rejected), newest first,
    *  with the AI app's return address (it names the app; the name an app gives itself is not trusted). */
   listApprovals: `SELECT p.id, p.kind, p.action_id, p.summary, p.payload_json, p.created_at, p.armed_at, p.expires_at, p.used_at, p.outcome, p.result,
-        c.redirect_uris
+        c.redirect_uris, t.redirect_uri, t.client_id
       FROM mcp_pending_actions p LEFT JOIN mcp_tokens t ON t.id = p.token_id LEFT JOIN mcp_oauth_clients c ON c.client_id = t.client_id
       WHERE p.user_id = ? AND p.kind IN ('change', 'meeting', 'email', 'mail_reply') AND p.tier = 'high' AND p.armed_at IS NOT NULL
       ORDER BY p.armed_at DESC LIMIT 50`,

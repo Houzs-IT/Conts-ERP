@@ -15,7 +15,7 @@ import { hasColumn } from './auth';
 import { ACTIONS_SETTING_KEY, ACTION_KINDS, ACTION_TTL_MS, PENDING_SQL, type ActionKind } from './mcpActions';
 import { APPROVAL_TTL_MS, DAILY_LIMITS, HIGH_SWITCH_KEY, SWITCH_KEYS, WRITE_MODULES, moduleSwitchKey, type WriteModule } from './mcpCatalog';
 import { WRITE_ACTIONS, writeSettingKey, type WriteAction } from './mcpWrite';
-import { RATE_COUNT_SQL, RATE_SQL } from './mcpMore';
+import { RATE_COUNT_SQL, RATE_LIMITED_STATUS, RATE_SQL, limitVerdict } from './mcpMore';
 
 export const MCP_TOKEN_PREFIX = 'ctmcp_';
 export const MCP_REFRESH_PREFIX = 'ctmcpr_';
@@ -143,13 +143,19 @@ export async function consumeCode(env: Env, code: string): Promise<{ clientId: s
 
 export interface IssuedTokens { accessToken: string; refreshToken: string; expiresIn: number; tokenId: string }
 
-export async function issueTokens(env: Env, userId: string, clientId: string, accessTtlMs = ACCESS_TTL_MS): Promise<IssuedTokens> {
+/** Whether migration 0475 added mcp_tokens.redirect_uri (the return address a sign-in used). */
+export const tokenRedirectReady = (env: Env) => hasColumn(env, 'mcp_tokens', 'redirect_uri');
+/** The SQL for a token's used return address: the column once 0475 is applied, else NULL. `t` is the token alias. */
+export const tokenRedirectSql = async (env: Env, t = 't') => ((await tokenRedirectReady(env)) ? `${t}.redirect_uri` : 'NULL');
+
+export async function issueTokens(env: Env, userId: string, clientId: string, accessTtlMs = ACCESS_TTL_MS, redirectUri: string | null = null): Promise<IssuedTokens> {
   const accessToken = MCP_TOKEN_PREFIX + randomToken(32);
   const refreshToken = MCP_REFRESH_PREFIX + randomToken(32);
   const tokenId = `mcpt_${randomToken(12)}`;
-  await run(env, `INSERT INTO mcp_tokens (id, user_id, client_id, access_hash, access_expires_at, refresh_hash, refresh_expires_at, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-  tokenId, userId, clientId, await sha256Hex(accessToken), later(accessTtlMs), await sha256Hex(refreshToken), later(REFRESH_TTL_MS), nowIso());
+  const withRedirect = redirectUri !== null && await tokenRedirectReady(env);
+  await run(env, `INSERT INTO mcp_tokens (id, user_id, client_id, access_hash, access_expires_at, refresh_hash, refresh_expires_at, created_at${withRedirect ? ', redirect_uri' : ''})
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?${withRedirect ? ', ?' : ''})`,
+  tokenId, userId, clientId, await sha256Hex(accessToken), later(accessTtlMs), await sha256Hex(refreshToken), later(REFRESH_TTL_MS), nowIso(), ...(withRedirect ? [redirectUri] : []));
   return { accessToken, refreshToken, expiresIn: Math.floor(accessTtlMs / 1000), tokenId };
 }
 
@@ -219,9 +225,30 @@ export async function revokeUserTokens(env: Env, userId: string): Promise<number
 
 export interface CallLog { tokenId: string; userId: string; clientId: string; tool: string; target: string; status: number; ok: boolean; note: string; ms: number }
 
-/** One row per tool call. Never throws: a failed log line must not fail the answer. */
-export async function logCall(env: Env, c: CallLog): Promise<void> {
+/** The rate limit counted and the call logged in ONE locked step (independent review of 4ec5f9a7, nit): under a
+ *  transaction lock on the person, count their calls in the last minute and day, and write this call's row at once
+ *  (status 0 = running, or the rate-limited status when over), so parallel calls cannot all pass on the same count.
+ *  `over` is the refusal text or null; `logId` is the row logCall finishes. Throws when the count cannot be made. */
+export async function reserveCall(env: Env, c: Pick<CallLog, 'tokenId' | 'userId' | 'clientId' | 'tool'>, now = Date.now()): Promise<{ over: string | null; logId: string }> {
+  return transaction(env, async tx => {
+    await one(tx, 'SELECT 1 AS x FROM (SELECT pg_advisory_xact_lock(hashtext(?::text))) l', `mcp-rate:${c.userId}`);
+    const r = await one<{ minute: number; day: number }>(tx, RATE_SQL, new Date(now - 60_000).toISOString(), c.userId, new Date(now - 24 * 3600_000).toISOString());
+    const over = limitVerdict({ minute: Number(r?.minute ?? 0), day: Number(r?.day ?? 0) });
+    const logId = `mcpl_${randomToken(12)}`;
+    await run(tx, `INSERT INTO mcp_calls (id, token_id, user_id, client_id, tool, target, status, ok, note, ms, created_at) VALUES (?, ?, ?, ?, ?, '', ?, 0, '', 0, ?)`,
+      logId, c.tokenId, c.userId, c.clientId, c.tool.slice(0, 60), over ? RATE_LIMITED_STATUS : 0, new Date(now).toISOString());
+    return { over, logId };
+  });
+}
+
+/** One row per tool call (`logId`: finishes the row reserveCall wrote). Never throws: a failed log line must not fail the answer. */
+export async function logCall(env: Env, c: CallLog & { logId?: string | null }): Promise<void> {
   try {
+    if (c.logId) {
+      await run(env, 'UPDATE mcp_calls SET target = ?, status = ?, ok = ?, note = ?, ms = ? WHERE id = ?',
+        c.target.slice(0, 500), c.status, c.ok ? 1 : 0, c.note.slice(0, 300), c.ms, c.logId);
+      return;
+    }
     await run(env, `INSERT INTO mcp_calls (id, token_id, user_id, client_id, tool, target, status, ok, note, ms, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     `mcpl_${randomToken(12)}`, c.tokenId, c.userId, c.clientId, c.tool.slice(0, 60), c.target.slice(0, 500), c.status, c.ok ? 1 : 0, c.note.slice(0, 300), c.ms, nowIso());
@@ -416,15 +443,15 @@ export async function rejectPendingHigh(env: Env, id: string, userId: string): P
 
 export interface ApprovalRow {
   id: string; kind: string; actionId: string | null; summary: string; payload: unknown; proposedAt: string; sentAt: string; expiresAt: string;
-  usedAt: string | null; outcome: string | null; result: string | null; redirectUris: string[];
+  usedAt: string | null; outcome: string | null; result: string | null; redirectUris: string[]; redirectUsed: string | null; clientId: string | null;
 }
 /** The person's high-risk actions sent for approval, newest first (System > AI Connector). */
 export async function listApprovals(env: Env, userId: string): Promise<ApprovalRow[]> {
-  const rows = await all<{ id: string; kind: string; action_id: string | null; summary: string; payload_json: string; created_at: string; armed_at: string; expires_at: string; used_at: string | null; outcome: string | null; result: string | null; redirect_uris: string | null }>(env, PENDING_SQL.listApprovals, userId);
+  const rows = await all<{ id: string; kind: string; action_id: string | null; summary: string; payload_json: string; created_at: string; armed_at: string; expires_at: string; used_at: string | null; outcome: string | null; result: string | null; redirect_uris: string | null; redirect_uri: string | null; client_id: string | null }>(env, PENDING_SQL.listApprovals, userId);
   const parse = (t: string | null) => { try { return JSON.parse(t ?? '') as unknown; } catch { return null; } };
   return rows.map(r => ({
     id: r.id, kind: r.kind, actionId: r.action_id, summary: r.summary, payload: parse(r.payload_json), proposedAt: r.created_at, sentAt: r.armed_at, expiresAt: r.expires_at,
-    usedAt: r.used_at, outcome: r.outcome, result: r.result, redirectUris: (parse(r.redirect_uris) as string[] | null) ?? [],
+    usedAt: r.used_at, outcome: r.outcome, result: r.result, redirectUris: (parse(r.redirect_uris) as string[] | null) ?? [], redirectUsed: r.redirect_uri, clientId: r.client_id,
   }));
 }
 

@@ -24,7 +24,7 @@
 import { serverFault } from './mcpRedact';
 import {
   CATALOG, MODULE_LABELS, WRITE_MODULES, bodyAllowed, catalogEntry, dailyLimitRefusal, fillPath, isWriteModule,
-  approvalReplyText, paramNames, switchRefusal, tierFor, valueRefusal, type CatalogEntry, type Tier,
+  approvalReplyText, hasBeforeRead, hasUnsafeText, paramNames, switchRefusal, tierFor, valueRefusal, type CatalogEntry, type Tier,
 } from './mcpCatalog';
 
 type Obj = Record<string, unknown>;
@@ -105,6 +105,11 @@ function fieldOf(rec: Obj, key: string): unknown {
 }
 
 const WATCH_ALSO = ['updatedAt', 'updated_at', 'state', 'status'];
+/** The watch key holding the whole record (stable JSON) for a high-risk proposal. */
+const WHOLE = '__record';
+const stable = (v: unknown): string => JSON.stringify(v, (_k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x as Obj).sort(([a], [b]) => a.localeCompare(b))) : x));
+/** A record's own fields (no nested lists), for a delete's card. */
+const scalarsOf = (rec: Obj): Obj => Object.fromEntries(Object.entries(rec).filter(([, v]) => v === null || typeof v !== 'object'));
 function watchOf(rec: Obj, keys: string[]): Obj {
   const w: Obj = {};
   for (const k of [...keys, ...WATCH_ALSO]) { const v = fieldOf(rec, k); if (v !== undefined) w[k] = v; }
@@ -145,7 +150,10 @@ const show = (v: unknown) => (v === undefined ? '(not shown)' : v === null || v 
 
 export function changeSummary(e: CatalogEntry, x: { path: string; body: unknown; before: Obj | null; label: string; tier: Tier }): string {
   const lines = [`${e.summary}: ${x.label}`, `Action: ${e.id} (${e.method} ${x.path})`];
-  if (e.method === 'DELETE') lines.push(`${x.label}: will be deleted`);
+  if (e.method === 'DELETE') {
+    lines.push(`${x.label}: will be deleted`);
+    for (const [k, v] of Object.entries(x.before ? scalarsOf(x.before) : {})) lines.push(`${k}: ${show(v)} -> (deleted)`);
+  }
   else if (Array.isArray(x.body)) lines.push(`New list (${x.body.length} item${x.body.length === 1 ? '' : 's'}): ${show(x.body)}`);
   else {
     const changes = isObj(x.body) ? x.body : {};
@@ -212,6 +220,7 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
     return no(400, target0, e.body === 'list' ? 'changes must be a list for this action.' : 'changes must be an object of field: new value.');
   }
   const tier = tierFor(e, changes as Obj | unknown[]);
+  if (tier === 'high' && !hasBeforeRead(e)) return no(403, target0, 'Not available through the AI Connector: this high-risk action has no read of the record before it, so its approval could not show what it changes. Do it in the ERP.');
   const sw = await d.switches();
   const off = switchRefusal(e, tier, sw);
   if (off) return no(403, target0, off);
@@ -247,19 +256,25 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
     const r = await readRecord(d, plan);
     if (!r.ok) return no(r.status === 404 || r.status === 403 ? 404 : r.status, target, r.status === 404 || r.status === 403 ? 'That record was not found, or your account cannot see it.' : `The record could not be read: ${r.message}`);
     before = r.rec;
-    if (!before && plan.pickId === null) return no(404, target, 'That record was not found, or your account cannot see it.');
+    // Not found (a list read that does not hold it included): refused, never proposed blind.
+    if (!before) return no(404, target, 'That record was not found, or your account cannot see it (or it is not on the first page of its list). Do it in the ERP.');
   }
   const keys = isObj(changes) ? Object.keys(changes) : [];
   const bigBefore = before ? valueRefusal(Object.fromEntries(keys.map(k => [k, fieldOf(before!, k)]))) : null;
   if (bigBefore) return no(400, target, `Not proposed: the current ${bigBefore}`);
   const fallbackLabel = Object.values(params).join(' / ') || 'new record';
-  const label = labelOf(before, fallbackLabel);
+  // A label carrying hidden or direction characters is not shown; the record's id is.
+  const label0 = labelOf(before, fallbackLabel);
+  const label = hasUnsafeText(label0) ? fallbackLabel : label0;
   const summary = changeSummary(e, { path, body: changes, before, label, tier: tier as 'normal' | 'high' });
   const sendBody = e.method === 'DELETE' && isObj(changes) && !Object.keys(changes).length ? undefined : changes;
   const payload: ChangePayload = {
     entryId: e.id, method: e.method, path, body: sendBody, tier: tier as 'normal' | 'high',
     readPath: plan?.path ?? null, readQuery: plan?.query ?? {}, pickId: plan?.pickId ?? null,
-    watch: before ? watchOf(before, keys) : null, before: before ? Object.fromEntries(keys.map(k => [k, fieldOf(before!, k) ?? null])) : null, label,
+    // High risk: the stale check compares the WHOLE record as read, so any change since the proposal refuses it.
+    watch: before ? { ...watchOf(before, keys), ...(tier === 'high' ? { [WHOLE]: stable(before) } : {}) } : null,
+    // A delete's card shows the whole record; a change, the fields it changes.
+    before: before ? (e.method === 'DELETE' ? scalarsOf(before) : Object.fromEntries(keys.map(k => [k, fieldOf(before!, k) ?? null]))) : null, label,
     entityId: Object.values(params).pop() ?? null,
   };
   const row = await d.createPending({ tier: tier as 'normal' | 'high', actionId: e.id, payload, summary });
@@ -369,7 +384,9 @@ export async function approveChange(d: ApprovalDeps, id: string): Promise<Change
   const e = catalogEntry(row.actionId ?? '');
   const p = row.payload as ChangePayload;
   let outcome: ChangeOutcome;
-  if (!e || e.tier === 'excluded') outcome = no(403, target, 'That action is not available through the AI Connector any more. Nothing was changed.');
+  const unsafe = p ? valueRefusal(p.body ?? {}) ?? (p.label && hasUnsafeText(p.label) ? 'The record\'s name contains a hidden or control character.' : null) : 'The stored action is not readable.';
+  if (!e || e.tier === 'excluded' || !hasBeforeRead(e)) outcome = no(403, target, 'That action is not available through the AI Connector any more. Nothing was changed.');
+  else if (unsafe) outcome = no(400, target, `Not done: ${unsafe} Nothing was changed.`);
   else {
     const off = switchRefusal(e, 'high', await d.switches());
     if (off) outcome = no(403, target, `${off} Nothing was changed.`);
@@ -399,9 +416,10 @@ async function runChange(d: Pick<ChangeDeps, 'read' | 'write' | 'audit'>, e: Cat
   if (p.readPath && p.watch) {
     const now = await readRecord(d, { path: p.readPath, query: p.readQuery, pickId: p.pickId });
     if (!now.ok || !now.rec) return no(409, target, 'Not done: the record is gone or no longer visible to you since this was proposed. Nothing was changed.');
-    const keys = Object.keys(p.watch);
+    const keys = Object.keys(p.watch).filter(k => k !== WHOLE);
     const fresh = watchOf(now.rec, keys);
-    if (keys.some(k => JSON.stringify(fresh[k]) !== JSON.stringify(p.watch![k]))) {
+    const wholeMoved = WHOLE in p.watch && stable(now.rec) !== p.watch[WHOLE];
+    if (wholeMoved || keys.some(k => JSON.stringify(fresh[k]) !== JSON.stringify(p.watch![k]))) {
       return no(409, target, 'Not done: the record changed since this was proposed (someone else edited it). Nothing was changed. Propose it again to see the current values.');
     }
   }
