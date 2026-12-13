@@ -1,9 +1,10 @@
 // The confirm-first write flow, end to end, against a stand-in app: an in-memory SQLite copy of mcp_pending_actions
-// (migrations-pg/0475's columns) and a fake engine whose "middleware" checks the write permit exactly as
+// (migrations-pg/0476's columns) and a fake engine whose "middleware" checks the write permit exactly as
 // middleware/auth.ts does and whose "route" checks its own permission and company. Synthetic data only (ZZTEST*).
 import Database from "better-sqlite3";
 import { beforeEach, describe, expect, test } from "vitest";
-import { confirmAction, cancelAction, HIGH_SWITCH, listWriteActions, moduleSwitch, proposeChange } from "../src/conts/mcp/write/flow";
+import { approveInApp, confirmAction, cancelAction, HIGH_SWITCH, listAwaitingApprovals, listWriteActions, MAX_VALUE_CHARS, moduleSwitch, proposeChange, rejectInApp } from "../src/conts/mcp/write/flow";
+import { reserveDailyPlace } from "../src/conts/mcp/write/store";
 import { DAILY_WRITE_LIMIT } from "../src/conts/mcp/write/limits";
 import { sha256Hex, takeWritePermit, writePermitDecision } from "../src/conts/mcp/write/permit";
 import type { CatalogEntry, WriteAdapter, WriteAuditRow, WriteDb, WritePerson } from "../src/conts/mcp/write/types";
@@ -12,8 +13,10 @@ import { callWriteTool, writeToolDefs } from "../src/conts/mcp/write/tools";
 const DDL = `CREATE TABLE mcp_pending_actions (
   id text primary key, user_id bigint not null, token_id text, client_id text, action_id text not null,
   tier text not null check (tier in ('normal','high')), method text not null, path text not null, body text,
-  before_json text, before_hash text not null default '', summary text, phrase text, phrase_shown_at text,
-  created_at text not null, expires_at text not null, used_at text, outcome text, status integer, note text)`;
+  before_json text, before_hash text not null default '', summary text, app_name text,
+  created_at text not null, expires_at text not null, used_at text, outcome text, status integer, note text,
+  awaiting_since text, decided_by bigint, decided_at text);
+CREATE TABLE mcp_write_counts (user_id bigint not null, day text not null, tier text not null, n integer not null default 0, primary key (user_id, day, tier))`;
 
 function sqliteDb(): WriteDb & { raw: Database.Database } {
   const raw = new Database(":memory:");
@@ -54,6 +57,7 @@ const entry = (over: Partial<CatalogEntry>): CatalogEntry => ({
 const CATALOG: CatalogEntry[] = [
   entry({ id: "zz_note_patch" }),
   entry({ id: "zz_delete", method: "DELETE", path: "/api/zz/:id", tier: "high", body: { keys: [], strict: true } }),
+  entry({ id: "zz_note_patch_high", tier: "high" }),
   entry({ id: "zz_login", method: "POST", path: "/api/auth/login", tier: "excluded", reason: "sign-in", read: null }),
 ];
 
@@ -67,6 +71,7 @@ let now: number;
 function adapter(): WriteAdapter<Person> {
   return {
     systemName: "ZZTEST ERP",
+    approvalPlace: "ZZTEST ERP > AI actions",
     catalog: CATALOG,
     modules: { renovation: "Renovation projects" },
     wrappers: [{ name: "zz_add_note", title: "Note a ZZTEST record", description: "Sets the note.", actionId: "zz_note_patch", params: { id: { type: "string", description: "id", required: true, pathParam: "id" }, note: { type: "string", description: "note", required: true, bodyKey: "note" } } }],
@@ -95,7 +100,7 @@ function adapter(): WriteAdapter<Person> {
     now: () => now,
   };
 }
-const caller = (person: Person) => ({ person, tokenId: "tok_zz", clientId: "cl_zz" });
+const caller = (person: Person, tokenId = "tok_zz") => ({ person, tokenId, clientId: "cl_zz", appName: "Claude" });
 const cid = (v: Record<string, unknown>) => String(v.confirmationId);
 
 beforeEach(() => {
@@ -233,33 +238,98 @@ describe("normal tier", () => {
   });
 });
 
-describe("high tier", () => {
+describe("security review round 2", () => {
   beforeEach(() => switches.add(HIGH_SWITCH));
-  test("first confirm does not write; a wrong phrase is refused; the right phrase runs", async () => {
-    const ad = adapter();
+  const sendForApproval = async (ad: WriteAdapter<Person>) => {
     const p = await proposeChange(ad, caller(ALICE), { action_id: "zz_delete", target: "ZZTEST1" });
     expect(p.ok).toBe(true);
+    const c = await confirmAction(ad, caller(ALICE), { confirmationId: cid(p.value) });
+    return { p, c, id: cid(p.value) };
+  };
+
+  test("A: confirm_action on a high-tier change writes nothing and returns no code, phrase or link", async () => {
+    const ad = adapter();
+    const { p, c } = await sendForApproval(ad);
     expect(p.value.changes).toEqual([{ field: "(record)", before: "exists", after: "deleted" }]);
-    expect(JSON.stringify(p.value)).not.toContain("DELETE ZZ ZZTEST1");
-    const first = await confirmAction(ad, caller(ALICE), { confirmationId: cid(p.value) });
-    expect(first.value.secondConfirmationNeeded).toBe(true);
-    expect(first.value.phrase).toBe("DELETE ZZ ZZTEST1");
+    expect(c.ok).toBe(true);
+    expect(c.value.awaitingApproval).toBe(true);
+    expect(String(c.value.next)).toContain("ZZTEST ERP > AI actions");
     expect(writes).toBe(0);
-    const wrong = await confirmAction(ad, caller(ALICE), { confirmationId: cid(p.value), second_confirmation: "DELETE ZZ ZZTEST9" });
-    expect(wrong.ok).toBe(false);
+    expect(records.has("ZZTEST1")).toBe(true);
+    const all = JSON.stringify([p.value, c.value]);
+    expect(all).not.toMatch(/phrase|second_confirmation|https?:|code"/i);
+    // Calling confirm_action again still writes nothing.
+    expect((await confirmAction(ad, caller(ALICE), { confirmationId: cid(p.value) })).value.awaitingApproval).toBe(true);
     expect(writes).toBe(0);
-    const right = await confirmAction(ad, caller(ALICE), { confirmationId: cid(p.value), second_confirmation: "delete zz zztest1" });
-    expect(right.ok).toBe(true);
+    expect(writeToolDefs(ad).find((d) => d.name === "confirm_action")!.inputSchema).not.toHaveProperty("properties.second_confirmation");
+  });
+  test("A: the proposer approves in the app: it runs once (a second click is refused), audited", async () => {
+    const ad = adapter();
+    const { id } = await sendForApproval(ad);
+    const waiting = await listAwaitingApprovals(ad, ALICE);
+    expect(waiting).toHaveLength(1);
+    expect(waiting[0]).toMatchObject({ id, proposedVia: "Claude", expired: false, changes: [{ field: "(record)", before: "exists", after: "deleted" }] });
+    const [a1, a2] = await Promise.all([approveInApp(ad, ALICE, id), approveInApp(ad, ALICE, id)]);
+    expect([a1.ok, a2.ok].filter(Boolean)).toHaveLength(1);
     expect(writes).toBe(1);
     expect(records.has("ZZTEST1")).toBe(false);
-    expect(audits[0].after).toBe("deleted");
+    expect(audits.map((x) => x.event)).toEqual(["awaiting_approval", "approved", "write"]);
+    expect(audits[2].approvedInAppAt).not.toBeNull();
+    expect(await listAwaitingApprovals(ad, ALICE)).toHaveLength(0);
   });
-  test("the phrase given before the first confirm showed it does not run the write", async () => {
+  test("A: another person cannot approve; reject and expiry never run", async () => {
     const ad = adapter();
-    const p = await proposeChange(ad, caller(ALICE), { action_id: "zz_delete", target: "ZZTEST1" });
-    const r = await confirmAction(ad, caller(ALICE), { confirmationId: cid(p.value), second_confirmation: "DELETE ZZ ZZTEST1" });
-    expect(r.value.secondConfirmationNeeded).toBe(true);
+    const { id } = await sendForApproval(ad);
+    expect((await approveInApp(ad, CAROL, id)).status).toBe(404);
+    expect((await approveInApp(ad, BOB, id)).status).toBe(404);
     expect(writes).toBe(0);
+    expect((await rejectInApp(ad, ALICE, id)).ok).toBe(true);
+    expect((await approveInApp(ad, ALICE, id)).ok).toBe(false);
+    expect(writes).toBe(0);
+    const second = await sendForApproval(ad);
+    now += 24 * 3600_000 + 1;
+    const listed = await listAwaitingApprovals(ad, ALICE);
+    expect(listed.find((x) => x.id === second.id)?.expired).toBe(true);
+    expect((await approveInApp(ad, ALICE, second.id)).status).toBe(410);
+    expect(writes).toBe(0);
+    expect(audits.map((x) => x.event)).toContain("rejected");
+  });
+  test("A: a stale 'before' is refused at approval", async () => {
+    const ad = adapter();
+    const p = await proposeChange(ad, caller(ALICE), { action_id: "zz_note_patch_high", target: "ZZTEST1", changes: { note: "new" } });
+    await confirmAction(ad, caller(ALICE), { confirmationId: cid(p.value) });
+    records.set("ZZTEST1", { company: 1, note: "edited by a colleague", updated_at: "t9" });
+    const a = await approveInApp(ad, ALICE, cid(p.value));
+    expect(a.note).toBe("stale");
+    expect(writes).toBe(0);
+  });
+  test("B: values are shown in full; one too large to show is refused, never cut", async () => {
+    const ad = adapter();
+    const long = "x".repeat(MAX_VALUE_CHARS - 10);
+    const ok = await proposeChange(ad, caller(ALICE), { action_id: "zz_note_patch", target: "ZZTEST1", changes: { note: long } });
+    expect((ok.value.changes as Array<{ after: string }>)[0].after).toBe(long);
+    const big = await proposeChange(ad, caller(ALICE), { action_id: "zz_note_patch", target: "ZZTEST1", changes: { note: "y".repeat(MAX_VALUE_CHARS + 1) } });
+    expect(big.ok).toBe(false);
+    expect(String(big.value.refused)).toContain("in full");
+    const bin = await proposeChange(ad, caller(ALICE), { action_id: "zz_note_patch", target: "ZZTEST1", changes: { note: "data:image/png;base64,AAAA" } });
+    expect(String(bin.value.refused)).toContain("binary");
+  });
+  test("C: the daily place is taken in one atomic step; parallel confirms cannot pass the limit", async () => {
+    const ad = adapter();
+    for (let i = 0; i < DAILY_WRITE_LIMIT.normal - 1; i++) expect(await reserveDailyPlace(db, ALICE.id, "normal", DAILY_WRITE_LIMIT.normal, now)).toBe(true);
+    const a = await proposeChange(ad, caller(ALICE), { action_id: "zz_note_patch", target: "ZZTEST1", changes: { note: "a" } });
+    const b = await proposeChange(ad, caller(ALICE), { action_id: "zz_note_patch", target: "ZZTEST1", changes: { note: "b" } });
+    const [ra, rb] = await Promise.all([confirmAction(ad, caller(ALICE), { confirmationId: cid(a.value) }), confirmAction(ad, caller(ALICE), { confirmationId: cid(b.value) })]);
+    expect([ra.status, rb.status].sort()).toEqual([200, 429]);
+    expect(writes).toBe(1);
+  });
+  test("MED: a proposal is bound to the token that made it", async () => {
+    const ad = adapter();
+    const p = await proposeChange(ad, caller(ALICE), { action_id: "zz_note_patch", target: "ZZTEST1", changes: { note: "new" } });
+    expect((await confirmAction(ad, caller(ALICE, "tok_other"), { confirmationId: cid(p.value) })).status).toBe(404);
+    expect((await cancelAction(ad, caller(ALICE, "tok_other"), { confirmationId: cid(p.value) })).ok).toBe(false);
+    expect(writes).toBe(0);
+    expect((await confirmAction(ad, caller(ALICE), { confirmationId: cid(p.value) })).ok).toBe(true);
   });
 });
 
@@ -302,7 +372,7 @@ describe("tools", () => {
     const ad = adapter();
     const mine = await listWriteActions(ad, caller(ALICE), "renovation");
     const none = await listWriteActions(ad, caller(BOB), "renovation");
-    expect((mine.value.actions as unknown[]).length).toBe(2);
+    expect((mine.value.actions as unknown[]).length).toBe(3);
     expect((none.value.actions as unknown[]).length).toBe(0);
   });
 });

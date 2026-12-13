@@ -36,7 +36,7 @@ import { hasAnyAccess, parseContsAccess } from "../access";
 import { prepareAccount } from "../sso";
 import { classifyPath, moduleCatalog, readablePaths, redactMoney, redactSecrets, type RouteInfo } from "./access";
 import { ALL_PAGES_MAX_ROWS, joinedReply, pagingOf, readAllPages } from "./all-pages";
-import { MAX_TEXT_CHARS, runGetDocument, runGetFile, runGetPdf, type FetchedFile, type FileItem, type GetDocumentDeps } from "./documents";
+import { MAX_TEXT_CHARS, pdfNumberKey, runGetDocument, runGetFile, runGetPdf, type FetchedFile, type FileItem, type GetDocumentDeps, type StoredPdfAnswer } from "./documents";
 import { MCP_INNER_HEADER, mcpInnerSecret, recallVerified, rememberVerified } from "./inner";
 import { MAX_BATCH, rateLimitRefusal } from "./ratelimit";
 import { stillAllowed } from "./access-recheck";
@@ -80,6 +80,11 @@ const app = new Hono<HonoEnv>();
 type FetchApp = { fetch: (req: Request, env: Env, ctx?: ExecutionContext) => Response | Promise<Response>; routes: RouteInfo[] };
 let appRef: FetchApp | null = null;
 /** index.ts hands the assembled engine over once, so a tool call can re-enter it in-process. */
+/** The app itself, for an in-process call (the in-app approval re-enters it as the signed-in person). */
+export function mcpApp(): FetchApp | null {
+  return appRef;
+}
+
 export function setMcpApp(a: FetchApp): void {
   appRef = a;
 }
@@ -129,7 +134,7 @@ app.post("/oauth/register", async (c) => {
   }
   const uris = Array.isArray(body.redirect_uris) ? body.redirect_uris.map(String) : [];
   if (uris.length === 0 || uris.length > 5 || uris.some((u) => u.length > 500 || !validRedirectUri(u))) {
-    return c.json({ error: "invalid_redirect_uri", error_description: "1-5 redirect URIs required, each on https://claude.ai, https://claude.com or https://chatgpt.com" }, 400);
+    return c.json({ error: "invalid_redirect_uri", error_description: "1-5 redirect URIs required, each on https://claude.ai, https://claude.com or https://chatgpt.com, or a loopback http://localhost or http://127.0.0.1 address" }, 400);
   }
   const ip = c.req.header("cf-connecting-ip") ?? "";
   const throttled = await registerThrottle(c.env.DB, ip, Date.now());
@@ -161,7 +166,7 @@ app.get("/oauth/authorize", async (c) => {
   if (!cl) return plain("This AI app is not registered. Remove the connector and add it again.");
   if (!cl.redirectUris.includes(redirectUri)) return plain("Invalid request: the return address does not match this app.");
   // A client registered before the allowlist (security review 12) is held to it too.
-  if (!validRedirectUri(redirectUri)) return plain("This app's return address is not Claude's or ChatGPT's, so it cannot connect.");
+  if (!validRedirectUri(redirectUri)) return plain("This app's return address is not Claude's, ChatGPT's or a program on this computer, so it cannot connect.");
   if (q("response_type") !== "code") return plain("Only response_type=code is supported.");
   if (!q("code_challenge") || q("code_challenge_method") !== "S256") return plain("This app must use PKCE (S256).");
   const id = await createAuthRequest(c.env.DB, { clientId, redirectUri, state: q("state"), codeChallenge: q("code_challenge") });
@@ -199,6 +204,8 @@ app.post("/oauth/consent", async (c) => {
   if (!req) return c.json({ error: "This link has expired or was already used. Start again from the AI app." }, 410);
   const client = await getClient(c.env.DB, req.clientId);
   if (!client) return c.json({ error: "This AI app is not registered. Remove the connector and add it again." }, 410);
+  // The allow-list again at consent (security review 12; owner: loopback per RFC 8252), for a request made before it.
+  if (!validRedirectUri(req.redirectUri)) return c.json({ error: "This app's return address is not allowed, so it cannot connect." }, 400);
   const account = await accountByEmail(c.env, who.email);
   let refused = consentRefusal(who.access, account);
   const back = new URL(req.redirectUri);
@@ -344,6 +351,23 @@ export const NO_PERMISSION = "Not available to your role: you do not have permis
 
 /** One read as the token's person: the in-process GET, then the credential strip and the money strip. */
 export async function readAs(k: InnerCaller, token: string, rawPath: string, query: Record<string, unknown> | undefined): Promise<ReadValue> {
+  return readThrough(
+    (target) => innerGet(k, token, target),
+    async () => recallVerified<McpIdentity>(token, Date.now())?.user ?? (await mcpIdentity(k.env, token))?.user ?? null,
+    rawPath,
+    query,
+  );
+}
+
+/** One read as the connector shapes it (path gate, secrets and money the person may not see removed), through any door
+ *  into the app: the connector's token, or (the in-app approval screen) the person's own session, so a proposal's
+ *  "before" reads the same both ways. */
+export async function readThrough(
+  get: (target: string) => Promise<Response>,
+  person: () => Promise<McpIdentity["user"] | null>,
+  rawPath: string,
+  query: Record<string, unknown> | undefined,
+): Promise<ReadValue> {
   const d = classifyPath(rawPath);
   if (!d.ok) return { ok: false, status: 400, message: d.reason, note: "blocked path", target: rawPath };
   const qs = new URLSearchParams();
@@ -352,7 +376,7 @@ export async function readAs(k: InnerCaller, token: string, rawPath: string, que
     qs.set(key, String(v));
   }
   const target = d.path + (qs.toString() ? `?${qs.toString()}` : "");
-  const res = await innerGet(k, token, target);
+  const res = await get(target);
   const ctype = res.headers.get("content-type") ?? "";
   if (res.status === 401 || res.status === 403) return { ok: false, status: res.status, message: NO_PERMISSION, note: "no permission", target };
   if (!ctype.includes("json")) {
@@ -370,7 +394,7 @@ export async function readAs(k: InnerCaller, token: string, rawPath: string, que
     return { ok: false, status: res.status, target, ...readFailure(res.status, body) };
   }
   const { value: noSecrets, removed } = redactSecrets(body);
-  const who = recallVerified<McpIdentity>(token, Date.now())?.user ?? (await mcpIdentity(k.env, token))?.user ?? null;
+  const who = await person();
   const money = redactMoney(noSecrets, { finance: !!who && isFinanceViewer(who), productCost: !!who && isProductCostViewer(who) });
   for (const key of money.removed) removed.add(key);
   return { ok: true, status: res.status, value: money.value, removed: [...removed], target };
@@ -385,11 +409,11 @@ type Outcome = { result: ToolResult; status: number; note: string; target: strin
 
 export const MCP_INSTRUCTIONS = `You are connected to Dream Crafter ERP (Dream Crafter renovation and The Conts in-house renovation: renovation projects, quotations, sales orders, variation orders, purchase orders, goods received, delivery orders, invoices, returns, consignment, stock, suppliers, products, service cases) as the signed-in member of staff.
 Everything is limited to what this person may see and do in Dream Crafter ERP: their own Permissions chart in Property OS, their pages and their company. Never guess figures a call did not return.
-- CHANGES are confirm first, then do. list_write_actions shows what this person may change (an admin switches each module on, and high-risk changes separately). propose_change {action_id, target, changes} (or a quick-action tool such as add_service_case_note, complete_project_stage, hold_sales_order) changes NOTHING: show its before -> after to the person and call confirm_action {confirmationId} only after they clearly say yes. High-risk changes (money, deleting or cancelling, access, sending outside) need a second confirm: confirm_action answers a phrase, the person types it, and you call confirm_action again with second_confirmation. Never confirm on your own initiative, never invent the phrase, and never retry a refused change another way.
+- CHANGES are confirm first, then do. list_write_actions shows what this person may change (an admin switches each module on, and high-risk changes separately). propose_change {action_id, target, changes} (or a quick-action tool such as add_service_case_note, complete_project_stage, hold_sales_order) changes NOTHING: show its before -> after to the person and call confirm_action {confirmationId} only after they clearly say yes. High-risk changes (money, deleting or cancelling, approving or posting, access, sending outside) are NEVER made from the chat: confirm_action only sends them for the person's own approval, which they give by clicking Approve in Dream Crafter ERP (AI actions page) while signed in themselves. Tell them so; you cannot approve. Never confirm on your own initiative and never retry a refused change another way.
 - HELP: how_to {question} for steps with links, where_is {thing} for where a screen is, explain_screen {path or visible_text} for a screen the person is on (read the address bar or the engine= value of a screenshot), show_me for the button to press.
 - One record by number or name: search {query}, then fetch {id} for the full record.
 - When a person asks for a document by number ("send me SO-2612-011"), a project's files, a product's photos or a service case's photos, call get_document {number}: it returns the key data, the page link, the LIST of the record's files, and for a service case or a renovation project the server's printout itself. For a file the person wants (a signed quotation, a site photo, a supplier invoice scan), call get_file {id: fileId}; fetch only the files they ask for.
-- PDFs: Dream Crafter ERP draws its quotation, order, invoice and other document PDFs in the browser (Print / PDF), and the connector cannot return those PDFs yet. When a PDF is asked for, call get_pdf {number}: say plainly that the PDF cannot be returned yet, and pass on the stored files it sends. Never offer a link in place of the PDF.
+- PDFs: Dream Crafter ERP draws its document PDFs in the browser, and keeps the latest one printed (Print, Save or Preview) for each document. When a PDF is asked for, call get_pdf {number}: it returns that stored PDF as the file, says when and by whom it was printed and whether the document changed since; if none was printed yet it says so (printing it once in Dream Crafter ERP makes it available) and sends the document's other stored files. Never offer a link in place of the PDF.
 - FILES: every printout and file comes back as the file itself in the reply, never as a link. A file over 10 MB comes in parts: the reply says parts N and the call for the next part (part: 2, 3 ...); a PDF is cut into whole PDFs by pages, anything else into pieces to join in order.
 - Lists and reports: list_modules, then list_endpoints {prefix}, then erp_get {path, query}. Pass "fields" (only the keys you need) and query parameters (dates YYYY-MM-DD, search, status, page/limit or offset/limit). To read a whole list in one call set all_pages (up to ${ALL_PAGES_MAX_ROWS} rows); the reply says where to continue.
 Money in Dream Crafter ERP is integer sen (RM x 100) unless a field says RM. Dates are Malaysia time.
@@ -633,6 +657,26 @@ function documentDeps(k: InnerCaller, token: string, portal: string, who: McpIde
     printout: (path) => readFileAs(k, token, path),
     fetchFile: (path) => readFileAs(k, token, path),
     fileFacts: (path) => fileFactsAs(k, token, path),
+    storedPdf: async (number): Promise<StoredPdfAnswer> => {
+      const res = await innerGet(k, token, `/api/doc-pdfs/file?${new URLSearchParams({ number: pdfNumberKey(number) })}`);
+      if (res.status !== 200) {
+        const b = (await jsonOrNull(res)) as { error?: unknown; none?: unknown } | null;
+        return { status: res.status, reason: typeof b?.error === "string" && res.status < 500 ? b.error : SERVER_ERROR_TEXT, none: b?.none === true };
+      }
+      let meta: { notice?: unknown; current?: unknown; number?: unknown } = {};
+      try {
+        meta = JSON.parse(decodeURIComponent(res.headers.get("x-doc-pdf-meta") ?? "{}")) as typeof meta;
+      } catch {
+        meta = {};
+      }
+      return {
+        status: 200,
+        bytes: new Uint8Array(await res.arrayBuffer()),
+        fileName: `${pdfNumberKey(number)}.pdf`,
+        notice: typeof meta.notice === "string" ? meta.notice : "",
+        current: typeof meta.current === "boolean" ? meta.current : null,
+      };
+    },
   };
 }
 
@@ -646,7 +690,9 @@ async function writeTool(k: InnerCaller, id: McpIdentity, token: string, name: s
     },
     write: (method, path, body, permitId) => innerWrite(k, token, method, path, body, permitId),
   });
-  const r = await callWriteTool(ad, { person: personOf(id.user), tokenId: id.tokenId, clientId: id.clientId }, name, args);
+  const client = await getClient(k.env.DB, id.clientId).catch(() => null);
+  const appName = client ? appIdentity(client.clientName, client.redirectUris[0] ?? "").app : null;
+  const r = await callWriteTool(ad, { person: personOf(id.user), tokenId: id.tokenId, clientId: id.clientId, appName }, name, args);
   return { result: text(JSON.stringify(r.value), !r.ok), status: r.status, note: r.note, target: r.target || name };
 }
 

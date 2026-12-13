@@ -1,8 +1,8 @@
 // AI Connector write actions: the shared types (owner, 13 Dec 2026: "every write function is usable through the AI
 // connector, as the signed-in employee with exactly their permissions and company scope").
 //
-// This folder is the FRAMEWORK: confirm first, then do; one catalog entry per write route; a second confirm for the high
-// tier; switches; daily limits; the write fence's permits. It imports nothing outside this folder, so the Carres engine
+// This folder is the FRAMEWORK: confirm first, then do; one catalog entry per write route; in-app approval for the high
+// tier (never from the chat); switches; daily limits; the write fence's permits. It imports nothing outside this folder, so the Carres engine
 // (a copy of this engine, whose migration 2029 mirrors these tables) can take the folder as it is and plug in its own
 // adapter. Everything one system owns (its catalog, where its switches are stored, how it writes its audit trail, how it
 // re-enters its own app as the person) comes in through `WriteAdapter` below. The Conts adapter is ../write-conts/.
@@ -76,6 +76,8 @@ export interface WriteCaller<P extends WritePerson = WritePerson> {
   person: P;
   tokenId: string;
   clientId: string;
+  /** The AI app, as the consent named it (by its return address), for the approval screen. */
+  appName?: string | null;
 }
 
 export type ReadResult = { ok: true; status: number; value: unknown } | { ok: false; status: number; message: string };
@@ -84,6 +86,10 @@ export type InvokeResult = { status: number; value: unknown };
 /** One audit row for one confirmed write (who, when, before, after, via ai_connector). */
 export interface WriteAuditRow {
   via: "ai_connector";
+  /** write = the change itself; the others are steps of the in-app approval (nothing written). */
+  event: "write" | "awaiting_approval" | "approved" | "rejected" | "stale";
+  appName: string | null;
+  approvedInAppAt: string | null;
   personId: number;
   personEmail: string;
   actionId: string;
@@ -115,6 +121,8 @@ export interface WriteDb {
 export interface WriteAdapter<P extends WritePerson = WritePerson> {
   /** "Dream Crafter ERP": used in every message. */
   systemName: string;
+  /** Where the person approves a high-tier change in the app, in words, e.g. "Dream Crafter ERP > AI actions". */
+  approvalPlace: string;
   catalog: readonly CatalogEntry[];
   /** module id -> label shown on the switches. */
   modules: Readonly<Record<string, string>>;

@@ -75,7 +75,7 @@ export default function DreamCrafterAiConnectPage() {
               </p>
             )}
             <ul className="m-0 p-0 list-none flex flex-col gap-3 text-copy text-muted-ink">
-              {point('Check', 'Changes only when you confirm.', 'It can look up projects, quotations, orders, invoices and their files. It changes something only after you confirm that change in the chat, and only where your administrator has switched changes on.')}
+              {point('Check', 'Changes only when you confirm.', 'It can look up projects, quotations, orders, invoices and their files. It changes something only after you confirm that change in the chat, and only where your administrator has switched changes on. High-risk changes (money, deleting, approving, sending outside) are never made from the chat: you approve each one yourself on the AI actions page in Dream Crafter ERP. It can never change accounts, sign-in, roles or bank details.')}
               {point('Check', 'Only what you can see.', 'The same supply chain screens and figures your own login opens, nothing more. If your access changes, the connection follows within the hour.')}
               {point('Check', 'Recorded.', 'Every lookup is recorded with your name.')}
               {point('Info', 'Sent to the AI app.', `What it reads is sent to ${data.app} to answer you. Remove the connector in ${data.app} to stop it.`)}

@@ -15,6 +15,16 @@ const EXCLUDED: ReadonlyArray<readonly [string, string]> = [
   ["/api/settings/ai-connector", "the AI connector's own switches: only an admin on the Settings screen"],
   ["/api/udf", "screen field definitions (admin configuration of the app itself)"],
   ["/api/table-layouts", "screen column layouts (the app's own display settings)"],
+  // Security review round 2 (engine HIGH): accounts and access are never changed by an AI app, even with approval:
+  // sign-in as someone else, two-factor, passwords, invitations (their reply carries the invite link), companies,
+  // deleting users, roles and positions, and staff bank accounts.
+  ["/api/users", "user accounts, sign-in, invitations, passwords, two-factor and company access: only a person on the Team screen"],
+  ["/api/roles", "roles and permissions: only a person on the Settings screen"],
+  ["/api/positions", "positions and their permissions: only a person on the Settings screen"],
+  ["/api/scm/accounting/roles", "accounting roles and permissions: only a person on the Settings screen"],
+  ["/api/scm/accounting/staff-bank", "staff bank accounts (where salaries and claims are paid)"],
+  ["/api/ai-actions", "approving the AI connector's own high-risk changes: only the person, in the app"],
+  ["/api/doc-pdfs", "the printed-PDF copies the screen keeps (only the screen uploads them)"],
 ];
 
 export const CONTS_TIER_RULES: TierRules = {
@@ -30,9 +40,27 @@ export const CONTS_TIER_RULES: TierRules = {
     ["/api/document-types", "document numbering for the whole company"],
     ["/api/scm/so-settings", "sales order rules for the whole company"],
     ["/api/scm/currencies", "exchange rates used on money documents"],
+    // Security review round 2 (MED): approvals, confirmations, stock adjustments and goods received.
+    ["/api/scm/po-amendments", "approves or changes a purchase order already with the supplier"],
+    ["/api/scm/so-amendments", "approves or changes a confirmed sales order"],
+    ["/api/sales/entries/change-requests", "approves or rejects a change to a recorded sale"],
+    ["/api/beta/amendment-requests", "approves or rejects a customer's amendment request"],
+    ["/api/scm/inventory/adjustments", "adjusts stock quantities and their value"],
+    ["/api/scm/stock-transfers", "moves stock between locations"],
+    ["/api/projects/stock-transfers", "confirms or reverses a stock transfer to a project"],
+    ["/api/scm/grns", "goods received: stock in and what is owed to the supplier"],
+    ["/api/scm/onsite-twin/grn", "goods received on site: stock in and what is owed to the supplier"],
+    ["/api/scm/purchase-consignment-receives", "consignment goods received from a supplier"],
+    ["/api/scm/purchase-returns", "returns goods to a supplier (stock and money)"],
+    ["/api/scm/purchase-consignment-returns", "returns consignment goods to a supplier"],
+    ["/api/scm/slips", "confirms a delivery slip"],
   ],
   overrides: {
     // Reviewed one by one: a plain-looking route that can cancel, charge or send outside.
+    "POST /api/assr/:id/approve": { tier: "high", reason: "approves a service case (its charges and the work)" },
+    "POST /api/beta/projects/:id/client-link": { tier: "high", reason: "makes a link the customer opens outside the company" },
+    "POST /api/scm/mfg-sales-orders/:docNo/amendments": { tier: "high", reason: "changes a confirmed sales order (price, items)" },
+    "POST /api/beta/projects/:id/amendments": { tier: "high", reason: "changes a signed project's scope and price" },
     "POST /api/assr/:id/transition": { tier: "high", reason: "moving a case to completed emails the customer a survey" },
     "PATCH /api/scm/delivery-orders-mfg/:id/status": { tier: "high", reason: "can cancel a delivery order or mark it signed" },
     "PATCH /api/scm/mfg-sales-orders/:docNo/status": { tier: "high", reason: "can cancel or close a sales order" },

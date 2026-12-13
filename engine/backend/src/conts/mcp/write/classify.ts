@@ -5,7 +5,8 @@
 //   excluded  never through the connector: sign-in / OAuth / token / session, webhooks and server-to-server doors (any
 //             route mounted above the staff sign-in gate), cron and internal maintenance, the connector itself,
 //             dev / test / seed, and file uploads (files are handled separately).
-//   high      delete / cancel / void / reverse / archive; money (payments, refunds, invoices, bills, deposits, prices,
+//   high      delete / cancel / void / reverse / archive; approve / reject / confirm / post / adjust / receive (security
+//             review round 2: a decision or a stock or money movement); money (payments, refunds, invoices, bills, deposits, prices,
 //             payroll, commission, claims); users / roles / permissions / access / keys / password or PIN resets;
 //             mass send and anything that leaves the company (email, WhatsApp, SMS, pushes to outside systems).
 //   normal    everything else.
@@ -28,7 +29,7 @@ export const INTERNAL_SEGMENT = /^(seed|seeds|test|tests|dev|debug|backfill|back
 export const UPLOAD_SEGMENT = /^(scan-.*|upload|uploads|upload-url|presign|attachments?|photos?|files?|media|media-upload|thumb|logo|signature|slip|images?|scan|import|line-import)$/i;
 /** Segments of a high-risk action. */
 export const HIGH_SEGMENT =
-  /^(cancel.*|void.*|reverse.*|reversal.*|archive.*|delete.*|remove.*|revoke.*|purge|wipe|write-?off|refund.*|pay|pays|payments?|payouts?|settle.*|invoice.*|bill.*|deposit.*|price.*|pricing|commission.*|payroll|salary|salaries|claims?|post|unpost|allocate.*|knock-?off|reset.*|password.*|pin|totp|permissions?|roles?|access|api-?keys?|tokens?|impersonate|send.*|email.*|whatsapp|sms|notify|broadcast|remind.*|blast|bulk.*|mass.*|push-.*|publish|outbox|autocount.*|e-?invoice.*|lhdn|submit-to-.*|track-link|survey-token|share.*|.*-share|portal-link|public-link)$/i;
+  /^(approve.*|approval|reject.*|confirm.*|unconfirm.*|supplier-confirm|adjust.*|adjustments?|receive|receives|received|receipt|post-.*|client-link|cancel.*|void.*|reverse.*|reversal.*|archive.*|delete.*|remove.*|revoke.*|purge|wipe|write-?off|refund.*|pay|pays|payments?|payouts?|settle.*|invoice.*|bill.*|deposit.*|price.*|pricing|commission.*|payroll|salary|salaries|claims?|post|unpost|allocate.*|knock-?off|reset.*|password.*|pin|totp|permissions?|roles?|access|api-?keys?|tokens?|impersonate|send.*|email.*|whatsapp|sms|notify|broadcast|remind.*|blast|bulk.*|mass.*|push-.*|publish|outbox|autocount.*|e-?invoice.*|lhdn|submit-to-.*|track-link|survey-token|share.*|.*-share|portal-link|public-link)$/i;
 
 export function classifyRoute(
   r: { method: WriteMethod; path: string; module: string; preAuth: boolean },

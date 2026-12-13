@@ -63,9 +63,11 @@ export function AiConnectorTab() {
         <Bot size={12} /> AI write actions
       </h2>
       <p className="mb-4 text-[11px] text-ink-muted">
-        Staff connected to Dream Crafter ERP from Claude or ChatGPT can propose a change; it runs only after they confirm it in the chat, as
-        themselves, with their own permissions. High-risk changes (money, deleting or cancelling, access, sending outside) need a second
-        confirmation and both their module and the high-risk switch.
+        Staff connected to Dream Crafter ERP from Claude or ChatGPT can propose a change; an ordinary change runs only after they confirm it
+        in the chat, as themselves, with their own permissions. High-risk changes (money, deleting or cancelling, approving or posting,
+        sending outside) are never made from the chat: the person approves each one themselves on the{" "}
+        <a href="/ai-actions" className="text-accent underline">AI actions</a> page, and they need both their module and the high-risk switch.
+        Accounts, sign-in, roles and bank details are never offered.
       </p>
       {q.loading && <ListSkeleton rows={4} />}
       {s && (

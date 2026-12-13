@@ -81,8 +81,8 @@ minute and 3,000 a day per person.
 | `get_pdf` | A document's PDF by its number (see Live-test fixes). |
 | `list_write_actions`, `propose_change`, `confirm_action`, `cancel_action` and the quick actions | Changes, confirm first (above). |
 
-**There is no `get_pdf` tool.** The engine renders no PDF on the server: quotation, order and invoice PDFs are
-drawn in the browser with jsPDF. The only server printouts are HTML:
+The engine renders no PDF on the server: quotation, order and invoice PDFs are drawn in the browser with jsPDF, and
+the latest one printed for each document is kept (PDF option (c), below). The only server printouts are HTML:
 
 - the service case customer copy, `/api/assr-print/:id?variant=customer`;
 - a renovation project's delivery and completion note, `/api/renovation/:id/pod/print`.
@@ -99,8 +99,8 @@ files, and says that the PDF is drawn on the page.
   (`search-route.ts`); it now returns `notSearched` with the reason, and a refusal says it (for example "your role has
   no access level for Purchasing in Property OS's Permissions chart") instead of "Nothing numbered".
 - **PDFs.** The engine draws document PDFs in the browser (jsPDF) and there is no server generator (ruled out in
-  `scm/lib/do-email.ts`). `get_pdf {number}` says plainly that the connector cannot return that PDF yet and sends the
-  document's stored files themselves (PDFs first, up to 10 MB; the rest listed for `get_file`). A service case's
+  `scm/lib/do-email.ts`). Superseded by PDF option (c) below; the document's stored files still follow the PDF
+  (PDFs first, up to 10 MB; the rest listed for `get_file`). A service case's
   printout and a project's delivery and completion note still come back as the file itself.
 - **File lists** never give a type as null: a row that stored no type or size (service case attachments, product
   photos, proof-of-delivery photos stored as size 0) is asked of the file's own route (first byte only), and a type
@@ -130,8 +130,13 @@ handler reads, and the GET route that reads the record before and after.
   pending proposal for 10 minutes and answers before -> after per field. It writes no business data.
   `confirm_action {confirmationId}` claims the proposal once, re-reads the record and refuses if it changed, then
   makes ONE call through the route itself, in-process, as the person, so the route's own permission and company
-  checks run again. High tier: the first `confirm_action` only answers a phrase such as `DELETE SALES ORDER SO-...`;
-  the change runs on a second call with `second_confirmation` equal to that phrase. `cancel_action` drops a proposal.
+  checks run again. High tier (security review round 2): never made from the chat. `confirm_action` only moves the
+  proposal to "awaiting approval" for 24 hours; it runs when the person who proposed it clicks Approve on the engine's
+  **AI actions** page (`/ai-actions`, their own session; `write-conts/approvals-route.ts`), with the same stale check,
+  claimed once. Reject or expiry never runs it. No code, phrase or link reaches the AI app. `cancel_action` drops a
+  proposal. A proposal belongs to the person and the token that made it. Values are shown in full (over 4,000
+  characters or binary: refused, never cut). The daily limit (30 normal, 10 high per person per Malaysia day) is taken
+  with one atomic upsert in `mcp_write_counts`.
   Quick actions (`write-conts/wrappers.ts`): `add_service_case_note`, `move_service_case`, `add_project_note`,
   `start_project_stage`, `complete_project_stage`, `set_project_hold`, `clear_project_hold`, `add_project_defect`,
   `close_project_defect`, `start_trade_task`, `complete_trade_task`, `hold_sales_order`, `hold_purchase_order`,
@@ -158,7 +163,7 @@ and columns are the same in both engines.
 
 ## Database
 
-Migration `migrations-pg/0475_dream_crafter_ai_write_actions.sql` adds `public.mcp_pending_actions` (the proposals;
+Migration `migrations-pg/0476_dream_crafter_ai_write_actions.sql` adds `public.mcp_pending_actions` (the proposals;
 additive, owned by `scm_engine`, row level security on, no grant). Apply it before deploying the engine.
 
 Migration `migrations-pg/0474_dream_crafter_ai_connector.sql` adds five tables in schema `public`:
@@ -187,3 +192,22 @@ Migration `migrations-pg/0474_dream_crafter_ai_connector.sql` adds five tables i
 | `src/pages/DreamCrafterAiConnectPage.tsx` | The Allow screen. |
 
 Tests are in `engine/backend/src/conts/mcp/*.test.ts` (light suite).
+
+## PDF option (c): the latest printed PDF (owner, 13 Dec 2026)
+
+- When the screen prints, saves or previews a document PDF, `pdf-common.ts` `deliverPdf` / `deliverPdfBlob` (the one
+  exit every document PDF leaves through) sends that exact PDF in the background to `POST /api/doc-pdfs?number=`
+  (`frontend/src/lib/printedPdfArchive.ts`). The print never waits for it; a failed upload is ignored. Only numbered
+  documents (SO, PO, SI, DO, GRN, PI, by the number the file name starts with) are kept.
+- The engine (`conts/mcp/pdf-copies.ts`, `pdf-copies-route.ts`) keeps it only if the person can open that document
+  through its own route now, as ONE latest copy per document (a new print replaces it): bytes in R2 `POD_BUCKET`
+  `doc-pdfs/<kind>/<number>.pdf`, the row in `public.mcp_doc_pdf_copies` (migration 0476: kind, number, company,
+  the document's `updated_at` when drawn, who printed it, when, size, whether it may show cost).
+- `get_pdf` / `get_document` return it as the file (10 MB parts) to a person who may open the document now, in a
+  company they hold, and who sees cost when the copy may show it (purchase orders, goods received, purchase invoices
+  always count as showing cost); otherwise the reason. If the document changed after the print: "printed on <MYT
+  time> by <name>; the document was changed after that, print again for the current version". None yet: said
+  plainly, and the document's other stored files are sent. Never a link.
+- Storage and the document route sit behind `PdfCopyStore` and `open`, so the Carres engine plugs in its own.
+- Server-drawn printouts not covered: the service case print and a project's delivery and completion note are HTML
+  printouts made on the server, returned as files already (with the cost check of security item 3).

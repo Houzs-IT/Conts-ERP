@@ -28,6 +28,7 @@
 // Every file is in the reply itself, never a link, at most 10 MB a reply; a bigger one comes in parts (`part` 1..N,
 // ./file-parts.ts). Nothing is stored for it.
 import { filePart, partArg, PART_MAX_BYTES, type FileItem, type ImageItem, type ResourceItem } from "./file-parts";
+import { docVersionOf, type Opened as PdfOpened } from "./pdf-copies";
 import { arr, docTitle, fetchKind, obj, pickDateAmount, searchHits, str, typeWord, type SearchHit } from "./shape";
 
 export type { FileItem, ImageItem, ResourceItem };
@@ -280,6 +281,8 @@ export type GetDocumentDeps = {
   /** A file's type and size from its own route (the first byte only where the route answers ranges); for a list
    *  entry whose row stored none. Optional: without it the list keeps what the row had. */
   fileFacts?(path: string): Promise<{ status: number; contentType: string; size: number | null }>;
+  /** The latest PDF the screen printed for this document (./pdf-copies.ts), read as the person; absent = none kept. */
+  storedPdf?(number: string): Promise<StoredPdfAnswer>;
   /** What money this person sees (./access.ts MoneySight). Files and printouts cannot go through the money strip, so
    *  without it the cost-bearing ones are withheld. Absent = sees nothing. */
   sight?: { finance: boolean; productCost: boolean };
@@ -408,7 +411,8 @@ type PrintoutPart = { value: unknown; note: string; attached: FileItem[] };
 async function printoutPart(deps: GetDocumentDeps, kind: string, id: string, page: string, part: number, number: string): Promise<PrintoutPart> {
   const p = printoutOf(kind);
   if (!p) {
-    return { value: { serverPdf: false, returned: false, why: BROWSER_PDF_NOTE, files: "get_pdf {number} sends this document's stored files themselves; the list is below." }, note: "pdf: browser only", attached: [] };
+    const stored = await storedPdfPart(deps, kind, id, number, part);
+    return { value: stored.value, note: stored.note, attached: stored.attached };
   }
   const r = await deps.printout(p.path(id));
   if (r.status !== 200 || !r.contentType.includes("text/html")) {
@@ -480,6 +484,41 @@ async function locateByNumber(deps: GetDocumentDeps, number: string, why: Map<st
   }
   const row = rowsOf(list.value).find((x) => norm(str(x[spec.list!.numberKey])) === norm(t.base));
   return row && str(row.id) ? { kind: t.kind, id: str(row.id) } : null;
+}
+
+/** What the printed-PDF store answered for a document. */
+export type StoredPdfAnswer =
+  | { status: 200; bytes: Uint8Array; fileName: string; notice: string; current: boolean | null }
+  | { status: number; reason: string; none: boolean };
+
+/** A document number as its stored PDF is keyed: no spaces, upper case, a PO revision kept. */
+export const pdfNumberKey = (number: string): string => number.replace(/\s+/g, "").toUpperCase();
+
+/** For the printed-PDF store: the document by its number, opened through its own route as the person, with its
+ *  version (updated_at) now. Only the numbered document types are kept. */
+export async function openForPdf(deps: GetDocumentDeps, number: string): Promise<PdfOpened> {
+  const t = numberType(number);
+  if (!t) return { ok: false, status: 400, reason: "Only numbered documents (SO, PO, SI, DO, GRN, PI) keep a printed PDF." };
+  const rec = await findRecord(deps, number);
+  if ("fail" in rec) return { ok: false, status: rec.fail.status, reason: rec.fail.message };
+  const spec = fetchKind(rec.kind);
+  if (!spec) return { ok: false, status: 400, reason: "This document has no record to open." };
+  const seen = await deps.read(spec.api(rec.id));
+  if (!seen.ok) return { ok: false, status: seen.status, reason: seen.message };
+  return { ok: true, kind: rec.kind, number: pdfNumberKey(number), version: docVersionOf(seen.value) };
+}
+
+/** The stored PDF as a reply part: the file itself, or plainly why not (none printed yet, or withheld). */
+async function storedPdfPart(deps: GetDocumentDeps, kind: string, id: string, number: string, part: number): Promise<{ value: Obj; attached: FileItem[]; note: string; bytes: number }> {
+  if (!deps.storedPdf || !numberType(number)) return { value: { returned: false, why: BROWSER_PDF_NOTE }, attached: [], note: "pdf: none kept", bytes: 0 };
+  const got = await deps.storedPdf(number);
+  if (got.status !== 200 || !("bytes" in got)) {
+    const why = "reason" in got ? got.reason : BROWSER_PDF_NOTE;
+    return { value: { returned: false, why }, attached: [], note: "none" in got && got.none ? "pdf: none printed yet" : `pdf: refused ${got.status}`, bytes: 0 };
+  }
+  const sent = await filePart({ bytes: got.bytes, fileName: got.fileName, mimeType: "application/pdf", uriKind: kind, uriId: id, part, callFor: (k) => `get_pdf {number: "${number}", part: ${k}}` });
+  if (!sent.ok) return { value: { returned: false, why: sent.message }, attached: [], note: "pdf part refused", bytes: 0 };
+  return { value: { returned: true, ...sent.meta, printed: got.notice, ...(got.current === false ? { changedSincePrinted: true } : {}) }, attached: [sent.item], note: `pdf: stored copy${got.current === false ? " (changed since)" : ""}`, bytes: got.bytes.byteLength };
 }
 
 /** One record by its number: the record search first (exact match only), then the document's own route. */
@@ -555,13 +594,14 @@ function fileEntry(kind: string, id: string, f: FileRef): Obj {
 
 /** The PDF of a document: what the screen draws cannot be returned yet; the stored files come as files. */
 export const BROWSER_PDF_NOTE =
-  "Dream Crafter ERP draws this document's PDF in the browser (the page's Print / PDF button), and the AI connector cannot return that PDF yet.";
+  "Dream Crafter ERP draws this document's PDF in the browser (the page's Print / PDF button), and no printed copy of it is kept, so the AI connector cannot return it.";
 
 /**
  * get_pdf: a document's PDF by its number. A server printout (service case, project delivery note) comes back as the
- * file itself. Every other document's PDF is drawn in the browser, so the reply says plainly that it cannot be returned
- * yet and sends the document's stored files themselves (PDFs first) within one 10 MB reply; the rest are listed by
- * fileId. A link is never given in place of the PDF.
+ * file itself. Every other document's PDF is drawn in the browser; the latest one the screen printed is kept
+ * (./pdf-copies.ts, PDF option (c)) and comes back as the file, with when and by whom it was printed and whether the
+ * document changed since. With none printed yet the reply says so plainly. The document's stored files follow (PDFs
+ * first) within the same 10 MB reply; the rest are listed by fileId. A link is never given in place of the PDF.
  */
 export async function runGetPdf(deps: GetDocumentDeps, number: string, partIn: unknown): Promise<GetDocumentReply> {
   const target = `pdf:${number}`.slice(0, 200);
@@ -578,12 +618,13 @@ export async function runGetPdf(deps: GetDocumentDeps, number: string, partIn: u
     const p = await printoutPart(deps, rec.kind, rec.id, opened.page, part, number);
     return { text: JSON.stringify({ document: doc, printout: p.value }), isError: p.attached.length === 0, status: p.attached.length ? 200 : 502, note: p.note, target, attached: p.attached };
   }
+  const stored = await storedPdfPart(deps, rec.kind, rec.id, number, part);
   const listed = await opened.refs();
   const refs = (await fillFileFacts(deps, listed.refs)).sort((a, b) => Number(b.mimeType === "application/pdf") - Number(a.mimeType === "application/pdf"));
-  const attached: FileItem[] = [];
+  const attached: FileItem[] = [...stored.attached];
   const sent: Obj[] = [];
   const notSent: Obj[] = [];
-  let budget = PART_MAX_BYTES;
+  let budget = PART_MAX_BYTES - stored.bytes;
   for (const f of refs) {
     const held = fileWithheld(deps, rec.kind, f);
     if (held) {
@@ -612,13 +653,13 @@ export async function runGetPdf(deps: GetDocumentDeps, number: string, partIn: u
   }
   const out: Obj = {
     document: doc,
-    pdf: { returned: false, why: BROWSER_PDF_NOTE },
+    pdf: stored.value,
     storedFilesAttached: sent,
     ...(notSent.length ? { storedFilesNotAttached: notSent } : {}),
     ...(refs.length ? {} : { storedFiles: "This document has no stored files." }),
     ...(listed.error ? { filesError: listed.error } : {}),
   };
-  return { text: JSON.stringify(out).slice(0, MAX_TEXT_CHARS), isError: false, status: 200, note: `pdf: browser only; files attached ${attached.length}`, target: `${target} -> ${rec.kind}:${rec.id}`.slice(0, 200), attached };
+  return { text: JSON.stringify(out).slice(0, MAX_TEXT_CHARS), isError: false, status: 200, note: `${stored.note}; files attached ${attached.length - stored.attached.length}`, target: `${target} -> ${rec.kind}:${rec.id}`.slice(0, 200), attached };
 }
 
 /**

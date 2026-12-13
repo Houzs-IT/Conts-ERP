@@ -121,7 +121,7 @@ describe("PDFs: said plainly, stored files sent as files", () => {
     expect(r.isError).toBe(false);
     const out = JSON.parse(r.text) as { pdf: { returned: boolean; why: string }; storedFilesAttached: { name: string }[] };
     expect(out.pdf.returned).toBe(false);
-    expect(out.pdf.why).toContain("cannot return that PDF yet");
+    expect(out.pdf.why).toContain("no printed copy of it is kept");
     expect(out.storedFilesAttached.map((f) => f.name)).toEqual(["signed quotation.pdf", "site photo.jpg"]);
     expect(r.attached).toHaveLength(2);
     expect(r.attached[0]).toMatchObject({ type: "resource", resource: { mimeType: "application/pdf" } });

@@ -14,6 +14,7 @@ export const MCP_BLOCKED_PREFIXES = [
   "/api/field-pin",
   "/api/push",
   "/api/mcp",
+  "/api/ai-actions",
   "/api/mail-center",
   "/api/mail-personal",
   "/api/mail-access-log",

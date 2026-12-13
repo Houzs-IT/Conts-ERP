@@ -72,9 +72,40 @@ async function bodyOf(res: Response): Promise<unknown> {
   }
 }
 
+/** Where a person approves a high-tier change (frontend src/pages/AiActions.tsx). */
+export const APPROVAL_PAGE = "/ai-actions";
+
+/** Keys whose value can open an account or a door: an invite URL, a reset link, a token, a secret. */
+const SECRET_KEY = /token|secret|password|passcode|otp|totp|invite_?url|invitation_?url|reset_?(url|link)|magic|signed_?url|api_?key|private_?key|session/i;
+
+function carriesSecret(v: unknown, depth = 0): boolean {
+  if (depth > 8 || v === null || typeof v !== "object") return false;
+  for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+    if (SECRET_KEY.test(k)) return true;
+    if (typeof x === "string" && /[?&](token|code|sig|signature|key)=/i.test(x)) return true;
+    if (carriesSecret(x, depth + 1)) return true;
+  }
+  return false;
+}
+
+/**
+ * What a write's reply may tell the AI app (security review round 2, engine HIGH): a reply that can carry a token,
+ * invite URL, reset link or secret (by key or by a URL with a token-like query) comes back as its status and the
+ * record's id only. Everything else passes the usual secret strip.
+ */
+export function writeReplyForModel(status: number, value: unknown): unknown {
+  if (carriesSecret(value)) {
+    const o = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+    const id = o.id ?? o.uuid ?? o.docNo ?? o.doc_no ?? null;
+    return { status, ...(id !== null && (typeof id === "string" || typeof id === "number") ? { id } : {}), note: "The reply carried a link, token or secret, so only its status and id are shown." };
+  }
+  return redactSecrets(value).value;
+}
+
 export function contsWriteAdapter(d: ContsAdapterDeps): WriteAdapter<ContsPerson> {
   return {
     systemName: "Dream Crafter ERP",
+    approvalPlace: `Dream Crafter ERP: open AI actions (${APPROVAL_PAGE}, also linked from the AI Connector settings) while signed in as yourself`,
     catalog: WRITE_CATALOG,
     modules: WRITE_MODULES,
     wrappers: CONTS_WRAPPERS,
@@ -87,16 +118,19 @@ export function contsWriteAdapter(d: ContsAdapterDeps): WriteAdapter<ContsPerson
     readAs: (_p, path) => d.read(path),
     async invoke(_p, call): Promise<InvokeResult> {
       const res = await d.write(call.method, call.path, call.body, call.permitId);
-      return { status: res.status, value: redactSecrets(await bodyOf(res)).value };
+      return { status: res.status, value: writeReplyForModel(res.status, await bodyOf(res)) };
     },
     async audit(row) {
       await writeAudit(d.env, {
-        action: `ai_connector.${row.actionId}`,
+        action: row.event === "write" ? `ai_connector.${row.actionId}` : `ai_connector.${row.event}`,
         entityType: `ai_connector:${row.module}`,
         entityId: row.path,
-        summary: `${row.summary} (via AI connector${row.ok ? "" : `, refused ${row.status}`})`,
+        summary: `${row.summary} (via AI connector${row.appName ? `, ${row.appName}` : ""}${row.event === "write" && !row.ok ? `, refused ${row.status}` : ""})`,
         meta: {
           via: row.via,
+          event: row.event,
+          appName: row.appName,
+          approvedInAppAt: row.approvedInAppAt,
           confirmationId: row.confirmationId,
           actionId: row.actionId,
           tier: row.tier,

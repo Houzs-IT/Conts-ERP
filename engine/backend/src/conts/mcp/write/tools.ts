@@ -36,12 +36,11 @@ export function writeToolDefs(ad: Pick<WriteAdapter, "systemName" | "wrappers" |
     {
       name: "confirm_action",
       title: "Confirm a proposed change (makes the change)",
-      description: `Makes the ONE change a propose tool prepared, after the person said yes in the chat, as the person through ${sys}'s own route (its own permission and company checks run again). Refused if the record changed since the proposal. High-risk changes need two calls: the first answers a phrase; the person types it and you call again with second_confirmation = the phrase.`,
+      description: `Normal changes: makes the ONE change a propose tool prepared, after the person said yes in the chat, as the person through ${sys}'s own route (its own permission and company checks run again); refused if the record changed since the proposal. High-risk changes are never made from the chat: this only sends the change for the person's own approval inside ${sys} (Approve or Reject there, within 24 hours) and changes nothing.`,
       inputSchema: {
         type: "object",
         properties: {
           confirmationId: { type: "string" },
-          second_confirmation: { type: "string", description: "High-risk changes only: the phrase the first confirm_action answered, as the person typed it" },
         },
         required: ["confirmationId"],
         additionalProperties: false,
@@ -72,7 +71,7 @@ function wrapperDef(ad: Pick<WriteAdapter, "catalog">, w: WrapperSpec): ToolDef 
   return {
     name: w.name,
     title: `${w.title} (proposes; nothing changes yet)`,
-    description: `${w.description} Proposes the change (propose_change ${w.actionId}${high ? ", high risk: two confirmations" : ""}) and answers before -> after and a confirmationId; nothing changes until confirm_action.`,
+    description: `${w.description} Proposes the change (propose_change ${w.actionId}${high ? ", high risk: the person approves it inside the app itself, never from the chat" : ""}) and answers before -> after and a confirmationId; nothing changes until confirm_action.`,
     inputSchema: { type: "object", properties, required, additionalProperties: false },
     // A proposal writes nothing; destructive marks what the confirmed change would be.
     annotations: { readOnlyHint: false, destructiveHint: high, openWorldHint: !!w.openWorld },

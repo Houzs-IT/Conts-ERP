@@ -14,24 +14,17 @@ export function fieldOf(record: unknown, key: string): { found: boolean; value: 
   return { found: false, value: undefined };
 }
 
+/** One field, before and after, in full (security review round 2, item B: never cut; the flow refuses a value too
+ *  large to show). */
 export type FieldChange = { field: string; before: unknown; after: unknown };
 export type ChangeKind = "create" | "update" | "delete" | "action";
-
-const short = (v: unknown): unknown => {
-  if (typeof v === "string") return v.length > 300 ? `${v.slice(0, 299)}…` : v;
-  if (v && typeof v === "object") {
-    const t = JSON.stringify(v);
-    return t.length > 300 ? `${t.slice(0, 299)}…` : v;
-  }
-  return v;
-};
 
 export function fieldChanges(kind: ChangeKind, before: unknown, body: Obj | null): FieldChange[] {
   const keys = Object.keys(body ?? {});
   if (kind === "delete") return [{ field: "(record)", before: "exists", after: "deleted" }];
   return keys.map((k) => {
     const b = kind === "create" ? { found: false, value: undefined } : fieldOf(before, k);
-    return { field: k, before: kind === "create" ? "(none)" : b.found ? short(b.value) : "(not shown on the record)", after: short(body![k]) };
+    return { field: k, before: kind === "create" ? "(none)" : b.found ? b.value : "(not shown on the record)", after: body![k] };
   });
 }
 

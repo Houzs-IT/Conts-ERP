@@ -82,8 +82,27 @@ export function redirectApp(u: string): string | null {
   }
 }
 
-/** A redirect URI a client may register: only on Claude's or ChatGPT's own hosts (REDIRECT_APPS). */
-export const validRedirectUri = (u: string): boolean => redirectApp(u) !== null;
+/** What the consent screen calls a native app returning to this computer (it may call itself anything). */
+export const LOOPBACK_APP = "Local app on your computer (e.g. Claude Code), unverified";
+
+/**
+ * Owner decision (13 Dec 2026): loopback redirects per RFC 8252, so Claude Code on a computer can connect. Exactly
+ * http, host exactly "localhost" or "127.0.0.1", any port or none, any path; no [::1], no other 127.x, no other
+ * name, no user info, no fragment.
+ */
+export function isLoopbackRedirect(u: string): boolean {
+  if (/#/.test(u) || /^http:\/\/[^/]*@/i.test(u)) return false;
+  try {
+    const url = new URL(u);
+    if (url.protocol !== "http:" || url.username || url.password || url.hash) return false;
+    return url.hostname === "localhost" || url.hostname === "127.0.0.1";
+  } catch {
+    return false;
+  }
+}
+
+/** A redirect URI a client may register: Claude's or ChatGPT's own https hosts (REDIRECT_APPS), or loopback. */
+export const validRedirectUri = (u: string): boolean => redirectApp(u) !== null || isLoopbackRedirect(u);
 
 /** Registrations allowed per address and overall in REGISTER_WINDOW_MS (security review 12). */
 export const REGISTER_PER_IP = 10;
@@ -124,6 +143,9 @@ export async function registerClient(db: Db, name: string, redirectUris: string[
  * warning when it claims to be a different app (or the address is not one we know).
  */
 export function appIdentity(clientName: string, redirectUri: string): { app: string; verified: boolean; unverifiedAppName: string; warning: string | null } {
+  if (isLoopbackRedirect(redirectUri)) {
+    return { app: LOOPBACK_APP, verified: false, unverifiedAppName: clientName, warning: "This app returns to a program on your own computer, and its name cannot be checked. Allow it only if you started this connection yourself just now (for example from Claude Code)." };
+  }
   const app = redirectApp(redirectUri);
   const n = clientName.toLowerCase();
   const claims = n.includes("claude") ? "Claude" : n.includes("chatgpt") || n.includes("openai") ? "ChatGPT" : null;
