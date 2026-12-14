@@ -42,13 +42,13 @@ begin
   if n <> 1 then
     raise exception '0482: % invoices are numbered TC-SI-2612-002; expected one. Nothing changed.', n;
   end if;
-  select id into sid from scm.sales_invoices where invoice_number = 'TC-SI-2612-002' and upper(status) <> 'CANCELLED';
+  select id into sid from scm.sales_invoices where invoice_number = 'TC-SI-2612-002' and upper(status::text) <> 'CANCELLED';
   if sid is null then
     raise exception '0482: TC-SI-2612-002 is cancelled. Nothing changed.';
   end if;
   if to_regclass('scm.acc_einvoice_outbox') is not null then
-    select status into lhdn from scm.acc_einvoice_outbox where sales_invoice_id = sid and doc_kind = 'INVOICE' limit 1;
-    if lhdn in ('SUBMITTED', 'VALID') then
+    select status::text into lhdn from scm.acc_einvoice_outbox where sales_invoice_id = sid and doc_kind = 'INVOICE' limit 1;
+    if lhdn::text in ('SUBMITTED', 'VALID') then
       raise exception '0482: TC-SI-2612-002 is % at LHDN; its text must not change. Nothing changed.', lhdn;
     end if;
   end if;
