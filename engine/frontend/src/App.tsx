@@ -969,10 +969,10 @@ export default function App() {
             reaches their own amendments (Owner 2026-07-16); the backend scopes the
             list/detail to their own+downline SOs. Directors / office / `*` and any
             amendment-perm holder pass via the area key. */}
-        <Route path="/scm/amendments" element={<ScmGuard area="scm.sales.orders" allowSales><Scm2990Shell><ScmAmendmentsV2 /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/amendments" element={<ScmGuard area="scm.sales.amendments" allowSales><Scm2990Shell><ScmAmendmentsV2 /></Scm2990Shell></ScmGuard>} />
         {/* Amendment job card — before/after diff detail for one revision. Same
             guard as the queue; reached by double-clicking a queue row. */}
-        <Route path="/scm/amendments/:id" element={<ScmGuard area="scm.sales.orders" allowSales><Scm2990Shell><ScmAmendmentDetailV2 /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/amendments/:id" element={<ScmGuard area="scm.sales.amendments" allowSales><Scm2990Shell><ScmAmendmentDetailV2 /></Scm2990Shell></ScmGuard>} />
         <Route path="/scm/sales-orders/maintenance" element={<SoMaintenanceGuard><Scm2990Shell><ScmSalesOrderMaintenanceV2 /></Scm2990Shell></SoMaintenanceGuard>} />
         {/* Literal /new + /generate MUST precede /:docNo so they match first.
             All Sales-Orders-area routes carry allowSales so a rep reaches their
@@ -983,18 +983,18 @@ export default function App() {
         <Route path="/scm/sales-orders/generate" element={<ScmGuard area="scm.sales.orders" allowSales><Scm2990Shell><ScmSoFromProductsV2 /></Scm2990Shell></ScmGuard>} />
         <Route path="/scm/sales-orders/:docNo" element={<ScmGuard area="scm.sales.orders" allowSales><Scm2990Shell><ScmSalesOrderDetail /></Scm2990Shell></ScmGuard>} />
         {/* Renovation sales documents (Conts, 2026-10-09). Sales Orders area; writes check scm.renovation.* on the server. */}
-        <Route path="/scm/renovation/quotations" element={<ScmGuard area="scm.sales.orders"><Scm2990Shell><RenoQuotationsList /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/renovation/quotations/new" element={<ScmGuard area="scm.sales.orders"><Scm2990Shell><ScmSalesOrderNewV2 asQuotation /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/renovation/quotations/:id" element={<ScmGuard area="scm.sales.orders"><Scm2990Shell><RenoQuotationDetail /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/renovation/templates" element={<ScmGuard area="scm.sales.orders"><Scm2990Shell><RenoQuotationTemplates /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/renovation/templates/:id" element={<ScmGuard area="scm.sales.orders"><Scm2990Shell><RenoOldTemplateAddress /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/renovation/quotations" element={<ScmGuard area="scm.sales.quotations"><Scm2990Shell><RenoQuotationsList /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/renovation/quotations/new" element={<ScmGuard area="scm.sales.quotations"><Scm2990Shell><ScmSalesOrderNewV2 asQuotation /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/renovation/quotations/:id" element={<ScmGuard area="scm.sales.quotations"><Scm2990Shell><RenoQuotationDetail /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/renovation/templates" element={<ScmGuard area="scm.sales.quotations"><Scm2990Shell><RenoQuotationTemplates /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/renovation/templates/:id" element={<ScmGuard area="scm.sales.quotations"><Scm2990Shell><RenoOldTemplateAddress /></Scm2990Shell></ScmGuard>} />
         {/* The Packages module (owner, 20 Nov 2026): Sales order > Packages. */}
-        <Route path="/scm/renovation/packages" element={<ScmGuard area="scm.sales.orders"><Scm2990Shell><RenoPackages /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/renovation/packages/new" element={<ScmGuard area="scm.sales.orders"><Scm2990Shell><RenoPackageSetup /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/renovation/packages/:id" element={<ScmGuard area="scm.sales.orders"><Scm2990Shell><RenoPackageEditor /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/renovation/packages" element={<ScmGuard area="scm.sales.packages"><Scm2990Shell><RenoPackages /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/renovation/packages/new" element={<ScmGuard area="scm.sales.packages"><Scm2990Shell><RenoPackageSetup /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/renovation/packages/:id" element={<ScmGuard area="scm.sales.packages"><Scm2990Shell><RenoPackageEditor /></Scm2990Shell></ScmGuard>} />
         {/* One sales order, one page (owner, 3 Nov 2026): the contract's sections are on the order's page. */}
         <Route path="/scm/renovation/contracts/:docNo" element={<ContractMoved />} />
-        <Route path="/scm/renovation/variation-orders/:id" element={<ScmGuard area="scm.sales.orders"><Scm2990Shell><RenoVariationOrderEditor /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/renovation/variation-orders/:id" element={<ScmGuard area="scm.sales.amendments"><Scm2990Shell><RenoVariationOrderEditor /></Scm2990Shell></ScmGuard>} />
         <Route path="/scm/renovation/settings" element={<ScmGuard area="scm.sales.orders"><Scm2990Shell><RenoSettings /></Scm2990Shell></ScmGuard>} />
         <Route path="/scm/document-files/import" element={<ScmGuard area="scm.sales.orders"><Scm2990Shell><ScmDocumentFilesImport /></Scm2990Shell></ScmGuard>} />
         {/* SCM Reports v2 — AutoCount-style detail listings. Each wrapped in <Scm2990Shell>. */}

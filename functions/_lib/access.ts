@@ -141,7 +141,16 @@ export const AREAS: Area[] = [
   // department only; the engine answers each person with their own share whatever the menu shows.
   // vocab-ok: a salesperson's commission on renovation sales, not the channel's service fee
   { key: 'myCommission', label: 'My commission', group: 'Supply chain', api: [] },
-  { key: 'scSales', label: 'Sales order', group: 'Supply chain', api: ['sales-orders', 'customers'] },
+  { key: 'scSales', label: 'Sales orders', group: 'Supply chain', api: ['sales-orders', 'customers'] },
+  { key: 'scQuotations', label: 'Quotations', group: 'Supply chain', api: [] },
+  { key: 'scPackages', label: 'Packages', group: 'Supply chain', api: [] },
+  { key: 'scVariationOrders', label: 'VO', group: 'Supply chain', api: [] },
+  { key: 'scDeliveryOrders', label: 'Delivery orders', group: 'Supply chain', api: [] },
+  { key: 'scDeliveryReturns', label: 'Delivery returns', group: 'Supply chain', api: [] },
+  { key: 'soPickSalesperson', label: 'Pick another salesperson', group: 'Supply chain', api: [], ownGrant: true },
+  { key: 'soSeeAllOrders', label: "See every salesperson's orders", group: 'Supply chain', api: [], ownGrant: true },
+  { key: 'renoTerms', label: 'Payment terms and letterheads', group: 'Supply chain', api: [], ownGrant: true },
+  { key: 'renoBillOwn', label: 'Bill own renovation instalments', group: 'Supply chain', api: [], ownGrant: true },
   { key: 'scInvoices', label: 'Invoices and payments', group: 'Supply chain', api: ['payment-vouchers', 'purchase-invoices', 'sales-invoices', 'unbilled-deliveries', 'accounting'], managed: true, strictRead: true },
   { key: 'scConsignment', label: 'Consignment', group: 'Supply chain', api: [], hidden: true },
   { key: 'scProcurement', label: 'Procurement', group: 'Supply chain', api: ['product-models', 'categories', 'fabrics', 'suppliers', 'purchase-orders'] },

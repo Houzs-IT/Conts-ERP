@@ -9,6 +9,7 @@ const FULL_EVERYWHERE: ContsAccess = Object.fromEntries(
     "scSales", "scConsignment", "scProcurement", "scTransportPlan", "scWarehouse", "scInvoices", "serviceCases", "projects",
     "scProduction", "serviceMetrics", "projectDefects", "projectHandover", "projectFinances", "projectSettings",
     "serviceSettings", "serviceMyCases",
+    "scQuotations", "scPackages", "scVariationOrders", "scDeliveryOrders", "scDeliveryReturns",
   ].map((k) => [k, "full"]),
 ) as ContsAccess;
 
