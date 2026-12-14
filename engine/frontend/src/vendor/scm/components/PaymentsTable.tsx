@@ -429,6 +429,9 @@ type SavedModeProps = {
   initialDrafts?: PaymentDraft[];
   /** Called only after a seeded/new draft is confirmed by the server. */
   onDraftCommitted?: (draft: PaymentDraft) => void;
+  /** Called when a draft is discarded (the bin), so the page drops a carried retry row for good (finance, 14 Dec 2026:
+   *  "i cant discard the payment after clicking the bin icon": the retry copy put it straight back). */
+  onDraftDiscarded?: (draft: PaymentDraft) => void;
   /* Hands the page a way to BOOK the typed rows as part of its own Save. Called
      with the function on mount and with null on unmount; the page keeps it in a
      ref. Without this the page Save saved the document and silently left the
@@ -696,13 +699,15 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
   const [savedDraftState, setSavedDraftState] = useState<{ docNo: string | null; drafts: PaymentDraft[] }>({ docNo: null, drafts: [] });
   const savedDocNo = isSaved ? props.docNo : null;
   const initialDrafts = isSaved ? ((props as SavedModeProps).initialDrafts ?? EMPTY_PAYMENT_DRAFTS) : EMPTY_PAYMENT_DRAFTS;
+  /* Carried rows discarded here never come back from initialDrafts, whatever the page passes again. */
+  const discardedKeys = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (!isSaved || !savedDocNo) return;
     setSavedDraftState((current) => {
       const base = current.docNo === savedDocNo ? current.drafts : [];
       const keys = new Set(base.map((draft) => draft.idempotencyKey).filter(Boolean));
       const incoming = initialDrafts.filter(
-        (draft) => draft.idempotencyKey && !keys.has(draft.idempotencyKey),
+        (draft) => draft.idempotencyKey && !keys.has(draft.idempotencyKey) && !discardedKeys.current.has(draft.idempotencyKey),
       );
       return { docNo: savedDocNo, drafts: incoming.length > 0 ? [...base, ...incoming] : base };
     });
@@ -1971,7 +1976,11 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
                     <button
                       type="button"
                       className={paymentsStyles.trashBtn}
-                      onClick={() => removeDraft(d.uid)}
+                      onClick={() => {
+                        if (d.idempotencyKey) discardedKeys.current.add(d.idempotencyKey);
+                        removeDraft(d.uid);
+                        if (isSaved) (props as SavedModeProps).onDraftDiscarded?.(d);
+                      }}
                       title="Discard"
                       disabled={locked}
                     >
