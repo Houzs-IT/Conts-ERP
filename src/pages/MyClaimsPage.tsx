@@ -631,7 +631,7 @@ function Mine({ month, onMonthChange, onHandIn, onEdit }: { month: string; onMon
   const requests = useApi<{ requests: PaymentRequest[] }>('/claims/requests');
   const toast = useToast();
   const [withdraw, setWithdraw] = useState<PaymentRequest | null>(null);
-  const [deleting, setDeleting] = useState<Receipt | null>(null);
+  const [receiptToDelete, setReceiptToDelete] = useState<Receipt | null>(null);
   const [balance, setBalance] = useState<PaymentRequest | null>(null);
   const [openReceipt, setOpenReceipt] = useState<Receipt | null>(null);
   const [openRequest, setOpenRequest] = useState<PaymentRequest | null>(null);
@@ -644,7 +644,7 @@ function Mine({ month, onMonthChange, onHandIn, onEdit }: { month: string; onMon
     {
       key: 'act', label: '', value: () => '', phone: 'hide', noExport: true,
       render: receipt => (canDeleteReceipt(receipt) ? (
-        <Button variant="danger" size="sm" icon={<Icon name="Trash2" size="sm" />} onClick={event => { event.stopPropagation(); setDeleting(receipt); }}>Delete</Button>
+        <Button variant="danger" size="sm" icon={<Icon name="Trash2" size="sm" />} onClick={event => { event.stopPropagation(); setReceiptToDelete(receipt); }}>Delete</Button>
       ) : null),
     },
   ];
@@ -675,26 +675,26 @@ function Mine({ month, onMonthChange, onHandIn, onEdit }: { month: string; onMon
         onRowClick={setOpenReceipt} empty={{ title: noReceiptsIn(month), body: 'Receipts are listed by the date on the receipt.', action: { label: 'Hand in a receipt', onClick: () => onHandIn('claim') } }} />
       <DataTable id="my-claims-requests" toolbar={<TableTitle title="Asked finance to pay" count={requests.data?.requests.length} note="all months" />} columns={qCols} rows={requests.data?.requests ?? null} rowKey={q => q.id} loading={requests.loading} error={requests.error} onRetry={requests.reload}
         onRowClick={setOpenRequest} empty={{ title: 'Nothing asked yet', action: { label: 'Ask finance to pay', onClick: () => onHandIn('direct') } }} />
-      {openReceipt && <ReceiptDetail receipt={openReceipt} onClose={() => setOpenReceipt(null)} onDelete={() => setDeleting(openReceipt)} />}
+      {openReceipt && <ReceiptDetail receipt={openReceipt} onClose={() => setOpenReceipt(null)} onDelete={() => setReceiptToDelete(openReceipt)} />}
       {openRequest && <RequestDetail request={openRequest} onClose={() => setOpenRequest(null)}
         onWithdraw={() => setWithdraw(openRequest)} onEdit={() => { const q = openRequest; setOpenRequest(null); onEdit(q); }}
         onBalance={() => setBalance(openRequest)} />}
       {balance && <BalanceDialog request={balance} onClose={() => setBalance(null)}
         onSent={() => { setBalance(null); setOpenRequest(null); requests.reload(); }} />}
-      <ConfirmDialog onClose={() => setDeleting(null)} spec={deleting && {
-        title: `Delete ${deleting.receiptNo}?`,
+      <ConfirmDialog onClose={() => setReceiptToDelete(null)} spec={receiptToDelete && {
+        title: `Delete ${receiptToDelete.receiptNo}?`,
         body: 'Finance has not checked it yet. Deleting removes it and its photos for good; you can hand it in again later.',
         confirmLabel: 'Delete receipt', busyLabel: 'Deleting', danger: true,
         onConfirm: async () => {
           try {
-            await api.post(`/claims/receipts/${deleting.id}/withdraw`, {});
-            toast({ tone: 'success', title: `${deleting.receiptNo} deleted` });
+            await api.post(`/claims/receipts/${receiptToDelete.id}/withdraw`, {});
+            toast({ tone: 'success', title: `${receiptToDelete.receiptNo} deleted` });
             setOpenReceipt(null);
             receipts.reload();
           } catch (deleteError) {
             toast({ tone: 'critical', title: 'Not deleted', body: errorMessage(deleteError) });
           } finally {
-            setDeleting(null);
+            setReceiptToDelete(null);
           }
         },
       }} />

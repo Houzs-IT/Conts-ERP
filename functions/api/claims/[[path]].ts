@@ -101,12 +101,12 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     }
     return res;
   }
-  const withdrawReceipt = /^receipts\/[^/]+\/withdraw$/.test(path);
-  if (path === 'float/top-up-request' || withdrawReceipt || (!field && /^requests\/[^/]+\/withdraw$/.test(path))) {
+  const isReceiptWithdraw = /^receipts\/[^/]+\/withdraw$/.test(path);
+  if (path === 'float/top-up-request' || isReceiptWithdraw || (!field && /^requests\/[^/]+\/withdraw$/.test(path))) {
     const res = await forwardClaims(env, session, 'POST', `/${path}`, {});
     if (res.ok) {
-      await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: path === 'float/top-up-request' ? 'claims.top_up_asked' : withdrawReceipt ? 'claims.receipt_deleted' : 'claims.request_withdrawn',
-        entityTable: path === 'float/top-up-request' ? 'petty_cash_floats' : withdrawReceipt ? 'staff_receipts' : 'payment_requests', entityId: path.split('/')[1] ?? '', source });
+      await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: path === 'float/top-up-request' ? 'claims.top_up_asked' : isReceiptWithdraw ? 'claims.receipt_deleted' : 'claims.request_withdrawn',
+        entityTable: path === 'float/top-up-request' ? 'petty_cash_floats' : isReceiptWithdraw ? 'staff_receipts' : 'payment_requests', entityId: path.split('/')[1] ?? '', source });
     }
     return res;
   }

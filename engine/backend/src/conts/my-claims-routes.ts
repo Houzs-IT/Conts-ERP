@@ -255,21 +255,21 @@ export const myReceiptsHandler = async (c: Ctx): Promise<Response> => {
   return c.json({ receipts: await withTargetLabels(sb, co.companyId, views) });
 };
 
-export const withdrawReceiptHandler = async (c: Ctx): Promise<Response> => {
-  const co = requireActiveCompanyId(c);
-  if (!co.ok) return c.json(co.refusal, 409);
-  const sb = c.get('supabase');
-  const { data: receipt } = await sb.from('staff_receipts').select('id, status, replaces_id').eq('company_id', co.companyId).eq('id', c.req.param('id')).eq('submitter_user_id', staffOf(c).userId).maybeSingle();
-  if (!receipt) return c.json({ error: 'not_found' }, 404);
-  const refused = () => c.json({ error: 'cannot_withdraw', message: 'Finance has started on this receipt, so it can no longer be deleted.' }, 409);
+export const withdrawReceiptHandler = async (context: Ctx): Promise<Response> => {
+  const activeCompany = requireActiveCompanyId(context);
+  if (!activeCompany.ok) return context.json(activeCompany.refusal, 409);
+  const supabase = context.get('supabase');
+  const { data: receipt } = await supabase.from('staff_receipts').select('id, status, replaces_id').eq('company_id', activeCompany.companyId).eq('id', context.req.param('id')).eq('submitter_user_id', staffOf(context).userId).maybeSingle();
+  if (!receipt) return context.json({ error: 'not_found' }, 404);
+  const refused = () => context.json({ error: 'cannot_withdraw', message: 'Finance has started on this receipt, so it can no longer be deleted.' }, 409);
   if (receipt.status !== 'HANDED_IN') return refused();
-  const { data: files } = await sb.from('staff_receipt_files').select('r2_key').eq('receipt_id', receipt.id);
-  const { data: removed, error } = await sb.from('staff_receipts').delete().eq('id', receipt.id).eq('status', 'HANDED_IN').select('id').maybeSingle();
+  const { data: files } = await supabase.from('staff_receipt_files').select('r2_key').eq('receipt_id', receipt.id);
+  const { data: removed, error } = await supabase.from('staff_receipts').delete().eq('id', receipt.id).eq('status', 'HANDED_IN').select('id').maybeSingle();
   if (error || !removed) return refused();
-  if (receipt.replaces_id) await sb.from('staff_receipts').update({ status: 'REJECTED' }).eq('id', receipt.replaces_id).eq('status', 'REPLACED');
-  const bucket = c.env?.SLIPS;
+  if (receipt.replaces_id) await supabase.from('staff_receipts').update({ status: 'REJECTED' }).eq('id', receipt.replaces_id).eq('status', 'REPLACED');
+  const bucket = context.env?.SLIPS;
   if (bucket) await removeFiles(bucket, ((files ?? []) as Array<{ r2_key: string }>).map(file => file.r2_key));
-  return c.json({ ok: true });
+  return context.json({ ok: true });
 };
 
 export const receiptFileHandler = async (c: Ctx): Promise<Response> => {
