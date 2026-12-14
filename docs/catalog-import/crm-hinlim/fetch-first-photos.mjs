@@ -58,7 +58,7 @@ function pickFirstPhoto(product) {
 
 function downloadOverSftp(remotePath, login) {
   const curlConfig = `user = "${login.user}:${login.password}"\n`;
-  return execFileSync(SFTP_CURL, ["-sS", "-k", "-K", "-", `${SFTP_BASE}${remotePath}`], {
+  return execFileSync(SFTP_CURL, ["-sS", "-k", "--connect-timeout", "20", "--max-time", "120", "--retry", "2", "-K", "-", `${SFTP_BASE}${remotePath}`], {
     input: curlConfig,
     maxBuffer: MAX_PHOTO_BYTES,
   });
