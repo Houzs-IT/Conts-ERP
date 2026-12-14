@@ -65,7 +65,9 @@ address is set by the `MCP_PUBLIC_URL` var in `engine/backend/wrangler*.toml`. T
    update the engine's `users` table itself.
 
 Tokens are stored only as SHA-256 hashes. Every tool call is logged in `mcp_calls`. Limits are 60 calls a
-minute and 3,000 a day per person.
+minute and 3,000 a day (Malaysia day) per person. Each call claims its place before it runs, in one statement on
+`mcp_call_counts` (migration 0477), so calls arriving together cannot pass a limit; a call the database cannot
+count is refused.
 
 ## Tools
 
@@ -163,6 +165,11 @@ and columns are the same in both engines.
 
 ## Database
 
+Migration `migrations-pg/0477_mcp_atomic_rate_counts.sql` adds `public.mcp_call_counts` (the per-call rate limit) and
+`public.mcp_register_counts` (the `/register` throttle). Additive, owned by `scm_engine`, row level security on, no
+grant. **Apply it before deploying the engine:** the limiter fails closed, so without these tables every connector
+call and every app registration is refused.
+
 Migration `migrations-pg/0476_dream_crafter_ai_write_actions.sql` adds `public.mcp_pending_actions` (the proposals;
 additive, owned by `scm_engine`, row level security on, no grant). Apply it before deploying the engine.
 
@@ -257,3 +264,28 @@ Tests are in `engine/backend/src/conts/mcp/*.test.ts` (light suite).
   false). When true, any newer message on the thread (inbound or outbound, anyone's, the caller's own included) or a
   missing / unknown `afterMessageId` returns 409 (`newer_message`, `after_message_required`,
   `after_message_unknown`); `force` does not override it.
+
+## Read hardening (14 Dec 2026)
+
+- **No sign-in-capable link reaches the AI app.** The pending invitations list (`/api/users/invitations`, which
+  carried each live `/invite/<token>` sign-up link) cannot be read at all, nor the GET routes that mint a public scan
+  token (`.../scan-token`) or a signed photo URL (`.../photos/:key/signed`). In every reply (erp_get, fetch, search,
+  all_pages, get_document, get_pdf, get_file metadata, write proposals, write replies and their "before" reads, the
+  in-app approval screen) fields named like a link that lets someone in (`invite_url`, `reset_link`, `magic_link`,
+  `verify_url`, `accept_url`, `portal_url`, `signed_url`...) are removed, and any text that still holds one (an
+  `/invite/<token>`, `/reset/<token>`, `/portal/case/<token>`, `/survey/<token>` path, a sign-in page such as
+  `/reset-password` or `/accept-invite`, or a link with `token=`, `sig=` or `X-Amz-Signature=` in its query) becomes
+  "(link withheld)" (`access.ts` `redactSecrets` / `withholdSigninLinks`; a last pass over every tool's text in
+  `routes.ts` `withholdLinksInText`; server printouts in `documents.ts`). A write reply that carries one is status
+  and id only.
+- **The per-call rate limit is atomic** (`ratelimit.ts` `CLAIM_CALL_SQL`): one conditional upsert claims the place
+  for this minute and this day before the call runs. Before, `mcp_calls` was counted and the call was logged after
+  it ran, so parallel calls (or a batch) could pass 60 a minute and 3,000 a day. Each call of a batch claims its own
+  place. Any database error refuses the call.
+- **`/register` is atomic** (`store.ts` `REGISTER_SQL`): one statement takes the address's place (10 an hour), then
+  the overall place (200 an hour), then inserts the client, each only if the step before succeeded. Counted per clock
+  hour in `mcp_register_counts`. Any database error refuses. The redirect allow-list and the loopback "unverified"
+  consent text are unchanged.
+- Tests: `src/conts/mcp/readhardening.test.ts`, `tests/mcpRateLimit.test.ts`, `tests/mcpOauthRoutes.test.ts`, and
+  the real-Postgres race `tests-pg/mcpAtomicLimits.pg.test.ts` (30 parallel calls or registrations one below a
+  limit: exactly one passes; run with `TEST_DATABASE_URL` set to a throwaway database).

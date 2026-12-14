@@ -40,7 +40,15 @@ export const MCP_BLOCKED_PREFIXES = [
   "/api/conts-search",
   "/api/conts-mail-waiting",
   "/api/claims-forward",
+  // Read hardening (14 Dec 2026): the pending invitations list carries each invitation's live sign-up link
+  // (invite_url = /invite/<token>). Nothing in it is needed to answer a question that the users list does not answer.
+  "/api/users/invitations",
 ];
+
+/** Never readable through the connector either: GET routes that MINT a one-time token or a signed link as they answer
+ *  (a delivery order's or a run's public scan token, a line photo's signed storage URL). The connector returns files
+ *  themselves, never links, so nothing here is ever needed. Matched on the path with its :params filled. */
+export const MCP_BLOCKED_PATTERNS: readonly RegExp[] = [/\/scan-token$/, /\/photos\/[^/]+\/signed$/];
 
 export type PathDecision = { ok: true; path: string } | { ok: false; reason: string };
 
@@ -52,7 +60,7 @@ export function classifyPath(raw: string): PathDecision {
   // reaches /api/mail-personal), so any escape could slip past the prefix checks below; no connector path needs one.
   if (p.includes("%")) return { ok: false, reason: "Invalid path: percent-encoded characters are not accepted." };
   if (p.length > 300 || /\.\.|\/\/|\\/.test(p)) return { ok: false, reason: "Invalid path." };
-  if (MCP_BLOCKED_PREFIXES.some((b) => p === b || p.startsWith(b + "/"))) {
+  if (MCP_BLOCKED_PREFIXES.some((b) => p === b || p.startsWith(b + "/")) || MCP_BLOCKED_PATTERNS.some((re) => re.test(p.replace(/\/+$/, "")))) {
     return { ok: false, reason: "That part of Dream Crafter ERP is not available through the AI connector (sign-in, private mail and system sync are never shared)." };
   }
   return { ok: true, path: p.replace(/\/+$/, "") || p };
@@ -61,7 +69,46 @@ export function classifyPath(raw: string): PathDecision {
 /** Field names removed from every reply: credentials and secrets, never needed to answer a question. */
 export const SECRET_KEY = /(password|passwd|secret|token|api_?key|pin_hash|pin_code|totp|otp_|session_pass|private_key|signing_key|r2_key|webhook)/i;
 
-function stripKeys(v: unknown, hidden: (key: string) => boolean): { value: unknown; removed: Set<string> } {
+/**
+ * Field names of links that sign someone in, create an account or open a portal without signing in (read hardening,
+ * 14 Dec 2026): invite_url, invitation_link, reset_url, magic_link, verify_url, accept_url, signup_link, login_url,
+ * activation_link, portal_url, signed_url... Removed from every reply like a credential: such a link IS one.
+ */
+export const LINK_KEY = /(invit(e|ation)s?|reset|magic|verif(y|ication)|accept|sign_?up|log_?in|sign_?in|activat(e|ion)|onboard(ing)?|portal|signed|scan|share|survey)_?(url|link|href|uri)s?$/i;
+
+/** What a sign-in-capable link becomes wherever it appears in a reply's text. */
+export const LINK_WITHHELD = "(link withheld)";
+
+/**
+ * A URL or path that lets whoever holds it in: an invitation (/invite/<token>), a password reset (/reset/<token>), a
+ * magic or verify-email link, a customer or supplier portal (/portal/case/<token>, /portal/supplier/<token>), a
+ * satisfaction survey (/survey/<token>), or any link carrying a token, signature or one-time code in its query
+ * (?token=, &invite_token=, X-Amz-Signature=, ?sig=, ?otp=). A path token is 16 characters or more (the engine's are
+ * 43), so a record id in an engine path is not taken for one.
+ */
+export const SIGNIN_TOKEN_LINK =
+  /\/(?:invite|survey|reset|magic-link|magic|verify-email|portal\/(?:case|supplier))\/[^/?#\s"'<>`\\]{16,}|[?&#](?:[a-z0-9_.-]*token|sig|signature|x-amz-signature|x-amz-credential|otp|magic|invite|code_verifier)=/i;
+
+/** The sign-in pages themselves (/accept-invite, /reset-password, /forgot-password, /magic-link, /verify-email): a
+ *  link to one is withheld too. An engine route path (/api/...) of the same name is a route, not a link. */
+export const SIGNIN_PAGE = /\/(?:accept-invite|accept-invitation|reset-password|forgot-password|password-reset|magic-link|verify-email)(?![a-z0-9_-])/i;
+
+/** Whether this text holds a sign-in-capable link (see SIGNIN_TOKEN_LINK and SIGNIN_PAGE). */
+export const SIGNIN_LINK = { test: (s: string): boolean => SIGNIN_TOKEN_LINK.test(s) || SIGNIN_PAGE.test(s) };
+
+/** One URL-shaped run in text: an http(s) address or a path (a slash, or a query, up to the next space, quote,
+ *  bracket or backslash). It starts at "http" or a slash, never inside a JSON escape such as \n. */
+const LINK_RUN = /(?:https?:\/\/[^\s"'<>`\\/]*)?[/?&][^\s"'<>`\\]*/gi;
+
+const withheldRun = (run: string): boolean => SIGNIN_TOKEN_LINK.test(run) || (SIGNIN_PAGE.test(run) && !run.startsWith("/api/"));
+
+/** Replaces every sign-in-capable link in a string with LINK_WITHHELD; the rest of the text is kept as it was. */
+export function withholdSigninLinks(s: string): string {
+  if (!SIGNIN_LINK.test(s)) return s;
+  return s.replace(LINK_RUN, (run) => (withheldRun(run) ? LINK_WITHHELD : run));
+}
+
+function stripKeys(v: unknown, hidden: (key: string) => boolean, mapString?: (s: string) => string): { value: unknown; removed: Set<string> } {
   const removed = new Set<string>();
   const walk = (x: unknown, depth: number): unknown => {
     if (depth > 40) return null;
@@ -77,14 +124,17 @@ function stripKeys(v: unknown, hidden: (key: string) => boolean): { value: unkno
       }
       return out;
     }
+    if (typeof x === "string" && mapString) return mapString(x);
     return x;
   };
   return { value: walk(v, 0), removed };
 }
 
-/** Strip credential-shaped fields (any depth). Returns the cleaned value and the names removed. */
+/** Strip credential-shaped and sign-in-link fields (any depth), and withhold any sign-in-capable link left inside
+ *  another field's text (a note, a message, a link field by another name). Returns the cleaned value and the names
+ *  removed. */
 export function redactSecrets(v: unknown): { value: unknown; removed: Set<string> } {
-  return stripKeys(v, (k) => SECRET_KEY.test(k));
+  return stripKeys(v, (k) => SECRET_KEY.test(k) || LINK_KEY.test(k), withholdSigninLinks);
 }
 
 export const PROFIT_KEY = /(margin|profit|gross_?pct|gp_?pct|markup)/i;
