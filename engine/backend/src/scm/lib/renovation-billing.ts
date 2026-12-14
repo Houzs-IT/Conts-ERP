@@ -422,8 +422,9 @@ export async function billInstalment(
   const invoiceDate = body.invoiceDate || todayKl();
   /* The one line the invoice (and its e-invoice) carries, from finance's template (acc/einvoice-settings.ts). */
   /* A The Conts-branded invoice has its own wording (finance, 14 Dec 2026); Dream Crafter's keeps the main one. */
-  const [tpl] = await db.q<{ reno_invoice_description: string | null; reno_invoice_description_conts: string | null }>(
+  const tplRows = await db.q<{ reno_invoice_description: string | null; reno_invoice_description_conts: string | null }>(
     'select reno_invoice_description, reno_invoice_description_conts from scm.acc_company_settings where company_id = $1', [actor.companyId]);
+  const tpl = tplRows.length > 0 ? tplRows[0] : null;
   const template = isContsBranding(head.branding)
     ? (tpl?.reno_invoice_description_conts ?? DEFAULT_RENO_DESCRIPTION_CONTS)
     : (tpl?.reno_invoice_description ?? null);
