@@ -262,6 +262,12 @@ describe("Conts Sales order boxes", () => {
     expect(isFullEverywhere(parseContsAccess(all("full", { soPickSalesperson: "none", soSeeAllOrders: "none" }))!)).toBe(true);
   });
 
+  it("gives Create SKUs only when it is ticked at edit or full", () => {
+    expect(keysFor({ scProcurement: "full" })).not.toContain("scm.products.create_sku");
+    expect(keysFor({ scProcurement: "view", skuCreate: "view" })).not.toContain("scm.products.create_sku");
+    expect(keysFor({ scProcurement: "view", skuCreate: "edit" })).toContain("scm.products.create_sku");
+  });
+
   it("refuses a power with an unknown level", () => {
     expect(parseContsAccess(all("none", { soPickSalesperson: "admin" }))).toBeNull();
   });
