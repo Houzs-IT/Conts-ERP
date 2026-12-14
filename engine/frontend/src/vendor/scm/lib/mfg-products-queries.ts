@@ -541,6 +541,11 @@ function loadModelByCode(code: string): Promise<ModelByCodeResult> {
   });
 }
 
+export async function loadSkuPhotoThumbUrl(itemCode: string): Promise<string | null> {
+  const byCode = await loadModelByCode(itemCode);
+  return byCode.photoThumbUrl;
+}
+
 const modelByCodeQueryOptions = (itemCode: string | undefined) => ({
   enabled: Boolean(itemCode),
   queryKey: ['model-allowed-options-by-code', itemCode] as const,
