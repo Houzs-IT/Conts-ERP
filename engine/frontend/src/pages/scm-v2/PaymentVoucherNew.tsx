@@ -21,7 +21,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { departmentOf } from '../../conts/department';
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Plus, Save, Trash2, X } from 'lucide-react';
 import { LineTableHead, useLineColumns, type LineColumn } from '../../vendor/scm/components/ResizableColumns';
 import { Button } from '@2990s/design-system';
@@ -55,6 +55,7 @@ import { resolveFxRate, deriveRateFromMyrPaid } from './fx-rate';
 import { fmtMoneySen } from '../../vendor/shared/format';
 import { ProjectLimitField } from '../../conts/ProjectLimitField';
 import { UnitPicker } from '../../conts/Pickers';
+import { newTabAddress } from '../../conts/embed';
 import {
   DepartmentTag, LineSubSelect, LineTarget, lineDepartment, missingTarget, purposeOfNew, purposeOfSaved, purposePayload,
   repurpose, useProjectSides, voucherLineCss, type PurposeDraft,
@@ -1279,10 +1280,12 @@ export const PaymentVoucherNew = () => {
                         <td style={{ padding: '6px 8px', fontFamily: 'var(--font-mono)' }}>
                           {/* Opens the bill to read before paying it (finance, 14 Dec 2026: "when i want to issue a new AP
                               payment, i cant view the PI"). A new tab, so the payment being keyed here is not lost. */}
-                          <Link to={a.kind === 'API' ? `/scm/ap-invoices?open=${encodeURIComponent(a.piId)}` : `/scm/purchase-invoices/${a.piId}`}
+                          <a href={a.kind === 'API'
+                              ? newTabAddress(`/scm/ap-invoices?open=${encodeURIComponent(a.piId)}`, '/finance/ap-invoices')
+                              : newTabAddress(`/scm/purchase-invoices/${encodeURIComponent(a.piId)}`, '/procurement/purchase-invoices')}
                             target="_blank" rel="noopener" title={`Open ${a.invoiceNumber} in a new tab`} style={{ color: 'var(--c-orange)' }}>
                             {a.invoiceNumber}
-                          </Link>
+                          </a>
                           {a.kind === 'API' && (
                             <span style={{ marginLeft: 6, fontSize: 'var(--fs-11)', fontFamily: 'inherit', color: 'var(--fg-muted)' }} title="AP invoice — a non-stock supplier bill">AP</span>
                           )}
