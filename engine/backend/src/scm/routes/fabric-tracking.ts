@@ -73,6 +73,18 @@ const VALID_TIERS = new Set(['PRICE_1', 'PRICE_2', 'PRICE_3']);
    scripts/lib/non-fabric-code.mjs, held identical to NON_FABRIC_HEAD by
    backend/tests/nonFabricCodeParity.test.ts) and refuses any row a live
    document still names. It deactivates and stamps; it never deletes. */
+const FABRIC_USE_FIELD_TO_COL = [
+  ['isForSofa', 'is_for_sofa'],
+  ['isForBedframe', 'is_for_bedframe'],
+  ['isForCurtain', 'is_for_curtain'],
+] as const;
+
+const fabricUseColumns = (body: Record<string, unknown>): Record<string, boolean> =>
+  Object.fromEntries(FABRIC_USE_FIELD_TO_COL.flatMap(([field, col]) => {
+    const isForUse = body[field];
+    return typeof isForUse === 'boolean' ? [[col, isForUse]] : [];
+  }));
+
 const NON_FABRIC_HEAD =
   /^(SOFA|SQUARE\s*PILLOW|LONG\s*PILLOW|BOLSTER|STOOL|CONSOLE|MATTRESS|BEDFRAME|DIVAN|DELIVERY|TRANSPORT|SERVICE|SVC)\b/i;
 
@@ -212,6 +224,7 @@ fabricTracking.post('/', async (c) => {
     price_sen: typeof body.priceSen === 'number' ? body.priceSen : 0,
     /* Migration 0167 — ACTIVE toggle; new fabrics default true. */
     is_active: typeof body.isActive === 'boolean' ? body.isActive : true,
+    ...fabricUseColumns(body),
   };
 
   const sb = c.get('supabase');
@@ -292,7 +305,7 @@ fabricTracking.post('/bulk-upsert', async (c) => {
     if (nonFabricCodeWord(code)) { errors.push({ index: i, reason: 'non_fabric_code' }); return; }
     const id = typeof r.id === 'string' && r.id.trim() ? r.id.trim() : code.toUpperCase().replace(/\s+/g, '_');
 
-    const row: Record<string, unknown> = { id, fabric_code: code };
+    const row: Record<string, unknown> = { id, fabric_code: code, ...fabricUseColumns(r) };
 
     for (const [k, col] of STRING_COLS) {
       if (k in r) {
@@ -416,7 +429,8 @@ fabricTracking.get('/', async (c) => {
       'sofa_price_tier, bedframe_price_tier, curtain_price_tier, price_sen, soh_sen, ' +
       'po_outstanding_sen, last_month_usage_sen, one_week_usage_sen, ' +
       'two_weeks_usage_sen, one_month_usage_sen, shortage_sen, ' +
-      'reorder_point_sen, supplier, supplier_code, lead_time_days, series, is_active',
+      'reorder_point_sen, supplier, supplier_code, lead_time_days, series, is_active, ' +
+      'is_for_sofa, is_for_bedframe, is_for_curtain',
     category,
     search,
   );
@@ -449,7 +463,8 @@ fabricTracking.get('/lite', async (c) => {
     supabase,
     c,
     'id, fabric_code, fabric_description, supplier_code, fabric_category, ' +
-      'price_tier, sofa_price_tier, bedframe_price_tier, curtain_price_tier, series, is_active',
+      'price_tier, sofa_price_tier, bedframe_price_tier, curtain_price_tier, series, is_active, ' +
+      'is_for_sofa, is_for_bedframe, is_for_curtain',
     category,
     search,
   );
