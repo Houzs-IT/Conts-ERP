@@ -20,7 +20,7 @@ import { pwpRules } from "./routes/pwp-rules";
 import { pwpCodes } from "./routes/pwp-codes";
 import { specialAddons } from "./routes/special-addons";
 import { fabricLibrary } from "./routes/fabric-library";
-import { mfgProducts, skuCreateBypass } from "./routes/mfg-products";
+import { mfgProducts, skuWriteBypass } from "./routes/mfg-products";
 import { renovationCatalogSettings } from "./routes/renovation-catalog-settings";
 import { renovationCommission } from "./routes/renovation-commission";
 import { productModels } from "./routes/product-models";
@@ -263,7 +263,7 @@ scm.use("/special-addons/*", scmAreaGuard("scm.procurement.products", { openRead
 scm.route("/special-addons", specialAddons);
 scm.use("/fabric-library/*", scmAreaGuard("scm.procurement.products", { openRead: true }));
 scm.route("/fabric-library", fabricLibrary);
-scm.use("/mfg-products/*", scmAreaGuard("scm.procurement.products", { openRead: true, writeBypass: skuCreateBypass }));
+scm.use("/mfg-products/*", scmAreaGuard("scm.procurement.products", { openRead: true, writeBypass: skuWriteBypass }));
 scm.route("/mfg-products", mfgProducts);
 scm.use("/renovation-catalog/*", scmAreaGuard("scm.procurement.products", { openRead: true }));
 scm.route("/renovation-catalog", renovationCatalogSettings);

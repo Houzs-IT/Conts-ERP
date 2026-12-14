@@ -253,6 +253,12 @@ export function canWriteScmConfig(c: HouzsUserSource): boolean {
   return userCanWriteScmConfig(c.get('houzsUser'));
 }
 
+export const SKU_EDIT_KEY = 'scm.products.edit_sku';
+
+export function canEditSku(c: HouzsUserSource): boolean {
+  return canWriteScmConfig(c) || hasHouzsPerm(c, SKU_EDIT_KEY);
+}
+
 /** Hono middleware — 403s when the caller lacks `perm`. Mirrors
  *  middleware/auth.ts::requirePermission but reads from `houzsUser`. */
 export function requireHouzsPerm(perm: string): MiddlewareHandler<{ Bindings: Env; Variables: Variables }> {

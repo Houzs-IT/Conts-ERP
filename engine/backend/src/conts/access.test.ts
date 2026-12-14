@@ -262,6 +262,13 @@ describe("Conts Sales order boxes", () => {
     expect(isFullEverywhere(parseContsAccess(all("full", { soPickSalesperson: "none", soSeeAllOrders: "none" }))!)).toBe(true);
   });
 
+  it("gives Edit SKUs only when it is ticked at edit or full", () => {
+    expect(keysFor({ scProcurement: "full" })).not.toContain("scm.products.edit_sku");
+    expect(keysFor({ scProcurement: "view", skuEdit: "view" })).not.toContain("scm.products.edit_sku");
+    expect(keysFor({ scProcurement: "view", skuEdit: "edit" })).toContain("scm.products.edit_sku");
+    expect(keysFor({ scProcurement: "view", skuEdit: "edit" })).not.toContain("scm.config.write");
+  });
+
   it("gives Create SKUs only when it is ticked at edit or full", () => {
     expect(keysFor({ scProcurement: "full" })).not.toContain("scm.products.create_sku");
     expect(keysFor({ scProcurement: "view", skuCreate: "view" })).not.toContain("scm.products.create_sku");
