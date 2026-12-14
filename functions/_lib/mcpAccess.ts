@@ -81,23 +81,29 @@ export function keyWords(k: string): string[] {
 const SECRET_WORDS = new Set([
   'password', 'passwords', 'passwd', 'passcode', 'passcodes', 'pwd', 'passphrase', 'secret', 'secrets', 'token',
   'totp', 'otp', 'sso', 'webhook', 'webhooks', 'apikey', 'privatekey', 'signingkey', 'sessionid', 'backupcode', 'backupcodes',
-  'pin', 'pins', 'pincode', 'doorcode', 'gatecode', 'lockcode', 'accesscode', 'wifipass', 'wifipassword',
+  'pin', 'pins', 'pincode', 'doorcode', 'gatecode', 'lockcode', 'accesscode', 'wifipass', 'wifipassword', 'pw',
+  'entrycode', 'keycode', 'wifikey', 'networkkey',
 ]);
+/** One word that is a credential by how it is built (re-review of #1714): accesstoken, clientsecret, passwordhash,
+ *  pinhash, doorpasscode, secretkey, apikey... but never the plural "tokens" (token counters) or "secretary". */
+const SECRET_WORD_SHAPE = /(?:token|secret|password|passcode|apikey)$|(?:pass|pw|pin|password|passcode)hash$|(?:secret|private|api|access|signing)key$|^(?:password|passcode)|^secret(?!ar)/;
 /** Two words in a row that make one: api key, private key, session id, backup code... */
 const SECRET_PAIRS: [Set<string>, Set<string>][] = [
   [new Set(['api', 'private', 'signing', 'secret', 'access', 'encryption']), new Set(['key', 'keys'])],
   [new Set(['session']), new Set(['id'])],
   [new Set(['backup', 'recovery']), new Set(['code', 'codes'])],
   // door, gate, mailbox, lockbox, smart-lock, keypad, alarm, Wi-Fi and access codes and PINs (security review, S1)
-  [new Set(['door', 'gate', 'lock', 'unlock', 'mailbox', 'lockbox', 'keybox', 'smartlock', 'keypad', 'alarm', 'wifi', 'access']),
+  [new Set(['door', 'gate', 'lock', 'unlock', 'mailbox', 'lockbox', 'keybox', 'smartlock', 'keypad', 'alarm', 'wifi', 'access', 'entry', 'key']),
     new Set(['code', 'codes', 'pin', 'pass', 'password'])],
+  [new Set(['wifi', 'network']), new Set(['key', 'keys'])],
+  [new Set(['pass', 'pw', 'pin', 'password', 'passcode']), new Set(['hash'])],
 ];
 
 /** Whether a field name is credential-shaped: by its words (keyWords), never by a substring. */
 export function isSecretKeyName(k: string): boolean {
   const w = keyWords(k);
   for (let i = 0; i < w.length; i++) {
-    if (SECRET_WORDS.has(w[i])) return true;
+    if (SECRET_WORDS.has(w[i]) || SECRET_WORD_SHAPE.test(w[i])) return true;
     if (i + 1 < w.length && SECRET_PAIRS.some(([a, b]) => a.has(w[i]) && b.has(w[i + 1]))) return true;
   }
   return false;
@@ -160,7 +166,8 @@ export const SIGNIN_LINK_KEY = { test: (k: string): boolean => isSignInLinkKey(k
 /** Query key words that make a link a credential on its own (token, otp, oob, invite, magic, reset, ticket and
  *  session ones, signatures, API and access keys, auth codes and tokens). */
 const SIGNIN_QUERY_WORDS = new Set(['token', 'tokens', 'otp', 'oob', 'oobcode', 'ticket', 'session', 'sessionid', 'invite', 'invitation',
-  'magic', 'reset', 'signature', 'sig', 'jwt', 'apikey', 'accesskey', 'authcode', 'authtoken', 'oauth', 'totp', 'nonce']);
+  'magic', 'reset', 'signature', 'sig', 'jwt', 'apikey', 'accesskey', 'authcode', 'authtoken', 'oauth', 'totp', 'nonce',
+  'secret', 'jsessionid', 'phpsessid', 'sessid', 'samlresponse', 'samlrequest', 'pin', 'idtoken', 'logintoken', 'usertoken']);
 const CODE_PARTNERS = new Set(['oob', 'auth', 'verify', 'verification', 'reset', 'otp', 'login', 'access']);
 /** Whether one query key is a credential: by its words, never a substring (assignee, keyword, author, barcode,
  *  designation and postcode are not). */
@@ -169,7 +176,9 @@ export function isSignInQueryKey(k: string): boolean {
   if (['t', 'tk', 'sid', 'code', 'key', 'auth', 'token'].includes(raw)) return true;
   const w = keyWords(k);
   if (!w.length) return false;
-  if (w.some(x => SIGNIN_QUERY_WORDS.has(x))) return true;
+  if (w.some(x => SIGNIN_QUERY_WORDS.has(x)) || SIGNIN_QUERY_WORDS.has(raw.replace(/[^a-z0-9]/g, ''))) return true;
+  // the same single-word shapes as a credential field: idtoken, clientsecret, passwordhash, apikey...
+  if (isSecretKeyName(k)) return true;
   // ..._key / ...Key: api_key, access_key, x-api-key; not keyword, keys of a list, or key_id
   if (w.length > 1 && w[w.length - 1] === 'key') return true;
   // a code only next to what makes it a sign-in code: oob_code, auth_code, verify_code, reset_code, otp_code, login_code
@@ -190,49 +199,64 @@ const URL_IN_TEXT = new RegExp(
   `|(?<![\\w/.])\\/[A-Za-z0-9._~/-]+\\?${LINK_CHARS}+`, 'gi');
 
 const NAMED_ENTITY: Record<string, string> = { sol: '/', colon: ':', quest: '?', equals: '=', amp: '&', num: '#', period: '.', percnt: '%' };
-const ESCAPE_AT = /\\\/|&#x([0-9a-f]{1,6});?|&#(\d{1,7});?|&(sol|colon|quest|equals|amp|num|period|percnt);/giy;
+
+/** The longest text a scrub reads (re-review of #1714, M1): a string or a text file over this is withheld whole, never
+ *  passed on unchecked. */
+export const MAX_SCRUB_CHARS = 5_000_000;
+export const TOO_LONG_WITHHELD = '(withheld: too long to check for links)';
+
+const ESCAPE_ANY = /\\\/|&#x([0-9a-f]{1,6});?|&#(\d{1,7});?|&(sol|colon|quest|equals|amp|num|period|percnt);/gi;
 
 /** One round of undoing the escapes a link hides behind (HTML entities for "/", ":", "?", "=", "&", "#", "." and "%",
- *  and JSON's "\/"), with where each output character came from in the input: [start, end) per character. */
-function unescapeRound(s: string): { text: string; from: [number, number][] } {
-  let text = '';
-  const from: [number, number][] = [];
-  for (let i = 0; i < s.length;) {
-    ESCAPE_AT.lastIndex = i;
-    const m = ESCAPE_AT.exec(s);
-    if (m) {
-      let ch: string | null = null;
-      if (m[0] === '\\/') ch = '/';
-      else if (m[1] !== undefined) { const c = parseInt(m[1], 16); ch = c < 0x110000 ? String.fromCodePoint(c) : null; }
-      else if (m[2] !== undefined) { const c = Number(m[2]); ch = c < 0x110000 ? String.fromCodePoint(c) : null; }
-      else if (m[3] !== undefined) ch = NAMED_ENTITY[m[3].toLowerCase()] ?? null;
-      if (ch !== null) {
-        for (const unit of ch) { text += unit; from.push([i, i + m[0].length]); }
-        i += m[0].length;
-        continue;
-      }
-    }
-    const cp = s.codePointAt(i)!;
-    const len = cp > 0xffff ? 2 : 1;
-    text += s.slice(i, i + len);
-    for (let j = 0; j < len; j++) from.push([i, i + len]);
-    i += len;
+ *  and JSON's "\/"). `src[k]`: where output unit k starts in the input (one Int32 per unit). Null when nothing changed. */
+function unescapeRound(s: string): { text: string; src: Int32Array } | null {
+  if (s.indexOf('\\') < 0 && s.indexOf('&') < 0) return null;
+  const parts: string[] = [];
+  const src = new Int32Array(s.length);
+  let n = 0, last = 0, changed = false;
+  const copy = (a: number, b: number) => { if (b <= a) return; parts.push(s.slice(a, b)); for (let i = a; i < b; i++) src[n++] = i; };
+  ESCAPE_ANY.lastIndex = 0;
+  for (let m = ESCAPE_ANY.exec(s); m; m = ESCAPE_ANY.exec(s)) {
+    let ch: string | null = null;
+    if (m[0] === '\\/') ch = '/';
+    else if (m[1] !== undefined) { const c = parseInt(m[1], 16); ch = c < 0x110000 ? String.fromCodePoint(c) : null; }
+    else if (m[2] !== undefined) { const c = Number(m[2]); ch = c < 0x110000 ? String.fromCodePoint(c) : null; }
+    else if (m[3] !== undefined) ch = NAMED_ENTITY[m[3].toLowerCase()] ?? null;
+    if (ch === null) continue;
+    copy(last, m.index);
+    parts.push(ch);
+    for (let j = 0; j < ch.length; j++) src[n++] = m.index;
+    last = m.index + m[0].length;
+    changed = true;
   }
-  return { text, from };
+  if (!changed) return null;
+  copy(last, s.length);
+  return { text: parts.join(''), src: src.subarray(0, n) };
 }
 
-/** Up to three rounds of unescapeRound (&amp;#x2F; is "/"), with each output character's span in the ORIGINAL text. */
-function unescapeMapped(s: string): { text: string; from: [number, number][] } {
-  const identity: [number, number][] = [];
-  for (let i = 0; i < s.length; i++) identity.push([i, i + 1]);
-  let cur = { text: s, from: identity };
+/** Up to three rounds of unescapeRound (&amp;#x2F; is "/"). `src` maps each output unit to where it starts in the
+ *  ORIGINAL text; null when the text had nothing to undo (the identity: no per-character memory at all). */
+function unescapeMapped(s: string): { text: string; src: Int32Array | null } {
+  let text = s;
+  let src: Int32Array | null = null;
   for (let r = 0; r < 3; r++) {
-    const next = unescapeRound(cur.text);
-    if (next.text === cur.text) break;
-    const prev = cur.from;
-    cur = { text: next.text, from: next.from.map(([a, b]) => [prev[a][0], prev[b - 1][1]] as [number, number]) };
+    const next = unescapeRound(text);
+    if (!next) break;
+    if (src) { const prev = src; for (let k = 0; k < next.src.length; k++) next.src[k] = prev[next.src[k]]; }
+    text = next.text;
+    src = next.src;
   }
-  return cur;
+  return { text, src };
+}
+
+/** The original span [a, b) of output units [start, end) of unescapeMapped. */
+function originalSpan(src: Int32Array | null, total: number, start: number, end: number): [number, number] {
+  if (!src) return [start, end];
+  const a = src[start];
+  const lastSrc = src[end - 1];
+  let b = total;
+  for (let k = end; k < src.length; k++) if (src[k] !== lastSrc) { b = src[k]; break; }
+  return [a, b];
 }
 
 /** Text with the escapes a link hides behind undone (for matching only). */
@@ -278,10 +302,19 @@ export function isSignInLink(link: string, depth = 0): boolean {
     }
   }
   if (u.hash && queryKeys(u.hash).some(isSignInQueryKey)) return true;
-  // A page's path names a sign-in step; an API address (/api/owners/:id/invite) does not sign anyone in by itself,
-  // its query does (checked above).
-  for (const path of decodeRounds(u.pathname)) if (!/^\/api\//i.test(path) && SIGNIN_PATH.test(path)) return true;
+  // A page's path names a sign-in step; an API address of OUR app (/api/owners/:id/invite, relative or on a Conts
+  // host) does not sign anyone in by itself, its query does (checked above). Any other host's /api/ is judged too.
+  // ;name=value path parameters (/app;jsessionid=...) are keys too.
+  if (u.pathname.includes(';') && decodeRounds(u.pathname).some(p => queryKeys(p).some(isSignInQueryKey))) return true;
+  const own = !/^https?:\/\//i.test(raw) && raw.startsWith('/') ? true : isOwnHost(u.hostname);
+  for (const path of decodeRounds(u.pathname)) if (!(own && /^\/api\//i.test(path)) && SIGNIN_PATH.test(path)) return true;
   return false;
+}
+
+/** The Conts app's own hosts: an /api/ address there is not judged by its path words (re-review of #1714, S3). */
+export function isOwnHost(host: string): boolean {
+  const h = String(host ?? '').toLowerCase().replace(/\.$/, '');
+  return h === 'x' || h === 'theconts.com' || h.endsWith('.theconts.com') || /^theconts[a-z0-9-]*\.pages\.dev$/.test(h) || /\.theconts[a-z0-9-]*\.pages\.dev$/.test(h);
 }
 
 /** A link without its password query keys (PASSCODE_QUERY), or the link itself when it has none. */
@@ -297,7 +330,9 @@ function withoutPasscode(link: string): string {
 
 /** Hosts of video meetings: text that names one loses a "Passcode: 123456" / "Password: ..." / "PIN: ..." beside it. */
 const MEETING_HOST = /\b(zoom\.us|zoom\.com|zoomgov\.com|teams\.microsoft\.com|teams\.live\.com|webex\.com|meet\.google\.com|gotomeet(ing)?\.com|whereby\.com|bluejeans\.com|meet\.jit\.si|chime\.aws|lark(suite)?\.com|larkoffice\.com|feishu\.cn|tencentmeeting\.com|voovmeeting\.com)\b/i;
-const MEETING_SECRET = /\b((?:meeting\s+)?(?:passcode|password|pass\s*code|pwd|pin|access\s+code))(\s*[:=：]\s*)([^\s,;<>"']{1,64})/gi;
+/** A passcode, password or PIN written out: "Passcode: 998877", "Passcode 998877", "PIN 1234", "密码: 7788", or the
+ *  value on the next line. The value must look like a code (it has a digit), never a plain word. */
+const MEETING_SECRET = /(?<![A-Za-z])((?:meeting\s+)?(?:passcode|password|pass\s*code|pwd|pin|access\s+code)|会议密码|會議密碼|入会密码|密码|密碼)(?![A-Za-z])([ \t]*(?:[:=：][ \t]*)?(?:\r?\n[ \t]*)?)((?=[^\s,;<>"'，。；]*\d)[^\s,;<>"'，。；]{3,32})/gi;
 export const CODE_WITHHELD = '(withheld)';
 
 /** One text with every sign-in link replaced by LINK_WITHHELD and every link's password keys taken out, and, in text
@@ -305,7 +340,8 @@ export const CODE_WITHHELD = '(withheld)';
  *  are undone only to find links: what is replaced is the original span, so the rest of the text keeps its encoding
  *  (an HTML file's &lt;script&gt; stays text). */
 export function withholdLinksInText(s: string, depth = 0): { text: string; hit: boolean } {
-  const { text: plain, from } = unescapeMapped(s);
+  if (s.length > MAX_SCRUB_CHARS) return { text: TOO_LONG_WITHHELD, hit: true };
+  const { text: plain, src } = unescapeMapped(s);
   const edits: { a: number; b: number; with: string }[] = [];
   for (const m of plain.matchAll(URL_IN_TEXT)) {
     const whole = m[0];
@@ -319,10 +355,17 @@ export function withholdLinksInText(s: string, depth = 0): { text: string; hit: 
     if (replacement === null) continue;
     const start = m.index!;
     const end = start + link.length;
-    edits.push({ a: from[start][0], b: from[end - 1][1], with: replacement });
+    const [a, b] = originalSpan(src, s.length, start, end);
+    edits.push({ a, b, with: replacement });
   }
   let out = s;
-  for (const e of edits.sort((x, y) => y.a - x.a)) out = out.slice(0, e.a) + e.with + out.slice(e.b);
+  if (edits.length) {
+    const pieces: string[] = [];
+    let at = 0;
+    for (const e of edits.sort((x, y) => x.a - y.a)) { if (e.a < at) continue; pieces.push(s.slice(at, e.a), e.with); at = e.b; }
+    pieces.push(s.slice(at));
+    out = pieces.join('');
+  }
   let hit = edits.length > 0;
   if (MEETING_HOST.test(plain)) {
     const next = out.replace(MEETING_SECRET, (_m, label: string, sep: string) => `${label}${sep}${CODE_WITHHELD}`);
@@ -338,6 +381,7 @@ export function withholdSignInLinks(v: unknown): { value: unknown; withheld: Set
   const walk = (x: unknown, depth: number): unknown => {
     if (depth > 40) return null;
     if (typeof x === 'string') {
+      if (x.length > MAX_SCRUB_CHARS) { withheld.add('text'); return TOO_LONG_WITHHELD; }
       if (!/[/&\\]|www\./i.test(x)) return x;
       const r = withholdLinksInText(x);
       if (r.hit) withheld.add('text');
@@ -365,6 +409,7 @@ export function scrubValue(v: unknown): unknown {
 /** Both scrubs on one tool text (security review, 14 Dec 2026): whole JSON, notes lines before JSON (erp_get), or
  *  plain text (errors, "The ERP says ...", Mail Center's answers), whichever it is. */
 export function scrubText(t: string): string {
+  if (t.length > MAX_SCRUB_CHARS) return TOO_LONG_WITHHELD;
   const trimmed = t.trim();
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
     try { return JSON.stringify(scrubValue(JSON.parse(trimmed))); } catch { /* not JSON: scanned as text below */ }

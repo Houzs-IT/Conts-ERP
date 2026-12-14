@@ -27,7 +27,7 @@ import { confirmWrite, proposeWrite, runMailReply, type WriteDeps } from './mcpW
 import { OUTSIDE_APPROVAL_NOTE, approvalReplyText, dailyLimitRefusal, payloadTextRefusal, switchRefusal } from './mcpCatalog';
 import { CHANGE_TOOL_NAMES, confirmChange, runChangeTool, type ChangeDeps, type ChangeOutcome } from './mcpChange';
 import { BAD_PART, filePart, partArg, safeName, type FileItem } from './mcpFileParts';
-import { scrubTextFile } from './mcpGetDocument';
+import { TEXT_TOO_LARGE, scrubTextFile } from './mcpGetDocument';
 
 /** A tool's content: text, or a file itself (mcpFileParts.ts): an image item, or a resource with its bytes as a blob. */
 export type ToolContent = { type: 'text'; text: string } | FileItem;
@@ -505,7 +505,9 @@ async function printPage(c: ToolCtx, path: string, fileName: string, what: strin
   const pdf = (res.headers.get('content-type') ?? '').startsWith('application/pdf');
   const raw = new Uint8Array(await res.arrayBuffer());
   // A print-ready HTML page is text: scrubbed like get_file's text files (security review, 14 Dec 2026).
-  return { ok: true, bytes: pdf ? raw : scrubTextFile(raw, 'text/html', 'page.html'), fileName: `${safeName(fileName)}.${pdf ? 'pdf' : 'html'}`, mimeType: pdf ? 'application/pdf' : 'text/html' };
+  const bytes = pdf ? raw : scrubTextFile(raw, 'text/html', 'page.html');
+  if (!bytes) return { ok: false, status: 413, message: TEXT_TOO_LARGE, note: 'text too large' };
+  return { ok: true, bytes, fileName: `${safeName(fileName)}.${pdf ? 'pdf' : 'html'}`, mimeType: pdf ? 'application/pdf' : 'text/html' };
 }
 
 /** An owner statement as the Owners page's PDF, made on the server after the person's own read of its report

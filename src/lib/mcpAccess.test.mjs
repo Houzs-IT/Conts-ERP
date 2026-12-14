@@ -372,3 +372,69 @@ test('meeting text: a passcode, password or PIN written beside a meeting link is
   // Without a meeting host nothing like it is touched.
   assert.equal(withholdLinksInText('PIN: 4321 for the printer').text, 'PIN: 4321 for the printer');
 });
+
+/* ---------- re-review of #1714 @3c50c464 ---------- */
+
+const { MAX_SCRUB_CHARS, TOO_LONG_WITHHELD, isOwnHost } = await import('../../functions/_lib/mcpAccess.ts');
+
+test('M1: 5 MB of text, with and without entities, scrubs under a 96 MB heap', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const lib = new URL('../../functions/_lib/', import.meta.url).href;
+  const code = `
+    import { register } from 'node:module';
+    register('data:text/javascript,' + encodeURIComponent(\`export async function resolve(s, c, next) {
+      try { return await next(s, c); } catch (e) { if (s.startsWith('.') && !/\\\\.[a-z]+$/.test(s)) return next(s + '.ts', c); throw e; }
+    }\`));
+    const A = await import('${lib}mcpAccess.ts');
+    const G = await import('${lib}mcpGetDocument.ts');
+    const unit = 'Line of text with a link https://os.theconts.com/finance/statements/1 and more words here. ';
+    const plain = unit.repeat(Math.floor(5_000_000 / unit.length));
+    const ent = ('a &amp; b &lt;x&gt; c &#x2F; d \\\\/ e ' + unit).repeat(Math.floor(5_000_000 / (unit.length + 34)));
+    const link = ' https:&#x2F;&#x2F;x.com&#x2F;reset-password?token=abc ';
+    const r1 = A.withholdLinksInText(plain); if (r1.hit) throw new Error('plain hit');
+    const r2 = A.withholdLinksInText(ent.slice(0, 4_900_000) + link); if (!r2.text.includes('(link withheld)') || !r2.text.includes('&lt;x&gt;')) throw new Error('entity text');
+    const f = G.scrubTextFile(new TextEncoder().encode(ent.slice(0, 4_900_000) + link), 'text/html', 'a.html'); if (!f) throw new Error('file refused');
+    console.log('ok', Math.round(process.memoryUsage().heapUsed / 1e6));
+  `;
+  const out = execFileSync(process.execPath, ['--experimental-strip-types', '--no-warnings', '--max-old-space-size=96', '--input-type=module', '-e', code], { encoding: 'utf8', timeout: 120_000 });
+  assert.match(out, /^ok \d+/m);
+});
+
+test('M1: over the cap a string is withheld whole, never passed on unchecked', () => {
+  const big = 'x'.repeat(MAX_SCRUB_CHARS + 1);
+  assert.equal(withholdLinksInText(big).text, TOO_LONG_WITHHELD);
+  assert.equal(scrubText(big), TOO_LONG_WITHHELD);
+  assert.deepEqual(scrubValue({ note: big, id: 1 }), { note: TOO_LONG_WITHHELD, id: 1 });
+});
+
+test('S1: one-word credential names are caught by their shape; counters and look-alikes stay', () => {
+  for (const k of ['accesstoken', 'refreshtoken', 'secretkey', 'clientsecret', 'passwordhash', 'pinhash', 'mainDoorpasscode', 'ACCESSTOKEN', 'passHash', 'pwHash', 'pw',
+    'idtoken', 'apikey', 'privatekey', 'secretvalue', 'passwordReset', 'entryCode', 'keyCode', 'wifiKey', 'networkKey', 'entry_code', 'wifi_key'])
+    assert.equal(isSecretKeyName(k), true, k);
+  for (const k of ['tokens', 'input_tokens', 'maxtokens', 'secretary', 'secretaryName', 'hash', 'fileHash', 'keyboard', 'monkey', 'keys', 'keyId', 'networkName', 'entryDate', 'nightsSold'])
+    assert.equal(isSecretKeyName(k), false, k);
+});
+
+test('S2: more credential query keys, the same single-word shapes, and ;name= path parameters', () => {
+  for (const k of ['secret', 'client_secret', 'jsessionid', 'JSESSIONID', 'phpsessid', 'PHPSESSID', 'SAMLResponse', 'samlresponse', 'pin', 'idtoken', 'id_token', 'logintoken', 'usertoken', 'accesstoken', 'clientsecret'])
+    assert.equal(isSignInQueryKey(k), true, k);
+  assert.equal(withholdLinksInText('https://app.example.com/home;jsessionid=ABC123').text, LINK_WITHHELD);
+  assert.equal(withholdLinksInText('https://app.example.com/a;x=1/b?y=2').text, 'https://app.example.com/a;x=1/b?y=2');
+});
+
+test("S3: /api/ is exempt from sign-in path words only on relative links and The Conts' own hosts", () => {
+  for (const h of ['os.theconts.com', 'erp.theconts.com', 'owner.theconts.com', 'theconts.com', 'theconts-scm.pages.dev', 'abc123.theconts-os.pages.dev']) assert.equal(isOwnHost(h), true, h);
+  for (const h of ['evil.com', 'theconts.com.evil.com', 'nottheconts.com', 'evil.pages.dev']) assert.equal(isOwnHost(h), false, h);
+  assert.equal(withholdLinksInText('/api/owners/1/invite?x=1').text, '/api/owners/1/invite?x=1');
+  assert.equal(withholdLinksInText('https://os.theconts.com/api/owners/1/invite').text, 'https://os.theconts.com/api/owners/1/invite');
+  assert.equal(withholdLinksInText('https://evil.com/api/invite/abc').text, LINK_WITHHELD);
+  assert.equal(withholdLinksInText('https://auth.example.com/api/v1/reset-password/abc').text, LINK_WITHHELD);
+});
+
+test('meeting text: passcodes without a colon, on the next line, PIN and 密码, only beside a meeting host, only code-like values', () => {
+  const t = 'Zoom: https://zoom.us/j/1\nPasscode 998877\nPassword:\n  ab12cd\nPIN 1234\n密码: 7788\n会议密码：5566\nPassword: required';
+  const out = withholdLinksInText(t).text;
+  for (const v of ['998877', 'ab12cd', '1234', '7788', '5566']) assert.ok(!out.includes(v), `${v}: ${out}`);
+  assert.ok(out.includes('Password: required'), out);
+  assert.equal(withholdLinksInText('Passcode 998877 for the gym').text, 'Passcode 998877 for the gym');
+});

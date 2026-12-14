@@ -315,3 +315,33 @@ test('re-review of #1714: UTF-16 text (by its byte order mark) is scrubbed and s
     assert.equal(text, 'See (link withheld) ok');
   }
 });
+
+test('re-review @3c50c464: text parts by file name, every message of an mbox, UTF-16 without a byte order mark, and the size cap', () => {
+  const link = 'https://os.theconts.com/reset-password?token=abc';
+  // a text attachment sent as application/octet-stream, picked by its file name
+  const eml = ['Content-Type: multipart/mixed; boundary=B', '', '--B', 'Content-Type: application/octet-stream; name="notes.txt"',
+    'Content-Disposition: attachment; filename="notes.txt"', 'Content-Transfer-Encoding: base64', '', btoa(`see ${link}`), '--B--', ''].join('\r\n');
+  const e = new TextDecoder().decode(G.scrubTextFile(new TextEncoder().encode(eml), 'message/rfc822', 'a.eml'));
+  assert.ok(!e.includes('token=abc') && e.includes('(link withheld)'), e);
+  // mbox: two messages, the second base64
+  const mbox = ['From a@x Mon Dec 14 10:00:00 2026', 'Subject: one', '', `plain ${link}`, '',
+    'From b@x Mon Dec 14 11:00:00 2026', 'Subject: two', 'Content-Type: text/plain', 'Content-Transfer-Encoding: base64', '', btoa(`second https://x.com/invite/zz`), ''].join('\n');
+  const m = new TextDecoder().decode(G.scrubTextFile(new TextEncoder().encode(mbox), 'application/octet-stream', 'box.mbox'));
+  assert.ok(!m.includes('token=abc') && !m.includes('x.com/invite'), m);
+  assert.equal((m.match(/\(link withheld\)/g) ?? []).length, 2, m);
+  assert.ok(m.includes('From b@x Mon Dec 14 11:00:00 2026'));
+  // UTF-16 with no byte order mark, found by its NULs
+  for (const le of [true, false]) {
+    const t = `See ${link} ok`;
+    const b = new Uint8Array(t.length * 2);
+    for (let i = 0; i < t.length; i++) { b[i * 2 + (le ? 0 : 1)] = t.charCodeAt(i); }
+    assert.deepEqual(G.utf16(b), { enc: le ? 'utf-16le' : 'utf-16be', bom: false });
+    const out = G.scrubTextFile(b, 'text/plain', 'a.txt');
+    assert.equal(new TextDecoder(le ? 'utf-16le' : 'utf-16be').decode(out), 'See (link withheld) ok');
+  }
+  assert.equal(G.utf16(new TextEncoder().encode('plain ascii text')), null);
+  // over the cap: refused (null), never passed on unchecked
+  const huge = new Uint8Array(5_000_001).fill(0x61);
+  assert.equal(G.scrubTextFile(huge, 'text/plain', 'big.txt'), null);
+  assert.equal(G.scrubTextFile(huge, 'application/pdf', 'big.pdf'), huge);
+});

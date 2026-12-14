@@ -19,7 +19,7 @@
  */
 import { FETCH_SPECS, findById, parseFetchId } from './mcpQuick';
 import { filePart, safeName, type FileItem } from './mcpFileParts';
-import { scrubText } from './mcpAccess';
+import { MAX_SCRUB_CHARS, scrubText } from './mcpAccess';
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? v as Obj : {});
@@ -453,28 +453,64 @@ export function isTextFile(mime: string, name: string): boolean {
   return TEXT_MIME.test(mime.split(';')[0].trim()) || TEXT_EXT.test(name.trim());
 }
 
-const utf16 = (b: Uint8Array): 'utf-16le' | 'utf-16be' | null =>
-  b.length >= 2 && b[0] === 0xff && b[1] === 0xfe ? 'utf-16le' : b.length >= 2 && b[0] === 0xfe && b[1] === 0xff ? 'utf-16be' : null;
+type Wide = { enc: 'utf-16le' | 'utf-16be'; bom: boolean };
+/** UTF-16 by its byte order mark, or without one by the NUL pattern of mostly-ASCII text (every other byte 0). */
+export function utf16(b: Uint8Array): Wide | null {
+  if (b.length >= 2 && b[0] === 0xff && b[1] === 0xfe) return { enc: 'utf-16le', bom: true };
+  if (b.length >= 2 && b[0] === 0xfe && b[1] === 0xff) return { enc: 'utf-16be', bom: true };
+  const n = Math.min(b.length, 512) & ~1;
+  if (n < 4) return null;
+  let evenNul = 0, oddNul = 0;
+  for (let i = 0; i < n; i += 2) { if (b[i] === 0) evenNul++; if (b[i + 1] === 0) oddNul++; }
+  const pairs = n / 2;
+  if (oddNul >= pairs * 0.6 && evenNul <= pairs * 0.1) return { enc: 'utf-16le', bom: false };
+  if (evenNul >= pairs * 0.6 && oddNul <= pairs * 0.1) return { enc: 'utf-16be', bom: false };
+  return null;
+}
 
-function encodeUtf16(text: string, enc: 'utf-16le' | 'utf-16be'): Uint8Array {
-  const out = new Uint8Array(2 + text.length * 2);
-  out[0] = enc === 'utf-16le' ? 0xff : 0xfe; out[1] = enc === 'utf-16le' ? 0xfe : 0xff;
+function encodeUtf16(text: string, w: Wide): Uint8Array {
+  const head = w.bom ? 2 : 0;
+  const out = new Uint8Array(head + text.length * 2);
+  const le = w.enc === 'utf-16le';
+  if (w.bom) { out[0] = le ? 0xff : 0xfe; out[1] = le ? 0xfe : 0xff; }
   for (let i = 0; i < text.length; i++) {
     const c = text.charCodeAt(i);
-    out[2 + i * 2] = enc === 'utf-16le' ? c & 0xff : c >> 8;
-    out[3 + i * 2] = enc === 'utf-16le' ? c >> 8 : c & 0xff;
+    out[head + i * 2] = le ? c & 0xff : c >> 8;
+    out[head + 1 + i * 2] = le ? c >> 8 : c & 0xff;
   }
   return out;
 }
 
-export function scrubTextFile(bytes: Uint8Array, mime: string, name: string): Uint8Array {
+/** What get_file and get_pdf answer for a text file over MAX_SCRUB_CHARS: it is never sent unchecked. */
+export const TEXT_TOO_LARGE = 'This text file is too large to check for links, so it is not sent here; open it in The Conts.';
+
+/** The file scrubbed, or null when it is a text file too large to check (TEXT_TOO_LARGE): never sent unchecked. */
+export function scrubTextFile(bytes: Uint8Array, mime: string, name: string): Uint8Array | null {
   if (!isTextFile(mime, name)) return bytes;
+  // UTF-8 is at most 4 bytes and UTF-16 2 bytes a character; checked again on the decoded text.
+  if (bytes.length > MAX_SCRUB_CHARS * 4) return null;
   const wide = utf16(bytes);
-  const text = new TextDecoder(wide ?? 'utf-8', { fatal: false, ignoreBOM: !wide }).decode(bytes);
-  const isMime = /^message\/rfc822/i.test(mime) || /\.(eml|mbox)$/i.test(name.trim()) || /^content-transfer-encoding:\s*(base64|quoted-printable)/im.test(text);
-  const clean = scrubText(isMime ? scrubMime(text) : text);
+  const text = new TextDecoder(wide?.enc ?? 'utf-8', { fatal: false, ignoreBOM: !wide?.bom }).decode(bytes);
+  if (text.length > MAX_SCRUB_CHARS) return null;
+  const mbox = /\.mbox$/i.test(name.trim()) || /^application\/mbox/i.test(mime) || /^From \S+.*\r?\n[\w-]+:/.test(text.slice(0, 2000));
+  const isMime = mbox || /^message\/rfc822/i.test(mime) || /\.eml$/i.test(name.trim()) || /^content-transfer-encoding:\s*(base64|quoted-printable)/im.test(text);
+  const decoded = mbox ? scrubMbox(text) : isMime ? scrubMime(text) : text;
+  const clean = scrubText(decoded);
   if (clean === text) return bytes;
   return wide ? encodeUtf16(clean, wide) : new TextEncoder().encode(clean);
+}
+
+/** An mbox: every message (each starts on a line "From ...") through scrubMime. */
+export function scrubMbox(text: string): string {
+  const starts = [...text.matchAll(/^From [^\r\n]*\r?\n/gm)].map(m => m.index!);
+  if (!starts.length) return scrubMime(text);
+  const out: string[] = [text.slice(0, starts[0])];
+  starts.forEach((at, i) => {
+    const msg = text.slice(at, starts[i + 1] ?? text.length);
+    const line = /^From [^\r\n]*\r?\n/.exec(msg)![0];
+    out.push(line + scrubMime(msg.slice(line.length)));
+  });
+  return out.join('');
 }
 
 /* ---------- MIME (emails) ---------- */
@@ -535,7 +571,10 @@ export function scrubMime(entity: string, depth = 0): string {
     }).join(delim);
   }
   if (/^message\/rfc822/i.test(ctype) && cte !== 'base64' && cte !== 'quoted-printable') return head + sep + scrubMime(body, depth + 1);
-  const isText = !ctype || /^(text\/|message\/)/i.test(ctype);
+  // A text part by its type, or by its file name (Content-Disposition filename=, Content-Type name=): notes.txt sent
+  // as application/octet-stream is still text.
+  const fileName = param(header(head, 'content-disposition'), 'filename') || param(ctype, 'name');
+  const isText = !ctype || /^(text\/|message\/)/i.test(ctype) || (!!fileName && TEXT_EXT.test(fileName));
   if (!isText || (cte !== 'base64' && cte !== 'quoted-printable')) return entity;
   const bytes = cte === 'base64' ? decodeBase64(body) : decodeQuotedPrintable(body);
   if (!bytes) return entity;
@@ -569,8 +608,10 @@ export async function runGetFile(deps: GetDocumentDeps, rawId: string, part = 1)
   if (got.status !== 200) return fail(`The file could not be read (HTTP ${got.status}). Open it on the ERP page: ${opened.page}`, got.status, `file ${got.status}`);
   const served = (got.contentType.split(';')[0] || '').trim().toLowerCase();
   const mime = (served && served !== 'application/octet-stream' ? served : ref.mimeType?.toLowerCase()) || 'application/octet-stream';
+  const scrubbed = scrubTextFile(got.body, mime, ref.name);
+  if (!scrubbed) return fail(`${TEXT_TOO_LARGE} (${opened.page})`, 413, 'text too large');
   const fp = await filePart({
-    bytes: scrubTextFile(got.body, mime, ref.name), fileName: ref.name, mimeType: mime, uriKind: parsed.kind, uriId: parsed.key.split('/')[1], part,
+    bytes: scrubbed, fileName: ref.name, mimeType: mime, uriKind: parsed.kind, uriId: parsed.key.split('/')[1], part,
     callFor: k => `get_file {id: ${JSON.stringify(fileId)}, part: ${k}}`,
   });
   if (!fp.ok) return fail(fp.message, fp.status, 'file part');
