@@ -39,6 +39,7 @@ import type { RenoActor } from './renovation-quotation';
 import { BP_SCALE, instalmentBillRange, instalmentPreview, nextInstalmentAmount } from '../shared/renovation-money';
 import { fmtSen } from '../shared/format';
 import { renderRenoDescription } from './reno-invoice-description';
+import { DEFAULT_RENO_DESCRIPTION_CONTS, isContsBranding } from '../../acc/einvoice-settings';
 import { MAX_DESCRIPTION } from '../../acc/einvoice-build';
 import { allocatePaidBeforeGoLive } from '../../acc/reno-paid-before-golive';
 
@@ -420,12 +421,17 @@ export async function billInstalment(
   }
   const invoiceDate = body.invoiceDate || todayKl();
   /* The one line the invoice (and its e-invoice) carries, from finance's template (acc/einvoice-settings.ts). */
-  const [tpl] = await db.q<{ reno_invoice_description: string | null }>(
-    'select reno_invoice_description from scm.acc_company_settings where company_id = $1', [actor.companyId]);
+  /* A The Conts-branded invoice has its own wording (finance, 14 Dec 2026); Dream Crafter's keeps the main one. */
+  const tplRows = await db.q<{ reno_invoice_description: string | null; reno_invoice_description_conts: string | null }>(
+    'select reno_invoice_description, reno_invoice_description_conts from scm.acc_company_settings where company_id = $1', [actor.companyId]);
+  const tpl = tplRows.length > 0 ? tplRows[0] : null;
+  const template = isContsBranding(head.branding)
+    ? (tpl?.reno_invoice_description_conts ?? DEFAULT_RENO_DESCRIPTION_CONTS)
+    : (tpl?.reno_invoice_description ?? null);
   /* A raised amount prints the share of the contract it is, e.g. 20% where the schedule said 15%. */
   const scheduled = nextInstalmentAmount({ instalments: view.instalments.map((i) => ({ seq: i.seq, pctBp: i.pctBp })), seq: inst.seq, revisedContractSen: view.revisedContractSen, billedSen: billedBefore }).amountSen;
   const pctBp = n.amountSen !== scheduled && view.revisedContractSen > 0 ? Math.round((n.amountSen * BP_SCALE) / view.revisedContractSen) : inst.pctBp;
-  const label = renderRenoDescription(tpl?.reno_invoice_description ?? null, { seq: inst.seq, pctBp, label: inst.label, soDocNo });
+  const label = renderRenoDescription(template, { seq: inst.seq, pctBp, label: inst.label, soDocNo });
   const creditLabel = `Credit: ${label}`.length > MAX_DESCRIPTION ? `Credit: ${label}`.slice(0, MAX_DESCRIPTION - 1) + '…' : `Credit: ${label}`;
   let result: BillResult;
   if (n.amountSen > 0) {
