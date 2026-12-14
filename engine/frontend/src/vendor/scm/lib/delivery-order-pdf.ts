@@ -56,6 +56,7 @@ import {
   type PdfPhotoImage,
 } from './pdf-item-photos';
 import { isAttachmentKey, loadDocPdfPhotos } from './pdf-doc-photos';
+import { ROW_PHOTO_PX, loadRowSkuPhotos, rowSkuPhotoHooks } from './pdf-row-sku-photos';
 import { fetchDoItemPhotoBlob } from './sales-order-queries';
 import { renoDetailRows, renoLineNote, type RenoDocInfo } from './renovation-doc-print';
 /* Conts prints no "The Conts ERP · date" footer (owner, 17 Nov 2026). */
@@ -520,6 +521,10 @@ export async function renderDeliveryOrderInto(
         blobToSquarePdfImage,
       )
     : new Map<string, PdfPhotoImage>();
+  const rowSkuPhotos = await loadRowSkuPhotos(
+    items.map((it) => it.item_code),
+    (blob) => blobToSquarePdfImage(blob, ROW_PHOTO_PX),
+  );
 
   const ruleY = drawDoHeader(doc, header, {
     docTitle: opts?.docTitle ?? 'DELIVERY ORDER',
@@ -640,6 +645,7 @@ export async function renderDeliveryOrderInto(
     },
     columnStyles: columnStylesShown,
     margin: { left: M, right: M, bottom: PAGE_H - FOOTER_RULE_Y + 6 },
+    ...rowSkuPhotoHooks(doc, shiftKey(2), (rowIndex) => rowSkuPhotos.get((items[rowIndex]?.item_code ?? '').trim())),
     /* The header row: bold upper-cased labels over a heavy rule. autoTable
        cannot upper-case a cell, so each head cell paints its own text and
        cancels autoTable's; the rule is drawn once, from the first cell. */

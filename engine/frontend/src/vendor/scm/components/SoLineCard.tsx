@@ -44,6 +44,7 @@ import {
   useSpecialAddons,
   useModelAllowedOptionsByCode,
   useSkuCategoryByCode,
+  useSkuPhotoThumbByCode,
   type MfgProductRow,
   type SpecialAddonRow,
 } from '../lib/mfg-products-queries';
@@ -64,6 +65,7 @@ import { sortByNumeric } from '../lib/sort-options';
 import { posRemarkSpecialOf } from '../lib/pos-remark-special';
 import { seedFollowerVariants } from '../lib/so-variant-cascade';
 import { useAnchoredPanel, anchoredPanelStyle } from '../../../lib/anchoredPanel';
+import { resolveApiAssetUrl } from '../../../components/scm-v2/PhotoGallery';
 import { useNotify } from './NotifyDialog';
 import { SpecialOrders } from './SpecialOrders';
 import styles from './SoLineCard.module.css';
@@ -416,6 +418,7 @@ const SoLineCardInner = ({
      the persisted itemGroup. This makes an already-malformed draft show the
      right configurator the moment it's opened — not only future lines. */
   const skuCategoryQ = useSkuCategoryByCode(draft.itemCode || undefined);
+  const skuPhotoThumbUrl = useSkuPhotoThumbByCode(draft.itemCode || undefined).data ?? null;
   const resolvedCategory = String((picked ? variantCategoryOf(picked.category, picked.sub_category) : '') || (skuCategoryQ.data ?? '')).toLowerCase();
   const category = resolvedCategory || draft.itemGroup.toLowerCase();
 
@@ -1017,11 +1020,23 @@ const SoLineCardInner = ({
                   list it was chosen from. The code still BINDS — draft.itemCode
                   is untouched and still travels to the payload; the button's own
                   gate compares `search` against `description`, not the code. */}
-              <div className={styles.pickerInputCol}>
-                <span className={styles.pickerCode}>
-                  {lineIdentity({ code: draft.itemCode, description: draft.description }).primary}
-                </span>
-              </div>
+              <span className={styles.pickedRow}>
+                {skuPhotoThumbUrl && (
+                  <img
+                    className={styles.skuThumb}
+                    src={resolveApiAssetUrl(skuPhotoThumbUrl)}
+                    alt=""
+                    width={32}
+                    height={32}
+                    loading="lazy"
+                  />
+                )}
+                <div className={styles.pickerInputCol}>
+                  <span className={styles.pickerCode}>
+                    {lineIdentity({ code: draft.itemCode, description: draft.description }).primary}
+                  </span>
+                </div>
+              </span>
             </button>
           ) : (
             <>

@@ -455,13 +455,15 @@ export function useUpdateMfgProductStatus() {
 type ModelByCodeResult = {
   allowedOptions: ModelAllowedOptions | null;
   category: MfgCategory | null;
+  photoThumbUrl: string | null;
 };
 
-type RawByCode = { allowedOptions?: ModelAllowedOptions | null; category?: string | null };
+type RawByCode = { allowedOptions?: ModelAllowedOptions | null; category?: string | null; photoThumbUrl?: string | null };
 
 const normaliseByCode = (res: RawByCode): ModelByCodeResult => ({
   allowedOptions: res.allowedOptions ?? null,
   category: res.category ? (res.category.toUpperCase() as MfgCategory) : null,
+  photoThumbUrl: res.photoThumbUrl ?? null,
 });
 
 /* ── by-code request coalescer ───────────────────────────────────────────────
@@ -539,12 +541,17 @@ function loadModelByCode(code: string): Promise<ModelByCodeResult> {
   });
 }
 
+export async function loadSkuPhotoThumbUrl(itemCode: string): Promise<string | null> {
+  const byCode = await loadModelByCode(itemCode);
+  return byCode.photoThumbUrl;
+}
+
 const modelByCodeQueryOptions = (itemCode: string | undefined) => ({
   enabled: Boolean(itemCode),
   queryKey: ['model-allowed-options-by-code', itemCode] as const,
   staleTime: 60_000,
   queryFn: async (): Promise<ModelByCodeResult> => {
-    if (!itemCode) return { allowedOptions: null, category: null };
+    if (!itemCode) return { allowedOptions: null, category: null, photoThumbUrl: null };
     return loadModelByCode(itemCode);
   },
 });
@@ -565,6 +572,12 @@ export const useSkuCategoryByCode = (itemCode: string | undefined) =>
   useQuery({
     ...modelByCodeQueryOptions(itemCode),
     select: (r: ModelByCodeResult) => r.category,
+  });
+
+export const useSkuPhotoThumbByCode = (itemCode: string | undefined) =>
+  useQuery({
+    ...modelByCodeQueryOptions(itemCode),
+    select: (byCode: ModelByCodeResult) => byCode.photoThumbUrl,
   });
 
 /* ════════════════════════════════════════════════════════════════════════════

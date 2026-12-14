@@ -105,6 +105,7 @@ import { customerRefOf } from '../../lib/customer-ref';
 import { DocumentHistoryDrawer } from "./DocumentHistoryDrawer";
 import { isFocLine } from '../../vendor/scm/lib/foc-line';
 import { CollectedOnOrderCard } from "../../vendor/scm/components/CollectedOnOrderCard";
+import { SkuPhotoThumb } from "../../vendor/scm/components/SkuPhotoThumb";
 import { RenovationDocBlock, renoLineColumns, useRenoDocInfo } from "./RenovationDocInfo";
 import { MarkDeliveredButton } from "./renovationDoDelivered";
 import { doDeliveredDay, doStatusWords } from "./renovationDoStatus";
@@ -845,10 +846,6 @@ export function DeliveryOrderDetailV2() {
       label: "Item",
       alwaysVisible: true,
       getValue: (l) => l.item_code,
-      /* Item CODE first, then the variant subtitle; description dropped (owner 2026-07-24) — the shared order-line rule
-         (vendor/shared/line-identity.ts). Converged onto the helper from this
-         page's own #647 copy: same behaviour, one source. The code still BINDS
-         via getValue above. */
       render: (l) => {
         const { primary, secondary } = orderLineIdentity({
           code: l.item_code,
@@ -856,39 +853,32 @@ export function DeliveryOrderDetailV2() {
           variant: buildVariantSummary(l.item_group ?? "others", l.variants) || (l.description2 ?? ""),
         });
         return (
-          <div className="min-w-0">
-            <div className="text-[13px] font-semibold text-ink">
-              {primary}
+          <div className="flex min-w-0 items-start gap-2">
+            <SkuPhotoThumb itemCode={l.item_code} />
+            <div className="min-w-0">
+              <div className="text-[13px] font-semibold text-ink">
+                {primary}
+              </div>
+              {secondary && (
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[11px] text-ink-muted">
+                  <span className="truncate text-ink-secondary">
+                    {secondary}
+                  </span>
+                </div>
+              )}
+              {l.ac_substituted && (
+                <div className="mt-1">
+                  <Badge tone="warning" size="xs">
+                    Substituted at dispatch — not on the SO
+                  </Badge>
+                </div>
+              )}
+              {l.committed_po_batch_no && (
+                <div className="mt-1">
+                  <CommittedBatchCell poNo={l.committed_po_batch_no} />
+                </div>
+              )}
             </div>
-            {secondary && (
-              <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[11px] text-ink-muted">
-                <span className="truncate text-ink-secondary">
-                  {secondary}
-                </span>
-              </div>
-            )}
-            {/* SUBSTITUTED AT DISPATCH (mig 20260907T2340). The delivered code
-                is not on this document's sales order — the warehouse shipped a
-                different product. Shown because the alternative is the system
-                presenting a code that silently does not match the order, which
-                is exactly what the owner's ruling was about. The line carries no
-                so_item_id, so the order's outstanding quantity is unchanged
-                until a person decides which line this replaces. */}
-            {l.ac_substituted && (
-              <div className="mt-1">
-                <Badge tone="warning" size="xs">
-                  Substituted at dispatch — not on the SO
-                </Badge>
-              </div>
-            )}
-            {/* Committed batch (mig 0230) — the hard-from-DO anchor. Renders
-                ONLY when the line stored a commitment at DO creation; most
-                lines never commit, so absence renders nothing (no dash). */}
-            {l.committed_po_batch_no && (
-              <div className="mt-1">
-                <CommittedBatchCell poNo={l.committed_po_batch_no} />
-              </div>
-            )}
           </div>
         );
       },

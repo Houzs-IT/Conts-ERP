@@ -74,6 +74,7 @@ import {
   type PhotoRegion,
 } from './pdf-item-photos';
 import { isAttachmentKey, loadDocPdfPhotos } from './pdf-doc-photos';
+import { ROW_PHOTO_PX, loadRowSkuPhotos, rowSkuPhotoHooks } from './pdf-row-sku-photos';
 import { fetchPoItemPhotoBlob } from './sales-order-queries';
 import { renoCategoryLabel, renoDetailRows, type RenoDocInfo } from './renovation-doc-print';
 import { deliverToAddress } from './warehouse-print';
@@ -355,6 +356,10 @@ async function renderPurchaseOrderInto(
         (blob) => blobToSquarePdfImage(blob, opts?.emailCopy ? PDF_EMAIL_THUMB_PX : undefined),
       )
     : new Map<string, PdfPhotoImage>();
+  const rowSkuPhotos = await loadRowSkuPhotos(
+    orderedItems.map((it) => it.item_code),
+    (blob) => blobToSquarePdfImage(blob, ROW_PHOTO_PX),
+  );
 
   /* Before ANY drawing, and after the supplier lookup so its name / address
      count too (a China supplier's are the likely CJK on this document): text
@@ -593,6 +598,7 @@ async function renderPurchaseOrderInto(
       7: { cellWidth: 19, halign: 'right' },   // Total
     },
     margin: { left: margin, right: margin, top: 16 },
+    ...rowSkuPhotoHooks(doc, 2, (rowIndex) => rowSkuPhotos.get((orderedItems[rowIndex]?.item_code ?? '').trim())),
     didDrawPage: (data) => drawPageHeader(data.pageNumber),
   });
 
