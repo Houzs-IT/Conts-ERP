@@ -85,6 +85,17 @@ export function openInPropertyOs(path: string): boolean {
   try { window.parent.postMessage({ type: "conts:open", path }, parentOrigin); return true; } catch { return false; }
 }
 
+/** The address for a NEW TAB showing an engine screen (finance, 14 Dec 2026: an AP invoice opened from a new AP payment
+ *  showed the sign-in page). Inside Property OS this app lives in a frame on its own address, signed in by Property OS
+ *  for that frame only: a new tab on the frame's address has no session. So inside Property OS the tab opens Property
+ *  OS's own page for the screen, `<menu>?engine=<engine path>` (Property OS App.tsx), where the person is signed in and
+ *  the frame is handed the session. `menu` is the Property OS menu item the screen sits under. On its own (not in a
+ *  frame) the engine path is the address, as before. */
+export function newTabAddress(enginePath: string, menu: string): string {
+  if (!CONTS_EMBEDDED || !parentOrigin || !enginePath.startsWith("/") || enginePath.startsWith("//")) return enginePath;
+  return `${parentOrigin}${menu}?engine=${encodeURIComponent(enginePath)}`;
+}
+
 /** The Dream Crafter screens' look for the theme Property OS is in: its dark theme is the "night" skin, anything else
  *  the light "vision" one. null when the message is not a theme the ERP can send. */
 export function betaSkinFor(theme: unknown): "night" | "vision" | null {
