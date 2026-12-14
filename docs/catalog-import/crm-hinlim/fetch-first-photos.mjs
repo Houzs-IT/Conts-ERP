@@ -1,9 +1,11 @@
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import sharp from "sharp";
+import { runInParallel } from "./run-in-parallel.mjs";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const ENGINE_DEV_VARS = join(REPO_ROOT, "engine", "backend", ".dev.vars");
@@ -18,6 +20,8 @@ const MAX_IDS_PER_DETAIL_CALL = 100;
 const DISPLAY_WIDTH_PX = 800;
 const THUMB_WIDTH_PX = 400;
 const WEBP_QUALITY = 80;
+const PARALLEL_DOWNLOADS = 8;
+const execFileAsync = promisify(execFile);
 const MAX_PHOTO_BYTES = 50 * 1024 * 1024;
 
 function readHinlimLogin() {
@@ -56,12 +60,15 @@ function pickFirstPhoto(product) {
   return photos.find((asset) => asset.file === `${product.Id}.jpg`) ?? photos[0] ?? null;
 }
 
-function downloadOverSftp(remotePath, login) {
+async function downloadOverSftp(remotePath, login) {
   const curlConfig = `user = "${login.user}:${login.password}"\n`;
-  return execFileSync(SFTP_CURL, ["-sS", "-k", "--connect-timeout", "20", "--max-time", "120", "--retry", "2", "-K", "-", `${SFTP_BASE}${remotePath}`], {
-    input: curlConfig,
+  const pendingCurl = execFileAsync(SFTP_CURL, ["-sS", "-k", "--connect-timeout", "20", "--max-time", "120", "--retry", "2", "-K", "-", `${SFTP_BASE}${remotePath}`], {
+    encoding: "buffer",
     maxBuffer: MAX_PHOTO_BYTES,
   });
+  pendingCurl.child.stdin.end(curlConfig);
+  const { stdout } = await pendingCurl;
+  return stdout;
 }
 
 const toFileName = (hinlimCode) => hinlimCode.replaceAll("/", "-");
@@ -96,15 +103,15 @@ async function main() {
   const failedDownloads = [];
   let downloadedCount = 0;
   let unchangedCount = 0;
-  for (const hinlimCode of hinlimCodes) {
+  await runInParallel(hinlimCodes, PARALLEL_DOWNLOADS, async (hinlimCode) => {
     const product = productsByCode.get(hinlimCode);
-    if (!product) { notInApi.push(hinlimCode); continue; }
+    if (!product) { notInApi.push(hinlimCode); return; }
     const firstPhoto = pickFirstPhoto(product);
-    if (!firstPhoto) { withoutPhoto.push(hinlimCode); continue; }
+    if (!firstPhoto) { withoutPhoto.push(hinlimCode); return; }
     const isUnchanged = previousManifest[hinlimCode]?.hash === firstPhoto.hash && existsSync(join(OUTPUT_DIR, `${toFileName(hinlimCode)}.webp`));
-    if (isUnchanged) { unchangedCount += 1; continue; }
+    if (isUnchanged) { unchangedCount += 1; return; }
     try {
-      const jpegBytes = downloadOverSftp(firstPhoto.path, login);
+      const jpegBytes = await downloadOverSftp(firstPhoto.path, login);
       if (jpegBytes.length !== firstPhoto.size) throw new Error(`size ${jpegBytes.length}, API says ${firstPhoto.size}`);
       const savedSizes = await saveWebpVersions(jpegBytes, hinlimCode);
       manifest[hinlimCode] = {
@@ -124,7 +131,7 @@ async function main() {
     } catch (downloadError) {
       failedDownloads.push(`${hinlimCode}: ${downloadError instanceof Error ? downloadError.message : String(downloadError)}`);
     }
-  }
+  });
   writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
 
   const savedEntries = Object.values(manifest);
