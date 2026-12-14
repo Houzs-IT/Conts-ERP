@@ -445,7 +445,7 @@ function Files({ r, hrefOf = receiptFileHref }: { r: { id: string; files: ClaimF
 /* One paid through an AP invoice is changed on the invoice by finance, not withdrawn (chew, 15 Nov 2026). */
 const canWithdraw = (q: PaymentRequest) => (q.status === 'SUBMITTED' || q.status === 'RENO_REVIEW') && q.vouchers.length === 0 && !onBill(q);
 
-const canDeleteReceipt = (r: Receipt) => r.status === 'HANDED_IN';
+const canDeleteReceipt = (receipt: Receipt) => receipt.status === 'HANDED_IN';
 
 const receiptStatus = (receipt: Receipt) => ({ label: RECEIPT_STATUS[receipt.status], tone: RECEIPT_TONE[receipt.status] });
 const requestStatus = (request: PaymentRequest) => ({ label: REQUEST_STATUS[request.status], tone: REQUEST_TONE[request.status] });
@@ -643,8 +643,8 @@ function Mine({ month, onMonthChange, onHandIn, onEdit }: { month: string; onMon
     { key: 'status', label: 'Status', type: 'status', status: receiptStatus, sub: r => r.rejectReason ?? paybackRoute(r) },
     {
       key: 'act', label: '', value: () => '', phone: 'hide', noExport: true,
-      render: r => (canDeleteReceipt(r) ? (
-        <Button variant="danger" size="sm" icon={<Icon name="Trash2" size="sm" />} onClick={e => { e.stopPropagation(); setDeleting(r); }}>Delete</Button>
+      render: receipt => (canDeleteReceipt(receipt) ? (
+        <Button variant="danger" size="sm" icon={<Icon name="Trash2" size="sm" />} onClick={event => { event.stopPropagation(); setDeleting(receipt); }}>Delete</Button>
       ) : null),
     },
   ];
@@ -691,8 +691,8 @@ function Mine({ month, onMonthChange, onHandIn, onEdit }: { month: string; onMon
             toast({ tone: 'success', title: `${deleting.receiptNo} deleted` });
             setOpenReceipt(null);
             receipts.reload();
-          } catch (e) {
-            toast({ tone: 'critical', title: 'Not deleted', body: errorMessage(e) });
+          } catch (deleteError) {
+            toast({ tone: 'critical', title: 'Not deleted', body: errorMessage(deleteError) });
           } finally {
             setDeleting(null);
           }

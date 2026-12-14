@@ -268,7 +268,7 @@ export const withdrawReceiptHandler = async (c: Ctx): Promise<Response> => {
   if (error || !removed) return refused();
   if (receipt.replaces_id) await sb.from('staff_receipts').update({ status: 'REJECTED' }).eq('id', receipt.replaces_id).eq('status', 'REPLACED');
   const bucket = c.env?.SLIPS;
-  if (bucket) await removeFiles(bucket, ((files ?? []) as Array<{ r2_key: string }>).map(f => f.r2_key));
+  if (bucket) await removeFiles(bucket, ((files ?? []) as Array<{ r2_key: string }>).map(file => file.r2_key));
   return c.json({ ok: true });
 };
 
