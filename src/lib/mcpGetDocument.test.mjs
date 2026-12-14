@@ -267,3 +267,81 @@ test('get_file: an expense receipt; a file id parses only in the shape get_docum
   assert.deepEqual(G.parseFileId('bill:e1:receipt/d6'), { kind: 'bill', id: 'e1', key: 'receipt/d6' });
   assert.equal(G.parseFileId('bill:e1:receipt'), null);
 });
+
+test('independent review of #1714: text files are scrubbed whole before parts, other files pass as they are', () => {
+  const link = 'https://os.theconts.com/reset-password?token=abc';
+  for (const [mime, name] of [['text/plain', 'a.txt'], ['message/rfc822', 'a.eml'], ['text/html', 'a.html'], ['text/csv', 'a.csv'], ['application/json', 'a.json'],
+    ['application/xml', 'a.xml'], ['text/markdown', 'a.md'], ['image/svg+xml', 'a.svg'], ['application/octet-stream', 'mail.eml']]) {
+    const out = new TextDecoder().decode(G.scrubTextFile(new TextEncoder().encode(`Hi, ${link} bye`), mime, name));
+    assert.ok(!out.includes('token=abc'), `${mime} ${name}: ${out}`);
+  }
+  const json = new TextDecoder().decode(G.scrubTextFile(new TextEncoder().encode(JSON.stringify({ code: '1', hasCode: true, kind: 'smartlock_pin' })), 'application/json', 'x.json'));
+  assert.ok(!json.includes('"code"'), json);
+  assert.equal(G.scrubTextFile(PDF, 'application/pdf', 'a.pdf'), PDF);
+  assert.equal(G.scrubTextFile(PNG, 'image/png', 'a.png'), PNG);
+  const clean = new TextEncoder().encode('nothing to see');
+  assert.equal(G.scrubTextFile(clean, 'text/plain', 'a.txt'), clean);
+});
+
+test('re-review of #1714: an email has its base64 and quoted-printable text parts decoded, scrubbed and returned decoded', () => {
+  const b64 = btoa('Reset here: https://os.theconts.com/reset-password?token=abc\r\n');
+  const qp = 'Open https://x.com/invite?id=3D1 =\r\nnow, caf=C3=A9\r\n';
+  const eml = [
+    'From: a@example.com', 'Subject: hi', 'MIME-Version: 1.0', 'Content-Type: multipart/alternative; boundary="BOUND"', '',
+    '--BOUND', 'Content-Type: text/plain; charset=utf-8', 'Content-Transfer-Encoding: base64', '', b64, '',
+    '--BOUND', 'Content-Type: text/html; charset="utf-8"', 'Content-Transfer-Encoding: quoted-printable', '', qp,
+    '--BOUND', 'Content-Type: image/png', 'Content-Transfer-Encoding: base64', '', 'iVBORw0KGgo=', '',
+    '--BOUND--', '',
+  ].join('\r\n');
+  const out = new TextDecoder().decode(G.scrubTextFile(new TextEncoder().encode(eml), 'message/rfc822', 'mail.eml'));
+  assert.ok(!out.includes('token=abc') && !out.includes(b64), out);
+  assert.ok(!out.includes('x.com/invite'), out);
+  assert.ok(out.includes('(link withheld)'));
+  assert.ok(out.includes('café'), out);
+  assert.ok(out.includes('Content-Transfer-Encoding: 8bit'));
+  assert.ok(out.includes('iVBORw0KGgo='), 'a binary part stays as it is');
+  assert.ok(out.includes('--BOUND--'));
+  // An email with nothing to take out comes back byte for byte.
+  const plain = new TextEncoder().encode(['Content-Type: text/plain', 'Content-Transfer-Encoding: base64', '', btoa('hello'), ''].join('\r\n'));
+  assert.equal(G.scrubTextFile(plain, 'message/rfc822', 'a.eml'), plain);
+});
+
+test('re-review of #1714: UTF-16 text (by its byte order mark) is scrubbed and stays UTF-16', () => {
+  const enc = (t, le) => { const o = [le ? 0xff : 0xfe, le ? 0xfe : 0xff]; for (const ch of t) { const c = ch.charCodeAt(0); o.push(...(le ? [c & 255, c >> 8] : [c >> 8, c & 255])); } return new Uint8Array(o); };
+  for (const le of [true, false]) {
+    const out = G.scrubTextFile(enc('See https://x.com/reset-password?token=abc ok', le), 'text/plain', 'a.txt');
+    assert.deepEqual([out[0], out[1]], le ? [0xff, 0xfe] : [0xfe, 0xff]);
+    const text = new TextDecoder(le ? 'utf-16le' : 'utf-16be').decode(out);
+    assert.equal(text, 'See (link withheld) ok');
+  }
+});
+
+test('re-review @3c50c464: text parts by file name, every message of an mbox, UTF-16 without a byte order mark, and the size cap', () => {
+  const link = 'https://os.theconts.com/reset-password?token=abc';
+  // a text attachment sent as application/octet-stream, picked by its file name
+  const eml = ['Content-Type: multipart/mixed; boundary=B', '', '--B', 'Content-Type: application/octet-stream; name="notes.txt"',
+    'Content-Disposition: attachment; filename="notes.txt"', 'Content-Transfer-Encoding: base64', '', btoa(`see ${link}`), '--B--', ''].join('\r\n');
+  const e = new TextDecoder().decode(G.scrubTextFile(new TextEncoder().encode(eml), 'message/rfc822', 'a.eml'));
+  assert.ok(!e.includes('token=abc') && e.includes('(link withheld)'), e);
+  // mbox: two messages, the second base64
+  const mbox = ['From a@x Mon Dec 14 10:00:00 2026', 'Subject: one', '', `plain ${link}`, '',
+    'From b@x Mon Dec 14 11:00:00 2026', 'Subject: two', 'Content-Type: text/plain', 'Content-Transfer-Encoding: base64', '', btoa(`second https://x.com/invite/zz`), ''].join('\n');
+  const m = new TextDecoder().decode(G.scrubTextFile(new TextEncoder().encode(mbox), 'application/octet-stream', 'box.mbox'));
+  assert.ok(!m.includes('token=abc') && !m.includes('x.com/invite'), m);
+  assert.equal((m.match(/\(link withheld\)/g) ?? []).length, 2, m);
+  assert.ok(m.includes('From b@x Mon Dec 14 11:00:00 2026'));
+  // UTF-16 with no byte order mark, found by its NULs
+  for (const le of [true, false]) {
+    const t = `See ${link} ok`;
+    const b = new Uint8Array(t.length * 2);
+    for (let i = 0; i < t.length; i++) { b[i * 2 + (le ? 0 : 1)] = t.charCodeAt(i); }
+    assert.deepEqual(G.utf16(b), { enc: le ? 'utf-16le' : 'utf-16be', bom: false });
+    const out = G.scrubTextFile(b, 'text/plain', 'a.txt');
+    assert.equal(new TextDecoder(le ? 'utf-16le' : 'utf-16be').decode(out), 'See (link withheld) ok');
+  }
+  assert.equal(G.utf16(new TextEncoder().encode('plain ascii text')), null);
+  // over the cap: refused (null), never passed on unchecked
+  const huge = new Uint8Array(5_000_001).fill(0x61);
+  assert.equal(G.scrubTextFile(huge, 'text/plain', 'big.txt'), null);
+  assert.equal(G.scrubTextFile(huge, 'application/pdf', 'big.pdf'), huge);
+});

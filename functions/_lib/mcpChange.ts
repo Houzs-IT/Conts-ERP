@@ -245,7 +245,11 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
   const params = targetParams(e, args.target);
   if (!params) return no(400, target0, `Give target as {${paramNames(e.path).join(', ')}}.`);
   const filled = fillPath(e.path, params);
-  if (!filled) return no(400, target0, 'That target is not a valid reference.');
+  // A :param is one plain segment (mcpCatalog.ts SAFE_PARAM; security review, 14 Dec 2026). A code with a space (a
+  // contract type such as "PS GRR") cannot be addressed that way: the person changes it in The Conts itself.
+  if (!filled) return no(400, target0, Object.values(params).some(v => /\s/.test(String(v ?? '').trim()))
+    ? 'Not proposed: this code contains a space; change it in The Conts directly.'
+    : 'That target is not a valid reference.');
   const q = isObj(args.query) ? args.query : {};
   const qs = new URLSearchParams();
   for (const [k, v] of Object.entries(q)) {

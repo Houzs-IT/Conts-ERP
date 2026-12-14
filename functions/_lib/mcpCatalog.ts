@@ -23,6 +23,7 @@
  * Pure: unit-tested in src/lib/mcpCatalog.test.mjs.
  */
 import { CATALOG } from './mcpCatalogData';
+import { classifyPath, pathIsCanonical } from './mcpAccess';
 
 export { CATALOG };
 
@@ -86,8 +87,11 @@ export const catalogEntry = (id: unknown): CatalogEntry | null => (typeof id ===
 
 /* ---------- addresses ---------- */
 
-/** One path segment: no "/", never "." or "..", at most 120 characters (ids, codes and keys, URL-encoded). */
-const SEG = '(?!\\.{1,2}(?:/|$))[A-Za-z0-9._~%-]{1,120}';
+/** One path segment: letters, digits, "_", "~" and "-" only, at most 120 characters (ids, codes and keys). No ".",
+ *  "/", "%" or "?" (security review, 14 Dec 2026): nothing a router or URL parser could decode or normalise. */
+const SEG = '[A-Za-z0-9_~-]{1,120}';
+/** A value fillPath puts in one :param segment (see SEG). */
+const SAFE_PARAM = /^[A-Za-z0-9_~-]{1,100}$/;
 const compiled = new Map<string, RegExp>();
 export function pathRegex(pattern: string): RegExp {
   let re = compiled.get(pattern);
@@ -101,15 +105,30 @@ export function pathRegex(pattern: string): RegExp {
 const norm = (p: string) => String(p ?? '').split('?')[0].replace(/\/+$/, '');
 export const entryMatches = (e: CatalogEntry, method: string, path: string) => e.method === method.toUpperCase() && pathRegex(e.path).test(norm(path));
 
+/** Security review (14 Dec 2026): whether a request the AI Connector dispatches may land on `path` (the pathname
+ *  after `new Request` normalised it). A read: the connector's read gate (mcpAccess.ts classifyPath: no blocked
+ *  prefix, no /reveal), in the one spelling it was checked in. A write: one spelling too, and the address of a catalog
+ *  entry the fence admits (the session middleware then matches the one permit, connectorDecision). */
+export function connectorLandingOk(method: string, path: string): boolean {
+  const m = String(method ?? '').toUpperCase();
+  if (m === 'GET' || m === 'HEAD') {
+    const d = classifyPath(path);
+    return d.ok && (d.path === path || `${d.path}/` === path);
+  }
+  if (!path.startsWith('/api/') || !pathIsCanonical(path)) return false;
+  return CATALOG.some(e => fenceAdmits(e) && entryMatches(e, m, path));
+}
+
 export const paramNames = (pattern: string): string[] => pattern.split('/').filter(s => s.startsWith(':')).map(s => s.slice(1));
 
-/** The pattern with its ":name" segments filled (each encoded), or null when one is missing or not a safe segment. */
+/** The pattern with its ":name" segments filled, or null when one is missing or not a safe segment (SAFE_PARAM: no
+ *  ".", "/", "%", "?" or anything else that would need encoding). */
 export function fillPath(pattern: string, params: Record<string, string>): string | null {
   let bad = false;
   const out = pattern.replace(/:(\w+)/g, (_, k: string) => {
     const v = params[k];
-    if (typeof v !== 'string' || !v || v.length > 100 || v === '.' || v === '..') { bad = true; return ''; }
-    return encodeURIComponent(v);
+    if (typeof v !== 'string' || !SAFE_PARAM.test(v)) { bad = true; return ''; }
+    return v;
   });
   return bad ? null : out;
 }
