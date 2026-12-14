@@ -115,6 +115,7 @@ export interface PersonAccess {
   user: {
     id: string; fullName: string; departmentId: string | null; departmentName: string | null;
     positionId: string | null; positionName: string | null; kind: DepartmentKind; side: UserSide;
+    departmentSide: UserSide; ownSide: UserSide;
   };
   areas: PersonAccessArea[];
   canEdit: boolean;
