@@ -2,10 +2,12 @@
 -- hardening, 14 Dec 2026). Before this, both limits were counted from the tables they guard and the row was written
 -- afterwards, so calls or registrations arriving at the same moment all saw the same count and all went ahead.
 --
---   mcp_call_counts      one row per person: the minute (UTC, to the minute) and the Malaysia day being counted, and
---                        how many tool calls each holds. A call takes its place with ONE conditional upsert before it
---                        runs (engine/backend/src/conts/mcp/ratelimit.ts CLAIM_CALL_SQL: 60 a minute, 3,000 a day);
---                        the row lock makes parallel calls queue, so they can never together pass a limit.
+--   mcp_call_counts      one row per person: `recent`, the times (ms) of their calls in the last 60 seconds, and
+--                        `hours`, their calls per clock hour for the current hour and the 24 before it. A call takes
+--                        its place with ONE conditional upsert before it runs (engine/backend/src/conts/mcp/ratelimit.ts
+--                        CLAIM_CALL_SQL: 60 in any 60 seconds, under 3,000 in the last 25 clock hours, so never looser
+--                        than 3,000 in any 24 hours); the row lock makes parallel calls queue, so they can never
+--                        together pass a limit.
 --   mcp_register_counts  one row per address ('ip:<address>') and one overall ('all'): the clock hour being counted
 --                        and how many AI apps registered in it. /api/mcp/oauth/register claims both and inserts the
 --                        client in ONE statement (conts/mcp/store.ts REGISTER_SQL: 10 per address, 200 overall).
@@ -28,11 +30,9 @@ set local search_path = public, extensions;
 set local lock_timeout = '5s';
 
 create table if not exists public.mcp_call_counts (
-  user_id  bigint  primary key,
-  minute   text    not null,
-  minute_n integer not null default 0,
-  day      text    not null,
-  day_n    integer not null default 0
+  user_id bigint   primary key,
+  recent  bigint[] not null default '{}',
+  hours   jsonb    not null default '{}'::jsonb
 );
 
 create table if not exists public.mcp_register_counts (

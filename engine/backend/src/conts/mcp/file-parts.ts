@@ -2,6 +2,7 @@
 // PRs #6513 and #6514; owner 13 Dec 2026, all Houzs-group systems): every file the connector hands out is in the reply itself, never a link, in parts of at most
 // 10 MB, under a safe name (letters, digits, - _ . only: the iPhone Claude app cannot download a name with "%20").
 import { PDFDocument } from "pdf-lib";
+import { withholdSigninLinks } from "./access";
 
 /** The most file bytes (before base64) one connector reply carries (owner 2026-12-13: the file itself, never a link). */
 export const PART_MAX_BYTES = 10 * 1024 * 1024;
@@ -121,7 +122,22 @@ const outOfRange = (part: number, parts: number, name: string): FilePart => ({ o
  * One reply's worth of a file: the whole file when it fits in PART_MAX_BYTES, else part `part` of N. A PDF is cut by
  * pages into whole PDFs; anything else into byte ranges to be joined in order. Over FILE_MAX_BYTES nothing is sent.
  */
-export async function filePart(f: FileInput): Promise<FilePart> {
+/** A file whose bytes are text a person or the AI app reads as such (HTML, plain text, CSV, JSON, XML, Markdown, SVG). */
+export function isTextLike(mimeType: string, fileName: string): boolean {
+  return /^text\/|^application\/(?:json|xml|xhtml\+xml|csv|x-csv|ld\+json)|^image\/svg\+xml/i.test(mimeType) || /\.(?:html?|txt|csv|tsv|json|xml|md|markdown|svg|log)$/i.test(fileName);
+}
+
+/** A text-like file has its sign-in-capable links withheld like every other reply (review of #1712), on the whole file
+ *  before it is cut into parts, so a link never straddles two parts unseen. Other bytes are untouched. */
+export function withoutSigninLinks(bytes: Uint8Array, mimeType: string, fileName: string): Uint8Array {
+  if (!isTextLike(mimeType, fileName) || bytes.byteLength > FILE_MAX_BYTES) return bytes;
+  const text = new TextDecoder().decode(bytes);
+  const cleaned = withholdSigninLinks(text);
+  return cleaned === text ? bytes : new TextEncoder().encode(cleaned);
+}
+
+export async function filePart(input: FileInput): Promise<FilePart> {
+  const f = { ...input, bytes: withoutSigninLinks(input.bytes, input.mimeType, input.fileName) };
   const name = safeFileName(f.fileName);
   const size = f.bytes.byteLength;
   const mimeType = f.mimeType.toLowerCase();

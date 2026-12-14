@@ -131,17 +131,23 @@ const bump = (rowSql: string, cap: string) => `INSERT INTO mcp_register_counts (
  * client row is inserted. Each counter is a row in mcp_register_counts (migrations-pg/0477), so parallel registrations
  * cannot pass either limit together; before, the count of mcp_oauth_clients was read and the insert came after it.
  * When the address takes a place and the overall limit then refuses, that place stays taken (stricter, never looser).
+ * Idempotent on client_id (review of #1712): the database layer retries a statement after a timeout, so a second run
+ * with the same client_id finds the client the first run stored, takes no place and answers it as registered.
  */
-export const REGISTER_SQL = `WITH here AS (
-  ${bump("VALUES (?, ?, 1)", "?")}
+export const REGISTER_SQL = `WITH prior AS (
+  SELECT client_id FROM mcp_oauth_clients WHERE client_id = ?
+), here AS (
+  ${bump("SELECT ?, ?, 1 WHERE NOT EXISTS (SELECT 1 FROM prior)", "?")}
 ), overall AS (
   ${bump("SELECT 'all', ?, 1 WHERE EXISTS (SELECT 1 FROM here)", "?")}
 ), made AS (
   INSERT INTO mcp_oauth_clients (client_id, client_name, redirect_uris, created_at, registered_ip)
   SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM overall)
+  ON CONFLICT (client_id) DO NOTHING
   RETURNING client_id
 )
-SELECT (SELECT n FROM here) AS here_n, (SELECT n FROM overall) AS overall_n, (SELECT client_id FROM made) AS client_id`;
+SELECT (SELECT n FROM here) AS here_n, (SELECT n FROM overall) AS overall_n,
+  COALESCE((SELECT client_id FROM made), (SELECT client_id FROM prior)) AS client_id`;
 
 export type Registered = { ok: true; client: McpClient } | { ok: false; status: 429 | 503; message: string };
 
@@ -156,7 +162,7 @@ export async function registerClient(db: Db, name: string, redirectUris: string[
   try {
     r = await db
       .prepare(REGISTER_SQL)
-      .bind(`ip:${addr}`, hour, REGISTER_PER_IP, hour, REGISTER_GLOBAL, clientId, clientName, JSON.stringify(redirectUris), new Date(now).toISOString(), addr || null)
+      .bind(clientId, `ip:${addr}`, hour, REGISTER_PER_IP, hour, REGISTER_GLOBAL, clientId, clientName, JSON.stringify(redirectUris), new Date(now).toISOString(), addr || null)
       .first<Record<string, unknown>>();
   } catch (e) {
     console.error("[mcp] register failed, refused:", e instanceof Error ? e.message : String(e));

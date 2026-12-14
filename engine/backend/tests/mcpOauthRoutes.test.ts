@@ -14,9 +14,10 @@ CREATE TABLE mcp_register_counts (bucket text primary key, hour text not null, n
 CREATE TABLE mcp_tokens (id text primary key, user_id bigint not null, client_id text not null, access_hash text not null, access_expires_at text not null, refresh_hash text not null, refresh_expires_at text not null, created_at text not null, last_used_at text, revoked_at text, redirect_uri text);`;
 
 let raw: Database.Database;
-/** REGISTER_SQL's three steps (address place, overall place, insert), each only if the one before succeeded. */
+/** REGISTER_SQL's steps: an existing client_id answers itself (a retried statement), else address place, overall
+ *  place, insert, each only if the one before succeeded. */
 function registerStandIn(...v: unknown[]) {
-  const [bucket, hour, perIp, , overallCap, ...client] = v as [string, string, number, string, number, ...unknown[]];
+  const [priorId, bucket, hour, perIp, , overallCap, ...client] = v as [string, string, string, number, string, number, ...unknown[]];
   const take = (b: string, cap: number): number | null => {
     const row = raw.prepare("SELECT hour, n FROM mcp_register_counts WHERE bucket = ?").get(b) as { hour: string; n: number } | undefined;
     if (row && row.hour >= hour && row.n >= cap) return null;
@@ -26,6 +27,7 @@ function registerStandIn(...v: unknown[]) {
   };
   expect([perIp, overallCap]).toEqual([REGISTER_PER_IP, REGISTER_GLOBAL]);
   return raw.transaction(() => {
+    if (raw.prepare("SELECT 1 FROM mcp_oauth_clients WHERE client_id = ?").get(priorId)) return { here_n: null, overall_n: null, client_id: priorId };
     const here_n = take(bucket, perIp);
     const overall_n = here_n === null ? null : take("all", overallCap);
     if (overall_n === null) return { here_n, overall_n, client_id: null };

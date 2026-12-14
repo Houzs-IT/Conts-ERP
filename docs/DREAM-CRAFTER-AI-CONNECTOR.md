@@ -64,8 +64,8 @@ address is set by the `MCP_PUBLIC_URL` var in `engine/backend/wrangler*.toml`. T
    So a change made in Property OS reaches the connector within the hour, even though Property OS does not
    update the engine's `users` table itself.
 
-Tokens are stored only as SHA-256 hashes. Every tool call is logged in `mcp_calls`. Limits are 60 calls a
-minute and 3,000 a day (Malaysia day) per person. Each call claims its place before it runs, in one statement on
+Tokens are stored only as SHA-256 hashes. Every tool call is logged in `mcp_calls`. Limits are 60 calls in
+any 60 seconds and 3,000 in any 24 hours per person. Each call claims its place before it runs, in one statement on
 `mcp_call_counts` (migration 0477), so calls arriving together cannot pass a limit; a call the database cannot
 count is refused.
 
@@ -278,14 +278,33 @@ Tests are in `engine/backend/src/conts/mcp/*.test.ts` (light suite).
   "(link withheld)" (`access.ts` `redactSecrets` / `withholdSigninLinks`; a last pass over every tool's text in
   `routes.ts` `withholdLinksInText`; server printouts in `documents.ts`). A write reply that carries one is status
   and id only.
-- **The per-call rate limit is atomic** (`ratelimit.ts` `CLAIM_CALL_SQL`): one conditional upsert claims the place
-  for this minute and this day before the call runs. Before, `mcp_calls` was counted and the call was logged after
-  it ran, so parallel calls (or a batch) could pass 60 a minute and 3,000 a day. Each call of a batch claims its own
-  place. Any database error refuses the call.
+- **The per-call rate limit is atomic and never looser than before** (`ratelimit.ts` `CLAIM_CALL_SQL`): one
+  conditional upsert on the person's row claims the place before the call runs. The row keeps the times of the last
+  60 seconds' calls (the minute rule is an exact sliding 60 seconds) and the calls per clock hour for the current hour
+  and the 24 before it (a call is allowed while those 25 hours hold under 3,000, so never more than 3,000 in any 24
+  hours). Before, `mcp_calls` was counted and the call was logged after it ran, so parallel calls (or a batch) could
+  pass the limits. Each call of a batch claims its own place. Any database error refuses the call.
 - **`/register` is atomic** (`store.ts` `REGISTER_SQL`): one statement takes the address's place (10 an hour), then
   the overall place (200 an hour), then inserts the client, each only if the step before succeeded. Counted per clock
-  hour in `mcp_register_counts`. Any database error refuses. The redirect allow-list and the loopback "unverified"
+  hour in `mcp_register_counts`. Any database error refuses. Idempotent on client_id, so the database layer's retry
+  after a timeout answers the client the first run stored. The redirect allow-list and the loopback "unverified"
   consent text are unchanged.
+- **Paths are checked where they land.** `classifyPath` refuses any path a Request would rewrite (a "." or ".."
+  segment, "//", escapes, characters outside letters, digits and `- . _ ~ / @ + , = :`) and compares the block list
+  without case. `src/conts/mcp/fence.ts` runs before every route (public ones too): a call with a connector token from
+  the in-process door must land on a path `classifyPath` passes; from outside, only `/api/mcp` and `/.well-known`.
+  `middleware/auth.ts` checks the landed path again. The in-process doors (`innerGet`, `innerWrite`, `sameCaller`)
+  refuse a path that is not exactly what the Request will carry.
+- **Every public link format is withheld** (`access.ts`): `/invite/`, `/reset/`, `/survey/`, `/cpo/`,
+  `/portal/case/[<ref>/]<t>`, `/portal/supplier/<t>`, the root links `/d/<t>` (driver scan code), `/c/<t>`, `/b/<t>`
+  (calendar shares) and `/track/...`, the public API forms (`/api/public/do-scan|contractor-calendar|brand-calendar|
+  beta-client/<t>`, `/api/survey/<t>`, `/api/auth/invite|reset/<t>`), with no minimum token length, also when
+  percent-encoded (up to three times, e.g. inside a wa.me `?text=`) or JSON-escaped (`https:\/\/`). Text-like files
+  (HTML, text, CSV, JSON, XML, Markdown, SVG) are scrubbed whole before they are cut into parts.
+- **A delivery order's PDF is not sent** (`pdf-copies.ts` `SCAN_CODE_PDF_KINDS`): its print carries the driver's
+  no-login scan code (`/d/<token>`, which can advance the delivery). The reply says so and to open it in the app. Of
+  the kept printed documents (SO, PO, SI, DO, GRN, PI) only the delivery order's print draws such a code.
 - Tests: `src/conts/mcp/readhardening.test.ts`, `tests/mcpRateLimit.test.ts`, `tests/mcpOauthRoutes.test.ts`, and
   the real-Postgres race `tests-pg/mcpAtomicLimits.pg.test.ts` (30 parallel calls or registrations one below a
-  limit: exactly one passes; run with `TEST_DATABASE_URL` set to a throwaway database).
+  limit: exactly one passes; the sliding minute; 3,000 across Malaysia midnight; a retried registration). The engine
+  CI runs it against a postgres:16 service.

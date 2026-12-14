@@ -5,7 +5,9 @@
 // tests-pg/mcpAtomicLimits.pg.test.ts (skipped without TEST_DATABASE_URL).
 import { describe, expect, it } from "vitest";
 import { classifyPath, LINK_WITHHELD, redactSecrets, withholdSigninLinks } from "./access";
-import { printoutWithoutLinks } from "./documents";
+import { filePart } from "./file-parts";
+import { fenceRefusal } from "./fence";
+import { COPY_SCAN_CODE_REFUSED, servePdfCopy, type PdfCopyStore } from "./pdf-copies";
 import { MCP_INSTRUCTIONS, MCP_TOOLS, readThrough, withholdLinksInText } from "./routes";
 import { portalLink } from "./shape";
 import { writeReplyForModel } from "./write-conts/adapter";
@@ -69,7 +71,9 @@ describe("1: sign-in-capable links never reach the AI app", () => {
       "/api/scm/products?code=SOFA-01&page=2",
       "R&D / site visit 3/4",
       "https://www.zztest.invalid/catalogue/invite-only-range",
-      "Call /reset/1 after lunch",
+      "Lot 3/B/2, Jalan ZZTEST 4/D/1",
+      "/api/scm/trips/7/d/1",
+      "/api/portal/case/comments",
     ];
     for (const s of keep) expect(withholdSigninLinks(s), s).toBe(s);
     // Every engine route path in the write catalog (and its read route) is a route, not a link: kept.
@@ -108,10 +112,105 @@ describe("1: sign-in-capable links never reach the AI app", () => {
     expect(writeReplyForModel(200, { id: 9, status: "ok" })).toEqual({ id: 9, status: "ok" });
   });
 
-  it("a server printout (HTML) has its sign-in links withheld; one without any is returned byte for byte", () => {
+  it("a text-like file (a server printout, an attachment) has its links withheld before it is cut into parts; others untouched", async () => {
     const html = new TextEncoder().encode(`<p>Track your case: <a href="${SITE}/portal/case/${TOKEN}">${SITE}/portal/case/${TOKEN}</a></p>`);
-    expect(new TextDecoder().decode(printoutWithoutLinks(html))).toBe(`<p>Track your case: <a href="${LINK_WITHHELD}">${LINK_WITHHELD}</a></p>`);
-    const plain = new TextEncoder().encode("<p>ZZTEST case</p>");
-    expect(printoutWithoutLinks(plain)).toBe(plain);
+    const sent = await filePart({ bytes: html, fileName: "zztest-printout.html", mimeType: "text/html", uriKind: "service_case", uriId: "1", part: 1, callFor: () => "" });
+    expect(sent.ok).toBe(true);
+    if (sent.ok && sent.item.type === "resource") {
+      expect(Buffer.from(sent.item.resource.blob, "base64").toString()).toBe(`<p>Track your case: <a href="${LINK_WITHHELD}">${LINK_WITHHELD}</a></p>`);
+    }
+    const csv = new TextEncoder().encode(`name,link\nZZTEST,${SITE}/cpo/${TOKEN}\n`);
+    const c = await filePart({ bytes: csv, fileName: "zztest.csv", mimeType: "application/octet-stream", uriKind: "x", uriId: "1", part: 1, callFor: () => "" });
+    if (c.ok && c.item.type === "resource") expect(Buffer.from(c.item.resource.blob, "base64").toString()).not.toContain(TOKEN);
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, ...new TextEncoder().encode(`/invite/${TOKEN}`)]);
+    const p = await filePart({ bytes: png, fileName: "zztest.png", mimeType: "image/png", uriKind: "x", uriId: "1", part: 1, callFor: () => "" });
+    if (p.ok && p.item.type === "image") expect(Buffer.from(p.item.data, "base64")).toEqual(Buffer.from(png));
+    const r = withholdLinksInText({ content: [{ type: "resource", resource: { uri: `file:///x/${SITE}/invite/${TOKEN}`, mimeType: "text/plain", blob: "" } }] });
+    expect(JSON.stringify(r)).not.toContain(TOKEN);
+  });
+});
+
+describe("review of #1712, must-fix 2: every public token link the engine serves, in every form", () => {
+  const short = "a1B2c3D4e5"; // a 10-character delivery-order token: no minimum length
+  const links = [
+    `${SITE}/invite/${short}`, `${SITE}/reset/${short}`, `${SITE}/survey/${short}`, `${SITE}/cpo/${short}`,
+    `${SITE}/portal/case/${short}`, `${SITE}/portal/case/ZZTEST-ASSR-0001/${short}`, `${SITE}/portal/supplier/${short}`,
+    `${SITE}/d/${short}`, `${SITE}/d/${TOKEN}`, `${SITE}/c/${short}`, `${SITE}/b/${short}`, `${SITE}/track/${short}`,
+    `/d/${short}`, `/portal/case/ZZTEST-ASSR-0001/${short}`,
+    `/api/public/do-scan/${short}`, `/api/public/do-scan/${short}/advance`, `/api/public/contractor-calendar/${short}`,
+    `/api/public/brand-calendar/${short}`, `/api/public/beta-client/${short}`, `/api/survey/${short}`, `/api/auth/invite/${short}`, `/api/auth/reset/${short}`,
+  ];
+  it("each is withheld, plain", () => {
+    for (const l of links) {
+      const out = withholdSigninLinks(`see ${l} today`);
+      expect(out, l).toBe(`see ${LINK_WITHHELD} today`);
+    }
+  });
+  it("each is withheld percent-encoded (once, twice, three times, as in a wa.me ?text=) and JSON-escaped", () => {
+    for (const l of links) {
+      const once = `https://wa.me/60123456789?text=${encodeURIComponent(`Your link: ${l}`)}`;
+      const twice = encodeURIComponent(encodeURIComponent(l));
+      const thrice = encodeURIComponent(twice);
+      const escaped = l.replace(/\//g, "\\/");
+      for (const form of [once, twice, thrice, escaped]) {
+        const out = withholdSigninLinks(`see ${form} today`);
+        expect(out, form).toBe(`see ${LINK_WITHHELD} today`);
+        expect(out).not.toContain(short);
+      }
+    }
+  });
+  it("JSON text stays JSON when an escaped link is withheld", () => {
+    const text = JSON.stringify({ note: "a" }).replace('"a"', `"see https:\\/\\/erp.zztest.invalid\\/d\\/${short}"`);
+    const out = withholdSigninLinks(text);
+    expect(out).not.toContain(short);
+    expect(() => JSON.parse(out)).not.toThrow();
+  });
+});
+
+describe("review of #1712, must-fix 1: a path is checked as the router will see it", () => {
+  it("dot segments, empty segments, escapes and odd characters are refused, in any case", () => {
+    for (const p of [
+      "/api/./mail-center/threads", "/api/./Mail-Center/threads", "/API/./mail-center", "/api/.//mail-center", "/api/mail-center/.", "/api/scm/.",
+      "/api/x/../mail-center", "/api/%2e/mail-center", "/api/scm;x=1/mail-center", "/api/scm/a b", "/api/scm\\x", "/api/scm/\u00e9",
+      "/api/MAIL-CENTER/threads", "/api/Users/Invitations", "/api/scm/trips/3/Scan-Token",
+    ]) {
+      expect(classifyPath(p).ok, p).toBe(false);
+    }
+    expect(classifyPath("/api/scm/mfg-sales-orders/TC-SO-2612-006_R1").ok).toBe(true);
+  });
+  it("the fence refuses a connector call that lands on a blocked path, and outside calls anywhere but the front door", () => {
+    // What the router sees after new Request() resolved "/api/./mail-center/threads":
+    const landed = new URL("https://erp.zztest.invalid/api/./mail-center/threads").pathname;
+    expect(landed).toBe("/api/mail-center/threads");
+    expect(fenceRefusal(landed, "dcmcp_zztest", "x")).not.toBeNull();
+    expect(fenceRefusal("/api/auth/me", "dcmcp_zztest", "x")).not.toBeNull();
+    expect(fenceRefusal("/api/scm/mfg-sales-orders", "dcmcp_zztest", "x")).toBeNull();
+    expect(fenceRefusal("/api/mcp", "dcmcp_zztest", undefined)).toBeNull();
+    expect(fenceRefusal("/.well-known/oauth-protected-resource", "dcmcp_zztest", undefined)).toBeNull();
+    expect(fenceRefusal("/api/public/do-scan/abc", "dcmcp_zztest", undefined)).not.toBeNull();
+    expect(fenceRefusal("/api/mail-center/threads", "ordinary-session", undefined)).toBeNull();
+  });
+  it("every write the catalog may offer lands on a path the fence lets through", () => {
+    for (const e of WRITE_CATALOG) {
+      if (e.tier === "excluded") continue;
+      const p = e.path.replace(/:[^/]+/g, "x");
+      expect(classifyPath(p).ok, p).toBe(true);
+    }
+  });
+});
+
+describe("review of #1712, should-fix 3: a delivery order's PDF (driver scan code) is never sent", () => {
+  it("servePdfCopy refuses it before reading any bytes", async () => {
+    let read = false;
+    const store: PdfCopyStore = { put: async () => undefined, meta: async () => { read = true; return null; }, bytes: async () => null };
+    const r = await servePdfCopy({
+      store,
+      open: async () => ({ ok: true, kind: "delivery_order", number: "TC-DO-2612-001", version: null }),
+      number: "TC-DO-2612-001",
+      sight: { finance: true, productCost: true },
+      allowedCompanyIds: null,
+    });
+    expect(r).toEqual({ ok: false, status: 403, reason: COPY_SCAN_CODE_REFUSED });
+    expect(read).toBe(false);
   });
 });

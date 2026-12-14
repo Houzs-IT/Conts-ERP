@@ -27,9 +27,8 @@
 //
 // Every file is in the reply itself, never a link, at most 10 MB a reply; a bigger one comes in parts (`part` 1..N,
 // ./file-parts.ts). Nothing is stored for it.
-import { withholdSigninLinks } from "./access";
 import { filePart, partArg, PART_MAX_BYTES, type FileItem, type ImageItem, type ResourceItem } from "./file-parts";
-import { docVersionOf, type Opened as PdfOpened } from "./pdf-copies";
+import { COPY_SCAN_CODE_REFUSED, docVersionOf, SCAN_CODE_PDF_KINDS, type Opened as PdfOpened } from "./pdf-copies";
 import { arr, docTitle, fetchKind, obj, pickDateAmount, searchHits, str, typeWord, type SearchHit } from "./shape";
 
 export type { FileItem, ImageItem, ResourceItem };
@@ -409,14 +408,6 @@ export function parseFileId(fileId: string): { kind: string; id: string; key: st
 
 type PrintoutPart = { value: unknown; note: string; attached: FileItem[] };
 
-/** A server printout is HTML text, so a sign-in-capable link in it (a portal or survey link, for instance) is withheld
- *  as in every other reply (read hardening, 14 Dec 2026); the bytes are untouched when there is none. */
-export function printoutWithoutLinks(body: Uint8Array): Uint8Array {
-  const html = new TextDecoder().decode(body);
-  const cleaned = withholdSigninLinks(html);
-  return cleaned === html ? body : new TextEncoder().encode(cleaned);
-}
-
 async function printoutPart(deps: GetDocumentDeps, kind: string, id: string, page: string, part: number, number: string): Promise<PrintoutPart> {
   const p = printoutOf(kind);
   if (!p) {
@@ -429,7 +420,7 @@ async function printoutPart(deps: GetDocumentDeps, kind: string, id: string, pag
   }
   const held = printoutWithheld(deps, r.body);
   if (held) return { value: { serverPdf: false, returned: false, why: held }, note: "printout withheld: cost", attached: [] };
-  const sent = await filePart({ bytes: printoutWithoutLinks(r.body), fileName: `${kind}-${id}-printout.html`, mimeType: "text/html", uriKind: kind, uriId: id, part, callFor: (k) => `get_document {number: "${number}", part: ${k}}` });
+  const sent = await filePart({ bytes: r.body, fileName: `${kind}-${id}-printout.html`, mimeType: "text/html", uriKind: kind, uriId: id, part, callFor: (k) => `get_document {number: "${number}", part: ${k}}` });
   if (!sent.ok) return { value: sent.message, note: "printout refused", attached: [] };
   return { value: { ...sent.meta, page, howTo: `The attached file is Dream Crafter ERP's own ${p.title} (HTML). Open it, then print or save as PDF.` }, note: sent.note, attached: [sent.item] };
 }
@@ -520,6 +511,8 @@ export async function openForPdf(deps: GetDocumentDeps, number: string): Promise
 /** The stored PDF as a reply part: the file itself, or plainly why not (none printed yet, or withheld). */
 async function storedPdfPart(deps: GetDocumentDeps, kind: string, id: string, number: string, part: number): Promise<{ value: Obj; attached: FileItem[]; note: string; bytes: number }> {
   if (!deps.storedPdf || !numberType(number)) return { value: { returned: false, why: BROWSER_PDF_NOTE }, attached: [], note: "pdf: none kept", bytes: 0 };
+  // Review of #1712: a delivery order's print carries the driver's no-login scan code; it is never sent to the AI app.
+  if (SCAN_CODE_PDF_KINDS.has(numberType(number)?.kind ?? kind)) return { value: { returned: false, why: COPY_SCAN_CODE_REFUSED }, attached: [], note: "pdf: scan code, not shared", bytes: 0 };
   const got = await deps.storedPdf(number);
   if (got.status !== 200 || !("bytes" in got)) {
     const why = "reason" in got ? got.reason : BROWSER_PDF_NOTE;

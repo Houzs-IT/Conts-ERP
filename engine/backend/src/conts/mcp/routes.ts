@@ -34,7 +34,7 @@ export { mcpIdentity, type McpIdentity };
 import { isFinanceViewer, isProductCostViewer } from "../../services/pmsAccess";
 import { hasAnyAccess, parseContsAccess } from "../access";
 import { prepareAccount } from "../sso";
-import { classifyPath, moduleCatalog, readablePaths, redactMoney, redactSecrets, withholdSigninLinks, type RouteInfo } from "./access";
+import { classifyPath, isCanonicalPath, moduleCatalog, readablePaths, redactMoney, redactSecrets, withholdSigninLinks, type RouteInfo } from "./access";
 import { ALL_PAGES_MAX_ROWS, joinedReply, pagingOf, readAllPages } from "./all-pages";
 import { MAX_TEXT_CHARS, pdfNumberKey, runGetDocument, runGetFile, runGetPdf, type FetchedFile, type FileItem, type GetDocumentDeps, type StoredPdfAnswer } from "./documents";
 import { MCP_INNER_HEADER, mcpInnerSecret, recallVerified, rememberVerified } from "./inner";
@@ -313,6 +313,7 @@ function callerOf(c: Context<HonoEnv>): InnerCaller {
 /** One GET into the engine as the token's person. The only way a tool reaches engine data. */
 export function innerGet(k: InnerCaller, token: string, pathWithQuery: string, extra: Record<string, string> = {}): Promise<Response> {
   if (!appRef) throw new Error("MCP app not initialised");
+  if (!isCanonicalPath(pathWithQuery.split("?")[0])) return Promise.resolve(Response.json({ error: "Invalid path." }, { status: 400 }));
   const headers: Record<string, string> = { ...extra, authorization: `Bearer ${token}`, [MCP_INNER_HEADER]: mcpInnerSecret(), accept: "application/json" };
   return Promise.resolve(appRef.fetch(new Request(k.origin + pathWithQuery, { method: "GET", headers }), k.env, k.ctx));
 }
@@ -321,6 +322,7 @@ export function innerGet(k: InnerCaller, token: string, pathWithQuery: string, e
  *  middleware/auth.ts checks against this exact method, path and body (./write/permit.ts). */
 export function innerWrite(k: InnerCaller, token: string, method: string, path: string, body: string | null, permitId: string): Promise<Response> {
   if (!appRef) throw new Error("MCP app not initialised");
+  if (!isCanonicalPath(path.split("?")[0])) return Promise.resolve(Response.json({ error: "Invalid path." }, { status: 400 }));
   const headers: Record<string, string> = {
     authorization: `Bearer ${token}`,
     [MCP_INNER_HEADER]: mcpInnerSecret(),
@@ -780,8 +782,9 @@ export async function callTool(k: InnerCaller, id: McpIdentity, token: string, n
   const done = logCall(k.env.DB, { tokenId: id.tokenId, userId: id.user.id, clientId: id.clientId, tool: name, target, status, ok: !result.isError, note, ms: Date.now() - t0 });
   if (k.ctx) k.ctx.waitUntil(done);
   else await done;
-  result = withholdLinksInText(quoteRecordData(name, result));
-  return attached.length && !result.isError ? { ...result, content: [...result.content, ...attached] } : result;
+  result = quoteRecordData(name, result);
+  // Files were scrubbed whole before they were cut into parts (./file-parts.ts filePart); names and uris here.
+  return withholdLinksInText(attached.length && !result.isError ? { ...result, content: [...result.content, ...attached] } : result);
 }
 
 /** Security review 13 (13 Dec 2026): customer names, addresses, emails, notes and every other text in a record were
@@ -806,7 +809,9 @@ export function quoteRecordData(tool: string, r: ToolResult): ToolResult {
  *  if it reached the text some way the field strip (./access.ts redactSecrets) did not see: a file name, a route's
  *  own error message, a stored proposal's before. */
 export function withholdLinksInText(r: ToolResult): ToolResult {
-  const content = r.content.map((c) => (c.type === "text" ? { ...c, text: withholdSigninLinks(c.text) } : c));
+  const content = r.content.map((c) =>
+    c.type === "text" ? { ...c, text: withholdSigninLinks(c.text) } : c.type === "resource" ? { ...c, resource: { ...c.resource, uri: withholdSigninLinks(c.resource.uri) } } : c,
+  );
   return { ...r, content };
 }
 
