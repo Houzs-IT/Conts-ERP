@@ -755,20 +755,6 @@ function PurchaseOrderDetailV2ReadOnly() {
       label: "Item",
       alwaysVisible: true,
       getValue: (l) => l.item_code,
-      /* Item CODE first, then the variant subtitle; description dropped (owner 2026-07-24) — the shared order-line rule
-         (vendor/shared/line-identity.ts). JUDGEMENT CALL, stated rather than
-         silently taken: this is PURCHASE vocabulary (item_code), and every
-         owner precedent for the rule is sales-side, so it is not covered by the
-         letter of any report. It is swept because the SHAPE is identical, not
-         the vocabulary — this render was byte-for-byte the pre-#647
-         SalesOrderDetailV2 line-item cell (bold description, then the code and
-         `· description2` sharing one muted line), i.e. the exact thing the owner
-         reported. The operator already reads the description on the bold line;
-         the code beneath it is the same identity twice. The V1 purchase detail
-         tables are deliberately NOT swept — there the code is the BOLD PRIMARY
-         line and dropping it would leave the row identified only by a variant
-         summary. The code still BINDS: getValue above keeps it the sort /
-         search / export value. */
       render: (l) => {
         const { primary, secondary } = orderLineIdentity({
           code: l.item_code,
@@ -776,7 +762,6 @@ function PurchaseOrderDetailV2ReadOnly() {
           variant: buildVariantSummary(l.item_group ?? "others", l.variants) || (l.description2 ?? ""),
         });
         const remark = (l.notes ?? "").trim();
-        // Owner 2026-11-25 asked for the SKU name under the code on PO lines.
         const skuName = (l.description || l.material_name || "").trim();
         const showSkuName = skuName !== "" && skuName.toUpperCase() !== primary.toUpperCase() && skuName !== secondary;
         return (
@@ -796,25 +781,11 @@ function PurchaseOrderDetailV2ReadOnly() {
                   <span className="truncate text-ink-secondary">{secondary}</span>
                 </div>
               )}
-              {/* The line's REMARK (purchase_order_items.notes) — the SO line's
-                  twin, rendered the same way (SalesOrderDetailV2's Item cell).
-                  Owner 2026-09-04: 「SO line 和 PO line 的 remarks」. This is not
-                  a duplicate of the identity above: it is free text that appears
-                  nowhere else on the row, and on the 923 of 1,117 migrated
-                  company-1 PO lines that carry it (measured 2026-09-04), it is
-                  AutoCount's own Description 2 — the customer's spec text in the
-                  salesperson's own words. Nothing on
-                  this page rendered it before, so the migration's copy was
-                  invisible. It WRAPS rather than truncating: half an instruction
-                  is worse than none. */}
               {remark && (
                 <div className="mt-1 whitespace-pre-wrap break-words text-[11.5px] italic leading-snug text-ink-secondary">
                   {remark}
                 </div>
               )}
-              {/* SO-drift redline — what the source SO now requests vs what this
-                  PO still holds. The same note the editor shows, so the reader
-                  sees the pending change without opening the SO. */}
               {showDrift && l.so_drift && (
                 <div className="mt-1 grid gap-0.5 rounded border border-err/30 bg-err/5 px-2 py-1 text-[11px] font-semibold text-err">
                   {l.so_drift.itemChanged && (
