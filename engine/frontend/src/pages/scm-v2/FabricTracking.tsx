@@ -193,7 +193,7 @@ const NewFabricDialog = ({ onClose }: { onClose: () => void }) => {
       return;
     }
     if (!FABRIC_USES.some((use) => form[use.field])) {
-      notify({ title: 'Pick at least one: Sofa, Bedframe or Curtain.', tone: 'error' });
+      void notify({ title: 'Pick at least one: Sofa, Bedframe or Curtain.', tone: 'error' });
       return;
     }
     const colourList = form.colours.split(',').map((s) => s.trim()).filter(Boolean).map((label) => ({ label }));
