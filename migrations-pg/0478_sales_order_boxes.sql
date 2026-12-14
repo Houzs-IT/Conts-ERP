@@ -1,10 +1,10 @@
 -- Supply chain > Sales order splits into its own boxes: Quotations, Packages, VO, Delivery orders and Delivery returns
 -- (each copies every stored Sales order row, at every scope, as 0309 did for Production), plus four powers set one tick
--- at a time: Pick another salesperson, See every salesperson's orders, Custom payment split and Bill own renovation
+-- at a time: Pick another salesperson, See every salesperson's orders, Payment terms and letterheads and Bill own renovation
 -- instalments.
 --
 -- Nobody's access changes on the day it ships. Each power gets, at each scope, the level that scope gave the old rule
--- (See every salesperson's orders: Invoices and payments at any level; Custom payment split: Sales order at Full; Bill own
+-- (See every salesperson's orders: Invoices and payments at any level; Payment terms and letterheads: Sales order at Full; Bill own
 -- renovation instalments: Sales order at Edit or Full). A power takes no category baseline, so where a scope reached the
 -- old rule through the Supply chain category, the category's level is written on the power itself, at the scope where
 -- resolveRole (functions/_lib/access.ts) would have found it. Pick another salesperson starts empty: no box gave it before.

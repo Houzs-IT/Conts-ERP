@@ -13,6 +13,7 @@
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { supabaseAuth } from '../middleware/auth';
+import { scmAreaAllows } from '../middleware/area-guard';
 import { canViewAllSales, canViewScmProductCost, hasHouzsPerm } from '../lib/houzs-perms';
 import { keepLineCosts, previousLines, stripLineCosts } from '../lib/renovation-cost-guard';
 import { soDocOutOfScope } from '../lib/salesScope';
@@ -44,6 +45,9 @@ import { categoryGroupOf, type UomDef } from '../shared/renovation-catalog';
 import { loadUomsSql } from './renovation-catalog-settings';
 
 type C = Context<{ Bindings: Env; Variables: Variables }>;
+
+export const pageEditRefusal = (c: C, page: string): Response | null =>
+  scmAreaAllows(c.get('user'), page, 'edit') ? null : c.json({ error: `Forbidden: needs edit access to ${page}` }, 403);
 
 export const renovation = new Hono<{ Bindings: Env; Variables: Variables }>();
 renovation.use('*', supabaseAuth);
@@ -336,6 +340,8 @@ renovation.get('/sales-orders/:docNo', handle(null, async (c, { sqlRead }) => {
 }));
 
 renovation.patch('/sales-orders/:docNo', handle(PERM.quote, async (c, { tx }) => {
+  const refused = pageEditRefusal(c, 'scm.sales.orders');
+  if (refused) return refused;
   const b = await json(c);
   const header = b.header !== undefined ? need(normaliseHeader(b.header)) : undefined;
   return c.json(await tx((db) => patchContract(db, actorOf(c), param(c, 'docNo'), {
@@ -348,6 +354,8 @@ renovation.patch('/sales-orders/:docNo', handle(PERM.quote, async (c, { tx }) =>
 }));
 
 renovation.post('/sales-orders/:docNo/status', handle(PERM.quote, async (c, { tx }) => {
+  const refused = pageEditRefusal(c, 'scm.sales.orders');
+  if (refused) return refused;
   const b = await json(c);
   const s = z.enum(['RENO_CONFIRMED', 'RENO_IN_PROGRESS', 'RENO_COMPLETED', 'CLOSED', 'CANCELLED']).safeParse(b.status);
   if (!s.success) throw new RenoError(400, 'invalid_status', 'Unknown contract status.');
@@ -480,7 +488,8 @@ async function scopedRefusal(c: C, docNo: string, allPerm: string, ownPerm: stri
 const billRefusal = (c: C, docNo: string) => scopedRefusal(c, docNo, PERM.bill, PERM.billOwn, 'billed');
 
 renovation.put('/sales-orders/:docNo/instalments', handle(null, async (c, { tx }) => {
-  const refused = await scopedRefusal(c, param(c, 'docNo'), PERM.terms, PERM.quote, 'changed');
+  const refused = await scopedRefusal(c, param(c, 'docNo'), PERM.terms, PERM.quote, 'changed')
+    ?? (hasHouzsPerm(c, PERM.terms) ? null : pageEditRefusal(c, 'scm.sales.orders'));
   if (refused) return refused;
   const requestBody = await json(c);
   const rows = need(normaliseInstalments(requestBody.instalments));
@@ -524,6 +533,8 @@ renovation.post('/sales-orders/:docNo/instalments/:id/bill', handle(null, async 
 /* ── Variation orders ───────────────────────────────────────────────────── */
 
 renovation.post('/sales-orders/:docNo/variation-orders', handle(PERM.quote, async (c, { tx }) => {
+  const refused = pageEditRefusal(c, 'scm.sales.amendments');
+  if (refused) return refused;
   const s = voFirstSaveSchema.safeParse(await json(c));
   if (!s.success) throw new RenoError(400, 'invalid_edits', 'Send the lines to change.');
   return c.json(await tx((db) => createVoWithEdits(db, actorOf(c), param(c, 'docNo'), s.data)), 201);

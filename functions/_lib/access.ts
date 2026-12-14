@@ -149,7 +149,7 @@ export const AREAS: Area[] = [
   { key: 'scDeliveryReturns', label: 'Delivery returns', group: 'Supply chain', api: [] },
   { key: 'soPickSalesperson', label: 'Pick another salesperson', group: 'Supply chain', api: [], ownGrant: true },
   { key: 'soSeeAllOrders', label: "See every salesperson's orders", group: 'Supply chain', api: [], ownGrant: true },
-  { key: 'renoTerms', label: 'Custom payment split', group: 'Supply chain', api: [], ownGrant: true },
+  { key: 'renoTerms', label: 'Payment terms and letterheads', group: 'Supply chain', api: [], ownGrant: true },
   { key: 'renoBillOwn', label: 'Bill own renovation instalments', group: 'Supply chain', api: [], ownGrant: true },
   { key: 'scInvoices', label: 'Invoices and payments', group: 'Supply chain', api: ['payment-vouchers', 'purchase-invoices', 'sales-invoices', 'unbilled-deliveries', 'accounting'], managed: true, strictRead: true },
   { key: 'scConsignment', label: 'Consignment', group: 'Supply chain', api: [], hidden: true },

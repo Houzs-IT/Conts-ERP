@@ -28,7 +28,7 @@ check('Quotations has its own area (the engine guards it with scm.sales.quotatio
 for (const [path, area] of [['/sales/packages', 'scPackages'], ['/sales/amendments', 'scVariationOrders'], ['/sales/delivery-orders', 'scDeliveryOrders'], ['/sales/returns', 'scDeliveryReturns'], ['/sales/orders', 'scSales']]) {
   check(`${path} belongs to ${area}`, M.areaOfPath(path) === area, M.areaOfPath(path));
 }
-check('Quotations alone shows Quotations but not Sales orders', (() => { const p = paths(M.navFor('operations_staff', true, { scSales: 'none', scQuotations: 'edit', scPackages: 'none', scVariationOrders: 'none', scDeliveryOrders: 'none', scDeliveryReturns: 'none' })); return p.includes('/sales/quotations') && !p.includes('/sales/orders'); })());
+check('Quotations alone shows Quotations but not Sales orders', (() => { const shownPaths = paths(M.navFor('operations_staff', true, { scSales: 'none', scQuotations: 'edit', scPackages: 'none', scVariationOrders: 'none', scDeliveryOrders: 'none', scDeliveryReturns: 'none' })); return shownPaths.includes('/sales/quotations') && !shownPaths.includes('/sales/orders'); })());
 check('Quotations is under Supply chain > Sales order', M.findNav('/sales/quotations')?.group === 'Sales order', JSON.stringify(M.findNav('/sales/quotations')));
 check('Quotations is hidden where the engine is not set up', !paths(M.navFor('management', false)).includes('/sales/quotations'));
 check('a role with no Quotations access does not see it', !paths(M.navFor('operations_staff', true, { scSales: 'edit', scQuotations: 'none' })).includes('/sales/quotations'));

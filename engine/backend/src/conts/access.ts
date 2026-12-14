@@ -140,8 +140,7 @@ export function contsPermissions(a: ContsAccess): string[] {
   keys.push(...ladder(a.projects, ["projects.read"], ["projects.write", "projects.chat"], ["projects.manage", "projects.approve"]));
   if ((a.projectFinances ?? a.projects) === "full") keys.push("projects.finance.view");
   keys.push(...ladder(a[DESIGN_OVERRIDE_AREA] ?? "none", [], ["projects.design.override"], []));
-  keys.push(...ladder(a.scQuotations, [], ["scm.renovation.quote"], []));
-  keys.push(...ladder(a.scPackages, [], ["scm.renovation.quote"], []));
+  for (const area of ["scSales", "scQuotations", "scPackages", "scVariationOrders"]) keys.push(...ladder(a[area], [], ["scm.renovation.quote"], []));
   // A VO applies at once, so whoever records it holds the amendment keys (scm/lib/renovation-vo-rule.ts).
   keys.push(...ladder(a.scVariationOrders, [], ["scm.renovation.vo.apply", "scm.amendment.create", "scm.amendment.approve_lines", "scm.amendment.approve_delivery", "scm.amendment.approve_price"], []));
   keys.push(...ladder(a.renoTerms, [], ["scm.renovation.terms"], []));

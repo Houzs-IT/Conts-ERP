@@ -227,14 +227,14 @@ describe("Conts Sales order boxes", () => {
     expect(pages["scm.sales.delivery"]).toBe("edit");
   });
 
-  it("moves the quote and VO keys to their own boxes", () => {
+  it("keeps the quote key with Sales orders and moves the VO keys to VO", () => {
     const salesOnly = keysFor({ scSales: "full", scQuotations: "view", scPackages: "view", scVariationOrders: "view" });
-    expect(salesOnly).not.toContain("scm.renovation.quote");
+    expect(salesOnly).toContain("scm.renovation.quote");
     expect(salesOnly).not.toContain("scm.amendment.create");
     expect(salesOnly).not.toContain("scm.renovation.vo.apply");
-    expect(keysFor({ scSales: "view", scQuotations: "edit" })).toContain("scm.renovation.quote");
-    expect(keysFor({ scSales: "view", scPackages: "edit" })).toContain("scm.renovation.quote");
+    for (const box of ["scQuotations", "scPackages", "scVariationOrders"]) expect(keysFor({ scSales: "view", [box]: "edit" })).toContain("scm.renovation.quote");
     expect(keysFor({ scSales: "view", scVariationOrders: "edit" })).toEqual(expect.arrayContaining(["scm.renovation.vo.apply", "scm.amendment.create"]));
+    expect(keysFor({ scSales: "view" })).not.toContain("scm.renovation.quote");
   });
 
   it("gives Pick another salesperson only when it is ticked at edit or full", () => {
