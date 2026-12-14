@@ -2,7 +2,7 @@ import type { UserRole, AccessLevel, SessionUser } from './types';
 import { LEDGER_SCREENS } from './scmEngine';
 
 /** `badge` names a live count from /api/nav/badges; shown only when above zero. */
-export type BadgeKey = 'today' | 'cleaning' | 'maintenance' | 'inbox' | 'reviews' | 'statements' | 'approvals' | 'itSupport' | 'paymentRequests' | 'meetings';
+export type BadgeKey = 'today' | 'cleaning' | 'maintenance' | 'inbox' | 'reviews' | 'statements' | 'approvals' | 'itSupport' | 'paymentRequests' | 'meetings' | 'aiApprovals';
 /** The sidebar shows one workspace at a time. Rental (The Conts) is the daily work; supply chain (Dream Crafter) sits behind the switch. */
 export type Workspace = 'rental' | 'supply';
 /** `area` is the permission area (functions/_lib/access.ts AREAS) the screen belongs to. */
@@ -59,7 +59,7 @@ const LEDGER_ICON: Record<string, string> = {
   'payment-vouchers': 'banknote', 'money-received': 'hand-coins', 'bank-reconciliation': 'landmark',
   'journal-entries': 'notebook-pen', 'general-ledger': 'book-open-text', 'trial-balance': 'scale',
   'profit-and-loss': 'chart-line', 'balance-sheet': 'columns-2', 'debtor-ageing': 'user-round-check',
-  'creditor-ageing': 'truck', 'chart-of-accounts': 'list-tree', 'item-group-accounts': 'boxes', 'ledger-setup': 'settings', 'staff-banks': 'landmark',
+  'creditor-ageing': 'truck', 'chart-of-accounts': 'list-tree', 'item-group-accounts': 'boxes', 'ledger-setup': 'settings', 'staff-banks': 'landmark', 'staff-emails': 'mail',
   'payment-requests': 'file-input', 'limit-requests': 'gauge', 'petty-cash': 'piggy-bank', 'ap-invoices': 'file-text',
   'supplier-ledger': 'book-user', 'deposit-invoices': 'file-plus', 'other-debtors': 'users', 'credit-debit-notes': 'file-minus',
   'not-yet-billed': 'hourglass', 'e-invoice': 'badge-check', 'official-receipts': 'receipt-text', 'debtors': 'contact',
@@ -78,7 +78,7 @@ const FINANCE_LAYOUT: Array<[part: string, entries: string[]]> = [
   ['Collections', ['money-received', 'official-receipts', 'debtors', 'customer-ledger', 'outstanding', 'debtor-ageing']],
   ['Bank', ['daily-bank', 'bank-reconciliation', 'merchant-recon', 'unmatched-payments', 'desk:airbnbRecon']],
   ['Reports', ['profit-and-loss', 'balance-sheet', 'trial-balance', 'general-ledger', 'journal-entries', 'desk:unitPnl', 'rental-unit-costs', 'department-spend', 'cleaning-pnl', 'maintenance-spend', 'renovation-projects', 'commission', 'ai-usage']],
-  ['Setup', ['chart-of-accounts', 'item-group-accounts', 'ledger-setup', 'branding', 'staff-banks']],
+  ['Setup', ['chart-of-accounts', 'item-group-accounts', 'ledger-setup', 'branding', 'staff-banks', 'staff-emails']],
 ];
 
 export function financeGroups(prefix: '/finance' | '/supply/finance', keySuffix: '' | 'Supply', workspace: Workspace): NavGroup[] {
@@ -239,7 +239,7 @@ export const NAV: NavGroup[] = [
     { key: 'meetings', label: 'Meetings', icon: 'calendar-clock', path: '/system/meetings', badge: 'meetings' },
     // Claude / ChatGPT reading the ERP with the person's own login (owner, 25 Nov 2026). Every desk person: staff ask for
     // access here; management approves, sees every lookup and disconnects (functions/api/ai-connector checks who).
-    { key: 'aiConnector', label: 'AI Connector', icon: 'bot', path: '/system/ai-connector' },
+    { key: 'aiConnector', label: 'AI Connector', icon: 'bot', path: '/system/ai-connector', badge: 'aiApprovals' },
   ] },
 
   // Supply chain workspace. Mirrors Houzs's hierarchy: section -> collapsible area -> page.
@@ -273,14 +273,14 @@ export const NAV: NavGroup[] = [
   { label: 'SUPPLY CHAIN', workspace: 'supply', items: [
     { key: 'scSales', label: 'Sales order', icon: 'shopping-cart', area: 'scSales', children: [
       // Renovation quotations (revisions, package templates, convert to the contract SO): engine only.
-      { key: 'renoQuotations', label: 'Quotations', icon: 'file-text', path: '/sales/quotations' },
+      { key: 'renoQuotations', label: 'Quotations', icon: 'file-text', path: '/sales/quotations', area: 'scQuotations' },
       { key: 'salesOrders', label: 'Sales orders', icon: 'shopping-cart', path: '/sales/orders' },
       // The Packages module (owner, 20 Nov 2026): packages and kits for the renovation sales order: engine only.
-      { key: 'renoPackages', label: 'Packages', icon: 'package', path: '/sales/packages' },
-      { key: 'salesOrderAmendment', label: 'VO', icon: 'file-pen-line', path: '/sales/amendments' },
-      { key: 'deliveryOrders', label: 'Delivery orders', icon: 'truck', path: '/sales/delivery-orders' },
+      { key: 'renoPackages', label: 'Packages', icon: 'package', path: '/sales/packages', area: 'scPackages' },
+      { key: 'salesOrderAmendment', label: 'VO', icon: 'file-pen-line', path: '/sales/amendments', area: 'scVariationOrders' },
+      { key: 'deliveryOrders', label: 'Delivery orders', icon: 'truck', path: '/sales/delivery-orders', area: 'scDeliveryOrders' },
       { key: 'salesInvoices', label: 'Sales invoices', icon: 'receipt', path: '/sales/invoices', area: 'scInvoices' },
-      { key: 'salesReturns', label: 'Delivery returns', icon: 'undo-2', path: '/sales/returns' },
+      { key: 'salesReturns', label: 'Delivery returns', icon: 'undo-2', path: '/sales/returns', area: 'scDeliveryReturns' },
     ] },
     { key: 'scConsignment', label: 'Consignment', icon: 'handshake', area: 'scConsignment', children: [
       { key: 'consignmentOrder', label: 'Consignment order', path: '/consignment/order' },

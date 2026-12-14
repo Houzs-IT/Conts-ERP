@@ -48,7 +48,7 @@ const CSS = `
 .bws *{box-sizing:border-box}
 .bws h1,.bws h2,.bws h3,.bws p,.bws ol,.bws ul,.bws dl,.bws dd{margin:0}
 .bws a{color:${BETA.accent}}
-.bws label:has(input.sr:focus-visible),.bws [role=dialog]:focus-visible{outline:3px solid ${BETA.focus};outline-offset:2px}
+.bws label:has(input.sr:focus-visible),.bws [role=dialog]:focus-visible,.bws button:focus-visible{outline:3px solid ${BETA.focus};outline-offset:2px}
 .bws .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .bws .ws-input{min-height:40px;width:100%;border:1px solid ${BETA.border};border-radius:10px;padding:0 8px;font:inherit;font-size:14px;background:${BETA.field};color:${BETA.ink}}
 .bws .ws-input-sm{min-height:38px;width:100%;min-width:0;border:1px solid ${BETA.border};border-radius:10px;padding:0 8px;font:inherit;font-size:14px;background:${BETA.field};color:${BETA.ink}}
@@ -92,17 +92,17 @@ const CSS = `
 .bws .link:hover{color:${BETA.accentInk}}
 /* On a touch screen a text link gets a finger-sized hit area; the negative margin keeps the words where they were. */
 @media (pointer:coarse){.bws .link{padding:10px 4px;margin:-10px -4px}}
-/* The picked card (site measure, 3D, 2D): a band of colour that travels round the border. Nothing else moves. */
+/* The picked card (site measure, 3D, 2D): a band of colour sweeps once round the border when it is picked. */
 @property --ang{syntax:"<angle>";inherits:false;initial-value:0deg}
 .bws .pickcard-on{border-color:transparent;background:linear-gradient(${BETA.tealSoft},${BETA.tealSoft}) padding-box,linear-gradient(${BETA.surface},${BETA.surface}) padding-box,conic-gradient(from var(--ang),${BETA.accent},${TONES.accent.line},${BETA.accent} 35%,${TONES.accent.dot} 60%,${TONES.accent.line} 80%,${BETA.accent}) border-box}
 @media (prefers-reduced-motion:no-preference){
-.bws .pickcard-on{animation:bwsspin 3.2s linear infinite}
+.bws .pickcard-on{animation:bwsspin 700ms cubic-bezier(.22,1,.36,1) 1}
 @keyframes bwsspin{to{--ang:360deg}}
 .bws .tab{transition:color .18s}
-.bws button:not(.tab):not(.link):not(.mo):not(:disabled){transition:transform .18s cubic-bezier(.2,.8,.2,1),filter .18s}
-.bws button:not(.tab):not(.link):not(.mo):not(:disabled):hover{transform:translateY(-1px)}
+.bws button:not(.tab):not(.link):not(.mo):not(:disabled){transition:transform 160ms cubic-bezier(.22,1,.36,1),background-color 160ms,border-color 160ms,box-shadow 160ms}
+@media (hover:hover){.bws button:not(.tab):not(.link):not(.mo):not(:disabled):hover{transform:translateY(-1px)}}
 .bws button:not(.tab):not(.link):not(.mo):not(:disabled):active{transform:translateY(0) scale(.97)}
-.bws .ring{position:absolute;inset:0;border-radius:50%;border:2px solid ${BETA.stepNow};animation:bwsring 2.2s ease-out infinite;pointer-events:none}
+.bws .ring{position:absolute;inset:0;border-radius:50%;border:2px solid ${BETA.stepNow};animation:bwsring 1.8s cubic-bezier(.22,1,.36,1) 3 both;pointer-events:none}
 @keyframes bwsring{0%{transform:scale(1);opacity:.55}100%{transform:scale(1.9);opacity:0}}
 }
 `;
@@ -242,7 +242,7 @@ export function WsFilterPill({ on, onClick, children }: { on: boolean; onClick: 
       whileHover={{ y: -1 }}
       whileTap={{ scale: 0.95 }}
       animate={{ scale: on ? [1, 1.08, 1] : 1 }}
-      transition={{ duration: 0.28 }}
+      transition={{ duration: 0.3, times: [0, 0.35, 1], ease: [0.22, 1, 0.36, 1] }}
       style={{
         ...(on ? PILL_SELECTED : PILL_GLASS), minHeight: 36, padding: "0 14px", font: "inherit", fontSize: 13, fontWeight: 600, cursor: "pointer",
       }}

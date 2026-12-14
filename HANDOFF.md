@@ -572,6 +572,35 @@ phone: Settings > System). Connector address: `https://erp.theconts.com/api/mcp`
     `src/lib/mcpShowMe.test.mjs` fails ("re-capture screenshots") when a boxed label leaves the frontend.
   - Not captured: supply chain engine screens (Dream Crafter, Mail Center), pages that need a record id, and pages
     whose buttons only show with data. show_me answers those with the link (logged as a gap).
+- **get_document + get_file (owner, 12 Dec 2026: "send me <number>"; branch `feat/mcp-get-document`).** Same shape as
+  Houzs `backend/src/services/mcp-get-document.ts`. Code `functions/_lib/mcpGetDocument.ts` (pure, deps injected), tools
+  in `mcpGetDocumentTools.ts`; tests `src/lib/mcpGetDocument.test.mjs`. Everything is read AS THE PERSON (readValue).
+  - Resolve: `/api/search` hit whose number / reference / name equals the input (case and spaces ignored, never a near
+    miss: several exact or none = the choices with ids); else a guest invoice / receipt number (`/api/guest-documents?q`,
+    Finance); else `"<owner> YYYY-MM"` (`/api/statements?period&q`, owner name equal); or an id from search (`unit:<id>`).
+  - Per kind, the page's own reads and file lists: reservation `/api/reservations/:id` (guest invoices / receipts as
+    print-page links: no server PDF exists for them, `guestDocumentPdf.ts` renders HTML); owner statement
+    `/api/statements/:id` + PDF EMBEDDED (get_pdf's `renderStatementPdf`, the Owners page's pdf-lib generator) + line
+    receipts; unit `/api/units/detail` `documents` (contracts, photos; now with `mimeType`, `byteSize`); maintenance
+    `/api/maintenance/issues` + `/:id/documents`; cleaning `/api/housekeeping/tasks/:id` `media`; expense / bill
+    `/api/expenses/:id` `receiptDocumentId`; owner `/api/owners?id` + files shared with them (`/api/owner/documents?ownerId`,
+    Finance); guest, building: data only. Supply chain: SO / SI / PO / PI numbers -> their list row (`/api/sales-orders`
+    etc., engine-backed) as data, no PDF or files (those live on the engine screens, which the connector cannot open
+    without the engine sign-on); other engine kinds -> what search knows + the page link.
+  - get_file `{id: "<kind>:<recordId>:<key>"}` re-opens the record, rebuilds its list, serves only a listed file via
+    `GET /api/documents/:id/download` as the person (its `mayOpen` still decides). Image = image item; else embedded
+    resource with its real type; always a 15-minute link (copy under `mcp-exports/files/`, served by `/api/mcp/export`
+    as a download only, the stored type only when a browser cannot run it); over 15 MB link only.
+- **Files IN the reply, no links (owner, 13 Dec 2026; as Houzs PR 6513).** Superseded the links above: get_document,
+  get_file, get_pdf, export_excel and show_me put the file itself in the reply through `functions/_lib/mcpFileParts.ts`
+  `filePart` (image -> MCP `image`; else `resource {uri: conts-file://<kind>/<id>/<name>, mimeType, blob}`). Over 10 MB
+  a file comes in parts (`part` = 1..N): a PDF by pages with pdf-lib (`<name>-pages-a-b-of-N.pdf`, each opens alone),
+  anything else as byte ranges (`<name>.partKofN`); over 100 MB refused. Names and URIs keep only `A-Za-z0-9._-` (any
+  other run becomes one `-`, never percent-encoding: the iPhone app fails on `%20`). Guest invoices / receipts and
+  pre-Property-OS statements are sent as their print-ready HTML file; show_me's annotated picture as an SVG file.
+  Removed: `GET /api/mcp/export`, the `mcp-exports/` copies in MEDIA, `signExport` / `verifyExport` / `EXPORT_*`.
+  Objects already under `mcp-exports/` in the MEDIA bucket are dead and can be deleted (nothing reads them).
+  Tests: `src/lib/mcpFileParts.test.mjs`, `src/lib/mcpGetDocument.test.mjs`.
 
 ## Mail Center re-synced with Houzs, 26 Nov 2026
 

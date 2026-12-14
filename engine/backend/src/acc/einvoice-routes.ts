@@ -10,7 +10,7 @@ import { hasHouzsPerm } from '../scm/lib/houzs-perms';
 import { requireActiveCompanyId } from '../scm/lib/companyScope';
 import { paginateAll } from '../scm/lib/paginate-all';
 import { refreshStale, type OutboxStatus } from './einvoice-outbox';
-import { loadEInvoiceSettings, saveEInvoiceSettings, sellerMissing, TAX_TYPES, type EInvoiceSeller, type EInvoiceSettings } from './einvoice-settings';
+import { DEFAULT_RENO_DESCRIPTION_CONTS, loadEInvoiceSettings, saveEInvoiceSettings, sellerMissing, TAX_TYPES, type EInvoiceSeller, type EInvoiceSettings } from './einvoice-settings';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- Hono context and PostgREST client, untyped as in the routes they sit beside */
 type Ctx = any;
@@ -40,7 +40,9 @@ function settingsOf(b: any): EInvoiceSettings | null {
   const str = (v: unknown) => (typeof v === 'string' ? v.trim() : null);
   if (typeof b.active !== 'boolean' || typeof b.sstEnabled !== 'boolean') return null;
   const classificationCode = str(b.classificationCode); const taxType = str(b.taxType); const tpl = str(b.renoDescriptionTemplate);
-  if (classificationCode == null || taxType == null || tpl == null || !b.seller || typeof b.seller !== 'object') return null;
+  /* An older screen sends no The Conts wording: it keeps the built-in one. */
+  const tplConts = str(b.renoDescriptionTemplateConts ?? DEFAULT_RENO_DESCRIPTION_CONTS);
+  if (classificationCode == null || taxType == null || tpl == null || tplConts == null || !b.seller || typeof b.seller !== 'object') return null;
   const seller = {} as EInvoiceSeller;
   for (const k of SELLER_KEYS) {
     const v = str(b.seller[k] ?? '');
@@ -48,7 +50,7 @@ function settingsOf(b: any): EInvoiceSettings | null {
     seller[k] = v;
   }
   const mode = b.sstMode === 'EXCLUSIVE' || b.sstMode === 'INCLUSIVE' ? b.sstMode : null;
-  return { active: b.active, classificationCode, taxType, sstEnabled: b.sstEnabled, sstMode: mode, sstOutputAccount: str(b.sstOutputAccount) || null, renoDescriptionTemplate: tpl, seller };
+  return { active: b.active, classificationCode, taxType, sstEnabled: b.sstEnabled, sstMode: mode, sstOutputAccount: str(b.sstOutputAccount) || null, renoDescriptionTemplate: tpl, renoDescriptionTemplateConts: tplConts, seller };
 }
 
 export const einvoiceSettingsPut = async (c: Ctx): Promise<Response> => {

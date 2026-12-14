@@ -1,4 +1,4 @@
-import { type Env, all, run, json, fail, audit, nowIso } from '../../_lib/db';
+import { type Env, all, run, json, fail, audit, nowIso, runAsImport } from '../../_lib/db';
 import { can } from '../../_lib/access';
 import { requireSession, type Session } from '../../_lib/auth';
 import {
@@ -19,9 +19,10 @@ import {
 
 // A bulk import rewrites units, reservations and expenses, so it takes Full on Integrations (management always has it).
 const allowed = (s: Session) => can(s, 'integrations', 'full');
+// Every write of an import is recorded with source 'import' (runAsImport, db.ts).
 const dbFor = (env: Env): Db => ({
-  all: (sql, ...args) => all(env, sql, ...args) as never,
-  run: (sql, ...args) => run(env, sql, ...args),
+  all: (sql, ...args) => runAsImport(() => all(env, sql, ...args)) as never,
+  run: (sql, ...args) => runAsImport(() => run(env, sql, ...args)),
 });
 
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {

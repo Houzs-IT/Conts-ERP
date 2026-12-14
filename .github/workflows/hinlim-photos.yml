@@ -1,0 +1,57 @@
+# Copy Hinlim's first product photo for each of our -HLM- SKUs into the SKU Master (scm.mfg_product_photos + R2),
+# run by hand from the Actions tab. Fetches over Hinlim's SFTP server, stores an 800px WebP plus a 400px thumbnail.
+# "dry-run" fetches the photos and prints what would be uploaded; "apply" uploads them to production.
+# "only" takes our SKU codes (e.g. FUR-HLM-133064,FUR-HLM-122022) for a pilot. A SKU that already has a Hinlim photo is skipped.
+name: Upload Hinlim photos
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: dry-run or apply
+        required: true
+        default: dry-run
+        type: choice
+        options: [dry-run, apply]
+      only:
+        description: optional, comma-separated SKU codes
+        required: false
+        default: ''
+permissions:
+  contents: read
+concurrency: hinlim-photos
+jobs:
+  photos:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CLOUDFLARE_ACCOUNT_ID: 3a9ff01edda85702f9e2649fb340f1cc
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund
+        working-directory: engine/backend
+      - name: Fetch photos from Hinlim
+        env:
+          HINLIM_API_USER: ${{ secrets.HINLIM_API_USER }}
+          HINLIM_API_PASSWORD: ${{ secrets.HINLIM_API_PASSWORD }}
+          ONLY: ${{ inputs.only }}
+        run: |
+          args="--photos=$RUNNER_TEMP/hinlim-photos"
+          [ -n "$ONLY" ] && args="$args --only=$ONLY"
+          node docs/catalog-import/crm-hinlim/fetch-first-photos.mjs $args || node docs/catalog-import/crm-hinlim/fetch-first-photos.mjs $args
+      - name: Upload to the SKU Master
+        env:
+          DATABASE_URL: ${{ secrets.PROD_DB_URL }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.R2_UPLOAD_TOKEN }}
+          MODE: ${{ inputs.mode }}
+          ONLY: ${{ inputs.only }}
+        run: |
+          [ -n "$DATABASE_URL" ] || { echo "::error::PROD_DB_URL secret is not set"; exit 1; }
+          case "$DATABASE_URL" in *cweomoenhsjvsxfsmiiw*) ;; *) echo "::error::PROD_DB_URL is not the production project"; exit 1;; esac
+          args="--target=production --photos=$RUNNER_TEMP/hinlim-photos"
+          [ -n "$ONLY" ] && args="$args --only=$ONLY"
+          [ "$MODE" = "apply" ] && args="$args --apply"
+          node docs/catalog-import/crm-hinlim/upload-photos.mjs $args

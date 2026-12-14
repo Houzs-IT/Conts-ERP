@@ -15,6 +15,7 @@ export const MCP_BLOCKED_PREFIXES = [
   '/api/auth', // sign-in, sessions, password reset, the staging account switcher
   '/api/account', // the person's own password, two-step sign-in and devices
   '/api/access-credentials', // door codes, lock and Wi-Fi passwords
+  '/api/units/export', // the Units export: door, mailbox and lockbox codes, Wi-Fi passwords, utility account numbers
   '/api/connect', // Houzs Connect checking a login, server to server
   '/api/public', // pages for guests who are not signed in
   '/api/mcp', // the connector itself
@@ -31,23 +32,94 @@ export const MCP_BLOCKED_PREFIXES = [
 
 export type PathDecision = { ok: true; path: string } | { ok: false; reason: string };
 
-/** Normalises and gates one endpoint path (no query string). */
+/** Normalises and gates one endpoint path (no query string).
+ *  Security review (14 Dec 2026): a path is taken only in the one spelling a URL parser, the Pages router and an
+ *  in-process Request all agree on, so the blocklist below is checked on the address the request really lands on. So:
+ *  no "%" at all (no encoded letter such as /api/%61uth), no "." or ".." segment (/api/./auth, /api/x/.), no "//",
+ *  no "\", ";", whitespace or control characters, and the path must come back unchanged from `new URL`. The dispatcher
+ *  (mcpDispatch.ts) and the session middleware check the final pathname with this again. */
 export function classifyPath(raw: string): PathDecision {
   const p = String(raw ?? '').trim().split('?')[0].split('#')[0];
   if (!p.startsWith('/api/')) return { ok: false, reason: 'Paths start with /api/. Use list_modules and list_endpoints to find one.' };
-  if (p.length > 300 || /\.\.|\/\/|%2e|%2f|%5c|\\/i.test(p)) return { ok: false, reason: 'Invalid path.' };
+  if (!pathIsCanonical(p)) return { ok: false, reason: 'Invalid path.' };
   const path = p.replace(/\/+$/, '');
   const lower = path.toLowerCase();
   // A full bank account number is shown only to a person who presses Reveal on the screen (owners/:id/reveal,
   // owners/:id/accounts/:accountId/reveal); the connector never asks for one.
-  if (MCP_BLOCKED_PREFIXES.some(b => lower === b || lower.startsWith(`${b}/`)) || /\/reveal$/.test(lower)) {
+  // Any route under or after a reveal step (owners/:id/reveal, guests/:id/reveal.json, .../reveal/x) is refused.
+  if (MCP_BLOCKED_PREFIXES.some(b => lower === b || lower.startsWith(`${b}/`)) || /\/reveal(\.|\/|$)/.test(lower)) {
     return { ok: false, reason: 'That part of the ERP is not available through the AI Connector (sign-in, security settings, door codes and system connections are never shared).' };
   }
   return { ok: true, path };
 }
 
-/** Field names removed from every reply: credentials and secrets, never needed to answer a question. */
-export const SECRET_KEY = /(password|passwd|secret|token|api_?key|pin_?hash|pin_?code|totp|otp_|backup_?code|private_?key|signing_?key|webhook|session_?id|sso)/i;
+/** Whether a path (no query) has exactly one spelling: see classifyPath. */
+export function pathIsCanonical(p: string): boolean {
+  if (p.length > 300 || /[%\\;\s\x00-\x1f\x7f-\x9f]|\/\//.test(p)) return false;
+  if (p.split('/').some(s => s === '.' || s === '..')) return false;
+  try {
+    return new URL(p, 'http://x').pathname === p;
+  } catch {
+    return false;
+  }
+}
+
+/** A field or query key as lower-case words: "mainDoorPasscode2" -> main, door, passcode; "x_sig" -> x, sig;
+ *  "SSOToken" -> sso, token. Matching words, never substrings, keeps nightsSold, accessories, isSofa,
+ *  businessOutcome, assignee, keyword, author, barcode and postcode out of it (re-review of #1714). */
+export function keyWords(k: string): string[] {
+  return String(k ?? '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .map(w => w.replace(/\d+$/, ''))
+    .filter(Boolean);
+}
+
+/** Words that make a field a credential on their own. */
+const SECRET_WORDS = new Set([
+  'password', 'passwords', 'passwd', 'passcode', 'passcodes', 'pwd', 'passphrase', 'secret', 'secrets', 'token',
+  'totp', 'otp', 'sso', 'webhook', 'webhooks', 'apikey', 'privatekey', 'signingkey', 'sessionid', 'backupcode', 'backupcodes',
+  'pin', 'pins', 'pincode', 'doorcode', 'gatecode', 'lockcode', 'accesscode', 'wifipass', 'wifipassword', 'pw',
+  'entrycode', 'keycode', 'wifikey', 'networkkey',
+]);
+/** One word that is a credential by how it is built (re-review of #1714): accesstoken, clientsecret, passwordhash,
+ *  pinhash, doorpasscode, secretkey, apikey... but never the plural "tokens" (token counters) or "secretary". */
+const SECRET_WORD_SHAPE = /(?:token|secret|password|passcode|apikey)$|(?:pass|pw|pin|password|passcode)hash$|(?:secret|private|api|access|signing)key$|^(?:password|passcode)|^secret(?!ar)/;
+/** Two words in a row that make one: api key, private key, session id, backup code... */
+const SECRET_PAIRS: [Set<string>, Set<string>][] = [
+  [new Set(['api', 'private', 'signing', 'secret', 'access', 'encryption']), new Set(['key', 'keys'])],
+  [new Set(['session']), new Set(['id'])],
+  [new Set(['backup', 'recovery']), new Set(['code', 'codes'])],
+  // door, gate, mailbox, lockbox, smart-lock, keypad, alarm, Wi-Fi and access codes and PINs (security review, S1)
+  [new Set(['door', 'gate', 'lock', 'unlock', 'mailbox', 'lockbox', 'keybox', 'smartlock', 'keypad', 'alarm', 'wifi', 'access', 'entry', 'key']),
+    new Set(['code', 'codes', 'pin', 'pass', 'password'])],
+  [new Set(['wifi', 'network']), new Set(['key', 'keys'])],
+  [new Set(['pass', 'pw', 'pin', 'password', 'passcode']), new Set(['hash'])],
+];
+
+/** Whether a field name is credential-shaped: by its words (keyWords), never by a substring. */
+export function isSecretKeyName(k: string): boolean {
+  const w = keyWords(k);
+  for (let i = 0; i < w.length; i++) {
+    if (SECRET_WORDS.has(w[i]) || SECRET_WORD_SHAPE.test(w[i])) return true;
+    if (i + 1 < w.length && SECRET_PAIRS.some(([a, b]) => a.has(w[i]) && b.has(w[i + 1]))) return true;
+  }
+  return false;
+}
+/** The same rule as a RegExp-shaped object, for callers that test field names with `.test(k)`. */
+export const SECRET_KEY = { test: (k: string): boolean => isSecretKeyName(k) };
+
+/** An access item (door, gate, mailbox, lockbox, smart lock, keypad, alarm, Wi-Fi): its plain `code` and `masked`
+ *  code are dropped. The housekeeping job (housekeeping/tasks/:id access[]) and the field repair (field/repairs/:id
+ *  access[]) carry the code in a field named just "code", which on its own also names a bank, a contract type or a
+ *  payment method (a card's `code` survives: cards are not access kinds here). */
+const ACCESS_KIND = /(door|gate|mailbox|lockbox|key_?box|smart_?lock|keypad|alarm|wifi|_pin$)/i;
+const accessKind = (o: Record<string, unknown>) => typeof o.kind === 'string' && ACCESS_KIND.test(o.kind);
+const accessItem = (o: Record<string, unknown>): boolean =>
+  'hasCode' in o || ('code' in o && 'instruction' in o) || (accessKind(o) && ('code' in o || 'masked' in o));
+const ACCESS_CODE_KEYS = new Set(['code', 'masked', 'pin']);
 
 /** Removes credential-shaped fields at any depth. Returns the cleaned value and the field names removed. */
 export function redactSecrets(v: unknown): { value: unknown; removed: Set<string> } {
@@ -56,9 +128,11 @@ export function redactSecrets(v: unknown): { value: unknown; removed: Set<string
     if (depth > 40) return null;
     if (Array.isArray(x)) return x.map(y => walk(y, depth + 1));
     if (x && typeof x === 'object') {
+      const o = x as Record<string, unknown>;
+      const access = accessItem(o);
       const out: Record<string, unknown> = {};
-      for (const [k, val] of Object.entries(x as Record<string, unknown>)) {
-        if (SECRET_KEY.test(k)) { removed.add(k); continue; }
+      for (const [k, val] of Object.entries(o)) {
+        if (isSecretKeyName(k) || (access && ACCESS_CODE_KEYS.has(k))) { removed.add(k); continue; }
         out[k] = walk(val, depth + 1);
       }
       return out;
@@ -66,6 +140,285 @@ export function redactSecrets(v: unknown): { value: unknown; removed: Set<string
     return x;
   };
   return { value: walk(v, 0), removed };
+}
+
+/* ---------- sign-in links ----------
+ * Security review (14 Dec 2026): a link that signs someone in or sets their password (a reset link, an invitation, a
+ * magic or one-time link, anything carrying ?token=) never goes to an AI app, even inside text it reads (an email
+ * snippet in Mail Center, a guest message). A field named for one loses its value; any such link in any text is
+ * replaced. Ordinary ERP links (/finance/statements/:id, ?open=..., ?assignee=...) are kept. */
+export const LINK_WITHHELD = '(link withheld)';
+
+const LINK_WORDS = new Set(['link', 'links', 'url', 'urls', 'href', 'uri']);
+const SIGNIN_LINK_WORDS = new Set(['reset', 'invite', 'invitation', 'magic', 'login', 'signin', 'signon', 'sso', 'setup', 'activation',
+  'activate', 'onboard', 'onboarding', 'verify', 'verification', 'otp', 'unsubscribe', 'passwordless', 'onetime']);
+/** Field names that hold a sign-in link: resetLink, invite_url, magicLink, loginUrl, signInUrl, unsubscribeUrl... */
+export function isSignInLinkKey(k: string): boolean {
+  const w = keyWords(k);
+  if (w.length < 2 || !LINK_WORDS.has(w[w.length - 1])) return false;
+  const head = w.slice(0, -1);
+  if (head.some(x => SIGNIN_LINK_WORDS.has(x))) return true;
+  const joined = head.join(' ');
+  return /\b(sign in|log in|sign on|one time)\b/.test(joined);
+}
+export const SIGNIN_LINK_KEY = { test: (k: string): boolean => isSignInLinkKey(k) };
+
+/** Query key words that make a link a credential on its own (token, otp, oob, invite, magic, reset, ticket and
+ *  session ones, signatures, API and access keys, auth codes and tokens). */
+const SIGNIN_QUERY_WORDS = new Set(['token', 'tokens', 'otp', 'oob', 'oobcode', 'ticket', 'session', 'sessionid', 'invite', 'invitation',
+  'magic', 'reset', 'signature', 'sig', 'jwt', 'apikey', 'accesskey', 'authcode', 'authtoken', 'oauth', 'totp', 'nonce',
+  'secret', 'jsessionid', 'phpsessid', 'sessid', 'samlresponse', 'samlrequest', 'pin', 'idtoken', 'logintoken', 'usertoken']);
+const CODE_PARTNERS = new Set(['oob', 'auth', 'verify', 'verification', 'reset', 'otp', 'login', 'access']);
+/** Whether one query key is a credential: by its words, never a substring (assignee, keyword, author, barcode,
+ *  designation and postcode are not). */
+export function isSignInQueryKey(k: string): boolean {
+  const raw = String(k ?? '').trim().toLowerCase();
+  if (['t', 'tk', 'sid', 'code', 'key', 'auth', 'token'].includes(raw)) return true;
+  const w = keyWords(k);
+  if (!w.length) return false;
+  if (w.some(x => SIGNIN_QUERY_WORDS.has(x)) || SIGNIN_QUERY_WORDS.has(raw.replace(/[^a-z0-9]/g, ''))) return true;
+  // the same single-word shapes as a credential field: idtoken, clientsecret, passwordhash, apikey...
+  if (isSecretKeyName(k)) return true;
+  // ..._key / ...Key: api_key, access_key, x-api-key; not keyword, keys of a list, or key_id
+  if (w.length > 1 && w[w.length - 1] === 'key') return true;
+  // a code only next to what makes it a sign-in code: oob_code, auth_code, verify_code, reset_code, otp_code, login_code
+  if (w.includes('code') && w.some(x => CODE_PARTNERS.has(x))) return true;
+  if (w.includes('auth') && w.some(x => x === 'code' || x === 'token')) return true;
+  return false;
+}
+
+/** Query keys that carry a meeting's or a file's password: taken out of the link, the link kept (Zoom ?pwd=). */
+const PASSCODE_QUERY = /^(pwd|pw|pass|passcode|password|tk)$/i;
+/** Path words of a sign-in or password page. */
+const SIGNIN_PATH = /(^|[/_-])(reset|forgot|invite|invitation|accept-invite|magic|sign-?in|signin|login|log-?in|verify|activate|set-?password|passwordless|one-?time|otp|unsubscribe)([/_.-]|$)/i;
+const LINK_CHARS = `[^\\s"'<>\`)\\]]`;
+/** A URL in text: absolute (http/https/www.), a bare host.tld/path, or a site-relative path with a query. */
+const URL_IN_TEXT = new RegExp(
+  `(?:\\bhttps?:\\/\\/|\\bwww\\.)${LINK_CHARS}+` +
+  `|(?<![\\w@./-])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,24}(?::\\d{1,5})?\\/${LINK_CHARS}*` +
+  `|(?<![\\w/.])\\/[A-Za-z0-9._~/-]+\\?${LINK_CHARS}+`, 'gi');
+
+const NAMED_ENTITY: Record<string, string> = { sol: '/', colon: ':', quest: '?', equals: '=', amp: '&', num: '#', period: '.', percnt: '%' };
+
+/** The longest text a scrub reads (re-review of #1714, M1): a string or a text file over this is withheld whole, never
+ *  passed on unchecked. */
+export const MAX_SCRUB_CHARS = 5_000_000;
+export const TOO_LONG_WITHHELD = '(withheld: too long to check for links)';
+
+const ESCAPE_ANY = /\\\/|&#x([0-9a-f]{1,6});?|&#(\d{1,7});?|&(sol|colon|quest|equals|amp|num|period|percnt);/gi;
+
+/** One round of undoing the escapes a link hides behind (HTML entities for "/", ":", "?", "=", "&", "#", "." and "%",
+ *  and JSON's "\/"). `src[k]`: where output unit k starts in the input (one Int32 per unit). Null when nothing changed. */
+function unescapeRound(s: string): { text: string; src: Int32Array } | null {
+  if (s.indexOf('\\') < 0 && s.indexOf('&') < 0) return null;
+  const parts: string[] = [];
+  const src = new Int32Array(s.length);
+  let n = 0, last = 0, changed = false;
+  const copy = (a: number, b: number) => { if (b <= a) return; parts.push(s.slice(a, b)); for (let i = a; i < b; i++) src[n++] = i; };
+  ESCAPE_ANY.lastIndex = 0;
+  for (let m = ESCAPE_ANY.exec(s); m; m = ESCAPE_ANY.exec(s)) {
+    let ch: string | null = null;
+    if (m[0] === '\\/') ch = '/';
+    else if (m[1] !== undefined) { const c = parseInt(m[1], 16); ch = c < 0x110000 ? String.fromCodePoint(c) : null; }
+    else if (m[2] !== undefined) { const c = Number(m[2]); ch = c < 0x110000 ? String.fromCodePoint(c) : null; }
+    else if (m[3] !== undefined) ch = NAMED_ENTITY[m[3].toLowerCase()] ?? null;
+    if (ch === null) continue;
+    copy(last, m.index);
+    parts.push(ch);
+    for (let j = 0; j < ch.length; j++) src[n++] = m.index;
+    last = m.index + m[0].length;
+    changed = true;
+  }
+  if (!changed) return null;
+  copy(last, s.length);
+  return { text: parts.join(''), src: src.subarray(0, n) };
+}
+
+/** Up to three rounds of unescapeRound (&amp;#x2F; is "/"). `src` maps each output unit to where it starts in the
+ *  ORIGINAL text; null when the text had nothing to undo (the identity: no per-character memory at all). */
+function unescapeMapped(s: string): { text: string; src: Int32Array | null } {
+  let text = s;
+  let src: Int32Array | null = null;
+  for (let r = 0; r < 3; r++) {
+    const next = unescapeRound(text);
+    if (!next) break;
+    if (src) { const prev = src; for (let k = 0; k < next.src.length; k++) next.src[k] = prev[next.src[k]]; }
+    text = next.text;
+    src = next.src;
+  }
+  return { text, src };
+}
+
+/** The original span [a, b) of output units [start, end) of unescapeMapped. */
+function originalSpan(src: Int32Array | null, total: number, start: number, end: number): [number, number] {
+  if (!src) return [start, end];
+  const a = src[start];
+  const lastSrc = src[end - 1];
+  let b = total;
+  for (let k = end; k < src.length; k++) if (src[k] !== lastSrc) { b = src[k]; break; }
+  return [a, b];
+}
+
+/** Text with the escapes a link hides behind undone (for matching only). */
+export function unescapeLinkText(s: string): string {
+  return unescapeMapped(s).text;
+}
+
+const decodeRounds = (v: string): string[] => {
+  const seen = [v];
+  let cur = v;
+  for (let i = 0; i < 3; i++) {
+    let next: string;
+    try { next = decodeURIComponent(cur.replace(/\+/g, ' ')); } catch { break; }
+    if (next === cur) break;
+    seen.push(next);
+    cur = next;
+  }
+  return seen;
+};
+
+/** The keys of a query-like string ("a=1&b=2", "#access_token=x", "/x?y=1"). */
+const queryKeys = (q: string): string[] => [...q.matchAll(/(?:^|[?&#;])([^=&#?;]{1,80})=/g)].map(m => m[1]);
+
+/** Whether one link (absolute, www., bare host.tld/path, or site-relative) can sign someone in or set a password.
+ *  Query values are decoded (up to 3 rounds) and checked again, so a tracking wrapper (?u=https%3A%2F%2F...) does not
+ *  hide the link inside it. */
+export function isSignInLink(link: string, depth = 0): boolean {
+  const raw = unescapeLinkText(link);
+  let u: URL;
+  try {
+    const abs = /^https?:\/\//i.test(raw) || raw.startsWith('/') ? raw : `https://${raw}`;
+    u = new URL(abs, 'http://x');
+  } catch {
+    return queryKeys(raw).some(k => decodeRounds(k).some(isSignInQueryKey));
+  }
+  for (const [k, val] of u.searchParams) {
+    if (decodeRounds(k).some(isSignInQueryKey)) return true;
+    if (depth < 3) {
+      for (const d of decodeRounds(val)) {
+        if (/(?:https?:\/\/|www\.|^\/|[a-z0-9-]\.[a-z]{2,}\/)/i.test(d) && withholdLinksInText(d, depth + 1).text.includes(LINK_WITHHELD)) return true;
+        if (/[?&#]/.test(d) && queryKeys(d).some(isSignInQueryKey)) return true;
+      }
+    }
+  }
+  if (u.hash && queryKeys(u.hash).some(isSignInQueryKey)) return true;
+  // A page's path names a sign-in step; an API address of OUR app (/api/owners/:id/invite, relative or on a Conts
+  // host) does not sign anyone in by itself, its query does (checked above). Any other host's /api/ is judged too.
+  // ;name=value path parameters (/app;jsessionid=...) are keys too.
+  if (u.pathname.includes(';') && decodeRounds(u.pathname).some(p => queryKeys(p).some(isSignInQueryKey))) return true;
+  const own = !/^https?:\/\//i.test(raw) && raw.startsWith('/') ? true : isOwnHost(u.hostname);
+  for (const path of decodeRounds(u.pathname)) if (!(own && /^\/api\//i.test(path)) && SIGNIN_PATH.test(path)) return true;
+  return false;
+}
+
+/** The Conts app's own hosts: an /api/ address there is not judged by its path words (re-review of #1714, S3). */
+export function isOwnHost(host: string): boolean {
+  const h = String(host ?? '').toLowerCase().replace(/\.$/, '');
+  return h === 'x' || h === 'theconts.com' || h.endsWith('.theconts.com') || /^theconts[a-z0-9-]*\.pages\.dev$/.test(h) || /\.theconts[a-z0-9-]*\.pages\.dev$/.test(h);
+}
+
+/** A link without its password query keys (PASSCODE_QUERY), or the link itself when it has none. */
+function withoutPasscode(link: string): string {
+  const q = link.indexOf('?');
+  if (q < 0) return link;
+  const hashAt = link.indexOf('#', q);
+  const query = link.slice(q + 1, hashAt < 0 ? undefined : hashAt);
+  const kept = query.split('&').filter(kv => !PASSCODE_QUERY.test(decodeRounds(kv.split('=')[0]).pop() ?? ''));
+  if (kept.length === query.split('&').length) return link;
+  return link.slice(0, q) + (kept.length ? `?${kept.join('&')}` : '') + (hashAt < 0 ? '' : link.slice(hashAt));
+}
+
+/** Hosts of video meetings: text that names one loses a "Passcode: 123456" / "Password: ..." / "PIN: ..." beside it. */
+const MEETING_HOST = /\b(zoom\.us|zoom\.com|zoomgov\.com|teams\.microsoft\.com|teams\.live\.com|webex\.com|meet\.google\.com|gotomeet(ing)?\.com|whereby\.com|bluejeans\.com|meet\.jit\.si|chime\.aws|lark(suite)?\.com|larkoffice\.com|feishu\.cn|tencentmeeting\.com|voovmeeting\.com)\b/i;
+/** A passcode, password or PIN written out: "Passcode: 998877", "Passcode 998877", "PIN 1234", "密码: 7788", or the
+ *  value on the next line. The value must look like a code (it has a digit), never a plain word. */
+const MEETING_SECRET = /(?<![A-Za-z])((?:meeting\s+)?(?:passcode|password|pass\s*code|pwd|pin|access\s+code)|会议密码|會議密碼|入会密码|密码|密碼)(?![A-Za-z])([ \t]*(?:[:=：][ \t]*)?(?:\r?\n[ \t]*)?)((?=[^\s,;<>"'，。；]*\d)[^\s,;<>"'，。；]{3,32})/gi;
+export const CODE_WITHHELD = '(withheld)';
+
+/** One text with every sign-in link replaced by LINK_WITHHELD and every link's password keys taken out, and, in text
+ *  that names a video meeting, a passcode, password or PIN written beside it withheld. Escapes (HTML entities, "\/")
+ *  are undone only to find links: what is replaced is the original span, so the rest of the text keeps its encoding
+ *  (an HTML file's &lt;script&gt; stays text). */
+export function withholdLinksInText(s: string, depth = 0): { text: string; hit: boolean } {
+  if (s.length > MAX_SCRUB_CHARS) return { text: TOO_LONG_WITHHELD, hit: true };
+  const { text: plain, src } = unescapeMapped(s);
+  const edits: { a: number; b: number; with: string }[] = [];
+  for (const m of plain.matchAll(URL_IN_TEXT)) {
+    const whole = m[0];
+    // A sentence's full stop or comma is not part of the link.
+    const trail = /[.,;:!?]+$/.exec(whole)?.[0] ?? '';
+    const link = trail ? whole.slice(0, -trail.length) : whole;
+    if (!link) continue;
+    // A meeting's password keys go first (Zoom ?pwd=, Webex &passcode=): the rest of the link is then judged.
+    const kept = withoutPasscode(link);
+    const replacement = isSignInLink(kept, depth) ? LINK_WITHHELD : kept !== link ? kept : null;
+    if (replacement === null) continue;
+    const start = m.index!;
+    const end = start + link.length;
+    const [a, b] = originalSpan(src, s.length, start, end);
+    edits.push({ a, b, with: replacement });
+  }
+  let out = s;
+  if (edits.length) {
+    const pieces: string[] = [];
+    let at = 0;
+    for (const e of edits.sort((x, y) => x.a - y.a)) { if (e.a < at) continue; pieces.push(s.slice(at, e.a), e.with); at = e.b; }
+    pieces.push(s.slice(at));
+    out = pieces.join('');
+  }
+  let hit = edits.length > 0;
+  if (MEETING_HOST.test(plain)) {
+    const next = out.replace(MEETING_SECRET, (_m, label: string, sep: string) => `${label}${sep}${CODE_WITHHELD}`);
+    if (next !== out) { hit = true; out = next; }
+  }
+  return { text: hit ? out : s, hit };
+}
+
+/** Withholds sign-in links at any depth: a SIGNIN_LINK_KEY field's value, and any sign-in link in any text.
+ *  `withheld`: the field names whose value was withheld, plus "text" when a link inside text was. */
+export function withholdSignInLinks(v: unknown): { value: unknown; withheld: Set<string> } {
+  const withheld = new Set<string>();
+  const walk = (x: unknown, depth: number): unknown => {
+    if (depth > 40) return null;
+    if (typeof x === 'string') {
+      if (x.length > MAX_SCRUB_CHARS) { withheld.add('text'); return TOO_LONG_WITHHELD; }
+      if (!/[/&\\]|www\./i.test(x)) return x;
+      const r = withholdLinksInText(x);
+      if (r.hit) withheld.add('text');
+      return r.text;
+    }
+    if (Array.isArray(x)) return x.map(y => walk(y, depth + 1));
+    if (x && typeof x === 'object') {
+      const out: Record<string, unknown> = {};
+      for (const [k, val] of Object.entries(x as Record<string, unknown>)) {
+        if (isSignInLinkKey(k) && typeof val === 'string' && val) { withheld.add(k); out[k] = LINK_WITHHELD; continue; }
+        out[k] = walk(val, depth + 1);
+      }
+      return out;
+    }
+    return x;
+  };
+  return { value: walk(v, 0), withheld };
+}
+
+/** Both scrubs (credential fields, sign-in links) on one JSON value. */
+export function scrubValue(v: unknown): unknown {
+  return withholdSignInLinks(redactSecrets(v).value).value;
+}
+
+/** Both scrubs on one tool text (security review, 14 Dec 2026): whole JSON, notes lines before JSON (erp_get), or
+ *  plain text (errors, "The ERP says ...", Mail Center's answers), whichever it is. */
+export function scrubText(t: string): string {
+  if (t.length > MAX_SCRUB_CHARS) return TOO_LONG_WITHHELD;
+  const trimmed = t.trim();
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try { return JSON.stringify(scrubValue(JSON.parse(trimmed))); } catch { /* not JSON: scanned as text below */ }
+  }
+  const nl = t.search(/\n[{[]/);
+  if (nl > 0) {
+    try { return `${withholdLinksInText(t.slice(0, nl)).text}\n${JSON.stringify(scrubValue(JSON.parse(t.slice(nl + 1))))}`; } catch { /* as text */ }
+  }
+  return withholdLinksInText(t).text;
 }
 
 /** Money and people field names: the leak check reports where these reach a staff account (names only, never values). */
@@ -119,10 +472,41 @@ export function analyseBody(path: string, status: number, isError: boolean, body
   if (status === 401 || status === 403) return { path, outcome: 'refused', status, hidden: [], sensitive: [] };
   if (isError) return { path, outcome: 'error', status, hidden: [], sensitive: [] };
   const keys = [...jsonKeys(body)];
-  return { path, outcome: 'opened', status, hidden: removed, sensitive: keys.filter(k => SENSITIVE_KEY.test(k) && !SECRET_KEY.test(k)).sort() };
+  return { path, outcome: 'opened', status, hidden: removed, sensitive: keys.filter(k => SENSITIVE_KEY.test(k) && !isSecretKeyName(k)).sort() };
 }
 
 /** A friendly app name for the admin page, from the name the AI app registered with. */
+/** The AI apps whose return addresses the connector accepts (security review, 14 Dec 2026), by host: what each real
+ *  client registers. Claude (claude.ai and Claude Desktop): https://claude.ai/api/mcp/auth_callback, and the same path on
+ *  claude.com; ChatGPT: https://chatgpt.com/connector_platform_oauth_redirect. https only, the bare host, no port. */
+export const REDIRECT_HOSTS: Record<string, string> = { 'claude.ai': 'Claude', 'claude.com': 'Claude', 'chatgpt.com': 'ChatGPT' };
+
+/** The app a return address belongs to: 'Claude' or 'ChatGPT', or null for any other. This, never the name an app
+ *  registered with, is what the consent screen names. */
+export function appForRedirect(u: string): string | null {
+  try {
+    const url = new URL(u);
+    if (url.protocol !== 'https:' || url.port || url.username || url.password || url.hash) return null;
+    return REDIRECT_HOSTS[url.hostname.toLowerCase()] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** The app's name for the ERP's own screens (independent review of 4ec5f9a7, item 8): from the return address the
+ *  sign-in actually used (`used`, kept on the token since 0475), else from the address(es) it registered when they all
+ *  name one app; never the name it gave itself. Special clients of the ERP's own (the morning brief) are named here. */
+export function appNameFor(used: string | null | undefined, registered: readonly string[], clientId = ''): string {
+  if (clientId === 'mcpc_morning_brief') return 'Morning brief (the ERP itself)';
+  const name = (u: string) => appForRedirect(u) ?? (isLoopbackRedirect(u) ? LOCAL_APP_LABEL : null);
+  if (used) return name(used) ?? 'An unknown app (unverified)';
+  const names = new Set(registered.map(u => name(u) ?? 'An unknown app (unverified)'));
+  return names.size === 1 ? [...names][0] : 'An unknown app (unverified)';
+}
+/** registered redirect_uris as stored (a JSON list). */
+export const redirectList = (raw: string | null | undefined): string[] => { try { const v = JSON.parse(raw ?? ''); return Array.isArray(v) ? v.map(String) : []; } catch { return []; } };
+
+/** The name an app gave itself, kept only as an unverified label (anyone can register under any name). */
 export function appLabel(clientName: string): string {
   const n = (clientName || '').toLowerCase();
   if (n.includes('claude')) return 'Claude';
@@ -131,16 +515,40 @@ export function appLabel(clientName: string): string {
   return clientName || 'AI app';
 }
 
-/** A redirect URI an AI app may register: https anywhere, plain http only for this computer (loopback). */
-export function validRedirectUri(u: string): boolean {
+/** What the consent screen calls an app that returns to this computer (never the name it gave itself). */
+export const LOCAL_APP_LABEL = 'Local app on your computer (e.g. Claude Code), unverified';
+
+/** A loopback return address for an app on the person's own computer (RFC 8252 section 7.3; owner decision,
+ *  14 Dec 2026): exactly http, host exactly "localhost" or "127.0.0.1", any port or none, any path. No other name,
+ *  no [::1], no other 127.x, no userinfo, no fragment. Checked on the raw text, so a URL parser's normalising
+ *  (http://127.1, http://LOCALHOST., backslashes) cannot widen it. */
+const LOOPBACK = /^http:\/\/(localhost|127\.0\.0\.1)(?::(\d{1,5}))?(?:[/?][^#\s\\]*)?$/;
+export function isLoopbackRedirect(u: string): boolean {
+  const m = LOOPBACK.exec(u);
+  if (!m || (m[2] !== undefined && Number(m[2]) > 65535)) return false;
   try {
     const url = new URL(u);
-    if (url.hash) return false;
-    if (url.protocol === 'https:') return true;
-    return url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+    return url.protocol === 'http:' && url.hostname === m[1] && !url.username && !url.password && !url.hash;
   } catch {
     return false;
   }
+}
+
+/** A redirect URI an AI app may register: https on claude.ai, claude.com or chatgpt.com (REDIRECT_HOSTS), or a
+ *  loopback address on the person's own computer (isLoopbackRedirect). Nothing else. */
+export function validRedirectUri(u: string): boolean {
+  return appForRedirect(u) !== null || isLoopbackRedirect(u);
+}
+
+/** /register throttles: per address (hashed) and for everyone, per hour. */
+export const REGISTER_PER_IP_PER_HOUR = 10;
+export const REGISTER_PER_HOUR = 200;
+/** Null when a registration may go ahead, else the refusal. Unknown counts refuse (fail closed). */
+export function registerVerdict(c: { ip: number; all: number } | null): string | null {
+  if (!c) return 'Registration is not available just now. Try again later.';
+  if (c.ip >= REGISTER_PER_IP_PER_HOUR) return `Too many registrations from this address: at most ${REGISTER_PER_IP_PER_HOUR} an hour.`;
+  if (c.all >= REGISTER_PER_HOUR) return 'Too many registrations right now. Try again later.';
+  return null;
 }
 
 /** PKCE S256 (RFC 7636): BASE64URL(SHA-256(verifier)). */

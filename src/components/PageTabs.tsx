@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { color, radius } from '../theme';
 import { findNav } from '../lib/navigation';
-import { close, pageOf, readTabs, tabKey, visit, writeTabs, type PageTab } from '../lib/pageTabs';
+import { close, isFinancePage, pageOf, readTabs, tabKey, visit, writeTabs, type PageTab } from '../lib/pageTabs';
 import { RESUME } from '../lib/enginePlaces';
 import Icon from './Icon';
 import { LOOKS, sidebarLookKey, useDarkTheme } from './Sidebar';
@@ -30,7 +30,8 @@ export default function PageTabs({ navigate, dreamCrafter = false }: { navigate:
 
   useEffect(() => {
     // Another browser tab never shares this row: sessionStorage is per tab, so re-reading it is safe here.
-    const next = visit(readTabs(), here, tabTitle(here), Date.now());
+    if (isFinancePage(here)) return;
+    const next = visit(readTabs().filter(t => !isFinancePage(t.path)), here, tabTitle(here), Date.now());
     writeTabs(next);
     setTabs(next);
   }, [here]);
@@ -49,7 +50,8 @@ export default function PageTabs({ navigate, dreamCrafter = false }: { navigate:
     if (r.go) navigate(r.go);
   };
 
-  if (tabs.length < 2) return null;
+  const shown = tabs.filter(t => !isFinancePage(t.path));
+  if (isFinancePage(here) || shown.length < 2) return null;
   const open = tabKey(here);
   return (
     <div ref={row} data-print-hide role="navigation" aria-label="Open pages" style={{
@@ -58,7 +60,7 @@ export default function PageTabs({ navigate, dreamCrafter = false }: { navigate:
         ? { gap: 6, padding: '2px 24px 6px', background: 'transparent' }
         : { gap: 2, padding: '6px 20px 0', background: color.card, borderBottom: `1px solid ${color.border}` }),
     }}>
-      {tabs.map(t => {
+      {shown.map(t => {
         const on = tabKey(t.path) === open;
         return (
           <span key={tabKey(t.path)} data-on={on || undefined} style={{

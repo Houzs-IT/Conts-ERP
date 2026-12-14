@@ -11,6 +11,10 @@ export const MAX_TABS = 12;
 /** The page a tab stands for: the path without its query or hash, no trailing slash. */
 export const pageOf = (p: string) => p.split('?')[0]!.split('#')[0]!.replace(/(.)\/+$/, '$1');
 
+/** A Finance page (finance, 11 Dec 2026: no open-page tabs in the Finance module): its address is under /finance or
+ *  /supply/finance. It shows no tab row and is not kept as a tab. */
+export const isFinancePage = (path: string): boolean => /^\/(supply\/)?finance(\/|$)/.test(pageOf(path));
+
 /** Which tab a path belongs to. The Supply menu opens the same pages under /supply ("/supply/finance/payment-vouchers"
  *  is "/finance/payment-vouchers", "/supply/my-claims" is "/my-claims"), so one page is one tab whichever menu opened
  *  it (finance, 9 Dec 2026: Payment vouchers, AP invoices and My claims each showed twice). */

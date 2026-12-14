@@ -56,7 +56,20 @@ test('business summary: the Dashboard tiles, against the month before, by channe
   assert.equal(s.change.reservationIncomeRm, -20); // percent
   assert.deepEqual(s.byChannel[0], { channel: 'Airbnb', sharePct: 70, incomeRm: 70000 });
   assert.match(s.note, /in progress/);
-  assert.ok(JSON.stringify(s).length < 1500);
+  assert.ok(JSON.stringify(s).length < 2500); // each money figure now carries its basis
+});
+
+test('business summary: income and owner payout each say their basis and period; the payout has its own income beside it (live test)', () => {
+  const k = kpis('70', 22712600);
+  k.kpis[5] = { key: 'net_owner_payout', value: 48400300, currency: 'MYR', estimate: true, statementIncome: 61000000, statementOperatorShare: 9000000 };
+  const s = Q.summariseBusiness('2026-12', '2026-12-14', k, null, { channels: [] });
+  assert.equal(s.thisMonth.ownerPayoutEstimateRm, 484003);
+  assert.equal(s.thisMonth.ownerStatementIncomeRm, 610000);
+  assert.match(s.basis.reservationIncomeRm, /^2026-12-01 to 2026-12-14 \(to date\)/);
+  assert.match(s.basis.ownerPayoutEstimateRm, /whole month/);
+  assert.match(s.basis.ownerStatementIncomeRm, /same basis as ownerPayoutEstimateRm/);
+  const closed = Q.summariseBusiness('2026-11', '2026-12-14', kpis('70', 1), null, { channels: [] });
+  assert.match(closed.basis.reservationIncomeRm, /^2026-11-01 to 2026-11-30:/);
 });
 
 test('business summary without money access shows occupancy only and says so', () => {
@@ -99,6 +112,19 @@ test('today summary: the Today card and what needs someone', () => {
   assert.equal(s.needsAttention[1].revenueAtRiskRm, 450);
   assert.equal('revenueAtRiskRm' in s.needsAttention[0], false);
   assert.equal(Q.summariseToday(today, null).needsAttention.length, 0);
+});
+
+test('today summary: every alert carries its date; statements ready to send name their months (live test)', () => {
+  const ex = { exceptions: [
+    { id: 'risk-1', tone: 'critical', title: 'Check-in at risk in 40 minutes', detail: 'ZZTEST A-1', date: '2026-12-14', nextGuestAt: '15:00' },
+    { id: 'statements-ready', tone: 'info', title: '3 statements ready to send', detail: 'x', months: [{ period: '2026-11', count: 2 }, { period: '2026-10', count: 1 }] },
+    ...Array.from({ length: 20 }, (_, i) => ({ id: `empty-${i}`, tone: 'warning', title: 'No reservations', detail: 'ZZTEST', date: '2026-12-14' })),
+  ] };
+  const s = Q.summariseToday({ date: '2026-12-14', rows: [] }, ex);
+  assert.equal(s.needsAttention.length, 22, 'none cut');
+  assert.deepEqual([s.needsAttention[0].date, s.needsAttention[0].time], ['2026-12-14', '15:00']);
+  assert.deepEqual(s.needsAttention[1].byMonth, [{ period: '2026-11', count: 2 }, { period: '2026-10', count: 1 }]);
+  assert.match(s.needsAttention[1].definition, /final, not sent/);
 });
 
 test('pickFields keeps only the named keys, at any depth', () => {

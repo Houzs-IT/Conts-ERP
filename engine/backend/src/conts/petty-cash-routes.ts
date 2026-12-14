@@ -229,6 +229,7 @@ export const listFloatsHandler = async (c: Ctx): Promise<Response> => {
       floatSen: Number(f.float_sen), warnPct: Number(f.warn_pct), active: f.active,
       balanceSen: b.balanceSen, low: b.low, lastTopUpOn: b.lastTopUpOn, topUpRequested: asked.has(f.id), topUpRequestNo: asked.get(f.id)?.requestNo ?? null,
       waitingCheckSen: w.reduce((n, r) => n + Number(r.amount_sen), 0), waitingCheckCount: w.length,
+      canIssuePo: f.can_issue_po === true,
     };
   });
   const live = rows.filter(r => r.active);
@@ -277,6 +278,7 @@ export const updateFloatHandler = async (c: Ctx): Promise<Response> => {
   if (b.floatSen !== undefined) { const v = sen(b.floatSen); if (v == null) return c.json({ error: 'validation', message: 'Enter the float.' }, 422); patch.float_sen = v; }
   if (b.warnPct !== undefined) { const v = Number(b.warnPct); if (!(Number.isInteger(v) && v >= 0 && v <= 100)) return c.json({ error: 'validation' }, 422); patch.warn_pct = v; }
   if (b.active !== undefined) patch.active = b.active === true;
+  if (b.canIssuePo !== undefined) patch.can_issue_po = b.canIssuePo === true;
   /* Opening a closed float again: its department, keeper and account may have gone to another float meanwhile. */
   if (b.active === true && !f.active) {
     const sb = c.get('supabase');
@@ -336,7 +338,7 @@ export const floatReceiptsHandler = async (c: Ctx): Promise<Response> => {
   return c.json({
     float: { id: f.id, departmentName: depts.get(f.department_id) ?? '', keeperName: names.get(f.keeper_user_id) ?? '',
       accountCode: f.account_code, accountName: f.account_code ? accts.get(f.account_code) ?? '' : null,
-      openingSen: Number(f.opening_sen ?? 0), openingOn: f.opening_on ?? null, floatSen: Number(f.float_sen), warnPct: Number(f.warn_pct), active: f.active, ...bal.get(f.id) },
+      openingSen: Number(f.opening_sen ?? 0), openingOn: f.opening_on ?? null, floatSen: Number(f.float_sen), warnPct: Number(f.warn_pct), active: f.active, canIssuePo: f.can_issue_po === true, ...bal.get(f.id) },
     receipts: await receiptViews(sb, co.companyId, rows),
   });
 };
@@ -654,6 +656,33 @@ export const rejectReceiptHandler = async (c: Ctx): Promise<Response> => {
   if (!(await claim(sb, r.id, from, { status: 'REJECTED', reject_reason: reason.slice(0, 500), checked_by: who(c), checked_at: now() }))) {
     return c.json({ error: 'not_waiting', message: 'Only a receipt waiting for a check, or a checked claim nothing pays yet, can be rejected.' }, 409);
   }
+  return c.json({ ok: true });
+};
+
+/** A purchase order issued from a receipt on a float that allows it (finance, 11 Dec 2026): the receipt names the PO, as a
+ *  Claim to Me names the PO it paid for (0424), so finance sees its number beside the receipt. The keeper's cash paid the
+ *  supplier, so the PO is not paid again. */
+export const linkReceiptPoHandler = async (c: Ctx): Promise<Response> => {
+  if (!hasHouzsPerm(c, EDIT_KEY)) return forbid(c);
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  const poId = String((await bodyOf(c))?.purchaseOrderId ?? '').trim();
+  if (!poId) return c.json({ error: 'validation', message: 'Name the purchase order.' }, 422);
+  const r = await loadReceipt(c, co.companyId, c.req.param('id'));
+  if (!r) return c.json({ error: 'not_found' }, 404);
+  const sb = c.get('supabase');
+  const { data: fl } = r.float_id ? await sb.from('petty_cash_floats').select('id, can_issue_po').eq('company_id', co.companyId).eq('id', r.float_id).maybeSingle() : { data: null };
+  if (!(fl as { can_issue_po?: boolean } | null)?.can_issue_po) {
+    return c.json({ error: 'not_allowed', message: 'Purchase orders are not issued from this float. Turn it on in Change float first.' }, 409);
+  }
+  if (r.status === 'REJECTED') return c.json({ error: 'rejected', message: `${r.receipt_no} is rejected.` }, 409);
+  if (r.purchase_order_id && r.purchase_order_id !== poId) return c.json({ error: 'has_po', message: `${r.receipt_no} already names another purchase order.` }, 409);
+  const { data: po } = await sb.from('purchase_orders').select('id, supplier_id').eq('company_id', co.companyId).eq('id', poId).maybeSingle();
+  if (!po) return c.json({ error: 'po_not_found', message: 'That purchase order is not in this company.' }, 404);
+  const patch: Record<string, unknown> = { purchase_order_id: poId };
+  if (!r.supplier_id && (po as { supplier_id?: string | null }).supplier_id) patch.supplier_id = (po as { supplier_id: string }).supplier_id;
+  const { error } = await sb.from('staff_receipts').update(patch).eq('company_id', co.companyId).eq('id', r.id);
+  if (error) return c.json({ error: 'update_failed', reason: error.message }, 500);
   return c.json({ ok: true });
 };
 

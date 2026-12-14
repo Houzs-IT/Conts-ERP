@@ -46,7 +46,12 @@ export type PvPdfHeader = {
   checked_at?: string | null;   checked_by?: string | null;
   approved_at?: string | null;  approved_by?: string | null;
 };
-export type PvPdfLine = { description?: string | null; debit_account_code: string; amount_sen: number };
+/** `target_label`: the unit or project the line names, printed small and grey under its description (finance, 11 Dec 2026). */
+export type PvPdfLine = { description?: string | null; debit_account_code: string; amount_sen: number; target_label?: string | null };
+
+/** A voucher's lines with the unit or project of each (the detail's lineTargets, by line id). */
+export const withLineTargets = <L extends Record<string, unknown>>(lines: L[], targets: Record<string, string> | undefined): Array<L & { target_label: string | null }> =>
+  lines.map((l) => ({ ...l, target_label: targets?.[String(l.id ?? '')] ?? null }));
 export type PvPdfAllocation = { invoiceNumber: string | null; supplierInvoiceRef: string | null; amountSen: number };
 
 /* account code -> its NAME, from whatever account list the caller has (null
@@ -169,7 +174,34 @@ export async function renderPaymentVoucherInto(
     l.description?.trim() ? l.description : '—',
     fmtRm(Number(l.amount_sen), currency),
   ]);
+  /* Option A (finance, 11 Dec 2026): a line's unit or project prints under its description, smaller and grey, with no
+     column of its own. The cell is laid out with the label's lines in it, so the row is tall enough; they are drawn
+     apart after the description. */
+  const LABEL_PT = 7.5;
+  const labelOf = (idx: number): string | null => (lines[idx]?.target_label ?? '').trim() || null;
+  const labelLines = new Map<number, string[]>();
+  rows.forEach((r, idx) => { const t = labelOf(idx); if (t) r[3] = `${r[3]}\n${t}`; });
   autoTable(doc, {
+    willDrawCell: (data: { section: string; column: { index: number }; row: { index: number }; cell: { text: string[]; width: number; padding: (s: 'horizontal') => number } }) => {
+      if (data.section !== 'body' || data.column.index !== 3) return;
+      const t = labelOf(data.row.index);
+      if (!t) return;
+      doc.setFontSize(8.5);
+      const n = (doc.splitTextToSize(t, data.cell.width - data.cell.padding('horizontal')) as string[]).length;
+      labelLines.set(data.row.index, data.cell.text.slice(-n));
+      data.cell.text = data.cell.text.slice(0, -n);
+    },
+    didDrawCell: (data: { section: string; column: { index: number }; row: { index: number }; cell: { text: string[]; getTextPos: () => { x: number; y: number } } }) => {
+      if (data.section !== 'body' || data.column.index !== 3) return;
+      const label = labelLines.get(data.row.index);
+      if (!label) return;
+      const lineH = (8.5 / doc.internal.scaleFactor) * doc.getLineHeightFactor();
+      const pos = data.cell.getTextPos();
+      const font = doc.getFont();
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(LABEL_PT); doc.setTextColor(110);
+      doc.text(label, pos.x, pos.y + data.cell.text.length * lineH + 0.6, { baseline: 'top', lineHeightFactor: (8.5 / LABEL_PT) * doc.getLineHeightFactor() });
+      doc.setTextColor(0); doc.setFontSize(8.5); doc.setFont(font.fontName, font.fontStyle);
+    },
     startY: y,
     head: [['#', 'Account Code', 'Account Name', 'Description', 'Amount']],
     body: rows,

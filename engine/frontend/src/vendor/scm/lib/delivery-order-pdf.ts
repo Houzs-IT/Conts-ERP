@@ -16,6 +16,7 @@
 // its header on every page it spills onto.
 // ----------------------------------------------------------------------------
 
+import { noteRenderedFrom } from '../../../lib/printedPdfArchive';
 import { formatPhone } from '@2990s/shared/phone';
 import {
   COMPANY,
@@ -715,6 +716,8 @@ export async function generateDeliveryOrderPdf(
   const autoTable = (await import('jspdf-autotable')).default;
   const doc = new jsPDF({ unit: 'mm', format: DO_PAGE_FORMAT });
   await renderDeliveryOrderInto(doc, autoTable, header, items, opts);
+  // Conts: the kept copy records the version this PDF was drawn from (lib/printedPdfArchive.ts).
+  noteRenderedFrom(header);
   deliverPdf(doc, `${header.do_number}-${safeName(header.debtor_name || 'customer')}.pdf`, opts?.action);
 }
 

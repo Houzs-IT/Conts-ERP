@@ -87,7 +87,7 @@ export function IconButton({
     <button
       {...rest}
       className={cn(
-        "flex shrink-0 items-center justify-center border transition-all duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-px active:translate-y-0 disabled:pointer-events-none disabled:opacity-45 [&>svg]:stroke-[1.75]",
+        "flex shrink-0 items-center justify-center border transition-[transform,background-color,border-color,color,box-shadow,opacity] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-px active:translate-y-0 disabled:pointer-events-none disabled:opacity-45 [&>svg]:stroke-[1.75]",
         ICON_BUTTON_SIZES[size],
         ICON_BUTTON_VARIANTS[variant],
         className
