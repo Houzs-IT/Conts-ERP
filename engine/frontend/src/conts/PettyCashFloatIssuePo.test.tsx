@@ -44,7 +44,7 @@ describe("Issue PO on a petty cash receipt", () => {
     expect(buttons).toHaveLength(1);
     expect(screen.getByText("PO TC-PO-2612-001")).toBeTruthy();
     fireEvent.click(buttons[0]!);
-    expect(handoff).toHaveBeenCalledWith("poFromReceipt", expect.objectContaining({ receiptId: "R1", receiptNo: "CLM-2612-010", lines: [{ description: "Screws 2 boxes", amountSen: 4800 }] }));
+    expect(handoff).toHaveBeenCalledWith("poFromReceipt", expect.objectContaining({ receiptId: "R1", receiptNo: "CLM-2612-010", lines: [{ description: "Screws 2 boxes", amountSen: 4800, projectId: null }] }));
     expect(screen.getByTestId("at").textContent).toBe("/scm/purchase-orders/new?fromReceipt=R1");
   });
   it("is not there on a float without the setting, or for someone who is not finance", () => {

@@ -1259,6 +1259,19 @@ export const createMfgPurchaseOrderHandler = async (c: any) => {
   const matLoad = await loadMaterialsForLines(supabase, activeCompanyId(c) ?? null, items);
   if (matLoad.error) return refuseWithoutWriting(c, { error: 'load_failed', reason: matLoad.error }, 500);
   { const bad = materialLineRefusal(items, matLoad.materials, matLoad.poLines); if (bad) return refuseWithoutWriting(c, bad, 409); }
+  /* A project named on the form (finance, 14 Dec 2026: a PO issued from a petty cash receipt was not linked to the
+     receipt's project). Only one of this company's projects; lines from a production order keep theirs. */
+  let formProject: number | null = null;
+  if (body.projectId != null && body.projectId !== '') {
+    const pid = Number(body.projectId);
+    if (!Number.isInteger(pid) || pid <= 0) return refuseWithoutWriting(c, { error: 'bad_project', reason: 'The project is not valid.' }, 400);
+    const companyForProject = activeCompanyId(c);
+    const pq = supabase.schema('public').from('projects').select('id').eq('id', pid);
+    const { data: proj, error: projErr } = await (companyForProject == null ? pq : pq.eq('company_id', companyForProject)).maybeSingle();
+    if (projErr) return refuseWithoutWriting(c, { error: 'load_failed', reason: projErr.message }, 500);
+    if (!proj) return refuseWithoutWriting(c, { error: 'bad_project', reason: 'That project is not one of this company\'s.' }, 400);
+    formProject = pid;
+  }
   const materialUom = new Map(matLoad.materials.map((m) => [m.id, m.uom]));
   {
     const lineSoItemIds = items
@@ -1436,6 +1449,7 @@ export const createMfgPurchaseOrderHandler = async (c: any) => {
   headerInsert.po_date = body.poDate || todayMyt();
   const materialProject = singleMaterialProject(items, matLoad.materials);
   if (materialProject != null) headerInsert.project_id = materialProject;
+  else if (formProject != null) headerInsert.project_id = formProject;
 
   /* Doc-no collision retry (2026-07-14): two buyers cutting a PO in the same
      company + YYMM both read the same max and mint the same po_number; without a

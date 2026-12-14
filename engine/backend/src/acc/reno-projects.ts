@@ -224,9 +224,19 @@ export async function renoProjectRows(sb: Db, companyId: number, asOf: string): 
   const orderedNotBilled = new Map<number, number>();
   const owed = new Map<number, number>();
   const add = (m: Map<number, number>, k: number, v: number) => m.set(k, (m.get(k) ?? 0) + v);
+  /* A PO petty cash paid (a receipt names it; finance, 14 Dec 2026) waits for no supplier bill: the receipt is its bill. */
+  const paidByReceipt = new Map<string, number>();
+  if (poIds.length > 0) {
+    const receipts = await inChunks(poIds, (b, f, t) => sb.from('staff_receipts').select('id, purchase_order_id, amount_sen, status').eq('company_id', companyId)
+      .in('purchase_order_id', b).order('id').range(f, t), 'petty cash receipts');
+    for (const r of receipts) {
+      if (String(r.status).toUpperCase() === 'REJECTED') continue;
+      paidByReceipt.set(String(r.purchase_order_id), (paidByReceipt.get(String(r.purchase_order_id)) ?? 0) + Number(r.amount_sen ?? 0));
+    }
+  }
   for (const po of livePos) {
     const p = Number(po.project_id);
-    const billed = (piByPo.get(String(po.id)) ?? []).reduce((s, pi) => s + Number(pi.total_sen ?? 0), 0);
+    const billed = (piByPo.get(String(po.id)) ?? []).reduce((s, pi) => s + Number(pi.total_sen ?? 0), 0) + (paidByReceipt.get(String(po.id)) ?? 0);
     /* A PO to our own team has no bill to wait for (owner, 4 Nov 2026). */
     if ((po as { supplier?: { code?: string | null } | null }).supplier?.code !== 'INHOUSE') add(orderedNotBilled, p, Math.max(Number(po.total_sen ?? 0) - billed, 0));
     for (const pi of piByPo.get(String(po.id)) ?? []) add(owed, p, Math.max(Number(pi.total_sen ?? 0) - (piPaid.get(String(pi.id)) ?? 0), 0));
