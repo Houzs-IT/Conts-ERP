@@ -67,7 +67,21 @@ export type FabricTrackingRow = {
      Inactive fabrics hide from NEW-entry pickers; existing docs keep their
      code. Optional so the UI tolerates an API that predates the migration. */
   is_active?: boolean | null;
+  is_for_sofa?: boolean;
+  is_for_bedframe?: boolean;
+  is_for_curtain?: boolean;
 };
+
+export type FabricUseField = 'isForSofa' | 'isForBedframe' | 'isForCurtain';
+
+export const FABRIC_USES = [
+  { field: 'isForSofa', column: 'is_for_sofa', label: 'Sofa' },
+  { field: 'isForBedframe', column: 'is_for_bedframe', label: 'Bedframe' },
+  { field: 'isForCurtain', column: 'is_for_curtain', label: 'Curtain' },
+] as const satisfies readonly { field: FabricUseField; column: keyof FabricTrackingRow; label: string }[];
+
+export const isFabricForUse = (fabric: FabricTrackingRow, column: (typeof FABRIC_USES)[number]['column']): boolean =>
+  fabric[column] !== false;
 
 /* The NON-SENSITIVE subset served by GET /fabric-tracking/lite — name + price
    tiers, NO cost/stock. Everything the SO fabric dropdown + PC-Order detail need
@@ -348,6 +362,9 @@ export type NewFabric = {
   sofaPriceTier?: FabricTier;
   bedframePriceTier?: FabricTier;
   curtainPriceTier?: FabricTier;
+  isForSofa?: boolean;
+  isForBedframe?: boolean;
+  isForCurtain?: boolean;
   supplierCode?: string;
   series?: string;
   priceSen?: number;
@@ -381,6 +398,19 @@ export function useBulkUpsertFabrics() {
       authedFetch<BulkUpsertResult>(`/fabric-tracking/bulk-upsert`, {
         method: 'POST',
         body: JSON.stringify({ rows }),
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['fabric-tracking'] }),
+    onError: fabricWriteFailed,
+  });
+}
+
+export function useUpdateFabricUse() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { id: string; fabricCode: string; field: FabricUseField; isForUse: boolean }) =>
+      authedFetch<BulkUpsertResult>(`/fabric-tracking/bulk-upsert`, {
+        method: 'POST',
+        body: JSON.stringify({ rows: [{ id: args.id, fabricCode: args.fabricCode, [args.field]: args.isForUse }] }),
       }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['fabric-tracking'] }),
     onError: fabricWriteFailed,

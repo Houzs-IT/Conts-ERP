@@ -26,6 +26,7 @@ import {
   useFabricTrackings,
   useCreateFabric,
   useBulkUpsertFabrics,
+  FABRIC_USES,
   type FabricTier,
 } from '../../vendor/scm/lib/fabric-queries';
 import { FabricsTable } from '../../vendor/scm/components/FabricsTable';
@@ -178,6 +179,9 @@ const NewFabricDialog = ({ onClose }: { onClose: () => void }) => {
     sofaPriceTier: 'PRICE_2' as FabricTier,
     bedframePriceTier: 'PRICE_2' as FabricTier,
     curtainPriceTier: 'PRICE_2' as FabricTier,
+    isForSofa: true,
+    isForBedframe: true,
+    isForCurtain: true,
   });
 
   const set = <K extends keyof typeof form>(k: K, v: typeof form[K]) =>
@@ -186,6 +190,10 @@ const NewFabricDialog = ({ onClose }: { onClose: () => void }) => {
   const submit = () => {
     if (!form.fabricCode.trim()) {
       notify({ title: 'Fabric Code is required.', tone: 'error' });
+      return;
+    }
+    if (!FABRIC_USES.some((use) => form[use.field])) {
+      void notify({ title: 'Pick at least one: Sofa, Bedframe or Curtain.', tone: 'error' });
       return;
     }
     const colourList = form.colours.split(',').map((s) => s.trim()).filter(Boolean).map((label) => ({ label }));
@@ -201,6 +209,9 @@ const NewFabricDialog = ({ onClose }: { onClose: () => void }) => {
       sofaPriceTier: form.sofaPriceTier,
       bedframePriceTier: form.bedframePriceTier,
       curtainPriceTier: form.curtainPriceTier,
+      isForSofa: form.isForSofa,
+      isForBedframe: form.isForBedframe,
+      isForCurtain: form.isForCurtain,
       // Migration 0124/0125 — also create the POS-pickable fabric_library entry + colours.
       label: form.fabricDescription.trim() || form.fabricCode.trim(),
       colours: colourList,
@@ -262,6 +273,21 @@ const NewFabricDialog = ({ onClose }: { onClose: () => void }) => {
               value={form.colours} placeholder="e.g. Sand, Charcoal, Ivory"
               onChange={(e) => set('colours', e.target.value)} />
           </label>
+
+          <fieldset className="mb-3">
+            <legend className={FIELD_LABEL}>Used for (shows in the fabric picker on these lines)</legend>
+            <div className="flex flex-wrap gap-2">
+              {FABRIC_USES.map((use) => (
+                <label key={use.field}
+                  className="flex min-h-11 cursor-pointer items-center gap-2 rounded-md border border-border px-3 text-[13px] text-ink has-[:checked]:border-primary has-[:checked]:bg-primary/10">
+                  <input type="checkbox" className="h-4 w-4 accent-primary"
+                    checked={form[use.field]}
+                    onChange={(event) => set(use.field, event.target.checked)} />
+                  {use.label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
 
           {/* Commander 2026-05-27 (Fix 6): only Price 1 and Price 2 are in
               commercial use today. PRICE_3 dropped from the dropdown but

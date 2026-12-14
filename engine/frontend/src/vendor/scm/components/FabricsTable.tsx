@@ -25,6 +25,9 @@ import {
   useUpdateFabricSeries,
   useUpdateFabricActive,
   useDeleteFabric,
+  useUpdateFabricUse,
+  FABRIC_USES,
+  isFabricForUse,
   type FabricTier,
   type FabricTierField,
   type FabricTrackingRow,
@@ -110,6 +113,49 @@ const ActiveCell = ({ row }: { row: FabricTrackingRow }) => {
     >
       {isActive ? 'Active' : 'Inactive'}
     </button>
+  );
+};
+
+const fabricUseSummary = (fabric: FabricTrackingRow): string =>
+  FABRIC_USES.filter((use) => isFabricForUse(fabric, use.column)).map((use) => use.label).join(', ') || 'None';
+
+const UsesCell = ({ row }: { row: FabricTrackingRow }) => {
+  const updateUse = useUpdateFabricUse();
+  const askConfirm = useConfirm();
+  const tickedUseCount = FABRIC_USES.filter((use) => isFabricForUse(row, use.column)).length;
+  return (
+    <div className={styles.useToggles}>
+      {FABRIC_USES.map((use) => {
+        const isForUse = isFabricForUse(row, use.column);
+        const isLastTicked = isForUse && tickedUseCount === 1;
+        const lineName = use.label.toLowerCase();
+        return (
+          <button
+            key={use.field}
+            type="button"
+            className={styles.useToggle}
+            aria-pressed={isForUse}
+            disabled={updateUse.isPending || isLastTicked}
+            onClick={async () => {
+              if (await askConfirm({
+                title: isForUse ? `Hide on ${lineName} lines?` : `Show on ${lineName} lines?`,
+                body: isForUse
+                  ? `${row.fabric_code} will no longer be offered in the fabric picker on ${lineName} lines. Existing documents keep it.`
+                  : `${row.fabric_code} will be offered in the fabric picker on ${lineName} lines.`,
+                confirmLabel: isForUse ? 'Hide' : 'Show',
+              })) {
+                updateUse.mutate({ id: row.id, fabricCode: row.fabric_code, field: use.field, isForUse: !isForUse });
+              }
+            }}
+            title={isLastTicked
+              ? 'A fabric needs at least one use. Deactivate it instead.'
+              : isForUse ? `Shown on ${lineName} lines. Click to hide.` : `Hidden on ${lineName} lines. Click to show.`}
+          >
+            {use.label}
+          </button>
+        );
+      })}
+    </div>
   );
 };
 
@@ -216,6 +262,15 @@ const FABRIC_COLUMNS: GridColumn<FabricTrackingRow>[] = [
     searchValue: (fabric) => tierShort(curtainTier(fabric)),
     filterValue: (fabric) => tierShort(curtainTier(fabric)),
     sortFn: (left, right) => tierShort(curtainTier(left)).localeCompare(tierShort(curtainTier(right))),
+  },
+  {
+    key: 'usedFor',
+    label: 'Used for',
+    width: 230,
+    accessor: (fabric) => <UsesCell row={fabric} />,
+    searchValue: fabricUseSummary,
+    filterValue: fabricUseSummary,
+    sortFn: (left, right) => fabricUseSummary(left).localeCompare(fabricUseSummary(right)),
   },
   {
     key: 'active',
