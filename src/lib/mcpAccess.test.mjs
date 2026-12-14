@@ -590,3 +590,24 @@ test('scrub limits (re-review 2): fuzz, text mode over 1 MB never keeps what scr
     }
   }
 });
+
+test('scrub limits (re-review 3): crafted nesting and long names stay linear', () => {
+  const pad = 'p'.repeat(MAX_JSON_PARSE_CHARS + 50);
+  const time = (f) => { const t0 = performance.now(); const r = f(); return [performance.now() - t0, r]; };
+  for (const [open, close] of [['"code":{', '}'], ['"masked":[{', '}]']]) {
+    const d = 80_000;
+    const [ms, out] = time(() => scrubText(`{"pad":"${pad}",${open.repeat(d)}"token":"TOK9"${close.repeat(d)}}`));
+    assert.ok(ms < 1000, `${open} x${d}: ${ms} ms`);
+    assert.ok(!out.includes('TOK9'));
+  }
+  const camel = 'aB'.repeat(500_000);
+  for (const [label, f] of [
+    ['isSecretKeyName', () => isSecretKeyName(camel)],
+    ['text mode', () => scrubText(`{"pad":"${pad}","${camel}":1}`)],
+    ['parsed path', () => scrubValue({ [camel]: 1 })],
+  ]) { const [ms] = time(f); assert.ok(ms < 1000, `${label}: ${ms} ms`); }
+  // Still caught: a long run of letters ending in a credential word, and joined shapes at the end of a long name.
+  assert.equal(isSecretKeyName('a'.repeat(1_000_000) + 'password'), true);
+  assert.equal(isSecretKeyName('aB'.repeat(10_000) + 'Door_Pin'), true);
+  assert.equal(isSecretKeyName('aB'.repeat(10_000) + 'SmartLockPasswords'), true);
+});

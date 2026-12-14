@@ -110,6 +110,9 @@ const SECRET_HEADER_WORDS = new Set(['jwt', 'jwts', 'bearer', 'authorization', '
 /** A pin on a map, not a PIN: mapPin, pinLat, pinLng, pinLocation, dropPin, pinCount, pinColor. */
 const MAP_PIN_NEIGHBOURS = new Set(['map', 'lat', 'lng', 'lon', 'long', 'latitude', 'longitude', 'location', 'drop', 'count', 'color', 'colour']);
 
+/** Longer than any SECRET_JOINED_SHAPE match ("smartlockpasswords", "verificationcodes"). */
+const JOINED_MAX = 24;
+
 export function isSecretKeyName(k: string): boolean {
   const w = keyWords(k);
   const mapPin = (i: number) => MAP_PIN_NEIGHBOURS.has(w[i - 1] ?? '') || MAP_PIN_NEIGHBOURS.has(w[i + 1] ?? '');
@@ -119,7 +122,12 @@ export function isSecretKeyName(k: string): boolean {
     if (i + 1 < w.length && SECRET_PAIRS.some(([a, b]) => a.has(w[i]) && b.has(w[i + 1]))) return true;
   }
   // The words run together, ending in one of the shapes: door_pin -> doorpin, authKey -> authkey, smsCode -> smscode.
-  for (let i = 0; i + 1 < w.length; i++) if (SECRET_JOINED_SHAPE.test(w.slice(i).join(''))) return true;
+  // Only the last words, up to JOINED_MAX characters (the longest shape is 18): linear in the name, however long.
+  let tail = w[w.length - 1] ?? '';
+  for (let i = w.length - 2; i >= 0 && tail.length + w[i].length <= JOINED_MAX; i--) {
+    tail = w[i] + tail;
+    if (SECRET_JOINED_SHAPE.test(tail)) return true;
+  }
   return false;
 }
 /** The same rule as a RegExp-shaped object, for callers that test field names with `.test(k)`. */
@@ -509,6 +517,7 @@ export function scrubJsonText(t: string): string | null {
   let codes = new Int32Array(2 * 64), nc = 0;      // access-code spans, applied only in an access file
   const verdict = new Map<string, 0 | 1 | 2>();
   let accessFile = false;
+  let codeEnd = -1; // the end of the open code/masked/pin value the scan is inside, if any
   JSON_NAME.lastIndex = 0;
   for (let m = JSON_NAME.exec(t); m; m = JSON_NAME.exec(t)) {
     const name = jsonName(m[1]);
@@ -536,11 +545,15 @@ export function scrubJsonText(t: string): string | null {
       if (ne + 3 > edits.length) edits = grow(edits);
       edits[ne++] = at; edits[ne++] = end; edits[ne++] = 2;
     } else if (ACCESS_CODE_KEYS.has(name)) {
+      // Inside an open code value already spanned: this one would be dropped in the merge, and measuring it again at
+      // every level of nesting is quadratic.
+      if (at < codeEnd) continue;
       if (open) end = bracketEnd(t, at);
       else if (c0 === 34 && end < 0) return null;
       if (end < 0) { if (open) return null; continue; }
       if (nc + 2 > codes.length) codes = grow(codes);
       codes[nc++] = at; codes[nc++] = end;
+      if (open) codeEnd = end;
       // the scan goes on INSIDE an open value: whether it is withheld is known only at the end
     }
     if (ne / 3 > MAX_JSON_TEXT_EDITS) return null;
