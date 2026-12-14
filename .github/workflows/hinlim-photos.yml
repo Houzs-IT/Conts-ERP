@@ -45,7 +45,7 @@ jobs:
       - name: Upload to the SKU Master
         env:
           DATABASE_URL: ${{ secrets.PROD_DB_URL }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.R2_UPLOAD_TOKEN }}
           MODE: ${{ inputs.mode }}
           ONLY: ${{ inputs.only }}
         run: |
