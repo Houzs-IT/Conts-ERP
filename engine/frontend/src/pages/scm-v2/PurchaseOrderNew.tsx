@@ -58,6 +58,7 @@ import { useMfgProducts, useMaintenanceConfig, useSpecialAddons, mfgCategoryLabe
 import { activeOptions, maintPickerValues, fmtMoneySen } from '@2990s/shared';
 import { useFabricTrackings, fabricOptionLabel } from '../../vendor/scm/lib/fabric-queries';
 import { poMissingOptionLabels } from '../../conts/flowRules';
+import { ProjectPicker } from '../../conts/Pickers';
 import { useWarehouses } from '../../vendor/scm/lib/inventory-queries';
 import { sortByText, sortByNumeric, byText } from '../../vendor/scm/lib/sort-options';
 import {
@@ -581,6 +582,10 @@ export const PurchaseOrderNew = () => {
      code, trade creditors control), and picks it. Not on arrival, so a PO opened and then cancelled leaves no
      creditor behind. */
   const [newShop, setNewShop] = useState<{ name: string; receiptNo: string } | null>(null);
+  /* The receipt's project (finance, 14 Dec 2026: "the purchase order is not linked to projects"): filled from the
+     receipt when its lines name one project, changeable here, and saved on the PO. */
+  const [receiptProjectId, setReceiptProjectId] = useState<number | null>(null);
+  const [receiptProjects, setReceiptProjects] = useState(0);
   const receiptNoRef = useRef('');
   const createSupplier = useCreateSupplier();
   const addShopAsCreditor = () => {
@@ -592,8 +597,11 @@ export const PurchaseOrderNew = () => {
   useEffect(() => {
     if (!fromReceipt || receiptApplied.current) return;
     receiptApplied.current = true;
-    const r = readScmHandoff<{ receiptId: string; receiptNo: string; keeperName: string; vendorName: string | null; supplierId: string | null; floatId?: string | null; spendDate?: string; lines: Array<{ description: string; amountSen: number }> }>('poFromReceipt');
+    const r = readScmHandoff<{ receiptId: string; receiptNo: string; keeperName: string; vendorName: string | null; supplierId: string | null; floatId?: string | null; spendDate?: string; lines: Array<{ description: string; amountSen: number; projectId?: number | null }> }>('poFromReceipt');
     if (!r || r.receiptId !== fromReceipt) return;
+    const lineProjects = [...new Set(r.lines.map((l) => l.projectId).filter((p): p is number => p != null))];
+    setReceiptProjects(lineProjects.length);
+    if (lineProjects.length === 1) setReceiptProjectId(lineProjects[0]!);
     receiptFloatId.current = r.floatId ?? null;
     receiptNoRef.current = r.receiptNo;
     if (r.supplierId) setSupplierId(r.supplierId);
@@ -1096,6 +1104,7 @@ export const PurchaseOrderNew = () => {
       purchaseLocationId,
       items,
       asDraft,
+      projectId: fromReceipt && receiptProjectId != null ? receiptProjectId : undefined,
     };
 
     /* Over-convert soft-warn -> confirm -> replay (mirror of the confirmShortStock
@@ -1227,6 +1236,19 @@ export const PurchaseOrderNew = () => {
         notes={notes}
         onNotesChange={setNotes}
       />
+
+      {fromReceipt && (
+        <div style={{ padding: 'var(--space-3) var(--space-4)', border: '1px solid var(--line)', borderRadius: 'var(--radius-md)', fontSize: 'var(--fs-13)', color: 'var(--fg)', display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
+          <span style={{ fontWeight: 600 }}>Project</span>
+          <span style={{ flex: 1, minWidth: 260, maxWidth: 480 }}>
+            <ProjectPicker value={receiptProjectId} onChange={setReceiptProjectId} placeholder="No project" ariaLabel="Project" />
+          </span>
+          <span style={{ color: 'var(--fg-muted)' }}>
+            {receiptProjects > 1 ? 'The receipt\'s lines name more than one project: pick the one this PO is for.'
+              : receiptProjects === 1 ? 'From the receipt.' : 'The receipt names no project.'}
+          </span>
+        </div>
+      )}
 
       {newShop && !supplierId && (
         <div style={{ padding: 'var(--space-3) var(--space-4)', background: 'var(--c-cream)', border: '1px solid var(--line)', borderRadius: 'var(--radius-md)', fontSize: 'var(--fs-13)', color: 'var(--fg)', display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap' }}>

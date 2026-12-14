@@ -173,7 +173,7 @@ export function PettyCashFloat() {
   const issuePo = (r: Receipt) => {
     const ok = writeScmHandoff("poFromReceipt", {
       receiptId: r.id, receiptNo: r.receiptNo, keeperName: f?.keeperName ?? "", vendorName: r.vendorName, supplierId: r.supplierId ?? null, floatId: r.floatId, spendDate: r.spendDate,
-      lines: r.lines.map((l) => ({ description: l.description ?? "", amountSen: l.amountSen })),
+      lines: r.lines.map((l) => ({ description: l.description ?? "", amountSen: l.amountSen, projectId: l.projectId ?? null })),
     });
     if (!ok) { setNote("This browser could not pass the receipt on. Free some browser storage and try again."); return; }
     navigate(`/scm/purchase-orders/new?fromReceipt=${r.id}`);
