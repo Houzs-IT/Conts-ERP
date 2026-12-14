@@ -13,26 +13,26 @@ const appFor = (boxes: Record<string, string>) => {
   if (!access) throw new Error('levels did not parse');
   const permissions = contsPermissions(access);
   const app = new Hono<{ Bindings: Env; Variables: Variables }>();
-  app.use('*', async (c, next) => {
-    c.set('user', { scm_l2_configured: true, permissions, page_access: contsPageAccess(access) } as unknown as Variables['user']);
-    c.set('houzsUser', { permissions, permissions_set: new Set(permissions) } as unknown as Variables['houzsUser']);
+  app.use('*', async (context, next) => {
+    context.set('user', { scm_l2_configured: true, permissions, page_access: contsPageAccess(access) } as unknown as Variables['user']);
+    context.set('houzsUser', { permissions, permissions_set: new Set(permissions) } as unknown as Variables['houzsUser']);
     await next();
   });
   app.use('/renovation/quotations/*', scmAreaGuard('scm.sales.quotations', { readInheritsFrom: 'scm.sales.orders' }));
   app.use('/renovation/packages/*', scmAreaGuard('scm.sales.packages', { readInheritsFrom: 'scm.sales.orders' }));
   app.use('/renovation/variation-orders/*', scmAreaGuard('scm.sales.amendments', { readInheritsFrom: 'scm.sales.orders' }));
   app.use('/renovation/*', scmAreaGuard('scm.sales.orders', { writeLevel: 'view' }));
-  const keyed = (key: string, page?: string) => (c: AppContext & { json: (body: unknown, status?: number) => Response }) => {
-    if (!hasHouzsPerm(c, key)) return c.json({ error: 'forbidden' }, 403);
-    return (page ? pageEditRefusal(c, page) : null) ?? c.json({ ok: true });
+  const keyed = (key: string, page?: string) => (context: AppContext & { json: (body: unknown, status?: number) => Response }) => {
+    if (!hasHouzsPerm(context, key)) return context.json({ error: 'forbidden' }, 403);
+    return (page ? pageEditRefusal(context, page) : null) ?? context.json({ ok: true });
   };
-  app.post('/renovation/quotations', (c) => keyed('scm.renovation.quote')(c));
-  app.get('/renovation/packages', (c) => c.json({ ok: true }));
-  app.post('/renovation/packages', (c) => keyed('scm.renovation.quote')(c));
-  app.get('/renovation/variation-orders/:id', (c) => c.json({ ok: true }));
-  app.put('/renovation/variation-orders/:id', (c) => keyed('scm.renovation.quote')(c));
-  app.patch('/renovation/sales-orders/:docNo', (c) => keyed('scm.renovation.quote', 'scm.sales.orders')(c));
-  app.post('/renovation/sales-orders/:docNo/variation-orders', (c) => keyed('scm.renovation.quote', 'scm.sales.amendments')(c));
+  app.post('/renovation/quotations', (context) => keyed('scm.renovation.quote')(context));
+  app.get('/renovation/packages', (context) => context.json({ ok: true }));
+  app.post('/renovation/packages', (context) => keyed('scm.renovation.quote')(context));
+  app.get('/renovation/variation-orders/:id', (context) => context.json({ ok: true }));
+  app.put('/renovation/variation-orders/:id', (context) => keyed('scm.renovation.quote')(context));
+  app.patch('/renovation/sales-orders/:docNo', (context) => keyed('scm.renovation.quote', 'scm.sales.orders')(context));
+  app.post('/renovation/sales-orders/:docNo/variation-orders', (context) => keyed('scm.renovation.quote', 'scm.sales.amendments')(context));
   return app;
 };
 

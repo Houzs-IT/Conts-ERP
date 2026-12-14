@@ -355,7 +355,7 @@ export const PAGES: PageDef[] = [
     label: "Quotations",
     partialMeaning: "Open the quotations and templates screens; writes need edit.",
     supportsPartial: true,
-    backfill: (p) => (isOwner(p) ? "full" : "none"),
+    backfill: (position) => (isOwner(position) ? "full" : "none"),
   },
   {
     key: "scm.sales.packages",
@@ -363,7 +363,7 @@ export const PAGES: PageDef[] = [
     label: "Packages",
     partialMeaning: "Open the packages screens; writes need edit.",
     supportsPartial: true,
-    backfill: (p) => (isOwner(p) ? "full" : "none"),
+    backfill: (position) => (isOwner(position) ? "full" : "none"),
   },
   {
     key: "scm.sales.amendments",
@@ -371,7 +371,7 @@ export const PAGES: PageDef[] = [
     label: "VO",
     partialMeaning: "Open the VO screens; writes need edit.",
     supportsPartial: true,
-    backfill: (p) => (isOwner(p) ? "full" : "none"),
+    backfill: (position) => (isOwner(position) ? "full" : "none"),
   },
   {
     key: "scm.procurement",
