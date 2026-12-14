@@ -523,24 +523,45 @@ const param = (value: string, name: string): string =>
   new RegExp(`;\\s*${name}\\s*=\\s*(?:"([^"]*)"|([^;\\s]+))`, 'i').exec(value)?.slice(1).find(x => x !== undefined) ?? '';
 
 function decodeBase64(body: string): Uint8Array | null {
-  try {
-    const bin = atob(body.replace(/[^A-Za-z0-9+/=]/g, ''));
-    return Uint8Array.from(bin, c => c.charCodeAt(0));
-  } catch {
-    return null;
+  // Straight into bytes (no binary string, no per-character callback): one large part stays small.
+  const map = new Int16Array(128).fill(-1);
+  const abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  for (let i = 0; i < 64; i++) map[abc.charCodeAt(i)] = i;
+  const out = new Uint8Array(Math.floor((body.length * 3) / 4) + 3);
+  let n = 0, acc = 0, bits = 0, seen = 0;
+  for (let i = 0; i < body.length; i++) {
+    const c = body.charCodeAt(i);
+    if (c === 61) break; // "=": padding, the end
+    const v = c < 128 ? map[c] : -1;
+    if (v < 0) { if (c === 10 || c === 13 || c === 32 || c === 9) continue; return null; }
+    acc = (acc << 6) | v; bits += 6; seen++;
+    if (bits >= 8) { bits -= 8; out[n++] = (acc >> bits) & 0xff; }
   }
+  if (seen % 4 === 1) return null;
+  return out.subarray(0, n);
 }
 function decodeQuotedPrintable(body: string): Uint8Array {
-  const soft = body.replace(/=\r?\n/g, '');
-  const out: number[] = [];
-  for (let i = 0; i < soft.length; i++) {
-    const hex = soft[i] === '=' ? /^[0-9A-Fa-f]{2}$/.exec(soft.slice(i + 1, i + 3)) : null;
-    if (hex) { out.push(parseInt(hex[0], 16)); i += 2; continue; }
-    const c = soft.charCodeAt(i);
-    if (c < 0x80) out.push(c);
-    else for (const b of new TextEncoder().encode(soft[i])) out.push(b);
+  // Into one Uint8Array (scrub-limits review): a byte per "=XX" or ASCII character, UTF-8 for anything else.
+  const out = new Uint8Array(body.length * 3);
+  const enc = new TextEncoder();
+  let n = 0;
+  const hexv = (c: number) => (c >= 48 && c <= 57 ? c - 48 : c >= 65 && c <= 70 ? c - 55 : c >= 97 && c <= 102 ? c - 87 : -1);
+  for (let i = 0; i < body.length; i++) {
+    const c = body.charCodeAt(i);
+    if (c === 61) {
+      // soft line break: "=" at the end of a line
+      if (body.charCodeAt(i + 1) === 10) { i += 1; continue; }
+      if (body.charCodeAt(i + 1) === 13 && body.charCodeAt(i + 2) === 10) { i += 2; continue; }
+      const h = hexv(body.charCodeAt(i + 1)), l = hexv(body.charCodeAt(i + 2));
+      if (h >= 0 && l >= 0) { out[n++] = (h << 4) | l; i += 2; continue; }
+    }
+    if (c < 0x80) { out[n++] = c; continue; }
+    const cp = body.codePointAt(i)!;
+    const r = enc.encodeInto(String.fromCodePoint(cp), out.subarray(n));
+    n += r.written ?? 0;
+    if (cp > 0xffff) i++;
   }
-  return new Uint8Array(out);
+  return out.subarray(0, n);
 }
 function decodeCharset(bytes: Uint8Array, charset: string): string {
   try { return new TextDecoder(charset || 'utf-8', { fatal: false }).decode(bytes); } catch { return new TextDecoder('utf-8', { fatal: false }).decode(bytes); }

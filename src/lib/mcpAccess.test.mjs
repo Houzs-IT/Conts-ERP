@@ -438,3 +438,76 @@ test('meeting text: passcodes without a colon, on the next line, PIN and 密码,
   assert.ok(out.includes('Password: required'), out);
   assert.equal(withholdLinksInText('Passcode 998877 for the gym').text, 'Passcode 998877 for the gym');
 });
+
+/* ---------- scrub limits (after #1714) ---------- */
+
+const { MAX_LINK_CHARS, MAX_JSON_PARSE_CHARS, scrubJsonText, OWN_PAGES_PROJECTS } = await import('../../functions/_lib/mcpAccess.ts');
+
+test('scrub limits: the worst input shapes of the get_file path fit a 60 MB heap', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const lib = new URL('../../functions/_lib/', import.meta.url).href;
+  for (const shape of ['query', 'deep', 'jarr', 'jrec', 'mime', 'qp', 'slash2']) {
+    const code = `
+      import { register } from 'node:module';
+      register('data:text/javascript,' + encodeURIComponent(\`export async function resolve(s, c, next) {
+        try { return await next(s, c); } catch (e) { if (s.startsWith('.') && !/\\\\.[a-z]+$/.test(s)) return next(s + '.ts', c); throw e; }
+      }\`));
+      const G = await import('${lib}mcpGetDocument.ts');
+      const N = 4_900_000;
+      const rep = (u) => u.repeat(Math.ceil(N / u.length)).slice(0, N);
+      let text, mime = 'text/plain', name = 'a.txt';
+      switch ('${shape}') {
+        case 'query': text = 'https://e.x/p?' + rep('a=b&'); break;
+        case 'deep': { let u = 'https://e.x/q?' + rep('a=b&').slice(0, N - 60); for (let i = 0; i < 3; i++) u = 'https://e.x/w?u=' + encodeURIComponent(u); text = u.slice(0, N + 200); break; }
+        case 'jarr': text = '[' + rep('{},').slice(0, -1) + ']'; mime = 'application/json'; name = 'a.json'; break;
+        case 'jrec': text = '[' + rep('{"a":1,"b":"x"},'); text = text.slice(0, text.lastIndexOf('},') + 1) + ']'; mime = 'application/json'; name = 'a.json'; break;
+        case 'mime': { const b = Buffer.from(rep('see https://e.x/r?token=abc ok ').slice(0, Math.floor(N * 0.7))).toString('base64').replace(/(.{76})/g, '$1\\n'); text = 'Content-Type: text/plain\\nContent-Transfer-Encoding: base64\\n\\n' + b; mime = 'message/rfc822'; name = 'a.eml'; break; }
+        case 'qp': text = 'Content-Type: text/plain\\nContent-Transfer-Encoding: quoted-printable\\n\\n' + rep('h=C3=A9 https://e.x/r?tok=\\nen=3D1 '); mime = 'message/rfc822'; name = 'a.eml'; break;
+        case 'slash2': text = rep('https:\\\\/\\\\/e.x\\\\/r?token=1 '); break;
+      }
+      const bytes = new TextEncoder().encode(text); text = null;
+      const out = G.scrubTextFile(bytes, mime, name);
+      if (!out) throw new Error('refused');
+      const s = new TextDecoder().decode(out);
+      if (/token=abc|token=1|tok=/.test(s.slice(0, 200000))) throw new Error('not scrubbed');
+      console.log('ok');
+    `;
+    const out = execFileSync(process.execPath, ['--experimental-strip-types', '--no-warnings', '--max-old-space-size=60', '--input-type=module', '-e', code], { encoding: 'utf8', timeout: 180_000 });
+    assert.match(out, /^ok/m, shape);
+  }
+});
+
+test('scrub limits: a link over 8 KB is withheld unparsed; large JSON is scrubbed as text', () => {
+  const long = `https://e.x/p?${'a=b&'.repeat(MAX_LINK_CHARS / 4)}`;
+  assert.equal(withholdLinksInText(`see ${long} ok`).text, `see ${LINK_WITHHELD} ok`);
+  assert.equal(isSignInLink(long), true);
+  const rows = Array.from({ length: 30_000 }, (_, i) => ({ id: i, name: 'row', password: 'p' + i, resetLink: 'https://x.com/r', url: i === 7 ? 'https://x.com/reset-password?token=t' : '/reservations/bookings?open=R1' }));
+  const big = JSON.stringify(rows);
+  assert.ok(big.length > MAX_JSON_PARSE_CHARS);
+  const out = scrubText(big);
+  assert.ok(!/"password":"p/.test(out) && !out.includes('token=t') && !out.includes('"resetLink":"https'), out.slice(0, 300));
+  assert.ok(out.includes('"password":null') && out.includes('/reservations/bookings?open=R1'));
+  assert.deepEqual(JSON.parse(out)[0], { id: 0, name: 'row', password: null, resetLink: LINK_WITHHELD, url: '/reservations/bookings?open=R1' });
+  assert.equal(scrubJsonText('{"a":1,"b":"x"}'), '{"a":1,"b":"x"}');
+});
+
+test('scrub limits S2: more credential name shapes; map pins and look-alikes stay', () => {
+  for (const k of ['doorpin', 'gatepass', 'lockpassword', 'lockboxcodes', 'mailboxpasscode', 'keyboxcode', 'smartlockpin', 'keypadcode', 'alarmpin', 'unlockcode', 'entrycodes', 'accesspass', 'wifipasscode',
+    'door_pin', 'smartLockPasscode', 'authkey', 'authKey', 'masterKey', 'hmac_key', 'privkey', 'encryptionKey', 'jwt', 'bearer', 'authorization', 'Authorization', 'cookie', 'credential', 'credentials',
+    'verificationCode', 'reset_code', 'smsCode', 'otpcode', 'loginCodes', 'recoverycodes', 'cvv', 'cvc'])
+    assert.equal(isSecretKeyName(k), true, k);
+  for (const k of ['mapPin', 'pinLat', 'pinLng', 'pinLocation', 'dropPin', 'pinCount', 'pinColor', 'blockCode', 'passKey', 'needs_pass_key', 'wifiName', 'entryDate', 'keyboard', 'monkey', 'turnkey', 'doorNumber', 'lockType', 'accessLevel'])
+    assert.equal(isSecretKeyName(k), false, k);
+  assert.equal(isSecretKeyName('pin'), true);
+  assert.equal(isSecretKeyName('doorPin'), true);
+});
+
+test("scrub limits: own hosts are the real Pages projects and their previews; an absolute placeholder host is not own", () => {
+  for (const h of ['theconts.com', 'os.theconts.com', ...OWN_PAGES_PROJECTS.map(p => `${p}.pages.dev`), 'abc123.theconts-os.pages.dev', 'staging-preview.theconts-os.pages.dev'])
+    assert.equal(isOwnHost(h), true, h);
+  for (const h of ['x', 'theconts.pages.dev', 'theconts-evil.pages.dev', 'x.theconts-evil.pages.dev', 'evil.theconts.pages.dev', 'theconts-erp.pages.dev', 'a.b.theconts-os.pages.dev', 'theconts.com.evil.com'])
+    assert.equal(isOwnHost(h), false, h);
+  assert.equal(withholdLinksInText('https://x/api/auth/magic/abc').text, LINK_WITHHELD);
+  assert.equal(withholdLinksInText('https://theconts-evil.pages.dev/api/invite/accept/abc').text, LINK_WITHHELD);
+  assert.equal(withholdLinksInText('https://abc.theconts-os.pages.dev/api/owners/1/invite').text, 'https://abc.theconts-os.pages.dev/api/owners/1/invite');
+});

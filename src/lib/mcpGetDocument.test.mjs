@@ -345,3 +345,14 @@ test('re-review @3c50c464: text parts by file name, every message of an mbox, UT
   assert.equal(G.scrubTextFile(huge, 'text/plain', 'big.txt'), null);
   assert.equal(G.scrubTextFile(huge, 'application/pdf', 'big.pdf'), huge);
 });
+
+test('scrub limits: base64 and quoted-printable decode straight to bytes, non-ASCII included', () => {
+  const body = 'café 東京 https://x.com/reset-password?token=abc 😀 end';
+  const b64 = Buffer.from(body).toString('base64').replace(/(.{20})/g, '$1\r\n');
+  const qp = 'caf=C3=A9 =E6=9D=B1=E4=BA=AC https://x.com/reset-password?tok=\r\nen=3Dabc =F0=9F=98=80 end';
+  for (const [cte, b] of [['base64', b64], ['quoted-printable', qp]]) {
+    const eml = `Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: ${cte}\r\n\r\n${b}\r\n`;
+    const out = new TextDecoder().decode(G.scrubTextFile(new TextEncoder().encode(eml), 'message/rfc822', 'a.eml'));
+    assert.ok(out.includes('café 東京 (link withheld) 😀 end'), `${cte}: ${out}`);
+  }
+});

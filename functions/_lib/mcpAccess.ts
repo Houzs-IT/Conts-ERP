@@ -100,12 +100,26 @@ const SECRET_PAIRS: [Set<string>, Set<string>][] = [
 ];
 
 /** Whether a field name is credential-shaped: by its words (keyWords), never by a substring. */
+/** More shapes (scrub-limits review), on one word and on the name's words run together (doorPin, door_pin, doorpin):
+ *  door / gate / lock / mailbox / keypad / alarm / entry / access / Wi-Fi codes, PINs and passwords; auth, master, HMAC,
+ *  private and encryption keys (not "pass key": in The Conts that is a building's access-card job, reservations/:id
+ *  passKey, needs_pass_key); verification, reset, SMS, OTP, login and recovery codes. */
+const SECRET_JOINED_SHAPE = /^(?:door|gate|lock|lockbox|mailbox|keybox|smartlock|keypad|alarm|unlock|entry|access|wifi)(?:code|pin|pass(?:word|code)?)s?$|^(?:auth|master|hmac|priv|private|encryption)keys?$|^(?:verification|reset|sms|otp|login|recovery)codes?$/;
+/** Words that are credentials on their own: JWTs, bearer tokens, Authorization headers, cookies, credentials. */
+const SECRET_HEADER_WORDS = new Set(['jwt', 'jwts', 'bearer', 'authorization', 'cookie', 'cookies', 'credential', 'credentials', 'cvv', 'cvc', 'cvv2', 'ssn']);
+/** A pin on a map, not a PIN: mapPin, pinLat, pinLng, pinLocation, dropPin, pinCount, pinColor. */
+const MAP_PIN_NEIGHBOURS = new Set(['map', 'lat', 'lng', 'lon', 'long', 'latitude', 'longitude', 'location', 'drop', 'count', 'color', 'colour']);
+
 export function isSecretKeyName(k: string): boolean {
   const w = keyWords(k);
+  const mapPin = (i: number) => MAP_PIN_NEIGHBOURS.has(w[i - 1] ?? '') || MAP_PIN_NEIGHBOURS.has(w[i + 1] ?? '');
   for (let i = 0; i < w.length; i++) {
-    if (SECRET_WORDS.has(w[i]) || SECRET_WORD_SHAPE.test(w[i])) return true;
+    if ((w[i] === 'pin' || w[i] === 'pins') && mapPin(i)) continue;
+    if (SECRET_WORDS.has(w[i]) || SECRET_HEADER_WORDS.has(w[i]) || SECRET_WORD_SHAPE.test(w[i]) || SECRET_JOINED_SHAPE.test(w[i])) return true;
     if (i + 1 < w.length && SECRET_PAIRS.some(([a, b]) => a.has(w[i]) && b.has(w[i + 1]))) return true;
   }
+  // The words run together, ending in one of the shapes: door_pin -> doorpin, authKey -> authkey, smsCode -> smscode.
+  for (let i = 0; i + 1 < w.length; i++) if (SECRET_JOINED_SHAPE.test(w.slice(i).join(''))) return true;
   return false;
 }
 /** The same rule as a RegExp-shaped object, for callers that test field names with `.test(k)`. */
@@ -204,6 +218,12 @@ const NAMED_ENTITY: Record<string, string> = { sol: '/', colon: ':', quest: '?',
  *  passed on unchecked. */
 export const MAX_SCRUB_CHARS = 5_000_000;
 export const TOO_LONG_WITHHELD = '(withheld: too long to check for links)';
+/** A single link longer than this is withheld without being parsed (scrub-limits review: one 5 MB "?a=b&..." link cost
+ *  80 MB through URL.searchParams and the decode rounds). Real links, sign-in ones included, are far shorter. */
+export const MAX_LINK_CHARS = 8192;
+/** Above this, JSON text is scrubbed as text (scrubJsonText), not parsed into objects and written back: 1.6M "{}"
+ *  cost 150 MB as objects. */
+export const MAX_JSON_PARSE_CHARS = 1_000_000;
 
 const ESCAPE_ANY = /\\\/|&#x([0-9a-f]{1,6});?|&#(\d{1,7});?|&(sol|colon|quest|equals|amp|num|period|percnt);/gi;
 
@@ -284,6 +304,8 @@ const queryKeys = (q: string): string[] => [...q.matchAll(/(?:^|[?&#;])([^=&#?;]
  *  Query values are decoded (up to 3 rounds) and checked again, so a tracking wrapper (?u=https%3A%2F%2F...) does not
  *  hide the link inside it. */
 export function isSignInLink(link: string, depth = 0): boolean {
+  // Too long to be an ordinary link, and too costly to parse (URL, its query, three rounds of decoding): withheld.
+  if (link.length > MAX_LINK_CHARS) return true;
   const raw = unescapeLinkText(link);
   let u: URL;
   try {
@@ -312,9 +334,13 @@ export function isSignInLink(link: string, depth = 0): boolean {
 }
 
 /** The Conts app's own hosts: an /api/ address there is not judged by its path words (re-review of #1714, S3). */
+/** The Cloudflare Pages projects that serve The Conts (wrangler.toml `theconts-os`; the engine's `theconts-scm` and
+ *  `theconts-scm-live`, see the deploy workflows). Their preview deployments are <branch-or-hash>.<project>.pages.dev. */
+export const OWN_PAGES_PROJECTS = ['theconts-os', 'theconts-scm', 'theconts-scm-live'];
 export function isOwnHost(host: string): boolean {
   const h = String(host ?? '').toLowerCase().replace(/\.$/, '');
-  return h === 'x' || h === 'theconts.com' || h.endsWith('.theconts.com') || /^theconts[a-z0-9-]*\.pages\.dev$/.test(h) || /\.theconts[a-z0-9-]*\.pages\.dev$/.test(h);
+  if (h === 'theconts.com' || h.endsWith('.theconts.com')) return true;
+  return OWN_PAGES_PROJECTS.some(p => h === `${p}.pages.dev` || (h.endsWith(`.${p}.pages.dev`) && /^[a-z0-9-]+$/.test(h.slice(0, -`.${p}.pages.dev`.length))));
 }
 
 /** A link without its password query keys (PASSCODE_QUERY), or the link itself when it has none. */
@@ -349,6 +375,11 @@ export function withholdLinksInText(s: string, depth = 0): { text: string; hit: 
     const trail = /[.,;:!?]+$/.exec(whole)?.[0] ?? '';
     const link = trail ? whole.slice(0, -trail.length) : whole;
     if (!link) continue;
+    if (link.length > MAX_LINK_CHARS) {
+      const [a, b] = originalSpan(src, s.length, m.index!, m.index! + link.length);
+      edits.push({ a, b, with: LINK_WITHHELD });
+      continue;
+    }
     // A meeting's password keys go first (Zoom ?pwd=, Webex &passcode=): the rest of the link is then judged.
     const kept = withoutPasscode(link);
     const replacement = isSignInLink(kept, depth) ? LINK_WITHHELD : kept !== link ? kept : null;
@@ -410,6 +441,8 @@ export function scrubValue(v: unknown): unknown {
  *  plain text (errors, "The ERP says ...", Mail Center's answers), whichever it is. */
 export function scrubText(t: string): string {
   if (t.length > MAX_SCRUB_CHARS) return TOO_LONG_WITHHELD;
+  // Large text: never parsed into objects; credential fields by name and sign-in links found in the text itself.
+  if (t.length > MAX_JSON_PARSE_CHARS) return withholdLinksInText(scrubJsonText(t)).text;
   const trimmed = t.trim();
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
     try { return JSON.stringify(scrubValue(JSON.parse(trimmed))); } catch { /* not JSON: scanned as text below */ }
@@ -419,6 +452,38 @@ export function scrubText(t: string): string {
     try { return `${withholdLinksInText(t.slice(0, nl)).text}\n${JSON.stringify(scrubValue(JSON.parse(t.slice(nl + 1))))}`; } catch { /* as text */ }
   }
   return withholdLinksInText(t).text;
+}
+
+/** One JSON member written in text: "name": scalar. */
+const JSON_MEMBER = /"((?:[^"\\\r\n]|\\.){1,120})"(\s*:\s*)("(?:[^"\\]|\\.)*"|-?\d[\d.eE+-]*|true|false|null)/g;
+
+/** Credential fields in JSON TEXT, without parsing it (large files): a member whose name isSecretKeyName has its scalar
+ *  value replaced by null, and one isSignInLinkKey names gets LINK_WITHHELD. Values that are objects or lists, and the
+ *  access-item `code` rule, need the parsed path (a known limit of text mode, used above MAX_JSON_PARSE_CHARS). */
+export function scrubJsonText(t: string): string {
+  if (!t.includes('":') && !/"\s+:/.test(t)) return t;
+  // No String.replace: with a callback for every member it builds the whole output even when nothing changes
+  // (2.4M members cost over 100 MB). Only the members to change are kept, then joined once.
+  const verdict = new Map<string, 0 | 1 | 2>();
+  const edits: { a: number; b: number; with: string }[] = [];
+  JSON_MEMBER.lastIndex = 0;
+  for (let m = JSON_MEMBER.exec(t); m; m = JSON_MEMBER.exec(t)) {
+    const name = m[1];
+    let v = verdict.get(name);
+    if (v === undefined) {
+      v = isSecretKeyName(name) ? 1 : isSignInLinkKey(name) ? 2 : 0;
+      if (verdict.size < 10_000) verdict.set(name, v);
+    }
+    if (!v) continue;
+    const valueAt = m.index + m[0].length - m[3].length;
+    edits.push({ a: valueAt, b: m.index + m[0].length, with: v === 1 ? 'null' : `"${LINK_WITHHELD}"` });
+  }
+  if (!edits.length) return t;
+  const pieces: string[] = [];
+  let at = 0;
+  for (const e of edits) { pieces.push(t.slice(at, e.a), e.with); at = e.b; }
+  pieces.push(t.slice(at));
+  return pieces.join('');
 }
 
 /** Money and people field names: the leak check reports where these reach a staff account (names only, never values). */
