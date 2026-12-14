@@ -1,0 +1,57 @@
+/* Daily Bank — Print and Export image (the owner's Claude Design redesign,
+   batch 3). The sheet is A4 portrait; on paper it is the only thing printed
+   (index.css lets `print-area` through). */
+
+.backdrop {
+  position: fixed; inset: 0; z-index: 60; display: flex; align-items: flex-start; justify-content: center;
+  padding: 32px 16px; background: rgba(17, 20, 15, 0.45); overflow-y: auto;
+}
+.modal { width: min(900px, 100%); background: rgb(var(--eng-surface)); border-radius: 12px; box-shadow: 0 20px 60px rgba(17, 24, 16, 0.3); overflow: hidden; }
+.modalHead { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--hz-c-surface-dim); color: var(--hz-c-ink); }
+.modalHead > svg { color: var(--hz-c-primary); }
+.modalTitles { flex: 1; min-width: 200px; display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
+.modalTitles > span { font-size: 12px; color: var(--hz-c-ink-muted); }
+.primary, .secondary {
+  height: 32px; display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; border-radius: 7px;
+  font: 600 12.5px 'IBM Plex Sans', system-ui, sans-serif; cursor: pointer;
+}
+.primary { border: 1px solid var(--hz-c-primary); background: var(--hz-c-primary); color: rgb(var(--eng-surface)); }
+.primary:disabled { background: var(--hz-c-border-strong); border-color: var(--hz-c-border-strong); cursor: default; }
+.secondary { border: 1px solid var(--hz-c-border); background: rgb(var(--eng-surface)); color: var(--hz-c-ink-secondary); }
+.secondary:hover:not(:disabled) { background: var(--hz-c-surface-2); }
+.iconButton { width: 32px; height: 32px; display: grid; place-items: center; border: 1px solid var(--hz-c-border); border-radius: 7px; background: rgb(var(--eng-surface)); color: var(--hz-c-ink-secondary); cursor: pointer; }
+.hint { padding: 8px 16px; font-size: 12.5px; color: var(--hz-c-primary-ink); background: var(--hz-c-primary-soft); }
+.preview { padding: 16px; background: var(--hz-c-bg); max-height: 72vh; overflow: auto; }
+.image { display: block; max-width: 100%; margin: 0 auto; box-shadow: 0 2px 12px rgba(17, 24, 16, 0.18); }
+
+/* ── The A4 sheet ── */
+.sheet {
+  width: 100%; max-width: 794px; margin: 0 auto; box-sizing: border-box; padding: 28px 30px; background: rgb(var(--eng-surface)); color: var(--hz-c-ink);
+  font: 11.5px/1.4 'IBM Plex Sans', system-ui, sans-serif; font-variant-numeric: tabular-nums;
+}
+.letterhead { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding-bottom: 10px; border-bottom: 2px solid var(--hz-c-ink); }
+.company { font-size: 16px; font-weight: 700; }
+.docBlock { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-size: 11px; color: var(--hz-c-ink-secondary); }
+.docBlock > b { font-size: 14px; letter-spacing: 0.08em; color: var(--hz-c-ink); }
+.inkBar { display: flex; justify-content: space-between; margin: 12px 0 10px; padding: 8px 12px; background: var(--hz-c-primary); color: rgb(var(--eng-surface)); border-bottom: 2px solid var(--hz-c-accent); }
+.inkBar > b { letter-spacing: 0.12em; }
+.sheetTable { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
+.sheetTable th { text-align: left; font-size: 9.5px; font-weight: 700; letter-spacing: 0.06em; color: var(--hz-c-ink-secondary); padding: 5px 6px; border-bottom: 1px solid var(--hz-c-border); }
+.sheetTable td { padding: 4px 6px; border-bottom: 1px solid var(--hz-c-bg); vertical-align: top; }
+.bankHead th { font-size: 11.5px; letter-spacing: 0; color: var(--hz-c-ink); background: rgb(var(--eng-accent-soft)); border-bottom: 1px solid var(--hz-c-border); }
+.code { font-weight: 400; color: var(--hz-c-ink-muted); margin-left: 6px; }
+.num { text-align: right !important; white-space: nowrap; }
+.muted td, .muted { color: var(--hz-c-ink-muted); }
+.pending td { color: rgb(var(--eng-warning-text)); }
+.subtotal td { background: var(--hz-c-surface-2); font-weight: 600; }
+.available td { background: var(--hz-c-synced-bg); color: var(--hz-c-synced); font-weight: 700; border-top: 1px solid var(--hz-c-synced); }
+.band { display: flex; justify-content: space-between; margin: 8px 0 14px; padding: 9px 12px; background: var(--hz-c-primary-soft); color: var(--hz-c-primary-ink); font-size: 12.5px; }
+.upcomingTitle { margin: 6px 0; font-weight: 700; }
+.note { margin: 6px 0 12px; color: var(--hz-c-ink-secondary); }
+.footer { display: flex; justify-content: space-between; margin-top: 18px; padding-top: 8px; border-top: 1px solid var(--hz-c-border); font-size: 10px; color: var(--hz-c-ink-muted); }
+.signatures { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 48px; }
+.signatures > span { padding-top: 6px; border-top: 1px solid var(--hz-c-ink); font-size: 11px; }
+
+@media print {
+  .sheet { max-width: none; padding: 0; }
+}

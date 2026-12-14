@@ -87,14 +87,26 @@ const draw = () => {
   return r;
 };
 
-describe('the tab strip', () => {
-  /* The advice is uploaded on the Merchant reconciliation screen only (owner
-     2026-09-12: bank statement reconciliation 的 payment advice 拿掉;
-     docs/bugs/0839) — one door to one table. */
+describe('the view switch', () => {
+  /* The advice is uploaded on Merchant reports only (owner 2026-09-12: bank
+     statement reconciliation 的 payment advice 拿掉; docs/bugs/0839) — one door
+     to one table. */
   test('does not carry the payment advice — that door is on the merchant screen', () => {
     render(<MemoryRouter><BankRecon /></MemoryRouter>);
     expect(screen.queryByText('Payment advice')).toBeNull();
-    expect(screen.getByText('Bank statement')).toBeTruthy();
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Statements', 'Files', 'Money to come in', 'Still with the merchants']);
+  });
+
+  /* The redesign: the page is "Bank statements", opening on the months, and the
+     view lives in the address so To do and Daily Bank can link straight in. */
+  test('opens on the statements, and on the view the address asks for', () => {
+    const first = render(<MemoryRouter><BankRecon /></MemoryRouter>);
+    expect(screen.getByText('Bank statements')).toBeTruthy();
+    expect(screen.getByText('by month tab')).toBeTruthy();
+    first.unmount();
+    render(<MemoryRouter initialEntries={['/scm/bank-recon?view=transit']}><BankRecon /></MemoryRouter>);
+    expect(screen.getByRole('tab', { name: 'Still with the merchants' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByText('Sitting with the merchants right now')).toBeTruthy();
   });
 });
 
@@ -145,9 +157,25 @@ describe('the statements waiting for money', () => {
     /* Amount blank = the rest of it; nobody retypes a number the statement
        already knows. */
     expect(receivedMutate).toHaveBeenCalledWith(
-      { batchId: 1, receivedOn: '2026-08-19', amountSen: null },
+      { batchId: 1, receivedOn: '2026-08-19' },
       expect.anything(),
     );
+
+    /* "3,500.00" went through Number() as NaN, reached the server as null and
+       journaled the whole outstanding. A thousands comma is what people type. */
+    fireEvent.change(screen.getByLabelText('Amount of this credit'), { target: { value: '3,500.00' } });
+    fireEvent.click(screen.getByText('Money received'));
+    expect(receivedMutate).toHaveBeenLastCalledWith(
+      { batchId: 1, receivedOn: '2026-08-19', amountSen: 350000 },
+      expect.anything(),
+    );
+
+    /* Unreadable is refused on screen, never sent as "the rest of it". */
+    const before = receivedMutate.mock.calls.length;
+    fireEvent.change(screen.getByLabelText('Amount of this credit'), { target: { value: '3.500,00' } });
+    fireEvent.click(screen.getByText('Money received'));
+    expect(receivedMutate.mock.calls.length).toBe(before);
+    expect(screen.getByRole('alert')).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText('Amount of this credit'), { target: { value: '2000.00' } });
     fireEvent.click(screen.getByText('Money received'));

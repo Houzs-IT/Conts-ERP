@@ -13,6 +13,7 @@
 // `app.route` only, and a sub-router would take these out of the matrix.
 // ----------------------------------------------------------------------------
 
+/* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped throughout the acc layer (as in Houzs, where this code comes from) */
 import type { Context } from 'hono';
 import type { Env, Variables } from '../env';
 import { hasHouzsPerm } from '../lib/houzs-perms';
@@ -154,6 +155,31 @@ export const payoutUpload = guard(async (c) => {
   if (dayErr) return c.json({ error: 'save_failed', reason: dayErr.message }, 500);
 
   return c.json({ ok: true, payoutId, advice, status });
+});
+
+/* The charge choices alone (brought over from Houzs with its bank reconciliation, 14 Dec 2026). */
+async function chargeChoices(sb: any, companyId: number): Promise<
+  | { ok: true; chargeAccounts: Array<{ accountCode: string; accountName: string }>; feeAccountByAcquirer: Record<string, string | null> }
+  | { ok: false; reason: string }
+> {
+  const accounts = await expenseLeafAccounts(sb, companyId);
+  if (!accounts.ok) return { ok: false, reason: accounts.reason };
+  const { data: acqRaw, error: acqErr } = await sb.from('acc_acquirers')
+    .select('code, fee_account_code').eq('company_id', companyId);
+  if (acqErr) return { ok: false, reason: acqErr.message };
+  const feeAccountByAcquirer: Record<string, string | null> = {};
+  for (const a of (acqRaw ?? []) as Array<Record<string, any>>) feeAccountByAcquirer[String(a.code)] = a.fee_account_code == null ? null : String(a.fee_account_code);
+  return { ok: true, chargeAccounts: accounts.accounts, feeAccountByAcquirer };
+}
+
+/* ── GET /settlement/charge-accounts — the choices alone, for a charge kept
+   off a bank credit (owner 2026-09-30: GHL sends no advice) ─────────────── */
+export const chargeAccountsHandler = guard(async (c) => {
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  const choices = await chargeChoices(c.get('supabase'), co.companyId);
+  if (!choices.ok) return c.json({ error: 'load_failed', reason: choices.reason }, 500);
+  return c.json({ chargeAccounts: choices.chargeAccounts, feeAccountByAcquirer: choices.feeAccountByAcquirer });
 });
 
 /* ── GET /settlement/payouts — the list, each re-checked live ─────────────── */
