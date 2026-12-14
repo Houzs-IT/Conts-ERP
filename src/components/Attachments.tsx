@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import Icon from './Icon';
 import { cx } from '../lib/design-tokens';
 import { errorMessage } from '../lib/api';
+import { makePhotoThumbUrl } from '../lib/photoStamp';
 import { Button } from './Button';
 import { useToast } from './Toast';
 
@@ -130,11 +131,11 @@ export function MediaGallery({ items, upload, onDone, addLabel = 'Add photo', ca
     setNotice(skipped ? (files.length ? `${skipped === 1 ? '1 file was' : `${skipped} files were`} not a photo or video and was skipped.` : 'Only photos and videos can be added.') : null);
     if (!files.length || !upload) return;
     const batch: Pending[] = files.map(f => ({
-      key: crypto.randomUUID(), name: f.name, video: f.type.startsWith('video/'), state: 'queued',
-      preview: f.type.startsWith('image/') ? URL.createObjectURL(f) : null,
+      key: crypto.randomUUID(), name: f.name, video: f.type.startsWith('video/'), state: 'queued', preview: null,
     }));
     setPending(ps => [...ps, ...batch]);
     const mark = (key: string, next: Partial<Pending>) => setPending(ps => ps.map(p => (p.key === key ? { ...p, ...next } : p)));
+    void fillPreviews(batch, files);
     let uploaded = 0;
     for (let i = 0; i < files.length; i++) {
       mark(batch[i].key, { state: 'uploading' });
@@ -142,6 +143,18 @@ export function MediaGallery({ items, upload, onDone, addLabel = 'Add photo', ca
       catch (e) { mark(batch[i].key, { state: 'failed', error: errorMessage(e, 'Upload failed, try again.') }); }
     }
     onDone?.(uploaded);
+  }
+  async function fillPreviews(batch: Pending[], files: File[]) {
+    for (const [fileIndex, file] of files.entries()) {
+      if (!file.type.startsWith('image/')) continue;
+      const previewUrl = await makePhotoThumbUrl(file);
+      const pendingKey = batch[fileIndex].key;
+      setPending(pendingTiles => {
+        if (pendingTiles.some(tile => tile.key === pendingKey)) return pendingTiles.map(tile => (tile.key === pendingKey ? { ...tile, preview: previewUrl } : tile));
+        URL.revokeObjectURL(previewUrl);
+        return pendingTiles;
+      });
+    }
   }
   function dismiss(p: Pending) {
     if (p.preview) URL.revokeObjectURL(p.preview);
@@ -202,7 +215,7 @@ export function MediaGallery({ items, upload, onDone, addLabel = 'Add photo', ca
             className={cx('relative aspect-square rounded-control overflow-hidden bg-sunken', p.state === 'failed' && 'border border-solid border-danger-line')}>
             {p.preview
               ? <img src={p.preview} alt={p.name} className={cx('w-full h-full object-cover block', p.state === 'failed' && 'opacity-40')} />
-              : <span className="absolute inset-0 grid place-items-center bg-charcoal text-white"><Icon name="Play" size="lg" /></span>}
+              : <span className="absolute inset-0 grid place-items-center bg-charcoal text-white"><Icon name={p.video ? 'Play' : 'Image'} size="lg" /></span>}
             {(p.state === 'queued' || p.state === 'uploading') && (
               <span className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-[var(--color-surface-scrim)] text-white text-caption font-medium">
                 {p.state === 'uploading' ? <Spinner /> : <Icon name="Clock" size="sm" />}
@@ -478,12 +491,17 @@ export function CoverPhotoDrop({ photo, onPick, busy, label = 'Add a photo', hin
   );
 }
 
+const SINGLE_PICK_BROWSER_PATTERN = /MiuiBrowser|VivoBrowser|HeyTapBrowser/i;
+const isSinglePickBrowser = (): boolean => typeof navigator !== 'undefined' && SINGLE_PICK_BROWSER_PATTERN.test(navigator.userAgent);
+const singlePickNotice = <span className="text-meta text-muted-ink px-1 pt-2">This browser adds one photo at a time. Open this page in Chrome to pick several.</span>;
+
 /** Where a photo or video comes from. After a camera shot it reopens as "Take another", so shooting a whole room
  *  is: shot, tap, shot, tap, Done. Rows are 52px for gloves and wet hands. */
 export function MediaSourceSheet({ again, lastKind, count, onPhoto, onVideo, onLibrary, onClose }: {
   again: boolean; lastKind: 'photo' | 'video'; count: number;
   onPhoto: () => void; onVideo: () => void; onLibrary: () => void; onClose: () => void;
 }) {
+  const canPickSeveral = !isSinglePickBrowser();
   const row = 'min-h-[52px] flex items-center gap-3 px-1 border-0 [border-bottom:1px_solid_var(--color-line-soft)] bg-transparent cursor-pointer text-left text-copy text-ink';
   return createPortal(
     <div role="dialog" aria-modal aria-label="Add photo or video" className="fixed inset-0 z-[70] flex flex-col justify-end">
@@ -501,6 +519,7 @@ export function MediaSourceSheet({ again, lastKind, count, onPhoto, onVideo, onL
               <Icon name={lastKind === 'video' ? 'Camera' : 'Video'} size="sm" /><span className="flex-1">{lastKind === 'video' ? 'Take a photo' : 'Record a video'}</span>
             </button>
             <button type="button" onClick={onLibrary} className={row}><Icon name="Images" size="sm" /><span className="flex-1">From photo library</span></button>
+            {!canPickSeveral && singlePickNotice}
             <button type="button" onClick={onClose} className="mt-3 h-12 rounded-control border-0 bg-ink text-white text-copy font-semibold cursor-pointer">Done</button>
           </>
         ) : (
@@ -509,8 +528,9 @@ export function MediaSourceSheet({ again, lastKind, count, onPhoto, onVideo, onL
             <button type="button" onClick={onPhoto} className={row}><Icon name="Camera" size="sm" /><span className="flex-1">Take photo</span></button>
             <button type="button" onClick={onVideo} className={row}><Icon name="Video" size="sm" /><span className="flex-1">Record video</span></button>
             <button type="button" onClick={onLibrary} className={row}>
-              <Icon name="Images" size="sm" /><span className="flex-1">From photo library</span><span className="text-meta text-muted-ink">Pick several</span>
+              <Icon name="Images" size="sm" /><span className="flex-1">From photo library</span>{canPickSeveral && <span className="text-meta text-muted-ink">Pick several</span>}
             </button>
+            {!canPickSeveral && singlePickNotice}
             <button type="button" onClick={onClose} className="mt-3 h-12 rounded-control border border-solid border-line bg-card text-ink text-copy font-semibold cursor-pointer">Cancel</button>
           </>
         )}
