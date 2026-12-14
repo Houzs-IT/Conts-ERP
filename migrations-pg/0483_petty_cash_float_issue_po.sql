@@ -1,4 +1,4 @@
--- 0468_petty_cash_float_issue_po: a petty cash float on which finance may issue a purchase order from a receipt (finance,
+-- 0483_petty_cash_float_issue_po: a petty cash float on which finance may issue a purchase order from a receipt (finance,
 -- 11 Dec 2026: "for alex and CK1 petty cash, i want to add on a function for finance side only to issue purchase order";
 -- "can add a setting for the floats, but this is only visible for finance side").
 --
