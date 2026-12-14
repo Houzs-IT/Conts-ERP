@@ -225,7 +225,8 @@ test('consent screen: says what the app may do in both switch states, never "rea
 
 /* ---------- independent review of #1714 (14 Dec 2026) ---------- */
 
-const { scrubText, scrubValue, withholdLinksInText, unescapeLinkText } = await import('../../functions/_lib/mcpAccess.ts');
+const { scrubText, scrubValue, withholdLinksInText, unescapeLinkText, isSecretKeyName, isSignInQueryKey } = await import('../../functions/_lib/mcpAccess.ts');
+const { readFileSync, readdirSync } = await import('node:fs');
 
 test('S1: door, mailbox, lockbox, smart-lock and Wi-Fi codes never leave in any reply shape', () => {
   const CODE = '7319';
@@ -281,7 +282,7 @@ test('S3: the link matcher is not bypassed', () => {
   assert.equal(hidden('https://t.example.com/r?u=https%253A%252F%252Fx.com%252Finvite%252Fabc'), LINK_WITHHELD);
   assert.equal(hidden('https://t.example.com/r?u=x.com%2Fmagic%3Fid%3D1'), LINK_WITHHELD);
   // key substrings, not only exact keys
-  for (const k of ['access_token', 'oobCode', 'apiKey', 'authuser', 'x_sig', 'sessionid', 'invitationId', 'magic_id', 'resetKey', 'ticketNo', 'otpValue'])
+  for (const k of ['access_token', 'oobCode', 'apiKey', 'auth_code', 'authToken', 'x-api-key', 'x_sig', 'signature', 'sessionid', 'invitationId', 'magic_id', 'resetKey', 'ticketNo', 'otpValue', 'code', 'key', 'auth', 'reset_code', 'verify_code'])
     assert.equal(hidden(`https://x.com/a?${k}=1`), LINK_WITHHELD, k);
   // HTML entities and JSON's \/
   assert.equal(hidden('https:&#x2F;&#x2F;x.com&#x2F;a?token=1'), LINK_WITHHELD);
@@ -303,4 +304,71 @@ test('meeting video links lose their password keys, the link stays', () => {
   assert.equal(withholdLinksInText('https://x.webex.com/m?MTID=1&passcode=9&Pass=2').text, 'https://x.webex.com/m?MTID=1');
   assert.deepEqual(scrubValue({ videoUrl: 'https://zoom.us/j/9?pwd=x&uname=a' }), { videoUrl: 'https://zoom.us/j/9?uname=a' });
   assert.equal(withholdLinksInText('https://meet.google.com/abc-defg-hij').text, 'https://meet.google.com/abc-defg-hij');
+});
+
+/* ---------- re-review of #1714 (14 Dec 2026) ---------- */
+
+test('S5: field names are matched by words, so ordinary fields that only contain "sso", "pin", "token" or "lock" stay', () => {
+  for (const k of ['nightsSold', 'accessories', 'accessories_cost_sen', 'isSofa', 'businessOutcome', 'ACCESSORY', 'accessOnTake', 'sharesSoFar', 'termsSource',
+    'closePastStaysSometimes', 'input_tokens', 'output_tokens', 'maxTokens', 'cache_read_tokens', 'shipping', 'spin', 'pinned', 'isPinned', 'blockCode', 'block_code',
+    'aggregateCode', 'outdoor_code', 'delegate_code', 'postcode', 'barcode', 'unitCode', 'accessLevel', 'lockedAt', 'secretary', 'keyword', 'monkey', 'code', 'key'])
+    assert.equal(isSecretKeyName(k), false, k);
+  for (const k of ['password', 'password_hash', 'mustChangePassword', 'apiKey', 'api_key', 'accessToken', 'refresh_token', 'totpSecret', 'webhookSecret', 'SSO', 'ssoToken',
+    'sso_id', 'pin', 'PIN', 'pinHash', 'door_pin', 'lockPin', 'mailboxPin', 'smartLockPin', 'mainDoorPasscode', 'mailboxPasscode2', 'wifiPassword', 'wifiPass', 'doorCode',
+    'gate_code', 'lockCode', 'unlockCode', 'keypadCode', 'lockboxCode', 'alarm_code', 'accessCode', 'backupCodes', 'session_id', 'privateKey', 'signing_key', 'pwd'])
+    assert.equal(isSecretKeyName(k), true, k);
+  const kept = scrubValue({ nightsSold: 10, accessories: ['x'], accessories_cost_sen: 1, isSofa: true, businessOutcome: 'ok' });
+  assert.deepEqual(kept, { nightsSold: 10, accessories: ['x'], accessories_cost_sen: 1, isSofa: true, businessOutcome: 'ok' });
+});
+
+test('over-withholding: ordinary query keys stay, credential keys go', () => {
+  for (const k of ['assignee', 'keyword', 'author', 'barcode', 'designation', 'postcode', 'authuser', 'open', 'view', 'tab', 'q', 'month', 'task', 'page', 'pageSize', 'sort', 'codeName', 'keys', 'key_id', 'sessions_count'])
+    assert.equal(isSignInQueryKey(k), false, k);
+  for (const u of ['https://os.theconts.com/api/tasks?assignee=none', 'https://x.com/s?keyword=a&author=b', 'https://x.com/p?barcode=1&designation=2&postcode=47300'])
+    assert.equal(withholdLinksInText(u).text, u, u);
+});
+
+test("the connector's own links and paths are never withheld", () => {
+  const dir = new URL('../../functions/_lib/', import.meta.url);
+  const found = new Set();
+  for (const f of readdirSync(dir).filter(f => /^mcp.*\.ts$/.test(f))) {
+    const src = readFileSync(new URL(f, dir), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+    for (const m of src.matchAll(/(['`])((?:\$\{[^}]*\}|[^'`\s\\])*?\/(?:[A-Za-z0-9._~:%\-/?=&]|\$\{[^}]*\})+)\1/g)) if (/^(\/|\$\{)/.test(m[2])) found.add(m[2]);
+  }
+  assert.ok(found.size > 300, `found ${found.size}`);
+  // Sent only in the morning brief email, never in a tool reply: an unsubscribe link carries its token.
+  const emailOnly = new Set(['${origin}/api/mcp/proactive/unsubscribe?t=${encodeURIComponent(token)}']);
+  for (const raw of found) {
+    if (emailOnly.has(raw)) continue;
+    const s = raw.replace(/\$\{[^}]*\}/g, 'X1');
+    const link = s.startsWith('/') ? `https://os.theconts.com${s}` : `https://os.theconts.com/${s}`;
+    assert.equal(withholdLinksInText(link).text, link, raw);
+    assert.equal(withholdLinksInText(s).text, s, raw);
+  }
+});
+
+test('HTML: escapes are undone only to find a link; the rest of the text keeps its encoding', () => {
+  const html = '<p>&lt;script&gt;alert(1)&lt;/script&gt; <a href="https:&#x2F;&#x2F;x.com&#x2F;reset?id=1">here</a> &amp; more</p>';
+  const out = withholdLinksInText(html).text;
+  assert.equal(out, `<p>&lt;script&gt;alert(1)&lt;/script&gt; <a href="${LINK_WITHHELD}">here</a> &amp; more</p>`);
+  assert.equal(withholdLinksInText('a &lt;b&gt; https:\\/\\/x.com\\/invite\\/1 c').text, `a &lt;b&gt; ${LINK_WITHHELD} c`);
+});
+
+test('access items: door-type kinds lose their code; a payment method keeps its code', () => {
+  const v = scrubValue({ methods: [{ kind: 'card', code: 'VISA', label: 'Visa', masked: '•••• 4242' }, { kind: 'lift_card', code: 'L1' }],
+    access: [{ kind: 'mailbox_pin', code: '1234' }, { kind: 'smart_lock', masked: '••34', label: 'Front' }, { kind: 'wifi', code: 'pw' }, { kind: 'gate_remote', code: '9' }] });
+  assert.equal(v.methods[0].code, 'VISA');
+  assert.equal(v.methods[0].masked, '•••• 4242');
+  assert.equal(v.methods[1].code, 'L1');
+  assert.ok(v.access.every(a => !('code' in a) && !('masked' in a)), JSON.stringify(v.access));
+});
+
+test('meeting text: a passcode, password or PIN written beside a meeting link is withheld', () => {
+  const t = 'Join Zoom https://zoom.us/j/123?pwd=abc\nMeeting ID: 123 456\nPasscode: 987654\nPIN: 4321, Password = s3cr3t';
+  const out = withholdLinksInText(t).text;
+  assert.ok(!/987654|4321|s3cr3t|pwd=abc/.test(out), out);
+  assert.ok(out.includes('Meeting ID: 123 456'), out);
+  assert.ok(out.includes('https://zoom.us/j/123'), out);
+  // Without a meeting host nothing like it is touched.
+  assert.equal(withholdLinksInText('PIN: 4321 for the printer').text, 'PIN: 4321 for the printer');
 });

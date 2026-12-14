@@ -443,18 +443,111 @@ export async function runGetDocument(deps: GetDocumentDeps, rawNumber: string, w
 }
 
 /** A text file (txt, eml, html, csv, json, xml, md, svg...) by its type or name: scrubbed WHOLE (credential fields,
- *  sign-in links; mcpAccess.ts scrubText) before it is split into parts, so a link cannot straddle two parts.
- *  Anything else (PDF, images, Office files) passes as it is. Security review, 14 Dec 2026. */
+ *  sign-in links; mcpAccess.ts scrubText) before it is split into parts, so a link cannot straddle two parts. An email
+ *  (or any MIME text) has its base64 and quoted-printable text parts decoded, scrubbed and returned decoded (8bit,
+ *  UTF-8); UTF-16 text (by its byte order mark) is scrubbed and kept UTF-16. Anything else (PDF, images, Office
+ *  files) passes as it is: binary uploads are not scanned for links (a known limit). Security review, 14 Dec 2026. */
 const TEXT_MIME = /^(text\/|message\/rfc822|application\/(json|xml|xhtml\+xml|csv|x-csv|ld\+json|javascript|rtf)|image\/svg\+xml)|\+(json|xml)$/i;
 const TEXT_EXT = /\.(txt|text|eml|mbox|html?|xhtml|csv|tsv|json|xml|md|markdown|svg|log|ics|vcf|rtf|ya?ml)$/i;
 export function isTextFile(mime: string, name: string): boolean {
   return TEXT_MIME.test(mime.split(';')[0].trim()) || TEXT_EXT.test(name.trim());
 }
+
+const utf16 = (b: Uint8Array): 'utf-16le' | 'utf-16be' | null =>
+  b.length >= 2 && b[0] === 0xff && b[1] === 0xfe ? 'utf-16le' : b.length >= 2 && b[0] === 0xfe && b[1] === 0xff ? 'utf-16be' : null;
+
+function encodeUtf16(text: string, enc: 'utf-16le' | 'utf-16be'): Uint8Array {
+  const out = new Uint8Array(2 + text.length * 2);
+  out[0] = enc === 'utf-16le' ? 0xff : 0xfe; out[1] = enc === 'utf-16le' ? 0xfe : 0xff;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    out[2 + i * 2] = enc === 'utf-16le' ? c & 0xff : c >> 8;
+    out[3 + i * 2] = enc === 'utf-16le' ? c >> 8 : c & 0xff;
+  }
+  return out;
+}
+
 export function scrubTextFile(bytes: Uint8Array, mime: string, name: string): Uint8Array {
   if (!isTextFile(mime, name)) return bytes;
-  const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
-  const clean = scrubText(text);
-  return clean === text ? bytes : new TextEncoder().encode(clean);
+  const wide = utf16(bytes);
+  const text = new TextDecoder(wide ?? 'utf-8', { fatal: false, ignoreBOM: !wide }).decode(bytes);
+  const isMime = /^message\/rfc822/i.test(mime) || /\.(eml|mbox)$/i.test(name.trim()) || /^content-transfer-encoding:\s*(base64|quoted-printable)/im.test(text);
+  const clean = scrubText(isMime ? scrubMime(text) : text);
+  if (clean === text) return bytes;
+  return wide ? encodeUtf16(clean, wide) : new TextEncoder().encode(clean);
+}
+
+/* ---------- MIME (emails) ---------- */
+
+const header = (head: string, name: string): string => {
+  const unfolded = head.replace(/\r?\n[ \t]+/g, ' ');
+  return new RegExp(`^${name}:[ \\t]*(.*)$`, 'im').exec(unfolded)?.[1]?.trim() ?? '';
+};
+const param = (value: string, name: string): string =>
+  new RegExp(`;\\s*${name}\\s*=\\s*(?:"([^"]*)"|([^;\\s]+))`, 'i').exec(value)?.slice(1).find(x => x !== undefined) ?? '';
+
+function decodeBase64(body: string): Uint8Array | null {
+  try {
+    const bin = atob(body.replace(/[^A-Za-z0-9+/=]/g, ''));
+    return Uint8Array.from(bin, c => c.charCodeAt(0));
+  } catch {
+    return null;
+  }
+}
+function decodeQuotedPrintable(body: string): Uint8Array {
+  const soft = body.replace(/=\r?\n/g, '');
+  const out: number[] = [];
+  for (let i = 0; i < soft.length; i++) {
+    const hex = soft[i] === '=' ? /^[0-9A-Fa-f]{2}$/.exec(soft.slice(i + 1, i + 3)) : null;
+    if (hex) { out.push(parseInt(hex[0], 16)); i += 2; continue; }
+    const c = soft.charCodeAt(i);
+    if (c < 0x80) out.push(c);
+    else for (const b of new TextEncoder().encode(soft[i])) out.push(b);
+  }
+  return new Uint8Array(out);
+}
+function decodeCharset(bytes: Uint8Array, charset: string): string {
+  try { return new TextDecoder(charset || 'utf-8', { fatal: false }).decode(bytes); } catch { return new TextDecoder('utf-8', { fatal: false }).decode(bytes); }
+}
+
+/** One MIME entity (headers, blank line, body) with its text parts decoded and scrubbed, depth-limited. A base64 or
+ *  quoted-printable text part that changed is returned decoded: Content-Transfer-Encoding 8bit, charset utf-8. */
+export function scrubMime(entity: string, depth = 0): string {
+  if (depth > 8) return entity;
+  const split = /\r?\n\r?\n/.exec(entity);
+  if (!split) return entity;
+  const head = entity.slice(0, split.index);
+  const sep = split[0];
+  const body = entity.slice(split.index + sep.length);
+  const ctype = header(head, 'content-type');
+  const cte = header(head, 'content-transfer-encoding').toLowerCase();
+  const boundary = param(ctype, 'boundary');
+  if (/^multipart\//i.test(ctype) && boundary) {
+    const delim = `--${boundary}`;
+    const pieces = body.split(delim);
+    // pieces[0] is the preamble; each later piece starts after a delimiter ("--" after the last one closes it).
+    return head + sep + pieces.map((piece, i) => {
+      if (i === 0 || piece.startsWith('--')) return piece;
+      const lead = /^[ \t]*\r?\n/.exec(piece)?.[0] ?? '';
+      const tail = /\r?\n$/.exec(piece)?.[0] ?? '';
+      const inner = piece.slice(lead.length, piece.length - tail.length);
+      return lead + scrubMime(inner, depth + 1) + tail;
+    }).join(delim);
+  }
+  if (/^message\/rfc822/i.test(ctype) && cte !== 'base64' && cte !== 'quoted-printable') return head + sep + scrubMime(body, depth + 1);
+  const isText = !ctype || /^(text\/|message\/)/i.test(ctype);
+  if (!isText || (cte !== 'base64' && cte !== 'quoted-printable')) return entity;
+  const bytes = cte === 'base64' ? decodeBase64(body) : decodeQuotedPrintable(body);
+  if (!bytes) return entity;
+  const decoded = decodeCharset(bytes, param(ctype, 'charset'));
+  const inner = /^message\/rfc822/i.test(ctype) ? scrubMime(decoded, depth + 1) : decoded;
+  const clean = scrubText(inner);
+  if (clean === decoded) return entity;
+  const nl = sep.startsWith('\r') ? '\r\n' : '\n';
+  const newHead = head
+    .replace(/^(content-transfer-encoding:)[ \t]*[^\r\n]*/im, '$1 8bit')
+    .replace(/(charset\s*=\s*)(?:"[^"]*"|[^;\s]+)/i, '$1utf-8');
+  return newHead + sep + clean.replace(/\r?\n/g, nl) + (body.endsWith('\n') && !clean.endsWith('\n') ? nl : '');
 }
 
 /** get_file: ONE file by the fileId get_document listed; the owning record is re-opened as the person first. The file

@@ -282,3 +282,36 @@ test('independent review of #1714: text files are scrubbed whole before parts, o
   const clean = new TextEncoder().encode('nothing to see');
   assert.equal(G.scrubTextFile(clean, 'text/plain', 'a.txt'), clean);
 });
+
+test('re-review of #1714: an email has its base64 and quoted-printable text parts decoded, scrubbed and returned decoded', () => {
+  const b64 = btoa('Reset here: https://os.theconts.com/reset-password?token=abc\r\n');
+  const qp = 'Open https://x.com/invite?id=3D1 =\r\nnow, caf=C3=A9\r\n';
+  const eml = [
+    'From: a@example.com', 'Subject: hi', 'MIME-Version: 1.0', 'Content-Type: multipart/alternative; boundary="BOUND"', '',
+    '--BOUND', 'Content-Type: text/plain; charset=utf-8', 'Content-Transfer-Encoding: base64', '', b64, '',
+    '--BOUND', 'Content-Type: text/html; charset="utf-8"', 'Content-Transfer-Encoding: quoted-printable', '', qp,
+    '--BOUND', 'Content-Type: image/png', 'Content-Transfer-Encoding: base64', '', 'iVBORw0KGgo=', '',
+    '--BOUND--', '',
+  ].join('\r\n');
+  const out = new TextDecoder().decode(G.scrubTextFile(new TextEncoder().encode(eml), 'message/rfc822', 'mail.eml'));
+  assert.ok(!out.includes('token=abc') && !out.includes(b64), out);
+  assert.ok(!out.includes('x.com/invite'), out);
+  assert.ok(out.includes('(link withheld)'));
+  assert.ok(out.includes('café'), out);
+  assert.ok(out.includes('Content-Transfer-Encoding: 8bit'));
+  assert.ok(out.includes('iVBORw0KGgo='), 'a binary part stays as it is');
+  assert.ok(out.includes('--BOUND--'));
+  // An email with nothing to take out comes back byte for byte.
+  const plain = new TextEncoder().encode(['Content-Type: text/plain', 'Content-Transfer-Encoding: base64', '', btoa('hello'), ''].join('\r\n'));
+  assert.equal(G.scrubTextFile(plain, 'message/rfc822', 'a.eml'), plain);
+});
+
+test('re-review of #1714: UTF-16 text (by its byte order mark) is scrubbed and stays UTF-16', () => {
+  const enc = (t, le) => { const o = [le ? 0xff : 0xfe, le ? 0xfe : 0xff]; for (const ch of t) { const c = ch.charCodeAt(0); o.push(...(le ? [c & 255, c >> 8] : [c >> 8, c & 255])); } return new Uint8Array(o); };
+  for (const le of [true, false]) {
+    const out = G.scrubTextFile(enc('See https://x.com/reset-password?token=abc ok', le), 'text/plain', 'a.txt');
+    assert.deepEqual([out[0], out[1]], le ? [0xff, 0xfe] : [0xfe, 0xff]);
+    const text = new TextDecoder(le ? 'utf-16le' : 'utf-16be').decode(out);
+    assert.equal(text, 'See (link withheld) ok');
+  }
+});
