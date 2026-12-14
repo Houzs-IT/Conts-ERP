@@ -465,7 +465,7 @@ scm.route("/mfg-sales-orders", mfgSalesOrders);
 // SO amendment / revision workflow — SO-centric, so it rides the same L2 area
 // guard as Sales Orders (GET=view, PATCH=edit); the finer scm.amendment.* gates
 // layer on inside the handlers.
-scm.use("/so-amendments/*", scmAreaGuard("scm.sales.orders"));
+scm.use("/so-amendments/*", scmAreaGuard("scm.sales.amendments", { readInheritsFrom: "scm.sales.orders" }));
 /* MIGRATED sales orders are READ-ONLY here too — the SECOND door onto the same
    document. `POST /mfg-sales-orders/:docNo/amendments` (raise one) is already
    behind the guard on that prefix, but every GATE lives here, and approve-so is
@@ -1043,6 +1043,10 @@ scm.route("/site-receipts", siteReceipts);
 // scm.renovation.* key inside routes/renovation.ts.
 import { renovation } from "./routes/renovation";
 import { renovationPackages } from "./routes/renovation-packages";
+scm.use("/renovation/quotations/*", scmAreaGuard("scm.sales.quotations", { readInheritsFrom: "scm.sales.orders" }));
+scm.use("/renovation/templates/*", scmAreaGuard("scm.sales.quotations", { readInheritsFrom: "scm.sales.orders" }));
+scm.use("/renovation/packages/*", scmAreaGuard("scm.sales.packages", { readInheritsFrom: "scm.sales.orders" }));
+scm.use("/renovation/variation-orders/*", scmAreaGuard("scm.sales.amendments", { readInheritsFrom: "scm.sales.orders" }));
 scm.use("/renovation/*", scmAreaGuard("scm.sales.orders", { writeLevel: "view" }));
 scm.route("/renovation", renovationPackages); // the Packages module (mig 0347): /packages*
 scm.route("/renovation", quotationAttachments); // photos and documents (mig 0119)

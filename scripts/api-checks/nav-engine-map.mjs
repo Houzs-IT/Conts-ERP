@@ -24,10 +24,14 @@ const paths = (groups) => groups.flatMap((g) => g.items.flatMap((i) => [i.path, 
 const all = paths(M.navFor('management', true));
 check('Quotations is on the menu with the engine', all.includes('/sales/quotations'), all.join(' '));
 check('Quotations opens the engine renovation quotations list', M.ENGINE_PATH['/sales/quotations'] === '/scm/renovation/quotations', M.ENGINE_PATH['/sales/quotations']);
-check('Quotations belongs to the Sales order area (the engine guards it with scm.sales.orders)', M.areaOfPath('/sales/quotations') === 'scSales', M.areaOfPath('/sales/quotations'));
+check('Quotations has its own area (the engine guards it with scm.sales.quotations)', M.areaOfPath('/sales/quotations') === 'scQuotations', M.areaOfPath('/sales/quotations'));
+for (const [path, area] of [['/sales/packages', 'scPackages'], ['/sales/amendments', 'scVariationOrders'], ['/sales/delivery-orders', 'scDeliveryOrders'], ['/sales/returns', 'scDeliveryReturns'], ['/sales/orders', 'scSales']]) {
+  check(`${path} belongs to ${area}`, M.areaOfPath(path) === area, M.areaOfPath(path));
+}
+check('Quotations alone shows Quotations but not Sales orders', (() => { const p = paths(M.navFor('operations_staff', true, { scSales: 'none', scQuotations: 'edit', scPackages: 'none', scVariationOrders: 'none', scDeliveryOrders: 'none', scDeliveryReturns: 'none' })); return p.includes('/sales/quotations') && !p.includes('/sales/orders'); })());
 check('Quotations is under Supply chain > Sales order', M.findNav('/sales/quotations')?.group === 'Sales order', JSON.stringify(M.findNav('/sales/quotations')));
 check('Quotations is hidden where the engine is not set up', !paths(M.navFor('management', false)).includes('/sales/quotations'));
-check('a role with no Sales order access does not see it', !paths(M.navFor('operations_staff', true, { scSales: 'none' })).includes('/sales/quotations'));
+check('a role with no Quotations access does not see it', !paths(M.navFor('operations_staff', true, { scSales: 'edit', scQuotations: 'none' })).includes('/sales/quotations'));
 // Property OS screens in the supply chain menu, not engine ones: IT Support, Category access and finance's own desk screens.
 const PROPERTY_OS_SUPPLY = ['/supply/it-support', '/system/category-access', '/supply/finance/payables', '/supply/finance/utility-bills', '/supply/finance/approvals'];
 const unmapped = paths(M.navFor('management', true)).filter((p) => !M.ENGINE_PATH[p] && !PROPERTY_OS_SUPPLY.includes(p) && (M.workspaceOf(p) === 'supply'));
@@ -100,7 +104,7 @@ check('IT Support is in the supply chain menu', supply(M.navFor('management', tr
 check('IT Support is still in the rental menu', paths(M.navFor('management', true).filter((g) => g.workspace === 'rental')).includes('/system/it-support'));
 check('the supply chain IT Support address keeps the supply chain sidebar', M.workspaceOf('/supply/it-support') === 'supply', M.workspaceOf('/supply/it-support'));
 check('the supply chain IT Support address is not an engine screen', !M.ENGINE_PATH['/supply/it-support']);
-const noSupply = Object.fromEntries(['serviceCases', 'serviceMetrics', 'serviceSettings', 'serviceMyCases', 'projects', 'projectDefects', 'projectHandover', 'projectFinances', 'projectSettings', 'scSales', 'scConsignment', 'scProcurement', 'scProduction', 'scTransportPlan', 'scWarehouse', 'scInvoices'].map((a) => [a, 'none']));
+const noSupply = Object.fromEntries(['serviceCases', 'serviceMetrics', 'serviceSettings', 'serviceMyCases', 'projects', 'projectDefects', 'projectHandover', 'projectFinances', 'projectSettings', 'scSales', 'scQuotations', 'scPackages', 'scVariationOrders', 'scDeliveryOrders', 'scDeliveryReturns', 'scConsignment', 'scProcurement', 'scProduction', 'scTransportPlan', 'scWarehouse', 'scInvoices'].map((a) => [a, 'none']));
 check('IT Support alone does not open the supply chain workspace', supply(M.navFor('operations_staff', true, noSupply)).length === 0, supply(M.navFor('operations_staff', true, noSupply)).join(' '));
 check('a field role gets no supply chain IT Support', !supply(M.navFor('housekeeper', true)).includes('/supply/it-support'));
 

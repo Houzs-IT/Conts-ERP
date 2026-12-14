@@ -273,14 +273,14 @@ export const NAV: NavGroup[] = [
   { label: 'SUPPLY CHAIN', workspace: 'supply', items: [
     { key: 'scSales', label: 'Sales order', icon: 'shopping-cart', area: 'scSales', children: [
       // Renovation quotations (revisions, package templates, convert to the contract SO): engine only.
-      { key: 'renoQuotations', label: 'Quotations', icon: 'file-text', path: '/sales/quotations' },
+      { key: 'renoQuotations', label: 'Quotations', icon: 'file-text', path: '/sales/quotations', area: 'scQuotations' },
       { key: 'salesOrders', label: 'Sales orders', icon: 'shopping-cart', path: '/sales/orders' },
       // The Packages module (owner, 20 Nov 2026): packages and kits for the renovation sales order: engine only.
-      { key: 'renoPackages', label: 'Packages', icon: 'package', path: '/sales/packages' },
-      { key: 'salesOrderAmendment', label: 'VO', icon: 'file-pen-line', path: '/sales/amendments' },
-      { key: 'deliveryOrders', label: 'Delivery orders', icon: 'truck', path: '/sales/delivery-orders' },
+      { key: 'renoPackages', label: 'Packages', icon: 'package', path: '/sales/packages', area: 'scPackages' },
+      { key: 'salesOrderAmendment', label: 'VO', icon: 'file-pen-line', path: '/sales/amendments', area: 'scVariationOrders' },
+      { key: 'deliveryOrders', label: 'Delivery orders', icon: 'truck', path: '/sales/delivery-orders', area: 'scDeliveryOrders' },
       { key: 'salesInvoices', label: 'Sales invoices', icon: 'receipt', path: '/sales/invoices', area: 'scInvoices' },
-      { key: 'salesReturns', label: 'Delivery returns', icon: 'undo-2', path: '/sales/returns' },
+      { key: 'salesReturns', label: 'Delivery returns', icon: 'undo-2', path: '/sales/returns', area: 'scDeliveryReturns' },
     ] },
     { key: 'scConsignment', label: 'Consignment', icon: 'handshake', area: 'scConsignment', children: [
       { key: 'consignmentOrder', label: 'Consignment order', path: '/consignment/order' },
