@@ -1,3 +1,4 @@
+import { maySeeCleaningBilling, mayBillCleaning } from '../../../_lib/cleaningPowers';
 import { type Env, json, fail, audit } from '../../../_lib/db';
 import { requireSession, isFieldRole } from '../../../_lib/auth';
 import { forwardClaims } from '../../../_lib/claimsForward';
@@ -15,6 +16,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (isFieldRole(session.role)) return fail('FORBIDDEN', 'Cleaning invoices are made by the office.', 403);
+  if (!maySeeCleaningBilling(session)) return fail('FORBIDDEN', 'Outside billing is not in your access.', 403);
   const m = new URL(request.url).searchParams.get('month') ?? '';
   const month = MONTH.test(m) ? m : thisMonth();
   const jobs = await outsideJobs(env, month);
@@ -38,6 +40,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (isFieldRole(session.role)) return fail('FORBIDDEN', 'Cleaning invoices are made by the office.', 403);
+  if (!mayBillCleaning(session)) return fail('FORBIDDEN', 'Outside billing is not in your access.', 403);
   const b = await request.json<Record<string, unknown>>().catch(() => null);
   const picked = Array.isArray(b?.taskIds) ? [...new Set((b!.taskIds as unknown[]).map(String).filter(Boolean))] : [];
   const each = b?.mode === 'each';

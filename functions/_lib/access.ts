@@ -88,6 +88,9 @@ export const AREAS: Area[] = [
   { key: 'guests', label: 'Guests', group: 'Reservations', api: ['guests'] },
   { key: 'operations', label: 'Today', group: 'Operations', api: ['operations'] },
   { key: 'cleaning', label: 'Cleaning', group: 'Operations', api: ['housekeeping', 'tasks'] },
+  { key: 'cleaningPay', label: 'Cleaner pay', group: 'Operations', api: [], ownGrant: true },
+  { key: 'cleaningBilling', label: 'Cleaning: outside billing', group: 'Operations', api: [], ownGrant: true },
+  { key: 'cleaningPrices', label: 'Set cleaning prices', group: 'Operations', api: [], ownGrant: true },
   { key: 'maintenance', label: 'Maintenance', group: 'Operations', api: ['maintenance'] },
   // Changing the maintenance job list and its prices (migration 0459): management only, unless given (chew, 9 Dec 2026,
   // "只有管理层"). The rest of the office reads the list through Maintenance.
