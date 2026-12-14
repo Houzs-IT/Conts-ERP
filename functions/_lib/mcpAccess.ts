@@ -460,7 +460,7 @@ export function scrubText(t: string): string {
 }
 
 /** A JSON member's name in text, up to the start of its value. */
-const JSON_NAME = /"((?:[^"\\\r\n]|\\.){1,120})"\s*:\s*/g;
+const JSON_NAME = /"((?:[^"\\\r\n]|\\.)+)"\s*:\s*/g;
 /** A scalar value right after the colon (sticky). */
 const JSON_SCALAR = /"(?:[^"\\]|\\.)*"|-?\d[\d.eE+-]*|true|false|null/y;
 
@@ -484,59 +484,82 @@ function bracketEnd(t: string, at: number): number {
 }
 
 /** A member name as JSON reads it: "password" is password. */
-function jsonName(raw: string): string {
+function jsonName(raw: string): string | null {
   if (!raw.includes('\\')) return raw;
-  try { return JSON.parse(`"${raw}"`) as string; } catch { return raw; }
+  try { return JSON.parse(`"${raw}"`) as string; } catch { return null; }
 }
+
+/** Most edits text mode makes in one text: past this the text is withheld (each edit keeps a piece of the output). */
+export const MAX_JSON_TEXT_EDITS = 100_000;
 
 /** Credential fields in JSON TEXT, without parsing it (text over MAX_JSON_PARSE_CHARS):
  *  - a member whose name isSecretKeyName has its value replaced by null, an object or a list included;
  *  - a member isSignInLinkKey names, with a string value, gets LINK_WITHHELD;
  *  - the access-item rule (redactSecrets): when the text has a "hasCode" or "instruction" member, or a "kind" that is
  *    an access kind, EVERY "code", "masked" and "pin" member is replaced by null (text mode cannot tell which object
- *    a member belongs to, so it errs wide).
- *  Names are read as JSON reads them (escapes decoded). Returns null when a credential's value never closes
- *  (malformed): the caller withholds the whole text. */
+ *    a member belongs to, so it errs wide). Inside those values the scan goes on, for files where the rule does not
+ *    apply ("error":{"code":{"token":...}}).
+ *  Names are read as JSON reads them (escapes decoded). Returns null, and the caller withholds the whole text, when a
+ *  credential's value never closes, a name's escape is invalid, or there are over MAX_JSON_TEXT_EDITS edits. */
 export function scrubJsonText(t: string): string | null {
   if (!t.includes('":') && !/"\s+:/.test(t)) return t;
-  // No String.replace: with a callback for every member it builds the whole output even when nothing changes
-  // (2.4M members cost over 100 MB). Only the members to change are kept, then joined once.
+  // Spans in Int32Arrays (start, end, what): no object per edit, and nothing built unless something changes.
+  const grow = (a: Int32Array) => { const b = new Int32Array(a.length * 2); b.set(a); return b; };
+  let edits = new Int32Array(3 * 64), ne = 0;      // secret and link edits
+  let codes = new Int32Array(2 * 64), nc = 0;      // access-code spans, applied only in an access file
   const verdict = new Map<string, 0 | 1 | 2>();
-  const edits: { a: number; b: number; with: string }[] = [];
-  const accessCodes: { a: number; b: number; with: string }[] = [];
   let accessFile = false;
   JSON_NAME.lastIndex = 0;
   for (let m = JSON_NAME.exec(t); m; m = JSON_NAME.exec(t)) {
     const name = jsonName(m[1]);
+    if (name === null) return null;
     const at = m.index + m[0].length;
     let v = verdict.get(name);
     if (v === undefined) {
       v = isSecretKeyName(name) ? 1 : isSignInLinkKey(name) ? 2 : 0;
       if (verdict.size < 10_000) verdict.set(name, v);
     }
-    const open = t.charCodeAt(at) === 123 || t.charCodeAt(at) === 91;
+    const c0 = t.charCodeAt(at);
+    const open = c0 === 123 || c0 === 91;
     let end = -1;
     if (!open) { JSON_SCALAR.lastIndex = at; if (JSON_SCALAR.exec(t)) end = JSON_SCALAR.lastIndex; }
     if (name === 'hasCode' || name === 'instruction') accessFile = true;
-    if (name === 'kind' && end > at && t.charCodeAt(at) === 34 && ACCESS_KIND.test(jsonName(t.slice(at + 1, end - 1)))) accessFile = true;
+    if (name === 'kind' && end > at && c0 === 34) { const k = jsonName(t.slice(at + 1, end - 1)); if (k !== null && ACCESS_KIND.test(k)) accessFile = true; }
     if (v === 1) {
-      if (open) { end = bracketEnd(t, at); if (end < 0) return null; }
-      if (end < 0) continue;
-      edits.push({ a: at, b: end, with: 'null' });
+      if (open) end = bracketEnd(t, at);
+      else if (c0 === 34 && end < 0) return null; // a string that never closes
+      if (end < 0) { if (open) return null; continue; }
+      if (ne + 3 > edits.length) edits = grow(edits);
+      edits[ne++] = at; edits[ne++] = end; edits[ne++] = 1;
       JSON_NAME.lastIndex = end; // nothing inside a withheld value is looked at again
-      continue;
+    } else if (v === 2 && end > at && c0 === 34) {
+      if (ne + 3 > edits.length) edits = grow(edits);
+      edits[ne++] = at; edits[ne++] = end; edits[ne++] = 2;
+    } else if (ACCESS_CODE_KEYS.has(name)) {
+      if (open) end = bracketEnd(t, at);
+      else if (c0 === 34 && end < 0) return null;
+      if (end < 0) { if (open) return null; continue; }
+      if (nc + 2 > codes.length) codes = grow(codes);
+      codes[nc++] = at; codes[nc++] = end;
+      // the scan goes on INSIDE an open value: whether it is withheld is known only at the end
     }
-    if (v === 2 && end > at && t.charCodeAt(at) === 34) { edits.push({ a: at, b: end, with: `"${LINK_WITHHELD}"` }); continue; }
-    if (ACCESS_CODE_KEYS.has(name)) {
-      if (open) { end = bracketEnd(t, at); if (end < 0) return null; }
-      if (end > at) { accessCodes.push({ a: at, b: end, with: 'null' }); if (open) JSON_NAME.lastIndex = end; }
-    }
+    if (ne / 3 > MAX_JSON_TEXT_EDITS) return null;
   }
-  const all = accessFile && accessCodes.length ? [...edits, ...accessCodes].sort((x, y) => x.a - y.a) : edits;
-  if (!all.length) return t;
+  if (!accessFile) nc = 0;
+  if (!ne && !nc) return t;
+  if (ne / 3 + nc / 2 > MAX_JSON_TEXT_EDITS) return null;
+  // Both lists are in text order; merged, and an edit inside one already applied is dropped.
   const pieces: string[] = [];
-  let at = 0;
-  for (const e of all) { if (e.a < at) continue; pieces.push(t.slice(at, e.a), e.with); at = e.b; }
+  let at = 0, i = 0, j = 0;
+  while (i < ne || j < nc) {
+    const takeCode = j < nc && (i >= ne || codes[j] <= edits[i]);
+    const a = takeCode ? codes[j] : edits[i], b = takeCode ? codes[j + 1] : edits[i + 1];
+    const w = takeCode ? 'null' : edits[i + 2] === 1 ? 'null' : `"${LINK_WITHHELD}"`;
+    if (takeCode) j += 2; else i += 3;
+    if (a < at) continue;
+    pieces.push(t.slice(at, a), w);
+    at = b;
+  }
   pieces.push(t.slice(at));
   return pieces.join('');
 }

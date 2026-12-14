@@ -545,3 +545,48 @@ test('scrub limits (re-review S1): text mode over 1 MB withholds what the parsed
   const cards = scrubText(JSON.stringify({ cards: [{ kind: 'visa', code: 'VS' }], rows: filler }));
   assert.ok(cards.includes('"code":"VS"'));
 });
+
+test('scrub limits (re-review 2): text mode looks inside code/masked/pin values that are not access codes', async () => {
+  const { JSON_TEXT_WITHHELD, MAX_JSON_TEXT_EDITS } = await import('../../functions/_lib/mcpAccess.ts');
+  const pad = 'p'.repeat(MAX_JSON_PARSE_CHARS + 50);
+  const out = scrubText(`{"pad":"${pad}","error":{"code":{"status":401,"token":"TOK1","password":"PW1"}},"masked":[{"apiKey":"K1"}]}`);
+  assert.ok(!/TOK1|PW1|K1/.test(out), out.slice(-200));
+  assert.ok(out.includes('"status":401'));
+  // A credential string that never closes, like an object that never closes: withheld.
+  assert.equal(scrubText(`{"pad":"${pad}","password":"P1 and more`), JSON_TEXT_WITHHELD);
+  // An invalid escape in a name: withheld.
+  assert.equal(scrubText(`{"pad":"${pad}","pass\\word":"P4"}`), JSON_TEXT_WITHHELD);
+  // A long name is still judged.
+  assert.ok(!scrubText(`{"pad":"${pad}","${'a'.repeat(130)}password":"P3"}`).includes('P3'));
+  // Too many edits: withheld rather than holding them all.
+  const many = '["' + pad + '",' + Array(MAX_JSON_TEXT_EDITS + 10).fill('{"pw":1}').join(',') + ']';
+  assert.equal(scrubText(many), JSON_TEXT_WITHHELD);
+});
+
+test('scrub limits (re-review 2): fuzz, text mode over 1 MB never keeps what scrubValue removes', () => {
+  let seed = 7; const R = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  const pick = a => a[Math.floor(R() * a.length)];
+  const KEYS = ['a', 'name', 'note', 'password', 'apiKey', 'backupCodes', 'credentials', 'token', 'doorCode', 'pin', 'pinLocation', 'code', 'masked', 'kind', 'label', 'hasCode', 'instruction', 'resetUrl', 'x'];
+  const TRICKY = ['plain', 'with "quote"', 'back\\slash', '\\"password\\": \\"', '}{][', ':,', '"password": "LEAK"', ' ', 'emoji😀', 'end\\'];
+  const pad = 'p'.repeat(MAX_JSON_PARSE_CHARS + 50);
+  let n = 0; const marks = [];
+  const gen = (d) => {
+    const r = R();
+    if (d > 4 || r < 0.3) { const m = `M${n++}`; marks.push(m); return pick(TRICKY) + m; }
+    if (r < 0.4) return Math.floor(R() * 1000);
+    if (r < 0.6) return Array.from({ length: 1 + Math.floor(R() * 3) }, () => gen(d + 1));
+    const o = {};
+    for (let i = 0, k = 1 + Math.floor(R() * 4); i < k; i++) { const key = pick(KEYS); o[key] = key === 'kind' ? pick(['smartlock_pin', 'wifi', 'note', 'card']) : gen(d + 1); }
+    return o;
+  };
+  for (let it = 0; it < 400; it++) {
+    n = 0; marks.length = 0;
+    const obj = { items: [gen(0), gen(0), gen(0)] };
+    const small = JSON.stringify(scrubValue(obj));
+    const big = scrubText(JSON.stringify({ pad, ...obj }, null, R() < 0.5 ? 1 : 0));
+    for (const m of marks) {
+      const re = new RegExp(m + '(?!\\d)');
+      assert.ok(re.test(small) || !re.test(big), `${m} kept in text mode: ${JSON.stringify(obj).slice(0, 300)}`);
+    }
+  }
+});
