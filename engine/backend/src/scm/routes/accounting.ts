@@ -304,6 +304,7 @@ accounting.post('/petty-cash/receipts/check', pettyCash.checkReceiptsHandler);
 accounting.post('/petty-cash/receipts/:id/accounts', pettyCash.changeReceiptAccountsHandler);
 accounting.post('/petty-cash/receipts/:id/reject', pettyCash.rejectReceiptHandler);
 accounting.post('/petty-cash/receipts/:id/repaid', pettyCash.repaidReceiptHandler);
+accounting.put('/petty-cash/receipts/:id/purchase-order', pettyCash.linkReceiptPoHandler);
 accounting.post('/petty-cash/receipts/:id/write-off', pettyCash.writeOffReceiptHandler);
 accounting.post('/petty-cash/receipts/:id/voucher', pettyCash.receiptVoucherHandler);
 accounting.put('/petty-cash/receipts/:id/recoveries', pettyCash.setReceiptRecoveryHandler);
