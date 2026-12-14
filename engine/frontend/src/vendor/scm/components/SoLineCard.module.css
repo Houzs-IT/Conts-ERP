@@ -198,11 +198,29 @@
   position: relative;
 }
 
+.pickedRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.skuThumb {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  object-fit: cover;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  background: var(--c-paper);
+}
+
 .pickerInputCol {
   display: flex;
   flex-direction: column;
   gap: 1px;
   line-height: 1.2;
+  min-width: 0;
 }
 
 /* The picked line's ONE identity line — the description (falling back to the
