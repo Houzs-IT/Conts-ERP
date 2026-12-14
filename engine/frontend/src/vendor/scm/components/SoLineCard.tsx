@@ -1138,8 +1138,9 @@ const SoLineCardInner = ({
         </div>
 
         {/* 3. Remarks */}
-        <input
-          className={styles.input}
+        <textarea
+          rows={1}
+          className={styles.remarkInput}
           placeholder="Type remarks…"
           value={draft.remark}
           disabled={!isEditing && !remarkOpen}

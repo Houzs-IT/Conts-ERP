@@ -7,10 +7,10 @@ import { forgetRechecks, RECHECK_TTL_MS, stillAllowedWith } from "./access-reche
 import { COST_WITHHELD, fileWithheld, numberType, printoutWithheld, runGetDocument, runGetFile, runGetPdf, type DocRead, type FetchedFile, type FileRef, type GetDocumentDeps } from "./documents";
 import type { Assertion } from "../sso";
 import type { McpIdentity } from "./identity";
-import { MAX_BATCH, RATE_CHECK_FAILED, RATE_PER_MINUTE, rateLimitRefusal } from "./ratelimit";
+import { MAX_BATCH, RATE_CHECK_FAILED, rateLimitRefusal } from "./ratelimit";
 import { QUOTED_DATA_PREFIX, readFailure, SERVER_ERROR_TEXT, quoteRecordData } from "./routes";
 import { portalLink } from "./shape";
-import { appIdentity, LOOPBACK_APP, redirectApp, REGISTER_GLOBAL, REGISTER_PER_IP, registerThrottle, validRedirectUri } from "./store";
+import { appIdentity, LOOPBACK_APP, redirectApp, registerClient, REGISTER_TOO_MANY, REGISTER_TOO_MANY_HERE, REGISTER_UNAVAILABLE, validRedirectUri } from "./store";
 import { checkBody, fillPattern, forbiddenKeyIn } from "./write/catalog";
 import { offered } from "./write/flow";
 import { NORMAL_ALLOW, NORMAL_BODY_LIMITS } from "./write-conts/normal-allow";
@@ -61,12 +61,10 @@ describe("2: batches, the rate limit and access on every call", () => {
   it("a batch is at most 20 messages", () => {
     expect(MAX_BATCH).toBe(20);
   });
-  it("every call in a batch counts, not one per batch", async () => {
-    const db = fakeDb({ m: RATE_PER_MINUTE - 3, d: 10 });
-    expect(await rateLimitRefusal(db, 1, Date.now(), 2)).toBeNull();
-    expect(await rateLimitRefusal(db, 1, Date.now(), 3)).toMatchObject({ note: "rate limited" });
+  it("a claimed place lets the call run; no place refuses it (each call claims its own: readhardening.test.ts)", async () => {
+    expect(await rateLimitRefusal(fakeDb({ minute_n: 1, day_n: 1 }), 1, Date.now())).toBeNull();
   });
-  it("fails closed: a count that cannot be read refuses the call", async () => {
+  it("fails closed: a place that cannot be claimed refuses the call", async () => {
     expect(await rateLimitRefusal(fakeDb(new Error("ZZTEST db down")), 1, Date.now())).toEqual({ message: RATE_CHECK_FAILED, note: "rate check failed" });
   });
 
@@ -178,11 +176,11 @@ describe("12: client registration", () => {
     expect(fake.warning).toContain("calls itself");
     expect(appIdentity("Claude", "https://example.com/cb")).toMatchObject({ verified: false, app: "An unknown app" });
   });
-  it("throttles per address and overall, and fails closed", async () => {
-    expect(await registerThrottle(fakeDb({ total: 1, mine: 0 }), "203.0.113.5", 0)).toBeNull();
-    expect(await registerThrottle(fakeDb({ total: 1, mine: REGISTER_PER_IP }), "203.0.113.5", 0)).toContain("this address");
-    expect(await registerThrottle(fakeDb({ total: REGISTER_GLOBAL, mine: 0 }), "203.0.113.5", 0)).toContain("Too many");
-    expect(await registerThrottle(fakeDb(new Error("ZZTEST")), "203.0.113.5", 0)).toContain("not available");
+  it("throttles per address and overall in the same statement as the insert, and fails closed", async () => {
+    expect(await registerClient(fakeDb({ here_n: 1, overall_n: 1, client_id: "mcpc_zztest" }), "ZZTEST", ["https://claude.ai/cb"], "203.0.113.5", 0)).toMatchObject({ ok: true });
+    expect(await registerClient(fakeDb({ here_n: null, overall_n: null, client_id: null }), "ZZTEST", ["https://claude.ai/cb"], "203.0.113.5", 0)).toEqual({ ok: false, status: 429, message: REGISTER_TOO_MANY_HERE });
+    expect(await registerClient(fakeDb({ here_n: 3, overall_n: null, client_id: null }), "ZZTEST", ["https://claude.ai/cb"], "203.0.113.5", 0)).toEqual({ ok: false, status: 429, message: REGISTER_TOO_MANY });
+    expect(await registerClient(fakeDb(new Error("ZZTEST")), "ZZTEST", ["https://claude.ai/cb"], "203.0.113.5", 0)).toEqual({ ok: false, status: 503, message: REGISTER_UNAVAILABLE });
   });
 });
 

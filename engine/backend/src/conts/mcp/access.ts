@@ -40,19 +40,49 @@ export const MCP_BLOCKED_PREFIXES = [
   "/api/conts-search",
   "/api/conts-mail-waiting",
   "/api/claims-forward",
+  // Read hardening (14 Dec 2026): the pending invitations list carries each invitation's live sign-up link
+  // (invite_url = /invite/<token>). Nothing in it is needed to answer a question that the users list does not answer.
+  "/api/users/invitations",
 ];
+
+/** Never readable through the connector either: GET routes that MINT a one-time token or a signed link as they answer
+ *  (a delivery order's or a run's public scan token, a line photo's signed storage URL). The connector returns files
+ *  themselves, never links, so nothing here is ever needed. Matched on the path with its :params filled. */
+export const MCP_BLOCKED_PATTERNS: readonly RegExp[] = [/\/scan-token$/, /\/photos\/[^/]+\/signed$/];
 
 export type PathDecision = { ok: true; path: string } | { ok: false; reason: string };
 
-/** Normalise and gate one endpoint path (no query string). */
+/** The characters a connector path may hold: letters, digits and - . _ ~ / @ + , = : (no space, no ; & % \ or
+ *  anything a URL parser would rewrite). */
+const PATH_CHARS = /^[A-Za-z0-9\-._~/@+,=:]+$/;
+
+/**
+ * Whether a path is exactly the path a Request built from it would carry (review of #1712, 14 Dec 2026): no "." or
+ * ".." segment, no "//", nothing the URL parser rewrites. `new Request(origin + "/api/./mail-center/x")` asks for
+ * /api/mail-center/x, so a path checked before that rewrite is not the path the router sees.
+ */
+export function isCanonicalPath(p: string): boolean {
+  if (!p.startsWith("/") || !PATH_CHARS.test(p) || p.includes("//")) return false;
+  if (p.split("/").some((seg) => seg === "." || seg === "..")) return false;
+  try {
+    return new URL(p, "http://x.invalid").pathname === p;
+  } catch {
+    return false;
+  }
+}
+
+/** Normalise and gate one endpoint path (no query string). Also run on the path a connector call actually lands on
+ *  (./fence.ts), so the router enforces the same list. */
 export function classifyPath(raw: string): PathDecision {
   const p = raw.trim().split("?")[0].split("#")[0];
   if (!p.startsWith("/api/")) return { ok: false, reason: "Paths start with /api/. Use list_endpoints to find one." };
   // Security review 1 (13 Dec 2026): no percent sign at all. Hono decodes %XX before routing (/api/%6dail-personal
   // reaches /api/mail-personal), so any escape could slip past the prefix checks below; no connector path needs one.
   if (p.includes("%")) return { ok: false, reason: "Invalid path: percent-encoded characters are not accepted." };
-  if (p.length > 300 || /\.\.|\/\/|\\/.test(p)) return { ok: false, reason: "Invalid path." };
-  if (MCP_BLOCKED_PREFIXES.some((b) => p === b || p.startsWith(b + "/"))) {
+  if (p.length > 300 || /\.\.|\/\/|\\/.test(p) || !isCanonicalPath(p)) return { ok: false, reason: "Invalid path." };
+  // Compared without case: a route that matched regardless of case must not slip past the list.
+  const low = p.toLowerCase().replace(/\/+$/, "");
+  if (MCP_BLOCKED_PREFIXES.some((b) => low === b || low.startsWith(b + "/")) || MCP_BLOCKED_PATTERNS.some((re) => re.test(low))) {
     return { ok: false, reason: "That part of Dream Crafter ERP is not available through the AI connector (sign-in, private mail and system sync are never shared)." };
   }
   return { ok: true, path: p.replace(/\/+$/, "") || p };
@@ -61,7 +91,179 @@ export function classifyPath(raw: string): PathDecision {
 /** Field names removed from every reply: credentials and secrets, never needed to answer a question. */
 export const SECRET_KEY = /(password|passwd|secret|token|api_?key|pin_hash|pin_code|totp|otp_|session_pass|private_key|signing_key|r2_key|webhook)/i;
 
-function stripKeys(v: unknown, hidden: (key: string) => boolean): { value: unknown; removed: Set<string> } {
+/**
+ * Field names of links that sign someone in, create an account or open a portal without signing in (read hardening,
+ * 14 Dec 2026): invite_url, invitation_link, reset_url, magic_link, verify_url, accept_url, signup_link, login_url,
+ * activation_link, portal_url, signed_url... Removed from every reply like a credential: such a link IS one.
+ */
+export const LINK_KEY = /(invit(e|ation)s?|reset|magic|verif(y|ication)|accept|sign_?up|log_?in|sign_?in|activat(e|ion)|onboard(ing)?|portal|signed|scan|share|survey)_?(url|link|href|uri)s?$/i;
+
+/** What a sign-in-capable link becomes wherever it appears in a reply's text. */
+export const LINK_WITHHELD = "(link withheld)";
+
+/** One path segment that is a value, not a route pattern (":token" in a route is a parameter name, not a token). */
+const TOK = String.raw`(?!:)[^/?#\s"'<>` + "`" + String.raw`\\]+`;
+
+/**
+ * Public links that let whoever holds them in, matched wherever they appear (review of #1712: every public token
+ * route the engine and its screens serve, from engine/frontend/src/routing/appSurface.ts, portal/PortalApp.tsx,
+ * main.tsx and the backend's public mounts in index.ts; no minimum token length):
+ *   screens  /invite/<t>  /reset/<t>  /survey/<t>  /cpo/<t> (client PO)  /portal/case/<t>  /portal/case/<ref>/<t>
+ *            /portal/supplier/<t>
+ *   API      /api/auth/invite/<t>  /api/auth/reset/<t>  /api/survey/<t>  /api/public/do-scan/<t>
+ *            /api/public/contractor-calendar/<t>  /api/public/brand-calendar/<t>  /api/public/beta-client/<t>
+ *            (/api/public/do-scan/batch/... is the pile scanner's route, not a token: not matched;
+ *             /api/portal/... is the portal's own API, its token in a header, not a link: not matched)
+ *   queries  any token=, sig=, signature=, X-Amz-Signature=, X-Amz-Credential=, otp=, magic=, invite=, code_verifier=
+ */
+export const SIGNIN_TOKEN_LINK = new RegExp(
+  String.raw`/(?:invite|reset|survey|cpo|magic-link|magic|verify-email)/${TOK}` +
+    String.raw`|(?<!/api)/portal/(?:case|supplier)/${TOK}` +
+    String.raw`|/api/public/(?:do-scan|contractor-calendar|brand-calendar|beta-client)/(?!batch(?:[/?#]|$))${TOK}` +
+    String.raw`|[?&#](?:[a-z0-9_.-]*token|sig|signature|x-amz-signature|x-amz-credential|otp|magic|invite|code_verifier)=`,
+  "i",
+);
+
+/** The one-letter public links (/d/<t> a delivery order's or run's driver scan code, 10 or 64 characters; /c/<t> a
+ *  contractor's calendar; /b/<t> a brand's calendar) and the case tracker (/track/...). They sit at the site's root,
+ *  so they are matched only at the start of a link (after the site address, or as a path of their own), never in the
+ *  middle of one ("/api/x/d/1", "Lot 3/B/2" are not links). */
+export const ROOT_PUBLIC_LINK = new RegExp(String.raw`^(?:https?://[^/\s"'<>]+)?/(?:(?:d|c|b)/${TOK}|track/${TOK})`, "i");
+
+/** The sign-in pages themselves (/accept-invite, /reset-password, /forgot-password, /magic-link, /verify-email): a
+ *  link to one is withheld too. An engine route path (/api/...) of the same name is a route, not a link. */
+export const SIGNIN_PAGE = /\/(?:accept-invite|accept-invitation|reset-password|forgot-password|password-reset|magic-link|verify-email)(?![a-z0-9_-])/i;
+
+/** One URL-shaped run in text: an http(s) address or a path (a slash, or a query, up to the next space, quote,
+ *  bracket or backslash). It starts at "http" or a slash, never inside a JSON escape such as \n. */
+const LINK_RUN = /(?:https?:\/\/[^\s"'<>`\\/]*)?[/?&][^\s"'<>`\\]*/gi;
+
+/** One whitespace- or quote-delimited word, where an encoded link hides as a whole (wa.me/...?text=...%2Fportal...). */
+const WORD = /[^\s"'<>`]+/g;
+
+/**
+ * Cheap prefilter (link scrub memory fix, 14 Dec 2026): a run can only be a sign-in-capable link if it names one of
+ * these, or holds a one-letter root link (/d/ /c/ /b/). Everything else is skipped without running the link patterns.
+ */
+const LINK_WORDS = /invite|reset|survey|cpo|magic|verify|portal|public|token|sig|otp|x-amz|code_verifier|accept|forgot|password|track/i;
+const ROOT_LETTER = /\/[dcb]\//i;
+const mayBeLink = (text: string): boolean => LINK_WORDS.test(text) || ROOT_LETTER.test(text);
+
+/** Whether a run found at `at` in `text` is a sign-in-capable link. */
+function runWithheld(run: string, at: number, text: string): boolean {
+  if (!mayBeLink(run)) return false;
+  if (SIGNIN_TOKEN_LINK.test(run)) return true;
+  if (SIGNIN_PAGE.test(run) && !run.startsWith("/api/")) return true;
+  // A root link starts a link: after "http(s)://host", or a path not glued to a word before it.
+  return ROOT_PUBLIC_LINK.test(run) && (run.startsWith("http") || at === 0 || !/[A-Za-z0-9._~-]/.test(text[at - 1]));
+}
+
+/** Whether this text, as it stands, holds a sign-in-capable link. */
+function holdsLink(text: string): boolean {
+  if (!mayBeLink(text)) return false;
+  const re = new RegExp(LINK_RUN.source, "gi");
+  for (let m = re.exec(text); m; m = re.exec(text)) if (runWithheld(m[0], m.index, text)) return true;
+  return false;
+}
+
+const hexVal = (c: number): number => (c >= 48 && c <= 57 ? c - 48 : c >= 65 && c <= 70 ? c - 55 : c >= 97 && c <= 102 ? c - 87 : -1);
+
+/** %XX decoded byte by byte in one pass (never throws on a malformed escape), and "+" read as a space as a query
+ *  does. Returns the same string when there is nothing to decode. */
+function percentDecoded(s: string): string {
+  const parts: string[] = [];
+  let last = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c === 43) {
+      parts.push(s.slice(last, i), " ");
+      last = i + 1;
+    } else if (c === 37 && i + 2 < s.length && hexVal(s.charCodeAt(i + 1)) >= 0 && hexVal(s.charCodeAt(i + 2)) >= 0) {
+      parts.push(s.slice(last, i), String.fromCharCode(hexVal(s.charCodeAt(i + 1)) * 16 + hexVal(s.charCodeAt(i + 2))));
+      i += 2;
+      last = i + 1;
+    }
+  }
+  if (last === 0) return s;
+  parts.push(s.slice(last));
+  return parts.join("");
+}
+
+/** The longest word that is decoded to look for a hidden link. A longer word that is escaped or encoded at all is
+ *  withheld whole (fail closed): decoding it three times would cost more memory than a Worker has. */
+export const DECODE_WORD_MAX = 8 * 1024;
+const ENCODED = /%[0-9a-f]{2}|\\\/|\+(?:https?:|\/[dcb]\/)/i;
+
+/** Whether a word hides a sign-in-capable link behind JSON-escaped slashes (https:\/\/...) or up to three rounds of
+ *  percent-encoding. Only for words up to DECODE_WORD_MAX; the caller decides longer ones. */
+function hidesLink(word: string): boolean {
+  let cur = word.includes("\\/") ? word.split("\\/").join("/") : word;
+  if (cur !== word && holdsLink(cur)) return true;
+  for (let i = 0; i < 3; i++) {
+    const next = percentDecoded(cur);
+    if (next === cur) return false;
+    cur = next.includes("\\/") ? next.split("\\/").join("/") : next;
+    if (holdsLink(cur)) return true;
+  }
+  return false;
+}
+
+/** What replaces a word withheld whole: keep a trailing backslash that escapes the quote after it, so JSON stays JSON. */
+function withheldWord(word: string): string {
+  let n = 0;
+  while (n < word.length && word.charCodeAt(word.length - 1 - n) === 92) n++;
+  return LINK_WITHHELD + (n % 2 === 1 ? "\\" : "");
+}
+
+/** Whether a string holds a sign-in-capable link in any of its forms (plain, JSON-escaped, percent-encoded). A long
+ *  escaped or encoded word counts as one (fail closed, as withholdSigninLinks treats it). */
+export const SIGNIN_LINK = { test: (s: string): boolean => withholdSigninLinks(s) !== s };
+
+const SLICES_PER_CHUNK = 4096;
+
+/**
+ * Replaces every sign-in-capable link in a string with LINK_WITHHELD; the rest of the text is kept as it was. A plain
+ * link is replaced alone; one hidden by escaping or encoding takes the whole word it is in with it; a word over
+ * DECODE_WORD_MAX that is escaped or encoded at all is withheld whole. One scan with exec / lastIndex: only the changed
+ * slices are collected and joined once, and the same string comes back when nothing changed (link scrub memory fix).
+ */
+export function withholdSigninLinks(s: string): string {
+  if (!/[/?&%]/.test(s)) return s;
+  // Changed slices, flattened every SLICES_PER_CHUNK so text dense with links never holds a million small slices.
+  const chunks: string[] = [];
+  let out: string[] = [];
+  let kept = 0; // s[0..kept) is already in chunks / out
+  const keep = (upTo: number, replacement: string, next: number): void => {
+    out.push(s.slice(kept, upTo), replacement);
+    kept = next;
+    if (out.length >= SLICES_PER_CHUNK) {
+      chunks.push(out.join(""));
+      out = [];
+    }
+  };
+  const words = new RegExp(WORD.source, "g");
+  for (let w = words.exec(s); w; w = words.exec(s)) {
+    const word = w[0];
+    const start = w.index;
+    // "+" is a space in a query: "?text=Hi+https://site/d/<t>" hides a root link behind it.
+    const escaped = word.includes("%") || word.includes("\\/") || word.includes("+");
+    if (escaped && (word.length > DECODE_WORD_MAX ? ENCODED.test(word) : hidesLink(word))) {
+      keep(start, withheldWord(word), start + word.length);
+      continue;
+    }
+    if (!mayBeLink(word)) continue;
+    const runs = new RegExp(LINK_RUN.source, "gi");
+    for (let m = runs.exec(word); m; m = runs.exec(word)) {
+      if (runWithheld(m[0], m.index, word)) keep(start + m.index, LINK_WITHHELD, start + m.index + m[0].length);
+    }
+  }
+  if (kept === 0) return s;
+  out.push(s.slice(kept));
+  chunks.push(out.join(""));
+  return chunks.join("");
+}
+
+function stripKeys(v: unknown, hidden: (key: string) => boolean, mapString?: (s: string) => string): { value: unknown; removed: Set<string> } {
   const removed = new Set<string>();
   const walk = (x: unknown, depth: number): unknown => {
     if (depth > 40) return null;
@@ -77,14 +279,17 @@ function stripKeys(v: unknown, hidden: (key: string) => boolean): { value: unkno
       }
       return out;
     }
+    if (typeof x === "string" && mapString) return mapString(x);
     return x;
   };
   return { value: walk(v, 0), removed };
 }
 
-/** Strip credential-shaped fields (any depth). Returns the cleaned value and the names removed. */
+/** Strip credential-shaped and sign-in-link fields (any depth), and withhold any sign-in-capable link left inside
+ *  another field's text (a note, a message, a link field by another name). Returns the cleaned value and the names
+ *  removed. */
 export function redactSecrets(v: unknown): { value: unknown; removed: Set<string> } {
-  return stripKeys(v, (k) => SECRET_KEY.test(k));
+  return stripKeys(v, (k) => SECRET_KEY.test(k) || LINK_KEY.test(k), withholdSigninLinks);
 }
 
 export const PROFIT_KEY = /(margin|profit|gross_?pct|gp_?pct|markup)/i;

@@ -42,7 +42,7 @@
 import { type Env } from './db';
 import { MCP_INNER_HEADER, mcpInnerSecret, recallVerified, rememberVerified } from './mcpInner';
 import { SEES_NOTHING, finishResult, redactForRole, seesFrom, stripQuoted, type Sees } from './mcpRedact';
-import { classifyPath, moduleCatalog, readablePaths, redactSecrets, type RouteInfo } from './mcpAccess';
+import { classifyPath, moduleCatalog, readablePaths, redactSecrets, withholdSignInLinks, type RouteInfo } from './mcpAccess';
 import { logCall, reserveCall, type McpIdentity } from './mcpStore';
 import { dispatchGet } from './mcpDispatch';
 import { apiRoutes } from './apiRoutes.generated';
@@ -238,7 +238,11 @@ async function readValue(request: Request, env: Env, waitUntil: (p: Promise<unkn
     const msg = typeof message === 'string' ? message : `the request failed (${res.status})`;
     return { ok: false, status: res.status, message: `The ERP answered: ${msg}`, note: msg.slice(0, 120), target };
   }
-  const { value: clean, removed } = redactSecrets(body);
+  const { value: noSecrets, removed } = redactSecrets(body);
+  // Security review (14 Dec 2026): a reset, invitation or one-time sign-in link never reaches the AI app, as a field
+  // or inside any text it reads (mcpAccess.ts withholdSignInLinks).
+  const { value: clean, withheld } = withholdSignInLinks(noSecrets);
+  for (const k of withheld) removed.add(k === 'text' ? 'sign-in links in text' : k);
   // Security review (14 Dec 2026): what the person's role does not see on the ERP's screens is masked here too, so no
   // summary, export or proposal is built from it.
   const { value, masked } = redactForRole(clean, await seesForToken(env, token), d.path);

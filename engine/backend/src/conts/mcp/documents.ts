@@ -28,7 +28,7 @@
 // Every file is in the reply itself, never a link, at most 10 MB a reply; a bigger one comes in parts (`part` 1..N,
 // ./file-parts.ts). Nothing is stored for it.
 import { filePart, partArg, PART_MAX_BYTES, type FileItem, type ImageItem, type ResourceItem } from "./file-parts";
-import { docVersionOf, type Opened as PdfOpened } from "./pdf-copies";
+import { COPY_SCAN_CODE_REFUSED, docVersionOf, SCAN_CODE_PDF_KINDS, type Opened as PdfOpened } from "./pdf-copies";
 import { arr, docTitle, fetchKind, obj, pickDateAmount, searchHits, str, typeWord, type SearchHit } from "./shape";
 
 export type { FileItem, ImageItem, ResourceItem };
@@ -511,6 +511,8 @@ export async function openForPdf(deps: GetDocumentDeps, number: string): Promise
 /** The stored PDF as a reply part: the file itself, or plainly why not (none printed yet, or withheld). */
 async function storedPdfPart(deps: GetDocumentDeps, kind: string, id: string, number: string, part: number): Promise<{ value: Obj; attached: FileItem[]; note: string; bytes: number }> {
   if (!deps.storedPdf || !numberType(number)) return { value: { returned: false, why: BROWSER_PDF_NOTE }, attached: [], note: "pdf: none kept", bytes: 0 };
+  // Review of #1712: a delivery order's print carries the driver's no-login scan code; it is never sent to the AI app.
+  if (SCAN_CODE_PDF_KINDS.has(numberType(number)?.kind ?? kind)) return { value: { returned: false, why: COPY_SCAN_CODE_REFUSED }, attached: [], note: "pdf: scan code, not shared", bytes: 0 };
   const got = await deps.storedPdf(number);
   if (got.status !== 200 || !("bytes" in got)) {
     const why = "reason" in got ? got.reason : BROWSER_PDF_NOTE;

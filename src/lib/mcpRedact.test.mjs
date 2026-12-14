@@ -64,7 +64,7 @@ test('quoted data: free text labelled, the notice on every JSON result, the labe
   const plain = R.finishResult('propose_email', { content: [{ type: 'text', text: 'Send this email' }] }, ALL);
   assert.equal(plain.content[0].text, `${R.QUOTED_NOTICE}\nSend this email`);
   const err = { content: [{ type: 'text', text: 'No access' }], isError: true };
-  assert.equal(R.finishResult('erp_get', err, NONE), err, 'our own refusals pass as they are');
+  assert.deepEqual(R.finishResult('erp_get', err, NONE), err, 'our own refusals pass as they are (scrubbed, nothing to take out)');
   const sc = R.finishResult('today_summary', { content: [{ type: 'text', text: '{}' }], structuredContent: { phone: '1' } }, NONE);
   assert.equal(sc.structuredContent.phone, R.MASKED);
   assert.equal(sc.structuredContent.quotedData, R.QUOTED_NOTICE);
@@ -104,4 +104,15 @@ test('round 2, Conts: a bank account number never reaches the AI app, whatever t
   }
   const out = R.finishResult('erp_get', { content: [{ type: 'text', text: JSON.stringify({ data: [{ accountNumber: '0000111122223333' }] }) }] }, ALL);
   assert.equal(out.content[0].text.includes('0000111122223333'), false);
+});
+
+test('independent review of #1714: errors and write replies are scrubbed too (credential fields, sign-in links)', () => {
+  const err = R.finishResult('propose_change', { content: [{ type: 'text', text: 'The ERP answered: use https://os.theconts.com/reset-password?token=abc' }], isError: true }, NONE);
+  assert.equal(err.isError, true);
+  assert.ok(!err.content[0].text.includes('token=abc'), err.content[0].text);
+  assert.ok(err.content[0].text.includes('(link withheld)'));
+  const write = R.finishResult('confirm_action', { content: [{ type: 'text', text: JSON.stringify({ ok: true, after: { mainDoorPasscode: '7319', inviteUrl: 'https://x.com/i' } }) }] }, ALL);
+  assert.ok(!write.content[0].text.includes('7319') && !write.content[0].text.includes('x.com/i'), write.content[0].text);
+  const sc = R.finishResult('daily_brief', { content: [{ type: 'text', text: '{}' }], structuredContent: { mail: [{ snippet: 'Reset: x.com/reset?id=1' }] } }, ALL);
+  assert.ok(!JSON.stringify(sc.structuredContent).includes('x.com/reset'));
 });

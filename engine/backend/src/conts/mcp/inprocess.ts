@@ -3,6 +3,7 @@
 // person may open it (the printed-PDF copies) or must run a change as them (the in-app approval).
 import type { Context } from "hono";
 import type { Env } from "../../types";
+import { isCanonicalPath } from "./access";
 import { MCP_INNER_HEADER } from "./inner";
 import { mcpApp } from "./routes";
 
@@ -19,6 +20,8 @@ export function sameCaller(c: Context<{ Bindings: Env }>): AppCall {
     ctx = undefined;
   }
   return async (method, path, body) => {
+    // Review of #1712: only a path the Request will not rewrite ("/./", "//", escapes), so what was checked is what runs.
+    if (!isCanonicalPath(path.split("?")[0])) return Response.json({ error: "Invalid path." }, { status: 400 });
     const a = mcpApp();
     if (!a) throw new Error("app not initialised");
     const headers = new Headers({ accept: "application/json", ...(body !== null ? { "content-type": "application/json" } : {}) });

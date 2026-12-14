@@ -21,7 +21,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { departmentOf } from '../../conts/department';
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Plus, Save, Trash2, X } from 'lucide-react';
 import { LineTableHead, useLineColumns, type LineColumn } from '../../vendor/scm/components/ResizableColumns';
 import { Button } from '@2990s/design-system';
@@ -1277,7 +1277,12 @@ export const PaymentVoucherNew = () => {
                           />
                         </td>
                         <td style={{ padding: '6px 8px', fontFamily: 'var(--font-mono)' }}>
-                          {a.invoiceNumber}
+                          {/* Opens the bill to read before paying it (finance, 14 Dec 2026: "when i want to issue a new AP
+                              payment, i cant view the PI"). A new tab, so the payment being keyed here is not lost. */}
+                          <Link to={a.kind === 'API' ? `/scm/ap-invoices?open=${encodeURIComponent(a.piId)}` : `/scm/purchase-invoices/${a.piId}`}
+                            target="_blank" rel="noopener" title={`Open ${a.invoiceNumber} in a new tab`} style={{ color: 'var(--c-orange)' }}>
+                            {a.invoiceNumber}
+                          </Link>
                           {a.kind === 'API' && (
                             <span style={{ marginLeft: 6, fontSize: 'var(--fs-11)', fontFamily: 'inherit', color: 'var(--fg-muted)' }} title="AP invoice — a non-stock supplier bill">AP</span>
                           )}
