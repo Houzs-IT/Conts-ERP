@@ -224,6 +224,14 @@ export function TickedTotalBar({ rows }: { rows: readonly PaymentVoucherRow[] })
 /** The count of vouchers still to pay that fall due today, in the space right of the search (finance, 11 Dec 2026).
     A click lists them; another click (or Show all vouchers) goes back. */
 type DueKind = 'today' | 'overdue' | 'soon';
+/* The card being viewed is filled with its own colour (finance, 14 Dec 2026: "add a background color on the 3 due cards, when
+   viewed so that i am aware"): overdue red, due today amber, due soon the main colour. Its glass finish is dropped while it is
+   viewed, since the glass painted over the old selected fill in the Conts app. */
+const DUE_ON: Record<DueKind, string> = {
+  overdue: 'border-err bg-err-bg',
+  today: 'border-warning-text bg-warning-bg',
+  soon: 'border-primary bg-primary-soft',
+};
 const DUE_CARD: Record<DueKind, { testId: string; hint: string }> = {
   overdue: { testId: 'pv-overdue', hint: 'List the vouchers still to pay whose Wanted by has passed' },
   today: { testId: 'pv-due-today', hint: 'List the vouchers still to pay that are due today' },
@@ -237,7 +245,7 @@ export function DueTodayCard({ on, count, loading, active, onClick, kind = 'toda
   return (
     <button type="button" onClick={onClick} aria-pressed={active} data-testid={DUE_CARD[kind].testId}
       title={active ? 'Show every voucher again' : DUE_CARD[kind].hint}
-      className={`dc-glass min-w-[180px] rounded-lg border px-5 py-4 text-left transition-colors hover:border-primary ${active ? 'border-primary bg-primary-soft' : 'border-border bg-surface'}`}>
+      className={`min-w-[180px] rounded-lg text-left transition-colors hover:border-primary ${active ? `border-2 px-[19px] py-[15px] ${DUE_ON[kind]}` : 'dc-glass border border-border bg-surface px-5 py-4'}`}>
       <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-muted">{kind === 'overdue' ? 'Overdue' : kind === 'soon' ? `Due in next ${soonDays} days` : `Due today · ${fmtDateOrDash(on)}`}</div>
       <div className={`mt-1 text-[28px] font-semibold leading-tight tabular-nums ${late ? 'text-err' : 'text-ink'}`}>{loading ? '…' : count ?? '—'}</div>
       <div className="text-[12px] text-ink-muted">
