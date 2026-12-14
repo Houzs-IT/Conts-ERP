@@ -1,0 +1,504 @@
+// Conts only (Dream Crafter AI Connector, text files found by content, 14 Dec 2026, review of #1718): which file
+// bytes are text, and their sign-in-capable links withheld in the file's own encoding.
+//
+// - A file is text when its type or name says so, or when its first 8 KB is: no NUL and mostly printable, strict
+//   UTF-8, or UTF-16 (a byte-order mark, or every other byte NUL). ZIP, PNG, JPEG, OLE (old Office), gzip and PDF are
+//   never text, whatever they are called.
+// - Text is read and written back in its own encoding: UTF-8, UTF-16 LE/BE, or one byte per character (Latin-1 and
+//   any other single-byte text), so a file that is not UTF-8 is not mangled.
+// - Mail (.eml, message/*): quoted-printable and base64 bodies are decoded and checked, and come back decoded; a part
+//   that will not decode is withheld. Encoded header words (=?utf-8?B?...?=) are checked too.
+// - Calendars and contact cards (.ics, .vcf): folded lines are unfolded before they are checked; a value encoded in
+//   quoted-printable or base64 is decoded to be checked.
+// Every step is one pass over the bytes (no step reads the input more than a fixed number of times; MIME nesting is
+// capped), so a 2 MB file stays within a Worker's memory and time (tests/mcpTextFiles.test.ts).
+import { LINK_WITHHELD, withholdSigninLinks } from "./access";
+
+/** The largest text file whose links are checked; a larger one is refused (./file-parts.ts). */
+export const TEXT_SCRUB_MAX_BYTES = 2 * 1024 * 1024;
+
+/** How much of a file is looked at to tell whether it is text. */
+const SNIFF_BYTES = 8 * 1024;
+
+/** How deep mail parts may nest (a message in a message in a multipart...). A deeper one is withheld. */
+const MAX_MIME_DEPTH = 8;
+
+const TEXT_MIME =
+  /^text\/|^message\/|^application\/(?:json|xml|xhtml\+xml|csv|x-csv|ld\+json|rtf|x-rtf|yaml|x-yaml|javascript|x-javascript|ecmascript|ics|mbox)(?:[;\s]|$)|^image\/svg\+xml/i;
+const TEXT_NAME = /\.(?:html?|xhtml|txt|text|csv|tsv|json|xml|md|markdown|svg|log|eml|mht|mhtml|ics|ifb|vcs|vcf|vcard|rtf|ya?ml|js|mjs|cjs|css)$/i;
+const MAIL_MIME = /^message\//i;
+const MAIL_NAME = /\.(?:eml|mht|mhtml)$/i;
+const CARD_MIME = /^text\/(?:calendar|vcard|x-vcard|directory)|^application\/ics/i;
+const CARD_NAME = /\.(?:ics|ifb|vcs|vcf|vcard)$/i;
+
+/** A file whose type or name says it is text a person or the AI app reads as such. */
+export function isTextLike(mimeType: string, fileName: string): boolean {
+  return TEXT_MIME.test(mimeType) || TEXT_NAME.test(fileName);
+}
+
+type View = "utf8" | "utf16le" | "utf16be" | "latin1";
+
+const startsWith = (b: Uint8Array, sig: readonly number[]): boolean => b.length >= sig.length && sig.every((x, i) => b[i] === x);
+
+/** ZIP (and so docx/xlsx), PNG, JPEG, OLE (doc/xls/msg), gzip, PDF: never text. */
+function binaryMagic(b: Uint8Array): boolean {
+  return (
+    startsWith(b, [0x50, 0x4b, 0x03, 0x04]) ||
+    startsWith(b, [0x50, 0x4b, 0x05, 0x06]) ||
+    startsWith(b, [0x50, 0x4b, 0x07, 0x08]) ||
+    startsWith(b, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) ||
+    startsWith(b, [0xff, 0xd8, 0xff]) ||
+    startsWith(b, [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]) ||
+    startsWith(b, [0x1f, 0x8b]) ||
+    startsWith(b, [0x25, 0x50, 0x44, 0x46, 0x2d])
+  );
+}
+
+/** A control character that text does not hold (tab, line feed, form feed, carriage return and escape it does). */
+const badControl = (c: number): boolean => (c < 0x20 && c !== 9 && c !== 10 && c !== 12 && c !== 13 && c !== 27) || c === 0x7f;
+
+function strictUtf8(b: Uint8Array, partial: boolean): boolean {
+  try {
+    new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(b, { stream: partial });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** UTF-16 code units of a sample: mostly printable, surrogates paired. */
+function plausibleUtf16(b: Uint8Array, le: boolean): boolean {
+  const n = b.length >> 1;
+  let bad = 0;
+  for (let i = 0; i < n; i++) {
+    const u = le ? b[2 * i] | (b[2 * i + 1] << 8) : (b[2 * i] << 8) | b[2 * i + 1];
+    if (u >= 0xd800 && u <= 0xdbff) {
+      const v = i + 1 < n ? (le ? b[2 * i + 2] | (b[2 * i + 3] << 8) : (b[2 * i + 2] << 8) | b[2 * i + 3]) : 0xdc00;
+      if (v < 0xdc00 || v > 0xdfff) bad++;
+      else i++;
+    } else if ((u >= 0xdc00 && u <= 0xdfff) || badControl(u) || u === 0xfffe || u === 0xffff) bad++;
+  }
+  return bad <= n * 0.05;
+}
+
+/** How the file's bytes read as text, from its first SNIFF_BYTES; null when they are not text. */
+function sniffView(b: Uint8Array): View | null {
+  if (binaryMagic(b)) return null;
+  if (startsWith(b, [0xef, 0xbb, 0xbf])) return "utf8";
+  if (startsWith(b, [0xff, 0xfe])) return "utf16le";
+  if (startsWith(b, [0xfe, 0xff])) return "utf16be";
+  const sample = b.subarray(0, SNIFF_BYTES);
+  const pairs = sample.length >> 1;
+  let zEven = 0;
+  let zOdd = 0;
+  let bad = 0;
+  for (let i = 0; i < sample.length; i++) {
+    const c = sample[i];
+    if (c === 0) {
+      if (i % 2 === 0) zEven++;
+      else zOdd++;
+    } else if (badControl(c)) bad++;
+  }
+  if (pairs >= 2 && zOdd >= pairs * 0.3 && zEven <= pairs * 0.05 && plausibleUtf16(sample, true)) return "utf16le";
+  if (pairs >= 2 && zEven >= pairs * 0.3 && zOdd <= pairs * 0.05 && plausibleUtf16(sample, false)) return "utf16be";
+  if (zEven + zOdd > 0) return null;
+  if (strictUtf8(sample, sample.length < b.length)) return "utf8";
+  return bad <= sample.length * 0.05 ? "latin1" : null;
+}
+
+/** One character per byte (Latin-1 read as is; every byte kept exactly). */
+export function latin1(b: Uint8Array): string {
+  const parts: string[] = [];
+  for (let i = 0; i < b.length; i += 0x2000) parts.push(String.fromCharCode(...b.subarray(i, i + 0x2000)));
+  return parts.join("");
+}
+
+/** Back to bytes, one per character (every character here is 0..255: the input's own bytes and ASCII inserted). */
+export function latin1Bytes(s: string): Uint8Array {
+  const out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i) & 0xff;
+  return out;
+}
+
+function decodeView(b: Uint8Array, view: View): string {
+  if (view === "utf8") return new TextDecoder("utf-8", { fatal: false, ignoreBOM: true }).decode(b);
+  if (view === "latin1") return latin1(b);
+  const le = view === "utf16le";
+  const n = b.length >> 1;
+  const parts: string[] = [];
+  const units = new Uint16Array(Math.min(n, 0x2000));
+  for (let i = 0; i < n; i += units.length) {
+    const m = Math.min(units.length, n - i);
+    for (let j = 0; j < m; j++) {
+      const k = 2 * (i + j);
+      units[j] = le ? b[k] | (b[k + 1] << 8) : (b[k] << 8) | b[k + 1];
+    }
+    parts.push(String.fromCharCode(...units.subarray(0, m)));
+  }
+  // An odd last byte is kept as it was (see encodeView).
+  return parts.join("");
+}
+
+function encodeView(s: string, view: View, original: Uint8Array): Uint8Array {
+  if (view === "utf8") return new TextEncoder().encode(s);
+  if (view === "latin1") return latin1Bytes(s);
+  const le = view === "utf16le";
+  const odd = original.length % 2;
+  const out = new Uint8Array(s.length * 2 + odd);
+  for (let i = 0; i < s.length; i++) {
+    const u = s.charCodeAt(i);
+    out[2 * i] = le ? u & 0xff : u >> 8;
+    out[2 * i + 1] = le ? u >> 8 : u & 0xff;
+  }
+  if (odd) out[out.length - 1] = original[original.length - 1];
+  return out;
+}
+
+/** The view a declared charset asks for; "withhold" for UTF-7 (whose "+AC8-" hides a slash). */
+function charsetView(charset: string, b: Uint8Array): View | "withhold" | null {
+  const c = charset.toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (!c) return null;
+  if (c === "utf7" || c === "unicode11utf7") return "withhold";
+  if (c === "utf16le") return "utf16le";
+  if (c === "utf16be") return "utf16be";
+  if (c === "utf16" || c === "ucs2" || c === "unicode") return startsWith(b, [0xff, 0xfe]) ? "utf16le" : "utf16be";
+  if (c === "utf8") return strictUtf8(b, false) ? "utf8" : "latin1";
+  return "latin1";
+}
+
+export type Scrubbed = { kind: "binary" } | { kind: "text"; bytes: Uint8Array } | { kind: "withheld" };
+
+/** Whether these bytes are a text file the scrub must see (by type, name or content). */
+export function isTextFile(bytes: Uint8Array, mimeType: string, fileName: string): boolean {
+  if (binaryMagic(bytes)) return false;
+  return isTextLike(mimeType, fileName) || sniffView(bytes) !== null;
+}
+
+/**
+ * The bytes with every sign-in-capable link withheld, in their own encoding; the same Uint8Array when nothing changed.
+ * "binary" when they are not text (left as they are), "withheld" when they cannot be checked (a UTF-7 part, mail
+ * nested too deep).
+ */
+export function scrubFileBytes(bytes: Uint8Array, mimeType: string, fileName: string, charset = "", depth = 0): Scrubbed {
+  if (!isTextFile(bytes, mimeType, fileName)) return { kind: "binary" };
+  if (depth > MAX_MIME_DEPTH) return { kind: "withheld" };
+  if (MAIL_MIME.test(mimeType) || MAIL_NAME.test(fileName) || looksLikeMail(bytes)) {
+    const raw = latin1(bytes);
+    const out = mailEntity(raw, depth, "text/plain");
+    return { kind: "text", bytes: out === raw ? bytes : latin1Bytes(out) };
+  }
+  const sniffed = sniffView(bytes);
+  const asked = sniffed === "utf16le" || sniffed === "utf16be" ? null : charsetView(charset, bytes);
+  if (asked === "withhold") return { kind: "withheld" };
+  let view: View = asked ?? sniffed ?? "latin1";
+  if (view === "utf8" && !strictUtf8(bytes, false)) view = "latin1";
+  const text = decodeView(bytes, view);
+  const isCard = CARD_MIME.test(mimeType) || CARD_NAME.test(fileName) || /^﻿?BEGIN:(?:VCALENDAR|VCARD)/i.test(text.slice(0, 64));
+  const cleaned = isCard ? cardText(text, depth) : withholdSigninLinks(text);
+  const out = cleaned === text ? bytes : encodeView(cleaned, view, bytes);
+  // UTF-16 text whose bytes, read one per character, still spell a link (ASCII called UTF-16, links between the
+  // characters): it cannot be both, so it is withheld rather than sent.
+  if (view !== "utf8" && view !== "latin1") {
+    const asBytes = latin1(out);
+    if (withholdSigninLinks(asBytes) !== asBytes) return { kind: "withheld" };
+  }
+  return { kind: "text", bytes: out };
+}
+
+// ── Mail (RFC 2045/2046/2047) ────────────────────────────────────────────────────────────────────────────────────
+
+/** Mail headers at the top of a file that does not say it is mail: a "Name:" first line and a MIME header. */
+function looksLikeMail(b: Uint8Array): boolean {
+  const head = latin1(b.subarray(0, SNIFF_BYTES));
+  if (!/^[A-Za-z][A-Za-z0-9-]*:/.test(head)) return false;
+  const end = /\r?\n\r?\n/.exec(head);
+  const block = end ? head.slice(0, end.index) : head;
+  return /^(?:mime-version|content-type|content-transfer-encoding):/im.test(block);
+}
+
+const B64: Int16Array = (() => {
+  const t = new Int16Array(256).fill(-1);
+  const abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  for (let i = 0; i < 64; i++) t[abc.charCodeAt(i)] = i;
+  t[45] = 62; // "-" (URL-safe)
+  t[95] = 63; // "_" (URL-safe)
+  return t;
+})();
+
+/**
+ * Base64 as RFC 2045 asks a reader to be lenient: characters outside the alphabet are skipped, the URL-safe "-" and
+ * "_" are read, and "=" ends a group wherever it falls (pieces joined end to end decode as each piece would). Null when
+ * a group is left with one character, which is no byte at all: such a body does not decode.
+ */
+export function base64Decode(s: string): string | null {
+  const out = new Uint8Array(Math.ceil((s.length * 3) / 4) + 3);
+  let n = 0;
+  let acc = 0;
+  let have = 0;
+  const flush = (): boolean => {
+    if (have === 1) return false;
+    if (have === 2) out[n++] = (acc >> 4) & 0xff;
+    if (have === 3) {
+      out[n++] = (acc >> 10) & 0xff;
+      out[n++] = (acc >> 2) & 0xff;
+    }
+    acc = 0;
+    have = 0;
+    return true;
+  };
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c === 61) {
+      if (!flush()) return null;
+      continue;
+    }
+    const v = c < 256 ? B64[c] : -1;
+    if (v < 0) continue;
+    acc = (acc << 6) | v;
+    if (++have === 4) {
+      out[n++] = (acc >> 16) & 0xff;
+      out[n++] = (acc >> 8) & 0xff;
+      out[n++] = acc & 0xff;
+      acc = 0;
+      have = 0;
+    }
+  }
+  if (!flush()) return null;
+  return latin1(out.subarray(0, n));
+}
+
+const hex = (c: number): number => (c >= 48 && c <= 57 ? c - 48 : c >= 65 && c <= 70 ? c - 55 : c >= 97 && c <= 102 ? c - 87 : -1);
+
+/** Quoted-printable, leniently: soft breaks ("=" at a line's end, spaces allowed before the break) removed, =XX
+ *  decoded in either case, any other "=" kept as it is. `underscoreSpace` for an encoded header word (RFC 2047 "Q"). */
+export function qpDecode(s: string, underscoreSpace = false): string {
+  const parts: string[] = [];
+  let last = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c === 95 && underscoreSpace) {
+      parts.push(s.slice(last, i), " ");
+      last = i + 1;
+      continue;
+    }
+    if (c !== 61) continue;
+    let j = i + 1;
+    while (j < s.length && (s.charCodeAt(j) === 32 || s.charCodeAt(j) === 9)) j++;
+    if (j < s.length && (s.charCodeAt(j) === 10 || (s.charCodeAt(j) === 13 && s.charCodeAt(j + 1) === 10))) {
+      parts.push(s.slice(last, i));
+      last = j + (s.charCodeAt(j) === 13 ? 2 : 1);
+      i = last - 1;
+    } else if (j === s.length) {
+      parts.push(s.slice(last, i));
+      last = j;
+      i = j;
+    } else if (i + 2 < s.length && hex(s.charCodeAt(i + 1)) >= 0 && hex(s.charCodeAt(i + 2)) >= 0) {
+      parts.push(s.slice(last, i), String.fromCharCode(hex(s.charCodeAt(i + 1)) * 16 + hex(s.charCodeAt(i + 2))));
+      last = i + 3;
+      i += 2;
+    }
+  }
+  if (last === 0) return s;
+  parts.push(s.slice(last));
+  return parts.join("");
+}
+
+/** Base64 lines of 76, as mail carries them. */
+function base64Lines(bin: string, eol: string): string {
+  const b = btoa(bin);
+  const lines: string[] = [];
+  for (let i = 0; i < b.length; i += 76) lines.push(b.slice(i, i + 76));
+  return lines.join(eol) + eol;
+}
+
+type Header = { raw: string; params: (name: string) => string; type: string; cte: string };
+
+function parseHeader(raw: string, defaultType: string): Header {
+  const unfolded = raw.replace(/\r?\n[ \t]+/g, " ");
+  const field = (name: string): string => new RegExp(`^${name}:[ \\t]*(.*)$`, "im").exec(unfolded)?.[1] ?? "";
+  const ctype = field("content-type");
+  const disposition = field("content-disposition");
+  const param = (value: string, name: string): string => {
+    const m = new RegExp(`;\\s*${name}\\*?=\\s*(?:"([^"]*)"|([^;\\s]*))`, "i").exec(value);
+    const got: (string | undefined)[] = m ? [...m] : [];
+    return got[1] ?? got[2] ?? "";
+  };
+  return {
+    raw,
+    type: (/^\s*([^;\s]+)/.exec(ctype)?.[1] ?? defaultType).toLowerCase(),
+    cte: field("content-transfer-encoding").trim().toLowerCase() || "7bit",
+    params: (name) => (name === "filename" ? param(disposition, "filename") || param(ctype, "name") : param(ctype, name)),
+  };
+}
+
+/** One header field at a time: plain links withheld; a field whose encoded words (=?cs?B|Q?...?=, adjacent ones
+ *  joined as RFC 2047 reads them) hide a link, or that uses UTF-7, becomes "Name: (link withheld)". */
+function scrubHeaderBlock(raw: string): string {
+  if (!raw) return raw;
+  const out: string[] = [];
+  const fieldStart = /(?:^|\n)(?=[^ \t\r\n])/g;
+  const starts: number[] = [];
+  for (let m = fieldStart.exec(raw); m; m = fieldStart.exec(raw)) {
+    starts.push(m.index + (raw.charCodeAt(m.index) === 10 ? 1 : 0));
+    if (fieldStart.lastIndex === m.index) fieldStart.lastIndex++;
+  }
+  if (!starts.length || starts[0] !== 0) starts.unshift(0);
+  for (let k = 0; k < starts.length; k++) {
+    const field = raw.slice(starts[k], k + 1 < starts.length ? starts[k + 1] : raw.length);
+    out.push(scrubHeaderField(field));
+  }
+  return out.join("");
+}
+
+const ENCODED_WORD = /=\?([^?\s]+)\?([bq])\?([^?\s]*)\?=/gi;
+
+function scrubHeaderField(field: string): string {
+  const plain = withholdSigninLinks(field);
+  if (!field.includes("=?")) return plain;
+  const decoded: string[] = [];
+  let last = 0;
+  let utf7 = false;
+  const re = new RegExp(ENCODED_WORD.source, "gi");
+  for (let m = re.exec(field); m; m = re.exec(field)) {
+    const between = field.slice(last, m.index);
+    // Whitespace between two encoded words is not part of the text (RFC 2047 section 6.2).
+    decoded.push(last > 0 && /^\s*$/.test(between) ? "" : between);
+    if (/^(?:utf-?7|unicode-1-1-utf-7)$/i.test(m[1])) utf7 = true;
+    decoded.push((m[2].toLowerCase() === "b" ? base64Decode(m[3]) : qpDecode(m[3], true)) ?? "");
+    last = m.index + m[0].length;
+  }
+  decoded.push(field.slice(last));
+  const joined = decoded.join("");
+  if (!utf7 && withholdSigninLinks(joined) === joined) return plain;
+  const colon = field.indexOf(":");
+  const eol = /\r?\n$/.exec(field)?.[0] ?? "";
+  return `${colon > 0 ? field.slice(0, colon) : "X-Withheld"}: ${LINK_WITHHELD}${eol}`;
+}
+
+/** Replace (or add) one header field in a raw header block. */
+function setField(raw: string, name: string, value: string, eol: string): string {
+  const kept = raw.replace(new RegExp(`^${name}:[^\\n]*(?:\\n|$)(?:[ \\t][^\\n]*(?:\\n|$))*`, "gim"), "");
+  const body = kept && !kept.endsWith("\n") ? kept + eol : kept;
+  return `${body}${name}: ${value}`;
+}
+
+const WITHHELD_PART = "(This part of the message was withheld: it could not be decoded to check it for sign-in links.)";
+
+/** One MIME entity (a whole message, or one part of one) as a latin1 string, scrubbed; parts come back decoded. */
+function mailEntity(s: string, depth: number, defaultType: string): string {
+  const eol = s.includes("\r\n") ? "\r\n" : "\n";
+  const sep = /\r?\n\r?\n/.exec(s);
+  let rawHeader: string;
+  let gap: string;
+  let body: string;
+  if (/^\r?\n/.test(s)) {
+    rawHeader = "";
+    gap = /^\r?\n/.exec(s)?.[0] ?? "";
+    body = s.slice(gap.length);
+  } else if (sep) {
+    rawHeader = s.slice(0, sep.index);
+    gap = sep[0];
+    body = s.slice(sep.index + sep[0].length);
+  } else {
+    rawHeader = s;
+    gap = "";
+    body = "";
+  }
+  const h = parseHeader(rawHeader, defaultType);
+  const header = scrubHeaderBlock(rawHeader);
+  const withheld = (): string =>
+    `${setField(setField(header, "Content-Type", "text/plain; charset=us-ascii", eol), "Content-Transfer-Encoding", "7bit", eol)}${eol}${eol}${WITHHELD_PART}${eol}`;
+  if (depth > MAX_MIME_DEPTH) return withheld();
+  const identity = h.cte === "7bit" || h.cte === "8bit" || h.cte === "binary";
+
+  if (h.type.startsWith("multipart/")) {
+    const boundary = h.params("boundary");
+    if (!identity || !boundary) return withheld();
+    return header + (gap || eol + eol) + multipartBody(body, boundary, depth + 1, h.type === "multipart/digest" ? "message/rfc822" : "text/plain");
+  }
+  const decoded = identity ? body : h.cte === "quoted-printable" ? qpDecode(body) : h.cte === "base64" ? base64Decode(body) : null;
+  if (decoded === null) return withheld();
+  if (h.type.startsWith("message/") && h.type !== "message/delivery-status") {
+    const inner = mailEntity(decoded, depth + 1, "text/plain");
+    return identity && inner === decoded && header === rawHeader ? s : `${setField(header, "Content-Transfer-Encoding", "8bit", eol)}${eol}${eol}${inner}`;
+  }
+  const bytes = latin1Bytes(decoded);
+  const r = scrubFileBytes(bytes, h.type, h.params("filename"), h.params("charset"), depth + 1);
+  if (r.kind === "withheld") return withheld();
+  if (r.kind === "binary") {
+    if (identity) return header === rawHeader ? s : header + gap + body;
+    // A binary part goes out as base64 written here, of exactly the bytes checked above.
+    return `${setField(header, "Content-Transfer-Encoding", "base64", eol)}${eol}${eol}${base64Lines(decoded, eol)}`;
+  }
+  const text = r.bytes === bytes ? decoded : latin1(r.bytes);
+  if (identity) return header + gap + text;
+  // Decoded text goes out as it is (never its encoded form): 8bit, or binary when it holds NULs (UTF-16).
+  return `${setField(header, "Content-Transfer-Encoding", text.includes("\0") ? "binary" : "8bit", eol)}${eol}${eol}${text}`;
+}
+
+/** The parts between boundary lines, each scrubbed as an entity; preamble and epilogue as plain text. */
+function multipartBody(body: string, boundary: string, depth: number, childType: string): string {
+  const delim = `--${boundary}`;
+  const lines: number[] = [];
+  for (let at = body.indexOf(delim); at >= 0; at = body.indexOf(delim, at + delim.length)) {
+    if (at === 0 || body.charCodeAt(at - 1) === 10) lines.push(at);
+  }
+  if (!lines.length) return withholdSigninLinks(body);
+  const out: string[] = [withholdSigninLinks(body.slice(0, lines[0]))];
+  for (let k = 0; k < lines.length; k++) {
+    const at = lines[k];
+    const nl = body.indexOf("\n", at);
+    const lineEnd = nl < 0 ? body.length : nl + 1;
+    out.push(body.slice(at, lineEnd));
+    if (body.startsWith(`${delim}--`, at)) {
+      out.push(withholdSigninLinks(body.slice(lineEnd)));
+      return out.join("");
+    }
+    const next = k + 1 < lines.length ? lines[k + 1] : body.length;
+    // The line break before a boundary line belongs to the boundary (RFC 2046 section 5.1.1).
+    let end = next;
+    if (k + 1 < lines.length) end = body.charCodeAt(next - 2) === 13 ? next - 2 : next - 1;
+    end = Math.max(end, lineEnd);
+    out.push(mailEntity(body.slice(lineEnd, end), depth, childType), body.slice(end, next));
+  }
+  return out.join("");
+}
+
+// ── Calendars and contact cards (RFC 5545, RFC 6350 / vCard 2.1) ────────────────────────────────────────────────
+
+/** Folded lines unfolded (a line break and one space or tab), then each value that is quoted-printable or base64
+ *  decoded to be checked: one that hides a link becomes LINK_WITHHELD. The card comes back unfolded. */
+function cardText(text: string, depth: number): string {
+  const unfolded = text.replace(/\r?\n[ \t]/g, "");
+  if (!/ENCODING=/i.test(unfolded)) return withholdSigninLinks(unfolded);
+  const out: string[] = [];
+  let at = 0;
+  while (at < unfolded.length) {
+    const nl = unfolded.indexOf("\n", at);
+    let end = nl < 0 ? unfolded.length : nl + 1;
+    let line = unfolded.slice(at, end);
+    const colon = line.indexOf(":");
+    const head = colon > 0 ? line.slice(0, colon) : "";
+    const qp = /;\s*ENCODING=QUOTED-PRINTABLE/i.test(head);
+    const b64 = /;\s*ENCODING=(?:B|BASE64)\b/i.test(head);
+    if (qp) {
+      // vCard 2.1: a quoted-printable value runs on while its line ends with "=".
+      const softBreak = (e: number): boolean => unfolded.charCodeAt(e - 2) === 61 || (unfolded.charCodeAt(e - 2) === 13 && unfolded.charCodeAt(e - 3) === 61);
+      while (end < unfolded.length && unfolded.charCodeAt(end - 1) === 10 && softBreak(end)) {
+        const more = unfolded.indexOf("\n", end);
+        end = more < 0 ? unfolded.length : more + 1;
+      }
+      line = unfolded.slice(at, end);
+    }
+    if (qp || b64) {
+      const value = line.slice(colon + 1);
+      const decoded = qp ? qpDecode(value) : base64Decode(value);
+      const bytes = decoded === null ? null : latin1Bytes(decoded);
+      const r = bytes ? scrubFileBytes(bytes, qp ? "text/plain" : "", "", "", depth + 1) : ({ kind: "withheld" } as const);
+      if (r.kind === "withheld" || (r.kind === "text" && r.bytes !== bytes)) line = `${head}:${LINK_WITHHELD}${/\r?\n$/.exec(line)?.[0] ?? ""}`;
+    }
+    out.push(line);
+    at = end;
+  }
+  return withholdSigninLinks(out.join(""));
+}

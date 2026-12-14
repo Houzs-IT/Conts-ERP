@@ -122,7 +122,7 @@ describe("1: sign-in-capable links never reach the AI app", () => {
     const csv = new TextEncoder().encode(`name,link\nZZTEST,${SITE}/cpo/${TOKEN}\n`);
     const c = await filePart({ bytes: csv, fileName: "zztest.csv", mimeType: "application/octet-stream", uriKind: "x", uriId: "1", part: 1, callFor: () => "" });
     if (c.ok && c.item.type === "resource") expect(Buffer.from(c.item.resource.blob, "base64").toString()).not.toContain(TOKEN);
-    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, ...new TextEncoder().encode(`/invite/${TOKEN}`)]);
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new TextEncoder().encode(`/invite/${TOKEN}`)]);
     const p = await filePart({ bytes: png, fileName: "zztest.png", mimeType: "image/png", uriKind: "x", uriId: "1", part: 1, callFor: () => "" });
     if (p.ok && p.item.type === "image") expect(Buffer.from(p.item.data, "base64")).toEqual(Buffer.from(png));
     const r = withholdLinksInText({ content: [{ type: "resource", resource: { uri: `file:///x/${SITE}/invite/${TOKEN}`, mimeType: "text/plain", blob: "" } }] });

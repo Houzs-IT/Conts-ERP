@@ -195,7 +195,7 @@ export const DECODE_WORD_MAX = 8 * 1024;
 const ENCODED = /%[0-9a-f]{2}|\\\/|\+(?:https?:|\/[dcb]\/)/i;
 
 /** Whether a word hides a sign-in-capable link behind JSON-escaped slashes (https:\/\/...) or up to three rounds of
- *  percent-encoding. Only for words up to DECODE_WORD_MAX; the caller decides longer ones. */
+ *  percent-encoding, or is encoded four times or more. Only for words up to DECODE_WORD_MAX; the caller decides longer ones. */
 function hidesLink(word: string): boolean {
   let cur = word.includes("\\/") ? word.split("\\/").join("/") : word;
   if (cur !== word && holdsLink(cur)) return true;
@@ -205,7 +205,8 @@ function hidesLink(word: string): boolean {
     cur = next.includes("\\/") ? next.split("\\/").join("/") : next;
     if (holdsLink(cur)) return true;
   }
-  return false;
+  // Still percent-encoded after three rounds: encoded four times or more, which no real text is. Withheld (fail closed).
+  return /%[0-9a-f]{2}/i.test(cur);
 }
 
 /** What replaces a word withheld whole: keep a trailing backslash that escapes the quote after it, so JSON stays JSON. */

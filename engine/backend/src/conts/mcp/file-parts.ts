@@ -2,7 +2,9 @@
 // PRs #6513 and #6514; owner 13 Dec 2026, all Houzs-group systems): every file the connector hands out is in the reply itself, never a link, in parts of at most
 // 10 MB, under a safe name (letters, digits, - _ . only: the iPhone Claude app cannot download a name with "%20").
 import { PDFDocument } from "pdf-lib";
-import { withholdSigninLinks } from "./access";
+import { isTextFile, scrubFileBytes, TEXT_SCRUB_MAX_BYTES } from "./text-files";
+
+export { isTextLike, TEXT_SCRUB_MAX_BYTES } from "./text-files";
 
 /** The most file bytes (before base64) one connector reply carries (owner 2026-12-13: the file itself, never a link). */
 export const PART_MAX_BYTES = 10 * 1024 * 1024;
@@ -118,35 +120,28 @@ function itemFor(bytes: Uint8Array, mimeType: string, uri: string): FileItem {
 
 const outOfRange = (part: number, parts: number, name: string): FilePart => ({ ok: false, status: 400, message: `${name} has ${parts} part${parts === 1 ? "" : "s"}; part ${part} does not exist. Ask for part 1 to ${parts}.` });
 
+/** A text file has its sign-in-capable links withheld like every other reply (review of #1712), on the whole file
+ *  before it is cut into parts, so a link never straddles two parts unseen. Text is found by type, name or content and
+ *  read in its own encoding; mail comes back with its parts decoded (./text-files.ts). Other bytes are untouched.
+ *  "too-large" when the file is text and over TEXT_SCRUB_MAX_BYTES, "unreadable" when it cannot be checked: either
+ *  way it is not sent. */
+export function withoutSigninLinks(bytes: Uint8Array, mimeType: string, fileName: string): Uint8Array | "too-large" | "unreadable" {
+  if (!isTextFile(bytes, mimeType, fileName)) return bytes;
+  if (bytes.byteLength > TEXT_SCRUB_MAX_BYTES) return "too-large";
+  const r = scrubFileBytes(bytes, mimeType, fileName);
+  return r.kind === "text" ? r.bytes : r.kind === "binary" ? bytes : "unreadable";
+}
+
 /**
  * One reply's worth of a file: the whole file when it fits in PART_MAX_BYTES, else part `part` of N. A PDF is cut by
  * pages into whole PDFs; anything else into byte ranges to be joined in order. Over FILE_MAX_BYTES nothing is sent.
  */
-/** A file whose bytes are text a person or the AI app reads as such (HTML, plain text, CSV, JSON, XML, Markdown, SVG). */
-export function isTextLike(mimeType: string, fileName: string): boolean {
-  return /^text\/|^application\/(?:json|xml|xhtml\+xml|csv|x-csv|ld\+json)|^image\/svg\+xml/i.test(mimeType) || /\.(?:html?|txt|csv|tsv|json|xml|md|markdown|svg|log)$/i.test(fileName);
-}
-
-/** The largest text-like file whose links are checked (link scrub memory fix, 14 Dec 2026): checking, base64 and the
- *  reply of a larger one would not fit in a Worker's memory. A larger text-like file is refused, never sent unchecked. */
-export const TEXT_SCRUB_MAX_BYTES = 2 * 1024 * 1024;
-
-/** A text-like file has its sign-in-capable links withheld like every other reply (review of #1712), on the whole file
- *  before it is cut into parts, so a link never straddles two parts unseen. Other bytes are untouched. Null when the
- *  file is text-like and over TEXT_SCRUB_MAX_BYTES: it cannot be checked, so it is not sent. */
-export function withoutSigninLinks(bytes: Uint8Array, mimeType: string, fileName: string): Uint8Array | null {
-  if (!isTextLike(mimeType, fileName)) return bytes;
-  if (bytes.byteLength > TEXT_SCRUB_MAX_BYTES) return null;
-  const text = new TextDecoder().decode(bytes);
-  const cleaned = withholdSigninLinks(text);
-  return cleaned === text ? bytes : new TextEncoder().encode(cleaned);
-}
-
 export async function filePart(input: FileInput): Promise<FilePart> {
   const scrubbed = withoutSigninLinks(input.bytes, input.mimeType, input.fileName);
-  if (!scrubbed) {
+  if (typeof scrubbed === "string") {
     const shown = safeFileName(input.fileName);
-    return { ok: false, status: 413, message: `${shown} is ${mb(input.bytes.byteLength)} MB; this text file is too large to check for links, so it is not sent. Open it in Dream Crafter ERP.` };
+    const why = scrubbed === "too-large" ? "this text file is too large to check for links" : "this text file could not be read to check it for links";
+    return { ok: false, status: scrubbed === "too-large" ? 413 : 422, message: `${shown} is ${mb(input.bytes.byteLength)} MB; ${why}, so it is not sent. Open it in Dream Crafter ERP.` };
   }
   const f = { ...input, bytes: scrubbed };
   const name = safeFileName(f.fileName);

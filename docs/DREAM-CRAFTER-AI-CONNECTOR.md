@@ -299,8 +299,21 @@ Tests are in `engine/backend/src/conts/mcp/*.test.ts` (light suite).
   `/portal/case/[<ref>/]<t>`, `/portal/supplier/<t>`, the root links `/d/<t>` (driver scan code), `/c/<t>`, `/b/<t>`
   (calendar shares) and `/track/...`, the public API forms (`/api/public/do-scan|contractor-calendar|brand-calendar|
   beta-client/<t>`, `/api/survey/<t>`, `/api/auth/invite|reset/<t>`), with no minimum token length, also when
-  percent-encoded (up to three times, e.g. inside a wa.me `?text=`) or JSON-escaped (`https:\/\/`). Text-like files
-  (HTML, text, CSV, JSON, XML, Markdown, SVG) are scrubbed whole before they are cut into parts.
+  percent-encoded (up to three times, e.g. inside a wa.me `?text=`; a word still encoded after three rounds is
+  withheld) or JSON-escaped (`https:\/\/`). Text files are scrubbed whole before they are cut into parts.
+- **Text files are found by content and read in their own encoding** (`text-files.ts`, review of #1718): by type or
+  name (HTML, text, CSV/TSV, JSON, XML, Markdown, SVG, logs, mail `.eml`/`message/*`, `.ics`, `.vcf`, `.rtf`,
+  `.yaml`, `.js`, `.css`), or when the first 8 KB is text (no NUL and mostly printable, strict UTF-8, or UTF-16 by
+  byte-order mark or NUL pattern), whatever the stored type says. ZIP (docx/xlsx), PNG, JPEG, OLE, gzip and PDF are
+  never text. UTF-8, UTF-16 and single-byte (Latin-1) text is written back in the same encoding. Mail: quoted-printable
+  and base64 parts are decoded (leniently, as RFC 2045 asks), checked and sent decoded; a part that will not decode,
+  an unknown transfer encoding, UTF-7, or nesting deeper than 8 is withheld; encoded header words are checked; a
+  binary attachment is re-encoded from exactly the bytes checked. Calendars and contact cards are unfolded before
+  they are checked, and their quoted-printable or base64 values decoded.
+- **A text file over 2 MB is not sent** (`TEXT_SCRUB_MAX_BYTES`): it is too large to check for links within a Worker's
+  memory, so the reply says so and to open it in Dream Crafter ERP. It is never sent unchecked. Each check is one pass
+  over the bytes; `tests/mcpTextFiles.test.ts` runs every adversarial shape at 2 MB under a 48 MB heap and in linear
+  time, and fuzzes mail, cards and encodings.
 - **A delivery order's PDF is not sent** (`pdf-copies.ts` `SCAN_CODE_PDF_KINDS`): its print carries the driver's
   no-login scan code (`/d/<token>`, which can advance the delivery). The reply says so and to open it in the app. Of
   the kept printed documents (SO, PO, SI, DO, GRN, PI) only the delivery order's print draws such a code.
