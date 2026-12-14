@@ -222,3 +222,85 @@ test('consent screen: says what the app may do in both switch states, never "rea
   const api = fs.readFileSync(new URL('../../functions/api/ai-connector/consent/[id].ts', import.meta.url), 'utf8');
   assert.match(api, /actions: await mcpActionsReady\(env\)/);
 });
+
+/* ---------- independent review of #1714 (14 Dec 2026) ---------- */
+
+const { scrubText, scrubValue, withholdLinksInText, unescapeLinkText } = await import('../../functions/_lib/mcpAccess.ts');
+
+test('S1: door, mailbox, lockbox, smart-lock and Wi-Fi codes never leave in any reply shape', () => {
+  const CODE = '7319';
+  // The reply shapes of every route that carries a code (grep: access_credentials.secret).
+  const shapes = {
+    // GET /api/units/export (functions/api/units/export.ts), also refused outright by the path gate
+    unitsExport: { data: { u1: { mainDoorPasscode: CODE, mailboxPasscode: CODE, mailboxPasscode2: CODE, mailboxNo: '12', wifiUsername: 'w', wifiPassword: CODE } } },
+    // GET /api/housekeeping/tasks/:id (field and office views)
+    housekeeping: { id: 't1', access: [
+      { id: 'c1', kind: 'smartlock_pin', label: 'Main door', instruction: 'Press # after', masked: `••${CODE.slice(-2)}`, hasCode: true, code: CODE },
+      { id: 'c2', kind: 'wifi', label: 'Wi-Fi', instruction: null, masked: '', hasCode: false, code: null },
+    ] },
+    // GET /api/field/repairs/:id
+    fieldRepair: { job: { id: 'j1' }, access: [{ id: 'c3', label: 'Lockbox', instruction: 'Behind the meter box', code: CODE }] },
+    // other names a code may come under
+    named: { doorCode: CODE, gate_code: CODE, lockPin: CODE, door_pin: CODE, pin: CODE, PIN: CODE, keypadCode: CODE, lockboxCode: CODE, smartLockPin: CODE, wifiPass: CODE, accessCode: CODE, passcode: CODE },
+  };
+  for (const [name, shape] of Object.entries(shapes)) {
+    const out = JSON.stringify(scrubValue(shape));
+    assert.ok(!out.includes(CODE), `${name}: ${out}`);
+    assert.ok(!out.includes(CODE.slice(-2) + '"') || name === 'named', `${name} masked tail: ${out}`);
+  }
+  // What stays: labels, instructions, and fields that only look alike.
+  const kept = scrubValue({ access: [{ id: 'c3', label: 'Lockbox', instruction: 'Behind the meter box', code: CODE }], banks: [{ code: 'MBB', name: 'Maybank' }],
+    contractType: { code: 'PS GRR', label: 'x' }, shipping: 1, spin: 2, pinned: true, postcode: '47300', unitCode: 'A-1' });
+  assert.equal(kept.access[0].label, 'Lockbox');
+  assert.equal(kept.access[0].instruction, 'Behind the meter box');
+  assert.equal(kept.banks[0].code, 'MBB');
+  assert.equal(kept.contractType.code, 'PS GRR');
+  for (const k of ['shipping', 'spin', 'pinned', 'postcode', 'unitCode']) assert.ok(k in kept, k);
+  assert.equal(classifyPath('/api/units/export').ok, false);
+  assert.equal(classifyPath('/api/units/export?x=1').ok, false);
+});
+
+test('S2: every tool text is scrubbed: plain text, notes before JSON, and JSON', () => {
+  const link = 'https://os.theconts.com/reset-password?token=abc';
+  assert.equal(scrubText(`The ERP says: open ${link} to continue.`), `The ERP says: open ${LINK_WITHHELD} to continue.`);
+  const noted = scrubText(`Credential fields removed: x.\n${JSON.stringify({ body: `see ${link}`, pin: '1234' })}`);
+  assert.ok(!noted.includes('token=abc') && !noted.includes('1234'), noted);
+  assert.ok(noted.startsWith('Credential fields removed: x.\n'));
+  assert.deepEqual(JSON.parse(scrubText(JSON.stringify([{ inviteUrl: 'https://x.com/i', ok: 1 }]))), [{ inviteUrl: LINK_WITHHELD, ok: 1 }]);
+  assert.equal(scrubText('Booked for 14:00.'), 'Booked for 14:00.');
+});
+
+test('S3: the link matcher is not bypassed', () => {
+  const hidden = (t) => withholdLinksInText(t).text;
+  // bare host.tld/path links
+  assert.equal(hidden('go to os.theconts.com/reset-password?id=1 now'), `go to ${LINK_WITHHELD} now`);
+  assert.equal(hidden('accounts.example.co/login/abc'), LINK_WITHHELD);
+  assert.equal(hidden('email me at a@b.com/'), 'email me at a@b.com/');
+  // tracking wrappers: query values decoded up to 3 rounds and checked again
+  assert.equal(hidden('https://track.example.com/c?u=https%3A%2F%2Fos.theconts.com%2Freset-password%3Ftoken%3Dabc'), LINK_WITHHELD);
+  assert.equal(hidden('https://t.example.com/r?u=https%253A%252F%252Fx.com%252Finvite%252Fabc'), LINK_WITHHELD);
+  assert.equal(hidden('https://t.example.com/r?u=x.com%2Fmagic%3Fid%3D1'), LINK_WITHHELD);
+  // key substrings, not only exact keys
+  for (const k of ['access_token', 'oobCode', 'apiKey', 'authuser', 'x_sig', 'sessionid', 'invitationId', 'magic_id', 'resetKey', 'ticketNo', 'otpValue'])
+    assert.equal(hidden(`https://x.com/a?${k}=1`), LINK_WITHHELD, k);
+  // HTML entities and JSON's \/
+  assert.equal(hidden('https:&#x2F;&#x2F;x.com&#x2F;a?token=1'), LINK_WITHHELD);
+  assert.equal(hidden('https:&#47;&#47;x.com&#47;reset'), LINK_WITHHELD);
+  assert.equal(hidden('https:&sol;&sol;x.com&sol;a?x=1&amp;token=1'), LINK_WITHHELD);
+  assert.equal(hidden('https:\\/\\/x.com\\/invite\\/abc'), LINK_WITHHELD);
+  assert.equal(unescapeLinkText('a&amp;b &#x2F; \\/'), 'a&b / /');
+  // ordinary links stay as they were, escapes included
+  assert.equal(hidden('https:\\/\\/x.com\\/finance\\/statements\\/1'), 'https:\\/\\/x.com\\/finance\\/statements\\/1');
+  assert.equal(hidden('/reservations/bookings?view=all&open=R1'), '/reservations/bookings?view=all&open=R1');
+  // /reveal under any ending
+  for (const p of ['/api/guests/1/reveal', '/api/guests/1/reveal.json', '/api/guests/1/reveal/x', '/api/owners/1/accounts/2/Reveal.csv'])
+    assert.equal(classifyPath(p).ok, false, p);
+  assert.equal(classifyPath('/api/guests/1/revealed').ok, true);
+});
+
+test('meeting video links lose their password keys, the link stays', () => {
+  assert.equal(withholdLinksInText('Join https://zoom.us/j/123?pwd=abcDEF').text, 'Join https://zoom.us/j/123');
+  assert.equal(withholdLinksInText('https://x.webex.com/m?MTID=1&passcode=9&Pass=2').text, 'https://x.webex.com/m?MTID=1');
+  assert.deepEqual(scrubValue({ videoUrl: 'https://zoom.us/j/9?pwd=x&uname=a' }), { videoUrl: 'https://zoom.us/j/9?uname=a' });
+  assert.equal(withholdLinksInText('https://meet.google.com/abc-defg-hij').text, 'https://meet.google.com/abc-defg-hij');
+});

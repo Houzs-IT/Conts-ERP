@@ -14,6 +14,7 @@
  * to the AI app. Free-text fields carry the QUOTED_PREFIX; every JSON tool result carries the notice. stripQuoted takes
  * the prefix back off arguments an AI app copies into a tool call, so it never lands in a record.
  */
+import { scrubText, scrubValue } from './mcpAccess';
 
 type Obj = Record<string, unknown>;
 
@@ -151,9 +152,13 @@ const parseObj = (t: string): Obj | null => {
  *  and proposals included), free text a guest, customer or mailer wrote labelled as quoted data, and the notice on
  *  every JSON answer. Files (resources) pass as they are; errors are our own words. */
 export function finishResult<R extends { content: Content[]; isError?: boolean; structuredContent?: Record<string, unknown> }>(name: string, r: R, sees: Sees): R {
-  if (r.isError) return r;
+  // Security review (14 Dec 2026): credential fields and sign-in links out of EVERY text, errors included (write replies,
+  // "The ERP says ...", Mail Center's answers), and out of structured content (mcpAccess.ts scrubText / scrubValue).
+  const scrubbed = r.content.map(c => (c.type === 'text' ? { ...c, text: scrubText(String(c.text ?? '')) } : c));
+  const sc0 = r.structuredContent && typeof r.structuredContent === 'object' ? scrubValue(r.structuredContent) as Record<string, unknown> : r.structuredContent;
+  if (r.isError) return { ...r, content: scrubbed, ...(sc0 ? { structuredContent: sc0 } : {}) };
   const shape = (v: unknown) => withNotice(markQuoted(redactForRole(v, sees, `tool:${name}`).value));
-  const content = r.content.map(c => {
+  const content = scrubbed.map(c => {
     if (c.type !== 'text') return c;
     const t = String(c.text ?? '');
     const v = parseObj(t) ?? (t.trim().startsWith('[') ? (() => { try { return JSON.parse(t) as unknown; } catch { return null; } })() : null);
@@ -164,7 +169,7 @@ export function finishResult<R extends { content: Content[]; isError?: boolean; 
     if (tail) return { ...c, text: `${t.slice(0, nl)}\n${JSON.stringify(shape(tail))}` };
     return { ...c, text: `${QUOTED_NOTICE}\n${t}` };
   });
-  const sc = r.structuredContent;
+  const sc = sc0;
   return { ...r, content, ...(sc && typeof sc === 'object' ? { structuredContent: shape(sc) as Record<string, unknown> } : {}) };
 }
 

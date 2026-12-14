@@ -918,3 +918,11 @@ test('security review (14 Dec 2026): where a connector request may land, on the 
     ['POST', '/api/auth/login'], ['PATCH', '/api/reservations/R1;x'], ['DELETE', '/api/reservations/R1']])
     assert.equal(C.connectorLandingOk(m, p), false, `${m} ${p}`);
 });
+
+test('independent review of #1714 (S4): a code with a space is refused plainly, not encoded into the address', async () => {
+  const o = await X.proposeChange(erp().deps, { action_id: 'contract_types_update', target: { code: 'PS GRR' }, changes: { label: 'ZZTEST' } });
+  assert.equal(o.ok, false);
+  assert.match(JSON.stringify(o), /this code contains a space; change it in The Conts directly/);
+  const bad = await X.proposeChange(erp().deps, { action_id: 'contract_types_update', target: { code: 'PS%20GRR' }, changes: { label: 'ZZTEST' } });
+  assert.match(JSON.stringify(bad), /not a valid reference/);
+});

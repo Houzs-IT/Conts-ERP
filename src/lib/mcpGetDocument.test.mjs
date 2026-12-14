@@ -267,3 +267,18 @@ test('get_file: an expense receipt; a file id parses only in the shape get_docum
   assert.deepEqual(G.parseFileId('bill:e1:receipt/d6'), { kind: 'bill', id: 'e1', key: 'receipt/d6' });
   assert.equal(G.parseFileId('bill:e1:receipt'), null);
 });
+
+test('independent review of #1714: text files are scrubbed whole before parts, other files pass as they are', () => {
+  const link = 'https://os.theconts.com/reset-password?token=abc';
+  for (const [mime, name] of [['text/plain', 'a.txt'], ['message/rfc822', 'a.eml'], ['text/html', 'a.html'], ['text/csv', 'a.csv'], ['application/json', 'a.json'],
+    ['application/xml', 'a.xml'], ['text/markdown', 'a.md'], ['image/svg+xml', 'a.svg'], ['application/octet-stream', 'mail.eml']]) {
+    const out = new TextDecoder().decode(G.scrubTextFile(new TextEncoder().encode(`Hi, ${link} bye`), mime, name));
+    assert.ok(!out.includes('token=abc'), `${mime} ${name}: ${out}`);
+  }
+  const json = new TextDecoder().decode(G.scrubTextFile(new TextEncoder().encode(JSON.stringify({ code: '1', hasCode: true, kind: 'smartlock_pin' })), 'application/json', 'x.json'));
+  assert.ok(!json.includes('"code"'), json);
+  assert.equal(G.scrubTextFile(PDF, 'application/pdf', 'a.pdf'), PDF);
+  assert.equal(G.scrubTextFile(PNG, 'image/png', 'a.png'), PNG);
+  const clean = new TextEncoder().encode('nothing to see');
+  assert.equal(G.scrubTextFile(clean, 'text/plain', 'a.txt'), clean);
+});

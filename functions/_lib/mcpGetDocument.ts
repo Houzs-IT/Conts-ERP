@@ -19,6 +19,7 @@
  */
 import { FETCH_SPECS, findById, parseFetchId } from './mcpQuick';
 import { filePart, safeName, type FileItem } from './mcpFileParts';
+import { scrubText } from './mcpAccess';
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? v as Obj : {});
@@ -441,6 +442,21 @@ export async function runGetDocument(deps: GetDocumentDeps, rawNumber: string, w
   };
 }
 
+/** A text file (txt, eml, html, csv, json, xml, md, svg...) by its type or name: scrubbed WHOLE (credential fields,
+ *  sign-in links; mcpAccess.ts scrubText) before it is split into parts, so a link cannot straddle two parts.
+ *  Anything else (PDF, images, Office files) passes as it is. Security review, 14 Dec 2026. */
+const TEXT_MIME = /^(text\/|message\/rfc822|application\/(json|xml|xhtml\+xml|csv|x-csv|ld\+json|javascript|rtf)|image\/svg\+xml)|\+(json|xml)$/i;
+const TEXT_EXT = /\.(txt|text|eml|mbox|html?|xhtml|csv|tsv|json|xml|md|markdown|svg|log|ics|vcf|rtf|ya?ml)$/i;
+export function isTextFile(mime: string, name: string): boolean {
+  return TEXT_MIME.test(mime.split(';')[0].trim()) || TEXT_EXT.test(name.trim());
+}
+export function scrubTextFile(bytes: Uint8Array, mime: string, name: string): Uint8Array {
+  if (!isTextFile(mime, name)) return bytes;
+  const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  const clean = scrubText(text);
+  return clean === text ? bytes : new TextEncoder().encode(clean);
+}
+
 /** get_file: ONE file by the fileId get_document listed; the owning record is re-opened as the person first. The file
  *  itself comes back (mcpFileParts.ts), part `part` when it is over 10 MB. */
 export async function runGetFile(deps: GetDocumentDeps, rawId: string, part = 1): Promise<GetDocumentReply> {
@@ -461,7 +477,7 @@ export async function runGetFile(deps: GetDocumentDeps, rawId: string, part = 1)
   const served = (got.contentType.split(';')[0] || '').trim().toLowerCase();
   const mime = (served && served !== 'application/octet-stream' ? served : ref.mimeType?.toLowerCase()) || 'application/octet-stream';
   const fp = await filePart({
-    bytes: got.body, fileName: ref.name, mimeType: mime, uriKind: parsed.kind, uriId: parsed.key.split('/')[1], part,
+    bytes: scrubTextFile(got.body, mime, ref.name), fileName: ref.name, mimeType: mime, uriKind: parsed.kind, uriId: parsed.key.split('/')[1], part,
     callFor: k => `get_file {id: ${JSON.stringify(fileId)}, part: ${k}}`,
   });
   if (!fp.ok) return fail(fp.message, fp.status, 'file part');
