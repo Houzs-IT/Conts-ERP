@@ -38,7 +38,7 @@ const fabricWriteFailed = (err: unknown) => {
 
 export type FabricCategoryValue = 'B.M-FABR' | 'S-FABR' | 'S.M-FABR' | 'LINING' | 'WEBBING';
 export type FabricTier = 'PRICE_1' | 'PRICE_2' | 'PRICE_3';
-export type FabricTierField = 'sofaPriceTier' | 'bedframePriceTier';
+export type FabricTierField = 'sofaPriceTier' | 'bedframePriceTier' | 'curtainPriceTier';
 
 export type FabricTrackingRow = {
   id: string;
@@ -48,6 +48,7 @@ export type FabricTrackingRow = {
   price_tier: FabricTier | null;
   sofa_price_tier: FabricTier | null;
   bedframe_price_tier: FabricTier | null;
+  curtain_price_tier: FabricTier | null;
   price_sen: number;
   soh_sen: number;
   po_outstanding_sen: number;
@@ -114,6 +115,7 @@ export type FabricLite = Pick<
   | 'price_tier'
   | 'sofa_price_tier'
   | 'bedframe_price_tier'
+  | 'curtain_price_tier'
   | 'series'
   | 'is_active'
 >;
@@ -235,7 +237,7 @@ export function useUpdateFabricTier() {
       qc.invalidateQueries({ queryKey: ['fabric-tracking'] });
       qc.invalidateQueries({ queryKey: ['mfg-products'] });  // price display might shift
       const tierLabel = vars.tier.replace('PRICE_', 'P');
-      const fieldLabel = vars.field === 'bedframePriceTier' ? 'bedframe' : 'sofa';
+      const fieldLabel = vars.field === 'bedframePriceTier' ? 'bedframe' : vars.field === 'curtainPriceTier' ? 'curtain' : 'sofa';
       // Light-touch in-app toast via the app-wide NotifyDialog (serviceNotify bridge).
       if (res.affectedProducts === null) {
         /* The tier DID change; only the propagation count could not be read.
@@ -345,6 +347,7 @@ export type NewFabric = {
   fabricCategory?: FabricCategoryValue;
   sofaPriceTier?: FabricTier;
   bedframePriceTier?: FabricTier;
+  curtainPriceTier?: FabricTier;
   supplierCode?: string;
   series?: string;
   priceSen?: number;

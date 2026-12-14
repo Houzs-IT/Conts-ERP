@@ -39,7 +39,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
     : [];
   const notes = await all<{ note: string; actor_label: string; occurred_at: string; action: string }>(env, `
     SELECT after_state::jsonb ->> 'note' AS note, actor_label, occurred_at, action FROM audit_log
-    WHERE entity_table = 'maintenance_issues' AND entity_id = ? AND action IN ('maintenance.note','maintenance.end','maintenance.support')
+    WHERE entity_table = 'maintenance_issues' AND entity_id = ? AND action IN ('maintenance.note','maintenance.end','maintenance.support','maintenance.need_outsource')
       AND COALESCE(after_state::jsonb ->> 'note', '') <> ''
     ORDER BY occurred_at`, id);
 
@@ -53,6 +53,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
     access: access.filter(a => a.instruction).map(a => ({ id: a.id, label: a.label, instruction: a.instruction, code: field ? a.secret || null : null })),
     // The unit's car park bays (staff sheet UNIT, 17 Oct 2026), with the access details.
     parking: flags.mine && job.unitId ? await parkingFor(env, job.unitId) : null,
-    notes: notes.map(n => ({ note: n.note, by: n.actor_label, at: n.occurred_at, done: n.action === 'maintenance.end' })),
+    notes: notes.map(n => ({ note: n.note, by: n.actor_label, at: n.occurred_at, done: n.action === 'maintenance.end' || n.action === 'maintenance.need_outsource' })),
   });
 };

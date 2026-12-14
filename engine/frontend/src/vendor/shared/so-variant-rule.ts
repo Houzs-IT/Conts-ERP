@@ -74,6 +74,9 @@ export const REQUIRED_VARIANT_AXES_BY_CATEGORY: Record<string, readonly VariantA
   fabric_accessory: [
     { key: 'fabricCode',  label: 'Fabrics',      aliases: ['fabricCode', 'colorCode', 'colourCode', 'fabricColor'] },
   ],
+  curtain: [
+    { key: 'fabricCode',  label: 'Fabrics',      aliases: ['fabricCode', 'colorCode', 'colourCode', 'fabricColor'] },
+  ],
 };
 
 /** Resolve a raw item group / category to the MAIN bucket the server's sofa

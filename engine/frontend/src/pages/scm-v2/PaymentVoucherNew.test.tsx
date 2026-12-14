@@ -233,6 +233,21 @@ describe('opened from a purchase invoice', () => {
     expect(screen.getByText(/Applying RM 0\.00/)).toBeTruthy();
   });
 
+  /* Make voucher on a balance request (finance, 10 Dec 2026): its bill ticked for the request's amount, not the bill's. */
+  test('an AP invoice from a payment request is ticked for ?amount=, at most what it owes', async () => {
+    mutateAsync.mockClear();
+    draw('/scm/payment-vouchers/new?type=ap&supplier=sup-1&pi=api-1&amount=15000');
+    expect(screen.getByText(/Applying RM 150\.00/)).toBeTruthy();
+    fireEvent.click(screen.getByText('Create AP Payment'));
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalled());
+    expect(mutateAsync.mock.calls[0]![0].allocations).toEqual([{ apInvoiceId: 'api-1', amountSen: 15000 }]);
+  });
+
+  test('an amount over what the bill owes stops at what it owes', () => {
+    draw('/scm/payment-vouchers/new?type=ap&supplier=sup-1&pi=api-1&amount=99999');
+    expect(screen.getByText(/Applying RM 420\.00/)).toBeTruthy();
+  });
+
   test('a plain Payment Voucher ignores both', () => {
     draw('/scm/payment-vouchers/new?supplier=sup-1&pi=pi-1');
     expect(screen.getByText('New payment voucher')).toBeTruthy();

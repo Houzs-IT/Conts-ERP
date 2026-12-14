@@ -81,6 +81,8 @@ const FleetHealth = lazy(() => import("./pages/FleetHealth").then((m) => ({ defa
 const LorryRecord = lazy(() => import("./pages/LorryRecord").then((m) => ({ default: m.LorryRecord })));
 const Agents = lazy(() => import("./pages/Agents").then((m) => ({ default: m.Agents })));
 const Assistant = lazy(() => import("./pages/Assistant").then((m) => ({ default: m.Assistant })));
+// Conts: approve the AI Connector's high-risk changes, the proposer only (backend src/conts/mcp/write-conts/approvals-route.ts).
+const AiActions = lazy(() => import("./pages/AiActions").then((m) => ({ default: m.AiActions })));
 // Mail Center — in-ERP shared inbox (ported from Hookka). Inbox + thread detail;
 // Compose is a modal opened from the inbox (no standalone route).
 const MailInbox = lazy(() => import("./pages/MailCenter/Inbox").then((m) => ({ default: m.MailInbox })));
@@ -138,6 +140,7 @@ const ContsLimitRequests = lazy(() => import("./conts/LimitRequests").then((m) =
 const ContsPaymentRequests = lazy(() => import("./conts/PaymentRequests").then((m) => ({ default: m.PaymentRequests })));
 const ContsPaymentRequestDetail = lazy(() => import("./conts/PaymentRequests").then((m) => ({ default: m.PaymentRequestDetail })));
 const ContsStaffBanks = lazy(() => import("./conts/StaffBanks").then((m) => ({ default: m.StaffBanks })));
+const ContsStaffEmails = lazy(() => import("./conts/StaffEmails").then((m) => ({ default: m.StaffEmails })));
 const ContsPettyCash = lazy(() => import("./conts/PettyCash").then((m) => ({ default: m.PettyCash })));
 const ContsPettyCashFloat = lazy(() => import("./conts/PettyCashFloat").then((m) => ({ default: m.PettyCashFloat })));
 const ContsDebtors = lazy(() => import("./conts/Debtors").then((m) => ({ default: m.Debtors })));
@@ -664,6 +667,8 @@ export default function App() {
             (services/assistant-scope.ts). Gating the door again here would only
             hide the feature from the people the scoping already protects. */}
         <Route path="/assistant" element={<AssistantGuard><Assistant /></AssistantGuard>} />
+        {/* No permission gate: any signed-in person sees only their OWN waiting AI changes (the server filters). */}
+        <Route path="/ai-actions" element={<AiActions />} />
         <Route
           path="/system-health"
           element={
@@ -847,6 +852,7 @@ export default function App() {
         <Route path="/scm/payment-requests" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ContsPaymentRequests /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
         <Route path="/scm/payment-requests/:kind/:id" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ContsPaymentRequestDetail /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
         <Route path="/scm/staff-banks" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ContsStaffBanks /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
+        <Route path="/scm/staff-emails" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ContsStaffEmails /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
         <Route path="/scm/petty-cash" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ContsPettyCash /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
         <Route path="/scm/petty-cash/:id" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ContsPettyCashFloat /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
         <Route path="/scm/debtors" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ContsDebtors /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />

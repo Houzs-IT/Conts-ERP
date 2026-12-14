@@ -203,7 +203,10 @@ export function mergePairs(units: ReportUnit[], pairs: Map<string, string[]>, na
     const lead = group[0], sum = (k: 'nights' | 'days' | 'gross' | 'deductionsTotal' | 'net' | 'operatorShare' | 'guarantee' | 'topUp' | 'fixedRent' | 'payoutBeforeAdjustments' | 'netPayout') => group.reduce((n, g) => n + g[k], 0);
     const nameOf = (id: string) => names.get(id) ?? { code: units.find(x => x.unitId === id)?.code ?? id, unitNumber: units.find(x => x.unitId === id)?.unitNumber ?? '' };
     const code = pairName(ids.map(id => nameOf(id).code));
-    const nights = sum('nights'), days = sum('days');
+    // Rooms let apart, (A) and (B), each have the month's days. One apartment under two listings (SAME_UNIT) has them
+    // once, as its listings share its nights (SKYLINE-A4712, November 2026: 26 of 30 nights, 86.67%, not 26 of 60).
+    const oneApartment = SAME_UNIT.some(s => s.every(id => ids.includes(id)));
+    const nights = sum('nights'), days = oneApartment ? Math.max(...group.map(g => g.days)) : sum('days');
     out.push({
       ...lead, unitIds: ids, code, refNo: `${lead.refNo.slice(0, 4)}-${code}`,
       unitNumber: pairName(ids.map(id => nameOf(id).unitNumber)).replace(/\(.*\)$/, '').trim() || lead.unitNumber,

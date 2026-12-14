@@ -7,15 +7,11 @@ const AUDIT = /\baudit\w*\s*\(|INSERT\s+INTO\s+audit_log/i;
 
 export const allow = {
   'functions/api/[[path]].ts': 'Catch-all 404; changes nothing.',
-  'functions/api/auth/logout.ts': 'Only clears the browser cookie; no stored record changes.',
-  'functions/api/auth/login.ts': 'Sign-in attempts are counted on the user row for lock-out, not business changes.',
-  'functions/api/auth/login-2fa.ts': 'Sign-in attempts are written to the login log (logLogin), not business records.',
-  'functions/api/connect/verify-login.ts': 'Sign-in attempts from Houzs Connect are written to the login log (logLogin), not business records.',
-  'functions/api/auth/login-pin.ts': 'Phone and PIN sign-in: attempts are counted on the user row and written to the login log, as for login.ts.',
   'functions/api/auth/forgot-password.ts': 'Sends a reset email; no record the business reads changes.',
   'functions/api/messages/threads/[id].ts': 'Only flips a conversation\'s read / unread flag for the inbox view.',
   'functions/api/notifications/index.ts': 'Only marks bell notifications as seen.',
   'functions/api/rate-cards/compute.ts': 'POST carries the inputs of a price calculation; nothing is stored.',
+  'functions/api/supply-chain/mcp-recheck.ts': 'Answers the Dream Crafter AI Connector whether one person may still use it; reads only, nothing in Conts changes.',
   'functions/api/supply-chain/engine-session.ts': 'Issues a sign-in for the supply chain engine, like login; nothing in Conts changes.',
   'functions/api/units/[id]/channels/airbnb-link.ts': 'Asks Channex for an Airbnb sign-in link; the connection is stored and audited when Airbnb sends the person back.',
   'functions/api/units/[id]/channels/lookup.ts': 'Read-only check of a Hotel ID with Channex, sent as POST; nothing is stored.',

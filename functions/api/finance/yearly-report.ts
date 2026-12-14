@@ -5,13 +5,14 @@ import { loadInputs, computeMonthsWithYearToDate, computeMonth, statementSetting
 import { isTenancy } from '../../_lib/revenueModel';
 import { contractTypes } from '../../_lib/contractTypes';
 import { unitCode } from '../../_lib/ownerReport';
-import { asTrading, isTraded, reportGroupOf, nonRentalUnits, rentOutIncome } from '../../_lib/unitReport';
+import { asTrading, isTraded, reportGroupOf, nonRentalUnits, rentOutIncome, secondListings } from '../../_lib/unitReport';
 import { monthEndExclusive } from '../../_lib/revenue';
 import { companyLateFor } from '../../_lib/ownerLocks';
 import { taskCleanersReady } from '../../_lib/taskCleaners';
 import { hasCleanPrices, priceBook, layoutKey } from '../../_lib/cleaningPrices';
 import { CLEAN_KINDS_SQL } from '../../_lib/cleaning';
 import type { YearlyRow } from '../../../src/lib/yearlyReport';
+import { foldYearlyRows } from '../../../src/lib/listingFold';
 
 /** GET /api/finance/yearly-report?year=2026 — the yearly unit report (PLAN-yearly-report.md): every unit the Monthly view
  *  lists, under the same kind (functions/_lib/unitReport.ts), each month's figures from the statement engine as GET
@@ -42,6 +43,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   // The company's share of late changes to an earlier, locked month, by the month it counts in (part 2b, choice A).
   const late = await companyLateFor(env, null, months[0], months[months.length - 1]);
   const unitOf = new Map(inputs.units.map(u => [u.id, u]));
+  // A unit's second listing (A-47-12 (2)) is the same unit: its months go into its main listing's (src/lib/listingFold.ts).
+  const parentOf = await secondListings(env, inputs.units);
 
   // Cleans finished on our units, in Malaysian time, that a cleaner did: the pay screen's own set and price rule.
   const cost = new Map<string, number>();
@@ -63,7 +66,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     }
   }
 
-  const units = new Map<string, { id: string; code: string; building: string; number: string; owner: string }>();
+  type Listed = { id: string; code: string; building: string; number: string; owner: string; listings?: string[] };
+  const entry = (u: (typeof inputs.units)[number]): Listed => ({ id: u.id, code: unitCode(u.property_name, u.unit_number), building: u.property_name, number: u.unit_number, owner: u.owner_name });
+  const units = new Map<string, Listed>();
   const rows: YearlyRow[] = [];
   const used = new Set<string>();
   for (const month of months) {
@@ -77,7 +82,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       const none = group === 'NONE';
       const share = f.terms.basis === 'share' && !isTenancy(f.terms.model) && !none;
       const sum = (pick: (category: string) => boolean) => f.deductionGroups.filter(g => pick(g.category)).reduce((n, g) => n + g.amount, 0);
-      units.set(m.unitId, { id: m.unitId, code: unitCode(u.property_name, u.unit_number), building: u.property_name, number: u.unit_number, owner: u.owner_name });
+      units.set(m.unitId, entry(u));
       used.add(`${m.unitId}|${month}`);
       rows.push({
         unitId: m.unitId, month, group, contractCode: code, contract: share || none ? 'PS' : 'LT', revenue: f.gross + rentIn, cleaning: sum(c => c.startsWith('cleaning')),
@@ -90,11 +95,19 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       });
     }
   }
+  const shown = foldYearlyRows(rows, parentOf);
+  for (const [child, parent] of parentOf) {
+    const second = units.get(child);
+    if (!second) continue;
+    if (!shown.some(r => r.unitId === child)) units.delete(child);
+    const main = units.get(parent) ?? entry(unitOf.get(parent)!);
+    units.set(parent, { ...main, listings: [main.code, second.code] });
+  }
   // Cleaner pay on a unit and month the grid does not list (a lease, or a month with no statement figures): shown beside it.
   let notInGrid = 0;
   for (const [k, v] of cost) if (!used.has(k)) notInGrid += v;
   return json({
-    generatedAt: nowIso(), year, months, rows, notInGrid, unpricedCleans,
+    generatedAt: nowIso(), year, months, rows: shown, notInGrid, unpricedCleans,
     toDate: year === thisYear ? todayMyt().slice(0, 7) : null,
     units: [...units.values()].sort((a, b) => a.building.localeCompare(b.building) || a.number.localeCompare(b.number, 'en', { numeric: true })),
   });

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { onOpenTab, onOfficeTab, waitingFor, openOrder, isOffDayPassKey } from './maintenanceOrder.ts';
+import { onOpenTab, onOfficeTab, waitingFor, openOrder, isOffDayPassKey, isContractorJob } from './maintenanceOrder.ts';
 
 const TOMORROW = '2026-11-13';
 const job = (facts) => ({
@@ -53,4 +53,17 @@ test('aClosedReportNoLongerWaitsAndSupportShowsUnderBothTabs', () => {
   assert.equal(onOfficeTab(support), true);
   assert.equal(onOpenTab(support, TOMORROW), true);
   assert.equal(onOfficeTab(job({ state: 'in_progress', vendorName: 'Hafiz', supportRequestedAt: '2026-12-09T03:00:00Z', endedAt: '2026-12-09T05:00:00Z' })), false);
+});
+
+test('aContractorJobIsOneWithAContractorNamedOrWaitingForOne', () => {
+  // Named: the kind of the person decides.
+  assert.equal(isContractorJob(job({ vendorName: 'Klang Valley Pest Co', assigneeKind: 'contractor' })), true);
+  assert.equal(isContractorJob(job({ vendorName: 'Hafiz', assigneeKind: 'in_house' })), false);
+  // Nobody named: a kind only a contractor does, or a technician's Need outsource.
+  assert.equal(isContractorJob(job({ contractorOnly: true, vendorName: null })), true);
+  assert.equal(isContractorJob(job({ officeReason: 'need_outsource' })), true);
+  assert.equal(isContractorJob(job({ officeReason: 'damage_report' })), false);
+  assert.equal(isContractorJob(job({})), false);
+  // A contractor-only kind with a technician named cannot happen; the name still decides.
+  assert.equal(isContractorJob(job({ contractorOnly: true, vendorName: 'Hafiz', assigneeKind: 'in_house' })), false);
 });

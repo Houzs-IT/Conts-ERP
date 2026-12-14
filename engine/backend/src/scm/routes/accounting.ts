@@ -96,6 +96,7 @@ import { createSubDepartmentHandler, listStaffDepartmentsHandler, listSubDepartm
 import { approveLimitRequestHandler, createLimitRequestHandler, getLimitSettingsHandler, listEverydayExpenseHandler, listLimitRequestsHandler, listProjectsHandler, projectLimitHandler, rejectLimitRequestHandler, setEverydayExpenseHandler, setLimitSettingsHandler } from '../../conts/project-limit-routes';
 import { projectOfPurchaseInvoice } from '../../conts/project-limit';
 import * as pettyCash from '../../conts/petty-cash-routes';
+import { listStaffEmailsHandler, putStaffEmailHandler } from '../../conts/staff-emails';
 import { financeTodoCountHandler, financeTodoHandler, todoSettingsGetHandler, todoSettingsPutHandler } from '../../conts/finance-todo-routes';
 import * as paymentRequests from '../../conts/payment-request-routes';
 import * as combinedVoucher from '../../conts/combined-voucher';
@@ -311,6 +312,8 @@ accounting.put('/petty-cash/overrides', pettyCash.putOverridesHandler);
 accounting.get('/staff-banks', pettyCash.listStaffBanksHandler);
 accounting.get('/staff-bank/:userId', pettyCash.getStaffBankHandler);
 accounting.put('/staff-bank/:userId', pettyCash.putStaffBankHandler);
+accounting.get('/staff-emails', listStaffEmailsHandler);
+accounting.put('/staff-email/:userId', putStaffEmailHandler);
 accounting.get('/petty-cash/receipts/:id/files/:fileId', pettyCash.financeReceiptFileHandler);
 /* Conts: payment requests from staff (conts/payment-request-routes.ts; SOP 3.2, 3.5). */
 accounting.get('/payment-requests', paymentRequests.listRequestsHandler);

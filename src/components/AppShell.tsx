@@ -98,11 +98,8 @@ export default function AppShell({
             : { background: color.card, borderBottom: `1px solid ${color.border}` }) }}>
             {/* Phones navigate from the bottom tab bar. */}
             <Logo variant="mark" size="sm" brand={dc ? 'dreamCrafter' : 'theConts'} />
-            {/* The name shows whole or not at all (never "THE C…"): when it does not fit beside the controls it wraps,
-                after the empty first item, onto a second line that the fixed height clips. */}
-            <span aria-hidden style={{ flex: '1 1 auto', minWidth: 0, height: 18, lineHeight: '18px', overflow: 'hidden', display: 'flex', flexWrap: 'wrap', fontSize: 12, fontWeight: 600, letterSpacing: dc ? '0.08em' : '0.18em', color: color.ink }}>
-              <span /><span style={{ whiteSpace: 'nowrap' }}>{dc ? 'DREAM CRAFTER' : 'THE CONTS'}</span>
-            </span>
+            {/* Mark only: beside five controls the name was cut to "THE CON", and the page title right below names the screen. */}
+            <span aria-hidden style={{ flex: '1 1 auto' }} />
             <TopBar path={path} navigate={navigate} action={action} compact />
           </div>
         )}

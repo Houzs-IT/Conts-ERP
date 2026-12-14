@@ -16,11 +16,13 @@ import { useUrlState } from './finance/listKit';
 import { BLOCKS, REPORT_RULES, pivot, rowTotal, type BlockGrid, type BlockKey, type Cells, type YearlyRow } from '../lib/yearlyReport';
 import { GROUP_NAME, REPORT_GROUPS, reportWords, type ReportGroup, type ReportView } from '../lib/ownerOverall';
 import { bracketMoney } from '../lib/unitPnl';
+import { listingsNote } from '../lib/listingFold';
 
 /** Unit report > Yearly (PLAN-yearly-report.md): the staff sheet "REPORT JAN-DEC". One grid per figure, units down and
  *  months across, with a Year column. Units are grouped by the same kinds as Monthly (owner, 19 Nov 2026), and each
  *  figure is named in that kind's words (reportWords); the cleaning grids add what The Conts pays cleaners. */
-interface Unit { id: string; code: string; building: string; number: string; owner: string }
+/** listings: a unit let under two listings, shown as one (src/lib/listingFold.ts): both listings' codes, main first. */
+interface Unit { id: string; code: string; building: string; number: string; owner: string; listings?: string[] }
 interface Payload { year: string; months: string[]; units: Unit[]; rows: YearlyRow[]; notInGrid: number; unpricedCleans: number; toDate: string | null }
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -82,7 +84,7 @@ function Grid({ parts, units, months, toDate, showGroups, codeOf }: { parts: Par
                   <tr key={u.id}>
                     <td className="sticky left-0 z-[1] bg-card px-3 py-1.5 whitespace-nowrap [border-bottom:1px_solid_var(--color-line-soft)]" title={`${buildingName(u.building)} ${u.number} · ${personName(u.owner)}`}>
                       <span className="block font-semibold leading-tight">{u.code}</span>
-                      <span className="block text-meta text-muted-ink leading-tight">{buildingName(u.building)}{codeOf.get(u.id) ? ` · ${codeOf.get(u.id)}` : ''}</span>
+                      <span className="block text-meta text-muted-ink leading-tight">{buildingName(u.building)}{codeOf.get(u.id) ? ` · ${codeOf.get(u.id)}` : ''}{listingsNote(u) && ` · ${listingsNote(u)}`}</span>
                     </td>
                     {(p.grid.units[u.id] ?? []).map((v, i) => <td key={i} className={cx('text-right px-3 py-1.5 [border-bottom:1px_solid_var(--color-line-soft)]', GRID)}><Cell sen={v} /></td>)}
                     <td className={cx('text-right px-3 py-1.5 [border-bottom:1px_solid_var(--color-line-soft)]', GRID)}><Cell sen={rowTotal(p.grid.units[u.id] ?? [])} strong /></td>

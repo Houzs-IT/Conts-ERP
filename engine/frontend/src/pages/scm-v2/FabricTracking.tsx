@@ -177,6 +177,7 @@ const NewFabricDialog = ({ onClose }: { onClose: () => void }) => {
     colours: '',
     sofaPriceTier: 'PRICE_2' as FabricTier,
     bedframePriceTier: 'PRICE_2' as FabricTier,
+    curtainPriceTier: 'PRICE_2' as FabricTier,
   });
 
   const set = <K extends keyof typeof form>(k: K, v: typeof form[K]) =>
@@ -199,6 +200,7 @@ const NewFabricDialog = ({ onClose }: { onClose: () => void }) => {
       series: form.series.trim() || undefined,
       sofaPriceTier: form.sofaPriceTier,
       bedframePriceTier: form.bedframePriceTier,
+      curtainPriceTier: form.curtainPriceTier,
       // Migration 0124/0125 — also create the POS-pickable fabric_library entry + colours.
       label: form.fabricDescription.trim() || form.fabricCode.trim(),
       colours: colourList,
@@ -265,7 +267,7 @@ const NewFabricDialog = ({ onClose }: { onClose: () => void }) => {
               commercial use today. PRICE_3 dropped from the dropdown but
               retained in the enum so historical rows still render their
               tier; click-cycle on the table collapses to a 2-state toggle. */}
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-3 gap-3">
             <label>
               <div className={FIELD_LABEL}>Sofa Tier</div>
               <select className={FIELD}
@@ -280,6 +282,15 @@ const NewFabricDialog = ({ onClose }: { onClose: () => void }) => {
               <select className={FIELD}
                 value={form.bedframePriceTier}
                 onChange={(e) => set('bedframePriceTier', e.target.value as FabricTier)}>
+                <option value="PRICE_1">Price 1</option>
+                <option value="PRICE_2">Price 2</option>
+              </select>
+            </label>
+            <label>
+              <div className={FIELD_LABEL}>Curtain Tier</div>
+              <select className={FIELD}
+                value={form.curtainPriceTier}
+                onChange={(event) => set('curtainPriceTier', event.target.value as FabricTier)}>
                 <option value="PRICE_1">Price 1</option>
                 <option value="PRICE_2">Price 2</option>
               </select>

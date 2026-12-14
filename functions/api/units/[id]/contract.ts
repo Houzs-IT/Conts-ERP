@@ -3,7 +3,7 @@ import { requireSession, hasColumn } from '../../../_lib/auth';
 import { can } from '../../../_lib/access';
 import { todayMyt } from '../../../_lib/ops';
 import { statementSettings, type Query } from '../../../_lib/ownerStatement';
-import { invalidDraft, draftColumns, notRenewedColumn, rentToRentColumns, modelOf, isRevenueModel, MODEL_LABEL, type ContractDraft } from '../../../_lib/revenueModel';
+import { invalidDraft, draftColumns, notRenewedColumn, rentToRentColumns, modelOf, isRevenueModel, termsDiffer, MODEL_LABEL, type ContractDraft } from '../../../_lib/revenueModel';
 import { contractView, unitExample, lastMonth } from '../../../_lib/unitContract';
 import { heldContract } from '../../../_lib/datedRows';
 import { purposeReady, codeOf, offeredTypes, type Purpose } from '../../../_lib/unitPurpose';
@@ -11,6 +11,9 @@ import { contractTypes, optionsOfType, NO_GRR, type ContractTypeRow, type Contra
 import { isPlaceholderOwner } from '../../../_lib/placeholderOwner';
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+/** A statement in these states keeps the figures it was made with. */
+const FINAL_STATES = "('finalised', 'sent', 'paid')"; // vocab-ok: the states as stored
+const dayBefore = (day: string) => new Date(Date.parse(`${day}T00:00:00Z`) - 864e5).toISOString().slice(0, 10);
 /** A contract with the stand-in owner would be a contract with nobody. */
 const PICK_OWNER = 'Pick the owner on the Details tab first.';
 
@@ -53,11 +56,13 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   const month = MONTH.test(url.searchParams.get('month') ?? '') ? url.searchParams.get('month')! : lastMonth(todayMyt());
 
   const q: Query = (sql, ...args) => all(env, sql, ...args);
-  const [settings, types, rows, shared, example] = await Promise.all([
+  const [settings, types, rows, shared, example, finals] = await Promise.all([
     statementSettings(q), contractTypes(env),
     all<any>(env, `SELECT * FROM owner_contracts WHERE unit_id = ? OR id = ? ORDER BY starts_on DESC, created_at DESC`, id, u.contract_id),
     u.contract_id ? one<{ n: number }>(env, 'SELECT COUNT(*) AS n FROM units WHERE contract_id = ? AND id <> ?', u.contract_id, id) : Promise.resolve(null),
     unitExample(q, id, month),
+    // The owner's months whose statement is final: "From which month?" starts after the last of them.
+    all<{ month: string }>(env, `SELECT DISTINCT substr(period_start, 1, 7) AS month FROM owner_statements WHERE owner_id = ? AND state IN ${FINAL_STATES} ORDER BY 1`, u.owner_id),
   ]);
   const current = rows.find(r => r.id === u.contract_id) ?? null;
   const view = contractView(current, u, settings.defaultFeePct, Number(shared?.n ?? 0), types);
@@ -72,6 +77,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
     untilThen: before ? contractView(before, u, settings.defaultFeePct, 0, types) : null,
     history: rows.filter(r => r.id !== u.contract_id).map(r => contractView(r, u, settings.defaultFeePct, 0, types)),
     example,
+    finalMonths: finals.map(r => r.month),
   });
 };
 
@@ -96,9 +102,13 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   return json({ month, example });
 };
 
-/** PUT /api/units/:id/contract { ...draft, mode: 'update' | 'new' }
- *  'update' changes the contract in force. A contract record shared with other units (older agreements covered all of
- *  an owner's units) is not changed under them: this unit gets its own copy with the new terms.
+/** PUT /api/units/:id/contract { ...draft, mode: 'update' | 'new', effectiveFrom?: 'YYYY-MM' }
+ *  'update' changes the contract in force. When the terms the statements are worked out on change (termsDiffer), the
+ *  Contract tab asks from which month (chew, 11 Dec 2026): `effectiveFrom` after the contract's first month ends it the
+ *  day before that month and carries it on from the month's 1st with the new terms, so the months before keep the old
+ *  terms in the Unit report and on statements. Without it, or from the contract's first month, every month of the
+ *  contract changes. A contract record shared with other units (older agreements covered all of an owner's units) is
+ *  not changed under them: this unit gets its own copy with the new terms.
  *  'new' starts a new contract from its start date: the one in force ends the day before and stays in the unit's
  *  history. Statements already final keep the figures they were made with; provisional ones change when regenerated. */
 export const onRequestPut: PagesFunction<Env> = async ({ request, env, params }) => {
@@ -106,7 +116,7 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env, params })
   if (!session) return response!;
   if (!session.manage) return fail('FORBIDDEN', 'Only finance and management can change a contract.', 403);
   const id = String(params.id);
-  const b = await request.json<ContractDraft & { mode?: string }>().catch(() => null);
+  const b = await request.json<ContractDraft & { mode?: string; effectiveFrom?: string }>().catch(() => null);
   if (!b) return fail('VALIDATION', 'Nothing to save.', 422);
   const types = await contractTypes(env);
   const options = optionsForDraft(types, b);
@@ -125,7 +135,8 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env, params })
   const type = types.find(t => t.code === code);
   if (!type) return fail('VALIDATION', 'Check the contract details.', 422, { contractCode: `${code} is not a contract type.` });
   if (type.revenueModel !== model) return fail('VALIDATION', 'Check the contract details.', 422, { contractCode: `${code} is worked out as ${MODEL_LABEL[type.revenueModel]}, not ${MODEL_LABEL[model]}.` });
-  const curCode = cur ? codeOf(types, modelOf({ ...cur, contract_id: cur.id, package: u.package }), cur.contract_code) : null;
+  const curModel = cur ? modelOf({ ...cur, contract_id: cur.id, package: u.package }) : null;
+  const curCode = cur && curModel ? codeOf(types, curModel, cur.contract_code) : null;
   if (!type.isActive && code !== curCode) {
     const allowed = offeredTypes(types, curCode).map(t => t.code);
     return fail('VALIDATION', `${code} (${type.label}) is hidden, so a contract cannot take it. A unit can take ${allowed.join(', ')}.`, 422, { contractCode: `Pick ${allowed.join(' or ')}.` });
@@ -143,9 +154,41 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env, params })
     return fail('VALIDATION', 'A new contract must start after the current one.', 422, { startsOn: `Start after ${String(cur.starts_on).slice(0, 10)}.` });
   }
 
+  // From which month the new terms apply: a month after the contract's first (its start as in the form).
+  const from = mode === 'update' && cur && curModel && MONTH.test(b.effectiveFrom ?? '') && b.effectiveFrom! > c.starts_on.slice(0, 7)
+    && termsDiffer(cur, curModel, curCode, c, code) ? `${b.effectiveFrom}-01` : null;
+  const ygrr = curModel === 'management_yearly_guarantee' && c.revenue_model === 'management_yearly_guarantee';
+  if (from) {
+    const check = (why: string) => fail('VALIDATION', 'Check the month the new terms apply from.', 422, { effectiveFrom: why });
+    if (shared) return check('This contract record also covers other units of the owner. Change the terms from the contract start, or start a new contract.');
+    if (c.ends_on && c.ends_on < from) return check(`The contract ends on ${c.ends_on}. Pick a month before then, or change the end date first.`);
+    if (ygrr && Number(cur.minimum_guarantee_annual ?? 0) !== Number(c.minimum_guarantee_annual ?? 0)) {
+      return check('A new yearly minimum covers a whole contract year. Change it from the contract start, or start a new contract.');
+    }
+  }
+  // PS YGRR: the day its guarantee years count from (ygrrSpan) stays with it. A contract that carries an earlier one on
+  // keeps that day through later saves; a change from a later month passes it on (the start in the form, if none yet).
+  const carried = ygrr && cur.guarantee_starts_on && String(cur.guarantee_starts_on).slice(0, 10) !== String(cur.starts_on ?? '').slice(0, 10)
+    ? String(cur.guarantee_starts_on).slice(0, 10) : null;
+  if (ygrr && (carried || from)) c.guarantee_starts_on = carried ?? c.starts_on;
+
   const cols = Object.keys(c) as (keyof typeof c)[];
   let contractId: string;
-  if (cur && mode === 'update' && !shared) {
+  let after: Record<string, unknown> | null = null;
+  if (cur && from) {
+    // The contract in force ends the day before; one with the new terms carries it on from the 1st, to the end date in
+    // the form. The old one keeps its terms (and its start, as corrected in the form) for the months before.
+    contractId = crypto.randomUUID();
+    const next = { ...c, starts_on: from };
+    await run(env, `INSERT INTO owner_contracts (id, owner_id, unit_id, created_at, ${cols.join(', ')}) VALUES (?, ?, ?, ?, ${cols.map(() => '?').join(', ')})`,
+      contractId, u.owner_id, id, now, ...cols.map(k => next[k]));
+    // Its end is now a change of terms, not the end of the agreement: not "not renewed" (0450c) any more.
+    await run(env, `UPDATE owner_contracts SET starts_on = ?, ends_on = ?, unit_id = COALESCE(unit_id, ?)${ygrr ? ', guarantee_starts_on = ?' : ''}${'not_renewed' in c ? ', not_renewed = 0' : ''} WHERE id = ?`,
+      c.starts_on, dayBefore(from), id, ...(ygrr ? [c.guarantee_starts_on] : []), cur.id);
+    await run(env, 'UPDATE units SET contract_id = ?, updated_at = ? WHERE id = ?', contractId, now, id);
+    // History shows the month and the terms that changed; the new record's start is that month, so it is left out.
+    after = { unitId: id, ...termsOf(next), startsOn: undefined, effectiveFrom: from, previous: cur.id };
+  } else if (cur && mode === 'update' && !shared) {
     contractId = cur.id;
     await run(env, `UPDATE owner_contracts SET ${cols.map(k => `${k} = ?`).join(', ')}, unit_id = COALESCE(unit_id, ?) WHERE id = ?`, ...cols.map(k => c[k]), id, cur.id);
   } else {
@@ -163,8 +206,8 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env, params })
   await audit(env, {
     actorId: session.userId, actorLabel: session.fullName, action: mode === 'new' ? 'contract.renew' : 'contract.update', entityTable: 'owner_contracts', entityId: contractId,
     // The terms as the History panel reads them, before and after; an update keeps what the request left out.
-    before: cur ? termsOf(cur) : null,
-    after: { unitId: id, ...termsOf(cur && mode === 'update' ? { ...cur, ...c } : c), splitFrom: shared ? cur?.id : undefined },
+    before: cur ? { ...termsOf(cur), ...(from ? { startsOn: undefined } : {}) } : null,
+    after: after ?? { unitId: id, ...termsOf(cur && mode === 'update' ? { ...cur, ...c } : c), splitFrom: shared ? cur?.id : undefined },
   });
-  return json({ id: contractId, revenueModel: c.revenue_model, label: MODEL_LABEL[c.revenue_model], split: !!(cur && shared && mode === 'update') });
+  return json({ id: contractId, revenueModel: c.revenue_model, label: MODEL_LABEL[c.revenue_model], split: !!(cur && shared && mode === 'update' && !from), from });
 };

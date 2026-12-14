@@ -1,31 +1,35 @@
 /**
  * AI Connector tools added 26 Nov 2026 (owner): the confirm-first actions (propose_meeting, propose_email,
  * confirm_action, cancel_action), document_flow and get_pdf. Called from mcpServer.ts callTool, which logs every call in
- * mcp_calls. The pure rules (validation, the write fence, flow shaping, signed links) are in mcpActions.ts.
+ * mcp_calls. The pure rules (validation, the write fence, flow shaping) are in mcpActions.ts.
  *
  * Every read here goes through the same readValue as erp_get (path gate, in-process GET as the person, credential
- * stripping). The only writes are confirm_action's, through the ERP's own endpoints as the person, fenced by
- * ACTION_ALLOWLIST and a single-use permit (mcpActions.ts, mcpInner.ts, functions/api/_middleware.ts).
+ * stripping). The only writes are confirm_action's, through the ERP's own endpoints as the person, fenced by the
+ * write catalog entry a single-use permit names (mcpCatalog.ts, mcpActions.ts, mcpInner.ts, functions/api/_middleware.ts).
  */
-import { type Env, audit, mytToday } from './db';
+import { seesFrom, serverFault } from './mcpRedact';
+import { type Env, audit } from './db';
 import { sessionState } from './auth';
 import { accessFor, levelAt, refusalFor } from './access';
 import { MCP_ACTION_HEADER, MCP_INNER_HEADER, grantActionPermit, mcpInnerSecret } from './mcpInner';
 import { dispatchRequest } from './mcpDispatch';
 import { scmEngineConfigured } from './scmEngine';
 import {
-  ACTIONS_OFF, EXPORT_PREFIX, EXPORT_TTL_MS, MAX_CONFIRMED_PER_DAY, conflictText, proposeEmail, proposeMeeting, reservationFlow, safeFileName,
-  signExport, statementFlow, stayMonths, unitOwner, validConfirmationId, type EmailPayload, type MeetingDirectory, type MeetingPayload,
+  ACTIONS_OFF, NAMED_ENTRY, conflictText, outsideRecipients, proposeEmail, proposeMeeting, reservationFlow,
+  statementFlow, stayMonths, unitOwner, validConfirmationId, type EmailPayload, type MeetingDirectory, type MeetingPayload,
 } from './mcpActions';
 import { parseFetchId } from './mcpQuick';
 import {
-  actionsEnabled, cancelPendingAction, confirmedInLastDay, consumePendingAction, createPendingAction, finishPendingAction, mcpActionsReady,
-  peekPendingKind, randomToken, writeKindsReady, writeSwitches, type McpIdentity,
+  actionsEnabled, armPending, catalogSwitches, cancelPendingAction, changeReady, confirmedInLastDay, consumePendingChange, createPendingChange, peekPending, consumePendingAction, createPendingAction, finishPendingAction, mcpActionsReady,
+  peekPendingKind, writeKindsReady, writeSwitches, type McpIdentity,
 } from './mcpStore';
-import { confirmWrite, proposeWrite, type WriteDeps } from './mcpWrite';
+import { confirmWrite, proposeWrite, runMailReply, type WriteDeps } from './mcpWrite';
+import { OUTSIDE_APPROVAL_NOTE, approvalReplyText, dailyLimitRefusal, payloadTextRefusal, switchRefusal } from './mcpCatalog';
+import { CHANGE_TOOL_NAMES, confirmChange, runChangeTool, type ChangeDeps, type ChangeOutcome } from './mcpChange';
+import { BAD_PART, filePart, partArg, safeName, type FileItem } from './mcpFileParts';
 
-/** A tool's content: text, or (show_me) an image. */
-export type ToolContent = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string };
+/** A tool's content: text, or a file itself (mcpFileParts.ts): an image item, or a resource with its bytes as a blob. */
+export type ToolContent = { type: 'text'; text: string } | FileItem;
 type ToolResult = { content: ToolContent[]; isError?: boolean };
 const text = (t: string, isError = false): ToolResult => ({ content: [{ type: 'text', text: t }], ...(isError ? { isError: true } : {}) });
 export type Outcome = { result: ToolResult; status: number; note: string; target: string };
@@ -41,14 +45,14 @@ export interface ToolCtx {
   read: (path: string, q?: Record<string, unknown>) => Promise<ReadValue>;
 }
 
-export const ACTION_TOOL_NAMES = ['propose_meeting', 'propose_email', 'confirm_action', 'cancel_action', 'document_flow', 'get_pdf', 'propose_mail_reply', 'propose_note'];
+export const ACTION_TOOL_NAMES = [...CHANGE_TOOL_NAMES, 'propose_meeting', 'propose_email', 'confirm_action', 'cancel_action', 'document_flow', 'get_pdf', 'propose_mail_reply', 'propose_note'];
 
 const CONFIRM_NOTE = 'Show this summary to the person and ask them to confirm. Only call confirm_action after they explicitly say yes. It lapses in 10 minutes.';
 const enc = encodeURIComponent;
 
 /** One request through the API in-process as the person (mcpDispatch.ts). A write carries the action id the middleware
  *  needs a permit for; nothing else can make one. */
-async function inner(c: ToolCtx, method: 'GET' | 'POST' | 'PATCH', path: string, o: { body?: unknown; actionId?: string } = {}): Promise<Response> {
+async function inner(c: ToolCtx, method: string, path: string, o: { body?: unknown; actionId?: string } = {}): Promise<Response> {
   const headers: Record<string, string> = {
     authorization: `Bearer ${c.token}`, [MCP_INNER_HEADER]: mcpInnerSecret(), accept: 'application/json', 'user-agent': 'Conts AI Connector',
   };
@@ -57,7 +61,32 @@ async function inner(c: ToolCtx, method: 'GET' | 'POST' | 'PATCH', path: string,
   return dispatchRequest(new Request(c.origin + path, { method, headers, body: o.body === undefined ? undefined : JSON.stringify(o.body) }), c.env, c.waitUntil);
 }
 
+/** Who a named action runs as, and how: the connector (its token, a single-use permit per call) or, for an action
+ *  approved in the ERP, the signed-in person's own browser session (api/ai-connector/approvals). */
+export interface Runner {
+  env: Env; origin: string; userId: string; waitUntil: (p: Promise<unknown>) => void;
+  /** One call through the ERP's own route. `entryId`: the catalog entry the connector's permit names. */
+  call: (method: string, path: string, o: { body?: unknown; actionId: string; entryId: string }) => Promise<Response>;
+  read: (path: string, q?: Record<string, unknown>) => Promise<{ ok: true; status: number; value: unknown } | { ok: false; status: number; message: string }>;
+}
+
+function connectorRunner(c: ToolCtx): Runner {
+  return {
+    env: c.env, origin: c.origin, userId: c.id.user.id, waitUntil: c.waitUntil,
+    call: (method, path, o) => {
+      grantActionPermit(o.actionId, { userId: c.id.user.id, entryId: o.entryId, method, path });
+      return inner(c, method, path, { body: o.body, actionId: o.actionId });
+    },
+    read: async (path, q) => {
+      const r = await c.read(path, q);
+      return r.ok ? { ok: true, status: r.status, value: r.value } : { ok: false, status: r.status, message: r.message };
+    },
+  };
+}
+
 const errorOf = (b: unknown, status: number): string => {
+  const fault = serverFault(status, b, 'AI Connector action');
+  if (fault) return fault;
   const e = (b as { error?: unknown } | null)?.error;
   if (e && typeof e === 'object' && typeof (e as { message?: unknown }).message === 'string') return (e as { message: string }).message;
   if (typeof e === 'string') return e;
@@ -81,8 +110,7 @@ async function proposeMeetingTool(c: ToolCtx, args: Record<string, unknown>): Pr
   if (!dir || typeof dir.me !== 'string' || !Array.isArray(dir.people) || !Array.isArray(dir.rooms)) return refuse('Meetings answered in a way this connector does not understand.', 502, 'meeting');
   const p = proposeMeeting(args, dir, Date.now());
   if (!p.ok) return refuse(`Nothing was booked. Fix this first:\n- ${p.problems.join('\n- ')}`, 400, 'meeting', 'invalid');
-  const row = await createPendingAction(c.env, { tokenId: c.id.tokenId, userId: c.id.user.id, kind: 'meeting', payload: p.payload, summary: p.summary });
-  return done({ confirmationId: row.id, summary: p.summary, expiresAt: row.expiresAt, instruction: CONFIRM_NOTE }, `propose ${p.target}`);
+  return proposeNamed(c, 'meeting', p.payload, p.summary, p.target);
 }
 
 async function proposeEmailTool(c: ToolCtx, args: Record<string, unknown>): Promise<Outcome> {
@@ -91,15 +119,73 @@ async function proposeEmailTool(c: ToolCtx, args: Record<string, unknown>): Prom
   if (!scmEngineConfigured(c.env)) return refuse('Mail Center is not set up on this system.', 501, 'email');
   const p = proposeEmail(args, c.id.user.email);
   if (!p.ok) return refuse(`Nothing was sent. Fix this first:\n- ${p.problems.join('\n- ')}`, 400, 'email', 'invalid');
-  const row = await createPendingAction(c.env, { tokenId: c.id.tokenId, userId: c.id.user.id, kind: 'email', payload: p.payload, summary: p.summary });
   // The log line names the recipients and subject, never the body.
-  return done({ confirmationId: row.id, summary: p.summary, expiresAt: row.expiresAt, instruction: CONFIRM_NOTE }, `propose ${p.target}`);
+  return proposeNamed(c, 'email', p.payload, p.summary, p.target);
+}
+
+/** Stores a meeting or email proposal. The Connect rule (owner, 14 Dec 2026): with ANY recipient or guest outside the
+ *  company it is high tier, never sent from the chat, only approved by the person in the ERP; internal only: confirm in
+ *  the chat as before. */
+async function proposeNamed(c: ToolCtx, kind: 'meeting' | 'email', payload: MeetingPayload | EmailPayload, summary0: string, target: string): Promise<Outcome> {
+  const unsafe = payloadTextRefusal(payload);
+  if (unsafe) return refuse(`Not proposed: ${unsafe}`, 400, kind, 'invalid');
+  const outside = outsideRecipients(kind, payload);
+  const sw = outside.length ? await outsideSendRefusal(c.env, kind) : null;
+  if (sw) return refuse(sw, 403, kind, 'switched off');
+  if (outside.length && !(await changeReady(c.env))) return refuse(`Not proposed: ${kind === 'email' ? 'an email' : 'an invitation'} to someone outside the company needs the in-app approval, which is not set up on this system yet (migration 0475). ${kind === 'email' ? 'Send it from Mail Center' : 'Book it on the Meetings page'} instead.`, 503, kind, 'not set up');
+  const summary = outside.length ? `${summary0}\n\nOUTSIDE the company: ${outside.join(', ')}. ${OUTSIDE_APPROVAL_NOTE}` : summary0;
+  const row = await createPendingAction(c.env, { tokenId: c.id.tokenId, userId: c.id.user.id, kind, payload, summary, tier: outside.length ? 'high' : undefined });
+  if (outside.length) await auditNamed(c.env, c.id.user.id, c.id.user.fullName, 'ai_connector.proposed', row.id, { kind, outside, ...namedFacts(kind, payload) });
+  return done({ confirmationId: row.id, summary, expiresAt: row.expiresAt, instruction: outside.length ? `${CONFIRM_NOTE} ${OUTSIDE_APPROVAL_NOTE}` : CONFIRM_NOTE }, `propose ${target}`);
+}
+
+/** The module switch a send outside the company comes under (System > AI Connector, AI write actions). */
+export const OUTSIDE_SEND_MODULE = { meeting: 'meetings', email: 'growth', mail_reply: 'growth' } as const;
+/** Null when a send outside the company may be proposed or approved now: "Allow AI actions", "High-risk actions" and
+ *  the module's switch, as for a high-risk catalog change (independent review of 4ec5f9a7, item 7). */
+export async function outsideSendRefusal(env: Env, kind: 'meeting' | 'email' | 'mail_reply'): Promise<string | null> {
+  return switchRefusal({ module: OUTSIDE_SEND_MODULE[kind] }, 'high', { main: await actionsEnabled(env), ...(await catalogSwitches(env)) });
+}
+
+/** What the audit trail keeps of a named action: who it goes to and its subject, never the body. */
+function namedFacts(kind: string, payload: unknown): Record<string, unknown> {
+  const p = (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>;
+  if (kind === 'email') return { from: p.fromAddress, to: p.to, cc: p.cc, subject: p.subject };
+  if (kind === 'meeting') return { title: p.title, start: p.start, end: p.end, guestEmails: p.guestEmails, attendees: p.attendees };
+  if (kind === 'mail_reply') return { threadId: p.threadId, to: p.to, subject: p.subject, mailbox: p.mailbox };
+  return {};
+}
+const auditNamed = (env: Env, userId: string, label: string, action: string, cid: string, after: Record<string, unknown>) =>
+  audit(env, { actorId: userId, actorLabel: label, action, entityTable: 'mcp_pending_actions', entityId: cid, after: { confirmationId: cid, via: 'ai_connector', ...after }, source: 'ai_connector' })
+    .catch(e => console.error('AI Connector audit failed', e));
+
+/** An email, a meeting or a Mail Center reply the person approved in the ERP, run as the signed-in person (`r` is their
+ *  own session). The switches are checked again; the outcome is audited. */
+export async function runApprovedNamed(r: Runner, who: { label: string }, kind: string, id: string, payload: unknown): Promise<{ ok: boolean; status: number; message: string }> {
+  if (!(await actionsEnabled(r.env))) return { ok: false, status: 403, message: `${ACTIONS_OFF} Nothing was sent.` };
+  if (kind !== 'meeting' && kind !== 'email' && kind !== 'mail_reply') return { ok: false, status: 400, message: 'Unknown action.' };
+  // Checked again at approval: the stored payload's text, and the switches for sending outside (item 7).
+  const unsafe = payloadTextRefusal(payload);
+  if (unsafe) return { ok: false, status: 400, message: `Not sent: ${unsafe}` };
+  if (outsideRecipients(kind, payload).length) {
+    const sw = await outsideSendRefusal(r.env, kind);
+    if (sw) return { ok: false, status: 403, message: `${sw} Nothing was sent.` };
+  }
+  if (kind === 'mail_reply' && !(await writeSwitches(r.env)).mail_reply) return { ok: false, status: 403, message: 'Mail Center replies by the AI Connector are switched off by management. Nothing was sent.' };
+  let out: { ok: boolean; message: string; status?: number };
+  if (kind === 'meeting') out = await bookMeeting(r, id, payload as MeetingPayload);
+  else if (kind === 'email') out = await sendEmail(r, id, payload as EmailPayload);
+  else if (kind === 'mail_reply') {
+    const p = (payload ?? {}) as Record<string, unknown>;
+    out = await runMailReply({ read: r.read, engineReply: (aid, threadId, body) => engineReply(r, aid, threadId, body) }, id, p);
+  } else out = { ok: false, status: 400, message: 'Unknown action.' };
+  await auditNamed(r.env, r.userId, who.label, out.ok ? `ai_connector.${kind}` : `ai_connector.${kind}_failed`, id, { approvedInErp: true, result: out.message.slice(0, 300), ...namedFacts(kind, payload) });
+  return { ok: out.ok, status: out.ok ? 200 : (out.status ?? 422), message: out.message };
 }
 
 /** Books the confirmed meeting through POST /api/meetings/meetings, exactly as the Meetings page's Book button. */
-async function bookMeeting(c: ToolCtx, actionId: string, meeting: MeetingPayload): Promise<{ ok: boolean; message: string }> {
-  grantActionPermit(actionId, { userId: c.id.user.id, method: 'POST', path: '/api/meetings/meetings' });
-  const res = await inner(c, 'POST', '/api/meetings/meetings', { body: meeting, actionId });
+async function bookMeeting(c: Runner, actionId: string, meeting: MeetingPayload): Promise<{ ok: boolean; message: string }> {
+  const res = await c.call('POST', '/api/meetings/meetings', { body: meeting, actionId, entryId: NAMED_ENTRY.meeting });
   const b = await res.json().catch(() => null) as { ids?: unknown[]; created?: number } | null;
   if (res.ok) {
     const ids = (b?.ids ?? []).map(String);
@@ -116,10 +202,9 @@ async function bookMeeting(c: ToolCtx, actionId: string, meeting: MeetingPayload
  *  same one the Mail Center screen opens with), then POST /api/mail-center/compose on the engine, which applies the
  *  person's mailbox access (who may send from which mailbox) and keeps it in the mailbox's Sent history. The engine
  *  session is signed out straight after. */
-async function sendEmail(c: ToolCtx, actionId: string, mail: EmailPayload): Promise<{ ok: boolean; message: string }> {
+async function sendEmail(c: Runner, actionId: string, mail: EmailPayload): Promise<{ ok: boolean; message: string }> {
   if (!scmEngineConfigured(c.env)) return { ok: false, message: 'Not sent: Mail Center is not set up on this system.' };
-  grantActionPermit(actionId, { userId: c.id.user.id, method: 'POST', path: '/api/supply-chain/engine-session' });
-  const s = await inner(c, 'POST', '/api/supply-chain/engine-session', { actionId });
+  const s = await c.call('POST', '/api/supply-chain/engine-session', { actionId, entryId: NAMED_ENTRY.engine_session });
   const sb = await s.json().catch(() => null) as { token?: string; sessionPass?: string | null } | null;
   if (!s.ok || !sb?.token) return { ok: false, message: `Not sent: Mail Center did not open for your account (${errorOf(sb, s.status)}).` };
   const api = c.env.SCM_ENGINE_API!.replace(/\/+$/, '');
@@ -160,10 +245,9 @@ export function gateFor(env: Env, userId: string): ((method: string, path: strin
 /** Mail Center's own Reply as the person: the Mail Center sign-on (engine-session, single-use permit, the same one
  *  propose_email's confirmation uses), then engine POST /api/mail-center/threads/:id/reply (the engine checks the
  *  person's mailbox scope and the reply guard), then sign out. Never `force`. */
-async function engineReply(c: ToolCtx, actionId: string, threadId: string, body: Record<string, unknown>): Promise<{ status: number; body: unknown }> {
+async function engineReply(c: Runner, actionId: string, threadId: string, body: Record<string, unknown>): Promise<{ status: number; body: unknown }> {
   if (!scmEngineConfigured(c.env)) return { status: 501, body: { error: 'Mail Center is not set up on this system.' } };
-  grantActionPermit(actionId, { userId: c.id.user.id, method: 'POST', path: '/api/supply-chain/engine-session' });
-  const s = await inner(c, 'POST', '/api/supply-chain/engine-session', { actionId });
+  const s = await c.call('POST', '/api/supply-chain/engine-session', { actionId, entryId: NAMED_ENTRY.engine_session });
   const sb = await s.json().catch(() => null) as { token?: string; sessionPass?: string | null } | null;
   if (!s.ok || !sb?.token) return { status: s.status === 200 ? 502 : s.status, body: { error: `Mail Center did not open for your account (${errorOf(sb, s.status)})` } };
   const api = c.env.SCM_ENGINE_API!.replace(/\/+$/, '');
@@ -186,6 +270,7 @@ export function writeDeps(c: ToolCtx): WriteDeps {
   const gate = gateFor(c.env, uid);
   return {
     userName: c.id.user.fullName,
+    outsideSendRefusal: kind => outsideSendRefusal(c.env, kind),
     origin: c.origin,
     read: async (path, q) => {
       const r = await c.read(path, q);
@@ -195,21 +280,65 @@ export function writeDeps(c: ToolCtx): WriteDeps {
     ready: async () => (await mcpActionsReady(c.env)) && (await writeKindsReady(c.env)),
     mainOn: () => actionsEnabled(c.env),
     switches: () => writeSwitches(c.env),
-    createPending: (kind, payload, summary) => createPendingAction(c.env, { tokenId: c.id.tokenId, userId: uid, kind, payload, summary }),
+    createPending: (kind, payload, summary, tier) => createPendingAction(c.env, { tokenId: c.id.tokenId, userId: uid, kind, payload, summary, tier }),
+    approvalReady: () => changeReady(c.env),
+    pendingTier: async id => {
+      if (!(await changeReady(c.env))) return { tier: null, armed: false };
+      const p = await peekPending(c.env, id, c.id.tokenId, uid);
+      return p ? { tier: p.tier, armed: p.armed } : null;
+    },
+    arm: id => armPending(c.env, id, c.id.tokenId, uid),
     peekPending: id => peekPendingKind(c.env, id, c.id.tokenId, uid),
     consumePending: id => consumePendingAction(c.env, id, c.id.tokenId, uid),
     finishPending: (id, outcome, result) => finishPendingAction(c.env, id, outcome, result),
     confirmedToday: () => confirmedInLastDay(c.env, uid),
     write: async (actionId, req) => {
-      grantActionPermit(actionId, { userId: uid, method: req.method, path: req.path, fence: req.fence });
+      grantActionPermit(actionId, { userId: uid, entryId: NAMED_ENTRY[req.fence], method: req.method, path: req.path, fence: req.fence });
       const res = await inner(c, req.method, req.path, { body: req.body, actionId });
       return { status: res.status, body: await res.json().catch(() => null) };
     },
-    engineReply: (actionId, threadId, body) => engineReply(c, actionId, threadId, body),
+    engineReply: (actionId, threadId, body) => engineReply(connectorRunner(c), actionId, threadId, body),
     audit: (action, entityTable, entityId, after) => audit(c.env, { actorId: uid, actorLabel: c.id.user.fullName, action, entityTable, entityId, after, source: 'ai_connector' }),
     now: () => Date.now(),
   };
 }
+
+/** The real I/O behind mcpChange.ts: the same gate, store and one permitted write as writeDeps, for any catalog entry. */
+export function changeDeps(c: ToolCtx): ChangeDeps {
+  const uid = c.id.user.id;
+  const gate = gateFor(c.env, uid);
+  return {
+    ready: async () => (await mcpActionsReady(c.env)) && (await changeReady(c.env)),
+    switches: async () => ({ main: await actionsEnabled(c.env), ...(await catalogSwitches(c.env)) }),
+    can: (method, path) => gate(method, path),
+    read: async (path, q) => {
+      const r = await c.read(path, q);
+      return r.ok ? { ok: true, status: r.status, value: r.value } : { ok: false, status: r.status, message: r.message };
+    },
+    // Unmasked, only for the high-risk stale check's hash (mcpChange.ts recordHash): never returned to the AI app.
+    readRaw: async (path, q) => {
+      const qs = q && Object.keys(q).length ? `?${new URLSearchParams(q)}` : '';
+      const res = await inner(c, 'GET', path + qs);
+      const v = await res.json().catch(() => null);
+      return res.ok ? { ok: true, status: res.status, value: v } : { ok: false, status: res.status, message: `HTTP ${res.status}` };
+    },
+    createPending: p => createPendingChange(c.env, { tokenId: c.id.tokenId, userId: uid, ...p }),
+    peekPending: id => peekPending(c.env, id, c.id.tokenId, uid),
+    arm: id => armPending(c.env, id, c.id.tokenId, uid),
+    consumePending: id => consumePendingChange(c.env, id, c.id.tokenId, uid),
+    finishPending: (id, outcome, result) => finishPendingAction(c.env, id, outcome, result),
+    confirmedToday: () => confirmedInLastDay(c.env, uid),
+    write: async (actionId, req) => {
+      grantActionPermit(actionId, { userId: uid, entryId: req.entryId, method: req.method, path: req.path });
+      const res = await inner(c, req.method, req.path, { body: req.body, actionId });
+      return { status: res.status, body: await res.json().catch(() => null) };
+    },
+    audit: row => audit(c.env, { actorId: uid, actorLabel: c.id.user.fullName, ...row, source: 'ai_connector' }),
+    origin: c.origin,
+  };
+}
+
+const changeOutcome = (o: ChangeOutcome): Outcome => (o.ok ? done(o.body ?? {}, o.target) : refuse(o.message ?? 'Not done.', o.status, o.target, o.status === 403 ? 'action off' : o.status === 429 ? 'daily limit' : ''));
 
 async function proposeWriteTool(c: ToolCtx, name: 'propose_mail_reply' | 'propose_note', args: Record<string, unknown>): Promise<Outcome> {
   if (!(await mcpActionsReady(c.env))) return refuse('AI actions are not set up on this system yet (its database update, migration 0380, has not been applied).', 503, name, 'not set up');
@@ -221,24 +350,41 @@ async function confirmTool(c: ToolCtx, args: Record<string, unknown>): Promise<O
   const cid = String(args.confirmationId ?? '').trim();
   const target = `confirm ${cid.slice(0, 40)}`;
   if (!validConfirmationId(cid)) return refuse('Give the confirmationId a propose_ tool returned.', 400, target, 'invalid');
+  // A catalog change (mcpChange.ts): its switches, tier and fence; a high-risk one only goes for approval in the ERP. Null: a named action.
+  if (await mcpActionsReady(c.env)) {
+    const ch = await confirmChange(changeDeps(c), cid);
+    if (ch) return changeOutcome(ch);
+  }
   // A write action (round 4b): its own path, switches and fence (mcpWrite.ts). Null: a meeting or an email.
   if (await mcpActionsReady(c.env)) {
     const w = await confirmWrite(writeDeps(c), cid);
-    if (w) return w.ok ? done({ done: true, message: w.message }, w.target) : refuse(w.message, w.status, w.target, w.status === 403 ? 'action off' : 'action failed');
+    if (w) return w.ok ? done(w.body ?? { done: true, message: w.message }, w.target) : refuse(w.message, w.status, w.target, w.status === 403 ? 'action off' : 'action failed');
   }
   const blocked = await actionsBlocked(c, target);
   if (blocked) return blocked;
-  if ((await confirmedInLastDay(c.env, c.id.user.id)) >= MAX_CONFIRMED_PER_DAY) {
-    return refuse(`Not done: the limit of ${MAX_CONFIRMED_PER_DAY} AI actions in 24 hours is reached. Do it in the ERP instead.`, 429, target, 'daily limit');
+  // A meeting or email going outside the company: only sent for the person's approval in the ERP, never done here.
+  if (await changeReady(c.env)) {
+    const peek = await peekPending(c.env, cid, c.id.tokenId, c.id.user.id);
+    if (peek && (peek.kind === 'meeting' || peek.kind === 'email') && peek.tier === 'high') {
+      if (peek.armed) return refuse('This already waits for approval in the ERP. Nothing more can be done from the chat: the person approves or rejects it on System > AI Connector, "AI actions waiting for your approval".', 409, target, 'awaiting approval');
+      const expiresAt = await armPending(c.env, cid, c.id.tokenId, c.id.user.id);
+      if (!expiresAt) return refuse('That confirmation is not open: it was already used or cancelled, lapsed after 10 minutes, or belongs to another connection. Propose it again.', 404, target, 'not open');
+      await auditNamed(c.env, c.id.user.id, c.id.user.fullName, 'ai_connector.sent_for_approval', cid, { kind: peek.kind, expiresAt, ...namedFacts(peek.kind, peek.payload) });
+      const message = approvalReplyText(c.origin, expiresAt, 'it goes outside the company');
+      return done({ done: false, awaitingApproval: true, expiresAt, message }, `sent for approval ${target}`);
+    }
   }
+  const limit = dailyLimitRefusal('normal', await confirmedInLastDay(c.env, c.id.user.id));
+  if (limit) return refuse(limit, 429, target, 'daily limit');
   const row = await consumePendingAction(c.env, cid, c.id.tokenId, c.id.user.id);
+  if (row === 'limit') return refuse(dailyLimitRefusal('normal', { normal: Infinity, high: Infinity }) ?? 'Daily limit reached.', 429, target, 'daily limit');
   if (!row) return refuse('That confirmation is not open: it was already used or cancelled, lapsed after 10 minutes, or belongs to another connection. Propose it again.', 404, target, 'not open');
   const first = row.summary.split('\n')[0].slice(0, 120);
   const t = `confirm ${row.kind}: ${row.kind === 'email' ? targetOfEmail(row.payload as EmailPayload) : first}`;
   let r: { ok: boolean; message: string };
   try {
-    r = row.kind === 'meeting' ? await bookMeeting(c, row.id, row.payload as MeetingPayload)
-      : row.kind === 'email' ? await sendEmail(c, row.id, row.payload as EmailPayload)
+    r = row.kind === 'meeting' ? await bookMeeting(connectorRunner(c), row.id, row.payload as MeetingPayload)
+      : row.kind === 'email' ? await sendEmail(connectorRunner(c), row.id, row.payload as EmailPayload)
         : { ok: false, message: 'Unknown action.' };
   } catch (e) {
     console.error('AI Connector action failed', row.kind, e);
@@ -346,43 +492,71 @@ async function printedPhoneFn(): Promise<(raw: string | null) => string> {
   };
 }
 
+export type RenderedStatement =
+  | { ok: true; bytes: Uint8Array; fileName: string; mimeType: string }
+  | { ok: false; status: number; message: string; note: string };
+
+/** A print page read in-process as the person: its bytes as an HTML file, or why not. */
+async function printPage(c: ToolCtx, path: string, fileName: string, what: string): Promise<RenderedStatement> {
+  const res = await inner(c, 'GET', path);
+  if (res.status === 401 || res.status === 403) return { ok: false, status: res.status, message: `Not available to your role: your account cannot open this ${what}.`, note: 'no access' };
+  if (res.status !== 200) return { ok: false, status: res.status, message: res.status === 404 ? `That ${what} was not found.` : `The ERP answered ${res.status}.`, note: `print ${res.status}` };
+  const pdf = (res.headers.get('content-type') ?? '').startsWith('application/pdf');
+  return { ok: true, bytes: new Uint8Array(await res.arrayBuffer()), fileName: `${safeName(fileName)}.${pdf ? 'pdf' : 'html'}`, mimeType: pdf ? 'application/pdf' : 'text/html' };
+}
+
+/** An owner statement as the Owners page's PDF, made on the server after the person's own read of its report
+ *  (get_pdf, get_document). A statement from before Property OS has no report to draw: its print-ready HTML instead. */
+export async function renderStatementPdf(c: ToolCtx, rid: string): Promise<RenderedStatement> {
+  // Security review (14 Dec 2026): a statement is all owner amounts, so the file goes only to someone who sees them on
+  // the ERP's screens (mcpRedact.ts seesFrom: management or Finance at View); a masked PDF would be no statement.
+  const finance = await gateFor(c.env, c.id.user.id).level('finance').catch(() => 'none');
+  if (!seesFrom(c.id.user.role, finance, 'none').money) return { ok: false, status: 403, message: 'Owner statement amounts are not shown to your role, so the statement file is not either. Ask Finance or management.', note: 'no money access' };
+  // Read as the person first: the report endpoint's own checks decide, as for the Download button.
+  const r = await c.read(`/api/statements/${enc(rid)}/report`);
+  if (!r.ok) return { ok: false, status: r.status, message: r.message, note: r.note };
+  const report = obj(r.value).data as { units?: unknown[]; owner?: { name?: string }; period?: string; settings?: { company?: { logo?: string } } } | undefined;
+  if (!report || !Array.isArray(report.units)) return { ok: false, status: 502, message: 'That statement could not be read.', note: 'unreadable' };
+  const name = `Owner statement ${report.owner?.name ?? ''} ${report.period ?? ''}`;
+  if (!report.units.length) return printPage(c, `/api/statements/${enc(rid)}/pdf`, name, 'statement');
+  const { statementPdf } = await import('../../src/lib/statementPdf');
+  const bytes = await statementPdf(report as never, { logo: await logoPng(c.origin, String(report.settings?.company?.logo ?? '')), phone: await printedPhoneFn() });
+  return { ok: true, bytes, fileName: `${safeName(name)}.pdf`, mimeType: 'application/pdf' };
+}
+
+const PRINT_NOTE = 'A print-ready HTML file (this document has no server PDF): open it and Print / Save as PDF.';
+
 async function getPdfTool(c: ToolCtx, args: Record<string, unknown>): Promise<Outcome> {
   const type = String(args.type ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_');
   const raw = String(args.id ?? '').trim();
   const rid = parseFetchId(raw)?.rowId ?? raw;
   const target = `pdf ${type}:${rid.slice(0, 80)}`;
   if (!/^[A-Za-z0-9._-]{1,100}$/.test(rid)) return refuse('Give the document id (from document_flow or search).', 400, target, 'invalid');
+  const part = partArg(args.part);
+  if (part === null) return refuse(BAD_PART, 400, target, 'bad part');
 
+  let got: RenderedStatement;
+  let kind: string;
   if (type === 'statement' || type === 'owner_statement') {
-    // Read as the person first: the report endpoint's own checks decide, as for the Download button.
-    const r = await c.read(`/api/statements/${enc(rid)}/report`);
-    if (!r.ok) return refuse(r.message, r.status, target, r.note);
-    const report = obj(r.value).data as { units?: unknown[]; owner?: { name?: string }; period?: string; settings?: { company?: { logo?: string } } } | undefined;
-    if (!report || !Array.isArray(report.units)) return refuse('That statement could not be read.', 502, target);
-    if (!report.units.length) {
-      return done({ url: `${c.origin}/api/statements/${enc(rid)}/pdf`, how: 'This statement was made before Property OS and has no report to draw as a PDF. Open this link while signed in to the ERP and press Print / Save as PDF.' }, target, 'print page');
-    }
-    if (!c.env.MEDIA) return refuse('File storage is not set up on this system, so no download link can be made. Open the statement in the ERP and press Download.', 501, target);
-    const { statementPdf } = await import('../../src/lib/statementPdf');
-    const bytes = await statementPdf(report as never, { logo: await logoPng(c.origin, String(report.settings?.company?.logo ?? '')), phone: await printedPhoneFn() });
-    const exp = Date.now() + EXPORT_TTL_MS;
-    const name = safeFileName(`Owner statement ${report.owner?.name ?? ''} ${report.period ?? ''}`);
-    const key = `${EXPORT_PREFIX}${mytToday()}/${randomToken(12)}/${name}.pdf`;
-    await c.env.MEDIA.put(key, bytes, { httpMetadata: { contentType: 'application/pdf' }, customMetadata: { userId: c.id.user.id, expiresAt: new Date(exp).toISOString() } });
-    return done({
-      url: `${c.origin}/api/mcp/export?${await signExport(c.env.SESSION_SECRET, key, exp)}`, fileName: `${name}.pdf`, expiresAt: new Date(exp).toISOString(),
-      how: 'A download link for the PDF, the same one the Owners page draws, valid for 15 minutes. Give the person the link.',
-    }, target);
+    got = await renderStatementPdf(c, rid);
+    kind = 'statement';
+  } else if (type === 'guest_document' || type === 'invoice' || type === 'receipt') {
+    // The issued guest invoice or receipt as a real PDF, drawn from the same frozen snapshot as the print page the
+    // guest gets (guestDocumentPdfFile.ts), read as the person.
+    got = await printPage(c, `/api/guest-documents/${enc(rid)}/pdf?format=pdf&for=connector`, `Guest document ${rid}`, 'invoice or receipt');
+    if (!got.ok && (got.status === 401 || got.status === 403)) got = { ...got, message: 'Not available to your role: guest invoices and receipts are for people with Finance access.' };
+    kind = 'guest-document';
+  } else {
+    return refuse('get_pdf makes "statement" (owner statement) and "guest_document" (a guest invoice or official receipt), each a real PDF file. Other documents: open them in the ERP and use its Print / Download button.', 400, target, 'unknown type');
   }
-  if (type === 'guest_document' || type === 'invoice' || type === 'receipt') {
-    // Issued guest invoices and receipts are print pages made in the browser (no server-side PDF): check the person may
-    // open it, then hand them the link.
-    const res = await inner(c, 'GET', `/api/guest-documents/${enc(rid)}/pdf`);
-    if (res.status === 401 || res.status === 403) return refuse('Not available to your role: guest invoices and receipts are for people with Finance access.', res.status, target, 'no access');
-    if (!res.ok) return refuse(res.status === 404 ? 'That invoice or receipt was not found.' : `The ERP answered ${res.status}.`, res.status, target);
-    return done({ url: `${c.origin}/api/guest-documents/${enc(rid)}/pdf`, how: 'This invoice or receipt is a print page, made in the browser. Open the link while signed in to the ERP and press Print / Save as PDF.' }, target, 'print page');
-  }
-  return refuse('get_pdf makes "statement" (owner statement, a real PDF file) and "guest_document" (a guest invoice or official receipt, as a print page). Other documents: open them in the ERP and use its Print / Download button.', 400, target, 'unknown type');
+  if (!got.ok) return refuse(got.message, got.status, target, got.note);
+  const fp = await filePart({
+    bytes: got.bytes, fileName: got.fileName, mimeType: got.mimeType, uriKind: kind, uriId: rid, part,
+    callFor: k => `get_pdf {type: "${type}", id: ${JSON.stringify(raw)}, part: ${k}}`,
+  });
+  if (!fp.ok) return refuse(fp.message, fp.status, target, 'file part');
+  const how = got.mimeType !== 'application/pdf' ? PRINT_NOTE : kind === 'statement' ? 'The PDF itself, the same one the Owners page draws.' : 'The PDF itself: the issued document, as the guest gets it.';
+  return { result: { content: [{ type: 'text', text: JSON.stringify({ ...fp.meta, how }) }, fp.item] }, status: 200, note: fp.note, target };
 }
 
 /** One of the tools above, or null when `name` is not one of them. */
@@ -395,7 +569,11 @@ export async function runActionTool(name: string, args: Record<string, unknown>,
     case 'document_flow': return documentFlowTool(c, args);
     case 'get_pdf': return getPdfTool(c, args);
     case 'propose_mail_reply': case 'propose_note': return proposeWriteTool(c, name, args);
-    default: return null;
+    default: {
+      if (!CHANGE_TOOL_NAMES.includes(name)) return null;
+      const o = await runChangeTool(changeDeps(c), name, args);
+      return o ? changeOutcome(o) : null;
+    }
   }
 }
 
@@ -440,9 +618,14 @@ export const ACTION_TOOLS = [
   },
   {
     name: 'confirm_action', title: 'Do a confirmed action',
-    description: 'Do what a propose_ tool prepared (book the meeting, send the email or the Mail Center reply, add the note). ONLY call this after the person has seen the summary and explicitly said yes in this conversation. Works once; lapses 10 minutes after the proposal.',
-    inputSchema: { type: 'object', properties: { confirmationId: { type: 'string' } }, required: ['confirmationId'], additionalProperties: false },
-    annotations: ACT,
+    description: 'Do what a propose_ tool prepared (book the meeting, send the email or the Mail Center reply, add the note, make the change). ONLY call this after the person has seen the summary and explicitly said yes in this conversation. Works once; lapses 10 minutes after the proposal. A high-risk change is never done from the chat: confirm_action only sends it to the person for approval in the ERP (System > AI Connector, "AI actions waiting for your approval"), where they click Approve within 24 hours.',
+    inputSchema: {
+      type: 'object',
+      properties: { confirmationId: { type: 'string' } },
+      required: ['confirmationId'], additionalProperties: false,
+    },
+    // It may delete, cancel, move money or send outside the company (whatever was confirmed).
+    annotations: { ...ACT, destructiveHint: true },
   },
   {
     name: 'cancel_action', title: 'Cancel a proposed action',
@@ -458,10 +641,14 @@ export const ACTION_TOOLS = [
   },
   {
     name: 'get_pdf', title: 'Get a PDF',
-    description: 'A document as a PDF: type "statement" (owner statement: a download link valid 15 minutes, the same PDF the Owners page makes) or "guest_document" (guest invoice or official receipt: the ERP print page to Save as PDF). Only documents the person may open.',
+    description: 'A document as a file, returned IN the reply (the file itself, no link): type "statement" (owner statement: the same PDF the Owners page makes) or "guest_document" (guest invoice or official receipt: the issued document as a PDF). A file over 10 MB comes in parts: call again with part = 2..N (a PDF is split by pages, each part opens on its own). Only documents the person may open.',
     inputSchema: {
       type: 'object',
-      properties: { type: { type: 'string', enum: ['statement', 'guest_document'] }, id: { type: 'string', description: 'The statement or document id (from document_flow or search).' } },
+      properties: {
+        type: { type: 'string', enum: ['statement', 'guest_document'] },
+        id: { type: 'string', description: 'The statement or document id (from document_flow or search).' },
+        part: { type: 'number', description: 'For a file over 10 MB: which part, 1..N (default 1). The reply says how many parts there are.' },
+      },
       required: ['type', 'id'], additionalProperties: false,
     },
     annotations: RO,

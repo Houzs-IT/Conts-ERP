@@ -32,6 +32,7 @@ import { RowActions, type RowAction } from '../components/RowActions';
 import { deliveryToast } from '../lib/emailDelivery';
 import Icon from '../components/Icon';
 import { hasRealEmail } from '../lib/pin';
+import { isFieldRole } from '../lib/fieldRoles';
 
 /* ------------------------------------------------------------------ *
  * Users and roles — three tabs (routes.json → SYSTEM → UsersPage):
@@ -106,7 +107,7 @@ function status(u: Row): { label: string; tone: Tone } {
   return { label: 'Active', tone: 'success' };
 }
 
-const isFieldLogin = (u: Pick<Row, 'role'>): boolean => u.role === 'housekeeper' || u.role === 'technician';
+const isFieldLogin = (u: Pick<Row, 'role'>): boolean => isFieldRole(u.role);
 const isInvited = (u: Row) => status(u).label === 'Invited' && !isFieldLogin(u);
 /** "7 active, 7 invited, 2 switched off": the same states as the table's Status column, so the numbers add up. */
 function accountsBreakdown(rows: Row[]) {

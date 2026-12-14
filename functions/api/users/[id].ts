@@ -1,5 +1,6 @@
 import { type Env, all, one, run, json, fail, audit, nowIso, transaction } from '../../_lib/db';
 import { requireSession, isFieldRole } from '../../_lib/auth';
+import { isRenovationWorkerPosition } from '../../_lib/fieldPin';
 import { checkPhone } from '../../_lib/validate';
 import { forgetRules, isFieldKind, isSide, roleForKind, sideFits, userRolesReady } from '../../_lib/access';
 import { loadDepartment, otherManagers, parseExtraPositions } from '../../_lib/accessRules';
@@ -34,8 +35,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
 
   const before = await one<Before>(env, 'SELECT role, is_active, manager_id, full_name, email, phone, department_id, position_id, department, position, side FROM users WHERE id = ?', id);
   if (!before) return fail('NOT_FOUND', 'That account no longer exists.', 404);
-  const isFieldLogin = before.role === 'housekeeper' || before.role === 'technician';
-  if (isFieldRole(before.role) && !isFieldLogin) return fail('VALIDATION', 'Renovation staff are managed on HR > Employees.', 422);
+  const isFieldLogin = isFieldRole(before.role);
   if (isFieldLogin && (b.email !== undefined || b.side !== undefined || b.extraPositionIds !== undefined
       || (b.departmentId !== undefined && b.departmentId !== before.department_id))) {
     return fail('VALIDATION', 'A cleaner or technician keeps their department and signs in with a phone PIN. Change their name, phone, position or on/off here.', 422);
@@ -62,8 +62,9 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     const wanted = b.positionId !== undefined ? (typeof b.positionId === 'string' && b.positionId ? b.positionId : null) : (moved ? null : before.position_id);
     const position = wanted ? department.positions.find(p => p.id === wanted) ?? null : null;
     if (wanted && !position) return fail('VALIDATION', 'That position is not in the department.', 422, { positionId: 'Choose a position of this department.' });
+    if (!isFieldLogin && isRenovationWorkerPosition(position?.name)) return fail('VALIDATION', 'Renovation workers sign in on the phone app and are added on HR > Employees.', 422, { positionId: 'Add Renovation workers on HR > Employees.' });
     // The hidden role is worked out from the department's kind on every save, so an old account cannot drift from it.
-    job = { departmentId: department.id, positionId: position?.id ?? null, department: department.name, position: position?.name ?? null, side, role: roleForKind(department.kind), moved };
+    job = { departmentId: department.id, positionId: position?.id ?? null, department: department.name, position: position?.name ?? null, side, role: before.role === 'renovator' ? 'renovator' : roleForKind(department.kind), moved };
   }
 
   // Extra roles: only a desk (staff) account holds them, and only desk positions; Management is Full already.

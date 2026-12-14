@@ -11,7 +11,8 @@ import { date, monthLabel, rm, todayMyt } from '../../lib/format';
 import { cx } from '../../lib/design-tokens';
 import { typeOf, codeName, codeLabel, codeFromModel, isTenancy, optionsOfType, type ContractType, type RevenueModel, type ContractCode, type UnitPurpose } from '../../lib/revenueModel';
 import { useContractTypes } from '../../lib/useContractTypes';
-import { ExtendContractModal, GenerateAgreement } from './ContractExtras';
+import { ExtendContractModal, GenerateAgreement, TermsFromModal } from './ContractExtras';
+import { firstOpenMonth, monthBefore, monthsFrom, termsChanged } from '../../lib/contractFrom';
 import { CodeBadge } from './UnitExtras';
 import { DataTable, type Column } from '../../components/DataTable';
 import { RecordHistory } from '../../components/RecordHistory';
@@ -39,6 +40,8 @@ interface Payload {
   current: ContractView; history: ContractView[]; example: Example | null;
   /** The contract that applies until the current one's later start date, if any. */
   untilThen?: ContractView | null;
+  /** The owner's months whose statement is final (YYYY-MM): "From which month?" offers the month after the last. */
+  finalMonths?: string[];
 }
 
 const historyColumns = (types: readonly ContractType[]): Column<ContractView>[] => [
@@ -60,6 +63,7 @@ export default function ContractTab({ unitId, canEdit, onSaved, footer }: { unit
   const [preview, setPreview] = useState<Example | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const [extending, setExtending] = useState(false);
+  const [asking, setAsking] = useState(false);
   const [picked, setPicked] = useState(false);
 
   const current = data?.current ?? null;
@@ -79,6 +83,7 @@ export default function ContractTab({ unitId, canEdit, onSaved, footer }: { unit
   const typeUnset = !!current?.id && current.typeStored === false && mode === 'update';
   const dirty = (!!d && !!original && JSON.stringify(d) !== JSON.stringify(original)) || (typeUnset && picked);
   const options = useMemo(() => (d ? optionsOfType(types, d.contractCode, d.revenueModel) : null), [types, d]);
+  const originalOptions = useMemo(() => (original ? optionsOfType(types, original.contractCode, original.revenueModel) : null), [types, original]);
   const local: Record<string, string> = { ...(d && options ? problems(d, options) : {}), ...(typeUnset && !picked ? { contractCode: 'Choose the contract type first.' } : {}) };
   const shown = { ...local, ...fields };
 
@@ -104,15 +109,22 @@ export default function ContractTab({ unitId, canEdit, onSaved, footer }: { unit
   const offered = types.filter(t => (data?.allowedCodes ? data.allowedCodes.includes(t.code) : t.isActive) || t.code === d.contractCode);
   const example = preview ?? data?.example ?? null;
   const guess = current.contractCode ?? codeFromModel(types, current.revenueModel);
+  // A change to what the statements are worked out on asks from which month it applies (chew, 11 Dec 2026); dates and
+  // names are saved as they are. A contract that starts this month has only the one month to offer.
+  const months = current.id && d.startsOn ? monthsFrom(d.startsOn, d.endsOn || null, todayMyt()) : [];
+  const asks = mode === 'update' && !!current.id && !!options && !!original && !!originalOptions && months.length > 1
+    && termsChanged(bodyOf(d, options), bodyOf(original, originalOptions));
 
-  async function save() {
+  async function save(from?: string) {
     if (!d || !options) return;
     setSaving(true);
     try {
-      const r = await api.put<{ split: boolean }>(`/units/${encodeURIComponent(unitId)}/contract`, { ...bodyOf(d, options), mode });
+      const r = await api.put<{ split: boolean; from?: string | null }>(`/units/${encodeURIComponent(unitId)}/contract`, { ...bodyOf(d, options), mode, ...(from ? { effectiveFrom: from } : {}) });
       toast({ tone: 'success', title: mode === 'new' ? 'New contract started.' : 'Contract saved.',
-        body: `${codeName(types, d.contractCode)}: ${codeLabel(types, d.contractCode)}.${r.split ? ' This unit now has its own contract; the other units keep theirs.' : ''} Draft owner statements change when regenerated; final ones keep their figures.` });
-      setMode('update'); reseed(); reload(); onSaved();
+        body: r.from
+          ? `${codeName(types, d.contractCode)}: ${codeLabel(types, d.contractCode)} from ${date(r.from)}. ${monthLabel(monthBefore(r.from.slice(0, 7)), { long: true })} and earlier keep the old terms.`
+          : `${codeName(types, d.contractCode)}: ${codeLabel(types, d.contractCode)}.${r.split ? ' This unit now has its own contract; the other units keep theirs.' : ''} Draft owner statements change when regenerated; final ones keep their figures.` });
+      setAsking(false); setMode('update'); reseed(); reload(); onSaved();
     } catch (e) {
       if (e instanceof ApiFailure && e.fields) setFields(e.fields);
       toast({ tone: 'critical', title: 'Contract was not saved.', body: errorMessage(e, 'Try again in a moment.') });
@@ -120,8 +132,8 @@ export default function ContractTab({ unitId, canEdit, onSaved, footer }: { unit
   }
 
   const saveButton = (
-    <Button size="sm" variant="primary" loading={saving} disabled={!dirty || Object.keys(local).length > 0}
-      disabledReason={Object.values(local)[0] ?? 'Nothing has changed'} onClick={() => void save()}>{mode === 'new' ? 'Start contract' : 'Save contract'}</Button>
+    <Button size="sm" variant="primary" loading={saving && !asking} disabled={!dirty || Object.keys(local).length > 0}
+      disabledReason={Object.values(local)[0] ?? 'Nothing has changed'} onClick={() => (asks ? setAsking(true) : void save())}>{mode === 'new' ? 'Start contract' : 'Save contract'}</Button>
   );
 
   return (
@@ -165,6 +177,9 @@ export default function ContractTab({ unitId, canEdit, onSaved, footer }: { unit
       {extending && current.id && <ExtendContractModal unitId={unitId} unitLabel={data!.unit.label}
         current={{ code: current.contractCode ?? codeFromModel(types, current.revenueModel), termsLabel: current.termsLabel, startsOn: current.startsOn, endsOn: current.endsOn }}
         onClose={() => setExtending(false)} onSaved={() => { setExtending(false); reseed(); reload(); onSaved(); }} />}
+      {asking && <TermsFromModal unitLabel={data!.unit.label} termsLabel={current.termsLabel} months={months}
+        initial={firstOpenMonth(data!.finalMonths ?? [], months)} finalMonths={data!.finalMonths ?? []} endsOn={d.endsOn || null}
+        busy={saving} error={fields.effectiveFrom} onClose={() => { setAsking(false); setFields({}); }} onSave={from => void save(from)} />}
       <StatementExample example={example} month={data!.month} draft={dirty && !!preview} busy={previewing} />
 
       {data!.history.length > 0 && (

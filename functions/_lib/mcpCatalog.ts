@@ -1,0 +1,368 @@
+/**
+ * The AI Connector's write catalog, the rules (owner, 13 Dec 2026: every write usable through the connector, as the
+ * signed-in person, with exactly their permissions and company scope). The entries themselves are in
+ * mcpCatalogData.ts, one per POST / PUT / PATCH / DELETE route; src/lib/mcpCatalog.test.mjs keeps the two in step
+ * with the functions/api file tree.
+ *
+ *   tiers       normal: one confirm_action. high (deletes, cancels, voids, money, sending outside the company): never
+ *               done from the chat (security review round 2, 14 Dec 2026). confirm_action only sends it for approval;
+ *               the person who proposed it approves or rejects it in the ERP itself (System > AI Connector, "AI
+ *               actions waiting for your approval"), signed in as themselves, within 24 hours. No code or phrase ever
+ *               reaches the AI app. excluded: never (sign-in, OAuth, webhooks, cron, the connector itself, demo, file
+ *               uploads, user accounts, access, security and approval settings, invites, reset links, bank accounts),
+ *               with the reason.
+ *   switches    all off until management turns them on (System > AI Connector): one per module (settings
+ *               mcp.write.<module>), plus mcp.write.high for every high-tier action (it needs both), and the existing
+ *               main switch "Allow AI actions" over all of them, as the named actions have always had.
+ *   the fence   the session middleware lets a connector write through only for the ONE entry confirm_action's permit
+ *               names: its method, the exact address, the body keys and query keys the entry lists
+ *               (mcpActions.ts connectorDecision). The route then runs its own permission and company checks as
+ *               the person, as from their browser.
+ *   limits      one rule for every confirmed action: DAILY_LIMITS per person per 24 hours, normal and high counted apart.
+ *
+ * Pure: unit-tested in src/lib/mcpCatalog.test.mjs.
+ */
+import { CATALOG } from './mcpCatalogData';
+
+export { CATALOG };
+
+export type Tier = 'normal' | 'high' | 'excluded';
+export type WriteMethod = 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+
+export const WRITE_MODULES = ['reservations', 'cleaning', 'maintenance', 'units', 'owners', 'finance', 'hr', 'growth', 'supply_chain', 'meetings', 'system'] as const;
+export type WriteModule = typeof WRITE_MODULES[number];
+export const isWriteModule = (v: unknown): v is WriteModule => (WRITE_MODULES as readonly unknown[]).includes(v);
+
+/** The switch labels on System > AI Connector, in the ERP's own words. */
+export const MODULE_LABELS: Record<WriteModule, string> = {
+  reservations: 'Reservations and guests',
+  cleaning: 'Cleaning',
+  maintenance: 'Maintenance and service prices',
+  units: 'Units and buildings',
+  owners: 'Owners and contracts',
+  finance: 'Finance (expenses, statements, payouts)',
+  hr: 'HR (attendance, leave, payroll)',
+  growth: 'Pricing, reviews and guest messages',
+  supply_chain: 'Supply chain lists',
+  meetings: 'Meetings',
+  system: 'Users, settings and integrations',
+};
+
+export interface CatalogEntry {
+  readonly id: string;
+  readonly method: WriteMethod;
+  readonly path: string;
+  readonly module: WriteModule;
+  readonly tier: Tier;
+  readonly summary: string;
+  readonly need: readonly string[];
+  readonly body: readonly string[] | 'any' | 'list';
+  readonly query?: readonly string[];
+  readonly highWhen?: Readonly<Record<string, readonly unknown[] | 'any'>>;
+  readonly read?: string | null;
+  readonly internal?: readonly string[];
+  readonly reason?: string;
+  /** Body keys that carry addresses something is sent or invited to: any address outside the company makes the
+   *  proposal high (the Connect rule; outsideAddresses below). */
+  readonly recipients?: readonly string[];
+  /** A POST that adds a new record (nothing to read before it: the card shows every field it will have). It must not
+   *  change any existing record (re-review of 76c24ac4); one that does is excluded or loses the field that does it. */
+  readonly create?: boolean;
+  /** Fields of the STORED record (the read before) whose addresses the route notifies on any change (a meeting's guests
+   *  are emailed on a time, room or link change): any outside address there, or the field missing from the read, makes
+   *  the proposal high (re-review of 76c24ac4). */
+  readonly storedRecipients?: readonly string[];
+  /** The proposal is high when the STORED record's field has one of these values (reinstating a cancelled or no-show
+   *  reservation). */
+  readonly highWhenBefore?: Readonly<Record<string, readonly unknown[]>>;
+}
+
+export const moduleSwitchKey = (m: WriteModule) => `mcp.write.${m}`;
+export const HIGH_SWITCH_KEY = 'mcp.write.high';
+export const SWITCH_KEYS: readonly string[] = [...WRITE_MODULES.map(moduleSwitchKey), HIGH_SWITCH_KEY];
+
+const BY_ID = new Map(CATALOG.map(e => [e.id, e]));
+export const catalogEntry = (id: unknown): CatalogEntry | null => (typeof id === 'string' ? BY_ID.get(id) ?? null : null);
+
+/* ---------- addresses ---------- */
+
+/** One path segment: no "/", never "." or "..", at most 120 characters (ids, codes and keys, URL-encoded). */
+const SEG = '(?!\\.{1,2}(?:/|$))[A-Za-z0-9._~%-]{1,120}';
+const compiled = new Map<string, RegExp>();
+export function pathRegex(pattern: string): RegExp {
+  let re = compiled.get(pattern);
+  if (!re) {
+    // The catalog paths hold only letters, digits, "/", "-" and ":name" segments: nothing else to escape.
+    re = new RegExp(`^${pattern.split('/').map(s => (s.startsWith(':') ? SEG : s)).join('/')}$`);
+    compiled.set(pattern, re);
+  }
+  return re;
+}
+const norm = (p: string) => String(p ?? '').split('?')[0].replace(/\/+$/, '');
+export const entryMatches = (e: CatalogEntry, method: string, path: string) => e.method === method.toUpperCase() && pathRegex(e.path).test(norm(path));
+
+export const paramNames = (pattern: string): string[] => pattern.split('/').filter(s => s.startsWith(':')).map(s => s.slice(1));
+
+/** The pattern with its ":name" segments filled (each encoded), or null when one is missing or not a safe segment. */
+export function fillPath(pattern: string, params: Record<string, string>): string | null {
+  let bad = false;
+  const out = pattern.replace(/:(\w+)/g, (_, k: string) => {
+    const v = params[k];
+    if (typeof v !== 'string' || !v || v.length > 100 || v === '.' || v === '..') { bad = true; return ''; }
+    return encodeURIComponent(v);
+  });
+  return bad ? null : out;
+}
+
+/* ---------- bodies, query, tier ---------- */
+
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/** Whether a write's JSON body fits the entry: only its keys ('any': a JSON object; 'list': a JSON array). No body (or
+ *  an empty object) fits every entry. */
+export function bodyAllowed(e: CatalogEntry, body: unknown): boolean {
+  if (body === undefined) return true;
+  if (e.body === 'list') return Array.isArray(body);
+  if (!isObj(body)) return false;
+  if (e.body === 'any') return true;
+  const keys = e.body;
+  return Object.keys(body).every(k => keys.includes(k));
+}
+
+/** Whether a write's query string names only the entry's query keys. */
+export function queryAllowed(e: CatalogEntry, search: string): boolean {
+  const q = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
+  for (const k of q.keys()) if (!(e.query ?? []).includes(k)) return false;
+  return true;
+}
+
+/** The tier of one proposed change: the entry's, raised to high by a key (or value) its highWhen names. */
+export function tierFor(e: CatalogEntry, changes: Record<string, unknown> | unknown[]): Tier {
+  if (e.tier === 'excluded') return 'excluded';
+  // Not on the reviewed allow-list: high, whatever the data file says (a second wall).
+  if (e.tier !== 'normal' || !NORMAL_ALLOW.has(e.id)) return 'high';
+  if (Array.isArray(changes)) return 'high';
+  // The Connect rule: any address outside the company in a recipient field.
+  for (const k of e.recipients ?? []) if (k in changes && outsideAddresses(changes[k]).length) return 'high';
+  if (!e.highWhen) return 'normal';
+  for (const [k, when] of Object.entries(e.highWhen)) {
+    if (!(k in changes)) continue;
+    if (when === 'any' || when.includes(changes[k])) return 'high';
+  }
+  return 'normal';
+}
+
+/** The tier once the record has been read (re-review of 76c24ac4): high when the stored record already notifies anyone
+ *  outside the company (or cannot be checked), or its current state makes the change high. Else the tier from the
+ *  change alone. */
+export function tierWithBefore(e: CatalogEntry, changes: Record<string, unknown> | unknown[], before: Record<string, unknown> | null): Tier {
+  const t = tierFor(e, changes);
+  if (t !== 'normal') return t;
+  if (e.storedRecipients?.length || e.highWhenBefore) {
+    if (!before) return 'high';
+    for (const k of e.storedRecipients ?? []) {
+      if (!(k in before)) { if (k === e.storedRecipients![0]) return 'high'; continue; }
+      if (outsideAddresses(before[k]).length) return 'high';
+    }
+    for (const [k, when] of Object.entries(e.highWhenBefore ?? {})) if (k in before && when.includes(before[k])) return 'high';
+  }
+  return 'normal';
+}
+/** The stored fields a normal proposal must find unchanged at confirm (who it would notify, the state that decided its tier). */
+export const tierWatchKeys = (e: CatalogEntry): string[] => [...(e.storedRecipients ?? []), ...Object.keys(e.highWhenBefore ?? {})];
+
+/** Whether a high-risk proposal of this entry can show what it changes (independent review of 4ec5f9a7): an entry with
+ *  an address :param needs a read of that record (by id, or a list it is found in); one without needs to be a create
+ *  (every field it will have is shown) or to read the whole thing it replaces. Anything else is never offered high. */
+export const hasBeforeRead = (e: CatalogEntry) => (e.path.includes(':') ? !!e.read : !!(e.create || e.read));
+
+/** Whether the fence may admit a permit for this entry: every entry that is not excluded, plus the excluded ones a
+ *  named propose_ tool uses inside its own confirmed step (`internal`). */
+export const fenceAdmits = (e: CatalogEntry) => e.tier !== 'excluded' || (e.internal?.length ?? 0) > 0;
+
+/* ---------- limits ---------- */
+
+/** Confirmed actions per person in any 24 hours: normal (every named action and normal-tier change) and high, counted
+ *  apart. The one daily rule of the connector. */
+export const DAILY_LIMITS = { normal: 30, high: 10 } as const;
+
+export function dailyLimitRefusal(tier: 'normal' | 'high', done: { normal: number; high: number }): string | null {
+  const max = DAILY_LIMITS[tier];
+  if (done[tier] < max) return null;
+  return `Not done: the limit of ${max} ${tier === 'high' ? 'high-risk ' : ''}AI actions in 24 hours is reached. Do it in the ERP instead.`;
+}
+
+/* ---------- the switches, said plainly ---------- */
+
+export function switchRefusal(e: Pick<CatalogEntry, 'module'>, tier: Tier, on: { main: boolean; modules: Record<string, boolean>; high: boolean }): string | null {
+  const off: string[] = [];
+  if (!on.main) off.push('"Allow AI actions"');
+  if (!on.modules[e.module]) off.push(`"${MODULE_LABELS[e.module]}" under AI write actions`);
+  if (tier === 'high' && !on.high) off.push('"High-risk actions (delete, cancel, money, access, sending outside)" under AI write actions');
+  if (!off.length) return null;
+  return `Not available: switched off by your admin. Management can turn on ${off.join(' and ')} on System > AI Connector.`;
+}
+
+/* ---------- values shown in full ---------- */
+
+/** The largest value a proposal shows (security review round 2, item B: every value in full, never cut). A larger one,
+ *  or one that is not text (control characters), is refused with the reason instead. */
+export const MAX_VALUE_CHARS = 4000;
+/** How long a high-risk action waits for its approval in the ERP. */
+export const APPROVAL_TTL_MS = 24 * 3600_000;
+/** Where a high-risk action is approved (the ERP page; its own section of System > AI Connector). */
+export const APPROVAL_PAGE = '/system/ai-connector?approvals=1';
+/** confirm_action's answer for anything sent for approval: where to approve it, never a code or phrase. */
+export const approvalReplyText = (origin: string, expiresAt: string, what = 'this is a high-risk action') => `Nothing was done from the chat: ${what}. It now waits for the person's own approval in the ERP. Ask them to open The Conts ERP > System > AI Connector > "AI actions waiting for your approval" (${origin}${APPROVAL_PAGE}) and click Approve, or Reject. It expires at ${expiresAt} if not approved.`;
+/** A proposal's note when it will need that approval. */
+export const OUTSIDE_APPROVAL_NOTE = 'It goes OUTSIDE the company, so it is never sent from the chat: after the person says yes, confirm_action sends it to them for approval in the ERP (System > AI Connector, "AI actions waiting for your approval"), where they click Approve within 24 hours.';
+
+/** Characters that can make text on an approval card look like something else (independent review of 4ec5f9a7):
+ *  zero-width and direction marks, bidi embeddings, overrides and isolates, line and paragraph separators, the BOM,
+ *  and every C0 / C1 control except tab, newline and carriage return (normalised). The zero-width joiner (U+200D) is
+ *  allowed: it joins emoji and some scripts and cannot reorder text (re-review of 76c24ac4). A value carrying one is refused, never shown. */
+// eslint-disable-next-line no-control-regex
+const UNSAFE_TEXT = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u200B\u200C\u200E\u200F\u202A-\u202E\u2066-\u2069\u2028\u2029\uFEFF]/;
+/** Line breaks as one: \r\n and a lone \r become \n (re-review of 76c24ac4: \r is allowed, normalised). */
+export function normaliseBreaks<T>(v: T): T {
+  if (typeof v === 'string') return v.replace(/\r\n?/g, '\n') as T;
+  if (Array.isArray(v)) return v.map(normaliseBreaks) as T;
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, x]) => [k, normaliseBreaks(x)])) as T;
+  return v;
+}
+export const hasUnsafeText = (t: string) => UNSAFE_TEXT.test(t);
+/** The first unsafe character's code (for the reason), as U+XXXX. */
+const unsafeCode = (t: string) => { const m = UNSAFE_TEXT.exec(t); return m ? `U+${m[0].charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}` : ''; };
+/** Null when a text can be shown as it is; else why not. */
+export function textRefusal(t: string, key: string): string | null {
+  return hasUnsafeText(t) ? `${key} contains a hidden or control character (${unsafeCode(t)}) that could make it look like something else. Write it without one.` : null;
+}
+
+/** Null when no text anywhere in a named action's payload (email, meeting, reply) carries a hidden or control
+ *  character, and the one-line fields (subject, title, addresses) carry no line break either. Else why not. */
+export function payloadTextRefusal(payload: unknown): string | null {
+  const ONE_LINE = new Set(['subject', 'title', 'to', 'cc', 'bcc', 'guestEmails', 'recipients', 'fromAddress', 'mailbox', 'organizer', 'attendees', 'videoUrl', 'roomId']);
+  const walk = (v: unknown, key: string, line: boolean, depth: number): string | null => {
+    if (depth > 20) return `${key} is nested too deeply to show.`;
+    if (typeof v === 'string') {
+      if (hasUnsafeText(v)) return textRefusal(v, key);
+      if (line && /[\r\n\t]/.test(v)) return `${key} must be on one line.`;
+      return null;
+    }
+    if (Array.isArray(v)) { for (let i = 0; i < v.length; i++) { const r = walk(v[i], key, line, depth + 1); if (r) return r; } return null; }
+    if (v && typeof v === 'object') {
+      for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+        if (hasUnsafeText(k)) return textRefusal(k, 'A field name');
+        const r = walk(x, k, line || ONE_LINE.has(k), depth + 1); if (r) return r;
+      }
+    }
+    return null;
+  };
+  return walk(payload, 'The value', false, 0);
+}
+
+/** Null when every value can be shown in full, else why the proposal is refused. Walks nested lists and objects. */
+export function valueRefusal(values: Record<string, unknown> | unknown[] | unknown): string | null {
+  const walk = (v: unknown, key: string, depth: number): string | null => {
+    if (v === null || v === undefined || typeof v === 'number' || typeof v === 'boolean') return null;
+    if (depth > 20) return `${key} is nested too deeply to show. Do it in the ERP.`;
+    if (typeof v === 'string') {
+      if (hasUnsafeText(v)) return textRefusal(v, key);
+    } else if (Array.isArray(v)) {
+      for (let i = 0; i < v.length; i++) { const r = walk(v[i], `${key}[${i}]`, depth + 1); if (r) return r; }
+    } else if (typeof v === 'object') {
+      for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+        if (hasUnsafeText(k)) return textRefusal(k, `A field name in ${key}`);
+        const r = walk(x, `${key}.${k}`, depth + 1); if (r) return r;
+      }
+    }
+    const t = typeof v === 'string' ? v : JSON.stringify(v);
+    if (t.length > MAX_VALUE_CHARS) return `${key} is ${t.length} characters long: over the ${MAX_VALUE_CHARS} a proposal can show in full. Do it in the ERP, or split it into smaller changes.`;
+    return null;
+  };
+  if (Array.isArray(values)) return walk(values, 'The list', 0);
+  if (values && typeof values === 'object') {
+    for (const [k, v] of Object.entries(values as Record<string, unknown>)) {
+      if (hasUnsafeText(k)) return textRefusal(k, 'A field name');
+      const r = walk(v, k, 0); if (r) return r;
+    }
+    return null;
+  }
+  return walk(values, 'The value', 0);
+}
+
+/* ---------- inside or outside the company (the Connect rule) ---------- */
+
+/** The company's own mail domains (The Conts and Dream Crafter; a subdomain counts). ONLY these are inside: the
+ *  sender's own domain is not (independent review of 4ec5f9a7); gmail.com and every other domain are outside. */
+export const COMPANY_DOMAINS = ['theconts.com', 'dreamcrafter.my'] as const;
+const ADDRESS = /[^\s<>"'(),;:\[\]\\]+@[^\s<>"'(),;:\[\]\\]+/g;
+/** Every address in a value: lists, "a@x.com, b@y.com; c@z.com", display names ("Boss <x@gmail.com>",
+ *  "boss@theconts.com" <x@gmail.com>: both found). A part with no address at all is kept as it is (cannot be checked:
+ *  counted as outside). Lower case. */
+export function addressesIn(v: unknown): string[] {
+  const out: string[] = [];
+  const add = (x: unknown) => {
+    if (Array.isArray(x)) { x.forEach(add); return; }
+    if (x === null || x === undefined) return;
+    if (typeof x === 'object') {
+      // An object with no address in it (a guest with no email) cannot be checked: counted as outside.
+      const o = x as Record<string, unknown>;
+      const v = o.email ?? o.address ?? o.to;
+      if ((typeof v === 'string' && v.trim()) || Array.isArray(v)) add(v); else out.push('(no address)');
+      return;
+    }
+    for (const part of String(x).split(/[,;\n]/)) {
+      const p = part.trim();
+      if (!p) continue;
+      const found = p.match(ADDRESS);
+      if (found?.length) out.push(...found.map(a => a.toLowerCase().replace(/\.+$/, '')));
+      else out.push(p.toLowerCase());
+    }
+  };
+  add(v);
+  return [...new Set(out)];
+}
+/** Whether one address is outside the company: anything that is not exactly x@theconts.com / x@dreamcrafter.my or a
+ *  subdomain of them (a look-alike such as theconts.com.evil.example or notheconts.com is outside). */
+export function isOutside(address: string): boolean {
+  const a = address.trim().toLowerCase();
+  const at = a.lastIndexOf('@');
+  if (at <= 0 || a.indexOf('@') !== at) return true;
+  const d = a.slice(at + 1).replace(/\.+$/, '');
+  if (!/^[a-z0-9.-]+$/.test(d)) return true;
+  return !COMPANY_DOMAINS.some(o => d === o || d.endsWith(`.${o}`));
+}
+/** The addresses in these values that are outside the company. */
+export const outsideAddresses = (...values: unknown[]) => addressesIn(values).filter(isOutside);
+
+/* ---------- the normal tier: an explicit, reviewed allow-list ---------- */
+
+/** The ONLY catalog entries that may run on one confirm in the chat (independent review of 4ec5f9a7: the tiering is
+ *  inverted). Each was reviewed: an internal record, no money, pay, payouts, owner statements, prices or rates, no
+ *  access, nothing sent or invited outside (meeting_book / meetings_meetings_update turn high for any outside guest,
+ *  `recipients`). `highWhen` still raises some of them per call. Every other entry is high: never done from the chat.
+ *  src/lib/mcpCatalog.test.mjs keeps the catalog data in step with this list. */
+export const NORMAL_ALLOW: ReadonlySet<string> = new Set([
+  // cleaning
+  // (re-review of 76c24ac4: creating a job, assigning cleaners and planning feed cleaner pay: high or excluded)
+  'housekeeping_guest_left', 'cleaning_job_update', 'housekeeping_tasks_checklist_create', 'housekeeping_tasks_start',
+  // messages and reviews: read flags and drafts only (nothing sent)
+  'messages_threads_update', 'messages_threads_draft', 'reviews_draft',
+  // maintenance
+  'maintenance_issues_create', 'maintenance_job_update', 'maintenance_issues_kind_set', 'maintenance_issues_need_outsource',
+  'maintenance_issues_pass_key_done', 'maintenance_issues_start', 'maintenance_issues_support', 'maintenance_issues_windows_create',
+  // meetings (inside the company; an outside guest makes it high)
+  'meetings_meet_link', 'meeting_book', 'meetings_meetings_update', 'meetings_meetings_end', 'meetings_meetings_start',
+  'meetings_notifications_read', 'meetings_rooms', 'meetings_rooms_update',
+  // reservations
+  'reservation_status', 'reservation_details',
+  // supply chain reference data
+  'categories_create', 'categories_update', 'product_models_create', 'product_models_update', 'residence_rules_create', 'residence_rules_update',
+  'unit_bed_sizes_create', 'unit_bed_sizes_update', 'unit_layout_types_create', 'unit_layout_types_update', 'vehicles_create', 'vehicles_update',
+  'fleet_health_create', 'fleet_health_update', 'rate_cards_compute',
+  // system: the person's own screen
+  'it_support_tickets_confirm', 'notifications_update', 'table_layouts_create', 'table_layouts_update', 'table_layouts_columns_set',
+  // units
+  'inventory_update', 'units_readiness_update', 'properties_channels_lookup', 'units_channels_lookup',
+]);

@@ -123,6 +123,37 @@ export function analyseBody(path: string, status: number, isError: boolean, body
 }
 
 /** A friendly app name for the admin page, from the name the AI app registered with. */
+/** The AI apps whose return addresses the connector accepts (security review, 14 Dec 2026), by host: what each real
+ *  client registers. Claude (claude.ai and Claude Desktop): https://claude.ai/api/mcp/auth_callback, and the same path on
+ *  claude.com; ChatGPT: https://chatgpt.com/connector_platform_oauth_redirect. https only, the bare host, no port. */
+export const REDIRECT_HOSTS: Record<string, string> = { 'claude.ai': 'Claude', 'claude.com': 'Claude', 'chatgpt.com': 'ChatGPT' };
+
+/** The app a return address belongs to: 'Claude' or 'ChatGPT', or null for any other. This, never the name an app
+ *  registered with, is what the consent screen names. */
+export function appForRedirect(u: string): string | null {
+  try {
+    const url = new URL(u);
+    if (url.protocol !== 'https:' || url.port || url.username || url.password || url.hash) return null;
+    return REDIRECT_HOSTS[url.hostname.toLowerCase()] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** The app's name for the ERP's own screens (independent review of 4ec5f9a7, item 8): from the return address the
+ *  sign-in actually used (`used`, kept on the token since 0475), else from the address(es) it registered when they all
+ *  name one app; never the name it gave itself. Special clients of the ERP's own (the morning brief) are named here. */
+export function appNameFor(used: string | null | undefined, registered: readonly string[], clientId = ''): string {
+  if (clientId === 'mcpc_morning_brief') return 'Morning brief (the ERP itself)';
+  const name = (u: string) => appForRedirect(u) ?? (isLoopbackRedirect(u) ? LOCAL_APP_LABEL : null);
+  if (used) return name(used) ?? 'An unknown app (unverified)';
+  const names = new Set(registered.map(u => name(u) ?? 'An unknown app (unverified)'));
+  return names.size === 1 ? [...names][0] : 'An unknown app (unverified)';
+}
+/** registered redirect_uris as stored (a JSON list). */
+export const redirectList = (raw: string | null | undefined): string[] => { try { const v = JSON.parse(raw ?? ''); return Array.isArray(v) ? v.map(String) : []; } catch { return []; } };
+
+/** The name an app gave itself, kept only as an unverified label (anyone can register under any name). */
 export function appLabel(clientName: string): string {
   const n = (clientName || '').toLowerCase();
   if (n.includes('claude')) return 'Claude';
@@ -131,16 +162,40 @@ export function appLabel(clientName: string): string {
   return clientName || 'AI app';
 }
 
-/** A redirect URI an AI app may register: https anywhere, plain http only for this computer (loopback). */
-export function validRedirectUri(u: string): boolean {
+/** What the consent screen calls an app that returns to this computer (never the name it gave itself). */
+export const LOCAL_APP_LABEL = 'Local app on your computer (e.g. Claude Code), unverified';
+
+/** A loopback return address for an app on the person's own computer (RFC 8252 section 7.3; owner decision,
+ *  14 Dec 2026): exactly http, host exactly "localhost" or "127.0.0.1", any port or none, any path. No other name,
+ *  no [::1], no other 127.x, no userinfo, no fragment. Checked on the raw text, so a URL parser's normalising
+ *  (http://127.1, http://LOCALHOST., backslashes) cannot widen it. */
+const LOOPBACK = /^http:\/\/(localhost|127\.0\.0\.1)(?::(\d{1,5}))?(?:[/?][^#\s\\]*)?$/;
+export function isLoopbackRedirect(u: string): boolean {
+  const m = LOOPBACK.exec(u);
+  if (!m || (m[2] !== undefined && Number(m[2]) > 65535)) return false;
   try {
     const url = new URL(u);
-    if (url.hash) return false;
-    if (url.protocol === 'https:') return true;
-    return url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+    return url.protocol === 'http:' && url.hostname === m[1] && !url.username && !url.password && !url.hash;
   } catch {
     return false;
   }
+}
+
+/** A redirect URI an AI app may register: https on claude.ai, claude.com or chatgpt.com (REDIRECT_HOSTS), or a
+ *  loopback address on the person's own computer (isLoopbackRedirect). Nothing else. */
+export function validRedirectUri(u: string): boolean {
+  return appForRedirect(u) !== null || isLoopbackRedirect(u);
+}
+
+/** /register throttles: per address (hashed) and for everyone, per hour. */
+export const REGISTER_PER_IP_PER_HOUR = 10;
+export const REGISTER_PER_HOUR = 200;
+/** Null when a registration may go ahead, else the refusal. Unknown counts refuse (fail closed). */
+export function registerVerdict(c: { ip: number; all: number } | null): string | null {
+  if (!c) return 'Registration is not available just now. Try again later.';
+  if (c.ip >= REGISTER_PER_IP_PER_HOUR) return `Too many registrations from this address: at most ${REGISTER_PER_IP_PER_HOUR} an hour.`;
+  if (c.all >= REGISTER_PER_HOUR) return 'Too many registrations right now. Try again later.';
+  return null;
 }
 
 /** PKCE S256 (RFC 7636): BASE64URL(SHA-256(verifier)). */

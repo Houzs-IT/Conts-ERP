@@ -6,7 +6,8 @@
 //   2. Products → Maintenance → Fabrics sub-tab
 //
 // Columns: Fabric Code · Description · Supplier Code (editable) · Sofa Tier
-// (cycle PRICE_1/2/3 on click) · Bedframe Tier (cycle on click).
+// (cycle PRICE_1/2/3 on click) · Bedframe Tier (cycle on click) · Curtain Tier
+// (cycle on click).
 //
 // DataGrid conversion (owner request 2026-06-12): the plain <table> is now
 // the shared DataGrid (sort / per-column filter / column show-hide /
@@ -54,7 +55,7 @@ const TierCell = ({ row, field, tier }: {
   const updateTier = useUpdateFabricTier();
   const askConfirm = useConfirm();
   const next = TIER_NEXT[tier ?? 'PRICE_2'];
-  const label = field === 'sofaPriceTier' ? 'Sofa' : 'Bedframe';
+  const label = field === 'sofaPriceTier' ? 'Sofa' : field === 'curtainPriceTier' ? 'Curtain' : 'Bedframe';
   return (
     <button
       type="button"
@@ -64,7 +65,7 @@ const TierCell = ({ row, field, tier }: {
       onClick={async () => {
         if (await askConfirm({
           title: 'Change tier?',
-          body: `Set this fabric's ${label} tier to ${tierShort(next)}? This changes its price.`,
+          body: `Set this fabric's ${label} tier to ${tierShort(next)}?${field === 'curtainPriceTier' ? '' : ' This changes its price.'}`,
           confirmLabel: 'Change',
         })) {
           updateTier.mutate({ id: row.id, field, tier: next });
@@ -142,6 +143,7 @@ const DeleteCell = ({ row }: { row: FabricTrackingRow }) => {
    cell components, so the array is stable and the DataGrid memo hits. */
 const sofaTier = (r: FabricTrackingRow): FabricTier | null => r.sofa_price_tier ?? r.price_tier;
 const bedTier = (r: FabricTrackingRow): FabricTier | null => r.bedframe_price_tier ?? r.price_tier;
+const curtainTier = (fabric: FabricTrackingRow): FabricTier | null => fabric.curtain_price_tier;
 
 const FABRIC_COLUMNS: GridColumn<FabricTrackingRow>[] = [
   {
@@ -205,6 +207,15 @@ const FABRIC_COLUMNS: GridColumn<FabricTrackingRow>[] = [
     searchValue: (r) => tierShort(bedTier(r)),
     filterValue: (r) => tierShort(bedTier(r)),
     sortFn: (a, b) => tierShort(bedTier(a)).localeCompare(tierShort(bedTier(b))),
+  },
+  {
+    key: 'curtainTier',
+    label: 'Curtain Tier',
+    width: 110,
+    accessor: (fabric) => <TierCell row={fabric} field="curtainPriceTier" tier={curtainTier(fabric)} />,
+    searchValue: (fabric) => tierShort(curtainTier(fabric)),
+    filterValue: (fabric) => tierShort(curtainTier(fabric)),
+    sortFn: (left, right) => tierShort(curtainTier(left)).localeCompare(tierShort(curtainTier(right))),
   },
   {
     key: 'active',

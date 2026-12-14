@@ -36,6 +36,7 @@ export const CSV_COLUMNS: CsvColumn[] = [
   { csv: 'supplier',                field: 'supplier',                apiKey: 'supplier',             kind: 'text' },
   { csv: 'sofa_price_tier',         field: 'sofa_price_tier',         apiKey: 'sofaPriceTier',        kind: 'text' },
   { csv: 'bedframe_price_tier',     field: 'bedframe_price_tier',     apiKey: 'bedframePriceTier',    kind: 'text' },
+  { csv: 'curtain_price_tier',      field: 'curtain_price_tier',      apiKey: 'curtainPriceTier',     kind: 'text' },
   { csv: 'price_sen',             field: 'price_sen',             apiKey: 'priceSen',           kind: 'int' },
   { csv: 'soh_sen',               field: 'soh_sen',               apiKey: 'sohSen',             kind: 'int' },
   { csv: 'po_outstanding_sen',    field: 'po_outstanding_sen',    apiKey: 'poOutstandingSen',   kind: 'int' },

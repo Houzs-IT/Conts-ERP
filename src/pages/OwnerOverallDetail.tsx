@@ -8,6 +8,7 @@ import { Button } from '../components/Button';
 import Icon from '../components/Icon';
 import { overallTotals, occupancyLabel, reportWords, stayCalc, movedText, movedCalc, GROUP_NAME, OWNER_BASE_NAME, type OverallFigures, type ReportGroup, type ReportItem, type ReportItems } from '../lib/ownerOverall';
 import type { Stage } from '../lib/lockStages';
+import { listingsNote } from '../lib/listingFold';
 import { StayMoveDialog } from './StayMoveDialog';
 
 /** The overall owner report's unit drawer: L1 breakdown, L2 full detail. Every figure comes from
@@ -22,6 +23,9 @@ export interface ReportRow extends OverallFigures {
   /** The categories that list the unit, who locked each and when, its Airbnb reservations still to confirm (Revenue
    *  waits for them) and what is in each amount (Unit report locks). */
   steps?: Stage[]; locks?: Partial<Record<Stage, { by: string; at: string }>>; toConfirm?: number; hints?: Partial<Record<Stage, string>>;
+  /** One unit under two listings shown as one row (src/lib/listingFold.ts): every listing's unit and code, main first.
+   *  A lock on the row locks them all. Absent on a row of one listing. */
+  unitIds?: string[]; listings?: string[];
 }
 
 export const LEVELS: { key: `${Level}`; label: string }[] = [
@@ -159,7 +163,7 @@ export function OwnerOverallDetail({ row, all, level, onLevel, onClose, onStep, 
   const biggest = Math.max(1, ...deductionItems.map(d => d.value));
   const income = it?.income ?? [];
   // The split bar: what the deductions took, what the owner is owed, and what is left (nothing when losing).
-  const scale = Math.max(r.revenue, r.deductions + r.ownerBase, 1);
+  const scale = Math.max(r.revenue, r.deductions + r.ownerBase + r.topUp, 1);
   const width = (v: number) => `${(Math.max(v, 0) / scale) * 100}%`;
 
   const peers = all.filter(x => x.group === r.group);
@@ -178,6 +182,7 @@ export function OwnerOverallDetail({ row, all, level, onLevel, onClose, onStep, 
             <div className="text-caption font-semibold uppercase tracking-[0.09em] text-muted-ink">{GROUP_NAME[r.group]}{r.contractCode && ` · ${r.contractCode}`}</div>
             <h2 id="owner-overall-unit" className="text-title font-semibold truncate">{r.code}</h2>
             <div className="text-meta text-muted-ink truncate">{buildingName(r.building)} · {personName(r.ownerName)}</div>
+            {listingsNote(r) && <div className="text-meta text-muted-ink truncate" title={r.listings!.join(', ')}>One unit, {listingsNote(r)}: {r.listings!.join(', ')}</div>}
             <div className="mt-1.5"><StatusBadge size="sm" tone={st.tone} label={st.label} /></div>
           </div>
           <CloseButton onClick={onClose} />
@@ -200,15 +205,16 @@ export function OwnerOverallDetail({ row, all, level, onLevel, onClose, onStep, 
             </div>
           </div>
           <div className="mt-3 flex h-2.5 w-full overflow-hidden rounded-full bg-muted" role="img"
-            aria-label={`Revenue ${money(r.revenue)}: deductions ${money(r.deductions)}, owner base ${money(r.ownerBase)}, kept ${money(Math.max(r.gainLoss - r.late, 0))}`}>
+            aria-label={`Revenue ${money(r.revenue)}: deductions ${money(r.deductions)}, owner base ${money(r.ownerBase)}${r.topUp ? `, top-up ${money(r.topUp)}` : ''}, kept ${money(Math.max(r.gainLoss - r.late, 0))}`}>
             <span className="h-full bg-warning-line" style={{ width: width(r.deductions) }} />
-            <span className="h-full bg-info-line" style={{ width: width(r.ownerBase) }} />
+            {/* A yearly-GRR top-up is the owner's too: drawn with the owner base, so the parts still make up the revenue. */}
+            <span className="h-full bg-info-line" style={{ width: width(r.ownerBase + r.topUp) }} />
             {/* The month's own split of its revenue: a late change from an earlier month is listed below, not drawn here. */}
             <span className="h-full bg-success-line" style={{ width: width(r.gainLoss - r.late) }} />
           </div>
           <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-meta text-muted-ink">
             <span className="inline-flex items-center gap-1"><i className="h-2 w-2 rounded-[2px] bg-warning-line" />Deductions</span>
-            <span className="inline-flex items-center gap-1"><i className="h-2 w-2 rounded-[2px] bg-info-line" />Owner base</span>
+            <span className="inline-flex items-center gap-1"><i className="h-2 w-2 rounded-[2px] bg-info-line" />{r.topUp ? 'Owner base + top-up' : 'Owner base'}</span>
             <span className="inline-flex items-center gap-1"><i className="h-2 w-2 rounded-[2px] bg-success-line" />Kept</span>
             {r.gainLoss < 0 && <span className="text-danger">Short by {money(-r.gainLoss)}</span>}
           </div>
@@ -261,6 +267,8 @@ export function OwnerOverallDetail({ row, all, level, onLevel, onClose, onStep, 
           <Line label="Owner %" value={lt ? '—' : `${r.ownerPct}%`} note={lt ? `not used on ${GROUP_NAME[r.group].toLowerCase()}` : 'of GP'} tone={lt ? 'text-faint' : undefined} />
           <Line label={OWNER_BASE_NAME[r.group]} value={r.ltGrr ? money(r.ltGrr) : '—'} tone={r.ltGrr ? undefined : 'text-faint'} />
           <Line label="O1" value={r.o1 ? money(r.o1) : '—'} note={lt ? undefined : 'GP × owner %'} tone={r.o1 ? undefined : 'text-faint'} />
+          {(r.topUp !== 0 || r.grrTracker) && <Line label="Yearly GRR top-up" value={r.topUp ? money(r.topUp) : '—'} tone={r.topUp ? undefined : 'text-faint'}
+            note={r.grrTracker ? `earned ${money(r.grrTracker.earned)} − received before ${money(r.grrTracker.before)} − O1` : undefined} />}
           <div className="py-1.5">
             <OpenHead label="O2" note="adjustments" count={countOf(it?.o2 ?? [], 'item')} value={r.o2 ? money(r.o2) : '—'}
               tone={r.o2 < 0 ? 'text-danger' : r.o2 ? undefined : 'text-faint'} open={open.has('o2')} onToggle={it?.o2.length ? toggle('o2') : undefined} />
@@ -279,12 +287,13 @@ export function OwnerOverallDetail({ row, all, level, onLevel, onClose, onStep, 
               ['=', w.net, money(r.gp), true],
               ...(lt ? [] : [['×', `Owner share ${r.ownerPct}% gives O1`, money(r.o1)] as LedgerRow]),
               ['−', lt ? `Owner base = ${OWNER_BASE_NAME[r.group].toLowerCase()}` : r.o1 >= r.ltGrr ? `Owner base = O1 (GRR is ${money(r.ltGrr)})` : `Owner base = GRR (O1 is ${money(r.o1)})`, money(r.ownerBase)],
+              ...(r.topUp ? [['−', 'GRR top-up (yearly guarantee tracker)', money(r.topUp)] as LedgerRow] : []),
               ...(r.late ? [['+', 'Late changes from locked months', signed(r.late)] as LedgerRow] : []),
               ['=', w.result, signed(r.gainLoss), true],
               ...(r.agent ? [['−', `Agent: GP × ${r.agentPct ?? 0}%`, money(r.agent)] as LedgerRow, ['=', w.company, signed(r.company), true] as LedgerRow] : []),
             ]} />
             <p className="mt-3 rounded-control px-3 py-2 text-meta text-muted-ink [border:1px_dashed_var(--color-line)]">
-              Owner payout = owner base {money(r.ownerBase)} {r.o2 < 0 ? '−' : '+'} O2 {money(Math.abs(r.o2))} = <span className="font-semibold text-ink">{money(r.payout)}</span>.
+              Owner payout = owner base {money(r.ownerBase)}{r.topUp ? ` + top-up ${money(r.topUp)}` : ''} {r.o2 < 0 ? '−' : '+'} O2 {money(Math.abs(r.o2))} = <span className="font-semibold text-ink">{money(r.payout)}</span>.
               O2 is passed to the owner and does not change {w.result.toLowerCase()}.
             </p>
           </Section>

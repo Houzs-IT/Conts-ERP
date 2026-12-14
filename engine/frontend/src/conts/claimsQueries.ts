@@ -48,7 +48,9 @@ export type PaymentRequest = {
    *  bill); a balance's deposit, a deposit's balance requests; what was first asked, once the bill changed it. */
   /** Made from utility bills (Utility bills): paid by voucher against the accrual, never through an AP invoice. */
   fromBills?: boolean;
-  apInvoice?: { id: string; invoiceNumber: string; status: string; provisional: boolean; totalSen: number; paidSen: number } | null;
+  apInvoice?: { id: string; invoiceNumber: string; status: string; provisional: boolean; totalSen: number; paidSen: number;
+    /** The unposted vouchers paying the bill (an AP Payment names no request; finance, 10 Dec 2026). */
+    draftVouchers?: { id: string; pvNumber: string }[] } | null;
   parentRequestNo?: string | null;
   balanceRequests?: { id: string; requestNo: string; status: string }[];
   askedLines?: unknown[] | null; askedAmountSen?: number | null;

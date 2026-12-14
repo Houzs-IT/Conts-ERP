@@ -241,6 +241,7 @@ export default function Sidebar({ path, navigate, open, onToggle }: Props) {
     if (k === 'approvals') return `${n} waiting for approval`;
     if (k === 'paymentRequests') return `${n} waiting for payment`;
     if (k === 'meetings') return `${n} new meeting updates`;
+    if (k === 'aiApprovals') return `${n} AI action${n === 1 ? '' : 's'} waiting for your approval`;
     return `${n} new`;
   };
 

@@ -164,4 +164,36 @@ describe("reply guard", () => {
     const r = (await (await call(azzaT, "/api/mail-center/waiting-count")).json()) as { count: number };
     expect(r.count).toBe(2);
   });
+
+  test("strictAfter: ANY newer message stops the reply (inbound, outbound, my own), and force does not override it", async () => {
+    const zz = await user("ZZTEST Strict");
+    const zzT = await session(zz);
+    const reply = (extra: Record<string, unknown>) => call(zzT, "/api/mail-center/threads/rg-t1/reply", "POST", { text: "ZZTEST", strictAfter: true, ...extra });
+    await message("rg-s1", "inbound", 30, null, null);
+    await message("rg-s2", "inbound", 5, null, null);
+    const inbound = await reply({ afterMessageId: "rg-s1" });
+    expect(inbound.status).toBe(409);
+    expect(await inbound.json()).toMatchObject({ code: "newer_message" });
+    await message("rg-s3", "outbound", 1, zz, "ZZTEST Strict");
+    // My own newer reply stops a strict reply too (without strictAfter it would not).
+    expect((await reply({ afterMessageId: "rg-s2" })).status).toBe(409);
+    expect((await reply({ afterMessageId: "rg-s2", force: true })).status).toBe(409);
+    outbound.replyOnce("https://api.resend.com/emails", "POST", 200, { id: "rg-strict-ok" });
+    expect((await reply({ afterMessageId: "rg-s3" })).status).toBe(200);
+  });
+
+  test("strictAfter: a missing or unknown afterMessageId is refused; without strictAfter nothing changes", async () => {
+    const zz = await user("ZZTEST Strict");
+    const zzT = await session(zz);
+    await message("rg-s1", "inbound", 30, null, null);
+    const missing = await call(zzT, "/api/mail-center/threads/rg-t1/reply", "POST", { text: "ZZTEST", strictAfter: true });
+    expect(missing.status).toBe(409);
+    expect(await missing.json()).toMatchObject({ code: "after_message_required" });
+    const unknown = await call(zzT, "/api/mail-center/threads/rg-t1/reply", "POST", { text: "ZZTEST", strictAfter: true, afterMessageId: "rg-nope" });
+    expect(unknown.status).toBe(409);
+    expect(await unknown.json()).toMatchObject({ code: "after_message_unknown" });
+    await message("rg-s2", "inbound", 5, null, null);
+    outbound.replyOnce("https://api.resend.com/emails", "POST", 200, { id: "rg-loose" });
+    expect((await call(zzT, "/api/mail-center/threads/rg-t1/reply", "POST", { text: "ZZTEST", afterMessageId: "rg-s1" })).status).toBe(200);
+  });
 });

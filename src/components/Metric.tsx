@@ -53,11 +53,11 @@ export function StatTile({ label, value, hint, hintTone, tone, loading, hero, on
       <Eyebrow className={hero ? 'text-gold' : undefined}>{label}</Eyebrow>
       {loading || value === undefined
         // The block is the figure's own height (leading-none at the same clamp), so the tile does not grow when it lands.
-        ? <div className={cx('skeleton w-3/4 h-[clamp(18px,11cqi,24px)]', hero && 'skeleton-on-dark')} />
+        ? <div className={cx('skeleton w-3/4 h-[clamp(16px,11cqi,24px)]', hero && 'skeleton-on-dark')} />
         : <Figure value={value} className={cx(
             'leading-[1.15] font-bold tracking-[-0.01em]',
             // Sized to the tile, so five across on a laptop never clips "RM 121,900.00".
-            'text-[clamp(18px,11cqi,24px)]',
+            'text-[clamp(16px,11cqi,24px)]',
             hero ? '' : tone && tone !== 'neutral' ? TONE[tone].text : 'text-ink',
           )} />}
       {hint && <div className={cx('text-meta', hero ? 'text-on-dark' : hintTone ? TONE[hintTone].text : 'text-ink-2')}>{hint}</div>}

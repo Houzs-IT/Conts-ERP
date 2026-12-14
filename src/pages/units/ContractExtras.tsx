@@ -6,8 +6,9 @@ import Icon from '../../components/Icon';
 import { useToast } from '../../components/Toast';
 import { useApi } from '../../lib/useApi';
 import { api, ApiFailure, errorMessage } from '../../lib/api';
-import { date } from '../../lib/format';
-import { CentreModal } from './shared';
+import { date, monthLabel } from '../../lib/format';
+import { finalFrom, monthBefore } from '../../lib/contractFrom';
+import { CentreModal, Labeled, Select } from './shared';
 
 /** Staff sheet UNIT (17 Oct 2026): extending a contract needs the new signed agreement or memo; the agreement itself
  *  is generated from the company's template (Settings > Agreement template). */
@@ -67,6 +68,37 @@ export function ExtendContractModal({ unitId, unitLabel, current, onClose, onSav
         <DateField label="New period ends" value={endsOn} min={startsOn || undefined} onChange={setEndsOn} error={fields.endsOn ?? local.endsOn} />
       </div>
       <DateField label="Renews on" value={renewsOn} min={startsOn || undefined} onChange={setRenewsOn} error={fields.renewsOn} help="Optional." />
+    </CentreModal>
+  );
+}
+
+/** "From which month?": asked when Save contract changes what the statements are worked out on (chew, 11 Dec 2026: a
+ *  change of terms needs the date it takes effect). The months before the one picked keep the current terms; the
+ *  contract's first month changes every month. Offered first: the month after the owner's last final statement. */
+export function TermsFromModal({ unitLabel, termsLabel, months, initial, finalMonths, endsOn, busy, error, onClose, onSave }: {
+  unitLabel: string; termsLabel: string; months: string[]; initial: string; finalMonths: string[]; endsOn: string | null;
+  busy: boolean; error?: string; onClose: () => void; onSave: (from: string) => void;
+}) {
+  const [from, setFrom] = useState(initial);
+  const reached = finalFrom(finalMonths, from), one = reached.length === 1;
+  const long = (m: string) => monthLabel(m, { long: true });
+  return (
+    <CentreModal title="From which month?" sub={`${unitLabel}. The new terms apply from the 1st of the month you pick.`} onClose={onClose}
+      footer={<><Button size="sm" variant="secondary" onClick={onClose}>Cancel</Button>
+        <Button size="sm" variant="primary" loading={busy} onClick={() => onSave(from)}>Save contract</Button></>}>
+      <Labeled label="New terms apply from" help={endsOn ? `The contract ends on ${date(endsOn)}.` : undefined}>
+        <Select label="New terms apply from" value={from} onChange={setFrom}
+          options={months.map(m => ({ value: m, label: m === months[0] ? `${long(m)} (from the contract start)` : long(m) }))} />
+      </Labeled>
+      {error && <span className="text-meta text-critical">{error}</span>}
+      <p className="m-0 text-copy">{from === months[0]
+        ? 'Every month of this contract changes to the new terms.'
+        : `${long(monthBefore(from))} and earlier keep the current terms (${termsLabel}), in the Unit report and on statements. The new terms apply from ${date(`${from}-01`)}.`}</p>
+      {reached.length > 0 && (
+        <div className="py-[10px] px-[14px] rounded-control bg-warning-bg text-warning text-copy">
+          {reached.map(long).join(', ')} {one ? 'is' : 'are'} final. {one ? 'Its statement keeps the figures it was' : 'Their statements keep the figures they were'} made with; the Unit report will show the new terms.
+        </div>
+      )}
     </CentreModal>
   );
 }

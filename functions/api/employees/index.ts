@@ -1,7 +1,7 @@
 import { can, mayWork } from '../../_lib/access';
 import { type Env, one, run, json, fail, audit, nowIso, mytToday } from '../../_lib/db';
 import { requireSession, isFieldRole, type Session } from '../../_lib/auth';
-import { hasEmployees, listEmployees, findEmployee, hasRenovationDepartment, hasRenovatorBrand, isActiveRenovationBrand, saveRenovationPerson, moveIntoRenovation, isInRenovation } from '../../_lib/hr';
+import { hasEmployees, listEmployees, findEmployee, hasRenovationDepartment, hasRenovatorBrand, isActiveRenovationBrand, saveRenovationPerson, moveIntoRenovation, isInRenovation, deleteEmployee, type DeleteRefusal } from '../../_lib/hr';
 import { employeeInput, renovationPersonInput, type Employee, type EmployeeInput, type RenovationPersonInput } from '../../_lib/hrFields';
 import { hasPayroll } from '../../_lib/payroll';
 import { followLeaderTick } from '../../_lib/fieldAccess';
@@ -96,6 +96,34 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env }) => {
     entityTable: 'employees', entityId: id, before: before.id ? forAudit(before) : undefined, after: after ? forAudit(after) : undefined,
   });
   return json({ data: after });
+};
+
+const DELETE_REFUSAL: Record<DeleteRefusal, string> = {
+  signed_in: 'They have signed in to the app, so their record stays. Set them to Resigned or switch them off instead.',
+  has_jobs: 'They already have jobs on record, so their record stays. Set them to Resigned or switch them off instead.',
+  has_history: 'They already have attendance, pay or other records, so their record stays. Set them to Resigned or switch them off instead.',
+};
+
+export const onRequestDelete: PagesFunction<Env> = async ({ request, env }) => {
+  const { session, response } = await requireSession(request, env);
+  if (!session) return response!;
+  if (!mayWork(session, MANAGE)) return fail('FORBIDDEN', 'Your access does not include changing employee records.', 403);
+  if (!(await hasEmployees(env))) return fail('NOT_MIGRATED', NOT_MIGRATED, 503);
+
+  const body = await request.json<Record<string, unknown>>().catch(() => null);
+  const person = await findEmployee(env, {
+    cleanerId: typeof body?.cleanerId === 'string' ? body.cleanerId : null,
+    technicianId: typeof body?.technicianId === 'string' ? body.technicianId : null,
+    renovatorId: typeof body?.renovatorId === 'string' ? body.renovatorId : null,
+  });
+  if (!person) return fail('NOT_FOUND', 'That person is no longer on the list.', 404);
+  const refusal = await deleteEmployee(env, person);
+  if (refusal) return fail('CONFLICT', DELETE_REFUSAL[refusal], 409);
+  await audit(env, {
+    actorId: session.userId, actorLabel: session.fullName, action: 'hr.employee_delete', entityTable: 'employees',
+    entityId: person.id ?? person.renovatorId ?? person.cleanerId ?? person.technicianId ?? '', before: forAudit(person),
+  });
+  return json({ ok: true });
 };
 
 const isRenovationSave = (body: Record<string, unknown> | null): boolean =>

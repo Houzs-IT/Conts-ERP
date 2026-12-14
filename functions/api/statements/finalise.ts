@@ -36,10 +36,23 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       AND EXISTS (SELECT 1 FROM statement_lines l WHERE l.statement_id = s.id AND (
         (l.adjustment_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM owner_adjustments a WHERE a.id = l.adjustment_id AND a.statement_id = s.id AND a.amount = l.amount))
         OR (l.adjustment_id IS NULL AND l.category IN ('owner_credit', 'owner_charge'))))`, JSON.stringify(b.statementIds))).map(r => r.id));
+  // A contract of one of the owner's units made or changed since the draft (a new share %, minimum or misc on the
+  // Contract tab or the Contracts page, a renewal, an extension): the draft prints the old terms while the Unit report
+  // reads the contract as it is now (Trion KL A-11-06, 10 Dec 2026: 30% on the draft, 25% on the contract). A unit's
+  // contracts are the one it is on and the earlier ones of the unit, whoever's name a record carries. owner_contracts
+  // has no updated_at: an edit is in the history, and a record made after the draft is new by its created_at.
+  const contractChanged = new Set((await all<{ id: string }>(env, `
+    SELECT s.id FROM owner_statements s WHERE s.id IN (SELECT jsonb_array_elements_text(?::text::jsonb)) AND s.state = 'provisional'
+      AND EXISTS (SELECT 1 FROM owner_contracts c
+        WHERE (c.id IN (SELECT u.contract_id FROM units u WHERE u.owner_id = s.owner_id) OR c.unit_id IN (SELECT u.id FROM units u WHERE u.owner_id = s.owner_id))
+          AND (c.created_at::timestamptz > s.generated_at::timestamptz
+            OR EXISTS (SELECT 1 FROM audit_log a WHERE a.entity_table = 'owner_contracts' AND a.entity_id = c.id
+                 AND a.occurred_at::timestamptz > s.generated_at::timestamptz)))`, JSON.stringify(b.statementIds))).map(r => r.id));
+  const upToDate = (r: { id: string; state: string }) => r.state === 'provisional' && !stale.has(r.id) && !adjusted.has(r.id) && !contractChanged.has(r.id);
   // A step still open for one of the owner's units (a month from October 2026; earlier months are imported and paid).
   const waiting = new Map<string, string>();
   const ready = new Map<string, FinalUnit[]>(); // statement id → the owner's units on the month's steps
-  const drafts = rows.filter(r => r.state === 'provisional' && !stale.has(r.id) && !adjusted.has(r.id) && r.period_start.slice(0, 7) >= LOCK_FROM);
+  const drafts = rows.filter(r => upToDate(r) && r.period_start.slice(0, 7) >= LOCK_FROM);
   for (const month of [...new Set(drafts.map(r => r.period_start.slice(0, 7)))]) {
     const byOwner = await finalReadiness(env, month);
     for (const s of drafts.filter(r => r.period_start.startsWith(month))) {
@@ -58,7 +71,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
              WHERE u.owner_id = s.owner_id AND l.month = substr(s.period_start, 1, 7) AND l.locked_at::timestamptz > s.generated_at::timestamptz)
         OR EXISTS (SELECT 1 FROM audit_log a WHERE a.entity_table = 'owner_statements' AND a.entity_id = s.id AND a.action = 'statement.unlock_final'
              AND a.occurred_at::timestamptz > s.generated_at::timestamptz))`, JSON.stringify(lockedDrafts.map(r => r.id)))).map(r => r.id) : []);
-  const candidates = rows.filter(r => r.state === 'provisional' && !stale.has(r.id) && !adjusted.has(r.id) && !waiting.has(r.id) && !staleDraft.has(r.id));
+  const candidates = rows.filter(r => upToDate(r) && !waiting.has(r.id) && !staleDraft.has(r.id));
 
   // Made final under the late update's lock, which Unlock a step takes too: a step unlocked while the readiness above was
   // worked out is seen here, and refuses its statement, instead of leaving a final month with a step open (review I3).
@@ -91,6 +104,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const failed = b.statementIds.filter(id => !done.includes(id)).map(id => ({ id, reason: stale.has(id)
     ? 'A bill was added after this draft was made. Generate the statement again, then mark it final.'
     : adjusted.has(id) ? 'An owner adjustment changed after this draft was made. Generate the statement again, then mark it final.'
+    : contractChanged.has(id) ? 'The contract changed after this draft was made. Generate the statement again, then mark it final.'
     : waiting.get(id) ?? (staleDraft.has(id) ? 'A step was locked, or the statement unlocked, after this draft was made. Generate the statement again, then mark it final.'
     : rows.find(r => r.id === id) ? 'Only a draft statement can be marked final.' : 'That statement no longer exists.') }));
   return json({ finalised: done.length, failed });
