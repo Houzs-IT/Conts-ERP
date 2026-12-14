@@ -122,7 +122,10 @@ test('paths, tiers and bodies', () => {
   const rs = C.catalogEntry('reservation_status');
   assert.equal(C.entryMatches(rs, 'patch', '/api/reservations/ZZTEST-R1'), true);
   for (const p of ['/api/reservations/../users', '/api/reservations/a/b', '/api/reservations/', '/api/reservations/..']) assert.equal(C.entryMatches(rs, 'PATCH', p), false, p);
-  assert.equal(C.fillPath(rs.path, { id: 'a/b' }), '/api/reservations/a%2Fb');
+  // Security review (14 Dec 2026): a :param value is one plain segment, never encoded: no ".", "/", "%" or "?".
+  for (const id of ['a/b', '.', '..', 'a.b', '%2e%2e', 'a%2Fb', 'x?y=1', 'x#y', 'a b', '', 'x'.repeat(101)]) assert.equal(C.fillPath(rs.path, { id }), null, id);
+  assert.equal(C.fillPath(rs.path, { id: 'demo-0b6f1c2e-9a7d-4c1e-8f00-000000000001' }), '/api/reservations/demo-0b6f1c2e-9a7d-4c1e-8f00-000000000001');
+  for (const p of ['/api/reservations/%2e%2e', '/api/reservations/a%2Fb', '/api/reservations/a.b', '/api/reservations/%75']) assert.equal(C.entryMatches(rs, 'PATCH', p), false, p);
   assert.equal(C.fillPath(rs.path, { id: '..' }), null);
   assert.equal(C.tierFor(rs, { state: 'checked_in' }), 'normal');
   assert.equal(C.tierFor(rs, { state: 'cancelled', reason: 'x' }), 'high');
@@ -899,4 +902,19 @@ test('re-review nits: the card and the approval check the proposed values and la
   assert.deepEqual(C.addressesIn([{ name: 'ZZTEST' }]), ['(no address)']);
   assert.deepEqual(C.outsideAddresses({ name: 'ZZTEST', email: 'a@theconts.com' }), []);
   assert.deepEqual(C.outsideAddresses({ name: 'ZZTEST' }), ['(no address)']);
+});
+
+test('security review (14 Dec 2026): where a connector request may land, on the normalised pathname', () => {
+  // Reads: the read gate, one spelling.
+  assert.equal(C.connectorLandingOk('GET', '/api/reservations'), true);
+  assert.equal(C.connectorLandingOk('GET', '/api/reservations/'), true);
+  for (const p of ['/api/auth/session', '/api/%61uth/session', '/api/owners/1/reveal', '/api/owners/1/%72eveal', '/api/./auth', '/api/x/.', '/API/auth', '/api/table-layouts'])
+    assert.equal(C.connectorLandingOk('GET', p), false, p);
+  // Writes: a catalog address the fence admits, one spelling; the read blocklist does not apply to them (engine-session is
+  // the internal step of propose_email), the catalog does.
+  assert.equal(C.connectorLandingOk('PATCH', '/api/reservations/R1'), true);
+  assert.equal(C.connectorLandingOk('POST', '/api/supply-chain/engine-session'), true);
+  for (const [m, p] of [['PATCH', '/api/reservations/%52%31'], ['PATCH', '/api/reservations/./R1'], ['POST', '/api/guests/1/reveal'], ['POST', '/api/users/1/reset-link'],
+    ['POST', '/api/auth/login'], ['PATCH', '/api/reservations/R1;x'], ['DELETE', '/api/reservations/R1']])
+    assert.equal(C.connectorLandingOk(m, p), false, `${m} ${p}`);
 });

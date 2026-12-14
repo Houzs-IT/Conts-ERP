@@ -40,7 +40,8 @@ const arr = (v: unknown): Obj[] => (Array.isArray(v) ? v.filter(x => x && typeof
 const str = (v: unknown) => (v === null || v === undefined ? '' : String(v));
 const cut = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
 const enc = encodeURIComponent;
-const SAFE_ID = /^[A-Za-z0-9._-]{1,80}$/;
+// Never only dots: ".." in a Mail Center address would climb a level (security review, 14 Dec 2026).
+const SAFE_ID = /^(?!\.+$)[A-Za-z0-9._-]{1,80}$/;
 
 /* ---------- switches ---------- */
 

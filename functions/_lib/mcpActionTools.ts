@@ -531,7 +531,7 @@ async function getPdfTool(c: ToolCtx, args: Record<string, unknown>): Promise<Ou
   const raw = String(args.id ?? '').trim();
   const rid = parseFetchId(raw)?.rowId ?? raw;
   const target = `pdf ${type}:${rid.slice(0, 80)}`;
-  if (!/^[A-Za-z0-9._-]{1,100}$/.test(rid)) return refuse('Give the document id (from document_flow or search).', 400, target, 'invalid');
+  if (!/^(?!\.+$)[A-Za-z0-9._-]{1,100}$/.test(rid)) return refuse('Give the document id (from document_flow or search).', 400, target, 'invalid');
   const part = partArg(args.part);
   if (part === null) return refuse(BAD_PART, 400, target, 'bad part');
 

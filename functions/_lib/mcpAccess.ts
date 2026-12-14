@@ -31,11 +31,16 @@ export const MCP_BLOCKED_PREFIXES = [
 
 export type PathDecision = { ok: true; path: string } | { ok: false; reason: string };
 
-/** Normalises and gates one endpoint path (no query string). */
+/** Normalises and gates one endpoint path (no query string).
+ *  Security review (14 Dec 2026): a path is taken only in the one spelling a URL parser, the Pages router and an
+ *  in-process Request all agree on, so the blocklist below is checked on the address the request really lands on. So:
+ *  no "%" at all (no encoded letter such as /api/%61uth), no "." or ".." segment (/api/./auth, /api/x/.), no "//",
+ *  no "\", ";", whitespace or control characters, and the path must come back unchanged from `new URL`. The dispatcher
+ *  (mcpDispatch.ts) and the session middleware check the final pathname with this again. */
 export function classifyPath(raw: string): PathDecision {
   const p = String(raw ?? '').trim().split('?')[0].split('#')[0];
   if (!p.startsWith('/api/')) return { ok: false, reason: 'Paths start with /api/. Use list_modules and list_endpoints to find one.' };
-  if (p.length > 300 || /\.\.|\/\/|%2e|%2f|%5c|\\/i.test(p)) return { ok: false, reason: 'Invalid path.' };
+  if (!pathIsCanonical(p)) return { ok: false, reason: 'Invalid path.' };
   const path = p.replace(/\/+$/, '');
   const lower = path.toLowerCase();
   // A full bank account number is shown only to a person who presses Reveal on the screen (owners/:id/reveal,
@@ -44,6 +49,17 @@ export function classifyPath(raw: string): PathDecision {
     return { ok: false, reason: 'That part of the ERP is not available through the AI Connector (sign-in, security settings, door codes and system connections are never shared).' };
   }
   return { ok: true, path };
+}
+
+/** Whether a path (no query) has exactly one spelling: see classifyPath. */
+export function pathIsCanonical(p: string): boolean {
+  if (p.length > 300 || /[%\\;\s\x00-\x1f\x7f-\x9f]|\/\//.test(p)) return false;
+  if (p.split('/').some(s => s === '.' || s === '..')) return false;
+  try {
+    return new URL(p, 'http://x').pathname === p;
+  } catch {
+    return false;
+  }
 }
 
 /** Field names removed from every reply: credentials and secrets, never needed to answer a question. */
@@ -66,6 +82,78 @@ export function redactSecrets(v: unknown): { value: unknown; removed: Set<string
     return x;
   };
   return { value: walk(v, 0), removed };
+}
+
+/* ---------- sign-in links ----------
+ * Security review (14 Dec 2026): a link that signs someone in or sets their password (a reset link, an invitation, a
+ * magic or one-time link, anything carrying ?token=) never goes to an AI app, even inside text it reads (an email
+ * snippet in Mail Center, a guest message). A field named for one loses its value; any such link in any text is
+ * replaced. Ordinary ERP links (/finance/statements/:id, ?open=...) are kept. */
+export const LINK_WITHHELD = '(link withheld)';
+
+/** Field names that hold a sign-in link: resetLink, invite_url, magicLink, loginUrl, unsubscribeUrl... */
+export const SIGNIN_LINK_KEY = /(reset|invite|invitation|magic|login|log_?in|sign_?in|signon|sso|setup|activat|onboard|verif|one_?time|otp|unsubscribe|passwordless)[\w-]*(link|url|href|uri)$|^(link|url|href)_?(token|signin|login)$/i;
+
+/** Query keys that make a link a credential on its own. */
+const SIGNIN_QUERY = /^(token|t|tk|otp|code|key|sig|signature|auth|access_?token|id_?token|refresh_?token|jwt|ticket|session|sid|reset|invite|magic|login_?token)$/i;
+/** Path words of a sign-in or password page. */
+const SIGNIN_PATH = /(^|[/_-])(reset|forgot|invite|invitation|accept-invite|magic|sign-?in|signin|login|log-?in|verify|activate|set-?password|passwordless|one-?time|otp|unsubscribe)([/_.-]|$)/i;
+/** A URL in text: absolute (http/https/www.) or a site-relative path with a query. */
+const URL_IN_TEXT = /(?:\bhttps?:\/\/|\bwww\.)[^\s"'<>`)\]]+|(?<![\w/.])\/[A-Za-z0-9._~/-]+\?[^\s"'<>`)\]]+/gi;
+
+/** Whether one link (absolute or site-relative) can sign someone in or set a password. */
+export function isSignInLink(link: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(/^www\./i.test(link) ? `https://${link}` : link, 'http://x');
+  } catch {
+    return /[?&](token|t|otp|code|key|sig)=/i.test(link);
+  }
+  for (const k of u.searchParams.keys()) if (SIGNIN_QUERY.test(k)) return true;
+  if (u.hash && /(^|[#&?])(token|access_token|id_token|otp|code)=/i.test(u.hash)) return true;
+  let path = u.pathname;
+  try { path = decodeURIComponent(path); } catch { /* keep the raw path */ }
+  return SIGNIN_PATH.test(path);
+}
+
+/** One text with every sign-in link replaced by LINK_WITHHELD. */
+export function withholdLinksInText(s: string): { text: string; hit: boolean } {
+  let hit = false;
+  const text = s.replace(URL_IN_TEXT, m => {
+    // A sentence's full stop or comma is not part of the link.
+    const trail = /[.,;:!?]+$/.exec(m)?.[0] ?? '';
+    const link = trail ? m.slice(0, -trail.length) : m;
+    if (!isSignInLink(link)) return m;
+    hit = true;
+    return LINK_WITHHELD + trail;
+  });
+  return { text, hit };
+}
+
+/** Withholds sign-in links at any depth: a SIGNIN_LINK_KEY field's value, and any sign-in link in any text.
+ *  `withheld`: the field names whose value was withheld, plus "text" when a link inside text was. */
+export function withholdSignInLinks(v: unknown): { value: unknown; withheld: Set<string> } {
+  const withheld = new Set<string>();
+  const walk = (x: unknown, depth: number): unknown => {
+    if (depth > 40) return null;
+    if (typeof x === 'string') {
+      if (!x.includes('/') && !/www\./i.test(x)) return x;
+      const r = withholdLinksInText(x);
+      if (r.hit) withheld.add('text');
+      return r.text;
+    }
+    if (Array.isArray(x)) return x.map(y => walk(y, depth + 1));
+    if (x && typeof x === 'object') {
+      const out: Record<string, unknown> = {};
+      for (const [k, val] of Object.entries(x as Record<string, unknown>)) {
+        if (SIGNIN_LINK_KEY.test(k) && typeof val === 'string' && val) { withheld.add(k); out[k] = LINK_WITHHELD; continue; }
+        out[k] = walk(val, depth + 1);
+      }
+      return out;
+    }
+    return x;
+  };
+  return { value: walk(v, 0), withheld };
 }
 
 /** Money and people field names: the leak check reports where these reach a staff account (names only, never values). */

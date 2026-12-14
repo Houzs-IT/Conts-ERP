@@ -9,7 +9,7 @@ import { register } from 'node:module';
 register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
   try { return await next(s, c); } catch (e) { if (s.startsWith('.') && !/\\.[a-z]+$/.test(s)) return next(s + '.ts', c); throw e; }
 }`));
-const { classifyPath, redactSecrets, pkceS256, validRedirectUri, isLoopbackRedirect, LOCAL_APP_LABEL, readablePaths, moduleCatalog, leakCheckPaths, analyseBody, appLabel, appForRedirect, registerVerdict, REGISTER_PER_IP_PER_HOUR, REGISTER_PER_HOUR } = await import('../../functions/_lib/mcpAccess.ts');
+const { classifyPath, pathIsCanonical, withholdSignInLinks, isSignInLink, LINK_WITHHELD, redactSecrets, pkceS256, validRedirectUri, isLoopbackRedirect, LOCAL_APP_LABEL, readablePaths, moduleCatalog, leakCheckPaths, analyseBody, appLabel, appForRedirect, registerVerdict, REGISTER_PER_IP_PER_HOUR, REGISTER_PER_HOUR } = await import('../../functions/_lib/mcpAccess.ts');
 const { isMcpInner, mcpInnerSecret } = await import('../../functions/_lib/mcpInner.ts');
 const { matchRoute } = await import('../../functions/_lib/mcpRoutes.ts');
 
@@ -38,6 +38,52 @@ test('paths: traversal, encoding tricks and non-API paths are refused', () => {
   for (const p of ['/api/../auth/session', '/api//units', '/api/%2e%2e/auth', '/api/units%2fx', '/api\\units', 'api/units', '/units', '', `/api/${'x'.repeat(300)}`]) {
     assert.equal(classifyPath(p).ok, false, p);
   }
+});
+
+test('paths (security review, 14 Dec 2026): any "%", dot segments, ";", whitespace and control characters are refused', () => {
+  for (const p of [
+    // any percent-encoding, not only %2e / %2f / %5c: encoded letters reach a blocked prefix once something decodes them
+    '/api/%75sers', '/api/%61uth/session', '/api/%41UTH/session', '/api/owners/1/%72eveal', '/api/owners/1/%52EVEAL', '/api/units/%6d', '/api/units/%', '/api/units/%zz',
+    '/api/units%3f', '/api/units%23x', '/api/units%00',
+    // dot segments, wherever they are
+    '/api/./auth/session', '/api/units/./x', '/api/units/.', '/api/units/..', '/api/units/x/./', '/api/./', '/api/units/.?x=1',
+    // mixed case of a blocked prefix and of /reveal
+    '/api/Auth/session', '/api/ACCOUNT', '/api/owners/1/Reveal', '/api/owners/1/accounts/2/REVEAL',
+    // ; (matrix parameters), whitespace and control characters
+    '/api/units;x', '/api/auth;/session', '/api/units x', '/api/units\tx', '/api/units\nx', '/api/units\u0000', '/api/units\u007f', '/api/units\u2028x', '/api/units\u00a0x',
+    // what new URL would change
+    '/api/units/é', '/api/units/<x>', '/api/units/`x`',
+  ]) {
+    assert.equal(classifyPath(p).ok, false, JSON.stringify(p));
+  }
+  // The query is not the path: an encoded value in the query is fine.
+  assert.deepEqual(classifyPath('/api/units?q=a%20b'), { ok: true, path: '/api/units' });
+  assert.equal(classifyPath('/api/units/demo-1_a~b').ok, true);
+  assert.equal(pathIsCanonical('/api/units/x.pdf'), true);
+  assert.equal(pathIsCanonical('/api/units/.x'), true);
+});
+
+test('sign-in links (security review, 14 Dec 2026): withheld as fields and inside text, ordinary links kept', () => {
+  for (const l of ['https://os.theconts.com/reset-password?token=abc', '/reset-password?token=abc', 'https://x.com/invite/abc123', 'https://x.com/accept-invite?id=1',
+    'https://x.com/a?t=1', 'https://x.com/auth/magic?code=1', 'https://x.com/login/one-time/abc', 'https://x.com/x#access_token=1', 'www.x.com/verify?id=1',
+    'https://x.com/api/mcp/proactive/unsubscribe?t=abc', 'https://x.com/%72eset-password'])
+    assert.equal(isSignInLink(l), true, l);
+  for (const l of ['https://os.theconts.com/finance/statements/abc/report', '/reservations/bookings?view=all&open=R1', '/api/guest-documents/1/pdf?format=pdf&for=connector', 'https://example.com/'])
+    assert.equal(isSignInLink(l), false, l);
+  const { value, withheld } = withholdSignInLinks({
+    id: 'u1', resetLink: 'https://os.theconts.com/reset-password?token=abc', invite_url: 'https://x.com/i', magicLink: '', link: '/reservations/bookings?open=R1',
+    threads: [{ snippet: 'Reset it here: https://os.theconts.com/reset-password?token=abc. Thanks', note: 'See /finance/statements/1/report' }],
+    deep: { body: 'Join: https://x.com/invite?code=Z, or www.x.com/login?t=1' },
+  });
+  assert.equal(value.resetLink, LINK_WITHHELD);
+  assert.equal(value.invite_url, LINK_WITHHELD);
+  assert.equal(value.magicLink, '');
+  assert.equal(value.link, '/reservations/bookings?open=R1');
+  assert.equal(value.threads[0].snippet, `Reset it here: ${LINK_WITHHELD}. Thanks`);
+  assert.equal(value.threads[0].note, 'See /finance/statements/1/report');
+  assert.equal(value.deep.body, `Join: ${LINK_WITHHELD}, or ${LINK_WITHHELD}`);
+  assert.deepEqual([...withheld].sort(), ['invite_url', 'resetLink', 'text']);
+  assert.ok(!JSON.stringify(value).includes('token=abc'));
 });
 
 test('secrets: credential-shaped keys are removed at any depth, the rest kept', () => {

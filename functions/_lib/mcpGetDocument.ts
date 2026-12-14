@@ -121,7 +121,7 @@ export type FileRef = { key: string; name: string; mimeType: string | null; size
 
 const num = (v: unknown): number | null => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
 const download = (docId: string) => `/api/documents/${enc(docId)}/download`;
-const safeKeyPart = (s: string) => /^[A-Za-z0-9._-]{1,100}$/.test(s);
+const safeKeyPart = (s: string) => /^(?!\.+$)[A-Za-z0-9._-]{1,100}$/.test(s);
 
 /** Rows of { id, file name, type, size } -> refs served by /api/documents/:id/download. */
 export function documentRefs(rows: Obj[], names: { name: string[]; mime: string[]; size: string[] }, prefix = 'doc'): FileRef[] {
