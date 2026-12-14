@@ -218,6 +218,8 @@ const NAMED_ENTITY: Record<string, string> = { sol: '/', colon: ':', quest: '?',
  *  passed on unchecked. */
 export const MAX_SCRUB_CHARS = 5_000_000;
 export const TOO_LONG_WITHHELD = '(withheld: too long to check for links)';
+/** Large JSON text whose credential value never closes (malformed), so it cannot be scrubbed: withheld whole. */
+export const JSON_TEXT_WITHHELD = '(withheld: too large and malformed to check for credentials)';
 /** A single link longer than this is withheld without being parsed (scrub-limits review: one 5 MB "?a=b&..." link cost
  *  80 MB through URL.searchParams and the decode rounds). Real links, sign-in ones included, are far shorter. */
 export const MAX_LINK_CHARS = 8192;
@@ -442,7 +444,10 @@ export function scrubValue(v: unknown): unknown {
 export function scrubText(t: string): string {
   if (t.length > MAX_SCRUB_CHARS) return TOO_LONG_WITHHELD;
   // Large text: never parsed into objects; credential fields by name and sign-in links found in the text itself.
-  if (t.length > MAX_JSON_PARSE_CHARS) return withholdLinksInText(scrubJsonText(t)).text;
+  if (t.length > MAX_JSON_PARSE_CHARS) {
+    const named = scrubJsonText(t);
+    return named === null ? JSON_TEXT_WITHHELD : withholdLinksInText(named).text;
+  }
   const trimmed = t.trim();
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
     try { return JSON.stringify(scrubValue(JSON.parse(trimmed))); } catch { /* not JSON: scanned as text below */ }
@@ -454,34 +459,84 @@ export function scrubText(t: string): string {
   return withholdLinksInText(t).text;
 }
 
-/** One JSON member written in text: "name": scalar. */
-const JSON_MEMBER = /"((?:[^"\\\r\n]|\\.){1,120})"(\s*:\s*)("(?:[^"\\]|\\.)*"|-?\d[\d.eE+-]*|true|false|null)/g;
+/** A JSON member's name in text, up to the start of its value. */
+const JSON_NAME = /"((?:[^"\\\r\n]|\\.){1,120})"\s*:\s*/g;
+/** A scalar value right after the colon (sticky). */
+const JSON_SCALAR = /"(?:[^"\\]|\\.)*"|-?\d[\d.eE+-]*|true|false|null/y;
 
-/** Credential fields in JSON TEXT, without parsing it (large files): a member whose name isSecretKeyName has its scalar
- *  value replaced by null, and one isSignInLinkKey names gets LINK_WITHHELD. Values that are objects or lists, and the
- *  access-item `code` rule, need the parsed path (a known limit of text mode, used above MAX_JSON_PARSE_CHARS). */
-export function scrubJsonText(t: string): string {
+/** The end (exclusive) of the object or list that opens at `at`, skipping strings and their escapes; -1 when it never
+ *  closes (malformed). */
+function bracketEnd(t: string, at: number): number {
+  let depth = 0;
+  for (let i = at; i < t.length; i++) {
+    const c = t.charCodeAt(i);
+    if (c === 34) { // a string: to its closing quote
+      for (i++; i < t.length; i++) {
+        const d = t.charCodeAt(i);
+        if (d === 92) i++;
+        else if (d === 34) break;
+      }
+      if (i >= t.length) return -1;
+    } else if (c === 123 || c === 91) depth++;
+    else if (c === 125 || c === 93) { if (--depth === 0) return i + 1; if (depth < 0) return -1; }
+  }
+  return -1;
+}
+
+/** A member name as JSON reads it: "password" is password. */
+function jsonName(raw: string): string {
+  if (!raw.includes('\\')) return raw;
+  try { return JSON.parse(`"${raw}"`) as string; } catch { return raw; }
+}
+
+/** Credential fields in JSON TEXT, without parsing it (text over MAX_JSON_PARSE_CHARS):
+ *  - a member whose name isSecretKeyName has its value replaced by null, an object or a list included;
+ *  - a member isSignInLinkKey names, with a string value, gets LINK_WITHHELD;
+ *  - the access-item rule (redactSecrets): when the text has a "hasCode" or "instruction" member, or a "kind" that is
+ *    an access kind, EVERY "code", "masked" and "pin" member is replaced by null (text mode cannot tell which object
+ *    a member belongs to, so it errs wide).
+ *  Names are read as JSON reads them (escapes decoded). Returns null when a credential's value never closes
+ *  (malformed): the caller withholds the whole text. */
+export function scrubJsonText(t: string): string | null {
   if (!t.includes('":') && !/"\s+:/.test(t)) return t;
   // No String.replace: with a callback for every member it builds the whole output even when nothing changes
   // (2.4M members cost over 100 MB). Only the members to change are kept, then joined once.
   const verdict = new Map<string, 0 | 1 | 2>();
   const edits: { a: number; b: number; with: string }[] = [];
-  JSON_MEMBER.lastIndex = 0;
-  for (let m = JSON_MEMBER.exec(t); m; m = JSON_MEMBER.exec(t)) {
-    const name = m[1];
+  const accessCodes: { a: number; b: number; with: string }[] = [];
+  let accessFile = false;
+  JSON_NAME.lastIndex = 0;
+  for (let m = JSON_NAME.exec(t); m; m = JSON_NAME.exec(t)) {
+    const name = jsonName(m[1]);
+    const at = m.index + m[0].length;
     let v = verdict.get(name);
     if (v === undefined) {
       v = isSecretKeyName(name) ? 1 : isSignInLinkKey(name) ? 2 : 0;
       if (verdict.size < 10_000) verdict.set(name, v);
     }
-    if (!v) continue;
-    const valueAt = m.index + m[0].length - m[3].length;
-    edits.push({ a: valueAt, b: m.index + m[0].length, with: v === 1 ? 'null' : `"${LINK_WITHHELD}"` });
+    const open = t.charCodeAt(at) === 123 || t.charCodeAt(at) === 91;
+    let end = -1;
+    if (!open) { JSON_SCALAR.lastIndex = at; if (JSON_SCALAR.exec(t)) end = JSON_SCALAR.lastIndex; }
+    if (name === 'hasCode' || name === 'instruction') accessFile = true;
+    if (name === 'kind' && end > at && t.charCodeAt(at) === 34 && ACCESS_KIND.test(jsonName(t.slice(at + 1, end - 1)))) accessFile = true;
+    if (v === 1) {
+      if (open) { end = bracketEnd(t, at); if (end < 0) return null; }
+      if (end < 0) continue;
+      edits.push({ a: at, b: end, with: 'null' });
+      JSON_NAME.lastIndex = end; // nothing inside a withheld value is looked at again
+      continue;
+    }
+    if (v === 2 && end > at && t.charCodeAt(at) === 34) { edits.push({ a: at, b: end, with: `"${LINK_WITHHELD}"` }); continue; }
+    if (ACCESS_CODE_KEYS.has(name)) {
+      if (open) { end = bracketEnd(t, at); if (end < 0) return null; }
+      if (end > at) { accessCodes.push({ a: at, b: end, with: 'null' }); if (open) JSON_NAME.lastIndex = end; }
+    }
   }
-  if (!edits.length) return t;
+  const all = accessFile && accessCodes.length ? [...edits, ...accessCodes].sort((x, y) => x.a - y.a) : edits;
+  if (!all.length) return t;
   const pieces: string[] = [];
   let at = 0;
-  for (const e of edits) { pieces.push(t.slice(at, e.a), e.with); at = e.b; }
+  for (const e of all) { if (e.a < at) continue; pieces.push(t.slice(at, e.a), e.with); at = e.b; }
   pieces.push(t.slice(at));
   return pieces.join('');
 }

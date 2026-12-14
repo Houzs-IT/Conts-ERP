@@ -511,3 +511,37 @@ test("scrub limits: own hosts are the real Pages projects and their previews; an
   assert.equal(withholdLinksInText('https://theconts-evil.pages.dev/api/invite/accept/abc').text, LINK_WITHHELD);
   assert.equal(withholdLinksInText('https://abc.theconts-os.pages.dev/api/owners/1/invite').text, 'https://abc.theconts-os.pages.dev/api/owners/1/invite');
 });
+
+test('scrub limits (re-review S1): text mode over 1 MB withholds what the parsed path withholds', async () => {
+  const { JSON_TEXT_WITHHELD } = await import('../../functions/_lib/mcpAccess.ts');
+  const filler = Array.from({ length: 24_000 }, (_, i) => ({ id: i, note: 'ordinary row of the export' }));
+  const cases = [
+    { password: { old: 'S3cr3tA', new: 'S3cr3tB' } },
+    { secrets: ['S3cr3tC', { k: 'S3cr3tD' }] },
+    { backupCodes: ['S3cr3tE', 'S3cr3tF'] },
+    { pins: [984401, 984402] },
+    { credentials: { user: 'u', pass: 'S3cr3tG' } },
+    { access: [{ kind: 'smartlock_pin', label: 'Front', code: '904455' }] },
+    { access: [{ hasCode: true, masked: '••55', code: '909988' }] },
+    { access: [{ code: '907766', instruction: 'Key in the code, then push' }] },
+  ];
+  const secrets = /S3cr3t|984401|984402|904455|••55|909988|907766/;
+  for (const c of cases) {
+    const parsed = scrubText(JSON.stringify(c));
+    assert.ok(!secrets.test(parsed), `parsed: ${parsed}`);
+    const big = JSON.stringify({ ...c, rows: filler });
+    assert.ok(big.length > MAX_JSON_PARSE_CHARS);
+    const text = scrubText(big);
+    assert.ok(!secrets.test(text), `text mode: ${text.slice(0, 300)}`);
+    assert.doesNotThrow(() => JSON.parse(text), JSON.stringify(c));
+  }
+  // Escaped names are read as JSON reads them.
+  const esc = `{"\\u0070assword":"S3cr3tH","reset\\u004cink":"https://x.com/r","rows":${JSON.stringify(filler)}}`;
+  const out = scrubText(esc);
+  assert.ok(!out.includes('S3cr3tH') && !out.includes('https://x.com/r'), out.slice(0, 200));
+  // A credential whose value never closes: the whole text is withheld.
+  assert.equal(scrubText(`{"rows":${JSON.stringify(filler)},"password":{"a":"S3cr3tI"`), JSON_TEXT_WITHHELD);
+  // A card's "code" in a file with no access items stays.
+  const cards = scrubText(JSON.stringify({ cards: [{ kind: 'visa', code: 'VS' }], rows: filler }));
+  assert.ok(cards.includes('"code":"VS"'));
+});

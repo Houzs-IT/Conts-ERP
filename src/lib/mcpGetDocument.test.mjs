@@ -356,3 +356,24 @@ test('scrub limits: base64 and quoted-printable decode straight to bytes, non-AS
     assert.ok(out.includes('café 東京 (link withheld) 😀 end'), `${cte}: ${out}`);
   }
 });
+
+test('scrub limits (re-review S2): base64 is read by RFC 2045, and an irregular body is never passed through encoded', () => {
+  const link = 'reset https://x.com/reset-password?token=abc now';
+  const enc = (s) => Buffer.from(s).toString('base64');
+  const urlSafe = (s) => enc(s).replace(/\+/g, '-').replace(/\//g, '_');
+  const bodies = {
+    'stray !': enc(link).slice(0, 8) + '!' + enc(link).slice(8),
+    'URL-safe': urlSafe('>>>?' + link + '???>>>'),
+    'after a padded chunk': enc('hi') + '\r\n' + enc(link),
+    '== in the middle': enc('a') + enc(link),
+  };
+  for (const [what, b] of Object.entries(bodies)) {
+    const eml = `Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${b}\r\n`;
+    const out = new TextDecoder().decode(G.scrubTextFile(new TextEncoder().encode(eml), 'message/rfc822', 'a.eml'));
+    assert.ok(out.includes('(link withheld)') && !out.includes('token=abc') && !out.includes(b), `${what}: ${out}`);
+  }
+  // A quantum of one character holds no byte: the part's body is withheld.
+  const eml = `Content-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\nQ=${enc(link)}\r\n`;
+  const out = new TextDecoder().decode(G.scrubTextFile(new TextEncoder().encode(eml), 'message/rfc822', 'a.eml'));
+  assert.ok(out.includes(G.PART_WITHHELD) && !out.includes('token=abc') && !out.includes(enc(link)), out);
+});

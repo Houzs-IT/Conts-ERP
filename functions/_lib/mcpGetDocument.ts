@@ -19,7 +19,7 @@
  */
 import { FETCH_SPECS, findById, parseFetchId } from './mcpQuick';
 import { filePart, safeName, type FileItem } from './mcpFileParts';
-import { MAX_SCRUB_CHARS, scrubText } from './mcpAccess';
+import { JSON_TEXT_WITHHELD, MAX_SCRUB_CHARS, TOO_LONG_WITHHELD, scrubText } from './mcpAccess';
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? v as Obj : {});
@@ -482,6 +482,8 @@ function encodeUtf16(text: string, w: Wide): Uint8Array {
 }
 
 /** What get_file and get_pdf answer for a text file over MAX_SCRUB_CHARS: it is never sent unchecked. */
+/** A MIME part that could not be decoded cleanly enough to check: its body is not sent. */
+export const PART_WITHHELD = '(withheld: this part could not be checked for links)';
 export const TEXT_TOO_LARGE = 'This text file is too large to check for links, so it is not sent here; open it in The Conts.';
 
 /** The file scrubbed, or null when it is a text file too large to check (TEXT_TOO_LARGE): never sent unchecked. */
@@ -496,6 +498,7 @@ export function scrubTextFile(bytes: Uint8Array, mime: string, name: string): Ui
   const isMime = mbox || /^message\/rfc822/i.test(mime) || /\.eml$/i.test(name.trim()) || /^content-transfer-encoding:\s*(base64|quoted-printable)/im.test(text);
   const decoded = mbox ? scrubMbox(text) : isMime ? scrubMime(text) : text;
   const clean = scrubText(decoded);
+  if (clean === TOO_LONG_WITHHELD || clean === JSON_TEXT_WITHHELD) return null;
   if (clean === text) return bytes;
   return wide ? encodeUtf16(clean, wide) : new TextEncoder().encode(clean);
 }
@@ -522,23 +525,34 @@ const header = (head: string, name: string): string => {
 const param = (value: string, name: string): string =>
   new RegExp(`;\\s*${name}\\s*=\\s*(?:"([^"]*)"|([^;\\s]+))`, 'i').exec(value)?.slice(1).find(x => x !== undefined) ?? '';
 
-function decodeBase64(body: string): Uint8Array | null {
-  // Straight into bytes (no binary string, no per-character callback): one large part stays small.
+/** Base64 by RFC 2045: characters outside the alphabet are skipped, the URL-safe "-" and "_" are read as "+" and "/",
+ *  and "=" ends a quantum (the bit state resets and decoding goes on: data after a padded chunk is decoded too).
+ *  `exact` is false when the body needed any of that: the caller then never passes the original encoded body on, since
+ *  a mail client could read it differently. `broken` (a quantum of one character, which holds no byte): the part's
+ *  body is withheld. */
+function decodeBase64(body: string): { bytes: Uint8Array; exact: boolean; broken: boolean } {
   const map = new Int16Array(128).fill(-1);
   const abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
   for (let i = 0; i < 64; i++) map[abc.charCodeAt(i)] = i;
+  map[45] = 62; map[95] = 63; // URL-safe "-" and "_"
   const out = new Uint8Array(Math.floor((body.length * 3) / 4) + 3);
-  let n = 0, acc = 0, bits = 0, seen = 0;
+  let n = 0, acc = 0, bits = 0, quantum = 0, exact = true, broken = false, padded = false;
   for (let i = 0; i < body.length; i++) {
     const c = body.charCodeAt(i);
-    if (c === 61) break; // "=": padding, the end
+    if (c === 61) { // "=": the quantum ends
+      if (quantum === 1) broken = true;
+      if (quantum !== 0) padded = true;
+      acc = 0; bits = 0; quantum = 0;
+      continue;
+    }
     const v = c < 128 ? map[c] : -1;
-    if (v < 0) { if (c === 10 || c === 13 || c === 32 || c === 9) continue; return null; }
-    acc = (acc << 6) | v; bits += 6; seen++;
+    if (v < 0) { if (c !== 10 && c !== 13 && c !== 32 && c !== 9) exact = false; continue; }
+    if (c === 45 || c === 95 || padded) exact = false; // URL-safe, or data after a padded quantum
+    acc = ((acc << 6) | v) & 0xffffff; bits += 6; quantum = (quantum + 1) % 4;
     if (bits >= 8) { bits -= 8; out[n++] = (acc >> bits) & 0xff; }
   }
-  if (seen % 4 === 1) return null;
-  return out.subarray(0, n);
+  if (quantum === 1) broken = true;
+  return { bytes: out.subarray(0, n), exact, broken };
 }
 function decodeQuotedPrintable(body: string): Uint8Array {
   // Into one Uint8Array (scrub-limits review): a byte per "=XX" or ASCII character, UTF-8 for anything else.
@@ -597,12 +611,13 @@ export function scrubMime(entity: string, depth = 0): string {
   const fileName = param(header(head, 'content-disposition'), 'filename') || param(ctype, 'name');
   const isText = !ctype || /^(text\/|message\/)/i.test(ctype) || (!!fileName && TEXT_EXT.test(fileName));
   if (!isText || (cte !== 'base64' && cte !== 'quoted-printable')) return entity;
-  const bytes = cte === 'base64' ? decodeBase64(body) : decodeQuotedPrintable(body);
-  if (!bytes) return entity;
+  const b64 = cte === 'base64' ? decodeBase64(body) : null;
+  const bytes = b64 ? b64.bytes : decodeQuotedPrintable(body);
   const decoded = decodeCharset(bytes, param(ctype, 'charset'));
   const inner = /^message\/rfc822/i.test(ctype) ? scrubMime(decoded, depth + 1) : decoded;
-  const clean = scrubText(inner);
-  if (clean === decoded) return entity;
+  const clean = b64?.broken ? PART_WITHHELD : scrubText(inner);
+  // A base64 body that needed leniency is never passed on as it came: what was checked is what is sent.
+  if (clean === decoded && (!b64 || b64.exact)) return entity;
   const nl = sep.startsWith('\r') ? '\r\n' : '\n';
   const newHead = head
     .replace(/^(content-transfer-encoding:)[ \t]*[^\r\n]*/im, '$1 8bit')
