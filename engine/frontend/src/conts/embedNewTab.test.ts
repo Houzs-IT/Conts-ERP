@@ -31,3 +31,47 @@ describe("a new tab from inside Property OS", () => {
     expect(newTabAddress("/scm/ap-invoices?open=a1", "/finance/ap-invoices")).toBe("/scm/ap-invoices?open=a1");
   });
 });
+
+describe("any link opened in a new tab from inside Property OS", () => {
+  const press = (a: HTMLAnchorElement, init: MouseEventInit) => a.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, ...init }));
+  const link = (href: string, target?: string) => {
+    const a = document.createElement("a");
+    a.setAttribute("href", href);
+    if (target) a.target = target;
+    document.body.appendChild(a);
+    return a;
+  };
+  const SO = "https://erp.theconts.com/engine?path=%2Fscm%2Fsales-orders%2FTC-SO-2511-005";
+
+  it("a right click, middle click or Ctrl+click points the link at Property OS; a plain click puts it back", async () => {
+    const { onLinkPress } = await loadEmbed({ framed: true, referrer: "https://erp.theconts.com/finance/bank-reconciliation" });
+    document.addEventListener("mousedown", onLinkPress, true);
+    try {
+      const a = link("/scm/sales-orders/TC-SO-2511-005");
+      press(a, { button: 2 });
+      expect(a.getAttribute("href")).toBe(SO);
+      press(a, { button: 0 });
+      expect(a.getAttribute("href")).toBe("/scm/sales-orders/TC-SO-2511-005");
+      press(a, { button: 1 });
+      expect(a.getAttribute("href")).toBe(SO);
+      press(a, { button: 0 });
+      press(a, { button: 0, ctrlKey: true });
+      expect(a.getAttribute("href")).toBe(SO);
+      press(a, { button: 0 });
+      expect(link("/scm/sales-orders/TC-SO-2511-005", "_blank").getAttribute("href")).toBe("/scm/sales-orders/TC-SO-2511-005");
+      const blank = link("/scm/sales-orders/TC-SO-2511-005", "_blank");
+      press(blank, { button: 0 });
+      expect(blank.getAttribute("href")).toBe(SO);
+    } finally {
+      document.removeEventListener("mousedown", onLinkPress, true);
+      document.body.innerHTML = "";
+    }
+  });
+
+  it("another site's link, and every link outside Property OS, is left alone", async () => {
+    const framed = await loadEmbed({ framed: true, referrer: "https://erp.theconts.com/x" });
+    expect(framed.newTabHref("https://www.hlb.com.my/statement")).toBeNull();
+    const alone = await loadEmbed({ framed: false, referrer: "" });
+    expect(alone.newTabHref("/scm/sales-orders/TC-SO-2511-005")).toBeNull();
+  });
+});

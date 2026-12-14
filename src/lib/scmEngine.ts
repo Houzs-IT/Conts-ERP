@@ -156,6 +156,16 @@ export function openablePath(path: unknown): string | null {
   return job ? `/operations/maintenance?id=${job[1]}` : null;
 }
 
+/** Where /engine?path=<engine screen> goes (App.tsx ToEngineScreen): a link inside the engine's frame opened in a NEW TAB
+ *  (finance, 14 Dec 2026: "when i tried to open the SO in new tab, it prompts me to this page", the sign-in page). The
+ *  frame is signed in by this app for itself only, so the engine's frame sends a new tab here (engine conts/embed.ts), and
+ *  this opens the screen under the menu item it sits under, signed in. null for anything that is not an engine screen. */
+export function engineOpenAddress(path: unknown): string | null {
+  if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//') || path.includes('\\')) return null;
+  const menu = menuPathFor(path);
+  return menu ? engineAddress(menu, path) : null;
+}
+
 /** The address for an engine screen under a menu item: the menu alone for its own screen, else the screen in ?engine=
  *  (App.tsx opens it inside the frame), so an open record can be refreshed, bookmarked and shared. */
 export function engineAddress(menu: string, enginePath: string): string {
