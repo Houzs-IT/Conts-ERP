@@ -1,9 +1,11 @@
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import postgres from "postgres";
+import { runInParallel } from "./run-in-parallel.mjs";
 
 const USAGE = "node docs/catalog-import/crm-hinlim/upload-photos.mjs --target=staging|production [--photos=<dir>] [--only=FUR-HLM-133064,...] [--apply]";
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -16,6 +18,8 @@ const THE_CONTS_COMPANY_ID = 1;
 const MFG_PHOTO_PREFIX = "mfg-product-photos/";
 const HINLIM_KEY_TAG = "hinlim-";
 const WEBP_MIME = "image/webp";
+const PARALLEL_UPLOADS = 8;
+const execFileAsync = promisify(execFile);
 
 const toFileName = (hinlimCode) => hinlimCode.replaceAll("/", "-");
 
@@ -40,13 +44,16 @@ function projectRefOf(databaseUrl) {
   return Object.keys(BUCKET_BY_PROJECT_REF).find((projectRef) => databaseUrl.includes(projectRef)) ?? null;
 }
 
-function putToR2(bucket, key, filePath) {
-  const putResult = spawnSync(
-    "npx",
-    ["wrangler", "r2", "object", "put", `${bucket}/${key}`, "--file", filePath, "--content-type", WEBP_MIME, "--remote"],
-    { cwd: ENGINE_BACKEND, shell: process.platform === "win32", encoding: "utf8", env: { ...process.env, CLOUDFLARE_ACCOUNT_ID: CONTS_CLOUDFLARE_ACCOUNT_ID } },
-  );
-  if (putResult.status !== 0) throw new Error(`R2 put failed for ${key}: ${(putResult.stderr || putResult.stdout || "").slice(-300)}`);
+async function putToR2(bucket, key, filePath) {
+  try {
+    await execFileAsync(
+      "npx",
+      ["wrangler", "r2", "object", "put", `${bucket}/${key}`, "--file", filePath, "--content-type", WEBP_MIME, "--remote"],
+      { cwd: ENGINE_BACKEND, shell: process.platform === "win32", encoding: "utf8", env: { ...process.env, CLOUDFLARE_ACCOUNT_ID: CONTS_CLOUDFLARE_ACCOUNT_ID } },
+    );
+  } catch (putError) {
+    throw new Error(`R2 put failed for ${key}: ${(putError.stderr || putError.stdout || putError.message || "").slice(-300)}`);
+  }
 }
 
 async function readHinlimProducts(sql) {
@@ -111,12 +118,14 @@ async function main() {
     if (!shouldApply) { console.log("Dry run: nothing uploaded or written. Add --apply to run."); return; }
 
     let insertedCount = 0;
-    for (const upload of planned) {
-      putToR2(bucket, upload.r2Key, upload.displayFile);
-      putToR2(bucket, `${upload.r2Key}.thumb`, upload.thumbFile);
+    await runInParallel(planned, PARALLEL_UPLOADS, async (upload) => {
+      await Promise.all([
+        putToR2(bucket, upload.r2Key, upload.displayFile),
+        putToR2(bucket, `${upload.r2Key}.thumb`, upload.thumbFile),
+      ]);
       if (await insertPhotoRow(sql, upload.product.id, upload.r2Key, upload.sizeBytes)) insertedCount += 1;
       console.log(`  ${upload.product.code} done (${insertedCount}/${planned.length})`);
-    }
+    });
     console.log(`Uploaded and linked ${insertedCount} photos.`);
   } finally {
     await sql.end();
