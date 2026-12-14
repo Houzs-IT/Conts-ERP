@@ -4,6 +4,7 @@ import { getUserBySession, timingSafeEqualStr, type AuthUser, mintSessionPass } 
 import { tryPassAuth } from "../services/session-pass";
 // Conts: the Dream Crafter AI Connector's read-only door (src/conts/mcp).
 import { MCP_TOKEN_PREFIX } from "../conts/mcp/store";
+import { classifyPath } from "../conts/mcp/access";
 import { MCP_INNER_HEADER, isMcpInner, recallVerified } from "../conts/mcp/inner";
 import { mcpIdentity, type McpIdentity } from "../conts/mcp/identity";
 import { MCP_PERMIT_HEADER, sha256Hex, takeWritePermit, writePermitDecision } from "../conts/mcp/write/permit";
@@ -150,6 +151,10 @@ export const auth: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
     const reading = method === "GET" || method === "HEAD";
     // Security review 1: the connector never sends a percent-encoded path; Hono would decode it past the blocklist.
     if (new URL(c.req.url).pathname.includes("%")) return c.json({ error: "Invalid path." }, 400);
+    // Review of #1712: the connector's path list again, on the path this call actually landed on (a Request resolves
+    // "/./" before routing). src/conts/mcp/fence.ts does the same for routes mounted before this middleware.
+    const landed = classifyPath(new URL(c.req.url).pathname);
+    if (!landed.ok) return c.json({ error: landed.reason }, 403);
     if (!innerOk || (!reading && !c.req.header(MCP_PERMIT_HEADER))) {
       return c.json({ error: "AI Connector tokens only work through the connector: reading, or a change the person confirmed." }, 403);
     }

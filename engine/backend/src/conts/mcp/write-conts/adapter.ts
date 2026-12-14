@@ -8,7 +8,7 @@ import { hasPermission } from "../../../services/permissions";
 import { meetsLevel, type AccessLevel } from "../../../services/pageAccess";
 import { isSalesUser } from "../../../services/pmsAccess";
 import { writeAudit } from "../../../services/audit";
-import { redactSecrets } from "../access";
+import { LINK_KEY, redactSecrets, SIGNIN_LINK } from "../access";
 import type { Gate, InvokeResult, ReadResult, WriteAdapter, WriteDb, WritePerson } from "../write/types";
 import { NORMAL_BODY_LIMITS } from "./normal-allow";
 import { WRITE_CATALOG } from "./catalog.generated";
@@ -82,8 +82,8 @@ const SECRET_KEY = /token|secret|password|passcode|otp|totp|invite_?url|invitati
 function carriesSecret(v: unknown, depth = 0): boolean {
   if (depth > 8 || v === null || typeof v !== "object") return false;
   for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
-    if (SECRET_KEY.test(k)) return true;
-    if (typeof x === "string" && /[?&](token|code|sig|signature|key)=/i.test(x)) return true;
+    if (SECRET_KEY.test(k) || LINK_KEY.test(k)) return true;
+    if (typeof x === "string" && (/[?&](token|code|sig|signature|key)=/i.test(x) || SIGNIN_LINK.test(x))) return true;
     if (carriesSecret(x, depth + 1)) return true;
   }
   return false;

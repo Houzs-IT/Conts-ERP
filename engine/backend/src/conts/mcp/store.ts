@@ -105,36 +105,72 @@ export function isLoopbackRedirect(u: string): boolean {
 /** A redirect URI a client may register: Claude's or ChatGPT's own https hosts (REDIRECT_APPS), or loopback. */
 export const validRedirectUri = (u: string): boolean => redirectApp(u) !== null || isLoopbackRedirect(u);
 
-/** Registrations allowed per address and overall in REGISTER_WINDOW_MS (security review 12). */
+/** Registrations allowed per address and overall in one clock hour (security review 12). */
 export const REGISTER_PER_IP = 10;
 export const REGISTER_GLOBAL = 200;
 export const REGISTER_WINDOW_MS = 60 * 60 * 1000;
+export const REGISTER_TOO_MANY_HERE = "Too many app registrations from this address. Try again later.";
+export const REGISTER_TOO_MANY = "Too many app registrations just now. Try again later.";
+export const REGISTER_UNAVAILABLE = "App registration is not available just now. Try again later.";
 
-/** Why /register refuses now, or null. Counted from mcp_oauth_clients itself; a count that cannot be read refuses. */
-export async function registerThrottle(db: Db, ip: string, now: number): Promise<string | null> {
-  try {
-    const since = new Date(now - REGISTER_WINDOW_MS).toISOString();
-    const r = await db
-      .prepare("SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN registered_ip = ? THEN 1 ELSE 0 END), 0) AS mine FROM mcp_oauth_clients WHERE created_at > ?")
-      .bind(ip, since)
-      .first<Record<string, unknown>>();
-    if (Number(r?.mine ?? 0) >= REGISTER_PER_IP) return "Too many app registrations from this address. Try again later.";
-    if (Number(r?.total ?? 0) >= REGISTER_GLOBAL) return "Too many app registrations just now. Try again later.";
-    return null;
-  } catch (e) {
-    console.error("[mcp] register throttle count failed, refused:", e instanceof Error ? e.message : String(e));
-    return "App registration is not available just now. Try again later.";
-  }
-}
+/** The clock hour a registration is counted in (UTC). */
+export const registerHour = (now: number): string => new Date(now).toISOString().slice(0, 13);
 
-export async function registerClient(db: Db, name: string, redirectUris: string[], ip = ""): Promise<McpClient> {
+/** One counter row's conditional upsert: start the hour at 1, or add one while under `cap` (checked on the locked row,
+ *  so parallel registrations queue on it). An older hour from a slow clock counts into the stored one. */
+const bump = (rowSql: string, cap: string) => `INSERT INTO mcp_register_counts (bucket, hour, n) ${rowSql}
+    ON CONFLICT (bucket) DO UPDATE SET
+      n    = CASE WHEN excluded.hour > mcp_register_counts.hour THEN 1 ELSE mcp_register_counts.n + 1 END,
+      hour = CASE WHEN excluded.hour > mcp_register_counts.hour THEN excluded.hour ELSE mcp_register_counts.hour END
+    WHERE excluded.hour > mcp_register_counts.hour OR mcp_register_counts.n < ${cap}
+    RETURNING n`;
+
+/**
+ * Read hardening (14 Dec 2026): check and register in ONE statement. The address's counter takes a place (under
+ * REGISTER_PER_IP), then, only if it did, the overall counter (under REGISTER_GLOBAL), then, only if both did, the
+ * client row is inserted. Each counter is a row in mcp_register_counts (migrations-pg/0477), so parallel registrations
+ * cannot pass either limit together; before, the count of mcp_oauth_clients was read and the insert came after it.
+ * When the address takes a place and the overall limit then refuses, that place stays taken (stricter, never looser).
+ * Idempotent on client_id (review of #1712): the database layer retries a statement after a timeout, so a second run
+ * with the same client_id finds the client the first run stored, takes no place and answers it as registered.
+ */
+export const REGISTER_SQL = `WITH prior AS (
+  SELECT client_id FROM mcp_oauth_clients WHERE client_id = ?
+), here AS (
+  ${bump("SELECT ?, ?, 1 WHERE NOT EXISTS (SELECT 1 FROM prior)", "?")}
+), overall AS (
+  ${bump("SELECT 'all', ?, 1 WHERE EXISTS (SELECT 1 FROM here)", "?")}
+), made AS (
+  INSERT INTO mcp_oauth_clients (client_id, client_name, redirect_uris, created_at, registered_ip)
+  SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM overall)
+  ON CONFLICT (client_id) DO NOTHING
+  RETURNING client_id
+)
+SELECT (SELECT n FROM here) AS here_n, (SELECT n FROM overall) AS overall_n,
+  COALESCE((SELECT client_id FROM made), (SELECT client_id FROM prior)) AS client_id`;
+
+export type Registered = { ok: true; client: McpClient } | { ok: false; status: 429 | 503; message: string };
+
+/** Registers an AI app unless this address or everyone together is over the hour's limit. FAILS CLOSED: a statement
+ *  the database cannot run refuses the registration. */
+export async function registerClient(db: Db, name: string, redirectUris: string[], ip: string, now: number): Promise<Registered> {
   const clientId = `mcpc_${randomToken(18)}`;
   const clientName = (name || "AI app").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 80) || "AI app";
-  await db
-    .prepare("INSERT INTO mcp_oauth_clients (client_id, client_name, redirect_uris, created_at, registered_ip) VALUES (?, ?, ?, ?, ?)")
-    .bind(clientId, clientName, JSON.stringify(redirectUris), new Date().toISOString(), ip.slice(0, 64) || null)
-    .run();
-  return { clientId, clientName, redirectUris };
+  const addr = ip.slice(0, 64);
+  const hour = registerHour(now);
+  let r: Record<string, unknown> | null;
+  try {
+    r = await db
+      .prepare(REGISTER_SQL)
+      .bind(clientId, `ip:${addr}`, hour, REGISTER_PER_IP, hour, REGISTER_GLOBAL, clientId, clientName, JSON.stringify(redirectUris), new Date(now).toISOString(), addr || null)
+      .first<Record<string, unknown>>();
+  } catch (e) {
+    console.error("[mcp] register failed, refused:", e instanceof Error ? e.message : String(e));
+    return { ok: false, status: 503, message: REGISTER_UNAVAILABLE };
+  }
+  if (r && r.client_id) return { ok: true, client: { clientId, clientName, redirectUris } };
+  if (!r || r.here_n === null || r.here_n === undefined) return { ok: false, status: 429, message: REGISTER_TOO_MANY_HERE };
+  return { ok: false, status: 429, message: REGISTER_TOO_MANY };
 }
 
 /** A friendly app name for the Allow screen, from the registered client name. */

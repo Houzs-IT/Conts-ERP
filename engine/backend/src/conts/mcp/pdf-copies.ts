@@ -85,6 +85,7 @@ export async function acceptPdfCopy(x: {
   if (!isPdf(x.bytes)) return { ok: false, status: 415, reason: "That is not a PDF." };
   const doc = await x.open(x.number);
   if (!doc.ok) return { ok: false, status: doc.status, reason: doc.reason };
+  if (SCAN_CODE_PDF_KINDS.has(doc.kind)) return { ok: false, status: 403, reason: COPY_SCAN_CODE_REFUSED };
   if (!(await x.mayPrint(doc.kind))) return { ok: false, status: 403, reason: "Only someone who may edit and print this document can keep its PDF." };
   if (x.renderedVersion && doc.version && Date.parse(x.renderedVersion) > Date.parse(doc.version)) {
     return { ok: false, status: 409, reason: "The PDF says it was drawn from a version newer than the document has." };
@@ -191,6 +192,14 @@ export const NO_COPY_YET =
   "No PDF has been printed for this document yet. Printing it once in Dream Crafter ERP (Print, Save or Preview on its page) makes it available here.";
 export const COPY_COST_REFUSED =
   "The stored PDF of this document shows cost or supplier prices, which your role does not see in Dream Crafter ERP, and a PDF cannot be stripped of them.";
+/** Documents whose printed PDF carries a public scan code (review of #1712): a delivery order's print has the driver's
+ *  QR, /d/<token>, which opens and advances the delivery with no sign-in (/api/public/do-scan/:token/advance). Of the
+ *  printed documents kept here (SO, PO, SI, DO, GRN, PI: engine/frontend/src/lib/printedPdfArchive.ts) only the
+ *  delivery order's generator draws one (vendor/scm/lib/delivery-order-pdf.ts); the run's packing list also carries a
+ *  scan code but has no document number and is never kept. */
+export const SCAN_CODE_PDF_KINDS: ReadonlySet<string> = new Set(["delivery_order"]);
+export const COPY_SCAN_CODE_REFUSED =
+  "This document carries a driver scan code, so it is not shared with the AI app. Open it in Dream Crafter ERP.";
 export const COPY_COMPANY_REFUSED = "The stored PDF belongs to a company you do not have access to.";
 
 /** The latest stored PDF of a document, for a person who may open that document now and may see what it shows. */
@@ -203,6 +212,7 @@ export async function servePdfCopy(x: {
 }): Promise<Served> {
   const doc = await x.open(x.number);
   if (!doc.ok) return { ok: false, status: doc.status, reason: doc.reason };
+  if (SCAN_CODE_PDF_KINDS.has(doc.kind)) return { ok: false, status: 403, reason: COPY_SCAN_CODE_REFUSED };
   const meta = await x.store.meta(doc.kind, doc.number);
   if (!meta) return { ok: false, status: 404, reason: NO_COPY_YET, none: true };
   if (meta.companyId !== null && x.allowedCompanyIds && !x.allowedCompanyIds.includes(meta.companyId)) return { ok: false, status: 403, reason: COPY_COMPANY_REFUSED };

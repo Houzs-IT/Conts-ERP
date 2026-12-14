@@ -34,7 +34,7 @@ export { mcpIdentity, type McpIdentity };
 import { isFinanceViewer, isProductCostViewer } from "../../services/pmsAccess";
 import { hasAnyAccess, parseContsAccess } from "../access";
 import { prepareAccount } from "../sso";
-import { classifyPath, moduleCatalog, readablePaths, redactMoney, redactSecrets, type RouteInfo } from "./access";
+import { classifyPath, isCanonicalPath, moduleCatalog, readablePaths, redactMoney, redactSecrets, withholdSigninLinks, type RouteInfo } from "./access";
 import { ALL_PAGES_MAX_ROWS, joinedReply, pagingOf, readAllPages } from "./all-pages";
 import { MAX_TEXT_CHARS, pdfNumberKey, runGetDocument, runGetFile, runGetPdf, type FetchedFile, type FileItem, type GetDocumentDeps, type StoredPdfAnswer } from "./documents";
 import { MCP_INNER_HEADER, mcpInnerSecret, recallVerified, rememberVerified } from "./inner";
@@ -53,7 +53,6 @@ import { CONTS_WRAPPERS } from "./write-conts/wrappers";
 import { HELP_TOOLS, HELP_TOOL_NAMES, explainScreen, howTo, showMe, whereIs, type HelpDeps } from "./help/help";
 import {
   appIdentity,
-  registerThrottle,
   consumeCode,
   createAuthRequest,
   createCode,
@@ -138,9 +137,10 @@ app.post("/oauth/register", async (c) => {
     return c.json({ error: "invalid_redirect_uri", error_description: "1-5 redirect URIs required, each on https://claude.ai, https://claude.com or https://chatgpt.com, or a loopback http://localhost or http://127.0.0.1 address" }, 400);
   }
   const ip = c.req.header("cf-connecting-ip") ?? "";
-  const throttled = await registerThrottle(c.env.DB, ip, Date.now());
-  if (throttled) return c.json({ error: "temporarily_unavailable", error_description: throttled }, 429, { "Retry-After": "3600" });
-  const cl = await registerClient(c.env.DB, typeof body.client_name === "string" ? body.client_name : "AI app", uris, ip);
+  // Read hardening (14 Dec 2026): the throttle check and the insert are one statement (./store.ts REGISTER_SQL).
+  const reg = await registerClient(c.env.DB, typeof body.client_name === "string" ? body.client_name : "AI app", uris, ip, Date.now());
+  if (!reg.ok) return c.json({ error: "temporarily_unavailable", error_description: reg.message }, reg.status, { "Retry-After": reg.status === 429 ? "3600" : "60" });
+  const cl = reg.client;
   return c.json(
     {
       client_id: cl.clientId,
@@ -313,6 +313,7 @@ function callerOf(c: Context<HonoEnv>): InnerCaller {
 /** One GET into the engine as the token's person. The only way a tool reaches engine data. */
 export function innerGet(k: InnerCaller, token: string, pathWithQuery: string, extra: Record<string, string> = {}): Promise<Response> {
   if (!appRef) throw new Error("MCP app not initialised");
+  if (!isCanonicalPath(pathWithQuery.split("?")[0])) return Promise.resolve(Response.json({ error: "Invalid path." }, { status: 400 }));
   const headers: Record<string, string> = { ...extra, authorization: `Bearer ${token}`, [MCP_INNER_HEADER]: mcpInnerSecret(), accept: "application/json" };
   return Promise.resolve(appRef.fetch(new Request(k.origin + pathWithQuery, { method: "GET", headers }), k.env, k.ctx));
 }
@@ -321,6 +322,7 @@ export function innerGet(k: InnerCaller, token: string, pathWithQuery: string, e
  *  middleware/auth.ts checks against this exact method, path and body (./write/permit.ts). */
 export function innerWrite(k: InnerCaller, token: string, method: string, path: string, body: string | null, permitId: string): Promise<Response> {
   if (!appRef) throw new Error("MCP app not initialised");
+  if (!isCanonicalPath(path.split("?")[0])) return Promise.resolve(Response.json({ error: "Invalid path." }, { status: 400 }));
   const headers: Record<string, string> = {
     authorization: `Bearer ${token}`,
     [MCP_INNER_HEADER]: mcpInnerSecret(),
@@ -717,7 +719,7 @@ async function helpTool(k: InnerCaller, id: McpIdentity, portal: string, name: s
   return { result: text(JSON.stringify(value)), status: 200, note: value.matched === false ? "no match" : "", target };
 }
 
-export async function callTool(k: InnerCaller, id: McpIdentity, token: string, name: string, args: Record<string, unknown>, earlierInBatch = 0): Promise<ToolResult> {
+export async function callTool(k: InnerCaller, id: McpIdentity, token: string, name: string, args: Record<string, unknown>): Promise<ToolResult> {
   const t0 = Date.now();
   const portal = portalSiteOf(k.env);
   let status = 200;
@@ -726,7 +728,7 @@ export async function callTool(k: InnerCaller, id: McpIdentity, token: string, n
   let result: ToolResult;
   let attached: FileItem[] = [];
   try {
-    const overLimit = await rateLimitRefusal(k.env.DB, id.user.id, t0, earlierInBatch);
+    const overLimit = await rateLimitRefusal(k.env.DB, id.user.id, t0);
     if (overLimit) {
       result = text(overLimit.message, true);
       status = overLimit.note === "rate limited" ? 429 : 503;
@@ -781,7 +783,8 @@ export async function callTool(k: InnerCaller, id: McpIdentity, token: string, n
   if (k.ctx) k.ctx.waitUntil(done);
   else await done;
   result = quoteRecordData(name, result);
-  return attached.length && !result.isError ? { ...result, content: [...result.content, ...attached] } : result;
+  // Files were scrubbed whole before they were cut into parts (./file-parts.ts filePart); names and uris here.
+  return withholdLinksInText(attached.length && !result.isError ? { ...result, content: [...result.content, ...attached] } : result);
 }
 
 /** Security review 13 (13 Dec 2026): customer names, addresses, emails, notes and every other text in a record were
@@ -801,11 +804,22 @@ export function quoteRecordData(tool: string, r: ToolResult): ToolResult {
   return { ...r, content };
 }
 
+/** Read hardening (14 Dec 2026): the last word on every reply's text, whatever tool made it. A sign-in-capable link
+ *  (an invitation, a password reset, a portal or survey link, anything carrying a token in its query) is withheld even
+ *  if it reached the text some way the field strip (./access.ts redactSecrets) did not see: a file name, a route's
+ *  own error message, a stored proposal's before. */
+export function withholdLinksInText(r: ToolResult): ToolResult {
+  const content = r.content.map((c) =>
+    c.type === "text" ? { ...c, text: withholdSigninLinks(c.text) } : c.type === "resource" ? { ...c, resource: { ...c.resource, uri: withholdSigninLinks(c.resource.uri) } } : c,
+  );
+  return { ...r, content };
+}
+
 // ── MCP JSON-RPC ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 type RpcReq = { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };
 
-async function handleRpc(k: InnerCaller, id: McpIdentity, token: string, m: RpcReq, earlierInBatch: number): Promise<unknown> {
+async function handleRpc(k: InnerCaller, id: McpIdentity, token: string, m: RpcReq): Promise<unknown> {
   const reply = (result: unknown) => ({ jsonrpc: "2.0", id: m.id ?? null, result });
   switch (m.method) {
     case "initialize": {
@@ -818,7 +832,7 @@ async function handleRpc(k: InnerCaller, id: McpIdentity, token: string, m: RpcR
     case "tools/list":
       return reply({ tools: MCP_TOOLS });
     case "tools/call":
-      return reply(await callTool(k, id, token, String(m.params?.name ?? ""), (m.params?.arguments as Record<string, unknown> | undefined) ?? {}, earlierInBatch));
+      return reply(await callTool(k, id, token, String(m.params?.name ?? ""), (m.params?.arguments as Record<string, unknown> | undefined) ?? {}));
     case "resources/list":
       return reply({ resources: [] });
     case "prompts/list":
@@ -860,10 +874,9 @@ app.post("/", async (c) => {
     return c.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: `At most ${MAX_BATCH} messages in one batch.` } }, 400);
   }
   const out: unknown[] = [];
-  let calls = 0;
+  // One at a time: each tools/call claims its own place in the rate limit as it starts (./ratelimit.ts).
   for (const m of msgs) {
-    const r = await handleRpc(k, id, token, m, calls);
-    if (m.method === "tools/call") calls += 1;
+    const r = await handleRpc(k, id, token, m);
     if (r) out.push(r);
   }
   if (out.length === 0) return c.body(null, 202);

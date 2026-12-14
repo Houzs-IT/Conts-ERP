@@ -33,6 +33,7 @@ import contsRecordSearch from "./conts/mcp/search-route"; // Conts
 import contsMcpWriteSettings from "./conts/mcp/write-conts/settings-route"; // Conts
 import contsAiActions from "./conts/mcp/write-conts/approvals-route"; // Conts
 import contsDocPdfs from "./conts/mcp/pdf-copies-route"; // Conts
+import { mcpPathFence } from "./conts/mcp/fence"; // Conts
 import renovationGlobalSearch from "./routes/renovationGlobalSearch";
 import contsMailWaiting from "./conts/mail-waiting-route";
 import contsMailCron from "./conts/mail-cron";
@@ -289,6 +290,10 @@ app.use(
 // D1 -> Supabase cutover: swap env.DB for the Postgres-backed shim on every
 // request, before auth + routes. Remove once all paths use Drizzle/postgres.js.
 app.use("*", dbInject);
+
+// Conts: a call carrying an AI Connector token may only land on a path the connector may use, checked on the path the
+// router actually matches (dot segments resolved), before any route, public or not (src/conts/mcp/fence.ts).
+app.use("*", mcpPathFence);
 
 app.get("/", (c) => c.json({ ok: true, service: "autocount-sync-api" }));
 // `sha` is the commit this Worker was built from — the deploy-watchdog compares
