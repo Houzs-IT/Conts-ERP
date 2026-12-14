@@ -46,7 +46,7 @@ const THUMB_PATH = '/api/scm/mfg-products/mfg-736c50bf621d/photo/mfg-product-pho
 
 function renderLine() {
   return render(
-    <SoLineCard index={0} draft={pickedDeskLine} onChange={() => {}} onRemove={() => {}} canRemove isEditing variantsRequired={false} />,
+    <SoLineCard index={0} draft={pickedDeskLine} onChange={() => {}} onRemove={() => {}} canRemove isEditing variantsRequired={false} seedSofaLegDefault={false} />,
   );
 }
 
