@@ -127,17 +127,28 @@ export function isTextLike(mimeType: string, fileName: string): boolean {
   return /^text\/|^application\/(?:json|xml|xhtml\+xml|csv|x-csv|ld\+json)|^image\/svg\+xml/i.test(mimeType) || /\.(?:html?|txt|csv|tsv|json|xml|md|markdown|svg|log)$/i.test(fileName);
 }
 
+/** The largest text-like file whose links are checked (link scrub memory fix, 14 Dec 2026): checking, base64 and the
+ *  reply of a larger one would not fit in a Worker's memory. A larger text-like file is refused, never sent unchecked. */
+export const TEXT_SCRUB_MAX_BYTES = 2 * 1024 * 1024;
+
 /** A text-like file has its sign-in-capable links withheld like every other reply (review of #1712), on the whole file
- *  before it is cut into parts, so a link never straddles two parts unseen. Other bytes are untouched. */
-export function withoutSigninLinks(bytes: Uint8Array, mimeType: string, fileName: string): Uint8Array {
-  if (!isTextLike(mimeType, fileName) || bytes.byteLength > FILE_MAX_BYTES) return bytes;
+ *  before it is cut into parts, so a link never straddles two parts unseen. Other bytes are untouched. Null when the
+ *  file is text-like and over TEXT_SCRUB_MAX_BYTES: it cannot be checked, so it is not sent. */
+export function withoutSigninLinks(bytes: Uint8Array, mimeType: string, fileName: string): Uint8Array | null {
+  if (!isTextLike(mimeType, fileName)) return bytes;
+  if (bytes.byteLength > TEXT_SCRUB_MAX_BYTES) return null;
   const text = new TextDecoder().decode(bytes);
   const cleaned = withholdSigninLinks(text);
   return cleaned === text ? bytes : new TextEncoder().encode(cleaned);
 }
 
 export async function filePart(input: FileInput): Promise<FilePart> {
-  const f = { ...input, bytes: withoutSigninLinks(input.bytes, input.mimeType, input.fileName) };
+  const scrubbed = withoutSigninLinks(input.bytes, input.mimeType, input.fileName);
+  if (!scrubbed) {
+    const shown = safeFileName(input.fileName);
+    return { ok: false, status: 413, message: `${shown} is ${mb(input.bytes.byteLength)} MB; this text file is too large to check for links, so it is not sent. Open it in Dream Crafter ERP.` };
+  }
+  const f = { ...input, bytes: scrubbed };
   const name = safeFileName(f.fileName);
   const size = f.bytes.byteLength;
   const mimeType = f.mimeType.toLowerCase();
