@@ -37,7 +37,7 @@ const EmployeesPage = lazy(() => import('./pages/EmployeesPage'));
 const MaintenancePage = lazy(() => import('./pages/MaintenancePage'));
 import { armEngineSignIn, loadEngineFrame } from './lib/engineSignIn';
 const SupplyChainEngine = lazy(loadEngineFrame);
-import { ENGINE_PATH } from './lib/scmEngine';
+import { ENGINE_PATH, engineOpenAddress } from './lib/scmEngine';
 import { useScmEngine } from './lib/useScmEngine';
 import { prefetchScreen } from './lib/routePrefetch';
 const UnitsPage = lazy(() => import('./pages/UnitsPage'));
@@ -212,6 +212,12 @@ function ToEmployees() {
   return <Navigate replace to={`/hr/employees?tab=${(asked && WORKERS_MOVED[asked]) || 'employee-master'}`} />;
 }
 
+/** An engine screen opened in a new tab from inside the frame (lib/scmEngine.ts engineOpenAddress): under its menu item. */
+function ToEngineScreen() {
+  const to = engineOpenAddress(new URLSearchParams(useLocation().search).get('path'));
+  return <Navigate replace to={to ?? '/'} />;
+}
+
 /** The old All tasks list: maintenance work opens Maintenance's History, everything else Cleaning's History. */
 function ToTaskHistory() {
   const kind = new URLSearchParams(useLocation().search).get('kind');
@@ -327,6 +333,7 @@ function Routed() {
       <Route path="/performance/showcase/owner" element={<ShowcaseRoute><OwnerPortalDemoPage /></ShowcaseRoute>} />
       <Route element={<AppLayout />}>
         <Route path="/" element={<DashboardPage />} />
+        <Route path="/engine" element={<ToEngineScreen />} />
         <Route path="/notifications" element={<NotificationsPage />} />
         <Route path="/portfolio" element={<PortfolioPage />} />
         <Route path="/portfolio/owner-report" element={<OwnerOverallReportPage />} />
