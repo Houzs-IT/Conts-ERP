@@ -26,6 +26,7 @@ import {
   useFabricTrackings,
   useCreateFabric,
   useBulkUpsertFabrics,
+  FABRIC_USES,
   type FabricTier,
 } from '../../vendor/scm/lib/fabric-queries';
 import { FabricsTable } from '../../vendor/scm/components/FabricsTable';
@@ -177,6 +178,10 @@ const NewFabricDialog = ({ onClose }: { onClose: () => void }) => {
     colours: '',
     sofaPriceTier: 'PRICE_2' as FabricTier,
     bedframePriceTier: 'PRICE_2' as FabricTier,
+    curtainPriceTier: 'PRICE_2' as FabricTier,
+    isForSofa: true,
+    isForBedframe: true,
+    isForCurtain: true,
   });
 
   const set = <K extends keyof typeof form>(k: K, v: typeof form[K]) =>
@@ -185,6 +190,10 @@ const NewFabricDialog = ({ onClose }: { onClose: () => void }) => {
   const submit = () => {
     if (!form.fabricCode.trim()) {
       notify({ title: 'Fabric Code is required.', tone: 'error' });
+      return;
+    }
+    if (!FABRIC_USES.some((use) => form[use.field])) {
+      void notify({ title: 'Pick at least one: Sofa, Bedframe or Curtain.', tone: 'error' });
       return;
     }
     const colourList = form.colours.split(',').map((s) => s.trim()).filter(Boolean).map((label) => ({ label }));
@@ -199,6 +208,10 @@ const NewFabricDialog = ({ onClose }: { onClose: () => void }) => {
       series: form.series.trim() || undefined,
       sofaPriceTier: form.sofaPriceTier,
       bedframePriceTier: form.bedframePriceTier,
+      curtainPriceTier: form.curtainPriceTier,
+      isForSofa: form.isForSofa,
+      isForBedframe: form.isForBedframe,
+      isForCurtain: form.isForCurtain,
       // Migration 0124/0125 — also create the POS-pickable fabric_library entry + colours.
       label: form.fabricDescription.trim() || form.fabricCode.trim(),
       colours: colourList,
@@ -261,11 +274,26 @@ const NewFabricDialog = ({ onClose }: { onClose: () => void }) => {
               onChange={(e) => set('colours', e.target.value)} />
           </label>
 
+          <fieldset className="mb-3">
+            <legend className={FIELD_LABEL}>Used for (shows in the fabric picker on these lines)</legend>
+            <div className="flex flex-wrap gap-2">
+              {FABRIC_USES.map((use) => (
+                <label key={use.field}
+                  className="flex min-h-11 cursor-pointer items-center gap-2 rounded-md border border-border px-3 text-[13px] text-ink has-[:checked]:border-primary-ink has-[:checked]:bg-primary-soft">
+                  <input type="checkbox" className="h-4 w-4 accent-primary-ink"
+                    checked={form[use.field]}
+                    onChange={(event) => set(use.field, event.target.checked)} />
+                  {use.label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+
           {/* Commander 2026-05-27 (Fix 6): only Price 1 and Price 2 are in
               commercial use today. PRICE_3 dropped from the dropdown but
               retained in the enum so historical rows still render their
               tier; click-cycle on the table collapses to a 2-state toggle. */}
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-3 gap-3">
             <label>
               <div className={FIELD_LABEL}>Sofa Tier</div>
               <select className={FIELD}
@@ -280,6 +308,15 @@ const NewFabricDialog = ({ onClose }: { onClose: () => void }) => {
               <select className={FIELD}
                 value={form.bedframePriceTier}
                 onChange={(e) => set('bedframePriceTier', e.target.value as FabricTier)}>
+                <option value="PRICE_1">Price 1</option>
+                <option value="PRICE_2">Price 2</option>
+              </select>
+            </label>
+            <label>
+              <div className={FIELD_LABEL}>Curtain Tier</div>
+              <select className={FIELD}
+                value={form.curtainPriceTier}
+                onChange={(event) => set('curtainPriceTier', event.target.value as FabricTier)}>
                 <option value="PRICE_1">Price 1</option>
                 <option value="PRICE_2">Price 2</option>
               </select>

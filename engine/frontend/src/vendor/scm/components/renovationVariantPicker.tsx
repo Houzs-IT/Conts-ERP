@@ -15,7 +15,7 @@ import { FabricColourCombobox, VariantSelect } from "./SoLineCard";
 import styles from "./SoLineCard.module.css";
 
 /** The variant categories that have pickers on the SO line (SoLineCard hasVariants). */
-export const PICKER_CATEGORIES = ["sofa", "bedframe", "fabric_accessory"] as const;
+export const PICKER_CATEGORIES = ["sofa", "bedframe", "fabric_accessory", "curtain"] as const;
 export const hasVariantPickers = (category: string | null | undefined): boolean =>
   (PICKER_CATEGORIES as readonly string[]).includes(String(category ?? "").toLowerCase());
 

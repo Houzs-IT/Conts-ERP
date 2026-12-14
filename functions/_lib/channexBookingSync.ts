@@ -3,7 +3,7 @@ import { liveInvoiceOf } from './guestDocuments';
 import { realNamePart } from './guestName';
 import { syncAvailabilityIfLinked } from './channexSync';
 import { bookingAmounts } from './channexAmounts';
-import { type Env, one, run, audit, nowIso } from './db';
+import { type Env, one, run, audit, nowIso, runAsImport } from './db';
 import { channexConfigured, channexBookingFeed, channexAckBookingRevision, channexChannelFor } from './channex';
 import { findClash, upsertGuest } from './reservations';
 import { bookingNotice } from './notices';
@@ -23,6 +23,11 @@ const OTA_PROVIDERS = ['airbnb', 'booking_com', 'agoda'];
  *  that must still answer 200, and from a manual "sync now" retry.
  *  https://docs.channex.io/api-v.1-documentation/bookings-collection */
 export async function processChannexBookingFeed(env: Env): Promise<{ processed: number; skipped: number }> {
+  // Every row it writes is recorded with source 'import' (by System from the webhook, by the person on "sync now").
+  return runAsImport(() => channexBookingFeedNow(env));
+}
+
+async function channexBookingFeedNow(env: Env): Promise<{ processed: number; skipped: number }> {
   if (!channexConfigured(env)) return { processed: 0, skipped: 0 };
   let processed = 0, skipped = 0;
   try {

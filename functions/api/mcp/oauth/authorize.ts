@@ -1,5 +1,6 @@
 import { type Env } from '../../../_lib/db';
 import { createAuthRequest, getClient, mcpReady } from '../../../_lib/mcpStore';
+import { validRedirectUri } from '../../../_lib/mcpAccess';
 import { originOf } from '../../../_lib/mcpDiscovery';
 
 const plain = (msg: string, status = 400) =>
@@ -21,6 +22,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const cl = await getClient(env, clientId);
   if (!cl) return plain('This AI app is not registered. Remove the connector in the AI app and add it again.');
   if (!cl.redirectUris.includes(redirectUri)) return plain('Invalid request: the return address does not match this AI app.');
+  // An app registered before the allowlist (security review, 14 Dec 2026) with any other return address is refused.
+  if (!validRedirectUri(redirectUri)) return plain('This AI app returns to an address the AI Connector does not accept (only Claude, ChatGPT, or an app on this computer at http://localhost or http://127.0.0.1). Remove the connector in the AI app and add it again.');
   if (get('response_type') !== 'code') return plain('Only response_type=code is supported.');
   const challenge = get('code_challenge');
   if (!/^[A-Za-z0-9_-]{43,128}$/.test(challenge) || get('code_challenge_method') !== 'S256') return plain('This AI app must use PKCE (S256).');

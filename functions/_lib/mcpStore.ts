@@ -10,11 +10,12 @@
  * Migrations are applied by hand here (Apply migrations to production), so until 0378 is in, mcpReady() is false and
  * every connector endpoint says so instead of failing; nothing else in the app reads these tables.
  */
-import { type Env, all, one, run, nowIso } from './db';
+import { type Env, all, one, run, nowIso, transaction } from './db';
 import { hasColumn } from './auth';
 import { ACTIONS_SETTING_KEY, ACTION_KINDS, ACTION_TTL_MS, PENDING_SQL, type ActionKind } from './mcpActions';
+import { APPROVAL_TTL_MS, DAILY_LIMITS, HIGH_SWITCH_KEY, SWITCH_KEYS, WRITE_MODULES, moduleSwitchKey, type WriteModule } from './mcpCatalog';
 import { WRITE_ACTIONS, writeSettingKey, type WriteAction } from './mcpWrite';
-import { RATE_COUNT_SQL, RATE_SQL } from './mcpMore';
+import { RATE_COUNT_SQL, RATE_LIMITED_STATUS, RATE_SQL, limitVerdict } from './mcpMore';
 
 export const MCP_TOKEN_PREFIX = 'ctmcp_';
 export const MCP_REFRESH_PREFIX = 'ctmcpr_';
@@ -65,11 +66,32 @@ export async function getClient(env: Env, clientId: string): Promise<McpClient |
   return { clientId: r.client_id, clientName: r.client_name || 'AI app', redirectUris: uris };
 }
 
-export async function registerClient(env: Env, name: string, redirectUris: string[]): Promise<McpClient> {
+/** Registrations in the last hour: from one address (its hash, migration 0475) and in all. Null when they cannot be
+ *  counted (the register endpoint then refuses: fail closed). Before 0475 only the overall count is kept. */
+export async function registrationCounts(env: Env, ipHash: string): Promise<{ ip: number; all: number } | null> {
+  try {
+    const since = new Date(Date.now() - 3600_000).toISOString();
+    const withIp = await changeReady(env);
+    const r = await one<{ ip: number; n: number }>(env,
+      `SELECT ${withIp ? 'COUNT(*) FILTER (WHERE registered_ip_hash = ?)' : '0'} AS ip, COUNT(*) AS n FROM mcp_oauth_clients WHERE created_at > ?`,
+      ...(withIp ? [ipHash] : []), since);
+    return { ip: Number(r?.ip ?? 0), all: Number(r?.n ?? 0) };
+  } catch (e) {
+    console.error('AI Connector registration count failed', e);
+    return null;
+  }
+}
+
+export async function registerClient(env: Env, name: string, redirectUris: string[], ipHash = ''): Promise<McpClient> {
   const clientId = `mcpc_${randomToken(18)}`;
   const clientName = (name || 'AI app').slice(0, 80);
-  await run(env, 'INSERT INTO mcp_oauth_clients (client_id, client_name, redirect_uris, created_at) VALUES (?, ?, ?, ?)',
-    clientId, clientName, JSON.stringify(redirectUris), nowIso());
+  if (ipHash && await changeReady(env)) {
+    await run(env, 'INSERT INTO mcp_oauth_clients (client_id, client_name, redirect_uris, created_at, registered_ip_hash) VALUES (?, ?, ?, ?, ?)',
+      clientId, clientName, JSON.stringify(redirectUris), nowIso(), ipHash);
+  } else {
+    await run(env, 'INSERT INTO mcp_oauth_clients (client_id, client_name, redirect_uris, created_at) VALUES (?, ?, ?, ?)',
+      clientId, clientName, JSON.stringify(redirectUris), nowIso());
+  }
   return { clientId, clientName, redirectUris };
 }
 
@@ -121,13 +143,19 @@ export async function consumeCode(env: Env, code: string): Promise<{ clientId: s
 
 export interface IssuedTokens { accessToken: string; refreshToken: string; expiresIn: number; tokenId: string }
 
-export async function issueTokens(env: Env, userId: string, clientId: string, accessTtlMs = ACCESS_TTL_MS): Promise<IssuedTokens> {
+/** Whether migration 0475 added mcp_tokens.redirect_uri (the return address a sign-in used). */
+export const tokenRedirectReady = (env: Env) => hasColumn(env, 'mcp_tokens', 'redirect_uri');
+/** The SQL for a token's used return address: the column once 0475 is applied, else NULL. `t` is the token alias. */
+export const tokenRedirectSql = async (env: Env, t = 't') => ((await tokenRedirectReady(env)) ? `${t}.redirect_uri` : 'NULL');
+
+export async function issueTokens(env: Env, userId: string, clientId: string, accessTtlMs = ACCESS_TTL_MS, redirectUri: string | null = null): Promise<IssuedTokens> {
   const accessToken = MCP_TOKEN_PREFIX + randomToken(32);
   const refreshToken = MCP_REFRESH_PREFIX + randomToken(32);
   const tokenId = `mcpt_${randomToken(12)}`;
-  await run(env, `INSERT INTO mcp_tokens (id, user_id, client_id, access_hash, access_expires_at, refresh_hash, refresh_expires_at, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-  tokenId, userId, clientId, await sha256Hex(accessToken), later(accessTtlMs), await sha256Hex(refreshToken), later(REFRESH_TTL_MS), nowIso());
+  const withRedirect = redirectUri !== null && await tokenRedirectReady(env);
+  await run(env, `INSERT INTO mcp_tokens (id, user_id, client_id, access_hash, access_expires_at, refresh_hash, refresh_expires_at, created_at${withRedirect ? ', redirect_uri' : ''})
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?${withRedirect ? ', ?' : ''})`,
+  tokenId, userId, clientId, await sha256Hex(accessToken), later(accessTtlMs), await sha256Hex(refreshToken), later(REFRESH_TTL_MS), nowIso(), ...(withRedirect ? [redirectUri] : []));
   return { accessToken, refreshToken, expiresIn: Math.floor(accessTtlMs / 1000), tokenId };
 }
 
@@ -197,9 +225,30 @@ export async function revokeUserTokens(env: Env, userId: string): Promise<number
 
 export interface CallLog { tokenId: string; userId: string; clientId: string; tool: string; target: string; status: number; ok: boolean; note: string; ms: number }
 
-/** One row per tool call. Never throws: a failed log line must not fail the answer. */
-export async function logCall(env: Env, c: CallLog): Promise<void> {
+/** The rate limit counted and the call logged in ONE locked step (independent review of 4ec5f9a7, nit): under a
+ *  transaction lock on the person, count their calls in the last minute and day, and write this call's row at once
+ *  (status 0 = running, or the rate-limited status when over), so parallel calls cannot all pass on the same count.
+ *  `over` is the refusal text or null; `logId` is the row logCall finishes. Throws when the count cannot be made. */
+export async function reserveCall(env: Env, c: Pick<CallLog, 'tokenId' | 'userId' | 'clientId' | 'tool'>, now = Date.now()): Promise<{ over: string | null; logId: string }> {
+  return transaction(env, async tx => {
+    await one(tx, 'SELECT 1 AS x FROM (SELECT pg_advisory_xact_lock(hashtext(?::text))) l', `mcp-rate:${c.userId}`);
+    const r = await one<{ minute: number; day: number }>(tx, RATE_SQL, new Date(now - 60_000).toISOString(), c.userId, new Date(now - 24 * 3600_000).toISOString());
+    const over = limitVerdict({ minute: Number(r?.minute ?? 0), day: Number(r?.day ?? 0) });
+    const logId = `mcpl_${randomToken(12)}`;
+    await run(tx, `INSERT INTO mcp_calls (id, token_id, user_id, client_id, tool, target, status, ok, note, ms, created_at) VALUES (?, ?, ?, ?, ?, '', ?, 0, '', 0, ?)`,
+      logId, c.tokenId, c.userId, c.clientId, c.tool.slice(0, 60), over ? RATE_LIMITED_STATUS : 0, new Date(now).toISOString());
+    return { over, logId };
+  });
+}
+
+/** One row per tool call (`logId`: finishes the row reserveCall wrote). Never throws: a failed log line must not fail the answer. */
+export async function logCall(env: Env, c: CallLog & { logId?: string | null }): Promise<void> {
   try {
+    if (c.logId) {
+      await run(env, 'UPDATE mcp_calls SET target = ?, status = ?, ok = ?, note = ?, ms = ? WHERE id = ?',
+        c.target.slice(0, 500), c.status, c.ok ? 1 : 0, c.note.slice(0, 300), c.ms, c.logId);
+      return;
+    }
     await run(env, `INSERT INTO mcp_calls (id, token_id, user_id, client_id, tool, target, status, ok, note, ms, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     `mcpl_${randomToken(12)}`, c.tokenId, c.userId, c.clientId, c.tool.slice(0, 60), c.target.slice(0, 500), c.status, c.ok ? 1 : 0, c.note.slice(0, 300), c.ms, nowIso());
@@ -263,12 +312,13 @@ export async function peekPendingKind(env: Env, id: string, tokenId: string, use
 
 export interface PendingAction { id: string; kind: ActionKind; payload: unknown; summary: string; expiresAt: string }
 
-export async function createPendingAction(env: Env, a: { tokenId: string; userId: string; kind: ActionKind; payload: unknown; summary: string }): Promise<PendingAction> {
+export async function createPendingAction(env: Env, a: { tokenId: string; userId: string; kind: ActionKind; payload: unknown; summary: string; tier?: 'high' }): Promise<PendingAction> {
   const id = `mcpx_${randomToken(18)}`;
   const expiresAt = later(ACTION_TTL_MS);
   // Lapsed proposals nobody confirmed go when a new one is made (kept 30 days for the record), so the table stays small.
   await run(env, PENDING_SQL.sweep, new Date(Date.now() - 30 * 24 * 3600_000).toISOString());
-  await run(env, PENDING_SQL.insert, id, a.tokenId, a.userId, a.kind, JSON.stringify(a.payload), a.summary.slice(0, 25_000), nowIso(), expiresAt);
+  // Outside the company (mcpActions.ts outsideRecipients): high tier, only ever approved in the ERP. Needs 0475.
+  await run(env, a.tier === 'high' ? PENDING_SQL.insertNamedHigh : PENDING_SQL.insert, id, a.tokenId, a.userId, a.kind, JSON.stringify(a.payload), a.summary.slice(0, 25_000), nowIso(), expiresAt);
   return { id, kind: a.kind, payload: a.payload, summary: a.summary, expiresAt };
 }
 
@@ -281,9 +331,13 @@ const pendingOf = (r: PendingRow): PendingAction => {
 
 /** Single use: the UPDATE claims the proposal for this token and person, while it has not lapsed and was never used.
  *  A second confirm, another person's or another connection's id, or a lapsed one finds nothing. */
-export async function consumePendingAction(env: Env, id: string, tokenId: string, userId: string): Promise<PendingAction | null> {
-  const r = await one<PendingRow>(env, PENDING_SQL.consume, nowIso(), id, tokenId, userId, nowIso());
-  return r ? pendingOf(r) : null;
+export async function consumePendingAction(env: Env, id: string, tokenId: string, userId: string): Promise<PendingAction | 'limit' | null> {
+  // The day's limit in the claim itself, one person at a time (security review round 2, item C).
+  const since = new Date(Date.now() - 24 * 3600_000).toISOString();
+  const sql = (await changeReady(env)) ? PENDING_SQL.consumeLimitedTiers : PENDING_SQL.consumeLimited;
+  const r = await claimLocked(env, userId, sql, [nowIso(), id, tokenId, userId, nowIso(), userId, since, DAILY_LIMITS.normal]);
+  if (r) return pendingOf(r);
+  return (await confirmedInLastDay(env, userId)).normal >= DAILY_LIMITS.normal ? 'limit' : null;
 }
 
 /** Marks a proposal cancelled (unused only). Returns whether one was. */
@@ -297,10 +351,108 @@ export async function finishPendingAction(env: Env, id: string, outcome: 'done' 
   catch (e) { console.error('AI Connector action result not saved', id, e); }
 }
 
-/** Confirmed actions (done or failed) of one person in the last 24 hours, for the daily limit. */
-export async function confirmedInLastDay(env: Env, userId: string): Promise<number> {
-  const r = await one<{ n: number }>(env, PENDING_SQL.countDay, userId, new Date(Date.now() - 24 * 3600_000).toISOString());
-  return Number(r?.n ?? 0);
+/** Confirmed actions (done or failed) of one person in the last 24 hours, normal and high apart, for the one daily
+ *  rule (mcpCatalog.ts DAILY_LIMITS). Before migration 0475 every action is normal. */
+export async function confirmedInLastDay(env: Env, userId: string): Promise<{ normal: number; high: number }> {
+  const since = new Date(Date.now() - 24 * 3600_000).toISOString();
+  if (await changeReady(env)) {
+    const r = await one<{ normal: number; high: number }>(env, PENDING_SQL.countDayTiers, userId, since);
+    return { normal: Number(r?.normal ?? 0), high: Number(r?.high ?? 0) };
+  }
+  const r = await one<{ n: number }>(env, PENDING_SQL.countDay, userId, since);
+  return { normal: Number(r?.n ?? 0), high: 0 };
+}
+
+/* ---------- the write catalog (migration 0475; functions/_lib/mcpCatalog.ts, mcpChange.ts) ---------- */
+
+/** Whether migration 0475 added the tier, approval and catalog columns (and the 'change' kind with them). */
+export const changeReady = (env: Env) => hasColumn(env, 'mcp_pending_actions', 'armed_at');
+
+/** The catalog switches: one per module and the high-risk one (settings mcp.write.*, '1' = on). Off unless management
+ *  turned them on; the main "Allow AI actions" switch is checked as well by the callers. */
+export async function catalogSwitches(env: Env): Promise<{ modules: Record<WriteModule, boolean>; high: boolean }> {
+  const rows = await all<{ key: string; value: string }>(env, `SELECT key, value FROM settings WHERE key IN (${SWITCH_KEYS.map(() => '?').join(', ')})`, ...SWITCH_KEYS);
+  const on = new Set(rows.filter(r => r.value === '1').map(r => r.key));
+  return { modules: Object.fromEntries(WRITE_MODULES.map(m => [m, on.has(moduleSwitchKey(m))])) as Record<WriteModule, boolean>, high: on.has(HIGH_SWITCH_KEY) };
+}
+
+export async function setSetting01(env: Env, key: string, on: boolean): Promise<void> {
+  await run(env, 'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at',
+    key, on ? '1' : '0', nowIso());
+}
+
+export interface PendingPeek { kind: ActionKind; tier: 'normal' | 'high' | null; armed: boolean; actionId: string | null; payload: unknown }
+
+/** A proposal this connection may still confirm, with its tier and whether it was sent for approval. Reads only. */
+export async function peekPending(env: Env, id: string, tokenId: string, userId: string): Promise<PendingPeek | null> {
+  if (!(await changeReady(env))) {
+    const k = await peekPendingKind(env, id, tokenId, userId);
+    return k ? { kind: k, tier: null, armed: false, actionId: null, payload: null } : null;
+  }
+  const r = await one<{ kind: string; tier: string | null; armed_at: string | null; action_id: string | null; payload_json: string }>(env, PENDING_SQL.peekFull, id, tokenId, userId, nowIso());
+  if (!r || !(ACTION_KINDS as readonly string[]).includes(r.kind)) return null;
+  let payload: unknown = null;
+  try { payload = JSON.parse(r.payload_json); } catch { payload = null; }
+  return { kind: r.kind as ActionKind, tier: r.tier === 'high' ? 'high' : r.tier === 'normal' ? 'normal' : null, armed: !!r.armed_at, actionId: r.action_id, payload };
+}
+
+export async function createPendingChange(env: Env, a: { tokenId: string; userId: string; tier: 'normal' | 'high'; actionId: string; payload: unknown; summary: string }): Promise<PendingAction> {
+  const id = `mcpx_${randomToken(18)}`;
+  const expiresAt = later(ACTION_TTL_MS);
+  await run(env, PENDING_SQL.sweep, new Date(Date.now() - 30 * 24 * 3600_000).toISOString());
+  await run(env, PENDING_SQL.insertChange, id, a.tokenId, a.userId, JSON.stringify(a.payload), a.summary.slice(0, 25_000), nowIso(), expiresAt, a.tier, a.actionId);
+  return { id, kind: 'change', payload: a.payload, summary: a.summary, expiresAt };
+}
+
+/** confirm_action on a high-risk proposal: sent for approval in the ERP for APPROVAL_TTL_MS. Its new expiry, or null. */
+export async function armPending(env: Env, id: string, tokenId: string, userId: string): Promise<string | null> {
+  const expiresAt = new Date(Date.now() + APPROVAL_TTL_MS).toISOString();
+  const r = await one<{ expires_at: string }>(env, PENDING_SQL.arm, nowIso(), expiresAt, id, tokenId, userId, nowIso());
+  return r ? String(r.expires_at) : null;
+}
+
+/** One person's claims, one at a time (a transaction-scoped lock on their id), so the daily limit counted inside the
+ *  claim statement cannot be passed by parallel confirms (security review round 2, item C). */
+async function claimLocked(env: Env, userId: string, sql: string, args: unknown[]): Promise<PendingRow | null> {
+  return transaction(env, async tx => {
+    await one(tx, 'SELECT 1 AS x FROM (SELECT pg_advisory_xact_lock(hashtext(?::text))) l', `mcp-claim:${userId}`);
+    return one<PendingRow>(tx, sql, ...args);
+  });
+}
+
+/** Claims a normal catalog proposal once, the day's normal count in the same statement: the row, 'limit', or null. */
+export async function consumePendingChange(env: Env, id: string, tokenId: string, userId: string): Promise<PendingAction | 'limit' | null> {
+  const since = new Date(Date.now() - 24 * 3600_000).toISOString();
+  const r = await claimLocked(env, userId, PENDING_SQL.consumeChange, [nowIso(), id, tokenId, userId, nowIso(), userId, since, DAILY_LIMITS.normal]);
+  if (r) return pendingOf(r);
+  return (await confirmedInLastDay(env, userId)).normal >= DAILY_LIMITS.normal ? 'limit' : null;
+}
+
+/** The person's own high-risk proposal, approved in the ERP: claimed once with the day's high count: row, 'limit', null. */
+export async function approvePendingHigh(env: Env, id: string, userId: string): Promise<(PendingAction & { actionId: string | null }) | 'limit' | null> {
+  // Any kind sent for approval: a catalog change, or an email / meeting / Mail Center reply going outside.
+  const since = new Date(Date.now() - 24 * 3600_000).toISOString();
+  const r = await claimLocked(env, userId, PENDING_SQL.approveHigh, [nowIso(), id, userId, nowIso(), userId, since, DAILY_LIMITS.high]);
+  if (r) return { ...pendingOf(r), actionId: (r as { action_id?: string | null }).action_id ?? null };
+  return (await confirmedInLastDay(env, userId)).high >= DAILY_LIMITS.high ? 'limit' : null;
+}
+
+export async function rejectPendingHigh(env: Env, id: string, userId: string): Promise<boolean> {
+  return !!(await one(env, PENDING_SQL.rejectHigh, nowIso(), id, userId));
+}
+
+export interface ApprovalRow {
+  id: string; kind: string; actionId: string | null; summary: string; payload: unknown; proposedAt: string; sentAt: string; expiresAt: string;
+  usedAt: string | null; outcome: string | null; result: string | null; redirectUris: string[]; redirectUsed: string | null; clientId: string | null;
+}
+/** The person's high-risk actions sent for approval, newest first (System > AI Connector). */
+export async function listApprovals(env: Env, userId: string): Promise<ApprovalRow[]> {
+  const rows = await all<{ id: string; kind: string; action_id: string | null; summary: string; payload_json: string; created_at: string; armed_at: string; expires_at: string; used_at: string | null; outcome: string | null; result: string | null; redirect_uris: string | null; redirect_uri: string | null; client_id: string | null }>(env, PENDING_SQL.listApprovals, userId);
+  const parse = (t: string | null) => { try { return JSON.parse(t ?? '') as unknown; } catch { return null; } };
+  return rows.map(r => ({
+    id: r.id, kind: r.kind, actionId: r.action_id, summary: r.summary, payload: parse(r.payload_json), proposedAt: r.created_at, sentAt: r.armed_at, expiresAt: r.expires_at,
+    usedAt: r.used_at, outcome: r.outcome, result: r.result, redirectUris: (parse(r.redirect_uris) as string[] | null) ?? [], redirectUsed: r.redirect_uri, clientId: r.client_id,
+  }));
 }
 
 /* ---------- rate limit (round 3; functions/_lib/mcpMore.ts limitVerdict) ---------- */

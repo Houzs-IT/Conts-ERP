@@ -22,6 +22,21 @@ jobs:
   backend:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # A throwaway Postgres for the AI connector's atomic-limit race (tests-pg/mcpAtomicLimits.pg.test.ts): the rate
+    # limit and /register statements use Postgres arrays, jsonb and data-modifying CTEs no stand-in can run.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: ci
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     defaults:
       run:
         working-directory: engine/backend
@@ -37,6 +52,16 @@ jobs:
         run: npx tsc -b
       - name: Lint ratchet
         run: npm run lint
+      # The AI Connector (src/conts/mcp): the write catalog ratchet (every registered write route has an entry, read
+      # from app.routes at test time), the confirm-first write flow per tier, the write fence, and the help tools.
+      - name: AI connector tests
+        run: npm run test:mcp
+      - name: AI connector write catalog up to date
+        run: npm run audit:mcp-write-catalog
+      - name: AI connector limits race on real Postgres
+        run: npx vitest run --config vitest.pg.config.ts tests-pg/mcpAtomicLimits.pg.test.ts
+        env:
+          TEST_DATABASE_URL: postgres://postgres@127.0.0.1:5432/ci
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 20

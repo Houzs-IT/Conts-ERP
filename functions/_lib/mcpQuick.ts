@@ -73,6 +73,10 @@ export function kpiFigures(kpisReply: unknown): Record<string, number> {
     else if (KPI_NAMES[key]) {
       out[KPI_NAMES[key]] = rm(k.value);
       if (key === 'income_per_unit' && k.units !== undefined) out.activeUnits = num(k.units);
+      if (key === 'net_owner_payout' && k.statementIncome !== undefined) {
+        out.ownerStatementIncomeRm = rm(k.statementIncome);
+        out.operatorShareEstimateRm = rm(k.statementOperatorShare);
+      }
     }
   }
   return out;
@@ -85,8 +89,22 @@ export function summariseBusiness(month: string, today: string, cur: unknown, pr
   if (before) for (const [k, v] of Object.entries(now)) if (k in before && k !== 'activeUnits') change[k] = k === 'occupancyPct' ? Math.round((v - before[k]) * 10) / 10 : pctChange(v, before[k]);
   const inProgress = month === today.slice(0, 7);
   const money = 'reservationIncomeRm' in now;
+  // Live test, 14 Dec 2026: the owners' payout read as more than double the income. They are on different bases: the
+  // income is the month to date over rental units without rent to rent; the payout is the statement engine's whole
+  // month over every owner's units, with fixed rents and minimum top-ups paid whatever the bookings. Each figure says
+  // its basis and period, and the statement engine's own income for the payout's basis sits beside it.
+  const throughDay = inProgress ? today : `${month}-${String(new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate()).padStart(2, '0')}`;
+  const bases = money ? {
+    reservationIncomeRm: `${month}-01 to ${throughDay}${inProgress ? ' (to date)' : ''}: host payout after the channel's service fee, split by night, rental units only (no rent to rent). Dashboard basis.`,
+    ownerPayoutEstimateRm: `${month}, the whole month (booked nights after today included): owner statement engine over every owner's units, with fixed rents, minimum top-ups and owner adjustments. Estimate until the statements are final.`,
+    ...('ownerStatementIncomeRm' in now ? {
+      ownerStatementIncomeRm: `${month}, the whole month: the income the owner statements are worked from, the same basis as ownerPayoutEstimateRm. Compare the payout with this, not with reservationIncomeRm.`,
+      operatorShareEstimateRm: `${month}, the whole month: what The Conts keeps on that same basis.`,
+    } : {}),
+  } : null;
   return {
     month,
+    ...(bases ? { basis: bases } : {}),
     note: `Same figures as the Dashboard. Income = host payout after the channel's service fee, split by night into the month, rental units only (no rent to rent). Money in RM.${inProgress ? ` ${month} is in progress: it counts stays up to today (${today}); the previous month is the whole month.` : ''}${money ? '' : ' Money figures are not shown for this account.'}`,
     thisMonth: now,
     previousMonth: before ? { month: prevMonth(month), ...before } : null,
@@ -140,9 +158,13 @@ export function summariseToday(today: unknown, exceptions: unknown) {
       maintenanceOpen: counts.maintenance_open ?? 0,
       unreadGuestMessages: counts.escalations ?? 0,
     },
-    // What needs a person, highest risk first (the Dashboard's list).
-    needsAttention: arr(obj(exceptions).exceptions).slice(0, 12).map(e => ({
+    // What needs a person, highest risk first (the Dashboard's list), each with the date it is about (live test, 14 Dec
+    // 2026), and statements ready to send with their months ("final, not sent": owner_statement_summary's finalNotSent).
+    needsAttention: arr(obj(exceptions).exceptions).map(e => ({
       level: String(e.tone ?? ''), title: String(e.title ?? ''), detail: String(e.detail ?? ''),
+      ...(e.date ? { date: String(e.date) } : {}),
+      ...(e.nextGuestAt ? { time: String(e.nextGuestAt) } : {}),
+      ...(Array.isArray(e.months) ? { byMonth: e.months, definition: 'final, not sent yet (owner_statement_summary finalNotSent for one month)' } : {}),
       ...(e.revenueAtRisk !== undefined && e.revenueAtRisk !== null ? { revenueAtRiskRm: rm(e.revenueAtRisk) } : {}),
     })),
   };

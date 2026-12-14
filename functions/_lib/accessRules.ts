@@ -249,7 +249,7 @@ export interface PersonArea {
   noEdit: boolean;
 }
 export interface PersonAccess {
-  user: { id: string; fullName: string; departmentId: string; departmentName: string; positionId: string | null; positionName: string | null; kind: DepartmentKind; side: Side };
+  user: { id: string; fullName: string; departmentId: string; departmentName: string; positionId: string | null; positionName: string | null; kind: DepartmentKind; side: Side; departmentSide: Side; ownSide: Side };
   areas: PersonArea[];
   canEdit: boolean;
 }
@@ -258,12 +258,13 @@ export type PersonResult = { found: 'no-user' } | { found: 'no-department' } | {
 interface PersonRow {
   id: string; full_name: string; department_id: string | null; position_id: string | null;
   dept_name: string | null; kind: string | null; dept_side: string | null; pos_name: string | null;
+  department_side: string | null; own_side: string | null;
 }
 
 /** The person's grid: effective level and origin per area, their own override, and what they would get without it. */
 export async function personAccess(env: Env, userId: string, canEdit: boolean): Promise<PersonResult> {
   const row = await one<PersonRow>(env,
-    `SELECT u.id, u.full_name, u.department_id, u.position_id, d.name AS dept_name, d.kind, ${(await userRolesReady(env)) ? sideWithRolesSql('u', 'd') : sideSql('u', 'd')} AS dept_side, p.name AS pos_name
+    `SELECT u.id, u.full_name, u.department_id, u.position_id, d.name AS dept_name, d.kind, ${(await userRolesReady(env)) ? sideWithRolesSql('u', 'd') : sideSql('u', 'd')} AS dept_side, p.name AS pos_name, d.side AS department_side, u.side AS own_side
        FROM users u LEFT JOIN departments d ON d.id = u.department_id LEFT JOIN positions p ON p.id = u.position_id WHERE u.id = ?`, userId);
   if (!row) return { found: 'no-user' };
   if (!row.department_id || !row.dept_name || !isKind(row.kind) || !isSide(row.dept_side)) return { found: 'no-department' };
@@ -287,7 +288,8 @@ export async function personAccess(env: Env, userId: string, canEdit: boolean): 
   return {
     found: 'ok',
     body: {
-      user: { id: row.id, fullName: row.full_name, departmentId: row.department_id, departmentName: row.dept_name, positionId: row.position_id, positionName: row.pos_name, kind, side },
+      user: { id: row.id, fullName: row.full_name, departmentId: row.department_id, departmentName: row.dept_name, positionId: row.position_id, positionName: row.pos_name, kind, side,
+        departmentSide: isSide(row.department_side) ? row.department_side : side, ownSide: isSide(row.own_side) ? row.own_side : 'both' },
       areas, canEdit,
     },
   };

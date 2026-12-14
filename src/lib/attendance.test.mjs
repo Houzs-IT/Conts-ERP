@@ -68,8 +68,8 @@ test('building radius: whole metres from 20 m to 5 km, or empty for the default'
 });
 
 test('a building row reads as a punch site, with no radius of its own until one is set', () => {
-  assert.deepEqual(toSite({ id: 'p1', name: 'Sky Suites', latitude: 3.1, longitude: 101.6, punch_radius_m: null }),
-    { id: 'p1', name: 'Sky Suites', lat: 3.1, lng: 101.6, radiusM: null });
+  assert.deepEqual(toSite({ id: 'p1', name: 'Sky Suites', latitude: 3.1, longitude: 101.6, punch_radius_m: null, punch_site_active: false }),
+    { id: 'p1', name: 'Sky Suites', lat: 3.1, lng: 101.6, radiusM: null, isActive: false });
 });
 
 test('coordinates: text or numbers in range, anything else is no location', () => {

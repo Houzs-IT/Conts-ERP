@@ -1,5 +1,5 @@
 /**
- * AI Connector actions, document flow and PDF links (owner, 26 Nov 2026): the pure rules, unit-tested in
+ * AI Connector actions and document flow (owner, 26 Nov 2026): the pure rules, unit-tested in
  * src/lib/mcpActions.test.mjs. The tools themselves are in mcpServer.ts.
  *
  * ACTIONS, "confirm first, then do" (先确认再做). The connector may book a meeting and send an email for the signed-in
@@ -11,50 +11,40 @@
  *
  * THE WRITE FENCE. A connector token is read-only in the session middleware (functions/api/_middleware.ts). A non-GET
  * passes only when ALL of these hold (connectorDecision below): this isolate's inner secret is on the request, a second
- * header names the action being confirmed, the method + path is in ACTION_ALLOWLIST, and confirm_action granted a
- * permit for exactly that action, method, path and person in this same request, just after it consumed the row. The
- * permit is single use and lives 60 seconds (mcpInner.ts). Anything else stays 403.
+ * header names the action being confirmed, and confirm_action granted a permit for that action in this same request,
+ * just after it claimed the row: one person, one write catalog entry (mcpCatalog.ts), the exact address, and the
+ * entry's body keys (a named action's narrower BODY_FENCE where it has one). The permit is single use and lives 60
+ * seconds (mcpInner.ts). Anything else stays 403.
  */
+import { COMPANY_DOMAINS, DAILY_LIMITS, bodyAllowed, catalogEntry, entryMatches, fenceAdmits, isOutside, outsideAddresses, queryAllowed } from './mcpCatalog';
 
-/** The only writes a connector token can ever make, and only through confirm_action (`:ref` = one safe id segment):
- *  - booking a meeting: the Meetings page's own Book (functions/api/meetings/[[path]].ts -> the IT Hub);
- *  - the Mail Center sign-on: the engine session Mail Center opens with (functions/api/supply-chain/engine-session.ts),
- *    used once to send the confirmed email through Mail Center's own Compose (engine /api/mail-center/compose), or
- *    (round 4b) the confirmed reply through Mail Center's own Reply (engine /api/mail-center/threads/:id/reply);
- *  - round 4b notes: the reservation drawer's "Staff notes" save (PATCH /api/reservations/:id/details, staffNotes only)
- *    and a cleaning job's "Notes for the cleaner" (PATCH /api/housekeeping/tasks/:id, instructions only). The body a
- *    permit allows is fenced too (BODY_FENCE): a note can never carry times, state, kind, amount or anything else. */
-export const ACTION_ALLOWLIST: readonly (readonly [string, string])[] = [
-  ['POST', '/api/meetings/meetings'],
-  ['POST', '/api/supply-chain/engine-session'],
-  ['PATCH', '/api/reservations/:ref/details'],
-  ['PATCH', '/api/housekeeping/tasks/:ref'],
-];
-
-export const ACTION_KINDS = ['meeting', 'email', 'mail_reply', 'reservation_note', 'cleaning_note'] as const;
+export const ACTION_KINDS = ['meeting', 'email', 'mail_reply', 'reservation_note', 'cleaning_note', 'change'] as const;
 export type ActionKind = typeof ACTION_KINDS[number];
 /** A proposal lapses after 10 minutes. */
 export const ACTION_TTL_MS = 10 * 60_000;
-/** Confirmed actions per person in any 24 hours. */
-export const MAX_CONFIRMED_PER_DAY = 30;
+/** Confirmed actions per person in any 24 hours (the normal count of mcpCatalog.ts DAILY_LIMITS, the one rule). */
+export const MAX_CONFIRMED_PER_DAY = DAILY_LIMITS.normal;
 /** The owner's switch on the AI Connector page, in the settings table. Off unless set to '1'. */
 export const ACTIONS_SETTING_KEY = 'mcp.actionsEnabled';
-export const ACTIONS_OFF = 'AI actions are switched off by your admin. Management can turn on "Allow AI actions (meetings, email)" on System > AI Connector.';
+export const ACTIONS_OFF = 'AI actions are switched off by your admin. Management can turn on "Allow AI actions" on System > AI Connector.';
 
 const norm = (p: string) => String(p ?? '').split('?')[0].replace(/\/+$/, '');
-const REF = '[A-Za-z0-9._-]{1,80}';
-// The allow-list paths hold only letters, "/", "-" and ":ref": nothing to escape.
-const ALLOW_RE = ACTION_ALLOWLIST.map(([m, p]) => [m, new RegExp(`^${p.replace(':ref', REF)}$`)] as const);
 
-export const isAllowlisted = (method: string, path: string) =>
-  ALLOW_RE.some(([m, re]) => m === method.toUpperCase() && re.test(norm(path)));
+/** The write catalog entry each named action writes through (mcpCatalogData.ts). */
+export const NAMED_ENTRY = {
+  meeting: 'meeting_book',
+  engine_session: 'supply_chain_engine_session',
+  reservation_note: 'reservation_details',
+  cleaning_note: 'cleaning_job_update',
+} as const;
 
-/** The keys a fenced write's JSON body may carry, exactly what the ERP screen sends for that action, each a string.
- *  mail_reply is the engine reply (checked in mcpWrite.ts before it is sent; it never passes the session middleware). */
+/** The keys a named action's JSON body may carry, narrower than its catalog entry: exactly what the ERP screen sends
+ *  for that action, each a string. mail_reply is the engine reply (checked in mcpWrite.ts before it is sent; it never
+ *  passes the session middleware). */
 export const BODY_FENCE: Record<string, readonly string[]> = {
   reservation_note: ['staffNotes'],
   cleaning_note: ['instructions'],
-  mail_reply: ['text', 'afterMessageId'],
+  mail_reply: ['text', 'afterMessageId', 'to', 'strictAfter'],
 };
 
 /** Whether a fenced write's body carries only its allowed keys (at least one, strings only). No fence: any body. */
@@ -64,17 +54,23 @@ export function actionBodyAllowed(fence: string | undefined, body: unknown): boo
   if (!keys || !body || typeof body !== 'object' || Array.isArray(body)) return false;
   const b = body as Record<string, unknown>;
   const ks = Object.keys(b);
-  return ks.length > 0 && ks.every(k => keys.includes(k) && typeof b[k] === 'string');
+  // Strings only, but for the engine's strictAfter flag, which may only be `true` (never false: it cannot be switched off).
+  return ks.length > 0 && ks.every(k => keys.includes(k) && (k === 'strictAfter' ? b[k] === true : typeof b[k] === 'string'));
 }
 
-/** What confirm_action granted for one action: who, the one method + path it may call, and (round 4b) the body fence. */
-export interface ActionPermit { userId: string; method: string; path: string; exp: number; fence?: string }
+/** What confirm_action granted for one action: who, the catalog entry, the one address (path and query) it may call,
+ *  and a named action's narrower body fence. */
+export interface ActionPermit { userId: string; entryId: string; method: string; path: string; exp: number; fence?: string }
+
+/** A body that was sent but is not JSON: never admitted. */
+export const UNREADABLE_BODY = Symbol('unreadable body');
 
 /**
  * The session middleware's decision for a request carrying a connector token (functions/api/_middleware.ts
  * connectorRequest). `permit` is what takeActionPermit returned for the action header (null when there was none), and
- * `userId` the token's person (null before it was resolved). `body` is the write's parsed JSON body (fenced permits).
- *   'refuse'  403: no inner secret, or a write that is not a confirmed, allow-listed action of this person;
+ * `userId` the token's person (null before it was resolved). `path` may carry its query; `body` is the write's parsed
+ * JSON body (undefined: none sent).
+ *   'refuse'  403: no inner secret, or a write that is not the confirmed catalog action of this person;
  *   'read'    a GET / HEAD from the connector's own tool runner;
  *   'write'   the one write confirm_action is performing right now.
  */
@@ -83,9 +79,14 @@ export function connectorDecision(x: { method: string; path: string; innerOk: bo
   const method = x.method.toUpperCase();
   if (method === 'GET' || method === 'HEAD') return 'read';
   if (!x.actionId || !x.permit || !x.userId) return 'refuse';
-  if (!isAllowlisted(method, x.path)) return 'refuse';
   const p = x.permit;
-  if (p.exp <= x.now || p.userId !== x.userId || p.method !== method || norm(p.path) !== norm(x.path)) return 'refuse';
+  const e = catalogEntry(p.entryId);
+  if (!e || !fenceAdmits(e) || !entryMatches(e, method, x.path)) return 'refuse';
+  if (p.exp <= x.now || p.userId !== x.userId || p.method.toUpperCase() !== method) return 'refuse';
+  const [path, ...q] = String(x.path).split('?');
+  const [ppath, ...pq] = String(p.path).split('?');
+  if (norm(ppath) !== norm(path) || q.join('?') !== pq.join('?') || !queryAllowed(e, q.join('?'))) return 'refuse';
+  if (x.body === UNREADABLE_BODY || !bodyAllowed(e, x.body)) return 'refuse';
   if (p.fence && !actionBodyAllowed(p.fence, x.body)) return 'refuse';
   return 'write';
 }
@@ -229,6 +230,23 @@ export function proposeMeeting(args: Record<string, unknown>, dir: MeetingDirect
 /** The body Mail Center's Compose takes (engine/backend/src/routes/mail-center.ts POST /compose). No attachments. */
 export interface EmailPayload { fromAddress: string; to: string[]; cc: string[]; subject: string; text: string }
 
+/** The company's own domains and the inside/outside rule: mcpCatalog.ts (only theconts.com / dreamcrafter.my, never
+ *  the sender's own domain; display names and lists parsed). Re-exported for the callers here. */
+export { COMPANY_DOMAINS, isOutside };
+
+/** The Connect rule (owner, 14 Dec 2026), for the named actions too: anything the AI sends OUTSIDE the company needs
+ *  the person's own click in the ERP. Every address of an email (to, cc, bcc), a meeting's guest emails, or a Mail
+ *  Center reply's recipients that is outside the company. Empty: internal only (confirm in the chat as before). */
+export function outsideRecipients(kind: ActionKind, payload: unknown): string[] {
+  const p = (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>;
+  if (kind === 'email') return outsideAddresses(p.to, p.cc, p.bcc);
+  if (kind === 'meeting') return outsideAddresses(p.guestEmails);
+  if (kind === 'mail_reply') return outsideAddresses(p.to, p.recipients);
+  return [];
+}
+/** The named kinds that can need the in-app approval. */
+export const APPROVAL_KINDS = ['change', 'meeting', 'email', 'mail_reply'] as const;
+
 /** propose_email's checks: the same as Mail Center's Compose (every address valid, a subject and a body), plus limits.
  *  Whether the person may send from that mailbox is Mail Center's own rule, checked when it sends. */
 export function proposeEmail(args: Record<string, unknown>, defaultFrom: string): Proposal<EmailPayload> {
@@ -249,11 +267,17 @@ export function proposeEmail(args: Record<string, unknown>, defaultFrom: string)
   if (problems.length) return { ok: false, problems };
   const uniq = (xs: string[]) => [...new Set(xs)];
   const mail: EmailPayload = { fromAddress, to: uniq(to), cc: uniq(cc).filter(c => !to.includes(c)), subject, text };
+  const label = (a: string) => (isOutside(a) ? `OUTSIDE: ${a}` : a);
+  const everyone = [...mail.to, ...mail.cc];
+  const outside = everyone.filter(a => isOutside(a));
   const summary = [
     'Send this email through Mail Center',
     `From: ${mail.fromAddress}`,
-    `To: ${mail.to.join(', ')}`,
-    mail.cc.length ? `Cc: ${mail.cc.join(', ')}` : '',
+    `To: ${mail.to.map(label).join(', ')}`,
+    mail.cc.length ? `Cc: ${mail.cc.map(label).join(', ')}` : '',
+    outside.length
+      ? `${outside.length} of ${everyone.length} recipient${everyone.length === 1 ? ' is' : 's are'} OUTSIDE the company (not ${COMPANY_DOMAINS.join(' or ')}): check each one before you confirm.`
+      : `All ${everyone.length} recipient${everyone.length === 1 ? ' is' : 's are'} inside the company.`,
     `Subject: ${subject}`,
     '',
     text,
@@ -373,36 +397,6 @@ export function statementFlow(origin: string, statementId: string, report: unkno
   return { start, chain, notes: units.length ? ['The reservations behind each unit\'s figures are listed on the statement report.'] : ['This statement has no report to draw (made before Property OS).'] };
 }
 
-/* ---------- PDF download links ---------- */
-
-/** Where connector PDFs are kept in the MEDIA bucket. */
-export const EXPORT_PREFIX = 'mcp-exports/';
-export const EXPORT_TTL_MS = 15 * 60_000;
-
-async function hmacHex(secret: string, text: string): Promise<string> {
-  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(`mcp-export|${secret}`), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(text));
-  return Array.from(new Uint8Array(sig), b => b.toString(16).padStart(2, '0')).join('');
-}
-
-/** The query string of a short-lived download link for one stored file. */
-export async function signExport(secret: string, key: string, exp: number): Promise<string> {
-  return `k=${enc(key)}&e=${exp}&s=${await hmacHex(secret, `${key}|${exp}`)}`;
-}
-
-/** 'ok', 'expired', or 'bad' (wrong signature, or not a connector export). Constant-time compare. */
-export async function verifyExport(secret: string, key: string, exp: string, sig: string, now: number): Promise<'ok' | 'expired' | 'bad'> {
-  if (!secret || !key.startsWith(EXPORT_PREFIX) || key.includes('..') || !/^\d{10,16}$/.test(exp) || !/^[0-9a-f]{64}$/.test(sig)) return 'bad';
-  const want = await hmacHex(secret, `${key}|${exp}`);
-  let diff = 0;
-  for (let i = 0; i < want.length; i++) diff |= want.charCodeAt(i) ^ sig.charCodeAt(i);
-  if (diff !== 0) return 'bad';
-  return Number(exp) > now ? 'ok' : 'expired';
-}
-
-/** A file name that is safe in a header and a bucket key. */
-export const safeFileName = (s: string) => (s.replace(/[^A-Za-z0-9 ._()-]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100) || 'document');
-
 /** The IT Hub's 409 for a booking (src/lib/meetings.ts ConflictReply) in one plain sentence, with its suggestion. */
 export function conflictText(body: unknown, dir: MeetingDirectory | null): string {
   const b = obj(body);
@@ -433,6 +427,19 @@ export const PENDING_SQL = {
   consume: `UPDATE mcp_pending_actions SET used_at = ?
       WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL AND expires_at > ?
       RETURNING id, kind, payload_json, summary, expires_at`,
+  /** args: usedAt, id, tokenId, userId, now, userId, since, max. `consume` with the day's count below max in the same
+   *  statement (security review round 2, item C), before migration 0475 (every action normal). */
+  consumeLimited: `UPDATE mcp_pending_actions SET used_at = ?
+      WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL AND expires_at > ?
+        AND (SELECT count(*) FROM mcp_pending_actions c WHERE c.user_id = ? AND c.used_at > ? AND (c.outcome IS NULL OR c.outcome <> 'cancelled')) < ?
+      RETURNING id, kind, payload_json, summary, expires_at`,
+  /** The same once 0475 is applied: the named actions count as normal, high-risk ones apart. */
+  consumeLimitedTiers: `UPDATE mcp_pending_actions SET used_at = ?
+      WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL AND expires_at > ? AND kind <> 'change'
+        AND tier IS DISTINCT FROM 'high'
+        AND (SELECT count(*) FROM mcp_pending_actions c WHERE c.user_id = ? AND c.used_at > ?
+               AND (c.outcome IS NULL OR c.outcome <> 'cancelled') AND c.tier IS DISTINCT FROM 'high') < ?
+      RETURNING id, kind, payload_json, summary, expires_at`,
   /** args: usedAt, id, tokenId, userId */
   cancel: `UPDATE mcp_pending_actions SET used_at = ?, outcome = 'cancelled'
       WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL RETURNING id`,
@@ -444,4 +451,51 @@ export const PENDING_SQL = {
   /** args: userId, since */
   countDay: `SELECT count(*)::int AS n FROM mcp_pending_actions
       WHERE user_id = ? AND used_at > ? AND (outcome IS NULL OR outcome <> 'cancelled')`,
+  /* ---- the write catalog (migration 0475): a 'change' proposal with its tier and catalog entry ---- */
+  /** args: id, tokenId, userId, kind, payload, summary, createdAt, expiresAt. A named action that goes OUTSIDE the
+   *  company: high tier, so it is only ever sent for approval in the ERP, never claimed from the chat. */
+  insertNamedHigh: `INSERT INTO mcp_pending_actions (id, token_id, user_id, kind, payload_json, summary, created_at, expires_at, tier)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'high')`,
+  insertChange: `INSERT INTO mcp_pending_actions (id, token_id, user_id, kind, payload_json, summary, created_at, expires_at, tier, action_id)
+    VALUES (?, ?, ?, 'change', ?, ?, ?, ?, ?, ?)`,
+  /** args: id, tokenId, userId, now. A proposal this connection may still confirm, with its tier and whether its
+   *  it was sent for approval in the ERP; claims nothing. */
+  peekFull: `SELECT kind, tier, armed_at, action_id, payload_json FROM mcp_pending_actions
+      WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL AND expires_at > ?`,
+  /** args: armedAt, newExpiresAt, id, tokenId, userId, now. confirm_action on a high-risk proposal: sent for the
+   *  person's approval in the ERP (armed_at = when), waiting 24 hours from then; claims nothing. Only once. */
+  arm: `UPDATE mcp_pending_actions SET armed_at = ?, expires_at = ?
+      WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL AND expires_at > ? AND tier = 'high' AND armed_at IS NULL
+      RETURNING id, expires_at`,
+  /** args: usedAt, id, tokenId, userId, now, userId, since, max. confirm_action claims a NORMAL proposal once (a
+   *  high-risk one never from the chat), with the day's normal count below max in the same statement (security review
+   *  round 2, item C; mcpStore runs it under a per-person transaction lock, so parallel confirms cannot pass it). */
+  consumeChange: `UPDATE mcp_pending_actions SET used_at = ?
+      WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL AND expires_at > ? AND kind = 'change'
+        AND tier IS DISTINCT FROM 'high'
+        AND (SELECT count(*) FROM mcp_pending_actions c WHERE c.user_id = ? AND c.used_at > ?
+               AND (c.outcome IS NULL OR c.outcome <> 'cancelled') AND c.tier IS DISTINCT FROM 'high') < ?
+      RETURNING id, kind, payload_json, summary, expires_at, tier, action_id`,
+  /** args: usedAt, id, userId, now, userId, since, max. The person approves THEIR OWN high-risk proposal in the ERP:
+   *  waiting (sent for approval), not expired, claimed once, the day's high count below max in the same statement. */
+  approveHigh: `UPDATE mcp_pending_actions SET used_at = ?
+      WHERE id = ? AND user_id = ? AND used_at IS NULL AND expires_at > ? AND kind IN ('change', 'meeting', 'email', 'mail_reply')
+        AND tier = 'high' AND armed_at IS NOT NULL
+        AND (SELECT count(*) FROM mcp_pending_actions c WHERE c.user_id = ? AND c.used_at > ?
+               AND (c.outcome IS NULL OR c.outcome <> 'cancelled') AND c.tier = 'high') < ?
+      RETURNING id, kind, payload_json, summary, expires_at, tier, action_id`,
+  /** args: usedAt, id, userId. Rejected in the ERP by the person: never runs. */
+  rejectHigh: `UPDATE mcp_pending_actions SET used_at = ?, outcome = 'cancelled', result = 'rejected in the ERP'
+      WHERE id = ? AND user_id = ? AND used_at IS NULL AND kind IN ('change', 'meeting', 'email', 'mail_reply') AND tier = 'high' AND armed_at IS NOT NULL
+      RETURNING id`,
+  /** args: userId. The person's high-risk actions sent for approval (waiting, expired, done, rejected), newest first,
+   *  with the AI app's return address (it names the app; the name an app gives itself is not trusted). */
+  listApprovals: `SELECT p.id, p.kind, p.action_id, p.summary, p.payload_json, p.created_at, p.armed_at, p.expires_at, p.used_at, p.outcome, p.result,
+        c.redirect_uris, t.redirect_uri, t.client_id
+      FROM mcp_pending_actions p LEFT JOIN mcp_tokens t ON t.id = p.token_id LEFT JOIN mcp_oauth_clients c ON c.client_id = t.client_id
+      WHERE p.user_id = ? AND p.kind IN ('change', 'meeting', 'email', 'mail_reply') AND p.tier = 'high' AND p.armed_at IS NOT NULL
+      ORDER BY p.armed_at DESC LIMIT 50`,
+  /** args: userId, since. Confirmed actions in 24 hours, normal (the named actions too) and high apart. */
+  countDayTiers: `SELECT count(*) FILTER (WHERE tier IS DISTINCT FROM 'high')::int AS normal, count(*) FILTER (WHERE tier = 'high')::int AS high
+      FROM mcp_pending_actions WHERE user_id = ? AND used_at > ? AND (outcome IS NULL OR outcome <> 'cancelled')`,
 };

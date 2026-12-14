@@ -14,6 +14,7 @@ import { fileToUpload, forwardClaims } from '../../_lib/claimsForward';
  *         asks finance to pay a supplier by the name on the bill only: Direct Pay to Supplier, chew 12 Nov 2026)
  *    POST float/top-up-request                                                                (a float's keeper)
  *    POST requests/:id/withdraw                                                               (office staff)
+ *    POST receipts/:id/withdraw: deletes the person's own receipt while finance has not checked it   (everyone)
  *    POST requests/:id/resubmit (multipart): a withdrawn or rejected request changed and sent again, the same number
  *         (chew, 13 Nov 2026)                                                                 (office staff)
  *    POST requests/:id/balance (multipart): the rest of a paid deposit's AP invoice, nothing filled in again; the formal
@@ -100,11 +101,12 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     }
     return res;
   }
-  if (path === 'float/top-up-request' || (!field && /^requests\/[^/]+\/withdraw$/.test(path))) {
+  const isReceiptWithdraw = /^receipts\/[^/]+\/withdraw$/.test(path);
+  if (path === 'float/top-up-request' || isReceiptWithdraw || (!field && /^requests\/[^/]+\/withdraw$/.test(path))) {
     const res = await forwardClaims(env, session, 'POST', `/${path}`, {});
     if (res.ok) {
-      await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: path === 'float/top-up-request' ? 'claims.top_up_asked' : 'claims.request_withdrawn',
-        entityTable: path === 'float/top-up-request' ? 'petty_cash_floats' : 'payment_requests', entityId: path.split('/')[1] ?? '', source });
+      await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: path === 'float/top-up-request' ? 'claims.top_up_asked' : isReceiptWithdraw ? 'claims.receipt_deleted' : 'claims.request_withdrawn',
+        entityTable: path === 'float/top-up-request' ? 'petty_cash_floats' : isReceiptWithdraw ? 'staff_receipts' : 'payment_requests', entityId: path.split('/')[1] ?? '', source });
     }
     return res;
   }

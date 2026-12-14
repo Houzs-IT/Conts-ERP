@@ -101,6 +101,7 @@ function HighlightFromUrl() {
   return new URLSearchParams(search).has('highlight') ? <Suspense fallback={null}><HighlightOverlay /></Suspense> : null;
 }
 const AiConnectPage = lazy(() => import('./pages/AiConnectPage'));
+const DreamCrafterAiConnectPage = lazy(() => import('./pages/DreamCrafterAiConnectPage'));
 const NotDesignedPage = lazy(() => import('./pages/NotDesignedPage'));
 // The portal's shell carries its four-language strings (src/lib/portalI18n.ts): only cleaners and technicians load it.
 const FieldShell = lazy(() => import('./components/FieldShell'));
@@ -272,7 +273,7 @@ function Routed() {
   // A guest booking a meeting room through a link someone sent them: no sign-in, signed in or not (MeetingBookPage).
   if (/^\/book\/[^/]+$/.test(location.pathname)) return <div className="meetings-ui"><Suspense fallback={<BootScreen />}><MeetingBookPage /></Suspense></div>;
   // An AI app's "Allow?" screen opened before signing in comes back after sign-in (lib/aiConnectReturn.ts).
-  if (!user && location.pathname === '/ai-connect') rememberAiConnect(location.pathname + location.search);
+  if (!user && (location.pathname === '/ai-connect' || location.pathname === '/dream-crafter-ai-connect')) rememberAiConnect(location.pathname + location.search);
   if (!user) return <Suspense fallback={<BootScreen />}><LoginPage /></Suspense>;
   // A temporary password (invite, or management's Reset password) must be replaced before anything else. Sign-in
   // sends the browser to /change-password, which has no screen of its own, so this holds on every address.
@@ -289,6 +290,8 @@ function Routed() {
   }
   // The AI Connector's "Allow?" screen (Claude / ChatGPT sends people here): on its own, no menu, any device.
   if (location.pathname === '/ai-connect') return <Suspense fallback={<BootScreen />}><AiConnectPage /></Suspense>;
+  // The same for the Dream Crafter AI Connector, the supply chain engine's own (engine/backend/src/conts/mcp).
+  if (location.pathname === '/dream-crafter-ai-connect') return <Suspense fallback={<BootScreen />}><DreamCrafterAiConnectPage /></Suspense>;
   const account = location.pathname === '/account';
   // Field roles: single-column 44px shell, not the desk nav.
   if (user.role === 'renovator') {

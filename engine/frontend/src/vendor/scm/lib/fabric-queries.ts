@@ -38,7 +38,7 @@ const fabricWriteFailed = (err: unknown) => {
 
 export type FabricCategoryValue = 'B.M-FABR' | 'S-FABR' | 'S.M-FABR' | 'LINING' | 'WEBBING';
 export type FabricTier = 'PRICE_1' | 'PRICE_2' | 'PRICE_3';
-export type FabricTierField = 'sofaPriceTier' | 'bedframePriceTier';
+export type FabricTierField = 'sofaPriceTier' | 'bedframePriceTier' | 'curtainPriceTier';
 
 export type FabricTrackingRow = {
   id: string;
@@ -48,6 +48,7 @@ export type FabricTrackingRow = {
   price_tier: FabricTier | null;
   sofa_price_tier: FabricTier | null;
   bedframe_price_tier: FabricTier | null;
+  curtain_price_tier: FabricTier | null;
   price_sen: number;
   soh_sen: number;
   po_outstanding_sen: number;
@@ -66,7 +67,21 @@ export type FabricTrackingRow = {
      Inactive fabrics hide from NEW-entry pickers; existing docs keep their
      code. Optional so the UI tolerates an API that predates the migration. */
   is_active?: boolean | null;
+  is_for_sofa?: boolean;
+  is_for_bedframe?: boolean;
+  is_for_curtain?: boolean;
 };
+
+export type FabricUseField = 'isForSofa' | 'isForBedframe' | 'isForCurtain';
+
+export const FABRIC_USES = [
+  { field: 'isForSofa', column: 'is_for_sofa', label: 'Sofa' },
+  { field: 'isForBedframe', column: 'is_for_bedframe', label: 'Bedframe' },
+  { field: 'isForCurtain', column: 'is_for_curtain', label: 'Curtain' },
+] as const satisfies readonly { field: FabricUseField; column: keyof FabricTrackingRow; label: string }[];
+
+export const isFabricForUse = (fabric: FabricTrackingRow, column: (typeof FABRIC_USES)[number]['column']): boolean =>
+  fabric[column] !== false;
 
 /* The NON-SENSITIVE subset served by GET /fabric-tracking/lite — name + price
    tiers, NO cost/stock. Everything the SO fabric dropdown + PC-Order detail need
@@ -114,6 +129,7 @@ export type FabricLite = Pick<
   | 'price_tier'
   | 'sofa_price_tier'
   | 'bedframe_price_tier'
+  | 'curtain_price_tier'
   | 'series'
   | 'is_active'
 >;
@@ -235,7 +251,7 @@ export function useUpdateFabricTier() {
       qc.invalidateQueries({ queryKey: ['fabric-tracking'] });
       qc.invalidateQueries({ queryKey: ['mfg-products'] });  // price display might shift
       const tierLabel = vars.tier.replace('PRICE_', 'P');
-      const fieldLabel = vars.field === 'bedframePriceTier' ? 'bedframe' : 'sofa';
+      const fieldLabel = vars.field === 'bedframePriceTier' ? 'bedframe' : vars.field === 'curtainPriceTier' ? 'curtain' : 'sofa';
       // Light-touch in-app toast via the app-wide NotifyDialog (serviceNotify bridge).
       if (res.affectedProducts === null) {
         /* The tier DID change; only the propagation count could not be read.
@@ -345,6 +361,10 @@ export type NewFabric = {
   fabricCategory?: FabricCategoryValue;
   sofaPriceTier?: FabricTier;
   bedframePriceTier?: FabricTier;
+  curtainPriceTier?: FabricTier;
+  isForSofa?: boolean;
+  isForBedframe?: boolean;
+  isForCurtain?: boolean;
   supplierCode?: string;
   series?: string;
   priceSen?: number;
@@ -378,6 +398,19 @@ export function useBulkUpsertFabrics() {
       authedFetch<BulkUpsertResult>(`/fabric-tracking/bulk-upsert`, {
         method: 'POST',
         body: JSON.stringify({ rows }),
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['fabric-tracking'] }),
+    onError: fabricWriteFailed,
+  });
+}
+
+export function useUpdateFabricUse() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { id: string; fabricCode: string; field: FabricUseField; isForUse: boolean }) =>
+      authedFetch<BulkUpsertResult>(`/fabric-tracking/bulk-upsert`, {
+        method: 'POST',
+        body: JSON.stringify({ rows: [{ id: args.id, fabricCode: args.fabricCode, [args.field]: args.isForUse }] }),
       }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['fabric-tracking'] }),
     onError: fabricWriteFailed,

@@ -25,6 +25,7 @@ import { escapeForOr } from "../lib/postgrest-search";
 import { paginateAll } from "../lib/paginate-all";
 import { loadProductAndModel } from "../lib/allowed-options-check";
 import { fabricAllowedByPool } from "../shared/fabric-pool";
+import { variantCategoryOf } from "../lib/renovation-flow-rules";
 import type { Env, Variables } from "../env";
 
 export const fabricColours = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -112,7 +113,17 @@ export function coloursOnOffer<T extends Record<string, unknown>>(
  *  outgrows 1000 matching colours for one search would lose the tail again. */
 export const OFFER_SCAN_ROWS = 1000;
 
-export const seriesIsRetired = (retired: ReadonlySet<string>, series: unknown): boolean => {
+const FABRIC_USE_COLUMN_BY_CATEGORY: Readonly<Record<string, string>> = {
+  SOFA: "is_for_sofa",
+  ACCESSORY: "is_for_sofa",
+  BEDFRAME: "is_for_bedframe",
+  CURTAIN: "is_for_curtain",
+};
+
+export const fabricUseColumnFor = (category: string | null, subCategory: string | null): string | null =>
+  FABRIC_USE_COLUMN_BY_CATEGORY[String(variantCategoryOf(category, subCategory) ?? "").toUpperCase()] ?? null;
+
+export const seriesIsRetired =(retired: ReadonlySet<string>, series: unknown): boolean => {
   const s = String(series ?? "").trim();
   return s !== "" && retired.has(s);
 };
@@ -201,13 +212,18 @@ fabricColours.get("/", async (c) => {
      for free, with no extra fetch on a phone. Owner 2026-09-11:
      「它只要有启用，就有打开」. docs/bugs/0818. */
   let retiredCodes = new Set<string>();
+  let activeTrackingRows: Record<string, unknown>[] = [];
   {
     /* Paged: the register held 938 rows on 21 Nov 2026; a code past the 1,000th would lose its retired flag. */
     const { data: trkRows, error: trkErr } = await paginateAll((from, to) =>
-      scopeToCompany(supabase.from("fabric_trackings").select("id, fabric_code, is_active"), c).order("id").range(from, to));
+      scopeToCompany(supabase.from("fabric_trackings")
+        .select("id, fabric_code, is_active, is_for_sofa, is_for_bedframe, is_for_curtain"), c).order("id").range(from, to));
     /* Same degradation rule as the series read below: an unreadable stock
        register must not empty the picker. */
-    if (!trkErr) retiredCodes = retiredByCode(trkRows ?? [], "fabric_code", "is_active");
+    if (!trkErr) {
+      retiredCodes = retiredByCode(trkRows ?? [], "fabric_code", "is_active");
+      activeTrackingRows = (trkRows ?? []).filter((row) => row.is_active === true);
+    }
   }
 
   let retiredSeries = new Set<string>();
@@ -227,8 +243,12 @@ fabricColours.get("/", async (c) => {
      disallowed fabric, so nothing is let through that could not be before. */
   let pool: readonly string[] | null = null;
   if (rawQ && itemCode) {
-    const { model, lookupError } = await loadProductAndModel(supabase, itemCode, activeCompanyId(c));
-    if (!lookupError) pool = model?.allowed_options?.fabrics ?? null;
+    const { product, model, lookupError } = await loadProductAndModel(supabase, itemCode, activeCompanyId(c));
+    if (!lookupError) {
+      pool = model?.allowed_options?.fabrics ?? null;
+      const useColumn = fabricUseColumnFor(product?.category ?? null, product?.sub_category ?? null);
+      if (useColumn) retiredCodes = new Set([...retiredCodes, ...retiredByCode(activeTrackingRows, "fabric_code", useColumn)]);
+    }
   }
 
   // Dual-read camelCase ?? snake_case — cover the PostgREST casing either way.

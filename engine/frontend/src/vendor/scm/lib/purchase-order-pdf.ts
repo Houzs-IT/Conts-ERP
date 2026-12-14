@@ -38,6 +38,7 @@
 // autotable didDrawPage hook + jsPDF putTotalPages.
 // ----------------------------------------------------------------------------
 
+import { noteRenderedFrom } from '../../../lib/printedPdfArchive';
 import { buildDefaultSofaCells, effectiveDelivery, findModule, fmtMoneySen, isoForExport, SOFA_MODULES, type Cell, type Depth } from '@2990s/shared';
 import { formatPhone } from '@2990s/shared/phone';
 import { parseProvenanceNote } from '../../shared/transfer-vocabulary';
@@ -903,6 +904,8 @@ export async function generatePurchaseOrderPdf(
   await opts?.appendAfter?.(doc);
   // Was a private copy of the old ASCII-only scrub — a China supplier's name is
   // exactly the case it destroyed, and the PO is the document that goes to them.
+  // Conts: the kept copy records the version this PDF was drawn from (lib/printedPdfArchive.ts).
+  noteRenderedFrom(header);
   deliverPdf(
     doc,
     `${poDisplayNumber(header.po_number, header.revision)}-${safeName(supplierName)}.pdf`,
