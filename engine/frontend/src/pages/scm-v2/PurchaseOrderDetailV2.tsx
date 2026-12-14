@@ -102,6 +102,7 @@ import { HoldChip } from "../../vendor/scm/components/HoldChip";
 
 import { DocumentHistoryDrawer } from "./DocumentHistoryDrawer";
 import { FocAmount } from "../../vendor/scm/components/FocAmount";
+import { SkuPhotoThumb } from "../../vendor/scm/components/SkuPhotoThumb";
 import { ADD_LINE_LABEL, addLineHref } from "../../vendor/scm/lib/add-line-handoff";
 import { RenovationDocBlock, renoLineColumns, useRenoDocInfo } from "./RenovationDocInfo";
 import { DocAttachments, LineFilesButton } from "../../components/doc-attachments/DocAttachments";
@@ -779,52 +780,55 @@ function PurchaseOrderDetailV2ReadOnly() {
         const skuName = (l.description || l.material_name || "").trim();
         const showSkuName = skuName !== "" && skuName.toUpperCase() !== primary.toUpperCase() && skuName !== secondary;
         return (
-          <div className="min-w-0">
-            <div className="truncate text-[13px] font-semibold text-ink">
-              {primary}
+          <div className="flex min-w-0 items-start gap-2">
+            <SkuPhotoThumb itemCode={l.item_code} />
+            <div className="min-w-0">
+              <div className="truncate text-[13px] font-semibold text-ink">
+                {primary}
+              </div>
+              {showSkuName && (
+                <div className="mt-0.5 truncate text-[12px] text-ink-secondary" title={skuName}>
+                  {skuName}
+                </div>
+              )}
+              {secondary && (
+                <div className="mt-0.5 flex items-center gap-2 font-mono text-[11px] text-ink-muted">
+                  <span className="truncate text-ink-secondary">{secondary}</span>
+                </div>
+              )}
+              {/* The line's REMARK (purchase_order_items.notes) — the SO line's
+                  twin, rendered the same way (SalesOrderDetailV2's Item cell).
+                  Owner 2026-09-04: 「SO line 和 PO line 的 remarks」. This is not
+                  a duplicate of the identity above: it is free text that appears
+                  nowhere else on the row, and on the 923 of 1,117 migrated
+                  company-1 PO lines that carry it (measured 2026-09-04), it is
+                  AutoCount's own Description 2 — the customer's spec text in the
+                  salesperson's own words. Nothing on
+                  this page rendered it before, so the migration's copy was
+                  invisible. It WRAPS rather than truncating: half an instruction
+                  is worse than none. */}
+              {remark && (
+                <div className="mt-1 whitespace-pre-wrap break-words text-[11.5px] italic leading-snug text-ink-secondary">
+                  {remark}
+                </div>
+              )}
+              {/* SO-drift redline — what the source SO now requests vs what this
+                  PO still holds. The same note the editor shows, so the reader
+                  sees the pending change without opening the SO. */}
+              {showDrift && l.so_drift && (
+                <div className="mt-1 grid gap-0.5 rounded border border-err/30 bg-err/5 px-2 py-1 text-[11px] font-semibold text-err">
+                  {l.so_drift.itemChanged && (
+                    <span>⚠ SO now orders {l.so_drift.itemSo} (this PO still has {l.so_drift.itemPo}) — cancel &amp; re-raise is safer.</span>
+                  )}
+                  {!l.so_drift.itemChanged && l.so_drift.specSo !== l.so_drift.specPo && (
+                    <span>⚠ SO spec now: {l.so_drift.specSo || "—"} (this PO still: {l.so_drift.specPo || "—"})</span>
+                  )}
+                  {l.so_drift.warehouseChanged && (
+                    <span>⚠ SO warehouse moved — this PO still points at the old one.</span>
+                  )}
+                </div>
+              )}
             </div>
-            {showSkuName && (
-              <div className="mt-0.5 truncate text-[12px] text-ink-secondary" title={skuName}>
-                {skuName}
-              </div>
-            )}
-            {secondary && (
-              <div className="mt-0.5 flex items-center gap-2 font-mono text-[11px] text-ink-muted">
-                <span className="truncate text-ink-secondary">{secondary}</span>
-              </div>
-            )}
-            {/* The line's REMARK (purchase_order_items.notes) — the SO line's
-                twin, rendered the same way (SalesOrderDetailV2's Item cell).
-                Owner 2026-09-04: 「SO line 和 PO line 的 remarks」. This is not
-                a duplicate of the identity above: it is free text that appears
-                nowhere else on the row, and on the 923 of 1,117 migrated
-                company-1 PO lines that carry it (measured 2026-09-04), it is
-                AutoCount's own Description 2 — the customer's spec text in the
-                salesperson's own words. Nothing on
-                this page rendered it before, so the migration's copy was
-                invisible. It WRAPS rather than truncating: half an instruction
-                is worse than none. */}
-            {remark && (
-              <div className="mt-1 whitespace-pre-wrap break-words text-[11.5px] italic leading-snug text-ink-secondary">
-                {remark}
-              </div>
-            )}
-            {/* SO-drift redline — what the source SO now requests vs what this
-                PO still holds. The same note the editor shows, so the reader
-                sees the pending change without opening the SO. */}
-            {showDrift && l.so_drift && (
-              <div className="mt-1 grid gap-0.5 rounded border border-err/30 bg-err/5 px-2 py-1 text-[11px] font-semibold text-err">
-                {l.so_drift.itemChanged && (
-                  <span>⚠ SO now orders {l.so_drift.itemSo} (this PO still has {l.so_drift.itemPo}) — cancel &amp; re-raise is safer.</span>
-                )}
-                {!l.so_drift.itemChanged && l.so_drift.specSo !== l.so_drift.specPo && (
-                  <span>⚠ SO spec now: {l.so_drift.specSo || "—"} (this PO still: {l.so_drift.specPo || "—"})</span>
-                )}
-                {l.so_drift.warehouseChanged && (
-                  <span>⚠ SO warehouse moved — this PO still points at the old one.</span>
-                )}
-              </div>
-            )}
           </div>
         );
       },
