@@ -1,9 +1,10 @@
+import type { ReactElement } from 'react';
 import { resolveApiAssetUrl } from '../../../components/scm-v2/PhotoGallery';
 import { useSkuPhotoThumbByCode } from '../lib/mfg-products-queries';
 
 const SKU_THUMB_PX = 32;
 
-export function SkuPhotoThumb({ itemCode }: { itemCode: string | null | undefined }): JSX.Element | null {
+export function SkuPhotoThumb({ itemCode }: { itemCode: string | null | undefined }): ReactElement | null {
   const thumbUrl = useSkuPhotoThumbByCode(itemCode || undefined).data;
   if (!thumbUrl) return null;
   return (
