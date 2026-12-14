@@ -1,5 +1,6 @@
 import type { CellHookData } from 'jspdf-autotable';
 import { resolveApiAssetUrl } from '../../../components/scm-v2/PhotoGallery';
+import { correlatedFetch } from '../../../lib/requestCorrelation';
 import { loadSkuPhotoThumbUrl } from './mfg-products-queries';
 import type { PdfPhotoImage } from './pdf-item-photos';
 
@@ -18,7 +19,7 @@ async function fetchRowSkuPhoto(
   try {
     const thumbUrl = await loadSkuPhotoThumbUrl(itemCode);
     if (!thumbUrl) return null;
-    const response = await fetch(resolveApiAssetUrl(thumbUrl));
+    const response = await correlatedFetch(resolveApiAssetUrl(thumbUrl));
     if (!response.ok) return null;
     return await toImage(await response.blob());
   } catch {
