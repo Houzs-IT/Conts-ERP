@@ -303,13 +303,20 @@ Tests are in `engine/backend/src/conts/mcp/*.test.ts` (light suite).
   withheld) or JSON-escaped (`https:\/\/`). Text files are scrubbed whole before they are cut into parts.
 - **Text files are found by content and read in their own encoding** (`text-files.ts`, review of #1718): by type or
   name (HTML, text, CSV/TSV, JSON, XML, Markdown, SVG, logs, mail `.eml`/`message/*`, `.ics`, `.vcf`, `.rtf`,
-  `.yaml`, `.js`, `.css`), or when the first 8 KB is text (no NUL and mostly printable, strict UTF-8, or UTF-16 by
-  byte-order mark or NUL pattern), whatever the stored type says. ZIP (docx/xlsx), PNG, JPEG, OLE, gzip and PDF are
-  never text. UTF-8, UTF-16 and single-byte (Latin-1) text is written back in the same encoding. Mail: quoted-printable
-  and base64 parts are decoded (leniently, as RFC 2045 asks), checked and sent decoded; a part that will not decode,
-  an unknown transfer encoding, UTF-7, or nesting deeper than 8 is withheld; encoded header words are checked; a
-  binary attachment is re-encoded from exactly the bytes checked. Calendars and contact cards are unfolded before
-  they are checked, and their quoted-printable or base64 values decoded.
+  `.yaml`, `.js`, `.css`) always, even when the bytes start like a PDF or gzip; under a type that says nothing
+  (octet-stream, none) and a name that is not a binary format's, unless the bytes carry a real binary signature (ZIP
+  and so docx/xlsx, PNG, JPEG, OLE, gzip, PDF, Matroska, TIFF, 7z, RAR, xz, zstd, SQLite; GIF, RIFF, mp4/mov/heic,
+  Ogg, FLAC, ID3 and PSD only with non-text bytes after them), read one byte per character if it holds NULs; under any
+  other type, when the first 8 KB is text (no NUL and mostly printable, strict UTF-8, or UTF-16 by byte-order mark or
+  NUL pattern). UTF-8, UTF-16 and single-byte (Latin-1) text is written back in the same encoding. Mail:
+  quoted-printable and base64 parts are decoded (leniently, as RFC 2045 asks), checked and sent decoded (8bit; base64
+  written here of exactly the bytes checked when they are not plain text); a part that will not decode, an unknown
+  transfer encoding, UTF-7, nesting deeper than 8, two Content-Type or Content-Transfer-Encoding fields, or decoded
+  text with a line that would start an enclosing boundary is withheld; encoded header words are checked, and a field
+  with one in a charset that does not spell ASCII as ASCII (UTF-7/16/32, UCS-2/4, EBCDIC) is withheld; a binary
+  attachment is re-encoded from exactly the bytes checked. Calendars and contact cards are unfolded before they are
+  checked, and their quoted-printable or base64 values (also vCard 2.1's bare `QUOTED-PRINTABLE`, `BASE64`, `B`
+  parameters) decoded. A root link after a written-out `\n`, `\r` or `\t` (calendar text, JSON) starts a line.
 - **A text file over 2 MB is not sent** (`TEXT_SCRUB_MAX_BYTES`): it is too large to check for links within a Worker's
   memory, so the reply says so and to open it in Dream Crafter ERP. It is never sent unchecked. Each check is one pass
   over the bytes; `tests/mcpTextFiles.test.ts` runs every adversarial shape at 2 MB under a 48 MB heap and in linear

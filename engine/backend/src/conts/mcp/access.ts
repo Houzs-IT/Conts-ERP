@@ -154,8 +154,11 @@ function runWithheld(run: string, at: number, text: string): boolean {
   if (!mayBeLink(run)) return false;
   if (SIGNIN_TOKEN_LINK.test(run)) return true;
   if (SIGNIN_PAGE.test(run) && !run.startsWith("/api/")) return true;
-  // A root link starts a link: after "http(s)://host", or a path not glued to a word before it.
-  return ROOT_PUBLIC_LINK.test(run) && (run.startsWith("http") || at === 0 || !/[A-Za-z0-9._~-]/.test(text[at - 1]));
+  // A root link starts a link: after "http(s)://host", or a path not glued to a word before it. A JSON or calendar
+  // escape for a line break or tab ("\n", "\r", "\t" written out) before it is a line start too (review of #1721).
+  if (!ROOT_PUBLIC_LINK.test(run)) return false;
+  if (run.startsWith("http") || at === 0 || !/[A-Za-z0-9._~-]/.test(text[at - 1])) return true;
+  return at >= 2 && /[nrt]/.test(text[at - 1]) && text[at - 2] === "\\";
 }
 
 /** Whether this text, as it stands, holds a sign-in-capable link. */

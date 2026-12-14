@@ -93,7 +93,7 @@ describe("filePart: the file itself in the reply, never a link", () => {
     const joined = new Uint8Array(bin.byteLength);
     parts.reduce((at, p) => (joined.set(p, at), at + p.byteLength), 0);
     expect(sameBytes(joined, bin)).toBe(true);
-    expect(await filePart(input({ bytes: bin, part: 4 }))).toMatchObject({ ok: false, status: 400 });
+    expect(await filePart(input({ bytes: bin, fileName: "video.mp4", part: 4 }))).toMatchObject({ ok: false, status: 400 });
   }, SLOW);
 
   it("a PDF over 10 MB that pdf-lib cannot read falls back to byte parts", async () => {

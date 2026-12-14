@@ -55,7 +55,7 @@ describe("text found by content", () => {
     expect(scrub(bytes, "text/plain", "zztest.txt")).toBe(`Caf\xe9 ZZTEST \xa3100 ${LINK_WITHHELD} na\xefve\r\n`);
   });
 
-  it("ZIP, PNG, JPEG, OLE, gzip and PDF are never text, whatever they are called", () => {
+  it("ZIP, PNG, JPEG, OLE, gzip and PDF are binary under a type that is not text", () => {
     const tail = enc(` ${LINK} `);
     for (const sig of [
       [0x50, 0x4b, 0x03, 0x04],
@@ -66,13 +66,27 @@ describe("text found by content", () => {
       [...enc("%PDF-1.7")],
     ]) {
       const bytes = new Uint8Array([...sig, ...tail]);
-      expect(withoutSigninLinks(bytes, "text/plain", "zztest.txt")).toBe(bytes);
+      expect(withoutSigninLinks(bytes, "application/octet-stream", "zztest.bin")).toBe(bytes);
     }
   });
 
-  it("bytes with NULs that are not UTF-16 are not text unless the type says so", () => {
+  it("text whose type or name says text is scrubbed even when it starts like a PDF or gzip (review of #1721)", () => {
+    expect(scrub(enc(`%PDF-1.7 ${LINK}`), "text/plain", "zztest.dat")).toBe(`%PDF-1.7 ${LINK_WITHHELD}`);
+    expect(scrub(latin1Bytes(`\x1f\x8b ${LINK}`), "application/octet-stream", "zztest.txt")).toBe(`\x1f\x8b ${LINK_WITHHELD}`);
+  });
+
+  it("a type that says nothing, with no real signature, is read one byte per character even with NULs (review of #1721)", () => {
+    const bytes = new Uint8Array([0, ...enc(` ${LINK} `), 0, 7]);
+    expect(scrub(bytes, "application/octet-stream", "zztest.bin")).toBe(`\0 ${LINK_WITHHELD} \0\x07`);
+    expect(scrub(bytes, "", "zztest")).toBe(`\0 ${LINK_WITHHELD} \0\x07`);
+    // An ASCII signature (GIF8...) counts only with bytes that are not text after it.
+    expect(scrub(enc(`GIF89a ${LINK}`), "application/octet-stream", "zztest.dat")).toBe(`GIF89a ${LINK_WITHHELD}`);
+  });
+
+  it("a known binary type or name with NULs is left as it is", () => {
     const bytes = new Uint8Array([1, 0, 0, 7, 0, 0, 0, 3, ...enc(LINK)]);
-    expect(withoutSigninLinks(bytes, "application/octet-stream", "zztest.bin")).toBe(bytes);
+    expect(withoutSigninLinks(bytes, "video/mp4", "zztest.mp4")).toBe(bytes);
+    expect(withoutSigninLinks(bytes, "application/octet-stream", "zztest.mov")).toBe(bytes);
   });
 
   it("a found text file over 2 MB is refused, not sent", async () => {
@@ -184,5 +198,58 @@ describe("nothing to change", () => {
     const bytes = enc("ZZTEST plain notes, /scm/sales-orders/1 and 50% off.\n");
     expect(withoutSigninLinks(bytes, "text/plain", "zztest.txt")).toBe(bytes);
     expect(utf8(bytes)).toContain("ZZTEST");
+  });
+});
+
+describe("review of #1721", () => {
+  const head = "From: zztest@zztest.invalid\r\nMIME-Version: 1.0\r\n";
+  const u16le = (t: string): string => [...t].map((c) => c + "\0").join("");
+
+  it("1: an encoded header word in UTF-16, UTF-32, UCS-2 or EBCDIC withholds its field", () => {
+    for (const cs of ["utf-16le", "UTF-16", "utf-32", "ucs-2", "unicode-1-1-utf-7", "cp037"]) {
+      const out = scrub(enc(`${head}Subject: =?${cs}?B?${btoa(u16le(LINK))}?=\r\n\r\nhi\r\n`), "message/rfc822", "zztest.eml");
+      expect(out, cs).toContain(`Subject: ${LINK_WITHHELD}\r\n`);
+    }
+    const ok = scrub(enc(`${head}Subject: =?iso-8859-1?Q?Caf=E9_ZZTEST?=\r\n\r\nhi\r\n`), "message/rfc822", "zztest.eml");
+    expect(ok).toContain("Subject: =?iso-8859-1?Q?Caf=E9_ZZTEST?=");
+  });
+
+  it("2: vCard 2.1 bare QUOTED-PRINTABLE, BASE64 and B parameters are decoded and checked", () => {
+    const qp = [...LINK].map((c) => `=${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`).join("");
+    for (const line of [`NOTE;QUOTED-PRINTABLE:${qp}`, `NOTE;CHARSET=UTF-8;QUOTED-PRINTABLE:${qp}`, `NOTE;BASE64:${btoa(LINK)}`, `NOTE;B:${btoa(LINK)}`]) {
+      const vcf = `BEGIN:VCARD\r\nVERSION:2.1\r\nN:ZZTEST\r\n${line}\r\nEND:VCARD\r\n`;
+      const out = scrub(enc(vcf), "text/x-vcard", "zztest.vcf");
+      expect(out, line).toContain(`:${LINK_WITHHELD}\r\n`);
+      expect(out).not.toContain(qp);
+    }
+  });
+
+  it("3: a decoded part whose text would start an enclosing boundary (and so a part of its own) is withheld", () => {
+    const injected = `hello\r\n--outer\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n${LINK.replace(/\//g, "=2F")}\r\n`;
+    const mail = `${head}Content-Type: multipart/mixed; boundary=outer\r\n\r\n--outer\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\n${btoa(injected)}\r\n--outer--\r\n`;
+    const out = scrub(enc(mail), "message/rfc822", "zztest.eml");
+    expect(out).toContain("withheld");
+    expect(out).not.toContain("=2F");
+    expect(out.match(/^--outer/gm)).toHaveLength(2);
+  });
+
+  it("4: two Content-Type or two Content-Transfer-Encoding fields withhold the entity", () => {
+    for (const twice of [
+      "Content-Type: text/plain\r\nContent-Transfer-Encoding: 7bit\r\nContent-Transfer-Encoding: base64\r\n",
+      "Content-Type: text/plain\r\nContent-Type: application/octet-stream\r\n",
+    ]) {
+      const out = scrub(enc(`${head}${twice}\r\n${btoa(LINK)}\r\n`), "message/rfc822", "zztest.eml");
+      expect(out).toContain("withheld");
+      expect(out).not.toContain(btoa(LINK));
+    }
+  });
+
+  it("6: a root link after a written-out line break or tab (calendar text, JSON) is withheld", () => {
+    expect(withholdSigninLinks("DESCRIPTION:Scan here:\\n/d/ZZTESTtok")).toBe(`DESCRIPTION:Scan here:\\n${LINK_WITHHELD}`);
+    expect(withholdSigninLinks(JSON.stringify({ note: "Scan here:\n/d/ZZTESTtok\tand\t/c/ZZTESTcal" }))).toBe(`{"note":"Scan here:\\n${LINK_WITHHELD}\\tand\\t${LINK_WITHHELD}"}`);
+    const ics = `BEGIN:VCALENDAR\r\nDESCRIPTION:Scan here:\\n/d/ZZTESTtok\r\nEND:VCALENDAR\r\n`;
+    expect(scrub(enc(ics), "text/calendar", "zztest.ics")).toContain(`Scan here:\\n${LINK_WITHHELD}\r\n`);
+    // A word that merely ends in n, r or t still glues: "plan/d/1" is not a link.
+    expect(withholdSigninLinks("plan/d/1 and part/c/2")).toBe("plan/d/1 and part/c/2");
   });
 });
