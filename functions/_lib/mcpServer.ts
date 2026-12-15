@@ -50,7 +50,7 @@ import { originOf } from './mcpDiscovery';
 import { ACTION_TOOLS, gateFor, runActionTool, type ToolContent } from './mcpActionTools';
 import { WRITE_TOOLS } from './mcpWrite';
 import { CHANGE_TOOLS, CHANGE_TOOL_NAMES, NAMED } from './mcpChange';
-import { catalogEntry, tierFor } from './mcpCatalog';
+import { catalogEntry, fenceAdmits, tierFor } from './mcpCatalog';
 import { actionsEnabled, catalogSwitches, changeReady, mcpActionsReady, writeKindsReady, writeSwitches } from './mcpStore';
 import { scmEngineConfigured } from './scmEngine';
 import { AnswerCache, QUICK_OUTPUT_SCHEMA, STRUCTURED_TOOLS, cacheKey, noAccessText, parseQuickText, readToolAllowed, withLinksAndRm } from './mcpVisibility';
@@ -336,7 +336,9 @@ async function toolAccess(env: Env, id: McpIdentity): Promise<(name: string) => 
   return async (name: string) => {
     if (!ACTION_NAMES.has(name)) return readToolAllowed(name, p => can('GET', p));
     const { main, writeReady, sw, cat } = await actions();
-    if (name === 'propose_meeting' || name === 'confirm_action' || name === 'cancel_action') return main;
+    // propose_meeting books through the Meetings hub relay, which is never offered (review of #1765): not listed.
+    if (name === 'propose_meeting') return main && fenceAdmits(catalogEntry('meeting_book')!);
+    if (name === 'confirm_action' || name === 'cancel_action') return main;
     // The write catalog (mcpChange.ts): listed while a module is switched on; a named wrapper while its own module
     // (and, for an always-high action, the high-risk switch) is on and the person may make that write.
     if (name === 'list_write_actions' || name === 'propose_change') return !!cat && Object.values(cat.modules).some(Boolean);

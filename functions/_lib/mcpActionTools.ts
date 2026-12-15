@@ -24,7 +24,7 @@ import {
   peekPendingKind, writeKindsReady, writeSwitches, type McpIdentity,
 } from './mcpStore';
 import { confirmWrite, proposeWrite, runMailReply, type WriteDeps } from './mcpWrite';
-import { OUTSIDE_APPROVAL_NOTE, approvalReplyText, dailyLimitRefusal, payloadTextRefusal, switchRefusal } from './mcpCatalog';
+import { OUTSIDE_APPROVAL_NOTE, RELAYED_REASON, approvalReplyText, catalogEntry, fenceAdmits, dailyLimitRefusal, payloadTextRefusal, switchRefusal } from './mcpCatalog';
 import { CHANGE_TOOL_NAMES, confirmChange, runChangeTool, type ChangeDeps, type ChangeOutcome } from './mcpChange';
 import { BAD_PART, filePart, partArg, safeName, type FileItem } from './mcpFileParts';
 import { TEXT_TOO_LARGE, scrubTextFile } from './mcpGetDocument';
@@ -102,6 +102,9 @@ async function actionsBlocked(c: ToolCtx, target: string): Promise<Outcome | nul
 }
 
 async function proposeMeetingTool(c: ToolCtx, args: Record<string, unknown>): Promise<Outcome> {
+  // Meetings writes are passed on to the hub, where what they delete cannot be checked: never offered (review of #1765).
+  const book = catalogEntry('meeting_book');
+  if (!book || !fenceAdmits(book)) return refuse(`Not available through the AI Connector: ${RELAYED_REASON}`, 403, 'meeting');
   const blocked = await actionsBlocked(c, 'meeting');
   if (blocked) return blocked;
   // The Meetings page's own directory, read as the person: who they can invite and the meeting rooms.

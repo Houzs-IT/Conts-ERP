@@ -41,13 +41,14 @@ export const WRITE_OVERRIDES: Readonly<Record<string, WriteOverride>> = {
   'POST /api/reservations/:id/cancel': { allowDelete: { tables: ['maintenance_issues', 'tasks'], why: 'internal recompute', reason: `A cancel, not a delete: the reservation is kept. ${AUTO_JOBS}` } },
   'POST /api/reservations/:id/duplicate': { allowDelete: { tables: ['maintenance_issues'], why: 'internal recompute', reason: AUTO_JOBS } },
   'POST /api/reservations/:id/unit-move': { allowDelete: { tables: ['company_late_changes', 'owner_adjustments'], why: 'internal recompute', reason: 'The late changes of a locked month are worked out again for the old and the new unit (ownerLocks.ts syncLate); the reservation is kept.' } },
-  'POST /api/units/:id/channex-setup': { allowDelete: { tables: ['channex_calls', 'channex_outbox'], why: 'internal recompute', reason: 'The channel send queue and its call log are rebuilt for the unit; no record anyone keeps.' } },
+  // POST /api/units/:id/channex-setup is not allowed: its queue flush also deletes sent rows and the call log for every
+  // unit (review of #1765), so it is never through the AI Connector.
   // the lines of a new record (a fresh id: nothing to drop)
   'POST /api/housekeeping/tasks': { allowDelete: { tables: ['task_cleaners'], why: 'own lines', reason: 'The new job\'s own cleaner list, written as it is made.' } },
   'POST /api/maintenance/issues': { allowDelete: { tables: ['maintenance_job_items'], why: 'own lines', reason: 'The new job\'s own item lines, written as it is made.' } },
   'POST /api/units': { allowDelete: { tables: ['unit_expenses', 'unit_parking_bays'], why: 'own lines', reason: 'The new unit\'s own expense and parking bay lines, written as it is made.' } },
   // own lines inside a whole-record edit
-  'POST /api/housekeeping/tasks/:id/assign': { allowDelete: { tables: ['task_cleaners'], why: 'own lines', reason: 'The job\'s own cleaner list, replaced by the assignment: who is on the job changes, no job or person is removed.' } },
+  'POST /api/housekeeping/tasks/:id/assign': { allowDelete: { tables: ['task_cleaners'], why: 'own lines', reason: 'Assign or unassign: the job\'s own cleaner list is replaced by the one sent (cleanerIds: [] unassigns everyone). Who is on the job changes; no job or person is removed.' } },
   'PATCH /api/rate-cards/:id': { allowDelete: { tables: ['delivery_rate_rules'], why: 'own lines', reason: 'The rate card\'s own rules, replaced when rules are sent: never fewer than it has now.', ownLines: [{ body: 'rules', before: 'rules' }] } },
   'PATCH /api/units/:id': { allowDelete: { tables: ['channex_outbox', 'unit_expenses', 'unit_parking_bays'], why: 'own lines', reason: 'The unit\'s own expense and parking bay lines, replaced when sent (never fewer than it has now), and its unsent channel queue when its purpose changes.', ownLines: [{ body: 'expenses', before: 'expenses' }, { body: 'parkingBays', before: 'parkingBays' }] } },
 };

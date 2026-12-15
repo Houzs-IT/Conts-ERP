@@ -30,7 +30,11 @@ const DEL_SQL = /\bDELETE\s+FROM\s+["`]?(\w+)/gi;
 /** DELETE FROM ${table}: the table is chosen at run time, so it counts as "(dynamic)". */
 const DEL_DYN = /\bDELETE\s+FROM\s+["`]?\$\{/i;
 /** A soft delete: an UPDATE ... SET that marks the row deleted, archived, trashed or hidden. */
-const SOFT_DEL = /\bSET\b[^;`'"]{0,300}?\b(deleted_?at|is_?deleted|archived|archived_?at|is_?archived|trashed|trashed_?at|is_?hidden|hidden_?at)\s*=/i;
+const SOFT_DEL = /\bSET\b[^;`]{0,300}?\b(deleted_?at|is_?deleted|archived|archived_?at|is_?archived|trashed|trashed_?at|is_?hidden|hidden_?at)\s*=/i;
+/** A status set to a removing word, in SQL (status = 'archived') or a JS object ({ status: 'deleted' }). */
+const SOFT_STATUS = /\b(?:status|state)["`]?\s*[=:]\s*['"`](archived|deleted|trashed|hidden|removed|purged)['"`]/i;
+/** A stored file or key removed from R2 or KV: env.MEDIA.delete(...), env.X?.delete(...), bucket.delete(...). */
+const STORE_DEL = /\benv\.[A-Z][A-Z0-9_]*\??\.delete\s*\(|\b\w*(?:bucket|Bucket|BUCKET|kv|KV|r2|R2)\w*\??\.delete\s*\(/;
 const INS_SQL = /\b(?:INSERT\s+(?:OR\s+\w+\s+)?INTO|REPLACE\s+INTO)\s+["`]?(\w+)/gi;
 /** Pure caches that mirror other data, not records anyone keeps: clearing them is never a delete. */
 const DERIVED_TABLE = /(_snapshot|_cache|_presence|_replying|_mirror_log)$/;
@@ -86,6 +90,8 @@ export function deletesIn(text, file) {
     if (DEL_DYN.test(t)) { del.add('(dynamic)'); found = true; }
     for (const m of t.matchAll(INS_SQL)) ins.add(m[1].toLowerCase());
     if (SOFT_DEL.test(t)) { soft = true; found = true; }
+    if (SOFT_STATUS.test(t)) { soft = true; found = true; }
+    if (STORE_DEL.test(t)) { del.add('(stored file)'); found = true; }
     if (found && depth > 0) via.add(where);
     if (depth >= 3) return;
     const mod = functionsOf(f);

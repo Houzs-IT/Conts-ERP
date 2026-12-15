@@ -93,20 +93,38 @@ export const DELETE_WORD = /^(delete|deletes|deleted|remove|removes|removed|remo
 export const NO_DELETE_REASON = 'Delete, remove, hide or archive: the AI Connector never deletes anything (owner rule, 15 Dec 2026). No switch or setting turns it on. Do it in the ERP.';
 export const ROWS_DELETE_REASON = 'It deletes rows (DELETE FROM or a soft delete, in the handler or a helper it calls): the AI Connector never deletes anything (owner rule, 15 Dec 2026). Do it in the ERP.';
 
-const pathWords = (p: string) => String(p ?? '').split('?')[0].split('/').filter(s => s && !s.startsWith(':')).flatMap(s => s.split(/[-_.]/));
+/** An address segment's words: split at "-", "_", "." and camelCase (bulkDelete -> bulk, delete). */
+const segWords = (seg: string): string[] => seg.replace(/([a-z0-9])([A-Z])/g, '$1 $2').split(/[-_.\s]+/).filter(Boolean);
+const pathWords = (p: string) => p.split('?')[0].split('/').filter(s => s && !s.startsWith(':')).flatMap(segWords);
 /** Whether a write is a delete by its method or its address: every HTTP DELETE, and any route whose path says delete,
  *  remove, destroy, purge, trash, hide, archive (DELETE_WORD). Never offered, whatever the catalog or an override says. */
 export function isDeleteRoute(method: string, path: string): boolean {
-  return String(method ?? '').toUpperCase() === 'DELETE' || pathWords(path).some(w => DELETE_WORD.test(w));
+  return method.toUpperCase() === 'DELETE' || pathWords(path).some(w => DELETE_WORD.test(w));
 }
-/** Body keys that name the action a route takes ({ action: 'delete' }). */
-const ACTION_KEYS = ['action', 'op', 'operation', 'intent', 'do', 'verb'];
-/** Whether a write's body asks for a delete by its action word. */
-export function isDeleteAction(body: unknown): boolean {
-  if (!body || typeof body !== 'object' || Array.isArray(body)) return false;
-  const b = body as Record<string, unknown>;
-  return ACTION_KEYS.some(k => typeof b[k] === 'string' && (b[k] as string).split(/[-_.\s]/).some(w => DELETE_WORD.test(w)));
+/** Body keys that name the action a route takes ({ action: 'delete' }, { mode: 'remove' }). */
+const ACTION_KEY = /^(action|actions|op|ops|operation|operations|intent|do|verb|mode|type|kind|command|cmd|method)$/i;
+/** Whether a word list (a string value) names a delete: "delete", "deleteAll", "remove-line", "ARCHIVE". */
+const saysDelete = (v: string): boolean => segWords(v).some(w => DELETE_WORD.test(w));
+/** Whether a write's body asks for a delete, at any depth (nested objects and arrays), case-insensitive: an action key
+ *  whose value says delete ({ op: 'deleteAll' }), or a delete-word key set to true ({ delete: true }, { remove: 1 }). */
+export function isDeleteAction(body: unknown, depth = 0): boolean {
+  if (depth > 8 || !body || typeof body !== 'object') return false;
+  if (Array.isArray(body)) return body.some(x => isDeleteAction(x, depth + 1));
+  for (const [k, v] of Object.entries(body as Record<string, unknown>)) {
+    if (ACTION_KEY.test(k) && typeof v === 'string' && saysDelete(v)) return true;
+    if (ACTION_KEY.test(k) && Array.isArray(v) && v.some(x => typeof x === 'string' && saysDelete(x))) return true;
+    if (saysDelete(k) && (v === true || v === 1 || v === 'true' || v === 'yes')) return true;
+    if (v && typeof v === 'object' && isDeleteAction(v, depth + 1)) return true;
+  }
+  return false;
 }
+
+/** Writes passed on to another system (functions/api/meetings/[[path]].ts relays to the Houzs IT Hub): the delete scan
+ *  cannot see what runs there (a shorter attendee list or an earlier repeatUntil can delete occurrences), so none is
+ *  offered (review of #1765, 15 Dec 2026). */
+export const RELAYED_WRITE = /^\/api\/meetings\//;
+export const RELAYED_REASON = 'Passed on to the Meetings hub, where what it deletes cannot be checked: the AI Connector never deletes anything (owner rule, 15 Dec 2026). Do it in the ERP.';
+export const isRelayedWrite = (method: string, path: string): boolean => method.toUpperCase() !== 'GET' && RELAYED_WRITE.test(path.split('?')[0]);
 
 /** Whether a route deletes rows (mcpDeleteScanData.ts) beyond what its override allows, with the reason. */
 export function deletesRowsUnallowed(method: string, path: string): boolean {
@@ -125,6 +143,7 @@ export function deletesRowsUnallowed(method: string, path: string): boolean {
 export function enforceNoDelete(e: CatalogEntry): CatalogEntry {
   const { internal: _internal, ...rest } = e;
   if (isDeleteRoute(e.method, e.path)) return { ...rest, tier: 'excluded', reason: NO_DELETE_REASON };
+  if (isRelayedWrite(e.method, e.path)) return { ...rest, tier: 'excluded', reason: RELAYED_REASON };
   if (deletesRowsUnallowed(e.method, e.path)) return { ...rest, tier: 'excluded', reason: ROWS_DELETE_REASON };
   const allow = DELETE_SCAN[`${e.method} ${e.path}`] ? WRITE_OVERRIDES[`${e.method} ${e.path}`]?.allowDelete : undefined;
   if (allow?.ownLines?.length) return { ...e, ownLines: allow.ownLines, tier: e.tier === 'normal' ? 'high' : e.tier };
@@ -133,6 +152,13 @@ export function enforceNoDelete(e: CatalogEntry): CatalogEntry {
 
 export const CATALOG: readonly CatalogEntry[] = RAW_CATALOG.map(enforceNoDelete);
 
+/** A line's identity: its id, else its code or key. Null when it has none. */
+const lineKey = (l: unknown): string | null => {
+  if (!l || typeof l !== 'object' || Array.isArray(l)) return null;
+  const o = l as Record<string, unknown>;
+  for (const k of ['id', 'lineId', 'line_id', 'code', 'key']) if ((typeof o[k] === 'string' && o[k]) || typeof o[k] === 'number') return `${k}:${String(o[k])}`;
+  return null;
+};
 /** Null when a proposal keeps every line the record has now; else why not (a dropped line is a delete). A line key
  *  that is sent must be a list, and the record read before must have that list to compare with. */
 export function ownLinesRefusal(e: CatalogEntry, changes: Record<string, unknown> | unknown[], before: Record<string, unknown> | null): string | null {
@@ -144,6 +170,13 @@ export function ownLinesRefusal(e: CatalogEntry, changes: Record<string, unknown
     const was = before ? (ol.before in before ? before[ol.before] : Object.values(before).map(x => (x && typeof x === 'object' && !Array.isArray(x) ? (x as Record<string, unknown>)[ol.before] : undefined)).find(x => x !== undefined)) : undefined;
     if (!Array.isArray(now) || !Array.isArray(was)) return `Not available through the AI Connector: ${ol.body} replaces the record's lines, and the lines it has now could not be read to check that none is dropped (a dropped line is a delete). Do it in the ERP.`;
     if (now.length < was.length) return `Not done: ${ol.body} has ${now.length} line(s) and the record has ${was.length} now. The AI Connector never deletes anything, so it never drops a line. Send every line, or do it in the ERP.`;
+    // Every line the record has now must be sent again, matched by its id (or code): [NEW] sent against [OLD] drops OLD.
+    const sent = new Set(now.map(lineKey).filter((k): k is string => k !== null));
+    for (const w of was) {
+      const k = lineKey(w);
+      if (k === null) return `Not available through the AI Connector: a line of ${ol.body} has no id to check that it is kept (a dropped line is a delete). Do it in the ERP.`;
+      if (!sent.has(k)) return `Not done: ${ol.body} leaves out a line the record has now (${k}). The AI Connector never deletes anything, so it never drops a line. Send every line with its id, or do it in the ERP.`;
+    }
   }
   return null;
 }
@@ -269,7 +302,7 @@ export const hasBeforeRead = (e: CatalogEntry) => (e.path.includes(':') ? !!e.re
 
 /** Whether the fence may admit a permit for this entry: every entry that is not excluded, plus the excluded ones a
  *  named propose_ tool uses inside its own confirmed step (`internal`). */
-export const fenceAdmits = (e: CatalogEntry) => !isDeleteRoute(e.method, e.path) && !deletesRowsUnallowed(e.method, e.path) && (e.tier !== 'excluded' || (e.internal?.length ?? 0) > 0);
+export const fenceAdmits = (e: CatalogEntry) => !isDeleteRoute(e.method, e.path) && !isRelayedWrite(e.method, e.path) && !deletesRowsUnallowed(e.method, e.path) && (e.tier !== 'excluded' || (e.internal?.length ?? 0) > 0);
 
 /* ---------- limits ---------- */
 

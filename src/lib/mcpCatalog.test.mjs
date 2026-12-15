@@ -63,7 +63,7 @@ test('catalog entries are well formed', () => {
   // cron, the connector itself and uploads are excluded.
   const at = (m, p) => C.CATALOG.find(e => e.method === m && e.path === p)?.tier;
   assert.equal(at('DELETE', '/api/maintenance/issues/:id'), 'excluded', 'no delete, ever (owner rule, 15 Dec 2026)');
-  assert.equal(at('POST', '/api/meetings/meetings/:id/cancel'), 'high');
+  assert.equal(at('POST', '/api/meetings/meetings/:id/cancel'), 'excluded', 'Meetings writes are passed on to the hub: never offered (review of #1765)');
   assert.equal(at('POST', '/api/messages'), 'high');
   assert.equal(at('POST', '/api/reviews/:id/reply'), 'high');
   for (const e of C.CATALOG.filter(x => /^\/api\/(auth|mcp|ai-connector|cron|webhooks|demo)\b/.test(x.path))) assert.equal(e.tier, 'excluded', e.path);
@@ -633,7 +633,9 @@ const NORMAL_SET = [
 
 test('independent review: normal is ONLY the reviewed allow-list; everything else is high or excluded', () => {
   const normal = C.CATALOG.filter(e => e.tier === 'normal').map(e => e.id).sort();
-  assert.deepEqual(normal, [...NORMAL_SET].sort(), 'the normal set changed: review it, then update NORMAL_ALLOW and this list');
+  // The reviewed list, less the Meetings writes (passed on to the hub: never offered, review of #1765).
+  const relayed = new Set(C.CATALOG.filter(e => C.isRelayedWrite(e.method, e.path)).map(e => e.id));
+  assert.deepEqual(normal, [...NORMAL_SET].filter(id => !relayed.has(id)).sort(), 'the normal set changed: review it, then update NORMAL_ALLOW and this list');
   assert.deepEqual([...C.NORMAL_ALLOW].sort(), [...NORMAL_SET].sort());
   // A second wall: an entry marked normal that is not on the list is high anyway.
   const fake = { ...C.catalogEntry('reservation_details'), id: 'zztest_not_listed' };
@@ -657,13 +659,15 @@ test('independent review: normal is ONLY the reviewed allow-list; everything els
 });
 
 test('independent review item 1: every catalog entry that can invite or send outside turns high for any outside address', () => {
-  const book = C.catalogEntry('meeting_book');
+  // The rule itself, on the data file's tier: the Meetings entries are never offered now (review of #1765).
+  assert.equal(C.catalogEntry('meeting_book').tier, 'excluded');
+  const book = { ...C.catalogEntry('meeting_book'), tier: 'normal' };
   assert.deepEqual(book.recipients, ['guestEmails']);
   assert.equal(C.tierFor(book, { title: 'ZZTEST', guestEmails: ['a@theconts.com', 'b@ops.dreamcrafter.my'] }), 'normal');
   assert.equal(C.tierFor(book, { title: 'ZZTEST', guestEmails: ['zztest@gmail.com'] }), 'high');
   assert.equal(C.tierFor(book, { title: 'ZZTEST', guestEmails: ['ZZTEST <zztest@example.com>, a@theconts.com'] }), 'high', 'display names and lists');
   assert.equal(C.tierFor(book, { title: 'ZZTEST', guestEmails: ['not an address'] }), 'high', 'cannot be checked: outside');
-  assert.equal(C.tierFor(C.catalogEntry('meetings_meetings_update'), { guestEmails: ['zztest@example.com'] }), 'high');
+  assert.equal(C.tierFor({ ...C.catalogEntry('meetings_meetings_update'), tier: 'normal' }, { guestEmails: ['zztest@example.com'] }), 'high');
   // Ratchet: no normal entry has an address / recipient field without the rule covering it.
   const SENDS = /email|recipient|invite|notify|^(to|cc|bcc|guests?|phone|whatsapp)$/i;
   for (const e of C.CATALOG.filter(x => x.tier === 'normal')) {
@@ -811,7 +815,9 @@ function meetingErp(meetings) {
 const changeMeeting = (d, id, changes) => X.proposeChange(d, { action_id: 'meetings_meetings_update', target: { id }, changes });
 
 test('re-review 1: a meeting change is high when the STORED meeting has any outside guest (the hub emails them all)', async () => {
-  const e = C.catalogEntry('meetings_meetings_update');
+  // The rule itself, on the data file's tier: the entry is never offered now (review of #1765).
+  assert.equal(C.catalogEntry('meetings_meetings_update').tier, 'excluded');
+  const e = { ...C.catalogEntry('meetings_meetings_update'), tier: 'normal' };
   assert.deepEqual(e.storedRecipients, ['guestEmails', 'guest']);
   const inside = { id: 1, title: 'ZZTEST sync', guestEmails: ['a@theconts.com'], guest: null, updatedAt: 't1' };
   assert.equal(C.tierWithBefore(e, { title: 'x' }, inside), 'normal');
@@ -821,20 +827,13 @@ test('re-review 1: a meeting change is high when the STORED meeting has any outs
   const { guestEmails, ...noList } = inside;
   assert.equal(C.tierWithBefore(e, { title: 'x' }, noList), 'high', 'the guest list not in the read: cannot be checked');
   assert.equal(C.tierWithBefore(e, { guestEmails: ['zztest@example.com'] }, inside), 'high', 'a new outside guest');
-  // Through propose_change: a time change on a meeting with an outside guest is high (approved in the ERP only).
-  const m = meetingErp({ 1: inside, 2: { ...inside, id: 2, guestEmails: ['a@theconts.com', 'zztest.guest@example.com'] } });
+  // Through propose_change: refused, whatever the guests (Meetings writes are never offered).
+  const m = meetingErp({ 1: inside });
   const p1 = await changeMeeting(m.deps, '1', { start: '2026-12-20T02:00:00Z' });
-  assert.equal(p1.ok, true, p1.message);
-  assert.equal(p1.body.tier, 'normal');
-  const p2 = await changeMeeting(m.deps, '2', { start: '2026-12-20T02:00:00Z' });
-  assert.equal(p2.ok, true, p2.message);
-  assert.equal(p2.body.tier, 'high');
-  // A normal one is refused at confirm when an outside guest was added meanwhile (its stored guests are watched).
-  const stored = m.st.pending.get(p1.body.confirmationId).payload;
-  assert.deepEqual(stored.watch.guestEmails, ['a@theconts.com']);
-  assert.ok('guest' in stored.watch);
+  assert.equal(p1.ok, false);
+  assert.equal(m.st.pending.size, 0);
   // Meeting cancel (which also emails every guest) is high; book and change carry the outside rule.
-  assert.equal(C.catalogEntry('meetings_meetings_cancel')?.tier ?? 'high', 'high');
+  assert.equal(C.catalogEntry('meetings_meetings_cancel')?.tier, 'excluded');
   assert.deepEqual(C.catalogEntry('meeting_book').recipients, ['guestEmails']);
 });
 
@@ -880,7 +879,7 @@ test('re-review 4: every offered "create" only adds a record; ones that change e
   const REVIEWED_CREATES = ['attendance_create', 'banks_create', 'contract_types_create', 'customers_create', 'delivery_zones_create', 'driver_leave_create',
     'drivers_create', 'expenses_utility_accounts', 'fabrics_create', 'fleet_health_create', 'guest_documents_create', 'guests_create', 'housekeeping_cleaners_create',
     'housekeeping_tasks_create', 'inventory_create', 'lettings_create', 'maintenance_issues_create', 'maintenance_skus_create', 'maintenance_task_types_create',
-    'maintenance_technicians_create', 'meeting_book', 'meetings_links', 'messages_create', 'messages_saved_replies_create', 'operations_job_invoices_create',
+    'maintenance_technicians_create', 'messages_create', 'messages_saved_replies_create', 'operations_job_invoices_create',
     'owners_create', 'payroll_advances_create', 'properties_create', 'rate_cards_create', 'reviews_guest_rules_create', 'reviews_guest_templates_create',
     'suppliers_create', 'threepl_companies_create', 'units_create'];
   assert.deepEqual(C.CATALOG.filter(e => e.create && e.tier !== 'excluded').map(e => e.id).sort(), [...REVIEWED_CREATES].sort(), 'a new create: check it changes no existing record, then list it');
@@ -1039,6 +1038,10 @@ test('no delete: a whole-record edit may rewrite its own lines, never drop one',
   assert.match(C.ownLinesRefusal(e, { rules: [] }, { id: 'ZZTEST-C1' }), /could not be read/);
   assert.equal(C.ownLinesRefusal(e, { rules: [{ id: 'r1' }, { id: 'r2' }, { id: 'r3' }] }, before), null);
   assert.equal(C.ownLinesRefusal(e, { name: 'ZZTEST' }, before), null, 'rules not sent: nothing replaced');
+  // Matched by id, not only by count: [NEW] sent against [OLD] drops OLD (review of #1765).
+  assert.match(C.ownLinesRefusal(e, { rules: [{ id: 'r1' }, { id: 'r9' }] }, before), /leaves out a line/);
+  assert.match(C.ownLinesRefusal(e, { rules: [{ ruleType: 'flat' }, { ruleType: 'flat' }] }, before), /leaves out a line/);
+  assert.match(C.ownLinesRefusal(e, { rules: [{ id: 'r1' }] }, { rules: [{ ruleType: 'flat' }] }), /no id/);
   const read = async () => ({ ok: true, status: 200, value: { data: before } });
   const d = { ...erp().deps, read, readRaw: read };
   const p = await X.proposeChange(d, { action_id: e.id, target: { id: 'ZZTEST-C1' }, changes: { rules: [{ ruleType: 'flat', amountSen: 100 }] } });
@@ -1047,4 +1050,45 @@ test('no delete: a whole-record edit may rewrite its own lines, never drop one',
   // A delete action word in the changes: refused at the proposal too.
   const q = await X.proposeChange(erp().deps, { action_id: 'owners_adjustments_update', target: { id: 'ZZTEST-O1', adjId: 'ZZTEST-A1' }, changes: { action: 'delete' } });
   assert.equal(q.ok, false);
+});
+
+test('no delete: a body asks for a delete at any depth, in any case, by word or flag', () => {
+  for (const b of [{ action: 'delete' }, { op: 'deleteAll' }, { Mode: 'REMOVE' }, { lines: [{ op: 'remove-line' }] }, { a: { b: { action: 'Archive' } } }, { delete: true }, { items: [{ id: 'x', remove: true }] }, { ops: ['update', 'delete'] }]) assert.equal(C.isDeleteAction(b), true, JSON.stringify(b));
+  for (const b of [{ action: 'cancel' }, { op: 'void' }, { mode: 'reverse' }, { status: 'deactivated' }, { delete: false }, { note: 'please delete this later' }, null, [], 'delete']) assert.equal(C.isDeleteAction(b), false, JSON.stringify(b));
+});
+
+test('no delete: an address word is found inside camelCase too', () => {
+  for (const p of ['/api/zz/:id/bulkDelete', '/api/zz/removeLine', '/api/zz/:id/archiveAll']) assert.equal(C.isDeleteRoute('POST', p), true, p);
+  for (const p of ['/api/zz/:id/cancelBooking', '/api/zz/:id/deactivate']) assert.equal(C.isDeleteRoute('POST', p), false, p);
+});
+
+test('no delete: the scan sees a soft delete after a quoted value, a removing status, and a stored file delete', () => {
+  assert.equal(DS.deletesIn("async () => { await run(env, \"UPDATE z SET status = 'x', deleted_at = now() WHERE id = ?\", id); }", 'zz.ts').soft, true);
+  assert.equal(DS.deletesIn("async () => { await run(env, \"UPDATE z SET status = 'archived' WHERE id = ?\", id); }", 'zz.ts').soft, true);
+  assert.equal(DS.deletesIn("async () => { const row = { status: 'deleted' }; }", 'zz.ts').soft, true);
+  assert.deepEqual(DS.deletesIn("async () => { await env.MEDIA?.delete(key); }", 'zz.ts').tables, ['(stored file)']);
+  assert.deepEqual(DS.deletesIn("async () => { await env.SESSIONS_KV.delete(key); }", 'zz.ts').tables, ['(stored file)']);
+  assert.deepEqual(DS.deletesIn("async () => { seen.delete(key); }", 'zz.ts').tables, []);
+  assert.equal(DS.deletesIn("async () => { await run(env, \"UPDATE z SET status = 'cancelled' WHERE id = ?\", id); }", 'zz.ts').soft, false);
+});
+
+test('no delete: no write relayed to the Meetings hub is offered (the scan cannot see what it deletes there)', () => {
+  const relayed = RAW.filter(e => e.method !== 'GET' && e.path.startsWith('/api/meetings/'));
+  assert.ok(relayed.length >= 12);
+  for (const r of relayed) {
+    const e = C.catalogEntry(r.id);
+    assert.equal(e.tier, 'excluded', r.id);
+    assert.equal(e.reason, C.RELAYED_REASON, r.id);
+    assert.equal(e.internal, undefined, `${r.id}: no named tool may use it inside its own step`);
+    assert.equal(C.fenceAdmits(e), false, r.id);
+  }
+  const permit = { userId: 'u1', entryId: 'meetings_meetings_update', method: 'PATCH', path: '/api/meetings/meetings/123', exp: NOW + 60_000 };
+  assert.equal(A.connectorDecision({ method: 'PATCH', path: permit.path, innerOk: true, actionId: 'mcpx_zztest0000000000002', permit, userId: 'u1', now: NOW, body: { repeatUntil: '2026-12-16' } }), 'refuse');
+  assert.equal(C.connectorLandingOk('PATCH', '/api/meetings/meetings/123'), false);
+});
+
+test('no delete: channex-setup is never (its queue flush deletes sent rows and the call log for every unit)', () => {
+  assert.equal(WRITE_OVERRIDES['POST /api/units/:id/channex-setup'], undefined);
+  assert.ok(DELETE_SCAN['POST /api/units/:id/channex-setup']);
+  assert.equal(C.CATALOG.find(e => e.method === 'POST' && e.path === '/api/units/:id/channex-setup')?.tier ?? 'excluded', 'excluded');
 });
