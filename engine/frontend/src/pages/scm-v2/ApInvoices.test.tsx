@@ -39,6 +39,14 @@ const ROWS = [
   { kind: 'PI', id: 'pi-1', invoiceNumber: '2990-PI-2607-005', supplierId: 'sup-t', supplierCode: '400-H004', supplierName: 'HOOKKA INDUSTRIES SDN. BHD.', supplierInvoiceRef: null, description: null, invoiceDate: '2026-06-27', dueDate: '2026-07-27', currency: 'MYR', totalSen: 300_000, paidSen: 100_000, outstandingSen: 200_000, status: 'PARTIALLY_PAID' },
 ];
 
+const FACETS = {
+  date: [['2026-09-01', 1], ['2026-06-27', 1], ['2025-08-28', 1]],
+  supplier: [['HOUZS VENTURE HOLDING SDN BHD', 1], ['HOOKKA INDUSTRIES SDN. BHD.', 1], ['HIN LIM FURNITURE MANUFACTURER SDN BHD', 1]],
+  status: [['DRAFT', 1], ['PARTIALLY_PAID', 1], ['POSTED', 1]],
+};
+const facetsAsked = vi.fn((_f: unknown) => undefined);
+const pagedAsked = vi.fn((_f: unknown) => undefined);
+
 /* The sub-departments a line names (SOP 1.1; chew 4 Nov 2026): one built-in row per department. */
 vi.mock('../../conts/subDepartmentQueries', () => ({
   useSubDepartments: () => ({ data: { subDepartments: [
@@ -55,9 +63,12 @@ vi.mock('../../conts/projectLimitQueries', () => ({
 }));
 vi.mock('../../vendor/scm/lib/ap-invoice-queries', () => ({
   useApInvoicesPaged: (filters: { supplierId?: string }) => {
+    pagedAsked(filters);
     const rows = ROWS.filter((row) => !filters.supplierId || row.supplierId === filters.supplierId);
     return { data: { rows, total: rows.length, page: 0, pageSize: 50 }, isLoading: false, isFetching: false, isPlaceholderData: false, isError: false, error: null };
   },
+  /* Every bill's date, supplier and status, as the server counts them — an opening bill from 28/08/2025 is not on the page. */
+  useApInvoiceFacets: (filters: unknown) => { facetsAsked(filters); return { data: { facets: FACETS } }; },
   fetchAllApInvoices: async (filters: { supplierId?: string }) => ROWS.filter((row) => !filters.supplierId || row.supplierId === filters.supplierId),
   useApInvoiceDetail: (id: string | null) => ({ data: id ? {
     invoice: { id: 'api-1', invoice_number: '2990-API-2609-001', supplier_id: 'sup-h', supplier_invoice_ref: 'HVH-0912', invoice_date: '2026-09-01', due_date: null, currency: 'MYR', total_sen: 420_000, paid_sen: 0, status: detailStatus, notes: 'Rent September', posted_at: null, posted_by: null },
@@ -457,5 +468,23 @@ describe('editing and copying a bill (round 3)', () => {
     expect(body.supplierInvoiceRef).toBeUndefined();
     expect(body.notes).toBe('Rent September');
     expect(body.lines).toHaveLength(2);
+  });
+});
+
+/* Finance, 15 Dec 2026: the filter only reached the 50 bills on screen, so nothing before 30/11 could be picked. */
+describe('the column filters reach every bill, not the page', () => {
+  test('the Supplier filter lists a supplier whose bills are on another page, and asks the server for its bills', async () => {
+    pagedAsked.mockClear();
+    draw();
+    fireEvent.click(screen.getByLabelText('Filter & sort Supplier'));
+    const option = await screen.findByText('HIN LIM FURNITURE MANUFACTURER SDN BHD');
+    fireEvent.click(option);
+    await waitFor(() => expect(pagedAsked).toHaveBeenLastCalledWith(expect.objectContaining({ supplierNames: ['HIN LIM FURNITURE MANUFACTURER SDN BHD'] })));
+  });
+
+  test('the Date filter offers a date off the page', async () => {
+    draw();
+    fireEvent.click(screen.getByLabelText('Filter & sort Date'));
+    expect(await screen.findByText(/2025/)).toBeTruthy();
   });
 });

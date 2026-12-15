@@ -38,7 +38,7 @@ import { Button } from '@2990s/design-system';
 import { useAccounts, postableAccounts, type Account } from '../../vendor/scm/lib/accounting-queries';
 import { useSuppliers } from '../../vendor/scm/lib/suppliers-queries';
 import {
-  useApInvoicesPaged, fetchAllApInvoices, useApInvoiceDetail, useCreateApInvoice, useUpdateApInvoice, usePostApInvoice, useCancelApInvoice,
+  useApInvoicesPaged, useApInvoiceFacets, fetchAllApInvoices, useApInvoiceDetail, useCreateApInvoice, useUpdateApInvoice, usePostApInvoice, useCancelApInvoice,
   useApInvoiceFiles, useUploadApInvoiceFile, useDeleteApInvoiceFile, useReorderApInvoiceFiles, fetchApInvoiceFileBlobUrl,
   type ApListKind, type ApListRow, type ApInvoiceHeader, type ApInvoiceLine, type ApInvoiceRequest,
 } from '../../vendor/scm/lib/ap-invoice-queries';
@@ -186,12 +186,17 @@ export const ApInvoices = () => {
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useLocalStorage<number>('scm:perpage:ap-invoices', 50);
   const { serverFunnels, onColFiltersChange } = useServerColumnFunnels(
-    (colFilters) => ({ statuses: funnelTicked(colFilters, 'status'), ...conditionDateRange(colFilters['date']) }),
+    (colFilters) => ({
+      statuses: funnelTicked(colFilters, 'status'), ...conditionDateRange(colFilters['date']),
+      dates: funnelTicked(colFilters, 'date'), supplierNames: funnelTicked(colFilters, 'supplier'),
+    }),
     () => setPage(0),
   );
   const { requestTerm: debouncedSearch } = useDebouncedSearchTerm(search);
   const listFilters = { kind, supplierId: supplierFilter, q: debouncedSearch, ...serverFunnels };
   const listQ = useApInvoicesPaged(listFilters, page, pageSize);
+  /* The funnels list every bill's date, supplier and status, not the page's (finance, 15 Dec 2026). */
+  const facets = useApInvoiceFacets(listFilters).data?.facets;
   const searchTransition = useSearchResultTransition({
     inputTerm: search, requestTerm: debouncedSearch, isFetching: listQ.isFetching, isPlaceholderData: listQ.isPlaceholderData,
     hasData: listQ.data !== undefined, hasError: listQ.isError,
@@ -430,7 +435,7 @@ export const ApInvoices = () => {
     {
       key: 'supplier', label: 'Supplier',
       render: (r) => <>{r.supplierName ?? '—'}{r.supplierCode ? <span style={soft}> · {r.supplierCode}</span> : null}</>,
-      getValue: (r) => r.supplierName ?? '',
+      getValue: (r) => r.supplierName ?? '', filterCounts: facets?.supplier,
     },
     {
       key: 'ref', label: 'Ref',
@@ -445,7 +450,7 @@ export const ApInvoices = () => {
       render: (r) => (projectUnit(r) || '—'),
       getValue: (r) => projectUnit(r),
     },
-    { key: 'date', label: 'Date', render: (r) => fmtDateOrDash(r.invoiceDate), getValue: (r) => r.invoiceDate, exportFormat: 'date' },
+    { key: 'date', label: 'Date', render: (r) => fmtDateOrDash(r.invoiceDate), getValue: (r) => r.invoiceDate, filterCounts: facets?.date, filterType: 'date', exportFormat: 'date' },
     { key: 'due', label: 'Due', render: (r) => fmtDateOrDash(r.dueDate), getValue: (r) => r.dueDate, exportFormat: 'date' },
     {
       key: 'total', label: 'Total', align: 'right', render: (r) => fmtSen(r.totalSen),
@@ -456,8 +461,8 @@ export const ApInvoices = () => {
       render: (r) => <span style={{ fontWeight: r.outstandingSen > 0 ? 700 : 400 }}>{fmtSen(r.outstandingSen)}</span>,
       getValue: (r) => r.outstandingSen, exportValue: (r) => r.outstandingSen / 100, exportFormat: 'money',
     },
-    { key: 'status', label: 'Status', render: (r) => <span style={{ fontSize: 'var(--fs-11)' }}>{humaniseStatusKey(r.status)}</span>, getValue: (r) => r.status },
-  ], []);
+    { key: 'status', label: 'Status', render: (r) => <span style={{ fontSize: 'var(--fs-11)' }}>{humaniseStatusKey(r.status)}</span>, getValue: (r) => r.status, filterCounts: facets?.status },
+  ], [facets]);
 
   const formTitle = form?.fromRequest
     ? `New AP invoice — from ${form.fromRequest.request.requestNo}${form.fromRequest.of > 1 ? ` (${form.fromRequest.n} of ${form.fromRequest.of})` : ''}`
