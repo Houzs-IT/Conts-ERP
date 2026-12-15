@@ -7,6 +7,8 @@ export type DocTable = { table: string; numberColumn: string; label: string };
 export type DocIdResult = { ok: true; id: string } | { ok: false; status: 404 | 500; body: Record<string, unknown> };
 
 export const PURCHASE_ORDER_DOC: DocTable = { table: 'purchase_orders', numberColumn: 'po_number', label: 'Purchase order' };
+export const GOODS_RECEIVED_DOC: DocTable = { table: 'grns', numberColumn: 'grn_number', label: 'Goods received note' };
+export const PURCHASE_INVOICE_DOC: DocTable = { table: 'purchase_invoices', numberColumn: 'invoice_number', label: 'Purchase invoice' };
 
 export async function resolveDocId(
   doc: DocTable,

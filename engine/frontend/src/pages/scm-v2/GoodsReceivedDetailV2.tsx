@@ -36,7 +36,9 @@ import {
   useGrnDetail,
   usePostGrn,
   useCancelGrn,
+  GOODS_RECEIVED_REF,
 } from "../../vendor/scm/lib/grn-queries";
+import { useDocNumberInAddress } from "../../lib/docRef";
 import { useSupplierDetail } from "../../vendor/scm/lib/suppliers-queries";
 import { skuMapFromBindings, supplierCodeFor } from "../../vendor/scm/lib/supplier-doc-data";
 import { useSetBreadcrumbs } from "../../hooks/useBreadcrumbs";
@@ -316,9 +318,7 @@ export function GoodsReceivedDetailV2() {
 
 function GoodsReceivedDetailV2ReadOnly() {
   const [moreOpen, setMoreOpen] = useState(false);
-  const { id } = useParams<{ id: string }>();
-  /* Renovation mode (mig 0116): the project and each line's room / category copied from the PO. */
-  const reno = useRenoDocInfo("gr", id);
+  const { id: docRef } = useParams<{ id: string }>();
   const [params] = useSearchParams();
   const navigate = useNavigate();
 
@@ -333,7 +333,11 @@ function GoodsReceivedDetailV2ReadOnly() {
   // (PI/PR). Consumed after `grn` resolves below.
   const [relMapOpen, setRelMapOpen] = useState(false);
 
-  const detail = useGrnDetail(id ?? null);
+  const detail = useGrnDetail(docRef ?? null);
+  const id: string | undefined = detail.data?.grn?.id;
+  useDocNumberInAddress(GOODS_RECEIVED_REF, docRef, detail.data);
+  /* Renovation mode (mig 0116): the project and each line's room / category copied from the PO. */
+  const reno = useRenoDocInfo("gr", id);
   const postGrn = usePostGrn();
   const cancelGrn = useCancelGrn();
   const notify = useNotify();
@@ -387,11 +391,11 @@ function GoodsReceivedDetailV2ReadOnly() {
   // browser history happens to point). The list restores its own sticky
   // filters, so the prior filtered view comes back — no context lost.
   const goBack = () => navigate(takeBack(`${window.location.pathname}${window.location.search}`) ?? scmListReturnTo("/scm/grns"));
-  const goEdit = () => id && navigate(`/scm/grns/${id}?edit=1`);
+  const goEdit = () => docRef && navigate(`${GOODS_RECEIVED_REF.pagePath(docRef)}?edit=1`);
   /* "Add line" from the page you START on. The affordance existed only
      inside the editor, under a different name on each document, so the owner
      read it as missing (docs/bugs/0853). */
-  const goAddLine = () => id && navigate(addLineHref(`/scm/grns/${id}`));
+  const goAddLine = () => docRef && navigate(addLineHref(GOODS_RECEIVED_REF.pagePath(docRef)));
   // Render + download the GRN PDF via the shared jspdf generator (client-side),
   // mirroring the V1 GoodsReceivedDetail handler. The old `?print=1` navigation
   // was dead — nothing consumed that param — so the button did nothing.
@@ -606,7 +610,7 @@ function GoodsReceivedDetailV2ReadOnly() {
     },
   ];
 
-  if (!id) {
+  if (!docRef) {
     return <div className="p-8 text-center text-ink-muted">No GRN specified.</div>;
   }
   if (detail.isPending) {

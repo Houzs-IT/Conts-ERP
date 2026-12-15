@@ -24,6 +24,7 @@ import { idempotentInit } from '../../../lib/idempotency';
 import { serviceNotify } from './dialog-service';
 import { afterOnsiteConfirm } from './onsite-twin-queries';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
+import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
 import { writeFailed, writeFailedAs, reportInBandFailure } from './mutation-error';
 
 /* ── Batch conversions ────────────────────────────────────────────────
@@ -183,11 +184,16 @@ export function useEnrichedGrnListRows<T extends EnrichableMrpRow>(
     [rows, byId],
   );
 }
-export const useGrnDetail = (id: string | null) => useQuery({
-  queryKey: ['grn-detail', id],
-  queryFn: () => authedFetch<{ grn: any; items: any[] }>(`/grns/${id}`),
-  enabled: Boolean(id), staleTime: 30_000, retry: retryUnlessClientError, retryDelay: 800,
-});
+type GrnDetail = { grn: any; items: any[] };
+export const GOODS_RECEIVED_REF: DocRefSpec<GrnDetail> = {
+  detailKey: (recordId) => ['grn-detail', recordId],
+  refKey: (docNumber) => ['grn-ref', docNumber],
+  fetchDetail: (ref) => authedFetch<GrnDetail>(`/grns/${encodeURIComponent(ref)}`),
+  recordIdOf: (detail) => String(detail.grn.id),
+  docNumberOf: (detail) => detail.grn.grn_number ?? null,
+  pagePath: (ref) => `/scm/grns/${encodeURIComponent(ref)}`,
+};
+export const useGrnDetail = (ref: string | null) => useDocByRef(GOODS_RECEIVED_REF, ref);
 
 /* Several notes at once — ONE supplier invoice may bill SEVERAL goods-received
    notes (owner 2026-08-06), so the PI review screen needs every picked note's

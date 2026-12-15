@@ -219,12 +219,13 @@ const BLANK_ADD: AddDraft = {
 };
 
 export const GoodsReceivedDetail = () => {
-  const { id } = useParams<{ id: string }>();
+  const { id: docRef } = useParams<{ id: string }>();
   /* "Add line" from the detail page — at the TOP with the other hooks; this
      editor returns early while the GRN loads (docs/bugs/0853). */
   const addLineHandoff = useAddLineHandoff();
   const navigate = useNavigate();
-  const detail = useGrnDetail(id ?? null);
+  const detail = useGrnDetail(docRef ?? null);
+  const id: string | undefined = detail.data?.grn?.id;
   const updateHeader = useUpdateGrnHeader();
   const updateItem = useUpdateGrnItem();
   const deleteItem = useDeleteGrnItem();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PURCHASE_ORDER_DOC, resolveDocId } from './doc-ref';
+import { GOODS_RECEIVED_DOC, PURCHASE_INVOICE_DOC, PURCHASE_ORDER_DOC, resolveDocId } from './doc-ref';
 
 function fakeSupabase(rows: Array<{ id: string; po_number: string }>, fail = false) {
   const calls: string[] = [];
@@ -44,5 +44,23 @@ describe('resolveDocId for a purchase order', () => {
   it('answers 500 only when the lookup itself fails', async () => {
     const { supabase } = fakeSupabase([], true);
     expect(await resolveDocId(PURCHASE_ORDER_DOC, 'TC-PO-2611-104', scope, supabase)).toMatchObject({ ok: false, status: 500 });
+  });
+});
+
+describe('resolveDocId for other documents', () => {
+  it.each([
+    { doc: GOODS_RECEIVED_DOC, table: 'grns', numberColumn: 'grn_number', docNumber: 'TC-GRN-2612-004' },
+    { doc: PURCHASE_INVOICE_DOC, table: 'purchase_invoices', numberColumn: 'invoice_number', docNumber: 'TC-PI-2612-011' },
+  ])('a $doc.label number is looked up in $table by $numberColumn', async ({ doc, table, numberColumn, docNumber }) => {
+    const lookups: string[] = [];
+    const lookupQuery = {
+      select: () => lookupQuery,
+      eq: (column: string, value: string) => { lookups.push(`${column}=${value}`); return lookupQuery; },
+      limit: () => lookupQuery,
+      maybeSingle: async () => ({ data: { id: 'doc-uuid' }, error: null }),
+    };
+    const supabase = { from: (name: string) => { lookups.push(name); return lookupQuery; } };
+    expect(await resolveDocId(doc, docNumber, scope, supabase)).toEqual({ ok: true, id: 'doc-uuid' });
+    expect(lookups).toEqual([table, `${numberColumn}=${docNumber}`]);
   });
 });
