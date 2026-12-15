@@ -3,7 +3,7 @@
 // middleware/auth.ts does and whose "route" checks its own permission and company. Synthetic data only (ZZTEST*).
 import Database from "better-sqlite3";
 import { beforeEach, describe, expect, test } from "vitest";
-import { approveInApp, confirmAction, cancelAction, HIGH_SWITCH, listAwaitingApprovals, listWriteActions, MAX_VALUE_CHARS, moduleSwitch, proposeChange, rejectInApp } from "../src/conts/mcp/write/flow";
+import { approveInApp, confirmAction, cancelAction, HIGH_SWITCH, MAIN_SWITCH, listAwaitingApprovals, listWriteActions, MAX_VALUE_CHARS, moduleSwitch, proposeChange, rejectInApp } from "../src/conts/mcp/write/flow";
 import { reserveDailyPlace } from "../src/conts/mcp/write/store";
 import { DAILY_WRITE_LIMIT } from "../src/conts/mcp/write/limits";
 import { sha256Hex, takeWritePermit, writePermitDecision } from "../src/conts/mcp/write/permit";
@@ -109,15 +109,22 @@ beforeEach(() => {
     ["ZZTEST1", { company: 1, note: "old", updated_at: "t0" }],
     ["ZZTEST2", { company: 2, note: "other company", updated_at: "t0" }],
   ]);
-  switches = new Set([moduleSwitch("renovation")]);
+  switches = new Set([MAIN_SWITCH, moduleSwitch("renovation")]);
   audits = [];
   writes = 0;
   now = Date.parse("2026-12-13T08:00:00Z");
 });
 
 describe("switches", () => {
+  test("main switch off -> propose refused, naming Allow AI actions, whatever the module switch says", async () => {
+    switches.delete(MAIN_SWITCH);
+    const r = await proposeChange(adapter(), caller(ALICE), { action_id: "zz_note_patch", target: "ZZTEST1", changes: { note: "new" } });
+    expect(r.ok).toBe(false);
+    expect(String(r.value.refused)).toContain("Allow AI actions");
+    expect(String(r.value.refused)).toContain(MAIN_SWITCH);
+  });
   test("module switch off -> propose refused, naming the switch", async () => {
-    switches.clear();
+    switches.delete(moduleSwitch("renovation"));
     const r = await proposeChange(adapter(), caller(ALICE), { action_id: "zz_note_patch", target: "ZZTEST1", changes: { note: "new" } });
     expect(r.ok).toBe(false);
     expect(String(r.value.refused)).toContain("mcp.write.renovation");
