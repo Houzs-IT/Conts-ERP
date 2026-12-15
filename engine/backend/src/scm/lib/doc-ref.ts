@@ -9,6 +9,7 @@ export type DocIdResult = { ok: true; id: string } | { ok: false; status: 404 | 
 export const PURCHASE_ORDER_DOC: DocTable = { table: 'purchase_orders', numberColumn: 'po_number', label: 'Purchase order' };
 export const GOODS_RECEIVED_DOC: DocTable = { table: 'grns', numberColumn: 'grn_number', label: 'Goods received note' };
 export const PURCHASE_INVOICE_DOC: DocTable = { table: 'purchase_invoices', numberColumn: 'invoice_number', label: 'Purchase invoice' };
+export const DELIVERY_ORDER_DOC: DocTable = { table: 'delivery_orders', numberColumn: 'do_number', label: 'Delivery order' };
 
 export async function resolveDocId(
   doc: DocTable,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GOODS_RECEIVED_DOC, PURCHASE_INVOICE_DOC, PURCHASE_ORDER_DOC, resolveDocId } from './doc-ref';
+import { DELIVERY_ORDER_DOC, GOODS_RECEIVED_DOC, PURCHASE_INVOICE_DOC, PURCHASE_ORDER_DOC, resolveDocId } from './doc-ref';
 
 function fakeSupabase(rows: Array<{ id: string; po_number: string }>, fail = false) {
   const calls: string[] = [];
@@ -51,6 +51,7 @@ describe('resolveDocId for other documents', () => {
   it.each([
     { doc: GOODS_RECEIVED_DOC, table: 'grns', numberColumn: 'grn_number', docNumber: 'TC-GRN-2612-004' },
     { doc: PURCHASE_INVOICE_DOC, table: 'purchase_invoices', numberColumn: 'invoice_number', docNumber: 'TC-PI-2612-011' },
+    { doc: DELIVERY_ORDER_DOC, table: 'delivery_orders', numberColumn: 'do_number', docNumber: 'TC-DO-2612-020' },
   ])('a $doc.label number is looked up in $table by $numberColumn', async ({ doc, table, numberColumn, docNumber }) => {
     const lookups: string[] = [];
     const lookupQuery = {
