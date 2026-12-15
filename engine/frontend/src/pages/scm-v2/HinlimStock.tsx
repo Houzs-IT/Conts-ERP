@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { RefreshCw } from 'lucide-react';
+import { CircleAlert, RefreshCw, Search } from 'lucide-react';
 import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
 import { fmtDateTime, fmtQty } from '../../vendor/shared/format';
 import { DataTable, type Column } from '../../components/DataTable';
@@ -153,8 +153,11 @@ export function HinlimStock() {
     setStockFilters((current) => ({ ...current, [filterKey]: filterValue }));
   const zeroStockNoPoCount = rowsOnScreen.filter((row) => !row.qty && !row.poQty).length;
   const isLoadingFigures = stockQuery.isLoading;
+  const hasStock = allRows.length > 0;
   const isAskingHinlim = stockQuery.isFetching || refreshMutation.isPending;
   const loadError = refreshMutation.error ?? stockQuery.error;
+  const hasNoFigures = !stockQuery.data && !!loadError;
+  const retryLoad = () => refreshMutation.mutate();
 
   return (
     <div className="flex flex-col gap-4">
@@ -172,7 +175,7 @@ export function HinlimStock() {
               variant="secondary"
               icon={<RefreshCw size={14} strokeWidth={1.75} />}
               disabled={isAskingHinlim}
-              onClick={() => refreshMutation.mutate()}
+              onClick={retryLoad}
             >
               {isAskingHinlim ? 'Refreshing' : 'Refresh'}
             </Button>
@@ -182,18 +185,21 @@ export function HinlimStock() {
       <div className={FILTER_PANEL}>
         <label className={`${FILTER_LABEL} sm:col-span-2 lg:col-span-1`}>
           Search
-          <input
-            type="search"
-            className={FILTER_INPUT}
-            placeholder="Name, Id or description"
-            value={stockFilters.search}
-            onChange={(event) => setStockFilter('search', event.target.value)}
-          />
+          <span className="relative">
+            <Search size={15} strokeWidth={1.75} aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted" />
+            <input
+              type="search"
+              className={`${FILTER_INPUT} pl-9`}
+              placeholder="Name, Id or description"
+              value={stockFilters.search}
+              onChange={(event) => setStockFilter('search', event.target.value)}
+            />
+          </span>
         </label>
         {CHOICE_FILTERS.map(({ key, label, allLabel }) => (
           <label key={key} className={FILTER_LABEL}>
             {label}
-            <select className={FILTER_INPUT} value={stockFilters[key]} onChange={(event) => setStockFilter(key, event.target.value)}>
+            <select className={FILTER_INPUT} disabled={!hasStock} value={stockFilters[key]} onChange={(event) => setStockFilter(key, event.target.value)}>
               <option value="">{allLabel}</option>
               {filterChoices[key].map((choice) => <option key={choice} value={choice}>{choice}</option>)}
             </select>
@@ -203,6 +209,7 @@ export function HinlimStock() {
           Stock
           <select
             className={FILTER_INPUT}
+            disabled={!hasStock}
             value={stockFilters.stock}
             onChange={(event) => setStockFilter('stock', toStockLevel(event.target.value))}
           >
@@ -211,14 +218,23 @@ export function HinlimStock() {
         </label>
       </div>
       <div className={STAT_GRID}>
-        <StatCard label="Items" value={String(rowsOnScreen.length)} pending={isLoadingFigures} />
-        <StatCard label="Qty on hand" value={fmtQty(sumQty(rowsOnScreen, (row) => row.qty))} pending={isLoadingFigures} />
-        <StatCard label="PO qty incoming" value={fmtQty(sumQty(rowsOnScreen, (row) => row.poQty))} pending={isLoadingFigures} />
-        <StatCard label="Zero stock, no PO" value={String(zeroStockNoPoCount)} pending={isLoadingFigures} />
+        <StatCard label="Items" subtitle="Matching the filters" value={String(rowsOnScreen.length)} pending={isLoadingFigures} failed={hasNoFigures} />
+        <StatCard label="Qty on hand" subtitle="At Hin Lim" value={fmtQty(sumQty(rowsOnScreen, (row) => row.qty))} pending={isLoadingFigures} failed={hasNoFigures} />
+        <StatCard label="PO qty incoming" subtitle="On Hin Lim's open POs" value={fmtQty(sumQty(rowsOnScreen, (row) => row.poQty))} pending={isLoadingFigures} failed={hasNoFigures} />
+        <StatCard label="Zero stock, no PO" subtitle="Nothing on hand or coming" tone={zeroStockNoPoCount > 0 ? 'warning' : 'default'} value={String(zeroStockNoPoCount)} pending={isLoadingFigures} failed={hasNoFigures} />
       </div>
       {loadError && (
-        <div className="text-sm text-err">
-          {loadError instanceof Error ? loadError.message : 'Hinlim stock did not load.'} Press Refresh to try again.
+        <div role="alert" className="flex flex-col gap-3 rounded-xl border border-err/40 bg-err/10 p-4 sm:flex-row sm:items-center">
+          <CircleAlert size={18} strokeWidth={1.75} aria-hidden className="hidden shrink-0 text-err sm:block" />
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="text-sm font-semibold text-err">Hin Lim stock did not load</span>
+            <span className="text-[13px] text-ink-secondary">
+              {loadError instanceof Error ? loadError.message : 'No answer from the server.'}
+            </span>
+          </div>
+          <Button type="button" variant="secondary" className="min-h-11 shrink-0" disabled={isAskingHinlim} onClick={retryLoad}>
+            {isAskingHinlim ? 'Trying again' : 'Try again'}
+          </Button>
         </div>
       )}
       {(stockQuery.data || !loadError) && (
