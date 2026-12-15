@@ -45,6 +45,7 @@ import type { Env, Variables } from '../env';
 import { scopeToCompany, activeCompanyId, stampCompany, companyDocPrefix,
   isCrossCompanySource, crossCompanyConversionBlocked,
   requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY } from '../lib/companyScope';
+import { SALES_INVOICE_DOC, resolveDocId } from '../lib/doc-ref';
 import { stampDoLineSoRefs } from '../lib/so-ref-lookup';
 import { enrichLinesWithFabricSupplierCode } from '../lib/fabric-supplier-code';
 import { dateOrNull, coerceEmptyDates } from '../lib/date-coerce';
@@ -568,7 +569,10 @@ salesInvoices.get('/invoiceable-do-lines', async (c) => {
 
 // ── Detail ──────────────────────────────────────────────────────────────
 salesInvoices.get('/:id', async (c) => {
-  const sb = c.get('supabase'); const id = c.req.param('id');
+  const sb = c.get('supabase');
+  const resolved = await resolveDocId(SALES_INVOICE_DOC, c.req.param('id'), (q) => scopeToCompany(q, c), sb);
+  if (!resolved.ok) return c.json(resolved.body, resolved.status);
+  const id = resolved.id;
   const [h, i] = await Promise.all([
     // Company-scoped (owner 2026-08-10 audit) — a bare uuid must not read
     // another company's invoice.

@@ -46,6 +46,7 @@ import { paginateAll, chunkIn } from '../lib/paginate-all';
 import { escapeForOr } from '../lib/postgrest-search';
 import { scopeToCompany, activeCompanyId, stampCompany, companyDocPrefix,
   requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY } from '../lib/companyScope';
+import { CONSIGNMENT_NOTE_DOC, resolveDocId } from '../lib/doc-ref';
 import { canViewScmFinance } from '../lib/houzs-perms';
 import { SO_ITEM_FINANCE_KEYS } from '../lib/finance-keys';
 import { sourceUnitCostByItemId } from '../lib/source-cost';
@@ -675,7 +676,10 @@ consignmentNotes.get('/deliverable-order-lines', async (c) => {
 
 // ── Detail ──────────────────────────────────────────────────────────────
 consignmentNotes.get('/:id', async (c) => {
-  const sb = c.get('supabase'); const id = c.req.param('id');
+  const sb = c.get('supabase');
+  const resolved = await resolveDocId(CONSIGNMENT_NOTE_DOC, c.req.param('id'), (q) => scopeToCompany(q, c), sb);
+  if (!resolved.ok) return c.json(resolved.body, resolved.status);
+  const id = resolved.id;
   const [h, i] = await Promise.all([
     scopeToCompany(sb.from('consignment_delivery_orders').select(HEADER).eq('id', id), c).maybeSingle(),
     sb.from('consignment_delivery_order_items').select(ITEM).eq('consignment_delivery_order_id', id).order('created_at'),

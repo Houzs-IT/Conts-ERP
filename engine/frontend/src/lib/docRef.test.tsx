@@ -18,8 +18,8 @@ const specWith = (fetchDetail: (ref: string) => Promise<FakeDoc>): DocRefSpec<Fa
   pagePath: (ref) => `/scm/fake/${encodeURIComponent(ref)}`,
 });
 
-const harness = (initialPath: string) => {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+const harness = (initialPath: string, gcTimeMs = 5 * 60_000) => {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: gcTimeMs } } });
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[initialPath]}>{children}</MemoryRouter>
@@ -45,6 +45,17 @@ describe("a document opened by its number", () => {
     expect(fetchDetail).toHaveBeenLastCalledWith(RECORD_ID);
   });
 
+  it("stays loaded after the cache would have dropped an unwatched number lookup", async () => {
+    const SHORT_GC_TIME_MS = 20;
+    const spec = specWith(async () => ({ id: RECORD_ID, number: DOC_NUMBER, title: "po" }));
+    const { wrapper } = harness("/", SHORT_GC_TIME_MS);
+    const { result, rerender } = renderHook(() => useDocByRef(spec, DOC_NUMBER), { wrapper });
+    await waitFor(() => expect(result.current.data?.id).toBe(RECORD_ID));
+    await new Promise((resolve) => setTimeout(resolve, SHORT_GC_TIME_MS * 5));
+    rerender();
+    expect(result.current.data?.id).toBe(RECORD_ID);
+  });
+
   it("an unknown number shows the load error instead of loading forever", async () => {
     const spec = specWith(async () => { throw new Error("Purchase order TC-PO-2612-999 was not found."); });
     const { wrapper } = harness("/");
@@ -58,7 +69,7 @@ describe("the address of an opened document", () => {
   const useAddressAfterOpening = (spec: DocRefSpec<FakeDoc>, ref: string) => {
     const detail = useDocByRef(spec, ref);
     useDocNumberInAddress(spec, ref, detail.data);
-    return useLocation();
+    return { pathname: useLocation().pathname, isLoaded: !!detail.data };
   };
 
   it("an id link moves to the number, keeps ?edit=1, and does not load the document again", async () => {
@@ -68,6 +79,15 @@ describe("the address of an opened document", () => {
     const { result } = renderHook(() => useAddressAfterOpening(spec, RECORD_ID), { wrapper });
     await waitFor(() => expect(result.current.pathname).toBe(`/scm/fake/${DOC_NUMBER}`));
     expect(fetchDetail).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the id address when the number would not survive in an address", async () => {
+    const spec = specWith(async () => ({ id: RECORD_ID, number: "OB-PV 12/3", title: "voucher" }));
+    const { wrapper } = harness(`/scm/fake/${RECORD_ID}`);
+    const { result } = renderHook(() => useAddressAfterOpening(spec, RECORD_ID), { wrapper });
+    await waitFor(() => expect(result.current.isLoaded).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(result.current.pathname).toBe(`/scm/fake/${RECORD_ID}`);
   });
 
   it("a number link stays as it is", async () => {

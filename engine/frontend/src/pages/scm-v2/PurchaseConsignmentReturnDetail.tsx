@@ -29,11 +29,13 @@ import { buildVariantSummary, fmtDateOrDash, fmtSen } from '@2990s/shared';
 import { formatPhone } from '@2990s/shared/phone';
 import {
   usePurchaseConsignmentReturnDetail,
+  PURCHASE_CONSIGNMENT_RETURN_REF,
   useUpdatePurchaseConsignmentReturnHeader,
   useUpdatePurchaseConsignmentReturnItem,
   useDeletePurchaseConsignmentReturnItem,
   useCancelPurchaseConsignmentReturn,
 } from '../../vendor/scm/lib/purchase-consignment-return-queries';
+import { useDocNumberInAddress } from '../../lib/docRef';
 import { useSuppliers, useSupplierDetail, type SupplierRow } from '../../vendor/scm/lib/suppliers-queries';
 import { useMaintenanceConfig } from '../../vendor/scm/lib/mfg-products-queries';
 import { useFabricTrackings } from '../../vendor/scm/lib/fabric-queries';
@@ -110,8 +112,10 @@ const lineSnapshot = (it: PrItemRow): LineDraft => ({
 });
 
 export const PurchaseConsignmentReturnDetail = () => {
-  const { id } = useParams<{ id: string }>();
-  const detail = usePurchaseConsignmentReturnDetail(id ?? null);
+  const { id: docRef } = useParams<{ id: string }>();
+  const detail = usePurchaseConsignmentReturnDetail(docRef ?? null);
+  const id: string | undefined = detail.data?.purchaseReturn?.id;
+  useDocNumberInAddress(PURCHASE_CONSIGNMENT_RETURN_REF, docRef, detail.data);
   const updateHeader = useUpdatePurchaseConsignmentReturnHeader();
   const updateItem = useUpdatePurchaseConsignmentReturnItem();
   const deleteItem = useDeletePurchaseConsignmentReturnItem();

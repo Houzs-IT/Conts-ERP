@@ -24,6 +24,7 @@ import { writeFailed, writeFailedAs } from './mutation-error';
 import { idempotentInit } from '../../../lib/idempotency';
 import { serviceNotify } from './dialog-service';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
+import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
 
 /* ── List ────────────────────────────────────────────────────────────── */
 export const useConsignmentNotes = (status?: string) => useQuery({
@@ -76,12 +77,17 @@ export const useConsignmentNotesPaged = (params: {
 };
 
 /* ── Detail ──────────────────────────────────────────────────────────── */
-export const useConsignmentNoteDetail = (id: string | null) => useQuery({
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  queryKey: ['consignment-note-detail', id],
-  queryFn: () => authedFetch<{ deliveryOrder: any; items: any[] }>(`/consignment-notes/${id}`),
-  enabled: Boolean(id), staleTime: 30_000, retry: retryUnlessClientError, retryDelay: 800,
-});
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type ConsignmentNoteDetail = { deliveryOrder: any; items: any[] };
+export const CONSIGNMENT_NOTE_REF: DocRefSpec<ConsignmentNoteDetail> = {
+  detailKey: (recordId) => ['consignment-note-detail', recordId],
+  refKey: (docNumber) => ['consignment-note-ref', docNumber],
+  fetchDetail: (ref) => authedFetch<ConsignmentNoteDetail>(`/consignment-notes/${encodeURIComponent(ref)}`),
+  recordIdOf: (detail) => String(detail.deliveryOrder.id),
+  docNumberOf: (detail) => detail.deliveryOrder.do_number ?? null,
+  pagePath: (ref) => `/scm/consignment-notes/${encodeURIComponent(ref)}`,
+};
+export const useConsignmentNoteDetail = (ref: string | null) => useDocByRef(CONSIGNMENT_NOTE_REF, ref);
 
 /* ── Deliverable Consignment Order lines (From-Order multi-picker) ────── */
 export type DeliverableOrderLine = {

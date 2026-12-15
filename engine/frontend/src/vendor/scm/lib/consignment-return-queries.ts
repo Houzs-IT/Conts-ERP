@@ -29,6 +29,7 @@ import { authedFetch } from './authed-fetch';
 import { writeFailed } from './mutation-error';
 import { idempotentInit } from '../../../lib/idempotency';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
+import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
 
 /* ── Consignment Note detail (for ?fromNote prefill on the New page) ───── */
 export const useConsignmentNoteDetailForReturn = (id: string | null) => useQuery({
@@ -120,12 +121,17 @@ export const useReturnableNoteLines = () => useQuery({
 });
 
 /* ── Detail ──────────────────────────────────────────────────────────── */
-export const useConsignmentReturnDetail = (id: string | null) => useQuery({
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  queryKey: ['consignment-return-detail', id],
-  queryFn: () => authedFetch<{ deliveryReturn: any; items: any[] }>(`/consignment-returns/${id}`),
-  enabled: Boolean(id), staleTime: 30_000, retry: retryUnlessClientError, retryDelay: 800,
-});
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type ConsignmentReturnDetail = { deliveryReturn: any; items: any[] };
+export const CONSIGNMENT_RETURN_REF: DocRefSpec<ConsignmentReturnDetail> = {
+  detailKey: (recordId) => ['consignment-return-detail', recordId],
+  refKey: (docNumber) => ['consignment-return-ref', docNumber],
+  fetchDetail: (ref) => authedFetch<ConsignmentReturnDetail>(`/consignment-returns/${encodeURIComponent(ref)}`),
+  recordIdOf: (detail) => String(detail.deliveryReturn.id),
+  docNumberOf: (detail) => detail.deliveryReturn.return_number ?? null,
+  pagePath: (ref) => `/scm/consignment-returns/${encodeURIComponent(ref)}`,
+};
+export const useConsignmentReturnDetail = (ref: string | null) => useDocByRef(CONSIGNMENT_RETURN_REF, ref);
 
 /* ── Create ──────────────────────────────────────────────────────────── */
 /* `idempotencyKey` is OPTIONAL and must be destructured OUT of the body — the

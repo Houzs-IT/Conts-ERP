@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { useQuery, useQueryClient, type QueryKey, type UseQueryResult } from "@tanstack/react-query";
+import { skipToken, useQuery, useQueryClient, type QueryKey, type UseQueryResult } from "@tanstack/react-query";
 import { UUID_RE } from "../hooks/useStaffLookup";
 import { retryUnlessClientError } from "./retryPolicy";
 
@@ -13,11 +13,15 @@ export type DocRefSpec<Detail> = {
   pagePath: (ref: string) => string;
 };
 
+const ADDRESS_SAFE_DOC_NUMBER = /^[A-Za-z0-9._-]{1,64}$/;
+
 export const isRecordId = (ref: string): boolean => UUID_RE.test(ref);
 
 export function useDocByRef<Detail>(spec: DocRefSpec<Detail>, ref: string | null): UseQueryResult<Detail> {
   const queryClient = useQueryClient();
-  const knownRecordId = ref && !isRecordId(ref) ? queryClient.getQueryData<string>(spec.refKey(ref)) ?? null : ref;
+  const isNumberRef = !!ref && !isRecordId(ref);
+  const recordIdByNumber = useQuery<string>({ queryKey: spec.refKey(isNumberRef ? ref : ""), queryFn: skipToken });
+  const knownRecordId = isNumberRef ? recordIdByNumber.data ?? null : ref;
   const lookupRef = knownRecordId ?? ref ?? "";
   return useQuery({
     queryKey: spec.detailKey(lookupRef),
@@ -43,7 +47,7 @@ export function useDocNumberInAddress<Detail>(spec: DocRefSpec<Detail>, ref: str
   const docNumber = detail ? spec.docNumberOf(detail) : null;
   const recordId = detail ? spec.recordIdOf(detail) : null;
   useEffect(() => {
-    if (!ref || !docNumber || !recordId || ref === docNumber) return;
+    if (!ref || !docNumber || !recordId || ref === docNumber || !ADDRESS_SAFE_DOC_NUMBER.test(docNumber)) return;
     queryClient.setQueryData(spec.refKey(docNumber), recordId);
     navigate(`${spec.pagePath(docNumber)}${window.location.search}`, { replace: true });
   }, [ref, docNumber, recordId, spec, queryClient, navigate]);

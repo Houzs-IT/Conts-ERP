@@ -1,5 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { DELIVERY_ORDER_DOC, GOODS_RECEIVED_DOC, PURCHASE_INVOICE_DOC, PURCHASE_ORDER_DOC, resolveDocId } from './doc-ref';
+import {
+  CONSIGNMENT_NOTE_DOC,
+  CONSIGNMENT_RETURN_DOC,
+  DELIVERY_ORDER_DOC,
+  DELIVERY_RETURN_DOC,
+  GOODS_RECEIVED_DOC,
+  PAYMENT_VOUCHER_DOC,
+  PRODUCTION_ORDER_DOC,
+  PURCHASE_CONSIGNMENT_ORDER_DOC,
+  PURCHASE_CONSIGNMENT_RECEIVE_DOC,
+  PURCHASE_CONSIGNMENT_RETURN_DOC,
+  PURCHASE_INVOICE_DOC,
+  PURCHASE_ORDER_DOC,
+  PURCHASE_RETURN_DOC,
+  SALES_INVOICE_DOC,
+  STOCK_TAKE_DOC,
+  STOCK_TRANSFER_DOC,
+  resolveDocId,
+} from './doc-ref';
 
 function fakeSupabase(rows: Array<{ id: string; po_number: string }>, fail = false) {
   const calls: string[] = [];
@@ -52,6 +70,18 @@ describe('resolveDocId for other documents', () => {
     { doc: GOODS_RECEIVED_DOC, table: 'grns', numberColumn: 'grn_number', docNumber: 'TC-GRN-2612-004' },
     { doc: PURCHASE_INVOICE_DOC, table: 'purchase_invoices', numberColumn: 'invoice_number', docNumber: 'TC-PI-2612-011' },
     { doc: DELIVERY_ORDER_DOC, table: 'delivery_orders', numberColumn: 'do_number', docNumber: 'TC-DO-2612-020' },
+    { doc: PRODUCTION_ORDER_DOC, table: 'production_orders', numberColumn: 'po_number', docNumber: 'TC-PD-2612-003' },
+    { doc: PAYMENT_VOUCHER_DOC, table: 'payment_vouchers', numberColumn: 'pv_number', docNumber: 'TC-PV-2612-007' },
+    { doc: STOCK_TRANSFER_DOC, table: 'stock_transfers', numberColumn: 'transfer_no', docNumber: 'TC-ST-2612-001' },
+    { doc: STOCK_TAKE_DOC, table: 'stock_takes', numberColumn: 'take_no', docNumber: 'TC-SK-2612-001' },
+    { doc: PURCHASE_RETURN_DOC, table: 'purchase_returns', numberColumn: 'return_number', docNumber: 'TC-PR-2612-002' },
+    { doc: SALES_INVOICE_DOC, table: 'sales_invoices', numberColumn: 'invoice_number', docNumber: 'TC-IV-2612-015' },
+    { doc: DELIVERY_RETURN_DOC, table: 'delivery_returns', numberColumn: 'return_number', docNumber: 'TC-DR-2612-004' },
+    { doc: CONSIGNMENT_NOTE_DOC, table: 'consignment_delivery_orders', numberColumn: 'do_number', docNumber: 'TC-CN-2612-001' },
+    { doc: CONSIGNMENT_RETURN_DOC, table: 'consignment_delivery_returns', numberColumn: 'return_number', docNumber: 'TC-CR-2612-001' },
+    { doc: PURCHASE_CONSIGNMENT_ORDER_DOC, table: 'purchase_consignment_orders', numberColumn: 'pc_number', docNumber: 'TC-PC-2612-001' },
+    { doc: PURCHASE_CONSIGNMENT_RECEIVE_DOC, table: 'purchase_consignment_receives', numberColumn: 'receive_number', docNumber: 'TC-PCR-2612-001' },
+    { doc: PURCHASE_CONSIGNMENT_RETURN_DOC, table: 'purchase_consignment_returns', numberColumn: 'return_number', docNumber: 'TC-PCT-2612-001' },
   ])('a $doc.label number is looked up in $table by $numberColumn', async ({ doc, table, numberColumn, docNumber }) => {
     const lookups: string[] = [];
     const lookupQuery = {

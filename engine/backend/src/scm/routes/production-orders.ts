@@ -25,6 +25,7 @@ import { todayMyt } from '../lib/my-time';
 import { mintMonthlyDocNo, insertWithDocNoRetry } from '../lib/doc-no';
 import { readStatusCounts } from '../lib/status-counts';
 import { scopeToCompany, activeCompanyId, stampCompany, companyDocPrefix, requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY } from '../lib/companyScope';
+import { PRODUCTION_ORDER_DOC, resolveDocId } from '../lib/doc-ref';
 import { enrichLinesWithFabricSupplierCode } from '../lib/fabric-supplier-code';
 import { signSoItemPhotoUrl, soItemPhotoBindings } from '../lib/r2';
 import { baseKeyOf, thumbKeyFor } from '../../services/photoThumbs';
@@ -812,8 +813,10 @@ productionOrders.get('/workers', async (c) => {
 });
 
 productionOrders.get('/:id', async (c) => {
-  const id = c.req.param('id');
   const supabase = c.get('supabase');
+  const resolved = await resolveDocId(PRODUCTION_ORDER_DOC, c.req.param('id'), (q) => scopeToCompany(q, c), supabase);
+  if (!resolved.ok) return c.json(resolved.body, resolved.status);
+  const id = resolved.id;
   const [headerRes, itemsRes] = await Promise.all([
     scopeToCompany(supabase.from('production_orders')
       .select(`${PO_HEADER_COLS}, ${PRODUCTION_COLS}, actual_start_by_name, completion_grn_id, completion_do_id, completion_step, completion_error, supplier:suppliers(id, code, name, contact_person, phone, email, address)`)
