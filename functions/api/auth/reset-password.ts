@@ -115,6 +115,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   return json({
     user: { id: user.id, fullName: user.full_name, email: user.email, role: user.role, mustChangePassword: false, locale: 'en-MY' },
-    home: homeFor({ role: user.role, kind, side, department: place.department }),
+    home: homeFor({ role: user.role, kind, side, department: place.department }, request),
   }, 200, { 'set-cookie': cookie(request, sessionToken, ttlHours * 3600) });
 };

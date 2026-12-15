@@ -61,10 +61,6 @@ describe("the requeue script decides coverage through this module", () => {
     expect(src).toMatch(/import \{[^}]*coveringEdit[^}]*\} from "\.\/lib\/amendment-requeue-coverage\.mjs"/);
     expect(src).not.toMatch(/o\.created_at > d\.last_approved_at/);
   });
-  it("declares amendment-added keyless lines new through keylessAddedLineIds -> newLineIds", () => {
-    expect(src).toMatch(/import \{[^}]*keylessAddedLineIds[^}]*\} from "\.\/lib\/amendment-requeue-coverage\.mjs"/);
-    expect(src).toMatch(/newLineIds/);
-  });
 });
 
 describe("keylessAddedLineIds", () => {

@@ -28,7 +28,14 @@ import clientErrors from "./routes/clientErrors";
 import udf from "./routes/udf";
 import authRoutes from "./routes/auth";
 import contsSso from "./conts/sso";
+import contsMcp, { mcpWellKnown as contsMcpWellKnown, setMcpApp as setContsMcpApp } from "./conts/mcp/routes"; // Conts
+import contsRecordSearch from "./conts/mcp/search-route"; // Conts
+import contsMcpWriteSettings from "./conts/mcp/write-conts/settings-route"; // Conts
+import contsAiActions from "./conts/mcp/write-conts/approvals-route"; // Conts
+import contsDocPdfs from "./conts/mcp/pdf-copies-route"; // Conts
+import { mcpPathFence } from "./conts/mcp/fence"; // Conts
 import renovationGlobalSearch from "./routes/renovationGlobalSearch";
+import contsMailWaiting from "./conts/mail-waiting-route";
 import contsMailCron from "./conts/mail-cron";
 import { myClaimsRouter } from "./conts/my-claims-routes";
 import { claimsClient, staffFromAssertion, staffFromSession } from "./conts/staff-identity";
@@ -90,6 +97,12 @@ import supplierPortal from "./routes/supplierPortal";
 // read/reply/compose/label/address/access/scope router.
 import mailCenter from "./routes/mail-center";
 import mailInbound from "./routes/mail-inbound";
+import mailAcks from "./routes/mail-acks";
+import mailAccessLog from "./routes/mail-access-log";
+import mailReplyGuard from "./routes/mail-reply-guard";
+import mailPersonal from "./routes/mail-personal";
+import mailSenders from "./routes/mail-senders";
+import mailClaim from "./routes/mail-claim";
 // 2990 → Houzs LIVE SO mirror receiver. PRE-AUTH (secret-guarded, called by the
 // 2990 DB via pg_net, no user JWT) — mounted at the top level, outside /api/scm.
 import { soMirror } from "./scm/routes/so-mirror";
@@ -138,8 +151,10 @@ import renovation from "./routes/renovation";
 import renovationBeta from "./routes/renovationBeta";
 import { projectBrandGuard } from "./services/projectBrandScope";
 import renovationBetaSheets from "./routes/renovationBetaSheets";
+import renovationBetaDesign from "./routes/renovationBetaDesign";
 import renovationBetaHandover from "./routes/renovationBetaHandover";
 import renovationBetaSiteTasks from "./routes/renovationBetaSiteTasks";
+import renovationBetaMediaUpload from "./routes/renovationBetaMediaUpload";
 import { drainEmailOutbox, sendEmail } from "./services/email";
 import { sweepAllCostAlerts } from "./acc/reno-cost-alerts";
 import { runClientErrorDigest } from "./services/clientErrors";
@@ -275,6 +290,10 @@ app.use(
 // D1 -> Supabase cutover: swap env.DB for the Postgres-backed shim on every
 // request, before auth + routes. Remove once all paths use Drizzle/postgres.js.
 app.use("*", dbInject);
+
+// Conts: a call carrying an AI Connector token may only land on a path the connector may use, checked on the path the
+// router actually matches (dot segments resolved), before any route, public or not (src/conts/mcp/fence.ts).
+app.use("*", mcpPathFence);
 
 app.get("/", (c) => c.json({ ok: true, service: "autocount-sync-api" }));
 // `sha` is the commit this Worker was built from — the deploy-watchdog compares
@@ -425,6 +444,13 @@ app.route("/api/claims-forward", myClaimsRouter("forward"));
 // Conts: the supply chain half of Property OS's top-bar search, server to server with a signed statement of who is asking
 // and what their role may open (routes/renovationGlobalSearch.ts). No engine session is made.
 app.route("/api/conts-search", renovationGlobalSearch);
+// Conts only: Mail Center's waiting count for Property OS's AI Connector daily brief. Read-only: never makes an
+// engine account, session or mailbox (conts/mail-waiting-route.ts).
+app.route("/api/conts-mail-waiting", contsMailWaiting);
+// Conts: the Dream Crafter AI Connector (src/conts/mcp/routes.ts). Above the staff sign-in gate: it checks its own
+// token, and every tool call re-enters this app as a GET that the gate checks as the person.
+app.route("/api/mcp", contsMcp);
+app.route("/.well-known", contsMcpWellKnown);
 
 app.use("/api/*", auth);
 
@@ -445,6 +471,12 @@ app.use("/api/*", companyContext);
 // can never replay another user's or another company's response. Bookkeeping
 // failures are fail-closed for callers that explicitly request idempotency.
 app.use("/api/*", idempotency);
+// Conts: Property OS's record search for a signed-in engine session (the AI Connector's search reads it as the person).
+app.route("/api/record-search", contsRecordSearch);
+// Conts: the in-app approval of high-tier AI Connector changes (the person's own session only, never a connector token).
+app.route("/api/ai-actions", contsAiActions);
+// Conts: the latest printed PDF of each document (the screen uploads what it prints; the AI Connector returns it).
+app.route("/api/doc-pdfs", contsDocPdfs);
 
 // Inbox snapshot self-heal — the /api/inbox GET caches a per-user aggregate of
 // ASSR + Projects + Trips for ~60s. After the acting user makes a successful
@@ -506,15 +538,19 @@ app.use("/api/beta/*", etag());
 app.use("/api/beta/*", betaCacheHeaders);
 app.route("/api/beta", renovationBeta);
 app.route("/api/beta", renovationBetaSheets);
+app.route("/api/beta", renovationBetaDesign);
 // Handover checklists, the checks walked from them and the defect queue (TODO item 17, migration 0296).
 app.route("/api/beta", renovationBetaHandover);
 app.route("/api/beta", renovationBetaSiteTasks);
+app.route("/api/beta", renovationBetaMediaUpload);
 app.route("/api/sales", sales);
 app.route("/api/finance", finance);
 app.route("/api/stockitems", stockItems);
 app.route("/api/fleet", fleet);
 app.route("/api/fleet-maintenance", fleetWorkOrderPhotos);
 app.route("/api/fleet-maintenance", fleetMaintenance);
+// Conts: the AI Connector write switches (settings.manage), Settings > AI Connector (src/conts/mcp/write-conts).
+app.route("/api/settings/ai-connector", contsMcpWriteSettings);
 app.route("/api/settings", settings);
 app.route("/api/branding", branding);
 app.route("/api/inbox", inbox);
@@ -522,6 +558,12 @@ app.route("/api/inbox", inbox);
 // ownership; alias/access/scope-level admin gate on mail_center.manage inside
 // the handlers (owner passes via "*"). The pre-auth /api/mail-center/inbound
 // route is mounted above, before the auth gate, and is not shadowed by this.
+app.route("/api/mail-center", mailAcks);
+app.route("/api/mail-center", mailAccessLog);
+app.route("/api/mail-center", mailReplyGuard);
+app.route("/api/mail-center", mailPersonal);
+app.route("/api/mail-center", mailClaim);
+app.route("/api/mail-center", mailSenders);
 app.route("/api/mail-center", mailCenter);
 // Announcements — the banner GET, the LIST GET and the ack POST are open to
 // every authed user (the route handles it internally: the list is audience- and
@@ -647,6 +689,8 @@ app.onError((err, c) => {
 // by a router mounted above the auth gate. The invariant is about mount
 // ORDER, so it can only be checked against the assembled app.
 export { app };
+// Conts: the Dream Crafter AI Connector re-enters the assembled app in-process.
+setContsMcpApp(app);
 
 export default {
   fetch: app.fetch,

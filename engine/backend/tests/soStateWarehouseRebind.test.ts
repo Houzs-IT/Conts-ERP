@@ -63,6 +63,31 @@ describe('planStateWarehouseRebind', () => {
     expect(plan.rebindLineIds).toEqual([]);
   });
 
+  it('an anchored site-work line neither blocks nor moves, the goods line beside it still moves', () => {
+    const plan = planStateWarehouseRebind(KL, [
+      { id: 'l1', itemCode: 'RN-PAINTING', warehouseId: PJ_SHOWROOM, anchored: true, isSiteWork: true },
+      { id: 'l2', itemCode: 'BOOQIT-CNR', warehouseId: PJ_SHOWROOM, anchored: false },
+    ]);
+    expect(plan.offenders).toEqual([]);
+    expect(plan.rebindLineIds).toEqual(['l2']);
+  });
+
+  it('an anchored goods line still blocks when a site-work line sits beside it', () => {
+    const plan = planStateWarehouseRebind(KL, [
+      { id: 'l1', itemCode: 'RN-PAINTING', warehouseId: PJ_SHOWROOM, anchored: true, isSiteWork: true },
+      { id: 'l2', itemCode: 'XAMMAR-2A(RHF)', warehouseId: PJ_SHOWROOM, anchored: true },
+    ]);
+    expect(plan.offenders.map((o) => o.id)).toEqual(['l2']);
+    expect(plan.rebindLineIds).toEqual([]);
+  });
+
+  it('an unanchored site-work line keeps its warehouse', () => {
+    const plan = planStateWarehouseRebind(KL, [
+      { id: 'l1', itemCode: 'RN-PAINTING', warehouseId: PJ_SHOWROOM, anchored: false, isSiteWork: true },
+    ]);
+    expect(plan).toEqual({ offenders: [], rebindLineIds: [] });
+  });
+
   it('no rebound warehouse (unmapped state) → no plan at all', () => {
     expect(planStateWarehouseRebind(null, [
       { id: 'l1', itemCode: 'A', warehouseId: PJ_SHOWROOM, anchored: false },

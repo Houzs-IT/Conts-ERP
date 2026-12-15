@@ -152,6 +152,8 @@ export type CreateAmendmentLine = {
   newItemCode?: string;
   newVariants?: unknown;
   newQty?: number;
+  /* Mig 0419 — a size (20.5 FT) for a SKU sold by length or area; newUnitPriceSen is then the rate per unit. */
+  newMeasure?: number;
   newUnitPriceSen?: number;
   /* HC-0095 — sent with a TYPED 0 only; the apply ignores a 0 without it. */
   zeroPriceIntended?: true;
@@ -284,7 +286,7 @@ export const useAmendmentLanePreview = (args: AmendmentLanePreviewArgs | null) =
       lines: args!.lines.map(({ oldSnapshot: _snap, ...l }) => ({
         salesOrderItemId: l.salesOrderItemId ?? null, changeType: l.changeType,
         newItemCode: l.newItemCode ?? null, newVariants: l.newVariants ?? null,
-        newQty: l.newQty ?? null, newUnitPriceSen: l.newUnitPriceSen ?? null,
+        newQty: l.newQty ?? null, newMeasure: l.newMeasure ?? null, newUnitPriceSen: l.newUnitPriceSen ?? null,
         newRemark: l.newRemark ?? null, newDiscountSen: l.newDiscountSen ?? null,
       })),
       headerChanges: args!.headerChanges ?? null,

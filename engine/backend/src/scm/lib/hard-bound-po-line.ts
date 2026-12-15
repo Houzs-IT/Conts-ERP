@@ -25,6 +25,8 @@ import { isHardBoundLine, HARD_BOUND_COMPANY_ID } from './so-stock-allocation';
 import { skuCategoryResolver } from './sku-category';
 
 const group = (g: unknown): string => String(g ?? '').trim().toLowerCase();
+const sameCode = (a: unknown, b: unknown): boolean => String(a ?? '').trim().toUpperCase() === String(b ?? '').trim().toUpperCase();
+const RENOVATION_CONTRACT_GROUP = 'renovation';
 
 export type SoLinkCategoryMismatch = {
   error: 'so_link_category_mismatch';
@@ -47,6 +49,8 @@ export function soLinkCategoryMismatch(
   so: { item_code: string | null; item_group: string | null },
 ): SoLinkCategoryMismatch | null {
   if (group(po.itemGroup) === group(so.item_group)) return null;
+  const isRenovationContractLineOfSameSku = group(so.item_group) === RENOVATION_CONTRACT_GROUP && sameCode(po.itemCode, so.item_code);
+  if (isRenovationContractLineOfSameSku) return null;
   const poBound = isHardBoundLine(po.itemGroup as string | null, po.itemCode as string | null);
   if (!poBound && !isHardBoundLine(so.item_group, so.item_code)) return null;
   const poG = (po.itemGroup as string | null) ?? null;

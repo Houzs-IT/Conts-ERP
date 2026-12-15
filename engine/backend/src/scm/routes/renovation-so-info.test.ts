@@ -70,3 +70,12 @@ describe('click sweep F9: rooms on a renovation contract', () => {
     expect(handler).toContain('writeSoRooms(');
   });
 });
+
+describe('an imported renovation SO saved without a phone', () => {
+  test('PUT /:docNo does not demand a phone the order never had', () => {
+    const start = renoSoInfoSrc.indexOf("renovationSoInfo.put('/:docNo',");
+    const handler = renoSoInfoSrc.slice(start, renoSoInfoSrc.indexOf('\nrenovationSoInfo.', start + 10));
+    expect(start).toBeGreaterThan(-1);
+    expect(handler).toMatch(/isPhoneNeverSaved && problem\.field === 'Phone number'/);
+  });
+});

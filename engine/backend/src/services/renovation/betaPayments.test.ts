@@ -37,4 +37,12 @@ describe('paymentsOf on a renovation contract', () => {
     expect(p.instalments[0]!.status).toBe('paid');
     expect(p.receivedSen).toBe(34_000);
   });
+  it("AutoCount's collection on a contract it never invoiced fills the instalments (chew, 30 Nov 2026: ASTRUM R-16-22)", () => {
+    const view = assembleView('TC-SO-2611-044', 'RENO_CONFIRMED', null, 2_149_900, insts, [], 0, [], 0, 102_495, 0, 1_947_405, 0, true);
+    const p = paymentsOf(view, { docNo: 'TC-SO-2611-044', totalSen: 2_149_900, receipts: [{ paidOn: '2026-11-14', amountSen: 102_495, method: 'transfer' }] });
+    if (p.state !== 'ok') throw new Error('expected ok');
+    expect(p.receivedSen).toBe(2_049_900);
+    expect(p.instalments.reduce((s, i) => s + i.paidSen, 0)).toBe(2_049_900);
+    expect(p.instalments.map((i) => i.status)).toEqual(['paid', 'paid', 'paid', 'not_billed']);
+  });
 });

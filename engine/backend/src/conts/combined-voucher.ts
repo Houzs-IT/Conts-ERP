@@ -10,11 +10,14 @@
 import { hasHouzsPerm } from '../scm/lib/houzs-perms';
 import { requireActiveCompanyId } from '../scm/lib/companyScope';
 import { linesStillOwed } from './payment-requests';
-import { claimsDeps, FULL_KEY, isFloatAccountCode, NOT_A_BANK, payBackBank, savedBanksOf } from './petty-cash-routes';
+import { claimsDeps, FULL_KEY, isFloatAccountCode, NOT_A_BANK, payBackBank, raiseTopUp, savedBanksOf } from './petty-cash-routes';
+import { topUpFloatOf } from './petty-cash-topup';
 import { linesOf, staffNames, type ReceiptLineRow } from './petty-cash-store';
 import { liveBillOf } from './request-ap-invoice';
 import { requestPayments } from './request-vouchers';
 import { copyPapers, toVoucher } from './copy-papers';
+import { fitRecoveries, recoveriesOf } from './owner-recovery';
+import { syncFromVoucherBestEffort } from './voucher-sync';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- Hono context and PostgREST client, untyped as in the routes they sit beside */
 type Ctx = any;
@@ -24,7 +27,7 @@ const OPEN = new Set(['SUBMITTED', 'PART_PAID']);
 const bodyOf = async (c: Ctx): Promise<Record<string, unknown> | null> => { try { return await c.req.json(); } catch { return null; } };
 const ids = (raw: unknown): string[] => (Array.isArray(raw) ? [...new Set(raw.map(String).filter(Boolean))] : []);
 
-type ReqRow = { id: string; request_no: string; payee_name: string; status: string; note: string | null; type: string };
+type ReqRow = { id: string; request_no: string; payee_name: string; status: string; note: string | null; type: string; source_key: string | null };
 type ReqLine = { id: string; request_id: string; department: string; unit_id: string | null; project_id: number | null; account_code: string | null; amount_sen: number; description: string | null; sort: number; sub_department_id?: string | null };
 type Out = { debit: string; amount: number; description: string; department: string; project_id: number | null; unit_id: string | null; sub_department_id: string | null; payment_request_id: string | null; staff_receipt_id: string | null };
 
@@ -51,10 +54,21 @@ export async function makeCombinedVoucher(c: Ctx, input: { requestIds: string[];
 
   /* Payment requests: what each still owes, line by line (a part-paid one pays only the rest). */
   const { data: qd } = input.requestIds.length
-    ? await sb.from('payment_requests').select('id, request_no, payee_name, status, note, type').eq('company_id', co.companyId).in('id', input.requestIds)
+    ? await sb.from('payment_requests').select('id, request_no, payee_name, status, note, type, source_key').eq('company_id', co.companyId).in('id', input.requestIds)
     : { data: [] };
   const reqs = ((qd ?? []) as ReqRow[]).sort((a, b) => a.request_no.localeCompare(b.request_no));
   if (reqs.length !== input.requestIds.length) problems.push('A request was not found. Open the list again.');
+  /* A petty cash top-up request (petty-cash-topup.ts) is paid as the float's top-up, on its own: its voucher brings the
+     float back to its amount as it stands now and pays the request when it posts. */
+  const topUps = reqs.filter(r => topUpFloatOf(r.source_key));
+  if (topUps.length) {
+    if (reqs.length + input.receiptIds.length > 1) return c.json({ error: 'cannot_pay', message: `${topUps.map(r => r.request_no).join(', ')} tops a petty cash float up: pay it on its own.` }, 409);
+    const r = topUps[0]!;
+    if (!OPEN.has(r.status)) return c.json({ error: 'cannot_pay', message: `${r.request_no} is not waiting for payment.` }, 409);
+    const { data: fl } = await sb.from('petty_cash_floats').select('*').eq('company_id', co.companyId).eq('id', topUpFloatOf(r.source_key)).maybeSingle();
+    if (!fl || !(fl as { active?: boolean }).active) return c.json({ error: 'cannot_pay', message: `${r.request_no}: its petty cash float is closed.` }, 409);
+    return raiseTopUp(c, co.companyId, fl as Parameters<typeof raiseTopUp>[2], bank);
+  }
   const pays = await requestPayments(sb, reqs.map(r => r.id));
   const { data: ld } = reqs.length ? await sb.from('payment_request_lines').select('*').in('request_id', reqs.map(r => r.id)) : { data: [] };
   for (const r of reqs) {
@@ -90,7 +104,7 @@ export async function makeCombinedVoucher(c: Ctx, input: { requestIds: string[];
   const rlines = receipts.length ? await linesOf(sb, receipts.map(r => r.id)) : new Map<string, ReceiptLineRow[]>();
   for (const r of receipts) {
     if (r.float_id) { problems.push(`${r.receipt_no} is paid from petty cash.`); continue; }
-    if (r.status !== 'CHECKED' || r.payback_pv_id) { problems.push(`${r.receipt_no} is not checked, or is already being paid back.`); continue; }
+    if (!PAYABLE_CLAIM.has(r.status) || r.payback_pv_id) { problems.push(`${r.receipt_no} is not waiting to be paid back, or is already being paid back.`); continue; }
     const who = names.get(r.submitter_user_id) || 'Staff';
     const details = payBackBank(r, saved.get(r.submitter_user_id) ?? null);
     if (!details) { problems.push(`${r.receipt_no}: bank details missing for ${who}.`); continue; }
@@ -146,6 +160,8 @@ export async function makeCombinedVoucher(c: Ctx, input: { requestIds: string[];
       return c.json({ error: 'not_open', message: 'A request was closed while the voucher was being made.' }, 409);
     }
   }
+  await checkClaimsOnVoucher(sb, made.id, receipts.map(r => r.id), whoOf(c));
+  await syncFromVoucherBestEffort(sb, made.id);
   /* The papers handed in with them come onto the voucher (chew, 16 Nov 2026). */
   await copyPapers(c, sb, co.companyId, { requestIds: reqs.map(r => r.id), receiptIds: receipts.map(r => r.id) }, toVoucher(made.id));
   return c.json({ pvId: made.id, pvNumber: made.pvNumber }, 201);
@@ -192,7 +208,7 @@ export async function checkClaimLinks(sb: Db, companyId: number, raw: unknown, l
     if (rows.length !== recIds.length) problems.push('A claim was not found.');
     for (const r of rows) {
       if (r.float_id) problems.push(`${r.receipt_no} is paid from petty cash.`);
-      else if (r.status !== 'CHECKED' || r.payback_pv_id) problems.push(`${r.receipt_no} is not checked, or is already being paid back.`);
+      else if (!PAYABLE_CLAIM.has(r.status) || r.payback_pv_id) problems.push(`${r.receipt_no} is not waiting to be paid back, or is already being paid back.`);
     }
   }
   if (problems.length) return { ok: false, status: 409, body: { error: 'cannot_pay', message: problems.join(' '), problems } };
@@ -222,4 +238,32 @@ export async function linkClaimsToVoucher(sb: Db, pvId: string, links: ClaimLink
     }
   }
   return null;
+}
+
+/** A claim is paid back from HANDED_IN or CHECKED (chew, 30 Nov 2026: the accounts are chosen on the voucher or AP
+ *  invoice, so a claim needs no Check of its own first). */
+export const PAYABLE_CLAIM: ReadonlySet<string> = new Set(['HANDED_IN', 'CHECKED']);
+
+export const whoOf = (c: Ctx): string => String(c.get('houzsUser')?.name ?? c.get('houzsUser')?.email ?? 'unknown');
+
+/** The handed-in claims on a voucher just made are checked by it: what the Check did before (chew, 30 Nov 2026). Their
+ *  owner recoveries are first brought within the voucher's lines for them, then the claim turns CHECKED, which charges
+ *  the owners (0363). The caller then carries the voucher's lines and accounts back (syncFromVoucherBestEffort). */
+export async function checkClaimsOnVoucher(sb: Db, pvId: string, receiptIds: string[], by: string): Promise<void> {
+  if (!receiptIds.length) return;
+  const { data: lr } = await sb.from('payment_voucher_lines').select('staff_receipt_id, unit_id, amount_sen, line_no').eq('pv_id', pvId);
+  const pvLines = ((lr ?? []) as Array<{ staff_receipt_id: string | null; unit_id: string | null; amount_sen: number; line_no: number }>);
+  const recs = await recoveriesOf(sb, receiptIds, 'receipt');
+  const had = await linesOf(sb, receiptIds);
+  for (const id of receiptIds) {
+    const { data: rr } = await sb.from('staff_receipts').select('status, payback_pv_id').eq('id', id).maybeSingle();
+    const r = rr as { status: string; payback_pv_id: string | null } | null;
+    if (!r || r.status !== 'HANDED_IN' || r.payback_pv_id !== pvId) continue;
+    const mine = pvLines.filter(l => l.staff_receipt_id === id).sort((a, b) => Number(a.line_no) - Number(b.line_no));
+    const jobs = had.get(id) ?? [];
+    const fit = fitRecoveries(recs.get(id) ?? [], mine.map((l, i) => ({ unit_id: l.unit_id, maintenance_issue_id: jobs[i]?.maintenance_issue_id ?? null, amount_sen: Number(l.amount_sen) })));
+    for (const unitId of fit.drop) await sb.from('staff_receipt_recoveries').delete().eq('receipt_id', id).eq('unit_id', unitId);
+    for (const x of fit.lower) await sb.from('staff_receipt_recoveries').update({ amount_sen: x.amountSen }).eq('receipt_id', id).eq('unit_id', x.unitId);
+    await sb.from('staff_receipts').update({ status: 'CHECKED', checked_at: now(), checked_by: by, updated_at: now() }).eq('id', id).eq('status', 'HANDED_IN');
+  }
 }

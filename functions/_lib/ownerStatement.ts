@@ -39,7 +39,10 @@
 import { prorate, nightsInWindow, daysInMonth, monthEndExclusive, NET_INCOME_FROM } from './revenue';
 import { modelOf, isTenancy, type RevenueModel } from './revenueModel';
 import { DEDUCTION_TERMS } from '../../src/lib/statementTerms';
+import type { StayPiece } from '../../src/lib/ownerOverall';
 import { COST_STAGES, costStageOf, type CostStage, type Stage } from './stageLocks';
+import { byNights, movesReady } from './unitMoves';
+import { contractYearOf, grrEarned, grrRows, shareOfPaid, addMonth as nextMonth, type ContractYear, type GrrMonth } from './grrTracker';
 
 export type Query = <T = any>(sql: string, ...args: unknown[]) => Promise<T[]>;
 
@@ -61,9 +64,26 @@ export interface UnitRow {
   minimum_guarantee_annual?: number | null;
   /** The staff's code for the current contract (0125), null on older rows. */
   contract_code?: string | null;
-  /** PS YGRR: the owner's shares for the earlier months of the contract year, filled by withYearToDate. Absent: the
-   *  true-up is not worked out (the statement says so). */
-  year_shares_before?: number;
+  /** 0450c: 1 when the contract ended for good on its end date (not renewed), so no rent runs on after it. */
+  not_renewed?: number | null;
+  /** PS YGRR: what the owner has received before this month in the contract year (shares and top-ups, before O2),
+   *  filled by withYearToDate (grrLastTotals). Absent: no top-up is worked out (the statement says so). */
+  grr_last_total?: number;
+  /** PS YGRR, from grr_units (0457), filled by withGrrUnits: the guarantee year's first day when it is not the
+   *  contract's start (D-26-13), and for units that share one guarantee (the split pairs C-12-10 and C-30-10 A + B) the
+   *  key, this unit's role and the others' rows. The lead (the first by id) carries the pair's guarantee, top-up and
+   *  tracker, worked out on the pair's shares together (grr_partner_share: the others' shares this month); the others
+   *  show their own share only. */
+  grr_year_from?: string | null;
+  grr_key?: string;
+  grr_role?: 'lead' | 'member';
+  grr_partners?: UnitRow[];
+  grr_partner_share?: number;
+  /** The others' net income and operator's share this month: the lead's operator share is the pair's rounded on the
+   *  two nets together less the others' (finance's C-12-10 (A+B): 4,661.90 x 25% = 1,165.48), so the pair's share
+   *  is finance's to the sen. */
+  grr_partner_net?: number;
+  grr_partner_operator?: number;
   /** The unit's other contracts (history), newest start first: used for a month before the current contract began. */
   history?: ContractRow[];
 }
@@ -71,6 +91,7 @@ export interface ContractRow {
   id: string; unit_id: string; revenue_model: string | null; model: string | null; management_fee_pct: number | null; grr_amount: number | null;
   starts_on: string | null; ends_on: string | null; minimum_guarantee: number | null; guarantee_starts_on: string | null; guarantee_ends_on: string | null;
   misc_charges: number | null; tenant_name: string | null; agent_fee_pct: number | null; minimum_guarantee_annual?: number | null;
+  not_renewed?: number | null;
 }
 export interface StayRow {
   id: string; unit_id: string; check_in: string; check_out: string; collected_revenue: number; channel: string; external_ref: string | null; guest_name: string | null;
@@ -80,8 +101,25 @@ export interface StayRow {
   /** The host payout the calendar shows: booking value less the booking site's fee, never below 0. The income from
    *  NET_INCOME_FROM on (see stayIncomeParts). Absent when the caller did not load it. */
   host_payout?: number;
+  /** Set on the part of a stay spent in this unit when the guest moved to another unit part way through
+   *  (reservation_unit_moves, splitMovedStay): the row then holds only its own nights and their share of the money. */
+  moved?: StayMoved;
 }
 export interface StayPart { check_in: string; check_out: string; amount: number }
+/** A booking whose guest moved to another unit part way through (migration 0450h), as loadInputs reads it: the first
+ *  night in the new unit, the unit left and the unit moved to (each with its building and number, for the drawer). */
+export interface StayMoveRow {
+  reservation_id: string; moved_on: string; from_unit_id: string; to_unit_id: string;
+  from_property: string; from_number: string; to_property: string; to_number: string;
+}
+/** Where a moved stay's row came from: the move, the whole stay with the amount its income is split from, and this
+ *  unit's nights and share of that amount. */
+export interface StayMoved {
+  movedOn: string; fromUnitId: string; toUnitId: string;
+  fromProperty: string; fromNumber: string; toProperty: string; toNumber: string;
+  stay: { checkIn: string; checkOut: string; nights: number; amount: number };
+  nights: number; amount: number;
+}
 /** A unit's month whose income is locked (owner report close, migration 0302): the stays it was worked out from, as
  *  they were loaded when it was locked, and a long-term let's rent. The month is worked out from these instead of the
  *  live bookings, so its income never changes; a later change reaches the owner through functions/_lib/ownerLocks.ts. */
@@ -112,6 +150,8 @@ export interface Terms {
   miscCharges: boolean;
   /** PS YGRR only: the guarantee for each contract year, sen. */
   yearlyGuarantee?: number;
+  /** The contract ended for good on activeTo (not renewed, 0450c): no rent after it (rentRunsOn, endedBefore). */
+  notRenewed?: boolean;
 }
 export interface YearlyGuarantee {
   /** The guarantee for the whole year, and the part that applies (prorated when the contract ends early). */
@@ -147,8 +187,12 @@ export function yearlyFor(month: string, startsOn: string | null, endsOn: string
 /** The split a unit is on. Its contract when it has one; else the unit's own split (Unit资料 rows with no contract
  *  start date have no contract record); else the organisation's default fee. */
 export function termsFor(u: UnitRow, defaultFeePct: number): Terms {
-  const miscCharges = Number(u.contract_misc ?? 0) === 1 || Number(u.unit_misc ?? 0) === 1;
-  const base = { activeFrom: u.starts_on, activeTo: u.ends_on, guaranteeFrom: u.guarantee_starts_on, guaranteeTo: u.guarantee_ends_on, miscCharges };
+  // Misc is charged as the contract tab shows it: the contract's "Deduct miscellaneous charges" box when the unit has a
+  // contract, else the unit's own setting. The unit's setting (from the HostPlatform import) no longer overrides a
+  // contract whose box is clear: A-35-03A was charged RM 96.67 for November 2026 with its box clear (chew, 8 Dec 2026).
+  const miscCharges = u.contract_id ? Number(u.contract_misc ?? 0) === 1 : Number(u.unit_misc ?? 0) === 1;
+  const base = { activeFrom: u.starts_on, activeTo: u.ends_on, guaranteeFrom: u.guarantee_starts_on, guaranteeTo: u.guarantee_ends_on, miscCharges,
+    notRenewed: Number(u.not_renewed ?? 0) === 1 && !!u.ends_on };
   if (u.contract_id) {
     const model = modelOf(u);
     const agentPct = u.agent_fee_pct == null ? null : Number(u.agent_fee_pct);
@@ -183,15 +227,44 @@ export function unitForMonth(u: UnitRow, month: string): UnitRow {
     ...u, contract_id: c.id, revenue_model: c.revenue_model, model: c.model, management_fee_pct: c.management_fee_pct, grr_amount: c.grr_amount,
     starts_on: c.starts_on, ends_on: c.ends_on, minimum_guarantee: c.minimum_guarantee, guarantee_starts_on: c.guarantee_starts_on,
     guarantee_ends_on: c.guarantee_ends_on, contract_misc: c.misc_charges, tenant_name: c.tenant_name, agent_fee_pct: c.agent_fee_pct,
-    minimum_guarantee_annual: c.minimum_guarantee_annual ?? null,
+    minimum_guarantee_annual: c.minimum_guarantee_annual ?? null, not_renewed: c.not_renewed ?? null,
   };
+}
+
+/** PS YGRR: the day a contract's guarantee years count from. Its own start; or, for terms changed from a later month
+ *  (the Contract tab's "From which month?", chew 11 Dec 2026), the day the contract they carry on from counted from,
+ *  kept on guarantee_starts_on (the form has no guarantee dates for PS YGRR, so nothing else writes them). */
+export const ygrrFrom = (c: { starts_on: string | null; guarantee_starts_on: string | null }): string | null =>
+  (c.guarantee_starts_on || c.starts_on)?.slice(0, 10) ?? null;
+
+/** PS YGRR: the guarantee years of the contract in force (`asOf`, from unitForMonth) run from its ygrrFrom to the end of
+ *  the last of the unit's yearly-guarantee contracts that count from the same day. Terms changed from a later month end
+ *  one contract the day before and start the next on its 1st; the guarantee year runs on across them, and what the
+ *  owner received under each counts together. `ids`: those contracts. A contract with nothing carried on from it or
+ *  to it gives its own start, end and id, as before. */
+export function ygrrSpan(asOf: UnitRow): { from: string | null; to: string | null; ids: Set<string> } {
+  const from = ygrrFrom(asOf);
+  const ids = new Set<string>(asOf.contract_id ? [asOf.contract_id] : []);
+  let to = asOf.ends_on?.slice(0, 10) ?? null, open = !asOf.ends_on;
+  for (const h of asOf.history ?? []) {
+    if (!from || ids.has(h.id) || ygrrFrom(h) !== from || modelOf({ ...h, contract_id: h.id }) !== 'management_yearly_guarantee') continue;
+    ids.add(h.id);
+    if (!h.ends_on) open = true;
+    else if (!to || h.ends_on.slice(0, 10) > to) to = h.ends_on.slice(0, 10);
+  }
+  return { from, to: open ? null : to, ids };
 }
 
 /** A long-term let's rent for `month`: the days of the month the tenancy covers and that share of the monthly rent.
  *  A contract that ended before the month and was never replaced keeps paying (owner, 19 Nov 2026: the workbook pays
  *  CONTINEW-A2005 and B17-03A their rent though their contracts ran out in 2025): a month inside or after the end
- *  month of a later contract would have read that one instead (unitForMonth), so this only runs on a lapsed contract. */
-export const rentRunsOn = (month: string, terms: Pick<Terms, 'activeTo'>): boolean => !!terms.activeTo && terms.activeTo.slice(0, 10) < `${month}-01`;
+ *  month of a later contract would have read that one instead (unitForMonth), so this only runs on a lapsed contract.
+ *  One marked not renewed (0450c) stops at its end date instead (chew, 7 Dec 2026, of 8TH-A2907: "付到7月罢了"). */
+export const rentRunsOn = (month: string, terms: Pick<Terms, 'activeTo' | 'notRenewed'>): boolean =>
+  !terms.notRenewed && !!terms.activeTo && terms.activeTo.slice(0, 10) < `${month}-01`;
+/** The contract ended for good (not renewed, 0450c) before `month`: no rent that month, whatever its model. */
+export const endedBefore = (month: string, terms: Pick<Terms, 'activeTo' | 'notRenewed'>): boolean =>
+  !!terms.notRenewed && !!terms.activeTo && terms.activeTo.slice(0, 10) < `${month}-01`;
 export function tenancyRentFor(month: string, terms: Terms): { tenancyDays: number; rentExact: number } {
   const tenancyDays = daysCovered(month, terms.activeFrom, rentRunsOn(month, terms) ? null : terms.activeTo);
   return { tenancyDays, rentExact: (terms.fixedRent * tenancyDays) / daysInMonth(month) };
@@ -267,11 +340,15 @@ export interface UnitMonth {
   /** The misc charge counted (what a misc lock taken now would keep: freezeMisc). */
   miscCharge: { amount: number; exact: number; occupancy: number };
   /** PS YGRR: the contract year this month belongs to; on its last month, the shares checked against the guarantee. */
-  yearly?: YearlyGuarantee & { sharesBefore: number | null; yearShares: number | null };
+  yearly?: YearlyGuarantee & { sharesBefore: number | null; yearShares: number | null; cumulative?: number; lastTotal?: number | null };
   /** Things finance should look at before finalising (shown on the statement screen, never on the owner's report). */
   warnings: string[];
   /** The stays counted at RM 0 because no money is recorded on them (owner, 24 Nov 2026: staff enter it from the checks). */
   unpaidStays: Array<{ id: string; checkIn: string; checkOut: string; nights: number; guestName: string | null }>;
+  /** Each stay with nights in the month and its part of `gross`, whatever the basis (the Unit report's drawer lists them,
+   *  chew 3 Dec 2026). A long-term let has none: its income is the rent. `pieces`: the payments the part is worked out
+   *  from that have nights in the month and money on them (the drawer shows the sum on a stay the month cuts). */
+  stayIncome: Array<{ id: string; checkIn: string; checkOut: string; guestName: string | null; channel: string; nights: number; amount: number; pieces: StayPiece[]; moved?: StayMoved }>;
 }
 
 const ymd = (d: string) => d.slice(0, 10);
@@ -312,9 +389,55 @@ export function stayParts(s: StayRow, pieces: PaymentPiece[]): StayPart[] | unde
   return parts;
 }
 
+/** A booking whose guest moved to another unit part way through (reservation_unit_moves, 0450h; chew, 8 Dec 2026): the
+ *  stay as two rows, the nights before the move in the unit left and the rest in the unit moved to, each with its own
+ *  nights' share of the money (host payout, collected revenue and each payment piece, split by nights: B-31-02 RM
+ *  1,943.04 / 12 x 4 = RM 647.68, C-20-08 the other 8 nights, RM 1,295.36), so each owner is credited with their unit's
+ *  nights and the two add up to the whole. The unit left is the move's, not HostPlatform's (whose unit the import may
+ *  change later). A move day outside the stay (its dates changed since) leaves the stay as it is. */
+export function splitMovedStay(s: StayRow, m: StayMoveRow): StayRow[] {
+  const ci = ymd(s.check_in), co = ymd(s.check_out), on = ymd(m.moved_on);
+  if (!(on > ci && on < co)) return [s];
+  const segs = [{ unit: m.from_unit_id, check_in: ci, check_out: on }, { unit: m.to_unit_id, check_in: on, check_out: co }];
+  const nights = segs.map(g => nightsInWindow(g.check_in, g.check_out, g.check_in, g.check_out));
+  const payout = s.host_payout == null ? null : byNights(Number(s.host_payout), nights);
+  const collected = byNights(Number(s.collected_revenue), nights);
+  // Each payment piece over the nights it covers that fall in each part of the stay.
+  const parts: StayPart[][] = segs.map(() => []);
+  for (const p of s.parts ?? []) {
+    const inSeg = segs.map(g => nightsInWindow(p.check_in, p.check_out, g.check_in, g.check_out));
+    byNights(Number(p.amount), inSeg).forEach((amount, i) => {
+      if (inSeg[i] > 0) parts[i].push({ check_in: p.check_in > segs[i].check_in ? p.check_in : segs[i].check_in, check_out: p.check_out < segs[i].check_out ? p.check_out : segs[i].check_out, amount });
+    });
+  }
+  // What the drawer shows the split from: the host payout where there is one (the income from NET_INCOME_FROM), else
+  // the money recorded against the stay.
+  const amount = Number(s.host_payout) > 0 ? Number(s.host_payout) : partsOf(s).reduce((n, p) => n + Number(p.amount), 0);
+  const shares = byNights(amount, nights);
+  const move = {
+    movedOn: on, fromUnitId: m.from_unit_id, toUnitId: m.to_unit_id,
+    fromProperty: m.from_property, fromNumber: m.from_number, toProperty: m.to_property, toNumber: m.to_number,
+    stay: { checkIn: ci, checkOut: co, nights: nights[0] + nights[1], amount },
+  };
+  return segs.map((g, i) => ({
+    ...s, unit_id: g.unit, check_in: g.check_in, check_out: g.check_out, collected_revenue: collected[i],
+    ...(payout ? { host_payout: payout[i] } : {}), ...(s.parts ? { parts: parts[i] } : {}),
+    moved: { ...move, nights: nights[i], amount: shares[i] },
+  }));
+}
+
+/** The last month whose misc charge counts the owner's own nights in its occupancy: the owner workbook's months did
+ *  (chew, 1 Dec 2026: "excel 有算就算"). From November 2026 an owner's own stay does not count (chew, 8 Dec 2026:
+ *  "owner stay misc charge不算"). */
+export const OWNER_NIGHTS_IN_MISC_UNTIL = '2026-10';
+/** PS YGRR: the first month worked out by the monthly rule (the operator's share rounded, the guarantee earned so far
+ *  topped up at once; finance, 9 Dec 2026: "starting Nov26"). Earlier months keep what they were: the owner's share
+ *  rounded and no top-up here (the owner workbook paid any). */
+export const GRR_MONTHLY_FROM = '2026-11';
+
 /** One unit, one month. `stays`, `costs` and `adjustments` may hold other months and units: only what belongs here is used.
  *  adjustments: pass the ones to put on this statement (the caller decides: open ones for a new statement, dated ones for history). */
-export function computeUnitMonth(month: string, unit: UnitRow, terms: Terms, stays: StayRow[], costs: CostRow[], adjustments: AdjustmentRow[], miscMonthly: number, frozen?: FrozenIncome, kept?: KeptDeductions): UnitMonth {
+export function computeUnitMonth(month: string, unit: UnitRow, terms: Terms, stays: StayRow[], costs: CostRow[], adjustments: AdjustmentRow[], miscMonthly: number, frozen?: FrozenIncome, kept?: KeptDeductions, ownerNights = 0): UnitMonth {
   const start = `${month}-01`, endEx = monthEndExclusive(month), days = daysInMonth(month), end = new Date(Date.parse(`${endEx}T00:00:00Z`) - 864e5).toISOString().slice(0, 10);
   const lines: Line[] = [];
 
@@ -327,8 +450,9 @@ export function computeUnitMonth(month: string, unit: UnitRow, terms: Terms, sta
     // Each payment piece is split by night over the nights it covers, so a long stay paid in monthly instalments is
     // credited to each month by its own instalment rather than by the stay's average night.
     const parts = stayIncomeParts(s, month);
-    const exact = parts.reduce((sum, p) => sum + prorate(p.amount, nightsInWindow(p.check_in, p.check_out, start, endEx), nightsInWindow(p.check_in, p.check_out, p.check_in, p.check_out)), 0);
-    return { s, n, exact, paid: parts.reduce((sum, p) => sum + p.amount, 0) };
+    const pieces: StayPiece[] = parts.map(p => ({ amount: p.amount, nights: nightsInWindow(p.check_in, p.check_out, start, endEx), of: nightsInWindow(p.check_in, p.check_out, p.check_in, p.check_out) }));
+    const exact = pieces.reduce((sum, p) => sum + prorate(p.amount, p.nights, p.of), 0);
+    return { s, n, exact, paid: parts.reduce((sum, p) => sum + p.amount, 0), pieces: pieces.filter(p => p.nights > 0 && p.of > 0 && p.amount !== 0) };
   }).filter(x => x.n > 0).sort((a, b) => a.s.check_in.localeCompare(b.s.check_in));
   const nights = mine.reduce((n, x) => n + x.n, 0);
   // Long-term let: the month's rent, for the days of the month the tenancy covers (as locked, when the income is).
@@ -356,11 +480,14 @@ export function computeUnitMonth(month: string, unit: UnitRow, terms: Terms, sta
     : costs.filter(c => thisMonth(c) && !keptIds.has(c.id) && costStageOf(c.category, c.description) === s)])) as Record<CostStage, CostRow[]>;
   const myCosts = COST_STAGES.flatMap(s => stageCosts[s]).sort((a, b) => a.incurred_on.localeCompare(b.incurred_on));
   const occupancy = nights / days;
-  // RM 100 (the setting) times the occupancy rate, never more than the RM 100 (staff sheet UNIT, 26 Oct 2026).
+  // RM 100 (the setting) times the occupancy rate, never more than the RM 100 (staff sheet UNIT, 26 Oct 2026). The
+  // owner's own nights count only in the owner workbook's months (OWNER_NIGHTS_IN_MISC_UNTIL); they earn nothing, so
+  // income and the unit's nights stay the guests'.
   const keptMisc = kept?.misc?.misc ?? null;
-  const miscExact = keptMisc ? keptMisc.exact : terms.miscCharges && terms.basis === 'share' ? miscMonthly * Math.min(1, occupancy) : 0;
+  const liveMiscOccupancy = (nights + (month <= OWNER_NIGHTS_IN_MISC_UNTIL ? ownerNights : 0)) / days;
+  const miscExact = keptMisc ? keptMisc.exact : terms.miscCharges && terms.basis === 'share' ? miscMonthly * Math.min(1, liveMiscOccupancy) : 0;
   const misc = keptMisc ? keptMisc.amount : roundSen(miscExact);
-  const miscOccupancy = keptMisc ? keptMisc.occupancy : occupancy;
+  const miscOccupancy = keptMisc ? keptMisc.occupancy : liveMiscOccupancy;
   const groups = new Map<DeductionCategory, { quantity: number; amounts: number[] }>();
   for (const c of myCosts) {
     const cat = classifyCost(c);
@@ -395,8 +522,10 @@ export function computeUnitMonth(month: string, unit: UnitRow, terms: Terms, sta
     ownerShare = payoutBeforeAdjustments = net - operatorShare;
   } else if (terms.basis === 'fixed_rent') {
     // The workbook pays the whole month's rent whatever the contract dates say (rents run on past their end date
-    // and a new one is paid in full from its first month), so the rent is not prorated.
-    fixedRent = payoutBeforeAdjustments = roundSen(terms.fixedRent);
+    // and a new one is paid in full from its first month), so the rent is not prorated. A contract that ended for
+    // good (not renewed) pays nothing after its end month, but a month whose income was locked keeps the rent it was
+    // locked with: the Unit report reads a long-term let this way (unitReport.ts asTrading), and a lock never changes.
+    fixedRent = payoutBeforeAdjustments = endedBefore(month, terms) && !frozen ? 0 : roundSen(terms.fixedRent);
     operatorShare = net - fixedRent;
   } else {
     // The owner's share is taken from the net income as printed (2,647.45 x 85% = 2,250.33 on the sample report), so
@@ -412,17 +541,42 @@ export function computeUnitMonth(month: string, unit: UnitRow, terms: Terms, sta
     } else {
       payoutBeforeAdjustments = ownerShare;
     }
+    // Two units under one monthly guarantee (grr_units: A-47-12 and A-47-12 (2), finance 9 Dec 2026: "combine together
+    // and have a guarantee only"): the lead's guarantee is the pair's, topped up on both shares together; the other
+    // unit pays its own share, no guarantee of its own. From November 2026 (Jan–Oct are finance's own figures).
+    const onePair = terms.model === 'management_guarantee' && month >= GRR_MONTHLY_FROM;
+    if (onePair && unit.grr_role === 'member') {
+      guarantee = 0; topUp = 0; payoutBeforeAdjustments = ownerShare;
+    } else if (onePair && unit.grr_role === 'lead' && unit.grr_partner_share !== undefined) {
+      const shares = ownerShare + unit.grr_partner_share;
+      topUp = terms.guarantee > 0 && guarantee > shares ? guarantee - shares : 0;
+      payoutBeforeAdjustments = ownerShare + topUp;
+    }
     operatorShare = net - ownerShare;
-    // PS YGRR: on the contract year's last statement, the year's shares are checked against the yearly guarantee.
-    if (terms.model === 'management_yearly_guarantee' && terms.yearlyGuarantee) {
-      const y = yearlyFor(month, terms.activeFrom, terms.activeTo, terms.yearlyGuarantee);
-      if (y) {
-        yearly = { ...y, sharesBefore: unit.year_shares_before ?? null, yearShares: null };
-        if (y.trueUp && unit.year_shares_before !== undefined) {
-          const yearShares = unit.year_shares_before + ownerShare;
-          yearly.yearShares = yearShares;
-          guarantee = y.due;
-          if (y.due > yearShares) { topUp = y.due - yearShares; payoutBeforeAdjustments = ownerShare + topUp; }
+    // PS YGRR (Package D), as finance's statements work it (9 Dec 2026): the operator's share is rounded and the owner
+    // has the rest (3,869.86 x 25% = 967.465, so 967.47 and 2,902.39), and the yearly guarantee is earned month by
+    // month (grrTracker.ts): whenever what the owner has received in the contract year falls short of the guarantee
+    // earned so far, the company tops up at once. A top-up is never taken back.
+    if (terms.model === 'management_yearly_guarantee') {
+      const live = month >= GRR_MONTHLY_FROM;
+      if (live) {
+        operatorShare = roundSen((net * (100 - (terms.ownerPct ?? 0))) / 100);
+        if (unit.grr_role === 'lead' && unit.grr_partner_net !== undefined)
+          operatorShare = roundSen(((net + unit.grr_partner_net) * (100 - (terms.ownerPct ?? 0))) / 100) - (unit.grr_partner_operator ?? 0);
+        ownerShare = payoutBeforeAdjustments = net - operatorShare;
+      }
+      // A pair sharing one guarantee: the lead works it out on both shares; the other half shows its share only.
+      const annual = unit.grr_role === 'member' ? 0 : grrAnnualOf(unit, month, terms.yearlyGuarantee ?? 0);
+      const span = ygrrSpan(unit);
+      const cy = annual ? contractYearOf(month, unit.grr_year_from ?? span.from, span.to) : null;
+      if (cy && annual) {
+        const cumulative = grrEarned(month, cy, annual);
+        const lastTotal = unit.grr_last_total ?? null;
+        const shares = ownerShare + (unit.grr_role === 'lead' ? unit.grr_partner_share ?? 0 : 0);
+        yearly = { annual, due: grrEarned(cy.toMonth, cy, annual), yearFrom: cy.fromMonth, yearTo: cy.toMonth, trueUp: false,
+          sharesBefore: lastTotal, yearShares: lastTotal === null ? null : lastTotal + shares, cumulative, lastTotal };
+        if (live && lastTotal !== null && cumulative > lastTotal + shares) {
+          topUp = cumulative - (lastTotal + shares); payoutBeforeAdjustments = ownerShare + topUp; guarantee = cumulative;
         }
       }
     }
@@ -455,7 +609,7 @@ export function computeUnitMonth(month: string, unit: UnitRow, terms: Terms, sta
       description: `${fmtPct(100 - (terms.ownerPct ?? 0))} To Operator` });
     if (topUp) lines.push({ type: 'adjustment', category: 'guarantee_top_up', unitId: unit.id, quantity: null, amount: topUp, occurredOn: end,
       description: yearly
-        ? `Yearly guarantee top-up (guaranteed RM ${(guarantee / 100).toFixed(2)} for ${yearly.yearFrom} to ${yearly.yearTo}; owner's share over the year RM ${((yearly.yearShares ?? 0) / 100).toFixed(2)})`
+        ? `GRR top-up (guarantee earned ${yearly.yearFrom} to ${month} RM ${(guarantee / 100).toFixed(2)}; owner received to date RM ${((yearly.yearShares ?? 0) / 100).toFixed(2)})`
         : `Minimum guarantee top-up (guaranteed RM ${(guarantee / 100).toFixed(2)})` });
   } else if (fixedRent) {
     lines.push({ type: 'adjustment', category: 'fixed_rent', unitId: unit.id, quantity: null, amount: fixedRent, occurredOn: end, description: `${label}: fixed monthly rent` });
@@ -469,9 +623,13 @@ export function computeUnitMonth(month: string, unit: UnitRow, terms: Terms, sta
   const warnings: string[] = [];
   const unpaid = mine.filter(x => !(x.paid > 0));
   if (unpaid.length) warnings.push(`${unpaid.length} ${unpaid.length === 1 ? 'reservation has' : 'reservations have'} no host payout recorded (${unpaid.reduce((n, x) => n + x.n, 0)} nights counted at RM 0): ${unpaid.map(x => `${x.s.check_in} to ${x.s.check_out}`).join(', ')}.`);
-  if (isTenancy(terms.model) && !gross) warnings.push('Long-term let with no rent this month: check the tenancy dates on the contract.');
+  if (isTenancy(terms.model) && !gross && !endedBefore(month, terms)) warnings.push('Long-term let with no rent this month: check the tenancy dates on the contract.');
   if (isTenancy(terms.model) && rentRunsOn(month, terms)) warnings.push(`Long-term let: the contract ended on ${terms.activeTo!.slice(0, 10)} and has not been renewed, so the rent runs on as before. Renew the contract on the unit.`);
-  if (yearly?.trueUp && yearly.yearShares === null) warnings.push(`Yearly guarantee: this is the last month of the contract year (${yearly.yearFrom} to ${yearly.yearTo}), but the earlier months were not worked out here, so no top-up is shown.`);
+  if ((isTenancy(terms.model) || terms.basis === 'fixed_rent') && endedBefore(month, terms)) {
+    const kept = isTenancy(terms.model) ? rentExact > 0 : fixedRent > 0;
+    warnings.push(`The contract ended on ${terms.activeTo!.slice(0, 10)} and was not renewed, ${kept ? 'but this month\'s income was locked with the rent in it.' : 'so there is no rent.'}`);
+  }
+  if (yearly && yearly.lastTotal === null) warnings.push(`Yearly guarantee: the earlier months of the contract year (from ${yearly.yearFrom}) were not worked out here, so no top-up is shown.`);
   if (terms.source === 'default') warnings.push(`No contract or split on this unit: the default ${fmtPct(100 - (terms.ownerPct ?? 0))} operator share was used.`);
 
   return {
@@ -481,6 +639,8 @@ export function computeUnitMonth(month: string, unit: UnitRow, terms: Terms, sta
     payoutBeforeAdjustments, adjustmentsTotal, netPayout: payoutBeforeAdjustments + adjustmentsTotal,
     lines, adjustmentIds: mineAdj.map(a => a.id), warnings,
     unpaidStays: unpaid.map(x => ({ id: x.s.id, checkIn: x.s.check_in, checkOut: x.s.check_out, nights: x.n, guestName: x.s.guest_name })),
+    stayIncome: mine.map((x, i) => ({ id: x.s.id, checkIn: ymd(x.s.check_in), checkOut: ymd(x.s.check_out), guestName: x.s.guest_name, channel: x.s.channel, nights: x.n, amount: floors[i], pieces: x.pieces,
+      ...(x.s.moved ? { moved: x.s.moved } : {}) })),
     stageCosts, miscCharge: { amount: misc, exact: miscExact, occupancy: miscOccupancy },
   };
 }
@@ -506,7 +666,13 @@ export interface Inputs {
   o2?: Map<string, FrozenO2 & { lockId: string }>;
   /** The owner adjustments an O2 lock of a month outside this load keeps: only that month's statement takes them. */
   keptElsewhere?: Set<string>;
+  /** The owners' own stays (channel owner_stay): no income; the misc charge counts their nights up to October 2026 only
+   *  (OWNER_NIGHTS_IN_MISC_UNTIL). */
+  ownerStays?: OwnerStayRow[];
 }
+
+/** An owner's own stay in their unit, for the misc charge's occupancy. */
+export interface OwnerStayRow { unit_id: string; check_in: string; check_out: string }
 
 /** The inputs with these locked categories turned live, the others still as locked (the late update's runs:
  *  ownerLocks.ts syncLate). Income drops the frozen stays; a cost category or misc drops that part of every unit-month's
@@ -526,6 +692,9 @@ export async function hasLocksTable(q: Query): Promise<boolean> {
   return locksTable;
 }
 
+/** Whether the table of bookings moved between units exists yet (migration 0450h), asked the same way (unitMoves.ts). */
+export const hasMovesTable = (q: Query): Promise<boolean> => movesReady(sql => q<{ ok: boolean }>(sql));
+
 /** Whether the table of the company's share of late changes exists yet (migration 0308), asked the same way. */
 let companyLateTable = false;
 export async function hasCompanyLateTable(q: Query): Promise<boolean> {
@@ -533,12 +702,15 @@ export async function hasCompanyLateTable(q: Query): Promise<boolean> {
   return companyLateTable;
 }
 
+/** Each unit with its current contract, as the statement reads it. not_renewed (0450c) is read through to_jsonb, so
+ *  this runs before that column exists (null then). */
 export const UNIT_SQL = `
   SELECT u.id, u.owner_id, o.display_name AS owner_name, COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit_number, u.unit_code, p.name AS property_name, u.address,
          u.package, u.term, u.split_kind, u.split_value, u.misc_charges AS unit_misc,
          c.id AS contract_id, c.model, c.management_fee_pct, c.grr_amount, c.starts_on, c.ends_on,
          c.minimum_guarantee, c.guarantee_starts_on, c.guarantee_ends_on, c.misc_charges AS contract_misc,
-         c.revenue_model, c.tenant_name, c.agent_fee_pct, c.minimum_guarantee_annual, c.contract_code
+         c.revenue_model, c.tenant_name, c.agent_fee_pct, c.minimum_guarantee_annual, c.contract_code,
+         (to_jsonb(c)->>'not_renewed')::int AS not_renewed
   FROM units u JOIN properties p ON p.id = u.property_id JOIN owners o ON o.id = u.owner_id
   LEFT JOIN owner_contracts c ON c.id = u.contract_id`;
 
@@ -549,19 +721,24 @@ export async function loadInputs(q: Query, from: string, toExclusive: string, sc
     : scope.ownerIds ? 'WHERE u.owner_id IN (SELECT jsonb_array_elements_text(?::text::jsonb))' : '';
   const unitArg = scope.unitId ? [scope.unitId] : scope.unitIds ? [JSON.stringify(scope.unitIds)] : scope.ownerIds ? [JSON.stringify(scope.ownerIds)] : [];
   const withLocks = await hasLocksTable(q);
+  const withMoves = await hasMovesTable(q);
   // One statement, each list as json (json, not jsonb, keeps the columns in order). With prepare: false (db.ts) the
   // database library waits on every statement that carries a value twice and holds the next one back meanwhile, so the
   // six lists this used to read one by one were twelve waits in a row; the Dashboard waits on this. Stays come in a
   // fixed order, so two check-ins on the same day always list (and share out a rounding sen) the same way.
   const [loaded] = await q<{ units: UnitRow[] | null; stays: StayRow[] | null; costs: CostRow[] | null; adjustments: AdjustmentRow[] | null; history: ContractRow[] | null; pieces: PaymentPiece[] | null;
-    locks: { id: string; unit_id: string; month: string; stage: string; frozen: Partial<FrozenIncome> & Partial<FrozenCosts> & Partial<FrozenMisc> & Partial<FrozenO2> }[] | null; kept_elsewhere: string[] | null }>(`
+    locks: { id: string; unit_id: string; month: string; stage: string; frozen: Partial<FrozenIncome> & Partial<FrozenCosts> & Partial<FrozenMisc> & Partial<FrozenO2> }[] | null; kept_elsewhere: string[] | null;
+    owner_stays: OwnerStayRow[] | null; moves: StayMoveRow[] | null }>(`
     WITH su AS (SELECT u.id, u.owner_id FROM units u JOIN properties p ON p.id = u.property_id JOIN owners o ON o.id = u.owner_id ${unitWhere}),
     st AS (
       SELECT r.id, r.unit_id, r.check_in, r.check_out, r.collected_revenue, r.channel, r.external_ref, g.full_name AS guest_name,
              GREATEST(0, r.gross_booking_value - COALESCE(r.channel_fee, 0)) AS host_payout
       FROM reservations r LEFT JOIN guests g ON g.id = r.guest_id
       WHERE r.state IN ('confirmed','checked_in','checked_out') AND r.channel NOT IN ('maintenance_block','owner_stay')
-        AND r.check_in < ? AND r.check_out > ? AND r.unit_id IN (SELECT id FROM su))
+        AND r.check_in < ? AND r.check_out > ?
+        -- A booking whose guest moved between units (0450h) belongs to both: each takes its own nights (splitMovedStay).
+        AND (r.unit_id IN (SELECT id FROM su)${withMoves ? `
+          OR r.id IN (SELECT m.reservation_id FROM reservation_unit_moves m WHERE m.from_unit_id IN (SELECT id FROM su) OR m.to_unit_id IN (SELECT id FROM su))` : ''}))
     SELECT
       (SELECT json_agg(x ORDER BY x.property_name, x.unit_number) FROM (${UNIT_SQL} WHERE u.id IN (SELECT id FROM su)) x) AS units,
       (SELECT json_agg(x ORDER BY x.check_in, x.id) FROM st x) AS stays,
@@ -575,7 +752,8 @@ export async function loadInputs(q: Query, from: string, toExclusive: string, sc
         WHERE a.state <> 'held' AND a.occurred_on < ? AND a.owner_id IN (SELECT owner_id FROM su)) x) AS adjustments,
       (SELECT json_agg(x ORDER BY c.starts_on DESC, c.created_at DESC) FROM owner_contracts c CROSS JOIN LATERAL (
         SELECT c.id, c.unit_id, c.revenue_model, c.model, c.management_fee_pct, c.grr_amount, c.starts_on, c.ends_on, c.minimum_guarantee,
-               c.guarantee_starts_on, c.guarantee_ends_on, c.misc_charges, c.tenant_name, c.agent_fee_pct, c.minimum_guarantee_annual) x
+               c.guarantee_starts_on, c.guarantee_ends_on, c.misc_charges, c.tenant_name, c.agent_fee_pct, c.minimum_guarantee_annual,
+               (to_jsonb(c)->>'not_renewed')::int AS not_renewed) x
         WHERE c.unit_id IN (SELECT id FROM su)) AS history,
       -- The payments recorded against these stays (migration 0091).
       (SELECT json_agg(x) FROM (
@@ -588,8 +766,22 @@ export async function loadInputs(q: Query, from: string, toExclusive: string, sc
       -- The owner adjustments an O2 lock of another month keeps (0303): no statement of these months takes them.
       ${withLocks ? `(SELECT json_agg(DISTINCT e.id) FROM owner_report_locks l CROSS JOIN LATERAL jsonb_to_recordset(l.frozen->'adjustments') AS e(id text)
         WHERE l.stage = 'o2' AND (l.month < substr(?, 1, 7) OR l.month >= substr(?, 1, 7))
-          AND l.unit_id IN (SELECT x.id FROM units x WHERE x.owner_id IN (SELECT owner_id FROM su)))` : 'NULL::json'} AS kept_elsewhere`,
-    ...unitArg, toExclusive, from, from, toExclusive, toExclusive, ...(withLocks ? [from, toExclusive, from, toExclusive] : []));
+          AND l.unit_id IN (SELECT x.id FROM units x WHERE x.owner_id IN (SELECT owner_id FROM su)))` : 'NULL::json'} AS kept_elsewhere,
+      -- The owners' own stays: not income, but nights the misc charge counts (chew, 1 Dec 2026).
+      (SELECT json_agg(x ORDER BY x.check_in) FROM (
+        SELECT r.unit_id, r.check_in, r.check_out FROM reservations r
+        WHERE r.state IN ('confirmed','checked_in','checked_out') AND r.channel = 'owner_stay'
+          AND r.check_in < ? AND r.check_out > ? AND r.unit_id IN (SELECT id FROM su)) x) AS owner_stays,
+      -- The moves of these bookings (0450h), with each unit's building and number for the drawer.
+      ${withMoves ? `(SELECT json_agg(x) FROM (
+        SELECT m.reservation_id, m.moved_on, m.from_unit_id, m.to_unit_id,
+               fp.name AS from_property, COALESCE(NULLIF(fu.unit_code, ''), fu.unit_number) AS from_number,
+               tp.name AS to_property, COALESCE(NULLIF(tu.unit_code, ''), tu.unit_number) AS to_number
+        FROM reservation_unit_moves m
+        JOIN units fu ON fu.id = m.from_unit_id JOIN properties fp ON fp.id = fu.property_id
+        JOIN units tu ON tu.id = m.to_unit_id JOIN properties tp ON tp.id = tu.property_id
+        WHERE m.reservation_id IN (SELECT id FROM st)) x)` : 'NULL::json'} AS moves`,
+    ...unitArg, toExclusive, from, from, toExclusive, toExclusive, ...(withLocks ? [from, toExclusive, from, toExclusive] : []), toExclusive, from);
   const [units, stays, costs, adjustments, history, pieces] = [loaded.units ?? [], loaded.stays ?? [], loaded.costs ?? [], loaded.adjustments ?? [], loaded.history ?? [], loaded.pieces ?? []];
   const frozen = new Map<string, FrozenIncome & { lockId: string }>();
   const deductions = new Map<string, KeptDeductions>();
@@ -627,16 +819,22 @@ export async function loadInputs(q: Query, from: string, toExclusive: string, sc
   for (const h of history) { const l = historyOf.get(h.unit_id); if (l) l.push(h); else historyOf.set(h.unit_id, [h]); }
   const piecesOf = new Map<string, PaymentPiece[]>();
   for (const p of pieces) { const l = piecesOf.get(p.reservation_id); if (l) l.push(p); else piecesOf.set(p.reservation_id, [p]); }
+  const moveOf = new Map((loaded.moves ?? []).map(m => [m.reservation_id, m]));
+  const loadedUnits = new Set(units.map(u => u.id));
   return {
     units: units.map(u => (historyOf.get(u.id)?.length ? { ...u, history: historyOf.get(u.id) } : u)),
-    stays: stays.map(s => {
+    stays: stays.flatMap(s => {
       const row = { ...s, check_in: ymd(s.check_in), check_out: ymd(s.check_out), collected_revenue: Number(s.collected_revenue), host_payout: Number(s.host_payout) };
       const parts = stayParts(row, piecesOf.get(s.id) ?? []);
-      return parts ? { ...row, parts } : row;
+      const stay = parts ? { ...row, parts } : row;
+      const move = moveOf.get(s.id);
+      // A moved booking: each unit loaded takes its own nights, if any fall in the period.
+      return move ? splitMovedStay(stay, move).filter(x => loadedUnits.has(x.unit_id) && x.check_in < toExclusive && x.check_out > from) : [stay];
     }),
     costs: costs.map(c => ({ ...c, incurred_on: ymd(c.incurred_on), amount: Number(c.amount) })),
     adjustments: adjustments.map(a => ({ ...a, amount: Number(a.amount) })),
     frozen, deductions, o2, keptElsewhere: new Set(loaded.kept_elsewhere ?? []),
+    ownerStays: (loaded.owner_stays ?? []).map(s => ({ unit_id: s.unit_id, check_in: ymd(s.check_in), check_out: ymd(s.check_out) })),
   };
 }
 
@@ -690,83 +888,228 @@ export function computeMonth(month: string, inputs: Inputs, settings: { defaultF
     }
     for (const u of asOf) {
       const key = `${u.id}|${month}`;
-      out.push(computeUnitMonth(month, u, termsFor(u, settings.defaultFeePct), stays, costs, adj, settings.miscMonthly, inputs.frozen?.get(key), inputs.deductions?.get(key)));
+      const ownerNights = (inputs.ownerStays ?? []).filter(s => s.unit_id === u.id)
+        .reduce((n, s) => n + nightsInWindow(ymd(s.check_in), ymd(s.check_out), start, endEx), 0);
+      out.push(computeUnitMonth(month, u, termsFor(u, settings.defaultFeePct), stays, costs, adj, settings.miscMonthly, inputs.frozen?.get(key), inputs.deductions?.get(key), ownerNights));
     }
   }
   return out;
 }
 
-/** PS YGRR: for every unit whose statement for `month` closes a contract year, works out the owner's shares for the
- *  year's earlier months (this engine, live figures, under the same contract) and puts the total on the unit
- *  (year_shares_before), so computeMonth can apply the yearly true-up. Units on other models come back unchanged.
- *  Only contract-year-end months cost anything: one loadInputs for that unit's earlier months. */
-export async function withYearToDate(q: Query, inputs: Inputs, month: string, settings: { defaultFeePct: number; miscMonthly: number }): Promise<Inputs> {
-  const units = await Promise.all(inputs.units.map(async u => {
-    const asOf = unitForMonth(u, month);
-    const t = termsFor(asOf, settings.defaultFeePct);
-    if (t.model !== 'management_yearly_guarantee' || !t.yearlyGuarantee) return u;
-    const y = yearlyFor(month, t.activeFrom, t.activeTo, t.yearlyGuarantee);
-    if (!y?.trueUp) return u;
-    if (y.yearFrom === month) return { ...u, year_shares_before: 0 };
-    const before = await loadInputs(q, `${y.yearFrom}-01`, `${month}-01`, { unitId: u.id });
-    let total = 0;
-    for (let m = y.yearFrom; m < month; m = addMonths(m, 1)) {
-      // The unit as given (terms not saved yet on the Contract tab's example), with the earlier months' stays and costs.
-      const r = computeMonth(m, { ...before, units: [{ ...u, year_shares_before: undefined }] }, settings, 'dated').find(x => x.unitId === u.id);
-      if (r && unitForMonth(u, m).contract_id === asOf.contract_id) total += r.ownerShare;
-    }
-    return { ...u, year_shares_before: total };
-  }));
-  return { ...inputs, units };
+/** PS YGRR: the yearly guarantee a unit's statement works out for `month`: its own, and for a pair's lead the others'
+ *  too (grr_units, 0457: "both units combine together and calculate"). */
+export function grrAnnualOf(u: UnitRow, month: string, own: number): number {
+  if (u.grr_role !== 'lead') return own;
+  return own + (u.grr_partners ?? []).reduce((n, p) => {
+    const t = termsFor(unitForMonth(p, month), 0);
+    return n + (t.model === 'management_yearly_guarantee' ? t.yearlyGuarantee ?? 0 : 0);
+  }, 0);
 }
 
-/** computeMonth ('dated') with withYearToDate for several months at once (the Dashboard's months), same
- *  figures as calling the two month by month. withYearToDate loads and works out a yearly-guarantee unit's earlier
- *  months again for every month that closes its contract year; here each unit's month is worked out once and the
- *  true-up adds up the owner's shares already worked out. Earlier months that are not among `months` (before the
- *  first one) come from one more loadInputs for all those units together. */
-export async function computeMonthsWithYearToDate(q: Query, inputs: Inputs, months: string[], settings: { defaultFeePct: number; miscMonthly: number }): Promise<Map<string, UnitMonth[]>> {
-  // In order, so a true-up only reads months already worked out.
-  months = [...months].sort();
-  // The contract year a unit's statement for `month` closes, as withYearToDate reads it; null when it closes none.
-  const closes = (u: UnitRow, month: string) => {
-    const asOf = unitForMonth(u, month);
-    const t = termsFor(asOf, settings.defaultFeePct);
-    if (t.model !== 'management_yearly_guarantee' || !t.yearlyGuarantee) return null;
-    const y = yearlyFor(month, t.activeFrom, t.activeTo, t.yearlyGuarantee);
-    return y?.trueUp ? { yearFrom: y.yearFrom, contractId: asOf.contract_id } : null;
+/** PS YGRR: the unit's guarantee year for `month` and the guarantee it works out (a pair's lead: the pair's), or null
+ *  for any other unit and for the other half of a pair. */
+function grrYearOf(u: UnitRow, month: string, settings: { defaultFeePct: number }): { year: ContractYear; annual: number; contractId: string | null; ids: Set<string>; ownerPct: number } | null {
+  if (u.grr_role === 'member') return null;
+  const asOf = unitForMonth(u, month);
+  const t = termsFor(asOf, settings.defaultFeePct);
+  if (t.model !== 'management_yearly_guarantee' || !t.yearlyGuarantee) return null;
+  const span = ygrrSpan(asOf);
+  const year = contractYearOf(month, u.grr_year_from ?? span.from, span.to);
+  return year ? { year, annual: grrAnnualOf(u, month, t.yearlyGuarantee), contractId: asOf.contract_id, ids: span.ids, ownerPct: t.ownerPct ?? 0 } : null;
+}
+
+let grrTables = false;
+/** Whether grr_units and grr_history (0457) exist yet, asked once per isolate until they do. */
+async function hasGrrTables(q: Query): Promise<boolean> {
+  if (!grrTables) grrTables = !!(await q<{ ok: boolean }>(`SELECT to_regclass('grr_history') IS NOT NULL AND to_regclass('grr_units') IS NOT NULL AS ok`))[0]?.ok;
+  return grrTables;
+}
+
+/** Puts grr_units (0457) on the units: D-26-13's own guarantee year, and the split pairs' key, role and the other
+ *  halves' rows (read for `from` to `to` when they are not among the units, so a pair is never worked out alone).
+ *  Units already done (grr_key set) and units with no row come back as they are. */
+export async function withGrrUnits(q: Query, units: UnitRow[], from: string, to: string): Promise<UnitRow[]> {
+  if (!units.length || units.every(u => u.grr_key !== undefined) || !(await hasGrrTables(q))) return units;
+  const rows = await q<{ unit_id: string; grr_key: string; year_starts_on: string | null }>(`
+    SELECT g.unit_id, g.grr_key, g.year_starts_on FROM grr_units g
+    WHERE g.grr_key IN (SELECT grr_key FROM grr_units WHERE unit_id IN (SELECT jsonb_array_elements_text(?::text::jsonb)))`, JSON.stringify(units.map(u => u.id)));
+  if (!rows.length) return units.map(u => ({ ...u, grr_key: u.grr_key ?? u.id }));
+  const byKey = new Map<string, string[]>();
+  for (const r of rows) byKey.set(r.grr_key, [...(byKey.get(r.grr_key) ?? []), r.unit_id].sort());
+  const have = new Map(units.map(u => [u.id, u]));
+  const missing = [...new Set(units.flatMap(u => { const r = rows.find(x => x.unit_id === u.id); return r ? byKey.get(r.grr_key)!.filter(id => !have.has(id)) : []; }))];
+  if (missing.length) for (const u of (await loadInputs(q, `${from}-01`, monthEndExclusive(to), { unitIds: missing })).units) have.set(u.id, { ...u, grr_key: u.id });
+  return units.map(u => {
+    const r = rows.find(x => x.unit_id === u.id);
+    if (!r) return { ...u, grr_key: u.grr_key ?? u.id };
+    const ids = byKey.get(r.grr_key)!;
+    const base = { ...u, grr_key: r.grr_key, grr_year_from: r.year_starts_on };
+    if (ids.length < 2) return base;
+    return ids[0] === u.id
+      ? { ...base, grr_role: 'lead' as const, grr_partners: ids.slice(1).map(id => have.get(id)).filter((x): x is UnitRow => !!x).map(p => ({ ...p, grr_key: r.grr_key, grr_role: 'member' as const })) }
+      : { ...base, grr_role: 'member' as const };
+  });
+}
+
+/** The split pairs among some units (grr_units, 0457): key -> unit ids, first the lead. Empty before 0457. */
+export async function grrPairs(q: Query, unitIds: string[]): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>();
+  if (!unitIds.length || !(await hasGrrTables(q))) return out;
+  const rows = await q<{ unit_id: string; grr_key: string }>(`
+    SELECT unit_id, grr_key FROM grr_units WHERE grr_key IN (SELECT grr_key FROM grr_units WHERE unit_id IN (SELECT jsonb_array_elements_text(?::text::jsonb)))`, JSON.stringify(unitIds));
+  for (const r of rows) out.set(r.grr_key, [...(out.get(r.grr_key) ?? []), r.unit_id].sort());
+  for (const [k, ids] of out) if (ids.length < 2) out.delete(k);
+  return out;
+}
+
+/** The others' shares this month for each pair lead among the units (grr_partner_share), worked out from `inputs`
+ *  where the other half is loaded, otherwise from its own read. */
+async function withPartnerShares(q: Query, units: UnitRow[], inputs: Inputs, month: string, settings: { defaultFeePct: number; miscMonthly: number }): Promise<UnitRow[]> {
+  const leads = units.filter(u => u.grr_role === 'lead' && u.grr_partners?.length);
+  if (!leads.length) return units;
+  const partners = leads.flatMap(u => u.grr_partners!);
+  const loaded = new Set(inputs.units.map(u => u.id));
+  const here = partners.filter(p => loaded.has(p.id)), away = partners.filter(p => !loaded.has(p.id));
+  const plain = (l: UnitRow[]) => l.map(p => ({ ...p, grr_role: 'member' as const, grr_last_total: undefined }));
+  const of = new Map<string, UnitMonth>();
+  if (here.length) for (const r of computeMonth(month, { ...inputs, units: plain(here) }, settings, 'dated')) of.set(r.unitId, r);
+  if (away.length) {
+    const own = await loadInputs(q, `${month}-01`, monthEndExclusive(month), { unitIds: away.map(p => p.id) });
+    for (const r of computeMonth(month, { ...own, units: plain(own.units) }, settings, 'dated')) of.set(r.unitId, r);
+  }
+  const sum = (u: UnitRow, k: 'ownerShare' | 'net' | 'operatorShare') => (u.grr_partners ?? []).reduce((n, p) => n + (of.get(p.id)?.[k] ?? 0), 0);
+  return units.map(u => (u.grr_role === 'lead'
+    ? { ...u, grr_partner_share: sum(u, 'ownerShare'), grr_partner_net: sum(u, 'net'), grr_partner_operator: sum(u, 'operatorShare') } : u));
+}
+
+type GrrData = {
+  inputs: Inputs;
+  stored: { unit_id: string; month: string; payout_before_adjustments: number; top_up: number | null }[];
+  lines: { unit_id: string; month: string; statement_id: string; line_type: string; amount: number }[];
+  o2: { unit_id: string; statement_id: string; amount: number }[];
+  /** grr_history (0457): finance's trackers, by grr_key. */
+  history: { grr_key: string; month: string; share: number; received: number }[];
+};
+
+/** What grrHistory reads for some units over [from, to): the bookings and costs, the statements made here, the owner
+ *  workbook's statements with the O2 they took, and finance's trackers (grr_history). Five queries. */
+async function loadGrrData(q: Query, units: UnitRow[], from: string, to: string): Promise<GrrData> {
+  const unitIds = [...new Set(units.flatMap(u => [u.id, ...(u.grr_partners ?? []).map(p => p.id)]))];
+  const keys = JSON.stringify([...new Set(units.map(u => u.grr_key ?? u.id))]);
+  const ids = JSON.stringify(unitIds), a = `${from}-01`, b = `${to}-01`;
+  const [inputs, stored, lines, o2, history] = await Promise.all([
+    loadInputs(q, a, b, { unitIds }),
+    q<GrrData['stored'][number]>(`
+      SELECT su.unit_id, substr(s.period_start, 1, 7) AS month, su.payout_before_adjustments, su.top_up FROM statement_units su JOIN owner_statements s ON s.id = su.statement_id
+      WHERE su.unit_id IN (SELECT jsonb_array_elements_text(?::text::jsonb)) AND s.period_start >= ? AND s.period_start < ?`, ids, a, b),
+    q<GrrData['lines'][number]>(`
+      SELECT l.unit_id, substr(s.period_start, 1, 7) AS month, l.statement_id, l.line_type, l.amount FROM statement_lines l JOIN owner_statements s ON s.id = l.statement_id
+      WHERE s.source = 'owner_workbook' AND l.unit_id IN (SELECT jsonb_array_elements_text(?::text::jsonb)) AND s.period_start >= ? AND s.period_start < ?`, ids, a, b),
+    q<GrrData['o2'][number]>(`
+      SELECT a.unit_id, a.statement_id, a.amount FROM owner_adjustments a JOIN owner_statements s ON s.id = a.statement_id
+      WHERE s.source = 'owner_workbook' AND a.unit_id IN (SELECT jsonb_array_elements_text(?::text::jsonb)) AND s.period_start >= ? AND s.period_start < ?`, ids, a, b),
+    hasGrrTables(q).then(ok => (ok ? q<GrrData['history'][number]>(`
+      SELECT grr_key, month, share, received FROM grr_history WHERE grr_key IN (SELECT jsonb_array_elements_text(?::text::jsonb)) AND month >= ? AND month < ?`, keys, from, to) : [])),
+  ]);
+  return { inputs, stored, lines, o2, history };
+}
+
+/** PS YGRR: each earlier month of the guarantee year as the tracker reads it (grrTracker.ts), for some units and one
+ *  month, by unit. A month before the ERP worked the guarantee out (GRR_MONTHLY_FROM) that finance's tracker covers
+ *  (grr_history) is taken from the tracker as it is. Otherwise a month with a statement keeps what that statement paid
+ *  the owner before O2: one made here (statement_units: the share and any top-up), or one from the owner workbook (its
+ *  lines less the O2 it took; the share from its income and deductions, the operator's share rounded, or, with no
+ *  breakdown, shareOfPaid). A month with no statement is worked out here and topped up by the rule. A pair's lead adds
+ *  the other halves' months to its own; the other halves are left out. Months under another contract are left out,
+ *  but not those of the same guarantee years (ygrrSpan). Units must have been through withGrrUnits. `data`: already
+ *  loaded for these units from at least their years' first months (computeMonthsWithYearToDate). */
+export async function grrHistory(q: Query, units: UnitRow[], month: string, settings: { defaultFeePct: number; miscMonthly: number }, data?: GrrData): Promise<Map<string, { year: ContractYear; annual: number; months: GrrMonth[]; lastTotal: number }>> {
+  units = await withGrrUnits(q, units, month, month);
+  const out = new Map<string, { year: ContractYear; annual: number; months: GrrMonth[]; lastTotal: number }>();
+  const todo = units.map(u => ({ u, g: grrYearOf(u, month, settings) })).filter((x): x is { u: UnitRow; g: NonNullable<ReturnType<typeof grrYearOf>> } => !!x.g);
+  const earlier = todo.filter(x => x.g.year.fromMonth < month);
+  for (const x of todo) if (x.g.year.fromMonth >= month) out.set(x.u.id, { year: x.g.year, annual: x.g.annual, months: [], lastTotal: 0 });
+  if (!earlier.length) return out;
+  const d = data ?? await loadGrrData(q, earlier.map(x => x.u), earlier.map(x => x.g.year.fromMonth).sort()[0], month);
+  // Each month worked out once for all these units, and only when some unit needs it (no statement that month).
+  const plain = earlier.flatMap(x => [x.u, ...(x.u.grr_partners ?? [])]).map(u => ({ ...u, grr_role: 'member' as const, grr_last_total: undefined }));
+  const computed = new Map<string, UnitMonth[]>();
+  const shareOf = (m: string, unitId: string) => {
+    if (!computed.has(m)) computed.set(m, computeMonth(m, { ...d.inputs, units: plain }, settings, 'dated'));
+    return computed.get(m)!.find(r => r.unitId === unitId)?.ownerShare ?? 0;
   };
-  const asked = new Set(months);
-  const shares = new Map<string, number>(); // `${unitId}|${month}`: the owner's share that month
-  const gaps: { u: UnitRow; m: string }[] = [];
-  for (const month of months) for (const u of inputs.units) {
-    const y = closes(u, month);
-    if (y) for (let m = y.yearFrom; m < month; m = addMonths(m, 1)) if (!asked.has(m)) gaps.push({ u, m });
-  }
-  if (gaps.length) {
-    const ms = gaps.map(g => g.m).sort();
-    const before = await loadInputs(q, `${ms[0]}-01`, monthEndExclusive(ms[ms.length - 1]), { unitIds: [...new Set(gaps.map(g => g.u.id))] });
-    for (const { u, m } of gaps) {
-      const key = `${u.id}|${m}`;
-      if (shares.has(key)) continue;
-      // The unit as given, as withYearToDate does, with the earlier months' stays and costs.
-      const r = computeMonth(m, { ...before, units: [{ ...u, year_shares_before: undefined }] }, settings, 'dated').find(x => x.unitId === u.id);
-      if (r) shares.set(key, r.ownerShare);
+  /** One unit's month as its statements have it (no tracker row). */
+  const unitMonth = (u: UnitRow, m: string, g: NonNullable<ReturnType<typeof grrYearOf>>, last: number): GrrMonth => {
+    const st = d.stored.find(r => r.unit_id === u.id && r.month === m);
+    const wb = d.lines.filter(r => r.unit_id === u.id && r.month === m);
+    if (st) {
+      const paid = Number(st.payout_before_adjustments);
+      return { month: m, share: paid - Number(st.top_up ?? 0), received: paid };
     }
+    if (wb.length) {
+      const sids = new Set(wb.map(r => r.statement_id));
+      const received = wb.reduce((n, r) => n + Number(r.amount), 0) - d.o2.filter(a => a.unit_id === u.id && sids.has(a.statement_id)).reduce((n, a) => n + Number(a.amount), 0);
+      const income = wb.filter(r => r.line_type === 'gross' || r.line_type === 'expense').reduce((n, r) => n + Number(r.amount), 0);
+      // A month under an earlier contract of the same guarantee years (terms changed from a later month) at its own %.
+      const asOf = unitForMonth(u, m);
+      const pct = asOf.contract_id !== g.contractId && g.ids.has(asOf.contract_id ?? '') ? termsFor(asOf, settings.defaultFeePct).ownerPct ?? g.ownerPct : g.ownerPct;
+      const share = wb.some(r => r.line_type === 'gross')
+        ? income - roundSen((income * (100 - pct)) / 100)
+        : shareOfPaid(received, last, grrEarned(m, g.year, g.annual), shareOf(m, u.id));
+      return { month: m, share, received };
+    }
+    // Before the monthly rule, a month with no statement had no top-up from here: the owner had the share.
+    const share = shareOf(m, u.id);
+    return m < GRR_MONTHLY_FROM ? { month: m, share, received: share } : { month: m, share };
+  };
+  for (const { u, g } of earlier) {
+    const months: GrrMonth[] = [];
+    let last = 0;
+    for (let m = g.year.fromMonth; m < month; m = nextMonth(m, 1)) {
+      // Months under another contract are left out, but not those of the same guarantee years (ygrrSpan).
+      if (!g.ids.has(unitForMonth(u, m).contract_id ?? '')) continue;
+      const kept = m < GRR_MONTHLY_FROM ? d.history.find(r => r.grr_key === (u.grr_key ?? u.id) && r.month === m) : undefined;
+      let x: GrrMonth;
+      if (kept) x = { month: m, share: Number(kept.share), received: Number(kept.received) };
+      else {
+        x = unitMonth(u, m, g, last);
+        for (const p of u.grr_partners ?? []) {
+          const y = unitMonth(p, m, g, last);
+          x = { month: m, share: x.share + y.share, ...(x.received != null || y.received != null ? { received: (x.received ?? x.share) + (y.received ?? y.share) } : {}) };
+        }
+      }
+      months.push(x);
+      last = grrRows(g.year, g.annual, months).filter(r => r.owner != null).pop()?.owner ?? 0;
+    }
+    out.set(u.id, { year: g.year, annual: g.annual, months, lastTotal: last });
   }
+  return out;
+}
+
+/** PS YGRR: puts on every yearly-guarantee unit what the owner has received before `month` in the guarantee year
+ *  (grr_last_total), so computeMonth can top up to the guarantee earned so far; on a pair's lead, the other halves'
+ *  shares this month too. Other units come back unchanged but for grr_units (withGrrUnits). */
+export async function withYearToDate(q: Query, inputs: Inputs, month: string, settings: { defaultFeePct: number; miscMonthly: number }): Promise<Inputs> {
+  const units = await withGrrUnits(q, inputs.units, month, month);
+  const history = await grrHistory(q, units, month, settings);
+  const withTotals = units.map(u => (history.has(u.id) ? { ...u, grr_last_total: history.get(u.id)!.lastTotal } : u));
+  return { ...inputs, units: await withPartnerShares(q, withTotals, inputs, month, settings) };
+}
+
+/** computeMonth ('dated') with withYearToDate for several months at once (the Dashboard's months), same figures as
+ *  calling the two month by month. */
+export async function computeMonthsWithYearToDate(q: Query, inputs: Inputs, months: string[], settings: { defaultFeePct: number; miscMonthly: number }): Promise<Map<string, UnitMonth[]>> {
+  months = [...months].sort();
+  const all = await withGrrUnits(q, inputs.units, months[0], months[months.length - 1]);
+  // The yearly-guarantee units' history, loaded once from the earliest guarantee year any of these months is in.
+  const yearly = all.filter(u => months.some(m => grrYearOf(u, m, settings)));
+  const from = yearly.flatMap(u => months.map(m => grrYearOf(u, m, settings)?.year.fromMonth).filter((x): x is string => !!x)).sort()[0];
+  const data = yearly.length && from && from < months[months.length - 1] ? await loadGrrData(q, yearly, from, months[months.length - 1]) : undefined;
   const out = new Map<string, UnitMonth[]>();
   for (const month of months) {
-    const units = inputs.units.map(u => {
-      const y = closes(u, month);
-      if (!y) return u;
-      let total = 0;
-      for (let m = y.yearFrom; m < month; m = addMonths(m, 1)) if (unitForMonth(u, m).contract_id === y.contractId) total += shares.get(`${u.id}|${m}`) ?? 0;
-      return { ...u, year_shares_before: total };
-    });
-    const rows = computeMonth(month, { ...inputs, units }, settings, 'dated');
-    // The owner's share does not depend on year_shares_before, so a later month's true-up can add it up.
-    for (const r of rows) shares.set(`${r.unitId}|${month}`, r.ownerShare);
-    out.set(month, rows);
+    const history = yearly.length ? await grrHistory(q, yearly, month, settings, data) : new Map();
+    const units = await withPartnerShares(q, all.map(u => (history.has(u.id) ? { ...u, grr_last_total: history.get(u.id)!.lastTotal } : u)), inputs, month, settings);
+    out.set(month, computeMonth(month, { ...inputs, units }, settings, 'dated'));
   }
   return out;
 }

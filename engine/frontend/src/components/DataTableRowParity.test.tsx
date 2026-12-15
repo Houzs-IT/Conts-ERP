@@ -159,6 +159,32 @@ describe("DataTable DataGrid-parity row behaviours", () => {
     expect(onDouble).toHaveBeenCalledWith(rows[1]);
   });
 
+  it("a double click on a row with both handlers never fires the single click", () => {
+    vi.useFakeTimers();
+    try {
+      const onClick = vi.fn();
+      const onDouble = vi.fn();
+      render(
+        <DataTable tableId="parity-hold" columns={columns} rows={rows} getRowKey={(r) => r.id}
+          onRowClick={onClick} onRowDoubleClick={onDouble} />,
+      );
+      const rowA = screen.getByText("A").closest("tr")!;
+      fireEvent.click(rowA, { detail: 1 });
+      fireEvent.click(rowA, { detail: 2 });
+      fireEvent.doubleClick(rowA);
+      vi.advanceTimersByTime(1000);
+      expect(onDouble).toHaveBeenCalledWith(rows[1]);
+      expect(onClick).not.toHaveBeenCalled();
+
+      fireEvent.click(rowA, { detail: 1 });
+      expect(onClick).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1000);
+      expect(onClick).toHaveBeenCalledWith(rows[1]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("a row with no click handler is not a tab stop", () => {
     render(<DataTable tableId="parity-nokeys" columns={columns} rows={rows} getRowKey={(r) => r.id} />);
     // -1: out of the Tab order, but a click still focuses it so Ctrl+C knows the row.

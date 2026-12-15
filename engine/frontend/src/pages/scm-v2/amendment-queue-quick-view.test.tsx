@@ -74,12 +74,12 @@ afterEach(() => {
 });
 
 describe('Sales Order Amendments queue', () => {
-  test('one click opens the quick view for that amendment, and nothing navigates', () => {
+  test('one click opens the quick view for that amendment, and nothing navigates', async () => {
     soRows = [soRow('a'), soRow('b')];
     const { container } = mount(<Amendments />);
     expect(screen.queryByRole('button', { name: /Open full page/ })).toBeNull();
     fireEvent.click(rowOf(container, 'SO-b/A1'));
-    expect(screen.getByRole('dialog', { name: 'Amendment SO-b/A1' })).toBeTruthy();
+    expect(await screen.findByRole('dialog', { name: 'Amendment SO-b/A1' })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Open full page/ })).toBeTruthy();
     expect(soDetailIds).toContain('b');
     expect(screen.queryByText('SO job card')).toBeNull();
@@ -94,20 +94,20 @@ describe('Sales Order Amendments queue', () => {
 });
 
 describe('PO Amendments queue', () => {
-  test('a direct PO amendment opens the PO quick view', () => {
+  test('a direct PO amendment opens the PO quick view', async () => {
     poRows = [poRow('x')];
     const { container } = mount(<PoAmendments />);
     fireEvent.click(rowOf(container, 'PO-x/A1'));
-    const drawer = screen.getByRole('dialog', { name: 'Amendment PO-x/A1' });
+    const drawer = await screen.findByRole('dialog', { name: 'Amendment PO-x/A1' });
     expect(within(drawer).getByText('PO amendment')).toBeTruthy();
     expect(poDetailIds).toContain('x');
   });
 
-  test('an SO-driven row opens the SO amendment quick view, like its double-click', () => {
+  test('an SO-driven row opens the SO amendment quick view, like its double-click', async () => {
     soRows = [soRow('s', { bound_pos: [{ id: 'po-9', po_number: 'PO-9', status: 'SUBMITTED' }] })];
     const { container } = mount(<PoAmendments />);
     fireEvent.click(rowOf(container, 'SO-s/A1'));
-    expect(within(screen.getByRole('dialog', { name: 'Amendment SO-s/A1' })).getByText('VO')).toBeTruthy();
+    expect(within(await screen.findByRole('dialog', { name: 'Amendment SO-s/A1' })).getByText('VO')).toBeTruthy();
     expect(soDetailIds).toContain('s');
     fireEvent.doubleClick(rowOf(container, 'SO-s/A1'));
     expect(screen.getByText('SO job card')).toBeTruthy();

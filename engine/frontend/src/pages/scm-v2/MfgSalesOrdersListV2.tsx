@@ -78,14 +78,14 @@ import { ListErrorPanel, SearchPendingPanel, SearchProgress } from "../../compon
 import { SearchScopeHint } from "../../components/SearchScopeHint";
 import { useStaffLookup } from "../../hooks/useStaffLookup";
 import { useBranding } from "../../hooks/useBranding";
-import { shortCompanyName, getBrandingCompanyCode } from "../../lib/branding";
+import { getBrandingCompanyCode } from "../../lib/branding";
 import { brandingLabel, isPlaceholderBrandText } from "../../vendor/shared/so-branding-label";
 import { soCanRaiseDo } from "../../vendor/shared/so-deliverable-states";
 import { useDebouncedSearchTerm, useSearchResultTransition } from "../../hooks/useServerSearch";
 import { useMfgSalesOrdersPaged, useSoCustomerNames, useUpdateMfgSalesOrderStatus, useMfgSalesOrderDetail, useEnrichedSoListRows, useSoLineCoverage } from "../../vendor/scm/lib/sales-order-queries";
 import { useSetDocumentHold } from "../../vendor/scm/lib/document-hold-queries";
 import { holdPrompt } from "./use-hold-action";
-import { useCancelRequestAction } from "./use-cancel-request-action";
+import { useSoCancelAction } from "./use-so-cancel-action";
 import { makeCloseAction } from "./use-close-action";
 import { StatusWithHold, type HoldFields } from "../../vendor/scm/components/HoldChip";
 import { ScanOrderModal } from "../../vendor/scm/components/ScanOrderModal";
@@ -292,7 +292,7 @@ function SplitDropdown({
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="menu"
         aria-expanded={open}
-        className="inline-flex h-9 items-center rounded-md border border-primary/60 bg-primary/10 px-2.5 text-primary hover:bg-primary/20"
+        className="inline-flex h-9 items-center rounded-md rounded-l-none border-l border-white/25 bg-primary px-2.5 text-white hover:bg-primary/90"
       >
         <ChevronDown size={14} />
       </button>
@@ -355,7 +355,7 @@ function ViewToggle({
         onClick={() => onChange(which)}
         aria-pressed={active}
         className={cn(
-          "inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider transition-colors",
+          "inline-flex items-center gap-1.5 rounded px-3 py-1.5 max-sm:min-h-11 text-[11px] font-semibold uppercase tracking-wider transition-colors",
           active
             ? "bg-primary text-white shadow-sm"
             : "text-ink-secondary hover:bg-primary-soft hover:text-primary"
@@ -1118,7 +1118,7 @@ export function MfgSalesOrdersListV2() {
   // Conts: a failed load says so on the cards, with Retry, instead of "Loading…" for ever.
   const statsFail = { failed: Boolean(error), onRetry: () => void refetch() };
   const updateStatus = useUpdateMfgSalesOrderStatus();
-  const requestCancel = useCancelRequestAction("so");
+  const { cancelSo } = useSoCancelAction();
   const setHold = useSetDocumentHold("so");
 
   // The server already filtered (status + search) and sorted this page; the
@@ -1281,8 +1281,8 @@ export function MfgSalesOrdersListV2() {
   /* Not setSoStatus: the WORDS are the point — Close sits one menu entry from
      Cancel and they do opposite things to the money. Both live in ./use-close-action. */
   const doCloseSo = makeCloseAction({ askConfirm, notify, mutate: updateStatus.mutate });
-  /* Cancel is a REQUEST (owner 2026-09-08): reason + two approvals, in ./use-cancel-request-action. */
-  const doCancelSo = (r: SoRow) => void requestCancel(r.doc_no, r.doc_no);
+  /* Cancel needs a reason and no approval: the prompt lives in ./use-so-cancel-action. */
+  const doCancelSo = (r: SoRow) => void cancelSo(r.doc_no, r.status);
   /* Put On Hold / Take Off Hold — the mig-0324 MARKER, never the status. The
      wording lives in ./use-hold-action; this screen runs it through askConfirm
      because every other action here does. */
@@ -1966,8 +1966,12 @@ export function MfgSalesOrdersListV2() {
             Sales orders
           </h1>
           <div className="mt-0.5 text-[12.5px] text-ink-muted">
-            {total} order{total === 1 ? "" : "s"} ·{" "}
-            <span className="font-money">{fmtRm(stats.revenueSen)}</span>
+            {data === undefined ? "Loading…" : (
+              <>
+                {total} order{total === 1 ? "" : "s"} ·{" "}
+                <span className="font-money">{fmtRm(stats.revenueSen)}</span>
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -1981,72 +1985,68 @@ export function MfgSalesOrdersListV2() {
           --page-header-offset (published by PageHeader alone), so the freeze
           geometry could never account for it. Mobile flow keeps its own
           sticky search below. */}
+      <div className="hidden md:contents">
+        <PageHeader
+          eyebrow="Sales"
+          title="Sales orders"
+          dense
+          primaryAction={
+            <div className="flex items-stretch">
+              <Button
+                variant="primary"
+                icon={<Plus size={14} />}
+                onClick={goNewSo}
+                className="rounded-r-none"
+              >
+                New Sales Order
+              </Button>
+              <SplitDropdown
+                onFromQuotation={goFromQuotation}
+                onImport={goImport}
+                canMaintain={canMaintain}
+              />
+            </div>
+          }
+          secondaryActions={[
+            { label: "Scan Order", icon: ScanLine, onClick: goScanOrder },
+            ...(canMaintain
+              ? [{ label: "SO Maintenance", icon: Wrench, onClick: goSoMaintenance }]
+              : []),
+          ]}
+        />
+      </div>
       <div className="-mx-4 hidden pb-3 sm:-mx-6 md:block">
         <div className="px-4 sm:px-6">
-          <PageHeader
-            eyebrow="Sales"
-            title="Sales orders"
-            description={`Every ${shortCompanyName(branding.companyName)} sales order — Draft to Delivered. Click any row for the quick view; open the full page to edit.`}
-            primaryAction={
-              <div className="flex items-stretch">
-                <Button
-                  variant="primary"
-                  icon={<Plus size={14} />}
-                  onClick={goNewSo}
-                  className="rounded-r-none"
-                >
-                  New Sales Order
-                </Button>
-                <SplitDropdown
-                  onFromQuotation={goFromQuotation}
-                  onImport={goImport}
-                  canMaintain={canMaintain}
-                />
-              </div>
-            }
-            secondaryActions={[
-              { label: "Scan Order", icon: ScanLine, onClick: goScanOrder },
-              ...(canMaintain
-                ? [{ label: "SO Maintenance", icon: Wrench, onClick: goSoMaintenance }]
-                : []),
-            ]}
-          />
-
           {/* No data-freeze-anchor here: the owner revised the SO ruling to
               match Service Cases — cards + status pills scroll away, and the
               freeze keeps only the DataTable's own toolbar + header + pager
               (the component-root default). */}
-          <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="mb-3 flex flex-wrap gap-2">
             <StatCard
-              pending={statsPending} {...statsFail}
+              pending={statsPending} {...statsFail} compact
               label="Total Orders"
               value={total.toLocaleString("en-MY")}
-              subtitle="All matching orders"
-              rail="bg-primary"
               active
             />
             <StatCard
-              pending={statsPending} {...statsFail}
+              pending={statsPending} {...statsFail} compact
               label="Revenue"
               value={fmtRm(stats.revenueSen)}
-              subtitle={stats.fullSet ? "All matching orders" : "Sum on this page"}
-              rail="bg-accent"
+              subtitle={stats.fullSet ? undefined : "Sum on this page"}
             />
             <StatCard
-              pending={statsPending} {...statsFail}
+              pending={statsPending} {...statsFail} compact
               label="Outstanding"
               value={fmtRm(stats.outstandingSen)}
-              subtitle={stats.fullSet ? "Balance due" : "Balance on this page"}
+              subtitle={stats.fullSet ? undefined : "Balance on this page"}
               tone="error"
-              rail="bg-err"
             />
             <StatCard
-              pending={statsPending} {...statsFail}
+              pending={statsPending} {...statsFail} compact
               label="Paid"
               value={fmtRm(stats.paidSen)}
-              subtitle={stats.fullSet ? "Receipts to date" : "Receipts on this page"}
+              subtitle={stats.fullSet ? undefined : "Receipts on this page"}
               tone="success"
-              rail="bg-synced"
             />
           </div>
 
@@ -2064,20 +2064,20 @@ export function MfgSalesOrdersListV2() {
       </div>
 
       {/* Mobile-only sticky search — sits above the pill row on phones. */}
-      <div className="sticky top-0 z-10 -mx-4 mb-3 bg-bg/95 px-4 py-2 backdrop-blur-sm md:hidden">
+      <div className="dc-glass sticky top-2 z-10 mb-3 rounded-xl border border-border bg-surface p-2 shadow-stone md:hidden">
         <input
           type="search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Search SO, customer, phone, ref, approval code…"
-          className="h-10 w-full rounded-lg border border-border bg-surface px-3.5 text-[14px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/20"
+          className="h-11 w-full rounded-lg border border-border bg-surface px-3.5 text-[14px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/20"
         />
         <SearchProgress
           active={searchTransition.isSearching}
           label={searchTransition.statusText}
           className="mt-1.5"
         />
-        <SearchScopeHint scope="server" searching={searchTransition.isSearching} countPending={isLoading || isPlaceholderData || Boolean(error) || searchTransition.resultsAreStale} resultCount={total} term={search} className="mt-1" />
+        <SearchScopeHint scope="server" searching={searchTransition.isSearching} countPending={isLoading || isPlaceholderData || Boolean(error) || searchTransition.resultsAreStale} resultCount={total} term={search} className="mt-1 px-1" />
       </div>
 
       {/* Mobile filter row — desktop pills live inside the sticky chrome above. */}
@@ -2094,12 +2094,14 @@ export function MfgSalesOrdersListV2() {
       <div className="md:hidden">
         {error ? (
           <ListErrorPanel message={(error as Error).message} />
+        ) : data === undefined ? (
+          <SearchPendingPanel label="Loading orders…" />
         ) : searchTransition.resultsAreStale ? (
           <SearchPendingPanel label={searchTransition.statusText} />
         ) : (
           <CardsGrid rows={rows} onOpen={(r) => setSelected(r)} />
         )}
-        {!searchTransition.resultsAreStale && <div className="pb-24">
+        {data !== undefined && !searchTransition.resultsAreStale && <div className="pb-24">
           <ListPager
             page={page}
             pageSize={pageSize}
@@ -2171,6 +2173,7 @@ export function MfgSalesOrdersListV2() {
               isCancelledDocStatus(r.status) ? "dt-row-cancelled" : undefined
             }
             onRowClick={(r) => setSelected(r)}
+            onRowDoubleClick={goFullPage}
             expandable={{
               render: (r) => <SoLinesExpansion docNo={r.doc_no} />,
               rowKey: (r) => r.doc_no,

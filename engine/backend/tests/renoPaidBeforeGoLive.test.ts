@@ -20,6 +20,13 @@ describe('allocatePaidBeforeGoLive', () => {
     expect(one(3_000_000, 5_000_000)).toBe(0);
     expect(one(3_000_000, -200_000)).toBe(3_000_000);
   });
+  test('paid ahead beyond every invoice counts on the part AutoCount never invoiced, up to it (chew, 25 Nov 2026: MS LEE)', () => {
+    const lee = (contract: number | null) => allocatePaidBeforeGoLive([{ soDocNo: 'TC-SO-2509-002', debtorCode: '301-M237', soDate: '2025-09-05',
+      billedBeforeGoLiveSen: 4_424_500, contractSen: contract }], new Map([['301-M237', -71_200]])).get('TC-SO-2509-002');
+    expect(lee(4_760_492)).toBe(4_495_700); // 44,245 + 712: the VO after go-live was paid ahead
+    expect(lee(4_450_000)).toBe(4_450_000); // never past the contract
+    expect(lee(null)).toBe(4_424_500); // no contract sum: as before
+  });
   test('no customer code, or no opening row for it: no code owes all, no row owes nothing', () => {
     expect(allocatePaidBeforeGoLive([{ soDocNo: 'A', debtorCode: '', soDate: null, billedBeforeGoLiveSen: 100 }], new Map()).get('A')).toBe(0);
     expect(allocatePaidBeforeGoLive([{ soDocNo: 'A', debtorCode: 'X', soDate: null, billedBeforeGoLiveSen: 100 }], new Map()).get('A')).toBe(100);
@@ -45,6 +52,27 @@ describe('allocatePaidBeforeGoLive', () => {
     ]);
     expect(Object.fromEntries(m)).toEqual({ A: 600, B: 1_000 });
   });
+  test("AutoCount's own collection, where given, is the figure (chew, 25 Nov 2026: D'CLOVER A-3A-3A)", () => {
+    const m = paidBeforeGoLiveOfRows([
+      { kind: 'C', company_id: 1, debtor_code: '301-M120', doc_no: 'TC-SO-2605-010', so_date: '2026-06-01', sen: 9_509_814, received_sen: 5_714_590 },
+      { kind: 'O', company_id: 1, debtor_code: '301-M120', doc_no: null, so_date: null, sen: 3_809_724 },
+    ]);
+    expect(m.get('TC-SO-2605-010')).toBe(5_714_590); // not 95,098.14 - 38,097.24 = 57,000.90
+  });
+});
+
+describe('autocountReceivedSen', () => {
+  test('overrides only its own contract; the customer owed still lies on the oldest first', () => {
+    const m = allocatePaidBeforeGoLive([
+      { soDocNo: 'OLD', debtorCode: 'D', soDate: '2026-03-01', billedBeforeGoLiveSen: 5_000, autocountReceivedSen: 4_800 },
+      { soDocNo: 'NEW', debtorCode: 'D', soDate: '2026-06-01', billedBeforeGoLiveSen: 2_000 },
+    ], new Map([['D', 1_000]]));
+    expect(Object.fromEntries(m)).toEqual({ OLD: 4_800, NEW: 2_000 });
+  });
+  test('given on a contract seeded with nothing invoiced, it still counts; null keeps the worked-out figure', () => {
+    expect(allocatePaidBeforeGoLive([{ soDocNo: 'A', debtorCode: 'D', soDate: null, billedBeforeGoLiveSen: 0, autocountReceivedSen: 700 }], new Map()).get('A')).toBe(700);
+    expect(allocatePaidBeforeGoLive([{ soDocNo: 'A', debtorCode: 'D', soDate: null, billedBeforeGoLiveSen: 900, autocountReceivedSen: null }], new Map([['D', 100]])).get('A')).toBe(800);
+  });
 });
 
 describe('the billing view of a contract paid before go-live', () => {
@@ -65,6 +93,14 @@ describe('the billing view of a contract paid before go-live', () => {
     const f = billingFactsOf(v);
     expect(f.instalments.every((i) => i.billed && i.receivedSen === i.dueSen)).toBe(true);
     expect(f.receivedTotalSen).toBe(4_350_820);
+  });
+
+  test('an AutoCount invoice ending inside the 1st instalment covers only that part; the rest of it is the next bill', () => {
+    const v = assembleView('SO', 'RENO_CONFIRMED', 10_000_000, 10_000_000, split, [], 0, [], 1_200_000, 0, 0, 1_200_000);
+    expect(v.nextSeq).toBe(1);
+    expect(v.instalments.map((i) => [i.seq, i.billedBeforeGoLive, i.beforeGoLiveSen, i.paidBeforeGoLiveSen, i.amountSen])).toEqual([
+      [1, false, 1_200_000, 1_200_000, 1_800_000], [2, false, 0, 0, 2_000_000], [3, false, 0, 0, 3_000_000], [4, false, 0, 0, 2_000_000],
+    ]);
   });
 
   test('part paid before go-live fills the covered instalments oldest first; the rest is billed, waiting for money', () => {
@@ -100,6 +136,12 @@ describe('the billing view of a contract paid before go-live', () => {
     expect(p.receivedSen).toBe(5_500_000);
   });
 
+  test('money paid ahead of invoicing reads as received, up to the contract (MS LEE, chew 25 Nov 2026)', () => {
+    const v = assembleView('SO', 'RENO_CONFIRMED', 4_424_500, 4_760_492, split, [], 0, [], 4_424_500, 0, 264_792, 4_495_700);
+    expect(v.paidBeforeGoLiveSen).toBe(4_495_700);
+    expect(v.receivedSen).toBe(4_495_700);
+    expect(assembleView('SO', 'RENO_CONFIRMED', 4_424_500, 4_760_492, split, [], 0, [], 4_424_500, 0, 0, 9_999_999).paidBeforeGoLiveSen).toBe(4_760_492);
+  });
   test('a contract AutoCount never carried is unchanged', () => {
     const v = assembleView('SO', 'RENO_CONFIRMED', 1_000_000, 1_000_000, split, [], 0, [], 0, 250_000, 0, 999_999);
     expect(v.receivedSen).toBe(250_000);
@@ -118,5 +160,18 @@ describe('paidBeforeGoLiveOf: a contract seeded with only the whole amount AutoC
       sales_invoices: [], customer_credits: [],
     });
     expect((await paidBeforeGoLiveOf(sb, 1, ['TC-SO-2607-010'])).get('TC-SO-2607-010')).toBe(3_785_500);
+  });
+});
+
+describe("AutoCount's AR collection on the billing view", () => {
+  test('counts whole, past the contract (FORESTA 19-05: RM 103,768 collected on RM 96,399)', () => {
+    const v = assembleView('TC-SO-2601-003', 'RENO_CONFIRMED', 9_639_900, 9_639_900, quarter, [], 0, [], 9_639_900, 0, 0, 10_376_800, 0, true);
+    expect(v.receivedSen).toBe(10_376_800);
+    expect(v.paidBeforeGoLiveSen).toBe(10_376_800);
+    expect(v.instalments.every((i) => i.paidBeforeGoLive)).toBe(true);
+  });
+  test('a worked-out figure still stops at the contract', () => {
+    const v = assembleView('X', 'RENO_CONFIRMED', 9_639_900, 9_639_900, quarter, [], 0, [], 9_639_900, 0, 0, 10_376_800);
+    expect(v.receivedSen).toBe(9_639_900);
   });
 });

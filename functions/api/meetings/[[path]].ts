@@ -1,13 +1,14 @@
 import { type Env, json, fail, audit } from '../../_lib/db';
 import { requireSession } from '../../_lib/auth';
 import { meetingsHubFor, meetingsFetch, relayMeetings, maybePushDirectory, meetingsConnected, type MeetingsHub } from '../../_lib/meetingsHub';
+import { mailSoon, mailFromBadge } from '../../_lib/meetingMail';
 
 /**
  * /api/meetings/* — the Meetings page (src/pages/meetings). Every call goes to the Houzs IT Hub (functions/_lib/
  * meetingsHub.ts), which decides every booking rule; this file checks the shape of what is sent, keeps the room and
  * change-log calls to people with Manage meeting rooms, and writes an audit row for each change the hub accepted.
  *
- *   GET  status | bootstrap | calendar?from&to | mine | unread-count | meetings/:id | meetings/:id/files/:fid | links | log
+ *   GET  status | bootstrap | calendar?from&to | mine | unread-count | meetings/:id | meetings/:id/files/:fid | links?cursor | log
  *   POST notifications/read | meet-link | meetings | meetings/:id/(cancel|start|end) | meetings/:id/files | rooms | links
  *   PATCH meetings/:id | rooms/:id | links/:id
  */
@@ -37,8 +38,9 @@ export const onRequest: PagesFunction<Env> = async ({ request, env, params, wait
   const manage = hub.headers['X-Can-Manage-Rooms'] === '1';
   const url = new URL(request.url);
 
-  /** A change the hub accepted, written to Conts's own audit log as well. */
+  /** A change the hub accepted, written to Conts's own audit log as well; the emails it made go out after the answer. */
   const changed = async (res: Response, action: string, entityId: string, after?: unknown) => {
+    if (res.ok && /^meetings\.(book|change|cancel)$/.test(action)) mailSoon(env, waitUntil);
     if (res.ok) {
       try { await audit(env, { actorId: session.userId, actorLabel: session.fullName, action, entityTable: 'meetings', entityId, after }); }
       catch (e) { console.error('Meetings audit failed', action, entityId, e); }
@@ -50,7 +52,10 @@ export const onRequest: PagesFunction<Env> = async ({ request, env, params, wait
   if (method === 'GET') {
     if (route === 'bootstrap') { maybePushDirectory(env, waitUntil); return send('/bootstrap'); }
     if (route === 'mine') return send('/mine');
-    if (route === 'links') return send('/links');
+    if (route === 'links') {
+      const cursor = url.searchParams.get('cursor') ?? '';
+      return send(ID.test(cursor) ? `/links?cursor=${cursor}` : '/links');
+    }
     if (route === 'log') return manage ? send('/log') : fail('FORBIDDEN', MANAGE_ONLY, 403);
     if (route === 'calendar') {
       const from = url.searchParams.get('from') ?? '';
@@ -61,6 +66,7 @@ export const onRequest: PagesFunction<Env> = async ({ request, env, params, wait
     if (route === 'unread-count') {
       const res = await send('/unread');
       if (!res.ok) return res;
+      mailFromBadge(env, waitUntil);
       const n = Number(((await res.json()) as { unread?: unknown }).unread);
       return json({ count: Number.isFinite(n) && n > 0 ? n : 0 });
     }

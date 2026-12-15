@@ -323,8 +323,7 @@ describe('Finance\'s list', () => {
 
 describe('the order create takes a converted row too', () => {
   /* The create's split-payment loop is not mounted here (it is the whole
-     order create); the source is pinned the way soCreateDepositBooks.test.ts
-     pins the booking hook: every converted row is checked against its
+     order create); the source is pinned instead: every converted row is checked against its
      source's remaining BEFORE the header exists, and lands with the source
      named, the source's day and collector, and the sheet that says so. */
   test('checked before the header, all-or-nothing; the row carries the source, its day, its collector', () => {

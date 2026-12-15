@@ -54,7 +54,7 @@ import { withSingleActive } from "./LayoutSection";
 import { showAllColumnPrefs, toggleColumnPrefs, type ColumnPrefs } from "./dataTableColumnPrefs";
 import { UdfCell } from "./UdfCell";
 import { useLocalStorage } from "../hooks/useLocalStorage";
-import { useInVisitColFilters } from "./dataTableColFilterMemory";
+import { readInVisitSearch, useInVisitColFilters, writeInVisitSearch } from "./dataTableColFilterMemory";
 import { useFrozenTableHeader } from "./useFrozenTableHeader";
 import { useSmallViewport } from "../hooks/useSmallViewport";
 import { inferColumnGroup } from "../lib/columnGroups";
@@ -121,6 +121,10 @@ import {
   sanitizeStringList,
   useViewportClampedPos,
 } from "./dataTableHelpers";
+
+// Under the 500ms platform default so the quick view never feels laggy; a slower
+// double click still opens the full page, the drawer just shows first.
+const DOUBLE_CLICK_HOLD_MS = 250;
 
 export type { Column, ColumnLayoutPreset, DataTableProps } from "./dataTableTypes";
 
@@ -206,7 +210,10 @@ function DataTableInner<T, L>({
   const isSmallViewport = useSmallViewport();
   /* `clientSearch`: the grid owns the box and filters the loaded rows itself
      (SCM DataGrid parity). A page-controlled `search` always wins. */
-  const [clientQuery, setClientQuery] = useState("");
+  /* Remembered for this visit like the funnels: opening a row and coming Back finds the same search (chew, 7 Dec 2026). */
+  const searchMemoryKey = tableId && persistFilters ? `search:${tableId}` : null;
+  const [clientQuery, setClientQueryState] = useState(() => (searchMemoryKey ? readInVisitSearch(searchMemoryKey) : ""));
+  const setClientQuery = useCallback((q: string) => { setClientQueryState(q); if (searchMemoryKey) writeInVisitSearch(searchMemoryKey, q); }, [searchMemoryKey]);
   const clientSearching = !!clientSearch && !searchProp;
   const search: Props<T, L>["search"] =
     searchProp ??
@@ -1905,6 +1912,22 @@ function DataTableInner<T, L>({
   const [dragKey, setDragKey] = useState<string | null>(null);
   const [dropKey, setDropKey] = useState<string | null>(null);
   const dragScroll = useDragAutoScroll(() => scrollWrapRef.current);
+  /* A double click fires click, click, dblclick, so a row with both handlers
+     holds the single click for one double-click interval and drops it when the
+     second click lands. Without this the quick-view drawer flashes open before
+     the full page loads. */
+  const rowClickTimer = useRef<number | null>(null);
+  const cancelRowClick = () => {
+    if (rowClickTimer.current != null) { window.clearTimeout(rowClickTimer.current); rowClickTimer.current = null; }
+  };
+  useEffect(() => cancelRowClick, []);
+  const fireRowClick = (row: T, clickCount: number) => {
+    if (!onRowClick) return;
+    if (!onRowDoubleClick) { onRowClick(row); return; }
+    cancelRowClick();
+    if (clickCount > 1) return;
+    rowClickTimer.current = window.setTimeout(() => { rowClickTimer.current = null; onRowClick(row); }, DOUBLE_CLICK_HOLD_MS);
+  };
   const onRowDrop = (toKey: string) => {
     dragScroll.stop();
     if (dragKey && dragKey !== toKey && sortedRows) {
@@ -2101,10 +2124,19 @@ function DataTableInner<T, L>({
     renderList.length > VIRTUAL_ROW_THRESHOLD;
   const tbodyRef = useRef<HTMLTableSectionElement>(null);
   const rowHeightRef = useRef(ROW_HEIGHT_ESTIMATE);
-  const [winRange, setWinRange] = useState<{ start: number; end: number }>({
+  const [winRange, setWinRange] = useState<{ start: number; end: number; top: number; bottom: number }>({
     start: 0,
     end: VIRTUAL_ROW_THRESHOLD * 2,
+    top: 0,
+    bottom: 0,
   });
+  /* Each row's own height, once drawn, by its key (chew, 25 Nov 2026: the list jumped up and down while scrolling).
+     The spacers used to be (rows off screen) x (the average height of the rows on screen); that average moved as
+     rows of other heights came into view, so the spacer above grew and shrank under the reader and the table
+     shook. A row's measured height is now kept and summed, and a row never drawn counts at one height fixed at the
+     first measure, so the spacers move only by what really changed. */
+  const rowHeightsRef = useRef(new Map<string, number>());
+  const rowEstimateRef = useRef<number | null>(null);
 
   /* Scroll-to-row (map pin -> board row, DataGrid parity). The nonce is the
      trigger, so the same pin clicked twice scrolls again. A windowed row may not
@@ -2153,34 +2185,74 @@ function DataTableInner<T, L>({
   useEffect(() => {
     if (!canVirtualize) return;
     let raf = 0;
+    const heights = rowHeightsRef.current;
+    const keyAt = (i: number): string | null => {
+      const it = renderList.at(i);
+      return it?.kind === "row" ? String(getRowKey(it.row)) : null;
+    };
     const measure = () => {
       raf = 0;
       const el = tbodyRef.current;
       if (!el) return;
-      /* The average of the rows drawn, not the first one: with text wrapped the
-         rows are no longer one height. */
       const drawn = el.querySelectorAll<HTMLElement>("tr[data-vrow]");
       let sum = 0;
-      drawn.forEach((tr) => { sum += tr.offsetHeight; });
-      if (drawn.length > 0 && sum > 0) rowHeightRef.current = sum / drawn.length;
-      const rh = rowHeightRef.current || ROW_HEIGHT_ESTIMATE;
-      const top = el.getBoundingClientRect().top; // tbody top relative to viewport
+      drawn.forEach((tr) => {
+        const h = tr.offsetHeight;
+        sum += h;
+        const k = tr.getAttribute("data-rowkey");
+        if (k != null && h > 0) heights.set(k, h);
+      });
+      if (rowEstimateRef.current == null && drawn.length > 0 && sum > 0) rowEstimateRef.current = sum / drawn.length;
+      const est = rowEstimateRef.current ?? ROW_HEIGHT_ESTIMATE;
+      rowHeightRef.current = est;
+      const hOf = (i: number) => { const k = keyAt(i); return (k != null ? heights.get(k) : undefined) ?? est; };
+      const above = -el.getBoundingClientRect().top; // how far the tbody's top is above the viewport
       const vh = window.innerHeight;
-      const first = Math.max(0, Math.floor(-top / rh) - VIRTUAL_OVERSCAN);
-      const count = Math.ceil(vh / rh) + VIRTUAL_OVERSCAN * 2;
-      const last = Math.min(renderList.length, first + count);
-      setWinRange((prev) => (prev.start === first && prev.end === last ? prev : { start: first, end: last }));
+      const n = renderList.length;
+      let i = 0;
+      let y = 0;
+      while (i < n && y + hOf(i) <= above) { y += hOf(i); i++; }
+      const first = Math.max(0, i - VIRTUAL_OVERSCAN);
+      let j = i;
+      let y2 = y;
+      while (j < n && y2 < above + vh) { y2 += hOf(j); j++; }
+      const last = Math.min(n, j + VIRTUAL_OVERSCAN);
+      let top = 0;
+      for (let k = 0; k < first; k++) top += hOf(k);
+      let bottom = 0;
+      for (let k = last; k < n; k++) bottom += hOf(k);
+      top = Math.round(top);
+      bottom = Math.round(bottom);
+      setWinRange((prev) => (prev.start === first && prev.end === last && prev.top === top && prev.bottom === bottom
+        ? prev : { start: first, end: last, top, bottom }));
     };
     const onScroll = () => { if (!raf) raf = requestAnimationFrame(measure); };
+    /* A new width can rewrap every row: heights are measured again. */
+    const onResize = () => { heights.clear(); rowEstimateRef.current = null; onScroll(); };
     measure();
     window.addEventListener("scroll", onScroll, { capture: true, passive: true });
-    window.addEventListener("resize", onScroll);
+    window.addEventListener("resize", onResize);
     return () => {
       window.removeEventListener("scroll", onScroll, true);
-      window.removeEventListener("resize", onScroll);
+      window.removeEventListener("resize", onResize);
       if (raf) cancelAnimationFrame(raf);
     };
-  }, [canVirtualize, renderList.length]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- getRowKey is a caller prop read fresh each measure
+  }, [canVirtualize, renderList]);
+  /* Drawn rows change height when they are drawn again (wrap on or off, columns shown or hidden): measure after each
+     window change so the cache follows, without waiting for a scroll. */
+  useEffect(() => {
+    if (!canVirtualize) return;
+    const el = tbodyRef.current;
+    if (!el) return;
+    let changed = 0;
+    for (const tr of Array.from(el.querySelectorAll<HTMLElement>("tr[data-vrow]"))) {
+      const k = tr.getAttribute("data-rowkey");
+      const h = tr.offsetHeight;
+      if (k != null && h > 0 && rowHeightsRef.current.get(k) !== h) { rowHeightsRef.current.set(k, h); changed += 1; }
+    }
+    if (changed > 0) window.dispatchEvent(new Event("scroll"));
+  });
   const vStart = canVirtualize ? winRange.start : 0;
   const vEnd = canVirtualize ? Math.min(renderList.length, winRange.end) : renderList.length;
 
@@ -2196,9 +2268,15 @@ function DataTableInner<T, L>({
     boxStyle: freezeBoxStyle,
     scrollStyle: freezeScrollStyle,
   } = useFrozenTableHeader(showTable);
+  const loadedRootHeightRef = useRef(0);
+  useLayoutEffect(() => {
+    if (!effectiveLoading) loadedRootHeightRef.current = freezeRootRef.current?.offsetHeight ?? 0;
+  });
+  const heldRootStyle =
+    effectiveLoading && loadedRootHeightRef.current > 0 ? { minHeight: loadedRootHeightRef.current } : undefined;
 
   return (
-    <div ref={freezeRootRef}>
+    <div ref={freezeRootRef} style={heldRootStyle}>
       {urlFilterParam && inRouter && <UrlFilterResync param={urlFilterParam} value={serializeUrlColFilters(colFilters)} />}
       {/* ── Toolbar (always rendered; an embedded grid has none) ── */}
       <div className={cn("dt-bar mb-2.5 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between", embedded && "hidden")}>
@@ -2412,6 +2490,20 @@ function DataTableInner<T, L>({
             // sum (it scrolls) and at least the container (the filler takes it).
             style={layoutFixed ? { tableLayout: "fixed", minWidth: fixedTableWidth } : undefined}
           >
+            {/* The thead ::before band becomes an anonymous first row, so fixed widths must come from cols: https://www.w3.org/TR/CSS21/tables.html#anonymous-boxes */}
+            {layoutFixed && (
+              <colgroup>
+                {selection && <col style={{ width: 36 }} />}
+                {expandable && <col style={{ width: 32 }} />}
+                {displayColumns.map((c, i) => (
+                  <Fragment key={c.key}>
+                    {i === fillerAt && fillerCount > 0 && <col />}
+                    <col style={{ width: resolveWidth(c) }} />
+                  </Fragment>
+                ))}
+                {fillerAt === displayColumns.length && fillerCount > 0 && <col />}
+              </colgroup>
+            )}
             {/* z-30, ABOVE the body sticky cells (z-20): the thead's own z-index
                 opens a stacking context, so a frozen header <th>'s inline z-30 is
                 scoped to it and cannot out-stack a body sticky cell at the ROOT
@@ -2419,7 +2511,9 @@ function DataTableInner<T, L>({
                 the frozen header on scroll-down — the header's own corner showed
                 a data row where its heading should be. Lifting the whole thead
                 above z-20 keeps the frozen header on top on both axes. */}
-            <thead className="sticky top-0 z-30">
+            {/* The band above: while the page scrolls, useFrozenTableHeader moves this header a frame late, so rows
+                scrolled past showed in a strip above it. The table box clips the band, so it only ever covers those rows. */}
+            <thead className="sticky top-0 z-30 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-screen before:bg-surface-dim">
               <tr>
                 {selection && (
                   <th
@@ -2726,7 +2820,7 @@ function DataTableInner<T, L>({
               )}
               {canVirtualize && vStart > 0 && (
                 <tr aria-hidden>
-                  <td colSpan={totalColSpan} style={{ height: vStart * rowHeightRef.current, padding: 0, border: 0 }} />
+                  <td colSpan={totalColSpan} style={{ height: winRange.top, padding: 0, border: 0, transition: "none" }} />
                 </tr>
               )}
               {!effectiveLoading &&
@@ -2802,15 +2896,15 @@ function DataTableInner<T, L>({
                         }}
                         onClick={
                           onRowClick || rowClickTicks
-                            ? () => {
+                            ? (e) => {
                                 if (rowClickTicks && selKey != null && !selection.isDisabled?.(selKey)) {
                                   selection.onToggle(selKey);
                                 }
-                                onRowClick?.(row);
+                                fireRowClick(row, e.detail);
                               }
                             : undefined
                         }
-                        onDoubleClick={onRowDoubleClick ? () => onRowDoubleClick(row) : undefined}
+                        onDoubleClick={onRowDoubleClick ? () => { cancelRowClick(); onRowDoubleClick(row); } : undefined}
                         /* A clickable row is reachable from the keyboard: Enter is the
                            click, Shift+Enter the double-click (a keyboard has no
                            second click). Only on the row itself, never on a control
@@ -3023,7 +3117,7 @@ function DataTableInner<T, L>({
                 })}
               {canVirtualize && vEnd < renderList.length && (
                 <tr aria-hidden>
-                  <td colSpan={totalColSpan} style={{ height: (renderList.length - vEnd) * rowHeightRef.current, padding: 0, border: 0 }} />
+                  <td colSpan={totalColSpan} style={{ height: winRange.bottom, padding: 0, border: 0, transition: "none" }} />
                 </tr>
               )}
               {/* The pager rides the last row, like "Load more": outside the table it sat under the frozen table box and missed the night inks. */}

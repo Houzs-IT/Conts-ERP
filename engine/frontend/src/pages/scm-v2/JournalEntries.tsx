@@ -22,11 +22,14 @@ import { Button } from '@2990s/design-system';
 import { Download } from 'lucide-react';
 import { DateField } from '../../vendor/scm/components/DateField';
 import { useAccounts } from '../../vendor/scm/lib/accounting-queries';
-import { useJournalEntriesGrouped, type JournalEntryGrouped, type JournalGroupedFilters } from './accounting-phase1-queries';
+import { fetchAllJournalEntriesGrouped, useJournalEntriesGrouped, useJournalEntriesGroupedPaged, type JournalEntryGrouped, type JournalGroupedFilters } from './accounting-phase1-queries';
 import { fmtLedger, fmtSide, journalLabel, type LedgerJournal } from '../../vendor/scm/lib/ledger-queries';
 import { triggerDownload } from '../../vendor/scm/lib/fabric-csv';
 import { fmtDate } from '../../vendor/shared/format';
 import { SearchScopeHint } from '../../components/SearchScopeHint';
+import { ListPager } from '../../components/ListPager';
+import { useLocalStorage } from '../../hooks/useLocalStorage';
+import { useDebouncedSearchTerm } from '../../hooks/useServerSearch';
 import { NewJournalForm, JeDetailCard, AccountCell, jeStatus, btnStyle, type DraftSeed, type EditSeed } from './JournalEntryCards';
 import styles from './Suppliers.module.css';
 
@@ -151,6 +154,7 @@ export const JournalTab = () => {
   /* Every filter change is written to the URL — the page has no state of its own but the search box. */
   const update = (patch: Partial<JournalPageParams>) => {
     const next = { ...p, ...patch };
+    setPageIndex(0);
     const q = new URLSearchParams(params);
     q.set('tab', 'je');
     q.set('from', next.from);
@@ -161,10 +165,31 @@ export const JournalTab = () => {
   };
 
   const rangeOk = p.from <= p.to;
-  const q = useJournalEntriesGrouped({ from: p.from, to: p.to, sourceType: p.sourceType }, rangeOk);
-  const rows = useMemo(() => q.data?.journalEntries ?? [], [q.data]);
   const [search, setSearch] = useState('');
-  const visible = useMemo(() => filterEntries(rows, p.journal, search, nameOf), [rows, p.journal, search, nameOf]);
+  const { requestTerm } = useDebouncedSearchTerm(search);
+  const [pageIndex, setPageIndex] = useState(0);
+  const [pageSize, setPageSize] = useLocalStorage<number>('scm:perpage:journal-entries', 50);
+  /* The journal class is derived from each entry's lines (cash vs bank leg), so a journal chip cannot be a query:
+     with one picked the page reads the period whole, as before, and filters it here. */
+  const isServerPaged = p.journal === '';
+  const pagedQuery = useJournalEntriesGroupedPaged({ from: p.from, to: p.to, sourceType: p.sourceType, page: pageIndex, pageSize, q: requestTerm }, rangeOk && isServerPaged);
+  const wholeQuery = useJournalEntriesGrouped({ from: p.from, to: p.to, sourceType: p.sourceType }, rangeOk && !isServerPaged);
+  const q = isServerPaged ? pagedQuery : wholeQuery;
+  const rows = useMemo(() => q.data?.journalEntries ?? [], [q.data]);
+  const visible = useMemo(() => (isServerPaged ? rows : filterEntries(rows, p.journal, search, nameOf)), [isServerPaged, rows, p.journal, search, nameOf]);
+  const totalEntries = pagedQuery.data?.total ?? 0;
+  const [isExporting, setIsExporting] = useState(false);
+  const handleExport = async () => {
+    const fileName = `journal-${p.from}-to-${p.to}.csv`;
+    if (!isServerPaged) { triggerDownload(fileName, '﻿' + journalCsv(visible, nameOf)); return; }
+    setIsExporting(true);
+    try {
+      const everyEntry = await fetchAllJournalEntriesGrouped({ from: p.from, to: p.to, sourceType: p.sourceType, q: requestTerm });
+      triggerDownload(fileName, '﻿' + journalCsv(everyEntry, nameOf));
+    } finally {
+      setIsExporting(false);
+    }
+  };
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -186,13 +211,15 @@ export const JournalTab = () => {
           {SOURCES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
         </select>
         <span style={{ display: 'inline-flex', flexDirection: 'column', gap: 2 }}>
-          <input value={search} onChange={(e) => setSearch(e.target.value)} className={styles.searchInput} style={{ maxWidth: 260 }}
-            placeholder="Filter loaded entries…" aria-label="Filter loaded entries" />
-          <SearchScopeHint scope="loaded" loadedLimit={500} resultCount={visible.length} term={search} />
+          <input value={search} onChange={(e) => { setSearch(e.target.value); setPageIndex(0); }} className={styles.searchInput} style={{ maxWidth: 260 }}
+            placeholder={isServerPaged ? 'Search entry, source, doc, description…' : 'Filter loaded entries…'} aria-label="Search entries" />
+          {isServerPaged
+            ? <SearchScopeHint scope="server" searching={pagedQuery.isFetching} countPending={pagedQuery.isPlaceholderData} resultCount={totalEntries} term={search} />
+            : <SearchScopeHint scope="loaded" loadedLimit={500} resultCount={visible.length} term={search} />}
         </span>
-        <Button variant="ghost" size="sm" disabled={visible.length === 0}
-          onClick={() => triggerDownload(`journal-${p.from}-to-${p.to}.csv`, '﻿' + journalCsv(visible, nameOf))}>
-          <Download size={16} strokeWidth={1.75} /> Export
+        <Button variant="ghost" size="sm" disabled={visible.length === 0 || isExporting}
+          onClick={() => { void handleExport(); }}>
+          <Download size={16} strokeWidth={1.75} /> {isExporting ? 'Exporting…' : 'Export'}
         </Button>
       </div>
       <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
@@ -203,8 +230,9 @@ export const JournalTab = () => {
           </button>
         ))}
         <span style={soft}>
-          {q.data ? `${visible.length} of ${rows.length} entr${rows.length === 1 ? 'y' : 'ies'} in the period` : ''}
-          {rows.length >= 500 ? ' — the first 500 loaded; narrow the period for the rest' : ''}
+          {pagedQuery.data && isServerPaged ? `${totalEntries} entr${totalEntries === 1 ? 'y' : 'ies'} in the period` : ''}
+          {wholeQuery.data && !isServerPaged ? `${visible.length} of ${rows.length} entr${rows.length === 1 ? 'y' : 'ies'} in the period` : ''}
+          {!isServerPaged && rows.length >= 500 ? ' — the first 500 loaded; narrow the period for the rest' : ''}
         </span>
       </div>
 
@@ -233,6 +261,10 @@ export const JournalTab = () => {
             {visible.map((r) => <Group key={r.id} r={r} nameOf={nameOf} onOpen={() => { setSelectedId(r.id); setCreating(false); }} />)}
           </table>
         </div>
+      )}
+      {isServerPaged && totalEntries > 0 && (
+        <ListPager page={pageIndex} pageSize={pageSize} total={totalEntries} onPageChange={setPageIndex}
+          onPageSizeChange={(size) => { setPageSize(size); setPageIndex(0); }} />
       )}
     </div>
   );

@@ -56,6 +56,16 @@ export type PaymentVoucherRow = Record<string, unknown> & {
       yet knocked off) — the list paints such rows and offers a chip. 0 when
       none. Server: listPaymentVouchersHandler. */
   advance_remaining_sen?: number | null;
+  /** The units and projects the voucher is for: its own lines' and those of the AP invoices it pays, each once (chew,
+   *  4 Dec 2026; list only). */
+  targets?: string[];
+  /** The soonest "wanted by" of the payment requests the voucher pays (chew, 4 Dec 2026; list only). */
+  wanted_on?: string | null;
+  /** Who asked for it: the requesters of the payment requests it pays, whose claim it pays back, or who keeps the
+   *  float it tops up (chew, 7 Dec 2026; list only). */
+  requesters?: string[];
+  /** Each requester's email, as Finance > Staff emails keeps it (finance, 11 Dec 2026; list only). */
+  requester_emails?: string[];
   /** Conts (chew, 18 Nov 2026): where the money goes: the supplier's bank, or for a claim paid back the claim's or the
    *  person's saved bank (list only). */
   payee_bank?: { bankName: string; accountNo: string; accountName: string | null } | null;
@@ -76,6 +86,71 @@ export type PaymentVoucherAllocation = {
 export const usePaymentVouchers = (status?: string) => baseQuery<{ paymentVouchers: PaymentVoucherRow[] }>(
   ['payment-vouchers', status ?? 'all'], `/payment-vouchers${status ? `?status=${status}` : ''}`,
 );
+
+export type PaymentVoucherListFilters = {
+  chip?: string;
+  q?: string;
+  from?: string;
+  to?: string;
+  paidFrom?: string[];
+  sort?: string;
+  /** Payments or Utility bills (finance, 11 Dec 2026). */
+  group?: 'payments' | 'utilities';
+  /** Only the vouchers still to pay that fall due on this day (YYYY-MM-DD). */
+  due?: string;
+  /** Only the vouchers still to pay that fell due before this day (overdue). */
+  overdue?: string;
+  /** Only the vouchers still to pay due in the few days after this day (Due soon). */
+  soon?: string;
+};
+
+const paymentVoucherListParams = (f: PaymentVoucherListFilters): URLSearchParams => {
+  const usp = new URLSearchParams();
+  if (f.chip && f.chip !== 'all') usp.set('chip', f.chip);
+  if (f.q && f.q.trim()) usp.set('q', f.q.trim());
+  if (f.from) usp.set('from', f.from);
+  if (f.to) usp.set('to', f.to);
+  if (f.paidFrom && f.paidFrom.length > 0) usp.set('paidFrom', JSON.stringify(f.paidFrom));
+  if (f.sort) usp.set('sort', f.sort);
+  if (f.group) usp.set('group', f.group);
+  if (f.due) usp.set('due', f.due);
+  if (f.overdue) usp.set('overdue', f.overdue);
+  if (f.soon) usp.set('soon', f.soon);
+  return usp;
+};
+
+/* Server paging: sending `page` switches GET /payment-vouchers to one page + `total`; the unpaged usePaymentVouchers above stays for its other readers. */
+export const usePaymentVouchersPaged = (params: PaymentVoucherListFilters & { page: number; pageSize: number }) => {
+  const { page, pageSize, ...filters } = params;
+  const usp = paymentVoucherListParams(filters);
+  usp.set('page', String(page));
+  usp.set('pageSize', String(pageSize));
+  return useQuery({
+    queryKey: ['payment-vouchers', 'paged', page, pageSize, usp.toString()],
+    queryFn: ({ signal }) => authedFetch<{ paymentVouchers: PaymentVoucherRow[]; total: number; page: number; pageSize: number; groupCounts?: { payments: number; utilities: number } }>(`/payment-vouchers?${usp.toString()}`, { signal }),
+    placeholderData: (previous) => previous,
+    staleTime: 30_000,
+    retry: retryUnlessClientError,
+    retryDelay: 800,
+  });
+};
+
+/** How many vouchers still to pay fall due on a day (the list's "Due today" count; finance, 11 Dec 2026). */
+export const usePaymentVouchersDueOn = (on: string) => useQuery({
+  queryKey: ['payment-vouchers', 'due-on', on],
+  queryFn: () => authedFetch<{ on: string; count: number; overdue?: number; soon?: number; soonDays?: number }>(`/payment-vouchers/due-on?on=${on}`),
+  staleTime: 60_000,
+  retry: retryUnlessClientError,
+});
+
+/* Every voucher the list's filters match, for Export: the same filters as the page, no page. */
+export const fetchPaymentVouchersForExport = async (filters: PaymentVoucherListFilters): Promise<PaymentVoucherRow[]> => {
+  const usp = paymentVoucherListParams(filters);
+  usp.set('export', '1');
+  const body = await authedFetch<{ paymentVouchers: PaymentVoucherRow[]; truncated?: boolean }>(`/payment-vouchers?${usp.toString()}`);
+  if (body.truncated) throw new Error('Too many payment vouchers to export at once. Narrow the date range and export again.');
+  return body.paymentVouchers;
+};
 
 /* The Payment listing (ported from Houzs): the vouchers to pay, a line each, with what each is for, the departments and
    projects its lines are for, and the bank it pays into. Server: GET /payment-vouchers/listing (payment-vouchers-listing.ts). */
@@ -110,6 +185,8 @@ export const usePaymentVoucherDetail = (id: string | null) => useQuery({
     paymentVoucher: Record<string, unknown>;
     lines: Array<Record<string, unknown>>;
     allocations: PaymentVoucherAllocation[];
+    /** The unit or project each line names, by line id (printed under its description). */
+    lineTargets?: Record<string, string>;
   }>(`/payment-vouchers/${id}`),
   enabled: !!id,
 });
@@ -155,6 +232,20 @@ export const useUpdatePaymentVoucher = () => {
   return useMutation({
     mutationFn: ({ id, ...body }: { id: string } & Record<string, unknown>) =>
       authedFetch<{ paymentVoucher: Record<string, unknown> }>(`/payment-vouchers/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+    onSuccess: (_d, vars) => {
+      void qc.invalidateQueries({ queryKey: ['payment-voucher-detail', vars.id] });
+      void qc.invalidateQueries({ queryKey: ['payment-vouchers'] });
+    },
+  });
+};
+
+/** What each line is for — account, description, sub-department, unit or project — changed at any stage, a posted
+    voucher's journal entry in place (chew, 2 Dec 2026: 我要什么阶段都可以改). Never an amount. */
+export const useUpdatePvLines = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, lines }: { id: string; lines: Array<Record<string, unknown>> }) =>
+      authedFetch<{ ok: true; changed: number; journal: { id: string; jeNo: string; rewritten: boolean } | null }>(`/payment-vouchers/${id}/lines`, { method: 'PATCH', body: JSON.stringify({ lines }) }),
     onSuccess: (_d, vars) => {
       void qc.invalidateQueries({ queryKey: ['payment-voucher-detail', vars.id] });
       void qc.invalidateQueries({ queryKey: ['payment-vouchers'] });
@@ -345,6 +436,18 @@ export const useDeletePvFile = () => {
   });
 };
 
+/* The files in the order they print (finance, 7 Dec 2026): the Files card's up and down arrows. */
+export const useReorderPvFiles = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ pvId, fileIds }: { pvId: string; fileIds: string[] }) =>
+      authedFetch<{ ok: true }>(`/payment-vouchers/${pvId}/files/order`, { method: 'PUT', body: JSON.stringify({ fileIds }) }),
+    onSettled: (_d, _e, vars) => {
+      void qc.invalidateQueries({ queryKey: ['pv-files', vars.pvId] });
+    },
+  });
+};
+
 /* The authed byte fetch behind every attachment reader (authedFetch
    JSON-parses, so it can't carry these) — the voucher's files and, since
    2026-09-06, the AP invoice's (ap-invoice-queries.ts hands its own path
@@ -410,6 +513,7 @@ export async function fetchPvPrintDetail(pvId: string): Promise<{
   paymentVoucher: Record<string, unknown>;
   lines: Array<Record<string, unknown>>;
   allocations: PaymentVoucherAllocation[];
+  lineTargets?: Record<string, string>;
 }> {
   return authedFetch(`/payment-vouchers/${pvId}`);
 }

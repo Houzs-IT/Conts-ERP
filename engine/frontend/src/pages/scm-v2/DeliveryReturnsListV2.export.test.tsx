@@ -50,7 +50,24 @@ vi.mock("../../auth/salesAccess", async (importOriginal) => ({
 vi.mock("../../hooks/useStaffLookup", () => ({ useStaffLookup: () => ({ nameOf: (_a: unknown, _b: unknown, fallback: string) => fallback }) }));
 vi.mock("../../vendor/scm/lib/delivery-return-queries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../vendor/scm/lib/delivery-return-queries")>()),
-  useDeliveryReturns: () => ({ data: { deliveryReturns: h.rows }, isLoading: false, error: null }),
+  useDeliveryReturnsPaged: () => {
+    const refundable = h.rows.filter((row) => row.status !== "CANCELLED");
+    return {
+      data: {
+        deliveryReturns: h.rows,
+        total: h.rows.length,
+        page: 0,
+        pageSize: 50,
+        statusCounts: { all: h.rows.length, draft: 0, open: 0, inspected: 0, refunded: 0, cancelled: 0 },
+        summary: { refundSen: refundable.reduce((sum, row) => sum + Number(row.local_total_sen ?? 0), 0), pendingCount: 0, refundedCount: 0 },
+      },
+      isLoading: false,
+      isFetching: false,
+      isPlaceholderData: false,
+      error: null,
+      refetch: vi.fn(),
+    };
+  },
   useDeliveryReturnDetail: () => ({ data: undefined, isLoading: false, error: null }),
   useUpdateDeliveryReturnStatus: () => ({ mutate: vi.fn(), isPending: false }),
 }));

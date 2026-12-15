@@ -1,11 +1,12 @@
-import { useMemo, useState, type ReactElement } from 'react';
-import { MessageSquare, Minus, Plus, SlidersHorizontal, Trash2, Undo2 } from 'lucide-react';
+import { useMemo, useState, type DragEvent, type ReactElement, type ReactNode } from 'react';
+import { GripVertical, MessageSquare, Minus, Plus, SlidersHorizontal, Trash2, Undo2 } from 'lucide-react';
 import { qtyLabel } from '../../vendor/shared/renovation-money';
 import type { DocSection, LineSpec, VoEdits } from '../../lib/renovation/api';
 import { cn } from '../../lib/utils';
 import { RenovationVariantPicker, hasVariantPickers } from '../../vendor/scm/components/renovationVariantPicker';
 import { VoItemPicker } from './VoItemPicker';
 import { MoneyInput, rm } from './shared';
+import { NumberInput } from '../../vendor/scm/components/NumberInput';
 import {
   addLine, dropAdd, removeLine, roomsOf, setAddPrice, setAddQty, setAddRemark, setLineOptions, setLinePrice, setLineQty, setLineRemark,
   swapLine, totalsOf, undoLine, type Room, type RoomRow,
@@ -31,11 +32,14 @@ const REMARK_FIELD = 'w-full min-w-0 min-h-[88px] rounded-md border border-borde
 
 const signed = (sen: number): string => (sen > 0 ? `+${rm(sen)}` : rm(sen));
 
-export function VoRoomEditor({ sections, edits, onChange, disabled, contractError, onRetry, specs }: {
+export function VoRoomEditor({ sections, edits, onChange, disabled, contractError, onRetry, specs, onReorder }: {
   // null while the contract loads: no row is drawn until it is here, or every saved edit would read as gone.
   sections: DocSection[] | null; edits: VoEdits; onChange: (next: VoEdits) => void; disabled: boolean;
   contractError: string | null; onRetry: () => void;
   specs: Record<string, LineSpec>;
+  /** A contract line dragged to a new place in its room (owner, 1 Dec 2026): every contract line's SO line id, in the
+      new order. The order is layout, so it saves straight away, not with the VO. */
+  onReorder?: (soItemIds: string[]) => void;
 }): ReactElement {
   const [isChangesOnly, setIsChangesOnly] = useState(false);
   const [newRoom, setNewRoom] = useState('');
@@ -59,7 +63,6 @@ export function VoRoomEditor({ sections, edits, onChange, disabled, contractErro
 
   return (
     <div className="space-y-3">
-      {/* White card on purpose: in the dark theme the engine keeps cards white and only re-colours text inside them, so text straight on the page background vanishes. */}
       <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface px-3 py-2">
         <h2 className="flex-1 text-[13.5px] font-semibold text-ink">Contract by room</h2>
         <span className="text-[12.5px] text-ink-secondary">{summary}</span>
@@ -75,7 +78,13 @@ export function VoRoomEditor({ sections, edits, onChange, disabled, contractErro
         </div>
       )}
 
-      {shown.map((room) => <RoomCard key={room.name} room={room} edits={edits} onChange={onChange} disabled={disabled} />)}
+      {shown.map((room) => (
+        <RoomCard key={room.name} room={room} edits={edits} onChange={onChange} disabled={disabled}
+          onReorder={onReorder && !isChangesOnly ? (roomIds) => {
+            const ids = rooms.flatMap((x) => (x.name === room.name ? roomIds : x.rows.filter(isContractRow).map((row) => row.soItemId ?? '')));
+            onReorder(ids.filter(Boolean));
+          } : undefined} />
+      ))}
 
       {!disabled && (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-border bg-surface px-3 py-2">
@@ -93,7 +102,59 @@ export function VoRoomEditor({ sections, edits, onChange, disabled, contractErro
   );
 }
 
-function RoomCard({ room, edits, onChange, disabled }: { room: Room; edits: VoEdits; onChange: (e: VoEdits) => void; disabled: boolean }): ReactElement {
+/** A line already on the contract (not one this VO adds, not one another VO took away): the ones that can be dragged. */
+const isContractRow = (row: RoomRow): boolean => row.kind !== 'added' && row.kind !== 'gone' && !!row.line && !!row.soItemId;
+
+function RoomCard({ room, edits, onChange, disabled, onReorder }: {
+  room: Room; edits: VoEdits; onChange: (e: VoEdits) => void; disabled: boolean; onReorder?: (roomIds: string[]) => void;
+}): ReactElement {
+  const [draggedKey, setDraggedKey] = useState<string | null>(null);
+  const [overKey, setOverKey] = useState<string | null>(null);
+  const canDrag = !!onReorder && !disabled && room.rows.filter(isContractRow).length > 1;
+  const dropOn = (target: RoomRow, event: DragEvent<HTMLLIElement>): void => {
+    event.preventDefault();
+    const moved = room.rows.find((row) => row.key === draggedKey);
+    setDraggedKey(null); setOverKey(null);
+    if (!moved || moved.key === target.key || !onReorder) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const after = event.clientY > rect.top + rect.height / 2;
+    const rest = room.rows.filter((row) => isContractRow(row) && row.key !== moved.key);
+    const at = rest.findIndex((row) => row.key === target.key);
+    rest.splice(after ? at + 1 : at, 0, moved);
+    onReorder(rest.map((row) => row.soItemId ?? ''));
+  };
+  const dragFor = (r: RoomRow): RowDrag | undefined => (canDrag && isContractRow(r) ? {
+    handle: (
+      <button type="button" draggable aria-label={`Drag ${r.name} to reorder it`} title="Drag to move this line, or press the up or down arrow"
+        className="mt-0.5 hidden shrink-0 cursor-grab text-ink-muted hover:text-ink lg:inline-flex"
+        onDragStart={(event) => {
+          event.dataTransfer.effectAllowed = 'move';
+          event.dataTransfer.setData('text/plain', r.key);
+          const li = event.currentTarget.closest('li');
+          if (li) event.dataTransfer.setDragImage(li, 18, 18);
+          setDraggedKey(r.key);
+        }}
+        onDragEnd={() => { setDraggedKey(null); setOverKey(null); }}
+        onKeyDown={(event) => {
+          if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+          event.preventDefault();
+          const list = room.rows.filter(isContractRow);
+          const at = list.findIndex((row) => row.key === r.key);
+          const to = event.key === 'ArrowUp' ? at - 1 : at + 1;
+          if (at < 0 || to < 0 || to >= list.length) return;
+          const next = [...list];
+          [next[at], next[to]] = [next[to]!, next[at]!];
+          onReorder(next.map((row) => row.soItemId ?? ''));
+        }}>
+        <GripVertical size={15} aria-hidden="true" />
+      </button>
+    ),
+    li: {
+      onDragOver: (event) => { if (!draggedKey) return; event.preventDefault(); event.dataTransfer.dropEffect = 'move'; setOverKey(r.key); },
+      onDrop: (event) => dropOn(r, event),
+    },
+    className: cn(draggedKey === r.key && 'opacity-40', overKey === r.key && draggedKey !== r.key && 'outline outline-2 -outline-offset-2 outline-primary'),
+  } : undefined);
   return (
     <section className="overflow-hidden rounded-xl border border-border bg-surface" aria-label={room.name}>
       <div className="flex items-center gap-2 border-b border-border bg-surface-2 px-3 py-2">
@@ -104,7 +165,7 @@ function RoomCard({ room, edits, onChange, disabled }: { room: Room; edits: VoEd
         <span>SKU</span><span>Item</span><span>Qty</span><span className="text-right">Unit price</span><span className="text-right">Amount</span><span />
       </div>
       <ul>
-        {room.rows.map((r) => <RowView key={r.key} r={r} edits={edits} onChange={onChange} disabled={disabled} />)}
+        {room.rows.map((r) => <RowView key={r.key} r={r} edits={edits} onChange={onChange} disabled={disabled} drag={dragFor(r)} />)}
       </ul>
       {!disabled && (
         <div className="flex flex-wrap items-center gap-2 border-t border-border-subtle px-3 py-2">
@@ -116,7 +177,13 @@ function RoomCard({ room, edits, onChange, disabled }: { room: Room; edits: VoEd
   );
 }
 
-function RowView({ r, edits, onChange, disabled }: { r: RoomRow; edits: VoEdits; onChange: (e: VoEdits) => void; disabled: boolean }): ReactElement {
+interface RowDrag {
+  handle: ReactNode;
+  li: { onDragOver: (event: DragEvent<HTMLLIElement>) => void; onDrop: (event: DragEvent<HTMLLIElement>) => void };
+  className: string | false | undefined;
+}
+
+function RowView({ r, edits, onChange, disabled, drag }: { r: RoomRow; edits: VoEdits; onChange: (e: VoEdits) => void; disabled: boolean; drag?: RowDrag }): ReactElement {
   const [panel, setPanel] = useState<'options' | 'remark' | null>(null);
   const badge = BADGE[r.kind];
   if (r.kind === 'gone') {
@@ -149,8 +216,9 @@ function RowView({ r, edits, onChange, disabled }: { r: RoomRow; edits: VoEdits;
   /* Phone: name, SKU, then qty with the amount, then price with the action. Wide screens: the wrappers dissolve
      (lg:contents) and lg:order puts each cell in its grid column. */
   return (
-    <li className={cn('flex flex-col gap-2 border-b border-border-subtle px-3 py-2.5 last:border-b-0', GRID, ROW_TINT[r.kind])}>
+    <li className={cn('flex flex-col gap-2 border-b border-border-subtle px-3 py-2.5 last:border-b-0', GRID, ROW_TINT[r.kind], drag?.className)} {...drag?.li}>
       <div className="flex min-w-0 items-start gap-2 lg:order-2">
+        {drag?.handle}
         <div className={cn('flex-1', WRAP)}>
           {r.oldName && <span className="block text-[12px] text-ink-muted line-through">{r.oldName}</span>}
           <span className={cn('block text-[14px] font-medium text-ink lg:text-[13px]', isRemoved && 'text-err line-through')}>{r.name}</span>
@@ -178,6 +246,15 @@ function RowView({ r, edits, onChange, disabled }: { r: RoomRow; edits: VoEdits;
         <div className="flex items-center gap-2 lg:order-3">
           {isRemoved ? (
             <span className="text-[12.5px] font-semibold text-err">Removed ({r.qty})</span>
+          ) : r.sizable ? (
+            /* Sold by length or area: the qty is typed and may be a size like 20.5 (owner, 2 Dec 2026). */
+            <span className="flex items-center gap-1.5 tabular-nums">
+              <NumberInput sign="unsigned" decimal step={1} min={0} aria-label={`Quantity of ${r.name}`} disabled={disabled}
+                className="h-11 w-20 rounded-md border border-border bg-surface px-2 text-right text-[16px] lg:h-8 lg:text-[12.5px]"
+                value={r.qty === 0 ? null : r.qty} onValueChange={(n) => { if (n != null && n > 0) setQty(n); }} />
+              <span className="text-[11px] text-ink-muted">{String(line?.measureUom ?? line?.uom ?? '').toUpperCase()}</span>
+              {r.oldQty !== null && <span className="block text-[11px] text-ink-muted">was {r.oldQty}</span>}
+            </span>
           ) : r.measured ? (
             <span className="text-[12.5px] tabular-nums">{line ? qtyLabel({ qty: line.qty, measureMilli: line.measureMilli ?? null, measureUom: line.measureUom, uom: line.uom }) : r.qty}</span>
           ) : (
@@ -202,7 +279,7 @@ function RowView({ r, edits, onChange, disabled }: { r: RoomRow; edits: VoEdits;
         <label className="flex items-center gap-2 lg:order-4 lg:block">
           <span className="text-[12px] text-ink-secondary lg:sr-only">Unit price</span>
           <span className="block w-28 lg:w-full">
-            <MoneyInput value={r.unitPriceSen} onChange={(sen) => setPrice(sen ?? 0)} disabled={disabled || isRemoved || r.measured}
+            <MoneyInput value={r.unitPriceSen} onChange={(sen) => setPrice(sen ?? 0)} disabled={disabled || isRemoved || (r.measured && !r.sizable)}
               ariaLabel={`Unit price of ${r.name}`} className={FIELD} />
             {r.oldPriceSen !== null && <span className="mt-0.5 block text-right text-[11px] text-ink-muted line-through">{rm(r.oldPriceSen)}</span>}
           </span>

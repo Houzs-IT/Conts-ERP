@@ -17,8 +17,8 @@ import { describe, expect, test, vi } from 'vitest';
 const prepareAsync = vi.fn(async (_id: string) => ({}));
 const checkAsync = vi.fn(async (_id: string) => ({}));
 const approveAsync = vi.fn(async (_id: string) => ({}));
-vi.mock('../../vendor/scm/lib/payment-voucher-queries', () => ({
-  usePaymentVouchers: () => ({ data: { paymentVouchers: [
+const lastParams = vi.hoisted(() => ({ current: {} as { chip?: string; group?: string; due?: string; overdue?: string; soon?: string } }));
+const pvRows = vi.hoisted(() => [
     { id: 'raw', pv_number: 'PV-2609-001', payee_name: 'Raw Draft Co', status: 'DRAFT', voucher_date: '2026-09-01', total_sen: 10000, currency: 'MYR', exchange_rate: 1, submitted_at: null, checked_at: null, approved_at: null },
     { id: 'prep', pv_number: 'PV-2609-002', payee_name: 'Prepared Co', status: 'DRAFT', voucher_date: '2026-09-01', total_sen: 20000, currency: 'MYR', exchange_rate: 1, submitted_at: '2026-09-02T01:00:00Z', checked_at: null, approved_at: null },
     { id: 'chk', pv_number: 'PV-2609-003', payee_name: 'Checked Co', status: 'DRAFT', voucher_date: '2026-09-01', total_sen: 30000, currency: 'MYR', exchange_rate: 1, submitted_at: '2026-09-02T01:00:00Z', checked_at: '2026-09-02T02:00:00Z', approved_at: null },
@@ -26,7 +26,15 @@ vi.mock('../../vendor/scm/lib/payment-voucher-queries', () => ({
     { id: 'adv', pv_number: 'PV-2609-005', payee_name: 'Prepaid Co', status: 'POSTED', voucher_date: '2026-09-01', total_sen: 300000, currency: 'MYR', exchange_rate: 1, submitted_at: '2026-09-02T01:00:00Z', checked_at: '2026-09-02T02:00:00Z', approved_at: '2026-09-02T03:00:00Z', advance_remaining_sen: 214374 },
     /* Prepared like 'prep' but dated two months EARLIER — the batch-order case (docs/bugs/0653). */
     { id: 'prep-early', pv_number: '2990-Draft-2607-009', payee_name: 'Earlier Prepared Co', status: 'DRAFT', voucher_date: '2026-07-05', total_sen: 5000, currency: 'MYR', exchange_rate: 1, submitted_at: '2026-09-02T01:00:00Z', checked_at: null, approved_at: null },
-  ] }, isLoading: false, error: null }),
+  ]);
+vi.mock('../../vendor/scm/lib/payment-voucher-queries', () => ({
+  usePaymentVouchersPaged: (params: { chip?: string; group?: string; due?: string; overdue?: string; soon?: string }) => {
+    lastParams.current = params;
+    const paymentVouchers = params.chip === 'ADVANCE' ? pvRows.filter((row) => Number(row.advance_remaining_sen ?? 0) > 0) : pvRows;
+    return { data: { paymentVouchers, total: paymentVouchers.length, page: 0, pageSize: 50, groupCounts: { payments: 6, utilities: 41 } }, isLoading: false, isFetching: false, isPlaceholderData: false, error: null };
+  },
+  usePaymentVouchersDueOn: () => ({ data: { on: '2026-12-11', count: 3, overdue: 7, soon: 12, soonDays: 3 }, isLoading: false }),
+  fetchPaymentVouchersForExport: vi.fn(async () => pvRows),
   useCancelPaymentVoucher: () => ({ mutate: vi.fn(), isPending: false }),
   useSubmitPaymentVoucher: () => ({ mutateAsync: prepareAsync, isPending: false }),
   useCheckPaymentVoucher: () => ({ mutateAsync: checkAsync, isPending: false }),
@@ -45,6 +53,22 @@ vi.mock('../../vendor/scm/components/NotifyDialog', () => ({ useNotify: () => no
 import { PaymentVouchers } from './PaymentVouchers';
 
 const draw = () => render(<MemoryRouter><PaymentVouchers /></MemoryRouter>);
+
+describe('ticked total at the bottom (finance, 9 Dec 2026)', () => {
+  test('shows how many are ticked and their total, and goes when nothing is', () => {
+    draw();
+    expect(screen.queryByTestId('pv-ticked-total')).toBeNull();
+    const boxes = screen.getAllByLabelText('Select row') as HTMLInputElement[];
+    fireEvent.click(boxes[0]!); // RM 100.00
+    expect(screen.getByTestId('pv-ticked-total').textContent).toMatch(/1 item ticked.*100.00/);
+    fireEvent.click(boxes[2]!); // RM 300.00
+    fireEvent.click(boxes[3]!); // RM 400.00
+    expect(screen.getByTestId('pv-ticked-total').textContent).toMatch(/3 items ticked.*800.00/);
+    expect(screen.getByTestId('pv-ticked-total').textContent).not.toMatch(/MYR equiv/);
+    fireEvent.click(screen.getByText('Clear'));
+    expect(screen.queryByTestId('pv-ticked-total')).toBeNull();
+  });
+});
 
 describe('批量 tick yes', () => {
   test('EVERY row ticks — a POSTED voucher joins the batch print, and only Print applies to it', () => {
@@ -155,5 +179,44 @@ describe('the third New (§14)', () => {
     expect(screen.getByText('New Customer Refund')).toBeTruthy();
     expect(screen.getByText('New AP Payment')).toBeTruthy();
     expect(screen.getByText('New Payment Voucher')).toBeTruthy();
+  });
+});
+
+describe('Payments, Utility bills and Due today (finance, 11 Dec 2026)', () => {
+  test('two tabs with their counts; Utility bills asks the list for utilities', () => {
+    draw();
+    expect(lastParams.current.group).toBe('payments');
+    fireEvent.click(screen.getByRole('button', { name: /Utility bills/ }));
+    expect(lastParams.current.group).toBe('utilities');
+    expect(screen.getByRole('button', { name: /Utility bills/ }).textContent).toContain('41');
+  });
+  test('Due today shows the count; a click lists them and Show all vouchers goes back', () => {
+    draw();
+    const card = screen.getByTestId('pv-due-today');
+    expect(card.textContent).toContain('3');
+    fireEvent.click(card);
+    expect(lastParams.current.due).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(screen.getByTestId('pv-due-banner')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Utility bills/ })).toBeNull();
+    fireEvent.click(screen.getByText('Show all vouchers'));
+    expect(lastParams.current.due).toBeUndefined();
+  });
+  test('Overdue shows its count; a click lists the overdue ones', () => {
+    draw();
+    const card = screen.getByTestId('pv-overdue');
+    expect(card.textContent).toContain('7');
+    fireEvent.click(card);
+    expect(lastParams.current.overdue).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(lastParams.current.due).toBeUndefined();
+    expect(screen.getByTestId('pv-due-banner').textContent).toContain('overdue');
+  });
+  test('Due soon shows its count for the next 3 days; a click lists them', () => {
+    draw();
+    const card = screen.getByTestId('pv-due-soon');
+    expect(card.textContent).toContain('Due in next 3 days');
+    expect(card.textContent).toContain('12');
+    fireEvent.click(card);
+    expect(lastParams.current.soon).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(screen.getByTestId('pv-due-banner').textContent).toContain('next 3 days');
   });
 });

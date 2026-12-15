@@ -23,6 +23,7 @@ export interface BetaSheet {
   url?: string | null;
   /** When the sheet was removed from the set; null or absent while it is in it. */
   removedAt?: string | null;
+  startsSet?: boolean;
 }
 
 /** One sheet of a set as of a version: the file shown now, and every file it had up to that version (newest first). */
@@ -62,7 +63,7 @@ export function sheetSetAt(files: readonly DesignFile[], sheets: readonly BetaSh
       else { set = new Map([[k, one]]); fromOneFile = true; }
       continue;
     }
-    if (fromOneFile) { set = new Map(); fromOneFile = false; }
+    if (fromOneFile || own.some((sheet) => sheet.startsSet)) { set = new Map(); fromOneFile = false; }
     for (const s of own) {
       // A removed sheet's version still counts as a sheet version above; only the sheet itself is left out.
       if (s.removedAt) continue;
@@ -145,7 +146,7 @@ export interface UploadedSheet { key: string; fileName: string; contentType: str
 
 const B = "/api/beta";
 export const sheetsApi = {
-  list: (projectId: number): Promise<{ ready: boolean; canRemove?: boolean; canLink?: boolean; sheets: BetaSheet[] }> => api.get(`${B}/projects/${projectId}/design-sheets`),
+  list: (projectId: number): Promise<{ ready: boolean; canRemove?: boolean; canLink?: boolean; canStartSet?: boolean; sheets: BetaSheet[] }> => api.get(`${B}/projects/${projectId}/design-sheets`),
   remove: (projectId: number, name: string, kind: SheetKind = "2d"): Promise<{ ok: true; name: string }> =>
     api.post(`${B}/projects/${projectId}/design-sheets/remove`, { name, kind }),
   restore: (projectId: number, name: string, kind: SheetKind = "2d"): Promise<{ ok: true; name: string }> =>
@@ -154,7 +155,7 @@ export const sheetsApi = {
     api.post(`${B}/projects/${projectId}/design-sheets/rename`, { name, newName, kind }),
   uploadFile: (projectId: number, file: File): Promise<UploadedSheet> =>
     api.postBinary<UploadedSheet>(`${B}/projects/${projectId}/sheet-files?fileName=${encodeURIComponent(file.name)}`, file, file.type || "application/octet-stream"),
-  saveVersion: (projectId: number, b: { submittedOn: string; personIds: number[]; note: string | null; sheets: Array<UploadedSheet & { name: string }> }): Promise<{ id: number; version: number }> =>
+  saveVersion: (projectId: number, b: { submittedOn: string; personIds: number[]; note: string | null; sheets: Array<UploadedSheet & { name: string }>; startsSet: boolean }): Promise<{ id: number; version: number }> =>
     api.post(`${B}/projects/${projectId}/design-2d-sets`, b),
   saveLinks: (projectId: number, b: { submittedOn: string; personIds: number[]; nextPersonId: number | null; note: string | null; links: Array<{ name: string; url: string }> }): Promise<{ id: number; version: number }> =>
     api.post(`${B}/projects/${projectId}/design-3d-links`, b),

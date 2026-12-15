@@ -1,12 +1,14 @@
 /* Calendar > Calendar: the mockup's renderCal. A month grid with deadline and event chips, the legend, "+ Add work"
    and the side list ("Coming up", or the picked day). */
 
-import type { CSSProperties, ReactElement } from "react";
+import type { CSSProperties, ReactElement, ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { BETA, BETA_CHIP, GLASS, PILL_GLASS, PILL_MAIN, TONES } from "./renovationBetaTheme";
 import {
   dayKey, dueOn, ds, eventsOn, groupOf, initials, listFor, monthCells, MONTHS, typeLabel, whoName,
   type BoardModel, type CalEvent, type DueItem, type Viewing,
 } from "./renovationBetaBoard";
+import { rememberLastProject } from "./renovationBetaBoardApi";
 import { Badge, BTN, INK_SOFT, MUTED, useIsPhone } from "./BetaCalParts";
 
 const CLAMP: CSSProperties = { overflow: "hidden", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", lineHeight: 1.25, wordBreak: "break-word" };
@@ -26,14 +28,23 @@ interface Props {
   onEditEvent: (e: CalEvent) => void;
 }
 
+function ChipFrame({ projectId, style, title, children }: { projectId: number | null; style: CSSProperties; title?: string; children: ReactNode }): ReactElement {
+  if (projectId == null) return <div title={title} style={style}>{children}</div>;
+  return (
+    <Link to={`/renovation/projects/${projectId}`} title={title} onClick={() => rememberLastProject(projectId)} style={{ ...style, textDecoration: "none", pointerEvents: "auto", position: "relative" }}>
+      {children}
+    </Link>
+  );
+}
+
 const projectTitle = (m: BoardModel, id: number | null): string => (id == null ? "" : m.byId.get(id)?.title ?? "");
 
 function DeadlineChip({ x, who }: { x: DueItem; who: Viewing }): ReactElement {
   return (
-    <div style={{ ...CHIP, borderLeft: `3px solid ${TONES.red.dot}`, background: TONES.red.strong, color: TONES.red.ink, fontWeight: 700 }}>
+    <ChipFrame projectId={x.p.id} style={{ ...CHIP, borderLeft: `3px solid ${TONES.red.dot}`, background: TONES.red.strong, color: TONES.red.ink, fontWeight: 700 }}>
       {who === "All" && x.by && <Badge name={x.by.name} />}
       <span style={CLAMP}>{x.k === "h" ? "Handover" : `${x.k}D${x.n ? ` A${x.n}` : ""} due`} · {x.p.title}</span>
-    </div>
+    </ChipFrame>
   );
 }
 
@@ -43,10 +54,10 @@ function EventChip({ e, who, project }: { e: CalEvent; who: Viewing; project: st
   const [ink, bg] = e.done ? BETA_CHIP.meet : BETA_CHIP[groupOf(e.type)];
   const text = `${e.t ? `${e.t} ` : ""}${e.note || typeLabel(e.type)}${project ? ` · ${project}` : ""}`;
   return (
-    <div title={whoName(e) ? `${text} · ${whoName(e)}` : text} style={{ ...CHIP, borderLeft: `3px solid ${ink}`, background: bg, color: ink, fontWeight: 600 }}>
+    <ChipFrame projectId={e.projectId} title={whoName(e) ? `${text} · ${whoName(e)}` : text} style={{ ...CHIP, borderLeft: `3px solid ${ink}`, background: bg, color: ink, fontWeight: 600 }}>
       {who === "All" && whoName(e) && <Badge name={whoName(e) ?? ""} />}
       <span style={{ ...CLAMP, textDecoration: e.done ? "line-through" : undefined }}>{text}</span>
-    </div>
+    </ChipFrame>
   );
 }
 
@@ -78,7 +89,7 @@ export function BetaCalMonth({ m, who, view, selDay, onPrev, onNext, onToday, on
             ))}
             {who === "All" && first && (
               <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                <span aria-hidden="true" style={{ minWidth: 22, height: 17, padding: "0 3px", borderRadius: 4, background: BETA.avatar, color: "#FFFFFF", fontSize: 10, fontWeight: 700, display: "inline-flex", alignItems: "center", justifyContent: "center" }}>{initials(first.name)}</span>
+                <span aria-hidden="true" style={{ minWidth: 22, height: 17, padding: "0 3px", borderRadius: 4, background: BETA.avatar, color: BETA.onFill, fontSize: 10, fontWeight: 700, display: "inline-flex", alignItems: "center", justifyContent: "center" }}>{initials(first.name)}</span>
                 Who does it
               </span>
             )}
@@ -102,31 +113,29 @@ export function BetaCalMonth({ m, who, view, selDay, onPrev, onNext, onToday, on
               const isToday = day === m.today;
               const isSel = day === selDay;
               return (
-                <button
+                <div
                   key={day}
-                  type="button"
-                  aria-label={`${d} ${monthName}${dots.length ? `, ${dots.length} planned` : ""}`}
-                  aria-pressed={isSel}
-                  onClick={() => onPick(day)}
                   style={{
-                    minHeight: cellH, textAlign: "left", display: "flex", flexDirection: "column", alignItems: phone ? "center" : undefined, gap: 3, padding: phone ? "4px 2px" : 6, border: 0, borderTop: `1px solid ${BETA.lineSoft}`,
-                    background: isSel ? BETA.pick : BETA.row, boxShadow: isSel ? `inset 0 0 0 2px ${BETA.selInk}` : undefined, font: "inherit", cursor: "pointer", minWidth: 0, color: BETA.ink,
+                    position: "relative", minHeight: cellH, display: "flex", flexDirection: "column", alignItems: phone ? "center" : undefined, gap: 3, padding: phone ? "4px 2px" : 6, borderTop: `1px solid ${BETA.lineSoft}`,
+                    background: isSel ? BETA.pick : BETA.row, boxShadow: isSel ? `inset 0 0 0 2px ${BETA.selInk}` : undefined, minWidth: 0, color: BETA.ink, textAlign: "left",
                   }}
                 >
-                  <span style={{ alignSelf: phone ? "center" : "flex-start", minWidth: 24, height: 24, borderRadius: 12, display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: isToday ? 700 : 500, background: isToday ? BETA.accentFill : "transparent", color: isToday ? "#FFFFFF" : BETA.ink }}>{d}</span>
+                  <button type="button" aria-label={`${d} ${monthName}${dots.length ? `, ${dots.length} planned` : ""}`} aria-pressed={isSel} onClick={() => onPick(day)}
+                    style={{ position: "absolute", inset: 0, width: "100%", border: 0, background: "transparent", cursor: "pointer", padding: 0 }} />
+                  <span style={{ position: "relative", pointerEvents: "none", alignSelf: phone ? "center" : "flex-start", minWidth: 24, height: 24, borderRadius: 12, display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: isToday ? 700 : 500, background: isToday ? BETA.accentFill : "transparent", color: isToday ? BETA.onFill : BETA.ink }}>{d}</span>
                   {phone ? (
                     dots.length > 0 && (
-                      <span aria-hidden="true" style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 3 }}>
+                      <span aria-hidden="true" style={{ position: "relative", pointerEvents: "none", display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 3 }}>
                         {dots.slice(0, 4).map((c, k) => <span key={k} style={{ width: 6, height: 6, borderRadius: 3, background: c }} />)}
                       </span>
                     )
                   ) : (
                     <>
                       {chips.slice(0, 3)}
-                      {chips.length > 3 && <span style={{ fontSize: 11, color: MUTED }}>+{chips.length - 3} more</span>}
+                      {chips.length > 3 && <span style={{ position: "relative", pointerEvents: "none", fontSize: 11, color: MUTED }}>+{chips.length - 3} more</span>}
                     </>
                   )}
-                </button>
+                </div>
               );
             })}
           </div>
@@ -143,7 +152,7 @@ export function BetaCalMonth({ m, who, view, selDay, onPrev, onNext, onToday, on
                 <span aria-hidden="true" style={{ flex: "none", width: 10, height: 10, borderRadius: 3, background: TONES.red.dot }} />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontWeight: 600 }}>{x.what}</div>
-                  <div style={{ fontSize: 12, color: MUTED }}>{who === "All" && x.by && <><b style={{ color: BETA.ink }}>{x.by.name}</b> · </>}{x.p.name}</div>
+                  <div style={{ fontSize: 12, color: MUTED }}>{who === "All" && x.by && <><b style={{ color: BETA.ink }}>{x.by.name}</b> · </>}<Link to={`/renovation/projects/${x.p.id}`} onClick={() => rememberLastProject(x.p.id)} style={{ color: "inherit" }}>{x.p.name}</Link></div>
                 </div>
               </li>
             ))}

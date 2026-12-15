@@ -19,7 +19,7 @@
    3,700-line screens whose save paths are unreachable without mounting the
    whole form, and what matters is precisely WHICH predicate feeds which
    filter — exactly what the text shows and what a mocked render would paper
-   over. Same idiom as payment-proof-contract.test.ts. */
+   over. */
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';

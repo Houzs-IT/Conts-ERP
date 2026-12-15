@@ -19,6 +19,9 @@ import { skuCategoryResolver } from './sku-category';
 import { stampPoLineNos } from './po-line-order';
 
 /** One picked SO line, as `convertSosToPosCore` carries it through grouping. */
+import { measureLabel, measuredSen } from './so-line-measure';
+import { parseMeasureMilli } from '../shared/renovation-money';
+
 export interface PoConvertLine {
   itemCode: string;
   itemName: string;
@@ -32,6 +35,10 @@ export interface PoConvertLine {
   soItemId: string | null;
   photoUrls: string[];
   remark: string | null;
+  /* Mig 0419 — the source SO line's size (20.5 FT), when it is measured. unitPriceSen stays the supplier's cost PER
+     measured unit; the row below costs the piece as measure x that, and names the size for the supplier. */
+  measure?: string | number | null;
+  measureUom?: string | null;
 }
 
 /**
@@ -51,6 +58,11 @@ export function poConvertLineRow(
   fromMrp: boolean,
   resolvedItemGroup: string | null,
 ): Record<string, unknown> {
+  const milli = l.measure != null && l.measure !== '' ? parseMeasureMilli(String(Number(l.measure))) : null;
+  const measured = milli !== null && Number.isFinite(milli) && milli > 0;
+  const unitPriceSen = measured ? measuredSen(milli, l.unitPriceSen) : l.unitPriceSen;
+  const sizeText = measured ? measureLabel(l.measure, l.measureUom) : null;
+  const variantText = buildVariantSummary(String(resolvedItemGroup ?? ''), l.variants ?? null) || null;
   return {
     purchase_order_id: purchaseOrderId,
     material_kind: 'mfg_product',
@@ -58,8 +70,8 @@ export function poConvertLineRow(
     material_name: l.itemName,
     supplier_sku: l.supplierSku,
     qty: l.qty,
-    unit_price_sen: l.unitPriceSen,
-    line_total_sen: l.qty * l.unitPriceSen,
+    unit_price_sen: unitPriceSen,
+    line_total_sen: l.qty * unitPriceSen,
     /* Commander 2026-05-28 — per-line delivery date = the source SO LINE's
        date; per-line warehouse = the SO's sales_location warehouse. Both may be
        null when the SO didn't carry them — that's allowed. */
@@ -84,7 +96,7 @@ export function poConvertLineRow(
        already falls back to the line's own group when the SKU is not catalogued. */
     item_group: resolvedItemGroup,
     variants: l.variants,
-    description2: buildVariantSummary(String(resolvedItemGroup ?? ''), l.variants ?? null) || null,
+    description2: [sizeText, variantText].filter(Boolean).join(' · ') || null,
     // Release-on-delete link (migration 0098) — every from-SO line carries its
     // source SO line so recomputeSoPicked can release it on delete/cancel.
     so_item_id: l.soItemId,

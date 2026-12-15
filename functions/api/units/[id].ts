@@ -4,6 +4,7 @@ import { requireSession, hasColumn } from '../../_lib/auth';
 import { invalidUnit, invalidLayoutType, ownerFieldIn, saveExpenses, saveCleaningPrice, saveContract, auditUnit, type UnitInput } from '../../_lib/properties';
 import { invalidBedSizes } from '../../_lib/bedSizes';
 import { purposeReady, saveBays, PURPOSE_LABEL, type Purpose } from '../../_lib/unitPurpose';
+import { hasPassKeyFee } from '../../_lib/passKeyJobs';
 
 /** PATCH /api/units/:id — the Units screen's Save. Sends the whole unit; only what is present is changed.
  *  The owner is picked by ownerId; their name, ID number and bank details are edited on the owner's page only, so a
@@ -24,6 +25,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   if (!cur) return fail('NOT_FOUND', 'That unit no longer exists.', 404);
   const bad = invalidUnit(b, cur.split_kind) ?? await invalidLayoutType(env, b, cur.layout_type) ?? await invalidBedSizes(env, b.beds, id);
   if (bad) return fail('VALIDATION', bad.message, 422, { [bad.field]: bad.message });
+  if (b.passKeyFee !== undefined && !(await hasPassKeyFee(env))) return fail('NOT_CONFIGURED', 'The pass key fee needs a database update (migration 0441) that is not applied yet.', 501, { passKeyFee: 'Not available yet.' });
 
   const target = typeof b.buildingId === 'string' && b.buildingId && b.buildingId !== cur.property_id ? b.buildingId : null;
   if (target) {
@@ -90,6 +92,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   if (ready && b.parkingBays !== undefined) await saveBays(env, id, b.parkingBays);
   if (b.cleaningPrice !== undefined) await saveCleaningPrice(env, id, b.cleaningPrice ?? 0);
   if (b.deepCleaningPrice !== undefined) await saveCleaningPrice(env, id, b.deepCleaningPrice ?? 0, 'cleaning_deep');
+  if (b.passKeyFee !== undefined) await run(env, 'UPDATE units SET pass_key_fee = ?, updated_at = ? WHERE id = ?', b.passKeyFee ? b.passKeyFee : null, now, id);
 
   if (b.expenses) await saveExpenses(env, id, b.expenses);
   if (b.contract) await saveContract(env, id, cur.owner_id, b.contract);
@@ -106,7 +109,7 @@ async function snapshot(env: Env, id: string): Promise<Record<string, unknown>> 
            u.package, u.term, u.split_kind AS split, u.split_value AS "splitValue", u.guarantee_period AS "guaranteePeriod", u.bedrooms, u.bathrooms, u.size_sqft AS "sizeSqft", u.layout_type AS "layoutType",
            ${(await purposeReady(env)) ? `u.purpose, u.used_by AS "usedBy", u.beds::text AS beds, (SELECT string_agg(b.lot_number || COALESCE(' (' || b.level || ')', ''), ', ' ORDER BY b.sort_order) FROM unit_parking_bays b WHERE b.unit_id = u.id) AS "parkingBays",` : ''}
            o.display_name AS owner, (SELECT e.amount FROM unit_expenses e WHERE e.unit_id = u.id AND e.category = 'cleaning' ORDER BY e.sort_order LIMIT 1) AS "cleaningPrice",
-           (SELECT e.amount FROM unit_expenses e WHERE e.unit_id = u.id AND e.category = 'cleaning_deep' ORDER BY e.sort_order LIMIT 1) AS "deepCleaningPrice", c.management_fee_pct AS "managementFeePct", c.starts_on AS "contractStartsOn", c.renews_on AS "contractRenewsOn",
+           (SELECT e.amount FROM unit_expenses e WHERE e.unit_id = u.id AND e.category = 'cleaning_deep' ORDER BY e.sort_order LIMIT 1) AS "deepCleaningPrice",${(await hasPassKeyFee(env)) ? ' u.pass_key_fee AS "passKeyFee",' : ''} c.management_fee_pct AS "managementFeePct", c.starts_on AS "contractStartsOn", c.renews_on AS "contractRenewsOn",
            (SELECT string_agg(e.category || ' RM ' || to_char(e.amount / 100.0, 'FM999,990.00'), ', ' ORDER BY e.sort_order) FROM unit_expenses e WHERE e.unit_id = u.id) AS "monthlyCosts"
     FROM units u LEFT JOIN properties p ON p.id = u.property_id LEFT JOIN owners o ON o.id = u.owner_id LEFT JOIN owner_contracts c ON c.id = u.contract_id
     WHERE u.id = ?`, id);

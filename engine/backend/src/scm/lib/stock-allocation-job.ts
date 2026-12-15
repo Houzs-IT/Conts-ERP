@@ -50,8 +50,7 @@
    the only inline sweep left is the manual "Re-allocate stock" endpoint. The
    counts above are Houzs's history.
 
-   The exact inventory is pinned by tests/stockAllocationDurabilityScope.test.ts,
-   which fails if any count moves. Converting the rest requires first moving
+   Converting the rest requires first moving
    each route onto the PG command transaction: enqueuing from a route that has
    no transaction to join produces a queue row that can commit without its
    source write, which is worse than the honest inline call.

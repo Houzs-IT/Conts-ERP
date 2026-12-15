@@ -2,7 +2,9 @@
 // (accounting phase 2B; brief §3.5 layer 3). Every rule lives on the server;
 // these are transport only, so the page cannot drift from what actually posts.
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { BankFollows } from './bank-follows';
+import { useCallback } from 'react';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
 import { writeFailedAs } from '../../vendor/scm/lib/mutation-error';
 import { retryUnlessClientError } from '../../lib/retryPolicy';
@@ -33,6 +35,9 @@ export type AcquirerSetup = {
   bankReady?: boolean;
   /** Carries a unique reference — the only thing that may auto-match. */
   autoMatchable: boolean;
+  /** The other names the sales team keys this merchant as on a payment
+      (owner 2026-10-21: Pinelabs = AEON, Public = PBB). */
+  so_names?: string[];
 };
 
 /** A money account of the ACTIVE company — where a payout can land. */
@@ -55,6 +60,10 @@ export type SettlementCandidate = {
   /** On a "Find the sale" result: the payment's own amount is the line's exact
       gross — the system's guess, ranked first, never the only choice. */
   possible?: boolean;
+  /** The order's salesperson and the payment's account sheet (the redesign's
+      Sales and Account sheet columns) — on a report's candidates. */
+  salesperson?: string | null;
+  accountSheet?: string | null;
 };
 
 export type SettlementLink = {
@@ -68,6 +77,9 @@ export type SettlementLink = {
   paid_on?: string | null;
   customer_name?: string | null;
   approval_code?: string | null;
+  /** The order's salesperson and the payment's account sheet (the redesign). */
+  salesperson?: string | null;
+  account_sheet?: string | null;
 };
 
 export type RefreshedLink = { settlementRowId: number; paymentSource: string; paymentId: string; docNo: string | null; fromSen: number; toSen: number };
@@ -86,6 +98,9 @@ export type SettlementRow = {
   posted_je_no: string | null;
   notes: string | null;
   linked: SettlementLink[];
+  /** Lines confirmed TOGETHER against their payments (option B): the group's
+      lines and their total. `linked` then holds the group's payments. */
+  matched_with?: { leadRowId: number; lines: Array<{ rowId: number; lineNo: number; grossSen: number }>; grossSen: number } | null;
   candidates: SettlementCandidate[];
   /** Sets of payments that add up to the line — two orders on one swipe, or
       three. The screen flattens them into "these are worth a look". */
@@ -94,6 +109,10 @@ export type SettlementRow = {
       Empty unless there is exactly ONE way to make this line amount. */
   suggested?: SettlementCandidate[];
   clue: string | null;
+  /** 'QR' for a DuitNow QR line (owner 2026-11-09: 0000PP 是 qr direct 去 bank
+      的，不算卡机的): its sale is keyed Online and already in the bank, so it is
+      linked, never posted. Null or absent: a card line. */
+  channel?: 'QR' | null;
 };
 
 /** One credit of a payout, as the BANK shows it. */
@@ -144,6 +163,10 @@ export type SettlementBatch = {
   /** Only on the batch DETAIL: which bank account this payout will be booked
       to for THIS company, and whether that was configured or fallen back to. */
   receiving_bank?: { code: string; name: string | null; configured: boolean };
+  /** The DuitNow QR lines the report carries and their money — in the bank by
+      their sales, so no part of gross / fee / net above (owner 2026-11-09). */
+  qr_count?: number;
+  qr_gross_sen?: number;
   status: string;
   uploaded_by: string | null;
   created_at: string;
@@ -167,6 +190,8 @@ export const useSaveAcquirerSetup = () => {
       feeMethod?: string | null;
       dateToleranceDays?: number;
       columnMap?: Record<string, string> | null;
+      /** The other names this merchant is keyed as on a payment. */
+      soNames?: string[];
       bankAccountCode?: string | null;
       transitAccountCode?: string;
       feeAccountCode?: string;
@@ -197,6 +222,9 @@ export type MaintenanceMerchant = {
   fee_method: string | null;
   date_tolerance_days: number;
   column_map: Record<string, string> | null;
+  /** The other names the sales team keys this merchant as on a payment —
+      shared by every company, like the report layout. */
+  so_names?: string[];
   ready: boolean;
   autoMatchable: boolean;
   /* Keyed by company id, and only for the companies the server answered for —
@@ -265,6 +293,35 @@ export const useSaveMaintenanceBank = () => {
   });
 };
 
+/** What matching a merchant's open lines again changed, for one company. */
+export type RematchResult = {
+  ok: true;
+  acquirerCode: string;
+  reports: number;
+  lines: number;
+  /** Open lines matched by reference now — what "Confirm all" posts. */
+  matched: number;
+  newlyMatched: number;
+  released: number;
+  failed: Array<{ rowId: number; reason: string }>;
+};
+
+/** Decide one merchant's OPEN report lines again for one company — run after
+    the merchant's matching rule changes (owner 2026-10-21: 已经上传的报告也
+    重新对一次). Nothing posts; the counts and the button move. */
+export const useRematch = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { companyId: number; acquirerCode: string }) =>
+      authedFetch<RematchResult>('/accounting/settlement/rematch', { method: 'POST', body: JSON.stringify(body) }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['settlement-batches'] });
+      void qc.invalidateQueries({ queryKey: ['settlement-batch'] });
+      void qc.invalidateQueries({ queryKey: ['settlement-watchlist'] });
+    },
+  });
+};
+
 export const useSettlementBatches = () => useQuery({
   queryKey: ['settlement-batches'],
   queryFn: () => authedFetch<{ batches: SettlementBatch[] }>(`/accounting/settlement/batches`),
@@ -273,9 +330,17 @@ export const useSettlementBatches = () => useQuery({
   retryDelay: 800,
 });
 
-export const useSettlementBatch = (batchId: number | null) => useQuery({
+/* HOW LONG A READ REPORT STAYS FRESH. It was 0, and the work list mounts one
+   detail per report: every return from a report to the list re-read every
+   report on it (one heavy request each), which is how two people made ~1,300
+   detail requests a day. A posting still refreshes the report it touched at
+   once (invalidateAfterPosting), and the report a person OPENS is always read
+   fresh (useSettlementBatch) — the "opening it refreshes it" of docs/bugs/0833.
+   What may be up to this old is another report's row on a list. */
+export const BATCH_DETAIL_STALE_MS = 5 * 60_000;
+
+const settlementBatchQuery = (batchId: number | null) => ({
   queryKey: ['settlement-batch', batchId],
-  enabled: batchId != null,
   queryFn: () => authedFetch<{
     batch: SettlementBatch;
     acquirer: { code: string; hasUniqueRef: boolean | null; dateToleranceDays: number };
@@ -284,10 +349,47 @@ export const useSettlementBatch = (batchId: number | null) => useQuery({
     /** Unconfirmed links re-read their payment as the report opens (docs/bugs/0833): what moved. */
     refreshedLinks?: RefreshedLink[];
   }>(`/accounting/settlement/batches/${batchId}`),
-  staleTime: 0,
+  staleTime: BATCH_DETAIL_STALE_MS,
   retry: retryUnlessClientError,
   retryDelay: 800,
 });
+
+/** The report a person has OPENED: read fresh every time it is opened. */
+export const useSettlementBatch = (batchId: number | null) => useQuery({
+  ...settlementBatchQuery(batchId),
+  enabled: batchId != null,
+  refetchOnMount: 'always' as const,
+});
+
+/** One report's lines as a ROW of a list: the cached read while it is fresh, so
+    coming back to the list does not re-read every report on it. */
+export const useSettlementBatchRow = (batchId: number) => useQuery(settlementBatchQuery(batchId));
+
+/** Several reports' lines on one screen (Payments not matched yet's merchant report
+    lines): each report read exactly as Merchant Recon reads it, so the two say the
+    same thing about a line. */
+type BatchDetail = Awaited<ReturnType<ReturnType<typeof settlementBatchQuery>['queryFn']>>;
+/* One stable function: React Query re-runs a combine only when its results or
+   the function change, so the screen's rows keep their identity between renders. */
+const combineDetails = (results: ReadonlyArray<{ data?: BatchDetail; isLoading: boolean; isError: boolean }>) => ({
+  details: results.map((r) => r.data),
+  loading: results.some((r) => r.isLoading),
+  failed: results.some((r) => r.isError),
+});
+export const useSettlementBatchDetails = (batchIds: readonly number[]) => useQueries({
+  queries: batchIds.map((id) => settlementBatchQuery(id)),
+  combine: combineDetails,
+});
+
+/** Several reports' lines at once, for an export: as the list already read them, so the
+    file says what the screen says; one not read yet is read now. */
+export const useReadSettlementBatches = () => {
+  const qc = useQueryClient();
+  return useCallback(
+    (ids: readonly number[]) => Promise.all(ids.map((id) => qc.ensureQueryData(settlementBatchQuery(id)))),
+    [qc],
+  );
+};
 
 export type UploadResult = {
   batchId: number;
@@ -302,6 +404,8 @@ export type UploadResult = {
   statedNetSen: number | null;
   adjustmentSen: number;
   grossSen: number; feeSen: number; netSen: number;
+  /** The file's DuitNow QR lines — matched to Online sales, not owed through the clearing account. */
+  qrLines?: number; qrSen?: number;
   periodFrom: string; periodTo: string;
   buckets: Record<string, number>;
 };
@@ -322,8 +426,13 @@ export const useUploadStatement = () => {
   });
 };
 
-const invalidateAfterPosting = (qc: ReturnType<typeof useQueryClient>) => {
-  void qc.invalidateQueries({ queryKey: ['settlement-batch'] });
+/** `postedTo`: the reports the write posted to by id, on screen or not. */
+const invalidateAfterPosting = (qc: ReturnType<typeof useQueryClient>, postedTo: readonly number[]) => {
+  /* The reports ON SCREEN, and the ones posted to. Any other report is left as
+     read: re-read when it is opened, or once its read is older than
+     BATCH_DETAIL_STALE_MS, instead of all of them on the next visit to a list. */
+  void qc.invalidateQueries({ queryKey: ['settlement-batch'], type: 'active' });
+  for (const id of postedTo) void qc.invalidateQueries({ queryKey: ['settlement-batch', id] });
   /* The LIST too, not just the open report. Its rows carry the counts every
      screen reads — how many are ready to confirm, how many are still open —
      and leaving them stale is what left "Confirm all 4 matched" on screen
@@ -333,6 +442,13 @@ const invalidateAfterPosting = (qc: ReturnType<typeof useQueryClient>) => {
   void qc.invalidateQueries({ queryKey: ['account-balances'] });
   void qc.invalidateQueries({ queryKey: ['control-check'] });
   void qc.invalidateQueries({ queryKey: ['daily-bank'] });
+  /* Finance's To do counts these lines; it moves with them. */
+  void qc.invalidateQueries({ queryKey: ['finance-todo'] });
+  /* A confirm can match the bank's credit for the report by itself. */
+  void qc.invalidateQueries({ queryKey: ['bank-statement'] });
+  void qc.invalidateQueries({ queryKey: ['bank-statements'] });
+  void qc.invalidateQueries({ queryKey: ['bank-month'] });
+  void qc.invalidateQueries({ queryKey: ['bank-months'] });
 };
 
 export const useConfirmSettlementRow = () => {
@@ -342,10 +458,41 @@ export const useConfirmSettlementRow = () => {
       rowId: number;
       matchReason: 'ref' | 'amount+date' | 'manual';
       payments: Array<{ source: string; id: string; docNo: string | null; amountSen: number }>;
-    }) => authedFetch<{ ok: boolean; status: string; jeNo?: string }>(
+    }) => authedFetch<{ ok: boolean; status: string; jeNo?: string; bank?: BankFollows }>(
       `/accounting/settlement/rows/${rowId}/confirm`, { method: 'POST', body: JSON.stringify(body) },
     ),
-    onSuccess: () => invalidateAfterPosting(qc),
+    onSuccess: () => invalidateAfterPosting(qc, []),
+  });
+};
+
+/* Several lines of one report against several payments — the customer swiped
+   twice for two orders (owner 2026-11-03, option B). The sum of the payments
+   must be the sum of the lines, to the sen. */
+export const useConfirmSettlementGroup = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: {
+      rowIds: number[];
+      payments: Array<{ source: string; id: string; docNo: string | null; amountSen: number }>;
+    }) => authedFetch<{ ok: boolean; status: string; jeNo?: string; bank?: BankFollows }>(
+      '/accounting/settlement/rows/confirm-together', { method: 'POST', body: JSON.stringify(body) },
+    ),
+    onSuccess: () => invalidateAfterPosting(qc, []),
+  });
+};
+
+/* "Not this" (owner 2026-11-03, batch 3 d2): release an unconfirmed line's
+   match; the line goes back to be chosen and is not offered that payment again.
+   Posts nothing. */
+/** `payments`: the system's GUESS the line shows ("SOPAY:<id>" keys), for a line
+    that holds no link (owner 2026-11-10). A linked line releases its link. */
+export const useReleaseSettlementRow = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ rowId, payments }: { rowId: number; payments: string[] }) => authedFetch<{ ok: boolean; released: string[] }>(
+      `/accounting/settlement/rows/${rowId}/release`, { method: 'POST', body: JSON.stringify({ payments }) },
+    ),
+    onSuccess: () => invalidateAfterPosting(qc, []),
   });
 };
 
@@ -358,17 +505,36 @@ export const useUnconfirmSettlementRow = () => {
     mutationFn: (rowId: number) => authedFetch<{ ok: boolean; reversalJeNo?: string }>(
       `/accounting/settlement/rows/${rowId}/unconfirm`, { method: 'POST', body: '{}' },
     ),
-    onSuccess: () => invalidateAfterPosting(qc),
+    onSuccess: () => invalidateAfterPosting(qc, []),
   });
+};
+
+export type ConfirmMatchedResult = {
+  attempted: number;
+  confirmed: number;
+  failed: Array<{ rowId: number; reason: string }>;
+  statementCharge: { status: string; jeNo?: string } | null;
+  bank?: BankFollows;
+};
+
+/** One report's "post every line the reference matched" — the bare call, so a
+    pile of reports can be posted with ONE refresh at the end (see
+    useConfirmAcross in MerchantRecon). */
+export const confirmMatchedBatch = (batchId: number) => authedFetch<ConfirmMatchedResult>(
+  `/accounting/settlement/batches/${batchId}/confirm-matched`, { method: 'POST', body: '{}' },
+);
+
+/** Refresh everything a posting moves, once. */
+export const useInvalidateAfterPosting = () => {
+  const qc = useQueryClient();
+  return (postedTo: readonly number[]) => invalidateAfterPosting(qc, postedTo);
 };
 
 export const useConfirmMatched = () => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (batchId: number) => authedFetch<{ attempted: number; confirmed: number; failed: Array<{ rowId: number; reason: string }>; statementCharge: { status: string; jeNo?: string } | null }>(
-      `/accounting/settlement/batches/${batchId}/confirm-matched`, { method: 'POST', body: '{}' },
-    ),
-    onSuccess: () => invalidateAfterPosting(qc),
+    mutationFn: confirmMatchedBatch,
+    onSuccess: (_r, batchId) => invalidateAfterPosting(qc, [batchId]),
     onError: writeFailedAs('Settlements not confirmed'),
   });
 };
@@ -379,12 +545,12 @@ export const useConfirmMatched = () => {
 export const useMarkBatchReceived = () => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ batchId, receivedOn, amountSen }: { batchId: number; receivedOn: string; amountSen?: number | null }) =>
+    mutationFn: ({ batchId, receivedOn, amountSen }: { batchId: number; receivedOn: string; amountSen?: number }) =>
       authedFetch<{ ok: boolean; status: string; jeNo?: string; amountSen: number; receivedSen: number; outstandingSen: number }>(
         `/accounting/settlement/batches/${batchId}/received`,
         { method: 'POST', body: JSON.stringify({ receivedOn, amountSen }) },
       ),
-    onSuccess: () => invalidateAfterPosting(qc),
+    onSuccess: (_r, v) => invalidateAfterPosting(qc, [v.batchId]),
   });
 };
 
@@ -397,7 +563,7 @@ export const useUndoReceipt = () => {
       authedFetch<{ ok: boolean; status: string; jeNo?: string }>(
         `/accounting/settlement/receipts/${receiptId}/undo`, { method: 'POST', body: '{}' },
       ),
-    onSuccess: () => invalidateAfterPosting(qc),
+    onSuccess: () => invalidateAfterPosting(qc, []),
     onError: writeFailedAs('Credit not removed'),
   });
 };
@@ -472,6 +638,17 @@ export const usePayouts = () => useQuery({
   retryDelay: 800,
 });
 
+/** Where a charge may be booked, alone — for a charge kept off a bank credit
+    (owner 2026-09-30); read only once somebody opens that form. */
+export const useChargeChoices = (enabled: boolean) => useQuery({
+  queryKey: ['settlement-charge-accounts'],
+  queryFn: () => authedFetch<{ chargeAccounts: ChargeAccount[]; feeAccountByAcquirer: Record<string, string | null> }>(`/accounting/settlement/charge-accounts`),
+  enabled,
+  staleTime: 60_000,
+  retry: retryUnlessClientError,
+  retryDelay: 800,
+});
+
 /** The bank deducted a charge from one day of an advice — book it where
     Finance says (docs/bugs/0787). The journal moves, so the entries list is
     re-read along with the advices. */
@@ -525,7 +702,7 @@ export const useIgnoreSettlementRow = () => {
       authedFetch<{ ok: boolean }>(`/accounting/settlement/rows/${rowId}/ignore`, {
         method: 'POST', body: JSON.stringify({ restore: restore === true, notes: notes ?? null }),
       }),
-    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['settlement-batch'] }); },
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['settlement-batch'], type: 'active' }); },
     onError: writeFailedAs('Line not updated'),
   });
 };
@@ -537,7 +714,8 @@ export type Watchlist = {
   /** salespersonName: who sold it, off the order (owner 2026-09-10: 我想要看到
       salesman 的名字); null when the order names nobody or the payment is an
       invoice's. */
-  recordedNotArrived: Array<SettlementCandidate & { ageDays: number; acquirerCode: string | null; salespersonName?: string | null }>;
+  /** ref / customer_so_no: the order's Ref No. (HC13025, ZNT6656), raw, for customerRefOf. */
+  recordedNotArrived: Array<SettlementCandidate & { ageDays: number; acquirerCode: string | null; salespersonName?: string | null; ref?: string | null; customer_so_no?: string | null }>;
   arrivedNotRecorded: Array<{ id: number; acquirer_code: string; txn_date: string; ref: string | null; gross_sen: number; notes: string | null }>;
 };
 

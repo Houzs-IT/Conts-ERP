@@ -177,7 +177,7 @@ const SUPPLY = /(SalesOrder|SalesInvoice|SalesReturn|DeliveryOrder|DeliveryPlann
 export const isSupply = rel => SUPPLY.test(rel);
 // Meeting rooms are shared with Houzs and Hookka (functions/_lib/meetingsHub.ts): there a room is a meeting room and a
 // booking a room booking, not a unit or a guest's reservation, so the rental words do not apply.
-const SHARED = /(\/meetings\/|Meeting|meetingsHub)/;
+const SHARED = /(\/meetings\/|Meeting|meetingsHub|lib\/meetings\.ts)/;
 export const isShared = rel => SHARED.test(rel);
 
 /** Words that must stay as they are, whatever the rules say. */

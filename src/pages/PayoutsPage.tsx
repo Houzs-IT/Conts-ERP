@@ -28,6 +28,7 @@ import { isStaged, stagedToast, useApprovalsOn, type Approval, type Staged } fro
 import { statusLabel } from '../lib/status';
 import { StatRow, StatTile } from '../components/Metric';
 import { ChoiceChips } from '../components/ChoiceChips';
+import { useBanks } from '../lib/banks';
 
 /** How the bank file splits an owner's payout into transfers, chosen at each download (chew, 13 Nov 2026;
  *  functions/api/payouts/export.ts). Every transfer goes to one account, so each grouping also splits by account. */
@@ -77,6 +78,7 @@ export default function PayoutsPage({ embedded = false }: { embedded?: boolean }
   const url = useUrlState();
   const { user } = useSession();
   const canAct = !!user && user.role !== 'owner';
+  useBanks(canAct); // the banks' names as kept on Owners > Banks, for the list and the Excel
   const filter: Filter = (GROUP_ORDER as string[]).includes(url.get('state')) ? url.get('state') as PayoutState : 'all';
   const setFilter = (f: Filter) => url.set({ state: f === 'all' ? null : f, page: null });
   // The header and the run button speak for every payout, not for the search or month being looked at.

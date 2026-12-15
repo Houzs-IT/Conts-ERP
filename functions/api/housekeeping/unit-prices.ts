@@ -1,10 +1,12 @@
-import { type Env, all, one, run, json, fail, audit, nowIso, mytToday } from '../../_lib/db';
+import { type Env, all, one, run, json, fail, audit, nowIso, mytToday, transaction } from '../../_lib/db';
 import { requireSession, isFieldRole, hasColumn } from '../../_lib/auth';
 import { hasCleanPrices, priceBook, layoutKey, PRICE_KINDS } from '../../_lib/cleaningPrices';
 import { hasServicePrices, serviceBook, hasDatedUnitPrices, hasPriceByBed, hasGuestPrices, bedPricingMode, isDayStr, FROM_THE_START } from '../../_lib/servicePrices';
 import { bedSizes } from '../../_lib/bedSizes';
 import { NO_BEDS, countedBeds, parseBeds } from '../../_lib/bedPricing';
 import { bedsLabel } from '../../_lib/unitPurpose';
+import { repricePlan, applyReprice } from '../../_lib/cleanReprice';
+import { planReprice, repriceSummary, type RepricePreview } from '../../../src/lib/cleanReprice';
 
 /** A unit's own prices that are not history: each item's row in force today (unless it means the list price) and every
  *  row still to come. The unit's Scheduled changes panel. */
@@ -82,10 +84,15 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   });
 };
 
-/** PUT /api/housekeeping/unit-prices { unitId, kind | itemId, internalCost, externalCharge, effectiveFrom? } — a unit's own
- *  figures for one clean type, or one maintenance item by `itemId` (sen; empty in both means the price table applies).
- *  With `effectiveFrom` (a day after today) the figures take over on that day; the same day again replaces them. Without
- *  it they replace the unit's figures for every job up to today, and anything scheduled stays. Management only. */
+/** PUT /api/housekeeping/unit-prices { unitId, kind | itemId, internalCost, externalCharge, effectiveFrom?, dryRun? } — a
+ *  unit's own figures for one clean type, or one maintenance item by `itemId` (sen; empty in both means the price table
+ *  applies). With `effectiveFrom` after today the figures take over on that day; the same day again replaces them.
+ *  Without it they replace the unit's figures for every job up to today, and anything scheduled stays; cleans already
+ *  charged keep their charge. A clean type's figures may also take effect from today or a day before it (chew, 8 Dec
+ *  2026): they then run from that day (the unit's own prices dated after it, up to today, give way) and the cleans
+ *  already charged from it change to the new owner price (src/lib/cleanReprice.ts: a final month's charge stays, a
+ *  locked Cleaning month refuses the change, the cleaner's pay stays). `dryRun` works that out and changes nothing:
+ *  the preview the editor confirms. Management only. */
 export const onRequestPut: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -98,9 +105,17 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env }) => {
   if (!ok(b.internalCost) || !ok(b.externalCharge) || !ok(b.guestCharge)) return fail('VALIDATION', 'Amounts are sen, RM 0.00 or more, or empty.', 422);
   if (!(await one(env, 'SELECT 1 AS x FROM units WHERE id = ?', String(b.unitId ?? '')))) return fail('NOT_FOUND', 'That unit does not exist.', 404);
   const today = mytToday(), from: unknown = b.effectiveFrom ?? null;
-  if (from != null && (!isDayStr(from) || from <= today)) return fail('VALIDATION', 'Pick a day after today.', 422, { effectiveFrom: 'Pick a day after today.' });
+  // A day that has begun is for a clean type only: a maintenance item's jobs keep the charge set on each job.
+  if (from != null && (!isDayStr(from) || from <= FROM_THE_START || (byItem && from <= today))) {
+    const why = byItem || !isDayStr(from) ? 'Pick a day after today.' : 'Pick a later day.';
+    return fail('VALIDATION', why, 422, { effectiveFrom: why });
+  }
+  const begun = isDayStr(from) && from <= today;
+  const dryRun = b.dryRun === true;
   const dated = await hasDatedUnitPrices(env);
   if ((from != null || byItem) && !dated) return fail('NOT_CONFIGURED', 'Dated unit prices need a database update (migration 0186) that is not applied yet.', 501);
+  // Nothing already charged changes from a day still to come (or with no day): the preview is empty.
+  if (dryRun && !begun) return json({ dryRun: true, effectiveFrom: isDayStr(from) ? from : null, ...planReprice([], new Set(), new Set()), replaces: [] });
   if (await hasServicePrices(env)) {
     const book = await serviceBook(env, []);
     const item = byItem ? book.items.find(i => i.id === b.itemId && i.domain === 'maintenance' && i.active) : book.itemForKind(b.kind);
@@ -111,6 +126,11 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env }) => {
     // A caller that does not send the guest's fee (0257) keeps the unit's own one.
     const guest: number | null = !guestReady ? null : b.guestCharge !== undefined ? b.guestCharge ?? null : was?.guest_price ?? null;
     const empty = b.internalCost == null && b.externalCharge == null && guest == null;
+    if (begun) {
+      const figures = { externalCharge: b.externalCharge ?? null, internalCost: b.internalCost ?? null, guest };
+      const before = was ? { internalCost: was.internal_cost, externalCharge: was.owner_price, guestCharge: was.guest_price ?? undefined } : {};
+      return priceFromBegunDay(env, session, { unitId: b.unitId, kind: b.kind, itemId: item.id, from: from as string, today, guestReady, figures, before, dryRun });
+    }
     // All empty from a date is a row of its own: the list price from then on. Without a date it is simply no row.
     if (empty && from == null) await run(env, `DELETE FROM unit_service_prices WHERE unit_id = ? AND item_id = ? ${dated ? 'AND effective_from <= ?' : ''}`, b.unitId, item.id, ...(dated ? [today] : []));
     else {
@@ -157,3 +177,45 @@ export const onRequestDelete: PagesFunction<Env> = async ({ request, env }) => {
     before: { itemId, effectiveFrom: from, internalCost: was.internal_cost, externalCharge: was.owner_price } });
   return json({ ok: true });
 };
+
+/** Thrown to undo the work of priceFromBegunDay's transaction: a preview, or a change a locked month refuses. */
+class Undo extends Error { constructor(readonly preview: RepricePreview) { super('undo'); } }
+
+/** A clean type's own figures from a day that has begun (PUT above): written as a row dated that day, the unit's own rows
+ *  dated after it up to today removed (the figures run from that day; rows still to come stay), then the cleans already
+ *  charged from that day repriced (functions/_lib/cleanReprice.ts). All in one transaction, worked out on the prices as
+ *  they are once written: a preview, or a month whose Cleaning is locked, undoes it. */
+async function priceFromBegunDay(env: Env, session: { userId: string; fullName: string }, c: {
+  unitId: string; kind: string; itemId: string; from: string; today: string; guestReady: boolean; dryRun: boolean;
+  figures: { externalCharge: number | null; internalCost: number | null; guest: number | null };
+  before: Record<string, unknown>;
+}): Promise<Response> {
+  const book = await serviceBook(env, []);
+  // The clean types this item prices (each type has its own item; serviceBook.itemForKind).
+  const kinds = PRICE_KINDS.filter(k => book.itemForKind(k)?.id === c.itemId);
+  try {
+    const preview = await transaction(env, async tx => {
+      await run(tx, `INSERT INTO unit_service_prices (unit_id, item_id, effective_from, owner_price, internal_cost, ${c.guestReady ? 'guest_price, ' : ''}updated_at, updated_by)
+        VALUES (?, ?, ?, ?, ?, ${c.guestReady ? '?, ' : ''}?, ?)
+        ON CONFLICT (unit_id, item_id, effective_from) DO UPDATE SET owner_price = excluded.owner_price, internal_cost = excluded.internal_cost,
+          ${c.guestReady ? 'guest_price = excluded.guest_price, ' : ''}updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+        c.unitId, c.itemId, c.from, c.figures.externalCharge, c.figures.internalCost, ...(c.guestReady ? [c.figures.guest] : []), nowIso(), session.userId);
+      const replaced = await all<{ effective_from: string }>(tx, `DELETE FROM unit_service_prices WHERE unit_id = ? AND item_id = ? AND effective_from > ? AND effective_from <= ?
+        RETURNING effective_from`, c.unitId, c.itemId, c.from, c.today);
+      const plan = await repricePlan(tx, c.unitId, kinds, c.from);
+      const out: RepricePreview = { effectiveFrom: c.from, ...plan, replaces: replaced.map(r => String(r.effective_from).slice(0, 10)).sort() };
+      if (c.dryRun || plan.locked.length) throw new Undo(out);
+      await applyReprice(tx, session, plan, c.from);
+      await audit(tx, { actorId: session.userId, actorLabel: session.fullName, action: 'cleaning.unit_price', entityTable: 'units', entityId: c.unitId,
+        before: { kind: c.kind, itemId: c.itemId, ...c.before },
+        after: { kind: c.kind, itemId: c.itemId, internalCost: c.figures.internalCost, externalCharge: c.figures.externalCharge, guestCharge: c.guestReady ? c.figures.guest : undefined,
+          effectiveFrom: c.from, repriced: plan.change.length, kept: plan.final.length, replaces: out.replaces.length ? out.replaces : undefined } });
+      return out;
+    });
+    return json({ ok: true, ...preview });
+  } catch (e) {
+    if (!(e instanceof Undo)) throw e;
+    if (c.dryRun) return json({ dryRun: true, ...e.preview });
+    return fail('LOCKED', `${repriceSummary(e.preview).blocked} Nothing was changed.`, 409);
+  }
+}

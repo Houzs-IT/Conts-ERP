@@ -24,11 +24,13 @@ import {
   LINE_LABEL, COST_KEYS, pnl, sumPnl, pctOfIncome, bracketMoney, checks, gaps,
   type CostKey, type LineKey, type Limits, type Pnl, type UnitMonthInput, type Flag, type Gap,
 } from '../lib/unitPnl';
+import { listingsNote } from '../lib/listingFold';
 
 /** Finance > Unit P&L (plan docs/superpowers/plans/2026-10-28-unit-pnl.md): what each unit earned and spent, month by
  *  month, in two layers — the unit's operating profit, then what the company keeps after the owner's portion — with
  *  the checks that flag numbers that look wrong and the gaps that say a month's data is incomplete. */
-interface Unit { id: string; building: string; number: string; owner: string; contract: 'LT' | 'PS' }
+/** listings: a unit let under two listings, shown as one (src/lib/listingFold.ts): both listings' numbers, main first. */
+interface Unit { id: string; building: string; number: string; owner: string; contract: 'LT' | 'PS'; listings?: string[] }
 interface Payload { months: string[]; units: Unit[]; rows: UnitMonthInput[]; lookBack: UnitMonthInput[]; limits: Limits; excluded: number; toDate: string | null }
 type View = 'overview' | 'checks';
 const RANGES = [3, 6, 12];
@@ -38,7 +40,7 @@ const LINE_COLOR: Record<CostKey, string> = {
   fees: 'var(--color-chart-ink)', cleaning: 'var(--color-info-line)', electricity: 'var(--color-warning-line)', water: 'var(--color-chart-teal)',
   internet: 'var(--color-gold)', sewerage: 'var(--color-success-line)', other: 'var(--color-neutral-line)', misc: 'var(--color-faint)',
 };
-const unitName = (u: Unit | undefined, id: string) => (u ? `${buildingName(u.building)} ${u.number}` : id);
+const unitName = (u: Unit | undefined, id: string) => (u ? `${buildingName(u.building)} ${u.number}${listingsNote(u) && ` · ${listingsNote(u)}`}` : id);
 const pctText = (v: number | null) => (v == null ? '–' : `${v.toFixed(1)}%`);
 const rmText = (sen: number) => (sen < 0 ? `(${rm(-sen)})` : rm(sen));
 

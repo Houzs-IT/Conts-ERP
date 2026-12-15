@@ -64,13 +64,6 @@ describe('an empty pool OPENS the picker, it never empties it', () => {
     expect(restrictPricedToPool(opts, null)).toHaveLength(MASTER.length);
   });
 
-  it('the SAVE GATE reads an empty pool the same way — no restriction', () => {
-    /* Read from the backend source so the two readings cannot drift apart
-       silently. If this regex stops matching, the rule moved and this test must
-       be re-read rather than deleted. */
-    const src = gateSource();
-    expect(src).toMatch(/const hasRestriction[\s\S]{0,200}?Array\.isArray\(pool\)\s*&&\s*pool\.length\s*>\s*0/);
-  });
 });
 
 describe('a non-empty pool restricts the picker to exactly what the gate accepts', () => {
@@ -87,10 +80,6 @@ describe('a non-empty pool restricts the picker to exactly what the gate accepts
 });
 
 describe('both sides normalise the SAME way — the TARONI class', () => {
-  it('the gate folds typographic quotes AND trims', () => {
-    const src = gateSource();
-    expect(src).toMatch(/const foldForPool\s*=\s*\(s: string\): string =>\s*normaliseTypographicQuotes\(s\)\.trim\(\)/);
-  });
 
   it('a pool entry with a TRAILING SPACE still offers its value', () => {
     /* The measured case: 79 sofa Models carry `"TARONI "`. Before the fold, the

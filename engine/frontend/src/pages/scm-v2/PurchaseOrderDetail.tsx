@@ -546,7 +546,8 @@ export const PurchaseOrderDetail = () => {
   const soLinkBinderFor = (l: EditLine): { linkedLabel: string | null } => {
     if (!l.soItemId) return { linkedLabel: null };
     const stored = items.find((it) => it.id === l.itemId);
-    return { linkedLabel: `${stored?.so_doc_no ?? 'Linked Sales Order'} · currently linked` };
+    const soLabel = [stored?.so_doc_no ?? 'Linked Sales Order', stored?.so_project].filter(Boolean).join(' · ');
+    return { linkedLabel: `${soLabel} · currently linked` };
   };
 
   /* SO→PO drift (Commander 2026-06-16) — lines whose source SO was edited AFTER

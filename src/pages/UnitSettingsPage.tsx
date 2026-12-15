@@ -5,7 +5,6 @@ import { Card } from '../components/Card';
 import { Button } from '../components/Button';
 import { Field } from '../components/Field';
 import Icon from '../components/Icon';
-import { Select } from '../components/Select';
 import { TabBar, tabId, panelId } from '../components/TabBar';
 import { StaleBanner } from '../components/DataState';
 import { EmptyState, SkeletonRows } from '../components/States';
@@ -46,12 +45,7 @@ export default function UnitSettingsPage() {
   return (
     <>
       <PageHeader title="Unit settings" sub="The lists staff pick from on the unit screens" />
-      <div className="mt-5 mb-3">
-        <div className="md:hidden">
-          <Select label="Settings list" size="md" value={tab} onChange={v => { if (isTab(v)) setTab(v); }} options={TABS.map(t => ({ value: t.key, label: t.label }))} />
-        </div>
-        <div className="hidden md:block"><TabBar id="unit-settings" label="Unit settings lists" tabs={TABS} value={tab} onChange={setTab} /></div>
-      </div>
+      <div className="mt-5 mb-3"><TabBar id="unit-settings" label="Unit settings lists" tabs={TABS} value={tab} onChange={setTab} /></div>
       <div role="tabpanel" id={panelId('unit-settings')} aria-labelledby={tabId('unit-settings', tab)}>
         {tab === 'buildings' && <BuildingsTab canEdit={canEdit} />}
         {tab === 'types' && <UnitTypesTab />}

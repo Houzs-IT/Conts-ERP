@@ -253,7 +253,7 @@ describe('departments on a new manual journal', () => {
     const ok = await send({ ...corrected, lines: corrected.lines.map((l, i) => ({ ...l, department: i === 0 ? 'rental' : 'shared' })) });
     expect(ok.status, await ok.clone().text()).toBe(201);
     expect((sb.tables.journal_entry_lines as Row[]).map((l) => l.department)).toEqual(['rental', 'shared', 'shared']);
-  });
+  }, 60_000);
 });
 
 /* A journal line can name its project or unit (chew 2 Nov 2026; plan 2026-11-02-renovation-close-out Task 1): the

@@ -226,7 +226,7 @@ export const STATUS_VOCAB = {
     paid: { label: 'Paid', tone: 'success' },
   },
 
-  // Units > Deductions (src/pages/DeductionsPage.tsx): which side of the operator's share a line comes off.
+  // Unit report > Deductions (src/pages/DeductionsPage.tsx): which side of the operator's share a line comes off.
   deduction_type: {
     additional: { label: 'Additional deduction', tone: 'info' },
     o2: { label: 'O2', tone: 'warning' },

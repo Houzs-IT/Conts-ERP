@@ -66,8 +66,7 @@ test('days past', () => {
   assert.equal(daysPast('2026-11-05', at('2026-11-02T10:00:00+08:00')), 0);
 });
 
-test('an overdue clean is not offered to take on /portal/today; one not yet due is', () => {
-  const now = at('2026-11-11T15:00:00+08:00');
+test('a free clean stays offered to take on /portal/today past its check-in, until the end of its day', () => {
   const jobs = [
     { id: 'yesterday', day: '2026-11-10', next: null, done: false },
     { id: 'past-check-in', day: '2026-11-11', next: { checkInTime: '14:00' }, done: false },
@@ -75,5 +74,11 @@ test('an overdue clean is not offered to take on /portal/today; one not yet due 
     { id: 'no-check-in', day: '2026-11-11', next: null, done: false },
     { id: 'tomorrow', day: '2026-11-12', next: null, done: false },
   ];
-  assert.deepEqual(openToTake(jobs, now).map(j => j.id), ['later-check-in', 'no-check-in', 'tomorrow']);
+  const ids = now => openToTake(jobs, at(now)).map(j => j.id);
+  // 15:00, the check-in hour: the one whose guest arrives at 14:00 is overdue, but still on offer (chew, 9 Dec 2026).
+  assert.deepEqual(ids('2026-11-11T15:00:00+08:00'), ['past-check-in', 'later-check-in', 'no-check-in', 'tomorrow']);
+  assert.equal(isCleanOverdue({ day: '2026-11-11', checkIn: '14:00', done: false }, at('2026-11-11T15:00:00+08:00')), true);
+  // The last second of the day, and then midnight: the day's free cleans go; an earlier day's never come back.
+  assert.deepEqual(ids('2026-11-11T23:59:59+08:00'), ['past-check-in', 'later-check-in', 'no-check-in', 'tomorrow']);
+  assert.deepEqual(ids('2026-11-12T00:00:00+08:00'), ['tomorrow']);
 });

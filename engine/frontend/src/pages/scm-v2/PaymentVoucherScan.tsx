@@ -311,7 +311,7 @@ export const PaymentVoucherScan = ({ target = 'pv' }: { target?: 'pv' | 'ap' } =
 
   return (
     <div className="space-y-4">
-      <PageHeader back eyebrow="Finance" title={ap ? 'Scan bills — AP invoices' : 'Scan bills'} />
+      <PageHeader back={ap ? '/scm/ap-invoices' : '/scm/payment-vouchers'} eyebrow="Finance" title={ap ? 'Scan bills — AP invoices' : 'Scan bills'} />
 
       <section
         className={styles.card}

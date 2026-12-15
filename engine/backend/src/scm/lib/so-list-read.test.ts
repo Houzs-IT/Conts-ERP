@@ -4,7 +4,7 @@
 //   1. Behaviour, over the fake PostgREST: the tab, the search (phone included),
 //      the date window, the second-level `f` rows and the company all narrow the
 //      read.
-//   2. Wiring, in the routeSource idiom of tests/mineBoardViewAllTier.test.ts:
+//   2. Wiring, read from the route source:
 //      the list handler builds its PAGE and its MONEY STRIP through the same
 //      `header` — the money strip used to carry its own copy of the search term
 //      without the phone arm, so a phone search counted the right orders and

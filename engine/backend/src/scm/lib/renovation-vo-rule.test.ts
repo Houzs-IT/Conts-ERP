@@ -35,6 +35,9 @@ describe('mergeLanesForVo', () => {
 });
 
 describe('poPickerOffers', () => {
+  test('does not offer an in-house service with no supplier (owner, 29 Nov 2026)', () => {
+    expect(poPickerOffers({ itemCode: 'RN-AIRBNB_SETUP', itemGroup: 'service', mainSupplierCode: null })).toBe(false);
+  });
   test('never offers a customer-supplied line', () => {
     expect(poPickerOffers({ itemCode: 'CUS-TILE', itemGroup: 'builtin', mainSupplierCode: 'CUSTOMER' })).toBe(false);
     // A CUS- code with no supplier is an ordinary line: the supplier decides (owner, 1 Nov 2026).
@@ -45,6 +48,8 @@ describe('poPickerOffers', () => {
     expect(poPickerOffers({ itemCode: 'RN-PLASTER', itemGroup: 'works', mainSupplierCode: null })).toBe(false);
     expect(poPickerOffers({ itemCode: 'SVC-DELIVERY', itemGroup: 'service', mainSupplierCode: null })).toBe(false);
     expect(poPickerOffers({ itemCode: 'RN-PLASTER', itemGroup: 'works', mainSupplierCode: 'ABC' })).toBe(true);
+    // owner, 28 Nov 2026: a renovation service (installation, cleaning) can be opened on a PO from its SO.
+    expect(poPickerOffers({ itemCode: 'RN-INSTALLATION', itemGroup: 'service', mainSupplierCode: null })).toBe(true);
   });
   test('offers a product line, bound or not', () => {
     expect(poPickerOffers({ itemCode: 'SOFA-1', itemGroup: 'sofa', mainSupplierCode: 'HOOKKA' })).toBe(true);

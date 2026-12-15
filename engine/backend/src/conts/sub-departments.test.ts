@@ -102,7 +102,7 @@ describe('sub-departments', () => {
 
 /* Final review: the project must fit the sub-department on every document, not only on vouchers. */
 describe('a project fits its line', () => {
-  const S = (fixedKey: SubDepartment['fixedKey'], department: SubDepartment['department']): SubDepartment => ({ id: 'x', department, name: 'x', fixedKey, staffDepartmentId: null, active: true, sort: 0 });
+  const S = (fixedKey: SubDepartment['fixedKey'], department: SubDepartment['department']): SubDepartment => ({ id: 'x', department, name: 'x', fixedKey, staffDepartmentId: null, active: true, sort: 0, renoReview: false });
   const customer = { name: 'SKYLINE', funding: 'customer', internal_department: null };
   const ownUnit = { name: 'A-3-1 FIT-OUT', funding: 'internal', internal_department: 'rental' };
   test('the side, then the brand; Company names none; no sub-department checks nothing', () => {
@@ -122,5 +122,26 @@ describe('a project fits its line', () => {
     expect(await checkProjectsFit(sb, CO, l, [{ subDepartmentId: 's-dc', department: 'supply', projectId: 10 }])).toBeNull();
     expect(await checkProjectsFit(sb, CO, l, [{ subDepartmentId: null, department: 'supply', projectId: null }, { subDepartmentId: 's-tc', department: 'supply', projectId: 10 }]))
       .toBe('Line 2: SKYLINE is a Dream Crafter project.');
+  });
+});
+
+describe('before migration 0379 adds reno_review', () => {
+  const ROWS = [{ id: 's1', department: 'supply', name: 'In-house Reno (The Conts)', fixed_key: 'theconts', staff_department_id: null, active: true, sort: 1 }];
+  const withoutRenoReview = () => {
+    const asked: string[] = [];
+    const sb = { from: () => ({ select: (cols: string) => ({ eq: async () => {
+      asked.push(cols);
+      return cols.includes('reno_review')
+        ? { data: null, error: { code: '42703', message: 'column acc_sub_departments.reno_review does not exist' } }
+        : { data: ROWS, error: null };
+    } }) }) };
+    return { sb, asked };
+  };
+
+  test('the list still loads, and nothing waits for review', async () => {
+    const { sb, asked } = withoutRenoReview();
+    const r = await loadSubDepartments(sb, CO);
+    expect(r.ok && r.list.map((s) => [s.name, s.renoReview])).toEqual([['In-house Reno (The Conts)', false]]);
+    expect(asked).toHaveLength(2);
   });
 });

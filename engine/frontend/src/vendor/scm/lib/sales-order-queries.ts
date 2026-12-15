@@ -492,11 +492,11 @@ export const useCreateMfgSalesOrder = () => {
 export const useUpdateMfgSalesOrderStatus = () => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ docNo, status, expectedStatus }: { docNo: string; status: string; expectedStatus: string | null }) => {
+    mutationFn: async ({ docNo, status, expectedStatus, reason }: { docNo: string; status: string; expectedStatus: string | null; reason?: string }) => {
       const version = await resolveLoadedSoVersion(qc, docNo);
       return authedFetch<{ salesOrder: unknown; version: number; vpBrand?: VpBrandAsk }>(`/mfg-sales-orders/${docNo}/status`, {
         method: 'PATCH',
-        body: JSON.stringify({ status, version, expectedStatus: expectedStatus ?? undefined }),
+        body: JSON.stringify({ status, version, expectedStatus: expectedStatus ?? undefined, reason }),
       });
     },
     /* A draft just confirmed is asked which brand it is for, as a create is

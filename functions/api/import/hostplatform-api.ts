@@ -1,4 +1,4 @@
-import { type Env, all, one, run, json, fail, audit, nowIso, transaction } from '../../_lib/db';
+import { type Env, all, one, run, json, fail, audit, nowIso, runAsImport, transaction } from '../../_lib/db';
 import { can } from '../../_lib/access';
 import { requireSession, type Session } from '../../_lib/auth';
 import { ensureTurnovers, replanTurnover } from '../../_lib/cleaning';
@@ -23,9 +23,10 @@ const ACTION = 'import.hostplatform.api_reservations';
 const COOLDOWN_MS = 60_000;
 /** 40 pages of 50: far more than one building has had since August; a property past it is reported, not cut silently. */
 const MAX_PAGES = 40;
+// Every write of an import is recorded with source 'import' (runAsImport, db.ts).
 const dbFor = (env: Env): Db => ({
-  all: (sql, ...args) => all(env, sql, ...args) as never,
-  run: (sql, ...args) => run(env, sql, ...args),
+  all: (sql, ...args) => runAsImport(() => all(env, sql, ...args)) as never,
+  run: (sql, ...args) => runAsImport(() => run(env, sql, ...args)),
 });
 
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {

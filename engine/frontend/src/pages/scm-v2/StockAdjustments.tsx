@@ -344,7 +344,7 @@ export function StockAdjustments() {
             onClick={() => setWarehouseId(null)}
             title="Every location"
             className={cn(
-              "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1 text-[12px] font-semibold transition-colors",
+              "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1 text-[12px] max-sm:min-h-11 font-semibold transition-colors",
               warehouseId === null
                 ? "border-sidebar bg-sidebar text-white"
                 : "border-border bg-surface text-ink hover:border-primary/40",
@@ -366,7 +366,7 @@ export function StockAdjustments() {
                 onClick={() => setWarehouseId(w.id)}
                 title={w.name}
                 className={cn(
-                  "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1 text-[12px] font-semibold transition-colors",
+                  "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1 text-[12px] max-sm:min-h-11 font-semibold transition-colors",
                   active
                     ? "border-sidebar bg-sidebar text-white"
                     : "border-border bg-surface text-ink hover:border-primary/40",

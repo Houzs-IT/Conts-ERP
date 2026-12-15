@@ -18,18 +18,22 @@ import { useSeedOnce } from '../lib/useSeedOnce';
 import { refreshNavCounts } from '../lib/navBadges';
 import { api, ApiFailure, errorMessage } from '../lib/api';
 import { useSession } from '../lib/session';
-import { useUnitRoster, type RosterUnit } from '../lib/useUnitRoster';
+import { useUnitRoster } from '../lib/useUnitRoster';
 import { cx } from '../lib/design-tokens';
 import { rm, plural, dateShort, date, monthLabel, buildingName } from '../lib/format';
 import { runEach, skippedNote } from '../lib/bulk';
 import {
-  Segmented, OpsModal, FormRow, INPUT, CloseButton, uploadTo, CATEGORY, stamp, hm, mytDay, type MediaItem, MaintenanceJobForm, PassKeyJobForm, AssigneePicker, useTechnicians, KIND_WORD, PASS_KEY_URGENCY_HINT } from '../components/ops/OpsUi';
+  Segmented, OpsModal, FormRow, INPUT, CloseButton, uploadTo, CATEGORY, stamp, hm, mytDay, type MediaItem, AssigneePicker, useTechnicians, KIND_WORD, PASS_KEY_URGENCY_HINT,
+  windowEndFor, type Technician } from '../components/ops/OpsUi';
 import type { AnyTone } from '../lib/status';
 import { StatusBadge } from '../components/StatusBadge';
 import { Segmented as MetricSegmented } from '../components/Metric';
 import { ChoiceChips } from '../components/ChoiceChips';
 import { PhoneCard, ToolbarSearch } from '../components/ListToolbar';
 import { CatalogPanel, ExchangeModal, type Sku, type SkuPayload, type CatalogInput } from './MaintenanceCatalog';
+import { MaintenanceJobList } from './MaintenanceJobList';
+import { MaintenanceTechnicianPay } from './MaintenanceTechnicianPay';
+import { AddJobForm } from './MaintenanceAddJob';
 import { ServicePrices } from './ServicePrices';
 import { PriceChangePanel } from './units/PriceChangePanel';
 import { JobMoneyPanel, JobProfitView } from '../components/ops/JobMoney';
@@ -38,7 +42,8 @@ import { PORTAL_ENGLISH } from '../lib/portalI18n';
 import type { Me } from '../lib/claims';
 import { HistoryDisclosure, PhoneHistory, RecordHistory } from '../components/RecordHistory';
 import { passKeyStatus, passKeyDay, type PassKeyStatus, type PassKeyDay } from '../lib/passKeyStatus';
-import { typeOf, isUrgent, needsSupport, awaitingOwner, isOffDayPassKey as offDayPassKey, openOrder, type JobType } from '../lib/maintenanceOrder';
+import { TASK_CATEGORY_LABEL, PASS_KEY_CODE, type TaskCategory } from '../lib/maintenanceTaskTypes';
+import { typeOf, isUrgent, needsSupport, awaitingOwner, isOffDayPassKey as offDayPassKey, openOrder, waitingFor, onOfficeTab, isContractorJob, type JobType, type WaitingReason } from '../lib/maintenanceOrder';
 
 /* ---------- the API's shape (functions/api/maintenance/issues.ts) ---------- */
 
@@ -57,6 +62,15 @@ interface Issue {
   jobType?: JobType; severity?: 'minor' | 'major'; dueOn?: string | null; needsParts?: boolean; partsArrivedAt?: string | null;
   approvalStatus?: 'needed' | 'approved' | 'not_needed';
   supportRequestedAt?: string | null; supportNote?: string | null; urgentByHand?: boolean;
+  /** Migration 0461: the kind on Maintenance > Job list the job was added as; null for repairs, reports and Pass key. The
+   *  office can name it later (stage 6: what the technician is paid for). */
+  taskTypeId?: string | null; taskTypeName?: string | null;
+  /** Migration 0462: why it waits for the office (a damage report from a clean...); a finished job that still has one was
+   *  closed with No job needed. contractorOnly: a kind only a contractor does (Pest control). */
+  officeReason?: WaitingReason | null; contractorOnly?: boolean;
+  /** Migration 0465 (stage 5): the technician's check this job came from (his Need outsource), the technician who helped
+   *  on a "Big item + helper" job, and who handed a problem over to the office. */
+  fromIssue?: { id: string; title: string | null; by: string | null } | null; helperName?: string | null; handedOverBy?: string | null;
 }
 const JOB_TYPE: Record<JobType, string> = { urgent: 'Urgent', pass_key: 'Pass key', normal: 'Normal' };
 const APPROVAL: Record<string, { label: string; tone: AnyTone }> = {
@@ -73,11 +87,11 @@ const waitingParts = (i: Issue) => i.state !== 'resolved' && i.approvalStatus ==
 /** `billing` is false until migration 0108 is applied; billing date, collected and contractor payment are then hidden. */
 interface Payload { billing?: boolean; jobTypes?: boolean; data: Issue[] }
 /** ?view=open: the Open tab's first rows and the counts, which show while the full list is still on its way. */
-interface FirstView extends Payload { partial: true; summary: { open: number; urgent: number; support: number; approval: number; passKeys: number; monthCost: number | null } }
+interface FirstView extends Payload { partial: true; summary: { open: number; urgent: number; support: number; office?: number; approval: number; passKeys: number; monthCost: number | null } }
 interface FileItem extends MediaItem { stage: 'before' | 'after' | null; uploadedAt: string; byteSize?: number }
 
-type Tab = 'open' | 'pass_key' | 'support' | 'approval' | 'done' | 'history' | 'catalog' | 'rules' | 'profit';
-type JobTab = Exclude<Tab, 'catalog' | 'rules' | 'profit'>;
+type Tab = 'open' | 'pass_key' | 'office' | 'approval' | 'done' | 'history' | 'catalog' | 'rules' | 'profit' | 'job_list' | 'tech_pay';
+type JobTab = Exclude<Tab, 'catalog' | 'rules' | 'profit' | 'job_list' | 'tech_pay'>;
 const PAYER: Record<ChargeTo, string> = { owner: 'Owner (sharing)', the_conts: 'Company', guest_deposit: 'Guest (from the deposit)', warranty: 'Warranty' };
 const PAYER_SHORT: Record<ChargeTo, string> = { owner: 'owner pays', the_conts: 'company pays', guest_deposit: 'guest pays', warranty: 'warranty' };
 const SOURCE: Record<string, string> = { guest: 'Guest', cleaner: 'Cleaner', inspection: 'Inspection', staff: 'Office', booking: 'Reservation' };
@@ -95,9 +109,19 @@ const PASS_KEY_STATUS: Record<PassKeyStatus, { label: string; tone: AnyTone }> =
   new: { label: 'New', tone: 'neutral' }, assigned: { label: 'Assigned', tone: 'neutral' }, needs_support: { label: 'Needs support', tone: 'critical' },
   missed: { label: 'Missed', tone: 'critical' }, done: { label: 'Pass key done', tone: 'success' },
 };
+/** Why a job waits for the office, on screen (Waiting for office, step 3 of the task flow). */
+const WAITING: Record<WaitingReason, { label: string; body: (i: Issue) => string }> = {
+  damage_report: { label: 'Damage report', body: i => `Reported from a clean${i.reporter ? ` by ${i.reporter}` : ''}. Make it a job for a technician or a contractor, or close it if nothing needs doing.` },
+  need_outsource: { label: 'Needs a contractor', body: i => `${i.fromIssue?.by ?? 'A technician'} checked it${i.fromIssue?.title ? ` (${i.fromIssue.title})` : ''}: it needs a contractor. Arrange one below, make it a job, or close it if nothing needs doing.` },
+  hand_over: { label: 'Handed to the office', body: i => `${i.handedOverBy ?? 'A technician'} found it and handed it to the office. Make it a job, or close it if nothing needs doing.` },
+  contractor: { label: 'Needs a contractor', body: () => 'Only a contractor does this job, and none is named yet. Arrange one below: until then it waits here, and the technicians do not see it.' },
+};
 function statusOf(i: Issue): { label: string; tone: AnyTone } {
   if (typeOf(i) === 'pass_key') return PASS_KEY_STATUS[passKeyStatus({ state: i.state, assigneeName: i.vendorName, dueOn: i.dueOn ?? null, supportRequestedAt: i.supportRequestedAt ?? null }, mytDay(0))];
-  if (i.state === 'resolved') return { label: i.finalAmount ? `Done · ${PAYER_SHORT[i.chargeTo]}` : 'Done', tone: 'success' };
+  // A report closed straight from Waiting for office keeps its reason: nothing was done.
+  if (i.state === 'resolved') return i.officeReason ? { label: 'No job needed', tone: 'neutral' } : { label: i.finalAmount ? `Done · ${PAYER_SHORT[i.chargeTo]}` : 'Done', tone: 'success' };
+  const why = waitingFor(i);
+  if (why) return { label: WAITING[why].label, tone: 'warning' };
   if (awaitingOwner(i)) return { label: 'Awaiting owner approval', tone: 'warning' };
   if (waitingParts(i)) return { label: 'Waiting for parts', tone: 'warning' };
   if (needsSupport(i)) return { label: 'Needs support', tone: 'critical' };
@@ -113,16 +137,19 @@ export default function MaintenancePage() {
   const toast = useToast();
   const { user } = useSession();
   const money = maySee(user, 'finance');
+  /* Spend: the month's receipts handed in for maintenance (chew, 4 Dec 2026), the engine's Maintenance spend screen at
+     /operations/maintenance/spend. Shown to those Ledger lets open it, where the engine is set up. */
+  const engine = useApi<{ enabled: boolean }>('/supply-chain/engine');
+  const spend = money && maySee(user, 'ledger') && !!engine.data?.enabled;
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
-  const [tab, setTab] = useState<Tab>('open');
+  // ?tab=office: the bell's "waiting for the office" opens that tab.
+  const [tab, setTab] = useState<Tab>(() => params.get('tab') === 'office' ? 'office' : 'open');
   const [passKeyDayShown, setPassKeyDayShown] = useState<PassKeyDay>('today');
   const [q, setQ] = useState('');
   const selected = params.get('id');
   const setSelected = (id: string | null) => setParams(p => { const n = new URLSearchParams(p); if (id) n.set('id', id); else n.delete('id'); return n; }, { replace: true });
   const [creating, setCreating] = useState(false);
-  const [isAddingPassKey, setIsAddingPassKey] = useState(false);
-  const canAddPassKey = !!user && !FIELD_ROLES.includes(user.role) && user.role !== 'owner';
 
   const { data, loading, error, reload: reloadData, fromSnapshot } = useApi<Payload>('/maintenance/issues');
   // Asked at the same time as the full list and much smaller, so the header, the tab counts and the Open tab's first rows
@@ -138,27 +165,30 @@ export default function MaintenancePage() {
   useEffect(() => {
     const it = issues.find(i => i.id === selected);
     if (it && it.state !== 'resolved' && isOffDayPassKey(it)) { setTab('history'); return; }
-    if (it && tab !== 'history' && tab !== 'catalog' && tab !== 'rules' && tab !== 'profit' && tab !== 'pass_key') setTab(it.state === 'resolved' ? 'done' : awaitingOwner(it) ? 'approval' : 'open');
+    if (it && tab !== 'history' && tab !== 'catalog' && tab !== 'rules' && tab !== 'profit' && tab !== 'job_list' && tab !== 'tech_pay' && tab !== 'pass_key') setTab(it.state === 'resolved' ? 'done' : awaitingOwner(it) ? 'approval' : waitingFor(it) ? 'office' : tab === 'office' && needsSupport(it) ? 'office' : 'open');
   }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const monthStart = mytDay(0).slice(0, 7);
   const open = issues.filter(i => i.state !== 'resolved');
   const approval = open.filter(awaitingOwner);
   const recentDone = issues.filter(i => i.state === 'resolved' && i.resolvedAt && Date.parse(i.resolvedAt) > Date.now() - 30 * 864e5);
-  // The header counts what the tabs count: a job waiting for its owner sits under that tab, not under Open.
-  const openTab = open.filter(i => !awaitingOwner(i) && !isOffDayPassKey(i));
+  // The header counts what the tabs count: a job waiting for its owner or for the office sits under that tab, not under
+  // Open (the same rule as onOpenTab, which counts the first view on the server).
+  const openTab = open.filter(i => !awaitingOwner(i) && !isOffDayPassKey(i) && !waitingFor(i));
   const urgent = openTab.filter(isUrgent).length;
   const passKeys = openTab.filter(i => typeOf(i) === 'pass_key');
   const passKeysOn = (day: PassKeyDay): Issue[] => passKeys.filter(i => passKeyDay(i.dueOn ?? null, mytDay(1)) === day);
   const support = openTab.filter(needsSupport);
+  // Waiting for office: reports to sort, jobs that need a contractor, technicians asking for support (the menu's count).
+  const office = open.filter(onOfficeTab);
   const monthCost = issues.filter(i => i.state === 'resolved' && (i.resolvedAt ?? '').slice(0, 7) === monthStart).reduce((s, i) => s + (i.finalAmount ?? 0), 0);
 
-  const base = tab === 'open' ? openTab : tab === 'pass_key' ? passKeysOn(passKeyDayShown) : tab === 'support' ? support : tab === 'approval' ? approval : tab === 'done' ? recentDone : issues;
+  const base = tab === 'open' ? openTab : tab === 'pass_key' ? passKeysOn(passKeyDayShown) : tab === 'office' ? office : tab === 'approval' ? approval : tab === 'done' ? recentDone : issues;
   const ql = q.trim().toLowerCase();
   const rows = base.filter(i => (!ql || `${unitText(i)} ${i.propertyName} ${i.title} ${i.vendorName ?? ''}`.toLowerCase().includes(ql)))
     // Open jobs in the order they are worked: Urgent, Pass key, then Normal one by one by due date (the day reported when none).
     .sort((a, b) => tab === 'pass_key' ? checkInAt(a).localeCompare(checkInAt(b))
-      : tab === 'open' ? openOrder(a, b)
+      : tab === 'open' || tab === 'office' ? openOrder(a, b)
       : b.reportedAt.localeCompare(a.reportedAt));
   // Every building with units, not only those with a job loaded (request M1): a filter that lists a building with no
   // jobs simply shows none.
@@ -179,10 +209,10 @@ export default function MaintenancePage() {
   const historySpend = tab === 'history' ? rows.reduce((s, i) => s + (i.finalAmount ?? 0), 0) : 0;
 
   // Until the full list lands, the counts are the first view's (the same rules, counted on the server).
-  const counts = data ? { open: openTab.length, urgent, support: support.length, approval: approval.length, passKeys: passKeys.length, monthCost }
-    : early ? { ...early.summary, monthCost: early.summary.monthCost ?? 0 } : null;
+  const counts = data ? { open: openTab.length, urgent, support: support.length, office: office.length, approval: approval.length, passKeys: passKeys.length, monthCost }
+    : early ? { ...early.summary, office: early.summary.office ?? early.summary.support, monthCost: early.summary.monthCost ?? 0 } : null;
   const sub = counts
-    ? `${counts.open} open · ${counts.urgent} urgent${counts.support ? ` · ${counts.support} need support` : ''} · ${counts.approval} awaiting owner approval${money && !fromSnapshot && !first.fromSnapshot ? ` · this month ${rm(counts.monthCost)}` : ''}`
+    ? `${counts.open} open · ${counts.urgent} urgent${counts.office ? ` · ${counts.office} waiting for the office` : ''} · ${counts.approval} awaiting owner approval${money && !fromSnapshot && !first.fromSnapshot ? ` · this month ${rm(counts.monthCost)}` : ''}`
     : 'Maintenance jobs on every unit';
   // The first view only fills the Open tab with no search; any other view waits for the full list.
   const earlyRows = early && tab === 'open' && !ql ? early.data : null;
@@ -214,7 +244,7 @@ export default function MaintenancePage() {
         above={tab === 'history' && rows.length > 0 && money ? (
           <div className="text-copy text-muted-ink py-2 px-[22px] max-md:px-4 [border-bottom:1px_solid_var(--color-line-soft)]">{rows.length} {rows.length === 1 ? 'job' : 'jobs'} · {rm(historySpend)} spent{q ? ` matching "${q}"` : ''}</div>
         ) : undefined}
-        empty={{ title: tab === 'pass_key' ? `No pass key handovers ${passKeyDayShown}.` : tab === 'support' ? 'No technician is waiting for support.' : tab === 'approval' ? 'Nothing is waiting for an owner.' : tab === 'done' ? 'No job finished in the last 30 days.' : tab === 'history' ? 'No jobs yet.' : 'No open maintenance jobs.',
+        empty={{ title: tab === 'pass_key' ? `No pass key handovers ${passKeyDayShown}.` : tab === 'office' ? 'Nothing is waiting for the office.' : tab === 'approval' ? 'Nothing is waiting for an owner.' : tab === 'done' ? 'No job finished in the last 30 days.' : tab === 'history' ? 'No jobs yet.' : 'No open maintenance jobs.',
           action: tab === 'open' ? { label: 'Add maintenance job', onClick: () => setCreating(true) } : undefined }} />
     </>
   );
@@ -225,15 +255,17 @@ export default function MaintenancePage() {
         actions={<>
           <Button size="sm" variant="secondary" icon={<Icon name="Users" size="sm" />} onClick={() => navigate('/hr/employees?tab=employee-master')}>Technicians</Button>
           {(data ?? early)?.jobTypes && <Button size="sm" variant={tab === 'rules' ? 'primary' : 'secondary'} icon={<Icon name="ShieldCheck" size="sm" />} onClick={() => setTab(tab === 'rules' ? 'open' : 'rules')}>Approval rules</Button>}
+          <Button size="sm" variant={tab === 'job_list' ? 'primary' : 'secondary'} icon={<Icon name="ListChecks" size="sm" />} onClick={() => setTab(tab === 'job_list' ? 'open' : 'job_list')}>Job list</Button>
+          {!FIELD_ROLES.includes(user!.role) && <Button size="sm" variant={tab === 'tech_pay' ? 'primary' : 'secondary'} icon={<Icon name="Wallet" size="sm" />} onClick={() => setTab(tab === 'tech_pay' ? 'open' : 'tech_pay')}>Technician pay</Button>}
           {money && <Button size="sm" variant={tab === 'profit' ? 'primary' : 'secondary'} icon={<Icon name="TrendingUp" size="sm" />} onClick={() => setTab(tab === 'profit' ? 'open' : 'profit')}>Profit by job</Button>}
+          {spend && <Button size="sm" variant="secondary" icon={<Icon name="Receipt" size="sm" />} onClick={() => navigate('/operations/maintenance/spend')}>Spend</Button>}
           {SHOW_CATALOG && <Button size="sm" variant={tab === 'catalog' ? 'primary' : 'secondary'} icon={<Icon name="Package" size="sm" />} onClick={() => setTab(tab === 'catalog' ? 'open' : 'catalog')}>Item catalog</Button>}
         </>}
         primary={<>
-          {canAddPassKey && <Button size="sm" variant="secondary" className="max-sm:-order-1!" icon={<Icon name="KeyRound" size="sm" />} onClick={() => setIsAddingPassKey(true)}>Add pass key job</Button>}
           <Button size="sm" variant="primary" icon={<Icon name="Plus" size="sm" />} onClick={() => setCreating(true)}>Add maintenance job</Button>
         </>} />
 
-      {tab === 'rules' ? <ApprovalRulesPanel /> : tab === 'profit' ? <div className="flex-1 min-h-0 overflow-y-auto"><JobProfitView kind="maintenance" onOpen={id => { setTab('history'); setSelected(id); }} /></div> : tab === 'catalog' ? (
+      {tab === 'rules' ? <ApprovalRulesPanel /> : tab === 'job_list' ? <MaintenanceJobList /> : tab === 'tech_pay' ? <MaintenanceTechnicianPay onOpenJob={id => { setTab('history'); setSelected(id); }} /> : tab === 'profit' ? <div className="flex-1 min-h-0 overflow-y-auto"><JobProfitView kind="maintenance" onOpen={id => { setTab('history'); setSelected(id); }} /></div> : tab === 'catalog' ? (
         <MaintenanceItems fallback={<CatalogPanel skus={sku.data?.data ?? []} loading={sku.loading} canWrite={mayWork(user, 'maintenance')} onCreate={createSku} onUpdate={updateSku} />} onChanged={sku.reload} />
       ) : (
         <SplitPane open={!!sel} onClose={() => setSelected(null)} width={580}
@@ -244,7 +276,7 @@ export default function MaintenancePage() {
             <MetricSegmented<JobTab> label="Jobs" value={tab as JobTab} onChange={t => { setTab(t); setSelected(null); }} options={[
               { key: 'open', label: 'Open', count: counts?.open },
               ...((data ?? early)?.jobTypes ? [{ key: 'pass_key' as const, label: 'Pass key', count: counts?.passKeys ?? 0 }] : []),
-              { key: 'support', label: 'Needs support', count: counts?.support, tone: counts?.support ? 'warning' as const : undefined },
+              { key: 'office', label: 'Waiting for office', short: 'For office', count: counts?.office, tone: counts?.office ? 'warning' as const : undefined },
               { key: 'approval', label: 'Awaiting owner approval', short: 'Owner approval', count: counts?.approval },
               { key: 'done', label: 'Done' },
               { key: 'history', label: 'History' },
@@ -254,8 +286,8 @@ export default function MaintenancePage() {
         </>} />
       )}
 
-      {creating && <NewJobModal units={roster} onClose={() => setCreating(false)} onDone={id => { setCreating(false); reload(); setTab('open'); setSelected(id); }} />}
-      {isAddingPassKey && <PassKeyJobForm units={roster} onClose={() => setIsAddingPassKey(false)} onDone={id => { setIsAddingPassKey(false); reload(); setTab('open'); setSelected(id); }} />}
+      {/* One Add screen (step 2 of the task flow): a job from the job list, Pass key, or the repair form one link away. */}
+      {creating && <AddJobForm units={roster} onClose={() => setCreating(false)} onDone={id => { setCreating(false); reload(); setTab('open'); setSelected(id); }} />}
     </div>
   );
 }
@@ -266,18 +298,26 @@ const unitText = ({ unitNumber }: Pick<Issue, 'unitNumber'>): string => unitNumb
 const jobLabel = (i: Issue) => `${buildingName(i.propertyName)} ${unitText(i)}`;
 // Some rows are in progress without a start time (set before Start repair recorded one), so the state counts too.
 const started = (i: Issue) => !!i.startedAt || i.state === 'in_progress';
-type Move = 'start' | 'end' | 'reopen';
+type Move = 'start' | 'end' | 'reopen' | 'done';
 /** Why a ticked job is left alone by a move, or null when the move applies. */
 function moveSkip(i: Issue, move: Move): string | null {
   if (move === 'reopen') return i.state === 'resolved' ? null : 'Not finished';
   if (i.state === 'resolved') return 'Already finished';
+  /* Done in bulk (chew, 25 Nov 2026: a button to tick many done at once): a repair finished with no cost closes at RM 0; one with a
+     quote or an amount is closed on its own, with the amount and who pays. */
+  if (move === 'done') {
+    if (typeOf(i) === 'pass_key') return 'A pass key job: use Done on it';
+    if (!i.endedAt) return 'Repair not finished yet';
+    if ((i.quotedAmount ?? 0) > 0 || (i.finalAmount ?? 0) > 0 || (i.contractorAmount ?? 0) > 0) return 'Has a cost: close it on its own with the amount';
+    return null;
+  }
   if (move === 'start') return started(i) ? 'Already started' : awaitingOwner(i) ? "Waiting for the owner's approval" : null;
   return !i.startedAt ? 'Not started' : i.endedAt ? 'Repair already finished' : null;
 }
 const collectedText = (i: Issue) => (i.collectedAt ? `Collected ${dateShort(i.collectedAt)}` : COLLECT_FROM[i.chargeTo] && (i.finalAmount ?? i.quotedAmount) ? 'Not yet' : '');
 const paidText = (i: Issue) => (i.contractorPaidAt ? `Paid ${dateShort(i.contractorPaidAt)}` : i.contractorAmount != null ? 'Not yet' : '');
 const isOpenJob = (i: Issue): boolean => i.state !== 'resolved';
-const MOVE_DONE: Record<Move, string> = { start: 'started', end: 'marked repair finished', reopen: 'reopened' };
+const MOVE_DONE: Record<Move, string> = { start: 'started', end: 'marked repair finished', reopen: 'reopened', done: 'closed as done (no cost)' };
 const COST_SLIDER_START: RangeBounds = { lowest: 0, highest: 1000 };
 
 function IssueTable({ tab, rows, loading, error, onRetry, selected, onSelect, money, canBulk, onChanged, buildingOptions, unitOptions, toolbar, filtered, onClearFilters, empty, above }: {
@@ -314,9 +354,16 @@ function IssueTable({ tab, rows, loading, error, onRetry, selected, onSelect, mo
   async function bulkMove(picked: Issue[], move: Move, clear: () => void) {
     const todo = picked.filter(i => !moveSkip(i, move));
     const left = picked.filter(i => moveSkip(i, move)).map(i => ({ label: jobLabel(i), reason: moveSkip(i, move)! }));
+    if (move === 'done') {
+      const ok = await ask({ title: `Close ${plural(todo.length, 'job')} as done?`, confirmLabel: `Close ${plural(todo.length, 'job')}`, cancelLabel: 'Keep open',
+        body: 'Each is closed with no cost (RM 0) and moves to Done. A job with a quote or an amount is left for you to close on its own.',
+        meta: left.length ? <>{plural(left.length, 'ticked job')} {left.length === 1 ? 'is' : 'are'} left as they are.</> : undefined });
+      if (ok === null) return;
+    }
     setBusy(move);
     const res = await runEach(todo, i => (move === 'start' ? api.post(`/maintenance/issues/${i.id}/start`, {})
       : move === 'end' ? api.post(`/maintenance/issues/${i.id}/end`, {})
+      : move === 'done' ? api.post(`/maintenance/issues/${i.id}/complete`, { finalAmount: 0 })
       : api.patch(`/maintenance/issues/${i.id}`, { state: 'reopened' })), jobLabel);
     setBusy(null);
     const failed = [...res.failed, ...left];
@@ -420,6 +467,7 @@ function IssueTable({ tab, rows, loading, error, onRetry, selected, onSelect, mo
             <Button size="sm" variant="secondary" icon={<Icon name="UserPlus" size="sm" />} onClick={() => setAssigning({ rows: picked, clear })}>Assign</Button>
             {can('start') && <Button size="sm" variant="secondary" icon={<Icon name="Play" size="sm" />} loading={busy === 'start'} onClick={() => void bulkMove(picked, 'start', clear)}>Start repair</Button>}
             {can('end') && <Button size="sm" variant="secondary" icon={<Icon name="Flag" size="sm" />} loading={busy === 'end'} onClick={() => void bulkMove(picked, 'end', clear)}>Repair finished</Button>}
+            {money && can('done') && <Button size="sm" variant="primary" icon={<Icon name="CheckCheck" size="sm" />} loading={busy === 'done'} onClick={() => void bulkMove(picked, 'done', clear)}>Done (no cost)</Button>}
             {money && can('reopen') && <Button size="sm" variant="secondary" icon={<Icon name="RotateCcw" size="sm" />} loading={busy === 'reopen'} onClick={() => void bulkMove(picked, 'reopen', clear)}>Reopen</Button>}
             {picked.some(isOpenJob) && <Button size="sm" variant="danger" icon={<Icon name="Trash2" size="sm" />} loading={busy === 'delete'} onClick={() => void deleteJobs(picked, clear)}>Delete</Button>}
           </>;
@@ -502,7 +550,23 @@ function IssueDetail({ issue: i, billing, money, skus, onClose, onChanged }: { i
   const [blockOpen, setBlockOpen] = useState(false);
   const [completeOpen, setCompleteOpen] = useState(false);
   const [exchange, setExchange] = useState(false);
+  const [makingJob, setMakingJob] = useState(false);
+  // The fields start from the job and follow it when it changes under them (Arrange a contractor, the items, someone
+  // else), so a later Save never sends back an old figure. Adjusted while rendering, so nothing shows the old one.
+  const [seen, setSeen] = useState(i);
+  if (seen !== i) {
+    setSeen(i);
+    if (i.vendorName !== seen.vendorName) setAssignee(i.vendorName ?? '');
+    if (i.skuId !== seen.skuId) setItem(i.skuId ?? 'other');
+    if (i.quotedAmount !== seen.quotedAmount) setQuoteSen(i.quotedAmount);
+    if (i.billingDate !== seen.billingDate) setBillingDate(i.billingDate ?? '');
+    if (i.chargeTo !== seen.chargeTo) setPayer(i.chargeTo);
+    if (i.contractorAmount !== seen.contractorAmount) setOwedSen(i.contractorAmount);
+  }
   const done = i.state === 'resolved';
+  // Waiting for office (0462): a report is made a job or closed first; a contractor-only job waits for its contractor.
+  const why = waitingFor(i);
+  const isReport = !!why && why !== 'contractor';
   const isTypedAssignee = !!assignee.trim() && !techs.some(t => t.name === assignee);
   const media = (files.data?.data ?? []).filter(f => f.kind === 'photo' || f.kind === 'video');
   const docs = (files.data?.data ?? []).filter(f => f.kind !== 'photo' && f.kind !== 'video');
@@ -515,7 +579,13 @@ function IssueDetail({ issue: i, billing, money, skus, onClose, onChanged }: { i
   const isPassKey = typeOf(i) === 'pass_key';
   const { user } = useSession();
   const canDeletePassKey = isPassKey && !done && !!user && !FIELD_ROLES.includes(user.role) && user.role !== 'owner';
-  const doneWhy = awaitingOwner(i) ? "Waiting for the owner's approval." : counts.after === 0 ? 'Add a photo of the fixed job first (Photos, Fixed).' : null;
+  // Arrange a contractor (stage 4 of the task flow): a job waiting for one has its own box in place of Assigned to.
+  const arranging = !done && (why === 'contractor' || why === 'need_outsource');
+  // On a contractor job, what we pay the contractor, the quote and who pays are management's (maintenanceOutsource).
+  const mayPrice = mayWork(user, 'maintenanceOutsource');
+  const priceLocked = isContractorJob(i) && !mayPrice;
+  const doneWhy = priceLocked ? 'Only management marks a contractor job done: it sets the final amount and who pays.'
+    : awaitingOwner(i) ? "Waiting for the owner's approval." : counts.after === 0 ? 'Add a photo of the fixed job first (Photos, Fixed).' : null;
 
   const refresh = useCallback(() => { files.reload(); onChanged(); }, [files, onChanged]);
   // Inside its own box a file shows its date only; an older kind (a claim, invoice or receipt) keeps its name too.
@@ -543,6 +613,23 @@ function IssueDetail({ issue: i, billing, money, skus, onClose, onChanged }: { i
     const ok = await ask({ title: `Remove this ${m.kind === 'video' ? 'video' : 'photo'}?`, body: 'It is deleted from the job for everyone.', confirmLabel: 'Remove', danger: true });
     if (ok === null) return;
     void act('remove', () => api.del(`/maintenance/issues/${i.id}/photos/${m.id}`), m.kind === 'video' ? 'Video removed.' : 'Photo removed.');
+  }
+  // A unit with a pass key fee charges its owner when the job is done (functions/_lib/passKeyJobs.ts): the toast says so.
+  async function passKeyDone() {
+    setBusy('passKeyDone');
+    try {
+      const r = await api.post<{ charged?: { amount: number; incurredOn: string } | null }>(`/maintenance/issues/${i.id}/pass-key-done`, {});
+      toast({ tone: 'success', title: 'Pass key done.', body: r?.charged ? `${rm(r.charged.amount)} charged to the owner, dated ${date(r.charged.incurredOn)}, the check-in day.` : undefined });
+      refresh();
+    } catch (e) { toast({ tone: 'critical', title: 'Not saved.', body: errorMessage(e, 'Try again in a moment.') }); }
+    finally { setBusy(null); }
+  }
+  async function noJobNeeded() {
+    const ok = await ask({ title: 'Close this report with no job?', confirmLabel: 'No job needed',
+      body: 'Nothing is done and nobody is charged. The report and its photos stay under History, and Reopen brings it back here.',
+      meta: <>{jobLabel(i)} · {i.title}</> });
+    if (ok === null) return;
+    void act('noJob', () => api.post(`/maintenance/issues/${i.id}/no-job`, {}), 'Report closed: no job needed.');
   }
   async function deletePassKeyJob() {
     const ok = await ask({ title: 'Delete this Pass key job?', confirmLabel: 'Delete job', danger: true,
@@ -625,6 +712,13 @@ function IssueDetail({ issue: i, billing, money, skus, onClose, onChanged }: { i
           : <StatusBadge tone="warning">Not collected</StatusBadge>)}
       </div>
       {i.detail && <p className="m-0 text-ink whitespace-pre-wrap">{i.detail}</p>}
+      {(i.fromIssue || i.helperName || (i.handedOverBy && !why)) && (
+        <div className="flex flex-col gap-0.5 text-meta text-muted-ink">
+          {i.fromIssue && <span>From {i.fromIssue.by ? `${i.fromIssue.by}'s check` : 'a check'}{i.fromIssue.title ? `: ${i.fromIssue.title}` : ''}</span>}
+          {i.handedOverBy && !why && <span>Handed to the office by {i.handedOverBy}</span>}
+          {i.helperName && <span>Helped by {i.helperName}</span>}
+        </div>
+      )}
 
       <ol className="m-0 p-0 list-none flex flex-col">
         {steps.map((s, n) => (
@@ -639,6 +733,20 @@ function IssueDetail({ issue: i, billing, money, skus, onClose, onChanged }: { i
           </li>
         ))}
       </ol>
+
+      {why && (
+        <div className="rounded-control bg-warning-bg text-warning p-3 flex flex-col gap-2">
+          <span className="font-semibold">{WAITING[why].label} · waiting for the office</span>
+          <span>{WAITING[why].body(i)}</span>
+          {isReport && <div className="flex gap-2 flex-wrap">
+            <Button size="sm" variant="primary" className="max-sm:min-h-11" onClick={() => setMakingJob(true)}>Make it a job</Button>
+            <Button size="sm" variant="secondary" className="max-sm:min-h-11" loading={busy === 'noJob'} onClick={() => void noJobNeeded()}>No job needed</Button>
+          </div>}
+        </div>
+      )}
+      {arranging && <ArrangeContractor issue={i} techs={techs} billing={billing} mayPrice={mayPrice} onDone={refresh} />}
+      {makingJob && <AddJobForm units={[]} report={{ id: i.id, place: `${buildingName(i.propertyName)} ${unitText(i)}`, title: i.title, category: i.category, urgent: isUrgent(i) }}
+        onClose={() => setMakingJob(false)} onDone={() => { setMakingJob(false); toast({ tone: 'success', title: 'Made a job.', body: 'It is under Open now.' }); refresh(); }} />}
 
       {awaitingOwner(i) && (
         <div className="rounded-control bg-warning-bg text-warning p-3 flex flex-col gap-2">
@@ -665,18 +773,19 @@ function IssueDetail({ issue: i, billing, money, skus, onClose, onChanged }: { i
       {!done && i.jobType && <JobPlan i={i} busy={busy} act={act} />}
       {waitingParts(i) && <div className="rounded-control bg-warning-bg text-warning p-3">The owner approved. The technicians see this job once the parts are ticked as arrived.</div>}
 
-      {!done && (
+      {!done && !arranging && (
         <section className="flex flex-col gap-2">
           <h3 className="m-0 text-copy font-semibold">Assigned to</h3>
-          <div className="max-sm:[&>div>span:last-child>button]:min-h-11"><AssigneePicker value={assignee} onChange={pickAssignee} techs={techs} /></div>
+          <div className="max-sm:[&>div>span:last-child>button]:min-h-11"><AssigneePicker key={i.vendorName ?? ''} value={assignee} onChange={pickAssignee} techs={techs} /></div>
           {isTypedAssignee && <Button size="sm" variant="secondary" className="self-start" disabled={assignee.trim() === (i.vendorName ?? '')} disabledReason="Type a different name."
             loading={busy === 'assign'} onClick={() => assignTo(assignee.trim())}>Save</Button>}
         </section>
       )}
       {!isPassKey && <section className="flex flex-col gap-2 rounded-card border border-solid border-line p-3.5">
         <h3 className="m-0 text-copy font-semibold">Items, cost and profit</h3>
-        <JobMoneyPanel kind="maintenance" jobId={i.id} unitId={i.unitId} catalog={skus} onChanged={onChanged}
-          itemsLocked={done ? 'The job is finished; reopen it to change its items.' : i.ownerApprovedAt && i.chargeTo === 'owner' ? 'The owner approved this quote, so its items stay as they are.' : null}
+        <JobMoneyPanel key={[i.quotedAmount, i.contractorAmount, i.finalAmount, i.chargeTo, i.state].join('|')} kind="maintenance" jobId={i.id} unitId={i.unitId} catalog={skus} onChanged={onChanged}
+          itemsLocked={done ? 'The job is finished; reopen it to change its items.' : priceLocked ? 'Only management changes the items of a contractor job: their total is its quote.'
+            : i.ownerApprovedAt && i.chargeTo === 'owner' ? 'The owner approved this quote, so its items stay as they are.' : null}
           fallback={<>
       {!done && (
           <section className="flex flex-col gap-2">
@@ -693,23 +802,24 @@ function IssueDetail({ issue: i, billing, money, skus, onClose, onChanged }: { i
       </section>}
       {done && i.vendorName && <p className="m-0 text-muted-ink">Done by {i.vendorName}{i.assigneeKind ? ` (${KIND_WORD[i.assigneeKind].toLowerCase()})` : ''}.</p>}
 
-      {isPassKey ? null : money ? (
+      {isPassKey || arranging ? null : money ? (
         <section className="flex flex-col gap-2.5 rounded-card border border-solid border-line p-3.5">
           <h3 className="m-0 text-copy font-semibold">Quote and billing</h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <FormRow label={done ? 'Final amount' : 'Quote, RM'}>
-              {done ? <span className="h-10 flex items-center tabular-nums">{i.finalAmount != null ? rm(i.finalAmount) : '—'}</span>
+              {done || priceLocked ? <span className="h-10 flex items-center tabular-nums">{(done ? i.finalAmount : i.quotedAmount) != null ? rm((done ? i.finalAmount : i.quotedAmount)!) : '—'}</span>
                 : <MoneyInput prefix className={INPUT} valueSen={quoteSen} onChangeSen={setQuoteSen} aria-label="Quote in RM" />}
             </FormRow>
             {billing && <FormRow label="Billing date" hint="The cost goes on the unit in this month.">
               <DateField aria-label="Billing date" className={INPUT} value={billingDate} onChange={setBillingDate} />
             </FormRow>}
-            {done || !i.unitId
+            {done || !i.unitId || priceLocked
               ? <FormRow label="Who pays"><span className="h-10 flex items-center">{PAYER[i.chargeTo]}</span></FormRow>
               : <ChoiceChips<ChargeTo> label="Who pays" value={payer} onChange={setPayer}
                   options={(['owner', 'the_conts', 'guest_deposit'] as ChargeTo[]).concat(i.chargeTo === 'warranty' ? ['warranty'] : []).map(p => ({ value: p, label: PAYER[p] }))} />}
           </div>
-          {(!done || billing) && <Button size="sm" variant="secondary" className="self-start" disabled={!Object.keys(billingDelta).length} disabledReason="Change something first."
+          {priceLocked && <span className="text-meta text-muted-ink">Only management sets the contractor's price, the quote and who pays on a contractor job.</span>}
+          {(billing || (!done && !priceLocked)) && <Button size="sm" variant="secondary" className="self-start" disabled={!Object.keys(billingDelta).length} disabledReason="Change something first."
             loading={busy === 'billing'} onClick={() => void act('billing', () => api.patch(`/maintenance/issues/${i.id}`, billingDelta), 'Saved.',
               done && billingDelta.billingDate ? 'The cost on the unit moved to the new billing date.' : undefined)}>Save</Button>}
 
@@ -735,11 +845,11 @@ function IssueDetail({ issue: i, billing, money, skus, onClose, onChanged }: { i
               ) : <span className="text-meta text-muted-ink">{PAYER[i.chargeTo]} pays: nothing to collect.</span>}
               <div className="flex flex-col gap-1.5">
                 <span className="font-medium">Owed to {i.vendorName ?? 'the technician or contractor'}</span>
-                <div className="flex gap-2">
+                {priceLocked ? <span className="tabular-nums">{i.contractorAmount != null ? rm(i.contractorAmount) : '—'}</span> : <div className="flex gap-2">
                   <div className="flex-1 min-w-0"><MoneyInput prefix className={INPUT} valueSen={owedSen} onChangeSen={setOwedSen} aria-label="Amount owed to the technician or contractor in RM" /></div>
                   <Button size="sm" variant="secondary" className="h-10" disabled={owedSen === i.contractorAmount} disabledReason="Change the amount first."
                     loading={busy === 'owed'} onClick={() => void act('owed', () => api.patch(`/maintenance/issues/${i.id}`, { contractorAmount: owedSen }), 'Amount owed saved.')}>Save</Button>
-                </div>
+                </div>}
                 <span className="text-meta text-muted-ink">What their claim says. Attach the claim below so accounts can pay it.</span>
               </div>
               {!!i.staffPurchasesSen && (
@@ -856,9 +966,9 @@ function IssueDetail({ issue: i, billing, money, skus, onClose, onChanged }: { i
           {/* Phones have no hover, so the reason a button is off is written out. The bar sticks to the bottom of a long sheet on phones. */}
           {isPassKey ? <section className="flex flex-col gap-2 pt-4 [border-top:1px_solid_var(--color-line-soft)] max-sm:order-last max-sm:sticky max-sm:bottom-0 max-sm:z-[2] max-sm:-mx-5 max-sm:-mb-5 max-sm:px-5! max-sm:pb-4! max-sm:rounded-none! max-sm:border-x-0! max-sm:border-b-0! max-sm:bg-card max-sm:shadow-[0_-6px_12px_-8px_rgba(0,0,0,0.25)]">
             <Button variant="primary" icon={<Icon name="KeyRound" size="sm" />} loading={busy === 'passKeyDone'} disabled={media.length === 0} disabledReason="Add a photo first."
-              onClick={() => void act('passKeyDone', () => api.post(`/maintenance/issues/${i.id}/pass-key-done`, {}), 'Pass key done.')}>Pass key done</Button>
+              onClick={() => void passKeyDone()}>Pass key done</Button>
             {media.length === 0 && <span className="text-meta text-muted-ink">Add a photo first.</span>}
-          </section> : (!started(i) || money) && <section className="flex flex-col gap-2 pt-4 [border-top:1px_solid_var(--color-line-soft)] max-sm:order-last max-sm:sticky max-sm:bottom-0 max-sm:z-[2] max-sm:-mx-5 max-sm:-mb-5 max-sm:px-5! max-sm:pb-4! max-sm:rounded-none! max-sm:border-x-0! max-sm:border-b-0! max-sm:bg-card max-sm:shadow-[0_-6px_12px_-8px_rgba(0,0,0,0.25)]">
+          </section> : !isReport && !arranging && (!started(i) || money) && <section className="flex flex-col gap-2 pt-4 [border-top:1px_solid_var(--color-line-soft)] max-sm:order-last max-sm:sticky max-sm:bottom-0 max-sm:z-[2] max-sm:-mx-5 max-sm:-mb-5 max-sm:px-5! max-sm:pb-4! max-sm:rounded-none! max-sm:border-x-0! max-sm:border-b-0! max-sm:bg-card max-sm:shadow-[0_-6px_12px_-8px_rgba(0,0,0,0.25)]">
             <div className="grid grid-flow-col auto-cols-fr gap-3">
               {/* One black button, the next step: Start repair until it is under way, then Mark done. */}
               {!started(i) && <Button variant="primary" icon={<Icon name="Play" size="sm" />} loading={busy === 'start'} disabled={awaitingOwner(i)} disabledReason="Waiting for the owner's approval."
@@ -881,6 +991,102 @@ function IssueDetail({ issue: i, billing, money, skus, onClose, onChanged }: { i
       {exchange && <ExchangeModal jobLabel={`${jobLabel(i)} · ${i.title}`} skus={skus.filter(s => s.active)} onClose={() => setExchange(false)}
         onExchange={(s, qty) => { setExchange(false); void act('exchange', () => api.post(`/maintenance/issues/${i.id}/exchange`, { skuId: s.id, qty }), 'Drawn from stock.', `${qty} x ${s.name}.`); }} />}
     </div>
+  );
+}
+
+/** Arrange a contractor (stage 4 of the task flow, chew 10 Dec 2026), on a job waiting for one: anyone in the office
+ *  names the contractor and the visit; management (maintenanceOutsource) also fills what we pay the contractor, the quote
+ *  and who pays. Example: the contractor charges RM 500, the owner's quote is RM 600; the RM 600 goes on the unit's costs
+ *  and the RM 100 between is the company's. One Assign saves it all, and the job leaves Waiting for office, assigned;
+ *  the visit is a repair window on the job. */
+function ArrangeContractor({ issue: i, techs, billing, mayPrice, onDone }: { issue: Issue; techs: Technician[]; billing: boolean; mayPrice: boolean; onDone: () => void }) {
+  const toast = useToast();
+  const [name, setName] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [price, setPrice] = useState<number | null>(i.contractorAmount);
+  const [quote, setQuote] = useState<number | null>(i.quotedAmount);
+  // The quote follows the contractor's price until it is typed: the owner may be charged more.
+  const [ownQuote, setOwnQuote] = useState(i.quotedAmount != null);
+  const [payer, setPayer] = useState<ChargeTo>(i.chargeTo);
+  const [error, setError] = useState<{ name?: string; visit?: string; form?: string }>({});
+  const [busy, setBusy] = useState(false);
+  const more = price != null && quote != null && payer !== 'the_conts' ? quote - price : 0;
+
+  async function assign() {
+    const who = name.trim();
+    const bad = {
+      name: who ? undefined : 'Pick the contractor, or type a new one.',
+      visit: (from || to) && !(from && to) ? 'Give the visit a start and an end, or leave both empty.' : from && to && to <= from ? 'The visit must end after it starts.' : undefined,
+    };
+    if (bad.name || bad.visit) { setError(bad); return; }
+    setBusy(true); setError({});
+    const body: Record<string, unknown> = { assigneeName: who, outsource: true };
+    if (mayPrice) {
+      if (billing && price !== i.contractorAmount) body.contractorAmount = price;
+      if (quote !== i.quotedAmount) body.quotedAmount = quote;
+      if (i.unitId && payer !== i.chargeTo) body.chargeTo = payer;
+    }
+    let state = '';
+    try { ({ state } = await api.patch<{ state: string }>(`/maintenance/issues/${i.id}`, body)); }
+    catch (e) {
+      const fields = e instanceof ApiFailure ? e.fields ?? {} : {};
+      setError({ name: fields.assigneeName, form: fields.assigneeName ? undefined : errorMessage(e, 'Not saved. Try again.') });
+      setBusy(false);
+      return;
+    }
+    const next = state === 'waiting' ? "The quote waits for the owner's approval." : 'It is under Open now.';
+    let toastBody = next, tone: 'success' | 'warning' = 'success';
+    // Assigned first, so a visit that fails is named, not a reason to undo the assignment.
+    if (from && to) {
+      try {
+        const w = await api.post<{ overlaps: unknown[] }>(`/maintenance/issues/${i.id}/windows`, { startsAt: from, endsAt: to });
+        if (w.overlaps.length) { tone = 'warning'; toastBody = `The visit overlaps ${plural(w.overlaps.length, 'reservation')}. Make sure the guest agreed. ${next}`; }
+      } catch (e) {
+        tone = 'warning'; toastBody = `The visit was not saved (${errorMessage(e, 'try again')}). Add it under Repair windows.`;
+      }
+    }
+    toast({ tone, title: `Assigned to ${who}.`, body: toastBody });
+    setBusy(false);
+    onDone();
+  }
+
+  return (
+    <section className="flex flex-col gap-3 rounded-card border border-solid border-line p-3.5">
+      <h3 className="m-0 text-copy font-semibold">Arrange a contractor</h3>
+      <FormRow label="Contractor" error={error.name}>
+        <div className="max-sm:[&>div>span:last-child>button]:min-h-11">
+          <AssigneePicker contractors value={name} techs={techs} onChange={v => { setName(v); setError(x => ({ ...x, name: undefined, form: undefined })); }} />
+        </div>
+      </FormRow>
+      <FormRow label="Visit (optional)" error={error.visit} hint="When the contractor comes, Malaysia time. It is kept under Repair windows.">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <DateTimeField aria-label="Visit from" className={INPUT} value={from}
+            onChange={v => { setFrom(v); if (v && !to) setTo(windowEndFor(v)); setError(x => ({ ...x, visit: undefined })); }} />
+          <DateTimeField aria-label="Visit to" className={INPUT} value={to} min={from || undefined}
+            onChange={v => { setTo(v); setError(x => ({ ...x, visit: undefined })); }} />
+        </div>
+      </FormRow>
+      {mayPrice ? (
+        <>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {billing && <FormRow label="Contractor's price, RM" hint="What we pay the contractor.">
+              <MoneyInput prefix className={INPUT} valueSen={price} onChangeSen={v => { setPrice(v); if (!ownQuote) setQuote(v); }} aria-label="Contractor's price in RM" />
+            </FormRow>}
+            <FormRow label="Quote, RM" hint="What goes on the unit's costs when it is done. It can be more than the contractor's price.">
+              <MoneyInput prefix className={INPUT} valueSen={quote} onChangeSen={v => { setQuote(v); setOwnQuote(true); }} aria-label="Quote in RM" />
+            </FormRow>
+          </div>
+          {more > 0 && <span className="text-meta text-muted-ink">{rm(more)} more than the contractor's price: the difference is the company's.</span>}
+          {i.unitId
+            ? <ChoiceChips<ChargeTo> label="Who pays" value={payer} onChange={setPayer}
+                options={(['owner', 'the_conts', 'guest_deposit'] as ChargeTo[]).concat(i.chargeTo === 'warranty' ? ['warranty'] : []).map(p => ({ value: p, label: PAYER[p] }))} />
+            : <FormRow label="Who pays"><span className="h-10 flex items-center">{PAYER.the_conts}</span></FormRow>}
+        </>
+      ) : <span className="text-meta text-muted-ink">Management fills in the contractor's price, the quote and who pays.</span>}
+      {error.form && <span className="text-meta text-danger" role="alert">{error.form}</span>}
+      <Button variant="primary" className="self-start max-sm:self-stretch max-sm:min-h-11" icon={<Icon name="UserCheck" size="sm" />} loading={busy} onClick={() => void assign()}>Assign</Button>
+    </section>
   );
 }
 
@@ -914,11 +1120,6 @@ function footer(onClose: () => void, busy: boolean, label: string, onSave: () =>
   return <><Button size="sm" variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button><Button size="sm" variant="primary" loading={busy} onClick={onSave}>{label}</Button></>;
 }
 const errText = (e: unknown) => errorMessage(e, 'Not saved. Try again.');
-
-/** Same form as "Report damage" from a clean (components/ops/OpsUi MaintenanceJobForm), with a unit picker. */
-function NewJobModal({ units, onClose, onDone }: { units: RosterUnit[]; onClose: () => void; onDone: (id: string) => void }) {
-  return <MaintenanceJobForm units={units} onClose={onClose} onDone={onDone} />;
-}
 
 function WindowModal({ issue, onClose, onDone }: { issue: Issue; onClose: () => void; onDone: (overlaps: number) => void }) {
   const day = mytDay(0);
@@ -994,6 +1195,33 @@ function CompleteModal({ issue, billing, onClose, onDone }: { issue: Issue; bill
   );
 }
 
+/** A job from Maintenance > Job list (stage 6 of the task flow): what the technician is paid for. The office names it for a
+ *  job that has none, most of all one finished before the job list had kinds (chew, 10 Dec 2026: the office picks), or corrects
+ *  it. The same kinds as the phone; the job keeps its title. A contractor's job keeps the one it was added as. */
+function JobKindPick({ i, busy, save }: { i: Issue; busy: boolean; save: (taskTypeId: string) => void }) {
+  const list = useApi<{ ready: boolean; types: { id: string; code: string | null; category: TaskCategory; name: string; active: boolean; directOutsource: boolean }[] }>(
+    i.assigneeKind === 'contractor' ? null : '/maintenance/task-types');
+  if (i.assigneeKind === 'contractor') {
+    return i.taskTypeName ? <span className="text-copy text-muted-ink">From the job list: <b className="text-ink">{i.taskTypeName}</b></span> : null;
+  }
+  const options: SelectOption[] = (list.data?.types ?? [])
+    .filter(k => k.active && k.code !== PASS_KEY_CODE && !k.directOutsource)
+    .map(k => ({ value: k.id, label: k.name, group: TASK_CATEGORY_LABEL[k.category] }));
+  // A kind no longer offered (retired, or one only a contractor does) still shows as the job's own.
+  if (i.taskTypeId && i.taskTypeName && !options.some(o => o.value === i.taskTypeId)) options.push({ value: i.taskTypeId, label: i.taskTypeName, disabled: true });
+  const missing = !i.taskTypeId && !!i.endedAt;
+  // Not a FormRow: its <label> would open the list from a click on the hint.
+  return (
+    <div className="flex flex-col gap-1.5 min-w-0">
+      <SearchSelect label="From the job list" showLabel size="md" value={i.taskTypeId ?? ''} options={options} placeholder="Search the job list"
+        onChange={v => { if (v && v !== i.taskTypeId && !busy) save(v); }} />
+      {missing
+        ? <span className="text-meta text-warning">Finished with no job picked, so the technician is not paid for it yet. Pick what it was.</span>
+        : <span className="text-meta text-muted-ink">What the technician is paid for, at the pay on the job list on the day they finish it.</span>}
+    </div>
+  );
+}
+
 /** The job's plan, saved as it is picked: its type, how serious it is (management's approval rules can look at it), the
  *  due date Normal jobs are worked in, and the parts it waits for. */
 function JobPlan({ i, busy, act }: { i: Issue; busy: string | null; act: (key: string, fn: () => Promise<unknown>, ok: string, body?: string) => Promise<boolean> }) {
@@ -1003,9 +1231,12 @@ function JobPlan({ i, busy, act }: { i: Issue; busy: string | null; act: (key: s
   return (
     <section className="flex flex-col gap-2.5 rounded-card border border-solid border-line p-3.5">
       <h3 className="m-0 text-meta font-bold uppercase tracking-[0.12em] text-ink-2">Job</h3>
+      {!isPassKey && i.taskTypeId !== undefined && <JobKindPick i={i} busy={busy === 'kind'}
+        save={taskTypeId => void act('kind', () => api.put(`/maintenance/issues/${i.id}/kind`, { taskTypeId }), 'Job saved.',
+          i.endedAt ? 'The technician is paid for it in the month they finished it.' : undefined)} />}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <ChoiceChips<JobType> label="Type" value={typeOf(i)} disabled={busy === 'type' || isBookingPassKey}
-          options={(Object.keys(JOB_TYPE) as JobType[]).map(t => ({ value: t, label: JOB_TYPE[t] }))}
+          options={(Object.keys(JOB_TYPE) as JobType[]).filter(t => !(i.taskTypeId && t === 'pass_key')).map(t => ({ value: t, label: JOB_TYPE[t] }))}
           onChange={v => { if (v !== typeOf(i)) patch('type', { jobType: v }, 'Job type saved.'); }} />
         {isPassKey && (
           <ChoiceChips<'normal' | 'urgent'> label="Urgency" help={PASS_KEY_URGENCY_HINT} value={i.urgentByHand ? 'urgent' : 'normal'} disabled={busy === 'urgency'}

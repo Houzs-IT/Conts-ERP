@@ -510,7 +510,7 @@ function TaskDetail({ job: j, now, offered, onClose, onChanged, onTaken }: { job
       )}
       {confirm}
       {damage && <ReportDamageModal unitId={j.unitId} unitLabel={`${buildingName(j.unit.propertyName)} ${j.unit.unitNumber}`} taskId={j.id} onClose={() => setDamage(false)}
-        onDone={() => { setDamage(false); toast({ tone: 'success', title: t.jobs.damageReported, body: t.jobs.officeHasIt }); }} />}
+        onDone={() => { setDamage(false); toast({ tone: 'success', title: t.jobs.damageReported, body: t.jobs.officeDecides }); }} />}
     </>
   );
 }

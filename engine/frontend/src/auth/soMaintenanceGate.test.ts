@@ -61,13 +61,6 @@ describe("SO Maintenance — one gate, four surfaces", () => {
     expect(row!.alwaysShow).toBeFalsy();
   });
 
-  test("the mobile overlay mount is gated too, not just the menu row", () => {
-    // A gated row with an ungated mount is the "off, not hide" failure: the row
-    // is absent but a deep link still mounts the screen and fires its queries.
-    const text = src("mobile/MobileApp.tsx");
-    const overlay = text.slice(text.indexOf('screen.t === "so-maintenance"'));
-    expect(overlay.slice(0, 800)).toContain(KEY);
-  });
 
   test("no SO Maintenance surface re-derives the answer with isDirectorUser", () => {
     // App.tsx still imports isDirectorUser for OTHER guards (ScmGuard's

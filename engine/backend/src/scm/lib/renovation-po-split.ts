@@ -23,7 +23,8 @@ import { mintDocNo, refuse, todayKl, yymmOf, type RenoDb } from './renovation-db
 import { readContractHead, RENO_LIVE_STATUSES } from './renovation-so';
 import type { RenoActor } from './renovation-quotation';
 import { categoryGroupOf, siteGroupOf } from '../shared/renovation-catalog';
-import { lineCostSen, poInstalmentAmounts, parseMeasureMilli } from '../shared/renovation-money';
+import { effectiveNoPo, isInHouseServiceCode } from './in-house-service';
+import { formatMeasure, lineCostSen, poInstalmentAmounts, parseMeasureMilli } from '../shared/renovation-money';
 
 export interface SplitLine {
   lineId: string;
@@ -66,7 +67,7 @@ interface CandidateRow {
   line_id: string; so_item_id: string; kind: 'ITEM' | 'CHILD'; item_code: string; description: string; qty: number; measure: string | null;
   measure_uom: string | null; uom: string | null; unit_cost_sen: number; supply_by_owner: boolean; supplier_id: string | null;
   supplier_code: string | null; supplier_name: string | null; category: string | null; sub_category?: string | null; item_description2: string | null; item_uom: string;
-  ordered_qty: number; no_po?: boolean; warehouse_id?: string | null;
+  ordered_qty: number; no_po?: boolean | null; warehouse_id?: string | null;
 }
 
 /** Whether a contract line is meant to get a PO at all (the same rules groupForPo applies, before quantity).
@@ -87,15 +88,18 @@ export function poPickerOffers(l: { itemCode: string | null; itemGroup: string |
   if (l.mainSupplierCode === 'CUSTOMER') return false;
   if (l.mainSupplierCode) return true;
   if (code.startsWith('RENO-') || code.startsWith('SVC-')) return false;
+  if (isInHouseServiceCode(code)) return false;
   const group = categoryGroupOf(l.itemGroup);
-  if (group === 'WORKS' || group === 'SERVICE') return false;
-  return !String(l.itemGroup ?? '').toUpperCase().includes('SERVICE');
+  if (group === 'WORKS') return false;
+  /* A service is offered too (owner, 28 Nov 2026: "service 的也要可以开 PO 然后 PO convert SO 也是"). */
+  return true;
 }
 
 /** Where a VO line goes (owner, 24 Oct 2026): the client buys it (Client PO), we buy it (PO), or it is our own works /
     service with no supplier to buy it from. Same rule as poPickerOffers. */
 export function voGoesTo(l: { itemCode: string | null; itemGroup: string | null; mainSupplierCode: string | null }): 'po' | 'client' | 'works' {
   if (l.mainSupplierCode === 'CUSTOMER') return 'client';
+  if (!l.mainSupplierCode && (categoryGroupOf(l.itemGroup) === 'SERVICE' || String(l.itemGroup ?? '').toUpperCase().includes('SERVICE'))) return 'works';
   return poPickerOffers(l) ? 'po' : 'works';
 }
 
@@ -117,12 +121,18 @@ export function groupForPo(rows: CandidateRow[]): SplitPreview {
     const orderQty = measured ? 1 : Number(r.qty);
     const amountSen = lineCostSen({ kind: r.kind, qty: orderQty, measureMilli, unitCostSen: Number(r.unit_cost_sen) });
     const line: SplitLine = {
-      lineId: r.line_id, soItemId: r.so_item_id, itemCode: r.item_code, description: r.description, description2: r.item_description2,
+      /* A measured line's SO description2 reads "5.5 FT @ RM100" (soMirrorRow): the PO names only the size, never our
+         sell rate. */
+      lineId: r.line_id, soItemId: r.so_item_id, itemCode: r.item_code, description: r.description,
+      description2: measured ? `${formatMeasure(measureMilli)} ${String(r.measure_uom ?? r.uom ?? '').toUpperCase()}`.trim() : r.item_description2,
       uom: r.item_uom, qty: orderQty, unitCostSen: measured ? amountSen : Number(r.unit_cost_sen), amountSen, supplierId: r.supplier_id,
     };
     if (r.item_code.startsWith('RENO-')) continue;
     if (Number(r.ordered_qty) >= orderQty && orderQty > 0) { out.alreadyOrdered.push(line); continue; }
-    if (r.no_po) { out.skipped.push({ ...line, reason: 'Marked No PO on the PO tab' }); continue; }
+    if (effectiveNoPo(r.no_po, r.item_code)) {
+      out.skipped.push({ ...line, reason: r.no_po == null ? 'In-house service: no PO. Untick No PO on the PO tab to order it' : 'Marked No PO on the PO tab' });
+      continue;
+    }
     if (Number(r.ordered_qty) > 0) {
       line.qty = orderQty - Number(r.ordered_qty);
       line.amountSen = line.qty * line.unitCostSen;
@@ -134,7 +144,7 @@ export function groupForPo(rows: CandidateRow[]): SplitPreview {
     }
     if (!r.supplier_id) {
       if (Number(r.unit_cost_sen) === 0 && GOODS_GROUPS.has(group ?? '')) out.unsupplied.push({ ...line, reason: 'No supplier: pick one on the contract line to order it' });
-      else if (Number(r.unit_cost_sen) === 0) out.skipped.push({ ...line, reason: 'No supplier and no cost: treated as in-house work. To buy it, pick a supplier in MRP' });
+      else if (Number(r.unit_cost_sen) === 0) out.skipped.push({ ...line, reason: 'No supplier and no cost: treated as in-house work. To buy it, pick a supplier on the PO tab or in MRP' });
       else out.blocked.push({ ...line, reason: 'Has a cost but no supplier' });
       continue;
     }
@@ -159,7 +169,7 @@ async function candidates(db: RenoDb, docNo: string, companyId: number): Promise
             (select p.category::text from scm.mfg_products p where p.code = i.item_code and p.company_id = $2 order by (p.status = 'ACTIVE') desc limit 1) as category,
             (select p.sub_category from scm.mfg_products p where p.code = i.item_code and p.company_id = $2 order by (p.status = 'ACTIVE') desc limit 1) as sub_category,
             i.description2 as item_description2, i.uom as item_uom, i.warehouse_id,
-            coalesce((select lp.no_po from scm.reno_beta_line_plans lp where lp.so_item_id = l.so_item_id), false) as no_po,
+            (select lp.no_po from scm.reno_beta_line_plans lp where lp.so_item_id = l.so_item_id) as no_po,
             coalesce((select sum(pi.qty) from scm.purchase_order_items pi join scm.purchase_orders po on po.id = pi.purchase_order_id
                        where pi.so_item_id = l.so_item_id and po.status::text <> 'CANCELLED'), 0)::int as ordered_qty
        from scm.reno_doc_lines l

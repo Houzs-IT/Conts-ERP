@@ -20,8 +20,8 @@ import { PAYER_LABEL } from '../../lib/revenueModel';
 import { useUrlState, shiftMonth } from './listKit';
 import { ListToolbar } from '../../components/ListToolbar';
 import {
-  KINDS, KIND_LABEL, billState, buildCells, buildRequestCells, months as monthsOf, requestState, sentBack, unitAverages, unusual,
-  type Cell, type GridBill, type SentBackRequest, type UtilityKind, type UnusualRow,
+  KINDS, KIND_LABEL, billState, buildCells, buildRequestCells, cellParts, months as monthsOf, notAdded, reportMonths, requestState, sentBack, unitAverages, unusual,
+  type Cell, type CellPart, type GridBill, type SentBackRequest, type UtilityKind, type UnusualRow,
 } from '../../lib/utilityGrid';
 import { api, errorMessage } from '../../lib/api';
 import { useToast } from '../../components/Toast';
@@ -55,6 +55,34 @@ const cellStyle = (c: Cell | undefined, mode: Mode = 'bill') => {
   return tone === 'neutral' ? undefined : { background: TONE_STYLE[tone].bg, color: TONE_STYLE[tone].fg };
 };
 const amountText = (sen: number | null | undefined) => (sen == null ? '–' : rm(sen).replace(/^RM /, ''));
+/** "1 record-only bill not added" when a by-bill-month cell lists record-only bills it does not add (notAdded), else ''. */
+const notAddedText = (c: Cell | undefined, mode: Mode) => {
+  const n = c && mode === 'bill' ? notAdded(c).length : 0;
+  return n ? `${n === 1 ? '1 record-only bill' : `${n} record-only bills`} not added` : '';
+};
+/** A by-bill-month cell's parts (cellParts) in words, for its hint and the export: "RM 42.13 Charged to owner, RM 15.32
+ *  Not charged yet (a late bill, on the Nov 2026 statement)". */
+const partsText = (parts: CellPart[]) => parts.map(p => {
+  const state = statusLabel(ENTITY.bill, p.state);
+  const on = p.deductMonth ? ` (${p.late ? 'a late bill, ' : ''}on the ${monthLabel(p.deductMonth)} statement)` : '';
+  return `${rm(p.amount)} ${state}${on}`;
+}).join(', ');
+
+/** A cell whose bills are told apart (chew, 4 Dec 2026): each part on its own line in its own colour, a late part with
+ *  the month whose statement deducts it ("→ Nov"); with `labels`, each part's state under its amount. */
+function CellParts({ parts, labels = false }: { parts: CellPart[]; labels?: boolean }) {
+  return (
+    <span className="flex flex-col items-end gap-0.5">
+      {parts.map(p => (
+        <span key={`${p.state}|${p.deductMonth ?? ''}`} className="block rounded-sm px-1" style={cellStyle({ amount: p.amount, state: p.state, bills: [] })}>
+          {amountText(p.amount)}
+          {p.late && p.deductMonth && <span className="text-caption"> → {monthLabel(p.deductMonth).split(' ')[0]}</span>}
+          {labels && <span className="block text-caption font-normal opacity-90">{statusLabel(ENTITY.bill, p.state)}</span>}
+        </span>
+      ))}
+    </span>
+  );
+}
 
 export default function UtilityListing() {
   const url = useUrlState();
@@ -176,7 +204,16 @@ function AllBills({ units, months, kinds, cells, nights, loading, filtered, mode
   const cols: (UtilityKind | 'total')[] = kinds.length > 1 ? [...kinds, 'total'] : kinds;
   const label = (k: UtilityKind | 'total') => (k === 'total' ? 'Total' : KIND_LABEL[k]);
   const byBill = mode === 'bill';
-  const stateText = (c: Cell | undefined) => (c?.state ? statusLabel(ENTITY[mode], c.state) : '');
+  // A bill not charged yet says which owner report takes it (its deduction month), in the cell's hint and the export; a
+  // cell whose bills are told apart (cellParts) gives each part.
+  const stateText = (c: Cell | undefined) => {
+    if (!c?.state) return '';
+    const parts = byBill ? cellParts(c) : [];
+    if (parts.length) return partsText(parts);
+    const text = statusLabel(ENTITY[mode], c.state);
+    const on = byBill && c.state === 'pending' ? reportMonths(c) : [];
+    return on.length ? `${text}, goes on the ${on.map(m => monthLabel(m)).join(' and ')} owner report${on.length > 1 ? 's' : ''}` : text;
+  };
   function exportExcel() {
     const head: ExportColumn[] = [{ label: 'Unit', kind: 'text' }, { label: 'Owner', kind: 'text' },
       ...months.flatMap(m => cols.flatMap(k => [{ label: `${monthLabel(m)} ${label(k)} (RM)`, kind: 'money' as const }, ...(k === 'total' ? [] : [{ label: `${monthLabel(m)} ${label(k)} state`, kind: 'text' as const }])])),
@@ -233,11 +270,13 @@ function AllBills({ units, months, kinds, cells, nights, loading, filtered, mode
                   {months.map(m => cols.map((k, i) => {
                     const c = cells.get(`${u.id}|${k}|${m}`);
                     const state = stateText(c);
+                    const left = notAddedText(c, mode);
+                    const parts = byBill && k !== 'total' && c ? cellParts(c) : [];
                     return (
-                      <td key={`${m}${k}`} style={cellStyle(c, mode)} title={c ? `${label(k)} ${monthLabel(m)}: ${rm(c.amount)}${state ? ` · ${state}` : ''}` : undefined}
+                      <td key={`${m}${k}`} style={parts.length ? undefined : cellStyle(c, mode)} title={c ? `${label(k)} ${monthLabel(m)}: ${rm(c.amount)}${state ? ` · ${state}` : ''}${left ? ` · ${left}` : ''}` : undefined}
                         className={cx(TD, i === 0 && '[border-left:1px_solid_var(--color-line)]', k === 'total' && 'font-semibold', c && 'cursor-pointer')}
                         onClick={c ? () => onOpen(u, m, k, c) : undefined}>
-                        {c ? amountText(c.amount) : <span className="text-muted-ink">–</span>}
+                        {parts.length ? <CellParts parts={parts} /> : c ? amountText(c.amount) : <span className="text-muted-ink">–</span>}
                       </td>
                     );
                   }))}
@@ -258,7 +297,7 @@ function AllBills({ units, months, kinds, cells, nights, loading, filtered, mode
         </table>
       </div>
       <p className="m-0 text-meta text-muted-ink">{byBill
-        ? 'Amounts in RM. A bill sits in the month it is for; its colour follows the owner statement that deducts it. Average per night leaves out months with no nights booked.'
+        ? 'Amounts in RM. A bill sits in the month it is for; its colour follows the owner statement that deducts it. A month whose bills are not all charged the same way shows each part, a late bill with the month whose statement deducts it (→ Nov). Average per night leaves out months with no nights booked.'
         : 'Amounts in RM, as asked for on the payment request (a bill split at the contract start goes at its whole bill). A bill sits in the month its payment request was made; its colour follows that request. Bills with no payment request are not shown here.'}</p>
     </div>
   );
@@ -298,10 +337,15 @@ function OneUnit({ unit, months, cells, nights, mode = 'bill', onBack, onOpen }:
                 <th scope="row" className={cx(TD, STICKY, k === 'total' ? 'font-semibold' : 'font-normal')}>{k === 'total' ? 'Total' : KIND_LABEL[k]}</th>
                 {months.map(m => {
                   const c = cells.get(`${unit.id}|${k}|${m}`);
+                  const parts = mode === 'bill' && k !== 'total' && c ? cellParts(c) : [];
+                  const hint = [parts.length ? partsText(parts) : '', notAddedText(c, mode)].filter(Boolean).join(' · ');
                   return (
-                    <td key={m} style={cellStyle(c, mode)} className={cx(TD, k === 'total' && 'font-semibold', c && 'cursor-pointer')} onClick={c ? () => onOpen(m, k, c) : undefined}>
-                      {c ? amountText(c.amount) : <span className="text-muted-ink">–</span>}
-                      {c?.state && <span className="block text-caption font-normal opacity-90">{statusLabel(ENTITY[mode], c.state)}</span>}
+                    <td key={m} style={parts.length ? undefined : cellStyle(c, mode)} title={hint || undefined}
+                      className={cx(TD, k === 'total' && 'font-semibold', c && 'cursor-pointer')} onClick={c ? () => onOpen(m, k, c) : undefined}>
+                      {parts.length ? <CellParts parts={parts} labels /> : <>
+                        {c ? amountText(c.amount) : <span className="text-muted-ink">–</span>}
+                        {c?.state && <span className="block text-caption font-normal opacity-90">{statusLabel(ENTITY[mode], c.state)}</span>}
+                      </>}
                     </td>
                   );
                 })}
@@ -450,10 +494,92 @@ function MoveUnit({ bill, onSaved }: { bill: GridBill; onSaved: () => void }) {
   );
 }
 
+type SplitPart = { key: string; unitId: string; amount: number | null; deductOwner: boolean; ownerPaid: boolean };
+
+/** One bill that is really for two or more units (chew, 25 Nov 2026): an amount typed for each other unit, each part
+ *  deducted from its owner or not and paid back to its owner or not; this unit keeps the rest. The provider is still paid
+ *  once (POST /expenses/utilities/bills/:id/split). */
+function SplitBill({ bill, onSaved }: { bill: GridBill; onSaved: () => void }) {
+  const roster = useUnitRoster();
+  const [open, setOpen] = useState(false);
+  const [parts, setParts] = useState<SplitPart[]>([]);
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  const fresh = (): SplitPart => ({ key: crypto.randomUUID(), unitId: '', amount: null, deductOwner: true, ownerPaid: false });
+  if (!open) return <div><Button size="sm" variant="secondary" icon={<Icon name="Split" size="sm" />} onClick={() => { setParts([fresh()]); setOpen(true); }}>Split with another unit</Button></div>;
+  const shared = parts.reduce((n, x) => n + (x.amount ?? 0), 0);
+  const left = bill.amount - shared;
+  const units = [bill.unitId, ...parts.map(x => x.unitId).filter(Boolean)];
+  const problem = parts.some(x => !x.unitId) ? 'Pick the unit of each part.'
+    : parts.some(x => !(x.amount && x.amount > 0)) ? 'Enter the amount of each part.'
+    : new Set(units).size !== units.length ? 'A unit is in the split twice.'
+    : left <= 0 ? 'Leave some of the bill for this unit.' : null;
+  const set = (key: string, p: Partial<SplitPart>) => setParts(list => list.map(x => (x.key === key ? { ...x, ...p } : x)));
+  const save = async () => {
+    if (problem) return;
+    setBusy(true);
+    try {
+      await api.post(`/expenses/utilities/bills/${encodeURIComponent(bill.id)}/split`, {
+        shares: parts.map(x => ({ unitId: x.unitId, amountSen: x.amount, chargeTo: x.deductOwner ? 'owner' : 'the_conts', ownerPaid: x.ownerPaid })) });
+      toast({ tone: 'success', title: `Bill split: this unit keeps ${rm(left)}.`, body: 'Each other unit has its own part. The provider is still paid once.' });
+      onSaved();
+    } catch (e) {
+      toast({ tone: 'critical', title: 'The bill was not split.', body: errorMessage(e, 'Try again in a moment.') });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex flex-col gap-2 p-2 rounded-control border border-dashed border-line">
+      <span className="text-meta text-muted-ink">This unit&apos;s part now {rm(bill.amount)}. Type each other unit&apos;s amount; this unit keeps the rest ({rm(Math.max(0, left))}).</span>
+      {parts.map((x, i) => (
+        <div key={x.key} className="flex flex-col gap-1 p-2 rounded-control border border-solid border-line">
+          <div className="flex items-center justify-between">
+            <span className="font-semibold">Part {i + 2}</span>
+            {parts.length > 1 && <Button size="sm" variant="ghost" onClick={() => setParts(list => list.filter(y => y.key !== x.key))}>Remove</Button>}
+          </div>
+          <UnitPicker label={`Part ${i + 2} unit`} units={roster.filter(u => u.id !== bill.unitId)} value={x.unitId} onChange={id => set(x.key, { unitId: id })} />
+          <MoneyInput label={`Part ${i + 2} amount`} valueSen={x.amount} onChangeSen={v => set(x.key, { amount: v })} />
+          <label className="flex items-center gap-2"><input type="checkbox" checked={x.deductOwner} onChange={e => set(x.key, { deductOwner: e.target.checked })} />Deduct from owner</label>
+          <label className="flex items-center gap-2"><input type="checkbox" checked={x.ownerPaid} onChange={e => set(x.key, { ownerPaid: e.target.checked })} />Owner paid (pay back)</label>
+        </div>
+      ))}
+      <div><Button size="sm" variant="ghost" onClick={() => setParts(list => [...list, fresh()])}>Add another unit</Button></div>
+      {problem && <span className="text-meta text-danger">{problem}</span>}
+      <div className="flex gap-2">
+        <Button size="sm" variant="primary" loading={busy} disabled={!!problem} onClick={() => void save()}>Split bill</Button>
+        <Button size="sm" variant="secondary" disabled={busy} onClick={() => { setOpen(false); setParts([]); }}>Cancel</Button>
+      </div>
+    </div>
+  );
+}
+
+/** The parts of a split bill put back on it, to fix the split (DELETE /expenses/utilities/bills/:id/split). */
+function UndoSplit({ bill, onSaved }: { bill: GridBill; onSaved: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  const undo = async () => {
+    setBusy(true);
+    try {
+      await api.del(`/expenses/utilities/bills/${encodeURIComponent(bill.id)}/split`);
+      toast({ tone: 'success', title: 'Split undone: the whole bill is on this unit again.' });
+      onSaved();
+    } catch (e) {
+      toast({ tone: 'critical', title: 'The split was not undone.', body: errorMessage(e, 'Try again in a moment.') });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <div><Button size="sm" variant="secondary" loading={busy} onClick={() => void undo()}>Undo split ({bill.parts} other unit{bill.parts === 1 ? '' : 's'})</Button></div>;
+}
+
 function BillPanel({ unit, month, kind, cell, mode = 'bill', onClose, onSaved }: { unit: Unit; month: string; kind: UtilityKind | 'total'; cell: Cell; mode?: Mode; onClose: () => void; onSaved: () => void }) {
   const title = `${unitName(unit)} · ${kind === 'total' ? 'All bills' : KIND_LABEL[kind]} · ${monthLabel(month)}`;
+  // A record-only bill whose month has another bill of its kind is listed but not added (chew, 3 Dec 2026).
+  const left = new Set(mode === 'bill' ? notAdded(cell).map(b => b.id) : []);
+  const leftText = notAddedText(cell, mode);
   return (
-    <Modal title={title} sub={`${cell.bills.length === 1 ? '1 bill' : `${cell.bills.length} bills`}, ${rm(cell.amount)}`} onClose={onClose}
+    <Modal title={title} sub={`${cell.bills.length === 1 ? '1 bill' : `${cell.bills.length} bills`}, ${rm(cell.amount)}${leftText ? ` (${leftText})` : ''}`} onClose={onClose}
       footer={<Button size="sm" variant="secondary" onClick={onClose}>Close</Button>}>
       <div className="flex flex-col gap-3">
         {cell.bills.map(b => (
@@ -464,20 +590,29 @@ function BillPanel({ unit, month, kind, cell, mode = 'bill', onClose, onSaved }:
                 ? <StatusBadge entity="utility_request" value={requestState(b.request.status)!} size="sm" />
                 : <StatusBadge entity="utility_bill" value={billState(b)} size="sm" />}
             </div>
+            {left.has(b.id) && <span className="text-meta text-muted-ink">Not added to {monthLabel(b.billMonth)}: kept for the record only, as this month already has another {KIND_LABEL[b.kind]} bill.</span>}
             {b.request && <Row label="Payment request">{b.request.no ?? 'Sent'} · {monthLabel(b.request.month)}{returnedLabel(b.request) ? ` · ${returnedLabel(b.request)}` : ''}</Row>}
             {b.request?.reason && returnedLabel(b.request) && <Row label="Why">{b.request.reason}</Row>}
             {mode === 'request' && b.request?.amount != null && b.request.amount !== b.amount && <Row label="On the owner statement">{rm(b.amount)} (days inside the contract)</Row>}
             <Row label="Bill month">{monthLabel(b.billMonth)}</Row>
             <Row label="Deducted on">{monthLabel(b.deductMonth)} statement{b.rolled ? ' (late bill)' : ''}</Row>
             <Row label="Who pays">{PAYER_LABEL[b.chargeTo] ?? b.chargeTo}</Row>
-            {b.ownerPaid && <Row label="Provider paid by">The owner (the whole bill given back as O2)</Row>}
+            {/* What an owner-paid bill comes to (chew, 4 Dec 2026): deducted, then the whole bill given back, so the owner
+                pays nothing for it on the statement. */}
+            {b.ownerPaid && <Row label="Provider paid by">{b.chargeTo === 'owner' && !b.recordOnly
+              ? `The owner: ${rm(b.amount)} deducted and the whole ${rm(b.whole ?? b.amount)} given back as O2, so nothing is taken from the owner for it`
+              : 'The owner (the whole bill given back as O2)'}</Row>}
             {b.reference && <Row label="Account or reference">{b.reference}</Row>}
             {b.receiptId
               ? <div><Button size="sm" variant="secondary" icon={<Icon name="FileText" size="sm" />}
                   onClick={() => downloadFile(`/documents/${encodeURIComponent(b.receiptId!)}/download`).catch(notifyFailure)}>View bill</Button></div>
               : <span className="text-meta text-muted-ink">No bill file attached.</span>}
-            {editable(b) && <EditAmount bill={b} onSaved={onSaved} />}
-            {editable(b) && <MoveUnit bill={b} onSaved={onSaved} />}
+            {b.description && (b.splitOf || (b.parts ?? 0) > 0) && <Row label="Note">{b.description}</Row>}
+            {editable(b) && !b.splitOf && !(b.parts ?? 0) && <EditAmount bill={b} onSaved={onSaved} />}
+            {editable(b) && !b.splitOf && !(b.parts ?? 0) && <MoveUnit bill={b} onSaved={onSaved} />}
+            {!b.final && !b.splitOf && !(b.parts ?? 0) && !b.ownerPaid && !b.recordOnly && <SplitBill bill={b} onSaved={onSaved} />}
+            {!b.final && (b.parts ?? 0) > 0 && <UndoSplit bill={b} onSaved={onSaved} />}
+            {b.splitOf && <span className="text-meta text-muted-ink">A part of a bill split across units: change it from that bill (Undo split).</span>}
           </div>
         ))}
       </div>

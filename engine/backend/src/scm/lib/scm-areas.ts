@@ -61,7 +61,7 @@ export const SCM_AREA_MOUNTS: ReadonlyArray<readonly [string, string]> = [
   ["/grns/*", "scm.procurement.grn"],
   ["/purchase-invoices/*", "scm.procurement.pi"],
   ["/mfg-sales-orders/*", "scm.sales.orders"],
-  ["/so-amendments/*", "scm.sales.orders"],
+  ["/so-amendments/*", "scm.sales.amendments"],
   ["/so-handover/*", "scm.sales.orders"],
   ["/delivery-orders-mfg/*", "scm.sales.delivery"],
   ["/sales-invoices/*", "scm.sales.invoices"],
@@ -128,6 +128,10 @@ export const SCM_AREA_MOUNTS: ReadonlyArray<readonly [string, string]> = [
   ["/slips/*", "scm.sales.orders"],
   // Renovation phase 3: site receipt = the PO's goods receipt taken at the unit.
   ["/site-receipts/*", "scm.procurement.grn"],
+  ["/renovation/quotations/*", "scm.sales.quotations"],
+  ["/renovation/templates/*", "scm.sales.quotations"],
+  ["/renovation/packages/*", "scm.sales.packages"],
+  ["/renovation/variation-orders/*", "scm.sales.amendments"],
   ["/renovation/*", "scm.sales.orders"],
   ["/doc-attachments/*", "scm.sales.orders"],
   ["/renovation-so-info/*", "scm.sales.orders"],
@@ -175,6 +179,8 @@ export const SCM_UNGUARDED_PREFIXES: readonly string[] = [
      its own PR, not smuggled in with the feed. */
   "/venture-portal-feed",
   "/currencies",
+  // Renovation sales commission: management only, checked inside the route, no SCM page of its own.
+  "/commission",
   "/hr",
   "/localities",
   // SG postcode -> address via OneMap (2026-09-11): a shared reference lookup
@@ -208,6 +214,9 @@ export const SCM_AREA_LABELS: Readonly<Record<string, string>> = {
   "scm.sales.delivery": "delivery orders",
   "scm.sales.invoices": "sales invoices",
   "scm.sales.returns": "delivery returns",
+  "scm.sales.quotations": "quotations",
+  "scm.sales.packages": "packages",
+  "scm.sales.amendments": "VOs",
   "scm.procurement.po": "purchase orders",
   "scm.procurement.grn": "goods receipts",
   "scm.procurement.pi": "purchase invoices",

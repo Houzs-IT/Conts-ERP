@@ -39,7 +39,7 @@ export const scanLorryInvoice = new Hono<{ Bindings: Env; Variables: Variables }
 scanLorryInvoice.use('*', supabaseAuth);
 
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
-const CLAUDE_MODEL = 'claude-sonnet-4-6';
+const CLAUDE_MODEL = 'claude-sonnet-5-5';
 const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
 const IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 

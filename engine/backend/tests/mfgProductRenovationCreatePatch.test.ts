@@ -9,8 +9,10 @@
 // like skuCategoryChangeAndImport.test.ts.
 import { Hono } from 'hono';
 import { describe, expect, test } from 'vitest';
-import { createMfgProductHandler, patchMfgProductHandler } from '../src/scm/routes/mfg-products';
+import { createMfgProductHandler, patchMfgProductHandler, skuCreateBypass } from '../src/scm/routes/mfg-products';
 import { SUB_CATEGORIES, UOMS } from '../src/scm/shared/renovation-catalog';
+import { scmAreaGuard } from '../src/scm/middleware/area-guard';
+import { CONTS_AREAS, contsPageAccess, contsPermissions, parseContsAccess } from '../src/conts/access';
 
 // The sub-category table as migration 0061 seeds it; SKU saves and imports check against it.
 // The unit table as migration 0118 seeds it.
@@ -54,7 +56,9 @@ class FakeQuery {
   }
 }
 
-function harness(opts: { failPhotoRead?: boolean } = {}) {
+function harness(opts: { failPhotoRead?: boolean; perms?: string[]; contsBoxes?: Record<string, string> } = {}) {
+  const contsAccess = opts.contsBoxes ? parseContsAccess({ ...Object.fromEntries(CONTS_AREAS.map((area) => [area, 'none'])), ...opts.contsBoxes }) : null;
+  const contsKeys = contsAccess ? contsPermissions(contsAccess) : null;
   const tables: Record<string, Row[]> = {
     product_sub_categories: SUB_ROWS(),
     product_uoms: UOM_ROWS(),
@@ -76,10 +80,11 @@ function harness(opts: { failPhotoRead?: boolean } = {}) {
       from: (t: string) => new FakeQuery((tables[t] ||= []), t === 'mfg_product_photos' && !!opts.failPhotoRead),
     } as never);
     c.set('companyId' as never, CO as never);
-    c.set('user' as never, { id: 'u1' } as never);
-    c.set('houzsUser' as never, { id: 9, name: 'Tester', permissions_set: new Set(['*']) } as never);
+    c.set('user' as never, (contsAccess && contsKeys ? { id: 'u1', scm_l2_configured: true, permissions: contsKeys, permissions_set: new Set(contsKeys), page_access: contsPageAccess(contsAccess) } : { id: 'u1' }) as never);
+    c.set('houzsUser' as never, { id: 9, name: 'Tester', permissions_set: new Set(contsKeys ?? opts.perms ?? ['*']) } as never);
     await next();
   });
+  if (contsAccess) app.use('/mfg-products/*', scmAreaGuard('scm.procurement.products', { openRead: true, writeBypass: skuCreateBypass }) as never);
   app.post('/mfg-products', createMfgProductHandler as never);
   app.patch('/mfg-products/:id', patchMfgProductHandler as never);
   const send = async (method: string, path: string, body: unknown) => {
@@ -187,5 +192,51 @@ describe('PATCH /mfg-products/:id — renovation fields', () => {
     const { send, sku } = harness();
     expect((await send('PATCH', '/mfg-products/p-sofa', { category: 'MATTRESS' })).status).toBe(200);
     expect(sku('SOFA-1').category).toBe('MATTRESS');
+  });
+});
+
+describe('Create SKUs power', () => {
+  test('a holder of scm.products.create_sku creates a SKU without scm.config.write', async () => {
+    const { send, sku } = harness({ perms: ['scm.products.create_sku'] });
+    const created = await send('POST', '/mfg-products', { code: 'GLS-1', name: 'Fiber tape', category: 'WORKS', subCategory: 'ELECTRICAL', uom: 'UNIT' });
+    expect(created.status).toBe(201);
+    expect(sku('GLS-1')).toMatchObject({ category: 'WORKS', status: 'ACTIVE' });
+  });
+
+  test('the power cannot set prices or cost on the new SKU', async () => {
+    const { send, tables } = harness({ perms: ['scm.products.create_sku'] });
+    const refused = await send('POST', '/mfg-products', { code: 'GLS-2', name: 'Fiber tape', category: 'WORKS', subCategory: 'ELECTRICAL', costPriceSen: 500 });
+    expect(refused.status).toBe(403);
+    expect(tables.mfg_products.some((row) => row.code === 'GLS-2')).toBe(false);
+  });
+
+  test('without the power or scm.config.write the create is refused', async () => {
+    const { send } = harness({ perms: ['scm.access'] });
+    expect((await send('POST', '/mfg-products', { code: 'GLS-3', name: 'x', category: 'WORKS', subCategory: 'ELECTRICAL' })).status).toBe(403);
+  });
+
+  test('the power does not open SKU edits', async () => {
+    const { send } = harness({ perms: ['scm.products.create_sku'] });
+    expect((await send('PATCH', '/mfg-products/p-hack', { name: 'renamed' })).status).toBe(403);
+  });
+
+  test('the area guard bypass admits only POST /mfg-products for a holder', () => {
+    const requestFor = (method: string, path: string, perms: string[]) =>
+      ({ req: { method, path }, get: () => ({ permissions_set: new Set(perms) }) }) as unknown as Parameters<typeof skuCreateBypass>[0];
+    expect(skuCreateBypass(requestFor('POST', '/api/scm/mfg-products', ['scm.products.create_sku']))).toBe(true);
+    expect(skuCreateBypass(requestFor('POST', '/api/scm/mfg-products/batch-import', ['scm.products.create_sku']))).toBe(false);
+    expect(skuCreateBypass(requestFor('PATCH', '/api/scm/mfg-products/p-1', ['scm.products.create_sku']))).toBe(false);
+    expect(skuCreateBypass(requestFor('POST', '/api/scm/mfg-products', ['scm.access']))).toBe(false);
+  });
+
+  test('a Property OS sign-on with Procurement at view and Create SKUs ticked gets past the area guard to create', async () => {
+    const { send } = harness({ contsBoxes: { scProcurement: 'view', skuCreate: 'edit' } });
+    expect((await send('POST', '/mfg-products', { code: 'GLS-4', name: 'Fiber tape', category: 'WORKS', subCategory: 'ELECTRICAL' })).status).toBe(201);
+    expect((await send('PATCH', '/mfg-products/p-hack', { name: 'renamed' })).status).toBe(403);
+  });
+
+  test('the same sign-on without Create SKUs is stopped at the area guard', async () => {
+    const { send } = harness({ contsBoxes: { scProcurement: 'view' } });
+    expect((await send('POST', '/mfg-products', { code: 'GLS-5', name: 'Fiber tape', category: 'WORKS', subCategory: 'ELECTRICAL' })).status).toBe(403);
   });
 });

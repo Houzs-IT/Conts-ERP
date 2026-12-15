@@ -328,11 +328,11 @@ export function OrderTotalCard({
   const feeSen = totalSen - (subtotalSen - discountSen);
   const st = statusShown ?? displayStatusFor(header);
   return (
-    <div className="rounded-lg bg-sidebar px-5 py-5 text-sidebar-ink shadow-stone">
-      <div className="font-mono text-[10px] font-semibold uppercase tracking-brand text-sidebar-ink-muted">
+    <div className="rounded-lg border border-border bg-surface px-5 py-5 text-ink shadow-stone">
+      <div className="font-mono text-[10px] font-semibold uppercase tracking-brand text-ink-muted">
         {title}
       </div>
-      <div className="mt-1.5 font-money text-[30px] font-bold leading-none tracking-tight text-white">
+      <div className="mt-1.5 font-money text-[30px] font-bold leading-none tracking-tight text-ink">
         {fmtMoney(totalSen, header.currency)}
       </div>
       <div className="mt-3 flex items-center gap-2">
@@ -345,13 +345,13 @@ export function OrderTotalCard({
                 ? "bg-accent-bright"
                 : st.tone === "error"
                   ? "bg-err"
-                  : "bg-sidebar-ink-muted"
+                  : "bg-ink-muted"
           )}
         />
-        <span className="text-[12.5px] text-sidebar-ink-muted">{st.blurb}</span>
+        <span className="text-[12.5px] text-ink-muted">{st.blurb}</span>
       </div>
 
-      <div className="mt-4 space-y-2 border-t border-white/10 pt-4">
+      <div className="mt-4 space-y-2 border-t border-border-subtle pt-4">
         <TotalLine k="Subtotal" v={fmtMoney(subtotalSen, header.currency)} />
         <TotalLine k="Discount" v={fmtMoney(discountSen, header.currency)} />
         {feeSen > 0 && (
@@ -383,17 +383,17 @@ function TotalLine({
     <div className="flex items-center justify-between">
       <span
         className={cn(
-          "text-[12.5px] text-sidebar-ink-muted",
-          strong && "text-white font-semibold"
+          "text-[12.5px] text-ink-muted",
+          strong && "text-ink font-semibold"
         )}
       >
         {k}
       </span>
       <span
         className={cn(
-          "font-money text-[13px] font-semibold text-sidebar-ink",
-          muted && "text-sidebar-ink-muted",
-          strong && "text-[16px] font-bold text-accent-bright"
+          "font-money text-[13px] font-semibold text-ink",
+          muted && "text-ink-muted",
+          strong && "text-[16px] font-bold text-accent-ink"
         )}
       >
         {v}
@@ -470,7 +470,8 @@ export function soLineColumns<T extends SoDisplayLine>({ docNo, docId, currency,
                 / variant trio; this is free text that appears nowhere else on the
                 row), and it WRAPS rather than truncating — a half-shown
                 instruction is worse than none. */}
-            {remark && (
+            {/* Conts reads the remark in its own column, shown by default, so the item cell keeps name + SKU only. */}
+            {remark && !CONTS_LINES_BY_NAME && (
               <div className="mt-1 whitespace-pre-wrap break-words text-[11.5px] italic leading-snug text-ink-secondary">
                 {remark}
               </div>
@@ -545,7 +546,8 @@ export function soLineColumns<T extends SoDisplayLine>({ docNo, docId, currency,
       ),
     },
     /* Remark as its OWN column — hidden by default because the text already
-       renders under the item above, where it is read. This column exists so the
+       renders under the item above, where it is read (Conts shows it here
+       instead, so it is visible by default there). This column exists so the
        remark is SEARCHABLE, filterable and lands in the CSV export: a `render`
        has no getValue, so without it the instruction is invisible to every one
        of those (the same reason the Stock / Incoming PO pair below carry one). */
@@ -553,7 +555,7 @@ export function soLineColumns<T extends SoDisplayLine>({ docNo, docId, currency,
       key: "remark",
       label: "Remark",
       width: "220px",
-      defaultHidden: true,
+      defaultHidden: !CONTS_LINES_BY_NAME,
       getValue: (l) => (l.remark ?? "").trim(),
       render: (l) => {
         const remark = (l.remark ?? "").trim();

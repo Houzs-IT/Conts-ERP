@@ -6,6 +6,7 @@
 //   POST   /payment-vouchers/:id/files          {fileName, mime, dataBase64}
 //   GET    /payment-vouchers/:id/files          the index rows
 //   GET    /payment-vouchers/:id/files/:fileId  streams the bytes from R2
+//   PUT    /payment-vouchers/:id/files/order     {fileIds} the print order (same lock as delete)
 //   DELETE /payment-vouchers/:id/files/:fileId  until CHECKED — evidence
 //          locks with the document (the owner's own four-layer rule).
 //
@@ -34,16 +35,17 @@ export const PV_FILES: DocFilesSpec = {
   load: async (c: any) => {
     const sb = c.get('supabase');
     const { data, error } = await scopeToCompany(
-      sb.from('payment_vouchers').select('id, pv_number, status, checked_at, company_id').eq('id', c.req.param('id')), c,
+      sb.from('payment_vouchers').select('id, pv_number, status, approved_at, company_id').eq('id', c.req.param('id')), c,
     ).maybeSingle();
     if (error) return { resp: c.json({ error: 'load_failed', reason: error.message }, 500) };
     if (!data) return { resp: c.json({ error: 'not_found' }, 404) };
     const pv = data as Row;
-    /* Evidence locks with the document: checked 的人就不可以改了. */
-    return { doc: { id: String(pv.id), closed: pv.status === 'CANCELLED', locked: !!pv.checked_at } };
+    /* Evidence locks with the document: once approved (or posted). A checked voucher still takes corrections, its
+       papers too (chew, 2 Dec 2026: 在checked 的时候还能改). */
+    return { doc: { id: String(pv.id), closed: pv.status === 'CANCELLED', locked: !!pv.approved_at || pv.status === 'POSTED' } };
   },
   closedRefusal: { error: 'voucher_cancelled', message: 'A cancelled voucher takes no more evidence.' },
-  lockedRefusal: { error: 'evidence_locked', message: 'The voucher is checked — its evidence stays.' },
+  lockedRefusal: { error: 'evidence_locked', message: 'The voucher is approved — its evidence stays.' },
 };
 
 const handlers = makeDocFileHandlers(PV_FILES);
@@ -51,6 +53,7 @@ export const uploadPvFileHandler = handlers.upload;
 export const listPvFilesHandler = handlers.list;
 export const streamPvFileHandler = handlers.stream;
 export const deletePvFileHandler = handlers.remove;
+export const reorderPvFilesHandler = handlers.reorder;
 
 /* ── POST /payment-vouchers/print-bundle ────────────────────────────────────
    The print's merge, done WHERE THE FILES LIVE (see lib/pdf-attach.ts for

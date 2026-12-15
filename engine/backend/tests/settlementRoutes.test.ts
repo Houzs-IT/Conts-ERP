@@ -17,10 +17,12 @@ import { describe, expect, test } from 'vitest';
 import { fakeSb, type Row } from '../src/scm/lib/fake-postgrest';
 import {
   settlementSetup, settlementUpload, settlementBatches, settlementBatchDetail,
-  settlementConfirmRow, settlementConfirmMatched, settlementIgnoreRow, settlementWatchlist, settlementFindPayments,
+  settlementConfirmRow, settlementConfirmGroup, settlementConfirmMatched, settlementIgnoreRow, settlementWatchlist, settlementFindPayments,
   settlementBatchReceived, settlementInTransit, settlementRowUnconfirm,
   settlementMaintenance, settlementMaintenanceMerchant, settlementMaintenanceBank,
+  settlementReleaseRow, settlementRematch,
 } from '../src/scm/routes/accounting-settlement';
+import { postBatchReceipt } from '../src/acc/settlement';
 
 const CO = 1;
 const GL_PERM = 'scm.payment_voucher.post';
@@ -86,8 +88,11 @@ function harness(tables: Record<string, Row[]>, perms: readonly string[] = [GL_P
   app.get('/settlement/batches/:id', settlementBatchDetail as never);
   app.post('/settlement/batches/:id/confirm-matched', settlementConfirmMatched as never);
   app.post('/settlement/rows/:id/confirm', settlementConfirmRow as never);
+  app.post('/settlement/rows/confirm-together', settlementConfirmGroup as never);
   app.post('/settlement/rows/:id/unconfirm', settlementRowUnconfirm as never);
   app.post('/settlement/rows/:id/ignore', settlementIgnoreRow as never);
+  app.post('/settlement/rows/:id/release', settlementReleaseRow as never);
+  app.post('/settlement/rematch', settlementRematch as never);
   app.post('/settlement/batches/:id/received', settlementBatchReceived as never);
   app.get('/settlement/watchlist', settlementWatchlist as never);
   app.get('/settlement/rows/:id/find', settlementFindPayments as never);
@@ -115,6 +120,7 @@ describe('the permission gate answers at this end too', () => {
     expect((await app.request('/settlement/setup')).status).toBe(403);
     expect((await app.request('/settlement/watchlist')).status).toBe(403);
     expect((await upload(app, { acquirerCode: 'MBB', content: STATEMENT })).status).toBe(403);
+    expect((await post(app, '/settlement/rows/confirm-together', { rowIds: [1, 2], payments: [] })).status).toBe(403);
   });
 });
 
@@ -579,6 +585,19 @@ describe('POST /settlement/batches/:id/received — the money arrives', () => {
     expect(detail.batch.outstanding_sen).toBe(0);
   });
 
+  /* "3,500.00" through Number() is NaN, and JSON.stringify sends NaN as null.
+     Reading that null as "the rest of it" journaled the whole outstanding. */
+  test.each([null, 'abc', '1750.00', 1750.5])('an amount sent as %j is refused, never read as the whole outstanding', async (amountSen) => {
+    const { app, sb } = harness({ mfg_sales_order_payments: [soPayment()] });
+    const up = await (await upload(app, { acquirerCode: 'MBB', fileName: 'aug.csv', content: STATEMENT })).json() as { batchId: number };
+    await post(app, `/settlement/batches/${up.batchId}/confirm-matched`);
+    const res = await post(app, `/settlement/batches/${up.batchId}/received`, { receivedOn: '2026-08-05', amountSen });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: 'bad_amount' });
+    expect(sb.tables.journal_entries.filter((e) => e.source_type === 'SETTLEBANK')).toHaveLength(0);
+    expect(sb.tables.acc_settlement_receipts ?? []).toHaveLength(0);
+  });
+
   test('a date it was not given is refused rather than assumed', async () => {
     const { app, sb } = harness({ mfg_sales_order_payments: [soPayment()] });
     const up = await (await upload(app, { acquirerCode: 'MBB', fileName: 'aug.csv', content: STATEMENT })).json() as { batchId: number };
@@ -656,6 +675,28 @@ describe('GET /settlement/in-transit — whose money is still out there', () => 
       .filter((l) => l.account_code === '326-0000')
       .reduce((s, l) => s + Number(l.debit_sen ?? 0) - Number(l.credit_sen ?? 0), 0);
     expect(body.totalSen).toBe(100000 + transit);
+  });
+
+  /* A charge the acquirer kept off a credit (owner 2026-09-30, GHL's RM 54)
+     leaves in-transit with the credit — so it comes off the list with it. */
+  test('a charge kept off a credit comes off the money still owed, with the credit', async () => {
+    const rental: Row = { account_code: '930-0001', account_name: 'TERMINAL RENTAL', account_type: 'EXPENSE', parent_code: null, is_active: true, company_id: CO };
+    const { app, sb } = harness({ mfg_sales_order_payments: [soPayment()], accounts: [...CHART, rental] });
+    const up = await (await upload(app, { acquirerCode: 'MBB', fileName: 'aug.csv', content: STATEMENT })).json() as { batchId: number };
+    await post(app, `/settlement/batches/${up.batchId}/confirm-matched`);
+    const booked = await postBatchReceipt(sb, CO, up.batchId, { receivedOn: '2026-08-05', amountSen: 50000, charge: { amountSen: 5400, accountCode: '930-0001', note: 'Terminal rental' } });
+    expect(booked).toMatchObject({ ok: true, chargeSen: 5400 });
+
+    const body = await (await app.request('/settlement/in-transit')).json() as { totalSen: number; lines: Array<{ amountSen: number }> };
+    expect(body.lines[0].amountSen).toBe(100000 - 1500 - 50000 - 5400);
+    const transit = sb.tables.journal_entry_lines
+      .filter((l) => l.account_code === '326-0000')
+      .reduce((s, l) => s + Number(l.debit_sen ?? 0) - Number(l.credit_sen ?? 0), 0);
+    expect(body.totalSen).toBe(100000 + transit);
+
+    /* The statements list reads it as settled by that much too. */
+    const list = await (await app.request('/settlement/batches')).json() as { batches: Array<Record<string, unknown>> };
+    expect(list.batches[0]).toMatchObject({ charged_sen: 5400 });
   });
 });
 
@@ -746,6 +787,273 @@ describe('taking a confirmed line back — the door the ignore refusal points at
   });
 });
 
+/* ── Lines matched TOGETHER (owner 2026-11-03, option B) ──────────────────────
+   The customer swiped twice for two orders: GHL 29/10 RM 5,000 + RM 2,085 for
+   2990-SO-2610-055 RM 2,990 + SO-2610-056 RM 4,095. No line equals any payment
+   or set of payments; only the totals agree. */
+describe('several lines confirmed together against several payments', () => {
+  const SWIPES = 'Txn Date,Gross,MDR\n29/10/2026,5000.00,50.00\n29/10/2026,2085.00,20.85';
+  const ORDERS = [
+    soPayment({ id: 'p55', so_doc_no: '2990-SO-2610-055', paid_at: '2026-10-29T15:00:00', amount_sen: 299000, approval_code: null, merchant_provider: 'GHL' }),
+    soPayment({ id: 'p56', so_doc_no: '2990-SO-2610-056', paid_at: '2026-10-29T15:05:00', amount_sen: 409500, approval_code: null, merchant_provider: 'GHL' }),
+  ];
+  const BOTH = [
+    { source: 'SOPAY', id: 'p55', docNo: '2990-SO-2610-055', amountSen: 299000 },
+    { source: 'SOPAY', id: 'p56', docNo: '2990-SO-2610-056', amountSen: 409500 },
+  ];
+  const setUp = async () => {
+    /* Copies: a test that corrects a payment must not correct the next test's. */
+    const h = harness({ acc_acquirers: [GHL], mfg_sales_order_payments: ORDERS.map((p) => ({ ...p })) });
+    const up = await (await upload(h.app, { acquirerCode: 'GHL', fileName: 'ghl-2910.csv', content: SWIPES })).json() as { batchId: number };
+    const [first, second] = [...h.sb.tables.acc_settlement_rows].sort((a, b) => Number(a.line_no) - Number(b.line_no));
+    return { ...h, batchId: up.batchId, first: first!, second: second! };
+  };
+
+  test('each line books its own fee; the payments link once, to the first line; the second points at it', async () => {
+    const { app, sb, batchId, first, second } = await setUp();
+    expect(sb.tables.acc_settlement_matches).toHaveLength(0);
+
+    const res = await post(app, '/settlement/rows/confirm-together', { rowIds: [second.id, first.id], payments: BOTH });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, status: 'confirmed' });
+
+    const row = (id: unknown) => sb.tables.acc_settlement_rows.find((r) => r.id === id)!;
+    expect(row(first.id)).toMatchObject({ bucket: 'MATCHED', matched_with_row_id: null });
+    expect(row(second.id)).toMatchObject({ bucket: 'MATCHED', matched_with_row_id: first.id });
+    expect(row(first.id).confirmed_at).toBeTruthy();
+    expect(row(second.id).confirmed_at).toBeTruthy();
+
+    expect(sb.tables.acc_settlement_matches.map((m) => [m.settlement_row_id, m.payment_id])).toEqual([[first.id, 'p55'], [first.id, 'p56']]);
+
+    /* Two fee entries, each dated by its own swipe, each keyed by its own line. */
+    const fees = sb.tables.journal_entries.filter((e) => e.source_type === 'SETTLE');
+    expect(fees.map((e) => e.source_doc_no).sort()).toEqual([`SETTLE-${first.id}`, `SETTLE-${second.id}`].sort());
+    const feeOf = (je: Row) => sb.tables.journal_entry_lines.find((l) => l.journal_entry_id === je.id && l.account_code === '930-0000')!.debit_sen;
+    expect(fees.map(feeOf).sort((a, b) => Number(a) - Number(b))).toEqual([2085, 5000]);
+    expect(row(first.id).posted_je_no).toBe(fees.find((e) => e.source_doc_no === `SETTLE-${first.id}`)!.je_no);
+
+    /* The report shows the group's payments on both lines, and names the lines. */
+    const detail = await (await app.request(`/settlement/batches/${batchId}`)).json() as {
+      rows: Array<{ id: number; linked: Array<{ doc_no: string }>; matched_with: { leadRowId: number; lines: Array<{ lineNo: number }>; grossSen: number } | null }>;
+    };
+    for (const r of detail.rows) {
+      expect(r.linked.map((l) => l.doc_no)).toEqual(['2990-SO-2610-055', '2990-SO-2610-056']);
+      expect(r.matched_with).toMatchObject({ leadRowId: first.id, grossSen: 708500 });
+      expect(r.matched_with!.lines.map((l) => l.lineNo)).toEqual([first.line_no, second.line_no]);
+    }
+
+    /* A second press is the same press finished, not a second booking. */
+    const again = await post(app, '/settlement/rows/confirm-together', { rowIds: [first.id, second.id], payments: BOTH });
+    expect(again.status).toBe(200);
+    expect(await again.json()).toMatchObject({ ok: true, status: 'already_confirmed' });
+    expect(sb.tables.journal_entries.filter((e) => e.source_type === 'SETTLE')).toHaveLength(2);
+  });
+
+  test('the totals must agree to the sen — refused with the difference, and nothing posts', async () => {
+    const { app, sb, first, second } = await setUp();
+    sb.tables.mfg_sales_order_payments.find((p) => p.id === 'p56')!.amount_sen = 409400;
+    const res = await post(app, '/settlement/rows/confirm-together', { rowIds: [first.id, second.id], payments: BOTH });
+    expect(res.status).toBe(409);
+    const body = await res.json() as { error: string; message: string };
+    expect(body.error).toBe('amount_mismatch');
+    expect(body.message).toMatch(/these 2 lines come to RM 7,085\.00/);
+    expect(sb.tables.journal_entries).toHaveLength(0);
+    expect(sb.tables.acc_settlement_matches).toHaveLength(0);
+  });
+
+  test('one line alone, a line set aside, and lines on two reports are each refused', async () => {
+    const { app, sb, first, second } = await setUp();
+    const alone = await post(app, '/settlement/rows/confirm-together', { rowIds: [first.id], payments: BOTH });
+    expect(alone.status).toBe(400);
+    expect(await alone.json()).toMatchObject({ error: 'group_too_small' });
+
+    await post(app, `/settlement/rows/${second.id}/ignore`, {});
+    const aside = await post(app, '/settlement/rows/confirm-together', { rowIds: [first.id, second.id], payments: BOTH });
+    expect(aside.status).toBe(409);
+    expect(await aside.json()).toMatchObject({ error: 'ignored' });
+    await post(app, `/settlement/rows/${second.id}/ignore`, { restore: true });
+
+    await upload(app, { acquirerCode: 'GHL', fileName: 'ghl-3010.csv', content: 'Txn Date,Gross,MDR\n30/10/2026,2085.00,20.85' });
+    const other = sb.tables.acc_settlement_rows.find((r) => r.batch_id !== first.batch_id)!;
+    const apart = await post(app, '/settlement/rows/confirm-together', { rowIds: [first.id, other.id], payments: BOTH });
+    expect(apart.status).toBe(409);
+    expect(await apart.json()).toMatchObject({ error: 'different_reports' });
+    expect(sb.tables.journal_entries).toHaveLength(0);
+  });
+
+  test('a line already matched by its reference is not the group\'s to take', async () => {
+    const { app, sb } = harness({ mfg_sales_order_payments: [soPayment(), soPayment({ id: 'p2', so_doc_no: 'SO-2608-002', approval_code: 'B2', amount_sen: 77700 })] });
+    await upload(app, { acquirerCode: 'MBB', fileName: 'aug.csv', content: STATEMENT });
+    const [matched, open] = [...sb.tables.acc_settlement_rows].sort((a, b) => Number(a.line_no) - Number(b.line_no));
+    expect(sb.tables.acc_settlement_matches).toHaveLength(1);
+    const res = await post(app, '/settlement/rows/confirm-together', {
+      rowIds: [matched!.id, open!.id],
+      payments: [
+        { source: 'SOPAY', id: 'p1', docNo: 'SO-2608-001', amountSen: 100000 },
+        { source: 'SOPAY', id: 'p2', docNo: 'SO-2608-002', amountSen: 77700 },
+      ],
+    });
+    expect(res.status).toBe(409);
+    const body = await res.json() as { error: string; message: string };
+    expect(body.error).toBe('line_already_matched');
+    expect(body.message).toContain(`Line ${matched!.line_no} is already matched to SO-2608-001`);
+    expect(sb.tables.journal_entries).toHaveLength(0);
+  });
+
+  test('taking back any line of the group takes the whole group back', async () => {
+    const { app, sb, first, second } = await setUp();
+    const done = await post(app, '/settlement/rows/confirm-together', { rowIds: [first.id, second.id], payments: BOTH });
+    expect(await done.json()).toMatchObject({ ok: true, status: 'confirmed' });
+    const feeJes = sb.tables.journal_entries.filter((e) => e.source_type === 'SETTLE').map((e) => e.je_no);
+
+    const res = await post(app, `/settlement/rows/${second.id}/unconfirm`, {});
+    expect(await res.json()).toMatchObject({ ok: true });
+    for (const id of [first.id, second.id]) {
+      expect(sb.tables.acc_settlement_rows.find((r) => r.id === id)).toMatchObject({
+        bucket: 'NEEDS_CONFIRM', confirmed_at: null, posted_je_no: null, matched_with_row_id: null,
+      });
+    }
+    for (const jeNo of feeJes) expect(sb.tables.journal_entries.find((e) => e.je_no === jeNo)!.reversed).toBe(true);
+    expect(sb.tables.acc_settlement_matches).toHaveLength(0);
+
+    /* Released for real: the once-only index would refuse this if a link had survived. */
+    const again = await post(app, '/settlement/rows/confirm-together', { rowIds: [first.id, second.id], payments: BOTH });
+    expect(again.status).toBe(200);
+  });
+
+  test('in transit, every line\'s fee comes off the group\'s payments', async () => {
+    const { app, first, second } = await setUp();
+    const done = await post(app, '/settlement/rows/confirm-together', { rowIds: [first.id, second.id], payments: BOTH });
+    expect(await done.json()).toMatchObject({ ok: true, status: 'confirmed' });
+    const body = await (await app.request('/settlement/in-transit')).json() as {
+      totalSen: number; lines: Array<{ docNo: string; state: string; amountSen: number }>;
+    };
+    expect(body.lines.map((l) => l.state)).toEqual(['RECONCILED_NOT_PAID', 'RECONCILED_NOT_PAID']);
+    /* RM 7,085.00 swiped, RM 50.00 + RM 20.85 of fees booked. */
+    expect(body.totalSen).toBe(708500 - 5000 - 2085);
+  });
+});
+
+/* ── "Not this" (owner 2026-11-03, batch 3 d2: 「可以」) ──────────────────────
+   The reference matched a line to a payment nobody has confirmed, and a person
+   says it is not that sale. */
+describe('"Not this" — a matched line the person says is not that sale', () => {
+  test('the match is released, the line goes back to be chosen, and that payment is not offered to it again', async () => {
+    const { app, sb } = harness({ mfg_sales_order_payments: [soPayment()] });
+    const up = await (await upload(app, { acquirerCode: 'MBB', fileName: 'aug.csv', content: STATEMENT })).json() as { batchId: number };
+    const line = sb.tables.acc_settlement_rows.find((r) => r.bucket === 'MATCHED')!;
+    expect(sb.tables.acc_settlement_matches).toHaveLength(1);
+
+    const res = await post(app, `/settlement/rows/${line.id}/release`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, released: ['SOPAY:p1'] });
+    expect(sb.tables.acc_settlement_rows.find((r) => r.id === line.id)).toMatchObject({ bucket: 'NEEDS_CONFIRM', not_this: ['SOPAY:p1'] });
+    expect(sb.tables.acc_settlement_matches).toHaveLength(0);
+    expect(sb.tables.journal_entries).toHaveLength(0);
+
+    /* The report does not hand it back: no candidate, no pre-tick, and the clue says why. */
+    const detail = await (await app.request(`/settlement/batches/${up.batchId}`)).json() as {
+      rows: Array<{ id: number; linked: unknown[]; candidates: Array<{ id: string }>; suggested: Array<{ id: string }>; clue: string | null }>;
+    };
+    const shown = detail.rows.find((x) => x.id === line.id)!;
+    expect(shown.linked).toEqual([]);
+    expect(shown.candidates.map((p) => p.id)).not.toContain('p1');
+    expect(shown.suggested).toEqual([]);
+    expect(shown.clue).toMatch(/^Not SO-2608-001 — you said so/);
+
+    /* Neither does Confirm all, nor matching the merchant's open lines again. */
+    expect(await (await post(app, `/settlement/batches/${up.batchId}/confirm-matched`)).json()).toMatchObject({ attempted: 0 });
+    const again = await post(app, '/settlement/rematch', { companyId: CO, acquirerCode: 'MBB' });
+    expect(again.status).toBe(200);
+    expect(sb.tables.acc_settlement_matches).toHaveLength(0);
+    expect(sb.tables.acc_settlement_rows.find((r) => r.id === line.id)).toMatchObject({ bucket: 'NEEDS_CONFIRM' });
+
+    /* A person may still pick it by hand — the memory steers the machine only. */
+    const byHand = await post(app, `/settlement/rows/${line.id}/confirm`, {
+      matchReason: 'manual', payments: [{ source: 'SOPAY', id: 'p1', docNo: 'SO-2608-001', amountSen: 100000 }],
+    });
+    expect(byHand.status).toBe(200);
+  });
+
+  test('a line holding nothing, a set-aside line and a confirmed line are refused', async () => {
+    const { app, sb } = harness({ mfg_sales_order_payments: [soPayment()] });
+    const up = await (await upload(app, { acquirerCode: 'MBB', fileName: 'aug.csv', content: STATEMENT })).json() as { batchId: number };
+    const open = sb.tables.acc_settlement_rows.find((r) => r.bucket === 'UNMATCHED')!;
+    const none = await post(app, `/settlement/rows/${open.id}/release`);
+    expect(none.status).toBe(409);
+    expect(await none.json()).toMatchObject({ error: 'nothing_matched' });
+
+    await post(app, `/settlement/rows/${open.id}/ignore`, {});
+    const aside = await post(app, `/settlement/rows/${open.id}/release`);
+    expect(aside.status).toBe(409);
+    expect(await aside.json()).toMatchObject({ error: 'ignored' });
+
+    await post(app, `/settlement/batches/${up.batchId}/confirm-matched`);
+    const done = sb.tables.acc_settlement_rows.find((r) => r.confirmed_at)!;
+    const booked = await post(app, `/settlement/rows/${done.id}/release`);
+    expect(booked.status).toBe(409);
+    expect(await booked.json()).toMatchObject({ error: 'already_confirmed' });
+    expect(sb.tables.acc_settlement_matches).toHaveLength(1);
+  });
+});
+
+/* ── "Not this" on the system's GUESS (owner 2026-11-10: 这个 system guess 的，如果
+   我确定了不是有没有按钮可以按不是了 → 做) ─────────────────────────────────────
+   A guess holds no link: it is worked out each time the report is read. So the
+   screen names the payments it shows, and the line remembers them. */
+describe('"Not this" on the system\'s guess', () => {
+  const GHL_LINE = { acquirerCode: 'GHL', fileName: 'ghl.csv', content: 'Txn Date,Gross,MDR\n01/08/2026,1000.00,15.00' };
+  type Shown = { id: number; candidates: Array<{ id: string }>; suggested: Array<{ id: string }>; clue: string | null };
+  const lineOf = async (app: Hono, batchId: number): Promise<Shown> =>
+    ((await (await app.request(`/settlement/batches/${batchId}`)).json()) as { rows: Shown[] }).rows[0]!;
+
+  test('the guessed payment is remembered, never offered to that line again, and nothing posts', async () => {
+    const { app, sb } = harness({ acc_acquirers: [GHL], mfg_sales_order_payments: [soPayment({ merchant_provider: 'GHL' })] });
+    const up = await (await upload(app, GHL_LINE)).json() as { batchId: number };
+    const before = await lineOf(app, up.batchId);
+    expect(before.suggested.map((p) => p.id)).toEqual(['p1']);
+
+    const res = await post(app, `/settlement/rows/${before.id}/release`, { payments: ['SOPAY:p1'] });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, released: ['SOPAY:p1'] });
+    expect(sb.tables.acc_settlement_rows[0]).toMatchObject({ bucket: 'NEEDS_CONFIRM', not_this: ['SOPAY:p1'] });
+    expect(sb.tables.acc_settlement_matches).toHaveLength(0);
+    expect(sb.tables.journal_entries).toHaveLength(0);
+
+    /* Not ticked, not offered, and the line does not still call it "the only payment". */
+    const after = await lineOf(app, up.batchId);
+    expect(after.suggested).toEqual([]);
+    expect(after.candidates.map((p) => p.id)).not.toContain('p1');
+    expect(after.clue).toMatch(/^Not SO-2608-001 — you said so/);
+
+    /* A person may still pick it by hand. */
+    const byHand = await post(app, `/settlement/rows/${before.id}/confirm`, {
+      matchReason: 'manual', payments: [{ source: 'SOPAY', id: 'p1', docNo: 'SO-2608-001', amountSen: 100000 }],
+    });
+    expect(byHand.status).toBe(200);
+  });
+
+  test('what it names must be payments, and a line the machine linked still releases its link', async () => {
+    const { app, sb } = harness({ acc_acquirers: [GHL], mfg_sales_order_payments: [soPayment({ merchant_provider: 'GHL' })] });
+    const up = await (await upload(app, GHL_LINE)).json() as { batchId: number };
+    const line = await lineOf(app, up.batchId);
+    for (const payments of [['p1'], 'SOPAY:p1', [42], ['SOPAY:'], Array.from({ length: 51 }, (_, i) => `SOPAY:x${i}`)]) {
+      const bad = await post(app, `/settlement/rows/${line.id}/release`, { payments });
+      expect(bad.status, JSON.stringify(payments)).toBe(400);
+      expect(await bad.json()).toMatchObject({ error: 'bad_payments' });
+    }
+    expect(sb.tables.acc_settlement_rows[0]!.not_this ?? []).toEqual([]);
+
+    /* MBB linked its line by reference: the link is what is released, whatever the body says. */
+    const mbb = harness({ mfg_sales_order_payments: [soPayment()] });
+    await upload(mbb.app, { acquirerCode: 'MBB', fileName: 'aug.csv', content: STATEMENT });
+    const linked = mbb.sb.tables.acc_settlement_rows.find((r) => r.bucket === 'MATCHED')!;
+    const res = await post(mbb.app, `/settlement/rows/${linked.id}/release`, { payments: ['SOPAY:other'] });
+    expect(await res.json()).toMatchObject({ ok: true, released: ['SOPAY:p1'] });
+    expect(mbb.sb.tables.acc_settlement_rows.find((r) => r.id === linked.id)).toMatchObject({ not_this: ['SOPAY:p1'] });
+  });
+});
+
 describe('the batch detail and the watchlists', () => {
   test('the detail names the bank this merchant pays THIS company into', async () => {
     const { app } = harness({
@@ -827,6 +1135,30 @@ describe('the batch detail and the watchlists', () => {
     expect(body.recordedNotArrived.map((p) => p.id)).toEqual(['p3']);
     expect(body.arrivedNotRecorded.map((r) => r.ref)).toEqual(['ZZ9']);
     expect(body.clean).toBe(false);
+  });
+
+  /* Owner 2026-11-06: 我要有那个 reference HC, ZNT 等等. The order's own pair, raw, the way
+     so-ref-lookup sends it: the screen resolves it through its one display rule. */
+  test("a row on watchlist 1 carries its order's Ref No., as the order holds it", async () => {
+    const { app } = harness({
+      mfg_sales_order_payments: [
+        soPayment({ id: 'r1', so_doc_no: 'SO-R1', paid_at: '2026-07-15T09:00:00', approval_code: 'B1' }),
+        soPayment({ id: 'r2', so_doc_no: 'SO-R2', paid_at: '2026-07-16T09:00:00', approval_code: 'B2' }),
+        soPayment({ id: 'r3', so_doc_no: 'SO-R3', paid_at: '2026-07-17T09:00:00', approval_code: 'B3' }),
+      ],
+      mfg_sales_orders: [
+        { doc_no: 'SO-R1', company_id: CO, debtor_name: 'A', status: 'CONFIRMED', ref: 'HC13025', customer_so_no: 'HC13025' },
+        { doc_no: 'SO-R2', company_id: CO, debtor_name: 'B', status: 'CONFIRMED', ref: null, customer_so_no: 'ZNT6656' },
+        { doc_no: 'SO-R3', company_id: CO, debtor_name: 'C', status: 'CONFIRMED' },
+      ],
+    });
+    const body = await (await app.request('/settlement/watchlist?from=2026-07-01&to=2026-08-16')).json() as {
+      recordedNotArrived: Array<{ id: string; ref: string | null; customer_so_no: string | null }>;
+    };
+    const of = (id: string) => body.recordedNotArrived.find((p) => p.id === id);
+    expect(of('r1')).toMatchObject({ ref: 'HC13025', customer_so_no: 'HC13025' });
+    expect(of('r2')).toMatchObject({ ref: null, customer_so_no: 'ZNT6656' });
+    expect(of('r3')).toMatchObject({ ref: null, customer_so_no: null });
   });
 
   /* docs/bugs/0688 — the owner, the morning per-bank clearing went live: the

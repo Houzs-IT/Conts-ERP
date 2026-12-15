@@ -90,13 +90,68 @@ const costs = [cost('e1', 'electricity', 30000), cost('c1', 'cleaning', 8000), c
 {
   const u = unit({ revenue_model: 'long_term', grr_amount: 300000, management_fee_pct: 10, tenant_name: 'Tenant A' });
   const m = month(u, stays, costs);
-  check('long_term: rent 3,000.00, owner-paid costs 468.00 off, 10% fee of the rent; bookings ignored',
-    m.gross === 300000 && m.nights === 0 && m.deductions === 46800 && m.operatorShare === 30000 && m.payoutBeforeAdjustments === 300000 - 46800 - 30000 && adds(m) && M.hasActivity(m),
+  // Its costs are the company's, none off the owner (owner, 19 Nov 2026: "long term 是我们自己出的").
+  check('long_term: rent 3,000.00, no owner-paid costs off, 10% fee of the rent; bookings ignored',
+    m.gross === 300000 && m.nights === 0 && m.deductions === 0 && m.operatorShare === 30000 && m.payoutBeforeAdjustments === 300000 - 30000 && adds(m) && M.hasActivity(m),
     `income ${rm(m.gross)} costs ${rm(m.deductions)} fee ${rm(m.operatorShare)} payout ${rm(m.payoutBeforeAdjustments)}`);
   check('long_term: one rent line names the tenant', m.lines.some(l => l.type === 'gross' && l.category === 'long_term_rent' && /Tenant A/.test(l.description)));
   const half = month({ ...u, starts_on: '2026-09-16' }, [], []);
   check('long_term: tenancy from 16 Sep -> 15 of 30 days of rent', half.gross === 150000 && half.operatorShare === 15000, `income ${rm(half.gross)}`);
   check('long_term: no miscellaneous charge even if flagged', month({ ...u, contract_misc: 1 }, [], []).deductionGroups.find(g => g.category === 'misc').amount === 0);
+}
+
+/* ---------- 3b. A contract that ended for good (not renewed, 0450c) ---------- */
+console.log('\n3b. Not renewed: the rent stops at the end date (0450c)');
+{
+  // 8TH-A2907: a long-term let of RM 2,500.00 whose rent was paid until July (chew, 7 Dec 2026).
+  const lt = unit({ revenue_model: 'long_term', grr_amount: 250000, management_fee_pct: 0, starts_on: '2024-11-01', ends_on: '2026-07-31' });
+  const runsOn = month(lt, [], []);
+  check('long_term ended in July, not marked: the rent runs on in September (owner, 19 Nov 2026)',
+    runsOn.gross === 250000 && runsOn.warnings.some(w => /runs on as before/.test(w)), `income ${rm(runsOn.gross)}`);
+  const ended = month({ ...lt, not_renewed: 1 }, [], []);
+  check('long_term ended in July, not renewed: no rent in September, nothing to list, a line says why',
+    ended.gross === 0 && ended.netPayout === 0 && !M.hasActivity(ended) && ended.warnings.some(w => /ended on 2026-07-31 and was not renewed/.test(w)) && !ended.warnings.some(w => /runs on/.test(w)),
+    `income ${rm(ended.gross)} :: ${ended.warnings.join(' | ')}`);
+  const clean = month({ ...lt, not_renewed: 1 }, [], [cost('c1', 'cleaning', 8000, '2026-09-13', 'Basic clean')]);
+  check('long_term not renewed: a clean after the end is the company\'s, as every long-term cost, so nothing to list',
+    clean.gross === 0 && clean.deductions === 0 && clean.netPayout === 0 && !M.hasActivity(clean) && adds(clean), `payout ${rm(clean.netPayout)}`);
+  check('long_term not renewed: no "check the tenancy dates" line', !ended.warnings.some(w => /check the tenancy dates/.test(w)));
+  const mid = month({ ...lt, ends_on: '2026-09-15', not_renewed: 1 }, [], []);
+  check('long_term not renewed, ending 15 Sep: 15 of 30 days of rent, as before', mid.gross === 125000, `income ${rm(mid.gross)}`);
+  const july = M.computeUnitMonth('2026-07', { ...lt, not_renewed: 1 }, M.termsFor({ ...lt, not_renewed: 1 }, 25), [], [], [], 10000);
+  check('long_term not renewed: July, its last month, keeps its whole rent', july.gross === 250000, `income ${rm(july.gross)}`);
+  check('not renewed without an end date changes nothing', !M.termsFor({ ...lt, ends_on: null, not_renewed: 1 }, 25).notRenewed);
+  // October 2026 of 8TH-A2907: its income was locked with the rent before the contract was ended. A lock never changes.
+  const ltDone = { ...lt, not_renewed: 1 };
+  const lockedLt = M.computeUnitMonth('2026-10', ltDone, M.termsFor(ltDone, 25), [], [], [], 10000, { stays: [], rent: { rentExact: 250000, tenancyDays: 31 } });
+  check('long_term not renewed: a month locked with its rent keeps it, and says so',
+    lockedLt.gross === 250000 && lockedLt.warnings.some(w => /not renewed, but this month's income was locked with the rent in it/.test(w)) && !lockedLt.warnings.some(w => /so there is no rent/.test(w)),
+    `income ${rm(lockedLt.gross)} :: ${lockedLt.warnings.join(' | ')}`);
+  // The Unit report reads a long-term let as GRR (unitReport.ts asTrading): the same locked month keeps the rent there too.
+  const asGrr = { ...ltDone, revenue_model: 'grr' };
+  const lockedGrr = M.computeUnitMonth('2026-10', asGrr, M.termsFor(asGrr, 25), [], [], [], 10000, { stays: [], rent: { rentExact: 250000, tenancyDays: 31 } });
+  const openGrr = M.computeUnitMonth('2026-10', asGrr, M.termsFor(asGrr, 25), [], [], [], 10000);
+  check('as the Unit report reads it: the locked month keeps the rent, an open one has none',
+    lockedGrr.fixedRent === 250000 && openGrr.fixedRent === 0 && !M.hasActivity(openGrr) && lockedGrr.warnings.some(w => /locked with the rent/.test(w)),
+    `locked ${rm(lockedGrr.fixedRent)} open ${rm(openGrr.fixedRent)}`);
+  const cleanGrr = M.computeUnitMonth('2026-11', asGrr, M.termsFor(asGrr, 25), [], [cost('c1', 'cleaning', 8000, '2026-11-13', 'Basic clean')], [], 10000);
+  check('as the Unit report reads it: a clean after the end is listed as the company\'s cost, no rent',
+    cleanGrr.fixedRent === 0 && cleanGrr.deductions === 8000 && cleanGrr.operatorShare === -8000 && cleanGrr.payoutBeforeAdjustments === 0 && M.hasActivity(cleanGrr),
+    `rent ${rm(cleanGrr.fixedRent)} company ${rm(cleanGrr.operatorShare)}`);
+
+  const grr = unit({ revenue_model: 'grr', model: 'grr', grr_amount: 280000, management_fee_pct: 0, ends_on: '2026-07-31' });
+  check('grr ended in July, not marked: the whole rent runs on in September', month(grr, [], []).fixedRent === 280000);
+  const grrEnded = month({ ...grr, not_renewed: 1 }, stays, []);
+  check('grr ended in July, not renewed: no rent in September; stays after it are the operator\'s',
+    grrEnded.fixedRent === 0 && grrEnded.payoutBeforeAdjustments === 0 && grrEnded.operatorShare === grrEnded.net && grrEnded.net > 0,
+    `rent ${rm(grrEnded.fixedRent)} operator ${rm(grrEnded.operatorShare)}`);
+  check('grr not renewed, ending 15 Sep: the end month keeps its whole rent, as before', month({ ...grr, ends_on: '2026-09-15', not_renewed: 1 }, [], []).fixedRent === 280000);
+  check('rentRunsOn: not for a contract that was not renewed',
+    M.rentRunsOn('2026-09', { activeTo: '2026-07-31' }) && !M.rentRunsOn('2026-09', { activeTo: '2026-07-31', notRenewed: true }));
+  const hist = unit({ contract_id: 'new', starts_on: '2026-10-01', revenue_model: 'management', ends_on: null,
+    history: [{ id: 'old', unit_id: 'u', revenue_model: 'long_term', model: 'management', management_fee_pct: 0, grr_amount: 250000, starts_on: '2024-11-01', ends_on: '2026-07-31',
+      minimum_guarantee: 0, guarantee_starts_on: null, guarantee_ends_on: null, misc_charges: 0, tenant_name: 'T', agent_fee_pct: null, not_renewed: 1 }] });
+  check('an earlier contract keeps its not renewed (unitForMonth)', M.unitForMonth(hist, '2026-07').not_renewed === 1);
 }
 
 /* ---------- 4. Contract history ---------- */
@@ -154,18 +209,51 @@ console.log('5b. Yearly guarantee');
   check('Aug 2026 is inside the year, no true-up', M.yearlyFor('2026-08', '2025-10-01', null, 3600000)?.trueUp === false);
   check('a contract ending in Mar 2026 trues up in Mar, guarantee prorated 6/12', (() => { const z = M.yearlyFor('2026-03', '2025-10-01', '2026-03-31', 3600000); return z?.trueUp && z.due === 1800000; })());
   const s1 = [stay('2026-09-01', '2026-09-11', 200000)];
-  const mid = M.computeUnitMonth('2026-08', yu(), M.termsFor(yu(), 25), [stay('2026-08-01', '2026-08-11', 200000)], [], [], 10000);
-  check('a month inside the year: plain 75% share, no top-up', mid.topUp === 0 && mid.payoutBeforeAdjustments === 150000 && mid.guarantee === 0, `${mid.topUp} ${mid.payoutBeforeAdjustments}`);
-  const short = { ...yu(), year_shares_before: 1650000 };
-  const end = M.computeUnitMonth('2026-09', short, M.termsFor(short, 25), s1, [], [], 10000);
-  check('year-end below the guarantee: tops up RM 36,000 - (16,500 + 1,500) = RM 18,000', end.topUp === 1800000 && end.payoutBeforeAdjustments === 150000 + 1800000 && end.guarantee === 3600000 && adds(end), `${rm(end.topUp)} ${rm(end.payoutBeforeAdjustments)}`);
-  check('the top-up line names the year and the shares', end.lines.some(l => l.category === 'guarantee_top_up' && /2025-10 to 2026-09/.test(l.description)));
-  const over = { ...yu(), year_shares_before: 3500000 };
-  const end2 = M.computeUnitMonth('2026-09', over, M.termsFor(over, 25), s1, [], [], 10000);
-  check('year-end above the guarantee: no top-up', end2.topUp === 0 && end2.payoutBeforeAdjustments === 150000);
-  const unknown = M.computeUnitMonth('2026-09', yu(), M.termsFor(yu(), 25), s1, [], [], 10000);
-  check('year-end with earlier months not worked out: no top-up and a warning', unknown.topUp === 0 && unknown.warnings.some(w => /Yearly guarantee/.test(w)));
+  // Package D (9 Dec 2026, from November 2026): the guarantee is earned month by month and topped up at once (grrTracker.ts).
+  const before = M.computeUnitMonth('2026-09', { ...yu(), grr_last_total: 1650000 }, M.termsFor(yu(), 25), s1, [], [], 10000);
+  check('before Nov 2026: no top-up here (the owner workbook paid any)', before.topUp === 0 && before.payoutBeforeAdjustments === 150000, rm(before.topUp));
+  const y2 = (over = {}) => unit({ revenue_model: 'management_yearly_guarantee', starts_on: '2026-10-01', minimum_guarantee_annual: 3600000, ...over });
+  const s9 = [stay('2027-09-01', '2027-09-11', 200000)];
+  const mid = M.computeUnitMonth('2027-08', y2(), M.termsFor(y2(), 25), [stay('2027-08-01', '2027-08-11', 200000)], [], [], 10000);
+  check('earlier months not worked out: plain 75% share, no top-up, a warning', mid.topUp === 0 && mid.payoutBeforeAdjustments === 150000 && mid.guarantee === 0 && mid.warnings.some(w => /Yearly guarantee/.test(w)), `${mid.topUp} ${mid.payoutBeforeAdjustments}`);
+  const short = y2({ grr_last_total: 1650000 });
+  const end = M.computeUnitMonth('2027-09', short, M.termsFor(short, 25), s9, [], [], 10000);
+  check('12th month: earned RM 36,000, received RM 16,500 + 1,500, tops up RM 18,000', end.topUp === 1800000 && end.payoutBeforeAdjustments === 150000 + 1800000 && end.guarantee === 3600000 && adds(end), `${rm(end.topUp)} ${rm(end.payoutBeforeAdjustments)}`);
+  check('the top-up line says what was earned and received', end.lines.some(l => l.category === 'guarantee_top_up' && /2026-10 to 2027-09/.test(l.description)));
+  const aug = y2({ grr_last_total: 2000000 });
+  const mAug = M.computeUnitMonth('2027-08', aug, M.termsFor(aug, 25), [stay('2027-08-01', '2027-08-11', 200000)], [], [], 10000);
+  check('11th month: earned RM 33,000, received RM 20,000 + 1,500, tops up RM 11,500 at once', mAug.topUp === 1150000, rm(mAug.topUp));
+  const over = y2({ grr_last_total: 3500000 });
+  const end2 = M.computeUnitMonth('2027-09', over, M.termsFor(over, 25), s9, [], [], 10000);
+  check('above the guarantee earned: no top-up', end2.topUp === 0 && end2.payoutBeforeAdjustments === 150000);
+  const pd = (over) => unit({ revenue_model: 'management_yearly_guarantee', starts_on: '2026-11-21', minimum_guarantee_annual: 3720000, ...over });
+  const nov = M.computeUnitMonth('2026-11', pd({ grr_last_total: 0 }), M.termsFor(pd(), 25), [stay('2026-11-21', '2026-11-23', 88722)], [], [], 10000);
+  check('first month by its days: 10 of 30 days of RM 3,100 = RM 1,033.33; operator 221.805 -> 221.81, share 665.41, top-up 367.92', nov.topUp === 36792 && nov.payoutBeforeAdjustments === 103333 && nov.ownerShare === 66541, `${rm(nov.ownerShare)} ${rm(nov.topUp)}`);
+  const jan = M.computeUnitMonth('2027-01', pd({ grr_last_total: 452917 }), M.termsFor(pd(), 25), [stay('2027-01-01', '2027-01-31', 386986)], [], [], 10000);
+  check("the operator's 25% is rounded, the owner has the rest: 967.465 -> 967.47, owner 2,902.39", jan.operatorShare === 96747 && jan.ownerShare === 290239 && jan.topUp === 0, `${rm(jan.operatorShare)} ${rm(jan.ownerShare)}`);
+  const pd6 = (over) => unit({ revenue_model: 'management_yearly_guarantee', starts_on: '2026-06-21', ends_on: '2028-06-20', minimum_guarantee_annual: 3720000, ...over });
+  const yr = m => M.computeUnitMonth(m, pd6({ grr_last_total: 0 }), M.termsFor(pd6(), 25), [], [], [], 10000).yearly;
+  check('contract year by the start day: 21 Jun 2026 to 20 Jun 2027, RM 13,433.33 earned by Oct', (() => { const y = yr('2026-10'); return y.yearFrom === '2026-06' && y.yearTo === '2027-06' && y.due === 3720000 && y.cumulative === 1343333; })());
+  check('the anniversary month ends the old year: Jun 2027 counts to 20 Jun, RM 37,200.00', (() => { const y = yr('2027-06'); return y.yearFrom === '2026-06' && y.cumulative === 3720000; })());
+  check('the next year starts on 1 Jul 2027 (21-30 Jun not counted again) and ends on the contract end date, 20 Jun 2028', (() => {
+    const j = yr('2027-07'), e = yr('2028-06'); return j.yearFrom === '2027-07' && j.cumulative === 310000 && e.yearTo === '2028-06' && e.cumulative === 3616667; })());
+  // A split pair (C-12-10 (A+B)): the operator's 25% is rounded once on the two nets together, the lead takes the sen.
+  const lead = pd({ grr_role: 'lead', grr_last_total: 0, grr_partner_share: 141223, grr_partner_net: 188297, grr_partner_operator: 47074 });
+  const pl = M.computeUnitMonth('2027-01', lead, M.termsFor(lead, 25), [stay('2027-01-01', '2027-01-31', 277894)], [], [], 10000);
+  check('pair: 25% of 4,661.91 = 1,165.48 (not 694.74 + 470.74 = 1,165.49), owner 3,496.43 on A + B', pl.operatorShare === 116548 - 47074 && pl.ownerShare + 141223 === 349643, `${rm(pl.operatorShare)} ${rm(pl.ownerShare)}`);
   check('existing models unchanged: PS GRR still tops up monthly', (() => { const g = unit({ revenue_model: 'management_guarantee', minimum_guarantee: 300000 }); const m = month(g, s1, []); return m.topUp === 150000 && m.payoutBeforeAdjustments === 300000; })());
+  // A-47-12 and A-47-12 (2): one monthly guarantee for the two (grr_units), from November 2026.
+  const mg = (over) => unit({ revenue_model: 'management_guarantee', minimum_guarantee: 310000, ...over });
+  const run = (m, u, s) => M.computeUnitMonth(m, u, M.termsFor(u, 25), s, [], [], 10000);
+  const s4 = [stay('2026-11-03', '2026-11-08', 100000)];
+  const mem = run('2026-11', mg({ grr_role: 'member' }), s4);
+  check('pair: the other unit pays its own share, no guarantee of its own', mem.topUp === 0 && mem.guarantee === 0 && mem.payoutBeforeAdjustments === mem.ownerShare, `${rm(mem.payoutBeforeAdjustments)} ${rm(mem.topUp)}`);
+  const low = run('2026-11', mg({ grr_role: 'lead', grr_partner_share: 79614 }), s4);
+  check('pair: the lead tops up to the one guarantee on both shares', low.topUp === 310000 - (low.ownerShare + 79614) && low.payoutBeforeAdjustments + 79614 === 310000, `${rm(low.ownerShare)} ${rm(low.topUp)}`);
+  const high = run('2026-11', mg({ grr_role: 'lead', grr_partner_share: 300000 }), s4);
+  check('pair: both shares above the guarantee: no top-up', high.topUp === 0 && high.payoutBeforeAdjustments === high.ownerShare);
+  const oct = run('2026-10', mg({ grr_role: 'member' }), s4);
+  check("pair: before November each unit's own guarantee as before", oct.topUp > 0 && oct.payoutBeforeAdjustments === 310000);
 }
 
 /* ---------- 6. Against the local database (optional) ---------- */

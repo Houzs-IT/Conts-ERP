@@ -50,7 +50,8 @@
 import { computeVariantKey, type VariantAttrs } from '../shared';
 import { isServiceLine } from '../shared/service-sku';
 import { resolveExpectedBatchBySoItem } from './dropship-batch';
-import { chunkIn, UUID_CHUNK } from './paginate-all';
+import { CHUNK_CONCURRENCY, chunkIn, UUID_CHUNK } from './paginate-all';
+import { mapBounded } from './concurrency';
 import type { MrpResult } from '../routes/mrp';
 import { pgrestIn } from './pgrest-in-list';
 
@@ -253,26 +254,61 @@ export async function resolveDoLineSources(
 /* SO line: mfg_sales_order_items.id → trace. Walk SO line → its DO line(s) →
    the SAME (item_code, variant_key) bucket the ship wrote them under
    (movements are not keyed by so_item_id). */
+type ShippedDoLine = {
+  so_item_id: string | null; delivery_order_id: string; item_code: string;
+  item_group: string | null; variants: VariantAttrs | null;
+};
+
+const SHIPPED_DO_LINE_SELECT = 'so_item_id, delivery_order_id, item_code, item_group, variants';
+
+type ShippedTraceClient = Parameters<typeof soLineShippedSources>[0];
+
+async function readShippedDoLinesBySoItem(sb: ShippedTraceClient, ids: string[]): Promise<ShippedDoLine[]> {
+  // Chunked: the SO LIST now walks this for a whole page (hundreds of SOs →
+  // thousands of line ids); one giant `.in()` would blow the PostgREST URL cap.
+  const idChunks: string[][] = [];
+  for (let chunkStart = 0; chunkStart < ids.length; chunkStart += CHUNK) idChunks.push(ids.slice(chunkStart, chunkStart + CHUNK));
+  const doLinesByChunk = await mapBounded(idChunks, CHUNK_CONCURRENCY, async (idChunk) => {
+    const { data: doItems } = await sb.from('delivery_order_items')
+      .select(SHIPPED_DO_LINE_SELECT)
+      .in('so_item_id', idChunk);
+    return (doItems ?? []) as ShippedDoLine[];
+  });
+  return doLinesByChunk.flat();
+}
+
+async function readShippedDoLinesByOrder(sb: ShippedTraceClient, orderDocNos: readonly string[], ids: ReadonlySet<string>): Promise<ShippedDoLine[] | null> {
+  const docs = [...new Set(orderDocNos.filter(Boolean))];
+  try {
+    const { data, error } = await chunkIn<ShippedDoLine>(docs, (batch, from, to) => sb
+      .from('delivery_order_items')
+      .select(`${SHIPPED_DO_LINE_SELECT}, so_line:mfg_sales_order_items!inner(doc_no, cancelled)`)
+      .in('so_line.doc_no', batch)
+      .eq('so_line.cancelled', false)
+      .order('id')
+      .range(from, to));
+    if (!error) return data.filter((doLine) => doLine.so_item_id != null && ids.has(doLine.so_item_id));
+    // eslint-disable-next-line no-console
+    console.error('[source-po-trace] shipped DO lines by SO number failed; reading by SO line instead:', error.message);
+    return null;
+  } catch (readError) {
+    // eslint-disable-next-line no-console
+    console.error('[source-po-trace] shipped DO lines by SO number failed; reading by SO line instead:', readError);
+    return null;
+  }
+}
+
 export async function soLineShippedSources(
   sb: any,
   soItemIds: string[],
+  options: { orderDocNos?: readonly string[] } = {},
 ): Promise<Map<string, BucketTrace>> {
   const out = new Map<string, MutableTrace>();
   const ids = [...new Set(soItemIds.filter((x): x is string => Boolean(x)))];
   if (ids.length === 0) return new Map();
   try {
-    // Chunked: the SO LIST now walks this for a whole page (hundreds of SOs →
-    // thousands of line ids); one giant `.in()` would blow the PostgREST URL cap.
-    const doLines: Array<{
-      so_item_id: string | null; delivery_order_id: string; item_code: string;
-      item_group: string | null; variants: VariantAttrs | null;
-    }> = [];
-    for (let i = 0; i < ids.length; i += CHUNK) {
-      const { data: doItems } = await sb.from('delivery_order_items')
-        .select('so_item_id, delivery_order_id, item_code, item_group, variants')
-        .in('so_item_id', ids.slice(i, i + CHUNK));
-      for (const r of (doItems ?? []) as typeof doLines) doLines.push(r);
-    }
+    const doLines = (options.orderDocNos ? await readShippedDoLinesByOrder(sb, options.orderDocNos, new Set(ids)) : null)
+      ?? await readShippedDoLinesBySoItem(sb, ids);
     if (doLines.length === 0) return new Map();
     const { byBucket } = await traceDoShipmentSources(sb, doLines.map((r) => r.delivery_order_id));
     for (const dl of doLines) {

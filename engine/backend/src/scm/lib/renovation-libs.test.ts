@@ -299,10 +299,19 @@ describe('groupForPo: contract line settings', () => {
     unit_cost_sen: 1000, supply_by_owner: false, supplier_id: 'sup', supplier_code: 'S', supplier_name: 'Sup', category: 'FURNITURE', item_description2: null,
     item_uom: 'PCS', ordered_qty: 0, ...over,
   });
+  test('a measured line tells the supplier its size, never our sell rate (owner, 2 Dec 2026)', () => {
+    const r = groupForPo([row({ measure: '10.5', measure_uom: 'SQFT', item_description2: '10.5 SQFT @ RM20.00', unit_cost_sen: 1000 })]);
+    expect(r.groups[0]?.lines[0]).toMatchObject({ description2: '10.5 SQFT', qty: 1, unitCostSen: 10500 });
+  });
   test('a line marked No PO is not ordered', () => {
     const r = groupForPo([row({ no_po: true })]);
     expect(r.groups).toEqual([]);
     expect(r.skipped[0]?.reason).toBe('Marked No PO on the PO tab');
+  });
+  test('an in-house service is not ordered unless No PO is unticked', () => {
+    const pm = { item_code: 'RN-PROJECT_MGMT', category: 'SERVICE' };
+    expect(groupForPo([row({ ...pm, no_po: null })]).skipped[0]?.reason).toMatch(/^In-house service/);
+    expect(groupForPo([row({ ...pm, no_po: false })]).groups).toHaveLength(1);
   });
   test('lines for two warehouses go on two POs', () => {
     const r = groupForPo([row({ warehouse_id: 'W1' }), row({ line_id: 'l2', so_item_id: 's2', warehouse_id: 'W2' })]);

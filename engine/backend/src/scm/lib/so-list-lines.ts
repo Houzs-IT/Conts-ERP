@@ -146,7 +146,7 @@ export async function attachSoLines(
   sbIn: unknown,
   c: CompanyScopeCtx,
   rows: HeaderFields[],
-  deliverable: SoDeliverableMap | null,
+  deliverable: SoDeliverableMap | null | Promise<SoDeliverableMap | null>,
 ): Promise<{ error: string | null; lineCount: number }> {
   const sb = sbIn as Sb;
   const docNos = [...new Set(rows.map((r) => r.doc_no).filter((d): d is string => !!d))];
@@ -165,15 +165,6 @@ export async function attachSoLines(
       .in('doc_no', batch).order('doc_no', { ascending: true }).range(from, to) as Res<never>);
   if (base.error) return { error: `sales order headers: ${base.error.message}`, lineCount: 0 };
   const acDocNo = new Map(base.data.map((b) => [b.doc_no, text(b.linked_ac_docno)]));
-
-  let reading = deliverable;
-  if (!reading) {
-    try {
-      reading = await soDeliverableRemaining(sb, docNos);
-    } catch (e) {
-      return { error: `delivered quantities: ${(e as Error).message}`, lineCount: 0 };
-    }
-  }
 
   /* Delivery order lines: DO numbers (not cancelled) and qty on a DO that has
      not shipped by the app's rule (doCountsAsDelivered). */
@@ -234,6 +225,13 @@ export async function attachSoLines(
     bindings = await bindingsFor(sb as never, (c.get('companyId') as number | undefined) ?? null, all.map((l) => l.item_code ?? ''));
   } catch (e) {
     return { error: `item bindings: ${(e as Error).message}`, lineCount: 0 };
+  }
+
+  let reading: SoDeliverableMap;
+  try {
+    reading = (await deliverable) ?? await soDeliverableRemaining(sb, docNos);
+  } catch (readError) {
+    return { error: `delivered quantities: ${(readError as Error).message}`, lineCount: 0 };
   }
 
   const byDoc = new Map<string, LineRow[]>();

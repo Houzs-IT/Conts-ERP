@@ -357,8 +357,11 @@ export function PhoneCard({ lead, title, right, meta, badge, titleMuted }: {
         <span className={cx('min-w-0 text-heading font-semibold whitespace-nowrap overflow-hidden text-ellipsis', titleMuted && 'text-muted-ink')}>{title}</span>
       </span>
       <span className="text-heading font-semibold text-right whitespace-nowrap tabular-nums">{right}</span>
-      <span className="min-w-0 text-copy text-muted-ink whitespace-nowrap overflow-hidden text-ellipsis">{meta}</span>
-      <span className="justify-self-end">{badge}</span>
+      {/* Line 2 is its own row, so a wide pill ("Repair finished") never narrows the name above it. */}
+      <span className="col-span-2 flex items-center justify-between gap-2.5 min-w-0">
+        <span className="min-w-0 text-copy text-muted-ink whitespace-nowrap overflow-hidden text-ellipsis">{meta}</span>
+        {badge && <span className="flex-none">{badge}</span>}
+      </span>
     </span>
   );
 }

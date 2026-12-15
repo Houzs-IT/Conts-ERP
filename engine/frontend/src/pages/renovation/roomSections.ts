@@ -114,3 +114,35 @@ export function placeRows<T extends { key: string; room: string }>(rooms: readon
   }
   return { rooms: list, roomOf };
 }
+
+export interface GroupedRoomRows<T> {
+  rooms: string[];
+  roomOf: Record<string, string>;
+  groups: Array<{ room: string; rows: T[] }>;
+  lineNumberOf: Map<string, number>;
+}
+
+export function groupRoomRows<T extends { key: string; room: string; group?: string }>(rooms: readonly string[], rows: readonly T[]): GroupedRoomRows<T> {
+  const placed = placeRows(rooms, rows);
+  const groups = placed.rooms.map((room) => {
+    const inRoom = rows.filter((row) => placed.roomOf[row.key] === room);
+    const groupLabels = [...new Set(inRoom.map((row) => row.group).filter((label): label is string => !!label))];
+    return { room, rows: [...groupLabels.flatMap((label) => inRoom.filter((row) => row.group === label)), ...inRoom.filter((row) => !row.group)] };
+  });
+  const lineNumberOf = new Map<string, number>();
+  let nextLineNumber = 1;
+  for (const roomGroup of groups) for (const row of roomGroup.rows) lineNumberOf.set(row.key, nextLineNumber++);
+  return { ...placed, groups, lineNumberOf };
+}
+
+export type DropPlace = 'before' | 'after';
+
+export function moveKeyNear<T>(items: readonly T[], keyOf: (entry: T) => string, movedKey: string, targetKey: string | null, place: DropPlace): T[] {
+  const moved = items.find((entry) => keyOf(entry) === movedKey);
+  if (!moved || movedKey === targetKey) return [...items];
+  const rest = items.filter((entry) => keyOf(entry) !== movedKey);
+  const targetIndex = targetKey === null ? -1 : rest.findIndex((entry) => keyOf(entry) === targetKey);
+  if (targetIndex < 0) return [...rest, moved];
+  rest.splice(place === 'before' ? targetIndex : targetIndex + 1, 0, moved);
+  return rest;
+}

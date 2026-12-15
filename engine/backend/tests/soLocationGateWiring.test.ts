@@ -29,7 +29,7 @@ const routeSource = rawRouteSource.replace(/\r\n/g, '\n');
    enqueue" only about the router; repo-wide, the sentence is "every enqueue has
    a settled location, by one of two mechanisms".
 
-   Same source-anchored style as soConfirmGateWiring.test.ts: the LOGIC is
+   Source-anchored: the LOGIC is
    unit-tested in src/scm/lib/so-location-gate.test.ts; this makes sure a
    refactor cannot silently unhook it. */
 

@@ -12,8 +12,7 @@
 // The unit logic lives in scripts/lib/ac-not-a-difference.mjs and is pinned by
 // tests/acNotADifference.test.ts — including the two gates that stop it being an
 // amnesty. This file makes sure a refactor cannot quietly unhook it from the
-// reconcile again, the same source-anchored way acNotSentWiring.test.ts pins the
-// AutoCount refusal.
+// reconcile again.
 import { describe, expect, test } from 'vitest';
 import reconcileRaw from '../scripts/check-ac-erp-reconcile.mjs?raw';
 import splitsRaw from '../scripts/lib/ac-not-a-difference.mjs?raw';

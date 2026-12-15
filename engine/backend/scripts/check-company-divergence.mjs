@@ -195,8 +195,7 @@ const SHAPES = [
 const ROOTS = [
   path.join(repoRoot, "frontend", "src"),
   path.join(repoRoot, "backend", "src"),
-  /* An EXTRA root, used by tests/companyDivergenceGate.test.ts to plant a
-     violation OUTSIDE the source tree and watch this exit 1. A gate nobody has
+  /* An EXTRA root, for planting a violation OUTSIDE the source tree and watch this exit 1. A gate nobody has
      seen fail is not a gate — check-trgm-coverage.mjs sat in this repo with
      BOTH exit paths at exit 0 and in no workflow at all, and read as a pass for
      weeks. Unset in every real invocation. */

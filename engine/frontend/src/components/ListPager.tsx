@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { cn } from "../lib/utils";
 
@@ -29,6 +30,8 @@ interface Props {
   onPageSizeChange?: (size: number) => void;
   /** Page-size options. Default 25 / 50 / 100 (the SCM list routes cap at 100). */
   perPageOptions?: number[];
+  /** Adds an "All" choice that asks for this many rows a page (the route's cap); past it the pager still pages. */
+  allSize?: number;
   /** Accepted for call-site compatibility only — NOT rendered. The pager
    *  matches Pagination exactly, which shows no noun ("1–50 of 795", not
    *  "Showing 1–50 of 795 orders"). Kept so the ten call sites need no edit. */
@@ -42,8 +45,13 @@ export function ListPager({
   onPageChange,
   onPageSizeChange,
   perPageOptions = DEFAULT_PER_PAGE,
+  allSize,
 }: Props) {
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const lastPageIndex = totalPages - 1;
+  useEffect(() => {
+    if (total > 0 && page > lastPageIndex) onPageChange(lastPageIndex);
+  }, [total, page, lastPageIndex, onPageChange]);
   const start = total === 0 ? 0 : page * pageSize + 1;
   const end = Math.min((page + 1) * pageSize, total);
   const current = Math.min(page + 1, totalPages);
@@ -75,6 +83,7 @@ export function ListPager({
                   {n}
                 </option>
               ))}
+              {allSize != null && !perPageOptions.includes(allSize) && <option value={allSize}>All</option>}
             </select>
             <span className="hidden text-[10px] font-semibold uppercase tracking-wider text-ink-muted sm:inline">
               per page
@@ -89,7 +98,7 @@ export function ListPager({
           onClick={() => onPageChange(page - 1)}
           aria-label="Previous page"
           className={cn(
-            "flex h-8 w-8 items-center justify-center rounded-md border border-border bg-surface transition-colors sm:h-7 sm:w-7",
+            "flex h-11 w-11 items-center justify-center rounded-md border border-border bg-surface transition-colors sm:h-7 sm:w-7",
             page <= 0
               ? "text-ink-muted opacity-40"
               : "hover:border-accent/40 hover:bg-accent-soft/50 hover:text-accent",
@@ -106,7 +115,7 @@ export function ListPager({
           onClick={() => onPageChange(page + 1)}
           aria-label="Next page"
           className={cn(
-            "flex h-8 w-8 items-center justify-center rounded-md border border-border bg-surface transition-colors sm:h-7 sm:w-7",
+            "flex h-11 w-11 items-center justify-center rounded-md border border-border bg-surface transition-colors sm:h-7 sm:w-7",
             current >= totalPages
               ? "text-ink-muted opacity-40"
               : "hover:border-accent/40 hover:bg-accent-soft/50 hover:text-accent",

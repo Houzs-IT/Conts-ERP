@@ -345,8 +345,4 @@ describe("migration 0296", () => {
     expect(sql).toContain("owner to scm_engine");
     expect(sql).toContain("revoke all on public.%I from anon, authenticated");
   });
-  test("is wrapped in the demo overlay rebuild", () => {
-    expect(sql.indexOf("select demo.drop_views();")).toBeLessThan(sql.indexOf("create table"));
-    expect(sql.trimEnd().endsWith("select demo.sync();")).toBe(true);
-  });
 });

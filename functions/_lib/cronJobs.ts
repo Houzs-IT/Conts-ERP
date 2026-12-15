@@ -1,4 +1,4 @@
-import { type Env, all, one, run, audit, nowIso } from './db';
+import { type Env, all, one, run, audit, nowIso, runAsImport } from './db';
 import { numericDate } from './format';
 import { ensureTurnovers, replanTurnover, CLEAN_KINDS_SQL } from './cleaning';
 import { overdueCleans } from './cleanOverdue';
@@ -19,6 +19,7 @@ import { runGuestReviews } from './guestReviews';
 import { passKeyUrgencyChanges, applyPassKeyUrgency } from './passKeyJobs';
 import { syncLate } from './ownerLocks';
 import { pushMeetingsDirectory, meetingsConnected } from './meetingsHub';
+import { sendMeetingMail } from './meetingMail';
 
 /**
  * The scheduled jobs, shared by the cron worker (worker/scheduled.ts) and the local dry run
@@ -100,6 +101,40 @@ export async function hubHealthReport(env: Env, o: RunOptions = {}): Promise<Job
     const error = e instanceof Error ? e.message : String(e);
     console.error('Health report not sent', error);
     return { job: 'hub-health-report', summary: 'Health report not sent.', error };
+  }
+}
+
+/** Every 15 minutes: the AI Connector's morning briefs and urgent alerts (round 4d). Like hubHealthReport, this worker only
+ *  knocks: the website builds each brief AS the person through the API's own routes in-process, which only it can do
+ *  (POST /api/mcp/proactive/tick, functions/_lib/mcpProactiveRun.ts), with Conts's IT Hub key as the credential. The
+ *  tick is bounded (at most 10 briefs and 15 alert checks, a 20 s budget) and idempotent, so a repeated or late run
+ *  sends nothing twice. Off until both the address and the key are set. */
+export async function aiBriefTick(env: Env, o: RunOptions = {}): Promise<JobReport> {
+  const key = (env.IT_HUB_API_KEY ?? '').trim();
+  const origin = (env.APP_ORIGIN ?? '').trim().replace(/\/+$/, '');
+  if (!key || !origin) return { job: 'ai-brief-tick', summary: 'Not connected here (IT_HUB_API_KEY or APP_ORIGIN not set): no briefs or alerts.' };
+  if (o.dryRun) return { job: 'ai-brief-tick', summary: `Would ask ${origin} to send the morning briefs and urgent alerts that are due.` };
+  try {
+    const res = await fetch(`${origin}/api/mcp/proactive/tick`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${key}` },
+      signal: AbortSignal.timeout(28_000),
+    });
+    const b = await res.json().catch(() => null) as Record<string, unknown> | null;
+    if (!res.ok || !b) {
+      console.error('AI brief tick refused', res.status);
+      return { job: 'ai-brief-tick', summary: `AI brief tick refused (${res.status}).` };
+    }
+    if (b.ran === false) return { job: 'ai-brief-tick', summary: String(b.reason ?? 'Not set up on the website yet.') };
+    const n = (k: string) => Number(b[k] ?? 0);
+    return {
+      job: 'ai-brief-tick',
+      summary: `${plural(n('briefsSent'), 'brief')} sent (${n('briefsFailed')} failed), ${plural(n('alertEmails'), 'alert email')} (${plural(n('alertLines'), 'line')}); ${n('peopleDeferred')} left for the next run.`,
+    };
+  } catch (e) {
+    const error = e instanceof Error ? e.message : String(e);
+    console.error('AI brief tick not run', error);
+    return { job: 'ai-brief-tick', summary: 'AI brief tick not run.', error };
   }
 }
 
@@ -238,7 +273,8 @@ async function hostplatformWrite(env: Env, job: string, startedAt: Date, w: { up
   const items = malformed ? [`${malformed} reservation(s) were missing their code, dates or unit and were left out.`] : [];
   if (o.dryRun) return { dryRun: true as const, pulled: pulled.length, created: 0, updated: 0, items };
 
-  const db: Db = { all: (sql, ...args) => all(env, sql, ...args) as never, run: (sql, ...args) => run(env, sql, ...args) };
+  // Recorded in the history as an import by System (runAsImport, db.ts).
+  const db: Db = { all: (sql, ...args) => runAsImport(() => all(env, sql, ...args)) as never, run: (sql, ...args) => runAsImport(() => run(env, sql, ...args)) };
   const result = pulled.length ? await importReservations(db, mapApiReservations(pulled, mytParts(startedAt).day), nowIso(), { source: 'api' }) : null;
   const { effects } = result ?? {};
   if (effects) {
@@ -406,8 +442,8 @@ export const CRON = {
 /** What each trigger runs, in order. */
 export const SCHEDULE: Record<string, ((env: Env, o?: RunOptions) => Promise<JobReport>)[]> = {
   [CRON.everyMinute]: [channexOutbox, hubHealthReport],
-  [CRON.fiveMinutes]: [hostplatformPull, autoGuestLeft, engineMailOutbox],
-  [CRON.quarterHour]: [drainOutbox, repairBlockSweep, guestReviewSweep, lateIncomeSweep],
+  [CRON.fiveMinutes]: [hostplatformPull, autoGuestLeft, engineMailOutbox, meetingMail],
+  [CRON.quarterHour]: [drainOutbox, repairBlockSweep, guestReviewSweep, lateIncomeSweep, aiBriefTick],
   [CRON.hourly]: [overdueSweep, forgottenClockOuts, hostplatformSweep, passKeyUrgencySweep, meetingsDirectory],
   [CRON.daily]: [dailyDigest],
 };
@@ -424,6 +460,20 @@ export async function meetingsDirectory(env: Env, o: RunOptions = {}): Promise<J
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e);
     return { job: 'meetings-directory', summary: 'Staff list not sent.', error };
+  }
+}
+
+/** Every 5 minutes: the meeting emails the Houzs IT Hub wrote for meetings made here, reminders included, sent with
+ *  Conts's mail key (functions/_lib/meetingMail.ts). A booking, change or cancellation also sends its own at once. */
+export async function meetingMail(env: Env, o: RunOptions = {}): Promise<JobReport> {
+  if (!meetingsConnected(env)) return { job: 'meeting-mail', summary: 'Not connected here (IT_HUB_URL or IT_HUB_API_KEY not set): nothing sent.' };
+  if (o.dryRun) return { job: 'meeting-mail', summary: 'Would send the waiting meeting emails.' };
+  try {
+    const r = await sendMeetingMail(env);
+    return { job: 'meeting-mail', summary: r.sent || r.failed ? `${plural(r.sent, 'meeting email')} sent, ${r.failed} not sent.` : 'No meeting emails waiting.' };
+  } catch (e) {
+    const error = e instanceof Error ? e.message : String(e);
+    return { job: 'meeting-mail', summary: 'Meeting emails not collected.', error };
   }
 }
 

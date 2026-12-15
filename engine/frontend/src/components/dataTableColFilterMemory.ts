@@ -62,3 +62,10 @@ export function useInVisitColFilters(
 
   return [value, update];
 }
+
+/* The search box rides the same in-visit memory (chew, 7 Dec 2026: search Payment vouchers, open one, Back, and the
+   search was gone). Same rules as the funnels: kept while you move around the app, wiped on a fresh page load. */
+const searches = new Map<string, string>();
+export function readInVisitSearch(key: string): string { return searches.get(key) ?? ""; }
+export function writeInVisitSearch(key: string, q: string): void { if (q) searches.set(key, q); else searches.delete(key); }
+export function resetInVisitSearches(): void { searches.clear(); }

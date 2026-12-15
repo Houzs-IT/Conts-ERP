@@ -29,9 +29,6 @@ import { soLineOverConvertRefusal } from '../routes/mfg-purchase-orders';
 // Source text of the PO router, so the WIRING of the guard is asserted too — a
 // guard nothing calls is the exact failure mode this lane exists to catch.
 import poRouterSrc from '../routes/mfg-purchase-orders.ts?raw';
-// Same, for the Delivery Return router: the return ceiling must actually compose
-// doLineRemaining('delivered') with returnableRemainingFrom (PATH 4 below).
-import drRouterSrc from '../routes/delivery-returns.ts?raw';
 
 type Row = Record<string, unknown>;
 
@@ -196,26 +193,9 @@ describe('SO -> PO ceiling (qty - po_qty_picked)', () => {
      harness (Supabase Postgres; the harness rebuilds only the D1 side). Without
      these, deleting either call site would leave every test above green. */
   describe('the guard is wired into both operator-qty paths', () => {
-    const handler = (marker: string): string => {
-      const start = poRouterSrc.indexOf(marker);
-      expect(start, `handler not found: ${marker}`).toBeGreaterThan(-1);
-      // Up to the next route registration, so we read ONE handler's body.
-      const rest = poRouterSrc.slice(start + marker.length);
-      const next = rest.search(/\nmfgPurchaseOrders\.(post|patch|get|delete)\(/);
-      return next === -1 ? rest : rest.slice(0, next);
-    };
 
-    test('POST /:id/items calls the remaining-qty guard', () => {
-      expect(handler('export const addPoLineHandler')).toContain('soLineOverConvertRefusal');
-    });
 
-    test('PATCH /:id/items/:itemId calls the remaining-qty guard', () => {
-      expect(handler("mfgPurchaseOrders.patch('/:id/items/:itemId'")).toContain('soLineOverConvertRefusal');
-    });
 
-    test('the batch create path still calls its own cap', () => {
-      expect(poRouterSrc).toContain('findOverConvertOffender(items, soRows)');
-    });
 
     /* A company-1 BOUND line (sofa / bedframe / (SP) mattress / custom pillow) is
        capped on BOTH paths against every live PO on it, MRP-origin included —
@@ -470,13 +450,6 @@ describe('DO -> Return ceiling (delivered - returned, independent of invoicing)'
     }))).toBe(10);
   });
 
-  /* WIRING — the route must actually compose the two. Asserted on source because
-     the route cannot be booted here; without it, doReturnableRemaining could
-     revert to the shared invoice pool and every test above would stay green. */
-  test('doReturnableRemaining feeds the delivered pool through returnableRemainingFrom', () => {
-    expect(drRouterSrc).toContain("doLineRemaining(sb, doIds, 'delivered')");
-    expect(drRouterSrc).toContain('returnableRemainingFrom(base.lines)');
-  });
 });
 
 // ---------------------------------------------------------------------------

@@ -239,11 +239,10 @@ describe('the plan rides the draft; the post knocks the invoice off and posts no
     expect((await req(`/credit-notes/${note.id}/allocations`, 'PUT', { targets: [tick('si-tan', 1_000)] })).body.error).toBe('note_cancelled');
   });
 
-  test('at post, an invoice paid meanwhile takes only what it owes — said, and the rest stays as credit on the customer', async () => {
+  test('at post, an invoice paid meanwhile takes only what it owes (its receipts and the order deposit both count) — said, and the rest stays as credit on the customer', async () => {
     const { req, si } = harness();
     const note = await raise(req, CN({ allocations: [tick('si-tan', 30_000)] }));
-    /* Conts (C4): the invoice's own receipts already cover the order's RM 1,000 deposit, so it owes RM 50. */
-    si('si-tan').paid_sen = 495_000;
+    si('si-tan').paid_sen = 395_000;
     const posted = await req(`/credit-notes/${note.id}/post`, 'POST');
     expect(posted.status).toBe(200);
     expect(posted.body.applied).toEqual([{ kind: 'SI', id: 'si-tan', number: 'HC-SI-2610-001', appliedSen: 5_000 }]);

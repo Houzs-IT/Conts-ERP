@@ -2,12 +2,12 @@ import { useState, type ReactNode } from 'react';
 import Icon from '../../components/Icon';
 import { Button } from '../../components/Button';
 import { Field } from '../../components/Field';
-import { Select } from '../../components/Select';
 import { useToast } from '../../components/Toast';
 import { api, ApiFailure, errorMessage } from '../../lib/api';
 import { masked, personName } from '../../lib/format';
-import { bankName, BANK_NAME } from '../../lib/vocabulary';
-import { BANKS } from '../units/shared';
+import { bankName } from '../../lib/vocabulary';
+import { useBanks } from '../../lib/banks';
+import { BankPicker } from './BankPicker';
 import { Section, Modal, type Owner } from './shared';
 import { OtherAccounts } from './OtherAccounts';
 
@@ -59,6 +59,8 @@ export function DetailRow({ label, value, reveal }: { label: string; value: Reac
 export function PayoutDetails({ owner, canEdit, onSaved }: { owner: Owner; canEdit?: boolean; onSaved?: () => void }) {
   const [editing, setEditing] = useState(false);
   const { shown, busy, reveal, reset } = useReveal(owner.id);
+  // The bank's name as staff keep it on Owners > Banks (bankName learns it from the list).
+  useBanks();
 
   const acct = shown.bank !== undefined ? (shown.bank || 'Not on file') : owner.bankAccountLast4 ? masked(owner.bankAccountLast4) : 'Not on file';
   return (
@@ -86,7 +88,6 @@ function EditPayout({ owner, onClose, onSaved }: { owner: Owner; onClose: () => 
   const [account, setAccount] = useState('');
   const [busy, setBusy] = useState(false);
   const [fields, setFields] = useState<Record<string, string>>({});
-  const codes = BANKS.includes(bank) || !bank ? BANKS : [bank, ...BANKS];
   async function save() {
     setBusy(true); setFields({});
     try {
@@ -103,9 +104,7 @@ function EditPayout({ owner, onClose, onSaved }: { owner: Owner; onClose: () => 
   return (
     <Modal title="Edit payout details" sub={`Where ${personName(owner.displayName)} is paid. Applies to every unit they own.`} onClose={onClose}
       submitLabel={busy ? 'Saving...' : 'Save details'} canSubmit={!busy} onSubmit={() => void save()}>
-      <Select showLabel size="md" label="Bank" value={bank} onChange={setBank} placeholder="Choose the bank"
-        options={codes.map(c => ({ value: c, label: BANK_NAME[c.toUpperCase()] ? `${bankName(c)} (${c})` : c }))} />
-      {fields.bankName && <span className="text-meta text-critical -mt-2">{fields.bankName}</span>}
+      <BankPicker value={bank} onChange={setBank} error={fields.bankName} />
       <Field label="Account number" placeholder={owner.bankAccountLast4 ? `${masked(owner.bankAccountLast4)} (leave empty to keep)` : 'Account number'} inputMode="numeric" maxLength={30}
         value={account} onChange={e => setAccount(e.target.value)} error={fields.bankAccount} />
       <Field label="Account holder" placeholder="Name on the account" maxLength={120} value={holder} onChange={e => setHolder(e.target.value)} error={fields.accountHolder} />

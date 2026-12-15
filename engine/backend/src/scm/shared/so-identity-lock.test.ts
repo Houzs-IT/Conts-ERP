@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  SO_CONTACT_COLS,
   SO_IDENTITY_LOCK_COLS,
   changedIdentityLockCols,
   salespersonReattributed,
@@ -11,6 +12,7 @@ import {
 
 const before = {
   debtor_name: 'ACME',
+  so_date: '2026-11-01',
   address1: '12 Jalan Satu',
   salesperson_id: 'staff-a',
   agent: 'Alice',
@@ -18,9 +20,14 @@ const before = {
 
 describe('SO_IDENTITY_LOCK_COLS', () => {
   it('still freezes what a DO / SI snapshots', () => {
-    for (const col of ['debtor_name', 'address1', 'agent', 'so_date', 'currency']) {
+    for (const col of ['agent', 'so_date', 'currency', 'customer_state', 'city', 'postcode']) {
       expect(SO_IDENTITY_LOCK_COLS.has(col)).toBe(true);
     }
+  });
+
+  it('does NOT freeze the contact: name, phone, email, address lines, emergency contact (owner, 2 Dec 2026)', () => {
+    for (const col of SO_CONTACT_COLS) expect(SO_IDENTITY_LOCK_COLS.has(col)).toBe(false);
+    expect(changedIdentityLockCols({ debtor_name: 'OTHER', phone: '0123', address1: 'New street' }, before)).toEqual([]);
   });
 
   it('does NOT freeze salesperson_id — a handover must survive delivery', () => {
@@ -30,12 +37,12 @@ describe('SO_IDENTITY_LOCK_COLS', () => {
 
 describe('changedIdentityLockCols', () => {
   it('reports only columns that genuinely changed', () => {
-    expect(changedIdentityLockCols({ debtor_name: 'ACME' }, before)).toEqual([]);
-    expect(changedIdentityLockCols({ debtor_name: 'OTHER' }, before)).toEqual(['debtor_name']);
+    expect(changedIdentityLockCols({ so_date: '2026-11-01' }, before)).toEqual([]);
+    expect(changedIdentityLockCols({ so_date: '2026-11-02' }, before)).toEqual(['so_date']);
   });
 
   it('treats null / undefined / empty string as the same absence', () => {
-    expect(changedIdentityLockCols({ address2: '' }, { address2: null })).toEqual([]);
+    expect(changedIdentityLockCols({ postcode: '' }, { postcode: null })).toEqual([]);
   });
 
   it('lets a moved salesperson through, and the agent that followed it', () => {
@@ -52,10 +59,10 @@ describe('changedIdentityLockCols', () => {
   });
 
   it('does not let the carve-out smuggle other identity fields along', () => {
-    const updates = { salesperson_id: 'staff-b', agent: 'Bernard', debtor_name: 'OTHER' };
+    const updates = { salesperson_id: 'staff-b', agent: 'Bernard', so_date: '2026-11-02' };
     expect(
       changedIdentityLockCols(updates, before, { agentFollowedSalesperson: true }),
-    ).toEqual(['debtor_name']);
+    ).toEqual(['so_date']);
   });
 });
 

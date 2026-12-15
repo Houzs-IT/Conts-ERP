@@ -382,10 +382,12 @@ const EXECUTE: Record<ApprovalKind, Executor> = {
     if (ownerPart && !ownerId) throw new ApprovalRefused('VALIDATION', "This unit has no owner to charge the owner's own part to.");
     const now = nowIso();
     await run(tx, `
-      INSERT INTO expenses (id, unit_id, maintenance_id, task_id, parent_expense_id, category, description, amount, currency, incurred_on, deduct_month, rolled, reference, charge_to, receipt_document_id, created_by, created_at, owner_paid)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'MYR', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      INSERT INTO expenses (id, unit_id, maintenance_id, task_id, parent_expense_id, category, description, amount, currency, incurred_on, deduct_month, rolled, reference, charge_to, receipt_document_id, created_by, created_at, owner_paid, paid_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'MYR', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       id, p.unitId, p.maintenanceId ?? null, p.taskId ?? null, p.parentExpenseId ?? null, p.category, p.description ?? '', Number(p.amount) - ownerPart,
-      p.incurredOn, deduction?.deductMonth ?? null, deduction?.rolled ?? false, p.reference ?? null, p.chargeTo ?? 'owner', p.receiptDocumentId ?? null, c.requestedBy, now, ownerPaid);
+      p.incurredOn, deduction?.deductMonth ?? null, deduction?.rolled ?? false, p.reference ?? null, p.chargeTo ?? 'owner', p.receiptDocumentId ?? null, c.requestedBy, now, ownerPaid,
+      // "Already paid" (chew, 8 Dec 2026), checked when the bill was entered: nothing goes to finance for it.
+      !ownerPaid && typeof p.paidAt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.paidAt) ? p.paidAt : null);
     if (ownerPaid && Number(p.amount) > 0) {
       await ownerPaidCredit(tx, { expenseId: id, unitId: p.unitId, ownerId: ownerId!, kind: p.category, label: p.description || p.category, amountSen: Number(p.amount),
         deductMonth: deduction?.deductMonth ?? String(p.incurredOn).slice(0, 7), accountNo: p.reference ?? null }, c.requestedBy, now);

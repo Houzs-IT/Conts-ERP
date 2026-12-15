@@ -1,8 +1,8 @@
 import { type CSSProperties, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { color, dcGlass, shell, radius, motion, text } from '../theme';
-import { entryPath, groupName, navFor, withoutOffItems, workspaceOf, WORKSPACE_LABEL, type BadgeKey, type NavGroup, type Workspace } from '../lib/navigation';
-import { useApi } from '../lib/useApi';
+import { entryPath, groupName, isDreamCrafterHost, navFor, withoutOffItems, workspaceOf, WORKSPACE_LABEL, type BadgeKey, type NavGroup, type Workspace } from '../lib/navigation';
+import { useScmEngine } from '../lib/useScmEngine';
 import { useSession } from '../lib/session';
 import { confirmLeaving } from '../lib/useLeaveGuard';
 import { useNavCounts } from '../lib/navBadges';
@@ -17,7 +17,7 @@ import { cx } from '../lib/design-tokens';
 import { count as countLabel } from '../lib/format';
 import { opensInPlace } from '../lib/linkClick';
 import { ENGINE_PATH } from '../lib/scmEngine';
-import { engineSoon } from './SupplyChainEngine';
+import { engineSoon } from '../lib/engineSignIn';
 import { preloadRoute } from '../lib/routeChunks';
 
 /** The pointer is on a menu link: start its screen's code downloading (lib/routeChunks.ts), and sign in to the
@@ -31,7 +31,11 @@ interface Props { path: string; navigate: (p: string) => void; open: boolean; on
 
 /** The chosen workspace survives a reload. Storage can throw (private mode), so every access is guarded. */
 const WS_KEY = 'conts.shell.workspace';
-export const readWs = (): Workspace => { try { return localStorage.getItem(WS_KEY) === 'supply' ? 'supply' : 'rental'; } catch { return 'rental'; } };
+/** With no saved choice, Dream Crafter's address (erp.dreamcrafter.my, CONTS-0082) opens on Dream Crafter's side. */
+const defaultWs = (): Workspace => isDreamCrafterHost(window.location.hostname) ? 'supply' : 'rental';
+export const readWs = (): Workspace => {
+  try { const saved = localStorage.getItem(WS_KEY); return saved === 'supply' || saved === 'rental' ? saved : defaultWs(); } catch { return defaultWs(); }
+};
 export const saveWs = (w: Workspace) => { try { localStorage.setItem(WS_KEY, w); } catch { /* not kept */ } };
 
 /** Whether the dark theme is on. theme.ts writes data-theme on <html>, and the top bar's switch changes it at any time. */
@@ -161,7 +165,7 @@ export default function Sidebar({ path, navigate, open, onToggle }: Props) {
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
   const [profileOpen, setProfileOpen] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
-  const engine = useApi<{ enabled: boolean }>('/supply-chain/engine');
+  const engine = useScmEngine();
   const counts = useNavCounts(path);
   const approvalsOn = counts?.approvalsOn === true;
   // A phone-only screen stays out of the desktop menu; the phone menu reads the full list.
@@ -229,10 +233,7 @@ export default function Sidebar({ path, navigate, open, onToggle }: Props) {
   /** What a count means, for the tooltip and screen readers ("2 awaiting owner approval"). */
   const countWords = (k: BadgeKey | undefined, n: number): string => {
     if (!n) return '';
-    if (k === 'maintenance') {
-      const waiting = Math.min(n, counts?.maintenanceAwaiting ?? 0), openJobs = n - waiting;
-      return [openJobs ? `${openJobs} open` : '', waiting ? `${waiting} awaiting owner approval` : ''].filter(Boolean).join(', ');
-    }
+    if (k === 'maintenance') return `${n} waiting for the office`;
     if (k === 'inbox') return `${n} unread`;
     if (k === 'today') return `${n} check-ins and checkouts`;
     if (k === 'cleaning') return `${n} to clean`;
@@ -240,6 +241,7 @@ export default function Sidebar({ path, navigate, open, onToggle }: Props) {
     if (k === 'approvals') return `${n} waiting for approval`;
     if (k === 'paymentRequests') return `${n} waiting for payment`;
     if (k === 'meetings') return `${n} new meeting updates`;
+    if (k === 'aiApprovals') return `${n} AI action${n === 1 ? '' : 's'} waiting for your approval`;
     return `${n} new`;
   };
 

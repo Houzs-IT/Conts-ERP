@@ -32,6 +32,12 @@ jobs:
         run: npx vite build
       - name: Standards checks
         run: npm run check
+      # The unit tests (src/lib/*.test.mjs), the AI Connector's write catalog ratchet among them: a new write route with
+      # no entry in functions/_lib/mcpCatalogData.ts fails here. They import TypeScript directly (type stripping).
+      - name: Unit tests
+        run: npm test
+        env:
+          NODE_OPTIONS: --experimental-strip-types
       # Recording scanned utility bills on a throwaway PGlite database (no server needed).
       - name: Scanned utility bills (utility-scan)
         run: node scripts/api-checks/utility-scan.mjs
@@ -71,6 +77,16 @@ jobs:
         run: node scripts/ci-api-db.mjs
         env:
           CI_DB_URL: postgres://postgres@127.0.0.1:5432/ci
+      # The engine deploy gate: passes on a migrated database, fails once a file is pending.
+      - name: Migration gate (migrate-pg --check)
+        run: |
+          node scripts/migrate-pg.mjs --check
+          touch migrations-pg/9999_ci_pending.sql
+          if node scripts/migrate-pg.mjs --check > check.log; then echo "::error::--check passed with a pending migration"; exit 1; fi
+          grep -q 'pending: 9999_ci_pending.sql' check.log || { cat check.log; echo "::error::--check failed for another reason"; exit 1; }
+          rm migrations-pg/9999_ci_pending.sql
+        env:
+          DATABASE_URL: postgres://postgres@127.0.0.1:5432/ci
       - name: Build
         run: npx vite build
       - name: Start the API
@@ -142,6 +158,11 @@ jobs:
           DB_URL: postgres://postgres@127.0.0.1:5432/ci
       - name: Owner statement close, GP and final (owner-close-final)
         run: node scripts/api-checks/owner-close-final.mjs
+        env:
+          API_BASE: http://localhost:8788
+          DB_URL: postgres://postgres@127.0.0.1:5432/ci
+      - name: Package D trackers, split pairs and data fix 0458 (grr-trackers)
+        run: node scripts/api-checks/grr-trackers.mjs
         env:
           API_BASE: http://localhost:8788
           DB_URL: postgres://postgres@127.0.0.1:5432/ci

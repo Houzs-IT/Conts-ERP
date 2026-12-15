@@ -31,6 +31,8 @@ import {
   SO_PROCESSING_DATE_COLUMN,
   SO_PROCESSING_DATE_PAYLOAD_KEY,
 } from "../scm/shared/so-processing-date";
+import { parsePageNumber, parsePerPage } from "../lib/page-params";
+import { todayMyt } from "../scm/lib/my-time";
 
 /* The context the extracted handlers below receive. They are exported so the
    route tests can drive them directly; the shape is exactly what app.get/post
@@ -244,8 +246,8 @@ app.get("/entries", requirePageAccessOrSalesView("sales"), async (c) => {
   // exclude them entirely (?quick_log=0) so the All view doesn't
   // double up against the dedicated tab.
   const quickLogParam = c.req.query("quick_log");
-  const page = parseInt(c.req.query("page") || "1", 10);
-  const perPage = Math.min(parseInt(c.req.query("per_page") || "50", 10), 200);
+  const page = parsePageNumber(c.req.query("page"));
+  const perPage = parsePerPage(c.req.query("per_page"));
   const offset = (page - 1) * perPage;
 
   const companyId = activeCompanyId(c);
@@ -277,10 +279,11 @@ app.get("/entries", requirePageAccessOrSalesView("sales"), async (c) => {
   }
   if (search) {
     where.push(
-      "(s.customer_name LIKE ? OR s.customer_phone LIKE ? OR s.ref_no LIKE ? OR s.notes LIKE ?)"
+      "(s.customer_name LIKE ? OR s.customer_phone LIKE ? OR s.ref_no LIKE ? OR s.notes LIKE ?" +
+        " OR s.project_id IN (SELECT id FROM projects WHERE code LIKE ? OR name LIKE ?))"
     );
     const like = `%${search}%`;
-    binds.push(like, like, like, like);
+    binds.push(like, like, like, like, like, like);
   }
   if (quickLogParam === "1") {
     where.push("s.customer_name = ?");
@@ -422,7 +425,9 @@ app.get("/entries/export", requirePageAccess("sales"), async (c) => {
         ilike(sales_entries.customer_name, likeStr),
         ilike(sales_entries.customer_phone, likeStr),
         ilike(sales_entries.ref_no, likeStr),
-        ilike(sales_entries.notes, likeStr)
+        ilike(sales_entries.notes, likeStr),
+        ilike(projects.code, likeStr),
+        ilike(projects.name, likeStr)
       )!
     );
   }
@@ -526,7 +531,8 @@ app.get("/entries/export", requirePageAccess("sales"), async (c) => {
 
   // BOM so Excel opens UTF-8 cleanly.
   const csv = "﻿" + lines.join("\r\n") + "\r\n";
-  const today = new Date().toISOString().slice(0, 10);
+  // Dated in Malaysia, not UTC (audit 2026-11-28, C4): before 08:00 MYT the UTC date is yesterday.
+  const today = todayMyt();
   const filename = !isNaN(projectId)
     ? `sales_project_${projectId}_${today}.csv`
     : `sales_${today}.csv`;

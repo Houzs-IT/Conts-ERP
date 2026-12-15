@@ -58,6 +58,7 @@ export const PERMISSIONS: PermissionDef[] = [
   { key: "projects.checklist.tick", resource: "Projects", verb: "write", label: "Tick checklist items", description: "Flip the status of (non-gated) checklist items, without editing project config" },
   { key: "projects.write",   resource: "Projects", verb: "write",  label: "Edit projects",     description: "Create and update projects, checklist items, finance" },
   { key: "projects.approve", resource: "Projects", verb: "manage", label: "Approve gated steps", description: "Tick permission-gated checklist items (e.g. 3D final approval)" },
+  { key: "projects.design.override", resource: "Projects", verb: "manage", label: "Override design limits", description: "On a renovation's 2D and 3D design: allow a 4th or later amendment, mark Measure, 3D or 2D done without the client (skip), and change a stage's days. Each needs a reason and is noted" },
   { key: "stock_transfer.approve", resource: "Projects", verb: "manage", label: "Approve stock OUT transfers", description: "Approve the Stock Out Transfer Record checklist step (owner rule 2026-07-21: HQ + Peter + Kingsley only)" },
   // Owner 2026-07-21: Stock IN got its own key (it used to share
   // projects.approve with the 3D final approval) so its approver set can be
@@ -84,6 +85,7 @@ export const PERMISSIONS: PermissionDef[] = [
   // to one super_admin row). Owner + IT Admin already cover all four via "*";
   // grant it to a ROLE later under Team > Roles & Permissions.
   { key: "scm.config.write",        resource: "Supply Chain", verb: "write",  label: "Edit SCM master data",         description: "Edit SCM master data: products, sofa combos, delivery fees, fabric library + tier add-ons, PWP rules, sofa quick picks, special add-ons, Maintenance config, category hero images" },
+  { key: "scm.products.create_sku", resource: "Supply Chain", verb: "create", label: "Create SKUs",                  description: "Add a new SKU from SKU Master (New SKU) without the rest of product setup: editing, prices, photos and import still need Edit SCM master data" },
   { key: "scm.so.price_override",   resource: "Supply Chain", verb: "manage", label: "Override SO line unit price",  description: "Hand-override the unit price on a SCM Sales Order line (audited, admin-level)" },
   { key: "scm.so.view_all",         resource: "Supply Chain", verb: "read",   label: "View all salespersons' SOs",   description: "View every salesperson's My-Orders board (bypass per-rep attribution scoping)" },
   { key: "scm.so.attribute_other",  resource: "Supply Chain", verb: "manage", label: "Attribute SO to another rep",  description: "Create or edit a SCM Sales Order on behalf of another salesperson (stamp a different salesperson_id)" },
@@ -177,6 +179,7 @@ export const PERMISSIONS: PermissionDef[] = [
   { key: "scm.payment_voucher.check", resource: "Supply Chain", verb: "manage", label: "Check payment voucher", description: "The first of the two yeses (owner 2026-09-02): check a prepared Payment Voucher — checking locks it and reserves it against Daily Bank's available money; a checker may also reject back to draft" },
   // Conts (finance phase 1): the Ledger area. Every ledger route asks for it literally (conts/ledger-access.ts).
   { key: "scm.ledger.use", resource: "Supply Chain", verb: "manage", label: "Use the ledger", description: "Accounts, payment vouchers, receipts and bank reconciliation. Never implied by *." },
+  { key: "scm.ledger.reports", resource: "Supply Chain", verb: "read", label: "Read the books", description: "Read the financial statements, ledgers and reconciliations without posting or approving anything." },
   // Conts (finance phase 1.5; SOP 3.4): extra limit for a project, approved by someone other than who asked.
   { key: "scm.project_limit.approve", resource: "Supply Chain", verb: "manage", label: "Approve extra project limit", description: "Approve or reject a request for more limit (an amount, a higher percentage) or more budget on a project; never one's own request" },
   // Conts (SOP 4.2.1, chew 2 Nov 2026): finance, and HOD when given it, set a new expected total cost on a renovation contract.

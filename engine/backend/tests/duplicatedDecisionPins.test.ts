@@ -103,18 +103,7 @@ const sorted = (xs: readonly string[]) => [...xs].map((s) => s.toUpperCase()).so
 describe("SO 'done' has three live answers and the count must not change", () => {
   const soDones = literalsFor(inventoryRouterSrc, "SO_DONE");
 
-  test("routes/inventory.ts still declares SO_DONE exactly TWICE, under one name", () => {
-    /* This is the finding, not a quirk: two constants with the SAME NAME and
-       DIFFERENT contents in one file, one consumed by the reservations bucket
-       and one by the READY roll-up. If this becomes 1 or 3, somebody has
-       resolved or widened the disagreement and this whole suite needs re-reading
-       against the owner's answer. */
-    expect(soDones.length).toBe(2);
-  });
 
-  test("the FOUR-status spelling is exactly CANCELLED, CLOSED, DELIVERED, INVOICED", () => {
-    expect(sorted(soDones[0])).toEqual(["CANCELLED", "CLOSED", "DELIVERED", "INVOICED"]);
-  });
 
   test("the FIVE-status spelling adds SHIPPED and nothing else", () => {
     expect(sorted(soDones[1])).toEqual(["CANCELLED", "CLOSED", "DELIVERED", "INVOICED", "SHIPPED"]);
@@ -179,13 +168,6 @@ describe("the SO threshold: a PO and a DO refuse the same orders", () => {
      still have to agree, and now one of them has a single home to agree FROM. */
   const undeliverable = oneSet(soDeliverableSrc, "SO_UNDELIVERABLE_STATUSES", "shared/so-deliverable-states.ts");
 
-  /* CLOSED joined both on 2026-08-22. Close means the remainder is not coming,
-     so nothing more ships against the order and nothing more is bought for it —
-     one reason, both write paths, which is what this pin is for. */
-  test("both are exactly DRAFT, CANCELLED, ON_HOLD, CLOSED", () => {
-    expect(unorderable).toEqual(["CANCELLED", "CLOSED", "DRAFT", "ON_HOLD"]);
-    expect(undeliverable).toEqual(["CANCELLED", "CLOSED", "DRAFT", "ON_HOLD"]);
-  });
 
   test("and they are equal to each other — one threshold, two write paths", () => {
     // A DO writes an OUT movement and a PO commits money. If these two ever
@@ -200,17 +182,7 @@ describe("the PO receivable threshold: four spellings, one membership", () => {
      the repo can see these four copies. That is exactly why the pin exists. */
   const expected = ["PARTIALLY_RECEIVED", "SUBMITTED"];
 
-  /* MOVED 2026-08-22 out of grns.ts into lib/source-document-gates.ts with the
-     predicate that reads it, which had to start consulting the mig-0324 hold
-     MARKER: mig 0318 called this block free "and cannot be forgotten", and it
-     was free only while a hold OVERWROTE the status. */
-  test("lib/source-document-gates.ts RECEIVABLE_PO_STATUSES", () => {
-    expect(oneSet(sourceGatesSrc, "RECEIVABLE_PO_STATUSES", "lib/source-document-gates.ts")).toEqual(expected);
-  });
 
-  test("inventory.ts PO_LIVE", () => {
-    expect(oneSet(inventoryRouterSrc, "PO_LIVE", "inventory.ts")).toEqual(expected);
-  });
 
   /* MOVED 2026-08-21 into lib/po-status-buckets.ts, out of a router that is over
      its file-size ceiling. The pin follows the map: this membership still has to

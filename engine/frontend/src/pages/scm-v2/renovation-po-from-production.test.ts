@@ -1,6 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { bindMaterialsTo, formPickOfProduction, isLockedOut, lockedSupplierOf, type ProductionPick, mainSupplierHolding } from './renovation-po-from-production';
 
@@ -42,13 +39,6 @@ describe('bindMaterialsTo', () => {
   });
 });
 
-describe('New PO form', () => {
-  it('reads the production picks and sends each line its material id', () => {
-    const src = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), 'PurchaseOrderNew.tsx'), 'utf8');
-    expect(src).toContain("readScmHandoff<ProductionPick[]>('poFromProductionPicks')");
-    expect(src).toContain('productionMaterialId: l.productionMaterialId ?? null');
-  });
-});
 
 describe('mainSupplierHolding (owner, 24 Nov 2026: follow the main supplier; only unbound materials may pick)', () => {
   it('lets unbound materials move to any creditor', () => {

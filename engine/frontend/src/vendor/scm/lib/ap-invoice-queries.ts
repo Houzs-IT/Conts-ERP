@@ -34,6 +34,9 @@ export type ApListRow = {
   status: string;
   /** Conts (chew, 15 Nov 2026): a quotation booked before its formal invoice (SOP 3.8). */
   provisional?: boolean;
+  /** Conts (finance, 10 Dec 2026): the projects and units its lines are on, by name (none on a purchase invoice). */
+  projects?: string[];
+  units?: string[];
 };
 
 export type ApInvoiceHeader = {
@@ -56,6 +59,37 @@ export const useApInvoices = (kind: ApListKind = 'ALL') => useQuery({
   queryFn: () => authedFetch<{ rows: ApListRow[] }>(`/ap-invoices?kind=${kind}`),
   staleTime: 15_000,
 });
+
+export type ApListFilters = { kind: ApListKind; supplierId?: string; statuses?: string[]; from?: string; to?: string; q?: string };
+export type ApListPage = { rows: ApListRow[]; total: number; page: number; pageSize: number };
+
+const apListParams = (filters: ApListFilters, page: number, pageSize: number): string => {
+  const usp = new URLSearchParams({ kind: filters.kind, page: String(page), pageSize: String(pageSize) });
+  if (filters.supplierId) usp.set('supplierId', filters.supplierId);
+  if (filters.statuses?.length) usp.set('status', filters.statuses.join(','));
+  if (filters.from) usp.set('from', filters.from);
+  if (filters.to) usp.set('to', filters.to);
+  if (filters.q?.trim()) usp.set('q', filters.q.trim());
+  return usp.toString();
+};
+
+export const useApInvoicesPaged = (filters: ApListFilters, page: number, pageSize: number) => useQuery({
+  queryKey: ['ap-invoices', 'paged', filters, page, pageSize],
+  queryFn: ({ signal }) => authedFetch<ApListPage>(`/ap-invoices?${apListParams(filters, page, pageSize)}`, { signal }),
+  placeholderData: (previous) => previous,
+  staleTime: 15_000,
+});
+
+const EXPORT_PAGE_SIZE = 100;
+
+export const fetchAllApInvoices = async (filters: ApListFilters): Promise<ApListRow[]> => {
+  const all: ApListRow[] = [];
+  for (let page = 0; ; page += 1) {
+    const read = await authedFetch<ApListPage>(`/ap-invoices?${apListParams(filters, page, EXPORT_PAGE_SIZE)}`);
+    all.push(...read.rows);
+    if (read.rows.length === 0 || all.length >= read.total) return all;
+  }
+};
 
 /** A supplier bill number booked on more than one live invoice of the same
     supplier (server: routes/ap-duplicate-bills.ts, ported from Houzs).
@@ -163,6 +197,18 @@ export const useDeleteApInvoiceFile = () => {
     mutationFn: ({ invoiceId, fileId }: { invoiceId: string; fileId: string }) =>
       authedFetch<{ ok: true }>(`/ap-invoices/${invoiceId}/files/${fileId}`, { method: 'DELETE' }),
     onSuccess: (_d, vars) => {
+      void qc.invalidateQueries({ queryKey: ['ap-invoice-files', vars.invoiceId] });
+    },
+  });
+};
+
+/* The files in the order they print (finance, 7 Dec 2026). */
+export const useReorderApInvoiceFiles = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ invoiceId, fileIds }: { invoiceId: string; fileIds: string[] }) =>
+      authedFetch<{ ok: true }>(`/ap-invoices/${invoiceId}/files/order`, { method: 'PUT', body: JSON.stringify({ fileIds }) }),
+    onSettled: (_d, _e, vars) => {
       void qc.invalidateQueries({ queryKey: ['ap-invoice-files', vars.invoiceId] });
     },
   });
