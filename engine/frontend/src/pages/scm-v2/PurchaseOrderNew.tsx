@@ -1534,7 +1534,7 @@ export const PurchaseOrderNew = () => {
                           <select
                             className={styles.fieldSelect}
                             value={String(l.variants.fabricCode ?? '')}
-                            onChange={(e) => setVariant(l.rid, 'fabricCode', e.target.value)}
+                            onChange={(changeEvent) => setVariant(l.rid, 'fabricCode', changeEvent.target.value)}
                           >
                             <option value="" disabled>Select…</option>
                             {[...fabrics.filter((f) => f.is_active !== false || f.fabric_code === String(l.variants.fabricCode ?? ''))].sort((a, b) => byText(fabricOptionLabel(a), fabricOptionLabel(b))).map((f) => (

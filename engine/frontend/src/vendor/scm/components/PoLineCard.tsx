@@ -469,7 +469,7 @@ export const PoLineCard = ({
                   className={styles.fieldSelect}
                   value={String(l.variants.fabricCode ?? '')}
                   disabled={identityLocked}
-                  onChange={(v) => onSetVariant('fabricCode', v)}
+                  onChange={(fabricCode) => onSetVariant('fabricCode', fabricCode)}
                   options={[...fabrics.filter((f) => f.is_active !== false || f.fabric_code === String(l.variants.fabricCode ?? ''))].sort((a, b) => byText(fabricOptionLabel(a), fabricOptionLabel(b))).map((f) => ({ value: f.fabric_code, label: fabricOptionLabel(f) }))}
                 />
               </label>
