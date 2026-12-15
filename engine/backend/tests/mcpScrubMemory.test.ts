@@ -23,6 +23,10 @@ const SHAPES: Record<string, string> = {
   cssSpacedWord: "\\2f a",
   wordCssSpaced: "a\\2f ",
   cssSpacedInvisible: "x\\2f\u200b ",
+  // Words glued by <wbr>, numeric references read one by one, tag characters (follow-up to #1721).
+  wbrGlued: "/d<wbr>",
+  numericRefs: "&#47;a&#8203;",
+  tagChars: "/\u{e0041}",
   html: '<p>Tom &amp; Jerry &lt;b&gt; &#47;x&#47; <a href="/scm/a?b=1&amp;c=2">x</a></p>\n',
 };
 

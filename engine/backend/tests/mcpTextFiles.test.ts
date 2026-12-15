@@ -13,8 +13,9 @@ const backend = path.resolve(__dirname, "..");
 const filePartsTs = path.join(backend, "src/conts/mcp/file-parts.ts");
 const shapesMjs = path.join(backend, "tests/fixtures/mcpTextFileShapes.mjs");
 
-// Mail of more than 1,000 parts, and (round 4) mail with no blank line in its first 256 KB, is refused.
-const REFUSED = new Set(["emlManyParts", "emlBoundaryLabels", "emlNestedFlood", "emlHeaderWords", "runEquals", "runEncodedWordStarts"]);
+// Mail of more than 1,000 parts, and mail headers with no blank line in their first 256 KB, are refused. ("====..."
+// named .eml has no mail headers: it is read as text.)
+const REFUSED = new Set(["emlManyParts", "emlBoundaryLabels", "emlNestedFlood", "emlHeaderWords", "runEncodedWordStarts"]);
 
 type Timing = { shape: string; ok: boolean; small: number; big: number };
 

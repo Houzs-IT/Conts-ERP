@@ -528,3 +528,58 @@ describe("review of #1721, round 4", () => {
     expect(withoutSigninLinks(enc(noBlank), "message/rfc822", "zztest.eml")).toBe("unreadable");
   });
 });
+
+describe("follow-up to #1721", () => {
+  const head = "From: ZZTEST Sender <zztest@zztest.invalid>\r\nSubject: ZZTEST\r\nMIME-Version: 1.0\r\n";
+
+  it("1: every default-ignorable character, U+FFF9-FFFB and their references are taken out", () => {
+    const marks = [
+      "\ufe00", "\ufe0f", "\u{e0001}", "\u{e0041}", "\u{e007f}", "\u115f", "\u1160", "\u3164", "\uffa0", "\u061c",
+      "\u202a", "\u202e", "\u2066", "\u2069", "\u180b", "\u180d", "\u{1d173}", "\ufff9", "\ufffb",
+      "&shy", "&#xFE0F;", "&#65024;", "&#917505;", "&#x115f;", "&#x202E;", "&#8297;", "&NegativeThinSpace;", "&InvisibleTimes;",
+    ];
+    for (const mark of marks) {
+      expect(withholdSigninLinks(`go ${SITE}/in${mark}vite/${TOKEN} now`), JSON.stringify(mark)).toBe(`go ${LINK_WITHHELD} now`);
+    }
+    expect(withholdSigninLinks(`<p>${SITE}/in&#47;vite</p>`)).toBe(`<p>${SITE}/in&#47;vite</p>`);
+  });
+
+  it("2: only the word that hides a link changes", () => {
+    expect(withholdSigninLinks(`C:\\temp\\abc def\\ ${SITE}/invite/${TOKEN}`)).toBe(`C:\\temp\\abc def\\ ${LINK_WITHHELD}`);
+    const around = "Hi \u{1f469}\u200d\u{1f4bb} \u200fZZTEST\u200e \u2066ZZTEST\u2069 \\2f a";
+    expect(withholdSigninLinks(`${around} go ${SITE}/in\u200bvite/${TOKEN} ${around}`)).toBe(`${around} go ${LINK_WITHHELD} ${around}`);
+    expect(withholdSigninLinks("x\\57invite\\57abc rest")).toMatch(/ rest$/);
+    expect(withholdSigninLinks(`${SITE}\\57invite\\57${TOKEN}\\2f rest`)).toBe(`${LINK_WITHHELD} rest`);
+    // Joined only across the CSS space: the joined word goes.
+    expect(withholdSigninLinks(`go ${SITE}\\2f invite\\2f ${TOKEN} rest`)).toBe(`go ${LINK_WITHHELD} rest`);
+    expect(withholdSigninLinks(`\ufeffgo ${SITE}/in\u200evite/${TOKEN}`)).toBe(`\ufeffgo ${LINK_WITHHELD}`);
+  });
+
+  it("3a: a bare host by IP, localhost, [::1], a trailing dot or punycode counts", () => {
+    for (const host of ["192.168.1.10:8080", "localhost:3000", "[::1]:8080", "erp.zztest.com.", "erp.zztest.xn--p1ai", "//10.0.0.5"]) {
+      expect(withholdSigninLinks(`Scan ${host}/d/ZZTEST0123 now`), host).not.toContain("ZZTEST0123");
+    }
+  });
+
+  it("3b: script property chains and regular expressions are not links", () => {
+    for (const code of ["window.innerWidth/d/ZZTEST0123456789", "if (/\\d/.test(valueZZTEST)) x()", "a.length/c/ZZTESTabcdefghij", "/\\d/.test(ZZTEST_value)"]) {
+      expect(withholdSigninLinks(code), code).toBe(code);
+    }
+    expect(withholdSigninLinks("Scan /d/ZZTEST0123")).toBe(`Scan ${LINK_WITHHELD}`);
+  });
+
+  it("3c: the 256 KB header rule is only for text that starts like mail", () => {
+    const log = `Level: info\r\nContent-Type: text/plain\r\n${"Key: value\r\n".repeat(30_000)}`;
+    expect(log.length).toBeGreaterThan(256 * 1024);
+    expect(scrub(enc(log), "application/octet-stream", "zztest.log")).toBe(log);
+    expect(scrub(enc(`${log}go ${LINK}\r\n`), "application/octet-stream", "zztest.log")).not.toContain(TOKEN);
+    const mail = `${head}${"X-ZZTEST: value\r\n".repeat(20_000)}`;
+    expect(withoutSigninLinks(enc(mail), "message/rfc822", "zztest.eml")).toBe("unreadable");
+  });
+
+  it("3d: a line of only spaces ends mail headers when finding, refusing and reading mail", () => {
+    const body = `${head}Content-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n \t\r\n${btoa(`go ${LINK}`)}\r\n`;
+    expect(scrub(enc(body), "application/octet-stream", "zztest.txt")).not.toContain(btoa(`go ${LINK}`));
+    expect(scrub(enc(body), "message/rfc822", "zztest.eml")).not.toContain(btoa(`go ${LINK}`));
+  });
+});
