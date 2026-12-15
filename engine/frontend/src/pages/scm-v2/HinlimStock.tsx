@@ -153,6 +153,7 @@ export function HinlimStock() {
   const rowsOnScreen = filteredRows ?? matchingRows;
   const setStockFilter = <K extends keyof StockFilters>(filterKey: K, filterValue: StockFilters[K]) =>
     setStockFilters((current) => ({ ...current, [filterKey]: filterValue }));
+  const isShowingZeroNoPo = stockFilters.stock === 'zeroNoPo';
   const zeroStockNoPoCount = rowsOnScreen.filter((row) => !row.qty && !row.poQty).length;
   const isLoadingFigures = stockQuery.isLoading;
   const hasStock = allRows.length > 0;
@@ -223,7 +224,17 @@ export function HinlimStock() {
         <StatCard compact label="Items" subtitle="Matching the filters" value={String(rowsOnScreen.length)} pending={isLoadingFigures} failed={hasNoFigures} />
         <StatCard compact label="Qty on hand" subtitle="At Hin Lim" value={fmtQty(sumQty(rowsOnScreen, (row) => row.qty))} pending={isLoadingFigures} failed={hasNoFigures} />
         <StatCard compact label="PO qty incoming" subtitle="On Hin Lim's open POs" value={fmtQty(sumQty(rowsOnScreen, (row) => row.poQty))} pending={isLoadingFigures} failed={hasNoFigures} />
-        <StatCard compact label="Zero stock, no PO" subtitle="Nothing on hand or coming" tone={zeroStockNoPoCount > 0 ? 'warning' : 'default'} value={String(zeroStockNoPoCount)} pending={isLoadingFigures} failed={hasNoFigures} />
+        <StatCard
+          compact
+          label="Zero stock, no PO"
+          subtitle={isShowingZeroNoPo ? 'Showing these only. Tap to show all' : 'Tap to list them'}
+          active={isShowingZeroNoPo}
+          onClick={() => setStockFilter('stock', isShowingZeroNoPo ? 'all' : 'zeroNoPo')}
+          tone={zeroStockNoPoCount > 0 ? 'warning' : 'default'}
+          value={String(zeroStockNoPoCount)}
+          pending={isLoadingFigures}
+          failed={hasNoFigures}
+        />
       </div>
       {loadError && (
         <div role="alert" className="flex flex-col gap-3 rounded-xl border border-err/40 bg-err/10 p-4 sm:flex-row sm:items-center">
@@ -249,6 +260,7 @@ export function HinlimStock() {
           loading={stockQuery.isLoading}
           emptyLabel={stockQuery.isLoading ? 'Asking Hin Lim for stock…' : 'No Hin Lim items to show.'}
           getRowKey={(row) => row.hinlimId}
+          getRowClassName={(row) => (row.qty ? undefined : 'bg-err/5')}
           lockedLayout
           pageSize={pageSize}
           pageSizeOptions={PAGE_SIZE_CHOICES}
