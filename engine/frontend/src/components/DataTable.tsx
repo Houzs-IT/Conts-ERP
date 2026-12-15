@@ -1970,7 +1970,7 @@ function DataTableInner<T, L>({
   /* In the fixed layout a blank last column takes the slack, so a column made
      narrower gives its space to the blank instead of to its neighbours. It
      sits before any right-frozen run, which stays at the right edge. */
-  const fillerCount = layoutFixed ? 1 : 0;
+  const fillerCount = layoutFixed && !lockedLayout ? 1 : 0;
   const fillerAt = displayColumns.length - stickyRightCount;
   const totalColSpan = displayColumns.length + expandColCount + selectColCount + fillerCount;
   useLayoutEffect(() => {
