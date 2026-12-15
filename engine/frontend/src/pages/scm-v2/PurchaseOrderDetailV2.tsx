@@ -11,7 +11,7 @@
 
 import { takeBack } from '../../lib/backTrail';
 import { PHONE_MORE_BUTTON, phoneMoreHeaderClass } from "../../components/scm-v2/phoneMoreActions";
-import { lazy, useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, useMemo, useState, type ReactNode } from "react";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { RenovationDocTrail } from "./RenovationDocTrail";
 import { PoPaymentScheduleCard } from "../renovation/PoPaymentScheduleCard";
@@ -56,7 +56,9 @@ import {
   DetailAside,
   Section,
 } from "../../components/DetailLayout";
+import { useDocNumberInAddress } from "../../lib/docRef";
 import {
+  PURCHASE_ORDER_REF,
   usePurchaseOrderDetail,
   useReopenPurchaseOrder,
   useConfirmPurchaseOrder,
@@ -434,13 +436,15 @@ export function PurchaseOrderDetailV2() {
 
 function PurchaseOrderDetailV2ReadOnly() {
   const [moreOpen, setMoreOpen] = useState(false);
-  const { id } = useParams<{ id: string }>();
-  /* Renovation mode (mig 0116): the project and each line's room / category copied from the SO. */
-  const reno = useRenoDocInfo("po", id);
+  const { id: docRef } = useParams<{ id: string }>();
   const [params] = useSearchParams();
   const navigate = useNavigate();
 
-  const detail = usePurchaseOrderDetail(id ?? null);
+  const detail = usePurchaseOrderDetail(docRef ?? null);
+  const id = detail.data?.purchaseOrder.id;
+  useDocNumberInAddress(PURCHASE_ORDER_REF, docRef, detail.data);
+  /* Renovation mode (mig 0116): the project and each line's room / category copied from the SO. */
+  const reno = useRenoDocInfo("po", id);
   const confirmPo = useConfirmPurchaseOrder();
   const { cancelPo, isPending: cancelling } = usePoCancelAction();
   const reopenPo = useReopenPurchaseOrder();
@@ -517,11 +521,6 @@ function PurchaseOrderDetailV2ReadOnly() {
     (detail.data as { purchaseOrder?: PoHeaderRow } | undefined)?.purchaseOrder ??
     null;
   const productionLinks = useProductionOrderLinks({ poId: purchaseOrder?.id });
-  /* A link by PO number (the server resolves it, F20) moves to the id address, which every action on this page uses. */
-  const resolvedPoId = purchaseOrder?.id;
-  useEffect(() => {
-    if (id && resolvedPoId && id !== resolvedPoId) navigate(`/scm/purchase-orders/${resolvedPoId}${window.location.search}`, { replace: true });
-  }, [id, resolvedPoId, navigate]);
   const items: PoItemRow[] = useMemo(
     () => ((detail.data as { items?: PoItemRow[] } | undefined)?.items ?? []),
     [detail.data]
@@ -578,11 +577,11 @@ function PurchaseOrderDetailV2ReadOnly() {
   // browser history happens to point). The list restores its own sticky
   // filters, so the prior filtered view comes back — no context lost.
   const goBack = () => navigate(takeBack(`${window.location.pathname}${window.location.search}`) ?? scmListReturnTo("/scm/purchase-orders"));
-  const goEdit = () => id && navigate(`/scm/purchase-orders/${id}?edit=1`);
+  const goEdit = () => docRef && navigate(`${PURCHASE_ORDER_REF.pagePath(docRef)}?edit=1`);
   /* "Add line" from the page you START on — the affordance lived only
      inside the editor, under a different name per document, so it read as
      missing (docs/bugs/0853). */
-  const goAddLine = () => id && navigate(addLineHref(`/scm/purchase-orders/${id}`));
+  const goAddLine = () => docRef && navigate(addLineHref(PURCHASE_ORDER_REF.pagePath(docRef)));
   // Render + download the PO PDF via the shared jspdf generator (client-side),
   // mirroring the V1 PurchaseOrderDetail handler. The old `?print=1` navigation
   // was dead — nothing consumed that param — so the button did nothing.
@@ -1093,7 +1092,7 @@ function PurchaseOrderDetailV2ReadOnly() {
   ];
 
   // ── Loading / error states ───────────────────────────────────────────
-  if (!id) {
+  if (!docRef) {
     return <div className="p-8 text-center text-ink-muted">No purchase order specified.</div>;
   }
   if (detail.isPending) {

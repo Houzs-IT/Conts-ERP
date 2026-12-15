@@ -16,6 +16,7 @@ import { writeFailed, writeFailedAs } from './mutation-error';
 import { idempotentInit } from '../../../lib/idempotency';
 import { invalidateSoLists } from './sales-order-queries';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
+import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
 import type { OriginAssignment } from './flow-queries';
 import type { OutstandingScope } from '../../../lib/outstandingEmptyReason';
 
@@ -901,15 +902,19 @@ export function useEnrichedPoListRows<T extends EnrichableMrpRow>(
   );
 }
 
-export function usePurchaseOrderDetail(id: string | null) {
-  return useQuery({
-    queryKey: ['mfg-purchase-order-detail', id],
-    queryFn: () => authedFetch<{ purchaseOrder: PoHeaderRow; items: PoItemRow[] }>(`/mfg-purchase-orders/${id}`),
-    enabled: Boolean(id),
-    staleTime: 30_000,
-    retry: retryUnlessClientError,
-    retryDelay: 800,
-  });
+export type PurchaseOrderDetail = { purchaseOrder: PoHeaderRow; items: PoItemRow[] };
+
+export const PURCHASE_ORDER_REF: DocRefSpec<PurchaseOrderDetail> = {
+  detailKey: (recordId) => ['mfg-purchase-order-detail', recordId],
+  refKey: (docNumber) => ['mfg-purchase-order-ref', docNumber],
+  fetchDetail: (ref) => authedFetch<PurchaseOrderDetail>(`/mfg-purchase-orders/${encodeURIComponent(ref)}`),
+  recordIdOf: (detail) => detail.purchaseOrder.id,
+  docNumberOf: (detail) => detail.purchaseOrder.po_number,
+  pagePath: (ref) => `/scm/purchase-orders/${encodeURIComponent(ref)}`,
+};
+
+export function usePurchaseOrderDetail(ref: string | null) {
+  return useDocByRef(PURCHASE_ORDER_REF, ref);
 }
 
 /* Plain (non-hook) fetch of a PO's full detail, for loops like batch print —
