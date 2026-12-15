@@ -353,6 +353,32 @@ export async function loadAccountLedger(
 }
 
 /**
+ * What each entry was FOR: the note on its first line that is NOT the bank
+ * account's own — "SKYLINE A-18-11 WIFI NOV 26", "Internet 2026-11
+ * 7038429614". The bank leg only says who was paid ("TM UNIFI"), and twenty
+ * bills of one amount to one payee are told apart by this (owner 2026-12-15).
+ * Entries with no such note are simply absent from the map.
+ */
+export async function loadEntryDetails(
+  sb: any, companyId: number, accountCode: string, jeNos: readonly string[],
+): Promise<{ ok: true; detailOf: Map<string, string> } | Fail> {
+  const detailOf = new Map<string, string>();
+  const wanted = [...new Set(jeNos.filter(Boolean))];
+  if (wanted.length === 0) return { ok: true, detailOf };
+  const { data, error } = await chunkIn<Record<string, any>>(wanted, (ids, f, t) => sb.from('v_gl_entries')
+    .select('je_no, account_code, notes, line_id')
+    .eq('company_id', companyId).neq('account_code', accountCode).in('je_no', ids)
+    .order('line_id').range(f, t));
+  if (error) return { ok: false, reason: error.message };
+  for (const r of data) {
+    const je = String(r.je_no ?? '');
+    const note = String(r.notes ?? '').trim();
+    if (je && note && !detailOf.has(je)) detailOf.set(je, note);
+  }
+  return { ok: true, detailOf };
+}
+
+/**
  * The entry numbers a line's posted_je_no names. A split payout writes one
  * receipt per report and stores them as "A, B" (docs/bugs/0809) — read as one
  * number, neither was found, and a split's receipts sat in "in the books, not

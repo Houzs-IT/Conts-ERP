@@ -824,3 +824,40 @@ describe('the month in six tabs', () => {
     expect(screen.getByText('Nothing set aside.')).toBeTruthy();
   });
 });
+
+/* ── A voucher the bank paid weeks later (owner 2026-12-15) ───────────────── */
+describe('a voucher written long before the bank paid it', () => {
+  const tabOf = (name: string) => screen.getByRole('tab', { name: new RegExp(`^${name}`) });
+  const cand = (jeNo: string, entryDate: string, daysApart: number, detail: string, numberAgrees = false) => ({
+    jeNo, entryDate, sourceType: 'ACJ', sourceDocNo: jeNo.replace('JE', 'HPV'), debitSen: 0, creditSen: 9435, amountSen: -9435,
+    daysApart, late: true, detail, numberAgrees, reference: jeNo.replace('JE', 'HPV'), who: 'TM UNIFI',
+  });
+  const TM = {
+    ...LINE, id: 9, line_no: 174, kind: 'OTHER' as const, acquirer_code: null, booked_on: '2026-11-05',
+    description: '7038429614 DBSAUXIX22611051005Y TM UNIFI', amount_sen: -9435,
+  };
+
+  test('one old voucher alone is offered to choose, never under To match', () => {
+    setUp({ lines: [{ ...TM, entryCandidates: [cand('JE-2610-0300', '2026-10-03', 33, 'SKYLINE A-18-11 WIFI OCT 26')] }] });
+    openMonth();
+    expect(tabOf('To match').textContent).not.toBe('To match1');
+    expect(tabOf('To choose').textContent).toBe('To choose1');
+  });
+
+  test('shows what each was for, the agreeing account first, the rest folded until asked', () => {
+    setUp({ lines: [{ ...TM, entryCandidates: [
+      cand('JE-2610-0301', '2026-10-03', 33, 'Internet 2026-10 7038429614', true),
+      cand('JE-2610-0302', '2026-10-03', 33, 'SKYLINE D-38-07 WIFI OCT 26'),
+      cand('JE-2610-0303', '2026-10-04', 32, 'TRION A-11-06 WIFI OCT 26'),
+    ] }] });
+    openMonth();
+    fireEvent.click(tabOf('To choose'));
+    expect(screen.getByText('For: Internet 2026-10 7038429614')).toBeTruthy();
+    expect(screen.getByText('account no. agrees')).toBeTruthy();
+    expect(screen.getByText(/33d before the bank paid/)).toBeTruthy();
+    expect(screen.queryByText('For: SKYLINE D-38-07 WIFI OCT 26')).toBeNull();
+    fireEvent.click(screen.getByText('Show 2 older vouchers of this amount'));
+    expect(screen.getByText('For: SKYLINE D-38-07 WIFI OCT 26')).toBeTruthy();
+    expect(screen.getByText('For: TRION A-11-06 WIFI OCT 26')).toBeTruthy();
+  });
+});

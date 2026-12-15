@@ -88,6 +88,13 @@ export type BankEntryCandidate = {
   /** Signed the way the statement signs it: positive is money in. */
   amountSen: number;
   daysApart: number;
+  /** Past the week: a voucher written long before the bank paid it. Offered to
+      choose, never sorted under To match. */
+  late?: boolean;
+  /** What the entry was for — its other line's note ("SKYLINE A-18-11 WIFI NOV 26"). */
+  detail?: string | null;
+  /** The bank's line carries the number this entry was written for (a telco account). */
+  numberAgrees?: boolean;
   /** Who was paid / who paid, off the entry. */
   partyName?: string | null;
   /** The document a person holds — OR · SO, the PV number, "HLB payout dd/mm/yyyy" (docs/bugs/0918). */

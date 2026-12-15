@@ -32,6 +32,7 @@ import { useChargeChoices } from './settlement-queries';
 import { ICON, fmt, btn, softText, danger, good, panel, refusalText } from './settlement-ui';
 import styles from './Suppliers.module.css';
 import grid from './MerchantRecon.module.css';
+import look from './BankStatements.module.css';
 import { BankAccountTabs, currentAccount } from './BankAccountTabs';
 import { fmtDateOrDash } from '../../vendor/shared/format';
 import { DataTable } from '../../components/DataTable';
@@ -661,6 +662,14 @@ export const OpenLine = ({ line, isPicked = false, onPick, onRecordJournal }: {
      pre-selected: he is agreeing that two records are one fact, and a
      pre-ticked answer to that is a decision made for him. */
   const [entry, setEntry] = useState<string | null>(null);
+  /* Twenty RM 94.35 bills of one payee over half a year is a long list: the
+     week's entries and the ones whose account number the bank carries are
+     shown; older vouchers fold behind one line until asked for. */
+  const [showOlder, setShowOlder] = useState(false);
+  const shownEntries = showOlder
+    ? line.entryCandidates
+    : line.entryCandidates.filter((e) => e.late !== true || e.numberAgrees === true);
+  const olderHidden = line.entryCandidates.length - shownEntries.length;
   const failed = book.isError ? book.error
     : match.isError ? match.error
       : ignore.isError ? ignore.error : null;
@@ -792,23 +801,30 @@ export const OpenLine = ({ line, isPicked = false, onPick, onRecordJournal }: {
             holding the statement. */}
         {line.entryCandidates.length > 0 && !asking && (
           <div style={{ display: 'grid', gap: 4, marginTop: 4 }}>
-            {line.entryCandidates.map((e) => (
+            {shownEntries.map((e) => (
               <label key={e.jeNo} style={{ display: 'flex', gap: 6, alignItems: 'baseline', fontSize: 'var(--fs-12)' }}>
                 <input type="radio" name={`entry-${line.id}`} checked={entry === e.jeNo}
                   onChange={() => setEntry(e.jeNo)}
                   aria-label={`Entry ${e.jeNo} for line ${line.line_no}`} />
                 <span>
                   <b>{e.jeNo}</b> · {fmtDateOrDash(e.entryDate)}
-                  {e.daysApart > 0 && <span className={grid.sub}> ({e.daysApart}d apart)</span>}
+                  {e.daysApart > 0 && <span className={grid.sub}> ({e.daysApart}d {e.late ? 'before the bank paid' : 'apart'})</span>}
+                  {e.numberAgrees && <span className={`${look.pill} ${look.toneInfo}`} style={{ marginLeft: 6 }}>account no. agrees</span>}
                   {(e.reference ?? e.who ?? e.sourceType ?? e.sourceDocNo ?? e.partyName) && (
                     <div className={grid.sub}>
                       <EntryDocument text={e.reference ?? [e.sourceType, e.sourceDocNo].filter(Boolean).join(' · ')} />
                       {(e.who ?? e.partyName) ? ` · ${e.who ?? e.partyName}` : ''}
                     </div>
                   )}
+                  {e.detail && <div className={grid.sub}>For: {e.detail}</div>}
                 </span>
               </label>
             ))}
+            {olderHidden > 0 && (
+              <button type="button" style={{ ...btn(), padding: '2px 8px', justifySelf: 'start' }} onClick={() => setShowOlder(true)}>
+                Show {olderHidden} older {olderHidden === 1 ? 'voucher' : 'vouchers'} of this amount
+              </button>
+            )}
             <button type="button" style={btn(true, entry === null || match.isPending)}
               disabled={entry === null || match.isPending}
               onClick={() => { if (entry) match.mutate({ lineId: line.id, jeNo: entry }); }}>
