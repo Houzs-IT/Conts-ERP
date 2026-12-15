@@ -162,7 +162,9 @@ describe("delivery-planning.ts — the board stamps the stage, one rule, no fork
        not loosened: the filter still has to key on do_id / id, AND the list fed
        to chunkIn still has to be doIds / tripIds. Matching only `batch` would
        have let the read be pointed at some other set without a word. */
-    expect(stripped).toContain(".select('dp_no, do_id, trip_id, stop_no, eta_offset_s').in('do_id', batch)");
+    /* + created_at (review of #1768): a DO can have two stops once a redelivery keeps the COMPLETED run's, and the
+       board takes the newest of the stops on a trip still on (pickStopPerKey). */
+    expect(stripped).toContain(".select('dp_no, do_id, trip_id, stop_no, eta_offset_s, created_at').in('do_id', batch)");
     expect(stripped).toContain("chunkIn<StopRow>(doIds,");
     /* A CANCELLED trip is no arrangement: the reverse reconcile already returns
        such orders to the queue, and the stage must agree with it. */

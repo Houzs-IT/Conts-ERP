@@ -800,10 +800,13 @@ export function venueIdUuidOrNull(value: unknown): string | null {
    endpoint that writes client variants must call this before persisting so
    a crafted request cannot inject an unvalidated marker that the grandfather
    guard (isFreeItemLine) would later honour to force a line to RM 0. */
-function stripFreeItem(v: unknown): unknown {
-  if (v && typeof v === 'object' && !Array.isArray(v) && 'freeItem' in v) {
+export function stripFreeItem(v: unknown): unknown {
+  if (v && typeof v === 'object' && !Array.isArray(v) && ('freeItem' in v || 'freeGift' in v)) {
+    /* variants.freeGift too (review of #1768): it is stamped ONLY by the free-gift reconciler, and the reconciler
+       deletes a gift line the campaign no longer grants, so a client-sent freeGift on an ordinary line would get that
+       line deleted. The edit paths re-graft the line's stored marker (see the PATCH below). */
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { freeItem: _fi, ..._rest } = v as Record<string, unknown>;
+    const { freeItem: _fi, freeGift: _fg, ..._rest } = v as Record<string, unknown>;
     return _rest;
   }
   return v;
@@ -8184,8 +8187,13 @@ mfgSalesOrders.patch('/:docNo/items/:itemId', async (c) => {
   if (it.variants !== undefined) {
     const clientVariants = stripFreeItem(updates['variants']);
     const prevFreeItem = (prev.variants as Record<string, unknown> | null | undefined)?.freeItem;
-    updates['variants'] = prevFreeItem !== undefined
-      ? { ...(clientVariants as Record<string, unknown> ?? {}), freeItem: prevFreeItem }
+    const prevFreeGift = (prev.variants as Record<string, unknown> | null | undefined)?.freeGift;
+    updates['variants'] = prevFreeItem !== undefined || prevFreeGift !== undefined
+      ? {
+          ...(clientVariants as Record<string, unknown> ?? {}),
+          ...(prevFreeItem !== undefined ? { freeItem: prevFreeItem } : {}),
+          ...(prevFreeGift !== undefined ? { freeGift: prevFreeGift } : {}),
+        }
       : clientVariants ?? null;
     /* Variants-vocabulary unification (port of 2990 73aeeb1e) — canonicalize
        the FINAL persisted variants. The recompute + sofa depth loads above

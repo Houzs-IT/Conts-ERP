@@ -43,6 +43,40 @@ export interface CatalogEntry {
   /** The rows the route's handler, or a helper it calls, deletes (DELETE FROM, a soft delete, a stored file): never
    *  offered unless every place is allowed with a reason (the record's own lines, or an internal recompute). */
   deletesRows?: { tables: string[]; soft: boolean; allowed?: string };
+  /** A whole-record edit that rewrites the record's own lines: every line the record has now must be sent again
+   *  (a dropped line is a delete), checked against the record read before (keepLinesRefusal). */
+  keepLines?: readonly KeepLines[];
+  /** Offered only while the record read before is in this state (a journal rewritten in place only as a draft). */
+  deleteOnlyWhen?: DeleteOnlyWhen;
+}
+
+/** One list of lines a whole-record edit replaces. `body` is the key sent, `before` the key in the record read (found
+ *  at the top or one level down). "position": lines are matched by place, so the list may grow, never shrink. "keys":
+ *  each line the record has now (its first `beforeKeys`, else `keys`, value; or the value itself) must be sent again. */
+export interface KeepLines {
+  body: string;
+  before: string;
+  match: "position" | "keys";
+  keys?: readonly string[];
+  beforeKeys?: readonly string[];
+  /** The handler replaces the list even when the key is not sent (an absent list is read as an empty one), so a body
+   *  without it is refused (review of #1768). */
+  required?: boolean;
+  /** "position" only: each line the record has now must come back in its place, naming itself (its first `keys` value
+   *  equal to the old line's first `beforeKeys`, else `keys`, value). The handler carries a line's links over by place,
+   *  so a reordered list would move them to another line (review of #1768). New lines go after, and need not. */
+  pinned?: { keys: readonly string[]; beforeKeys?: readonly string[] };
+  /** A sent line whose value here is zero (or missing) is skipped by the handler: refused as a dropped line. */
+  nonZero?: string;
+}
+export interface DeleteOnlyWhen {
+  /** A dotted path in the record read before ("journalEntry.posted"). */
+  field: string;
+  /** Refused when the value is one of these (or missing). */
+  not?: readonly (string | number | boolean | null)[];
+  /** Refused unless the value is one of these (a positive list: "DRAFT only"). */
+  is?: readonly (string | number | boolean | null)[];
+  why: string;
 }
 
 /** What the delete scan found for one write route (the system's generator fills it in): each place that deletes ("" =
