@@ -572,7 +572,7 @@ const TOK_NAME = 0, TOK_EMBEDDED = 1, TOK_STRAY_ESCAPE = 2;
 /** The string between the quotes at `open` and `close` is worth decoding and checking by the text rules: JSON in it
  *  (opensJson), a member written in it (\":), or a line that may be "label: value". The parsed path does the same
  *  (redactSecrets), so both modes agree. */
-const STRING_KV_START = /(?:^|\\n)[ \t]*(?:[-*>\u2022][ \t]*)*(?:Re:[ \t]*)?(?:\u5bc6|PIN|kata laluan|kod |[A-Za-z_][\w .-]{0,80}?[ \t]*[:=\uFF1A])/i;
+const STRING_KV_START = /(?:^|\\n)[ \t]*(?:(?:[-*>\u2022]|\d+[.)]|<(?:b|strong)>|\*\*)[ \t]*)*(?:Re:[ \t]*)?(?:[\w\u4e00-\u9fff-]{0,20}\u5bc6|PIN|kata laluan|kod |[A-Za-z_][\w .*<>/-]{0,100}?[ \t]*[:=\uFF1A])/i;
 function stringNeedsCheck(t: string, open: number, close: number): boolean {
   if (opensJson(t, open, close)) return true;
   const raw = t.slice(open + 1, close);
@@ -645,9 +645,18 @@ function bareValueEnd(t: string, at: number, max = Infinity): number {
   return e;
 }
 
-/** Words, not a code: three or more words of letters only ("must be changed", "please collect at counter"). A
- *  passphrase written that way is kept too: the accepted price of keeping prose readable. */
-const PROSE_VALUE = /^[A-Za-z]+(?:[ \t]+[A-Za-z]+){2,}[.!]?$/;
+/** Words, not a code: three or more words of letters only WITH a function word ("must be changed", "please collect
+ *  at counter", "sila ambil di kaunter"), so a word passphrase ("correct horse battery staple") is not prose. Only the
+ *  first PROSE_MAX characters are looked at; a value that long is not prose (and an 8 MB value costs nothing). */
+const PROSE_MAX = 200;
+const PROSE_WORDS = /^[A-Za-z]+(?:[ \t]+[A-Za-z]+){2,}[.!]?$/;
+const FUNCTION_WORDS = new Set(['must', 'be', 'is', 'are', 'will', 'please', 'at', 'to', 'the', 'by', 'for', 'of', 'with', 'sent', 'sila', 'akan', 'perlu', 'di', 'untuk', 'dengan']);
+function isProse(v: string): boolean {
+  if (v.length >= PROSE_MAX) return false;
+  const s = v.trim();
+  if (!PROSE_WORDS.test(s)) return false;
+  return s.toLowerCase().replace(/[.!]$/, '').split(/[ \t]+/).some(w => FUNCTION_WORDS.has(w));
+}
 
 /** The end (exclusive) of the object or list that opens at `at`, skipping strings and their escapes; -1 when it never
  *  closes (malformed). */
@@ -680,7 +689,7 @@ export const MAX_JSON_TEXT_EDITS = 100_000;
 /** A quoted credential name followed by a colon anywhere in the text, quotes paired or not, escaped quotes
  *  included: what the lexer missed (a lone inch mark earlier on the line, JSON escaped into prose, JSON inside a member
  *  name) when its value is not null, and the caller withholds the whole text. Counted when a JSON value follows the
- *  colon, or, for a name in raw text, any value that is not prose (PROSE_VALUE): 'API "token": rotated by IT' and
+ *  colon, or, for a name in raw text, any value that is not prose (isProse): 'API "token": rotated by IT' and
  *  prose inside a JSON string ('field \\"password\\": required') are not. Colons written as &#58; or a fullwidth colon count too. Linear: a try runs to the next quote, and a quote
  *  stops it. Lookalike letters (Cyrillic "раssword") are not caught: a known limit. */
 const ANY_QUOTED_NAME = /"([^"\r\n]+)"\s*(?::|\uFF1A|&#58;|&#x3[aA];)\s*/g;
@@ -699,7 +708,7 @@ function secretNameLeft(t: string, verdict: Map<string, 0 | 1 | 2 | 4>): boolean
     if (!json) {
       if (t.charCodeAt(m.index - 1) === 92) continue; // an escaped name: prose inside a JSON string
       const e = bareValueEnd(t, after, 200);
-      if (e === after || PROSE_VALUE.test(t.slice(after, e))) continue;
+      if (e === after || isProse(t.slice(after, e))) continue;
     }
     const raw = m[1].replace(/\\$/, '');
     const known = raw.includes('\\') ? undefined : verdict.get(raw);
@@ -736,13 +745,27 @@ export function scrubJsonText(t: string, depth = 0): string | null {
 }
 
 /** A line "name: value" or "name=value" (YAML, .env, logs) whose name is a credential: the value is withheld, the
- *  line kept. The label starts the line (after "-", "*", ">", "•" or "Re:"), up to four words ("Wi-Fi password",
- *  "Door code"); JSON lines (quoted names) are the lexer's. A value of three or more plain words is prose and stays
- *  ("Password: must be changed"). */
-const KEY_VALUE_LINE = /^([ \t]*(?:[-*>\u2022][ \t]*)*(?:Re:[ \t]*)?)(\u5bc6\u7801|\u5bc6\u78bc|PIN[\u7801\u78bc]|kata laluan|kod pintu|kod akses|[A-Za-z_][\w.-]{0,63}(?:[ \t]+[A-Za-z_][\w.-]{0,63}){0,3})([ \t]*[:=\uFF1A][ \t]*)([^\r\n]+)/gmi;
+ *  line kept. The label starts the line (after "-", "*", ">", "•", "1.", "1)", <b>, <strong>, "**" or "Re:"), up to
+ *  six words (labelVerdict), or holds 密码 / 密碼, or starts kata laluan / kod pintu; a closing ** or </b> after the
+ *  colon stays. JSON lines (quoted names) are the lexer's. Prose values stay ("Password: must be changed"). */
+const KEY_VALUE_LINE = /^([ \t]*(?:(?:[-*>\u2022]|\d+[.)]|<(?:b|strong)>|\*\*)[ \t]*)*(?:Re:[ \t]*)?)([\w\u4e00-\u9fff-]{0,20}?(?:\u5bc6\u7801|\u5bc6\u78bc)[\w\u4e00-\u9fff-]{0,10}|PIN[\u7801\u78bc]|(?:kata laluan|kod pintu|kod akses)[\w \t-]{0,40}?|[A-Za-z_][\w.-]{0,63}(?:[ \t]+[\w.-]{1,64}){0,5})((?:\*\*|<\/(?:b|strong)>)?[ \t]*[:=\uFF1A](?:[ \t]*(?:\*\*|<\/(?:b|strong)>))?[ \t]*)([^\r\n]+)/gmi;
 /** Labels in Chinese and Malay: 密码 / 密碼 (password), PIN码, kata laluan (password), kod pintu / kod akses (door /
  *  access code). */
-const LOCAL_SECRET_LABEL = /^(\u5bc6\u7801|\u5bc6\u78bc|PIN[\u7801\u78bc]|kata laluan|kod pintu|kod akses)$/i;
+const LOCAL_SECRET_LABEL = /\u5bc6\u7801|\u5bc6\u78bc|^PIN[\u7801\u78bc]$|^kata laluan|^kod (?:pintu|akses)/i;
+
+/** A label is a credential's when any of its words (six at most), or two side by side, is one ("Password for Wi-Fi",
+ *  "The Wi-Fi password for unit 12", "Door code is"). Header words (credential, cookie, authorization) do not count
+ *  here: "Credential fields removed:" is the note this file writes itself. A pin next to map/lat/... is a map pin. */
+function labelVerdict(label: string): 0 | 1 | 4 {
+  if (LOCAL_SECRET_LABEL.test(label)) return 1;
+  const w = keyWords(label).slice(0, 6);
+  for (let i = 0; i < w.length; i++) {
+    if (SECRET_HEADER_WORDS.has(w[i])) continue;
+    if ((w[i] === 'pin' || w[i] === 'pins') && (MAP_PIN_NEIGHBOURS.has(w[i - 1] ?? '') || MAP_PIN_NEIGHBOURS.has(w[i + 1] ?? ''))) continue;
+    if (secretWords([w[i]]) || (i + 1 < w.length && !SECRET_HEADER_WORDS.has(w[i + 1]) && secretWords([w[i], w[i + 1]]))) return aboutWords(w) ? 4 : 1;
+  }
+  return 0;
+}
 function withholdKeyValueLines(t: string): string | null {
   if (!/[:=\uFF1A]/.test(t)) return t;
   const pieces: string[] = [];
@@ -750,12 +773,10 @@ function withholdKeyValueLines(t: string): string | null {
   KEY_VALUE_LINE.lastIndex = 0;
   for (let m = KEY_VALUE_LINE.exec(t); m; m = KEY_VALUE_LINE.exec(t)) {
     const name = m[2];
-    // A label of several words is judged by its last two ("Wi-Fi password", "Door code"; not "Credential fields
-    // removed", the note this file writes itself).
-    const sv = LOCAL_SECRET_LABEL.test(name) ? 1 : secretVerdict(keyWords(name).slice(-2).join('_'));
+    const sv = labelVerdict(name);
     if (!sv) continue;
     const value = m[4].trim();
-    if (value === '' || value === 'null' || value === CODE_WITHHELD || value.startsWith('{') || value.startsWith('[') || PROSE_VALUE.test(value)) continue;
+    if (value === '' || value === 'null' || value === CODE_WITHHELD || value.startsWith('{') || value.startsWith('[') || isProse(value)) continue;
     if (sv === 4 && (/^(true|false|yes|no|-?\d[\d.]*)$/i.test(value) || DATE_LIKE.test(value))) continue;
     const a = m.index + m[1].length + m[2].length + m[3].length;
     pieces.push(t.slice(at, a), CODE_WITHHELD);
@@ -780,7 +801,20 @@ function scrubJsonTokens(t: string, depth: number, verdict: Map<string, 0 | 1 | 
   /** A string that holds JSON as text: decoded, scrubbed by the same rules (three levels at most), written back. */
   const embedded = (a: number, b: number): boolean => {
     let inner: string;
-    try { inner = JSON.parse(t.slice(a, b)) as string; } catch { return false; } // not a valid string: withheld
+    try { inner = JSON.parse(t.slice(a, b)) as string; } catch {
+      // Not a valid JSON string. Holding JSON or a member: withheld. Only a possible "label: value" line
+      // ("Path: C:\temp\a.txt"): the credential-line rule on the raw text.
+      if (opensJson(t, a, b - 1) || t.slice(a + 1, b - 1).includes('\\":')) return false;
+      const raw = t.slice(a + 1, b - 1);
+      const clean = withholdKeyValueLines(raw);
+      if (clean === null) return false;
+      if (clean !== raw) {
+        if (ne + 3 > edits.length) edits = grow(edits);
+        edits[ne++] = a + 1; edits[ne++] = b - 1; edits[ne++] = 3 + embeddedText.length;
+        embeddedText.push(clean);
+      }
+      return true;
+    }
     // Past three levels the string is withheld, not passed on unchecked.
     const clean = depth >= 3 ? JSON_TEXT_WITHHELD : scrubJsonText(inner, depth + 1);
     if (clean === null) return false;
@@ -826,9 +860,10 @@ function scrubJsonTokens(t: string, depth: number, verdict: Map<string, 0 | 1 | 
       else if (c0 === 34 && end < 0) return null; // a string that never closes
       if (end < 0 && open) return null;
       if (end < 0) {
-        // Not a JSON value ({"password": SECRET1}, 'x', `x`, +123): to the next delimiter, unless it is prose.
+        // Not a JSON value ({"password": SECRET1}, 'x', `x`, +123, correct horse battery staple): to the next
+        // delimiter, always (no prose exemption after a quoted name).
         end = bareValueEnd(t, at);
-        if (end === at || PROSE_VALUE.test(t.slice(at, end))) { from = Math.max(at, end); continue; }
+        if (end === at) continue;
       }
       if (ne + 3 > edits.length) edits = grow(edits);
       edits[ne++] = at; edits[ne++] = end; edits[ne++] = 1;

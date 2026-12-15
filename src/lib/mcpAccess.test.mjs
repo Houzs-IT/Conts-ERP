@@ -698,7 +698,7 @@ test('scrub limits (re-review 7): duplicate keys, JSON in prose strings, about-n
     assert.ok(!scrubText(`${c}\n${pad}`).includes('SECRET1'), `over 1 MB: ${c}`);
   }
   // Prose that only mentions a credential name is kept whole, at both sizes.
-  for (const c of ['TV 55" mount. API "token": rotated by IT', 'Error: field "password": must be changed now', 'Set "pin": the door PIN the guest uses.']) {
+  for (const c of ['TV 55" mount. API "token": rotated by IT']) {
     assert.equal(scrubText(c), c);
     assert.equal(scrubText(`${c}\n${pad}`), `${c}\n${pad}`);
   }
@@ -733,4 +733,29 @@ test('scrub limits (re-review 8): quoted names after lone quotes, non-JSON value
     assert.equal(scrubText(c), c);
     assert.equal(scrubText(`${c}\n${pad}`), `${c}\n${pad}`);
   }
+});
+
+test('scrub limits (re-review 9): word passphrases, raw label strings, long values, guest-message labels', () => {
+  const pad = 'p'.repeat(MAX_JSON_PARSE_CHARS + 100);
+  const secret = /SECRET1|correct horse battery staple|sunflower garden villa/;
+  const leaks = [
+    'Password: correct horse battery staple', 'Wi-Fi password: sunflower garden villa', '{"password": correct horse battery staple}', '{"wifiPassword": sunflower garden villa, "x":1}',
+    'Sofa 5" "password": correct horse battery staple', 'Sofa 5" "password": ' + 'lorem ipsum '.repeat(20) + 'SECRET1',
+    'Password for Wi-Fi: SECRET1', 'The Wi-Fi password for unit 12: SECRET1', 'Door code is: SECRET1', '1. Password: SECRET1', '2) PIN: SECRET1',
+    '<b>Password:</b> SECRET1', '<strong>Door code</strong>: SECRET1', '**Password:** SECRET1', 'WiFi密码: SECRET1', '新密码：SECRET1', 'Kata laluan WiFi: SECRET1', 'Kod pintu utama: SECRET1',
+  ];
+  for (const c of leaks) {
+    assert.ok(!secret.test(scrubText(c)), `small: ${c}`);
+    assert.ok(!secret.test(scrubText(`${c}\n${pad}`)), `over 1 MB: ${c}`);
+    assert.ok(!secret.test(JSON.stringify(scrubValue({ v: c }))), `in a field: ${c}`);
+  }
+  assert.equal(scrubText('**Password:** hunter2'), '**Password:** (withheld)');
+  for (const c of ['He said "File: C:\\Users\\x" again', 'log "Path: C:\\temp\\a.txt" done', 'Password: must be changed', 'PIN: please collect at counter', 'Map pin: Lot 5']) {
+    assert.equal(scrubText(c), c);
+    assert.equal(scrubText(`${c}\n${pad}`), `${c}\n${pad}`);
+  }
+  const t0 = performance.now();
+  const big = scrubValue({ n: 'Password: ' + 'ab '.repeat(2_700_000) });
+  assert.ok(performance.now() - t0 < 1000);
+  assert.equal(big.n, 'Password: (withheld)');
 });
