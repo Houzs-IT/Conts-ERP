@@ -113,13 +113,13 @@ const HINLIM_COLUMN_SPECS: Column<HinlimStockRow>[] = [
     key: 'poQty', label: 'PO qty', width: '72px', align: 'right', filterType: 'number',
     render: (row) => fmtQty(row.poQty), getValue: (row) => row.poQty, numberValue: (row) => row.poQty, exportFormat: 'number',
   },
-  { key: 'poEta', label: 'ETA', width: '96px', render: (row) => row.poEta ?? 'None', getValue: (row) => row.poEta ?? '' },
+  { key: 'poEta', label: 'ETA', width: '104px', render: (row) => row.poEta?.slice(0, 10) ?? 'None', getValue: (row) => row.poEta ?? '' },
   {
     key: 'rrp', label: 'RRP', width: '104px', align: 'right',
     render: (row) => (row.rrpRm == null ? '-' : fmtSen(Math.round(row.rrpRm * 100))), getValue: (row) => row.rrpRm, exportFormat: 'number',
   },
   {
-    key: 'modified', label: 'Modified', width: '100px', filterType: 'date',
+    key: 'modified', label: 'Modified', width: '104px', filterType: 'date',
     render: (row) => row.lastModified ?? '-', getValue: (row) => row.lastModified ?? '', dateValue: (row) => row.lastModified,
   },
 ];
