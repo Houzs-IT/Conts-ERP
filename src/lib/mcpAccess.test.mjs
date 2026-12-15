@@ -759,3 +759,26 @@ test('scrub limits (re-review 9): word passphrases, raw label strings, long valu
   assert.ok(performance.now() - t0 < 1000);
   assert.equal(big.n, 'Password: (withheld)');
 });
+
+test('scrub labels (follow-up to #1719): escaped line breaks, a tighter prose rule, labels mid-line and in more shapes', () => {
+  const pad = 'p'.repeat(MAX_JSON_PARSE_CHARS + 100);
+  const V = /hunter2|SECRET1|4455|meet me at the pier|love to travel|welcome to sunflower|rumah di pier/;
+  const leaks = [
+    'x "Note: C:\\x\\nPassword: hunter2" y',
+    'Password: meet me at the pier', 'Wi-Fi password: love to travel', 'PIN: welcome to sunflower', 'Kata laluan: rumah di pier',
+    'Here is the guest Wi-Fi password: hunter2', 'SSID: Villa, Password: hunter2', 'WiFi name: Villa / pass: hunter2', 'a | Password: hunter2', 'x; PIN: SECRET1',
+    'Password (Wi-Fi): hunter2', 'Wi-Fi/Door code: SECRET1', 'Guest & staff password: hunter2', '`password`: hunter2', '2nd password: hunter2', '<p>Password: hunter2', '- [ ] Password: hunter2',
+    'Re: Fwd: Re: Password: hunter2', '\u3000Password\u3000: hunter2', 'WiFi 密码：hunter2', '房门PIN: 4455', 'Kata-laluan: hunter2', 'Pass: hunter2', 'Passcode 4455', 'Contraseña: hunter2',
+  ];
+  for (const c of leaks) {
+    assert.ok(!V.test(scrubText(c)), `small: ${c}`);
+    assert.ok(!V.test(scrubText(`${c}\n${pad}`)), `over 1 MB: ${c}`);
+    assert.ok(!V.test(JSON.stringify(scrubValue({ v: c }))), `in a field: ${c}`);
+    assert.ok(!V.test(scrubText(`${JSON.stringify({ note: c })}\n${pad}`)), `in a field over 1 MB: ${c}`);
+  }
+  for (const c of ['Password: please collect at counter', 'Password: must be at least eight characters', 'OTP: sent to customer phone', 'TV 55" mount. API "token": rotated by IT',
+    'Credential fields removed: x.', 'Map pin: Lot 5', 'He said "File: C:\\Users\\x" again', 'SSID: Villa, Checkout: 11am', 'Password is required']) {
+    assert.equal(scrubText(c), c);
+    assert.equal(scrubText(`${c}\n${pad}`), `${c}\n${pad}`);
+  }
+});
