@@ -7,6 +7,11 @@
  *    company   company income the rules found (additional charge, AirCover, recovered, cancelled but paid);
  *    host_fee  a host cancellation fee, or its refund: the company's, never an owner's (R15);
  *    other     a line with no confirmation code, such as Airbnb's own credits ("Misc Credit", a quarterly rebate).
+ *  A payout is settled when finance has settled every line in it (finance, 15 Dec 2026: "only allowed to create journal
+ *  after every breakdown is settled"): its reservation needed no confirming, or finance confirmed it or kept it as it
+ *  is. A line with no confirmation code has nothing to confirm. Once a reservation is decided, its company income is
+ *  what finance recorded (airbnb_company_income, with the type chosen), not the rules' suggestion: kept as it is, a
+ *  line the rules called company income stays with the reservation.
  *  A line in another currency than the payout (a USD rebate in a MYR payout) is in the payout at the rate Airbnb used,
  *  which the file does not say: its ringgit is what the payout leaves after its ringgit lines.
  *  Pure (no database), amounts in sen. */
@@ -27,6 +32,10 @@ export interface PayoutPart {
   /** The units the system holds the reservation in (empty when it is not in the system). */
   units: string[];
   rule: Rule | null; kind: PartKind; incomeKind: IncomeKind | null;
+  /** The income type and sub-type finance recorded, for company income of a decided reservation. */
+  typeId: string | null; subTypeId: string | null;
+  /** Finance has settled this line (see the head of this file). */
+  settled: boolean;
   /** As Airbnb wrote it, in `currency`. */
   currency: string | null; amount: number;
   /** In the payout's currency. */
@@ -35,6 +44,10 @@ export interface PayoutPart {
 export interface PayoutBreakdown {
   /** False when no line names this payout (its file was uploaded before migration 0488: upload it again). */
   linked: boolean;
+  /** Every line settled, and the lines explain the whole transfer: a journal entry may be made from it. */
+  settled: boolean;
+  /** The confirmation codes still to settle. */
+  unsettled: string[];
   parts: PayoutPart[];
   totals: Record<PartKind, number>;
   /** Paid out − the parts added up. 0 when the lines explain the whole transfer. */
@@ -57,8 +70,11 @@ function share(total: number, weights: number[]): number[] {
   return out;
 }
 
+/** What finance has done: the codes it decided (confirmed or kept), and the company income it recorded by line id. */
+export interface Settled { decided: ReadonlySet<string>; income: ReadonlyMap<string, { typeId: string | null; subTypeId: string | null }> }
+
 /** Each payout of the month (by id) and what it is made of. `txns`: the month's lines, payouts included. */
-export function breakdownPayouts(txns: PayoutTxn[], lines: Line[]): Map<string, PayoutBreakdown> {
+export function breakdownPayouts(txns: PayoutTxn[], lines: Line[], done: Settled = { decided: new Set(), income: new Map() }): Map<string, PayoutBreakdown> {
   const lineOf = new Map(lines.map(l => [l.code, l]));
   const incomeOf = new Map<string, IncomeKind>();
   for (const l of lines) for (const i of l.income) for (const id of i.txnIds) incomeOf.set(id, i.kind);
@@ -70,9 +86,15 @@ export function breakdownPayouts(txns: PayoutTxn[], lines: Line[]): Map<string, 
     const items = under.get(p.dedupeKey) ?? [];
     const parts: PayoutPart[] = items.map(t => {
       const line = t.code ? lineOf.get(t.code) ?? null : null;
-      const incomeKind = incomeOf.get(t.id) ?? null;
-      const kind: PartKind = FEE_TYPES.includes(t.type) ? 'host_fee' : incomeKind ? 'company' : t.code ? 'stay' : 'other';
+      const decided = !!t.code && done.decided.has(t.code);
+      const recorded = done.income.get(t.id) ?? null;
+      // Decided: company income is what finance recorded. Not yet: what the rules suggest.
+      const incomeKind = decided ? (recorded ? incomeOf.get(t.id) ?? null : null) : incomeOf.get(t.id) ?? null;
+      const company = decided ? !!recorded : !!incomeKind;
+      const kind: PartKind = FEE_TYPES.includes(t.type) ? 'host_fee' : company ? 'company' : t.code ? 'stay' : 'other';
+      const settled = !t.code || decided || (!!line && !line.needsConfirm);
       return {
+        typeId: recorded?.typeId ?? null, subTypeId: recorded?.subTypeId ?? null, settled,
         id: t.id, type: t.type, code: t.code, guest: t.guest, listing: t.listing, details: t.details,
         units: [...new Set((line?.stays ?? []).map(s => s.unit))], rule: line?.rule ?? null, kind, incomeKind,
         currency: t.currency, amount: t.amount, value: t.amount,
@@ -92,9 +114,11 @@ export function breakdownPayouts(txns: PayoutTxn[], lines: Line[]): Map<string, 
     }
     const totals: Record<PartKind, number> = { stay: 0, company: 0, host_fee: 0, other: 0 };
     for (const x of parts) totals[x.kind] += x.value;
+    const difference = items.length ? p.paidOut - parts.reduce((n, x) => n + x.value, 0) : 0;
+    const unsettled = [...new Set(parts.filter(x => !x.settled).map(x => x.code!))].sort();
     out.set(p.id, {
-      linked: items.length > 0, parts, totals, converted,
-      difference: items.length ? p.paidOut - parts.reduce((n, x) => n + x.value, 0) : 0,
+      linked: items.length > 0, settled: items.length > 0 && !unsettled.length && difference === 0, unsettled,
+      parts, totals, converted, difference,
     });
   }
   return out;

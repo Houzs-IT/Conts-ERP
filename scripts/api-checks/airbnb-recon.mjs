@@ -230,6 +230,13 @@ check('AirCover active again', r.status === 200 && lineOf(await month(), 'HMCHEC
   check('… the reservation names its unit', b?.parts?.find(x => x.type === 'Reservation')?.units?.length === 1, JSON.stringify(b?.parts?.[0]));
   check('… the rebate is in ringgit at the rate the payout implies', b?.converted?.[0]?.currency === 'USD' && b.converted[0].value === 22_500 && b.converted[0].rate === 2.8125,
     JSON.stringify(b?.converted));
+  // Only a payout whose every line finance has settled may go to a journal entry (finance, 15 Dec 2026).
+  check('… not settled while its AirCover waits to be confirmed', b?.settled === false && b.unsettled?.join() === 'HMCHECK0PAY', JSON.stringify(b?.unsettled));
+  r = await call('POST', '/api/airbnb-recon/decisions', { month: PAY, items: [{ code: 'HMCHECK0PAY', decision: 'confirm' }] });
+  check('… the reservation confirms', r.status === 200, r.text);
+  p = await payoutOf();
+  check('… then the payout is settled, its AirCover as finance recorded it', p?.breakdown?.settled === true && !p.breakdown.unsettled.length
+    && p.breakdown.parts.find(x => x.type === 'Resolution Payout')?.typeId === 'ait-aircover', JSON.stringify(p?.breakdown?.parts?.map(x => [x.type, x.kind, x.typeId, x.settled])));
 }
 
 r = await call('POST', '/api/airbnb-recon/decisions', { month: MONTH, items: [{ code: 'HMCHECK0PIK', decision: 'confirm' }] }, 'finance_admin');

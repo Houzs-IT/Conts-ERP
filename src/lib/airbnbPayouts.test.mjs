@@ -73,3 +73,32 @@ test('a payout whose lines were uploaded before they named it says so; a missing
   const s = breakdownPayouts(short, reconcileMonth('2026-11', short, [], '2026-12-15').lines);
   assert.equal(s.get(t.find(x => x.referenceCode === 'P2').id).difference, 10000);
 });
+
+test('a payout is settled only when finance has settled every line in it (finance, 15 Dec 2026)', () => {
+  const t = upload(FILE);
+  const stays = [stay('HMSTAY', 'A-1', 120000), stay('HMCANC', 'B-2', 0, 'cancelled'), stay('HMFEE', 'C-3', 0, 'cancelled')];
+  const recon = reconcileMonth('2026-11', t, stays, '2026-12-15');
+  const p2 = t.find(x => x.referenceCode === 'P2').id;
+
+  // Nothing decided: AirCover and the cancelled-but-paid stay wait for finance.
+  let b = breakdownPayouts(t, recon.lines).get(p2);
+  assert.deepEqual([b.settled, b.unsettled], [false, ['HMCANC', 'HMSTAY']]);
+
+  // HMSTAY confirmed with its AirCover recorded as AirCover; HMCANC still open.
+  const air = t.find(x => x.type === 'Resolution Payout').id;
+  b = breakdownPayouts(t, recon.lines, { decided: new Set(['HMSTAY']), income: new Map([[air, { typeId: 'ait-aircover', subTypeId: null }]]) }).get(p2);
+  assert.deepEqual([b.settled, b.unsettled], [false, ['HMCANC']]);
+  assert.equal(b.parts.find(x => x.id === air).typeId, 'ait-aircover');
+
+  // HMCANC kept as it is: nothing recorded, so its money stays with the reservation. Every line settled.
+  b = breakdownPayouts(t, recon.lines, { decided: new Set(['HMSTAY', 'HMCANC']), income: new Map([[air, { typeId: 'ait-aircover', subTypeId: null }]]) }).get(p2);
+  assert.deepEqual([b.settled, b.unsettled], [true, []]);
+  assert.deepEqual(b.totals, { stay: 140000, company: 10000, host_fee: 0, other: 0 });
+
+  // A line with no confirmation code has nothing to confirm; a payout whose lines do not add up is never settled.
+  const p1 = breakdownPayouts(t, recon.lines, { decided: new Set(['HMFEE']), income: new Map() }).get(t.find(x => x.referenceCode === 'P1').id);
+  assert.equal(p1.settled, true);
+  const short = t.filter(x => x.type !== 'Resolution Payout');
+  const s = breakdownPayouts(short, reconcileMonth('2026-11', short, stays, '2026-12-15').lines, { decided: new Set(['HMSTAY', 'HMCANC']), income: new Map() });
+  assert.equal(s.get(p2).settled, false);
+});

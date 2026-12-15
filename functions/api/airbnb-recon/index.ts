@@ -159,7 +159,10 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const breakdown = breakdownPayouts(payoutRows.map((r): PayoutTxn => ({
     id: r.id, dedupeKey: r.dedupe_key, payoutKey: r.payout_key, txnDate: r.txn_date, type: r.type, code: r.code, guest: r.guest, listing: r.listing,
     details: r.details, currency: r.currency, amount: Number(r.amount), paidOut: Number(r.paid_out),
-  })), recon.lines);
+  })), recon.lines, {
+    decided: new Set(decisions.map(d => d.code)),
+    income: new Map(recorded.flatMap(r => recordedKey(r).split(',').filter(Boolean).map(id => [id, { typeId: r.type_id, subTypeId: r.sub_type_id }] as const))),
+  });
 
   return json({
     ready: true, confirmReady, month, today, mayUpload,
