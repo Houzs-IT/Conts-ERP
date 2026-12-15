@@ -205,6 +205,7 @@ function DataTableInner<T, L>({
   expandable,
   fixedColumnWidths,
   lockedLayout = false,
+  frozenColumns,
   contextMenu,
   groupBy,
   selection,
@@ -437,7 +438,7 @@ function DataTableInner<T, L>({
     legacyStorageKey("pinnedr"),
     sanitizeStringList,
   );
-  const pinnedSet = useMemo(() => new Set(pinned), [pinned]);
+  const pinnedSet = useMemo(() => new Set([...pinned, ...(frozenColumns ?? [])]), [pinned, frozenColumns]);
   const pinnedRightSet = useMemo(() => new Set(pinnedRight), [pinnedRight]);
   // Header right-click menu — transient (not persisted). Holds the anchor
   // point and the column it was opened on. null = closed.

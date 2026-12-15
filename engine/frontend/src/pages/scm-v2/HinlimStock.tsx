@@ -7,7 +7,7 @@ import { DataTable, type Column } from '../../components/DataTable';
 import { StatCard } from '../../components/StatCard';
 import { Button } from '../../components/Button';
 import { PageHeader } from '../../components/Layout';
-import { FilterPills } from '../../components/FilterPills';
+import { cn } from '../../lib/utils';
 
 type HinlimStockRow = {
   hinlimId: string;
@@ -33,6 +33,7 @@ const HINLIM_STOCK_STALE_MS = 15 * 60_000;
 const HINLIM_STOCK_KEEP_MS = 60 * 60_000;
 const HINLIM_STOCK_QUERY_KEY = ['hinlim-stock'] as const;
 const PAGE_SIZE_CHOICES = [25, 50, 100];
+const FROZEN_COLUMNS = ['name'];
 const STAT_GRID = 'grid grid-cols-2 md:grid-cols-4 gap-2';
 const FILTER_PANEL = 'grid grid-cols-1 gap-2 rounded-xl border border-border bg-surface p-3 sm:grid-cols-2 lg:grid-cols-[2fr_repeat(3,minmax(0,1fr))]';
 const FILTER_LABEL = 'flex min-w-0 flex-col gap-1 text-[11px] font-semibold text-ink-secondary';
@@ -247,7 +248,28 @@ export function HinlimStock() {
         </div>
       )}
       {hasStock && (
-        <FilterPills options={stockLevelPills} value={stockFilters.stock} onChange={(stockLevel) => setStockFilter('stock', stockLevel)} />
+        <div role="group" aria-label="Stock" className="flex flex-wrap gap-2">
+          {stockLevelPills.map(({ value, label, count }) => {
+            const isPicked = stockFilters.stock === value;
+            return (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={isPicked}
+                onClick={() => setStockFilter('stock', value)}
+                className={cn(
+                  'inline-flex min-h-11 items-center gap-2 rounded-full border px-3 text-[13px] font-medium transition-colors sm:min-h-8',
+                  isPicked ? 'border-ink bg-ink text-surface' : 'border-border bg-surface text-ink-secondary hover:border-ink/40 hover:text-ink',
+                )}
+              >
+                {label}
+                <span className={cn('min-w-6 rounded-full px-1.5 py-px text-center text-[11px] font-semibold tabular-nums', isPicked ? 'bg-surface/20 text-surface' : 'bg-ink/5 text-ink')}>
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
       )}
       {(stockQuery.data || !loadError) && (
         <DataTable<HinlimStockRow>
@@ -261,6 +283,8 @@ export function HinlimStock() {
           getRowKey={(row) => row.hinlimId}
           getRowClassName={(row) => (row.qty ? undefined : 'bg-err/5')}
           lockedLayout
+          fixedColumnWidths
+          frozenColumns={FROZEN_COLUMNS}
           pageSize={pageSize}
           pageSizeOptions={PAGE_SIZE_CHOICES}
           onPageSizeChange={setPageSize}

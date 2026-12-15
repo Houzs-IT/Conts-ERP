@@ -493,6 +493,7 @@ export interface DataTableProps<T, L = never> {
    */
   fixedColumnWidths?: boolean;
   lockedLayout?: boolean;
+  frozenColumns?: readonly string[];
 }
 
 export type SortDir = "asc" | "desc";
