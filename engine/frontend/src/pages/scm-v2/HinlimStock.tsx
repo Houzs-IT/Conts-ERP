@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CircleAlert, RefreshCw, Search } from 'lucide-react';
 import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
-import { fmtDateTime, fmtQty } from '../../vendor/shared/format';
+import { fmtDateTime, fmtQty, fmtSen } from '../../vendor/shared/format';
 import { DataTable, type Column } from '../../components/DataTable';
 import { StatCard } from '../../components/StatCard';
 import { Button } from '../../components/Button';
@@ -116,8 +116,8 @@ const HINLIM_COLUMN_SPECS: Column<HinlimStockRow>[] = [
   },
   { key: 'poEta', label: 'ETA', width: '6%', render: (row) => row.poEta ?? 'None', getValue: (row) => row.poEta ?? '' },
   {
-    key: 'rrp', label: 'RRP (RM)', width: '5%', align: 'right',
-    render: (row) => (row.rrpRm == null ? '-' : row.rrpRm.toLocaleString('en-MY')), getValue: (row) => row.rrpRm, exportFormat: 'number',
+    key: 'rrp', label: 'RRP', width: '7%', align: 'right',
+    render: (row) => (row.rrpRm == null ? '-' : fmtSen(Math.round(row.rrpRm * 100))), getValue: (row) => row.rrpRm, exportFormat: 'number',
   },
   {
     key: 'modified', label: 'Modified', width: '7%', filterType: 'date',
