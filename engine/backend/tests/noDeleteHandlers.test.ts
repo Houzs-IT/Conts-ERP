@@ -53,6 +53,8 @@ describe("delete-then-insert runs in one transaction", () => {
     expect(pv).toContain("replaceRowsInOneTransaction(c, 'pv_allocations'");
     expect(pv).not.toMatch(/await sb\.from\('pv_allocations'\)\.delete\(\)\.eq\('pv_id', id\);/);
     expect(src("scm/routes/stock-transfers.ts")).toContain("replaceRowsInOneTransaction(c, 'stock_transfer_lines'");
+    // A header from before company ids (mig 0061): the lines take the active company, never null.
+    expect(src("scm/routes/stock-transfers.ts")).toContain("company_id: before.company_id ?? activeCompanyId(c) ?? null");
     expect(src("scm/routes/production-orders.ts")).toMatch(/runScmPgCommand\(c, async \(tx\) => \{\s*const \{ error: delErr \} = await tx\.from\('production_order_workers'\)/);
   });
 });

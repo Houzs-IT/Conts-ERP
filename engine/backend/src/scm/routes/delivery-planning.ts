@@ -63,6 +63,7 @@
 // Mounted at '/delivery-planning' in scm/index.ts.
 // ----------------------------------------------------------------------------
 
+import { pickStopPerKey } from '../shared/trip-stop-pick';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { HC_SUBSTATUS_VALUES, HC_MESSAGE_STATUS_VALUES, fieldsSchema, SO_FIELD_COLS, DO_FIELD_COLS, type DeliveryOrderExecRow, type DoExecOut } from './delivery-planning-fields';
@@ -680,14 +681,18 @@ export const deliveryPlanningBoardHandler = async (c: Context<{ Bindings: Env; V
     const docByDoId = new Map<string, string>();
     for (const [dn, arr] of doByDoc) for (const d of arr) docByDoId.set(d.id, dn);
 
-    type StopRow = { dp_no?: string | null; do_id?: string | null; trip_id?: string | null; tripId?: string | null; stop_no?: number | null; stopNo?: number | null; eta_offset_s?: number | null; etaOffsetS?: number | null };
+    type StopRow = { dp_no?: string | null; do_id?: string | null; trip_id?: string | null; tripId?: string | null; stop_no?: number | null; stopNo?: number | null; eta_offset_s?: number | null; etaOffsetS?: number | null; created_at?: string | null; createdAt?: string | null };
+    /* A DO can have more than one stop (a redelivery after a COMPLETED run keeps that run's stop): the one shown is
+       pickStop's (a trip still on, then the newest stop), never the last row read (review of #1768). */
+    const tripStatusById = new Map<string, unknown>();
+    const stopCreated = (s: StopRow) => (s.createdAt ?? s.created_at ?? null) as string | null;
+    const stopTrip = (s: StopRow) => (s.tripId ?? s.trip_id ?? null) as string | null;
     const take = (rows: StopRow[] | null | undefined) => {
-      for (const s of rows ?? []) {
+      const chosen = pickStopPerKey(rows ?? [], (s) => s.do_id ?? null, (s) => tripStatusById.get(String(stopTrip(s))), stopCreated);
+      for (const [doId, s] of chosen) {
         const no = s.dp_no;
         if (!no) continue;
-        const dn = (s.do_id && docByDoId.get(s.do_id)) || null;
-        // Last write wins = the most recent schedule, matching the crew = latest-DO
-        // convention this board already uses.
+        const dn = docByDoId.get(doId) ?? null;
         if (dn) dpNoByDoc.set(dn, no);
       }
     };
@@ -697,9 +702,8 @@ export const deliveryPlanningBoardHandler = async (c: Context<{ Bindings: Env; V
            filter that used to live in the query (`dp_no IS NOT NULL`) now lives
            in take(), same rows either way. */
         const { data: stopRows } = await chunkIn<StopRow>(doIds, (batch, from, to) => sb.from('trip_stops')
-          .select('dp_no, do_id, trip_id, stop_no, eta_offset_s').in('do_id', batch)
+          .select('dp_no, do_id, trip_id, stop_no, eta_offset_s, created_at').in('do_id', batch)
           .order('do_id').range(from, to));
-        take(stopRows.filter((s) => s.dp_no != null));
 
         /* Resolve the stops' trips (bounded .in) and keep only live ones —
            a CANCELLED trip is no arrangement (the reverse reconcile already
@@ -716,6 +720,7 @@ export const deliveryPlanningBoardHandler = async (c: Context<{ Bindings: Env; V
             id: string; trip_no?: string | null; tripNo?: string | null;
             trip_date?: string | null; tripDate?: string | null; status?: string | null;
           }>) {
+            tripStatusById.set(String(t.id), t.status);
             if (String(t.status ?? '').toUpperCase() === 'CANCELLED') continue;
             liveTripById.set(String(t.id), {
               id: String(t.id),
@@ -723,10 +728,11 @@ export const deliveryPlanningBoardHandler = async (c: Context<{ Bindings: Env; V
               trip_date: (t.tripDate ?? t.trip_date ?? null) as string | null,
             });
           }
-          for (const s of stopRows) {
-            const tripId = (s.tripId ?? s.trip_id) as string | null;
+          const chosen = pickStopPerKey(stopRows.filter((s) => liveTripById.has(String(stopTrip(s)))), (s) => s.do_id ?? null, (s) => tripStatusById.get(String(stopTrip(s))), stopCreated);
+          for (const [doId, s] of chosen) {
+            const tripId = stopTrip(s);
             const trip = tripId ? liveTripById.get(tripId) : undefined;
-            const dn = (s.do_id && docByDoId.get(s.do_id)) || null;
+            const dn = docByDoId.get(doId) ?? null;
             if (dn && trip) tripByDoc.set(dn, {
               ...trip,
               stop_no: (s.stopNo ?? s.stop_no ?? null) as number | null,
@@ -734,6 +740,7 @@ export const deliveryPlanningBoardHandler = async (c: Context<{ Bindings: Env; V
             });
           }
         }
+        take(stopRows.filter((s) => s.dp_no != null));
       }
     } catch { /* leave the maps empty — rows render dp_no / trip null */ }
   }
@@ -1187,12 +1194,12 @@ export const deliveryPlanningBoardHandler = async (c: Context<{ Bindings: Env; V
   try {
     const assrCaseIds = [...new Set(assrOrders.map((o) => o.assr_id).filter((x): x is number => x != null))];
     if (assrCaseIds.length) {
-      const { data: stops } = await chunkIn<{ assr_case_id: number; stop_type: string; trip_id: string }, number>(assrCaseIds, (batch, from, to) => sb.from('trip_stops')
-        .select('assr_case_id, stop_type, trip_id').in('assr_case_id', batch).order('assr_case_id').range(from, to));
+      const { data: stops } = await chunkIn<{ assr_case_id: number; stop_type: string; trip_id: string; created_at?: string | null }, number>(assrCaseIds, (batch, from, to) => sb.from('trip_stops')
+        .select('assr_case_id, stop_type, trip_id, created_at').in('assr_case_id', batch).order('assr_case_id').range(from, to));
       if (stops.length) {
         const tripIds = [...new Set(stops.map((s) => s.trip_id).filter(Boolean))];
         const { data: trips } = await chunkIn<{ id: string; driver_id: string | null; lorry_id: string | null }>(tripIds,
-          (batch, from, to) => sb.from('trips').select('id, driver_id, lorry_id').in('id', batch).order('id').range(from, to));
+          (batch, from, to) => sb.from('trips').select('id, driver_id, lorry_id, status').in('id', batch).order('id').range(from, to));
         const tripById = new Map(trips.map((t) => [String(t.id), t]));
         const driverIds = [...new Set(trips.map((t) => t.driver_id).filter((x): x is string => !!x))];
         const lorryIds = [...new Set(trips.map((t) => t.lorry_id).filter((x): x is string => !!x))];
@@ -1201,7 +1208,9 @@ export const deliveryPlanningBoardHandler = async (c: Context<{ Bindings: Env; V
         const driverName = new Map(((drvRaw ?? []) as Array<{ id: string; name: string | null }>).map((d) => [String(d.id), d.name]));
         const lorryPlate = new Map(((lryRaw ?? []) as Array<{ id: string; plate: string | null }>).map((l) => [String(l.id), l.plate]));
         const stopByKey = new Map<string, { driver: string | null; lorry: string | null }>();
-        for (const s of stops) {
+        // One leg can have more than one stop (a COMPLETED run's stop is kept): pickStop's, not the last row read.
+        const chosenLegStops = pickStopPerKey(stops, (s) => `${s.assr_case_id}#${s.stop_type}`, (s) => (tripById.get(String(s.trip_id)) as { status?: string | null } | undefined)?.status, (s) => s.created_at ?? null);
+        for (const s of chosenLegStops.values()) {
           const t = tripById.get(String(s.trip_id));
           stopByKey.set(`${s.assr_case_id}#${s.stop_type}`, {
             driver: t?.driver_id ? (driverName.get(String(t.driver_id)) ?? null) : null,

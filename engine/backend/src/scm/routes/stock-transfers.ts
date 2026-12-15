@@ -366,9 +366,10 @@ stockTransfers.patch('/:id', async (c) => {
     }
 
     /* One transaction (review of #1768): the transfer's lines are the new ones or still the old ones, never none. The
-       header read above already proved this transfer is this company's; the new lines carry its company. */
+       header read above already proved this transfer is this company's; the new lines carry its company, or the
+       active company for a header from before company ids (mig 0061), as companyScope stamped them before. */
     const replaced = await replaceRowsInOneTransaction(c, 'stock_transfer_lines', { stock_transfer_id: id },
-      newLineRows.map((l) => ({ ...l, stock_transfer_id: id, company_id: before.company_id })));
+      newLineRows.map((l) => ({ ...l, stock_transfer_id: id, company_id: before.company_id ?? activeCompanyId(c) ?? null })));
     if (!replaced.ok) return c.json({ error: 'lines_replace_failed', reason: replaced.reason }, 500);
 
     movementErrors = (await writeTransferMovements(

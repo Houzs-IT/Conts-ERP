@@ -17,6 +17,7 @@
 
    Every write is the caller's OWN job unless their delivery scope is 'all'
    (office). Times are server times; a repeat tap keeps the first one. */
+import { preferredTripOfStops } from '../lib/trip-stop-pick';
 import { Hono, type Context } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
@@ -116,11 +117,13 @@ async function loadJob(c: Ctx, sourceType: SourceType, sourceId: string, leg: st
   ).bind(Number(sourceId)).first<Record<string, unknown>>();
   if (!row) return { ok: false, status: 404, error: 'not_found', reason: 'This service case could not be found.' };
   // The case's leg rides the trip its stop was put on by Time Arrangement.
-  const { data: stops, error: sErr } = await sb.from('trip_stops').select('trip_id, stop_type').eq('assr_case_id', Number(sourceId));
+  const { data: stops, error: sErr } = await sb.from('trip_stops').select('trip_id, stop_type, created_at').eq('assr_case_id', Number(sourceId));
   if (sErr) return { ok: false, status: 500, error: 'load_failed', reason: sErr.message };
-  // Only THIS leg's stops: a helper on the pickup run must not be able to close the delivery-back leg.
-  const tripIds = [...new Set(((stops ?? []) as Array<{ trip_id: string | null; stop_type: string }>)
-    .filter((s) => ASSR_LEG_BY_STOP[s.stop_type] === leg).map((s) => s.trip_id).filter(Boolean))] as string[];
+  // Only THIS leg's stops: a helper on the pickup run must not be able to close the delivery-back leg. And only the
+  // leg's run now: a COMPLETED run's stop can still be there after a redelivery (review of #1768).
+  const legTrip = await preferredTripOfStops(sb, ((stops ?? []) as Array<{ trip_id: string | null; stop_type: string; created_at?: string | null }>)
+    .filter((s) => ASSR_LEG_BY_STOP[s.stop_type] === leg));
+  const tripIds = legTrip ? [legTrip] : [];
   if (scope.mode !== 'all') {
     if (!tripIds.length) return notYours;
     const { data: trips, error: tErr } = await sb.from('trips').select('driver_id, helper_1_id, helper_2_id').in('id', tripIds);
