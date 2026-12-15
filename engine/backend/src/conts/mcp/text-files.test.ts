@@ -247,9 +247,9 @@ describe("review of #1721", () => {
   });
 
   it("6: a root link after a written-out line break or tab (calendar text, JSON) is withheld", () => {
-    expect(withholdSigninLinks("DESCRIPTION:Scan here:\\n/d/ZZTESTtok")).toBe(`DESCRIPTION:Scan here:\\n${LINK_WITHHELD}`);
-    expect(withholdSigninLinks(JSON.stringify({ note: "Scan here:\n/d/ZZTESTtok\tand\t/c/ZZTESTcal" }))).toBe(`{"note":"Scan here:\\n${LINK_WITHHELD}\\tand\\t${LINK_WITHHELD}"}`);
-    const ics = `BEGIN:VCALENDAR\r\nDESCRIPTION:Scan here:\\n/d/ZZTESTtok\r\nEND:VCALENDAR\r\n`;
+    expect(withholdSigninLinks("DESCRIPTION:Scan here:\\n/d/ZZTESTtok01")).toBe(`DESCRIPTION:Scan here:\\n${LINK_WITHHELD}`);
+    expect(withholdSigninLinks(JSON.stringify({ note: "Scan here:\n/d/ZZTESTtok01\tand\t/c/ZZTESTcal01" }))).toBe(`{"note":"Scan here:\\n${LINK_WITHHELD}\\tand\\t${LINK_WITHHELD}"}`);
+    const ics = `BEGIN:VCALENDAR\r\nDESCRIPTION:Scan here:\\n/d/ZZTESTtok01\r\nEND:VCALENDAR\r\n`;
     expect(scrub(enc(ics), "text/calendar", "zztest.ics")).toContain(`Scan here:\\n${LINK_WITHHELD}\r\n`);
     // A word that merely ends in n, r or t still glues: "plan/d/1" is not a link.
     expect(withholdSigninLinks("plan/d/1 and part/c/2")).toBe("plan/d/1 and part/c/2");
@@ -261,15 +261,15 @@ describe("review of #1721, round 2", () => {
   const send = (bytes: Uint8Array, mimeType: string, fileName: string) => filePart({ bytes, mimeType, fileName, uriKind: "zztest", uriId: "1", part: 1, callFor: () => "" });
 
   it("1a: an upper-case \\N (also split across a calendar fold) starts a line", () => {
-    expect(withholdSigninLinks("Scan here:\\N/d/ZZTESTtok")).toBe(`Scan here:\\N${LINK_WITHHELD}`);
-    const ics = "BEGIN:VCALENDAR\r\nDESCRIPTION:Scan here:\\\r\n N/d/ZZTESTtok\r\nEND:VCALENDAR\r\n";
+    expect(withholdSigninLinks("Scan here:\\N/d/ZZTESTtok01")).toBe(`Scan here:\\N${LINK_WITHHELD}`);
+    const ics = "BEGIN:VCALENDAR\r\nDESCRIPTION:Scan here:\\\r\n N/d/ZZTESTtok01\r\nEND:VCALENDAR\r\n";
     expect(scrub(enc(ics), "text/calendar", "zztest.ics")).not.toContain("ZZTESTtok");
   });
 
   it("1b: \\uXXXX escapes are decoded before matching", () => {
     const u = (t: string): string => t.replace(/[/:]/g, (c) => `\\u00${c.charCodeAt(0).toString(16)}`);
     expect(withholdSigninLinks(`see ${u(LINK)} ok`)).toBe(`see ${LINK_WITHHELD} ok`);
-    expect(withholdSigninLinks('{"note":"Scan\\u000a/d/ZZTESTtok"}')).not.toContain("ZZTESTtok");
+    expect(withholdSigninLinks('{"note":"Scan\\u000a/d/ZZTESTtok01"}')).not.toContain("ZZTESTtok");
     expect(withholdSigninLinks("C:\\\\Users\\\\zztest\\\\notes.txt")).toBe("C:\\\\Users\\\\zztest\\\\notes.txt");
   });
 
@@ -278,7 +278,7 @@ describe("review of #1721, round 2", () => {
       LINK.replace(/\//g, "&#x2F;"),
       LINK.replace(/\//g, "&#47;"),
       LINK.replace(/\//g, "&sol;").replace(":", "&colon;"),
-      "/d&#47ZZTESTtok",
+      "/d&#47ZZTESTtok01",
     ]) {
       expect(withholdSigninLinks(`<p>${spelled}</p>`), spelled).not.toContain("ZZTEST");
     }
@@ -458,5 +458,73 @@ describe("review of #1721, round 3", () => {
     expect(withholdSigninLinks(font)).toBe(font);
     expect(withholdSigninLinks("Lot 3, Jalan /B/2, Unit /d/12A, Taman ZZTEST")).toBe("Lot 3, Jalan /B/2, Unit /d/12A, Taman ZZTEST");
     expect(withholdSigninLinks(`${SITE}/d/12A`)).toBe(LINK_WITHHELD);
+  });
+});
+
+describe("review of #1721, round 4", () => {
+  const head = "From: ZZTEST Sender <zztest@zztest.invalid>\r\nSubject: ZZTEST\r\nMIME-Version: 1.0\r\n";
+
+  it("M1: CSS escapes ended by a space are joined without one callback per escape", () => {
+    expect(withholdSigninLinks(`go ${SITE}\\2f invite\\2f ${TOKEN}`)).not.toContain(TOKEN);
+    expect(withholdSigninLinks(`go ${SITE}\\2f​ invite\\2f ${TOKEN}`)).not.toContain(TOKEN);
+    const many = "\\2f a".repeat(200_000);
+    expect(typeof withholdSigninLinks(many)).toBe("string");
+    expect(withholdSigninLinks("a \\2f b")).toBe("a \\2f b");
+  });
+
+  it("S1: an octal escape followed by a hex letter is read both ways", () => {
+    for (const s of [`${SITE}\\57reset\\57abcdef0123456789xyz`, `${SITE}\\057reset\\057abcdef0123456789xyz`, `${SITE}\\57invite\\57${TOKEN}`]) {
+      expect(withholdSigninLinks(`see ${s}`), s).toBe(`see ${LINK_WITHHELD}`);
+    }
+    expect(withholdSigninLinks("price \\57a and \\057abc")).toBe("price \\57a and \\057abc");
+  });
+
+  it("S2: more invisible characters and their references are taken out", () => {
+    const marks = ["﻿", "‎", "‏", "᠎", "⁡", "⁢", "⁣", "⁤", "͏", "&zwnj;", "&zwj;", "&ZeroWidthSpace;", "&NoBreak;", "&#8206;", "&#x200F;", "&#x2063;", "&#847;"];
+    for (const mark of marks) {
+      expect(withholdSigninLinks(`go ${SITE}/in${mark}vite/${TOKEN} now`), JSON.stringify(mark)).toBe(`go ${LINK_WITHHELD} now`);
+    }
+    expect(withholdSigninLinks("﻿plain text")).toBe("﻿plain text");
+    expect(withholdSigninLinks(`﻿go ${SITE}/in‎vite/${TOKEN}`)).toBe(`﻿go ${LINK_WITHHELD}`);
+  });
+
+  it("S3: a bare host or //host before a root link is a link without a scheme", () => {
+    for (const s of ["erp.zztest.invalid/d/0123456789", "//erp.zztest.invalid/d/0123456789", "zztest.com/b/ZZTEST0123456789abcdefghijklmnopqr", "erp.zztest.invalid:8443/c/ZZTEST0123456789abcdefghijklmnopqr"]) {
+      expect(withholdSigninLinks(`Scan ${s} today`), s).not.toContain("0123456789");
+    }
+    expect(withholdSigninLinks("v1.2/d/0123456789")).toBe("v1.2/d/0123456789");
+    for (const code of ["`${hhmm}:[0-5]\\\\d\\\\.\\\\d{${args.precision}}`", "/\\bsemver\\b/i.test(process.env.NODE_DEBUG)"]) {
+      expect(withholdSigninLinks(code), code).toBe(code);
+    }
+  });
+
+  it("N3: a path-only one-letter link needs a token of 10 or more characters", () => {
+    expect(withholdSigninLinks("Lot /c/ABCDEFGH, Taman ZZTEST")).toBe("Lot /c/ABCDEFGH, Taman ZZTEST");
+    expect(withholdSigninLinks("Scan /d/ZZTEST0123")).toBe(`Scan ${LINK_WITHHELD}`);
+  });
+
+  it("N2: mail after lines of spaces, in UTF-16, and with no blank line in 256 KB", () => {
+    const body = `${head}Content-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\n${btoa(`go ${LINK}`)}\r\n`;
+    expect(scrub(enc(` \t\r\n  \r\n${body}`), "application/octet-stream", "zztest.txt")).not.toContain("invite");
+    for (const big of [false, true]) {
+      const s = `﻿${body}`;
+      const wide = new Uint8Array(s.length * 2);
+      for (let i = 0; i < s.length; i++) {
+        wide[i * 2 + (big ? 1 : 0)] = s.charCodeAt(i) & 0xff;
+        wide[i * 2 + (big ? 0 : 1)] = s.charCodeAt(i) >> 8;
+      }
+      const out = withoutSigninLinks(wide, "message/rfc822", "zztest.eml");
+      if (typeof out === "string") throw new Error(out);
+      const text = new TextDecoder(big ? "utf-16be" : "utf-16le").decode(out);
+      expect(text.startsWith("From: ZZTEST"), String(big)).toBe(true);
+      expect(text).not.toContain(btoa(`go ${LINK}`));
+    }
+    const plain = `﻿${head}Subject: ZZTEST\r\n\r\nhello\r\n`;
+    const le = new Uint8Array(plain.length * 2);
+    for (let i = 0; i < plain.length; i++) le[i * 2] = plain.charCodeAt(i) & 0xff;
+    le[1] = 0xfe;
+    expect(withoutSigninLinks(le, "message/rfc822", "zztest.eml")).toBe(le);
+    const noBlank = `${head}X-ZZTEST: ${"a".repeat(300 * 1024)}\r\nContent-Type: text/plain\r\n${btoa(`go ${LINK}`)}\r\n`;
+    expect(withoutSigninLinks(enc(noBlank), "message/rfc822", "zztest.eml")).toBe("unreadable");
   });
 });

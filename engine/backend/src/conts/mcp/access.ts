@@ -128,12 +128,18 @@ export const SIGNIN_TOKEN_LINK = new RegExp(
  *  contractor's calendar; /b/<t> a brand's calendar) and the case tracker (/track/...). They sit at the site's root,
  *  so they are matched only at the start of a link (after the site address, or as a path of their own), never in the
  *  middle of one ("/api/x/d/1", "Lot 3/B/2" are not links). */
-export const ROOT_PUBLIC_LINK = new RegExp(String.raw`^(?:https?://[^/\s"'<>]+)?/+(?:(?:d|c|b)/+${TOK}|track/+${TOK})`, "i");
+export const ROOT_PUBLIC_LINK = new RegExp(String.raw`^(?:https?://[^/\s"'<>]+|//(?:[A-Za-z0-9-]{1,63}\.)+[A-Za-z]{2,24}(?::\d{1,5})?)?/+(?:(?:d|c|b)/+${TOK}|track/+${TOK})`, "i");
 
-/** A path-only one-letter link's token: real ones are 10 or more characters ("Unit /d/12A", "Jalan /B/2" are
+/** A bare site address ("erp.houzscentury.com", "x.com:8443") right before a root link: the link is the site's
+ *  (review of #1721). */
+const HOST_RELATIVE = /^\/\/(?:[A-Za-z0-9-]{1,63}\.)+[A-Za-z]{2,24}(?::\d{1,5})?\//;
+const BARE_HOST = /(?:^|[^A-Za-z0-9.-])(?:[A-Za-z0-9-]{1,63}\.)+[A-Za-z]{2,24}(?::\d{1,5})?$/;
+
+/** A path-only one-letter link's token: real ones are 10 or more characters (/d/ 10 Crockford characters, /c/ and /b/
+ *  32) ("Unit /d/12A", "Jalan /B/2" are
  *  addresses, review of #1721). After a site address any length counts. */
 const ROOT_PATH_TOKEN = /^\/+[dcb]\/+([^/?#\s]*)/i;
-const ROOT_PATH_TOKEN_MIN = 8;
+const ROOT_PATH_TOKEN_MIN = 10;
 
 /** The sign-in pages themselves (/accept-invite, /reset-password, /forgot-password, /magic-link, /verify-email): a
  *  link to one is withheld too. An engine route path (/api/...) of the same name is a route, not a link. */
@@ -162,9 +168,10 @@ function runWithheld(run: string, at: number, text: string): boolean {
   // A root link starts a link: after "http(s)://host", or a path not glued to a word before it. A JSON or calendar
   // escape for a line break or tab ("\n", "\N", "\r", "\t" written out) before it is a line start too (review of #1721).
   if (!ROOT_PUBLIC_LINK.test(run)) return false;
-  if (/^https?:/i.test(run)) return true;
+  if (/^https?:/i.test(run) || HOST_RELATIVE.test(run)) return true;
   const letter = ROOT_PATH_TOKEN.exec(run);
   if (letter && letter[1].length < ROOT_PATH_TOKEN_MIN) return false;
+  if (at > 0 && BARE_HOST.test(text.slice(Math.max(0, at - 260), at))) return true;
   // "+" glues too: base64 data ("...+/d/...") is not a link; a query's "+" (a space) is read by hidesLink.
   if (at === 0 || !/[A-Za-z0-9._~+-]/.test(text[at - 1])) return true;
   // \n \r \t \f \v \b written out (JSON, calendar text) end a line or word too.
@@ -220,7 +227,7 @@ const codePoint = (n: number): string => (n > 0 && n <= 0x10ffff ? String.fromCo
  *  octal \57), HTML character references (&#47; &#x2F; &#00000047; &sol; &colon; ..., the trailing ";" optional for
  *  numeric ones and &amp) and fullwidth ASCII (／ ：) decoded in one pass; anything else kept as it is. Returns the
  *  same string when there is nothing to decode. */
-function escapesDecoded(s: string): string {
+function escapesDecoded(s: string, octalFirst = false): string {
   if (!/[\\&\uff01-\uff5e]/.test(s)) return s;
   const parts: string[] = [];
   let last = 0;
@@ -243,7 +250,7 @@ function escapesDecoded(s: string): string {
       else if ((e === "u" || e === "U") && (m = /^\{([0-9a-f]{1,6})\}/i.exec(ahead))) i = put(i, 2 + m[0].length, codePoint(parseInt(m[1], 16)));
       else if ((e === "u" || e === "U") && /^[0-9a-f]{4}/i.test(ahead)) i = put(i, 6, codePoint(parseInt(ahead.slice(0, 4), 16)));
       else if ((e === "x" || e === "X") && /^[0-9a-f]{2}/i.test(ahead)) i = put(i, 4, codePoint(parseInt(ahead.slice(0, 2), 16)));
-      else if ((m = /^[0-7]{2,3}(?![0-9a-f])/i.exec(s.slice(i + 1, i + 6)))) i = put(i, 1 + m[0].length, codePoint(parseInt(m[0], 8)));
+      else if ((m = (octalFirst ? /^[0-7]{2,3}/ : /^[0-7]{2,3}(?![0-9a-f])/i).exec(s.slice(i + 1, i + 6)))) i = put(i, 1 + m[0].length, codePoint(parseInt(m[0], 8)));
       else if ((m = /^([0-9a-f]{1,6})[ \t]?/i.exec(s.slice(i + 1, i + 9)))) i = put(i, 1 + m[0].length, codePoint(parseInt(m[1], 16)));
     } else if (c === 38) {
       const ref = /^&(?:#(\d{1,10});?|#x([0-9a-f]{1,8});?|(amp)(?![a-z0-9]);?|([a-z]{1,10});)/i.exec(s.slice(i, i + 24));
@@ -267,7 +274,7 @@ export const DECODE_WORD_MAX = 8 * 1024;
  *  &# below 128, %XX below 0x80, \/, named references of link characters, a text data: URI. Escapes of other
  *  characters (Python's ensure_ascii Chinese \u6211, RTF \'e9, &#25105;) are text, not hiding (review of #1721). */
 const ENCODED =
-  /%[0-7][0-9a-f]|%u00[0-7][0-9a-f]|\\\/|\\u00[0-7][0-9a-f]|\\u\{0*[0-7]?[0-9a-f]\}|\\x[0-7][0-9a-f]|&#0*(?:[0-9]{1,2}|1[01][0-9]|12[0-7])(?![0-9])|&#x0*[0-7]?[0-9a-f](?![0-9a-f])|&(?:sol|colon|quest|equals|num|percnt|period|lowbar|commat|tilde);|\?[^?\s]*?\+(?:https?:|\/[dcb]\/)|data:(?:text|application|message)\/[^,\s]{0,60};base64,/i;
+  /%[0-7][0-9a-f]|%u00[0-7][0-9a-f]|\\\/|\\u00[0-7][0-9a-f]|\\u\{0*[0-7]?[0-9a-f]\}|\\x[0-7][0-9a-f]|\\[0-1]?[0-7]{2}|&#0*(?:[0-9]{1,2}|1[01][0-9]|12[0-7])(?![0-9])|&#x0*[0-7]?[0-9a-f](?![0-9a-f])|&(?:sol|colon|quest|equals|num|percnt|period|lowbar|commat|tilde);|\?[^?\s]*?\+(?:https?:|\/[dcb]\/)|data:(?:text|application|message)\/[^,\s]{0,60};base64,/i;
 
 /** What is still encoded after the rounds: percent, a backslash escape or an HTML character reference. */
 const STILL_ENCODED = /%[0-9a-f]{2}|%u[0-9a-f]{4}|\\u[0-9a-f]{4}|\\u\{|\\x[0-9a-f]{2}|&#x?[0-9a-f]|&(?:sol|colon|quest|equals|percnt|period|amp);/i;
@@ -301,16 +308,21 @@ function viewHoldsLink(t: string): boolean {
  *  real text is. Only for words up to DECODE_WORD_MAX; the caller decides longer ones. */
 function hidesLink(word: string): boolean {
   if (word.includes("\\") && holdsLink(word.split("\\").join("/"))) return true;
+  // "\57a" is octal "/" then "a", or CSS U+057A: both readings are judged (review of #1721).
+  return hidesIn(word, false) || (/\\[0-7]{2}/.test(word) && hidesIn(word, true));
+}
+
+function hidesIn(word: string, octalFirst: boolean): boolean {
   let cur = word;
   for (let i = 0; i < 3; i++) {
-    const unescaped = escapesDecoded(cur);
+    const unescaped = escapesDecoded(cur, octalFirst);
     if (unescaped !== cur && viewHoldsLink(unescaped)) return true;
     const next = percentDecoded(unescaped);
     if (next === cur) return viewHoldsLink(cur) || STILL_ENCODED.test(cur);
     if (next !== unescaped && viewHoldsLink(next)) return true;
     cur = next;
   }
-  const last = escapesDecoded(cur);
+  const last = escapesDecoded(cur, octalFirst);
   if (last !== cur && viewHoldsLink(last)) return true;
   // Still encoded after three rounds: encoded four times or more. Withheld (fail closed).
   return STILL_ENCODED.test(last);
@@ -348,21 +360,46 @@ function longHides(word: string): boolean {
  */
 export function withholdSigninLinks(s: string): string {
   // Invisible breaks inside a link ("re<wbr>set", "re&shy;set", U+200B, U+00AD...) are taken out before matching
-  // (review of #1721). Only when the text holds a link once they are out does it come back without them.
+  // (review of #1721). Only when the text holds a link once they are out does it come back without them. A leading
+  // byte-order mark stays.
   // A CSS escape ends at a space ("\2f invite"): written as six digits instead, the word holds together.
   if (INVISIBLE.test(s) || CSS_SPACED.test(s)) {
-    const joined = s.replace(INVISIBLE_ALL, "").replace(CSS_SPACED_ALL, (_: string, hex: string) => `\\${hex.padStart(6, "0")}`);
+    const mark = s.startsWith("\uFEFF") ? "\uFEFF" : "";
+    const joined = replacedAll(replacedAll(s.slice(mark.length), INVISIBLE_ALL, () => ""), CSS_SPACED_ALL, (m) => `\\${"000000".slice(m[1].length)}${m[1]}`);
     const scrubbed = scrubLinks(joined);
-    if (scrubbed !== joined) return scrubbed;
+    if (scrubbed !== joined) return mark + scrubbed;
   }
   return scrubLinks(s);
 }
 
-/** Characters and markup that split a word without showing: <wbr>, soft hyphen, zero-width space / joiners, word
- *  joiner, as characters or references. */
-const INVISIBLE_SRC = String.raw`<wbr\s*\/?>|&shy;|&#0*173;?|&#x0*ad;?|&#0*(?:820[3-5]|8288|65279);?|&#x0*(?:200[b-d]|2060|feff);?|[\u00ad\u200b-\u200d\u2060]`;
+/** s.replace(re, fn) in one exec / lastIndex pass with the pieces flattened every SLICES_PER_CHUNK: V8's own replace
+ *  keeps every match alive at once (2 MB of "\2f " is half a million escapes; review of #1721, round 4). */
+function replacedAll(s: string, re: RegExp, fn: (m: RegExpExecArray) => string): string {
+  re.lastIndex = 0;
+  const chunks: string[] = [];
+  let out: string[] = [];
+  let last = 0;
+  for (let m = re.exec(s); m; m = re.exec(s)) {
+    out.push(s.slice(last, m.index), fn(m));
+    last = m.index + m[0].length;
+    if (m[0].length === 0) re.lastIndex++;
+    if (out.length >= SLICES_PER_CHUNK) {
+      chunks.push(out.join(""));
+      out = [];
+    }
+  }
+  if (last === 0 && chunks.length === 0 && out.length === 0) return s;
+  out.push(s.slice(last));
+  chunks.push(out.join(""));
+  return chunks.join("");
+}
+
+/** Characters and markup that split a word without showing: <wbr>, soft hyphen, zero-width space / non-joiner /
+ *  joiner, LRM / RLM, word joiner and the invisible operators, Mongolian vowel separator, combining grapheme joiner,
+ *  a byte-order mark inside text, as characters or references. */
+const INVISIBLE_SRC = String.raw`<wbr\s*\/?>|&(?:shy|zwnj|zwj|ZeroWidthSpace|NoBreak|lrm|rlm);|&#0*(?:173|847|6158|820[3-7]|828[89]|829[0-2]|65279);?|&#x0*(?:ad|34f|180e|200[b-f]|206[0-4]|feff);?|[\u00ad\u034f\u180e\u200b-\u200f\u2060-\u2064\ufeff]`;
 const INVISIBLE = new RegExp(INVISIBLE_SRC, "i");
-const INVISIBLE_ALL = new RegExp(INVISIBLE_SRC, "gi");
+const INVISIBLE_ALL = new RegExp(`(?:${INVISIBLE_SRC})+`, "gi");
 const CSS_SPACED = /\\([0-9a-f]{1,6}) /i;
 const CSS_SPACED_ALL = /\\([0-9a-f]{1,6}) /gi;
 

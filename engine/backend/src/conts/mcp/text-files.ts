@@ -245,6 +245,8 @@ export function scrubFileBytes(bytes: Uint8Array, mimeType: string, fileName: st
   try {
     const head = latin1(bytes.subarray(0, 256));
     if (/^application\/mbox/i.test(mimeType) || /\.mbox$/i.test(fileName) || MBOX_START.test(head)) return mailbox(bytes, depth, budget);
+    const wide = utf16Mail(bytes, mimeType, fileName);
+    if (wide) return wide.mail(asMail(wide.utf8, depth, budget));
     if (MAIL_MIME.test(mimeType) || MAIL_NAME.test(fileName) || looksLikeMail(bytes)) return asMail(bytes, depth, budget);
     return scrubText(bytes, mimeType, fileName, charset, depth, budget);
   } catch (e) {
@@ -256,8 +258,10 @@ export function scrubFileBytes(bytes: Uint8Array, mimeType: string, fileName: st
 /** Mail: a UTF-8 mark and blank lines before the headers are kept as they are; the rest is read as one message. */
 function asMail(bytes: Uint8Array, depth: number, budget: Budget): Scrubbed {
   const raw = latin1(bytes);
-  const lead = /^(?:\xef\xbb\xbf)?[\r\n]*/.exec(raw)?.[0] ?? "";
+  const lead = MAIL_LEAD.exec(raw)?.[0] ?? "";
   const rest = lead ? raw.slice(lead.length) : raw;
+  // Headers with no blank line in the first MAIL_HEAD_MAX cannot be told from the body: withheld (review of #1721).
+  if (rest.length > MAIL_HEAD_MAX && !/\r?\n[ \t]*\r?\n|\r[ \t]*\r/.test(rest.slice(0, MAIL_HEAD_MAX))) return { kind: "withheld", why: "unreadable" };
   const out = lead + mailEntity(rest, depth, "text/plain", [], budget);
   if (out.length > raw.length * 2 + 65536) throw new TooManyParts();
   return { kind: "text", bytes: out === raw ? bytes : latin1Bytes(out) };
@@ -326,7 +330,7 @@ function mailbox(bytes: Uint8Array, depth: number, budget: Budget): Scrubbed {
 function looksLikeMail(b: Uint8Array): boolean {
   // A UTF-8 mark and blank lines may come first; the headers may run long (Office 365 sends 20 KB and more), so they
   // are read to the first blank line, up to MAIL_HEAD_MAX (review of #1721).
-  const head = latin1(b.subarray(0, MAIL_HEAD_MAX)).replace(/^(?:\xef\xbb\xbf)?[\r\n]*/, "");
+  const head = latin1(b.subarray(0, MAIL_HEAD_MAX)).replace(MAIL_LEAD, "");
   if (!/^[A-Za-z][A-Za-z0-9-]*[ \t]*:/.test(head)) return false;
   const end = /\r?\n\r?\n|\r\r/.exec(head);
   const block = end ? head.slice(0, end.index) : head;
@@ -335,6 +339,36 @@ function looksLikeMail(b: Uint8Array): boolean {
 
 /** How far mail headers are looked for. */
 const MAIL_HEAD_MAX = 256 * 1024;
+/** What may come before mail headers: a UTF-8 mark, then empty lines or lines of spaces and tabs (review of #1721). */
+const MAIL_LEAD = /^(?:\xef\xbb\xbf)?(?:[ \t]*(?:\r\n|\r|\n))*/;
+
+/** Mail written in UTF-16 (a byte-order mark first): read as UTF-8, and the result written back in UTF-16 with its
+ *  mark (review of #1721). Null when the bytes are not UTF-16 mail. */
+function utf16Mail(b: Uint8Array, mimeType: string, fileName: string): { utf8: Uint8Array; mail: (r: Scrubbed) => Scrubbed } | null {
+  const big = b[0] === 0xfe && b[1] === 0xff;
+  if (!big && !(b[0] === 0xff && b[1] === 0xfe)) return null;
+  if (b[2] === 0 && b[3] === 0) return null; // UTF-32 LE
+  const text = new TextDecoder(big ? "utf-16be" : "utf-16le", { fatal: false, ignoreBOM: true }).decode(b.subarray(2));
+  const utf8 = new TextEncoder().encode(text);
+  if (!MAIL_MIME.test(mimeType) && !MAIL_NAME.test(fileName) && !looksLikeMail(utf8)) return null;
+  return {
+    utf8,
+    mail: (r) => {
+      if (r.kind !== "text") return r;
+      if (r.bytes === utf8) return { kind: "text", bytes: b };
+      const out = new TextDecoder("utf-8").decode(r.bytes);
+      const wide = new Uint8Array(2 + out.length * 2);
+      wide[0] = big ? 0xfe : 0xff;
+      wide[1] = big ? 0xff : 0xfe;
+      for (let i = 0; i < out.length; i++) {
+        const c = out.charCodeAt(i);
+        wide[2 + i * 2 + (big ? 1 : 0)] = c & 0xff;
+        wide[2 + i * 2 + (big ? 0 : 1)] = c >> 8;
+      }
+      return { kind: "text", bytes: wide };
+    },
+  };
+}
 
 const B64: Int16Array = (() => {
   const t = new Int16Array(256).fill(-1);
