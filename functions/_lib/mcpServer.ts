@@ -499,7 +499,7 @@ async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unkno
           if (body.length > MAX_RESULT_CHARS) body = body.slice(0, MAX_RESULT_CHARS);
           result = text(JSON.stringify({
             id: `${f.kind}:${f.rowId}`, title: docTitle(f.kind, doc), text: body, url: originOf(request) + spec.page(f.rowId),
-            metadata: { kind: f.kind, source: r.target, credentialFieldsRemoved: r.removed },
+            metadata: { kind: f.kind, source: r.target, fieldsRemoved: r.removed },
           }));
         }
       }
