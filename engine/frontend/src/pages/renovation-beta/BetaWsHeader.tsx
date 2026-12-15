@@ -201,7 +201,7 @@ export function BetaWsStepper({ items, hold, layers, onPickVariant, skip }: {
           const dot = { position: "relative", boxSizing: "border-box", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center" } as const;
           return (
             <motion.li key={s.key} ref={now ? scrollIntoRow : undefined} aria-current={now ? "step" : undefined} onClick={layers ? () => setPicked(s.key) : undefined} initial={{ opacity: 0, scale: 0.7, y: 8 }} animate={{ opacity: 1, scale: 1, y: 0 }} transition={{ duration: 0.26, ease: ENTRANCE_EASE, delay: i * 0.03 }} style={{ flex: 1, position: "relative", display: "flex", flexDirection: "column", alignItems: "center", gap: 4, textAlign: "center", cursor: layers ? "pointer" : undefined }}>
-              {!last && <motion.div aria-hidden="true" initial={{ scaleX: 0 }} animate={{ scaleX: 1 }} transition={{ duration: 0.24, ease: ENTRANCE_EASE, delay: 0.08 + i * 0.03 }} style={{ position: "absolute", top: 13, left: "50%", width: "100%", height: 6, borderRadius: 6, transformOrigin: "left center", background: done ? LINE_DONE : BETA.stepTrack, boxShadow: done ? "0 0 10px rgba(47,107,255,.4)" : undefined }} />}
+              {!last && <motion.div aria-hidden="true" initial={{ scaleX: 0 }} animate={{ scaleX: 1 }} transition={{ duration: 0.24, ease: ENTRANCE_EASE, delay: 0.08 + i * 0.03 }} style={{ position: "absolute", top: 12, left: "calc(50% + 21px)", width: "calc(100% - 42px)", height: 6, borderRadius: 6, transformOrigin: "left center", background: done ? LINE_DONE : BETA.stepTrack, boxShadow: done ? "0 0 10px rgba(47,107,255,.4)" : undefined }} />}
               {done ? (
                 <div style={{ ...dot, zIndex: 1, width: 30, height: 30, background: DOT_DONE, boxShadow: "inset 0 2px 3px rgba(255,255,255,.6),inset 0 -3px 6px rgba(10,40,140,.3),0 6px 12px -4px rgba(47,107,255,.5)" }}><WsCheck /></div>
               ) : now ? (
@@ -271,7 +271,7 @@ function SecondLayer({ label, layer, onPickVariant, skip }: { label: string; lay
                 : { background: BETA.stepNext, border: `1.5px solid ${BETA.stepNextEdge}`, color: BETA.muted };
               return (
                 <li key={t.key} style={{ position: "relative", display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center" }}>
-                  {i > 0 && <span aria-hidden="true" style={{ position: "absolute", top: 10, right: "50%", width: "100%", height: 3, borderRadius: 2, background: steps[i - 1]!.state === "done" && t.state !== "off" ? SUB_TRACK : BETA.stepTrack }} />}
+                  {i > 0 && <span aria-hidden="true" style={{ position: "absolute", top: 10.5, right: "calc(50% + 16px)", width: "calc(100% - 32px)", height: 3, borderRadius: 2, background: steps[i - 1]!.state === "done" && t.state !== "off" ? SUB_TRACK : BETA.stepTrack }} />}
                   <button type="button" onClick={() => setFocus(t.key)} aria-label={`${t.label}: ${t.state === "done" ? "done" : now ? "current" : t.state === "off" ? "not on this project" : "not yet"}. ${t.sub}`}
                     style={{ position: "relative", zIndex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: 0, padding: 0, border: 0, background: "transparent", cursor: "pointer", font: "inherit" }}>
                     <span style={{ boxSizing: "border-box", width: size, height: size, marginTop: now ? 0 : 2, borderRadius: "50%", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 10.5, fontWeight: 700, transform: shown?.key === t.key ? "scale(1.12)" : undefined, ...dot }}>
@@ -344,7 +344,7 @@ export function BetaStageFilter({ stages, selected, onSelect, layer }: {
           : { background: BETA.stepNext, border: `1.5px solid ${BETA.stepNextEdge}`, boxShadow: BETA.stepNextShadow };
         return (
           <li key={t.key} style={{ position: "relative", display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center" }}>
-            {i > 0 && <span aria-hidden="true" style={{ position: "absolute", top: small ? 10 : 13, right: "50%", width: "100%", height: small ? 3 : 6, borderRadius: 6, background: BETA.stepTrack }} />}
+            {i > 0 && <span aria-hidden="true" style={{ position: "absolute", top: small ? 10.5 : 14, right: `calc(50% + ${size / 2 + 4}px)`, width: `calc(100% - ${size + 8}px)`, height: small ? 3 : 6, borderRadius: 6, background: BETA.stepTrack }} />}
             <button type="button" aria-pressed={on} onClick={() => onPick(on ? null : t.key)} aria-label={`${t.label}: ${t.count} ${t.count === 1 ? "project" : "projects"}`}
               style={{ position: "relative", zIndex: 1, display: "flex", flexDirection: "column", alignItems: "center", padding: 0, border: 0, background: "transparent", cursor: "pointer", font: "inherit" }}>
               <motion.span initial={false} animate={{ scale: dotScale }} transition={STAGE_DOT_SPRING} style={{ boxSizing: "border-box", width: size, height: size, borderRadius: "50%", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: (small ? 10.5 : 12) / dotScale, fontWeight: 700, color: on ? "transparent" : BETA.muted, ...dot }}>
@@ -362,7 +362,7 @@ export function BetaStageFilter({ stages, selected, onSelect, layer }: {
     <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: BETA.muted }}>
       <span style={{ flex: "none", minWidth: 48 }}>{label}</span>
       <select aria-label={`${label} filter`} value={pick ?? ""} onChange={(e) => onPick(e.target.value || null)}
-        style={{ flex: 1, minWidth: 0, minHeight: 44, padding: "0 12px", border: `1px solid ${BETA.glassEdge}`, borderRadius: 999, background: BETA.field, font: "inherit", fontSize: 14, color: BETA.ink }}>
+        style={{ flex: 1, minWidth: 0, minHeight: 44, padding: "0 12px", border: `1px solid ${BETA.border}`, borderRadius: 12, background: BETA.field, font: "inherit", fontSize: 14, color: BETA.ink }}>
         <option value="">{allLabel}</option>
         {list.map((t) => <option key={t.key} value={t.key}>{`${t.label} · ${t.count} ${t.count === 1 ? "project" : "projects"}`}</option>)}
       </select>
@@ -370,7 +370,7 @@ export function BetaStageFilter({ stages, selected, onSelect, layer }: {
   );
   return (
     <>
-    <div role="group" aria-label="Project stages" className="sm:hidden" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+    <div role="group" aria-label="Project stages" className="flex flex-col gap-2 sm:hidden">
       {picker("Stage", "All stages", stages, selected, onSelect)}
       {layer && picker(layer.label, `All ${layer.label.toLowerCase()} steps`, layer.steps, layer.selected, layer.onSelect)}
     </div>

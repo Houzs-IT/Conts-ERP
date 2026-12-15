@@ -3,6 +3,7 @@
    Conversion to the sales order lives in renovation-so.ts. */
 
 import { auditEntity, mintDocNo, refuse, todayKl, yymmOf, type RenoDb } from './renovation-db';
+import { UUID_RE } from './doc-ref';
 import {
   cloneSections, deleteStructure, insertInstalments, insertSections, readInstalments, readSections, readSectionsMany, totalsOf, type DocSectionOut,
 } from './renovation-doc-lines';
@@ -241,19 +242,20 @@ async function revisionId(db: RenoDb, quotationId: string, revNo: number): Promi
   return r.id;
 }
 
-export async function getQuotation(db: RenoDb, id: string, companyId: number, revNo?: number) {
+export async function getQuotation(db: RenoDb, idOrQuoteNo: string, companyId: number, revNo?: number) {
+  const matchColumn = UUID_RE.test(idOrQuoteNo) ? 'q.id' : 'q.quote_no';
   const [r] = await db.q(
     `select ${Q_COLS}, p.name as project_name from scm.reno_quotations q left join public.projects p on p.id = q.project_id
-      where q.id = $1 and q.company_id = $2`,
-    [id, companyId],
+      where ${matchColumn} = $1 and q.company_id = $2`,
+    [idOrQuoteNo, companyId],
   );
   if (!r) throw refuse(404, 'quotation_not_found', 'That quotation does not exist.');
   const head = headOf(r);
   const revisions = await db.q<{ rev_no: number; doc_no: string; frozen_at: string | null; created_at: string }>(
     `select rev_no, doc_no, frozen_at::text as frozen_at, created_at::text as created_at from scm.reno_quotation_revisions where quotation_id = $1 order by rev_no`,
-    [id],
+    [head.id],
   );
-  const revision = await readRevision(db, await revisionId(db, id, revNo ?? head.currentRev));
+  const revision = await readRevision(db, await revisionId(db, head.id, revNo ?? head.currentRev));
   return {
     quotation: head,
     revisions: revisions.map((x) => ({ revNo: Number(x.rev_no), docNo: x.doc_no, frozenAt: x.frozen_at, createdAt: x.created_at })),

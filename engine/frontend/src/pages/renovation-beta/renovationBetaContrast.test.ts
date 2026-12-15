@@ -8,6 +8,7 @@ type Skin = "vision" | "night";
 
 const TEXT_MIN_RATIO = 4.5;
 const UI_MIN_RATIO = 3;
+const SURFACE_MIN_RATIO = 1.2;
 
 function parseColour(colour: string): Rgba {
   const hex = /^#([0-9a-f]{6})$/i.exec(colour.trim());
@@ -88,6 +89,12 @@ describe("Dream Crafter palette contrast", () => {
       const baseLayer = (tokensOf(skin).get("stepNext") ?? "").split(/,(?![^(]*\))/).pop()?.trim() ?? "";
       expect(baseLayer, skin).toMatch(/^rgb\(\d+,\d+,\d+\)$/);
     }
+  });
+
+  it.each(["field", "stepTrack", "stepNext"])("night %s is a surface of its own, not the card's colour again", (token) => {
+    const card = CARD_UNDER_GLASS.night;
+    const fill = (tokensOf("night").get(token) ?? "").split(/,(?![^(]*\))/).pop()?.trim() ?? "";
+    expect(contrastRatio(composite(parseColour(fill), card), card)).toBeGreaterThanOrEqual(SURFACE_MIN_RATIO);
   });
 
   it("the night step edge stands out on its card at least as clearly as the light one does", () => {
