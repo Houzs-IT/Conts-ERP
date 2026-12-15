@@ -611,3 +611,21 @@ test('scrub limits (re-review 3): crafted nesting and long names stay linear', (
   assert.equal(isSecretKeyName('aB'.repeat(10_000) + 'Door_Pin'), true);
   assert.equal(isSecretKeyName('aB'.repeat(10_000) + 'SmartLockPasswords'), true);
 });
+
+test('scrub limits (re-review 4): names are looked for between values only, in linear time', () => {
+  const time = (f) => { const t0 = performance.now(); const r = f(); return [performance.now() - t0, r]; };
+  // An HTML email body (escaped quotes) in a JSON file over 1 MB.
+  const html = '<p class="x">Hello <a href="https://e.x/page">link</a></p>\n'.repeat(Math.ceil(1_000_000 / 60)).slice(0, 1_000_000);
+  const mail = JSON.stringify({ id: 1, subject: 'Re: hi', body: html, password: 'PW7', other: 'pad'.repeat(400_000) });
+  const [ms1, out1] = time(() => scrubText(mail));
+  assert.ok(ms1 < 1000, `html in json: ${ms1} ms`);
+  assert.ok(!out1.includes('PW7') && out1.includes('<a href=\\"https://e.x/page\\">'));
+  // Crafted: \"a\": over and over, inside a value and as bare text.
+  for (const s of [`{"pad":"${'p'.repeat(MAX_JSON_PARSE_CHARS + 50)}","v":"${'\\"a\\":'.repeat(160_000)}"}`, '\\"a\\":'.repeat(160_000)]) {
+    const [ms] = time(() => scrubText(s));
+    assert.ok(ms < 1000, `crafted ${s.length}: ${ms} ms`);
+  }
+  // A name over any fixed bound is still read and judged.
+  const long = `{"pad":"${'p'.repeat(MAX_JSON_PARSE_CHARS + 50)}","${'a'.repeat(300_000)}password":"PW8"}`;
+  assert.ok(!scrubText(long).includes('PW8'));
+});

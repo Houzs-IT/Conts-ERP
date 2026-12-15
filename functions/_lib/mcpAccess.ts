@@ -468,7 +468,35 @@ export function scrubText(t: string): string {
 }
 
 /** A JSON member's name in text, up to the start of its value. */
-const JSON_NAME = /"((?:[^"\\\r\n]|\\.)+)"\s*:\s*/g;
+/** The next member name at or after `from`: a quote that is not escaped, its string (no line break), then a colon.
+ *  Linear: a candidate that is not a name resumes at its closing quote, and an escaped quote (\") never starts one, so
+ *  no stretch of text is scanned more than twice (a regex with \\. tried at every \" inside an HTML value was
+ *  quadratic: 7 s for 320 KB). Returns [nameStart, nameEnd, valueStart] or null. */
+function nextJsonName(t: string, from: number): [number, number, number] | null {
+  let i = t.indexOf('"', from);
+  while (i >= 0) {
+    let bs = 0;
+    for (let k = i - 1; k >= from && t.charCodeAt(k) === 92; k--) bs++;
+    if (bs % 2 === 1) { i = t.indexOf('"', i + 1); continue; } // an escaped quote
+    let q = i + 1;
+    for (; q < t.length; q++) {
+      const c = t.charCodeAt(q);
+      if (c === 92) { q++; continue; }
+      if (c === 34 || c === 10 || c === 13) break;
+    }
+    if (q >= t.length) return null;
+    if (t.charCodeAt(q) !== 34) { i = t.indexOf('"', q); continue; } // a line break: not a name
+    let k = q + 1;
+    while (k < t.length && /\s/.test(t[k])) k++;
+    if (t.charCodeAt(k) === 58 && q > i + 1) {
+      k++;
+      while (k < t.length && /\s/.test(t[k])) k++;
+      return [i + 1, q, k];
+    }
+    i = q; // not a name: the closing quote may open the next candidate
+  }
+  return null;
+}
 /** A scalar value right after the colon (sticky). */
 const JSON_SCALAR = /"(?:[^"\\]|\\.)*"|-?\d[\d.eE+-]*|true|false|null/y;
 
@@ -518,11 +546,12 @@ export function scrubJsonText(t: string): string | null {
   const verdict = new Map<string, 0 | 1 | 2>();
   let accessFile = false;
   let codeEnd = -1; // the end of the open code/masked/pin value the scan is inside, if any
-  JSON_NAME.lastIndex = 0;
-  for (let m = JSON_NAME.exec(t); m; m = JSON_NAME.exec(t)) {
-    const name = jsonName(m[1]);
+  let from = 0;
+  for (let m = nextJsonName(t, 0); m; m = nextJsonName(t, from)) {
+    const name = jsonName(t.slice(m[0], m[1]));
     if (name === null) return null;
-    const at = m.index + m[0].length;
+    const at = m[2];
+    from = at; // by default the scan goes on from the value (inside an object or a list)
     let v = verdict.get(name);
     if (v === undefined) {
       v = isSecretKeyName(name) ? 1 : isSignInLinkKey(name) ? 2 : 0;
@@ -540,22 +569,24 @@ export function scrubJsonText(t: string): string | null {
       if (end < 0) { if (open) return null; continue; }
       if (ne + 3 > edits.length) edits = grow(edits);
       edits[ne++] = at; edits[ne++] = end; edits[ne++] = 1;
-      JSON_NAME.lastIndex = end; // nothing inside a withheld value is looked at again
+      from = end; // nothing inside a withheld value is looked at again
     } else if (v === 2 && end > at && c0 === 34) {
       if (ne + 3 > edits.length) edits = grow(edits);
       edits[ne++] = at; edits[ne++] = end; edits[ne++] = 2;
+      from = end;
     } else if (ACCESS_CODE_KEYS.has(name)) {
       // Inside an open code value already spanned: this one would be dropped in the merge, and measuring it again at
       // every level of nesting is quadratic.
-      if (at < codeEnd) continue;
+      if (at < codeEnd) { if (!open && end > at) from = end; continue; }
       if (open) end = bracketEnd(t, at);
       else if (c0 === 34 && end < 0) return null;
       if (end < 0) { if (open) return null; continue; }
+      if (!open) from = end;
       if (nc + 2 > codes.length) codes = grow(codes);
       codes[nc++] = at; codes[nc++] = end;
       if (open) codeEnd = end;
       // the scan goes on INSIDE an open value: whether it is withheld is known only at the end
-    }
+    } else if (!open && end > at) from = end; // past a scalar: no name is looked for inside a value
     if (ne / 3 > MAX_JSON_TEXT_EDITS) return null;
   }
   if (!accessFile) nc = 0;
