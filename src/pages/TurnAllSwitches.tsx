@@ -63,7 +63,8 @@ export function TurnAllSwitches({ a, busy, onWorking, reload }: { a: ActionsStat
         <Button size="sm" disabled={busy || working || allOff} disabledReason={allOff ? 'Every switch is already off' : 'Saving'} loading={working && !turningOn} onClick={() => ask(false)}>Turn all off</Button>
       </div>
       {notice && <p role="status" className="m-0 text-meta text-muted-ink text-right">{notice}</p>}
-      {error && error !== STALE && <p role="alert" className="m-0 text-meta text-danger text-right">{error}</p>}
+      {/* STALE shows in the reopened dialog; if the reload failed the dialog stays shut, so it shows here instead. */}
+      {error && !(error === STALE && open) && <p role="alert" className="m-0 text-meta text-danger text-right">{error}</p>}
       {open && (
         <Modal title={turningOn ? 'Turn all AI actions on?' : 'Turn all AI actions off?'} width={480} onClose={() => setOpen(false)}
           footer={<>
