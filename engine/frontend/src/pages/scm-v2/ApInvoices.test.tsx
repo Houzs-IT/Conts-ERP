@@ -61,8 +61,9 @@ vi.mock('../../vendor/scm/lib/ap-invoice-queries', () => ({
   fetchAllApInvoices: async (filters: { supplierId?: string }) => ROWS.filter((row) => !filters.supplierId || row.supplierId === filters.supplierId),
   useApInvoiceDetail: (id: string | null) => ({ data: id ? {
     invoice: { id: 'api-1', invoice_number: '2990-API-2609-001', supplier_id: 'sup-h', supplier_invoice_ref: 'HVH-0912', invoice_date: '2026-09-01', due_date: null, currency: 'MYR', total_sen: 420_000, paid_sen: 0, status: detailStatus, notes: 'Rent September', posted_at: null, posted_by: null },
-    lines: [{ id: 'l1', line_no: 1, description: 'Rent Sept', debit_account_code: '900-A001', amount_sen: 400_000, department: 'rental' }, { id: 'l2', line_no: 2, description: null, debit_account_code: '900-A002', amount_sen: 20_000, department: 'shared' }],
+    lines: [{ id: 'l1', line_no: 1, description: 'Rent Sept', debit_account_code: '900-A001', amount_sen: 400_000, department: 'rental', project_id: 7, project_name: 'Skyline Reno', unit_id: 'u-1', unit_label: 'SKYLINE A-30-07' }, { id: 'l2', line_no: 2, description: null, debit_account_code: '900-A002', amount_sen: 20_000, department: 'shared' }],
     supplier: { id: 'sup-h', code: '405-H001', name: 'HOUZS VENTURE HOLDING SDN BHD' },
+    projects: ['Skyline Reno'], units: ['SKYLINE A-30-07'],
   } : undefined, isLoading: false }),
   useCreateApInvoice: () => ({ mutateAsync: createAsync, isPending: false }),
   useUpdateApInvoice: () => ({ mutateAsync: updateAsync, isPending: false }),
@@ -141,6 +142,10 @@ describe('both kinds on one list', () => {
     const d = dialog();
     expect(within(d).getByText('Rent Sept')).toBeTruthy();
     expect(within(d).getByText('Rent September')).toBeTruthy();
+    /* What the bill is for (finance, 15 Dec 2026): the header names the project and unit, and each line its own. */
+    expect(within(d).getByText('Skyline Reno, SKYLINE A-30-07')).toBeTruthy();
+    expect(within(d).getByText('Skyline Reno')).toBeTruthy();
+    expect(within(d).getByText('SKYLINE A-30-07')).toBeTruthy();
     /* The list is still there behind it — nothing was pushed in above it. */
     expect(screen.getByText('2990-PI-2607-005')).toBeTruthy();
     fireEvent.click(within(d).getByText('Post'));
