@@ -316,7 +316,13 @@ Tests are in `engine/backend/src/conts/mcp/*.test.ts` (light suite).
   with one in a charset that does not spell ASCII as ASCII (UTF-7/16/32, UCS-2/4, EBCDIC) is withheld; a binary
   attachment is re-encoded from exactly the bytes checked. Calendars and contact cards are unfolded before they are
   checked, and their quoted-printable or base64 values (also vCard 2.1's bare `QUOTED-PRINTABLE`, `BASE64`, `B`
-  parameters) decoded. A root link after a written-out `\n`, `\r` or `\t` (calendar text, JSON) starts a line.
+  parameters, and a quoted `ENCODING="BASE64"`) decoded. A root link after a written-out `\n`/`\N`, `\r` or `\t`
+  (calendar text, JSON) starts a line; `\uXXXX`/`\xXX` escapes and HTML character references (`&#47;`, `&#x2F;`,
+  `&sol;`, `&colon;`...) are decoded before links are matched. Header names may have spaces before the colon and
+  folded values; lone-CR mail is read as CRLF. An mbox of one message is read as mail; one of several is refused.
+  Bytes that are not text under a type that says nothing are never rewritten: one that holds a link (also once its
+  NULs are taken out, as UTF-32 would show it) is refused (422), and over 2 MB the reply says the file is of no known
+  type, not that it is text.
 - **A text file over 2 MB is not sent** (`TEXT_SCRUB_MAX_BYTES`): it is too large to check for links within a Worker's
   memory, so the reply says so and to open it in Dream Crafter ERP. It is never sent unchecked. Each check is one pass
   over the bytes; `tests/mcpTextFiles.test.ts` runs every adversarial shape at 2 MB under a 48 MB heap and in linear

@@ -2,7 +2,7 @@
 // PRs #6513 and #6514; owner 13 Dec 2026, all Houzs-group systems): every file the connector hands out is in the reply itself, never a link, in parts of at most
 // 10 MB, under a safe name (letters, digits, - _ . only: the iPhone Claude app cannot download a name with "%20").
 import { PDFDocument } from "pdf-lib";
-import { isTextFile, scrubFileBytes, TEXT_SCRUB_MAX_BYTES } from "./text-files";
+import { isTextFile, isTextLike, readsAsText, scrubFileBytes, TEXT_SCRUB_MAX_BYTES, type WithheldWhy } from "./text-files";
 
 export { isTextLike, TEXT_SCRUB_MAX_BYTES } from "./text-files";
 
@@ -120,17 +120,27 @@ function itemFor(bytes: Uint8Array, mimeType: string, uri: string): FileItem {
 
 const outOfRange = (part: number, parts: number, name: string): FilePart => ({ ok: false, status: 400, message: `${name} has ${parts} part${parts === 1 ? "" : "s"}; part ${part} does not exist. Ask for part 1 to ${parts}.` });
 
+/** Why a file the scrub must see is not sent. */
+type NotSent = "too-large" | "too-large-unknown" | WithheldWhy;
+
 /** A text file has its sign-in-capable links withheld like every other reply (review of #1712), on the whole file
  *  before it is cut into parts, so a link never straddles two parts unseen. Text is found by type, name or content and
  *  read in its own encoding; mail comes back with its parts decoded (./text-files.ts). Other bytes are untouched.
- *  "too-large" when the file is text and over TEXT_SCRUB_MAX_BYTES, "unreadable" when it cannot be checked: either
- *  way it is not sent. */
-export function withoutSigninLinks(bytes: Uint8Array, mimeType: string, fileName: string): Uint8Array | "too-large" | "unreadable" {
+ *  Over TEXT_SCRUB_MAX_BYTES, or when it cannot be checked or rewritten, it is not sent (the reason is returned). */
+export function withoutSigninLinks(bytes: Uint8Array, mimeType: string, fileName: string): Uint8Array | NotSent {
   if (!isTextFile(bytes, mimeType, fileName)) return bytes;
-  if (bytes.byteLength > TEXT_SCRUB_MAX_BYTES) return "too-large";
+  if (bytes.byteLength > TEXT_SCRUB_MAX_BYTES) return isTextLike(mimeType, fileName) || readsAsText(bytes) ? "too-large" : "too-large-unknown";
   const r = scrubFileBytes(bytes, mimeType, fileName);
-  return r.kind === "text" ? r.bytes : r.kind === "binary" ? bytes : "unreadable";
+  return r.kind === "text" ? r.bytes : r.kind === "binary" ? bytes : r.why;
 }
+
+const NOT_SENT: Record<NotSent, { status: number; why: string }> = {
+  "too-large": { status: 413, why: "this text file is too large to check for links" },
+  "too-large-unknown": { status: 413, why: "a file of no known type this large cannot be checked for links" },
+  unreadable: { status: 422, why: "this text file could not be read to check it for links" },
+  mailbox: { status: 422, why: "this is a mailbox of several messages, which cannot be checked for links here" },
+  "binary-link": { status: 422, why: "this file is not text but holds a sign-in link, which cannot be taken out without damaging the file" },
+};
 
 /**
  * One reply's worth of a file: the whole file when it fits in PART_MAX_BYTES, else part `part` of N. A PDF is cut by
@@ -140,8 +150,8 @@ export async function filePart(input: FileInput): Promise<FilePart> {
   const scrubbed = withoutSigninLinks(input.bytes, input.mimeType, input.fileName);
   if (typeof scrubbed === "string") {
     const shown = safeFileName(input.fileName);
-    const why = scrubbed === "too-large" ? "this text file is too large to check for links" : "this text file could not be read to check it for links";
-    return { ok: false, status: scrubbed === "too-large" ? 413 : 422, message: `${shown} is ${mb(input.bytes.byteLength)} MB; ${why}, so it is not sent. Open it in Dream Crafter ERP.` };
+    const { status, why } = NOT_SENT[scrubbed];
+    return { ok: false, status, message: `${shown} is ${mb(input.bytes.byteLength)} MB; ${why}, so it is not sent. Open it in Dream Crafter ERP.` };
   }
   const f = { ...input, bytes: scrubbed };
   const name = safeFileName(f.fileName);

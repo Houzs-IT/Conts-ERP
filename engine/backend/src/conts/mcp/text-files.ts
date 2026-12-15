@@ -25,9 +25,9 @@ const MAX_MIME_DEPTH = 8;
 
 const TEXT_MIME =
   /^text\/|^message\/|^application\/(?:json|xml|xhtml\+xml|csv|x-csv|ld\+json|rtf|x-rtf|yaml|x-yaml|javascript|x-javascript|ecmascript|ics|mbox)(?:[;\s]|$)|^image\/svg\+xml/i;
-const TEXT_NAME = /\.(?:html?|xhtml|txt|text|csv|tsv|json|xml|md|markdown|svg|log|eml|mht|mhtml|ics|ifb|vcs|vcf|vcard|rtf|ya?ml|js|mjs|cjs|css)$/i;
+const TEXT_NAME = /\.(?:html?|xhtml|txt|text|csv|tsv|json|xml|md|markdown|svg|log|eml|mht|mhtml|mbox|ics|ifb|vcs|vcf|vcard|rtf|ya?ml|js|mjs|cjs|css)$/i;
 const MAIL_MIME = /^message\//i;
-const MAIL_NAME = /\.(?:eml|mht|mhtml)$/i;
+const MAIL_NAME = /\.(?:eml|mht|mhtml|mbox)$/i;
 const CARD_MIME = /^text\/(?:calendar|vcard|x-vcard|directory)|^application\/ics/i;
 const CARD_NAME = /\.(?:ics|ifb|vcs|vcf|vcard)$/i;
 
@@ -192,7 +192,16 @@ function hasNonNulRun(b: Uint8Array, n: number): boolean {
   return false;
 }
 
-export type Scrubbed = { kind: "binary" } | { kind: "text"; bytes: Uint8Array } | { kind: "withheld" };
+/** Why a file is not sent: it cannot be checked ("unreadable"), it is a mailbox of several messages ("mailbox"), or
+ *  its bytes are not text yet hold a link (rewriting them would corrupt the file: "binary-link"). */
+export type WithheldWhy = "unreadable" | "mailbox" | "binary-link";
+export type Scrubbed = { kind: "binary" } | { kind: "text"; bytes: Uint8Array } | { kind: "withheld"; why: WithheldWhy };
+
+/** Whether the first 8 KB reads as text (not only by its stated type). */
+export const readsAsText = (bytes: Uint8Array): boolean => sniffView(bytes) !== null;
+
+/** An mbox file: a "From " separator line, then mail headers. */
+const MBOX_START = /^From [^\r\n]*\r?\n[A-Za-z][A-Za-z0-9-]*[ \t]*:/;
 
 /** A stored type that says nothing about the bytes. */
 const UNKNOWN_MIME = /^(?:application\/(?:octet-stream|x-binary|binary|unknown|x-unknown|download|force-download|x-download)|binary\/octet-stream)?\s*(?:;|$)/i;
@@ -223,7 +232,9 @@ export function isTextFile(bytes: Uint8Array, mimeType: string, fileName: string
  */
 export function scrubFileBytes(bytes: Uint8Array, mimeType: string, fileName: string, charset = "", depth = 0): Scrubbed {
   if (!isTextFile(bytes, mimeType, fileName)) return { kind: "binary" };
-  if (depth > MAX_MIME_DEPTH) return { kind: "withheld" };
+  if (depth > MAX_MIME_DEPTH) return { kind: "withheld", why: "unreadable" };
+  const head = latin1(bytes.subarray(0, 256));
+  if (/^application\/mbox/i.test(mimeType) || /\.mbox$/i.test(fileName) || MBOX_START.test(head)) return mailbox(bytes, depth);
   if (MAIL_MIME.test(mimeType) || MAIL_NAME.test(fileName) || looksLikeMail(bytes)) {
     const raw = latin1(bytes);
     const out = mailEntity(raw, depth, "text/plain");
@@ -231,22 +242,42 @@ export function scrubFileBytes(bytes: Uint8Array, mimeType: string, fileName: st
   }
   const sniffed = sniffView(bytes);
   const asked = sniffed === "utf16le" || sniffed === "utf16be" ? null : charsetView(charset, bytes);
-  if (asked === "withhold") return { kind: "withheld" };
+  if (asked === "withhold") return { kind: "withheld", why: "unreadable" };
   let view: View = asked ?? sniffed ?? "latin1";
   if (view === "utf8" && !strictUtf8(bytes, false)) view = "latin1";
   const text = decodeView(bytes, view);
-  const isCard = CARD_MIME.test(mimeType) || CARD_NAME.test(fileName) || /^﻿?BEGIN:(?:VCALENDAR|VCARD)/i.test(text.slice(0, 64));
+  const isCard = CARD_MIME.test(mimeType) || CARD_NAME.test(fileName) || /^\uFEFF?BEGIN:(?:VCALENDAR|VCARD)/i.test(text.slice(0, 64));
   const cleaned = isCard ? cardText(text, depth) : withholdSigninLinks(text);
+  // Bytes that are not text (no view found) under a type that does not say text: rewriting them would corrupt the
+  // file, so one that holds a link is not sent at all (review of #1721).
+  if (cleaned !== text && sniffed === null && !isTextLike(mimeType, fileName)) return { kind: "withheld", why: "binary-link" };
+  // NULs and no view: text in a wider encoding (UTF-32, UTF-16 without a mark in a script other than Latin) shows its
+  // links once the NULs are taken out. One that does is not sent: it cannot be rewritten in place.
+  if (sniffed === null && view === "latin1" && text.includes("\0")) {
+    const squeezed = text.split("\0").join("");
+    if (withholdSigninLinks(squeezed) !== squeezed) return { kind: "withheld", why: isTextLike(mimeType, fileName) ? "unreadable" : "binary-link" };
+  }
   const out = cleaned === text ? bytes : encodeView(cleaned, view, bytes);
   // UTF-16 text whose bytes, read one per character, still spell a link (ASCII called UTF-16, links between the
-  // characters): it cannot be both, so it is withheld rather than sent.
-  // Every link form needs three bytes in a row that are not NUL, which UTF-16 Latin text never has: only then is the
-  // one-byte view built (it costs a copy of the file).
+  // characters): it cannot be both, so it is withheld rather than sent. Every link form needs three bytes in a row
+  // that are not NUL, which UTF-16 Latin text never has: only then is the one-byte view built (a copy of the file).
   if (view !== "utf8" && view !== "latin1" && hasNonNulRun(out, 3)) {
     const asBytes = latin1(out);
-    if (withholdSigninLinks(asBytes) !== asBytes) return { kind: "withheld" };
+    if (withholdSigninLinks(asBytes) !== asBytes) return { kind: "withheld", why: "unreadable" };
   }
   return { kind: "text", bytes: out };
+}
+
+/** An mbox: one message (its "From " line kept) is read as mail; several are refused, since a body line starting
+ *  "From " cannot be told from the next message (review of #1721). */
+function mailbox(bytes: Uint8Array, depth: number): Scrubbed {
+  const raw = latin1(bytes);
+  const nl = raw.indexOf("\n");
+  if (nl < 0 || /\nFrom /.test(raw.slice(nl))) return { kind: "withheld", why: "mailbox" };
+  const first = raw.slice(0, nl + 1);
+  const rest = raw.slice(nl + 1);
+  const out = withholdSigninLinks(first) + mailEntity(rest, depth, "text/plain");
+  return { kind: "text", bytes: out === raw ? bytes : latin1Bytes(out) };
 }
 
 // ── Mail (RFC 2045/2046/2047) ────────────────────────────────────────────────────────────────────────────────────
@@ -359,7 +390,8 @@ type Header = { raw: string; params: (name: string) => string; type: string; cte
 
 function parseHeader(raw: string, defaultType: string): Header {
   const unfolded = raw.replace(/\r?\n[ \t]+/g, " ");
-  const field = (name: string): string => new RegExp(`^${name}:[ \\t]*(.*)$`, "im").exec(unfolded)?.[1] ?? "";
+  // "Name :" (spaces before the colon, RFC 5322 obsolete syntax) is read as readers read it.
+  const field = (name: string): string => new RegExp(`^${name}[ \\t]*:[ \\t]*(.*)$`, "im").exec(unfolded)?.[1] ?? "";
   const ctype = field("content-type");
   const disposition = field("content-disposition");
   const param = (value: string, name: string): string => {
@@ -369,7 +401,7 @@ function parseHeader(raw: string, defaultType: string): Header {
   };
   // Two Content-Type or Content-Transfer-Encoding fields: a reader may take either, so the entity is withheld.
   const count = (re: RegExp): number => (unfolded.match(re) ?? []).length;
-  const twice = count(/^content-type:/gim) > 1 || count(/^content-transfer-encoding:/gim) > 1;
+  const twice = count(/^content-type[ \t]*:/gim) > 1 || count(/^content-transfer-encoding[ \t]*:/gim) > 1;
   return {
     raw,
     twice,
@@ -429,7 +461,7 @@ function scrubHeaderField(field: string): string {
 
 /** Replace (or add) one header field in a raw header block. */
 function setField(raw: string, name: string, value: string, eol: string): string {
-  const kept = raw.replace(new RegExp(`^${name}:[^\\n]*(?:\\n|$)(?:[ \\t][^\\n]*(?:\\n|$))*`, "gim"), "");
+  const kept = raw.replace(new RegExp(`^${name}[ \\t]*:[^\\n]*(?:\\n|$)(?:[ \\t][^\\n]*(?:\\n|$))*`, "gim"), "");
   const body = kept && !kept.endsWith("\n") ? kept + eol : kept;
   return `${body}${name}: ${value}`;
 }
@@ -437,7 +469,9 @@ function setField(raw: string, name: string, value: string, eol: string): string
 const WITHHELD_PART = "(This part of the message was withheld: it could not be decoded to check it for sign-in links.)";
 
 /** One MIME entity (a whole message, or one part of one) as a latin1 string, scrubbed; parts come back decoded. */
-function mailEntity(s: string, depth: number, defaultType: string, bounds: readonly string[] = []): string {
+function mailEntity(raw: string, depth: number, defaultType: string, bounds: readonly string[] = []): string {
+  // Line breaks of a lone CR (old Mac mail) are read as CRLF, so a header never runs into the body.
+  const s = !raw.includes("\n") && raw.includes("\r") ? raw.replace(/\r/g, "\r\n") : raw;
   const eol = s.includes("\r\n") ? "\r\n" : "\n";
   const sep = /\r?\n\r?\n/.exec(s);
   let rawHeader: string;
@@ -531,7 +565,7 @@ function multipartBody(body: string, boundary: string, depth: number, childType:
 
 /** A property encoded in quoted-printable or base64: "ENCODING=QUOTED-PRINTABLE", "ENCODING=B", or vCard 2.1's bare
  *  "QUOTED-PRINTABLE", "BASE64" or "B" parameter (review of #1721). */
-const CARD_ENCODED = /;\s*(?:ENCODING=)?(?:QUOTED-PRINTABLE|BASE64|B)\s*[;:]/i;
+const CARD_ENCODED = /;\s*(?:ENCODING=)?"?(?:QUOTED-PRINTABLE|BASE64|B)"?\s*[;:]/i;
 
 /** Folded lines unfolded (a line break and one space or tab), then each value that is quoted-printable or base64
  *  decoded to be checked: one that hides a link becomes LINK_WITHHELD. The card comes back unfolded. */
@@ -546,8 +580,8 @@ function cardText(text: string, depth: number): string {
     let line = unfolded.slice(at, end);
     const colon = line.indexOf(":");
     const head = colon > 0 ? line.slice(0, colon) : "";
-    const qp = /;\s*(?:ENCODING=)?QUOTED-PRINTABLE\s*(?:;|$)/i.test(head);
-    const b64 = /;\s*(?:ENCODING=)?(?:B|BASE64)\s*(?:;|$)/i.test(head);
+    const qp = /;\s*(?:ENCODING=)?"?QUOTED-PRINTABLE"?\s*(?:;|$)/i.test(head);
+    const b64 = /;\s*(?:ENCODING=)?"?(?:B|BASE64)"?\s*(?:;|$)/i.test(head);
     if (qp) {
       // vCard 2.1: a quoted-printable value runs on while its line ends with "=".
       const softBreak = (e: number): boolean => unfolded.charCodeAt(e - 2) === 61 || (unfolded.charCodeAt(e - 2) === 13 && unfolded.charCodeAt(e - 3) === 61);

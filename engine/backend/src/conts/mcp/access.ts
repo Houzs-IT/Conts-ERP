@@ -155,10 +155,10 @@ function runWithheld(run: string, at: number, text: string): boolean {
   if (SIGNIN_TOKEN_LINK.test(run)) return true;
   if (SIGNIN_PAGE.test(run) && !run.startsWith("/api/")) return true;
   // A root link starts a link: after "http(s)://host", or a path not glued to a word before it. A JSON or calendar
-  // escape for a line break or tab ("\n", "\r", "\t" written out) before it is a line start too (review of #1721).
+  // escape for a line break or tab ("\n", "\N", "\r", "\t" written out) before it is a line start too (review of #1721).
   if (!ROOT_PUBLIC_LINK.test(run)) return false;
   if (run.startsWith("http") || at === 0 || !/[A-Za-z0-9._~-]/.test(text[at - 1])) return true;
-  return at >= 2 && /[nrt]/.test(text[at - 1]) && text[at - 2] === "\\";
+  return at >= 2 && /[nrt]/i.test(text[at - 1]) && text[at - 2] === "\\";
 }
 
 /** Whether this text, as it stands, holds a sign-in-capable link. */
@@ -192,24 +192,75 @@ function percentDecoded(s: string): string {
   return parts.join("");
 }
 
+/** Named HTML entities a link can be spelled with (the rest of a link is letters and digits). */
+const NAMED_ENTITY: Record<string, string> = {
+  sol: "/", colon: ":", quest: "?", equals: "=", num: "#", percnt: "%", period: ".", amp: "&", semi: ";", lowbar: "_",
+  hyphen: "-", dash: "-", plus: "+", commat: "@", tilde: "~", excl: "!", newline: "\n", tab: "\t", nbsp: " ", quot: '"', apos: "'", lt: "<", gt: ">",
+};
+
+const codePoint = (n: number): string => (n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : "");
+
+/** Backslash escapes (JSON and JavaScript \/ \uXXXX \xXX \n \r \t \\, calendar \N) and HTML character references
+ *  (&#47; &#x2F; &sol; &colon; ..., the trailing ";" optional for numeric ones and &amp) decoded in one pass; anything
+ *  else kept as it is. Returns the same string when there is nothing to decode. */
+function escapesDecoded(s: string): string {
+  if (!s.includes("\\") && !s.includes("&")) return s;
+  const parts: string[] = [];
+  let last = 0;
+  const put = (i: number, len: number, value: string): number => {
+    parts.push(s.slice(last, i), value);
+    last = i + len;
+    return last - 1;
+  };
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c === 92 && i + 1 < s.length) {
+      const e = s[i + 1];
+      if (e === "/" || e === "\\") i = put(i, 2, e);
+      else if (e === "n" || e === "N") i = put(i, 2, "\n");
+      else if (e === "r" || e === "R") i = put(i, 2, "\r");
+      else if (e === "t" || e === "T") i = put(i, 2, "\t");
+      else if ((e === "u" || e === "U") && /^[0-9a-f]{4}$/i.test(s.slice(i + 2, i + 6))) i = put(i, 6, codePoint(parseInt(s.slice(i + 2, i + 6), 16)));
+      else if ((e === "x" || e === "X") && /^[0-9a-f]{2}$/i.test(s.slice(i + 2, i + 4))) i = put(i, 4, codePoint(parseInt(s.slice(i + 2, i + 4), 16)));
+    } else if (c === 38) {
+      const ref = /^&(?:#(\d{1,7});?|#x([0-9a-f]{1,6});?|(amp)(?![a-z0-9]);?|([a-z]{1,10});)/i.exec(s.slice(i, i + 16));
+      if (!ref) continue;
+      const named: string | undefined = ref[4] ? NAMED_ENTITY[ref[4].toLowerCase()] : undefined;
+      const value = ref[1] ? codePoint(parseInt(ref[1], 10)) : ref[2] ? codePoint(parseInt(ref[2], 16)) : ref[3] ? "&" : named;
+      if (value !== undefined) i = put(i, ref[0].length, value);
+    }
+  }
+  if (last === 0) return s;
+  parts.push(s.slice(last));
+  return parts.join("");
+}
+
 /** The longest word that is decoded to look for a hidden link. A longer word that is escaped or encoded at all is
  *  withheld whole (fail closed): decoding it three times would cost more memory than a Worker has. */
 export const DECODE_WORD_MAX = 8 * 1024;
-const ENCODED = /%[0-9a-f]{2}|\\\/|\+(?:https?:|\/[dcb]\/)/i;
+const ENCODED = /%[0-9a-f]{2}|\\[\/ux]|\+(?:https?:|\/[dcb]\/)|&(?:#|[a-z]{2,10};)/i;
 
-/** Whether a word hides a sign-in-capable link behind JSON-escaped slashes (https:\/\/...) or up to three rounds of
- *  percent-encoding, or is encoded four times or more. Only for words up to DECODE_WORD_MAX; the caller decides longer ones. */
+/** What is still encoded after the rounds: percent, a backslash escape or an HTML character reference. */
+const STILL_ENCODED = /%[0-9a-f]{2}|\\u[0-9a-f]{4}|\\x[0-9a-f]{2}|&#x?[0-9a-f]|&(?:sol|colon|quest|equals|percnt|period|amp);/i;
+
+/** Whether a word hides a sign-in-capable link behind backslash escapes (https:\/\/..., \u002F, \n), HTML character
+ *  references (&#47; &sol;) or up to three rounds of percent-encoding (each round also undoes the escapes), or is
+ *  still encoded after them, which no real text is. Only for words up to DECODE_WORD_MAX; the caller decides longer
+ *  ones. */
 function hidesLink(word: string): boolean {
-  let cur = word.includes("\\/") ? word.split("\\/").join("/") : word;
-  if (cur !== word && holdsLink(cur)) return true;
+  let cur = word;
   for (let i = 0; i < 3; i++) {
-    const next = percentDecoded(cur);
+    const unescaped = escapesDecoded(cur);
+    if (unescaped !== cur && holdsLink(unescaped)) return true;
+    const next = percentDecoded(unescaped);
     if (next === cur) return false;
-    cur = next.includes("\\/") ? next.split("\\/").join("/") : next;
-    if (holdsLink(cur)) return true;
+    if (next !== unescaped && holdsLink(next)) return true;
+    cur = next;
   }
-  // Still percent-encoded after three rounds: encoded four times or more, which no real text is. Withheld (fail closed).
-  return /%[0-9a-f]{2}/i.test(cur);
+  const last = escapesDecoded(cur);
+  if (last !== cur && holdsLink(last)) return true;
+  // Still encoded after three rounds: encoded four times or more. Withheld (fail closed).
+  return STILL_ENCODED.test(last);
 }
 
 /** What replaces a word withheld whole: keep a trailing backslash that escapes the quote after it, so JSON stays JSON. */
@@ -232,7 +283,7 @@ const SLICES_PER_CHUNK = 4096;
  * slices are collected and joined once, and the same string comes back when nothing changed (link scrub memory fix).
  */
 export function withholdSigninLinks(s: string): string {
-  if (!/[/?&%]/.test(s)) return s;
+  if (!/[/?&%\\]/.test(s)) return s;
   // Changed slices, flattened every SLICES_PER_CHUNK so text dense with links never holds a million small slices.
   const chunks: string[] = [];
   let out: string[] = [];
@@ -250,16 +301,31 @@ export function withholdSigninLinks(s: string): string {
     const word = w[0];
     const start = w.index;
     // "+" is a space in a query: "?text=Hi+https://site/d/<t>" hides a root link behind it.
-    const escaped = word.includes("%") || word.includes("\\/") || word.includes("+");
-    if (escaped && (word.length > DECODE_WORD_MAX ? ENCODED.test(word) : hidesLink(word))) {
-      keep(start, withheldWord(word), start + word.length);
+    const escaped = word.includes("%") || word.includes("\\") || word.includes("+") || word.includes("&");
+    if (!escaped) {
+      if (!mayBeLink(word)) continue;
+      const runs = new RegExp(LINK_RUN.source, "gi");
+      for (let m = runs.exec(word); m; m = runs.exec(word)) {
+        if (runWithheld(m[0], m.index, word)) keep(start + m.index, LINK_WITHHELD, start + m.index + m[0].length);
+      }
       continue;
     }
-    if (!mayBeLink(word)) continue;
-    const runs = new RegExp(LINK_RUN.source, "gi");
-    for (let m = runs.exec(word); m; m = runs.exec(word)) {
-      if (runWithheld(m[0], m.index, word)) keep(start + m.index, LINK_WITHHELD, start + m.index + m[0].length);
+    // An escaped word: its plain links are withheld alone; if what is left still hides one once decoded, the whole
+    // word goes.
+    let plain = word;
+    if (mayBeLink(word)) {
+      const pieces: string[] = [];
+      let from = 0;
+      const runs = new RegExp(LINK_RUN.source, "gi");
+      for (let m = runs.exec(word); m; m = runs.exec(word)) {
+        if (!runWithheld(m[0], m.index, word)) continue;
+        pieces.push(word.slice(from, m.index), LINK_WITHHELD);
+        from = m.index + m[0].length;
+      }
+      if (from > 0) plain = pieces.join("") + word.slice(from);
     }
+    if (word.length > DECODE_WORD_MAX ? ENCODED.test(plain) : hidesLink(plain)) keep(start, withheldWord(word), start + word.length);
+    else if (plain !== word) keep(start, plain, start + word.length);
   }
   if (kept === 0) return s;
   out.push(s.slice(kept));

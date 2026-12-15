@@ -75,10 +75,12 @@ describe("text found by content", () => {
     expect(scrub(latin1Bytes(`\x1f\x8b ${LINK}`), "application/octet-stream", "zztest.txt")).toBe(`\x1f\x8b ${LINK_WITHHELD}`);
   });
 
-  it("a type that says nothing, with no real signature, is read one byte per character even with NULs (review of #1721)", () => {
+  it("a type that says nothing, with no real signature, is checked even with NULs; one with a link is refused, not rewritten", async () => {
     const bytes = new Uint8Array([0, ...enc(` ${LINK} `), 0, 7]);
-    expect(scrub(bytes, "application/octet-stream", "zztest.bin")).toBe(`\0 ${LINK_WITHHELD} \0\x07`);
-    expect(scrub(bytes, "", "zztest")).toBe(`\0 ${LINK_WITHHELD} \0\x07`);
+    expect(withoutSigninLinks(bytes, "application/octet-stream", "zztest.bin")).toBe("binary-link");
+    expect(withoutSigninLinks(bytes, "", "zztest")).toBe("binary-link");
+    const clean = new Uint8Array([0, ...enc(" ZZTEST notes "), 0, 7]);
+    expect(withoutSigninLinks(clean, "application/octet-stream", "zztest.bin")).toBe(clean);
     // An ASCII signature (GIF8...) counts only with bytes that are not text after it.
     expect(scrub(enc(`GIF89a ${LINK}`), "application/octet-stream", "zztest.dat")).toBe(`GIF89a ${LINK_WITHHELD}`);
   });
@@ -251,5 +253,88 @@ describe("review of #1721", () => {
     expect(scrub(enc(ics), "text/calendar", "zztest.ics")).toContain(`Scan here:\\n${LINK_WITHHELD}\r\n`);
     // A word that merely ends in n, r or t still glues: "plan/d/1" is not a link.
     expect(withholdSigninLinks("plan/d/1 and part/c/2")).toBe("plan/d/1 and part/c/2");
+  });
+});
+
+describe("review of #1721, round 2", () => {
+  const head = "From: zztest@zztest.invalid\r\nMIME-Version: 1.0\r\n";
+  const send = (bytes: Uint8Array, mimeType: string, fileName: string) => filePart({ bytes, mimeType, fileName, uriKind: "zztest", uriId: "1", part: 1, callFor: () => "" });
+
+  it("1a: an upper-case \\N (also split across a calendar fold) starts a line", () => {
+    expect(withholdSigninLinks("Scan here:\\N/d/ZZTESTtok")).toBe(`Scan here:\\N${LINK_WITHHELD}`);
+    const ics = "BEGIN:VCALENDAR\r\nDESCRIPTION:Scan here:\\\r\n N/d/ZZTESTtok\r\nEND:VCALENDAR\r\n";
+    expect(scrub(enc(ics), "text/calendar", "zztest.ics")).not.toContain("ZZTESTtok");
+  });
+
+  it("1b: \\uXXXX escapes are decoded before matching", () => {
+    const u = (t: string): string => t.replace(/[/:]/g, (c) => `\\u00${c.charCodeAt(0).toString(16)}`);
+    expect(withholdSigninLinks(`see ${u(LINK)} ok`)).toBe(`see ${LINK_WITHHELD} ok`);
+    expect(withholdSigninLinks('{"note":"Scan\\u000a/d/ZZTESTtok"}')).not.toContain("ZZTESTtok");
+    expect(withholdSigninLinks("C:\\\\Users\\\\zztest\\\\notes.txt")).toBe("C:\\\\Users\\\\zztest\\\\notes.txt");
+  });
+
+  it("1c: HTML character references are decoded before matching", () => {
+    for (const spelled of [
+      LINK.replace(/\//g, "&#x2F;"),
+      LINK.replace(/\//g, "&#47;"),
+      LINK.replace(/\//g, "&sol;").replace(":", "&colon;"),
+      "/d&#47ZZTESTtok",
+    ]) {
+      expect(withholdSigninLinks(`<p>${spelled}</p>`), spelled).not.toContain("ZZTEST");
+    }
+    expect(withholdSigninLinks('<a href="/scm/a?b=1&amp;c=2">Tom &amp; Jerry</a>')).toBe('<a href="/scm/a?b=1&amp;c=2">Tom &amp; Jerry</a>');
+  });
+
+  it("2a: header names with spaces before the colon, and folded header values, are read", () => {
+    for (const cte of ["Content-Transfer-Encoding : base64", "Content-Transfer-Encoding:\r\n base64", "Content-Transfer-Encoding\t:\r\n\tbase64"]) {
+      const out = scrub(enc(`${head}Content-Type : text/plain\r\n${cte}\r\n\r\n${btoa(`go ${LINK}`)}\r\n`), "message/rfc822", "zztest.eml");
+      expect(out, cte).toContain(`go ${LINK_WITHHELD}`);
+      expect(out).not.toContain(btoa(`go ${LINK}`));
+    }
+  });
+
+  it("2b: an mbox of one message is read as mail; one of several is refused", async () => {
+    const msg = `${head}Content-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\n${btoa(`go ${LINK}`)}\r\n`;
+    const one = scrub(enc(`From zztest@zztest.invalid Mon Dec 14 10:00:00 2026\r\n${msg}`), "application/octet-stream", "zztest.dat");
+    expect(one).toContain(`go ${LINK_WITHHELD}`);
+    const two = await send(enc(`From a Mon Dec 14 2026\r\n${msg}\r\nFrom b Mon Dec 14 2026\r\n${msg}`), "application/mbox", "zztest.mbox");
+    expect(two).toMatchObject({ ok: false, status: 422 });
+    expect(JSON.stringify(two)).toContain("mailbox of several messages");
+  });
+
+  it("3: an unknown binary holding a link is refused (422), never rewritten; over 2 MB it is not called a text file", async () => {
+    const bin = new Uint8Array([0, 1, 2, 0, ...enc(` ${LINK} `), 0, 255]);
+    const r = await send(bin, "application/octet-stream", "zztest.bin");
+    expect(r).toMatchObject({ ok: false, status: 422 });
+    expect(JSON.stringify(r)).toContain("not text but holds a sign-in link");
+    const big = new Uint8Array(2 * 1024 * 1024 + 1);
+    big[1] = 200;
+    const b = await send(big, "application/octet-stream", "zztest.bin");
+    expect(b).toMatchObject({ ok: false, status: 413 });
+    expect(JSON.stringify(b)).not.toContain("text file");
+    expect(JSON.stringify(b)).toContain("no known type");
+  });
+
+  it("NIT: NULs and no view: UTF-32 and a mail part in utf-32 are checked with the NULs taken out", () => {
+    const u32 = (t: string): Uint8Array => new Uint8Array([...t].flatMap((c) => [c.charCodeAt(0), 0, 0, 0]));
+    expect(withoutSigninLinks(u32(`note ${LINK}`), "application/octet-stream", "zztest.dat")).toBe("binary-link");
+    expect(withoutSigninLinks(u32(`note ${LINK}`), "text/plain", "zztest.txt")).toBe("unreadable");
+    const part = latin1(u32(`go ${LINK}`));
+    const mail = `${head}Content-Type: text/plain; charset=utf-32\r\nContent-Transfer-Encoding: base64\r\n\r\n${btoa(part)}\r\n`;
+    const out = scrub(enc(mail), "message/rfc822", "zztest.eml");
+    expect(out).toContain("withheld");
+    expect(out).not.toContain(btoa(part));
+  });
+
+  it('NIT: vCard ENCODING="BASE64" (quoted) is decoded and checked', () => {
+    const vcf = `BEGIN:VCARD\r\nVERSION:3.0\r\nN:ZZTEST\r\nNOTE;ENCODING="BASE64":${btoa(LINK)}\r\nEND:VCARD\r\n`;
+    expect(scrub(enc(vcf), "text/vcard", "zztest.vcf")).toContain(`NOTE;ENCODING="BASE64":${LINK_WITHHELD}\r\n`);
+  });
+
+  it("NIT: mail with lone-CR line breaks keeps its body and decodes it", () => {
+    const mail = `From: zztest@zztest.invalid\rMIME-Version: 1.0\rContent-Type: text/plain\rContent-Transfer-Encoding: base64\r\r${btoa(`go ${LINK}`)}\r`;
+    const out = scrub(enc(mail), "message/rfc822", "zztest.eml");
+    expect(out).toContain(`go ${LINK_WITHHELD}`);
+    expect(out).toContain("From: zztest@zztest.invalid");
   });
 });
