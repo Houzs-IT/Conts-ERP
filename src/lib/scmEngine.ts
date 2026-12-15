@@ -166,8 +166,43 @@ export function engineOpenAddress(path: unknown): string | null {
   return menu ? engineAddress(menu, path) : null;
 }
 
-/** The address for an engine screen under a menu item: the menu alone for its own screen, else the screen in ?engine=
- *  (App.tsx opens it inside the frame), so an open record can be refreshed, bookmarked and shared. */
+export type EngineScreen = { menu: string; enginePath: string };
+
+const ADDRESS_SAFE_RECORD_PATH = /^(\/[A-Za-z0-9._-]+)+$/;
+
+const isOwnEnginePath = (path: string): boolean => path.startsWith('/') && !path.startsWith('//');
+
+function menuHolding(pathname: string): string | null {
+  let holdingMenu: string | null = null;
+  for (const menu of Object.keys(ENGINE_PATH)) {
+    const holds = pathname === menu || pathname.startsWith(`${menu}/`);
+    if (holds && (!holdingMenu || menu.length > holdingMenu.length)) holdingMenu = menu;
+  }
+  return holdingMenu;
+}
+
+export function engineScreenAt(pathname: string, search: string): EngineScreen | null {
+  const menu = menuHolding(pathname);
+  if (!menu) return null;
+  const listPath = ENGINE_PATH[menu];
+  if (pathname === menu) {
+    const deepLink = new URLSearchParams(search).get('engine');
+    return { menu, enginePath: deepLink && isOwnEnginePath(deepLink) ? deepLink : listPath };
+  }
+  const recordPath = pathname.slice(menu.length);
+  if (listPath.includes('?') || !ADDRESS_SAFE_RECORD_PATH.test(recordPath)) return null;
+  return { menu, enginePath: `${listPath}${recordPath}` };
+}
+
+function recordAddress(menu: string, enginePath: string): string | null {
+  const listPath = ENGINE_PATH[menu];
+  if (!listPath || listPath.includes('?') || !enginePath.startsWith(`${listPath}/`)) return null;
+  const address = `${menu}${enginePath.slice(listPath.length)}`;
+  const screen = engineScreenAt(address, '');
+  return screen?.menu === menu && screen.enginePath === enginePath ? address : null;
+}
+
 export function engineAddress(menu: string, enginePath: string): string {
-  return ENGINE_PATH[menu] === enginePath ? menu : `${menu}?engine=${encodeURIComponent(enginePath)}`;
+  if (ENGINE_PATH[menu] === enginePath) return menu;
+  return recordAddress(menu, enginePath) ?? `${menu}?engine=${encodeURIComponent(enginePath)}`;
 }
