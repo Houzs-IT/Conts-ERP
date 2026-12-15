@@ -9,7 +9,7 @@
 // like skuCategoryChangeAndImport.test.ts.
 import { Hono } from 'hono';
 import { describe, expect, test } from 'vitest';
-import { createMfgProductHandler, patchMfgProductHandler, skuCreateBypass } from '../src/scm/routes/mfg-products';
+import { batchImportMfgProductsHandler, createMfgProductHandler, patchMfgProductHandler, skuCreateBypass, skuEditBypass, skuWriteBypass } from '../src/scm/routes/mfg-products';
 import { SUB_CATEGORIES, UOMS } from '../src/scm/shared/renovation-catalog';
 import { scmAreaGuard } from '../src/scm/middleware/area-guard';
 import { CONTS_AREAS, contsPageAccess, contsPermissions, parseContsAccess } from '../src/conts/access';
@@ -84,8 +84,9 @@ function harness(opts: { failPhotoRead?: boolean; perms?: string[]; contsBoxes?:
     c.set('houzsUser' as never, { id: 9, name: 'Tester', permissions_set: new Set(contsKeys ?? opts.perms ?? ['*']) } as never);
     await next();
   });
-  if (contsAccess) app.use('/mfg-products/*', scmAreaGuard('scm.procurement.products', { openRead: true, writeBypass: skuCreateBypass }) as never);
+  if (contsAccess) app.use('/mfg-products/*', scmAreaGuard('scm.procurement.products', { openRead: true, writeBypass: skuWriteBypass }) as never);
   app.post('/mfg-products', createMfgProductHandler as never);
+  app.post('/mfg-products/batch-import', batchImportMfgProductsHandler as never);
   app.patch('/mfg-products/:id', patchMfgProductHandler as never);
   const send = async (method: string, path: string, body: unknown) => {
     const res = await app.request(path, { method, body: JSON.stringify(body), headers: { 'content-type': 'application/json' } });
@@ -238,5 +239,58 @@ describe('Create SKUs power', () => {
   test('the same sign-on without Create SKUs is stopped at the area guard', async () => {
     const { send } = harness({ contsBoxes: { scProcurement: 'view' } });
     expect((await send('POST', '/mfg-products', { code: 'GLS-5', name: 'Fiber tape', category: 'WORKS', subCategory: 'ELECTRICAL' })).status).toBe(403);
+  });
+});
+
+describe('Edit SKUs power', () => {
+  test('a holder of scm.products.edit_sku changes SKU details without scm.config.write', async () => {
+    const { send, sku } = harness({ perms: ['scm.products.edit_sku'] });
+    const changed = await send('PATCH', '/mfg-products/p-hack', { name: 'Hacking wall (brick)', uom: 'FT' });
+    expect(changed.status).toBe(200);
+    expect(sku('HK-1')).toMatchObject({ name: 'Hacking wall (brick)', uom: 'FT' });
+  });
+
+  test('the power cannot change prices, cost, add-ons or free gifts', async () => {
+    const { send, sku } = harness({ perms: ['scm.products.edit_sku'] });
+    expect((await send('PATCH', '/mfg-products/p-hack', { basePriceSen: 900 })).status).toBe(403);
+    expect((await send('PATCH', '/mfg-products/p-hack', { costPriceSen: 400 })).status).toBe(403);
+    expect((await send('PATCH', '/mfg-products/p-hack', { includedAddons: [] })).status).toBe(403);
+    expect((await send('PATCH', '/mfg-products/p-hack', { defaultFreeGifts: [] })).status).toBe(403);
+    expect(sku('HK-1').base_price_sen).toBeUndefined();
+  });
+
+  test('an import with a price cell is refused for the power', async () => {
+    const { send, sku } = harness({ perms: ['scm.products.edit_sku'] });
+    const refused = await send('POST', '/mfg-products/batch-import', { rows: [{ code: 'HK-1', description: 'x', price1_sen: 100 }] });
+    expect(refused.status).toBe(403);
+    expect(refused.body.reason).toBe('sku_price_needs_scm_config_write');
+    expect(sku('HK-1').price1_sen).toBeUndefined();
+  });
+
+  test('without the power or scm.config.write the edit is refused', async () => {
+    const { send } = harness({ perms: ['scm.products.create_sku'] });
+    expect((await send('PATCH', '/mfg-products/p-hack', { name: 'renamed' })).status).toBe(403);
+  });
+
+  test('the area guard bypass admits only detail, import and photo writes for a holder', () => {
+    const requestFor = (method: string, path: string, perms: string[]) =>
+      ({ req: { method, path }, get: () => ({ permissions_set: new Set(perms) }) }) as unknown as Parameters<typeof skuEditBypass>[0];
+    const holder = ['scm.products.edit_sku'];
+    expect(skuEditBypass(requestFor('PATCH', '/api/scm/mfg-products/p-1', holder))).toBe(true);
+    expect(skuEditBypass(requestFor('POST', '/api/scm/mfg-products/batch-import', holder))).toBe(true);
+    expect(skuEditBypass(requestFor('POST', '/api/scm/mfg-products/p-1/photos', holder))).toBe(true);
+    expect(skuEditBypass(requestFor('DELETE', '/api/scm/mfg-products/p-1/photos/ph-1', holder))).toBe(true);
+    expect(skuEditBypass(requestFor('DELETE', '/api/scm/mfg-products/p-1', holder))).toBe(false);
+    expect(skuEditBypass(requestFor('POST', '/api/scm/mfg-products/p-1/price-changes', holder))).toBe(false);
+    expect(skuEditBypass(requestFor('POST', '/api/scm/mfg-products/p-1/activate-one-shot', holder))).toBe(false);
+    expect(skuEditBypass(requestFor('POST', '/api/scm/mfg-products', holder))).toBe(false);
+    expect(skuEditBypass(requestFor('PATCH', '/api/scm/mfg-products/p-1', ['scm.access']))).toBe(false);
+  });
+
+  test('a Property OS sign-on with Procurement at view and Edit SKUs ticked gets past the area guard to edit', async () => {
+    const { send, sku } = harness({ contsBoxes: { scProcurement: 'view', skuEdit: 'edit' } });
+    expect((await send('PATCH', '/mfg-products/p-hack', { name: 'renamed' })).status).toBe(200);
+    expect(sku('HK-1').name).toBe('renamed');
+    expect((await send('POST', '/mfg-products', { code: 'GLS-6', name: 'x', category: 'WORKS', subCategory: 'ELECTRICAL' })).status).toBe(403);
   });
 });
