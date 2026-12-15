@@ -35,6 +35,7 @@ import { loadingOrder, fmtM3, formatRacksCompact } from './packing-list-model';
 import type { PackingListRow, PackingStop } from './packing-list-queries';
 /* Conts prints no "The Conts ERP · date" footer (owner, 17 Nov 2026). */
 import { CONTS_LINES_BY_NAME } from '../../../conts/flowRules';
+import { publicLinkOrigin } from '../../../conts/embed';
 
 const MARGIN = 14;
 /* 14mm, DOWN FROM 16 (owner, 2026-08-27: 「我不要 16mm，只想要 10mm，太大了可能
@@ -269,7 +270,7 @@ export async function generatePackingListPdf(
      no print call site has to remember to arm it. */
   const { armPackingScanToken } = await import('./packing-scan-token-arm');
   const runUrl = typeof window !== 'undefined'
-    ? packingRunUrl(window.location.origin, await armPackingScanToken(list.trip_id))
+    ? packingRunUrl(publicLinkOrigin(), await armPackingScanToken(list.trip_id))
     : null;
   await renderPackingListInto(doc, autoTable, list, { date: opts.date, runUrl });
   const name = [list.trip_no ?? 'packing-list', list.lorry_plate].filter(Boolean).join('-');

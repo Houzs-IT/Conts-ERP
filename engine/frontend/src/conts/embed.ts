@@ -65,6 +65,7 @@ let parentOrigin = (() => {
     return trusted(o) ? o : "";
   } catch { return ""; }
 })();
+export const publicLinkOrigin = (): string => (CONTS_EMBEDDED && parentOrigin ? parentOrigin : window.location.origin);
 const here = () => window.location.pathname + window.location.search;
 const tellLocation = () => {
   if (!parentOrigin) return;
