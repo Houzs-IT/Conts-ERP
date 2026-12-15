@@ -204,6 +204,8 @@ function DataTableInner<T, L>({
   mobileCard,
   expandable,
   fixedColumnWidths,
+  lockedLayout = false,
+  frozenColumns,
   contextMenu,
   groupBy,
   selection,
@@ -436,7 +438,7 @@ function DataTableInner<T, L>({
     legacyStorageKey("pinnedr"),
     sanitizeStringList,
   );
-  const pinnedSet = useMemo(() => new Set(pinned), [pinned]);
+  const pinnedSet = useMemo(() => new Set([...pinned, ...(frozenColumns ?? [])]), [pinned, frozenColumns]);
   const pinnedRightSet = useMemo(() => new Set(pinnedRight), [pinnedRight]);
   // Header right-click menu — transient (not persisted). Holds the anchor
   // point and the column it was opened on. null = closed.
@@ -1009,14 +1011,14 @@ function DataTableInner<T, L>({
   // for the inline width style and for computing sticky-left offsets.
   const resolveWidth = useCallback(
     (col: Column<T>): number => {
-      const user = widths[col.key];
+      const user = lockedLayout ? undefined : widths[col.key];
       if (typeof user === "number" && user > 0) return user;
       const seen = measuredWidths?.[col.key];
       if (typeof seen === "number" && seen > 0) return seen;
       const parsed = parsePxWidth(col.width);
       return parsed ?? DEFAULT_COL_WIDTH;
     },
-    [widths, measuredWidths]
+    [widths, measuredWidths, lockedLayout]
   );
 
   /* Total table width for the fixed-width layout (opt-in `fixedColumnWidths`):
@@ -1612,7 +1614,7 @@ function DataTableInner<T, L>({
   /* A header can be picked up unless it is `alwaysVisible` — those are pinned
      to the front by contract and "can't be reordered past" (see the Column
      type), so letting one be dragged would promise a move we won't honour. */
-  const canDragHeader = (c: Column<T>) => !c.alwaysVisible;
+  const canDragHeader = (c: Column<T>) => !lockedLayout && !c.alwaysVisible;
 
   /* Refuse drops ACROSS the pinned/unpinned divide. Pinned columns are hoisted
      to the front at render time (displayColumns), so dropping an unpinned
@@ -2405,7 +2407,7 @@ function DataTableInner<T, L>({
             )}
             {mobileView === "cards" ? "Table" : "Cards"}
           </button>
-          <button
+          {!lockedLayout && <><button
             type="button"
             onClick={() => setWrapText(!wrapText)}
             aria-pressed={wrapText}
@@ -2420,7 +2422,7 @@ function DataTableInner<T, L>({
             totalCount={chooserOptions.length}
             onClick={() => setChooserOpen(true)}
             active={chooserOpen}
-          />
+          /></>}
         </div>
       </div>
 
@@ -2758,7 +2760,7 @@ function DataTableInner<T, L>({
                           stops click/contextmenu propagation so dragging it
                           never sorts or opens the column menu. Double-click
                           auto-fits (clears the stored width). */}
-                      <span
+                      {!lockedLayout && <span
                         role="separator"
                         aria-orientation="vertical"
                         aria-label="Resize column"
@@ -2770,7 +2772,7 @@ function DataTableInner<T, L>({
                           autoFitColumn(c.key);
                         }}
                         className="absolute right-0 top-0 z-10 h-full w-1.5 cursor-col-resize touch-none select-none opacity-0 transition-opacity hover:bg-primary/40 group-hover/th:opacity-100"
-                      />
+                      />}
                       {/* Insertion bar — where the carried column will land.
                           Owner 2026-07-24 asked for a BOLD line ("加粗线条"),
                           drawn on the side the column is arriving FROM so it

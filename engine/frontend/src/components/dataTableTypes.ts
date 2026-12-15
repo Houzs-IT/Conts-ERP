@@ -492,6 +492,8 @@ export interface DataTableProps<T, L = never> {
    * so a caller turning this on should give its wide columns an explicit `width`.
    */
   fixedColumnWidths?: boolean;
+  lockedLayout?: boolean;
+  frozenColumns?: readonly string[];
 }
 
 export type SortDir = "asc" | "desc";

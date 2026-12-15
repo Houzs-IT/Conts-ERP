@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { RefreshCw } from 'lucide-react';
+import { CircleAlert, RefreshCw, Search } from 'lucide-react';
 import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
-import { fmtDateTime, fmtQty } from '../../vendor/shared/format';
+import { fmtDateTime, fmtQty, fmtSen } from '../../vendor/shared/format';
 import { DataTable, type Column } from '../../components/DataTable';
 import { StatCard } from '../../components/StatCard';
 import { Button } from '../../components/Button';
 import { PageHeader } from '../../components/Layout';
+import { cn } from '../../lib/utils';
 
 type HinlimStockRow = {
   hinlimId: string;
@@ -32,11 +33,12 @@ const HINLIM_STOCK_STALE_MS = 15 * 60_000;
 const HINLIM_STOCK_KEEP_MS = 60 * 60_000;
 const HINLIM_STOCK_QUERY_KEY = ['hinlim-stock'] as const;
 const PAGE_SIZE_CHOICES = [25, 50, 100];
-const STAT_GRID = 'grid grid-cols-2 md:grid-cols-4 gap-3';
-const FILTER_PANEL = 'grid grid-cols-1 gap-3 rounded-xl border border-border bg-surface p-4 sm:grid-cols-2 lg:grid-cols-[2fr_repeat(4,minmax(0,1fr))]';
-const FILTER_LABEL = 'flex min-w-0 flex-col gap-1.5 text-xs font-semibold text-ink-secondary';
+const FROZEN_COLUMNS = ['name'];
+const STAT_GRID = 'grid grid-cols-2 md:grid-cols-4 gap-2';
+const FILTER_PANEL = 'grid grid-cols-1 gap-2 rounded-xl border border-border bg-surface p-3 sm:grid-cols-2 lg:grid-cols-[2fr_repeat(3,minmax(0,1fr))]';
+const FILTER_LABEL = 'flex min-w-0 flex-col gap-1 text-[11px] font-semibold text-ink-secondary';
 const FILTER_INPUT =
-  'min-h-11 w-full min-w-0 rounded-md border border-border bg-surface px-3 text-[13px] font-normal text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20';
+  'min-h-11 sm:min-h-9 w-full min-w-0 rounded-md border border-border bg-surface px-3 text-[13px] font-normal text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20';
 
 type StockLevel = 'all' | 'inStock' | 'zero' | 'zeroNoPo';
 type StockFilters = { search: string; style: string; group: string; category: string; stock: StockLevel };
@@ -57,8 +59,6 @@ const STOCK_LEVEL_CHOICES = [
   { value: 'zeroNoPo', label: 'Zero stock, no PO' },
 ] as const satisfies readonly { value: StockLevel; label: string }[];
 
-const toStockLevel = (chosen: string): StockLevel =>
-  STOCK_LEVEL_CHOICES.find((choice) => choice.value === chosen)?.value ?? 'all';
 
 const distinctSorted = (rows: HinlimStockRow[], pickText: (row: HinlimStockRow) => string | null): string[] =>
   [...new Set(rows.map(pickText).filter((text): text is string => !!text))].sort((left, right) => left.localeCompare(right));
@@ -86,44 +86,45 @@ const styleGroupLabel = (row: HinlimStockRow): string =>
 const sumQty = (rows: HinlimStockRow[], pickQty: (row: HinlimStockRow) => number | null): number =>
   rows.reduce((total, row) => total + (pickQty(row) ?? 0), 0);
 
-const HINLIM_COLUMNS: Column<HinlimStockRow>[] = [
-  { key: 'id', label: 'Id', width: '7%', render: (row) => row.hinlimId, getValue: (row) => row.hinlimId },
+const HINLIM_COLUMN_SPECS: Column<HinlimStockRow>[] = [
   {
-    key: 'name', label: 'Name', width: '20%',
+    key: 'name', label: 'Name', width: '300px',
     render: (row) => (
-      <div className="flex flex-col gap-0.5">
+      <div className="flex flex-col whitespace-normal leading-tight">
         <span className="font-semibold">{row.name}</span>
-        {row.material && <span className="text-xs text-ink-muted">{row.material}</span>}
+        {row.material && <span className="text-[11px] text-ink-muted">{row.material}</span>}
       </div>
     ),
     getValue: (row) => row.name,
     searchValue: (row) => [row.name, row.description, row.material].filter(Boolean).join(' '),
   },
-  { key: 'style', label: 'Style / Group / Sub', width: '14%', render: (row) => styleGroupLabel(row) || '-', getValue: styleGroupLabel },
-  { key: 'category', label: 'Category', width: '11%', render: (row) => row.category ?? '-', getValue: (row) => row.category ?? '' },
-  { key: 'colour', label: 'Colour', width: '10%', render: (row) => row.colour ?? '-', getValue: (row) => row.colour ?? '' },
-  { key: 'size', label: 'Size (mm)', width: '12%', render: (row) => row.size ?? '-', getValue: (row) => row.size ?? '' },
+  { key: 'style', label: 'Style / Group / Sub', width: '230px', render: (row) => styleGroupLabel(row) || '-', getValue: styleGroupLabel },
+  { key: 'category', label: 'Category', width: '130px', render: (row) => row.category ?? '-', getValue: (row) => row.category ?? '' },
+  { key: 'colour', label: 'Colour', width: '185px', render: (row) => row.colour ?? '-', getValue: (row) => row.colour ?? '' },
+  { key: 'size', label: 'Size (mm)', width: '200px', render: (row) => row.size ?? '-', getValue: (row) => row.size ?? '' },
   {
-    key: 'qty', label: 'Qty', width: '5%', align: 'right', filterType: 'number',
+    key: 'qty', label: 'Qty', width: '60px', align: 'right', filterType: 'number',
     render: (row) => (
       <span className={row.qty === 0 ? 'rounded-full bg-err-soft px-2 py-0.5 font-semibold text-err' : undefined}>{fmtQty(row.qty)}</span>
     ),
     getValue: (row) => row.qty, numberValue: (row) => row.qty, exportFormat: 'number',
   },
   {
-    key: 'poQty', label: 'PO qty', width: '6%', align: 'right', filterType: 'number',
+    key: 'poQty', label: 'PO qty', width: '72px', align: 'right', filterType: 'number',
     render: (row) => fmtQty(row.poQty), getValue: (row) => row.poQty, numberValue: (row) => row.poQty, exportFormat: 'number',
   },
-  { key: 'poEta', label: 'ETA', width: '6%', render: (row) => row.poEta ?? 'None', getValue: (row) => row.poEta ?? '' },
+  { key: 'poEta', label: 'ETA', width: '96px', render: (row) => row.poEta ?? 'None', getValue: (row) => row.poEta ?? '' },
   {
-    key: 'rrp', label: 'RRP (RM)', width: '5%', align: 'right',
-    render: (row) => (row.rrpRm == null ? '-' : row.rrpRm.toLocaleString('en-MY')), getValue: (row) => row.rrpRm, exportFormat: 'number',
+    key: 'rrp', label: 'RRP', width: '104px', align: 'right',
+    render: (row) => (row.rrpRm == null ? '-' : fmtSen(Math.round(row.rrpRm * 100))), getValue: (row) => row.rrpRm, exportFormat: 'number',
   },
   {
-    key: 'modified', label: 'Modified', width: '7%', filterType: 'date',
+    key: 'modified', label: 'Modified', width: '100px', filterType: 'date',
     render: (row) => row.lastModified ?? '-', getValue: (row) => row.lastModified ?? '', dateValue: (row) => row.lastModified,
   },
 ];
+
+const HINLIM_COLUMNS = HINLIM_COLUMN_SPECS.map((column) => ({ ...column, disableFilter: true }));
 
 export function HinlimStock() {
   const queryClient = useQueryClient();
@@ -147,17 +148,30 @@ export function HinlimStock() {
     group: distinctSorted(allRows, (row) => row.group),
     category: distinctSorted(allRows, (row) => row.category),
   }), [allRows]);
+  const rowsBeforeStockLevel = useMemo(
+    () => allRows.filter((row) => matchesStockFilters(row, { ...stockFilters, stock: 'all' })),
+    [allRows, stockFilters],
+  );
+  const stockLevelPills = STOCK_LEVEL_CHOICES.map(({ value, label }) => ({
+    value,
+    label,
+    count: rowsBeforeStockLevel.filter((row) => matchesStockLevel(row, value)).length,
+  }));
   const matchingRows = useMemo(() => allRows.filter((row) => matchesStockFilters(row, stockFilters)), [allRows, stockFilters]);
   const rowsOnScreen = filteredRows ?? matchingRows;
   const setStockFilter = <K extends keyof StockFilters>(filterKey: K, filterValue: StockFilters[K]) =>
     setStockFilters((current) => ({ ...current, [filterKey]: filterValue }));
-  const zeroStockNoPoCount = rowsOnScreen.filter((row) => !row.qty && !row.poQty).length;
+  const isShowingZeroNoPo = stockFilters.stock === 'zeroNoPo';
+  const zeroStockNoPoCount = rowsBeforeStockLevel.filter((row) => matchesStockLevel(row, 'zeroNoPo')).length;
   const isLoadingFigures = stockQuery.isLoading;
+  const hasStock = allRows.length > 0;
   const isAskingHinlim = stockQuery.isFetching || refreshMutation.isPending;
   const loadError = refreshMutation.error ?? stockQuery.error;
+  const hasNoFigures = !stockQuery.data && !!loadError;
+  const retryLoad = () => refreshMutation.mutate();
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-3">
       <PageHeader
         eyebrow="Planning"
         title="Hinlim stock status"
@@ -172,7 +186,7 @@ export function HinlimStock() {
               variant="secondary"
               icon={<RefreshCw size={14} strokeWidth={1.75} />}
               disabled={isAskingHinlim}
-              onClick={() => refreshMutation.mutate()}
+              onClick={retryLoad}
             >
               {isAskingHinlim ? 'Refreshing' : 'Refresh'}
             </Button>
@@ -182,43 +196,79 @@ export function HinlimStock() {
       <div className={FILTER_PANEL}>
         <label className={`${FILTER_LABEL} sm:col-span-2 lg:col-span-1`}>
           Search
-          <input
-            type="search"
-            className={FILTER_INPUT}
-            placeholder="Name, Id or description"
-            value={stockFilters.search}
-            onChange={(event) => setStockFilter('search', event.target.value)}
-          />
+          <span className="relative">
+            <Search size={15} strokeWidth={1.75} aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted" />
+            <input
+              type="search"
+              className={`${FILTER_INPUT} pl-9`}
+              placeholder="Name, Id or description"
+              value={stockFilters.search}
+              onChange={(event) => setStockFilter('search', event.target.value)}
+            />
+          </span>
         </label>
         {CHOICE_FILTERS.map(({ key, label, allLabel }) => (
           <label key={key} className={FILTER_LABEL}>
             {label}
-            <select className={FILTER_INPUT} value={stockFilters[key]} onChange={(event) => setStockFilter(key, event.target.value)}>
+            <select className={FILTER_INPUT} disabled={!hasStock} value={stockFilters[key]} onChange={(event) => setStockFilter(key, event.target.value)}>
               <option value="">{allLabel}</option>
               {filterChoices[key].map((choice) => <option key={choice} value={choice}>{choice}</option>)}
             </select>
           </label>
         ))}
-        <label className={FILTER_LABEL}>
-          Stock
-          <select
-            className={FILTER_INPUT}
-            value={stockFilters.stock}
-            onChange={(event) => setStockFilter('stock', toStockLevel(event.target.value))}
-          >
-            {STOCK_LEVEL_CHOICES.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-          </select>
-        </label>
       </div>
       <div className={STAT_GRID}>
-        <StatCard label="Items" value={String(rowsOnScreen.length)} pending={isLoadingFigures} />
-        <StatCard label="Qty on hand" value={fmtQty(sumQty(rowsOnScreen, (row) => row.qty))} pending={isLoadingFigures} />
-        <StatCard label="PO qty incoming" value={fmtQty(sumQty(rowsOnScreen, (row) => row.poQty))} pending={isLoadingFigures} />
-        <StatCard label="Zero stock, no PO" value={String(zeroStockNoPoCount)} pending={isLoadingFigures} />
+        <StatCard compact label="Items" subtitle="Matching the filters" value={String(rowsOnScreen.length)} pending={isLoadingFigures} failed={hasNoFigures} />
+        <StatCard compact label="Qty on hand" subtitle="At Hin Lim" value={fmtQty(sumQty(rowsOnScreen, (row) => row.qty))} pending={isLoadingFigures} failed={hasNoFigures} />
+        <StatCard compact label="PO qty incoming" subtitle="On Hin Lim's open POs" value={fmtQty(sumQty(rowsOnScreen, (row) => row.poQty))} pending={isLoadingFigures} failed={hasNoFigures} />
+        <StatCard
+          compact
+          label="Zero stock, no PO"
+          subtitle={isShowingZeroNoPo ? 'Showing these only. Tap to show all' : 'Tap to list them'}
+          active={isShowingZeroNoPo}
+          onClick={() => setStockFilter('stock', isShowingZeroNoPo ? 'all' : 'zeroNoPo')}
+          tone={zeroStockNoPoCount > 0 ? 'warning' : 'default'}
+          value={String(zeroStockNoPoCount)}
+          pending={isLoadingFigures}
+          failed={hasNoFigures}
+        />
       </div>
       {loadError && (
-        <div className="text-sm text-err">
-          {loadError instanceof Error ? loadError.message : 'Hinlim stock did not load.'} Press Refresh to try again.
+        <div role="alert" className="flex flex-col gap-3 rounded-xl border border-err/40 bg-err/10 p-4 sm:flex-row sm:items-center">
+          <CircleAlert size={18} strokeWidth={1.75} aria-hidden className="hidden shrink-0 text-err sm:block" />
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="text-sm font-semibold text-err">Hin Lim stock did not load</span>
+            <span className="text-[13px] text-ink-secondary">
+              {loadError instanceof Error ? loadError.message : 'No answer from the server.'}
+            </span>
+          </div>
+          <Button type="button" variant="secondary" className="min-h-11 shrink-0" disabled={isAskingHinlim} onClick={retryLoad}>
+            {isAskingHinlim ? 'Trying again' : 'Try again'}
+          </Button>
+        </div>
+      )}
+      {hasStock && (
+        <div role="group" aria-label="Stock" className="flex flex-wrap gap-2">
+          {stockLevelPills.map(({ value, label, count }) => {
+            const isPicked = stockFilters.stock === value;
+            return (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={isPicked}
+                onClick={() => setStockFilter('stock', value)}
+                className={cn(
+                  'inline-flex min-h-11 items-center gap-1.5 rounded-full border pl-3 pr-1.5 text-[13px] font-medium leading-none transition-colors sm:min-h-8',
+                  isPicked ? 'border-ink bg-ink text-surface' : 'border-border bg-surface text-ink-secondary hover:border-ink/40 hover:text-ink',
+                )}
+              >
+                {label}
+                <span className={cn('inline-flex h-5 min-w-6 items-center justify-center rounded-full px-1.5 text-[12px] font-semibold leading-none tabular-nums', isPicked ? 'bg-surface/20 text-surface' : 'bg-ink/5 text-ink')}>
+                  {count}
+                </span>
+              </button>
+            );
+          })}
         </div>
       )}
       {(stockQuery.data || !loadError) && (
@@ -231,6 +281,10 @@ export function HinlimStock() {
           loading={stockQuery.isLoading}
           emptyLabel={stockQuery.isLoading ? 'Asking Hin Lim for stock…' : 'No Hin Lim items to show.'}
           getRowKey={(row) => row.hinlimId}
+          getRowClassName={(row) => (row.qty ? undefined : 'bg-err/5')}
+          lockedLayout
+          fixedColumnWidths
+          frozenColumns={FROZEN_COLUMNS}
           pageSize={pageSize}
           pageSizeOptions={PAGE_SIZE_CHOICES}
           onPageSizeChange={setPageSize}

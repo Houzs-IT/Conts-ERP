@@ -44,6 +44,10 @@ describe("toHinlimStockRow", () => {
     });
   });
 
+  it("keeps only the date of the PO ETA", () => {
+    expect(toHinlimStockRow({ ...MAYA_COFFEE_TABLE, POETA: "2026-12-15 00:00:00.000" })?.poEta).toBe("2026-12-15");
+  });
+
   it("joins several colours and drops an item without a name", () => {
     expect(toHinlimStockRow({ ...MAYA_COFFEE_TABLE, Color: ["109 COCOA", "113 WHITE"] })?.colour).toBe("109 COCOA, 113 WHITE");
     expect(toHinlimStockRow({ Id: "1" })).toBeNull();
