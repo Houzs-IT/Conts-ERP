@@ -113,8 +113,14 @@ const MAP_PIN_NEIGHBOURS = new Set(['map', 'lat', 'lng', 'lon', 'long', 'latitud
 /** Longer than any SECRET_JOINED_SHAPE match ("smartlockpasswords", "verificationcodes"). */
 const JOINED_MAX = 24;
 
+/** Names ABOUT a credential, not the credential (re-review): passwordPolicy, tokenCount, passwordUpdatedAt,
+ *  tokenExpiresAt, pwdLastSet, totp_enabled; and yes/no flags: hasPassword, isPinSet (mustChangePassword stays withheld, as before). */
+const ABOUT_LAST_WORDS = new Set(['policy', 'policies', 'count', 'counts', 'expires', 'expiry', 'expiration', 'expired', 'set', 'updated', 'changed', 'strength', 'length', 'rule', 'rules', 'required', 'enabled', 'type', 'at', 'date', 'time']);
+const FLAG_FIRST_WORDS = new Set(['has', 'is', 'needs', 'requires', 'can']);
+
 export function isSecretKeyName(k: string): boolean {
   const w = keyWords(k);
+  if (w.length > 1 && (ABOUT_LAST_WORDS.has(w[w.length - 1]) || FLAG_FIRST_WORDS.has(w[0]))) return false;
   const mapPin = (i: number) => MAP_PIN_NEIGHBOURS.has(w[i - 1] ?? '') || MAP_PIN_NEIGHBOURS.has(w[i + 1] ?? '');
   for (let i = 0; i < w.length; i++) {
     if ((w[i] === 'pin' || w[i] === 'pins') && mapPin(i)) continue;
@@ -161,7 +167,8 @@ export function redactSecrets(v: unknown): { value: unknown; removed: Set<string
     }
     // JSON written into a string ({"data":"{\"password\":...}"}): read, scrubbed and written back, three levels at
     // most; a large one by the text rules.
-    if (typeof x === 'string' && strings < 3 && /^\s*[{[]/.test(x)) {
+    if (typeof x === 'string' && /^\s*[{[]/.test(x)) {
+      if (strings >= 3) { removed.add('(embedded JSON)'); hits++; return JSON_TEXT_WITHHELD; } // past three levels
       if (x.length > MAX_JSON_PARSE_CHARS) {
         const clean = scrubJsonText(x);
         if (clean === null) { removed.add('(embedded JSON)'); hits++; return JSON_TEXT_WITHHELD; }
@@ -169,7 +176,13 @@ export function redactSecrets(v: unknown): { value: unknown; removed: Set<string
         return clean;
       }
       let inner: unknown;
-      try { inner = JSON.parse(x); } catch { return x; }
+      try { inner = JSON.parse(x); } catch {
+        // Not strict JSON (cut short, a trailing comma): by the text rules, withheld when they cannot tell.
+        const clean = scrubJsonText(x);
+        if (clean === x) return x;
+        removed.add('(embedded JSON)'); hits++;
+        return clean === null ? JSON_TEXT_WITHHELD : clean;
+      }
       if (!inner || typeof inner !== 'object') return x;
       const before = hits;
       strings++;
@@ -475,13 +488,25 @@ export function scrubText(t: string): string {
     const named = scrubJsonText(t);
     return named === null ? JSON_TEXT_WITHHELD : withholdLinksInText(named).text;
   }
+  // Parsed JSON written back, or the text as it came when nothing was removed (its own formatting kept).
+  const asJson = (s: string): string => {
+    const parsed = JSON.parse(s);
+    const clean = JSON.stringify(scrubValue(parsed));
+    return clean === JSON.stringify(parsed) ? s : clean + (/\s*$/.exec(s)?.[0] ?? '');
+  };
   const trimmed = t.trim();
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-    try { return JSON.stringify(scrubValue(JSON.parse(trimmed))); } catch { /* not JSON: scanned as text below */ }
+    try { const out = asJson(trimmed); return out === trimmed ? t : out; } catch { /* not JSON: scanned as text below */ }
   }
   const nl = t.search(/\n[{[]/);
   if (nl > 0) {
-    try { return `${withholdLinksInText(t.slice(0, nl)).text}\n${JSON.stringify(scrubValue(JSON.parse(t.slice(nl + 1))))}`; } catch { /* as text */ }
+    let tail: string | null = null;
+    try { tail = asJson(t.slice(nl + 1)); } catch { /* as text below */ }
+    if (tail !== null) {
+      // The lines before the JSON (notes, or the first NDJSON line) by the text rules too.
+      const head = scrubJsonText(t.slice(0, nl));
+      return head === null ? JSON_TEXT_WITHHELD : `${withholdLinksInText(head).text}\n${tail}`;
+    }
   }
   // Not strict JSON (NDJSON, a trailing comma, comments) or not JSON at all: credential members by name as text too.
   const named = scrubJsonText(t);
@@ -500,6 +525,19 @@ const TOK_NAME = 0, TOK_EMBEDDED = 1, TOK_STRAY_ESCAPE = 2;
  *  never closed (prose with a lone quote): the scan goes on from there, outside. Linear: each character once.
  *  Returns [start, end, valueStart, kind]: for a name, start..end is the name inside its quotes; for an embedded
  *  string, the string with its quotes. Single-quoted and unquoted names (JSON5, YAML) are out of scope. */
+/** The string between the quotes at `open` and `close` holds JSON as text: "{...", "[...", after spaces or escaped
+ *  line breaks and tabs (" {", "\\n[").  */
+function opensJson(t: string, open: number, close: number): boolean {
+  for (let j = open + 1; j < close; j++) {
+    const c = t.charCodeAt(j);
+    if (c === 123 || c === 91) return true;
+    if (c === 32 || c === 9) continue;
+    if (c === 92 && /[ntr]/.test(t[j + 1] ?? '')) { j++; continue; }
+    return false;
+  }
+  return false;
+}
+
 function nextJsonToken(t: string, from: number): [number, number, number, number] | null {
   let i = from;
   for (;;) {
@@ -521,8 +559,7 @@ function nextJsonToken(t: string, from: number): [number, number, number, number
       while (k < t.length && /\s/.test(t[k])) k++;
       return [i + 1, q, k, TOK_NAME];
     }
-    const c1 = t.charCodeAt(i + 1);
-    if ((c1 === 123 || c1 === 91) && q > i + 2) return [i, q + 1, q + 1, TOK_EMBEDDED];
+    if (opensJson(t, i, q)) return [i, q + 1, q + 1, TOK_EMBEDDED];
     i = q + 1; // past the string: outside again
   }
 }
@@ -557,6 +594,28 @@ function jsonName(raw: string): string | null {
 /** Most edits text mode makes in one text: past this the text is withheld (each edit keeps a piece of the output). */
 export const MAX_JSON_TEXT_EDITS = 100_000;
 
+/** A quoted credential name followed by a colon anywhere in the text, quotes paired or not ("<name>"\s*:, escaped
+ *  quotes included), whose value is not null: the lexer missed it (a lone inch mark earlier on the line, JSON escaped
+ *  into prose) and the caller withholds the whole text. Linear: each try runs to the next quote, 200 characters at
+ *  most. */
+const ANY_QUOTED_NAME = /"([^"\r\n]{1,200})"\s*:\s*/g;
+function secretNameLeft(t: string): boolean {
+  if (!t.includes('"')) return false;
+  const seen = new Map<string, boolean>();
+  ANY_QUOTED_NAME.lastIndex = 0;
+  for (let m = ANY_QUOTED_NAME.exec(t); m; m = ANY_QUOTED_NAME.exec(t)) {
+    const raw = m[1].replace(/\\$/, '');
+    let secret = seen.get(raw);
+    if (secret === undefined) {
+      secret = isSecretKeyName(jsonName(raw) ?? raw);
+      if (seen.size < 10_000) seen.set(raw, secret);
+    }
+    if (secret && !t.startsWith('null', ANY_QUOTED_NAME.lastIndex)) return true;
+    ANY_QUOTED_NAME.lastIndex = m.index + 1 + m[1].length; // the closing quote may open the next try
+  }
+  return false;
+}
+
 /** Credential fields in JSON TEXT, without parsing it (text over MAX_JSON_PARSE_CHARS):
  *  - a member whose name isSecretKeyName has its value replaced by null, an object or a list included;
  *  - a member isSignInLinkKey names, with a string value, gets LINK_WITHHELD;
@@ -567,6 +626,11 @@ export const MAX_JSON_TEXT_EDITS = 100_000;
  *  Names are read as JSON reads them (escapes decoded). Returns null, and the caller withholds the whole text, when a
  *  credential's value never closes, a name's escape is invalid, or there are over MAX_JSON_TEXT_EDITS edits. */
 export function scrubJsonText(t: string, depth = 0): string | null {
+  const out = scrubJsonTokens(t, depth);
+  return out === null || !secretNameLeft(out) ? out : null;
+}
+
+function scrubJsonTokens(t: string, depth: number): string | null {
   if (!t.includes('"')) return t;
   const looksJson = /^\s*[{[]/.test(t);
   // Spans in Int32Arrays (start, end, what): no object per edit, and nothing built unless something changes.
@@ -579,10 +643,10 @@ export function scrubJsonText(t: string, depth = 0): string | null {
   let from = 0;
   /** A string that holds JSON as text: decoded, scrubbed by the same rules (three levels at most), written back. */
   const embedded = (a: number, b: number): boolean => {
-    if (depth >= 3) return true;
     let inner: string;
-    try { inner = JSON.parse(t.slice(a, b)) as string; } catch { return true; }
-    const clean = scrubJsonText(inner, depth + 1);
+    try { inner = JSON.parse(t.slice(a, b)) as string; } catch { return false; } // not a valid string: withheld
+    // Past three levels the string is withheld, not passed on unchecked.
+    const clean = depth >= 3 ? JSON_TEXT_WITHHELD : scrubJsonText(inner, depth + 1);
     if (clean === null) return false;
     if (clean !== inner) {
       if (ne + 3 > edits.length) edits = grow(edits);
@@ -636,7 +700,7 @@ export function scrubJsonText(t: string, depth = 0): string | null {
       // every level of nesting is quadratic.
       if (at < codeEnd) {
         if (!open && end > at) {
-          if (c0 === 34 && (t.charCodeAt(at + 1) === 123 || t.charCodeAt(at + 1) === 91) && !embedded(at, end)) return null;
+          if (c0 === 34 && opensJson(t, at, end - 1) && !embedded(at, end)) return null;
           from = end;
         }
         continue;
@@ -645,7 +709,7 @@ export function scrubJsonText(t: string, depth = 0): string | null {
       else if (c0 === 34 && end < 0) return null;
       if (end < 0) { if (open) return null; continue; }
       if (!open) {
-        if (c0 === 34 && (t.charCodeAt(at + 1) === 123 || t.charCodeAt(at + 1) === 91) && !embedded(at, end)) return null;
+        if (c0 === 34 && opensJson(t, at, end - 1) && !embedded(at, end)) return null;
         from = end;
       }
       if (nc + 2 > codes.length) codes = grow(codes);
@@ -653,7 +717,7 @@ export function scrubJsonText(t: string, depth = 0): string | null {
       if (open) codeEnd = end;
       // the scan goes on INSIDE an open value: whether it is withheld is known only at the end
     } else if (!open && end > at) {
-      if (c0 === 34 && (t.charCodeAt(at + 1) === 123 || t.charCodeAt(at + 1) === 91) && !embedded(at, end)) return null;
+      if (c0 === 34 && opensJson(t, at, end - 1) && !embedded(at, end)) return null;
       from = end; // past a scalar: no name is looked for inside a value
     }
     if (ne / 3 > MAX_JSON_TEXT_EDITS) return null;

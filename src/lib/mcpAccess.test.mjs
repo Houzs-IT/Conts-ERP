@@ -659,3 +659,24 @@ test('scrub limits (re-review 5): a JSON lexer, strings in lists skipped; embedd
   assert.deepEqual(keyWords('XMLHttpRequest'), ['xml', 'http', 'request']);
   assert.deepEqual(keyWords('APIKeyHMACSecret'), ['api', 'key', 'hmac', 'secret']);
 });
+
+test('scrub limits (re-review 6): first NDJSON line, broken embedded JSON, lone quotes, deep encoding, escaped JSON in prose', () => {
+  const enc = (o, n) => { let s = JSON.stringify(o); for (let i = 1; i < n; i++) s = JSON.stringify({ d: s }); return s; };
+  const cases = [
+    '{"password":"SECRET1"}\n{"b":1}', '[{"token":"SECRET1"}]\n[1]', 'note: {"password":"SECRET1"}\n{"b":1}',
+    '{"d":"{\\"password\\":\\"SECRET1\\""}', '{"d":"{\\"password\\":\\"SECRET1\\",}"}',
+    '{"d":"{\\"password\\":\\"SECRET1\\"}\\q"}', '{"d":"{\\"password\\":\\"SECRET1\\"}\t"}',
+    'Size 5" monitor. Config: {"apiKey":"SECRET1"}', 'Unexpected token " in JSON {"user":"a","password":"SECRET1"}', 'He said "hi. {"password":"SECRET1"}',
+    enc({ password: 'SECRET1' }, 4), enc({ password: 'SECRET1' }, 5),
+    '{"d":" {\\"password\\":\\"SECRET1\\"}",}', '{"d":"\\n{\\"password\\":\\"SECRET1\\"}"}',
+    'log: {\\"password\\":\\"SECRET1\\"}', '{"{\\"password\\":\\"SECRET1\\"}":1}',
+  ];
+  const pad = 'p'.repeat(MAX_JSON_PARSE_CHARS + 100);
+  for (const c of cases) {
+    assert.ok(!scrubText(c).includes('SECRET1'), `small: ${c}`);
+    assert.ok(!scrubText(`${c}\n${pad}`).includes('SECRET1'), `over 1 MB: ${c}`);
+  }
+  // Names about a credential are not credentials; formatting is kept when nothing is removed.
+  for (const k of ['passwordPolicy', 'tokenCount', 'tokenExpiresAt', 'passwordUpdatedAt', 'hasPassword']) assert.equal(isSecretKeyName(k), false, k);
+  for (const c of ['{"a": 1,\n  "b": 2}\n', 'notes\n{"a":1}\n', '{"a":1}\n{"b":2}\n', 'Size 5" monitor, 3" legs, {"name":"x"}']) assert.equal(scrubText(c), c);
+});
