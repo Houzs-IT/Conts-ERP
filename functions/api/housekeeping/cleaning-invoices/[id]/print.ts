@@ -38,7 +38,11 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
 
   const sp = new URL(request.url).searchParams;
   if (sp.get('format') === 'pdf' && !sp.get('payment')) {
-    const bytes = await cleaningInvoicePdf(inv, company);
+    // The logo as the printed invoice shows it; the PDF goes without it rather than fail if it cannot be read.
+    const logoUrl = new URL(company.logo || '/brand/the-conts-logo.png', request.url).toString();
+    const logoRes = await (env.ASSETS ? env.ASSETS.fetch(new Request(logoUrl)) : fetch(logoUrl)).catch(() => null);
+    const logo = logoRes?.ok && (logoRes.headers.get('content-type') ?? '').includes('png') ? new Uint8Array(await logoRes.arrayBuffer()) : null;
+    const bytes = await cleaningInvoicePdf(inv, company, logo);
     return new Response(bytes as unknown as BodyInit, { headers: { 'content-type': 'application/pdf', 'content-disposition': `attachment; filename="invoice-${inv.invoiceNo.replace(/[^A-Za-z0-9._-]/g, '_')}.pdf"`, 'cache-control': 'private, no-store' } });
   }
   const paymentId = sp.get('payment');
@@ -63,7 +67,7 @@ ${party}
   const paid = inv.payments.filter(p => p.receiptStatus !== 'CANCELLED');
   const body = `<div class="lh-title"><h1>Invoice</h1><span class="lh-docno">${esc(inv.invoiceNo)}</span></div>
 ${inv.status === 'CANCELLED' ? '<div class="lh-void">This invoice is cancelled.</div>' : ''}
-${party}
+${party.replace(/<dl>$/, '<dl class="lh-right">')}
     <div><dt>Invoice date</dt><dd>${esc(longDate(inv.invoiceDate))}</dd></div>
   </dl></div>
 <table class="lh-table"><thead><tr><th style="width:8%">No</th><th>Description</th><th style="width:16%">Date</th><th class="num" style="width:18%">Amount</th></tr></thead><tbody>
@@ -72,5 +76,5 @@ ${inv.lines.map((l, i) => `  <tr><td>${i + 1}</td><td>${esc(l.description)}</td>
 ${paid.map(p => `  <tr class="lh-minor"><td colspan="3">Paid ${esc(longDate(p.paidAt))}, ${esc(METHOD[p.method] ?? p.method)}${p.receiptNo && p.receiptStatus === 'FORMAL' ? ` (${esc(p.receiptNo)})` : ''}</td><td class="num">− ${ringgit(p.amountSen)}</td></tr>`).join('\n')}
 ${paid.length ? `  <tr class="lh-total"><td colspan="3">Balance due</td><td class="num">${ringgit(inv.outstandingSen)}</td></tr>` : ''}
 </tbody></table>`;
-  return printPage({ company, title: `Invoice ${inv.invoiceNo}`, body, watermark: inv.status === 'CANCELLED' ? 'CANCELLED' : undefined, filename: `invoice-${inv.invoiceNo}.html` });
+  return printPage({ company, title: `Invoice ${inv.invoiceNo}`, body, watermark: inv.status === 'CANCELLED' ? 'CANCELLED' : undefined, filename: `invoice-${inv.invoiceNo}.html`, plainFooter: true });
 };
