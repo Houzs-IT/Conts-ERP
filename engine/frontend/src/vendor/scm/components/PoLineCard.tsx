@@ -52,7 +52,7 @@ import { SearchableSelect } from './SearchableSelect';
 import { SoLineBinderSelect } from './SoLineBinderSelect';
 import styles from '../../../pages/scm-v2/SalesOrderDetail.module.css';
 import { DateField } from "./DateField";
-import { showsVariantEditor } from '../lib/variant-editor-groups';
+import { purchaseLineVariantCategory, showsVariantEditor } from '../lib/variant-editor-groups';
 
 
 const fmtRm = (centi: number | null | undefined, currency = 'MYR'): string => {
@@ -234,7 +234,8 @@ export const PoLineCard = ({
   const categoryLabel = l.category?.toUpperCase() ?? 'UNSET';
   // PR #135 — only sofa / bedframe carry a variant editor (mattress size +
   // branding are encoded in the SKU code itself).
-  const showVariants = showsVariantEditor(l.category) && Boolean(maint);
+  const variantCategory = purchaseLineVariantCategory(l.category, allSkus.find((sku) => sku.code === l.itemCode));
+  const showVariants = showsVariantEditor(variantCategory) && Boolean(maint);
   /* THE SPECIAL ORDER IS NOT A BEDFRAME/SOFA FEATURE. Owner 2026-09-10, after
      the field opened on the Sales Order: 「你确定是 CS order 有而已，还是全部吗？
      我们的包括 DO 等等，全部都是要带过去的哦…POGR 是不是也是要能看得到这些数据？」
@@ -457,8 +458,23 @@ export const PoLineCard = ({
             color: 'var(--fg-muted)',
             marginBottom: 'var(--space-2)',
           }}>
-            {mfgCategoryLabel(l.category)} Variants
+            {mfgCategoryLabel(variantCategory)} Variants
           </div>
+
+          {variantCategory === 'curtain' && (
+            <div className={styles.formGrid4}>
+              <label className={styles.field}>
+                <span className={styles.fieldLabel}>Fabrics</span>
+                <SearchableSelect
+                  className={styles.fieldSelect}
+                  value={String(l.variants.fabricCode ?? '')}
+                  disabled={identityLocked}
+                  onChange={(v) => onSetVariant('fabricCode', v)}
+                  options={[...fabrics.filter((f) => f.is_active !== false || f.fabric_code === String(l.variants.fabricCode ?? ''))].sort((a, b) => byText(fabricOptionLabel(a), fabricOptionLabel(b))).map((f) => ({ value: f.fabric_code, label: fabricOptionLabel(f) }))}
+                />
+              </label>
+            </div>
+          )}
 
           {/* BEDFRAME — Fabrics · Gaps · Divan · Leg (dropdowns) + Special Orders.
               Total Height is AUTO-COMPUTED (Divan + Leg + Gap) in the parent's
