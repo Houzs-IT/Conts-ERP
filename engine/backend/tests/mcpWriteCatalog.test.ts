@@ -345,3 +345,12 @@ describe("no delete, ever: review of #1768", () => {
     expect(route("POST /api/scm/sales-invoices/:id/items/from-do/:doId").reason).toMatch(/delivery order's lines/);
   });
 });
+
+describe("no delete, ever: undo words are a known list; action words inside a key (as Property OS)", () => {
+  test("unitdelete / undoremove are deletes; unarchive / undo are not; statusCode and archival are read", () => {
+    for (const p of ["/api/zz/:id/unitdelete", "/api/zz/:id/undoremove"]) expect(isDeleteRoute("POST", p), p).toBe(true);
+    for (const p of ["/api/zz/:id/unarchive", "/api/zz/:id/unhide", "/api/zz/:id/undelete", "/api/zz/:id/undo", "/api/zz/:id/unremove"]) expect(isDeleteRoute("POST", p), p).toBe(false);
+    for (const b of [{ statusCode: "deleted" }, { kind: "archival" }, { actionKind: "purge" }, { op: "unitdelete" }]) expect(isDeleteAction(b), JSON.stringify(b)).toBe(true);
+    for (const b of [{ statusCode: "active" }, { kind: "arrival" }, { action: "undo" }]) expect(isDeleteAction(b), JSON.stringify(b)).toBe(false);
+  });
+});

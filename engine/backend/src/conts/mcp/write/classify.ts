@@ -28,10 +28,13 @@ export const ROWS_DELETE_REASON = "it deletes rows (DELETE FROM, a soft delete o
  *  DELETEAll -> bulk, delete / delete, all). */
 const segWords = (seg: string): string[] =>
   seg.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").split(/[-_.\s]+/).filter(Boolean);
-/** The roots of a delete inside a run-together word ("deleteall", "bulkremove", "softdelete"); "un..." (unarchive,
- *  unhide) is the way back, not a delete (review of #1765 / #1768). */
-const DELETE_ROOT = /(delete|remove|destroy|purge|trash|archive|erase|wipe|discard)/i;
-const saysDeleteWord = (w: string): boolean => DELETE_WORD.test(w) || (!/^un/i.test(w) && DELETE_ROOT.test(w));
+/** The roots of a delete inside a run-together word or another form of it ("deleteall", "bulkremove", "softdelete",
+ *  "deletion", "archival", "unitdelete", "undoremove"). */
+const DELETE_ROOT = /(delet|remov|destroy|destruct|purg|trash|archiv|erase|erasure|wipe|discard)/i;
+/** The way back, not a delete: only these exact words (a known list, not "starts with un"). Keep in step with
+ *  functions/_lib/mcpCatalog.ts in Property OS. */
+const UNDO_WORD = /^(unarchive|unarchived|unhide|unhidden|undelete|undeleted|undo|unremove|unremoved)$/i;
+const saysDeleteWord = (w: string): boolean => DELETE_WORD.test(w) || (!UNDO_WORD.test(w) && DELETE_ROOT.test(w));
 const pathWords = (p: string): string[] =>
   p.split("?")[0].split("/").filter((s) => s && !s.startsWith(":") && s !== "*").flatMap(segWords);
 /** Every HTTP DELETE, and any route whose path says delete, remove, destroy, purge, trash, hide, archive (DELETE_WORD,
@@ -40,7 +43,9 @@ export function isDeleteRoute(method: string, path: string): boolean {
   return method.toUpperCase() === "DELETE" || pathWords(path).some(saysDeleteWord);
 }
 /** Body keys that name the action a write takes ({ action: "delete" }, { mode: "remove" }, { status: "archived" }). */
-const ACTION_KEY = /^(action|actions|action_?type|op|ops|operation|operations|intent|do|verb|mode|type|kind|command|cmd|method|status|state)$/i;
+const ACTION_WORD = /^(action|actions|op|ops|operation|operations|intent|do|verb|mode|type|kind|command|cmd|method|status|state)$/i;
+/** A key names the action when one of its words does (statusCode, actionKind). */
+const ACTION_KEY = { test: (k: string): boolean => segWords(k).some((w) => ACTION_WORD.test(w)) };
 const saysDelete = (v: string): boolean => segWords(v).some(saysDeleteWord);
 /** A flag that turns a delete on: true, 1, "true", "yes", "y", "on". */
 const flagOn = (v: unknown): boolean => v === true || v === 1 || (typeof v === "string" && /^(true|yes|y|on|1)$/i.test(v.trim()));
