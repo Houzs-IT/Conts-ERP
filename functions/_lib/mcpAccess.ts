@@ -776,12 +776,26 @@ const LOCAL_SECRET_LABEL = /\u5bc6\u7801|\u5bc6\u78bc|PIN[\u7801\u78bc]|^kata[ -
  *  guest Wi-Fi password", "Door code is"), or it is just "Pass". Header words (credential, cookie, authorization) do
  *  not count here: "Credential fields removed:" is the note this file writes itself. A pin next to map/lat/... is a
  *  map pin. */
-/** A credential word followed by one of these names something else: "PIN pad", "password policy". */
+/** A credential word followed by one of these may name something else ("PIN pad", "password policy", "door code
+ *  changed by"): its value is kept only when it cannot be the code (labelValueKept). */
 const LABEL_OTHER_NOUN = new Set(['pad', 'pads', 'policy', 'policies', 'manager', 'strength', 'length', 'rule', 'rules', 'field', 'fields', 'protected', 'generator', 'hint', 'hints', 'holder', 'holders', 'expiry', 'form', 'page', 'screen', 'prompt', 'service', 'fee', 'fees', 'reader', 'keypad']);
-/** ... or an event: "password reset", "door code changed by". It is not a credential when the label goes on to say
- *  who, when or what it cost ("changed by", "reset fee"), or the value is a price, a date, yes / no or a number. */
 const LABEL_EVENT = new Set(['reset', 'resets', 'change', 'changed', 'changes', 'update', 'updated', 'updates', 'request', 'requested', 'requests', 'expires', 'expired']);
-const LABEL_EVENT_DETAIL = new Set(['by', 'on', 'at', 'date', 'time', 'fee', 'price', 'cost', 'charge', 'count', 'status']);
+/** Labels that only say which one: "Password changed, new: x". */
+const LABEL_WHICH_WORDS = new Set(['new', 'old', 'current', 'temp', 'temporary', 'now', 'is', 'to', 'baru', 'lama']);
+/** Labels whose bare number is a count, not a code: "PIN length: 6", "Password attempts: 3". */
+const LABEL_COUNT_WORDS = new Set(['count', 'counts', 'length', 'min', 'max', 'minimum', 'maximum', 'attempts', 'tries', 'strength']);
+/** Whether a credential label's value (`head`, trimmed) is kept. Prose is kept for any label. For a label that may name
+ *  something else (sv 4: "Password changed", sv 5: "PIN pad", "Password reset") a date, true / false or an amount of
+ *  money is kept too. A bare number is kept only after a count label, and never 4 to 8 digits; a single token with a
+ *  digit is otherwise always withheld. */
+function labelValueKept(label: string, sv: number, head: string): boolean {
+  if (isProse(head)) return true;
+  if (/^-?\d{1,3}$/.test(head) || /^-?\d+\.\d+$/.test(head) || /^\d{9,}$/.test(head)) {
+    if (!/^\d{4,8}$/.test(head) && keyWords(label).some((x) => LABEL_COUNT_WORDS.has(x))) return true;
+  }
+  if (sv === 1) return false;
+  return /^(true|false|yes|no)$/i.test(head) || DATE_LIKE.test(head) || /^(?:RM|MYR|USD|SGD|S?\$)[ \t]?\d[\d,]*(?:\.\d+)?$/i.test(head);
+}
 function labelVerdict(label: string): 0 | 1 | 4 | 5 {
   if (LOCAL_SECRET_LABEL.test(label)) return 1;
   const w = keyWords(label);
@@ -794,17 +808,20 @@ function labelVerdict(label: string): 0 | 1 | 4 | 5 {
     else if (i + 1 < w.length && !SECRET_HEADER_WORDS.has(w[i + 1]) && secretWords([w[i], w[i + 1]])) next = i + 2;
     if (next < 0) continue;
     const after = w[next] ?? '';
-    if (LABEL_OTHER_NOUN.has(after)) continue;
-    if (LABEL_EVENT.has(after)) {
-      if (w.slice(next + 1).some((x) => LABEL_EVENT_DETAIL.has(x))) continue;
-      return 5;
-    }
+    if (LABEL_OTHER_NOUN.has(after) || LABEL_EVENT.has(after)) return 5;
     return aboutWords(w) ? 4 : 1;
   }
   return 0;
 }
-/** The next label after , ; | or / ("…, Checkout: 11am"): where a withheld value ends. */
-const NEXT_LABEL = /[,;|\/][ \t\u3000]*[A-Za-z\u00c0-\u024f\u4e00-\u9fff][\w\u00c0-\u024f\u4e00-\u9fff'.-]{0,40}(?:[ \t][\w\u00c0-\u024f\u4e00-\u9fff'.-]{1,40}){0,3}[ \t]*[:=\uFF1A]/y;
+/** Whether the quote at `e` can close a JSON string: } ] , : or the end of the text or line follow it. */
+function closesJsonString(t: string, e: number): boolean {
+  let a = e + 1;
+  while (a < t.length && (t[a] === ' ' || t[a] === '\t')) a++;
+  return a >= t.length || '}],:\n\r'.includes(t[a]);
+}
+/** The next label after , ; | or / and a space ("…, Checkout: 11am"): where a withheld value ends. Its words have no
+ *  digits and a space follows its colon, so "a,b,c/hunter2: x" is one value. */
+const NEXT_LABEL = /[,;|\/][ \t\u3000]+[A-Za-z\u00c0-\u024f\u4e00-\u9fff][A-Za-z\u00c0-\u024f\u4e00-\u9fff'.-]{0,40}(?:[ \t][A-Za-z\u00c0-\u024f\u4e00-\u9fff'.-]{1,40}){0,3}[ \t]*(?:[:=][ \t]|\uFF1A)/y;
 /** Where a value from `at` ends: a line break, a written \n / \r, a separator before another label, or, in JSON
  *  text, the closing quote of the string the label sits in; `max` characters at most. */
 function lineEnd(t: string, at: number, max = Infinity, json = false): number {
@@ -817,7 +834,7 @@ function lineEnd(t: string, at: number, max = Infinity, json = false): number {
       e++; // an escaped character (\" included)
       continue;
     }
-    if (json && c === 34) return e;
+    if (json && c === 34 && closesJsonString(t, e)) return e;
     if (c === 44 || c === 59 || c === 124 || c === 47) { NEXT_LABEL.lastIndex = e; if (NEXT_LABEL.test(t)) return e; }
   }
   return stop;
@@ -828,21 +845,32 @@ function withholdKeyValueLines(t: string, json = false): string | null {
   if (!/[:=\uFF1A]/.test(t)) return withholdNoColonCodes(t);
   const pieces: string[] = [];
   let at = 0, n = 0;
-  // Whether t[q] is inside a JSON string; q only moves forward, so the whole scan reads t once.
-  let q = 0, inString = false;
+  // Whether t[q] is inside a JSON string: one that opens after { [ , : (or the start) and has no line break; q only
+  // moves forward, so the whole scan reads t once. Quotes in prose ('60" long') open none.
+  let q = 0, inString = false, opened = false;
   const stringAt = (to: number): boolean => {
     for (; q < to; q++) {
       const c = t.charCodeAt(q);
-      if (c === 34) inString = !inString;
-      else if (c === 92 && inString) q++;
+      if (c === 10 || c === 13) inString = false;
+      else if (c === 34) {
+        inString = !inString;
+        if (inString) { let b = q - 1; while (b >= 0 && (t[b] === ' ' || t[b] === '\t')) b--; opened = b < 0 || '{[,:\n\r'.includes(t[b]); }
+      } else if (c === 92 && inString) q++;
     }
-    return inString;
+    return inString && opened;
   };
   KEY_VALUE_LINE.lastIndex = 0;
   for (let m = KEY_VALUE_LINE.exec(t); m; m = KEY_VALUE_LINE.exec(t)) {
     const name = m[2];
     const valueAt = m.index + m[1].length + m[2].length + m[3].length;
-    const sv = labelVerdict(name);
+    let sv = labelVerdict(name);
+    // "Password changed, new: x": a label that only says which one (new, old, current) after a credential's
+    // label in the same line is that credential's.
+    if (!sv && name.length <= 9 && LABEL_WHICH_WORDS.has(name.toLowerCase()) && /^[,;|\/]/.test(m[1])) {
+      let b = m.index - 1;
+      while (b >= 0 && m.index - b <= 80 && !/[,;|\/\n\r:=\uFF1A]/.test(t[b])) b--;
+      if (labelVerdict(t.slice(b + 1, m.index))) sv = 1;
+    }
     // Not a credential's label (or a kept value): the scan goes on from its value, where "SSID: Villa, Password: x"
     // has another label.
     const next = () => { KEY_VALUE_LINE.lastIndex = valueAt; };
@@ -850,9 +878,10 @@ function withholdKeyValueLines(t: string, json = false): string | null {
     const quoted = json && stringAt(m.index);
     // Only the first PROSE_MAX characters are read to judge the value; a withheld one runs to the end of its line.
     const head = t.slice(valueAt, lineEnd(t, valueAt, PROSE_MAX + 1, quoted)).trim();
-    if (head === '' || head === 'null' || head.startsWith(CODE_WITHHELD) || head.startsWith('{') || head.startsWith('[') || isProse(head)) { next(); continue; }
-    if ((sv === 4 || sv === 5) && (/^(true|false|yes|no|-?\d[\d.]*)$/i.test(head) || DATE_LIKE.test(head))) { next(); continue; }
-    if (sv === 5 && /^(?:RM|MYR|USD|SGD|S?\$)[ \t]?\d[\d,.]*$/i.test(head)) { next(); continue; }
+    // Already withheld, unless a quote that ends no JSON string follows: there the lexer read a string in prose
+    // ('Size 5" monitor, Password: ab"SECRET'), and the rest of the value is after the quote.
+    const done = head.startsWith(CODE_WITHHELD) && (head[CODE_WITHHELD.length] !== '"' || quoted);
+    if (head === '' || head === 'null' || done || head.startsWith('{') || head.startsWith('[') || labelValueKept(name, sv, head)) { next(); continue; }
     pieces.push(t.slice(at, valueAt), CODE_WITHHELD);
     at = lineEnd(t, valueAt, Infinity, quoted);
     // A value cut at a separator or a closing quote keeps the spaces before it ("x | Parking").

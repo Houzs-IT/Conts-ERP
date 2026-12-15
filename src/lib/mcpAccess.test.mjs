@@ -806,10 +806,10 @@ test('#1755 review 2: a label inside a JSON string withholds up to its closing q
   const big = scrubText(JSON.stringify(rows));
   assert.ok(big.length > MAX_JSON_PARSE_CHARS && !big.includes('zk91q'));
   assert.deepEqual(JSON.parse(big).map((r) => r.id), rows.map((r) => r.id));
-  for (const c of ['x "Note: C:\\x\\nPassword: hunter2" y', `x "Note: C:\\x\\nPassword: hunter2" y\n${pad}`]) {
-    const out = scrubText(c);
-    assert.ok(!out.includes('hunter2') && /Password: \(withheld\)" y/.test(out), out.slice(0, 60));
-  }
+  // In prose a quote does not end a value (see the re-review test below): only a string opened after { [ , : and
+  // closed before } ] , : or the end of the line does.
+  for (const c of ['x "Note: C:\\x\\nPassword: hunter2" y', `x "Note: C:\\x\\nPassword: hunter2" y\n${pad}`]) assert.ok(!scrubText(c).includes('hunter2'));
+  assert.equal(scrubText('["Note: C:\\\\x\\nPassword: hunter2", "y"]'), '["Note: C:\\\\x\\nPassword: (withheld)","y"]');
   assert.equal(scrubText('Password: (withheld) by policy\nPIN: (withheld)'), 'Password: (withheld) by policy\nPIN: (withheld)');
 });
 
@@ -820,8 +820,8 @@ test('#1755 review 3-4: a value ends before the next label, nouns after a creden
     ['Check-in: 3pm, Door code: 4455, Checkout: 11am, Parking: B2', 'Check-in: 3pm, Door code: (withheld), Checkout: 11am, Parking: B2'],
     ['Wifi: Villa / Password: hunter2 | Parking: B2', 'Wifi: Villa / Password: (withheld) | Parking: B2'],
     ['Password: abc,def', 'Password: (withheld)'], ['Password: abc, def; ghi', 'Password: (withheld)'],
-    ['Item: Door lock, PIN pad, qty: 2, price: RM120', null], ['PIN pad: Yale 3000', null], ['Password policy: 12 characters', null],
-    ['Door code changed by: Aminah', null], ['Password reset: RM50', null], ['Password reset: hunter2', 'Password reset: (withheld)'],
+    ['Item: Door lock, PIN pad, qty: 2, price: RM120', null], ['Password policy: must be at least twelve characters', null],
+    ['Password reset: RM50', null], ['Password reset: hunter2', 'Password reset: (withheld)'],
     // A no-colon code comes right after the label and looks like one.
     ['Kata laluan 2024 baharu', null], ['pass 1st floor gate', null], ['Passcode 4455 for the door', 'Passcode (withheld) for the door'], ['Password is abc123', 'Password is (withheld)'],
   ];
@@ -829,5 +829,26 @@ test('#1755 review 3-4: a value ends before the next label, nouns after a creden
     assert.equal(scrubText(c), want ?? c);
     assert.equal(scrubText(`${c}\n${pad}`), `${want ?? c}\n${pad}`);
     assert.equal(scrubValue({ v: c }).v, want ?? c);
+  }
+});
+
+test('#1755 re-review: a word after a credential label keeps only prose, dates, yes / no or money; bare numbers only for counts; quotes in prose', () => {
+  const pad = PAD_1755;
+  const V = /4455|hunter2|tide88|sunflower|SECRET|nter2/;
+  const leaks = ['Door code changed to: 4455', 'PIN pad: 4455', 'Password field: hunter2', 'Password manager: hunter2', 'Wi-Fi password policy: tide88',
+    'Password hint: sunflower', 'Password reset by: hunter2', 'Password update status: hunter2', 'PIN changed at: 4455', 'PIN changed on: 4455',
+    'Door code updated today: 4455', 'New door code (changed): 4455', 'Password changed, new: hunter2', 'PIN updated: 4455', 'PIN changed: 4455',
+    'Door code changed: 4455', 'Bed 60" long\nPassword: ab"SECRET', 'He said "hi\nPassword: hu"nter2"', 'Size 5" monitor, Password: ab"SECRET',
+    'Password: a,b,c/hunter2: x'];
+  for (const c of leaks) {
+    assert.ok(!V.test(scrubText(c)), `small: ${c}`);
+    assert.ok(!V.test(scrubText(`${c}\n${pad}`).slice(0, 200)), `over 1 MB: ${c}`);
+    assert.ok(!V.test(JSON.stringify(scrubValue({ v: c }))), `in a field: ${c}`);
+    assert.ok(!V.test(scrubText(`${JSON.stringify({ note: c })}\n${pad}`).slice(0, 200)), `in a field over 1 MB: ${c}`);
+  }
+  for (const c of ['Item: Door lock, PIN pad, qty: 2, price: RM120', 'Password reset: RM50', 'Password reset fee: RM 35.00', 'Password policy: must be changed every month',
+    'PIN length: 6', 'Password attempts: 3', 'Password changed: 2024-05-01', 'Password reset: yes', 'Door code changed by the owner on Monday']) {
+    assert.equal(scrubText(c), c);
+    assert.equal(scrubText(`${c}\n${pad}`), `${c}\n${pad}`);
   }
 });
