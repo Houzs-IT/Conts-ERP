@@ -214,6 +214,8 @@ export interface DataTableProps<T, L = never> {
    *  <Pagination> under the table. Resets to page 1 when the row count or sort
    *  changes. `undefined` = no paging. Wins over `initialRowLimit`. */
   pageSize?: number;
+  pageSizeOptions?: number[];
+  onPageSizeChange?: (pageSize: number) => void;
   /** The order rows open in while no header sort is active (client-side). */
   defaultSort?: (a: T, b: T) => number;
   /** Enable drag-to-reorder of rows. Called with the new full order of the

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
 import { fmtDateTime, fmtQty } from '../../vendor/shared/format';
@@ -28,7 +28,10 @@ type HinlimStockRow = {
 
 type HinlimStockResponse = { rows: HinlimStockRow[]; fetchedAt: string };
 
-const HINLIM_STOCK_STALE_MS = 5 * 60_000;
+const HINLIM_STOCK_STALE_MS = 15 * 60_000;
+const HINLIM_STOCK_KEEP_MS = 60 * 60_000;
+const HINLIM_STOCK_QUERY_KEY = ['hinlim-stock'] as const;
+const PAGE_SIZE_CHOICES = [25, 50, 100];
 const STAT_GRID = 'grid grid-cols-2 md:grid-cols-4 gap-3';
 const FILTER_PANEL = 'grid grid-cols-1 gap-3 rounded-xl border border-border bg-surface p-4 sm:grid-cols-2 lg:grid-cols-[2fr_repeat(4,minmax(0,1fr))]';
 const FILTER_LABEL = 'flex min-w-0 flex-col gap-1.5 text-xs font-semibold text-ink-secondary';
@@ -123,11 +126,19 @@ const HINLIM_COLUMNS: Column<HinlimStockRow>[] = [
 ];
 
 export function HinlimStock() {
+  const queryClient = useQueryClient();
   const stockQuery = useQuery({
-    queryKey: ['hinlim-stock'],
+    queryKey: HINLIM_STOCK_QUERY_KEY,
     queryFn: () => authedFetch<HinlimStockResponse>('/hinlim-stock'),
     staleTime: HINLIM_STOCK_STALE_MS,
+    gcTime: HINLIM_STOCK_KEEP_MS,
+    retry: false,
   });
+  const refreshMutation = useMutation({
+    mutationFn: () => authedFetch<HinlimStockResponse>('/hinlim-stock?refresh=1'),
+    onSuccess: (freshStock) => queryClient.setQueryData(HINLIM_STOCK_QUERY_KEY, freshStock),
+  });
+  const [pageSize, setPageSize] = useState(PAGE_SIZE_CHOICES[0]);
   const [filteredRows, setFilteredRows] = useState<HinlimStockRow[] | null>(null);
   const [stockFilters, setStockFilters] = useState<StockFilters>(NO_STOCK_FILTERS);
   const allRows = useMemo(() => stockQuery.data?.rows ?? [], [stockQuery.data]);
@@ -142,6 +153,8 @@ export function HinlimStock() {
     setStockFilters((current) => ({ ...current, [filterKey]: filterValue }));
   const zeroStockNoPoCount = rowsOnScreen.filter((row) => !row.qty && !row.poQty).length;
   const isLoadingFigures = stockQuery.isLoading;
+  const isAskingHinlim = stockQuery.isFetching || refreshMutation.isPending;
+  const loadError = refreshMutation.error ?? stockQuery.error;
 
   return (
     <div className="flex flex-col gap-4">
@@ -158,10 +171,10 @@ export function HinlimStock() {
               type="button"
               variant="secondary"
               icon={<RefreshCw size={14} strokeWidth={1.75} />}
-              disabled={stockQuery.isFetching}
-              onClick={() => { void stockQuery.refetch(); }}
+              disabled={isAskingHinlim}
+              onClick={() => refreshMutation.mutate()}
             >
-              {stockQuery.isFetching ? 'Refreshing' : 'Refresh'}
+              {isAskingHinlim ? 'Refreshing' : 'Refresh'}
             </Button>
           </div>
         }
@@ -203,11 +216,12 @@ export function HinlimStock() {
         <StatCard label="PO qty incoming" value={fmtQty(sumQty(rowsOnScreen, (row) => row.poQty))} pending={isLoadingFigures} />
         <StatCard label="Zero stock, no PO" value={String(zeroStockNoPoCount)} pending={isLoadingFigures} />
       </div>
-      {stockQuery.isError ? (
+      {loadError && (
         <div className="text-sm text-err">
-          {stockQuery.error instanceof Error ? stockQuery.error.message : 'Hinlim stock did not load.'} Press Refresh to try again.
+          {loadError instanceof Error ? loadError.message : 'Hinlim stock did not load.'} Press Refresh to try again.
         </div>
-      ) : (
+      )}
+      {(stockQuery.data || !loadError) && (
         <DataTable<HinlimStockRow>
           tableId="hinlim-stock"
           exportName="hinlim-stock"
@@ -217,6 +231,9 @@ export function HinlimStock() {
           loading={stockQuery.isLoading}
           emptyLabel={stockQuery.isLoading ? 'Asking Hin Lim for stock…' : 'No Hin Lim items to show.'}
           getRowKey={(row) => row.hinlimId}
+          pageSize={pageSize}
+          pageSizeOptions={PAGE_SIZE_CHOICES}
+          onPageSizeChange={setPageSize}
           onFilteredRowsChange={setFilteredRows}
         />
       )}
