@@ -677,6 +677,34 @@ test('scrub limits (re-review 6): first NDJSON line, broken embedded JSON, lone 
     assert.ok(!scrubText(`${c}\n${pad}`).includes('SECRET1'), `over 1 MB: ${c}`);
   }
   // Names about a credential are not credentials; formatting is kept when nothing is removed.
-  for (const k of ['passwordPolicy', 'tokenCount', 'tokenExpiresAt', 'passwordUpdatedAt', 'hasPassword']) assert.equal(isSecretKeyName(k), false, k);
+  assert.deepEqual(scrubValue({ passwordPolicy: 3, tokenCount: 2, tokenExpiresAt: '2026-12-01T10:00:00Z', passwordUpdatedAt: null, hasPassword: true }),
+    { passwordPolicy: 3, tokenCount: 2, tokenExpiresAt: '2026-12-01T10:00:00Z', passwordUpdatedAt: null, hasPassword: true });
   for (const c of ['{"a": 1,\n  "b": 2}\n', 'notes\n{"a":1}\n', '{"a":1}\n{"b":2}\n', 'Size 5" monitor, 3" legs, {"name":"x"}']) assert.equal(scrubText(c), c);
+});
+
+test('scrub limits (re-review 7): duplicate keys, JSON in prose strings, about-names by value, prose kept, key=value lines', () => {
+  const pad = 'p'.repeat(MAX_JSON_PARSE_CHARS + 100);
+  const leaks = [
+    '{"user":{"password":"SECRET1"},"user":{"name":"a"}}', '{"url":"https://x.com/reset?token=SECRET1","url":"https://example.com"}',
+    '{"payload":"{\\"user\\":{\\"token\\":\\"SECRET1\\"},\\"user\\":{}}"}',
+    '{"log":"request body {\\"password\\":\\"SECRET1\\"}"}', '{"note":"Size 5\\" monitor. Config: {\\"apiKey\\":\\"SECRET1\\"}"}', '{"log":"body: {\\"password\\":\\"SECRET1\\","}',
+    '{"passcodeSet":["SECRET1"]}', '{"accessCodeSet":"SECRET1"}', '{"tokenSet":{"value":"SECRET1"}}', '{"secretType":"SECRET1"}', '{"apiKeyType":"SECRET1"}',
+    '{"secret_date":"SECRET1"}', '{"wifi_password_at":"SECRET1"}', '{"is_token":"SECRET1"}', '{"doorPinRequired":"SECRET1"}', '{"passwordChanged":"SECRET1"}',
+    `Size 5" x {"${'a'.repeat(300)}password":"SECRET1"}`, 'Size 5" x {"password"&#58;"SECRET1"}', 'Size 5" x {"password"：:"SECRET1"}'.replace('：:', '：'),
+    'host: db\npassword: SECRET1\nport: 5432', 'DB_PASSWORD=SECRET1',
+  ];
+  for (const c of leaks) {
+    assert.ok(!scrubText(c).includes('SECRET1'), `small: ${c}`);
+    assert.ok(!scrubText(`${c}\n${pad}`).includes('SECRET1'), `over 1 MB: ${c}`);
+  }
+  // Prose that only mentions a credential name is kept whole, at both sizes.
+  for (const c of ['Error: field "password": must be at least 8 characters', 'Set "pin": the 6-digit door PIN the guest uses.', 'TV 55" mount. API "token": rotated by IT', 'alice,"password": reset done']) {
+    assert.equal(scrubText(c), c);
+    assert.equal(scrubText(`${c}\n${pad}`), `${c}\n${pad}`);
+  }
+  const list = JSON.stringify(Array.from({ length: 30000 }, (_, i) => i === 7 ? { error: 'field "password": required' } : { id: i, n: 'row of the list' }));
+  assert.ok(list.length > MAX_JSON_PARSE_CHARS);
+  assert.equal(scrubText(list), list);
+  // A key=value line keeps its name; only the value goes.
+  assert.equal(scrubText('host: db\npassword: SECRET1\nport: 5432'), 'host: db\npassword: (withheld)\nport: 5432');
 });

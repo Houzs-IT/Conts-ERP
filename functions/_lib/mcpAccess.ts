@@ -113,14 +113,36 @@ const MAP_PIN_NEIGHBOURS = new Set(['map', 'lat', 'lng', 'lon', 'long', 'latitud
 /** Longer than any SECRET_JOINED_SHAPE match ("smartlockpasswords", "verificationcodes"). */
 const JOINED_MAX = 24;
 
-/** Names ABOUT a credential, not the credential (re-review): passwordPolicy, tokenCount, passwordUpdatedAt,
- *  tokenExpiresAt, pwdLastSet, totp_enabled; and yes/no flags: hasPassword, isPinSet (mustChangePassword stays withheld, as before). */
-const ABOUT_LAST_WORDS = new Set(['policy', 'policies', 'count', 'counts', 'expires', 'expiry', 'expiration', 'expired', 'set', 'updated', 'changed', 'strength', 'length', 'rule', 'rules', 'required', 'enabled', 'type', 'at', 'date', 'time']);
+/** Names that may be ABOUT a credential rather than the credential (passwordPolicy, tokenCount, tokenExpiresAt,
+ *  hasPassword, isPinRequired): kept only when the value is a yes/no, a number, null or a date (aboutValueHarmless);
+ *  with any other value (passcodeSet: ["..."], secretType: "...") they are withheld like any credential. */
+const ABOUT_LAST_WORDS = new Set(['policy', 'policies', 'count', 'counts', 'expires', 'expiry', 'expiration', 'expired', 'updated', 'changed', 'strength', 'length', 'rule', 'rules', 'required', 'enabled', 'type', 'at', 'date', 'time']);
 const FLAG_FIRST_WORDS = new Set(['has', 'is', 'needs', 'requires', 'can']);
+const aboutWords = (w: string[]) => w.length > 1 && (ABOUT_LAST_WORDS.has(w[w.length - 1]) || FLAG_FIRST_WORDS.has(w[0]));
+export function isAboutSecretName(k: string): boolean {
+  return secretVerdict(k) === 4;
+}
+/** 0: not a credential; 1: a credential; 4: a name about one (kept with a harmless value). Words split once. */
+export function secretVerdict(k: string): 0 | 1 | 4 {
+  const w = keyWords(k);
+  return !secretWords(w) ? 0 : aboutWords(w) ? 4 : 1;
+}
+const DATE_LIKE = /^\d{4}-\d{2}-\d{2}(?:[T ][\d:.]+(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+/** A value an about-name may keep: true/false, a number, null, a date. */
+export function aboutValueHarmless(v: unknown): boolean {
+  return v === null || typeof v === 'boolean' || typeof v === 'number' || (typeof v === 'string' && DATE_LIKE.test(v));
+}
+/** The same for a scalar written in JSON text. */
+function aboutJsonHarmless(raw: string): boolean {
+  if (raw === 'null' || raw === 'true' || raw === 'false' || /^-?\d/.test(raw)) return true;
+  if (raw.charCodeAt(0) !== 34 || raw.length > 40) return false;
+  return DATE_LIKE.test(raw.slice(1, -1));
+}
 
 export function isSecretKeyName(k: string): boolean {
-  const w = keyWords(k);
-  if (w.length > 1 && (ABOUT_LAST_WORDS.has(w[w.length - 1]) || FLAG_FIRST_WORDS.has(w[0]))) return false;
+  return secretWords(keyWords(k));
+}
+function secretWords(w: string[]): boolean {
   const mapPin = (i: number) => MAP_PIN_NEIGHBOURS.has(w[i - 1] ?? '') || MAP_PIN_NEIGHBOURS.has(w[i + 1] ?? '');
   for (let i = 0; i < w.length; i++) {
     if ((w[i] === 'pin' || w[i] === 'pins') && mapPin(i)) continue;
@@ -160,7 +182,9 @@ export function redactSecrets(v: unknown): { value: unknown; removed: Set<string
       const access = accessItem(o);
       const out: Record<string, unknown> = {};
       for (const [k, val] of Object.entries(o)) {
-        if (isSecretKeyName(k) || (access && ACCESS_CODE_KEYS.has(k))) { removed.add(k); hits++; continue; }
+        const sv = secretVerdict(k);
+        const secret = sv === 1 || (sv === 4 && !aboutValueHarmless(val));
+        if (secret || (access && ACCESS_CODE_KEYS.has(k))) { removed.add(k); hits++; continue; }
         out[k] = walk(val, depth + 1);
       }
       return out;
@@ -188,7 +212,18 @@ export function redactSecrets(v: unknown): { value: unknown; removed: Set<string
       strings++;
       const clean = walk(inner, depth + 1);
       strings--;
-      return hits > before ? JSON.stringify(clean) : x;
+      // Nothing removed from the parsed copy: the string as it came, but only when the text rules agree (a key
+      // written twice keeps its LAST copy in JSON.parse; the first may hold the credential).
+      if (hits === before && scrubJsonText(x) === x) return x;
+      if (hits === before) { removed.add('(embedded JSON)'); hits++; }
+      return JSON.stringify(clean);
+    }
+    // Text with JSON members in it ("request body {\"password\":...}", "Size 5\" ... {\"apiKey\":...}"): the text rules.
+    if (typeof x === 'string' && x.includes('":')) {
+      const clean = scrubJsonText(x);
+      if (clean === x) return x;
+      removed.add('(embedded JSON)'); hits++;
+      return clean === null ? JSON_TEXT_WITHHELD : clean;
     }
     return x;
   };
@@ -492,7 +527,9 @@ export function scrubText(t: string): string {
   const asJson = (s: string): string => {
     const parsed = JSON.parse(s);
     const clean = JSON.stringify(scrubValue(parsed));
-    return clean === JSON.stringify(parsed) ? s : clean + (/\s*$/.exec(s)?.[0] ?? '');
+    // As it came only when the text rules agree too: JSON.parse keeps the LAST copy of a key written twice.
+    if (clean === JSON.stringify(parsed) && scrubJsonText(s) === s && !withholdLinksInText(s).hit) return s;
+    return clean + (/\s*$/.exec(s)?.[0] ?? '');
   };
   const trimmed = t.trim();
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
@@ -594,24 +631,45 @@ function jsonName(raw: string): string | null {
 /** Most edits text mode makes in one text: past this the text is withheld (each edit keeps a piece of the output). */
 export const MAX_JSON_TEXT_EDITS = 100_000;
 
-/** A quoted credential name followed by a colon anywhere in the text, quotes paired or not ("<name>"\s*:, escaped
- *  quotes included), whose value is not null: the lexer missed it (a lone inch mark earlier on the line, JSON escaped
- *  into prose) and the caller withholds the whole text. Linear: each try runs to the next quote, 200 characters at
- *  most. */
-const ANY_QUOTED_NAME = /"([^"\r\n]{1,200})"\s*:\s*/g;
-function secretNameLeft(t: string): boolean {
+/** A quoted credential name followed by a colon anywhere in the text, quotes paired or not, escaped quotes
+ *  included: what the lexer missed (a lone inch mark earlier on the line, JSON escaped into prose, JSON inside a member
+ *  name) when its value is not null, and the caller withholds the whole text. Counted only where a JSON member can
+ *  be: after "{", "[" or "," (or that and a backslash, for escaped JSON), with a JSON value after the colon (a quote,
+ *  a number, true/false, "{", "["), so prose ('field "password": must be 8 characters', 'alice,"password": reset')
+ *  is not. Colons written as &#58; or a fullwidth colon count too. Linear: a try runs to the next quote, and a quote
+ *  stops it. Lookalike letters (Cyrillic "раssword") are not caught: a known limit. */
+const ANY_QUOTED_NAME = /"([^"\r\n]+)"\s*(?::|\uFF1A|&#58;|&#x3[aA];)\s*/g;
+function secretNameLeft(t: string, verdict: Map<string, 0 | 1 | 2 | 4>): boolean {
   if (!t.includes('"')) return false;
-  const seen = new Map<string, boolean>();
+  const seen = new Map<string, 0 | 1 | 4>();
   ANY_QUOTED_NAME.lastIndex = 0;
   for (let m = ANY_QUOTED_NAME.exec(t); m; m = ANY_QUOTED_NAME.exec(t)) {
-    const raw = m[1].replace(/\\$/, '');
-    let secret = seen.get(raw);
-    if (secret === undefined) {
-      secret = isSecretKeyName(jsonName(raw) ?? raw);
-      if (seen.size < 10_000) seen.set(raw, secret);
-    }
-    if (secret && !t.startsWith('null', ANY_QUOTED_NAME.lastIndex)) return true;
+    const after = ANY_QUOTED_NAME.lastIndex;
     ANY_QUOTED_NAME.lastIndex = m.index + 1 + m[1].length; // the closing quote may open the next try
+    // Where a member can start: "{", "[" or "," before the quote (a backslash between, for escaped JSON).
+    let p = m.index - 1;
+    if (t.charCodeAt(p) === 92) p--;
+    while (p >= 0 && /\s/.test(t[p])) p--;
+    const before = t.charCodeAt(p);
+    if (before !== 123 && before !== 91 && before !== 44) continue;
+    // A JSON value after the colon.
+    const c = t.charCodeAt(after);
+    const value = c === 34 || c === 123 || c === 91 || c === 45 || (c >= 48 && c <= 57) || t.startsWith('true', after) || t.startsWith('false', after) || (c === 92 && t.charCodeAt(after + 1) === 34);
+    if (!value) continue;
+    const raw = m[1].replace(/\\$/, '');
+    const known = raw.includes('\\') ? undefined : verdict.get(raw);
+    let v = known === undefined ? seen.get(raw) : known === 2 ? 0 : known;
+    if (v === undefined) {
+      v = secretVerdict(jsonName(raw) ?? raw);
+      if (seen.size < 10_000) seen.set(raw, v);
+    }
+    if (!v) continue;
+    if (v === 4) {
+      JSON_SCALAR.lastIndex = after;
+      const sc = JSON_SCALAR.exec(t);
+      if (sc && aboutJsonHarmless(sc[0])) continue;
+    }
+    return true;
   }
   return false;
 }
@@ -626,18 +684,45 @@ function secretNameLeft(t: string): boolean {
  *  Names are read as JSON reads them (escapes decoded). Returns null, and the caller withholds the whole text, when a
  *  credential's value never closes, a name's escape is invalid, or there are over MAX_JSON_TEXT_EDITS edits. */
 export function scrubJsonText(t: string, depth = 0): string | null {
-  const out = scrubJsonTokens(t, depth);
-  return out === null || !secretNameLeft(out) ? out : null;
+  // One verdict per name for both passes: a long name's words are split once.
+  const verdict = new Map<string, 0 | 1 | 2 | 4>();
+  const out = scrubJsonTokens(t, depth, verdict);
+  if (out === null || secretNameLeft(out, verdict)) return null;
+  return withholdKeyValueLines(out);
 }
 
-function scrubJsonTokens(t: string, depth: number): string | null {
+/** A line "name: value" or "name=value" (YAML, .env, logs) whose name is a credential: the value is withheld, the
+ *  line kept. The name is one token at the start of the line; JSON lines (quoted names) are the lexer's. */
+const KEY_VALUE_LINE = /^([ \t-]*)([A-Za-z_][\w.-]{0,63})([ \t]*[:=][ \t]*)([^\r\n]+)/gm;
+function withholdKeyValueLines(t: string): string | null {
+  if (!/[:=]/.test(t)) return t;
+  const pieces: string[] = [];
+  let at = 0, n = 0;
+  KEY_VALUE_LINE.lastIndex = 0;
+  for (let m = KEY_VALUE_LINE.exec(t); m; m = KEY_VALUE_LINE.exec(t)) {
+    const name = m[2];
+    const sv = secretVerdict(name);
+    if (!sv) continue;
+    const value = m[4].trim();
+    if (value === '' || value === 'null' || value === CODE_WITHHELD || value.startsWith('{') || value.startsWith('[')) continue;
+    if (sv === 4 && (/^(true|false|yes|no|-?\d[\d.]*)$/i.test(value) || DATE_LIKE.test(value))) continue;
+    const a = m.index + m[1].length + m[2].length + m[3].length;
+    pieces.push(t.slice(at, a), CODE_WITHHELD);
+    at = m.index + m[0].length;
+    if (++n > MAX_JSON_TEXT_EDITS) return null;
+  }
+  if (!n) return t;
+  pieces.push(t.slice(at));
+  return pieces.join('');
+}
+
+function scrubJsonTokens(t: string, depth: number, verdict: Map<string, 0 | 1 | 2 | 4>): string | null {
   if (!t.includes('"')) return t;
   const looksJson = /^\s*[{[]/.test(t);
   // Spans in Int32Arrays (start, end, what): no object per edit, and nothing built unless something changes.
   const grow = (a: Int32Array) => { const b = new Int32Array(a.length * 2); b.set(a); return b; };
   let edits = new Int32Array(3 * 64), ne = 0;      // secret and link edits
   let codes = new Int32Array(2 * 64), nc = 0;      // access-code spans, applied only in an access file
-  const verdict = new Map<string, 0 | 1 | 2>();
   let accessFile = false;
   let codeEnd = -1; // the end of the open code/masked/pin value the scan is inside, if any
   let from = 0;
@@ -675,13 +760,14 @@ function scrubJsonTokens(t: string, depth: number): string | null {
     from = at; // by default the scan goes on from the value (inside an object or a list)
     let v = verdict.get(name);
     if (v === undefined) {
-      v = isSecretKeyName(name) ? 1 : isSignInLinkKey(name) ? 2 : 0;
+      v = secretVerdict(name) || (isSignInLinkKey(name) ? 2 : 0);
       if (verdict.size < 10_000) verdict.set(name, v);
     }
     const c0 = t.charCodeAt(at);
     const open = c0 === 123 || c0 === 91;
     let end = -1;
     if (!open) { JSON_SCALAR.lastIndex = at; if (JSON_SCALAR.exec(t)) end = JSON_SCALAR.lastIndex; }
+    if (v === 4) v = !open && end > at && aboutJsonHarmless(t.slice(at, end)) ? 0 : 1;
     if (name === 'hasCode' || name === 'instruction') accessFile = true;
     if (name === 'kind' && end > at && c0 === 34) { const k = jsonName(t.slice(at + 1, end - 1)); if (k !== null && ACCESS_KIND.test(k)) accessFile = true; }
     if (v === 1) {
