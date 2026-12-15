@@ -4,6 +4,7 @@ import { requireSession, isFieldRole } from '../../../../_lib/auth';
 import { forwardClaims } from '../../../../_lib/claimsForward';
 import { knownInvoice } from '../../../../_lib/cleaningBilling';
 import { companyDetails, printPage, esc, ringgit, longDate } from '../../../../_lib/letterhead';
+import { cleaningInvoicePdf } from '../../../../_lib/cleaningInvoicePdfFile';
 
 interface Payment { id: string; paidAt: string; method: string; amountSen: number; note: string | null; receiptNo: string | null; receiptStatus: string | null; confirmed: boolean }
 interface Invoice {
@@ -15,7 +16,8 @@ const METHOD: Record<string, string> = { cash: 'Cash', transfer: 'Bank transfer'
 
 /** GET /api/housekeeping/cleaning-invoices/:id/print            the client's invoice, print-ready (Save as PDF)
  *  GET /api/housekeeping/cleaning-invoices/:id/print?payment=…  the receipt of one payment: DRAFT until finance confirms
- *  the money, then the official receipt with its OR number. The figures are the engine's. */
+ *  the money, then the official receipt with its OR number. The figures are the engine's.
+ *  GET /api/housekeeping/cleaning-invoices/:id/print?format=pdf  the invoice as a PDF file to download (cleaningInvoicePdfFile.ts) */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -34,7 +36,12 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
     ${inv.phone ? `<div><dt>Phone</dt><dd>${esc(inv.phone)}</dd></div>` : ''}
   </dl><dl>`;
 
-  const paymentId = new URL(request.url).searchParams.get('payment');
+  const sp = new URL(request.url).searchParams;
+  if (sp.get('format') === 'pdf' && !sp.get('payment')) {
+    const bytes = await cleaningInvoicePdf(inv, company);
+    return new Response(bytes as unknown as BodyInit, { headers: { 'content-type': 'application/pdf', 'content-disposition': `attachment; filename="invoice-${inv.invoiceNo.replace(/[^A-Za-z0-9._-]/g, '_')}.pdf"`, 'cache-control': 'private, no-store' } });
+  }
+  const paymentId = sp.get('payment');
   if (paymentId) {
     const p = inv.payments.find(x => x.id === paymentId);
     if (!p) return fail('NOT_FOUND', 'That payment is not on this invoice.', 404);
