@@ -4776,6 +4776,11 @@ const PROJECT_ATTACH_ALLOWED = new Set([
 ]);
 const PROJECT_ATTACH_MAX = 25 * 1024 * 1024; // 25 MB
 
+// The project-file categories (mig 021's list). The category becomes the start of the file's key, which the attachment
+// stream reads (ledger- / payment- / sales-report- are money and rep files with their own rules), so an upload may not
+// pick any other word, or a slash.
+const PROJECT_ATTACH_CATEGORIES = new Set(["floorplan", "render_3d", "contract", "permit", "photo", "other"]);
+
 function projectAttachmentKey(projectId: number, category: string, ext: string): string {
   return `projects/${projectId}/${category}-${Date.now()}.${ext}`;
 }
@@ -4792,6 +4797,9 @@ app.put("/:id/attachments", requirePermission("projects.write"), async (c) => {
   const fileName = c.req.query("name") || null;
   const roleParam = (c.req.query("role") || "").toLowerCase();
   const role = PROJECT_ATTACH_ROLES.has(roleParam) ? roleParam : null;
+  if (!PROJECT_ATTACH_CATEGORIES.has(category)) {
+    return c.json({ error: `Category must be one of: ${[...PROJECT_ATTACH_CATEGORIES].join(", ")}` }, 400);
+  }
   if (!PROJECT_ATTACH_ALLOWED.has(ext)) {
     return c.json({ error: `Extension '${ext}' not allowed` }, 400);
   }

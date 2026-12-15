@@ -26,6 +26,7 @@ import sso from "../src/conts/sso";
 import authRoutes from "../src/routes/auth";
 import { hashPassword } from "../src/services/auth";
 import { CONTS_AREAS } from "../src/conts/access";
+import { CONTS_ACCESS_ENDED, statusReasonPatch } from "../src/conts/sso-account";
 
 const SECRET = "zztest-sso-secret-0123456789abcdef0123456789";
 const EMAIL = "zztest.clerk@zztest.invalid";
@@ -173,5 +174,34 @@ describe("DC-02: engine access follows Property OS", () => {
     const once = (await (await signOn({ once: true })).json()) as { token: string; session_pass?: string };
     expect(hoursLeft(once.token) * 60).toBeLessThanOrEqual(5);
     expect(once.session_pass).toBeUndefined();
+  });
+
+  it("the end-access message leaves an engine-only account with the same email alone", async () => {
+    raw.prepare("INSERT INTO users (email, name, role_id, status, password_hash) VALUES (?, 'ZZTEST Clerk', 1, 'active', 'x')").run(EMAIL);
+    raw.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES ('zztest-own', ?, ?)").run(user().id, new Date(Date.now() + 3_600_000).toISOString());
+    const res = await post(sso, "/end", { statement: await sign({ aud: "end-access", email: EMAIL, exp: Date.now() + 45_000 }) });
+    expect(await res.json()).toEqual({ ok: true, found: false });
+    expect(user()).toMatchObject({ status: "active", sso_source: null });
+    expect(count("SELECT COUNT(*) AS n FROM sessions")).toBe(1);
+  });
+
+  it("a refused sign-on does not make Property OS the owner of an account switched off here", async () => {
+    raw.prepare("INSERT INTO users (email, name, role_id, status, status_reason) VALUES (?, 'ZZTEST Clerk', 1, 'disabled', 'ZZTEST left')").run(EMAIL);
+    expect((await signOn()).status).toBe(403);
+    expect(user().sso_source).toBeNull();
+  });
+
+  it("an admin's switch-off with no reason replaces Property OS's, so the next sign-on keeps the account off", async () => {
+    await signOn();
+    await post(sso, "/end", { statement: await sign({ aud: "end-access", email: EMAIL, exp: Date.now() + 45_000 }) });
+    expect(user().status_reason).toBe(CONTS_ACCESS_ENDED);
+    // PATCH /api/users/:id { status: 'disabled' } with no reason, as the Team page sends it.
+    const reason = statusReasonPatch("disabled", undefined);
+    expect(reason).toBeNull();
+    raw.prepare("UPDATE users SET status = 'disabled', status_reason = ? WHERE email = ?").run(reason, EMAIL);
+    expect((await signOn()).status).toBe(403);
+    expect(statusReasonPatch("disabled", "  ZZTEST left  ")).toBe("ZZTEST left");
+    expect(statusReasonPatch("active", "x")).toBeNull();
+    expect(statusReasonPatch(undefined, undefined)).toBeUndefined();
   });
 });

@@ -51,7 +51,7 @@ import {
   user_departments,
   users,
 } from "../db/schema";
-import { SIGN_IN_THROUGH_PROPERTY_OS, isContsSsoAccount } from "../conts/sso-account";
+import { SIGN_IN_THROUGH_PROPERTY_OS, isContsSsoAccount, statusReasonPatch } from "../conts/sso-account";
 import { alias } from "drizzle-orm/pg-core";
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
@@ -1272,13 +1272,9 @@ app.patch("/:id", requirePermissionOrSalesDirector("users.manage"), async (c) =>
     set.status = body.status;
   }
 
-  // Reason note tracks WHY an account was disabled. Re-enabling clears it;
-  // otherwise an explicit reason is stored when provided.
-  if (body.status === "active") {
-    set.status_reason = null;
-  } else if (body.status_reason !== undefined) {
-    set.status_reason = body.status_reason?.trim() || null;
-  }
+  // Reason note tracks WHY an account was disabled (statusReasonPatch).
+  const reason = statusReasonPatch(body.status, body.status_reason);
+  if (reason !== undefined) set.status_reason = reason;
 
   // Org-chart division — free-text sub-grouping within a department (mig 0021).
   if (body.division !== undefined) {

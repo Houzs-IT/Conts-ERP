@@ -1,28 +1,48 @@
-// node --test src/lib/engineAccessEnd.test.mjs. Security finding DC-02 (15 Dec 2026): ending a person's sessions here
-// (switched off on Users, "Sign out everywhere", a temporary password, a password reset) now tells the supply chain
-// engine too, with a one-minute statement signed by the shared secret and marked aud 'end-access', so their engine
-// sessions end at once instead of running out up to 7 days later. "Sign out the others" keeps this browser's engine
-// screens. A stand-in database and engine; synthetic ZZTEST data only.
+// node --test src/lib/engineAccessEnd.test.mjs. Security finding DC-02 (15 Dec 2026): when a person's access ends here
+// the supply chain engine is told, with a one-minute statement signed by the shared secret and marked aud
+// 'end-access', so their engine sessions end at once instead of running out up to 7 days later. Pinned:
+//   · switching an office account off on Users (PATCH /api/users/:id) tells the engine, after the change is saved;
+//   · the statement is signed and names the account's email; field accounts and owners (no engine) are skipped;
+//   · an engine that refuses is logged, one that is down never fails the change, no engine configured sends nothing.
+// A stand-in database and engine; synthetic ZZTEST data only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 
+// fieldAccess.ts uses TypeScript that type stripping cannot run (a parameter property); the Users handler only calls it
+// for field logins, which these tests never patch, so a stand-in answers for it.
+const FIELD_STUB = 'data:text/javascript,' + encodeURIComponent('export async function followLogin() { throw new Error("not a field login"); }');
 register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
+  if (/\\/fieldAccess(\\.ts)?$/.test(s)) return { url: ${JSON.stringify(FIELD_STUB)}, shortCircuit: true };
   try { return await next(s, c); } catch (e) { if (s.startsWith('.') && !/\\.[a-z]+$/.test(s)) return next(s + '.ts', c); throw e; }
 }`));
-const { revokeSessions } = await import('../../functions/_lib/auth.ts');
+const { endEngineAccess } = await import('../../functions/_lib/engineAccessEnd.ts');
+const { signSession } = await import('../../functions/_lib/auth.ts');
+const { onRequestPatch } = await import('../../functions/api/users/[id].ts');
 
 const SECRET = 'zztest-sso-secret-0123456789abcdef0123456789';
+const SESSION_SECRET = 'zztest-session-secret-0123456789abcdef';
 const ENGINE = 'https://engine.zztest.invalid';
 
-/** A database that has migrations 0055 and 0106 and one user. */
+/** Every statement the handler sends, in order, with a fetch marker between them. */
+let log = [];
+const USERS = {
+  'u-office': { role: 'operations_staff', is_active: 1, email: 'ZZTest.Clerk@zztest.invalid' },
+  'u-field': { role: 'housekeeper', is_active: 1, email: 'zztest.field@zztest.invalid' },
+};
 const env = {
   SCM_ENGINE_API: ENGINE + '/',
   SCM_ENGINE_SSO_SECRET: SECRET,
+  SESSION_SECRET,
   TX: {
     unsafe: async (sql, args) => {
+      log.push(sql.replace(/\s+/g, ' ').trim());
       if (/information_schema\.columns/.test(sql)) return [{ n: 1 }];
-      if (/SELECT email FROM users WHERE id = \$1/.test(sql)) return args[0] === 'u-zz' ? [{ email: 'ZZTest.Clerk@zztest.invalid' }] : [];
+      if (/SELECT email, role FROM users WHERE id = \$1/.test(sql)) return USERS[args[0]] ? [USERS[args[0]]] : [];
+      if (/SELECT role, is_active, manager_id, full_name, email/.test(sql)) {
+        const u = USERS[args[0]];
+        return u ? [{ ...u, manager_id: null, full_name: 'ZZTEST Person', phone: null, department_id: null, position_id: null, department: null, position: null, side: 'both' }] : [];
+      }
       return [];
     },
   },
@@ -30,40 +50,74 @@ const env = {
 
 const fromB64url = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), ch => ch.charCodeAt(0));
 
-async function withEngine(fn) {
+async function withEngine(fn, answer = () => new Response('{"ok":true}')) {
   const calls = [];
   const real = globalThis.fetch;
-  globalThis.fetch = async (url, init) => { calls.push({ url: String(url), init }); return new Response('{"ok":true}'); };
+  globalThis.fetch = async (url, init) => { calls.push({ url: String(url), init }); log.push('<fetch>'); return answer(); };
   try { await fn(); } finally { globalThis.fetch = real; }
   return calls;
 }
 
-test('ending every session here ends the engine access too, with a signed end-access statement', async () => {
-  const calls = await withEngine(() => revokeSessions(env, 'u-zz'));
+async function patch(id, body) {
+  const token = await signSession(SESSION_SECRET, { userId: 'u-boss', email: 'zztest.boss@zztest.invalid', role: 'management', fullName: 'ZZTEST Boss' }, 1, 1);
+  const request = new Request(`https://erp.zztest.invalid/api/users/${id}`, {
+    method: 'PATCH', headers: { 'content-type': 'application/json', cookie: `tc_session=${token}` }, body: JSON.stringify(body),
+  });
+  return onRequestPatch({ request, env, params: { id } });
+}
+
+test('switching an office account off on Users ends its engine access, after the change is saved', async () => {
+  log = [];
+  const calls = await withEngine(async () => {
+    const res = await patch('u-office', { isActive: false });
+    assert.equal(res.status, 200);
+  });
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, `${ENGINE}/api/conts-sso/end`);
+  const saved = log.findIndex(s => /^UPDATE users SET is_active/.test(s));
+  assert.ok(saved >= 0 && saved < log.indexOf('<fetch>'), 'the engine is told only after the account is switched off');
   const { statement } = JSON.parse(calls[0].init.body);
-  const [body, sig] = statement.split('.');
+  const claims = JSON.parse(new TextDecoder().decode(fromB64url(statement.split('.')[0])));
+  assert.equal(claims.email, 'zztest.clerk@zztest.invalid');
+});
+
+test('an edit that keeps the account on leaves the engine alone', async () => {
+  const calls = await withEngine(async () => { assert.equal((await patch('u-office', { fullName: 'ZZTEST Renamed' })).status, 200); });
+  assert.equal(calls.length, 0);
+});
+
+test('the statement is signed with the shared secret, marked end-access, and lives under a minute', async () => {
+  const calls = await withEngine(() => endEngineAccess(env, 'u-office'));
+  assert.equal(calls.length, 1);
+  const [body, sig] = JSON.parse(calls[0].init.body).statement.split('.');
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
   assert.ok(await crypto.subtle.verify('HMAC', key, fromB64url(sig), new TextEncoder().encode(body)));
   const claims = JSON.parse(new TextDecoder().decode(fromB64url(body)));
   assert.equal(claims.aud, 'end-access');
-  assert.equal(claims.email, 'zztest.clerk@zztest.invalid');
   assert.ok(claims.exp > Date.now() && claims.exp <= Date.now() + 60_000);
 });
 
-test('"sign out the others" keeps this browser, so it leaves the engine alone', async () => {
-  const calls = await withEngine(() => revokeSessions(env, 'u-zz', 'this-browser'));
+test('field accounts and owners never reach the engine, so nothing is sent for them', async () => {
+  const calls = await withEngine(async () => {
+    await endEngineAccess(env, 'u-field');
+    await endEngineAccess(env, 'u-x', { email: 'zztest.owner@zztest.invalid', role: 'owner' });
+  });
   assert.equal(calls.length, 0);
 });
 
-test('an engine that is down never fails the change here', async () => {
-  const real = globalThis.fetch;
-  globalThis.fetch = async () => { throw new Error('ZZTEST engine down'); };
-  try { assert.equal(await revokeSessions(env, 'u-zz'), true); } finally { globalThis.fetch = real; }
+test('an engine refusal is logged; an engine that is down never fails the change', async () => {
+  const warned = [];
+  const realWarn = console.warn;
+  console.warn = (...a) => warned.push(a.join(' '));
+  try {
+    await withEngine(() => endEngineAccess(env, 'u-office'), () => new Response('{}', { status: 401 }));
+    assert.ok(warned.some(w => /refused \(401\)/.test(w)));
+    await withEngine(() => endEngineAccess(env, 'u-office'), () => { throw new Error('ZZTEST engine down'); });
+    assert.ok(warned.some(w => /failed/.test(w)));
+  } finally { console.warn = realWarn; }
 });
 
 test('no engine on this environment: nothing is sent', async () => {
-  const calls = await withEngine(() => revokeSessions({ TX: env.TX }, 'u-zz'));
+  const calls = await withEngine(() => endEngineAccess({ TX: env.TX }, 'u-office'));
   assert.equal(calls.length, 0);
 });

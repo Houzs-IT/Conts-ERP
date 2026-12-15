@@ -5,6 +5,7 @@ import { checkPhone } from '../../_lib/validate';
 import { forgetRules, isFieldKind, isSide, roleForKind, sideFits, userRolesReady } from '../../_lib/access';
 import { loadDepartment, otherManagers, parseExtraPositions } from '../../_lib/accessRules';
 import { followLogin } from '../../_lib/fieldAccess';
+import { endEngineAccess, roleMayUseEngine } from '../../_lib/engineAccessEnd';
 
 interface Before {
   role: string; is_active: number; manager_id: string | null; full_name: string; email: string; phone: string | null;
@@ -144,5 +145,10 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     });
   });
   if (job || extraRoles) forgetRules();
+  // Switched off, or moved to a role with no supply chain: their engine sessions end now (DC-02), after the commit
+  // because it waits on the engine. The email and role as they were name the engine account.
+  const hadEngine = !!before.is_active && roleMayUseEngine(before.role);
+  const hasEngine = (b.isActive ?? !!before.is_active) && roleMayUseEngine(job?.role ?? before.role);
+  if (hadEngine && !hasEngine) await endEngineAccess(env, id, { email: before.email, role: before.role });
   return json({ ok: true });
 };

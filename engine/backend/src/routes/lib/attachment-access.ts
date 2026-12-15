@@ -23,9 +23,13 @@
 //   2. RECORD. The project the key names is in the caller's active company,
 //      and the caller may open that project: the same rule as the project page
 //      (projects.list page access, or projects.read / projects.write) with the
-//      helper / storekeeper crew rule on top, or crewed on it (the phase-photo
-//      rule). Ledger receipts and payment proof also need the money the
-//      project page itself would show this person.
+//      helper / storekeeper crew rule on top. Someone only crewed on the event
+//      (the phase-photo rule) gets its phase and POD photos and nothing else.
+//      What the project page (GET /:id) hides from this person stays hidden:
+//      ledger receipts (FINANCIAL), payment proof (PAYMENT), Quotation /
+//      Agreement task files (WF_SENSITIVE), Setup & Dismantle document task
+//      files (SETUP_DISMANTLE), and sales-report files outside their own and
+//      their downline's.
 //
 // Every refusal is a 404 with the same body as a missing object, so a key
 // cannot be used to learn whether another company's project or file exists.
@@ -36,7 +40,8 @@ import { activeCompanySql } from "../../scm/lib/companyScope";
 import { hasPermission } from "../../services/permissions";
 import { meetsLevel, type AccessLevel } from "../../services/pageAccess";
 import { isCrewScopedUser } from "../../services/projectGates";
-import { financeHiddenForUser, getPmsAccess } from "../../services/pmsAccess";
+import { financeHiddenForUser, getPmsAccess, isFinanceViewer, isSensitiveChecklistItem, isSetupDismantleSection } from "../../services/pmsAccess";
+import { scopeSalesReportsForUser } from "../../services/orgScope";
 import { getUserPhasesOnProject } from "../../services/projects";
 
 export type AttachmentKey =
@@ -117,41 +122,88 @@ export interface AccessCtx {
 const level = (user: AuthUser, page: string): AccessLevel =>
   ((user.page_access as Record<string, AccessLevel | undefined> | undefined)?.[page] ?? "none") as AccessLevel;
 
-/** May this caller open project `p` at all: the project page's rule, plus the crew rule. */
-async function mayOpenProject(c: AccessCtx, user: AuthUser, p: ProjectRow): Promise<boolean> {
+const grantedOf = (user: AuthUser) =>
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- a hand-built user (tests, scripts) has no Set; same fallback as requirePermission
-  const granted = user.permissions_set ?? user.permissions;
-  if (hasPermission(granted, "*")) return true;
+  user.permissions_set ?? user.permissions;
+
+/**
+ * How far this caller may open project `p`:
+ *   "full"  the project page (GET /:id): projects.list page access, or projects.read / projects.write, with the
+ *           helper / storekeeper rule on top (only events they are crewed on);
+ *   "crew"  only the phase photos of an event they are crewed on (GET /:id/phase-photos), nothing else;
+ *   null    nothing.
+ */
+async function projectTier(c: AccessCtx, user: AuthUser, p: ProjectRow): Promise<"full" | "crew" | null> {
+  const granted = grantedOf(user);
+  if (hasPermission(granted, "*")) return "full";
   const crewed = async () => (await getUserPhasesOnProject(c.env, p.id, user.id, user.name)).length > 0;
-  // Helpers and storekeepers open only the events they are crewed on (GET /:id's rule).
-  if (isCrewScopedUser(user)) return crewed();
-  if (
+  const pageOpen =
     hasPermission(granted, "projects.read") ||
     hasPermission(granted, "projects.write") ||
-    meetsLevel(level(user, "projects.list"), "partial")
-  ) {
-    return true;
+    meetsLevel(level(user, "projects.list"), "partial");
+  if (isCrewScopedUser(user)) {
+    if (!(await crewed())) return null;
+    return pageOpen ? "full" : "crew";
   }
-  // GET /:id/phase-photos lets a crew member without project access see the event they work on.
-  return crewed();
+  if (pageOpen) return "full";
+  return (await crewed()) ? "crew" : null;
 }
 
-/** Money files: what the project page itself strips for this person stays stripped here. */
+/** GET /:id's money strips: the ledger for a position without FINANCIAL (and, for a Conts account with no position,
+ *  the Permissions chart's money rule), payment proof for a position without PAYMENT. */
 function mayOpenMoneyFile(user: AuthUser, p: ProjectRow, file: string): boolean {
   if (file.startsWith("ledger-")) {
-    // The P&L ledger page (requirePageAccess("projects.finances")) shows these receipts too.
-    return !financeHiddenForUser(user) || meetsLevel(level(user, "projects.finances"), "partial");
+    return user.position_id != null ? getPmsAccess(user, p).canFinancial : !financeHiddenForUser(user);
   }
   if (file.startsWith("payment-")) {
-    // GET /:id blanks payment_proof_r2_key for a position without the PAYMENT section.
     return user.position_id == null || getPmsAccess(user, p).canPayment;
+  }
+  return true;
+}
+
+/** GET /:id's sales-report scoping: a non-director sees only their own and their downline's report files. */
+async function mayOpenSalesReport(c: AccessCtx, user: AuthUser, p: ProjectRow, key: string): Promise<boolean> {
+  const canSeeAll = isFinanceViewer(user) || hasPermission(grantedOf(user), "service_cases.manage");
+  if (canSeeAll) return true;
+  const row = await c.env.DB.prepare(
+    `SELECT uploaded_by FROM project_sales_reports WHERE project_id = ? AND r2_key = ? ORDER BY id LIMIT 1`,
+  )
+    .bind(p.id, key)
+    .first<{ uploaded_by: number | null }>();
+  // A file no report row names has no rep: fail closed, as the scoping does.
+  if (!row) return false;
+  return (await scopeSalesReportsForUser(c.env, user.id, [row], false)).length > 0;
+}
+
+/** GET /:id's checklist strips: Quotation / Agreement (WF_SENSITIVE) rows and the Setup & Dismantle document rows
+ *  (except the SALES PIC deliverables) take their attachments with them. */
+async function mayOpenTaskFile(c: AccessCtx, user: AuthUser, p: ProjectRow, itemId: number): Promise<boolean> {
+  if (user.position_id == null) return true; // position-gated there too: un-migrated users keep legacy access
+  const pms = getPmsAccess(user, p);
+  if (pms.canSensitive && pms.canSetupDismantle) return true;
+  const item = await c.env.DB.prepare(
+    `SELECT pc.title, pc.role_label, s.name AS section_name
+       FROM project_checklist pc LEFT JOIN project_checklist_sections s ON s.id = pc.section_id
+      WHERE pc.id = ?`,
+  )
+    .bind(itemId)
+    .first<{ title: string | null; role_label: string | null; section_name: string | null }>();
+  if (!item) return false;
+  if (!pms.canSensitive && isSensitiveChecklistItem(item)) return false;
+  if (
+    !pms.canSetupDismantle &&
+    isSetupDismantleSection({ name: item.section_name }) &&
+    !String(item.role_label ?? "").trim().toUpperCase().startsWith("SALES PIC")
+  ) {
+    return false;
   }
   return true;
 }
 
 /**
  * May the signed-in caller stream `key`? False for every key outside the allowlist, every key whose project is not
- * in the caller's active company, and every key whose project (or money file) the caller may not open.
+ * in the caller's active company, every key whose project the caller may not open, and every file the project page
+ * itself would hide from them. A crew member without project access gets the phase and POD photos only.
  */
 export async function mayStreamAttachment(c: AccessCtx, key: string): Promise<boolean> {
   const user = c.get("user") as AuthUser | undefined;
@@ -160,6 +212,11 @@ export async function mayStreamAttachment(c: AccessCtx, key: string): Promise<bo
   if (!parsed) return false;
   const project = await projectFor(c, key, parsed);
   if (!project) return false;
-  if (!(await mayOpenProject(c, user, project))) return false;
-  return parsed.kind === "project" ? mayOpenMoneyFile(user, project, parsed.file) : true;
+  const tier = await projectTier(c, user, project);
+  if (!tier) return false;
+  if (parsed.kind === "phase" || parsed.kind === "slip") return true;
+  if (tier !== "full") return false;
+  if (parsed.kind === "task") return mayOpenTaskFile(c, user, project, parsed.itemId);
+  if (parsed.file.startsWith("sales-report-")) return mayOpenSalesReport(c, user, project, key);
+  return mayOpenMoneyFile(user, project, parsed.file);
 }

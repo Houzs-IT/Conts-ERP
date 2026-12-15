@@ -36,13 +36,28 @@ export const isContsSsoAccount = (row: { sso_source?: string | null } | null | u
   (row?.sso_source ?? null) === CONTS_SSO_SOURCE;
 
 /**
+ * The status_reason an admin's PATCH /api/users/:id writes, or undefined to leave it. Re-enabling clears it. Disabling
+ * always writes it, blank when no reason is given: a reason left over from before (above all CONTS_ACCESS_ENDED, which
+ * the next Property OS sign-on reads as "switch back on") must not outlive an admin's own switch-off. Otherwise an
+ * explicit reason is stored when one is sent.
+ */
+export function statusReasonPatch(status: string | null | undefined, reason: string | null | undefined): string | null | undefined {
+  if (status === "active") return null;
+  if (status === "disabled") return reason?.trim() || null;
+  if (reason !== undefined) return reason?.trim() || null;
+  return undefined;
+}
+
+/**
  * Property OS ended this person's access: switch the engine account off (until the next sign-on from Property OS),
  * end every session and signed pass, revoke the AI connector's tokens, and void any reset link still open.
- * Returns whether an engine account with that email exists. Idempotent.
+ * Acts only on an account Property OS owns (sso_source 'conts': made by, or signed on through, Property OS); an
+ * engine-only account that happens to share the email is not Property OS's to switch off. Returns whether such an
+ * account exists. Idempotent.
  */
 export async function endContsAccess(env: Env, email: string): Promise<boolean> {
-  const user = await env.DB.prepare(`SELECT id FROM users WHERE email = ?`)
-    .bind(email.toLowerCase().trim())
+  const user = await env.DB.prepare(`SELECT id FROM users WHERE email = ? AND sso_source = ?`)
+    .bind(email.toLowerCase().trim(), CONTS_SSO_SOURCE)
     .first<{ id: number }>();
   if (!user) return false;
   await env.DB.prepare(

@@ -16,7 +16,12 @@ CREATE TABLE projects (id integer primary key, company_id integer, pic_id intege
   setup_driver_user_id integer, setup_helper_1_id integer, setup_helper_2_id integer,
   dismantle_driver_user_id integer, dismantle_helper_1_id integer, dismantle_helper_2_id integer,
   setup_crew text, dismantle_crew text);
-CREATE TABLE project_checklist (id integer primary key, project_id integer, company_id integer);
+CREATE TABLE project_checklist (id integer primary key, project_id integer, company_id integer, title text, role_label text, section_id integer);
+CREATE TABLE project_checklist_sections (id integer primary key, project_id integer, name text);
+CREATE TABLE project_sales_reports (id integer primary key, project_id integer, r2_key text, uploaded_by integer);
+CREATE TABLE users (id integer primary key, manager_id integer);
+CREATE TABLE project_attachments (id integer primary key, project_id integer, category text, r2_key text, file_name text, mime_type text, size_bytes integer, uploaded_by integer, uploaded_by_role text);
+CREATE TABLE project_activity (id integer primary key, project_id integer, action text, from_value text, to_value text, note text, user_id integer, created_at text);
 CREATE TABLE project_phase_photos (id integer primary key, project_id integer, phase text, r2_key text, content_type text, caption text, uploaded_by integer);
 `;
 
@@ -38,6 +43,7 @@ const DB = {
 
 /** Every object exists, so a 404 can only come from the access check. */
 const BUCKET = {
+  put: async () => undefined,
   get: async (key: string) => ({
     body: new Response(`ZZTEST bytes of ${key}`).body,
     httpMetadata: { contentType: "application/pdf" },
@@ -69,7 +75,19 @@ beforeEach(() => {
   raw.prepare("INSERT INTO project_checklist (id, project_id, company_id) VALUES (40, 5, ?)").run(OURS);
   raw.prepare("INSERT INTO project_checklist (id, project_id, company_id) VALUES (41, 6, ?)").run(THEIRS);
   raw.prepare("INSERT INTO project_phase_photos (id, project_id, r2_key) VALUES (1, 5, 'slips/2026/12/zztest-pod.jpg')").run();
+  // GET /:id's strips: a Quotation / Agreement row, a Setup & Dismantle driver document and a SALES PIC one.
+  raw.prepare("INSERT INTO project_checklist_sections (id, project_id, name) VALUES (70, 5, 'SETUP & DISMANTLE DOCUMENTS')").run();
+  raw.prepare("INSERT INTO project_checklist (id, project_id, company_id, title) VALUES (42, 5, ?, 'Agreement / Quotation')").run(OURS);
+  raw.prepare("INSERT INTO project_checklist (id, project_id, company_id, title, role_label, section_id) VALUES (43, 5, ?, 'Dismantle Image', 'DRIVER', 70)").run(OURS);
+  raw.prepare("INSERT INTO project_checklist (id, project_id, company_id, title, role_label, section_id) VALUES (44, 5, ?, 'Setup Image', 'SALES PIC', 70)").run(OURS);
+  // Sales reports: the rep's own, their downline's, and someone else's.
+  raw.prepare("INSERT INTO users (id, manager_id) VALUES (14, NULL), (15, 14), (16, NULL)").run();
+  raw.prepare("INSERT INTO project_sales_reports (id, project_id, r2_key, uploaded_by) VALUES (1, 5, 'projects/5/sales-report-1.pdf', 14), (2, 5, 'projects/5/sales-report-2.pdf', 15), (3, 5, 'projects/5/sales-report-3.pdf', 16)").run();
 });
+
+/** A sales rep with a position: GET /:id strips money and Quotation / Agreement for them, and scopes sales reports. */
+const REP: Who = { id: 14, name: "ZZTEST Rep", permissions: [], page_access: { "projects.list": "partial" }, position_id: 7 };
+const asRep = { ...REP, position_name: "Sales Executive" } as Who;
 
 describe("DC-01: the attachment stream serves only project files the caller may open", () => {
   it("refuses a mail attachment to a clerk with no project or mail access (the reported exploit)", async () => {
@@ -137,5 +155,53 @@ describe("DC-01: the attachment stream serves only project files the caller may 
     }
     expect(raw.prepare("SELECT COUNT(*) AS n FROM project_phase_photos").get()).toEqual({ n: 1 });
     expect((await file("project-phase-photos/5/setup/2-y.jpg")).status).toBe(200);
+  });
+
+  it("gives a crew member without project access only the phase and POD photos, not the project's other files", async () => {
+    for (const key of ["projects/5/floorplan-1.pdf", "projects/5/ledger-1.pdf", "task-attach/40/1-abc.pdf", "projects/5/sales-report-1.pdf"]) {
+      expect((await get(`/attachments/${key}`, CREW)).status, key).toBe(404);
+    }
+    expect((await get("/attachments/slips/2026/12/zztest-pod.jpg", CREW)).status).toBe(200);
+  });
+
+  it("hides Quotation / Agreement task files from a position without WF_SENSITIVE, as GET /:id does", async () => {
+    expect((await get("/attachments/task-attach/42/1-quote.pdf", asRep)).status).toBe(404);
+    // Setup & Dismantle documents follow SETUP_DISMANTLE, which a sales position holds (owner 2026-07-17).
+    expect((await get("/attachments/task-attach/43/1-dismantle.jpg", asRep)).status).toBe(200);
+    expect((await get("/attachments/task-attach/44/1-setup.jpg", asRep)).status).toBe(200);
+    expect((await get("/attachments/task-attach/40/1-abc.pdf", asRep)).status).toBe(200);
+    const admin: Who = { id: 1, name: "ZZTEST Admin", permissions: ["*"], page_access: {}, position_id: 1 };
+    expect((await get("/attachments/task-attach/42/1-quote.pdf", admin)).status).toBe(200);
+  });
+
+  it("hides ledger receipts from a position without FINANCIAL, as GET /:id does", async () => {
+    expect((await get("/attachments/projects/5/ledger-1.pdf", asRep)).status).toBe(404);
+    // The P&L page's level does not widen it: GET /:id blanks the ledger for this position all the same.
+    const withPnl = { ...asRep, page_access: { ...asRep.page_access, "projects.finances": "partial" } } as Who;
+    expect((await get("/attachments/projects/5/ledger-1.pdf", withPnl)).status).toBe(404);
+    const director = { ...asRep, position_name: "Sales Director" } as Who;
+    expect((await get("/attachments/projects/5/ledger-1.pdf", director)).status).toBe(200);
+  });
+
+  it("serves a non-director only their own and their downline's sales-report files", async () => {
+    expect((await get("/attachments/projects/5/sales-report-1.pdf", asRep)).status).toBe(200);
+    expect((await get("/attachments/projects/5/sales-report-2.pdf", asRep)).status).toBe(200);
+    expect((await get("/attachments/projects/5/sales-report-3.pdf", asRep)).status).toBe(404);
+    expect((await get("/attachments/projects/5/sales-report-9.pdf", asRep)).status).toBe(404);
+    const director = { ...asRep, position_name: "Sales Director" } as Who;
+    expect((await get("/attachments/projects/5/sales-report-3.pdf", director)).status).toBe(200);
+  });
+
+  it("takes a project upload only in a known category, so its key cannot pose as a money or rep file", async () => {
+    const admin: Who = { id: 1, name: "ZZTEST Admin", permissions: ["*"], page_access: {} };
+    const put = (category: string) =>
+      get(`/5/attachments?category=${encodeURIComponent(category)}&ext=pdf&name=zztest.pdf`, admin, { method: "PUT", body: "ZZTEST" });
+    for (const category of ["ledger", "payment", "sales-report", "../mail", "floorplan/x"]) {
+      expect((await put(category)).status, category).toBe(400);
+    }
+    const ok = await put("floorplan");
+    expect(ok.status).toBe(201);
+    expect(((await ok.json()) as { key: string }).key).toMatch(/^projects\/5\/floorplan-\d+\.pdf$/);
+    expect((await put("")).status).toBe(201); // none given: "other"
   });
 });

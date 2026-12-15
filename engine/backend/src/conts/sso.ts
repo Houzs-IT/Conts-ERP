@@ -131,11 +131,6 @@ export async function prepareAccount(env: Env, a: Assertion, access: ContsAccess
       // The role follows Property OS: a promotion or demotion there applies here at the next sign-in.
       await env.DB.prepare(`UPDATE users SET role_id = ? WHERE id = ?`).bind(roleId, user.id).run();
     }
-    if (user.sso_source !== CONTS_SSO_SOURCE) {
-      // An account made before the mark, or by an invitation, now signs on through Property OS: from here on
-      // Property OS owns it too, so its access ends when Property OS ends it.
-      await env.DB.prepare(`UPDATE users SET sso_source = ? WHERE id = ?`).bind(CONTS_SSO_SOURCE, user.id).run();
-    }
     if (user.status !== "active" && user.status_reason === CONTS_ACCESS_ENDED) {
       // Property OS ended the access earlier (POST /end) and now vouches for the person again: switch it back on.
       // An account switched off in the engine itself has another reason and stays off.
@@ -145,6 +140,12 @@ export async function prepareAccount(env: Env, a: Assertion, access: ContsAccess
   }
   if (!user) return { ok: false, status: 500, error: "The account could not be prepared." };
   if (user.status !== "active") return { ok: false, status: 403, error: "Account is disabled" };
+  if (user.sso_source !== CONTS_SSO_SOURCE) {
+    // An account made before the mark, or by an invitation, has now signed on through Property OS: from here on
+    // Property OS owns it too, so its access ends when Property OS ends it. Only once the sign-on succeeds: a refused
+    // attempt (an account switched off here) leaves the account as it was.
+    await env.DB.prepare(`UPDATE users SET sso_source = ? WHERE id = ?`).bind(CONTS_SSO_SOURCE, user.id).run();
+  }
   return { ok: true, userId: user.id };
 }
 
