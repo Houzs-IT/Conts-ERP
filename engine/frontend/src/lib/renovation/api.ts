@@ -3,7 +3,9 @@
    renovation contract, billing, variation orders, PO split / schedule, payment
    terms and letterheads. */
 
+import { useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useDocByRef, useDocNumberInAddress, type DocRefSpec } from '../docRef';
 import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
 import type { RenoLineKind } from '../../vendor/shared/renovation-money';
 import type { PrintFormat } from './print-formats';
@@ -295,8 +297,23 @@ export function useQuotations(f: { projectId?: number | null; status?: string | 
   return useQuery({ queryKey: qk.quotations(f), queryFn: () => renoGet<{ quotations: QuotationListRow[] }>(`/quotations?${params}`), staleTime: 15_000 });
 }
 
-export function useQuotation(id: string | undefined, rev?: number) {
-  return useQuery({ queryKey: qk.quotation(id ?? '', rev), queryFn: () => renoGet<QuotationView>(`/quotations/${id}${rev ? `?rev=${rev}` : ''}`), enabled: Boolean(id) });
+const quotationRef = (rev: number | undefined): DocRefSpec<QuotationView> => ({
+  detailKey: (recordId) => qk.quotation(recordId, rev),
+  refKey: (quoteNo) => ['quotation-ref', quoteNo],
+  fetchDetail: (ref) => renoGet<QuotationView>(`/quotations/${ref}${rev ? `?rev=${rev}` : ''}`),
+  recordIdOf: (view) => view.quotation.id,
+  docNumberOf: (view) => view.quotation.quoteNo,
+  pagePath: (ref) => `/scm/renovation/quotations/${ref}`,
+});
+
+export function useQuotation(ref: string | undefined, rev?: number) {
+  const spec = useMemo(() => quotationRef(rev), [rev]);
+  return useDocByRef(spec, ref ?? null);
+}
+
+export function useQuotationNumberInAddress(ref: string | undefined, rev: number | undefined, view: QuotationView | undefined): void {
+  const spec = useMemo(() => quotationRef(rev), [rev]);
+  useDocNumberInAddress(spec, ref, view);
 }
 
 export function useTemplates() {
