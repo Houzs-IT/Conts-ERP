@@ -30,7 +30,8 @@ export function bankLineTab(l: BankLine, chooseAnyway: ReadonlySet<number>): Lin
   /* A day's DuitNow QR money (owner 2026-11-09): ready to match to its sales, or still waiting on a link. */
   if (l.kind === 'QR') return l.qr_sales?.ready ? 'to-match' : 'to-choose';
   if (certainAllocation(l) != null) return 'to-match';
-  if (l.kind === 'OTHER' && l.entryCandidates.length === 1) return 'to-match';
+  /* One entry in the week. A voucher from months before is a person's to choose (owner 2026-12-15). */
+  if (l.kind === 'OTHER' && l.entryCandidates.length === 1 && l.entryCandidates[0]?.late !== true) return 'to-match';
   if ((l.kind === 'OTHER' || l.kind === 'PAYOUT_NO_BATCH') && l.entryCandidates.length === 0 && l.candidates.length === 0) return 'no-entry';
   return 'to-choose';
 }

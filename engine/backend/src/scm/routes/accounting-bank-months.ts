@@ -30,12 +30,12 @@ import {
 } from '../../acc/bank-month';
 import { lockedRefusal, monthAsDate, monthFromDate } from '../../acc/bank-lock';
 import { reconcileBankStatement, type StatementMovement } from '../../acc/bank-reconcile';
-import { entryCandidatesFor } from '../../acc/bank-match';
+import { ENTRY_PAID_LATER_DAYS, entryCandidatesFor, withDetail, type EntryCandidate } from '../../acc/bank-match';
 import { lineForRepeats, repeatsAmong } from '../../acc/bank-repeats';
 import { withJournalRefs } from '../../acc/journal-refs';
 import {
   loadPayableBatches, loadAccountLedger, loadLiveMonthLock, loadBankConfig, claimedSetFor, jeNosOf,
-  loadRecognitionRules, loadPayoutAdvices, loadStatementLines, loadCompanyMatches, loadQrReports,
+  loadRecognitionRules, loadPayoutAdvices, loadStatementLines, loadCompanyMatches, loadQrReports, loadEntryDetails,
 } from '../../acc/bank';
 import { paginateAll } from '../lib/paginate-all';
 import { bankGuard, freshDecisions, withQrSales } from './accounting-bank';
@@ -572,8 +572,26 @@ export const bankMonthDetail = bankGuard(async (c) => {
   /* The day's QR money is matched to its sales, not booked as a payout. Only a
      real claim — a POSTED line of the account holding the entry — stands in
      its way; the books-start rule above is the reconciliation's, not a match. */
-  const decided = withQrSales(lines, rules.rules, qrReports.reports,
-    claimedOutside(everyLine, new Set<number>(), matchesByLine, '9999-12-31'), accountCode);
+  const claimedAnywhere = claimedOutside(everyLine, new Set<number>(), matchesByLine, '9999-12-31');
+  const decided = withQrSales(lines, rules.rules, qrReports.reports, claimedAnywhere, accountCode);
+
+  /* Which LEDGER ENTRY each open line could be — the week's, and for a payment
+     the voucher written up to half a year before the bank paid it (owner
+     2026-12-15). Past the week the books-start rule does not hide an entry: a
+     voucher of October paid in November is exactly what is being looked for;
+     only a real claim by a line of this account does. Each named with what it
+     was for, the one whose account number the bank's line carries first. */
+  const offerClaimed = new Set<string>([...claimed, ...claimedAnywhere].filter((n): n is string => typeof n === 'string'));
+  const offered = new Map<number, EntryCandidate[]>();
+  for (const l of decided) {
+    if (String(l.state) !== 'OPEN') continue;
+    offered.set(Number(l.id), entryCandidatesFor(
+      { bookedOn: dayOf(l.booked_on) ?? '', amountSen: Number(l.amount_sen ?? 0) },
+      ledger.movements, offerClaimed, { paidLaterDays: ENTRY_PAID_LATER_DAYS },
+    ));
+  }
+  const details = await loadEntryDetails(sb, co.companyId, accountCode, [...offered.values()].flat().map((e) => e.jeNo));
+  if (!details.ok) return c.json({ error: 'load_failed', reason: details.reason }, 500);
 
   return c.json({
     accountCode,
@@ -609,13 +627,8 @@ export const bankMonthDetail = bankGuard(async (c) => {
         /* And which LEDGER ENTRY it could be — the answer for everything on a
            statement that is not card money, which is most of it. Same ranking
            as the single-file view, from the same function. */
-        entryCandidates: String(l.state) === 'OPEN'
-          ? entryCandidatesFor(
-            { bookedOn: dayOf(l.booked_on) ?? '', amountSen: Number(l.amount_sen ?? 0) },
-            ledger.movements,
-            claimed as ReadonlySet<string>,
-          )
-          : [],
+        entryCandidates: withDetail(offered.get(Number(l.id)) ?? [],
+          `${textOf(l.description) ?? ''} ${textOf(l.reference) ?? ''}`, details.detailOf),
       };
     }),
     unmatchedEntries,
