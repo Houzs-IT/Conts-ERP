@@ -8,6 +8,8 @@ import { classifyPath } from "../conts/mcp/access";
 import { MCP_INNER_HEADER, isMcpInner, recallVerified } from "../conts/mcp/inner";
 import { mcpIdentity, type McpIdentity } from "../conts/mcp/identity";
 import { MCP_PERMIT_HEADER, sha256Hex, takeWritePermit, writePermitDecision } from "../conts/mcp/write/permit";
+import { offered } from "../conts/mcp/write/flow";
+import { WRITE_CATALOG } from "../conts/mcp/write-conts/catalog.generated";
 import { hasPermission } from "../services/permissions";
 // The AI Connector write catalog reads back what each gate checks (lib/gate-tags.ts); request handling never does.
 import { tagGate } from "../lib/gate-tags";
@@ -162,8 +164,11 @@ export const auth: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
     if (!id) return c.json({ error: "Your session has expired. Please sign in again." }, 401);
     if (!reading) {
       const permit = takeWritePermit(c.req.header(MCP_PERMIT_HEADER));
-      const bodyHash = await sha256Hex(await c.req.raw.clone().text());
-      const decision = writePermitDecision({ method, path: new URL(c.req.url).pathname, innerOk, permit, userId: id.user.id, bodyHash, now: Date.now() });
+      const bodyText = await c.req.raw.clone().text();
+      const bodyHash = await sha256Hex(bodyText);
+      let body: unknown;
+      try { body = bodyText ? JSON.parse(bodyText) : undefined; } catch { body = undefined; }
+      const decision = writePermitDecision({ method, path: new URL(c.req.url).pathname, innerOk, permit, userId: id.user.id, bodyHash, now: Date.now(), catalog: WRITE_CATALOG, offered, body });
       if (decision !== "write") return c.json({ error: "This change was not confirmed through the AI connector." }, 403);
     }
     c.set("authPath", "session-db");

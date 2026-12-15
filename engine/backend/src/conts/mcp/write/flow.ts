@@ -19,6 +19,7 @@
 // Pure apart from the adapter (./types.ts), so the whole path is unit-tested with a stand-in app.
 import { catalogCounts, checkBody, fillByPosition, fillPattern, parsePattern } from "./catalog";
 import { beforeFingerprint, fieldChanges, type ChangeKind, type FieldChange } from "./diff";
+import { NO_DELETE_REASON, isDeleteAction, isDeleteRoute } from "./classify";
 import { DAILY_WRITE_LIMIT, dailyLimitRefusal } from "./limits";
 import { grantWritePermit } from "./permit";
 import {
@@ -58,7 +59,10 @@ const refuse = (message: string, status = 403, target = "", note = ""): FlowAnsw
  * Whether an entry is offered at all. Excluded never; a high-tier entry only with a read route (independent review of
  * 8cbe2dde, item 4): without one there is no "before" for the approval screen and no stale check, so it is not offered.
  */
-export const offered = (e: CatalogEntry): boolean => e.tier !== "excluded" && !(e.tier === "high" && !e.read);
+export const offered = (e: CatalogEntry): boolean =>
+  e.tier !== "excluded" && !(e.tier === "high" && !e.read) &&
+  // No delete, ever (owner rule, 15 Dec 2026), whatever the catalog data says.
+  !isDeleteRoute(e.method, e.path) && !(e.deletesRows && !e.deletesRows.allowed);
 export const NO_READ_HIGH = "This high-risk action has no route that reads the record first, so its current values cannot be shown for approval or checked for changes. It is not offered through the AI connector; make it in the app directly.";
 
 export function entryById(ad: { catalog: readonly CatalogEntry[] }, id: string): CatalogEntry | null {
@@ -158,6 +162,7 @@ export async function proposeChange<P extends WritePerson>(ad: WriteAdapter<P>, 
   if (limit) return refuse(limit, 429, tgt, "daily limit");
   const filled = fillPattern(e.path, args.target);
   if (!filled.ok) return refuse(filled.error, 400, tgt);
+  if (isDeleteRoute(e.method, filled.path) || isDeleteAction(args.changes)) return refuse(`This action is never available through the AI connector: ${NO_DELETE_REASON}.`, 403, tgt, "delete");
   const checked = checkBody(e, args.changes);
   if (!checked.ok) return refuse(checked.error, 400, tgt);
   const risky = e.tier === "normal" && ad.normalBodyRefusal ? ad.normalBodyRefusal(e, checked.body) : null;

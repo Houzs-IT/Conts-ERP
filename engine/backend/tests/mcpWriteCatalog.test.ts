@@ -11,12 +11,20 @@ import { MCP_TOOLS } from "../src/conts/mcp/routes";
 import { MCP_INNER_HEADER, mcpInnerSecret } from "../src/conts/mcp/inner";
 import { catalogDrift, writeRoutesOf } from "../src/conts/mcp/write/catalog";
 import { buildCatalog } from "../src/conts/mcp/write-conts/generate";
+import { scanDeletes } from "../scripts/mcp-delete-scan";
+import { DELETE_PLACE_ALLOW, DELETE_ROUTE_ALLOW } from "../src/conts/mcp/write-conts/delete-overrides";
+import { NO_DELETE_REASON, ROWS_DELETE_REASON, classifyRoute, deleteScanVerdict, isDeleteAction, isDeleteRoute } from "../src/conts/mcp/write/classify";
+import { offered } from "../src/conts/mcp/write/flow";
+import { writePermitDecision } from "../src/conts/mcp/write/permit";
+import { entriesMatching } from "../src/conts/mcp/write/catalog";
 import { WRITE_CATALOG } from "../src/conts/mcp/write-conts/catalog.generated";
 import { WRITE_MODULES } from "../src/conts/mcp/write-conts/modules";
 import { CONTS_TIER_RULES } from "../src/conts/mcp/write-conts/rules";
 import { CONTS_WRAPPERS } from "../src/conts/mcp/write-conts/wrappers";
 import { ENGINE_SCREENS } from "../src/conts/mcp/help/screens";
 import { GUIDES, explainScreen, howTo, showMe, whereIs, type HelpDeps } from "../src/conts/mcp/help/help";
+
+const SCAN = scanDeletes(app.routes);
 
 describe("write catalog ratchet", () => {
   test("every registered write route is in the catalog, and no entry outlives its route", () => {
@@ -30,7 +38,7 @@ describe("write catalog ratchet", () => {
     // A non-strict entry's body keys are a hint read off the handler's compiled source text, which differs a little
     // between the script's compiler (tsx) and the test runner's; everything that decides anything is compared.
     const decisive = (es: readonly unknown[]) => JSON.parse(JSON.stringify(es)).map((e: { body: { keys: string[]; strict: boolean } }) => ({ ...e, body: e.body.strict ? e.body : { strict: false } }));
-    expect(decisive(buildCatalog(app.routes, auth))).toEqual(decisive(WRITE_CATALOG));
+    expect(decisive(buildCatalog(app.routes, auth, SCAN))).toEqual(decisive(WRITE_CATALOG));
   });
 
   test("entries are well formed", () => {
@@ -57,10 +65,10 @@ describe("write catalog ratchet", () => {
     }
   });
 
-  test("deletes, money, access and outside sends are high (or excluded)", () => {
+  test("money, access and outside sends are high (or excluded)", () => {
     for (const e of WRITE_CATALOG) {
       if (e.tier === "excluded") continue;
-      if (e.method === "DELETE" || ["accounting", "access", "hr", "announcements"].includes(e.module)) expect(e.tier, e.id).toBe("high");
+      if (["accounting", "access", "hr", "announcements"].includes(e.module)) expect(e.tier, e.id).toBe("high");
     }
   });
 
@@ -129,5 +137,86 @@ describe("write fence in the sign-in gate", () => {
   test("a connector token cannot write without the inner door and a permit", async () => {
     const res = await app.fetch(new Request("https://zztest.invalid/api/assr/1/notes", { method: "POST", headers: { authorization: "Bearer dcmcp_zztest", "content-type": "application/json" }, body: '{"note":"x"}' }), {} as never);
     expect(res.status).toBe(403);
+  });
+});
+
+describe("no delete, ever (owner rule, 15 Dec 2026)", () => {
+  test("every delete-type route is never (excluded) and never offered", () => {
+    const deleteTypes = WRITE_CATALOG.filter((e) => isDeleteRoute(e.method, e.path));
+    expect(deleteTypes.length).toBeGreaterThan(100);
+    const bad = deleteTypes.filter((e) => e.tier !== "excluded" || offered(e)).map((e) => `${e.method} ${e.path} (${e.tier})`);
+    expect(bad, "delete-type routes the AI connector could still run").toEqual([]);
+    for (const e of WRITE_CATALOG.filter((x) => x.method === "DELETE")) expect(e.reason, e.id).toBe(NO_DELETE_REASON);
+    // The words, and what is not a delete (cancel, void, reverse, deactivate keep the record).
+    for (const p of ["/api/x/:id/delete", "/api/x/remove-line", "/api/x/destroy", "/api/x/purge", "/api/x/:id/trash", "/api/x/:id/hide", "/api/x/:id/archive", "/api/x/bulk/archive"]) expect(isDeleteRoute("POST", p), p).toBe(true);
+    for (const p of ["/api/x/:id/cancel", "/api/x/:id/void", "/api/x/:id/reverse", "/api/x/:id/deactivate", "/api/x/:id"]) expect(isDeleteRoute("PATCH", p), p).toBe(false);
+  });
+
+  test("a per-route override can never lift it", () => {
+    const rules = { ...CONTS_TIER_RULES, overrides: { "DELETE /api/zz/:id": { tier: "normal" as const }, "POST /api/zz/:id/archive": { tier: "high" as const } } };
+    expect(classifyRoute({ method: "DELETE", path: "/api/zz/:id", module: "projects", preAuth: false }, rules).tier).toBe("excluded");
+    expect(classifyRoute({ method: "POST", path: "/api/zz/:id/archive", module: "projects", preAuth: false }, rules).tier).toBe("excluded");
+    // A delete allowance never names a delete-type route.
+    for (const k of Object.keys(DELETE_ROUTE_ALLOW)) expect(isDeleteRoute(k.split(" ")[0], k.split(" ")[1]), k).toBe(false);
+  });
+
+  test("every handler that deletes rows (DELETE FROM, .delete(), a stored file, a soft delete) is never, or every place is allowed with a reason", () => {
+    expect(Object.keys(SCAN).length).toBeGreaterThan(50);
+    const bad: string[] = [];
+    for (const e of WRITE_CATALOG) {
+      const key = `${e.method} ${e.path}`;
+      const scan = SCAN[key];
+      if (!scan) {
+        expect(e.deletesRows, `${key}: the committed catalog says it deletes rows, the scan does not (regenerate)`).toBeUndefined();
+        continue;
+      }
+      const v = deleteScanVerdict(key, scan, DELETE_PLACE_ALLOW, DELETE_ROUTE_ALLOW);
+      if (!v.allowed && (e.tier !== "excluded" || offered(e))) bad.push(`${key}: deletes ${scan.tables.join(", ")}${scan.soft ? " (soft)" : ""} with no allowance`);
+      if (!v.allowed && offered(e)) bad.push(`${key}: offered`);
+      if (v.allowed) expect(e.deletesRows?.allowed, key).toBeTruthy();
+    }
+    expect(bad).toEqual([]);
+    // Every allowance carries a reason of one of the two kinds, and names a place the scan really finds.
+    const places = new Set(Object.values(SCAN).flatMap((s) => s.hits.map((h) => h.where)));
+    for (const [k, a] of Object.entries({ ...DELETE_PLACE_ALLOW, ...DELETE_ROUTE_ALLOW })) {
+      expect(["own lines", "internal recompute"], k).toContain(a.why);
+      expect(a.reason.trim().length, k).toBeGreaterThanOrEqual(20);
+    }
+    for (const k of Object.keys(DELETE_PLACE_ALLOW)) expect(places.has(k), `${k}: no route reaches it (stale)`).toBe(true);
+    for (const k of Object.keys(DELETE_ROUTE_ALLOW)) expect(SCAN[k], `${k}: that route deletes nothing (stale)`).toBeTruthy();
+    // Spot checks: a route whose handler deletes rows itself, with no allowance, is never.
+    const pick = Object.entries(SCAN).find(([, s]) => s.hits.some((h) => h.where === "" && h.tables.length));
+    expect(pick).toBeTruthy();
+    const e = WRITE_CATALOG.find((x) => `${x.method} ${x.path}` === pick![0])!;
+    expect(e.tier).toBe("excluded");
+  });
+
+  test("the door refuses at run time, whatever the catalog says", () => {
+    const base = { innerOk: true, userId: 1, now: 0, bodyHash: "h", catalog: WRITE_CATALOG, offered };
+    const permit = (method: string, path: string) => ({ userId: 1, method, path, bodyHash: "h", exp: 10 });
+    const fill = (p: string) => p.replace(/:[A-Za-z0-9_]+(\{[^}]*\})?/g, "1");
+    const normalE = WRITE_CATALOG.find((e) => offered(e) && e.method === "PATCH" && entriesMatching(WRITE_CATALOG, "PATCH", fill(e.path)).every(offered))!;
+    expect(normalE).toBeTruthy();
+    const normal = { path: fill(normalE.path) };
+    expect(writePermitDecision({ ...base, method: "PATCH", path: normal.path, permit: permit("PATCH", normal.path) })).toBe("write");
+    // A DELETE or a delete word, even with a matching permit.
+    const del = WRITE_CATALOG.find((e) => e.method === "DELETE" && !e.path.includes(":"))!;
+    expect(writePermitDecision({ ...base, method: "DELETE", path: del.path, permit: permit("DELETE", del.path) })).toBe("refuse");
+    const arch = WRITE_CATALOG.find((e) => e.method === "POST" && /\/archive$/.test(e.path) && !e.path.includes(":"))!;
+    expect(writePermitDecision({ ...base, method: "POST", path: arch.path, permit: permit("POST", arch.path) })).toBe("refuse");
+    // A route that deletes rows without an allowance.
+    const rows = WRITE_CATALOG.find((e) => e.deletesRows && !e.deletesRows.allowed && !e.path.includes(":") && !isDeleteRoute(e.method, e.path))!;
+    expect(writePermitDecision({ ...base, method: rows.method, path: rows.path, permit: permit(rows.method, rows.path) })).toBe("refuse");
+    // An address the catalog does not know.
+    expect(writePermitDecision({ ...base, method: "POST", path: "/api/zz-not-a-route", permit: permit("POST", "/api/zz-not-a-route") })).toBe("refuse");
+    // A delete action word in the body.
+    expect(writePermitDecision({ ...base, method: "PATCH", path: normal.path, permit: permit("PATCH", normal.path), body: { action: "delete" } })).toBe("refuse");
+    expect(isDeleteAction({ action: "archive" })).toBe(true);
+    expect(isDeleteAction({ action: "cancel" })).toBe(false);
+  });
+
+  test("the reasons say why", () => {
+    expect(ROWS_DELETE_REASON).toMatch(/never deletes/);
+    expect(NO_DELETE_REASON).toMatch(/never deletes/);
   });
 });

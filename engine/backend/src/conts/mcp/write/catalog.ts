@@ -90,6 +90,17 @@ export function writeRoutesOf(routes: readonly { method: string; path: string }[
   return out;
 }
 
+/** The catalog entries whose pattern a real path fits (method and every segment; a param's {regex} when it has one). */
+export function entriesMatching(catalog: readonly CatalogEntry[], method: string, path: string): CatalogEntry[] {
+  const m = method.toUpperCase();
+  const segs = path.split("?")[0].split("/").filter(Boolean);
+  return catalog.filter((e) => {
+    if (e.method !== m) return false;
+    const p = parsePattern(e.path);
+    return p.length === segs.length && p.every((s, i) => (s.kind === "static" ? s.text === segs[i] : !s.re || s.re.test(segs[i])));
+  });
+}
+
 /** The ratchet: registered write routes missing from the catalog, and catalog entries no route backs any more. */
 export function catalogDrift(catalog: readonly CatalogEntry[], routes: readonly { method: string; path: string }[]): { missing: string[]; stale: string[] } {
   const have = new Set(catalog.map((e) => routeKey(e.method, e.path)));
