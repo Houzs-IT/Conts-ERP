@@ -782,3 +782,52 @@ test('scrub labels (follow-up to #1719): escaped line breaks, a tighter prose ru
     assert.equal(scrubText(`${c}\n${pad}`), `${c}\n${pad}`);
   }
 });
+
+const PAD_1755 = 'p'.repeat(MAX_JSON_PARSE_CHARS + 100);
+test('#1755 review 1: label separators are not word characters, so a failed label try is linear', () => {
+  // Separators are not word characters: a failed label try is linear (a&a&... doubled per extra &).
+  for (const sep of ['&', '/', ' & ', ',', '.']) {
+    const x = ('a' + sep).repeat(Math.ceil(10_000 / (sep.length + 1))) + ' ' + 'zz '.repeat(20) + '\nb: x';
+    const t0 = performance.now();
+    assert.equal(scrubText(x), x);
+    assert.ok(performance.now() - t0 < 1000, `slow with ${JSON.stringify(sep)}`);
+  }
+});
+
+test('#1755 review 2: a label inside a JSON string withholds up to its closing quote, not the rest of the line', () => {
+  const pad = PAD_1755;
+  // A label inside a JSON string withholds up to the string's closing quote, not to the end of the line.
+  const row = '{"note":"Guest, PIN: 1234 at door","unit":"A-1","amount":20}';
+  for (const out of [scrubText(`${row}\n${pad}`), scrubText(`${row} ${pad}`)]) {
+    assert.ok(out.startsWith('{"note":"Guest, PIN: (withheld)","unit":"A-1","amount":20}'), out.slice(0, 80));
+  }
+  assert.equal(scrubText(`${row}\n${row}`), `{"note":"Guest, PIN: (withheld)","unit":"A-1","amount":20}\n{"note":"Guest, PIN: (withheld)","unit":"A-1","amount":20}`);
+  const rows = Array.from({ length: 9000 }, (_, i) => ({ id: i, note: i === 5 ? 'Guest, PIN: zk91q at door' : 'x'.repeat(120) }));
+  const big = scrubText(JSON.stringify(rows));
+  assert.ok(big.length > MAX_JSON_PARSE_CHARS && !big.includes('zk91q'));
+  assert.deepEqual(JSON.parse(big).map((r) => r.id), rows.map((r) => r.id));
+  for (const c of ['x "Note: C:\\x\\nPassword: hunter2" y', `x "Note: C:\\x\\nPassword: hunter2" y\n${pad}`]) {
+    const out = scrubText(c);
+    assert.ok(!out.includes('hunter2') && /Password: \(withheld\)" y/.test(out), out.slice(0, 60));
+  }
+  assert.equal(scrubText('Password: (withheld) by policy\nPIN: (withheld)'), 'Password: (withheld) by policy\nPIN: (withheld)');
+});
+
+test('#1755 review 3-4: a value ends before the next label, nouns after a credential word, codes right after a no-colon label', () => {
+  const pad = PAD_1755;
+  // A withheld value ends at , ; | / before another label; a credential word before another noun is not a label.
+  const kept = [
+    ['Check-in: 3pm, Door code: 4455, Checkout: 11am, Parking: B2', 'Check-in: 3pm, Door code: (withheld), Checkout: 11am, Parking: B2'],
+    ['Wifi: Villa / Password: hunter2 | Parking: B2', 'Wifi: Villa / Password: (withheld) | Parking: B2'],
+    ['Password: abc,def', 'Password: (withheld)'], ['Password: abc, def; ghi', 'Password: (withheld)'],
+    ['Item: Door lock, PIN pad, qty: 2, price: RM120', null], ['PIN pad: Yale 3000', null], ['Password policy: 12 characters', null],
+    ['Door code changed by: Aminah', null], ['Password reset: RM50', null], ['Password reset: hunter2', 'Password reset: (withheld)'],
+    // A no-colon code comes right after the label and looks like one.
+    ['Kata laluan 2024 baharu', null], ['pass 1st floor gate', null], ['Passcode 4455 for the door', 'Passcode (withheld) for the door'], ['Password is abc123', 'Password is (withheld)'],
+  ];
+  for (const [c, want] of kept) {
+    assert.equal(scrubText(c), want ?? c);
+    assert.equal(scrubText(`${c}\n${pad}`), `${want ?? c}\n${pad}`);
+    assert.equal(scrubValue({ v: c }).v, want ?? c);
+  }
+});

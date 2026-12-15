@@ -572,7 +572,7 @@ const TOK_NAME = 0, TOK_EMBEDDED = 1, TOK_STRAY_ESCAPE = 2;
 /** The string between the quotes at `open` and `close` is worth decoding and checking by the text rules: JSON in it
  *  (opensJson), a member written in it (\":), or a line that may be "label: value". The parsed path does the same
  *  (redactSecrets), so both modes agree. */
-const STRING_KV_START = /(?:^|\\[nr]|[,\/|;])[ \t\u3000]*(?:(?:[-*>\u2022]|\d+[.)]|<(?:b|strong|p)>|\*\*|\[[ xX]?\])[ \t\u3000]*)*(?:(?:Re|Fwd?|FW)[ \t]*:[ \t\u3000]*)*(?:[\w\u00c0-\u024f\u4e00-\u9fff(`][^:=\uFF1A\\"]{0,200}?[:=\uFF1A])|(?:pass(?:code|word)?|pin|pwd)[ \t]+(?:is[ \t]+)?\S*\d/i;
+const STRING_KV_START = /(?:^|\\[nr]|[,\/|;])(?:[ \t\u3000*>\u2022-]|\d+[.)]|<\/?(?:b|strong|p)>|\[[ xX]?\])*(?:(?:Re|Fwd?|FW)[ \t]*:[ \t\u3000]*)*(?:[\w\u00c0-\u024f\u4e00-\u9fff(`][^:=\uFF1A\\"]{0,200}?[:=\uFF1A])|(?:pass(?:code|word)?|pin|pwd)[ \t]+(?:is[ \t]+)?\S*\d/i;
 function stringNeedsCheck(t: string, open: number, close: number): boolean {
   if (opensJson(t, open, close)) return true;
   const raw = t.slice(open + 1, close);
@@ -751,19 +751,22 @@ export function scrubJsonText(t: string, depth = 0): string | null {
   const verdict = new Map<string, 0 | 1 | 2 | 4>();
   const out = scrubJsonTokens(t, depth, verdict);
   if (out === null || secretNameLeft(out, verdict)) return null;
-  return withholdKeyValueLines(out);
+  // The whole text, which may be JSON: a value ends at the closing quote of its string.
+  return withholdKeyValueLines(out, true);
 }
 
 /** A line "name: value" or "name=value" (YAML, .env, logs) whose name is a credential: the value is withheld, the
  *  line kept. The label starts the line (after "-", "*", ">", "•", "1.", "1)", <b>, <strong>, "**" or "Re:"), up to
  *  six words (labelVerdict), or holds 密码 / 密碼, or starts kata laluan / kod pintu; a closing ** or </b> after the
  *  colon stays. JSON lines (quoted names) are the lexer's. Prose values stay ("Password: must be changed"). */
-/** A label starts a line, or follows , / | ; or a written \\n (text escaped once more); it may hold letters with
+/** No character can be both inside a label word and between words (no &, / or , in a word), and the prefix items
+ *  start with different characters, so a failed try is linear (a&a&... was exponential).
+ *  A label starts a line, or follows , / | ; or a written \\n (text escaped once more); it may hold letters with
  *  accents (contraseña) and CJK. The value runs to the end of the line (lineEnd); the regex stops at the
  *  separator, so a long line of labels is not read to its end once per label. */
-const KEY_VALUE_LINE = /((?:^|[,\/|;]|\\[nr])[ \t\u3000]*(?:(?:[-*>\u2022]|\d+[.)]|<(?:b|strong|p)>|\*\*|\[[ xX]?\])[ \t\u3000]*)*(?:(?:Re|Fwd?|FW)[ \t]*:[ \t\u3000]*)*)([\w\u00c0-\u024f\u4e00-\u9fff(`][\w\u00c0-\u024f\u4e00-\u9fff.()&'`-]{0,63}(?:(?:[ \t\u3000]+|[ \t]*[\/&,][ \t]*)[\w\u00c0-\u024f\u4e00-\u9fff(`][\w\u00c0-\u024f\u4e00-\u9fff.()&'`-]{0,63}){0,9})((?:\*\*|<\/(?:b|strong|p)>)?[ \t\u3000]*[:=\uFF1A](?:[ \t\u3000]*(?:\*\*|<\/(?:b|strong|p)>))?[ \t\u3000]*)(?=[^\r\n])/gmi;
-/** A credential label with no colon, then a code (a token with a digit): "Passcode 4455", "PIN 1234", "Password is
- *  abc123". */
+const KEY_VALUE_LINE = /((?:^|[,\/|;]|\\[nr])(?:[ \t\u3000*>\u2022-]|\d+[.)]|<\/?(?:b|strong|p)>|\[[ xX]?\])*(?:(?:Re|Fwd?|FW)[ \t]*:[ \t\u3000]*)*)([\w\u00c0-\u024f\u4e00-\u9fff(`][\w\u00c0-\u024f\u4e00-\u9fff()'`.-]{0,63}(?:(?:[ \t\u3000]+|[ \t]*[\/&][ \t]*)[\w\u00c0-\u024f\u4e00-\u9fff(`][\w\u00c0-\u024f\u4e00-\u9fff()'`.-]{0,63}){0,9})((?:\*\*|<\/(?:b|strong|p)>)?[ \t\u3000]*[:=\uFF1A](?:[ \t\u3000]*(?:\*\*|<\/(?:b|strong|p)>))?[ \t\u3000]*)(?=[^\r\n])/gmi;
+/** A credential label with no colon, then right after it a code (digits, or letters and digits, not an ordinal or a
+ *  year before a word): "Passcode 4455", "PIN 1234", "Password is abc123". */
 const NO_COLON_CODE = /(^|[\s,;(|\/])((?:pass(?:code|word)?|pin|pwd|door[ \t]+code|gate[ \t]+code|kod[ \t]+pintu|kata[ -]laluan)s?(?:[ \t]+is)?)([ \t\u3000]+)(?=[^\s,;]*\d)([^\s,;]{3,32})(?=$|[\s,;.)])/gim;
 /** Labels in other languages: 密码 / 密碼 / PIN码 (anywhere: "WiFi 密码", "新密码", "房门PIN" has PIN), kata laluan,
  *  kod pintu / kod akses (Malay), contraseña (Spanish), senha (Portuguese), mot de passe (French). */
@@ -773,31 +776,68 @@ const LOCAL_SECRET_LABEL = /\u5bc6\u7801|\u5bc6\u78bc|PIN[\u7801\u78bc]|^kata[ -
  *  guest Wi-Fi password", "Door code is"), or it is just "Pass". Header words (credential, cookie, authorization) do
  *  not count here: "Credential fields removed:" is the note this file writes itself. A pin next to map/lat/... is a
  *  map pin. */
-function labelVerdict(label: string): 0 | 1 | 4 {
+/** A credential word followed by one of these names something else: "PIN pad", "password policy". */
+const LABEL_OTHER_NOUN = new Set(['pad', 'pads', 'policy', 'policies', 'manager', 'strength', 'length', 'rule', 'rules', 'field', 'fields', 'protected', 'generator', 'hint', 'hints', 'holder', 'holders', 'expiry', 'form', 'page', 'screen', 'prompt', 'service', 'fee', 'fees', 'reader', 'keypad']);
+/** ... or an event: "password reset", "door code changed by". It is not a credential when the label goes on to say
+ *  who, when or what it cost ("changed by", "reset fee"), or the value is a price, a date, yes / no or a number. */
+const LABEL_EVENT = new Set(['reset', 'resets', 'change', 'changed', 'changes', 'update', 'updated', 'updates', 'request', 'requested', 'requests', 'expires', 'expired']);
+const LABEL_EVENT_DETAIL = new Set(['by', 'on', 'at', 'date', 'time', 'fee', 'price', 'cost', 'charge', 'count', 'status']);
+function labelVerdict(label: string): 0 | 1 | 4 | 5 {
   if (LOCAL_SECRET_LABEL.test(label)) return 1;
   const w = keyWords(label);
   if (w.length === 1 && w[0] === 'pass') return 1;
   for (let i = 0; i < w.length; i++) {
     if (SECRET_HEADER_WORDS.has(w[i])) continue;
     if ((w[i] === 'pin' || w[i] === 'pins') && (MAP_PIN_NEIGHBOURS.has(w[i - 1] ?? '') || MAP_PIN_NEIGHBOURS.has(w[i + 1] ?? ''))) continue;
-    if (secretWords([w[i]]) || (i + 1 < w.length && !SECRET_HEADER_WORDS.has(w[i + 1]) && secretWords([w[i], w[i + 1]]))) return aboutWords(w) ? 4 : 1;
+    let next = -1;
+    if (secretWords([w[i]])) next = i + 1;
+    else if (i + 1 < w.length && !SECRET_HEADER_WORDS.has(w[i + 1]) && secretWords([w[i], w[i + 1]])) next = i + 2;
+    if (next < 0) continue;
+    const after = w[next] ?? '';
+    if (LABEL_OTHER_NOUN.has(after)) continue;
+    if (LABEL_EVENT.has(after)) {
+      if (w.slice(next + 1).some((x) => LABEL_EVENT_DETAIL.has(x))) continue;
+      return 5;
+    }
+    return aboutWords(w) ? 4 : 1;
   }
   return 0;
 }
-/** Where the line from `at` ends: a line break, or a written \n / \r; `max` characters at most. */
-function lineEnd(t: string, at: number, max = Infinity): number {
+/** The next label after , ; | or / ("…, Checkout: 11am"): where a withheld value ends. */
+const NEXT_LABEL = /[,;|\/][ \t\u3000]*[A-Za-z\u00c0-\u024f\u4e00-\u9fff][\w\u00c0-\u024f\u4e00-\u9fff'.-]{0,40}(?:[ \t][\w\u00c0-\u024f\u4e00-\u9fff'.-]{1,40}){0,3}[ \t]*[:=\uFF1A]/y;
+/** Where a value from `at` ends: a line break, a written \n / \r, a separator before another label, or, in JSON
+ *  text, the closing quote of the string the label sits in; `max` characters at most. */
+function lineEnd(t: string, at: number, max = Infinity, json = false): number {
   const stop = Math.min(t.length, at + max);
   for (let e = at; e < stop; e++) {
     const c = t.charCodeAt(e);
-    if (c === 10 || c === 13 || (c === 92 && (t[e + 1] === 'n' || t[e + 1] === 'r'))) return e;
+    if (c === 10 || c === 13) return e;
+    if (c === 92) {
+      if (t[e + 1] === 'n' || t[e + 1] === 'r') return e;
+      e++; // an escaped character (\" included)
+      continue;
+    }
+    if (json && c === 34) return e;
+    if (c === 44 || c === 59 || c === 124 || c === 47) { NEXT_LABEL.lastIndex = e; if (NEXT_LABEL.test(t)) return e; }
   }
   return stop;
 }
 
-function withholdKeyValueLines(t: string): string | null {
+/** `json`: the text may be JSON, so a label inside a string ends its value at the string's closing quote. */
+function withholdKeyValueLines(t: string, json = false): string | null {
   if (!/[:=\uFF1A]/.test(t)) return withholdNoColonCodes(t);
   const pieces: string[] = [];
   let at = 0, n = 0;
+  // Whether t[q] is inside a JSON string; q only moves forward, so the whole scan reads t once.
+  let q = 0, inString = false;
+  const stringAt = (to: number): boolean => {
+    for (; q < to; q++) {
+      const c = t.charCodeAt(q);
+      if (c === 34) inString = !inString;
+      else if (c === 92 && inString) q++;
+    }
+    return inString;
+  };
   KEY_VALUE_LINE.lastIndex = 0;
   for (let m = KEY_VALUE_LINE.exec(t); m; m = KEY_VALUE_LINE.exec(t)) {
     const name = m[2];
@@ -807,12 +847,16 @@ function withholdKeyValueLines(t: string): string | null {
     // has another label.
     const next = () => { KEY_VALUE_LINE.lastIndex = valueAt; };
     if (!sv) { next(); continue; }
+    const quoted = json && stringAt(m.index);
     // Only the first PROSE_MAX characters are read to judge the value; a withheld one runs to the end of its line.
-    const head = t.slice(valueAt, lineEnd(t, valueAt, PROSE_MAX + 1)).trim();
-    if (head === '' || head === 'null' || head === CODE_WITHHELD || head.startsWith('{') || head.startsWith('[') || isProse(head)) { next(); continue; }
-    if (sv === 4 && (/^(true|false|yes|no|-?\d[\d.]*)$/i.test(head) || DATE_LIKE.test(head))) { next(); continue; }
+    const head = t.slice(valueAt, lineEnd(t, valueAt, PROSE_MAX + 1, quoted)).trim();
+    if (head === '' || head === 'null' || head.startsWith(CODE_WITHHELD) || head.startsWith('{') || head.startsWith('[') || isProse(head)) { next(); continue; }
+    if ((sv === 4 || sv === 5) && (/^(true|false|yes|no|-?\d[\d.]*)$/i.test(head) || DATE_LIKE.test(head))) { next(); continue; }
+    if (sv === 5 && /^(?:RM|MYR|USD|SGD|S?\$)[ \t]?\d[\d,.]*$/i.test(head)) { next(); continue; }
     pieces.push(t.slice(at, valueAt), CODE_WITHHELD);
-    at = lineEnd(t, valueAt);
+    at = lineEnd(t, valueAt, Infinity, quoted);
+    // A value cut at a separator or a closing quote keeps the spaces before it ("x | Parking").
+    if (at < t.length && t[at] !== '\n' && t[at] !== '\r' && t[at] !== '\\') while (at > valueAt && (t[at - 1] === ' ' || t[at - 1] === '\t')) at--;
     KEY_VALUE_LINE.lastIndex = Math.max(at, valueAt + 1);
     if (++n > MAX_JSON_TEXT_EDITS) return null;
   }
@@ -828,6 +872,9 @@ function withholdNoColonCodes(t: string): string | null {
   NO_COLON_CODE.lastIndex = 0;
   for (let m = NO_COLON_CODE.exec(t); m; m = NO_COLON_CODE.exec(t)) {
     if (m[4] === CODE_WITHHELD) continue;
+    // Not a code: an ordinal ("pass 1st floor gate"), or a year followed by a word ("Kata laluan 2024 baharu").
+    if (/^\d+(?:st|nd|rd|th)$/i.test(m[4])) continue;
+    if (/^(?:19|20)\d\d$/.test(m[4]) && /^[ \t]+[A-Za-z]/.test(t.slice(NO_COLON_CODE.lastIndex, NO_COLON_CODE.lastIndex + 2))) continue;
     const a = m.index + m[1].length + m[2].length + m[3].length;
     pieces.push(t.slice(at, a), CODE_WITHHELD);
     at = a + m[4].length;
