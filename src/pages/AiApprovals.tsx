@@ -103,7 +103,8 @@ function Details({ a }: { a: Approval }) {
   );
 }
 
-export function AiApprovals() {
+/** `showEmpty`: always shown, with an empty line (management's page shows its four sections in a fixed order). */
+export function AiApprovals({ showEmpty = false }: { showEmpty?: boolean } = {}) {
   const toast = useToast();
   const [rows, setRows] = useState<Approval[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -138,10 +139,10 @@ export function AiApprovals() {
     }
   }, [busy, toast]);
 
-  if (!rows && !error) return null;
+  if (!rows && !error && !showEmpty) return null;
   const waiting = (rows ?? []).filter(r => r.status === 'waiting');
   const rest = (rows ?? []).filter(r => r.status !== 'waiting');
-  if (!error && !waiting.length && !rest.length) return null;
+  if (!error && !waiting.length && !rest.length && !showEmpty) return null;
 
   const card = (a: Approval) => (
     <div key={a.id} className="py-3 border-0 border-t border-solid border-line first:border-t-0 flex flex-col gap-2 min-w-0">
@@ -170,11 +171,11 @@ export function AiApprovals() {
   return (
     <section ref={ref} id="approvals" className="rounded-card border border-solid border-line bg-card p-4 sm:p-5 flex flex-col gap-3 min-w-0">
       <div className="flex flex-col gap-1">
-        <h2 className="m-0 text-[15px] font-semibold">AI actions waiting for your approval</h2>
+        <h2 className="m-0 text-[15px] font-semibold">AI actions waiting for your approval{waiting.length ? ` (${waiting.length})` : ''}</h2>
         <p className="m-0 text-meta text-muted-ink">High-risk changes an AI app proposed for you, and anything it would send outside the company (emails, meeting invitations, Mail Center replies). Nothing was done in the chat; each runs only if you click Approve here, as you, within 24 hours. Check every value.</p>
       </div>
       {error && <div role="alert" className="rounded-control border border-solid border-danger-line bg-danger-bg text-danger text-copy p-3">{error}</div>}
-      {waiting.length ? <div>{waiting.map(card)}</div> : <p className="m-0 text-copy text-muted-ink">Nothing is waiting.</p>}
+      {waiting.length ? <div>{waiting.map(card)}</div> : <p className="m-0 text-copy text-muted-ink">{rows || error ? 'Nothing is waiting for your approval.' : 'Loading…'}</p>}
       {rest.length > 0 && (
         <details>
           <summary className="text-meta text-muted-ink cursor-pointer">Earlier ({rest.length})</summary>

@@ -1,12 +1,13 @@
 import { type Env, all, json, nowIso, one } from '../../../_lib/db';
 import { connectorGate, connectorUrl } from '../../../_lib/aiConnector';
 import { appNameFor, redirectList } from '../../../_lib/mcpAccess';
-import { LEAK_CLIENT_ID, tokenRedirectSql, actionsEnabled, catalogSwitches, changeReady, mcpActionsReady, writeKindsReady, writeSwitches } from '../../../_lib/mcpStore';
+import { LEAK_CLIENT_ID, tokenRedirectSql, catalogSwitches, changeReady, mcpActionsReady, writeKindsReady, writeSwitches } from '../../../_lib/mcpStore';
 import { CATALOG, MODULE_LABELS, WRITE_MODULES } from '../../../_lib/mcpCatalog';
 import { WRITE_ACTION_LABELS } from '../../../_lib/mcpWrite';
 import { RATE_PER_DAY, RATE_PER_MINUTE } from '../../../_lib/mcpMore';
 import { MCP_TOOL_NAMES } from '../../../_lib/mcpServer';
 import { NO_GUIDE_NOTE } from '../../../_lib/mcpHowto';
+import { readActionsState } from '../../../_lib/mcpSwitchStore';
 
 /** Where a person sits, for the lists: their position, else their department. */
 const PLACE_JOIN = 'LEFT JOIN positions p ON p.id = u.position_id LEFT JOIN departments d ON d.id = u.department_id';
@@ -62,7 +63,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
        GROUP BY tool, target ORDER BY n DESC, last_at DESC LIMIT 50`, NO_GUIDE_NOTE, monthAgo),
   ]);
   const actionsReady = await mcpActionsReady(env);
-  const actionsOn = actionsReady && await actionsEnabled(env);
   // Round 4b: each write action's own switch (default off; works only while the main switch is on).
   const writeReady = actionsReady && await writeKindsReady(env);
   const switches = writeReady ? await writeSwitches(env) : null;
@@ -72,7 +72,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const person = (r: Person) => ({ userId: r.user_id, name: r.full_name, position: r.place || '' });
   return json({
     connectorUrl: connectorUrl(request),
-    actions: { ready: actionsReady, enabled: actionsOn },
+    // The four-section page (owner, 14 Dec 2026): the main switch, the daily limits and one row per write switch, with
+    // the words each row shows (functions/_lib/mcpSwitches.ts). writeActions and writeCatalog stay for older pages.
+    actions: await readActionsState(env),
     writeCatalog: {
       ready: catalogReady,
       high: !!cat?.high,
