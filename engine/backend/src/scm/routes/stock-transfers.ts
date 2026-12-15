@@ -30,6 +30,7 @@
 //   DELETE /stock-transfers/:id           — disabled (only CANCELLED allowed)
 // ----------------------------------------------------------------------------
 
+import { replaceRowsInOneTransaction } from '../lib/replace-rows';
 import { Hono } from 'hono';
 import { stockTransferDeliveryPodHandler, stockTransferDeliveryPhotoHandler } from './delivery-job-progress';
 import { supabaseAuth } from '../middleware/auth';
@@ -364,17 +365,11 @@ stockTransfers.patch('/:id', async (c) => {
       return c.json({ error: 'reversal_incomplete', reason: rev.reason ?? 'partial reversal', reversal: rev }, 500);
     }
 
-    const { error: delErr } = await db
-      .from('stock_transfer_lines', CENTRALISED(
-        'the header read above already proved this transfer is this company\'s — replacing its own lines',
-      ))
-      .delete().eq('stock_transfer_id', id);
-    if (delErr) return c.json({ error: 'lines_replace_failed', reason: delErr.message }, 500);
-
-    const { error: insErr } = await db
-      .from('stock_transfer_lines', companyScope(c))
-      .insert(newLineRows.map((l) => ({ ...l, stock_transfer_id: id })));
-    if (insErr) return c.json({ error: 'lines_replace_failed', reason: insErr.message }, 500);
+    /* One transaction (review of #1768): the transfer's lines are the new ones or still the old ones, never none. The
+       header read above already proved this transfer is this company's; the new lines carry its company. */
+    const replaced = await replaceRowsInOneTransaction(c, 'stock_transfer_lines', { stock_transfer_id: id },
+      newLineRows.map((l) => ({ ...l, stock_transfer_id: id, company_id: before.company_id })));
+    if (!replaced.ok) return c.json({ error: 'lines_replace_failed', reason: replaced.reason }, 500);
 
     movementErrors = (await writeTransferMovements(
       db,

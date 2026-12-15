@@ -4,6 +4,7 @@
    production order shares no state with them: no SO quota (po_qty_picked), no allocations, no AutoCount, no GRN lock, no
    amendments, no email to a supplier. An order made from a PO to INHOUSE is created by the trigger in that migration. */
 
+import { runScmPgCommand } from '../lib/pg-supabase-transaction';
 import { Hono, type Context } from 'hono';
 import type { Env, Variables } from '../env';
 import { supabaseAuth } from '../middleware/auth';
@@ -1976,14 +1977,20 @@ productionOrders.put('/:id/workers', async (c) => {
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   const known = new Map(((roster ?? []) as Array<{ id: string; name: string; trade: string | null }>).map((w) => [w.id, w]));
   if (ids.some((x) => !known.has(x))) return c.json({ error: 'validation', message: 'Pick people from the list.' }, 422);
-  const { error: delErr } = await sb.from('production_order_workers').delete().eq('production_order_id', order.id).eq('how', 'ASSIGNED');
-  if (delErr) return c.json({ error: 'save_failed', reason: delErr.message }, 500);
-  if (ids.length > 0) {
-    const { error: insErr } = await sb.from('production_order_workers').upsert(ids.map((x) => ({
-      production_order_id: order.id, company_id: co.companyId, person_key: x, name: known.get(x)!.name, trade: known.get(x)!.trade, how: 'ASSIGNED', created_by: c.get('user')?.id ?? null,
-    })), { onConflict: 'production_order_id,person_key', ignoreDuplicates: true });
-    if (insErr) return c.json({ error: 'save_failed', reason: insErr.message }, 500);
-  }
+  /* One transaction (review of #1768): the assigned list is either the new one or still the old one, never empty
+     because the insert after the delete failed. */
+  const saved = await runScmPgCommand(c, async (tx) => {
+    const { error: delErr } = await tx.from('production_order_workers').delete().eq('production_order_id', order.id).eq('how', 'ASSIGNED');
+    if (delErr) return c.json({ error: 'save_failed', reason: delErr.message }, 500);
+    if (ids.length > 0) {
+      const { error: insErr } = await tx.from('production_order_workers').upsert(ids.map((x) => ({
+        production_order_id: order.id, company_id: co.companyId, person_key: x, name: known.get(x)!.name, trade: known.get(x)!.trade, how: 'ASSIGNED', created_by: c.get('user')?.id ?? null,
+      })), { onConflict: 'production_order_id,person_key', ignoreDuplicates: true });
+      if (insErr) return c.json({ error: 'save_failed', reason: insErr.message }, 500);
+    }
+    return c.json({ ok: true });
+  });
+  if (!saved.ok) return saved;
   await recordEntityAudit(sb, {
     entityType: 'PRODUCTION_ORDER', entityId: order.id, entityDocNo: order.po_number, action: 'UPDATE', actor: c.get('houzsUser'), companyId: co.companyId, statusSnapshot: order.status,
     note: `Assigned: ${ids.map((x) => known.get(x)!.name).join(', ') || 'nobody'}`, fieldChanges: [],

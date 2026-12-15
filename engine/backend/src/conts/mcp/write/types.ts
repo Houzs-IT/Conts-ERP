@@ -59,12 +59,23 @@ export interface KeepLines {
   match: "position" | "keys";
   keys?: readonly string[];
   beforeKeys?: readonly string[];
+  /** The handler replaces the list even when the key is not sent (an absent list is read as an empty one), so a body
+   *  without it is refused (review of #1768). */
+  required?: boolean;
+  /** "position" only: each line the record has now must come back in its place, naming itself (its first `keys` value
+   *  equal to the old line's first `beforeKeys`, else `keys`, value). The handler carries a line's links over by place,
+   *  so a reordered list would move them to another line (review of #1768). New lines go after, and need not. */
+  pinned?: { keys: readonly string[]; beforeKeys?: readonly string[] };
+  /** A sent line whose value here is zero (or missing) is skipped by the handler: refused as a dropped line. */
+  nonZero?: string;
 }
 export interface DeleteOnlyWhen {
   /** A dotted path in the record read before ("journalEntry.posted"). */
   field: string;
   /** Refused when the value is one of these (or missing). */
-  not: readonly (string | number | boolean | null)[];
+  not?: readonly (string | number | boolean | null)[];
+  /** Refused unless the value is one of these (a positive list: "DRAFT only"). */
+  is?: readonly (string | number | boolean | null)[];
   why: string;
 }
 

@@ -76,7 +76,7 @@ const MAX_LINES = 50;
 const MAX_REQUEST_LINES = 500;
 
 /** 1–50 lines (500 on a bill made from a payment request), each with a leaf account and a positive integer sen. */
-function buildLines(raw: unknown, maxLines = MAX_LINES): { lines: CleanLine[]; total: number } | { error: string; message: string } {
+export function buildLines(raw: unknown, maxLines = MAX_LINES): { lines: CleanLine[]; total: number } | { error: string; message: string } {
   const arr = Array.isArray(raw) ? raw : [];
   if (arr.length === 0 || arr.length > maxLines) return { error: 'lines_required', message: `An AP invoice takes 1 to ${maxLines} lines.` };
   const lines: CleanLine[] = [];
@@ -94,7 +94,10 @@ function buildLines(raw: unknown, maxLines = MAX_LINES): { lines: CleanLine[]; t
     const project = l?.projectId == null || l.projectId === '' ? null : Number(l.projectId);
     if (project != null && !Number.isSafeInteger(project)) return { error: 'bad_line', message: `Line ${i + 1}: choose the project from the list.` };
     const unitId = l?.unitId == null || String(l.unitId).trim() === '' ? null : String(l.unitId).trim().slice(0, 80);
-    const source = l?.sourceRequestLineId && UUID.test(String(l.sourceRequestLineId)) ? String(l.sourceRequestLineId).toLowerCase() : null;
+    /* The read gives source_request_line_id; a line sent back as read keeps its link too (review of #1768: the
+       maintenance-issue link of a request line hangs off it). */
+    const sourceRaw = l?.sourceRequestLineId ?? l?.source_request_line_id;
+    const source = sourceRaw && UUID.test(String(sourceRaw)) ? String(sourceRaw).toLowerCase() : null;
     /* The stock group the line buys (chew, 18 Nov 2026), blank for none: a group code, as the item groups page names it. */
     const group = String(l?.itemGroup ?? '').trim().toUpperCase();
     if (group && !/^[A-Z0-9_]{1,40}$/.test(group)) return { error: 'bad_line', message: `Line ${i + 1}: choose the stock group from the list.` };

@@ -67,6 +67,9 @@ const DEL_SQL = /\bDELETE\s+FROM\s+["`]?([\w.]+)/gi;
 const DEL_DYN = /\bDELETE\s+FROM\s+["`]?\$\{/i;
 const SB_DEL = /\.delete\(\s*\)/g;
 const SB_FROM = /(?:\.from|\bscopedFrom|\bfromScoped)\(\s*['"`]([\w.]+)['"`]/g;
+/** scm/lib/replace-rows.ts: deletes the named table's matching rows, then inserts (one transaction). Its own
+ *  .delete() names no table, so the table is read from the call (review of #1768). */
+const REPLACE_ROWS = /\breplaceRowsInOneTransaction\)?\s*\(\s*\w+\s*,\s*['"`]([\w.]+)['"`]/g;
 /** A stored file deleted (the R2 buckets; a KV cache entry is not a record). */
 /** A stored file or key removed from R2 or KV: a named bucket, env.X.delete(...), c.env.X?.delete(...), bucket/kv.delete(...). */
 const STORE_DEL = /(?:\b(?:POD_BUCKET|SO_ITEM_PHOTOS|PUBLIC_ASSETS|SLIPS)!?|\benv\.[A-Z][A-Z0-9_]*!?\??|\b\w*(?:bucket|Bucket|BUCKET|kv|KV|r2|R2)\w*!?\??)\.delete\(/;
@@ -96,6 +99,7 @@ export function deletesIn(text: string, file: string | null): DeleteScan {
       if (froms.length) add(froms[froms.length - 1][1]);
       else if (depth === 0) add("(unknown table)");
     }
+    for (const m of t.matchAll(REPLACE_ROWS)) add(m[1]);
     if (STORE_DEL.test(t)) add("(stored file)");
     if (SOFT_SQL.test(t) || SOFT_OBJ.test(t) || SOFT_STATUS.test(t)) soft = true;
     if (tables.size || soft) hits.set(where, { tables, soft });

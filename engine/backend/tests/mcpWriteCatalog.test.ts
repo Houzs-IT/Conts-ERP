@@ -288,3 +288,60 @@ describe("no delete, ever: review of #1766 (15 Dec 2026)", () => {
     }
   });
 });
+
+/* Second review of #1768 (15 Dec 2026): each case below passed on the head before this commit. */
+describe("no delete, ever: review of #1768", () => {
+  const route = (k: string) => DELETE_ROUTE_ALLOW[k]!;
+  const asEntry = (k: string) => ({ keepLines: route(k).keepLines, deleteOnlyWhen: route(k).onlyWhen });
+  test("credit-note allocations PUT: a body without targets is refused (the handler reads it as none and clears the plan)", () => {
+    const e = asEntry("PUT /api/scm/credit-notes/:id/allocations");
+    const before = { allocations: [{ docId: "ZZ-D1", amountSen: 100 }] };
+    expect(keepLinesRefusal(e, {}, before)).toMatch(/must be sent/);
+    expect(keepLinesRefusal(e, { targets: [{ id: "ZZ-D1", amountSen: 50 }] }, before)).toBeNull();
+  });
+  test("payment voucher lines PATCH: only a DRAFT voucher", () => {
+    const e = asEntry("PATCH /api/scm/payment-vouchers/:id/lines");
+    expect(keepLinesRefusal(e, { lines: [{ lineNo: 1, description: "x" }] }, { paymentVoucher: { status: "POSTED" } })).toMatch(/not a draft/);
+    expect(keepLinesRefusal(e, { lines: [{ lineNo: 1, description: "x" }] }, { paymentVoucher: { status: "CANCELLED" } })).toMatch(/not a draft/);
+    expect(keepLinesRefusal(e, { lines: [{ lineNo: 1, description: "x" }] }, { paymentVoucher: {} })).toMatch(/not a draft/);
+    expect(keepLinesRefusal(e, { lines: [{ lineNo: 1, description: "x" }] }, { paymentVoucher: { status: "DRAFT" } })).toBeNull();
+  });
+  test("payment voucher PATCH: an allocation of 0 is refused (skipped by the handler), and lines keep their places", () => {
+    const e = asEntry("PATCH /api/scm/payment-vouchers/:id");
+    const before = { paymentVoucher: { status: "DRAFT" }, lines: [{ id: "ZZ-L1" }, { id: "ZZ-L2" }], allocations: [{ piId: "ZZ-PI1", apInvoiceId: null }] };
+    const lines = [{ id: "ZZ-L1", amountSen: 1 }, { id: "ZZ-L2", amountSen: 1 }];
+    expect(keepLinesRefusal(e, { lines, allocations: [{ piId: "ZZ-PI1", amountSen: 0 }] }, before)).toMatch(/no amountSen/);
+    expect(keepLinesRefusal(e, { lines, allocations: [{ piId: "ZZ-PI1", amountSen: "0.00" }] }, before)).toMatch(/no amountSen/);
+    expect(keepLinesRefusal(e, { lines, allocations: [{ piId: "ZZ-PI1", amountSen: 500 }] }, before)).toBeNull();
+    // Reordered, or sent without naming the line: refused (the request / receipt links follow the line number).
+    expect(keepLinesRefusal(e, { lines: [lines[1], lines[0]] }, before)).toMatch(/must be the record's line 1/);
+    expect(keepLinesRefusal(e, { lines: [{ amountSen: 1 }, { amountSen: 1 }] }, before)).toMatch(/must be the record's line 1/);
+    expect(keepLinesRefusal(e, { lines: [...lines, { amountSen: 3 }] }, before)).toBeNull();
+  });
+  test("isDeleteAction: too deep is refused; ALLCAPS, run-together words, status / actionType keys, Y flags and stamps", () => {
+    let deep: unknown = { action: "update" };
+    for (let i = 0; i < 12; i++) deep = { x: deep };
+    expect(isDeleteAction(deep)).toBe(true);
+    for (const b of [{ action: "DELETEALL" }, { op: "deleteall" }, { op: "bulkremove" }, { actionType: "delete" }, { action_type: "Remove" }, { status: "archived" }, { state: "deleted" }, { remove: "Y" }, { delete: "on" }, { deleted_at: "2026-12-15" }, { archivedAt: "now" }, { lines: [{ deletedAt: 1 }] }]) {
+      expect(isDeleteAction(b), JSON.stringify(b)).toBe(true);
+    }
+    for (const b of [{ status: "CANCELLED" }, { status: "POSTED" }, { action: "unarchive" }, { remove: "N" }, { deleted_at: null }, { note: "DELETEALL later" }]) {
+      expect(isDeleteAction(b), JSON.stringify(b)).toBe(false);
+    }
+    for (const p of ["/api/zz/:id/bulkDELETE", "/api/zz/DELETEAll", "/api/zz/:id/softdelete"]) expect(isDeleteRoute("POST", p), p).toBe(true);
+    for (const p of ["/api/zz/:id/unarchive", "/api/zz/:id/cancel"]) expect(isDeleteRoute("POST", p), p).toBe(false);
+  });
+  test("the delete scan sees the rows a transactional replace deletes (source and compiled call forms)", () => {
+    expect(deletesIn(`async function h(c) { await replaceRowsInOneTransaction(c, 'zz_lines', { id: 1 }, []); }`, null).hits[0]?.tables).toEqual(["zz_lines"]);
+    expect(deletesIn(`async function h(c) { await (0, import_replace_rows.replaceRowsInOneTransaction)(c, "zz_lines", { id: 1 }, []); }`, null).hits[0]?.tables).toEqual(["zz_lines"]);
+    for (const id of ["scm_credit_notes_id_patch", "scm_payment_vouchers_id_patch", "scm_stock_transfers_id_patch"]) {
+      expect(WRITE_CATALOG.find((x) => x.id === id)?.deletesRows, id).toBeTruthy();
+    }
+    expect(WRITE_CATALOG.find((x) => x.id === "scm_stock_transfers_id_patch")?.deletesRows?.tables).toContain("stock_transfer_lines");
+    expect(WRITE_CATALOG.find((x) => x.id === "scm_credit_notes_id_patch")?.deletesRows?.tables).toContain("acc_credit_note_lines");
+  });
+  test("reasons: the items POST routes are internal recompute; from-do names the delivery order", () => {
+    expect(route("POST /api/scm/grns/:id/items").why).toBe("internal recompute");
+    expect(route("POST /api/scm/sales-invoices/:id/items/from-do/:doId").reason).toMatch(/delivery order's lines/);
+  });
+});

@@ -58,7 +58,7 @@ const CATALOG: CatalogEntry[] = [
   entry({ id: "zz_note_patch" }),
   entry({ id: "zz_delete", method: "DELETE", path: "/api/zz/:id", tier: "high", body: { keys: [], strict: true } }),
   entry({ id: "zz_note_patch_high", tier: "high" }),
-  entry({ id: "zz_lines_put", method: "PUT", tier: "high", body: { keys: ["lines"], strict: true }, keepLines: [{ body: "lines", before: "lines", match: "position" }] }),
+  entry({ id: "zz_lines_put", method: "PUT", tier: "high", body: { keys: ["lines"], strict: true }, keepLines: [{ body: "lines", before: "lines", match: "position" }], deleteOnlyWhen: { field: "record.posted", not: [true], why: "this record is posted" } }),
   entry({ id: "zz_login", method: "POST", path: "/api/auth/login", tier: "excluded", reason: "sign-in", read: null }),
 ];
 
@@ -397,7 +397,7 @@ describe("tools", () => {
 describe("no delete, ever: a whole-record edit keeps every line", () => {
   test("a proposal that sends fewer lines than the record has, or whose lines cannot be read, is refused and nothing is stored", async () => {
     switches.add(HIGH_SWITCH);
-    const ad = { ...adapter(), readAs: async () => ({ ok: true as const, status: 200, value: { record: { id: "ZZTEST1" }, lines: [{ id: 1 }, { id: 2 }] } }) };
+    const ad = { ...adapter(), readAs: async () => ({ ok: true as const, status: 200, value: { record: { id: "ZZTEST1", posted: false }, lines: [{ id: 1 }, { id: 2 }] } }) };
     const fewer = await proposeChange(ad, caller(ALICE), { action_id: "zz_lines_put", target: "ZZTEST1", changes: { lines: [{ id: 1 }] } });
     expect(fewer.ok).toBe(false);
     expect(String(fewer.value.refused)).toMatch(/never drops a line/);
@@ -405,7 +405,32 @@ describe("no delete, ever: a whole-record edit keeps every line", () => {
     expect(same.ok).toBe(true);
     const unread = await proposeChange(adapter(), caller(ALICE), { action_id: "zz_lines_put", target: "ZZTEST1", changes: { lines: [{ id: 1 }] } });
     expect(unread.ok).toBe(false);
-    expect(String(unread.value.refused)).toMatch(/could not be read/);
+    expect(String(unread.value.refused)).toMatch(/could not be read|is posted/);
     expect(writes).toBe(0);
+  });
+  test("review of #1768: the lines and the state are checked again on the fresh read at approval (a record posted while it waited is refused)", async () => {
+    switches.add(HIGH_SWITCH);
+    let state: Record<string, unknown> = { record: { id: "ZZTEST1", posted: false }, lines: [{ id: 1 }, { id: 2 }] };
+    const base = adapter();
+    const ad = { ...base, readAs: async () => ({ ok: true as const, status: 200, value: state }) };
+    const p = await proposeChange(ad, caller(ALICE), { action_id: "zz_lines_put", target: "ZZTEST1", changes: { lines: [{ id: 1 }, { id: 2 }] } });
+    expect(p.ok).toBe(true);
+    await confirmAction(ad, caller(ALICE), { confirmationId: cid(p.value) });
+    // Posted while it waited for approval: the fingerprint covers "lines" and the version keys, not "posted", so only
+    // the re-check sees it.
+    state = { record: { id: "ZZTEST1", posted: true }, lines: [{ id: 1 }, { id: 2 }] };
+    const a = await approveInApp(ad, ALICE, cid(p.value));
+    expect(a.ok).toBe(false);
+    expect(JSON.stringify(a)).toMatch(/is posted/);
+    expect(writes).toBe(0);
+    expect(audits.map((x) => x.event)).toContain("stale");
+  });
+  test("review of #1768: a list the handler replaces even when it is left out must be sent (required)", async () => {
+    const { keepLinesRefusal } = await import("../src/conts/mcp/write/classify");
+    const e = { keepLines: [{ body: "targets", before: "allocations", match: "keys" as const, keys: ["id"], beforeKeys: ["docId"], required: true }] };
+    const before = { allocations: [{ docId: "D1" }] };
+    expect(keepLinesRefusal(e, {}, before)).toMatch(/must be sent/);
+    expect(keepLinesRefusal(e, null, before)).toMatch(/must be sent/);
+    expect(keepLinesRefusal(e, { targets: [{ id: "D1" }] }, before)).toBeNull();
   });
 });

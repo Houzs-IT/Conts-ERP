@@ -7,7 +7,14 @@
        one that is none of the bills' is refused;
      · an edit splits it again; a voucher over one project's bills still names that one project on its line. */
 import { Hono } from 'hono';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
+import { fakeRunScmPgCommand } from './lib/fake-scm-command';
+
+// The lines' delete-then-insert runs in one transaction (review of #1768): the fake rolls back like the real one.
+vi.mock('../src/scm/lib/pg-supabase-transaction', async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  runScmPgCommand: fakeRunScmPgCommand,
+}));
 import { fakeSb, publicTablesOnly, type Row } from '../src/scm/lib/fake-postgrest';
 import { createPaymentVoucherHandler, updatePaymentVoucherHandler } from '../src/scm/routes/payment-vouchers';
 

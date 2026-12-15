@@ -4,6 +4,13 @@
 // stock stayed moved. The cancel's in-band failure also came back as a bare string, which the screen spread one
 // character per line.
 import { describe, expect, it, vi } from 'vitest';
+import { fakeRunScmPgCommand } from '../../../tests/lib/fake-scm-command';
+
+// The lines' delete-then-insert runs in one transaction (review of #1768): the fake rolls back like the real one.
+vi.mock('../lib/pg-supabase-transaction', async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  runScmPgCommand: fakeRunScmPgCommand,
+}));
 import { Hono } from 'hono';
 import type { User } from '@supabase/supabase-js';
 

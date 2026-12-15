@@ -2274,6 +2274,13 @@ deliveryPlanning.patch('/:type/:id/schedule', async (c) => {
     ).bind(caseId).first()) as { id: number } | null;
     if (!openCase) return c.json({ error: 'not_found' }, 404);
 
+    /* Before anything is written: a leg on a trip that is out on the road is never moved off it (409). */
+    if (assrWantsTrip) {
+      const legRow = (await c.env.DB.prepare(`SELECT ${col} AS leg_date FROM assr_cases WHERE id = ?`).bind(caseId).first()) as { leg_date: string | null } | null;
+      const locked = await tripMoveRefusal(c, c.get('supabase'), { type: 'assr', caseId, stopType: ASSR_STOP_TYPE[jobKind], legDate: legRow?.leg_date ?? null }, p);
+      if (locked) return c.json({ error: 'on_trip_out', message: locked }, 409);
+    }
+
     // Write the driving date when the date cell was the edit (unchanged behaviour).
     if (p.scheduleDate !== undefined) {
       try {
@@ -2315,6 +2322,13 @@ deliveryPlanning.patch('/:type/:id/schedule', async (c) => {
   // A trip-only schedule (no date/state) is still a valid change — only 400 when
   // there's NOTHING to do at all.
   const coId = activeCompanyId(c) ?? null;
+  /* Before anything is written: an order on a trip that is out on the road is never moved off it (409). The stale-run
+     carry is read here too, so the check covers it. */
+  const carry = type === 'so' && !wantsTrip && p.scheduleDate ? await staleRunOfSo(c.get('supabase'), coId, id, p.scheduleDate) : null;
+  if (wantsTrip || carry) {
+    const locked = await tripMoveRefusal(c, c.get('supabase'), { type, id }, { ...p, ...carry });
+    if (locked) return c.json({ error: 'on_trip_out', message: locked }, 409);
+  }
   const crew = type === 'so' && !wantsTrip && hasSeatPatch(p) && coId != null
     ? await assignSoCrew(c.get('supabase'), coId, id, p, (c.get('user') as { id?: string } | null)?.id ?? null).catch((e: Error) => ({ error: e.message })) : undefined;
   if (crew === null) return c.json({ error: 'no_delivery_order', reason: 'Create a delivery order first, then assign the crew.' }, 409);
@@ -2391,7 +2405,6 @@ deliveryPlanning.patch('/:type/:id/schedule', async (c) => {
   if (!data) return c.json({ error: 'not_found' }, 404);
 
   // ── Trip wiring — find-or-create a trip, append a stop.
-  const carry = type === 'so' && !wantsTrip && p.scheduleDate ? await staleRunOfSo(sb, coId, id, p.scheduleDate) : null;
   const wiring: TripWiring = wantsTrip || carry
     ? await scheduleOntoTrip(c, sb, type, id, { ...p, ...carry })
     : { state: 'NOT_REQUESTED' };
@@ -2479,13 +2492,14 @@ export function staleStopSweepFor(doId: string | null, soId: string | null): Sta
   };
 }
 
-/* A STOP ON A TRIP THAT HAS LEFT IS A RECORD, NOT A STALE COPY (owner rule, 15 Dec
-   2026: nothing is ever deleted through the AI connector, and a re-schedule is
-   one of its actions). Only a stop on a trip still PLANNED is moved off it. A
-   stop on a trip that is out (IN_PROGRESS) or done (COMPLETED), or whose trip
-   cannot be read, is the record of a delivery: the re-schedule is refused
-   instead, and nothing is deleted. A CANCELLED trip's stop is left as it is (it
-   counts in no capacity). Pure, so it is tested without a database. */
+/* A STOP ON A TRIP THAT IS OUT IS NOT A STALE COPY (owner rule, 15 Dec 2026:
+   nothing is ever deleted through the AI connector, and a re-schedule is one of
+   its actions; review of #1768). Only a stop on a trip still PLANNED is moved off
+   it. A stop on a trip that is out (IN_PROGRESS), or whose trip cannot be read,
+   refuses the re-schedule (409, before anything is written). A stop on a trip
+   that is done (COMPLETED) or CANCELLED is the record of what happened: it is left
+   as it is and the new stop is added, which is how a redelivery after a completed
+   run works. Pure, so it is tested without a database. */
 export type OtherTripStops =
   | { state: 'MOVABLE'; stopIds: string[] }
   | { state: 'LOCKED'; tripIds: string[]; reason: string };
@@ -2501,24 +2515,24 @@ export function splitOtherTripStops(
     const tripId = String(st.tripId ?? st.trip_id ?? '');
     const status = statusOf.get(tripId);
     if (status === 'PLANNED') movable.push(String(st.id));
-    else if (status === 'CANCELLED') continue;
+    else if (status === 'CANCELLED' || status === 'COMPLETED') continue;
     else locked.add(tripId);
   }
   if (locked.size) {
     return {
       state: 'LOCKED',
       tripIds: [...locked],
-      reason: 'it is already on a trip that has gone out or is done, and that stop is the record of the delivery: take it off that trip first (nothing was moved)',
+      reason: 'it is on a trip that is out on the road now, and that stop is the record of the delivery: finish or take it off that trip first (nothing was changed)',
     };
   }
   return { state: 'MOVABLE', stopIds: movable };
 }
 
-/** The stops one predicate names on every trip but `keepTripId`, split by splitOtherTripStops. */
+/** The stops one predicate names on every trip but `keepTripId` (all trips when null), split by splitOtherTripStops. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function otherTripStops(sb: any, column: string, value: string | number, stopType: string, keepTripId: string): Promise<OtherTripStops | { state: 'ERROR'; reason: string }> {
-  const { data: stops, error } = await sb.from('trip_stops').select('id, trip_id')
-    .eq(column, value).eq('stop_type', stopType).neq('trip_id', keepTripId);
+async function otherTripStops(sb: any, column: string, value: string | number, stopType: string, keepTripId: string | null): Promise<OtherTripStops | { state: 'ERROR'; reason: string }> {
+  const q = sb.from('trip_stops').select('id, trip_id').eq(column, value).eq('stop_type', stopType);
+  const { data: stops, error } = await (keepTripId ? q.neq('trip_id', keepTripId) : q);
   if (error) return { state: 'ERROR', reason: `the stops on other trips could not be read: ${String((error as { message?: string }).message ?? error).slice(0, 120)}` };
   const rows = (stops ?? []) as Array<{ id: string; trip_id?: string | null; tripId?: string | null }>;
   if (!rows.length) return { state: 'MOVABLE', stopIds: [] };
@@ -2526,6 +2540,42 @@ async function otherTripStops(sb: any, column: string, value: string | number, s
   const { data: trips, error: tErr } = await sb.from('trips').select('id, status').in('id', tripIds);
   if (tErr) return { state: 'ERROR', reason: `the trips the stops are on could not be read: ${String((tErr as { message?: string }).message ?? tErr).slice(0, 120)}` };
   return splitOtherTripStops(rows, (trips ?? []) as Array<{ id: string; status?: string | null }>);
+}
+
+/** The trip a schedule would land on, read only (the same find rule as scheduleOntoTrip / scheduleAssrOntoTrip), or
+ *  null when a new one would be made. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function targetTripId(sb: any, p: z.infer<typeof scheduleSchema>, legDate: string | null): Promise<string | null> {
+  if (p.tripId) return p.tripId;
+  if (!p.lorryId) return null;
+  const tripDate = dateOrNull(p.tripDate) ?? dateOrNull(p.scheduleDate) ?? dateOrNull(legDate) ?? todayMyt();
+  const { data: found } = await sb.from('trips').select('id').eq('lorry_id', p.lorryId).eq('trip_date', tripDate).neq('status', 'CANCELLED').limit(1);
+  return ((found ?? []) as Array<{ id: string }>)[0]?.id ?? null;
+}
+
+/** BEFORE ANY WRITE (review of #1768): why a schedule cannot move this order or leg off the trip it is on, or null.
+ *  A stop on a trip that is out on the road refuses the whole schedule with a 409; nothing is written. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function tripMoveRefusal(c: any, sb: any, who: { type: 'so' | 'do'; id: string } | { type: 'assr'; caseId: number; stopType: string; legDate: string | null }, p: z.infer<typeof scheduleSchema>): Promise<string | null> {
+  if (who.type === 'assr') {
+    const keep = await targetTripId(sb, p, who.legDate);
+    const r = await otherTripStops(sb, 'assr_case_id', who.caseId, who.stopType, keep);
+    return r.state === 'MOVABLE' ? null : `The leg was not scheduled: ${r.reason}`;
+  }
+  let doId: string | null = null;
+  let legDate: string | null = null;
+  if (who.type === 'do') doId = who.id;
+  else {
+    const { data: soRow } = await sb.from('mfg_sales_orders').select('amended_delivery_date, customer_delivery_date').eq('doc_no', who.id).maybeSingle();
+    const r = (soRow ?? {}) as { amended_delivery_date?: string | null; customer_delivery_date?: string | null };
+    legDate = dateOrNull(p.scheduleDate) ?? dateOrNull(r.amended_delivery_date ?? r.customer_delivery_date ?? null);
+    doId = await latestLiveDoIdForSo(sb, activeCompanyId(c) ?? null, who.id);
+  }
+  const sweep = staleStopSweepFor(doId, null);
+  if (sweep.state !== 'SWEEP') return null;
+  const keep = await targetTripId(sb, p, legDate);
+  const r = await otherTripStops(sb, sweep.column, sweep.value, sweep.stopType, keep);
+  return r.state === 'MOVABLE' ? null : `The order was not scheduled: ${r.reason}`;
 }
 
 /* ──────────────────────────────────────────────────────────────────────────

@@ -116,6 +116,9 @@ export interface FreeGiftLineDiff {
   toInsert: { giftProductId: string; campaignName: string | null; qty: number }[];
   /** Existing gift line ids to delete. */
   toDeleteIds: string[];
+  /** A bucket held by ONE gift line whose quantity alone changed: that line keeps its id and takes the new quantity
+   *  (a new id would cascade away its price override, its line plan and its PO allocation). */
+  toUpdate: { id: string; qty: number }[];
 }
 
 const giftBucketKey = (giftProductId: string, campaignName: string | null): string =>
@@ -170,6 +173,7 @@ export function diffFreeGiftLines(
 
   const toInsert: FreeGiftLineDiff['toInsert'] = [];
   const toDeleteIds: string[] = [];
+  const toUpdate: FreeGiftLineDiff['toUpdate'] = [];
   const keys = new Set<string>([...desiredByBucket.keys(), ...existingByBucket.keys()]);
   for (const k of keys) {
     const d = desiredByBucket.get(k);
@@ -177,10 +181,11 @@ export function diffFreeGiftLines(
     const desiredQty = d?.qty ?? 0;
     const existingQty = ex?.qty ?? 0;
     if (desiredQty === existingQty) continue;          // idempotent no-op
+    if (ex && ex.ids.length === 1 && desiredQty > 0 && d) { toUpdate.push({ id: ex.ids[0], qty: desiredQty }); continue; }
     if (ex) toDeleteIds.push(...ex.ids);               // bucket changed → drop existing
     if (desiredQty > 0 && d) toInsert.push({ giftProductId: d.giftProductId, campaignName: d.campaignName, qty: desiredQty });
   }
-  return { toInsert, toDeleteIds };
+  return { toInsert, toDeleteIds, toUpdate };
 }
 
 /**

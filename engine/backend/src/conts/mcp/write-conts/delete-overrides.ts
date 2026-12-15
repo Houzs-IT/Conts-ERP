@@ -123,7 +123,7 @@ export const DELETE_ROUTE_ALLOW: Readonly<Record<string, DeleteAllow>> = {
     ] as const
   ).map(([route, table, label]): [string, DeleteAllow] => [`POST /api/scm/${route}/:id/items`, {
     tables: [table],
-    why: "own lines",
+    why: "internal recompute",
     reason: `Adds a line to the ${label}; the only delete takes back the line this request inserted a moment before, when it would take more than is left. No line anyone kept is removed.`,
   }])),
   // Sales order lines: the free-gift lines are derived from what the order holds, and redrawn when a line changes.
@@ -141,7 +141,9 @@ export const DELETE_ROUTE_ALLOW: Readonly<Record<string, DeleteAllow>> = {
   ...Object.fromEntries(["POST /api/scm/sales-invoices/:id/items", "PATCH /api/scm/sales-invoices/:id/items/:itemId", "POST /api/scm/sales-invoices/:id/items/from-do/:doId"].map((k): [string, DeleteAllow] => [k, {
     tables: ["journal_entries", "reno_revenue_allocations"],
     why: "internal recompute",
-    reason: "Adds or changes a line; the invoice's journal is reversed (kept) and posted again, and its renovation revenue allocation, derived from that journal, is drawn again. No line or document is removed.",
+    reason: k.includes("from-do")
+      ? "Adds the delivery order's lines to the invoice; the invoice's journal is reversed (kept) and posted again, and its renovation revenue allocation, derived from that journal, is drawn again. No line or document is removed."
+      : "Adds or changes a line; the invoice's journal is reversed (kept) and posted again, and its renovation revenue allocation, derived from that journal, is drawn again. No line or document is removed.",
   }])),
   // Whole-record edits: every line the record has now must be sent again (keepLines), never fewer.
   "PUT /api/scm/accounting/journal-entries/:id": {
@@ -167,18 +169,25 @@ export const DELETE_ROUTE_ALLOW: Readonly<Record<string, DeleteAllow>> = {
     tables: ["acc_credit_note_allocations"],
     why: "own lines",
     reason: "The note's knock-off picture, set whole: every document it knocks off now is sent again (an amount may change; a posted note's old take is given back before the new one is taken, never dropped).",
-    keepLines: [{ body: "targets", before: "allocations", match: "keys", keys: ["id"], beforeKeys: ["docId"] }],
+    // required: the handler reads a missing targets as none and clears the plan (review of #1768).
+    keepLines: [{ body: "targets", before: "allocations", match: "keys", keys: ["id"], beforeKeys: ["docId"], required: true }],
   },
   "PATCH /api/scm/payment-vouchers/:id": {
     tables: ["payment_voucher_lines", "pv_allocations", "payment_request_lines", "staff_receipt_lines"],
     why: "own lines",
     reason: "The voucher's own lines and the bills it pays, replaced by the ones sent (never fewer lines, every bill it pays now sent again); the lines of its payment requests and staff receipts are redrawn to follow (what was asked is kept).",
-    keepLines: [{ body: "lines", before: "lines", match: "position" }, { body: "allocations", before: "allocations", match: "keys", keys: ["piId", "apInvoiceId"] }],
+    // pinned: the handler carries a line's request / receipt link over by line number, so lines keep their places;
+    // nonZero: an allocation of 0 is skipped by the handler (review of #1768).
+    keepLines: [
+      { body: "lines", before: "lines", match: "position", pinned: { keys: ["id"] } },
+      { body: "allocations", before: "allocations", match: "keys", keys: ["piId", "apInvoiceId"], nonZero: "amountSen" },
+    ],
   },
   "PATCH /api/scm/payment-vouchers/:id/lines": {
     tables: ["journal_entry_lines", "payment_request_lines", "staff_receipt_lines"],
     why: "internal recompute",
-    reason: "Changes the voucher's existing lines by number (none can be added or dropped); its journal's lines and its requests' and receipts' lines are redrawn from them.",
+    reason: "Changes a draft voucher's existing lines by number (none can be added or dropped); its requests' and receipts' lines are redrawn from them. A posted voucher's journal is never rewritten this way through the AI connector.",
+    onlyWhen: { field: "paymentVoucher.status", is: ["DRAFT"], why: "this voucher is not a draft: through the AI connector only a draft voucher's lines are changed (a posted one is cancelled and raised again in the ERP)" },
   },
   "PATCH /api/scm/receipts/:id": {
     tables: ["acc_receipt_lines"],

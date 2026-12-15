@@ -269,14 +269,27 @@ async function runClaimed<P extends WritePerson>(ad: WriteAdapter<P>, person: P,
   const params = decodeParams(row.path, e.path);
   const readPath = e.read ? fillByPosition(e.read, params) : null;
   const body = row.body ? (JSON.parse(row.body) as Record<string, unknown>) : null;
+  let fresh: unknown = null;
   if (readPath) {
     const r = await ad.readAs(person, readPath);
+    fresh = r.ok ? r.value : null;
     const nowHash = r.ok ? await beforeFingerprint(r.value, body) : `unreadable:${r.status}`;
     if (nowHash !== row.beforeHash) {
       await recordOutcome(ad.db, row.id, "stale", null, "before changed since the proposal");
       await releaseDailyPlace(ad.db, person.id, tier, now);
       await auditEvent(ad, person, row, e, "stale", "not run: the record changed since the proposal");
       return refuse("The record changed since this was proposed (someone else edited it, or it was removed). Nothing was changed. Read it again and propose the change again.", 409, tgt, "stale");
+    }
+  }
+  /* No delete, ever, checked again on the record as it is now (review of #1768): the fingerprint covers only what the
+     body touches, so a journal posted, or a line added, while the proposal waited for approval is seen here. */
+  if (e.keepLines?.length || e.deleteOnlyWhen) {
+    const lines = readPath ? keepLinesRefusal(e, body, fresh) : "the record cannot be read to check that no line is dropped";
+    if (lines) {
+      await recordOutcome(ad.db, row.id, "stale", null, `drops a line: ${lines}`);
+      await releaseDailyPlace(ad.db, person.id, tier, now);
+      await auditEvent(ad, person, row, e, "stale", `not run: ${lines}`);
+      return refuse(`Not done: ${lines}. Nothing was changed. Make this change in ${ad.systemName} directly.`, 409, tgt, "drops a line");
     }
   }
 
