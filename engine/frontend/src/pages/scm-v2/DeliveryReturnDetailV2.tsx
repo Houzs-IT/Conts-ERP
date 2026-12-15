@@ -67,7 +67,9 @@ import {
 import {
   useDeliveryReturnDetail,
   useUpdateDeliveryReturnStatus,
+  DELIVERY_RETURN_REF,
 } from "../../vendor/scm/lib/delivery-return-queries";
+import { useDocNumberInAddress } from "../../lib/docRef";
 import { useSetBreadcrumbs } from "../../hooks/useBreadcrumbs";
 import { useStaffLookup } from "../../hooks/useStaffLookup";
 import { useNotify } from "../../vendor/scm/components/NotifyDialog";
@@ -506,11 +508,13 @@ export function DeliveryReturnDetailV2() {
 
 function DeliveryReturnDetailV2ReadOnly() {
   const [moreOpen, setMoreOpen] = useState(false);
-  const { id } = useParams<{ id: string }>();
+  const { id: docRef } = useParams<{ id: string }>();
   const [params] = useSearchParams();
   const navigate = useNavigate();
 
-  const detail = useDeliveryReturnDetail(id ?? null);
+  const detail = useDeliveryReturnDetail(docRef ?? null);
+  const id: string | undefined = detail.data?.deliveryReturn?.id;
+  useDocNumberInAddress(DELIVERY_RETURN_REF, docRef, detail.data);
   const updateStatus = useUpdateDeliveryReturnStatus();
   const { nameOf: salespersonNameOf } = useStaffLookup();
   const notify = useNotify();
@@ -551,7 +555,7 @@ function DeliveryReturnDetailV2ReadOnly() {
   // browser history happens to point). The list restores its own sticky
   // filters, so the prior filtered view comes back — no context lost.
   const goBack = () => navigate(takeBack(`${window.location.pathname}${window.location.search}`) ?? scmListReturnTo("/scm/delivery-returns"));
-  const goEdit = () => id && navigate(`/scm/delivery-returns/${id}?edit=1`);
+  const goEdit = () => docRef && navigate(`${DELIVERY_RETURN_REF.pagePath(docRef)}?edit=1`);
   const doCancel = async () => {
     if (!deliveryReturn) return;
     if (await askConfirm({
@@ -564,7 +568,7 @@ function DeliveryReturnDetailV2ReadOnly() {
     }
   };
   const [relMapOpen, setRelMapOpen] = useState(false);
-  const goHistory = () => id && navigate(`/scm/delivery-returns/${id}?tab=history`);
+  const goHistory = () => docRef && navigate(`${DELIVERY_RETURN_REF.pagePath(docRef)}?tab=history`);
   const goRelationshipMap = () => setRelMapOpen(true);
   // Render + download the DR PDF via the shared jspdf generator (client-side),
   // mirroring the V1 DeliveryReturnDetail handler (which maps the header + items
@@ -755,7 +759,7 @@ function DeliveryReturnDetailV2ReadOnly() {
   ];
 
   // ── Loading / error states ───────────────────────────────────────────
-  if (!id) {
+  if (!docRef) {
     return (
       <div className="p-8 text-center text-ink-muted">
         No delivery return specified.

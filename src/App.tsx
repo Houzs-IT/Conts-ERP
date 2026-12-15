@@ -37,7 +37,7 @@ const EmployeesPage = lazy(() => import('./pages/EmployeesPage'));
 const MaintenancePage = lazy(() => import('./pages/MaintenancePage'));
 import { armEngineSignIn, loadEngineFrame } from './lib/engineSignIn';
 const SupplyChainEngine = lazy(loadEngineFrame);
-import { ENGINE_PATH, engineOpenAddress } from './lib/scmEngine';
+import { engineOpenAddress, engineScreenAt } from './lib/scmEngine';
 import { useScmEngine } from './lib/useScmEngine';
 import { prefetchScreen } from './lib/routePrefetch';
 const UnitsPage = lazy(() => import('./pages/UnitsPage'));
@@ -138,24 +138,24 @@ function AppLayout() {
   const navigate = useNavigate();
   // Supply chain destinations open the engine's screens where it is set up, the built-in ones elsewhere.
   // ?engine=<engine screen> opens one record inside the frame (the top-bar search's results, functions/api/search).
-  const deepEngine = new URLSearchParams(location.search).get('engine');
-  const enginePath = ENGINE_PATH[location.pathname] && deepEngine && deepEngine.startsWith('/') && !deepEngine.startsWith('//')
-    ? deepEngine : ENGINE_PATH[location.pathname];
+  const engineScreen = engineScreenAt(location.pathname, location.search);
+  const enginePath = engineScreen?.enginePath;
+  const screenPath = engineScreen?.menu ?? location.pathname;
   const engine = useScmEngine();
   const viaEngine = !!enginePath && !!engine.data?.enabled;
   const lastEnginePath = useRef<string | null>(null);
   if (viaEngine) lastEnginePath.current = enginePath;
   // A screen whose area is closed to this person (Users and roles > Permissions) is not shown even by its address.
   const { user } = useSession();
-  const closed = screenClosed(location.pathname, user?.access);
+  const closed = screenClosed(screenPath, user?.access);
   // A screen's first reads start now, while its code downloads (lib/routePrefetch.ts); never for a screen closed to them.
-  useEffect(() => { if (!closed) prefetchScreen(location.pathname, location.search, user); }, [location.pathname]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!closed) prefetchScreen(screenPath, location.search, user); }, [location.pathname]); // eslint-disable-line react-hooks/exhaustive-deps
   // The early engine sign-in waits until the menu says a supply chain screen is near (Sidebar.tsx), not every page load.
   useEffect(() => { armEngineSignIn(engine.data?.enabled && user ? user.id : null); }, [engine.data?.enabled, user?.id]);
-  if (switchedOff(location.pathname)) return <Navigate to={user ? homeFor(user) : '/'} replace />;
+  if (switchedOff(screenPath)) return <Navigate to={user ? homeFor(user) : '/'} replace />;
   const engineShown = viaEngine && !closed;
   return (
-    <AppShell path={location.pathname} navigate={(p: string) => navigate(p)} flush={viaEngine}>
+    <AppShell path={screenPath} navigate={(p: string) => navigate(p)} flush={viaEngine}>
       {/* ?highlight=<label> from the AI Connector's links outlines that button for a few seconds (read-only). */}
       <HighlightFromUrl />
       {lastEnginePath.current && (

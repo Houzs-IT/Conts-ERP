@@ -30,11 +30,13 @@ import { useMfgProducts } from '../../vendor/scm/lib/mfg-products-queries';
 import { variantKeyLabel } from '../../vendor/scm/lib/variant-key-label';
 import {
   useStockTransferDetail,
+  STOCK_TRANSFER_REF,
   useCancelStockTransfer,
   useUpdateStockTransferNotes,
   type StockTransferItemInput,
   type StockTransferStatus,
 } from '../../vendor/scm/lib/stock-queries';
+import { useDocNumberInAddress } from '../../lib/docRef';
 import styles from './SalesOrderDetail.module.css';
 import { PageHeader } from '../../components/Layout';
 import { NumberInput } from '../../vendor/scm/components/NumberInput';
@@ -201,7 +203,7 @@ function EditableTransferLineRow({
 }
 
 export const StockTransferDetail = () => {
-  const { id }   = useParams<{ id: string }>();
+  const { id: docRef } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
@@ -210,7 +212,9 @@ export const StockTransferDetail = () => {
   const [historyOpen, setHistoryOpen] = useState(false);
   const closeHistory = useCallback(() => setHistoryOpen(false), []);
 
-  const detail = useStockTransferDetail(id ?? null);
+  const detail = useStockTransferDetail(docRef ?? null);
+  const id: string | undefined = detail.data?.transfer.id;
+  useDocNumberInAddress(STOCK_TRANSFER_REF, docRef, detail.data);
   const cancel = useCancelStockTransfer();
   const updateNotes = useUpdateStockTransferNotes();
 

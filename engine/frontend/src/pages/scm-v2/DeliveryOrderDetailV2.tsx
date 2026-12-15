@@ -69,7 +69,9 @@ import {
   useRevertMfgDeliveryOrder,
   useUpdateMfgDeliveryOrderItem,
   useSalesOrderPayments,
+  DELIVERY_ORDER_REF,
 } from "../../vendor/scm/lib/delivery-order-queries";
+import { useDocNumberInAddress } from "../../lib/docRef";
 import { useRacks } from "../../vendor/scm/lib/warehouse-queries";
 import { useWarehouses } from "../../vendor/scm/lib/inventory-queries";
 import { warehouseLabel } from "../../vendor/scm/lib/warehouse-label";
@@ -609,13 +611,15 @@ function DriverSubCard({ header }: { header: DoHeader }) {
 
 export function DeliveryOrderDetailV2() {
   const [moreOpen, setMoreOpen] = useState(false);
-  const { id } = useParams<{ id: string }>();
-  /* Renovation mode (mig 0116): project, building, unit and line rooms copied from the SO. */
-  const reno = useRenoDocInfo("do", id);
+  const { id: docRef } = useParams<{ id: string }>();
   const [params] = useSearchParams();
   const navigate = useNavigate();
 
-  const detail = useMfgDeliveryOrderDetail(id ?? null);
+  const detail = useMfgDeliveryOrderDetail(docRef ?? null);
+  const id: string | undefined = detail.data?.deliveryOrder?.id;
+  useDocNumberInAddress(DELIVERY_ORDER_REF, docRef, detail.data);
+  /* Renovation mode (mig 0116): project, building, unit and line rooms copied from the SO. */
+  const reno = useRenoDocInfo("do", id);
   const updateStatus = useUpdateMfgDeliveryOrderStatus();
   const { nameOf: salespersonNameOf } = useStaffLookup();
   const notify = useNotify();
@@ -970,7 +974,7 @@ export function DeliveryOrderDetailV2() {
   ];
 
   // ── Loading / error states ───────────────────────────────────────────
-  if (!id) {
+  if (!docRef) {
     return (
       <div className="p-8 text-center text-ink-muted">
         No delivery order specified.

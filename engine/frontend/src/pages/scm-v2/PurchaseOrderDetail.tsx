@@ -221,14 +221,15 @@ const draftFromItem = (it: PoItemRow): EditLine => ({
 });
 
 export const PurchaseOrderDetail = () => {
-  const { id } = useParams<{ id: string }>();
+  const { id: docRef } = useParams<{ id: string }>();
   const navigate = useNavigate();
   /* "Add line" from the detail page. At the TOP with the other hooks: this
      editor returns early while the document loads, and a hook written below
      that return is the rules-of-hooks violation the linter caught when this
      was first pasted in per-file (docs/bugs/0853). */
   const addLineHandoff = useAddLineHandoff();
-  const detail = usePurchaseOrderDetail(id ?? null);
+  const detail = usePurchaseOrderDetail(docRef ?? null);
+  const id = detail.data?.purchaseOrder.id;
   const updateHeader = useUpdatePurchaseOrderHeader();
   // PR-DRAFT-removal — Submit button removed (POs are SUBMITTED on create).
   const { cancelPo, isPending: cancelling } = usePoCancelAction();

@@ -34,10 +34,12 @@ import {
 } from "../../components/DetailLayout";
 import {
   usePurchaseReturnDetail,
+  PURCHASE_RETURN_REF,
   usePostPurchaseReturn,
   useCompletePurchaseReturn,
   useCancelPurchaseReturn,
 } from "../../vendor/scm/lib/purchase-return-queries";
+import { useDocNumberInAddress } from "../../lib/docRef";
 import { useSetBreadcrumbs } from "../../hooks/useBreadcrumbs";
 import { useNotify } from "../../vendor/scm/components/NotifyDialog";
 import { useConfirm } from "../../vendor/scm/components/ConfirmDialog";
@@ -275,11 +277,13 @@ export function PurchaseReturnDetailV2() {
 
 function PurchaseReturnDetailV2ReadOnly() {
   const [moreOpen, setMoreOpen] = useState(false);
-  const { id } = useParams<{ id: string }>();
+  const { id: docRef } = useParams<{ id: string }>();
   const [params] = useSearchParams();
   const navigate = useNavigate();
 
-  const detail = usePurchaseReturnDetail(id ?? null);
+  const detail = usePurchaseReturnDetail(docRef ?? null);
+  const id: string | undefined = detail.data?.purchaseReturn?.id;
+  useDocNumberInAddress(PURCHASE_RETURN_REF, docRef, detail.data);
   const postPr = usePostPurchaseReturn();
   const completePr = useCompletePurchaseReturn();
   const cancelPr = useCancelPurchaseReturn();
@@ -295,7 +299,7 @@ function PurchaseReturnDetailV2ReadOnly() {
 
   useSetBreadcrumbs([
     { label: "Purchase Returns", to: "/scm/purchase-returns" },
-    { label: purchaseReturn?.return_number ?? id ?? "Purchase Return" },
+    { label: purchaseReturn?.return_number ?? docRef ?? "Purchase Return" },
   ]);
 
   const eff = purchaseReturn ? effectiveOf(purchaseReturn) : null;
@@ -311,8 +315,8 @@ function PurchaseReturnDetailV2ReadOnly() {
   // Only a POSTED ("Confirmed") return is editable — the legacy editor locks
   // COMPLETED / CANCELLED, so don't offer a button that opens a locked page.
   const canEdit = eff === "posted";
-  const goEdit = () => id && navigate(`/scm/purchase-returns/${id}?edit=1`);
-  const goHistory = () => id && navigate(`/scm/purchase-returns/${id}?tab=history`);
+  const goEdit = () => docRef && navigate(`${PURCHASE_RETURN_REF.pagePath(docRef)}?edit=1`);
+  const goHistory = () => docRef && navigate(`${PURCHASE_RETURN_REF.pagePath(docRef)}?tab=history`);
   // Render + download the PR PDF via the shared jspdf generator (client-side),
   // mirroring the V1 PurchaseReturnDetail handler. The old `?print=1`
   // navigation was dead — nothing consumed that param — so the button did nothing.
@@ -451,7 +455,7 @@ function PurchaseReturnDetailV2ReadOnly() {
     },
   ];
 
-  if (!id) {
+  if (!docRef) {
     return <div className="p-8 text-center text-ink-muted">No purchase return specified.</div>;
   }
   if (detail.isPending) {

@@ -57,6 +57,7 @@ import { grnInheritedFieldChanges, grnInheritedLockedRefusal, grnHeaderInherited
 import { scopeToCompany, activeCompanyId, stampCompany, companyDocPrefix,
   isCrossCompanySource, crossCompanyConversionBlocked, crossCompanySourceRefusal,
   requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY } from '../lib/companyScope';
+import { GOODS_RECEIVED_DOC, resolveDocId } from '../lib/doc-ref';
 
 /* CROSS-COMPANY GUARD for the bare-create POST /, whose `purchaseOrderId` is an
    OPTIONAL body field on a path that also serves manual, PO-less receipts — so
@@ -1300,7 +1301,10 @@ export async function grnLineDownstream(
 }
 
 grns.get('/:id', async (c) => {
-  const sb = c.get('supabase'); const id = c.req.param('id');
+  const sb = c.get('supabase');
+  const resolved = await resolveDocId(GOODS_RECEIVED_DOC, c.req.param('id'), (q) => scopeToCompany(q, c), sb);
+  if (!resolved.ok) return c.json(resolved.body, resolved.status);
+  const id = resolved.id;
   const [h, i] = await Promise.all([
     // Company-scoped (owner 2026-08-10 audit): a bare uuid must not read
     // another company's GRN. Siblings (delivery-returns, suppliers) do this.

@@ -49,6 +49,7 @@ import { paginateAll, chunkIn } from '../lib/paginate-all';
 import { scopeToCompany, activeCompanyId, stampCompany, companyDocPrefix,
   requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY } from '../lib/companyScope';
 import { assertWarehouseInCompany } from '../lib/ref-in-company';
+import { STOCK_TAKE_DOC, resolveDocId } from '../lib/doc-ref';
 import { recordEntityAudit, compactChanges, fieldChange, statusChange, assertAuditWritable, auditUnavailableBody, type FieldChange } from '../lib/entity-audit';
 import { resolveForcedUnitCostSen, type LotCostRow } from '../shared';
 import { categoriesInGroup } from '../shared/renovation-catalog';
@@ -371,7 +372,9 @@ const estimateUnitCosts = async (
    bare Hono app with a fake PostgREST client). */
 export const getStockTakeDetailHandler = async (c: any) => {
   const sb = c.get('supabase');
-  const id = c.req.param('id');
+  const resolved = await resolveDocId(STOCK_TAKE_DOC, c.req.param('id'), (q) => scopeToCompany(q, c), sb);
+  if (!resolved.ok) return c.json(resolved.body, resolved.status);
+  const id = resolved.id;
 
   const [headerRes, linesRes] = await Promise.all([
     scopeToCompany(sb.from('stock_takes')

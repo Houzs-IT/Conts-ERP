@@ -17,6 +17,7 @@ const PARENTS = [
   /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/,
 ];
 export const trusted = (origin: string) => PARENTS.some((p) => p.test(origin));
+const isOwnPath = (path: unknown): path is string => typeof path === "string" && path.startsWith("/") && !path.startsWith("//");
 
 export const CONTS_EMBEDDED: boolean = (() => {
   try { return window.self !== window.top; } catch { return true; }
@@ -50,7 +51,7 @@ export function consumeContsSignIn(): void {
     // Session storage: the hand-over is repeated on every visit, so nothing needs to outlive the tab.
     if (t) tokenStore.set(t, false);
     if (t && sp) passStore.set(sp, false);
-    const path = typeof p === "string" && p.startsWith("/") && !p.startsWith("//") ? p : "/";
+    const path = isOwnPath(p) ? p : "/";
     window.history.replaceState(null, "", path);
   } catch {
     window.history.replaceState(null, "", "/");
@@ -65,6 +66,8 @@ let parentOrigin = (() => {
     return trusted(o) ? o : "";
   } catch { return ""; }
 })();
+const propertyOsOrigin = (): string => (CONTS_EMBEDDED ? parentOrigin : "");
+export const publicLinkOrigin = (): string => propertyOsOrigin() || window.location.origin;
 const here = () => window.location.pathname + window.location.search;
 const tellLocation = () => {
   if (!parentOrigin) return;
@@ -81,7 +84,7 @@ export function tellSignedOut(): void {
  *  addresses it allows (its scmEngine.ts openablePath), as a new page, so Back comes back here. False when this app is
  *  not inside Property OS. */
 export function openInPropertyOs(path: string): boolean {
-  if (!CONTS_EMBEDDED || !parentOrigin || !path.startsWith("/") || path.startsWith("//")) return false;
+  if (!propertyOsOrigin() || !isOwnPath(path)) return false;
   try { window.parent.postMessage({ type: "conts:open", path }, parentOrigin); return true; } catch { return false; }
 }
 
@@ -92,7 +95,7 @@ export function openInPropertyOs(path: string): boolean {
  *  the frame is handed the session. `menu` is the Property OS menu item the screen sits under. On its own (not in a
  *  frame) the engine path is the address, as before. */
 export function newTabAddress(enginePath: string, menu: string): string {
-  if (!CONTS_EMBEDDED || !parentOrigin || !enginePath.startsWith("/") || enginePath.startsWith("//")) return enginePath;
+  if (!propertyOsOrigin() || !isOwnPath(enginePath)) return enginePath;
   return `${parentOrigin}${menu}?engine=${encodeURIComponent(enginePath)}`;
 }
 
@@ -102,10 +105,10 @@ export function newTabAddress(enginePath: string, menu: string): string {
  *  App.tsx ToEngineScreen), which opens the screen under its menu item, signed in. null for a link that is not one of this
  *  app's screens (another site, a file) or when no trusted Property OS page holds the frame. */
 export function newTabHref(href: string): string | null {
-  if (!CONTS_EMBEDDED || !parentOrigin) return null;
+  if (!propertyOsOrigin()) return null;
   try {
     const u = new URL(href, window.location.href);
-    if (u.origin !== window.location.origin || !u.pathname.startsWith("/") || u.pathname.startsWith("//")) return null;
+    if (u.origin !== window.location.origin || !isOwnPath(u.pathname)) return null;
     return `${parentOrigin}/engine?path=${encodeURIComponent(u.pathname + u.search)}`;
   } catch { return null; }
 }
@@ -160,7 +163,7 @@ export function listenForContsNavigation(): void {
       if (side) document.documentElement.dataset.contsSide = side;
       return;
     }
-    if (parentMessage?.type !== "conts:navigate" || typeof parentMessage.path !== "string" || !parentMessage.path.startsWith("/") || parentMessage.path.startsWith("//")) return;
+    if (parentMessage?.type !== "conts:navigate" || !isOwnPath(parentMessage.path)) return;
     if (parentMessage.path !== here()) window.history.pushState(null, "", parentMessage.path);
     // Also on the same address: the phone screens keep the open record out of the address, so this takes them
     // back to the menu item's own screen.

@@ -21,6 +21,7 @@ import {
   forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState,
 } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useDocNumberInAddress } from '../../lib/docRef';
 import { RelationshipMapButton } from '../../vendor/scm/components/RelationshipMapButton';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
@@ -34,6 +35,7 @@ import { PhoneInput } from '../../vendor/scm/components/PhoneInput';
 import { StatusPill } from '../../vendor/scm/components/StatusPill';
 import {
   useConsignmentNoteDetail,
+  CONSIGNMENT_NOTE_REF,
   useUpdateConsignmentNoteHeader,
   useUpdateConsignmentNoteStatus,
   useAddConsignmentNoteItem,
@@ -146,12 +148,14 @@ const draftFromItem = (it: CnItem): SoLineDraft => ({
 });
 
 export const ConsignmentNoteDetail = () => {
-  const { id } = useParams<{ id: string }>();
+  const { id: docRef } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const askConfirm = useConfirm();
   const notify = useNotify();
   const [searchParams] = useSearchParams();
-  const detail = useConsignmentNoteDetail(id ?? null);
+  const detail = useConsignmentNoteDetail(docRef ?? null);
+  const id: string | undefined = detail.data?.deliveryOrder?.id;
+  useDocNumberInAddress(CONSIGNMENT_NOTE_REF, docRef, detail.data);
   const updateHeader = useUpdateConsignmentNoteHeader();
   const updateStatus = useUpdateConsignmentNoteStatus();
   const addItem = useAddConsignmentNoteItem();

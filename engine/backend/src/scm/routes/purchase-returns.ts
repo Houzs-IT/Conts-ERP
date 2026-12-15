@@ -42,6 +42,7 @@ import { unlinkedEditRefusal, unlinkedScanRefusal } from '../lib/unlinked-line-e
 import { scopeToCompany, activeCompanyId, stampCompany, companyDocPrefix,
   requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY,
   isCrossCompanySource, crossCompanyConversionBlocked } from '../lib/companyScope';
+import { PURCHASE_RETURN_DOC, resolveDocId } from '../lib/doc-ref';
 import {
   checkStockAvailability,
   shortStockResponse,
@@ -301,7 +302,10 @@ purchaseReturns.get('/returnable-grn-lines', async (c) => {
 });
 
 purchaseReturns.get('/:id', async (c) => {
-  const sb = c.get('supabase'); const id = c.req.param('id');
+  const sb = c.get('supabase');
+  const resolved = await resolveDocId(PURCHASE_RETURN_DOC, c.req.param('id'), (q) => scopeToCompany(q, c), sb);
+  if (!resolved.ok) return c.json(resolved.body, resolved.status);
+  const id = resolved.id;
   const [h, i] = await Promise.all([
     scopeToCompany(sb.from('purchase_returns')
       .select(`${HEADER}, supplier:suppliers(id, code, name, contact_person, phone, email, address), purchase_order:purchase_orders(id, po_number), grn:grns(id, grn_number)`)

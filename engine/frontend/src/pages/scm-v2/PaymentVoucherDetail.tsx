@@ -25,6 +25,7 @@ import { Button } from '@2990s/design-system';
 import { fmtDate, fmtDateOrDash } from '../../vendor/shared/format';
 import {
   usePaymentVoucherDetail,
+  PAYMENT_VOUCHER_REF,
   useUpdatePaymentVoucher,
   useCancelPaymentVoucher,
   useSubmitPaymentVoucher,
@@ -38,6 +39,7 @@ import {
   usePvFiles, useUploadPvFile, useDeletePvFile, useReorderPvFiles, fetchPvFileBlobUrl,
   usePvReservations, NO_RESERVATIONS, useUpdatePvLines,
 } from '../../vendor/scm/lib/payment-voucher-queries';
+import { useDocNumberInAddress } from '../../lib/docRef';
 import { isRefundPurpose, pvTypeLabel, pvTypeOf } from '../../vendor/scm/lib/pv-type-label';
 import { DocFilesCard } from '../../vendor/scm/components/DocFilesCard';
 import { LineFilesButton } from '../../components/doc-attachments/DocAttachments';
@@ -124,7 +126,7 @@ function InfoCell({ label, value }: { label: string; value: ReactNode }) {
 }
 
 export const PaymentVoucherDetail = () => {
-  const { id = '' } = useParams();
+  const { id: docRef = '' } = useParams();
   const [searchParams] = useSearchParams();
   const askConfirm = useConfirm();
   const notify = useNotify();
@@ -136,7 +138,9 @@ export const PaymentVoucherDetail = () => {
   const closeHistory = useCallback(() => setHistoryOpen(false), []);
   const navigate = useNavigate();
 
-  const detailQ = usePaymentVoucherDetail(id || null);
+  const detailQ = usePaymentVoucherDetail(docRef || null);
+  const id = detailQ.data ? String(detailQ.data.paymentVoucher.id) : '';
+  useDocNumberInAddress(PAYMENT_VOUCHER_REF, docRef, detailQ.data);
   const pv    = detailQ.data?.paymentVoucher as Record<string, any> | undefined;
   const lines = (detailQ.data?.lines ?? []) as Array<Record<string, any>>;
   /* The projects its lines name. An AP payment over invoices of two or more projects is split over them (chew 11 Nov

@@ -29,6 +29,7 @@ export type { DoRemainingLine } from './sales-invoice-queries';
 
 import type { DoRemainingLine } from './sales-invoice-queries';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
+import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
 
 /* ── Delivery Returns ────────────────────────────────────────────────── */
 export const useDeliveryReturns = (status?: string) =>
@@ -58,11 +59,16 @@ export const useDeliveryReturnsPaged = (params: { page: number; pageSize: number
     retryDelay: 800,
   });
 };
-export const useDeliveryReturnDetail = (id: string | null) => useQuery({
-  queryKey: ['delivery-return-detail', id],
-  queryFn: () => authedFetch<{ deliveryReturn: any; items: any[] }>(`/delivery-returns/${id}`),
-  enabled: Boolean(id), staleTime: 30_000, retry: retryUnlessClientError, retryDelay: 800,
-});
+type DeliveryReturnDetail = { deliveryReturn: any; items: any[] };
+export const DELIVERY_RETURN_REF: DocRefSpec<DeliveryReturnDetail> = {
+  detailKey: (recordId) => ['delivery-return-detail', recordId],
+  refKey: (docNumber) => ['delivery-return-ref', docNumber],
+  fetchDetail: (ref) => authedFetch<DeliveryReturnDetail>(`/delivery-returns/${encodeURIComponent(ref)}`),
+  recordIdOf: (detail) => String(detail.deliveryReturn.id),
+  docNumberOf: (detail) => detail.deliveryReturn.return_number ?? null,
+  pagePath: (ref) => `/scm/delivery-returns/${encodeURIComponent(ref)}`,
+};
+export const useDeliveryReturnDetail = (ref: string | null) => useDocByRef(DELIVERY_RETURN_REF, ref);
 /* `idempotencyKey` is OPTIONAL and must be destructured OUT of the body — the
    rest-spread would otherwise post it as a return field. Pass one per return
    intent (see lib/idempotency.ts): the middleware replays the first response —

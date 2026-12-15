@@ -121,6 +121,7 @@ import { poPickerOffers } from '../lib/renovation-po-split';
 import { chunkIn } from '../lib/paginate-all';
 import { resolveCreatorStaffId } from '../lib/salesScope';
 import { dbWriteFailure } from '../lib/pg-rule-error';
+import { PURCHASE_ORDER_DOC, resolveDocId } from '../lib/doc-ref';
 
 /* ── Supplier sofa-combo auto-pricing (Commander 2026-05-29) ─────────────────
    The supplier prices a sofa SET (a colour-matched bundle of modules) as a
@@ -922,31 +923,9 @@ async function onSiteWarehouseId(sb: Variables['supabase'], c: Parameters<typeof
   return (data as { id: string } | null)?.id ?? null;
 }
 
-const PO_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/** A PO route parameter as the PO's id: a uuid as it is, otherwise looked up as the PO number in this company. */
-export async function resolvePoId(
-  raw: string,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  scope: (q: any) => any,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  supabase: any,
-): Promise<{ ok: true; id: string } | { ok: false; status: 404 | 500; body: Record<string, unknown> }> {
-  const value = raw.trim();
-  if (PO_UUID_RE.test(value)) return { ok: true, id: value };
-  const notFound = { ok: false as const, status: 404 as const, body: { error: 'not_found', message: `Purchase order ${value || '(blank)'} was not found.` } };
-  if (!value || value.length > 64) return notFound;
-  const { data, error } = await scope(supabase.from('purchase_orders').select('id').eq('po_number', value)).limit(1).maybeSingle();
-  if (error) return { ok: false, status: 500, body: { error: 'load_failed', reason: String((error as { message?: unknown }).message ?? error) } };
-  const id = (data as { id?: string } | null)?.id;
-  return id ? { ok: true, id } : notFound;
-}
-
 mfgPurchaseOrders.get('/:id', async (c) => {
   const supabase = c.get('supabase');
-  /* A pasted or typed link names the PO by its number (/scm/purchase-orders/TC-PO-2611-104); the id column is a uuid,
-     so comparing the number to it was a Postgres cast error and a 500 (click sweep F20, 21 Nov 2026). */
-  const resolved = await resolvePoId(c.req.param('id'), (q) => scopeToCompany(q, c), supabase);
+  const resolved = await resolveDocId(PURCHASE_ORDER_DOC, c.req.param('id'), (q) => scopeToCompany(q, c), supabase);
   if (!resolved.ok) return c.json(resolved.body, resolved.status);
   const id = resolved.id;
 

@@ -4,7 +4,7 @@ import { RowsSkeleton } from './Loading';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { errorMessage } from '../lib/api';
 import { findNav } from '../lib/navigation';
-import { engineAddress, menuPathFor, openablePath } from '../lib/scmEngine';
+import { engineAddress, engineScreenAt, menuPathFor, openablePath } from '../lib/scmEngine';
 import { engineSignInOwner, forgetEngineSignIn, isResume, lastEnginePath, rememberEnginePath } from '../lib/enginePlaces';
 import { ENGINE_SIGN_IN_MAX_AGE_MS, openEngineSignIn } from '../lib/engineSignIn';
 import { useSession } from '../lib/session';
@@ -27,22 +27,23 @@ export default function SupplyChainEngine({ enginePath, active = true }: { engin
   const frameLoaded = useRef(false);
   const site = useRef('');
   const location = useLocation();
+  const screenMenu = engineScreenAt(location.pathname, location.search)?.menu ?? location.pathname;
   // A record named in the address (?engine=) always wins over the one this tab remembers.
   const isDeepLink = useRef(false);
-  isDeepLink.current = new URLSearchParams(location.search).has('engine');
+  isDeepLink.current = new URLSearchParams(location.search).has('engine') || screenMenu !== location.pathname;
   // Only for the load it was saved for: any later menu click or link goes where it says.
-  const restored = useRef(isDeepLink.current ? null : lastEnginePath(location.pathname));
+  const restored = useRef(isDeepLink.current ? null : lastEnginePath(screenMenu));
   const restoredFor = useRef(location.key);
   // A page tab goes back to the record its menu was left on; a menu click or a link opens what it names.
   if (location.key !== restoredFor.current) {
     restoredFor.current = location.key;
-    restored.current = isResume(location.state) && !isDeepLink.current ? lastEnginePath(location.pathname) : null;
+    restored.current = isResume(location.state) && !isDeepLink.current ? lastEnginePath(screenMenu) : null;
   }
   const wanted = useRef(enginePath);
   wanted.current = restored.current ?? enginePath;
   const navigate = useNavigate();
-  const here = useRef(location.pathname);
-  here.current = location.pathname;
+  const here = useRef(screenMenu);
+  here.current = screenMenu;
   const hereAddress = useRef(location.pathname + location.search);
   hereAddress.current = location.pathname + location.search;
   // The menu address the frame moved to by itself: following it must not steer the frame back to the list.
@@ -161,7 +162,7 @@ export default function SupplyChainEngine({ enginePath, active = true }: { engin
   // Names the menu item that was opened (Mail Center, Sales orders…), not the module behind it.
   const opening = (
     <div role="status" style={{ padding: '24px 28px', display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <div style={{ fontSize: 13.5, color: color.textMuted }}>Opening {findNav(location.pathname)?.label ?? 'this screen'}…</div>
+      <div style={{ fontSize: 13.5, color: color.textMuted }}>Opening {findNav(screenMenu)?.label ?? 'this screen'}…</div>
       <RowsSkeleton rows={6} cols={4} header={false} />
     </div>
   );

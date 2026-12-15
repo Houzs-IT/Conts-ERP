@@ -40,8 +40,9 @@ import { refuseWithoutWriting } from '../lib/no-write-refusal';
 import { findTransferShortages, insufficientStockBody, shortageFromPgError, transferBucketKey,
   type TransferShortage } from '../lib/stock-transfer-availability';
 import { reconcileUncostedAfterIn } from '../lib/oversell-retrocost';
-import { activeCompanyId, companyDocPrefix, requireActiveCompanyId,
+import { activeCompanyId, companyDocPrefix, requireActiveCompanyId, scopeToCompany,
   NOT_THIS_COMPANY, type CompanyScopeCtx } from '../lib/companyScope';
+import { STOCK_TRANSFER_DOC, resolveDocId } from '../lib/doc-ref';
 /* CONVERTED to scopedDb (2026-08-20 pilot). Every statement below NAMES the
    company scope it runs under, and omitting one is a TS2554 rather than a
    silently cross-company query. backend/scripts/company-scope-converted.json
@@ -169,7 +170,9 @@ stockTransfers.get('/:id/delivery-pod/:dpId/photo/:n', stockTransferDeliveryPhot
 
 stockTransfers.get('/:id', async (c) => {
   const db = scmDb(c);
-  const id = c.req.param('id');
+  const resolved = await resolveDocId(STOCK_TRANSFER_DOC, c.req.param('id'), (q) => scopeToCompany(q, c), c.get('supabase'));
+  if (!resolved.ok) return c.json(resolved.body, resolved.status);
+  const id = resolved.id;
 
   const [headerRes, linesRes] = await Promise.all([
     db.from('stock_transfers', companyScope(c))

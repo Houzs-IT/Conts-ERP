@@ -23,6 +23,7 @@ import type { Env, Variables } from '../env';
 import { scopeToCompany, activeCompanyId, stampCompany, companyDocPrefix,
   crossCompanySourceRefusal,
   requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY } from '../lib/companyScope';
+import { DELIVERY_RETURN_DOC, resolveDocId } from '../lib/doc-ref';
 import { stampDoLineSoRefs } from '../lib/so-ref-lookup';
 import { deliveryOrderIdsForSoDocNos, inArm, projectTextBySoDocNo, soDocNosByProject } from '../lib/so-ref-search';
 import { isMigratedNoStock, type MigratedFlagRow } from '../lib/migrated-no-stock';
@@ -936,7 +937,10 @@ deliveryReturns.get('/returnable-do-lines', async (c) => {
 
 // ── Detail ──────────────────────────────────────────────────────────────
 deliveryReturns.get('/:id', async (c) => {
-  const sb = c.get('supabase'); const id = c.req.param('id');
+  const sb = c.get('supabase');
+  const resolved = await resolveDocId(DELIVERY_RETURN_DOC, c.req.param('id'), (q) => scopeToCompany(q, c), sb);
+  if (!resolved.ok) return c.json(resolved.body, resolved.status);
+  const id = resolved.id;
   const [h, i] = await Promise.all([
     scopeToCompany(sb.from('delivery_returns').select(HEADER).eq('id', id), c).maybeSingle(),
     sb.from('delivery_return_items').select(ITEM).eq('delivery_return_id', id).order('created_at'),
