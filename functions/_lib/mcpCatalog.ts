@@ -98,10 +98,13 @@ export const ROWS_DELETE_REASON = 'It deletes rows (DELETE FROM or a soft delete
 const segWords = (seg: string): string[] => seg
   .replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
   .split(/[-_.\s]+/).filter(Boolean);
-/** The roots of a delete inside a run-together word ("deleteall", "bulkremove", "softdelete"); "un..." (unarchive,
- *  unhide) is the way back, not a delete. */
-const DELETE_ROOT = /(delete|remove|destroy|purge|trash|archive|erase|wipe|discard)/i;
-const saysDeleteWord = (w: string): boolean => DELETE_WORD.test(w) || (!/^un/i.test(w) && DELETE_ROOT.test(w));
+/** The roots of a delete inside a run-together word or another form of it ("deleteall", "bulkremove", "softdelete",
+ *  "deletion", "archival", "unitdelete", "undoremove"). */
+const DELETE_ROOT = /(delet|remov|destroy|destruct|purg|trash|archiv|erase|erasure|wipe|discard)/i;
+/** The way back, not a delete: only these exact words (a known list, not "starts with un", so "unitdelete" and
+ *  "undoremove" are still deletes; review of the #1765 follow-up, 15 Dec 2026). */
+const UNDO_WORD = /^(unarchive|unarchived|unhide|unhidden|undelete|undeleted|undo|unremove|unremoved)$/i;
+const saysDeleteWord = (w: string): boolean => DELETE_WORD.test(w) || (!UNDO_WORD.test(w) && DELETE_ROOT.test(w));
 const pathWords = (p: string) => p.split('?')[0].split('/').filter(s => s && !s.startsWith(':')).flatMap(segWords);
 /** Whether a write is a delete by its method or its address: every HTTP DELETE, and any route whose path says delete,
  *  remove, destroy, purge, trash, hide, archive (DELETE_WORD, or a delete root inside a run-together word). Never
@@ -109,8 +112,10 @@ const pathWords = (p: string) => p.split('?')[0].split('/').filter(s => s && !s.
 export function isDeleteRoute(method: string, path: string): boolean {
   return method.toUpperCase() === 'DELETE' || pathWords(path).some(saysDeleteWord);
 }
-/** Body keys that name the action a route takes ({ action: 'delete' }, { mode: 'remove' }, { status: 'archived' }). */
-const ACTION_KEY = /^(action|actions|action_?type|op|ops|operation|operations|intent|do|verb|mode|type|kind|command|cmd|method|status|state)$/i;
+/** Words that make a body key name the action a route takes, alone or as a word of the key ({ action: 'delete' },
+ *  { mode: 'remove' }, { status: 'archived' }, { statusCode: 'deleted' }, { actionKind: 'purge' }). */
+const ACTION_WORD = /^(action|actions|op|ops|operation|operations|intent|do|verb|mode|type|kind|command|cmd|method|status|state)$/i;
+const ACTION_KEY = { test: (k: string): boolean => segWords(k).some(w => ACTION_WORD.test(w)) };
 /** Whether a word list (a string value) names a delete: "delete", "deleteAll", "DELETEALL", "remove-line", "ARCHIVE". */
 const saysDelete = (v: string): boolean => segWords(v).some(saysDeleteWord);
 /** A flag that turns a delete on: true, 1, "true", "yes", "y", "on". */

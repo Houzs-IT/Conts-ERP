@@ -1126,3 +1126,17 @@ test('no delete: review of #1765 nits - too deep is refused, ALLCAPS and run-tog
   assert.match(src, /it-support\/tickets\/:code\/confirm stays offered/);
   assert.equal(C.isRelayedWrite('POST', '/api/it-support/tickets/ZZ1/confirm'), false);
 });
+
+test('no delete: the way back is a known list, not "starts with un"; action words inside a key; other forms of a delete word', () => {
+  // Words that start with "un" but are deletes are caught (they passed when any un- word was let through).
+  for (const p of ['/api/zz/:id/unitdelete', '/api/zz/:id/undoremove', '/api/zz/:id/unpurge']) assert.equal(C.isDeleteRoute('POST', p), true, p);
+  for (const b of [{ op: 'unitdelete' }, { action: 'undoremove' }]) assert.equal(C.isDeleteAction(b), true, JSON.stringify(b));
+  // The way back stays allowed.
+  for (const p of ['/api/zz/:id/unarchive', '/api/zz/:id/unhide', '/api/zz/:id/undelete', '/api/zz/:id/undo', '/api/zz/:id/unremove']) assert.equal(C.isDeleteRoute('POST', p), false, p);
+  for (const b of [{ action: 'unarchive' }, { op: 'undo' }, { status: 'undeleted' }]) assert.equal(C.isDeleteAction(b), false, JSON.stringify(b));
+  // An action word as a word of the key, and other forms of a delete word.
+  for (const b of [{ statusCode: 'deleted' }, { kind: 'archival' }, { actionKind: 'purge' }, { status_code: 'DELETION' }, { lines: [{ stateName: 'removed' }] }]) {
+    assert.equal(C.isDeleteAction(b), true, JSON.stringify(b));
+  }
+  for (const b of [{ statusCode: 'active' }, { roomType: 'twin' }, { kind: 'arrival' }, { note: 'archival copy' }]) assert.equal(C.isDeleteAction(b), false, JSON.stringify(b));
+});
