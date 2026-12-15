@@ -37,10 +37,11 @@ const PAGE_NIGHT = PAGE_GRID + "," + WASH_NIGHT + ",radial-gradient(45% 40% at 1
   + "linear-gradient(160deg,#151823 0%,#0D0F16 100%)";
 
 const MUTED_TEXT: Pair = ["#5A5A5A", "#ADB4C5"];
+const NIGHT_PAGE = "#151823";
 
 const BASE_TOKENS = {
   /* Page, text and lines. On night each layer is one step lighter: page #151823, card #1C2030, raised #232736. */
-  bg: ["#ECEEF3", "#151823"],
+  bg: ["#ECEEF3", NIGHT_PAGE],
   page: [PAGE_VISION, PAGE_NIGHT],
   surface: ["#FFFFFF", "#1C2030"],
   /* What floats above a card: a dialog, a menu, a popover. */
@@ -58,7 +59,7 @@ const BASE_TOKENS = {
      override. Night needs a stronger step because a dark glass pill barely changes at 1.04. */
   hoverFilter: ["brightness(1.04)", "brightness(1.2)"],
   pressFilter: ["brightness(.94)", "brightness(.9)"],
-  field: ["rgba(255,255,255,.8)", "#11141D"],
+  field: ["rgba(255,255,255,.8)", NIGHT_PAGE],
   ink: ["#111216", "#EEF1F8"],
   /* Three text tiers: ink, text2, muted. Each keeps 4.5:1 on the darkest tint it can sit on, pressed rows included;
      a fourth grey could not both pass and look different, so faint is the same colour as muted. The main app's
@@ -93,7 +94,7 @@ const BASE_TOKENS = {
   blurSm: ["blur(12px)", "blur(12px)"],
   /* A chosen filter, tab or day: flat ink, so blue stays for the one main action. The text colour is its pair. */
   selInk: ["#111216", "#EEF1F8"],
-  selInkText: ["#FFFFFF", "#151823"],
+  selInkText: ["#FFFFFF", NIGHT_PAGE],
   /* Buttons: the blue pill for the main action, the glass pill for the rest. */
   blue: ["#2F6BFF", "#7FA6FF"],
   blueSoft: ["#E6EDFF", "rgba(80,130,255,.18)"],
