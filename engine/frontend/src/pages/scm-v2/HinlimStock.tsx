@@ -32,11 +32,11 @@ const HINLIM_STOCK_STALE_MS = 15 * 60_000;
 const HINLIM_STOCK_KEEP_MS = 60 * 60_000;
 const HINLIM_STOCK_QUERY_KEY = ['hinlim-stock'] as const;
 const PAGE_SIZE_CHOICES = [25, 50, 100];
-const STAT_GRID = 'grid grid-cols-2 md:grid-cols-4 gap-3';
-const FILTER_PANEL = 'grid grid-cols-1 gap-3 rounded-xl border border-border bg-surface p-4 sm:grid-cols-2 lg:grid-cols-[2fr_repeat(4,minmax(0,1fr))]';
-const FILTER_LABEL = 'flex min-w-0 flex-col gap-1.5 text-xs font-semibold text-ink-secondary';
+const STAT_GRID = 'grid grid-cols-2 md:grid-cols-4 gap-2';
+const FILTER_PANEL = 'grid grid-cols-1 gap-2 rounded-xl border border-border bg-surface p-3 sm:grid-cols-2 lg:grid-cols-[2fr_repeat(4,minmax(0,1fr))]';
+const FILTER_LABEL = 'flex min-w-0 flex-col gap-1 text-[11px] font-semibold text-ink-secondary';
 const FILTER_INPUT =
-  'min-h-11 w-full min-w-0 rounded-md border border-border bg-surface px-3 text-[13px] font-normal text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20';
+  'min-h-11 sm:min-h-9 w-full min-w-0 rounded-md border border-border bg-surface px-3 text-[13px] font-normal text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20';
 
 type StockLevel = 'all' | 'inStock' | 'zero' | 'zeroNoPo';
 type StockFilters = { search: string; style: string; group: string; category: string; stock: StockLevel };
@@ -91,9 +91,9 @@ const HINLIM_COLUMN_SPECS: Column<HinlimStockRow>[] = [
   {
     key: 'name', label: 'Name', width: '20%',
     render: (row) => (
-      <div className="flex flex-col gap-0.5">
+      <div className="flex flex-col leading-tight">
         <span className="font-semibold">{row.name}</span>
-        {row.material && <span className="text-xs text-ink-muted">{row.material}</span>}
+        {row.material && <span className="text-[11px] text-ink-muted">{row.material}</span>}
       </div>
     ),
     getValue: (row) => row.name,
@@ -162,7 +162,7 @@ export function HinlimStock() {
   const retryLoad = () => refreshMutation.mutate();
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-3">
       <PageHeader
         eyebrow="Planning"
         title="Hinlim stock status"
@@ -220,10 +220,10 @@ export function HinlimStock() {
         </label>
       </div>
       <div className={STAT_GRID}>
-        <StatCard label="Items" subtitle="Matching the filters" value={String(rowsOnScreen.length)} pending={isLoadingFigures} failed={hasNoFigures} />
-        <StatCard label="Qty on hand" subtitle="At Hin Lim" value={fmtQty(sumQty(rowsOnScreen, (row) => row.qty))} pending={isLoadingFigures} failed={hasNoFigures} />
-        <StatCard label="PO qty incoming" subtitle="On Hin Lim's open POs" value={fmtQty(sumQty(rowsOnScreen, (row) => row.poQty))} pending={isLoadingFigures} failed={hasNoFigures} />
-        <StatCard label="Zero stock, no PO" subtitle="Nothing on hand or coming" tone={zeroStockNoPoCount > 0 ? 'warning' : 'default'} value={String(zeroStockNoPoCount)} pending={isLoadingFigures} failed={hasNoFigures} />
+        <StatCard compact label="Items" subtitle="Matching the filters" value={String(rowsOnScreen.length)} pending={isLoadingFigures} failed={hasNoFigures} />
+        <StatCard compact label="Qty on hand" subtitle="At Hin Lim" value={fmtQty(sumQty(rowsOnScreen, (row) => row.qty))} pending={isLoadingFigures} failed={hasNoFigures} />
+        <StatCard compact label="PO qty incoming" subtitle="On Hin Lim's open POs" value={fmtQty(sumQty(rowsOnScreen, (row) => row.poQty))} pending={isLoadingFigures} failed={hasNoFigures} />
+        <StatCard compact label="Zero stock, no PO" subtitle="Nothing on hand or coming" tone={zeroStockNoPoCount > 0 ? 'warning' : 'default'} value={String(zeroStockNoPoCount)} pending={isLoadingFigures} failed={hasNoFigures} />
       </div>
       {loadError && (
         <div role="alert" className="flex flex-col gap-3 rounded-xl border border-err/40 bg-err/10 p-4 sm:flex-row sm:items-center">
