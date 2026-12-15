@@ -3,9 +3,10 @@
 // rebuilds it at test time and compares). Pure: it reads only `app.routes`, the gate tags and handler source text.
 import { gateTagOf } from "../../../lib/gate-tags";
 import { classifyPath } from "../access";
-import { classifyRoute } from "../write/classify";
+import { ROWS_DELETE_REASON, classifyRoute, deleteScanVerdict } from "../write/classify";
 import { catalogCounts, parsePattern, writeRoutesOf, type PatternSeg } from "../write/catalog";
-import type { CatalogEntry, Gate, WriteMethod } from "../write/types";
+import type { CatalogEntry, DeleteScan, Gate, WriteMethod } from "../write/types";
+import { DELETE_PLACE_ALLOW, DELETE_ROUTE_ALLOW } from "./delete-overrides";
 import { moduleOf, WRITE_MODULES } from "./modules";
 import { CONTS_READ_OVERRIDES, CONTS_TIER_RULES } from "./rules";
 import { WRAPPER_BODIES } from "./wrappers";
@@ -150,8 +151,10 @@ export function summaryFor(method: WriteMethod, path: string): string {
 }
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** The catalog, sorted by path then method. `gate` is the auth middleware (its index splits pre-auth from authed). */
-export function buildCatalog(routes: readonly RouteRow[], gate: unknown): CatalogEntry[] {
+/** The catalog, sorted by path then method. `gate` is the auth middleware (its index splits pre-auth from authed).
+ *  `deletes` is the delete scan (scripts/mcp-delete-scan.ts): a route that deletes rows is excluded unless every place
+ *  it deletes is allowed in ./delete-overrides.ts (owner rule, 15 Dec 2026: the AI connector never deletes anything). */
+export function buildCatalog(routes: readonly RouteRow[], gate: unknown, deletes: Readonly<Record<string, DeleteScan>>): CatalogEntry[] {
   const gateIndex = routes.findIndex((r) => r.handler === gate);
   if (gateIndex < 0) throw new Error("auth gate not found in app.routes");
   const gets = [...new Set(routes.filter((r, i) => i > gateIndex && r.method === "GET").map((r) => r.path))];
@@ -177,7 +180,13 @@ export function buildCatalog(routes: readonly RouteRow[], gate: unknown): Catalo
     const inline = inlinePermsOf(sources);
     const words = [...gates.map(gateWords), ...(inline.length ? [`checked in the route: ${inline.join(", ")}`] : [])];
     const module = moduleOf(w.path);
-    const { tier, reason } = classifyRoute({ method: w.method, path: w.path, module, preAuth }, CONTS_TIER_RULES);
+    let { tier, reason } = classifyRoute({ method: w.method, path: w.path, module, preAuth }, CONTS_TIER_RULES);
+    const scan = deletes[`${w.method} ${w.path}`] as DeleteScan | undefined;
+    const verdict = scan ? deleteScanVerdict(`${w.method} ${w.path}`, scan, DELETE_PLACE_ALLOW, DELETE_ROUTE_ALLOW) : null;
+    if (verdict && !verdict.allowed && tier !== "excluded") {
+      tier = "excluded";
+      reason = ROWS_DELETE_REASON;
+    }
     let id = entryId(w.method, w.path);
     for (let n = 2; ids.has(id); n++) id = `${entryId(w.method, w.path)}_${n}`;
     ids.add(id);
@@ -194,6 +203,7 @@ export function buildCatalog(routes: readonly RouteRow[], gate: unknown): Catalo
       body: strict ? { keys: [...strict].sort(), strict: true } : { keys: bodyKeysOf(sources), strict: false },
       read: preAuth ? null : (CONTS_READ_OVERRIDES[`${w.method} ${w.path}`] ?? readRouteFor(w.path, gets)),
       ...(reason ? { reason } : tier === "excluded" ? { reason: "excluded" } : {}),
+      ...(scan ? { deletesRows: { tables: scan.tables, soft: scan.soft, ...(verdict?.allowed ? { allowed: verdict.why } : {}) } } : {}),
     });
   }
   return out.sort((a, b) => (a.path === b.path ? a.method.localeCompare(b.method) : a.path < b.path ? -1 : 1));

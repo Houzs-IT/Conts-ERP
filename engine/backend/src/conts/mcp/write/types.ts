@@ -40,6 +40,17 @@ export interface CatalogEntry {
   read: string | null;
   /** Why an excluded route is never offered. */
   reason?: string;
+  /** The rows the route's handler, or a helper it calls, deletes (DELETE FROM, a soft delete, a stored file): never
+   *  offered unless every place is allowed with a reason (the record's own lines, or an internal recompute). */
+  deletesRows?: { tables: string[]; soft: boolean; allowed?: string };
+}
+
+/** What the delete scan found for one write route (the system's generator fills it in): each place that deletes ("" =
+ *  the handler itself, else "file#function"), its tables, and whether it soft-deletes. */
+export interface DeleteScan {
+  tables: string[];
+  soft: boolean;
+  hits: { where: string; tables: string[]; soft: boolean }[];
 }
 
 /** A friendly tool for a common action: a thin call into propose_change. */

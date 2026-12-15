@@ -11,6 +11,8 @@
 //   - the body keys its handler reads (from the handler's own source text: `body.x`, `const { x } = await c.req.json()`);
 //   - the GET route that reads the same record (same static segments, parameters in the same places).
 // The tier comes from src/conts/mcp/write-conts/rules.ts (reviewed by module) through src/conts/mcp/write/classify.ts.
+// Never a delete: every HTTP DELETE and delete-word route is excluded, and so is every route whose handler deletes rows
+// (scripts/mcp-delete-scan.ts) unless src/conts/mcp/write-conts/delete-overrides.ts allows each place with a reason.
 // The ratchet test (src/conts/mcp/write-conts/catalog.test.ts) re-reads app.routes at test time.
 import fs from "node:fs";
 import path from "node:path";
@@ -18,12 +20,14 @@ import { fileURLToPath } from "node:url";
 import { app } from "../src/index";
 import { auth } from "../src/middleware/auth";
 import { buildCatalog, catalogCsv, countsMarkdown, renderCatalogTs } from "../src/conts/mcp/write-conts/generate";
+import { scanDeletes } from "./mcp-delete-scan";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const tsOut = path.resolve(here, "../src/conts/mcp/write-conts/catalog.generated.ts");
 const csvOut = path.resolve(here, "../../docs/generated/mcp-write-catalog.csv");
 
-const catalog = buildCatalog(app.routes, auth);
+// No delete, ever (owner rule, 15 Dec 2026): every route whose handler, or a helper it calls, deletes rows.
+const catalog = buildCatalog(app.routes, auth, scanDeletes(app.routes));
 const ts = renderCatalogTs(catalog);
 const csv = catalogCsv(catalog);
 

@@ -3,7 +3,7 @@
 // middleware/auth.ts does and whose "route" checks its own permission and company. Synthetic data only (ZZTEST*).
 import Database from "better-sqlite3";
 import { beforeEach, describe, expect, test } from "vitest";
-import { approveInApp, confirmAction, cancelAction, HIGH_SWITCH, MAIN_SWITCH, listAwaitingApprovals, listWriteActions, MAX_VALUE_CHARS, moduleSwitch, proposeChange, rejectInApp } from "../src/conts/mcp/write/flow";
+import { approveInApp, confirmAction, cancelAction, HIGH_SWITCH, MAIN_SWITCH, listAwaitingApprovals, listWriteActions, MAX_VALUE_CHARS, moduleSwitch, offered, proposeChange, rejectInApp } from "../src/conts/mcp/write/flow";
 import { reserveDailyPlace } from "../src/conts/mcp/write/store";
 import { DAILY_WRITE_LIMIT } from "../src/conts/mcp/write/limits";
 import { sha256Hex, takeWritePermit, writePermitDecision } from "../src/conts/mcp/write/permit";
@@ -85,7 +85,7 @@ function adapter(): WriteAdapter<Person> {
     },
     // The stand-in engine: the sign-in gate's permit check, then the route's own permission and company checks.
     async invoke(p, call) {
-      const decision = writePermitDecision({ method: call.method, path: call.path, innerOk: true, permit: takeWritePermit(call.permitId), userId: p.id, bodyHash: await sha256Hex(call.body ?? ""), now });
+      const decision = writePermitDecision({ method: call.method, path: call.path, innerOk: true, permit: takeWritePermit(call.permitId), userId: p.id, bodyHash: await sha256Hex(call.body ?? ""), now, catalog: CATALOG, offered, body: call.body ? JSON.parse(call.body) : undefined });
       if (decision !== "write") return { status: 403, value: { error: "not confirmed" } };
       if (!p.perms.includes("projects.write")) return { status: 403, value: { error: "You don't have permission to do that." } };
       const id = call.path.split("/").pop()!;
@@ -130,7 +130,7 @@ describe("switches", () => {
     expect(String(r.value.refused)).toContain("mcp.write.renovation");
   });
   test("high tier needs the high switch too", async () => {
-    const r = await proposeChange(adapter(), caller(ALICE), { action_id: "zz_delete", target: "ZZTEST1" });
+    const r = await proposeChange(adapter(), caller(ALICE), { action_id: "zz_note_patch_high", target: "ZZTEST1", changes: { note: "new" } });
     expect(r.ok).toBe(false);
     expect(String(r.value.refused)).toContain(HIGH_SWITCH);
   });
@@ -255,7 +255,7 @@ describe("normal tier", () => {
 describe("security review round 2", () => {
   beforeEach(() => switches.add(HIGH_SWITCH));
   const sendForApproval = async (ad: WriteAdapter<Person>) => {
-    const p = await proposeChange(ad, caller(ALICE), { action_id: "zz_delete", target: "ZZTEST1" });
+    const p = await proposeChange(ad, caller(ALICE), { action_id: "zz_note_patch_high", target: "ZZTEST1", changes: { note: "new" } });
     expect(p.ok).toBe(true);
     const c = await confirmAction(ad, caller(ALICE), { confirmationId: cid(p.value) });
     return { p, c, id: cid(p.value) };
@@ -264,7 +264,7 @@ describe("security review round 2", () => {
   test("A: confirm_action on a high-tier change writes nothing and returns no code, phrase or link", async () => {
     const ad = adapter();
     const { p, c } = await sendForApproval(ad);
-    expect(p.value.changes).toEqual([{ field: "(record)", before: "exists", after: "deleted" }]);
+    expect(p.value.changes).toMatchObject([{ field: "note", after: "new" }]);
     expect(c.ok).toBe(true);
     expect(c.value.awaitingApproval).toBe(true);
     expect(String(c.value.next)).toContain("ZZTEST ERP > AI actions");
@@ -282,11 +282,11 @@ describe("security review round 2", () => {
     const { id } = await sendForApproval(ad);
     const waiting = await listAwaitingApprovals(ad, ALICE);
     expect(waiting).toHaveLength(1);
-    expect(waiting[0]).toMatchObject({ id, proposedVia: "Claude", expired: false, changes: [{ field: "(record)", before: "exists", after: "deleted" }] });
+    expect(waiting[0]).toMatchObject({ id, proposedVia: "Claude", expired: false, changes: [{ field: "note", after: "new" }] });
     const [a1, a2] = await Promise.all([approveInApp(ad, ALICE, id), approveInApp(ad, ALICE, id)]);
     expect([a1.ok, a2.ok].filter(Boolean)).toHaveLength(1);
     expect(writes).toBe(1);
-    expect(records.has("ZZTEST1")).toBe(false);
+    expect(records.get("ZZTEST1")?.note).toBe("new");
     expect(audits.map((x) => x.event)).toEqual(["awaiting_approval", "approved", "write"]);
     expect(audits[2].approvedInAppAt).not.toBeNull();
     expect(await listAwaitingApprovals(ad, ALICE)).toHaveLength(0);
@@ -349,7 +349,7 @@ describe("security review round 2", () => {
 
 describe("write fence", () => {
   test("no permit, a permit for another path or body, or a used permit: refused", async () => {
-    const base = { method: "PATCH", path: "/api/zz/ZZTEST1", innerOk: true, userId: 1, now: 0 };
+    const base = { method: "PATCH", path: "/api/zz/ZZTEST1", innerOk: true, userId: 1, now: 0, catalog: CATALOG, offered };
     const bodyHash = await sha256Hex('{"note":"a"}');
     expect(writePermitDecision({ ...base, permit: null, bodyHash })).toBe("refuse");
     const p = { userId: 1, method: "PATCH", path: "/api/zz/ZZTEST1", bodyHash, exp: 10 };
@@ -386,7 +386,8 @@ describe("tools", () => {
     const ad = adapter();
     const mine = await listWriteActions(ad, caller(ALICE), "renovation");
     const none = await listWriteActions(ad, caller(BOB), "renovation");
-    expect((mine.value.actions as unknown[]).length).toBe(3);
+    // zz_delete is never offered (no delete, ever): the two notes only.
+    expect((mine.value.actions as unknown[]).length).toBe(2);
     expect((none.value.actions as unknown[]).length).toBe(0);
   });
 });
