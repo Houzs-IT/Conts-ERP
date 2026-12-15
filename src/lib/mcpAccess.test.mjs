@@ -852,3 +852,25 @@ test('#1755 re-review: a word after a credential label keeps only prose, dates, 
     assert.equal(scrubText(`${c}\n${pad}`), `${c}\n${pad}`);
   }
 });
+
+test('#1755 follow-up: a date keeps no code, written dates, " | " ends a value, hints withheld, RM plus 4-8 digits withheld', () => {
+  const pad = PAD_1755;
+  const V = /4455|first dog/;
+  const leaks = ['Door code changed: 2024-12-15 4455', 'Door code changed: 4455-12-15', 'Door code changed: 2024-13-15', 'Door code changed: 2024-12-15T44:55',
+    'Password hint: must be the name of my first dog', 'Password reset: RM 4455', 'Password reset: RM4455'];
+  for (const c of leaks) {
+    assert.ok(!V.test(scrubText(c)) && scrubText(c).includes('(withheld)'), `small: ${c}`);
+    assert.ok(!V.test(scrubText(`${c}\n${pad}`).slice(0, 200)), `over 1 MB: ${c}`);
+    assert.ok(!V.test(JSON.stringify(scrubValue({ v: c }))), `in a field: ${c}`);
+  }
+  // A date-like value of an about-name (a JSON key) is the same rule.
+  assert.deepEqual(scrubValue({ pin_changed: '2024-12-15 4455' }), {});
+  assert.deepEqual(scrubValue({ pin_changed: '2024-12-15 14:55' }), { pin_changed: '2024-12-15 14:55' });
+  for (const c of ['Door code changed: 2024-12-15', 'Door code changed: 2024-12-15 14:55', 'Door code changed: 2024-12-15T14:55:01.123Z', 'Door code changed: 12 Dec',
+    'Door code changed: 12 December 2024', 'Door code changed: Dec 12, 2024', 'Password reset: RM 450.00', 'Password reset: RM1,200']) {
+    assert.equal(scrubText(c), c);
+    assert.equal(scrubText(`${c}\n${pad}`), `${c}\n${pad}`);
+  }
+  assert.equal(scrubText('Pin pad: 1 | RM 450.00'), 'Pin pad: (withheld) | RM 450.00');
+  assert.equal(scrubText('Item | Pin pad: 1 | RM 450.00 | qty 2'), 'Item | Pin pad: (withheld) | RM 450.00 | qty 2');
+});
