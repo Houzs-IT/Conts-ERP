@@ -11,9 +11,9 @@ import { MCP_TOOLS } from "../src/conts/mcp/routes";
 import { MCP_INNER_HEADER, mcpInnerSecret } from "../src/conts/mcp/inner";
 import { catalogDrift, writeRoutesOf } from "../src/conts/mcp/write/catalog";
 import { buildCatalog } from "../src/conts/mcp/write-conts/generate";
-import { scanDeletes } from "../scripts/mcp-delete-scan";
+import { deletesIn, scanDeletes } from "../scripts/mcp-delete-scan";
 import { DELETE_PLACE_ALLOW, DELETE_ROUTE_ALLOW } from "../src/conts/mcp/write-conts/delete-overrides";
-import { NO_DELETE_REASON, ROWS_DELETE_REASON, classifyRoute, deleteScanVerdict, isDeleteAction, isDeleteRoute } from "../src/conts/mcp/write/classify";
+import { NO_DELETE_REASON, ROWS_DELETE_REASON, classifyRoute, deleteScanVerdict, isDeleteAction, isDeleteRoute, keepLinesRefusal } from "../src/conts/mcp/write/classify";
 import { offered } from "../src/conts/mcp/write/flow";
 import { writePermitDecision } from "../src/conts/mcp/write/permit";
 import { entriesMatching } from "../src/conts/mcp/write/catalog";
@@ -185,7 +185,7 @@ describe("no delete, ever (owner rule, 15 Dec 2026)", () => {
     for (const k of Object.keys(DELETE_PLACE_ALLOW)) expect(places.has(k), `${k}: no route reaches it (stale)`).toBe(true);
     for (const k of Object.keys(DELETE_ROUTE_ALLOW)) expect(SCAN[k], `${k}: that route deletes nothing (stale)`).toBeTruthy();
     // Spot checks: a route whose handler deletes rows itself, with no allowance, is never.
-    const pick = Object.entries(SCAN).find(([, s]) => s.hits.some((h) => h.where === "" && h.tables.length));
+    const pick = Object.entries(SCAN).find(([k, s]) => s.hits.some((h) => h.where === "" && h.tables.length) && !deleteScanVerdict(k, s, DELETE_PLACE_ALLOW, DELETE_ROUTE_ALLOW).allowed);
     expect(pick).toBeTruthy();
     const e = WRITE_CATALOG.find((x) => `${x.method} ${x.path}` === pick![0])!;
     expect(e.tier).toBe("excluded");
@@ -218,5 +218,73 @@ describe("no delete, ever (owner rule, 15 Dec 2026)", () => {
   test("the reasons say why", () => {
     expect(ROWS_DELETE_REASON).toMatch(/never deletes/);
     expect(NO_DELETE_REASON).toMatch(/never deletes/);
+  });
+});
+
+describe("no delete, ever: review of #1766 (15 Dec 2026)", () => {
+  test("a body asks for a delete at any depth, in any case, by word or flag", () => {
+    for (const b of [{ action: "delete" }, { op: "deleteAll" }, { Mode: "REMOVE" }, { lines: [{ op: "remove-line" }] }, { a: { b: { action: "Archive" } } }, { delete: true }, { items: [{ id: "x", remove: true }] }, { ops: ["update", "delete"] }]) {
+      expect(isDeleteAction(b), JSON.stringify(b)).toBe(true);
+    }
+    for (const b of [{ action: "cancel" }, { op: "void" }, { mode: "reverse" }, { status: "deactivated" }, { delete: false }, { note: "please delete this later" }, null, [], "delete"]) {
+      expect(isDeleteAction(b), JSON.stringify(b)).toBe(false);
+    }
+  });
+
+  test("an address word is found inside camelCase too", () => {
+    for (const p of ["/api/zz/:id/bulkDelete", "/api/zz/removeLine", "/api/zz/:id/archiveAll"]) expect(isDeleteRoute("POST", p), p).toBe(true);
+    for (const p of ["/api/zz/:id/cancelBooking", "/api/zz/:id/deactivate"]) expect(isDeleteRoute("POST", p), p).toBe(false);
+  });
+
+  test("the scan sees a soft delete after a quoted value, a removing status, and an R2 or KV delete", () => {
+    expect(deletesIn("async () => { await sb.rpc(\"x\"); const q = `UPDATE z SET status = 'x', deleted_at = now() WHERE id = $1`; }", null).soft).toBe(true);
+    expect(deletesIn("async () => { const q = `UPDATE z SET status = 'archived' WHERE id = $1`; }", null).soft).toBe(true);
+    expect(deletesIn("async () => { await sb.from('z').update({ status: 'deleted' }).eq('id', 1); }", null).soft).toBe(true);
+    expect(deletesIn("async (c) => { await c.env.SESSION_CACHE.delete(key); }", null).tables).toEqual(["(stored file)"]);
+    expect(deletesIn("async (c) => { await c.env.MEDIA?.delete(key); }", null).tables).toEqual(["(stored file)"]);
+    expect(deletesIn("async () => { seen.delete(key); }", null).tables).toEqual([]);
+    expect(deletesIn("async () => { const q = `UPDATE z SET status = 'cancelled' WHERE id = $1`; }", null).soft).toBe(false);
+  });
+
+  test("a whole-record edit keeps every line: by place, or by key", () => {
+    const byPlace = { keepLines: [{ body: "lines", before: "lines", match: "position" as const }] };
+    const before = { receipt: { id: "ZZTEST-R1" }, lines: [{ line_no: 1 }, { line_no: 2 }] };
+    expect(keepLinesRefusal(byPlace, { lines: [{ amountSen: 1 }] }, before)).toMatch(/never drops a line/);
+    expect(keepLinesRefusal(byPlace, { lines: [{}, {}] }, before)).toBeNull();
+    expect(keepLinesRefusal(byPlace, { lines: [{}, {}, {}] }, before)).toBeNull();
+    expect(keepLinesRefusal(byPlace, { notes: "ZZTEST" }, before)).toBeNull();
+    expect(keepLinesRefusal(byPlace, { lines: [{}] }, null)).toMatch(/could not be read/);
+    expect(keepLinesRefusal(byPlace, { lines: null }, before)).toMatch(/could not be read/);
+    // Nested one level down (adjustment.lines).
+    expect(keepLinesRefusal(byPlace, { lines: [] }, { adjustment: { lines: [{ id: "a" }] } })).toMatch(/never drops a line/);
+    const byKey = { keepLines: [{ body: "targets", before: "allocations", match: "keys" as const, keys: ["id"], beforeKeys: ["docId"] }] };
+    const was = { note: {}, allocations: [{ id: "al1", docId: "INV-1" }, { id: "al2", docId: "INV-2" }] };
+    expect(keepLinesRefusal(byKey, { targets: [{ id: "INV-1" }, { id: "INV-3" }] }, was)).toMatch(/leaves out a line the record has now \(INV-2\)/);
+    expect(keepLinesRefusal(byKey, { targets: [{ id: "INV-2" }, { id: "INV-1", amountSen: 0 }] }, was)).toBeNull();
+    const draft = { keepLines: byPlace.keepLines, deleteOnlyWhen: { field: "journalEntry.posted", not: [true], why: "posted" } };
+    expect(keepLinesRefusal(draft, { lines: [{}, {}] }, { journalEntry: { posted: true }, lines: [{}, {}] })).toBe("posted");
+    expect(keepLinesRefusal(draft, { lines: [{}, {}] }, { journalEntry: { posted: false }, lines: [{}, {}] })).toBeNull();
+    expect(keepLinesRefusal(draft, { lines: [{}, {}] }, { lines: [{}, {}] })).toBe("posted");
+  });
+
+  test("the re-enabled edits carry their line checks into the catalog, high, with a read", () => {
+    const at = (k: string) => WRITE_CATALOG.find((e) => `${e.method} ${e.path}` === k)!;
+    for (const k of Object.keys(DELETE_ROUTE_ALLOW)) {
+      const e = at(k);
+      expect(e, k).toBeTruthy();
+      expect(e.deletesRows?.allowed, k).toBeTruthy();
+      const a = DELETE_ROUTE_ALLOW[k];
+      if (a.keepLines?.length || a.onlyWhen) {
+        expect(e.read, k).toBeTruthy();
+        expect(e.tier, k).toBe("high");
+        expect(e.keepLines ?? [], k).toEqual(a.keepLines ?? []);
+      }
+    }
+    expect(at("PUT /api/scm/accounting/journal-entries/:id").deleteOnlyWhen?.field).toBe("journalEntry.posted");
+    // Left never for now.
+    for (const k of ["PATCH /api/scm/so-amendments/:id/approve-so", "PATCH /api/scm/stock-takes/:id/post", "PATCH /api/scm/stock-takes/:id/reverse", "POST /api/scm/payment-vouchers/:id/cancel", "PATCH /api/scm/production-orders/:id/reopen", "POST /api/assr/:id/unarchive"]) {
+      const e = at(k);
+      if (e) expect(offered(e), k).toBe(false);
+    }
   });
 });

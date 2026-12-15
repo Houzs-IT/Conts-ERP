@@ -19,7 +19,7 @@
 // Pure apart from the adapter (./types.ts), so the whole path is unit-tested with a stand-in app.
 import { catalogCounts, checkBody, fillByPosition, fillPattern, parsePattern } from "./catalog";
 import { beforeFingerprint, fieldChanges, type ChangeKind, type FieldChange } from "./diff";
-import { NO_DELETE_REASON, isDeleteAction, isDeleteRoute } from "./classify";
+import { NO_DELETE_REASON, isDeleteAction, isDeleteRoute, keepLinesRefusal } from "./classify";
 import { DAILY_WRITE_LIMIT, dailyLimitRefusal } from "./limits";
 import { grantWritePermit } from "./permit";
 import {
@@ -178,6 +178,9 @@ export async function proposeChange<P extends WritePerson>(ad: WriteAdapter<P>, 
     }
     before = r?.ok ? r.value : null;
   }
+  // No delete, ever: a whole-record edit keeps every line the record has now (and only in the state it is allowed in).
+  const lines = keepLinesRefusal(e, checked.body, before);
+  if (lines) return refuse(`Not done: ${lines}. Make this change in ${ad.systemName} directly.`, 403, `${tgt} ${filled.path}`, "drops a line");
   const body = checked.body;
   const bodyText = body === null ? null : JSON.stringify(body);
   const changes = fieldChanges(kind, before, body);

@@ -14,7 +14,7 @@
 //             payroll, commission, claims); users / roles / permissions / access / keys / password or PIN resets;
 //             mass send and anything that leaves the company (email, WhatsApp, SMS, pushes to outside systems).
 //   normal    everything else.
-import type { DeleteScan, Tier, WriteMethod } from "./types";
+import type { CatalogEntry, DeleteOnlyWhen, DeleteScan, KeepLines, Tier, WriteMethod } from "./types";
 
 /* ---------- no delete, ever (owner rule, 15 Dec 2026) ---------- */
 
@@ -24,18 +24,29 @@ export const DELETE_WORD = /^(delete|deletes|deleted|remove|removes|removed|remo
 export const NO_DELETE_REASON = "delete, remove, hide or archive: the AI connector never deletes anything (owner rule, 15 Dec 2026); no switch or setting turns it on";
 export const ROWS_DELETE_REASON = "it deletes rows (DELETE FROM, a soft delete or a stored file, in the handler or a helper it calls): the AI connector never deletes anything (owner rule, 15 Dec 2026)";
 
+/** An address segment's words: split at "-", "_", "." and camelCase (bulkDelete -> bulk, delete). */
+const segWords = (seg: string): string[] => seg.replace(/([a-z0-9])([A-Z])/g, "$1 $2").split(/[-_.\s]+/).filter(Boolean);
 const pathWords = (p: string): string[] =>
-  p.split("?")[0].split("/").filter((s) => s && !s.startsWith(":") && s !== "*").flatMap((s) => s.split(/[-_.]/));
+  p.split("?")[0].split("/").filter((s) => s && !s.startsWith(":") && s !== "*").flatMap(segWords);
 /** Every HTTP DELETE, and any route whose path says delete, remove, destroy, purge, trash, hide, archive (DELETE_WORD). */
 export function isDeleteRoute(method: string, path: string): boolean {
   return method.toUpperCase() === "DELETE" || pathWords(path).some((w) => DELETE_WORD.test(w));
 }
-const ACTION_KEYS = ["action", "op", "operation", "intent", "do", "verb"];
-/** Whether a write's body asks for a delete by its action word ({ action: "delete" }). */
-export function isDeleteAction(body: unknown): boolean {
-  if (!body || typeof body !== "object" || Array.isArray(body)) return false;
-  const b = body as Record<string, unknown>;
-  return ACTION_KEYS.some((k) => typeof b[k] === "string" && (b[k] as string).split(/[-_.\s]/).some((w) => DELETE_WORD.test(w)));
+/** Body keys that name the action a write takes ({ action: "delete" }, { mode: "remove" }). */
+const ACTION_KEY = /^(action|actions|op|ops|operation|operations|intent|do|verb|mode|type|kind|command|cmd|method)$/i;
+const saysDelete = (v: string): boolean => segWords(v).some((w) => DELETE_WORD.test(w));
+/** Whether a write's body asks for a delete, at any depth (nested objects and arrays), case-insensitive: an action key
+ *  whose value says delete ({ op: "deleteAll" }), or a delete-word key set to true ({ delete: true }, { remove: 1 }). */
+export function isDeleteAction(body: unknown, depth = 0): boolean {
+  if (depth > 8 || !body || typeof body !== "object") return false;
+  if (Array.isArray(body)) return body.some((x) => isDeleteAction(x, depth + 1));
+  for (const [k, v] of Object.entries(body as Record<string, unknown>)) {
+    if (ACTION_KEY.test(k) && typeof v === "string" && saysDelete(v)) return true;
+    if (ACTION_KEY.test(k) && Array.isArray(v) && v.some((x) => typeof x === "string" && saysDelete(x))) return true;
+    if (saysDelete(k) && (v === true || v === 1 || v === "true" || v === "yes")) return true;
+    if (v && typeof v === "object" && isDeleteAction(v, depth + 1)) return true;
+  }
+  return false;
 }
 
 /** A reviewed place where deleting is not a delete of anything anyone keeps, with the reason. Only two kinds count. */
@@ -44,6 +55,62 @@ export interface DeleteAllow {
   soft?: boolean;
   why: "own lines" | "internal recompute";
   reason: string;
+  /** Route allowances only: the lists of lines the edit replaces, each checked so none is dropped. */
+  keepLines?: readonly KeepLines[];
+  /** Route allowances only: offered only while the record is in this state. */
+  onlyWhen?: DeleteOnlyWhen;
+}
+
+/* ---------- keep every line (a dropped line is a delete) ---------- */
+
+const pick = (rec: unknown, key: string): unknown => {
+  if (!rec || typeof rec !== "object" || Array.isArray(rec)) return undefined;
+  const o = rec as Record<string, unknown>;
+  if (key in o) return o[key];
+  for (const v of Object.values(o)) if (v && typeof v === "object" && !Array.isArray(v) && key in (v as Record<string, unknown>)) return (v as Record<string, unknown>)[key];
+  return undefined;
+};
+const dotted = (rec: unknown, path: string): unknown => {
+  const [head, ...rest] = path.split(".");
+  let v: unknown = pick(rec, head);
+  for (const k of rest) v = v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>)[k] : undefined;
+  return v;
+};
+const lineKey = (l: unknown, keys: readonly string[]): string | null => {
+  if (typeof l === "string" || typeof l === "number") return String(l);
+  if (!l || typeof l !== "object" || Array.isArray(l)) return null;
+  const o = l as Record<string, unknown>;
+  for (const k of keys) if ((typeof o[k] === "string" && o[k] !== "") || typeof o[k] === "number") return String(o[k]);
+  return null;
+};
+const DEFAULT_KEYS = ["id"];
+/** Null when a proposal keeps every line the record has now and the record is in the state its allowance needs; else
+ *  why not. A list that is sent must be a list, and the record read before must have that list to compare with. */
+export function keepLinesRefusal(e: Pick<CatalogEntry, "keepLines" | "deleteOnlyWhen">, body: unknown, before: unknown): string | null {
+  if (!e.keepLines?.length && !e.deleteOnlyWhen) return null;
+  if (before === null || before === undefined) return "it rewrites the record's own lines, and the record could not be read to check that none is dropped (a dropped line is a delete)";
+  if (e.deleteOnlyWhen) {
+    const v = dotted(before, e.deleteOnlyWhen.field);
+    if (v === undefined || e.deleteOnlyWhen.not.includes(v as string | number | boolean | null)) return e.deleteOnlyWhen.why;
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  const b = body as Record<string, unknown>;
+  for (const kl of e.keepLines ?? []) {
+    if (!(kl.body in b)) continue;
+    const now = b[kl.body];
+    const was = pick(before, kl.before);
+    if (!Array.isArray(now) || !Array.isArray(was)) return `${kl.body} replaces the record's lines, and the lines it has now could not be read to check that none is dropped (a dropped line is a delete)`;
+    if (now.length < was.length) return `${kl.body} has ${now.length} line(s) and the record has ${was.length} now: the AI connector never deletes anything, so it never drops a line. Send every line`;
+    if (kl.match === "keys") {
+      const sent = new Set(now.map((x) => lineKey(x, kl.keys ?? DEFAULT_KEYS)).filter((k): k is string => k !== null));
+      for (const w of was) {
+        const k = lineKey(w, kl.beforeKeys ?? kl.keys ?? DEFAULT_KEYS);
+        if (k === null) return `a line of ${kl.body} has nothing to check that it is kept by (a dropped line is a delete)`;
+        if (!sent.has(k)) return `${kl.body} leaves out a line the record has now (${k}): the AI connector never deletes anything, so it never drops a line. Send every line`;
+      }
+    }
+  }
+  return null;
 }
 const allowCovers = (a: DeleteAllow | undefined, h: { tables: string[]; soft: boolean }): boolean =>
   !!a && a.reason.trim().length >= 20 && (["own lines", "internal recompute"] as string[]).includes(a.why) && h.tables.every((t) => a.tables.includes(t)) && (!h.soft || !!a.soft);

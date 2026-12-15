@@ -178,3 +178,34 @@ describe("scheduleOntoTrip — the sweep runs on the SO/DO path", () => {
     expect(body).toContain("state: 'FAILED'");
   });
 });
+
+/* NOTHING IS EVER DELETED THROUGH THE AI CONNECTOR (owner rule, 15 Dec 2026), and a
+ * re-schedule is one of its actions: a stop on a trip that has gone out or is done
+ * is the record of a delivery. Only a stop on a PLANNED trip is moved off. */
+import { splitOtherTripStops } from "../src/scm/routes/delivery-planning";
+
+describe("splitOtherTripStops — which stops on other trips a re-schedule may move", () => {
+  test("stops on PLANNED trips are movable, by id", () => {
+    expect(splitOtherTripStops([{ id: "s1", trip_id: "t1" }, { id: "s2", trip_id: "t2" }], [{ id: "t1", status: "PLANNED" }, { id: "t2", status: "planned" }]))
+      .toEqual({ state: "MOVABLE", stopIds: ["s1", "s2"] });
+  });
+  test("a stop on a trip that is out or done refuses the whole re-schedule", () => {
+    for (const status of ["IN_PROGRESS", "COMPLETED"]) {
+      const r = splitOtherTripStops([{ id: "s1", trip_id: "t1" }, { id: "s2", trip_id: "t2" }], [{ id: "t1", status: "PLANNED" }, { id: "t2", status }]);
+      expect(r.state, status).toBe("LOCKED");
+      if (r.state === "LOCKED") expect(r.tripIds).toEqual(["t2"]);
+    }
+  });
+  test("a trip that cannot be read counts as gone out (refused, never deleted)", () => {
+    expect(splitOtherTripStops([{ id: "s1", trip_id: "t9" }], []).state).toBe("LOCKED");
+    expect(splitOtherTripStops([{ id: "s1", tripId: "t1" }], [{ id: "t1", status: null }]).state).toBe("LOCKED");
+  });
+  test("a CANCELLED trip's stop is left as it is", () => {
+    expect(splitOtherTripStops([{ id: "s1", trip_id: "t1" }], [{ id: "t1", status: "CANCELLED" }])).toEqual({ state: "MOVABLE", stopIds: [] });
+  });
+  test("both schedule paths delete only the movable stops, by id", () => {
+    expect(routeSource).toContain(".in('id', movableStopIds)");
+    expect(routeSource).toContain(".in('id', others.stopIds)");
+    expect(routeSource.match(/otherTripStops\(sb, /g)?.length).toBe(2);
+  });
+});

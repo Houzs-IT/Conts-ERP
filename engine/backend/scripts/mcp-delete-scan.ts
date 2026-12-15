@@ -68,8 +68,11 @@ const DEL_DYN = /\bDELETE\s+FROM\s+["`]?\$\{/i;
 const SB_DEL = /\.delete\(\s*\)/g;
 const SB_FROM = /(?:\.from|\bscopedFrom|\bfromScoped)\(\s*['"`]([\w.]+)['"`]/g;
 /** A stored file deleted (the R2 buckets; a KV cache entry is not a record). */
-const STORE_DEL = /(?:\b(?:POD_BUCKET|SO_ITEM_PHOTOS|PUBLIC_ASSETS|SLIPS)!?|\bbucket)\.delete\(/;
-const SOFT_SQL = /\bSET\b[^;`'"]{0,300}?\b(deleted_?at|is_?deleted|archived_?at|is_?archived|archived|trashed(?:_?at)?|hidden_?at|is_?hidden)\s*=(?!\s*(?:NULL|null|false|FALSE|0|EXCLUDED\.)\b)/i;
+/** A stored file or key removed from R2 or KV: a named bucket, env.X.delete(...), c.env.X?.delete(...), bucket/kv.delete(...). */
+const STORE_DEL = /(?:\b(?:POD_BUCKET|SO_ITEM_PHOTOS|PUBLIC_ASSETS|SLIPS)!?|\benv\.[A-Z][A-Z0-9_]*!?\??|\b\w*(?:bucket|Bucket|BUCKET|kv|KV|r2|R2)\w*!?\??)\.delete\(/;
+/** A status set to a removing word, in SQL (status = 'archived') or an object ({ status: "deleted" }). */
+const SOFT_STATUS = /\b(?:status|state)["'`]?\s*[=:]\s*['"`](archived|deleted|trashed|hidden|removed|purged)['"`]/i;
+const SOFT_SQL = /\bSET\b[^;`]{0,300}?\b(deleted_?at|is_?deleted|archived_?at|is_?archived|archived|trashed(?:_?at)?|hidden_?at|is_?hidden)\s*=(?!\s*(?:NULL|null|false|FALSE|0|EXCLUDED\.)\b)/i;
 const SOFT_OBJ = /\.update\(\s*\{[^}]{0,500}?\b(deleted_?at|is_?deleted|archived_?at|is_?archived|archived|trashed(?:_?at)?|hidden_?at|is_?hidden|deletedAt|isDeleted|archivedAt|isArchived|trashedAt|hiddenAt|isHidden)\s*:(?!\s*(?:null|false|0|undefined)\b)/;
 
 /** Where the text (and what it calls) deletes rows: one hit per place ("" = the handler itself, else "file#function"),
@@ -94,7 +97,7 @@ export function deletesIn(text: string, file: string | null): DeleteScan {
       else if (depth === 0) add("(unknown table)");
     }
     if (STORE_DEL.test(t)) add("(stored file)");
-    if (SOFT_SQL.test(t) || SOFT_OBJ.test(t)) soft = true;
+    if (SOFT_SQL.test(t) || SOFT_OBJ.test(t) || SOFT_STATUS.test(t)) soft = true;
     if (tables.size || soft) hits.set(where, { tables, soft });
     if (depth >= 3) return;
     // Calls: name( and, in compiled text, (0, import_x.name)( .

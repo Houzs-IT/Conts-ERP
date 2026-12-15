@@ -187,6 +187,9 @@ export function buildCatalog(routes: readonly RouteRow[], gate: unknown, deletes
       tier = "excluded";
       reason = ROWS_DELETE_REASON;
     }
+    // A route allowance's line checks travel with the entry; they need the record read before, and make it high.
+    const routeAllow = verdict?.allowed ? DELETE_ROUTE_ALLOW[`${w.method} ${w.path}`] : undefined;
+    const keep = routeAllow?.keepLines?.length || routeAllow?.onlyWhen ? routeAllow : undefined;
     let id = entryId(w.method, w.path);
     for (let n = 2; ids.has(id); n++) id = `${entryId(w.method, w.path)}_${n}`;
     ids.add(id);
@@ -204,7 +207,16 @@ export function buildCatalog(routes: readonly RouteRow[], gate: unknown, deletes
       read: preAuth ? null : (CONTS_READ_OVERRIDES[`${w.method} ${w.path}`] ?? readRouteFor(w.path, gets)),
       ...(reason ? { reason } : tier === "excluded" ? { reason: "excluded" } : {}),
       ...(scan ? { deletesRows: { tables: scan.tables, soft: scan.soft, ...(verdict?.allowed ? { allowed: verdict.why } : {}) } } : {}),
+      ...(keep?.keepLines?.length ? { keepLines: keep.keepLines } : {}),
+      ...(keep?.onlyWhen ? { deleteOnlyWhen: keep.onlyWhen } : {}),
     });
+    const made = out[out.length - 1];
+    if (keep && made.tier !== "excluded") {
+      if (!made.read) {
+        made.tier = "excluded";
+        made.reason = `${ROWS_DELETE_REASON}; its lines cannot be checked without a read route`;
+      } else if (made.tier === "normal") made.tier = "high";
+    }
   }
   return out.sort((a, b) => (a.path === b.path ? a.method.localeCompare(b.method) : a.path < b.path ? -1 : 1));
 }

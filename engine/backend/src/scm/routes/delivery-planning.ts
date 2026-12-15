@@ -2479,6 +2479,55 @@ export function staleStopSweepFor(doId: string | null, soId: string | null): Sta
   };
 }
 
+/* A STOP ON A TRIP THAT HAS LEFT IS A RECORD, NOT A STALE COPY (owner rule, 15 Dec
+   2026: nothing is ever deleted through the AI connector, and a re-schedule is
+   one of its actions). Only a stop on a trip still PLANNED is moved off it. A
+   stop on a trip that is out (IN_PROGRESS) or done (COMPLETED), or whose trip
+   cannot be read, is the record of a delivery: the re-schedule is refused
+   instead, and nothing is deleted. A CANCELLED trip's stop is left as it is (it
+   counts in no capacity). Pure, so it is tested without a database. */
+export type OtherTripStops =
+  | { state: 'MOVABLE'; stopIds: string[] }
+  | { state: 'LOCKED'; tripIds: string[]; reason: string };
+
+export function splitOtherTripStops(
+  stops: ReadonlyArray<{ id: string; trip_id?: string | null; tripId?: string | null }>,
+  trips: ReadonlyArray<{ id: string; status?: string | null }>,
+): OtherTripStops {
+  const statusOf = new Map(trips.map((t) => [String(t.id), String(t.status ?? '').toUpperCase()]));
+  const movable: string[] = [];
+  const locked = new Set<string>();
+  for (const st of stops) {
+    const tripId = String(st.tripId ?? st.trip_id ?? '');
+    const status = statusOf.get(tripId);
+    if (status === 'PLANNED') movable.push(String(st.id));
+    else if (status === 'CANCELLED') continue;
+    else locked.add(tripId);
+  }
+  if (locked.size) {
+    return {
+      state: 'LOCKED',
+      tripIds: [...locked],
+      reason: 'it is already on a trip that has gone out or is done, and that stop is the record of the delivery: take it off that trip first (nothing was moved)',
+    };
+  }
+  return { state: 'MOVABLE', stopIds: movable };
+}
+
+/** The stops one predicate names on every trip but `keepTripId`, split by splitOtherTripStops. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function otherTripStops(sb: any, column: string, value: string | number, stopType: string, keepTripId: string): Promise<OtherTripStops | { state: 'ERROR'; reason: string }> {
+  const { data: stops, error } = await sb.from('trip_stops').select('id, trip_id')
+    .eq(column, value).eq('stop_type', stopType).neq('trip_id', keepTripId);
+  if (error) return { state: 'ERROR', reason: `the stops on other trips could not be read: ${String((error as { message?: string }).message ?? error).slice(0, 120)}` };
+  const rows = (stops ?? []) as Array<{ id: string; trip_id?: string | null; tripId?: string | null }>;
+  if (!rows.length) return { state: 'MOVABLE', stopIds: [] };
+  const tripIds = [...new Set(rows.map((r) => String(r.tripId ?? r.trip_id ?? '')))];
+  const { data: trips, error: tErr } = await sb.from('trips').select('id, status').in('id', tripIds);
+  if (tErr) return { state: 'ERROR', reason: `the trips the stops are on could not be read: ${String((tErr as { message?: string }).message ?? tErr).slice(0, 120)}` };
+  return splitOtherTripStops(rows, (trips ?? []) as Array<{ id: string; status?: string | null }>);
+}
+
 /* ──────────────────────────────────────────────────────────────────────────
    scheduleOntoTrip — the trip integration. Find-or-create the trip and append a
    DELIVERY trip_stop for this order (revenue from the DO/SO local_total_sen).
@@ -2605,6 +2654,17 @@ async function scheduleOntoTrip(
     }
     const tripIdStr = tripId as string;
 
+    /* Before anything is written: the order's stops on other trips. One on a trip
+       that has gone out or is done refuses the re-schedule (see
+       splitOtherTripStops); only stops on PLANNED trips are moved off below. */
+    const sweep = staleStopSweepFor(doId, soId);
+    let movableStopIds: string[] = [];
+    if (sweep.state === 'SWEEP') {
+      const others = await otherTripStops(sb, sweep.column, sweep.value, sweep.stopType, tripIdStr);
+      if (others.state !== 'MOVABLE') return { state: 'FAILED', reason: `the order was not placed on the trip: ${others.reason}` };
+      movableStopIds = others.stopIds;
+    }
+
     /* Append the DELIVERY stop — idempotent: reuse an existing stop for the same
        (trip, do_id|so_id) instead of duplicating on re-schedule. */
     const stopFilter = sb.from('trip_stops').select('id').eq('trip_id', tripIdStr);
@@ -2697,10 +2757,10 @@ async function scheduleOntoTrip(
        document across two lorries is precisely the shape that double-counts, and
        the board's schedule is the single dispatcher of record. Same call #947
        made for ASSR legs. */
-    const sweep = staleStopSweepFor(doId, soId);
-    if (sweep.state === 'SWEEP') {
+    if (sweep.state === 'SWEEP' && movableStopIds.length) {
+      // Only the stops on PLANNED trips found above (by id), never one on a trip that has gone out.
       const { error: staleErr } = await sb.from('trip_stops').delete()
-        .eq(sweep.column, sweep.value).eq('stop_type', sweep.stopType).neq('trip_id', tripIdStr);
+        .eq(sweep.column, sweep.value).eq('stop_type', sweep.stopType).neq('trip_id', tripIdStr).in('id', movableStopIds);
       /* REPORTED, never swallowed. The new stop is written, so the operator sees
          a scheduled job — while the old one is still on another lorry's sheet and
          still in its capacity. That is the exact silence this whole function was
@@ -2833,6 +2893,12 @@ async function scheduleAssrOntoTrip(
     }
     const tripIdStr = tripId as string;
 
+    /* Before anything is written: the leg's stops on other trips. One on a trip
+       that has gone out or is done refuses the re-schedule (splitOtherTripStops);
+       only stops on PLANNED trips are moved off below. */
+    const others = await otherTripStops(sb, 'assr_case_id', caseId, stopType, tripIdStr);
+    if (others.state !== 'MOVABLE') return { state: 'FAILED', reason: `the leg was not placed on the trip: ${others.reason}` };
+
     /* Append the stop — idempotent on (trip, case, stop_type). */
     const { data: existing } = await sb.from('trip_stops').select('id')
       .eq('trip_id', tripIdStr).eq('assr_case_id', caseId).eq('stop_type', stopType).limit(1);
@@ -2874,8 +2940,10 @@ async function scheduleAssrOntoTrip(
        honest. Drop the leg's stops on every other trip so the newest assignment
        is the only one. Scoped to assr_case_id + stop_type, so it can never touch
        an SO/DO stop (their assr_case_id is null) or this case's other legs. */
-    const { error: staleErr } = await sb.from('trip_stops').delete()
-      .eq('assr_case_id', caseId).eq('stop_type', stopType).neq('trip_id', tripIdStr);
+    const { error: staleErr } = others.stopIds.length
+      ? await sb.from('trip_stops').delete()
+        .eq('assr_case_id', caseId).eq('stop_type', stopType).neq('trip_id', tripIdStr).in('id', others.stopIds)
+      : { error: null };
     if (staleErr) {
       return {
         state: 'FAILED',

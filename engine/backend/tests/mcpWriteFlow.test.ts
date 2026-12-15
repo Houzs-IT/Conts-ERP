@@ -58,6 +58,7 @@ const CATALOG: CatalogEntry[] = [
   entry({ id: "zz_note_patch" }),
   entry({ id: "zz_delete", method: "DELETE", path: "/api/zz/:id", tier: "high", body: { keys: [], strict: true } }),
   entry({ id: "zz_note_patch_high", tier: "high" }),
+  entry({ id: "zz_lines_put", method: "PUT", tier: "high", body: { keys: ["lines"], strict: true }, keepLines: [{ body: "lines", before: "lines", match: "position" }] }),
   entry({ id: "zz_login", method: "POST", path: "/api/auth/login", tier: "excluded", reason: "sign-in", read: null }),
 ];
 
@@ -387,7 +388,24 @@ describe("tools", () => {
     const mine = await listWriteActions(ad, caller(ALICE), "renovation");
     const none = await listWriteActions(ad, caller(BOB), "renovation");
     // zz_delete is never offered (no delete, ever): the two notes only.
-    expect((mine.value.actions as unknown[]).length).toBe(2);
+    // zz_delete is never offered (no delete, ever): the two notes and the lines edit.
+    expect((mine.value.actions as unknown[]).length).toBe(3);
     expect((none.value.actions as unknown[]).length).toBe(0);
+  });
+});
+
+describe("no delete, ever: a whole-record edit keeps every line", () => {
+  test("a proposal that sends fewer lines than the record has, or whose lines cannot be read, is refused and nothing is stored", async () => {
+    switches.add(HIGH_SWITCH);
+    const ad = { ...adapter(), readAs: async () => ({ ok: true as const, status: 200, value: { record: { id: "ZZTEST1" }, lines: [{ id: 1 }, { id: 2 }] } }) };
+    const fewer = await proposeChange(ad, caller(ALICE), { action_id: "zz_lines_put", target: "ZZTEST1", changes: { lines: [{ id: 1 }] } });
+    expect(fewer.ok).toBe(false);
+    expect(String(fewer.value.refused)).toMatch(/never drops a line/);
+    const same = await proposeChange(ad, caller(ALICE), { action_id: "zz_lines_put", target: "ZZTEST1", changes: { lines: [{ id: 1 }, { id: 2 }, { id: 3 }] } });
+    expect(same.ok).toBe(true);
+    const unread = await proposeChange(adapter(), caller(ALICE), { action_id: "zz_lines_put", target: "ZZTEST1", changes: { lines: [{ id: 1 }] } });
+    expect(unread.ok).toBe(false);
+    expect(String(unread.value.refused)).toMatch(/could not be read/);
+    expect(writes).toBe(0);
   });
 });
