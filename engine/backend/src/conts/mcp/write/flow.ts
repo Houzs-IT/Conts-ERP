@@ -45,6 +45,9 @@ import type { CatalogEntry, WriteAdapter, WriteCaller, WritePerson } from "./typ
 
 export type FlowAnswer = { ok: boolean; status: number; value: Record<string, unknown>; note: string; target: string };
 
+/** The main switch "Allow AI actions" (owner, 14 Dec 2026: one AI Connector page for every system). While it is off
+ *  the AI can only look things up, whatever the module switches say. Default off. */
+export const MAIN_SWITCH = "mcp.write.enabled";
 export const HIGH_SWITCH = "mcp.write.high";
 export const moduleSwitch = (module: string): string => `mcp.write.${module}`;
 
@@ -62,14 +65,17 @@ export function entryById(ad: { catalog: readonly CatalogEntry[] }, id: string):
   return ad.catalog.find((e) => e.id === id) ?? null;
 }
 
-/** The switches an entry needs: its module's, and for the high tier also the high switch. */
+/** The switches an entry needs: the main one and its module's, and for the high tier also the high switch. */
 export function switchesFor(e: CatalogEntry): string[] {
-  return e.tier === "high" ? [moduleSwitch(e.module), HIGH_SWITCH] : [moduleSwitch(e.module)];
+  return e.tier === "high" ? [MAIN_SWITCH, moduleSwitch(e.module), HIGH_SWITCH] : [MAIN_SWITCH, moduleSwitch(e.module)];
 }
 
 /** Why the switches stop this entry, naming the switch an admin must turn on; null when they allow it. */
 export function switchRefusal(ad: Pick<WriteAdapter, "modules" | "systemName">, e: CatalogEntry, on: ReadonlySet<string>): string | null {
   const label = ad.modules[e.module] ?? e.module;
+  if (!on.has(MAIN_SWITCH)) {
+    return `AI actions are switched off, so the AI can only look things up. An admin can turn on "Allow AI actions" in ${ad.systemName} Settings > AI Connector (setting ${MAIN_SWITCH}).`;
+  }
   if (!on.has(moduleSwitch(e.module))) {
     return `AI changes to ${label} are switched off. An admin can turn on "${label}" under AI write actions in ${ad.systemName} Settings > AI Connector (setting ${moduleSwitch(e.module)}).`;
   }
@@ -87,7 +93,7 @@ function kindOf(e: CatalogEntry): ChangeKind {
 
 /** list_write_actions: the person's catalog, by module, or the counts and the wrappers when no module is given. */
 export async function listWriteActions<P extends WritePerson>(ad: WriteAdapter<P>, caller: WriteCaller<P>, moduleArg: unknown): Promise<FlowAnswer> {
-  const keys = [HIGH_SWITCH, ...Object.keys(ad.modules).map(moduleSwitch)];
+  const keys = [MAIN_SWITCH, HIGH_SWITCH, ...Object.keys(ad.modules).map(moduleSwitch)];
   const on = await ad.switchesOn(keys);
   const module = typeof moduleArg === "string" ? moduleArg.trim() : "";
   const offeredList = ad.catalog.filter(offered);
@@ -101,6 +107,7 @@ export async function listWriteActions<P extends WritePerson>(ad: WriteAdapter<P
       youMay: offeredList.filter((e) => e.module === m.module && ad.personMay(caller.person, e.gates)).length,
     }));
     return answer(true, 200, {
+      actionsAllowed: on.has(MAIN_SWITCH),
       highRiskSwitchedOn: on.has(HIGH_SWITCH),
       modules: counts,
       quickActions: ad.wrappers.map((w) => ({ tool: w.name, does: w.title, actionId: w.actionId })),
@@ -124,6 +131,7 @@ export async function listWriteActions<P extends WritePerson>(ad: WriteAdapter<P
   return answer(true, 200, {
     module,
     label: ad.modules[module],
+    actionsAllowed: on.has(MAIN_SWITCH),
     switchedOn: on.has(moduleSwitch(module)),
     highRiskSwitchedOn: on.has(HIGH_SWITCH),
     actions: actions.slice(0, 200),

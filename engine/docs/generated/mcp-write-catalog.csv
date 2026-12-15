@@ -1168,6 +1168,7 @@ scm_warehouse_stock_in_post,POST,/api/scm/warehouse/stock-in,inventory,high,Crea
 scm_warehouse_stock_out_post,POST,/api/scm/warehouse/stock-out,inventory,high,Create warehouse stock out,supply chain access + supply chain area scm.warehouse.inventory at edit,itemId reason,,"stock in, stock out and transfers between racks"
 scm_warehouse_transfer_post,POST,/api/scm/warehouse/transfer,inventory,high,Create warehouse transfer,supply chain access + supply chain area scm.warehouse.inventory at edit,fromItemId qty reason toRackId,,"stock in, stock out and transfers between racks"
 settings_ai_connector_patch,PATCH,/api/settings/ai-connector,system,excluded,Update setting ai connector,settings.manage,,,the AI connector's own switches: only an admin on the Settings screen
+settings_ai_connector_all_post,POST,/api/settings/ai-connector/all,system,excluded,Create setting ai connector all,settings.manage,enabled expected,,the AI connector's own switches: only an admin on the Settings screen
 settings_email_patch,PATCH,/api/settings/email,system,high,Update setting email,settings.manage,,,"system-wide settings (email channels, branding)"
 settings_email_test_post,POST,/api/settings/email/test,system,excluded,Create setting email test,settings.manage,to,,"internal maintenance, sync or dev endpoint"
 stockitems_refresh_post,POST,/api/stockitems/refresh,inventory,high,Create stockitem refresh,"any of service_cases.manage, settings.manage",item_codes,,"not on the reviewed low-risk list, so treated as high"
