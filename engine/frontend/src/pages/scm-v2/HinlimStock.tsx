@@ -86,7 +86,6 @@ const sumQty = (rows: HinlimStockRow[], pickQty: (row: HinlimStockRow) => number
   rows.reduce((total, row) => total + (pickQty(row) ?? 0), 0);
 
 const HINLIM_COLUMN_SPECS: Column<HinlimStockRow>[] = [
-  { key: 'id', label: 'Id', width: '7%', render: (row) => row.hinlimId, getValue: (row) => row.hinlimId },
   {
     key: 'name', label: 'Name', width: '20%',
     render: (row) => (
