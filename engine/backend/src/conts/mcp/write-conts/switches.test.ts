@@ -180,6 +180,15 @@ describe("Turn all on / off", () => {
     expect(fake.audits).toHaveLength(1);
   });
 
+  test("single switch: a body turning some on and others off is refused and changes nothing", async () => {
+    const fake = fakeDb({ on: [moduleSwitch("hr")] });
+    const app = appAs(ADMIN, fake);
+    const res = await app.request("", { method: "PATCH", headers: { "content-type": "application/json", ...SAME_ORIGIN }, body: JSON.stringify({ [HIGH_SWITCH]: true, [moduleSwitch("hr")]: false }) });
+    expect(res.status).toBe(400);
+    expect(fake.onKeys()).toEqual([moduleSwitch("hr")]);
+    expect(fake.audits).toHaveLength(0);
+  });
+
   test("permission: only settings.manage, the single switch's own permission", async () => {
     const fake = fakeDb();
     expect((await post(appAs(STAFF, fake), { enabled: true, expected: SWITCH_KEYS })).status).toBe(403);

@@ -93,15 +93,16 @@ export function actionsState(on: ReadonlySet<string>) {
 
 /** Missing rows read as off, so seeding them off changes nothing; it gives the next statement a row to lock, so two
  *  admins at once cannot both see "off" and both write an off-to-on row. */
-export const SEED_SWITCHES_SQL = `INSERT INTO app_settings (key, value) SELECT jsonb_array_elements_text(?::text::jsonb), '{"value":false}' ON CONFLICT (key) DO NOTHING`;
+export const SEED_SWITCHES_SQL = `INSERT INTO app_settings (key, value) SELECT k, '{"value":false}' FROM jsonb_array_elements_text(?::text::jsonb) AS k ORDER BY k ON CONFLICT (key) DO NOTHING`;
 
 /** Whether a stored value is on, as services/email.ts setSetting stores it ({"value": true}) or a bare true / 1. */
 const ON_SQL = `(COALESCE(locked.value, '') ~ '^\\s*(true|1|"true"|"1")\\s*$' OR COALESCE(locked.value, '') ~ '"value"\\s*:\\s*(true|1|"true"|"1")\\s*[,}]')`;
 
-/** ONE statement: the switches and their audit rows commit together or not at all. Rows are locked first; only the
+/** ONE statement: the switches and their audit rows commit together or not at all. Rows are locked first, in key order
+ *  (so two Turn-alls at once queue behind each other instead of deadlocking); only the
  *  switches that differ are written, and only if they are exactly the ones the admin was shown (expected), else none. */
 export const SET_SWITCHES_SQL = `WITH wanted AS (SELECT DISTINCT jsonb_array_elements_text(?::text::jsonb) AS key),
-    locked AS (SELECT key, value FROM app_settings WHERE key IN (SELECT key FROM wanted) FOR UPDATE),
+    locked AS MATERIALIZED (SELECT key, value FROM app_settings WHERE key IN (SELECT key FROM wanted) ORDER BY key FOR UPDATE),
     prior AS (SELECT wanted.key, ${ON_SQL} AS enabled FROM wanted LEFT JOIN locked ON locked.key = wanted.key),
     diff AS (SELECT key, enabled FROM prior WHERE enabled <> ?::boolean),
     expected AS (SELECT jsonb_array_elements_text(?::text::jsonb) AS key),

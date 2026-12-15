@@ -84,11 +84,12 @@ app.get("/", requirePermission("settings.manage"), async (c) => c.json(await ove
 app.patch("/", requirePermission("settings.manage"), async (c) => {
   const body = await c.req.json<Record<string, unknown>>().catch(() => ({}) as Record<string, unknown>);
   const entries = Object.entries(body).filter(([k, v]) => SWITCH_KEYS.includes(k) && typeof v === "boolean") as [string, boolean][];
-  // One statement per direction: each switch and its audit row commit together; one already in place writes nothing.
-  for (const enabled of [true, false]) {
-    const keys = entries.filter(([, v]) => v === enabled).map(([k]) => k);
-    if (keys.length) await setActionSwitches(dbOf(c.env), { keys, enabled, expected: null, actor: actorOf(c), note: null });
-  }
+  // One statement: the switches and their audit rows commit together; one already in place writes nothing. A body
+  // that turns some switches on and others off is refused, so a PATCH is never half applied.
+  const values = new Set(entries.map(([, v]) => v));
+  if (values.size > 1) return c.json({ error: "mixed_switches", message: "Turn switches on and off in separate requests." }, 400);
+  const keys = entries.map(([k]) => k);
+  if (keys.length) await setActionSwitches(dbOf(c.env), { keys, enabled: entries[0][1], expected: null, actor: actorOf(c), note: null });
   return c.json(await overview(c.env));
 });
 

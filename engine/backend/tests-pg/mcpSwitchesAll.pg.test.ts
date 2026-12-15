@@ -10,7 +10,7 @@ import { readSwitches } from "../src/conts/mcp/write-conts/adapter";
 /* The AI action switches (owner, 14 Dec 2026: Turn all on / off), on real Postgres through the engine's D1 adapter:
    the switches and their audit_events rows are ONE statement (a failing audit insert leaves every switch as it was),
    `expected` gates the change (none, or exactly the listed ones), nothing to change writes nothing, N admins at once
-   change each switch once, and migration 0481 sets the main switch on only when a module switch is already on.
+   change each switch once, and migration 0486 sets the main switch on only when a module switch is already on.
    SKIPPED without TEST_DATABASE_URL, which must be a throwaway database: this drops schema public. Synthetic data only. */
 
 const url = process.env.TEST_DATABASE_URL ?? "";
@@ -102,17 +102,45 @@ describePg("AI action switches on real Postgres", () => {
     ]);
   });
 
-  test("migration 0481: main switch on only when a module switch is already on; re-runs change nothing", async () => {
-    await sql.begin((tx) => tx.unsafe(migration("0481_dream_crafter_ai_main_switch.sql")));
-    expect(await onKeys()).toEqual([]);
+  test(`${N} admins turn all on at once, each with the full expected list: one wins, the rest get no change, none fail`, async () => {
+    // Rounds alternate a missing row and an off row per switch; locks are taken in key order, so there is no deadlock.
+    for (let round = 0; round < 10; round++) {
+      await sql`truncate app_settings, audit_events`;
+      if (round % 2) for (const k of SWITCH_KEYS) await sql`insert into app_settings (key, value) values (${k}, '{"value":false}')`;
+      const results = await Promise.all(Array.from({ length: N }, () => set(SWITCH_KEYS, true, SWITCH_KEYS)));
+      expect(results.filter((r) => r.matches).length).toBe(1);
+      expect(await auditKeys()).toEqual(sorted(SWITCH_KEYS));
+      expect(await onKeys()).toEqual(sorted(SWITCH_KEYS));
+    }
+  });
+
+  const migrate = () => sql.begin((tx) => tx.unsafe(migration("0486_dream_crafter_ai_main_switch.sql")));
+
+  test("migration 0486: main switch on only when a module switch is already on; re-runs change nothing", async () => {
     await sql`insert into app_settings (key, value) values (${moduleSwitch("renovation")}, '{"value":true}')`;
-    await sql.begin((tx) => tx.unsafe(migration("0481_dream_crafter_ai_main_switch.sql")));
-    await sql.begin((tx) => tx.unsafe(migration("0481_dream_crafter_ai_main_switch.sql")));
+    await migrate();
+    await migrate();
     expect(await onKeys()).toEqual(sorted([MAIN_SWITCH, moduleSwitch("renovation")]));
     expect(await auditKeys()).toEqual([MAIN_SWITCH]);
     // An admin's later "off" is kept on a re-run.
     await set([MAIN_SWITCH], false, null, null);
-    await sql.begin((tx) => tx.unsafe(migration("0481_dream_crafter_ai_main_switch.sql")));
+    await migrate();
     expect(await onKeys()).toEqual([moduleSwitch("renovation")]);
+  });
+
+  test("migration 0486: every switch off on the first run writes main off, so a module turned on later never turns it on", async () => {
+    await migrate();
+    expect(await onKeys()).toEqual([]);
+    expect((await sql`select value from app_settings where key = ${MAIN_SWITCH}`).map((r) => r.value)).toEqual(['{"value":false}']);
+    expect(await auditKeys()).toEqual([]);
+    await set([moduleSwitch("renovation")], true, null, null);
+    await migrate();
+    expect(await onKeys()).toEqual([moduleSwitch("renovation")]);
+    expect(await auditKeys()).toEqual([moduleSwitch("renovation")]);
+  });
+
+  test("migration 0486: the Change history index exists", async () => {
+    await migrate();
+    expect((await sql`select indexdef from pg_indexes where indexname = 'audit_events_ai_switch_idx'`).length).toBe(1);
   });
 });
