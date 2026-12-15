@@ -1010,14 +1010,14 @@ function DataTableInner<T, L>({
   // for the inline width style and for computing sticky-left offsets.
   const resolveWidth = useCallback(
     (col: Column<T>): number => {
-      const user = widths[col.key];
+      const user = lockedLayout ? undefined : widths[col.key];
       if (typeof user === "number" && user > 0) return user;
       const seen = measuredWidths?.[col.key];
       if (typeof seen === "number" && seen > 0) return seen;
       const parsed = parsePxWidth(col.width);
       return parsed ?? DEFAULT_COL_WIDTH;
     },
-    [widths, measuredWidths]
+    [widths, measuredWidths, lockedLayout]
   );
 
   /* Total table width for the fixed-width layout (opt-in `fixedColumnWidths`):

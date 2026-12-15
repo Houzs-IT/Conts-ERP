@@ -87,9 +87,9 @@ const sumQty = (rows: HinlimStockRow[], pickQty: (row: HinlimStockRow) => number
 
 const HINLIM_COLUMN_SPECS: Column<HinlimStockRow>[] = [
   {
-    key: 'name', label: 'Name', width: '20%',
+    key: 'name', label: 'Name', width: '300px',
     render: (row) => (
-      <div className="flex flex-col leading-tight">
+      <div className="flex flex-col whitespace-normal leading-tight">
         <span className="font-semibold">{row.name}</span>
         {row.material && <span className="text-[11px] text-ink-muted">{row.material}</span>}
       </div>
@@ -97,28 +97,28 @@ const HINLIM_COLUMN_SPECS: Column<HinlimStockRow>[] = [
     getValue: (row) => row.name,
     searchValue: (row) => [row.name, row.description, row.material].filter(Boolean).join(' '),
   },
-  { key: 'style', label: 'Style / Group / Sub', width: '14%', render: (row) => styleGroupLabel(row) || '-', getValue: styleGroupLabel },
-  { key: 'category', label: 'Category', width: '11%', render: (row) => row.category ?? '-', getValue: (row) => row.category ?? '' },
-  { key: 'colour', label: 'Colour', width: '10%', render: (row) => row.colour ?? '-', getValue: (row) => row.colour ?? '' },
-  { key: 'size', label: 'Size (mm)', width: '12%', render: (row) => row.size ?? '-', getValue: (row) => row.size ?? '' },
+  { key: 'style', label: 'Style / Group / Sub', width: '230px', render: (row) => styleGroupLabel(row) || '-', getValue: styleGroupLabel },
+  { key: 'category', label: 'Category', width: '130px', render: (row) => row.category ?? '-', getValue: (row) => row.category ?? '' },
+  { key: 'colour', label: 'Colour', width: '185px', render: (row) => row.colour ?? '-', getValue: (row) => row.colour ?? '' },
+  { key: 'size', label: 'Size (mm)', width: '200px', render: (row) => row.size ?? '-', getValue: (row) => row.size ?? '' },
   {
-    key: 'qty', label: 'Qty', width: '5%', align: 'right', filterType: 'number',
+    key: 'qty', label: 'Qty', width: '60px', align: 'right', filterType: 'number',
     render: (row) => (
       <span className={row.qty === 0 ? 'rounded-full bg-err-soft px-2 py-0.5 font-semibold text-err' : undefined}>{fmtQty(row.qty)}</span>
     ),
     getValue: (row) => row.qty, numberValue: (row) => row.qty, exportFormat: 'number',
   },
   {
-    key: 'poQty', label: 'PO qty', width: '6%', align: 'right', filterType: 'number',
+    key: 'poQty', label: 'PO qty', width: '72px', align: 'right', filterType: 'number',
     render: (row) => fmtQty(row.poQty), getValue: (row) => row.poQty, numberValue: (row) => row.poQty, exportFormat: 'number',
   },
-  { key: 'poEta', label: 'ETA', width: '6%', render: (row) => row.poEta ?? 'None', getValue: (row) => row.poEta ?? '' },
+  { key: 'poEta', label: 'ETA', width: '96px', render: (row) => row.poEta ?? 'None', getValue: (row) => row.poEta ?? '' },
   {
-    key: 'rrp', label: 'RRP', width: '7%', align: 'right',
+    key: 'rrp', label: 'RRP', width: '104px', align: 'right',
     render: (row) => (row.rrpRm == null ? '-' : fmtSen(Math.round(row.rrpRm * 100))), getValue: (row) => row.rrpRm, exportFormat: 'number',
   },
   {
-    key: 'modified', label: 'Modified', width: '7%', filterType: 'date',
+    key: 'modified', label: 'Modified', width: '100px', filterType: 'date',
     render: (row) => row.lastModified ?? '-', getValue: (row) => row.lastModified ?? '', dateValue: (row) => row.lastModified,
   },
 ];
