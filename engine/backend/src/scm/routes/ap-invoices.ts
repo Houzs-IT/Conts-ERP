@@ -198,6 +198,25 @@ async function withTags(sb: ApSupabase, companyId: number, rows: Row[]): Promise
     if (error) return { error: error.message };
     lines.push(...(data as typeof lines));
   }
+  const names = await tagNames(sb, companyId, lines);
+  if ('error' in names) return names;
+  const { project, unit } = names;
+  const byId = new Map(api.map((r) => [String(r.id), r]));
+  for (const l of lines) {
+    const r = byId.get(String(l.invoice_id));
+    if (!r) continue;
+    const pn = l.project_id != null ? project.get(Number(l.project_id)) : undefined;
+    if (pn && !(r.projects as string[]).includes(pn)) (r.projects as string[]).push(pn);
+    const un = l.unit_id ? unit.get(String(l.unit_id)) ?? 'Unit' : undefined;
+    if (un && !(r.units as string[]).includes(un)) (r.units as string[]).push(un);
+  }
+  return { ok: true };
+}
+
+/** The names of the projects and units some AP invoice lines point at: a project by name, a unit as building and
+    unit, as the ledger names them. Shared by the list's Project / unit column and the bill's own page. */
+async function tagNames(sb: ApSupabase, companyId: number, lines: Array<{ project_id: number | null; unit_id: string | null }>):
+  Promise<{ project: Map<number, string>; unit: Map<string, string> } | { error: string }> {
   const projectIds = [...new Set(lines.map((l) => l.project_id).filter((p): p is number => p != null).map(Number))];
   const unitIds = [...new Set(lines.map((l) => l.unit_id).filter((u): u is string => !!u).map(String))];
   const project = new Map<number, string>();
@@ -214,16 +233,7 @@ async function withTags(sb: ApSupabase, companyId: number, rows: Row[]): Promise
       unit.set(String(u.id), `${u.building ?? ''} ${u.unit_code || u.unit_number || ''}`.trim() || String(u.id));
     }
   }
-  const byId = new Map(api.map((r) => [String(r.id), r]));
-  for (const l of lines) {
-    const r = byId.get(String(l.invoice_id));
-    if (!r) continue;
-    const pn = l.project_id != null ? project.get(Number(l.project_id)) : undefined;
-    if (pn && !(r.projects as string[]).includes(pn)) (r.projects as string[]).push(pn);
-    const un = l.unit_id ? unit.get(String(l.unit_id)) ?? 'Unit' : undefined;
-    if (un && !(r.units as string[]).includes(un)) (r.units as string[]).push(un);
-  }
-  return { ok: true };
+  return { project, unit };
 }
 
 const compareApListRows = (a: Row, b: Row): number =>
@@ -353,7 +363,21 @@ export const apInvoiceDetailHandler = async (c: any): Promise<Response> => {
   const { data: reqs } = await sb.from('payment_requests').select('id, request_no, type, status, amount_sen, parent_request_id')
     .eq('company_id', found.inv.company_id).eq('ap_invoice_id', found.inv.id);
   const requests = ((reqs ?? []) as Row[]).map((r) => ({ id: r.id, requestNo: r.request_no, type: r.type, status: r.status, amountSen: Number(r.amount_sen), balance: !!r.parent_request_id }));
-  return c.json({ invoice: found.inv, lines: lines.data ?? [], supplier: sup.data ?? null, requests });
+  /* What the bill is for (finance, 15 Dec 2026): each line's project and unit by name, and the bill's own list of
+     them for its header, as the list's Project / unit column shows them. */
+  const lineRows = (lines.data ?? []) as Row[];
+  const names = await tagNames(sb, Number(found.inv.company_id), lineRows as Array<{ project_id: number | null; unit_id: string | null }>);
+  if ('error' in names) return c.json({ error: 'load_failed', reason: names.error }, 500);
+  const projects: string[] = [];
+  const units: string[] = [];
+  const named = lineRows.map((l) => {
+    const projectName = l.project_id != null ? names.project.get(Number(l.project_id)) ?? null : null;
+    const unitLabel = l.unit_id ? names.unit.get(String(l.unit_id)) ?? 'Unit' : null;
+    if (projectName && !projects.includes(projectName)) projects.push(projectName);
+    if (unitLabel && !units.includes(unitLabel)) units.push(unitLabel);
+    return { ...l, project_name: projectName, unit_label: unitLabel };
+  });
+  return c.json({ invoice: found.inv, lines: named, supplier: sup.data ?? null, requests, projects, units });
 };
 
 /* ── POST / — raise a DRAFT ──────────────────────────────────────────────── */

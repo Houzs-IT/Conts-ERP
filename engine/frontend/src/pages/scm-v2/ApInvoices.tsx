@@ -584,6 +584,8 @@ export const ApInvoices = () => {
               : (detail.invoice.supplier_invoice_ref ?? '—')} />
             <Meta label="Invoice date" value={fmtDateOrDash(detail.invoice.invoice_date)} />
             <Meta label="Due date" value={fmtDateOrDash(detail.invoice.due_date)} />
+            {/* What the bill is for (finance, 15 Dec 2026), from its lines, as the list's Project / unit column. */}
+            <Meta label="Project / unit" value={[...(detail.projects ?? []), ...(detail.units ?? [])].join(', ') || '—'} />
             <Meta label="Description" value={detail.invoice.notes ?? '—'} />
             {(detail.requests ?? []).length > 0 && (
               <Meta label="Payment requests" value={(detail.requests ?? []).map((q) => (
@@ -600,7 +602,7 @@ export const ApInvoices = () => {
                 <th style={{ ...th, width: 36 }}>#</th>
                 <th style={th}>Account</th>
                 <th style={th}>Description</th>
-                <th style={th}>Unit</th>
+                <th style={th}>Project / unit</th>
                 <th style={{ ...th, textAlign: 'right' }}>Amount</th>
                 <th style={th} aria-label="Files" />
               </tr>
@@ -611,7 +613,11 @@ export const ApInvoices = () => {
                   <td style={{ ...td, ...mono, color: 'var(--fg-muted)' }}>{l.line_no}</td>
                   <td style={td}><span style={mono}>{l.debit_account_code}</span>{accountName(l.debit_account_code) ? <span style={soft}> · {accountName(l.debit_account_code)}</span> : null}</td>
                   <td style={td}>{l.description ?? '—'}</td>
-                  <td style={td}>{l.unit_id ? <UnitName id={l.unit_id} /> : '—'}</td>
+                  <td style={td}>
+                    {l.project_name && <span style={{ display: 'block' }}>{l.project_name}</span>}
+                    {l.unit_id ? <span style={{ display: 'block' }}>{l.unit_label ?? <UnitName id={l.unit_id} />}</span> : null}
+                    {!l.project_name && !l.unit_id && '—'}
+                  </td>
                   <td style={{ ...td, ...right }}>{fmtSen(l.amount_sen)}</td>
                   <td style={{ ...td, ...right }}><LineFilesButton docType="ap_invoice" docId={detail.invoice.id} lineId={l.id} canEdit={canCreate && detail.invoice.status !== 'CANCELLED'} /></td>
                 </tr>

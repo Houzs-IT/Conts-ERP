@@ -50,6 +50,8 @@ export type ApInvoiceLine = {
   id: string; line_no: number; description: string | null; debit_account_code: string; amount_sen: number;
   /** Conts: the unit, and the payment request line it came from (kept through every edit). */
   unit_id?: string | null; source_request_line_id?: string | null;
+  /** Conts (finance, 15 Dec 2026): the line's project and unit by name, as the bill's page shows them. */
+  project_id?: number | null; project_name?: string | null; unit_label?: string | null;
 };
 /** Conts: the payment requests paid through a bill — the one it was made from, a deposit's balance. */
 export type ApInvoiceRequest = { id: string; requestNo: string; type: 'PAYMENT' | 'DEPOSIT'; status: string; amountSen: number; balance: boolean };
@@ -115,7 +117,7 @@ export const useDuplicateSupplierBills = () => useQuery({
 
 export const useApInvoiceDetail = (id: string | null) => useQuery({
   queryKey: ['ap-invoice', id],
-  queryFn: () => authedFetch<{ invoice: ApInvoiceHeader; lines: ApInvoiceLine[]; supplier: { id: string; code: string; name: string } | null; requests?: ApInvoiceRequest[] }>(`/ap-invoices/${id}`),
+  queryFn: () => authedFetch<{ invoice: ApInvoiceHeader; lines: ApInvoiceLine[]; supplier: { id: string; code: string; name: string } | null; requests?: ApInvoiceRequest[]; projects?: string[]; units?: string[] }>(`/ap-invoices/${id}`),
   enabled: !!id,
 });
 
