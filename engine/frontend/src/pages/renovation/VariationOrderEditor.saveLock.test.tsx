@@ -16,6 +16,7 @@ vi.mock('../../lib/renovation/api', async (importOriginal) => {
   return {
     ...real,
     useVo: () => ({ data: vo, isLoading: false, isFetching: false, error: null }),
+    useVoNumberInAddress: () => undefined,
     useContract: () => ({ data: { sections: [], header: { brandId: null, customerName: 'A' }, totals: { revisedContractSen: 0 }, debtorName: 'A' } }),
     useBrands: () => ({ data: { brands: [] } }),
     renoSend: send,

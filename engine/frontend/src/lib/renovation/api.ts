@@ -356,8 +356,21 @@ export function usePoFlags(docNo: string | undefined) {
   return useQuery({ queryKey: qk.poFlags(docNo ?? ''), queryFn: () => renoGet<{ flags: PoFlag[] }>(`/sales-orders/${encodeURIComponent(docNo!)}/po-flags`), enabled: Boolean(docNo) });
 }
 
-export function useVo(id: string | undefined) {
-  return useQuery({ queryKey: qk.vo(id ?? ''), queryFn: () => renoGet<VoView>(`/variation-orders/${id}`), enabled: Boolean(id) });
+const VO_REF: DocRefSpec<VoView> = {
+  detailKey: (recordId) => qk.vo(recordId),
+  refKey: (voNo) => ['vo-ref', voNo],
+  fetchDetail: (ref) => renoGet<VoView>(`/variation-orders/${ref}`),
+  recordIdOf: (vo) => vo.id,
+  docNumberOf: (vo) => vo.voNo,
+  pagePath: (ref) => `/scm/renovation/variation-orders/${ref}`,
+};
+
+export function useVo(ref: string | undefined) {
+  return useDocByRef(VO_REF, ref ?? null);
+}
+
+export function useVoNumberInAddress(ref: string | undefined, vo: VoView | undefined): void {
+  useDocNumberInAddress(VO_REF, ref, vo);
 }
 
 export function useTerms() {

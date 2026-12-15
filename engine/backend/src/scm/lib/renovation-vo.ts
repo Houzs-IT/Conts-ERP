@@ -22,6 +22,7 @@
 
 import { fillSlaDates } from './renovation-sla';
 import { auditSo, refuse, todayKl, type RenoDb } from './renovation-db';
+import { UUID_RE } from './doc-ref';
 import { insertSections, readSections, toMoneyLine, type DocLineOut } from './renovation-doc-lines';
 import { insertSoItems, mirrorRowsFor, readContractHead, recomputeSoHeader, RENO_LIVE_STATUSES } from './renovation-so';
 import type { RenoActor } from './renovation-quotation';
@@ -191,15 +192,16 @@ export function omitAmountSen(target: Pick<DocLineOut, 'kind' | 'qty' | 'measure
   return -(full - rest);
 }
 
-export async function readVo(db: RenoDb, id: string, companyId: number) {
+export async function readVo(db: RenoDb, idOrVoNo: string, companyId: number) {
+  const matchColumn = UUID_RE.test(idOrVoNo) ? 'id' : 'vo_no';
   const [v] = await db.q(
     `select id, vo_no, so_doc_no, seq, status, title, doc_date::text as doc_date, net_sen, version, signed_name, signed_at::text as signed_at,
             approved_at::text as approved_at, approved_by, amendment_id, edits, to_jsonb(reno_variation_orders) -> 'discount_change' as discount_change
-       from scm.reno_variation_orders where id = $1 and company_id = $2`,
-    [id, companyId],
+       from scm.reno_variation_orders where ${matchColumn} = $1 and company_id = $2`,
+    [idOrVoNo, companyId],
   );
   if (!v) throw refuse(404, 'vo_not_found', 'That variation order does not exist.');
-  const sections = await readSections(db, { kind: 'vo', id });
+  const sections = await readSections(db, { kind: 'vo', id: v.id });
   const targets = v.status === 'APPROVED' ? new Map<string, OmitTarget>() : await contractTargets(db, v.so_doc_no);
   let addSen = 0;
   let omitSen = 0;
