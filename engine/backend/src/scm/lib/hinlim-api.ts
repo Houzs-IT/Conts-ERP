@@ -66,7 +66,7 @@ export function toHinlimStockRow(rawProduct: unknown): HinlimStockRow | null {
     material: product.Material ?? null,
     qty: product.Qty ?? null,
     poQty: product.POQty ?? null,
-    poEta: product.POETA ?? null,
+    poEta: product.POETA ? product.POETA.slice(0, 10) : null,
     rrpRm: product.RRPRM ?? null,
     lastModified: product.mod ? product.mod.slice(0, 10) : null,
   };
