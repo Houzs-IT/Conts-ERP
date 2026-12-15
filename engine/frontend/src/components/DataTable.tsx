@@ -2276,6 +2276,12 @@ function DataTableInner<T, L>({
   useLayoutEffect(() => {
     if (!effectiveLoading) loadedRootHeightRef.current = freezeRootRef.current?.offsetHeight ?? 0;
   });
+  const handlePageChange = (nextPage: number): void => {
+    setPage(nextPage);
+    scrollWrapRef.current?.scrollTo({ top: 0 });
+    const tableRoot = freezeRootRef.current;
+    if (tableRoot && tableRoot.getBoundingClientRect().top < 0) tableRoot.scrollIntoView({ block: "start" });
+  };
   const heldRootStyle =
     effectiveLoading && loadedRootHeightRef.current > 0 ? { minHeight: loadedRootHeightRef.current } : undefined;
 
@@ -3128,7 +3134,7 @@ function DataTableInner<T, L>({
               {pageSize && sortedRows && sortedRows.length > Math.min(pageSize, ...(pageSizeOptions ?? [])) && (
                 <tr>
                   <td colSpan={totalColSpan} className="border-t border-border px-3 pb-3">
-                    <Pagination page={pageNo} perPage={pageSize} total={sortedRows.length} onPageChange={setPage} onPerPageChange={onPageSizeChange} perPageOptions={pageSizeOptions} />
+                    <Pagination page={pageNo} perPage={pageSize} total={sortedRows.length} onPageChange={handlePageChange} onPerPageChange={onPageSizeChange} perPageOptions={pageSizeOptions} />
                   </td>
                 </tr>
               )}

@@ -193,30 +193,6 @@ export function HinlimStock() {
           </div>
         }
       />
-      <div className={FILTER_PANEL}>
-        <label className={`${FILTER_LABEL} sm:col-span-2 lg:col-span-1`}>
-          Search
-          <span className="relative">
-            <Search size={15} strokeWidth={1.75} aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted" />
-            <input
-              type="search"
-              className={`${FILTER_INPUT} pl-9`}
-              placeholder="Name, Id or description"
-              value={stockFilters.search}
-              onChange={(event) => setStockFilter('search', event.target.value)}
-            />
-          </span>
-        </label>
-        {CHOICE_FILTERS.map(({ key, label, allLabel }) => (
-          <label key={key} className={FILTER_LABEL}>
-            {label}
-            <select className={FILTER_INPUT} disabled={!hasStock} value={stockFilters[key]} onChange={(event) => setStockFilter(key, event.target.value)}>
-              <option value="">{allLabel}</option>
-              {filterChoices[key].map((choice) => <option key={choice} value={choice}>{choice}</option>)}
-            </select>
-          </label>
-        ))}
-      </div>
       <div className={STAT_GRID}>
         <StatCard compact label="Items" subtitle="Matching the filters" value={String(rowsOnScreen.length)} pending={isLoadingFigures} failed={hasNoFigures} />
         <StatCard compact label="Qty on hand" subtitle="At Hin Lim" value={fmtQty(sumQty(rowsOnScreen, (row) => row.qty))} pending={isLoadingFigures} failed={hasNoFigures} />
@@ -247,6 +223,30 @@ export function HinlimStock() {
           </Button>
         </div>
       )}
+      <div data-freeze-anchor className={FILTER_PANEL}>
+        <label className={`${FILTER_LABEL} sm:col-span-2 lg:col-span-1`}>
+          Search
+          <span className="relative">
+            <Search size={15} strokeWidth={1.75} aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted" />
+            <input
+              type="search"
+              className={`${FILTER_INPUT} pl-9`}
+              placeholder="Name, Id or description"
+              value={stockFilters.search}
+              onChange={(event) => setStockFilter('search', event.target.value)}
+            />
+          </span>
+        </label>
+        {CHOICE_FILTERS.map(({ key, label, allLabel }) => (
+          <label key={key} className={FILTER_LABEL}>
+            {label}
+            <select className={FILTER_INPUT} disabled={!hasStock} value={stockFilters[key]} onChange={(event) => setStockFilter(key, event.target.value)}>
+              <option value="">{allLabel}</option>
+              {filterChoices[key].map((choice) => <option key={choice} value={choice}>{choice}</option>)}
+            </select>
+          </label>
+        ))}
+      </div>
       {hasStock && (
         <div role="group" aria-label="Stock" className="flex flex-wrap gap-2">
           {stockLevelPills.map(({ value, label, count }) => {
