@@ -6,6 +6,7 @@ import { bulkEligible, checkIncomeType, incomeKey, type Applied } from '../../_l
 import { confirmContext, planWith, previewOf } from '../../_lib/airbnbConfirmLoad';
 import { hasIncomeTypes, loadIncomeTypes, type IncomeType } from './income-types';
 import { incomeLockedMonths } from '../../_lib/ownerLocks';
+import { breakdownPayouts, type PayoutTxn } from '../../_lib/airbnbPayouts';
 
 /* Finance > Airbnb reconciliation (chew, 10 Nov 2026; docs/superpowers/plans/2026-11-10-airbnb-reconciliation.md).
    Airbnb's transaction lines for a month, from the uploaded CSVs, matched to the reservations by confirmation code and
@@ -82,6 +83,10 @@ export async function loadMonth(env: Env, month: string, today: string) {
   return { recon: reconcileMonth(month, [...monthRows, ...codeRows].map(txnOf), stays, today, recorded), files, months };
 }
 
+interface PayoutRow {
+  id: string; dedupe_key: string; payout_key: string | null; txn_date: string; type: string; code: string | null; guest: string | null;
+  listing: string | null; details: string | null; currency: string | null; amount: number; paid_out: number;
+}
 interface DecisionRow { id: string; code: string; action: string; note: string | null; applied: string | null; confirmed_at: string; confirmed_by: string | null }
 interface RecordedRow { code: string | null; transaction_ids: string | null; type_id: string | null; sub_type_id: string | null; amount: number }
 /** A recorded income line's key, as incomeKey gives it for the line it came from. */
@@ -104,7 +109,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   // Migration 0259: income types, and company income by type. Until it runs the page only shows, as in step 1.
   const confirmReady = await hasIncomeTypes(env);
 
-  const [{ recon, files, months }, decisions, types, recorded] = await Promise.all([
+  // Migration 0488: each line's payout, for the payouts' breakdown. Until it runs the Bank transfers tab lists them only.
+  const linked = await hasColumn(env, 'airbnb_transactions', 'payout_key');
+  const [{ recon, files, months }, decisions, types, recorded, payoutRows] = await Promise.all([
     loadMonth(env, month, today),
     confirmReady ? all<DecisionRow>(env, `
       SELECT d.id, d.code, d.action, d.note, d.applied, d.confirmed_at, u.full_name AS confirmed_by
@@ -112,6 +119,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     confirmReady ? loadIncomeTypes(env) : Promise.resolve([] as IncomeType[]),
     confirmReady ? all<RecordedRow>(env, `SELECT code, transaction_ids, type_id, sub_type_id, amount FROM airbnb_company_income WHERE month = ?`, month)
       : Promise.resolve([] as RecordedRow[]),
+    linked ? all<PayoutRow>(env, `
+      SELECT id, dedupe_key, payout_key, txn_date, type, code, guest, listing, details, currency, amount, paid_out
+      FROM airbnb_transactions WHERE month = ?`, month) : Promise.resolve([] as PayoutRow[]),
   ]);
 
   const decided = new Map(decisions.map(d => [d.code, d]));
@@ -146,6 +156,11 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     return { ...l, income, decision, preview, previewSet, bulk, lockedMonths };
   });
 
+  const breakdown = breakdownPayouts(payoutRows.map((r): PayoutTxn => ({
+    id: r.id, dedupeKey: r.dedupe_key, payoutKey: r.payout_key, txnDate: r.txn_date, type: r.type, code: r.code, guest: r.guest, listing: r.listing,
+    details: r.details, currency: r.currency, amount: Number(r.amount), paidOut: Number(r.paid_out),
+  })), recon.lines);
+
   return json({
     ready: true, confirmReady, month, today, mayUpload,
     mayConfirm: confirmReady && can(session, 'airbnbRecon', 'edit'), mayManageTypes: confirmReady && can(session, 'airbnbRecon', 'full'),
@@ -154,7 +169,11 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     files: files.map(f => ({ id: f.id, fileName: f.file_name, lines: Number(f.row_count), added: Number(f.added), duplicates: Number(f.duplicates), uploadedAt: f.uploaded_at, uploadedBy: f.uploaded_by })),
     lines, summary: recon.summary, totals: recon.totals,
     recordedIncome: recorded.map(r => ({ code: r.code, key: recordedKey(r), typeId: r.type_id, subTypeId: r.sub_type_id, amount: Number(r.amount) })),
-    payouts: recon.payouts.map(p => ({ id: p.id, date: p.txnDate, arrivingBy: p.arrivingBy ?? null, details: p.details, referenceCode: p.referenceCode ?? null, paidOut: p.paidOut })),
+    payoutsLinked: linked,
+    payouts: recon.payouts.map(p => ({
+      id: p.id, date: p.txnDate, arrivingBy: p.arrivingBy ?? null, details: p.details, referenceCode: p.referenceCode ?? null, paidOut: p.paidOut,
+      breakdown: breakdown.get(p.id) ?? null,
+    })),
     loose: recon.loose.map(t => ({ id: t.id, date: t.txnDate, type: t.type, details: t.details, amount: t.amount })),
   });
 };

@@ -203,6 +203,35 @@ check('… and an inactive type cannot be chosen', r.status === 422 && /inactive
 r = await call('POST', '/api/airbnb-recon/income-types', { id: 'ait-aircover', name: 'AirCover', matchWords: 'AirCover', active: true });
 check('AirCover active again', r.status === 200 && lineOf(await month(), 'HMCHECK0AR2')?.income?.[0]?.proposed?.typeId === 'ait-aircover', r.text);
 
+// What each payout is made of (finance, 15 Dec 2026; migration 0488): the lines under a Payout in the file are its
+// lines, sorted for the books, and a line in another currency is what the payout leaves after its ringgit lines.
+{
+  const PAY = '2026-12';
+  await stay('rc-pay', u2.id, 'HMCHECK0PAY', '2026-12-02', '2026-12-04', 120_000, 0);
+  const payFile = [
+    { ...line('12/05/2026', 'Payout', '', ''), 'Paid out': '1,525.00', 'Reference code': 'PCHECK1' },
+    line('12/05/2026', 'Reservation', 'HMCHECK0PAY', '1,200.00', { start: '12/02/2026', end: '12/04/2026', nights: '2' }),
+    line('12/05/2026', 'Resolution Payout', 'HMCHECK0PAY', '100.00', { details: 'AirCover damage reimbursement for resolution CLSF-9' }),
+    { ...line('12/05/2026', 'Misc Credit', '', '80.00', { details: 'Quarterly rebate payout for host nights stayed incentive' }), Currency: 'USD' },
+  ];
+  r = await call('POST', '/api/airbnb-recon/upload', { month: PAY, files: [{ name: 'airbnb-payout-check.csv', rows: payFile }] });
+  check('a file with a payout uploads', r.status < 300 && r.json?.added === payFile.length, r.text);
+  // As a file uploaded before migration 0488 left them: no line names its payout.
+  await db(`UPDATE airbnb_transactions SET payout_key = NULL WHERE month = $1`, PAY);
+  const payoutOf = async () => (await call('GET', `/api/airbnb-recon?month=${PAY}`)).json?.payouts?.find(p => p.referenceCode === 'PCHECK1');
+  let p = await payoutOf();
+  check('… a payout whose lines do not name it has no breakdown yet', p?.breakdown?.linked === false, JSON.stringify(p?.breakdown));
+  r = await call('POST', '/api/airbnb-recon/upload', { month: PAY, files: [{ name: 'airbnb-payout-check.csv', rows: payFile }] });
+  check('… uploading the file again records no line twice', r.status < 300 && r.json?.added === 0 && r.json?.duplicates === payFile.length, r.text);
+  p = await payoutOf();
+  const b = p?.breakdown;
+  check('… and breaks the payout down: the reservation, AirCover as company income, the USD rebate', b?.linked === true && b.difference === 0
+    && b.totals.stay === 120_000 && b.totals.company === 10_000 && b.totals.host_fee === 0 && b.totals.other === 22_500, JSON.stringify(b?.totals));
+  check('… the reservation names its unit', b?.parts?.find(x => x.type === 'Reservation')?.units?.length === 1, JSON.stringify(b?.parts?.[0]));
+  check('… the rebate is in ringgit at the rate the payout implies', b?.converted?.[0]?.currency === 'USD' && b.converted[0].value === 22_500 && b.converted[0].rate === 2.8125,
+    JSON.stringify(b?.converted));
+}
+
 r = await call('POST', '/api/airbnb-recon/decisions', { month: MONTH, items: [{ code: 'HMCHECK0PIK', decision: 'confirm' }] }, 'finance_admin');
 check('confirming needs access to Airbnb reconciliation', r.status === 403, r.text);
 done();
