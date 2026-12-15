@@ -13,6 +13,11 @@ export const VARIANT_EDITOR_GROUPS: ReadonlySet<string> = new Set(['sofa', 'bedf
 export const showsVariantEditor = (category: string | null | undefined): boolean =>
   Boolean(category) && VARIANT_EDITOR_GROUPS.has(category ?? '');
 
+export const CURTAIN_LAYER_OPTIONS = [
+  { value: 'SINGLE', label: 'Single' },
+  { value: 'DOUBLE', label: 'Double' },
+] as const;
+
 type SkuCategoryFields = { category: string; sub_category?: string | null };
 
 export const purchaseLineVariantCategory = (

@@ -52,7 +52,7 @@ import { SearchableSelect } from './SearchableSelect';
 import { SoLineBinderSelect } from './SoLineBinderSelect';
 import styles from '../../../pages/scm-v2/SalesOrderDetail.module.css';
 import { DateField } from "./DateField";
-import { purchaseLineVariantCategory, showsVariantEditor } from '../lib/variant-editor-groups';
+import { CURTAIN_LAYER_OPTIONS, purchaseLineVariantCategory, showsVariantEditor } from '../lib/variant-editor-groups';
 
 
 const fmtRm = (centi: number | null | undefined, currency = 'MYR'): string => {
@@ -471,6 +471,16 @@ export const PoLineCard = ({
                   disabled={identityLocked}
                   onChange={(fabricCode) => onSetVariant('fabricCode', fabricCode)}
                   options={[...fabrics.filter((f) => f.is_active !== false || f.fabric_code === String(l.variants.fabricCode ?? ''))].sort((a, b) => byText(fabricOptionLabel(a), fabricOptionLabel(b))).map((f) => ({ value: f.fabric_code, label: fabricOptionLabel(f) }))}
+                />
+              </label>
+              <label className={styles.field}>
+                <span className={styles.fieldLabel}>Layers</span>
+                <SearchableSelect
+                  className={styles.fieldSelect}
+                  value={String(l.variants.curtainLayer ?? '')}
+                  disabled={identityLocked}
+                  onChange={(layer) => onSetVariant('curtainLayer', layer)}
+                  options={CURTAIN_LAYER_OPTIONS.map((layer) => ({ value: layer.value, label: layer.label }))}
                 />
               </label>
             </div>

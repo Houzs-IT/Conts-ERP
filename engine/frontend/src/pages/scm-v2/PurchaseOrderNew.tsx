@@ -82,7 +82,7 @@ import { DateField } from "../../vendor/scm/components/DateField";
 import { PurchaseOrderHeaderCard, type PoHeaderDateKey } from './PurchaseOrderHeaderCard';
 import { PurchaseOrderReceiptPanel } from './PurchaseOrderReceiptPanel';
 import layout from './PurchaseOrderLayout.module.css';
-import { purchaseLineVariantCategory, showsVariantEditor } from '../../vendor/scm/lib/variant-editor-groups';
+import { CURTAIN_LAYER_OPTIONS, purchaseLineVariantCategory, showsVariantEditor } from '../../vendor/scm/lib/variant-editor-groups';
 
 const ICON    = { size: 16, strokeWidth: 1.75 } as const;
 const SM_ICON = { size: 14, strokeWidth: 1.75 } as const;
@@ -1541,6 +1541,19 @@ export const PurchaseOrderNew = () => {
                               <option key={f.id} value={f.fabric_code}>
                                 {fabricOptionLabel(f)}
                               </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className={styles.field}>
+                          <span className={styles.fieldLabel}>Layers</span>
+                          <select
+                            className={styles.fieldSelect}
+                            value={String(l.variants.curtainLayer ?? '')}
+                            onChange={(changeEvent) => setVariant(l.rid, 'curtainLayer', changeEvent.target.value)}
+                          >
+                            <option value="" disabled>Select…</option>
+                            {CURTAIN_LAYER_OPTIONS.map((layer) => (
+                              <option key={layer.value} value={layer.value}>{layer.label}</option>
                             ))}
                           </select>
                         </label>
