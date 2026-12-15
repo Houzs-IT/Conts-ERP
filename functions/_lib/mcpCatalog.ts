@@ -98,9 +98,10 @@ export const ROWS_DELETE_REASON = 'It deletes rows (DELETE FROM or a soft delete
 const segWords = (seg: string): string[] => seg
   .replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
   .split(/[-_.\s]+/).filter(Boolean);
-/** The roots of a delete inside a run-together word ("deleteall", "bulkremove", "softdelete"). */
+/** The roots of a delete inside a run-together word ("deleteall", "bulkremove", "softdelete"); "un..." (unarchive,
+ *  unhide) is the way back, not a delete. */
 const DELETE_ROOT = /(delete|remove|destroy|purge|trash|archive|erase|wipe|discard)/i;
-const saysDeleteWord = (w: string): boolean => DELETE_WORD.test(w) || DELETE_ROOT.test(w);
+const saysDeleteWord = (w: string): boolean => DELETE_WORD.test(w) || (!/^un/i.test(w) && DELETE_ROOT.test(w));
 const pathWords = (p: string) => p.split('?')[0].split('/').filter(s => s && !s.startsWith(':')).flatMap(segWords);
 /** Whether a write is a delete by its method or its address: every HTTP DELETE, and any route whose path says delete,
  *  remove, destroy, purge, trash, hide, archive (DELETE_WORD, or a delete root inside a run-together word). Never

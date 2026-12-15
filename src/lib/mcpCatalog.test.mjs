@@ -1120,7 +1120,7 @@ test('no delete: review of #1765 nits - too deep is refused, ALLCAPS and run-tog
     assert.equal(C.isDeleteAction(b), false, JSON.stringify(b));
   }
   for (const p of ['/api/zz/:id/bulkDELETE', '/api/zz/DELETEAll', '/api/zz/:id/softdelete', '/api/zz/bulkremove']) assert.equal(C.isDeleteRoute('POST', p), true, p);
-  for (const p of ['/api/zz/:id/cancel', '/api/zz/:id/confirm']) assert.equal(C.isDeleteRoute('POST', p), false, p);
+  for (const p of ['/api/zz/:id/cancel', '/api/zz/:id/confirm', '/api/zz/:id/unarchive']) assert.equal(C.isDeleteRoute('POST', p), false, p);
   // The it-support confirm relay stays offered, and the reason is written next to the rule.
   const src = fs.readFileSync(new URL('../../functions/_lib/mcpCatalog.ts', import.meta.url), 'utf8');
   assert.match(src, /it-support\/tickets\/:code\/confirm stays offered/);
