@@ -106,7 +106,7 @@ const ScmPurchaseOrderFromProduction = lazy(() => import("./pages/scm-v2/Purchas
 const ScmPurchaseOrderDetailV2 = lazy(() => import("./pages/scm-v2/PurchaseOrderDetailV2").then((m) => ({ default: m.PurchaseOrderDetailV2 })));
 // TEMP — vendored 2990's MRP + read/list pages (wave 2), parallel to native.
 const ScmMrpV2 = lazy(() => import("./pages/scm-v2/Mrp").then((m) => ({ default: m.Mrp })));
-const ScmHinlimStock = lazy(() => import("./pages/scm-v2/HinlimStock").then((m) => ({ default: m.HinlimStock })));
+const ScmHinlimStock = lazy(() => import("./pages/scm-v2/HinlimStock").then((pageModule) => ({ default: pageModule.HinlimStock })));
 const ScmAccountingV2 = lazy(() => import("./pages/scm-v2/Accounting").then((m) => ({ default: m.Accounting })));
 const ScmDailyBank = lazy(() => import("./pages/scm-v2/DailyBank").then((m) => ({ default: m.DailyBank })));
 const ScmMerchantRecon = lazy(() => import("./pages/scm-v2/MerchantRecon").then((m) => ({ default: m.MerchantRecon })));
