@@ -1,4 +1,5 @@
-import { type Env, one, run, json, fail, audit, nowIso, transaction } from '../../_lib/db';
+import { type Env, all, one, run, json, fail, audit, nowIso, transaction } from '../../_lib/db';
+import { endEngineAccess, roleMayUseEngine } from '../../_lib/engineAccessEnd';
 import { requireSession } from '../../_lib/auth';
 import { isFieldKind, isKind, isSide, roleForKind, forgetRules, userRolesReady } from '../../_lib/access';
 import { type Department, type Position, IN_DEPARTMENT, cleanName, isRecord, isSort, isUniqueViolation, loadDepartment, managersIn, otherManagers, parseDepartmentMove } from '../../_lib/accessRules';
@@ -39,6 +40,8 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   }
 
   const rolesReady = await userRolesReady(env);
+  // Who is in it before the save re-roles them, so anyone who loses the supply chain can be signed out of it after.
+  const members = await all<Member>(env, 'SELECT id, email, role, is_active FROM users WHERE department_id = ?', id);
   try {
     await transaction(env, async tx => {
       await run(tx, `UPDATE departments SET name = COALESCE(?, name), kind = COALESCE(?, kind), side = COALESCE(?, side), sort = COALESCE(?, sort), updated_at = ? WHERE id = ?`,
@@ -66,6 +69,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     throw e;
   }
   if (kind !== undefined && kind !== cur.kind) forgetRules();
+  await endEngineForLost(env, members, roleForKind(kind ?? cur.kind));
   return json({ department: await loadDepartment(env, id) });
 };
 
@@ -121,6 +125,7 @@ export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params
   if (moveTarget && await managersIn(env, id) > 0 && await otherManagers(env, { departmentId: id }) === 0) {
     return fail('LAST_ADMIN', 'There must always be at least one active management account.', 409);
   }
+  const movers = moveTarget ? await all<Member>(env, `SELECT id, email, role, is_active FROM users WHERE ${inside}`, id, id) : [];
   await transaction(env, async tx => {
     if (moveTarget) {
       // Side as sideSql reads it: a one-sided target puts them there; a target on both sides keeps each person's own choice.
@@ -138,5 +143,18 @@ export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params
     });
   });
   forgetRules();
+  if (moveTarget) await endEngineForLost(env, movers, roleForKind(moveTarget.kind));
   return json({ ok: true, moved: count });
 };
+
+type Member = { id: string; email: string | null; role: string; is_active: number | boolean };
+
+/** After a department save has committed: everyone in `members` (read before the save) whose new role never reaches
+ *  the supply chain engine, but whose old one did, has their engine sessions ended (DC-02). Owners are never re-roled. */
+async function endEngineForLost(env: Env, members: Member[], newRole: string): Promise<void> {
+  if (roleMayUseEngine(newRole)) return;
+  for (const m of members) {
+    if (m.role === 'owner' || !m.is_active || !roleMayUseEngine(m.role)) continue;
+    await endEngineAccess(env, m.id, { email: m.email, role: m.role });
+  }
+}

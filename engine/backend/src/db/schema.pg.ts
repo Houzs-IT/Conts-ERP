@@ -82,6 +82,9 @@ export const users = pgTable("users", {
   // keeps service_cases.manage (can still view + manage cases) — this only
   // mutes the outbound mail. 0 = receives, 1 = muted.
   assr_email_muted: integer("assr_email_muted").notNull().default(0),
+  // Conts only (root migrations-pg 0488): 'conts' when Property OS owns the account (conts/sso-account.ts). Such an
+  // account never signs in with a password here, and Property OS ends its access.
+  sso_source: text("sso_source"),
 });
 
 // ── roles ──────────────────────────────────────────────────

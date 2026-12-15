@@ -71,6 +71,7 @@ import {
 import { and, eq, sql } from "drizzle-orm";
 import { activeCompanyId, activeCompanySql, requireActiveCompanyId } from "../scm/lib/companyScope";
 import { refuseForeignChild, refuseForeignProject } from "./lib/project-company-gate";
+import { hasEncodedSeparator, mayStreamAttachment } from "./lib/attachment-access";
 import { isStageKey } from "../scm/shared/renovation-stages";
 import { renovationCalendarRows } from "../services/renovation/calendarSpan";
 import { calendarMePersonIds, renovationCalendarItems } from "../services/renovation/calendarItems";
@@ -3318,7 +3319,8 @@ app.post("/:id/phase-photos", async (c) => {
   if (phase !== "setup" && phase !== "dismantle" && phase !== "service" && phase !== "schedule") {
     return c.json({ error: "Something went wrong. Please try again." }, 400);
   }
-  if (!body.r2_key) return c.json({ error: "Something went wrong with the upload. Please try again." }, 400);
+  // Only this project's own phase-photo upload may be filed (the stream route trusts this table for slips/ keys).
+  if (!body.r2_key || !body.r2_key.startsWith(`project-phase-photos/${id}/`)) return c.json({ error: "Something went wrong with the upload. Please try again." }, 400);
 
   const granted = user?.permissions_set ?? user?.permissions;
   const canManage = !!user && hasPermission(granted, "projects.write");
@@ -4774,6 +4776,11 @@ const PROJECT_ATTACH_ALLOWED = new Set([
 ]);
 const PROJECT_ATTACH_MAX = 25 * 1024 * 1024; // 25 MB
 
+// The project-file categories (mig 021's list). The category becomes the start of the file's key, which the attachment
+// stream reads (ledger- / payment- / sales-report- are money and rep files with their own rules), so an upload may not
+// pick any other word, or a slash.
+const PROJECT_ATTACH_CATEGORIES = new Set(["floorplan", "render_3d", "contract", "permit", "photo", "other"]);
+
 function projectAttachmentKey(projectId: number, category: string, ext: string): string {
   return `projects/${projectId}/${category}-${Date.now()}.${ext}`;
 }
@@ -4790,6 +4797,9 @@ app.put("/:id/attachments", requirePermission("projects.write"), async (c) => {
   const fileName = c.req.query("name") || null;
   const roleParam = (c.req.query("role") || "").toLowerCase();
   const role = PROJECT_ATTACH_ROLES.has(roleParam) ? roleParam : null;
+  if (!PROJECT_ATTACH_CATEGORIES.has(category)) {
+    return c.json({ error: `Category must be one of: ${[...PROJECT_ATTACH_CATEGORIES].join(", ")}` }, 400);
+  }
   if (!PROJECT_ATTACH_ALLOWED.has(ext)) {
     return c.json({ error: `Extension '${ext}' not allowed` }, 400);
   }
@@ -4825,10 +4835,14 @@ app.put("/:id/attachments", requirePermission("projects.write"), async (c) => {
   return c.json({ id: r.meta.last_row_id, key }, 201);
 });
 
-// Stream the asset. Auth middleware already gated the request. {.+}
-// captures the slash-containing key.
+// Stream a project file. {.+} captures the slash-containing key. The bucket is
+// shared (mail, slips, documents), so only a project key the caller may open is
+// served: routes/lib/attachment-access.ts (DC-01). Refusals look like a miss.
 app.get("/attachments/:key{.+}", async (c) => {
   const key = c.req.param("key");
+  if (hasEncodedSeparator(new URL(c.req.url).pathname) || !(await mayStreamAttachment(c, key))) {
+    return c.json({ error: "Not found" }, 404);
+  }
   const obj = await c.env.POD_BUCKET.get(key);
   if (!obj) return c.json({ error: "Not found" }, 404);
   return new Response(obj.body as ReadableStream, {
@@ -4837,7 +4851,8 @@ app.get("/attachments/:key{.+}", async (c) => {
       // Block MIME-sniffing the server-derived content-type back into
       // html/svg (parity with mail-center.ts's INLINE_SAFE serve).
       "X-Content-Type-Options": "nosniff",
-      "Cache-Control": "public, max-age=86400",
+      // Per-person answer: never kept by a shared cache or the browser.
+      "Cache-Control": "private, no-store",
     },
   });
 });

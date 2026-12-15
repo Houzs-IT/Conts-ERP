@@ -25,6 +25,7 @@ import { defaultCompanyCodeForHost } from "../middleware/companyContext";
 import { validatePasswordStrength } from "../services/passwordStrength";
 import { verifyTotp, consumeBackupCode } from "../services/totp";
 import { checkRateLimit, clearRateLimit, clientIp } from "../middleware/rateLimit";
+import { SIGN_IN_THROUGH_PROPERTY_OS, isContsSsoAccount } from "../conts/sso-account";
 
 /**
  * Auth routes — UNAUTHENTICATED entry points.
@@ -121,10 +122,10 @@ app.post("/login", async (c) => {
   if (limited) return limited;
 
   const user = await c.env.DB.prepare(
-    `SELECT id, password_hash, status, totp_enabled FROM users WHERE email = ?`
+    `SELECT id, password_hash, status, totp_enabled, sso_source FROM users WHERE email = ?`
   )
     .bind(email)
-    .first<{ id: number; password_hash: string; status: string; totp_enabled: number }>();
+    .first<{ id: number; password_hash: string; status: string; totp_enabled: number; sso_source: string | null }>();
 
   /* Two account-existence oracles used to live here, and both are closed below.
      Telling someone WHICH half of the pair was wrong hands anyone holding a list
@@ -161,6 +162,11 @@ app.post("/login", async (c) => {
   }
   if (user.status !== "active") {
     return c.json({ error: "Account is disabled" }, 403);
+  }
+  // An account Property OS owns has no standalone login, even with a password set before this rule (DC-02): its
+  // access must end when Property OS ends it. Checked after the password, like the status, so it discloses nothing.
+  if (isContsSsoAccount(user)) {
+    return c.json({ error: SIGN_IN_THROUGH_PROPERTY_OS }, 403);
   }
 
   // Clear the counter — the password was correct, so this isn't a brute force.
@@ -331,7 +337,7 @@ app.post("/forgot-password", async (c) => {
 
   const user = await c.env.DB.prepare(
     `SELECT u.id, u.email, u.name, u.status, u.role_id, u.department_id,
-            u.position_id, u.manager_id, r.name AS role_name
+            u.position_id, u.manager_id, u.sso_source, r.name AS role_name
        FROM users u LEFT JOIN roles r ON r.id = u.role_id
       WHERE u.email = ?`
   )
@@ -345,9 +351,14 @@ app.post("/forgot-password", async (c) => {
       department_id: number | null;
       position_id: number | null;
       manager_id: number | null;
+      sso_source: string | null;
       role_name: string | null;
     }>();
   if (!user) return done();
+
+  // An account Property OS owns never gets a password, a reset link or an invitation from here (DC-02): that is how a
+  // person switched off in Property OS kept a standalone engine login. Same silent {ok} as an unknown address.
+  if (isContsSsoAccount(user)) return done();
 
   // Never-joined accounts ('invited') have no password to reset — a reset
   // link would dead-end, and the old behavior (silent no-op) left invitees
@@ -560,7 +571,7 @@ app.post("/accept-invite", async (c) => {
          status = 'active',
          joined_at = datetime('now'),
          role_id = COALESCE(role_id, ?)
-     WHERE email = ? AND status = 'invited'`
+     WHERE email = ? AND status = 'invited' AND sso_source IS NULL`
   )
     .bind(body.name?.trim() || null, hash, inv.role_id, inv.email)
     .run();
@@ -721,7 +732,7 @@ app.get("/reset/:token", async (c) => {
   if (!token) return c.json({ error: "Bad token" }, 400);
   const row = await c.env.DB.prepare(
     `SELECT pr.id, pr.user_id, pr.expires_at, pr.consumed_at,
-            u.email, u.name
+            u.email, u.name, u.sso_source
        FROM password_resets pr
        JOIN users u ON u.id = pr.user_id
       WHERE pr.token = ?`
@@ -734,8 +745,11 @@ app.get("/reset/:token", async (c) => {
       consumed_at: string | null;
       email: string;
       name: string | null;
+      sso_source: string | null;
     }>();
   if (!row) return c.json({ error: "Invalid or expired link" }, 404);
+  // A link sent before the rule, or by an admin, never opens an account Property OS owns (DC-02).
+  if (isContsSsoAccount(row)) return c.json({ error: SIGN_IN_THROUGH_PROPERTY_OS }, 410);
   if (row.consumed_at) return c.json({ error: "This link has already been used" }, 410);
   if (row.expires_at < new Date().toISOString()) {
     return c.json({ error: "This link has expired" }, 410);
@@ -757,7 +771,7 @@ app.post("/reset/:token", async (c) => {
     return c.json({ error: "password is required" }, 400);
   }
   const row = await c.env.DB.prepare(
-    `SELECT pr.id, pr.user_id, pr.expires_at, pr.consumed_at, u.email
+    `SELECT pr.id, pr.user_id, pr.expires_at, pr.consumed_at, u.email, u.sso_source
        FROM password_resets pr
        JOIN users u ON u.id = pr.user_id
       WHERE pr.token = ?`
@@ -769,8 +783,10 @@ app.post("/reset/:token", async (c) => {
       expires_at: string;
       consumed_at: string | null;
       email: string;
+      sso_source: string | null;
     }>();
   if (!row) return c.json({ error: "Invalid or expired link" }, 404);
+  if (isContsSsoAccount(row)) return c.json({ error: SIGN_IN_THROUGH_PROPERTY_OS }, 410);
   if (row.consumed_at) return c.json({ error: "This link has already been used" }, 410);
   if (row.expires_at < new Date().toISOString()) {
     return c.json({ error: "This link has expired" }, 410);

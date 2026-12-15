@@ -2,7 +2,7 @@ import { api } from './api';
 import { ENGINE_PATH } from './scmEngine';
 import { type EngineSession, type KeptEngineSignIn, keepEngineSignIn, keptEngineSignIn } from './enginePlaces';
 
-// Well inside the engine's 7-day session (engine/backend/src/services/auth.ts), so a tab left open never shows its sign-in.
+// Inside the engine's 26-hour sign-on session (engine/backend/src/conts/sso-account.ts), so a tab left open never shows its sign-in.
 export const ENGINE_SIGN_IN_MAX_AGE_MS = 24 * 3600e3;
 const BELOW_ENGINE_SESSION_PASS_LIFETIME_MS = 7 * 3600e3;
 const USED_SUPPLY_CHAIN_KEY = 'conts.usedSupplyChain';

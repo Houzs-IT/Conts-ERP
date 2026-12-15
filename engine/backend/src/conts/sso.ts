@@ -11,6 +11,7 @@ import { type ContsAccess, LEDGER_AREA, MAIL_AREA, parseContsAccess, isFullEvery
 import { ledgerPermissions } from "./ledger-access";
 import { provisionPersonalMailbox } from "../lib/mail-provision";
 import { createStepTimer, serverTimingHeader } from "../scm/lib/step-timer";
+import { CONTS_ACCESS_ENDED, CONTS_SSO_SOURCE, SSO_ONE_READ_TTL_SECONDS, SSO_SESSION_TTL_SECONDS, endContsAccess } from "./sso-account";
 
 /** Mail Center opens for View / Edit / Full on Mail, and for Full everywhere (the "*" role). */
 export const mayUseMailCenter = (access: ContsAccess) => (access[MAIL_AREA] ?? "none") !== "none" || isFullEverywhere(access);
@@ -18,7 +19,7 @@ export const mayUseMailCenter = (access: ContsAccess) => (access[MAIL_AREA] ?? "
 type ContsEnv = Env & { CONTS_SSO_SECRET?: string };
 /** A statement signed by Property OS. `purpose` marks one made for something other than sign-on (the Dream Crafter AI
  *  Connector's Allow screen and its hourly re-check, conts/mcp/): such a statement never signs anyone in. */
-export interface Assertion { email: string; name: string; role: string; exp: number; access?: unknown; purpose?: unknown; request?: unknown; allowed?: unknown; refusal?: unknown }
+export interface Assertion { email: string; name: string; role: string; exp: number; access?: unknown; purpose?: unknown; aud?: unknown; request?: unknown; allowed?: unknown; refusal?: unknown }
 
 const MAX_AGE_MS = 60_000;
 const b64url = (bytes: ArrayBuffer | Uint8Array) =>
@@ -118,27 +119,48 @@ export async function prepareAccount(env: Env, a: Assertion, access: ContsAccess
   const email = a.email.toLowerCase().trim();
   const roleId = await roleIdFor(env, a.role, access, deferWrite);
   if (!roleId) return { ok: false, status: 403, error: "This account does not have access to supply chain." };
-  let user = await env.DB.prepare(`SELECT id, status, role_id FROM users WHERE email = ?`).bind(email).first<{ id: number; status: string; role_id: number }>();
+  type Row = { id: number; status: string; status_reason: string | null; role_id: number; sso_source: string | null };
+  const read = () => env.DB.prepare(`SELECT id, status, status_reason, role_id, sso_source FROM users WHERE email = ?`).bind(email).first<Row>();
+  let user = await read();
   if (!user) {
-    await env.DB.prepare(`INSERT INTO users (email, name, role_id, status) VALUES (?, ?, ?, 'active')`).bind(email, a.name || email, roleId).run();
-    user = await env.DB.prepare(`SELECT id, status, role_id FROM users WHERE email = ?`).bind(email).first<{ id: number; status: string; role_id: number }>();
-  } else if (user.role_id !== roleId) {
-    // The role follows Property OS: a promotion or demotion there applies here at the next sign-in.
-    await env.DB.prepare(`UPDATE users SET role_id = ? WHERE id = ?`).bind(roleId, user.id).run();
+    // Made here, so Property OS owns it: no password, no reset link, no invitation ever opens it (DC-02).
+    await env.DB.prepare(`INSERT INTO users (email, name, role_id, status, sso_source) VALUES (?, ?, ?, 'active', ?)`).bind(email, a.name || email, roleId, CONTS_SSO_SOURCE).run();
+    user = await read();
+  } else {
+    if (user.role_id !== roleId) {
+      // The role follows Property OS: a promotion or demotion there applies here at the next sign-in.
+      await env.DB.prepare(`UPDATE users SET role_id = ? WHERE id = ?`).bind(roleId, user.id).run();
+    }
+    if (user.status !== "active" && user.status_reason === CONTS_ACCESS_ENDED) {
+      // Property OS ended the access earlier (POST /end) and now vouches for the person again: switch it back on.
+      // An account switched off in the engine itself has another reason and stays off.
+      await env.DB.prepare(`UPDATE users SET status = 'active', status_reason = NULL WHERE id = ? AND status_reason = ?`).bind(user.id, CONTS_ACCESS_ENDED).run();
+      user = { ...user, status: "active" };
+    }
   }
   if (!user) return { ok: false, status: 500, error: "The account could not be prepared." };
   if (user.status !== "active") return { ok: false, status: 403, error: "Account is disabled" };
+  if (user.sso_source !== CONTS_SSO_SOURCE) {
+    // An account made before the mark, or by an invitation, has now signed on through Property OS: from here on
+    // Property OS owns it too, so its access ends when Property OS ends it. Only once the sign-on succeeds: a refused
+    // attempt (an account switched off here) leaves the account as it was.
+    await env.DB.prepare(`UPDATE users SET sso_source = ? WHERE id = ?`).bind(CONTS_SSO_SOURCE, user.id).run();
+  }
   return { ok: true, userId: user.id };
 }
 
-/** POST /api/conts-sso { assertion } -> { token, session_pass? }. Server to server only. */
+/** POST /api/conts-sso { assertion, once? } -> { token, session_pass? }. Server to server only. `once` asks for a
+ *  five-minute session for one server-side read (no signed pass), which Property OS signs out after the read. */
 app.post("/", async (c) => {
   const routeTimer = createStepTimer("sso");
   const secret = c.env.CONTS_SSO_SECRET;
   if (!secret || secret.length < 32) return c.json({ error: "Single sign-on is not set up." }, 503);
-  const body = await c.req.json<{ assertion?: string }>().catch(() => null);
+  const body = await c.req.json<{ assertion?: string; once?: unknown }>().catch(() => null);
   const a = body?.assertion ? await verifyAssertion(secret, body.assertion) : null;
-  if (!a || a.purpose !== undefined) return c.json({ error: "Sign-in could not be verified." }, 401);
+  // A statement made for something else (an AI Connector purpose, or an `aud` such as the end-of-access message
+  // below) never signs anyone in.
+  if (!a || a.purpose !== undefined || a.aud !== undefined) return c.json({ error: "Sign-in could not be verified." }, 401);
+  const once = body?.once === true;
 
   const access = parseContsAccess(a.access);
   if (!access) return c.json({ error: "Sign-in did not say what this account may open." }, 401);
@@ -159,15 +181,31 @@ app.post("/", async (c) => {
       provisionPersonalMailbox(c.env, userId).catch((e) => console.error("[conts-sso] mailbox provisioning failed:", e)),
     );
   }
-  const token = await createSession(c.env, userId);
+  // About a day, not the 7 days of a password session: a person Property OS switched off loses it within a day even
+  // if the end-of-access message below never arrived (DC-02).
+  const token = await createSession(c.env, userId, undefined, once ? SSO_ONE_READ_TTL_SECONDS : SSO_SESSION_TTL_SECONDS);
   routeTimer.lap("session");
-  const sessionPass = await mintSessionPass(c.env, token, Date.now(), userId);
+  const sessionPass = once ? null : await mintSessionPass(c.env, token, Date.now(), userId);
   routeTimer.lap("pass");
   for (const write of writesAfterSignIn) {
     c.executionCtx.waitUntil(write().catch((saveError) => console.error("[conts-sso] role access save failed:", saveError)));
   }
   c.header("Server-Timing", serverTimingHeader(routeTimer));
   return c.json({ token, ...(sessionPass ? { session_pass: sessionPass } : {}) });
+});
+
+/** POST /api/conts-sso/end { statement } -> { ok, found }. Server to server only. Property OS ended this person's
+ *  access (switched off, signed out everywhere, password reset, removed): every engine session, signed pass and AI
+ *  connector token ends now, and the account stays off until Property OS signs the person on again. The statement is
+ *  the sign-on's shape, marked `aud: 'end-access'`, at most a minute old (functions/_lib/engineAccessEnd.ts). */
+app.post("/end", async (c) => {
+  const secret = c.env.CONTS_SSO_SECRET;
+  if (!secret || secret.length < 32) return c.json({ error: "Single sign-on is not set up." }, 503);
+  const body = await c.req.json<{ statement?: string }>().catch(() => null);
+  const a = body?.statement ? await verifyAssertion(secret, body.statement) : null;
+  if (!a || a.aud !== "end-access") return c.json({ error: "The request could not be verified." }, 401);
+  const found = await endContsAccess(c.env, a.email);
+  return c.json({ ok: true, found });
 });
 
 export default app;
