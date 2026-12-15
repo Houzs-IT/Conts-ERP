@@ -22,7 +22,7 @@ hinlimStock.get('/', async (requestContext) => {
     requestContext,
   );
   if (supplierError) return requestContext.json({ error: supplierError.message }, 500);
-  const supplierIds = (supplierRows ?? []).map((supplierRow: { id: string }) => supplierRow.id);
+  const supplierIds = supplierRows.map((supplierRow: { id: string }) => supplierRow.id);
   if (supplierIds.length === 0) return requestContext.json({ rows: [], fetchedAt: new Date().toISOString() });
 
   const { data: bindingRows, error: bindingError } = await scopeToCompany(
@@ -31,7 +31,7 @@ hinlimStock.get('/', async (requestContext) => {
   );
   if (bindingError) return requestContext.json({ error: bindingError.message }, 500);
   const hinlimIds = [...new Set(
-    (bindingRows ?? [])
+    bindingRows
       .map((bindingRow: { supplier_sku: string | null }) => bindingRow.supplier_sku?.trim() ?? '')
       .filter((hinlimId: string) => hinlimId.length > 0),
   )];
