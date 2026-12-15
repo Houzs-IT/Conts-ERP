@@ -762,7 +762,7 @@ scm.route("/hr", hr);
 // ── MRP (scm.procurement.mrp) ───────────────────────────────────────────────
 scm.use("/mrp/*", scmAreaGuard("scm.procurement.mrp"));
 scm.route("/mrp", mrp);
-scm.use("/hinlim-stock/*", scmAreaGuard("scm.procurement.mrp"));
+scm.use("/hinlim-stock/*", scmAreaGuard("scm.procurement.hinlim_stock"));
 scm.route("/hinlim-stock", hinlimStock);
 scm.use("/mrp-lead-times/*", scmAreaGuard("scm.procurement.mrp"));
 scm.route("/mrp-lead-times", mrpLeadTimes);

@@ -807,7 +807,7 @@ export default function App() {
         {/* Vendored 2990's MRP + read/list pages. Each wrapped in <Scm2990Shell>.
             product-models list precedes /:id so the literal segment matches first. */}
         <Route path="/scm/mrp" element={<ScmGuard area="scm.procurement.mrp"><Scm2990Shell><ScmMrpV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/hinlim-stock" element={<ScmGuard area="scm.procurement.mrp"><Scm2990Shell><ScmHinlimStock /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/hinlim-stock" element={<ScmGuard area="scm.procurement.hinlim_stock"><Scm2990Shell><ScmHinlimStock /></Scm2990Shell></ScmGuard>} />
         <Route path="/scm/accounting" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmAccountingV2 /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
         <Route path="/scm/daily-bank" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmDailyBank /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
         <Route path="/scm/merchant-recon" element={<ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmMerchantRecon /></Scm2990Shell></ScmGuard>} />

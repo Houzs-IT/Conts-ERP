@@ -406,6 +406,14 @@ export const PAGES: PageDef[] = [
     backfill: (p) => (isOwner(p) ? "full" : "none"),
   },
   {
+    key: "scm.procurement.hinlim_stock",
+    parent: "scm.procurement",
+    label: "Hinlim Stock Status",
+    partialMeaning: "View only; the page has no writes.",
+    supportsPartial: true,
+    backfill: (p) => (isOwner(p) ? "full" : "none"),
+  },
+  {
     key: "scm.procurement.production",
     parent: "scm.procurement",
     label: "Production Orders",

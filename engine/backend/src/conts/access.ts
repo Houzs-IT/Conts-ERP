@@ -53,7 +53,7 @@ const POWER_AREAS: Record<string, (levelsBeforeSplit: ContsAccess) => ContsLevel
 };
 const SUPPLY_CHAIN_AREAS = [
   "scSales", "scQuotations", "scPackages", "scVariationOrders", "scDeliveryOrders", "scDeliveryReturns",
-  "scConsignment", "scProcurement", "scProduction", "scTransportPlan", "scWarehouse", "scInvoices",
+  "scConsignment", "scProcurement", "scProduction", "scTransportPlan", "scWarehouse", "scInvoices", "scHinlimStock",
 ];
 /** Invoices sit inside Sales and Procurement here but are their own area in Property OS. */
 const INVOICE_PAGES = ["scm.sales.invoices", "scm.procurement.pi"];
@@ -71,7 +71,11 @@ export const LEDGER_AREA = "ledger";
 export const MAIL_AREA = "mail";
 /** Design overrides: given one by one on Property OS, none when a sign-on leaves it out. Edit or Full holds the key. */
 export const DESIGN_OVERRIDE_AREA = "designOverride";
-const OPTIONAL_AREAS = [LEDGER_AREA, MAIL_AREA, DESIGN_OVERRIDE_AREA];
+/** Hinlim stock status: given one by one on Property OS, none when a sign-on leaves it out. Any level opens the page at
+ *  view, as it has no writes. */
+export const HINLIM_STOCK_AREA = "scHinlimStock";
+const HINLIM_STOCK_PAGE = "scm.procurement.hinlim_stock";
+const OPTIONAL_AREAS = [LEDGER_AREA, MAIL_AREA, DESIGN_OVERRIDE_AREA, HINLIM_STOCK_AREA];
 
 /** Reads the levels out of a sign-on, refusing anything that is not a known area and level. */
 export function parseContsAccess(raw: unknown): ContsAccess | null {
@@ -119,6 +123,7 @@ export function contsPageAccess(a: ContsAccess): Record<string, AccessLevel> {
     if (shell && shell in out && out[shell] === "none" && level !== "none") out[shell] = "view";
   }
   for (const key of INVOICE_PAGES) if (key in out) out[key] = a.scInvoices;
+  if (HINLIM_STOCK_PAGE in out) out[HINLIM_STOCK_PAGE] = (a[HINLIM_STOCK_AREA] ?? "none") === "none" ? "none" : "view";
   // The ledger screens sit on the accounting page: it opens at the higher of Invoices and Ledger.
   if ("scm.finance.accounting" in out && rank(ledgerOf(a)) > rank(out["scm.finance.accounting"] as ContsLevel)) {
     out["scm.finance.accounting"] = ledgerOf(a);

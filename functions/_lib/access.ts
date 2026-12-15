@@ -161,6 +161,7 @@ export const AREAS: Area[] = [
   { key: 'scConsignment', label: 'Consignment', group: 'Supply chain', api: [], hidden: true },
   { key: 'scProcurement', label: 'Procurement', group: 'Supply chain', api: ['product-models', 'categories', 'fabrics', 'suppliers', 'purchase-orders'] },
   { key: 'scProduction', label: 'Production', group: 'Supply chain', api: [] },
+  { key: 'scHinlimStock', label: 'Hinlim stock status', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'view' },
   { key: 'scTransportPlan', label: 'Transportation', group: 'Supply chain', api: ['delivery-zones', 'driver-leave', 'drivers', 'fleet-health', 'coverage-fleet', 'vehicles', 'threepl-companies', 'rate-cards'] },
   { key: 'scWarehouse', label: 'Warehouse', group: 'Supply chain', api: [] },
   // 'owner': the owner portal's endpoints, which finance and management also open as an owner (?ownerId=).
