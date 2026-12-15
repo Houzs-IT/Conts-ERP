@@ -173,6 +173,8 @@ function DataTableInner<T, L>({
   getRowStyle,
   initialRowLimit,
   pageSize,
+  pageSizeOptions,
+  onPageSizeChange,
   onRowReorder,
   defaultSort,
   embedded = false,
@@ -3121,10 +3123,10 @@ function DataTableInner<T, L>({
                 </tr>
               )}
               {/* The pager rides the last row, like "Load more": outside the table it sat under the frozen table box and missed the night inks. */}
-              {pageSize && sortedRows && sortedRows.length > pageSize && (
+              {pageSize && sortedRows && sortedRows.length > Math.min(pageSize, ...(pageSizeOptions ?? [])) && (
                 <tr>
                   <td colSpan={totalColSpan} className="border-t border-border px-3 pb-3">
-                    <Pagination page={pageNo} perPage={pageSize} total={sortedRows.length} onPageChange={setPage} />
+                    <Pagination page={pageNo} perPage={pageSize} total={sortedRows.length} onPageChange={setPage} onPerPageChange={onPageSizeChange} perPageOptions={pageSizeOptions} />
                   </td>
                 </tr>
               )}

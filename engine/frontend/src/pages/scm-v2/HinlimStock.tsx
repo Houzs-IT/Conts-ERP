@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMemo, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
 import { fmtDateTime, fmtQty } from '../../vendor/shared/format';
@@ -28,8 +28,57 @@ type HinlimStockRow = {
 
 type HinlimStockResponse = { rows: HinlimStockRow[]; fetchedAt: string };
 
-const HINLIM_STOCK_STALE_MS = 5 * 60_000;
+const HINLIM_STOCK_STALE_MS = 15 * 60_000;
+const HINLIM_STOCK_KEEP_MS = 60 * 60_000;
+const HINLIM_STOCK_QUERY_KEY = ['hinlim-stock'] as const;
+const PAGE_SIZE_CHOICES = [25, 50, 100];
 const STAT_GRID = 'grid grid-cols-2 md:grid-cols-4 gap-3';
+const FILTER_PANEL = 'grid grid-cols-1 gap-3 rounded-xl border border-border bg-surface p-4 sm:grid-cols-2 lg:grid-cols-[2fr_repeat(4,minmax(0,1fr))]';
+const FILTER_LABEL = 'flex min-w-0 flex-col gap-1.5 text-xs font-semibold text-ink-secondary';
+const FILTER_INPUT =
+  'min-h-11 w-full min-w-0 rounded-md border border-border bg-surface px-3 text-[13px] font-normal text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20';
+
+type StockLevel = 'all' | 'inStock' | 'zero' | 'zeroNoPo';
+type StockFilters = { search: string; style: string; group: string; category: string; stock: StockLevel };
+type ChoiceFilterKey = 'style' | 'group' | 'category';
+
+export const NO_STOCK_FILTERS: StockFilters = { search: '', style: '', group: '', category: '', stock: 'all' };
+
+const CHOICE_FILTERS = [
+  { key: 'style', label: 'Style', allLabel: 'All styles' },
+  { key: 'group', label: 'Group', allLabel: 'All groups' },
+  { key: 'category', label: 'Category', allLabel: 'All categories' },
+] as const satisfies readonly { key: ChoiceFilterKey; label: string; allLabel: string }[];
+
+const STOCK_LEVEL_CHOICES = [
+  { value: 'all', label: 'All' },
+  { value: 'inStock', label: 'In stock' },
+  { value: 'zero', label: 'Zero stock' },
+  { value: 'zeroNoPo', label: 'Zero stock, no PO' },
+] as const satisfies readonly { value: StockLevel; label: string }[];
+
+const toStockLevel = (chosen: string): StockLevel =>
+  STOCK_LEVEL_CHOICES.find((choice) => choice.value === chosen)?.value ?? 'all';
+
+const distinctSorted = (rows: HinlimStockRow[], pickText: (row: HinlimStockRow) => string | null): string[] =>
+  [...new Set(rows.map(pickText).filter((text): text is string => !!text))].sort((left, right) => left.localeCompare(right));
+
+const matchesStockLevel = (row: HinlimStockRow, stockLevel: StockLevel): boolean => {
+  if (stockLevel === 'inStock') return (row.qty ?? 0) > 0;
+  if (stockLevel === 'zero') return !row.qty;
+  if (stockLevel === 'zeroNoPo') return !row.qty && !row.poQty;
+  return true;
+};
+
+export const matchesStockFilters = (row: HinlimStockRow, filters: StockFilters): boolean => {
+  const searchText = filters.search.trim().toLowerCase();
+  const haystack = [row.hinlimId, row.name, row.description, row.material].filter(Boolean).join(' ').toLowerCase();
+  return (!searchText || haystack.includes(searchText))
+    && (!filters.style || row.style === filters.style)
+    && (!filters.group || row.group === filters.group)
+    && (!filters.category || row.category === filters.category)
+    && matchesStockLevel(row, filters.stock);
+};
 
 const styleGroupLabel = (row: HinlimStockRow): string =>
   [row.style, row.group, row.subgroup].filter(Boolean).join(' / ');
@@ -44,7 +93,6 @@ const HINLIM_COLUMNS: Column<HinlimStockRow>[] = [
     render: (row) => (
       <div className="flex flex-col gap-0.5">
         <span className="font-semibold">{row.name}</span>
-        {row.description && <span className="text-ink-secondary">{row.description}</span>}
         {row.material && <span className="text-xs text-ink-muted">{row.material}</span>}
       </div>
     ),
@@ -78,16 +126,35 @@ const HINLIM_COLUMNS: Column<HinlimStockRow>[] = [
 ];
 
 export function HinlimStock() {
+  const queryClient = useQueryClient();
   const stockQuery = useQuery({
-    queryKey: ['hinlim-stock'],
+    queryKey: HINLIM_STOCK_QUERY_KEY,
     queryFn: () => authedFetch<HinlimStockResponse>('/hinlim-stock'),
     staleTime: HINLIM_STOCK_STALE_MS,
+    gcTime: HINLIM_STOCK_KEEP_MS,
+    retry: false,
   });
+  const refreshMutation = useMutation({
+    mutationFn: () => authedFetch<HinlimStockResponse>('/hinlim-stock?refresh=1'),
+    onSuccess: (freshStock) => queryClient.setQueryData(HINLIM_STOCK_QUERY_KEY, freshStock),
+  });
+  const [pageSize, setPageSize] = useState(PAGE_SIZE_CHOICES[0]);
   const [filteredRows, setFilteredRows] = useState<HinlimStockRow[] | null>(null);
-  const allRows = stockQuery.data?.rows ?? [];
-  const rowsOnScreen = filteredRows ?? allRows;
+  const [stockFilters, setStockFilters] = useState<StockFilters>(NO_STOCK_FILTERS);
+  const allRows = useMemo(() => stockQuery.data?.rows ?? [], [stockQuery.data]);
+  const filterChoices = useMemo(() => ({
+    style: distinctSorted(allRows, (row) => row.style),
+    group: distinctSorted(allRows, (row) => row.group),
+    category: distinctSorted(allRows, (row) => row.category),
+  }), [allRows]);
+  const matchingRows = useMemo(() => allRows.filter((row) => matchesStockFilters(row, stockFilters)), [allRows, stockFilters]);
+  const rowsOnScreen = filteredRows ?? matchingRows;
+  const setStockFilter = <K extends keyof StockFilters>(filterKey: K, filterValue: StockFilters[K]) =>
+    setStockFilters((current) => ({ ...current, [filterKey]: filterValue }));
   const zeroStockNoPoCount = rowsOnScreen.filter((row) => !row.qty && !row.poQty).length;
   const isLoadingFigures = stockQuery.isLoading;
+  const isAskingHinlim = stockQuery.isFetching || refreshMutation.isPending;
+  const loadError = refreshMutation.error ?? stockQuery.error;
 
   return (
     <div className="flex flex-col gap-4">
@@ -104,35 +171,69 @@ export function HinlimStock() {
               type="button"
               variant="secondary"
               icon={<RefreshCw size={14} strokeWidth={1.75} />}
-              disabled={stockQuery.isFetching}
-              onClick={() => { void stockQuery.refetch(); }}
+              disabled={isAskingHinlim}
+              onClick={() => refreshMutation.mutate()}
             >
-              {stockQuery.isFetching ? 'Refreshing' : 'Refresh'}
+              {isAskingHinlim ? 'Refreshing' : 'Refresh'}
             </Button>
           </div>
         }
       />
+      <div className={FILTER_PANEL}>
+        <label className={`${FILTER_LABEL} sm:col-span-2 lg:col-span-1`}>
+          Search
+          <input
+            type="search"
+            className={FILTER_INPUT}
+            placeholder="Name, Id or description"
+            value={stockFilters.search}
+            onChange={(event) => setStockFilter('search', event.target.value)}
+          />
+        </label>
+        {CHOICE_FILTERS.map(({ key, label, allLabel }) => (
+          <label key={key} className={FILTER_LABEL}>
+            {label}
+            <select className={FILTER_INPUT} value={stockFilters[key]} onChange={(event) => setStockFilter(key, event.target.value)}>
+              <option value="">{allLabel}</option>
+              {filterChoices[key].map((choice) => <option key={choice} value={choice}>{choice}</option>)}
+            </select>
+          </label>
+        ))}
+        <label className={FILTER_LABEL}>
+          Stock
+          <select
+            className={FILTER_INPUT}
+            value={stockFilters.stock}
+            onChange={(event) => setStockFilter('stock', toStockLevel(event.target.value))}
+          >
+            {STOCK_LEVEL_CHOICES.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </label>
+      </div>
       <div className={STAT_GRID}>
         <StatCard label="Items" value={String(rowsOnScreen.length)} pending={isLoadingFigures} />
         <StatCard label="Qty on hand" value={fmtQty(sumQty(rowsOnScreen, (row) => row.qty))} pending={isLoadingFigures} />
         <StatCard label="PO qty incoming" value={fmtQty(sumQty(rowsOnScreen, (row) => row.poQty))} pending={isLoadingFigures} />
         <StatCard label="Zero stock, no PO" value={String(zeroStockNoPoCount)} pending={isLoadingFigures} />
       </div>
-      {stockQuery.isError ? (
+      {loadError && (
         <div className="text-sm text-err">
-          {stockQuery.error instanceof Error ? stockQuery.error.message : 'Hinlim stock did not load.'} Press Refresh to try again.
+          {loadError instanceof Error ? loadError.message : 'Hinlim stock did not load.'} Press Refresh to try again.
         </div>
-      ) : (
+      )}
+      {(stockQuery.data || !loadError) && (
         <DataTable<HinlimStockRow>
           tableId="hinlim-stock"
           exportName="hinlim-stock"
           exportXlsx
           columns={HINLIM_COLUMNS}
-          rows={allRows}
+          rows={matchingRows}
           loading={stockQuery.isLoading}
-          clientSearch={{ placeholder: 'Search name, Id, description or material' }}
           emptyLabel={stockQuery.isLoading ? 'Asking Hin Lim for stock…' : 'No Hin Lim items to show.'}
           getRowKey={(row) => row.hinlimId}
+          pageSize={pageSize}
+          pageSizeOptions={PAGE_SIZE_CHOICES}
+          onPageSizeChange={setPageSize}
           onFilteredRowsChange={setFilteredRows}
         />
       )}
