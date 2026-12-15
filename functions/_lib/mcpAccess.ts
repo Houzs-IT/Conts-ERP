@@ -127,7 +127,11 @@ export function secretVerdict(k: string): 0 | 1 | 4 {
   const w = keyWords(k);
   return !secretWords(w) ? 0 : aboutWords(w) ? 4 : 1;
 }
-const DATE_LIKE = /^\d{4}-\d{2}-\d{2}(?:[T ][\d:.]+(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+/** An ISO date (1900-2099, a real month and day), with an optional hh:mm[:ss[.fff]] time and zone. The time is
+ *  only that shape, so "2024-12-15 4455" and "4455-12-15" are not dates. */
+const DATE_LIKE = /^(?:19|20)\d\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?:[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+/** A written date in a label's value: "12 Dec", "12 December 2024", "Dec 12, 2024". */
+const WRITTEN_DATE = /^(?:(?:[1-9]|[12]\d|3[01])[ -](?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]{0,6}\.?(?:[ -](?:19|20)\d\d)?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]{0,6}\.? (?:[1-9]|[12]\d|3[01])(?:,? (?:19|20)\d\d)?)$/i;
 /** A value an about-name may keep: true/false, a number, null, a date. */
 export function aboutValueHarmless(v: unknown): boolean {
   return v === null || typeof v === 'boolean' || typeof v === 'number' || (typeof v === 'string' && DATE_LIKE.test(v));
@@ -789,12 +793,17 @@ const LABEL_COUNT_WORDS = new Set(['count', 'counts', 'length', 'min', 'max', 'm
  *  money is kept too. A bare number is kept only after a count label, and never 4 to 8 digits; a single token with a
  *  digit is otherwise always withheld. */
 function labelValueKept(label: string, sv: number, head: string): boolean {
-  if (isProse(head)) return true;
+  const words = keyWords(label);
+  // A hint is a clue to the code, so it is withheld even as prose ("Password hint: name of my first dog").
+  if (isProse(head) && !words.some((x) => x === 'hint' || x === 'hints')) return true;
   if (/^-?\d{1,3}$/.test(head) || /^-?\d+\.\d+$/.test(head) || /^\d{9,}$/.test(head)) {
-    if (!/^\d{4,8}$/.test(head) && keyWords(label).some((x) => LABEL_COUNT_WORDS.has(x))) return true;
+    if (!/^\d{4,8}$/.test(head) && words.some((x) => LABEL_COUNT_WORDS.has(x))) return true;
   }
   if (sv === 1) return false;
-  return /^(true|false|yes|no)$/i.test(head) || DATE_LIKE.test(head) || /^(?:RM|MYR|USD|SGD|S?\$)[ \t]?\d[\d,]*(?:\.\d+)?$/i.test(head);
+  if (/^(true|false|yes|no)$/i.test(head) || DATE_LIKE.test(head) || WRITTEN_DATE.test(head)) return true;
+  // Money, but not a bare 4 to 8 digit run behind a currency sign ("RM 4455" may be the code).
+  const money = /^(?:RM|MYR|USD|SGD|S?\$)[ \t]?(\d[\d,]*(?:\.\d+)?)$/i.exec(head);
+  return !!money && !/^\d{4,8}$/.test(money[1]);
 }
 function labelVerdict(label: string): 0 | 1 | 4 | 5 {
   if (LOCAL_SECRET_LABEL.test(label)) return 1;
@@ -835,6 +844,8 @@ function lineEnd(t: string, at: number, max = Infinity, json = false): number {
       continue;
     }
     if (json && c === 34 && closesJsonString(t, e)) return e;
+    // " | " is a column break: a value never runs through it ("Pin pad: 1 | RM 450.00").
+    if (c === 124 && e > at && (t[e - 1] === ' ' || t[e - 1] === '\t') && (t[e + 1] === ' ' || t[e + 1] === '\t')) return e;
     if (c === 44 || c === 59 || c === 124 || c === 47) { NEXT_LABEL.lastIndex = e; if (NEXT_LABEL.test(t)) return e; }
   }
   return stop;
