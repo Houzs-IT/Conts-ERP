@@ -86,7 +86,7 @@ const styleGroupLabel = (row: HinlimStockRow): string =>
 const sumQty = (rows: HinlimStockRow[], pickQty: (row: HinlimStockRow) => number | null): number =>
   rows.reduce((total, row) => total + (pickQty(row) ?? 0), 0);
 
-const HINLIM_COLUMNS: Column<HinlimStockRow>[] = [
+const HINLIM_COLUMN_SPECS: Column<HinlimStockRow>[] = [
   { key: 'id', label: 'Id', width: '7%', render: (row) => row.hinlimId, getValue: (row) => row.hinlimId },
   {
     key: 'name', label: 'Name', width: '20%',
@@ -124,6 +124,8 @@ const HINLIM_COLUMNS: Column<HinlimStockRow>[] = [
     render: (row) => row.lastModified ?? '-', getValue: (row) => row.lastModified ?? '', dateValue: (row) => row.lastModified,
   },
 ];
+
+const HINLIM_COLUMNS = HINLIM_COLUMN_SPECS.map((column) => ({ ...column, disableFilter: true }));
 
 export function HinlimStock() {
   const queryClient = useQueryClient();
@@ -247,6 +249,7 @@ export function HinlimStock() {
           loading={stockQuery.isLoading}
           emptyLabel={stockQuery.isLoading ? 'Asking Hin Lim for stock…' : 'No Hin Lim items to show.'}
           getRowKey={(row) => row.hinlimId}
+          lockedLayout
           pageSize={pageSize}
           pageSizeOptions={PAGE_SIZE_CHOICES}
           onPageSizeChange={setPageSize}
