@@ -17,7 +17,7 @@ const SHAPES: Record<string, string> = {
   escapedWord: "a\\/",
   escapedSpaced: "a\\/b ",
   percentWord: "%2525252F",
-  denseLinks: "/d/ZZTESTx ",
+  denseLinks: "/d/ZZTESTtok1 ",
   html: '<p>Tom &amp; Jerry &lt;b&gt; &#47;x&#47; <a href="/scm/a?b=1&amp;c=2">x</a></p>\n',
 };
 
@@ -96,7 +96,7 @@ describe("link scrub limits", () => {
   });
 
   it("keeps the text between links as it was, with links dense enough to be flattened in chunks", () => {
-    const s = Array.from({ length: 10_000 }, (_, i) => `n${i} /d/ZZTEST${i}`).join(" ");
+    const s = Array.from({ length: 10_000 }, (_, i) => `n${i} /d/ZZTESTtok${i}`).join(" ");
     const want = Array.from({ length: 10_000 }, (_, i) => `n${i} ${LINK_WITHHELD}`).join(" ");
     expect(withholdSigninLinks(s)).toBe(want);
   });

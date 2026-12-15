@@ -323,6 +323,15 @@ Tests are in `engine/backend/src/conts/mcp/*.test.ts` (light suite).
   Bytes that are not text under a type that says nothing are never rewritten: one that holds a link (also once its
   NULs are taken out, as UTF-32 would show it) is refused (422), and over 2 MB the reply says the file is of no known
   type, not that it is text.
+- **Round 3 (review of #1721):** UTF-32 (by its mark too) and any file with NULs anywhere is also checked with the
+  NULs taken out; one that shows a link then is refused (422) or its mail part withheld. A word over 8 KB is withheld
+  whole only for escapes that spell ASCII (`\u002f`, `&#47;`, `%2F`...), so Python `ensure_ascii` Chinese, RTF and
+  `&#25105;` text pass. Mail of more than 1,000 parts is refused (422). Mail is found after a UTF-8 mark or blank
+  lines and with headers up to 256 KB, under any name. `<wbr>`, soft hyphens and zero-width characters are taken out
+  before matching; `\u{2F}`, CSS `\2f`, octal `\57`, `%u002F`, fullwidth `／`, backslashes or doubled slashes for
+  slashes, and text `data:` URIs are decoded. A path-only `/d/`, `/c/`, `/b/` link needs a token of 8 or more
+  characters ("Unit /d/12A" is an address); after a site address any length counts. A "+" is a space only in a
+  query, so base64 data is not read as links.
 - **A text file over 2 MB is not sent** (`TEXT_SCRUB_MAX_BYTES`): it is too large to check for links within a Worker's
   memory, so the reply says so and to open it in Dream Crafter ERP. It is never sent unchecked. Each check is one pass
   over the bytes; `tests/mcpTextFiles.test.ts` runs every adversarial shape at 2 MB under a 48 MB heap and in linear

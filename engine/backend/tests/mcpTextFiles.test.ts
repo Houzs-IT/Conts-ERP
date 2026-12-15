@@ -13,6 +13,8 @@ const backend = path.resolve(__dirname, "..");
 const filePartsTs = path.join(backend, "src/conts/mcp/file-parts.ts");
 const shapesMjs = path.join(backend, "tests/fixtures/mcpTextFileShapes.mjs");
 
+const REFUSED = new Set(["emlManyParts", "emlBoundaryLabels", "emlNestedFlood"]);
+
 type Timing = { shape: string; ok: boolean; small: number; big: number };
 
 function runShape(shape: string): { status: number | null; out: string; timing: Timing | null } {
@@ -47,7 +49,8 @@ describe("text file scrub at the 2 MB cap", () => {
     const t = r.timing;
     expect(t).not.toBeNull();
     if (!t) return;
-    expect(t.ok).toBe(true);
+    // Mail of more than MAX_MAIL_PARTS parts is refused whole (review of #1721); every other shape is sent.
+    expect(t.ok).toBe(!REFUSED.has(shape));
     expect(t.big).toBeLessThan(15_000);
     // Four times the input: linear is about 4x; quadratic would be 16x. Only judged when the big run is long enough
     // to measure.

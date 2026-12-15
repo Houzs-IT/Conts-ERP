@@ -56,6 +56,11 @@ export const SHAPES = {
     for (let i = 0; i < 12; i++) s = `Content-Type: multipart/mixed; boundary=b${i}\r\n\r\n--b${i}\r\n${s}--b${i}--\r\n`;
     return { bytes: enc(head + s), mimeType: "message/rfc822", fileName: "zztest.eml" };
   },
+  emlNestedFlood: (n) => {
+    let open = "";
+    for (let i = 0; i < 8; i++) open += `Content-Type: multipart/mixed; boundary=b${i}\r\n\r\n--b${i}\r\n`;
+    return { bytes: enc(head + open + fill("\n--b7", n - head.length - open.length)), mimeType: "message/rfc822", fileName: "zztest.eml" };
+  },
   emlHeaderWords: (n) => {
     const w = `=?utf-8?B?${btoa("ZZTEST ")}?= `;
     return { bytes: enc(`${head}Subject: ${fill(w + "\r\n ", n - head.length - 20)}\r\n\r\nhi\r\n`), mimeType: "message/rfc822", fileName: "zztest.eml" };

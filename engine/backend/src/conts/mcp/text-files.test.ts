@@ -338,3 +338,125 @@ describe("review of #1721, round 2", () => {
     expect(out).toContain("From: zztest@zztest.invalid");
   });
 });
+
+describe("review of #1721, round 3", () => {
+  const head = "From: zztest@zztest.invalid\r\nMIME-Version: 1.0\r\n";
+  const u16le = (t: string): number[] => [...t].flatMap((c) => [c.charCodeAt(0) & 0xff, c.charCodeAt(0) >> 8]);
+  const u32le = (t: string): number[] => [...t].flatMap((c) => [c.charCodeAt(0), 0, 0, 0]);
+
+  it("1: UTF-32 LE with its byte-order mark is checked (as text/plain, octet-stream, and a utf-32 mail part)", () => {
+    const bytes = new Uint8Array([0xff, 0xfe, 0, 0, ...u32le(`note ${LINK}`)]);
+    expect(withoutSigninLinks(bytes, "text/plain", "zztest.txt")).toBe("unreadable");
+    expect(withoutSigninLinks(bytes, "application/octet-stream", "zztest.dat")).toBe("binary-link");
+    const part = latin1(bytes);
+    const out = scrub(enc(`${head}Content-Type: text/plain; charset=utf-32\r\nContent-Transfer-Encoding: base64\r\n\r\n${btoa(part)}\r\n`), "message/rfc822", "zztest.eml");
+    expect(out).toContain("withheld");
+    expect(out).not.toContain(btoa(part));
+  });
+
+  it("2: NULs past the first 8 KB are checked too (UTF-16 after 9000 bytes of ASCII)", () => {
+    const bytes = new Uint8Array([...enc(`${"a".repeat(9000)}\n`), ...u16le(`go ${LINK}`)]);
+    expect(withoutSigninLinks(bytes, "text/plain", "zztest.txt")).toBe("unreadable");
+    expect(withoutSigninLinks(bytes, "application/octet-stream", "zztest.dat")).toBe("binary-link");
+  });
+
+  it("3: long words with escapes of other characters (Python ensure_ascii Chinese, RTF) are kept; ASCII escapes are not", () => {
+    const chinese = "\\u6211\\u4eec".repeat(1900);
+    expect(chinese.length).toBeGreaterThan(8 * 1024);
+    expect(withholdSigninLinks(`{"note":"${chinese}"}`)).toBe(`{"note":"${chinese}"}`);
+    const rtf = "\\'e9\\'e8\\'ea".repeat(1000);
+    expect(withholdSigninLinks(`x ${rtf} y`)).toBe(`x ${rtf} y`);
+    const ents = "&#25105;&#20204;".repeat(700);
+    expect(withholdSigninLinks(`x ${ents} y`)).toBe(`x ${ents} y`);
+    for (const hidden of ["\\u002f", "\\x2f", "&#47;", "&#x2f;"]) {
+      expect(withholdSigninLinks(`x ${"a".repeat(9000)}${hidden}d y`), hidden).toBe(`x ${LINK_WITHHELD} y`);
+    }
+  });
+
+  it("4: mail of more than MAX_MAIL_PARTS parts is refused whole (8-level nesting then a flood of boundary lines)", async () => {
+    let open = "";
+    for (let i = 0; i < 8; i++) open += `Content-Type: multipart/mixed; boundary=b${i}\r\n\r\n--b${i}\r\n`;
+    const mail = enc(head + open + "\n--b7".repeat(200_000));
+    expect(withoutSigninLinks(mail, "message/rfc822", "zztest.eml")).toBe("too-many-parts");
+    const r = await filePart({ bytes: mail, mimeType: "message/rfc822", fileName: "zztest.eml", uriKind: "zztest", uriId: "1", part: 1, callFor: () => "" });
+    expect(r).toMatchObject({ ok: false, status: 422 });
+  });
+
+  it("5: mail is found after a UTF-8 mark or blank lines, and past 8 KB of headers, under any name", () => {
+    const body = `Content-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\n${btoa(`go ${LINK}`)}\r\n`;
+    for (const [label, mail] of [
+      ["mark", `\xef\xbb\xbf${head}${body}`],
+      ["blank lines", `\r\n\r\n${head}${body}`],
+      ["long headers", `${head}${"X-Zztest-Trace: ".concat("a".repeat(70), "\r\n").repeat(200)}${body}`],
+    ]) {
+      const out = scrub(latin1Bytes(mail), "application/octet-stream", "zztest.dat");
+      expect(out, label).toContain(`go ${LINK_WITHHELD}`);
+      expect(out, label).not.toContain(btoa(`go ${LINK}`));
+    }
+  });
+
+  it("6: links split by <wbr>, soft hyphens and zero-width characters are withheld", () => {
+    for (const split of [
+      `${SITE}/<wbr>invite/<wbr>${TOKEN}`,
+      `${SITE}/in&shy;vite/${TOKEN}`,
+      `${SITE}/in&#8203;vite/${TOKEN}`,
+      `${SITE}/in​vite/${TOKEN}`,
+      `${SITE}/in‌vite/${TOKEN}`,
+      `${SITE}/in‍vite/${TOKEN}`,
+      `${SITE}/in⁠vite/${TOKEN}`,
+      `${SITE}/in­vite/${TOKEN}`,
+    ]) {
+      expect(withholdSigninLinks(`<p>Join: ${split} now</p>`), JSON.stringify(split)).not.toContain(TOKEN);
+    }
+    expect(withholdSigninLinks("<p>long­word /scm/x</p>")).toBe("<p>long­word /scm/x</p>");
+  });
+
+  it("NIT: more undecoded forms are decoded", () => {
+    for (const form of [
+      LINK.replace(/\//g, "\\u{2F}"),
+      LINK.replace(/\//g, "\\2f "),
+      LINK.replace(/\//g, "\\00002f"),
+      LINK.replace(/\//g, "\\57"),
+      LINK.replace(/\//g, "&#00000047;"),
+      LINK.replace(/\//g, "%u002F"),
+      `\\invite\\${TOKEN}`,
+      `//invite//${TOKEN}`,
+      LINK.replace(/\//g, "／"),
+    ]) {
+      expect(withholdSigninLinks(`x ${form} y`), form).not.toContain(TOKEN);
+    }
+  });
+
+  it("NIT: \\f \\v \\b written out start a line before a root link", () => {
+    for (const e of ["\\f", "\\v", "\\b"]) expect(withholdSigninLinks(`Scan:${e}/d/ZZTESTtok123`), e).not.toContain("ZZTESTtok123");
+  });
+
+  it("NIT: two boundary parameters withhold the entity", () => {
+    const mail = `${head}Content-Type: multipart/mixed; boundary=a; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\n${btoa(LINK)}\r\n--b--\r\n`;
+    const out = scrub(enc(mail), "message/rfc822", "zztest.eml");
+    expect(out).toContain("withheld");
+    expect(out).not.toContain(btoa(LINK));
+  });
+
+  it("NIT: a quoted colon in a card parameter does not hide a base64 value; lone-CR and BEGIN-less calendars are unfolded", () => {
+    const vcf = `BEGIN:VCARD\r\nNOTE;X-A="a:b";ENCODING=b:${btoa(LINK)}\r\nEND:VCARD\r\n`;
+    expect(scrub(enc(vcf), "text/vcard", "zztest.vcf")).not.toContain(btoa(LINK));
+    const cr = `BEGIN:VCALENDAR\rDESCRIPTION:${LINK.slice(0, 30)}\r ${LINK.slice(30)}\rEND:VCALENDAR\r`;
+    expect(scrub(enc(cr), "text/calendar", "zztest.ics")).not.toContain(TOKEN);
+    const bare = `DESCRIPTION:${LINK.slice(0, 30)}\r\n ${LINK.slice(30)}\r\n`;
+    expect(scrub(enc(bare), "text/plain", "zztest.txt")).not.toContain(TOKEN);
+  });
+
+  it("NIT: text data: URIs are decoded (body and vCard 4)", () => {
+    const uri = `data:text/html;base64,${btoa(`<a href="${LINK}">x</a>`)}`;
+    expect(withholdSigninLinks(`<iframe src="${uri}"></iframe>`)).not.toContain(btoa(`<a href="${LINK}">x</a>`));
+    expect(scrub(enc(`BEGIN:VCARD\r\nVERSION:4.0\r\nNOTE:${uri}\r\nEND:VCARD\r\n`), "text/vcard", "zztest.vcf")).not.toContain("base64,");
+  });
+
+  it("NIT: no false positives on base64 font data with +/d/ or on addresses like Jalan /B/2 and Unit /d/12A", () => {
+    const font = `"${"QUJD+/d/xyzABCDEFGH0123/c/abcdefgh9+".repeat(400)}"`;
+    expect(withholdSigninLinks(font)).toBe(font);
+    expect(withholdSigninLinks("Lot 3, Jalan /B/2, Unit /d/12A, Taman ZZTEST")).toBe("Lot 3, Jalan /B/2, Unit /d/12A, Taman ZZTEST");
+    expect(withholdSigninLinks(`${SITE}/d/12A`)).toBe(LINK_WITHHELD);
+  });
+});

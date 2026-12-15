@@ -139,6 +139,7 @@ const NOT_SENT: Record<NotSent, { status: number; why: string }> = {
   "too-large-unknown": { status: 413, why: "a file of no known type this large cannot be checked for links" },
   unreadable: { status: 422, why: "this text file could not be read to check it for links" },
   mailbox: { status: 422, why: "this is a mailbox of several messages, which cannot be checked for links here" },
+  "too-many-parts": { status: 422, why: "this message has too many parts to check for links" },
   "binary-link": { status: 422, why: "this file is not text but holds a sign-in link, which cannot be taken out without damaging the file" },
 };
 
