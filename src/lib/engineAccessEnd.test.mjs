@@ -19,6 +19,7 @@ register('data:text/javascript,' + encodeURIComponent(`export async function res
 const { endEngineAccess } = await import('../../functions/_lib/engineAccessEnd.ts');
 const { signSession } = await import('../../functions/_lib/auth.ts');
 const { onRequestPatch } = await import('../../functions/api/users/[id].ts');
+const departments = await import('../../functions/api/departments/[id].ts');
 
 const SECRET = 'zztest-sso-secret-0123456789abcdef0123456789';
 const SESSION_SECRET = 'zztest-session-secret-0123456789abcdef';
@@ -39,6 +40,17 @@ const env = {
       log.push(sql.replace(/\s+/g, ' ').trim());
       if (/information_schema\.columns/.test(sql)) return [{ n: 1 }];
       if (/SELECT email, role FROM users WHERE id = \$1/.test(sql)) return USERS[args[0]] ? [USERS[args[0]]] : [];
+      // Departments: a Cleaning department (d-clean) that still holds an office account, and an office one (d-desk).
+      if (/FROM departments d ORDER BY/.test(sql)) return [
+        { id: 'd-clean', name: 'ZZTEST Cleaning', kind: 'cleaning', side: 'both', sort: 1, head_count: 2 },
+        { id: 'd-desk', name: 'ZZTEST Desk', kind: 'staff', side: 'both', sort: 2, head_count: 1 },
+      ];
+      if (/FROM positions p ORDER BY/.test(sql)) return [];
+      if (/SELECT id, email, role, is_active FROM users WHERE/.test(sql)) {
+        return args[0] === 'd-clean'
+          ? [{ id: 'u-office', email: USERS['u-office'].email, role: 'operations_staff', is_active: 1 }, { id: 'u-field', email: USERS['u-field'].email, role: 'housekeeper', is_active: 1 }]
+          : [{ id: 'u-office', email: USERS['u-office'].email, role: 'operations_staff', is_active: 1 }];
+      }
       if (/SELECT role, is_active, manager_id, full_name, email/.test(sql)) {
         const u = USERS[args[0]];
         return u ? [{ ...u, manager_id: null, full_name: 'ZZTEST Person', phone: null, department_id: null, position_id: null, department: null, position: null, side: 'both' }] : [];
@@ -56,6 +68,11 @@ async function withEngine(fn, answer = () => new Response('{"ok":true}')) {
   globalThis.fetch = async (url, init) => { calls.push({ url: String(url), init }); log.push('<fetch>'); return answer(); };
   try { await fn(); } finally { globalThis.fetch = real; }
   return calls;
+}
+
+async function asBoss(url, method, body) {
+  const token = await signSession(SESSION_SECRET, { userId: 'u-boss', email: 'zztest.boss@zztest.invalid', role: 'management', fullName: 'ZZTEST Boss' }, 1, 1);
+  return new Request(url, { method, headers: { 'content-type': 'application/json', cookie: `tc_session=${token}` }, body: JSON.stringify(body) });
 }
 
 async function patch(id, body) {
@@ -119,5 +136,26 @@ test('an engine refusal is logged; an engine that is down never fails the change
 
 test('no engine on this environment: nothing is sent', async () => {
   const calls = await withEngine(() => endEngineAccess({ TX: env.TX }, 'u-office'));
+  assert.equal(calls.length, 0);
+});
+
+test('a department save that re-roles an office member into a field role ends their engine access, after the save', async () => {
+  log = [];
+  const calls = await withEngine(async () => {
+    const res = await departments.onRequestPatch({ request: await asBoss('https://erp.zztest.invalid/api/departments/d-clean', 'PATCH', { name: 'ZZTEST Cleaning 2' }), env, params: { id: 'd-clean' } });
+    assert.equal(res.status, 200);
+  });
+  assert.equal(calls.length, 1, 'only the office member; the field login never had the engine');
+  const claims = JSON.parse(new TextDecoder().decode(fromB64url(JSON.parse(calls[0].init.body).statement.split('.')[0])));
+  assert.equal(claims.email, 'zztest.clerk@zztest.invalid');
+  const saved = log.findIndex(s => /^UPDATE users SET role = /.test(s));
+  assert.ok(saved >= 0 && saved < log.indexOf('<fetch>'), 'the engine is told only after the re-role');
+});
+
+test('a department save that keeps people on office roles leaves the engine alone', async () => {
+  const calls = await withEngine(async () => {
+    const res = await departments.onRequestPatch({ request: await asBoss('https://erp.zztest.invalid/api/departments/d-desk', 'PATCH', { name: 'ZZTEST Desk 2' }), env, params: { id: 'd-desk' } });
+    assert.equal(res.status, 200);
+  });
   assert.equal(calls.length, 0);
 });

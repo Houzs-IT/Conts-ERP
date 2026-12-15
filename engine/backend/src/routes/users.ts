@@ -1682,8 +1682,13 @@ app.delete("/:id", requirePermission("users.manage"), async (c) => {
     return c.json({ ok: true, action: "deleted" });
   }
 
-  // Soft-delete (default for joined users).
-  await db.update(users).set({ status: "disabled" }).where(eq(users.id, id));
+  // Soft-delete (default for joined users). The reason is overwritten like any
+  // switch-off (statusReasonPatch): an old "access ended in Property OS" reason
+  // left behind would let the next Property OS sign-on switch it back on.
+  await db
+    .update(users)
+    .set({ status: "disabled", status_reason: statusReasonPatch("disabled", undefined) })
+    .where(eq(users.id, id));
 
   // The lorries default-driver clear that used to sit here is gone for the same
   // reason as in the hard-delete block above: the column does not exist in

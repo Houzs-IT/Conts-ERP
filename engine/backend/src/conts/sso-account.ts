@@ -49,22 +49,25 @@ export function statusReasonPatch(status: string | null | undefined, reason: str
 }
 
 /**
- * Property OS ended this person's access: switch the engine account off (until the next sign-on from Property OS),
- * end every session and signed pass, revoke the AI connector's tokens, and void any reset link still open.
- * Acts only on an account Property OS owns (sso_source 'conts': made by, or signed on through, Property OS); an
- * engine-only account that happens to share the email is not Property OS's to switch off. Returns whether such an
- * account exists. Idempotent.
+ * Property OS ended this person's access: end every session and signed pass, revoke the AI connector's tokens, and
+ * void any reset link still open, on whatever engine account has that email. An account Property OS owns
+ * (sso_source 'conts': made by, or signed on through, Property OS) is also switched off until the next sign-on from
+ * Property OS; an engine-only account keeps its status (switching it off is the engine admin's call) but its sessions
+ * still end, so nobody rides one past the end of their access. Returns whether an account with that email exists.
+ * Idempotent.
  */
 export async function endContsAccess(env: Env, email: string): Promise<boolean> {
-  const user = await env.DB.prepare(`SELECT id FROM users WHERE email = ? AND sso_source = ?`)
-    .bind(email.toLowerCase().trim(), CONTS_SSO_SOURCE)
-    .first<{ id: number }>();
+  const user = await env.DB.prepare(`SELECT id, sso_source FROM users WHERE email = ?`)
+    .bind(email.toLowerCase().trim())
+    .first<{ id: number; sso_source: string | null }>();
   if (!user) return false;
-  await env.DB.prepare(
-    `UPDATE users SET status = 'disabled', status_reason = ? WHERE id = ? AND status = 'active'`,
-  )
-    .bind(CONTS_ACCESS_ENDED, user.id)
-    .run();
+  if (isContsSsoAccount(user)) {
+    await env.DB.prepare(
+      `UPDATE users SET status = 'disabled', status_reason = ? WHERE id = ? AND status = 'active'`,
+    )
+      .bind(CONTS_ACCESS_ENDED, user.id)
+      .run();
+  }
   // Cached users and signed passes first (it reads the live tokens), then the rows themselves.
   await bustUserSessions(env, user.id);
   await env.DB.prepare(`DELETE FROM sessions WHERE user_id = ?`).bind(user.id).run();

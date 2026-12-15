@@ -176,13 +176,15 @@ describe("DC-02: engine access follows Property OS", () => {
     expect(once.session_pass).toBeUndefined();
   });
 
-  it("the end-access message leaves an engine-only account with the same email alone", async () => {
+  it("the end-access message ends an engine-only account's sessions but leaves its status to the engine", async () => {
     raw.prepare("INSERT INTO users (email, name, role_id, status, password_hash) VALUES (?, 'ZZTEST Clerk', 1, 'active', 'x')").run(EMAIL);
     raw.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES ('zztest-own', ?, ?)").run(user().id, new Date(Date.now() + 3_600_000).toISOString());
+    raw.prepare("INSERT INTO mcp_tokens (id, user_id) VALUES ('zztest-mcp', ?)").run(user().id);
     const res = await post(sso, "/end", { statement: await sign({ aud: "end-access", email: EMAIL, exp: Date.now() + 45_000 }) });
-    expect(await res.json()).toEqual({ ok: true, found: false });
-    expect(user()).toMatchObject({ status: "active", sso_source: null });
-    expect(count("SELECT COUNT(*) AS n FROM sessions")).toBe(1);
+    expect(await res.json()).toEqual({ ok: true, found: true });
+    expect(user()).toMatchObject({ status: "active", status_reason: null, sso_source: null });
+    expect(count("SELECT COUNT(*) AS n FROM sessions")).toBe(0);
+    expect(count("SELECT COUNT(*) AS n FROM mcp_tokens WHERE revoked_at IS NULL")).toBe(0);
   });
 
   it("a refused sign-on does not make Property OS the owner of an account switched off here", async () => {
