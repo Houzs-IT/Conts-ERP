@@ -58,7 +58,7 @@ const BASE_TOKENS = {
      override. Night needs a stronger step because a dark glass pill barely changes at 1.04. */
   hoverFilter: ["brightness(1.04)", "brightness(1.2)"],
   pressFilter: ["brightness(.94)", "brightness(.9)"],
-  field: ["rgba(255,255,255,.8)", "rgba(255,255,255,.06)"],
+  field: ["rgba(255,255,255,.8)", "#11141D"],
   ink: ["#111216", "#EEF1F8"],
   /* Three text tiers: ink, text2, muted. Each keeps 4.5:1 on the darkest tint it can sit on, pressed rows included;
      a fourth grey could not both pass and look different, so faint is the same colour as muted. The main app's
@@ -119,10 +119,10 @@ const BASE_TOKENS = {
   btnGlassEdge: ["rgba(55,70,125,.65)", "rgba(150,175,255,.6)"],
   /* The project stepper: the track, a step not reached yet, the step in progress and a step done. The track is
      decoration (each step's dot has a 3:1 edge and a number), so it stays pale. */
-  stepTrack: ["#D5D9E3", "#3A4055"],
+  stepTrack: ["#D5D9E3", "#525A78"],
   /* The gloss sits on a solid base (the card's own colour, one step above it at night) so the track never shows
      through a step's number. */
-  stepNext: ["linear-gradient(180deg,rgba(255,255,255,.9),rgba(240,244,250,.55)),rgb(247,248,252)", "linear-gradient(180deg,rgba(255,255,255,.14),rgba(255,255,255,.04)),rgb(42,47,66)"],
+  stepNext: ["linear-gradient(180deg,rgba(255,255,255,.9),rgba(240,244,250,.55)),rgb(247,248,252)", "rgb(24,27,38)"],
   stepNextShadow: [
     "inset 0 2px 2px rgba(255,255,255,.95),inset 0 -3px 6px rgba(110,125,160,.15),0 4px 10px -4px rgba(90,105,150,.3)",
     "inset 0 1px 2px rgba(255,255,255,.2),inset 0 -3px 6px rgba(0,0,0,.2),0 4px 10px -4px rgba(0,0,0,.5)",

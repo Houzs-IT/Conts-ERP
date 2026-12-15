@@ -292,7 +292,7 @@ function HomeScreen(): ReactElement {
             placeholder="Search name, building, unit, client, RN- code, SO no or person"
             value={query}
             onChange={(e) => setParam("q", e.target.value)}
-            style={{ width: "100%", minHeight: 46, padding: "0 40px 0 40px", border: `1px solid ${BETA.border}`, borderRadius: 999, background: BETA.field, boxShadow: BETA.btnGlassShadow, font: "inherit", fontSize: 15, color: BETA.ink, boxSizing: "border-box" }}
+            style={{ width: "100%", minHeight: 44, padding: "0 40px 0 40px", border: `1px solid ${BETA.border}`, borderRadius: 12, background: BETA.field, font: "inherit", fontSize: 15, color: BETA.ink, boxSizing: "border-box" }}
           />
           {query && (
             <button type="button" aria-label="Clear the search" onClick={() => setParam("q", "")}
@@ -301,18 +301,18 @@ function HomeScreen(): ReactElement {
             </button>
           )}
         </label>
-        <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: MUTED }}>
-          Brand
+        <label className="flex w-full items-center gap-2 sm:w-auto" style={{ fontSize: 13, color: MUTED }}>
+          <span className="min-w-12 flex-none sm:min-w-0">Brand</span>
           <select aria-label="Filter by brand" value={brand} onChange={(e) => setParam("brand", e.target.value)}
-            style={{ minHeight: 40, padding: "0 12px", border: `1px solid ${BETA.glassEdge}`, borderRadius: 999, background: BETA.field, font: "inherit", fontSize: 14, color: BETA.ink }}>
+            className="min-w-0 flex-1 sm:flex-none" style={{ minHeight: 44, padding: "0 12px", border: `1px solid ${BETA.border}`, borderRadius: 12, background: BETA.field, font: "inherit", fontSize: 14, color: BETA.ink }}>
             <option value="">All brands</option>
             {[...new Set((q.data?.projects ?? []).map((p) => p.brand?.trim()).filter((b): b is string => Boolean(b)))].sort().map((b) => <option key={b} value={b}>{b}</option>)}
           </select>
         </label>
-        <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: MUTED }}>
-          Sort
+        <label className="flex w-full items-center gap-2 sm:w-auto" style={{ fontSize: 13, color: MUTED }}>
+          <span className="min-w-12 flex-none sm:min-w-0">Sort</span>
           <select aria-label="Sort projects" value={sort} onChange={(e) => setParam("sort", e.target.value as HomeSort)}
-            style={{ minHeight: 40, padding: "0 12px", border: `1px solid ${BETA.glassEdge}`, borderRadius: 999, background: BETA.field, font: "inherit", fontSize: 14, color: BETA.ink }}>
+            className="min-w-0 flex-1 sm:flex-none" style={{ minHeight: 44, padding: "0 12px", border: `1px solid ${BETA.border}`, borderRadius: 12, background: BETA.field, font: "inherit", fontSize: 14, color: BETA.ink }}>
             {HOME_SORTS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
           </select>
         </label>

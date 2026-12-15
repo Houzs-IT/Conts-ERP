@@ -69,7 +69,7 @@ export default function SupplyChainEngine({ enginePath, active = true }: { engin
         site.current = engineSession.site;
         signedInAt.current = mintedAt;
         // In the fragment: never sent to a server, and the engine removes it as soon as it has read it.
-        setSrc(`${engineSession.site}/#conts=${b64url(JSON.stringify({ t: engineSession.token, sp: engineSession.sessionPass ?? undefined, p: wanted.current }))}`);
+        setSrc(`${engineSession.site}/#conts=${b64url(JSON.stringify({ t: engineSession.token, sp: engineSession.sessionPass ?? undefined, p: wanted.current, th: document.documentElement.dataset.theme === 'theconts-dark' ? 'dark' : 'light' }))}`);
       })
       .catch(e => { if (live) setError(errorMessage(e, SCREENS_NOT_OPENED)); });
     return () => { live = false; };

@@ -35,7 +35,11 @@
         .boot-screen, .boot-track { animation: none; opacity: 1; }
         .boot-bar { animation: none; width: 100%; opacity: 0.6; }
       }
+      html[data-theme="theconts-dark"], html[data-theme="theconts-dark"] .boot-screen { background: #121211; color: #A39E95; color-scheme: dark; }
+      html[data-theme="theconts-dark"] .boot-mark { box-shadow: 0 0 0 1px #33322E; }
+      html[data-theme="theconts-dark"] .boot-track { background: #33322E; }
     </style>
+    <script>try { if (localStorage.getItem('theconts.theme') === 'dark') document.documentElement.dataset.theme = 'theconts-dark'; } catch (e) {}</script>
   </head>
   <body>
     <!-- The opening screen: the gold mark on the page colour while the app's code downloads and the session is
