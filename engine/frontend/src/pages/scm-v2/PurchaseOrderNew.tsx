@@ -82,7 +82,7 @@ import { DateField } from "../../vendor/scm/components/DateField";
 import { PurchaseOrderHeaderCard, type PoHeaderDateKey } from './PurchaseOrderHeaderCard';
 import { PurchaseOrderReceiptPanel } from './PurchaseOrderReceiptPanel';
 import layout from './PurchaseOrderLayout.module.css';
-import { CURTAIN_LAYER_OPTIONS, purchaseLineVariantCategory, showsVariantEditor } from '../../vendor/scm/lib/variant-editor-groups';
+import { CURTAIN_LAYER_OPTIONS, curtainLayerOf, purchaseLineVariantCategory, showsVariantEditor } from '../../vendor/scm/lib/variant-editor-groups';
 
 const ICON    = { size: 16, strokeWidth: 1.75 } as const;
 const SM_ICON = { size: 14, strokeWidth: 1.75 } as const;
@@ -1548,7 +1548,7 @@ export const PurchaseOrderNew = () => {
                           <span className={styles.fieldLabel}>Layers</span>
                           <select
                             className={styles.fieldSelect}
-                            value={String(l.variants.curtainLayer ?? '')}
+                            value={curtainLayerOf(l.variants)}
                             onChange={(changeEvent) => setVariant(l.rid, 'curtainLayer', changeEvent.target.value)}
                           >
                             <option value="" disabled>Select…</option>

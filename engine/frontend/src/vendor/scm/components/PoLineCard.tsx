@@ -52,7 +52,7 @@ import { SearchableSelect } from './SearchableSelect';
 import { SoLineBinderSelect } from './SoLineBinderSelect';
 import styles from '../../../pages/scm-v2/SalesOrderDetail.module.css';
 import { DateField } from "./DateField";
-import { CURTAIN_LAYER_OPTIONS, purchaseLineVariantCategory, showsVariantEditor } from '../lib/variant-editor-groups';
+import { CURTAIN_LAYER_OPTIONS, curtainLayerOf, purchaseLineVariantCategory, showsVariantEditor } from '../lib/variant-editor-groups';
 
 
 const fmtRm = (centi: number | null | undefined, currency = 'MYR'): string => {
@@ -477,7 +477,7 @@ export const PoLineCard = ({
                 <span className={styles.fieldLabel}>Layers</span>
                 <SearchableSelect
                   className={styles.fieldSelect}
-                  value={String(l.variants.curtainLayer ?? '')}
+                  value={curtainLayerOf(l.variants)}
                   disabled={identityLocked}
                   onChange={(layer) => onSetVariant('curtainLayer', layer)}
                   options={CURTAIN_LAYER_OPTIONS.map((layer) => ({ value: layer.value, label: layer.label }))}

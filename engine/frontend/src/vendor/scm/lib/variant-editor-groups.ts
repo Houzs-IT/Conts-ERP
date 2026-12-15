@@ -18,6 +18,9 @@ export const CURTAIN_LAYER_OPTIONS = [
   { value: 'DOUBLE', label: 'Double' },
 ] as const;
 
+export const curtainLayerOf = (variants: Record<string, unknown>): 'SINGLE' | 'DOUBLE' =>
+  String(variants.curtainLayer ?? '').toUpperCase() === 'DOUBLE' ? 'DOUBLE' : 'SINGLE';
+
 type SkuCategoryFields = { category: string; sub_category?: string | null };
 
 export const purchaseLineVariantCategory = (

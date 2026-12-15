@@ -158,10 +158,11 @@ describe("renovation contract lines", () => {
 });
 
 describe("curtain lines", () => {
-  test("a curtain line prints its layer after the fabric", () => {
+  test("a double-layer curtain prints DOUBLE LAYER after the fabric", () => {
     expect(buildVariantSummary("soft", { fabricCode: "CT-204", curtainLayer: "DOUBLE" }, { labelled: true })).toBe("Fabric: CT-204 / DOUBLE LAYER");
   });
-  test("a curtain line with no layer picked prints the fabric alone", () => {
+  test("single layer is the default and prints the fabric alone, picked or not", () => {
+    expect(buildVariantSummary("soft", { fabricCode: "CT-204", curtainLayer: "SINGLE" })).toBe("CT-204");
     expect(buildVariantSummary("soft", { fabricCode: "CT-204" })).toBe("CT-204");
   });
 });

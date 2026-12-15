@@ -327,8 +327,7 @@ export function buildVariantSummary(
     if (seat) segments.push(`SEAT ${seat}`);
     if (leg)  segments.push(`LEG ${leg}`);
   }
-  const curtainLayer = str(variants.curtainLayer).toUpperCase();
-  if (curtainLayer) segments.push(`${curtainLayer} LAYER`);
+  if (str(variants.curtainLayer).toUpperCase() === 'DOUBLE') segments.push('DOUBLE LAYER');
 
   // Special orders always appended last, labelled so they read clearly in the
   // combined "Description 2" string (Commander 2026-05-28: "还要加 special order").

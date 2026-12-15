@@ -73,7 +73,7 @@ import { DateField } from "./DateField";
 import { DiscountInput } from './DiscountInput';
 import { NumberInput, cleanNumericText } from './NumberInput';
 import { variantCategoryOf } from '../lib/renovationVariantCategory';
-import { CURTAIN_LAYER_OPTIONS } from '../lib/variant-editor-groups';
+import { CURTAIN_LAYER_OPTIONS, curtainLayerOf } from '../lib/variant-editor-groups';
 import { RenovationPhotoButton, qtyForAmount, renovationLineStyles as compactStyles } from './renovationSoLineCompact';
 
 const SYSTEM_WRITTEN_ITEM_CODES: ReadonlySet<string> = new Set(['RENO-ADJUST', 'RENO-PROGRESS', 'RENO-CREDIT']);
@@ -1467,7 +1467,7 @@ const SoLineCardInner = ({
             />
             <VariantSelect
               label="Layers"
-              value={String(draft.variants.curtainLayer ?? '')}
+              value={curtainLayerOf(draft.variants)}
               disabled={!specOpen}
               options={CURTAIN_LAYER_OPTIONS.map((layer) => ({ value: layer.value, priceSen: 0, display: layer.label }))}
               onChange={(layer) => setVariant('curtainLayer', layer)}
