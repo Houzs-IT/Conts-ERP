@@ -70,7 +70,7 @@ export function pathIsCanonical(p: string): boolean {
 export function keyWords(k: string): string[] {
   return String(k ?? '')
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .replace(/([A-Z])(?=[A-Z][a-z])/g, '$1 ')
     .toLowerCase()
     .split(/[^a-z0-9]+/)
     .map(w => w.replace(/\d+$/, ''))
@@ -154,13 +154,32 @@ export function redactSecrets(v: unknown): { value: unknown; removed: Set<string
       const access = accessItem(o);
       const out: Record<string, unknown> = {};
       for (const [k, val] of Object.entries(o)) {
-        if (isSecretKeyName(k) || (access && ACCESS_CODE_KEYS.has(k))) { removed.add(k); continue; }
+        if (isSecretKeyName(k) || (access && ACCESS_CODE_KEYS.has(k))) { removed.add(k); hits++; continue; }
         out[k] = walk(val, depth + 1);
       }
       return out;
     }
+    // JSON written into a string ({"data":"{\"password\":...}"}): read, scrubbed and written back, three levels at
+    // most; a large one by the text rules.
+    if (typeof x === 'string' && strings < 3 && /^\s*[{[]/.test(x)) {
+      if (x.length > MAX_JSON_PARSE_CHARS) {
+        const clean = scrubJsonText(x);
+        if (clean === null) { removed.add('(embedded JSON)'); hits++; return JSON_TEXT_WITHHELD; }
+        if (clean !== x) { removed.add('(embedded JSON)'); hits++; }
+        return clean;
+      }
+      let inner: unknown;
+      try { inner = JSON.parse(x); } catch { return x; }
+      if (!inner || typeof inner !== 'object') return x;
+      const before = hits;
+      strings++;
+      const clean = walk(inner, depth + 1);
+      strings--;
+      return hits > before ? JSON.stringify(clean) : x;
+    }
     return x;
   };
+  let strings = 0, hits = 0;
   return { value: walk(v, 0), removed };
 }
 
@@ -464,20 +483,29 @@ export function scrubText(t: string): string {
   if (nl > 0) {
     try { return `${withholdLinksInText(t.slice(0, nl)).text}\n${JSON.stringify(scrubValue(JSON.parse(t.slice(nl + 1))))}`; } catch { /* as text */ }
   }
-  return withholdLinksInText(t).text;
+  // Not strict JSON (NDJSON, a trailing comma, comments) or not JSON at all: credential members by name as text too.
+  const named = scrubJsonText(t);
+  return named === null ? JSON_TEXT_WITHHELD : withholdLinksInText(named).text;
 }
 
 /** A JSON member's name in text, up to the start of its value. */
-/** The next member name at or after `from`: a quote that is not escaped, its string (no line break), then a colon.
- *  Linear: a candidate that is not a name resumes at its closing quote, and an escaped quote (\") never starts one, so
- *  no stretch of text is scanned more than twice (a regex with \\. tried at every \" inside an HTML value was
- *  quadratic: 7 s for 320 KB). Returns [nameStart, nameEnd, valueStart] or null. */
-function nextJsonName(t: string, from: number): [number, number, number] | null {
-  let i = t.indexOf('"', from);
-  while (i >= 0) {
-    let bs = 0;
-    for (let k = i - 1; k >= from && t.charCodeAt(k) === 92; k--) bs++;
-    if (bs % 2 === 1) { i = t.indexOf('"', i + 1); continue; } // an escaped quote
+/** What nextJsonToken found: a member name (then its value starts at valueStart), a string that holds JSON written
+ *  as text ("{\"password\":...}"), or a backslash-quote outside any string (escaped JSON in the text itself). */
+const TOK_NAME = 0, TOK_EMBEDDED = 1, TOK_STRAY_ESCAPE = 2;
+
+/** The next token at or after `from`, which is OUTSIDE any string (the start of the text, or just past a value or a
+ *  string). A JSON lexer: every quote outside a string opens one, the string runs to its closing quote (escapes
+ *  skipped), and the scan goes on past it, so a closing quote never opens a name and string items in a list are
+ *  skipped like any value ("[\"a\", \":\", ...]"). A raw line break, which no JSON string holds, ends a string that
+ *  never closed (prose with a lone quote): the scan goes on from there, outside. Linear: each character once.
+ *  Returns [start, end, valueStart, kind]: for a name, start..end is the name inside its quotes; for an embedded
+ *  string, the string with its quotes. Single-quoted and unquoted names (JSON5, YAML) are out of scope. */
+function nextJsonToken(t: string, from: number): [number, number, number, number] | null {
+  let i = from;
+  for (;;) {
+    i = t.indexOf('"', i);
+    if (i < 0) return null;
+    if (i > from && t.charCodeAt(i - 1) === 92) return [i - 1, i + 1, i + 1, TOK_STRAY_ESCAPE];
     let q = i + 1;
     for (; q < t.length; q++) {
       const c = t.charCodeAt(q);
@@ -485,17 +513,18 @@ function nextJsonName(t: string, from: number): [number, number, number] | null 
       if (c === 34 || c === 10 || c === 13) break;
     }
     if (q >= t.length) return null;
-    if (t.charCodeAt(q) !== 34) { i = t.indexOf('"', q); continue; } // a line break: not a name
+    if (t.charCodeAt(q) !== 34) { i = q + 1; continue; } // a line break: the lone quote was not a string
     let k = q + 1;
     while (k < t.length && /\s/.test(t[k])) k++;
     if (t.charCodeAt(k) === 58 && q > i + 1) {
       k++;
       while (k < t.length && /\s/.test(t[k])) k++;
-      return [i + 1, q, k];
+      return [i + 1, q, k, TOK_NAME];
     }
-    i = q; // not a name: the closing quote may open the next candidate
+    const c1 = t.charCodeAt(i + 1);
+    if ((c1 === 123 || c1 === 91) && q > i + 2) return [i, q + 1, q + 1, TOK_EMBEDDED];
+    i = q + 1; // past the string: outside again
   }
-  return null;
 }
 /** A scalar value right after the colon (sticky). */
 const JSON_SCALAR = /"(?:[^"\\]|\\.)*"|-?\d[\d.eE+-]*|true|false|null/y;
@@ -537,8 +566,9 @@ export const MAX_JSON_TEXT_EDITS = 100_000;
  *    apply ("error":{"code":{"token":...}}).
  *  Names are read as JSON reads them (escapes decoded). Returns null, and the caller withholds the whole text, when a
  *  credential's value never closes, a name's escape is invalid, or there are over MAX_JSON_TEXT_EDITS edits. */
-export function scrubJsonText(t: string): string | null {
-  if (!t.includes('":') && !/"\s+:/.test(t)) return t;
+export function scrubJsonText(t: string, depth = 0): string | null {
+  if (!t.includes('"')) return t;
+  const looksJson = /^\s*[{[]/.test(t);
   // Spans in Int32Arrays (start, end, what): no object per edit, and nothing built unless something changes.
   const grow = (a: Int32Array) => { const b = new Int32Array(a.length * 2); b.set(a); return b; };
   let edits = new Int32Array(3 * 64), ne = 0;      // secret and link edits
@@ -547,7 +577,34 @@ export function scrubJsonText(t: string): string | null {
   let accessFile = false;
   let codeEnd = -1; // the end of the open code/masked/pin value the scan is inside, if any
   let from = 0;
-  for (let m = nextJsonName(t, 0); m; m = nextJsonName(t, from)) {
+  /** A string that holds JSON as text: decoded, scrubbed by the same rules (three levels at most), written back. */
+  const embedded = (a: number, b: number): boolean => {
+    if (depth >= 3) return true;
+    let inner: string;
+    try { inner = JSON.parse(t.slice(a, b)) as string; } catch { return true; }
+    const clean = scrubJsonText(inner, depth + 1);
+    if (clean === null) return false;
+    if (clean !== inner) {
+      if (ne + 3 > edits.length) edits = grow(edits);
+      edits[ne++] = a; edits[ne++] = b; edits[ne++] = 3 + embeddedText.length;
+      embeddedText.push(JSON.stringify(clean));
+    }
+    return true;
+  };
+  const embeddedText: string[] = [];
+  for (let m = nextJsonToken(t, 0); m; m = nextJsonToken(t, from)) {
+    if (m[3] === TOK_STRAY_ESCAPE) {
+      // \" outside any string: JSON written as text, unquoted ({\"password\":...}). In a JSON file that is malformed
+      // (withheld); in other text the scan steps over it.
+      if (looksJson) return null;
+      from = m[1];
+      continue;
+    }
+    if (m[3] === TOK_EMBEDDED) {
+      if (!embedded(m[0], m[1])) return null;
+      from = m[1];
+      continue;
+    }
     const name = jsonName(t.slice(m[0], m[1]));
     if (name === null) return null;
     const at = m[2];
@@ -577,16 +634,28 @@ export function scrubJsonText(t: string): string | null {
     } else if (ACCESS_CODE_KEYS.has(name)) {
       // Inside an open code value already spanned: this one would be dropped in the merge, and measuring it again at
       // every level of nesting is quadratic.
-      if (at < codeEnd) { if (!open && end > at) from = end; continue; }
+      if (at < codeEnd) {
+        if (!open && end > at) {
+          if (c0 === 34 && (t.charCodeAt(at + 1) === 123 || t.charCodeAt(at + 1) === 91) && !embedded(at, end)) return null;
+          from = end;
+        }
+        continue;
+      }
       if (open) end = bracketEnd(t, at);
       else if (c0 === 34 && end < 0) return null;
       if (end < 0) { if (open) return null; continue; }
-      if (!open) from = end;
+      if (!open) {
+        if (c0 === 34 && (t.charCodeAt(at + 1) === 123 || t.charCodeAt(at + 1) === 91) && !embedded(at, end)) return null;
+        from = end;
+      }
       if (nc + 2 > codes.length) codes = grow(codes);
       codes[nc++] = at; codes[nc++] = end;
       if (open) codeEnd = end;
       // the scan goes on INSIDE an open value: whether it is withheld is known only at the end
-    } else if (!open && end > at) from = end; // past a scalar: no name is looked for inside a value
+    } else if (!open && end > at) {
+      if (c0 === 34 && (t.charCodeAt(at + 1) === 123 || t.charCodeAt(at + 1) === 91) && !embedded(at, end)) return null;
+      from = end; // past a scalar: no name is looked for inside a value
+    }
     if (ne / 3 > MAX_JSON_TEXT_EDITS) return null;
   }
   if (!accessFile) nc = 0;
@@ -598,7 +667,8 @@ export function scrubJsonText(t: string): string | null {
   while (i < ne || j < nc) {
     const takeCode = j < nc && (i >= ne || codes[j] <= edits[i]);
     const a = takeCode ? codes[j] : edits[i], b = takeCode ? codes[j + 1] : edits[i + 1];
-    const w = takeCode ? 'null' : edits[i + 2] === 1 ? 'null' : `"${LINK_WITHHELD}"`;
+    const kind = takeCode ? 1 : edits[i + 2];
+    const w = kind === 1 ? 'null' : kind === 2 ? `"${LINK_WITHHELD}"` : embeddedText[kind - 3];
     if (takeCode) j += 2; else i += 3;
     if (a < at) continue;
     pieces.push(t.slice(at, a), w);

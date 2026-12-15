@@ -629,3 +629,33 @@ test('scrub limits (re-review 4): names are looked for between values only, in l
   const long = `{"pad":"${'p'.repeat(MAX_JSON_PARSE_CHARS + 50)}","${'a'.repeat(300_000)}password":"PW8"}`;
   assert.ok(!scrubText(long).includes('PW8'));
 });
+
+test('scrub limits (re-review 5): a JSON lexer, strings in lists skipped; embedded JSON; non-strict JSON; caps', async () => {
+  const { keyWords } = await import('../../functions/_lib/mcpAccess.ts');
+  const pad = 'p'.repeat(MAX_JSON_PARSE_CHARS + 50);
+  const big = (s) => s[0] === '{' ? `{"pad":"${pad}",${s.slice(1)}` : `["${pad}",${s.slice(1)}`;
+  const cases = [
+    '["a", ":", {"password":"SECRET1"}]',
+    '{"x":["", ":"],"password":"SECRET1"}',
+    '{"data":"{\\"password\\":\\"SECRET1\\"}"}',
+    JSON.stringify({ d: JSON.stringify({ e: JSON.stringify({ password: 'SECRET1' }) }) }),
+    '{"code":"{\\"token\\":\\"SECRET1\\"}"}',
+    '["{\\"apiKey\\":\\"SECRET1\\"}"]',
+    '{"a":1,\\"password":"SECRET1"}',
+  ];
+  for (const c of cases) {
+    assert.ok(!scrubText(c).includes('SECRET1'), `small: ${c}`);
+    assert.ok(!scrubText(big(c)).includes('SECRET1'), `over 1 MB: ${c}`);
+  }
+  // Under 1 MB but not strict JSON: NDJSON, a trailing comma, a comment.
+  for (const c of ['{"a":1}\n{"password":"SECRET1"}', '{"a":1,"password":"SECRET1",}', '{"a":1, // note\n"password":"SECRET1"}'])
+    assert.ok(!scrubText(c).includes('SECRET1'), c);
+  // Prose and the embedded JSON's other fields stay.
+  assert.equal(scrubText('He said "hello" and "bye": done'), 'He said "hello" and "bye": done');
+  assert.deepEqual(JSON.parse(JSON.parse(scrubText('{"data":"{\\"password\\":\\"S\\",\\"n\\":1}"}')).data), { n: 1 });
+  // keyWords: linear on capitals, same words as before.
+  const t0 = performance.now(); keyWords('A'.repeat(1_000_000)); assert.ok(performance.now() - t0 < 1000);
+  assert.deepEqual(keyWords('SSOToken'), ['sso', 'token']);
+  assert.deepEqual(keyWords('XMLHttpRequest'), ['xml', 'http', 'request']);
+  assert.deepEqual(keyWords('APIKeyHMACSecret'), ['api', 'key', 'hmac', 'secret']);
+});
