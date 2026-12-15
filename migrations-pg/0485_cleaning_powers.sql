@@ -8,8 +8,8 @@
 -- itself, at the scope where resolveRole (functions/_lib/access.ts) would have found it, as 0478 did for Sales order.
 --
 -- APPLY before deploying the Property OS change: production through the GitHub workflow "Apply migrations to production"
--- with only=0484, dry run first.
--- REVERSAL: DELETE FROM pos.access_rules WHERE updated_by = 'migration 0484';
+-- with only=0485, dry run first.
+-- REVERSAL: DELETE FROM pos.access_rules WHERE updated_by = 'migration 0485';
 set local search_path = pos;
 
 WITH power(area) AS (VALUES ('cleaningPay'), ('cleaningBilling'), ('cleaningPrices')),
@@ -36,6 +36,6 @@ at_scope AS (
 INSERT INTO access_rules (scope, scope_id, area, level, updated_by)
 SELECT scope, scope_id, area,
   CASE WHEN area = 'cleaningPrices' AND level <> 'full' THEN 'none' ELSE level END,
-  'migration 0484'
+  'migration 0485'
 FROM at_scope
 ON CONFLICT (scope, scope_id, area) DO NOTHING;
