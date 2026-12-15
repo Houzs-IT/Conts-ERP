@@ -49,6 +49,7 @@ const POWER_AREAS: Record<string, (levelsBeforeSplit: ContsAccess) => ContsLevel
   renoTerms: (levelsBeforeSplit) => (levelsBeforeSplit.scSales === "full" ? "full" : "none"),
   renoBillOwn: (levelsBeforeSplit) => (rank(levelsBeforeSplit.scSales) >= 2 ? levelsBeforeSplit.scSales : "none"),
   skuCreate: () => "none",
+  skuEdit: () => "none",
 };
 const SUPPLY_CHAIN_AREAS = [
   "scSales", "scQuotations", "scPackages", "scVariationOrders", "scDeliveryOrders", "scDeliveryReturns",
@@ -147,6 +148,7 @@ export function contsPermissions(a: ContsAccess): string[] {
   keys.push(...ladder(a.renoTerms, [], ["scm.renovation.terms"], []));
   keys.push(...ladder(a.soPickSalesperson, [], ["scm.so.attribute_other"], []));
   keys.push(...ladder(a.skuCreate, [], ["scm.products.create_sku"], []));
+  keys.push(...ladder(a.skuEdit, [], ["scm.products.edit_sku"], []));
   keys.push(...ladder(a.scProcurement, [], ["scm.renovation.po_split"], []));
   keys.push(...ladder(a.scInvoices, [], ["scm.renovation.bill"], []));
   // The bill route holds them to the orders in their sales scope (scm/routes/renovation.ts).

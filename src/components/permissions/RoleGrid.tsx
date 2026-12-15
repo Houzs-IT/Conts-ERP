@@ -10,7 +10,7 @@ import { COMPANY_LABEL, SIDE_OPTIONS, categorySide } from './shared';
 import { TIER_HINT, TIER_LABEL, TierBoxes } from './TierBoxes';
 
 /** `ownGrant`: given one by one, so the group row's ticks leave it alone (owner statement close part 2b). */
-export interface GridArea { key: string; label: string; ownGrant?: boolean; noEdit?: boolean }
+export interface GridArea { key: string; label: string; ownGrant?: boolean; noEdit?: boolean; tickAt?: TierLevel }
 export interface GridCategory { group: string; areas: GridArea[] }
 export interface RoleCompany { key: string; label: string; categories: GridCategory[] }
 
@@ -79,6 +79,19 @@ export default function RoleGrid({ companies, levels, savedLevels, isLocked, onC
     const keys = areas.map(area => area.key);
     const noEditKeys = areas.filter(area => area.noEdit).map(area => area.key);
     const editKeys = keys.filter(key => !noEditKeys.includes(key));
+    const tickAt = areas.length === 1 ? areas[0].tickAt : undefined;
+    if (tickAt) return (
+      <TierBoxes
+        states={statesFor(levels, keys)}
+        label={label}
+        hasEdit
+        onlyTier={tickAt}
+        isDisabled={isLocked}
+        isChanged={keys.some(key => levels[key] !== savedLevels[key])}
+        onRaise={() => onChange(raiseTo(levels, keys, tickAt))}
+        onLower={() => onChange(lowerBelow(levels, keys, 'view'))}
+      />
+    );
     return (
       <TierBoxes
         states={{ ...statesFor(levels, keys), edit: tierState(levels, editKeys, 'edit') }}

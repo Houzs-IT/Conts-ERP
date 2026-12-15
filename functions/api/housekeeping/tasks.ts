@@ -1,3 +1,4 @@
+import { maySeeCleanerPay } from '../../_lib/cleaningPowers';
 import { type Env, all, one, run, json, fail, audit, nowIso } from '../../_lib/db';
 import { requireSession, isFieldRole } from '../../_lib/auth';
 import { MYT_DATE, SHEET_CLEANER, hhmm, linenSet, resolveUnit, rosterByIds, pickedCleanerIds } from '../../_lib/ops';
@@ -147,7 +148,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   // amounts) at its prices in force on the job's day, for the unit's layout or, at an outside address, the layout picked.
   // What the office typed wins. An external job charges the client the owner price.
   let amount: number | null = b?.amount ?? null;
-  let cleanerPay: number | null = b?.cleanerPay ?? null;
+  let cleanerPay: number | null = maySeeCleanerPay(session) ? b?.cleanerPay ?? null : null;
   let serviceItemId: string | null = null;
   const service = priced && await hasServicePrices(env);
   if (service) {

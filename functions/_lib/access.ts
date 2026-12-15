@@ -25,6 +25,7 @@ export interface Area {
   hidden?: boolean;
   // Its handlers ask session.manage for every write, so Edit would act as View: the chart offers no Edit box.
   noEdit?: boolean;
+  tickAt?: 'view' | 'edit';
 }
 
 /** Which side of the business an account works on (migration 0143): The Conts is rental, Dream Crafter the supply
@@ -88,14 +89,17 @@ export const AREAS: Area[] = [
   { key: 'guests', label: 'Guests', group: 'Reservations', api: ['guests'] },
   { key: 'operations', label: 'Today', group: 'Operations', api: ['operations'] },
   { key: 'cleaning', label: 'Cleaning', group: 'Operations', api: ['housekeeping', 'tasks'] },
+  { key: 'cleaningPay', label: 'Cleaner pay', group: 'Operations', api: [], ownGrant: true, tickAt: 'view' },
+  { key: 'cleaningBilling', label: 'Cleaning: outside billing', group: 'Operations', api: [], ownGrant: true },
+  { key: 'cleaningPrices', label: 'Set cleaning prices', group: 'Operations', api: [], ownGrant: true, tickAt: 'edit' },
   { key: 'maintenance', label: 'Maintenance', group: 'Operations', api: ['maintenance'] },
   // Changing the maintenance job list and its prices (migration 0459): management only, unless given (chew, 9 Dec 2026,
   // "只有管理层"). The rest of the office reads the list through Maintenance.
-  { key: 'maintenanceJobList', label: 'Maintenance job list', group: 'Operations', api: [], managed: true, ownGrant: true },
+  { key: 'maintenanceJobList', label: 'Maintenance job list', group: 'Operations', api: [], managed: true, ownGrant: true, tickAt: 'edit' },
   // On a contractor job: what we pay the contractor, the quote and who pays, and so its close (stage 4 of the task flow):
   // management only, unless given (chew, 9 Dec 2026 "只有管理层", the money model confirmed 10 Dec 2026). The rest of the
   // office names the contractor and the visit; the handlers check it (isContractorJob in maintenance.ts).
-  { key: 'maintenanceOutsource', label: 'Contractor jobs: price and who pays', group: 'Operations', api: [], managed: true, ownGrant: true },
+  { key: 'maintenanceOutsource', label: 'Contractor jobs: price and who pays', group: 'Operations', api: [], managed: true, ownGrant: true, tickAt: 'edit' },
   // Field staff's HR record: IC, bank, salary and statutory (PLAN-hr-employees.md). Its own group so Operations staff do
   // not see pay by default. The cleaner and technician rosters themselves stay under Operations.
   { key: 'hr', label: 'Employees', group: 'HR', api: ['employees', 'attendance', 'punch-sites', 'leaves', 'payroll', 'working-hours', 'penalties', 'labor-cost'], strictRead: true },
@@ -113,14 +117,14 @@ export const AREAS: Area[] = [
   // Owner statement close (chew, 11 Nov 2026): each month's owner statements locked in stages, unit by unit. The page is its
   // own area; locking each stage and unlocking are separate powers chew gives person by person ("lock 的功能我会自己
   // assign 去相关做的同事去lock"). Migrations 0302 and 0303 closed them for every department until management opens them.
-  { key: 'lockIncome', label: 'Lock income', group: 'Units', api: [], managed: true, ownGrant: true },
-  { key: 'lockDeductions', label: 'Lock deductions', group: 'Units', api: [], managed: true, ownGrant: true },
-  { key: 'lockO2', label: 'Lock O2', group: 'Units', api: [], managed: true, ownGrant: true },
-  { key: 'unlockStep', label: 'Unlock a step', group: 'Units', api: [], managed: true, ownGrant: true },
+  { key: 'lockIncome', label: 'Lock income', group: 'Units', api: [], managed: true, ownGrant: true, tickAt: 'edit' },
+  { key: 'lockDeductions', label: 'Lock deductions', group: 'Units', api: [], managed: true, ownGrant: true, tickAt: 'edit' },
+  { key: 'lockO2', label: 'Lock O2', group: 'Units', api: [], managed: true, ownGrant: true, tickAt: 'edit' },
+  { key: 'unlockStep', label: 'Unlock a step', group: 'Units', api: [], managed: true, ownGrant: true, tickAt: 'edit' },
   // Owner statement close part 3 (chew, 11 Nov 2026: "final 解锁权限我也能assign"): making a statement final and unlocking
   // a final one are powers of their own, given one by one like the locks.
-  { key: 'makeFinal', label: 'Make final', group: 'Units', api: [], managed: true, ownGrant: true },
-  { key: 'unlockFinal', label: 'Unlock final', group: 'Units', api: [], managed: true, ownGrant: true },
+  { key: 'makeFinal', label: 'Make final', group: 'Units', api: [], managed: true, ownGrant: true, tickAt: 'edit' },
+  { key: 'unlockFinal', label: 'Unlock final', group: 'Units', api: [], managed: true, ownGrant: true, tickAt: 'edit' },
   { key: 'serviceCases', label: 'Service cases', group: 'Service cases', api: [] },
   { key: 'serviceMetrics', label: 'Quality metrics', group: 'Service cases', api: [] },
   // Picker lists and SLA lead times; changing them needs Full, as it did on Service cases.
@@ -136,7 +140,7 @@ export const AREAS: Area[] = [
   { key: 'projectSettings', label: 'Project settings', group: 'Projects', api: [] },
   // The engine's projects.design.override: skip 3D or 2D, a 4th amendment, change a stage's days. Edit or Full opens it.
   // Given one by one, so Full on Projects never reaches it.
-  { key: 'designOverride', label: 'Design overrides', group: 'Projects', api: [], ownGrant: true },
+  { key: 'designOverride', label: 'Design overrides', group: 'Projects', api: [], ownGrant: true, tickAt: 'edit' },
   // Each salesperson's own commission (owner, 25 Nov 2026: "sales 才有这个"). Migration 0376 opens it for the Sales
   // department only; the engine answers each person with their own share whatever the menu shows.
   // vocab-ok: a salesperson's commission on renovation sales, not the channel's service fee
@@ -147,11 +151,12 @@ export const AREAS: Area[] = [
   { key: 'scVariationOrders', label: 'VO', group: 'Supply chain', api: [] },
   { key: 'scDeliveryOrders', label: 'Delivery orders', group: 'Supply chain', api: [] },
   { key: 'scDeliveryReturns', label: 'Delivery returns', group: 'Supply chain', api: [] },
-  { key: 'soPickSalesperson', label: 'Pick another salesperson', group: 'Supply chain', api: [], ownGrant: true },
-  { key: 'soSeeAllOrders', label: "See every salesperson's orders", group: 'Supply chain', api: [], ownGrant: true },
-  { key: 'renoTerms', label: 'Payment terms and letterheads', group: 'Supply chain', api: [], ownGrant: true },
-  { key: 'renoBillOwn', label: 'Bill own renovation instalments', group: 'Supply chain', api: [], ownGrant: true },
-  { key: 'skuCreate', label: 'Create SKUs', group: 'Supply chain', api: [], ownGrant: true },
+  { key: 'soPickSalesperson', label: 'Pick another salesperson', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },
+  { key: 'soSeeAllOrders', label: "See every salesperson's orders", group: 'Supply chain', api: [], ownGrant: true, tickAt: 'view' },
+  { key: 'renoTerms', label: 'Payment terms and letterheads', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },
+  { key: 'renoBillOwn', label: 'Bill own renovation instalments', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },
+  { key: 'skuCreate', label: 'Create SKUs', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },
+  { key: 'skuEdit', label: 'Edit SKUs', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },
   { key: 'scInvoices', label: 'Invoices and payments', group: 'Supply chain', api: ['payment-vouchers', 'purchase-invoices', 'sales-invoices', 'unbilled-deliveries', 'accounting'], managed: true, strictRead: true },
   { key: 'scConsignment', label: 'Consignment', group: 'Supply chain', api: [], hidden: true },
   { key: 'scProcurement', label: 'Procurement', group: 'Supply chain', api: ['product-models', 'categories', 'fabrics', 'suppliers', 'purchase-orders'] },
@@ -168,7 +173,7 @@ export const AREAS: Area[] = [
   { key: 'airbnbRecon', label: 'Airbnb reconciliation', group: 'Finance', api: ['airbnb-recon'], managed: true, strictRead: true },
   // Staff claims with a line on a flagged Renovation sub-department wait here before finance. Reviewing writes, so a
   // view level does not count (mayReviewRenoClaims). Given one by one; management always has it.
-  { key: 'renoClaimReview', label: 'Review renovation claims', group: 'Finance', api: [], managed: true, ownGrant: true },
+  { key: 'renoClaimReview', label: 'Review renovation claims', group: 'Finance', api: [], managed: true, ownGrant: true, tickAt: 'edit' },
   { key: 'pricing', label: 'Pricing', group: 'Growth', api: ['pricing', 'rates'], noEdit: true },
   { key: 'reviews', label: 'Reviews', group: 'Growth', api: ['reviews'] },
   // Messages sat under Reservations from 30 Oct to 2 Nov 2026; migration 0200 pinned its stored levels when it moved here.
@@ -185,7 +190,7 @@ export const AREAS: Area[] = [
   // Adding and changing the meeting rooms every company shares (functions/_lib/meetingsHub.ts). Booking needs nothing:
   // every desk person books. Given one by one, so no System baseline opens it; management always has it.
   // vocab-ok: meeting rooms shared with Houzs and Hookka, not rental units
-  { key: 'meetingRooms', label: 'Manage meeting rooms', group: 'System', api: [], managed: true, ownGrant: true },
+  { key: 'meetingRooms', label: 'Manage meeting rooms', group: 'System', api: [], managed: true, ownGrant: true, tickAt: 'view' },
 ];
 
 const BY_KEY = new Map(AREAS.map(a => [a.key, a]));

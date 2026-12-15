@@ -1,3 +1,4 @@
+import { maySetServicePrices } from '../../_lib/cleaningPowers';
 import { type Env, all, one, run, json, fail, audit, nowIso, mytToday, transaction } from '../../_lib/db';
 import { requireSession, isFieldRole, hasColumn } from '../../_lib/auth';
 import { hasCleanPrices, priceBook, layoutKey, PRICE_KINDS } from '../../_lib/cleaningPrices';
@@ -64,8 +65,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     WHERE s.by_bed = 1 AND s.active = 1 AND s.clean_kind IS NOT NULL AND (p.layout LIKE ? OR p.layout = ?) AND p.effective_from <= ? LIMIT 1`,
     bedPricing === 'count' ? 'beds:%' : 'bed:%', NO_BEDS, mytToday()));
   return json({
-    ready: true, mayEdit: !!session.manage, dated, byBed, bedPricing, guestPrices: guestReady,
-    ...(only && session.manage && dated ? { changes: await unitChanges(env, only) } : {}),
+    ready: true, mayEdit: maySetServicePrices(session), dated, byBed, bedPricing, guestPrices: guestReady,
+    ...(only && maySetServicePrices(session) && dated ? { changes: await unitChanges(env, only) } : {}),
     rows: units.map(u => {
       const key = layoutKey(u.layout_type, u.bedrooms), unitBeds = parseBeds(u.beds);
       return {
@@ -92,11 +93,11 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
  *  2026): they then run from that day (the unit's own prices dated after it, up to today, give way) and the cleans
  *  already charged from it change to the new owner price (src/lib/cleanReprice.ts: a final month's charge stays, a
  *  locked Cleaning month refuses the change, the cleaner's pay stays). `dryRun` works that out and changes nothing:
- *  the preview the editor confirms. Management only. */
+ *  the preview the editor confirms. Needs Set cleaning prices, or Full on Maintenance. */
 export const onRequestPut: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
-  if (!session.manage) return fail('FORBIDDEN', 'Only management sets cleaning prices.', 403);
+  if (!maySetServicePrices(session)) return fail('FORBIDDEN', 'Setting prices is not in your access.', 403);
   if (!(await hasCleanPrices(env))) return fail('NOT_CONFIGURED', 'Cleaning prices need a database update (migration 0126) that is not applied yet.', 501);
   const b = await request.json<any>().catch(() => null);
   const byItem = typeof b?.itemId === 'string' && !!b.itemId;
@@ -161,11 +162,11 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env }) => {
 };
 
 /** DELETE /api/housekeeping/unit-prices?unitId=&itemId=&effectiveFrom= — cancel a price still to come. One already in
- *  force stays: jobs may have been priced from it. Management only. */
+ *  force stays: jobs may have been priced from it. Needs Set cleaning prices, or Full on Maintenance. */
 export const onRequestDelete: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
-  if (!session.manage) return fail('FORBIDDEN', 'Only management sets cleaning prices.', 403);
+  if (!maySetServicePrices(session)) return fail('FORBIDDEN', 'Setting prices is not in your access.', 403);
   if (!(await hasDatedUnitPrices(env))) return fail('NOT_CONFIGURED', 'Dated unit prices need a database update (migration 0186) that is not applied yet.', 501);
   const q = new URL(request.url).searchParams;
   const unitId = q.get('unitId') ?? '', itemId = q.get('itemId') ?? '', from = q.get('effectiveFrom') ?? '';
