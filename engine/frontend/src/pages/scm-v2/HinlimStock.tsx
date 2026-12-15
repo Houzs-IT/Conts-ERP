@@ -98,10 +98,10 @@ const HINLIM_COLUMN_SPECS: Column<HinlimStockRow>[] = [
     getValue: (row) => row.name,
     searchValue: (row) => [row.name, row.description, row.material].filter(Boolean).join(' '),
   },
-  { key: 'style', label: 'Style / Group / Sub', width: '230px', render: (row) => styleGroupLabel(row) || '-', getValue: styleGroupLabel },
+  { key: 'style', label: 'Style / Group / Sub', width: '264px', render: (row) => <span className="whitespace-normal">{styleGroupLabel(row) || '-'}</span>, getValue: styleGroupLabel },
   { key: 'category', label: 'Category', width: '130px', render: (row) => row.category ?? '-', getValue: (row) => row.category ?? '' },
-  { key: 'colour', label: 'Colour', width: '185px', render: (row) => row.colour ?? '-', getValue: (row) => row.colour ?? '' },
-  { key: 'size', label: 'Size (mm)', width: '200px', render: (row) => row.size ?? '-', getValue: (row) => row.size ?? '' },
+  { key: 'colour', label: 'Colour', width: '280px', render: (row) => <span className="whitespace-normal">{row.colour ?? '-'}</span>, getValue: (row) => row.colour ?? '' },
+  { key: 'size', label: 'Size (mm)', width: '170px', render: (row) => row.size ?? '-', getValue: (row) => row.size ?? '' },
   {
     key: 'qty', label: 'Qty', width: '60px', align: 'right', filterType: 'number',
     render: (row) => (
