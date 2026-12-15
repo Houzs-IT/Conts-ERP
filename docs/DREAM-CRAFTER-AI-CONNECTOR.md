@@ -329,18 +329,29 @@ Tests are in `engine/backend/src/conts/mcp/*.test.ts` (light suite).
   `&#25105;` text pass. Mail of more than 1,000 parts is refused (422). Mail is found after a UTF-8 mark or blank
   lines and with headers up to 256 KB, under any name. `<wbr>`, soft hyphens and zero-width characters are taken out
   before matching; `\u{2F}`, CSS `\2f`, octal `\57`, `%u002F`, fullwidth `／`, backslashes or doubled slashes for
-  slashes, and text `data:` URIs are decoded. A path-only `/d/`, `/c/`, `/b/` link needs a token of 8 or more (10 from round 4)
-  characters ("Unit /d/12A" is an address); after a site address any length counts. A "+" is a space only in a
+  slashes, and text `data:` URIs are decoded. A path-only `/d/`, `/c/`, `/b/` link needs a token of 10 or more
+  characters ("Unit /d/12A" is an address). A "+" is a space only in a
   query, so base64 data is not read as links.
 - **Round 4 (review of #1721):** a word over 8 KB that holds any ASCII escape is withheld whole, so a long JSON line
   from PHP `json_encode` (which writes `\/` for every `/`) or a long minified script with `\x2f` or `%2F` comes back as
   "(link withheld)" for that word. Write such data with `JSON_UNESCAPED_SLASHES` or line breaks if the AI should read
-  it. A path-only `/d/`, `/c/`, `/b/` link now needs a token of 10 or more characters (real ones are 10 or 32), so
-  "Lot /c/ABCDEFGH" passes; a bare site address before it (`erp.example.com/d/...`, `//host/d/...`) counts as a link
-  with no scheme. `\57a` is read both as octal "/" then "a" and as CSS U+057A; either reading showing a link
+  it. "Lot /c/ABCDEFGH" passes; a bare site address before a one-letter link (`erp.example.com/d/...`,
+  `//host/d/...`) counts as a link with no scheme. `\57a` is read both as octal "/" then "a" and as CSS U+057A; either reading showing a link
   withholds it. More invisible characters are taken out before matching (byte-order mark, LRM / RLM, U+180E,
   U+2061-U+2064, U+034F, `&zwnj;`, `&zwj;`, `&ZeroWidthSpace;`, `&NoBreak;`). Mail is also found after lines of
   only spaces or tabs and in UTF-16 with its mark; mail with no blank line in its first 256 KB is withheld.
+- **Follow-up to #1721:** a one-letter link (`/d/`, `/c/`, `/b/`) without `http(s)://host` needs a token of 10 or
+  more letters, digits, `_` or `-`. A bare site address counts in any case (`Erp.example.my`, as phones write it), with
+  any top-level domain in any case, `_` in a label, by IP, `localhost:port`, `[::1]`, a trailing dot or punycode
+  (`window.innerWidth/d/2` passes on the token rule), and `/\d/.test(...)` is not a link. Every
+  default-ignorable character (variation selectors, tag characters, Hangul fillers, bidi controls...), U+FFF9-FFFB,
+  `&shy` without `;` and any numeric reference to one is taken out before matching. When a link is withheld only the
+  word that hides it changes: other text, emoji joiners and direction marks come back byte for byte. The 256 KB
+  header rule applies to text that starts with a mail header (`From:`, `Received:`, `MIME-Version:`, `Content-Type:`,
+  `Date:`, any `X-`...), holds `MIME-Version:`, `Content-Type:` or `Content-Transfer-Encoding:` in those 256 KB, or
+  declares a base64 or quoted-printable body there, to any file declared as mail (type or `.eml`), and to text with a
+  `MIME-Version:` or base64 / quoted-printable `Content-Transfer-Encoding:` line anywhere; another `Key: value` log is read
+  as text. A line of only spaces or tabs ends mail headers everywhere.
 - **A text file over 2 MB is not sent** (`TEXT_SCRUB_MAX_BYTES`): it is too large to check for links within a Worker's
   memory, so the reply says so and to open it in Dream Crafter ERP. It is never sent unchecked. Each check is one pass
   over the bytes; `tests/mcpTextFiles.test.ts` runs every adversarial shape at 2 MB under a 48 MB heap and in linear

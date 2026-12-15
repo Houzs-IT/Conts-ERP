@@ -528,3 +528,159 @@ describe("review of #1721, round 4", () => {
     expect(withoutSigninLinks(enc(noBlank), "message/rfc822", "zztest.eml")).toBe("unreadable");
   });
 });
+
+describe("follow-up to #1721", () => {
+  const head = "From: ZZTEST Sender <zztest@zztest.invalid>\r\nSubject: ZZTEST\r\nMIME-Version: 1.0\r\n";
+
+  it("1: every default-ignorable character, U+FFF9-FFFB and their references are taken out", () => {
+    const marks = [
+      "\ufe00", "\ufe0f", "\u{e0001}", "\u{e0041}", "\u{e007f}", "\u115f", "\u1160", "\u3164", "\uffa0", "\u061c",
+      "\u202a", "\u202e", "\u2066", "\u2069", "\u180b", "\u180d", "\u{1d173}", "\ufff9", "\ufffb",
+      "&shy", "&#xFE0F;", "&#65024;", "&#917505;", "&#x115f;", "&#x202E;", "&#8297;", "&NegativeThinSpace;", "&InvisibleTimes;",
+    ];
+    for (const mark of marks) {
+      expect(withholdSigninLinks(`go ${SITE}/in${mark}vite/${TOKEN} now`), JSON.stringify(mark)).toBe(`go ${LINK_WITHHELD} now`);
+    }
+    expect(withholdSigninLinks(`<p>${SITE}/in&#47;vite</p>`)).toBe(`<p>${SITE}/in&#47;vite</p>`);
+  });
+
+  it("2: only the word that hides a link changes", () => {
+    expect(withholdSigninLinks(`C:\\temp\\abc def\\ ${SITE}/invite/${TOKEN}`)).toBe(`C:\\temp\\abc def\\ ${LINK_WITHHELD}`);
+    const around = "Hi \u{1f469}\u200d\u{1f4bb} \u200fZZTEST\u200e \u2066ZZTEST\u2069 \\2f a";
+    expect(withholdSigninLinks(`${around} go ${SITE}/in\u200bvite/${TOKEN} ${around}`)).toBe(`${around} go ${LINK_WITHHELD} ${around}`);
+    expect(withholdSigninLinks("x\\57invite\\57abc rest")).toMatch(/ rest$/);
+    expect(withholdSigninLinks(`${SITE}\\57invite\\57${TOKEN}\\2f rest`)).toBe(`${LINK_WITHHELD} rest`);
+    // Joined only across the CSS space: the joined word goes.
+    expect(withholdSigninLinks(`go ${SITE}\\2f invite\\2f ${TOKEN} rest`)).toBe(`go ${LINK_WITHHELD} rest`);
+    expect(withholdSigninLinks(`\ufeffgo ${SITE}/in\u200evite/${TOKEN}`)).toBe(`\ufeffgo ${LINK_WITHHELD}`);
+  });
+
+  it("3a: a bare host by IP, localhost, [::1], a trailing dot or punycode counts", () => {
+    for (const host of ["192.168.1.10:8080", "localhost:3000", "[::1]:8080", "erp.zztest.com.", "erp.zztest.xn--p1ai", "//10.0.0.5"]) {
+      expect(withholdSigninLinks(`Scan ${host}/d/ZZTEST0123 now`), host).not.toContain("ZZTEST0123");
+    }
+  });
+
+  it("3b: script property chains and regular expressions are not links", () => {
+    for (const code of ["window.innerWidth/d/2", "if (/\\d/.test(valueZZTEST)) x()", "/\\d/.test(ZZTEST_value)"]) {
+      expect(withholdSigninLinks(code), code).toBe(code);
+    }
+    expect(withholdSigninLinks("Scan /d/ZZTEST0123")).toBe(`Scan ${LINK_WITHHELD}`);
+  });
+
+  it("3c: the 256 KB header rule is only for text that starts like mail", () => {
+    const log = `Level: info\r\nStatus: ok\r\n${"Key: value\r\n".repeat(30_000)}`;
+    expect(log.length).toBeGreaterThan(256 * 1024);
+    expect(scrub(enc(log), "application/octet-stream", "zztest.log")).toBe(log);
+    expect(scrub(enc(`${log}go ${LINK}\r\n`), "application/octet-stream", "zztest.log")).not.toContain(TOKEN);
+    const mail = `${head}${"X-ZZTEST: value\r\n".repeat(20_000)}`;
+    expect(withoutSigninLinks(enc(mail), "message/rfc822", "zztest.eml")).toBe("unreadable");
+  });
+
+  it("3d: a line of only spaces ends mail headers when finding, refusing and reading mail", () => {
+    const body = `${head}Content-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n \t\r\n${btoa(`go ${LINK}`)}\r\n`;
+    expect(scrub(enc(body), "application/octet-stream", "zztest.txt")).not.toContain(btoa(`go ${LINK}`));
+    expect(scrub(enc(body), "message/rfc822", "zztest.eml")).not.toContain(btoa(`go ${LINK}`));
+  });
+});
+
+describe("follow-up to #1721, review", () => {
+  const head = "From: ZZTEST Sender <zztest@zztest.invalid>\r\nSubject: ZZTEST\r\nMIME-Version: 1.0\r\n";
+
+  it("1: a bare host in any case counts, also hidden or folded", () => {
+    const tok = "ABCDEFGHJK";
+    for (const host of ["Erp.zztest.my", "erp.zztest.Com", "ERP.ZZTEST.COM", "u:p@Erp.Zztest.com"]) {
+      expect(withholdSigninLinks(`Scan ${host}/d/${tok} now`), host).not.toContain(tok);
+    }
+    expect(withholdSigninLinks("Erp.Zztest.com/track/abc")).not.toContain("track");
+    for (const hidden of [`Erp.zztest.my/d\u200b/${tok}`, `Erp.zztest.my/d<wbr>/${tok}`, `Erp.zztest.my&#47;d&#47;${tok}`, `Erp.zztest.my%2Fd%2F${tok}`, `Erp.zztest.my\\/d\\/${tok}`]) {
+      expect(withholdSigninLinks(`Scan ${hidden} now`), hidden).not.toContain(tok);
+    }
+    const ics = `BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDESCRIPTION:Scan Erp.Zztest.my/d/\r\n ${tok}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`;
+    expect(scrub(enc(ics), "text/calendar", "zztest.ics")).not.toContain(tok);
+    expect(withholdSigninLinks("window.innerWidth/d/2")).toBe("window.innerWidth/d/2");
+  });
+
+  it("2: mail headers padded past 256 KB are refused whatever header comes first", () => {
+    const pad = "X-Pad: ZZTEST\r\n".repeat(20_000);
+    for (const first of ["Content-Type: text/plain\r\n", "MIME-Version: 1.0\r\n", "Content-Transfer-Encoding: base64\r\n", "Date: Mon, 14 Dec 2026 10:00:00 +0800\r\n", "X-ZZTEST: 1\r\n"]) {
+      for (const cte of ["base64", "quoted-printable"]) {
+        const body = cte === "base64" ? btoa(`go ${LINK}`) : `go ${LINK.replace(/\//g, "=2F")}`;
+        const mail = `${first}${pad}Content-Transfer-Encoding: ${cte}\r\n\r\n${body}\r\n`;
+        for (const [mime, name] of [["message/rfc822", "zztest.eml"], ["text/plain", "zztest.txt"], ["application/octet-stream", "zztest.txt"]]) {
+          const out = withoutSigninLinks(enc(mail), mime, name);
+          expect(typeof out === "string" ? out : latin1(out), `${first} ${cte} ${name}`).not.toContain(body);
+        }
+      }
+    }
+    const log = `Level: info\r\nNote: Content-Transfer-Encoding: base64\r\n${"Key: value\r\n".repeat(30_000)}`;
+    expect(scrub(enc(log), "application/octet-stream", "zztest.log")).toBe(log);
+    expect(head).toContain("From:");
+  });
+
+  it("3: any top-level domain, and labels with _, count", () => {
+    for (const host of ["erp.zztest.design", "erp.zztest.studio", "zztest.construction", "zztest.furniture", "erp_1.zztest.com"]) {
+      expect(withholdSigninLinks(`Scan ${host}/d/ABCDEFGHJK now`), host).not.toContain("ABCDEFGHJK");
+    }
+  });
+});
+
+describe("follow-up to #1721, re-review", () => {
+  it("MUST-FIX: MIME headers after an unknown first header, padded past 256 KB, are refused", () => {
+    const pad = "X-Pad: ZZTEST\n".repeat(22_000);
+    for (const first of ["Foo: bar", "Thread-Topic: ZZTEST", "Importance: high", "Content-Language: en-US"]) {
+      for (const cte of ["base64", "quoted-printable"]) {
+        for (const eol of ["\r\n", "\n", "\r"]) {
+          for (const bom of ["", "\ufeff"]) {
+            const body = cte === "base64" ? btoa(`go ${LINK}`) : `go ${LINK.replace(/\//g, "=2F")}`;
+            const mail = `${bom}${first}\nMIME-Version: 1.0\nContent-Type: text/plain\n${pad}Content-Transfer-Encoding: ${cte}\n\n${body}\n`.replace(/\n/g, eol);
+            for (const [mime, name] of [["message/rfc822", "zztest.eml"], ["text/plain", "zztest.txt"], ["", "zztest"]]) {
+              const out = withoutSigninLinks(enc(mail), mime, name);
+              expect(typeof out === "string" ? out : latin1(out), `${first} ${cte} ${JSON.stringify(eol)} ${bom.length} ${name}`).not.toContain(body);
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it("SHOULD-FIX: a top-level domain in any mix of case counts", () => {
+    for (const host of ["erp.zztest.coM", "Erp.Zztest.cOm", "erp.zztest.cOM", "erp.zztest.COm", "erp.zztest.CoM", "erp.zztest.coM.", "erp.zztest.cOm:8443", "erp.zztest.com.mY"]) {
+      expect(withholdSigninLinks(`Scan ${host}/d/ABCDEFGHJK now`), host).not.toContain("ABCDEFGHJK");
+    }
+    expect(withholdSigninLinks("Erp.Zztest.cOm/track/abc")).not.toContain("track");
+    expect(withholdSigninLinks("Erp.Zztest.cOm/d\u200b/ABCDEFGHJK")).not.toContain("ABCDEFGHJK");
+  });
+});
+
+describe("follow-up to #1721, third review", () => {
+  const pad = "X-Pad: ZZTEST\r\n".repeat(20_000);
+  const body = btoa(`go ${LINK}`);
+  const mail = `Foo: bar\r\n${pad}MIME-Version: 1.0\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\n${body}\r\n`;
+  const utf16 = (s: string): Uint8Array => {
+    const b = new Uint8Array(2 + s.length * 2);
+    b[0] = 0xff;
+    b[1] = 0xfe;
+    for (let i = 0; i < s.length; i++) b[2 + i * 2] = s.charCodeAt(i);
+    return b;
+  };
+
+  it("declared mail with no blank line in 256 KB is refused, also in UTF-16", () => {
+    expect(withoutSigninLinks(enc(mail), "message/rfc822", "zztest.eml")).toBe("unreadable");
+    expect(withoutSigninLinks(enc(mail), "application/octet-stream", "zztest.eml")).toBe("unreadable");
+    expect(withoutSigninLinks(utf16(mail), "message/rfc822", "zztest.eml")).toBe("unreadable");
+    const plain = `Foo: bar\r\n${pad}Note: ZZTEST\r\n`;
+    expect(withoutSigninLinks(enc(plain), "message/rfc822", "zztest.eml")).toBe("unreadable");
+  });
+
+  it("the same text as .txt or untyped is refused when MIME-Version or an encoding comes after 256 KB", () => {
+    for (const [mime, name] of [["text/plain", "zztest.txt"], ["", "zztest"], ["application/octet-stream", "zztest.bin"]]) {
+      for (const text of [mail, mail.replace(/\r\n/g, "\n"), mail.replace(/\r\n/g, "\r"), mail.replace("MIME-Version: 1.0\r\nContent-Type: text/plain\r\n", ""), mail.replace("Content-Transfer-Encoding: base64\r\n", "").replace("Content-Type", "X-Type")]) {
+        const out = withoutSigninLinks(enc(text), mime, name);
+        expect(typeof out === "string" ? out : latin1(out), name).not.toContain(body);
+      }
+    }
+    const log = `Foo: bar\r\n${pad}Note: ZZTEST go ${LINK}\r\n`;
+    expect(scrub(enc(log), "text/plain", "zztest.txt")).toBe(log.replace(LINK, LINK_WITHHELD));
+  });
+});

@@ -246,8 +246,9 @@ export function scrubFileBytes(bytes: Uint8Array, mimeType: string, fileName: st
     const head = latin1(bytes.subarray(0, 256));
     if (/^application\/mbox/i.test(mimeType) || /\.mbox$/i.test(fileName) || MBOX_START.test(head)) return mailbox(bytes, depth, budget);
     const wide = utf16Mail(bytes, mimeType, fileName);
-    if (wide) return wide.mail(asMail(wide.utf8, depth, budget));
-    if (MAIL_MIME.test(mimeType) || MAIL_NAME.test(fileName) || looksLikeMail(bytes)) return asMail(bytes, depth, budget);
+    const declared = MAIL_MIME.test(mimeType) || MAIL_NAME.test(fileName);
+    if (wide) return wide.mail(asMail(wide.utf8, depth, budget, declared));
+    if (declared || looksLikeMail(bytes)) return asMail(bytes, depth, budget, declared);
     return scrubText(bytes, mimeType, fileName, charset, depth, budget);
   } catch (e) {
     if (e instanceof TooManyParts) return { kind: "withheld", why: "too-many-parts" };
@@ -256,12 +257,17 @@ export function scrubFileBytes(bytes: Uint8Array, mimeType: string, fileName: st
 }
 
 /** Mail: a UTF-8 mark and blank lines before the headers are kept as they are; the rest is read as one message. */
-function asMail(bytes: Uint8Array, depth: number, budget: Budget): Scrubbed {
+function asMail(bytes: Uint8Array, depth: number, budget: Budget, declared: boolean): Scrubbed {
   const raw = latin1(bytes);
   const lead = MAIL_LEAD.exec(raw)?.[0] ?? "";
   const rest = lead ? raw.slice(lead.length) : raw;
-  // Headers with no blank line in the first MAIL_HEAD_MAX cannot be told from the body: withheld (review of #1721).
-  if (rest.length > MAIL_HEAD_MAX && !/\r?\n[ \t]*\r?\n|\r[ \t]*\r/.test(rest.slice(0, MAIL_HEAD_MAX))) return { kind: "withheld", why: "unreadable" };
+  // Mail headers with no blank line in the first MAIL_HEAD_MAX cannot be told from the body: withheld. So is a file
+  // declared as mail, and one with a MIME header or an encoded body anywhere. Only other text ("Key: value" logs) is
+  // read as text (review of #1721).
+  if (rest.length > MAIL_HEAD_MAX && !HEADER_END.test(rest.slice(0, MAIL_HEAD_MAX))) {
+    if (declared || mailBeyondHead(rest)) return { kind: "withheld", why: "unreadable" };
+    return scrubText(bytes, "text/plain", "", "", depth, budget);
+  }
   const out = lead + mailEntity(rest, depth, "text/plain", [], budget);
   if (out.length > raw.length * 2 + 65536) throw new TooManyParts();
   return { kind: "text", bytes: out === raw ? bytes : latin1Bytes(out) };
@@ -332,14 +338,32 @@ function looksLikeMail(b: Uint8Array): boolean {
   // are read to the first blank line, up to MAIL_HEAD_MAX (review of #1721).
   const head = latin1(b.subarray(0, MAIL_HEAD_MAX)).replace(MAIL_LEAD, "");
   if (!/^[A-Za-z][A-Za-z0-9-]*[ \t]*:/.test(head)) return false;
-  const end = /\r?\n\r?\n|\r\r/.exec(head);
+  const end = HEADER_END.exec(head);
+  // Mail headers running past MAIL_HEAD_MAX hide what is declared after them: read as mail (and refused there).
+  if (!end && b.length > MAIL_HEAD_MAX) return mailBeyondHead(latin1(b).replace(MAIL_LEAD, ""));
   const block = end ? head.slice(0, end.index) : head;
-  return /^(?:mime-version|content-type|content-transfer-encoding)[ \t]*:/im.test(block);
+  return MIME_HEADER.test(block);
 }
 
 /** How far mail headers are looked for. */
 const MAIL_HEAD_MAX = 256 * 1024;
 /** What may come before mail headers: a UTF-8 mark, then empty lines or lines of spaces and tabs (review of #1721). */
+/** The end of mail headers: an empty line or a line of only spaces and tabs, read the same way when finding mail,
+ *  refusing it and reading it (review of #1721). */
+const HEADER_END = /\r?\n[ \t]*\r?\n|\r[ \t]*\r/;
+/** Headers mail starts with (a "Key: value" log does not; X- headers count, fail closed). */
+const MAIL_HEADER_START = /^(?:from|received|return-path|delivered-to|message-id|mime-version|content-type|content-transfer-encoding|date|dkim-signature|arc-[a-z-]+|authentication-results|subject|to|cc|reply-to|sender|in-reply-to|references|x-[a-z0-9-]+)[ \t]*:/i;
+/** Text with no blank line in its first MAIL_HEAD_MAX that is mail after all: it starts with a mail header, holds a
+ *  MIME header in that span, or a MIME-Version or base64 / quoted-printable encoding line anywhere (one linear scan
+ *  each; review of #1721). */
+function mailBeyondHead(text: string): boolean {
+  return MAIL_HEADER_START.test(text) || MIME_HEADER.test(text.slice(0, MAIL_HEAD_MAX)) || /^mime-version[ \t]*:/im.test(text) || ENCODED_BODY.test(text);
+}
+
+/** A MIME header anywhere in the headers: read as mail, whatever header comes first ("Thread-Topic:"). */
+const MIME_HEADER = /^(?:mime-version|content-type|content-transfer-encoding)[ \t]*:/im;
+/** An encoded body is declared: what follows cannot be read as text. */
+const ENCODED_BODY = /^content-transfer-encoding[ \t]*:[ \t]*(?:base64|quoted-printable)/im;
 const MAIL_LEAD = /^(?:\xef\xbb\xbf)?(?:[ \t]*(?:\r\n|\r|\n))*/;
 
 /** Mail written in UTF-16 (a byte-order mark first): read as UTF-8, and the result written back in UTF-16 with its
@@ -555,13 +579,13 @@ function mailEntity(raw: string, depth: number, defaultType: string, bounds: rea
   // Line breaks of a lone CR (old Mac mail) are read as CRLF, so a header never runs into the body.
   const s = !raw.includes("\n") && raw.includes("\r") ? raw.replace(/\r/g, "\r\n") : raw;
   const eol = s.includes("\r\n") ? "\r\n" : "\n";
-  const sep = /\r?\n\r?\n/.exec(s);
+  const sep = HEADER_END.exec(s);
   let rawHeader: string;
   let gap: string;
   let body: string;
-  if (/^\r?\n/.test(s)) {
+  if (/^[ \t]*\r?\n/.test(s)) {
     rawHeader = "";
-    gap = /^\r?\n/.exec(s)?.[0] ?? "";
+    gap = /^[ \t]*\r?\n/.exec(s)?.[0] ?? "";
     body = s.slice(gap.length);
   } else if (sep) {
     rawHeader = s.slice(0, sep.index);
