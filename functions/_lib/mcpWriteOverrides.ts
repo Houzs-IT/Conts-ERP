@@ -15,7 +15,13 @@
  * purge, trash, hide or archive (and the like), is never whatever this file says (mcpCatalog.ts isDeleteRoute).
  * Mirrors Houzs-IT/hookka-erp-testing src/api/lib/mcp-write-overrides.json (allowDelete).
  */
-export interface OwnLines { readonly body: string; readonly before: string }
+/** One list of lines a whole-record edit replaces: `body` is the key sent, `before` the key in the record read.
+ *  `written` mirrors the handler: true for a sent line the handler writes. A line it would skip is a dropped line
+ *  (the old ones are gone by then), so ownLinesRefusal refuses it (review of #1765, 15 Dec 2026). */
+import { isRateRuleType } from './rate-cards';
+
+export interface OwnLines { readonly body: string; readonly before: string; readonly written: (line: unknown) => boolean }
+const isObj = (l: unknown): l is Record<string, unknown> => !!l && typeof l === 'object' && !Array.isArray(l);
 export interface AllowDelete {
   readonly tables: readonly string[];
   readonly soft?: boolean;
@@ -49,6 +55,6 @@ export const WRITE_OVERRIDES: Readonly<Record<string, WriteOverride>> = {
   'POST /api/units': { allowDelete: { tables: ['unit_expenses', 'unit_parking_bays'], why: 'own lines', reason: 'The new unit\'s own expense and parking bay lines, written as it is made.' } },
   // own lines inside a whole-record edit
   'POST /api/housekeeping/tasks/:id/assign': { allowDelete: { tables: ['task_cleaners'], why: 'own lines', reason: 'Assign or unassign: the job\'s own cleaner list is replaced by the one sent (cleanerIds: [] unassigns everyone). Who is on the job changes; no job or person is removed.' } },
-  'PATCH /api/rate-cards/:id': { allowDelete: { tables: ['delivery_rate_rules'], why: 'own lines', reason: 'The rate card\'s own rules, replaced when rules are sent: never fewer than it has now.', ownLines: [{ body: 'rules', before: 'rules' }] } },
-  'PATCH /api/units/:id': { allowDelete: { tables: ['channex_outbox', 'unit_expenses', 'unit_parking_bays'], why: 'own lines', reason: 'The unit\'s own expense and parking bay lines, replaced when sent (never fewer than it has now), and its unsent channel queue when its purpose changes.', ownLines: [{ body: 'expenses', before: 'expenses' }, { body: 'parkingBays', before: 'parkingBays' }] } },
+  'PATCH /api/rate-cards/:id': { allowDelete: { tables: ['delivery_rate_rules'], why: 'own lines', reason: 'The rate card\'s own rules, replaced when rules are sent: never fewer than it has now.', ownLines: [{ body: 'rules', before: 'rules', written: l => isObj(l) && isRateRuleType(l.ruleType) }] } },
+  'PATCH /api/units/:id': { allowDelete: { tables: ['channex_outbox', 'unit_expenses', 'unit_parking_bays'], why: 'own lines', reason: 'The unit\'s own expense and parking bay lines, replaced when sent (never fewer than it has now), and its unsent channel queue when its purpose changes.', ownLines: [{ body: 'expenses', before: 'expenses', written: l => isObj(l) && typeof l.category === 'string' && l.category.trim() !== '' }, { body: 'parkingBays', before: 'parkingBays', written: l => isObj(l) && typeof l.lotNumber === 'string' && l.lotNumber.trim() !== '' }] } },
 };

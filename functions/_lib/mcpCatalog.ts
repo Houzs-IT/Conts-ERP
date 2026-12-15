@@ -93,27 +93,41 @@ export const DELETE_WORD = /^(delete|deletes|deleted|remove|removes|removed|remo
 export const NO_DELETE_REASON = 'Delete, remove, hide or archive: the AI Connector never deletes anything (owner rule, 15 Dec 2026). No switch or setting turns it on. Do it in the ERP.';
 export const ROWS_DELETE_REASON = 'It deletes rows (DELETE FROM or a soft delete, in the handler or a helper it calls): the AI Connector never deletes anything (owner rule, 15 Dec 2026). Do it in the ERP.';
 
-/** An address segment's words: split at "-", "_", "." and camelCase (bulkDelete -> bulk, delete). */
-const segWords = (seg: string): string[] => seg.replace(/([a-z0-9])([A-Z])/g, '$1 $2').split(/[-_.\s]+/).filter(Boolean);
+/** An address segment's words: split at "-", "_", "." and camelCase, ALLCAPS runs too (bulkDelete, bulkDELETE,
+ *  DELETEAll -> bulk, delete / delete, all). */
+const segWords = (seg: string): string[] => seg
+  .replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+  .split(/[-_.\s]+/).filter(Boolean);
+/** The roots of a delete inside a run-together word ("deleteall", "bulkremove", "softdelete"). */
+const DELETE_ROOT = /(delete|remove|destroy|purge|trash|archive|erase|wipe|discard)/i;
+const saysDeleteWord = (w: string): boolean => DELETE_WORD.test(w) || DELETE_ROOT.test(w);
 const pathWords = (p: string) => p.split('?')[0].split('/').filter(s => s && !s.startsWith(':')).flatMap(segWords);
 /** Whether a write is a delete by its method or its address: every HTTP DELETE, and any route whose path says delete,
- *  remove, destroy, purge, trash, hide, archive (DELETE_WORD). Never offered, whatever the catalog or an override says. */
+ *  remove, destroy, purge, trash, hide, archive (DELETE_WORD, or a delete root inside a run-together word). Never
+ *  offered, whatever the catalog or an override says. */
 export function isDeleteRoute(method: string, path: string): boolean {
-  return method.toUpperCase() === 'DELETE' || pathWords(path).some(w => DELETE_WORD.test(w));
+  return method.toUpperCase() === 'DELETE' || pathWords(path).some(saysDeleteWord);
 }
-/** Body keys that name the action a route takes ({ action: 'delete' }, { mode: 'remove' }). */
-const ACTION_KEY = /^(action|actions|op|ops|operation|operations|intent|do|verb|mode|type|kind|command|cmd|method)$/i;
-/** Whether a word list (a string value) names a delete: "delete", "deleteAll", "remove-line", "ARCHIVE". */
-const saysDelete = (v: string): boolean => segWords(v).some(w => DELETE_WORD.test(w));
+/** Body keys that name the action a route takes ({ action: 'delete' }, { mode: 'remove' }, { status: 'archived' }). */
+const ACTION_KEY = /^(action|actions|action_?type|op|ops|operation|operations|intent|do|verb|mode|type|kind|command|cmd|method|status|state)$/i;
+/** Whether a word list (a string value) names a delete: "delete", "deleteAll", "DELETEALL", "remove-line", "ARCHIVE". */
+const saysDelete = (v: string): boolean => segWords(v).some(saysDeleteWord);
+/** A flag that turns a delete on: true, 1, "true", "yes", "y", "on". */
+const FLAG_ON = (v: unknown): boolean => v === true || v === 1 || (typeof v === 'string' && /^(true|yes|y|on|1)$/i.test(v.trim()));
+/** A soft-delete stamp set to something ({ deleted_at: '2026-12-15' }, { archivedAt: 'now' }). */
+const STAMP_KEY = /^(deleted|archived|trashed|hidden|removed)_?at$/i;
 /** Whether a write's body asks for a delete, at any depth (nested objects and arrays), case-insensitive: an action key
  *  whose value says delete ({ op: 'deleteAll' }), or a delete-word key set to true ({ delete: true }, { remove: 1 }). */
 export function isDeleteAction(body: unknown, depth = 0): boolean {
-  if (depth > 8 || !body || typeof body !== 'object') return false;
+  // Too deep to read through is refused, never let through (review of #1765).
+  if (depth > 8) return true;
+  if (!body || typeof body !== 'object') return false;
   if (Array.isArray(body)) return body.some(x => isDeleteAction(x, depth + 1));
   for (const [k, v] of Object.entries(body as Record<string, unknown>)) {
     if (ACTION_KEY.test(k) && typeof v === 'string' && saysDelete(v)) return true;
     if (ACTION_KEY.test(k) && Array.isArray(v) && v.some(x => typeof x === 'string' && saysDelete(x))) return true;
-    if (saysDelete(k) && (v === true || v === 1 || v === 'true' || v === 'yes')) return true;
+    if (saysDelete(k) && FLAG_ON(v)) return true;
+    if (STAMP_KEY.test(k) && v !== null && v !== undefined && v !== false && v !== '') return true;
     if (v && typeof v === 'object' && isDeleteAction(v, depth + 1)) return true;
   }
   return false;
@@ -122,6 +136,11 @@ export function isDeleteAction(body: unknown, depth = 0): boolean {
 /** Writes passed on to another system (functions/api/meetings/[[path]].ts relays to the Houzs IT Hub): the delete scan
  *  cannot see what runs there (a shorter attendee list or an earlier repeatUntil can delete occurrences), so none is
  *  offered (review of #1765, 15 Dec 2026). */
+//
+// Other relays, reviewed (15 Dec 2026): POST /api/it-support/tickets/:code/confirm stays offered. It sends no body, only
+// the person's own request code, to one fixed IT Hub action that marks that request solved (it is closed and kept,
+// the person's confirmation that IT's fix worked), so nothing the AI chooses reaches the hub. The other it-support
+// writes (open a request, reply) are excluded anyway (multipart with files).
 export const RELAYED_WRITE = /^\/api\/meetings\//;
 export const RELAYED_REASON = 'Passed on to the Meetings hub, where what it deletes cannot be checked: the AI Connector never deletes anything (owner rule, 15 Dec 2026). Do it in the ERP.';
 export const isRelayedWrite = (method: string, path: string): boolean => method.toUpperCase() !== 'GET' && RELAYED_WRITE.test(path.split('?')[0]);
@@ -169,6 +188,9 @@ export function ownLinesRefusal(e: CatalogEntry, changes: Record<string, unknown
     const now = changes[ol.body];
     const was = before ? (ol.before in before ? before[ol.before] : Object.values(before).map(x => (x && typeof x === 'object' && !Array.isArray(x) ? (x as Record<string, unknown>)[ol.before] : undefined)).find(x => x !== undefined)) : undefined;
     if (!Array.isArray(now) || !Array.isArray(was)) return `Not available through the AI Connector: ${ol.body} replaces the record's lines, and the lines it has now could not be read to check that none is dropped (a dropped line is a delete). Do it in the ERP.`;
+    // A line the handler would skip is dropped too (the old lines are gone by the time it skips).
+    const skipped = now.findIndex(l => !ol.written(l));
+    if (skipped >= 0) return `Not done: line ${skipped + 1} of ${ol.body} would not be saved as sent, and the record's old lines are replaced first, so a line would be lost. The AI Connector never deletes anything. Fix that line, or do it in the ERP.`;
     if (now.length < was.length) return `Not done: ${ol.body} has ${now.length} line(s) and the record has ${was.length} now. The AI Connector never deletes anything, so it never drops a line. Send every line, or do it in the ERP.`;
     // Every line the record has now must be sent again, matched by its id (or code): [NEW] sent against [OLD] drops OLD.
     const sent = new Set(now.map(lineKey).filter((k): k is string => k !== null));

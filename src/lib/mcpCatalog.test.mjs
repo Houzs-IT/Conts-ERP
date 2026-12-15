@@ -1030,21 +1030,26 @@ test('no delete: the door refuses at run time, whatever the catalog says', () =>
 
 test('no delete: a whole-record edit may rewrite its own lines, never drop one', async () => {
   const e = C.catalogEntry('rate_cards_update');
-  assert.deepEqual(e.ownLines, [{ body: 'rules', before: 'rules' }]);
+  assert.deepEqual(e.ownLines.map(o => [o.body, o.before]), [['rules', 'rules']]);
+  const T = 'POSITIONAL_TIER';
   assert.equal(e.tier, 'high');
   const before = { id: 'ZZTEST-C1', rules: [{ id: 'r1' }, { id: 'r2' }] };
-  assert.match(C.ownLinesRefusal(e, { rules: [{ id: 'r1' }] }, before), /never drops a line/);
+  assert.match(C.ownLinesRefusal(e, { rules: [{ id: 'r1', ruleType: T }] }, before), /never drops a line/);
   assert.match(C.ownLinesRefusal(e, { rules: null }, before), /could not be read/);
   assert.match(C.ownLinesRefusal(e, { rules: [] }, { id: 'ZZTEST-C1' }), /could not be read/);
-  assert.equal(C.ownLinesRefusal(e, { rules: [{ id: 'r1' }, { id: 'r2' }, { id: 'r3' }] }, before), null);
+  assert.equal(C.ownLinesRefusal(e, { rules: [{ id: 'r1', ruleType: T }, { id: 'r2', ruleType: T }, { id: 'r3', ruleType: T }] }, before), null);
   assert.equal(C.ownLinesRefusal(e, { name: 'ZZTEST' }, before), null, 'rules not sent: nothing replaced');
   // Matched by id, not only by count: [NEW] sent against [OLD] drops OLD (review of #1765).
-  assert.match(C.ownLinesRefusal(e, { rules: [{ id: 'r1' }, { id: 'r9' }] }, before), /leaves out a line/);
-  assert.match(C.ownLinesRefusal(e, { rules: [{ ruleType: 'flat' }, { ruleType: 'flat' }] }, before), /leaves out a line/);
-  assert.match(C.ownLinesRefusal(e, { rules: [{ id: 'r1' }] }, { rules: [{ ruleType: 'flat' }] }), /no id/);
+  assert.match(C.ownLinesRefusal(e, { rules: [{ id: 'r1', ruleType: T }, { id: 'r9', ruleType: T }] }, before), /leaves out a line/);
+  assert.match(C.ownLinesRefusal(e, { rules: [{ ruleType: T }, { ruleType: T }] }, before), /leaves out a line/);
+  assert.match(C.ownLinesRefusal(e, { rules: [{ id: 'r1', ruleType: T }] }, { rules: [{ ruleType: T }] }), /no id/);
+  // Review of #1765 (MUST-FIX): a rule the handler would skip (no known type) is a dropped rule, even with its id sent.
+  assert.match(C.ownLinesRefusal(e, { rules: [{ id: 'r1', ruleType: 'x' }, { id: 'r2', ruleType: T }] }, before), /would not be saved as sent/);
+  assert.match(C.ownLinesRefusal(e, { rules: [{ id: 'r1' }, { id: 'r2', ruleType: T }] }, before), /would not be saved as sent/);
+  assert.match(C.ownLinesRefusal(e, { rules: [null, { id: 'r2', ruleType: T }] }, before), /would not be saved as sent/);
   const read = async () => ({ ok: true, status: 200, value: { data: before } });
   const d = { ...erp().deps, read, readRaw: read };
-  const p = await X.proposeChange(d, { action_id: e.id, target: { id: 'ZZTEST-C1' }, changes: { rules: [{ ruleType: 'flat', amountSen: 100 }] } });
+  const p = await X.proposeChange(d, { action_id: e.id, target: { id: 'ZZTEST-C1' }, changes: { rules: [{ ruleType: T, amountSen: 100 }] } });
   assert.equal(p.ok, false);
   assert.match(p.message, /never drops a line/);
   // A delete action word in the changes: refused at the proposal too.
@@ -1091,4 +1096,33 @@ test('no delete: channex-setup is never (its queue flush deletes sent rows and t
   assert.equal(WRITE_OVERRIDES['POST /api/units/:id/channex-setup'], undefined);
   assert.ok(DELETE_SCAN['POST /api/units/:id/channex-setup']);
   assert.equal(C.CATALOG.find(e => e.method === 'POST' && e.path === '/api/units/:id/channex-setup')?.tier ?? 'excluded', 'excluded');
+});
+
+test('no delete: the rate card handler refuses a rule with no known type before anything is written', async () => {
+  const { cardFieldProblems } = await import('../../functions/api/rate-cards/index.ts');
+  const r = cardFieldProblems({ rules: [{ ruleType: 'POSITIONAL_TIER', amountSen: 100 }, { ruleType: 'x', amountSen: 100 }] });
+  assert.ok(r, 'refused');
+  assert.equal(r.status, 422);
+  assert.match(JSON.stringify(await r.json()), /rules\.1\.ruleType/);
+  assert.equal(cardFieldProblems({ rules: [{ ruleType: 'POSITIONAL_TIER', amountSen: 100 }] }), null);
+  // Every override line list says which sent lines its handler writes.
+  for (const [k, o] of Object.entries(WRITE_OVERRIDES)) for (const ol of o.allowDelete.ownLines ?? []) assert.equal(typeof ol.written, 'function', k);
+});
+
+test('no delete: review of #1765 nits - too deep is refused, ALLCAPS and run-together words, status, flags and stamps', () => {
+  let deep = { action: 'update' };
+  for (let i = 0; i < 12; i++) deep = { x: deep };
+  assert.equal(C.isDeleteAction(deep), true, 'too deep to read through: refused');
+  for (const b of [{ action: 'DELETEALL' }, { op: 'deleteall' }, { op: 'bulkremove' }, { actionType: 'delete' }, { action_type: 'Remove' }, { status: 'archived' }, { state: 'deleted' }, { remove: 'Y' }, { delete: 'on' }, { deleted_at: '2026-12-15' }, { archivedAt: 'now' }, { lines: [{ deletedAt: 1 }] }]) {
+    assert.equal(C.isDeleteAction(b), true, JSON.stringify(b));
+  }
+  for (const b of [{ status: 'cancelled' }, { status: 'checked_in' }, { remove: 'N' }, { deleted_at: null }, { deletedAt: '' }, { note: 'DELETEALL later' }]) {
+    assert.equal(C.isDeleteAction(b), false, JSON.stringify(b));
+  }
+  for (const p of ['/api/zz/:id/bulkDELETE', '/api/zz/DELETEAll', '/api/zz/:id/softdelete', '/api/zz/bulkremove']) assert.equal(C.isDeleteRoute('POST', p), true, p);
+  for (const p of ['/api/zz/:id/cancel', '/api/zz/:id/confirm']) assert.equal(C.isDeleteRoute('POST', p), false, p);
+  // The it-support confirm relay stays offered, and the reason is written next to the rule.
+  const src = fs.readFileSync(new URL('../../functions/_lib/mcpCatalog.ts', import.meta.url), 'utf8');
+  assert.match(src, /it-support\/tickets\/:code\/confirm stays offered/);
+  assert.equal(C.isRelayedWrite('POST', '/api/it-support/tickets/ZZ1/confirm'), false);
 });
