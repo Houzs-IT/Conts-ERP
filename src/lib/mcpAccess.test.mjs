@@ -759,3 +759,96 @@ test('scrub limits (re-review 9): word passphrases, raw label strings, long valu
   assert.ok(performance.now() - t0 < 1000);
   assert.equal(big.n, 'Password: (withheld)');
 });
+
+test('scrub labels (follow-up to #1719): escaped line breaks, a tighter prose rule, labels mid-line and in more shapes', () => {
+  const pad = 'p'.repeat(MAX_JSON_PARSE_CHARS + 100);
+  const V = /hunter2|SECRET1|4455|meet me at the pier|love to travel|welcome to sunflower|rumah di pier/;
+  const leaks = [
+    'x "Note: C:\\x\\nPassword: hunter2" y',
+    'Password: meet me at the pier', 'Wi-Fi password: love to travel', 'PIN: welcome to sunflower', 'Kata laluan: rumah di pier',
+    'Here is the guest Wi-Fi password: hunter2', 'SSID: Villa, Password: hunter2', 'WiFi name: Villa / pass: hunter2', 'a | Password: hunter2', 'x; PIN: SECRET1',
+    'Password (Wi-Fi): hunter2', 'Wi-Fi/Door code: SECRET1', 'Guest & staff password: hunter2', '`password`: hunter2', '2nd password: hunter2', '<p>Password: hunter2', '- [ ] Password: hunter2',
+    'Re: Fwd: Re: Password: hunter2', '\u3000Password\u3000: hunter2', 'WiFi 密码：hunter2', '房门PIN: 4455', 'Kata-laluan: hunter2', 'Pass: hunter2', 'Passcode 4455', 'Contraseña: hunter2',
+  ];
+  for (const c of leaks) {
+    assert.ok(!V.test(scrubText(c)), `small: ${c}`);
+    assert.ok(!V.test(scrubText(`${c}\n${pad}`)), `over 1 MB: ${c}`);
+    assert.ok(!V.test(JSON.stringify(scrubValue({ v: c }))), `in a field: ${c}`);
+    assert.ok(!V.test(scrubText(`${JSON.stringify({ note: c })}\n${pad}`)), `in a field over 1 MB: ${c}`);
+  }
+  for (const c of ['Password: please collect at counter', 'Password: must be at least eight characters', 'OTP: sent to customer phone', 'TV 55" mount. API "token": rotated by IT',
+    'Credential fields removed: x.', 'Map pin: Lot 5', 'He said "File: C:\\Users\\x" again', 'SSID: Villa, Checkout: 11am', 'Password is required']) {
+    assert.equal(scrubText(c), c);
+    assert.equal(scrubText(`${c}\n${pad}`), `${c}\n${pad}`);
+  }
+});
+
+const PAD_1755 = 'p'.repeat(MAX_JSON_PARSE_CHARS + 100);
+test('#1755 review 1: label separators are not word characters, so a failed label try is linear', () => {
+  // Separators are not word characters: a failed label try is linear (a&a&... doubled per extra &).
+  for (const sep of ['&', '/', ' & ', ',', '.']) {
+    const x = ('a' + sep).repeat(Math.ceil(10_000 / (sep.length + 1))) + ' ' + 'zz '.repeat(20) + '\nb: x';
+    const t0 = performance.now();
+    assert.equal(scrubText(x), x);
+    assert.ok(performance.now() - t0 < 1000, `slow with ${JSON.stringify(sep)}`);
+  }
+});
+
+test('#1755 review 2: a label inside a JSON string withholds up to its closing quote, not the rest of the line', () => {
+  const pad = PAD_1755;
+  // A label inside a JSON string withholds up to the string's closing quote, not to the end of the line.
+  const row = '{"note":"Guest, PIN: 1234 at door","unit":"A-1","amount":20}';
+  for (const out of [scrubText(`${row}\n${pad}`), scrubText(`${row} ${pad}`)]) {
+    assert.ok(out.startsWith('{"note":"Guest, PIN: (withheld)","unit":"A-1","amount":20}'), out.slice(0, 80));
+  }
+  assert.equal(scrubText(`${row}\n${row}`), `{"note":"Guest, PIN: (withheld)","unit":"A-1","amount":20}\n{"note":"Guest, PIN: (withheld)","unit":"A-1","amount":20}`);
+  const rows = Array.from({ length: 9000 }, (_, i) => ({ id: i, note: i === 5 ? 'Guest, PIN: zk91q at door' : 'x'.repeat(120) }));
+  const big = scrubText(JSON.stringify(rows));
+  assert.ok(big.length > MAX_JSON_PARSE_CHARS && !big.includes('zk91q'));
+  assert.deepEqual(JSON.parse(big).map((r) => r.id), rows.map((r) => r.id));
+  // In prose a quote does not end a value (see the re-review test below): only a string opened after { [ , : and
+  // closed before } ] , : or the end of the line does.
+  for (const c of ['x "Note: C:\\x\\nPassword: hunter2" y', `x "Note: C:\\x\\nPassword: hunter2" y\n${pad}`]) assert.ok(!scrubText(c).includes('hunter2'));
+  assert.equal(scrubText('["Note: C:\\\\x\\nPassword: hunter2", "y"]'), '["Note: C:\\\\x\\nPassword: (withheld)","y"]');
+  assert.equal(scrubText('Password: (withheld) by policy\nPIN: (withheld)'), 'Password: (withheld) by policy\nPIN: (withheld)');
+});
+
+test('#1755 review 3-4: a value ends before the next label, nouns after a credential word, codes right after a no-colon label', () => {
+  const pad = PAD_1755;
+  // A withheld value ends at , ; | / before another label; a credential word before another noun is not a label.
+  const kept = [
+    ['Check-in: 3pm, Door code: 4455, Checkout: 11am, Parking: B2', 'Check-in: 3pm, Door code: (withheld), Checkout: 11am, Parking: B2'],
+    ['Wifi: Villa / Password: hunter2 | Parking: B2', 'Wifi: Villa / Password: (withheld) | Parking: B2'],
+    ['Password: abc,def', 'Password: (withheld)'], ['Password: abc, def; ghi', 'Password: (withheld)'],
+    ['Item: Door lock, PIN pad, qty: 2, price: RM120', null], ['Password policy: must be at least twelve characters', null],
+    ['Password reset: RM50', null], ['Password reset: hunter2', 'Password reset: (withheld)'],
+    // A no-colon code comes right after the label and looks like one.
+    ['Kata laluan 2024 baharu', null], ['pass 1st floor gate', null], ['Passcode 4455 for the door', 'Passcode (withheld) for the door'], ['Password is abc123', 'Password is (withheld)'],
+  ];
+  for (const [c, want] of kept) {
+    assert.equal(scrubText(c), want ?? c);
+    assert.equal(scrubText(`${c}\n${pad}`), `${want ?? c}\n${pad}`);
+    assert.equal(scrubValue({ v: c }).v, want ?? c);
+  }
+});
+
+test('#1755 re-review: a word after a credential label keeps only prose, dates, yes / no or money; bare numbers only for counts; quotes in prose', () => {
+  const pad = PAD_1755;
+  const V = /4455|hunter2|tide88|sunflower|SECRET|nter2/;
+  const leaks = ['Door code changed to: 4455', 'PIN pad: 4455', 'Password field: hunter2', 'Password manager: hunter2', 'Wi-Fi password policy: tide88',
+    'Password hint: sunflower', 'Password reset by: hunter2', 'Password update status: hunter2', 'PIN changed at: 4455', 'PIN changed on: 4455',
+    'Door code updated today: 4455', 'New door code (changed): 4455', 'Password changed, new: hunter2', 'PIN updated: 4455', 'PIN changed: 4455',
+    'Door code changed: 4455', 'Bed 60" long\nPassword: ab"SECRET', 'He said "hi\nPassword: hu"nter2"', 'Size 5" monitor, Password: ab"SECRET',
+    'Password: a,b,c/hunter2: x'];
+  for (const c of leaks) {
+    assert.ok(!V.test(scrubText(c)), `small: ${c}`);
+    assert.ok(!V.test(scrubText(`${c}\n${pad}`).slice(0, 200)), `over 1 MB: ${c}`);
+    assert.ok(!V.test(JSON.stringify(scrubValue({ v: c }))), `in a field: ${c}`);
+    assert.ok(!V.test(scrubText(`${JSON.stringify({ note: c })}\n${pad}`).slice(0, 200)), `in a field over 1 MB: ${c}`);
+  }
+  for (const c of ['Item: Door lock, PIN pad, qty: 2, price: RM120', 'Password reset: RM50', 'Password reset fee: RM 35.00', 'Password policy: must be changed every month',
+    'PIN length: 6', 'Password attempts: 3', 'Password changed: 2024-05-01', 'Password reset: yes', 'Door code changed by the owner on Monday']) {
+    assert.equal(scrubText(c), c);
+    assert.equal(scrubText(`${c}\n${pad}`), `${c}\n${pad}`);
+  }
+});
