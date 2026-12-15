@@ -41,7 +41,7 @@ export const MODULE_CHANGES: Record<WriteModule, string> = {
   hr: 'Attendance, leave, public holidays, working hours, clock-in sites, pay slips, advances and penalties.',
   growth: 'Guest messages, saved replies, review replies and guest review rules and templates.',
   supply_chain: 'Supply chain lists: products, categories, fabrics, customers, suppliers, drivers, vehicles, zones and rate cards.',
-  meetings: 'Meetings: adding, changing, starting and ending meetings, scheduling and video links.',
+  meetings: 'Meetings: nothing for now. Every Meetings change is passed on to the Meetings hub, where what it deletes cannot be checked, so the AI Connector never makes one.',
   system: "The person's own notices, saved table views and column order, and confirming an IT support request is solved.",
 };
 
@@ -78,7 +78,7 @@ export function moduleNeedsText(module: WriteModule): string {
     counts.set(text, (counts.get(text) ?? 0) + 1);
   }
   const [main, ...others] = [...counts].sort((a, b) => b[1] - a[1] || a[0].length - b[0].length).map(([text]) => text);
-  return others.length ? `${main}; some actions: ${others.join('; ')}` : (main ?? '');
+  return others.length ? `${main}; some actions: ${others.join('; ')}` : (main ?? 'Nothing: no action in this group is offered.');
 }
 
 export type SwitchGroup = 'main' | 'named' | 'catalog';
@@ -92,8 +92,8 @@ export const SWITCHES: readonly SwitchDef[] = [
   ...WRITE_ACTIONS.map((a): SwitchDef => ({ key: writeSettingKey(a), label: WRITE_ACTION_LABELS[a], name: WRITE_ACTION_LABELS[a], changes: NAMED_CHANGES[a], needs: NAMED_NEEDS[a], isHighRisk: false, group: 'named' })),
   ...WRITE_MODULES.map((m): SwitchDef => ({ key: moduleSwitchKey(m), label: MODULE_LABELS[m], name: moduleName(m), changes: MODULE_CHANGES[m], needs: moduleNeedsText(m), isHighRisk: false, group: 'catalog' })),
   {
-    key: HIGH_SWITCH_KEY, label: 'High-risk actions (deletes, cancels, money, users and access, sending outside the company)', name: HIGH_SWITCH_NAME,
-    changes: 'Deletes, cancels, money, users and access, and anything sent outside the company. Never done from the chat: the person approves each one on their AI Connector page (24 hours, then it lapses).',
+    key: HIGH_SWITCH_KEY, label: 'High-risk actions (cancels, money, users and access, sending outside the company)', name: HIGH_SWITCH_NAME,
+    changes: 'Cancels, money, users and access, and anything sent outside the company (never a delete: the AI Connector never deletes anything). Never done from the chat: the person approves each one on their AI Connector page (24 hours, then it lapses).',
     needs: "the same as the action's module, whose switch must be on too", isHighRisk: true, group: 'catalog',
   },
 ];

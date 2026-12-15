@@ -14,8 +14,9 @@ const A = await import('../../functions/_lib/mcpActions.ts');
 const { grantActionPermit, takeActionPermit } = await import('../../functions/_lib/mcpInner.ts');
 
 const NOW = Date.parse('2026-11-26T02:00:00Z'); // 10:00 Malaysia time
-const okPermit = { userId: 'u1', entryId: 'meeting_book', method: 'POST', path: '/api/meetings/meetings', exp: NOW + 60_000 };
-const base = { method: 'POST', path: '/api/meetings/meetings', innerOk: true, actionId: 'mcpx_aaaaaaaaaaaaaaaaaaaa', permit: okPermit, userId: 'u1', now: NOW };
+// The engine session entry (its named action), not Meetings: every Meetings write is never offered (review of #1765).
+const okPermit = { userId: 'u1', entryId: 'supply_chain_engine_session', method: 'POST', path: '/api/supply-chain/engine-session', exp: NOW + 60_000 };
+const base = { method: 'POST', path: '/api/supply-chain/engine-session', innerOk: true, actionId: 'mcpx_aaaaaaaaaaaaaaaaaaaa', permit: okPermit, userId: 'u1', now: NOW };
 
 test('write fence: a plain connector token POST (no inner secret) is refused', () => {
   assert.equal(A.connectorDecision({ ...base, innerOk: false }), 'refuse');
@@ -27,14 +28,17 @@ test('write fence: reads from the tool runner pass; a write needs the action id,
   assert.equal(A.connectorDecision({ ...base, method: 'GET', actionId: '', permit: null }), 'read');
   assert.equal(A.connectorDecision({ ...base, method: 'GET', innerOk: false }), 'refuse');
   assert.equal(A.connectorDecision(base), 'write');
-  assert.equal(A.connectorDecision({ ...base, path: '/api/meetings/meetings/' }), 'write');
+  assert.equal(A.connectorDecision({ ...base, path: '/api/supply-chain/engine-session/' }), 'write');
+  // A Meetings booking, even with its permit: refused (passed on to the hub, never offered).
+  const meet = { ...okPermit, entryId: 'meeting_book', path: '/api/meetings/meetings' };
+  assert.equal(A.connectorDecision({ ...base, path: meet.path, permit: meet }), 'refuse');
   assert.equal(A.connectorDecision({ ...base, actionId: '' }), 'refuse');
   assert.equal(A.connectorDecision({ ...base, permit: null }), 'refuse');
   assert.equal(A.connectorDecision({ ...base, permit: { ...okPermit, userId: 'u2' } }), 'refuse', 'another person');
   assert.equal(A.connectorDecision({ ...base, permit: { ...okPermit, exp: NOW } }), 'refuse', 'expired');
   assert.equal(A.connectorDecision({ ...base, method: 'PATCH' }), 'refuse', 'other method');
-  // A permit for the meeting entry opens no other route, even with a matching address in the permit.
-  assert.equal(A.connectorDecision({ ...base, path: '/api/supply-chain/engine-session' }), 'refuse');
+  // A permit for the engine session entry opens no other route, even with a matching address in the permit.
+  assert.equal(A.connectorDecision({ ...base, path: '/api/meetings/meetings' }), 'refuse');
   for (const p of ['/api/reservations', '/api/statements/finalise', '/api/payouts', '/api/meetings/meetings/1/cancel', '/api/users']) {
     assert.equal(A.connectorDecision({ ...base, path: p, permit: { ...okPermit, path: p } }), 'refuse', p);
   }

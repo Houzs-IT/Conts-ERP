@@ -63,7 +63,7 @@ export function build() {
     const mod = `../${rel.replace(/\.ts$/, '')}`;
     const all = [...new Set([...text.matchAll(/export\s+(?:const|async\s+function|function)\s+(onRequest(?:Get|Post|Put|Patch|Delete)?)\b/g)].map(m => m[1]))];
     const writeNames = all.filter(n => n !== 'onRequestGet');
-    for (const name of writeNames) writes.push({ path: route, method: name === 'onRequest' ? 'ANY' : name.slice(9).toUpperCase() });
+    for (const name of writeNames) writes.push({ path: route, method: name === 'onRequest' ? 'ANY' : name.slice(9).toUpperCase(), file: rel, handler: name });
     if (/^api\/(mcp|ai-connector)(\/|\.ts$)/.test(rel)) continue;
     for (const name of all) {
       if (name === 'onRequest' || name === 'onRequestGet') routes.push({ path: route, method: name === 'onRequestGet' ? 'GET' : '', mod, name });
