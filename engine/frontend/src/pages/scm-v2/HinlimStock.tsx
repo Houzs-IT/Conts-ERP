@@ -258,12 +258,12 @@ export function HinlimStock() {
                 aria-pressed={isPicked}
                 onClick={() => setStockFilter('stock', value)}
                 className={cn(
-                  'inline-flex min-h-11 items-center gap-2 rounded-full border px-3 text-[13px] font-medium transition-colors sm:min-h-8',
+                  'inline-flex min-h-11 items-center gap-1.5 rounded-full border pl-3 pr-1.5 text-[13px] font-medium leading-none transition-colors sm:min-h-8',
                   isPicked ? 'border-ink bg-ink text-surface' : 'border-border bg-surface text-ink-secondary hover:border-ink/40 hover:text-ink',
                 )}
               >
                 {label}
-                <span className={cn('min-w-6 rounded-full px-1.5 py-px text-center text-[11px] font-semibold tabular-nums', isPicked ? 'bg-surface/20 text-surface' : 'bg-ink/5 text-ink')}>
+                <span className={cn('inline-flex h-5 min-w-6 items-center justify-center rounded-full px-1.5 text-[12px] font-semibold leading-none tabular-nums', isPicked ? 'bg-surface/20 text-surface' : 'bg-ink/5 text-ink')}>
                   {count}
                 </span>
               </button>
