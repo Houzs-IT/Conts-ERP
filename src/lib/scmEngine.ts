@@ -91,6 +91,7 @@ export const ENGINE_PATH: Record<string, string> = {
   '/procurement/products': '/scm/products',
   '/procurement/suppliers': '/scm/suppliers',
   '/procurement/mrp': '/scm/mrp',
+  '/procurement/hinlim-stock': '/scm/hinlim-stock',
   '/procurement/purchase-orders': '/scm/purchase-orders',
   '/production/production-orders': '/scm/production-orders',
   '/production/sku-composition': '/scm/sku-composition',

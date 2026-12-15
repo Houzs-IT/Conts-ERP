@@ -294,6 +294,7 @@ export const NAV: NavGroup[] = [
       { key: 'procurement', label: 'Products', icon: 'package', path: '/procurement/products' },
       { key: 'suppliers', label: 'Suppliers', icon: 'factory', path: '/procurement/suppliers' },
       { key: 'mrp', label: 'MRP · stock status', icon: 'chart-column', path: '/procurement/mrp' },
+      { key: 'hinlimStock', label: 'Hinlim stock status', icon: 'boxes', path: '/procurement/hinlim-stock', area: 'scHinlimStock' },
       { key: 'purchaseOrders', label: 'Purchase orders', icon: 'clipboard-list', path: '/procurement/purchase-orders' },
       { key: 'poAmendments', label: 'PO amendments', icon: 'file-diff', path: '/procurement/po-amendments' },
       { key: 'cancellationRequests', label: 'Cancellation requests', icon: 'ban', path: '/procurement/cancellations' },

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CONTS_AREAS, MAIL_AREA, contsPageAccess, contsPermissions, hasAnyAccess, isFullEverywhere, parseContsAccess } from "./access";
+import { CONTS_AREAS, HINLIM_STOCK_AREA, MAIL_AREA, contsPageAccess, contsPermissions, hasAnyAccess, isFullEverywhere, parseContsAccess } from "./access";
 import { canViewAllSales } from "../scm/lib/houzs-perms";
 
 const all = (level: string, extra: Record<string, string> = {}) => ({ ...Object.fromEntries(CONTS_AREAS.map((k) => [k, level])), ...extra });
@@ -277,5 +277,34 @@ describe("Conts Sales order boxes", () => {
 
   it("refuses a power with an unknown level", () => {
     expect(parseContsAccess(all("none", { soPickSalesperson: "admin" }))).toBeNull();
+  });
+});
+
+describe("Conts Hinlim stock status area", () => {
+  const HINLIM_STOCK_PAGE = "scm.procurement.hinlim_stock";
+
+  it("is none when a sign-on leaves it out, even with Procurement at Full", () => {
+    const access = parseContsAccess(all("none", { scProcurement: "full" }))!;
+    expect(access[HINLIM_STOCK_AREA]).toBe("none");
+    expect(contsPageAccess(access)[HINLIM_STOCK_PAGE]).toBe("none");
+  });
+
+  it("opens the page at view only, whatever level is ticked", () => {
+    for (const level of ["view", "edit", "full"]) {
+      const pages = contsPageAccess(parseContsAccess(all("none", { [HINLIM_STOCK_AREA]: level }))!);
+      expect(pages[HINLIM_STOCK_PAGE]).toBe("view");
+      expect(pages["scm.procurement.mrp"]).toBe("none");
+    }
+  });
+
+  it("alone opens the supply chain and signs the person in", () => {
+    const access = parseContsAccess(all("none", { [HINLIM_STOCK_AREA]: "view" }))!;
+    expect(contsPermissions(access)).toContain("scm.access");
+    expect(hasAnyAccess(access)).toBe(true);
+    expect(contsPageAccess(access).scm).toBe("view");
+  });
+
+  it("does not count towards Full everywhere", () => {
+    expect(isFullEverywhere(parseContsAccess(all("full"))!)).toBe(true);
   });
 });
