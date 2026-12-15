@@ -33,7 +33,7 @@ const HINLIM_STOCK_STALE_MS = 15 * 60_000;
 const HINLIM_STOCK_KEEP_MS = 60 * 60_000;
 const HINLIM_STOCK_QUERY_KEY = ['hinlim-stock'] as const;
 const PAGE_SIZE_CHOICES = [25, 50, 100];
-const FROZEN_COLUMNS = ['name'];
+const FROZEN_COLUMNS = ['id', 'name'];
 const STAT_GRID = 'grid grid-cols-2 md:grid-cols-4 gap-2';
 const FILTER_PANEL = 'grid grid-cols-1 gap-2 rounded-xl border border-border bg-surface p-3 sm:grid-cols-2 lg:grid-cols-[2fr_repeat(3,minmax(0,1fr))]';
 const FILTER_LABEL = 'flex min-w-0 flex-col gap-1 text-[11px] font-semibold text-ink-secondary';
@@ -87,6 +87,7 @@ const sumQty = (rows: HinlimStockRow[], pickQty: (row: HinlimStockRow) => number
   rows.reduce((total, row) => total + (pickQty(row) ?? 0), 0);
 
 const HINLIM_COLUMN_SPECS: Column<HinlimStockRow>[] = [
+  { key: 'id', label: 'Id', width: '96px', render: (row) => row.hinlimId, getValue: (row) => row.hinlimId },
   {
     key: 'name', label: 'Name', width: '300px',
     render: (row) => (
@@ -100,8 +101,8 @@ const HINLIM_COLUMN_SPECS: Column<HinlimStockRow>[] = [
   },
   { key: 'style', label: 'Style / Group / Sub', width: '264px', render: (row) => <span className="whitespace-normal">{styleGroupLabel(row) || '-'}</span>, getValue: styleGroupLabel },
   { key: 'category', label: 'Category', width: '130px', render: (row) => row.category ?? '-', getValue: (row) => row.category ?? '' },
-  { key: 'colour', label: 'Colour', width: '280px', render: (row) => <span className="whitespace-normal">{row.colour ?? '-'}</span>, getValue: (row) => row.colour ?? '' },
-  { key: 'size', label: 'Size (mm)', width: '170px', render: (row) => row.size ?? '-', getValue: (row) => row.size ?? '' },
+  { key: 'colour', label: 'Colour', width: '292px', render: (row) => <span className="whitespace-normal">{row.colour ?? '-'}</span>, getValue: (row) => row.colour ?? '' },
+  { key: 'size', label: 'Size (mm)', width: '180px', render: (row) => row.size ?? '-', getValue: (row) => row.size ?? '' },
   {
     key: 'qty', label: 'Qty', width: '60px', align: 'right', filterType: 'number',
     render: (row) => (
