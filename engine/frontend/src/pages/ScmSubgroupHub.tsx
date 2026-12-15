@@ -31,6 +31,7 @@ const CARD_DESCRIPTIONS: Record<string, string> = {
   "/scm/products":          "SKU master, categories, product models.",
   "/scm/suppliers":         "Vendor directory and contact details.",
   "/scm/mrp":               "Material requirements and stock status.",
+  "/scm/hinlim-stock":      "Hin Lim stock and PO qty, view only.",
   "/scm/purchase-orders":   "Orders raised to suppliers.",
   "/scm/grns":              "Goods received against a purchase order.",
   "/scm/purchase-invoices": "Supplier invoices to pay.",

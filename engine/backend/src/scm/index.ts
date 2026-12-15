@@ -95,6 +95,7 @@ import { stockTransfers } from "./routes/stock-transfers";
 import { stockTakes } from "./routes/stock-takes";
 import { accounting } from "./routes/accounting";
 import { mrp } from "./routes/mrp";
+import { hinlimStock } from "./routes/hinlim-stock";
 import { mrpLeadTimes } from "./routes/mrp-lead-times";
 import { mrpSupplierLeadTimes } from "./routes/mrp-supplier-lead-times";
 import { outstanding } from "./routes/outstanding";
@@ -761,6 +762,8 @@ scm.route("/hr", hr);
 // ── MRP (scm.procurement.mrp) ───────────────────────────────────────────────
 scm.use("/mrp/*", scmAreaGuard("scm.procurement.mrp"));
 scm.route("/mrp", mrp);
+scm.use("/hinlim-stock/*", scmAreaGuard("scm.procurement.mrp"));
+scm.route("/hinlim-stock", hinlimStock);
 scm.use("/mrp-lead-times/*", scmAreaGuard("scm.procurement.mrp"));
 scm.route("/mrp-lead-times", mrpLeadTimes);
 scm.use("/mrp-supplier-lead-times/*", scmAreaGuard("scm.procurement.mrp"));

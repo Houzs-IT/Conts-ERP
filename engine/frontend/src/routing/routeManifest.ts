@@ -53,6 +53,7 @@ export const STAFF_ROUTE_PATTERNS = [
   "/scm/po-amendments/:id",
   "/scm/cancel-requests",
   "/scm/mrp",
+  "/scm/hinlim-stock",
   "/scm/accounting",
   "/scm/daily-bank",
   "/scm/merchant-recon",
