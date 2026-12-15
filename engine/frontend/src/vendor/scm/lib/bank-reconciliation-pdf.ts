@@ -42,6 +42,7 @@ import {
   DOC_TABLE_HEAD_STYLES, DOC_TABLE_STYLES, deliverPdf, drawHeader, ensurePdfCjkFont,
   fmtDocDate, fmtDocStamp, fmtRm, safeName, type PdfAction,
 } from './pdf-common';
+import { PDF_COMPRESS } from './pdf-options';
 
 /* ── What the month endpoint hands over, structurally ──────────────────────
    Named here rather than imported from the page's query module: this file is
@@ -76,6 +77,8 @@ export type FigureSource = {
   fileName: string | null;
   on: string;
   typed?: { month: string; by: string | null; at: string; note: string | null };
+  /** An opening carried from the previous month's printed closing: the month that closed there. */
+  carried?: { month: string };
 };
 
 export type AssemblyInput = {
@@ -197,7 +200,9 @@ export function reconciliationStatement(input: ReconReportInput): ReconReport {
     ? `${what} ${money(sen ?? 0)} as typed for the end of ${src.typed.month} by ${src.typed.by ?? 'somebody'}`
       + ` on ${fmtDocDate(src.typed.at.slice(0, 10))}${src.typed.note ? ` (“${src.typed.note}”)` : ''}`
       + ' — no file uploaded prints it.'
-    : `${what} ${money(sen ?? 0)} per ${src.fileName ?? ''} (${fmtDocDate(src.on)}).`);
+    : src.carried
+      ? `${what} ${money(sen ?? 0)} — where ${src.carried.month} closed, per ${src.fileName ?? ''} (${fmtDocDate(src.on)}).`
+      : `${what} ${money(sen ?? 0)} per ${src.fileName ?? ''} (${fmtDocDate(src.on)}).`);
   const provenance: string[] = [];
   if (assembly.openingFrom) provenance.push(sourceOfFigure('Opening', assembly.statementOpeningSen, assembly.openingFrom));
   if (assembly.closingFrom) provenance.push(sourceOfFigure('Closing', assembly.statementClosingSen, assembly.closingFrom));
@@ -347,7 +352,7 @@ export async function generateBankReconciliationPdf(
   input: ReconReportInput, opts?: { action?: PdfAction },
 ): Promise<void> {
   const report = reconciliationStatement(input);
-  const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
+  const doc = new jsPDF({ ...PDF_COMPRESS, unit: 'mm', format: 'a4', orientation: 'portrait' });
   await ensurePdfCjkFont(doc, input.lines);
 
   let y = drawHeader(doc, {

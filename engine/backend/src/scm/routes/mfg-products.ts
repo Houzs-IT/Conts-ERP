@@ -26,7 +26,9 @@ import { autoDeriveEnabled, mergeRetailOntoDerivedSeatGrid } from '../lib/auto-d
 import { resolveProductCostAnchor, comparableCostSen, type SupplierBindingCost } from '../lib/derive-product-cost-from-suppliers';
 import { readMfgProductBindings } from '../lib/supplier-bindings';
 import { moduleCodeFromSku, normalizeSofaTier, parseDefaultFreeGifts } from '../shared';
-import { canWriteScmConfig, canViewScmProductCost } from '../lib/houzs-perms';
+import { canWriteScmConfig, canViewScmProductCost, hasHouzsPerm } from '../lib/houzs-perms';
+import { hasPermission } from '../../services/permissions';
+import type { AuthUser } from '../../services/auth';
 import { PRODUCT_FINANCE_KEYS, stripProductPriceHistory } from '../lib/finance-keys';
 import { scopeToCompany, activeCompanyId,
   requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY,
@@ -384,12 +386,27 @@ export { MFG_PRODUCT_CATEGORIES };
 const VALID_CATEGORIES = new Set<string>(MFG_PRODUCT_CATEGORIES);
 /* Exported so the renovation create rules (sub-category, unit, photo-gated
    status) can be driven by a test. */
+const SKU_CREATE_KEY = 'scm.products.create_sku';
+const SKU_CREATE_PATH = /\/mfg-products\/?$/;
+const SKU_PRICE_FIELDS = ['basePriceSen', 'price1Sen', 'costPriceSen'] as const;
+
+export const skuCreateBypass = (c: AppContext): boolean => {
+  const caller = c.get('user') as unknown as Partial<AuthUser> | undefined;
+  const granted = caller?.permissions_set ?? caller?.permissions ?? [];
+  return c.req.method.toUpperCase() === 'POST' && SKU_CREATE_PATH.test(c.req.path) && hasPermission(granted, SKU_CREATE_KEY);
+};
+
 export const createMfgProductHandler = async (c: AppContext) => {
-  const gate = await requireRole(c);
-  if (!gate.ok) return gate.res;
+  const isConfigWriter = canWriteScmConfig(c);
+  if (!isConfigWriter && !hasHouzsPerm(c, SKU_CREATE_KEY)) {
+    return c.json({ error: 'forbidden', reason: 'missing_scm_config_write' }, 403);
+  }
   let body: Record<string, unknown>;
   try { body = (await c.req.json()) as Record<string, unknown>; } catch {
     return c.json({ error: 'invalid_json' }, 400);
+  }
+  if (!isConfigWriter && SKU_PRICE_FIELDS.some((field) => body[field] != null)) {
+    return c.json({ error: 'forbidden', reason: 'sku_price_needs_scm_config_write' }, 403);
   }
 
   const code = String(body.code ?? '').trim();

@@ -59,21 +59,22 @@ import { resolveJournalRefs } from '../../acc/journal-refs';
 import { ledgerReport } from './accounting-ledger';
 import {
   settlementSetup, settlementSetupSave, settlementUpload, settlementBatches,
-  settlementBatchDetail, settlementConfirmRow, settlementConfirmMatched, settlementRowUnconfirm,
-  settlementIgnoreRow, settlementWatchlist, settlementExport, settlementInTransit, settlementFindPayments,
+  settlementBatchDetail, settlementConfirmRow, settlementConfirmGroup, settlementConfirmMatched, settlementRowUnconfirm,
+  settlementIgnoreRow, settlementReleaseRow, settlementWatchlist, settlementExport, settlementInTransit, settlementFindPayments,
   settlementBatchReceived, settlementReceiptUndo,
-  settlementMaintenance, settlementMaintenanceMerchant, settlementMaintenanceBank,
+  settlementMaintenance, settlementMaintenanceMerchant, settlementMaintenanceBank, settlementRematch,
 } from './accounting-settlement';
 import {
   bankSetup, bankUpload, bankStatements, bankStatementDetail,
   bankRulesList, bankRuleCreate, bankRuleUpdate,
   bankLineReceipt, bankLineMatch, bankLineIgnore, bankLineUndo, bankLinesMatchGroup, bankStatementPeriod, bankStatementAutoMatch,
+  bankStatementRepeats,
 } from './accounting-bank';
 import { bankMonths, bankMonthDetail, bankMonthClosing } from './accounting-bank-months';
 import { bankLocks, bankMonthLock, bankMonthUnlock } from './accounting-bank-locks';
 import { paymentCorrections } from './accounting-payment-corrections';
 import { bankConfigList, bankConfigSave } from './accounting-bank-config';
-import { payoutUpload, payoutList, payoutCharge, payoutChargeUndo } from './accounting-payouts';
+import { payoutUpload, payoutList, payoutCharge, payoutChargeUndo, chargeAccountsHandler } from './accounting-payouts';
 import {
   chartUnionHandler, chartTickHandler, chartImportHandler, chartImportMatchHandler,
   chartRenameHandler, chartUpdateHandler, chartDeleteHandler, chartCreateHandler,
@@ -169,6 +170,10 @@ accounting.post('/settlement/receipts/:id/undo', settlementReceiptUndo);
 accounting.post('/settlement/rows/:id/confirm', settlementConfirmRow);
 accounting.post('/settlement/rows/:id/unconfirm', settlementRowUnconfirm);
 accounting.post('/settlement/rows/:id/ignore', settlementIgnoreRow);
+/* From Houzs's bank reconciliation (14 Dec 2026): confirm a group of rows together, release one, match again. */
+accounting.post('/settlement/rows/confirm-together', settlementConfirmGroup);
+accounting.post('/settlement/rows/:id/release', settlementReleaseRow);
+accounting.post('/settlement/rematch', settlementRematch);
 /* "Find the sale" — the card payments the window could not offer (docs/bugs/0792). */
 accounting.get('/settlement/rows/:id/find', settlementFindPayments);
 accounting.get('/settlement/watchlist', settlementWatchlist);
@@ -177,6 +182,7 @@ accounting.get('/settlement/in-transit', settlementInTransit);
    reports one bank credit pays (owner: 几份 excel 对一份 pdf). */
 accounting.post('/settlement/payouts', payoutUpload);
 accounting.get('/settlement/payouts', payoutList);
+accounting.get('/settlement/charge-accounts', chargeAccountsHandler);
 /* A bank charge deducted from one day of an advice, booked to the account
    Finance picks (docs/bugs/0787); and its undo. */
 accounting.post('/settlement/payouts/:id/days/:settledOn/charge', payoutCharge);
@@ -359,6 +365,7 @@ accounting.get('/bank/statements/:id', bankStatementDetail);
 accounting.post('/bank/statements/:id/period', bankStatementPeriod);
 /* The obvious matches, run over a statement uploaded before the rule (docs/bugs/0814). */
 accounting.post('/bank/statements/:id/auto-match', bankStatementAutoMatch);
+accounting.post('/bank/statements/:id/repeats', bankStatementRepeats);
 /* The same reconciliation asked of a MONTH rather than a file — registered
    BEFORE nothing and after the file doors deliberately: `/bank/months` cannot
    collide with `/bank/statements/:id`, and keeping the two families apart is

@@ -85,6 +85,50 @@ export function openInPropertyOs(path: string): boolean {
   try { window.parent.postMessage({ type: "conts:open", path }, parentOrigin); return true; } catch { return false; }
 }
 
+/** The address for a NEW TAB showing an engine screen (finance, 14 Dec 2026: an AP invoice opened from a new AP payment
+ *  showed the sign-in page). Inside Property OS this app lives in a frame on its own address, signed in by Property OS
+ *  for that frame only: a new tab on the frame's address has no session. So inside Property OS the tab opens Property
+ *  OS's own page for the screen, `<menu>?engine=<engine path>` (Property OS App.tsx), where the person is signed in and
+ *  the frame is handed the session. `menu` is the Property OS menu item the screen sits under. On its own (not in a
+ *  frame) the engine path is the address, as before. */
+export function newTabAddress(enginePath: string, menu: string): string {
+  if (!CONTS_EMBEDDED || !parentOrigin || !enginePath.startsWith("/") || enginePath.startsWith("//")) return enginePath;
+  return `${parentOrigin}${menu}?engine=${encodeURIComponent(enginePath)}`;
+}
+
+/** Where a link inside the frame goes when it is opened in a NEW TAB (finance, 14 Dec 2026: a sales order opened in a
+ *  new tab from Bank statements showed the sign-in page). The frame is signed in by Property OS for itself only, so a new
+ *  tab on this app's own address has no session: it goes to Property OS's /engine?path=<screen> instead (Property OS
+ *  App.tsx ToEngineScreen), which opens the screen under its menu item, signed in. null for a link that is not one of this
+ *  app's screens (another site, a file) or when no trusted Property OS page holds the frame. */
+export function newTabHref(href: string): string | null {
+  if (!CONTS_EMBEDDED || !parentOrigin) return null;
+  try {
+    const u = new URL(href, window.location.href);
+    if (u.origin !== window.location.origin || !u.pathname.startsWith("/") || u.pathname.startsWith("//")) return null;
+    return `${parentOrigin}/engine?path=${encodeURIComponent(u.pathname + u.search)}`;
+  } catch { return null; }
+}
+
+/** The links pointed at Property OS for a new tab, with their own address, put back on the next plain click. */
+const pointed = new Map<HTMLAnchorElement, string>();
+const putBack = () => { for (const [a, href] of pointed) a.setAttribute("href", href); pointed.clear(); };
+
+/** Points a link at Property OS just before it can be opened in a new tab: a right click (Open link in new tab), a
+ *  middle click, Ctrl / Cmd / Shift + click, or a link that opens a new tab itself. A plain click inside the frame
+ *  is left alone and moves the frame as before. */
+export function onLinkPress(e: MouseEvent): void {
+  const a = e.target instanceof Element ? e.target.closest("a[href]") : null;
+  const newTab = e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || (a instanceof HTMLAnchorElement && a.target === "_blank");
+  if (!newTab) { putBack(); return; }
+  if (!(a instanceof HTMLAnchorElement) || a.hasAttribute("download")) return;
+  const own = pointed.get(a) ?? a.getAttribute("href") ?? "";
+  const to = newTabHref(own);
+  if (!to) return;
+  pointed.set(a, own);
+  a.setAttribute("href", to);
+}
+
 /** The Dream Crafter screens' look for the theme Property OS is in: its dark theme is the "night" skin, anything else
  *  the light "vision" one. null when the message is not a theme the ERP can send. */
 export function betaSkinFor(theme: unknown): "night" | "vision" | null {
@@ -122,6 +166,9 @@ export function listenForContsNavigation(): void {
     // back to the menu item's own screen.
     window.dispatchEvent(new PopStateEvent("popstate"));
   });
+  // A link opened in a new tab opens through Property OS, signed in (newTabHref).
+  document.addEventListener("mousedown", onLinkPress, true);
+  document.addEventListener("keydown", putBack, true);
   // The router moves with pushState / replaceState, which raise no event of their own.
   for (const k of ["pushState", "replaceState"] as const) {
     const move = window.history[k].bind(window.history);
