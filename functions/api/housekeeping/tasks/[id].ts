@@ -1,3 +1,4 @@
+import { maySeeCleanerPay } from '../../../_lib/cleaningPowers';
 import { type Env, all, one, run, json, fail, audit, nowIso, transaction } from '../../../_lib/db';
 import { parkingFor } from '../../../_lib/unitPurpose';
 import { isOnTask, currentCleaners } from '../../../_lib/taskCleaners';
@@ -64,7 +65,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   // type change), so a change of type shows its figures before it is saved. Office only.
   const asKind = t.unit_id && priced && !field ? Object.fromEntries(await Promise.all(PICKABLE.map(async k => {
     const a = await cleanAmounts(env, t.unit_id, k, t.day_at);
-    return [k, { amount: a.external ?? (await cleanPrice(env, t.unit_id, k)).amount, cleanerPay: a.internal }] as const;
+    return [k, { amount: a.external ?? (await cleanPrice(env, t.unit_id, k)).amount, cleanerPay: maySeeCleanerPay(session) ? a.internal : null }] as const;
   }))) : null;
   const damage = await all<any>(env, `SELECT id, title, state, reported_at FROM maintenance_issues WHERE source_task_id = ? ORDER BY reported_at`, id);
   const mask = (s: string | null) => (s ? '•'.repeat(Math.max(2, s.length - 2)) + s.slice(-2) : '');
@@ -81,7 +82,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
     parking: await parkingFor(env, t.unit_id),
     // Amounts are for the office only.
     cost: field ? null : { amount: charged ? Number(charged.amount) : price.amount, source: price.source, charged: !!charged,
-      cleanerPay: t.cleaner_pay ?? table?.internal ?? null, priceSet: own != null, asKind, payer },
+      cleanerPay: maySeeCleanerPay(session) ? t.cleaner_pay ?? table?.internal ?? null : null, priceSet: own != null, asKind, payer },
     external: t.unit_id ? null : { address: t.external_address, clientName: t.external_client ?? null, clientPhone: field ? null : t.external_phone ?? null },
     damage: damage.map(d => ({ id: d.id, title: d.title, state: d.state, reportedAt: d.reported_at })),
     cleaners: await currentCleaners(env, id),
@@ -275,7 +276,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   return json({
     ok: true,
     charge: charge ? { was: charge.was.amount, now: charge.now.amount, description: charge.now.description } : null,
-    cleanerPay: kindPrice ? kindPrice.cleanerPay : undefined,
+    cleanerPay: kindPrice && maySeeCleanerPay(session) ? kindPrice.cleanerPay : undefined,
     chargeTo: b?.chargeTo !== undefined ? b.chargeTo : undefined,
     notice,
   });

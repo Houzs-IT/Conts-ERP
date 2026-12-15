@@ -195,7 +195,8 @@ export function parseBankStatement(cfg: BankParseConfig, text: string): BankPars
     return { ok: false, reason: `${cfg.code} is configured to send ${fmt} statements, which this screen cannot read yet. Export the account activity as CSV and upload that.` };
   }
 
-  const delimiter = cfg.delimiter ?? ',';
+  const configured = cfg.delimiter ?? ',';
+  let delimiter = configured;
   const map = cfg.columnMap;
   const rawLines = text.split(/\r?\n/);
 
@@ -205,20 +206,31 @@ export function parseBankStatement(cfg: BankParseConfig, text: string): BankPars
      description column can be named on it. */
   let headerAt = -1;
   let headers: string[] = [];
-  for (let i = 0; i < rawLines.length && i < 60; i += 1) {
-    const cells = splitLine(rawLines[i] ?? '', delimiter);
-    if (cells.length < 3) continue;
-    if (findColumn(cells, 'date', map) >= 0 && findColumn(cells, 'description', map) >= 0) {
-      headerAt = i;
-      headers = cells;
-      break;
+  /* The account's own separator first; if it finds no table, the others banks use (finance, 14 Dec 2026: HLB 310-0010
+     was set to tab, and its comma CSV was refused as "no table at all" even after the setting was changed). The
+     heading row must still name a date and a description column, so a wrong file is refused all the same. */
+  const separators = [...new Set([configured, ',', '\t', ';', '|'])];
+  for (const sep of separators) {
+    if (headerAt >= 0) break;
+    for (let i = 0; i < rawLines.length && i < 60; i += 1) {
+      const cells = splitLine(rawLines[i] ?? '', sep);
+      if (cells.length < 3) continue;
+      if (findColumn(cells, 'date', map) >= 0 && findColumn(cells, 'description', map) >= 0) {
+        delimiter = sep;
+        headerAt = i;
+        headers = cells;
+        break;
+      }
     }
   }
   if (headerAt < 0) {
     /* Name BOTH what was wanted and what the file actually has — the refusal
        that let the owner fix a bad upload himself, rather than ask. */
-    const firstReal = rawLines.find((l) => splitLine(l, delimiter).filter(Boolean).length >= 3) ?? '';
-    const found = splitLine(firstReal, delimiter).filter(Boolean).slice(0, 8).join(', ');
+    const shown = separators.map((sep) => {
+      const row = rawLines.find((l) => splitLine(l, sep).filter(Boolean).length >= 3);
+      return row == null ? '' : splitLine(row, sep).filter(Boolean).slice(0, 8).join(', ');
+    }).find(Boolean);
+    const found = shown ?? '';
     const wanted = (role: keyof BankColumnMap) => [...asList(map[role]), ...DEFAULT_HEADINGS[role]].slice(0, 3).join('" / "');
     return {
       ok: false,
@@ -433,13 +445,20 @@ export function parseBankStatement(cfg: BankParseConfig, text: string): BankPars
    transfer" on the other, and Hong Leong's any-day export even splits
    "MERCHANT" into "MERCHAN" + "T" across two columns. So a movement's
    fingerprint is its day, its amount and its WORDS — folded, one-letter
-   fragments glued back onto the word before them, sorted — not its text. */
-export function movementFingerprint(m: { bookedOn: string; amountSen: number; description: string; reference: string | null }): string {
+   fragments glued back onto the word before them, sorted — not its text.
+   Words that one print adds and the other leaves out (Hong Leong's month-end
+   statement: "… at KLM", a transfer's DuitNow id) are acc/bank-repeats.ts's
+   business, on top of these words. */
+export function movementWords(m: { description: string; reference: string | null }): Set<string> {
   const raw = `${m.description} ${m.reference ?? ''}`.toLowerCase().replace(/[^a-z0-9\s]+/g, ' ').trim();
   const tokens: string[] = [];
   for (const t of raw.split(/\s+/).filter(Boolean)) {
     if (t.length === 1 && tokens.length > 0) tokens[tokens.length - 1] += t;
     else tokens.push(t);
   }
-  return `${m.bookedOn}|${m.amountSen}|${[...new Set(tokens)].sort().join(' ')}`;
+  return new Set(tokens);
+}
+
+export function movementFingerprint(m: { bookedOn: string; amountSen: number; description: string; reference: string | null }): string {
+  return `${m.bookedOn}|${m.amountSen}|${[...movementWords(m)].sort().join(' ')}`;
 }

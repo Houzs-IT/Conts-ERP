@@ -1,0 +1,52 @@
+/* The Upload drawers of Merchant reports and Bank statements — the owner's
+   Claude Design (batch 3). The drawer's frame is the Finance drawers' own
+   (finance/FinanceTasks.module.css). */
+
+.fixed { font-size: 14px; font-weight: 500; color: var(--hz-c-ink); }
+.hint { font-size: 12px; color: var(--hz-c-ink-muted); }
+.warn { display: flex; align-items: flex-start; gap: 6px; font-size: 12.5px; color: var(--hz-dk-accent-ink, rgb(var(--eng-warning-text))); }
+
+.kinds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.kind {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 12px; border: 1px solid var(--hz-c-border); border-radius: 8px;
+  background: var(--hz-c-surface); text-align: left; font: 13px 'IBM Plex Sans', system-ui, sans-serif; color: var(--hz-c-ink); cursor: pointer;
+}
+.kind span { font-size: 12px; color: var(--hz-c-ink-muted); }
+.kind:hover { background: var(--hz-c-surface-2); }
+.kindOn, .kindOn:hover { background: var(--hz-dk-primary-soft, var(--hz-c-surface-2)); border-color: var(--hz-c-primary); box-shadow: inset 0 0 0 1px var(--hz-c-primary); }
+
+.drop {
+  position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 22px 16px; border: 1.5px dashed var(--hz-c-border-strong);
+  border-radius: 10px; background: var(--hz-c-row-hover); text-align: center; color: var(--hz-c-ink-secondary); cursor: pointer;
+}
+.drop b { font-size: 13.5px; font-weight: 600; color: var(--hz-c-ink); }
+.drop span { font-size: 12px; color: var(--hz-c-ink-muted); }
+.drop:hover, .dropOn { border-color: var(--hz-c-primary); background: var(--hz-dk-primary-soft, var(--hz-c-surface-2)); }
+.browse { margin-top: 4px; font-weight: 600; color: var(--hz-c-primary) !important; }
+.fileInput { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+
+.files { display: flex; flex-wrap: wrap; gap: 6px; }
+.file { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: 999px; background: var(--hz-c-bg); font-size: 12px; color: var(--hz-c-ink-secondary); }
+
+.read, .refused { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; line-height: 1.45; }
+.read { color: var(--hz-c-ink-secondary); }
+.read > svg { flex: none; margin-top: 2px; color: var(--hz-c-synced); }
+.refused { color: var(--hz-dk-err, var(--hz-c-err)); }
+.refused > svg { flex: none; margin-top: 2px; }
+
+.piles { display: flex; flex-direction: column; gap: 8px; }
+.pile { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 8px; border-left: 3px solid currentColor; background: var(--hz-c-row-hover); }
+.pile > b { min-width: 28px; font-size: 18px; font-weight: 600; text-align: right; }
+.pile > div { display: flex; flex-direction: column; }
+.pileWhat { font-size: 13px; font-weight: 600; color: var(--hz-c-ink); }
+.pileThen { font-size: 12px; color: var(--hz-dk-ink-secondary, var(--hz-c-ink-secondary)); }
+.pileOk { color: var(--hz-c-synced); }
+.pileWarn { color: var(--hz-c-accent); }
+.pileLate { color: var(--hz-c-err); }
+.pileCalm { color: var(--hz-c-ink-muted); }
+
+.solid {
+  display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 14px; border: 1px solid var(--hz-c-primary); border-radius: 8px;
+  background: var(--hz-c-primary); color: rgb(var(--eng-surface)); font: 600 13px 'IBM Plex Sans', system-ui, sans-serif; cursor: pointer;
+}
+.solid:disabled { border-color: var(--hz-dk-primary-line, var(--hz-c-border-strong)); background: var(--hz-c-border-strong); cursor: default; }

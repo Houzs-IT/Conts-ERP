@@ -279,8 +279,8 @@ const NewFabricDialog = ({ onClose }: { onClose: () => void }) => {
             <div className="flex flex-wrap gap-2">
               {FABRIC_USES.map((use) => (
                 <label key={use.field}
-                  className="flex min-h-11 cursor-pointer items-center gap-2 rounded-md border border-border px-3 text-[13px] text-ink has-[:checked]:border-primary has-[:checked]:bg-primary/10">
-                  <input type="checkbox" className="h-4 w-4 accent-primary"
+                  className="flex min-h-11 cursor-pointer items-center gap-2 rounded-md border border-border px-3 text-[13px] text-ink has-[:checked]:border-primary-ink has-[:checked]:bg-primary-soft">
+                  <input type="checkbox" className="h-4 w-4 accent-primary-ink"
                     checked={form[use.field]}
                     onChange={(event) => set(use.field, event.target.checked)} />
                   {use.label}

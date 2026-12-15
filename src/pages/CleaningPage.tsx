@@ -1,4 +1,4 @@
-import { maySee, mayRun } from '../lib/areaAccess';
+import { maySee, mayRun, mayWork } from '../lib/areaAccess';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import PageHeader from '../components/PageHeader';
@@ -110,10 +110,18 @@ const cleanTitle = (kind: string, title: string) => (Object.values(KIND_NAME).in
 /* Basic (BC) is the default and Deep (DC) the other choice (26 Oct 2026); Light only shows on an old Light job. */
 const COST_SOURCE: Record<string, string> = { unit: "the unit's own price", history: 'last charged on this unit', default: 'standard rate', job: 'set on this job', table: 'price table' };
 
+const TAB_AREA: Partial<Record<Tab, string>> = { prices: 'cleaningPay', pay: 'cleaningPay', billing: 'cleaningBilling', profit: 'finance' };
+const isTabOpen = (user: Parameters<typeof maySee>[0], tab: Tab): boolean => {
+  const area = TAB_AREA[tab];
+  return !area || maySee(user, area);
+};
+
 export default function CleaningPage() {
   const [params, setParams] = useSearchParams();
+  const { user } = useSession();
   const asked = params.get('tab');
-  const tab: Tab = asked === 'history' || asked === 'prices' || asked === 'pay' || asked === 'profit' || asked === 'billing' ? asked : 'board';
+  const isKnownTab = asked === 'history' || asked === 'prices' || asked === 'pay' || asked === 'profit' || asked === 'billing';
+  const tab: Tab = isKnownTab && isTabOpen(user, asked) ? asked : 'board';
   const setTab = (t: Tab) => setParams(p => {
     const n = new URLSearchParams(p);
     if (t !== 'board') n.set('tab', t); else n.delete('tab');
@@ -135,10 +143,9 @@ export default function CleaningPage() {
 
 function TabSwitch({ tab, onTab, className }: { tab: Tab; onTab: (t: Tab) => void; className?: string }) {
   const { user } = useSession();
-  const profit = maySee(user, 'finance');
-  return <Segmented label="View" value={tab} onChange={onTab} className={className} options={[{ value: 'board', label: 'Board' }, { value: 'history', label: 'History' }, { value: 'prices', label: 'Prices' }, { value: 'pay', label: 'Pay' },
-    { value: 'billing' as const, label: 'Outside billing' },
-    ...(profit ? [{ value: 'profit' as const, label: 'Profit' }] : [])]} />;
+  const options: { value: Tab; label: string }[] = [{ value: 'board', label: 'Board' }, { value: 'history', label: 'History' }, { value: 'prices', label: 'Prices' }, { value: 'pay', label: 'Pay' },
+    { value: 'billing', label: 'Outside billing' }, { value: 'profit', label: 'Profit' }];
+  return <Segmented label="View" value={tab} onChange={onTab} className={className} options={options.filter(option => isTabOpen(user, option.value))} />;
 }
 
 /* ============================== board ============================== */
@@ -1298,6 +1305,8 @@ function NewCleanModal({ date, onClose, onDone }: { date: string; onClose: () =>
   const { user } = useSession();
   // CS (operations staff) asks for the clean; Basic or Deep is the cleaning team's call (26 Oct 2026).
   const picksType = user?.role !== 'operations_staff';
+  const canSeePay = maySee(user, 'cleaningPay');
+  const canBill = mayWork(user, 'cleaningBilling');
   const [unitId, setUnitId] = useState('');
   const [day, setDay] = useState(date);
   const { cleaners } = useCleaners(true, day);
@@ -1317,7 +1326,7 @@ function NewCleanModal({ date, onClose, onDone }: { date: string; onClose: () =>
   // to an invoice already made this month (paid or not).
   const [bill, setBill] = useState<'later' | 'new' | 'add'>('later');
   const [addTo, setAddTo] = useState('');
-  const monthInvoices = useApi<{ invoices: { id: string; invoiceNo: string; customerName: string; totalSen: number; status: string; lump: boolean }[] }>(unitId === EXTERNAL ? `/housekeeping/cleaning-invoices?month=${day.slice(0, 7)}` : null);
+  const monthInvoices = useApi<{ invoices: { id: string; invoiceNo: string; customerName: string; totalSen: number; status: string; lump: boolean }[] }>(unitId === EXTERNAL && canBill ? `/housekeeping/cleaning-invoices?month=${day.slice(0, 7)}` : null);
   const openInvoices = (monthInvoices.data?.invoices ?? []).filter(i => i.status !== 'CANCELLED');
   const sameClient = (n: string) => n.trim().replace(/\s+/g, ' ').toLowerCase();
   const pickedInvoice = openInvoices.find(i => i.id === addTo) ?? openInvoices.find(i => client.trim() && sameClient(i.customerName) === sameClient(client)) ?? openInvoices[0];
@@ -1355,7 +1364,7 @@ function NewCleanModal({ date, onClose, onDone }: { date: string; onClose: () =>
         ...(amount != null && (external || touchedAmount || itemId === 'other') ? { amount } : {}),
         ...(pay != null && (touchedPay || itemId === 'other') ? { cleanerPay: pay } : {}),
       });
-      if (external && (billNew || (bill === 'add' && pickedInvoice))) {
+      if (external && canBill && (billNew || (bill === 'add' && pickedInvoice))) {
         try {
           const no = billNew
             ? (await api.post<{ invoices: { invoiceNo: string }[] }>('/housekeeping/cleaning-invoices', { mode: 'each', taskIds: [made.id] })).invoices[0]?.invoiceNo
@@ -1416,16 +1425,16 @@ function NewCleanModal({ date, onClose, onDone }: { date: string; onClose: () =>
         </div>
       )}
       {external && (
-        <div className="grid grid-cols-2 gap-3">
+        <div className={cx('grid gap-3', canSeePay && 'grid-cols-2')}>
           <FormRow label="Charge, RM" error={error.amount} hint="What the client is charged.">
             <MoneyInput className={INPUT} valueSen={amount} onChangeSen={v => { setAmount(v); setTouchedAmount(true); setError(x => ({ ...x, amount: undefined })); }} aria-label="Charge in RM" />
           </FormRow>
-          <FormRow label="Internal cost, RM" hint="What the cleaner is paid for this job.">
+          {canSeePay && <FormRow label="Internal cost, RM" hint="What the cleaner is paid for this job.">
             <MoneyInput className={INPUT} valueSen={pay} onChangeSen={v => { setPay(v); setTouchedPay(true); }} aria-label="Internal cost in RM" placeholder="Not set" />
-          </FormRow>
+          </FormRow>}
         </div>
       )}
-      {external && (
+      {external && canBill && (
         <div className="flex flex-col gap-2">
           <ChoiceChips<'later' | 'new' | 'add'> label="Bill the client" value={bill === 'new' && !amount ? 'later' : bill} onChange={setBill}
             options={[{ value: 'later', label: 'Not yet' }, ...(amount ? [{ value: 'new' as const, label: 'New invoice' }] : []), ...(openInvoices.length ? [{ value: 'add' as const, label: "Add to this month's invoice" }] : [])]} />
@@ -1773,9 +1782,9 @@ function PhoneMoreLinks({ onTab, onCleaners }: { onTab: (t: Tab) => void; onClea
     <nav aria-label="More cleaning views" className="md:hidden flex-none flex items-center flex-wrap gap-x-3 px-1 text-meta text-muted-ink">
       <span>More:</span>
       <button type="button" className={link} onClick={() => onTab('history')}>History</button>
-      <button type="button" className={link} onClick={() => onTab('prices')}>Prices</button>
-      <button type="button" className={link} onClick={() => onTab('pay')}>Pay</button>
-      {maySee(user, 'finance') && <button type="button" className={link} onClick={() => onTab('profit')}>Profit</button>}
+      {isTabOpen(user, 'prices') && <button type="button" className={link} onClick={() => onTab('prices')}>Prices</button>}
+      {isTabOpen(user, 'pay') && <button type="button" className={link} onClick={() => onTab('pay')}>Pay</button>}
+      {isTabOpen(user, 'profit') && <button type="button" className={link} onClick={() => onTab('profit')}>Profit</button>}
       <button type="button" className={link} onClick={onCleaners}>Cleaners</button>
     </nav>
   );

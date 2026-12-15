@@ -72,6 +72,7 @@ export function EInvoice() {
   const setSeller = (k: keyof EInvoiceSeller, value: string) => setV((p) => (p ? { ...p, seller: { ...p.seller, [k]: value } } : p));
   const counts = outbox.data?.counts;
   const preview = useMemo(() => (v ? previewDescription(v.renoDescriptionTemplate, { seq: 1, pctBp: 1500, label: "Deposit & Design Fee", soDocNo: "SO-2611-001" }) : ""), [v]);
+  const previewConts = useMemo(() => (v ? previewDescription(v.renoDescriptionTemplateConts, { seq: 2, pctBp: 5000, label: "2ND PAYMENT", soDocNo: "TC-SO-2610-020" }) : ""), [v]);
 
   const submit = async () => {
     if (!v) return;
@@ -160,13 +161,20 @@ export function EInvoice() {
           </div>
 
           <label className={styles.field}>
-            <span className={styles.fieldLabel}>Invoice description</span>
+            <span className={styles.fieldLabel}>Invoice description (Dream Crafter)</span>
             <input className={styles.fieldInput} value={v.renoDescriptionTemplate} disabled={!canWrite} onChange={(e) => setV({ ...v, renoDescriptionTemplate: e.target.value })} />
           </label>
           <div style={{ fontSize: "var(--fs-12)", color: "var(--fg-muted)" }}>
             Placeholders: {"{ordinal}"} (1st, 2nd), {"{pct}"}, {"{label}"} (the instalment), {"{so}"}, {"{seq}"}. At most 300 characters on the e-invoice.
           </div>
           <div data-testid="template-preview" style={{ fontSize: "var(--fs-13)" }}>{preview}</div>
+
+          {/* The Conts-branded invoices have their own wording (finance, 14 Dec 2026). */}
+          <label className={styles.field}>
+            <span className={styles.fieldLabel}>Invoice description (The Conts)</span>
+            <input className={styles.fieldInput} value={v.renoDescriptionTemplateConts} disabled={!canWrite} onChange={(e) => setV({ ...v, renoDescriptionTemplateConts: e.target.value })} />
+          </label>
+          <div data-testid="template-preview-conts" style={{ fontSize: "var(--fs-13)" }}>{previewConts}</div>
 
           <label style={{ display: "flex", gap: "var(--space-2)", alignItems: "center", fontWeight: 600 }}>
             <input type="checkbox" checked={v.active} disabled={!canWrite} onChange={(e) => setV({ ...v, active: e.target.checked })} /> E-invoice active

@@ -70,6 +70,8 @@ export type FloatSummary = {
   accountCode: string | null; accountName: string | null;
   /** Cash the keeper held when the float started on the ERP (counted at go-live), and the day it was counted. */
   openingSen?: number; openingOn?: string | null;
+  /** Finance may issue a purchase order from this float's receipts (finance, 11 Dec 2026). */
+  canIssuePo?: boolean;
 };
 export type FloatRow = FloatSummary & {
   departmentId: string; departmentName: string; keeperUserId: string; keeperName: string; warnPct: number; active: boolean;

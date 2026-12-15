@@ -199,3 +199,83 @@ describe("Conts Design overrides area", () => {
     expect(keys({ projects: "full" })).not.toContain("projects.design.override");
   });
 });
+
+describe("Conts Sales order boxes", () => {
+  const keysFor = (extra: Record<string, string>) => contsPermissions(parseContsAccess(all("none", extra))!);
+
+  it("each takes the Sales order level when a sign-on leaves it out", () => {
+    const access = parseContsAccess(all("none", { scSales: "edit" }))!;
+    expect([access.scQuotations, access.scPackages, access.scVariationOrders, access.scDeliveryOrders, access.scDeliveryReturns])
+      .toEqual(["edit", "edit", "edit", "edit", "edit"]);
+  });
+
+  it("gives each box its own engine page, and opens Sales orders at view for the screens that sit on it", () => {
+    const pages = contsPageAccess(parseContsAccess(all("none", {
+      scSales: "none", scQuotations: "edit", scPackages: "none", scVariationOrders: "full", scDeliveryOrders: "view", scDeliveryReturns: "none",
+    }))!);
+    expect(pages["scm.sales.quotations"]).toBe("edit");
+    expect(pages["scm.sales.packages"]).toBe("none");
+    expect(pages["scm.sales.amendments"]).toBe("full");
+    expect(pages["scm.sales.delivery"]).toBe("view");
+    expect(pages["scm.sales.returns"]).toBe("none");
+    expect(pages["scm.sales.orders"]).toBe("view");
+  });
+
+  it("keeps Sales orders closed when only Delivery orders is open", () => {
+    const pages = contsPageAccess(parseContsAccess(all("none", { scSales: "none", scDeliveryOrders: "edit", scQuotations: "none", scPackages: "none", scVariationOrders: "none" }))!);
+    expect(pages["scm.sales.orders"]).toBe("none");
+    expect(pages["scm.sales.delivery"]).toBe("edit");
+  });
+
+  it("keeps the quote key with Sales orders and moves the VO keys to VO", () => {
+    const salesOnly = keysFor({ scSales: "full", scQuotations: "view", scPackages: "view", scVariationOrders: "view" });
+    expect(salesOnly).toContain("scm.renovation.quote");
+    expect(salesOnly).not.toContain("scm.amendment.create");
+    expect(salesOnly).not.toContain("scm.renovation.vo.apply");
+    for (const box of ["scQuotations", "scPackages", "scVariationOrders"]) expect(keysFor({ scSales: "view", [box]: "edit" })).toContain("scm.renovation.quote");
+    expect(keysFor({ scSales: "view", scVariationOrders: "edit" })).toEqual(expect.arrayContaining(["scm.renovation.vo.apply", "scm.amendment.create"]));
+    expect(keysFor({ scSales: "view" })).not.toContain("scm.renovation.quote");
+  });
+
+  it("gives Pick another salesperson only when it is ticked at edit or full", () => {
+    expect(keysFor({ scSales: "full" })).not.toContain("scm.so.attribute_other");
+    expect(keysFor({ scSales: "full", soPickSalesperson: "view" })).not.toContain("scm.so.attribute_other");
+    expect(keysFor({ scSales: "edit", soPickSalesperson: "edit" })).toContain("scm.so.attribute_other");
+  });
+
+  it("keeps the old Sales and Invoices powers when a sign-on leaves the powers out", () => {
+    expect(keysFor({ scSales: "full" })).toEqual(expect.arrayContaining(["scm.renovation.terms", "scm.renovation.bill_own"]));
+    expect(keysFor({ scSales: "edit" })).not.toContain("scm.renovation.terms");
+    expect(keysFor({ scSales: "view" })).not.toContain("scm.renovation.bill_own");
+    expect(keysFor({ scInvoices: "view" })).toContain("scm.so.view_all");
+  });
+
+  it("lets a ticked power override the old rule", () => {
+    expect(keysFor({ scInvoices: "full", soSeeAllOrders: "none" })).not.toContain("scm.so.view_all");
+    expect(keysFor({ scSales: "view", soSeeAllOrders: "view" })).toContain("scm.so.view_all");
+    expect(keysFor({ scSales: "full", renoTerms: "none" })).not.toContain("scm.renovation.terms");
+    expect(keysFor({ scSales: "full", renoBillOwn: "none" })).not.toContain("scm.renovation.bill_own");
+  });
+
+  it("needs every box Full for Full everywhere, but not the powers", () => {
+    expect(isFullEverywhere(parseContsAccess(all("full", { scQuotations: "edit" }))!)).toBe(false);
+    expect(isFullEverywhere(parseContsAccess(all("full", { soPickSalesperson: "none", soSeeAllOrders: "none" }))!)).toBe(true);
+  });
+
+  it("gives Edit SKUs only when it is ticked at edit or full", () => {
+    expect(keysFor({ scProcurement: "full" })).not.toContain("scm.products.edit_sku");
+    expect(keysFor({ scProcurement: "view", skuEdit: "view" })).not.toContain("scm.products.edit_sku");
+    expect(keysFor({ scProcurement: "view", skuEdit: "edit" })).toContain("scm.products.edit_sku");
+    expect(keysFor({ scProcurement: "view", skuEdit: "edit" })).not.toContain("scm.config.write");
+  });
+
+  it("gives Create SKUs only when it is ticked at edit or full", () => {
+    expect(keysFor({ scProcurement: "full" })).not.toContain("scm.products.create_sku");
+    expect(keysFor({ scProcurement: "view", skuCreate: "view" })).not.toContain("scm.products.create_sku");
+    expect(keysFor({ scProcurement: "view", skuCreate: "edit" })).toContain("scm.products.create_sku");
+  });
+
+  it("refuses a power with an unknown level", () => {
+    expect(parseContsAccess(all("none", { soPickSalesperson: "admin" }))).toBeNull();
+  });
+});

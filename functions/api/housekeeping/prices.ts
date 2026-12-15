@@ -1,3 +1,4 @@
+import { maySeeCleanerPay, maySetCleaningPrices } from '../../_lib/cleaningPowers';
 import { type Env, all, run, json, fail, audit, nowIso, mytToday } from '../../_lib/db';
 import { requireSession, isFieldRole } from '../../_lib/auth';
 import { hasCleanPrices, PRICE_KINDS, LAYOUTS } from '../../_lib/cleaningPrices';
@@ -11,6 +12,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (isFieldRole(session.role)) return fail('FORBIDDEN', 'Only the office sees cleaning prices.', 403);
+  if (!maySeeCleanerPay(session)) return fail('FORBIDDEN', 'The cleaning price table shows cleaner pay, which is not in your access.', 403);
   if (!(await hasCleanPrices(env))) return json({ ready: false, kinds: PRICE_KINDS, layouts: LAYOUTS, rows: [], mayEdit: false });
   // Since Service prices (0127): the cleaning item of each clean type, at its prices in force today.
   const book = (await hasServicePrices(env)) ? await serviceBook(env, []) : null;
@@ -21,7 +23,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     'SELECT kind, layout, internal_cost, external_charge FROM cleaning_prices');
   const at = new Map(rows.map(r => [`${r.kind}:${r.layout}`, r]));
   return json({
-    ready: true, kinds: PRICE_KINDS, layouts: LAYOUTS, mayEdit: !!session.manage,
+    ready: true, kinds: PRICE_KINDS, layouts: LAYOUTS, mayEdit: maySetCleaningPrices(session),
     rows: PRICE_KINDS.flatMap(kind => LAYOUTS.map(layout => {
       const r = at.get(`${kind}:${layout}`);
       return { kind, layout, internalCost: r?.internal_cost ?? null, externalCharge: r?.external_charge ?? null };
@@ -29,12 +31,12 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   });
 };
 
-/** PUT /api/housekeeping/prices { rows: [{ kind, layout, internalCost, externalCharge }] } — management only. Changes the
+/** PUT /api/housekeeping/prices { rows: [{ kind, layout, internalCost, externalCharge }] }: needs Set cleaning prices. Changes the
  *  amount of cleans not yet finished; a finished clean keeps what it was charged. */
 export const onRequestPut: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
-  if (!session.manage) return fail('FORBIDDEN', 'Only management sets cleaning prices.', 403);
+  if (!maySetCleaningPrices(session)) return fail('FORBIDDEN', 'Setting cleaning prices is not in your access.', 403);
   if (!(await hasCleanPrices(env))) return fail('NOT_CONFIGURED', 'Cleaning prices need a database update (migration 0126) that is not applied yet.', 501);
   const b = await request.json<any>().catch(() => null);
   if (!Array.isArray(b?.rows) || b.rows.length > 200) return fail('VALIDATION', 'Send the price rows.', 422);

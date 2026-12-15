@@ -25,16 +25,19 @@ const sb = fakeSb({
   mfg_products: [
     { code: '8030-1A(LHF)', category: 'SOFA', company_id: 1 },
     { code: 'SQUARE PILLOW', category: 'FABRIC_ACCESSORY', company_id: 1 },
+    { code: 'BED-HKA-1013-(Q)', category: 'BEDFRAME', company_id: 1 },
   ],
   mfg_sales_order_items: [
     { id: 'so-sofa', doc_no: 'HC-SO-1', company_id: 1, item_code: '8030-1A(LHF)', item_group: 'sofa', variants: {}, qty: 1, po_qty_picked: 0, cancelled: false },
     { id: 'so-sofa-2', doc_no: 'HC-SO-2', company_id: 1, item_code: '8030-1A(LHF)', item_group: 'others', variants: {}, qty: 1, po_qty_picked: 0, cancelled: false },
     { id: 'so-pillow', doc_no: 'HC-SO-3', company_id: 1, item_code: 'SQUARE PILLOW', item_group: 'accessory', variants: {}, qty: 1, po_qty_picked: 0, cancelled: false },
+    { id: 'so-reno-bed', doc_no: 'TC-SO-4', company_id: 1, item_code: 'BED-HKA-1013-(Q)', item_group: 'RENOVATION', variants: {}, qty: 1, po_qty_picked: 0, cancelled: false },
   ],
   mfg_sales_orders: [
     { doc_no: 'HC-SO-1', status: 'CONFIRMED', company_id: 1 },
     { doc_no: 'HC-SO-2', status: 'CONFIRMED', company_id: 1 },
     { doc_no: 'HC-SO-3', status: 'CONFIRMED', company_id: 1 },
+    { doc_no: 'TC-SO-4', status: 'CONFIRMED', company_id: 1 },
   ],
   purchase_order_item_allocations: [],
   grns: [],
@@ -126,5 +129,24 @@ describe('hard-bound purchase lines keep their sales line', () => {
     expect(String(res.body.message).length).toBeLessThan(200);
     expect(res.status).toBe(409);
     expect(sb.tables.purchase_orders.length).toBe(before);
+  });
+
+  it('add-line links a bedframe to the same SKU on a renovation contract line', async () => {
+    const res = await call('POST', '/po-1/items', {
+      itemCode: 'BED-HKA-1013-(Q)', materialName: 'Jager Bedframe', materialKind: 'mfg_product',
+      qty: 1, unitPriceSen: 100, soItemId: 'so-reno-bed',
+    });
+    expect(res.body.error).toBeUndefined();
+    expect(res.status).toBeLessThan(300);
+    const linkedBedLine = sb.tables.purchase_order_items.find((r) => r.so_item_id === 'so-reno-bed') as Row;
+    expect(linkedBedLine.item_group).toBe('bedframe');
+  });
+
+  it('bare create does not refuse a bedframe linked to the same SKU on a renovation contract line', async () => {
+    const res = await call('POST', '/', {
+      supplierId: 'sup-1', purchaseLocationId: 'loc-1', confirmOverConvert: true,
+      items: [{ itemCode: 'BED-HKA-1013-(Q)', materialName: 'Jager Bedframe', materialKind: 'mfg_product', qty: 1, unitPriceSen: 100, soItemId: 'so-reno-bed' }],
+    });
+    expect(res.body.error).not.toBe('so_link_category_mismatch');
   });
 });

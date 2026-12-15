@@ -61,6 +61,13 @@ describe('the Hong Leong monthly statement', () => {
     expect(r.periodFrom).toBe('2026-05-05');
     expect(r.periodTo).toBe('2026-05-08');
   });
+
+  it('reads the comma file when the account is set to another separator (finance, 14 Dec 2026: 310-0010 was on tab)', () => {
+    for (const delimiter of ['\t', '|', ';']) {
+      const r = parseBankStatement(hlbCsvCfg({ delimiter }), HLB_MONTHLY);
+      expect(r.ok && r.lines.map((l) => l.amountSen)).toEqual([-80000, 5500000, 178828]);
+    }
+  });
 });
 
 /* The any-day "Transaction Details" export: an eleven-row preamble carrying the
