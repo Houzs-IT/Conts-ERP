@@ -51,6 +51,7 @@ import {
   user_departments,
   users,
 } from "../db/schema";
+import { SIGN_IN_THROUGH_PROPERTY_OS, isContsSsoAccount } from "../conts/sso-account";
 import { alias } from "drizzle-orm/pg-core";
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
@@ -1872,12 +1873,15 @@ app.post("/:id/reset-password", requirePermission("users.manage"), async (c) => 
       email: users.email,
       name: users.name,
       status: users.status,
+      sso_source: users.sso_source,
     })
     .from(users)
     .where(eq(users.id, id))
     .limit(1);
   if (targetRow.length === 0) return c.json({ error: "User not found" }, 404);
   const target = targetRow[0];
+  // An account Property OS owns has no password here; its password is reset in Property OS (DC-02).
+  if (isContsSsoAccount(target)) return c.json({ error: SIGN_IN_THROUGH_PROPERTY_OS }, 409);
 
   if (target.status === "invited") {
     // Invited users haven't set a password yet — the existing invitation

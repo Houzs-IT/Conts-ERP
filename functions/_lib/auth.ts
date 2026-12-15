@@ -2,6 +2,7 @@ import { type Env, all, one, run, fail, nowIso } from './db';
 import { accessFor, canManage, levelsFor, isSide, sideSql, sideWithRolesSql, userRolesReady, isKind, type DepartmentKind, type Level, type Side } from './access';
 import { notify } from './notify';
 import { legacyRolesIncludeOwners, parseList } from './twoStepLegacy';
+import { endEngineAccess } from './engineAccessEnd';
 
 export interface SecuritySettings { staffTtlHours: number; ownerTtlHours: number; absoluteDays: number; maxAttempts: number; lockoutMinutes: number; require2faRoles: string[];
   /** Department ids that must use two-step sign-in; null until management has saved the new setting, when require2faRoles still answers. */
@@ -139,6 +140,9 @@ export async function revokeSessions(env: Env, userId: string, keep?: string): P
   const [stamp, table] = await Promise.all([hasColumn(env, 'users', 'sessions_revoked_at'), sessionTable(env)]);
   if (stamp) await run(env, 'UPDATE users SET sessions_revoked_at = ? WHERE id = ?', nowIso(), userId);
   if (table) await run(env, 'DELETE FROM user_sessions WHERE user_id = ? AND id <> ?', userId, keep ?? '');
+  // Every session ends, so the supply chain engine's do too (DC-02). "Sign out the others" keeps this browser, and with
+  // it the engine screens this browser has open.
+  if (keep === undefined) await endEngineAccess(env, userId);
   return stamp || table;
 }
 
