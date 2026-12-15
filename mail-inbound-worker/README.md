@@ -59,3 +59,25 @@ Cloudflare dashboard → theconts.com → Email → Email Routing:
 
 In Property OS, open Mail → Mailboxes (Full on Mail Center), add the same address and give people access to it.
 Send a test email to it from outside, then reply from Mail Center.
+
+## 6. Personal addresses
+
+Every person with Mail access gets their own address (first.last@theconts.com) at their first sign-on, and a person
+without one can ask for one in Mail Center, which a Mail Center admin approves. Each new address is listed on Team,
+Mailboxes under "Waiting to be added in Cloudflare Email Routing": add it under Routing rules exactly as in step 4,
+then press "Mark added" there (or leave it: the first email to it marks it). An address turned off in the ERP is
+listed under "Turned off here, still in Email Routing" until its rule is deleted and marked removed. More in
+`docs/MAIL-CENTER.md`.
+
+## 7. Another domain (for example Dream Crafter's, CONTS-0081)
+
+The same worker and engine serve a second domain. Mail for it is filed under The Conts company, like theconts.com.
+
+1. Cloudflare: add the domain as a zone in the Conts ERP account, then repeat step 4 on it (Email Routing on, one
+   custom address per mailbox, **Send to a Worker → conts-mail-inbound**).
+2. Resend: add the domain and set the DNS records it lists (SPF, DKIM), so Mail Center can send from it.
+3. Engine: add `MAIL_EXTRA_DOMAINS = "<the domain>"` (comma-separated for more than one) under `[vars]` in
+   `engine/backend/wrangler.production.toml`, and deploy. Not in the dashboard: the next deploy replaces dashboard
+   variables with the file's `[vars]`.
+4. ERP: Mail → Mailboxes now accepts addresses on that domain. Add them, give people access, send a test email in
+   and reply from Mail Center.

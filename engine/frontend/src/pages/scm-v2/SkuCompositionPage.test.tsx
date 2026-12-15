@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { SkuCompositionPage } from "./SkuCompositionPage";
 
 const added = vi.hoisted(() => vi.fn());
+const RAW_SKUS = vi.hoisted(() => [{ code: "PLC-KNK-001", name: "Plaster Board", uom: "PCS" }, { code: "PTN-KNK-001", name: "Gypsum", uom: "PCS" }, { code: "PTN-KNK-002", name: "Primer", uom: "PCS" }]);
 const ROWS = [
   { id: "r1", sku_code: "RN-PLASTER_CEILING", sku_name: "Works - Plaster ceiling", material_code: "PLC-KNK-001", material_name: "Plaster Board", uom: "PCS", qty: 2, notes: null },
   { id: "r2", sku_code: "RN-FEATURE_WALL", sku_name: "Works - Feature wall", material_code: "PTN-KNK-002", material_name: "Primer", uom: "PCS", qty: 4, notes: null },
@@ -13,7 +14,8 @@ vi.mock("../../vendor/scm/lib/mfg-products-queries", () => ({ useCreateMfgProduc
 vi.mock("../../vendor/scm/lib/production-order-queries", () => ({
   useSkuCompositions: () => ({ data: ROWS, isLoading: false, error: null }),
   useCompositionSkus: () => ({ data: [{ code: "RN-PLASTER_CEILING", name: "Works - Plaster ceiling", uom: "JOB" }, { code: "RN-PAINTING", name: "Works - Painting", uom: "JOB" }] }),
-  useRawSkus: () => ({ data: [{ code: "PLC-KNK-001", name: "Plaster Board", uom: "PCS" }, { code: "PTN-KNK-001", name: "Gypsum", uom: "PCS" }, { code: "PTN-KNK-002", name: "Primer", uom: "PCS" }] }),
+  useRawSkus: () => ({ data: { skus: RAW_SKUS, total: 3, more: false }, isFetching: false }),
+  useRawSkusByCode: () => ({ data: RAW_SKUS }),
   useAddComposition: () => ({ mutateAsync: added, isPending: false }),
   useUpdateComposition: () => ({ mutate: vi.fn() }),
   useDeleteComposition: () => ({ mutate: vi.fn() }),

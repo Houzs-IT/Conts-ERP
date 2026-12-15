@@ -177,11 +177,9 @@ const QUALIFIERS = [
 const ROOTS = [
   path.join(repoRoot, "frontend", "src"),
   path.join(repoRoot, "backend", "src"),
-  /* An EXTRA root, used by tests/emptyStateClaimGate.test.ts to plant a
-     violation OUTSIDE the source tree and watch this exit 1. A gate nobody has
-     seen fail is not a gate, and proving it by hand once proves it for one
-     afternoon — this makes CI re-prove it on every run without ever writing a
-     bad string into frontend/src. Unset in every real invocation. */
+  /* An EXTRA root, for planting a violation OUTSIDE the source tree and
+     watching this exit 1, without ever writing a bad string into
+     frontend/src. A gate nobody has seen fail is not a gate. Unset in every real invocation. */
   ...(process.env.EMPTY_STATE_EXTRA_ROOT ? [process.env.EMPTY_STATE_EXTRA_ROOT] : []),
 ];
 const EXTS = [".ts", ".tsx"];

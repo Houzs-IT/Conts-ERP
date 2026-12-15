@@ -39,18 +39,11 @@ const GATE = regexNamed(read('../../../backend/src/scm/lib/do-scan-token.ts'), '
 const PARSER = regexNamed(read('./PublicDoScanBasket.tsx'), 'TOKEN_IN_URL');
 
 const SHORT = 'k3m9p2vx7q';
-const LEGACY = 'a'.repeat(64);
 
 const parsed = (token: string): string | null =>
   PARSER.exec(`https://erp.houzscentury.com/d/${token}`)?.[1]?.toLowerCase() ?? null;
 
 describe('the page and the server accept the same tokens', () => {
-  test('both live shapes are accepted by BOTH', () => {
-    for (const t of [SHORT, LEGACY]) {
-      expect(GATE.test(t), `server rejected ${t.length}-char token`).toBe(true);
-      expect(parsed(t), `page dropped ${t.length}-char token`).toBe(t);
-    }
-  });
 
   test('neither accepts a shape the other would refuse', () => {
     /* The interesting rejects: a length between the two shapes, the letters

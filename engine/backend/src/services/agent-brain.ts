@@ -23,7 +23,7 @@
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION = "2023-06-01";
 /** Same model as the scan-so OCR pipeline — one model, one bill, one behaviour. */
-export const AGENT_BRAIN_MODEL = "claude-sonnet-4-6";
+export const AGENT_BRAIN_MODEL = "claude-sonnet-5-5";
 
 export interface AgentBrainUsageSink {
   tokensIn: number;

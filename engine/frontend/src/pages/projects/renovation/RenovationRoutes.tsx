@@ -61,5 +61,5 @@ export function RenovationProjectRoute({ id, fallback }: { id: number; fallback:
   if (kind === "other") return <>{fallback()}</>;
   /* One project page (owner, 11 Nov 2026): every link to a renovation project, from the SO, PO, MRP or search, opens the
      project workspace staff use, not the older detail page. */
-  return <Navigate to={`/beta/projects/${id}${window.location.hash}`} replace />;
+  return <Navigate to={`/renovation/projects/${id}${window.location.hash}`} replace />;
 }

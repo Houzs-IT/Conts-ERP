@@ -9,12 +9,15 @@ import { useAuth } from "../../auth/AuthContext";
 import { useQuery } from "../../hooks/useQuery";
 import { errorText } from "../projects/renovation/renovationModel";
 import { BETA } from "./renovationBetaTheme";
-import { add, buildModel, ds, rangeFor, SOP_LABEL, shiftMonth, type CalEvent, type Kind, type Viewing } from "./renovationBetaBoard";
+import { add, buildModel, ds, flowStepsOf, rangeFor, SOP_LABEL, shiftMonth, type CalEvent, type DesignProject, type Kind, type KindFilter, type Viewing } from "./renovationBetaBoard";
 import { approveNewest, boardApi, boardKey, invalidateBeta, type BetaBoardProject, type BoardRange } from "./renovationBetaBoardApi";
 import { ErrorBanner, INK_SOFT, MUTED, useToast } from "./BetaCalParts";
 import { BetaCalDeadlines } from "./BetaCalDeadlines";
 import { BetaCalProgress } from "./BetaCalProgress";
+import { SkipDesignDialog } from "./BetaDesignPanel";
+import type { DesignKind } from "./renovationBetaModel";
 import { BetaCalMonth } from "./BetaCalMonth";
+import { simpleApi } from "../projects/renovation/simpleApi";
 import { BetaDialogs, type BetaDialog } from "./BetaForms";
 import { BetaSkin, useBetaPreload } from "./BetaWsUi";
 import { motion } from "motion/react";
@@ -45,15 +48,19 @@ function CalendarScreen(): ReactElement {
   const [range, setRange] = useState<BoardRange | undefined>(undefined);
   const queryClient = useQueryClient();
   const q = useQuery(boardKey(range), () => boardApi.board(range), [], { keepPreviousData: true });
+  // Each project's Step as the Projects list shows it (same query and key), so a project past Design leaves the deadlines.
+  const steps = useQuery(["renovation-beta", "step-sla"], () => simpleApi.boardRows(), []);
   const { toast, show } = useToast();
   const [tab, setTab] = useState<CalTab>("design");
   const [pick, setPick] = useState<Viewing | null>(null);
+  const [only, setOnly] = useState<KindFilter>(null);
   const [month, setMonth] = useState<{ y: number; m: number } | null>(null);
   const [selDay, setSelDay] = useState<string | null>(null);
   const [dialog, setDialog] = useState<BetaDialog | null>(null);
   const [busy, setBusy] = useState(false);
+  const [skipping, setSkipping] = useState<{ projectId: number; kind: DesignKind } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const m = useMemo(() => (q.data ? buildModel(q.data) : null), [q.data]);
+  const m = useMemo(() => (q.data ? buildModel(q.data, flowStepsOf(steps.data?.data)) : null), [q.data, steps.data]);
 
   if (q.error && !m) return <ErrorBanner text={`The calendar could not be loaded: ${q.error}`} onRetry={q.reload} />;
   if (!m) return <BetaLoading label="Loading calendar" size="page" />;
@@ -87,6 +94,13 @@ function CalendarScreen(): ReactElement {
   const sop = m.sop;
   const raw = (id: number): BetaBoardProject | undefined => q.data?.projects.find((p) => p.id === id);
 
+  function startDesign(project: DesignProject, stageKey: Kind): void {
+    void act(
+      () => boardApi.saveDesign(project.id, stageKey === "3" ? { start3dOn: today } : { start2dOn: today }).then(() => undefined),
+      `${stageKey}D started · due ${ds(add(today, sop[stageKey]))}`,
+    );
+  }
+
   const switchBtn = (on: boolean): CSSProperties => ({
     minHeight: 36, padding: "0 14px", border: "2px solid transparent", position: "relative", borderRadius: 999, font: "inherit", fontWeight: 600, cursor: "pointer",
     background: on ? BETA.surface : "transparent", color: on ? BETA.ink : INK_SOFT,
@@ -114,6 +128,21 @@ function CalendarScreen(): ReactElement {
               {who !== "All" && !m.people.some((x) => x.id === who) && viewingName && <option value={who}>{viewingName}</option>}
             </select>
           </label>
+          {tab === "design" && (
+            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: INK_SOFT }}>
+              Drawings
+              <select
+                aria-label="Show 3D, 2D or both"
+                value={only ?? ""}
+                onChange={(e) => setOnly(e.target.value === "3" || e.target.value === "2" ? e.target.value : null)}
+                style={{ minHeight: 40, border: `1px solid ${BETA.glassEdge}`, borderRadius: 999, padding: "0 12px", font: "inherit", fontWeight: 600, background: BETA.field, boxShadow: BETA.btnGlassShadow, color: BETA.ink }}
+              >
+                <option value="">2D &amp; 3D</option>
+                <option value="3">3D</option>
+                <option value="2">2D</option>
+              </select>
+            </label>
+          )}
           <div role="tablist" aria-label="Calendar views" style={{ display: "flex", gap: 2, padding: 3, borderRadius: 999, background: BETA.head }}>
             {TABS.map(([key, label]) => (
               <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)} style={switchBtn(tab === key)}>
@@ -132,6 +161,7 @@ function CalendarScreen(): ReactElement {
         <BetaCalDeadlines
           m={m}
           who={who}
+          only={only}
           canAssign={canWrite}
           viewingName={viewingName}
           busy={busy}
@@ -150,15 +180,19 @@ function CalendarScreen(): ReactElement {
               k === "3" ? "3D approved · 2D is ready to start" : "2D approved · now PO, carpentry measure and site briefing",
             );
           }}
-          onStart={(p, k: Kind) => {
-            void act(
-              () => boardApi.saveDesign(p.id, k === "3" ? { start3dOn: today } : { start2dOn: today }).then(() => undefined),
-              `${k}D started · due ${ds(add(today, sop[k]))}`,
-            );
+          onStart={startDesign}
+        />
+      )}
+      {tab === "prog" && (
+        <BetaCalProgress
+          m={m}
+          who={who}
+          viewingName={viewingName}
+          actions={{ canWrite, busy, onBook: (id, key) => setDialog({ t: "book", projectId: id, key }), onStart: startDesign,
+            onSkip: m.canOverride ? (project, stageKey) => setSkipping({ projectId: project.id, kind: stageKey === "3" ? "3d" : "2d" }) : undefined,
           }}
         />
       )}
-      {tab === "prog" && <BetaCalProgress m={m} who={who} viewingName={viewingName} />}
       {tab === "mine" && (
         <BetaCalMonth
           m={m}
@@ -175,6 +209,9 @@ function CalendarScreen(): ReactElement {
         />
       )}
 
+      {skipping && (
+        <SkipDesignDialog projectId={skipping.projectId} kind={skipping.kind} onClose={() => setSkipping(null)} onSkipped={(text) => { setSkipping(null); void invalidateBeta(queryClient); show(text); }} />
+      )}
       <BetaDialogs
         dialog={dialog}
         env={{

@@ -32,7 +32,8 @@
 // ----------------------------------------------------------------------------
 
 import { checkProjectsFit, resolveLinesSub } from '../../conts/sub-departments';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
+import type { Env, Variables } from '../env';
 import { deferScmAfterCommit, runScmPgCommand } from '../lib/pg-supabase-transaction';
 import { ledgerEditSide } from '../../acc/ledger-settings';
 import { hasHouzsPerm } from '../lib/houzs-perms';
@@ -40,12 +41,14 @@ import { activeCompanyId, companyDocPrefix, requireActiveCompanyId, scopeToCompa
 import { docMonthTag, mintMonthlyDocNo } from '../lib/doc-no';
 import { dateOrNull } from '../lib/date-coerce';
 import { todayMyt } from '../lib/my-time';
+import { escapeForOr } from '../lib/postgrest-search';
+import { inArm } from '../lib/so-ref-search';
 import { postJournal, reverseJournal } from '../../acc/engine';
 import { apInvoiceLines, DEFAULT_DEPARTMENT, isDepartment, resolveRoles, type Department } from '../../acc/rules';
 import { requireLeafAccount } from './accounting-chart';
 import { learnVendorMemory } from './payment-vouchers';
 import {
-  uploadApInvoiceFileHandler, listApInvoiceFilesHandler, streamApInvoiceFileHandler, deleteApInvoiceFileHandler,
+  uploadApInvoiceFileHandler, listApInvoiceFilesHandler, streamApInvoiceFileHandler, deleteApInvoiceFileHandler, reorderApInvoiceFilesHandler,
 } from './ap-invoice-files';
 import { supabaseAuth } from '../middleware/auth';
 import { fmtSen } from '../shared/format';
@@ -152,6 +155,9 @@ export const listApInvoicesHandler = async (c: any): Promise<Response> => {
   const sb = c.get('supabase');
   const kind = String(c.req.query('kind') ?? 'ALL').toUpperCase();
 
+  const pageRaw = c.req.query('page');
+  if (pageRaw !== undefined && pageRaw !== '') return listApInvoicesPaged(c, sb, co.companyId, kind, pageRaw);
+
   const rows: Row[] = [];
   if (kind === 'ALL' || kind === 'API') {
     const { data, error } = await scopeToCompany(
@@ -172,9 +178,138 @@ export const listApInvoicesHandler = async (c: any): Promise<Response> => {
     if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
     for (const r of (data ?? []) as Row[]) rows.push(shape('PI', r));
   }
-  rows.sort((a, b) => String(b.invoiceDate ?? '').localeCompare(String(a.invoiceDate ?? '')) || String(b.invoiceNumber).localeCompare(String(a.invoiceNumber)));
+  rows.sort(compareApListRows);
+  const tagged = await withTags(sb, co.companyId, rows);
+  if ('error' in tagged) return c.json({ error: 'load_failed', reason: tagged.error }, 500);
   return c.json({ rows });
 };
+
+/** Each AP invoice's projects and units, from its lines (finance, 10 Dec 2026: a Project / unit column on the list):
+    a project by name, a unit as building and unit, as the ledger names them. A purchase invoice has none. Fills
+    `projects` and `units` on the rows given, in place. */
+async function withTags(sb: ApSupabase, companyId: number, rows: Row[]): Promise<{ ok: true } | { error: string }> {
+  for (const r of rows) { r.projects = []; r.units = []; }
+  const api = rows.filter((r) => r.kind === 'API');
+  if (api.length === 0) return { ok: true };
+  const lines: Array<{ invoice_id: string; project_id: number | null; unit_id: string | null }> = [];
+  for (let i = 0; i < api.length; i += 100) {
+    const { data, error } = await sb.from('ap_invoice_lines').select('invoice_id, project_id, unit_id, line_no').eq('company_id', companyId)
+      .in('invoice_id', api.slice(i, i + 100).map((r) => String(r.id))).order('line_no');
+    if (error) return { error: error.message };
+    lines.push(...(data as typeof lines));
+  }
+  const projectIds = [...new Set(lines.map((l) => l.project_id).filter((p): p is number => p != null).map(Number))];
+  const unitIds = [...new Set(lines.map((l) => l.unit_id).filter((u): u is string => !!u).map(String))];
+  const project = new Map<number, string>();
+  const unit = new Map<string, string>();
+  for (let i = 0; i < projectIds.length; i += 100) {
+    const { data, error } = await sb.schema('public').from('projects').select('id, code, name').eq('company_id', companyId).in('id', projectIds.slice(i, i + 100));
+    if (error) return { error: error.message };
+    for (const p of data as Array<{ id: number; code: string | null; name: string | null }>) project.set(Number(p.id), String(p.name || p.code || `Project ${p.id}`));
+  }
+  for (let i = 0; i < unitIds.length; i += 100) {
+    const { data, error } = await sb.schema('public').from('conts_units').select('id, building, unit_number, unit_code').in('id', unitIds.slice(i, i + 100));
+    if (error) return { error: error.message };
+    for (const u of data as Array<{ id: string; building: string | null; unit_number: string | null; unit_code: string | null }>) {
+      unit.set(String(u.id), `${u.building ?? ''} ${u.unit_code || u.unit_number || ''}`.trim() || String(u.id));
+    }
+  }
+  const byId = new Map(api.map((r) => [String(r.id), r]));
+  for (const l of lines) {
+    const r = byId.get(String(l.invoice_id));
+    if (!r) continue;
+    const pn = l.project_id != null ? project.get(Number(l.project_id)) : undefined;
+    if (pn && !(r.projects as string[]).includes(pn)) (r.projects as string[]).push(pn);
+    const un = l.unit_id ? unit.get(String(l.unit_id)) ?? 'Unit' : undefined;
+    if (un && !(r.units as string[]).includes(un)) (r.units as string[]).push(un);
+  }
+  return { ok: true };
+}
+
+const compareApListRows = (a: Row, b: Row): number =>
+  String(b.invoiceDate ?? '').localeCompare(String(a.invoiceDate ?? '')) || String(b.invoiceNumber).localeCompare(String(a.invoiceNumber));
+
+const PI_LIST_STATUSES = ['POSTED', 'PARTIALLY_PAID', 'PAID', 'ON_HOLD'];
+const PI_LIST_SELECT = 'id, invoice_number, supplier_invoice_ref, supplier_id, invoice_date, due_date, currency, total_sen, paid_sen, status, notes, supplier:suppliers(id, code, name)';
+const DEFAULT_AP_PAGE_SIZE = 50;
+const MAX_AP_PAGE_SIZE = 100;
+const MAX_SEARCH_SUPPLIER_IDS = 200;
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+type ApCtx = Context<{ Bindings: Env; Variables: Variables }>;
+type ApSupabase = ApCtx['var']['supabase'];
+type ApFilterable = {
+  eq(column: string, value: string): ApFilterable;
+  in(column: string, values: string[]): ApFilterable;
+  gte(column: string, value: string): ApFilterable;
+  lte(column: string, value: string): ApFilterable;
+  or(filters: string): ApFilterable;
+};
+
+type ApListFilters = { supplierId: string; statuses: string[]; from: string; to: string; searchArms: string[] };
+
+async function readApListFilters(c: ApCtx, sb: ApSupabase, companyId: number): Promise<ApListFilters | { error: string }> {
+  const from = String(c.req.query('from') ?? '');
+  const to = String(c.req.query('to') ?? '');
+  const search = escapeForOr(String(c.req.query('q') ?? ''));
+  const searchArms: string[] = [];
+  if (search) {
+    searchArms.push(`invoice_number.ilike.%${search}%`, `supplier_invoice_ref.ilike.%${search}%`, `notes.ilike.%${search}%`);
+    const { data, error } = await sb.from('suppliers').select('id').eq('company_id', companyId)
+      .or(`name.ilike.%${search}%,code.ilike.%${search}%`).limit(MAX_SEARCH_SUPPLIER_IDS);
+    if (error) return { error: error.message };
+    searchArms.push(...inArm('supplier_id', (data as Array<{ id: string }>).map((s) => String(s.id))));
+  }
+  return {
+    supplierId: String(c.req.query('supplierId') ?? ''),
+    statuses: String(c.req.query('status') ?? '').split(',').map((s) => s.trim().toUpperCase()).filter(Boolean),
+    from: ISO_DAY.test(from) ? from : '',
+    to: ISO_DAY.test(to) ? to : '',
+    searchArms,
+  };
+}
+
+function applyApListFilters<Q>(q: Q, f: ApListFilters, statuses: string[]): Q {
+  let out = q as unknown as ApFilterable;
+  if (f.supplierId) out = out.eq('supplier_id', f.supplierId);
+  if (statuses.length > 0) out = out.in('status', statuses);
+  if (f.from) out = out.gte('invoice_date', f.from);
+  if (f.to) out = out.lte('invoice_date', f.to);
+  if (f.searchArms.length > 0) out = out.or(f.searchArms.join(','));
+  return out as unknown as Q;
+}
+
+/* Opt-in paging: the PRESENCE of `page` switches it on; the legacy path above is untouched. Kind ALL reads each table's
+   first (page+1)*pageSize rows in the shared order, merges them and slices the page (shortcut: deep pages re-read, fine at this size). */
+async function listApInvoicesPaged(c: ApCtx, sb: ApSupabase, companyId: number, kind: string, pageRaw: string): Promise<Response> {
+  const page = Math.max(0, Math.trunc(Number(pageRaw)) || 0);
+  const sizeRaw = Number(c.req.query('pageSize'));
+  const pageSize = Number.isFinite(sizeRaw) && sizeRaw > 0 ? Math.min(MAX_AP_PAGE_SIZE, Math.trunc(sizeRaw)) : DEFAULT_AP_PAGE_SIZE;
+  const filters = await readApListFilters(c, sb, companyId);
+  if ('error' in filters) return c.json({ error: 'load_failed', reason: filters.error }, 500);
+
+  const piStatuses = filters.statuses.length > 0 ? filters.statuses.filter((s) => PI_LIST_STATUSES.includes(s)) : PI_LIST_STATUSES;
+  const sources: Array<{ kind: 'API' | 'PI'; table: string; select: string; statuses: string[] }> = [];
+  if (kind === 'ALL' || kind === 'API') sources.push({ kind: 'API', table: 'ap_invoices', select: `${HEADER}, supplier:suppliers(id, code, name)`, statuses: filters.statuses });
+  if ((kind === 'ALL' || kind === 'PI') && piStatuses.length > 0) sources.push({ kind: 'PI', table: 'purchase_invoices', select: PI_LIST_SELECT, statuses: piStatuses });
+
+  const reads = await Promise.all(sources.map(async (source) => {
+    const q = applyApListFilters(scopeToCompany(sb.from(source.table).select(source.select, { count: 'exact' }), c), filters, source.statuses)
+      .order('invoice_date', { ascending: false }).order('invoice_number', { ascending: false })
+      .range(0, (page + 1) * pageSize - 1);
+    const { data, error, count } = await q;
+    return { source, data: (data ?? []) as Row[], error, count: count ?? 0 };
+  }));
+  const failed = reads.find((read) => read.error);
+  if (failed?.error) return c.json({ error: 'load_failed', reason: failed.error.message }, 500);
+
+  const merged = reads.flatMap((read) => read.data.map((r) => shape(read.source.kind, r))).sort(compareApListRows);
+  const total = reads.reduce((sum, read) => sum + read.count, 0);
+  const rows = merged.slice(page * pageSize, (page + 1) * pageSize);
+  const tagged = await withTags(sb, companyId, rows);
+  if ('error' in tagged) return c.json({ error: 'load_failed', reason: tagged.error }, 500);
+  return c.json({ rows, total, page, pageSize });
+}
 
 function shape(kind: 'API' | 'PI', r: Row): Row {
   const sup = Array.isArray(r.supplier) ? r.supplier[0] : r.supplier;
@@ -470,7 +605,7 @@ export const updateApInvoiceHandler = async (c: any): Promise<Response> => {
     if ('resp' in sup) return sup.resp;
     const { data: lineRows, error: lErr } = await scopeToCompany(tx.from('ap_invoice_lines').select(LINE).eq('invoice_id', inv.id), c).order('line_no');
     if (lErr) return c.json({ error: 'load_failed', reason: lErr.message }, 500);
-    const lines = (lineRows ?? []) as Array<{ description: string | null; debit_account_code: string; amount_sen: number; department?: string | null; project_id?: number | null; sub_department_id?: string | null }>;
+    const lines = (lineRows ?? []) as Array<{ description: string | null; debit_account_code: string; amount_sen: number; department?: string | null; project_id?: number | null; unit_id?: string | null; sub_department_id?: string | null }>;
     const roles = await resolveRoles(tx, co.companyId);
     const je = await postJournal(tx, {
       companyId: co.companyId,
@@ -479,7 +614,7 @@ export const updateApInvoiceHandler = async (c: any): Promise<Response> => {
       sourceDocNo: String(inv.invoice_number),
       narration: `AP invoice ${inv.invoice_number} — ${sup.supplier.name ?? sup.supplier.code ?? 'supplier'}${after.supplier_invoice_ref ? ` (${after.supplier_invoice_ref})` : ''} — edited`,
       lines: apInvoiceLines(roles, { invoice_number: String(inv.invoice_number) }, sup.supplier,
-        lines.map((l) => ({ accountCode: l.debit_account_code, myrSen: Number(l.amount_sen), description: l.description, department: isDepartment(l.department) ? l.department : DEFAULT_DEPARTMENT, projectId: l.project_id ?? null, subDepartmentId: l.sub_department_id ?? null }))),
+        lines.map((l) => ({ accountCode: l.debit_account_code, myrSen: Number(l.amount_sen), description: l.description, department: isDepartment(l.department) ? l.department : DEFAULT_DEPARTMENT, projectId: l.project_id ?? null, unitId: l.unit_id ?? null, subDepartmentId: l.sub_department_id ?? null }))),
     });
     if (!je.ok) return c.json({ error: 'post_failed', status: je.status, reason: (je as { reason?: string }).reason ?? je.status }, 500);
     return c.json({ ok: true, invoice: after, reposted: true, jeNo: je.jeNo });
@@ -498,7 +633,7 @@ export const postApInvoiceHandler = async (c: any): Promise<Response> => {
   const sb = c.get('supabase');
   const { data: lineRows, error: lErr } = await scopeToCompany(sb.from('ap_invoice_lines').select(LINE).eq('invoice_id', inv.id), c).order('line_no');
   if (lErr) return c.json({ error: 'load_failed', reason: lErr.message }, 500);
-  const lines = (lineRows ?? []) as Array<{ description: string | null; debit_account_code: string; amount_sen: number; department?: string | null; project_id?: number | null; sub_department_id?: string | null }>;
+  const lines = (lineRows ?? []) as Array<{ description: string | null; debit_account_code: string; amount_sen: number; department?: string | null; project_id?: number | null; unit_id?: string | null; sub_department_id?: string | null }>;
   if (lines.length === 0) return c.json({ error: 'lines_required', message: 'This bill has no lines to post.' }, 400);
   const sup = await loadSupplier(c, String(inv.supplier_id));
   if ('resp' in sup) return sup.resp;
@@ -511,7 +646,7 @@ export const postApInvoiceHandler = async (c: any): Promise<Response> => {
     sourceDocNo: String(inv.invoice_number),
     narration: `AP invoice ${inv.invoice_number} — ${sup.supplier.name ?? sup.supplier.code ?? 'supplier'}${inv.supplier_invoice_ref ? ` (${inv.supplier_invoice_ref})` : ''}`,
     lines: apInvoiceLines(roles, { invoice_number: String(inv.invoice_number) }, sup.supplier,
-      lines.map((l) => ({ accountCode: l.debit_account_code, myrSen: Number(l.amount_sen), description: l.description, department: isDepartment(l.department) ? l.department : DEFAULT_DEPARTMENT, projectId: l.project_id ?? null, subDepartmentId: l.sub_department_id ?? null }))),
+      lines.map((l) => ({ accountCode: l.debit_account_code, myrSen: Number(l.amount_sen), description: l.description, department: isDepartment(l.department) ? l.department : DEFAULT_DEPARTMENT, projectId: l.project_id ?? null, unitId: l.unit_id ?? null, subDepartmentId: l.sub_department_id ?? null }))),
   });
   if (!je.ok) return c.json({ error: 'post_failed', status: je.status, reason: (je as { reason?: string }).reason ?? je.status }, 500);
 
@@ -571,6 +706,7 @@ apInvoices.post('/:id/files', uploadApInvoiceFileHandler);
 apInvoices.get('/:id/files', listApInvoiceFilesHandler);
 apInvoices.get('/:id/files/:fileId', streamApInvoiceFileHandler);
 apInvoices.delete('/:id/files/:fileId', deleteApInvoiceFileHandler);
+apInvoices.put('/:id/files/order', reorderApInvoiceFilesHandler);
 apInvoices.get('/:id', apInvoiceDetailHandler);
 apInvoices.patch('/:id', updateApInvoiceHandler);
 apInvoices.post('/:id/post', postApInvoiceHandler);

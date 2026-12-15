@@ -21,6 +21,9 @@ export type SubmittedAmendmentLine = {
   newItemCode?: string | null;
   newVariants?: unknown;
   newQty?: number | null;
+  /* Migration 0419 — a size (20.5 FT) for a measured line: the line becomes one piece priced measure x rate, with
+     newUnitPriceSen as the rate per unit (lib/so-line-measure.ts). */
+  newMeasure?: number | string | null;
   newUnitPriceSen?: number | null;
   /* HC-0095 — true only when the operator TYPED the 0 in newUnitPriceSen. An
      unclaimed 0 is "no price found" and the apply keeps the stored price. */
@@ -129,6 +132,7 @@ export async function buildAmendmentLineRows(
       new_item_code:       l.newItemCode ?? null,
       new_variants:        l.newVariants ?? null,
       new_qty:             l.newQty ?? null,
+      new_measure:         l.newMeasure === undefined || l.newMeasure === null || l.newMeasure === '' || !(Number(l.newMeasure) > 0) ? null : Number(l.newMeasure),
       new_unit_price_sen:  l.newUnitPriceSen ?? null,
       zero_price_intended: l.newUnitPriceSen === 0 && l.zeroPriceIntended === true,
       /* undefined (key absent) and null both mean "not requested" — normalised

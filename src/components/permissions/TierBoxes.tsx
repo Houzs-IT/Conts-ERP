@@ -8,16 +8,22 @@ export const TIER_HINT: Record<TierLevel, string> = { view: 'Read only', edit: '
 export interface TierBoxesProps {
   states: Record<TierLevel, TierState>;
   label: string;
+  hasEdit: boolean;
   isDisabled: boolean;
   isChanged: boolean;
   onRaise: (tier: TierLevel) => void;
   onLower: (tier: TierLevel) => void;
 }
 
-export function TierBoxes({ states, label, isDisabled, isChanged, onRaise, onLower }: TierBoxesProps) {
+export function TierBoxes({ states, label, hasEdit, isDisabled, isChanged, onRaise, onLower }: TierBoxesProps) {
   return (
     <>
-      {TIER_LEVELS.map(tier => (
+      {TIER_LEVELS.map(tier => tier === 'edit' && !hasEdit ? (
+        <span key={tier} title="Not used here: changes need Full" className="flex justify-center items-center self-stretch text-muted-ink max-md:min-h-11">
+          <span aria-hidden="true">-</span>
+          <span className="sr-only">{label}: Edit is not used here, changes need Full</span>
+        </span>
+      ) : (
         <label key={tier} className={cx('flex justify-center items-center self-stretch max-md:min-h-11', isDisabled ? 'cursor-default' : 'cursor-pointer')}>
           <input
             type="checkbox"

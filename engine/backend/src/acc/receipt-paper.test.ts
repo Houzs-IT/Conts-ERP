@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { receiptPaper } from './receipts';
+import { receiptPaper, withReceiptParty } from './receipts';
 
 const client = (rows: Record<string, unknown>) => ({
   from: (table: string) => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: rows[table] ?? null }) }) }) }),
@@ -18,5 +18,18 @@ describe('what a receipt reads', () => {
   it('a failed read keeps what the caller gave, so the receipt is still born', async () => {
     const sb = { from: () => { throw new Error('down'); } };
     expect(await receiptPaper(sb, { ...payment, source: 'SOPAY', docNo: 'TC-SO-1' })).toEqual({ docNo: 'TC-SO-1', customerName: null });
+  });
+});
+
+describe('who a printed receipt names', () => {
+  it('a renamed order prints its current customer name, not the name stored at payment', () => {
+    const parties = new Map([['SOPAY:TC-SO-2610-013', { name: 'Chow Zhi Hao', phone: null, addressLines: [], salesOrder: 'TC-SO-2610-013', branding: null }]]);
+    const printed = withReceiptParty({ payment_source: 'SOPAY', doc_no: 'TC-SO-2610-013', customer_name: 'RAYMOND AND HAO' }, parties);
+    expect(printed.customer_name).toBe('Chow Zhi Hao');
+  });
+
+  it('a receipt whose order cannot be read keeps its stored name', () => {
+    const printed = withReceiptParty({ payment_source: 'SOPAY', doc_no: 'TC-SO-1', customer_name: 'RAYMOND AND HAO' }, new Map());
+    expect(printed.customer_name).toBe('RAYMOND AND HAO');
   });
 });

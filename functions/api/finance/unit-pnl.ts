@@ -6,6 +6,8 @@ import { isTenancy } from '../../_lib/revenueModel';
 import { monthEndExclusive } from '../../_lib/revenue';
 import { companyLateFor } from '../../_lib/ownerLocks';
 import { spreadGuestPaid, type Limits, type UnitMonthInput } from '../../../src/lib/unitPnl';
+import { foldPnlRows } from '../../../src/lib/listingFold';
+import { secondListings } from '../../_lib/unitReport';
 
 /** GET /api/finance/unit-pnl?from=YYYY-MM&to=YYYY-MM — the unit P&L report (plan
  *  docs/superpowers/plans/2026-10-28-unit-pnl.md). For each month, the owner statement engine's figures for every
@@ -40,6 +42,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   // The company's share of late changes to an earlier, locked month, by the month it counts in (part 2b, choice A).
   const late = await companyLateFor(env, null, all6[0], to);
   const unitOf = new Map(inputs.units.map(u => [u.id, u]));
+  // A unit's second listing (A-47-12 (2)) is the same unit: its months go into its main listing's (src/lib/listingFold.ts).
+  const parentOf = await secondListings(env, inputs.units);
   // What guests paid, by reservation: the same reservations the statement counts, grouped by unit.
   const stays = new Map<string, { id: string; check_in: string; check_out: string; gross_booking_value: number }[]>();
   for (const s of await all<{ id: string; unit_id: string; check_in: string; check_out: string; gross_booking_value: number }>(env, `
@@ -53,7 +57,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     WHERE record_only AND category = 'electricity' AND incurred_on >= ? AND incurred_on < ? GROUP BY 1, 2`, `${all6[0]}-01`, monthEndExclusive(to)))
     .map(x => [`${x.unit_id}|${x.month}`, Number(x.amount)]));
 
-  const units = new Map<string, { id: string; building: string; number: string; owner: string; contract: 'LT' | 'PS' }>();
+  const units = new Map<string, { id: string; building: string; number: string; owner: string; contract: 'LT' | 'PS'; listings?: string[] }>();
   const rows: UnitMonthInput[] = [];
   const active = new Set<string>();
   let excluded = 0;
@@ -86,6 +90,17 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       });
     }
   }
+  const folded = foldPnlRows(rows, parentOf);
+  for (const [child, parent] of parentOf) {
+    const second = units.get(child);
+    const apart = folded.some(r => r.unitId === child);
+    if (active.has(child)) { active.add(parent); if (!apart) active.delete(child); }
+    if (!second) continue;
+    if (!apart) units.delete(child);
+    const u = unitOf.get(parent)!;
+    const main = units.get(parent) ?? { id: parent, building: u.property_name, number: u.unit_number, owner: u.owner_name, contract: second.contract };
+    units.set(parent, { ...main, listings: [main.number, second.number] });
+  }
   // A unit is listed when it had anything in the range (its empty months then show as gaps); one idle throughout is not.
   const shownUnits = new Set([...active].filter(id => units.has(id)));
   const inRange = (r: UnitMonthInput) => shownUnits.has(r.unitId);
@@ -97,6 +112,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   } catch { /* a bad value reads as no limits */ }
   return json({
     generatedAt: nowIso(), months: list, units: [...units.values()].filter(u => shownUnits.has(u.id)).sort((a, b) => a.building.localeCompare(b.building) || a.number.localeCompare(b.number, 'en', { numeric: true })),
-    rows: rows.filter(r => inRange(r) && list.includes(r.month)), lookBack: rows.filter(r => inRange(r) && !list.includes(r.month)), limits, excluded, toDate: list.includes(thisMonth) ? thisMonth : null,
+    rows: folded.filter(r => inRange(r) && list.includes(r.month)), lookBack: folded.filter(r => inRange(r) && !list.includes(r.month)), limits, excluded, toDate: list.includes(thisMonth) ? thisMonth : null,
   });
 };

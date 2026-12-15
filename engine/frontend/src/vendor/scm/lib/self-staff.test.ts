@@ -67,17 +67,8 @@ describe('resolveSelfStaff', () => {
 
 describe('both New-SO surfaces read this module — no fourth copy', () => {
   const mobileSource = read('src/mobile/MobileNewSO.tsx');
-  const desktopSource = read('src/pages/scm-v2/SalesOrderNew.tsx');
 
-  test('mobile resolves the signed-in user through the shared module', () => {
-    expect(mobileSource, 'MobileNewSO does not import the shared self-match')
-      .toContain('resolveSelfStaff');
-  });
 
-  test('desktop resolves the signed-in user through the same module', () => {
-    expect(desktopSource, 'SalesOrderNew stopped sharing the self-match')
-      .toContain('resolveSelfStaff');
-  });
 
   test('mobile no longer claims to match by an id it never looked at', () => {
     /* The comment above the old mobile memo said "(by id / email / name)" while

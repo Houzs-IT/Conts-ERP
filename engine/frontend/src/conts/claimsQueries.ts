@@ -6,7 +6,7 @@ import { api } from "../api/client";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 
 export type LineDepartment = "rental" | "supply" | "shared";
-export type ReceiptStatus = "HANDED_IN" | "CHECKED" | "TOPPED_UP" | "PAID_BACK" | "REJECTED" | "REPAID" | "WRITTEN_OFF" | "REPLACED";
+export type ReceiptStatus = "RENO_REVIEW" | "HANDED_IN" | "CHECKED" | "TOPPED_UP" | "PAID_BACK" | "REJECTED" | "REPAID" | "WRITTEN_OFF" | "REPLACED";
 export type ClaimLine = {
   /** A request line's id: the account finance chooses for it on Make voucher / Make AP invoice is keyed by it. */
   id?: string;
@@ -20,19 +20,27 @@ export type ClaimLine = {
 export type Receipt = {
   id: string; receiptNo: string; submitterUserId: string; submitterName: string; floatId: string | null; spendDate: string;
   amountSen: number; vendorName: string | null; note: string | null; status: ReceiptStatus; rejectReason: string | null;
-  checkedAt: string | null; checkedBy: string | null; topUpPvId: string | null; paybackPvId: string | null; replacesId: string | null;
+  checkedAt: string | null; checkedBy: string | null; renoReviewedBy?: string | null; renoReviewedAt?: string | null; topUpPvId: string | null; paybackPvId: string | null; replacesId: string | null;
   source: string; lines: ClaimLine[]; files: { id: string; fileName: string; mime: string }[]; overLimit?: boolean;
   /** Finance's pay-back list only: where the money goes. The bank given on the claim (Direct Claim to Me) when there is
    *  one, else the saved details; differsFromSaved when the claim's account is not the saved one or nothing is saved. */
   bank?: { bankName: string; accountNo: string; accountName: string | null; fromClaim: boolean; differsFromSaved: boolean } | null;
+  /** Finance's pay-back list only, on a claim still to be paid: the person keeps a petty cash float, and its last top-up
+   *  (finance, 7 Dec 2026: CLM-2611-008 claimed what the float's top-up had already paid). */
+  keepsFloat?: { department: string | null; lastTopUp: { pvNumber: string; amountSen: number; date: string | null; status: string } | null } | null;
   /** What each unit's owner pays back (0363): charged to the owner as O2 once finance checks the claim (`charged`). */
   recoveries?: { unitId: string; amountSen: number; charged: boolean }[];
+  /** The supplier and the PO a Claim to Me names, as a request does (0424; chew, 2 Dec 2026), and the PO's number. */
+  supplierId?: string | null; purchaseOrderId?: string | null; poNumber?: string | null;
 };
-export type RequestStatus = "SUBMITTED" | "PART_PAID" | "PAID" | "REJECTED" | "CLOSED" | "WITHDRAWN";
+export type RequestStatus = "RENO_REVIEW" | "SUBMITTED" | "PART_PAID" | "PAID" | "REJECTED" | "CLOSED" | "WITHDRAWN";
 export type PaymentRequest = {
   id: string; requestNo: string; type: "PAYMENT" | "DEPOSIT"; requesterUserId: string; requesterName: string; supplierId: string | null;
   payeeName: string; payeeToCheck: boolean; purchaseOrderId: string | null; wantedOn: string | null; owesFormalInvoice: boolean;
+  /** The number of the PO it pays (chew, 2 Dec 2026: finance sees which PO each request is for). */
+  poNumber?: string | null;
   note: string | null; amountSen: number; status: RequestStatus; reason: string | null; decidedBy: string | null; createdAt: string;
+  renoReviewedBy?: string | null; renoReviewedAt?: string | null;
   lines: ClaimLine[]; files: { id: string; fileName: string; mime: string }[]; vouchers: { id: string; pvNumber: string; status: string }[];
   /** What each unit's owner pays back (0352): charged to the owner as O2 once the request is paid (`charged`). */
   recoveries?: { unitId: string; amountSen: number; charged: boolean }[];
@@ -40,7 +48,9 @@ export type PaymentRequest = {
    *  bill); a balance's deposit, a deposit's balance requests; what was first asked, once the bill changed it. */
   /** Made from utility bills (Utility bills): paid by voucher against the accrual, never through an AP invoice. */
   fromBills?: boolean;
-  apInvoice?: { id: string; invoiceNumber: string; status: string; provisional: boolean; totalSen: number; paidSen: number } | null;
+  apInvoice?: { id: string; invoiceNumber: string; status: string; provisional: boolean; totalSen: number; paidSen: number;
+    /** The unposted vouchers paying the bill (an AP Payment names no request; finance, 10 Dec 2026). */
+    draftVouchers?: { id: string; pvNumber: string }[] } | null;
   parentRequestNo?: string | null;
   balanceRequests?: { id: string; requestNo: string; status: string }[];
   askedLines?: unknown[] | null; askedAmountSen?: number | null;
@@ -54,12 +64,14 @@ export function requestStatusNote(r: { status: string; reason: string | null; de
 }
 
 export type FloatSummary = {
-  id: string; floatSen: number; balanceSen: number; low: boolean; lastTopUpOn: string | null; topUpRequested?: boolean;
+  id: string; floatSen: number; balanceSen: number; low: boolean; lastTopUpOn: string | null; topUpRequested?: boolean; topUpRequestNo?: string | null;
   departmentName?: string; keeperName?: string; warnPct?: number; active?: boolean;
   /** The float's own account in the chart, e.g. 315-0101 PETTY CASH - AMIN; null books nothing. */
   accountCode: string | null; accountName: string | null;
   /** Cash the keeper held when the float started on the ERP (counted at go-live), and the day it was counted. */
   openingSen?: number; openingOn?: string | null;
+  /** Finance may issue a purchase order from this float's receipts (finance, 11 Dec 2026). */
+  canIssuePo?: boolean;
 };
 export type FloatRow = FloatSummary & {
   departmentId: string; departmentName: string; keeperUserId: string; keeperName: string; warnPct: number; active: boolean;
@@ -68,11 +80,11 @@ export type FloatRow = FloatSummary & {
 
 /* Plain words for statuses, the same everywhere. */
 export const RECEIPT_STATUS: Record<ReceiptStatus, string> = {
-  HANDED_IN: "Waiting for a check", CHECKED: "Checked", TOPPED_UP: "Topped up", PAID_BACK: "Paid back",
+  RENO_REVIEW: "With renovation review", HANDED_IN: "Waiting for a check", CHECKED: "Checked", TOPPED_UP: "Topped up", PAID_BACK: "Paid back",
   REJECTED: "Rejected", REPAID: "Repaid", WRITTEN_OFF: "Written off", REPLACED: "Replaced",
 };
 export const REQUEST_STATUS: Record<RequestStatus, string> = {
-  SUBMITTED: "Waiting for payment", PART_PAID: "Part paid", PAID: "Paid", REJECTED: "Rejected", CLOSED: "Closed", WITHDRAWN: "Withdrawn",
+  RENO_REVIEW: "With renovation review", SUBMITTED: "Waiting for payment", PART_PAID: "Part paid", PAID: "Paid", REJECTED: "Rejected", CLOSED: "Closed", WITHDRAWN: "Withdrawn",
 };
 export const DEPARTMENT: Record<LineDepartment, string> = { rental: "Rental", supply: "Renovation", shared: "Shared" };
 

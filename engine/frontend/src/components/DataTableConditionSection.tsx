@@ -28,6 +28,10 @@ export function DataTableConditionSection({
     "w-full min-w-0 rounded border border-border bg-bg px-1.5 py-1 text-[12px] outline-none focus:border-primary";
   const applyBtn =
     "shrink-0 rounded bg-primary px-2 py-1 text-[11px] font-semibold text-white disabled:opacity-40";
+  const clearBtn =
+    "shrink-0 rounded border border-border px-2 py-1 text-[11px] font-semibold text-ink-secondary hover:border-primary/40 hover:text-primary";
+  /* Takes this column's date or number filter off, leaving its value ticks (finance, 8 Dec 2026: no way to clear a date range). */
+  const clear = () => { setFrom(""); setTo(""); setMin(""); setMax(""); onChange(null); };
 
   if (filterType === "number") {
     const parsed = (s: string) => (s.trim() === "" || !Number.isFinite(Number(s)) ? null : Number(s));
@@ -45,6 +49,7 @@ export function DataTableConditionSection({
             onClick={() => onChange({ kind: "numRange", min: lo, max: hi })}>
             Apply
           </button>
+          {current && <button type="button" className={clearBtn} onClick={clear}>Clear</button>}
         </div>
       </div>
     );
@@ -86,10 +91,13 @@ export function DataTableConditionSection({
           <DateField aria-label="To date" value={to} onChange={setTo} fullWidth className="min-w-0" />
         </label>
       </div>
-      <button type="button" className={cn(applyBtn, "mt-1.5 w-full")} disabled={!from && !to}
-        onClick={() => onChange({ kind: "dateRange", from: from || null, to: to || null })}>
-        Apply Range
-      </button>
+      <div className="mt-1.5 flex gap-1.5">
+        <button type="button" className={cn(applyBtn, "flex-1")} disabled={!from && !to}
+          onClick={() => onChange({ kind: "dateRange", from: from || null, to: to || null })}>
+          Apply Range
+        </button>
+        {current && <button type="button" className={clearBtn} onClick={clear}>Clear</button>}
+      </div>
     </div>
   );
 }

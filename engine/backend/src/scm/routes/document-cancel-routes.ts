@@ -6,8 +6,8 @@
    THE OWNER, 2026-09-08: 「SO 和 PO 取消的话需要 approval 2 层 — 已经输入原因」,
    later that day 「只有 SO 需要 sales director approval, PO 不需要 … PO 只要
    Purchaser 一个审批」, and on 2026-09-09 「PO cancelled 不需要审批，只需要 remark
-   原因取消」 — so a Sales Order takes two signatures and a Purchase Order takes
-   NONE: its cancel carries the reason and runs on the spot
+   原因取消」 — so a Purchase Order takes NONE, and the Sales Order now takes none
+   either: its cancel carries the reason and runs on the spot
    (shared/document-cancel.ts APPROVAL_LEVELS, `isReasonOnly`). Nothing here
    counts signatures itself: every handler asks that table.
 
@@ -42,7 +42,7 @@
                  document, lets the existing handler run, and on a 2xx stamps
                  that request EXECUTED.
 
-                 On a REASON-ONLY document (the PO, and the DO since 2026-09-14)
+                 On a REASON-ONLY document (the SO, the PO and the DO)
                  there is no request to wait for, so the guard is what makes the
                  reason mandatory: it reads `{ reason }` off the cancel's own
                  body, refuses 400 `reason_required` without one, and on a 2xx
@@ -602,8 +602,8 @@ export function cancelExecutionBypass(docType: CancelDocType) {
 /* ── The guard in front of the cancel itself ─────────────────────────────── */
 
 /**
- * The reason-only half of `cancelApprovalGuard` — the Purchase Order since
- * 2026-09-09, the Delivery Order since 2026-09-14. No signature is waited for;
+ * The reason-only half of `cancelApprovalGuard` - every cancellable document: the
+ * Sales Order, the Purchase Order and the Delivery Order. No signature is waited for;
  * what the cancel may not do is happen without the person's words, so the
  * reason rides the cancel's own body and is validated by the SAME `readReason`
  * an SO request is (5-1000 chars, whitespace collapsed).
@@ -626,6 +626,18 @@ async function reasonOnlyCancel(
   companyId: number,
   next: Next,
 ): Promise<Response | void> {
+  const cfg = DOCS[docType];
+  const sb = (c as AnyCtx).get('supabase') ?? getSupabaseService(c.env);
+  const { data: docRow, error: docErr } = await scopeToCompanyId(
+    sb.from(cfg.table).select(`${cfg.numberColumn}, status`).eq(cfg.keyColumn, key),
+    companyId,
+  ).maybeSingle();
+  /* A read that FAILED is not "no such document" (the swallowed-reads gate). */
+  if (docErr) return c.json({ error: 'load_failed', reason: docErr.message }, 500);
+  const before = (docRow ?? null) as Record<string, unknown> | null;
+  /* A draft sales order was never confirmed to anyone, so it is cancelled without a reason or a ledger row. */
+  if (docType === 'SO' && String(before?.status ?? '').toUpperCase() === 'DRAFT') return next();
+
   let body: { reason?: unknown } = {};
   /* Hono caches the parsed body, so the handler's own c.req.json() still gets
      this object; a body that is not JSON is simply one with no reason. */
@@ -637,16 +649,6 @@ async function reasonOnlyCancel(
   if (actor.id == null) {
     return c.json({ error: 'caller_unknown', message: 'Could not identify who is cancelling this document.' }, 403);
   }
-
-  const cfg = DOCS[docType];
-  const sb = (c as AnyCtx).get('supabase') ?? getSupabaseService(c.env);
-  const { data: docRow, error: docErr } = await scopeToCompanyId(
-    sb.from(cfg.table).select(`${cfg.numberColumn}, status`).eq(cfg.keyColumn, key),
-    companyId,
-  ).maybeSingle();
-  /* A read that FAILED is not "no such document" (the swallowed-reads gate). */
-  if (docErr) return c.json({ error: 'load_failed', reason: docErr.message }, 500);
-  const before = (docRow ?? null) as Record<string, unknown> | null;
 
   await next();
   if (!c.res.ok || !before) return;
@@ -665,6 +667,19 @@ async function reasonOnlyCancel(
      the whole record, so it carries the status change as well. */
   const doc = { key, number: String(before[cfg.numberColumn] ?? key), status: String(before.status ?? '') };
   await audit(c as AnyCtx, docType, doc, 'CANCEL', reason.reason, cfg.handlerRecordsCancel ? null : doc.status);
+  /* A request left open from when the SO needed signatures is closed out rather
+     than shadowed by a second ledger row. */
+  let leftoverOpen: OpenRequestRow | null = null;
+  try { leftoverOpen = await loadOpenRequest(sb, docType, key, companyId); }
+  catch (err) { console.error('[cancel-guard] open request lookup failed', { docType, key, error: err instanceof Error ? err.message : String(err) }); }
+  if (leftoverOpen) {
+    const { error: closeError } = await sb
+      .from(CANCEL_REQUESTS_TABLE)
+      .update({ status: 'EXECUTED', executed_by: actor.id, executed_at: at, updated_at: at })
+      .eq('id', leftoverOpen.id);
+    if (closeError) console.error('[cancel-guard] leftover request close failed', { docType, key, error: closeError.message });
+    return;
+  }
   const { error } = await sb.from(CANCEL_REQUESTS_TABLE).insert({
     company_id: companyId,
     doc_type: docType,

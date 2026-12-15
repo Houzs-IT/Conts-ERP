@@ -29,7 +29,7 @@ type Row = Record<string, any>;
 export const WORK_AHEAD_BP = 2000;
 
 export interface RenoProjectRow {
-  soDocNo: string; projectId: number | null; projectName: string; customerCode: string | null; customerName: string;
+  soDocNo: string; projectId: number | null; projectName: string; projectCode: string | null; customerCode: string | null; customerName: string;
   salesperson: string | null; brand: string | null; kind: 'RENOVATION' | 'INHOUSE_RENOVATION'; status: string; stage: string | null;
   handoverDate: string | null; delayed: boolean; handedOver: boolean;
   contractSen: number; voSen: number; revisedContractSen: number;
@@ -70,7 +70,7 @@ export async function renoProjectRows(sb: Db, companyId: number, asOf: string): 
   const projectIds = [...new Set(comps.map((c) => c.projectId).filter((p): p is number => p != null))];
 
   const [contracts, orders, projects, instalments, bills, soPays, invoices, pos] = await Promise.all([
-    inChunks(docs, (b, f, t) => sb.from('reno_so_contracts').select('so_doc_no, original_contract_sen, advance_account_code, customer_name, doc_date, billed_before_golive_sen, golive_contract_sen')
+    inChunks(docs, (b, f, t) => sb.from('reno_so_contracts').select('so_doc_no, original_contract_sen, advance_account_code, customer_name, doc_date, billed_before_golive_sen, golive_contract_sen, autocount_received_sen')
       .eq('company_id', companyId).in('so_doc_no', b).order('so_doc_no').range(f, t), 'contracts'),
     inChunks(docs, (b, f, t) => sb.from('mfg_sales_orders').select('doc_no, debtor_code, debtor_name, agent').eq('company_id', companyId).in('doc_no', b).order('doc_no').range(f, t), 'orders'),
     inChunks(projectIds, (b, f, t) => sb.schema('public').from('projects').select('id, code, name, reno_stage, planned_handover_date, salesperson_name')
@@ -208,7 +208,8 @@ export async function renoProjectRows(sb: Db, companyId: number, asOf: string): 
     for (const k of contracts) {
       const doc = String(k.so_doc_no);
       const base = k.golive_contract_sen != null ? Number(k.golive_contract_sen) + (paidAhead.get(doc) ?? 0) : Number(k.billed_before_golive_sen ?? 0);
-      const before = base - (openingOutstanding.get(doc) ?? 0);
+      /* AutoCount's own collection, where finance gave it from its AR collection list, is the figure (chew, 25 Nov 2026). */
+      const before = k.autocount_received_sen != null ? Number(k.autocount_received_sen) : base - (openingOutstanding.get(doc) ?? 0);
       if (before > 0) addPay(doc, { paid_at: eve, amount_sen: before });
     }
   }
@@ -223,9 +224,19 @@ export async function renoProjectRows(sb: Db, companyId: number, asOf: string): 
   const orderedNotBilled = new Map<number, number>();
   const owed = new Map<number, number>();
   const add = (m: Map<number, number>, k: number, v: number) => m.set(k, (m.get(k) ?? 0) + v);
+  /* A PO petty cash paid (a receipt names it; finance, 14 Dec 2026) waits for no supplier bill: the receipt is its bill. */
+  const paidByReceipt = new Map<string, number>();
+  if (poIds.length > 0) {
+    const receipts = await inChunks(poIds, (b, f, t) => sb.from('staff_receipts').select('id, purchase_order_id, amount_sen, status').eq('company_id', companyId)
+      .in('purchase_order_id', b).order('id').range(f, t), 'petty cash receipts');
+    for (const r of receipts) {
+      if (String(r.status).toUpperCase() === 'REJECTED') continue;
+      paidByReceipt.set(String(r.purchase_order_id), (paidByReceipt.get(String(r.purchase_order_id)) ?? 0) + Number(r.amount_sen ?? 0));
+    }
+  }
   for (const po of livePos) {
     const p = Number(po.project_id);
-    const billed = (piByPo.get(String(po.id)) ?? []).reduce((s, pi) => s + Number(pi.total_sen ?? 0), 0);
+    const billed = (piByPo.get(String(po.id)) ?? []).reduce((s, pi) => s + Number(pi.total_sen ?? 0), 0) + (paidByReceipt.get(String(po.id)) ?? 0);
     /* A PO to our own team has no bill to wait for (owner, 4 Nov 2026). */
     if ((po as { supplier?: { code?: string | null } | null }).supplier?.code !== 'INHOUSE') add(orderedNotBilled, p, Math.max(Number(po.total_sen ?? 0) - billed, 0));
     for (const pi of piByPo.get(String(po.id)) ?? []) add(owed, p, Math.max(Number(pi.total_sen ?? 0) - (piPaid.get(String(pi.id)) ?? 0), 0));
@@ -278,7 +289,7 @@ export async function renoProjectRows(sb: Db, companyId: number, asOf: string): 
     const collectedBp = bp(receivedSen, c.revisedContractSen);
     const parent = String(k.advance_account_code ?? '').slice(0, 3);
     return {
-      soDocNo: c.soDocNo, projectId: c.projectId, projectName: String(p?.name ?? k.customer_name ?? c.soDocNo),
+      soDocNo: c.soDocNo, projectId: c.projectId, projectName: String(p?.name ?? k.customer_name ?? c.soDocNo), projectCode: p?.code ? String(p.code) : null,
       customerCode: o.debtor_code ?? null, customerName: String(o.debtor_name ?? k.customer_name ?? ''),
       salesperson: p?.salesperson_name ?? o.agent ?? null, brand: BRAND_OF_PARENT[parent] ?? null,
       kind: String(o.debtor_code ?? '').startsWith('302-') ? 'INHOUSE_RENOVATION' : 'RENOVATION',

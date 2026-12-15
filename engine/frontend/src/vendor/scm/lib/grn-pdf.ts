@@ -6,6 +6,7 @@
 // real letterhead header, the drawInfoColumns info block (SUPPLIER label-gutter +
 // GRN DETAILS colon-aligned), and the consistent footer (doc no · portal · page
 // n of m) on every page. A4 portrait, pure B&W. No field dropped.
+import { noteRenderedFrom } from '../../../lib/printedPdfArchive';
 import {
   orderSofaModuleRowsWithinBuilds,
   sortSoLinesByGroupRank,
@@ -169,7 +170,7 @@ export async function renderGrnInto(
     ...attached.documentGroups,
   ];
   const photoImages: Map<string, PdfPhotoImage> = photoGroups.length > 0
-    ? await collectPhotoImages(photoGroups, attached.fetch, blobToSquarePdfImage)
+    ? await collectPhotoImages(photoGroups, attached.readBlob, blobToSquarePdfImage)
     : new Map<string, PdfPhotoImage>();
 
   const rows = orderedItems.map((it, idx) => {
@@ -250,6 +251,8 @@ export async function generateGrnPdf(
   const autoTable = (await import('jspdf-autotable')).default;
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   await renderGrnInto(doc, autoTable, header, items, opts);
+  // Conts: the kept copy records the version this PDF was drawn from (lib/printedPdfArchive.ts).
+  noteRenderedFrom(header);
   deliverPdf(doc, `${header.grn_number}-${safeName(header.supplier?.name ?? 'supplier')}.pdf`, opts?.action);
 }
 

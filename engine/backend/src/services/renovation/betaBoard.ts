@@ -316,7 +316,7 @@ export interface BoardProjectRow {
 }
 export interface BoardFileRow { id: number; project_id: number; kind: "3d" | "2d"; version: number; submitted_on: string }
 export interface BoardNoteRow { id: number; project_id: number; kind: "3d" | "2d"; noted_on: string; closed_on: string | null; days: number | null }
-export interface BoardReviewRow { file_id: number; project_id: number; sent_on: string | null; approved_on: string | null }
+export interface BoardReviewRow { file_id: number; project_id: number; sent_on: string | null; resent_on?: string | null; approved_on: string | null }
 export interface BoardAppointmentRow {
   project_id: number; kind: BetaAppointmentKind; on_date: string; at_time: string | null; person_id: number | null;
   /** Everyone going, first pick first; absent on older callers, which then read person_id alone. */
@@ -348,7 +348,7 @@ export interface BoardProject {
   measuredOn: string | null; start3dOn: string | null; start2dOn: string | null; poDoneOn: string | null;
   files: Array<{ id: number; kind: "3d" | "2d"; version: number; submittedOn: string }>;
   notes: Array<{ id: number; kind: "3d" | "2d"; notedOn: string; closedOn: string | null; days: number | null }>;
-  reviews: Array<{ fileId: number; sentOn: string | null; approvedOn: string | null }>;
+  reviews: Array<{ fileId: number; sentOn: string | null; resentOn: string | null; approvedOn: string | null }>;
   appointments: Array<{ kind: BetaAppointmentKind; onDate: string; atTime: string | null; personId: number | null; personIds: number[]; withText: string | null; whoText: string | null; doneAt: string | null }>;
   payment: BoardPayment;
 }
@@ -386,7 +386,7 @@ export function buildBoardProject(p: BoardProjectRow, sets: BoardSets, payment: 
     measuredOn: p.measured_on, start3dOn: p.start_3d_on, start2dOn: p.start_2d_on, poDoneOn: p.po_done_on,
     files: (sets.files.get(p.id) ?? []).map((f) => ({ id: f.id, kind: f.kind, version: f.version, submittedOn: f.submitted_on })),
     notes: (sets.notes.get(p.id) ?? []).map((n) => ({ id: n.id, kind: n.kind, notedOn: n.noted_on, closedOn: n.closed_on, days: n.days })),
-    reviews: (sets.reviews.get(p.id) ?? []).map((r) => ({ fileId: r.file_id, sentOn: r.sent_on, approvedOn: r.approved_on })),
+    reviews: (sets.reviews.get(p.id) ?? []).map((r) => ({ fileId: r.file_id, sentOn: r.sent_on, resentOn: r.resent_on ?? null, approvedOn: r.approved_on })),
     appointments: (sets.appointments.get(p.id) ?? []).map((a) => ({
       kind: a.kind, onDate: a.on_date, atTime: a.at_time, personId: a.person_id, personIds: bookingPeopleOf(a.person_ids, a.person_id), withText: a.with_text, whoText: a.who_text ?? null, doneAt: a.done_at,
     })),

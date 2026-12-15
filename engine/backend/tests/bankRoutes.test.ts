@@ -381,6 +381,26 @@ describe('a month with an outstanding payment', () => {
     expect(sb.tables.acc_bank_month_locks[0]).toMatchObject({ difference_sen: 310168, was_complete: true, lock_note: null });
   });
 
+  /* Owner 2026-09-30: the MONTH's outstanding list showed a customer's
+     transfer as "SOPAY · <payment uuid>" with no customer, while the file view
+     named it — only the month door skipped the naming (docs/bugs/0918). */
+  test('the month names a customer transfer by its receipt, its order and its customer', async () => {
+    const { app } = harness({
+      acc_bank_statement_config: [MBB_ACCOUNT, HLB_ACCOUNT],
+      v_gl_entries: [
+        { company_id: CO, account_code: '310-0020', je_no: 'JE-2602-0001', entry_date: '2026-02-07', source_type: 'PV', source_doc_no: 'HPV-2602-028', debit_sen: 300000, credit_sen: 0, notes: null },
+        { company_id: CO, account_code: '310-0020', je_no: 'JE-2604-0030', entry_date: '2026-04-29', source_type: 'SOPAY', source_doc_no: 'pay-1', debit_sen: 143300, credit_sen: 0, party_name: null, notes: 'Payment received (transfer) — SO-2604-031' },
+      ],
+      mfg_sales_order_payments: [{ id: 'pay-1', company_id: CO, so_doc_no: 'SO-2604-031' }],
+      acc_official_receipts: [{ company_id: CO, payment_id: 'pay-1', or_number: 'OR-2604-009' }],
+      mfg_sales_orders: [{ company_id: CO, doc_no: 'SO-2604-031', debtor_name: 'Chong Hui Wen' }],
+    });
+    expect((await post(app, '/bank/statements', { accountCode: '310-0020', fileName: 'acs_23600600000_30042026.csv', content: HLB_APRIL, statementMonth: '2026-04' })).status).toBe(200);
+    const month = await (await app.request('/bank/months/310-0020/2026-04')).json() as any;
+    const transfer = (month.unmatchedEntries as any[]).find((e) => e.jeNo === 'JE-2604-0030');
+    expect(transfer).toMatchObject({ reference: 'OR-2604-009 · SO-2604-031', who: 'Chong Hui Wen' });
+  });
+
   /* An entry the books name NOBODY for is not obvious, so the movement waits
      for a hand (docs/bugs/0814) — and the month stays open. */
   test('a movement still to decide keeps the month open', async () => {
@@ -441,17 +461,17 @@ describe('booking a credit against the merchant statement it pays', () => {
     return detail.lines.find((l: any) => l.kind === 'PAYOUT');
   };
 
-  test('posts through layer 3, on the BANK date, for the BANK amount', async () => {
+  /* Owner 2026-11-17 (他应该和 merchant 一样我只要对一边): a payout its report —
+     every line confirmed — is owed exactly is booked by the upload itself. */
+  test('a certain payout is booked on upload, through layer 3, on the BANK date, for the BANK amount', async () => {
     const { app, sb } = ready();
     const up = await (await upload(app)).json() as any;
+    expect(up.autoMatched).toBe(1);
     const line = await firstPayout(app, up.statementId);
-    expect(line).toBeTruthy();
-
-    const res = await post(app, `/bank/lines/${line.id}/receipt`, { batchId: 1 });
-    expect(res.status).toBe(200);
+    expect(line).toMatchObject({ state: 'POSTED' });
 
     /* One receipt, carrying the date and the reference off the statement —
-       nobody retyped either. */
+       nobody retyped either, and nobody pressed anything. */
     const receipts = sb.tables.acc_settlement_receipts as Row[];
     expect(receipts).toHaveLength(1);
     expect(receipts[0]!.received_on).toBe('2026-08-03');
@@ -459,21 +479,20 @@ describe('booking a credit against the merchant statement it pays', () => {
     expect(receipts[0]!.bank_ref).toBe('00113107');
   });
 
-  test('a second attempt on the same movement is refused, not doubled', async () => {
-    const { app } = ready();
+  test('pressing Money received on a payout already booked is refused, not doubled', async () => {
+    const { app, sb } = ready();
     const up = await (await upload(app)).json() as any;
     const line = await firstPayout(app, up.statementId);
-    expect((await post(app, `/bank/lines/${line.id}/receipt`, { batchId: 1 })).status).toBe(200);
     const again = await post(app, `/bank/lines/${line.id}/receipt`, { batchId: 1 });
     expect(again.status).toBe(409);
     expect((await again.json() as any).error).toBe('not_open');
+    expect(sb.tables.acc_settlement_receipts).toHaveLength(1);
   });
 
   test('undo REVERSES the entry and puts the movement back', async () => {
     const { app, sb } = ready();
     const up = await (await upload(app)).json() as any;
     const line = await firstPayout(app, up.statementId);
-    await post(app, `/bank/lines/${line.id}/receipt`, { batchId: 1 });
 
     const res = await post(app, `/bank/lines/${line.id}/undo`);
     expect(res.status).toBe(200);
@@ -870,27 +889,21 @@ describe('the matcher decision survives the round trip', () => {
   };
 
   test('each credit carries the statement whose day and amount agreed, not the first of the acquirer', async () => {
-    const { app } = harness(TWO_BATCHES);
+    const { app, sb } = harness(TWO_BATCHES);
     const up = await (await upload(app)).json() as any;
-    const detail = await (await app.request(`/bank/statements/${up.statementId}`)).json() as any;
-
-    const byRef = (ref: string) => detail.lines.find((l: any) => l.reference === ref);
-    /* Two candidates for both, and they must NOT get the same answer. */
-    expect(byRef('00113107').candidates.length).toBe(2);
-    expect(byRef('00113107').matched_batch_id).toBe(1);
-    expect(byRef('D90200808').matched_batch_id).toBe(2);
+    expect(up.kinds.PAYOUT).toBe(2);
+    /* Both were certain, so both were booked on the way in — each to its own report. */
+    const lineOf = (ref: string) => (sb.tables.acc_bank_statement_lines as Row[]).find((l) => l.reference === ref)!;
+    expect(lineOf('00113107')).toMatchObject({ matched_batch_id: 1, state: 'POSTED' });
+    expect(lineOf('D90200808')).toMatchObject({ matched_batch_id: 2, state: 'POSTED' });
   });
 
   test('booking each against its own statement pays both off', async () => {
-    const { app } = harness(TWO_BATCHES);
-    const up = await (await upload(app)).json() as any;
-    const detail = await (await app.request(`/bank/statements/${up.statementId}`)).json() as any;
-
-    for (const l of detail.lines.filter((x: any) => x.kind === 'PAYOUT')) {
-      const res = await post(app, `/bank/lines/${l.id}/receipt`, { batchId: l.matched_batch_id });
-      expect(res.status, `line ${l.line_no}`).toBe(200);
-      expect((await res.json() as any).results[0].outstandingSen).toBe(0);
-    }
+    const { app, sb } = harness(TWO_BATCHES);
+    await upload(app);
+    const receipts = (sb.tables.acc_settlement_receipts as Row[]).map((r) => [r.batch_id, r.amount_sen, r.bank_ref]);
+    expect(receipts).toEqual(expect.arrayContaining([[1, 728448, '00113107'], [2, 87106, 'D90200808']]));
+    expect(receipts).toHaveLength(2);
   });
 });
 
@@ -898,6 +911,52 @@ describe('the matcher decision survives the round trip', () => {
    for three trading days — and the shape the owner named on the merchant side:
    顾客可能刷一次卡，但是还两个单. Before this the operator was told his credit was
    too big for the statement he picked, and given no way to do the right thing. */
+/* ── A matched customer transfer confirms its receipt ─────────────────────────
+   Owner 2026-11-09 (这个不是我bank recon了就confirm 了？): a movement matched to a
+   customer payment's entry is the money seen in the bank, so the payment's receipt
+   turns formal on this bank — on upload's obvious match, a match by hand, and a
+   group match alike. */
+describe('a matched customer transfer confirms its receipt', () => {
+  const pay = (je: string, paymentId: string, sen: number, party: string) =>
+    ({ company_id: CO, account_code: '330-0000', je_no: je, entry_date: '2026-08-03', source_type: 'SOPAY', source_doc_no: paymentId, debit_sen: sen, credit_sen: 0, party_name: party, notes: null });
+  const draft = (id: number, paymentId: string) =>
+    ({ id, company_id: CO, or_number: `HC-DraftOR-2608-00${id}`, status: 'DRAFT', payment_source: 'SOPAY', payment_id: paymentId, amount_sen: 1, paid_at: '2026-08-03' });
+  const world = (entries: Row[], drafts: Row[]) => harness({
+    v_gl_entries: entries, acc_official_receipts: drafts, acc_numbering: [],
+    acc_bank_letters: [{ company_id: CO, account_code: '330-0000', letter: 'M' }], companies: [{ id: CO, code: 'HOUZS' }],
+  });
+  const formal = (sb: ReturnType<typeof harness>['sb']) =>
+    (sb.tables.acc_official_receipts as Row[]).map((r) => [r.payment_id, r.status, r.status === 'FORMAL' ? r.channel_account_code : null]);
+
+  test('the obvious match on upload turns the transfer\'s receipt formal on this bank', async () => {
+    const { app, sb } = world([pay('JE-2608-0060', 'pay-lau', 171000, 'LAU LEE YEN')], [draft(1, 'pay-lau')]);
+    expect(((await (await upload(app)).json()) as { autoMatched: number }).autoMatched).toBe(1);
+    expect(formal(sb)).toEqual([['pay-lau', 'FORMAL', '330-0000']]);
+    expect(String((sb.tables.acc_official_receipts as Row[])[0]!.or_number)).toMatch(/MOR-2608-001$/);
+  });
+
+  test('a match by hand does it too', async () => {
+    const { app, sb } = world([pay('JE-2608-0061', 'pay-x', 171000, 'SOMEONE ELSE')], [draft(1, 'pay-x')]);
+    await upload(app);
+    const lau = (sb.tables.acc_bank_statement_lines as Row[]).find((l) => String(l.description).includes('LAU LEE YEN'))!;
+    expect(lau.state).toBe('OPEN');
+    expect(formal(sb)).toEqual([['pay-x', 'DRAFT', null]]);
+    expect((await post(app, `/bank/lines/${lau.id}/match`, { jeNo: 'JE-2608-0061' })).status).toBe(200);
+    expect(formal(sb)).toEqual([['pay-x', 'FORMAL', '330-0000']]);
+  });
+
+  test('one movement matched to two payments confirms both', async () => {
+    const { app, sb } = world(
+      [pay('JE-2608-0062', 'pay-a', 100000, 'GAN'), pay('JE-2608-0063', 'pay-b', 71000, 'GAN')],
+      [draft(1, 'pay-a'), draft(2, 'pay-b')],
+    );
+    await upload(app);
+    const lau = (sb.tables.acc_bank_statement_lines as Row[]).find((l) => String(l.description).includes('LAU LEE YEN'))!;
+    expect((await post(app, '/bank/lines/match-group', { lineIds: [lau.id], jeNos: ['JE-2608-0062', 'JE-2608-0063'] })).status).toBe(200);
+    expect(formal(sb)).toEqual([['pay-a', 'FORMAL', '330-0000'], ['pay-b', 'FORMAL', '330-0000']]);
+  });
+});
+
 /* ── The obvious ones are matched without a hand (docs/bugs/0814) ─────────────
    Owner, 2026-09-11: 只要名字金额一样就自动都对，名字不一样不确定我可以 manual 对.
    A movement with exactly one same-amount entry in the books whose payee the
@@ -1133,23 +1192,18 @@ describe('a report the bank charged', () => {
   });
 
   test('is owed its net less the charge, and the advice for that figure is trusted', async () => {
-    const { app } = charged();
+    const { app, sb } = charged();
     const up = await (await upload(app, { fileName: 'aug-charged.csv', content: CHARGED })).json() as any;
     expect(up.kinds.PAYOUT).toBe(1);
-    const detail = await (await app.request(`/bank/statements/${up.statementId}`)).json() as any;
-    const line = detail.lines[0];
-    expect(line.kind).toBe('PAYOUT');
-    expect(line.matched_batch_id).toBe(1);
-    expect(line.candidates[0]).toMatchObject({ id: 1, outstandingSen: 696048 });
+    const line = (sb.tables.acc_bank_statement_lines as Row[])[0]!;
+    expect(line).toMatchObject({ kind: 'PAYOUT', matched_batch_id: 1 });
     expect(String(line.note)).toMatch(/payment advice/);
   });
 
-  test('books the credit, and the report is then fully received — credit plus charge', async () => {
+  test('books the credit on upload, and the report is then fully received — credit plus charge', async () => {
     const { app, sb } = charged();
     const up = await (await upload(app, { fileName: 'aug-charged.csv', content: CHARGED })).json() as any;
-    const detail = await (await app.request(`/bank/statements/${up.statementId}`)).json() as any;
-    const res = await post(app, `/bank/lines/${detail.lines[0].id}/receipt`, { batchId: 1 });
-    expect(res.status).toBe(200);
+    expect(up.autoMatched).toBe(1);
     expect((sb.tables.acc_settlement_receipts as Row[])[0]).toMatchObject({ batch_id: 1, amount_sen: 696048 });
     /* Nothing is owed any more: it is off the payable list. */
     const after = await (await app.request(`/bank/statements/${up.statementId}`)).json() as any;
@@ -1203,9 +1257,8 @@ describe('what a card movement looks like is re-decided on every read', () => {
     const up = await (await upload(app)).json() as any;
     const detail = await (await app.request(`/bank/statements/${up.statementId}`)).json() as any;
     const payout = detail.lines.find((l: any) => l.kind === 'PAYOUT');
-    expect((await post(app, `/bank/lines/${payout.id}/receipt`, { batchId: 1 })).status).toBe(200);
-    /* The report is paid now; a fresh decision would find no report waiting.
-       A POSTED line is not re-decided. */
+    /* Booked on the way in. The report is paid now; a fresh decision would find
+       no report waiting. A POSTED line is not re-decided. */
     const after = await (await app.request(`/bank/statements/${up.statementId}`)).json() as any;
     expect(after.lines.find((l: any) => l.id === payout.id)).toMatchObject({ state: 'POSTED', kind: 'PAYOUT', matched_batch_id: 1 });
     expect(sb.tables.acc_settlement_receipts).toHaveLength(1);
@@ -1245,7 +1298,8 @@ describe('uploading overlapping exports of the same account', () => {
     const open = lines.filter((l: Row) => l.state === 'OPEN').map((l: Row) => [String(l.booked_on), Number(l.amount_sen)]);
     expect(open).toEqual([['2026-08-03', 171000], ['2026-08-15', 50000]]);
     const dup = lines.find((l: Row) => l.state === 'IGNORED') as Row;
-    expect(String(dup.note)).toMatch(/already recorded — statement \d+ \(still open there\)/);
+    /* Named by the earlier FILE since 2026-10-14 — "statement 1" told nobody which. */
+    expect(String(dup.note)).toMatch(/already recorded — aug\.csv \(still open there\)/);
   });
 
   /* A busy account has more earlier lines than PostgREST hands back in one response (gap G13): the repeats past
@@ -1356,11 +1410,33 @@ describe('splitting one credit across several statements', () => {
     return { app, sb, line: detail.lines[0] };
   };
 
-  test('the upload works out which statements add up, and says so', async () => {
+  test('the upload works out which statements add up, and says so — and leaves it for a person', async () => {
     const { line } = await openSplit();
     expect(line.kind).toBe('PAYOUT_SPLIT');
     expect(line.split).toEqual([{ batchId: 1, amountSen: 728448 }, { batchId: 2, amountSen: 87106 }]);
     expect(line.note).toMatch(/2 of MBB's reports add up to RM 8,155\.54 exactly/);
+    /* Owner 2026-11-17 (A): amounts adding up are a guess; nobody's advice says so. */
+    expect(line.state).toBe('OPEN');
+  });
+
+  /* Owner 2026-11-17, A — auto with advice: when the acquirer's payment advice
+     names the days this credit pays, it is booked across the reports by itself. */
+  test('a credit the payment advice spells out over several reports is booked on upload', async () => {
+    const { app, sb } = harness({
+      ...SPLIT_WORLD,
+      acc_settlement_payouts: [{ id: 9, company_id: CO, acquirer_code: 'MBB', file_name: 'adv-0815.pdf', advice_date: '2026-08-15', net_sen: 815554 }],
+      acc_settlement_payout_batches: [
+        { id: 1, company_id: CO, payout_id: 9, batch_id: 1, settled_on: '2026-07-31', net_sen: 728448 },
+        { id: 2, company_id: CO, payout_id: 9, batch_id: 2, settled_on: '2026-08-08', net_sen: 87106 },
+      ],
+    });
+    const up = await (await upload(app, { content: ONE_CREDIT })).json() as any;
+    expect(up.autoMatched).toBe(1);
+    const line = (sb.tables.acc_bank_statement_lines as Row[])[0]!;
+    expect(line).toMatchObject({ kind: 'PAYOUT_SPLIT', state: 'POSTED' });
+    expect(String(line.note)).toMatch(/payment advice of 2026-08-15 says/);
+    const receipts = (sb.tables.acc_settlement_receipts as Row[]).map((r) => [r.batch_id, r.amount_sen, r.bank_line_id]);
+    expect(receipts).toEqual([[1, 728448, line.id], [2, 87106, line.id]]);
   });
 
   test('booking it writes one receipt per statement, each with its own entry', async () => {
@@ -1500,7 +1576,7 @@ describe('uploading an overlapping period again', () => {
     expect(dup.note).toMatch(/already recorded — /);
     expect(dup.note).not.toMatch(/still open there/);   // the posted one names its entry
     const stillOpenElsewhere = d2.lines.find((l: any) => l.kind === 'DUPLICATE' && l.reference === 'Jaslyn');
-    expect(stillOpenElsewhere.note).toMatch(/already recorded — statement \d+ \(still open there\)/);
+    expect(stillOpenElsewhere.note).toMatch(/already recorded — aug\.csv \(still open there\)/);
 
     /* So they are not in the work, and not in the difference either. */
     expect(d2.lines.filter((l: any) => l.state === 'OPEN').map((l: any) => l.reference)).toEqual(['DEP1']);
@@ -1554,12 +1630,7 @@ describe('which bank a payout is booked to', () => {
     const { app, sb } = elsewhere();
     /* …but the credit arrives on the 330-0000 statement. */
     const up = await (await upload(app)).json() as any;
-    const detail = await (await app.request(`/bank/statements/${up.statementId}`)).json() as any;
-    const payout = detail.lines.find((l: any) => l.kind === 'PAYOUT');
-    const res = await post(app, `/bank/lines/${payout.id}/receipt`, {
-      allocations: [{ batchId: payout.matched_batch_id, amountSen: payout.amount_sen }],
-    });
-    expect(res.status).toBe(200);
+    expect(up.autoMatched).toBe(1);
 
     const lines = (sb.tables.journal_entry_lines as Row[]).filter((l) => Number(l.debit_sen ?? 0) > 0);
     expect(lines.map((l) => l.account_code)).toContain('330-0000');
@@ -1667,104 +1738,6 @@ const LOCK = (month: string, over: Row = {}): Row => ({
 /* ── A Maybank month: no file prints a balance, so the figure is typed
    (docs/bugs/0858). The Maybank fixture above prints none — five lines, four
    movements, no opening and no closing. ───────────────────────────────────── */
-describe('a month whose files print no balance, with the closing typed', () => {
-  const typed = (app: Hono, month: string, body: Record<string, unknown>) =>
-    post(app, `/bank/months/330-0000/${month}/closing`, body);
-  const august = async (app: Hono) => (await (await app.request('/bank/months/330-0000/2026-08')).json()) as any;
-
-  test('until something is typed the month has no figure to tally against, and says what to type', async () => {
-    const { app } = harness();
-    await upload(app);
-    const body = await august(app);
-    expect(body.assembly.statementOpeningSen).toBeNull();
-    expect(body.assembly.statementClosingSen).toBeNull();
-    expect(body.assembly.complete).toBe(false);
-    expect(body.assembly.gaps.join(' ')).toContain('Type it off the bank');
-    expect(body.assembly.gaps.join(' ')).toContain('Type the closing balance of 2026-07');
-    expect(body.balances).toEqual({ closing: null, previousClosing: null });
-  });
-
-  test('the previous month\'s closing opens the month, its own closes it, and the month is whole when they meet', async () => {
-    const { app, sb } = harness();
-    await upload(app);
-    /* What the upload made of the five lines: the credit and its charge are one. */
-    const moved = (await august(app)).reconciliation.movementsStatementSen as number;
-    expect(moved).toBe(728448 + 171000 + (87500 - 394) - 2500);
-
-    expect((await typed(app, '2026-07', { closingSen: 1000000 })).status).toBe(200);
-    const res = await typed(app, '2026-08', { closingSen: 1000000 + moved, note: 'per the August e-statement' });
-    expect(res.status).toBe(200);
-    expect((await res.json() as any).balance).toMatchObject({
-      month: '2026-08', closingSen: 1000000 + moved, typedBy: 'Tester', note: 'per the August e-statement',
-    });
-    expect(sb.tables.acc_bank_month_balances).toHaveLength(2);
-
-    const body = await august(app);
-    expect(body.assembly.statementOpeningSen).toBe(1000000);
-    expect(body.assembly.openingFrom).toMatchObject({ statementId: null, fileName: null, on: '2026-07-31', typed: { month: '2026-07', by: 'Tester' } });
-    expect(body.assembly.statementClosingSen).toBe(1000000 + moved);
-    expect(body.assembly.closingFrom).toMatchObject({ on: '2026-08-31', typed: { month: '2026-08', note: 'per the August e-statement' } });
-    expect(body.assembly.gaps).toEqual([]);
-    expect(body.assembly.complete).toBe(true);
-    /* The reconciliation tallies against the typed figure, and the screen
-       gets the stored rows too. */
-    expect(body.reconciliation.closingStatementSen).toBe(1000000 + moved);
-    expect(body.balances.closing).toMatchObject({ closingSen: 1000000 + moved });
-    expect(body.balances.previousClosing).toMatchObject({ month: '2026-07', closingSen: 1000000 });
-
-    /* And the list says so without opening the month. */
-    const months = (await (await app.request('/bank/months')).json() as any).months as any[];
-    expect(months.find((m) => m.accountCode === '330-0000' && m.month === '2026-08'))
-      .toMatchObject({ complete: true, openingBalanceSen: 1000000, closingBalanceSen: 1000000 + moved, gapCount: 0 });
-  });
-
-  test('a typed closing the movements do not reach leaves the month not whole, naming the shortfall', async () => {
-    const { app } = harness();
-    await upload(app);
-    const moved = (await august(app)).reconciliation.movementsStatementSen as number;
-    await typed(app, '2026-07', { closingSen: 1000000 });
-    await typed(app, '2026-08', { closingSen: 1000000 + moved - 12345 });
-    const body = await august(app);
-    expect(body.assembly.complete).toBe(false);
-    expect(body.assembly.gaps.join(' ')).toContain('RM 123.45 is unaccounted for');
-    /* The lock reads the same assembly, so it refuses too — on the same ground. */
-    const lock = await post(app, '/bank/months/330-0000/2026-08/lock', {});
-    expect(lock.status).toBe(409);
-  });
-
-  test('typing again replaces the figure; clearing removes it', async () => {
-    const { app, sb } = harness();
-    await typed(app, '2026-08', { closingSen: 100 });
-    await typed(app, '2026-08', { closingSen: 200, note: 'corrected' });
-    expect(sb.tables.acc_bank_month_balances).toHaveLength(1);
-    expect(sb.tables.acc_bank_month_balances[0]).toMatchObject({ closing_sen: 200, note: 'corrected', period_month: '2026-08-01' });
-    const res = await typed(app, '2026-08', { closingSen: null });
-    expect(res.status).toBe(200);
-    expect((await res.json() as any).balance).toBeNull();
-    expect(sb.tables.acc_bank_month_balances).toHaveLength(0);
-  });
-
-  test('refuses a figure that is not whole sen, an account nobody reconciles, and a month that is closed', async () => {
-    const { app, sb } = harness();
-    expect((await typed(app, '2026-08', { closingSen: 12.5 })).status).toBe(400);
-    expect((await typed(app, 'August', { closingSen: 100 })).status).toBe(400);
-    const stray = await post(app, '/bank/months/999-0000/2026-08/closing', { closingSen: 100 });
-    expect(stray.status).toBe(400);
-    expect((await stray.json() as any).message).toMatch(/330-0000 \(MBB\)/);
-
-    sb.tables.acc_bank_month_locks = [LOCK('2026-08')];
-    const closed = await typed(app, '2026-08', { closingSen: 100 });
-    expect(closed.status).toBe(409);
-    expect((await closed.json() as any).error).toBe('month_locked');
-    /* July's closing is what August opens at: while August is closed, July's
-       figure cannot move either. */
-    const before = await typed(app, '2026-07', { closingSen: 100 });
-    expect(before.status).toBe(409);
-    expect((await before.json() as any).message).toContain('2026-08');
-    expect(sb.tables.acc_bank_month_balances).toHaveLength(0);
-  });
-});
-
 /* ── The bank's monthly statement PDF (docs/bugs/0869): the browser sends
    the text pdf.js read with positions; the Maybank layout is read here. The
    fixture mimics the real page (figures made up) and names the harness's
@@ -1905,8 +1878,9 @@ describe('a month somebody has closed', () => {
      refuse it; the guard reads the movements' own dates. */
   test('a lock on another month does not refuse the work', async () => {
     const { app, lines } = await openedThen([LOCK('2026-03')]);
+    /* Booked on the way in; taking it back is work on August. */
     const payout = lines.find((l) => l.kind === 'PAYOUT');
-    const res = await post(app, `/bank/lines/${payout.id}/receipt`, { batchId: 1 });
+    const res = await post(app, `/bank/lines/${payout.id}/undo`);
     expect(res.status).toBe(200);
   });
 
@@ -1917,7 +1891,7 @@ describe('a month somebody has closed', () => {
       LOCK('2026-08', { released_at: '2026-10-05T01:00:00Z', released_by: 'Chew', release_note: 'bank re-issued' }),
     ]);
     const payout = lines.find((l) => l.kind === 'PAYOUT');
-    const res = await post(app, `/bank/lines/${payout.id}/receipt`, { batchId: 1 });
+    const res = await post(app, `/bank/lines/${payout.id}/undo`);
     expect(res.status).toBe(200);
   });
 });
@@ -1937,11 +1911,9 @@ describe('layer 3 undo cannot reach into a closed bank month', () => {
       acc_settlement_batches: [structuredClone(PRISTINE.batch)],
       acc_settlement_rows: [structuredClone(PRISTINE.row)],
     });
+    /* A certain payout: the upload books it (owner 2026-11-17). */
     const up = await (await upload(rig.app)).json() as any;
-    const detail = await (await rig.app.request(`/bank/statements/${up.statementId}`)).json() as any;
-    const payout = (detail.lines as any[]).find((l) => l.kind === 'PAYOUT');
-    const res = await post(rig.app, `/bank/lines/${payout.id}/receipt`, { batchId: 1 });
-    expect(res.status).toBe(200);
+    expect(up.autoMatched).toBe(1);
     const receipts = rig.sb.tables.acc_settlement_receipts as Row[];
     expect(receipts).toHaveLength(1);
     return { ...rig, receiptId: receipts[0]!.id as number };

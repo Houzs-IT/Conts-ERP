@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Button } from '../Button';
+import { Segmented } from '../Metric';
 import { ConfirmDialog, type ConfirmSpec } from '../ConfirmDialog';
 import { StaleBanner } from '../DataState';
 import { useToast } from '../Toast';
 import { api, errorMessage } from '../../lib/api';
 import { plural, personName } from '../../lib/format';
 import { areaKeysOf, countChanged, countDifferences, personChanges, type RoleLevels } from '../../lib/roleGrid';
-import type { AccessLevel, PersonAccess, PersonAccessArea, PersonAccessChange } from '../../lib/types';
+import type { AccessLevel, PersonAccess, PersonAccessArea, PersonAccessChange, UserSide } from '../../lib/types';
 import { BackLink } from './MasterDetail';
 import RoleGrid, { groupByCompany, type GridCategory } from './RoleGrid';
 import { SaveBar } from './SaveBar';
-import { closedBySide, closedCompanyLabel, sideLabel } from './shared';
+import { SIDE_OPTIONS, sideLabel } from './shared';
 
 export interface PersonPageProps {
   personId: string;
@@ -31,9 +32,8 @@ type PersonAccessUpdate = { changes: PersonAccessChange[] } | { resetAll: true }
 function categoriesOf(access: PersonAccess): GridCategory[] {
   const categoriesByGroup = new Map<string, GridCategory>();
   for (const area of access.areas) {
-    if (closedBySide(access.user.kind, access.user.side, area.group)) continue;
     const category = categoriesByGroup.get(area.group) ?? { group: area.group, areas: [] };
-    category.areas.push({ key: area.key, label: area.label, ownGrant: area.ownGrant });
+    category.areas.push({ key: area.key, label: area.label, ownGrant: area.ownGrant, noEdit: area.noEdit });
     categoriesByGroup.set(area.group, category);
   }
   return [...categoriesByGroup.values()];
@@ -110,9 +110,6 @@ function PersonAccessEditor({ access, onBack, onSaved, onDirtyChange }: PersonAc
   useEffect(() => { onDirtyChange(hasUnsavedChanges); }, [hasUnsavedChanges, onDirtyChange]);
 
   const ownSettingCount = countDifferences(savedLevels, roleLevels, areaKeys);
-  const closedNote = user.side === 'both'
-    ? null
-    : `${personName(user.fullName)} works on ${sideLabel(user.side)} only. ${closedCompanyLabel(user.side)} areas are closed, so they are not shown.`;
 
   async function send(update: PersonAccessUpdate, successTitle: string) {
     setIsSaving(true);
@@ -122,6 +119,24 @@ function PersonAccessEditor({ access, onBack, onSaved, onDirtyChange }: PersonAc
       onSaved(next);
     } catch (saveError) {
       toast({ tone: 'critical', title: 'Their access was not saved.', body: errorMessage(saveError, 'Try again in a moment.') });
+      setIsSaving(false);
+    }
+  }
+
+  async function changeWorksOn(side: UserSide) {
+    if (side === user.ownSide) return;
+    if (hasUnsavedChanges) {
+      toast({ tone: 'warning', title: 'Save or discard the box changes first.' });
+      return;
+    }
+    setIsSaving(true);
+    try {
+      await api.patch(`/users/${user.id}`, { side });
+      const next = await api.get<PersonAccess>(`/users/${user.id}/access`);
+      toast({ tone: 'success', title: `${personName(user.fullName)} now works on ${sideLabel(side)}.`, body: 'It applies the next time they open or refresh the system.' });
+      onSaved(next);
+    } catch (saveError) {
+      toast({ tone: 'critical', title: 'Works on was not changed.', body: errorMessage(saveError, 'Try again in a moment.') });
       setIsSaving(false);
     }
   }
@@ -143,13 +158,22 @@ function PersonAccessEditor({ access, onBack, onSaved, onDirtyChange }: PersonAc
         <BackLink label="People" onBack={onBack} />
         <h2 className="m-0 text-title font-semibold [overflow-wrap:anywhere]">{personName(user.fullName)}</h2>
         <span className="text-meta text-muted-ink">{roleNameOf(access)} · {sideLabel(user.side)}</span>
+        {canEdit && user.departmentSide === 'both' && (
+          <div className="flex flex-wrap items-center gap-2 py-1">
+            <span className="text-meta font-medium text-ink">Works on</span>
+            <Segmented label="Works on" value={user.ownSide} onChange={side => void changeWorksOn(side)}
+              options={SIDE_OPTIONS.map(option => ({ key: option.value, label: option.label }))} />
+          </div>
+        )}
+        {canEdit && user.departmentSide !== 'both' && (
+          <span className="text-meta text-muted-ink">Everyone in {user.departmentName} works on {sideLabel(user.departmentSide)}. To pick Both, set the department to Both under Setup.</span>
+        )}
         <span className="text-copy">
           {ownSettingCount === 0 ? 'Gets exactly what their role gives.' : <><b>{ownSettingCount}</b> {ownSettingCount === 1 ? 'area differs' : 'areas differ'} from their role.</>}
         </span>
         <span className="text-meta text-muted-ink">
           {canEdit ? 'The boxes start from the role. Change one to give this person more (Extra) or less (Less).' : 'Only management can change this.'}
         </span>
-        {closedNote && <p className="m-0 mt-1 py-2 px-2.5 rounded-control bg-muted text-meta text-muted-ink">{closedNote}</p>}
       </div>
 
       <RoleGrid companies={companies} levels={levels} savedLevels={savedLevels} roleLevels={roleLevels}

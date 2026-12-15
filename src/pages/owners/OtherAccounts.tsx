@@ -2,15 +2,15 @@ import { useState } from 'react';
 import Icon from '../../components/Icon';
 import { Button } from '../../components/Button';
 import { Field } from '../../components/Field';
-import { Select } from '../../components/Select';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { useToast } from '../../components/Toast';
 import { useApi } from '../../lib/useApi';
 import { api, ApiFailure, errorMessage } from '../../lib/api';
 import { masked, plural, personName } from '../../lib/format';
-import { bankName, BANK_NAME } from '../../lib/vocabulary';
+import { bankName } from '../../lib/vocabulary';
+import { useBanks } from '../../lib/banks';
 import type { OwnerBankAccount, OwnerBankAccountInput } from '../../lib/types';
-import { BANKS } from '../units/shared';
+import { BankPicker } from './BankPicker';
 import { Section, Modal, type Owner } from './shared';
 import { DetailRow } from './PayoutDetails';
 
@@ -21,6 +21,7 @@ export function OtherAccounts({ owner, canEdit }: { owner: Owner; canEdit?: bool
   const toast = useToast();
   const base = `/owners/${encodeURIComponent(owner.id)}/accounts`;
   const { data, loading, error, reload } = useApi<{ data: OwnerBankAccount[] }>(base);
+  useBanks(); // the banks' names as kept on Owners > Banks
   const [form, setForm] = useState<OwnerBankAccount | 'new' | null>(null);
   const [removing, setRemoving] = useState<OwnerBankAccount | null>(null);
   const [shown, setShown] = useState<Record<string, string>>({});
@@ -93,7 +94,6 @@ function AccountForm({ owner, base, account, onClose, onSaved }: { owner: Owner;
   const [label, setLabel] = useState(account?.label ?? '');
   const [busy, setBusy] = useState(false);
   const [fields, setFields] = useState<Record<string, string>>({});
-  const codes = BANKS.includes(bank) || !bank ? BANKS : [bank, ...BANKS];
   async function save(): Promise<void> {
     setBusy(true); setFields({});
     const body: OwnerBankAccountInput = { label: label.trim(), bankName: bank, accountHolder: holder.trim(), ...(number.trim() ? { accountNumber: number.trim() } : {}) };
@@ -111,9 +111,7 @@ function AccountForm({ owner, base, account, onClose, onSaved }: { owner: Owner;
     <Modal title={account ? 'Edit account' : 'Add account'} sub={`Another bank account for ${personName(owner.displayName)}. A unit pays to it only when you pick it on the unit.`} onClose={onClose}
       submitLabel={busy ? 'Saving...' : 'Save account'} canSubmit={!busy && !!bank && !!holder.trim() && (!!account || !!number.trim())} onSubmit={() => void save()}>
       <Field label="Name for this account (optional)" placeholder="e.g. Regalia" maxLength={60} value={label} onChange={e => setLabel(e.target.value)} error={fields.label} />
-      <Select showLabel size="md" label="Bank" value={bank} onChange={setBank} placeholder="Choose the bank"
-        options={codes.map(c => ({ value: c, label: BANK_NAME[c.toUpperCase()] ? `${bankName(c)} (${c})` : c }))} />
-      {fields.bankName && <span className="text-meta text-critical -mt-2">{fields.bankName}</span>}
+      <BankPicker value={bank} onChange={setBank} error={fields.bankName} />
       <Field label="Account number" placeholder={account ? `${masked(account.last4)} (leave empty to keep)` : 'Account number'} inputMode="numeric" autoComplete="off" maxLength={30}
         value={number} onChange={e => setNumber(e.target.value)} error={fields.accountNumber} />
       <Field label="Account holder" placeholder="Name on the account" maxLength={120} value={holder} onChange={e => setHolder(e.target.value)} error={fields.accountHolder} />

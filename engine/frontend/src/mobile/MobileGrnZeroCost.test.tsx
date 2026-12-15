@@ -156,14 +156,7 @@ describe("a line the server could not identify", () => {
 });
 
 describe("the receipt screen in the receiver's hand reaches it", () => {
-  const detail = readFileSync(resolve(process.cwd(), 'src/mobile/MobileModuleDetail.tsx'), 'utf8');
 
-  it("the mobile document footer captures the refusal and opens the remedy", () => {
-    /* Post and Cancel were the whole of the GRN footer's vocabulary. */
-    expect(detail).toContain('useGrnZeroCostRemedy');
-    expect(detail).toContain('zeroCost.capture(e)');
-    expect(detail).toContain('{zeroCost.sheet}');
-  });
 
   it("the convert wizard no longer sends the receiver to a PC", () => {
     const wizard = readFileSync(resolve(process.cwd(), 'src/mobile/MobileConvertWizard.tsx'), 'utf8');

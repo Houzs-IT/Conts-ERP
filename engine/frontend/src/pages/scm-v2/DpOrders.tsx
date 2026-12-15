@@ -49,7 +49,7 @@ const joinedAddress = (r: DpOrderRow): string =>
    supplier/project/case refs only need to say WHERE the snapshot came from. */
 const sourceRef = (r: DpOrderRow): string => {
   if (r.so_doc_no) return r.so_doc_no;
-  if (r.project_id != null) return `Project #${r.project_id}`;
+  if (r.project_id != null) return r.project_label || `Project #${r.project_id}`;
   if (r.assr_case_id != null) return `Case #${r.assr_case_id}`;
   if (r.supplier_id) return 'Supplier master';
   return 'Manual';
@@ -207,7 +207,7 @@ export const DpOrders = () => {
       key: 'trip', label: 'Trip', width: '90px',
       getValue: (r) => (r.trip_id ? 'On trip' : ''),
       render: (r) => r.trip_id
-        ? <span style={{ color: 'var(--c-secondary-a, #2F5D4F)' }}>On trip</span>
+        ? <span style={{ color: 'var(--c-secondary-a, var(--c-secondary-a))' }}>On trip</span>
         : <span style={{ color: 'var(--fg-muted)' }}>—</span>,
     },
     {

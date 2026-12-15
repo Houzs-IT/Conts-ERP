@@ -523,9 +523,9 @@ export function Projects() {
           project detail differ. RenovationBoard / RenovationCalendar are kept but no longer routed. */}
       {/* One project list and one calendar (owner, 11 Nov 2026: "2套画面要统一"): in renovation mode the old addresses open
           the project workspace's list and calendar, which every link and the menu already use. */}
-      {view === "list" && <ByProjectsMode renovation={() => <Navigate to="/beta/projects" replace />} exhibition={() => <ProjectsListView />} />}
+      {view === "list" && <ByProjectsMode renovation={() => <Navigate to="/renovation/projects" replace />} exhibition={() => <ProjectsListView />} />}
       {/* Project monitor was dropped from the menus (owner, 11 Oct 2026); an old monitor link opens the Schedule. */}
-      {(view === "calendar" || view === "monitor") && <ByProjectsMode renovation={() => <Navigate to="/beta/calendar" replace />} exhibition={() => <ProjectsCalendarView />} />}
+      {(view === "calendar" || view === "monitor") && <ByProjectsMode renovation={() => <Navigate to="/renovation/calendar" replace />} exhibition={() => <ProjectsCalendarView />} />}
       {view === "finances" &&
         (canProjectFinance ? (
           <ProjectsFinancesView />
@@ -700,7 +700,7 @@ function ProjectsListView({ renovation = false }: { renovation?: boolean }) {
   const sendAssignedToMe = canToggleMyEvents && !crewSeeAll;
   // Pill styling copied from <FilterPills/> so the cohort bar reads identically.
   const cohortPillCls = (active: boolean) =>
-    "whitespace-nowrap rounded px-3.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider transition-all duration-150 " +
+    "whitespace-nowrap rounded px-3.5 py-1.5 max-sm:min-h-11 text-[11px] font-semibold uppercase tracking-wider transition-all duration-150 " +
     (active ? "bg-primary text-white shadow-sm" : "text-ink-secondary hover:bg-primary-soft hover:text-primary");
 
   // ?focus=ID — Overview inbox deep-links straight to the detail page.
@@ -1503,7 +1503,7 @@ function ProjectsListView({ renovation = false }: { renovation?: boolean }) {
           <button
             onClick={() => void exportProjects()}
             disabled={exporting}
-            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-3 text-[11px] font-semibold uppercase tracking-wider text-ink-secondary transition-colors hover:border-accent/40 hover:bg-accent-soft/50 hover:text-accent disabled:opacity-40"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-3 max-sm:h-11 text-[11px] font-semibold uppercase tracking-wider text-ink-secondary transition-colors hover:border-accent/40 hover:bg-accent-soft/50 hover:text-accent disabled:opacity-40"
             title="Download CSV of all projects matching the current filter (ignores 'My pending tasks')"
           >
             <Download size={13} /> {exporting ? "Exporting…" : "Export"}

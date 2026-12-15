@@ -2,11 +2,11 @@
    Only Design and Renovation have one: Design = the works in Design in Project Maintenance, then Variants; Renovation =
    every catalog category, the ones on this project lit. The other stages show one line saying when they complete. */
 
-import { designSteps, ds, measured, stage, stepDone, type BoardModel, type DesignProject } from "./renovationBetaBoard";
+import { designSteps, ds, measured, secondPaymentText, stage, stepDone, type BoardModel, type DesignProject, type VariantPending } from "./renovationBetaBoard";
 
 export type SubState = "done" | "current" | "later" | "off";
 /** items: what is still open under the step, listed when the step is pressed (Variants: the SKUs still to pick). */
-export interface SubStep { key: string; label: string; state: SubState; sub: string; rule: string; items?: string[] }
+export interface SubStep { key: string; label: string; state: SubState; sub: string; rule: string; items?: string[]; variantLines?: VariantPending[] }
 export interface StageLayer { rule: string; steps: SubStep[] | null }
 
 /** When each stage is complete, in the owner's words. */
@@ -37,7 +37,7 @@ function detail(m: BoardModel, p: DesignProject, code: string): string {
       const g = stage(m, p, code === "w3d" ? "3" : "2");
       return g.st === "ok" ? "Approved" : g.st === "wait" ? `Sent ${g.r.done ? ds(g.r.done) : ""}` : g.st === "work" ? `Due ${ds(g.due)}` : "Not started";
     }
-    case "payment_2": return p.paid == null ? p.payment ?? "No SO yet" : p.paid >= 2 ? "Received" : p.payment ?? "Not received";
+    case "payment_2": return secondPaymentText(p);
     case "carpentry": return p.appts.cm?.d ? ds(p.appts.cm.d) : "Not booked";
     case "briefing": return p.appts.sb?.d ? ds(p.appts.sb.d) : "Not booked";
     case "variants": return p.variants.lines === 0 ? "No lines yet" : `${p.variants.lines - p.variants.missing} of ${p.variants.lines}`;
@@ -57,7 +57,8 @@ export function designLayer(m: BoardModel, p: DesignProject): SubStep[] {
       ? [...p.variants.pending.map((x) => `${x.itemCode} · pick ${x.missing.join(", ")}`),
          ...(p.variants.missing > p.variants.pending.length ? [`+${p.variants.missing - p.variants.pending.length} more on the SO tab`] : [])]
       : undefined;
-    return { key: code, label, state, sub: detail(m, p, code), items, rule: RULE[code] ?? (m.workTypes.find((w) => w.code === code)?.bookable === false ? "Marked done by hand." : "Done once its booked day has passed.") };
+    const variantLines = items ? p.variants.pending : undefined;
+    return { key: code, label, state, sub: detail(m, p, code), items, variantLines, rule: RULE[code] ?? (m.workTypes.find((w) => w.code === code)?.bookable === false ? "Marked done by hand." : "Done once its booked day has passed.") };
   });
 }
 

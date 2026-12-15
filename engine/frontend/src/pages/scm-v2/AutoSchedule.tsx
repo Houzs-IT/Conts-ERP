@@ -252,7 +252,7 @@ export const AutoSchedule = () => {
             type="button"
             onClick={() => { setDateSide(side); setQueueSel(new Set()); }}
             className={[
-              'rounded-full border px-3 py-1 text-[12px]',
+              'rounded-full border px-3 py-1 text-[12px] max-sm:min-h-11',
               dateSide === side
                 ? 'border-accent bg-accent/10 font-semibold text-accent'
                 : 'border-border text-ink-secondary',
@@ -417,7 +417,7 @@ export const AutoSchedule = () => {
                   type="button"
                   onClick={() => setMapRegion(r.key)}
                   className={[
-                    'rounded-full border px-2.5 py-0.5 text-[11px]',
+                    'rounded-full border px-2.5 py-0.5 text-[11px] max-sm:min-h-11',
                     mapRegion === r.key ? 'border-accent bg-accent/10 font-semibold text-accent' : 'border-border text-ink-secondary',
                   ].join(' ')}
                 >
@@ -479,5 +479,5 @@ const ProposalDayCard = ({ day, locked, onToggleLock, lockBusy }: {
 
 const selStyle: CSSProperties = {
   padding: '6px 10px', borderRadius: 8, border: '1px solid var(--border, rgba(0,0,0,0.2))',
-  background: 'var(--bg, #fff)', color: 'var(--fg, inherit)', fontSize: 'var(--fs-13)',
+  background: 'var(--bg, rgb(var(--eng-surface)))', color: 'var(--fg, inherit)', fontSize: 'var(--fs-13)',
 };

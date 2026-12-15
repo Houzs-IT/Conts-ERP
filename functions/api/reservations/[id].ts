@@ -11,6 +11,7 @@ import { applyMove, isRefusal, movesFor, enteredOn, mytDay, dayLabel, type State
 import { documentsFor, invoiceRefusal } from '../../_lib/guestDocuments';
 import { pendingFor } from '../../_lib/approvals';
 import { passKeyFor } from '../../_lib/passKeyJobs';
+import { unitMoveNote } from '../../_lib/unitMoves';
 
 /** Per-booking money columns added by migration 0052. Read only where they exist, so this works before and after it. */
 const OPTIONAL_MONEY = {
@@ -54,6 +55,8 @@ function describe(a: { action: string; actor_label: string; before_state: string
     case 'reservation.create': return { label: 'Reservation created', actor: a.actor_label };
     case 'reservation.block': return { label: after.channel === 'owner_stay' ? 'Owner stay created' : 'Block created', detail: after.reason ? `Note: ${after.reason}` : undefined, actor: a.actor_label };
     case 'reservation.duplicate': return { label: 'Created as a copy of another reservation', actor: a.actor_label };
+    // A data fix that makes a reservation an owner stay (0450i): the owner's own stay sent as a direct reservation.
+    case 'reservation.channel': return { label: after.channel === 'owner_stay' ? 'Marked as owner stay' : `Channel changed to ${CHANNEL_LABEL[after.channel] ?? after.channel}`, detail: after.reason || undefined, actor: a.actor_label };
     case 'reservation.status':
     case 'reservation.cancel': {
       const to = STATE_LABEL[after.state] ?? after.state;
@@ -75,6 +78,11 @@ function describe(a: { action: string; actor_label: string; before_state: string
           before.checkIn ? `${dayLabel(before.checkIn)} – ${dayLabel(before.checkOut)} to ${dayLabel(after.checkIn)} – ${dayLabel(after.checkOut)}` : null,
           after.grossBookingValue != null ? `Guest total ${ringgit(before.grossBookingValue ?? 0)} to ${ringgit(after.grossBookingValue)}` : null,
         ].filter(Boolean).join(' · ') || undefined,
+      };
+    case 'reservation.amount':
+      return {
+        label: 'Guest total changed', actor: a.actor_label,
+        detail: [`${ringgit(before.grossBookingValue ?? 0)} to ${ringgit(after.grossBookingValue ?? 0)}`, after.reason ? `Reason: ${after.reason}` : null].filter(Boolean).join(' · '),
       };
     case 'reservation.prepare': return { label: 'Check-in prepared', detail: 'A cleaning job was added for the unit', actor: a.actor_label };
     case 'reservation.payment': return { label: after.kind === 'refund' ? 'Refund recorded' : after.kind === 'ota_payout' ? 'Host payout recorded' : 'Payment recorded', detail: after.amount != null ? `${ringgit(after.amount)}${after.receivedOn ? ` on ${dayLabel(after.receivedOn)}` : ''}` : undefined, actor: a.actor_label };
@@ -186,6 +194,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
     notes: row.notes ?? null,
     staffNotes: hasStaffNotes ? row.staff_notes ?? null : null,
     passKey: await passKeyFor(env, id),
+    // The guest moved to another unit part-way (Unit report): each unit's owner is credited with their own nights.
+    unitMove: demo ? null : await unitMoveNote(env, id),
     money,
     ledger: ledger({ ...money, channel: row.channel, state: row.state, nights: n.nights, fromWorkbook }, payments, CHANNEL_LABEL[row.channel] ?? row.channel),
     timeline,
@@ -198,6 +208,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
       // A booking site owns its bookings' dates and price: they change on the site and come back through Channex.
       changeDates: live && !ota,
       changeDatesReason: !live ? 'A past, cancelled or no-show reservation cannot move.' : ota ? `This reservation came from ${CHANNEL_LABEL[row.channel]}: its dates and price are set on ${CHANNEL_LABEL[row.channel]}. Change them there; the change comes back here by itself.` : null,
+      // A direct reservation's guest total, after the guest has left too (PATCH .../amount).
+      changeAmount: !ota && row.channel !== 'maintenance_block' && row.channel !== 'owner_stay' && row.state !== 'cancelled' && row.state !== 'no_show'
+        && can(session, 'reservations', 'edit'),
       recordPayment: schema.payments && can(session, 'finance', 'edit') && row.channel !== 'maintenance_block' && row.channel !== 'owner_stay',
       editDetails: true,
       paymentsReady: schema.payments,

@@ -26,7 +26,9 @@ import { autoDeriveEnabled, mergeRetailOntoDerivedSeatGrid } from '../lib/auto-d
 import { resolveProductCostAnchor, comparableCostSen, type SupplierBindingCost } from '../lib/derive-product-cost-from-suppliers';
 import { readMfgProductBindings } from '../lib/supplier-bindings';
 import { moduleCodeFromSku, normalizeSofaTier, parseDefaultFreeGifts } from '../shared';
-import { canWriteScmConfig, canViewScmProductCost } from '../lib/houzs-perms';
+import { canWriteScmConfig, canViewScmProductCost, hasHouzsPerm } from '../lib/houzs-perms';
+import { hasPermission } from '../../services/permissions';
+import type { AuthUser } from '../../services/auth';
 import { PRODUCT_FINANCE_KEYS, stripProductPriceHistory } from '../lib/finance-keys';
 import { scopeToCompany, activeCompanyId,
   requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY,
@@ -173,6 +175,9 @@ export const listMfgProductsHandler = async (c: AppContext) => {
      of the whole catalogue. Without it, every row as before. */
   const limitRaw = Number(c.req.query('limit'));
   const pickLimit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(PICKER_LIMIT_MAX, Math.floor(limitRaw)) : null;
+  const offsetRaw = Math.floor(Number(c.req.query('offset')));
+  const pickOffset = pickLimit != null && Number.isFinite(offsetRaw) && offsetRaw > 0 ? offsetRaw : 0;
+  const wantTotal = pickLimit != null && c.req.query('withTotal') === '1';
   const supabase = c.get('supabase');
 
   // PR #104 — Commander 2026-05-26: dropped fabric_usage_sen /
@@ -219,6 +224,7 @@ export const listMfgProductsHandler = async (c: AppContext) => {
           // `compartment` are read off the product row, so those refuse on save
           // no matter what this select returns (2026-08-18).
           'model:product_models(allowed_options)',
+        wantTotal ? { count: 'exact' } : undefined,
       )
       .order('code', { ascending: true });
     if (!allStatuses) q = q.eq('status', 'ACTIVE');
@@ -231,9 +237,9 @@ export const listMfgProductsHandler = async (c: AppContext) => {
     q = scopeToCompany(q, c); // multi-company: mfg_products are per-company
     return q.range(from, to);
   };
-  const { data, error } = pickLimit != null
-    ? await read(0, pickLimit) // one row past the limit tells the picker there are more
-    : await paginateAll(read);
+  const { data, error, count } = pickLimit != null
+    ? await read(pickOffset, pickOffset + pickLimit) // one row past the limit tells the picker there are more
+    : { ...(await paginateAll(read)), count: null };
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   // Flatten the joined model → a plain allowed_options field on each product.
   const more = pickLimit != null && (data ?? []).length > pickLimit;
@@ -290,13 +296,13 @@ export const listMfgProductsHandler = async (c: AppContext) => {
     }
   }
   if (wantMain && products.length > 0) {
-    const { data: bindings, error: bErr } = await readMfgProductBindings<BindingForParty & { item_code: string }>(supabase, {
+    const { data: bindings, error: bErr } = await readMfgProductBindings<BindingForParty & { item_code: string; supplier_sku: string | null }>(supabase, {
       codes: products.map((p) => String(p.code)),
       companyId: activeCompanyId(c),
-      select: 'id, item_code, supplier_id, is_main_supplier, unit_price_sen',
+      select: 'id, item_code, supplier_id, is_main_supplier, unit_price_sen, supplier_sku',
     });
     if (!bErr) {
-      const byCode = new Map<string, BindingForParty[]>();
+      const byCode = new Map<string, Array<BindingForParty & { supplier_sku: string | null }>>();
       for (const b of bindings) byCode.set(b.item_code, [...(byCode.get(b.item_code) ?? []), b]);
       const supplierIds = [...new Set(bindings.map((b) => b.supplier_id))];
       const names = new Map<string, string>();
@@ -309,6 +315,8 @@ export const listMfgProductsHandler = async (c: AppContext) => {
         const list = byCode.get(String(p.code)) ?? [];
         const party = resolveDefaultParty(list);
         p.supplierCount = list.length;
+        // Every supplier's own code for the SKU, so the PO item picker finds it by a supplier's SKU.
+        p.supplierSkus = [...new Set(list.map((b) => b.supplier_sku).filter(Boolean))];
         p.mainSupplierId = party?.supplierId ?? null;
         p.mainSupplierName = party ? (names.get(party.supplierId) ?? null) : null;
         if (seeCost) p.mainCostSen = party?.unitPriceSen ?? null;
@@ -335,7 +343,7 @@ export const listMfgProductsHandler = async (c: AppContext) => {
      stale one. Vary partitions the private cache per active company so a switch
      misses and refetches the correct list. See BUG-HISTORY.md 2026-07-19. */
   c.header('vary', 'X-Company-Id');
-  return c.json(pickLimit != null ? { products, more } : { products });
+  return c.json(pickLimit != null ? { products, more, ...(wantTotal ? { total: count ?? products.length } : {}) } : { products });
 };
 mfgProducts.get('/', listMfgProductsHandler);
 
@@ -378,12 +386,27 @@ export { MFG_PRODUCT_CATEGORIES };
 const VALID_CATEGORIES = new Set<string>(MFG_PRODUCT_CATEGORIES);
 /* Exported so the renovation create rules (sub-category, unit, photo-gated
    status) can be driven by a test. */
+const SKU_CREATE_KEY = 'scm.products.create_sku';
+const SKU_CREATE_PATH = /\/mfg-products\/?$/;
+const SKU_PRICE_FIELDS = ['basePriceSen', 'price1Sen', 'costPriceSen'] as const;
+
+export const skuCreateBypass = (c: AppContext): boolean => {
+  const caller = c.get('user') as unknown as Partial<AuthUser> | undefined;
+  const granted = caller?.permissions_set ?? caller?.permissions ?? [];
+  return c.req.method.toUpperCase() === 'POST' && SKU_CREATE_PATH.test(c.req.path) && hasPermission(granted, SKU_CREATE_KEY);
+};
+
 export const createMfgProductHandler = async (c: AppContext) => {
-  const gate = await requireRole(c);
-  if (!gate.ok) return gate.res;
+  const isConfigWriter = canWriteScmConfig(c);
+  if (!isConfigWriter && !hasHouzsPerm(c, SKU_CREATE_KEY)) {
+    return c.json({ error: 'forbidden', reason: 'missing_scm_config_write' }, 403);
+  }
   let body: Record<string, unknown>;
   try { body = (await c.req.json()) as Record<string, unknown>; } catch {
     return c.json({ error: 'invalid_json' }, 400);
+  }
+  if (!isConfigWriter && SKU_PRICE_FIELDS.some((field) => body[field] != null)) {
+    return c.json({ error: 'forbidden', reason: 'sku_price_needs_scm_config_write' }, 403);
   }
 
   const code = String(body.code ?? '').trim();

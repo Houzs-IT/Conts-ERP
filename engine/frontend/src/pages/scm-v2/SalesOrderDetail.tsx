@@ -39,6 +39,7 @@ import { useOpenPrintPreviewFromUrl, usePrintPreview } from '../../components/sc
 import { scmListReturnTo } from '../../lib/scmListReturn';
 import { useStaffLookup } from '../../hooks/useStaffLookup';
 import { overlaySoLineCoverage } from '../../vendor/scm/lib/so-coverage-overlay';
+import { useDocumentFlow } from '../../vendor/scm/lib/flow-queries';
 import { DocAttachments } from '../../components/doc-attachments/DocAttachments';
 import { MigratedReadonlyBanner } from '../../vendor/scm/components/MigratedReadonlyBanner';
 import { SoSharedWith } from '../../vendor/scm/components/SoSharedWith';
@@ -46,7 +47,7 @@ import { roomOrdered } from '../../vendor/scm/lib/so-print-rooms';
 import { addLineHref } from '../../vendor/scm/lib/add-line-handoff';
 import { RenovationSoOrderInfo } from './RenovationSoOrderInfo';
 import { SoAreaLines, SoLinesViewToggle, type SoLinesView } from './renovationSoAreaLines';
-import { SoInstalments, instalmentRows, nextInstalmentSen, paymentSlots, useSoInstalments } from './renovationSoInstalments';
+import { SoInstalments, SoInstalmentsEdit, instalmentRows, nextInstalmentSen, paymentSlots, useSoInstalments } from './renovationSoInstalments';
 import { ContractQuickLinks, ContractSections, InstalmentBillDialog } from '../renovation/RenovationSalesOrder';
 import { useBrands, useContract } from '../../lib/renovation/api';
 import { SPEC_LOCKED_NOTE } from '../renovation-beta/renovationBetaLines';
@@ -178,7 +179,7 @@ import { serviceConfirm } from '../../vendor/scm/lib/dialog-service';
 import { useRenovationDraft } from '../../lib/renovation/renovationFormDraft';
 import { useSoVariantCascade, useSoLineDeliveryDateCascade } from './use-so-variant-cascade';
 import {
-  dropStagedAdd, firstBlankStagedAdd, namedStagedAdds,
+  dropStagedAdd, isUntouchedStagedAdd, namedStagedAdds, stagedAddsFromPackage,
   patchStagedAdd, runSoLineWrites, stagedAddDrafts, stagedAddLabel, visibleLineCounts,
   type StagedAddLine,
 } from './so-add-lines';
@@ -186,7 +187,7 @@ import {
   readVersionConflict, SoVersionConflictBanner, type SoVersionConflict,
 } from './so-version-conflict';
 import { RevisionsTab } from './so-revisions-tab';
-import { contractDiscountSen } from '../../mobile/contractLineEdits';
+import { CONTRACT_DISCOUNT_CODE, DISCOUNT_LINE_NOTE, contractDiscountSen } from '../../mobile/contractLineEdits';
 import styles from './SalesOrderDetail.module.css';
 import { CustomerBlock } from '../projects/renovation/CustomerBlock';
 import { soInfoApi, useSoInfoLists, useSoRooms } from '../projects/renovation/customerPropertyApi';
@@ -196,14 +197,26 @@ import {
 } from '../projects/renovation/customerPropertyModel';
 import { soInfoErrorText } from '../projects/renovation/customerPropertyApi';
 import { RenovationSoRooms, roomLayoutKey, roomLayoutOf, type RoomLayout } from './RenovationSoRooms';
+import { SoEditPackages } from './SoEditPackages';
+import { withoutPackageRows } from './renovationQuotationForm';
+import type { PackageAdd } from '../renovation/renovationPackagePick';
 import { renovationLineStyles } from '../../vendor/scm/components/renovationSoLineCompact';
-import { placeRows } from '../renovation/roomSections';
+import { groupRoomRows, moveKeyNear, placeRows } from '../renovation/roomSections';
+import { amendQtyFields, formLineOf, isMeasuredUom, qtySaveFields } from '../../vendor/scm/lib/so-line-measure';
 import { DateField } from "../../vendor/scm/components/DateField";
 import { HoldChip } from "../../vendor/scm/components/HoldChip";
-import { CancelRequestPanel } from "../../vendor/scm/components/CancelRequestPanel"; import { useCancelRequest } from "../../vendor/scm/lib/document-cancel-queries"; import { useCancelRequestAction } from "./use-cancel-request-action";
+import { CancelRequestPanel } from "../../vendor/scm/components/CancelRequestPanel"; import { useSoCancelAction } from "./use-so-cancel-action";
 
 import { ADD_LINE_LABEL } from '../../vendor/scm/lib/add-line-handoff';
 import { useAddLineHandoff } from '../../vendor/scm/lib/useAddLineHandoff';
+
+/** `rows` in the order `keys` names; rows it does not name keep their own order, after the named ones. */
+function sortByKeys<T extends { key: string }>(rows: readonly T[], keys: readonly string[]): T[] {
+  if (keys.length === 0) return [...rows];
+  const at = new Map(keys.map((k, i) => [k, i]));
+  return rows.map((row, i) => ({ row, i })).sort((a, b) => (at.get(a.row.key) ?? keys.length + a.i) - (at.get(b.row.key) ?? keys.length + b.i)).map((x) => x.row);
+}
+
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 const SM_ICON = { size: 14, strokeWidth: 1.75 } as const;
 
@@ -311,6 +324,8 @@ type SoHeader = {
   doc_no: string;
   /* Receipts taken on this order's live invoices, inside paid_sen_total (GET /:docNo). */
   paid_on_invoices_sen?: number | null;
+  /** What AutoCount collected on an order with no renovation contract (0403; chew, 30 Nov 2026). */
+  autocount_received_sen?: number | null;
   /* Optimistic-lock token (migration 0153) — loaded here and echoed back on the
      header PATCH so a concurrent editor's Save can't silently overwrite this one. */
   version: number;
@@ -453,6 +468,11 @@ type SoItem = {
   description: string | null;
   description2: string | null;
   uom: string;
+  /* Mig 0419 — a measured line's size, unit and rate per unit, and the SKU's own unit (vendor/scm/lib/so-line-measure). */
+  measure?: string | number | null;
+  measure_uom?: string | null;
+  measure_rate_sen?: number | null;
+  sku_uom?: string | null;
   qty: number;
   unit_price_sen: number;
   discount_sen: number;
@@ -520,12 +540,15 @@ const draftFromItem = (it: SoItem): SoLineDraft => ({
   itemGroup:      it.item_group ?? 'others',
   description:    it.description ?? '',
   uom:            it.uom ?? 'UNIT',
-  qty:            it.qty ?? 1,
-  unitPriceSen: it.unit_price_sen ?? 0,
+  /* A measured line shows its size as the qty and its rate as the unit price (vendor/scm/lib/so-line-measure). */
+  qty:            formLineOf(it).qty,
+  unitPriceSen: formLineOf(it).unitPriceSen,
   // The persisted price IS this line's price, 0 included; a product re-pick clears it.
   priceAuthored: true,
   discountSen:  it.discount_sen ?? 0,
-  unitCostSen:  it.unit_cost_sen ?? 0,
+  /* A measured row stores the whole piece's cost; sending it back would be read as a per-unit cost. 0 lets the server
+     re-cost per unit. */
+  unitCostSen:  formLineOf(it).measured ? 0 : (it.unit_cost_sen ?? 0),
   // 2026-06-08 (Loo) — canonicalise POS-vocabulary sofa keys (depth →
   // seatHeight, sofaLegHeight → legHeight) so the Edit modal's Seat/Leg
   // dropdowns prefill a POS-created line instead of re-asking. fabricCode
@@ -576,9 +599,7 @@ export const SalesOrderDetail = () => {
   const detail = useMfgSalesOrderDetail(docNo ?? null);
   const updateHeader = useUpdateMfgSalesOrderHeader();
   const updateStatus = useUpdateMfgSalesOrderStatus();
-  const requestCancel = useCancelRequestAction('so');
-  /* G15: while a request is open the panel below carries it; a second one is only refused (409). */
-  const openCancelReq = useCancelRequest('so', docNo ?? null);
+  const { cancelSo, isPending: isCancelPending } = useSoCancelAction();
   const deleteDraft = useDeleteMfgSalesOrder();
   const askConfirm = useConfirm();
   const askPrompt = usePrompt();
@@ -643,7 +664,10 @@ export const SalesOrderDetail = () => {
      the badge + source-PO chips upgrade in place when this arrives. The overlay is shared with the list drill-down. */
   const coverage = useSoLineCoverage(docNo ?? null);
   const lineRows = useMemo(
-    () => overlaySoLineCoverage(items.filter((l) => !l.cancelled), coverage.data?.coverage),
+    /* A measured line reads as its size at its rate, e.g. 20.5 FT at RM 10.00 (vendor/scm/lib/so-line-measure). */
+    () => overlaySoLineCoverage(items.filter((l) => !l.cancelled).map((l) => (formLineOf(l).measured
+      ? { ...l, qty: formLineOf(l).qty, unit_price_sen: formLineOf(l).unitPriceSen, uom: l.measure_uom ?? l.uom }
+      : l)), coverage.data?.coverage),
     [items, coverage.data],
   );
   /* "By item" (the table) or "By area" / "By category" (room headings with subtotals); offered when the order has rooms. */
@@ -740,10 +764,14 @@ export const SalesOrderDetail = () => {
      submitAmendment, which only knew lines, header and payments: a room swap alone was "nothing to save" and was
      dropped without a word (TC-SO-2611-028, 21 Nov 2026). */
   const renoRoomsDirty = useRef(false);
+  /* The lines' order after a drag in this edit (line keys); null = the saved order, so nothing is renumbered unless a
+     line was dragged (owner, 1 Dec 2026: drag lines up and down on Edit SO, as on New SO). */
+  const [renoRowOrder, setRenoRowOrder] = useState<string[] | null>(null);
   const renoDocNo = docNo ?? '';
   useEffect(() => {
     if (!renoLines || !renoDocNo || !isEditing) return;
     renoRoomsDirty.current = false;
+    setRenoRowOrder(null);
     setRenoSavedLayoutKey(null);
     let live = true;
     /* What the view already holds first, so pressing Edit does not flash the lines out of their rooms. */
@@ -772,10 +800,17 @@ export const SalesOrderDetail = () => {
       ...Object.entries(renoAddedIds.current).map(([k, id]) => ({ key: id, room: renoRowRoom[k] ?? '' })),
     ];
     const placed = placeRows(renoRooms, rowsNow);
-    const itemRooms = Object.fromEntries(Object.entries(placed.roomOf).filter(([id]) => /^[0-9a-f-]{36}$/i.test(id)));
+    const isId = (id: string) => /^[0-9a-f-]{36}$/i.test(id);
+    const itemRooms = Object.fromEntries(Object.entries(placed.roomOf).filter(([id]) => isId(id)));
+    /* A drag renumbers the order's lines room by room, in the order shown; a staged line goes by its new id. */
+    const idOf = (key: string) => renoAddedIds.current[key] ?? key;
+    const itemOrder = renoRowOrder
+      ? groupRoomRows(renoRooms, sortByKeys(rowsNow, renoRowOrder.map(idOf))).groups.flatMap((g) => g.rows.map((r) => r.key)).filter(isId)
+      : undefined;
     await authedFetch(`/renovation-so-info/${encodeURIComponent(renoDocNo)}/rooms`, {
-      method: 'PUT', body: JSON.stringify({ roomSections: placed.rooms, itemRooms }),
+      method: 'PUT', body: JSON.stringify({ roomSections: placed.rooms, itemRooms, ...(itemOrder ? { itemOrder } : {}) }),
     });
+    setRenoRowOrder(null);
     renoAddedIds.current = {};
     renoRoomsDirty.current = false;
   };
@@ -802,19 +837,24 @@ export const SalesOrderDetail = () => {
   );
   /* The read page's PDF layout picker and room order, from the same hook (soPrintPreview.tsx): the editor and Submit
      VO print exactly as the read page does (owner, 3 Nov 2026). */
-  const printLayoutState = useSoPrintLayout(docNo, lineRows);
+  const printLayoutState = useSoPrintLayout(docNo, lineRows, linesView === 'category');
   /* `?print=1`-style deep link into the same preview. */
   useOpenPrintPreviewFromUrl(print.openPreview, !!header);
   /* The renovation contract's four instalments (owner, 1 Nov 2026), as the project's payments strip shows them. */
   const instalmentsQ = useSoInstalments(docNo ?? null, printLayoutState.renoMode);
-  const contractQ = useContract(header?.so_kind === 'RENOVATION' ? docNo : undefined);
+  const soKind = header?.so_kind ?? printLayoutState.renoRooms?.soKind;
+  const contractQ = useContract(soKind === 'RENOVATION' ? docNo : undefined);
+  useDocumentFlow('so', docNo ?? null);
   const brandsQ = useBrands();
   const [billingId, setBillingId] = useState<string | null>(null);
+  const [isEditingInstalments, setIsEditingInstalments] = useState(false);
   /* Every salesperson bills their own contracts (chew, 21 Nov 2026): scm.renovation.bill_own, which the bill route holds
      to the orders in their sales scope; this page only opens for an order they may see. */
   const canBill = (can('scm.renovation.bill') || can('scm.renovation.bill_own')) && ['RENO_CONFIRMED', 'RENO_IN_PROGRESS', 'RENO_COMPLETED'].includes(contractQ.data?.status ?? '');
   /* Paid = confirmed by finance; what is recorded but not confirmed yet shows as waiting for finance (chew, 21 Nov 2026). */
-  const instalments = useMemo(() => instalmentRows(instalmentsQ.data), [instalmentsQ.data]);
+  /* What AutoCount collected on an order with no contract fills the cards too, as it counts in Paid below. */
+  const autocountReceivedSen = Math.max(0, Number(header?.autocount_received_sen ?? 0));
+  const instalments = useMemo(() => instalmentRows(instalmentsQ.data, autocountReceivedSen), [instalmentsQ.data, autocountReceivedSen]);
   /* Saved payments finance has not confirmed: they are not paid, so the next row's default leaves them out. */
   const waitingRecordedSen = useMemo(
     () => (printPaymentsQ.data ?? []).filter((p) => p.confirmed === false).reduce((sum, p) => sum + (p.amount_sen || 0), 0),
@@ -894,6 +934,8 @@ export const SalesOrderDetail = () => {
       ? { ...current, drafts: current.drafts.filter((row) => row.idempotencyKey !== draft.idempotencyKey) }
       : current);
   };
+  /* The bin on a carried retry row drops it from this browser's store too, so it does not come back (finance, 14 Dec 2026). */
+  const paymentRetryDiscarded = paymentRetryCommitted;
   const [relMapOpen, setRelMapOpen] = useState(false);
   /* Relationship-map chain + destinations. Called here (not at the render site)
      because the early returns below would otherwise make the hook conditional. */
@@ -1018,14 +1060,35 @@ export const SalesOrderDetail = () => {
   /* Not until the lines are in the draft: for the first moment of Edit the form is still filling, and "Can't save" over
      a blank form read as a broken order (owner, 3 Nov 2026). */
   const { problems: editBackendProblems } = useSoValidate(liveEditDraft, isEditing && !!header && (items.length === 0 || editedDraftGroups.length > 0));
+  const blankStagedAddProblem = useCallback((pendingAction: 'saving' | 'submitting'): SaveProblem | null => {
+    const blankIndex = addingDrafts.findIndex((row) => !row.draft.itemCode.trim());
+    const blankRow = addingDrafts[blankIndex];
+    if (!blankRow) return null;
+    const editedLiveItems = items.filter((it) => !it.cancelled && it.id in editingDrafts);
+    let lineNumber = editedLiveItems.length + blankIndex + 1;
+    let roomName = '';
+    if (renoLines) {
+      const shownOrder = groupRoomRows(renoRooms, [
+        ...editedLiveItems.map((it) => ({ key: it.id, room: renoRowRoom[it.id] ?? '', group: soItemFrozen(it) ? FROZEN_LINE_LABEL : undefined })),
+        ...addingDrafts.map((row) => ({ key: row.key, room: renoRowRoom[row.key] ?? '' })),
+      ]);
+      lineNumber = shownOrder.lineNumberOf.get(blankRow.key) ?? lineNumber;
+      roomName = shownOrder.roomOf[blankRow.key] ?? '';
+    }
+    return {
+      code: 'line_unpicked',
+      message: `Line ${lineNumber}${roomName ? ` (${roomName})` : ''} has no product picked. Pick one from the list, or remove that line before ${pendingAction}.`,
+      field: 'Line items',
+    };
+  }, [addingDrafts, items, editingDrafts, renoLines, renoRooms, renoRowRoom]);
   const editClientExtras = useMemo<SaveProblem[]>(() => {
-    const blankAdd = firstBlankStagedAdd(addingDrafts);
+    const blankAddProblem = blankStagedAddProblem('saving');
     const blankLine = Object.values(editingDrafts).some((d) => !d.itemCode.trim());
     return [
       ...(blankLine ? [{ code: 'line_unpicked', message: 'Every line must have a product selected before saving.', field: 'Line items' }] : []),
-      ...(blankAdd != null ? [{ code: 'line_unpicked', message: `${stagedAddLabel(blankAdd)} has no product picked — pick one, or remove that line before saving.`, field: 'Line items' }] : []),
+      ...(blankAddProblem ? [blankAddProblem] : []),
     ];
-  }, [editingDrafts, addingDrafts]);
+  }, [editingDrafts, blankStagedAddProblem]);
   const editBlockingProblems = useMemo(() => [...editBackendProblems, ...editClientExtras], [editBackendProblems, editClientExtras]);
   const openEditBlockingList = () => {
     void notify({ title: saveProblemsTitle(editBlockingProblems.length), body: <SaveProblemsList problems={editBlockingProblems} />, tone: 'error' });
@@ -1085,7 +1148,7 @@ export const SalesOrderDetail = () => {
 
     /* Backend authors the business-rule blockers; merge the client-only extras
        (blank line, blank staged add, CustomerCard date fault). PATCH below gates. */
-    const blankAddPos = firstBlankStagedAdd(addingDrafts);
+    const blankAddProblem = blankStagedAddProblem('saving');
     const blankLine = Object.values(editingDrafts).find((d) => !d.itemCode.trim());
     const headerErr = handle.validate();
     let serverProblems: SaveProblem[] = [];
@@ -1097,7 +1160,7 @@ export const SalesOrderDetail = () => {
     } catch { /* silent-write-ok: read-only dry-run; the writes below are the gate. */ }
     const problems: SaveProblem[] = [
       ...serverProblems,
-      ...(blankAddPos != null ? [{ code: 'line_unpicked', message: `${stagedAddLabel(blankAddPos)} has no product picked — pick one, or remove that line before saving.`, field: 'Line items' }] : []),
+      ...(blankAddProblem ? [blankAddProblem] : []),
       ...(blankLine ? [{ code: 'line_unpicked', message: 'Every line must have a product selected before saving.', field: 'Line items' }] : []),
       ...(headerErr ? [{ code: 'date_invalid', message: headerErr, field: 'Dates' }] : []),
     ];
@@ -1289,7 +1352,7 @@ export const SalesOrderDetail = () => {
         changeType: qtyOnly ? 'QTY' : 'SPEC',
         newItemCode: draft.itemCode || undefined,
         newVariants: draft.variants ?? undefined,
-        newQty: draft.qty,
+        ...amendQtyFields(draft.qty),
         // Omitted (null on the row) when no price is requested: the apply keeps the stored price.
         ...amendmentPriceFields(draft),
         /* mig 0280 — the line's remark rides the amendment. Sent ONLY when it
@@ -1342,7 +1405,7 @@ export const SalesOrderDetail = () => {
         ...(room ? { oldSnapshot: { room } } : {}),
         newItemCode: draft.itemCode,
         newVariants: draft.variants ?? undefined,
-        newQty: draft.qty,
+        ...amendQtyFields(draft.qty),
         newUnitPriceSen: draft.unitPriceSen,
         /* mig 0280 — an ADDED line carries whatever remark was typed on it. This
            is the case that lost the owner's instruction on 2990-SO-2608-016: the
@@ -1411,9 +1474,9 @@ export const SalesOrderDetail = () => {
     /* Rooms are layout, not money: a contract's room changes save directly, never as a VO (click sweep F9). */
     const contractRoomsMoved = renoLines && renoRoomsDirty.current;
     if (lines.length === 0 && !headerMoved && !handle.hasDirectHeaderChanges() && !contractDatesMoved && !contractRoomsMoved) { finishEditWithoutVo(); return; }
-    type Edit = { soItemId: string; qty?: number; itemCode?: string; unitPriceSen?: number; remove?: boolean; variants?: Record<string, unknown>; remark?: string };
+    type Edit = { soItemId: string; qty?: number; measure?: number | null; itemCode?: string; unitPriceSen?: number; remove?: boolean; variants?: Record<string, unknown>; remark?: string };
     const edits: Edit[] = [];
-    const adds: Array<{ room: string; itemCode: string; qty: number; unitPriceSen: number; variants?: Record<string, unknown>; remark?: string }> = [];
+    const adds: Array<{ room: string; itemCode: string; qty: number; measure?: number; unitPriceSen: number; variants?: Record<string, unknown>; remark?: string }> = [];
     const specs: typeof lines = [];
     let discount: ReturnType<typeof contractDiscountSen<CreateAmendmentLine>>;
     try {
@@ -1423,12 +1486,19 @@ export const SalesOrderDetail = () => {
       return;
     }
     const { discountSen } = discount;
+    const contractWorkSen = items
+      .filter((line) => line.item_code !== CONTRACT_DISCOUNT_CODE && !line.cancelled)
+      .reduce((sumSen, line) => sumSen + line.total_sen + line.discount_sen, 0);
+    if (discountSen !== undefined && discountSen > contractWorkSen) {
+      setSaveError(`The discount cannot be more than the contract's work, ${fmtMoney(contractWorkSen, header.currency)}.`);
+      return;
+    }
     for (const l of discount.lineChanges) {
       const variants = (l.newVariants ?? undefined) as Record<string, unknown> | undefined;
       if (l.changeType === 'ADD') {
         /* A line with no room shows under Common area on the form, so it is saved there (placeRows). */
         const room = placeRows(renoRooms, [{ key: 'add', room: String((l.oldSnapshot as { room?: string } | undefined)?.room ?? '') }]).roomOf.add ?? '';
-        adds.push({ room, itemCode: l.newItemCode ?? '', qty: l.newQty ?? 1,
+        adds.push({ room, itemCode: l.newItemCode ?? '', qty: l.newQty ?? 1, ...(l.newMeasure !== undefined ? { measure: l.newMeasure } : {}),
           unitPriceSen: Math.max(0, Math.round(l.newUnitPriceSen ?? 0)), variants, remark: l.newRemark });
         continue;
       }
@@ -1439,9 +1509,13 @@ export const SalesOrderDetail = () => {
       const code = l.newItemCode ?? it.item_code;
       if (code !== it.item_code) Object.assign(e, { itemCode: code, variants, remark: l.newRemark });
       else if (l.changeType === 'SPEC') specs.push(l);
-      if (l.newQty !== undefined && l.newQty !== it.qty) e.qty = l.newQty;
-      if (l.newUnitPriceSen !== undefined && l.newUnitPriceSen !== it.unit_price_sen) e.unitPriceSen = Math.max(0, Math.round(l.newUnitPriceSen));
-      if (e.itemCode !== undefined || e.qty !== undefined || e.unitPriceSen !== undefined) edits.push(e);
+      /* A measured line (20.5 FT) compares by its size and rate; a whole number on it makes it a count again. */
+      const was = formLineOf(it);
+      if (l.newMeasure !== undefined) { if (!was.measured || l.newMeasure !== was.qty) e.measure = l.newMeasure; }
+      else if (was.measured && l.newQty !== undefined && l.newQty !== was.qty) { e.measure = null; e.qty = l.newQty; }
+      else if (l.newQty !== undefined && l.newQty !== it.qty) e.qty = l.newQty;
+      if (l.newUnitPriceSen !== undefined && l.newUnitPriceSen !== was.unitPriceSen) e.unitPriceSen = Math.max(0, Math.round(l.newUnitPriceSen));
+      if (e.itemCode !== undefined || e.qty !== undefined || e.measure !== undefined || e.unitPriceSen !== undefined) edits.push(e);
     }
     setSavingOrder(true);
     try {
@@ -1470,7 +1544,7 @@ export const SalesOrderDetail = () => {
       notify({
         title: 'Saved',
         body: vo
-          ? `${vo.voNo} raised and applied: ${edits.length + adds.length} line change${edits.length + adds.length === 1 ? '' : 's'}.${vo.flags ? ` ${vo.flags} PO line${vo.flags === 1 ? '' : 's'} flagged for purchasing to change.` : ''}`
+          ? `${vo.voNo} raised and applied: ${edits.length + adds.length} line change${edits.length + adds.length === 1 ? '' : 's'}.${discountSen !== undefined ? ` Discount set to ${fmtMoney(discountSen, header.currency)}.` : ''}${vo.flags ? ` ${vo.flags} PO line${vo.flags === 1 ? '' : 's'} flagged for purchasing to change.` : ''}`
           : lines.length ? `${lines.length} line${lines.length === 1 ? '' : 's'} updated.${poFlags ? ` ${poFlags} PO line${poFlags === 1 ? '' : 's'} flagged for purchasing to tell the supplier.` : ''}` : contractRoomsMoved && !headerMoved && !handle.hasDirectHeaderChanges() ? 'Rooms saved.' : 'Order information saved.',
         tone: 'info',
       });
@@ -1498,7 +1572,7 @@ export const SalesOrderDetail = () => {
        and the header date fault (the shared guard's original-date carve-out
        keeps this from tripping on the SO's own unchanged past processing date —
        the state every amendable SO is in). */
-    const blankAddPos = firstBlankStagedAdd(addingDrafts);
+    const blankAddProblem = blankStagedAddProblem('submitting');
     const headerErr = handle.validate();
     /* An amendment's only backend business rule is the compulsory phone (variants
        and sofa mix ride the line diff): validate with the STORED lines and no
@@ -1509,7 +1583,7 @@ export const SalesOrderDetail = () => {
         method: 'POST',
         body: JSON.stringify({
           isEdit: true, hasVenue: true, hasSalesperson: true, fillAddressLater: false, companyCode: null, salesLocation: '', payments: [], ...handle.fairDayKeys(),
-          processingDate: '', customerDeliveryDate: '', phone: handle.getPhone(), debtorName: header?.debtor_name,
+          processingDate: '', customerDeliveryDate: '', phone: handle.getPhone(), origPhone: header.phone ?? '', debtorName: header.debtor_name,
           items: items.map((it) => ({ itemCode: it.item_code, itemGroup: it.item_group, variants: {}, qty: it.qty })),
           origItemGroups: items.map((it) => it.item_group),
         }),
@@ -1518,7 +1592,7 @@ export const SalesOrderDetail = () => {
     } catch { /* silent-write-ok: read-only dry-run; the amendment write below is the gate. */ }
     const problems: SaveProblem[] = [
       ...serverProblems,
-      ...(blankAddPos != null ? [{ code: 'line_unpicked', message: `${stagedAddLabel(blankAddPos)} has no product picked — pick one, or remove that line before submitting.`, field: 'Line items' }] : []),
+      ...(blankAddProblem ? [blankAddProblem] : []),
       ...(headerErr ? [{ code: 'date_invalid', message: headerErr, field: 'Dates' }] : []),
     ];
     if (problems.length > 0) {
@@ -1846,6 +1920,30 @@ export const SalesOrderDetail = () => {
     }]);
   };
 
+  const [stagedPackageOf, setStagedPackageOf] = useState<Record<string, string>>({});
+  const packageOfStagedRow = Object.fromEntries(addingDrafts.filter((row) => Object.hasOwn(stagedPackageOf, row.key)).map((row) => [row.key, stagedPackageOf[row.key]]));
+  const stagedPackageRemoval = (packageId: string) => {
+    const shownRows = [...items.filter((it) => !it.cancelled && it.id in editingDrafts).map((it) => ({ rid: it.id })), ...addingDrafts.map((row) => ({ rid: row.key }))];
+    const kept = withoutPackageRows({ rooms: renoRooms, lineRoom: renoRowRoom, lines: shownRows }, packageId, (rid) => (Object.hasOwn(packageOfStagedRow, rid) ? packageOfStagedRow[rid] : null));
+    return { rooms: kept.rooms, droppedKeys: new Set(Object.keys(packageOfStagedRow).filter((key) => packageOfStagedRow[key] === packageId)) };
+  };
+  const removeStagedPackage = (packageId: string) => {
+    const removal = stagedPackageRemoval(packageId);
+    renoRoomsDirty.current = true;
+    setRenoRooms(removal.rooms);
+    setAddingDrafts((prev) => prev.filter((row) => !removal.droppedKeys.has(row.key)));
+  };
+  const addStagedPackage = (added: PackageAdd, replacedPackageId: string | null) => {
+    if (!header) return;
+    const removal = replacedPackageId ? stagedPackageRemoval(replacedPackageId) : { rooms: renoRooms, droppedKeys: new Set<string>() };
+    const fromPackage = stagedAddsFromPackage(added.sections, removal.rooms, header.customer_delivery_date ?? null, newIdempotencyKey);
+    renoRoomsDirty.current = true;
+    setRenoRooms(fromPackage.rooms);
+    setRenoRowRoom((roomOfRow) => ({ ...roomOfRow, ...fromPackage.rowRoom }));
+    setStagedPackageOf((packageOfRow) => ({ ...packageOfRow, ...Object.fromEntries(fromPackage.adds.map((row) => [row.key, added.packageId])) }));
+    setAddingDrafts((prev) => [...prev.filter((row) => !removal.droppedKeys.has(row.key) && !isUntouchedStagedAdd(row)), ...fromPackage.adds]);
+  };
+
   const cancelAddLine = useCallback(
     (key: string) => setAddingDrafts((prev) => dropStagedAdd(prev, key)),
     [],
@@ -1884,7 +1982,7 @@ export const SalesOrderDetail = () => {
       itemGroup:      d.itemGroup,
       description:    d.description,
       uom:            d.uom,
-      qty:            d.qty,
+      ...qtySaveFields(d.qty, formLineOf(items.find((x) => x.id === id) ?? {}).measured),
       unitPriceSen: d.unitPriceSen,
       /* A persisted 0 or a typed 0 is claimed; the 0 a product re-pick seeds
          (no sell price) is not, so the server keeps the stored price (BUG-63). */
@@ -1911,7 +2009,7 @@ export const SalesOrderDetail = () => {
       itemGroup:      d.itemGroup,
       description:    d.description,
       uom:            d.uom,
-      qty:            d.qty,
+      ...qtySaveFields(d.qty, false),
       unitPriceSen: d.unitPriceSen,
       /* UNCHANGED behaviour: this staged ADD has claimed every 0 since #2425.
          BUG-HISTORY 2026-08-20 records the open question about an unpriced SKU
@@ -2056,6 +2154,13 @@ export const SalesOrderDetail = () => {
   /* The rows Edit shows: a cancelled line (a VO replaced it) is not on the order. Its draft stays and never moves, so
      the save sees what it always saw. */
   const liveItems = items.filter((it) => !it.cancelled);
+  const renoEditRows = sortByKeys([
+    ...liveItems.filter((it) => it.id in editingDrafts).map((it) => ({
+      key: it.id, room: renoRowRoom[it.id] ?? '', group: soItemFrozen(it) ? FROZEN_LINE_LABEL : undefined,
+      render: (n: number, move?: ReactNode) => renderEditLine(it, n, move),
+    })),
+    ...addingDrafts.map((staged, i) => ({ key: staged.key, room: renoRowRoom[staged.key] ?? '', render: (n: number, move?: ReactNode) => renderStagedLine(staged, i, n, move) })),
+  ], renoRowOrder ?? []);
   const visibleLines = visibleLineCounts({
     isEditing, itemIds: liveItems.map((it) => it.id),
     editingDraftIds: Object.keys(editingDrafts), stagedAdds: addingDrafts.length,
@@ -2108,6 +2213,10 @@ export const SalesOrderDetail = () => {
      payments are view-only until the operator opts in here, and a DRAFT skips
      the toggle because it is never confirmed. Page Edit mode still counts as
      opting in, so the existing flow on an unlocked SO is untouched. */
+  const canEditInstalments = printLayoutState.renoMode && !isCancelled && instalmentsQ.data !== undefined
+    && !instalmentsQ.data.instalments.some((instalment) => instalment.bill || instalment.billedBeforeGoLive)
+    && (instalmentsQ.data.instalments.length === 0 || (instalmentsQ.data.orderPaidSen ?? 0) + (instalmentsQ.data.orderWaitingSen ?? 0) === 0)
+    && (can('scm.renovation.terms') || can('scm.renovation.quote'));
   const canOfferPayEdit  = !migratedLocked && !isDraftSo && !isCancelled && !isEditing;
   const canEditPayments  = !migratedLocked && (isDraftSo || (!isCancelled && (isEditing || payEditing)));
 
@@ -2153,9 +2262,7 @@ export const SalesOrderDetail = () => {
     setPayEditing((v) => !v);
   };
 
-  /* Cancel is a REQUEST now (owner 2026-09-08): a reason, then two approvals,
-     then the cancel itself — run by CancelRequestPanel on the second signature. */
-  const handleCancelSo = () => void requestCancel(header.doc_no, header.doc_no);
+  const handleCancelSo = () => void cancelSo(header.doc_no, header.status);
   const executeCancel = () => updateStatus.mutate({ docNo: header.doc_no, status: 'CANCELLED', expectedStatus: header.status });
   /* Discard draft (owner 2026-07-20) — hard-delete a junk DRAFT (esp. a bad
      scan/OCR draft) instead of burning a doc number on confirm→cancel. Behind the
@@ -2254,6 +2361,7 @@ export const SalesOrderDetail = () => {
               // lingers in `items` until the re-fetch — skip rendering it.
               if (!editDraft) return null;
               const cb = rowCallbacks.get(it.id), frozen = soItemFrozen(it), goodsIn = Number(it.received_qty ?? 0) > 0;
+              const isContractDiscountRow = it.item_code === CONTRACT_DISCOUNT_CODE && it.unit_price_sen < 0;
               return (
                 <div key={it.id} style={frozen ? FROZEN_LINE_STYLE : undefined} data-frozen={frozen || undefined}>
                   {/* Per-line action — Override price ($). Removal is handled
@@ -2280,13 +2388,15 @@ export const SalesOrderDetail = () => {
                     compact={renoLines}
                     actions={renoLines ? <>
                       <button type="button" className={renovationLineStyles.iconBtn} title="Override price" aria-label="Override price"
-                        disabled={overrideLocked || frozen || goodsIn}
-                        onClick={() => !overrideLocked && !frozen && !goodsIn && setOverriding(it)}>
+                        disabled={overrideLocked || frozen || goodsIn || isContractDiscountRow}
+                        onClick={() => !overrideLocked && !frozen && !goodsIn && !isContractDiscountRow && setOverriding(it)}>
                         <DollarSign {...SM_ICON} />
                       </button>
                       {!frozen && move}
                     </> : undefined}
                     index={idx}
+                    /* A SKU sold by length or area takes a size like 20.5 (owner, 2 Dec 2026). */
+                    decimalQty={isMeasuredUom(editDraft.uom) || isMeasuredUom(it.sku_uom)}
                     draft={editDraft}
                     specLockedNote={goodsIn ? SPEC_LOCKED_NOTE : undefined}
                     onChange={cb?.onChange ?? ((patch) => patchEditingDraft(it.id, patch))}
@@ -2298,6 +2408,7 @@ export const SalesOrderDetail = () => {
                     docNo={header.doc_no}
                     itemId={it.id}
                     isEditing={!linesLocked && !frozen}
+                    editNote={isContractDiscountRow ? DISCOUNT_LINE_NOTE : undefined}
                     remarkOpen={!linesLocked && header.so_kind === 'RENOVATION'}
                     /* Variants are mandatory only once a Processing Date is set
                        (matches this page's Save gate + the backend), so the ` *`
@@ -2325,7 +2436,9 @@ export const SalesOrderDetail = () => {
                       {move}
                     </> : undefined}
                     index={displayIndex ?? visibleLines.persisted + i}
+                    decimalQty={isMeasuredUom(staged.draft.uom)}
                     draft={staged.draft}
+                    editNote={staged.draft.itemCode === CONTRACT_DISCOUNT_CODE ? DISCOUNT_LINE_NOTE : undefined}
                     onChange={cb?.onChange ?? ((patch) => patchAddingDraft(staged.key, patch))}
                     onRemove={cb?.onRemove ?? (() => cancelAddLine(staged.key))}
                     canRemove={true}
@@ -2338,8 +2451,10 @@ export const SalesOrderDetail = () => {
   /* What the sections show. `items` above is the raw list the edit logic works on; `lineRows` is the live lines with
      their stock coverage laid over them, for the read-only table, the totals and the PDF. */
   const statusShown = displayStatusFor(header);
-  const subtotalSen = lineRows.reduce((s, l) => s + l.total_sen + l.discount_sen, 0);
-  const discountSen = header.discount_sen ?? lineRows.reduce((s, l) => s + l.discount_sen, 0);
+  const isContractDiscountLine = (line: (typeof lineRows)[number]) => line.item_code === CONTRACT_DISCOUNT_CODE;
+  const documentDiscountSen = -lineRows.filter(isContractDiscountLine).reduce((sumSen, line) => sumSen + line.total_sen, 0);
+  const subtotalSen = lineRows.filter((line) => !isContractDiscountLine(line)).reduce((sumSen, line) => sumSen + line.total_sen + line.discount_sen, 0);
+  const discountSen = (header.discount_sen ?? lineRows.reduce((sumSen, line) => sumSen + line.discount_sen, 0)) + documentDiscountSen;
   const totalSen = header.local_total_sen;
   const focCount = lineRows.filter((l) => l.unit_price_sen === 0 && l.total_sen === 0).length;
   const { renoMode, printRooms, categoryView } = printLayoutState;
@@ -2411,10 +2526,10 @@ export const SalesOrderDetail = () => {
                 )}
                 {/* Cancel is a WRITE, refused on a migrated order, so it is disabled-with-a-reason rather than hidden:
                     a salesperson looking for it must find out WHY it cannot be used. */}
-                {!isCancelled && !openCancelReq.data?.open && (
+                {!isCancelled && (
                   <Button variant="danger" icon={<XCircle size={14} />} onClick={handleCancelSo}
-                    disabled={migratedLocked || updateStatus.isPending} title={migratedLocked ? lockedEditHint : undefined}>
-                    Request cancellation
+                    disabled={migratedLocked || updateStatus.isPending || isCancelPending} title={migratedLocked ? lockedEditHint : undefined}>
+                    Cancel order
                   </Button>
                 )}
                 {/* Same gate as Edit: adding a line IS an edit. */}
@@ -2748,6 +2863,8 @@ export const SalesOrderDetail = () => {
               <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
                 {renoLines ? (
                   /* Renovation mode: the lines grouped into rooms (RenovationSoRooms). */
+                  <>
+                  <SoEditPackages packageOfStagedRow={packageOfStagedRow} defaultArea={renoRooms[renoRooms.length - 1] ?? ''} isDisabled={linesLocked} onAdd={addStagedPackage} onRemove={removeStagedPackage} />
                   <RenovationSoRooms
                     rooms={renoRooms}
                     onRoomsChange={(next, rename) => {
@@ -2755,20 +2872,20 @@ export const SalesOrderDetail = () => {
                       setRenoRooms(next);
                       if (rename) setRenoRowRoom((m) => Object.fromEntries(Object.entries(m).map(([k, r]) => [k, r === rename.from ? rename.to : r])));
                     }}
-                    rows={[
-                      ...liveItems.filter((it) => it.id in editingDrafts).map((it) => ({
-                        key: it.id, room: renoRowRoom[it.id] ?? '', group: soItemFrozen(it) ? FROZEN_LINE_LABEL : undefined,
-                        render: (n: number, move?: ReactNode) => renderEditLine(it, n, move),
-                      })),
-                      ...addingDrafts.map((staged, i) => ({ key: staged.key, room: renoRowRoom[staged.key] ?? '', render: (n: number, move?: ReactNode) => renderStagedLine(staged, i, n, move) })),
-                    ]}
+                    rows={renoEditRows}
                     onRowRoom={(key, room) => { renoRoomsDirty.current = true; setRenoRowRoom((m) => ({ ...m, [key]: room })); }}
+                    onRowMove={(movedKey, targetKey, room, place) => {
+                      renoRoomsDirty.current = true;
+                      setRenoRowOrder(moveKeyNear(renoEditRows.map((r) => r.key), (k) => k, movedKey, targetKey, place));
+                      setRenoRowRoom((m) => ({ ...m, [movedKey]: room }));
+                    }}
                     onAddLine={(room) => startAddLine(room)}
                     layout={renoLayout}
                     savedLayoutKey={renoSavedLayoutKey}
                     disabled={linesLocked}
                     compact
                   />
+                  </>
                 ) : (
                   <>
                     {liveItems.map((it, idx) => renderEditLine(it, idx))}
@@ -2848,19 +2965,27 @@ export const SalesOrderDetail = () => {
               defaultCollectedBy={selfStaffMatch?.id ?? ''}
               initialDrafts={paymentRetryDrafts}
               onDraftCommitted={paymentRetryCommitted}
+              onDraftDiscarded={paymentRetryDiscarded}
               onUnsavedChange={setUnsavedPayments}
               onRegisterCommitAll={(fn) => { commitPaymentsRef.current = fn; }}
               receiptFor={{ source: 'SOPAY' }}
               paidOnInvoicesSen={header.paid_on_invoices_sen ?? 0}
-              paidBeforeGoLiveSen={Math.max(0, (instalmentsQ.data?.paidBeforeGoLiveSen ?? 0) - (instalmentsQ.data?.orderPaidBeforeGoLiveSen ?? 0))}
+              paidBeforeGoLiveSen={Math.max(0, (instalmentsQ.data?.paidBeforeGoLiveSen ?? 0) - (instalmentsQ.data?.orderPaidBeforeGoLiveSen ?? 0)) + Math.max(0, Number(header.autocount_received_sen ?? 0))}
               nextAmountSen={instalments.length > 0
                 ? (paid) => nextInstalmentSen(instalments, Math.max(paid - waitingRecordedSen, instalmentsQ.data?.receivedSen ?? 0))
                 : undefined}
-              aboveRows={<SoInstalments
-                rows={instalments.length > 0 ? instalments : instalmentsQ.data ? paymentSlots(printPaymentsQ.data ?? []) : []}
-                money={(sen) => fmtMoney(sen, header.currency)}
-                onBill={canBill ? setBillingId : undefined}
-                onPrintInvoice={instalments.length > 0 ? (id) => { void printInstalmentInvoice(id); } : undefined} />}
+              aboveRows={<>
+                {canEditInstalments && (isEditingInstalments
+                  ? <SoInstalmentsEdit docNo={header.doc_no} view={instalmentsQ.data} totalSen={instalmentsQ.data.revisedContractSen}
+                      canCustomise={can('scm.renovation.terms')} onClose={() => setIsEditingInstalments(false)}
+                      onError={(message) => { void notify({ title: 'Payment percentages did not save', body: message, tone: 'error' }); }} />
+                  : <div className="mb-2 flex justify-end"><Button variant="secondary" className="min-h-11 md:h-7 md:min-h-0" onClick={() => setIsEditingInstalments(true)}>Change payment term</Button></div>)}
+                {!isEditingInstalments && <SoInstalments
+                  rows={instalments.length > 0 ? instalments : instalmentsQ.data ? paymentSlots(printPaymentsQ.data ?? []) : []}
+                  money={(sen) => fmtMoney(sen, header.currency)}
+                  onBill={canBill ? setBillingId : undefined}
+                  onPrintInvoice={instalments.length > 0 ? (id) => { void printInstalmentInvoice(id); } : undefined} />}
+              </>}
               headerAction={canOfferPayEdit ? (
                 <Button variant="secondary" onClick={() => { void togglePayEditing(); }} icon={<Wallet size={14} />}>
                   {payEditing ? 'Done' : 'Collect payment'}
@@ -3689,6 +3814,8 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
 
   /* Read-only outside edit mode or on a locked SO; the identity fields also freeze once a live DO / SI exists (the date pair + note do not). */
   const scheduleDisabled = !isEditing || locked, inputsDisabled = scheduleDisabled || identityLocked;
+  /* Name, phone, email, address lines and emergency contact stay editable after a DO / SI (owner, 2 Dec 2026). */
+  const contactDisabled = scheduleDisabled;
 
   /* PR #168 — Commander 2026-05-27 screenshot diff vs. Create SO: Detail
      was using one big "Customer · Addresses" card with 4 hairline-divided
@@ -3729,7 +3856,7 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
                 ref={custInputRef}
                 className={styles.fieldInput}
                 value={form.customerName}
-                disabled={inputsDisabled}
+                disabled={contactDisabled}
                 onChange={(e) => { set('customerName', e.target.value); setShowSuggest(true); }}
                 onFocus={() => setShowSuggest(true)}
                 onBlur={() => setTimeout(() => setShowSuggest(false), 150)}
@@ -3762,14 +3889,14 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
               <PhoneInput
                 className={styles.fieldInput}
                 value={form.phone}
-                disabled={inputsDisabled}
+                disabled={contactDisabled}
                 onChange={(v) => set('phone', v)}
               />
             </label>
             <label className={styles.field}>
               <span className={styles.fieldLabel}>Email *</span>
               <input type="email" className={styles.fieldInput} value={form.email}
-                disabled={inputsDisabled}
+                disabled={contactDisabled}
                 onChange={(e) => set('email', e.target.value)} />
             </label>
             {!reno && (
@@ -3817,7 +3944,7 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
                   options={[
                     ...sortByText(staffList).map((s) => ({
                       value: s.id,
-                      label: `${s.name} (${s.staffCode})`,
+                      label: s.name,
                     })),
                     /* Persisted salesperson may not be in the active list
                        (deactivated since the SO was created) — carry a row for
@@ -3950,7 +4077,7 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
               <span className={styles.fieldLabel}>Contact Name</span>
               <input className={styles.fieldInput} value={form.emergencyContactName}
                 placeholder="e.g. Lim Mei Hua"
-                disabled={inputsDisabled}
+                disabled={contactDisabled}
                 onChange={(e) => set('emergencyContactName', e.target.value)} />
             </label>
             <label className={styles.field}>
@@ -3963,7 +4090,7 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
                   them on first paint. */}
               <span className={styles.selectWrap}>
                 <select className={styles.fieldSelect} value={form.emergencyContactRelationship}
-                  disabled={inputsDisabled}
+                  disabled={contactDisabled}
                   onChange={(e) => set('emergencyContactRelationship', e.target.value)}>
                   <option value="">—</option>
                   {relationshipOpts.map((r) => (
@@ -3984,7 +4111,7 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
               <PhoneInput
                 className={styles.fieldInput}
                 value={form.emergencyContactPhone}
-                disabled={inputsDisabled}
+                disabled={contactDisabled}
                 onChange={(v) => set('emergencyContactPhone', v)}
               />
             </label>
@@ -4019,7 +4146,7 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
               <input className={styles.fieldInput} value={form.address1}
                 placeholder="Unit, street, area"
                 autoComplete="houzs-no-autofill"
-                disabled={inputsDisabled} {...addressLineProps((v) => set('address1', v), { value: form.address2, set: (v) => set('address2', v) })}
+                disabled={contactDisabled} {...addressLineProps((v) => set('address1', v), { value: form.address2, set: (v) => set('address2', v) })}
                 onChange={(e) => set('address1', e.target.value)} />
             </label>
             <label className={`${styles.field}`} style={{ gridColumn: reno ? '1 / -1' : 'span 4' }}>
@@ -4027,7 +4154,7 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
               <input className={styles.fieldInput} value={form.address2}
                 placeholder="Apt, floor, building (optional)"
                 autoComplete="houzs-no-autofill"
-                disabled={inputsDisabled} {...addressLineProps((v) => set('address2', v), null)}
+                disabled={contactDisabled} {...addressLineProps((v) => set('address2', v), null)}
                 onChange={(e) => set('address2', e.target.value)} />
             </label>
             {/* Owner spec 2026-07-23 — StatePicker (MY-default, click Others for CN/SG, Search). Same shared component as Warehouse / Supplier / Venue / MobileNewSO / SalesOrderNew. No `(legacy)` sneak-through, no free-text fallback. */}
@@ -4114,7 +4241,9 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
   /* The same locks the Houzs cards apply: a live DO / SI freezes the customer and address, a
      process lock the State / City / Postcode, a locked order everything but the salesperson. */
   const renoLocked = new Set<keyof CustomerPropertyValue>([
-    ...(locked || identityLocked ? ['customerName', 'customerPhone', 'customerEmail', 'address1', 'address2', 'state', 'city', 'postcode'] as const : []),
+    /* A DO / SI freezes only state, city and postcode; the contact stays editable (owner, 2 Dec 2026). */
+    ...(locked ? ['customerName', 'customerPhone', 'customerEmail', 'address1', 'address2'] as const : []),
+    ...(locked || identityLocked ? ['state', 'city', 'postcode'] as const : []),
     ...(stateLocked ? ['state', 'city', 'postcode'] as const : []),
     ...(locked ? ['building', 'unitNo', 'propertyType', 'layoutLabel', 'builtUpSqft'] as const : []),
   ]);

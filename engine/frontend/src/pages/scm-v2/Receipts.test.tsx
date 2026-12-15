@@ -66,6 +66,13 @@ const DETAIL_D1 = {
   receipts: [],
 };
 vi.mock('../../auth/AuthContext', () => ({ useAuth: () => ({ can: () => true }) }));
+/* The official receipt print (chew, 4 Dec 2026): the detail read and the PDF are faked; what the page hands over is checked. */
+const { printFn, fetchFn } = vi.hoisted(() => ({ printFn: vi.fn(async () => {}), fetchFn: vi.fn() }));
+vi.mock('../../vendor/scm/lib/general-receipt-pdf', () => ({ generateGeneralReceiptPdf: printFn }));
+vi.mock('../../vendor/scm/lib/authed-fetch', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  authedFetch: fetchFn,
+}));
 const confirmFn = vi.fn(async (_a: unknown) => true);
 vi.mock('../../vendor/scm/components/ConfirmDialog', () => ({ useConfirm: () => confirmFn }));
 vi.mock('../../vendor/scm/components/NotifyDialog', () => ({ useNotify: () => vi.fn() }));
@@ -224,5 +231,38 @@ describe('edit a posted receipt and re-post (owner 2026-09-07: 收钱的日期�
     }));
     /* The form closes and the next New starts clean. */
     await waitFor(() => expect(screen.queryByText(/saving re-posts it/)).toBeNull());
+  });
+});
+
+describe('the official receipt of a general receipt (chew, 4 Dec 2026)', () => {
+  test('only a posted general receipt offers the print; it hands over the payer, the account name and the lines', async () => {
+    printFn.mockClear();
+    fetchFn.mockReset();
+    fetchFn.mockImplementation(async (path: string) => {
+      if (path === '/accounting/units') return { units: [{ id: 'u1', building: 'SKYLINE EMBASSY', unitNumber: 'B-43A-08' }] };
+      if (path === '/accounting/projects') return { projects: [{ id: 7, code: 'RN-2610-012', name: 'SO - SKYLINE RENO', funding: 'customer' }] };
+      return { ...DETAIL_G1, lines: [{ ...DETAIL_G1.lines[0], unit_id: 'u1' }, { id: 'l2', line_no: 2, description: null, credit_account_code: '700-0000', amount_sen: 0, project_id: 7 }] };
+    });
+    draw();
+    expect(screen.queryByLabelText('Print official receipt HC-ODR-2609-001')).toBeNull();
+    expect(screen.queryByLabelText('Print official receipt HC-SO-2609-004')).toBeNull();
+    fireEvent.click(screen.getByLabelText('Print official receipt HC-OR-2609-001'));
+    await waitFor(() => expect(printFn).toHaveBeenCalledTimes(1));
+    expect(fetchFn).toHaveBeenCalledWith('/receipts/g1');
+    expect(printFn.mock.calls[0]).toEqual([{
+      receipt_number: 'HC-OR-2609-001', receipt_date: '2026-09-03', payer_name: 'ALLIANZ INSURANCE', status: 'POSTED',
+      money_account: 'MAYBANK',
+      /* A line's unit; another line with no unit names its project (without "SO - "). */
+      unit: 'SKYLINE EMBASSY B-43A-08, SKYLINE RENO',
+      lines: [{ description: '车险赔偿', amount_sen: 88800 }, { description: 'Other Income', amount_sen: 0 }],
+      total_sen: 88800,
+    }, { action: 'print' }]);
+  });
+
+  test('Unit: each line once; nothing when no line names a unit or project', async () => {
+    const { receiptUnitOf } = await import('./Receipts');
+    const units = [{ id: 'u1', building: 'SKYLINE EMBASSY', unitNumber: 'B-43A-08' }];
+    expect(receiptUnitOf([{ unit_id: 'u1' }, { unit_id: 'u1' }], units, [])).toBe('SKYLINE EMBASSY B-43A-08');
+    expect(receiptUnitOf([{ unit_id: null, project_id: null }], units, [])).toBeNull();
   });
 });

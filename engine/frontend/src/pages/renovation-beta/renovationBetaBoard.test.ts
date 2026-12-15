@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { BetaBoard, BetaBoardProject } from "./renovationBetaBoardApi";
 import {
-  add, amendDue, bookIssue, buildModel, conditionText, deadlineGroups, designSteps, diff, ds, filterCounts, homeCounts, inFilter, homeList, homeRow, initials, items,
+  add, amendDue, amendmentNeedsApproval, bookIssue, pausedDaysLeft, buildModel, conditionText, deadlineGroups, designSteps, diff, ds, filterCounts, homeCounts, inFilter, homeList, homeRow, initials, items,
   listFor, monthCells, whoName, nextFor, progressByPerson, progressList, rangeFor, reportsOf, shiftMonth, stage, status, stepDone, type BoardModel, type DesignProject,
 } from "./renovationBetaBoard";
 
@@ -212,6 +212,31 @@ describe("deadline groups", () => {
     expect(g.todo.map((x) => `${x.p.id}:${x.k}`)).toEqual(["5:sb"]);
     expect(items(m, 3).map((x) => x.p.id)).toEqual([1]);
   });
+  it("shows 3D or 2D rows alone under the drawings filter, without bookings, handover or to-dos", () => {
+    const g3 = deadlineGroups(m, "All", "3");
+    expect(g3.week.map((x) => `${x.p.id}:${x.type === "appt" ? x.ak : x.k}`)).toEqual(["4:3"]);
+    expect(g3.later).toHaveLength(0);
+    expect(g3.waiting.map((x) => `${x.p.id}:${x.k}`)).toEqual(["6:3"]);
+    expect(g3.ready).toHaveLength(0);
+    expect(g3.todo).toHaveLength(0);
+    const g2 = deadlineGroups(m, "All", "2");
+    expect(g2.week.map((x) => `${x.p.id}:${x.type === "appt" ? x.ak : x.k}`)).toEqual(["1:2"]);
+    expect(g2.waiting).toHaveLength(0);
+    expect(g2.ready.map((x) => `${x.p.id}:${x.k}`)).toEqual(["10:2"]);
+  });
+  it("drops the design rows of a project past Design on the Projects list, as its Step says", () => {
+    const steps = new Map([[4, "closed"], [6, "renovation"], [10, "handover"], [5, "ordering"], [1, "design"]]);
+    const moved = buildModel(board([baron, trinity, lakeville, fresh, aster, legacy, riana]), steps);
+    const g = deadlineGroups(moved, "All");
+    expect(g.week.map((x) => `${x.p.id}:${x.type === "appt" ? x.ak : x.k}`)).toEqual(["1:2", "5:cm", "11:sb"]);
+    expect(g.waiting).toHaveLength(0);
+    expect(g.ready).toHaveLength(0);
+    expect(g.todo.map((x) => `${x.p.id}:${x.k}`)).toEqual(["13:as"]);
+    // The Projects list's Due reads the same: no design due or waiting left on a moved-on project.
+    expect(nextFor(moved, moved.byId.get(4)!)).toBeNull();
+    expect(nextFor(moved, moved.byId.get(6)!)).toBeNull();
+    expect(nextFor(moved, moved.byId.get(1)!)).toMatchObject({ t: "2D due" });
+  });
   it("asks for PO and bookings once 2D is approved", () => {
     const g = deadlineGroups(buildModel(board([{ ...trinity, poDoneOn: null, appointments: [] }])), "All");
     expect(g.todo.map((x) => x.k)).toEqual(["cm", "po"]);
@@ -397,3 +422,45 @@ describe("a booking for several people (owner, 22 Nov 2026)", () => {
     expect(old.events[0].people).toEqual([YT]);
   });
 });
+
+describe("design rules from the 2D/3D spec", () => {
+  const v1 = file("3d", 1, "2026-10-10");
+  const base = project({ id: 77, building: "Sateria", unitNo: "E-33A-05", customerName: "Ms Azlin", start3dOn: "2026-10-05", files: [v1] });
+  const firstOf = (model: BoardModel): DesignProject => {
+    const first = model.projects.at(0);
+    if (!first) throw new Error("the board has no project");
+    return first;
+  };
+  const note = (n: number, notedOn: string) => ({ id: 900 + n, kind: "3d" as const, notedOn, closedOn: null, days: null });
+
+  it("normal staff need approval while an amendment is open or the stage has 3", () => {
+    const open = buildModel(board([{ ...base, notes: [note(1, "2026-10-12")] }]));
+    expect(amendmentNeedsApproval(open, firstOf(open), "3")).toBe(true);
+    const answered = (n: number) => ({ ...note(n, "2026-10-12"), closedOn: "2026-10-13" });
+    const three = buildModel(board([{ ...base, notes: [answered(1), answered(2), answered(3)] }]));
+    expect(amendmentNeedsApproval(three, firstOf(three), "3")).toBe(true);
+    const fresh = buildModel(board([base]));
+    expect(amendmentNeedsApproval(fresh, firstOf(fresh), "3")).toBe(false);
+  });
+
+  it("a higher role never needs approval", () => {
+    const model = buildModel({ ...board([{ ...base, notes: [note(1, "2026-10-12")] }]), canOverrideDesign: true });
+    expect(amendmentNeedsApproval(model, firstOf(model), "3")).toBe(false);
+  });
+
+  it("the clock keeps the days left from the day the version went in", () => {
+    const model = buildModel(board([base]));
+    const progress = stage(model, firstOf(model), "3");
+    expect(progress.st).toBe("wait");
+    if (progress.st === "wait") expect(pausedDaysLeft(progress.r)).toBe(5);
+  });
+
+  it("a skipped stage is done and a received second payment ticks its step", () => {
+    const model = buildModel(board([{ ...base, files: [], skipped: { "3d": "2026-10-20" }, secondPaymentReceived: true }]));
+    const project = firstOf(model);
+    expect(stage(model, project, "3").st).toBe("ok");
+    expect(stepDone(model, project, "w3d")).toBe(true);
+    expect(stepDone(model, project, "payment_2")).toBe(true);
+  });
+});
+

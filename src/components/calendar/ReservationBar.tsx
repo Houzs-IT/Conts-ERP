@@ -1,8 +1,8 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import ChannelMark from '../ChannelMark';
 import { CHANNEL } from '../../lib/vocabulary';
-import { dateRange, nights as nightsLabel, rm } from '../../lib/format';
-import type { CalendarBlock as Block } from './types';
+import { buildingName, dateRange, dateShort, nights as nightsLabel, rm } from '../../lib/format';
+import { movedLine, type CalendarBlock as Block } from './types';
 import { stayPhase } from '../../lib/bookingStatus';
 import './stay.css';
 
@@ -164,7 +164,13 @@ export function BarHoverCard({ b, phase, unit, x, y }: { b: Block; phase: StayPh
       </div>
       <div className="text-meta text-muted-ink">{hold ? holdName(b) : ch.label} · {PHASE_LABEL[phase]}</div>
       <div className="[font-variant-numeric:tabular-nums]">{dateRange(b.checkIn, b.checkOut)} · {nightsLabel(n)}</div>
-      {!hold && b.grossBookingValue > 0 && <div className="[font-variant-numeric:tabular-nums]">Host payout {rm(payoutOf(b))}</div>}
+      {!hold && b.grossBookingValue > 0 && <div className="[font-variant-numeric:tabular-nums]">Host payout {rm(payoutOf(b))}{b.moved ? ' for these nights' : ''}</div>}
+      {b.moved && (
+        <div className="text-meta text-warning [font-variant-numeric:tabular-nums]">
+          {movedLine(b.moved, `${buildingName(b.moved.building)} ${b.moved.unit}`, dateShort)}.
+          {' '}Whole reservation {dateRange(b.moved.stay.checkIn, b.moved.stay.checkOut)}, {rm(Math.max(0, b.moved.stay.grossBookingValue - b.moved.stay.channelFee))}.
+        </div>
+      )}
       {b.reason && <div className="text-meta text-muted-ink">{b.reason}</div>}
       {b.sample && <div className="text-meta font-semibold text-info">{b.sample === 'demo' ? 'Sample data, Demo mode only' : 'Changed in Demo mode only'}</div>}
       <div className="text-meta text-muted-ink">{unit}{b.ref ? ` · ${b.ref}` : ''}</div>

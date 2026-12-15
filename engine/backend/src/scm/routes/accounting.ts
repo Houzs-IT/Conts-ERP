@@ -21,6 +21,7 @@
 import { Hono, type Context } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
+import { escapeForOr } from '../lib/postgrest-search';
 import { postSiRevenue } from '../lib/post-si-revenue';
 import { MIGRATED_NO_GL_MESSAGE } from '../lib/migrated-chain';
 
@@ -35,6 +36,9 @@ import { renoProjectsHandler } from '../../acc/reno-projects';
 import { listUnitsHandler } from '../../conts/units-route';
 import { rentalUnitCostsHandler } from '../../acc/rental-unit-costs';
 import { noUnitCostsHandler, subDepartmentSpendHandler } from '../../acc/sub-department-spend';
+import { cleaningPnlHandler } from '../../acc/cleaning-pnl';
+import { setFinanceChargesHandler } from '../../conts/finance-payments';
+import { chooseJobHandler, maintenanceSpendHandler } from '../../conts/maintenance-spend';
 import {
   changeExpectedCostHandler, expectedCostLogHandler, getAlertSettingsHandler, keepCostAlertHandler, listCostAlertsHandler,
   pendingCostAlertsHandler, putAlertSettingsHandler,
@@ -55,28 +59,29 @@ import { resolveJournalRefs } from '../../acc/journal-refs';
 import { ledgerReport } from './accounting-ledger';
 import {
   settlementSetup, settlementSetupSave, settlementUpload, settlementBatches,
-  settlementBatchDetail, settlementConfirmRow, settlementConfirmMatched, settlementRowUnconfirm,
-  settlementIgnoreRow, settlementWatchlist, settlementExport, settlementInTransit, settlementFindPayments,
+  settlementBatchDetail, settlementConfirmRow, settlementConfirmGroup, settlementConfirmMatched, settlementRowUnconfirm,
+  settlementIgnoreRow, settlementReleaseRow, settlementWatchlist, settlementExport, settlementInTransit, settlementFindPayments,
   settlementBatchReceived, settlementReceiptUndo,
-  settlementMaintenance, settlementMaintenanceMerchant, settlementMaintenanceBank,
+  settlementMaintenance, settlementMaintenanceMerchant, settlementMaintenanceBank, settlementRematch,
 } from './accounting-settlement';
 import {
   bankSetup, bankUpload, bankStatements, bankStatementDetail,
   bankRulesList, bankRuleCreate, bankRuleUpdate,
   bankLineReceipt, bankLineMatch, bankLineIgnore, bankLineUndo, bankLinesMatchGroup, bankStatementPeriod, bankStatementAutoMatch,
+  bankStatementRepeats,
 } from './accounting-bank';
 import { bankMonths, bankMonthDetail, bankMonthClosing } from './accounting-bank-months';
 import { bankLocks, bankMonthLock, bankMonthUnlock } from './accounting-bank-locks';
 import { paymentCorrections } from './accounting-payment-corrections';
 import { bankConfigList, bankConfigSave } from './accounting-bank-config';
-import { payoutUpload, payoutList, payoutCharge, payoutChargeUndo } from './accounting-payouts';
+import { payoutUpload, payoutList, payoutCharge, payoutChargeUndo, chargeAccountsHandler } from './accounting-payouts';
 import {
   chartUnionHandler, chartTickHandler, chartImportHandler, chartImportMatchHandler,
   chartRenameHandler, chartUpdateHandler, chartDeleteHandler, chartCreateHandler,
 } from './accounting-chart';
 import { itemGroupsList, itemGroupCreate, itemGroupBind, itemGroupPatch, subCategoryBind } from './accounting-item-groups';
 import { piPeriodicBackfill } from './accounting-pi-backfill';
-import { renoOpeningApply, renoOpeningPreview } from './accounting-reno-opening';
+import { renoAutocountContract, renoAutocountReceived, renoOpeningApply, renoOpeningPreview } from './accounting-reno-opening';
 import { stockCloseStatus, stockCloseRun } from './accounting-stock-close';
 import { pnlReport, balanceSheetReport, loadAccounts, loadSums } from './accounting-reports';
 import { importOpeningJournal, importOpeningPayables, importOpeningReceivables, openingCheck, reverseOpeningJournal, cutoverDocuments } from '../../acc/opening';
@@ -92,6 +97,7 @@ import { createSubDepartmentHandler, listStaffDepartmentsHandler, listSubDepartm
 import { approveLimitRequestHandler, createLimitRequestHandler, getLimitSettingsHandler, listEverydayExpenseHandler, listLimitRequestsHandler, listProjectsHandler, projectLimitHandler, rejectLimitRequestHandler, setEverydayExpenseHandler, setLimitSettingsHandler } from '../../conts/project-limit-routes';
 import { projectOfPurchaseInvoice } from '../../conts/project-limit';
 import * as pettyCash from '../../conts/petty-cash-routes';
+import { listStaffEmailsHandler, putStaffEmailHandler } from '../../conts/staff-emails';
 import { financeTodoCountHandler, financeTodoHandler, todoSettingsGetHandler, todoSettingsPutHandler } from '../../conts/finance-todo-routes';
 import * as paymentRequests from '../../conts/payment-request-routes';
 import * as combinedVoucher from '../../conts/combined-voucher';
@@ -164,6 +170,10 @@ accounting.post('/settlement/receipts/:id/undo', settlementReceiptUndo);
 accounting.post('/settlement/rows/:id/confirm', settlementConfirmRow);
 accounting.post('/settlement/rows/:id/unconfirm', settlementRowUnconfirm);
 accounting.post('/settlement/rows/:id/ignore', settlementIgnoreRow);
+/* From Houzs's bank reconciliation (14 Dec 2026): confirm a group of rows together, release one, match again. */
+accounting.post('/settlement/rows/confirm-together', settlementConfirmGroup);
+accounting.post('/settlement/rows/:id/release', settlementReleaseRow);
+accounting.post('/settlement/rematch', settlementRematch);
 /* "Find the sale" — the card payments the window could not offer (docs/bugs/0792). */
 accounting.get('/settlement/rows/:id/find', settlementFindPayments);
 accounting.get('/settlement/watchlist', settlementWatchlist);
@@ -172,6 +182,7 @@ accounting.get('/settlement/in-transit', settlementInTransit);
    reports one bank credit pays (owner: 几份 excel 对一份 pdf). */
 accounting.post('/settlement/payouts', payoutUpload);
 accounting.get('/settlement/payouts', payoutList);
+accounting.get('/settlement/charge-accounts', chargeAccountsHandler);
 /* A bank charge deducted from one day of an advice, booked to the account
    Finance picks (docs/bugs/0787); and its undo. */
 accounting.post('/settlement/payouts/:id/days/:settledOn/charge', payoutCharge);
@@ -259,6 +270,14 @@ accounting.get('/rental-unit-costs', rentalUnitCostsHandler);
 /* Spending by sub-department, and a team's costs with no unit (SOP 1.1) — acc/sub-department-spend.ts. */
 accounting.get('/reports/sub-departments', subDepartmentSpendHandler);
 accounting.get('/no-unit-costs', noUnitCostsHandler);
+/* Cleaning P&L: the month's cleans less the Cleaning team's costs (chew 2 Dec 2026) — acc/cleaning-pnl.ts. */
+accounting.get('/reports/cleaning-pnl', cleaningPnlHandler);
+/* Maintenance spend: the month's receipt lines for maintenance jobs or on Maintenance (chew 4 Dec 2026) — conts/maintenance-spend.ts. */
+accounting.get('/reports/maintenance-spend', maintenanceSpendHandler);
+/* ...and a no-job line put on one of its unit's jobs there ("就放在到时让他们选job", chew 4 Dec 2026). */
+accounting.post('/reports/maintenance-spend/lines/:lineId/job', chooseJobHandler);
+/* ...and Charge owner on what finance paid itself on 650-0120 ("每笔让财务自己选", chew 4 Dec 2026) — conts/finance-payments.ts. */
+accounting.put('/reports/maintenance-spend/finance-lines/:lineId/charges', setFinanceChargesHandler);
 accounting.get('/everyday-expense', listEverydayExpenseHandler);
 accounting.put('/everyday-expense', setEverydayExpenseHandler);
 accounting.get('/project-limit-settings', getLimitSettingsHandler);
@@ -288,8 +307,10 @@ accounting.post('/petty-cash/floats/:id/top-up', pettyCash.topUpHandler);
 accounting.post('/petty-cash/floats/:id/returned', pettyCash.returnedHandler);
 accounting.get('/petty-cash/receipts', pettyCash.financeReceiptsHandler);
 accounting.post('/petty-cash/receipts/check', pettyCash.checkReceiptsHandler);
+accounting.post('/petty-cash/receipts/:id/accounts', pettyCash.changeReceiptAccountsHandler);
 accounting.post('/petty-cash/receipts/:id/reject', pettyCash.rejectReceiptHandler);
 accounting.post('/petty-cash/receipts/:id/repaid', pettyCash.repaidReceiptHandler);
+accounting.put('/petty-cash/receipts/:id/purchase-order', pettyCash.linkReceiptPoHandler);
 accounting.post('/petty-cash/receipts/:id/write-off', pettyCash.writeOffReceiptHandler);
 accounting.post('/petty-cash/receipts/:id/voucher', pettyCash.receiptVoucherHandler);
 accounting.put('/petty-cash/receipts/:id/recoveries', pettyCash.setReceiptRecoveryHandler);
@@ -298,6 +319,8 @@ accounting.put('/petty-cash/overrides', pettyCash.putOverridesHandler);
 accounting.get('/staff-banks', pettyCash.listStaffBanksHandler);
 accounting.get('/staff-bank/:userId', pettyCash.getStaffBankHandler);
 accounting.put('/staff-bank/:userId', pettyCash.putStaffBankHandler);
+accounting.get('/staff-emails', listStaffEmailsHandler);
+accounting.put('/staff-email/:userId', putStaffEmailHandler);
 accounting.get('/petty-cash/receipts/:id/files/:fileId', pettyCash.financeReceiptFileHandler);
 /* Conts: payment requests from staff (conts/payment-request-routes.ts; SOP 3.2, 3.5). */
 accounting.get('/payment-requests', paymentRequests.listRequestsHandler);
@@ -342,6 +365,7 @@ accounting.get('/bank/statements/:id', bankStatementDetail);
 accounting.post('/bank/statements/:id/period', bankStatementPeriod);
 /* The obvious matches, run over a statement uploaded before the rule (docs/bugs/0814). */
 accounting.post('/bank/statements/:id/auto-match', bankStatementAutoMatch);
+accounting.post('/bank/statements/:id/repeats', bankStatementRepeats);
 /* The same reconciliation asked of a MONTH rather than a file — registered
    BEFORE nothing and after the file doors deliberately: `/bank/months` cannot
    collide with `/bank/statements/:id`, and keeping the two families apart is
@@ -719,6 +743,10 @@ accounting.post('/opening/deposits/reverse', openingDepositsReverseHandler);
 /* Renovation contracts signed before the ledger start, seeded at go-live (accounting-reno-opening.ts; posts nothing). */
 accounting.post('/renovation-opening/preview', renoOpeningPreview);
 accounting.post('/renovation-opening/apply', renoOpeningApply);
+/* What AutoCount collected on a contract before go-live, from its AR collection list (chew, 25 Nov 2026). */
+accounting.post('/renovation-opening/autocount-received', renoAutocountReceived);
+/* A contract AutoCount booked, entered again after go-live: handed back to AutoCount's figures (acc/reno-autocount-contract). */
+accounting.post('/renovation-opening/autocount-contract', renoAutocountContract);
 
 /* ════════════════════════════════════════════════════════════════════════
    Journal Entries
@@ -731,9 +759,15 @@ export const journalEntriesList = async (c: any): Promise<Response> => {
   const from = c.req.query('from');
   const to = c.req.query('to');
   const posted = c.req.query('posted');
+  const pageRaw = c.req.query('page');
+  const paginate = pageRaw !== undefined && pageRaw !== '';
+  const pageIndex = Math.max(0, Math.trunc(Number(pageRaw)) || 0);
+  const pageSizeRaw = Number(c.req.query('pageSize'));
+  const pageSize = Number.isFinite(pageSizeRaw) && pageSizeRaw > 0 ? Math.min(100, Math.trunc(pageSizeRaw)) : 50;
+  const searchTerm = escapeForOr(String(c.req.query('q') ?? ''));
 
   let q = sb.from('journal_entries')
-    .select('id, je_no, entry_date, source_type, source_doc_no, narration, total_debit_sen, total_credit_sen, posted, posted_at, reversed, created_at')
+    .select('id, je_no, entry_date, source_type, source_doc_no, narration, total_debit_sen, total_credit_sen, posted, posted_at, reversed, created_at', paginate ? { count: 'exact' } : undefined)
     .order('entry_date', { ascending: false })
     .order('je_no', { ascending: false });
 
@@ -743,9 +777,12 @@ export const journalEntriesList = async (c: any): Promise<Response> => {
   if (to)          q = q.lte('entry_date', to);
   if (posted === 'true')  q = q.eq('posted', true);
   if (posted === 'false') q = q.eq('posted', false);
+  if (paginate && searchTerm) {
+    q = q.or(['je_no', 'source_type', 'source_doc_no', 'narration'].map((column) => `${column}.ilike.%${searchTerm}%`).join(','));
+  }
   q = scopeToCompany(q, c); // multi-company: isolate JEs to the active company
 
-  const { data, error } = await q.limit(500);
+  const { data, error, count } = await (paginate ? q.range(pageIndex * pageSize, pageIndex * pageSize + pageSize - 1) : q.limit(500));
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
 
   /* THE FIVE JOURNALS (GL redesign item 7) — each entry labelled the
@@ -792,7 +829,8 @@ export const journalEntriesList = async (c: any): Promise<Response> => {
   }));
   const journal = String(c.req.query('journal') ?? '').trim().toUpperCase();
   const page = journal ? classed.filter((r) => r.journal_class === journal) : classed;
-  if (!withLines || companyId == null) return c.json({ journalEntries: page });
+  const pagedMeta = paginate ? { total: count ?? rows.length, page: pageIndex, pageSize } : {};
+  if (!withLines || companyId == null) return c.json({ journalEntries: page, ...pagedMeta });
 
   const refs = await resolveJournalRefs(sb, companyId, page.map((r) => {
     const ls = (linesByJe.get(r.id) ?? []).sort((a, b) => a.line_no - b.line_no);
@@ -804,6 +842,7 @@ export const journalEntriesList = async (c: any): Promise<Response> => {
       const ref = refs.refs.get(String(r.je_no));
       return { ...r, lines: (linesByJe.get(r.id) ?? []).sort((a, b) => a.line_no - b.line_no), doc: ref?.doc ?? r.source_doc_no ?? null, doc2: ref?.doc2 ?? null, who: ref?.who ?? null, reference: ref?.reference ?? null };
     }),
+    ...pagedMeta,
   });
 };
 accounting.get('/journal-entries', journalEntriesList);
@@ -1290,14 +1329,17 @@ export async function reversePiAccounting(
 export async function resyncPiAccounting(
   sb: any,
   invoiceNumber: string,
+  /** `force`: re-post though the total is the same — a line's account changed (chew, 2 Dec 2026). The contra is then
+      dated as the entry it voids, so the invoice's month cancels within itself. */
+  opts: { force?: boolean } = {},
 ): Promise<{ ok: boolean; status: string; reason?: string }> {
   const { data: jeRows, error: jeRowsErr } = await sb
     .from('journal_entries')
-    .select('id, total_debit_sen, reversed')
+    .select('id, total_debit_sen, reversed, entry_date')
     .eq('source_type', 'PI')
     .eq('source_doc_no', invoiceNumber);
   if (jeRowsErr) return { ok: false, status: 'resync_read_failed', reason: `jeRows: ${jeRowsErr.message}` };
-  const active = ((jeRows ?? []) as Array<{ id: string; total_debit_sen: number; reversed: boolean | null }>)
+  const active = ((jeRows ?? []) as Array<{ id: string; total_debit_sen: number; reversed: boolean | null; entry_date?: string | null }>)
     .find((r) => !r.reversed);
   // Not posted to the GL yet → nothing to keep in sync (PI posts only on demand).
   if (!active) return { ok: true, status: 'not_posted' };
@@ -1320,10 +1362,10 @@ export async function resyncPiAccounting(
   // of the (foreign) PI total so a foreign PI doesn't churn a void+repost every
   // edit. MYR ⇒ rate 1, so newTotal === total_sen (unchanged behaviour).
   const newTotal = toMyrSen(Number(piRow?.total_sen ?? 0), safeRate(piRow?.exchange_rate));
-  if (Number(active.total_debit_sen) === newTotal) return { ok: true, status: 'unchanged' };
+  if (!opts.force && Number(active.total_debit_sen) === newTotal) return { ok: true, status: 'unchanged' };
 
-  // Total changed → void the stale JE, then re-post at the new amount.
-  const rev = await reversePiAccounting(sb, invoiceNumber);
+  // Total (or a line's account) changed → void the stale JE, then re-post.
+  const rev = await reversePiAccounting(sb, invoiceNumber, opts.force && active.entry_date ? { entryDate: String(active.entry_date).slice(0, 10) } : undefined);
   if (!rev.ok) return { ok: false, status: rev.status, reason: rev.reason };
   if (newTotal <= 0) return { ok: true, status: 'reversed_to_zero' };
   const post = await postPiAccounting(sb, invoiceNumber);

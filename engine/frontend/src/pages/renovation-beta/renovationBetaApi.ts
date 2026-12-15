@@ -13,6 +13,7 @@ export type ReminderKind = (typeof REMINDER_KINDS)[number];
 export interface BetaReview {
   fileId: number;
   sentOn: string | null;
+  resentOn?: string | null;
   dueOn: string | null;
   approvedOn: string | null;
   approvedByName: string | null;
@@ -81,9 +82,34 @@ export const betaApi = {
     api.post<{ ok: true }>(`${B}/defects/${defectId}/fixed`, afterPhotoKey ? { afterPhotoKey, media } : {}),
   defectRedo: (defectId: number, note: string | null): Ok => api.post<{ ok: true }>(`${B}/defects/${defectId}/redo`, note ? { note } : {}),
   defectClose: (defectId: number): Ok => api.post<{ ok: true }>(`${B}/defects/${defectId}/close`, {}),
-  designSent: (fileId: number, b: { sentOn: string; dueOn: string }): Ok => api.post<{ ok: true }>(`${B}/design-files/${fileId}/sent`, b),
+  designSent: (fileId: number, b: { sentOn: string }): Ok => api.post<{ ok: true }>(`${B}/design-files/${fileId}/sent`, b),
   designApproval: (fileId: number, b: { approvedOn: string; approvedByName: string; note?: string }): Ok =>
     api.post<{ ok: true }>(`${B}/design-files/${fileId}/approval`, b),
   removeApproval: (fileId: number): Ok => api.del<{ ok: true }>(`${B}/design-files/${fileId}/approval`),
   remind: (projectId: number, b: { kind: ReminderKind; text: string }): Ok => api.post<{ ok: true }>(`${B}/projects/${projectId}/reminders`, b),
+};
+
+export type RemarkSource = "remark" | "sent" | "approved" | "amendment" | "request" | "skip" | "days";
+export interface DesignRemarkFile { id: number; name: string; sizeBytes: number }
+export interface DesignRemark { id: number; source: RemarkSource; body: string; byName: string | null; createdAt: string; files: DesignRemarkFile[] }
+export interface AmendmentRequest { id: number; kind: "3d" | "2d"; notedOn: string; note: string; requestedBy: string | null; createdByName: string | null; createdAt: string }
+
+export const designApi = {
+  remarks: (projectId: number, kind: "3d" | "2d"): Promise<{ remarks: DesignRemark[] }> =>
+    api.get<{ remarks: DesignRemark[] }>(`${B}/projects/${projectId}/design-remarks?kind=${kind}`),
+  addRemark: (projectId: number, kind: "3d" | "2d", text: string, files: readonly File[]): Promise<{ id: number }> => {
+    const form = new FormData();
+    form.set("kind", kind);
+    form.set("text", text);
+    for (const file of files) form.append("file", file);
+    return api.postForm<{ id: number }>(`${B}/projects/${projectId}/design-remarks`, form);
+  },
+  downloadRemarkFile: (f: DesignRemarkFile): Promise<void> => api.downloadFile(`${B}/design-remark-files/${f.id}`, f.name),
+  requests: (projectId: number): Promise<{ requests: AmendmentRequest[] }> =>
+    api.get<{ requests: AmendmentRequest[] }>(`${B}/projects/${projectId}/amendment-requests`),
+  approveRequest: (requestId: number): Promise<{ ok: true; noteId: number }> =>
+    api.post<{ ok: true; noteId: number }>(`${B}/amendment-requests/${requestId}/approve`, {}),
+  rejectRequest: (requestId: number, reason: string): Ok => api.post<{ ok: true }>(`${B}/amendment-requests/${requestId}/reject`, { reason }),
+  skip: (projectId: number, kind: "3d" | "2d", reason: string): Promise<{ ok: true; skippedOn: string }> =>
+    api.post<{ ok: true; skippedOn: string }>(`${B}/projects/${projectId}/design/${kind}/skip`, { reason }),
 };

@@ -50,6 +50,8 @@ export interface DocLine {
   voId?: string | null;
   omittedByVoId?: string | null;
   soItemCancelled?: boolean;
+  /** The SO line's listing order (Edit SO / Edit VO drag). */
+  soLineNo?: number;
 }
 
 export interface DocSection {
@@ -203,11 +205,12 @@ export interface VoView {
 export interface LineSpec { variants: Record<string, unknown>; remark: string | null; optionsText: string | null; group: string }
 
 // `variants` is the whole option set after the change, not a patch.
+/* `measure` (owner, 2 Dec 2026): a size like 20.5 FT on a SKU sold by length or area; null makes a measured line a count. */
 export interface VoLineEdit {
-  soItemId: string; qty?: number; itemCode?: string; unitPriceSen?: number; remove?: boolean; label?: string;
+  soItemId: string; qty?: number; measure?: number | null; itemCode?: string; unitPriceSen?: number; remove?: boolean; label?: string;
   variants?: Record<string, unknown>; remark?: string;
 }
-export interface VoLineAdd { room: string; itemCode: string; qty: number; unitPriceSen: number; label?: string; fromPackageId?: string | null; remark?: string }
+export interface VoLineAdd { room: string; itemCode: string; qty: number; measure?: number | null; uom?: string | null; unitPriceSen: number; label?: string; fromPackageId?: string | null; remark?: string }
 export interface VoEdits { lines: VoLineEdit[]; adds: VoLineAdd[] }
 
 export interface PoFlag {
@@ -392,6 +395,17 @@ export function sectionsForSave(sections: DocSection[]): unknown[] {
 
 export function instalmentsForSave(rows: Instalment[]): unknown[] {
   return rows.map((r) => ({ seq: r.seq, label: r.label, pctBp: r.pctBp, description: r.description, stageCode: r.stageCode, trigger: r.trigger }));
+}
+
+export function instalmentsFromTermLines(lines: TermTemplate['lines']): Instalment[] {
+  return lines.map((line) => ({
+    seq: line.seq, label: line.label, pctBp: line.pctBp, description: line.description, stageCode: line.stageCode,
+    trigger: (line.trigger as Instalment['trigger'] | null) ?? 'stage_start',
+  }));
+}
+
+export function saveSoInstalments(docNo: string, rows: Instalment[]): Promise<{ soDocNo: string; instalments: Instalment[] }> {
+  return renoSend(`/sales-orders/${encodeURIComponent(docNo)}/instalments`, 'PUT', { instalments: instalmentsForSave(rows) });
 }
 
 /** The status moves the contract page offers. Cancel contract from Confirmed or In progress (chew, 30 Oct 2026); the

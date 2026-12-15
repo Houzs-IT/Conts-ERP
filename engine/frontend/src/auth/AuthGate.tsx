@@ -8,7 +8,7 @@ import {
   shortCompanyName,
 } from "../lib/branding";
 import { useIsMobile } from "../mobile/useIsMobile";
-import { CONTS_EMBEDDED, PHONE_DESIGNED } from "../conts/embed";
+import { CONTS_EMBEDDED, PHONE_DESIGNED, tellSignedOut } from "../conts/embed";
 
 // Code-split the mobile app: desktop users never download it, and it stays out
 // of the initial JS bundle (keeps the bundle-budget CI gate green).
@@ -105,6 +105,11 @@ export function AuthGate({ children }: { children: ReactNode }) {
   // navigation above it to clear a crash with — so for that slot the win is the
   // banner surviving and the panel's own Reload being the honest exit.
   const slotKey = (screen: string) => `authgate:${screen}:${hash}`;
+
+  const isSignedOut = !loading && !user;
+  useEffect(() => {
+    if (isSignedOut) tellSignedOut();
+  }, [isSignedOut]);
 
   // Initial loading state — neutral splash
   if (loading) {

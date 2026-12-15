@@ -8,16 +8,19 @@
 //                                  'request' (a Direct pay bill) adds { dueDate, summary, documentKind, supplier }
 //   POST /receipts                 hand in a receipt (paid from my department's float, or by finance)
 //   GET  /receipts?month=          my receipts
+//   POST /receipts/:id/withdraw    delete my receipt while finance has not checked it
 //   GET  /receipts/:id/files/:fileId   a receipt's file: mine, or on the float I keep
 //   GET  /float?month=             the float I keep, with its receipts
 //   POST /float/top-up-request     ask finance to top my float up
 //   GET  /jobs                     maintenance jobs I may put a receipt on
 //   GET  /units                    units to name on a receipt
 //   GET  /accounts, /projects       what a cost is, and the project it is on
-//   GET  /suppliers?q=, /purchase-orders?q=   who finance pays (office staff)
+//   GET  /suppliers?q=, /purchase-orders?q=&supplierId=   who finance pays (office staff)
 //   POST /utility-bills/*          scanned utility bills from Property OS (utility-bill-routes.ts; office staff)
+//   /cleaning-invoices/*           outside cleaning jobs billed and paid, from Property OS (cleaning-billing.ts; office staff)
 //   GET  /finance-waiting          how many payment requests and claims wait for finance to pay (office staff; Property
 //                                  OS shows it on the Payment requests menu entry only to those who open the Ledger)
+import { cleaningBillingRoutes } from './cleaning-billing';
 import { paginateAll } from '../scm/lib/paginate-all';
 import { Hono } from 'hono';
 import { requireActiveCompanyId } from '../scm/lib/companyScope';
@@ -29,13 +32,15 @@ import { BILL_MODEL, extractOneBill, matchSupplier } from '../acc/bill-extract';
 import { requestAiTag } from '../services/aiUsage';
 import { lineDepartment, resolveFloatId } from './petty-cash';
 import { CLAIM_WAITING_STATUSES, stillWaiting } from './finance-waiting';
-import { RECEIPT_COLS, allRows, filesOf, floatBalances, linesOf, monthRange, receiptView, staffNames, type FloatRow, type ReceiptRow } from './petty-cash-store';
+import { RECEIPT_COLS, allRows, filesOf, floatBalances, linesOf, monthRange, poNumbersOf, receiptView, staffNames, type FloatRow, type ReceiptRow } from './petty-cash-store';
 import type { Staff } from './staff-identity';
 import { bankDetailsOf } from './petty-cash-routes';
+import { askTopUp, openTopUpRequests } from './petty-cash-topup';
 import { buildLines, defaultLineSubs, withTargetLabels } from './claims-lines';
 import { readRecoveries, recoveriesOf, saveRecoveries } from './owner-recovery';
 import { RENO_KIND_OF, loadSubDepartments, projectRenoKind, projectSide, subForStaffDepartment } from './sub-departments';
 import { myRequestRoutes } from './payment-request-routes';
+import { renoReviewRoutes } from './reno-review-routes';
 import { utilityBillRoutes } from './utility-bill-routes';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- Hono context and PostgREST client, untyped as in the routes they sit beside */
@@ -145,18 +150,40 @@ export const handInHandler = async (c: Ctx): Promise<Response> => {
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const askedId = typeof b.id === 'string' && UUID.test(b.id) ? b.id.toLowerCase() : null;
   if (askedId) {
-    const { data: seen } = await sb.from('staff_receipts').select('id, receipt_no, float_id, submitter_user_id').eq('id', askedId).maybeSingle();
+    const { data: seen } = await sb.from('staff_receipts').select('id, receipt_no, float_id, submitter_user_id, status').eq('id', askedId).maybeSingle();
     if (seen) {
       if (seen.submitter_user_id !== staff.userId) return c.json({ error: 'conflict', message: 'That receipt id is taken.' }, 409);
       return c.json({ id: seen.id, receiptNo: seen.receipt_no, route: seen.float_id ? 'float' : 'finance' }, 200);
     }
   }
+  /* The supplier and the PO the claim paid for, as on a Direct pay request (chew, 2 Dec 2026: Claim to me chooses a PO
+     the same way): the PO names its supplier, the supplier's name is the shop when none is typed, and the PO's project
+     fills the lines that name none. The money still goes back to the person. A field worker sees neither list. */
+  let supplierId = b.supplierId ? String(b.supplierId) : null;
+  const purchaseOrderId = b.purchaseOrderId ? String(b.purchaseOrderId) : null;
+  if (staff.field && (supplierId || purchaseOrderId)) return c.json({ error: 'validation', message: 'A supplier or a purchase order is named by the office.' }, 422);
+  let poProject: number | null = null;
+  if (purchaseOrderId) {
+    const { data: po } = await sb.from('purchase_orders').select('id, supplier_id, project_id').eq('company_id', co.companyId).eq('id', purchaseOrderId).maybeSingle();
+    if (!po) return c.json({ error: 'validation', message: 'That purchase order was not found.' }, 422);
+    supplierId = String(po.supplier_id);
+    poProject = po.project_id == null ? null : Number(po.project_id);
+  }
+  let supplierName: string | null = null;
+  if (supplierId) {
+    const { data: s } = await sb.from('suppliers').select('id, name').eq('company_id', co.companyId).eq('id', supplierId).maybeSingle();
+    if (!s) return c.json({ error: 'validation', message: 'That supplier was not found.' }, 422);
+    supplierName = String(s.name);
+  }
+  const rawLines = Array.isArray(b.lines) && poProject != null
+    ? (b.lines as Array<Record<string, unknown>>).map(l => (l.projectId == null || l.projectId === '' ? { ...l, projectId: poProject } : l))
+    : b.lines;
   const decoded = decodeFiles(b.files, 'a photo of the receipt');
   if (!decoded.ok) return c.json({ error: decoded.error, message: decoded.message }, decoded.status);
-  const built = await buildLines(sb, staff, b.lines, amountSen, co.companyId);
+  const built = await buildLines(sb, staff, rawLines, amountSen, co.companyId);
   if (!built.ok) return c.json({ error: 'validation', message: built.message }, 422);
   /* What a unit's owner pays back (chew, 23 Nov 2026: claims as payment requests): charged once finance checks it (0363). */
-  const recover = readRecoveries(b.lines, built.lines);
+  const recover = readRecoveries(rawLines, built.lines);
   if (!recover.ok) return c.json({ error: 'validation', message: recover.message }, 422);
 
   /* A proper receipt for one finance rejected replaces it and keeps its float. The old one is claimed first, so two
@@ -194,9 +221,10 @@ export const handInHandler = async (c: Ctx): Promise<Response> => {
     () => mintMonthlyDocNo(sb, 'staff_receipts', 'receipt_no', `CLM-${docMonthTag(spendDate)}`),
     no => sb.from('staff_receipts').insert({
       id, company_id: co.companyId, receipt_no: no, submitter_user_id: staff.userId, float_id: floatId, spend_date: spendDate,
-      amount_sen: amountSen, vendor_name: b.vendorName ? String(b.vendorName).slice(0, 200) : null, note: b.note ? String(b.note).slice(0, 500) : null,
+      amount_sen: amountSen, vendor_name: (b.vendorName ? String(b.vendorName) : supplierName)?.slice(0, 200) ?? null, note: b.note ? String(b.note).slice(0, 500) : null,
       status: 'HANDED_IN', replaces_id: replaces?.id ?? null, source,
       ...(bank ? { payee_bank_name: bank.bankName, payee_account_no: bank.accountNo, payee_account_name: bank.accountName } : {}),
+      ...(supplierId ? { supplier_id: supplierId } : {}), ...(purchaseOrderId ? { purchase_order_id: purchaseOrderId } : {}),
     }).select('id, receipt_no').single(),
   );
   if (error || !row) return fail(error?.message ?? 'insert returned nothing');
@@ -222,9 +250,26 @@ export const myReceiptsHandler = async (c: Ctx): Promise<Response> => {
   });
   const rows = all.sort((a, b) => String(b.spend_date).localeCompare(String(a.spend_date)) || b.receipt_no.localeCompare(a.receipt_no));
   const ids = rows.map(r => r.id);
-  const [lines, files, names, recovers] = await Promise.all([linesOf(sb, ids), filesOf(sb, ids), staffNames(sb), recoveriesOf(sb, ids, 'receipt')]);
-  const views = rows.map(r => ({ ...receiptView(r, lines.get(r.id) ?? [], files.get(r.id) ?? [], names), recoveries: recovers.get(r.id) ?? [] }));
+  const [lines, files, names, recovers, pos] = await Promise.all([linesOf(sb, ids), filesOf(sb, ids), staffNames(sb), recoveriesOf(sb, ids, 'receipt'), poNumbersOf(sb, rows.map(r => r.purchase_order_id))]);
+  const views = rows.map(r => ({ ...receiptView(r, lines.get(r.id) ?? [], files.get(r.id) ?? [], names, pos), recoveries: recovers.get(r.id) ?? [] }));
   return c.json({ receipts: await withTargetLabels(sb, co.companyId, views) });
+};
+
+export const withdrawReceiptHandler = async (context: Ctx): Promise<Response> => {
+  const activeCompany = requireActiveCompanyId(context);
+  if (!activeCompany.ok) return context.json(activeCompany.refusal, 409);
+  const supabase = context.get('supabase');
+  const { data: receipt } = await supabase.from('staff_receipts').select('id, status, replaces_id').eq('company_id', activeCompany.companyId).eq('id', context.req.param('id')).eq('submitter_user_id', staffOf(context).userId).maybeSingle();
+  if (!receipt) return context.json({ error: 'not_found' }, 404);
+  const refused = () => context.json({ error: 'cannot_withdraw', message: 'Finance has started on this receipt, so it can no longer be deleted.' }, 409);
+  if (receipt.status !== 'HANDED_IN') return refused();
+  const { data: files } = await supabase.from('staff_receipt_files').select('r2_key').eq('receipt_id', receipt.id);
+  const { data: removed, error } = await supabase.from('staff_receipts').delete().eq('id', receipt.id).eq('status', 'HANDED_IN').select('id').maybeSingle();
+  if (error || !removed) return refused();
+  if (receipt.replaces_id) await supabase.from('staff_receipts').update({ status: 'REJECTED' }).eq('id', receipt.replaces_id).eq('status', 'REPLACED');
+  const bucket = context.env?.SLIPS;
+  if (bucket) await removeFiles(bucket, ((files ?? []) as Array<{ r2_key: string }>).map(file => file.r2_key));
+  return context.json({ ok: true });
 };
 
 export const receiptFileHandler = async (c: Ctx): Promise<Response> => {
@@ -259,10 +304,11 @@ export const myFloatHandler = async (c: Ctx): Promise<Response> => {
   });
   const rows = all.sort((a, b) => String(b.spend_date).localeCompare(String(a.spend_date)) || b.receipt_no.localeCompare(a.receipt_no));
   const ids = rows.map(r => r.id);
-  const [bal, lines, files, names] = await Promise.all([floatBalances(sb, [f]), linesOf(sb, ids), filesOf(sb, ids), staffNames(sb)]);
+  const [bal, lines, files, names, asked, pos] = await Promise.all([floatBalances(sb, [f]), linesOf(sb, ids), filesOf(sb, ids), staffNames(sb), openTopUpRequests(sb, co.companyId, [f.id]),
+    poNumbersOf(sb, rows.map(r => r.purchase_order_id))]);
   return c.json({
-    float: { id: f.id, floatSen: Number(f.float_sen), topUpRequested: f.topup_requested_at != null, ...bal.get(f.id) },
-    receipts: rows.map(r => receiptView(r, lines.get(r.id) ?? [], files.get(r.id) ?? [], names)),
+    float: { id: f.id, floatSen: Number(f.float_sen), topUpRequested: asked.has(f.id), topUpRequestNo: asked.get(f.id)?.requestNo ?? null, ...bal.get(f.id) },
+    receipts: rows.map(r => receiptView(r, lines.get(r.id) ?? [], files.get(r.id) ?? [], names, pos)),
   });
 };
 
@@ -270,11 +316,13 @@ export const topUpRequestHandler = async (c: Ctx): Promise<Response> => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
   const sb = c.get('supabase');
-  const f = await keptFloat(sb, co.companyId, staffOf(c));
+  const staff = staffOf(c);
+  const f = await keptFloat(sb, co.companyId, staff);
   if (!f) return c.json({ error: 'not_found', message: 'You do not keep a petty cash float.' }, 404);
-  const { error } = await sb.from('petty_cash_floats').update({ topup_requested_at: new Date().toISOString() }).eq('id', f.id);
-  if (error) return c.json({ error: 'update_failed', reason: error.message }, 500);
-  return c.json({ ok: true });
+  /* A payment request to finance, made out to the keeper (petty-cash-topup.ts; chew, 26 Nov 2026). */
+  const r = await askTopUp(sb, co.companyId, staff.userId, f);
+  if (!r.ok) return c.json({ error: r.error, message: r.message }, r.status);
+  return c.json({ ok: true, requestId: r.id, requestNo: r.requestNo, amountSen: r.amountSen }, r.created ? 201 : 200);
 };
 
 export const myJobsHandler = async (c: Ctx): Promise<Response> => {
@@ -365,6 +413,10 @@ export const purchaseOrdersHandler = async (c: Ctx): Promise<Response> => {
   const q = String(c.req.query('q') ?? '').trim().replace(/[%,()]/g, '');
   let query = c.get('supabase').from('purchase_orders').select('id, po_number, supplier_id, status, total_sen, project_id').eq('company_id', co.companyId).neq('status', 'CANCELLED');
   if (q) query = query.ilike('po_number', `%${q}%`);
+  /* A supplier picked first lists its own POs (chew, 25 Nov 2026). */
+  const supplierId = String(c.req.query('supplierId') ?? '').trim();
+  if (supplierId) query = query.eq('supplier_id', supplierId);
+  if (!q && !supplierId) return c.json({ purchaseOrders: [] });
   const { data, error } = await query.order('po_number', { ascending: false }).limit(50);
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   return c.json({ purchaseOrders: ((data ?? []) as Array<{ id: string; po_number: string; supplier_id: string; status: string; total_sen: number; project_id: number | null }>)
@@ -384,7 +436,7 @@ export const financeWaitingHandler = async (c: Ctx): Promise<Response> => {
   const sb = c.get('supabase');
   try {
     const [rows, cl] = await Promise.all([
-      allRows<{ id: string; ap_invoice_id: string | null }>((f, t) => sb.from('payment_requests').select('id, ap_invoice_id').eq('company_id', co.companyId).eq('status', 'SUBMITTED').order('id').range(f, t)),
+      allRows<{ id: string; ap_invoice_id: string | null; parent_request_id: string | null }>((f, t) => sb.from('payment_requests').select('id, ap_invoice_id, parent_request_id').eq('company_id', co.companyId).eq('status', 'SUBMITTED').order('id').range(f, t)),
       sb.from('staff_receipts').select('id', { count: 'exact', head: true }).eq('company_id', co.companyId).is('float_id', null).is('payback_pv_id', null).in('status', [...CLAIM_WAITING_STATUSES]),
     ]);
     if (cl.error) throw new Error(cl.error.message);
@@ -404,6 +456,7 @@ export function myClaimsRouter(source: 'session' | 'forward') {
   r.post('/extract', extractHandler);
   r.post('/receipts', handInHandler);
   r.get('/receipts', myReceiptsHandler);
+  r.post('/receipts/:id/withdraw', withdrawReceiptHandler);
   r.get('/receipts/:id/files/:fileId', receiptFileHandler);
   r.get('/float', myFloatHandler);
   r.post('/float/top-up-request', topUpRequestHandler);
@@ -417,5 +470,7 @@ export function myClaimsRouter(source: 'session' | 'forward') {
   r.get('/purchase-orders', purchaseOrdersHandler);
   myRequestRoutes(r);
   utilityBillRoutes(r);
+  if (source === 'forward') renoReviewRoutes(r);
+  if (source === 'forward') cleaningBillingRoutes(r);
   return r;
 }

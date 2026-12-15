@@ -75,6 +75,10 @@ export const BROWSER_STORAGE_KEY_REGISTRY: readonly StorageKeyRegistration[] = [
   { id: "back-trail", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "conts.backTrail.v1 (the pages this tab opened, in order, for Back to the page a record was opened from)", matches: exact("conts.backTrail.v1") },
   { id: "scm-list-focus", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "conts.scmListFocus.v1 (per-section row last opened from a list, scrolled back to on return)", matches: exact("conts.scmListFocus.v1") },
   { id: "assr-list-filter", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "houzs.assrListFilter.v1 (per-tab Service Cases search + stage, for detail Back)", matches: exact("houzs.assrListFilter.v1") },
+  // Brought over with Houzs's bank reconciliation (14 Dec 2026): where a page was scrolled, and what it had ticked, when a
+  // document was opened from it, given back once on return. Ids and document numbers only, no identity data.
+  { id: "return-scroll", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "houzs.returnScroll.v1 (where a page was scrolled when a document was opened from it, per address, taken once on return; last 20, 30 minutes)", matches: exact("houzs.returnScroll.v1") },
+  { id: "return-picks", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "houzs.returnPicks.v1 (what a page had ticked when a document was opened from it, per address, taken once on return; last 20, 30 minutes)", matches: exact("houzs.returnPicks.v1") }, // gitleaks:allow — a sessionStorage key's name, not a credential
   // Owner 2026-08-24: "i want make it my filter didnt close until i manually
   // clear filter or close erp then filter will auto clear". Session-scoped for
   // exactly that reason — it survives opening a project and coming back, and
@@ -95,6 +99,8 @@ export const BROWSER_STORAGE_KEY_REGISTRY: readonly StorageKeyRegistration[] = [
   { id: "identity-preferences", classification: "IDENTITY_PREF", storage: ["localStorage"], keyFamily: "<approved preference base>:u<user>:c<company>", matches: identityPreference },
   { id: "beta-last-project", classification: "DEVICE_PREF", storage: ["localStorage"], keyFamily: "beta:lastProject", matches: exact("beta:lastProject") },
   { id: "renovation-quotations-view", classification: "DEVICE_PREF", storage: ["localStorage"], keyFamily: "renovation-quotations-view", matches: exact("renovation-quotations-view") },
+  // Issue PO from a petty cash receipt (#1695): the stock location finance last picked for that float's POs.
+  { id: "po-from-receipt-location", classification: "DEVICE_PREF", storage: ["localStorage"], keyFamily: "conts.poFromReceipt.location.<floatId>", matches: prefix("conts.poFromReceipt.location.") },
   { id: "pwa-dismissals", classification: "DEVICE_PREF", storage: ["localStorage"], keyFamily: "pwa:<surface>:dismissed-at", matches: prefix("pwa:") },
   // Native-app opt-ins, per DEVICE and per install. Currently just the
   // biometric-session flag (native:biometric-session) that gates unlocking a
@@ -201,6 +207,7 @@ export const PRODUCTION_STORAGE_CALLERS = [
   // keys; read, write and remove, never a whole-store clear. Reviewed with
   // the Hookka form-draft port (2026-11-11).
   "lib/renovation/renovationFormDraft.ts",
+  "lib/returnScroll.ts",
   "lib/assrListFilter.ts",
   "lib/scmHandoffStorage.ts",
   "lib/scmListReturn.ts",
@@ -235,5 +242,6 @@ export const PRODUCTION_STORAGE_CALLERS = [
   "pages/scm-v2/ProductModels.tsx",
   "pages/scm-v2/SoFromProducts.tsx",
   "pages/scm-v2/SupplierDetail.tsx",
+  "pages/scm-v2/receiptPoAutofill.ts",
   "vendor/scm/components/dataGridLayoutStorage.ts",
 ] as const;

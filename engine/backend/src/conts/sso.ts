@@ -7,18 +7,25 @@
 import { Hono } from "hono";
 import type { Env } from "../types";
 import { createSession, mintSessionPass } from "../services/auth";
-import { type ContsAccess, LEDGER_AREA, parseContsAccess, isFullEverywhere, hasAnyAccess, contsPermissions, contsRoleName, saveContsRoleAccess } from "./access";
+import { type ContsAccess, LEDGER_AREA, MAIL_AREA, parseContsAccess, isFullEverywhere, hasAnyAccess, contsPermissions, contsRoleName, saveContsRoleAccess } from "./access";
 import { ledgerPermissions } from "./ledger-access";
+import { provisionPersonalMailbox } from "../lib/mail-provision";
+import { createStepTimer, serverTimingHeader } from "../scm/lib/step-timer";
+
+/** Mail Center opens for View / Edit / Full on Mail, and for Full everywhere (the "*" role). */
+export const mayUseMailCenter = (access: ContsAccess) => (access[MAIL_AREA] ?? "none") !== "none" || isFullEverywhere(access);
 
 type ContsEnv = Env & { CONTS_SSO_SECRET?: string };
-interface Assertion { email: string; name: string; role: string; exp: number; access?: unknown }
+/** A statement signed by Property OS. `purpose` marks one made for something other than sign-on (the Dream Crafter AI
+ *  Connector's Allow screen and its hourly re-check, conts/mcp/): such a statement never signs anyone in. */
+export interface Assertion { email: string; name: string; role: string; exp: number; access?: unknown; purpose?: unknown; request?: unknown; allowed?: unknown; refusal?: unknown }
 
 const MAX_AGE_MS = 60_000;
 const b64url = (bytes: ArrayBuffer | Uint8Array) =>
   btoa(String.fromCharCode(...new Uint8Array(bytes as ArrayBuffer))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const fromB64url = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 
-async function verify(secret: string, token: string): Promise<Assertion | null> {
+export async function verifyAssertion(secret: string, token: string): Promise<Assertion | null> {
   const [body, sig] = token.split(".");
   if (!body || !sig) return null;
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
@@ -49,7 +56,7 @@ export async function accessFingerprint(access: ContsAccess): Promise<string> {
 }
 
 /** Writes a Conts role's permission keys, creating the role the first time. */
-async function upsertRole(env: Env, name: string, description: string, permissions: string): Promise<number | null> {
+async function upsertRole(env: Env, name: string, description: string, permissions: string): Promise<{ id: number | null; isNew: boolean }> {
   const found = await env.DB.prepare(`SELECT id, permissions FROM roles WHERE name = ?`).bind(name).first<{ id: number; permissions: string }>();
   if (!found) {
     await env.DB.prepare(`INSERT INTO roles (name, description, permissions, is_system, scope_to_pic) VALUES (?, ?, ?, 0, 0)`)
@@ -57,10 +64,17 @@ async function upsertRole(env: Env, name: string, description: string, permissio
   } else if (found.permissions !== permissions) {
     await env.DB.prepare(`UPDATE roles SET permissions = ? WHERE id = ?`).bind(permissions, found.id).run();
   }
-  return found?.id ?? (await env.DB.prepare(`SELECT id FROM roles WHERE name = ?`).bind(name).first<{ id: number }>())?.id ?? null;
+  if (found) return { id: found.id, isNew: false };
+  const created = await env.DB.prepare(`SELECT id FROM roles WHERE name = ?`).bind(name).first<{ id: number }>();
+  return { id: created?.id ?? null, isNew: true };
 }
 
-export async function roleIdFor(env: Env, contsRole: string, access: ContsAccess): Promise<number | null> {
+export async function roleIdFor(
+  env: Env,
+  contsRole: string,
+  access: ContsAccess,
+  deferWrite?: (write: () => Promise<unknown>) => void,
+): Promise<number | null> {
   if (!OFFICE.has(contsRole) || !hasAnyAccess(access)) return null;
   if (isFullEverywhere(access)) {
     // The Conts ledger roles below hold "*" too; the full-access role is the one that is not one of them.
@@ -82,46 +96,77 @@ export async function roleIdFor(env: Env, contsRole: string, access: ContsAccess
     try { keys = JSON.parse(base?.permissions ?? "[]") as string[]; } catch { keys = []; }
     if (!keys.includes("*")) keys = ["*", ...keys];
     const permissions = JSON.stringify([...new Set([...keys, ...ledgerPermissions(ledger)])]);
-    return upsertRole(env, contsRoleName(`full + ledger ${ledger}`), "Full access plus the ledger, set from the Permissions chart in Property OS", permissions);
+    return (await upsertRole(env, contsRoleName(`full + ledger ${ledger}`), "Full access plus the ledger, set from the Permissions chart in Property OS", permissions)).id;
   }
   const name = contsRoleName(`staff ${await accessFingerprint(access)}`);
   const permissions = JSON.stringify(contsPermissions(access));
-  const id = await upsertRole(env, name, "Set from the Permissions chart in Property OS", permissions);
-  await saveContsRoleAccess(env, name, access);
-  return id;
+  const role = await upsertRole(env, name, "Set from the Permissions chart in Property OS", permissions);
+  if (role.isNew || !deferWrite) await saveContsRoleAccess(env, name, access);
+  else deferWrite(() => saveContsRoleAccess(env, name, access));
+  return role.id;
 }
 
 const app = new Hono<{ Bindings: ContsEnv }>();
 
 /** POST /api/conts-sso { assertion } -> { token, session_pass? }. Server to server only. */
+export type PreparedAccount = { ok: true; userId: number } | { ok: false; status: 403 | 500; error: string };
+
+/** The engine account for a verified statement: found by email or made, its role set from the levels the statement
+ *  carries (a promotion or demotion in Property OS applies here), refused when the role opens nothing or the account
+ *  is switched off. Used by the sign-on below and by the Dream Crafter AI Connector (conts/mcp/routes.ts). */
+export async function prepareAccount(env: Env, a: Assertion, access: ContsAccess, deferWrite?: (write: () => Promise<unknown>) => void): Promise<PreparedAccount> {
+  const email = a.email.toLowerCase().trim();
+  const roleId = await roleIdFor(env, a.role, access, deferWrite);
+  if (!roleId) return { ok: false, status: 403, error: "This account does not have access to supply chain." };
+  let user = await env.DB.prepare(`SELECT id, status, role_id FROM users WHERE email = ?`).bind(email).first<{ id: number; status: string; role_id: number }>();
+  if (!user) {
+    await env.DB.prepare(`INSERT INTO users (email, name, role_id, status) VALUES (?, ?, ?, 'active')`).bind(email, a.name || email, roleId).run();
+    user = await env.DB.prepare(`SELECT id, status, role_id FROM users WHERE email = ?`).bind(email).first<{ id: number; status: string; role_id: number }>();
+  } else if (user.role_id !== roleId) {
+    // The role follows Property OS: a promotion or demotion there applies here at the next sign-in.
+    await env.DB.prepare(`UPDATE users SET role_id = ? WHERE id = ?`).bind(roleId, user.id).run();
+  }
+  if (!user) return { ok: false, status: 500, error: "The account could not be prepared." };
+  if (user.status !== "active") return { ok: false, status: 403, error: "Account is disabled" };
+  return { ok: true, userId: user.id };
+}
+
+/** POST /api/conts-sso { assertion } -> { token, session_pass? }. Server to server only. */
 app.post("/", async (c) => {
+  const routeTimer = createStepTimer("sso");
   const secret = c.env.CONTS_SSO_SECRET;
   if (!secret || secret.length < 32) return c.json({ error: "Single sign-on is not set up." }, 503);
   const body = await c.req.json<{ assertion?: string }>().catch(() => null);
-  const a = body?.assertion ? await verify(secret, body.assertion) : null;
-  if (!a) return c.json({ error: "Sign-in could not be verified." }, 401);
+  const a = body?.assertion ? await verifyAssertion(secret, body.assertion) : null;
+  if (!a || a.purpose !== undefined) return c.json({ error: "Sign-in could not be verified." }, 401);
 
-  const email = a.email.toLowerCase().trim();
   const access = parseContsAccess(a.access);
   if (!access) return c.json({ error: "Sign-in did not say what this account may open." }, 401);
-  const roleId = await roleIdFor(c.env, a.role, access);
-  if (!roleId) return c.json({ error: "This account does not have access to supply chain." }, 403);
-
-  let user = await c.env.DB.prepare(`SELECT id, status, role_id FROM users WHERE email = ?`).bind(email).first<{ id: number; status: string; role_id: number }>();
-  if (!user) {
-    await c.env.DB.prepare(`INSERT INTO users (email, name, role_id, status) VALUES (?, ?, ?, 'active')`).bind(email, a.name || email, roleId).run();
-    user = await c.env.DB.prepare(`SELECT id, status, role_id FROM users WHERE email = ?`).bind(email).first<{ id: number; status: string; role_id: number }>();
-  } else if (user.role_id !== roleId) {
-    // The role follows Property OS: a promotion or demotion there applies here at the next sign-in.
-    await c.env.DB.prepare(`UPDATE users SET role_id = ? WHERE id = ?`).bind(roleId, user.id).run();
-  }
-  if (!user) return c.json({ error: "The account could not be prepared." }, 500);
-  if (user.status !== "active") return c.json({ error: "Account is disabled" }, 403);
+  routeTimer.lap("verify");
+  const writesAfterSignIn: Array<() => Promise<unknown>> = [];
+  const prepared = await prepareAccount(c.env, a, access, (write) => writesAfterSignIn.push(write));
+  routeTimer.lap("user");
+  if (!prepared.ok) return c.json({ error: prepared.error }, prepared.status);
+  const userId = prepared.userId;
 
   /* Bookkeeping: the person should not wait for it. */
-  c.executionCtx.waitUntil(c.env.DB.prepare(`UPDATE users SET last_login_at = datetime('now') WHERE id = ?`).bind(user.id).run().catch(() => undefined));
-  const token = await createSession(c.env, user.id);
-  const sessionPass = await mintSessionPass(c.env, token, Date.now());
+  c.executionCtx.waitUntil(c.env.DB.prepare(`UPDATE users SET last_login_at = datetime('now') WHERE id = ?`).bind(userId).run().catch(() => undefined));
+  /* Personal mailbox: Houzs gives one at invite / accept-invite; here staff arrive by this sign-on, so it is given
+     at the first sign-on with Mail Center, and to anyone with Mail Center who still has none. Best effort, never
+     blocks the sign-on. A new address waits on Team, Mailboxes until it is added in Cloudflare Email Routing. */
+  if (mayUseMailCenter(access)) {
+    c.executionCtx.waitUntil(
+      provisionPersonalMailbox(c.env, userId).catch((e) => console.error("[conts-sso] mailbox provisioning failed:", e)),
+    );
+  }
+  const token = await createSession(c.env, userId);
+  routeTimer.lap("session");
+  const sessionPass = await mintSessionPass(c.env, token, Date.now(), userId);
+  routeTimer.lap("pass");
+  for (const write of writesAfterSignIn) {
+    c.executionCtx.waitUntil(write().catch((saveError) => console.error("[conts-sso] role access save failed:", saveError)));
+  }
+  c.header("Server-Timing", serverTimingHeader(routeTimer));
   return c.json({ token, ...(sessionPass ? { session_pass: sessionPass } : {}) });
 });
 

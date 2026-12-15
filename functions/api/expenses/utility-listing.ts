@@ -2,6 +2,7 @@ import { type Env, one, json, fail, nowIso } from '../../_lib/db';
 import { requireSession } from '../../_lib/auth';
 import { todayMyt } from '../../_lib/ops';
 import { LOCKED_SQL } from '../../_lib/expenses';
+import { lateFromSetting } from '../../_lib/ownerLocks';
 import { months } from '../../../src/lib/utilityGrid';
 
 /** GET /api/expenses/utility-listing?from=YYYY-MM&to=YYYY-MM[&building=<propertyId>][&unit=<unitId>][&by=request]
@@ -11,6 +12,10 @@ import { months } from '../../../src/lib/utilityGrid';
  *  The utility listing (plan docs/superpowers/plans/2026-10-28-utility-listing.md): every unit, its electricity, water,
  *  internet and Indah Water bills whose bill month is in the range, each with whether its deduction month's owner
  *  statement is final, and the nights booked per unit and month (the stays the owner statement counts). Read only.
+ *  A bill is on an owner report (`reported`; chew, 1 Dec 2026: "还没算在owner report就黄色background，要算在11月owner
+ *  report") when its deduction month's statement is final, or that month was paid outside the system (before settings
+ *  report.lateFrom: October 2026 and earlier were paid from the owner workbook). Any other owner bill is still to be
+ *  charged, on its deduction month's report.
  *  Default range: the twelve months ending this month; at most 24 months. Bills and nights of the three months before
  *  the range come too (`months` does not list them): the unusual-bill check compares a month with the three before it. */
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -32,9 +37,10 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   if (list.length > 24) return fail('VALIDATION', 'Choose up to 24 months.', 422);
   const building = url.searchParams.get('building'), unit = url.searchParams.get('unit');
   const byRequest = url.searchParams.get('by') === 'request';
-  const scope = `${building ? 'AND u.property_id = $4' : ''} ${unit ? `AND u.id = $${building ? 5 : 4}` : ''}`;
+  const scope = `${building ? 'AND u.property_id = $5' : ''} ${unit ? `AND u.id = $${building ? 6 : 5}` : ''}`;
   const lookBack = shift(from, -3);
   const start = `${lookBack}-01`, endEx = `${shift(to, 1)}-01`;
+  const lateFrom = await lateFromSetting(env);
 
   // Units: every whole unit, and any other unit (a room of a split flat) that has a utility bill in the range.
   const row = await one<{ units: any[] | null; bills: any[] | null; nights: any[] | null }>(env, `
@@ -42,10 +48,18 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       SELECT e.id, e.unit_id, e.category, e.incurred_on, e.deduct_month, e.amount, e.charge_to, e.record_only, e.rolled, coalesce(e.owner_paid, false) AS owner_paid,
              e.description, left(e.period_from::text, 10) AS period_from, left(e.period_to::text, 10) AS period_to, sc.id IS NOT NULL AS scanned,
              e.receipt_document_id, e.reference, ${LOCKED_SQL} AS final,
+             (${LOCKED_SQL} OR coalesce(e.deduct_month < nullif($4::text, ''), false)) AS reported,
              e.payment_request_id, e.payment_request_no, r.status AS request_status, r.reason AS request_reason, r.decided_by AS request_decided_by,
              to_char(r.created_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM') AS request_month,
-             coalesce(sc.bill_sen, e.amount) AS request_sen,
-             coalesce(sc.bill_sen, e.amount + coalesce((SELECT -sum(o.amount) FROM owner_adjustments o WHERE o.expense_id = e.id AND o.kind = 'charge'), 0)) AS whole_sen
+             e.split_of, (SELECT count(*)::int FROM expenses x WHERE x.split_of = e.id) AS parts,
+             -- A bill split across units (chew, 25 Nov 2026): its request pays every part no owner paid; its own whole is its own part.
+             CASE WHEN EXISTS (SELECT 1 FROM expenses x WHERE x.split_of = e.id)
+               THEN (SELECT coalesce(sum(CASE WHEN coalesce(x.record_only, false) THEN x.amount ELSE x.amount + coalesce((SELECT -sum(o.amount) FROM owner_adjustments o WHERE o.expense_id = x.id AND o.kind = 'charge'), 0) END), 0)
+                     FROM expenses x WHERE (x.id = e.id OR x.split_of = e.id) AND NOT coalesce(x.owner_paid, false))
+               ELSE coalesce(sc.bill_sen, e.amount) END AS request_sen,
+             CASE WHEN e.split_of IS NOT NULL OR EXISTS (SELECT 1 FROM expenses x WHERE x.split_of = e.id)
+               THEN (CASE WHEN coalesce(e.record_only, false) THEN e.amount ELSE e.amount + coalesce((SELECT -sum(o.amount) FROM owner_adjustments o WHERE o.expense_id = e.id AND o.kind = 'charge'), 0) END)
+               ELSE coalesce(sc.bill_sen, e.amount + coalesce((SELECT -sum(o.amount) FROM owner_adjustments o WHERE o.expense_id = e.id AND o.kind = 'charge'), 0)) END AS whole_sen
       FROM expenses e JOIN units u ON u.id = e.unit_id
       LEFT JOIN utility_payment_requests() r ON r.id = e.payment_request_id -- migration 0220: pos_app cannot read scm.payment_requests directly (RLS)
       LEFT JOIN utility_bill_scans sc ON sc.expense_id = e.id
@@ -67,7 +81,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       (SELECT json_agg(su ORDER BY su.property, su.unit_number) FROM su) AS units,
       (SELECT json_agg(b ORDER BY b.incurred_on, b.id) FROM b WHERE b.unit_id IN (SELECT id FROM su)) AS bills,
       (SELECT json_agg(n) FROM n) AS nights`,
-    start, endEx, JSON.stringify(months(lookBack, to)), ...(building ? [building] : []), ...(unit ? [unit] : []));
+    start, endEx, JSON.stringify(months(lookBack, to)), lateFrom ?? '', ...(building ? [building] : []), ...(unit ? [unit] : []));
 
   const nights: Record<string, Record<string, number>> = {};
   for (const x of row?.nights ?? []) (nights[x.unit_id] ??= {})[x.month] = Number(x.nights);
@@ -76,11 +90,13 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     units: (row?.units ?? []).map(u => ({ id: u.id, buildingId: u.property_id, building: u.property, number: u.unit_number, owner: u.owner ?? null, purpose: u.purpose })),
     bills: (row?.bills ?? []).map(b => ({
       id: b.id, unitId: b.unit_id, kind: b.category, billMonth: String(b.incurred_on).slice(0, 7), deductMonth: b.deduct_month,
-      amount: Number(b.amount), chargeTo: b.charge_to, recordOnly: !!b.record_only, final: !!b.final, ownerPaid: !!b.owner_paid,
+      amount: Number(b.amount), chargeTo: b.charge_to, recordOnly: !!b.record_only, final: !!b.final, reported: !!b.reported, ownerPaid: !!b.owner_paid,
       // The whole printed bill: the shared part plus the owner's own part (typed, or the days outside the contract).
       whole: Number(b.whole_sen),
       // The printed period and the bill's note ("22 of 30 days in the contract"), to check a scanned bill's split.
       description: b.description ?? null, periodFrom: b.period_from ?? null, periodTo: b.period_to ?? null, scanned: !!b.scanned,
+      // Split across units: the bill it was split from (on a part), or how many parts it has (on the bill).
+      splitOf: b.split_of ?? null, parts: Number(b.parts ?? 0),
       receiptId: b.receipt_document_id ?? null, reference: b.reference ?? null, rolled: !!b.rolled,
       request: b.payment_request_id && b.request_status
         ? { id: b.payment_request_id, no: b.payment_request_no ?? null, status: b.request_status, month: b.request_month, amount: Number(b.request_sen),

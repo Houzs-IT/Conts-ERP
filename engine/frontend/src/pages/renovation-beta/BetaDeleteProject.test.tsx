@@ -29,10 +29,10 @@ import { DeleteProjectButton } from "./BetaDeleteProject";
 function show(onError = vi.fn()) {
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <MemoryRouter initialEntries={["/beta/projects/326"]}>
+      <MemoryRouter initialEntries={["/renovation/projects/326"]}>
         <Routes>
-          <Route path="/beta/projects/:id" element={<DeleteProjectButton project={{ id: 326, code: "RN-2611-015", name: "ASTRUM R-54-16" }} onError={onError} />} />
-          <Route path="/beta/projects" element={<p>Project list</p>} />
+          <Route path="/renovation/projects/:id" element={<DeleteProjectButton project={{ id: 326, code: "RN-2611-015", name: "ASTRUM R-54-16" }} onError={onError} />} />
+          <Route path="/renovation/projects" element={<p>Project list</p>} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,

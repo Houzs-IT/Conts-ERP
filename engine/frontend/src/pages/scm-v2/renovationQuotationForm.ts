@@ -47,6 +47,28 @@ export function qtyFields(qty: number, uom: string, keepMeasure = false): Pick<D
   return { qty: 1, measure: String(qty), measureUom: uom.trim().toUpperCase() || 'FT' };
 }
 
+export const QUOTE_DISCOUNT_CODE = 'RENO-DISCOUNT';
+
+/** A Discount line added on the quotation is the quotation's document discount, as on the contract SO (PR #1537): the
+    server refuses RENO-DISCOUNT as a line, so the line leaves the sections and its amount, as a positive number,
+    replaces the Document discount. A section left with nothing but that line goes with it. No such line: unchanged. */
+export function discountLinesToHeader(sections: readonly DocSection[], header: Pick<DocHeader, 'docDiscountSen' | 'docDiscountLabel'>): {
+  sections: DocSection[]; docDiscountSen: number; docDiscountLabel: string;
+} {
+  const isDiscount = (l: DocLine) => (l.itemCode ?? '').trim().toUpperCase() === QUOTE_DISCOUNT_CODE;
+  const found = sections.flatMap((s) => s.lines.filter(isDiscount));
+  if (found.length === 0) return { sections: [...sections], docDiscountSen: header.docDiscountSen, docDiscountLabel: header.docDiscountLabel };
+  const docDiscountSen = found.reduce((sum, l) => sum + Math.abs(l.amountOverrideSen ?? grossSen(formQty(l), l.unitPriceSen)), 0);
+  const typed = found.map((l) => l.description.trim()).find((d) => d !== '' && d.toLowerCase() !== 'discount') ?? '';
+  return {
+    sections: sections
+      .filter((s) => s.lumpSumSen != null || s.lines.length === 0 || s.lines.some((l) => !isDiscount(l)))
+      .map((s) => ({ ...s, lines: s.lines.filter((l) => !isDiscount(l)) })),
+    docDiscountSen,
+    docDiscountLabel: header.docDiscountLabel.trim() || typed,
+  };
+}
+
 const openingDiscount = (l: DocLine): number => {
   const gross = grossSen(formQty(l), l.unitPriceSen);
   return l.amountOverrideSen != null ? gross - l.amountOverrideSen : Math.round((gross * l.discountBp) / 10000);
@@ -78,6 +100,49 @@ export function seedQuoteForm(sections: readonly DocSection[], newRid: () => str
     }
   }
   return { rooms, lineRoom, lines, sources };
+}
+
+export function packageIntoForm(sections: readonly DocSection[], rooms: readonly string[], fallbackRoom: string, newRid: () => string) {
+  const nextRooms = [...rooms];
+  const lineRoom: Record<string, string> = {};
+  const lines: QuoteFormLine[] = [];
+  const sourceLines: Record<string, DocLine> = {};
+  for (const section of sections) {
+    const wanted = section.heading.trim() || fallbackRoom.trim() || DEFAULT_ROOM;
+    const room = nextRooms.find((r) => r.toLowerCase() === wanted.toLowerCase()) ?? wanted;
+    if (!nextRooms.includes(room)) nextRooms.push(room);
+    for (const packageLine of section.lines) {
+      if (!packageLine.itemCode) continue;
+      const rid = newRid();
+      lines.push({
+        rid, itemCode: packageLine.itemCode, description: packageLine.description, uom: (packageLine.measure ? packageLine.measureUom : null) ?? packageLine.uom ?? 'UNIT', qty: formQty(packageLine),
+        unitPriceSen: packageLine.unitPriceSen, discountSen: 0, unitCostSen: packageLine.unitCostSen, remark: '',
+      });
+      lineRoom[rid] = room;
+      sourceLines[rid] = { ...packageLine, voChange: null };
+    }
+  }
+  return { rooms: nextRooms, lineRoom, lines, sourceLines };
+}
+
+export function withoutPackageRows<Row extends { rid: string }>(
+  form: { rooms: readonly string[]; lineRoom: Readonly<Record<string, string>>; lines: readonly Row[] },
+  packageId: string,
+  packageOfRow: (rid: string) => string | null,
+): { rooms: string[]; lineRoom: Record<string, string>; lines: Row[] } {
+  const isFromPackage = (row: Row) => packageOfRow(row.rid) === packageId;
+  const roomRows = (rows: readonly Row[]) => placeRows(form.rooms, rows.map((row) => ({ key: row.rid, room: form.lineRoom[row.rid] ?? '' })));
+  const keptLines = form.lines.filter((row) => !isFromPackage(row));
+  const before = roomRows(form.lines);
+  const roomsLosingRows = new Set(form.lines.filter(isFromPackage).map((row) => before.roomOf[row.rid]));
+  const after = roomRows(keptLines);
+  const occupiedRooms = new Set(keptLines.map((row) => after.roomOf[row.rid]));
+  const keptRids = new Set(keptLines.map((row) => row.rid));
+  return {
+    rooms: form.rooms.filter((room) => !roomsLosingRows.has(room) || occupiedRooms.has(room)),
+    lineRoom: Object.fromEntries(Object.entries(form.lineRoom).filter(([rid]) => keptRids.has(rid))),
+    lines: keptLines,
+  };
 }
 
 const emptyDocLine = (room: string): DocLine => ({

@@ -28,6 +28,7 @@ interface Props {
    *  staying on "Loading…" for ever (QA sweep, 15 Oct 2026, finding 13). Implies `pending`. */
   failed?: boolean;
   onRetry?: () => void;
+  compact?: boolean;
 }
 
 /**
@@ -39,7 +40,7 @@ interface Props {
  * type switches to <button> so it's keyboard-accessible; we also bump
  * hover affordance to make it read as clickable.
  */
-export function StatCard({ label, value, subtitle, tone = "default", onClick, active, rail, pending: pendingProp, failed, onRetry }: Props) {
+export function StatCard({ label, value, subtitle, tone = "default", onClick, active, rail, pending: pendingProp, failed, onRetry, compact }: Props) {
   const pending = pendingProp || failed;
   // A failed card holds its own Retry button, and a button cannot sit inside another.
   const clickable = failed ? undefined : onClick;
@@ -50,7 +51,8 @@ export function StatCard({ label, value, subtitle, tone = "default", onClick, ac
       type={clickable ? "button" : undefined}
       aria-pressed={clickable ? !!active : undefined}
       className={cn(
-        "dc-glass group relative h-full overflow-hidden rounded-lg border border-border bg-surface px-4 py-4 text-left shadow-stone transition-all duration-200 hover:-translate-y-px hover:shadow-slab sm:px-5 sm:py-5",
+        "dc-glass group relative h-full overflow-hidden rounded-lg border border-border bg-surface text-left shadow-stone transition-all duration-200 hover:-translate-y-px hover:shadow-slab",
+        compact ? "min-w-36 flex-1 px-3 py-2.5 sm:min-w-44 sm:flex-none sm:px-4" : "px-4 py-4 sm:px-5 sm:py-5",
         clickable &&
           "cursor-pointer hover:border-primary/40 focus:outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/30",
         active && "border-primary/60 bg-primary-soft/50 ring-1 ring-primary/30"
@@ -69,12 +71,13 @@ export function StatCard({ label, value, subtitle, tone = "default", onClick, ac
         )}
       />
 
-      <div className="text-[10px] font-semibold uppercase tracking-brand text-ink-muted">
+      <div className={compact ? "text-[11.5px] font-medium text-ink-muted" : "text-[10px] font-semibold uppercase tracking-brand text-ink-muted"}>
         {label}
       </div>
       <div
         className={cn(
-          "mt-2 font-display text-[22px] font-extrabold leading-none tracking-tight sm:mt-3 sm:text-[26px]",
+          "font-display font-extrabold leading-none tracking-tight",
+          compact ? "mt-1.5 text-[17px]" : "mt-2 text-[22px] sm:mt-3 sm:text-[26px]",
           pending && "text-ink-muted",
           !pending && tone === "default" && "text-ink",
           !pending && tone === "success" && "text-synced",
@@ -96,7 +99,7 @@ export function StatCard({ label, value, subtitle, tone = "default", onClick, ac
           )}
         </div>
       ) : subtitle && (
-        <div className="mt-2 text-[11px] font-medium text-ink-secondary">
+        <div className={cn("text-[11px] font-medium text-ink-secondary", compact ? "mt-1" : "mt-2")}>
           {pending ? "Loading…" : subtitle}
         </div>
       )}

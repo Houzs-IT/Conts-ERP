@@ -3,7 +3,7 @@ import { type Session, isFieldRole } from './auth';
 import { levelsFor } from './access';
 
 /** The areas whose screens come from the engine. Keep in step with engine/backend/src/conts/access.ts. */
-const ENGINE_AREAS = ['scSales', 'scInvoices', 'scConsignment', 'scProcurement', 'scProduction', 'scTransportPlan', 'scWarehouse', 'serviceCases', 'serviceMetrics', 'serviceSettings', 'serviceMyCases', 'projects', 'projectDefects', 'projectHandover', 'projectFinances', 'projectSettings', 'ledger', 'mail'];
+const ENGINE_AREAS = ['scSales', 'scQuotations', 'scPackages', 'scVariationOrders', 'scDeliveryOrders', 'scDeliveryReturns', 'soPickSalesperson', 'soSeeAllOrders', 'renoTerms', 'renoBillOwn', 'skuCreate', 'scInvoices', 'scConsignment', 'scProcurement', 'scProduction', 'scTransportPlan', 'scWarehouse', 'serviceCases', 'serviceMetrics', 'serviceSettings', 'serviceMyCases', 'projects', 'projectDefects', 'projectHandover', 'projectFinances', 'projectSettings', 'designOverride', 'ledger', 'mail'];
 
 /** The supply chain engine is Houzs's code run as its own server and site (see engine/ and CLAUDE.md).
  *  It is in use on an environment only when all three settings are present. */
@@ -16,15 +16,44 @@ const b64url = (bytes: ArrayBuffer | Uint8Array) =>
   btoa(String.fromCharCode(...new Uint8Array(bytes as ArrayBuffer))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
 /** A one-minute statement of who is signed in here, signed with the secret only the two servers hold.
- *  The engine checks it and opens a session for that person (engine/backend/src/conts/sso.ts). */
-export async function scmEngineAssertion(env: Env, session: Session): Promise<string> {
+ *  The engine checks it and opens a session for that person (engine/backend/src/conts/sso.ts). `extra` marks a
+ *  statement made for something else (the Dream Crafter AI Connector's `purpose`, api/supply-chain/mcp-*.ts), which the
+ *  engine never takes as a sign-on. */
+export async function scmEngineAssertion(env: Env, session: Session, extra: Record<string, unknown> | null = null): Promise<string> {
   const enc = new TextEncoder();
   // The role's level in each engine area travels with the sign-on, so the engine enforces the same chart.
   const levels = await levelsFor(env, session);
   const access = Object.fromEntries(ENGINE_AREAS.map(k => [k, levels[k]]));
-  const body = b64url(enc.encode(JSON.stringify({ email: session.email, name: session.fullName, role: session.role, access, exp: Date.now() + 45_000 })));
+  const body = b64url(enc.encode(JSON.stringify({ email: session.email, name: session.fullName, role: session.role, access, exp: Date.now() + 45_000, ...(extra ?? {}) })));
   const key = await crypto.subtle.importKey('raw', enc.encode(env.SCM_ENGINE_SSO_SECRET!), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   return `${body}.${b64url(await crypto.subtle.sign('HMAC', key, enc.encode(body)))}`;
+}
+
+/** Any statement the two servers exchange, in the sign-on's shape (`base64url(JSON).base64url(HMAC-SHA256)`), for the
+ *  Dream Crafter AI Connector's answers that have no signed-in session behind them (api/supply-chain/mcp-recheck.ts). */
+export async function signEngineStatement(secret: string, claims: Record<string, unknown>): Promise<string> {
+  const enc = new TextEncoder();
+  const body = b64url(enc.encode(JSON.stringify(claims)));
+  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return `${body}.${b64url(await crypto.subtle.sign('HMAC', key, enc.encode(body)))}`;
+}
+
+/** A statement the engine signed for `aud`, at most a minute old, naming an email; null for anything else. */
+export async function verifyEngineStatement(secret: string, token: string, aud: string, now = Date.now()): Promise<{ email: string } | null> {
+  const [body, sig] = token.split('.');
+  if (!body || !sig) return null;
+  const bytes = (v: string) => Uint8Array.from(atob(v.replace(/-/g, '+').replace(/_/g, '/')), ch => ch.charCodeAt(0));
+  try {
+    const enc = new TextEncoder();
+    const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
+    if (!(await crypto.subtle.verify('HMAC', key, bytes(sig), enc.encode(body)))) return null;
+    const a = JSON.parse(new TextDecoder().decode(bytes(body))) as { aud?: unknown; email?: unknown; exp?: unknown };
+    if (a.aud !== aud || typeof a.email !== 'string' || !a.email || typeof a.exp !== 'number') return null;
+    if (a.exp < now || a.exp > now + 60_000) return null;
+    return { email: a.email.trim().toLowerCase() };
+  } catch {
+    return null;
+  }
 }
 
 /** A one-minute statement, for the engine's staff claim routes, of which staff member a forwarded call is for: their
@@ -53,8 +82,46 @@ async function searchAssertion(env: Env, session: Session, levels: Record<string
   return `${body}.${b64url(await crypto.subtle.sign('HMAC', key, enc.encode(body)))}`;
 }
 
+/** A one-minute statement for the engine's Mail Center waiting count (engine/backend/src/conts/mail-waiting-route.ts),
+ *  marked `aud: 'mail-waiting'` so it opens nothing else, carrying the person's levels (the engine checks Mail). The
+ *  engine only reads with it: no account, session or mailbox is ever made (AI Connector round 4, 27 Nov 2026). */
+export async function mailWaitingAssertion(env: Env, session: Session, levels: Record<string, string>): Promise<string> {
+  const enc = new TextEncoder();
+  const access = Object.fromEntries(ENGINE_AREAS.map(k => [k, levels[k] ?? 'none']));
+  const body = b64url(enc.encode(JSON.stringify({ aud: 'mail-waiting', email: session.email, access, exp: Date.now() + 45_000 })));
+  const key = await crypto.subtle.importKey('raw', enc.encode(env.SCM_ENGINE_SSO_SECRET!), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return `${body}.${b64url(await crypto.subtle.sign('HMAC', key, enc.encode(body)))}`;
+}
+
+export type EngineRows = { ok: true; rows: Record<string, unknown>[] } | { ok: false; status: number; message: string };
+
+// Signed on as the person, like the Supply chain screens, so the engine applies their company, sales scope and finance gate.
+export async function readEngineRows(env: Env, session: Session, listPath: string, rowsKey: string): Promise<EngineRows> {
+  if (!mayUseScmEngine(session)) return { ok: false, status: 403, message: 'Your account does not have access to supply chain records.' };
+  if (!scmEngineConfigured(env)) return { ok: false, status: 501, message: 'The supply chain engine is not set up on this environment.' };
+  const base = (env.SCM_ENGINE_API ?? '').replace(/\/+$/, '');
+  try {
+    const signOn = await fetch(`${base}/api/conts-sso`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ assertion: await scmEngineAssertion(env, session) }), signal: AbortSignal.timeout(8000),
+    });
+    const signed = await signOn.json<{ token?: unknown; error?: unknown }>().catch(() => null);
+    if (!signOn.ok || typeof signed?.token !== 'string') {
+      return { ok: false, status: signOn.status === 403 ? 403 : 502, message: typeof signed?.error === 'string' ? signed.error : `The supply chain engine did not sign you in (${signOn.status}).` };
+    }
+    const res = await fetch(`${base}/api/scm/${listPath}`, { headers: { authorization: `Bearer ${signed.token}` }, signal: AbortSignal.timeout(15000) });
+    const body = await res.json<Record<string, unknown>>().catch(() => null);
+    if (res.status === 401 || res.status === 403) return { ok: false, status: 403, message: 'Your supply chain role does not open this list.' };
+    const rows = body?.[rowsKey];
+    if (!res.ok || !Array.isArray(rows)) return { ok: false, status: 502, message: `The supply chain engine could not read this list (${res.status}).` };
+    return { ok: true, rows: rows.filter((row): row is Record<string, unknown> => typeof row === 'object' && row !== null) };
+  } catch {
+    return { ok: false, status: 502, message: 'The supply chain engine could not be reached. Try again in a moment.' };
+  }
+}
+
 /** The engine areas the person may search at all. */
-export const engineSearchOpen = (levels: Record<string, string>) => ENGINE_AREAS.some(k => k !== 'ledger' && k !== 'mail' && (levels[k] ?? 'none') !== 'none');
+export const engineSearchOpen = (levels: Record<string, string>) => ENGINE_AREAS.some(k => k !== 'ledger' && k !== 'mail' && k !== 'designOverride' && (levels[k] ?? 'none') !== 'none');
 
 /** Asks the engine, server to server, for the supply chain records matching `q`. Never throws and never holds the
  *  search up for long: an engine that is down or slow answers `failed`, and the box still shows the rental records. A

@@ -137,13 +137,15 @@ for (const count of [1, 3, 12]) {
     sameTotals ? '' : list.map(m => `${m} before ${JSON.stringify(totals(before.get(m)))} after ${JSON.stringify(after.get(m))}`).join('; '));
   const diff = list.flatMap(m => before.get(m).map((r, i) => [m, r, rows.get(m)[i]]).filter(([, a, b]) => JSON.stringify(a) !== JSON.stringify(b)));
   check(`${count} ${count === 1 ? 'month' : 'months'}: every unit's month identical`, !diff.length, diff.slice(0, 2).map(([m, a]) => `${m} ${a.unitId}`).join(', '));
-  const trueUps = [...rows.values()].flat().filter(r => r.yearly?.trueUp);
-  check(`${count} ${count === 1 ? 'month' : 'months'}: the yearly true-up is worked out (${trueUps.map(r => `${r.month} top-up RM ${(r.topUp / 100).toFixed(2)}`).join(', ')})`,
-    trueUps.length > 0 && trueUps.every(r => r.yearly.yearShares !== null && r.yearly.sharesBefore > 0));
+  // Package D (9 Dec 2026): every month of a contract year knows what the owner had before it, so the guarantee earned
+  // so far is topped up at once (grrTracker.ts).
+  const yearly = [...rows.values()].flat().filter(r => r.yearly);
+  check(`${count} ${count === 1 ? 'month' : 'months'}: every yearly-guarantee month knows what the owner had before it (${yearly.filter(r => r.topUp).map(r => `${r.month} top-up RM ${(r.topUp / 100).toFixed(2)}`).join(', ')})`,
+    yearly.length > 0 && yearly.every(r => r.yearly.lastTotal !== null));
 }
 const twelve = await newRows(trend);
-check('12 months: unit 2 trues up in Aug 2026 and unit 3 (earlier contract) in May 2026',
-  twelve.get('2026-08').find(r => r.unitId === U2)?.yearly?.trueUp === true && twelve.get('2026-05').find(r => r.unitId === U3)?.yearly?.trueUp === true);
+check('12 months: unit 2 is on its yearly guarantee in Aug 2026 and unit 3 (earlier contract) in May 2026, not in Jun 2026',
+  !!twelve.get('2026-08').find(r => r.unitId === U2)?.yearly && !!twelve.get('2026-05').find(r => r.unitId === U3)?.yearly && !twelve.get('2026-06').find(r => r.unitId === U3)?.yearly);
 
 /* ---------- loadInputs in one statement, against the six it used to send (Oct 2026) ---------- */
 // Owner adjustments too (the demo has none): one with no unit, one held (left out), one before the window.

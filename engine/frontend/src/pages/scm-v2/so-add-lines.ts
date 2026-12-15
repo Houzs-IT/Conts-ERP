@@ -19,7 +19,9 @@
 // for all of them, i.e. lines silently swallowed.
 // ----------------------------------------------------------------------------
 
-import type { SoLineDraft } from '../../vendor/scm/components/SoLineCard';
+import { emptySoLine, type SoLineDraft } from '../../vendor/scm/components/SoLineCard';
+import type { DocSection } from '../../lib/renovation/api';
+import { packageIntoForm } from './renovationQuotationForm';
 /* THE FAILURE VOCABULARY MOVED, it did not fork. `LineWriteFailure`, the
    capture and the naming half of the message now live in
    vendor/scm/lib/line-write-failures.ts so the PHONE editor can share them —
@@ -107,6 +109,27 @@ export const namedStagedAdds = (list: StagedAddLine[]): StagedAddLine[] =>
 export function firstBlankStagedAdd(list: StagedAddLine[]): number | null {
   const i = list.findIndex((row) => row.draft.itemCode.trim() === '');
   return i === -1 ? null : i + 1;
+}
+
+export const isUntouchedStagedAdd = (row: StagedAddLine): boolean =>
+  !row.draft.itemCode.trim() && !row.draft.description.trim() && !row.draft.remark.trim();
+
+export function stagedAddsFromPackage(
+  sections: readonly DocSection[],
+  rooms: readonly string[],
+  lineDeliveryDate: string | null,
+  newKey: () => string,
+): { rooms: string[]; rowRoom: Record<string, string>; adds: StagedAddLine[] } {
+  const fromPackage = packageIntoForm(sections, rooms, rooms[rooms.length - 1] ?? '', newKey);
+  return {
+    rooms: fromPackage.rooms,
+    rowRoom: fromPackage.lineRoom,
+    adds: fromPackage.lines.map(({ rid, ...packageLine }) => ({
+      key: rid,
+      idempotencyKey: newKey(),
+      draft: { ...emptySoLine(), ...packageLine, priceAuthored: true, lineDeliveryDate, lineDeliveryDateOverridden: false },
+    })),
+  };
 }
 
 /* ── Line-write settling ────────────────────────────────────────────────────

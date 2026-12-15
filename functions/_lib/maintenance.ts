@@ -1,5 +1,6 @@
 import { type Env, all, one, run, audit, nowIso } from './db';
 import { type Session, hasColumn } from './auth';
+import { can } from './access';
 import { technicianFor } from './notify';
 
 /** Migration 0144: the technician list (HR > Employees) and each job's link to it. */
@@ -44,6 +45,14 @@ export async function assigneeUserId(env: Env, name: string | null): Promise<str
   if (!(await hasColumn(env, 'maintenance_issues', 'assignee_user_id'))) return undefined;
   const ids = name ? await technicianFor(env, name) : [];
   return ids.length === 1 ? ids[0] : null;
+}
+
+/** The signed-in technician as a job's assignee, named as a pick-up names him (pick.ts): the phone's "I'll do it"
+ *  (stage 5 of the task flow). */
+export async function selfAssignee(env: Env, session: Session): Promise<Assignee> {
+  const [byId, listed] = await Promise.all([hasColumn(env, 'maintenance_issues', 'assignee_user_id'), hasTechnicianList(env)]);
+  const t = listed ? await one<{ id: string }>(env, 'SELECT id FROM technicians WHERE user_id = ? ORDER BY is_active DESC, created_at LIMIT 1', session.userId) : null;
+  return { name: session.fullName, kind: 'in_house', userId: byId ? session.userId : undefined, technicianId: listed ? t?.id ?? null : undefined };
 }
 
 export const CATEGORIES = ['plumbing', 'electrical', 'aircon', 'furniture', 'appliance', 'other'] as const;
@@ -109,6 +118,94 @@ export async function isAssignee(env: Env, id: string, userId: string): Promise<
 
 /** A job nobody has: no technician or contractor named and no account linked. Only these can be picked up on the phone. */
 export const UNASSIGNED_SQL = "(m.vendor_name IS NULL OR trim(m.vendor_name) = '')";
+
+/** Migration 0461: a job keeps its kind on Maintenance > Job list (maintenance_issues.task_type_id). */
+export const hasJobKind = (env: Env) => hasColumn(env, 'maintenance_issues', 'task_type_id');
+
+/** Migration 0462: why a job waits for the office before anyone works on it (Maintenance > Waiting for office).
+ *  damage_report: damage reported from a clean; need_outsource: a technician's check found work for a contractor;
+ *  hand_over: a problem a technician handed to the office. Empty: not waiting. */
+export const OFFICE_REASONS = ['damage_report', 'need_outsource', 'hand_over'] as const;
+export type OfficeReason = typeof OFFICE_REASONS[number];
+export const hasOfficeReason = (env: Env) => hasColumn(env, 'maintenance_issues', 'office_reason');
+
+/** Migration 0465 (stage 5 of the task flow): what the phone records when a job ends or a problem is reported.
+ *  from_issue_id: the check a Need outsource job came from; helper_technician_id: the second technician on a "Big item +
+ *  helper" job (the pay is split equally); handed_over_by: the technician who handed a problem to the office (his
+ *  checking pays one Check per unit per day). */
+export const hasPhoneOutcomes = (env: Env) => hasColumn(env, 'maintenance_issues', 'handed_over_by');
+/** Whether the phone offers stage 5: Report a problem as "I'll do it" or "Hand to the office", Done / Need outsource,
+ *  and naming the kind and the helper when a job is done. Before 0465 the phone works as it did. */
+export const phoneOutcomesReady = async (env: Env): Promise<boolean> =>
+  (await Promise.all([hasJobKind(env), hasOfficeReason(env), hasPhoneOutcomes(env)])).every(Boolean);
+
+/** A kind from Maintenance > Job list as the phone shows it: never its prices (the technicians do not see their pay,
+ *  chew 9 Dec 2026 "只有办公室看"). */
+export interface PhoneKind { id: string; code: string | null; category: string; name: string; needsCheckTarget: boolean; needsFreeText: boolean; asksOutsource: boolean; withHelper: boolean }
+/** The kinds a technician names on the phone, as SQL on alias `tt`: active, not Pass key (its jobs come from the bookings
+ *  and the office's Pass key form) and not one only a contractor does (Pest control: he hands it to the office). */
+const PHONE_KIND_SQL = "tt.active = 1 AND COALESCE(tt.code, '') <> 'pass_key' AND tt.direct_outsource = 0";
+const phoneKindOf = (r: any): PhoneKind => ({ id: r.id, code: r.code ?? null, category: r.category, name: r.name, needsCheckTarget: !!r.needs_check_target,
+  needsFreeText: !!r.needs_free_text, asksOutsource: !!r.asks_outsource, withHelper: !!r.with_helper });
+export async function phoneKinds(env: Env): Promise<PhoneKind[]> {
+  return (await all<any>(env, `SELECT tt.* FROM maintenance_task_types tt WHERE ${PHONE_KIND_SQL} ORDER BY tt.sort_order, tt.name`)).map(phoneKindOf);
+}
+/** One kind a technician may name on the phone, or null. */
+export async function phoneKind(env: Env, id: unknown): Promise<PhoneKind | null> {
+  if (typeof id !== 'string' || !id) return null;
+  const r = await one<any>(env, `SELECT tt.* FROM maintenance_task_types tt WHERE tt.id = ? AND ${PHONE_KIND_SQL}`, id);
+  return r ? phoneKindOf(r) : null;
+}
+/** The flags of the kind a job has (any kind, retired ones too), or null for a job with none. */
+export async function kindFlags(env: Env, taskTypeId: string | null | undefined): Promise<PhoneKind | null> {
+  if (!taskTypeId) return null;
+  const r = await one<any>(env, 'SELECT tt.* FROM maintenance_task_types tt WHERE tt.id = ?', taskTypeId);
+  return r ? phoneKindOf(r) : null;
+}
+/** The kind a technician's check is when a job without one ends in Need outsource: what he did was check it. */
+export const CHECK_ITEM_CODE = 'check_item';
+
+/** A contractor job (stage 4 of the task flow, chew 10 Dec 2026): what we pay the contractor (contractor_amount), the quote
+ *  (what goes on the unit's costs, which may be more) and who pays are set by management only, or by whoever is given
+ *  "Contractor jobs: price and who pays" one by one; the rest of the office names the contractor and the visit. */
+export const OUTSOURCE_AREA = 'maintenanceOutsource';
+export const mayPriceOutsource = (session: Parameters<typeof can>[0]): boolean => can(session, OUTSOURCE_AREA, 'edit');
+export const OUTSOURCE_MONEY_ONLY = "Only management sets the contractor's price, the quote and who pays on a contractor job.";
+
+/** Whether a job is a contractor job: a contractor is named, or nobody is and it waits for one (a kind only a contractor
+ *  does, such as Pest control, or a technician's Need outsource). Pass the job as it is, or as a change will leave it.
+ *  The screen keeps the same rule (isContractorJob in src/lib/maintenanceOrder.ts). */
+export async function isContractorJob(env: Env, job: { vendor_name?: string | null; assignee_kind?: string | null; task_type_id?: string | null; office_reason?: string | null }): Promise<boolean> {
+  if (job.vendor_name?.trim()) return job.assignee_kind === 'contractor';
+  if (job.office_reason === 'need_outsource') return true;
+  return !!job.task_type_id && !!(await one(env, 'SELECT 1 AS x FROM maintenance_task_types WHERE id = ? AND direct_outsource = 1', job.task_type_id));
+}
+
+/** A job of a kind sent straight to a contractor (Pest control, 0461), as SQL. */
+const CONTRACTOR_ONLY_SQL = 'EXISTS (SELECT 1 FROM maintenance_task_types tt WHERE tt.id = m.task_type_id AND tt.direct_outsource = 1)';
+
+/** SQL true for a job the technicians may pick up: nobody named, not of a kind sent straight to a contractor (Pest
+ *  control), which stays with the office until a contractor is named, and not waiting for the office (0462).
+ *  `withKinds`: hasJobKind; `withOffice`: hasOfficeReason. */
+export const pickableSql = (withKinds: boolean, withOffice = false): string => {
+  const parts = [UNASSIGNED_SQL, ...(withKinds ? [`NOT ${CONTRACTOR_ONLY_SQL}`] : []), ...(withOffice ? ['m.office_reason IS NULL'] : [])];
+  return parts.length > 1 ? `(${parts.join(' AND ')})` : UNASSIGNED_SQL;
+};
+/** pickableSql for this database's columns. */
+export const pickableFor = async (env: Env): Promise<string> => pickableSql(await hasJobKind(env), await hasOfficeReason(env));
+
+/** SQL true for an unfinished job under Maintenance > Waiting for office, the menu's count (the screen's rule is
+ *  onOfficeTab in src/lib/maintenanceOrder.ts): a report the office has not sorted yet (0462), a job only a contractor
+ *  does with none named (0461), or a technician asking for support (0253). */
+export async function officeWaitingSql(env: Env): Promise<string> {
+  const [kinds, office, support] = await Promise.all([hasJobKind(env), hasOfficeReason(env), hasSupportRequest(env)]);
+  const why = [
+    ...(office ? ['m.office_reason IS NOT NULL'] : []),
+    ...(kinds ? [`(${UNASSIGNED_SQL} AND ${CONTRACTOR_ONLY_SQL})`] : []),
+    ...(support ? ['(m.support_requested_at IS NOT NULL AND m.ended_at IS NULL)'] : []),
+  ];
+  return why.length ? `(m.state != 'resolved' AND (${why.join(' OR ')}))` : 'FALSE';
+}
 
 /** SQL true when the unit (column `unitCol`) has no open job blocking it: only then may anything put it back on sale
  *  or mark it cleaning, else a closed second job or a finished clean would sell a unit still under repair. */

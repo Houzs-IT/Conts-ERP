@@ -60,6 +60,7 @@ vi.mock("./EverydayExpense", () => ({ EverydayExpense: () => "everyday expenses 
 vi.mock("./ProjectLimitSettings", () => ({ ProjectLimitSettings: () => "project limit block" }));
 vi.mock("./SubDepartments", () => ({ SubDepartments: () => "departments block" }));
 vi.mock("./RenovationOpening", () => ({ RenovationOpening: () => "renovation contracts block" }));
+vi.mock("./AutocountContract", () => ({ AutocountContract: () => "autocount contract block" }));
 vi.mock("./OpeningDeposits", () => ({ OpeningDeposits: () => "opening deposits block" }));
 
 import { LedgerSetup } from "./LedgerSetup";

@@ -168,6 +168,8 @@ export type MfgProductRow = {
   mainSupplierName?: string | null;
   mainCostSen?: number | null;
   supplierCount?: number;
+  /** withMain only: every bound supplier's own SKU code for this item. */
+  supplierSkus?: string[];
   size_code?: string | null;
   size_label?: string | null;
   // HOUZS VENDOR — Products wave. These four are REQUIRED in the source row and
@@ -307,16 +309,23 @@ export function useMfgProductSearch(opts: { search: string; category?: string; e
 /* Renovation SKU Master (Conts): every status (a photo-group SKU waits INACTIVE
    for its photo), with the primary photo and the default PO party. Its own
    cache key and never stale, so the SO/PO pickers' lean list is untouched. */
-export function useRenovationSkus(opts: { group?: string | null; sub?: string | null; search?: string }) {
+export const SKU_MASTER_PAGE_SIZE = 100;
+export type RenovationSkuPage = { products: MfgProductRow[]; total: number };
+export function useRenovationSkus(opts: { group?: string | null; sub?: string | null; search?: string; page?: number }) {
   return useQuery({
-    queryKey: ['mfg-products', activeCompanyKey(), 'renovation', opts.group ?? 'all', opts.sub ?? 'all', opts.search ?? ''],
-    queryFn: async ({ signal }) => {
+    queryKey: ['mfg-products', activeCompanyKey(), 'renovation', opts.group ?? 'all', opts.sub ?? 'all', opts.search ?? '', opts.page ?? 'all'],
+    queryFn: async ({ signal }): Promise<RenovationSkuPage> => {
       const params = new URLSearchParams({ status: 'all', withPhotos: '1', withMain: '1' });
+      if (opts.page != null) {
+        params.set('limit', String(SKU_MASTER_PAGE_SIZE));
+        params.set('offset', String((opts.page - 1) * SKU_MASTER_PAGE_SIZE));
+        params.set('withTotal', '1');
+      }
       if (opts.group) params.set('group', opts.group);
       if (opts.sub) params.set('sub', opts.sub);
       if (opts.search) params.set('search', opts.search);
-      const res = await authedFetch<{ products: MfgProductRow[] }>(`/mfg-products?${params.toString()}`, { signal });
-      return res.products;
+      const res = await authedFetch<{ products: MfgProductRow[]; total?: number }>(`/mfg-products?${params.toString()}`, { signal });
+      return { products: res.products, total: res.total ?? res.products.length };
     },
     placeholderData: keepPreviousData,
     retry: retryUnlessClientError,
@@ -446,13 +455,15 @@ export function useUpdateMfgProductStatus() {
 type ModelByCodeResult = {
   allowedOptions: ModelAllowedOptions | null;
   category: MfgCategory | null;
+  photoThumbUrl: string | null;
 };
 
-type RawByCode = { allowedOptions?: ModelAllowedOptions | null; category?: string | null };
+type RawByCode = { allowedOptions?: ModelAllowedOptions | null; category?: string | null; photoThumbUrl?: string | null };
 
 const normaliseByCode = (res: RawByCode): ModelByCodeResult => ({
   allowedOptions: res.allowedOptions ?? null,
   category: res.category ? (res.category.toUpperCase() as MfgCategory) : null,
+  photoThumbUrl: res.photoThumbUrl ?? null,
 });
 
 /* ── by-code request coalescer ───────────────────────────────────────────────
@@ -530,12 +541,17 @@ function loadModelByCode(code: string): Promise<ModelByCodeResult> {
   });
 }
 
+export async function loadSkuPhotoThumbUrl(itemCode: string): Promise<string | null> {
+  const byCode = await loadModelByCode(itemCode);
+  return byCode.photoThumbUrl;
+}
+
 const modelByCodeQueryOptions = (itemCode: string | undefined) => ({
   enabled: Boolean(itemCode),
   queryKey: ['model-allowed-options-by-code', itemCode] as const,
   staleTime: 60_000,
   queryFn: async (): Promise<ModelByCodeResult> => {
-    if (!itemCode) return { allowedOptions: null, category: null };
+    if (!itemCode) return { allowedOptions: null, category: null, photoThumbUrl: null };
     return loadModelByCode(itemCode);
   },
 });
@@ -556,6 +572,12 @@ export const useSkuCategoryByCode = (itemCode: string | undefined) =>
   useQuery({
     ...modelByCodeQueryOptions(itemCode),
     select: (r: ModelByCodeResult) => r.category,
+  });
+
+export const useSkuPhotoThumbByCode = (itemCode: string | undefined) =>
+  useQuery({
+    ...modelByCodeQueryOptions(itemCode),
+    select: (byCode: ModelByCodeResult) => byCode.photoThumbUrl,
   });
 
 /* ════════════════════════════════════════════════════════════════════════════

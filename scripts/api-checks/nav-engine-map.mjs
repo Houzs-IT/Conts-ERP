@@ -24,16 +24,20 @@ const paths = (groups) => groups.flatMap((g) => g.items.flatMap((i) => [i.path, 
 const all = paths(M.navFor('management', true));
 check('Quotations is on the menu with the engine', all.includes('/sales/quotations'), all.join(' '));
 check('Quotations opens the engine renovation quotations list', M.ENGINE_PATH['/sales/quotations'] === '/scm/renovation/quotations', M.ENGINE_PATH['/sales/quotations']);
-check('Quotations belongs to the Sales order area (the engine guards it with scm.sales.orders)', M.areaOfPath('/sales/quotations') === 'scSales', M.areaOfPath('/sales/quotations'));
+check('Quotations has its own area (the engine guards it with scm.sales.quotations)', M.areaOfPath('/sales/quotations') === 'scQuotations', M.areaOfPath('/sales/quotations'));
+for (const [path, area] of [['/sales/packages', 'scPackages'], ['/sales/amendments', 'scVariationOrders'], ['/sales/delivery-orders', 'scDeliveryOrders'], ['/sales/returns', 'scDeliveryReturns'], ['/sales/orders', 'scSales']]) {
+  check(`${path} belongs to ${area}`, M.areaOfPath(path) === area, M.areaOfPath(path));
+}
+check('Quotations alone shows Quotations but not Sales orders', (() => { const shownPaths = paths(M.navFor('operations_staff', true, { scSales: 'none', scQuotations: 'edit', scPackages: 'none', scVariationOrders: 'none', scDeliveryOrders: 'none', scDeliveryReturns: 'none' })); return shownPaths.includes('/sales/quotations') && !shownPaths.includes('/sales/orders'); })());
 check('Quotations is under Supply chain > Sales order', M.findNav('/sales/quotations')?.group === 'Sales order', JSON.stringify(M.findNav('/sales/quotations')));
 check('Quotations is hidden where the engine is not set up', !paths(M.navFor('management', false)).includes('/sales/quotations'));
-check('a role with no Sales order access does not see it', !paths(M.navFor('operations_staff', true, { scSales: 'none' })).includes('/sales/quotations'));
+check('a role with no Quotations access does not see it', !paths(M.navFor('operations_staff', true, { scSales: 'edit', scQuotations: 'none' })).includes('/sales/quotations'));
 // Property OS screens in the supply chain menu, not engine ones: IT Support, Category access and finance's own desk screens.
 const PROPERTY_OS_SUPPLY = ['/supply/it-support', '/system/category-access', '/supply/finance/payables', '/supply/finance/utility-bills', '/supply/finance/approvals'];
 const unmapped = paths(M.navFor('management', true)).filter((p) => !M.ENGINE_PATH[p] && !PROPERTY_OS_SUPPLY.includes(p) && (M.workspaceOf(p) === 'supply'));
 check('every supply chain menu entry opens an engine screen', unmapped.length === 0, unmapped.join(' '));
 check('Projects and Calendar open the engine renovation list and calendar (Beta until 3 Nov 2026)',
-  M.ENGINE_PATH['/projects/list'] === '/beta/projects' && M.ENGINE_PATH['/projects/calendar'] === '/beta/calendar');
+  M.ENGINE_PATH['/projects/list'] === '/renovation/projects' && M.ENGINE_PATH['/projects/calendar'] === '/renovation/calendar');
 
 // Project monitor was dropped (owner, 11 Oct 2026): off the menu, and not an engine address, so an engine screen
 // never resolves to it; its old links open the Schedule (App.tsx).
@@ -100,7 +104,7 @@ check('IT Support is in the supply chain menu', supply(M.navFor('management', tr
 check('IT Support is still in the rental menu', paths(M.navFor('management', true).filter((g) => g.workspace === 'rental')).includes('/system/it-support'));
 check('the supply chain IT Support address keeps the supply chain sidebar', M.workspaceOf('/supply/it-support') === 'supply', M.workspaceOf('/supply/it-support'));
 check('the supply chain IT Support address is not an engine screen', !M.ENGINE_PATH['/supply/it-support']);
-const noSupply = Object.fromEntries(['serviceCases', 'serviceMetrics', 'serviceSettings', 'serviceMyCases', 'projects', 'projectDefects', 'projectHandover', 'projectFinances', 'projectSettings', 'scSales', 'scConsignment', 'scProcurement', 'scProduction', 'scTransportPlan', 'scWarehouse', 'scInvoices'].map((a) => [a, 'none']));
+const noSupply = Object.fromEntries(['serviceCases', 'serviceMetrics', 'serviceSettings', 'serviceMyCases', 'projects', 'projectDefects', 'projectHandover', 'projectFinances', 'projectSettings', 'scSales', 'scQuotations', 'scPackages', 'scVariationOrders', 'scDeliveryOrders', 'scDeliveryReturns', 'scConsignment', 'scProcurement', 'scProduction', 'scTransportPlan', 'scWarehouse', 'scInvoices'].map((a) => [a, 'none']));
 check('IT Support alone does not open the supply chain workspace', supply(M.navFor('operations_staff', true, noSupply)).length === 0, supply(M.navFor('operations_staff', true, noSupply)).join(' '));
 check('a field role gets no supply chain IT Support', !supply(M.navFor('housekeeper', true)).includes('/supply/it-support'));
 
@@ -108,7 +112,8 @@ check('a field role gets no supply chain IT Support', !supply(M.navFor('housekee
 const systemGroups = (role, access) => M.navFor(role, true, access).filter((g) => g.label === 'SYSTEM');
 check('Rental and Dream Crafter each have a SYSTEM group', systemGroups('management').map((g) => g.workspace).join(' ') === 'rental supply', systemGroups('management').map((g) => g.workspace).join(' '));
 check('Category access is in the Dream Crafter System group, next to IT Support, and not in Rental',
-  systemGroups('management').find((g) => g.workspace === 'supply')?.items.map((i) => i.path).join(' ') === '/system/category-access /supply/it-support'
+  ((supplySystem) => supplySystem.indexOf('/supply/it-support') === supplySystem.indexOf('/system/category-access') + 1 && supplySystem.includes('/system/category-access'))(
+    systemGroups('management').find((g) => g.workspace === 'supply')?.items.map((i) => i.path) ?? [])
     && !paths(M.navFor('management', true).filter((g) => g.workspace === 'rental')).includes('/system/category-access'));
 check('Category access keeps the Dream Crafter sidebar and its own breadcrumb', M.workspaceOf('/system/category-access') === 'supply' && M.findNav('/system/category-access')?.item === 'Category access',
   `${M.workspaceOf('/system/category-access')} ${JSON.stringify(M.findNav('/system/category-access'))}`);
@@ -137,8 +142,8 @@ check('PROJECTS opens the six project addresses in order', projGroup?.items.map(
 check('Projects needs the engine', !paths(M.navFor('management', false)).includes('/projects/list'));
 check('Projects follows the Projects area', !paths(M.navFor('operations_staff', true, { projects: 'none' })).includes('/projects/list'));
 check('the /beta/ addresses are no longer menu destinations', !('/beta/projects' in M.ENGINE_PATH) && !('/beta/calendar' in M.ENGINE_PATH) && !('/beta/home' in M.ENGINE_PATH));
-check('an engine project workspace keeps Projects highlighted', M.menuPathFor('/beta/projects/12?tab=defects') === '/projects/list', M.menuPathFor('/beta/projects/12?tab=defects'));
-check('the engine renovation calendar keeps Calendar highlighted', M.menuPathFor('/beta/calendar') === '/projects/calendar', M.menuPathFor('/beta/calendar'));
+check('an engine project workspace keeps Projects highlighted', M.menuPathFor('/renovation/projects/12?tab=defects') === '/projects/list', M.menuPathFor('/renovation/projects/12?tab=defects'));
+check('the engine renovation calendar keeps Calendar highlighted', M.menuPathFor('/renovation/calendar') === '/projects/calendar', M.menuPathFor('/renovation/calendar'));
 
 // Finance as one group, its eight parts opening to their screens (chew, 2 Nov 2026), the same in both sidebars;
 // every engine finance screen is in it once.

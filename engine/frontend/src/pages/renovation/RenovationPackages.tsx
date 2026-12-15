@@ -82,11 +82,11 @@ export function RenovationPackages(): ReactElement {
         primaryAction={canEdit ? <Button variant="primary" icon={<Plus size={14} />} onClick={() => navigate('/scm/renovation/packages/new')}>New package</Button> : undefined}
         actions={canEdit ? <Button variant="secondary" icon={<FileDown size={14} />} onClick={() => setFromSo(true)}>Save from a sales order</Button> : undefined}
       />
-      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard pending={pending} {...failed} label="Active packages" value={String(active.filter((r) => r.kind === 'PACKAGE').length)} subtitle="Offered in the SO search" rail="bg-primary" active />
-        <StatCard pending={pending} {...failed} label="Active kits" value={String(active.filter((r) => r.kind === 'KIT').length)} subtitle="Kits of a few items" rail="bg-accent" />
-        <StatCard pending={pending} {...failed} label="Used" value={String(all.reduce((s, r) => s + r.used, 0))} subtitle="Variation orders that took one" rail="bg-synced" />
-        <StatCard pending={pending} {...failed} label="No SLA yet" value={String(active.filter((r) => !r.slaSet).length)} subtitle="Active ones without SLA days" tone="error" rail="bg-err" />
+      <div className="mb-3 flex flex-wrap gap-2">
+        <StatCard compact pending={pending} {...failed} label="Active packages" value={String(active.filter((r) => r.kind === 'PACKAGE').length)} subtitle="Offered in the SO search" active />
+        <StatCard compact pending={pending} {...failed} label="Active kits" value={String(active.filter((r) => r.kind === 'KIT').length)} subtitle="Kits of a few items" />
+        <StatCard compact pending={pending} {...failed} label="Used" value={String(all.reduce((s, r) => s + r.used, 0))} subtitle="Variation orders that took one" />
+        <StatCard compact pending={pending} {...failed} label="No SLA yet" value={String(active.filter((r) => !r.slaSet).length)} subtitle="Active ones without SLA days" tone="error" />
       </div>
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <FilterPills options={KIND_FILTERS.map((f) => ({ ...f, count: pending ? undefined : all.filter((r) => !f.value || r.kind === f.value).length }))} value={kind} onChange={setKind} />

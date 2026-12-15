@@ -9,16 +9,17 @@ import { eventTypeKnown, listWorkTypes } from "../services/renovation/workTypes"
 import { Hono, type Context } from "hono";
 import { TRANSIENT_CONN_RE } from "../db/d1-compat";
 import type { Env } from "../types";
+import type { AuthUser } from "../services/auth";
 import { requirePageAccess, requirePermission } from "../middleware/auth";
 import { activeCompanySql, requireActiveCompanyId } from "../scm/lib/companyScope";
 import { todayMyt } from "../scm/lib/my-time";
 import { builtinPosOf, poDrawings, projectDrawings, recordDrawingAmendments } from "../services/renovation/betaBuiltinPo";
-import { financeHiddenForUser } from "../services/pmsAccess";
+import { financeHiddenForUser, isProductCostViewer } from "../services/pmsAccess";
 import { keepVisiblePos, loadCategoryScope, type CategoryScope } from "../services/categoryAccess";
 import { setChecklistStatus } from "../services/projects";
 import { calendarMePersonIds } from "../services/renovation/calendarItems";
 import { syncPeopleFromUsers } from "../services/renovation/peopleSync";
-import { teamPersonIds, teamProjectSql } from "../services/renovation/teamScope";
+import { teamPersonIds, teamProjectSql, teamStaffIds } from "../services/renovation/teamScope";
 import { hasPermission } from "../services/permissions";
 import { isMissingRelation, loadProjectRows, loadRenovationFacts, type Db, type DbStmt } from "../services/renovation/load";
 import { PROJECT_SO_SQL, projectPayments, type ProjectSoRow } from "../services/renovation/projectPayments";
@@ -34,7 +35,7 @@ import {
   type BoardReviewRow,
 } from "../services/renovation/betaBoard";
 import { loadClientItems, loadProjectPoLines, loadProjectVos } from "../services/renovation/betaVoPo";
-import { bindSupplier, cleanLinePlan, contractLineOf, lineSupplierState, loadProjectLines, notRawMaterials, projectLine, saveLinePlan, saveLinePlans, saveLineSupplier, supplierBinding } from "../services/renovation/betaLines";
+import { bindSupplier, cleanLinePlan, contractLineOf, lineSupplierState, loadProjectLines, notRawMaterials, projectLine, saveLinePlan, saveLinePlans, saveLineSupplier, supplierBinding, withoutCost } from "../services/renovation/betaLines";
 import { patchContract } from "../scm/lib/renovation-so";
 import { inRenoTx, RenoError, sqlFor } from "../scm/lib/renovation-db";
 import { saveMaterialsAndFollow } from "../scm/lib/renovation-line-materials";
@@ -56,8 +57,17 @@ import { datedAt, plainEntry, readProjectTimeline, taskCodeLabel, timelineNotesR
 import { docFlowColumnsReady } from "../scm/routes/renovation-doc-flow";
 import { attachmentsReady, linkedFilesFor, listFilesFor, orderLineFiles, podFilesFor, textArray, type DocFile } from "../scm/lib/doc-attachments";
 import { brandVisibleSql, loadBrandSide } from "../services/projectBrandScope";
+import { DESIGN_OVERRIDE_PERMISSION, cleanReason, designKindOf, remarkStmt } from "../services/renovation/designAmendments";
 
 type Ctx = Context<{ Bindings: Env }>;
+
+/** Selling prices and the customer's payments on a project: whoever may see project money, and a salesperson, who quotes
+    and collects them (owner, 27 Nov 2026: sales never see costs, but they see what they sell). */
+function sellingMoneyVisible(user: AuthUser | undefined): boolean {
+  if (!financeHiddenForUser(user)) return true;
+  return (user?.page_access["scm.sales"] ?? "none") !== "none";
+}
+
 const app = new Hono<{ Bindings: Env }>();
 
 const db = (c: Ctx): Db => c.env.DB as unknown as Db;
@@ -113,7 +123,7 @@ async function designFileOf(c: Ctx, fileId: number): Promise<DesignFileRow | nul
 const TS = (col: string): string => `to_char(${col} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`;
 
 async function paymentsFor(c: Ctx, projectId: number, companyId: number): Promise<BetaPayments> {
-  if (financeHiddenForUser(c.get("user"))) return { state: "hidden" };
+  if (!sellingMoneyVisible(c.get("user"))) return { state: "hidden" };
   try {
     const so = await db(c).prepare(PROJECT_SO_SQL("so.project_id = ?")).bind(projectId, companyId).first<ProjectSoRow>();
     if (!so) return { state: "none" };
@@ -136,9 +146,9 @@ app.get("/projects/:id/workspace", requirePageAccess("projects.list"), async (c)
       db(c).prepare(`SELECT design_3d_days::int AS d3, design_2d_days::int AS d2 FROM project_beta_settings WHERE company_id = ?`)
         .bind(co).first<{ d3: number; d2: number }>(),
       db(c).prepare(
-        `SELECT file_id::int AS file_id, sent_on::text AS sent_on, due_on::text AS due_on, approved_on::text AS approved_on, approved_by_name, approval_note
+        `SELECT file_id::int AS file_id, sent_on::text AS sent_on, resent_on::text AS resent_on, due_on::text AS due_on, approved_on::text AS approved_on, approved_by_name, approval_note
            FROM project_design_file_reviews WHERE project_id = ? ORDER BY file_id`,
-      ).bind(id).all<{ file_id: number; sent_on: string | null; due_on: string | null; approved_on: string | null; approved_by_name: string | null; approval_note: string | null }>(),
+      ).bind(id).all<{ file_id: number; sent_on: string | null; resent_on: string | null; due_on: string | null; approved_on: string | null; approved_by_name: string | null; approval_note: string | null }>(),
       db(c).prepare(
         `SELECT d.id::int AS id, d.phase, d.location, d.item_description, d.trade, d.due_date::text AS due_date, d.reported_at, u.name AS reported_by_name,
                 d.photo_r2_key, d.after_photo_r2_key, ${TS("d.fixed_at")} AS fixed_at, ${TS("d.closed_at")} AS closed_at, d.redo_count::int AS redo_count
@@ -153,7 +163,7 @@ app.get("/projects/:id/workspace", requirePageAccess("projects.list"), async (c)
     return c.json({
       settings: { design3dDays: settings?.d3 ?? BETA_DEFAULT_3D_DAYS, design2dDays: settings?.d2 ?? BETA_DEFAULT_2D_DAYS },
       reviews: (reviews.results ?? []).map((r) => ({
-        fileId: r.file_id, sentOn: r.sent_on, dueOn: r.due_on, approvedOn: r.approved_on, approvedByName: r.approved_by_name, approvalNote: r.approval_note,
+        fileId: r.file_id, sentOn: r.sent_on, resentOn: r.resent_on, dueOn: r.due_on, approvedOn: r.approved_on, approvedByName: r.approved_by_name, approvalNote: r.approval_note,
       })),
       defects: (defects.results ?? []).map((d) => ({
         id: d.id, phase: d.phase, location: d.location, description: d.item_description, trade: d.trade, dueDate: d.due_date, reportedAt: d.reported_at,
@@ -321,12 +331,18 @@ app.post("/design-files/:fileId/sent", requirePermission("projects.write"), asyn
   if (!f) return c.json({ error: "not_found" }, 404);
   const v = cleanDesignSent(await body(c), todayMyt());
   if (!v.ok) return c.json({ error: v.error, message: v.message }, 400);
+  const label = designLabel(f.kind, f.version);
+  const sentText = `Sent ${label} on ${v.value.sentOn}`;
   await db(c).batch!([
     db(c).prepare(
       `INSERT INTO project_design_file_reviews (file_id, project_id, company_id, sent_on, due_on, sent_by, updated_at) VALUES (?, ?, ?, ?::date, ?::date, ?, now())
-       ON CONFLICT (file_id) DO UPDATE SET sent_on = excluded.sent_on, due_on = excluded.due_on, sent_by = excluded.sent_by, updated_at = now()`,
+       ON CONFLICT (file_id) DO UPDATE SET
+         sent_on = coalesce(project_design_file_reviews.sent_on, excluded.sent_on),
+         resent_on = CASE WHEN project_design_file_reviews.sent_on IS NULL THEN NULL ELSE excluded.sent_on END,
+         due_on = excluded.due_on, sent_by = excluded.sent_by, updated_at = now()`,
     ).bind(fileId, f.project_id, f.company_id, v.value.sentOn, v.value.dueOn, userId(c)),
-    activityStmt(c, f.project_id, f.company_id, "beta_drawing_sent", null, designLabel(f.kind, f.version), `Sent ${v.value.sentOn}, answer due ${v.value.dueOn}`),
+    activityStmt(c, f.project_id, f.company_id, "beta_drawing_sent", null, label, sentText),
+    ...(designKindOf(f.kind) ? [remarkStmt(db(c), f.project_id, f.company_id, f.kind, "sent", sentText, userId(c))] : []),
   ]);
   return c.json({ ok: true });
 });
@@ -334,7 +350,7 @@ app.post("/design-files/:fileId/sent", requirePermission("projects.write"), asyn
 const SHOP_DRAWINGS_ITEM = "shop_drawings_signed";
 
 /** The 2D approval is the customer signing off the shop drawings: tick that checklist item the way its status route does. */
-async function tickShopDrawings(c: Ctx, projectId: number): Promise<void> {
+export async function tickShopDrawings(c: Ctx, projectId: number): Promise<void> {
   const item = await db(c).prepare(`SELECT id::int AS id, status FROM project_checklist WHERE project_id = ? AND item_key = ?`)
     .bind(projectId, SHOP_DRAWINGS_ITEM).first<{ id: number; status: string }>();
   // A project without the item (older template) has nothing to tick.
@@ -365,6 +381,8 @@ app.post("/design-files/:fileId/approval", requirePermission("projects.write"), 
                                            approval_note = excluded.approval_note, approval_recorded_by = excluded.approval_recorded_by, updated_at = now()`,
     ).bind(fileId, f.project_id, f.company_id, approvedOn, approvedByName, note, userId(c)),
     activityStmt(c, f.project_id, f.company_id, "beta_drawing_approved", approvedByName, designLabel(f.kind, f.version), [`On ${approvedOn}`, note].filter(Boolean).join(" · ")),
+    ...(designKindOf(f.kind) ? [remarkStmt(db(c), f.project_id, f.company_id, f.kind, "approved",
+      [`${designLabel(f.kind, f.version)} approved by ${approvedByName} on ${approvedOn}`, note].filter(Boolean).join(". "), userId(c))] : []),
   ]);
   /* The approval stands whatever happens here: a failure is kept on the project's activity, so a PO is not left unrecorded unseen. */
   let amended: string[] = [];
@@ -502,6 +520,31 @@ async function boardPayments(c: Ctx, companyId: number, scope: string): Promise<
   return out;
 }
 
+interface BoardDesignExtras {
+  skipped: { "3d": string | null; "2d": string | null };
+  pendingAmendmentRequests: { "3d": number; "2d": number };
+  remarkCounts: { "3d": number; "2d": number };
+}
+
+const NO_DESIGN_EXTRAS: BoardDesignExtras = { skipped: { "3d": null, "2d": null }, pendingAmendmentRequests: { "3d": 0, "2d": 0 }, remarkCounts: { "3d": 0, "2d": 0 } };
+
+async function boardDesignExtras(c: Ctx, scope: string): Promise<Map<number, BoardDesignExtras>> {
+  const found = await db(c).prepare(
+    `SELECT p.id::int AS project_id, bd.skipped_3d_on::text AS skipped_3d, bd.skipped_2d_on::text AS skipped_2d,
+            (SELECT count(*) FROM project_design_amendment_requests q WHERE q.project_id = p.id AND q.kind = '3d' AND q.status = 'pending')::int AS req_3d,
+            (SELECT count(*) FROM project_design_amendment_requests q WHERE q.project_id = p.id AND q.kind = '2d' AND q.status = 'pending')::int AS req_2d,
+            (SELECT count(*) FROM project_design_remarks m WHERE m.project_id = p.id AND m.kind = '3d')::int AS rem_3d,
+            (SELECT count(*) FROM project_design_remarks m WHERE m.project_id = p.id AND m.kind = '2d')::int AS rem_2d
+       FROM projects p LEFT JOIN project_beta_design bd ON bd.project_id = p.id
+      WHERE ${scope}`,
+  ).bind().all<{ project_id: number; skipped_3d: string | null; skipped_2d: string | null; req_3d: number; req_2d: number; rem_3d: number; rem_2d: number }>();
+  return new Map((found.results ?? []).map((r) => [Number(r.project_id), {
+    skipped: { "3d": r.skipped_3d, "2d": r.skipped_2d },
+    pendingAmendmentRequests: { "3d": Number(r.req_3d), "2d": Number(r.req_2d) },
+    remarkCounts: { "3d": Number(r.rem_3d), "2d": Number(r.rem_2d) },
+  }]));
+}
+
 interface EventRow {
   id: number; project_id: number | null; on_date: string; at_time: string | null; type: string; note: string | null; person_id: number | null;
   person_ids: unknown; who_text: string | null; done: boolean;
@@ -531,14 +574,15 @@ app.get("/board", requirePageAccess("projects.list"), async (c) => {
   // the people reporting to them handle, and only those people's own events (services/renovation/teamScope.ts).
   const seeAll = hasPermission(user?.permissions_set ?? user?.permissions ?? [], "projects.manage");
   const team = seeAll ? null : await teamPersonIds(db(c), user?.id, user?.email);
-  const teamSql = team == null ? "" : ` AND ${teamProjectSql(team)}`;
+  const staffTeam = seeAll ? [] : await teamStaffIds(db(c), user.email);
+  const teamSql = team == null ? "" : ` AND ${teamProjectSql(team, staffTeam)}`;
   const brandSql = brandVisibleSql(await loadBrandSide(db(c), user));
   const scope = `p.project_kind = 'renovation' AND p.archived_at IS NULL${coSql(c, "p.company_id")}${projectId == null ? "" : ` AND p.id = ${projectId}`}${teamSql}${brandSql}`;
   const eventScope = `${projectId == null ? "" : ` AND e.project_id = ${projectId}`}${team == null ? "" : ` AND (e.person_id IN (${[0, ...team].join(",")}) OR e.person_ids && ARRAY[${[0, ...team].join(",")}]::bigint[] OR (e.project_id IS NOT NULL${teamSql}))`}${brandSql ? ` AND (e.project_id IS NULL OR (TRUE${brandSql}))` : ""}`;
-  const hidden = financeHiddenForUser(user);
+  const hidden = !sellingMoneyVisible(user);
   try {
     // One query per data set over the whole scoped project list, grouped in code below.
-    const [settings, people, projects, files, notes, reviews, appointments, events, payments, meIds, workTypes, designEvents, soLines] = await Promise.all([
+    const [settings, people, projects, files, notes, reviews, appointments, events, payments, meIds, workTypes, designEvents, soLines, designExtras] = await Promise.all([
       db(c).prepare(`SELECT design_3d_days::int AS d3, design_2d_days::int AS d2 FROM project_beta_settings WHERE company_id = ?`)
         .bind(companyId).first<{ d3: number; d2: number }>(),
       boardPeople(c, companyId),
@@ -571,7 +615,7 @@ app.get("/board", requirePageAccess("projects.list"), async (c) => {
           WHERE ${scope} ORDER BY n.project_id, n.noted_on, n.id`,
       ).bind().all<BoardNoteRow>(),
       db(c).prepare(
-        `SELECT r.file_id::int AS file_id, r.project_id::int AS project_id, r.sent_on::text AS sent_on, r.approved_on::text AS approved_on
+        `SELECT r.file_id::int AS file_id, r.project_id::int AS project_id, r.sent_on::text AS sent_on, r.resent_on::text AS resent_on, r.approved_on::text AS approved_on
            FROM project_design_file_reviews r JOIN projects p ON p.id = r.project_id
            JOIN project_design_files f ON f.id = r.file_id AND f.kind IN ('3d', '2d')
           WHERE ${scope} ORDER BY r.project_id, r.file_id`,
@@ -590,7 +634,7 @@ app.get("/board", requirePageAccess("projects.list"), async (c) => {
             AND (e.project_id IS NULL OR (p.project_kind = 'renovation' AND p.archived_at IS NULL))${eventScope}
           ORDER BY e.on_date, e.at_time NULLS LAST, e.id`,
       ).bind(companyId, range.value.from, range.value.to).all<EventRow>(),
-      hidden ? Promise.resolve(new Map<number, BoardPayment>()) : boardPayments(c, companyId, scope),
+      boardPayments(c, companyId, scope),
       calendarMePersonIds(db(c), user?.id, user?.email),
       listWorkTypes(db(c), companyId),
       // Design works of the list (migration 0342) booked on the calendar, any date: the newest booking of each work per
@@ -613,6 +657,7 @@ app.get("/board", requirePageAccess("projects.list"), async (c) => {
         project_id: number; id: string; item_code: string | null; item_group: string | null; variants: Record<string, unknown> | null;
         prod_category: string | null; prod_sub: string | null; doc_no: string | null; description: string | null;
       }>(),
+      boardDesignExtras(c, scope),
     ]);
     if (projectId != null && (projects.results ?? []).length === 0) return c.json({ error: "not_found" }, 404);
     const sets = {
@@ -625,6 +670,7 @@ app.get("/board", requirePageAccess("projects.list"), async (c) => {
     return c.json({
       today,
       mePersonId: peopleList.find((p) => p.offered && mine.has(p.id))?.id ?? peopleList.find((p) => mine.has(p.id))?.id ?? null,
+      canOverrideDesign: hasPermission(user.permissions_set, DESIGN_OVERRIDE_PERMISSION),
       settings: { design3dDays: settings?.d3 ?? BETA_DEFAULT_3D_DAYS, design2dDays: settings?.d2 ?? BETA_DEFAULT_2D_DAYS, amendmentDays: BETA_AMENDMENT_DAYS },
       people: peopleList,
       workTypes,
@@ -636,8 +682,11 @@ app.get("/board", requirePageAccess("projects.list"), async (c) => {
           id: l.id, docNo: l.doc_no, description: l.description,
           itemCode: l.item_code, itemGroup: l.item_group, prodCategory: l.prod_category, prodSub: l.prod_sub, variants: l.variants,
         })));
+        const raw = payments.get(id);
         return {
           ...buildBoardProject(p, sets, paymentOf(id)),
+          secondPaymentReceived: raw?.state === "ok" && raw.paid >= 2,
+          ...(designExtras.get(id) ?? NO_DESIGN_EXTRAS),
           works: (designEvents.results ?? []).filter((e) => Number(e.project_id) === id).map((e) => ({ type: e.type, onDate: e.on_date, atTime: e.at_time, done: !!e.done })),
           variants: { lines: lines.length, missing: open.length, pending: open.slice(0, 200) },
         };
@@ -695,23 +744,27 @@ app.put("/projects/:id/design", requirePermission("projects.write"), async (c) =
   return c.json({ ok: true });
 });
 
-app.put("/design-notes/:noteId/days", requirePermission("projects.write"), async (c) => {
-  const noteId = parseId(c.req.param("noteId"));
-  if (!noteId) return c.json({ error: "invalid_id" }, 400);
-  const n = await db(c).prepare(
-    `SELECT n.project_id::int AS project_id, n.kind, p.company_id::int AS company_id
-       FROM project_design_notes n JOIN projects p ON p.id = n.project_id
-      WHERE n.id = ? AND p.project_kind = 'renovation'${coSql(c, "p.company_id")}`,
+app.put("/design-notes/:noteId/days", requirePermission(DESIGN_OVERRIDE_PERMISSION), async (ctx) => {
+  const noteId = parseId(ctx.req.param("noteId"));
+  if (!noteId) return ctx.json({ error: "invalid_id" }, 400);
+  const designNote = await db(ctx).prepare(
+    `SELECT designNote.project_id::int AS project_id, designNote.kind, p.company_id::int AS company_id
+       FROM project_design_notes n JOIN projects p ON p.id = designNote.project_id
+      WHERE n.id = ? AND p.project_kind = 'renovation'${coSql(ctx, "p.company_id")}`,
   ).bind(noteId).first<{ project_id: number; kind: string; company_id: number }>();
-  if (!n) return c.json({ error: "not_found" }, 404);
-  const v = cleanNoteDays(await body(c));
-  if (!v.ok) return c.json({ error: v.error, message: v.message }, 400);
-  await db(c).batch!([
-    db(c).prepare(`INSERT INTO project_beta_note_days (note_id, days) VALUES (?, ?) ON CONFLICT (note_id) DO UPDATE SET days = excluded.days`)
-      .bind(noteId, v.value.days),
-    activityStmt(c, n.project_id, n.company_id, "beta_note_days", n.kind.toUpperCase(), String(v.value.days), null),
+  if (!designNote) return ctx.json({ error: "not_found" }, 404);
+  const input = await body(ctx);
+  const noteDays = cleanNoteDays(input);
+  if (!noteDays.ok) return ctx.json({ error: noteDays.error, message: noteDays.message }, 400);
+  const reason = cleanReason(input.reason);
+  if (!reason.ok) return ctx.json({ error: reason.error, message: reason.message }, 400);
+  await db(ctx).batch!([
+    db(ctx).prepare(`INSERT INTO project_beta_note_days (note_id, days) VALUES (?, ?) ON CONFLICT (note_id) DO UPDATE SET days = excluded.days`)
+      .bind(noteId, noteDays.value.days),
+    activityStmt(ctx, designNote.project_id, designNote.company_id, "beta_note_days", designNote.kind.toUpperCase(), String(noteDays.value.days), reason.value),
+    ...(designKindOf(designNote.kind) ? [remarkStmt(db(ctx), designNote.project_id, designNote.company_id, designNote.kind, "days", `Amendment days set to ${noteDays.value.days}. Reason: ${reason.value}`, userId(ctx))] : []),
   ]);
-  return c.json({ ok: true });
+  return ctx.json({ ok: true });
 });
 
 // ── Appointments: site measure, carpentry measure, site briefing ─────────
@@ -879,7 +932,7 @@ app.get("/projects/:id/vo", requirePageAccess("projects.list"), async (c) => {
   if (!id) return c.json({ error: "invalid_id" }, 400);
   const co = await projectCompany(c, id);
   if (co == null) return c.json({ error: "not_found" }, 404);
-  return readOr(c, "VO list", async () => loadProjectVos(db(c), id, co, !financeHiddenForUser(c.get("user")), await categoryScope(c)));
+  return readOr(c, "VO list", async () => loadProjectVos(db(c), id, co, sellingMoneyVisible(c.get("user")), await categoryScope(c)));
 });
 
 app.get("/projects/:id/po", requirePageAccess("projects.list"), async (c) => {
@@ -912,7 +965,8 @@ app.get("/projects/:id/lines", requirePageAccess("projects.list"), async (c) => 
     const scope = await categoryScope(c);
     const vo = await loadProjectVos(db(c), id, co, false, scope);
     const labels = new Map(vo.vos.filter((v) => v.key.startsWith("a:")).map((v) => [v.key.slice(2), v.label] as const));
-    return loadProjectLines(db(c), id, co, !financeHiddenForUser(c.get("user")), labels, scope);
+    const answer = await loadProjectLines(db(c), id, co, sellingMoneyVisible(c.get("user")), labels, scope);
+    return isProductCostViewer(c.get("user")) ? answer : withoutCost(answer);
   });
 });
 
@@ -1292,7 +1346,7 @@ app.patch("/defects/:defectId", requirePermission("projects.write"), async (c) =
     and site receipts. */
 async function betaTimelineExtras(c: Ctx, projectId: number, companyId: number): Promise<TimelineEntry[]> {
   const q = (sql: string) => projectDocSql(sql, projectId, companyId);
-  const hidden = financeHiddenForUser(c.get("user"));
+  const hidden = !sellingMoneyVisible(c.get("user"));
   const safe = (p: Promise<Row[]>): Promise<Row[]> => p.catch((e: unknown) => { if (isMissingRelation(e)) return []; throw e; });
   const [quotes, sos, orders, invoices, pays, vos, dos, grs] = await Promise.all([
     safe(rowsOf(c, q(`SELECT q.id::text AS id, q.quote_no, q.status::text AS status, q.current_rev, ${TS("q.created_at")} AS created_at,

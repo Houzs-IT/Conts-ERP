@@ -57,48 +57,23 @@ describe('CancelRequestPanel', () => {
     expect(screen.queryByTestId('cancel-request-panel')).toBeNull();
   });
 
-  it('says what is waiting, why, and who signed', () => {
-    open = row({ status: 'L1_APPROVED', l1_by: 21, l1_by_name: 'Ben', l1_at: '2026-09-08T02:00:00Z' });
+  it('says what a leftover request is waiting on and why', () => {
     mount();
     expect(screen.getByText('Cancellation requested')).toBeTruthy();
-    expect(screen.getByText('Waiting for level-2 approval (1 of 2)')).toBeTruthy();
+    expect(screen.getByText('Waiting for approval (0 of 0)')).toBeTruthy();
     expect(screen.getByText(/Customer cancelled the order/)).toBeTruthy();
     expect(screen.getByText(/Raised by Amy/)).toBeTruthy();
-    expect(screen.getByText(/Level 1: Ben/)).toBeTruthy();
-    expect(screen.getByText(/Level 2: pending/)).toBeTruthy();
-    /* A bystander gets no buttons at all. */
     expect(screen.queryByRole('button')).toBeNull();
   });
 
-  it('level 1: the level-1 desk approves and is told level 2 is next', async () => {
-    viewer = { id: 21, perms: ['scm.so_cancel.approve_l1'] };
-    const onExecute = mount();
-    fireEvent.click(screen.getByText('Approve (level 1)'));
-    await waitFor(() => expect(approveAsync).toHaveBeenCalledWith({ key: 'SO-1' }));
-    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ confirmLabel: 'Approve (level 1)', danger: false }));
-    expect(onExecute).not.toHaveBeenCalled();
-    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ title: 'Level-1 approval recorded' }));
-  });
-
-  it('level 2: a DIFFERENT person approves and the page\'s own cancel runs', async () => {
-    open = row({ status: 'L1_APPROVED', l1_by: 21, l1_by_name: 'Ben', l1_at: '2026-09-08T02:00:00Z' });
-    approveAsync.mockResolvedValueOnce({ request: {}, execute: true });
+  it('a sales order has no approval step, so no desk is offered Approve or Reject', () => {
     viewer = { id: 31, perms: ['*'] };
-    const onExecute = mount();
-    fireEvent.click(screen.getByText('Approve & cancel (level 2)'));
-    await waitFor(() => expect(onExecute).toHaveBeenCalledTimes(1));
-    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ danger: true }));
-  });
-
-  it('the level-1 signer does not get the level-2 button, and the requester gets neither', () => {
-    open = row({ status: 'L1_APPROVED', l1_by: 21, l1_by_name: 'Ben', l1_at: '2026-09-08T02:00:00Z' });
-    viewer = { id: 21, perms: ['*'] };
     mount();
     expect(screen.queryByText(/Approve/)).toBeNull();
-    expect(screen.getByText('Reject')).toBeTruthy();
+    expect(screen.queryByText('Reject')).toBeNull();
   });
 
-  it('the requester may withdraw; an approver may reject with a reason', async () => {
+  it('the requester may withdraw a leftover request', async () => {
     viewer = { id: 11, perms: [] };
     mount();
     fireEvent.click(screen.getByText('Withdraw request'));
@@ -106,25 +81,10 @@ describe('CancelRequestPanel', () => {
     expect(screen.queryByText('Reject')).toBeNull();
   });
 
-  it('reject asks why and sends the reason', async () => {
-    viewer = { id: 31, perms: ['scm.so_cancel.approve_l2'] };
-    mount();
-    fireEvent.click(screen.getByText('Reject'));
-    await waitFor(() => expect(rejectAsync).toHaveBeenCalledWith({ key: 'SO-1', reason: 'Production has already started' }));
-  });
-
   it('an APPROVED request offers Cancel now to retry the page\'s cancel', () => {
     open = row({ status: 'APPROVED', l1_by: 21, l2_by: 31 });
     const onExecute = mount();
     fireEvent.click(screen.getByText('Cancel now'));
     expect(onExecute).toHaveBeenCalledTimes(1);
-  });
-
-  it('a refused approve reaches the person', async () => {
-    approveAsync.mockRejectedValueOnce(new Error('You raised this request — someone else has to approve it.'));
-    viewer = { id: 21, perms: ['*'] };
-    mount();
-    fireEvent.click(screen.getByText('Approve (level 1)'));
-    await waitFor(() => expect(notify).toHaveBeenCalledWith(expect.objectContaining({ tone: 'error', title: 'Could not approve' })));
   });
 });

@@ -9,13 +9,13 @@ import { afterEach, describe, expect, test } from 'vitest';
 import { fakeSb, publicTablesOnly } from '../scm/lib/fake-postgrest';
 import {
 /* eslint-disable @typescript-eslint/no-explicit-any -- Hono context and PostgREST client, untyped as in the routes they sit beside */
-  checkReceiptsHandler, claimsDeps, createFloatHandler, financeReceiptsHandler, listFloatsHandler, optionsHandler, receiptVoucherHandler, rejectReceiptHandler,
+  changeReceiptAccountsHandler, checkReceiptsHandler, claimsDeps, createFloatHandler, financeReceiptsHandler, listFloatsHandler, optionsHandler, receiptVoucherHandler, rejectReceiptHandler,
   repaidReceiptHandler, setReceiptRecoveryHandler, topUpHandler, updateFloatHandler, writeOffReceiptHandler, EDIT_KEY, FULL_KEY,
 } from './petty-cash-routes';
 
 const CO = 1;
 const CHART = [
-  ...['905-0000', '305-0100'].map(code => ({ account_code: code, account_name: code, account_type: 'ASSET', parent_code: null, is_active: true, company_id: CO })),
+  ...['905-0000', '305-0100', '906-0000'].map(code => ({ account_code: code, account_name: code, account_type: 'ASSET', parent_code: null, is_active: true, company_id: CO })),
   { account_code: '310-0010', account_name: 'MAYBANK', account_type: 'ASSET', parent_code: null, is_active: true, acc_money: true, special_type: 'SBK', company_id: CO },
   { account_code: '315-0100', account_name: 'PETTY CASH - ALEX (RENO)', account_type: 'ASSET', parent_code: null, is_active: true, acc_money: true, special_type: 'SCH', company_id: CO },
   { account_code: '315-0101', account_name: 'PETTY CASH - AMIN', account_type: 'ASSET', parent_code: null, is_active: true, acc_money: true, special_type: 'SCH', company_id: CO },
@@ -56,6 +56,7 @@ const app = (sb: ReturnType<typeof world>, perms: string[]) => {
   a.get('/options', optionsHandler);
   a.post('/floats/:id/top-up', topUpHandler);
   a.post('/receipts/check', checkReceiptsHandler);
+  a.post('/receipts/:id/accounts', changeReceiptAccountsHandler);
   a.post('/receipts/:id/reject', rejectReceiptHandler);
   a.post('/receipts/:id/repaid', repaidReceiptHandler);
   a.post('/receipts/:id/write-off', writeOffReceiptHandler);
@@ -173,6 +174,43 @@ describe('checking', () => {
   });
 });
 
+describe('changing the account after the first save (finance, 9 Dec 2026)', () => {
+  test('waiting for a check: the line changes, nothing is booked', async () => {
+    const sb = world();
+    const res = await post(app(sb, [EDIT_KEY]), '/receipts/R1/accounts', { lines: [{ id: 'L1', accountCode: '906-0000' }] });
+    expect(res.status).toBe(200);
+    expect(sb.tables.staff_receipt_lines.find(l => l.id === 'L1')?.account_code).toBe('906-0000');
+    expect(sb.tables.journal_entries).toHaveLength(0);
+  });
+  test('checked: the journal is reversed on its own day and booked again on the new account', async () => {
+    const sb = world();
+    await post(app(sb, [EDIT_KEY]), '/receipts/check', { items: [{ id: 'R1' }] });
+    const res = await post(app(sb, [EDIT_KEY]), '/receipts/R1/accounts', { lines: [{ id: 'L1', accountCode: '906-0000' }] });
+    expect(res.status).toBe(200);
+    expect(sb.tables.staff_receipt_lines.find(l => l.id === 'L1')?.account_code).toBe('906-0000');
+    const live = sb.tables.journal_entries.filter(j => j.source_type === 'CLM' && !j.reversed);
+    expect(live).toHaveLength(1);
+    expect(live[0]!.entry_date).toBe('2026-11-03');
+    expect(sb.tables.journal_entry_lines.filter(l => l.journal_entry_id === live[0]!.id).map(l => [l.account_code, l.debit_sen, l.credit_sen]))
+      .toEqual([['906-0000', 4500, 0], ['315-0101', 0, 4500]]);
+    expect(sb.tables.staff_receipts.find(r => r.id === 'R1')?.je_id).toBe(live[0]!.id);
+  });
+  test('an account a receipt may not book to is refused and nothing moves', async () => {
+    const sb = world();
+    await post(app(sb, [EDIT_KEY]), '/receipts/check', { items: [{ id: 'R1' }] });
+    const res = await post(app(sb, [EDIT_KEY]), '/receipts/R1/accounts', { lines: [{ id: 'L1', accountCode: '310-0010' }] });
+    expect(res.status).toBe(422);
+    expect(sb.tables.staff_receipt_lines.find(l => l.id === 'L1')?.account_code).toBe('905-0000');
+    expect(sb.tables.journal_entries.filter(j => !j.reversed)).toHaveLength(1);
+  });
+  test('a rejected receipt is refused, and so is someone without edit rights', async () => {
+    const sb = world();
+    sb.tables.staff_receipts[0].status = 'REJECTED';
+    expect((await post(app(sb, [EDIT_KEY]), '/receipts/R1/accounts', { lines: [{ id: 'L1', accountCode: '906-0000' }] })).status).toBe(409);
+    expect((await post(app(sb, []), '/receipts/R1/accounts', { lines: [{ id: 'L1', accountCode: '906-0000' }] })).status).toBe(403);
+  });
+});
+
 describe('rejecting, repaying, writing off', () => {
   test('a rejection needs a reason; a repayment adds the cash back once', async () => {
     const sb = world();
@@ -183,6 +221,23 @@ describe('rejecting, repaying, writing off', () => {
     expect((await post(a, '/receipts/R1/repaid')).status).toBe(200);
     expect((await post(a, '/receipts/R1/repaid')).status).toBe(409);
     expect((await (await a.request('/floats')).json() as any).floats[0].balanceSen).toBe(100000);
+  });
+  test('finance, 7 Dec 2026 (CLM-2611-008): a checked claim nothing pays yet can be rejected; one with a voucher or a float cannot', async () => {
+    const sb = world();
+    (sb as any).tables.staff_receipt_recoveries = [];
+    const rows = (sb as any).tables.staff_receipts as Array<Record<string, unknown>>;
+    rows.find(r => r.id === 'R2')!.status = 'CHECKED';
+    rows.find(r => r.id === 'R1')!.status = 'CHECKED';
+    const a = app(sb, [EDIT_KEY]);
+    expect((await post(a, '/receipts/R1/reject', { reason: 'Paid by top-up' })).status).toBe(409); // a float's: its check posted a journal
+    rows.find(r => r.id === 'R2')!.payback_pv_id = 'PV1';
+    expect((await post(a, '/receipts/R2/reject', { reason: 'Paid already' })).status).toBe(409); // a voucher pays it
+    rows.find(r => r.id === 'R2')!.payback_pv_id = null;
+    (sb as any).tables.staff_receipt_recoveries.push({ receipt_id: 'R2', unit_id: 'U1', amount_sen: 3000, adjustment_id: 'ADJ1' });
+    expect((await post(a, '/receipts/R2/reject', { reason: 'Paid already' })).status).toBe(409); // an owner is charged
+    (sb as any).tables.staff_receipt_recoveries.length = 0;
+    expect((await post(a, '/receipts/R2/reject', { reason: 'Paid by the float top-up' })).status).toBe(200);
+    expect(rows.find(r => r.id === 'R2')).toMatchObject({ status: 'REJECTED', reject_reason: 'Paid by the float top-up' });
   });
   test("a write-off needs full access and posts Dr the chosen account, Cr the float's account", async () => {
     const sb = world();
@@ -280,6 +335,14 @@ describe('the bank given on a claim', () => {
     onClaim(sb, { status: 'CHECKED' });
     expect((await post(app(sb, [FULL_KEY]), '/receipts/R2/voucher', { bankAccountCode: '310-0010' })).status).toBe(201);
     expect(String(made[0].notes)).toContain('CIMB Bank 8000111222');
+  });
+
+  test("V2b: the list names the PO a claim paid for (chew, 2 Dec 2026)", async () => {
+    const sb = world();
+    sb.tables.purchase_orders = [{ id: 'PO1', company_id: CO, po_number: 'TC-PO-2612-006' }];
+    Object.assign(sb.tables.staff_receipts.find((r: any) => r.id === 'R2')!, { purchase_order_id: 'PO1', supplier_id: 'S1' });
+    const list = ((await (await app(sb, [FULL_KEY]).request('/receipts')).json()) as any).receipts;
+    expect(list.find((r: any) => r.id === 'R2')).toMatchObject({ purchaseOrderId: 'PO1', supplierId: 'S1', poNumber: 'TC-PO-2612-006' });
   });
 
   test("V2: the list shows each receipt's bank, and says when the claim's account is not the saved one", async () => {
@@ -402,5 +465,25 @@ describe('what the owner pays back on a claim (chew, 23 Nov 2026; 0363)', () => 
     sb2.tables.staff_receipt_recoveries = [{ receipt_id: 'R2', unit_id: 'U1', amount_sen: 2000, adjustment_id: null }];
     await post(app(sb2, [EDIT_KEY]), '/receipts/check', { items: [{ id: 'R2', lines: [{ department: 'shared', accountCode: '905-0000', amountSen: 3000 }] }] });
     expect(sb2.tables.staff_receipt_recoveries).toHaveLength(0);
+  });
+});
+
+/* A claim to me from someone who keeps a float (finance, 7 Dec 2026: CLM-2611-008 claimed what TC-HPV-2611-195 paid). */
+describe('a claim from a float keeper', () => {
+  test("carries the keeper's float and its last top-up while it waits to be paid; others carry nothing", async () => {
+    const sb = world();
+    const rows = (sb as any).tables.staff_receipts as Array<Record<string, unknown>>;
+    rows.push(receipt({ id: 'R3', receipt_no: 'CLM-2611-008', float_id: null, submitter_user_id: 'u-keeper', amount_sen: 1032480 }));
+    rows.push(receipt({ id: 'R4', receipt_no: 'CLM-2611-009', float_id: null, submitter_user_id: 'u-keeper', status: 'REJECTED' }));
+    (sb as any).tables.payment_vouchers.push(
+      { id: 'PVa', company_id: CO, pv_number: 'TC-HPV-2611-100', total_sen: 5000, voucher_date: '2026-11-02', status: 'POSTED', petty_cash_float_id: 'F1' },
+      { id: 'PVb', company_id: CO, pv_number: 'TC-HPV-2611-195', total_sen: 1026265, voucher_date: '2026-11-30', status: 'POSTED', petty_cash_float_id: 'F1' },
+      { id: 'PVc', company_id: CO, pv_number: 'TC-HPV-2612-001', total_sen: 999, voucher_date: '2026-12-01', status: 'CANCELLED', petty_cash_float_id: 'F1' },
+    );
+    const res = await (await app(sb, [FULL_KEY]).request('/receipts')).json() as any;
+    const by = (no: string) => res.receipts.find((r: any) => r.receiptNo === no);
+    expect(by('CLM-2611-008').keepsFloat).toEqual({ department: 'Maintenance', lastTopUp: { pvNumber: 'TC-HPV-2611-195', amountSen: 1026265, date: '2026-11-30', status: 'POSTED' } });
+    expect(by('CLM-2611-009').keepsFloat).toBeNull();
+    expect(by('CLM-2611-002').keepsFloat).toBeNull();
   });
 });

@@ -12,6 +12,8 @@
 import { describe, it, expect } from 'vitest';
 import {
   attributeUnlinkedDoLines,
+  deliveredAndReturnedBySoNumber,
+  netDeliveredBySoItem,
   type CoverageSoLine,
   type UnlinkedDoLine,
 } from '../src/scm/lib/do-unlinked-coverage';
@@ -130,3 +132,116 @@ describe('attributeUnlinkedDoLines', () => {
     for (const [id, , qty] of so) expect(totalFor(out, id)).toBe(qty);
   });
 });
+
+describe('netDeliveredBySoItem with an unlinked read already started', () => {
+  const linkedOnlySb = (tablesRead: string[]) => ({
+    from: (table: string) => {
+      tablesRead.push(table);
+      const linkedRows = table === 'delivery_order_items'
+        ? [{ id: 'do-linked', so_item_id: 'so-baron', qty: 1, parent: { status: 'DELIVERED' } }]
+        : [];
+      const query = {
+        select: () => query, in: () => query, is: () => query, order: () => query, range: () => query,
+        then: <R>(onFulfilled: (result: { data: unknown[]; error: null }) => R) => Promise.resolve(onFulfilled({ data: linkedRows, error: null })),
+      };
+      return query;
+    },
+  });
+
+  it('adds the unlinked lines it was handed and does not read them again', async () => {
+    const tablesRead: string[] = [];
+    const { deliveredBySoItem, doLineToSoItem } = await netDeliveredBySoItem(
+      linkedOnlySb(tablesRead),
+      [SO],
+      [soLine('so-baron', 'BARON-(K)', 3)],
+      { unlinkedDoLines: Promise.resolve([doLine('do-unlinked', 'BARON-(K)', 1)]) },
+    );
+    expect(deliveredBySoItem.get('so-baron')).toBe(2);
+    expect(doLineToSoItem.get('do-unlinked')).toBe('so-baron');
+    expect(tablesRead).toEqual(['delivery_order_items']);
+  });
+
+  it("keeps only the early linked rows that belong to the order's own lines, and reads nothing itself", async () => {
+    const tablesRead: string[] = [];
+    const { deliveredBySoItem } = await netDeliveredBySoItem(
+      linkedOnlySb(tablesRead),
+      [SO],
+      [soLine('so-baron', 'BARON-(K)', 3)],
+      {
+        unlinkedDoLines: Promise.resolve([]),
+        linkedDoLines: Promise.resolve([
+          { id: 'do-1', so_item_id: 'so-baron', qty: 2, parent: { status: 'DELIVERED' } },
+          { id: 'do-2', so_item_id: 'so-cancelled-line', qty: 5, parent: { status: 'DELIVERED' } },
+        ]),
+      },
+    );
+    expect(deliveredBySoItem.get('so-baron')).toBe(2);
+    expect(deliveredBySoItem.has('so-cancelled-line')).toBe(false);
+    expect(tablesRead).toEqual([]);
+  });
+
+  it('a failed early linked read falls back to reading by SO line', async () => {
+    const tablesRead: string[] = [];
+    const { deliveredBySoItem } = await netDeliveredBySoItem(
+      linkedOnlySb(tablesRead),
+      [SO],
+      [soLine('so-baron', 'BARON-(K)', 3)],
+      { unlinkedDoLines: Promise.resolve([]), linkedDoLines: Promise.resolve(null) },
+    );
+    expect(deliveredBySoItem.get('so-baron')).toBe(1);
+    expect(tablesRead).toEqual(['delivery_order_items']);
+  });
+
+  it('an early linked read that found nothing is trusted, so the slow read by SO line is skipped', async () => {
+    const tablesRead: string[] = [];
+    const { deliveredBySoItem } = await netDeliveredBySoItem(
+      linkedOnlySb(tablesRead),
+      [SO],
+      [soLine('so-baron', 'BARON-(K)', 3)],
+      { unlinkedDoLines: Promise.resolve([]), linkedDoLines: Promise.resolve([]) },
+    );
+    expect(deliveredBySoItem.size).toBe(0);
+    expect(tablesRead).toEqual([]);
+  });
+});
+
+describe('deliveredAndReturnedBySoNumber', () => {
+  const tableSb = (tables: Record<string, unknown[]>, tablesRead: string[], failingTable?: string) => ({
+    from: (table: string) => {
+      tablesRead.push(table);
+      const query = {
+        select: () => query, in: () => query, is: () => query, order: () => query, range: () => query,
+        then: <R>(onFulfilled: (result: { data: unknown[]; error: { message: string } | null }) => R) => Promise.resolve(onFulfilled(
+          table === failingTable ? { data: [], error: { message: 'embedded filter not supported' } } : { data: tables[table] ?? [], error: null },
+        )),
+      };
+      return query;
+    },
+  });
+
+  it('nets deliveries and returns per SO line without reading the SO lines', async () => {
+    const tablesRead: string[] = [];
+    const result = await deliveredAndReturnedBySoNumber(tableSb({
+      delivery_order_items: [
+        { id: 'do-1', so_item_id: 'so-baron', qty: 3, parent: { status: 'DELIVERED' } },
+        { id: 'do-2', so_item_id: 'so-baron', qty: 5, parent: { status: 'DRAFT' } },
+      ],
+      delivery_return_items: [{ do_item_id: 'do-1', qty_returned: 1, parent: { status: 'POSTED' } }],
+    }, tablesRead), [SO]);
+    expect(result?.get('so-baron')).toEqual({ delivered: 3, returned: 1 });
+    expect(tablesRead).not.toContain('mfg_sales_order_items');
+  });
+
+  it('hands back nothing when an unlinked DO line needs the SO lines to be placed', async () => {
+    const result = await deliveredAndReturnedBySoNumber(tableSb({
+      delivery_orders: [{ id: 'do-h', so_doc_no: SO, status: 'DELIVERED' }],
+      delivery_order_items: [{ id: 'do-unlinked', delivery_order_id: 'do-h', item_code: 'BARON-(K)', qty: 1, so_item_id: null, parent: { status: 'DELIVERED' } }],
+    }, []), [SO]);
+    expect(result).toBeNull();
+  });
+
+  it('hands back nothing when the read by SO number fails', async () => {
+    expect(await deliveredAndReturnedBySoNumber(tableSb({}, [], 'delivery_order_items'), [SO])).toBeNull();
+  });
+});
+

@@ -97,9 +97,9 @@ describe('the areas the owner named resolve to the routers he means', () => {
     });
   }
 
-  it('sales orders is ELEVEN routers, not just the SO API', () => {
+  it('sales orders is TEN routers, not just the SO API', () => {
     /* The owner asks for "sales orders"; the key he must type also carries
-       amendments, the salesperson handover, quotes, the PWP codes, the three
+       the salesperson handover, quotes, the PWP codes, the three
        scan/slip intake routes, the renovation sales documents (Conts,
        2026-10-09), the renovation SO order information (2026-10-14) and the document-files import check (2026-10-16).
        That is what the lift will actually open, and the runbook says so. */
@@ -113,9 +113,16 @@ describe('the areas the owner named resolve to the routers he means', () => {
       '/scan-payment/*',
       '/scan-so/*',
       '/slips/*',
-      '/so-amendments/*',
       '/so-handover/*',
     ]);
+  });
+
+  it('quotations, packages and VOs each lift on their own key', () => {
+    expect(prefixesForArea('scm.sales.quotations').sort()).toEqual(['/renovation/quotations/*', '/renovation/templates/*']);
+    expect(prefixesForArea('scm.sales.packages')).toEqual(['/renovation/packages/*']);
+    expect(prefixesForArea('scm.sales.amendments').sort()).toEqual(['/renovation/variation-orders/*', '/so-amendments/*']);
+    expect(areaForPath('/api/scm/renovation/quotations/12')).toBe('scm.sales.quotations');
+    expect(areaForPath('/api/scm/renovation/sales-orders/12')).toBe('scm.sales.orders');
   });
 
   it('purchase orders also carries PO amendments', () => {

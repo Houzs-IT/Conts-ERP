@@ -7,7 +7,10 @@ import { date, time } from './format';
  */
 
 /** Long edge in pixels. A phone's 4000 px photo comes down to this, which also makes a hundred uploads quicker. */
-const EDGE = 2560;
+const EDGE = 1600;
+const JPEG_QUALITY = 0.8;
+const THUMB_EDGE_PX = 320;
+const THUMB_JPEG_QUALITY = 0.7;
 let clock: { offset: number; at: number } | null = null;
 
 async function serverNow(): Promise<Date> {
@@ -50,9 +53,27 @@ export async function stampPhoto(file: File, label: string): Promise<File> {
     g.textAlign = 'right';
     lines.forEach((l, i) => g.fillText(l, x + w - pad, y + pad + i * (size + gap)));
 
-    const blob = await new Promise<Blob | null>(ok => canvas.toBlob(ok, 'image/jpeg', 0.88));
+    const blob = await new Promise<Blob | null>(ok => canvas.toBlob(ok, 'image/jpeg', JPEG_QUALITY));
     return blob ? new File([blob], file.name.replace(/\.[^.]*$/, '') + '.jpg', { type: 'image/jpeg' }) : file;
   } catch {
     return file;
+  }
+}
+
+export async function makePhotoThumbUrl(file: File): Promise<string> {
+  try {
+    const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image', resizeWidth: THUMB_EDGE_PX, resizeQuality: 'low' });
+    const scale = Math.min(1, THUMB_EDGE_PX / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    const context = canvas.getContext('2d');
+    if (!context) { bitmap.close(); return URL.createObjectURL(file); }
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    const thumbBlob = await new Promise<Blob | null>(ok => canvas.toBlob(ok, 'image/jpeg', THUMB_JPEG_QUALITY));
+    return URL.createObjectURL(thumbBlob ?? file);
+  } catch {
+    return URL.createObjectURL(file);
   }
 }

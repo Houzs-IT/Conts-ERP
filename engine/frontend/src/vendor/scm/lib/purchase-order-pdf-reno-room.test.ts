@@ -6,6 +6,13 @@ vi.mock('./sales-order-queries', async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   loadSofaCompartmentArtForPrint: async () => new Map(),
 }));
+// Delivery is not what this test checks: without this mock jsdom's doc.save wrote a PDF file into the working folder
+// and the printed-copy archive posted it to /api/doc-pdfs. A test never writes files or calls the server.
+vi.mock('./pdf-common', async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  deliverPdf: vi.fn(),
+  deliverPdfBlob: vi.fn(),
+}));
 
 type PoArgs = Parameters<typeof import('./purchase-order-pdf').generatePurchaseOrderPdf>;
 

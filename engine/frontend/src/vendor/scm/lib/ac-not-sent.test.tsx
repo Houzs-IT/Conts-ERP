@@ -68,9 +68,8 @@ describe('the frame around the reasons', () => {
     expect(AC_NOT_SENT_TONE).toBe('info');
   });
 
-  /* The backend writes this exact key (backend/tests/acNotSentWiring.test.ts is
-     the referee across the two packages); pinned here too so a rename inside
-     this module is caught by its own suite first. */
+  /* The backend writes this exact key; pinned here so a rename inside this
+     module is caught by its own suite. */
   test('the key is the one the backend writes', () => {
     expect(AC_NOT_SENT_KEY).toBe('acNotSent');
   });

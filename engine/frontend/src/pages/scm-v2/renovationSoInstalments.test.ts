@@ -1,5 +1,30 @@
 import { describe, expect, it } from "vitest";
-import { instalmentRows, nextInstalmentSen, toCollectSen } from "./renovationSoInstalments";
+import { findMatchingTerm, instalmentRows, nextInstalmentSen, toCollectSen } from "./renovationSoInstalments";
+import type { Instalment, TermTemplate } from "../../lib/renovation/api";
+
+const termTemplate = (id: string, splits: Array<[string, number]>): TermTemplate => ({
+  id, kind: "CUSTOMER", name: id, brandId: null, isDefault: false, active: true,
+  lines: splits.map(([label, pctBp], index) => ({ seq: index + 1, label, pctBp, description: "", stageCode: null, trigger: "stage_start", payableOn: null })),
+});
+const instalment = (label: string, pctBp: number, seq: number): Instalment => ({ seq, label, pctBp, description: "", stageCode: null, trigger: "stage_start" });
+
+describe("findMatchingTerm", () => {
+  const templates = [termTemplate("a", [["Deposit", 3000], ["Final", 7000]]), termTemplate("b", [["Deposit", 5000], ["Final", 5000]])];
+  it("matches by percentages and labels, ignoring case and spaces", () => {
+    const rows = [instalment(" deposit ", 5000, 1), instalment("FINAL", 5000, 2)];
+    expect(findMatchingTerm(rows, templates)?.id).toBe("b");
+  });
+  it("is undefined when a percentage was edited", () => {
+    expect(findMatchingTerm([instalment("Deposit", 3000, 1), instalment("Final", 6500, 2)], templates)).toBeUndefined();
+  });
+  it("is undefined when a label was edited or a row added", () => {
+    expect(findMatchingTerm([instalment("Booking", 3000, 1), instalment("Final", 7000, 2)], templates)).toBeUndefined();
+    expect(findMatchingTerm([instalment("Deposit", 3000, 1), instalment("Final", 7000, 2), instalment("Extra", 0, 3)], templates)).toBeUndefined();
+  });
+  it("is undefined for no rows", () => {
+    expect(findMatchingTerm([], templates)).toBeUndefined();
+  });
+});
 
 const view = (orderPaidSen = 0, orderWaitingSen = 0, invoicePaidSen = 0) => ({
   receivedSen: orderPaidSen + invoicePaidSen, orderPaidSen, orderWaitingSen, waitingSen: orderWaitingSen, revisedContractSen: 100_000,
@@ -22,6 +47,25 @@ describe("renovation SO instalments", () => {
   it("fills the instalments in order with the confirmed money recorded on the order", () => {
     const rows = instalmentRows(view(45_000));
     expect(rows.map((r) => r.paidSen)).toEqual([30_000, 15_000, 0, 0]);
+  });
+  it("AutoCount's collection on a contract it never invoiced fills the instalments, then the order's money (chew, 30 Nov 2026)", () => {
+    const v = { ...view(5_000), paidBeforeGoLiveSen: 62_000 };
+    expect(instalmentRows(v).map((r) => r.paidSen)).toEqual([30_000, 30_000, 7_000, 0]);
+  });
+  it("AutoCount's collection on an order with no contract pays the first instalment; new money waits on the next (chew, 8 Dec 2026)", () => {
+    // TC-SO-2611-052: 10/50/35/5 of RM 20,499.00; RM 2,049.90 paid in AutoCount; RM 16,749.50 recorded, not confirmed.
+    const amounts = [204_990, 1_024_950, 717_465, 102_495];
+    const v = { ...view(0, 1_674_950), instalments: amounts.map((amountSen, k) => ({ id: `i${k + 1}`, seq: k + 1, label: "", pctBp: 0, amountSen, bill: null })) };
+    const rows = instalmentRows(v, 204_990);
+    expect(rows.map((r) => r.paidSen)).toEqual([204_990, 0, 0, 0]);
+    expect(rows.map((r) => r.waitingSen ?? 0)).toEqual([0, 1_024_950, 650_000, 0]);
+    expect(instalmentRows(v).map((r) => r.waitingSen ?? 0)).toEqual([204_990, 1_024_950, 445_010, 0]);
+  });
+  it("AutoCount's collection held by the instalments it invoiced fills nothing again", () => {
+    const base = view(10_000);
+    const v = { ...base, paidBeforeGoLiveSen: 30_000,
+      instalments: [{ ...base.instalments[0], billedBeforeGoLive: true, beforeGoLiveSen: 30_000, paidBeforeGoLiveSen: 30_000 }, ...base.instalments.slice(1)] };
+    expect(instalmentRows(v).map((r) => r.paidSen)).toEqual([30_000, 10_000, 0, 0]);
   });
   it("counts money paid on a bill once", () => {
     const v = view(0, 0, 30_000);
@@ -84,5 +128,23 @@ describe("an instalment AutoCount invoiced before go-live", () => {
     const rows = instalmentRows(before([30_000, 5_000]));
     expect(rows.map((r) => [r.paidSen, r.paidBeforeGoLive ?? false])).toEqual([[30_000, true], [5_000, false], [0, false]]);
     expect(toCollectSen(rows[1]!)).toBe(15_000);
+  });
+});
+
+/* Finance, 9 Dec 2026: TC-SO-2610-012 paid its 1st and 2nd payments (RM 21,768.50) before go-live, but AutoCount had
+   invoiced only RM 6,598.50 of them: all of the 1st and RM 1,575 of the 2nd. The 3rd payment read "RM 1,575.00 paid". */
+describe("an instalment AutoCount invoiced only part of before go-live", () => {
+  const view = {
+    receivedSen: 2_176_850, orderPaidSen: 0, orderPoolSen: 0, paidBeforeGoLiveSen: 2_176_850, revisedContractSen: 3_349_000,
+    instalments: [
+      { id: "a", seq: 1, label: "1ST", pctBp: 1500, amountSen: 0, bill: null, billedBeforeGoLive: true, beforeGoLiveSen: 502_350, paidBeforeGoLiveSen: 502_350 },
+      { id: "b", seq: 2, label: "2ND", pctBp: 5000, amountSen: 1_517_000, bill: null, billedBeforeGoLive: false, beforeGoLiveSen: 157_500, paidBeforeGoLiveSen: 157_500, isNext: true },
+      { id: "c", seq: 3, label: "3RD", pctBp: 3000, amountSen: 1_004_700, bill: null },
+      { id: "d", seq: 4, label: "4TH", pctBp: 500, amountSen: 167_450, bill: null },
+    ],
+  };
+  it("counts its part paid there once: the next instalment has nothing paid on it", () => {
+    const rows = instalmentRows(view);
+    expect(rows.map((r) => [r.amountSen, r.paidSen])).toEqual([[502_350, 502_350], [1_674_500, 1_674_500], [1_004_700, 0], [167_450, 0]]);
   });
 });

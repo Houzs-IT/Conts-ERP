@@ -11,6 +11,7 @@ import { PageHeader } from '../../components/Layout';
 import { Button } from '../../components/Button';
 import { ModalOverlay } from '../../components/scm-v2/DocumentRelationshipMapModal';
 import { useAuth } from '../../auth/AuthContext';
+import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
 import { serviceConfirm } from '../../vendor/scm/lib/dialog-service';
 import { lineAmounts, qtyLabel } from '../../vendor/shared/renovation-money';
 import { contractPostingWarning, refusalOf, renoSend, sectionsForSave, useBrands, useContract, useRenoMutation, useVo, type ContractPosting, type DocHeader, type DocLine, type DocSection, type VoView } from '../../lib/renovation/api';
@@ -198,6 +199,14 @@ export function VariationOrderEditor() {
     const omitLines = omits.map((o) => ({ kind: 'ITEM', voChange: 'OMIT', omitTargetLineId: o.lineId, omitQty: o.omitQty, description: '' }));
     return omitLines.length ? [...add, { heading: 'OMIT', bandColor: null, lumpSumSen: null, pageBreakBefore: false, lines: omitLines }] : add;
   };
+  /* A contract line dragged to a new place saves straight away: the order is layout, not part of the VO. */
+  const saveLineOrder = async (ids: string[]): Promise<void> => {
+    setError(null);
+    try {
+      await authedFetch(`/renovation-so-info/${encodeURIComponent(v.soDocNo)}/line-order`, { method: 'PUT', body: JSON.stringify({ itemOrder: ids }) });
+      await contract.refetch();
+    } catch (e) { setError(refusalOf(e).message); }
+  };
   const act = async (fn: () => Promise<unknown>) => {
     setError(null);
     try { await run.mutateAsync(fn); return true; } catch (e) { setError(refusalOf(e).message); return false; }
@@ -286,6 +295,7 @@ export function VariationOrderEditor() {
                 </div>
               )}
               <VoRoomEditor sections={contract.data?.sections ?? null} edits={edits} disabled={locked}
+                onReorder={(ids) => void saveLineOrder(ids)}
                 contractError={contract.error ? refusalOf(contract.error).message : null} onRetry={() => void contract.refetch()} specs={v.lineSpecs ?? {}}
                 onChange={(next) => { setEdits(next); setDirty(true); }} />
               <PackagePickerDialog open={pickerOpen} onClose={() => setPickerOpen(false)} onPick={(h) => { setPickerOpen(false); setConfirm({ packageId: h.id, defaultArea: lastArea(), sectionIndex: null, lineIndex: null, replace: false }); }} />

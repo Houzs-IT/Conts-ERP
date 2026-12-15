@@ -5,7 +5,7 @@
 
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { prepareImageForUpload } from "../../lib/imagePipeline";
-import { addDays, errorText } from "../projects/renovation/renovationModel";
+import { errorText } from "../projects/renovation/renovationModel";
 import { peopleOptions, personLabel, usePeople } from "../projects/renovation/PersonSelect";
 import { simpleApi, type DesignFile, type NamedRef, type SiteMeasure } from "../projects/renovation/simpleApi";
 import { BetaModal, BetaPeoplePicker } from "./BetaForms";
@@ -13,7 +13,7 @@ import { SheetThumb } from "./BetaDrawingSheets";
 import { WS, WsField, inputStyle, textareaStyle } from "./BetaWsUi";
 import type { BetaTabProps } from "./betaShared";
 import { betaApi } from "./renovationBetaApi";
-import { dayMonth, type DesignKind } from "./renovationBetaModel";
+import { type DesignKind } from "./renovationBetaModel";
 import { sheetNameOf, sheetSetAt, sheetsApi, type BetaSheet, type SetSheet, type UploadedSheet } from "./renovationBetaSheets";
 import { isPdf, pdfPageCount, splitPdf } from "./renovationBetaPdfSplit";
 import { BETA } from "./renovationBetaTheme";
@@ -51,13 +51,10 @@ async function readyFiles(files: File[]): Promise<{ ok: File[] } | { error: stri
   return { ok: out };
 }
 
-/** An upload in Drawings counts as sent to the client that day, as in the mockup; the answer is due after the ID SOP days
- *  of its kind. A failed mark is reported, never hidden: the version stays and "Send to client" still works on it. */
-async function savedAndSent(p: BetaTabProps, kind: DesignKind, fileId: number, text: string, onSaved: (text: string, failed?: string) => void): Promise<void> {
-  const dueOn = addDays(p.today, p.board.m.sop[kind === "3d" ? "3" : "2"]);
+async function savedAndSent(p: BetaTabProps, fileId: number, text: string, onSaved: (text: string, failed?: string) => void): Promise<void> {
   try {
-    await betaApi.designSent(fileId, { sentOn: p.today, dueOn });
-    onSaved(`${text} Marked as sent to the client, answer due ${dayMonth(dueOn)}.`);
+    await betaApi.designSent(fileId, { sentOn: p.today });
+    onSaved(`${text} Marked as sent to the client.`);
   } catch (e) {
     onSaved(text, `It could not be marked as sent (${errorText(e)}). Use "Send to client" on it.`);
   }
@@ -75,12 +72,12 @@ async function uploadEach(files: File[], send: (f: File) => Promise<unknown>): P
 const idsOf = (people: NamedRef[] | undefined, single: number | null | undefined): number[] =>
   people?.length ? people.map((x) => x.id) : single ? [single] : [];
 
-export function BetaUploadDialog({ p, dialog, sheets, onClose, onSaved }: {
-  p: BetaTabProps; dialog: UploadDialog; sheets: readonly BetaSheet[]; onClose: () => void; onSaved: (text: string, failed?: string) => void;
+export function BetaUploadDialog({ p, dialog, sheets, canStartSet = false, onClose, onSaved }: {
+  p: BetaTabProps; dialog: UploadDialog; sheets: readonly BetaSheet[]; canStartSet?: boolean; onClose: () => void; onSaved: (text: string, failed?: string) => void;
 }): ReactElement {
   if (dialog.t === "measure") return <MeasureForm p={p} onClose={onClose} onSaved={onSaved} />;
   if (dialog.t === "measure-files") return <MeasureFilesForm p={p} measure={dialog.measure} onClose={onClose} onSaved={onSaved} />;
-  if (dialog.t === "sheets") return <SheetsForm p={p} sheets={sheets} mode={dialog.mode ?? "full"} forSheet={dialog.sheet} initial={dialog.files} onClose={onClose} onSaved={onSaved} />;
+  if (dialog.t === "sheets") return <SheetsForm p={p} sheets={sheets} canStartSet={canStartSet} mode={dialog.mode ?? "full"} forSheet={dialog.sheet} initial={dialog.files} onClose={onClose} onSaved={onSaved} />;
   if (dialog.t === "links") return <LinksForm p={p} sheets={sheets} onClose={onClose} onSaved={onSaved} />;
   return <DesignForm p={p} kind={dialog.t === "link" ? "3d" : dialog.kind} link={dialog.t === "link"} onClose={onClose} onSaved={onSaved} />;
 }
@@ -181,7 +178,7 @@ function DesignForm({ p, kind, link, onClose, onSaved }: FormProps & { kind: Des
           if (!linkName.trim()) { f.setError("Give the link a name, e.g. Living room render."); return; }
           if (!isLink(url)) { f.setError("Paste the full link, starting with https://."); return; }
           const r = await simpleApi.addDesignLink(p.projectId, { kind, url: url.trim(), name: linkName.trim(), personIds: people, note: note.trim() || null, ...extra });
-          await savedAndSent(p, kind, r.id, `${K} v${r.version} added.`, onSaved);
+          await savedAndSent(p, r.id, `${K} v${r.version} added.`, onSaved);
           return;
         }
         const picked = file.at(0);
@@ -189,7 +186,7 @@ function DesignForm({ p, kind, link, onClose, onSaved }: FormProps & { kind: Des
         const ready = await readyFiles([picked]);
         if ("error" in ready) { f.setError(ready.error); return; }
         const r = await simpleApi.uploadDesignFile(p.projectId, kind, ready.ok[0], people, note.trim() || null, extra);
-        await savedAndSent(p, kind, r.id, `${K} v${r.version} uploaded.`, onSaved);
+        await savedAndSent(p, r.id, `${K} v${r.version} uploaded.`, onSaved);
       })}
     >
       {kind === "2d" && nextVersion > 1 && <p style={{ fontSize: 13, color: WS.text2 }}>V{nextVersion} answers every 2D amendment request still open.</p>}
@@ -230,7 +227,7 @@ const NEW_SHEET = "+new";
  *  sheet is only suggested for it. The Replace on one sheet of the grid opens the same dialog for that sheet alone.
  *  Only the sheets picked change, the rest are kept. Files already uploaded are not sent again when Save is pressed
  *  again after a failure. */
-function SheetsForm({ p, sheets, mode, forSheet, initial, onClose, onSaved }: FormProps & { sheets: readonly BetaSheet[]; mode: "full" | "replace"; forSheet?: string; initial?: File[] }): ReactElement {
+function SheetsForm({ p, sheets, canStartSet, mode, forSheet, initial, onClose, onSaved }: FormProps & { sheets: readonly BetaSheet[]; canStartSet: boolean; mode: "full" | "replace"; forSheet?: string; initial?: File[] }): ReactElement {
   const twoD = p.records.files.filter((x) => x.kind === "2d").sort((a, b) => b.version - a.version);
   const last = twoD.at(0);
   const nextVersion = (last?.version ?? 0) + 1;
@@ -240,6 +237,9 @@ function SheetsForm({ p, sheets, mode, forSheet, initial, onClose, onSaved }: Fo
   const listed = forSheet ? current.filter((s) => s.name === forSheet) : current;
   // Replace changed pages: the files are picked first, then each one is matched to the sheet it replaces.
   const pickMode = replacing && !forSheet;
+  const [isNewSetPicked, setIsNewSetPicked] = useState(true);
+  const canPickSetMode = canStartSet && !first && !replacing;
+  const startsNewSet = canPickSetMode && isNewSetPicked;
   const [rows, setRows] = useState<SheetRow[]>([]);
   const [seq, setSeq] = useState(1);
   const [on, setOn] = useState(p.today);
@@ -257,7 +257,7 @@ function SheetsForm({ p, sheets, mode, forSheet, initial, onClose, onSaved }: Fo
     return n;
   };
   async function addNew(picked: File[]): Promise<void> {
-    const taken = new Set([...current.map((s) => s.name.toLowerCase()), ...rows.map((r) => r.name.trim().toLowerCase())]);
+    const taken = new Set([...(startsNewSet ? [] : current.map((setSheet) => setSheet.name.toLowerCase())), ...rows.map((row) => row.name.trim().toLowerCase())]);
     const out: Array<{ file: File; name: string; base: string }> = [];
     for (const file of picked) {
       const base = sheetNameOf(file.name);
@@ -292,6 +292,15 @@ function SheetsForm({ p, sheets, mode, forSheet, initial, onClose, onSaved }: Fo
     : choice === "" || choice === NEW_SHEET ? { ...x, choice, replaces: false, name: x.own }
     : { ...x, choice, replaces: true, name: choice })));
   const unmatched = rows.filter((x) => x.choice === "").length;
+  const pickSetMode = (isNewSet: boolean): void => {
+    setIsNewSetPicked(isNewSet);
+    const taken = new Set(isNewSet ? [] : current.map((setSheet) => setSheet.name.toLowerCase()));
+    setRows((currentRows) => currentRows.map((row) => {
+      if (row.name !== row.own) { taken.add(row.name.trim().toLowerCase()); return row; }
+      const name = freeName(sheetNameOf(row.file.name), taken);
+      return { ...row, name, own: name };
+    }));
+  };
   /** Ticking a sheet gives it to the first file still without one; unticking frees it. */
   const tick = (name: string): void => setRows((r) => {
     const owner = r.find((x) => x.choice === name);
@@ -308,7 +317,8 @@ function SheetsForm({ p, sheets, mode, forSheet, initial, onClose, onSaved }: Fo
   }, []);
   const byName = new Map(rows.filter((x) => x.replaces).map((x) => [x.name, x]));
   const added = rows.filter((x) => !x.replaces);
-  const title = forSheet ? `Replace ${forSheet} (2D V${nextVersion})` : first ? `Upload 2D set (V${nextVersion})` : replacing ? `Replace changed pages (2D V${nextVersion})` : `Add sheets to the 2D set (V${nextVersion})`;
+  const title = forSheet ? `Replace ${forSheet} (2D V${nextVersion})` : first ? `Upload 2D set (V${nextVersion})` : replacing ? `Replace changed pages (2D V${nextVersion})`
+    : startsNewSet ? `New 2D set (V${nextVersion})` : `Add sheets to the 2D set (V${nextVersion})`;
 
   return (
     <BetaModal
@@ -323,7 +333,7 @@ function SheetsForm({ p, sheets, mode, forSheet, initial, onClose, onSaved }: Fo
         const lower = names.map((x) => x.toLowerCase());
         const dup = lower.find((x, i) => lower.indexOf(x) !== i);
         if (dup) { f.setError(`Two sheets are both named "${names[lower.indexOf(dup)]}". Rename one of them.`); return; }
-        const clash = rows.find((x, i) => !x.replaces && current.some((s) => s.name.toLowerCase() === lower[i]));
+        const clash = startsNewSet ? undefined : rows.find((row, index) => !row.replaces && current.some((setSheet) => setSheet.name.toLowerCase() === lower[index]));
         if (clash) { f.setError(`"${clash.name}" is already a sheet in the set. Rename the new one, or use Replace on that sheet.`); return; }
         const uploaded: Array<UploadedSheet & { name: string }> = [];
         try {
@@ -340,8 +350,8 @@ function SheetsForm({ p, sheets, mode, forSheet, initial, onClose, onSaved }: Fo
             uploaded.push({ ...up, name: names[i]! });
           }
           setProgress("Saving the version...");
-          const r = await sheetsApi.saveVersion(p.projectId, { submittedOn: on, personIds: people, note: note.trim() || null, sheets: uploaded });
-          await savedAndSent(p, "2d", r.id, first ? `2D V${r.version} uploaded with ${plural(uploaded.length, "sheet")}.` : `2D V${r.version} saved: ${plural(uploaded.length, "sheet")} changed.`, onSaved);
+          const savedVersion = await sheetsApi.saveVersion(p.projectId, { submittedOn: on, personIds: people, note: note.trim() || null, sheets: uploaded, startsSet: startsNewSet });
+          await savedAndSent(p, savedVersion.id, first || startsNewSet ? `2D V${savedVersion.version} uploaded with ${plural(uploaded.length, "sheet")}.` : `2D V${savedVersion.version} saved: ${plural(uploaded.length, "sheet")} changed.`, onSaved);
         } finally {
           setProgress(null);
         }
@@ -382,7 +392,7 @@ function SheetsForm({ p, sheets, mode, forSheet, initial, onClose, onSaved }: Fo
                     border: owner ? `2px solid ${BETA.accent}` : `1px solid ${BETA.line}`, background: owner ? WS.tealSoft : BETA.surface, opacity: !owner && unmatched === 0 ? 0.55 : 1 }}>
                     <input type="checkbox" checked={owner != null} disabled={!owner && unmatched === 0} onChange={() => tick(s.name)}
                       style={{ position: "absolute", top: 8, left: 8, zIndex: 1, width: 20, height: 20, accentColor: BETA.accent }} />
-                    <div style={{ aspectRatio: "4 / 3", borderRadius: 6, overflow: "hidden", background: "#FFFFFF" }}><SheetThumb projectId={p.projectId} sheet={s} /></div>
+                    <div style={{ aspectRatio: "4 / 3", borderRadius: 6, overflow: "hidden", background: "rgb(var(--eng-surface))" }}><SheetThumb projectId={p.projectId} sheet={s} /></div>
                     <span style={{ fontWeight: 600, fontSize: 12, overflowWrap: "anywhere" }}>{s.name}</span>
                     <span style={{ fontSize: 11, color: owner ? BETA.accentInk : BETA.muted, overflowWrap: "anywhere" }}>{owner ? `New: ${owner.file.name}` : `V${s.version}`}</span>
                   </label>
@@ -413,6 +423,24 @@ function SheetsForm({ p, sheets, mode, forSheet, initial, onClose, onSaved }: Fo
               );
             })}
           </ul>
+        </div>
+      )}
+      {canPickSetMode && (
+        <div role="radiogroup" aria-label="What this upload is" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          {([
+            [true, "New full set", `Only these sheets are in V${nextVersion}. V${last?.version ?? 1} keeps its ${plural(current.length, "sheet")} in the history.`],
+            [false, "Add sheets", `These sheets join the ${plural(current.length, "sheet")} already in the set.`],
+          ] as const).map(([isNewSet, label, hint]) => (
+            <label key={label} style={{ display: "flex", alignItems: "flex-start", gap: 10, minHeight: 44, padding: "10px 12px", borderRadius: 8, cursor: "pointer",
+              border: isNewSetPicked === isNewSet ? `2px solid ${BETA.accent}` : `1px solid ${BETA.line}`, background: isNewSetPicked === isNewSet ? WS.tealSoft : BETA.surface }}>
+              <input type="radio" name="sheet-set-mode" checked={isNewSetPicked === isNewSet} onChange={() => pickSetMode(isNewSet)}
+                style={{ flex: "none", width: 18, height: 18, marginTop: 2, accentColor: BETA.accent }} />
+              <span style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
+                <span style={{ fontWeight: 600 }}>{label}</span>
+                <span style={{ fontSize: 12, color: BETA.muted }}>{hint}</span>
+              </span>
+            </label>
+          ))}
         </div>
       )}
       {!forSheet && (
@@ -470,7 +498,7 @@ function LinksForm({ p, sheets, onClose, onSaved }: FormProps & { sheets: readon
         if (badUrl) { f.setError(`Paste the full link for "${badUrl.name}", starting with https://.`); return; }
         if (!on || on > p.today) { f.setError("Give the date the 3D was handed in (not ahead of today)."); return; }
         const r = await sheetsApi.saveLinks(p.projectId, { submittedOn: on, personIds: people, nextPersonId: next, note: note.trim() || null, links });
-        await savedAndSent(p, "3d", r.id, `3D V${r.version} saved with ${plural(links.length, "link")}.`, onSaved);
+        await savedAndSent(p, r.id, `3D V${r.version} saved with ${plural(links.length, "link")}.`, onSaved);
       })}
     >
       {current.length > 0 && (

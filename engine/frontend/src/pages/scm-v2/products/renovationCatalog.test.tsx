@@ -22,7 +22,7 @@ vi.mock('../../../vendor/scm/lib/mfg-products-queries', async (orig) => ({
   ...(await orig<typeof import('../../../vendor/scm/lib/mfg-products-queries')>()),
   useCreateMfgProduct: () => ({ mutate: h.create, isPending: false }),
   useUpdateMfgProductCatalog: () => ({ mutate: h.patch, isPending: false }),
-  useRenovationSkus: () => ({ data: h.rows, isLoading: false, error: null }),
+  useRenovationSkus: () => ({ data: { products: h.rows, total: h.rows.length }, isLoading: false, error: null }),
 }));
 vi.mock('../../../vendor/scm/lib/suppliers-queries', () => ({
   useSuppliers: () => ({ isLoading: false, data: [{ id: 'sup-1', code: 'S1', name: 'Ah Seng Renovation' }] }),

@@ -3,8 +3,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
+import { register } from 'node:module';
 import { PDFDocument } from 'pdf-lib';
-import { statementPdf, safe } from './statementPdf.ts';
+
+register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
+  try { return await next(s, c); } catch (e) { if (s.startsWith('.') && !/\\.[a-z]+$/.test(s)) return next(s + '.ts', c); throw e; }
+}`));
+const { statementPdf, safe } = await import('./statementPdf.ts');
 
 const year = (net) => ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'].map((label, i) => ({
   month: `2026-${String(i + 1).padStart(2, '0')}`, label, gross: i < 9 ? 500000 : null, deductions: i < 9 ? -80000 : null,

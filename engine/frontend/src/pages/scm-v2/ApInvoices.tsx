@@ -38,8 +38,8 @@ import { Button } from '@2990s/design-system';
 import { useAccounts, postableAccounts, type Account } from '../../vendor/scm/lib/accounting-queries';
 import { useSuppliers } from '../../vendor/scm/lib/suppliers-queries';
 import {
-  useApInvoices, useApInvoiceDetail, useCreateApInvoice, useUpdateApInvoice, usePostApInvoice, useCancelApInvoice,
-  useApInvoiceFiles, useUploadApInvoiceFile, useDeleteApInvoiceFile, fetchApInvoiceFileBlobUrl,
+  useApInvoicesPaged, fetchAllApInvoices, useApInvoiceDetail, useCreateApInvoice, useUpdateApInvoice, usePostApInvoice, useCancelApInvoice,
+  useApInvoiceFiles, useUploadApInvoiceFile, useDeleteApInvoiceFile, useReorderApInvoiceFiles, fetchApInvoiceFileBlobUrl,
   type ApListKind, type ApListRow, type ApInvoiceHeader, type ApInvoiceLine, type ApInvoiceRequest,
 } from '../../vendor/scm/lib/ap-invoice-queries';
 import { fileToBase64, PV_FILE_ACCEPT, useExtractBills, type PvFilePayload, type BillExtraction, type VendorMemory } from '../../vendor/scm/lib/payment-voucher-queries';
@@ -60,6 +60,11 @@ import styles from './SalesOrderDetail.module.css';
 import { PageHeader } from '../../components/Layout';
 import { humaniseStatusKey } from '../../vendor/scm/lib/status-pill';
 import { DataTable, type Column } from '../../components/DataTable';
+import { ListPager } from '../../components/ListPager';
+import { useLocalStorage } from '../../hooks/useLocalStorage';
+import { useDebouncedSearchTerm, useSearchResultTransition } from '../../hooks/useServerSearch';
+import { funnelTicked, useServerColumnFunnels } from '../../hooks/useServerColumnFunnels';
+import { conditionDateRange } from '../../components/dataTableConditionFilters';
 import { cancelledDocNoClass, cancelledRowClass } from '../../lib/scm';
 import { departmentOf } from '../../conts/department';
 import { UnitName } from '../../conts/Pickers';
@@ -117,14 +122,47 @@ export type RequestForBill = {
   /** Its papers: read by the bill reader when the form opens (chew, 16 Nov 2026). */
   files?: Array<{ id: string; fileName: string; mime: string }>;
 };
-const formFromRequest = (r: RequestForBill): ApFormValues => ({
-  supplierId: r.supplierId ?? '', supplierRef: '', invoiceDate: myt(), dueDate: r.wantedOn ?? '',
-  description: `Payment request ${r.requestNo}${r.type === 'DEPOSIT' ? ' (deposit)' : ''}${r.note ? ` — ${r.note}` : ''}`,
-  /* A deposit is paid on a quotation: its bill is the quotation until the formal invoice comes (SOP 3.8). */
-  provisional: r.type === 'DEPOSIT',
-  lines: r.lines.map((l, i) => ({ rid: i + 1, description: l.description ?? '', debitAccountCode: '', amountSen: l.amountSen, department: departmentOf(l.department),
-    projectId: l.projectId, subDepartmentId: l.subDepartmentId ?? null, unitId: l.unitId, sourceRequestLineId: l.id ?? null })),
-});
+/** The total a deposit was asked against, from the note its form writes ("Deposit 50% of RM 1,580.00"); null when it
+ *  says none (as the engine reads it: conts/request-ap-invoice.ts quoteTotalOfNote). */
+export function quoteTotalOfNote(note: string | null | undefined): number | null {
+  const m = /^\s*Deposit (?:[\d.]+% )?of RM\s?([\d,]+(?:\.\d{1,2})?)/i.exec(note ?? '');
+  if (!m) return null;
+  const sen = Math.round(Number(m[1]!.replace(/,/g, '')) * 100);
+  return Number.isFinite(sen) && sen > 0 ? sen : null;
+}
+/** A deposit's quotation is the whole quotation (finance, 7 Dec 2026: three were booked at the 50% deposit alone, and
+ *  their balance could not be asked for): its lines spread up to the total in whole sen. Null when nothing to spread. */
+export function depositQuoteAmounts(r: Pick<RequestForBill, 'type' | 'note' | 'lines'>): { totalSen: number; amounts: number[] } | null {
+  if (r.type !== 'DEPOSIT') return null;
+  const asked = r.lines.reduce((n, l) => n + Math.max(0, l.amountSen), 0);
+  const total = quoteTotalOfNote(r.note);
+  if (total == null || asked <= 0 || total <= asked) return null;
+  let given = 0;
+  const amounts = r.lines.map((l, i) => {
+    const sen = i === r.lines.length - 1 ? total - given : Math.floor((Math.max(0, l.amountSen) * total) / asked);
+    given += sen;
+    return sen;
+  });
+  return { totalSen: total, amounts };
+}
+const formFromRequest = (r: RequestForBill): ApFormValues => {
+  const quote = depositQuoteAmounts(r);
+  return {
+    supplierId: r.supplierId ?? '', supplierRef: '', invoiceDate: myt(), dueDate: r.wantedOn ?? '',
+    description: `Payment request ${r.requestNo}${r.type === 'DEPOSIT' ? ' (deposit)' : ''}${r.note ? ` — ${r.note}` : ''}`,
+    /* A deposit is paid on a quotation: its bill is the quotation until the formal invoice comes (SOP 3.8). */
+    provisional: r.type === 'DEPOSIT',
+    lines: r.lines.map((l, i) => ({ rid: i + 1, description: l.description ?? '', debitAccountCode: '', amountSen: quote?.amounts[i] ?? l.amountSen, department: departmentOf(l.department),
+      projectId: l.projectId, subDepartmentId: l.subDepartmentId ?? null, unitId: l.unitId, sourceRequestLineId: l.id ?? null })),
+  };
+};
+/** What the form says of a deposit booked at its whole quotation. */
+const quoteNote = (r: RequestForBill): string => {
+  const quote = depositQuoteAmounts(r);
+  if (!quote) return '';
+  const deposit = r.lines.reduce((n, l) => n + l.amountSen, 0);
+  return ` Booked at the whole quotation, ${fmtSen(quote.totalSen)}: the deposit asked is ${fmtSen(deposit)}, the rest is its balance.`;
+};
 
 type FormState = {
   mode: ApFormMode; initial: ApFormValues; invoiceId?: string; invoiceNumber?: string; posted?: boolean; paidSen?: number;
@@ -143,8 +181,24 @@ export const ApInvoices = () => {
   const canCancel = can('scm.payment_voucher.cancel');
 
   const [kind, setKind] = useState<ApListKind>('ALL');
-  const listQ = useApInvoices(kind);
+  const [supplierFilter, setSupplierFilter] = useState('');
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useLocalStorage<number>('scm:perpage:ap-invoices', 50);
+  const { serverFunnels, onColFiltersChange } = useServerColumnFunnels(
+    (colFilters) => ({ statuses: funnelTicked(colFilters, 'status'), ...conditionDateRange(colFilters['date']) }),
+    () => setPage(0),
+  );
+  const { requestTerm: debouncedSearch } = useDebouncedSearchTerm(search);
+  const listFilters = { kind, supplierId: supplierFilter, q: debouncedSearch, ...serverFunnels };
+  const listQ = useApInvoicesPaged(listFilters, page, pageSize);
+  const searchTransition = useSearchResultTransition({
+    inputTerm: search, requestTerm: debouncedSearch, isFetching: listQ.isFetching, isPlaceholderData: listQ.isPlaceholderData,
+    hasData: listQ.data !== undefined, hasError: listQ.isError,
+  });
   const rows = listQ.data?.rows ?? [];
+  const total = listQ.data?.total ?? 0;
+  const isFiltered = kind !== 'ALL' || supplierFilter !== '' || search.trim() !== '' || Object.values(serverFunnels).some(Boolean);
   /* ?open=<id> opens a bill straight away: the link from a payment request (chew, 15 Nov 2026). */
   const [searchParams, setSearchParams] = useSearchParams();
   const [detailId, setDetailId] = useState<string | null>(searchParams.get('open'));
@@ -161,19 +215,14 @@ export const ApInvoices = () => {
   const detailQ = useApInvoiceDetail(detailId);
   const detail = detailQ.data;
 
-  /* The supplier filter (owner: supplier 筛选) — the suppliers ON the list,
-     never the whole registry, so every choice shows something. */
-  const [supplierFilter, setSupplierFilter] = useState('');
+  /* The supplier filter (owner: supplier 筛选): the whole registry, since the list is paged and one page no longer shows every supplier. */
+  const allSuppliersQ = useSuppliers();
   const supplierOptions = useMemo(() => {
-    const seen = new Map<string, string>();
-    for (const r of rows) if (r.supplierId && r.supplierName) seen.set(r.supplierId, `${r.supplierCode ? `${r.supplierCode} · ` : ''}${r.supplierName}`);
-    const named = [...seen].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
+    const named = (allSuppliersQ.data ?? []).map((s) => ({ value: s.id, label: `${s.code ? `${s.code} · ` : ''}${s.name}` }))
+      .sort((a, b) => a.label.localeCompare(b.label));
     return [{ value: '', label: 'All suppliers' }, ...named];
-  }, [rows]);
-  const visibleRows = useMemo(() => (supplierFilter ? rows.filter((r) => r.supplierId === supplierFilter) : rows), [rows, supplierFilter]);
-  /* What the table shows after its own funnels: the listing prints exactly that. */
-  const [shownRows, setShownRows] = useState<ApListRow[] | null>(null);
-  const filteredSupplierName = supplierFilter ? (rows.find((r) => r.supplierId === supplierFilter)?.supplierName ?? null) : null;
+  }, [allSuppliersQ.data]);
+  const filteredSupplierName = supplierFilter ? (allSuppliersQ.data?.find((s) => s.id === supplierFilter)?.name ?? null) : null;
 
   const suppliersQ = useSuppliers({ status: 'ACTIVE' });
   const accountsQ = useAccounts();
@@ -241,6 +290,7 @@ export const ApInvoices = () => {
         note = `From ${first.requestNo}: its papers could not be read — fill in from them. Choose each line's account, then save.${missingSupplier}`;
       }
     }
+    note += quoteNote(first);
     setForm({ mode: 'new', initial, fromRequest: { request: first, n: of - rest.length, of }, scan: { files: [], note } });
   };
   useEffect(() => {
@@ -353,14 +403,21 @@ export const ApInvoices = () => {
     }
   };
 
-  /* Print listing (owner: print listing 功能我也想要) — exactly the rows on
-     screen, kind and supplier filters applied, totalled. */
-  const printListing = () => {
-    void generateApListingPdf(shownRows ?? visibleRows, { kind, supplierName: filteredSupplierName }).catch((e: unknown) => {
+  /* Print listing (owner: print listing 功能我也想要): every row the filters match
+     (all pages, not just the one on screen), totalled. */
+  const [isPrintingListing, setIsPrintingListing] = useState(false);
+  const printListing = async () => {
+    setIsPrintingListing(true);
+    try {
+      await generateApListingPdf(await fetchAllApInvoices(listFilters), { kind, supplierName: filteredSupplierName });
+    } catch (e) {
       void notify({ title: 'Listing not printed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
-    });
+    } finally {
+      setIsPrintingListing(false);
+    }
   };
 
+  const projectUnit = (r: ApListRow): string => [...(r.projects ?? []), ...(r.units ?? [])].join(', ');
   const apColumns = useMemo<Column<ApListRow>[]>(() => [
     { key: 'kind', label: 'Kind', render: (r) => <span style={{ fontSize: 'var(--fs-11)', fontWeight: 600 }}>{KIND_LABEL[r.kind]}</span>, getValue: (r) => KIND_LABEL[r.kind] },
     {
@@ -382,6 +439,12 @@ export const ApInvoices = () => {
       getValue: (r) => (r.provisional ? 'Quotation' : (r.supplierInvoiceRef ?? '')),
     },
     { key: 'description', label: 'Description', width: '260px', render: (r) => r.description ?? '—', getValue: (r) => r.description ?? '' },
+    {
+      /* Finance (10 Dec 2026): what each bill is for, from its lines: the project, then the unit. */
+      key: 'tags', label: 'Project / unit', width: '180px',
+      render: (r) => (projectUnit(r) || '—'),
+      getValue: (r) => projectUnit(r),
+    },
     { key: 'date', label: 'Date', render: (r) => fmtDateOrDash(r.invoiceDate), getValue: (r) => r.invoiceDate, exportFormat: 'date' },
     { key: 'due', label: 'Due', render: (r) => fmtDateOrDash(r.dueDate), getValue: (r) => r.dueDate, exportFormat: 'date' },
     {
@@ -432,14 +495,14 @@ export const ApInvoices = () => {
           <h2 className={styles.cardTitle}>Supplier invoices — both kinds</h2>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
             {([['ALL', 'All'], ['API', 'AP invoices'], ['PI', 'Purchase invoices']] as const).map(([v, label]) => (
-              <button key={v} type="button" style={chip(kind === v)} onClick={() => setKind(v)}>{label}</button>
+              <button key={v} type="button" style={chip(kind === v)} onClick={() => { setKind(v); setPage(0); }}>{label}</button>
             ))}
             <div style={{ minWidth: 260 }}>
-              <SearchCombo options={supplierOptions} value={supplierFilter} onChange={setSupplierFilter}
+              <SearchCombo options={supplierOptions} value={supplierFilter} onChange={(next) => { setSupplierFilter(next); setPage(0); }}
                 className={styles.fieldInput} aria-label="Filter by supplier" placeholder="All suppliers" />
             </div>
-            <Button variant="secondary" size="sm" onClick={printListing} disabled={(shownRows ?? visibleRows).length === 0}>
-              <Printer {...ICON} /> Print listing
+            <Button variant="secondary" size="sm" onClick={() => void printListing()} disabled={total === 0 || isPrintingListing}>
+              <Printer {...ICON} /> {isPrintingListing ? 'Preparing…' : 'Print listing'}
             </Button>
           </div>
         </div>
@@ -449,21 +512,40 @@ export const ApInvoices = () => {
           <DataTable<ApListRow>
             tableId="ap-invoices"
             exportName="ap-invoices"
-            exportXlsx
+            exportLines={{
+              fetchRows: () => fetchAllApInvoices(listFilters),
+              linesOf: () => [],
+              sheetName: 'AP Invoices',
+              onError: (e) => void notify({ title: 'Export failed', body: e.message, tone: 'error' }),
+            }}
             columns={apColumns}
-            rows={listQ.data ? visibleRows : null}
-            loading={listQ.isLoading}
+            rows={listQ.data ? rows : null}
+            loading={listQ.isLoading || searchTransition.isSearching}
             error={listQ.isError ? `The list could not be loaded — ${listQ.error instanceof Error ? listQ.error.message : 'something went wrong.'}` : null}
-            emptyLabel={rows.length > 0
+            emptyLabel={isFiltered
               ? 'No supplier invoices match this filter — pick another supplier or kind.'
               : 'No supplier invoices here yet — purchase invoices show once posted on the Procurement side; raise an AP invoice for a non-stock bill.'}
+            search={{
+              value: search,
+              onChange: (next) => { setSearch(next); setPage(0); },
+              placeholder: 'Search no, supplier, ref, description…',
+              debounceMs: 0,
+              searching: searchTransition.isSearching,
+              countPending: listQ.isLoading || listQ.isPlaceholderData || listQ.isError || searchTransition.resultsAreStale,
+              scope: 'server',
+              totalRecords: total,
+            }}
+            onColFiltersChange={onColFiltersChange}
             getRowKey={(r) => `${r.kind}-${r.id}`}
             /* Double-click opens it (chew, 19 Nov 2026): a purchase invoice on its own page, an AP invoice in its pop-out. */
             onRowDoubleClick={(r) => (r.kind === 'PI' ? navigate(`/scm/purchase-invoices/${r.id}`) : setDetailId(r.id))}
             getRowClassName={(r) => cancelledRowClass(r.status)}
             getRowStyle={(r) => (r.status === 'CANCELLED' ? { opacity: 0.55 } : undefined)}
-            onFilteredRowsChange={setShownRows}
           />
+          {!searchTransition.resultsAreStale && (
+            <ListPager page={page} pageSize={pageSize} total={total} onPageChange={setPage}
+              onPageSizeChange={(size) => { setPageSize(size); setPage(0); }} />
+          )}
         </div>
       </section>
 
@@ -578,6 +660,7 @@ const ApInvoiceFilesCard = ({ invoiceId, canWrite, locked, closed }: { invoiceId
   const filesQ = useApInvoiceFiles(invoiceId);
   const upload = useUploadApInvoiceFile();
   const remove = useDeleteApInvoiceFile();
+  const reorder = useReorderApInvoiceFiles();
   return (
     <DocFilesCard
       files={filesQ.data?.files ?? []}
@@ -589,6 +672,8 @@ const ApInvoiceFilesCard = ({ invoiceId, canWrite, locked, closed }: { invoiceId
       uploading={upload.isPending} removing={remove.isPending}
       onUpload={(file) => upload.mutateAsync({ invoiceId, file })}
       onRemove={(fileId) => remove.mutateAsync({ invoiceId, fileId })}
+      reordering={reorder.isPending}
+      onReorder={(fileIds) => reorder.mutateAsync({ invoiceId, fileIds })}
       openUrl={(fileId) => fetchApInvoiceFileBlobUrl(invoiceId, fileId)}
     />
   );

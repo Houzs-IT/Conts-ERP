@@ -11,6 +11,7 @@
 //   GET   /accounting/petty-cash/receipts?month=           receipts finance pays back (no float), each with the bank it goes to
 //   GET   /accounting/petty-cash/receipts/:id/files/:fileId
 //   POST  /accounting/petty-cash/receipts/check            { items: [{ id, amountSen?, lines? }] }
+//   POST  /accounting/petty-cash/receipts/:id/accounts     { lines: [{ id, accountCode }] }  change the accounts, checked or not
 //   POST  /accounting/petty-cash/receipts/:id/reject       { reason }
 //   POST  /accounting/petty-cash/receipts/:id/repaid       { date? }
 //   POST  /accounting/petty-cash/receipts/:id/write-off    { accountCode, date? }
@@ -28,14 +29,16 @@ import { todayMyt } from '../scm/lib/my-time';
 import { CONTROL_ROLES, resolveRoles } from '../acc/rules';
 import { projectLimit } from './project-limit';
 import { topUpAmount } from './petty-cash';
+import { linkTopUpRequest, openTopUpRequests } from './petty-cash-topup';
 import { postReceiptJournal, postWriteOffJournal } from './petty-cash-ledger';
+import { reverseJournal } from '../acc/engine';
 import { checkProjectsFit, resolveLinesSub } from './sub-departments';
 import { fileResponse } from './claims-files';
 import { withTargetLabels } from './claims-lines';
 import { RECEIPT_CHARGED_STATUSES, fitRecoveries, recoveriesOf, unitCaps } from './owner-recovery';
 import type { Staff } from './staff-identity';
 import {
-  RECEIPT_COLS, allRows, departmentNames, filesOf, floatBalances, floatsOf, linesOf, monthRange, receiptView, staffNames,
+  RECEIPT_COLS, allRows, departmentNames, filesOf, floatBalances, floatsOf, linesOf, monthRange, poNumbersOf, receiptView, staffNames,
   type FloatRow, type ReceiptLineRow, type ReceiptRow,
 } from './petty-cash-store';
 
@@ -178,7 +181,8 @@ async function loadReceipt(c: Ctx, companyId: number, id: string): Promise<Recei
 /** Receipts with their lines, files, names, and an over-limit flag on any project already past its limit. */
 async function receiptViews(sb: any, companyId: number, rows: ReceiptRow[]) {
   const ids = rows.map(r => r.id);
-  const [lines, files, names, recovers] = await Promise.all([linesOf(sb, ids), filesOf(sb, ids), staffNames(sb), recoveriesOf(sb, ids, 'receipt')]);
+  const [lines, files, names, recovers, pos] = await Promise.all([linesOf(sb, ids), filesOf(sb, ids), staffNames(sb), recoveriesOf(sb, ids, 'receipt'),
+    poNumbersOf(sb, rows.map(r => r.purchase_order_id))]);
   const projects = [...new Set([...lines.values()].flat().map(l => l.project_id).filter((p): p is number => p != null))];
   const over = new Set<number>();
   for (const p of projects) {
@@ -187,7 +191,7 @@ async function receiptViews(sb: any, companyId: number, rows: ReceiptRow[]) {
   }
   return rows.map(r => {
     const ls = lines.get(r.id) ?? [];
-    return { ...receiptView(r, ls, files.get(r.id) ?? [], names), overLimit: ls.some(l => l.project_id != null && over.has(Number(l.project_id))),
+    return { ...receiptView(r, ls, files.get(r.id) ?? [], names, pos), overLimit: ls.some(l => l.project_id != null && over.has(Number(l.project_id))),
       recoveries: recovers.get(r.id) ?? [] };
   });
 }
@@ -208,10 +212,12 @@ export const listFloatsHandler = async (c: Ctx): Promise<Response> => {
   if (!co.ok) return c.json(co.refusal, 409);
   const sb = c.get('supabase');
   const floats = await floatsOf(sb, co.companyId);
-  const [bal, names, depts, accts, waiting] = await Promise.all([
+  const [bal, names, depts, accts, waiting, asked] = await Promise.all([
     floatBalances(sb, floats), staffNames(sb), departmentNames(sb),
     accountNames(sb, co.companyId, floats.map(f => f.account_code).filter((x): x is string => !!x)),
     allRows<{ float_id: string; amount_sen: number }>((f, t) => sb.from('staff_receipts').select('id, float_id, amount_sen').eq('company_id', co.companyId).eq('status', 'HANDED_IN').not('float_id', 'is', null).order('id').range(f, t)),
+    /* A keeper's top-up ask is a payment request (petty-cash-topup.ts): asked while one is open. */
+    openTopUpRequests(sb, co.companyId, floats.map(f => f.id)),
   ]);
   const rows = floats.map(f => {
     const w = waiting.filter(r => r.float_id === f.id);
@@ -221,8 +227,9 @@ export const listFloatsHandler = async (c: Ctx): Promise<Response> => {
       keeperName: names.get(f.keeper_user_id) ?? '', accountCode: f.account_code, accountName: f.account_code ? accts.get(f.account_code) ?? '' : null,
       openingSen: Number(f.opening_sen ?? 0), openingOn: f.opening_on ?? null,
       floatSen: Number(f.float_sen), warnPct: Number(f.warn_pct), active: f.active,
-      balanceSen: b.balanceSen, low: b.low, lastTopUpOn: b.lastTopUpOn, topUpRequested: f.topup_requested_at != null,
+      balanceSen: b.balanceSen, low: b.low, lastTopUpOn: b.lastTopUpOn, topUpRequested: asked.has(f.id), topUpRequestNo: asked.get(f.id)?.requestNo ?? null,
       waitingCheckSen: w.reduce((n, r) => n + Number(r.amount_sen), 0), waitingCheckCount: w.length,
+      canIssuePo: f.can_issue_po === true,
     };
   });
   const live = rows.filter(r => r.active);
@@ -271,6 +278,7 @@ export const updateFloatHandler = async (c: Ctx): Promise<Response> => {
   if (b.floatSen !== undefined) { const v = sen(b.floatSen); if (v == null) return c.json({ error: 'validation', message: 'Enter the float.' }, 422); patch.float_sen = v; }
   if (b.warnPct !== undefined) { const v = Number(b.warnPct); if (!(Number.isInteger(v) && v >= 0 && v <= 100)) return c.json({ error: 'validation' }, 422); patch.warn_pct = v; }
   if (b.active !== undefined) patch.active = b.active === true;
+  if (b.canIssuePo !== undefined) patch.can_issue_po = b.canIssuePo === true;
   /* Opening a closed float again: its department, keeper and account may have gone to another float meanwhile. */
   if (b.active === true && !f.active) {
     const sb = c.get('supabase');
@@ -330,17 +338,73 @@ export const floatReceiptsHandler = async (c: Ctx): Promise<Response> => {
   return c.json({
     float: { id: f.id, departmentName: depts.get(f.department_id) ?? '', keeperName: names.get(f.keeper_user_id) ?? '',
       accountCode: f.account_code, accountName: f.account_code ? accts.get(f.account_code) ?? '' : null,
-      openingSen: Number(f.opening_sen ?? 0), openingOn: f.opening_on ?? null, floatSen: Number(f.float_sen), warnPct: Number(f.warn_pct), active: f.active, ...bal.get(f.id) },
+      openingSen: Number(f.opening_sen ?? 0), openingOn: f.opening_on ?? null, floatSen: Number(f.float_sen), warnPct: Number(f.warn_pct), active: f.active, canIssuePo: f.can_issue_po === true, ...bal.get(f.id) },
     receipts: await receiptViews(sb, co.companyId, rows),
   });
 };
+
+/** Who sent each reviewed renovation claim on to finance. Before migration 0379 runs the columns are missing (42703): none. */
+async function renoReviewersOf(sb: any, companyId: number): Promise<Map<string, { reno_reviewed_by: string | null; reno_reviewed_at: string | null }>> {
+  const reviewed = new Map<string, { reno_reviewed_by: string | null; reno_reviewed_at: string | null }>();
+  try {
+    const rows = await allRows<{ id: string; reno_reviewed_by: string | null; reno_reviewed_at: string | null }>((f, t) =>
+      sb.from('staff_receipts').select('id, reno_reviewed_by, reno_reviewed_at').eq('company_id', companyId).not('reno_reviewed_by', 'is', null).order('id').range(f, t));
+    for (const r of rows) reviewed.set(r.id, { reno_reviewed_by: r.reno_reviewed_by, reno_reviewed_at: r.reno_reviewed_at });
+  } catch (e) {
+    /* allRows keeps only the message: "column staff_receipts.reno_reviewed_by does not exist". */
+    if (!/reno_reviewed\S* does not exist/.test(e instanceof Error ? e.message : String(e))) throw e;
+  }
+  return reviewed;
+}
+
+/** A claim to me from someone who keeps a petty cash float (finance, 7 Dec 2026): ALEX GOH's CLM-2611-008, a monthly
+ *  claim for receipts his float's top-up TC-HPV-2611-195 had already paid. The claim cannot be matched receipt by
+ *  receipt (one summary PDF against many float receipts), so finance is told the person keeps a float and when it was
+ *  last topped up, to check the claim is not the same spending. Best effort: a failed read warns of nothing. */
+export type FloatKeeperNote = { department: string | null; lastTopUp: { pvNumber: string; amountSen: number; date: string | null; status: string } | null };
+export async function floatKeepersOf(sb: any, companyId: number, userIds: string[]): Promise<Map<string, FloatKeeperNote>> {
+  const out = new Map<string, FloatKeeperNote>();
+  const wanted = new Set(userIds.map(String));
+  if (wanted.size === 0) return out;
+  try {
+    const floats = (await floatsOf(sb, companyId, { activeOnly: true })).filter(f => wanted.has(String(f.keeper_user_id)));
+    if (floats.length === 0) return out;
+    const [depts, { data: pvs, error }] = await Promise.all([
+      departmentNames(sb),
+      sb.from('payment_vouchers').select('pv_number, total_sen, voucher_date, status, petty_cash_float_id').eq('company_id', companyId)
+        .in('petty_cash_float_id', floats.map(f => f.id)).neq('status', 'CANCELLED').order('voucher_date', { ascending: false }),
+    ]);
+    if (error) throw new Error(error.message);
+    for (const f of floats) {
+      const last = ((pvs ?? []) as Array<{ pv_number: string; total_sen: number; voucher_date: string | null; status: string; petty_cash_float_id: string }>)
+        .find(v => v.petty_cash_float_id === f.id);
+      const key = String(f.keeper_user_id);
+      if (out.has(key) && !last) continue;
+      out.set(key, {
+        department: depts.get(f.department_id) ?? null,
+        lastTopUp: last ? { pvNumber: last.pv_number, amountSen: Number(last.total_sen), date: last.voucher_date, status: last.status } : null,
+      });
+    }
+  } catch (e) {
+    console.warn('[petty-cash] float keepers not read:', e instanceof Error ? e.message : e);
+  }
+  return out;
+}
 
 export const financeReceiptsHandler = async (c: Ctx): Promise<Response> => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
   const sb = c.get('supabase');
-  const rows = (await receiptsWhere(sb, co.companyId, null, c.req.query('month'))).sort((a, b) => String(a.spend_date).localeCompare(String(b.spend_date)));
-  const [views, saved] = await Promise.all([receiptViews(sb, co.companyId, rows), savedBanksOf(sb, co.companyId, rows.map(r => r.submitter_user_id))]);
+  const found = (await receiptsWhere(sb, co.companyId, null, c.req.query('month'))).sort((a, b) => String(a.spend_date).localeCompare(String(b.spend_date)));
+  const reviewers = await renoReviewersOf(sb, co.companyId);
+  const rows = found.map(r => ({ ...r, ...reviewers.get(r.id) }));
+  /* Only a claim still to be paid back carries the float note: one paid, rejected or in a float needs no warning. */
+  const toPay = (r: { float_id: string | null; status: string; payback_pv_id: string | null }) =>
+    !r.float_id && (r.status === 'HANDED_IN' || r.status === 'CHECKED') && !r.payback_pv_id;
+  const [views, saved, keepers] = await Promise.all([
+    receiptViews(sb, co.companyId, rows), savedBanksOf(sb, co.companyId, rows.map(r => r.submitter_user_id)),
+    floatKeepersOf(sb, co.companyId, rows.filter(toPay).map(r => String(r.submitter_user_id))),
+  ]);
   /* Reading bank details is Ledger full's, as on GET /accounting/staff-bank (final review): view and edit see the bank,
      the name and the flags, with only the last four digits of the account. */
   const full = hasHouzsPerm(c, FULL_KEY);
@@ -349,7 +413,8 @@ export const financeReceiptsHandler = async (c: Ctx): Promise<Response> => {
   return c.json({
     receipts: labelled.map((v, i) => {
       const bank = payBackBank(rows[i], saved.get(rows[i].submitter_user_id) ?? null);
-      return { ...v, bank: bank && !full ? { ...bank, accountNo: lastFour(bank.accountNo) } : bank };
+      const keeps = toPay(rows[i]) ? keepers.get(String(rows[i].submitter_user_id)) ?? null : null;
+      return { ...v, bank: bank && !full ? { ...bank, accountNo: lastFour(bank.accountNo) } : bank, keepsFloat: keeps };
     }),
   });
 };
@@ -467,6 +532,74 @@ export const checkReceiptsHandler = async (c: Ctx): Promise<Response> => {
   return c.json({ results }, results.every(x => x.ok) ? 200 : 207);
 };
 
+/** POST /accounting/petty-cash/receipts/:id/accounts { lines: [{ id, accountCode }] } — finance changes the account a
+ *  receipt's lines book to after it was first saved (finance, 9 Dec 2026). Waiting for a check: the lines change. Checked
+ *  on a float: its journal is reversed on the day it was booked and booked again on the new accounts, so the ledger
+ *  reads as if the right account had been chosen at the check. Anything else (rejected, repaid, written off, paid back
+ *  by voucher) is refused. Lines not named keep their account. */
+const fromJournal = (l: ReceiptLineRow) => ({ accountCode: String(l.account_code), amountSen: Number(l.amount_sen), department: l.department, description: l.description,
+  projectId: l.project_id == null ? null : Number(l.project_id), subDepartmentId: l.sub_department_id ?? null, unitId: l.unit_id ?? null });
+export const changeReceiptAccountsHandler = async (c: Ctx): Promise<Response> => {
+  if (!hasHouzsPerm(c, EDIT_KEY)) return forbid(c);
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  const sb = c.get('supabase');
+  const b = await bodyOf(c);
+  const asked = Array.isArray(b?.lines) ? (b!.lines as Array<{ id?: unknown; accountCode?: unknown }>) : [];
+  const want = new Map(asked.map(l => [String(l.id ?? ''), String(l.accountCode ?? '').trim()]));
+  if (want.size === 0 || [...want.values()].some(v => !v)) return c.json({ error: 'validation', message: 'Choose the account for each line.' }, 422);
+  const r = await loadReceipt(c, co.companyId, c.req.param('id'));
+  if (!r) return c.json({ error: 'not_found' }, 404);
+  const checkedOnFloat = r.status === 'CHECKED' && !!r.float_id;
+  if (r.status !== 'HANDED_IN' && !checkedOnFloat) {
+    return c.json({ error: 'not_changeable', message: `${r.receipt_no} is ${String(r.status).toLowerCase().replace(/_/g, ' ')}: its account can no longer change here.` }, 409);
+  }
+  const current = (await linesOf(sb, [r.id])).get(r.id) ?? [];
+  if ([...want.keys()].some(id => !current.some(l => l.id === id))) return c.json({ error: 'validation', message: 'A line is not on this receipt.' }, 422);
+  const next = current.map(l => (want.has(l.id) ? { ...l, account_code: want.get(l.id)! } : l));
+  if (next.every((l, i) => l.account_code === current[i]!.account_code)) return c.json({ ok: true, changed: 0 });
+  if (checkedOnFloat && next.some(l => !l.account_code)) return c.json({ error: 'account_missing', message: 'Choose the account on every line.' }, 422);
+  const bad = await receiptAccountProblem(sb, co.companyId, next.filter(l => l.account_code).map(l => String(l.account_code)));
+  if (bad) return c.json({ error: 'account_not_allowed', message: bad }, 422);
+
+  const setCodes = async (rows: ReceiptLineRow[]) => {
+    for (const l of rows) {
+      const { error } = await sb.from('staff_receipt_lines').update({ account_code: l.account_code }).eq('id', l.id).eq('receipt_id', r.id);
+      if (error) return error.message as string;
+    }
+    return null;
+  };
+  if (!checkedOnFloat) {
+    const err = await setCodes(next);
+    return err ? c.json({ error: 'update_failed', message: err }, 500) : c.json({ ok: true, changed: want.size });
+  }
+
+  /* Checked: the journal goes back and is booked again, dated as it was. */
+  const { data: jes, error: jeErr } = await sb.from('journal_entries').select('id, entry_date, reversed').eq('company_id', co.companyId).eq('source_type', 'CLM').eq('source_doc_no', r.receipt_no);
+  if (jeErr) return c.json({ error: 'journal_read_failed', message: jeErr.message }, 500);
+  const live = ((jes ?? []) as Array<{ id: string; entry_date: string; reversed: boolean | null }>).find(j => !j.reversed);
+  if (!live) return c.json({ error: 'journal_missing', message: `${r.receipt_no} has no journal to correct; nothing was changed.` }, 409);
+  const floatAccountCode = await floatAccountOf(sb, co.companyId, String(r.float_id));
+  const err = await setCodes(next);
+  if (err) { await setCodes(current); return c.json({ error: 'update_failed', message: err }, 500); }
+  const rev = await reverseJournal(sb, { sourceType: 'CLM', jeId: live.id, companyId: co.companyId, entryDate: String(live.entry_date).slice(0, 10),
+    narration: (o) => `Reversal of ${o.je_no}: petty cash receipt ${r.receipt_no} booked to another account` });
+  if (!rev.ok || rev.status !== 'reversed') {
+    await setCodes(current);
+    return c.json({ error: 'journal_failed', message: `${r.receipt_no}: the journal could not be reversed (${rev.status}); nothing was changed.` }, 500);
+  }
+  const je = await postReceiptJournal(sb, co.companyId, { receiptNo: r.receipt_no, spendDate: String(r.spend_date).slice(0, 10), floatAccountCode, lines: next.map(fromJournal) });
+  if (!je.ok) {
+    /* Booked again as it was, so the receipt is never left without a journal. */
+    await setCodes(current);
+    const back = await postReceiptJournal(sb, co.companyId, { receiptNo: r.receipt_no, spendDate: String(r.spend_date).slice(0, 10), floatAccountCode, lines: current.map(fromJournal) });
+    if (back.ok) await sb.from('staff_receipts').update({ je_id: (back as { jeId?: string }).jeId ?? null }).eq('id', r.id);
+    return c.json({ error: 'journal_failed', message: `${r.receipt_no}: ${(je as { reason?: string }).reason ?? je.status}. The old account stays.` }, 500);
+  }
+  await sb.from('staff_receipts').update({ je_id: (je as { jeId?: string }).jeId ?? null, updated_at: now() }).eq('id', r.id);
+  return c.json({ ok: true, changed: want.size });
+};
+
 /** PUT /accounting/petty-cash/receipts/:id/recoveries { unitId, amountSen | null } — finance sets or clears what a unit's
  *  owner pays back on a claim (chew, 23 Nov 2026, as on a payment request), until it is checked: from CHECKED the owner
  *  is charged (0363), and a charge made is changed on the owner's statement instead. The unit is one of the claim's
@@ -508,9 +641,48 @@ export const rejectReceiptHandler = async (c: Ctx): Promise<Response> => {
   if (!reason) return c.json({ error: 'reason_required', message: 'Say why the receipt is rejected.' }, 422);
   const r = await loadReceipt(c, co.companyId, c.req.param('id'));
   if (!r) return c.json({ error: 'not_found' }, 404);
-  if (!(await claim(c.get('supabase'), r.id, 'HANDED_IN', { status: 'REJECTED', reject_reason: reason.slice(0, 500), checked_by: who(c), checked_at: now() }))) {
-    return c.json({ error: 'not_waiting', message: 'Only a receipt waiting for a check can be rejected.' }, 409);
+  const sb = c.get('supabase');
+  /* finance, 7 Dec 2026: CLM-2611-008, a claim checked under the old Check step and paid some other way, sat under
+     Make voucher with no way off the list. A checked claim nothing has paid is still rejectable: no float (its check
+     posted a journal), no voucher paying it back, and no owner charged for it yet. */
+  let from = 'HANDED_IN';
+  if (r.status === 'CHECKED' && !r.float_id && !r.payback_pv_id) {
+    const { data: charged } = await sb.from('staff_receipt_recoveries').select('adjustment_id').eq('receipt_id', r.id).not('adjustment_id', 'is', null).limit(1);
+    if (((charged as unknown[] | null) ?? []).length > 0) {
+      return c.json({ error: 'charged', message: `An owner is already charged for ${r.receipt_no}: undo that on the owner's statement first.` }, 409);
+    }
+    from = 'CHECKED';
   }
+  if (!(await claim(sb, r.id, from, { status: 'REJECTED', reject_reason: reason.slice(0, 500), checked_by: who(c), checked_at: now() }))) {
+    return c.json({ error: 'not_waiting', message: 'Only a receipt waiting for a check, or a checked claim nothing pays yet, can be rejected.' }, 409);
+  }
+  return c.json({ ok: true });
+};
+
+/** A purchase order issued from a receipt on a float that allows it (finance, 11 Dec 2026): the receipt names the PO, as a
+ *  Claim to Me names the PO it paid for (0424), so finance sees its number beside the receipt. The keeper's cash paid the
+ *  supplier, so the PO is not paid again. */
+export const linkReceiptPoHandler = async (c: Ctx): Promise<Response> => {
+  if (!hasHouzsPerm(c, EDIT_KEY)) return forbid(c);
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  const poId = String((await bodyOf(c))?.purchaseOrderId ?? '').trim();
+  if (!poId) return c.json({ error: 'validation', message: 'Name the purchase order.' }, 422);
+  const r = await loadReceipt(c, co.companyId, c.req.param('id'));
+  if (!r) return c.json({ error: 'not_found' }, 404);
+  const sb = c.get('supabase');
+  const { data: fl } = r.float_id ? await sb.from('petty_cash_floats').select('id, can_issue_po').eq('company_id', co.companyId).eq('id', r.float_id).maybeSingle() : { data: null };
+  if (!(fl as { can_issue_po?: boolean } | null)?.can_issue_po) {
+    return c.json({ error: 'not_allowed', message: 'Purchase orders are not issued from this float. Turn it on in Change float first.' }, 409);
+  }
+  if (r.status === 'REJECTED') return c.json({ error: 'rejected', message: `${r.receipt_no} is rejected.` }, 409);
+  if (r.purchase_order_id && r.purchase_order_id !== poId) return c.json({ error: 'has_po', message: `${r.receipt_no} already names another purchase order.` }, 409);
+  const { data: po } = await sb.from('purchase_orders').select('id, supplier_id').eq('company_id', co.companyId).eq('id', poId).maybeSingle();
+  if (!po) return c.json({ error: 'po_not_found', message: 'That purchase order is not in this company.' }, 404);
+  const patch: Record<string, unknown> = { purchase_order_id: poId };
+  if (!r.supplier_id && (po as { supplier_id?: string | null }).supplier_id) patch.supplier_id = (po as { supplier_id: string }).supplier_id;
+  const { error } = await sb.from('staff_receipts').update(patch).eq('company_id', co.companyId).eq('id', r.id);
+  if (error) return c.json({ error: 'update_failed', reason: error.message }, 500);
   return c.json({ ok: true });
 };
 
@@ -579,7 +751,14 @@ export const topUpHandler = async (c: Ctx): Promise<Response> => {
   if (!co.ok) return c.json(co.refusal, 409);
   const f = await loadFloat(c, co.companyId);
   if (!f || !f.active) return c.json({ error: 'not_found' }, 404);
-  const bank = String((await bodyOf(c))?.bankAccountCode ?? '').trim();
+  return raiseTopUp(c, co.companyId, f, String((await bodyOf(c))?.bankAccountCode ?? ''));
+};
+
+/** A draft voucher to the keeper bringing the float back to its amount, from the Petty cash page or by paying the
+ *  keeper's top-up request on Payment requests (petty-cash-topup.ts): either way the float's open request rides it. */
+export async function raiseTopUp(c: Ctx, companyId: number, f: FloatRow, bankAccountCode: string): Promise<Response> {
+  const co = { companyId };
+  const bank = bankAccountCode.trim();
   if (!bank) return c.json({ error: 'validation', message: 'Choose the bank the top-up is paid from.' }, 422);
   const sb = c.get('supabase');
   if (await isFloatAccountCode(sb, co.companyId, bank)) return c.json(NOT_A_BANK, 422);
@@ -609,9 +788,10 @@ export const topUpHandler = async (c: Ctx): Promise<Response> => {
   }
   /* The receipts this top-up covers are the ones checked now; a receipt checked later waits for the next one. */
   if (checked.length) await sb.from('staff_receipts').update({ topup_pv_id: made.id, updated_at: now() }).in('id', checked.map(r => r.id)).eq('status', 'CHECKED').is('topup_pv_id', null);
+  await linkTopUpRequest(sb, co.companyId, f.id, made.id, amount);
   await sb.from('petty_cash_floats').update({ topup_requested_at: null }).eq('id', f.id);
   return c.json({ pvId: made.id, pvNumber: made.pvNumber, amountSen: amount }, 201);
-};
+}
 
 type SavedBank = { bankName: string; accountNo: string; accountName: string | null };
 

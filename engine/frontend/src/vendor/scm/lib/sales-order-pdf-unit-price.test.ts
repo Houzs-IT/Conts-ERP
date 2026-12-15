@@ -72,6 +72,24 @@ describe('sales order PDF: column ticks', () => {
     expect(amounts(drawn)).toBeGreaterThan(0);
   });
 
+  test('unticking Subtotal drops the room subtotal rows and keeps the line amounts and the Total', async () => {
+    const drawn = await printedText({ subtotal: false });
+    expect(drawn).not.toContain('Subtotal - Wiring works');
+    expect(drawn).toContain('Amount (RM)');
+    expect(drawn).toContain('Total');
+    expect(drawn.some((text) => text.includes('RM 3,000.00'))).toBe(true);
+  });
+
+  test('unticking Amount and Subtotal removes the SubTotal (RM) column; the Total still prints', async () => {
+    const drawn = await printedText({ amount: false, subtotal: false });
+    expect(drawn).not.toContain('SubTotal (RM)');
+    expect(drawn).not.toContain('Amount (RM)');
+    expect(drawn).not.toContain('Subtotal - Wiring works');
+    expect(drawn).toContain('Unit Price');
+    expect(drawn).toContain('Total');
+    expect(drawn.some((text) => text.includes('RM 3,000.00'))).toBe(true);
+  });
+
   test('unticking Unit prints the bare qty; unticking Qty prints the unit alone', async () => {
     expect(await printedText({ unit: false })).toContain('2');
     expect(await printedText({ unit: false })).not.toContain('2 POINT');

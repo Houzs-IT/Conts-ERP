@@ -130,9 +130,11 @@ async function loadContractCtx(sb: Sb, companyId: number, soDocNo: string): Prom
   const jes = await contractJournals(sb, companyId, soDocNo);
   if (!jes.ok) return { ok: false, status: 'load_failed', reason: jes.error };
   const signedInLedger = jes.rows.some((r) => !r.reversed && r.source_type === CONTRACT_SIGNED);
-  const golive = !signedInLedger && (gl.day ? signed < gl.day : isBeforeLedgerStart(signed, ls.settings));
-  const goLiveDay = gl.day ?? ls.settings.ledgerStartDate ?? null;
   const baseline = contract?.golive_contract_sen == null ? null : Number(contract.golive_contract_sen);
+  /* A go-live baseline means AutoCount's figures carry the contract, whatever its order date: a contract AutoCount
+     booked but entered again after go-live is handed back that way (acc/reno-autocount-contract; chew, 3 Dec 2026). */
+  const golive = !signedInLedger && (baseline != null || (gl.day ? signed < gl.day : isBeforeLedgerStart(signed, ls.settings)));
+  const goLiveDay = gl.day ?? ls.settings.ledgerStartDate ?? null;
   if (golive && baseline == null) {
     return { ok: true, beforeStart: true, status: String(so.status ?? ''), reason: `Contract ${soDocNo} was signed before go-live (${goLiveDay}); AutoCount's figures carry it until it is seeded.` };
   }

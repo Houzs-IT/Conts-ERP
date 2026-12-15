@@ -4,6 +4,7 @@
 // float up, and exports the month to Excel. SOP 6; design §4.5, §4.7.
 import { useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { writeScmHandoff } from "../lib/scmHandoffStorage";
 import { PageHeader } from "../components/Layout";
 import { Button } from "../components/Button";
 import { StatCard } from "../components/StatCard";
@@ -17,6 +18,8 @@ import { RECEIPT_STATUS, financeReceiptFileUrl, pettyPath, useFinanceAction, use
 import { FileButtons, Money, thisMonth, useChooseBank, usePettyOptions } from "./ClaimsParts";
 import { useLineDepartmentLabel } from "./SubDepartmentSelect";
 import { exportPettyCash } from "./pettyCashExport";
+import { projectLabel } from "./Pickers";
+import { useProjectOptions } from "./projectLimitQueries";
 import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
 
 const ringgitToSen = (v: string): number | null => {
@@ -54,6 +57,13 @@ export function PettyCashFloat() {
 
   const f = q.data?.float;
   const receipts = q.data?.receipts ?? [];
+  /* A line's project by its name and code, on screen and in the export (finance, 9 Dec 2026: "project 315" said
+     nothing about which project it was). */
+  const projects = useProjectOptions();
+  const projectName = (id: number) => {
+    const p = projects.data?.projects.find((x) => x.id === id);
+    return p ? projectLabel(p) : `project ${id}`;
+  };
   const waiting = receipts.filter((r) => r.status === "HANDED_IN");
   const accountName = (code: string | null) => (code ? opts.data?.expenseAccounts.find((a) => a.code === code)?.name ?? code : "—");
 
@@ -88,6 +98,24 @@ export function PettyCashFloat() {
     if (!(await confirm({ title: `Check ${ready.length} receipt${ready.length === 1 ? "" : "s"}?`, body: ask ? `${ask} more need an account chosen first; check those one by one.` : "Each is booked on the account it names.", confirmLabel: "Check" }))) return;
     if (ready.length) await run(`${pettyPath}/receipts/check`, { items: ready.map((r) => ({ id: r.id })) });
   };
+  /** Finance changes a line's account after it was first saved (finance, 9 Dec 2026): before the check, or after it,
+      when the receipt's journal is reversed and booked again on the new account, on the day it was booked. */
+  const changeAccount = async (r: Receipt) => {
+    const lines = [];
+    for (const l of r.lines) {
+      if (!l.id) continue;
+      const code = await choose({
+        title: `Account for ${l.description ?? r.vendorName ?? r.receiptNo}`,
+        body: `RM ${fmtSenPlain(l.amountSen)} — now ${l.accountCode ? `${l.accountCode} ${accountName(l.accountCode)}` : "no account"}`,
+        options: (opts.data?.expenseAccounts ?? []).map((a) => ({ value: a.code, label: `${a.code} ${a.name}` })),
+      });
+      if (!code) return;
+      lines.push({ id: l.id, accountCode: code });
+    }
+    if (!lines.length || lines.every((x) => r.lines.find((l) => l.id === x.id)?.accountCode === x.accountCode)) return;
+    if (r.status === "CHECKED" && !(await confirm({ title: `Book ${r.receiptNo} again?`, body: "Its journal is reversed and booked again on the new account, on the same date.", confirmLabel: "Change account" }))) return;
+    await run(`${pettyPath}/receipts/${r.id}/accounts`, { lines });
+  };
   const reject = async (r: Receipt) => {
     const reason = await prompt({ title: `Reject ${r.receiptNo}?`, body: `${r.submitterName} owes the float RM ${fmtSenPlain(r.amountSen)} until a proper receipt or the money comes back.`,
       placeholder: "Why", multiline: true, confirmLabel: "Reject", validate: (v) => (v.trim() ? null : "Say why, so the person knows.") });
@@ -113,7 +141,7 @@ export function PettyCashFloat() {
   };
   const changeFloat = async () => {
     if (!f) return;
-    const how = await choose({ title: "Change the float", options: [{ value: "amount", label: "The amount" }, { value: "keeper", label: "Who keeps it" }, { value: "account", label: "The account" }, { value: "opening", label: "Cash at the start" }, { value: "close", label: "Close this float" }] });
+    const how = await choose({ title: "Change the float", options: [{ value: "amount", label: "The amount" }, { value: "keeper", label: "Who keeps it" }, { value: "account", label: "The account" }, { value: "opening", label: "Cash at the start" }, { value: "po", label: f.canIssuePo ? "Purchase orders: on" : "Purchase orders: off" }, { value: "close", label: "Close this float" }] });
     if (how === "amount") {
       const v = await prompt({ title: "The new float", defaultValue: fmtSenPlain(f.floatSen).replace(/,/g, ""), validate: (x) => (ringgitToSen(x) == null ? "Enter an amount in RM." : null) });
       if (v != null) await run(`${pettyPath}/floats/${id}`, { floatSen: ringgitToSen(v) }, "PATCH");
@@ -130,9 +158,25 @@ export function PettyCashFloat() {
       const v = await prompt({ title: "Cash the keeper held at the start", body: "Only before any receipt, top-up or cash returned on this float.", defaultValue: fmtSenPlain(f.openingSen ?? 0).replace(/,/g, ""),
         validate: (x) => (ringgitToSen0(x) == null ? "Enter an amount in RM, or 0." : null) });
       if (v != null) await run(`${pettyPath}/floats/${id}`, { openingSen: ringgitToSen0(v) }, "PATCH");
+    } else if (how === "po") {
+      /* Finance only (finance, 11 Dec 2026): when on, each receipt offers "Issue PO". */
+      const on = await choose({ title: "Issue purchase orders from this float's receipts?", body: "When on, finance sees Issue PO on each receipt: a new purchase order filled from the receipt, which then names it.",
+        options: [{ value: "on", label: "On" }, { value: "off", label: "Off" }] });
+      if (on) await run(`${pettyPath}/floats/${id}`, { canIssuePo: on === "on" }, "PATCH");
     } else if (how === "close") {
       if (await confirm({ title: "Close this float?", body: "Receipts can no longer be handed in on it. Record the cash given back first.", confirmLabel: "Close", danger: true })) await run(`${pettyPath}/floats/${id}`, { active: false }, "PATCH");
     }
+  };
+
+  /* Issue PO (finance, 11 Dec 2026): the receipt rides to the New purchase order page, which fills itself from it and,
+     once saved, has the receipt name the PO. */
+  const issuePo = (r: Receipt) => {
+    const ok = writeScmHandoff("poFromReceipt", {
+      receiptId: r.id, receiptNo: r.receiptNo, keeperName: f?.keeperName ?? "", vendorName: r.vendorName, supplierId: r.supplierId ?? null, floatId: r.floatId, spendDate: r.spendDate,
+      lines: r.lines.map((l) => ({ description: l.description ?? "", amountSen: l.amountSen, projectId: l.projectId ?? null })),
+    });
+    if (!ok) { setNote("This browser could not pass the receipt on. Free some browser storage and try again."); return; }
+    navigate(`/scm/purchase-orders/new?fromReceipt=${r.id}`);
   };
 
   const columns = useMemo<Column<Receipt>[]>(() => [
@@ -145,12 +189,19 @@ export function PettyCashFloat() {
         <span>
           {[r.vendorName, r.lines.map((l) => l.description).filter(Boolean).join("; ")].filter(Boolean).join(" — ") || "—"}
           <span className="block text-xs text-ink-muted">
-            {r.lines.map((l) => [deptLabel(l), l.maintenanceIssueId ? "maintenance job" : null, l.projectId != null ? `project ${l.projectId}` : null].filter(Boolean).join(" · ")).join("; ")}
+            {r.lines.map((l) => [deptLabel(l), l.maintenanceIssueId ? "maintenance job" : null, l.projectId != null ? projectName(l.projectId) : null].filter(Boolean).join(" · ")).join("; ")}
           </span>
         </span>
       ),
     },
-    { key: "account", label: "Account", render: (r) => r.lines.map((l) => accountName(l.accountCode)).join("; "), getValue: (r) => r.lines[0]?.accountCode ?? "" },
+    { key: "account", label: "Account", render: (r) => (
+      <span>
+        {r.lines.map((l) => accountName(l.accountCode)).join("; ")}
+        {edit && r.status === "HANDED_IN" && r.lines.some((l) => l.accountCode) && (
+          <button type="button" className="block text-xs underline text-ink-muted" disabled={act.isPending} onClick={() => void changeAccount(r)}>Change</button>
+        )}
+      </span>
+    ), getValue: (r) => r.lines[0]?.accountCode ?? "" },
     { key: "amount", label: "Amount", align: "right", render: (r) => <Money sen={r.amountSen} strong />, getValue: (r) => r.amountSen },
     { key: "files", label: "Receipt", render: (r) => <FileButtons files={r.files} open={(fid, mime) => financeReceiptFileUrl(r.id, fid, mime)} />, getValue: (r) => r.files.length },
     {
@@ -160,6 +211,7 @@ export function PettyCashFloat() {
           {RECEIPT_STATUS[r.status]}
           {r.rejectReason && <span className="block text-xs text-ink-muted">{r.rejectReason}</span>}
           {r.overLimit && <span className="block text-xs text-err">Project over its limit</span>}
+          {r.poNumber && <span className="block text-xs text-ink-muted">PO {r.poNumber}</span>}
         </span>
       ),
     },
@@ -170,13 +222,15 @@ export function PettyCashFloat() {
           {edit && r.status === "HANDED_IN" && <Button className="h-8" disabled={act.isPending} onClick={() => void check(r)}>Check</Button>}
           {edit && r.status === "HANDED_IN" && r.lines.length === 1 && <Button className="h-8" variant="secondary" disabled={act.isPending} onClick={() => void correct(r)}>Correct amount</Button>}
           {edit && r.status === "HANDED_IN" && <Button className="h-8" variant="secondary" disabled={act.isPending} onClick={() => void reject(r)}>Reject</Button>}
+          {edit && r.status === "CHECKED" && <Button className="h-8" variant="secondary" disabled={act.isPending} onClick={() => void changeAccount(r)}>Change account</Button>}
           {edit && r.status === "REJECTED" && <Button className="h-8" variant="secondary" disabled={act.isPending} onClick={() => void repaid(r)}>Repaid</Button>}
           {full && r.status === "REJECTED" && <Button className="h-8" variant="ghost" disabled={act.isPending} onClick={() => void writeOff(r)}>Write off</Button>}
+          {edit && f?.canIssuePo && r.status !== "REJECTED" && !r.purchaseOrderId && <Button className="h-8" variant="secondary" onClick={() => issuePo(r)}>Issue PO</Button>}
         </span>
       ),
     },
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the actions read the latest options and permissions through closures
-  ], [edit, full, act.isPending, opts.data]);
+  ], [edit, full, act.isPending, opts.data, f?.canIssuePo, f?.keeperName]);
 
   const spent = receipts.filter((r) => r.status !== "REPLACED").reduce((n, r) => n + r.amountSen, 0);
   return (
@@ -186,7 +240,7 @@ export function PettyCashFloat() {
         back="/scm/petty-cash"
         actions={
           <span style={{ display: "inline-flex", gap: 8, flexWrap: "wrap" }}>
-            <Button variant="secondary" disabled={!receipts.length} onClick={() => void exportPettyCash(f?.departmentName ?? "float", month, receipts)}>Export to Excel</Button>
+            <Button variant="secondary" disabled={!receipts.length} onClick={() => void exportPettyCash(f?.departmentName ?? "float", month, receipts, { project: projectName })}>Export to Excel</Button>
             {edit && <Button variant="secondary" onClick={() => void returned()}>Cash returned</Button>}
             {full && <Button variant="secondary" onClick={() => void changeFloat()}>Change float</Button>}
             {full && <Button disabled={!f || act.isPending || !f.accountCode} title={f && !f.accountCode ? "Choose this float's account first (Change float → The account)." : undefined} onClick={() => void topUp()}>Top up</Button>}

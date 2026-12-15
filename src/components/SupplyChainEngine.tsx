@@ -2,55 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import { StaleBanner } from './DataState';
 import { RowsSkeleton } from './Loading';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { api, errorMessage } from '../lib/api';
+import { errorMessage } from '../lib/api';
 import { findNav } from '../lib/navigation';
-import { menuPathFor } from '../lib/scmEngine';
-import { isResume, lastEnginePath, rememberEnginePath } from '../lib/enginePlaces';
+import { engineAddress, menuPathFor, openablePath } from '../lib/scmEngine';
+import { engineSignInOwner, forgetEngineSignIn, isResume, lastEnginePath, rememberEnginePath } from '../lib/enginePlaces';
+import { ENGINE_SIGN_IN_MAX_AGE_MS, openEngineSignIn } from '../lib/engineSignIn';
 import { useSession } from '../lib/session';
 import { color } from '../theme';
 
 const b64url = (s: string) => btoa(unescape(encodeURIComponent(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-// Well inside the engine's 7-day session (engine/backend/src/services/auth.ts), so a tab left open never shows its sign-in.
-const ENGINE_SIGN_IN_MAX_AGE_MS = 24 * 3600e3;
-const USED_SUPPLY_CHAIN_KEY = 'conts.usedSupplyChain';
-type EngineSession = { site: string; token: string; sessionPass: string | null };
-const requestEngineSession = () => api.post<EngineSession>('/supply-chain/engine-session');
-// Kept with the person it was made for, so someone signing in next on the same tab never receives it.
-let earlySignIn: { userId: string; at: number; session: Promise<EngineSession> } | null = null;
-let frameOpenedBy: string | null = null;
-// Who may be signed in early: set by the app shell once it knows the engine is on for this person, else null.
-let armedFor: string | null = null;
-// The menu can ask (its effects run before the shell's) before the shell knows the engine is on.
-let askedBeforeArmed = false;
-const earlyFor = (userId: string) =>
-  earlySignIn?.userId === userId && Date.now() - earlySignIn.at < ENGINE_SIGN_IN_MAX_AGE_MS ? earlySignIn.session : null;
-
-/** For people who have used Supply chain on this browser before: signs in to the engine just before they need it
- *  (engineSoon below), so their first Supply chain click does not wait for it. One sign-in serves until it is a day
- *  old (ENGINE_SIGN_IN_MAX_AGE_MS), however often it is asked for. */
-export function signInToEngineEarly(userId: string) {
-  let usedBefore = false;
-  try { usedBefore = localStorage.getItem(USED_SUPPLY_CHAIN_KEY) === '1'; } catch { /* storage blocked */ }
-  if (!usedBefore || frameOpenedBy === userId || earlyFor(userId)) return;
-  const session = requestEngineSession();
-  session.catch(() => { /* the frame asks again when it opens */ });
-  earlySignIn = { userId, at: Date.now(), session };
-}
-
-/** The app shell says whether this person may use the engine here (null: not, or not known yet). */
-export function armEngineSignIn(userId: string | null) {
-  armedFor = userId;
-  if (userId && askedBeforeArmed) signInToEngineEarly(userId);
-  askedBeforeArmed = false;
-}
-
-/** A supply chain screen is about to be wanted (the Supply chain side of the menu is open, or the pointer is on an
- *  engine menu item): sign in early then, never on every page load (performance, 12 Nov 2026: the sign-in took about
- *  1s on every Rental page load, for screens that never use it). */
-export function engineSoon() {
-  if (armedFor) signInToEngineEarly(armedFor);
-  else askedBeforeArmed = true;
-}
+const SCREENS_NOT_OPENED = 'The supply chain screens could not be opened.';
 
 /** The supply chain engine's screen for the current menu item, shown inside this app. The server signs
  *  the person into the engine once; after that the frame stays loaded and is told where to go as the
@@ -66,43 +27,50 @@ export default function SupplyChainEngine({ enginePath, active = true }: { engin
   const frameLoaded = useRef(false);
   const site = useRef('');
   const location = useLocation();
+  // A record named in the address (?engine=) always wins over the one this tab remembers.
+  const isDeepLink = useRef(false);
+  isDeepLink.current = new URLSearchParams(location.search).has('engine');
   // Only for the load it was saved for: any later menu click or link goes where it says.
-  const restored = useRef(lastEnginePath(location.pathname));
+  const restored = useRef(isDeepLink.current ? null : lastEnginePath(location.pathname));
   const restoredFor = useRef(location.key);
   // A page tab goes back to the record its menu was left on; a menu click or a link opens what it names.
   if (location.key !== restoredFor.current) {
     restoredFor.current = location.key;
-    restored.current = isResume(location.state) ? lastEnginePath(location.pathname) : null;
+    restored.current = isResume(location.state) && !isDeepLink.current ? lastEnginePath(location.pathname) : null;
   }
   const wanted = useRef(enginePath);
   wanted.current = restored.current ?? enginePath;
   const navigate = useNavigate();
   const here = useRef(location.pathname);
   here.current = location.pathname;
+  const hereAddress = useRef(location.pathname + location.search);
+  hereAddress.current = location.pathname + location.search;
   // The menu address the frame moved to by itself: following it must not steer the frame back to the list.
   const followed = useRef<string | null>(null);
   const isActive = useRef(active);
   isActive.current = active;
   const signedInAt = useRef(0);
-  const userId = useSession().user?.id ?? '';
+  const sessionUser = useSession().user;
+  const userId = sessionUser?.id ?? '';
+  const signInOwner = useRef('');
+  signInOwner.current = sessionUser ? engineSignInOwner(sessionUser) : '';
+  const isOnKeptSignIn = useRef(false);
 
   useEffect(() => {
     let live = true;
     setError(null);
     setStarted(false);
-    frameOpenedBy = userId;
-    try { localStorage.setItem(USED_SUPPLY_CHAIN_KEY, '1'); } catch { /* storage blocked */ }
-    const early = earlyFor(userId);
-    earlySignIn = null;
-    (early ? early.catch(requestEngineSession) : requestEngineSession())
-      .then(r => {
+    const { isKept, signIn } = openEngineSignIn(userId, signInOwner.current);
+    isOnKeptSignIn.current = isKept;
+    signIn
+      .then(({ session: engineSession, signedInAt: mintedAt }) => {
         if (!live) return;
-        site.current = r.site;
-        signedInAt.current = Date.now();
+        site.current = engineSession.site;
+        signedInAt.current = mintedAt;
         // In the fragment: never sent to a server, and the engine removes it as soon as it has read it.
-        setSrc(`${r.site}/#conts=${b64url(JSON.stringify({ t: r.token, sp: r.sessionPass ?? undefined, p: wanted.current }))}`);
+        setSrc(`${engineSession.site}/#conts=${b64url(JSON.stringify({ t: engineSession.token, sp: engineSession.sessionPass ?? undefined, p: wanted.current }))}`);
       })
-      .catch(e => { if (live) setError(errorMessage(e, 'The supply chain screens could not be opened.')); });
+      .catch(e => { if (live) setError(errorMessage(e, SCREENS_NOT_OPENED)); });
     return () => { live = false; };
   }, [attempt]);
 
@@ -120,11 +88,12 @@ export default function SupplyChainEngine({ enginePath, active = true }: { engin
   // The frame's Dream Crafter screens follow the theme: told when it is ready (below) and whenever data-theme changes.
   const tellTheme = () => {
     const theme = document.documentElement.dataset.theme === 'theconts-dark' ? 'dark' : 'light';
-    if (site.current && frameLoaded.current) frame.current?.contentWindow?.postMessage({ type: 'conts:theme', theme }, site.current);
+    const side = document.documentElement.dataset.side === 'dream-crafter' ? 'dream-crafter' : 'conts';
+    if (site.current && frameLoaded.current) frame.current?.contentWindow?.postMessage({ type: 'conts:theme', theme, side }, site.current);
   };
   useEffect(() => {
     const mo = new MutationObserver(tellTheme);
-    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-side'] });
     return () => mo.disconnect();
   }, []);
   const steer = () => { if (site.current && frameLoaded.current) frame.current?.contentWindow?.postMessage({ type: 'conts:navigate', path: wanted.current }, site.current); };
@@ -132,9 +101,10 @@ export default function SupplyChainEngine({ enginePath, active = true }: { engin
   // watched too: an address typed or changed in the bar twice in a row keeps the same key ("default").
   useEffect(() => {
     if (!active) return;
-    if (followed.current === location.pathname) { followed.current = null; return; }
+    // Steering to the screen the frame is already on would reset its phone screens (engine conts/embed.ts).
+    if (followed.current === location.pathname + location.search) { followed.current = null; return; }
     steer();
-  }, [location.key, location.pathname, src, active]);
+  }, [location.key, location.pathname, location.search, src, active]);
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
       if (e.origin !== site.current || e.source !== frame.current?.contentWindow) return;
@@ -142,19 +112,32 @@ export default function SupplyChainEngine({ enginePath, active = true }: { engin
       if (e.data?.type === 'conts:ready') {
         frameLoaded.current = true;
         // The frame's own Refresh reloads it alone: it goes back to the record it was on, not to this menu's list.
-        const back = lastEnginePath(here.current);
+        const back = isDeepLink.current ? null : lastEnginePath(here.current);
         if (back) wanted.current = back;
         steer();
         tellTheme();
       }
       if (e.data?.type === 'conts:shown') setStarted(true);
-      // A link inside the frame moved it: the address and the menu follow, without a new history entry.
+      if (e.data?.type === 'conts:signed-out') {
+        forgetEngineSignIn();
+        frameLoaded.current = false;
+        if (isOnKeptSignIn.current) setAttempt(n => n + 1);
+        else setError(SCREENS_NOT_OPENED);
+      }
+      // A link inside the frame moved it: the address (with the open record) and the menu follow, without a new history entry.
       if (e.data?.type === 'conts:location' && typeof e.data.path === 'string' && isActive.current) {
         // A screen in both sidebars (Finance) resolves to the one open now, so the sidebar does not jump.
-        const to = menuPathFor(e.data.path, here.current);
-        rememberEnginePath(to ?? here.current, e.data.path);
+        const menu = menuPathFor(e.data.path, here.current) ?? here.current;
+        rememberEnginePath(menu, e.data.path);
+        const address = engineAddress(menu, e.data.path);
         // The frame can say so twice before the address changes: a second navigate would steer it back to the list.
-        if (to && to !== here.current && to !== followed.current) { followed.current = to; navigate(to, { replace: true }); }
+        if (address !== hereAddress.current && address !== followed.current) { followed.current = address; navigate(address, { replace: true }); }
+      }
+      // A Property OS page the frame asks to open (Maintenance spend's job: chew, 4 Dec 2026), only one openablePath
+      // allows. A new history entry, so Back returns to the frame's screen.
+      if (e.data?.type === 'conts:open' && isActive.current) {
+        const to = openablePath(e.data.path);
+        if (to) navigate(to);
       }
     };
     window.addEventListener('message', onMessage);

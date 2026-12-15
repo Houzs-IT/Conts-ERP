@@ -27,7 +27,7 @@ const check = (key: CloseOutCheck["key"], label: string): Column<RenoProjectRow>
 });
 
 const COLUMNS: Column<RenoProjectRow>[] = [
-  { key: "project", label: "Project", render: (r) => <span style={{ fontWeight: 600 }}>{r.projectName}</span>, getValue: (r) => r.projectName },
+  { key: "project", label: "Project", render: (r) => <span style={{ fontWeight: 600 }}>{r.projectName}</span>, getValue: (r) => `${r.projectCode ?? ""} ${r.projectName}` },
   { key: "customer", label: "Customer", render: (r) => r.customerName, getValue: (r) => r.customerName },
   { key: "handover", label: "Planned handover", render: (r) => r.handoverDate ?? "—", getValue: (r) => r.handoverDate ?? "" },
   check("billed", "Billed and collected"),

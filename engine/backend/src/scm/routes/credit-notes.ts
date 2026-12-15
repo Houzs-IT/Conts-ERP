@@ -177,10 +177,16 @@ export const listCreditNotesHandler = async (c: Ctx): Promise<Response> => {
   const kind = String(c.req.query('kind') ?? '').trim().toUpperCase();
   const status = String(c.req.query('status') ?? '').trim().toUpperCase();
   const sb = c.get('supabase');
-  let q = sb.from('acc_credit_notes').select(HEADER).eq('company_id', co.companyId);
+  const pageRaw = c.req.query('page');
+  const paginate = pageRaw !== undefined && pageRaw !== '';
+  const page = Math.max(0, Math.trunc(Number(pageRaw)) || 0);
+  const pageSizeRaw = Number(c.req.query('pageSize'));
+  const pageSize = Number.isFinite(pageSizeRaw) && pageSizeRaw > 0 ? Math.min(100, Math.trunc(pageSizeRaw)) : 50;
+  let q = sb.from('acc_credit_notes').select(HEADER, paginate ? { count: 'exact' } : undefined).eq('company_id', co.companyId);
   if (KINDS.has(kind)) q = q.eq('kind', kind);
   if (status === 'DRAFT' || status === 'POSTED' || status === 'CANCELLED') q = q.eq('status', status);
-  const { data, error } = await q.order('note_date', { ascending: false }).order('note_number', { ascending: false }).limit(500);
+  const ordered = q.order('note_date', { ascending: false }).order('note_number', { ascending: false });
+  const { data, error, count } = await (paginate ? ordered.range(page * pageSize, page * pageSize + pageSize - 1) : ordered.limit(500));
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   const numbered = await withInvoiceNumbers(c, (Array.isArray(data) ? data : []) as Row[]);
   if ('resp' in numbered) return numbered.resp;
@@ -207,6 +213,7 @@ export const listCreditNotesHandler = async (c: Ctx): Promise<Response> => {
       if (paper && r.unusedSen !== undefined) r.unusedSen = 0;
     }
   }
+  if (paginate) return c.json({ rows: numbered.rows, total: count ?? numbered.rows.length, page, pageSize });
   return c.json({ rows: numbered.rows });
 };
 

@@ -8,7 +8,7 @@ import { errorText } from "../projects/renovation/renovationModel";
 import { peopleOptions, personLabel, usePeople } from "../projects/renovation/PersonSelect";
 import type { Person } from "../projects/renovation/simpleApi";
 import {
-  add, amendDue, APPT_LABEL, apptKindOf, apptPeople, apptWithDefault, bookIssue, dateHints, designKind, ds, initials, ord,
+  add, amendDue, amendmentNeedsApproval, APPT_LABEL, FREE_AMENDMENTS, apptKindOf, apptPeople, apptWithDefault, bookIssue, dateHints, designKind, ds, initials, ord,
   personInfo, WORK_APPT, type ApptKey, type BoardModel, type CalEvent, type DesignProject, type Kind, type Viewing,
 } from "./renovationBetaBoard";
 import {
@@ -16,6 +16,7 @@ import {
 } from "./renovationBetaBoardApi";
 import { BETA, PILL_GLASS, PILL_MAIN, TONES } from "./renovationBetaTheme";
 import { MediaPicker } from "./BetaMedia";
+import { matchesSearch } from "./renovationBetaHomeModel";
 import { uploadMeasureFile } from "./renovationBetaMediaApi";
 import { simpleApi } from "../projects/renovation/simpleApi";
 import { AnimatePresence } from "motion/react";
@@ -113,7 +114,7 @@ export function BetaModal({ title, sub, onClose, onSubmit, error, busy, children
         tabIndex={-1}
         onSubmit={submit}
         onChangeCapture={() => { touched.current = true; }}
-        style={{ outline: "none", maxWidth: wide ? 880 : 520, margin: "0 auto", background: BETA.surface, border: `1px solid ${BETA.glassEdge}`, boxShadow: BETA.glassShadow, borderRadius: 22, padding: 20, display: "flex", flexDirection: "column", gap: 12, color: BETA.ink }}
+        style={{ outline: "none", maxWidth: wide ? 880 : 520, margin: "0 auto", background: BETA.raised, border: `1px solid ${BETA.glassEdge}`, boxShadow: BETA.glassShadow, borderRadius: 22, padding: 20, display: "flex", flexDirection: "column", gap: 12, color: BETA.ink }}
       >
         <h2 id={titleId} style={{ margin: 0, fontSize: 18, fontWeight: 600, letterSpacing: "-.02em" }}>{title}</h2>
         {sub && <div style={{ fontSize: 14, color: TONES.grey.ink }}>{sub}</div>}
@@ -127,7 +128,7 @@ export function BetaModal({ title, sub, onClose, onSubmit, error, busy, children
           ) : <span />}
           <div style={{ display: "flex", gap: 8 }}>
             <button type="button" onClick={onClose} style={FOOT_BTN}>Cancel</button>
-            <button type="submit" disabled={busy} style={{ ...PILL_MAIN, minHeight: 42, padding: "0 20px", font: "inherit", fontWeight: 600, cursor: busy ? "default" : "pointer", opacity: busy ? 0.7 : 1 }}>
+            <button type="submit" disabled={busy} style={{ ...PILL_MAIN, minHeight: 42, padding: "0 20px", font: "inherit", fontWeight: 600, cursor: "pointer" }}>
               {busy ? "Saving..." : saveLabel}
             </button>
           </div>
@@ -181,7 +182,7 @@ function PersonOptions({ all, current, blank, skip = [] }: { all: readonly Perso
 }
 
 const AVATAR = (size: number): CSSProperties => ({
-  flex: "none", width: size, height: size, borderRadius: size / 2, background: BETA.avatar, color: "#FFFFFF", fontSize: size > 28 ? 12 : 10, fontWeight: 700,
+  flex: "none", width: size, height: size, borderRadius: size / 2, background: BETA.avatar, color: BETA.onFill, fontSize: size > 28 ? 12 : 10, fontWeight: 700,
   display: "inline-flex", alignItems: "center", justifyContent: "center",
 });
 const LIST: CSSProperties = { listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 6 };
@@ -378,6 +379,82 @@ function WhoPick({ all, known, ids, onIds, text, onText }: {
 
 const idsOf = (people: readonly { id: number }[]): number[] => people.map((x) => x.id);
 
+const PICK_ROW: CSSProperties = { display: "flex", flexDirection: "column", justifyContent: "center", gap: 2, minHeight: 44, padding: "6px 10px", borderRadius: 8, cursor: "pointer", lineHeight: 1.25 };
+
+function ProjectPick({ projects, value, onChange }: { projects: readonly DesignProject[]; value: string; onChange: (id: string) => void }): ReactElement {
+  const [isOpen, setIsOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
+  const listId = useId();
+  const picked = value ? projects.find((p) => String(p.id) === value) : undefined;
+  const matches = projects.filter((p) => matchesSearch(p, query));
+  const choices: (DesignProject | null)[] = query.trim() ? matches : [null, ...matches];
+  const activeChoice = Math.min(activeIndex, choices.length - 1);
+
+  function openList(): void {
+    setQuery("");
+    setActiveIndex(0);
+    setIsOpen(true);
+  }
+  function pick(choice: DesignProject | null): void {
+    onChange(choice ? String(choice.id) : "");
+    setIsOpen(false);
+  }
+  function handleKeyDown(event: KeyboardEvent<HTMLInputElement>): void {
+    if (!isOpen) {
+      if (event.key === "ArrowDown") { event.preventDefault(); openList(); }
+      return;
+    }
+    if (event.key === "ArrowDown") { event.preventDefault(); setActiveIndex(Math.min(activeChoice + 1, choices.length - 1)); }
+    if (event.key === "ArrowUp") { event.preventDefault(); setActiveIndex(Math.max(activeChoice - 1, 0)); }
+    // Enter picks, and must not save the dialog; Escape closes this list, not the dialog.
+    if (event.key === "Enter") { event.preventDefault(); if (activeChoice >= 0) pick(choices[activeChoice]); }
+    if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setIsOpen(false); }
+  }
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
+      <span style={{ fontSize: 12, color: BETA.muted }}>Project</span>
+      <div style={{ position: "relative" }}>
+        <input type="text" name="p" role="combobox" aria-label="Project" aria-expanded={isOpen} aria-controls={listId} aria-autocomplete="list"
+          aria-activedescendant={isOpen && choices.length ? `${listId}-${activeChoice}` : undefined}
+          value={isOpen ? query : picked?.name ?? ""} placeholder={isOpen ? "Search unit, client or SO number" : "No project"}
+          onFocus={openList} onClick={() => { if (!isOpen) openList(); }} onBlur={() => setIsOpen(false)}
+          onChange={(event) => { setQuery(event.target.value); setActiveIndex(0); setIsOpen(true); }} onKeyDown={handleKeyDown}
+          autoComplete="off" style={{ ...IN, minHeight: 44, paddingRight: picked && !isOpen ? 44 : 10 }} />
+        {picked && !isOpen && (
+          <button type="button" onClick={() => pick(null)} aria-label={`Clear project ${picked.name}`}
+            style={{ position: "absolute", top: 0, right: 0, width: 44, height: 44, border: 0, borderRadius: 10, background: "transparent", color: BETA.muted, fontSize: 18, lineHeight: 1, cursor: "pointer" }}>×</button>
+        )}
+      </div>
+      {picked && !isOpen && picked.soDocNos.length > 0 && <span style={{ fontSize: 12, color: BETA.muted }}>{picked.soDocNos.join(", ")}</span>}
+      {isOpen && (
+        <ul id={listId} role="listbox" aria-label="Projects"
+          style={{ listStyle: "none", margin: 0, padding: 4, maxHeight: 260, overflowY: "auto", border: `1px solid ${BETA.accent}`, borderRadius: 10, background: BETA.surface, boxShadow: BETA.glassShadow }}>
+          {choices.length === 0 && <li style={{ padding: "10px 8px", fontSize: 13, color: BETA.muted }}>No project matches "{query.trim()}".</li>}
+          {choices.map((choice, index) => {
+            const isActive = index === activeChoice;
+            const isPicked = choice ? String(choice.id) === value : !value;
+            return (
+              // mousedown, not click: the input's blur closes the list before a click lands.
+              <li key={choice?.id ?? "none"} id={`${listId}-${index}`} role="option" aria-selected={isPicked}
+                onMouseDown={(event) => { event.preventDefault(); pick(choice); }} onMouseEnter={() => setActiveIndex(index)}
+                style={{ ...PICK_ROW, background: isActive ? TONES.accent.soft : undefined }}>
+                {choice ? (
+                  <>
+                    <span style={{ fontSize: 14, fontWeight: 600, color: isPicked ? BETA.accent : BETA.ink, overflowWrap: "anywhere" }}>{choice.title}</span>
+                    <span style={{ fontSize: 12, color: BETA.muted, overflowWrap: "anywhere" }}>{[choice.customer, ...choice.soDocNos].filter(Boolean).join(" · ")}</span>
+                  </>
+                ) : <span style={{ fontSize: 14, color: BETA.muted }}>No project</span>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /* ---------- Add work / Edit work ---------- */
 
 function WorkForm({ env, ev, day, preset }: { env: FormEnv; ev: CalEvent | null; day: string; preset?: { projectId: number; type: string } }): ReactElement {
@@ -452,12 +529,7 @@ function WorkForm({ env, ev, day, preset }: { env: FormEnv; ev: CalEvent | null;
         <Field label="Time"><input type="time" name="t" value={t} onChange={(e) => setT(e.target.value)} style={IN} /></Field>
       </div>
       <WhoPick all={all} known={known} ids={people} onIds={setPeople} text={whoText} onText={setWhoText} />
-      <Field label="Project">
-        <select name="p" value={project} onChange={(e) => setProject(e.target.value)} style={IN}>
-          <option value="">(No project)</option>
-          {m.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-        </select>
-      </Field>
+      <ProjectPick projects={m.projects} value={project} onChange={setProject} />
       {apptProject && apptKey && isNew && replaces?.d && (
         <div style={NOTE}>
           One more visit: the one booked for {ds(replaces.d)} stays. To move that one instead, use its Edit.
@@ -660,6 +732,7 @@ function MeasureForm({ env, p }: { env: FormEnv; p: DesignProject }): ReactEleme
 function AmendForm({ env, p, k }: { env: FormEnv; p: DesignProject; k: Kind }): ReactElement {
   const { m } = env;
   const n = p.design[k].am.length + 1;
+  const asking = amendmentNeedsApproval(m, p, k);
   const [startOn, setStartOn] = useState(m.today);
   const [days, setDays] = useState(String(m.amd));
   const [note, setNote] = useState("");
@@ -671,13 +744,14 @@ function AmendForm({ env, p, k }: { env: FormEnv; p: DesignProject; k: Kind }): 
       const count = Number(days);
       if (!Number.isInteger(count) || count < 1 || count > 30) throw new Error("Days needed must be a whole number from 1 to 30.");
       if (!note.trim()) throw new Error("Say what the client wants changed.");
-      await addAmendment(p.id, { kind: designKind(k), startOn, days: count, note: note.trim(), defaultDays: m.amd });
+      const result = await addAmendment(p.id, { kind: designKind(k), startOn, days: count, note: note.trim(), defaultDays: m.amd });
+      if (result.status === "requested") return { text: "Amendment request sent for approval" };
       return { text: `Amendment added · due ${ds(add(startOn, count))}` };
     });
   }
 
   return (
-    <BetaModal title={`${k}D ${ord(n)} amendment`} sub={`${p.name} · by ${p.by[k]?.name ?? "nobody yet"}`} onClose={env.onClose} onSubmit={submit} error={save.error} busy={save.busy}>
+    <BetaModal title={asking ? `Request ${k}D ${ord(n)} amendment` : `${k}D ${ord(n)} amendment`} sub={`${p.name} · by ${p.by[k]?.name ?? "nobody yet"}`} onClose={env.onClose} onSubmit={submit} error={save.error} busy={save.busy}>
       <div style={TWO}>
         <Field label="Start amendment"><input type="date" name="as" required max={m.today} value={startOn} onChange={(e) => setStartOn(e.target.value)} style={IN} /></Field>
         <Field label="Days needed"><input type="number" name="adays" min={1} max={30} required value={days} onChange={(e) => setDays(e.target.value)} style={IN} /></Field>
@@ -685,7 +759,9 @@ function AmendForm({ env, p, k }: { env: FormEnv; p: DesignProject; k: Kind }): 
       <Field label="What does the client want changed?">
         <textarea name="anote" rows={3} required maxLength={2000} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Move tall cabinet to the left, sink 300mm towards window" style={{ ...IN, padding: "8px 10px", minHeight: 70 }} />
       </Field>
-      <div style={NOTE}>New deadline: <b>{due ? ds(due) : "–"}</b></div>
+      {asking
+        ? <div style={NOTE}>An amendment is still open or this stage has {FREE_AMENDMENTS} already, so this goes to a higher role to approve. It opens once approved.</div>
+        : <div style={NOTE}>New deadline: <b>{due ? ds(due) : "-"}</b></div>}
     </BetaModal>
   );
 }

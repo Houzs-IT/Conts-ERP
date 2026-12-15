@@ -570,7 +570,7 @@ export function Sales() {
           type="search"
           value={search}
           onChange={(e) => patchParams({ search: e.target.value })}
-          placeholder="Search customer / phone / ref no…"
+          placeholder="Search customer / phone / ref no / project…"
           className="h-8 flex-1 min-w-[200px] max-w-[320px] rounded-md border border-border bg-surface px-3 text-[11px] outline-none focus:border-primary focus:ring-2 focus:ring-primary/15"
         />
         <SearchProgress active={searchTransition.isSearching} label={searchTransition.statusText} />

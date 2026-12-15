@@ -164,8 +164,8 @@ export const Inventory = () => {
                 onClick={() => setTab(t.value)}
                 className={
                   tab === t.value
-                    ? 'whitespace-nowrap rounded bg-primary px-3.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-white shadow-sm transition-all duration-150'
-                    : 'whitespace-nowrap rounded px-3.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-secondary transition-all duration-150 hover:bg-primary-soft hover:text-primary'
+                    ? 'whitespace-nowrap rounded bg-primary px-3.5 py-1.5 max-sm:min-h-11 text-[11px] font-semibold uppercase tracking-wider text-white shadow-sm transition-all duration-150'
+                    : 'whitespace-nowrap rounded px-3.5 py-1.5 max-sm:min-h-11 text-[11px] font-semibold uppercase tracking-wider text-ink-secondary transition-all duration-150 hover:bg-primary-soft hover:text-primary'
                 }
               >
                 {t.label}
@@ -1809,7 +1809,7 @@ export const CogsTab = ({
         />
       </div>
 
-      <p className={styles.eyebrow} style={isError ? { color: 'var(--c-festive-b, #B8331F)' } : undefined}>
+      <p className={styles.eyebrow} style={isError ? { color: 'var(--c-festive-b, var(--c-festive-b))' } : undefined}>
         {isLoading ? 'Loading…'
           : isError ? `Not loaded — the COGS entries could not be read, which is not the same as there being none. ${error instanceof Error ? error.message : ''}`
           : `${cogs.length} consumption entries`}

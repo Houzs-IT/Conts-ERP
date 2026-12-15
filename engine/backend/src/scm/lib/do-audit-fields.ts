@@ -7,8 +7,7 @@
 // standing file-size violation (5,678 lines against a 5,418 ceiling as of
 // 2026-08-16) that may only shrink. Moving the vocabulary out is the cheapest
 // honest way to add to that file, and it is the same move #2136 made for
-// doHasDownstream — asserted by autocountWritebackWiring.test.ts, which checks
-// the route IMPORTS that helper rather than defining it.
+// doHasDownstream.
 //
 // The camelCase half of every tuple is LOAD-BEARING: AUDIT_FINANCE_FIELDS
 // (lib/finance-keys) is keyed on those exact spellings, and stripAuditFinance

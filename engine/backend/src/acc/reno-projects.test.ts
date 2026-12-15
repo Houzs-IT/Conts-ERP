@@ -95,6 +95,17 @@ describe('renovation project status rows', () => {
     });
   });
 
+  it('a PO petty cash paid is not waiting for a bill; one on a rejected receipt still is (finance, 14 Dec 2026)', async () => {
+    const w = world();
+    w.tables.purchase_orders.push({ id: 'po3', company_id: CO, project_id: 7, status: 'SUBMITTED', total_sen: 50_000, po_date: '2026-11-20' });
+    w.tables.purchase_orders.push({ id: 'po4', company_id: CO, project_id: 7, status: 'SUBMITTED', total_sen: 20_000, po_date: '2026-11-21' });
+    w.tables.staff_receipts = [
+      { id: 'r1', company_id: CO, purchase_order_id: 'po3', amount_sen: 50_000, status: 'CHECKED' },
+      { id: 'r2', company_id: CO, purchase_order_id: 'po4', amount_sen: 20_000, status: 'REJECTED' },
+    ];
+    expect((await renoProjectRows(w, CO, '2026-11-30'))[0]!.orderedNotBilledSen).toBe(1_000_000 + 20_000);
+  });
+
   it('a cancelled instalment invoice billed nothing: the next instalment is that one again at its own amount', async () => {
     /* RM 100,000 on 15/50/30/5; instalment 1 invoiced at RM 15,000, then cancelled. */
     const w = world({

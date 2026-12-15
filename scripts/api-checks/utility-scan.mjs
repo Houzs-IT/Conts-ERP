@@ -3,7 +3,7 @@
 // Pinned: a page becomes an expense with its period and its page as the receipt; a period crossing the contract start is
 // split by days (the SOP example: RM 310 -> RM 40 shared, RM 270 the owner's alone); "Owner paid" gives the full bill
 // back; the account learns its marks; a page or a unit/kind/month already recorded is refused; the payment request
-// lists only the bills the company pays, at the full bill.
+// lists only the bills the company pays, at the full bill; a bill scanned after its month stays in it until it is closed.
 //
 // Run: node scripts/api-checks/utility-scan.mjs           (PORT defaults to 55479)
 import { spawn } from 'node:child_process';
@@ -168,6 +168,55 @@ const let1 = await R.unlinkRequest(env, on1b.off);
 const [l4] = await sql`select payment_request_id, payment_request_no from expenses where id = ${e4.id}`;
 check('let go: the bill keeps no request', let1 === 1 && l4.payment_request_id === null && l4.payment_request_no === null, { let1, l4 });
 check('a request with no bills has nothing to send', (await R.billsOnRequest(env, 'req-none')).bills.length === 0);
+
+// One bill for two units (chew, 25 Nov 2026): the amount typed for the other unit is its own bill there, each part deducted
+// from its owner or not and paid back to its owner or not; the provider is paid once, for the parts no owner paid.
+const sp = await scan({ ...READ, billMonth: '2027-12', accountNoVisible: '3300112233XX44' });
+const shared = await M.recordScannedBills(env, session, BATCH, [{ scanId: sp, unitId: A.id, kind: 'electricity', billMonth: '2027-12', amountSen: 30000, chargeTo: 'the_conts',
+  shares: [{ unitId: B.id, amountSen: 12000, ownerPaid: true }] }]);
+const [pA] = await sql`select e.* from expenses e join utility_bill_scans s on s.expense_id = e.id where s.id = ${sp}`;
+const [pB] = await sql`select * from expenses where split_of = ${pA?.id ?? ''}`;
+check('split: this unit keeps what the other part leaves (RM 180), not deducted from its owner', shared.ok && pA?.unit_id === A.id && pA?.amount === 18000 && pA?.charge_to === 'the_conts' && !pA?.owner_paid, { shared, pA });
+check('split: the other unit has its own bill of RM 120, paid by its owner, linked to the bill', pB?.unit_id === B.id && pB?.amount === 12000 && pB?.owner_paid === true && pB?.charge_to === 'owner' && pB?.reference === pA?.reference, pB);
+const adjB = await sql`select amount, owner_id from owner_adjustments where expense_id = ${pB?.id ?? ''}`;
+check("split: the other unit's owner gets their RM 120 back", adjB.length === 1 && adjB[0].amount === 12000 && adjB[0].owner_id === B.owner_id, adjB);
+check('split: the company pays the provider once, RM 180 (the part no owner paid)', shared.ok && shared.toPay.length === 1 && shared.toPay[0].amountSen === 18000, shared.ok && shared.toPay);
+const payS = await M.billsToPay(env, BATCH, [sp]);
+check('split: the payment request takes both parts', payS[0]?.expenseIds?.length === 2 && payS[0].expenseIds.includes(pB?.id), payS);
+const reqS = await R.billsToRequest(env, [pA.id, pB.id]);
+check('split: asked again from Utility bills, it is one bill of RM 180', reqS.length === 1 && reqS[0].bills.length === 1 && reqS[0].bills[0].expenseId === pA.id && reqS[0].bills[0].amountSen === 18000, reqS);
+await R.linkRequest(env, [pA.id, pB.id], { id: 'req-s', requestNo: 'PRQ-2712-001' });
+const onS = await R.billsOnRequest(env, 'req-s');
+check('split: on its request, one bill and nothing let go', onS.bills.length === 1 && onS.bills[0].amountSen === 18000 && onS.off.length === 0, onS);
+const sq = await scan({ ...READ, billMonth: '2028-01' });
+const over = await M.recordScannedBills(env, session, BATCH, [{ scanId: sq, unitId: A.id, kind: 'electricity', billMonth: '2028-01', amountSen: 10000, shares: [{ unitId: B.id, amountSen: 10000 }] }]);
+check('split: parts that come to the whole bill are refused', !over.ok && over.status === 422, over);
+const twice = await M.recordScannedBills(env, session, BATCH, [{ scanId: sq, unitId: A.id, kind: 'electricity', billMonth: '2028-01', amountSen: 10000, shares: [{ unitId: A.id, amountSen: 1000 }] }]);
+check('split: the same unit twice is refused', !twice.ok && twice.status === 422, twice);
+
+// A bill scanned after its own month stays in its month while that month is not closed for the unit (chew, 4 Dec 2026:
+// while the report is not closed, it goes in its month). One whose month is closed, final or its Utilities locked on the
+// Unit report, is a late bill, charged in the month it is scanned (chew, 30 Nov 2026: the owner workbook charged a bill
+// when it came in and was paid). Its own month stays the bill's either way.
+const nowMonth = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 7);
+const [ny, nm] = nowMonth.split('-').map(Number);
+const pastMonth = nm === 1 ? `${ny - 1}-12` : `${ny}-${String(nm - 1).padStart(2, '0')}`;
+const closedB = await sql`select 'final' as why from owner_statements where owner_id = ${B.owner_id} and period_start = ${`${pastMonth}-01`}
+    and state in ('finalised', 'sent', 'paid')
+  union all select 'locked' from owner_report_locks where unit_id = ${B.id} and month = ${pastMonth} and stage = 'utilities'`;
+check(`unit B's ${pastMonth} is not closed to start with`, closedB.length === 0, closedB);
+const sl = await scan({ ...READ, kind: 'water', provider: 'Air Selangor', billMonth: pastMonth, accountNoVisible: '3300229911XX22', depositSen: null, meterCurrent: null });
+const own = await M.recordScannedBills(env, session, BATCH, [{ scanId: sl, unitId: B.id, kind: 'water', billMonth: pastMonth, amountSen: 2500 }]);
+const [eO] = await sql`select e.* from expenses e join utility_bill_scans s on s.expense_id = e.id where s.id = ${sl}`;
+check('a bill scanned after its month stays in its month while that month is not closed', own.ok && own.rolled.length === 0
+  && String(eO?.incurred_on ?? '').startsWith(pastMonth) && eO?.deduct_month === pastMonth && eO?.rolled === false, { own, eO });
+await sql`insert into owner_report_locks (id, month, unit_id, stage, frozen, locked_by, locked_by_name, locked_at)
+  values (${randomUUID()}, ${pastMonth}, ${B.id}, 'utilities', ${sql.json({})}, ${session.userId}, 'Check', ${now})`;
+const si = await scan({ ...READ, kind: 'internet', provider: 'TIME', billMonth: pastMonth, accountNoVisible: '1100229911XX33', depositSen: null, meterCurrent: null });
+const late = await M.recordScannedBills(env, session, BATCH, [{ scanId: si, unitId: B.id, kind: 'internet', billMonth: pastMonth, amountSen: 13900 }]);
+const [eL] = await sql`select e.* from expenses e join utility_bill_scans s on s.expense_id = e.id where s.id = ${si}`;
+check('one scanned after its month, with that month locked, is charged in the month it is scanned, as a late bill', late.ok && late.rolled.length === 1
+  && String(eL?.incurred_on ?? '').startsWith(pastMonth) && String(eL?.deduct_month ?? '') >= nowMonth && eL?.rolled === true, { late, eL });
 
 await sql.end();
 db.kill();

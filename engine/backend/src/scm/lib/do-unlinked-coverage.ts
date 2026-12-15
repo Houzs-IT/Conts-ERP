@@ -41,6 +41,7 @@
 import { doCountsAsDelivered } from '../shared/do-shipped-states';
 import { chunkIn, paginateAll } from './paginate-all';
 import { readFailureError } from './read-failure';
+import { measureStep, type StepTimer } from './step-timer';
 
 /** Same normalisation so-line-relink.ts and the repair script match on, so all
  *  three agree about what "the same SKU" means. */
@@ -127,13 +128,18 @@ export function attributeUnlinkedDoLines(
  *
  * eslint-disable-next-line @typescript-eslint/no-explicit-any — untyped client.
  */
+export type LinkedDoLineRow = { id: string; so_item_id: string | null; qty: number | null; parent: { status: string | null } | null };
+export type EarlyCoverageReads = { unlinkedDoLines?: Promise<UnlinkedDoLine[]>; linkedDoLines?: Promise<LinkedDoLineRow[] | null> };
+
 export async function netDeliveredBySoItem(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   sb: any,
   soDocNos: string[],
   soLines: CoverageSoLine[],
+  earlyReads: EarlyCoverageReads = {},
+  stepTimer?: StepTimer,
 ): Promise<{ deliveredBySoItem: Map<string, number>; doLineToSoItem: Map<string, string> }> {
-  type LinkedRow = { id: string; so_item_id: string | null; qty: number; parent: { status: string | null } | null };
+  const unlinkedDoLinesRead = earlyReads.unlinkedDoLines ?? (soLines.length > 0 ? readUnlinkedDoLines(sb, soDocNos) : Promise.resolve([]));
   // Σ delivered — DO lines linked by so_item_id whose parent DO is NOT
   // cancelled (nor DRAFT — a draft hasn't shipped). PERF: collapsed from a
   // two-step "pull DO lines, then re-fetch their parent DOs to read status"
@@ -169,12 +175,16 @@ export async function netDeliveredBySoItem(
      so_item_id and a DO-line → SO-line map — are order-independent, so a merged
      read and a single read produce byte-identical maps. */
   const soItemIds = [...new Set(soLines.map((l) => l.id))];
-  const { data: doLines, error: linkedErr } = await chunkIn<LinkedRow>(soItemIds, (batch, from, to) => sb
+  const linkedDoLinesReadEarly = earlyReads.linkedDoLines ? await earlyReads.linkedDoLines : null;
+  const soItemIdSet = new Set(soItemIds);
+  const { data: doLines, error: linkedErr } = linkedDoLinesReadEarly
+    ? { data: linkedDoLinesReadEarly.filter((row) => row.so_item_id != null && soItemIdSet.has(row.so_item_id)), error: null }
+    : await measureStep(stepTimer, 'deliverable-linked', chunkIn<LinkedDoLineRow>(soItemIds, (batch, from, to) => sb
     .from('delivery_order_items')
     .select('id, so_item_id, qty, parent:delivery_orders(status)')
     .in('so_item_id', batch)
     .order('id')
-    .range(from, to));
+    .range(from, to)));
   if (linkedErr) {
     throw readFailureError('delivered_sum', linkedErr, {
       table: 'delivery_order_items',
@@ -206,9 +216,10 @@ export async function netDeliveredBySoItem(
      Attributed lines are registered in doLineToSoItem too, so a Delivery Return
      against one nets out exactly as it does for a linked line: a returned unit
      must re-open the order however its delivery was counted. */
-  for (const a of await loadUnlinkedDoCoverage(sb, soDocNos, soLines, deliveredBySoItem)) {
-    doLineToSoItem.set(a.doLineId, a.soItemId);
-    deliveredBySoItem.set(a.soItemId, (deliveredBySoItem.get(a.soItemId) ?? 0) + a.qty);
+  const unlinkedDoLines = soLines.length > 0 ? await unlinkedDoLinesRead : [];
+  for (const attributed of attributeUnlinkedDoLines(soLines, deliveredBySoItem, unlinkedDoLines)) {
+    doLineToSoItem.set(attributed.doLineId, attributed.soItemId);
+    deliveredBySoItem.set(attributed.soItemId, (deliveredBySoItem.get(attributed.soItemId) ?? 0) + attributed.qty);
   }
   return { deliveredBySoItem, doLineToSoItem };
 }
@@ -231,8 +242,77 @@ export async function loadUnlinkedDoCoverage(
   soLines: CoverageSoLine[],
   linkedDeliveredBySoItem: Map<string, number>,
 ): Promise<AttributedDelivery[]> {
+  if (soLines.length === 0) return [];
+  return attributeUnlinkedDoLines(soLines, linkedDeliveredBySoItem, await readUnlinkedDoLines(sb, soDocNos));
+}
+
+export async function readReturnedBySoItem(
+  sb: Parameters<typeof loadUnlinkedDoCoverage>[0],
+  doLineToSoItem: Map<string, string>,
+  stepTimer?: StepTimer,
+): Promise<Map<string, number>> {
+  const returnedBySoItem = new Map<string, number>();
+  const activeDoLineIds = [...doLineToSoItem.keys()];
+  if (activeDoLineIds.length === 0) return returnedBySoItem;
+  /* CHUNKED + PAGED, mirroring the delivered hop: one DO-LINE uuid per shipped line of
+     every order in the batch, all in one URL. Under-reading is the bad direction here:
+     a dropped return leaves the order no longer asking for goods that came back. */
+  const { data: drLines } = await measureStep(stepTimer, 'deliverable-returns', chunkIn<{ do_item_id: string | null; qty_returned: number | null; parent: { status: string | null } | null }>(activeDoLineIds, (batch, from, to) => sb.from('delivery_return_items').select('do_item_id, qty_returned, parent:delivery_returns(status)').in('do_item_id', batch).order('id').range(from, to)));
+  for (const returnLine of drLines) {
+    if (!returnLine.do_item_id || !returnLine.parent) continue;
+    if ((returnLine.parent.status ?? '').toUpperCase() === 'CANCELLED') continue;
+    const soItemId = doLineToSoItem.get(returnLine.do_item_id);
+    if (!soItemId) continue;
+    returnedBySoItem.set(soItemId, (returnedBySoItem.get(soItemId) ?? 0) + Number(returnLine.qty_returned ?? 0));
+  }
+  return returnedBySoItem;
+}
+
+export async function deliveredAndReturnedBySoNumber(
+  sb: Parameters<typeof loadUnlinkedDoCoverage>[0],
+  soDocNos: string[],
+  stepTimer?: StepTimer,
+): Promise<Map<string, { delivered: number; returned: number }> | null> {
+  const [linkedRows, unlinkedLines] = await Promise.all([
+    measureStep(stepTimer, 'deliverable-linked-by-so', readLinkedDoLinesBySoDoc(sb, soDocNos)),
+    measureStep(stepTimer, 'deliverable-unlinked', readUnlinkedDoLines(sb, soDocNos)),
+  ]);
+  if (linkedRows === null || unlinkedLines.length > 0) return null;
+  const doLineToSoItem = new Map<string, string>();
+  const deliveredBySoItem = new Map<string, number>();
+  for (const row of linkedRows) {
+    if (!row.so_item_id || !row.parent || !doCountsAsDelivered(row.parent.status)) continue;
+    doLineToSoItem.set(row.id, row.so_item_id);
+    deliveredBySoItem.set(row.so_item_id, (deliveredBySoItem.get(row.so_item_id) ?? 0) + Number(row.qty ?? 0));
+  }
+  const returnedBySoItem = await readReturnedBySoItem(sb, doLineToSoItem, stepTimer);
+  const soItemIds = new Set([...deliveredBySoItem.keys(), ...returnedBySoItem.keys()]);
+  return new Map([...soItemIds].map((soItemId) => [soItemId, { delivered: deliveredBySoItem.get(soItemId) ?? 0, returned: returnedBySoItem.get(soItemId) ?? 0 }]));
+}
+
+export async function readLinkedDoLinesBySoDoc(sb: Parameters<typeof loadUnlinkedDoCoverage>[0], soDocNos: string[]): Promise<LinkedDoLineRow[] | null> {
   const docs = [...new Set(soDocNos.filter(Boolean))];
-  if (docs.length === 0 || soLines.length === 0) return [];
+  try {
+    const { data, error } = await chunkIn<LinkedDoLineRow>(docs, (batch, from, to) => sb
+      .from('delivery_order_items')
+      .select('id, so_item_id, qty, parent:delivery_orders(status), so_line:mfg_sales_order_items!inner(doc_no)')
+      .in('so_line.doc_no', batch)
+      .order('id')
+      .range(from, to));
+    if (!error) return data;
+    // eslint-disable-next-line no-console
+    console.error('[do-unlinked-coverage] linked read by SO number failed; reading by SO line instead:', error.message);
+    return null;
+  } catch (readError) {
+    // eslint-disable-next-line no-console
+    console.error('[do-unlinked-coverage] linked read by SO number failed; reading by SO line instead:', readError);
+    return null;
+  }
+}
+
+export async function readUnlinkedDoLines(sb: Parameters<typeof loadUnlinkedDoCoverage>[0], soDocNos: string[]): Promise<UnlinkedDoLine[]> {
+  const docs = [...new Set(soDocNos.filter(Boolean))];
+  if (docs.length === 0) return [];
   try {
     /* TWO PLAIN READS, NOT ONE EMBEDDED-FILTER READ, deliberately. The elegant
        version is `.select('…, parent:delivery_orders!inner(so_doc_no, status)')`
@@ -280,7 +360,7 @@ export async function loadUnlinkedDoCoverage(
       if (!docNo) continue;
       unlinked.push({ id: r.id, docNo, itemCode: r.item_code, qty: Number(r.qty ?? 0) });
     }
-    return attributeUnlinkedDoLines(soLines, linkedDeliveredBySoItem, unlinked);
+    return unlinked;
   } catch (e) {
     /* Degrade to the previous link-only answer rather than 500 a planning page
        — but SAY SO. Swallowed silently, a broken read here reads as "this order
