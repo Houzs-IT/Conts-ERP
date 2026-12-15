@@ -349,7 +349,8 @@ Tests are in `engine/backend/src/conts/mcp/*.test.ts` (light suite).
   word that hides it changes: other text, emoji joiners and direction marks come back byte for byte. The 256 KB
   header rule applies to text that starts with a mail header (`From:`, `Received:`, `MIME-Version:`, `Content-Type:`,
   `Date:`, any `X-`...), holds `MIME-Version:`, `Content-Type:` or `Content-Transfer-Encoding:` in those 256 KB, or
-  declares a base64 or quoted-printable body there; another `Key: value` log is read
+  declares a base64 or quoted-printable body there, to any file declared as mail (type or `.eml`), and to text with a
+  `MIME-Version:` or base64 / quoted-printable `Content-Transfer-Encoding:` line anywhere; another `Key: value` log is read
   as text. A line of only spaces or tabs ends mail headers everywhere.
 - **A text file over 2 MB is not sent** (`TEXT_SCRUB_MAX_BYTES`): it is too large to check for links within a Worker's
   memory, so the reply says so and to open it in Dream Crafter ERP. It is never sent unchecked. Each check is one pass

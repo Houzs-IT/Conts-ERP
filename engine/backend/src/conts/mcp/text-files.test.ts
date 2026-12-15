@@ -652,3 +652,35 @@ describe("follow-up to #1721, re-review", () => {
     expect(withholdSigninLinks("Erp.Zztest.cOm/d\u200b/ABCDEFGHJK")).not.toContain("ABCDEFGHJK");
   });
 });
+
+describe("follow-up to #1721, third review", () => {
+  const pad = "X-Pad: ZZTEST\r\n".repeat(20_000);
+  const body = btoa(`go ${LINK}`);
+  const mail = `Foo: bar\r\n${pad}MIME-Version: 1.0\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\n${body}\r\n`;
+  const utf16 = (s: string): Uint8Array => {
+    const b = new Uint8Array(2 + s.length * 2);
+    b[0] = 0xff;
+    b[1] = 0xfe;
+    for (let i = 0; i < s.length; i++) b[2 + i * 2] = s.charCodeAt(i);
+    return b;
+  };
+
+  it("declared mail with no blank line in 256 KB is refused, also in UTF-16", () => {
+    expect(withoutSigninLinks(enc(mail), "message/rfc822", "zztest.eml")).toBe("unreadable");
+    expect(withoutSigninLinks(enc(mail), "application/octet-stream", "zztest.eml")).toBe("unreadable");
+    expect(withoutSigninLinks(utf16(mail), "message/rfc822", "zztest.eml")).toBe("unreadable");
+    const plain = `Foo: bar\r\n${pad}Note: ZZTEST\r\n`;
+    expect(withoutSigninLinks(enc(plain), "message/rfc822", "zztest.eml")).toBe("unreadable");
+  });
+
+  it("the same text as .txt or untyped is refused when MIME-Version or an encoding comes after 256 KB", () => {
+    for (const [mime, name] of [["text/plain", "zztest.txt"], ["", "zztest"], ["application/octet-stream", "zztest.bin"]]) {
+      for (const text of [mail, mail.replace(/\r\n/g, "\n"), mail.replace(/\r\n/g, "\r"), mail.replace("MIME-Version: 1.0\r\nContent-Type: text/plain\r\n", ""), mail.replace("Content-Transfer-Encoding: base64\r\n", "").replace("Content-Type", "X-Type")]) {
+        const out = withoutSigninLinks(enc(text), mime, name);
+        expect(typeof out === "string" ? out : latin1(out), name).not.toContain(body);
+      }
+    }
+    const log = `Foo: bar\r\n${pad}Note: ZZTEST go ${LINK}\r\n`;
+    expect(scrub(enc(log), "text/plain", "zztest.txt")).toBe(log.replace(LINK, LINK_WITHHELD));
+  });
+});
