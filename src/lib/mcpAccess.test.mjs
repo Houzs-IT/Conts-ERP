@@ -698,13 +698,39 @@ test('scrub limits (re-review 7): duplicate keys, JSON in prose strings, about-n
     assert.ok(!scrubText(`${c}\n${pad}`).includes('SECRET1'), `over 1 MB: ${c}`);
   }
   // Prose that only mentions a credential name is kept whole, at both sizes.
-  for (const c of ['Error: field "password": must be at least 8 characters', 'Set "pin": the 6-digit door PIN the guest uses.', 'TV 55" mount. API "token": rotated by IT', 'alice,"password": reset done']) {
+  for (const c of ['TV 55" mount. API "token": rotated by IT', 'Error: field "password": must be changed now', 'Set "pin": the door PIN the guest uses.']) {
     assert.equal(scrubText(c), c);
     assert.equal(scrubText(`${c}\n${pad}`), `${c}\n${pad}`);
   }
   const list = JSON.stringify(Array.from({ length: 30000 }, (_, i) => i === 7 ? { error: 'field "password": required' } : { id: i, n: 'row of the list' }));
   assert.ok(list.length > MAX_JSON_PARSE_CHARS);
-  assert.equal(scrubText(list), list);
+  // Not withheld whole: the list comes back, only the word after the quoted name goes (a non-JSON value).
+  const listOut = JSON.parse(scrubText(list));
+  assert.equal(listOut.length, 30000);
+  assert.equal(listOut[7].error, 'field "password": null');
   // A key=value line keeps its name; only the value goes.
   assert.equal(scrubText('host: db\npassword: SECRET1\nport: 5432'), 'host: db\npassword: (withheld)\nport: 5432');
+});
+
+test('scrub limits (re-review 8): quoted names after lone quotes, non-JSON values, numbers to a delimiter, credential lines', () => {
+  const pad = 'p'.repeat(MAX_JSON_PARSE_CHARS + 100);
+  const leaks = [
+    'Sofa 5" gap "password": "SECRET1"', 'Bed 60" wide (payload "apiKey":"SECRET1")', 'Sofa 5" gap; "password": "SECRET1"', 'Bed 60" wide; payload: "apiKey": "SECRET1", "x": 1',
+    'body="password": "SECRET1"', `{note:'Sofa 5" gap. body \\"password\\": \\"SECRET1\\"'}`,
+    '{"password": SECRET1}', 'body {"password": SECRET1, "a":1}', `{"password": 'SECRET1'}`, '{"password": `SECRET1`}', '{"pin": +SECRET1}',
+    JSON.stringify({ log: '{"password": SECRET1}' }), JSON.stringify({ log: 'body {"password": SECRET1, "a":1}' }),
+    '{"pinCode": 0xSECRET1}', '{"tokenType": 1SECRET1}', JSON.stringify({ note: 'Password: SECRET1' }),
+    'PIN: SECRET1', '* Password: SECRET1', '> PIN: SECRET1', '• Door code: SECRET1', 'Re: password: SECRET1',
+    'Wi-Fi password: SECRET1', 'door pin: SECRET1', '密码: SECRET1', '密碼：SECRET1', 'PIN码: SECRET1', 'Kata laluan: SECRET1', 'Kod pintu: SECRET1',
+  ];
+  for (const c of leaks) {
+    assert.ok(!scrubText(c).includes('SECRET1'), `small: ${c}`);
+    assert.ok(!scrubText(`${c}\n${pad}`).includes('SECRET1'), `over 1 MB: ${c}`);
+    assert.ok(!JSON.stringify(scrubValue({ v: c })).includes('SECRET1'), `in a field: ${c}`);
+  }
+  assert.equal(scrubText('{"pinCode": 0x1F2E}'), '{"pinCode": null}');
+  for (const c of ['Password: must be changed', 'PIN: please collect at counter', 'OTP: sent to customer phone', 'Credential fields removed: x.']) {
+    assert.equal(scrubText(c), c);
+    assert.equal(scrubText(`${c}\n${pad}`), `${c}\n${pad}`);
+  }
 });
