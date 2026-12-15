@@ -549,3 +549,47 @@ describe('a project on an AP invoice line fits its sub-department', () => {
     expect((await json(app, '/ap-invoices', 'POST', { ...BILL, lines: [{ debitAccountCode: '900-A001', amountSen: 100, subDepartmentId: 's-dc', projectId: 7 }] })).status).toBe(201);
   });
 });
+
+/* Finance, 15 Dec 2026: the list's filters could only reach the 50 bills on screen — nothing before 30/11. The Date,
+   Supplier and Status funnels now list every bill (GET /facets) and their ticks filter on the server. */
+describe('the list filters reach every bill', () => {
+  /* The fake PostgREST does not join: each row carries the supplier the real read embeds. */
+  const tables = () => ({
+    purchase_invoices: [
+      { id: 'pi-1', company_id: CO, invoice_number: '2990-PI-2508-001', supplier_invoice_ref: 'SO/2608/001396', supplier_id: 'sup-t', invoice_date: '2025-08-28', due_date: null, currency: 'MYR', total_sen: 58_050, paid_sen: 0, status: 'POSTED', supplier: { name: 'TODERN' } },
+      { id: 'pi-d', company_id: CO, invoice_number: '2990-PI-2609-099', supplier_invoice_ref: null, supplier_id: 'sup-t', invoice_date: '2026-09-05', due_date: null, currency: 'MYR', total_sen: 1, paid_sen: 0, status: 'DRAFT', supplier: { name: 'TODERN' } },
+    ],
+    ap_invoices: [
+      { id: 'api-1', company_id: CO, invoice_number: '2990-API-2611-001', supplier_id: 'sup-h', supplier_invoice_ref: 'A', invoice_date: '2026-11-30', due_date: null, currency: 'MYR', exchange_rate: 1, total_sen: 100, paid_sen: 0, status: 'POSTED', supplier: { name: 'HOUZS VENTURE HOLDING SDN BHD' } },
+      { id: 'api-2', company_id: CO, invoice_number: '2990-API-2611-002', supplier_id: 'sup-h', supplier_invoice_ref: 'B', invoice_date: '2026-11-30', due_date: null, currency: 'MYR', exchange_rate: 1, total_sen: 200, paid_sen: 0, status: 'DRAFT', supplier: { name: 'HOUZS VENTURE HOLDING SDN BHD' } },
+    ],
+  });
+
+  test('the funnels count every bill of both kinds, a draft purchase invoice left out as the list leaves it', async () => {
+    const { app } = harness(tables());
+    const res = await app.request('/ap-invoices/facets?kind=ALL');
+    expect(res.status).toBe(200);
+    const { facets } = await res.json() as { facets: Record<string, Array<[string, number]>> };
+    expect(Object.fromEntries(facets.date!)).toEqual({ '2026-11-30': 2, '2025-08-28': 1 });
+    expect(Object.fromEntries(facets.supplier!)).toEqual({ 'HOUZS VENTURE HOLDING SDN BHD': 2, TODERN: 1 });
+    expect(Object.fromEntries(facets.status!)).toEqual({ POSTED: 2, DRAFT: 1 });
+  });
+
+  test('a column is counted without its own filter, under the others', async () => {
+    const { app } = harness(tables());
+    const { facets } = await (await app.request('/ap-invoices/facets?kind=ALL&dates=2026-11-30')).json() as { facets: Record<string, Array<[string, number]>> };
+    expect(Object.fromEntries(facets.date!)).toEqual({ '2026-11-30': 2, '2025-08-28': 1 });
+    expect(Object.fromEntries(facets.supplier!)).toEqual({ 'HOUZS VENTURE HOLDING SDN BHD': 2 });
+  });
+
+  test('a ticked date or supplier filters the paged list on the server', async () => {
+    const { app } = harness(tables());
+    const byDate = await (await app.request('/ap-invoices?kind=ALL&page=0&pageSize=1&dates=2025-08-28')).json() as { rows: Row[]; total: number };
+    expect(byDate.total).toBe(1);
+    expect(byDate.rows.map((r) => r.supplierInvoiceRef)).toEqual(['SO/2608/001396']);
+    const bySupplier = await (await app.request(`/ap-invoices?kind=ALL&page=0&pageSize=50&supplierName=${encodeURIComponent('TODERN')}`)).json() as { rows: Row[]; total: number };
+    expect(bySupplier.rows.map((r) => r.invoiceNumber)).toEqual(['2990-PI-2508-001']);
+    const nobody = await (await app.request('/ap-invoices?kind=ALL&page=0&pageSize=50&supplierName=NOBODY')).json() as { rows: Row[]; total: number };
+    expect(nobody.total).toBe(0);
+  });
+});
