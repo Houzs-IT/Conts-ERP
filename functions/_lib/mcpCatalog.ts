@@ -89,7 +89,7 @@ export interface CatalogEntry {
 
 /** Words in an address (or an action value) that mean taking something away. "cancel", "void", "reverse" and
  *  "deactivate" are not deletes: they keep the record. Keep in step with engine/backend/src/conts/mcp/write/classify.ts. */
-export const DELETE_WORD = /^(delete|deletes|deleted|remove|removes|removed|removal|destroy|purge|trash|trashed|hide|hidden|archive|archived|unarchive|erase|wipe|discard|prune|cleanup|clear|scrap|drop|merge|dedupe|dedup|revoke)$/i;
+export const DELETE_WORD = /^(delete|deletes|deleted|remove|removes|removed|removal|destroy|purge|trash|trashed|hide|hidden|archive|archived|erase|wipe|discard|prune|cleanup|scrap|drop|merge|dedupe|dedup|revoke)$/i;
 export const NO_DELETE_REASON = 'Delete, remove, hide or archive: the AI Connector never deletes anything (owner rule, 15 Dec 2026). No switch or setting turns it on. Do it in the ERP.';
 export const ROWS_DELETE_REASON = 'It deletes rows (DELETE FROM or a soft delete, in the handler or a helper it calls): the AI Connector never deletes anything (owner rule, 15 Dec 2026). Do it in the ERP.';
 
