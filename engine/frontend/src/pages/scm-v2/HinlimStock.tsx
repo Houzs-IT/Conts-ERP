@@ -7,6 +7,7 @@ import { DataTable, type Column } from '../../components/DataTable';
 import { StatCard } from '../../components/StatCard';
 import { Button } from '../../components/Button';
 import { PageHeader } from '../../components/Layout';
+import { FilterPills } from '../../components/FilterPills';
 
 type HinlimStockRow = {
   hinlimId: string;
@@ -33,7 +34,7 @@ const HINLIM_STOCK_KEEP_MS = 60 * 60_000;
 const HINLIM_STOCK_QUERY_KEY = ['hinlim-stock'] as const;
 const PAGE_SIZE_CHOICES = [25, 50, 100];
 const STAT_GRID = 'grid grid-cols-2 md:grid-cols-4 gap-2';
-const FILTER_PANEL = 'grid grid-cols-1 gap-2 rounded-xl border border-border bg-surface p-3 sm:grid-cols-2 lg:grid-cols-[2fr_repeat(4,minmax(0,1fr))]';
+const FILTER_PANEL = 'grid grid-cols-1 gap-2 rounded-xl border border-border bg-surface p-3 sm:grid-cols-2 lg:grid-cols-[2fr_repeat(3,minmax(0,1fr))]';
 const FILTER_LABEL = 'flex min-w-0 flex-col gap-1 text-[11px] font-semibold text-ink-secondary';
 const FILTER_INPUT =
   'min-h-11 sm:min-h-9 w-full min-w-0 rounded-md border border-border bg-surface px-3 text-[13px] font-normal text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20';
@@ -57,8 +58,6 @@ const STOCK_LEVEL_CHOICES = [
   { value: 'zeroNoPo', label: 'Zero stock, no PO' },
 ] as const satisfies readonly { value: StockLevel; label: string }[];
 
-const toStockLevel = (chosen: string): StockLevel =>
-  STOCK_LEVEL_CHOICES.find((choice) => choice.value === chosen)?.value ?? 'all';
 
 const distinctSorted = (rows: HinlimStockRow[], pickText: (row: HinlimStockRow) => string | null): string[] =>
   [...new Set(rows.map(pickText).filter((text): text is string => !!text))].sort((left, right) => left.localeCompare(right));
@@ -149,12 +148,21 @@ export function HinlimStock() {
     group: distinctSorted(allRows, (row) => row.group),
     category: distinctSorted(allRows, (row) => row.category),
   }), [allRows]);
+  const rowsBeforeStockLevel = useMemo(
+    () => allRows.filter((row) => matchesStockFilters(row, { ...stockFilters, stock: 'all' })),
+    [allRows, stockFilters],
+  );
+  const stockLevelPills = STOCK_LEVEL_CHOICES.map(({ value, label }) => ({
+    value,
+    label,
+    count: rowsBeforeStockLevel.filter((row) => matchesStockLevel(row, value)).length,
+  }));
   const matchingRows = useMemo(() => allRows.filter((row) => matchesStockFilters(row, stockFilters)), [allRows, stockFilters]);
   const rowsOnScreen = filteredRows ?? matchingRows;
   const setStockFilter = <K extends keyof StockFilters>(filterKey: K, filterValue: StockFilters[K]) =>
     setStockFilters((current) => ({ ...current, [filterKey]: filterValue }));
   const isShowingZeroNoPo = stockFilters.stock === 'zeroNoPo';
-  const zeroStockNoPoCount = rowsOnScreen.filter((row) => !row.qty && !row.poQty).length;
+  const zeroStockNoPoCount = rowsBeforeStockLevel.filter((row) => matchesStockLevel(row, 'zeroNoPo')).length;
   const isLoadingFigures = stockQuery.isLoading;
   const hasStock = allRows.length > 0;
   const isAskingHinlim = stockQuery.isFetching || refreshMutation.isPending;
@@ -208,17 +216,6 @@ export function HinlimStock() {
             </select>
           </label>
         ))}
-        <label className={FILTER_LABEL}>
-          Stock
-          <select
-            className={FILTER_INPUT}
-            disabled={!hasStock}
-            value={stockFilters.stock}
-            onChange={(event) => setStockFilter('stock', toStockLevel(event.target.value))}
-          >
-            {STOCK_LEVEL_CHOICES.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-          </select>
-        </label>
       </div>
       <div className={STAT_GRID}>
         <StatCard compact label="Items" subtitle="Matching the filters" value={String(rowsOnScreen.length)} pending={isLoadingFigures} failed={hasNoFigures} />
@@ -249,6 +246,9 @@ export function HinlimStock() {
             {isAskingHinlim ? 'Trying again' : 'Try again'}
           </Button>
         </div>
+      )}
+      {hasStock && (
+        <FilterPills options={stockLevelPills} value={stockFilters.stock} onChange={(stockLevel) => setStockFilter('stock', stockLevel)} />
       )}
       {(stockQuery.data || !loadError) && (
         <DataTable<HinlimStockRow>
