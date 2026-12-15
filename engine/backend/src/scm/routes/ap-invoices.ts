@@ -360,7 +360,7 @@ const withoutOwn = (f: ApListFilters, col: ApFacetCol): ApListFilters =>
   : col === 'supplier' ? { ...f, supplierIds: null }
   : { ...f, statuses: [] };
 
-export const apInvoiceFacetsHandler = async (c: any): Promise<Response> => {
+export const apInvoiceFacetsHandler = async (c: ApCtx): Promise<Response> => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
   const sb = c.get('supabase');
