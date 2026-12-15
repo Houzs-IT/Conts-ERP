@@ -299,8 +299,52 @@ Tests are in `engine/backend/src/conts/mcp/*.test.ts` (light suite).
   `/portal/case/[<ref>/]<t>`, `/portal/supplier/<t>`, the root links `/d/<t>` (driver scan code), `/c/<t>`, `/b/<t>`
   (calendar shares) and `/track/...`, the public API forms (`/api/public/do-scan|contractor-calendar|brand-calendar|
   beta-client/<t>`, `/api/survey/<t>`, `/api/auth/invite|reset/<t>`), with no minimum token length, also when
-  percent-encoded (up to three times, e.g. inside a wa.me `?text=`) or JSON-escaped (`https:\/\/`). Text-like files
-  (HTML, text, CSV, JSON, XML, Markdown, SVG) are scrubbed whole before they are cut into parts.
+  percent-encoded (up to three times, e.g. inside a wa.me `?text=`; a word still encoded after three rounds is
+  withheld) or JSON-escaped (`https:\/\/`). Text files are scrubbed whole before they are cut into parts.
+- **Text files are found by content and read in their own encoding** (`text-files.ts`, review of #1718): by type or
+  name (HTML, text, CSV/TSV, JSON, XML, Markdown, SVG, logs, mail `.eml`/`message/*`, `.ics`, `.vcf`, `.rtf`,
+  `.yaml`, `.js`, `.css`) always, even when the bytes start like a PDF or gzip; under a type that says nothing
+  (octet-stream, none) and a name that is not a binary format's, unless the bytes carry a real binary signature (ZIP
+  and so docx/xlsx, PNG, JPEG, OLE, gzip, PDF, Matroska, TIFF, 7z, RAR, xz, zstd, SQLite; GIF, RIFF, mp4/mov/heic,
+  Ogg, FLAC, ID3 and PSD only with non-text bytes after them), read one byte per character if it holds NULs; under any
+  other type, when the first 8 KB is text (no NUL and mostly printable, strict UTF-8, or UTF-16 by byte-order mark or
+  NUL pattern). UTF-8, UTF-16 and single-byte (Latin-1) text is written back in the same encoding. Mail:
+  quoted-printable and base64 parts are decoded (leniently, as RFC 2045 asks), checked and sent decoded (8bit; base64
+  written here of exactly the bytes checked when they are not plain text); a part that will not decode, an unknown
+  transfer encoding, UTF-7, nesting deeper than 8, two Content-Type or Content-Transfer-Encoding fields, or decoded
+  text with a line that would start an enclosing boundary is withheld; encoded header words are checked, and a field
+  with one in a charset that does not spell ASCII as ASCII (UTF-7/16/32, UCS-2/4, EBCDIC) is withheld; a binary
+  attachment is re-encoded from exactly the bytes checked. Calendars and contact cards are unfolded before they are
+  checked, and their quoted-printable or base64 values (also vCard 2.1's bare `QUOTED-PRINTABLE`, `BASE64`, `B`
+  parameters, and a quoted `ENCODING="BASE64"`) decoded. A root link after a written-out `\n`/`\N`, `\r` or `\t`
+  (calendar text, JSON) starts a line; `\uXXXX`/`\xXX` escapes and HTML character references (`&#47;`, `&#x2F;`,
+  `&sol;`, `&colon;`...) are decoded before links are matched. Header names may have spaces before the colon and
+  folded values; lone-CR mail is read as CRLF. An mbox of one message is read as mail; one of several is refused.
+  Bytes that are not text under a type that says nothing are never rewritten: one that holds a link (also once its
+  NULs are taken out, as UTF-32 would show it) is refused (422), and over 2 MB the reply says the file is of no known
+  type, not that it is text.
+- **Round 3 (review of #1721):** UTF-32 (by its mark too) and any file with NULs anywhere is also checked with the
+  NULs taken out; one that shows a link then is refused (422) or its mail part withheld. A word over 8 KB is withheld
+  whole only for escapes that spell ASCII (`\u002f`, `&#47;`, `%2F`...), so Python `ensure_ascii` Chinese, RTF and
+  `&#25105;` text pass. Mail of more than 1,000 parts is refused (422). Mail is found after a UTF-8 mark or blank
+  lines and with headers up to 256 KB, under any name. `<wbr>`, soft hyphens and zero-width characters are taken out
+  before matching; `\u{2F}`, CSS `\2f`, octal `\57`, `%u002F`, fullwidth `／`, backslashes or doubled slashes for
+  slashes, and text `data:` URIs are decoded. A path-only `/d/`, `/c/`, `/b/` link needs a token of 8 or more (10 from round 4)
+  characters ("Unit /d/12A" is an address); after a site address any length counts. A "+" is a space only in a
+  query, so base64 data is not read as links.
+- **Round 4 (review of #1721):** a word over 8 KB that holds any ASCII escape is withheld whole, so a long JSON line
+  from PHP `json_encode` (which writes `\/` for every `/`) or a long minified script with `\x2f` or `%2F` comes back as
+  "(link withheld)" for that word. Write such data with `JSON_UNESCAPED_SLASHES` or line breaks if the AI should read
+  it. A path-only `/d/`, `/c/`, `/b/` link now needs a token of 10 or more characters (real ones are 10 or 32), so
+  "Lot /c/ABCDEFGH" passes; a bare site address before it (`erp.example.com/d/...`, `//host/d/...`) counts as a link
+  with no scheme. `\57a` is read both as octal "/" then "a" and as CSS U+057A; either reading showing a link
+  withholds it. More invisible characters are taken out before matching (byte-order mark, LRM / RLM, U+180E,
+  U+2061-U+2064, U+034F, `&zwnj;`, `&zwj;`, `&ZeroWidthSpace;`, `&NoBreak;`). Mail is also found after lines of
+  only spaces or tabs and in UTF-16 with its mark; mail with no blank line in its first 256 KB is withheld.
+- **A text file over 2 MB is not sent** (`TEXT_SCRUB_MAX_BYTES`): it is too large to check for links within a Worker's
+  memory, so the reply says so and to open it in Dream Crafter ERP. It is never sent unchecked. Each check is one pass
+  over the bytes; `tests/mcpTextFiles.test.ts` runs every adversarial shape at 2 MB under a 48 MB heap and in linear
+  time, and fuzzes mail, cards and encodings.
 - **A delivery order's PDF is not sent** (`pdf-copies.ts` `SCAN_CODE_PDF_KINDS`): its print carries the driver's
   no-login scan code (`/d/<token>`, which can advance the delivery). The reply says so and to open it in the app. Of
   the kept printed documents (SO, PO, SI, DO, GRN, PI) only the delivery order's print draws such a code.

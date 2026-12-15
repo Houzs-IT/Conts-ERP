@@ -17,7 +17,12 @@ const SHAPES: Record<string, string> = {
   escapedWord: "a\\/",
   escapedSpaced: "a\\/b ",
   percentWord: "%2525252F",
-  denseLinks: "/d/ZZTESTx ",
+  denseLinks: "/d/ZZTESTtok1 ",
+  // CSS escapes ended by a space, half a million of them in 2 MB (review of #1721, round 4).
+  cssSpaced: "\\2f ",
+  cssSpacedWord: "\\2f a",
+  wordCssSpaced: "a\\2f ",
+  cssSpacedInvisible: "x\\2f\u200b ",
   html: '<p>Tom &amp; Jerry &lt;b&gt; &#47;x&#47; <a href="/scm/a?b=1&amp;c=2">x</a></p>\n',
 };
 
@@ -51,7 +56,7 @@ describe("link scrub memory", () => {
 
   it.each(Object.keys(SHAPES))("sends a cap-sized %s file (scrub, base64 and reply) under a 48 MB heap", (shape) => {
     const r = inChild(48, `
-      const bytes = new TextEncoder().encode(make(${JSON.stringify(shape)}, fp.TEXT_SCRUB_MAX_BYTES));
+      const bytes = new TextEncoder().encode(make(${JSON.stringify(shape)}, fp.TEXT_SCRUB_MAX_BYTES)).subarray(0, fp.TEXT_SCRUB_MAX_BYTES);
       const sent = await fp.filePart({ bytes, fileName: "zztest.html", mimeType: "text/html", uriKind: "zztest", uriId: "1", part: 1, callFor: () => "" });
       if (!sent.ok) throw new Error(sent.message);
       const reply = JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [sent.item] } });
@@ -96,7 +101,7 @@ describe("link scrub limits", () => {
   });
 
   it("keeps the text between links as it was, with links dense enough to be flattened in chunks", () => {
-    const s = Array.from({ length: 10_000 }, (_, i) => `n${i} /d/ZZTEST${i}`).join(" ");
+    const s = Array.from({ length: 10_000 }, (_, i) => `n${i} /d/ZZTESTtok${i}`).join(" ");
     const want = Array.from({ length: 10_000 }, (_, i) => `n${i} ${LINK_WITHHELD}`).join(" ");
     expect(withholdSigninLinks(s)).toBe(want);
   });
