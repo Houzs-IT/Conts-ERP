@@ -60,6 +60,15 @@ test('Pass key is given one by one: a Units baseline does not open it', () => {
   assert.deepEqual(at(rules({ department: { 'group:Units': 'full' }, position: { passKeys: 'view' } }), 'passKeys'), { level: 'view', origin: 'position' });
 });
 
+test('a one-tick power is given one by one, and its tick is View or Edit', () => {
+  const ticked = AREAS.filter(a => a.tickAt);
+  assert.ok(ticked.length > 0);
+  for (const area of ticked) {
+    assert.equal(area.ownGrant, true, area.key);
+    assert.ok(['view', 'edit'].includes(area.tickAt), area.key);
+  }
+});
+
 test('Maintenance job list is given one by one: Full on Operations does not open it (chew, 9 Dec 2026: management only)', () => {
   assert.equal(area('maintenanceJobList').ownGrant, true);
   assert.equal(area('maintenanceJobList').group, 'Operations');

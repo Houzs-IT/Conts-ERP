@@ -9,16 +9,22 @@ export interface TierBoxesProps {
   states: Record<TierLevel, TierState>;
   label: string;
   hasEdit: boolean;
+  onlyTier?: TierLevel;
   isDisabled: boolean;
   isChanged: boolean;
   onRaise: (tier: TierLevel) => void;
   onLower: (tier: TierLevel) => void;
 }
 
-export function TierBoxes({ states, label, hasEdit, isDisabled, isChanged, onRaise, onLower }: TierBoxesProps) {
+export function TierBoxes({ states, label, hasEdit, onlyTier, isDisabled, isChanged, onRaise, onLower }: TierBoxesProps) {
   return (
     <>
-      {TIER_LEVELS.map(tier => tier === 'edit' && !hasEdit ? (
+      {TIER_LEVELS.map(tier => onlyTier && tier !== onlyTier ? (
+        <span key={tier} title="Not used here: this is on or off" className="flex justify-center items-center self-stretch text-muted-ink max-md:min-h-11">
+          <span aria-hidden="true">-</span>
+          <span className="sr-only">{label}: {TIER_LABEL[tier]} is not used here, it is on or off</span>
+        </span>
+      ) : tier === 'edit' && !hasEdit ? (
         <span key={tier} title="Not used here: changes need Full" className="flex justify-center items-center self-stretch text-muted-ink max-md:min-h-11">
           <span aria-hidden="true">-</span>
           <span className="sr-only">{label}: Edit is not used here, changes need Full</span>
@@ -27,7 +33,7 @@ export function TierBoxes({ states, label, hasEdit, isDisabled, isChanged, onRai
         <label key={tier} className={cx('flex justify-center items-center self-stretch max-md:min-h-11', isDisabled ? 'cursor-default' : 'cursor-pointer')}>
           <input
             type="checkbox"
-            aria-label={`${label}: ${TIER_LABEL[tier]}`}
+            aria-label={onlyTier ? label : `${label}: ${TIER_LABEL[tier]}`}
             checked={states[tier] === 'on'}
             disabled={isDisabled}
             ref={input => { if (input) input.indeterminate = states[tier] === 'mixed'; }}
