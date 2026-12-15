@@ -62,7 +62,7 @@ test('catalog entries are well formed', () => {
   // The brief's tiers, spot-checked: deletes and cancels, money, access, sending outside are high; sign-in, webhooks,
   // cron, the connector itself and uploads are excluded.
   const at = (m, p) => C.CATALOG.find(e => e.method === m && e.path === p)?.tier;
-  assert.equal(at('DELETE', '/api/maintenance/issues/:id'), 'high');
+  assert.equal(at('DELETE', '/api/maintenance/issues/:id'), 'excluded', 'no delete, ever (owner rule, 15 Dec 2026)');
   assert.equal(at('POST', '/api/meetings/meetings/:id/cancel'), 'high');
   assert.equal(at('POST', '/api/messages'), 'high');
   assert.equal(at('POST', '/api/reviews/:id/reply'), 'high');
@@ -151,7 +151,9 @@ test('round 2, Conts: user accounts, access, security and approval settings, inv
   for (const id of ['user_access_set', 'department_category_access_set']) assert.equal(C.catalogEntry(id)?.tier ?? 'excluded', 'excluded', id);
   // Money stays, only behind the person's own approval in the ERP (high tier).
   for (const [m, p] of [['PATCH', '/api/payment-vouchers/:id'],
-    ['POST', '/api/reservations/:id/payments'], ['DELETE', '/api/reservations/:id/payments/:paymentId']]) assert.equal(tierOf(m, p), 'high', `${m} ${p}`);
+    ['POST', '/api/reservations/:id/payments']]) assert.equal(tierOf(m, p), 'high', `${m} ${p}`);
+  // No delete, ever (owner rule, 15 Dec 2026): taking a payment off is done in the ERP.
+  assert.equal(tierOf('DELETE', '/api/reservations/:id/payments/:paymentId'), 'excluded');
   // Whole runs with no preview the card could show (independent review of 4ec5f9a7): excluded.
   for (const [m, p] of [['POST', '/api/payouts'], ['PATCH', '/api/payouts'], ['POST', '/api/payouts/run'], ['POST', '/api/reservations/mark-paid-out'], ['POST', '/api/payroll/generate'],
     // Re-review of 76c24ac4: a "create" that also changes existing records (a voucher pays down an invoice).
@@ -739,17 +741,16 @@ test('independent review item 6: a high entry is offered only with a read that f
   assert.equal(a.ok, false);
   assert.equal(a.status, 409);
   assert.equal(st.writes.length, 0);
-  // A delete's summary lists every field of the record.
-  const del = C.CATALOG.find(x => x.method === 'DELETE' && x.tier === 'high' && x.read && !x.read.includes('?') && x.read.includes(':'));
-  assert.ok(del);
+  // No delete is ever proposed (owner rule, 15 Dec 2026): not even with a read that finds the record.
+  assert.equal(C.CATALOG.find(x => x.method === 'DELETE' && x.tier !== 'excluded'), undefined);
+  const del = C.catalogEntry('expenses_delete');
   const rec = { id: 'ZZTEST-D1', name: 'ZZTEST record', amount: 12 };
   const readRec = async () => ({ ok: true, status: 200, value: rec });
   const dd = { ...erp().deps, read: readRec, readRaw: readRec };
-  const params = Object.fromEntries(C.paramNames(del.path).map(k => [k, 'ZZTEST-D1']));
-  const d = await X.proposeChange(dd, { action_id: del.id, target: params, changes: {} });
-  assert.equal(d.ok, true, d.message);
-  assert.match(d.body.summary, /name: ZZTEST record -> \(deleted\)/);
-  assert.match(d.body.summary, /amount: 12 -> \(deleted\)/);
+  const d = await X.proposeChange(dd, { action_id: del.id, target: { id: 'ZZTEST-D1' }, changes: {} });
+  assert.equal(d.ok, false);
+  assert.equal(d.status, 403);
+  assert.match(d.message, /never deletes anything/);
 });
 
 test('independent review items 7, 8 and the nits: switches at approval, the app named by its return address, connector tokens refused, one-step rate count', async () => {
@@ -925,4 +926,125 @@ test('independent review of #1714 (S4): a code with a space is refused plainly, 
   assert.match(JSON.stringify(o), /this code contains a space; change it in The Conts directly/);
   const bad = await X.proposeChange(erp().deps, { action_id: 'contract_types_update', target: { code: 'PS%20GRR' }, changes: { label: 'ZZTEST' } });
   assert.match(JSON.stringify(bad), /not a valid reference/);
+});
+
+/* ---------- no delete, ever (owner rule, 15 Dec 2026) ---------- */
+
+const DS = await import('../../scripts/gen-mcp-delete-scan.mjs');
+const { DELETE_SCAN } = await import('../../functions/_lib/mcpDeleteScanData.ts');
+const { WRITE_OVERRIDES } = await import('../../functions/_lib/mcpWriteOverrides.ts');
+const { CATALOG: RAW } = await import('../../functions/_lib/mcpCatalogData.ts');
+
+test('no delete: every delete-type write route is never (excluded), and the fence admits none of them', () => {
+  const { writes } = build();
+  const deleteTypes = [...writes.filter(w => w.method !== 'ANY' && C.isDeleteRoute(w.method, w.path)), ...C.CATALOG.filter(e => C.isDeleteRoute(e.method, e.path))];
+  assert.ok(deleteTypes.length >= 50, `found ${deleteTypes.length}`);
+  const bad = [];
+  for (const w of deleteTypes) {
+    const e = C.CATALOG.find(x => x.method === w.method && x.path === w.path);
+    if (!e) continue; // the ratchet above names a route with no entry
+    if (e.tier !== 'excluded' || C.fenceAdmits(e) || e.internal) bad.push(`${e.method} ${e.path} (${e.tier})`);
+    else assert.equal(e.reason, C.NO_DELETE_REASON, `${e.method} ${e.path}`);
+  }
+  assert.deepEqual(bad, [], 'delete-type routes the AI Connector could still run');
+  // The words, and what is not a delete (cancel, void, reverse, deactivate keep the record).
+  for (const p of ['/api/x/:id/delete', '/api/x/remove-line', '/api/x/destroy', '/api/x/purge', '/api/x/:id/trash', '/api/x/:id/hide', '/api/x/archive', '/api/guests/:id/merge']) assert.equal(C.isDeleteRoute('POST', p), true, p);
+  for (const p of ['/api/x/:id/cancel', '/api/x/:id/void', '/api/x/:id/reverse', '/api/x/:id/deactivate', '/api/x/:id']) assert.equal(C.isDeleteRoute('PATCH', p), false, p);
+  assert.equal(C.isDeleteRoute('DELETE', '/api/anything'), true);
+});
+
+test('no delete: an override can never lift the rule', () => {
+  const fake = { id: 'zz_fake', module: 'units', tier: 'high', summary: 'ZZTEST', need: [], body: [], read: '/api/units', internal: ['propose_email'] };
+  for (const [m, p] of [['DELETE', '/api/units/:id'], ['POST', '/api/units/:id/archive'], ['PATCH', '/api/units/:id/hide'], ['POST', '/api/units/:id/remove']]) {
+    const e = C.enforceNoDelete({ ...fake, method: m, path: p });
+    assert.equal(e.tier, 'excluded', `${m} ${p}`);
+    assert.equal(e.internal, undefined, 'no named tool may use it inside its own step either');
+    assert.equal(C.fenceAdmits(e), false);
+  }
+  // No override names a delete-type route, and every override is for a route that deletes rows, with its reason.
+  for (const [k, o] of Object.entries(WRITE_OVERRIDES)) {
+    const [m, p] = k.split(' ');
+    assert.equal(C.isDeleteRoute(m, p), false, `${k}: an override cannot make a delete callable`);
+    assert.ok(DELETE_SCAN[k], `${k}: overrides only a route whose handler deletes rows (stale?)`);
+    assert.ok(['own lines', 'internal recompute'].includes(o.allowDelete.why), `${k}: why`);
+    assert.ok(o.allowDelete.reason.trim().length >= 20, `${k}: the reason`);
+  }
+});
+
+test('no delete: functions/_lib/mcpDeleteScanData.ts is current (run node scripts/gen-mcp-delete-scan.mjs)', () => {
+  const text = fs.readFileSync(new URL('../../functions/_lib/mcpDeleteScanData.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  assert.equal(text, DS.render(DS.scan()));
+});
+
+test('no delete: every handler that runs DELETE FROM or a soft delete is never, or has an override that names its tables with a reason', () => {
+  const bad = [];
+  for (const [k, scan] of Object.entries(DELETE_SCAN)) {
+    const [m, p] = k.split(' ');
+    const e = C.CATALOG.find(x => x.method === m && x.path === p);
+    if (!e) continue; // the ratchet names it
+    const allow = WRITE_OVERRIDES[k]?.allowDelete;
+    const covered = !!allow && allow.reason.trim() && scan.tables.every(t => allow.tables.includes(t)) && (!scan.soft || allow.soft);
+    if (e.tier !== 'excluded' && !covered) bad.push(`${k}: deletes ${scan.tables.join(', ')}${scan.soft ? ' (soft)' : ''} with no override`);
+    if (!covered) {
+      assert.equal(C.fenceAdmits(e), false, k);
+      if (!C.isDeleteRoute(m, p) && RAW.find(x => x.method === m && x.path === p)?.tier !== 'excluded') assert.equal(e.reason, C.ROWS_DELETE_REASON, k);
+    }
+  }
+  assert.deepEqual(bad, []);
+  // Spot checks: a route that deletes standalone records is never; an internal recompute with its reason stays.
+  for (const k of ['PUT /api/leaves/holidays', 'PUT /api/working-hours', 'PUT /api/penalties/:id', 'POST /api/maintenance/issues/:id/complete']) {
+    const [m, p] = k.split(' ');
+    assert.equal(C.CATALOG.find(x => x.method === m && x.path === p).tier, 'excluded', k);
+  }
+  assert.equal(C.catalogEntry('reservation_details')?.tier, 'normal');
+});
+
+test('no delete: the scan reads helpers and ignores comments', () => {
+  const d = DS.deletesIn("async () => { /* DELETE FROM a */ // DELETE FROM b\n await run(env, 'DELETE FROM c WHERE id = ?', id); await run(env, `UPDATE d SET deleted_at = now()`); }", 'zz.ts');
+  assert.deepEqual(d.tables, ['c']);
+  assert.equal(d.soft, true);
+  // A real helper two files away: PATCH /api/reservations/:id reaches cleaning.ts replanTurnover.
+  assert.ok(DELETE_SCAN['PATCH /api/reservations/:id'].via.includes('_lib/cleaning.ts#replanTurnover'));
+});
+
+test('no delete: the door refuses at run time, whatever the catalog says', () => {
+  const permit = { userId: 'u1', entryId: 'reservation_status', method: 'PATCH', path: '/api/reservations/ZZTEST-R1', exp: NOW + 60_000 };
+  const base = { method: 'PATCH', path: '/api/reservations/ZZTEST-R1', innerOk: true, actionId: 'mcpx_zztest0000000000001', permit, userId: 'u1', now: NOW, body: { state: 'checked_in' } };
+  assert.equal(A.connectorDecision(base), 'write');
+  // A permit for a delete entry: refused.
+  const del = { ...permit, entryId: 'expenses_delete', method: 'DELETE', path: '/api/expenses/ZZTEST-E1' };
+  assert.equal(A.connectorDecision({ ...base, method: 'DELETE', path: '/api/expenses/ZZTEST-E1', body: undefined, permit: del }), 'refuse');
+  // An action word in the body that deletes: refused.
+  const adj = { ...permit, entryId: 'owners_adjustments_update', method: 'PATCH', path: '/api/owners/ZZTEST-O1/adjustments/ZZTEST-A1' };
+  const adjReq = { ...base, path: adj.path, permit: adj };
+  assert.equal(A.connectorDecision({ ...adjReq, body: { action: 'hold' } }), C.catalogEntry('owners_adjustments_update')?.tier === 'excluded' ? 'refuse' : 'write');
+  assert.equal(A.connectorDecision({ ...adjReq, body: { action: 'delete' } }), 'refuse');
+  assert.equal(A.connectorDecision({ ...adjReq, body: { action: 'remove' } }), 'refuse');
+  // A permit naming an entry the catalog does not know: refused.
+  assert.equal(A.connectorDecision({ ...base, permit: { ...permit, entryId: 'zz_unknown' } }), 'refuse');
+  // Where a dispatched request may land: never a DELETE, never an address the catalog does not know.
+  assert.equal(C.connectorLandingOk('DELETE', '/api/expenses/ZZTEST-E1'), false);
+  assert.equal(C.connectorLandingOk('POST', '/api/units/ZZTEST-U1/archive'), false);
+  assert.equal(C.connectorLandingOk('POST', '/api/zz-not-a-route'), false);
+  assert.equal(C.connectorLandingOk('PATCH', '/api/reservations/ZZTEST-R1'), true);
+});
+
+test('no delete: a whole-record edit may rewrite its own lines, never drop one', async () => {
+  const e = C.catalogEntry('rate_cards_update');
+  assert.deepEqual(e.ownLines, [{ body: 'rules', before: 'rules' }]);
+  assert.equal(e.tier, 'high');
+  const before = { id: 'ZZTEST-C1', rules: [{ id: 'r1' }, { id: 'r2' }] };
+  assert.match(C.ownLinesRefusal(e, { rules: [{ id: 'r1' }] }, before), /never drops a line/);
+  assert.match(C.ownLinesRefusal(e, { rules: null }, before), /could not be read/);
+  assert.match(C.ownLinesRefusal(e, { rules: [] }, { id: 'ZZTEST-C1' }), /could not be read/);
+  assert.equal(C.ownLinesRefusal(e, { rules: [{ id: 'r1' }, { id: 'r2' }, { id: 'r3' }] }, before), null);
+  assert.equal(C.ownLinesRefusal(e, { name: 'ZZTEST' }, before), null, 'rules not sent: nothing replaced');
+  const read = async () => ({ ok: true, status: 200, value: { data: before } });
+  const d = { ...erp().deps, read, readRaw: read };
+  const p = await X.proposeChange(d, { action_id: e.id, target: { id: 'ZZTEST-C1' }, changes: { rules: [{ ruleType: 'flat', amountSen: 100 }] } });
+  assert.equal(p.ok, false);
+  assert.match(p.message, /never drops a line/);
+  // A delete action word in the changes: refused at the proposal too.
+  const q = await X.proposeChange(erp().deps, { action_id: 'owners_adjustments_update', target: { id: 'ZZTEST-O1', adjId: 'ZZTEST-A1' }, changes: { action: 'delete' } });
+  assert.equal(q.ok, false);
 });

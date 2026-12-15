@@ -4,7 +4,11 @@
  * mcpCatalogData.ts, one per POST / PUT / PATCH / DELETE route; src/lib/mcpCatalog.test.mjs keeps the two in step
  * with the functions/api file tree.
  *
- *   tiers       normal: one confirm_action. high (deletes, cancels, voids, money, sending outside the company): never
+ *   no delete   NEVER, whatever the data file, an override or a switch says (owner rule, 15 Dec 2026): every HTTP DELETE,
+ *               any route whose address says delete / remove / destroy / purge / trash / hide / archive, and any route
+ *               whose handler deletes rows (mcpDeleteScanData.ts) beyond what mcpWriteOverrides.ts allows with a
+ *               reason (enforceNoDelete, at load; connectorDecision and connectorLandingOk again on every request).
+ *   tiers       normal: one confirm_action. high (cancels, voids, money, sending outside the company): never
  *               done from the chat (security review round 2, 14 Dec 2026). confirm_action only sends it for approval;
  *               the person who proposed it approves or rejects it in the ERP itself (System > AI Connector, "AI
  *               actions waiting for your approval"), signed in as themselves, within 24 hours. No code or phrase ever
@@ -22,10 +26,10 @@
  *
  * Pure: unit-tested in src/lib/mcpCatalog.test.mjs.
  */
-import { CATALOG } from './mcpCatalogData';
+import { CATALOG as RAW_CATALOG } from './mcpCatalogData';
+import { DELETE_SCAN } from './mcpDeleteScanData';
+import { WRITE_OVERRIDES, type OwnLines } from './mcpWriteOverrides';
 import { classifyPath, pathIsCanonical } from './mcpAccess';
-
-export { CATALOG };
 
 export type Tier = 'normal' | 'high' | 'excluded';
 export type WriteMethod = 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -76,6 +80,72 @@ export interface CatalogEntry {
   /** The proposal is high when the STORED record's field has one of these values (reinstating a cancelled or no-show
    *  reservation). */
   readonly highWhenBefore?: Readonly<Record<string, readonly unknown[]>>;
+  /** Set by enforceNoDelete from mcpWriteOverrides.ts: the record's own lines a whole-record edit rewrites (a proposal
+   *  may never leave fewer than the record has now). */
+  readonly ownLines?: readonly OwnLines[];
+}
+
+/* ---------- no delete, ever (owner rule, 15 Dec 2026) ---------- */
+
+/** Words in an address (or an action value) that mean taking something away. "cancel", "void", "reverse" and
+ *  "deactivate" are not deletes: they keep the record. Keep in step with engine/backend/src/conts/mcp/write/classify.ts. */
+export const DELETE_WORD = /^(delete|deletes|deleted|remove|removes|removed|removal|destroy|purge|trash|trashed|hide|hidden|archive|archived|unarchive|erase|wipe|discard|prune|cleanup|clear|scrap|drop|merge|dedupe|dedup|revoke)$/i;
+export const NO_DELETE_REASON = 'Delete, remove, hide or archive: the AI Connector never deletes anything (owner rule, 15 Dec 2026). No switch or setting turns it on. Do it in the ERP.';
+export const ROWS_DELETE_REASON = 'It deletes rows (DELETE FROM or a soft delete, in the handler or a helper it calls): the AI Connector never deletes anything (owner rule, 15 Dec 2026). Do it in the ERP.';
+
+const pathWords = (p: string) => String(p ?? '').split('?')[0].split('/').filter(s => s && !s.startsWith(':')).flatMap(s => s.split(/[-_.]/));
+/** Whether a write is a delete by its method or its address: every HTTP DELETE, and any route whose path says delete,
+ *  remove, destroy, purge, trash, hide, archive (DELETE_WORD). Never offered, whatever the catalog or an override says. */
+export function isDeleteRoute(method: string, path: string): boolean {
+  return String(method ?? '').toUpperCase() === 'DELETE' || pathWords(path).some(w => DELETE_WORD.test(w));
+}
+/** Body keys that name the action a route takes ({ action: 'delete' }). */
+const ACTION_KEYS = ['action', 'op', 'operation', 'intent', 'do', 'verb'];
+/** Whether a write's body asks for a delete by its action word. */
+export function isDeleteAction(body: unknown): boolean {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return false;
+  const b = body as Record<string, unknown>;
+  return ACTION_KEYS.some(k => typeof b[k] === 'string' && (b[k] as string).split(/[-_.\s]/).some(w => DELETE_WORD.test(w)));
+}
+
+/** Whether a route deletes rows (mcpDeleteScanData.ts) beyond what its override allows, with the reason. */
+export function deletesRowsUnallowed(method: string, path: string): boolean {
+  const key = `${method.toUpperCase()} ${path}`;
+  const scan = DELETE_SCAN[key];
+  if (!scan) return false;
+  const allow = WRITE_OVERRIDES[key]?.allowDelete;
+  if (!allow || !allow.reason?.trim() || !['own lines', 'internal recompute'].includes(allow.why)) return true;
+  if (scan.soft && !allow.soft) return true;
+  return scan.tables.some(t => !allow.tables.includes(t));
+}
+
+/** The rule applied to every catalog entry as it is loaded, after mcpCatalogData.ts: a delete is excluded (never), with
+ *  the reason, and no named tool may use it inside its own step either (`internal` dropped). An override never lifts
+ *  it. A route that deletes rows beyond its override is excluded too. */
+export function enforceNoDelete(e: CatalogEntry): CatalogEntry {
+  const { internal: _internal, ...rest } = e;
+  if (isDeleteRoute(e.method, e.path)) return { ...rest, tier: 'excluded', reason: NO_DELETE_REASON };
+  if (deletesRowsUnallowed(e.method, e.path)) return { ...rest, tier: 'excluded', reason: ROWS_DELETE_REASON };
+  const allow = DELETE_SCAN[`${e.method} ${e.path}`] ? WRITE_OVERRIDES[`${e.method} ${e.path}`]?.allowDelete : undefined;
+  if (allow?.ownLines?.length) return { ...e, ownLines: allow.ownLines, tier: e.tier === 'normal' ? 'high' : e.tier };
+  return e;
+}
+
+export const CATALOG: readonly CatalogEntry[] = RAW_CATALOG.map(enforceNoDelete);
+
+/** Null when a proposal keeps every line the record has now; else why not (a dropped line is a delete). A line key
+ *  that is sent must be a list, and the record read before must have that list to compare with. */
+export function ownLinesRefusal(e: CatalogEntry, changes: Record<string, unknown> | unknown[], before: Record<string, unknown> | null): string | null {
+  if (!e.ownLines?.length) return null;
+  if (Array.isArray(changes)) return 'Not available through the AI Connector: it would replace the record\'s lines, which cannot be checked. Do it in the ERP.';
+  for (const ol of e.ownLines) {
+    if (!(ol.body in changes)) continue;
+    const now = changes[ol.body];
+    const was = before ? (ol.before in before ? before[ol.before] : Object.values(before).map(x => (x && typeof x === 'object' && !Array.isArray(x) ? (x as Record<string, unknown>)[ol.before] : undefined)).find(x => x !== undefined)) : undefined;
+    if (!Array.isArray(now) || !Array.isArray(was)) return `Not available through the AI Connector: ${ol.body} replaces the record's lines, and the lines it has now could not be read to check that none is dropped (a dropped line is a delete). Do it in the ERP.`;
+    if (now.length < was.length) return `Not done: ${ol.body} has ${now.length} line(s) and the record has ${was.length} now. The AI Connector never deletes anything, so it never drops a line. Send every line, or do it in the ERP.`;
+  }
+  return null;
 }
 
 export const moduleSwitchKey = (m: WriteModule) => `mcp.write.${m}`;
@@ -116,6 +186,8 @@ export function connectorLandingOk(method: string, path: string): boolean {
     return d.ok && (d.path === path || `${d.path}/` === path);
   }
   if (!path.startsWith('/api/') || !pathIsCanonical(path)) return false;
+  // No delete, ever (owner rule, 15 Dec 2026), whatever the catalog says; and an address the catalog does not know is refused.
+  if (isDeleteRoute(m, path)) return false;
   return CATALOG.some(e => fenceAdmits(e) && entryMatches(e, m, path));
 }
 
@@ -197,7 +269,7 @@ export const hasBeforeRead = (e: CatalogEntry) => (e.path.includes(':') ? !!e.re
 
 /** Whether the fence may admit a permit for this entry: every entry that is not excluded, plus the excluded ones a
  *  named propose_ tool uses inside its own confirmed step (`internal`). */
-export const fenceAdmits = (e: CatalogEntry) => e.tier !== 'excluded' || (e.internal?.length ?? 0) > 0;
+export const fenceAdmits = (e: CatalogEntry) => !isDeleteRoute(e.method, e.path) && !deletesRowsUnallowed(e.method, e.path) && (e.tier !== 'excluded' || (e.internal?.length ?? 0) > 0);
 
 /* ---------- limits ---------- */
 
