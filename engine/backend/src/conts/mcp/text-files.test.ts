@@ -562,14 +562,14 @@ describe("follow-up to #1721", () => {
   });
 
   it("3b: script property chains and regular expressions are not links", () => {
-    for (const code of ["window.innerWidth/d/ZZTEST0123456789", "if (/\\d/.test(valueZZTEST)) x()", "/\\d/.test(ZZTEST_value)"]) {
+    for (const code of ["window.innerWidth/d/2", "if (/\\d/.test(valueZZTEST)) x()", "/\\d/.test(ZZTEST_value)"]) {
       expect(withholdSigninLinks(code), code).toBe(code);
     }
     expect(withholdSigninLinks("Scan /d/ZZTEST0123")).toBe(`Scan ${LINK_WITHHELD}`);
   });
 
   it("3c: the 256 KB header rule is only for text that starts like mail", () => {
-    const log = `Level: info\r\nContent-Type: text/plain\r\n${"Key: value\r\n".repeat(30_000)}`;
+    const log = `Level: info\r\nStatus: ok\r\n${"Key: value\r\n".repeat(30_000)}`;
     expect(log.length).toBeGreaterThan(256 * 1024);
     expect(scrub(enc(log), "application/octet-stream", "zztest.log")).toBe(log);
     expect(scrub(enc(`${log}go ${LINK}\r\n`), "application/octet-stream", "zztest.log")).not.toContain(TOKEN);
@@ -598,7 +598,7 @@ describe("follow-up to #1721, review", () => {
     }
     const ics = `BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDESCRIPTION:Scan Erp.Zztest.my/d/\r\n ${tok}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`;
     expect(scrub(enc(ics), "text/calendar", "zztest.ics")).not.toContain(tok);
-    expect(withholdSigninLinks("window.innerWidth/d/ZZTEST0123456789")).toBe("window.innerWidth/d/ZZTEST0123456789");
+    expect(withholdSigninLinks("window.innerWidth/d/2")).toBe("window.innerWidth/d/2");
   });
 
   it("2: mail headers padded past 256 KB are refused whatever header comes first", () => {
@@ -622,5 +622,33 @@ describe("follow-up to #1721, review", () => {
     for (const host of ["erp.zztest.design", "erp.zztest.studio", "zztest.construction", "zztest.furniture", "erp_1.zztest.com"]) {
       expect(withholdSigninLinks(`Scan ${host}/d/ABCDEFGHJK now`), host).not.toContain("ABCDEFGHJK");
     }
+  });
+});
+
+describe("follow-up to #1721, re-review", () => {
+  it("MUST-FIX: MIME headers after an unknown first header, padded past 256 KB, are refused", () => {
+    const pad = "X-Pad: ZZTEST\n".repeat(22_000);
+    for (const first of ["Foo: bar", "Thread-Topic: ZZTEST", "Importance: high", "Content-Language: en-US"]) {
+      for (const cte of ["base64", "quoted-printable"]) {
+        for (const eol of ["\r\n", "\n", "\r"]) {
+          for (const bom of ["", "\ufeff"]) {
+            const body = cte === "base64" ? btoa(`go ${LINK}`) : `go ${LINK.replace(/\//g, "=2F")}`;
+            const mail = `${bom}${first}\nMIME-Version: 1.0\nContent-Type: text/plain\n${pad}Content-Transfer-Encoding: ${cte}\n\n${body}\n`.replace(/\n/g, eol);
+            for (const [mime, name] of [["message/rfc822", "zztest.eml"], ["text/plain", "zztest.txt"], ["", "zztest"]]) {
+              const out = withoutSigninLinks(enc(mail), mime, name);
+              expect(typeof out === "string" ? out : latin1(out), `${first} ${cte} ${JSON.stringify(eol)} ${bom.length} ${name}`).not.toContain(body);
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it("SHOULD-FIX: a top-level domain in any mix of case counts", () => {
+    for (const host of ["erp.zztest.coM", "Erp.Zztest.cOm", "erp.zztest.cOM", "erp.zztest.COm", "erp.zztest.CoM", "erp.zztest.coM.", "erp.zztest.cOm:8443", "erp.zztest.com.mY"]) {
+      expect(withholdSigninLinks(`Scan ${host}/d/ABCDEFGHJK now`), host).not.toContain("ABCDEFGHJK");
+    }
+    expect(withholdSigninLinks("Erp.Zztest.cOm/track/abc")).not.toContain("track");
+    expect(withholdSigninLinks("Erp.Zztest.cOm/d\u200b/ABCDEFGHJK")).not.toContain("ABCDEFGHJK");
   });
 });

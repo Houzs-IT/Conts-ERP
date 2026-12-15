@@ -126,10 +126,9 @@ export const SIGNIN_TOKEN_LINK = new RegExp(
 
 /** A site address written without a scheme (review of #1721): an IPv4 address, localhost, a bracketed IPv6 address,
  *  or a name of labels ("_" allowed) ending in any top-level domain or punycode (xn--), in any case ("Erp.houzs.Com"
- *  from a phone) and maybe ending in a dot; then an optional port. Only a camel-case last label ("innerWidth") is not a
- *  top-level domain: "window.innerWidth/d/..." is a script. Unknown domains count (fail closed): a one-letter link
- *  after one still needs a token shaped like a real one. */
-const HOST_SRC = String.raw`(?:\d{1,3}(?:\.\d{1,3}){3}|[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt]|\[[0-9A-Fa-f:.]{2,45}\]|(?:[A-Za-z0-9_-]{1,63}\.)+(?:[Xx][Nn]--[A-Za-z0-9-]{1,59}|[A-Za-z][a-z]{1,62}|[A-Z]{2,63})\.?)(?::\d{1,5})?`;
+ *  from a phone) and maybe ending in a dot; then an optional port. Unknown domains count (fail closed): a one-letter
+ *  link after one still needs a token shaped like a real one, so "window.innerWidth/d/2" is not withheld. */
+const HOST_SRC = String.raw`(?:\d{1,3}(?:\.\d{1,3}){3}|[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt]|\[[0-9A-Fa-f:.]{2,45}\]|(?:[A-Za-z0-9_-]{1,63}\.)+(?:[Xx][Nn]--[A-Za-z0-9-]{1,59}|[A-Za-z]{2,63})\.?)(?::\d{1,5})?`;
 
 /** The one-letter public links (/d/<t> a delivery order's or run's driver scan code, 10 or 64 characters; /c/<t> a
  *  contractor's calendar; /b/<t> a brand's calendar) and the case tracker (/track/...). They sit at the site's root,

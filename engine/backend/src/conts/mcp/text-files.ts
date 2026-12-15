@@ -263,7 +263,8 @@ function asMail(bytes: Uint8Array, depth: number, budget: Budget): Scrubbed {
   // Mail headers with no blank line in the first MAIL_HEAD_MAX cannot be told from the body: withheld. Text that does
   // not start with a mail header ("Key: value" logs) is read as text (review of #1721).
   if (rest.length > MAIL_HEAD_MAX && !HEADER_END.test(rest.slice(0, MAIL_HEAD_MAX))) {
-    if (MAIL_HEADER_START.test(rest) || ENCODED_BODY.test(rest.slice(0, MAIL_HEAD_MAX))) return { kind: "withheld", why: "unreadable" };
+    const headers = rest.slice(0, MAIL_HEAD_MAX);
+    if (MAIL_HEADER_START.test(rest) || ENCODED_BODY.test(headers) || MIME_HEADER.test(headers)) return { kind: "withheld", why: "unreadable" };
     return scrubText(bytes, "text/plain", "", "", depth, budget);
   }
   const out = lead + mailEntity(rest, depth, "text/plain", [], budget);
@@ -340,7 +341,7 @@ function looksLikeMail(b: Uint8Array): boolean {
   // Mail headers running past MAIL_HEAD_MAX hide what is declared after them: read as mail (and refused there).
   if (!end && b.length > MAIL_HEAD_MAX && MAIL_HEADER_START.test(head)) return true;
   const block = end ? head.slice(0, end.index) : head;
-  return /^(?:mime-version|content-type|content-transfer-encoding)[ \t]*:/im.test(block);
+  return MIME_HEADER.test(block);
 }
 
 /** How far mail headers are looked for. */
@@ -351,6 +352,8 @@ const MAIL_HEAD_MAX = 256 * 1024;
 const HEADER_END = /\r?\n[ \t]*\r?\n|\r[ \t]*\r/;
 /** Headers mail starts with (a "Key: value" log does not; X- headers count, fail closed). */
 const MAIL_HEADER_START = /^(?:from|received|return-path|delivered-to|message-id|mime-version|content-type|content-transfer-encoding|date|dkim-signature|arc-[a-z-]+|authentication-results|subject|to|cc|reply-to|sender|in-reply-to|references|x-[a-z0-9-]+)[ \t]*:/i;
+/** A MIME header anywhere in the headers: read as mail, whatever header comes first ("Thread-Topic:"). */
+const MIME_HEADER = /^(?:mime-version|content-type|content-transfer-encoding)[ \t]*:/im;
 /** An encoded body is declared: what follows cannot be read as text. */
 const ENCODED_BODY = /^content-transfer-encoding[ \t]*:[ \t]*(?:base64|quoted-printable)/im;
 const MAIL_LEAD = /^(?:\xef\xbb\xbf)?(?:[ \t]*(?:\r\n|\r|\n))*/;

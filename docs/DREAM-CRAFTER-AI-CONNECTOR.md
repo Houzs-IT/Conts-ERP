@@ -342,13 +342,14 @@ Tests are in `engine/backend/src/conts/mcp/*.test.ts` (light suite).
   only spaces or tabs and in UTF-16 with its mark; mail with no blank line in its first 256 KB is withheld.
 - **Follow-up to #1721:** a one-letter link (`/d/`, `/c/`, `/b/`) without `http(s)://host` needs a token of 10 or
   more letters, digits, `_` or `-`. A bare site address counts in any case (`Erp.example.my`, as phones write it), with
-  any top-level domain, `_` in a label, by IP, `localhost:port`, `[::1]`, a trailing dot or punycode; only a
-  camel-case last label (a script's `window.innerWidth/d/...`) is not one, and `/\d/.test(...)` is not a link. Every
+  any top-level domain in any case, `_` in a label, by IP, `localhost:port`, `[::1]`, a trailing dot or punycode
+  (`window.innerWidth/d/2` passes on the token rule), and `/\d/.test(...)` is not a link. Every
   default-ignorable character (variation selectors, tag characters, Hangul fillers, bidi controls...), U+FFF9-FFFB,
   `&shy` without `;` and any numeric reference to one is taken out before matching. When a link is withheld only the
   word that hides it changes: other text, emoji joiners and direction marks come back byte for byte. The 256 KB
   header rule applies to text that starts with a mail header (`From:`, `Received:`, `MIME-Version:`, `Content-Type:`,
-  `Date:`, any `X-`...) or declares a base64 or quoted-printable body in those 256 KB; another `Key: value` log is read
+  `Date:`, any `X-`...), holds `MIME-Version:`, `Content-Type:` or `Content-Transfer-Encoding:` in those 256 KB, or
+  declares a base64 or quoted-printable body there; another `Key: value` log is read
   as text. A line of only spaces or tabs ends mail headers everywhere.
 - **A text file over 2 MB is not sent** (`TEXT_SCRUB_MAX_BYTES`): it is too large to check for links within a Worker's
   memory, so the reply says so and to open it in Dream Crafter ERP. It is never sent unchecked. Each check is one pass
