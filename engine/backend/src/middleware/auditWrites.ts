@@ -51,7 +51,8 @@ export function auditWrites(area: string): MiddlewareHandler<{ Bindings: Env }> 
       const route = c.req.routePath;
       let meta = JSON.stringify({ route, params, body: await bodyOf(c), status });
       if (meta.length > MAX_META_CHARS) meta = JSON.stringify({ route, params, status, body: "[too large]" });
-      const entityId = params.id ?? Object.values(params)[0] ?? null;
+      const paramValues = Object.values(params);
+      const entityId = "id" in params ? params.id : paramValues.length > 0 ? paramValues[0] : null;
       await audit(c, {
         action: `${area}.${c.req.method.toLowerCase()}`,
         entityType: area,

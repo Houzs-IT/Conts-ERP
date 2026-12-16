@@ -453,6 +453,7 @@ export function myClaimsRouter(source: 'session' | 'forward') {
   const r = new Hono<{ Variables: Record<string, unknown> }>();
   r.use('*', async (c, next) => { c.set('claimsSource', source); await next(); });
   // Every successful hand-in, withdrawal and request leaves an audit row (DC-04).
+  // eslint-disable-next-line no-restricted-syntax -- this router types only Variables; auditWrites reads the same Worker Bindings every engine route has.
   r.use('*', auditWrites('claims') as never);
   r.get('/me', meHandler);
   r.get('/my-bank', myBankHandler);

@@ -93,7 +93,7 @@ async function upsertRole(env: Env, name: string, description: string, permissio
     // Everyone holding the role keeps a signed pass with the old keys for up to 8 hours: void them (DC-09).
     const holders = await env.DB.prepare(`SELECT id FROM users WHERE role_id = ?`).bind(found.id).all<{ id: number }>();
     const now = Date.now();
-    for (const h of holders.results ?? []) await revokeUser(env, Number(h.id), now);
+    for (const h of holders.results) await revokeUser(env, Number(h.id), now);
   }
   if (found) return { id: found.id, isNew: false };
   const created = await env.DB.prepare(`SELECT id FROM roles WHERE name = ?`).bind(name).first<{ id: number }>();
