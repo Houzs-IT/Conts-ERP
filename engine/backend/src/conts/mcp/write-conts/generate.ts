@@ -8,7 +8,7 @@ import { catalogCounts, parsePattern, writeRoutesOf, type PatternSeg } from "../
 import type { CatalogEntry, DeleteScan, Gate, WriteMethod } from "../write/types";
 import { DELETE_PLACE_ALLOW, DELETE_ROUTE_ALLOW } from "./delete-overrides";
 import { moduleOf, WRITE_MODULES } from "./modules";
-import { CONTS_BODY_DROP, CONTS_CREATES, CONTS_READ_OVERRIDES, CONTS_READ_PICKS, CONTS_READ_QUERY, CONTS_TIER_RULES } from "./rules";
+import { CONTS_BODY_DROP, CONTS_CREATES, CONTS_EACH, CONTS_PREVIEWS, CONTS_READ_OVERRIDES, CONTS_READ_PICKS, CONTS_READ_QUERY, CONTS_REPLACE_ALL, CONTS_TIER_RULES } from "./rules";
 import { WRAPPER_BODIES } from "./wrappers";
 
 type RouteRow = { method: string; path: string; handler: unknown };
@@ -250,8 +250,9 @@ export function buildCatalog(routes: readonly RouteRow[], gate: unknown, deletes
     });
     const made = out[out.length - 1];
     // A high-tier write on one record with no GET of its own: its list, and the item in it (never for a create).
-    if (!preAuth && made.tier === "high" && !made.read && !made.create) {
-      const k = `${w.method} ${w.path}`;
+    // (A normal entry gets one too when rules.ts names it: its approval card then shows the record as it is.)
+    const k = `${w.method} ${w.path}`;
+    if (!preAuth && made.tier !== "excluded" && !made.read && !made.create && (made.tier === "high" || k in CONTS_READ_PICKS)) {
       // A whole-setting write with no parameter ("PUT /api/scm/mrp-lead-times"): the GET at the same address reads the
       // whole thing it replaces.
       const same = w.method !== "POST" && !w.path.includes(":") && gets.includes(w.path) && classifyPath(w.path).ok ? w.path : null;
@@ -261,6 +262,13 @@ export function buildCatalog(routes: readonly RouteRow[], gate: unknown, deletes
         made.read = pick.read;
         if ("readPick" in pick) made.readPick = pick.readPick;
       }
+    }
+    // Bulk actions read each record they name; whole-run actions show the route's own dry run; whole-set replaces must
+    // send every field (rules.ts, reviewed one by one).
+    if (!preAuth && made.tier !== "excluded") {
+      if (k in CONTS_EACH) made.each = CONTS_EACH[k];
+      if (k in CONTS_PREVIEWS) made.preview = CONTS_PREVIEWS[k];
+      if (k in CONTS_REPLACE_ALL) made.replaceAll = CONTS_REPLACE_ALL[k];
     }
     if (keep && made.tier !== "excluded") {
       if (!made.read) {

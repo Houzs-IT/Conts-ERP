@@ -23,6 +23,7 @@ import { fabricLibrary } from "./routes/fabric-library";
 import { mfgProducts, skuWriteBypass } from "./routes/mfg-products";
 import { renovationCatalogSettings } from "./routes/renovation-catalog-settings";
 import { renovationCommission } from "./routes/renovation-commission";
+import { commissionPayoutRead } from "./routes/commission-payout-read";
 import { productModels } from "./routes/product-models";
 import { sofaCompartmentPhotos } from "./routes/sofa-compartment-photos";
 import { maintenanceConfig } from "./routes/maintenance-config";
@@ -94,6 +95,7 @@ import { warehouse } from "./routes/warehouse";
 import { stockTransfers } from "./routes/stock-transfers";
 import { stockTakes } from "./routes/stock-takes";
 import { accounting } from "./routes/accounting";
+import { accountingRecordReads } from "./routes/accounting-record-reads";
 import { mrp } from "./routes/mrp";
 import { hinlimStock } from "./routes/hinlim-stock";
 import { mrpLeadTimes } from "./routes/mrp-lead-times";
@@ -269,6 +271,7 @@ scm.route("/mfg-products", mfgProducts);
 scm.use("/renovation-catalog/*", scmAreaGuard("scm.procurement.products", { openRead: true }));
 scm.route("/renovation-catalog", renovationCatalogSettings);
 // Sales commission on renovation contracts (Conts, owner 25 Nov 2026): management only, gated in the route.
+scm.route("/commission", commissionPayoutRead); // one payout, for the AI connector (gap brief)
 scm.route("/commission", renovationCommission);
 scm.use("/product-models/*", scmAreaGuard("scm.procurement.products", { openRead: true }));
 scm.route("/product-models", productModels);
@@ -638,6 +641,7 @@ scm.route("/stock-takes", stockTakes);
 scm.use("/accounting/*", scmAreaGuard("scm.finance.accounting"));
 scm.use("/accounting/*", requireLedgerAccess({ except: ACCOUNTING_OPEN_PATHS })); // Conts: the Ledger area
 scm.route("/accounting", officialReceiptAttachments); // photos and documents (mig 0119)
+scm.route("/accounting", accountingRecordReads); // one movement, settlement line or credit, for the AI connector (gap brief)
 scm.route("/accounting", aiUsageRoutes); // AI usage: what the bill reader costs (mig 0298)
 scm.route("/accounting", accounting);
 // Payment Vouchers — standalone AP cash-out doc (port of 2990 0189/0202, Phase
