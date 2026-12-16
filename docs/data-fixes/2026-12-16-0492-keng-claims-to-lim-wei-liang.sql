@@ -1,3 +1,15 @@
+-- APPLIED to production on 16 Dec 2026 (16:26 Malaysian time) as migration 0492_keng_claims_to_lim_wei_liang
+-- (migrate-production.yml, --only=0492_keng_claims_to_lim_wei_liang, the dry run first), after #1784 was merged and with
+-- #1782 live. Kept here, not in migrations-pg: a one-off change of production rows; public.pos_migrations keeps its row.
+-- The run ended green ("Applied 1."). It said of each of the seven "paid back by finance to LIM WEI LIANG", of CLM-2612-056
+-- also "(JE-2612-0486 reversed by JE-2612-0488)", and "7 claims, RM 6,204.50, moved from petty cash to finance".
+-- Confirmed before it ran: chew, 16 Dec 2026, "7 张都是": Mr Lim paid for all seven, the two LALAMOVE ones included.
+-- Checked after (read only): the seven are off the float, waiting for finance, each to the account saved for Mr Lim, with
+-- their POs, amounts, lines and photos as they were and no voucher; no one else's claim changed. JE-2612-0486 and
+-- JE-2612-0488 name each other and net to nothing on 900-P005 and 315-0070. The float is FONG's 21 checked claims,
+-- RM 1,087.70, at -87.70, so a top-up is RM 1,087.70.
+-- Live: Payment requests, Claims lists the seven as LIM WEI LIANG, "William's saved account"; Petty cash shows Property
+-- Management at -RM 87.70 with nothing waiting for a check.
 -- 0492_keng_claims_to_lim_wei_liang: KENG's seven claims for POs leave the Property Management petty cash and are paid
 -- back by finance's transfer to Mr Lim Wei Liang, who paid for them. chew, 16 Dec 2026: "帮我检查为什么会跑过去", "keng 也是
 -- 帮让submit的， 所以会需要放别人的户口哦", "要 claim to mr lim wei liang".
