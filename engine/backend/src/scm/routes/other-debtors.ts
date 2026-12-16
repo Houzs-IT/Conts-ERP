@@ -790,13 +790,13 @@ const postDebtorReceiptAtomic = async (c: any, coId: number, r: Row): Promise<{ 
 
 /* One receipt or one bill (with its lines), as the debtor page shows it: the AI Connector reads the record before it
    proposes a change to it (owner's gap brief, 16 Dec 2026). Same router gate and company scope as the writes. */
-export const debtorReceiptDetailHandler = async (c: any): Promise<Response> => {
+export const debtorReceiptDetailHandler = async (c: Parameters<typeof loadReceipt>[0]): Promise<Response> => {
   const found = await loadReceipt(c);
   if ('resp' in found) return found.resp;
   return c.json({ receipt: found.receipt });
 };
 
-export const debtorBillDetailHandler = async (c: any): Promise<Response> => {
+export const debtorBillDetailHandler = async (c: Parameters<typeof loadReceipt>[0]): Promise<Response> => {
   const sb = c.get('supabase');
   const { data: bill, error } = await scopeToCompany(
     sb.from('acc_debtor_bills').select('id, debtor_id, bill_number, bill_date, total_sen, received_sen, status, notes, created_at').eq('id', c.req.param('billId')), c,

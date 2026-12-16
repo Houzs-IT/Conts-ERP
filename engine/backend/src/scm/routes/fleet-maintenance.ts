@@ -989,7 +989,9 @@ async function currentKmOf(sb: Variables["supabase"], lorryId: string): Promise<
     sb.from("lorry_mileage_readings").select("odometer_km").eq("lorry_id", lorryId).order("reading_date", { ascending: false }).order("created_at", { ascending: false }).limit(1).maybeSingle(),
     sb.from("lorry_service_records").select("odometer_km").eq("lorry_id", lorryId).order("service_date", { ascending: false }).limit(1).maybeSingle(),
   ]);
-  return (reading.data?.odometer_km as number | null | undefined) ?? (svc.data?.odometer_km as number | null | undefined) ?? null;
+  const r = reading.data as { odometer_km?: number | null } | null;
+  const s = svc.data as { odometer_km?: number | null } | null;
+  return r?.odometer_km ?? s?.odometer_km ?? null;
 }
 
 // One work order, component or plan, as the vehicle page shows it: the AI Connector reads the record before it proposes a
@@ -1001,7 +1003,7 @@ fleetMaintenance.get("/work-orders/:woId", requireHouzsPerm("fleet.read"), async
   if (!row) return c.json({ error: "not_found" }, 404);
   const { data: parts, error: pErr } = await sb.from("lorry_work_order_parts").select(WO_PART_COLS).eq("work_order_id", row.id);
   if (pErr) return c.json({ error: "load_failed", reason: pErr.message }, 500);
-  return c.json({ workOrder: shapeWorkOrder(row as WorkOrderRow, (parts ?? []) as WorkOrderPartRow[]) });
+  return c.json({ workOrder: shapeWorkOrder(row as WorkOrderRow, parts as WorkOrderPartRow[]) });
 });
 
 fleetMaintenance.get("/components/:componentId", requireHouzsPerm("fleet.read"), async (c) => {
@@ -1012,7 +1014,7 @@ fleetMaintenance.get("/components/:componentId", requireHouzsPerm("fleet.read"),
   const { data: events, error: eErr } = await sb.from("lorry_component_events").select("*").eq("component_id", row.id).order("event_date", { ascending: false });
   if (eErr) return c.json({ error: "load_failed", reason: eErr.message }, 500);
   const km = await currentKmOf(sb, String(row.lorry_id));
-  return c.json({ component: shapeComponent(row as ComponentRow, km, todayMyt(), (events ?? []) as ComponentEventRow[]) });
+  return c.json({ component: shapeComponent(row as ComponentRow, km, todayMyt(), events as ComponentEventRow[]) });
 });
 
 fleetMaintenance.get("/plans/:planId", requireHouzsPerm("fleet.read"), async (c) => {
