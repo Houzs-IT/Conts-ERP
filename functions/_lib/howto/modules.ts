@@ -168,7 +168,7 @@ export const MODULES: HowToModule[] = [
       { name: 'Sales orders', path: '/sales/orders', area: 'scSales' },
       { name: 'VO', path: '/sales/amendments', area: 'scVariationOrders' },
       { name: 'Sales invoices', path: '/sales/invoices', area: 'scInvoices' },
-      { name: 'Suppliers', path: '/procurement/suppliers', area: 'scProcurement' },
+      { name: 'Suppliers', path: '/procurement/suppliers', area: 'scSuppliers' },
       { name: 'Purchase orders', path: '/procurement/purchase-orders', area: 'scProcurement' },
       { name: 'Purchase invoices', path: '/procurement/purchase-invoices', area: 'scInvoices' },
       { name: 'Stock', path: '/procurement/stock', area: 'scWarehouse' },

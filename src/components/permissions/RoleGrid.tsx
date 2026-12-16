@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
+import Icon from '../Icon';
 import { screensLinesFor } from '../../lib/areaScreens';
 import { cx } from '../../lib/design-tokens';
 import { plural } from '../../lib/format';
@@ -10,7 +11,7 @@ import { COMPANY_LABEL, SIDE_OPTIONS, categorySide } from './shared';
 import { TIER_HINT, TIER_LABEL, TierBoxes } from './TierBoxes';
 
 /** `ownGrant`: given one by one, so the group row's ticks leave it alone (owner statement close part 2b). */
-export interface GridArea { key: string; label: string; ownGrant?: boolean; noEdit?: boolean; tickAt?: TierLevel }
+export interface GridArea { key: string; label: string; ownGrant?: boolean; noEdit?: boolean; tickAt?: TierLevel; under?: string }
 export interface GridCategory { group: string; areas: GridArea[] }
 export interface RoleCompany { key: string; label: string; categories: GridCategory[] }
 
@@ -68,6 +69,7 @@ const grantedCountOf = (levels: RoleLevels, category: GridCategory): number =>
 export default function RoleGrid({ companies, levels, savedLevels, isLocked, onChange, roleLevels }: RoleGridProps) {
   const allCategories = companies.flatMap(company => company.categories);
   const [pickedGroup, setPickedGroup] = useState<string | null>(null);
+  const [openActionKeys, setOpenActionKeys] = useState<ReadonlySet<string>>(new Set());
   const selectedCategory = allCategories.find(category => category.group === pickedGroup) ?? allCategories[0];
 
   const differenceFor = (label: string, keys: string[]) => roleLevels && (
@@ -75,7 +77,7 @@ export default function RoleGrid({ companies, levels, savedLevels, isLocked, onC
       onReset={() => onChange(resetToRole(levels, roleLevels, keys))} />
   );
 
-  const boxesFor = (label: string, areas: GridArea[]) => {
+  const boxesFor = (label: string, areas: GridArea[], accentColor?: string) => {
     const keys = areas.map(area => area.key);
     const noEditKeys = areas.filter(area => area.noEdit).map(area => area.key);
     const editKeys = keys.filter(key => !noEditKeys.includes(key));
@@ -86,6 +88,7 @@ export default function RoleGrid({ companies, levels, savedLevels, isLocked, onC
         label={label}
         hasEdit
         onlyTier={tickAt}
+        accentColor={accentColor}
         isDisabled={isLocked}
         isChanged={keys.some(key => levels[key] !== savedLevels[key])}
         onRaise={() => onChange(raiseTo(levels, keys, tickAt))}
@@ -147,9 +150,23 @@ export default function RoleGrid({ companies, levels, savedLevels, isLocked, onC
           {boxesFor(`All of ${selectedCategory.group}`, selectedCategory.areas.filter(area => !area.ownGrant))}
         </div>
       )}
-      {selectedCategory.areas.map(area => (
-        <div key={area.key} className={cx(ROW, 'min-h-[42px] [border-bottom:1px_solid_var(--color-line-soft)]')}>
-          <div className="flex items-center gap-x-2 gap-y-1 flex-wrap min-w-0 text-copy">
+      {topLevelAreas(selectedCategory.areas).map(area => renderArea(area, 0))}
+    </div>
+  );
+
+  function renderArea(area: GridArea, depth: number): ReactNode {
+    const children = selectedCategory.areas.filter(child => child.under === area.key);
+    const actions = children.filter(isAction);
+    const isOpen = openActionKeys.has(area.key);
+    const shownActions = actions.filter(action => isActionShown(levels, area, action));
+    const toggle = shownActions.length > 0 && (
+      <ActionsToggle isOpen={isOpen} onCount={shownActions.filter(action => levels[action.key] !== 'none').length} total={shownActions.length}
+        onToggle={() => setOpenActionKeys(toggled(openActionKeys, area.key))} />
+    );
+    return (
+      <Fragment key={area.key}>
+        <div className={cx(ROW, 'min-h-[42px] [border-bottom:1px_solid_var(--color-line-soft)]')}>
+          <div className="flex items-center gap-x-2 gap-y-1 flex-wrap min-w-0 text-copy" style={{ paddingLeft: depth * INDENT_PX }}>
             <span>{area.label}</span>
             {area.ownGrant && (
               <span title={`The All of ${selectedCategory.group} ticks do not change this. Tick it here to give it.`}
@@ -157,10 +174,76 @@ export default function RoleGrid({ companies, levels, savedLevels, isLocked, onC
             )}
             {differenceFor(area.label, [area.key])}
             <ScreensLines key={area.key} areaKey={area.key} areaLabel={area.label} />
+            {toggle}
+            <ClosedActionsNote actions={actions.filter(action => !shownActions.includes(action))} />
           </div>
           {boxesFor(area.label, [area])}
         </div>
-      ))}
-    </div>
+        {isOpen && shownActions.length > 0 && (
+          <div className="bg-muted [border-bottom:1px_solid_var(--color-line)]">
+            <div className="px-5 pt-2.5 pb-0.5 max-md:px-4 text-caption font-semibold text-muted-ink">
+              <span style={{ paddingLeft: (depth + 1) * INDENT_PX }}>Actions in {area.label}</span>
+            </div>
+            {shownActions.map(action => (
+              <div key={action.key} className={cx(ROW, 'min-h-[38px]')}>
+                <div className="flex items-center gap-x-2 gap-y-1 flex-wrap min-w-0 text-meta text-ink-2" style={{ paddingLeft: (depth + 1) * INDENT_PX }}>
+                  <span>{action.label}</span>
+                  {differenceFor(action.label, [action.key])}
+                </div>
+                {boxesFor(action.label, [action], ACTION_ACCENT)}
+              </div>
+            ))}
+          </div>
+        )}
+        {children.filter(child => !isAction(child)).map(child => renderArea(child, depth + 1))}
+      </Fragment>
+    );
+  }
+}
+
+const INDENT_PX = 20;
+const ACTION_ACCENT = 'var(--color-ink)';
+
+const isAction = (area: GridArea): boolean => !!area.ownGrant && !!area.tickAt && !!area.under;
+
+function topLevelAreas(areas: GridArea[]): GridArea[] {
+  const keys = new Set(areas.map(area => area.key));
+  return areas.filter(area => !area.under || !keys.has(area.under));
+}
+
+const TIER_RANK: Record<string, number> = { none: 0, view: 1, edit: 2, full: 3 };
+
+// A ticked action stays on view even when its area is lowered, so nobody holds a power the chart hides.
+function isActionShown(levels: RoleLevels, area: GridArea, action: GridArea): boolean {
+  const neededRank = TIER_RANK[action.tickAt ?? 'view'];
+  return TIER_RANK[levels[area.key] ?? 'none'] >= neededRank || (levels[action.key] ?? 'none') !== 'none';
+}
+
+function toggled(keys: ReadonlySet<string>, key: string): Set<string> {
+  const next = new Set(keys);
+  if (next.has(key)) next.delete(key);
+  else next.add(key);
+  return next;
+}
+
+function ActionsToggle({ isOpen, onCount, total, onToggle }: { isOpen: boolean; onCount: number; total: number; onToggle: () => void }) {
+  return (
+    <button type="button" onClick={onToggle} aria-expanded={isOpen}
+      className="basis-full inline-flex items-center gap-1 self-start p-0 max-md:min-h-11 border-0 bg-transparent [font-family:inherit] text-caption font-medium text-ink underline underline-offset-2 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--color-border-focus)]">
+      <span className={cx('grid transition-transform duration-150 motion-reduce:transition-none', !isOpen && '-rotate-90')}>
+        <Icon name="ChevronDown" size="sm" />
+      </span>
+      {onCount} of {plural(total, 'action')} on
+    </button>
+  );
+}
+
+function ClosedActionsNote({ actions }: { actions: GridArea[] }) {
+  const first = actions[0];
+  if (!first) return null;
+  return (
+    <span className="basis-full text-caption text-muted-ink">
+      {plural(actions.length, 'action')} {actions.length === 1 ? 'opens' : 'open'} at {TIER_LABEL[first.tickAt ?? 'view']}
+    </span>
   );
 }
