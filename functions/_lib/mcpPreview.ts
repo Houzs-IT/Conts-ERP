@@ -13,9 +13,9 @@
  *                      every binding but the transaction is replaced by one that refuses (storage, queues, the database
  *                      pool: a write on a connection of its own would escape the rollback). A route that needs one of
  *                      them cannot be previewed, and its proposal is refused: never run blind.
- *   the same at approval  approval makes the ONE real call the same way, and its transaction commits only when what it
- *                      did is exactly the plan the person saw (the same key, nothing deleted); otherwise it is rolled
- *                      back and refused as stale (mcpChange.ts runChange). No window between a check and the write.
+ *   the same at approval  approval works the plan out again (rolled back) and refuses it as stale unless it is the plan
+ *                      the person saw; then the one real run is kept only when it writes exactly the rows and values
+ *                      that check just wrote, else it is rolled back too (mcpChange.ts runChange).
  *
  * The plan is compared in a normal form (planKey): ids the run made itself and the times it stamped are replaced by
  * placeholders, so the same work twice gives the same key.
@@ -99,17 +99,15 @@ const SAFE_TABLE = /^[a-z_][a-z0-9_]{0,62}$/;
  *  connector's own rows, running numbers, in-app notices): not part of what an action changes. */
 const BOOKKEEPING = /^(audit_log|idempotency_keys|user_sessions|login_events|mcp_[a-z_]+|booking_ref_counters|document_counters|user_notifications)$/;
 
-/**
- * Runs `call` (the route, as the person, with the env it is given) inside a transaction and answers what it changes,
- * each record next to its stored copy. Rolled back, unless `commitKey` is given and the plan's key is that one and
- * nothing was deleted: then it commits (`committed: true`), the approved run. A route that fails, or that reaches
- * outside, answers ok: false with why, and is always rolled back.
- */
-export async function dryRun(env: Env, call: (env: Env) => Promise<Response>, commitKey?: string): Promise<DryRunResult> {
+type Run = { ok: true; status: number; answer: unknown; raw: PlanChange[] } | { ok: false; status: number; message: string };
+const COULD_NOT = { ok: false as const, status: 500, message: 'The preview could not be worked out. Do it in the ERP.' };
+
+/** One run of `call` in a transaction: what it wrote (whole rows, by the transaction's id), kept only when `keep`
+ *  says so of what it wrote; rolled back otherwise. Nothing else is read while the transaction is open. */
+async function runOnce(env: Env, call: (env: Env) => Promise<Response>, keep: (raw: PlanChange[]) => Promise<boolean>): Promise<Run & { kept?: boolean }> {
   installFetchGuard();
-  let done: DryRunResult | undefined;
   try {
-    done = await transaction<DryRunResult>(env, async tx => {
+    return await transaction<Run & { kept?: boolean }>(env, async tx => {
       let res: Response;
       const store: DryStore = { on: true, tried: [], open: true };
       try {
@@ -117,7 +115,7 @@ export async function dryRun(env: Env, call: (env: Env) => Promise<Response>, co
         store.open = false;
       } catch (e) {
         store.open = false;
-        throw new Rollback(e instanceof OutsideDuringDryRun ? { ok: false, status: 409, message: PREVIEW_OUTSIDE } : { ok: false, status: 500, message: 'The preview could not be worked out. Do it in the ERP.' });
+        throw new Rollback(e instanceof OutsideDuringDryRun ? { ok: false, status: 409, message: PREVIEW_OUTSIDE } : COULD_NOT);
       }
       const answer = await res.json().catch(() => null);
       if (store.tried.length) throw new Rollback({ ok: false, status: 409, message: PREVIEW_OUTSIDE });
@@ -128,26 +126,56 @@ export async function dryRun(env: Env, call: (env: Env) => Promise<Response>, co
       // Every table the run wrote, from the transaction's own statistics; then each row it wrote there (xmin).
       const touched = await all<{ t: string; del: number }>(tx,
         `SELECT relname AS t, n_tup_del::int AS del FROM pg_stat_xact_user_tables WHERE schemaname = current_schema() AND (n_tup_ins + n_tup_upd + n_tup_del) > 0 ORDER BY relname`);
-      const changes: PlanChange[] = [];
+      const raw: PlanChange[] = [];
       for (const { t, del } of touched) {
         if (BOOKKEEPING.test(t) || !SAFE_TABLE.test(t)) continue;
-        if (del > 0) changes.push({ table: t, id: `${del} row(s)`, action: `${t}.delete`, before: null, after: null });
-        for (const n of await all<Obj>(tx, `SELECT * FROM "${t}" WHERE ${MINE}`)) changes.push({ table: t, id: String(n.id ?? '?'), action: `${t}.write`, before: null, after: maskSecrets(n) });
+        if (del > 0) raw.push({ table: t, id: `${del} row(s)`, action: `${t}.delete`, before: null, after: null });
+        for (const n of await all<Obj>(tx, `SELECT * FROM "${t}" WHERE ${MINE}`)) raw.push({ table: t, id: String(n.id ?? '?'), action: `${t}.write`, before: null, after: maskSecrets(n) });
       }
-      const shown = await withStoredBefore(env, changes);
-      if (commitKey && !planDeletes(shown) && (await planKey(shown)) === commitKey) return { ok: true, status: res.status, answer, changes: shown, committed: true };
-      throw new Rollback({ ok: true, status: res.status, answer, changes: shown, ...(commitKey ? { committed: false } : {}) });
+      if (await keep(raw)) return { ok: true, status: res.status, answer, raw, kept: true };
+      throw new Rollback({ ok: true, status: res.status, answer, changes: raw } as DryRunResult);
     });
   } catch (e) {
-    if (e instanceof Rollback) return e.result;
+    if (e instanceof Rollback) {
+      const r = e.result;
+      return r.ok ? { ok: true, status: r.status, answer: r.answer, raw: r.changes, kept: false } : r;
+    }
     console.error('AI Connector dry run failed', e);
-    return { ok: false, status: 500, message: 'The preview could not be worked out. Do it in the ERP.' };
+    return COULD_NOT;
   }
-  return done;
 }
 
-/** For the rows a run wrote: each row's stored copy outside the run (null: new), so the card shows
- *  before and after. Read on the caller's own connection, which never sees the run's work. */
+/** The rows a run wrote, as one plan independent of the ids it made: a row that existed before is an update, any
+ *  other a new record (new#n), with its whole row. Two runs that do the same thing have the same key. */
+const sameWork = (raw: PlanChange[], existing: Set<string>): Promise<string> =>
+  planKey(raw.map(c => (c.action.endsWith('.write') ? { ...c, action: `${c.table}.${existing.has(`${c.table}|${c.id}`) ? 'update' : 'insert'}` } : c)));
+
+/**
+ * Runs `call` (the route, as the person, with the env it is given) inside a transaction that is rolled back, and
+ * answers what it changes, each record next to its stored copy (read after the rollback, on a connection of its own).
+ *
+ * With `commitKey` (the approval): that dry run first, refused as stale (`committed: false`) unless its plan has the
+ * key the person saw and deletes nothing; then the one real run, kept only when it wrote exactly what the dry run
+ * just wrote (the same rows, the same values), else rolled back as stale. A route that fails, or that reaches
+ * outside, answers ok: false with why, and nothing is kept.
+ */
+export async function dryRun(env: Env, call: (env: Env) => Promise<Response>, commitKey?: string): Promise<DryRunResult> {
+  const first = await runOnce(env, call, async () => false);
+  if (!first.ok) return first;
+  const shown = await withStoredBefore(env, first.raw);
+  if (!commitKey) return { ok: true, status: first.status, answer: first.answer, changes: shown };
+  if (planDeletes(shown) || (await planKey(shown)) !== commitKey) return { ok: true, status: first.status, answer: first.answer, changes: shown, committed: false };
+  const existing = new Set(shown.filter(c => c.action.endsWith('.update')).map(c => `${c.table}|${c.id}`));
+  // Rows the run rewrote with no change are not on the card but are part of what it writes: count them as existing.
+  for (const c of first.raw) if (c.action.endsWith('.write') && !shown.some(x => x.table === c.table && x.id === c.id && x.action.endsWith('.insert'))) existing.add(`${c.table}|${c.id}`);
+  const want = await sameWork(first.raw, existing);
+  const real = await runOnce(env, call, async raw => !raw.some(c => c.action.endsWith('.delete')) && (await sameWork(raw, existing)) === want);
+  if (!real.ok) return real;
+  return { ok: true, status: real.status, answer: real.answer, changes: shown, committed: real.kept === true };
+}
+
+/** For the rows a run wrote: each row's stored copy (null: new), so the card shows before and after. Read after the
+ *  run's transaction has ended, never while it is open (a database that serves one session at a time would wait). */
 export async function withStoredBefore(env: Env, changes: PlanChange[]): Promise<PlanChange[]> {
   // One read per table (a handful), every record of it at once.
   const ids = new Map<string, string[]>();
