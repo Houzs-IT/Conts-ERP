@@ -430,7 +430,7 @@ export async function clearOldQuestions(db: Db, days: number, now = Date.now(), 
       )
       .bind(new Date(now - days * 86_400_000).toISOString(), limit)
       .all();
-    return r.results?.length ?? 0;
+    return r.results.length;
   } catch (e) {
     console.warn("[mcp] question clear failed:", e instanceof Error ? e.message : String(e));
     return 0;
