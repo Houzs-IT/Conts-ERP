@@ -153,6 +153,7 @@ export function PaymentRequests() {
   const edit = can("scm.payment_voucher.write");
   const [note, setNote] = useState<string | null>(null);
   const [ticked, setTicked] = useState<Set<string>>(new Set());
+  const [opening, setOpening] = useState(false);
 
   /* Every request and claim the "Show" choice lists, before the tabs split them. */
   const listed = useMemo<Row[] | null>(() => {
@@ -179,7 +180,21 @@ export function PaymentRequests() {
     try { return await act.mutateAsync({ path, body, method }); } catch (e) { setNote(e instanceof Error ? e.message : "Not saved."); return null; }
   };
   /* Paid exactly as the forms say: the accounts (and a payee's supplier) are chosen there (chew, 16 Nov 2026). */
-  const openVoucher = (rs: Row[]) => { setTicked(new Set()); navigate("/scm/payment-vouchers/new", { state: { claimsPrefill: voucherPrefill(rs) } }); };
+  const openVoucher = async (rs: Row[]) => {
+    let rows = rs;
+    /* A claim goes to its PO's project until a voucher pays it (chew, 16 Dec 2026): read again, as this list may be from
+       before the PO was given one. */
+    if (rs.some((r) => r.kind === "claim" && r.c.poNumber)) {
+      setNote(null);
+      setOpening(true);
+      const now = await claimsQ.refetch();
+      setOpening(false);
+      if (now.isError) { setNote("The claims could not be read again. Please try again."); return; }
+      rows = rs.map((r) => (r.kind === "claim" ? { ...r, c: now.data?.receipts.find((c) => c.id === r.c.id) ?? r.c } : r));
+    }
+    setTicked(new Set());
+    navigate("/scm/payment-vouchers/new", { state: { claimsPrefill: voucherPrefill(rows) } });
+  };
   /* Make voucher on a request paid through its bill (finance, 10 Dec 2026: so a balance is paid from here, like any
      request): an AP Payment to its supplier, the bill ticked for what the request asks (at most what the bill owes). */
   const payBill = (x: PaymentRequest) => {
@@ -297,7 +312,7 @@ export function PaymentRequests() {
           if (!voucher && !rejectable) return null;
           return (
             <span style={actionGrid}>
-              {voucher ? <Button className={slotBtn} disabled={act.isPending} onClick={() => openVoucher([r])}>Make voucher</Button> : <span />}
+              {voucher ? <Button className={slotBtn} disabled={act.isPending || opening} onClick={() => void openVoucher([r])}>Make voucher</Button> : <span />}
               <span />
               {rejectable ? <Button className={slotBtn} variant="secondary" disabled={act.isPending} onClick={() => void rejectClaim(c)}>Reject</Button> : <span />}
             </span>
@@ -337,7 +352,7 @@ export function PaymentRequests() {
           : closable ? <Button className={slotBtn} variant="secondary" disabled={act.isPending} onClick={() => void close(x)}>Close</Button> : <span />;
         return (
           <span style={actionGrid}>
-            {voucher ? <Button className={slotBtn} disabled={act.isPending} onClick={() => openVoucher([r])}>Make voucher</Button> : <span />}
+            {voucher ? <Button className={slotBtn} disabled={act.isPending || opening} onClick={() => void openVoucher([r])}>Make voucher</Button> : <span />}
             {bill ? <Button className={slotBtn} variant="secondary" disabled={act.isPending} onClick={() => openBills([x])}>Make AP invoice</Button> : <span />}
             {third}
           </span>
@@ -345,7 +360,7 @@ export function PaymentRequests() {
       },
     },
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the actions read the latest options and permissions through closures
-  ], [full, edit, act.isPending, deptLabel, tab]);
+  ], [full, edit, act.isPending, opening, deptLabel, tab]);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -387,7 +402,7 @@ export function PaymentRequests() {
       {tickedRows.length > 0 && (
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <span style={{ fontWeight: 600 }}>{tickedRows.length} ticked · <Money sen={tickedRows.reduce((n, r) => n + amount(r), 0)} /></span>
-          {full && <Button className="h-8" disabled={act.isPending} onClick={() => openVoucher(tickedRows)}>Make one voucher</Button>}
+          {full && <Button className="h-8" disabled={act.isPending || opening} onClick={() => void openVoucher(tickedRows)}>Make one voucher</Button>}
           {edit && tab === "requests" && (
             <Button className="h-8" variant="secondary" disabled={act.isPending || tickedRequests.length !== tickedRows.length || tickedRequests.some((r) => r.fromBills)}
               title={tickedRequests.length !== tickedRows.length ? "A claim is paid back by voucher, not an AP invoice: untick the claims."

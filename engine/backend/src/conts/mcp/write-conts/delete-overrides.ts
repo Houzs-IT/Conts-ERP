@@ -72,6 +72,11 @@ export const DELETE_PLACE_ALLOW: Readonly<Record<string, DeleteAllow>> = {
     why: "internal recompute",
     reason: "A cached copy of the person's banner in the session cache (KV), dropped so it is read again: no record is touched.",
   },
+  "conts/claims-follow-po.ts#moveClaim": {
+    tables: ["staff_receipt_lines"],
+    why: "internal recompute",
+    reason: "The lines of a claim nobody pays yet, drawn again over the projects its purchase order is for now, in the same transaction: the claim and what it comes to are kept.",
+  },
 
 };
 

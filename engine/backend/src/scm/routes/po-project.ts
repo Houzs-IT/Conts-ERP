@@ -8,13 +8,15 @@
  *   PUT /mfg-purchase-orders/:id/items/:itemId/project     the same for one line; null has it follow the PO again
  *
  * A project can be changed at any time, received or not: the line editor closes once a goods receipt exists, and the
- * project of a purchase is often put right after that.
+ * project of a purchase is often put right after that. The claims on the PO that nobody pays yet go with it
+ * (conts/claims-follow-po.ts).
  *
  * Mounted on the /mfg-purchase-orders prefix, ahead of the main router's `/:id`, so it rides the Purchase Orders area
  * guard: the same list under /accounting needs the Ledger, which a purchaser does not hold. Its own file because the PO
  * router is at its size ceiling. */
 import { Hono, type Context } from 'hono';
 import type { Env, Variables } from '../env';
+import { noteWithClaims, savePoWithClaims, type PoSave } from '../../conts/claims-follow-po';
 import { listProjectsHandler } from '../../conts/project-limit-routes';
 import { supabaseAuth } from '../middleware/auth';
 import { NOT_THIS_COMPANY, requireActiveCompanyId, scopeToCompanyId } from '../lib/companyScope';
@@ -54,14 +56,14 @@ async function findChange(c: Ctx): Promise<(Found & { ok: true; wanted: PoProjec
 }
 
 /** Saves a change and writes it in the PO's history; refused while the history cannot be written. */
-async function saveChange(c: Ctx, { companyId, po }: { companyId: number; po: PoRow }, from: number | null, to: PoProject | null, note: string | undefined, save: () => Promise<{ error: string | null }>): Promise<Response> {
+async function saveChange(c: Ctx, { companyId, po }: { companyId: number; po: PoRow }, from: number | null, to: PoProject | null, note: string | undefined, save: PoSave): Promise<Response> {
   const sb = c.get('supabase');
   const fieldChanges = await projectChange(sb, from, to);
   const audit = { entityType: 'PURCHASE_ORDER', entityId: po.id, action: 'UPDATE', companyId } as const;
   if (!(await assertAuditWritable(sb, audit)).ok) return c.json(auditUnavailableBody(), 409);
-  const saved = await save();
-  if (saved.error) return c.json({ error: 'save_failed', reason: saved.error }, 500);
-  await recordEntityAudit(sb, { ...audit, entityDocNo: po.po_number, actor: c.get('houzsUser'), statusSnapshot: po.status, fieldChanges, ...(note ? { note } : {}) });
+  const saved = await savePoWithClaims(c, companyId, po.id, save);
+  if (saved.error) return c.json({ error: 'save_failed', reason: saved.error.message }, 500);
+  await recordEntityAudit(sb, { ...audit, entityDocNo: po.po_number, actor: c.get('houzsUser'), statusSnapshot: po.status, fieldChanges, note: noteWithClaims(note, saved.claims) });
   return c.json({ project: to });
 }
 
@@ -98,7 +100,7 @@ poProject.put('/:id/project', async (c) => {
   const lines = await projectOfPoLines(sb, companyId, po.id);
   if (!lines.ok) return c.json({ error: 'load_failed', reason: lines.reason }, 500);
   if (lines.from && to !== lines.projectId) return c.json({ error: 'project_from_lines', message: `This PO was raised from a ${lines.from}, so it keeps that order's project.` }, 409);
-  return saveChange(c, asked, from, wanted, undefined, () => movePoToProject(sb, companyId, po.id, from, to));
+  return saveChange(c, asked, from, wanted, undefined, (db) => movePoToProject(db, companyId, po.id, from, to));
 });
 
 poProject.put('/:id/items/:itemId/project', async (c) => {
@@ -121,8 +123,6 @@ poProject.put('/:id/items/:itemId/project', async (c) => {
   const from = own.project_id == null ? null : Number(own.project_id);
   const to = wanted?.id ?? null;
   if (to === from) return c.json({ project: wanted });
-  return saveChange(c, asked, from, wanted, `Line edited: ${own.item_code}`, async () => {
-    const { error } = await scopeToCompanyId(sb.from('purchase_order_items').update({ project_id: to }).eq('id', itemId).eq('purchase_order_id', po.id), companyId);
-    return { error: error?.message ?? null };
-  });
+  return saveChange(c, asked, from, wanted, `Line edited: ${own.item_code}`,
+    (db) => scopeToCompanyId(db.from('purchase_order_items').update({ project_id: to }).eq('id', itemId).eq('purchase_order_id', po.id), companyId));
 });

@@ -79,8 +79,8 @@ export const useSavePoProject = (poId: string) => {
     mutationFn: ({ projectId, itemId }: { projectId: number | null; itemId?: string }) =>
       authedFetch<{ project: PoProject | null }>(`/mfg-purchase-orders/${poId}${itemId ? `/items/${itemId}` : ""}/project`, { method: "PUT", body: JSON.stringify({ projectId }) }),
     onSuccess: () => {
-      /* The lists' Project column, and the projects' own pages, which list the PO and its goods receipts. */
-      for (const key of ["mfg-purchase-orders", "mfg-purchase-order-detail", "grns", "production-orders", "reno"]) void qc.invalidateQueries({ queryKey: [key] });
+      /* The lists' Project column, the projects' own pages, which list the PO and its goods receipts, and the claims on it. */
+      for (const key of ["mfg-purchase-orders", "mfg-purchase-order-detail", "grns", "production-orders", "reno", "petty-finance", "petty-float"]) void qc.invalidateQueries({ queryKey: [key] });
       /* Waited for: what each line is for after this is the server's answer, and nothing shows saved before it is in. */
       return qc.invalidateQueries({ queryKey: keyOf(poId) });
     },

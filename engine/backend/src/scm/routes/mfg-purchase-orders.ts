@@ -100,6 +100,7 @@ import { proxyFallbackPayload, type PhotoUrlPayload } from '../lib/photoProxyFal
 import { refuseWithoutWriting } from '../lib/no-write-refusal';
 import { loadMaterialsForLines, materialIdOf, materialLineFields, materialLineRefusal, singleMaterialProject } from '../lib/renovation-po-material-lines';
 import { projectChange, projectOfSoLines, readNamedLineProjects, readNamedProject } from '../lib/po-project';
+import { noteWithClaims, savePoWithClaims } from '../../conts/claims-follow-po';
 import { unknownProductCodeRefusal } from '../lib/validate-item-codes';
 import { supabaseAuth } from '../middleware/auth';
 import { recordEntityAudit, diffFields, compactChanges, fieldChange, statusChange } from '../lib/entity-audit';
@@ -3385,7 +3386,10 @@ mfgPurchaseOrders.patch('/:id/items/:itemId', async (c) => {
     if (over) return c.json({ error: 'qty_exceeds_remaining', ...over }, 409);
   }
 
-  const { error } = await scopeToCompanyId(sb.from('purchase_order_items').update(coerceEmptyDates(updates)).eq('id', itemId), co.companyId);
+  const save = (db: typeof sb) => scopeToCompanyId(db.from('purchase_order_items').update(coerceEmptyDates(updates)).eq('id', itemId), co.companyId);
+  /* Claims nobody pays yet go with a line that moves to another project, named on it or its new sales order's. */
+  const movesProject = projectMoved.length > 0 || nextSoItemId !== prevSoItemId;
+  const { error, claims } = movesProject ? await savePoWithClaims(c, co.companyId, poId, save) : { error: (await save(sb)).error, claims: [] };
   // HC-0004: the DB floor (migration 0275) refused a cut below what a GRN, posted after the lock read above, received.
   if (isPoLineOverReceived(error)) return c.json({ error: 'received_floor', message: 'A goods received note has just received this line. Its qty can no longer be cut below what was received. Refresh and check the order.', reason: error!.message }, 409);
   if (error) return c.json({ error: 'update_failed', reason: error.message }, 500);
@@ -3399,7 +3403,7 @@ mfgPurchaseOrders.patch('/:id/items/:itemId', async (c) => {
       if (updates[snake] !== undefined) auditPatch[camel] = updates[snake];
     }
     const lineChanges = [...diffFields(prev, auditPatch, PO_LINE_AUDIT_FIELDS), ...projectMoved];
-    if (lineChanges.length > 0) {
+    if (lineChanges.length > 0 || claims.length > 0) {
       const meta = await loadPoAuditMeta(sb, poId);
       await recordEntityAudit(sb, {
         entityType: 'PURCHASE_ORDER',
@@ -3409,7 +3413,7 @@ mfgPurchaseOrders.patch('/:id/items/:itemId', async (c) => {
         actor: c.get('houzsUser'),
         companyId: meta.companyId ?? activeCompanyId(c),
         statusSnapshot: meta.status,
-        note: `Line edited: ${String(prev.item_code ?? itemId)}`,
+        note: noteWithClaims(`Line edited: ${String(prev.item_code ?? itemId)}`, claims),
         fieldChanges: lineChanges,
       });
     }

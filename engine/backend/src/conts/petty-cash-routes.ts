@@ -433,7 +433,7 @@ export const financeReceiptFileHandler = async (c: Ctx): Promise<Response> => {
   return fileResponse(obj, f.file_name, f.mime);
 };
 
-type LineIn = { department?: unknown; unitId?: unknown; maintenanceIssueId?: unknown; projectId?: unknown; accountCode?: unknown; amountSen?: unknown; description?: unknown; subDepartmentId?: unknown };
+type LineIn = { id?: unknown; department?: unknown; unitId?: unknown; maintenanceIssueId?: unknown; projectId?: unknown; accountCode?: unknown; amountSen?: unknown; description?: unknown; subDepartmentId?: unknown };
 type NewLine = Omit<ReceiptLineRow, 'id' | 'receipt_id'>;
 const DEPTS = new Set(['rental', 'supply', 'shared']);
 /** Lines finance corrected while checking; null when any is malformed. */
@@ -469,6 +469,8 @@ async function checkOne(c: Ctx, companyId: number, it: Record<string, unknown>):
   if (it.lines !== undefined) {
     const parsed = parseLines(it.lines);
     if (!parsed) return { id, ok: false, error: 'lines_invalid', message: `${r.receipt_no}: check the lines.` };
+    /* Read before the receipt went with its PO to another project (claims-follow-po.ts): the old one is not put back. */
+    if ((it.lines as LineIn[]).some((l) => l.id && !current.some((now) => now.id === l.id))) return { id, ok: false, error: 'lines_changed', message: `${r.receipt_no} has changed since this page read it. Check it again.` };
     /* Each named sub-department sets its line's department; one the receipt already had is kept even if retired. */
     const subs = await resolveLinesSub(sb, companyId, parsed.map((l) => ({ subDepartmentId: l.sub_department_id })), current.map((l) => l.sub_department_id ?? null));
     if (!subs.ok) return { id, ok: false, error: subs.error, message: `${r.receipt_no}: ${subs.message}` };
