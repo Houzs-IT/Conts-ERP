@@ -160,7 +160,7 @@ app.patch("/:id/customer-info", requirePermission("projects.write"), async (c) =
   const before = await readProjectShared(db(c), id, coSql(c, "p.company_id"));
   if (!before) return c.json({ error: "not_found" }, 404);
   /* The same fields and the same required rules as the renovation sales order (owner, 14 Oct 2026). */
-  const { value, problems } = await readProjectCustomerInfo(db(c), await body(c));
+  const { value, problems } = await readProjectCustomerInfo(db(c), await body(c), false);
   if (problems.length) return c.json({ error: "validation_failed", problems }, 422);
   await writeProjectShared(db(c), id, value);
   const pushed = await pushProjectToOpenSos(db(c), id);

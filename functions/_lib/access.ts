@@ -143,6 +143,8 @@ export const AREAS: Area[] = [
   // The engine's projects.design.override: skip 3D or 2D, a 4th amendment, change a stage's days. Edit or Full opens it.
   // Given one by one, so Full on Projects never reaches it.
   { key: 'designOverride', label: 'Design overrides', group: 'Projects', api: [], ownGrant: true, tickAt: 'edit' },
+  // Opens no page: the engine reads every person's level from the public.conts_project_pic view to fill the PIC list.
+  { key: 'projectPic', label: 'Project PIC', group: 'Projects', api: [], ownGrant: true, tickAt: 'edit' },
   // Each salesperson's own commission (owner, 25 Nov 2026: "sales 才有这个"). Migration 0376 opens it for the Sales
   // department only; the engine answers each person with their own share whatever the menu shows.
   // vocab-ok: a salesperson's commission on renovation sales, not the channel's service fee

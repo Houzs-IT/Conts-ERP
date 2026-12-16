@@ -98,6 +98,7 @@ import {
   seedFollowerVariants,
   seedableMasterVariants,
 } from "../../vendor/scm/lib/so-variant-cascade";
+import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL, ADDRESS_LINE_1_PLACEHOLDER, ADDRESS_LINE_2_PLACEHOLDER } from "../../lib/addressLineCopy";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -1381,21 +1382,21 @@ export function DeliveryOrderNewV2() {
         <SectionCard title="Delivery address">
           <div className="flex flex-col gap-4">
             <div>
-              <Label text="Address line 1" />
+              <Label text={ADDRESS_LINE_1_LABEL} />
               <TextInput
                 value={addr1}
                 onChange={setAddr1}
                 disabled={lk("address1")}
-                placeholder="Unit, street, area"
+                placeholder={ADDRESS_LINE_1_PLACEHOLDER}
               />
             </div>
             <div>
-              <Label text="Address line 2" />
+              <Label text={ADDRESS_LINE_2_LABEL} />
               <TextInput
                 value={addr2}
                 onChange={setAddr2}
                 disabled={lk("address2")}
-                placeholder="Apt, floor, building (optional)"
+                placeholder={ADDRESS_LINE_2_PLACEHOLDER}
               />
             </div>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">

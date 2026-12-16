@@ -117,7 +117,7 @@ export function PeopleCard({ d, canWrite, onDone, onError }: { d: ProjectDetailV
   return (
     <Card title="Project team" icon={<Users size={14} />}>
       <div className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-ink-secondary"><UserCircle2 size={11} />Project PIC</div>
-      <PersonSelect label="Project PIC" value={d.people.pic.id} disabled={!canWrite} placeholder="Unassigned" className={smallInput}
+      <PersonSelect label="Project PIC" picOnly value={d.people.pic.id} disabled={!canWrite} placeholder="Unassigned" className={smallInput}
         onChange={(v) => save({ picPersonId: v }, "Project PIC saved.")} />
       <div className="mt-3 border-t border-border pt-2">
         <AttendingPicker attending={d.people.attending} canWrite={canWrite}

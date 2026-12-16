@@ -5,10 +5,11 @@
    Only an Active one is offered in the sales order / variation order search. Cost and margin are never shown here. */
 
 import { auditEntity, refuse, type RenoDb } from './renovation-db';
-import { deleteStructure, insertSections, readSections, readSectionsMany, type DocSectionOut } from './renovation-doc-lines';
+import { cloneSections, deleteStructure, insertSections, readSections, readSectionsMany, type DocSectionOut } from './renovation-doc-lines';
 import type { NormSection } from './renovation-validate';
 import type { RenoActor } from './renovation-quotation';
 import { lineAmounts } from '../shared/renovation-money';
+import { variantCategoryOf } from './renovation-flow-rules';
 
 export const PACKAGE_KINDS = ['PACKAGE', 'KIT'] as const;
 export const PACKAGE_STATUSES = ['DRAFT', 'ACTIVE', 'INACTIVE'] as const;
@@ -87,15 +88,15 @@ export function stripPrices(sections: NormSection[]): NormSection[] {
   }));
 }
 
-export interface SkuRef { name: string; sellSen: number; costSen: number; supplierId: string | null; uom: string | null; active: boolean }
+export interface SkuRef { name: string; sellSen: number; costSen: number; supplierId: string | null; uom: string | null; active: boolean; variantCategory: string }
 
 /** Today's SKU Master facts for the codes, keyed by code: the selling price as the product search gives it. */
 export async function skuRefs(db: RenoDb, companyId: number, codes: readonly string[]): Promise<Map<string, SkuRef>> {
   const out = new Map<string, SkuRef>();
   const list = [...new Set(codes.filter(Boolean))];
   if (list.length === 0) return out;
-  const rows = await db.q<{ code: string; name: string; sell_sen: number | null; cost_sen: number | null; supplier_id: string | null; uom: string | null; active: boolean }>(
-    `select distinct on (p.code) p.code, p.name,
+  const rows = await db.q<{ code: string; name: string; sell_sen: number | null; cost_sen: number | null; supplier_id: string | null; uom: string | null; active: boolean; category: string | null; sub_category: string | null }>(
+    `select distinct on (p.code) p.code, p.name, p.category::text as category, p.sub_category::text as sub_category,
             case when p.category::text in ('BEDFRAME', 'SOFA', 'MATTRESS') then coalesce(p.sell_price_sen, 0)
                  else coalesce(p.sell_price_sen, p.base_price_sen, p.price1_sen, 0) end as sell_sen,
             coalesce(b.unit_price_sen, p.cost_price_sen, 0) as cost_sen, b.supplier_id, to_jsonb(p) ->> 'uom' as uom,
@@ -109,7 +110,7 @@ export async function skuRefs(db: RenoDb, companyId: number, codes: readonly str
     [companyId, list.join('\u001f')],
   );
   for (const r of rows) {
-    out.set(r.code, { name: r.name, sellSen: Number(r.sell_sen ?? 0), costSen: Number(r.cost_sen ?? 0), supplierId: r.supplier_id, uom: r.uom, active: r.active });
+    out.set(r.code, { name: r.name, sellSen: Number(r.sell_sen ?? 0), costSen: Number(r.cost_sen ?? 0), supplierId: r.supplier_id, uom: r.uom, active: r.active, variantCategory: (variantCategoryOf(r.category, r.sub_category) ?? '').toLowerCase() });
   }
   return out;
 }
@@ -197,7 +198,7 @@ function withRefs(sections: DocSectionOut[], refs: Map<string, SkuRef>) {
     ...s,
     lines: s.lines.map((l) => {
       const ref = l.itemCode ? refs.get(l.itemCode) : undefined;
-      return { ...l, unitCostSen: 0, skuName: ref?.name ?? null, skuPriceSen: ref ? ref.sellSen : null, skuActive: ref ? ref.active : l.itemCode ? false : null };
+      return { ...l, unitCostSen: 0, skuName: ref?.name ?? null, skuPriceSen: ref ? ref.sellSen : null, skuActive: ref ? ref.active : l.itemCode ? false : null, skuCategory: ref?.variantCategory ?? null };
     }),
   }));
 }
@@ -333,6 +334,22 @@ export async function savePackage(db: RenoDb, actor: RenoActor, id: string, body
   await auditEntity(db, { companyId: actor.companyId, entityType: 'reno_quotation_template', entityId: id, docNo: body.code ?? cur.code, action: 'UPDATE', actorName: actor.name, note });
 }
 
+/** A new Draft package filled from an existing one (any status): same areas, lines, quantities, SLA days, option picks and remarks, a new code, and the name with "(copy)". */
+export async function duplicatePackage(db: RenoDb, actor: RenoActor, id: string): Promise<{ id: string; code: string }> {
+  const source = await readHead(db, id, actor.companyId);
+  let name = `${source.name} (copy)`.slice(0, 200);
+  for (let n = 2; await nameTaken(db, actor.companyId, name, null); n += 1) name = `${source.name} (copy ${n})`.slice(0, 200);
+  const sections = cloneSections(await readSections(db, { kind: 'template', id }));
+  const created = await createPackage(db, actor, {
+    kind: source.kind, name, building: source.building, unitType: source.unit_type, salesNote: source.sales_note, status: 'DRAFT', sections,
+  });
+  await auditEntity(db, {
+    companyId: actor.companyId, entityType: 'reno_quotation_template', entityId: created.id, docNo: created.code, action: 'UPDATE', actorName: actor.name,
+    note: `Copied from ${source.code}`,
+  });
+  return created;
+}
+
 /** Active packages and kits matching the words (code, name, building, or a product code in them), for the SO / VO search. */
 export async function searchPackages(db: RenoDb, companyId: number, q: string, limit = 12) {
   const rows = await db.q<HeadRow>(
@@ -383,6 +400,7 @@ export async function expandPackage(db: RenoDb, id: string, companyId: number) {
           unitPriceSen: p ? (ref?.sellSen ?? 0) : 0, listPriceSen: null, discountBp: 0, amountOverrideSen: null, isFoc: false, supplyByOwner: l.supplyByOwner,
           highlight: l.highlight, supplierId: p ? (ref?.supplierId ?? null) : null, unitCostSen: p ? (ref?.costSen ?? 0) : 0, stageCode: l.stageCode,
           processingAfterDays: l.processingAfterDays, deliveryAfterDays: l.deliveryAfterDays, pageBreakBefore: false, fromPackageId: id,
+          remark: l.remark ?? '', variants: l.variants ?? {}, skuCategory: ref?.variantCategory ?? null,
           skuActive: ref ? ref.active : !l.itemCode ? null : false,
         };
       }),

@@ -2443,7 +2443,8 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
      non-MY / unparseable number keeps its raw form (normalizePhone → null)
      rather than being rejected — only an empty phone is blocked. */
   const rawPhone = typeof body.phone === 'string' ? body.phone.trim() : '';
-  if (!rawPhone) {
+  const isRenovationCreate = !!body.renovation && typeof body.renovation === 'object';
+  if (!rawPhone && !isRenovationCreate) {
     return c.json({ error: 'phone_required', reason: 'A phone number is required on every sales order.' }, 400);
   }
   const normPhone = normalizePhone(rawPhone) ?? rawPhone;
@@ -2860,7 +2861,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
      placeholders would spawn a phantom customer (and collide every blank shell
      onto one bogus record), so shells skip the upsert; customer_id stays null
      until the rep fills the real name/phone and re-saves. */
-  if (body._scanShell !== true) {
+  if (body._scanShell !== true && normPhone) {
     const { data: resolvedCustomerId, error: customerErr } = await sb.rpc('upsert_customer_by_name_phone', {
       p_name:  customerName,
       p_phone: normPhone,
@@ -4921,6 +4922,8 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
    into the core verbatim, so the request path behaves exactly as before the
    factoring. The dynamic-status cast is safe: every core outcome status is a
    contentful JSON status the old inline c.json calls already used. */
+const ADDRESS_FIELD_NAMES: ReadonlySet<string> = new Set(['Address line 1', 'Address line 2', 'State', 'City', 'Postcode']);
+
 mfgSalesOrders.post('/', async (c) => {
   /* Renovation mode (Conts, 14 Oct 2026; mig 0112): the New SO form sends a
      `renovation` block (project, building, property type, layout, sq ft) in place
@@ -4939,7 +4942,12 @@ mfgSalesOrders.post('/', async (c) => {
         customerName: String(peek!.debtorName ?? peek!.customerName ?? ''),
         phone: String(peek!.phone ?? ''),
         address1: String(peek!.address1 ?? ''),
-      });
+        address2: String(peek!.address2 ?? ''),
+        state: String(peek!.customerState ?? ''),
+        city: String(peek!.city ?? ''),
+        postcode: String(peek!.postcode ?? ''),
+        isNew: true,
+      }).filter((problem) => !(peek!.fillAddressLater === true && ADDRESS_FIELD_NAMES.has(problem.field)));
       if (problems.length) { markIdempotencyNoWrite(c); return c.json({ error: 'validation_failed', problems }, 422); }
     }
   }
@@ -5041,13 +5049,14 @@ mfgSalesOrders.post('/validate', async (c) => {
   const renoExtra = renoBlock && !asDraft
     ? renovationSoProblems(renoBlock, {
       customerName: str(body.debtorName) || str(body.customerName), phone: str(body.phone), address1: str(body.address1),
-    }).filter((p) => p.field !== 'Customer name' && p.field !== 'Phone number')
+      address2: str(body.address2), state: str(body.customerState), city: str(body.city), postcode: str(body.postcode), isNew: !isEdit,
+    }).filter((p) => p.field !== 'Customer name' && !(fillAddressLater && ADDRESS_FIELD_NAMES.has(p.field)))
     : [];
   /* An edit sends the stored phone as origPhone. The PATCH only refuses blanking a stored phone, so an order
      saved without one (the imported renovation SOs have none) is not blocked here for a value it never had. */
   const phoneSavedBlank = isEdit && typeof body.origPhone === 'string' && body.origPhone.trim() === '';
   const problems = collectSoSubmitProblems({
-    phoneOptional: phoneSavedBlank,
+    phoneOptional: phoneSavedBlank || !!renoBlock,
     renovation: !!renoBlock,
     extra: renoExtra,
     customerName: str(body.debtorName) || str(body.customerName),

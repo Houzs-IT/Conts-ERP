@@ -49,16 +49,19 @@ export const NO_PEOPLE_TEXT = "No people yet. Add them as user accounts in Prope
 const NO_CREW_TEXT = "No people yet. Add user accounts in Property OS, or crew without a login in Project Maintenance.";
 const notOffered = (p: Person) => (p.offered === false || !p.active ? " (no longer listed)" : "");
 
-export function PersonSelect({ value, onChange, role, label, disabled, placeholder = "Not set", className = inputClass }: {
+export function PersonSelect({ value, onChange, role, label, disabled, placeholder = "Not set", className = inputClass, picOnly = false }: {
   value: number | null; onChange: (id: number | null) => void; role?: PersonRole; label: string; disabled?: boolean; placeholder?: string; className?: string;
+  picOnly?: boolean;
 }) {
   const q = usePeople();
-  const opts = peopleOptions(q.data?.data ?? [], role, value ? [value] : []);
+  const isPicLimited = picOnly && q.data?.picListed === true;
+  const opts = peopleOptions(q.data?.data ?? [], role, value ? [value] : []).filter((p) => !isPicLimited || p.pic === true || p.id === value);
+  const notPic = (p: Person) => (isPicLimited && p.pic !== true && !notOffered(p) ? " (no longer listed)" : "");
   return (
     <select className={className} aria-label={label} value={value ?? ""} disabled={disabled || q.loading}
       onChange={(e) => onChange(e.target.value ? Number(e.target.value) : null)}>
       <option value="">{q.loading ? "Loading..." : placeholder}</option>
-      {opts.map((p) => <option key={p.id} value={p.id}>{personLabel(p)}{notOffered(p)}</option>)}
+      {opts.map((p) => <option key={p.id} value={p.id}>{personLabel(p)}{notOffered(p)}{notPic(p)}</option>)}
     </select>
   );
 }

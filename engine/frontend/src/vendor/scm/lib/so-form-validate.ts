@@ -10,6 +10,8 @@
 // Desktop renders it via notify({title, body}); mobile flattens to a sentence.
 // ----------------------------------------------------------------------------
 
+import { ADDRESS_LINE_1_LABEL } from '../../../lib/addressLineCopy';
+
 export interface SoFormError {
   title: string;
   body?: string;
@@ -305,7 +307,7 @@ export function soProceedingAddressErrors(i: SoProceedingAddressInput): string[]
   if (!i.processingDate.trim()) return [];
   const missing: string[] = [];
   if (!i.customerName.trim()) missing.push("customer name");
-  if (i.fillAddressLater || !i.address1.trim()) missing.push("address line 1");
+  if (i.fillAddressLater || !i.address1.trim()) missing.push(ADDRESS_LINE_1_LABEL.toLowerCase());
   if (i.fillAddressLater || !i.postcode.trim()) missing.push("postcode");
   if (!i.deliveryDate.trim()) missing.push("delivery date");
   return missing;

@@ -218,7 +218,7 @@ app.post("/", requirePermission("projects.write"), async (c) => {
      (owner, 14 Oct 2026), checked before anything is written and saved with the project. */
   const raw = (body as { customerInfo?: unknown }).customerInfo;
   const info = raw && typeof raw === "object" && (await propertyColumnsReady(db(c)))
-    ? await readProjectCustomerInfo(db(c), raw as Record<string, unknown>) : null;
+    ? await readProjectCustomerInfo(db(c), raw as Record<string, unknown>, true) : null;
   if (info?.problems.length) return c.json({ error: "validation_failed", problems: info.problems }, 422);
   if (info) {
     const v = info.value;
