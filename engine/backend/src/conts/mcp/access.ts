@@ -117,18 +117,36 @@ const TOK = String.raw`(?!:)[^/?#\s"'<>` + "`" + String.raw`\\]+`;
  *   queries  any token=, sig=, signature=, X-Amz-Signature=, X-Amz-Credential=, otp=, magic=, invite=, code_verifier=
  */
 export const SIGNIN_TOKEN_LINK = new RegExp(
-  String.raw`/(?:invite|reset|survey|cpo|magic-link|magic|verify-email)/${TOK}` +
-    String.raw`|(?<!/api)/portal/(?:case|supplier)/${TOK}` +
-    String.raw`|/api/public/(?:do-scan|contractor-calendar|brand-calendar|beta-client)/(?!batch(?:[/?#]|$))${TOK}` +
+  String.raw`/(?:invite|reset|survey|cpo|magic-link|magic|verify-email)/+${TOK}` +
+    String.raw`|(?<!/api)/+portal/+(?:case|supplier)/+${TOK}` +
+    String.raw`|/api/+public/+(?:do-scan|contractor-calendar|brand-calendar|beta-client)/+(?!batch(?:[/?#]|$))${TOK}` +
     String.raw`|[?&#](?:[a-z0-9_.-]*token|sig|signature|x-amz-signature|x-amz-credential|otp|magic|invite|code_verifier)=`,
   "i",
 );
+
+/** A site address written without a scheme (review of #1721): an IPv4 address, localhost, a bracketed IPv6 address,
+ *  or a name of labels ("_" allowed) ending in any top-level domain or punycode (xn--), in any case ("Erp.houzs.Com"
+ *  from a phone) and maybe ending in a dot; then an optional port. Unknown domains count (fail closed): a one-letter
+ *  link after one still needs a token shaped like a real one, so "window.innerWidth/d/2" is not withheld. */
+const HOST_SRC = String.raw`(?:\d{1,3}(?:\.\d{1,3}){3}|[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt]|\[[0-9A-Fa-f:.]{2,45}\]|(?:[A-Za-z0-9_-]{1,63}\.)+(?:[Xx][Nn]--[A-Za-z0-9-]{1,59}|[A-Za-z]{2,63})\.?)(?::\d{1,5})?`;
 
 /** The one-letter public links (/d/<t> a delivery order's or run's driver scan code, 10 or 64 characters; /c/<t> a
  *  contractor's calendar; /b/<t> a brand's calendar) and the case tracker (/track/...). They sit at the site's root,
  *  so they are matched only at the start of a link (after the site address, or as a path of their own), never in the
  *  middle of one ("/api/x/d/1", "Lot 3/B/2" are not links). */
-export const ROOT_PUBLIC_LINK = new RegExp(String.raw`^(?:https?://[^/\s"'<>]+)?/(?:(?:d|c|b)/${TOK}|track/${TOK})`, "i");
+export const ROOT_PUBLIC_LINK = new RegExp(String.raw`^(?:https?://[^/\s"'<>]+|//${HOST_SRC})?/+(?:(?:d|c|b)/+${TOK}|track/+${TOK})`, "i");
+
+/** A site address with no scheme right before a root link ("erp.houzscentury.com/d/...", "//x.com/d/...",
+ *  "192.168.1.10:8080/d/..."): the link is the site's (review of #1721). */
+const HOST_RELATIVE = new RegExp(String.raw`^//${HOST_SRC}/`);
+const BARE_HOST = new RegExp(String.raw`(?:^|[^A-Za-z0-9.\-_$])${HOST_SRC}$`);
+
+/** A one-letter link without "http(s)://host" (a path of its own, or after a bare site address) needs a token shaped
+ *  like a real one: 10 or more letters, digits, "_" or "-" (/d/ is 10 Crockford characters, /c/ and /b/ 32). "Unit
+ *  /d/12A", "Jalan /B/2", "Lot /c/ABCDEFGH" are addresses and "/\d/.test(value)" a regular expression (review of
+ *  #1721). After "http(s)://host" any token counts. */
+const ROOT_PATH_TOKEN = /^\/+[dcb]\//i;
+const ROOT_TOKEN_SHAPE = /^\/+[dcb]\/+[A-Za-z0-9_-]{10}/i;
 
 /** The sign-in pages themselves (/accept-invite, /reset-password, /forgot-password, /magic-link, /verify-email): a
  *  link to one is withheld too. An engine route path (/api/...) of the same name is a route, not a link. */
@@ -137,9 +155,6 @@ export const SIGNIN_PAGE = /\/(?:accept-invite|accept-invitation|reset-password|
 /** One URL-shaped run in text: an http(s) address or a path (a slash, or a query, up to the next space, quote,
  *  bracket or backslash). It starts at "http" or a slash, never inside a JSON escape such as \n. */
 const LINK_RUN = /(?:https?:\/\/[^\s"'<>`\\/]*)?[/?&][^\s"'<>`\\]*/gi;
-
-/** One whitespace- or quote-delimited word, where an encoded link hides as a whole (wa.me/...?text=...%2Fportal...). */
-const WORD = /[^\s"'<>`]+/g;
 
 /**
  * Cheap prefilter (link scrub memory fix, 14 Dec 2026): a run can only be a sign-in-capable link if it names one of
@@ -154,8 +169,16 @@ function runWithheld(run: string, at: number, text: string): boolean {
   if (!mayBeLink(run)) return false;
   if (SIGNIN_TOKEN_LINK.test(run)) return true;
   if (SIGNIN_PAGE.test(run) && !run.startsWith("/api/")) return true;
-  // A root link starts a link: after "http(s)://host", or a path not glued to a word before it.
-  return ROOT_PUBLIC_LINK.test(run) && (run.startsWith("http") || at === 0 || !/[A-Za-z0-9._~-]/.test(text[at - 1]));
+  // A root link starts a link: after "http(s)://host", or a path not glued to a word before it. A JSON or calendar
+  // escape for a line break or tab ("\n", "\N", "\r", "\t" written out) before it is a line start too (review of #1721).
+  if (!ROOT_PUBLIC_LINK.test(run)) return false;
+  if (/^https?:/i.test(run) || HOST_RELATIVE.test(run)) return true;
+  if (ROOT_PATH_TOKEN.test(run) && !ROOT_TOKEN_SHAPE.test(run)) return false;
+  if (at > 0 && BARE_HOST.test(text.slice(Math.max(0, at - 260), at))) return true;
+  // "+" glues too: base64 data ("...+/d/...") is not a link; a query's "+" (a space) is read by hidesLink.
+  if (at === 0 || !/[A-Za-z0-9._~+-]/.test(text[at - 1])) return true;
+  // \n \r \t \f \v \b written out (JSON, calendar text) end a line or word too.
+  return at >= 2 && /[nrtfvb]/i.test(text[at - 1]) && text[at - 2] === "\\";
 }
 
 /** Whether this text, as it stands, holds a sign-in-capable link. */
@@ -168,15 +191,21 @@ function holdsLink(text: string): boolean {
 
 const hexVal = (c: number): number => (c >= 48 && c <= 57 ? c - 48 : c >= 65 && c <= 70 ? c - 55 : c >= 97 && c <= 102 ? c - 87 : -1);
 
-/** %XX decoded byte by byte in one pass (never throws on a malformed escape), and "+" read as a space as a query
- *  does. Returns the same string when there is nothing to decode. */
+/** %XX (and the old %uXXXX) decoded in one pass (never throws on a malformed escape), and "+" after a "?" read as a
+ *  space as a query does. Returns the same string when there is nothing to decode. */
 function percentDecoded(s: string): string {
   const parts: string[] = [];
   let last = 0;
+  // "+" is a space only in a query (after "?"): base64 data ("...+/d/...") is not a query (review of #1721).
+  const query = s.indexOf("?");
   for (let i = 0; i < s.length; i++) {
     const c = s.charCodeAt(i);
-    if (c === 43) {
+    if (c === 43 && query >= 0 && i > query) {
       parts.push(s.slice(last, i), " ");
+      last = i + 1;
+    } else if (c === 37 && (s[i + 1] === "u" || s[i + 1] === "U") && /^[0-9a-f]{4}$/i.test(s.slice(i + 2, i + 6))) {
+      parts.push(s.slice(last, i), String.fromCharCode(parseInt(s.slice(i + 2, i + 6), 16)));
+      i += 5;
       last = i + 1;
     } else if (c === 37 && i + 2 < s.length && hexVal(s.charCodeAt(i + 1)) >= 0 && hexVal(s.charCodeAt(i + 2)) >= 0) {
       parts.push(s.slice(last, i), String.fromCharCode(hexVal(s.charCodeAt(i + 1)) * 16 + hexVal(s.charCodeAt(i + 2))));
@@ -189,23 +218,117 @@ function percentDecoded(s: string): string {
   return parts.join("");
 }
 
+/** Named HTML entities a link can be spelled with (the rest of a link is letters and digits). */
+const NAMED_ENTITY: Record<string, string> = {
+  sol: "/", colon: ":", shy: "", quest: "?", equals: "=", num: "#", percnt: "%", period: ".", amp: "&", semi: ";", lowbar: "_",
+  hyphen: "-", dash: "-", plus: "+", commat: "@", tilde: "~", excl: "!", newline: "\n", tab: "\t", nbsp: " ", quot: '"', apos: "'", lt: "<", gt: ">",
+};
+
+const codePoint = (n: number): string => (n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : "");
+
+/** Backslash escapes (JSON and JavaScript \/ \uXXXX \u{X..} \xXX \n \r \t \\, calendar \N, CSS \2f and \00002f,
+ *  octal \57), HTML character references (&#47; &#x2F; &#00000047; &sol; &colon; ..., the trailing ";" optional for
+ *  numeric ones and &amp) and fullwidth ASCII (／ ：) decoded in one pass; anything else kept as it is. Returns the
+ *  same string when there is nothing to decode. */
+function escapesDecoded(s: string, octalFirst = false): string {
+  if (!/[\\&\uff01-\uff5e]/.test(s)) return s;
+  const parts: string[] = [];
+  let last = 0;
+  const put = (i: number, len: number, value: string): number => {
+    parts.push(s.slice(last, i), value);
+    last = i + len;
+    return last - 1;
+  };
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c === 92 && i + 1 < s.length) {
+      const e = s[i + 1];
+      const ahead = s.slice(i + 2, i + 12);
+      let m: RegExpExecArray | null;
+      if (e === "/" || e === "\\") i = put(i, 2, e);
+      else if (e === "n" || e === "N") i = put(i, 2, "\n");
+      else if (e === "r" || e === "R") i = put(i, 2, "\r");
+      else if (e === "t" || e === "T") i = put(i, 2, "\t");
+      else if (e === "v" || e === "V") i = put(i, 2, "\v");
+      else if ((e === "u" || e === "U") && (m = /^\{([0-9a-f]{1,6})\}/i.exec(ahead))) i = put(i, 2 + m[0].length, codePoint(parseInt(m[1], 16)));
+      else if ((e === "u" || e === "U") && /^[0-9a-f]{4}/i.test(ahead)) i = put(i, 6, codePoint(parseInt(ahead.slice(0, 4), 16)));
+      else if ((e === "x" || e === "X") && /^[0-9a-f]{2}/i.test(ahead)) i = put(i, 4, codePoint(parseInt(ahead.slice(0, 2), 16)));
+      else if ((m = (octalFirst ? /^[0-7]{2,3}/ : /^[0-7]{2,3}(?![0-9a-f])/i).exec(s.slice(i + 1, i + 6)))) i = put(i, 1 + m[0].length, codePoint(parseInt(m[0], 8)));
+      else if ((m = /^([0-9a-f]{1,6})[ \t]?/i.exec(s.slice(i + 1, i + 9)))) i = put(i, 1 + m[0].length, codePoint(parseInt(m[1], 16)));
+    } else if (c === 38) {
+      const ref = /^&(?:#(\d{1,10});?|#x([0-9a-f]{1,8});?|(amp)(?![a-z0-9]);?|([a-z]{1,10});)/i.exec(s.slice(i, i + 24));
+      if (!ref) continue;
+      const named: string | undefined = ref[4] ? NAMED_ENTITY[ref[4].toLowerCase()] : undefined;
+      const value = ref[1] ? codePoint(parseInt(ref[1], 10)) : ref[2] ? codePoint(parseInt(ref[2], 16)) : ref[3] ? "&" : named;
+      if (value !== undefined) i = put(i, ref[0].length, value);
+    } else if (c >= 0xff01 && c <= 0xff5e) {
+      i = put(i, 1, String.fromCharCode(c - 0xfee0));
+    }
+  }
+  if (last === 0) return s;
+  parts.push(s.slice(last));
+  return parts.join("");
+}
+
 /** The longest word that is decoded to look for a hidden link. A longer word that is escaped or encoded at all is
  *  withheld whole (fail closed): decoding it three times would cost more memory than a Worker has. */
 export const DECODE_WORD_MAX = 8 * 1024;
-const ENCODED = /%[0-9a-f]{2}|\\\/|\+(?:https?:|\/[dcb]\/)/i;
+/** A long word is withheld whole only for an escape that spells ASCII (a link is ASCII): \u00XX below 0x80, \xXX,
+ *  &# below 128, %XX below 0x80, \/, named references of link characters, a text data: URI. Escapes of other
+ *  characters (Python's ensure_ascii Chinese \u6211, RTF \'e9, &#25105;) are text, not hiding (review of #1721). */
+const ENCODED =
+  /%[0-7][0-9a-f]|%u00[0-7][0-9a-f]|\\\/|\\u00[0-7][0-9a-f]|\\u\{0*[0-7]?[0-9a-f]\}|\\x[0-7][0-9a-f]|\\[0-1]?[0-7]{2}|\\0{0,4}[2-7][0-9a-f](?![0-9a-f])|&#0*(?:[0-9]{1,2}|1[01][0-9]|12[0-7])(?![0-9])|&#x0*[0-7]?[0-9a-f](?![0-9a-f])|&(?:sol|colon|quest|equals|num|percnt|period|lowbar|commat|tilde);|\?[^?\s]*?\+(?:https?:|\/[dcb]\/)|data:(?:text|application|message)\/[^,\s]{0,60};base64,/i;
 
-/** Whether a word hides a sign-in-capable link behind JSON-escaped slashes (https:\/\/...) or up to three rounds of
- *  percent-encoding. Only for words up to DECODE_WORD_MAX; the caller decides longer ones. */
-function hidesLink(word: string): boolean {
-  let cur = word.includes("\\/") ? word.split("\\/").join("/") : word;
-  if (cur !== word && holdsLink(cur)) return true;
-  for (let i = 0; i < 3; i++) {
-    const next = percentDecoded(cur);
-    if (next === cur) return false;
-    cur = next.includes("\\/") ? next.split("\\/").join("/") : next;
-    if (holdsLink(cur)) return true;
+/** What is still encoded after the rounds: percent, a backslash escape or an HTML character reference. */
+const STILL_ENCODED = /%[0-9a-f]{2}|%u[0-9a-f]{4}|\\u[0-9a-f]{4}|\\u\{|\\x[0-9a-f]{2}|&#x?[0-9a-f]|&(?:sol|colon|quest|equals|percnt|period|amp);/i;
+
+/** A text data: URI's base64 payload, decoded (leniently) to be checked; null when there is none. */
+function dataUriText(t: string): string | null {
+  const m = /data:[^,\s]{0,80};base64,([A-Za-z0-9+/=_-]+)/i.exec(t);
+  if (!m) return null;
+  const clean = m[1].replace(/[^A-Za-z0-9+/]/g, "");
+  try {
+    return atob(clean.slice(0, clean.length - (clean.length % 4)));
+  } catch {
+    return null;
+  }
+}
+
+/** A view of decoded text holds a link: as it is, with backslashes read as slashes ("\reset\<t>"), or inside a
+ *  text data: URI. */
+function viewHoldsLink(t: string): boolean {
+  if (holdsLink(t)) return true;
+  if (t.includes("base64,")) {
+    const inner = dataUriText(t);
+    if (inner !== null && (holdsLink(inner) || holdsLink(percentDecoded(inner)))) return true;
   }
   return false;
+}
+
+/** Whether a word hides a sign-in-capable link behind backslash escapes (https:\/\/..., \u002F, \57, \2f, \n),
+ *  HTML character references (&#47; &sol;), fullwidth characters, backslashes for slashes, a text data: URI, or up
+ *  to three rounds of percent-encoding (each round also undoes the escapes), or is still encoded after them, which no
+ *  real text is. Only for words up to DECODE_WORD_MAX; the caller decides longer ones. */
+function hidesLink(word: string): boolean {
+  if (word.includes("\\") && holdsLink(word.split("\\").join("/"))) return true;
+  // "\57a" is octal "/" then "a", or CSS U+057A: both readings are judged (review of #1721).
+  return hidesIn(word, false) || (/\\[0-7]{2}/.test(word) && hidesIn(word, true));
+}
+
+function hidesIn(word: string, octalFirst: boolean): boolean {
+  let cur = word;
+  for (let i = 0; i < 3; i++) {
+    const unescaped = escapesDecoded(cur, octalFirst);
+    if (unescaped !== cur && viewHoldsLink(unescaped)) return true;
+    const next = percentDecoded(unescaped);
+    if (next === cur) return viewHoldsLink(cur) || STILL_ENCODED.test(cur);
+    if (next !== unescaped && viewHoldsLink(next)) return true;
+    cur = next;
+  }
+  const last = escapesDecoded(cur, octalFirst);
+  if (last !== cur && viewHoldsLink(last)) return true;
+  // Still encoded after three rounds: encoded four times or more. Withheld (fail closed).
+  return STILL_ENCODED.test(last);
 }
 
 /** What replaces a word withheld whole: keep a trailing backslash that escapes the quote after it, so JSON stays JSON. */
@@ -221,46 +344,182 @@ export const SIGNIN_LINK = { test: (s: string): boolean => withholdSigninLinks(s
 
 const SLICES_PER_CHUNK = 4096;
 
+/** A word that may be escaped or encoded: decoded before it is judged. */
+const ESCAPED = /[%\\+&\uff01-\uff5e]|base64,/;
+
+/** A word over DECODE_WORD_MAX: withheld whole when it holds an escape that spells ASCII (ENCODED), or when, read with
+ *  fullwidth characters as ASCII, it holds a link (one copy of the word; Japanese text runs long without spaces). */
+function longHides(word: string): boolean {
+  if (ENCODED.test(word)) return true;
+  if (!/[\uff01-\uff5e]/.test(word)) return false;
+  return holdsLink(escapesDecoded(word.replace(/[\\&]/g, " ")));
+}
+
 /**
- * Replaces every sign-in-capable link in a string with LINK_WITHHELD; the rest of the text is kept as it was. A plain
- * link is replaced alone; one hidden by escaping or encoding takes the whole word it is in with it; a word over
- * DECODE_WORD_MAX that is escaped or encoded at all is withheld whole. One scan with exec / lastIndex: only the changed
- * slices are collected and joined once, and the same string comes back when nothing changed (link scrub memory fix).
+ * Replaces every sign-in-capable link in a string with LINK_WITHHELD; the rest of the text is kept as it was, byte for
+ * byte. A plain link is replaced alone; one hidden by escaping, encoding or invisible characters takes the word it is
+ * in with it, and only that word; a word over DECODE_WORD_MAX that is escaped or encoded at all is withheld whole. One
+ * scan with exec / lastIndex: only the changed slices are collected and joined once, and the same string comes back
+ * when nothing changed (link scrub memory fix).
  */
 export function withholdSigninLinks(s: string): string {
-  if (!/[/?&%]/.test(s)) return s;
+  if (!/[/?&%\\！-～]/.test(s)) return s;
+  const hidden = INVISIBLE.test(s);
   // Changed slices, flattened every SLICES_PER_CHUNK so text dense with links never holds a million small slices.
   const chunks: string[] = [];
   let out: string[] = [];
   let kept = 0; // s[0..kept) is already in chunks / out
-  const keep = (upTo: number, replacement: string, next: number): void => {
-    out.push(s.slice(kept, upTo), replacement);
-    kept = next;
+  const words = new RegExp(WORD.source, "g");
+  for (let w = words.exec(s); w; w = words.exec(s)) {
+    const end = wordEnd(s, w.index + w[0].length);
+    words.lastIndex = end;
+    const word = end === w.index + w[0].length ? w[0] : s.slice(w.index, end);
+    const scrubbed = wordScrubbed(word, hidden);
+    if (scrubbed === word) continue;
+    out.push(s.slice(kept, w.index), scrubbed);
+    kept = end;
     if (out.length >= SLICES_PER_CHUNK) {
       chunks.push(out.join(""));
       out = [];
-    }
-  };
-  const words = new RegExp(WORD.source, "g");
-  for (let w = words.exec(s); w; w = words.exec(s)) {
-    const word = w[0];
-    const start = w.index;
-    // "+" is a space in a query: "?text=Hi+https://site/d/<t>" hides a root link behind it.
-    const escaped = word.includes("%") || word.includes("\\/") || word.includes("+");
-    if (escaped && (word.length > DECODE_WORD_MAX ? ENCODED.test(word) : hidesLink(word))) {
-      keep(start, withheldWord(word), start + word.length);
-      continue;
-    }
-    if (!mayBeLink(word)) continue;
-    const runs = new RegExp(LINK_RUN.source, "gi");
-    for (let m = runs.exec(word); m; m = runs.exec(word)) {
-      if (runWithheld(m[0], m.index, word)) keep(start + m.index, LINK_WITHHELD, start + m.index + m[0].length);
     }
   }
   if (kept === 0) return s;
   out.push(s.slice(kept));
   chunks.push(out.join(""));
   return chunks.join("");
+}
+
+/**
+ * One word with its sign-in-capable links withheld; the same string when it holds none. Invisible characters are
+ * looked through ("re<wbr>set", "in&shy;vite", U+200B) and a CSS escape's space ("\2f invite") does not end the word,
+ * but only a word that hides a link changes: an emoji's joiner or a right-to-left mark elsewhere stays (review of
+ * #1721). When a part of a CSS-joined word hides a link alone, only that part goes ("x\57invite\57abc rest" keeps
+ * "rest").
+ */
+function wordScrubbed(word: string, hidden: boolean): string {
+  const seen = hidden ? visible(word) : word;
+  const scrubbed = linksWithheld(seen);
+  if (scrubbed === seen) return word;
+  if (word.length > DECODE_WORD_MAX || !CSS_JOIN.test(word)) return scrubbed;
+  const parts = word.split(CSS_JOIN_SPLIT); // separators (the space or tab) at odd places
+  let changed = false;
+  for (let i = 0; i < parts.length; i += 2) {
+    const part = hidden ? visible(parts[i]) : parts[i];
+    const done = linksWithheld(part);
+    if (done !== part) {
+      parts[i] = done;
+      changed = true;
+    }
+  }
+  return changed ? parts.join("") : scrubbed;
+}
+
+/** One word (invisible characters already out) with its sign-in-capable links withheld. */
+function linksWithheld(word: string): string {
+  // "+" is a space in a query: "?text=Hi+https://site/d/<t>" hides a root link behind it.
+  const escaped = ESCAPED.test(word);
+  const maybe = mayBeLink(word);
+  if (!escaped && !maybe) return word;
+  // Plain links are withheld alone; if what is left of an escaped word still hides one once decoded, the whole word
+  // goes.
+  let plain = word;
+  if (maybe) {
+    const chunks: string[] = [];
+    let pieces: string[] = [];
+    let from = 0;
+    const runs = new RegExp(LINK_RUN.source, "gi");
+    for (let m = runs.exec(word); m; m = runs.exec(word)) {
+      if (!runWithheld(m[0], m.index, word)) continue;
+      pieces.push(word.slice(from, m.index), LINK_WITHHELD);
+      from = m.index + m[0].length;
+      if (pieces.length >= SLICES_PER_CHUNK) {
+        chunks.push(pieces.join(""));
+        pieces = [];
+      }
+    }
+    if (from > 0) {
+      pieces.push(word.slice(from));
+      chunks.push(pieces.join(""));
+      plain = chunks.join("");
+    }
+  }
+  if (!escaped) return plain;
+  if (word.length > DECODE_WORD_MAX ? longHides(plain) : hidesLink(plain)) return withheldWord(word);
+  return plain;
+}
+
+/** s.replace(re, fn) in one exec / lastIndex pass with the pieces flattened every SLICES_PER_CHUNK: V8's own replace
+ *  keeps every match alive at once (2 MB of "\2f " is half a million escapes; review of #1721, round 4). */
+function replacedAll(s: string, re: RegExp, fn: (m: RegExpExecArray) => string): string {
+  re.lastIndex = 0;
+  const chunks: string[] = [];
+  let out: string[] = [];
+  let last = 0;
+  let changed = false;
+  for (let m = re.exec(s); m; m = re.exec(s)) {
+    const to = fn(m);
+    if (m[0].length === 0) re.lastIndex++;
+    if (to === m[0]) continue;
+    out.push(s.slice(last, m.index), to);
+    last = m.index + m[0].length;
+    changed = true;
+    if (out.length >= SLICES_PER_CHUNK) {
+      chunks.push(out.join(""));
+      out = [];
+    }
+  }
+  if (!changed) return s;
+  out.push(s.slice(last));
+  chunks.push(out.join(""));
+  return chunks.join("");
+}
+
+/** Characters and markup that split a word without showing (review of #1721): <wbr>, every default-ignorable code
+ *  point (soft hyphen, zero-width characters, bidi marks and controls, variation selectors, tag characters, Hangul
+ *  fillers, invisible operators, a byte-order mark...) and the interlinear annotation marks, as characters, named
+ *  references (also "&shy" without its ";") or numeric references (judged by the code point they name). */
+const INVISIBLE_SRC = String.raw`<wbr\s*\/?>|&(?:shy;?|zwnj;|zwj;|lrm;|rlm;|ZeroWidthSpace;|NegativeVeryThinSpace;|NegativeThinSpace;|NegativeMediumSpace;|NegativeThickSpace;|NoBreak;|af;|ApplyFunction;|it;|InvisibleTimes;|ic;|InvisibleComma;)|[\p{Default_Ignorable_Code_Point}￹-￻]`;
+const NUMERIC_REF_SRC = String.raw`&#(?:0*\d{1,7}|[xX]0*[0-9a-fA-F]{1,6});?`;
+const IGNORABLE = /^[\p{Default_Ignorable_Code_Point}￹-￻]$/u;
+const INVISIBLE = new RegExp(`${INVISIBLE_SRC}|&#`, "iu");
+const INVISIBLE_ALL = new RegExp(String.raw`(?:${INVISIBLE_SRC})+|&#(?:0*(\d{1,7})|[xX]0*([0-9a-fA-F]{1,6}));?`, "giu");
+/** A CSS escape ends at one space or tab ("\2f invite"); invisible characters may come between. */
+const CSS_JOIN_SRC = String.raw`\\[0-9a-f]{1,6}(?:${INVISIBLE_SRC}|${NUMERIC_REF_SRC})*[ \t]`;
+const CSS_JOIN = new RegExp(CSS_JOIN_SRC, "iu");
+const CSS_JOIN_SPLIT = new RegExp(String.raw`(?<=\\[0-9a-f]{1,6}(?:${INVISIBLE_SRC}|${NUMERIC_REF_SRC})*)([ \t])`, "iu");
+
+/** One whitespace- or quote-delimited word, where an encoded link hides as a whole (wa.me/...?text=...%2Fportal...).
+ *  A byte-order mark (whitespace to JavaScript) is not a space here. */
+const WORD_CHARS = String.raw`[^\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000"'<>\x60]+`;
+const WORD = new RegExp(WORD_CHARS);
+const WORD_ON = new RegExp(WORD_CHARS, "y");
+const WBR_ON = /<wbr\s*\/?>/iy;
+const CSS_JOIN_END = new RegExp(String.raw`\\[0-9a-f]{1,6}(?:${INVISIBLE_SRC}|${NUMERIC_REF_SRC})*$`, "iu");
+
+/** Where the word that runs to \`end\` really ends: a <wbr> and what follows it, and a CSS escape's ending space and
+ *  what follows it, are inside the word (one step at a time: no regular expression backtracks over a long word). */
+function wordEnd(s: string, end: number): number {
+  for (;;) {
+    let next = end;
+    WBR_ON.lastIndex = end;
+    if (WBR_ON.test(s)) next = WBR_ON.lastIndex;
+    else if ((s[end] === " " || s[end] === "\t") && CSS_JOIN_END.test(s.slice(Math.max(0, end - 96), end))) next = end + 1;
+    else return end;
+    WORD_ON.lastIndex = next;
+    if (WORD_ON.test(s)) next = WORD_ON.lastIndex;
+    else if (s[next - 1] !== ">") return end; // a CSS space with no word after it is a space
+    end = next;
+  }
+}
+
+/** The word with its invisible characters taken out; the same string when it has none. */
+function visible(word: string): string {
+  return replacedAll(word, INVISIBLE_ALL, (m) => {
+    const [, dec, hex] = m as (string | undefined)[];
+    if (dec === undefined && hex === undefined) return "";
+    const cp = dec !== undefined ? parseInt(dec, 10) : parseInt(hex ?? "", 16);
+    return cp <= 0x10ffff && IGNORABLE.test(String.fromCodePoint(cp)) ? "" : m[0];
+  });
 }
 
 function stripKeys(v: unknown, hidden: (key: string) => boolean, mapString?: (s: string) => string): { value: unknown; removed: Set<string> } {

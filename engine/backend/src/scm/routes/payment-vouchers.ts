@@ -44,6 +44,7 @@
 // source_type='PV' + the pv_number; a cancel reverses that JE (contra) keyed on
 // the original JE's reversed flag — re-cancels / retries no-op.
 
+import { replaceRowsInOneTransaction } from '../lib/replace-rows';
 import { PV_DUE_SOON_DAYS, paymentListingHandler, payeeBanksOf, voucherSources, pvIdsMatching, sortByComputed, utilityPvIds, pvIdsDueOn, pvIdsOverdue, pvIdsDueSoon, PV_COMPUTED_SORT_COLS, type PayeeBank } from './payment-vouchers-listing';
 import { Hono, type Context } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
@@ -65,6 +66,7 @@ import { escapeForOr } from '../lib/postgrest-search';
 import { withTargetLabels } from '../../conts/claims-lines';
 import { scopeToCompany, activeCompanyId, stampCompany, companyDocPrefix,
   requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY } from '../lib/companyScope';
+import { PAYMENT_VOUCHER_DOC, resolveDocId } from '../lib/doc-ref';
 import { hasHouzsPerm } from '../lib/houzs-perms';
 import { postNowHandler } from '../../conts/pv-post-now';
 import { afterVoucherCancelledBestEffort, afterVoucherPostedBestEffort, settleRequestsOfBillBestEffort } from "../../conts/claims-voucher-hooks";
@@ -853,7 +855,10 @@ paymentVouchers.delete('/:id/files/:fileId', deletePvFileHandler);
 paymentVouchers.put('/:id/files/order', reorderPvFilesHandler);
 
 paymentVouchers.get('/:id', async (c) => {
-  const sb = c.get('supabase'); const id = c.req.param('id');
+  const sb = c.get('supabase');
+  const resolved = await resolveDocId(PAYMENT_VOUCHER_DOC, c.req.param('id'), (q) => scopeToCompany(q, c), sb);
+  if (!resolved.ok) return c.json(resolved.body, resolved.status);
+  const id = resolved.id;
   const [h, i, a] = await Promise.all([
     scopeToCompany(sb.from('payment_vouchers').select(`${HEADER}, supplier:suppliers(id, code, name)`).eq('id', id), c).maybeSingle(),
     scopeToCompany(sb.from('payment_voucher_lines').select(LINE).eq('pv_id', id), c).order('line_no'),
@@ -1504,9 +1509,9 @@ export const updatePaymentVoucherHandler = async (c: any) => {
       if (!sp.ok) return c.json(sp.body, sp.status);
       finalRows = sp.rows;
     }
-    await sb.from('payment_voucher_lines').delete().eq('pv_id', id);
-    const { error: lErr } = await sb.from('payment_voucher_lines').insert(stampCompany(finalRows.map((r) => ({ ...r, pv_id: id })), c));
-    if (lErr) return c.json({ error: 'lines_update_failed', reason: lErr.message }, 500);
+    // One transaction (review of #1768): the voucher's lines are the new ones or still the old ones, never none.
+    const replaced = await replaceRowsInOneTransaction(c, 'payment_voucher_lines', { pv_id: id }, stampCompany(finalRows.map((r) => ({ ...r, pv_id: id })), c));
+    if (!replaced.ok) return c.json({ error: 'lines_update_failed', reason: replaced.reason }, 500);
     updates.total_sen = built.total;
     newTotal = built.total;
     newLines = built.rows;
@@ -1539,11 +1544,9 @@ export const updatePaymentVoucherHandler = async (c: any) => {
       const breach = await allocationHeadroomBreach(sb, c, allocBuilt.rows, id);
       if (breach) return c.json(breach, breach.error === 'load_failed' ? 500 : 409);
     }
-    await sb.from('pv_allocations').delete().eq('pv_id', id);
-    if (allocBuilt.rows.length > 0) {
-      const { error: aErr } = await sb.from('pv_allocations').insert(stampCompany(allocBuilt.rows.map((r) => ({ ...r, pv_id: id })), c));
-      if (aErr) return c.json({ error: 'allocations_update_failed', reason: aErr.message }, 500);
-    }
+    // One transaction (review of #1768): the bills it pays are the new set or still the old one, never none.
+    const replacedAllocs = await replaceRowsInOneTransaction(c, 'pv_allocations', { pv_id: id }, allocBuilt.rows.length > 0 ? stampCompany(allocBuilt.rows.map((r) => ({ ...r, pv_id: id })), c) : []);
+    if (!replacedAllocs.ok) return c.json({ error: 'allocations_update_failed', reason: replacedAllocs.reason }, 500);
   }
 
   const { data, error } = await sb.from('payment_vouchers').update(updates).eq('id', id).select(HEADER).single();

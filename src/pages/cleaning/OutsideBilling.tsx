@@ -8,7 +8,7 @@ import { StatusBadge } from '../../components/StatusBadge';
 import { ChoiceChips } from '../../components/ChoiceChips';
 import { useToast } from '../../components/Toast';
 import { useApi } from '../../lib/useApi';
-import { api, errorMessage } from '../../lib/api';
+import { api, errorMessage, downloadFile } from '../../lib/api';
 import { cx } from '../../lib/design-tokens';
 import { rm, monthLabel, plural } from '../../lib/format';
 import { OpsModal, FormRow, INPUT, mytDay, dayLabel } from '../../components/ops/OpsUi';
@@ -31,7 +31,32 @@ const METHOD: Record<string, string> = { cash: 'Cash', transfer: 'Bank transfer'
 const lastMonths = (n: number) => Array.from({ length: n }, (_, k) => { const d = new Date(`${mytDay(0).slice(0, 7)}-01T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() - k); return d.toISOString().slice(0, 7); });
 const clientKey = (j: Job) => String(j.client ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
 const CARD = 'bg-card rounded-card border border-solid border-line-soft shadow-[var(--shadow-card)] p-4 flex flex-col gap-3';
-const openPrint = (path: string) => window.open(`/api${path}`, '_blank', 'noopener');
+/* Print (owner, 15 Dec 2026: "Print invoice" opened a bare page and never the print dialog, and a popup blocker could
+   stop even that): the invoice is loaded into a hidden frame on this page and the browser's print dialog opens on it
+   straight away, where "Save as PDF" is also offered. */
+async function printDoc(path: string): Promise<void> {
+  let res: Response;
+  try { res = await fetch(`/api${path}`, { credentials: 'include' }); } catch { throw new Error('No connection. Try again in a moment.'); }
+  if (!res.ok) {
+    const body = await res.json().catch(() => null) as { error?: { message?: string } } | null;
+    throw new Error(body?.error?.message ?? 'The invoice could not be loaded. Try again.');
+  }
+  const html = await res.text();
+  const frame = document.createElement('iframe');
+  frame.setAttribute('aria-hidden', 'true');
+  frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden';
+  const done = () => setTimeout(() => frame.remove(), 1000);
+  frame.onload = () => {
+    const w = frame.contentWindow;
+    if (!w) return;
+    w.addEventListener('afterprint', done);
+    w.focus();
+    w.print();
+    setTimeout(() => frame.remove(), 120_000); // a browser without afterprint still tidies up
+  };
+  frame.srcdoc = html;
+  document.body.appendChild(frame);
+}
 
 export function OutsideBillingView({ tabs }: { tabs: ReactNode }) {
   const toast = useToast();
@@ -144,7 +169,8 @@ export function OutsideBillingView({ tabs }: { tabs: ReactNode }) {
               <span className="text-copy tabular-nums">{rm(inv.totalSen)}{inv.outstandingSen > 0 && inv.outstandingSen < inv.totalSen ? <span className="text-meta text-muted-ink"> · {rm(inv.outstandingSen)} left</span> : null}</span>
             </div>
             <div className="flex gap-2 flex-wrap">
-              <Button size="sm" variant="secondary" onClick={() => openPrint(`/housekeeping/cleaning-invoices/${inv.id}/print`)}>Print invoice</Button>
+              <Button size="sm" variant="secondary" icon={<Icon name="Printer" size="sm" />} onClick={() => printDoc(`/housekeeping/cleaning-invoices/${inv.id}/print`).catch(e => toast({ tone: 'critical', title: 'Could not print', body: errorMessage(e, 'Try again.') }))}>Print invoice</Button>
+              <Button size="sm" variant="secondary" icon={<Icon name="Download" size="sm" />} onClick={() => downloadFile(`/housekeeping/cleaning-invoices/${inv.id}/print`, { format: 'pdf' }).catch(e => toast({ tone: 'critical', title: 'Could not download', body: errorMessage(e, 'Try again.') }))}>Download invoice</Button>
               {inv.lump && inv.status !== 'CANCELLED' && <Button size="sm" variant="secondary" onClick={() => setRetotal(inv)}>Change total</Button>}
               <Button size="sm" variant="primary" onClick={() => setPaying(inv)} disabled={inv.status === 'CANCELLED' || inv.outstandingSen === 0}
                 disabledReason={inv.status === 'CANCELLED' ? 'This invoice is cancelled.' : 'Paid in full.'}>Collect payment</Button>
@@ -158,7 +184,7 @@ export function OutsideBillingView({ tabs }: { tabs: ReactNode }) {
                     {p.receiptStatus === 'CANCELLED' ? <StatusBadge tone="danger" size="sm">Cancelled</StatusBadge>
                       : p.confirmed ? <StatusBadge tone="success" size="sm">{p.receiptNo ?? 'Confirmed'}</StatusBadge>
                       : <StatusBadge tone="warning" size="sm">Waiting for finance</StatusBadge>}
-                    <button type="button" className="bg-transparent border-0 p-0 text-gold-ink font-medium cursor-pointer [font-family:inherit]" onClick={() => openPrint(`/housekeeping/cleaning-invoices/${inv.id}/print?payment=${p.id}`)}>Print receipt</button>
+                    <button type="button" className="bg-transparent border-0 p-0 text-gold-ink font-medium cursor-pointer [font-family:inherit]" onClick={() => printDoc(`/housekeeping/cleaning-invoices/${inv.id}/print?payment=${p.id}`).catch(e => toast({ tone: 'critical', title: 'Could not print', body: errorMessage(e, 'Try again.') }))}>Print receipt</button>
                     {p.hasSlip && <a className="text-gold-ink font-medium" href={`/api/housekeeping/cleaning-invoices/${inv.id}/payments/${p.id}/slip`} target="_blank" rel="noopener noreferrer">Slip</a>}
                   </div>
                 ))}

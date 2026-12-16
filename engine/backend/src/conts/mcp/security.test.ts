@@ -45,7 +45,7 @@ describe("1: no percent-encoded path reaches a route", () => {
   });
   it("the write fence refuses a path with '%', even when the permit matches", () => {
     const p = { userId: 1, method: "POST", path: "/api/%61ssr/1/notes", bodyHash: "h", exp: 10 };
-    expect(writePermitDecision({ method: "POST", path: "/api/%61ssr/1/notes", innerOk: true, permit: p, userId: 1, bodyHash: "h", now: 0 })).toBe("refuse");
+    expect(writePermitDecision({ method: "POST", path: "/api/%61ssr/1/notes", innerOk: true, permit: p, userId: 1, bodyHash: "h", now: 0, catalog: [], offered: () => true })).toBe("refuse");
   });
   it("a catalog path is filled only with values that need no encoding", () => {
     expect(fillPattern("/api/assr/:id/notes", "ZZTEST-1").ok).toBe(true);
@@ -253,7 +253,9 @@ describe("round 2 (engine): accounts and access never offered; approvals are hig
       ["PATCH", "/api/scm/production-orders/:id/confirm"],
       ["POST", "/api/scm/renovation/variation-orders/:id/approve"],
     ]) {
-      expect(tierOf(m, p), `${m} ${p}`).toBe("high");
+      // High; or never when the route deletes rows (no delete, ever: owner rule, 15 Dec 2026).
+      const e = WRITE_CATALOG.find((x) => x.method === m && x.path === p);
+      expect(tierOf(m, p) === "high" || (tierOf(m, p) === "excluded" && !!e?.deletesRows && !e.deletesRows.allowed), `${m} ${p}: ${tierOf(m, p)}`).toBe(true);
     }
   });
   it("a write reply carrying a token, invite URL or reset link comes back as status and id only", () => {

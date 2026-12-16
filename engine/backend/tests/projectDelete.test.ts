@@ -10,6 +10,8 @@ import type { Db } from "../src/services/renovation/load";
 import { DELETE_BLOCKERS, OWN_ROWS, blockedText, deleteBlockers, deleteProjectRows } from "../src/services/renovation/deleteProject";
 
 type Stmt = { sql: string; args: unknown[] };
+/* A purchase order is on a project by itself or by one of its lines (chew, 16 Dec 2026), and counts once. */
+const PURCHASE_ORDERS = DELETE_BLOCKERS.find((b) => b.label === "purchase order")!.table;
 
 /** Answers each blocker count from `counts` (by table); `missing` tables answer as Postgres does for an unknown relation. */
 function fakeDb(counts: Record<string, number> = {}, opts: { missing?: string[]; broken?: string } = {}) {
@@ -20,7 +22,7 @@ function fakeDb(counts: Record<string, number> = {}, opts: { missing?: string[];
         const stmt = {
           sql, args,
           first: async () => {
-            const table = /FROM (\S+) WHERE project_id = \?/.exec(sql)?.[1] ?? "";
+            const table = /AS n FROM (.+) WHERE project_id = \?/.exec(sql)?.[1] ?? "";
             if (opts.missing?.includes(table)) throw Object.assign(new Error(`relation "${table}" does not exist`), { code: "42P01" });
             if (opts.broken === table) throw new Error("connection reset");
             return { n: counts[table] ?? 0 };
@@ -42,7 +44,7 @@ describe("what stops a delete", () => {
   });
 
   test("each kind of document stops it, counted per document; the two payment request tables are one kind", async () => {
-    const { db } = fakeDb({ "scm.reno_quotations": 1, "scm.purchase_orders": 2, "scm.acc_payment_requests": 1, "scm.payment_request_lines": 1, project_handovers: 1 });
+    const { db } = fakeDb({ "scm.reno_quotations": 1, [PURCHASE_ORDERS]: 2, "scm.acc_payment_requests": 1, "scm.payment_request_lines": 1, project_handovers: 1 });
     expect(await deleteBlockers(db, 326)).toEqual([
       { label: "quotation", count: 1 },
       { label: "purchase order", count: 2 },
@@ -100,6 +102,7 @@ describe("the delete", () => {
     const deleted = new Set(OWN_ROWS.map((sql) => /^DELETE FROM (\S+) /.exec(sql)?.[1]));
     expect(NO_FOREIGN_KEY.filter((t) => !blocked.has(t) && !deleted.has(t))).toEqual([]);
     // The tables whose foreign key would quietly let go of the project (ON DELETE SET NULL) are blockers too.
-    for (const t of ["assr_cases", "scm.delivery_orders", "scm.production_orders", "scm.purchase_orders", "scm.sales_invoices"]) expect(blocked.has(t)).toBe(true);
+    for (const t of ["assr_cases", "scm.delivery_orders", "scm.production_orders", "scm.sales_invoices"]) expect(blocked.has(t)).toBe(true);
+    for (const t of ["scm.purchase_orders", "scm.purchase_order_items"]) expect(PURCHASE_ORDERS).toContain(t);
   });
 });

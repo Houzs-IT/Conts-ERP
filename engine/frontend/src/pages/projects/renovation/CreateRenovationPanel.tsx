@@ -22,6 +22,7 @@ import { projectInfoApi } from "./customerPropertyApi";
 import { EMPTY_CUSTOMER_PROPERTY, missingFields, toProjectBody, type CustomerPropertyValue } from "./customerPropertyModel";
 import { projectNameFrom } from "../../../vendor/shared/renovation-property";
 import { useBrands } from "../../../lib/renovation/api";
+import { cn } from "../../../lib/utils";
 
 export function CreateRenovationPanel({ onClose, onCreated }: { onClose: () => void; onCreated: (id: number) => void }) {
   const types = useQuery(["renovation", "types"], () => renovationApi.types());
@@ -52,7 +53,7 @@ export function CreateRenovationPanel({ onClose, onCreated }: { onClose: () => v
   const projectName = projectNameFrom(cp.building, cp.unitNo, cp.customerName);
   const [tried, setTried] = useState(false);
   /* The same required fields as the sales order (owner, 14 Oct 2026); the server checks them too. */
-  const missing = tried && propertyReady && !internal ? missingFields(cp) : undefined;
+  const missing = tried && propertyReady && !internal ? missingFields(cp, true) : undefined;
 
   async function submit() {
     setTried(true);
@@ -61,7 +62,8 @@ export function CreateRenovationPanel({ onClose, onCreated }: { onClose: () => v
     if (internal && !(budgetSen > 0)) { setError("Enter the internal project's budget."); return; }
     if (branded && !brandId) { setError("Choose the brand: Dream Crafter or The Conts."); return; }
     if (!internal && !cp.customerName.trim()) { setError("Enter the customer or owner name."); return; }
-    if (!internal && propertyReady && missingFields(cp).size > 0) { setError(`Fill in: ${[...missingFields(cp)].join(", ")}.`); return; }
+    if (!internal && propertyReady && missingFields(cp, true).size > 0) { setError(`Fill in: ${[...missingFields(cp, true)].join(", ")}.`); return; }
+    if (!picPersonId) { setError("Choose the Project PIC."); return; }
     if (!typeId) { setError("Pick a project type."); return; }
     setBusy(true);
     setError(null);
@@ -137,13 +139,16 @@ export function CreateRenovationPanel({ onClose, onCreated }: { onClose: () => v
           </div>
         </section>
         <section>
-          <CustomerBlock mode="project" value={cp} onChange={setCp} lists={lists.data ?? undefined} disabled={busy}
+          <CustomerBlock mode="project" isNew value={cp} onChange={setCp} lists={lists.data ?? undefined} disabled={busy}
             hideProperty={!propertyReady} missing={missing} />
         </section>
         <section>
           <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-ink-secondary">People and dates</h3>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label="Project PIC"><PersonSelect label="Project PIC" value={picPersonId} onChange={setPicPersonId} /></Field>
+            <Field label="Project PIC *">
+              <PersonSelect label="Project PIC" picOnly value={picPersonId} onChange={setPicPersonId} disabled={busy}
+                className={cn(inputClass, tried && !picPersonId && "border-err ring-2 ring-err/15")} />
+            </Field>
             <Field label="Planned handover"><input type="date" className={inputClass} value={f.plannedHandoverDate} onChange={set("plannedHandoverDate")} /></Field>
             <div className="rounded-md border border-border p-2 sm:col-span-2">
               <AttendingPicker

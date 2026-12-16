@@ -3,7 +3,9 @@
    renovation contract, billing, variation orders, PO split / schedule, payment
    terms and letterheads. */
 
+import { useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useDocByRef, useDocNumberInAddress, type DocRefSpec } from '../docRef';
 import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
 import type { RenoLineKind } from '../../vendor/shared/renovation-money';
 import type { PrintFormat } from './print-formats';
@@ -38,6 +40,9 @@ export interface DocLine {
   deliveryAfterDays?: number | null;
   /** Packages module (owner, 20 Nov 2026): the package the line was added from; screen only, never printed. */
   fromPackageId?: string | null;
+  /** A package line's remark and option picks (migration 0493); they travel onto the order line. */
+  remark?: string;
+  variants?: Record<string, unknown>;
   pageBreakBefore: boolean;
   voChange?: 'ADD' | 'OMIT' | null;
   omitTargetLineId?: string | null;
@@ -210,7 +215,7 @@ export interface VoLineEdit {
   soItemId: string; qty?: number; measure?: number | null; itemCode?: string; unitPriceSen?: number; remove?: boolean; label?: string;
   variants?: Record<string, unknown>; remark?: string;
 }
-export interface VoLineAdd { room: string; itemCode: string; qty: number; measure?: number | null; uom?: string | null; unitPriceSen: number; label?: string; fromPackageId?: string | null; remark?: string }
+export interface VoLineAdd { room: string; itemCode: string; qty: number; measure?: number | null; uom?: string | null; unitPriceSen: number; label?: string; fromPackageId?: string | null; remark?: string; variants?: Record<string, unknown> }
 export interface VoEdits { lines: VoLineEdit[]; adds: VoLineAdd[] }
 
 export interface PoFlag {
@@ -220,7 +225,7 @@ export interface PoFlag {
 
 export type PayableOn = 'ON_CONFIRM' | 'ON_RECEIPT' | 'ON_HANDOVER' | 'MANUAL';
 export interface PoSchedule {
-  po: { id: string; poNumber: string; status: string; totalSen: number; supplierId: string; supplierName: string | null; fullyReceived: boolean; projectId: number | null };
+  po: { id: string; poNumber: string; status: string; totalSen: number; supplierId: string; supplierName: string | null; fullyReceived: boolean };
   handover: 'handed_over' | 'not_handed_over' | 'unknown';
   instalments: Array<{
     id: string; seq: number; label: string; pctBp: number; amountSen: number; payableOn: PayableOn; releasedAt: string | null;
@@ -295,8 +300,23 @@ export function useQuotations(f: { projectId?: number | null; status?: string | 
   return useQuery({ queryKey: qk.quotations(f), queryFn: () => renoGet<{ quotations: QuotationListRow[] }>(`/quotations?${params}`), staleTime: 15_000 });
 }
 
-export function useQuotation(id: string | undefined, rev?: number) {
-  return useQuery({ queryKey: qk.quotation(id ?? '', rev), queryFn: () => renoGet<QuotationView>(`/quotations/${id}${rev ? `?rev=${rev}` : ''}`), enabled: Boolean(id) });
+const quotationRef = (rev: number | undefined): DocRefSpec<QuotationView> => ({
+  detailKey: (recordId) => qk.quotation(recordId, rev),
+  refKey: (quoteNo) => ['quotation-ref', quoteNo],
+  fetchDetail: (ref) => renoGet<QuotationView>(`/quotations/${ref}${rev ? `?rev=${rev}` : ''}`),
+  recordIdOf: (view) => view.quotation.id,
+  docNumberOf: (view) => view.quotation.quoteNo,
+  pagePath: (ref) => `/scm/renovation/quotations/${ref}`,
+});
+
+export function useQuotation(ref: string | undefined, rev?: number) {
+  const spec = useMemo(() => quotationRef(rev), [rev]);
+  return useDocByRef(spec, ref ?? null);
+}
+
+export function useQuotationNumberInAddress(ref: string | undefined, rev: number | undefined, view: QuotationView | undefined): void {
+  const spec = useMemo(() => quotationRef(rev), [rev]);
+  useDocNumberInAddress(spec, ref, view);
 }
 
 export function useTemplates() {
@@ -339,8 +359,21 @@ export function usePoFlags(docNo: string | undefined) {
   return useQuery({ queryKey: qk.poFlags(docNo ?? ''), queryFn: () => renoGet<{ flags: PoFlag[] }>(`/sales-orders/${encodeURIComponent(docNo!)}/po-flags`), enabled: Boolean(docNo) });
 }
 
-export function useVo(id: string | undefined) {
-  return useQuery({ queryKey: qk.vo(id ?? ''), queryFn: () => renoGet<VoView>(`/variation-orders/${id}`), enabled: Boolean(id) });
+const VO_REF: DocRefSpec<VoView> = {
+  detailKey: (recordId) => qk.vo(recordId),
+  refKey: (voNo) => ['vo-ref', voNo],
+  fetchDetail: (ref) => renoGet<VoView>(`/variation-orders/${ref}`),
+  recordIdOf: (vo) => vo.id,
+  docNumberOf: (vo) => vo.voNo,
+  pagePath: (ref) => `/scm/renovation/variation-orders/${ref}`,
+};
+
+export function useVo(ref: string | undefined) {
+  return useDocByRef(VO_REF, ref ?? null);
+}
+
+export function useVoNumberInAddress(ref: string | undefined, vo: VoView | undefined): void {
+  useDocNumberInAddress(VO_REF, ref, vo);
 }
 
 export function useTerms() {
@@ -388,6 +421,8 @@ export function sectionsForSave(sections: DocSection[]): unknown[] {
       stageCode: l.stageCode, pageBreakBefore: l.pageBreakBefore,
       processingAfterDays: l.processingAfterDays ?? null, deliveryAfterDays: l.deliveryAfterDays ?? null,
       ...(l.fromPackageId ? { fromPackageId: l.fromPackageId } : {}),
+      ...(l.remark ? { remark: l.remark } : {}),
+      ...(l.variants && Object.keys(l.variants).length > 0 ? { variants: l.variants } : {}),
       ...(l.voChange ? { voChange: l.voChange, omitTargetLineId: l.omitTargetLineId ?? null, omitQty: l.omitQty ?? null } : {}),
     })),
   }));

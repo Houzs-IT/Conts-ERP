@@ -40,15 +40,21 @@ export async function soDocNosByRef(sb: Sb, c: CompanyScopeCtx, term: string | n
   return [...new Set(rows.map((r) => r.doc_no).filter((d): d is string => !!d))];
 }
 
+/** Projects (public.projects) whose name or code contains the term, for a list whose documents name a project of their
+ *  own. The documents themselves stay company-scoped by the list. Capped like the reference match. */
+export async function projectIdsByText(sb: Sb, term: string | null): Promise<string[]> {
+  const s = escapeForOr(term ?? '');
+  if (s.length < 2) return [];
+  const { data, error } = await sb.schema('public').from('projects').select('id')
+    .or(`name.ilike.%${s}%,code.ilike.%${s}%`).limit(SO_REF_MATCH_CAP);
+  if (error) throw new Error(`Project lookup failed: ${error.message}`);
+  return (data as Array<{ id: number }>).map((project) => String(project.id));
+}
+
 /** SO doc numbers in the caller's company whose project (public.projects) name or code contains the term (owner,
  *  24 Nov 2026: every list finds a document by the project it belongs to). Capped like the reference match. */
 export async function soDocNosByProject(sb: Sb, c: CompanyScopeCtx, term: string | null): Promise<string[]> {
-  const s = escapeForOr(term ?? '');
-  if (s.length < 2) return [];
-  const projects = await sb.schema('public').from('projects').select('id')
-    .or(`name.ilike.%${s}%,code.ilike.%${s}%`).limit(SO_REF_MATCH_CAP);
-  if (projects.error) throw new Error(`Project lookup failed: ${projects.error.message}`);
-  const projectIds = (projects.data as Array<{ id: number }>).map((project) => project.id);
+  const projectIds = (await projectIdsByText(sb, term)).map(Number);
   if (projectIds.length === 0) return [];
   const { data, error } = await scopeToCompany(
     sb.from('mfg_sales_orders').select('doc_no').in('project_id', projectIds),
@@ -166,14 +172,26 @@ export async function poIdsByLineText(sb: Sb, c: CompanyScopeCtx, term: string |
   return ids.slice(0, SO_REF_MATCH_CAP);
 }
 
-/** The PO list's filters with the SO-reference and line-item matches resolved (see above). */
-export async function withSoRefPoIds<F extends { q: string | null; soRefPoIds: string[]; supplierIds?: string[] }>(
+/** POs with a line for one of these projects, whichever way the line has it (scm.v_po_line_projects; chew, 16 Dec 2026:
+ *  each line of a PO can name its own). Capped like the reference match. */
+async function poIdsByLineProject(sb: Sb, c: CompanyScopeCtx, projectIds: readonly string[]): Promise<string[]> {
+  if (projectIds.length === 0) return [];
+  const { data, error } = await scopeToCompany(sb.from('v_po_line_projects').select('purchase_order_id').in('project_id', projectIds.map(Number)), c)
+    .limit(SO_REF_MATCH_CAP * 4);
+  if (error) throw new Error(`PO line project lookup failed: ${error.message}`);
+  return [...new Set((data as Array<{ purchase_order_id: string }>).map((line) => line.purchase_order_id))].slice(0, SO_REF_MATCH_CAP);
+}
+
+/** The PO list's filters with the SO-reference and line-item matches resolved (see above), and the projects the term
+ *  names: a PO raised by hand has no sales order and names its project itself (chew, 16 Dec 2026). */
+export async function withSoRefPoIds<F extends { q: string | null; soRefPoIds: string[]; supplierIds?: string[]; projectIds?: string[] }>(
   sb: Sb, c: CompanyScopeCtx, f: F,
 ): Promise<F> {
-  const [byRef, byLine, supplierIds] = await Promise.all([
-    poIdsForSoDocNos(sb, await soDocNosByRefOrProject(sb, c, f.q)), poIdsByLineText(sb, c, f.q), supplierIdsByName(sb, f.q),
+  const [byRef, byLine, supplierIds, projectIds] = await Promise.all([
+    poIdsForSoDocNos(sb, await soDocNosByRefOrProject(sb, c, f.q)), poIdsByLineText(sb, c, f.q), supplierIdsByName(sb, f.q), projectIdsByText(sb, f.q),
   ]);
-  return { ...f, soRefPoIds: [...new Set([...byRef, ...byLine])], supplierIds };
+  const byLineProject = await poIdsByLineProject(sb, c, projectIds);
+  return { ...f, soRefPoIds: [...new Set([...byRef, ...byLine, ...byLineProject])], supplierIds, projectIds };
 }
 
 /** Suppliers whose name or code contains the term, so a PO search finds the supplier's POs (audit 20 Nov 2026: the

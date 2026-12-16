@@ -4,6 +4,8 @@
 
 export type ReceiptStatus = 'HANDED_IN' | 'CHECKED' | 'TOPPED_UP' | 'PAID_BACK' | 'REJECTED' | 'REPAID' | 'WRITTEN_OFF' | 'REPLACED' | 'RENO_REVIEW';
 export type LineDepartment = 'rental' | 'supply' | 'shared';
+/** The most lines a claim or a payment request has: one claim can pay many POs (chew, 16 Dec 2026). */
+export const MAX_LINES = 100;
 export interface FloatEvent { kind: 'PAID_IN' | 'RETURNED' | 'REPAID'; amountSen: number }
 
 /** The cash the keeper held when the float started on the ERP, plus money paid to the keeper, less every receipt on

@@ -28,6 +28,7 @@
 // (acc/credit-note-allocations.ts).
 // ----------------------------------------------------------------------------
 
+import { replaceRowsInOneTransaction } from '../lib/replace-rows';
 import { Hono, type Context } from 'hono';
 import type { Env, Variables } from '../env';
 import { hasHouzsPerm } from '../lib/houzs-perms';
@@ -415,12 +416,11 @@ export const updateCreditNoteHandler = async (c: Ctx): Promise<Response> => {
       const leafErr = await requireLeafAccount(c, co.companyId, code);
       if (leafErr) return leafErr;
     }
-    const { error: delErr } = await sb.from('acc_credit_note_lines').delete().eq('company_id', co.companyId).eq('note_id', note.id);
-    if (delErr) return c.json({ error: 'save_failed', reason: delErr.message }, 500);
-    const { error: insErr } = await sb.from('acc_credit_note_lines').insert(lines.map((l, i) => ({
+    // One transaction (review of #1768): the note's lines are the new ones or still the old ones, never none.
+    const replaced = await replaceRowsInOneTransaction(c, 'acc_credit_note_lines', { company_id: co.companyId, note_id: note.id }, lines.map((l, i) => ({
       company_id: co.companyId, note_id: note.id, line_no: i + 1, description: l.description, account_code: l.code, amount_sen: l.amountSen,
     })));
-    if (insErr) return c.json({ error: 'save_failed', reason: insErr.message }, 500);
+    if (!replaced.ok) return c.json({ error: 'save_failed', reason: replaced.reason }, 500);
     patch.total_sen = built.total;
   }
   const { data: saved, error: upErr } = await sb.from('acc_credit_notes').update(patch).eq('company_id', co.companyId).eq('id', note.id).select(HEADER).single();

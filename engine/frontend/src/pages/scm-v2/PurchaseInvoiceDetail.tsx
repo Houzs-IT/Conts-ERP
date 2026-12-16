@@ -187,13 +187,14 @@ export const grnItemToEditLine = (it: OutstandingGrnItem, qty: number): EditLine
 });
 
 export const PurchaseInvoiceDetail = () => {
-  const { id } = useParams<{ id: string }>();
+  const { id: docRef } = useParams<{ id: string }>();
   /* "Add line" from the detail page. At the TOP with the other hooks: this
      editor returns early while the document loads, and a hook written below
      that return is the rules-of-hooks violation the linter caught when this
      was first pasted in per-file (docs/bugs/0853). */
   const addLineHandoff = useAddLineHandoff();
-  const detail = usePurchaseInvoiceDetail(id ?? null);
+  const detail = usePurchaseInvoiceDetail(docRef ?? null);
+  const id: string | undefined = detail.data?.purchaseInvoice?.id;
   const updateHeader = useUpdatePurchaseInvoiceHeader();
   const addItem = useAddPurchaseInvoiceItem();
   const updateItem = useUpdatePurchaseInvoiceItem();

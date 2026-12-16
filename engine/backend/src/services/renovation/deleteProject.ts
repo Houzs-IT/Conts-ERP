@@ -12,7 +12,8 @@ import { isMissingRelation, type Db } from "./load";
 export const DELETE_BLOCKERS: ReadonlyArray<{ table: string; doc: string; label: string }> = [
   { table: "scm.reno_quotations", doc: "id", label: "quotation" },
   { table: "scm.mfg_sales_orders", doc: "doc_no", label: "sales order" },
-  { table: "scm.purchase_orders", doc: "id", label: "purchase order" },
+  // A PO can buy for a project on one line only (chew, 16 Dec 2026).
+  { table: "(SELECT id, project_id FROM scm.purchase_orders UNION SELECT purchase_order_id, project_id FROM scm.purchase_order_items) po", doc: "id", label: "purchase order" },
   { table: "scm.production_orders", doc: "id", label: "production order" },
   { table: "scm.grns", doc: "id", label: "goods receipt" },
   { table: "scm.delivery_orders", doc: "id", label: "delivery order" },

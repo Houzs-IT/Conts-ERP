@@ -25,6 +25,7 @@ import { authedFetch } from './authed-fetch';
 import { writeFailed } from './mutation-error';
 import { idempotentInit } from '../../../lib/idempotency';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
+import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
 
 /* ── List ────────────────────────────────────────────────────────────── */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -37,12 +38,17 @@ export const usePurchaseConsignmentReturns = (status?: string) => useQuery({
 });
 
 /* ── Detail ──────────────────────────────────────────────────────────── */
-export const usePurchaseConsignmentReturnDetail = (id: string | null) => useQuery({
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  queryKey: ['pc-return-detail', id],
-  queryFn: () => authedFetch<{ purchaseReturn: any; items: any[] }>(`/purchase-consignment-returns/${id}`),
-  enabled: Boolean(id), staleTime: 30_000, retry: retryUnlessClientError, retryDelay: 800,
-});
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type PurchaseConsignmentReturnDetail = { purchaseReturn: any; items: any[] };
+export const PURCHASE_CONSIGNMENT_RETURN_REF: DocRefSpec<PurchaseConsignmentReturnDetail> = {
+  detailKey: (recordId) => ['pc-return-detail', recordId],
+  refKey: (docNumber) => ['pc-return-ref', docNumber],
+  fetchDetail: (ref) => authedFetch<PurchaseConsignmentReturnDetail>(`/purchase-consignment-returns/${encodeURIComponent(ref)}`),
+  recordIdOf: (detail) => String(detail.purchaseReturn.id),
+  docNumberOf: (detail) => detail.purchaseReturn.return_number ?? null,
+  pagePath: (ref) => `/scm/purchase-consignment-returns/${encodeURIComponent(ref)}`,
+};
+export const usePurchaseConsignmentReturnDetail = (ref: string | null) => useDocByRef(PURCHASE_CONSIGNMENT_RETURN_REF, ref);
 
 /* ── Returnable PC Receive lines (From-Receive multi-picker) ──────────── */
 export type ReturnablePcReceiveLine = {

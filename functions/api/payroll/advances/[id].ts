@@ -15,6 +15,18 @@ interface AdvanceRow { id: string; employee_id: string; advance_date: string; am
 const readAdvance = (env: Env, id: string): Promise<AdvanceRow | null> =>
   one<AdvanceRow>(env, 'SELECT id, employee_id, advance_date, amount_sen, note, status FROM employee_advances WHERE id = ?', id);
 
+/** GET /api/payroll/advances/:id — one advance as it stands (the AI Connector's "before" for a fix). The same access as
+ *  fixing it. */
+export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
+  const { session, response } = await requireSession(request, env);
+  if (!session) return response!;
+  if (!mayRun(session, MANAGE)) return fail('FORBIDDEN', 'Advances need Full access to HR.', 403);
+  if (!(await hasPayroll(env))) return fail('NOT_MIGRATED', NOT_MIGRATED, 503);
+  const a = await readAdvance(env, String(params.id));
+  if (!a) return fail('NOT_FOUND', 'That advance no longer exists.', 404);
+  return json({ data: { id: a.id, employeeId: a.employee_id, date: a.advance_date, amountSen: Number(a.amount_sen), note: a.note, status: a.status } });
+};
+
 /** PUT /api/payroll/advances/:id { date, amountSen, note? } — fix an advance (Hookka's inline edit). Only while it is not
  *  taken back, and only into a month whose payslip is still open. */
 export const onRequestPut: PagesFunction<Env> = async ({ request, env, params }) => {

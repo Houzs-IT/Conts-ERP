@@ -93,6 +93,7 @@ export const BASIC_SCREENS: Record<string, BasicScreen> = {
   '/procurement/product-models': { company: D, title: 'Product models', sidebar: 'SUPPLY CHAIN (not in the menu)', purpose: 'Product models the catalog groups items under.' },
   '/procurement/categories': { company: D, title: 'Categories', sidebar: 'SUPPLY CHAIN (not in the menu)', purpose: 'Product categories.' },
   '/procurement/mrp': { company: D, purpose: 'Stock status and what to order: needs against stock and open purchase orders.' },
+  '/procurement/hinlim-stock': { company: D, purpose: 'Hin Lim stock, PO qty and ETA for the items we buy from them, view only.' },
   '/procurement/po-amendments': { company: D, purpose: 'Changes to purchase orders after they were sent.' },
   '/procurement/cancellations': { company: D, purpose: 'Requests to cancel purchase orders or lines.' },
   '/procurement/goods-received': { company: D, purpose: 'Goods receipts: what arrived against each purchase order.' },

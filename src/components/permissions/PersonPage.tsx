@@ -33,7 +33,7 @@ function categoriesOf(access: PersonAccess): GridCategory[] {
   const categoriesByGroup = new Map<string, GridCategory>();
   for (const area of access.areas) {
     const category = categoriesByGroup.get(area.group) ?? { group: area.group, areas: [] };
-    category.areas.push({ key: area.key, label: area.label, ownGrant: area.ownGrant, noEdit: area.noEdit });
+    category.areas.push({ key: area.key, label: area.label, ownGrant: area.ownGrant, noEdit: area.noEdit, tickAt: area.tickAt, under: area.under });
     categoriesByGroup.set(area.group, category);
   }
   return [...categoriesByGroup.values()];

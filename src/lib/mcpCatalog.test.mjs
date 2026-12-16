@@ -62,8 +62,8 @@ test('catalog entries are well formed', () => {
   // The brief's tiers, spot-checked: deletes and cancels, money, access, sending outside are high; sign-in, webhooks,
   // cron, the connector itself and uploads are excluded.
   const at = (m, p) => C.CATALOG.find(e => e.method === m && e.path === p)?.tier;
-  assert.equal(at('DELETE', '/api/maintenance/issues/:id'), 'high');
-  assert.equal(at('POST', '/api/meetings/meetings/:id/cancel'), 'high');
+  assert.equal(at('DELETE', '/api/maintenance/issues/:id'), 'excluded', 'no delete, ever (owner rule, 15 Dec 2026)');
+  assert.equal(at('POST', '/api/meetings/meetings/:id/cancel'), 'excluded', 'Meetings writes are passed on to the hub: never offered (review of #1765)');
   assert.equal(at('POST', '/api/messages'), 'high');
   assert.equal(at('POST', '/api/reviews/:id/reply'), 'high');
   for (const e of C.CATALOG.filter(x => /^\/api\/(auth|mcp|ai-connector|cron|webhooks|demo)\b/.test(x.path))) assert.equal(e.tier, 'excluded', e.path);
@@ -151,7 +151,9 @@ test('round 2, Conts: user accounts, access, security and approval settings, inv
   for (const id of ['user_access_set', 'department_category_access_set']) assert.equal(C.catalogEntry(id)?.tier ?? 'excluded', 'excluded', id);
   // Money stays, only behind the person's own approval in the ERP (high tier).
   for (const [m, p] of [['PATCH', '/api/payment-vouchers/:id'],
-    ['POST', '/api/reservations/:id/payments'], ['DELETE', '/api/reservations/:id/payments/:paymentId']]) assert.equal(tierOf(m, p), 'high', `${m} ${p}`);
+    ['POST', '/api/reservations/:id/payments']]) assert.equal(tierOf(m, p), 'high', `${m} ${p}`);
+  // No delete, ever (owner rule, 15 Dec 2026): taking a payment off is done in the ERP.
+  assert.equal(tierOf('DELETE', '/api/reservations/:id/payments/:paymentId'), 'excluded');
   // Whole runs with no preview the card could show (independent review of 4ec5f9a7): excluded.
   for (const [m, p] of [['POST', '/api/payouts'], ['PATCH', '/api/payouts'], ['POST', '/api/payouts/run'], ['POST', '/api/reservations/mark-paid-out'], ['POST', '/api/payroll/generate'],
     // Re-review of 76c24ac4: a "create" that also changes existing records (a voucher pays down an invoice).
@@ -631,7 +633,9 @@ const NORMAL_SET = [
 
 test('independent review: normal is ONLY the reviewed allow-list; everything else is high or excluded', () => {
   const normal = C.CATALOG.filter(e => e.tier === 'normal').map(e => e.id).sort();
-  assert.deepEqual(normal, [...NORMAL_SET].sort(), 'the normal set changed: review it, then update NORMAL_ALLOW and this list');
+  // The reviewed list, less the Meetings writes (passed on to the hub: never offered, review of #1765).
+  const relayed = new Set(C.CATALOG.filter(e => C.isRelayedWrite(e.method, e.path)).map(e => e.id));
+  assert.deepEqual(normal, [...NORMAL_SET].filter(id => !relayed.has(id)).sort(), 'the normal set changed: review it, then update NORMAL_ALLOW and this list');
   assert.deepEqual([...C.NORMAL_ALLOW].sort(), [...NORMAL_SET].sort());
   // A second wall: an entry marked normal that is not on the list is high anyway.
   const fake = { ...C.catalogEntry('reservation_details'), id: 'zztest_not_listed' };
@@ -655,13 +659,15 @@ test('independent review: normal is ONLY the reviewed allow-list; everything els
 });
 
 test('independent review item 1: every catalog entry that can invite or send outside turns high for any outside address', () => {
-  const book = C.catalogEntry('meeting_book');
+  // The rule itself, on the data file's tier: the Meetings entries are never offered now (review of #1765).
+  assert.equal(C.catalogEntry('meeting_book').tier, 'excluded');
+  const book = { ...C.catalogEntry('meeting_book'), tier: 'normal' };
   assert.deepEqual(book.recipients, ['guestEmails']);
   assert.equal(C.tierFor(book, { title: 'ZZTEST', guestEmails: ['a@theconts.com', 'b@ops.dreamcrafter.my'] }), 'normal');
   assert.equal(C.tierFor(book, { title: 'ZZTEST', guestEmails: ['zztest@gmail.com'] }), 'high');
   assert.equal(C.tierFor(book, { title: 'ZZTEST', guestEmails: ['ZZTEST <zztest@example.com>, a@theconts.com'] }), 'high', 'display names and lists');
   assert.equal(C.tierFor(book, { title: 'ZZTEST', guestEmails: ['not an address'] }), 'high', 'cannot be checked: outside');
-  assert.equal(C.tierFor(C.catalogEntry('meetings_meetings_update'), { guestEmails: ['zztest@example.com'] }), 'high');
+  assert.equal(C.tierFor({ ...C.catalogEntry('meetings_meetings_update'), tier: 'normal' }, { guestEmails: ['zztest@example.com'] }), 'high');
   // Ratchet: no normal entry has an address / recipient field without the rule covering it.
   const SENDS = /email|recipient|invite|notify|^(to|cc|bcc|guests?|phone|whatsapp)$/i;
   for (const e of C.CATALOG.filter(x => x.tier === 'normal')) {
@@ -717,7 +723,7 @@ test('independent review item 4: the approval card is built from the stored fiel
 test('independent review item 6: a high entry is offered only with a read that finds the row; whole records are watched; deletes show the record', async () => {
   // Ratchet: every offered high entry can show what it changes.
   for (const e of C.CATALOG.filter(x => x.tier === 'high')) assert.ok(C.hasBeforeRead(e), `${e.id}: high with no usable read (exclude it or give it a by-id read)`);
-  for (const id of ['payouts_run', 'payroll_generate', 'statements_generate', 'statements_send', 'rates_bulk', 'pricing_batch', 'attendance_delete', 'payroll_advances_delete', 'messages_retry']) {
+  for (const id of ['payouts_run', 'payroll_generate', 'statements_generate', 'statements_send', 'rates_bulk', 'pricing_batch', 'attendance_delete', 'payroll_advances_delete']) {
     const e = C.catalogEntry(id) ?? C.CATALOG.find(x => x.id.startsWith(id));
     assert.equal(e?.tier ?? 'excluded', 'excluded', id);
   }
@@ -739,17 +745,16 @@ test('independent review item 6: a high entry is offered only with a read that f
   assert.equal(a.ok, false);
   assert.equal(a.status, 409);
   assert.equal(st.writes.length, 0);
-  // A delete's summary lists every field of the record.
-  const del = C.CATALOG.find(x => x.method === 'DELETE' && x.tier === 'high' && x.read && !x.read.includes('?') && x.read.includes(':'));
-  assert.ok(del);
+  // No delete is ever proposed (owner rule, 15 Dec 2026): not even with a read that finds the record.
+  assert.equal(C.CATALOG.find(x => x.method === 'DELETE' && x.tier !== 'excluded'), undefined);
+  const del = C.catalogEntry('expenses_delete');
   const rec = { id: 'ZZTEST-D1', name: 'ZZTEST record', amount: 12 };
   const readRec = async () => ({ ok: true, status: 200, value: rec });
   const dd = { ...erp().deps, read: readRec, readRaw: readRec };
-  const params = Object.fromEntries(C.paramNames(del.path).map(k => [k, 'ZZTEST-D1']));
-  const d = await X.proposeChange(dd, { action_id: del.id, target: params, changes: {} });
-  assert.equal(d.ok, true, d.message);
-  assert.match(d.body.summary, /name: ZZTEST record -> \(deleted\)/);
-  assert.match(d.body.summary, /amount: 12 -> \(deleted\)/);
+  const d = await X.proposeChange(dd, { action_id: del.id, target: { id: 'ZZTEST-D1' }, changes: {} });
+  assert.equal(d.ok, false);
+  assert.equal(d.status, 403);
+  assert.match(d.message, /never deletes anything/);
 });
 
 test('independent review items 7, 8 and the nits: switches at approval, the app named by its return address, connector tokens refused, one-step rate count', async () => {
@@ -810,7 +815,9 @@ function meetingErp(meetings) {
 const changeMeeting = (d, id, changes) => X.proposeChange(d, { action_id: 'meetings_meetings_update', target: { id }, changes });
 
 test('re-review 1: a meeting change is high when the STORED meeting has any outside guest (the hub emails them all)', async () => {
-  const e = C.catalogEntry('meetings_meetings_update');
+  // The rule itself, on the data file's tier: the entry is never offered now (review of #1765).
+  assert.equal(C.catalogEntry('meetings_meetings_update').tier, 'excluded');
+  const e = { ...C.catalogEntry('meetings_meetings_update'), tier: 'normal' };
   assert.deepEqual(e.storedRecipients, ['guestEmails', 'guest']);
   const inside = { id: 1, title: 'ZZTEST sync', guestEmails: ['a@theconts.com'], guest: null, updatedAt: 't1' };
   assert.equal(C.tierWithBefore(e, { title: 'x' }, inside), 'normal');
@@ -820,20 +827,13 @@ test('re-review 1: a meeting change is high when the STORED meeting has any outs
   const { guestEmails, ...noList } = inside;
   assert.equal(C.tierWithBefore(e, { title: 'x' }, noList), 'high', 'the guest list not in the read: cannot be checked');
   assert.equal(C.tierWithBefore(e, { guestEmails: ['zztest@example.com'] }, inside), 'high', 'a new outside guest');
-  // Through propose_change: a time change on a meeting with an outside guest is high (approved in the ERP only).
-  const m = meetingErp({ 1: inside, 2: { ...inside, id: 2, guestEmails: ['a@theconts.com', 'zztest.guest@example.com'] } });
+  // Through propose_change: refused, whatever the guests (Meetings writes are never offered).
+  const m = meetingErp({ 1: inside });
   const p1 = await changeMeeting(m.deps, '1', { start: '2026-12-20T02:00:00Z' });
-  assert.equal(p1.ok, true, p1.message);
-  assert.equal(p1.body.tier, 'normal');
-  const p2 = await changeMeeting(m.deps, '2', { start: '2026-12-20T02:00:00Z' });
-  assert.equal(p2.ok, true, p2.message);
-  assert.equal(p2.body.tier, 'high');
-  // A normal one is refused at confirm when an outside guest was added meanwhile (its stored guests are watched).
-  const stored = m.st.pending.get(p1.body.confirmationId).payload;
-  assert.deepEqual(stored.watch.guestEmails, ['a@theconts.com']);
-  assert.ok('guest' in stored.watch);
+  assert.equal(p1.ok, false);
+  assert.equal(m.st.pending.size, 0);
   // Meeting cancel (which also emails every guest) is high; book and change carry the outside rule.
-  assert.equal(C.catalogEntry('meetings_meetings_cancel')?.tier ?? 'high', 'high');
+  assert.equal(C.catalogEntry('meetings_meetings_cancel')?.tier, 'excluded');
   assert.deepEqual(C.catalogEntry('meeting_book').recipients, ['guestEmails']);
 });
 
@@ -879,7 +879,7 @@ test('re-review 4: every offered "create" only adds a record; ones that change e
   const REVIEWED_CREATES = ['attendance_create', 'banks_create', 'contract_types_create', 'customers_create', 'delivery_zones_create', 'driver_leave_create',
     'drivers_create', 'expenses_utility_accounts', 'fabrics_create', 'fleet_health_create', 'guest_documents_create', 'guests_create', 'housekeeping_cleaners_create',
     'housekeeping_tasks_create', 'inventory_create', 'lettings_create', 'maintenance_issues_create', 'maintenance_skus_create', 'maintenance_task_types_create',
-    'maintenance_technicians_create', 'meeting_book', 'meetings_links', 'messages_create', 'messages_saved_replies_create', 'operations_job_invoices_create',
+    'maintenance_technicians_create', 'messages_create', 'messages_saved_replies_create', 'operations_job_invoices_create',
     'owners_create', 'payroll_advances_create', 'properties_create', 'rate_cards_create', 'reviews_guest_rules_create', 'reviews_guest_templates_create',
     'suppliers_create', 'threepl_companies_create', 'units_create'];
   assert.deepEqual(C.CATALOG.filter(e => e.create && e.tier !== 'excluded').map(e => e.id).sort(), [...REVIEWED_CREATES].sort(), 'a new create: check it changes no existing record, then list it');
@@ -925,4 +925,218 @@ test('independent review of #1714 (S4): a code with a space is refused plainly, 
   assert.match(JSON.stringify(o), /this code contains a space; change it in The Conts directly/);
   const bad = await X.proposeChange(erp().deps, { action_id: 'contract_types_update', target: { code: 'PS%20GRR' }, changes: { label: 'ZZTEST' } });
   assert.match(JSON.stringify(bad), /not a valid reference/);
+});
+
+/* ---------- no delete, ever (owner rule, 15 Dec 2026) ---------- */
+
+const DS = await import('../../scripts/gen-mcp-delete-scan.mjs');
+const { DELETE_SCAN } = await import('../../functions/_lib/mcpDeleteScanData.ts');
+const { WRITE_OVERRIDES } = await import('../../functions/_lib/mcpWriteOverrides.ts');
+const { CATALOG: RAW } = await import('../../functions/_lib/mcpCatalogData.ts');
+
+test('no delete: every delete-type write route is never (excluded), and the fence admits none of them', () => {
+  const { writes } = build();
+  const deleteTypes = [...writes.filter(w => w.method !== 'ANY' && C.isDeleteRoute(w.method, w.path)), ...C.CATALOG.filter(e => C.isDeleteRoute(e.method, e.path))];
+  assert.ok(deleteTypes.length >= 50, `found ${deleteTypes.length}`);
+  const bad = [];
+  for (const w of deleteTypes) {
+    const e = C.CATALOG.find(x => x.method === w.method && x.path === w.path);
+    if (!e) continue; // the ratchet above names a route with no entry
+    if (e.tier !== 'excluded' || C.fenceAdmits(e) || e.internal) bad.push(`${e.method} ${e.path} (${e.tier})`);
+    else assert.equal(e.reason, C.NO_DELETE_REASON, `${e.method} ${e.path}`);
+  }
+  assert.deepEqual(bad, [], 'delete-type routes the AI Connector could still run');
+  // The words, and what is not a delete (cancel, void, reverse, deactivate keep the record).
+  for (const p of ['/api/x/:id/delete', '/api/x/remove-line', '/api/x/destroy', '/api/x/purge', '/api/x/:id/trash', '/api/x/:id/hide', '/api/x/archive', '/api/guests/:id/merge']) assert.equal(C.isDeleteRoute('POST', p), true, p);
+  for (const p of ['/api/x/:id/cancel', '/api/x/:id/void', '/api/x/:id/reverse', '/api/x/:id/deactivate', '/api/x/:id']) assert.equal(C.isDeleteRoute('PATCH', p), false, p);
+  assert.equal(C.isDeleteRoute('DELETE', '/api/anything'), true);
+});
+
+test('no delete: an override can never lift the rule', () => {
+  const fake = { id: 'zz_fake', module: 'units', tier: 'high', summary: 'ZZTEST', need: [], body: [], read: '/api/units', internal: ['propose_email'] };
+  for (const [m, p] of [['DELETE', '/api/units/:id'], ['POST', '/api/units/:id/archive'], ['PATCH', '/api/units/:id/hide'], ['POST', '/api/units/:id/remove']]) {
+    const e = C.enforceNoDelete({ ...fake, method: m, path: p });
+    assert.equal(e.tier, 'excluded', `${m} ${p}`);
+    assert.equal(e.internal, undefined, 'no named tool may use it inside its own step either');
+    assert.equal(C.fenceAdmits(e), false);
+  }
+  // No override names a delete-type route, and every override is for a route that deletes rows, with its reason.
+  for (const [k, o] of Object.entries(WRITE_OVERRIDES)) {
+    const [m, p] = k.split(' ');
+    assert.equal(C.isDeleteRoute(m, p), false, `${k}: an override cannot make a delete callable`);
+    assert.ok(DELETE_SCAN[k], `${k}: overrides only a route whose handler deletes rows (stale?)`);
+    assert.ok(['own lines', 'internal recompute'].includes(o.allowDelete.why), `${k}: why`);
+    assert.ok(o.allowDelete.reason.trim().length >= 20, `${k}: the reason`);
+  }
+});
+
+test('no delete: functions/_lib/mcpDeleteScanData.ts is current (run node scripts/gen-mcp-delete-scan.mjs)', () => {
+  const text = fs.readFileSync(new URL('../../functions/_lib/mcpDeleteScanData.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  assert.equal(text, DS.render(DS.scan()));
+});
+
+test('no delete: every handler that runs DELETE FROM or a soft delete is never, or has an override that names its tables with a reason', () => {
+  const bad = [];
+  for (const [k, scan] of Object.entries(DELETE_SCAN)) {
+    const [m, p] = k.split(' ');
+    const e = C.CATALOG.find(x => x.method === m && x.path === p);
+    if (!e) continue; // the ratchet names it
+    const allow = WRITE_OVERRIDES[k]?.allowDelete;
+    const covered = !!allow && allow.reason.trim() && scan.tables.every(t => allow.tables.includes(t)) && (!scan.soft || allow.soft);
+    if (e.tier !== 'excluded' && !covered) bad.push(`${k}: deletes ${scan.tables.join(', ')}${scan.soft ? ' (soft)' : ''} with no override`);
+    if (!covered) {
+      assert.equal(C.fenceAdmits(e), false, k);
+      if (!C.isDeleteRoute(m, p) && RAW.find(x => x.method === m && x.path === p)?.tier !== 'excluded') assert.equal(e.reason, C.ROWS_DELETE_REASON, k);
+    }
+  }
+  assert.deepEqual(bad, []);
+  // Spot checks: a route that deletes standalone records is never; an internal recompute with its reason stays.
+  for (const k of ['PUT /api/leaves/holidays', 'PUT /api/working-hours', 'PUT /api/penalties/:id', 'POST /api/maintenance/issues/:id/complete']) {
+    const [m, p] = k.split(' ');
+    assert.equal(C.CATALOG.find(x => x.method === m && x.path === p).tier, 'excluded', k);
+  }
+  assert.equal(C.catalogEntry('reservation_details')?.tier, 'normal');
+});
+
+test('no delete: the scan reads helpers and ignores comments', () => {
+  const d = DS.deletesIn("async () => { /* DELETE FROM a */ // DELETE FROM b\n await run(env, 'DELETE FROM c WHERE id = ?', id); await run(env, `UPDATE d SET deleted_at = now()`); }", 'zz.ts');
+  assert.deepEqual(d.tables, ['c']);
+  assert.equal(d.soft, true);
+  // A real helper two files away: PATCH /api/reservations/:id reaches cleaning.ts replanTurnover.
+  assert.ok(DELETE_SCAN['PATCH /api/reservations/:id'].via.includes('_lib/cleaning.ts#replanTurnover'));
+});
+
+test('no delete: the door refuses at run time, whatever the catalog says', () => {
+  const permit = { userId: 'u1', entryId: 'reservation_status', method: 'PATCH', path: '/api/reservations/ZZTEST-R1', exp: NOW + 60_000 };
+  const base = { method: 'PATCH', path: '/api/reservations/ZZTEST-R1', innerOk: true, actionId: 'mcpx_zztest0000000000001', permit, userId: 'u1', now: NOW, body: { state: 'checked_in' } };
+  assert.equal(A.connectorDecision(base), 'write');
+  // A permit for a delete entry: refused.
+  const del = { ...permit, entryId: 'expenses_delete', method: 'DELETE', path: '/api/expenses/ZZTEST-E1' };
+  assert.equal(A.connectorDecision({ ...base, method: 'DELETE', path: '/api/expenses/ZZTEST-E1', body: undefined, permit: del }), 'refuse');
+  // An action word in the body that deletes: refused.
+  const adj = { ...permit, entryId: 'owners_adjustments_update', method: 'PATCH', path: '/api/owners/ZZTEST-O1/adjustments/ZZTEST-A1' };
+  const adjReq = { ...base, path: adj.path, permit: adj };
+  assert.equal(A.connectorDecision({ ...adjReq, body: { action: 'hold' } }), C.catalogEntry('owners_adjustments_update')?.tier === 'excluded' ? 'refuse' : 'write');
+  assert.equal(A.connectorDecision({ ...adjReq, body: { action: 'delete' } }), 'refuse');
+  assert.equal(A.connectorDecision({ ...adjReq, body: { action: 'remove' } }), 'refuse');
+  // A permit naming an entry the catalog does not know: refused.
+  assert.equal(A.connectorDecision({ ...base, permit: { ...permit, entryId: 'zz_unknown' } }), 'refuse');
+  // Where a dispatched request may land: never a DELETE, never an address the catalog does not know.
+  assert.equal(C.connectorLandingOk('DELETE', '/api/expenses/ZZTEST-E1'), false);
+  assert.equal(C.connectorLandingOk('POST', '/api/units/ZZTEST-U1/archive'), false);
+  assert.equal(C.connectorLandingOk('POST', '/api/zz-not-a-route'), false);
+  assert.equal(C.connectorLandingOk('PATCH', '/api/reservations/ZZTEST-R1'), true);
+});
+
+test('no delete: a whole-record edit may rewrite its own lines, never drop one', async () => {
+  const e = C.catalogEntry('rate_cards_update');
+  assert.deepEqual(e.ownLines.map(o => [o.body, o.before]), [['rules', 'rules']]);
+  const T = 'POSITIONAL_TIER';
+  assert.equal(e.tier, 'high');
+  const before = { id: 'ZZTEST-C1', rules: [{ id: 'r1' }, { id: 'r2' }] };
+  assert.match(C.ownLinesRefusal(e, { rules: [{ id: 'r1', ruleType: T }] }, before), /never drops a line/);
+  assert.match(C.ownLinesRefusal(e, { rules: null }, before), /could not be read/);
+  assert.match(C.ownLinesRefusal(e, { rules: [] }, { id: 'ZZTEST-C1' }), /could not be read/);
+  assert.equal(C.ownLinesRefusal(e, { rules: [{ id: 'r1', ruleType: T }, { id: 'r2', ruleType: T }, { id: 'r3', ruleType: T }] }, before), null);
+  assert.equal(C.ownLinesRefusal(e, { name: 'ZZTEST' }, before), null, 'rules not sent: nothing replaced');
+  // Matched by id, not only by count: [NEW] sent against [OLD] drops OLD (review of #1765).
+  assert.match(C.ownLinesRefusal(e, { rules: [{ id: 'r1', ruleType: T }, { id: 'r9', ruleType: T }] }, before), /leaves out a line/);
+  assert.match(C.ownLinesRefusal(e, { rules: [{ ruleType: T }, { ruleType: T }] }, before), /leaves out a line/);
+  assert.match(C.ownLinesRefusal(e, { rules: [{ id: 'r1', ruleType: T }] }, { rules: [{ ruleType: T }] }), /no id/);
+  // Review of #1765 (MUST-FIX): a rule the handler would skip (no known type) is a dropped rule, even with its id sent.
+  assert.match(C.ownLinesRefusal(e, { rules: [{ id: 'r1', ruleType: 'x' }, { id: 'r2', ruleType: T }] }, before), /would not be saved as sent/);
+  assert.match(C.ownLinesRefusal(e, { rules: [{ id: 'r1' }, { id: 'r2', ruleType: T }] }, before), /would not be saved as sent/);
+  assert.match(C.ownLinesRefusal(e, { rules: [null, { id: 'r2', ruleType: T }] }, before), /would not be saved as sent/);
+  const read = async () => ({ ok: true, status: 200, value: { data: before } });
+  const d = { ...erp().deps, read, readRaw: read };
+  const p = await X.proposeChange(d, { action_id: e.id, target: { id: 'ZZTEST-C1' }, changes: { rules: [{ ruleType: T, amountSen: 100 }] } });
+  assert.equal(p.ok, false);
+  assert.match(p.message, /never drops a line/);
+  // A delete action word in the changes: refused at the proposal too.
+  const q = await X.proposeChange(erp().deps, { action_id: 'owners_adjustments_update', target: { id: 'ZZTEST-O1', adjId: 'ZZTEST-A1' }, changes: { action: 'delete' } });
+  assert.equal(q.ok, false);
+});
+
+test('no delete: a body asks for a delete at any depth, in any case, by word or flag', () => {
+  for (const b of [{ action: 'delete' }, { op: 'deleteAll' }, { Mode: 'REMOVE' }, { lines: [{ op: 'remove-line' }] }, { a: { b: { action: 'Archive' } } }, { delete: true }, { items: [{ id: 'x', remove: true }] }, { ops: ['update', 'delete'] }]) assert.equal(C.isDeleteAction(b), true, JSON.stringify(b));
+  for (const b of [{ action: 'cancel' }, { op: 'void' }, { mode: 'reverse' }, { status: 'deactivated' }, { delete: false }, { note: 'please delete this later' }, null, [], 'delete']) assert.equal(C.isDeleteAction(b), false, JSON.stringify(b));
+});
+
+test('no delete: an address word is found inside camelCase too', () => {
+  for (const p of ['/api/zz/:id/bulkDelete', '/api/zz/removeLine', '/api/zz/:id/archiveAll']) assert.equal(C.isDeleteRoute('POST', p), true, p);
+  for (const p of ['/api/zz/:id/cancelBooking', '/api/zz/:id/deactivate']) assert.equal(C.isDeleteRoute('POST', p), false, p);
+});
+
+test('no delete: the scan sees a soft delete after a quoted value, a removing status, and a stored file delete', () => {
+  assert.equal(DS.deletesIn("async () => { await run(env, \"UPDATE z SET status = 'x', deleted_at = now() WHERE id = ?\", id); }", 'zz.ts').soft, true);
+  assert.equal(DS.deletesIn("async () => { await run(env, \"UPDATE z SET status = 'archived' WHERE id = ?\", id); }", 'zz.ts').soft, true);
+  assert.equal(DS.deletesIn("async () => { const row = { status: 'deleted' }; }", 'zz.ts').soft, true);
+  assert.deepEqual(DS.deletesIn("async () => { await env.MEDIA?.delete(key); }", 'zz.ts').tables, ['(stored file)']);
+  assert.deepEqual(DS.deletesIn("async () => { await env.SESSIONS_KV.delete(key); }", 'zz.ts').tables, ['(stored file)']);
+  assert.deepEqual(DS.deletesIn("async () => { seen.delete(key); }", 'zz.ts').tables, []);
+  assert.equal(DS.deletesIn("async () => { await run(env, \"UPDATE z SET status = 'cancelled' WHERE id = ?\", id); }", 'zz.ts').soft, false);
+});
+
+test('no delete: no write relayed to the Meetings hub is offered (the scan cannot see what it deletes there)', () => {
+  const relayed = RAW.filter(e => e.method !== 'GET' && e.path.startsWith('/api/meetings/'));
+  assert.ok(relayed.length >= 12);
+  for (const r of relayed) {
+    const e = C.catalogEntry(r.id);
+    assert.equal(e.tier, 'excluded', r.id);
+    assert.equal(e.reason, C.RELAYED_REASON, r.id);
+    assert.equal(e.internal, undefined, `${r.id}: no named tool may use it inside its own step`);
+    assert.equal(C.fenceAdmits(e), false, r.id);
+  }
+  const permit = { userId: 'u1', entryId: 'meetings_meetings_update', method: 'PATCH', path: '/api/meetings/meetings/123', exp: NOW + 60_000 };
+  assert.equal(A.connectorDecision({ method: 'PATCH', path: permit.path, innerOk: true, actionId: 'mcpx_zztest0000000000002', permit, userId: 'u1', now: NOW, body: { repeatUntil: '2026-12-16' } }), 'refuse');
+  assert.equal(C.connectorLandingOk('PATCH', '/api/meetings/meetings/123'), false);
+});
+
+test('no delete: channex-setup is never (its queue flush deletes sent rows and the call log for every unit)', () => {
+  assert.equal(WRITE_OVERRIDES['POST /api/units/:id/channex-setup'], undefined);
+  assert.ok(DELETE_SCAN['POST /api/units/:id/channex-setup']);
+  assert.equal(C.CATALOG.find(e => e.method === 'POST' && e.path === '/api/units/:id/channex-setup')?.tier ?? 'excluded', 'excluded');
+});
+
+test('no delete: the rate card handler refuses a rule with no known type before anything is written', async () => {
+  const { cardFieldProblems } = await import('../../functions/api/rate-cards/index.ts');
+  const r = cardFieldProblems({ rules: [{ ruleType: 'POSITIONAL_TIER', amountSen: 100 }, { ruleType: 'x', amountSen: 100 }] });
+  assert.ok(r, 'refused');
+  assert.equal(r.status, 422);
+  assert.match(JSON.stringify(await r.json()), /rules\.1\.ruleType/);
+  assert.equal(cardFieldProblems({ rules: [{ ruleType: 'POSITIONAL_TIER', amountSen: 100 }] }), null);
+  // Every override line list says which sent lines its handler writes.
+  for (const [k, o] of Object.entries(WRITE_OVERRIDES)) for (const ol of o.allowDelete.ownLines ?? []) assert.equal(typeof ol.written, 'function', k);
+});
+
+test('no delete: review of #1765 nits - too deep is refused, ALLCAPS and run-together words, status, flags and stamps', () => {
+  let deep = { action: 'update' };
+  for (let i = 0; i < 12; i++) deep = { x: deep };
+  assert.equal(C.isDeleteAction(deep), true, 'too deep to read through: refused');
+  for (const b of [{ action: 'DELETEALL' }, { op: 'deleteall' }, { op: 'bulkremove' }, { actionType: 'delete' }, { action_type: 'Remove' }, { status: 'archived' }, { state: 'deleted' }, { remove: 'Y' }, { delete: 'on' }, { deleted_at: '2026-12-15' }, { archivedAt: 'now' }, { lines: [{ deletedAt: 1 }] }]) {
+    assert.equal(C.isDeleteAction(b), true, JSON.stringify(b));
+  }
+  for (const b of [{ status: 'cancelled' }, { status: 'checked_in' }, { remove: 'N' }, { deleted_at: null }, { deletedAt: '' }, { note: 'DELETEALL later' }]) {
+    assert.equal(C.isDeleteAction(b), false, JSON.stringify(b));
+  }
+  for (const p of ['/api/zz/:id/bulkDELETE', '/api/zz/DELETEAll', '/api/zz/:id/softdelete', '/api/zz/bulkremove']) assert.equal(C.isDeleteRoute('POST', p), true, p);
+  for (const p of ['/api/zz/:id/cancel', '/api/zz/:id/confirm', '/api/zz/:id/unarchive']) assert.equal(C.isDeleteRoute('POST', p), false, p);
+  // The it-support confirm relay stays offered, and the reason is written next to the rule.
+  const src = fs.readFileSync(new URL('../../functions/_lib/mcpCatalog.ts', import.meta.url), 'utf8');
+  assert.match(src, /it-support\/tickets\/:code\/confirm stays offered/);
+  assert.equal(C.isRelayedWrite('POST', '/api/it-support/tickets/ZZ1/confirm'), false);
+});
+
+test('no delete: the way back is a known list, not "starts with un"; action words inside a key; other forms of a delete word', () => {
+  // Words that start with "un" but are deletes are caught (they passed when any un- word was let through).
+  for (const p of ['/api/zz/:id/unitdelete', '/api/zz/:id/undoremove', '/api/zz/:id/unpurge']) assert.equal(C.isDeleteRoute('POST', p), true, p);
+  for (const b of [{ op: 'unitdelete' }, { action: 'undoremove' }]) assert.equal(C.isDeleteAction(b), true, JSON.stringify(b));
+  // The way back stays allowed.
+  for (const p of ['/api/zz/:id/unarchive', '/api/zz/:id/unhide', '/api/zz/:id/undelete', '/api/zz/:id/undo', '/api/zz/:id/unremove']) assert.equal(C.isDeleteRoute('POST', p), false, p);
+  for (const b of [{ action: 'unarchive' }, { op: 'undo' }, { status: 'undeleted' }]) assert.equal(C.isDeleteAction(b), false, JSON.stringify(b));
+  // An action word as a word of the key, and other forms of a delete word.
+  for (const b of [{ statusCode: 'deleted' }, { kind: 'archival' }, { actionKind: 'purge' }, { status_code: 'DELETION' }, { lines: [{ stateName: 'removed' }] }]) {
+    assert.equal(C.isDeleteAction(b), true, JSON.stringify(b));
+  }
+  for (const b of [{ statusCode: 'active' }, { roomType: 'twin' }, { kind: 'arrival' }, { note: 'archival copy' }]) assert.equal(C.isDeleteAction(b), false, JSON.stringify(b));
 });

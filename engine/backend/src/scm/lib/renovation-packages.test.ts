@@ -13,7 +13,7 @@ const line = (over: Record<string, unknown> = {}) => ({
 const section = (heading: string, lines: ReturnType<typeof line>[]) => ({
   id: crypto.randomUUID(), heading, bandColor: null, sortOrder: 1, lumpSumSen: null, pageBreakBefore: false, soItemId: null, voId: null, lines,
 }) as unknown as DocSectionOut;
-const ref = (sellSen: number): SkuRef => ({ name: 'x', sellSen, costSen: 1, supplierId: null, uom: null, active: true });
+const ref = (sellSen: number): SkuRef => ({ name: 'x', sellSen, costSen: 1, supplierId: null, uom: null, active: true, variantCategory: '' });
 
 describe('suggestCode', () => {
   it('starts at 001 and follows the highest number of the same kind', () => {

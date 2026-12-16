@@ -63,6 +63,10 @@ export type LedgerParams = {
   showReversed?: boolean;
   /** Conts (finance phase 1, spec 3.5): one department's lines; empty = the whole company. */
   department?: Department | '';
+  /** Conts (finance, 16 Dec 2026): one Property OS unit's lines, by its id; empty = every unit. */
+  unit?: string;
+  /** Conts (finance, 16 Dec 2026): one renovation project's lines, by its id; null = every project. */
+  project?: number | null;
 };
 
 /** The query string the ledger is asked with — one place, so the screen's
@@ -78,6 +82,8 @@ export const ledgerQuery = (p: LedgerParams): string => {
   }
   if (p.showReversed) q.set('showReversed', '1');
   if (p.department) q.set('department', p.department);
+  if (p.unit) q.set('unit', p.unit);
+  if (p.project != null) q.set('project', String(p.project));
   return q.toString();
 };
 

@@ -3,7 +3,7 @@
 // middleware/auth.ts does and whose "route" checks its own permission and company. Synthetic data only (ZZTEST*).
 import Database from "better-sqlite3";
 import { beforeEach, describe, expect, test } from "vitest";
-import { approveInApp, confirmAction, cancelAction, HIGH_SWITCH, listAwaitingApprovals, listWriteActions, MAX_VALUE_CHARS, moduleSwitch, proposeChange, rejectInApp } from "../src/conts/mcp/write/flow";
+import { approveInApp, confirmAction, cancelAction, HIGH_SWITCH, MAIN_SWITCH, listAwaitingApprovals, listWriteActions, MAX_VALUE_CHARS, moduleSwitch, offered, proposeChange, rejectInApp } from "../src/conts/mcp/write/flow";
 import { reserveDailyPlace } from "../src/conts/mcp/write/store";
 import { DAILY_WRITE_LIMIT } from "../src/conts/mcp/write/limits";
 import { sha256Hex, takeWritePermit, writePermitDecision } from "../src/conts/mcp/write/permit";
@@ -58,6 +58,7 @@ const CATALOG: CatalogEntry[] = [
   entry({ id: "zz_note_patch" }),
   entry({ id: "zz_delete", method: "DELETE", path: "/api/zz/:id", tier: "high", body: { keys: [], strict: true } }),
   entry({ id: "zz_note_patch_high", tier: "high" }),
+  entry({ id: "zz_lines_put", method: "PUT", tier: "high", body: { keys: ["lines"], strict: true }, keepLines: [{ body: "lines", before: "lines", match: "position" }], deleteOnlyWhen: { field: "record.posted", not: [true], why: "this record is posted" } }),
   entry({ id: "zz_login", method: "POST", path: "/api/auth/login", tier: "excluded", reason: "sign-in", read: null }),
 ];
 
@@ -85,7 +86,7 @@ function adapter(): WriteAdapter<Person> {
     },
     // The stand-in engine: the sign-in gate's permit check, then the route's own permission and company checks.
     async invoke(p, call) {
-      const decision = writePermitDecision({ method: call.method, path: call.path, innerOk: true, permit: takeWritePermit(call.permitId), userId: p.id, bodyHash: await sha256Hex(call.body ?? ""), now });
+      const decision = writePermitDecision({ method: call.method, path: call.path, innerOk: true, permit: takeWritePermit(call.permitId), userId: p.id, bodyHash: await sha256Hex(call.body ?? ""), now, catalog: CATALOG, offered, body: call.body ? JSON.parse(call.body) : undefined });
       if (decision !== "write") return { status: 403, value: { error: "not confirmed" } };
       if (!p.perms.includes("projects.write")) return { status: 403, value: { error: "You don't have permission to do that." } };
       const id = call.path.split("/").pop()!;
@@ -109,21 +110,28 @@ beforeEach(() => {
     ["ZZTEST1", { company: 1, note: "old", updated_at: "t0" }],
     ["ZZTEST2", { company: 2, note: "other company", updated_at: "t0" }],
   ]);
-  switches = new Set([moduleSwitch("renovation")]);
+  switches = new Set([MAIN_SWITCH, moduleSwitch("renovation")]);
   audits = [];
   writes = 0;
   now = Date.parse("2026-12-13T08:00:00Z");
 });
 
 describe("switches", () => {
+  test("main switch off -> propose refused, naming Allow AI actions, whatever the module switch says", async () => {
+    switches.delete(MAIN_SWITCH);
+    const r = await proposeChange(adapter(), caller(ALICE), { action_id: "zz_note_patch", target: "ZZTEST1", changes: { note: "new" } });
+    expect(r.ok).toBe(false);
+    expect(String(r.value.refused)).toContain("Allow AI actions");
+    expect(String(r.value.refused)).toContain(MAIN_SWITCH);
+  });
   test("module switch off -> propose refused, naming the switch", async () => {
-    switches.clear();
+    switches.delete(moduleSwitch("renovation"));
     const r = await proposeChange(adapter(), caller(ALICE), { action_id: "zz_note_patch", target: "ZZTEST1", changes: { note: "new" } });
     expect(r.ok).toBe(false);
     expect(String(r.value.refused)).toContain("mcp.write.renovation");
   });
   test("high tier needs the high switch too", async () => {
-    const r = await proposeChange(adapter(), caller(ALICE), { action_id: "zz_delete", target: "ZZTEST1" });
+    const r = await proposeChange(adapter(), caller(ALICE), { action_id: "zz_note_patch_high", target: "ZZTEST1", changes: { note: "new" } });
     expect(r.ok).toBe(false);
     expect(String(r.value.refused)).toContain(HIGH_SWITCH);
   });
@@ -248,7 +256,7 @@ describe("normal tier", () => {
 describe("security review round 2", () => {
   beforeEach(() => switches.add(HIGH_SWITCH));
   const sendForApproval = async (ad: WriteAdapter<Person>) => {
-    const p = await proposeChange(ad, caller(ALICE), { action_id: "zz_delete", target: "ZZTEST1" });
+    const p = await proposeChange(ad, caller(ALICE), { action_id: "zz_note_patch_high", target: "ZZTEST1", changes: { note: "new" } });
     expect(p.ok).toBe(true);
     const c = await confirmAction(ad, caller(ALICE), { confirmationId: cid(p.value) });
     return { p, c, id: cid(p.value) };
@@ -257,7 +265,7 @@ describe("security review round 2", () => {
   test("A: confirm_action on a high-tier change writes nothing and returns no code, phrase or link", async () => {
     const ad = adapter();
     const { p, c } = await sendForApproval(ad);
-    expect(p.value.changes).toEqual([{ field: "(record)", before: "exists", after: "deleted" }]);
+    expect(p.value.changes).toMatchObject([{ field: "note", after: "new" }]);
     expect(c.ok).toBe(true);
     expect(c.value.awaitingApproval).toBe(true);
     expect(String(c.value.next)).toContain("ZZTEST ERP > AI actions");
@@ -275,11 +283,11 @@ describe("security review round 2", () => {
     const { id } = await sendForApproval(ad);
     const waiting = await listAwaitingApprovals(ad, ALICE);
     expect(waiting).toHaveLength(1);
-    expect(waiting[0]).toMatchObject({ id, proposedVia: "Claude", expired: false, changes: [{ field: "(record)", before: "exists", after: "deleted" }] });
+    expect(waiting[0]).toMatchObject({ id, proposedVia: "Claude", expired: false, changes: [{ field: "note", after: "new" }] });
     const [a1, a2] = await Promise.all([approveInApp(ad, ALICE, id), approveInApp(ad, ALICE, id)]);
     expect([a1.ok, a2.ok].filter(Boolean)).toHaveLength(1);
     expect(writes).toBe(1);
-    expect(records.has("ZZTEST1")).toBe(false);
+    expect(records.get("ZZTEST1")?.note).toBe("new");
     expect(audits.map((x) => x.event)).toEqual(["awaiting_approval", "approved", "write"]);
     expect(audits[2].approvedInAppAt).not.toBeNull();
     expect(await listAwaitingApprovals(ad, ALICE)).toHaveLength(0);
@@ -342,7 +350,7 @@ describe("security review round 2", () => {
 
 describe("write fence", () => {
   test("no permit, a permit for another path or body, or a used permit: refused", async () => {
-    const base = { method: "PATCH", path: "/api/zz/ZZTEST1", innerOk: true, userId: 1, now: 0 };
+    const base = { method: "PATCH", path: "/api/zz/ZZTEST1", innerOk: true, userId: 1, now: 0, catalog: CATALOG, offered };
     const bodyHash = await sha256Hex('{"note":"a"}');
     expect(writePermitDecision({ ...base, permit: null, bodyHash })).toBe("refuse");
     const p = { userId: 1, method: "PATCH", path: "/api/zz/ZZTEST1", bodyHash, exp: 10 };
@@ -379,7 +387,50 @@ describe("tools", () => {
     const ad = adapter();
     const mine = await listWriteActions(ad, caller(ALICE), "renovation");
     const none = await listWriteActions(ad, caller(BOB), "renovation");
+    // zz_delete is never offered (no delete, ever): the two notes only.
+    // zz_delete is never offered (no delete, ever): the two notes and the lines edit.
     expect((mine.value.actions as unknown[]).length).toBe(3);
     expect((none.value.actions as unknown[]).length).toBe(0);
+  });
+});
+
+describe("no delete, ever: a whole-record edit keeps every line", () => {
+  test("a proposal that sends fewer lines than the record has, or whose lines cannot be read, is refused and nothing is stored", async () => {
+    switches.add(HIGH_SWITCH);
+    const ad = { ...adapter(), readAs: async () => ({ ok: true as const, status: 200, value: { record: { id: "ZZTEST1", posted: false }, lines: [{ id: 1 }, { id: 2 }] } }) };
+    const fewer = await proposeChange(ad, caller(ALICE), { action_id: "zz_lines_put", target: "ZZTEST1", changes: { lines: [{ id: 1 }] } });
+    expect(fewer.ok).toBe(false);
+    expect(String(fewer.value.refused)).toMatch(/never drops a line/);
+    const same = await proposeChange(ad, caller(ALICE), { action_id: "zz_lines_put", target: "ZZTEST1", changes: { lines: [{ id: 1 }, { id: 2 }, { id: 3 }] } });
+    expect(same.ok).toBe(true);
+    const unread = await proposeChange(adapter(), caller(ALICE), { action_id: "zz_lines_put", target: "ZZTEST1", changes: { lines: [{ id: 1 }] } });
+    expect(unread.ok).toBe(false);
+    expect(String(unread.value.refused)).toMatch(/could not be read|is posted/);
+    expect(writes).toBe(0);
+  });
+  test("review of #1768: the lines and the state are checked again on the fresh read at approval (a record posted while it waited is refused)", async () => {
+    switches.add(HIGH_SWITCH);
+    let state: Record<string, unknown> = { record: { id: "ZZTEST1", posted: false }, lines: [{ id: 1 }, { id: 2 }] };
+    const base = adapter();
+    const ad = { ...base, readAs: async () => ({ ok: true as const, status: 200, value: state }) };
+    const p = await proposeChange(ad, caller(ALICE), { action_id: "zz_lines_put", target: "ZZTEST1", changes: { lines: [{ id: 1 }, { id: 2 }] } });
+    expect(p.ok).toBe(true);
+    await confirmAction(ad, caller(ALICE), { confirmationId: cid(p.value) });
+    // Posted while it waited for approval: the fingerprint covers "lines" and the version keys, not "posted", so only
+    // the re-check sees it.
+    state = { record: { id: "ZZTEST1", posted: true }, lines: [{ id: 1 }, { id: 2 }] };
+    const a = await approveInApp(ad, ALICE, cid(p.value));
+    expect(a.ok).toBe(false);
+    expect(JSON.stringify(a)).toMatch(/is posted/);
+    expect(writes).toBe(0);
+    expect(audits.map((x) => x.event)).toContain("stale");
+  });
+  test("review of #1768: a list the handler replaces even when it is left out must be sent (required)", async () => {
+    const { keepLinesRefusal } = await import("../src/conts/mcp/write/classify");
+    const e = { keepLines: [{ body: "targets", before: "allocations", match: "keys" as const, keys: ["id"], beforeKeys: ["docId"], required: true }] };
+    const before = { allocations: [{ docId: "D1" }] };
+    expect(keepLinesRefusal(e, {}, before)).toMatch(/must be sent/);
+    expect(keepLinesRefusal(e, null, before)).toMatch(/must be sent/);
+    expect(keepLinesRefusal(e, { targets: [{ id: "D1" }] }, before)).toBeNull();
   });
 });

@@ -64,6 +64,7 @@ vi.mock('../../conts/projectLimitQueries', () => ({
   ] } }),
 }));
 vi.mock('../../components/doc-attachments/DocAttachments', () => ({ LineFilesButton: () => null, DocAttachments: () => null }));
+vi.mock('../../lib/docRef', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../lib/docRef')>()), useDocNumberInAddress: () => undefined }));
 vi.mock('../../vendor/scm/lib/payment-voucher-queries', async (importOriginal) => ({
   /* The real constants stay (PV_FILE_ACCEPT for the files card); only the hooks are stubbed. */
   ...(await importOriginal<typeof import('../../vendor/scm/lib/payment-voucher-queries')>()),

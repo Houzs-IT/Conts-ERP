@@ -41,6 +41,12 @@ const SUB_AREAS: Record<string, { parent: string; page: string; shell?: string }
   scVariationOrders: { parent: "scSales", page: "scm.sales.amendments", shell: "scm.sales.orders" },
   scDeliveryOrders: { parent: "scSales", page: "scm.sales.delivery" },
   scDeliveryReturns: { parent: "scSales", page: "scm.sales.returns" },
+  scProducts: { parent: "scProcurement", page: "scm.procurement.products" },
+  scSuppliers: { parent: "scProcurement", page: "scm.procurement.suppliers" },
+  scGoodsReceipt: { parent: "scProcurement", page: "scm.procurement.grn" },
+  scStockAdjustments: { parent: "scWarehouse", page: "scm.warehouse.adjustments" },
+  scStockTransfers: { parent: "scWarehouse", page: "scm.warehouse.transfers" },
+  scStockTakes: { parent: "scWarehouse", page: "scm.warehouse.stock_take" },
 };
 const SPLIT_AREAS = [...CONTS_AREAS, ...Object.keys(SUB_AREAS)];
 const POWER_AREAS: Record<string, (levelsBeforeSplit: ContsAccess) => ContsLevel> = {
@@ -49,10 +55,18 @@ const POWER_AREAS: Record<string, (levelsBeforeSplit: ContsAccess) => ContsLevel
   renoTerms: (levelsBeforeSplit) => (levelsBeforeSplit.scSales === "full" ? "full" : "none"),
   renoBillOwn: (levelsBeforeSplit) => (rank(levelsBeforeSplit.scSales) >= 2 ? levelsBeforeSplit.scSales : "none"),
   skuCreate: () => "none",
+  skuEdit: () => "none",
+  soPriceOverride: () => "none",
+  soRemoveProcessingDate: () => "none",
+  productSetupEdit: () => "none",
+  poAmendRaise: () => "none",
+  poAmendApprove: () => "none",
+  stockTakeSupervise: () => "none",
 };
 const SUPPLY_CHAIN_AREAS = [
   "scSales", "scQuotations", "scPackages", "scVariationOrders", "scDeliveryOrders", "scDeliveryReturns",
-  "scConsignment", "scProcurement", "scProduction", "scTransportPlan", "scWarehouse", "scInvoices",
+  "scConsignment", "scProcurement", "scProducts", "scSuppliers", "scGoodsReceipt", "scProduction", "scTransportPlan", "scWarehouse",
+  "scStockAdjustments", "scStockTransfers", "scStockTakes", "scInvoices", "scHinlimStock",
 ];
 /** Invoices sit inside Sales and Procurement here but are their own area in Property OS. */
 const INVOICE_PAGES = ["scm.sales.invoices", "scm.procurement.pi"];
@@ -70,7 +84,11 @@ export const LEDGER_AREA = "ledger";
 export const MAIL_AREA = "mail";
 /** Design overrides: given one by one on Property OS, none when a sign-on leaves it out. Edit or Full holds the key. */
 export const DESIGN_OVERRIDE_AREA = "designOverride";
-const OPTIONAL_AREAS = [LEDGER_AREA, MAIL_AREA, DESIGN_OVERRIDE_AREA];
+/** Hinlim stock status: given one by one on Property OS, none when a sign-on leaves it out. Any level opens the page at
+ *  view, as it has no writes. */
+export const HINLIM_STOCK_AREA = "scHinlimStock";
+const HINLIM_STOCK_PAGE = "scm.procurement.hinlim_stock";
+const OPTIONAL_AREAS = [LEDGER_AREA, MAIL_AREA, DESIGN_OVERRIDE_AREA, HINLIM_STOCK_AREA];
 
 /** Reads the levels out of a sign-on, refusing anything that is not a known area and level. */
 export function parseContsAccess(raw: unknown): ContsAccess | null {
@@ -118,6 +136,7 @@ export function contsPageAccess(a: ContsAccess): Record<string, AccessLevel> {
     if (shell && shell in out && out[shell] === "none" && level !== "none") out[shell] = "view";
   }
   for (const key of INVOICE_PAGES) if (key in out) out[key] = a.scInvoices;
+  if (HINLIM_STOCK_PAGE in out) out[HINLIM_STOCK_PAGE] = (a[HINLIM_STOCK_AREA] ?? "none") === "none" ? "none" : "view";
   // The ledger screens sit on the accounting page: it opens at the higher of Invoices and Ledger.
   if ("scm.finance.accounting" in out && rank(ledgerOf(a)) > rank(out["scm.finance.accounting"] as ContsLevel)) {
     out["scm.finance.accounting"] = ledgerOf(a);
@@ -147,6 +166,13 @@ export function contsPermissions(a: ContsAccess): string[] {
   keys.push(...ladder(a.renoTerms, [], ["scm.renovation.terms"], []));
   keys.push(...ladder(a.soPickSalesperson, [], ["scm.so.attribute_other"], []));
   keys.push(...ladder(a.skuCreate, [], ["scm.products.create_sku"], []));
+  keys.push(...ladder(a.skuEdit, [], ["scm.products.edit_sku"], []));
+  keys.push(...ladder(a.soPriceOverride, [], ["scm.so.price_override"], []));
+  keys.push(...ladder(a.soRemoveProcessingDate, [], ["scm.so.remove_processing_date"], []));
+  keys.push(...ladder(a.productSetupEdit, [], ["scm.config.write"], []));
+  keys.push(...ladder(a.poAmendRaise, [], ["scm.po_amendment.create"], []));
+  keys.push(...ladder(a.poAmendApprove, [], ["scm.po_amendment.approve"], []));
+  keys.push(...ladder(a.stockTakeSupervise, [], ["scm.stock_take.supervise"], []));
   keys.push(...ladder(a.scProcurement, [], ["scm.renovation.po_split"], []));
   keys.push(...ladder(a.scInvoices, [], ["scm.renovation.bill"], []));
   // The bill route holds them to the orders in their sales scope (scm/routes/renovation.ts).

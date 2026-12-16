@@ -1,4 +1,5 @@
 import { type Env, one, run, json, fail, nowIso, audit } from '../../_lib/db';
+import { endEngineAccess } from '../../_lib/engineAccessEnd';
 import { signSession, cookie, hashPassword, sessionLimits, securitySettings, revokeSessions, startSession } from '../../_lib/auth';
 import { logLogin, signChallenge, twoFactorAvailable, twoFactorTables } from '../../_lib/twoFactor';
 import { doorFor, doorRefusal, homeFor } from '../../_lib/door';
@@ -77,6 +78,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     newHash, nowIso(), user.id);
   // Every session from before the reset ends; the one issued below is newer, so it is kept.
   await revokeSessions(env, user.id);
+  // And the supply chain engine's (DC-02): the reset may be someone locking out whoever had the old password.
+  await endEngineAccess(env, user.id);
   // Marked spent rather than deleted: a repeat click of the same link then gets the
   // same clear "expired, request a new one" answer instead of a confusing 404.
   await run(env, 'UPDATE password_reset_tokens SET used_at = ? WHERE token_hash = ?', nowIso(), hash);

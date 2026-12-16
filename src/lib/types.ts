@@ -80,7 +80,7 @@ export type AccessOrigin = 'user' | 'position' | 'department' | 'fixed' | 'none'
 export type InheritedOrigin = 'position' | 'department' | 'none';
 
 /** `ownGrant`: given one by one; no category baseline or group tick reaches it (owner statement close part 2b). */
-export interface AccessArea { key: string; label: string; managed: boolean; ownGrant?: boolean; noEdit?: boolean }
+export interface AccessArea { key: string; label: string; managed: boolean; ownGrant?: boolean; noEdit?: boolean; tickAt?: 'view' | 'edit'; under?: string }
 export interface AccessCategory { group: string; areas: AccessArea[] }
 
 /** Stored rows only. A missing key means inherit (area) or not set (category); category keys are `group:<Category>`. */
@@ -109,6 +109,8 @@ export interface PersonAccessArea {
   /** Given one by one: the group's ticks leave it alone (owner statement close part 2b). */
   ownGrant?: boolean;
   noEdit?: boolean;
+  tickAt?: 'view' | 'edit';
+  under?: string;
 }
 
 export interface PersonAccess {

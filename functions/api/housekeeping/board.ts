@@ -1,3 +1,4 @@
+import { maySeeCleanerPay } from '../../_lib/cleaningPowers';
 import { type Env, all, one, json, fail, nowIso, afterResponse } from '../../_lib/db';
 import { requireSession, isFieldRole } from '../../_lib/auth';
 import { MYT_DATE, SHEET_CLEANER } from '../../_lib/ops';
@@ -24,6 +25,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, waitUntil
   if (!session) return response!;
   if (isFieldRole(session.role)) return fail('FORBIDDEN', 'Use your own job list.', 403);
 
+  const canSeePay = maySeeCleanerPay(session);
   const today = mytToday();
   const asked = new URL(request.url).searchParams.get('date');
   const date = isDay(asked) ? asked : today;
@@ -181,7 +183,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, waitUntil
         guestOut, guestLeftAt: leftAt, // The automatic mark records the checkout time in +08:00 form (lib/guestLeft); a staff tap is always a UTC instant.
         guestLeftAuto: !!r.guest_left_at && r.guest_left_at.endsWith('+08:00'),
         // What the clean is charged (external) and what the cleaner is paid (internal): the job's own, else the price table.
-        amount: r.amount ?? p.external, cleanerPay: r.cleaner_pay ?? p.internal, priceSource: r.amount != null ? 'job' : p.source, external: null,
+        amount: r.amount ?? p.external, cleanerPay: canSeePay ? r.cleaner_pay ?? p.internal : null, priceSource: r.amount != null ? 'job' : p.source, external: null,
         startedAt: r.started_at ?? null, completedAt: r.completed_at ?? null,
         photoCount: Number(r.photos), videoCount: Number(r.videos),
         checklist: { done: Number(r.ticks), total: standardItems(r.kind).length + Number(r.custom_items) },
@@ -206,7 +208,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, waitUntil
       unit: { bedrooms: null, bathrooms: null, size: null, layout: null }, previous: null, next: null, nextLater: null,
       guestOut: false, guestLeftAt: null, guestLeftAuto: false, startedAt: r.started_at ?? null, completedAt: r.completed_at ?? null,
       photoCount: Number(r.photos), videoCount: Number(r.videos), checklist: { done: 0, total: 0 },
-      amount: r.amount, cleanerPay: r.cleaner_pay, priceSource: 'job',
+      amount: r.amount, cleanerPay: canSeePay ? r.cleaner_pay : null, priceSource: 'job',
       external: { address: r.external_address, clientName: r.external_client ?? null, clientPhone: r.external_phone ?? null },
     })),
   });

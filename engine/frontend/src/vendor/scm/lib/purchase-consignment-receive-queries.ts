@@ -25,6 +25,7 @@ import { authedFetch } from './authed-fetch';
 import { writeFailed, writeFailedAs } from './mutation-error';
 import { idempotentInit } from '../../../lib/idempotency';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
+import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
 
 /* ── List ────────────────────────────────────────────────────────────── */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -37,12 +38,17 @@ export const usePurchaseConsignmentReceives = (status?: string) => useQuery({
 });
 
 /* ── Detail ──────────────────────────────────────────────────────────── */
-export const usePurchaseConsignmentReceiveDetail = (id: string | null) => useQuery({
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  queryKey: ['pc-receive-detail', id],
-  queryFn: () => authedFetch<{ grn: any; items: any[] }>(`/purchase-consignment-receives/${id}`),
-  enabled: Boolean(id), staleTime: 30_000, retry: retryUnlessClientError, retryDelay: 800,
-});
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type PurchaseConsignmentReceiveDetail = { grn: any; items: any[] };
+export const PURCHASE_CONSIGNMENT_RECEIVE_REF: DocRefSpec<PurchaseConsignmentReceiveDetail> = {
+  detailKey: (recordId) => ['pc-receive-detail', recordId],
+  refKey: (docNumber) => ['pc-receive-ref', docNumber],
+  fetchDetail: (ref) => authedFetch<PurchaseConsignmentReceiveDetail>(`/purchase-consignment-receives/${encodeURIComponent(ref)}`),
+  recordIdOf: (detail) => String(detail.grn.id),
+  docNumberOf: (detail) => detail.grn.receive_number ?? null,
+  pagePath: (ref) => `/scm/purchase-consignment-receives/${encodeURIComponent(ref)}`,
+};
+export const usePurchaseConsignmentReceiveDetail = (ref: string | null) => useDocByRef(PURCHASE_CONSIGNMENT_RECEIVE_REF, ref);
 
 /* ── Outstanding PC Order lines (From-Order multi-picker) ─────────────── */
 export type OutstandingPcOrderLine = {

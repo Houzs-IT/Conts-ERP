@@ -650,6 +650,9 @@ export type EntryCandidate = EntryCandidateSource & {
   amountSen: number;
   /** Days between the entry and the movement. 0 is the same day. */
   daysApart: number;
+  /** Outside the week: a voucher written long before the bank paid it. Only
+      ever offered for a person to choose, never matched without asking. */
+  late?: boolean;
 };
 
 /** How far apart a bank movement and its entry may be and still be offered.
@@ -657,6 +660,14 @@ export type EntryCandidate = EntryCandidateSource & {
     keyed the day after it left, and a weekend either side. Beyond that the
     coincidence of an equal amount stops being evidence. */
 export const ENTRY_MATCH_WINDOW_DAYS = 7;
+
+/** How long a payment voucher may wait for the bank and still be offered
+    (owner 2026-12-15, on October's wifi vouchers paid in November: 「some
+    payment vouchers are issued already but might take a long time to proceed
+    bank transaction」). Money OUT only, and only an entry dated BEFORE the
+    bank's day — a voucher is written, then paid. Offered to choose, never
+    matched by the obvious-ones rule, which keeps to the week. */
+export const ENTRY_PAID_LATER_DAYS = 183;
 
 const DAY_MS = 86_400_000;
 const daysBetween = (a: string, b: string): number =>
@@ -667,16 +678,22 @@ const daysBetween = (a: string, b: string): number =>
  *
  * `claimed` is every je_no some movement already points at — including this
  * statement's own, so an entry cannot be offered twice on one screen.
+ *
+ * `paidLaterDays`, when given, also offers a payment's entries written up to
+ * that many days before the bank paid them, marked `late`, after the week's.
+ * Left out, only the week is offered — the obvious-ones rule calls it so.
  */
 export function entryCandidatesFor(
   movement: { bookedOn: string; amountSen: number },
   ledger: EntryCandidateSource[],
   claimed: ReadonlySet<string>,
+  opts: { paidLaterDays?: number } = {},
 ): EntryCandidate[] {
   /* A movement with no date cannot be windowed, and a window is the only thing
      keeping an equal amount from being a coincidence. Offer nothing rather than
      offer everything. */
   if (!/^\d{4}-\d{2}-\d{2}$/.test(movement.bookedOn)) return [];
+  const paidLater = movement.amountSen < 0 ? Math.max(opts.paidLaterDays ?? 0, ENTRY_MATCH_WINDOW_DAYS) : ENTRY_MATCH_WINDOW_DAYS;
 
   const out: EntryCandidate[] = [];
   for (const e of ledger) {
@@ -685,8 +702,9 @@ export function entryCandidatesFor(
     if (amountSen !== movement.amountSen) continue;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(e.entryDate)) continue;
     const daysApart = daysBetween(e.entryDate, movement.bookedOn);
-    if (daysApart > ENTRY_MATCH_WINDOW_DAYS) continue;
-    out.push({ ...e, amountSen, daysApart });
+    if (daysApart <= ENTRY_MATCH_WINDOW_DAYS) { out.push({ ...e, amountSen, daysApart }); continue; }
+    /* Past the week: only a payment's voucher, written before the bank paid it. */
+    if (e.entryDate < movement.bookedOn && daysApart <= paidLater) out.push({ ...e, amountSen, daysApart, late: true });
   }
 
   /* Closest day first, then oldest, then by entry number — which is posting
@@ -698,6 +716,43 @@ export function entryCandidatesFor(
     a.daysApart - b.daysApart
     || a.entryDate.localeCompare(b.entryDate)
     || a.jeNo.localeCompare(b.jeNo));
+}
+
+/** The long numbers in a text — an account number, a bill number — six digits
+    or more, each once. A run that opens on a date ("20261105HLBBMYKL…", a
+    DuitNow reference) is the day it was sent, shared by every payment that
+    day, and is no one's account. */
+const STARTS_WITH_DATE = /^20[2-3]\d(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])/;
+const longNumbersIn = (text: string): string[] =>
+  [...new Set((String(text).match(/\d{6,}/g) ?? []).filter((n) => !STARTS_WITH_DATE.test(n)))];
+
+/**
+ * Does the bank's text carry the number the entry was written for? Telcos
+ * print the account (TM's 7038429614, TIME's 29495918072317 — the account
+ * 294959180723 with two digits after it), and the ERP's utility vouchers name
+ * it ("Internet 2026-11 7038429614"). Twenty RM 94.35 bills a month are one
+ * amount; the account number is what tells them apart (owner 2026-12-15 —
+ * line 9's D3807 payment was matched to A1811's bill).
+ */
+export function numbersAgree(bankText: string, entryText: string | null | undefined): boolean {
+  const bank = longNumbersIn(bankText);
+  const entry = longNumbersIn(entryText ?? '');
+  return entry.some((n) => bank.some((b) => b === n || (n.length >= 8 && b.startsWith(n))));
+}
+
+/**
+ * The candidates with what each entry was FOR (`detail` — the other leg's
+ * line, "SKYLINE A-18-11 WIFI NOV 26"), the ones whose number the bank's text
+ * carries first, the order otherwise kept.
+ */
+export function withDetail<T extends EntryCandidate>(
+  candidates: T[], bankText: string, detailOf: ReadonlyMap<string, string>,
+): Array<T & { detail: string | null; numberAgrees: boolean }> {
+  const out = candidates.map((c) => {
+    const detail = detailOf.get(c.jeNo) ?? null;
+    return { ...c, detail, numberAgrees: numbersAgree(bankText, detail) };
+  });
+  return [...out.filter((c) => c.numberAgrees), ...out.filter((c) => !c.numberAgrees)];
 }
 
 /* ── The obvious ones (docs/bugs/0814) ────────────────────────────────────────

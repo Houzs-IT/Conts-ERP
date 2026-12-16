@@ -51,6 +51,7 @@ import {
   user_departments,
   users,
 } from "../db/schema";
+import { SIGN_IN_THROUGH_PROPERTY_OS, isContsSsoAccount, statusReasonPatch } from "../conts/sso-account";
 import { alias } from "drizzle-orm/pg-core";
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
@@ -1271,13 +1272,9 @@ app.patch("/:id", requirePermissionOrSalesDirector("users.manage"), async (c) =>
     set.status = body.status;
   }
 
-  // Reason note tracks WHY an account was disabled. Re-enabling clears it;
-  // otherwise an explicit reason is stored when provided.
-  if (body.status === "active") {
-    set.status_reason = null;
-  } else if (body.status_reason !== undefined) {
-    set.status_reason = body.status_reason?.trim() || null;
-  }
+  // Reason note tracks WHY an account was disabled (statusReasonPatch).
+  const reason = statusReasonPatch(body.status, body.status_reason);
+  if (reason !== undefined) set.status_reason = reason;
 
   // Org-chart division — free-text sub-grouping within a department (mig 0021).
   if (body.division !== undefined) {
@@ -1685,8 +1682,13 @@ app.delete("/:id", requirePermission("users.manage"), async (c) => {
     return c.json({ ok: true, action: "deleted" });
   }
 
-  // Soft-delete (default for joined users).
-  await db.update(users).set({ status: "disabled" }).where(eq(users.id, id));
+  // Soft-delete (default for joined users). The reason is overwritten like any
+  // switch-off (statusReasonPatch): an old "access ended in Property OS" reason
+  // left behind would let the next Property OS sign-on switch it back on.
+  await db
+    .update(users)
+    .set({ status: "disabled", status_reason: statusReasonPatch("disabled", undefined) })
+    .where(eq(users.id, id));
 
   // The lorries default-driver clear that used to sit here is gone for the same
   // reason as in the hard-delete block above: the column does not exist in
@@ -1872,12 +1874,15 @@ app.post("/:id/reset-password", requirePermission("users.manage"), async (c) => 
       email: users.email,
       name: users.name,
       status: users.status,
+      sso_source: users.sso_source,
     })
     .from(users)
     .where(eq(users.id, id))
     .limit(1);
   if (targetRow.length === 0) return c.json({ error: "User not found" }, 404);
   const target = targetRow[0];
+  // An account Property OS owns has no password here; its password is reset in Property OS (DC-02).
+  if (isContsSsoAccount(target)) return c.json({ error: SIGN_IN_THROUGH_PROPERTY_OS }, 409);
 
   if (target.status === "invited") {
     // Invited users haven't set a password yet — the existing invitation

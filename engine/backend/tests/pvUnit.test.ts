@@ -4,7 +4,14 @@
      · a unit makes its line Rental (plan 2026-11-02-voucher-line-purpose); one that is not a Property OS unit is refused;
      · editing a voucher keeps each line's unit unless the edit names another or clears it. */
 import { Hono } from 'hono';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
+import { fakeRunScmPgCommand } from './lib/fake-scm-command';
+
+// The lines' delete-then-insert runs in one transaction (review of #1768): the fake rolls back like the real one.
+vi.mock('../src/scm/lib/pg-supabase-transaction', async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  runScmPgCommand: fakeRunScmPgCommand,
+}));
 import { fakeSb, publicTablesOnly, type Row } from '../src/scm/lib/fake-postgrest';
 import { pvLines } from '../src/acc/rules';
 import { buildLines, updatePaymentVoucherHandler } from '../src/scm/routes/payment-vouchers';

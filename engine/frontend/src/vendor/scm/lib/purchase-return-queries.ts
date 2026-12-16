@@ -23,6 +23,7 @@ import { writeFailed, writeFailedAs } from './mutation-error';
 import { idempotentInit } from '../../../lib/idempotency';
 import { serviceNotify } from './dialog-service';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
+import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
 
 /* ── movementErrors: a SUCCESS that moved no stock ─────────────────────────
    Every purchase-return write that touches inventory answers with the document
@@ -58,11 +59,16 @@ export const usePurchaseReturns = (status?: string) =>
     retry: retryUnlessClientError,
   });
 
-export const usePurchaseReturnDetail = (id: string | null) => useQuery({
-  queryKey: ['purchase-return-detail', id],
-  queryFn: () => authedFetch<{ purchaseReturn: any; items: any[] }>(`/purchase-returns/${id}`),
-  enabled: Boolean(id), staleTime: 30_000, retry: retryUnlessClientError, retryDelay: 800,
-});
+type PurchaseReturnDetail = { purchaseReturn: any; items: any[] };
+export const PURCHASE_RETURN_REF: DocRefSpec<PurchaseReturnDetail> = {
+  detailKey: (recordId) => ['purchase-return-detail', recordId],
+  refKey: (docNumber) => ['purchase-return-ref', docNumber],
+  fetchDetail: (ref) => authedFetch<PurchaseReturnDetail>(`/purchase-returns/${encodeURIComponent(ref)}`),
+  recordIdOf: (detail) => String(detail.purchaseReturn.id),
+  docNumberOf: (detail) => detail.purchaseReturn.return_number ?? null,
+  pagePath: (ref) => `/scm/purchase-returns/${encodeURIComponent(ref)}`,
+};
+export const usePurchaseReturnDetail = (ref: string | null) => useDocByRef(PURCHASE_RETURN_REF, ref);
 
 /* The pool a PO-sourced return draws from (2026-08-21): the PO's POSTED GRN
    lines with remaining (accepted − returned) > 0, each carrying its grnItemId

@@ -42,7 +42,9 @@ const {
 }));
 
 vi.mock('../../components/doc-attachments/DocAttachments', () => ({ DocAttachments: () => null, LineFilesButton: () => null })); // has its own tests and API check
+vi.mock("../../lib/docRef", async (importOriginal) => ({ ...(await importOriginal<typeof import("../../lib/docRef")>()), useDocNumberInAddress: () => undefined }));
 vi.mock("../../vendor/scm/lib/sales-invoice-queries", () => ({
+  SALES_INVOICE_REF: { pagePath: (ref: string) => `/scm/sales-invoices/${ref}` },
   useSalesInvoiceDetail: detail,
   useSalesInvoicePayments: payments,
   useUpdateSalesInvoiceStatus: updateStatus,

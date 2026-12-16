@@ -21,6 +21,7 @@ html.conts-embedded[data-beta-skin="night"] {
   --conts-page: linear-gradient(rgba(47,107,255,.07) 1px,transparent 1px) 0 0/44px 44px,linear-gradient(90deg,rgba(47,107,255,.07) 1px,transparent 1px) 0 0/44px 44px,linear-gradient(180deg,rgba(16,18,26,.25),rgba(16,18,26,.35)),radial-gradient(45% 40% at 18% 12%,rgba(70,110,255,.35) 0%,rgba(70,110,255,0) 70%),radial-gradient(40% 40% at 88% 70%,rgba(150,90,255,.28) 0%,rgba(150,90,255,0) 70%),radial-gradient(35% 35% at 50% 100%,rgba(60,180,255,.18) 0%,rgba(60,180,255,0) 70%),linear-gradient(160deg,#151823 0%,#0D0F16 100%);
 }
 html.conts-embedded main.paper-grain,
+html.conts-embedded[data-beta-skin="night"] .paper-grain,
 html.conts-embedded .page-head {
   background: var(--conts-page);
   background-attachment: fixed;

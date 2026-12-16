@@ -7,8 +7,9 @@
      · a voucher paying one project's bills names that project; one paying bills of two projects names none and is
        split over them, each bill's amount by its lines (chew 11 Nov 2026). */
 import { describe, expect, test } from 'vitest';
+import { withPoLineProjects } from '../scm/lib/fake-po-line-projects';
 import { fakeSb, publicTablesOnly, type Row } from '../scm/lib/fake-postgrest';
-import { billProjectLines, checkVoucherLimit, projectLimit, projectOfBills, settlementProjects } from './project-limit';
+import { billProjectLines, checkVoucherLimit, projectLimit, projectOfBills, projectsOfPurchaseInvoice, settlementProjects } from './project-limit';
 
 const CO = 1;
 const pv = (id: string, sen: number, over: Row = {}): Row[] => [
@@ -152,6 +153,25 @@ describe('the project a voucher pays', () => {
         { sen: 5_000, lines: [{ projectId: 7, sen: 1 }] },
       ],
     });
+  });
+
+  test('a PO whose lines are for two projects puts its invoice on both, by what it buys for each (chew, 16 Dec 2026)', async () => {
+    const sb = world(withPoLineProjects<Record<string, Row[]>>({
+      purchase_orders: [{ id: 'po-1', company_id: CO, project_id: 7 }, { id: 'po-2', company_id: CO, project_id: null }],
+      purchase_order_items: [
+        { id: 'i1', company_id: CO, purchase_order_id: 'po-1', project_id: null, line_total_sen: 30_000 },
+        { id: 'i2', company_id: CO, purchase_order_id: 'po-1', project_id: 9, line_total_sen: 10_000 },
+        { id: 'i3', company_id: CO, purchase_order_id: 'po-2', project_id: null, line_total_sen: 10_000 },
+      ],
+      purchase_invoices: [{ id: 'pi-1', company_id: CO, purchase_order_id: 'po-1' }],
+      grns: [{ id: 'gr-1', company_id: CO, project_id: 8 }],
+    }));
+    const both = [{ projectId: 7, sen: 30_000 }, { projectId: 9, sen: 10_000 }];
+    expect(await projectOfBills(sb, CO, { piIds: ['pi-1'], apInvoiceIds: [] })).toEqual({ ok: true, projectId: null, projects: [7, 9] });
+    expect(await billProjectLines(sb, CO, [{ pi_id: 'pi-1', ap_invoice_id: null, amount_sen: 8_000 }])).toEqual({ ok: true, bills: [{ sen: 8_000, lines: both }] });
+    expect(await projectsOfPurchaseInvoice(sb, CO, { purchase_order_id: 'po-1', grn_id: 'gr-1' })).toEqual(both);
+    expect(await projectsOfPurchaseInvoice(sb, CO, { purchase_order_id: 'po-2', grn_id: 'gr-1' })).toEqual([{ projectId: 8, sen: 1 }]);
+    expect(await projectsOfPurchaseInvoice(sb, CO, { purchase_order_id: 'po-2' })).toEqual([]);
   });
 });
 

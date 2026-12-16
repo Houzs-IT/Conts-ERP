@@ -21,6 +21,7 @@ import { piListParams } from './pi-list-export';
 import { idempotentInit } from '../../../lib/idempotency';
 import { serviceNotify } from './dialog-service';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
+import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
 import { applyPiListMrpEnrichment, type EnrichablePiRow, type PiListMrpEnrichment } from '../../../lib/piListEnrichment';
 
 /* ── Purchase Invoice ────────────────────────────────────────────────── */
@@ -142,13 +143,18 @@ export function useEnrichedPiListRows<T extends EnrichablePiRow>(
     [rows, byId],
   );
 }
-export const usePurchaseInvoiceDetail = (id: string | null) => useQuery({
-  queryKey: ['purchase-invoice-detail', id],
-  // customerDos = OUR delivery order(s) this purchase covers, resolved
-  // server-side through the so_item_id chain (back-to-back POs only).
-  queryFn: () => authedFetch<{ purchaseInvoice: any; items: any[]; customerDos?: Array<{ id: string; do_number: string }> }>(`/purchase-invoices/${id}`),
-  enabled: Boolean(id), staleTime: 30_000, retry: retryUnlessClientError, retryDelay: 800,
-});
+// customerDos = OUR delivery order(s) this purchase covers, resolved
+// server-side through the so_item_id chain (back-to-back POs only).
+type PurchaseInvoiceDetail = { purchaseInvoice: any; items: any[]; customerDos?: Array<{ id: string; do_number: string }> };
+export const PURCHASE_INVOICE_REF: DocRefSpec<PurchaseInvoiceDetail> = {
+  detailKey: (recordId) => ['purchase-invoice-detail', recordId],
+  refKey: (docNumber) => ['purchase-invoice-ref', docNumber],
+  fetchDetail: (ref) => authedFetch<PurchaseInvoiceDetail>(`/purchase-invoices/${encodeURIComponent(ref)}`),
+  recordIdOf: (detail) => String(detail.purchaseInvoice.id),
+  docNumberOf: (detail) => detail.purchaseInvoice.invoice_number ?? null,
+  pagePath: (ref) => `/scm/purchase-invoices/${encodeURIComponent(ref)}`,
+};
+export const usePurchaseInvoiceDetail = (ref: string | null) => useDocByRef(PURCHASE_INVOICE_REF, ref);
 /* PATCH /purchase-invoices/:id/post can answer 200 with the invoice confirmed
    but its payables entry refused (`ledger.posted === false`). Null when booked. */
 export function piNotBookedProblem(res: unknown): string | null {

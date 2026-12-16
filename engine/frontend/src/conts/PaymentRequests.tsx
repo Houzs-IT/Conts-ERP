@@ -68,7 +68,11 @@ const no = (r: Row) => (r.kind === "request" ? r.q.requestNo : r.c.receiptNo);
 const poOf = (r: Row) => (r.kind === "request" ? r.q.poNumber : r.c.poNumber) ?? null;
 const askedOn = (r: Row) => (r.kind === "request" ? r.q.createdAt.slice(0, 10) : r.c.spendDate);
 const by = (r: Row) => (r.kind === "request" ? r.q.requesterName : r.c.submitterName);
-const payee = (r: Row) => (r.kind === "request" ? r.q.payeeName : r.c.submitterName);
+const payTo = (c: Receipt) => c.payTo ?? c.submitterName;
+/** Beside an account that is not the person's own: whose saved one it is, or that it is nobody's, so finance looks twice. */
+export const accountNote = (c: Receipt) =>
+  (!c.bank?.differsFromSaved ? "" : c.bankSavedFor ? ` · ${c.bankSavedFor}'s saved account` : " · not the saved account");
+const payee = (r: Row) => (r.kind === "request" ? r.q.payeeName : payTo(r.c));
 const amount = (r: Row) => (r.kind === "request" ? r.q.amountSen : r.c.amountSen);
 /** The page's tabs: payment requests, staff claims, and utility bills (requests made from bills). */
 const TABS = ["requests", "claims", "utilities"] as const;
@@ -83,7 +87,7 @@ const accountOf = (r: PaymentRequest, l: Line): string | null =>
   l.accountCode ?? (r.fromBills ? UTILITY_ACCRUAL.find(([kind]) => kind.test(l.description ?? ""))?.[1] ?? null : null);
 
 /** The New voucher form's lines, payee and notes from these requests and claims (chew, 16 Nov 2026). */
-const voucherPrefill = (rows: Row[]): ClaimsPrefill => {
+export const voucherPrefill = (rows: Row[]): ClaimsPrefill => {
   const payees = [...new Set(rows.map(payee))];
   const many = payees.length > 1;
   return {
@@ -98,7 +102,7 @@ const voucherPrefill = (rows: Row[]): ClaimsPrefill => {
         department: l.department, unitId: l.unitId, projectId: l.projectId, subDepartmentId: l.subDepartmentId ?? null, accountCode: accountOf(r.q, l), paymentRequestId: r.q.id,
       }))
       : r.c.lines.map((l) => ({
-        description: [many ? r.c.submitterName : null, l.description ?? r.c.vendorName ?? `Receipt ${r.c.receiptNo}`].filter(Boolean).join(" · "), amountSen: l.amountSen,
+        description: [many ? payTo(r.c) : null, l.description ?? r.c.vendorName ?? `Receipt ${r.c.receiptNo}`].filter(Boolean).join(" · "), amountSen: l.amountSen,
         department: l.department, unitId: l.unitId, projectId: l.projectId, subDepartmentId: l.subDepartmentId ?? null, accountCode: l.accountCode, staffReceiptId: r.c.id,
       })))),
   };
@@ -221,8 +225,8 @@ export function PaymentRequests() {
         </span>
       ) : (
         <span>
-          {r.c.submitterName} <span className="text-xs text-ink-muted">(claim)</span>
-          {r.c.bank ? <span className="block text-xs text-ink-muted">{r.c.bank.bankName} {r.c.bank.accountNo}{r.c.bank.differsFromSaved ? " · not the saved account" : ""}</span>
+          {payTo(r.c)} <span className="text-xs text-ink-muted">(claim)</span>
+          {r.c.bank ? <span className="block text-xs text-ink-muted">{r.c.bank.bankName} {r.c.bank.accountNo}{accountNote(r.c)}</span>
             : <span className="block text-xs text-err">No bank details</span>}
           {r.c.keepsFloat && <span className="block text-xs text-err" style={{ maxWidth: 260, whiteSpace: "normal" }}>{floatWarningText(r.c.keepsFloat)}</span>}
         </span>
@@ -450,6 +454,7 @@ function RowDetail({ r, lineText }: { r: Row; lineText: (l: Line) => string }) {
           {field("By", <>{r.c.submitterName}{r.c.keepsFloat && <span className="block text-xs text-err">{floatWarningText(r.c.keepsFloat)}</span>}</>)}
           {field("Shop", r.c.vendorName)}
           {r.c.poNumber && field("PO", r.c.poNumber)}
+          {payTo(r.c) !== r.c.submitterName && field("Pay", payTo(r.c))}
           {field("Bank", r.c.bank ? `${r.c.bank.bankName} ${r.c.bank.accountNo}` : <span className="text-err">No bank details</span>)}
           {field("Amount", <Money sen={r.c.amountSen} />)}
           {field("Note", r.c.note)}

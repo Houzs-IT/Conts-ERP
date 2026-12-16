@@ -10,6 +10,7 @@
 //
 // Mounted at '/delivery-orders-mfg' in apps/api/src/index.ts.
 
+import { preferredTripOfStops } from '../lib/trip-stop-pick';
 import { lineDiscountShare } from '../shared/line-discount-share';
 import { Hono } from 'hono';
 import { propagateDoCrewToTrip } from '../lib/trip-crew-sync';
@@ -93,6 +94,7 @@ import { enrichLinesWithFabricSupplierCode } from '../lib/fabric-supplier-code';
 import { scopeToCompany, scopeToAllowedCompanies, activeCompanyId, stampCompany, companyDocPrefix, docPrefixForCode, companyCodeMap,
   isCrossCompanySource, crossCompanyConversionBlocked,
   requireActiveCompanyId, scopeToCompanyId, scopeToCompanyIdOrOpen, NOT_THIS_COMPANY } from '../lib/companyScope';
+import { DELIVERY_ORDER_DOC, resolveDocId } from '../lib/doc-ref';
 import { stampSoRefsCamel } from '../lib/so-ref-lookup';
 import type { getSupabaseService } from '../../db/supabase';
 import { SO_CONVERT_HEADER, soHeaderToDoSource, missingSourceFields } from '../lib/so-to-do-fields';
@@ -3065,7 +3067,10 @@ deliveryOrdersMfg.get('/so-source/:docNo', async (c) => {
 
 // ── Detail ──────────────────────────────────────────────────────────────
 deliveryOrdersMfg.get('/:id', async (c) => {
-  const sb = c.get('supabase'); const id = c.req.param('id');
+  const sb = c.get('supabase');
+  const resolved = await resolveDocId(DELIVERY_ORDER_DOC, c.req.param('id'), (q) => scopeToCompany(q, c), sb);
+  if (!resolved.ok) return c.json(resolved.body, resolved.status);
+  const id = resolved.id;
   const [h, i] = await Promise.all([
     // Company-scoped (owner 2026-08-10 audit) — a bare uuid must not read
     // another company's delivery order.
@@ -5651,10 +5656,11 @@ export const patchDeliveryOrderStatusHandler = async (c: any) => {
      is accepted) — only once the DO itself saved, and never failing the save. */
   if (startsRun) {
     try {
-      const { data: stop, error: stopErr } = await sb.from('trip_stops').select('trip_id').eq('do_id', id)
-        .order('created_at', { ascending: false }).limit(1).maybeSingle();
+      // The run the DO rides now (a COMPLETED run's stop can still be there after a redelivery; review of #1768).
+      const { data: stops, error: stopErr } = await sb.from('trip_stops').select('trip_id, created_at').eq('do_id', id)
+        .order('created_at', { ascending: false });
       if (stopErr) throw new Error(stopErr.message);
-      await startTripIfPlanned(sb, (stop as { trip_id: string | null } | null)?.trip_id ?? null);
+      await startTripIfPlanned(sb, await preferredTripOfStops(sb, (stops ?? []) as Array<{ trip_id: string | null; created_at?: string | null }>));
     } catch (e) { console.error('[do-status] could not start the trip:', e); }
   }
 

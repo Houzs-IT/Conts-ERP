@@ -43,6 +43,8 @@ const lineSchema = z.object({
   deliveryAfterDays: int.min(0).max(3650).nullable().optional(),
   /* Packages module (owner, 20 Nov 2026): the package this line was added from; screen only, never printed. */
   fromPackageId: z.string().uuid().nullable().optional(),
+  remark: z.string().max(500).optional(),
+  variants: z.record(z.string(), z.unknown()).optional(),
   pageBreakBefore: z.boolean().optional().default(false),
   voChange: z.enum(['ADD', 'OMIT']).nullable().optional(),
   omitTargetLineId: z.string().uuid().nullable().optional(),
@@ -94,6 +96,8 @@ export interface NormLine {
   deliveryAfterDays: number | null;
   /** The package (scm.reno_quotation_templates) the line was added from; null when typed by hand. */
   fromPackageId?: string | null;
+  remark?: string;
+  variants?: Record<string, unknown>;
   pageBreakBefore: boolean;
   voChange: 'ADD' | 'OMIT' | null;
   omitTargetLineId: string | null;
@@ -189,6 +193,8 @@ export function normaliseSections(input: unknown, mode: 'doc' | 'vo' = 'doc', uo
         processingAfterDays: l.processingAfterDays ?? null,
         deliveryAfterDays: l.deliveryAfterDays ?? null,
         fromPackageId: l.fromPackageId ?? null,
+        remark: (l.remark ?? '').trim(),
+        variants: l.variants ?? {},
         pageBreakBefore: l.pageBreakBefore,
         voChange: mode === 'vo' ? (l.voChange ?? 'ADD') : null,
         omitTargetLineId: mode === 'vo' ? (l.omitTargetLineId ?? null) : null,

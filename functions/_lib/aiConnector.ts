@@ -33,6 +33,8 @@ export function refuseConnectorSession(request: Request): Response | null {
   return null;
 }
 export const APPROVALS_PATH = /^\/api\/ai-connector\/approvals(\/|$)/;
+/** The AI action switches (one, every one) and their Change history: a connector token never reaches them. */
+export const SWITCHES_PATH = /^\/api\/ai-connector\/admin\/(settings|switch-history)(\/|$)/;
 
 /** "Name" for the audit log. */
 export const actorOf = (s: Session) => ({ actorId: s.userId, actorLabel: s.fullName || s.email });

@@ -69,6 +69,7 @@ const EVER_KNOWN_PAGE_KEYS: readonly string[] = [
   "scm.procurement",
   "scm.procurement.grn",
   "scm.procurement.mrp",
+  "scm.procurement.hinlim_stock",
   "scm.procurement.pi",
   "scm.procurement.po",
   "scm.procurement.pr",

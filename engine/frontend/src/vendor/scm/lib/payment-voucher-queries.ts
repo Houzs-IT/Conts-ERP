@@ -18,6 +18,7 @@ import {
 } from '../../../lib/requestCorrelation';
 import { idempotentInit } from '../../../lib/idempotency';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
+import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
 import { reportInBandFailure, type InBandFailure } from './mutation-error';
 
 // baseQuery is a custom-hook factory — only ever called from use* hooks below.
@@ -29,6 +30,9 @@ const baseQuery = <T>(key: string[], path: string) => useQuery({
   retry: retryUnlessClientError,
   retryDelay: 800,
 });
+
+/** Conts: where a voucher's money goes; `others` when it pays claims to more than one account (chew, 16 Dec 2026). */
+export type PayeeBank = { bankName: string; accountNo: string; accountName: string | null; others?: PayeeBank[] };
 
 /* List row + detail shapes are loosely typed (accessors read by name), matching
    the PI/GRN list convention. */
@@ -68,7 +72,7 @@ export type PaymentVoucherRow = Record<string, unknown> & {
   requester_emails?: string[];
   /** Conts (chew, 18 Nov 2026): where the money goes: the supplier's bank, or for a claim paid back the claim's or the
    *  person's saved bank (list only). */
-  payee_bank?: { bankName: string; accountNo: string; accountName: string | null } | null;
+  payee_bank?: PayeeBank | null;
 };
 
 export type PaymentVoucherAllocation = {
@@ -179,17 +183,22 @@ export const usePaymentListing = (q: { from: string; to: string; stages: Payment
   retryDelay: 800,
 });
 
-export const usePaymentVoucherDetail = (id: string | null) => useQuery({
-  queryKey: ['payment-voucher-detail', id],
-  queryFn: () => authedFetch<{
-    paymentVoucher: Record<string, unknown>;
-    lines: Array<Record<string, unknown>>;
-    allocations: PaymentVoucherAllocation[];
-    /** The unit or project each line names, by line id (printed under its description). */
-    lineTargets?: Record<string, string>;
-  }>(`/payment-vouchers/${id}`),
-  enabled: !!id,
-});
+type PaymentVoucherDetail = {
+  paymentVoucher: Record<string, unknown>;
+  lines: Array<Record<string, unknown>>;
+  allocations: PaymentVoucherAllocation[];
+  /** The unit or project each line names, by line id (printed under its description). */
+  lineTargets?: Record<string, string>;
+};
+export const PAYMENT_VOUCHER_REF: DocRefSpec<PaymentVoucherDetail> = {
+  detailKey: (recordId) => ['payment-voucher-detail', recordId],
+  refKey: (docNumber) => ['payment-voucher-ref', docNumber],
+  fetchDetail: (ref) => authedFetch<PaymentVoucherDetail>(`/payment-vouchers/${encodeURIComponent(ref)}`),
+  recordIdOf: (detail) => String(detail.paymentVoucher.id),
+  docNumberOf: (detail) => (detail.paymentVoucher.pv_number as string | null | undefined) ?? null,
+  pagePath: (ref) => `/scm/payment-vouchers/${encodeURIComponent(ref)}`,
+};
+export const usePaymentVoucherDetail = (ref: string | null) => useDocByRef(PAYMENT_VOUCHER_REF, ref);
 
 /* `idempotencyKey` is OPTIONAL and must be destructured OUT of the body — the
    rest-spread would otherwise post it as a voucher field. Pass one per voucher

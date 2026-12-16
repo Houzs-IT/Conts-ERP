@@ -294,14 +294,14 @@ describe("soProceedingAddressErrors", () => {
 
   it("collects EVERY missing one at once, not the first", () => {
     const got = soProceedingAddressErrors({ ...filled, address1: "", postcode: "", deliveryDate: "" });
-    expect(got).toEqual(["address line 1", "postcode", "delivery date"]);
+    expect(got).toEqual(["address line 1 (unit number)", "postcode", "delivery date"]);
   });
 
   /* Ticking it BLANKS the address out of the payload, so a typed address that
      is about to be discarded still counts as missing. */
   it("counts the address as missing when 'fill in later' is ticked, even if typed", () => {
     const got = soProceedingAddressErrors({ ...filled, fillAddressLater: true });
-    expect(got).toEqual(["address line 1", "postcode"]);
+    expect(got).toEqual(["address line 1 (unit number)", "postcode"]);
   });
 
   it("a whitespace-only processing date is not a proceeding order", () => {

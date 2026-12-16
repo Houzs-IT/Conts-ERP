@@ -178,3 +178,49 @@ describe("scheduleOntoTrip — the sweep runs on the SO/DO path", () => {
     expect(body).toContain("state: 'FAILED'");
   });
 });
+
+/* NOTHING IS EVER DELETED THROUGH THE AI CONNECTOR (owner rule, 15 Dec 2026), and a
+ * re-schedule is one of its actions: a stop on a trip that has gone out or is done
+ * is the record of a delivery. Only a stop on a PLANNED trip is moved off. */
+import { splitOtherTripStops } from "../src/scm/routes/delivery-planning";
+
+describe("splitOtherTripStops — which stops on other trips a re-schedule may move", () => {
+  test("stops on PLANNED trips are movable, by id", () => {
+    expect(splitOtherTripStops([{ id: "s1", trip_id: "t1" }, { id: "s2", trip_id: "t2" }], [{ id: "t1", status: "PLANNED" }, { id: "t2", status: "planned" }]))
+      .toEqual({ state: "MOVABLE", stopIds: ["s1", "s2"] });
+  });
+  test("a stop on a trip that is out on the road refuses the whole re-schedule", () => {
+    const r = splitOtherTripStops([{ id: "s1", trip_id: "t1" }, { id: "s2", trip_id: "t2" }], [{ id: "t1", status: "PLANNED" }, { id: "t2", status: "IN_PROGRESS" }]);
+    expect(r.state).toBe("LOCKED");
+    if (r.state === "LOCKED") expect(r.tripIds).toEqual(["t2"]);
+  });
+  test("review of #1768: a COMPLETED trip's stop is the record, left as it is, and the redelivery goes ahead", () => {
+    expect(splitOtherTripStops([{ id: "s1", trip_id: "t1" }, { id: "s2", trip_id: "t2" }], [{ id: "t1", status: "PLANNED" }, { id: "t2", status: "COMPLETED" }]))
+      .toEqual({ state: "MOVABLE", stopIds: ["s1"] });
+    expect(splitOtherTripStops([{ id: "s1", trip_id: "t1" }], [{ id: "t1", status: "completed" }])).toEqual({ state: "MOVABLE", stopIds: [] });
+  });
+  test("review of #1768: the trip check runs before any write and refuses with 409", () => {
+    const so = routeSource.indexOf("const locked = await tripMoveRefusal(c, c.get('supabase'), { type, id }");
+    expect(so).toBeGreaterThan(0);
+    for (const write of ["assignSoCrew(", "advanceSoGeneration(sb, id, updates)", "await sb.from(table).update(updates)", "scheduleOntoTrip(c, sb, type, id"]) {
+      expect(routeSource.indexOf(write, so - 4000), write).toBeGreaterThan(so);
+    }
+    const assr = routeSource.indexOf("const locked = await tripMoveRefusal(c, c.get('supabase'), { type: 'assr'");
+    expect(assr).toBeGreaterThan(0);
+    expect(routeSource.indexOf("UPDATE assr_cases SET ${col}", assr - 4000)).toBeGreaterThan(assr);
+    expect(routeSource.indexOf("setAssrLegCrew(sb, caseId", assr - 4000)).toBeGreaterThan(assr);
+    expect(routeSource.match(/error: 'on_trip_out', message: locked \}, 409\)/g)?.length).toBe(2);
+  });
+  test("a trip that cannot be read counts as gone out (refused, never deleted)", () => {
+    expect(splitOtherTripStops([{ id: "s1", trip_id: "t9" }], []).state).toBe("LOCKED");
+    expect(splitOtherTripStops([{ id: "s1", tripId: "t1" }], [{ id: "t1", status: null }]).state).toBe("LOCKED");
+  });
+  test("a CANCELLED trip's stop is left as it is", () => {
+    expect(splitOtherTripStops([{ id: "s1", trip_id: "t1" }], [{ id: "t1", status: "CANCELLED" }])).toEqual({ state: "MOVABLE", stopIds: [] });
+  });
+  test("both schedule paths delete only the movable stops, by id", () => {
+    expect(routeSource).toContain(".in('id', movableStopIds)");
+    expect(routeSource).toContain(".in('id', others.stopIds)");
+    expect(routeSource.match(/otherTripStops\(sb, /g)?.length).toBe(4);
+  });
+});

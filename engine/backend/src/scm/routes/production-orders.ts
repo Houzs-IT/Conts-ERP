@@ -4,6 +4,7 @@
    production order shares no state with them: no SO quota (po_qty_picked), no allocations, no AutoCount, no GRN lock, no
    amendments, no email to a supplier. An order made from a PO to INHOUSE is created by the trigger in that migration. */
 
+import { runScmPgCommand } from '../lib/pg-supabase-transaction';
 import { Hono, type Context } from 'hono';
 import type { Env, Variables } from '../env';
 import { supabaseAuth } from '../middleware/auth';
@@ -25,6 +26,7 @@ import { todayMyt } from '../lib/my-time';
 import { mintMonthlyDocNo, insertWithDocNoRetry } from '../lib/doc-no';
 import { readStatusCounts } from '../lib/status-counts';
 import { scopeToCompany, activeCompanyId, stampCompany, companyDocPrefix, requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY } from '../lib/companyScope';
+import { PRODUCTION_ORDER_DOC, resolveDocId } from '../lib/doc-ref';
 import { enrichLinesWithFabricSupplierCode } from '../lib/fabric-supplier-code';
 import { signSoItemPhotoUrl, soItemPhotoBindings } from '../lib/r2';
 import { baseKeyOf, thumbKeyFor } from '../../services/photoThumbs';
@@ -84,7 +86,8 @@ async function builtInAmong(sb: Variables['supabase'], companyId: number, codes:
 export const builtInRefusal = (code: string) => ({ error: 'built_in_no_production', message: `${code} is Built-in: it goes on a PO from MRP, not a production order.` });
 
 const toProduction = (select: string): string => select.replace('items:purchase_order_items', 'items:production_order_items');
-const PRODUCTION_COLS = 'production_time_days, production_time_hours, plan_start, actual_start_at, project_id, source_po_id';
+// project_id comes with PO_HEADER_COLS, which every read below puts in front of these.
+const PRODUCTION_COLS = 'production_time_days, production_time_hours, plan_start, actual_start_at, source_po_id';
 const PRODUCTION_LIST_SELECT = `${toProduction(PO_LIST_SELECT)}, ${PRODUCTION_COLS}`;
 export const productionListSelect = (f: Parameters<typeof poListSelect>[0]): string => `${toProduction(poListSelect(f))}, ${PRODUCTION_COLS}`;
 
@@ -812,8 +815,10 @@ productionOrders.get('/workers', async (c) => {
 });
 
 productionOrders.get('/:id', async (c) => {
-  const id = c.req.param('id');
   const supabase = c.get('supabase');
+  const resolved = await resolveDocId(PRODUCTION_ORDER_DOC, c.req.param('id'), (q) => scopeToCompany(q, c), supabase);
+  if (!resolved.ok) return c.json(resolved.body, resolved.status);
+  const id = resolved.id;
   const [headerRes, itemsRes] = await Promise.all([
     scopeToCompany(supabase.from('production_orders')
       .select(`${PO_HEADER_COLS}, ${PRODUCTION_COLS}, actual_start_by_name, completion_grn_id, completion_do_id, completion_step, completion_error, supplier:suppliers(id, code, name, contact_person, phone, email, address)`)
@@ -1973,14 +1978,20 @@ productionOrders.put('/:id/workers', async (c) => {
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   const known = new Map(((roster ?? []) as Array<{ id: string; name: string; trade: string | null }>).map((w) => [w.id, w]));
   if (ids.some((x) => !known.has(x))) return c.json({ error: 'validation', message: 'Pick people from the list.' }, 422);
-  const { error: delErr } = await sb.from('production_order_workers').delete().eq('production_order_id', order.id).eq('how', 'ASSIGNED');
-  if (delErr) return c.json({ error: 'save_failed', reason: delErr.message }, 500);
-  if (ids.length > 0) {
-    const { error: insErr } = await sb.from('production_order_workers').upsert(ids.map((x) => ({
-      production_order_id: order.id, company_id: co.companyId, person_key: x, name: known.get(x)!.name, trade: known.get(x)!.trade, how: 'ASSIGNED', created_by: c.get('user')?.id ?? null,
-    })), { onConflict: 'production_order_id,person_key', ignoreDuplicates: true });
-    if (insErr) return c.json({ error: 'save_failed', reason: insErr.message }, 500);
-  }
+  /* One transaction (review of #1768): the assigned list is either the new one or still the old one, never empty
+     because the insert after the delete failed. */
+  const saved = await runScmPgCommand(c, async (tx) => {
+    const { error: delErr } = await tx.from('production_order_workers').delete().eq('production_order_id', order.id).eq('how', 'ASSIGNED');
+    if (delErr) return c.json({ error: 'save_failed', reason: delErr.message }, 500);
+    if (ids.length > 0) {
+      const { error: insErr } = await tx.from('production_order_workers').upsert(ids.map((x) => ({
+        production_order_id: order.id, company_id: co.companyId, person_key: x, name: known.get(x)!.name, trade: known.get(x)!.trade, how: 'ASSIGNED', created_by: c.get('user')?.id ?? null,
+      })), { onConflict: 'production_order_id,person_key', ignoreDuplicates: true });
+      if (insErr) return c.json({ error: 'save_failed', reason: insErr.message }, 500);
+    }
+    return c.json({ ok: true });
+  });
+  if (!saved.ok) return saved;
   await recordEntityAudit(sb, {
     entityType: 'PRODUCTION_ORDER', entityId: order.id, entityDocNo: order.po_number, action: 'UPDATE', actor: c.get('houzsUser'), companyId: co.companyId, statusSnapshot: order.status,
     note: `Assigned: ${ids.map((x) => known.get(x)!.name).join(', ') || 'nobody'}`, fieldChanges: [],

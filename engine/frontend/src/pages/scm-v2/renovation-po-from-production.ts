@@ -20,6 +20,9 @@ export function formPickOfProduction(p: ProductionPick) {
     soItemId: null,
     mainSupplierCode: p.mainSupplierCode,
     productionMaterialId: p.materialId,
+    projectId: p.projectId,
+    projectCode: p.projectCode,
+    projectName: p.projectName,
   };
 }
 

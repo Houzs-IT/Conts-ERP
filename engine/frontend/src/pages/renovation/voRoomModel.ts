@@ -251,7 +251,8 @@ export function packageAdds(edits: VoEdits, sections: DocSection[], packageId: s
       if (l.kind !== 'ITEM' && l.kind !== 'CHILD') continue;
       // The room editor adds a SKU at a unit price, so measured, free or discounted package lines are skipped.
       if (!l.itemCode || l.qty < 1 || l.measureMilli != null || l.isFoc || l.discountBp || l.amountOverrideSen != null) { skipped += 1; continue; }
-      added.push({ room: s.heading.trim() || fallbackRoom.trim() || NEW_ROOM_FALLBACK, itemCode: l.itemCode, label: l.description, qty: l.qty, unitPriceSen: l.unitPriceSen, fromPackageId: packageId });
+      added.push({ room: s.heading.trim() || fallbackRoom.trim() || NEW_ROOM_FALLBACK, itemCode: l.itemCode, label: l.description, qty: l.qty, unitPriceSen: l.unitPriceSen, fromPackageId: packageId,
+        ...(l.remark ? { remark: l.remark } : {}), ...(l.variants && Object.keys(l.variants).length > 0 ? { variants: l.variants } : {}) });
     }
   }
   return { edits: { ...edits, adds: [...kept, ...added] }, skipped };

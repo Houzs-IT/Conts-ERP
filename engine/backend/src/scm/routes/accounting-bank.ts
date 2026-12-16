@@ -27,7 +27,7 @@ import { readPdfContent, pdfDigits, parsePdfStatement } from '../../acc/bank-par
 import { monthWindow } from '../../acc/bank-month';
 import {
   groupBankMovements, matchBankMovements, entryCandidatesFor, obviousEntryFor, bankReversalPairs, qrSalesFor,
-  voucherEntryFor, voucherNumbersIn, withoutCompanyPrefix, type EntryCandidateSource,
+  voucherEntryFor, voucherNumbersIn, withoutCompanyPrefix, withDetail, ENTRY_PAID_LATER_DAYS, type EntryCandidate, type EntryCandidateSource,
   type BankRecognitionRule, type PayableBatch, type PayoutAdviceForMatch, type QrReportForMatch, type QrSales,
 } from '../../acc/bank-match';
 import { reconcileBankStatement, type StatementMovement } from '../../acc/bank-reconcile';
@@ -35,7 +35,7 @@ import {
   loadBankConfigs, loadBankConfig, parseConfigFrom,
   loadRecognitionRules, loadPayableBatches, loadPayoutAdvices, loadAccountLedger,
   loadLiveMonthLock, loadLineMonth, loadClaimedElsewhere, claimedSetFor, jeNosOf, loadLinesForRepeats, loadLineMatches,
-  loadQrReports } from '../../acc/bank';
+  loadQrReports, loadEntryDetails } from '../../acc/bank';
 import { chunkIn, paginateAll } from '../lib/paginate-all';
 import { merchantAgreedActions } from '../../acc/bank-merchant-auto';
 import { readFailure } from '../lib/read-failure';
@@ -1140,6 +1140,24 @@ export const bankStatementDetail = readGuard(async (c) => {
   const decided = withQrSales(lines, rules.rules, qrReports.reports,
     new Set<string>([...elsewhere.claimed, ...claimed].filter((n): n is string => typeof n === 'string')), String(statement.account_code));
 
+  /* Which LEDGER ENTRY each open line could be — the week's, and for a payment
+     the voucher written up to half a year before the bank paid it (owner
+     2026-12-15), named with what it was for. Not offered: anything a line of
+     this account holds, whenever the bank paid it. */
+  const anywhere = await loadClaimedElsewhere(sb, co.companyId, String(statement.account_code), id, null);
+  if (!anywhere.ok) return c.json({ error: 'load_failed', reason: anywhere.reason }, 500);
+  const offerClaimed = new Set<string>([...anywhere.claimed, ...claimed].filter((n): n is string => typeof n === 'string'));
+  const offered = new Map<number, EntryCandidate[]>();
+  for (const l of decided) {
+    if (String(l.state) !== 'OPEN') continue;
+    offered.set(Number(l.id), entryCandidatesFor(
+      { bookedOn: String(l.booked_on).slice(0, 10), amountSen: Number(l.amount_sen ?? 0) },
+      ledger.movements, offerClaimed, { paidLaterDays: ENTRY_PAID_LATER_DAYS },
+    ));
+  }
+  const details = await loadEntryDetails(sb, co.companyId, String(statement.account_code), [...offered.values()].flat().map((e) => e.jeNo));
+  if (!details.ok) return c.json({ error: 'load_failed', reason: details.reason }, 500);
+
   return c.json({
     statement,
     reconciliation,
@@ -1158,13 +1176,8 @@ export const bankStatementDetail = readGuard(async (c) => {
          the unmatched list above, because that list is windowed to the
          statement and an entry posted two days after it ends is exactly the
          cheque this is for. */
-      entryCandidates: String(l.state) === 'OPEN'
-        ? entryCandidatesFor(
-          { bookedOn: String(l.booked_on).slice(0, 10), amountSen: Number(l.amount_sen ?? 0) },
-          ledger.movements,
-          claimed as ReadonlySet<string>,
-        )
-        : [],
+      entryCandidates: withDetail(offered.get(Number(l.id)) ?? [],
+        `${String(l.description ?? '')} ${String(l.reference ?? '')}`, details.detailOf),
     })),
     unmatchedEntries,
   });

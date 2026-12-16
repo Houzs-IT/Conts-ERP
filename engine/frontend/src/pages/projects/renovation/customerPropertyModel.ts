@@ -137,6 +137,8 @@ export function layoutFor(v: Pick<CustomerPropertyValue, "bedrooms" | "bathrooms
   return layouts.find((l) => String(l.bedrooms) === v.bedrooms && String(l.bathrooms) === v.bathrooms && l.active) ?? null;
 }
 
+export const OTHER_LAYOUT_VALUE = "other";
+
 export function applyLayout(v: CustomerPropertyValue, layout: LayoutOption | null): CustomerPropertyValue {
   if (!layout) return { ...v, layoutLabel: "", bedrooms: "", bathrooms: "" };
   return { ...v, layoutLabel: layout.label, bedrooms: String(layout.bedrooms), bathrooms: String(layout.bathrooms) };
@@ -157,8 +159,11 @@ export function toProjectBody(v: CustomerPropertyValue) {
 }
 
 /** Field labels to ring red: the same required list the server applies to the SO and to the project. */
-export function missingFields(v: CustomerPropertyValue): Set<string> {
-  const head = { customerName: v.customerName, phone: v.customerPhone, address1: v.address1 };
+export function missingFields(v: CustomerPropertyValue, isNew: boolean): Set<string> {
+  const head = {
+    customerName: v.customerName, phone: v.customerPhone, address1: v.address1,
+    address2: v.address2, state: v.state, city: v.city, postcode: v.postcode, isNew,
+  };
   const bedrooms = parseCount(v.bedrooms);
   const bathrooms = parseCount(v.bathrooms);
   const sqft = parseSqft(v.builtUpSqft);

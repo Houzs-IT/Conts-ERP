@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import PageHeader from '../components/PageHeader';
 import { Card } from '../components/Card';
 import { Button } from '../components/Button';
@@ -25,15 +26,18 @@ import { useApi } from '../lib/useApi';
 import { api, errorMessage } from '../lib/api';
 import { date, monthLabel, rm, todayMyt } from '../lib/format';
 import {
-  bankProblem, RECEIPT_STATUS, RECEIPT_TONE, REQUEST_STATUS, REQUEST_TONE, describeClaimLine, postWithFiles, readReceipt, readRequestBill, receiptFileHref, renoReviewFileHref, requestBillFill, requestFileHref, thisMonthMyt,
-  type ClaimBank, type ClaimFile, type ClaimLine, type Me, type MyFloat, type PaymentRequest, type Receipt
+  RECEIPT_STATUS, RECEIPT_TONE, REQUEST_STATUS, REQUEST_TONE, describeClaimLine, postWithFiles, readReceipt, readRequestBill, receiptFileHref, renoReviewFileHref, requestBillFill, requestFileHref, thisMonthMyt,
+  type ClaimFile, type ClaimLine, type Me, type MyFloat, type PaymentRequest, type Receipt
 } from '../lib/claims';
 import { canResubmit, fixOnUtilityBills, lineDraftOf, reasonNote, wantedOnAgain } from '../lib/requestResubmit';
 import { balanceSen, billLabel, canAskBalance, onBill, quoteTotalOfNote, updatedFromBill } from '../lib/requestApInvoice';
 import { depositSen, percentOf } from '../lib/deposit';
-import { ClaimBankFields, useSavedBank } from '../components/ops/ClaimBankFields';
-import { usePortalText } from '../lib/portalI18n';
+import { paidBackBy } from '../lib/claimBank';
+import { MAX_CLAIM_FILES, poGoesTo, poNote, posOfAddress } from '../lib/claimPos';
+import { smallerPhotos } from '../lib/smallerPhoto';
 import { LinesEditor, blankLine, toLines, type LineDraft } from './claims/ClaimLines';
+import { ClaimPos, useClaimPos, useOnePo } from './claims/ClaimPos';
+import { PaidBackTo, usePaidBackTo } from './claims/PaidBackTo';
 import { ClaimSection, FORM_FOOTER, GridRow, TWO_COLUMN_GRID, RowHelp } from './claims/FormLayout';
 import { SupplierPicker, type Supplier } from './claims/SupplierPicker';
 
@@ -67,9 +71,13 @@ export default function MyClaimsPage() {
   /* A withdrawn or rejected request being changed to send again (chew, 13 Nov 2026): the Hand in form, filled in. */
   const [editing, setEditing] = useState<PaymentRequest | null>(null);
   const [reviewing, setReviewing] = useState<PaymentRequest | null>(null);
+  /* ?po=<id>,<id>: the POs ticked on the purchase order list, one Claim to me for all of them (chew, 16 Dec 2026). */
+  const [params, setParams] = useSearchParams();
+  const ticked = params.get('po');
+  useEffect(() => { if (ticked) { setEditing(null); setReviewing(null); setHandInKind('claim'); setTab('handin'); } }, [ticked]);
   const startHandIn = (kind: Kind) => { setEditing(null); setHandInKind(kind); setTab('handin'); };
   const startEdit = (q: PaymentRequest) => { setEditing(q); setTab('handin'); };
-  const showMine = (month: string) => { setEditing(null); setMineMonth(month); setTab('mine'); };
+  const showMine = (month: string) => { if (ticked) setParams({}, { replace: true }); setEditing(null); setMineMonth(month); setTab('mine'); };
   const tabs = [
     { key: 'handin' as const, label: 'Hand in' },
     { key: 'mine' as const, label: 'Mine' },
@@ -81,7 +89,7 @@ export default function MyClaimsPage() {
       <PageHeader title="My claims" sub="Claim back what you paid, or ask finance to pay a supplier." />
       {me.error && <StaleBanner message={me.error} onRetry={me.reload} />}
       <Segmented label="My claims" options={tabs} value={tab} onChange={t => { if (t !== 'handin') setEditing(null); setReviewing(null); setTab(t); }} className="self-start" />
-      {tab === 'handin' && me.data && <HandInForm key={editing?.id ?? 'new'} me={me.data} initialKind={editing ? 'direct' : handInKind} editing={editing}
+      {tab === 'handin' && me.data && <HandInForm key={editing?.id ?? ticked ?? 'new'} me={me.data} initialKind={editing ? 'direct' : handInKind} editing={editing} ticked={editing ? null : ticked}
         onDone={showMine} onCancelEdit={() => { setEditing(null); setTab('mine'); }} />}
       {tab === 'mine' && <Mine month={mineMonth} onMonthChange={setMineMonth} onHandIn={startHandIn} onEdit={startEdit} />}
       {tab === 'float' && <KeptFloat />}
@@ -98,8 +106,9 @@ export default function MyClaimsPage() {
  *  (chew, 13 Nov 2026); its papers stay unless removed, and new ones can be added. */
 interface ReviewingRequest { request: PaymentRequest; onBack: () => void; onDone: () => void }
 
-function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, reviewing }: {
+function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, reviewing, ticked = null }: {
   me: Me; initialKind: Kind; onDone: (mineMonth: string) => void; editing?: PaymentRequest | null; onCancelEdit?: () => void; reviewing?: ReviewingRequest;
+  ticked?: string | null;
 }) {
   const toast = useToast();
   const seed = editing ?? reviewing?.request ?? null;
@@ -123,17 +132,6 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
   const [kept, setKept] = useState<ClaimFile[]>(seed?.files ?? []);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  /* Paid back by transfer: the person confirms or changes the account on the claim, as the phone's Direct Claim to Me
-     does (chew, 23 Nov 2026); it starts from their saved details and a change stays on this claim. */
-  const t = usePortalText();
-  /* Someone whose department keeps petty cash chooses, as on the phone, whether this claim is paid from it or by
-     finance's transfer (chew, 26 Nov 2026: Alex's own claims are not all petty cash). */
-  const floatOffered = me.route === 'float';
-  const [payBack, setPayBack] = useState<'float' | 'finance'>('float');
-  const paidFromFloat = floatOffered && payBack === 'float';
-  const transfer = kind === 'claim' && !paidFromFloat;
-  const [bank, setBank] = useSavedBank(transfer);
-  const [wrongBank, setWrongBank] = useState<keyof ClaimBank | null>(null);
   /* Claim to me */
   const [reading, setReading] = useState(false);
   const [spendDate, setSpendDate] = useState(todayMyt());
@@ -157,6 +155,19 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
   const [poSearch, setPoSearch] = useState('');
   const [po, setPo] = useState<{ id: string; label: string } | null>(seed?.purchaseOrderId ? { id: seed.purchaseOrderId, label: seed.poNumber ?? 'The PO on this request' } : null);
   const poId = po?.id ?? '';
+  const onePo = useOnePo(poId);
+  /* A claim for several POs: they take the place of the one supplier and PO, the typed amount and the lines. */
+  const claimPos = useClaimPos(posOfAddress(ticked));
+  const several = kind === 'claim' && claimPos.isOpen;
+  /* Someone whose department keeps petty cash chooses, as on the phone, whether this claim is paid from it or by
+     finance's transfer (chew, 26 Nov 2026: Alex's own claims are not all petty cash). */
+  const floatOffered = me.route === 'float';
+  const namesPo = several || !!poId;
+  const [payBackPicked, setPayBackPicked] = useState<'float' | 'finance' | null>(null);
+  const payBack = paidBackBy(payBackPicked, namesPo);
+  const paidFromFloat = floatOffered && payBack === 'float';
+  const transfer = kind === 'claim' && !paidFromFloat;
+  const paidBack = usePaidBackTo(transfer);
   const [payeeName, setPayeeName] = useState(seed && !seed.supplierId ? seed.payeeName : '');
   const [wantedOn, setWantedOn] = useState(wantedOnAgain(seed?.wantedOn ?? null, todayMyt()));
   const pq = poSearch.trim();
@@ -209,6 +220,13 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
   };
 
   async function pick(list: FileList) {
+    /* Several POs bring a receipt each, picked together or one by one: they add up, and the amounts are the POs' own. */
+    if (several) {
+      const all = [...files, ...Array.from(list)];
+      setProblem(all.length > MAX_CLAIM_FILES ? `One claim takes ${MAX_CLAIM_FILES} receipts at most.` : null);
+      setFiles(all.slice(0, MAX_CLAIM_FILES));
+      return;
+    }
     /* The papers picked replace the ones before ("Click or drop to replace"); every page of one bill is picked together. */
     const chosen = Array.from(list).slice(0, 8);
     setFiles(chosen);
@@ -243,28 +261,32 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
 
   async function send() {
     setProblem(null);
-    if (!amountSen || amountSen <= 0) return setProblem(kind === 'claim' ? 'Enter the amount on the receipt.' : 'Enter the bill or quotation total.');
-    if (kind === 'claim' && files.length === 0) return setProblem('Add a photo of the receipt.');
+    const onPos = several ? claimPos.lines() : null;
+    if (onPos && !onPos.ok) return setProblem(onPos.message);
+    const askedSen = several ? claimPos.totalSen : amountSen;
+    if (!askedSen || askedSen <= 0) return setProblem(kind === 'claim' ? 'Enter the amount on the receipt.' : 'Enter the bill or quotation total.');
+    if (kind === 'claim' && files.length === 0) return setProblem(several ? 'Add the receipts.' : 'Add a photo of the receipt.');
     if (kind === 'direct') {
       if (type === 'DEPOSIT' && billTotalSen != null && depositAmtSen! >= billTotalSen) return setProblem('A deposit is less than the bill: clear the deposit to pay the whole bill.');
       if (!supplier && !poId && (type === 'DEPOSIT' || !payeeName.trim())) return setProblem(type === 'DEPOSIT' ? 'A deposit is paid to a supplier on the list.' : 'Choose the supplier, a PO, or type who is paid.');
       if (files.length + kept.length === 0) return setProblem('Add the invoice, receipt or quotation.');
     }
-    const built = toLines(lines, amountSen);
+    const built = onPos ?? toLines(lines, askedSen);
     if (!built.ok) return setProblem(built.message);
-    const badBank = transfer ? bankProblem(bank) : null;
-    if (badBank) { setWrongBank(badBank); return setProblem('Check the bank account you are paid back to.'); }
+    const paidTo = transfer ? paidBack.check() : null;
+    if (paidTo && !paidTo.ok) return setProblem(paidTo.wrong === 'payee' ? 'Choose who paid.' : 'Check the bank account the money goes to.');
     setBusy(true);
     try {
       if (kind === 'claim') {
         const made = await postWithFiles<{ receiptNo: string; route: 'float' | 'finance' }>('/claims/receipts',
-          { spendDate, amountSen, vendorName: vendorName.trim() || undefined, note: note.trim() || undefined, lines: built.lines,
-            supplierId: supplier?.id, purchaseOrderId: poId || undefined, ...(transfer ? { payBack: 'finance', bank } : {}) }, files);
-        toast({ tone: 'success', title: `Receipt ${made.receiptNo} handed in`, body: made.route === 'float' ? 'Your department\'s petty cash pays you back.' : 'Finance pays you back by transfer.' });
+          { spendDate, amountSen: askedSen, note: note.trim() || undefined, lines: built.lines,
+            ...(several ? {} : { vendorName: vendorName.trim() || undefined, supplierId: supplier?.id, purchaseOrderId: poId || undefined }),
+            ...(paidTo ? { payBack: 'finance', ...paidTo.send } : {}) }, several ? await smallerPhotos(files) : files);
+        toast({ tone: 'success', title: `Receipt ${made.receiptNo} handed in`, body: made.route === 'float' ? 'Your department\'s petty cash pays you back.' : `Finance pays ${paidTo?.name ?? 'you'} back by transfer.` });
       } else {
         const body = {
           type, supplierId: supplier?.id, purchaseOrderId: poId || undefined, payeeName: !poId && !supplier ? payeeName.trim() || undefined : undefined,
-          amountSen, wantedOn: wantedOn || undefined, note: depositNote() || undefined, lines: built.lines,
+          amountSen: askedSen, wantedOn: wantedOn || undefined, note: depositNote() || undefined, lines: built.lines,
         };
         if (reviewing) {
           await postWithFiles(`/claims/reno-review/${reviewing.request.id}/send`, { ...body, keepFileIds: kept.map(f => f.id) }, files);
@@ -285,6 +307,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
   }
 
   const claim = kind === 'claim';
+  const shownSen = several ? claimPos.totalSen : amountSen;
   const keptHref = (fileId: string) => (reviewing ? renoReviewFileHref(reviewing.request.id, fileId) : requestFileHref(editing?.id ?? '', fileId));
   const papersRow = (label: string, hint: string) => (
     <>
@@ -300,9 +323,10 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
       <KeyFacts cols={2} items={[
         ...(reviewing ? [{ label: 'Reviewing', value: reviewing.request.requestNo }] : []),
         { label: 'Hand in as', value: claim ? 'Claim to me' : 'Direct pay' },
-        { label: 'Lines', value: String(lines.length) },
-        { label: 'Amount', value: amountSen ? rm(amountSen) : 'Not entered' },
+        several ? { label: 'Purchase orders', value: String(claimPos.pos.length) } : { label: 'Lines', value: String(lines.length) },
+        { label: 'Amount', value: shownSen ? rm(shownSen) : 'Not entered' },
         { label: claim ? 'Paid back by' : 'Paid by', value: claim ? (paidFromFloat ? 'Petty cash' : 'Finance, by transfer') : 'Finance, by transfer' },
+        ...(transfer ? [{ label: 'Paid back to', value: <WrappedFact text={paidBack.shownName} /> }] : []),
       ]} />
       <p className="m-0 text-meta text-muted-ink">
         {claim ? (paidFromFloat ? 'Your department keeps petty cash, so it pays back once the receipt is checked.' : floatOffered ? 'Finance pays this one back by bank transfer; your petty cash is not used.' : 'Your department has no petty cash: finance pays back by bank transfer.')
@@ -325,33 +349,43 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
             {onCancelEdit && <div><Button size="sm" variant="tertiary" onClick={onCancelEdit}>Keep it as it is</Button></div>}
           </ClaimSection>
         ) : (
-          <ClaimSection title="What is this" hint={claim ? 'I paid; pay me back' : 'Finance pays a supplier'}>
+          <ClaimSection title="What is this" hint={claim ? 'I paid, or someone I hand it in for' : 'Finance pays a supplier'}>
             <ChoiceChips label="Hand in as" value={kind} onChange={switchKind} options={[{ value: 'claim', label: 'Claim to me' }, { value: 'direct', label: 'Direct pay' }]} />
           </ClaimSection>
         )}
         {claim ? (
           <>
           {floatOffered && (
-            <ClaimSection title="Paid back by" hint={paidFromFloat ? 'Paid back from your department\'s petty cash' : 'Finance transfers it to your bank account; petty cash is not used'}>
-              <ChoiceChips label="Paid back by" value={payBack} onChange={v => setPayBack(v as 'float' | 'finance')}
+            <ClaimSection title="Paid back by" hint={!paidFromFloat ? 'Finance transfers it to the account under "Paid back to"; petty cash is not used'
+              : namesPo ? 'From your department\'s petty cash. What is on a PO is normally paid back by finance' : 'Paid back from your department\'s petty cash'}>
+              <ChoiceChips label="Paid back by" value={payBack} onChange={v => setPayBackPicked(v as 'float' | 'finance')}
                 options={[{ value: 'float', label: 'Petty cash' }, { value: 'finance', label: 'Finance, by transfer' }]} />
             </ClaimSection>
           )}
-          <ClaimSection title="Supplier and PO" hint="Optional: when you paid a supplier, or for a PO">
-            <div className={TWO_COLUMN_GRID}>
-              <div className="min-w-0">
-                <SupplierPicker optional value={supplier} onChange={chooseSupplier} allowNotListed={false} />
+          {several ? <ClaimPos claim={claimPos} /> : (
+            <ClaimSection title="Supplier and PO" hint="Optional: when you paid a supplier, or for a PO">
+              <div className={TWO_COLUMN_GRID}>
+                <div className="min-w-0">
+                  <SupplierPicker optional value={supplier} onChange={chooseSupplier} allowNotListed={false} />
+                </div>
+                {poBox}
               </div>
-              {poBox}
-            </div>
-            {po && !supplier && <RowHelp>The shop is the PO's supplier when none is typed.</RowHelp>}
-          </ClaimSection>
-          <ClaimSection title="Receipt">
-            {papersRow('Add the receipt', 'Photos or a PDF. The amount is read from it; check it before you send.')}
+              {po && !supplier && <RowHelp>The shop is the PO's supplier when none is typed.</RowHelp>}
+              {onePo && onePo.coveredBy.length > 0 && <RowHelp><span className={poNote(onePo, rm).isWarning ? 'text-danger' : undefined}>{poNote(onePo, rm).text}</span></RowHelp>}
+              {po && <div><Button variant="ghost" size="sm" icon={<Icon name="Plus" size="sm" />} onClick={() => { claimPos.add(po.id); setPo(null); }}>Claim more purchase orders together</Button></div>}
+            </ClaimSection>
+          )}
+          <ClaimSection title={several ? 'Receipts' : 'Receipt'}>
+            {several ? papersRow(files.length ? 'Add more receipts' : 'Add the receipts', `Photos or PDFs, ${MAX_CLAIM_FILES} at most on one claim.`)
+              : papersRow('Add the receipt', 'Photos or a PDF. The amount is read from it; check it before you send.')}
             <GridRow>
-              <DateField label="Date on the receipt" required value={spendDate} onChange={v => { setSpendDate(v); dateTyped.current = true; }} max={todayMyt()} />
-              <MoneyInput label="Amount" required valueSen={amountSen} onChangeSen={setAmountSen} />
-              <Field label="Shop (optional)" value={vendorName} onChange={e => setVendorName(e.target.value)} maxLength={200} />
+              <DateField label={several ? 'Date paid' : 'Date on the receipt'} required value={spendDate} onChange={v => { setSpendDate(v); dateTyped.current = true; }} max={todayMyt()} />
+              {several ? <p className="m-0 min-w-0 text-meta text-muted-ink sm:col-span-2 sm:self-end sm:min-h-[var(--control-height)] sm:flex sm:items-center">When the receipts have different dates, use the latest.</p> : (
+                <>
+                  <MoneyInput label="Amount" required valueSen={amountSen} onChangeSen={setAmountSen} />
+                  <Field label="Shop (optional)" value={vendorName} onChange={e => setVendorName(e.target.value)} maxLength={200} />
+                </>
+              )}
             </GridRow>
           </ClaimSection>
           </>
@@ -390,17 +424,13 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
             </ClaimSection>
           </>
         )}
-        <ClaimSection title="What it was for" hint={lines.length > 1 ? 'The lines must add up to the amount' : 'Finance chooses the account while checking'}>
-          <LinesEditor lines={lines} setLines={setLines} totalSen={amountSen} department={me.lineDepartment} recoverOn={kind === 'direct' ? 'paid' : 'checked'} />
-        </ClaimSection>
-        {transfer && (
-          <ClaimSection title="Paid back to" hint="Your saved account; change it for this claim if needed">
-            <GridRow className="sm:[&>span]:col-span-3">
-              <ClaimBankFields bank={bank} wrong={wrongBank} t={t}
-                onChange={(k, v) => { setBank(b => ({ ...b, [k]: v })); if (wrongBank === k) setWrongBank(null); }} />
-            </GridRow>
+        {!several && (
+          <ClaimSection title="What it was for" hint={lines.length > 1 ? 'The lines must add up to the amount' : 'Finance chooses the account while checking'}>
+            {onePo && lines.some(l => l.where === 'none') && <RowHelp>{poGoesTo(onePo)}</RowHelp>}
+            <LinesEditor lines={lines} setLines={setLines} totalSen={amountSen} department={me.lineDepartment} recoverOn={kind === 'direct' ? 'paid' : 'checked'} />
           </ClaimSection>
         )}
+        {transfer && <PaidBackTo to={paidBack} />}
         <ClaimSection title="Note">
           <Field label="Anything finance should know (optional)" value={note} onChange={e => setNote(e.target.value)} maxLength={500} />
         </ClaimSection>
@@ -450,6 +480,8 @@ const canDeleteReceipt = (receipt: Receipt) => receipt.status === 'HANDED_IN';
 const receiptStatus = (receipt: Receipt) => ({ label: RECEIPT_STATUS[receipt.status], tone: RECEIPT_TONE[receipt.status] });
 const requestStatus = (request: PaymentRequest) => ({ label: REQUEST_STATUS[request.status], tone: REQUEST_TONE[request.status] });
 const paybackRoute = (receipt: Receipt) => (receipt.floatId ? 'Petty cash' : 'Finance, by transfer');
+/** Who finance pays, on the list: one person hands claims in for several (chew, 16 Dec 2026). */
+const paybackTo = (receipt: Receipt) => (!receipt.floatId && receipt.bank ? `Finance, to ${receipt.bank.accountName}` : paybackRoute(receipt));
 const noReceiptsIn = (month: string) => `No receipts in ${monthLabel(month, { long: true })}`;
 
 function monthOptions(selectedMonth: string): SelectOption[] {
@@ -532,6 +564,7 @@ function ReceiptDetail({ receipt, onClose, onDelete }: { receipt: Receipt; onClo
         { label: 'Shop', value: <WrappedFact text={receipt.vendorName ?? '—'} /> },
         ...(receipt.poNumber ? [{ label: 'PO', value: receipt.poNumber }] : []),
         { label: 'Paid back by', value: paybackRoute(receipt) },
+        ...(receipt.bank ? [{ label: 'Paid back to', value: <WrappedFact text={`${receipt.bank.accountName}, ${receipt.bank.bankName} ${receipt.bank.accountNo}`} /> }] : []),
       ]} />
       {receipt.rejectReason && <Problem text={receipt.rejectReason} />}
       <DetailLines lines={receipt.lines} totalSen={receipt.amountSen} />
@@ -640,7 +673,7 @@ function Mine({ month, onMonthChange, onHandIn, onEdit }: { month: string; onMon
     { key: 'no', label: 'Receipt', value: r => r.receiptNo, sub: r => r.poNumber ?? null },
     { key: 'shop', label: 'Shop', value: r => r.vendorName ?? '', sub: r => r.lines.map(l => l.description).filter(Boolean).join('; ') },
     { key: 'amount', label: 'Amount', type: 'money', value: r => r.amountSen },
-    { key: 'status', label: 'Status', type: 'status', status: receiptStatus, sub: r => r.rejectReason ?? paybackRoute(r) },
+    { key: 'status', label: 'Status', type: 'status', status: receiptStatus, sub: r => r.rejectReason ?? paybackTo(r) },
     {
       key: 'act', label: '', value: () => '', phone: 'hide', noExport: true,
       render: receipt => (canDeleteReceipt(receipt) ? (

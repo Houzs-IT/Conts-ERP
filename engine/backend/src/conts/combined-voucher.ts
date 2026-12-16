@@ -10,7 +10,7 @@
 import { hasHouzsPerm } from '../scm/lib/houzs-perms';
 import { requireActiveCompanyId } from '../scm/lib/companyScope';
 import { linesStillOwed } from './payment-requests';
-import { claimsDeps, FULL_KEY, isFloatAccountCode, NOT_A_BANK, payBackBank, raiseTopUp, savedBanksOf } from './petty-cash-routes';
+import { claimPayee, claimsDeps, FULL_KEY, isFloatAccountCode, NOT_A_BANK, payBackBank, raiseTopUp, savedBanksOf } from './petty-cash-routes';
 import { topUpFloatOf } from './petty-cash-topup';
 import { linesOf, staffNames, type ReceiptLineRow } from './petty-cash-store';
 import { liveBillOf } from './request-ap-invoice';
@@ -108,12 +108,13 @@ export async function makeCombinedVoucher(c: Ctx, input: { requestIds: string[];
     const who = names.get(r.submitter_user_id) || 'Staff';
     const details = payBackBank(r, saved.get(r.submitter_user_id) ?? null);
     if (!details) { problems.push(`${r.receipt_no}: bank details missing for ${who}.`); continue; }
-    payees.add(who);
+    const payTo = claimPayee(who, details);
+    payees.add(payTo);
     notes.push(`${r.receipt_no} ${who} — ${details.bankName} ${details.accountNo}${details.accountName ? ` (${details.accountName})` : ''}`);
     for (const l of rlines.get(r.id) ?? []) {
       const debit = (input.accounts[l.id] || l.account_code || input.fallbackAccount || '').trim();
       if (!debit) { problems.push(`${r.receipt_no}: choose the account for "${l.description ?? 'a line'}".`); continue; }
-      out.push({ debit, amount: Number(l.amount_sen), description: [who, l.description ?? `Receipt ${r.receipt_no}`].join(' · ').slice(0, 300), department: l.department,
+      out.push({ debit, amount: Number(l.amount_sen), description: [payTo, l.description ?? `Receipt ${r.receipt_no}`].join(' · ').slice(0, 300), department: l.department,
         project_id: l.project_id, unit_id: l.unit_id, sub_department_id: l.sub_department_id ?? null, payment_request_id: null, staff_receipt_id: r.id });
     }
   }

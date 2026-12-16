@@ -48,6 +48,7 @@ interface SoItemRow {
   variants: Record<string, unknown> | null;
   unit_price_sen: number | null;
   line_no: number | null;
+  unit_cost_sen?: number | null;
 }
 
 /**
@@ -59,7 +60,7 @@ export async function reconcileFreeGiftLinesForSo(sb: any, docNo: string, c: any
     // 1. Load the SO's non-cancelled lines.
     const { data: itemsRaw } = await sb
       .from('mfg_sales_order_items')
-      .select('id, item_code, item_group, qty, variants, unit_price_sen, line_no')
+      .select('id, item_code, item_group, qty, variants, unit_price_sen, line_no, unit_cost_sen')
       .eq('doc_no', docNo)
       .eq('cancelled', false);
     const items = ((itemsRaw ?? []) as SoItemRow[]);
@@ -122,7 +123,7 @@ export async function reconcileFreeGiftLinesForSo(sb: any, docNo: string, c: any
 
     // 6. Diff (bucketed by giftProductId + campaignName; idempotent no-op when
     //    the bucket totals already match).
-    const { toInsert, toDeleteIds: wanted } = diffFreeGiftLines(desired, existing);
+    const { toInsert, toDeleteIds: wanted, toUpdate: resize } = diffFreeGiftLines(desired, existing);
     /* A gift line a live Delivery Order / Sales Invoice already carries is FROZEN
        (owner 2026-09-15, shared/so-line-freeze.ts): the gift went out with the
        goods, so removing its trigger later leaves it where it is. An unreadable
@@ -131,6 +132,29 @@ export async function reconcileFreeGiftLinesForSo(sb: any, docNo: string, c: any
     if (wanted.length > 0) {
       const freezeRead = await readSoLineFreeze(sb, docNo);
       toDeleteIds = freezeRead.ok ? wanted.filter((id) => !soLineFrozen(freezeRead.freeze, id)) : [];
+    }
+
+    // 6b. A gift line whose quantity alone changed keeps its id (review of #1768): its price override, line plan and
+    //     PO allocation hang off that id. A frozen line (already on a DO / SI) is left as it is and the new quantity
+    //     is added as a line of its own, exactly as before.
+    if (resize.length > 0) {
+      const freezeRead = await readSoLineFreeze(sb, docNo);
+      for (const u of resize) {
+        const it = items.find((x) => x.id === u.id);
+        const frozen = !freezeRead.ok || soLineFrozen(freezeRead.freeze, u.id);
+        if (frozen || !it) {
+          const fg = (it?.variants?.freeGift ?? {}) as Record<string, unknown>;
+          toInsert.push({ giftProductId: String(fg.giftProductId ?? ''), campaignName: typeof fg.campaignName === 'string' ? fg.campaignName : null, qty: u.qty });
+          continue;
+        }
+        const cost = Number(it.unit_cost_sen ?? 0) || 0;
+        await sb.from('mfg_sales_order_items').update({ qty: u.qty, line_cost_sen: u.qty * cost, line_margin_sen: -(u.qty * cost) }).eq('id', u.id);
+        await recordSoAudit(sb, {
+          docNo, action: 'UPDATE_LINE', actorId: null, actorName: 'System (free gift)', source: 'automation',
+          note: 'Free-gift line quantity follows the campaign trigger',
+          fieldChanges: [{ field: 'qty', from: Number(it.qty ?? 0), to: u.qty }] satisfies FieldChange[],
+        });
+      }
     }
 
     // 7. Delete gift lines the triggers no longer grant.

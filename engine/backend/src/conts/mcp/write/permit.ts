@@ -3,6 +3,10 @@
 // this path, this body, single use, 60 seconds, in this isolate. The system's sign-in middleware asks
 // `writePermitDecision` and refuses (403) anything that is not 'write'.
 
+import { entriesMatching } from "./catalog";
+import { isDeleteAction, isDeleteRoute } from "./classify";
+import type { CatalogEntry } from "./types";
+
 export const MCP_PERMIT_HEADER = "x-mcp-write-permit";
 export const PERMIT_TTL_MS = 60_000;
 
@@ -59,6 +63,12 @@ export function writePermitDecision(x: {
   userId: number | null;
   bodyHash: string;
   now: number;
+  /** The system's write catalog and whether it offers an entry: the path must fit an offered entry, and fit no entry
+   *  that is not offered (a route the catalog does not know is refused). */
+  catalog: readonly CatalogEntry[];
+  offered: (e: CatalogEntry) => boolean;
+  /** The parsed JSON body (undefined when none or not JSON). */
+  body?: unknown;
 }): "refuse" | "read" | "write" {
   if (!x.innerOk) return "refuse";
   const method = x.method.toUpperCase();
@@ -67,5 +77,9 @@ export function writePermitDecision(x: {
   // Security review 1: a write path with any '%' is refused before it is compared (Hono decodes it before routing).
   if (!p || x.userId === null || x.path.includes("%") || p.path.includes("%")) return "refuse";
   if (p.exp <= x.now || p.userId !== x.userId || p.method !== method || norm(p.path) !== norm(x.path) || p.bodyHash !== x.bodyHash) return "refuse";
+  // No delete, ever (owner rule, 15 Dec 2026), again at the door whatever the catalog says; and only a known, offered route.
+  if (isDeleteRoute(method, x.path) || isDeleteAction(x.body)) return "refuse";
+  const hits = entriesMatching(x.catalog, method, norm(x.path));
+  if (!hits.length || hits.some((e) => !x.offered(e) || isDeleteRoute(e.method, e.path))) return "refuse";
   return "write";
 }

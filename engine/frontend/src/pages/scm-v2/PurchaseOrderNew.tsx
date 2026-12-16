@@ -58,7 +58,8 @@ import { useMfgProducts, useMaintenanceConfig, useSpecialAddons, mfgCategoryLabe
 import { activeOptions, maintPickerValues, fmtMoneySen } from '@2990s/shared';
 import { useFabricTrackings, fabricOptionLabel } from '../../vendor/scm/lib/fabric-queries';
 import { poMissingOptionLabels } from '../../conts/flowRules';
-import { ProjectPicker } from '../../conts/Pickers';
+import { lineProjectOf, projectFromLines, projectsOfReceipt, type LineProject } from '../../conts/poProject';
+import { PoLineProjectField } from '../../conts/PoLineProjectField';
 import { useWarehouses } from '../../vendor/scm/lib/inventory-queries';
 import { sortByText, sortByNumeric, byText } from '../../vendor/scm/lib/sort-options';
 import {
@@ -82,7 +83,7 @@ import { DateField } from "../../vendor/scm/components/DateField";
 import { PurchaseOrderHeaderCard, type PoHeaderDateKey } from './PurchaseOrderHeaderCard';
 import { PurchaseOrderReceiptPanel } from './PurchaseOrderReceiptPanel';
 import layout from './PurchaseOrderLayout.module.css';
-import { showsVariantEditor } from '../../vendor/scm/lib/variant-editor-groups';
+import { CURTAIN_LAYER_OPTIONS, curtainLayerOf, purchaseLineVariantCategory, showsVariantEditor } from '../../vendor/scm/lib/variant-editor-groups';
 
 const ICON    = { size: 16, strokeWidth: 1.75 } as const;
 const SM_ICON = { size: 14, strokeWidth: 1.75 } as const;
@@ -142,6 +143,10 @@ type DraftLine = {
   /** Conts — the options the source SO line carried, so the confirm gate asks for no more (conts/flowRules.ts). */
   soVariants?: Record<string, unknown>;
   soSourceLabel?: string;
+  /** Conts — the project of the sales order or production order this line was picked from (conts/poProject.ts). */
+  project?: LineProject | null;
+  /** Conts — the project chosen on the line; null follows the PO's. A line whose order brings one keeps that. */
+  projectId?: number | null;
   /** Conts — the production order raw material this line buys (Transfer from Production Order). Saved on the PO line. */
   productionMaterialId?: string | null;
   /** Conts — the material's main supplier code when it came from Transfer from Production Order; such a line follows it. */
@@ -149,7 +154,7 @@ type DraftLine = {
 };
 
 /* One picked line handed over by a From-SO or From-Production picker (renovation-po-from-production.ts). */
-type FormPick = Pick<OutstandingSoItem, 'itemCode' | 'description' | 'remainingQty' | 'qty' | 'variants' | 'lineDeliveryDate' | 'deliveryDate' | 'salesLocation' | 'mainSupplierCode' | 'remark'> & Partial<Pick<OutstandingSoItem, 'soDocNo' | 'projectName' | 'projectCode'>> & {
+type FormPick = Pick<OutstandingSoItem, 'itemCode' | 'description' | 'remainingQty' | 'qty' | 'variants' | 'lineDeliveryDate' | 'deliveryDate' | 'salesLocation' | 'mainSupplierCode' | 'remark'> & Partial<Pick<OutstandingSoItem, 'soDocNo' | 'projectId' | 'projectName' | 'projectCode'>> & {
   itemGroup: string | null;
   soItemId: string | null;
   _pickQty?: number;
@@ -197,9 +202,13 @@ export const PurchaseOrderNew = () => {
   const [supplierDeliveryDate4, setSupplierDeliveryDate4] = useState<string>('');
   const [purchaseLocationId, setPurchaseLocationId] = useState<string>('');
   const [notes, setNotes]             = useState<string>('');
+  /* Conts — the project this PO is for, unless its lines bring one (chew, 16 Dec 2026: a manual PO can be linked to a
+     project; before, only one issued from a petty cash receipt could). */
+  const [projectId, setProjectId]     = useState<number | null>(null);
 
   // ── Items state ─────────────────────────────────────────────────────
   const [lines, setLines] = useState<DraftLine[]>([]);
+  const linesProject = projectFromLines(lines);
   const [collapsedRids, setCollapsedRids] = useState<ReadonlySet<string>>(() => new Set());
 
   /* Commander 2026-05-29 (BUG 2) — in-app result dialog. Used to surface the
@@ -476,6 +485,7 @@ export const PurchaseOrderNew = () => {
       soItemId: p.soItemId,
       soVariants: p.soItemId ? ((p.variants ?? {}) as Record<string, unknown>) : undefined,
       soSourceLabel: p.soItemId ? [p.soDocNo, p.projectName?.trim() || p.projectCode?.trim()].filter(Boolean).join(' · ') : undefined,
+      project: lineProjectOf(p),
       productionMaterialId: p.productionMaterialId ?? null,
       mainSupplierCode: p.productionMaterialId ? p.mainSupplierCode ?? null : null,
     }));
@@ -531,7 +541,7 @@ export const PurchaseOrderNew = () => {
        once it's been read so a fresh /new visit (no draft) starts blank. */
     const draft = readScmHandoff<{
       supplierId?: string; poDate?: string; expectedAt?: string;
-      purchaseLocationId?: string; notes?: string; lines?: DraftLine[];
+      purchaseLocationId?: string; projectId?: number | null; notes?: string; lines?: DraftLine[];
     }>('poNewDraft');
     removeScmHandoff('poNewDraft');
 
@@ -543,6 +553,7 @@ export const PurchaseOrderNew = () => {
         if (draft.poDate)             setPoDate(draft.poDate);
         if (draft.expectedAt)         setExpectedAt(draft.expectedAt);
         if (draft.purchaseLocationId) setPurchaseLocationId(draft.purchaseLocationId);
+        if (draft.projectId != null)  setProjectId(draft.projectId);
         if (draft.notes)              setNotes(draft.notes);
         if (Array.isArray(draft.lines) && draft.lines.length) setLines(draft.lines);
       }
@@ -582,10 +593,9 @@ export const PurchaseOrderNew = () => {
      code, trade creditors control), and picks it. Not on arrival, so a PO opened and then cancelled leaves no
      creditor behind. */
   const [newShop, setNewShop] = useState<{ name: string; receiptNo: string } | null>(null);
-  /* The receipt's project (finance, 14 Dec 2026: "the purchase order is not linked to projects"): filled from the
-     receipt when its lines name one project, changeable here, and saved on the PO. */
-  const [receiptProjectId, setReceiptProjectId] = useState<number | null>(null);
-  const [receiptProjects, setReceiptProjects] = useState(0);
+  /* The receipt's project (finance, 14 Dec 2026: "the purchase order is not linked to projects"): the PO's when every line
+     names the same one, else each line has its own (chew, 16 Dec 2026). */
+  const [receiptProjects, setReceiptProjects] = useState<ReturnType<typeof projectsOfReceipt> | null>(null);
   const receiptNoRef = useRef('');
   const createSupplier = useCreateSupplier();
   const addShopAsCreditor = () => {
@@ -599,9 +609,9 @@ export const PurchaseOrderNew = () => {
     receiptApplied.current = true;
     const r = readScmHandoff<{ receiptId: string; receiptNo: string; keeperName: string; vendorName: string | null; supplierId: string | null; floatId?: string | null; spendDate?: string; lines: Array<{ description: string; amountSen: number; projectId?: number | null }> }>('poFromReceipt');
     if (!r || r.receiptId !== fromReceipt) return;
-    const lineProjects = [...new Set(r.lines.map((l) => l.projectId).filter((p): p is number => p != null))];
-    setReceiptProjects(lineProjects.length);
-    if (lineProjects.length === 1) setReceiptProjectId(lineProjects[0]!);
+    const named = projectsOfReceipt(r.lines);
+    setReceiptProjects(named);
+    if (named.po != null) setProjectId(named.po);
     receiptFloatId.current = r.floatId ?? null;
     receiptNoRef.current = r.receiptNo;
     if (r.supplierId) setSupplierId(r.supplierId);
@@ -611,7 +621,7 @@ export const PurchaseOrderNew = () => {
     if (loc) setPurchaseLocationId(loc);
     setNotes(`Paid by petty cash: ${r.receiptNo}${r.keeperName ? ` (${r.keeperName})` : ''}${r.vendorName ? `, ${r.vendorName}` : ''}. Not to be paid again.`);
     if (r.lines.length > 0) {
-      setLines(r.lines.map((l) => ({ ...newLine(), materialName: l.description, notes: l.description, qty: 1, unitPriceSen: l.amountSen, priceTouched: true })));
+      setLines(r.lines.map((l) => ({ ...newLine(), materialName: l.description, notes: l.description, qty: 1, unitPriceSen: l.amountSen, priceTouched: true, projectId: named.perLine ? l.projectId ?? null : null })));
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on arrival from the float page
   }, [fromReceipt]);
@@ -677,7 +687,7 @@ export const PurchaseOrderNew = () => {
      what's already here instead of resetting the form. */
   const goToFromSo = () => {
     if (!writeScmHandoff('poNewDraft', {
-      supplierId, poDate, expectedAt, purchaseLocationId, notes, lines,
+      supplierId, poDate, expectedAt, purchaseLocationId, projectId, notes, lines,
     })) {
       notify({ title: 'Unable to continue', body: 'This browser could not safely store the current Purchase Order draft. Nothing was discarded; free some browser storage and try again.', tone: 'error' });
       return;
@@ -1089,6 +1099,7 @@ export const PurchaseOrderNew = () => {
       // the line disappears from the From-SO picker.
       soItemId:       l.soItemId ?? null,
       productionMaterialId: l.productionMaterialId ?? null,
+      projectId:      l.project ? undefined : l.projectId ?? undefined,
     }));
 
     const basePayload = {
@@ -1104,7 +1115,8 @@ export const PurchaseOrderNew = () => {
       purchaseLocationId,
       items,
       asDraft,
-      projectId: fromReceipt && receiptProjectId != null ? receiptProjectId : undefined,
+      /* Lines from a sales order or a production order bring their own; the server saves the PO with it. */
+      projectId: linesProject ? undefined : projectId ?? undefined,
     };
 
     /* Over-convert soft-warn -> confirm -> replay (mirror of the confirmShortStock
@@ -1183,6 +1195,11 @@ export const PurchaseOrderNew = () => {
     })();
   };
 
+  const projectHint = linesProject ? `From the ${linesProject.from}.`
+    : !fromReceipt ? 'Default for every line. Each line can change it.'
+    : receiptProjects?.perLine ? 'Each line has its own, from the receipt.'
+    : receiptProjects?.po != null ? 'From the receipt.' : 'The receipt names no project.';
+
   return (
     <div className={`${layout.page} mx-auto w-full max-w-7xl space-y-4`}>
       <PageHeader back
@@ -1233,22 +1250,10 @@ export const PurchaseOrderNew = () => {
         purchaseLocationId={purchaseLocationId}
         warehouseOptions={warehouseOptions}
         onPurchaseLocationChange={setPurchaseLocationId}
+        project={{ value: projectId, onChange: setProjectId, fromLines: linesProject?.project.label ?? null, hint: projectHint }}
         notes={notes}
         onNotesChange={setNotes}
       />
-
-      {fromReceipt && (
-        <div style={{ padding: 'var(--space-3) var(--space-4)', border: '1px solid var(--line)', borderRadius: 'var(--radius-md)', fontSize: 'var(--fs-13)', color: 'var(--fg)', display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
-          <span style={{ fontWeight: 600 }}>Project</span>
-          <span style={{ flex: 1, minWidth: 260, maxWidth: 480 }}>
-            <ProjectPicker value={receiptProjectId} onChange={setReceiptProjectId} placeholder="No project" ariaLabel="Project" />
-          </span>
-          <span style={{ color: 'var(--fg-muted)' }}>
-            {receiptProjects > 1 ? 'The receipt\'s lines name more than one project: pick the one this PO is for.'
-              : receiptProjects === 1 ? 'From the receipt.' : 'The receipt names no project.'}
-          </span>
-        </div>
-      )}
 
       {newShop && !supplierId && (
         <div style={{ padding: 'var(--space-3) var(--space-4)', background: 'var(--c-cream)', border: '1px solid var(--line)', borderRadius: 'var(--radius-md)', fontSize: 'var(--fs-13)', color: 'var(--fg)', display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
@@ -1380,7 +1385,8 @@ export const PurchaseOrderNew = () => {
             // 出来呢？不需要带出来啊". For mattress SKUs the size + branding
             // are already encoded in the SKU code itself (e.g. "HAPPI.S
             // DEWCOOL MATT (S)"), so the editor was just visual noise.
-            const showVariants  = showsVariantEditor(l.category) && maint;
+            const variantCategory = purchaseLineVariantCategory(l.category, (allSkus.data ?? []).find((sku) => sku.code === l.itemCode));
+            const showVariants  = showsVariantEditor(variantCategory) && maint;
             /* THE SPECIAL ORDER IS A SEPARATE QUESTION FROM THE VARIANT GRID,
                and the comment directly above is why this had to be said out
                loud: the owner removed the MATTRESS VARIANT editor in 2026-05
@@ -1523,8 +1529,41 @@ export const PurchaseOrderNew = () => {
                       color: 'var(--fg-muted)',
                       marginBottom: 'var(--space-2)',
                     }}>
-                      {mfgCategoryLabel(l.category)} Variants
+                      {mfgCategoryLabel(variantCategory)} Variants
                     </div>
+
+                    {variantCategory === 'curtain' && (
+                      <div className={styles.formGrid4}>
+                        <label className={styles.field}>
+                          <span className={styles.fieldLabel}>Fabrics</span>
+                          <select
+                            className={styles.fieldSelect}
+                            value={String(l.variants.fabricCode ?? '')}
+                            onChange={(changeEvent) => setVariant(l.rid, 'fabricCode', changeEvent.target.value)}
+                          >
+                            <option value="" disabled>Select…</option>
+                            {[...fabrics.filter((f) => f.is_active !== false || f.fabric_code === String(l.variants.fabricCode ?? ''))].sort((a, b) => byText(fabricOptionLabel(a), fabricOptionLabel(b))).map((f) => (
+                              <option key={f.id} value={f.fabric_code}>
+                                {fabricOptionLabel(f)}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className={styles.field}>
+                          <span className={styles.fieldLabel}>Layers</span>
+                          <select
+                            className={styles.fieldSelect}
+                            value={curtainLayerOf(l.variants)}
+                            onChange={(changeEvent) => setVariant(l.rid, 'curtainLayer', changeEvent.target.value)}
+                          >
+                            <option value="" disabled>Select…</option>
+                            {CURTAIN_LAYER_OPTIONS.map((layer) => (
+                              <option key={layer.value} value={layer.value}>{layer.label}</option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+                    )}
 
                     {/* BEDFRAME — Commander 2026-05-28: mirror the Sales Order
                         variant editor exactly — Fabrics · Gaps · Divan · Leg
@@ -1688,7 +1727,7 @@ export const PurchaseOrderNew = () => {
                       style={{ textAlign: 'right' }}
                     />
                   </PoLineField>
-                  <PoLineField label={`Unit Price (${currency})`} className="lg:col-span-2">
+                  <PoLineField label={`Unit Price (${currency})`} className="lg:col-span-3">
                     <MoneyInput
                       bare
                       valueSen={l.unitPriceSen}
@@ -1708,7 +1747,7 @@ export const PurchaseOrderNew = () => {
                       currency={currency}
                     />
                   </PoLineField>
-                  <PoLineField label="Delivery Date" className="lg:col-span-2">
+                  <PoLineField label="Delivery Date" className="lg:col-span-3">
                     <DateField
                       fullWidth
                       value={l.deliveryDate ?? ''}
@@ -1728,7 +1767,13 @@ export const PurchaseOrderNew = () => {
                       ))}
                     </select>
                   </PoLineField>
-                  <PoLineField label="Remarks" className="col-span-2 lg:col-span-2">
+                  <PoLineProjectField
+                    lineNumber={idx + 1}
+                    value={l.projectId ?? null}
+                    orderProject={l.project?.label ?? null}
+                    onChange={(chosen) => setLine(l.rid, { projectId: chosen })}
+                  />
+                  <PoLineField label="Remarks" className="col-span-2 lg:col-span-7">
                     <input
                       type="text"
                       value={l.notes ?? ''}

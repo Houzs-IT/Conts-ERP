@@ -16,6 +16,11 @@ describe('formPickOfProduction', () => {
   });
 });
 
+it('a pick carries its production order’s project, which the PO is saved with (chew, 16 Dec 2026)', () => {
+  expect(formPickOfProduction(row('a', null, { projectId: 7, projectCode: 'RN-2612-007', projectName: 'BLOSSOM A-12-3' })))
+    .toMatchObject({ projectId: 7, projectCode: 'RN-2612-007', projectName: 'BLOSSOM A-12-3' });
+});
+
 describe('one supplier per PO', () => {
   it('locks other suppliers once a bound line is ticked; unbound lines never lock', () => {
     const rows = [row('a', 'SUP1'), row('b', 'SUP2'), row('c', null)];

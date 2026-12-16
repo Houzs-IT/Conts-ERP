@@ -19,6 +19,7 @@
 // Pure apart from the adapter (./types.ts), so the whole path is unit-tested with a stand-in app.
 import { catalogCounts, checkBody, fillByPosition, fillPattern, parsePattern } from "./catalog";
 import { beforeFingerprint, fieldChanges, type ChangeKind, type FieldChange } from "./diff";
+import { NO_DELETE_REASON, isDeleteAction, isDeleteRoute, keepLinesRefusal } from "./classify";
 import { DAILY_WRITE_LIMIT, dailyLimitRefusal } from "./limits";
 import { grantWritePermit } from "./permit";
 import {
@@ -45,6 +46,9 @@ import type { CatalogEntry, WriteAdapter, WriteCaller, WritePerson } from "./typ
 
 export type FlowAnswer = { ok: boolean; status: number; value: Record<string, unknown>; note: string; target: string };
 
+/** The main switch "Allow AI actions" (owner, 14 Dec 2026: one AI Connector page for every system). While it is off
+ *  the AI can only look things up, whatever the module switches say. Default off. */
+export const MAIN_SWITCH = "mcp.write.enabled";
 export const HIGH_SWITCH = "mcp.write.high";
 export const moduleSwitch = (module: string): string => `mcp.write.${module}`;
 
@@ -55,21 +59,27 @@ const refuse = (message: string, status = 403, target = "", note = ""): FlowAnsw
  * Whether an entry is offered at all. Excluded never; a high-tier entry only with a read route (independent review of
  * 8cbe2dde, item 4): without one there is no "before" for the approval screen and no stale check, so it is not offered.
  */
-export const offered = (e: CatalogEntry): boolean => e.tier !== "excluded" && !(e.tier === "high" && !e.read);
+export const offered = (e: CatalogEntry): boolean =>
+  e.tier !== "excluded" && !(e.tier === "high" && !e.read) &&
+  // No delete, ever (owner rule, 15 Dec 2026), whatever the catalog data says.
+  !isDeleteRoute(e.method, e.path) && !(e.deletesRows && !e.deletesRows.allowed);
 export const NO_READ_HIGH = "This high-risk action has no route that reads the record first, so its current values cannot be shown for approval or checked for changes. It is not offered through the AI connector; make it in the app directly.";
 
 export function entryById(ad: { catalog: readonly CatalogEntry[] }, id: string): CatalogEntry | null {
   return ad.catalog.find((e) => e.id === id) ?? null;
 }
 
-/** The switches an entry needs: its module's, and for the high tier also the high switch. */
+/** The switches an entry needs: the main one and its module's, and for the high tier also the high switch. */
 export function switchesFor(e: CatalogEntry): string[] {
-  return e.tier === "high" ? [moduleSwitch(e.module), HIGH_SWITCH] : [moduleSwitch(e.module)];
+  return e.tier === "high" ? [MAIN_SWITCH, moduleSwitch(e.module), HIGH_SWITCH] : [MAIN_SWITCH, moduleSwitch(e.module)];
 }
 
 /** Why the switches stop this entry, naming the switch an admin must turn on; null when they allow it. */
 export function switchRefusal(ad: Pick<WriteAdapter, "modules" | "systemName">, e: CatalogEntry, on: ReadonlySet<string>): string | null {
   const label = ad.modules[e.module] ?? e.module;
+  if (!on.has(MAIN_SWITCH)) {
+    return `AI actions are switched off, so the AI can only look things up. An admin can turn on "Allow AI actions" in ${ad.systemName} Settings > AI Connector (setting ${MAIN_SWITCH}).`;
+  }
   if (!on.has(moduleSwitch(e.module))) {
     return `AI changes to ${label} are switched off. An admin can turn on "${label}" under AI write actions in ${ad.systemName} Settings > AI Connector (setting ${moduleSwitch(e.module)}).`;
   }
@@ -87,7 +97,7 @@ function kindOf(e: CatalogEntry): ChangeKind {
 
 /** list_write_actions: the person's catalog, by module, or the counts and the wrappers when no module is given. */
 export async function listWriteActions<P extends WritePerson>(ad: WriteAdapter<P>, caller: WriteCaller<P>, moduleArg: unknown): Promise<FlowAnswer> {
-  const keys = [HIGH_SWITCH, ...Object.keys(ad.modules).map(moduleSwitch)];
+  const keys = [MAIN_SWITCH, HIGH_SWITCH, ...Object.keys(ad.modules).map(moduleSwitch)];
   const on = await ad.switchesOn(keys);
   const module = typeof moduleArg === "string" ? moduleArg.trim() : "";
   const offeredList = ad.catalog.filter(offered);
@@ -101,6 +111,7 @@ export async function listWriteActions<P extends WritePerson>(ad: WriteAdapter<P
       youMay: offeredList.filter((e) => e.module === m.module && ad.personMay(caller.person, e.gates)).length,
     }));
     return answer(true, 200, {
+      actionsAllowed: on.has(MAIN_SWITCH),
       highRiskSwitchedOn: on.has(HIGH_SWITCH),
       modules: counts,
       quickActions: ad.wrappers.map((w) => ({ tool: w.name, does: w.title, actionId: w.actionId })),
@@ -124,6 +135,7 @@ export async function listWriteActions<P extends WritePerson>(ad: WriteAdapter<P
   return answer(true, 200, {
     module,
     label: ad.modules[module],
+    actionsAllowed: on.has(MAIN_SWITCH),
     switchedOn: on.has(moduleSwitch(module)),
     highRiskSwitchedOn: on.has(HIGH_SWITCH),
     actions: actions.slice(0, 200),
@@ -150,6 +162,7 @@ export async function proposeChange<P extends WritePerson>(ad: WriteAdapter<P>, 
   if (limit) return refuse(limit, 429, tgt, "daily limit");
   const filled = fillPattern(e.path, args.target);
   if (!filled.ok) return refuse(filled.error, 400, tgt);
+  if (isDeleteRoute(e.method, filled.path) || isDeleteAction(args.changes)) return refuse(`This action is never available through the AI connector: ${NO_DELETE_REASON}.`, 403, tgt, "delete");
   const checked = checkBody(e, args.changes);
   if (!checked.ok) return refuse(checked.error, 400, tgt);
   const risky = e.tier === "normal" && ad.normalBodyRefusal ? ad.normalBodyRefusal(e, checked.body) : null;
@@ -165,6 +178,9 @@ export async function proposeChange<P extends WritePerson>(ad: WriteAdapter<P>, 
     }
     before = r?.ok ? r.value : null;
   }
+  // No delete, ever: a whole-record edit keeps every line the record has now (and only in the state it is allowed in).
+  const lines = keepLinesRefusal(e, checked.body, before);
+  if (lines) return refuse(`Not done: ${lines}. Make this change in ${ad.systemName} directly.`, 403, `${tgt} ${filled.path}`, "drops a line");
   const body = checked.body;
   const bodyText = body === null ? null : JSON.stringify(body);
   const changes = fieldChanges(kind, before, body);
@@ -253,14 +269,27 @@ async function runClaimed<P extends WritePerson>(ad: WriteAdapter<P>, person: P,
   const params = decodeParams(row.path, e.path);
   const readPath = e.read ? fillByPosition(e.read, params) : null;
   const body = row.body ? (JSON.parse(row.body) as Record<string, unknown>) : null;
+  let fresh: unknown = null;
   if (readPath) {
     const r = await ad.readAs(person, readPath);
+    fresh = r.ok ? r.value : null;
     const nowHash = r.ok ? await beforeFingerprint(r.value, body) : `unreadable:${r.status}`;
     if (nowHash !== row.beforeHash) {
       await recordOutcome(ad.db, row.id, "stale", null, "before changed since the proposal");
       await releaseDailyPlace(ad.db, person.id, tier, now);
       await auditEvent(ad, person, row, e, "stale", "not run: the record changed since the proposal");
       return refuse("The record changed since this was proposed (someone else edited it, or it was removed). Nothing was changed. Read it again and propose the change again.", 409, tgt, "stale");
+    }
+  }
+  /* No delete, ever, checked again on the record as it is now (review of #1768): the fingerprint covers only what the
+     body touches, so a journal posted, or a line added, while the proposal waited for approval is seen here. */
+  if (e.keepLines?.length || e.deleteOnlyWhen) {
+    const lines = readPath ? keepLinesRefusal(e, body, fresh) : "the record cannot be read to check that no line is dropped";
+    if (lines) {
+      await recordOutcome(ad.db, row.id, "stale", null, `drops a line: ${lines}`);
+      await releaseDailyPlace(ad.db, person.id, tier, now);
+      await auditEvent(ad, person, row, e, "stale", `not run: ${lines}`);
+      return refuse(`Not done: ${lines}. Nothing was changed. Make this change in ${ad.systemName} directly.`, 409, tgt, "drops a line");
     }
   }
 

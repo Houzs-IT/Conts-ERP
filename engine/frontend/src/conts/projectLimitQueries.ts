@@ -26,9 +26,13 @@ export type LimitRequest = {
   decision_note: string | null; created_at: string;
 };
 
-export const useProjectOptions = () => useQuery({
-  queryKey: ["conts-projects"],
-  queryFn: () => authedFetch<{ projects: ProjectOption[] }>("/accounting/projects"),
+/* One list, read under the right of the page it is on: the purchaser who raises a PO need not hold the Ledger. */
+const PROJECT_LISTS = { ledger: "/accounting/projects", purchaseOrders: "/mfg-purchase-orders/project-options" };
+export type ProjectList = keyof typeof PROJECT_LISTS;
+
+export const useProjectOptions = (list: ProjectList = "ledger") => useQuery({
+  queryKey: ["conts-projects", list],
+  queryFn: () => authedFetch<{ projects: ProjectOption[] }>(PROJECT_LISTS[list]),
   staleTime: 60_000,
 });
 

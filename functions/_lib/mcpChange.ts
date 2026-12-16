@@ -24,7 +24,7 @@
 import { serverFault } from './mcpRedact';
 import {
   CATALOG, MODULE_LABELS, WRITE_MODULES, bodyAllowed, catalogEntry, dailyLimitRefusal, fillPath, isWriteModule,
-  approvalReplyText, hasBeforeRead, hasUnsafeText, normaliseBreaks, paramNames, payloadTextRefusal, switchRefusal, tierFor, tierWatchKeys, tierWithBefore, valueRefusal, type CatalogEntry, type Tier,
+  approvalReplyText, hasBeforeRead, hasUnsafeText, isDeleteAction, normaliseBreaks, ownLinesRefusal, paramNames, payloadTextRefusal, switchRefusal, tierFor, tierWatchKeys, tierWithBefore, valueRefusal, type CatalogEntry, type Tier,
 } from './mcpCatalog';
 
 type Obj = Record<string, unknown>;
@@ -228,6 +228,7 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
   if (e.body === 'list' ? !Array.isArray(changes) : !isObj(changes)) {
     return no(400, target0, e.body === 'list' ? 'changes must be a list for this action.' : 'changes must be an object of field: new value.');
   }
+  if (isDeleteAction(changes)) return no(403, target0, 'Not available through the AI Connector: it never deletes, removes, hides or archives anything (owner rule). Do it in the ERP.');
   let tier = tierFor(e, changes as Obj | unknown[]);
   if (tier === 'high' && !hasBeforeRead(e)) return no(403, target0, 'Not available through the AI Connector: this high-risk action has no read of the record before it, so its approval could not show what it changes. Do it in the ERP.');
   const sw = await d.switches();
@@ -274,6 +275,9 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
   }
   // The stored record can make it high too (re-review of 76c24ac4): a meeting whose stored guests are outside the
   // company (each is emailed on a change), a reservation being reinstated from cancelled or no-show.
+  // A whole-record edit may rewrite the record's own lines, never drop one (a dropped line is a delete).
+  const dropped = ownLinesRefusal(e, changes as Obj | unknown[], before);
+  if (dropped) return no(403, target, dropped);
   const tier1 = tierWithBefore(e, changes as Obj | unknown[], before);
   if (tier1 === 'high' && tier !== 'high') {
     if (!hasBeforeRead(e)) return no(403, target, 'Not available through the AI Connector: this change is high-risk for this record and has no read of it before. Do it in the ERP.');
@@ -617,7 +621,7 @@ const CONFIRM_DESC = 'Returns a summary (each field before -> after) and a confi
 export const CHANGE_TOOLS = [
   {
     name: 'list_write_actions', title: 'List the ERP actions an AI app may propose',
-    description: 'Every write in the ERP the AI Connector can propose (one action per screen action), with its tier (high = delete, cancel, money, access, sending outside: a typed second confirmation), its fields, and which modules management switched on. Optional module filter.',
+    description: 'Every write in the ERP the AI Connector can propose (one action per screen action), with its tier (high = cancel, void, money, access, sending outside: a typed second confirmation). Nothing is ever deleted, removed, hidden or archived through the AI Connector, its fields, and which modules management switched on. Optional module filter.',
     inputSchema: { type: 'object', properties: { module: { type: 'string', enum: WRITE_MODULES } }, additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },

@@ -152,6 +152,7 @@ import {
 } from '../projects/renovation/customerPropertyModel';
 import { fmtMoneySen } from '@2990s/shared';
 import { DateField } from "../../vendor/scm/components/DateField";
+import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL, ADDRESS_LINE_1_PLACEHOLDER, ADDRESS_LINE_2_PLACEHOLDER } from '../../lib/addressLineCopy';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -334,7 +335,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
   const quoteRev = searchParams.get('rev') ? Number(searchParams.get('rev')) : undefined;
   const savedQuote = useQuotation(quoteId, quoteRev);
   const quoteView = savedQuote.data;
-  const quoteSave = useRenoMutation((body: { version: number; payload: object }) => renoSend<{ version: number }>(`/quotations/${quoteId}`, 'PUT', { version: body.version, ...body.payload }));
+  const quoteSave = useRenoMutation((body: { version: number; payload: object }) => renoSend<{ version: number }>(`/quotations/${quoteView?.quotation.id ?? quoteId}`, 'PUT', { version: body.version, ...body.payload }));
   const quoteSources = useRef<QuoteSources>({ lines: {}, openedDiscountSen: {}, rooms: {} });
   const [isPackagePickerOpen, setIsPackagePickerOpen] = useState(false);
   const [packageIdToConfirm, setPackageIdToConfirm] = useState<string | null>(null);
@@ -1291,10 +1292,9 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoVenue]);
 
-  /* Phone is compulsory on every SO; name too. We no longer pre-disable the Save
-     button on these — onSave validates and tells the operator exactly what's
-     missing (a silently-greyed button left them guessing). The server also
-     enforces phone (400 phone_required). */
+  /* Customer name is compulsory on every SO, phone too except on a renovation SO. We no longer pre-disable the Save
+     button on it — onSave validates and tells the operator exactly what's
+     missing (a silently-greyed button left them guessing). */
 
   /* Mirror Detail's XOR rule (PR #156): Processing Date and Delivery Date
      must both be filled in or both empty. */
@@ -2118,7 +2118,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per project id; notify is stable enough for a one-off error
   }, [reno, renoProjectParam, pickRenoProject]);
-  const renoMissing = renoTried ? missingFields(blockValue) : new Set<string>();
+  const renoMissing = renoTried ? missingFields(blockValue, true) : new Set<string>();
   /* Rooms as soon as a layout is chosen (or the project brings one), while the order
      has no rooms and no line with a product yet; the empty first line goes into the
      first room. Otherwise the "Generate rooms from layout" button does it. */
@@ -2226,7 +2226,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
             </label>
             )}
             <label className={`${styles.field} ${reno ? styles.renoSpan2 : ''}`} style={reno ? undefined : { gridColumn: 'span 2' }}>
-              <span className={`${styles.fieldLabel} ${styles.fieldLabelReq}`}>Phone <span className={styles.req}>*</span></span>
+              <span className={`${styles.fieldLabel} ${reno ? '' : styles.fieldLabelReq}`}>Phone{!reno && <span className={styles.req}> *</span>}</span>
               <PhoneInput
                 className={styles.fieldInput}
                 value={phone}
@@ -2522,13 +2522,13 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
                 pointerEvents: fillAddressLater ? 'none' : 'auto',
               }}
             >
-              <span className={`${styles.fieldLabel} ${reno ? styles.fieldLabelReq : ''}`}>Address Line 1{reno && <span className={styles.req}> *</span>}</span>
+              <span className={`${styles.fieldLabel} ${reno ? styles.fieldLabelReq : ''}`}>{ADDRESS_LINE_1_LABEL}{reno && <span className={styles.req}> *</span>}</span>
               <input
                 className={`${styles.fieldInput} ${editedClass('address1', address1)}`}
                 value={address1}
                 {...addressLineProps(setAddress1, { value: address2, set: setAddress2 })}
                 onChange={(e) => setAddress1(e.target.value)}
-                placeholder="Unit, street, area"
+                placeholder={ADDRESS_LINE_1_PLACEHOLDER}
               />
             </label>
             <label
@@ -2539,13 +2539,13 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
                 pointerEvents: fillAddressLater ? 'none' : 'auto',
               }}
             >
-              <span className={styles.fieldLabel}>Address Line 2</span>
+              <span className={styles.fieldLabel}>{ADDRESS_LINE_2_LABEL}</span>
               <input
                 className={styles.fieldInput}
                 value={address2}
                 {...addressLineProps(setAddress2, null)}
                 onChange={(e) => setAddress2(e.target.value)}
-                placeholder="Apt, floor, building (optional)"
+                placeholder={ADDRESS_LINE_2_PLACEHOLDER}
               />
             </label>
             {/* Owner spec 2026-07-23 — StatePicker enforces "MY default listed,
@@ -2736,6 +2736,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
           project={renoProject}
           onPickProject={pickRenoProject}
           missing={renoMissing}
+          isNew
           canChangeSalesperson={canChangeSalesperson}
           orderInfoFooter={asQuotation ? (
             <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">

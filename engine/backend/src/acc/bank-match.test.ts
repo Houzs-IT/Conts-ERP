@@ -17,7 +17,8 @@ import { describe, it, expect } from 'vitest';
 import {
   MAX_CHARGE_SHARE, groupBankMovements, recogniseAcquirer, matchBankMovements, exactCombination,
   type BankRecognitionRule, type PayableBatch, type PayoutAdviceForMatch, namesAgree, obviousEntryFor,
-  bankReversalPairs, type ReversalSource, voucherEntryFor, voucherNumbersIn } from './bank-match';
+  bankReversalPairs, type ReversalSource, voucherEntryFor, voucherNumbersIn,
+  entryCandidatesFor, numbersAgree, withDetail, ENTRY_PAID_LATER_DAYS } from './bank-match';
 import type { BankLine } from './bank-parse';
 
 let seq = 0;
@@ -786,5 +787,61 @@ describe('the voucher a bank line names', () => {
     /* One of the two named carries the amount: that one. */
     const other = [...LEDGER, pv('2990-JE-2610-0364', '2026-10-15', '2990-HPV-2610-020', 50000)];
     expect(voucherEntryFor(mv('2026-10-27', -266711, 'Fund Trf', '2990-HPV-2610-018 2990-HPV-2610-020'), other, new Set())?.jeNo).toBe('2990-JE-2610-0362');
+  });
+});
+
+/* ── A voucher the bank paid weeks later (owner 2026-12-15) ───────────────────
+   HLB November 2026: TIME's 05/11 payment of RM 160.90 was AutoCount's
+   HPV-2610-256 (JE-2610-0497, 14/10) — 22 days before, past the week, so the
+   line sat under "No entry found" with nothing to pick. And on 02/11 the
+   week's only RM 94.35 TM voucher (A1811's) was matched to D3807's payment,
+   because twenty TM bills of one amount differ only by account number. */
+describe('a voucher the bank paid weeks later', () => {
+  const ledger = [
+    { jeNo: 'JE-2610-0497', entryDate: '2026-10-14', sourceType: 'ACJ', sourceDocNo: 'HPV-2610-256', debitSen: 0, creditSen: 16090, partyName: 'TT DOTCOM SDN BHD' },
+    { jeNo: 'JE-2611-0109', entryDate: '2026-11-02', sourceType: 'ACJ', sourceDocNo: 'HPV-2611-012', debitSen: 0, creditSen: 9435, partyName: 'TM UNIFI' },
+    { jeNo: 'JE-2610-0300', entryDate: '2026-10-03', sourceType: 'ACJ', sourceDocNo: 'HPV-2610-100', debitSen: 0, creditSen: 9435, partyName: 'TM UNIFI' },
+    { jeNo: 'JE-2604-0001', entryDate: '2026-04-01', sourceType: 'ACJ', sourceDocNo: 'HPV-2604-001', debitSen: 0, creditSen: 9435, partyName: 'TM UNIFI' },
+    { jeNo: 'JE-2612-0001', entryDate: '2026-12-01', sourceType: 'PV', sourceDocNo: 'TC-HPV-2612-001', debitSen: 0, creditSen: 9435, partyName: 'TM UNIFI' },
+    { jeNo: 'OR-1', entryDate: '2026-10-01', sourceType: 'RCT', sourceDocNo: 'OR-1', debitSen: 9435, creditSen: 0, partyName: 'A TENANT' },
+  ];
+  const later = { paidLaterDays: ENTRY_PAID_LATER_DAYS };
+
+  it('offers a payment its voucher from weeks before, marked late, after the week\'s', () => {
+    const got = entryCandidatesFor({ bookedOn: '2026-11-05', amountSen: -9435 }, ledger, new Set(), later);
+    expect(got.map((e) => [e.jeNo, e.late === true])).toEqual([
+      ['JE-2611-0109', false], ['JE-2610-0300', true],
+    ]);
+    expect(entryCandidatesFor({ bookedOn: '2026-11-05', amountSen: -16090 }, ledger, new Set(), later)[0]?.jeNo).toBe('JE-2610-0497');
+  });
+
+  it('keeps to the week when not asked — the obvious-ones rule', () => {
+    expect(entryCandidatesFor({ bookedOn: '2026-11-05', amountSen: -16090 }, ledger, new Set())).toEqual([]);
+    expect(obviousEntryFor({ bookedOn: '2026-11-05', amountSen: -16090, description: 'TT DOTCOM SDN BHD', reference: null }, ledger, new Set())).toBeNull();
+  });
+
+  it('never reaches past half a year, nor forward, nor for money in, nor to a claimed entry', () => {
+    const got = entryCandidatesFor({ bookedOn: '2026-11-05', amountSen: -9435 }, ledger, new Set(['JE-2610-0300']), later).map((e) => e.jeNo);
+    expect(got).toEqual(['JE-2611-0109']); // not April's (past 183 days), not December's (after the bank), not the claimed one
+    expect(entryCandidatesFor({ bookedOn: '2026-11-05', amountSen: 9435 }, ledger, new Set(), later)).toEqual([]);
+  });
+
+  it('reads the account number the bank carries against what the voucher was for', () => {
+    expect(numbersAgree('7038429614 DBSAUXIX22611051005Y TM UNIFI', 'Internet 2026-11 7038429614 — TC-HPV-2611-077')).toBe(true);
+    expect(numbersAgree('29495918072317 DBPB995Q TT DOTCOM', 'Internet 2026-10 294959180723 — TC-HPV-2611-139')).toBe(true);
+    expect(numbersAgree('7038152109 DB2JQ1ME TM UNIFI', 'Internet 2026-11 7038429614')).toBe(false);
+    expect(numbersAgree('7038152109 DB2JQ1ME TM UNIFI', 'SKYLINE A-18-11 WIFI NOV 26')).toBe(false);
+    /* The day a transfer was sent is not an account: every payment that day carries it. */
+    expect(numbersAgree('KSBIV0020357(D4713) 20261105HLBBMYKL010OCB51764234', 'KSBIV0020355(C1210) 20261105HLBBMYKL010OCB51767234')).toBe(false);
+  });
+
+  it('puts the entry whose account number agrees first, and says what each was for', () => {
+    const cands = entryCandidatesFor({ bookedOn: '2026-11-05', amountSen: -9435 }, ledger, new Set(), later);
+    const detailOf = new Map([['JE-2611-0109', 'SKYLINE A-18-11 WIFI NOV 26'], ['JE-2610-0300', 'Internet 2026-10 7038429614']]);
+    const got = withDetail(cands, '7038429614 DBSAUXIX TM UNIFI', detailOf);
+    expect(got.map((e) => [e.jeNo, e.numberAgrees, e.detail])).toEqual([
+      ['JE-2610-0300', true, 'Internet 2026-10 7038429614'],
+      ['JE-2611-0109', false, 'SKYLINE A-18-11 WIFI NOV 26'],
+    ]);
   });
 });

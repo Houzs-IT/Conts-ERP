@@ -61,6 +61,7 @@ import { fetchDoItemPhotoBlob } from './sales-order-queries';
 import { renoDetailRows, renoLineNote, type RenoDocInfo } from './renovation-doc-print';
 /* Conts prints no "The Conts ERP · date" footer (owner, 17 Nov 2026). */
 import { CONTS_LINES_BY_NAME } from '../../../conts/flowRules';
+import { publicLinkOrigin } from '../../../conts/embed';
 
 type DoHeader = {
   /* Row id — the photo proxy route is keyed by it. Optional so the
@@ -211,7 +212,7 @@ function drawDoHeader(
   if (withQr && header.scanToken) {
     const x = head.columnLeft;
     const top = head.columnTop;
-    const url = `${window.location.origin}/d/${encodeURIComponent(header.scanToken)}`;
+    const url = `${publicLinkOrigin()}/d/${encodeURIComponent(header.scanToken)}`;
     const drawn = drawQrIntoPdf(doc, url, x, top, QR);
     font(doc, S.footer, 'bold');
     setInk(doc, T.ink);

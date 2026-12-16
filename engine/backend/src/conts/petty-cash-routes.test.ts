@@ -165,6 +165,15 @@ describe('checking', () => {
     const res = await (await app(sb, []).request('/floats')).json() as any;
     expect(res.floats[0].balanceSen).toBe(94600);
   });
+  test('the PO each line paid for stays on it when finance chooses the accounts (chew, 16 Dec 2026)', async () => {
+    const sb = world();
+    const line = { department: 'shared', unitId: null, projectId: null, accountCode: '905-0000' };
+    sb.tables.staff_receipt_lines = ['PO1', 'PO2'].map((po, i) => ({ id: `L${i}`, receipt_id: 'R1', department: 'shared', unit_id: null, maintenance_issue_id: null, project_id: null, account_code: null,
+      amount_sen: 2000 + i, description: po, sort: i, purchase_order_id: po }));
+    const res = await (await post(app(sb, [EDIT_KEY]), '/receipts/check', { items: [{ id: 'R1', lines: [{ ...line, amountSen: 2000 }, { ...line, amountSen: 2001 }] }] })).json() as any;
+    expect(res.results).toEqual([{ id: 'R1', ok: true }]);
+    expect(sb.tables.staff_receipt_lines.map(l => [l.purchase_order_id, l.account_code])).toEqual([['PO1', '905-0000'], ['PO2', '905-0000']]);
+  });
   test('a line without an account is not checked', async () => {
     const sb = world();
     sb.tables.staff_receipt_lines[0].account_code = null;
@@ -362,6 +371,45 @@ describe('the bank given on a claim', () => {
     // Nothing saved: the claim's own, flagged so finance looks twice.
     sb.tables.conts_employee_bank.length = 0;
     expect(await bankOf()).toMatchObject({ accountNo: '8000111222', fromClaim: true, differsFromSaved: true });
+  });
+});
+
+/* chew, 16 Dec 2026: KENG hands claims in for others, so the money goes to another person's account. */
+describe('a claim handed in for someone else', () => {
+  const give = (sb: ReturnType<typeof world>, accountName: string, over: Record<string, unknown> = {}) =>
+    Object.assign(sb.tables.staff_receipts.find((r) => r.id === 'R2')!, { payee_bank_name: 'CIMB Bank', payee_account_no: '8000111222', payee_account_name: accountName, ...over });
+  const listed = async (sb: ReturnType<typeof world>) => ((await (await app(sb, [FULL_KEY]).request('/receipts')).json()) as any).receipts.find((r: any) => r.id === 'R2');
+
+  test('the voucher and the list pay the name on the account; the list still says who handed it in', async () => {
+    const sb = world();
+    fakeVoucher(sb);
+    give(sb, 'ALI BIN ABU', { status: 'CHECKED' });
+    expect(await listed(sb)).toMatchObject({ submitterName: 'Wei Wen', payTo: 'ALI BIN ABU' });
+    expect((await post(app(sb, [FULL_KEY]), '/receipts/R2/voucher', { bankAccountCode: '310-0010' })).status).toBe(201);
+    expect(made[0]).toMatchObject({ payeeName: 'ALI BIN ABU', notes: 'Pays back receipt CLM-2611-002. Bank: CIMB Bank 8000111222 (ALI BIN ABU)' });
+  });
+
+  test("the person's own account pays the person: their name written another way, their saved account, or none given", async () => {
+    const sb = world();
+    give(sb, 'WEI-WEN');
+    expect((await listed(sb)).payTo).toBe('Wei Wen');
+    sb.tables.staff_bank_details.push({ company_id: CO, user_id: 'u-ops', bank_name: 'CIMB Bank', account_no: '8000-111-222', account_name: 'TAN WEI WEN' });
+    give(sb, 'TAN WEI WEN');
+    expect((await listed(sb)).payTo).toBe('Wei Wen');
+    give(sb, '', { payee_bank_name: null, payee_account_no: null, payee_account_name: null });
+    expect((await listed(sb)).payTo).toBe('Wei Wen');
+  });
+
+  test('the list names whose saved account it is, so finance looks twice only at one saved for nobody', async () => {
+    const sb = world();
+    sb.tables.conts_staff.push({ id: 'u-boss', full_name: 'William' });
+    give(sb, 'LIM WEI LIANG');
+    expect(await listed(sb)).toMatchObject({ bankSavedFor: null, bank: { differsFromSaved: true } });
+    sb.tables.staff_bank_details.push({ company_id: CO, user_id: 'u-boss', bank_name: 'CIMB Bank', account_no: '8000 111 222', account_name: 'William' });
+    expect(await listed(sb)).toMatchObject({ bankSavedFor: 'William', payTo: 'LIM WEI LIANG', bank: { differsFromSaved: true } });
+    // The person's own saved account needs no name.
+    sb.tables.staff_bank_details.push({ company_id: CO, user_id: 'u-ops', bank_name: 'CIMB Bank', account_no: '8000111222', account_name: 'Wei Wen' });
+    expect((await listed(sb)).bankSavedFor).toBeNull();
   });
 });
 

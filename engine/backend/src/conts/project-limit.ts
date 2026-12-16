@@ -16,6 +16,7 @@ import { receiptCountsForLimit, type ReceiptStatus } from './petty-cash';
 import { requestReservation } from './payment-requests';
 import { requestPayments } from './request-vouchers';
 import { awaitsConfirmation, confirmedPaymentIds } from '../acc/receipts';
+import { poProjectShares, type ProjectShare } from '../scm/lib/po-project';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped as in the modules it sits beside */
 type Db = any;
@@ -256,9 +257,9 @@ export async function checkVoucherLimit(sb: Db, companyId: number, pvId: string)
   return over.length ? { ok: false, over } : { ok: true };
 }
 
-/** The projects the bills a voucher pays belong to: a purchase invoice through its PO, an AP invoice through its
-    lines. `projectId` is the one project when there is exactly one, else null; `projects` lists them all (an AP invoice
-    may be split over projects, chew 11 Nov 2026). */
+/** The projects the bills a voucher pays belong to: a purchase invoice through its PO's lines, an AP invoice through its
+    own. `projectId` is the one project when there is exactly one, else null; `projects` lists them all (an AP invoice
+    may be split over projects, chew 11 Nov 2026; so may a PO, chew 16 Dec 2026). */
 export async function projectOfBills(sb: Db, companyId: number, bills: { piIds: string[]; apInvoiceIds: string[] }): Promise<{ ok: true; projectId: number | null; projects: number[] } | { ok: false; error: string }> {
   const projects = new Set<number>();
   if (bills.piIds.length > 0) {
@@ -266,9 +267,9 @@ export async function projectOfBills(sb: Db, companyId: number, bills: { piIds: 
     if (error) return { ok: false, error: error.message };
     const poIds = [...new Set(((pis ?? []) as Array<{ purchase_order_id: string | null }>).map((p) => p.purchase_order_id).filter(Boolean) as string[])];
     if (poIds.length > 0) {
-      const { data: pos, error: poErr } = await sb.from('purchase_orders').select('id, project_id').eq('company_id', companyId).in('id', poIds);
-      if (poErr) return { ok: false, error: poErr.message };
-      for (const po of (pos ?? []) as Array<{ project_id: number | null }>) if (po.project_id != null) projects.add(Number(po.project_id));
+      const read = await poProjectShares(sb, companyId, poIds);
+      if (read.error) return { ok: false, error: read.error };
+      for (const part of [...read.shares.values()].flat()) if (part.projectId != null) projects.add(part.projectId);
     }
   }
   if (bills.apInvoiceIds.length > 0) {
@@ -279,10 +280,10 @@ export async function projectOfBills(sb: Db, companyId: number, bills: { piIds: 
   return { ok: true, projectId: projects.size === 1 ? [...projects][0]! : null, projects: [...projects] };
 }
 
-export type BillShare = { sen: number; lines: Array<{ projectId: number | null; sen: number }> };
+export type BillShare = { sen: number; lines: ProjectShare[] };
 
 /** What each allocation of a voucher pays, with the projects of the bill it settles: an AP invoice's lines (amounts by
-    project), a purchase invoice wholly its PO's project. In allocation order. */
+    project), a purchase invoice its PO's projects (what the PO buys for each). In allocation order. */
 export async function billProjectLines(
   sb: Db, companyId: number, allocations: ReadonlyArray<{ pi_id: string | null; ap_invoice_id: string | null; amount_sen: number }>,
 ): Promise<{ ok: true; bills: BillShare[] } | Fail> {
@@ -298,25 +299,21 @@ export async function billProjectLines(
       apLines.set(String(l.invoice_id), at);
     }
   }
-  const piProject = new Map<string, number | null>();
+  const piProjects = new Map<string, ProjectShare[]>();
   if (piIds.length > 0) {
     const { data: pis, error } = await sb.from('purchase_invoices').select('id, purchase_order_id').eq('company_id', companyId).in('id', piIds);
     if (error) return { ok: false, error: error.message };
     const poOf = new Map(((pis ?? []) as Array<{ id: string; purchase_order_id: string | null }>).map((p) => [String(p.id), p.purchase_order_id]));
     const poIds = [...new Set([...poOf.values()].filter((x): x is string => !!x))];
-    const poProject = new Map<string, number | null>();
-    if (poIds.length > 0) {
-      const { data: pos, error: poErr } = await sb.from('purchase_orders').select('id, project_id').eq('company_id', companyId).in('id', poIds);
-      if (poErr) return { ok: false, error: poErr.message };
-      for (const po of (pos ?? []) as Array<{ id: string; project_id: number | null }>) poProject.set(String(po.id), po.project_id == null ? null : Number(po.project_id));
-    }
-    for (const id of piIds) { const po = poOf.get(id); piProject.set(id, po ? poProject.get(po) ?? null : null); }
+    const read = await poProjectShares(sb, companyId, poIds);
+    if (read.error) return { ok: false, error: read.error };
+    for (const id of piIds) piProjects.set(id, read.shares.get(poOf.get(id) ?? '') ?? []);
   }
   return {
     ok: true,
     bills: allocations.map((a) => ({
       sen: Number(a.amount_sen ?? 0),
-      lines: a.ap_invoice_id ? apLines.get(String(a.ap_invoice_id)) ?? [] : [{ projectId: a.pi_id ? piProject.get(String(a.pi_id)) ?? null : null, sen: 1 }],
+      lines: (a.ap_invoice_id ? apLines.get(String(a.ap_invoice_id)) : piProjects.get(String(a.pi_id))) ?? [],
     })),
   };
 }
@@ -344,17 +341,19 @@ export function settlementProjects(totalSen: number, bills: ReadonlyArray<BillSh
   return [...parts.filter((p) => p.projectId != null), ...parts.filter((p) => p.projectId == null)];
 }
 
-/** The project one purchase invoice was bought for: its PO's, else its GRN's. Null when neither names one, or a read
-    fails (the posting goes ahead without it; booked cost by project is management information). */
-export async function projectOfPurchaseInvoice(sb: Db, companyId: number, pi: { purchase_order_id?: string | null; grn_id?: string | null }): Promise<number | null> {
-  for (const [table, id] of [['purchase_orders', pi.purchase_order_id], ['grns', pi.grn_id]] as const) {
-    if (!id) continue;
-    const { data, error } = await sb.from(table).select('project_id').eq('company_id', companyId).eq('id', id).maybeSingle();
-    if (error) continue;
-    const p = (data as { project_id?: number | null } | null)?.project_id;
-    if (p != null) return Number(p);
+/** What one purchase invoice was bought for, by project: its PO's, which can buy for several (chew, 16 Dec 2026), else its
+    GRN's. Empty when neither names one, or a read fails (the posting goes ahead without it; booked cost by project is
+    management information). */
+export async function projectsOfPurchaseInvoice(sb: Db, companyId: number, pi: { purchase_order_id?: string | null; grn_id?: string | null }): Promise<ProjectShare[]> {
+  if (pi.purchase_order_id) {
+    const { shares } = await poProjectShares(sb, companyId, [pi.purchase_order_id]);
+    const bought = shares.get(pi.purchase_order_id) ?? [];
+    if (bought.some((part) => part.projectId != null)) return bought;
   }
-  return null;
+  if (!pi.grn_id) return [];
+  const { data } = await sb.from('grns').select('project_id').eq('company_id', companyId).eq('id', pi.grn_id).maybeSingle();
+  const received = (data as { project_id?: number | null } | null)?.project_id;
+  return received == null ? [] : [{ projectId: Number(received), sen: 1 }];
 }
 
 /** The department of a voucher line that names a project (chew 2 Nov 2026; plan 2026-11-02-voucher-line-purpose): a
