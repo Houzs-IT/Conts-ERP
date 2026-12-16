@@ -29,7 +29,9 @@ function walkFiles(dir: string, out: string[] = []): string[] {
 /** Comments are not code: a DELETE FROM in a comment deletes nothing. */
 export const stripComments = (t: string) => t.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1");
 
-const DECL = /^(?:export\s+)?(?:async\s+)?function\s*\*?\s*(\w+)|^(?:export\s+)?const\s+(\w+)\s*(?::[^=\n]+)?=\s*(?:async\s*)?(?:\([^)]*\)|\w+)\s*(?::[^=\n]+)?=>/gm;
+/** A named function: `function f`, `const f = (...) =>`, and (second review of #1776/#1779) `const f = guard(async
+ *  (c) => ...)`, a handler made by a wrapper, whose body is the code inside the call. */
+const DECL = /^(?:export\s+)?(?:async\s+)?function\s*\*?\s*(\w+)|^(?:export\s+)?const\s+(\w+)\s*(?::[^=\n]+)?=\s*(?:async\s*)?(?:\([^)]*\)|\w+)\s*(?::[^=\n]+)?=>|^(?:export\s+)?const\s+(\w+)\s*(?::[^=\n]+)?=\s*(?:await\s+)?\w+(?:\.\w+)*\s*(?:<[^<>\n]*>)?\(/gm;
 const TOP = /^(?:export |function |async |const |let |var |type |interface |class |enum |\w+\.(?:get|post|put|patch|delete|use|route|all|on)\()/gm;
 
 interface FileInfo { src: string; fns: Map<string, string>; imports: Map<string, { file: string; name: string }> }
@@ -46,7 +48,7 @@ function info(file: string): FileInfo {
   const tops = [...src.matchAll(TOP)].map((m) => m.index!);
   for (const m of src.matchAll(DECL)) {
     const end = tops.find((t) => t > m.index!) ?? src.length;
-    out.fns.set((m[1] ?? m[2])!, src.slice(m.index!, end));
+    out.fns.set((m[1] ?? m[2] ?? m[3])!, src.slice(m.index!, end));
   }
   for (const m of src.matchAll(/^import\s+(?!type\s)([^;]+?)\s+from\s+['"](\.{1,2}\/[^'"]+)['"]/gm)) {
     const base = path.join(path.dirname(file), m[2].replace(/\.(ts|js)$/, ""));
@@ -77,10 +79,18 @@ const STORE_DEL = /(?:\b(?:POD_BUCKET|SO_ITEM_PHOTOS|PUBLIC_ASSETS|SLIPS)!?|\ben
 const SOFT_STATUS = /\b(?:status|state)["'`]?\s*[=:]\s*['"`](archived|deleted|trashed|hidden|removed|purged)['"`]/i;
 const SOFT_SQL = /\bSET\b[^;`]{0,300}?\b(deleted_?at|is_?deleted|archived_?at|is_?archived|archived|trashed(?:_?at)?|hidden_?at|is_?hidden)\s*=(?!\s*(?:NULL|null|false|FALSE|0|EXCLUDED\.)\b)/i;
 const SOFT_OBJ = /\.update\(\s*\{[^}]{0,500}?\b(deleted_?at|is_?deleted|archived_?at|is_?archived|archived|trashed(?:_?at)?|hidden_?at|is_?hidden|deletedAt|isDeleted|archivedAt|isArchived|trashedAt|hiddenAt|isHidden)\s*:(?!\s*(?:null|false|0|undefined)\b)/;
+/** Second review of #1779, item 3: a whole record switched off (is_active / active = false) is a soft delete, and so is a
+ *  status set to void; a void counts only outside an explicit cancel or void route (owner rule: those keep the record
+ *  and are high, not excluded). */
+const ACTIVE_OFF_SQL = /\bSET\b[^;`]{0,300}?\b(is_?active|active)\s*=\s*(false|FALSE|0)\b/;
+const ACTIVE_OFF_OBJ = /\.(?:update|upsert)\(\s*\{[^}]{0,500}?\b(is_?active|isActive|active)\s*:\s*(false|0)\b/;
+const VOID_STATUS = /\b(?:status|state)["'`]?\s*[=:]\s*['"`](void|voided)['"`]/i;
+/** An explicit cancel or void route: its own state change to void is the owner-allowed one. */
+export const CANCEL_ROUTE = /\/(cancel|void)(-[\w-]+)?$/;
 
 /** Where the text (and what it calls) deletes rows: one hit per place ("" = the handler itself, else "file#function"),
  *  with the tables it deletes from and whether it soft-deletes. */
-export function deletesIn(text: string, file: string | null): DeleteScan {
+export function deletesIn(text: string, file: string | null, opts: { voidAllowed?: boolean } = {}): DeleteScan {
   const hits = new Map<string, { tables: Set<string>; soft: boolean }>();
   const seen = new Set<string>();
   const walk = (t0: string, f: string | null, where: string, depth: number) => {
@@ -101,11 +111,15 @@ export function deletesIn(text: string, file: string | null): DeleteScan {
     }
     for (const m of t.matchAll(REPLACE_ROWS)) add(m[1]);
     if (STORE_DEL.test(t)) add("(stored file)");
-    if (SOFT_SQL.test(t) || SOFT_OBJ.test(t) || SOFT_STATUS.test(t)) soft = true;
+    if (SOFT_SQL.test(t) || SOFT_OBJ.test(t) || SOFT_STATUS.test(t) || ACTIVE_OFF_SQL.test(t) || ACTIVE_OFF_OBJ.test(t)) soft = true;
+    if (!opts.voidAllowed && VOID_STATUS.test(t)) soft = true;
     if (tables.size || soft) hits.set(where, { tables, soft });
     if (depth >= 3) return;
     // Calls: name( and, in compiled text, (0, import_x.name)( .
     const names = new Set([...t.matchAll(/\b(\w+)\)?\s*(?:<[^<>()]*>)?\(/g)].map((m) => m[1]));
+    // A function passed by name, not called here: guarded(soMoneyRefundHandler), app.post("/x", mw, handler) (second
+    // review of #1776, item 1). Only in source, where the name is looked up in this file and its imports.
+    if (f !== null) for (const m of t.matchAll(/[(,]\s*(\w+)\s*(?=[,)])/g)) names.add(m[1]);
     for (const name of names) {
       const targets: { file: string; name: string }[] = [];
       if (f === null) targets.push(...(GLOBAL.get(name) ?? []));
@@ -192,7 +206,7 @@ function registrationScan(method: string, full: string): DeleteScan {
   const pick = placed.length ? placed : cands.length === 1 && !mounts().has(cands[0].file) ? cands : [];
   if (!pick.length) return none;
   const longest = Math.max(...pick.map((r) => r.text.length));
-  return mergeAll(pick.filter((r) => r.text.length === longest).map((r) => deletesIn(r.body, r.file)));
+  return mergeAll(pick.filter((r) => r.text.length === longest).map((r) => deletesIn(r.body, r.file, { voidAllowed: CANCEL_ROUTE.test(full) })));
 }
 function mergeAll(list: DeleteScan[]): DeleteScan {
   const by = new Map<string, { tables: Set<string>; soft: boolean }>();
@@ -218,7 +232,7 @@ export function scanDeletes(routes: readonly RouteRow[]): Record<string, DeleteS
     // The route's own handlers (compiled text: the same names and strings in every compiler), then their helpers in
     // the source files, followed file by file.
     const own = routes.filter((r) => r.method.toUpperCase() === w.method && r.path === w.path).map((r) => fnText(r.handler)).join("\n;\n");
-    const d = merged(deletesIn(own, null), registrationScan(w.method, w.path));
+    const d = merged(deletesIn(own, null, { voidAllowed: CANCEL_ROUTE.test(w.path) }), registrationScan(w.method, w.path));
     if (d.hits.length) out[`${w.method} ${w.path}`] = d;
   }
   return Object.fromEntries(Object.entries(out).sort(([a], [b]) => (a < b ? -1 : 1)));

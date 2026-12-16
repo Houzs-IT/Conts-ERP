@@ -140,3 +140,92 @@ describe("MUST-FIX 8: a read that needs a query value from the body", () => {
     expect(seen.length).toBe(n);
   });
 });
+
+// Second review of #1776.
+import { deletesIn, CANCEL_ROUTE } from "../scripts/mcp-delete-scan";
+import { sessionRead } from "../src/conts/mcp/write-conts/approvals-route";
+import { isPersonalIdKey } from "../src/conts/mcp/access";
+
+describe("second review, item 1: a handler passed by name, or made by a wrapper, is followed", () => {
+  test("the refund route reaches the payment voucher code that deletes rows, and is excluded", () => {
+    const e = entry("POST /api/scm/mfg-sales-orders/:docNo/money/refund");
+    expect(e.tier).toBe("excluded");
+    expect(e.deletesRows?.tables).toContain("payment_vouchers");
+  });
+  test("handlers declared as `export const x = guard(async ...)` are read (bank and settlement undo, match, release)", () => {
+    for (const k of [
+      "POST /api/scm/accounting/bank/lines/:id/undo",
+      "POST /api/scm/accounting/bank/lines/:id/match",
+      "POST /api/scm/accounting/bank/lines/match-group",
+      "POST /api/scm/accounting/settlement/receipts/:id/undo",
+      "POST /api/scm/accounting/settlement/rows/:id/unconfirm",
+      "POST /api/scm/accounting/settlement/rows/:id/release",
+    ]) {
+      expect(entry(k).tier, k).toBe("excluded");
+      expect(entry(k).deletesRows, k).toBeTruthy();
+    }
+  });
+});
+
+describe("second review (#1779 item 3): switching a whole record off, or voiding it, is a soft delete", () => {
+  test("active / is_active false, in SQL or an update", () => {
+    expect(deletesIn("async () => { const q = `UPDATE z SET is_active = false WHERE id = $1`; }", null).soft).toBe(true);
+    expect(deletesIn("async () => { await sb.from('z').update({ active: false }).eq('id', 1); }", null).soft).toBe(true);
+    expect(deletesIn("async () => { const q = `UPDATE z SET is_active = true WHERE id = $1`; }", null).soft).toBe(false);
+  });
+  test("status void counts, except on an explicit cancel or void route", () => {
+    const t = "async () => { const q = `UPDATE z SET status = 'void' WHERE id = $1`; }";
+    expect(deletesIn(t, null).soft).toBe(true);
+    expect(deletesIn(t, null, { voidAllowed: true }).soft).toBe(false);
+    expect(CANCEL_ROUTE.test("/api/scm/receipts/:id/void")).toBe(true);
+    expect(CANCEL_ROUTE.test("/api/scm/grns/:id/cancel")).toBe(true);
+    expect(CANCEL_ROUTE.test("/api/scm/grns/:id/post")).toBe(false);
+  });
+});
+
+describe("second review, item 2: grants on edits, and the sweep", () => {
+  const ad = contsWriteAdapter({ env: { DB: {} } as never, read: async () => ({ ok: false, status: 500, message: "x" }), write: async () => new Response("{}") });
+  test("refused on the routes found", () => {
+    const cases: [string, Record<string, unknown>, string][] = [
+      ["PATCH /api/scm/accounting/petty-cash/floats/:id", { warnPct: 20, keeperUserId: "u" }, "keeperUserId"],
+      ["PATCH /api/renovation/people/:personId", { phone: "0", userId: 5 }, "userId"],
+      ["POST /api/projects/:id/team", { user_id: 5, role: "pm" }, "user_id"],
+      ["POST /api/scm/hr/profiles", { staffId: "s" }, "staffId"],
+      ["POST /api/projects/:id/checklist", { title: "ZZTEST", required_perm: "x" }, "required_perm"],
+    ];
+    for (const [k, body, key] of cases) expect(ad.bodyRefusal?.(entry(k), body), k).toMatch(key);
+    expect(ad.bodyRefusal?.(entry("PATCH /api/scm/accounting/petty-cash/floats/:id"), { warnPct: 20 })).toBeNull();
+  });
+  test("the product-models SKU generation (new products pushed to the Venture Portal) is excluded", () => {
+    expect(entry("POST /api/scm/product-models/:id/generate-skus").tier).toBe("excluded");
+  });
+});
+
+describe("second review, item 3: the approval reads with the proposal's query", () => {
+  test("sessionRead sends ?supplierId through", async () => {
+    const seen: string[] = [];
+    const get = async (target: string) => {
+      seen.push(target);
+      return new Response(JSON.stringify({ leadTimes: { sofa: 7 } }), { headers: { "content-type": "application/json" } });
+    };
+    const read = sessionRead(get, { id: 1, email: "zztest@example.invalid", role: "staff", permissions: [] } as never);
+    const r = await read("/api/scm/mrp-supplier-lead-times", { supplierId: "00000000-0000-4000-8000-000000000001" });
+    expect(r.ok).toBe(true);
+    expect(seen).toEqual(["/api/scm/mrp-supplier-lead-times?supplierId=00000000-0000-4000-8000-000000000001"]);
+  });
+});
+
+describe("second review, item 4: personal ID keys in any spelling", () => {
+  test("bank account, acctNo, accNo, IBAN, kebab case, prefixed forms", () => {
+    for (const k of ["bank_account", "bankAccount", "acctNo", "acct_no", "accNo", "acc-no", "iban", "IBAN", "payee_iban", "account-no", "bank-account-number", "ownerIc", "owner_ic", "owner-ic", "OWNER_IC", "ownerBankAccount", "owner_nric", "ACCOUNT_NO", "spouseIcNo"]) {
+      expect(isPersonalIdKey(k), k).toBe(true);
+    }
+    for (const k of ["public", "is_public", "topic", "Topic", "magic", "ic_type", "account", "accountCode", "account_type", "accountName", "bank", "bank_name", "librarian", "id", "idType", "ribbon"]) {
+      expect(isPersonalIdKey(k), k).toBe(false);
+    }
+  });
+  test("stripped from a read by its prefixed name", () => {
+    const { value } = redactSecrets({ ownerIc: "900101145678", owner_bank_account: "123", name: "ZZTEST" });
+    expect(value).toEqual({ name: "ZZTEST" });
+  });
+});

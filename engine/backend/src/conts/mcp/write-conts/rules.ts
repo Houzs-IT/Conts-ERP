@@ -114,6 +114,7 @@ export const CONTS_TIER_RULES: TierRules = {
     "POST /api/assr/:id/survey-token": { tier: "excluded", reason: "makes the survey link the customer opens outside the company: nothing new leaves the company through the AI connector (owner rule)" },
     "POST /api/assr/:id/supplier-link": { tier: "excluded", reason: "makes the link a supplier opens outside the company: nothing new leaves the company through the AI connector (owner rule)" },
     "POST /api/assr/:id/sales-link": { tier: "excluded", reason: "makes the link opened outside the company: nothing new leaves the company through the AI connector (owner rule)" },
+    "POST /api/scm/product-models/:id/generate-skus": { tier: "excluded", reason: "makes new products, which are pushed to the Venture Portal outside the company: nothing new leaves the company through the AI connector (owner rule)" },
     "POST /api/scm/commission/schemes": { tier: "excluded", reason: "a new scheme goes live at once and changes the commission of open months, which the card cannot show: only a person in the app" },
   },
 };
@@ -225,4 +226,14 @@ export const CONTS_READ_QUERY: Readonly<Record<string, Readonly<Record<string, s
 export const CONTS_BODY_DROP: Readonly<Record<string, readonly string[]>> = {
   "POST /api/renovation/people": ["userId", "user_id"],
   "POST /api/scm/accounting/petty-cash/floats": ["keeperUserId", "keeper_user_id"],
+  // Second review of #1776, item 2: the same grants on the edits, and the sweep of every offered body for a user
+  // binding, keeper, manager or permission field. A team member's user and role decide who sees the project; an HR
+  // profile's staff is who it pays; a checklist item's required permission decides who may tick it. Announcement
+  // audiences, notification lists and a checklist item's owner are who is told or who does a task, not a grant.
+  "PATCH /api/scm/accounting/petty-cash/floats/:id": ["keeperUserId", "keeper_user_id"],
+  "PATCH /api/renovation/people/:personId": ["userId", "user_id"],
+  "POST /api/projects/:id/team": ["user_id", "userId", "role"],
+  "POST /api/scm/hr/profiles": ["staffId", "staff_id"],
+  "POST /api/projects/:id/checklist": ["required_perm", "requiredPerm"],
+  "POST /api/projects/checklist-templates/:id/items": ["required_perm", "requiredPerm"],
 };
