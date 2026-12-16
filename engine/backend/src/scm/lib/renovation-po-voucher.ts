@@ -8,22 +8,30 @@
 import type { Context } from 'hono';
 import { apControlOf, resolveRoles, type RoleCodes } from '../../acc/rules';
 import { activeCompanyId } from './companyScope';
+import { spreadOverProjects, type ProjectShare } from './po-project';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- the same loosely typed client as payment-vouchers.ts */
 
 export interface PoPaymentFacts {
-  paidOn: string; amountSen: number; label: string; poNumber: string; projectId: number | null;
+  paidOn: string; amountSen: number; label: string; poNumber: string;
+  /** What the PO buys for each project: the payment is put on each in proportion. */
+  projects: ProjectShare[];
   supplier: { id: string; name: string; code: string | null; control_account: string | null };
 }
 
 const KEYS = ['scm.payment_voucher.write', 'scm.payment_voucher.check', 'scm.payment_voucher.approve', 'scm.payment_voucher.post'];
 
-/** What the voucher says: Dr the supplier's control, Cr the default paying bank (BANK_PAY_DEFAULT). */
+/** What the voucher says: Dr the supplier's control, Cr the default paying bank (BANK_PAY_DEFAULT). One project is the
+    voucher's own; a PO that buys for several has a line for each. */
 export function voucherBody(p: PoPaymentFacts, roles: RoleCodes): Record<string, unknown> {
   const description = `${p.poNumber} ${p.label}`;
+  const line = { debitAccountCode: apControlOf(roles, p.supplier), description };
+  const parts = spreadOverProjects(p.amountSen, p.projects);
   return {
-    payeeName: p.supplier.name, supplierId: p.supplier.id, purpose: 'SUPPLIER_PAYMENT', creditAccountCode: roles.BANK_PAY_DEFAULT, voucherDate: p.paidOn, projectId: p.projectId,
-    notes: description, lines: [{ debitAccountCode: apControlOf(roles, p.supplier), amountSen: p.amountSen, description }],
+    payeeName: p.supplier.name, supplierId: p.supplier.id, purpose: 'SUPPLIER_PAYMENT', creditAccountCode: roles.BANK_PAY_DEFAULT, voucherDate: p.paidOn, notes: description,
+    ...(parts.length === 1
+      ? { projectId: parts[0].projectId, lines: [{ ...line, amountSen: p.amountSen }] }
+      : { lines: parts.map((part) => ({ ...line, amountSen: part.sen, projectId: part.projectId })) }),
   };
 }
 

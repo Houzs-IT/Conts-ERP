@@ -134,6 +134,12 @@ describe('documents are found by their project name or code (owner, 24 Nov 2026)
     filterPoList(self, await withSoRefPoIds(sb, ctx, filters), ctx, new Set());
     expect(orString(calls)).toContain('project_id.in.("7","9")');
   });
+  it('a purchase order with one line for the project is found too (chew, 16 Dec 2026: each line can name its own)', async () => {
+    const { sb, log } = fakeSb({ projects: [{ id: 7 }], v_po_line_projects: [{ purchase_order_id: 'po-5' }, { purchase_order_id: 'po-5' }] });
+    const found = await withSoRefPoIds(sb, ctx, { q: 'quaver', soRefPoIds: [] });
+    expect(found.soRefPoIds).toEqual(['po-5']);
+    expect(log).toContain('v_po_line_projects.eq(company_id,1)');
+  });
   it("labels each order with its project's code and name, and leaves orders without one out", async () => {
     const { sb } = fakeSb({
       'mfg_sales_orders:doc_no': [{ doc_no: 'TC-SO-1', project_id: 7 }, { doc_no: 'TC-SO-2', project_id: null }],

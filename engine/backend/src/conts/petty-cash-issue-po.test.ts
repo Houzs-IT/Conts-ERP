@@ -16,7 +16,8 @@ const world = (canIssuePo: boolean) => publicTablesOnly(fakeSb({
     { id: 'F1', company_id: CO, department_id: 'reno', keeper_user_id: 'u-alex', float_sen: 100000, warn_pct: 20, active: true, topup_requested_at: null, account_code: '315-0100', opening_sen: 0, opening_on: null, can_issue_po: canIssuePo },
   ],
   petty_cash_events: [], payment_requests: [], accounts: [],
-  staff_receipts: [receipt({ id: 'R1' }), receipt({ id: 'R2', receipt_no: 'CLM-2612-002', status: 'REJECTED' }), receipt({ id: 'R3', receipt_no: 'CLM-2612-003', purchase_order_id: 'PO-OLD' })],
+  staff_receipts: [receipt({ id: 'R1' }), receipt({ id: 'R2', receipt_no: 'CLM-2612-002', status: 'REJECTED' }), receipt({ id: 'R3', receipt_no: 'CLM-2612-003', purchase_order_id: 'PO-OLD' }), receipt({ id: 'R4', receipt_no: 'CLM-2612-004' })],
+  staff_receipt_lines: [{ id: 'L4', receipt_id: 'R4', purchase_order_id: 'PO-1', sort: 0 }, { id: 'L5', receipt_id: 'R4', purchase_order_id: 'PO-2', sort: 1 }],
   purchase_orders: [{ id: 'PO-1', company_id: CO, po_number: 'TC-PO-2612-001', supplier_id: 'S-1' }, { id: 'PO-X', company_id: 2, po_number: 'OTHER-001', supplier_id: null }],
   conts_staff: [{ id: 'u-alex', full_name: 'Alex' }], conts_departments: [{ id: 'reno', name: 'Renovation', kind: 'team', side: 'supply' }],
 }), ['conts_staff', 'conts_departments']);
@@ -55,6 +56,7 @@ describe('a receipt naming the PO issued from it', () => {
     const sb = world(true);
     expect((await send(app(sb, [EDIT_KEY]), 'PUT', '/receipts/R2/purchase-order', { purchaseOrderId: 'PO-1' })).status).toBe(409);
     expect((await send(app(sb, [EDIT_KEY]), 'PUT', '/receipts/R3/purchase-order', { purchaseOrderId: 'PO-1' })).status).toBe(409);
+    expect((await send(app(sb, [EDIT_KEY]), 'PUT', '/receipts/R4/purchase-order', { purchaseOrderId: 'PO-1' })).status).toBe(409);
     expect((await send(app(sb, [EDIT_KEY]), 'PUT', '/receipts/R1/purchase-order', { purchaseOrderId: 'PO-X' })).status).toBe(404);
     expect((await send(app(sb, []), 'PUT', '/receipts/R1/purchase-order', { purchaseOrderId: 'PO-1' })).status).toBe(403);
   });

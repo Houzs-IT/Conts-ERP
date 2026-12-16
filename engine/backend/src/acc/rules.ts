@@ -415,9 +415,8 @@ export function piLines(
   roles: RoleCodes,
   pi: { invoice_number: string },
   supplier: { code: string | null; name: string | null; control_account?: string | null },
-  groupDebits: Array<{ groupCode: string; accountCode: string; myrSen: number }>,
-  /** The project the invoice's PO (or GRN) was raised for: its cost legs carry it. */
-  projectId: number | null = null,
+  /** `projectId`: the project this part of the cost was bought for (the invoice's PO, or GRN). */
+  groupDebits: Array<{ groupCode: string; accountCode: string; myrSen: number; projectId?: number | null }>,
 ): RuleLine[] {
   const totalSen = groupDebits.reduce((s, g) => s + g.myrSen, 0);
   return [
@@ -429,7 +428,7 @@ export function piLines(
       partyCode: null,
       partyName: null,
       notes: `Purchases — ${g.groupCode} on ${pi.invoice_number}`,
-      projectId,
+      projectId: g.projectId ?? null,
     })),
     {
       accountCode: apControlOf(roles, supplier),

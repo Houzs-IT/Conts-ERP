@@ -6,19 +6,17 @@ import type { Db } from "./load";
 
 export interface BuiltinPo { id: string; poNumber: string; revision: number; supplierName: string | null }
 
-const ON_PROJECT = `(po.project_id = ? OR EXISTS (SELECT 1 FROM scm.mfg_sales_order_items si JOIN scm.mfg_sales_orders so ON so.doc_no = si.doc_no
-                                                   WHERE si.id = pi.so_item_id AND so.project_id = ?))`;
-
 export async function builtinPosOf(db: Db, projectId: number, companyId: number): Promise<BuiltinPo[]> {
   const { results } = await db.prepare(
     `SELECT DISTINCT po.id::text AS id, po.po_number, po.revision, s.name AS supplier_name
        FROM scm.purchase_orders po
        JOIN scm.purchase_order_items pi ON pi.purchase_order_id = po.id
+       JOIN scm.v_po_line_projects v ON v.po_item_id = pi.id
        JOIN scm.mfg_products p ON p.code = pi.item_code AND p.company_id = po.company_id AND p.category::text = 'BUILTIN'
        LEFT JOIN scm.suppliers s ON s.id = po.supplier_id
-      WHERE po.company_id = ? AND po.status::text NOT IN ('DRAFT', 'CANCELLED') AND ${ON_PROJECT}
+      WHERE po.company_id = ? AND po.status::text NOT IN ('DRAFT', 'CANCELLED') AND v.project_id = ?
       ORDER BY po.po_number`,
-  ).bind(companyId, projectId, projectId).all<{ id: string; po_number: string; revision: number; supplier_name: string | null }>();
+  ).bind(companyId, projectId).all<{ id: string; po_number: string; revision: number; supplier_name: string | null }>();
   return (results ?? []).map((r) => ({ id: r.id, poNumber: r.po_number, revision: Number(r.revision), supplierName: r.supplier_name }));
 }
 
@@ -63,10 +61,9 @@ export async function poDrawings(db: Db, poId: string, companyId: number): Promi
        FROM scm.purchase_orders po
        JOIN scm.purchase_order_items pi ON pi.purchase_order_id = po.id
        JOIN scm.mfg_products m ON m.code = pi.item_code AND m.company_id = po.company_id AND m.category::text = 'BUILTIN'
-       LEFT JOIN scm.mfg_sales_order_items si ON si.id = pi.so_item_id
-       LEFT JOIN scm.mfg_sales_orders so ON so.doc_no = si.doc_no
-       JOIN projects pr ON pr.id = coalesce(po.project_id, so.project_id)
-      WHERE po.id = ?::uuid AND po.company_id = ? LIMIT 1`,
+       JOIN scm.v_po_line_projects v ON v.po_item_id = pi.id
+       JOIN projects pr ON pr.id = v.project_id
+      WHERE po.id = ?::uuid AND po.company_id = ? ORDER BY pi.line_no NULLS LAST LIMIT 1`,
   ).bind(poId, companyId).first<{ id: number; name: string; building: string | null; unit_no: string | null }>();
   if (!p) return { projectId: null };
   return { ...(await projectDrawings(db, p.id)), projectName: p.name, unit: [p.building, p.unit_no].filter(Boolean).join(" ") || null };

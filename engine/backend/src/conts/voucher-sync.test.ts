@@ -29,12 +29,12 @@ describe('a voucher carries back', () => {
       payment_voucher_lines: [pvLine(1, 3_000, 'Ah Seng · Pipe fix', { payment_request_id: 'Q1' }), pvLine(2, 1_500, 'Siti · Detergent 5L', { staff_receipt_id: 'R1' })],
       payment_requests: [req('Q1', 'Ah Seng', 3_000)], payment_request_lines: [qline('L1', 'Q1', 3_000, 'pipe')],
       staff_receipts: [{ id: 'R1', status: 'CHECKED', payback_pv_id: 'PV1', amount_sen: 1_400 }],
-      staff_receipt_lines: [{ id: 'RL1', receipt_id: 'R1', department: 'rental', unit_id: null, maintenance_issue_id: null, project_id: null, account_code: '601-0002', amount_sen: 1_400, description: 'detergent', sort: 0 }],
+      staff_receipt_lines: [{ id: 'RL1', receipt_id: 'R1', department: 'rental', unit_id: null, maintenance_issue_id: null, project_id: null, account_code: '601-0002', amount_sen: 1_400, description: 'detergent', sort: 0, purchase_order_id: 'PO1' }],
     });
     await syncFromVoucherBestEffort(sb, 'PV1');
     expect(sb.tables.payment_requests[0]).toMatchObject({ payee_name: 'Ah Seng' });
     expect(sb.tables.payment_request_lines.map(l => l.description)).toEqual(['Pipe fix']);
-    expect(sb.tables.staff_receipt_lines.map(l => [l.description, l.amount_sen])).toEqual([['Detergent 5L', 1_500]]);
+    expect(sb.tables.staff_receipt_lines.map(l => [l.description, l.amount_sen, l.purchase_order_id])).toEqual([['Detergent 5L', 1_500, 'PO1']]);
     expect(sb.tables.staff_receipts[0]).toMatchObject({ amount_sen: 1_500 });
   });
   test('paid by an earlier voucher too: lines kept; a cancelled voucher carries nothing', async () => {

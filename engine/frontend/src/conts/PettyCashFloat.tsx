@@ -14,7 +14,7 @@ import { useChoice } from "../vendor/scm/components/ChoiceDialog";
 import { useConfirm } from "../vendor/scm/components/ConfirmDialog";
 import { useAuth } from "../auth/AuthContext";
 import { fmtSenPlain } from "../vendor/shared/format";
-import { RECEIPT_STATUS, financeReceiptFileUrl, pettyPath, useFinanceAction, useFloatReceipts, type Receipt } from "./claimsQueries";
+import { RECEIPT_STATUS, financeReceiptFileUrl, pettyPath, useFinanceAction, useFloatReceipts, type ClaimLine, type Receipt } from "./claimsQueries";
 import { FileButtons, Money, thisMonth, useChooseBank, usePettyOptions } from "./ClaimsParts";
 import { useLineDepartmentLabel } from "./SubDepartmentSelect";
 import { exportPettyCash } from "./pettyCashExport";
@@ -67,18 +67,33 @@ export function PettyCashFloat() {
   const waiting = receipts.filter((r) => r.status === "HANDED_IN");
   const accountName = (code: string | null) => (code ? opts.data?.expenseAccounts.find((a) => a.code === code)?.name ?? code : "—");
 
+  /** An account for each of these lines, asked one by one; the first one chosen can go on the rest, as a claim for
+      several POs has a line for each (chew, 16 Dec 2026). Null when finance closes the list. */
+  const askAccounts = async (lines: ClaimLine[], ask: (l: ClaimLine) => { title: string; body: string }): Promise<string[] | null> => {
+    const options = (opts.data?.expenseAccounts ?? []).map((a) => ({ value: a.code, label: `${a.code} ${a.name}` }));
+    const codes: string[] = [];
+    for (const l of lines) {
+      const code = await choose({ ...ask(l), options });
+      if (!code) return null;
+      codes.push(code);
+      const rest = lines.length - 1;
+      if (codes.length > 1 || rest === 0) continue;
+      const how = await choose({
+        title: `${code} ${accountName(code)} for the other ${rest === 1 ? "line" : `${rest} lines`} too?`,
+        options: [{ value: "all", label: rest === 1 ? "Yes, for both" : `Yes, for all ${lines.length}` }, { value: "each", label: "No, choose for each line" }],
+      });
+      if (!how) return null;
+      if (how === "all") return lines.map(() => code);
+    }
+    return codes;
+  };
   /** Finance chooses the account for every line that has none, then the receipt is checked and booked. */
   const linesWithAccounts = async (r: Receipt) => {
-    const out = [];
-    for (const l of r.lines) {
-      const code = l.accountCode ?? await choose({
-        title: `What was ${l.description ?? r.vendorName ?? r.receiptNo} for?`, body: `RM ${fmtSenPlain(l.amountSen)} — handed in by ${r.submitterName}`,
-        options: (opts.data?.expenseAccounts ?? []).map((a) => ({ value: a.code, label: `${a.code} ${a.name}` })),
-      });
-      if (!code) return null;
-      out.push({ ...l, accountCode: code });
-    }
-    return out;
+    const open = r.lines.filter((l) => !l.accountCode);
+    const codes = await askAccounts(open, (l) => ({
+      title: `What was ${l.description ?? r.vendorName ?? r.receiptNo} for?`, body: `RM ${fmtSenPlain(l.amountSen)} — handed in by ${r.submitterName}`,
+    }));
+    return codes && r.lines.map((l) => ({ ...l, accountCode: l.accountCode ?? codes[open.indexOf(l)] }));
   };
   const check = async (r: Receipt) => {
     const lines = await linesWithAccounts(r);
@@ -101,17 +116,13 @@ export function PettyCashFloat() {
   /** Finance changes a line's account after it was first saved (finance, 9 Dec 2026): before the check, or after it,
       when the receipt's journal is reversed and booked again on the new account, on the day it was booked. */
   const changeAccount = async (r: Receipt) => {
-    const lines = [];
-    for (const l of r.lines) {
-      if (!l.id) continue;
-      const code = await choose({
-        title: `Account for ${l.description ?? r.vendorName ?? r.receiptNo}`,
-        body: `RM ${fmtSenPlain(l.amountSen)} — now ${l.accountCode ? `${l.accountCode} ${accountName(l.accountCode)}` : "no account"}`,
-        options: (opts.data?.expenseAccounts ?? []).map((a) => ({ value: a.code, label: `${a.code} ${a.name}` })),
-      });
-      if (!code) return;
-      lines.push({ id: l.id, accountCode: code });
-    }
+    const saved = r.lines.filter((l) => l.id);
+    const codes = await askAccounts(saved, (l) => ({
+      title: `Account for ${l.description ?? r.vendorName ?? r.receiptNo}`,
+      body: `RM ${fmtSenPlain(l.amountSen)} — now ${l.accountCode ? `${l.accountCode} ${accountName(l.accountCode)}` : "no account"}`,
+    }));
+    if (!codes) return;
+    const lines = saved.map((l, i) => ({ id: l.id, accountCode: codes[i] }));
     if (!lines.length || lines.every((x) => r.lines.find((l) => l.id === x.id)?.accountCode === x.accountCode)) return;
     if (r.status === "CHECKED" && !(await confirm({ title: `Book ${r.receiptNo} again?`, body: "Its journal is reversed and booked again on the new account, on the same date.", confirmLabel: "Change account" }))) return;
     await run(`${pettyPath}/receipts/${r.id}/accounts`, { lines });
@@ -228,7 +239,7 @@ export function PettyCashFloat() {
           {edit && r.status === "CHECKED" && <Button className="h-8" variant="secondary" disabled={act.isPending} onClick={() => void changeAccount(r)}>Change account</Button>}
           {edit && r.status === "REJECTED" && <Button className="h-8" variant="secondary" disabled={act.isPending} onClick={() => void repaid(r)}>Repaid</Button>}
           {full && r.status === "REJECTED" && <Button className="h-8" variant="ghost" disabled={act.isPending} onClick={() => void writeOff(r)}>Write off</Button>}
-          {edit && f?.canIssuePo && r.status !== "REJECTED" && !r.purchaseOrderId && <Button className="h-8" variant="secondary" onClick={() => issuePo(r)}>Issue PO</Button>}
+          {edit && f?.canIssuePo && r.status !== "REJECTED" && !r.poNumber && <Button className="h-8" variant="secondary" onClick={() => issuePo(r)}>Issue PO</Button>}
         </span>
       ),
     },

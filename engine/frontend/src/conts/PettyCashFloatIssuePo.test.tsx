@@ -6,6 +6,8 @@ import type { FloatSummary, Receipt } from "./claimsQueries";
 // Issue PO from a petty cash receipt (finance, 11 Dec 2026): only on a float with the setting on, only for finance,
 // not on a rejected receipt or one already naming a PO; the receipt rides to the New purchase order page.
 const handoff = vi.fn((_key: string, _payload: unknown) => true);
+const choose = vi.fn((_ask: { title: string }): Promise<string | null> => Promise.resolve(null));
+const sent = vi.fn((_call: { path: string; body: unknown }) => Promise.resolve({ ok: true }));
 let canIssuePo = true;
 let edit = true;
 const receipt = (over: Partial<Receipt>): Receipt => ({
@@ -14,22 +16,24 @@ const receipt = (over: Partial<Receipt>): Receipt => ({
   source: "web", lines: [{ id: "L1", department: "supply", unitId: null, maintenanceIssueId: null, projectId: null, accountCode: "905-0000", amountSen: 4800, description: "Screws 2 boxes" }],
   files: [], ...over,
 });
-const receipts = [receipt({}), receipt({ id: "R2", receiptNo: "CLM-2612-011", status: "REJECTED", note: "Lalamove: tiles to Candela No.46" }), receipt({ id: "R3", receiptNo: "CLM-2612-012", purchaseOrderId: "P1", poNumber: "TC-PO-2612-001" })];
+const receipts = [receipt({}), receipt({ id: "R2", receiptNo: "CLM-2612-011", status: "REJECTED", note: "Lalamove: tiles to Candela No.46" }), receipt({ id: "R3", receiptNo: "CLM-2612-012", purchaseOrderId: "P1", poNumber: "TC-PO-2612-001" }),
+  /* One claim for several POs (chew, 16 Dec 2026): each line names its own, the claim none. */
+  receipt({ id: "R4", receiptNo: "CLM-2612-013", status: "HANDED_IN", poNumber: "TC-PO-2612-093, TC-PO-2612-094", amountSen: 9000, lines: [1, 2, 3].map((n) => ({ id: `P${n}`, department: "supply" as const, unitId: null, maintenanceIssueId: null, projectId: null, accountCode: null, amountSen: 3000, description: `PO line ${n}` })) })];
 vi.mock("./claimsQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./claimsQueries")>()),
   useFloatReceipts: () => ({ data: { float: { id: "F1", floatSen: 100000, balanceSen: 50000, low: false, lastTopUpOn: null, accountCode: "315-0100", accountName: "PETTY CASH - ALEX", keeperName: "Alex", departmentName: "Renovation", canIssuePo } as FloatSummary, receipts }, isLoading: false, isError: false, refetch: vi.fn() }),
-  useFinanceAction: () => ({ mutateAsync: vi.fn(async () => ({ ok: true })), isPending: false }),
+  useFinanceAction: () => ({ mutateAsync: sent, isPending: false }),
 }));
 vi.mock("./ClaimsParts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./ClaimsParts")>()),
-  usePettyOptions: () => ({ data: { departments: [], staff: [], banks: [], expenseAccounts: [], writeOffAccounts: [], floatAccounts: [] } }),
+  usePettyOptions: () => ({ data: { departments: [], staff: [], banks: [], expenseAccounts: [{ code: "905-0000", name: "MATERIALS" }], writeOffAccounts: [], floatAccounts: [] } }),
 }));
 vi.mock("./subDepartmentQueries", () => ({ useSubDepartments: () => ({ data: { subDepartments: [] } }) }));
 vi.mock("./projectLimitQueries", () => ({ useProjectOptions: () => ({ data: [] }) }));
 vi.mock("../lib/scmHandoffStorage", () => ({ writeScmHandoff: (k: string, p: unknown) => handoff(k, p) }));
 vi.mock("../auth/AuthContext", () => ({ useAuth: () => ({ can: () => edit }) }));
 vi.mock("../vendor/scm/components/PromptDialog", () => ({ usePrompt: () => vi.fn() }));
-vi.mock("../vendor/scm/components/ChoiceDialog", () => ({ useChoice: () => vi.fn() }));
+vi.mock("../vendor/scm/components/ChoiceDialog", () => ({ useChoice: () => choose }));
 vi.mock("../vendor/scm/components/ConfirmDialog", () => ({ useConfirm: () => async () => true }));
 
 const { PettyCashFloat } = await import("./PettyCashFloat");
@@ -55,6 +59,29 @@ describe("Issue PO on a petty cash receipt", () => {
     canIssuePo = true; edit = false;
     draw();
     expect(screen.queryByRole("button", { name: "Issue PO" })).toBeNull();
+  });
+});
+
+// A claim for several POs has a line for each (chew, 16 Dec 2026): finance chooses an account once for all of them.
+describe("checking a claim with several lines", () => {
+  const answers = (...values: Array<string | null>) => { choose.mockReset(); for (const v of values) choose.mockResolvedValueOnce(v); sent.mockClear(); };
+  const check = async () => { const page = draw(); fireEvent.click(screen.getByRole("button", { name: "Check" })); await vi.waitFor(() => expect(choose.mock.calls.length + sent.mock.calls.length).toBeGreaterThan(0)); await new Promise((r) => setTimeout(r, 0)); page.unmount(); };
+  const accounts = () => (sent.mock.calls[0]?.[0].body as { items: Array<{ lines: Array<{ id: string; accountCode: string }> }> } | undefined)?.items[0]!.lines.map((l) => [l.id, l.accountCode]);
+
+  it("uses the first account on every line when finance says so", async () => {
+    canIssuePo = true; edit = true;
+    answers("905-0000", "all");
+    await check();
+    expect(choose.mock.calls.map(([ask]) => ask.title)).toEqual(["What was PO line 1 for?", "905-0000 MATERIALS for the other 2 lines too?"]);
+    expect(accounts()).toEqual([["P1", "905-0000"], ["P2", "905-0000"], ["P3", "905-0000"]]);
+  });
+  it("asks for each line otherwise, and checks nothing when the list is closed", async () => {
+    answers("905-0000", "each", "906-0000", "907-0000");
+    await check();
+    expect(accounts()).toEqual([["P1", "905-0000"], ["P2", "906-0000"], ["P3", "907-0000"]]);
+    answers("905-0000", null);
+    await check();
+    expect(sent).not.toHaveBeenCalled();
   });
 });
 

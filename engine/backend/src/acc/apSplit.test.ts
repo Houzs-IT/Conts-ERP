@@ -47,6 +47,15 @@ describe('piLines — one debit per group, the credit on the supplier\'s own con
     expect(lines.some((l) => l.accountCode === '330-0000')).toBe(false);
   });
 
+  test('each debit carries the project it was bought for; one invoice can be for several (chew, 16 Dec 2026)', () => {
+    const lines = piLines(DEFAULT_ROLE_CODES, pi, { code: '400-T005', name: 'TODERN HOME' }, [
+      { groupCode: 'SOFA', accountCode: '601-0003', myrSen: 100_000, projectId: 7 },
+      { groupCode: 'SOFA', accountCode: '601-0003', myrSen: 55_000, projectId: 8 },
+      { groupCode: 'MATTRESS', accountCode: '601-0001', myrSen: 100_000 },
+    ]);
+    expect(lines.map((l) => [l.debitSen, l.creditSen, l.projectId ?? null])).toEqual([[100_000, 0, 7], [55_000, 0, 8], [100_000, 0, null], [0, 255_000, null]]);
+  });
+
   test('a supplier with NO code stays on AP — fail toward the trade control, never a throw', () => {
     const lines = piLines(DEFAULT_ROLE_CODES, pi, { code: null, name: null }, [
       { groupCode: 'SOFA', accountCode: '601-0003', myrSen: 100 },

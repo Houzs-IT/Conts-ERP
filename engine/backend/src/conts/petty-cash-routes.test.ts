@@ -165,6 +165,15 @@ describe('checking', () => {
     const res = await (await app(sb, []).request('/floats')).json() as any;
     expect(res.floats[0].balanceSen).toBe(94600);
   });
+  test('the PO each line paid for stays on it when finance chooses the accounts (chew, 16 Dec 2026)', async () => {
+    const sb = world();
+    const line = { department: 'shared', unitId: null, projectId: null, accountCode: '905-0000' };
+    sb.tables.staff_receipt_lines = ['PO1', 'PO2'].map((po, i) => ({ id: `L${i}`, receipt_id: 'R1', department: 'shared', unit_id: null, maintenance_issue_id: null, project_id: null, account_code: null,
+      amount_sen: 2000 + i, description: po, sort: i, purchase_order_id: po }));
+    const res = await (await post(app(sb, [EDIT_KEY]), '/receipts/check', { items: [{ id: 'R1', lines: [{ ...line, amountSen: 2000 }, { ...line, amountSen: 2001 }] }] })).json() as any;
+    expect(res.results).toEqual([{ id: 'R1', ok: true }]);
+    expect(sb.tables.staff_receipt_lines.map(l => [l.purchase_order_id, l.account_code])).toEqual([['PO1', '905-0000'], ['PO2', '905-0000']]);
+  });
   test('a line without an account is not checked', async () => {
     const sb = world();
     sb.tables.staff_receipt_lines[0].account_code = null;

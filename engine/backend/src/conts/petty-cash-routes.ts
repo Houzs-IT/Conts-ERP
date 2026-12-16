@@ -28,7 +28,7 @@ import { requireActiveCompanyId } from '../scm/lib/companyScope';
 import { todayMyt } from '../scm/lib/my-time';
 import { CONTROL_ROLES, resolveRoles } from '../acc/rules';
 import { projectLimit } from './project-limit';
-import { topUpAmount } from './petty-cash';
+import { MAX_LINES, topUpAmount } from './petty-cash';
 import { linkTopUpRequest, openTopUpRequests } from './petty-cash-topup';
 import { postReceiptJournal, postWriteOffJournal } from './petty-cash-ledger';
 import { reverseJournal } from '../acc/engine';
@@ -38,7 +38,7 @@ import { withTargetLabels } from './claims-lines';
 import { RECEIPT_CHARGED_STATUSES, fitRecoveries, recoveriesOf, unitCaps } from './owner-recovery';
 import type { Staff } from './staff-identity';
 import {
-  RECEIPT_COLS, allRows, departmentNames, filesOf, floatBalances, floatsOf, linesOf, monthRange, poNumbersOf, receiptView, staffNames,
+  RECEIPT_COLS, allRows, departmentNames, filesOf, floatBalances, floatsOf, linesAndPos, linesOf, monthRange, receiptView, staffNames,
   type FloatRow, type ReceiptLineRow, type ReceiptRow,
 } from './petty-cash-store';
 
@@ -181,8 +181,7 @@ async function loadReceipt(c: Ctx, companyId: number, id: string): Promise<Recei
 /** Receipts with their lines, files, names, and an over-limit flag on any project already past its limit. */
 async function receiptViews(sb: any, companyId: number, rows: ReceiptRow[]) {
   const ids = rows.map(r => r.id);
-  const [lines, files, names, recovers, pos] = await Promise.all([linesOf(sb, ids), filesOf(sb, ids), staffNames(sb), recoveriesOf(sb, ids, 'receipt'),
-    poNumbersOf(sb, rows.map(r => r.purchase_order_id))]);
+  const [{ lines, pos }, files, names, recovers] = await Promise.all([linesAndPos(sb, rows), filesOf(sb, ids), staffNames(sb), recoveriesOf(sb, ids, 'receipt')]);
   const projects = [...new Set([...lines.values()].flat().map(l => l.project_id).filter((p): p is number => p != null))];
   const over = new Set<number>();
   for (const p of projects) {
@@ -435,7 +434,7 @@ type NewLine = Omit<ReceiptLineRow, 'id' | 'receipt_id'>;
 const DEPTS = new Set(['rental', 'supply', 'shared']);
 /** Lines finance corrected while checking; null when any is malformed. */
 export function parseLines(raw: unknown): NewLine[] | null {
-  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 20) return null;
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_LINES) return null;
   const out: NewLine[] = [];
   for (const [i, l] of (raw as LineIn[]).entries()) {
     const amount = Number(l.amountSen);
@@ -472,7 +471,8 @@ async function checkOne(c: Ctx, companyId: number, it: Record<string, unknown>):
     subs.lines.forEach((s, i) => { if (s) parsed[i]!.department = s.department; });
     const fit = await checkProjectsFit(sb, companyId, subs.list, parsed.map((l) => ({ subDepartmentId: l.sub_department_id ?? null, department: l.department, projectId: l.project_id })));
     if (fit) return { id, ok: false, error: 'project_mismatch', message: `${r.receipt_no}: ${fit}` };
-    lines = parsed;
+    /* The PO a line paid for stays on the line in its place. */
+    lines = parsed.map((l, i) => ({ ...l, purchase_order_id: current[i]?.purchase_order_id ?? null }));
   } else if (it.amountSen !== undefined) {
     const v = Number(it.amountSen);
     if (!(Number.isInteger(v) && v > 0) || lines.length !== 1) return { id, ok: false, error: 'lines_invalid', message: `${r.receipt_no}: send the lines with the new amount.` };
@@ -676,7 +676,8 @@ export const linkReceiptPoHandler = async (c: Ctx): Promise<Response> => {
     return c.json({ error: 'not_allowed', message: 'Purchase orders are not issued from this float. Turn it on in Change float first.' }, 409);
   }
   if (r.status === 'REJECTED') return c.json({ error: 'rejected', message: `${r.receipt_no} is rejected.` }, 409);
-  if (r.purchase_order_id && r.purchase_order_id !== poId) return c.json({ error: 'has_po', message: `${r.receipt_no} already names another purchase order.` }, 409);
+  const onLines = ((await linesOf(sb, [r.id])).get(r.id) ?? []).some(l => l.purchase_order_id);
+  if (onLines || (r.purchase_order_id && r.purchase_order_id !== poId)) return c.json({ error: 'has_po', message: `${r.receipt_no} already names another purchase order.` }, 409);
   const { data: po } = await sb.from('purchase_orders').select('id, supplier_id').eq('company_id', co.companyId).eq('id', poId).maybeSingle();
   if (!po) return c.json({ error: 'po_not_found', message: 'That purchase order is not in this company.' }, 404);
   const patch: Record<string, unknown> = { purchase_order_id: poId };

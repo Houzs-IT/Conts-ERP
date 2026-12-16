@@ -76,7 +76,7 @@ import {
 import { isAttachmentKey, loadDocPdfPhotos } from './pdf-doc-photos';
 import { ROW_PHOTO_PX, loadRowSkuPhotos, rowSkuPhotoHooks } from './pdf-row-sku-photos';
 import { fetchPoItemPhotoBlob } from './sales-order-queries';
-import { renoCategoryLabel, renoDetailRows, type RenoDocInfo } from './renovation-doc-print';
+import { renoCategoryLabel, renoDetailRows, renoLineProjectNote, type RenoDocInfo } from './renovation-doc-print';
 import { deliverToAddress } from './warehouse-print';
 import { stampWatermark } from '../../../lib/renovation/doc-watermark';
 
@@ -541,6 +541,8 @@ async function renderPurchaseOrderInto(
       /* No per-line "Delivery:" (owner, 24 Nov 2026): the header Delivery Date is the one the supplier works to. */
       /* No "Room:" on the supplier's PO (owner, 24 Nov 2026); the category stays. */
       (opts?.renovation?.ready && it.id ? renoCategoryLabel(opts.renovation.lines[it.id]) : '') || null,
+      /* One PO for several projects (chew, 16 Dec 2026): each line says its own, as the details above cannot. */
+      renoLineProjectNote(opts?.renovation, it.id) || null,
     ].filter(Boolean) as string[];
     return [
       (it.so_doc_no ?? '').trim() || singleSourceSo || '—',

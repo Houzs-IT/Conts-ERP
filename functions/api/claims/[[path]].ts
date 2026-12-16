@@ -27,6 +27,8 @@ const GET_RENO_REVIEW = /^reno-review(\/[^/]+\/files\/[^/]+)?$/;
 const POST_RENO_REVIEW = /^reno-review\/[^/]+\/(send|reject)$/;
 const GET_OFFICE = /^(suppliers|purchase-orders)$/;
 const MAX_FILES = 8;
+/** A claim for several POs brings a receipt for each (chew, 16 Dec 2026; engine conts/claims-files.ts MAX_CLAIM_FILES). */
+const MAX_CLAIM_FILES = 20;
 const MAX_BYTES = 25 * 1024 * 1024;
 
 const pathOf = (params: Record<string, string | string[]>) => (Array.isArray(params.path) ? params.path.join('/') : String(params.path ?? ''));
@@ -43,13 +45,13 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
 };
 
 /** The files and the JSON `data` field of a multipart post. */
-async function readForm(request: Request): Promise<{ data: Record<string, unknown>; files: File[] } | Response> {
+async function readForm(request: Request, most = MAX_FILES): Promise<{ data: Record<string, unknown>; files: File[] } | Response> {
   const form = await request.formData().catch(() => null);
   if (!form) return fail('VALIDATION', 'Send the form with its files.', 422);
   let data: Record<string, unknown> = {};
   try { data = JSON.parse(String(form.get('data') ?? '{}')) as Record<string, unknown>; } catch { return fail('VALIDATION', 'The form could not be read.', 422); }
   const files = form.getAll('file').filter((f): f is File => f instanceof File);
-  if (files.length > MAX_FILES) return fail('VALIDATION', `Up to ${MAX_FILES} files.`, 422);
+  if (files.length > most) return fail('VALIDATION', `Up to ${most} files.`, 422);
   if (files.reduce((n, f) => n + f.size, 0) > MAX_BYTES) return fail('VALIDATION', 'The files together must be under 25 MB.', 422);
   return { data, files };
 }
@@ -88,7 +90,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   const resubmit = !field && /^requests\/[^/]+\/resubmit$/.test(path);
   const balance = !field && /^requests\/[^/]+\/balance$/.test(path);
   if (path === 'extract' || path === 'receipts' || path === 'requests' || resubmit || balance) {
-    const form = await readForm(request);
+    const form = await readForm(request, path === 'receipts' ? MAX_CLAIM_FILES : MAX_FILES);
     if (form instanceof Response) return form;
     const files = await Promise.all(form.files.map(fileToUpload));
     const res = await forwardClaims(env, session, 'POST', `/${path}`, { ...form.data, files });
