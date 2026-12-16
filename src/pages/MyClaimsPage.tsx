@@ -34,7 +34,7 @@ import { balanceSen, billLabel, canAskBalance, onBill, quoteTotalOfNote, updated
 import { depositSen, percentOf } from '../lib/deposit';
 import { MAX_CLAIM_FILES, poGoesTo, poNote, posOfAddress } from '../lib/claimPos';
 import { smallerPhotos } from '../lib/smallerPhoto';
-import { ClaimBankFields, useSavedBank } from '../components/ops/ClaimBankFields';
+import { ClaimBankFields, NO_BANK, useSavedBank } from '../components/ops/ClaimBankFields';
 import { usePortalText } from '../lib/portalI18n';
 import { LinesEditor, blankLine, toLines, type LineDraft } from './claims/ClaimLines';
 import { ClaimPos, useClaimPos, useOnePo } from './claims/ClaimPos';
@@ -141,7 +141,12 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
   const [payBack, setPayBack] = useState<'float' | 'finance'>('float');
   const paidFromFloat = floatOffered && payBack === 'float';
   const transfer = kind === 'claim' && !paidFromFloat;
-  const [bank, setBank] = useSavedBank(transfer);
+  const [ownBank, setOwnBank] = useSavedBank(transfer);
+  /* Handed in for someone else, who is paid (chew, 16 Dec 2026: KENG hands claims in for others): an account of its own,
+     so one person's number is never sent with another's name. */
+  const [forOther, setForOther] = useState(false);
+  const [otherBank, setOtherBank] = useState<ClaimBank>(NO_BANK);
+  const [bank, setBank] = forOther ? [otherBank, setOtherBank] : [ownBank, setOwnBank];
   const [wrongBank, setWrongBank] = useState<keyof ClaimBank | null>(null);
   /* Claim to me */
   const [reading, setReading] = useState(false);
@@ -276,7 +281,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
     const built = onPos ?? toLines(lines, askedSen);
     if (!built.ok) return setProblem(built.message);
     const badBank = transfer ? bankProblem(bank) : null;
-    if (badBank) { setWrongBank(badBank); return setProblem('Check the bank account you are paid back to.'); }
+    if (badBank) { setWrongBank(badBank); return setProblem('Check the bank account the money goes to.'); }
     setBusy(true);
     try {
       if (kind === 'claim') {
@@ -284,7 +289,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
           { spendDate, amountSen: askedSen, note: note.trim() || undefined, lines: built.lines,
             ...(several ? {} : { vendorName: vendorName.trim() || undefined, supplierId: supplier?.id, purchaseOrderId: poId || undefined }),
             ...(transfer ? { payBack: 'finance', bank } : {}) }, several ? await smallerPhotos(files) : files);
-        toast({ tone: 'success', title: `Receipt ${made.receiptNo} handed in`, body: made.route === 'float' ? 'Your department\'s petty cash pays you back.' : 'Finance pays you back by transfer.' });
+        toast({ tone: 'success', title: `Receipt ${made.receiptNo} handed in`, body: made.route === 'float' ? 'Your department\'s petty cash pays you back.' : `Finance pays ${forOther ? bank.accountName.trim() : 'you'} back by transfer.` });
       } else {
         const body = {
           type, supplierId: supplier?.id, purchaseOrderId: poId || undefined, payeeName: !poId && !supplier ? payeeName.trim() || undefined : undefined,
@@ -328,6 +333,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
         several ? { label: 'Purchase orders', value: String(claimPos.pos.length) } : { label: 'Lines', value: String(lines.length) },
         { label: 'Amount', value: shownSen ? rm(shownSen) : 'Not entered' },
         { label: claim ? 'Paid back by' : 'Paid by', value: claim ? (paidFromFloat ? 'Petty cash' : 'Finance, by transfer') : 'Finance, by transfer' },
+        ...(transfer ? [{ label: 'Paid back to', value: <WrappedFact text={forOther ? bank.accountName.trim() || 'Someone else' : 'You'} /> }] : []),
       ]} />
       <p className="m-0 text-meta text-muted-ink">
         {claim ? (paidFromFloat ? 'Your department keeps petty cash, so it pays back once the receipt is checked.' : floatOffered ? 'Finance pays this one back by bank transfer; your petty cash is not used.' : 'Your department has no petty cash: finance pays back by bank transfer.')
@@ -350,14 +356,14 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
             {onCancelEdit && <div><Button size="sm" variant="tertiary" onClick={onCancelEdit}>Keep it as it is</Button></div>}
           </ClaimSection>
         ) : (
-          <ClaimSection title="What is this" hint={claim ? 'I paid; pay me back' : 'Finance pays a supplier'}>
+          <ClaimSection title="What is this" hint={claim ? 'I paid, or someone I hand it in for' : 'Finance pays a supplier'}>
             <ChoiceChips label="Hand in as" value={kind} onChange={switchKind} options={[{ value: 'claim', label: 'Claim to me' }, { value: 'direct', label: 'Direct pay' }]} />
           </ClaimSection>
         )}
         {claim ? (
           <>
           {floatOffered && (
-            <ClaimSection title="Paid back by" hint={paidFromFloat ? 'Paid back from your department\'s petty cash' : 'Finance transfers it to your bank account; petty cash is not used'}>
+            <ClaimSection title="Paid back by" hint={paidFromFloat ? 'Paid back from your department\'s petty cash' : 'Finance transfers it to the account under "Paid back to"; petty cash is not used'}>
               <ChoiceChips label="Paid back by" value={payBack} onChange={v => setPayBack(v as 'float' | 'finance')}
                 options={[{ value: 'float', label: 'Petty cash' }, { value: 'finance', label: 'Finance, by transfer' }]} />
             </ClaimSection>
@@ -431,7 +437,9 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
           </ClaimSection>
         )}
         {transfer && (
-          <ClaimSection title="Paid back to" hint="Your saved account; change it for this claim if needed">
+          <ClaimSection title="Paid back to" hint={forOther ? 'The person who paid: the whole claim goes to this account' : 'Your saved account; change it for this claim if needed'}>
+            <ChoiceChips label="Whose account" value={forOther ? 'other' : 'mine'} onChange={v => { setForOther(v === 'other'); setWrongBank(null); }}
+              options={[{ value: 'mine', label: 'Mine' }, { value: 'other', label: 'Someone else\'s' }]} />
             <GridRow className="sm:[&>span]:col-span-3">
               <ClaimBankFields bank={bank} wrong={wrongBank} t={t}
                 onChange={(k, v) => { setBank(b => ({ ...b, [k]: v })); if (wrongBank === k) setWrongBank(null); }} />
@@ -487,6 +495,8 @@ const canDeleteReceipt = (receipt: Receipt) => receipt.status === 'HANDED_IN';
 const receiptStatus = (receipt: Receipt) => ({ label: RECEIPT_STATUS[receipt.status], tone: RECEIPT_TONE[receipt.status] });
 const requestStatus = (request: PaymentRequest) => ({ label: REQUEST_STATUS[request.status], tone: REQUEST_TONE[request.status] });
 const paybackRoute = (receipt: Receipt) => (receipt.floatId ? 'Petty cash' : 'Finance, by transfer');
+/** Who finance pays, on the list: one person hands claims in for several (chew, 16 Dec 2026). */
+const paybackTo = (receipt: Receipt) => (!receipt.floatId && receipt.bank ? `Finance, to ${receipt.bank.accountName}` : paybackRoute(receipt));
 const noReceiptsIn = (month: string) => `No receipts in ${monthLabel(month, { long: true })}`;
 
 function monthOptions(selectedMonth: string): SelectOption[] {
@@ -569,6 +579,7 @@ function ReceiptDetail({ receipt, onClose, onDelete }: { receipt: Receipt; onClo
         { label: 'Shop', value: <WrappedFact text={receipt.vendorName ?? '—'} /> },
         ...(receipt.poNumber ? [{ label: 'PO', value: receipt.poNumber }] : []),
         { label: 'Paid back by', value: paybackRoute(receipt) },
+        ...(receipt.bank ? [{ label: 'Paid back to', value: <WrappedFact text={`${receipt.bank.accountName}, ${receipt.bank.bankName} ${receipt.bank.accountNo}`} /> }] : []),
       ]} />
       {receipt.rejectReason && <Problem text={receipt.rejectReason} />}
       <DetailLines lines={receipt.lines} totalSen={receipt.amountSen} />
@@ -677,7 +688,7 @@ function Mine({ month, onMonthChange, onHandIn, onEdit }: { month: string; onMon
     { key: 'no', label: 'Receipt', value: r => r.receiptNo, sub: r => r.poNumber ?? null },
     { key: 'shop', label: 'Shop', value: r => r.vendorName ?? '', sub: r => r.lines.map(l => l.description).filter(Boolean).join('; ') },
     { key: 'amount', label: 'Amount', type: 'money', value: r => r.amountSen },
-    { key: 'status', label: 'Status', type: 'status', status: receiptStatus, sub: r => r.rejectReason ?? paybackRoute(r) },
+    { key: 'status', label: 'Status', type: 'status', status: receiptStatus, sub: r => r.rejectReason ?? paybackTo(r) },
     {
       key: 'act', label: '', value: () => '', phone: 'hide', noExport: true,
       render: receipt => (canDeleteReceipt(receipt) ? (

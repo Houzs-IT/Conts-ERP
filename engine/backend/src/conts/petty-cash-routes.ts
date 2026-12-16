@@ -413,7 +413,7 @@ export const financeReceiptsHandler = async (c: Ctx): Promise<Response> => {
     receipts: labelled.map((v, i) => {
       const bank = payBackBank(rows[i], saved.get(rows[i].submitter_user_id) ?? null);
       const keeps = toPay(rows[i]) ? keepers.get(String(rows[i].submitter_user_id)) ?? null : null;
-      return { ...v, bank: bank && !full ? { ...bank, accountNo: lastFour(bank.accountNo) } : bank, keepsFloat: keeps };
+      return { ...v, payTo: claimPayee(v.submitterName, bank), bank: bank && !full ? { ...bank, accountNo: lastFour(bank.accountNo) } : bank, keepsFloat: keeps };
     }),
   });
 };
@@ -838,6 +838,13 @@ export function payBackBank(r: Pick<ReceiptRow, 'payee_bank_name' | 'payee_accou
   return saved ? { ...saved, fromClaim: false, differsFromSaved: false } : null;
 }
 
+/** Who a claim's money goes to: the person who handed it in, or the name on the account when the claim gives one that is
+ *  not theirs (chew, 16 Dec 2026: KENG hands claims in for others, so the money goes to another person's account). */
+export function claimPayee(who: string, bank: ReturnType<typeof payBackBank>): string {
+  const letters = (v: string) => v.replace(/[^\p{L}]/gu, '').toUpperCase();
+  return bank?.differsFromSaved && bank.accountName && letters(bank.accountName) !== letters(who) ? bank.accountName : who;
+}
+
 export const receiptVoucherHandler = async (c: Ctx): Promise<Response> => {
   if (!hasHouzsPerm(c, FULL_KEY)) return forbid(c);
   const co = requireActiveCompanyId(c);
@@ -856,7 +863,7 @@ export const receiptVoucherHandler = async (c: Ctx): Promise<Response> => {
   const lines = (await linesOf(sb, [r.id])).get(r.id) ?? [];
   const names = await staffNames(sb);
   const made = await claimsDeps.createVoucher(c, {
-    payeeName: names.get(r.submitter_user_id) || 'Staff', creditAccountCode: bank, purpose: 'OTHER',
+    payeeName: claimPayee(names.get(r.submitter_user_id) || 'Staff', details), creditAccountCode: bank, purpose: 'OTHER',
     lines: lines.map(l => ({ debitAccountCode: l.account_code, amountSen: Number(l.amount_sen), description: l.description ?? `Receipt ${r.receipt_no}`, department: l.department })),
     notes: `Pays back receipt ${r.receipt_no}. Bank: ${details.bankName} ${details.accountNo}${details.accountName ? ` (${details.accountName})` : ''}`,
   });
