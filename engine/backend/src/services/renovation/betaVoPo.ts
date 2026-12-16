@@ -5,7 +5,7 @@
    - the renovation contract's own variation orders (scm.reno_variation_orders, renovation-vo.ts).
    Approving a renovation VO writes an so_amendments row too (amendment_id); that row is shown once, as the VO,
    because the VO carries the add / omit lines with their room and amounts.
-   PO: every purchase order line that is for the project (scm.v_po_line_projects, 0490).
+   PO: every purchase order line that is for the project (scm.v_po_line_projects, 0491).
    Client PO: the SO lines a live PO to the supplier CUSTOMER buys. It starts empty: a line comes here once MRP opens
    that PO (owner, 4 Nov 2026). */
 

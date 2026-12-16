@@ -31,7 +31,7 @@ export interface ReceiptRow {
 export interface ReceiptLineRow {
   id: string; receipt_id: string; department: string; unit_id: string | null; maintenance_issue_id: string | null; sub_department_id?: string | null;
   project_id: number | null; account_code: string | null; amount_sen: number; description: string | null; sort: number;
-  /** The PO the line paid for, on a claim that pays several (migration 0490); else the claim names it. */
+  /** The PO the line paid for, on a claim that pays several (migration 0491); else the claim names it. */
   purchase_order_id?: string | null;
 }
 

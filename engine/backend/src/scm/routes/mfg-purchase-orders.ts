@@ -392,7 +392,7 @@ const ITEM_COLS =
      per-line so_doc_no for the PO PDF's "For SO" provenance column
      (relabelled from "Transferred SO", owner 2026-08-07). */
   'so_item_id, ' +
-  /* Migration 0490 — the project named on the line; null follows the PO's. */
+  /* Migration 0491 — the project named on the line; null follows the PO's. */
   'project_id, ' +
   /* Migration 0274 — per-line photo keys, carried from the source SO line on
      convert. Read like the SO's: the key alone is not viewable, so the client

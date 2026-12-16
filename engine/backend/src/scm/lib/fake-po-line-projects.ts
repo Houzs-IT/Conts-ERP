@@ -1,5 +1,5 @@
 // ----------------------------------------------------------------------------
-// The view scm.v_po_line_projects (migration 0490) over the in-memory tables of
+// The view scm.v_po_line_projects (migration 0491) over the in-memory tables of
 // fake-postgrest.ts, worked out afresh each time it is read, so a test sees what
 // its own writes did. TEST HELPER ONLY — nothing the Worker ships imports it.
 // tests-pg/poLineProjects.pg.test.ts holds it to the SQL on the same rows.

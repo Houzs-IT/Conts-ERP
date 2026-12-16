@@ -4,7 +4,7 @@ import postgres, { type Sql } from 'postgres';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { poLineProjectRows } from '../src/scm/lib/fake-po-line-projects';
 
-/* Migration 0490 run for real: which project a PO line is for is decided by a view, so only a database can show it. The
+/* Migration 0491 run for real: which project a PO line is for is decided by a view, so only a database can show it. The
    suites that read it in memory use fake-po-line-projects.ts, held here to the SQL on the same rows. Tables are reduced
    to the columns it reads. SKIPPED without TEST_DATABASE_URL, which must be a throwaway database: this drops schema scm. */
 
@@ -49,7 +49,7 @@ describePg('the project each PO line is for', () => {
       grant usage on schema scm to scm_engine;
       grant select on all tables in schema scm to scm_engine; -- the view's owner; it owns these tables on production
     `);
-    await sql.begin((tx) => tx.unsafe(readFileSync(resolve(__dirname, '../../../migrations-pg/0490_po_line_projects.sql'), 'utf8')));
+    await sql.begin((tx) => tx.unsafe(readFileSync(resolve(__dirname, '../../../migrations-pg/0491_po_line_projects.sql'), 'utf8')));
     /* The projects themselves are not what is tested: no row of theirs is needed. */
     await sql.unsafe('alter table scm.purchase_order_items drop constraint purchase_order_items_project_id_fkey');
     for (const [table, list] of Object.entries(rows)) await sql`insert into ${sql(`scm.${table}`)} ${sql(list)}`;

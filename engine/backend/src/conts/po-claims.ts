@@ -1,5 +1,5 @@
 // Conts only (not part of Houzs's code): staff claims on POs. A claim names the PO it paid for (migration 0424; chew,
-// 2 Dec 2026), or, when one claim pays several, each of its lines names its own (migration 0490; chew, 16 Dec 2026:
+// 2 Dec 2026), or, when one claim pays several, each of its lines names its own (migration 0491; chew, 16 Dec 2026:
 // "我要可以勾选多张po proceed claim to me").
 import { poProjectLabel, poProjectShares, projectsById, spreadOverProjects, type ProjectShare } from '../scm/lib/po-project';
 import type { ReceiptStatus } from './petty-cash';

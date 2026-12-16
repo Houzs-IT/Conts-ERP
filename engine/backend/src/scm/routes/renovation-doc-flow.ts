@@ -3,7 +3,7 @@
 // carries from upstream (owner, 14 Oct 2026, "batch 4"; migration 0116): its
 // project, building and unit, the sales orders it came from, and each line's
 // room (and, on a PO or GR, the product's category / sub-category, and the
-// project the line is for: one PO can buy for several, migration 0490).
+// project the line is for: one PO can buy for several, migration 0491).
 //
 // The copying itself is done by the 0116 triggers; this only reads it back for
 // the document page and its print. One small router per document, mounted on

@@ -18,7 +18,7 @@
 -- through PostgREST (service_role). Checked on production 16 Dec 2026: no line has a sales order and a production order
 -- of different projects.
 --
--- APPLY: production through the GitHub workflow "Apply migrations to production" with only=0490, dry run first. The
+-- APPLY: production through the GitHub workflow "Apply migrations to production" with only=0491, dry run first. The
 -- engine does not publish while a migration is pending, so run "Deploy engine to production" again after it is applied.
 set local search_path = scm, public, extensions;
 set local lock_timeout = '5s';

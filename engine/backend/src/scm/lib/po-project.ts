@@ -1,4 +1,4 @@
-/* A purchase order's project (scm.purchase_orders.project_id), and each of its lines' (migration 0490).
+/* A purchase order's project (scm.purchase_orders.project_id), and each of its lines' (migration 0491).
  *
  * A PO raised from a sales order or a production order takes its project from there (migration 0116's line trigger;
  * singleMaterialProject for a production order's materials). One raised by hand names it on the form (finance, 14 Dec
