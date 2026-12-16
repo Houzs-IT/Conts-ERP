@@ -247,7 +247,7 @@ export async function readRecord<P extends WritePerson>(ad: WriteAdapter<P>, per
   if (!path) return { ok: false, status: 400, message: "the read route could not be filled" };
   const r = await ad.readAs(person, path);
   if (!r.ok || !e.readPick) return r;
-  const want = params[e.readPick.param ?? params.length - 1];
+  const want = params.at(e.readPick.param ?? -1);
   if (want === undefined) return { ok: false, status: 400, message: "no record named" };
   const hit = pickFromList(r.value, e.readPick.field, want, e.readPick.in);
   return hit.ok ? { ok: true, status: 200, value: hit.value } : { ok: false, status: hit.why === "not_found" ? 404 : 409, message: hit.why };

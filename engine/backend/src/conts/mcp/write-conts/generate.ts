@@ -119,9 +119,9 @@ const PICK_FIELD: Readonly<Record<string, string>> = { id: "id", code: "code", k
  *  item as the "before" and refuses when the list (read as the person) does not hold it. */
 export function listReadFor(writePath: string, gets: readonly string[]): { read: string; readPick: { field: string } } | null {
   const w = parsePattern(writePath);
-  const params = w.filter((s) => s.kind === "param");
-  if (params.length !== 1 || params[0].kind !== "param") return null;
-  const field = PICK_FIELD[params[0].name];
+  const names = w.flatMap((s) => (s.kind === "param" ? [s.name] : []));
+  if (names.length !== 1) return null;
+  const field = PICK_FIELD[names[0]];
   if (!field) return null;
   const at = w.findIndex((s) => s.kind === "param");
   const list = "/" + w.slice(0, at).map((s) => (s as { text: string }).text).join("/");
@@ -257,7 +257,7 @@ export function buildCatalog(routes: readonly RouteRow[], gate: unknown, deletes
       const pick = k in CONTS_READ_PICKS ? CONTS_READ_PICKS[k] : sub ? { read: sub } : listReadFor(w.path, gets);
       if (pick && classifyPath(pick.read.replace(/:[^/]+/g, "x")).ok) {
         made.read = pick.read;
-        if ("readPick" in pick && pick.readPick) made.readPick = pick.readPick;
+        if ("readPick" in pick) made.readPick = pick.readPick;
       }
     }
     if (keep && made.tier !== "excluded") {
