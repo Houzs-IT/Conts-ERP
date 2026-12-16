@@ -2,6 +2,7 @@
 // (owner's brief, 13 Dec 2026). The generic words are in ../write/classify.ts; these are the engine's lists. Changing a
 // line here changes the catalog: run `npm run gen:mcp-write-catalog` and commit the result.
 import type { TierRules } from "../write/classify";
+import type { CatalogEntry } from "../write/types";
 import { MCP_BLOCKED_PREFIXES } from "../access";
 import { NORMAL_ALLOW } from "./normal-allow";
 
@@ -28,6 +29,9 @@ const EXCLUDED: ReadonlyArray<readonly [string, string]> = [
   ["/api/scm/accounting/staff-bank", "staff bank accounts (where salaries and claims are paid)"],
   ["/api/ai-actions", "approving the AI connector's own high-risk changes: only the person, in the app"],
   ["/api/doc-pdfs", "the printed-PDF copies the screen keeps (only the screen uploads them)"],
+  // Owner rule (gap brief, 16 Dec 2026): nothing new leaves the company through the AI connector, even with approval.
+  ["/api/scm/venture-portal-feed", "sends company orders to an outside portal: nothing new leaves the company through the AI connector (owner rule)"],
+  ["/api/brand-share", "makes or revokes a link brands outside the company open: nothing new leaves the company through the AI connector (owner rule)"],
 ];
 
 export const CONTS_TIER_RULES: TierRules = {
@@ -35,8 +39,6 @@ export const CONTS_TIER_RULES: TierRules = {
   // Money, people and access: every write is high.
   highModules: ["accounting", "hr", "access", "announcements"],
   highPrefixes: [
-    ["/api/brand-share", "makes or revokes a link brands outside the company open"],
-    ["/api/scm/venture-portal-feed", "pushes to an outside portal"],
     ["/api/scm/delivery-messages", "sends WhatsApp messages to customers"],
     ["/api/settings", "system-wide settings (email channels, branding)"],
     ["/api/branding", "the company's letterhead and payment details on every document"],
@@ -70,7 +72,8 @@ export const CONTS_TIER_RULES: TierRules = {
   overrides: {
     // Reviewed one by one: a plain-looking route that can cancel, charge or send outside.
     "POST /api/assr/:id/approve": { tier: "high", reason: "approves a service case (its charges and the work)" },
-    "POST /api/beta/projects/:id/client-link": { tier: "high", reason: "makes a link the customer opens outside the company" },
+    "POST /api/beta/projects/:id/client-link": { tier: "excluded", reason: "makes a link the customer opens outside the company: nothing new leaves the company through the AI connector (owner rule)" },
+    "POST /api/projects/contractors/:id/share-link": { tier: "excluded", reason: "makes a link an outside contractor opens: nothing new leaves the company through the AI connector (owner rule)" },
     "POST /api/scm/mfg-sales-orders/:docNo/amendments": { tier: "high", reason: "changes a confirmed sales order (price, items)" },
     "POST /api/beta/projects/:id/amendments": { tier: "high", reason: "changes a signed project's scope and price" },
     "POST /api/assr/:id/transition": { tier: "high", reason: "moving a case to completed emails the customer a survey" },
@@ -99,3 +102,82 @@ export const CONTS_READ_OVERRIDES: Readonly<Record<string, string>> = {
   "POST /api/scm/renovation/purchase-orders/:poId/schedule/default": "/api/scm/renovation/purchase-orders/:poId/schedule",
   "PATCH /api/scm/categories/:id/hero-meta": "/api/scm/categories/:id/hero-meta",
 };
+
+/**
+ * A high-tier write on one record whose list is the only read, where the generator cannot infer the field (its
+ * parameter is not named id, code or key). Each list was checked: its items carry that field. "METHOD /path" -> the
+ * list GET and the field; the item whose field equals the write's last parameter is the "before".
+ */
+export const CONTS_READ_PICKS: Readonly<Record<string, { read: string; readPick: NonNullable<CatalogEntry["readPick"]> } | null>> = {
+  // The list names its records by another field than the address does.
+  "PATCH /api/renovation/flow-steps/:key": { read: "/api/renovation/flow-steps", readPick: { field: "step_key" } },
+  "PUT /api/renovation/flow-steps/:key/sla": { read: "/api/renovation/flow-steps", readPick: { field: "step_key" } },
+  "PATCH /api/scm/accounting/accounts/:code": { read: "/api/scm/accounting/accounts", readPick: { field: "account_code" } },
+  "PATCH /api/renovation/people/:personId": { read: "/api/renovation/people", readPick: { field: "id" } },
+  "PUT /api/scm/state-warehouse-mappings/:state": { read: "/api/scm/state-warehouse-mappings", readPick: { field: "state", in: "mappings" } },
+  "PUT /api/projects/cost-rates/:brand": { read: "/api/projects/cost-rates", readPick: { field: "brand" } },
+  "PATCH /api/scm/renovation-catalog/groups/:code": { read: "/api/scm/renovation-catalog", readPick: { field: "code", in: "groups" } },
+  "PATCH /api/scm/renovation-catalog/sub-categories/:code": { read: "/api/scm/renovation-catalog", readPick: { field: "code", in: "subCategories" } },
+  "PATCH /api/scm/renovation-catalog/uoms/:code": { read: "/api/scm/renovation-catalog", readPick: { field: "code", in: "uoms" } },
+  "PATCH /api/renovation/layouts/:listId": { read: "/api/renovation/property-lists", readPick: { field: "id", in: "layouts" } },
+  "PATCH /api/renovation/property-types/:listId": { read: "/api/renovation/property-lists", readPick: { field: "id", in: "propertyTypes" } },
+  "PATCH /api/assr/portal/targets/:id": { read: "/api/assr/portal/priority-targets", readPick: { field: "id", in: "targets" } },
+  // null: the list cannot show the record (it answers names only without ?full=1, or needs a query the read cannot send).
+  "PATCH /api/projects/brands/:id": null,
+  "PATCH /api/scm/lorry-service-records/:id": null,
+};
+
+/**
+ * POSTs that only add a new record, reviewed handler by handler (owner's gap brief, 16 Dec 2026): nothing exists to read
+ * before them, so the approval screen shows every field the new record will have. A POST that also changes a record
+ * that already exists, runs a whole batch, sends anything, or posts money to the ledger is not listed: it stays
+ * unoffered until it has a read of what it changes.
+ */
+export const CONTS_CREATES: ReadonlySet<string> = new Set<string>([
+  "POST /api/assr/creditors/create",
+  "POST /api/assr/portal/profiles",
+  "POST /api/departments",
+  "POST /api/document-types",
+  "POST /api/fleet-maintenance/workshops",
+  "POST /api/memos",
+  "POST /api/projects/brands",
+  "POST /api/projects/event-types",
+  "POST /api/renovation/people",
+  "POST /api/renovation/types",
+  "POST /api/renovation/work-types",
+  "POST /api/scm/accounting/accounts",
+  "POST /api/scm/accounting/debtors",
+  "POST /api/scm/accounting/petty-cash/floats",
+  "POST /api/scm/accounting/sub-departments",
+  "POST /api/scm/addons",
+  "POST /api/scm/categories",
+  "POST /api/scm/commission/schemes",
+  "POST /api/scm/currencies",
+  "POST /api/scm/delivery-planning-regions",
+  "POST /api/scm/delivery-rate-cards",
+  "POST /api/scm/delivery-residence-rules",
+  "POST /api/scm/delivery-zones",
+  "POST /api/scm/driver-leave",
+  "POST /api/scm/drivers",
+  "POST /api/scm/free-item-campaigns",
+  "POST /api/scm/helpers",
+  "POST /api/scm/hr/item-kpi",
+  "POST /api/scm/hr/override-levels",
+  "POST /api/scm/hr/profiles",
+  "POST /api/scm/localities",
+  "POST /api/scm/lorries",
+  "POST /api/scm/lorry-service-records",
+  "POST /api/scm/mfg-products",
+  "POST /api/scm/other-debtors",
+  "POST /api/scm/personal-quick-picks",
+  "POST /api/scm/product-models",
+  "POST /api/scm/pwp-rules",
+  "POST /api/scm/quotes",
+  "POST /api/scm/renovation-catalog/sub-categories",
+  "POST /api/scm/renovation-catalog/uoms",
+  "POST /api/scm/so-dropdown-options",
+  "POST /api/scm/special-addons",
+  "POST /api/scm/suppliers",
+  "POST /api/scm/threepl-companies",
+  "POST /api/scm/production-orders/sku-composition",
+]);

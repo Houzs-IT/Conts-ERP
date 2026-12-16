@@ -983,6 +983,47 @@ fleetMaintenance.get("/vehicles/:id", requireHouzsPerm("fleet.read"), async (c) 
 // (services/pushFleetReminders.ts) — the module guide has always called this
 // endpoint "the seam a future notification job calls". One computation, two
 // consumers; the route stays the single place the rules live.
+/** A vehicle's current odometer: its latest reading, else its latest service record. */
+async function currentKmOf(sb: Variables["supabase"], lorryId: string): Promise<number | null> {
+  const [reading, svc] = await Promise.all([
+    sb.from("lorry_mileage_readings").select("odometer_km").eq("lorry_id", lorryId).order("reading_date", { ascending: false }).order("created_at", { ascending: false }).limit(1).maybeSingle(),
+    sb.from("lorry_service_records").select("odometer_km").eq("lorry_id", lorryId).order("service_date", { ascending: false }).limit(1).maybeSingle(),
+  ]);
+  return (reading.data?.odometer_km as number | null | undefined) ?? (svc.data?.odometer_km as number | null | undefined) ?? null;
+}
+
+// One work order, component or plan, as the vehicle page shows it: the AI Connector reads the record before it proposes a
+// change to it (owner's gap brief, 16 Dec 2026). Same permission as the vehicle page; unified fleet, as the writes.
+fleetMaintenance.get("/work-orders/:woId", requireHouzsPerm("fleet.read"), async (c) => {
+  const sb = c.get("supabase");
+  const { data: row, error } = await sb.from("lorry_work_orders").select("*").eq("id", c.req.param("woId")).maybeSingle();
+  if (error) return c.json({ error: "load_failed", reason: error.message }, 500);
+  if (!row) return c.json({ error: "not_found" }, 404);
+  const { data: parts, error: pErr } = await sb.from("lorry_work_order_parts").select(WO_PART_COLS).eq("work_order_id", row.id);
+  if (pErr) return c.json({ error: "load_failed", reason: pErr.message }, 500);
+  return c.json({ workOrder: shapeWorkOrder(row as WorkOrderRow, (parts ?? []) as WorkOrderPartRow[]) });
+});
+
+fleetMaintenance.get("/components/:componentId", requireHouzsPerm("fleet.read"), async (c) => {
+  const sb = c.get("supabase");
+  const { data: row, error } = await sb.from("lorry_components").select("*").eq("id", c.req.param("componentId")).maybeSingle();
+  if (error) return c.json({ error: "load_failed", reason: error.message }, 500);
+  if (!row) return c.json({ error: "not_found" }, 404);
+  const { data: events, error: eErr } = await sb.from("lorry_component_events").select("*").eq("component_id", row.id).order("event_date", { ascending: false });
+  if (eErr) return c.json({ error: "load_failed", reason: eErr.message }, 500);
+  const km = await currentKmOf(sb, String(row.lorry_id));
+  return c.json({ component: shapeComponent(row as ComponentRow, km, todayMyt(), (events ?? []) as ComponentEventRow[]) });
+});
+
+fleetMaintenance.get("/plans/:planId", requireHouzsPerm("fleet.read"), async (c) => {
+  const sb = c.get("supabase");
+  const { data: row, error } = await sb.from("lorry_maintenance_plans").select("*").eq("id", c.req.param("planId")).maybeSingle();
+  if (error) return c.json({ error: "load_failed", reason: error.message }, 500);
+  if (!row) return c.json({ error: "not_found" }, 404);
+  const km = await currentKmOf(sb, String(row.lorry_id));
+  return c.json({ plan: shapePlan(row as PlanRow, km, todayMyt()) });
+});
+
 export type FleetReminderItem = {
   vehicleId: string;
   plate: string;

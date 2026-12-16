@@ -38,6 +38,14 @@ export interface CatalogEntry {
   body: { keys: string[]; strict: boolean };
   /** The GET pattern that reads the record "before" (and after), its params in the same order; null when none. */
   read: string | null;
+  /** The read is a LIST that holds the record (no GET reads it alone): the "before" is the one item whose `field`
+   *  equals the write's parameter at `param` (by position; default its last), in the reply's list `in` when the reply
+   *  holds several lists (else any list in it). None found, or more than one: nothing is
+   *  proposed. The list is read as the person, so a record outside their company is never found. */
+  readPick?: { field: string; param?: number; in?: string };
+  /** A POST that only adds a new record, reviewed one by one (../write-conts/rules.ts CONTS_CREATES): there is nothing
+   *  to read before it, and the approval screen shows every field it will have. A high-tier create needs no read. */
+  create?: boolean;
   /** Why an excluded route is never offered. */
   reason?: string;
   /** The rows the route's handler, or a helper it calls, deletes (DELETE FROM, a soft delete, a stored file): never

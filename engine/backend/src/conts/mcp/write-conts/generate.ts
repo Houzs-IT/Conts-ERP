@@ -8,7 +8,7 @@ import { catalogCounts, parsePattern, writeRoutesOf, type PatternSeg } from "../
 import type { CatalogEntry, DeleteScan, Gate, WriteMethod } from "../write/types";
 import { DELETE_PLACE_ALLOW, DELETE_ROUTE_ALLOW } from "./delete-overrides";
 import { moduleOf, WRITE_MODULES } from "./modules";
-import { CONTS_READ_OVERRIDES, CONTS_TIER_RULES } from "./rules";
+import { CONTS_CREATES, CONTS_READ_OVERRIDES, CONTS_READ_PICKS, CONTS_TIER_RULES } from "./rules";
 import { WRAPPER_BODIES } from "./wrappers";
 
 type RouteRow = { method: string; path: string; handler: unknown };
@@ -92,6 +92,41 @@ export function readRouteFor(writePath: string, gets: readonly string[]): string
     }
   }
   return best;
+}
+
+/** For a write inside one record ("PUT /api/x/:id/items/reorder") that no GET reads alone: the GET of the record's
+ *  own list at the same address ("/api/x/:id/items"), every write parameter in it. The whole list is the "before". */
+export function subListReadFor(writePath: string, gets: readonly string[]): string | null {
+  const w = parsePattern(writePath);
+  const n = w.filter((s) => s.kind === "param").length;
+  if (!n) return null;
+  let best: string | null = null;
+  for (const g of gets) {
+    const r = parsePattern(g);
+    if (!r.length || r[r.length - 1].kind !== "static" || r.filter((s) => s.kind === "param").length !== n || !segsCompatible(r, w)) continue;
+    if (!classifyPath(g.replace(/:[^/]+/g, "x")).ok) continue;
+    if (!best || r.length > parsePattern(best).length) best = g;
+  }
+  return best;
+}
+
+/** The record field a list item names itself by, for a write's one parameter (the list read, below). Only these
+ *  plain names are inferred; any other is listed by hand in ./rules.ts CONTS_READ_PICKS after its list was checked. */
+const PICK_FIELD: Readonly<Record<string, string>> = { id: "id", code: "code", key: "key" };
+
+/** For a write on one record that no GET reads alone ("/api/x/:id/approve" with only "/api/x"): the list GET at the
+ *  write's address up to its one parameter, and the field the record is found by in it. The flow then shows the one
+ *  item as the "before" and refuses when the list (read as the person) does not hold it. */
+export function listReadFor(writePath: string, gets: readonly string[]): { read: string; readPick: { field: string } } | null {
+  const w = parsePattern(writePath);
+  const params = w.filter((s) => s.kind === "param");
+  if (params.length !== 1 || params[0].kind !== "param") return null;
+  const field = PICK_FIELD[params[0].name];
+  if (!field) return null;
+  const at = w.findIndex((s) => s.kind === "param");
+  const list = "/" + w.slice(0, at).map((s) => (s as { text: string }).text).join("/");
+  if (!gets.includes(list) || !classifyPath(list).ok) return null;
+  return { read: list, readPick: { field } };
 }
 
 const ALIAS: Record<string, string> = {
@@ -205,12 +240,26 @@ export function buildCatalog(routes: readonly RouteRow[], gate: unknown, deletes
       gates: preAuth ? [] : gates,
       body: strict ? { keys: [...strict].sort(), strict: true } : { keys: bodyKeysOf(sources), strict: false },
       read: preAuth ? null : (CONTS_READ_OVERRIDES[`${w.method} ${w.path}`] ?? readRouteFor(w.path, gets)),
+      ...(!preAuth && CONTS_CREATES.has(`${w.method} ${w.path}`) ? { create: true } : {}),
       ...(reason ? { reason } : tier === "excluded" ? { reason: "excluded" } : {}),
       ...(scan ? { deletesRows: { tables: scan.tables, soft: scan.soft, ...(verdict?.allowed ? { allowed: verdict.why } : {}) } } : {}),
       ...(keep?.keepLines?.length ? { keepLines: keep.keepLines } : {}),
       ...(keep?.onlyWhen ? { deleteOnlyWhen: keep.onlyWhen } : {}),
     });
     const made = out[out.length - 1];
+    // A high-tier write on one record with no GET of its own: its list, and the item in it (never for a create).
+    if (!preAuth && made.tier === "high" && !made.read && !made.create) {
+      const k = `${w.method} ${w.path}`;
+      // A whole-setting write with no parameter ("PUT /api/scm/mrp-lead-times"): the GET at the same address reads the
+      // whole thing it replaces.
+      const same = w.method !== "POST" && !w.path.includes(":") && gets.includes(w.path) && classifyPath(w.path).ok ? w.path : null;
+      const sub = same ?? subListReadFor(w.path, gets);
+      const pick = k in CONTS_READ_PICKS ? CONTS_READ_PICKS[k] : sub ? { read: sub } : listReadFor(w.path, gets);
+      if (pick && classifyPath(pick.read.replace(/:[^/]+/g, "x")).ok) {
+        made.read = pick.read;
+        if ("readPick" in pick && pick.readPick) made.readPick = pick.readPick;
+      }
+    }
     if (keep && made.tier !== "excluded") {
       if (!made.read) {
         made.tier = "excluded";

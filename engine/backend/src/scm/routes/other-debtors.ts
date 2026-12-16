@@ -788,6 +788,28 @@ const postDebtorReceiptAtomic = async (c: any, coId: number, r: Row): Promise<{ 
 
 /* ── Router ───────────────────────────────────────────────────────────────── */
 
+/* One receipt or one bill (with its lines), as the debtor page shows it: the AI Connector reads the record before it
+   proposes a change to it (owner's gap brief, 16 Dec 2026). Same router gate and company scope as the writes. */
+export const debtorReceiptDetailHandler = async (c: any): Promise<Response> => {
+  const found = await loadReceipt(c);
+  if ('resp' in found) return found.resp;
+  return c.json({ receipt: found.receipt });
+};
+
+export const debtorBillDetailHandler = async (c: any): Promise<Response> => {
+  const sb = c.get('supabase');
+  const { data: bill, error } = await scopeToCompany(
+    sb.from('acc_debtor_bills').select('id, debtor_id, bill_number, bill_date, total_sen, received_sen, status, notes, created_at').eq('id', c.req.param('billId')), c,
+  ).maybeSingle();
+  if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
+  if (!bill) return c.json({ error: 'not_found' }, 404);
+  const { data: lines, error: lErr } = await scopeToCompany(
+    sb.from('acc_debtor_bill_lines').select('id, bill_id, line_no, description, credit_account_code, amount_sen, department').eq('bill_id', (bill as Row).id), c,
+  ).order('line_no');
+  if (lErr) return c.json({ error: 'load_failed', reason: lErr.message }, 500);
+  return c.json({ bill: { ...(bill as Row), lines: lines ?? [] } });
+};
+
 export const otherDebtors = new Hono();
 /* The SCM bridge is PER ROUTER (scm/index.ts mounts no global one): it stashes
    the real caller as houzsUser — what hasHouzsPerm reads — and hands out the
@@ -798,9 +820,11 @@ otherDebtors.post('/', createDebtorHandler);
 otherDebtors.get('/:id', debtorDetailHandler);
 otherDebtors.patch('/:id', updateDebtorHandler);
 otherDebtors.post('/:id/bills', createDebtorBillHandler);
+otherDebtors.get('/bills/:billId', debtorBillDetailHandler);
 otherDebtors.post('/bills/:billId/cancel', cancelDebtorBillHandler);
 otherDebtors.patch('/bills/:billId', updateDebtorBillHandler);
 otherDebtors.post('/:id/receipts', createDebtorReceiptHandler);
+otherDebtors.get('/receipts/:receiptId', debtorReceiptDetailHandler);
 otherDebtors.post('/receipts/:receiptId/submit', submitDebtorReceiptHandler);
 otherDebtors.post('/receipts/:receiptId/withdraw', withdrawDebtorReceiptHandler);
 otherDebtors.post('/receipts/:receiptId/check', checkDebtorReceiptHandler);
