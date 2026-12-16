@@ -49,6 +49,22 @@ export interface CatalogEntry {
   /** A POST that only adds a new record, reviewed one by one (../write-conts/rules.ts CONTS_CREATES): there is nothing
    *  to read before it, and the approval screen shows every field it will have. A high-tier create needs no read. */
   create?: boolean;
+  /** A bulk action on records the body names (owner's gap brief, 16 Dec 2026): `key` holds their ids (an array, at most
+   *  `max`); each is read alone through `read` (its one parameter filled with the id; `readPick` as above) as the
+   *  person, so the approval screen shows every record it will change, as it is now, next to what the body sets. The
+   *  approval reads them all again: any one changed, gone, or out of the person's company is stale, and nothing runs.
+   *  `idType`: the route takes ids only of that type (it would skip any other without saying), so another is refused. */
+  each?: { key: string; read: string; readPick?: { field: string; in?: string }; show?: readonly string[]; max?: number; idType?: "text" | "number" };
+  /** A whole-run action whose route can work out what it would do without writing (gap brief: reuse the route's own
+   *  dry run). `flag`: the same route with that body key set true; `path`: another route that answers the same body
+   *  with the preview. Called as the person at the proposal (the approval screen shows its answer in full) and again at
+   *  approval: a different answer is stale, and nothing runs. */
+  preview?: { flag: string } | { path: string };
+  /** The route replaces the whole record or setting with what is sent: a field left out is reset (gap brief). Every
+   *  field the record read before has (top level, or inside `in`), bar `except`, must be sent, so nothing is reset
+   *  silently; the approval screen shows each one, changed or kept. `nested`: fields that are objects replaced whole
+   *  too (every field inside must be sent as well). */
+  replaceAll?: { in?: string; except?: readonly string[]; nested?: readonly string[] };
   /** Why an excluded route is never offered. */
   reason?: string;
   /** The rows the route's handler, or a helper it calls, deletes (DELETE FROM, a soft delete, a stored file): never
@@ -188,7 +204,8 @@ export interface WriteAdapter<P extends WritePerson = WritePerson> {
   switchesOn(keys: readonly string[]): Promise<ReadonlySet<string>>;
   /** Whether this person passes these gates (advisory: the route decides again). */
   personMay(person: P, gates: readonly Gate[]): boolean;
-  /** One GET as the person through the app's own route. */
+  /** One GET as the person through the app's own route. (A `preview` is a POST: it goes through `invoke`, with its own
+   *  single-use permit, never through here.) */
   readAs(person: P, path: string, query?: Readonly<Record<string, string>>): Promise<ReadResult>;
   /** The ONE write, through the app's own route, in-process, as the person, carrying the permit. */
   invoke(person: P, call: { method: WriteMethod; path: string; body: string | null; permitId: string }): Promise<InvokeResult>;

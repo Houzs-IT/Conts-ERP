@@ -80,6 +80,12 @@ export const CONTS_TIER_RULES: TierRules = {
     "POST /api/departments": { tier: "excluded", reason: "departments and their leads decide who approves for whom: only a person on the Team screen" },
     "PATCH /api/departments/:id": { tier: "excluded", reason: "departments and their leads decide who approves for whom: only a person on the Team screen" },
     "POST /api/projects/contractors/:id/share-link": { tier: "excluded", reason: "makes a link an outside contractor opens: nothing new leaves the company through the AI connector (owner rule)" },
+    // The person's own saved screen layouts (gap brief follow-up, 16 Dec 2026): their own rows only, read back from their
+    // own list. A company default and a shared layout stay closed (the /api/table-layouts prefix above). Saving the live
+    // arrangement (PUT /:tableKey) also deletes the person's older copies under other companies, so it stays closed too.
+    "POST /api/table-layouts/:tableKey/layouts": { tier: "normal", reason: "saves a new layout of the person's own (their own row, nothing shared)" },
+    "PATCH /api/table-layouts/:tableKey/layouts/:id": { tier: "normal", reason: "renames a layout of the person's own (their own row, nothing shared)" },
+    "PUT /api/table-layouts/:tableKey/layouts/:id": { tier: "normal", reason: "replaces the columns of a layout of the person's own (their own row, nothing shared)" },
     "POST /api/scm/mfg-sales-orders/:docNo/amendments": { tier: "high", reason: "changes a confirmed sales order (price, items)" },
     "POST /api/beta/projects/:id/amendments": { tier: "high", reason: "changes a signed project's scope and price" },
     "POST /api/assr/:id/transition": { tier: "high", reason: "moving a case to completed emails the customer a survey" },
@@ -115,6 +121,11 @@ export const CONTS_TIER_RULES: TierRules = {
     "POST /api/assr/:id/supplier-link": { tier: "excluded", reason: "makes the link a supplier opens outside the company: nothing new leaves the company through the AI connector (owner rule)" },
     "POST /api/assr/:id/sales-link": { tier: "excluded", reason: "makes the link opened outside the company: nothing new leaves the company through the AI connector (owner rule)" },
     "POST /api/scm/product-models/:id/generate-skus": { tier: "excluded", reason: "makes new products, which are pushed to the Venture Portal outside the company: nothing new leaves the company through the AI connector (owner rule)" },
+    // Second review of #1779, item 2.
+    "POST /api/scm/mfg-products/batch-import": { tier: "excluded", reason: "new products are pushed to the Venture Portal outside the company: nothing new leaves the company through the AI connector (owner rule)" },
+    "POST /api/scm/mfg-purchase-orders/bulk-supplier-date": { tier: "excluded", reason: "pushes the orders to AutoCount outside the company, and the line dates it changes are not on the card: only a person in the app" },
+    "POST /api/scm/production-orders/bulk-supplier-date": { tier: "excluded", reason: "with applyToLines it changes the line dates too, which are not on the card: only a person in the app" },
+    "POST /api/scm/accounting/renovation-opening/autocount-contract": { tier: "excluded", reason: "switches the merged customer off (is_active = false), a soft delete: the AI connector never deletes anything" },
     "POST /api/scm/commission/schemes": { tier: "excluded", reason: "a new scheme goes live at once and changes the commission of open months, which the card cannot show: only a person in the app" },
   },
 };
@@ -154,6 +165,11 @@ export const CONTS_READ_PICKS: Readonly<Record<string, { read: string; readPick:
   "PATCH /api/renovation/layouts/:listId": { read: "/api/renovation/property-lists", readPick: { field: "id", in: "layouts" } },
   "PATCH /api/renovation/property-types/:listId": { read: "/api/renovation/property-lists", readPick: { field: "id", in: "propertyTypes" } },
   "PATCH /api/assr/portal/targets/:id": { read: "/api/assr/portal/priority-targets", readPick: { field: "id", in: "targets" } },
+  // Gap brief follow-up (16 Dec 2026): lists checked one by one.
+  "PATCH /api/scm/production-orders/sku-composition/:rowId": { read: "/api/scm/production-orders/sku-composition", readPick: { field: "id", in: "rows" } },
+  "POST /api/sales/entries/change-requests/:reqId/reject": { read: "/api/sales/entries/change-requests", readPick: { field: "id" } },
+  "PATCH /api/table-layouts/:tableKey/layouts/:id": { read: "/api/table-layouts/:tableKey/layouts", readPick: { field: "id", in: "layouts" } },
+  "PUT /api/table-layouts/:tableKey/layouts/:id": { read: "/api/table-layouts/:tableKey/layouts", readPick: { field: "id", in: "layouts" } },
   // null: the list cannot show the record (it answers names only without ?full=1, or needs a query the read cannot send).
   "PATCH /api/projects/brands/:id": null,
   "PATCH /api/scm/lorry-service-records/:id": null,
@@ -207,6 +223,10 @@ export const CONTS_CREATES: ReadonlySet<string> = new Set<string>([
   "POST /api/scm/suppliers",
   "POST /api/scm/threepl-companies",
   "POST /api/scm/production-orders/sku-composition",
+  // Gap brief follow-up (16 Dec 2026): a commission payout, and the month's settlement (several payouts in one go),
+  // only add payout records (taken back later by void, which keeps them); nothing is posted to the ledger.
+  "POST /api/scm/commission/payouts",
+  "POST /api/scm/commission/payouts/batch",
 ]);
 
 /**
@@ -236,4 +256,34 @@ export const CONTS_BODY_DROP: Readonly<Record<string, readonly string[]>> = {
   "POST /api/scm/hr/profiles": ["staffId", "staff_id"],
   "POST /api/projects/:id/checklist": ["required_perm", "requiredPerm"],
   "POST /api/projects/checklist-templates/:id/items": ["required_perm", "requiredPerm"],
+};
+
+/**
+ * Bulk actions on records the body names (gap brief follow-up, 16 Dec 2026): each record is read alone as the person
+ * before the proposal, shown on the approval card as it is now, and read again at approval (../write/types.ts `each`).
+ * Reviewed handler by handler: the route changes only the records listed in `key`, each in the person's company.
+ */
+export const CONTS_EACH: Readonly<Record<string, NonNullable<CatalogEntry["each"]>>> = {
+  "POST /api/assr/bulk/assign": { key: "ids", read: "/api/assr/:id{[0-9]+}", show: ["assr_no", "customer_name", "assigned_to", "assigned_to_name"], idType: "number" },
+  "POST /api/assr/bulk/unarchive": { key: "ids", read: "/api/assr/:id{[0-9]+}", show: ["assr_no", "customer_name", "archived_at"], idType: "number" },
+};
+
+/**
+ * Whole-run actions whose route works out what it would do without writing (gap brief follow-up: reuse the route's own
+ * dry run). Each was read to check its dry run returns before any write. `flag`: the same route with that key true;
+ * `path`: the route's separate preview, which takes the same body.
+ */
+export const CONTS_PREVIEWS: Readonly<Record<string, NonNullable<CatalogEntry["preview"]>>> = {
+  "POST /api/scm/accounting/opening/deposits": { flag: "dryRun" },
+  "POST /api/scm/accounting/renovation-opening/apply": { path: "/api/scm/accounting/renovation-opening/preview" },
+};
+
+/**
+ * Whole-set replaces (gap brief follow-up): the route sets every field from the body, so a field left out is reset.
+ * Each GET was checked to answer the same field names the PUT takes; `except` names what the GET adds that is not a
+ * setting.
+ */
+export const CONTS_REPLACE_ALL: Readonly<Record<string, NonNullable<CatalogEntry["replaceAll"]>>> = {
+  "PUT /api/scm/accounting/project-limit-settings": {},
+  "PUT /api/scm/accounting/todo/settings": { except: ["mayEdit"] },
 };

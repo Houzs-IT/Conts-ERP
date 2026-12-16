@@ -99,6 +99,22 @@ app.get("/projects/:id/amendment-requests", requirePageAccess("projects.list"), 
   return ctx.json({ requests: found.results ?? [] });
 });
 
+/* One request as it is now, decided or not (AI connector gap brief, 16 Dec 2026: shown before "approve" or "reject" and
+   checked again at approval). The same page access and company as the project's list of pending requests above. */
+app.get("/amendment-requests/:requestId", requirePageAccess("projects.list"), async (ctx) => {
+  const requestId = parseId(ctx.req.param("requestId"));
+  if (!requestId) return ctx.json({ error: "invalid_id" }, 400);
+  const found = await db(ctx).prepare(
+    `SELECT q.id::int AS id, q.project_id::int AS "projectId", q.kind, q.status, q.noted_on::text AS "notedOn", q.note, q.days::int AS days,
+            coalesce(pp.name, q.requested_by_text) AS "requestedBy", q.decision_reason AS "decisionReason", ${TS("q.decided_at")} AS "decidedAt",
+            ${TS("q.created_at")} AS "createdAt"
+       FROM project_design_amendment_requests q JOIN projects p ON p.id = q.project_id
+       LEFT JOIN project_people pp ON pp.id = q.requested_by_person_id
+      WHERE q.id = ? AND p.project_kind = 'renovation'${activeCompanySql(ctx, "p.company_id")}`,
+  ).bind(requestId).first();
+  return found ? ctx.json({ request: found }) : ctx.json({ error: "not_found" }, 404);
+});
+
 interface ClaimedRequest {
   id: number; project_id: number; company_id: number; kind: string; noted_on: string; requested_by_person_id: number | null;
   requested_by_text: string | null; note: string; days: number | null; created_by: number | null;

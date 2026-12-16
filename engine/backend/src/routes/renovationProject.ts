@@ -1141,6 +1141,20 @@ async function taskOf(c: Ctx, taskId: number) {
   ).bind(taskId).first<{ id: number; project_id: number; company_id: number; trade_code: string; fulfilment_kind: string; state: string; label: string; po_received: boolean }>();
 }
 
+/* One trade task as it is now (AI connector gap brief, 16 Dec 2026: shown before a change such as "in-house or PO" and
+   checked again at approval). The project board's page access, this company only (taskOf). */
+app.get("/trade-tasks/:taskId", requirePageAccess("projects.list"), async (c) => {
+  const taskId = parseId(c.req.param("taskId"));
+  if (!taskId) return c.json({ error: "invalid_id" }, 400);
+  const t = await taskOf(c, taskId);
+  if (!t) return c.json({ error: "not_found" }, 404);
+  const more = await db(c).prepare(
+    `SELECT purchase_order_id::text AS purchase_order_id, supplier_id::text AS supplier_id, updated_at::text AS updated_at
+       FROM project_trade_tasks WHERE id = ?`,
+  ).bind(taskId).first();
+  return c.json({ task: { ...t, ...(more ?? {}) } });
+});
+
 app.put("/trade-tasks/:taskId/assignees", requirePermission("projects.write"), async (c) => {
   const taskId = parseId(c.req.param("taskId"));
   if (!taskId) return c.json({ error: "invalid_id" }, 400);

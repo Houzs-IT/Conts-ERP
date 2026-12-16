@@ -57,3 +57,9 @@ export async function beforeFingerprint(before: unknown, body: Obj | null): Prom
   const basis = Object.keys(picked).length ? picked : before;
   return sha256Hex(JSON.stringify(stable(basis)));
 }
+
+/** The fingerprint of a whole answer (a dry run's): every value but the ones that change on every read. */
+export async function wholeFingerprint(v: unknown): Promise<string> {
+  if (v === undefined || v === null) return "";
+  return sha256Hex(JSON.stringify(stable(v)));
+}

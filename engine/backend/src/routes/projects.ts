@@ -1791,6 +1791,29 @@ app.get(
   }
 );
 
+/* One template item or section as the template editor shows it (AI connector gap brief, 16 Dec 2026: shown before a
+   change and checked again at approval). Same page access as the editor's read above, and reached the same way: through
+   its template, which must be this company's. */
+app.get("/checklist-templates/items/:itemId", requirePageAccess("projects.list"), async (c) => {
+  const id = parseInt(c.req.param("itemId"), 10);
+  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  const item = await c.env.DB.prepare(
+    `SELECT id, template_id, seq, title, description, required_perm, role_label, crew_visible, due_offset_days, section_id, requires_review
+       FROM project_checklist_template_items WHERE id = ?`
+  ).bind(id).first<{ template_id: number }>();
+  if (!item || !(await findTemplateInCompany(c, Number(item.template_id)))) return c.json({ error: "Not found" }, 404);
+  return c.json({ item });
+});
+app.get("/checklist-templates/sections/:sectionId", requirePageAccess("projects.list"), async (c) => {
+  const id = parseInt(c.req.param("sectionId"), 10);
+  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  const section = await c.env.DB.prepare(
+    `SELECT id, template_id, name, sort_order, display_mode, stage_key FROM project_checklist_template_sections WHERE id = ?`
+  ).bind(id).first<{ template_id: number }>();
+  if (!section || !(await findTemplateInCompany(c, Number(section.template_id)))) return c.json({ error: "Not found" }, 404);
+  return c.json({ section });
+});
+
 app.post(
   "/checklist-templates/:id/items",
   requirePermission("projects.manage"),
@@ -2420,14 +2443,18 @@ app.get("/sales-rep-options", requirePermission("projects.write"), async (c) => 
 
 // ── Detail ────────────────────────────────────────────────────
 
-app.get("/:id", requirePageAccess("projects.list"), async (c) => {
-  const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+/**
+ * The project as THIS person may see it (the detail screen's payload): this company only, a crew-scoped helper only on
+ * a project they are crewed on, finance / payment / sensitive / setup-and-dismantle rows stripped by position, sales
+ * reports scoped to their own line. Null = not found for them. Shared by GET /:id and the one-record reads below, so
+ * a record read alone is never more visible than on the screen.
+ */
+async function projectViewFor(c: Context<{ Bindings: Env }>, id: number): Promise<Record<string, unknown> | null> {
   const user = c.get("user");
   // Multi-company: a cross-company id resolves null -> 404 (indistinguishable
   // from a nonexistent id). Predicate skipped when the context is unresolved.
   const detail = await getProjectDetail(c.env, id, activeCompanyId(c));
-  if (!detail) return c.json({ error: "Not found" }, 404);
+  if (!detail) return null;
   // Row-level PIC/brand visibility ACL removed (owner decision 2026-08-19): any
   // user with projects page access sees any project in their active company
   // (the getProjectDetail load above is company-scoped). Crew scoping below is
@@ -2436,7 +2463,7 @@ app.get("/:id", requirePageAccess("projects.list"), async (c) => {
   // (same 404-shape as the other row-ACL misses so ids aren't probeable).
   if (isCrewScopedUser(user)) {
     const phases = await getUserPhasesOnProject(c.env, id, user?.id ?? 0, user?.name);
-    if (phases.length === 0) return c.json({ error: "Not found" }, 404);
+    if (phases.length === 0) return null;
   }
   // Row-level PIC/brand visibility ACL removed (owner decision 2026-08-19):
   // every viewer now gets the full row-level view of the project. `level` /
@@ -2528,8 +2555,48 @@ app.get("/:id", requirePageAccess("projects.list"), async (c) => {
       ),
     };
   }
-  return c.json({ ...payload, _access: access });
+  return { ...payload, _access: access };
+}
+
+app.get("/:id", requirePageAccess("projects.list"), async (c) => {
+  const id = parseInt(c.req.param("id"), 10);
+  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  const view = await projectViewFor(c, id);
+  return view ? c.json(view) : c.json({ error: "Not found" }, 404);
 });
+
+/* One record of a project as the project screen shows it to this person (AI connector gap brief, 16 Dec 2026: shown
+   before a change and checked again at approval). Found through its project, then picked from projectViewFor, so the
+   same page access, company, crew scope and position strips apply: a row the screen hides is not found here either.
+   Registered before "/:id/..." routes cannot shadow them: each is a distinct static first segment. */
+const CHILD_VIEWS = {
+  checklist: { owner: "SELECT project_id FROM project_checklist WHERE id = ?", list: "checklist", key: "item" },
+  "checklist-attachments": {
+    owner: "SELECT c.project_id FROM project_checklist_attachments a JOIN project_checklist c ON c.id = a.item_id WHERE a.id = ?",
+    list: "checklist_attachments",
+    key: "attachment",
+  },
+  sections: { owner: "SELECT project_id FROM project_checklist_sections WHERE id = ?", list: "sections", key: "section" },
+  "stock-transfers": { owner: "SELECT project_id FROM project_stock_transfers WHERE id = ?", list: "stock_transfers", key: "transfer" },
+  "finance-lines": { owner: "SELECT project_id FROM project_finance_lines WHERE id = ?", list: "finance_lines", key: "line" },
+} as const;
+async function projectChildView(c: Context<{ Bindings: Env }>, kind: keyof typeof CHILD_VIEWS, rawId: string): Promise<Response> {
+  const id = parseInt(rawId, 10);
+  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  const v = CHILD_VIEWS[kind];
+  const owner = await c.env.DB.prepare(v.owner).bind(id).first<{ project_id: number | null }>();
+  if (!owner?.project_id) return c.json({ error: "Not found" }, 404);
+  const view = await projectViewFor(c, Number(owner.project_id));
+  const list: unknown = view?.[v.list];
+  const row = Array.isArray(list) ? (list as Array<{ id?: unknown }>).find((r) => Number(r.id) === id) : undefined;
+  if (!row) return c.json({ error: "Not found" }, 404);
+  return c.json({ projectId: Number(owner.project_id), [v.key]: row });
+}
+app.get("/checklist/:itemId", requirePageAccess("projects.list"), (c) => projectChildView(c, "checklist", c.req.param("itemId")));
+app.get("/checklist/attachments/:attId", requirePageAccess("projects.list"), (c) => projectChildView(c, "checklist-attachments", c.req.param("attId")));
+app.get("/sections/:sectionId", requirePageAccess("projects.list"), (c) => projectChildView(c, "sections", c.req.param("sectionId")));
+app.get("/stock-transfers/:tid", requirePageAccess("projects.list"), (c) => projectChildView(c, "stock-transfers", c.req.param("tid")));
+app.get("/finance/lines/:lineId", requirePageAccess("projects.list"), (c) => projectChildView(c, "finance-lines", c.req.param("lineId")));
 
 // ── Create ────────────────────────────────────────────────────
 
