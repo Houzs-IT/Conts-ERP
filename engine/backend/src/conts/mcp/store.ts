@@ -6,6 +6,7 @@
 // connect and what their Permissions chart opens (./recheck.ts), so a person switched off, moved to another role or
 // whose AI Connector approval is withdrawn there loses this connector within the hour.
 import type { Env } from "../../types";
+import type { FeedbackStore } from "./wrong-answer";
 
 type Db = Env["DB"];
 
@@ -355,19 +356,83 @@ export async function resolveAccessToken(db: Db, token: string): Promise<McpToke
   return row;
 }
 
-export type CallLog = { tokenId: string; userId: number; clientId: string; tool: string; target: string; status: number; ok: boolean; note: string; ms: number };
+export type CallLog = {
+  tokenId: string; userId: number; clientId: string; tool: string; target: string; status: number; ok: boolean; note: string; ms: number;
+  /** Phase 2 (migration 0491): the tool's own question / search text, redacted (./wrong-answer.ts redactQuestion); never a value. */
+  questionRedacted?: string | null; metricIds?: string[] | null; errorClass?: string | null; clientVersion?: string | null;
+};
 
 /** One row per tool call: who, which app, which tool, what it looked at, the result. A failed write is only logged. */
 export async function logCall(db: Db, c: CallLog): Promise<void> {
   try {
     await db
       .prepare(
-        `INSERT INTO mcp_calls (id, token_id, user_id, client_id, tool, target, status, ok, note, ms, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO mcp_calls (id, token_id, user_id, client_id, tool, target, status, ok, note, ms, created_at,
+           question_redacted, metric_ids, error_class, client_version)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, string_to_array(?::text, ','), ?, ?)`,
       )
-      .bind(`mcpl_${randomToken(12)}`, c.tokenId, c.userId, c.clientId, c.tool, c.target.slice(0, 500), c.status, c.ok ? 1 : 0, c.note.slice(0, 300), c.ms, new Date().toISOString())
+      .bind(
+        `mcpl_${randomToken(12)}`, c.tokenId, c.userId, c.clientId, c.tool, c.target.slice(0, 500), c.status, c.ok ? 1 : 0, c.note.slice(0, 300), c.ms, new Date().toISOString(),
+        c.questionRedacted ? c.questionRedacted.slice(0, 300) : null,
+        c.metricIds?.length ? c.metricIds.slice(0, 20).map((m) => m.replace(/,/g, "").slice(0, 80)).join(",") : null,
+        c.errorClass ? c.errorClass.slice(0, 40) : null,
+        c.clientVersion ? c.clientVersion.slice(0, 80) : null,
+      )
       .run();
   } catch (e) {
     console.warn("[mcp] call log failed:", e instanceof Error ? e.message : String(e));
+  }
+}
+
+// ── report_wrong_answer (phase 2, migration 0491; ./wrong-answer.ts) ──────────────────────────────────────────────
+
+/** mcp_feedback for ./wrong-answer.ts: count in the last 24 hours, an earlier filed report, insert. */
+export function feedbackStore(db: Db, now: () => number = Date.now): FeedbackStore {
+  return {
+    async countRecent(staffId) {
+      const r = await db
+        .prepare("SELECT count(*)::int AS n FROM mcp_feedback WHERE staff_id = ? AND created_at > ?")
+        .bind(Number(staffId), new Date(now() - 24 * 3600_000).toISOString())
+        .first<{ n: number }>();
+      return Number(r?.n ?? 0);
+    },
+    async findFiled(key) {
+      const r = await db
+        .prepare("SELECT hub_ticket_code FROM mcp_feedback WHERE idempotency_key = ? AND hub_ticket_code IS NOT NULL ORDER BY created_at DESC LIMIT 1")
+        .bind(key)
+        .first<{ hub_ticket_code: string }>();
+      return r ? { hubTicketCode: String(r.hub_ticket_code) } : null;
+    },
+    async insert(f) {
+      await db
+        .prepare(
+          `INSERT INTO mcp_feedback (id, call_id, kind, metric_id, mcp_value, staff_value, staff_id, idempotency_key, hub_ticket_code, status, question_redacted, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(f.id, f.callId, f.kind, f.metricId, f.mcpValue, f.staffValue, Number(f.staffId), f.idempotencyKey, f.hubTicketCode, f.status, f.questionRedacted || null, new Date(now()).toISOString())
+        .run();
+    },
+  };
+}
+
+/** The engine has no scheduled jobs (wrangler.toml), so the 180-day clear of question_redacted runs with the call log:
+ *  at most once an hour per isolate, bounded. Only the text is cleared; every call row stays. Never throws. */
+let lastClear = 0;
+export const CLEAR_EVERY_MS = 3600_000;
+export async function clearOldQuestions(db: Db, days: number, now = Date.now(), limit = 2000): Promise<number> {
+  if (now - lastClear < CLEAR_EVERY_MS) return 0;
+  lastClear = now;
+  try {
+    const r = await db
+      .prepare(
+        `UPDATE mcp_calls SET question_redacted = NULL WHERE id IN (
+           SELECT id FROM mcp_calls WHERE question_redacted IS NOT NULL AND created_at < ? LIMIT ?) RETURNING id`,
+      )
+      .bind(new Date(now - days * 86_400_000).toISOString(), limit)
+      .all();
+    return r.results?.length ?? 0;
+  } catch (e) {
+    console.warn("[mcp] question clear failed:", e instanceof Error ? e.message : String(e));
+    return 0;
   }
 }

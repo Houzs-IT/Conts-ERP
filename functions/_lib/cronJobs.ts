@@ -20,6 +20,8 @@ import { passKeyUrgencyChanges, applyPassKeyUrgency } from './passKeyJobs';
 import { syncLate } from './ownerLocks';
 import { pushMeetingsDirectory, meetingsConnected } from './meetingsHub';
 import { sendMeetingMail } from './meetingMail';
+import { clearOldQuestions } from './mcpStore';
+import { QUESTION_RETENTION_DAYS } from './mcpWrongAnswer';
 
 /**
  * The scheduled jobs, shared by the cron worker (worker/scheduled.ts) and the local dry run
@@ -445,8 +447,16 @@ export const SCHEDULE: Record<string, ((env: Env, o?: RunOptions) => Promise<Job
   [CRON.fiveMinutes]: [hostplatformPull, autoGuestLeft, engineMailOutbox, meetingMail],
   [CRON.quarterHour]: [drainOutbox, repairBlockSweep, guestReviewSweep, lateIncomeSweep, aiBriefTick],
   [CRON.hourly]: [overdueSweep, forgottenClockOuts, hostplatformSweep, passKeyUrgencySweep, meetingsDirectory],
-  [CRON.daily]: [dailyDigest],
+  [CRON.daily]: [dailyDigest, mcpQuestionRetention],
 };
+
+/** Daily: the AI Connector's call log keeps the redacted question text QUESTION_RETENTION_DAYS (180) days (phase 2,
+ *  migration 0490). Only that text is cleared; every call row stays. Bounded, so a backlog clears over several days. */
+export async function mcpQuestionRetention(env: Env, o: RunOptions = {}): Promise<JobReport> {
+  if (o.dryRun) return { job: 'mcp-question-retention', summary: `Would clear AI Connector question text older than ${QUESTION_RETENTION_DAYS} days.` };
+  const n = await clearOldQuestions(env, QUESTION_RETENTION_DAYS);
+  return { job: 'mcp-question-retention', summary: `Cleared the question text of ${plural(n, 'AI Connector call')} older than ${QUESTION_RETENTION_DAYS} days.` };
+}
 
 /** Every hour: the Houzs IT Hub's meeting-room staff list gets every active desk person, so colleagues in Houzs ERP and
  *  Hookka ERP can invite them (functions/_lib/meetingsHub.ts). A failure is only reported; opening the Meetings page
