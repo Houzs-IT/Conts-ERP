@@ -2,6 +2,7 @@ import { mayRun } from '../../../_lib/access';
 import { type Env, one, run, json, fail, audit, nowIso } from '../../../_lib/db';
 import { requireSession, hashPassword } from '../../../_lib/auth';
 import { notify } from '../../../_lib/notify';
+import { buildInviteEmail, signInUrlFor } from '../../../_lib/inviteMail';
 
 /** POST /api/owners/:id/invite — creates the owner's portal login with a temporary password, emailed to them and never returned. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
@@ -25,8 +26,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
 
   await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'owner.invite', entityTable: 'owners', entityId: id, after: { userId } });
   const delivery = await notify(env, {
-    template: 'account.invited', recipient: owner.email, channel: 'email', subject: 'Your Conts owner portal',
-    body: `${session.fullName} created your owner portal account.\n\nEmail: ${owner.email}\nTemporary password: ${temp}\n\nYou will be asked to choose a new password when you first sign in.`,
+    template: 'account.invited', recipient: owner.email, channel: 'email', ...buildInviteEmail({ subject: 'Your Conts owner portal', opening: `${session.fullName} created your owner portal account.`,
+      email: owner.email, temporaryPassword: temp, signInUrl: signInUrlFor(request, 'owner'), audience: 'owner' }),
     entityTable: 'users', entityId: userId,
     urgent: true, // transactional, like the staff invite: it must not wait for quiet hours to end at 08:00
   });
