@@ -3,7 +3,7 @@ import * as W from "./wrong-answer";
 import { MCP_INSTRUCTIONS, MCP_TOOLS } from "./routes";
 
 /* report_wrong_answer and the call log's phase 2 fields (owner, 16 Dec 2026; ./wrong-answer.ts, store.ts, migration
-   0491): the hub call against a FAKE hub (fields, headers, idempotency key), 20 a person a day, "IT must set the hub
+   0494): the hub call against a FAKE hub (fields, headers, idempotency key), 20 a person a day, "IT must set the hub
    key", hub failures, redaction of the logged question, and that no key, email or reported number reaches the call
    log. No network. Synthetic data only. */
 

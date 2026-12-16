@@ -226,11 +226,11 @@ export async function revokeUserTokens(env: Env, userId: string): Promise<number
 
 export interface CallLog {
   tokenId: string; userId: string; clientId: string; tool: string; target: string; status: number; ok: boolean; note: string; ms: number;
-  /** Phase 2 (migration 0490): the tool's own question / search text, redacted (mcpWrongAnswer.ts redactQuestion); never a value. */
+  /** Phase 2 (migration 0493): the tool's own question / search text, redacted (mcpWrongAnswer.ts redactQuestion); never a value. */
   questionRedacted?: string | null; metricIds?: string[] | null; errorClass?: string | null; clientVersion?: string | null;
 }
 
-/** Whether migration 0490 added the call log's phase 2 fields (until it is applied the log is written as before). */
+/** Whether migration 0493 added the call log's phase 2 fields (until it is applied the log is written as before). */
 export const callFieldsReady = (env: Env) => hasColumn(env, 'mcp_calls', 'question_redacted');
 
 /** The phase 2 fields as SQL parameters: question (<= 300), metric ids joined for string_to_array, error class, client. */
@@ -287,9 +287,9 @@ export async function logCall(env: Env, c: CallLog & { logId?: string | null }):
   }
 }
 
-/* ---------- report_wrong_answer (phase 2, migration 0490; functions/_lib/mcpWrongAnswer.ts) ---------- */
+/* ---------- report_wrong_answer (phase 2, migration 0493; functions/_lib/mcpWrongAnswer.ts) ---------- */
 
-/** Whether migration 0490 (mcp_feedback) has been applied. */
+/** Whether migration 0493 (mcp_feedback) has been applied. */
 export const feedbackReady = (env: Env) => hasColumn(env, 'mcp_feedback', 'id');
 
 /** mcp_feedback for mcpWrongAnswer.ts: count, an earlier filed report, insert. */

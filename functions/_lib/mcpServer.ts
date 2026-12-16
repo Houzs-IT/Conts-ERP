@@ -542,7 +542,7 @@ async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unkno
  *  key IT Support already uses, mcp_feedback as the local record. */
 async function wrongAnswer(env: Env, id: McpIdentity, args: Record<string, unknown>) {
   if (!(await feedbackReady(env))) {
-    return { ok: false, status: 503, text: 'Wrong-answer reports are not set up on this ERP yet (database update 0490 is pending). Tell IT directly for now.', note: 'mcp_feedback missing', target: WRONG_ANSWER_TOOL.name, questionRedacted: questionOf(args), metricIds: null, structured: undefined };
+    return { ok: false, status: 503, text: 'Wrong-answer reports are not set up on this ERP yet (database update 0493 is pending). Tell IT directly for now.', note: 'mcp_feedback missing', target: WRONG_ANSWER_TOOL.name, questionRedacted: questionOf(args), metricIds: null, structured: undefined };
   }
   const me = await one<{ email: string | null; full_name: string | null; side: string | null; department: string | null }>(env,
     `SELECT u.email, u.full_name, CASE WHEN d.side IN ('conts','dream_crafter') THEN d.side ELSE u.side END AS side, d.name AS department

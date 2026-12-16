@@ -1,4 +1,4 @@
--- 0490_mcp_feedback_pos: the Property OS AI Connector's wrong-answer reports and four new call-log fields (phase 2,
+-- 0493_mcp_feedback_pos: the Property OS AI Connector's wrong-answer reports and four new call-log fields (phase 2,
 -- owner 16 Dec 2026; functions/_lib/mcpWrongAnswer.ts, mcpStore.ts).
 --
 --   mcp_calls.question_redacted  the tool's own question / search text with secrets AND values scrubbed, at most 300

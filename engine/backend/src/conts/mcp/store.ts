@@ -358,7 +358,7 @@ export async function resolveAccessToken(db: Db, token: string): Promise<McpToke
 
 export type CallLog = {
   tokenId: string; userId: number; clientId: string; tool: string; target: string; status: number; ok: boolean; note: string; ms: number;
-  /** Phase 2 (migration 0491): the tool's own question / search text, redacted (./wrong-answer.ts redactQuestion); never a value. */
+  /** Phase 2 (migration 0494): the tool's own question / search text, redacted (./wrong-answer.ts redactQuestion); never a value. */
   questionRedacted?: string | null; metricIds?: string[] | null; errorClass?: string | null; clientVersion?: string | null;
 };
 
@@ -384,7 +384,7 @@ export async function logCall(db: Db, c: CallLog): Promise<void> {
   }
 }
 
-// ── report_wrong_answer (phase 2, migration 0491; ./wrong-answer.ts) ──────────────────────────────────────────────
+// ── report_wrong_answer (phase 2, migration 0494; ./wrong-answer.ts) ──────────────────────────────────────────────
 
 /** mcp_feedback for ./wrong-answer.ts: count in the last 24 hours, an earlier filed report, insert. */
 export function feedbackStore(db: Db, now: () => number = Date.now): FeedbackStore {

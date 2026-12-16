@@ -5,8 +5,8 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { d1Compat } from "../src/db/d1-compat";
 import { clearOldQuestions, feedbackStore, logCall } from "../src/conts/mcp/store";
 
-/* Phase 2 (16 Dec 2026): migration 0491 (the call log's four new fields, mcp_feedback) and the store SQL that writes
-   them, on real Postgres through the engine's D1 adapter. 0474 and 0491 are applied as files (0491 twice: it must
+/* Phase 2 (16 Dec 2026): migration 0494 (the call log's four new fields, mcp_feedback) and the store SQL that writes
+   them, on real Postgres through the engine's D1 adapter. 0474 and 0494 are applied as files (0494 twice: it must
    re-run). SKIPPED without TEST_DATABASE_URL, which must be a throwaway database: this drops schema public. Synthetic
    data only. */
 
@@ -28,7 +28,7 @@ describePg("AI connector wrong-answer reports on real Postgres", () => {
       drop schema if exists public cascade; create schema public; grant usage, create on schema public to scm_engine;
       create schema if not exists extensions;
     `);
-    for (const f of ["0474_dream_crafter_ai_connector.sql", "0491_mcp_feedback_engine.sql", "0491_mcp_feedback_engine.sql"]) {
+    for (const f of ["0474_dream_crafter_ai_connector.sql", "0494_mcp_feedback_engine.sql", "0494_mcp_feedback_engine.sql"]) {
       await sql.begin((tx) => tx.unsafe(migration(f)));
     }
   });

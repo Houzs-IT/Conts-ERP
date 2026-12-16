@@ -1,4 +1,4 @@
--- 0491_mcp_feedback_engine: the Dream Crafter AI Connector's wrong-answer reports and four new call-log fields, in the
+-- 0494_mcp_feedback_engine: the Dream Crafter AI Connector's wrong-answer reports and four new call-log fields, in the
 -- supply chain engine (phase 2, owner 16 Dec 2026; engine/backend/src/conts/mcp/wrong-answer.ts, store.ts).
 --
 --   mcp_calls.question_redacted  the tool's own question / search text with secrets AND values scrubbed, at most 300

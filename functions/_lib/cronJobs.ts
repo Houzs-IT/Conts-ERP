@@ -451,7 +451,7 @@ export const SCHEDULE: Record<string, ((env: Env, o?: RunOptions) => Promise<Job
 };
 
 /** Daily: the AI Connector's call log keeps the redacted question text QUESTION_RETENTION_DAYS (180) days (phase 2,
- *  migration 0490). Only that text is cleared; every call row stays. Bounded, so a backlog clears over several days. */
+ *  migration 0493). Only that text is cleared; every call row stays. Bounded, so a backlog clears over several days. */
 export async function mcpQuestionRetention(env: Env, o: RunOptions = {}): Promise<JobReport> {
   if (o.dryRun) return { job: 'mcp-question-retention', summary: `Would clear AI Connector question text older than ${QUESTION_RETENTION_DAYS} days.` };
   const n = await clearOldQuestions(env, QUESTION_RETENTION_DAYS);

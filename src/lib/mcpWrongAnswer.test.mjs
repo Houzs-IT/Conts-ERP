@@ -1,5 +1,5 @@
 // node --test src/lib/mcpWrongAnswer.test.mjs. report_wrong_answer and the call log's phase 2 fields (owner, 16 Dec
-// 2026; functions/_lib/mcpWrongAnswer.ts, mcpStore.ts, migration 0490): the hub call against a FAKE hub (fields,
+// 2026; functions/_lib/mcpWrongAnswer.ts, mcpStore.ts, migration 0493): the hub call against a FAKE hub (fields,
 // headers, idempotency key), 20 a person a day, "IT must set the hub key", hub failures, redaction of the logged
 // question, and that no key, email or reported number reaches the call log. No network; the SQL runs on PGlite.
 import { test } from 'node:test';
@@ -155,7 +155,7 @@ test('the tool: read tier, says when to use it; explain_error offers it when not
   assert.match(JSON.stringify(miss.value), /report_wrong_answer/);
 });
 
-test('migration 0490 and the store SQL on real SQL: the new columns, mcp_feedback, the 180-day clear', async () => {
+test('migration 0493 and the store SQL on real SQL: the new columns, mcp_feedback, the 180-day clear', async () => {
   const { PGlite } = await import('@electric-sql/pglite');
   const db = new PGlite();
   const strip = (f) => fs.readFileSync(new URL(`../../migrations-pg/${f}`, import.meta.url), 'utf8')
@@ -163,8 +163,8 @@ test('migration 0490 and the store SQL on real SQL: the new columns, mcp_feedbac
   await db.exec('CREATE TABLE users (id TEXT PRIMARY KEY)');
   await db.exec("INSERT INTO users VALUES ('zztest-user-1')");
   await db.exec(strip('0378_mcp_connector.sql'));
-  await db.exec(strip('0490_mcp_feedback_pos.sql'));
-  await db.exec(strip('0490_mcp_feedback_pos.sql')); // re-run is safe
+  await db.exec(strip('0493_mcp_feedback_pos.sql'));
+  await db.exec(strip('0493_mcp_feedback_pos.sql')); // re-run is safe
   const q = async (sql, ...args) => { let i = 0; return (await db.query(sql.replace(/\?/g, () => `$${++i}`), args)).rows; };
   const old = new Date(NOW.getTime() - 200 * 86_400_000).toISOString();
   await q(`INSERT INTO mcp_calls (id, user_id, tool, ok, created_at, question_redacted, metric_ids, error_class, client_version)
