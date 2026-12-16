@@ -10,13 +10,14 @@ export interface TierBoxesProps {
   label: string;
   hasEdit: boolean;
   onlyTier?: TierLevel;
+  accentColor?: string;
   isDisabled: boolean;
   isChanged: boolean;
   onRaise: (tier: TierLevel) => void;
   onLower: (tier: TierLevel) => void;
 }
 
-export function TierBoxes({ states, label, hasEdit, onlyTier, isDisabled, isChanged, onRaise, onLower }: TierBoxesProps) {
+export function TierBoxes({ states, label, hasEdit, onlyTier, accentColor, isDisabled, isChanged, onRaise, onLower }: TierBoxesProps) {
   return (
     <>
       {TIER_LEVELS.map(tier => onlyTier && tier !== onlyTier ? (
@@ -39,7 +40,7 @@ export function TierBoxes({ states, label, hasEdit, onlyTier, isDisabled, isChan
             ref={input => { if (input) input.indeterminate = states[tier] === 'mixed'; }}
             onChange={event => (event.target.checked ? onRaise(tier) : onLower(tier))}
             className="h-[18px] w-[18px] m-0 cursor-pointer disabled:cursor-default max-md:h-[22px] max-md:w-[22px]"
-            style={{ accentColor: LEVEL_COLOR[tier], boxShadow: isChanged ? '0 0 0 2px var(--color-gold)' : undefined, borderRadius: 3 }}
+            style={{ accentColor: accentColor ?? LEVEL_COLOR[tier], boxShadow: isChanged ? '0 0 0 2px var(--color-gold)' : undefined, borderRadius: 3 }}
           />
         </label>
       ))}

@@ -26,6 +26,8 @@ export interface Area {
   // Its handlers ask session.manage for every write, so Edit would act as View: the chart offers no Edit box.
   noEdit?: boolean;
   tickAt?: 'view' | 'edit';
+  // Where the chart draws it, never what it opens: resolveFor reads its own rules only.
+  under?: string;
 }
 
 /** Which side of the business an account works on (migration 0143): The Conts is rental, Dream Crafter the supply
@@ -146,24 +148,38 @@ export const AREAS: Area[] = [
   // vocab-ok: a salesperson's commission on renovation sales, not the channel's service fee
   { key: 'myCommission', label: 'My commission', group: 'Supply chain', api: [] },
   { key: 'scSales', label: 'Sales orders', group: 'Supply chain', api: ['sales-orders', 'customers'] },
-  { key: 'scQuotations', label: 'Quotations', group: 'Supply chain', api: [] },
-  { key: 'scPackages', label: 'Packages', group: 'Supply chain', api: [] },
-  { key: 'scVariationOrders', label: 'VO', group: 'Supply chain', api: [] },
-  { key: 'scDeliveryOrders', label: 'Delivery orders', group: 'Supply chain', api: [] },
-  { key: 'scDeliveryReturns', label: 'Delivery returns', group: 'Supply chain', api: [] },
-  { key: 'soPickSalesperson', label: 'Pick another salesperson', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },
-  { key: 'soSeeAllOrders', label: "See every salesperson's orders", group: 'Supply chain', api: [], ownGrant: true, tickAt: 'view' },
-  { key: 'renoTerms', label: 'Payment terms and letterheads', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },
-  { key: 'renoBillOwn', label: 'Bill own renovation instalments', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },
-  { key: 'skuCreate', label: 'Create SKUs', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },
-  { key: 'skuEdit', label: 'Edit SKUs', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },
+  { key: 'scQuotations', under: 'scSales', label: 'Quotations', group: 'Supply chain', api: [] },
+  { key: 'scPackages', under: 'scSales', label: 'Packages', group: 'Supply chain', api: [] },
+  { key: 'scVariationOrders', under: 'scSales', label: 'VO', group: 'Supply chain', api: [] },
+  { key: 'scDeliveryOrders', under: 'scSales', label: 'Delivery orders', group: 'Supply chain', api: [] },
+  { key: 'scDeliveryReturns', under: 'scSales', label: 'Delivery returns', group: 'Supply chain', api: [] },
+  { key: 'soPickSalesperson', under: 'scSales', label: 'Pick another salesperson', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },
+  { key: 'soSeeAllOrders', under: 'scSales', label: "See every salesperson's orders", group: 'Supply chain', api: [], ownGrant: true, tickAt: 'view' },
+  { key: 'renoTerms', under: 'scSales', label: 'Payment terms and letterheads', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },
+  // Today only Full everywhere holds these engine keys; each starts unticked for everyone.
+  { key: 'soPriceOverride', under: 'scSales', label: 'Override line price', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },
+  { key: 'soRemoveProcessingDate', under: 'scSales', label: 'Remove processing date', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },
+  { key: 'renoBillOwn', under: 'scSales', label: 'Bill own renovation instalments', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },
   { key: 'scInvoices', label: 'Invoices and payments', group: 'Supply chain', api: ['payment-vouchers', 'purchase-invoices', 'sales-invoices', 'unbilled-deliveries', 'accounting'], managed: true, strictRead: true },
   { key: 'scConsignment', label: 'Consignment', group: 'Supply chain', api: [], hidden: true },
   { key: 'scProcurement', label: 'Procurement', group: 'Supply chain', api: ['product-models', 'categories', 'fabrics', 'suppliers', 'purchase-orders'] },
-  { key: 'scProduction', label: 'Production', group: 'Supply chain', api: [] },
+  // Split off Procurement and Warehouse: each is one engine page (engine/backend/src/conts/access.ts SUB_AREAS).
+  { key: 'scProducts', under: 'scProcurement', label: 'Products', group: 'Supply chain', api: [] },
+  { key: 'skuCreate', under: 'scProducts', label: 'Create SKUs', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },
+  { key: 'skuEdit', under: 'scProducts', label: 'Edit SKUs', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },
+  { key: 'productSetupEdit', under: 'scProducts', label: 'Change product setup', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },
+  { key: 'scSuppliers', under: 'scProcurement', label: 'Suppliers', group: 'Supply chain', api: [] },
+  { key: 'scGoodsReceipt', under: 'scProcurement', label: 'Goods receipt', group: 'Supply chain', api: [] },
+  { key: 'poAmendRaise', under: 'scProcurement', label: 'Raise PO amendment', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },
+  { key: 'poAmendApprove', under: 'scProcurement', label: 'Approve PO amendment', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },
+  { key: 'scProduction', under: 'scProcurement', label: 'Production', group: 'Supply chain', api: [] },
   { key: 'scHinlimStock', label: 'Hinlim stock status', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'view' },
   { key: 'scTransportPlan', label: 'Transportation', group: 'Supply chain', api: ['delivery-zones', 'driver-leave', 'drivers', 'fleet-health', 'coverage-fleet', 'vehicles', 'threepl-companies', 'rate-cards'] },
   { key: 'scWarehouse', label: 'Warehouse', group: 'Supply chain', api: [] },
+  { key: 'scStockAdjustments', under: 'scWarehouse', label: 'Stock adjustments', group: 'Supply chain', api: [] },
+  { key: 'scStockTransfers', under: 'scWarehouse', label: 'Transfers', group: 'Supply chain', api: [] },
+  { key: 'scStockTakes', under: 'scWarehouse', label: 'Stock take', group: 'Supply chain', api: [] },
+  { key: 'stockTakeSupervise', under: 'scStockTakes', label: 'Supervise stock takes', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },
   // 'owner': the owner portal's endpoints, which finance and management also open as an owner (?ownerId=).
   { key: 'finance', label: 'Finance', group: 'Finance', api: ['finance', 'expenses', 'statements', 'payouts', 'approvals', 'owner'], managed: true, strictRead: true },
   // The company ledger in the engine (finance phase 1): no Property OS routes, sent to the engine at sign-on.

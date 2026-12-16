@@ -308,3 +308,57 @@ describe("Conts Hinlim stock status area", () => {
     expect(isFullEverywhere(parseContsAccess(all("full"))!)).toBe(true);
   });
 });
+
+describe("Conts Procurement and Warehouse boxes, and the actions inside them", () => {
+  const keysFor = (extra: Record<string, string>) => contsPermissions(parseContsAccess(all("none", extra))!);
+  const ACTION_KEYS: Record<string, string> = {
+    soPriceOverride: "scm.so.price_override",
+    soRemoveProcessingDate: "scm.so.remove_processing_date",
+    productSetupEdit: "scm.config.write",
+    poAmendRaise: "scm.po_amendment.create",
+    poAmendApprove: "scm.po_amendment.approve",
+    stockTakeSupervise: "scm.stock_take.supervise",
+  };
+
+  it("each box takes its parent's level when a sign-on leaves it out", () => {
+    const access = parseContsAccess(all("none", { scProcurement: "edit", scWarehouse: "view" }))!;
+    expect([access.scProducts, access.scSuppliers, access.scGoodsReceipt]).toEqual(["edit", "edit", "edit"]);
+    expect([access.scStockAdjustments, access.scStockTransfers, access.scStockTakes]).toEqual(["view", "view", "view"]);
+  });
+
+  it("gives each box its own engine page", () => {
+    const pages = contsPageAccess(parseContsAccess(all("none", {
+      scProcurement: "view", scProducts: "none", scSuppliers: "edit", scGoodsReceipt: "full",
+      scWarehouse: "edit", scStockAdjustments: "none", scStockTransfers: "view", scStockTakes: "full",
+    }))!);
+    expect(pages["scm.procurement.products"]).toBe("none");
+    expect(pages["scm.procurement.suppliers"]).toBe("edit");
+    expect(pages["scm.procurement.grn"]).toBe("full");
+    expect(pages["scm.procurement.po"]).toBe("view");
+    expect(pages["scm.warehouse.adjustments"]).toBe("none");
+    expect(pages["scm.warehouse.transfers"]).toBe("view");
+    expect(pages["scm.warehouse.stock_take"]).toBe("full");
+    expect(pages["scm.warehouse.inventory"]).toBe("edit");
+  });
+
+  it("opens the supply chain with only one new box", () => {
+    expect(keysFor({ scStockTakes: "view" })).toContain("scm.access");
+  });
+
+  it("gives no action key from a level alone, even Full on every box", () => {
+    const keys = keysFor({ scSales: "full", scProcurement: "full", scWarehouse: "full" });
+    for (const key of Object.values(ACTION_KEYS)) expect(keys).not.toContain(key);
+  });
+
+  it("gives each action's key only when it is ticked at edit or full", () => {
+    for (const [action, key] of Object.entries(ACTION_KEYS)) {
+      expect(keysFor({ [action]: "view" })).not.toContain(key);
+      expect(keysFor({ [action]: "edit" })).toContain(key);
+    }
+  });
+
+  it("needs every new box Full for Full everywhere, but not the actions", () => {
+    expect(isFullEverywhere(parseContsAccess(all("full", { scStockTakes: "edit" }))!)).toBe(false);
+    expect(isFullEverywhere(parseContsAccess(all("full", { soPriceOverride: "none", stockTakeSupervise: "none" }))!)).toBe(true);
+  });
+});

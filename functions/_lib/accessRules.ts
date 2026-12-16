@@ -206,9 +206,9 @@ export async function loadRuleBook(env: Env): Promise<RuleBook> {
   return book;
 }
 
-export interface CategoryList { group: string; areas: { key: string; label: string; managed: boolean; ownGrant: boolean; noEdit: boolean; tickAt?: 'view' | 'edit' }[] }
+export interface CategoryList { group: string; areas: { key: string; label: string; managed: boolean; ownGrant: boolean; noEdit: boolean; tickAt?: 'view' | 'edit'; under?: string }[] }
 export const categoryList = (): CategoryList[] =>
-  GROUPS.map(group => ({ group, areas: AREAS.filter(a => a.group === group && !a.hidden).map(({ key, label, managed, ownGrant, noEdit, tickAt }) => ({ key, label, managed: !!managed, ownGrant: !!ownGrant, noEdit: !!noEdit, tickAt })) }));
+  GROUPS.map(group => ({ group, areas: AREAS.filter(a => a.group === group && !a.hidden).map(({ key, label, managed, ownGrant, noEdit, tickAt, under }) => ({ key, label, managed: !!managed, ownGrant: !!ownGrant, noEdit: !!noEdit, tickAt, under })) }));
 
 /** The body of GET and PUT /api/users/access. */
 export interface PermissionPerson {
@@ -248,6 +248,7 @@ export interface PersonArea {
   ownGrant: boolean;
   noEdit: boolean;
   tickAt?: 'view' | 'edit';
+  under?: string;
 }
 export interface PersonAccess {
   user: { id: string; fullName: string; departmentId: string; departmentName: string; positionId: string | null; positionName: string | null; kind: DepartmentKind; side: Side; departmentSide: Side; ownSide: Side };
@@ -280,7 +281,7 @@ export async function personAccess(env: Env, userId: string, canEdit: boolean): 
     // Management is fixed Full from its department, so "what you would get" names the department.
     const origin: InheritedOrigin = base.origin === 'position' ? 'position' : base.origin === 'none' ? 'none' : 'department';
     return {
-      key: a.key, label: a.label, group: a.group, ownGrant: !!a.ownGrant, noEdit: !!a.noEdit, tickAt: a.tickAt,
+      key: a.key, label: a.label, group: a.group, ownGrant: !!a.ownGrant, noEdit: !!a.noEdit, tickAt: a.tickAt, under: a.under,
       level: now.level, origin: now.origin,
       override: isLevel(own) ? own : null,
       inherited: { level: base.level, origin },
