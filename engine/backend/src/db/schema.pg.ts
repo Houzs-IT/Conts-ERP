@@ -85,6 +85,9 @@ export const users = pgTable("users", {
   // Conts only (root migrations-pg 0488): 'conts' when Property OS owns the account (conts/sso-account.ts). Such an
   // account never signs in with a password here, and Property OS ends its access.
   sso_source: text("sso_source"),
+  // Root migrations-pg 0490: the per-account password sign-in lock (routes/auth.ts, DC-03).
+  failed_login_count: integer("failed_login_count").notNull().default(0),
+  login_locked_until: text("login_locked_until"),
 });
 
 // ── roles ──────────────────────────────────────────────────

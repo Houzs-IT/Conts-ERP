@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { Env } from "../types";
 import { requirePermission, requirePageAccess } from "../middleware/auth";
+import { restKeyClaims, restUrlRef } from "../db/rest-key-claims";
 import { isSupabaseConfigured, getSupabaseService } from "../db/supabase";
 import { reconcileLedger } from "../scm/lib/reconcile-ledger";
 import { PAGE as PAGINATE_ALL_PAGE } from "../scm/lib/paginate-all";
@@ -328,6 +329,19 @@ type CeilingProbe = {
   inconclusive: boolean | null;
   error?: string;
 };
+
+// `rest_role` / `rest_ref` say what the configured PostgREST key IS — the role claim and project ref read off the key
+// itself (db/rest-key-claims.ts). On staging the service-role secret held an anon-role key for three weeks and every
+// table read worked while every VIEW read said "permission denied"; nothing on any surface named the role
+// (docs/bugs/0824). Neither field is the key. They were on the public GET /health until DC-07 (15 Dec 2026).
+app.get("/rest-key", requirePermission("*"), (c) => {
+  const claims = restKeyClaims(c.env.SUPABASE_SERVICE_ROLE_KEY);
+  return c.json({
+    rest_role: claims.role,
+    rest_ref: restUrlRef(c.env.SUPABASE_URL),
+    rest_key_ref: claims.ref,
+  });
+});
 
 app.get("/rest-page-ceiling", requirePermission("*"), async (c) => {
   if (!isSupabaseConfigured(c.env)) {

@@ -1,4 +1,5 @@
 import { env } from "cloudflare:test";
+import { storedTokenKey } from "../src/services/token-hash";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import authRoutes from "../src/routes/auth";
 import {
@@ -15,11 +16,13 @@ let managerUserId = 0;
 let positionId = 0;
 let departmentId = 0;
 let token = "";
+let stored = "";
 
-const sessionKey = () => `sess:${token}`;
+const sessionKey = () => `sess:${stored}`;
 
 async function seedSession(): Promise<void> {
   token = `session-revocation-${crypto.randomUUID()}`;
+  stored = await storedTokenKey(token);
   const role = await env.DB.prepare(
     `INSERT INTO roles (name, description, permissions, scope_to_pic)
      VALUES (?, 'session revocation test', ?, 0)`,
@@ -39,7 +42,7 @@ async function seedSession(): Promise<void> {
   await env.DB.prepare(
     `INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)`,
   )
-    .bind(token, userId, new Date(Date.now() + 3_600_000).toISOString())
+    .bind(stored, userId, new Date(Date.now() + 3_600_000).toISOString())
     .run();
 }
 
@@ -62,7 +65,7 @@ afterEach(async () => {
       .run();
   }
   if (token) {
-    await env.DB.prepare(`DELETE FROM sessions WHERE token = ?`).bind(token).run();
+    await env.DB.prepare(`DELETE FROM sessions WHERE token = ?`).bind(stored).run();
   }
   if (userId) {
     await env.DB.prepare(`DELETE FROM users WHERE id = ?`).bind(userId).run();
@@ -99,7 +102,7 @@ describe("authoritative session revocation with a warm hydration cache", () => {
 
   test("a completed user deletion cannot be bypassed by the stale cache entry", async () => {
     await warmHydratedCache();
-    await env.DB.prepare(`DELETE FROM sessions WHERE token = ?`).bind(token).run();
+    await env.DB.prepare(`DELETE FROM sessions WHERE token = ?`).bind(stored).run();
     await env.DB.prepare(`DELETE FROM users WHERE id = ?`).bind(userId).run();
 
     expect(await getUserBySession(env as unknown as Env, token)).toBeNull();
@@ -121,12 +124,12 @@ describe("authoritative session revocation with a warm hydration cache", () => {
   test("expiry is authoritative and removes the expired session", async () => {
     await warmHydratedCache();
     await env.DB.prepare(`UPDATE sessions SET expires_at = ? WHERE token = ?`)
-      .bind(new Date(Date.now() - 60_000).toISOString(), token)
+      .bind(new Date(Date.now() - 60_000).toISOString(), stored)
       .run();
 
     expect(await getUserBySession(env as unknown as Env, token)).toBeNull();
     const row = await env.DB.prepare(`SELECT token FROM sessions WHERE token = ?`)
-      .bind(token)
+      .bind(stored)
       .first();
     expect(row).toBeNull();
   });

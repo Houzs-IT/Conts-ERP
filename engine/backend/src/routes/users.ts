@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { storedTokenKey } from "../services/token-hash";
 import type { Env } from "../types";
 import { createSession, generateToken, hashPassword, isoIn } from "../services/auth";
 import { bustUserSessions } from "../services/sessionCache";
@@ -1824,7 +1825,7 @@ app.post("/:id/impersonate", requirePermission("users.manage"), async (c) => {
   await c.env.DB.prepare(
     `INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)`
   )
-    .bind(token, id, expires)
+    .bind(await storedTokenKey(token), id, expires)
     .run();
 
   await audit(c, {
@@ -1905,7 +1906,7 @@ app.post("/:id/reset-password", requirePermission("users.manage"), async (c) => 
   const expiresAt = isoIn(RESET_TTL_SECONDS);
   await db.insert(password_resets).values({
     user_id: id,
-    token,
+    token: await storedTokenKey(token),
     requested_by: me?.id || null,
     expires_at: expiresAt,
   });

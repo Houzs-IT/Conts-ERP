@@ -7,6 +7,8 @@
 import { Hono } from "hono";
 import type { Env } from "../types";
 import { createSession, mintSessionPass } from "../services/auth";
+import { writeAudit } from "../services/audit";
+import { revokeUser } from "../services/session-revocation";
 import { type ContsAccess, LEDGER_AREA, MAIL_AREA, parseContsAccess, isFullEverywhere, hasAnyAccess, contsPermissions, contsRoleName, saveContsRoleAccess } from "./access";
 import { ledgerPermissions } from "./ledger-access";
 import { provisionPersonalMailbox } from "../lib/mail-provision";
@@ -19,7 +21,7 @@ export const mayUseMailCenter = (access: ContsAccess) => (access[MAIL_AREA] ?? "
 type ContsEnv = Env & { CONTS_SSO_SECRET?: string };
 /** A statement signed by Property OS. `purpose` marks one made for something other than sign-on (the Dream Crafter AI
  *  Connector's Allow screen and its hourly re-check, conts/mcp/): such a statement never signs anyone in. */
-export interface Assertion { email: string; name: string; role: string; exp: number; access?: unknown; purpose?: unknown; aud?: unknown; request?: unknown; allowed?: unknown; refusal?: unknown }
+export interface Assertion { email: string; name: string; role: string; exp: number; access?: unknown; purpose?: unknown; aud?: unknown; request?: unknown; allowed?: unknown; refusal?: unknown; jti?: unknown }
 
 const MAX_AGE_MS = 60_000;
 const b64url = (bytes: ArrayBuffer | Uint8Array) =>
@@ -38,6 +40,26 @@ export async function verifyAssertion(secret: string, token: string): Promise<As
     if (!a.email || typeof a.exp !== "number" || a.exp < Date.now() || a.exp > Date.now() + MAX_AGE_MS) return null;
     return a;
   } catch { return null; }
+}
+
+/** Single use for a statement that carries a `jti` (security finding DC-10, 15 Dec 2026): the sign-on and end-access
+ *  routes refuse a `jti` they have already taken within the statement's minute. A statement with no `jti` is taken as
+ *  before, so this engine works with a Property OS that does not send one yet; once Property OS sends one on every
+ *  sign-on, a statement copied in flight can no longer be replayed. Kept in SESSION_CACHE (KV) for twice the
+ *  statement's life; with no KV, or on a KV error, the statement is taken (the minute's expiry still holds). */
+export async function takeStatementOnce(env: Env, a: Assertion): Promise<boolean> {
+  if (a.jti === undefined) return true;
+  if (typeof a.jti !== "string" || a.jti.length < 16 || a.jti.length > 128) return false;
+  const kv = env.SESSION_CACHE;
+  if (!kv) return true;
+  const key = `sso-jti:${a.jti}`;
+  try {
+    if (await kv.get(key)) return false;
+    await kv.put(key, "1", { expirationTtl: Math.ceil((2 * MAX_AGE_MS) / 1000) });
+  } catch (e) {
+    console.warn("[conts-sso] statement replay check unavailable", e);
+  }
+  return true;
 }
 
 /** The engine role for a Property OS account. Full in every area gets the full-access role, as before the
@@ -64,11 +86,27 @@ async function upsertRole(env: Env, name: string, description: string, permissio
       .bind(name, description, permissions).run();
   } else if (found.permissions !== permissions) {
     await env.DB.prepare(`UPDATE roles SET permissions = ? WHERE id = ?`).bind(permissions, found.id).run();
+    await ssoAudit(env, "role.permissions_update", "role", found.id, `Property OS sign-on rewrote the keys of role ${name}`, {
+      before: found.permissions,
+      after: permissions,
+    });
+    // Everyone holding the role keeps a signed pass with the old keys for up to 8 hours: void them (DC-09).
+    const holders = await env.DB.prepare(`SELECT id FROM users WHERE role_id = ?`).bind(found.id).all<{ id: number }>();
+    const now = Date.now();
+    for (const h of holders.results ?? []) await revokeUser(env, Number(h.id), now);
   }
   if (found) return { id: found.id, isNew: false };
   const created = await env.DB.prepare(`SELECT id FROM roles WHERE name = ?`).bind(name).first<{ id: number }>();
+  await ssoAudit(env, "role.create", "role", created?.id ?? null, `Property OS sign-on made role ${name}`, { after: permissions });
   return { id: created?.id ?? null, isNew: true };
 }
+
+/** An audit row for a change the Property OS sign-on makes (DC-04). There is no engine user acting: the actor is the
+ *  sign-on itself, named in actor_email. Never throws (writeAudit). */
+async function ssoAudit(env: Env, action: string, entityType: string, entityId: number | null, summary: string, meta: unknown): Promise<void> {
+  await writeAudit(env, { action, entityType, entityId, summary, meta, actorId: null, actorEmail: SSO_ACTOR });
+}
+const SSO_ACTOR = "Property OS sign-on";
 
 export async function roleIdFor(
   env: Env,
@@ -87,6 +125,7 @@ export async function roleIdFor(
       await env.DB.prepare(`INSERT INTO roles (name, description, permissions, is_system, scope_to_pic) VALUES (?, ?, ?, 1, 0)`)
         .bind("Owner", "Full access, for accounts with Full in every area of Property OS", JSON.stringify(["*"])).run();
       r = await full();
+      await ssoAudit(env, "role.create", "role", r?.id ?? null, "Property OS sign-on made the full-access role Owner", { after: ["*"] });
     }
     const ledger = access[LEDGER_AREA] ?? "none";
     if (!r || ledger === "none") return r?.id ?? null;
@@ -126,15 +165,24 @@ export async function prepareAccount(env: Env, a: Assertion, access: ContsAccess
     // Made here, so Property OS owns it: no password, no reset link, no invitation ever opens it (DC-02).
     await env.DB.prepare(`INSERT INTO users (email, name, role_id, status, sso_source) VALUES (?, ?, ?, 'active', ?)`).bind(email, a.name || email, roleId, CONTS_SSO_SOURCE).run();
     user = await read();
+    await ssoAudit(env, "user.create", "user", user?.id ?? null, `Property OS sign-on made the account ${email}`, {
+      email, role_id: roleId, conts_role: a.role,
+    });
   } else {
     if (user.role_id !== roleId) {
       // The role follows Property OS: a promotion or demotion there applies here at the next sign-in.
       await env.DB.prepare(`UPDATE users SET role_id = ? WHERE id = ?`).bind(roleId, user.id).run();
+      await ssoAudit(env, "user.role_change", "user", user.id, `Property OS sign-on moved ${email} to another role`, {
+        before: { role_id: user.role_id }, after: { role_id: roleId }, conts_role: a.role,
+      });
+      // Signed passes carry the old role's keys for up to 8 hours: void every one this person holds (DC-09).
+      await revokeUser(env, user.id, Date.now());
     }
     if (user.status !== "active" && user.status_reason === CONTS_ACCESS_ENDED) {
       // Property OS ended the access earlier (POST /end) and now vouches for the person again: switch it back on.
       // An account switched off in the engine itself has another reason and stays off.
       await env.DB.prepare(`UPDATE users SET status = 'active', status_reason = NULL WHERE id = ? AND status_reason = ?`).bind(user.id, CONTS_ACCESS_ENDED).run();
+      await ssoAudit(env, "user.reactivate", "user", user.id, `Property OS sign-on switched ${email} back on`, { before: { status: user.status } });
       user = { ...user, status: "active" };
     }
   }
@@ -160,6 +208,7 @@ app.post("/", async (c) => {
   // A statement made for something else (an AI Connector purpose, or an `aud` such as the end-of-access message
   // below) never signs anyone in.
   if (!a || a.purpose !== undefined || a.aud !== undefined) return c.json({ error: "Sign-in could not be verified." }, 401);
+  if (!(await takeStatementOnce(c.env, a))) return c.json({ error: "Sign-in could not be verified." }, 401);
   const once = body?.once === true;
 
   const access = parseContsAccess(a.access);
@@ -204,6 +253,7 @@ app.post("/end", async (c) => {
   const body = await c.req.json<{ statement?: string }>().catch(() => null);
   const a = body?.statement ? await verifyAssertion(secret, body.statement) : null;
   if (!a || a.aud !== "end-access") return c.json({ error: "The request could not be verified." }, 401);
+  if (!(await takeStatementOnce(c.env, a))) return c.json({ error: "The request could not be verified." }, 401);
   const found = await endContsAccess(c.env, a.email);
   return c.json({ ok: true, found });
 });

@@ -8,7 +8,7 @@
 // `user_companies` grant rows, `allowedCompanyIds` is now `[]`
 // (restricted-to-nothing) instead of the old fail-OPEN "every company". Every
 // other branch is preserved: a granted user still narrows to their grants, a
-// single-company install never narrows, a grant-read blip still fails OPEN, and
+// single-company install never narrows, a grant-read error now refuses the request (DC-14), and
 // the cold-start branch is untouched.
 import { Hono } from 'hono';
 import { beforeEach, describe, expect, test } from 'vitest';
@@ -153,15 +153,15 @@ describe('multi-company active + one grant is unchanged', () => {
   });
 });
 
-// ── (b′) grant-read BLIP still fails OPEN (a transient error is not a lockout) ─
-describe('multi-company active + grant read error stays fail-OPEN', () => {
-  test('user_companies unreadable -> ALL companies, not [] (never lock out on a blip)', async () => {
+// ── (b′) grant-read error FAILS CLOSED (security finding DC-14, 15 Dec 2026) ──
+// It used to fail OPEN: one failed user_companies read gave the caller every company.
+describe('multi-company active + grant read error fails CLOSED', () => {
+  test('user_companies unreadable -> the request is refused (503), never every company', async () => {
     const env = fakeEnv({ companies: COMPANIES, grants: 'throw' });
-    const body = await (
-      await buildApp(U_ZERO, DOS).request('/echo', { headers: { host: 'erp.houzscentury.com' } }, env as never)
-    ).json() as Row;
-    expect(body.allowedCompanyIds).toEqual([CO_A, CO_B]); // fail OPEN on a read error
-    expect(body.companyId).toBe(CO_A);
+    const echo = await buildApp(U_HOUZS, DOS).request('/echo', { headers: { host: 'erp.houzscentury.com' } }, env as never);
+    expect(echo.status).toBe(503);
+    const dos = await buildApp(U_HOUZS, DOS).request('/dos', { headers: { 'X-Company-Id': String(CO_B) } }, env as never);
+    expect(dos.status).toBe(503); // never ['do-a','do-b']
   });
 });
 

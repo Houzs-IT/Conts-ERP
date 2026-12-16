@@ -42,6 +42,7 @@ import { RENO_KIND_OF, loadSubDepartments, projectRenoKind, projectSide, subForS
 import { myRequestRoutes } from './payment-request-routes';
 import { renoReviewRoutes } from './reno-review-routes';
 import { utilityBillRoutes } from './utility-bill-routes';
+import { auditWrites } from '../middleware/auditWrites';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- Hono context and PostgREST client, untyped as in the routes they sit beside */
 type Ctx = any;
@@ -451,6 +452,8 @@ export const financeWaitingHandler = async (c: Ctx): Promise<Response> => {
 export function myClaimsRouter(source: 'session' | 'forward') {
   const r = new Hono<{ Variables: Record<string, unknown> }>();
   r.use('*', async (c, next) => { c.set('claimsSource', source); await next(); });
+  // Every successful hand-in, withdrawal and request leaves an audit row (DC-04).
+  r.use('*', auditWrites('claims') as never);
   r.get('/me', meHandler);
   r.get('/my-bank', myBankHandler);
   r.post('/extract', extractHandler);
