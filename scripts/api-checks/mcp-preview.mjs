@@ -47,7 +47,7 @@ const check = (name, ok, more = '') => { if (!ok) fails++; console.log(`${ok ? '
 const person = async (role) => {
   const [u] = await sql`select id, email, full_name from users where role = ${role} and is_active = 1 order by id limit 1`;
   if (!u) throw new Error(`no ${role} in the demo data`);
-  return `session=${await M.signSession(SECRET, { userId: u.id, email: u.email, role, fullName: u.full_name }, 1, 1)}`;
+  return `tc_session=${await M.signSession(SECRET, { userId: u.id, email: u.email, role, fullName: u.full_name }, 1, 1)}`;
 };
 const boss = await person('management');
 const origin = 'http://localhost';
