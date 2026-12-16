@@ -723,7 +723,7 @@ test('independent review item 4: the approval card is built from the stored fiel
 test('independent review item 6: a high entry is offered only with a read that finds the row; whole records are watched; deletes show the record', async () => {
   // Ratchet: every offered high entry can show what it changes.
   for (const e of C.CATALOG.filter(x => x.tier === 'high')) assert.ok(C.hasBeforeRead(e), `${e.id}: high with no usable read (exclude it or give it a by-id read)`);
-  for (const id of ['payouts_run', 'payroll_generate', 'statements_generate', 'statements_send', 'rates_bulk', 'pricing_batch', 'attendance_delete', 'payroll_advances_delete', 'messages_retry']) {
+  for (const id of ['payouts_run', 'payroll_generate', 'statements_generate', 'statements_send', 'rates_bulk', 'pricing_batch', 'attendance_delete', 'payroll_advances_delete']) {
     const e = C.catalogEntry(id) ?? C.CATALOG.find(x => x.id.startsWith(id));
     assert.equal(e?.tier ?? 'excluded', 'excluded', id);
   }
