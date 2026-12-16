@@ -56,5 +56,5 @@ test('what it says under each PO', () => {
 test('where the cost of one PO goes: its project, its projects, or no project at all', () => {
   assert.equal(poGoesTo({ ...PANELS, projects: PANELS.projects.slice(0, 1) }), 'TC-PO-2612-094 is for SHOWROOM: the cost goes to that project.');
   assert.equal(poGoesTo({ ...PANELS, projects: [...PANELS.projects, ...TRIP.projects] }), 'TC-PO-2612-094 is for several projects, and the cost is split between them: SHOWROOM; HARMONI; no project.');
-  assert.match(poGoesTo(TRIP), /^TC-PO-2612-093 has no project, so this counts as a department's cost\./);
+  assert.match(poGoesTo(TRIP), /^TC-PO-2612-093 has no project, so this counts as a department's own cost\./);
 });

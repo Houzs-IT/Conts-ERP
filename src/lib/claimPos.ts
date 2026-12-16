@@ -47,10 +47,10 @@ export function linesOnPos(pos: readonly ClaimPo[], typed: TypedAmounts): { ok: 
   return { ok: true, lines };
 }
 
-/** Where the cost goes when one PO is picked and no project is chosen on the line: to the PO's projects, as the engine
- *  puts it (conts/claims-lines.ts linesOnPo), or to none, which is how a claim came to show as Company. */
+/** Where the cost goes when one PO is picked and the line names no project, unit or job: to the PO's projects, as the
+ *  engine puts it (conts/claims-lines.ts linesOnPo), or to none, which is how two claims came to show as Company. */
 export function poGoesTo(po: ClaimPo): string {
-  if (po.projects.every(p => p.projectId == null)) return `${po.poNumber} has no project, so this counts as a department's cost. If it was for a project, choose the project on the purchase order first.`;
+  if (po.projects.every(p => p.projectId == null)) return `${po.poNumber} has no project, so this counts as a department's own cost. If it was for a project, choose the project on the purchase order first.`;
   const names = po.projects.map(p => p.label ?? 'no project');
   return names.length === 1 ? `${po.poNumber} is for ${names[0]}: the cost goes to that project.` : `${po.poNumber} is for several projects, and the cost is split between them: ${names.join('; ')}.`;
 }

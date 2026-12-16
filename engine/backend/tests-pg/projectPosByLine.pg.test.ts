@@ -7,6 +7,7 @@ import { builtinPosOf, poDrawings } from '../src/services/renovation/betaBuiltin
 import { loadProjectPoLines } from '../src/services/renovation/betaVoPo';
 import { deleteBlockers } from '../src/services/renovation/deleteProject';
 import { readProjectDocuments } from '../src/services/renovation/documents';
+import { readStatusLines } from '../src/services/renovation/procurementStatus';
 import { assertDisposableTestDatabase } from './lib/doc-no-fixture';
 
 /* One purchase order for two projects (chew, 16 Dec 2026): each project's page shows its own lines of it and what they
@@ -82,6 +83,12 @@ describePg('a purchase order for two projects', () => {
     const nos = async (project: number) => (await loadProjectPoLines(db(), project, CO)).lines.map((l) => [l.sku, l.qty]);
     expect(await nos(a)).toEqual([['WP-1', 2]]);
     expect(await nos(b)).toEqual([[builtin, 4], ['WP-1', 1]]);
+  });
+
+  test('what is ordered for a project counts its own lines only', async () => {
+    const ordered = async (project: number) => (await readStatusLines(db(), project, CO)).map((l) => [l.qty, l.orderedQty]).sort();
+    expect(await ordered(a)).toEqual([[2, 2]]);
+    expect(await ordered(b)).toEqual([[1, 1], [4, 4]]);
   });
 
   test('a built-in line answers with the drawings of the project it is for', async () => {

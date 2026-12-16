@@ -426,7 +426,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
         )}
         {!several && (
           <ClaimSection title="What it was for" hint={lines.length > 1 ? 'The lines must add up to the amount' : 'Finance chooses the account while checking'}>
-            {onePo && lines.some(l => l.where !== 'project') && <RowHelp>{poGoesTo(onePo)}</RowHelp>}
+            {onePo && lines.some(l => l.where === 'none') && <RowHelp>{poGoesTo(onePo)}</RowHelp>}
             <LinesEditor lines={lines} setLines={setLines} totalSen={amountSen} department={me.lineDepartment} recoverOn={kind === 'direct' ? 'paid' : 'checked'} />
           </ClaimSection>
         )}
