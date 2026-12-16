@@ -9,20 +9,13 @@ import { chunkIn } from './paginate-all';
 import { filterPoList, type PoListFilters } from './po-list-read';
 import { escapeForOr } from './postgrest-search';
 import { filterProductionTab, isProductionTab } from './renovation-production';
-import { SO_REF_MATCH_CAP } from './so-ref-search';
+import { projectIdsByText, SO_REF_MATCH_CAP } from './so-ref-search';
 
 type Sb = Variables['supabase'];
 
 export function filterProductionList<Q>(q: Q, f: PoListFilters, c: CompanyScopeCtx, validStatuses: ReadonlySet<string>): Q {
   if (!isProductionTab(f.status)) return filterPoList(q, f, c, validStatuses);
   return filterProductionTab(filterPoList(q, { ...f, status: null }, c, validStatuses), f.status, todayMyt());
-}
-
-async function projectIdsByText(sb: Sb, s: string): Promise<string[]> {
-  const { data, error } = await sb.schema('public').from('projects').select('id')
-    .or(`name.ilike.%${s}%,code.ilike.%${s}%`).limit(SO_REF_MATCH_CAP);
-  if (error) throw new Error(`Project lookup failed: ${error.message}`);
-  return (data as Array<{ id: number }>).map((project) => String(project.id));
 }
 
 // A production order holds no customer of its own: its lines point at SO lines, and the SO holds the customer and ref.
@@ -47,6 +40,6 @@ async function orderIdsByCustomerOrRef(sb: Sb, c: CompanyScopeCtx, s: string): P
 export async function withProductionSearch(sb: Sb, c: CompanyScopeCtx, f: PoListFilters): Promise<PoListFilters> {
   const s = escapeForOr(f.q ?? '');
   if (s.length < 2) return f;
-  const [projectIds, orderIds] = await Promise.all([projectIdsByText(sb, s), orderIdsByCustomerOrRef(sb, c, s)]);
+  const [projectIds, orderIds] = await Promise.all([projectIdsByText(sb, f.q), orderIdsByCustomerOrRef(sb, c, s)]);
   return { ...f, projectIds, soRefPoIds: [...new Set([...f.soRefPoIds, ...orderIds])] };
 }

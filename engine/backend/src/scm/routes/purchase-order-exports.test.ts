@@ -76,11 +76,13 @@ const line = (poRow: Row, over: Row = {}): Row => {
   };
 };
 
-function harness(tables: { pos: Row[]; lines: Row[]; so?: Row[]; grns?: Row[] }, companyId = 1, maxRows: number | null = null) {
+function harness(tables: { pos: Row[]; lines: Row[]; so?: Row[]; grns?: Row[]; orders?: Row[]; projects?: Row[] }, companyId = 1, maxRows: number | null = null) {
   const sb = fakeSb({
     purchase_orders: tables.pos,
     purchase_order_items: tables.lines,
     mfg_sales_order_items: tables.so ?? [],
+    mfg_sales_orders: tables.orders ?? [],
+    projects: tables.projects ?? [],
     warehouses: [
       { id: 'wh-kl', code: 'KL WAREHOUSE', name: 'BALAKONG WAREHOUSE' },
       { id: 'wh-pg', code: 'PG WAREHOUSE', name: 'PENANG WAREHOUSE' },
@@ -269,6 +271,20 @@ describe('the line values', () => {
       so_doc_no: 'HC-SO-013389',
       project_name: null,
     } satisfies PoListLine]);
+  });
+
+  it('names its sales order’s project, else the one its PO names (a PO raised by hand, chew 16 Dec 2026)', async () => {
+    const named = po({ project_id: 8 });
+    const unnamed = po();
+    const lines = [line(named, { so_item_id: 'soi-1' }), line(named, { line_no: 2 }), line(unnamed)];
+    const { body } = await get(harness({
+      pos: [named, unnamed], lines, so: [{ id: 'soi-1', company_id: 1, doc_no: 'TC-SO-1' }],
+      orders: [{ doc_no: 'TC-SO-1', company_id: 1, project_id: 7 }],
+      projects: [{ id: 7, company_id: 1, name: 'BLOSSOM A-12-3' }, { id: 8, company_id: 1, name: 'CEDAR B-8-2' }],
+    }));
+    const byPo = new Map(body.purchaseOrders.map((r) => [r.po_number, r.lines.map((l) => l.project_name)]));
+    expect(byPo.get(named.po_number)).toEqual(['BLOSSOM A-12-3', 'CEDAR B-8-2']);
+    expect(byPo.get(unnamed.po_number)).toEqual([null]);
   });
 
   it('prints the PO header warehouse when the line has none, as the short code', async () => {

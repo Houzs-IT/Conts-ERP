@@ -76,7 +76,7 @@ const PO_FIELDS: Record<string, string> = {
   ...LINE_FIELDS,
   status: 'Status', poDate: 'PO date', expectedAt: 'Expected date',
   currency: 'Currency', notes: 'Remark', supplierId: 'Supplier',
-  purchaseLocationId: 'Purchase location',
+  purchaseLocationId: 'Purchase location', project: 'Project',
   supplierDeliveryDate2: 'Supplier delivery date 2',
   supplierDeliveryDate3: 'Supplier delivery date 3',
   supplierDeliveryDate4: 'Supplier delivery date 4',

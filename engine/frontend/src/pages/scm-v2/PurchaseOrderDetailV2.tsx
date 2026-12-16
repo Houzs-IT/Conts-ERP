@@ -106,7 +106,8 @@ import { DocumentHistoryDrawer } from "./DocumentHistoryDrawer";
 import { FocAmount } from "../../vendor/scm/components/FocAmount";
 import { SkuPhotoThumb } from "../../vendor/scm/components/SkuPhotoThumb";
 import { ADD_LINE_LABEL, addLineHref } from "../../vendor/scm/lib/add-line-handoff";
-import { RenovationDocBlock, renoLineColumns, useRenoDocInfo } from "./RenovationDocInfo";
+import { renoLineColumns, useRenoDocInfo } from "./RenovationDocInfo";
+import { PoProjectSection } from "../../conts/PoProjectSection";
 import { DocAttachments, LineFilesButton } from "../../components/doc-attachments/DocAttachments";
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -444,7 +445,8 @@ function PurchaseOrderDetailV2ReadOnly() {
   const id = detail.data?.purchaseOrder.id;
   useDocNumberInAddress(PURCHASE_ORDER_REF, docRef, detail.data);
   /* Renovation mode (mig 0116): the project and each line's room / category copied from the SO. */
-  const reno = useRenoDocInfo("po", id);
+  const [projectSaves, setProjectSaves] = useState(0);
+  const reno = useRenoDocInfo("po", id, projectSaves);
   const confirmPo = useConfirmPurchaseOrder();
   const { cancelPo, isPending: cancelling } = usePoCancelAction();
   const reopenPo = useReopenPurchaseOrder();
@@ -456,7 +458,7 @@ function PurchaseOrderDetailV2ReadOnly() {
      their deletion); only `po-items/...` keys grow a delete control. UI gate =
      the same cohort that may operate POs; the server's area guard is the
      boundary either way. */
-  const mayEditPoPhotos = canOperatePurchaseOrders(can, pageAccess);
+  const mayEditPo = canOperatePurchaseOrders(can, pageAccess);
   const uploadLinePhoto = async (itemId: string, file: File) => {
     if (!purchaseOrder?.id) return;
     try {
@@ -884,7 +886,7 @@ function PurchaseOrderDetailV2ReadOnly() {
             itemId={l.id}
             photoKeys={l.photo_urls ?? []}
             edit={
-              mayEditPoPhotos && purchaseOrder?.status !== "CANCELLED"
+              mayEditPo && purchaseOrder?.status !== "CANCELLED"
                 ? {
                     onUpload: (file) => uploadLinePhoto(l.id, file),
                     onDelete: (key) => deleteLinePhoto(l.id, key),
@@ -1389,11 +1391,13 @@ function PurchaseOrderDetailV2ReadOnly() {
               </div>
             </Section>
 
-            {reno && (
-              <Section title="Project">
-                <RenovationDocBlock data={reno} kind="po" />
-              </Section>
-            )}
+            <PoProjectSection
+              key={purchaseOrder.id}
+              poId={purchaseOrder.id}
+              reno={reno}
+              mayChange={mayEditPo && !isCancelled}
+              onSaved={() => setProjectSaves((n) => n + 1)}
+            />
 
             {/* PO info */}
             <Section title="PO info">

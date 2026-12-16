@@ -58,7 +58,7 @@ import { useMfgProducts, useMaintenanceConfig, useSpecialAddons, mfgCategoryLabe
 import { activeOptions, maintPickerValues, fmtMoneySen } from '@2990s/shared';
 import { useFabricTrackings, fabricOptionLabel } from '../../vendor/scm/lib/fabric-queries';
 import { poMissingOptionLabels } from '../../conts/flowRules';
-import { ProjectPicker } from '../../conts/Pickers';
+import { lineProjectOf, projectFromLines, type LineProject } from '../../conts/poProject';
 import { useWarehouses } from '../../vendor/scm/lib/inventory-queries';
 import { sortByText, sortByNumeric, byText } from '../../vendor/scm/lib/sort-options';
 import {
@@ -142,6 +142,8 @@ type DraftLine = {
   /** Conts — the options the source SO line carried, so the confirm gate asks for no more (conts/flowRules.ts). */
   soVariants?: Record<string, unknown>;
   soSourceLabel?: string;
+  /** Conts — the project of the sales order or production order this line was picked from (conts/poProject.ts). */
+  project?: LineProject | null;
   /** Conts — the production order raw material this line buys (Transfer from Production Order). Saved on the PO line. */
   productionMaterialId?: string | null;
   /** Conts — the material's main supplier code when it came from Transfer from Production Order; such a line follows it. */
@@ -149,7 +151,7 @@ type DraftLine = {
 };
 
 /* One picked line handed over by a From-SO or From-Production picker (renovation-po-from-production.ts). */
-type FormPick = Pick<OutstandingSoItem, 'itemCode' | 'description' | 'remainingQty' | 'qty' | 'variants' | 'lineDeliveryDate' | 'deliveryDate' | 'salesLocation' | 'mainSupplierCode' | 'remark'> & Partial<Pick<OutstandingSoItem, 'soDocNo' | 'projectName' | 'projectCode'>> & {
+type FormPick = Pick<OutstandingSoItem, 'itemCode' | 'description' | 'remainingQty' | 'qty' | 'variants' | 'lineDeliveryDate' | 'deliveryDate' | 'salesLocation' | 'mainSupplierCode' | 'remark'> & Partial<Pick<OutstandingSoItem, 'soDocNo' | 'projectId' | 'projectName' | 'projectCode'>> & {
   itemGroup: string | null;
   soItemId: string | null;
   _pickQty?: number;
@@ -197,9 +199,13 @@ export const PurchaseOrderNew = () => {
   const [supplierDeliveryDate4, setSupplierDeliveryDate4] = useState<string>('');
   const [purchaseLocationId, setPurchaseLocationId] = useState<string>('');
   const [notes, setNotes]             = useState<string>('');
+  /* Conts — the project this PO is for, unless its lines bring one (chew, 16 Dec 2026: a manual PO can be linked to a
+     project; before, only one issued from a petty cash receipt could). */
+  const [projectId, setProjectId]     = useState<number | null>(null);
 
   // ── Items state ─────────────────────────────────────────────────────
   const [lines, setLines] = useState<DraftLine[]>([]);
+  const linesProject = projectFromLines(lines);
   const [collapsedRids, setCollapsedRids] = useState<ReadonlySet<string>>(() => new Set());
 
   /* Commander 2026-05-29 (BUG 2) — in-app result dialog. Used to surface the
@@ -476,6 +482,7 @@ export const PurchaseOrderNew = () => {
       soItemId: p.soItemId,
       soVariants: p.soItemId ? ((p.variants ?? {}) as Record<string, unknown>) : undefined,
       soSourceLabel: p.soItemId ? [p.soDocNo, p.projectName?.trim() || p.projectCode?.trim()].filter(Boolean).join(' · ') : undefined,
+      project: lineProjectOf(p),
       productionMaterialId: p.productionMaterialId ?? null,
       mainSupplierCode: p.productionMaterialId ? p.mainSupplierCode ?? null : null,
     }));
@@ -531,7 +538,7 @@ export const PurchaseOrderNew = () => {
        once it's been read so a fresh /new visit (no draft) starts blank. */
     const draft = readScmHandoff<{
       supplierId?: string; poDate?: string; expectedAt?: string;
-      purchaseLocationId?: string; notes?: string; lines?: DraftLine[];
+      purchaseLocationId?: string; projectId?: number | null; notes?: string; lines?: DraftLine[];
     }>('poNewDraft');
     removeScmHandoff('poNewDraft');
 
@@ -543,6 +550,7 @@ export const PurchaseOrderNew = () => {
         if (draft.poDate)             setPoDate(draft.poDate);
         if (draft.expectedAt)         setExpectedAt(draft.expectedAt);
         if (draft.purchaseLocationId) setPurchaseLocationId(draft.purchaseLocationId);
+        if (draft.projectId != null)  setProjectId(draft.projectId);
         if (draft.notes)              setNotes(draft.notes);
         if (Array.isArray(draft.lines) && draft.lines.length) setLines(draft.lines);
       }
@@ -582,9 +590,8 @@ export const PurchaseOrderNew = () => {
      code, trade creditors control), and picks it. Not on arrival, so a PO opened and then cancelled leaves no
      creditor behind. */
   const [newShop, setNewShop] = useState<{ name: string; receiptNo: string } | null>(null);
-  /* The receipt's project (finance, 14 Dec 2026: "the purchase order is not linked to projects"): filled from the
-     receipt when its lines name one project, changeable here, and saved on the PO. */
-  const [receiptProjectId, setReceiptProjectId] = useState<number | null>(null);
+  /* The receipt's project (finance, 14 Dec 2026: "the purchase order is not linked to projects") fills the header's when
+     its lines name one project. */
   const [receiptProjects, setReceiptProjects] = useState(0);
   const receiptNoRef = useRef('');
   const createSupplier = useCreateSupplier();
@@ -601,7 +608,7 @@ export const PurchaseOrderNew = () => {
     if (!r || r.receiptId !== fromReceipt) return;
     const lineProjects = [...new Set(r.lines.map((l) => l.projectId).filter((p): p is number => p != null))];
     setReceiptProjects(lineProjects.length);
-    if (lineProjects.length === 1) setReceiptProjectId(lineProjects[0]!);
+    if (lineProjects.length === 1) setProjectId(lineProjects[0]!);
     receiptFloatId.current = r.floatId ?? null;
     receiptNoRef.current = r.receiptNo;
     if (r.supplierId) setSupplierId(r.supplierId);
@@ -677,7 +684,7 @@ export const PurchaseOrderNew = () => {
      what's already here instead of resetting the form. */
   const goToFromSo = () => {
     if (!writeScmHandoff('poNewDraft', {
-      supplierId, poDate, expectedAt, purchaseLocationId, notes, lines,
+      supplierId, poDate, expectedAt, purchaseLocationId, projectId, notes, lines,
     })) {
       notify({ title: 'Unable to continue', body: 'This browser could not safely store the current Purchase Order draft. Nothing was discarded; free some browser storage and try again.', tone: 'error' });
       return;
@@ -1104,7 +1111,8 @@ export const PurchaseOrderNew = () => {
       purchaseLocationId,
       items,
       asDraft,
-      projectId: fromReceipt && receiptProjectId != null ? receiptProjectId : undefined,
+      /* Lines from a sales order or a production order bring their own; the server saves the PO with it. */
+      projectId: linesProject ? undefined : projectId ?? undefined,
     };
 
     /* Over-convert soft-warn -> confirm -> replay (mirror of the confirmShortStock
@@ -1183,6 +1191,11 @@ export const PurchaseOrderNew = () => {
     })();
   };
 
+  const projectHint = linesProject ? `From the ${linesProject.from}.`
+    : !fromReceipt ? 'Leave blank when the purchase is for no project.'
+    : receiptProjects > 1 ? 'The receipt\'s lines name more than one project: pick the one this PO is for.'
+    : receiptProjects === 1 ? 'From the receipt.' : 'The receipt names no project.';
+
   return (
     <div className={`${layout.page} mx-auto w-full max-w-7xl space-y-4`}>
       <PageHeader back
@@ -1233,22 +1246,10 @@ export const PurchaseOrderNew = () => {
         purchaseLocationId={purchaseLocationId}
         warehouseOptions={warehouseOptions}
         onPurchaseLocationChange={setPurchaseLocationId}
+        project={{ value: projectId, onChange: setProjectId, fromLines: linesProject?.project.label ?? null, hint: projectHint }}
         notes={notes}
         onNotesChange={setNotes}
       />
-
-      {fromReceipt && (
-        <div style={{ padding: 'var(--space-3) var(--space-4)', border: '1px solid var(--line)', borderRadius: 'var(--radius-md)', fontSize: 'var(--fs-13)', color: 'var(--fg)', display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
-          <span style={{ fontWeight: 600 }}>Project</span>
-          <span style={{ flex: 1, minWidth: 260, maxWidth: 480 }}>
-            <ProjectPicker value={receiptProjectId} onChange={setReceiptProjectId} placeholder="No project" ariaLabel="Project" />
-          </span>
-          <span style={{ color: 'var(--fg-muted)' }}>
-            {receiptProjects > 1 ? 'The receipt\'s lines name more than one project: pick the one this PO is for.'
-              : receiptProjects === 1 ? 'From the receipt.' : 'The receipt names no project.'}
-          </span>
-        </div>
-      )}
 
       {newShop && !supplierId && (
         <div style={{ padding: 'var(--space-3) var(--space-4)', background: 'var(--c-cream)', border: '1px solid var(--line)', borderRadius: 'var(--radius-md)', fontSize: 'var(--fs-13)', color: 'var(--fg)', display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap' }}>

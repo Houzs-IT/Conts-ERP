@@ -32,6 +32,7 @@ import { suppliers } from "./routes/suppliers";
 import { mfgPurchaseOrders } from "./routes/mfg-purchase-orders";
 import { mfgPurchaseOrdersListEnrichment } from "./routes/mfg-purchase-orders-list-enrichment";
 import { poLineImport } from "./routes/po-line-import";
+import { poProject } from "./routes/po-project";
 import { purchaseOrderItemPhotos } from "./routes/purchase-order-item-photos";
 import { purchaseOrderExports } from "./routes/purchase-order-exports";
 import {
@@ -364,6 +365,7 @@ scm.route("/mfg-purchase-orders", purchaseOrderExports);
 scm.route("/mfg-purchase-orders", poCancelRequests);
 scm.route("/mfg-purchase-orders", purchaseOrderAttachments); // photos and documents (mig 0119)
 scm.route("/mfg-purchase-orders", renovationPoInfo); // renovation mode (mig 0116): GET /:id/renovation-info
+scm.route("/mfg-purchase-orders", poProject); // the project of a PO raised by hand: /project-options, /:id/project
 scm.route("/mfg-purchase-orders", mfgPurchaseOrders);
 // Per-line photo WRITES (upload / delete PO-owned keys) — separate file because
 // the main router is at its size ceiling; same prefix, same area guard.

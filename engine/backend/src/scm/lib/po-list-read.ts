@@ -30,6 +30,8 @@ export const PO_HEADER_COLS =
   'revision, ' +
   /* PR #77 — default ship-to warehouse for every line on this PO */
   'purchase_location_id, ' +
+  /* The project it is for (mig 0116): its sales order's, or the one chosen on it (lib/po-project.ts). */
+  'project_id, ' +
   /* Migration 0180 — supplier-revised delivery dates (header). The EFFECTIVE
      delivery date readers use = MAX over non-null of [expected_at, _2, _3, _4]
      (effectiveDelivery). expected_at keeps meaning the original earliest date. */
@@ -67,7 +69,7 @@ export type PoListFilters = {
   soRefPoIds: string[];
   /** Suppliers whose name or code matches `q` (withSoRefPoIds); their POs match the search too. */
   supplierIds?: string[];
-  // Only production orders carry project_id; the purchase order list never sets this.
+  /** Projects whose name or code matches `q`; the orders that name one match the search too, sales order or not. */
   projectIds?: string[];
 };
 

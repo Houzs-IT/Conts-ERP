@@ -46,6 +46,7 @@ import { useNotify } from "../vendor/scm/components/NotifyDialog";
 import { MoneyInput } from "../vendor/scm/components/MoneyInput";
 import { DateField } from "../vendor/scm/components/DateField";
 import { useIdempotencyKey } from "../lib/idempotency";
+import { ProjectPicker } from "../conts/Pickers";
 import { MobileSkuPicker, type PickedSku } from "./MobileSkuPicker";
 import {
   PURCHASE_DOC_CONFIG,
@@ -160,6 +161,7 @@ export function MobilePurchaseDocNew({
     secondDate: "",
     warehouseId: "",
     reference: "",
+    projectId: null,
     notes: "",
   }));
   const [lines, setLines] = useState<PurchaseLineDraft[]>([]);
@@ -334,6 +336,10 @@ export function MobilePurchaseDocNew({
 
         {cfg.referenceLabel && field("column", cfg.referenceLabel, (
           <input className="cal-sel" value={header.reference} onChange={(e) => set({ reference: e.target.value })} aria-label={cfg.referenceLabel} placeholder="Optional" />
+        ))}
+
+        {kind === "po" && field("column", "Project", (
+          <ProjectPicker list="purchaseOrders" value={header.projectId} onChange={(projectId) => set({ projectId })} inputClass="cal-sel" placeholder="Optional" />
         ))}
 
         {field("column", "Notes", (

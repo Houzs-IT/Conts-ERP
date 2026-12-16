@@ -4,8 +4,9 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 // The project and unit pickers (chew 2 Nov 2026: 打关键字眼找 project, 做成 table). Pinned: typing narrows the table;
 // clicking a row picks it; completed projects stay pickable under their own heading; the field shows the name
 // without "SO - ".
+let projectsFailed = false;
 vi.mock("./projectLimitQueries", () => ({
-  useProjectOptions: () => ({ isLoading: false, data: { projects: [
+  useProjectOptions: () => projectsFailed ? { isLoading: false, isError: true, data: undefined } : ({ isLoading: false, data: { projects: [
     { id: 7, code: "RN-2607-003", name: "ASTER HILL A-08-11 MS AMANDA", customer_name: "MS AMANDA", contract_status: "RENO_IN_PROGRESS", planned_handover_date: "2026-11-25", handed_over_at: null, created_at: "2026-07-03T00:00:00Z", done: false, funding: "customer" },
     { id: 8, code: "RN-2608-003", name: "BARON C-20-08 MR ALBERT", customer_name: "MR ALBERT", contract_status: "RENO_COMPLETED", planned_handover_date: null, handed_over_at: "2026-10-20T04:00:00Z", created_at: "2026-08-03T00:00:00Z", done: true, funding: "customer" },
     { id: 9, code: "RN-2610-007", name: "SO - THE HIPSTER C10-05 MS IRIS", customer_name: null, contract_status: "RENO_CONFIRMED", planned_handover_date: null, handed_over_at: null, created_at: "2026-10-07T00:00:00Z", done: false, funding: "customer" },
@@ -37,6 +38,17 @@ describe("ProjectPicker", () => {
     fireEvent.focus(field("Project"));
     fireEvent.click(screen.getByText("BARON C-20-08 MR ALBERT"));
     expect(onChange).toHaveBeenCalledWith(8);
+  });
+
+  /* It said "No project matches." to a purchaser whose list was refused (16 Dec 2026). */
+  it("a list that could not be read says so, not that nothing matches", () => {
+    projectsFailed = true;
+    try {
+      render(<ProjectPicker value={null} onChange={() => undefined} />);
+      fireEvent.focus(field("Project"));
+      expect(screen.getByText("The projects could not be loaded. Refresh the page and try again.")).toBeTruthy();
+      expect(screen.queryByText("No project matches.")).toBeNull();
+    } finally { projectsFailed = false; }
   });
 
   it("shows the chosen project without SO -", () => {

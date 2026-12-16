@@ -1524,6 +1524,8 @@ export function useCreatePurchaseOrder() {
           after the operator confirms to raise a PO beyond what the SO still needs.
           Mirrors confirmShortStock. Only the New-PO-from-SO flow sends it. */
       confirmOverConvert?: boolean;
+      /** The project the PO is for, when its lines bring none (conts/poProject.ts). */
+      projectId?: number;
     }) =>
       authedFetch<{ id: string; poNumber: string }>(`/mfg-purchase-orders`,
         idempotentInit(idempotencyKey, {
