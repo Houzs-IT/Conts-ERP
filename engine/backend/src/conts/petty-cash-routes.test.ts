@@ -174,6 +174,14 @@ describe('checking', () => {
     expect(res.results).toEqual([{ id: 'R1', ok: true }]);
     expect(sb.tables.staff_receipt_lines.map(l => [l.purchase_order_id, l.account_code])).toEqual([['PO1', '905-0000'], ['PO2', '905-0000']]);
   });
+  test('lines read before the receipt went with its PO to another project are not put back (chew, 16 Dec 2026)', async () => {
+    const sb = world();
+    const line = { department: 'shared', unitId: null, projectId: null, accountCode: '905-0000', amountSen: 4500 };
+    const check = async (id: string) => (await (await post(app(sb, [EDIT_KEY]), '/receipts/check', { items: [{ id: 'R1', lines: [{ ...line, id }] }] })).json() as any).results[0];
+    expect(await check('L0')).toMatchObject({ ok: false, error: 'lines_changed' });
+    expect(sb.tables.staff_receipts[0].status).toBe('HANDED_IN');
+    expect(await check('L1')).toEqual({ id: 'R1', ok: true });
+  });
   test('a line without an account is not checked', async () => {
     const sb = world();
     sb.tables.staff_receipt_lines[0].account_code = null;
