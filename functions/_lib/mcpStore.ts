@@ -16,6 +16,7 @@ import { ACTIONS_SETTING_KEY, ACTION_KINDS, ACTION_TTL_MS, PENDING_SQL, type Act
 import { APPROVAL_TTL_MS, DAILY_LIMITS, HIGH_SWITCH_KEY, SWITCH_KEYS, WRITE_MODULES, moduleSwitchKey, type WriteModule } from './mcpCatalog';
 import { WRITE_ACTIONS, writeSettingKey, type WriteAction } from './mcpWrite';
 import { RATE_COUNT_SQL, RATE_LIMITED_STATUS, RATE_SQL, limitVerdict } from './mcpMore';
+import type { FeedbackStore } from './mcpWrongAnswer';
 
 export const MCP_TOKEN_PREFIX = 'ctmcp_';
 export const MCP_REFRESH_PREFIX = 'ctmcpr_';
@@ -223,7 +224,22 @@ export async function revokeUserTokens(env: Env, userId: string): Promise<number
 
 /* ---------- the lookup log ---------- */
 
-export interface CallLog { tokenId: string; userId: string; clientId: string; tool: string; target: string; status: number; ok: boolean; note: string; ms: number }
+export interface CallLog {
+  tokenId: string; userId: string; clientId: string; tool: string; target: string; status: number; ok: boolean; note: string; ms: number;
+  /** Phase 2 (migration 0493): the tool's own question / search text, redacted (mcpWrongAnswer.ts redactQuestion); never a value. */
+  questionRedacted?: string | null; metricIds?: string[] | null; errorClass?: string | null; clientVersion?: string | null;
+}
+
+/** Whether migration 0493 added the call log's phase 2 fields (until it is applied the log is written as before). */
+export const callFieldsReady = (env: Env) => hasColumn(env, 'mcp_calls', 'question_redacted');
+
+/** The phase 2 fields as SQL parameters: question (<= 300), metric ids joined for string_to_array, error class, client. */
+const extraFields = (c: CallLog): (string | null)[] => [
+  c.questionRedacted ? c.questionRedacted.slice(0, 300) : null,
+  c.metricIds?.length ? c.metricIds.slice(0, 20).map(m => m.replace(/,/g, '').slice(0, 80)).join(',') : null,
+  c.errorClass ? c.errorClass.slice(0, 40) : null,
+  c.clientVersion ? c.clientVersion.slice(0, 80) : null,
+];
 
 /** The rate limit counted and the call logged in ONE locked step (independent review of 4ec5f9a7, nit): under a
  *  transaction lock on the person, count their calls in the last minute and day, and write this call's row at once
@@ -244,9 +260,23 @@ export async function reserveCall(env: Env, c: Pick<CallLog, 'tokenId' | 'userId
 /** One row per tool call (`logId`: finishes the row reserveCall wrote). Never throws: a failed log line must not fail the answer. */
 export async function logCall(env: Env, c: CallLog & { logId?: string | null }): Promise<void> {
   try {
+    const extra = await callFieldsReady(env).catch(() => false);
     if (c.logId) {
+      if (extra) {
+        await run(env, `UPDATE mcp_calls SET target = ?, status = ?, ok = ?, note = ?, ms = ?,
+            question_redacted = ?, metric_ids = string_to_array(?::text, ','), error_class = ?, client_version = ? WHERE id = ?`,
+        c.target.slice(0, 500), c.status, c.ok ? 1 : 0, c.note.slice(0, 300), c.ms, ...extraFields(c), c.logId);
+        return;
+      }
       await run(env, 'UPDATE mcp_calls SET target = ?, status = ?, ok = ?, note = ?, ms = ? WHERE id = ?',
         c.target.slice(0, 500), c.status, c.ok ? 1 : 0, c.note.slice(0, 300), c.ms, c.logId);
+      return;
+    }
+    if (extra) {
+      await run(env, `INSERT INTO mcp_calls (id, token_id, user_id, client_id, tool, target, status, ok, note, ms, created_at,
+          question_redacted, metric_ids, error_class, client_version)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, string_to_array(?::text, ','), ?, ?)`,
+      `mcpl_${randomToken(12)}`, c.tokenId, c.userId, c.clientId, c.tool.slice(0, 60), c.target.slice(0, 500), c.status, c.ok ? 1 : 0, c.note.slice(0, 300), c.ms, nowIso(), ...extraFields(c));
       return;
     }
     await run(env, `INSERT INTO mcp_calls (id, token_id, user_id, client_id, tool, target, status, ok, note, ms, created_at)
@@ -255,6 +285,41 @@ export async function logCall(env: Env, c: CallLog & { logId?: string | null }):
   } catch (e) {
     console.error('AI Connector call log failed', e);
   }
+}
+
+/* ---------- report_wrong_answer (phase 2, migration 0493; functions/_lib/mcpWrongAnswer.ts) ---------- */
+
+/** Whether migration 0493 (mcp_feedback) has been applied. */
+export const feedbackReady = (env: Env) => hasColumn(env, 'mcp_feedback', 'id');
+
+/** mcp_feedback for mcpWrongAnswer.ts: count, an earlier filed report, insert. */
+export function feedbackStore(env: Env, now = () => Date.now()): FeedbackStore {
+  return {
+    async countRecent(staffId) {
+      const r = await one<{ n: number }>(env, 'SELECT count(*)::int AS n FROM mcp_feedback WHERE staff_id = ? AND created_at > ?', staffId, new Date(now() - 24 * 3600_000).toISOString());
+      return Number(r?.n ?? 0);
+    },
+    async findFiled(key) {
+      const r = await one<{ hub_ticket_code: string }>(env,
+        'SELECT hub_ticket_code FROM mcp_feedback WHERE idempotency_key = ? AND hub_ticket_code IS NOT NULL ORDER BY created_at DESC LIMIT 1', key);
+      return r ? { hubTicketCode: String(r.hub_ticket_code) } : null;
+    },
+    async insert(f) {
+      await run(env, `INSERT INTO mcp_feedback (id, call_id, kind, metric_id, mcp_value, staff_value, staff_id, idempotency_key, hub_ticket_code, status, question_redacted, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      f.id, f.callId, f.kind, f.metricId, f.mcpValue, f.staffValue, f.staffId, f.idempotencyKey, f.hubTicketCode, f.status, f.questionRedacted || null, nowIso());
+    },
+  };
+}
+
+/** Clears question_redacted on calls older than `days` (owner default 180, QUESTION_RETENTION_DAYS). Only the text goes;
+ *  every call row stays. Bounded per run. Returns how many were cleared. */
+export async function clearOldQuestions(env: Env, days: number, limit = 5000): Promise<number> {
+  if (!(await callFieldsReady(env))) return 0;
+  const cutoff = new Date(Date.now() - days * 86_400_000).toISOString();
+  const rows = await all(env, `UPDATE mcp_calls SET question_redacted = NULL WHERE id IN (
+      SELECT id FROM mcp_calls WHERE question_redacted IS NOT NULL AND created_at < ? LIMIT ?) RETURNING id`, cutoff, limit);
+  return rows.length;
 }
 
 /* ---------- actions, confirm first (migration 0380; functions/_lib/mcpActions.ts) ---------- */
