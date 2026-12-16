@@ -30,10 +30,12 @@
 -- Amounts, dates, POs, lines, photos and claim numbers stay. The float's balance goes from -6,292.20 to -87.70, which is
 -- FONG's own claims only.
 --
--- It stops, changing nothing, if one of them has been topped up, put on a voucher, written off or repaid; if Mr Lim's
--- saved account is not there, not checked by finance, or no longer the one on CLM-2611-007; or if a checked claim's entry
--- is not the one its check posted. One that KENG has deleted or finance has rejected is left as it is. An empty database,
--- or one where they have moved already, is left alone; run again after it is done, it does nothing.
+-- It stops, changing nothing, if one of them has been topped up, put on a voucher, written off or repaid; if a top-up of
+-- this float has been raised or asked for, because it is worked out from every claim on the float, checked or not, and
+-- would pay FONG for these too (RM 7,292.20 today); if Mr Lim's saved account is not there, not checked by finance, or no
+-- longer the one on CLM-2611-007; or if a checked claim's entry is not the one its check posted. One that KENG has deleted
+-- or finance has rejected is left as it is. An empty database, or one where they have moved already, is left alone; run
+-- again after it is done, it does nothing.
 --
 -- REVERSAL (CLM-2612-056 is then checked again on the Petty cash page, which books it):
 --   update scm.staff_receipts set float_id = '822a1f5b-d145-4753-a471-2c632bad731a', payee_bank_name = null,
@@ -88,6 +90,12 @@ begin
                  where l.staff_receipt_id = x.id and v.status <> 'CANCELLED'));
   if bad is not null then
     raise exception '0492: money has moved on %; look at it first; nothing changed', bad;
+  end if;
+
+  if exists (select 1 from payment_vouchers v where v.petty_cash_float_id = fl and v.status <> 'CANCELLED')
+    or exists (select 1 from payment_requests q where q.company_id = co and q.source_key like 'pettycash-topup:' || fl || ':%'
+               and q.status not in ('REJECTED', 'WITHDRAWN')) then
+    raise exception '0492: a top-up of this float has been raised or asked for, with these claims in it; nothing changed';
   end if;
 
   select * into bank from staff_bank_details b where b.company_id = co and b.user_id = lim;
