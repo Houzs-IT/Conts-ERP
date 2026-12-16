@@ -44,10 +44,11 @@ describePg("AI connector wrong-answer reports on real Postgres", () => {
   test("logCall writes the new fields; metric ids as text[]", async () => {
     await logCall(DB(), { tokenId: "t", userId: 42, clientId: "c", tool: "search", target: "search:x", status: 200, ok: true, note: "", ms: 3, questionRedacted: "Tan [number]", metricIds: ["po_open_total", "grn_late"], errorClass: null, clientVersion: "Claude-User/1.0" });
     await logCall(DB(), { tokenId: "t", userId: 42, clientId: "c", tool: "whoami", target: "", status: 429, ok: false, note: "rate limited", ms: 1, errorClass: "rate_limited" });
-    const rows = await sql`select tool, question_redacted, metric_ids, error_class, client_version from mcp_calls order by tool`;
+    // array_to_string: this client reads arrays as text (fetch_types off); the column itself is text[].
+    const rows = await sql`select tool, question_redacted, array_to_string(metric_ids, '|') as metric_ids, pg_typeof(metric_ids)::text as t, error_class, client_version from mcp_calls order by tool`;
     expect(rows.map((r) => ({ ...r }))).toEqual([
-      { tool: "search", question_redacted: "Tan [number]", metric_ids: ["po_open_total", "grn_late"], error_class: null, client_version: "Claude-User/1.0" },
-      { tool: "whoami", question_redacted: null, metric_ids: null, error_class: "rate_limited", client_version: null },
+      { tool: "search", question_redacted: "Tan [number]", metric_ids: "po_open_total|grn_late", t: "text[]", error_class: null, client_version: "Claude-User/1.0" },
+      { tool: "whoami", question_redacted: null, metric_ids: null, t: "text[]", error_class: "rate_limited", client_version: null },
     ]);
   });
 
