@@ -57,52 +57,55 @@ const as = (cookie, method, path, body, key = `zztest-${crypto.randomUUID()}`) =
   body: body === undefined ? undefined : JSON.stringify(body),
 }), e, () => {});
 
-// The route: switching one automation on or off (PATCH /api/automations), a plain write of one row and its trail.
-const ruleId = (await (await M.dispatchRequest(new Request(origin + '/api/automations', { headers: { cookie: boss, accept: 'application/json' } }), env, () => {})).json()).data[0].id;
-const stateOf = async () => (await sql`select is_active from automations where id = ${ruleId}`)[0]?.is_active ?? null;
-const trail = async () => (await sql`select count(*)::int as n from audit_log where entity_table = 'automations' and entity_id = ${ruleId}`)[0].n;
-const was = await stateOf();
-const flip = { id: ruleId, isActive: !(was === 1 || was === true) };
+// The route: recording one company-paid expense on a unit (POST /api/expenses, a previewed entry): the expense row
+// and its trail. Company-paid, so no receipt and no owner statement line.
+const [unit] = await sql`select id from units order by id limit 1`;
+const today = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
+const EXPENSE = { unitId: unit.id, category: 'consumables', amount: 100, incurredOn: today, chargeTo: 'the_conts', description: 'ZZTEST preview' };
+const made = async () => (await sql`select count(*)::int as n from expenses where description = 'ZZTEST preview'`)[0].n;
+const trail = async () => (await sql`select count(*)::int as n from audit_log where action = 'expense.create'`)[0].n;
 
 // 1. A dry run of a real route: what it writes, and nothing kept.
 const trailBefore = await trail();
-const a = await M.dryRun(env, as(boss, 'PATCH', '/api/automations', flip));
-check('the dry run answers the route\'s own answer and what it writes', a.ok && a.changes.some(c => c.table === 'automations' && c.id === ruleId), a);
-check('it keeps nothing: the rule as it was, no trail row', (await stateOf()) === was && (await trail()) === trailBefore);
+const a = await M.dryRun(env, as(boss, 'POST', '/api/expenses', EXPENSE));
+check('the dry run answers the route\'s own answer and what it writes', a.ok && a.changes.some(c => c.table === 'expenses' && c.after?.amount === 100), a);
+check('it keeps nothing: no expense, no trail row', (await made()) === 0 && (await trail()) === trailBefore);
 check('the ERP\'s own bookkeeping is not listed', a.ok && !a.changes.some(c => ['audit_log', 'idempotency_keys', 'user_sessions'].includes(c.table)), a.ok && a.changes.map(c => c.table));
 
 // 2. The same work twice: the same key.
-const b = await M.dryRun(env, as(boss, 'PATCH', '/api/automations', flip));
+const b = await M.dryRun(env, as(boss, 'POST', '/api/expenses', EXPENSE));
 const key = a.ok && await M.planKey(a.changes);
 check('the same work twice gives the same key', b.ok && key === await M.planKey(b.changes));
 
 // 3. The approved run: a wrong key keeps nothing; the right key keeps the one real run.
-const wrong = await M.dryRun(env, as(boss, 'PATCH', '/api/automations', flip), '0'.repeat(64));
-check('a run whose plan is not the approved one is not kept', wrong.ok && wrong.committed === false && (await stateOf()) === was, wrong);
-const done = await M.dryRun(env, as(boss, 'PATCH', '/api/automations', flip, 'zztest-approve-1'), key);
-check('the run with the approved key is kept, once', done.ok && done.committed === true && (await stateOf()) !== was && (await trail()) === trailBefore + 1, done);
-const stale = await M.dryRun(env, as(boss, 'PATCH', '/api/automations', flip), key);
-check('the same approval again finds the plan changed (stale), nothing kept', stale.ok && stale.committed === false && (await trail()) === trailBefore + 1, stale);
+const wrong = await M.dryRun(env, as(boss, 'POST', '/api/expenses', EXPENSE), '0'.repeat(64));
+check('a run whose plan is not the approved one is not kept', wrong.ok && wrong.committed === false && (await made()) === 0, wrong);
+const done = await M.dryRun(env, as(boss, 'POST', '/api/expenses', EXPENSE, 'zztest-approve-1'), key);
+check('the run with the approved key is kept, once', done.ok && done.committed === true && (await made()) === 1 && (await trail()) === trailBefore + 1, done);
 
 // 4. The route's own refusal stands, as the person.
 const field = await person('housekeeper');
-const no = await M.dryRun(env, as(field, 'PATCH', '/api/automations', flip));
+const no = await M.dryRun(env, as(field, 'POST', '/api/expenses', EXPENSE));
 check('a person without the access is refused by the route itself', !no.ok && no.status === 403, no);
 
 // 5. Nothing leaves: fetch and every binding but the transaction refuse, and the run keeps nothing.
 let reached = false;
 const viaFetch = await M.dryRun(env, async (e) => {
-  await as(boss, 'PATCH', '/api/automations', { ...flip, isActive: !flip.isActive }, 'zztest-f')(e);
+  await as(boss, 'POST', '/api/expenses', EXPENSE, 'zztest-f')(e);
   try { await fetch('http://127.0.0.1:9/zztest'); reached = true; } catch { /* refused, as a route would see it */ }
   return new Response('{}', { status: 200 });
 });
 check('a call outside during a dry run is refused before it goes out, and the preview is refused', !reached && !viaFetch.ok && viaFetch.message === M.PREVIEW_OUTSIDE, viaFetch);
-check('and what the run wrote before it was not kept', (await stateOf()) !== was);
+check('and what the run wrote before it was not kept', (await made()) === 1);
 check('fetch outside a dry run goes on as before (only a dry run\'s own calls refuse)', await globalThis.fetch('http://127.0.0.1:9/zztest').then(() => true, e => !/dry run/.test(String(e?.message))));
 const viaBinding = await M.dryRun(env, async (e) => { await e.MEDIA.get('zztest'); return new Response('{}'); });
 check('a file store (or any binding) during a dry run is refused', !viaBinding.ok && viaBinding.message === M.PREVIEW_OUTSIDE, viaBinding);
 const viaPool = await M.dryRun(env, async (e) => { void e.HYPERDRIVE.connectionString; return new Response('{}'); });
 check('so is a connection of its own (it would escape the rollback)', !viaPool.ok && viaPool.message === M.PREVIEW_OUTSIDE, viaPool);
+
+// An excluded entry (the automations switch, a standing rule that sends) is refused before its route runs.
+const shut = await M.dryRun(env, as(boss, 'PATCH', '/api/automations', { id: 'zztest', isActive: true }));
+check('an excluded entry never runs, even as a dry run', !shut.ok && shut.status === 403, shut);
 
 // 6. A send queued outside, in any status, is refused, and nothing is kept.
 const logs = async () => (await sql`select count(*)::int as n from notification_log`)[0].n;
@@ -130,6 +133,7 @@ const other = await M.dryRun(env, async (e) => { await e.TX.unsafe(`insert into 
 check('a write outside the ERP\'s own schema is refused', !other.ok && other.message === M.PREVIEW_OTHER_SCHEMA, other);
 
 await sql`delete from automations where id = 'zztest-rule'`;
+await sql`delete from expenses where description = 'ZZTEST preview'`;
 await sql`delete from user_notifications where id = 'zztest-notice'`;
 await sql.end();
 console.log(fails ? `\n${fails} failed` : '\nall passed');

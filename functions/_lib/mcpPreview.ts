@@ -118,6 +118,11 @@ async function runOnce(env: Env, call: (env: Env) => Promise<Response>, keep: (r
   installFetchGuard();
   try {
     return await transaction<Run & { kept?: boolean }>(env, async tx => {
+      // The counts as the transaction starts: some databases (PGlite, a single session) keep counting across
+      // transactions, so what this run did is the difference.
+      const stat = (sql: Env) => all<{ t: string; ins: number; upd: number; del: number; mine: boolean }>(sql,
+        `SELECT relname AS t, n_tup_ins::int AS ins, n_tup_upd::int AS upd, n_tup_del::int AS del, (schemaname = current_schema()) AS mine FROM pg_stat_xact_user_tables`);
+      const base = new Map((await stat(tx)).map(r => [`${r.mine}|${r.t}`, r]));
       let res: Response;
       const store: DryStore = { on: true, tried: [], open: true };
       try {
@@ -136,8 +141,10 @@ async function runOnce(env: Env, call: (env: Env) => Promise<Response>, keep: (r
       // Every table the run wrote, from the transaction's own statistics; then each row it wrote there (xmin).
       // Every schema: a write anywhere but the ERP's own tables is refused, as is any send queued, and a delete in
       // any table (the ERP's bookkeeping included) shows as one.
-      const touched = await all<{ t: string; del: number; mine: boolean }>(tx,
-        `SELECT relname AS t, n_tup_del::int AS del, (schemaname = current_schema()) AS mine FROM pg_stat_xact_user_tables WHERE (n_tup_ins + n_tup_upd + n_tup_del) > 0 ORDER BY relname`);
+      const touched = (await stat(tx)).map(r => {
+        const b = base.get(`${r.mine}|${r.t}`);
+        return { t: r.t, mine: r.mine, del: r.del - (b?.del ?? 0), any: r.ins + r.upd + r.del - (b ? b.ins + b.upd + b.del : 0) };
+      }).filter(r => r.any > 0).sort((x, y) => x.t.localeCompare(y.t));
       if (touched.some(x => !x.mine)) throw new Rollback({ ok: false, status: 409, message: PREVIEW_OTHER_SCHEMA });
       if (touched.some(x => OUTWARD.test(x.t))) throw new Rollback({ ok: false, status: 409, message: PREVIEW_SENDS });
       const raw: PlanChange[] = [];
