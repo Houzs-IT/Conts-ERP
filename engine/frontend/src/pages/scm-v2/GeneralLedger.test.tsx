@@ -25,7 +25,14 @@ vi.mock('../../vendor/scm/lib/ledger-queries', async (orig) => ({
   useLedger,
 }));
 
+vi.mock('../../conts/projectLimitQueries', async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  useUnitOptions: () => ({ data: { units: [{ id: 'u-d1803', building: 'M VERTICA', unitNumber: 'D-18-03' }] } }),
+  useProjectOptions: () => ({ data: { projects: [] } }),
+}));
+
 import { GeneralLedger, ledgerParamsFromSearch } from './GeneralLedger';
+import { ledgerQuery } from '../../vendor/scm/lib/ledger-queries';
 
 const wrap = (ui: ReactNode, at: string) => (
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -140,5 +147,21 @@ describe('General Ledger — the page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'All accounts' }));
     expect(useLedger).toHaveBeenLastCalledWith(expect.objectContaining({ accounts: [] }));
     expect(screen.getByText(/Every account with a balance or a movement/)).toBeTruthy();
+  });
+});
+
+/* Filter by unit or project (finance, 16 Dec 2026: "add a filter for project / unit"). */
+describe('the ledger by unit or project', () => {
+  it('reads both off the URL, asks the server for them, and shows the chosen unit', () => {
+    const p = ledgerParamsFromSearch(new URLSearchParams('tab=gl&from=2026-11-01&to=2026-11-30&unit=u-d1803&project=7'));
+    expect(p).toMatchObject({ unit: 'u-d1803', project: 7 });
+    expect(new URLSearchParams(ledgerQuery(p)).get('unit')).toBe('u-d1803');
+    expect(new URLSearchParams(ledgerQuery(p)).get('project')).toBe('7');
+    expect(ledgerParamsFromSearch(new URLSearchParams('project=abc')).project).toBeNull();
+    render(wrap(<GeneralLedger />, '/scm/accounting?tab=gl&from=2026-11-01&to=2026-11-30&unit=u-d1803'));
+    expect(useLedger).toHaveBeenLastCalledWith(expect.objectContaining({ unit: 'u-d1803', project: null }));
+    expect(screen.getByLabelText('Ledger unit')).toBeTruthy();
+    expect(screen.getByLabelText('Ledger project')).toBeTruthy();
+    expect(screen.getAllByText('M VERTICA D-18-03').length).toBeGreaterThan(0);
   });
 });
