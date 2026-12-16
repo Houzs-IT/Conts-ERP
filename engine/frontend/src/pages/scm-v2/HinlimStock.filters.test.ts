@@ -5,6 +5,7 @@ const mayaTable = {
   hinlimId: '133064', name: 'MAYA COFFEE TABLE 109', description: 'Maya coffee table in Cocoa colour',
   style: 'MAYA', group: 'LIVING', subgroup: 'OCCASIONAL', category: 'NUHOOM - BASIC', colour: '109 COCOA',
   size: 'L1100', material: 'OAK+MDF+VENEER', qty: 0, poQty: 0, poEta: null, rrpRm: 120, lastModified: '2026-10-01',
+  productCode: null, photoUrl: null, thumbUrl: null,
 };
 
 describe('matchesStockFilters', () => {
