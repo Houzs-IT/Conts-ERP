@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import * as W from "./wrong-answer";
 import { MCP_INSTRUCTIONS, MCP_TOOLS } from "./routes";
@@ -12,7 +11,8 @@ const HUB_KEY = "hub_CONTS_" + "zzTESTkeyzzTESTkeyzzTESTkey";
 const NOW = new Date("2026-12-16T03:00:00Z");
 const reporter: W.Reporter = { id: "42", reporterId: "42", name: "ZZTEST Buyer", email: "zztest.buyer@example.test", company: "Dream Crafter", department: "Purchasing" };
 const ARGS = { question: "Open PO total this month? mail boss@example.test", mcp_value: "RM 12,000", staff_value: "RM 9,500", metric_id: "po_open_total" };
-const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+/** sha256 hex, worked out here with WebCrypto, independent of ./wrong-answer.ts. */
+const sha = async (s: string) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s))), (b) => b.toString(16).padStart(2, "0")).join("");
 
 type Answer = { status: number; body: unknown } | Error;
 function fakeHub(answer: (n: number) => Answer = () => ({ status: 201, body: { code: "CONTS-0042", status: "open" } })) {
@@ -59,7 +59,7 @@ describe("report_wrong_answer", () => {
     expect(c.init.method).toBe("POST");
     expect(c.init.headers).toMatchObject({ Authorization: `Bearer ${HUB_KEY}`, "X-Reporter-Id": "42", "X-Person-Name": "ZZTEST Buyer", "X-Person-Email": reporter.email, "X-Person-Company": "Dream Crafter" });
     expect(c.body).toMatchObject({ type: "bug", priority: "medium", source_kind: "mcp_error" });
-    expect(c.body.idempotency_key).toBe(sha("open po total this month? mail [email]|42|2026-12-16"));
+    expect(c.body.idempotency_key).toBe(await sha("open po total this month? mail [email]|42|2026-12-16"));
     expect(c.body.meta).toMatchObject({ system: "dream-crafter", mcp_version: "1.0.0", metric_id: "po_open_total", mcp_value: "RM 12,000", staff_value: "RM 9,500" });
     for (const k of ["call_id", "metric_definition"]) expect(c.body.meta).toHaveProperty(k);
     expect(JSON.stringify(c.body)).not.toContain("boss@example.test");
@@ -73,11 +73,11 @@ describe("report_wrong_answer", () => {
   });
 
   it("files the same report once a day (call id or question, person, Malaysia day)", async () => {
-    expect(await W.idempotencyKey("Q", "p", new Date("2026-12-16T17:00:00Z"))).toBe(sha("q|p|2026-12-17"));
+    expect(await W.idempotencyKey("Q", "p", new Date("2026-12-16T17:00:00Z"))).toBe(await sha("q|p|2026-12-17"));
     const hub = fakeHub();
     const d = deps({ fetch: hub.fetch, store: fakeStore() });
     await W.reportWrongAnswer(d, { ...ARGS, call_id: "mcpl_abc123" });
-    expect(hub.calls[0].body.idempotency_key).toBe(sha("mcpl_abc123|42|2026-12-16"));
+    expect(hub.calls[0].body.idempotency_key).toBe(await sha("mcpl_abc123|42|2026-12-16"));
     const again = await W.reportWrongAnswer(d, { ...ARGS, call_id: "mcpl_abc123", question: "asked differently" });
     expect(again.structured).toMatchObject({ duplicate: true });
     expect(hub.calls).toHaveLength(1);
