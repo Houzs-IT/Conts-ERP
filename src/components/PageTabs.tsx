@@ -66,7 +66,7 @@ export default function PageTabs({ navigate, dreamCrafter = false }: { navigate:
           <span key={tabKey(t.path)} data-on={on || undefined} style={{
             flex: 'none', display: 'inline-flex', alignItems: 'center', maxWidth: 230,
             ...(dreamCrafter
-              ? { height: 30, borderRadius: radius.pill, border: `1px solid ${on ? look.tabOnBorder : 'transparent'}`, background: on ? look.tabOnBg : look.wash, boxShadow: on ? look.tabOnShadow : undefined }
+              ? { height: 30, borderRadius: radius.pill, border: `1px solid ${on ? look.tabOnBorder : 'transparent'}`, background: on ? look.tabOnBg : look.childOnBg, boxShadow: on ? look.tabOnShadow : look.childOnShadow }
               : { height: 32, borderRadius: `${radius.sm}px ${radius.sm}px 0 0`, border: `1px solid ${on ? color.border : 'transparent'}`, borderBottom: 'none', marginBottom: -1, background: on ? color.page : 'transparent' }),
           }}>
             <Link to={t.path} state={RESUME} aria-current={on ? 'page' : undefined} title={t.title} style={{
