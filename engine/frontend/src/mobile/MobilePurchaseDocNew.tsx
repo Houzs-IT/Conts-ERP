@@ -74,12 +74,14 @@ function errorText(err: unknown): string {
 }
 
 function PurchaseLine({
-  line, onQty, onPrice, onRemark, onRemove,
+  line, onQty, onPrice, onRemark, onProject, onRemove,
 }: {
   line: PurchaseLineDraft;
   onQty: (qty: number) => void;
   onPrice: (sen: number | null) => void;
   onRemark: (remark: string) => void;
+  /** Null on a document whose lines have no project (a GRN or PI). */
+  onProject: ((projectId: number | null) => void) | null;
   onRemove: () => void;
 }) {
   const id = lineIdentity({ code: line.itemCode, description: line.name });
@@ -120,6 +122,9 @@ function PurchaseLine({
         placeholder="Line remark (optional)"
         aria-label={`Remark ${line.itemCode}`}
       />
+      {onProject && (
+        <ProjectPicker list="purchaseOrders" ariaLabel={`Project ${line.itemCode}`} value={line.projectId} onChange={onProject} inputClass="cal-sel" placeholder="Project: same as the PO" />
+      )}
     </div>
   );
 }
@@ -194,7 +199,7 @@ export function MobilePurchaseDocNew({
       /* unitPriceSen starts BLANK on purpose — see PurchaseLineDraft for both
          reasons (never the catalog selling price; never a "0.00" that drops the
          buyer's keystrokes). */
-      { key: newKey(), itemCode: sku.itemCode, name: sku.name, itemGroup: sku.itemGroup, qty: 1, unitPriceSen: null, remark: "" },
+      { key: newKey(), itemCode: sku.itemCode, name: sku.name, itemGroup: sku.itemGroup, qty: 1, unitPriceSen: null, remark: "", projectId: null },
     ]);
   };
 
@@ -339,7 +344,7 @@ export function MobilePurchaseDocNew({
         ))}
 
         {kind === "po" && field("column", "Project", (
-          <ProjectPicker list="purchaseOrders" value={header.projectId} onChange={(projectId) => set({ projectId })} inputClass="cal-sel" placeholder="Optional" />
+          <ProjectPicker list="purchaseOrders" value={header.projectId} onChange={(projectId) => set({ projectId })} inputClass="cal-sel" placeholder="For every line, unless it names its own" />
         ))}
 
         {field("column", "Notes", (
@@ -354,6 +359,7 @@ export function MobilePurchaseDocNew({
             onQty={(qty) => setLine(l.key, { qty: Math.max(1, qty) })}
             onPrice={(sen) => setLine(l.key, { unitPriceSen: sen })}
             onRemark={(remark) => setLine(l.key, { remark })}
+            onProject={kind === "po" ? (projectId) => setLine(l.key, { projectId }) : null}
             onRemove={() => setLines((prev) => prev.filter((x) => x.key !== l.key))}
           />
         ))}

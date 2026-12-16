@@ -51,7 +51,9 @@ const STATUS_OF: Record<ListingStage, string> = { DRAFT: 'DRAFT', PREPARED: 'DRA
 
 /* ── The bank each voucher's money goes to ─────────────────────────────── */
 
-export type PayeeBank = { bankName: string; accountNo: string; accountName: string | null };
+export type PayeeBank = { bankName: string; accountNo: string; accountName: string | null;
+  /** The other accounts one voucher's claims go to, so its whole amount is not sent to the first (chew, 16 Dec 2026). */
+  others?: PayeeBank[] };
 /** The bank each voucher's money goes to (chew, 18 Nov 2026: the voucher list shows the account number): a supplier's
  *  own bank (suppliers.bank_*), or, for a claim paid back, the bank given on the claim, else the person's saved one.
  *  Best effort: a failed read leaves the column empty, never the list. */
@@ -69,9 +71,12 @@ export async function payeeBanksOf(sb: any, companyId: number | null, rows: Arra
     const claims = (data ?? []) as Array<{ payback_pv_id: string; submitter_user_id: string; payee_bank_name: string | null; payee_account_no: string | null; payee_account_name: string | null }>;
     const saved = await savedBanksOf(sb, companyId, claims.map((x) => String(x.submitter_user_id)));
     for (const x of claims) {
-      if (out.has(x.payback_pv_id)) continue;
       const b = payBackBank(x, saved.get(String(x.submitter_user_id)) ?? null);
-      if (b) out.set(x.payback_pv_id, { bankName: b.bankName, accountNo: b.accountNo, accountName: b.accountName });
+      if (!b) continue;
+      const bank: PayeeBank = { bankName: b.bankName, accountNo: b.accountNo, accountName: b.accountName };
+      const first = out.get(x.payback_pv_id);
+      if (!first) out.set(x.payback_pv_id, bank);
+      else if (![first, ...(first.others ?? [])].some((o) => o.accountNo.replace(/\D/g, '') === bank.accountNo.replace(/\D/g, ''))) (first.others ??= []).push(bank);
     }
   } catch (e) {
     console.error('[payment-vouchers] payee banks not read:', e instanceof Error ? e.message : e);

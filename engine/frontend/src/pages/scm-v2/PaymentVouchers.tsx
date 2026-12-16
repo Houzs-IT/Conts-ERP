@@ -17,7 +17,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, Plus, X } from 'lucide-react';
 import { Button } from '@2990s/design-system';
-import { usePaymentVouchersPaged, usePaymentVouchersDueOn, fetchPaymentVouchersForExport, useCancelPaymentVoucher, useSubmitPaymentVoucher, useCheckPaymentVoucher, useApprovePaymentVoucher, fetchPvPrintDetail, fetchPvPrintBundle, type PaymentVoucherRow } from '../../vendor/scm/lib/payment-voucher-queries';
+import { usePaymentVouchersPaged, usePaymentVouchersDueOn, fetchPaymentVouchersForExport, useCancelPaymentVoucher, useSubmitPaymentVoucher, useCheckPaymentVoucher, useApprovePaymentVoucher, fetchPvPrintDetail, fetchPvPrintBundle, type PayeeBank, type PaymentVoucherRow } from '../../vendor/scm/lib/payment-voucher-queries';
 import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
 import { deliverPdfBlob, type PdfAction } from '../../vendor/scm/lib/pdf-common';
 import { DataGridCompat, type GridColumn } from '../../components/DataGridCompat';
@@ -65,6 +65,8 @@ const fmtMoney = (centi: number, currency = 'MYR'): string => fmtMoneySen(centi,
 
 const PV_LIST_STORAGE_KEY = 'pv-list.layout.v1';
 
+const payeeBanks = (r: PaymentVoucherRow): PayeeBank[] => (r.payee_bank ? [r.payee_bank, ...(r.payee_bank.others ?? [])] : []);
+
 const buildPvColumns = (): GridColumn<PaymentVoucherRow>[] => [
   {
     key: 'pv_number', serverSortable: true, label: 'Voucher No.', width: 150, sortable: true,
@@ -100,11 +102,14 @@ const buildPvColumns = (): GridColumn<PaymentVoucherRow>[] => [
   },
   {
     key: 'payee_bank', serverSortable: true, label: 'Bank Account', width: 200, sortable: true,
+    /* One voucher may pay claims to several accounts (chew, 16 Dec 2026): each is listed, so none is taken for the whole. */
     accessor: (r) => (r.payee_bank
-      ? <span style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }} title={[r.payee_bank.bankName, r.payee_bank.accountName].filter(Boolean).join(' · ')}>{r.payee_bank.bankName} {r.payee_bank.accountNo}</span>
+      ? <span style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{payeeBanks(r).map((b) => (
+        <span key={b.accountNo} style={{ display: 'block' }} title={[b.bankName, b.accountName].filter(Boolean).join(' · ')}>{b.bankName} {b.accountNo}</span>
+      ))}</span>
       : <span style={{ color: 'var(--c-error, #b3261e)', fontSize: 12 }}>No bank details</span>),
-    searchValue: (r) => r.payee_bank?.accountNo ?? '',
-    exportValue: (r) => (r.payee_bank ? `${r.payee_bank.bankName} ${r.payee_bank.accountNo}` : ''),
+    searchValue: (r) => payeeBanks(r).map((b) => b.accountNo).join(' '),
+    exportValue: (r) => payeeBanks(r).map((b) => `${b.bankName} ${b.accountNo}`).join(', '),
     sortFn: (a, b) => (a.payee_bank?.accountNo ?? '').localeCompare(b.payee_bank?.accountNo ?? ''),
   },
   {

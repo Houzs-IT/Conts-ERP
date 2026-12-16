@@ -1,7 +1,8 @@
 /* Every transaction document of a renovation project (owner, 14 Oct 2026, "batch 4"): quotations, sales orders,
    purchase orders (one category each, migration 0116), goods receipts, delivery orders, sales invoices, delivery
    returns and purchase returns. A document belongs to the project when it names the project (project_id) or comes
-   from one of the project's sales orders (directly, or through its PO / DO lines). Read by the project's
+   from one of the project's sales orders (directly, or through its DO lines); a purchase order, when one of its lines is
+   for the project, and it shows what it buys for this project (scm.v_po_line_projects). Read by the project's
    "Procurement details" card (POs and GRs under their category rows) and its "Project documents" card.
    Needs migration 0116 (the routes check docFlowColumnsReady first). */
 
@@ -31,9 +32,9 @@ export interface ProjectDocuments {
 
 /* The project's sales orders, POs, DOs and GRs as SQL sets; `?` 1 = project id, 2 = company id. */
 export const SOS = `SELECT doc_no FROM scm.mfg_sales_orders WHERE project_id = ?1 AND company_id = ?2`;
-export const POS = `SELECT id FROM scm.purchase_orders WHERE project_id = ?1 AND company_id = ?2
-             UNION SELECT x.purchase_order_id FROM scm.purchase_order_items x JOIN scm.mfg_sales_order_items i ON i.id = x.so_item_id
-                    WHERE i.doc_no IN (${SOS})`;
+export const POS = `SELECT v.purchase_order_id FROM scm.v_po_line_projects v WHERE v.project_id = ?1 AND v.company_id = ?2
+             UNION SELECT e.id FROM scm.purchase_orders e WHERE e.project_id = ?1 AND e.company_id = ?2
+                    AND NOT EXISTS (SELECT 1 FROM scm.purchase_order_items x WHERE x.purchase_order_id = e.id)`;
 export const DOS = `SELECT id FROM scm.delivery_orders WHERE company_id = ?2 AND (project_id = ?1 OR so_doc_no IN (${SOS}))`;
 export const GRS = `SELECT id FROM scm.grns WHERE company_id = ?2 AND (project_id = ?1 OR purchase_order_id IN (${POS}))
              UNION SELECT g.grn_id FROM scm.grn_items g JOIN scm.purchase_order_items x ON x.id = g.purchase_order_item_id
@@ -71,10 +72,12 @@ export async function readProjectDocuments(db: Db, projectId: number, companyId:
     run<Record<string, unknown>>(
       `SELECT po.id::text AS id, po.po_number, po.status::text AS status, po.po_date::text AS po_date,
               greatest(po.expected_at, po.supplier_delivery_date_2, po.supplier_delivery_date_3, po.supplier_delivery_date_4)::text AS expected_at,
-              po.total_sen, sup.name AS supplier_name, po.category_group, po.sub_category,
-              coalesce((SELECT sum(x.qty) FROM scm.purchase_order_items x WHERE x.purchase_order_id = po.id), 0)::int AS ordered_qty,
-              coalesce((SELECT sum(least(x.received_qty, x.qty)) FROM scm.purchase_order_items x WHERE x.purchase_order_id = po.id), 0)::int AS received_qty
+              coalesce(mine.total_sen, po.total_sen) AS total_sen, sup.name AS supplier_name, po.category_group, po.sub_category,
+              coalesce(mine.ordered_qty, 0)::int AS ordered_qty, coalesce(mine.received_qty, 0)::int AS received_qty
          FROM scm.purchase_orders po LEFT JOIN scm.suppliers sup ON sup.id = po.supplier_id
+              LEFT JOIN LATERAL (SELECT sum(v.line_total_sen) AS total_sen, sum(x.qty) AS ordered_qty, sum(least(x.received_qty, x.qty)) AS received_qty
+                                   FROM scm.v_po_line_projects v JOIN scm.purchase_order_items x ON x.id = v.po_item_id
+                                  WHERE v.purchase_order_id = po.id AND v.project_id = ?1) mine ON true
         WHERE po.id IN (${POS}) ORDER BY po.po_date, po.po_number`),
     run<Record<string, unknown>>(
       `SELECT g.id::text AS id, g.grn_number, g.received_at::text AS received_at, g.status::text AS status, g.total_sen, g.received_at_site,

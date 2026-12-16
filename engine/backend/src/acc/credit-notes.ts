@@ -24,7 +24,7 @@ import { docMonthTag, mintMonthlyDocNo } from '../scm/lib/doc-no';
 import { todayMyt } from '../scm/lib/my-time';
 import { postRenovationCredit, releaseRenovationCredit, renovationCreditKind } from './reno-ledger';
 import { cancelAfterReversal, prepareAfterPosting } from './einvoice-outbox';
-import { projectOfPurchaseInvoice } from '../conts/project-limit';
+import { projectsOfPurchaseInvoice } from '../conts/project-limit';
 import { removeAllAllocations } from './credit-note-allocations';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped throughout the acc layer */
@@ -165,8 +165,8 @@ export async function postCreditNote(
   return markPosted(sb, p, je.jeNo, je.status === 'already_posted' ? 'already_posted' : 'posted');
 }
 
-/** The project a supplier credit note gives cost back to: its purchase invoice's (through the PO or GRN), or its AP
-    invoice's when that bill's lines name one project. */
+/** The project a supplier credit note gives cost back to: its purchase invoice's (through the PO or GRN) or its AP
+    invoice's, when that bill is for one project. */
 async function scnProject(sb: Db, companyId: number, note: Row): Promise<number | null> {
   if (note.ap_invoice_id) {
     const { data, error } = await sb.from('ap_invoice_lines').select('project_id').eq('company_id', companyId).eq('invoice_id', note.ap_invoice_id);
@@ -177,7 +177,8 @@ async function scnProject(sb: Db, companyId: number, note: Row): Promise<number 
   if (!note.purchase_invoice_id) return null;
   const { data, error } = await sb.from('purchase_invoices').select('purchase_order_id, grn_id').eq('company_id', companyId).eq('id', note.purchase_invoice_id).maybeSingle();
   if (error || !data) return null;
-  return projectOfPurchaseInvoice(sb, companyId, data as { purchase_order_id?: string | null; grn_id?: string | null });
+  const bought = (await projectsOfPurchaseInvoice(sb, companyId, data as { purchase_order_id?: string | null; grn_id?: string | null })).filter((part) => part.projectId != null);
+  return bought.length === 1 ? bought[0].projectId : null;
 }
 
 /** A DRAFT note whose journal is posted becomes POSTED. */

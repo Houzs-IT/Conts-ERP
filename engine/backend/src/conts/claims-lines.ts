@@ -1,10 +1,11 @@
 // Conts only (not part of Houzs's code): the lines of a staff receipt or payment request, made safe (design
 // docs/superpowers/specs/2026-10-28-payment-requests-petty-cash-design.md §4.4).
-import { lineDepartment } from './petty-cash';
+import { MAX_LINES, lineDepartment } from './petty-cash';
 import type { Staff } from './staff-identity';
 import { receiptAccountProblem } from './petty-cash-routes';
 import { checkProjectsFit, defaultSubDepartment, loadSubDepartments, projectRenoKind, projectSide, RENO_KIND_OF, resolveLineSub, subForStaffDepartment } from './sub-departments';
 import { isDepartment } from '../acc/rules';
+import { spreadOverProjects, type ProjectShare } from '../scm/lib/po-project';
 import { inChunks } from './petty-cash-store';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped as in the routes it serves */
@@ -59,12 +60,25 @@ export async function defaultLineSubs(sb: any, companyId: number, lines: LineRow
   }
 }
 
+/** The lines of what pays one PO, as sent, each naming no project put on the PO's. A PO that buys for several (chew, 16 Dec 2026) splits such a
+ *  line in proportion, unless it is for a unit or a maintenance job: that is what it was spent on. */
+export function linesOnPo(raw: unknown, shares: readonly ProjectShare[], amountSen: number): Array<Record<string, unknown>> {
+  const sent = Array.isArray(raw) && raw.length ? (raw as Array<Record<string, unknown>>) : [{}];
+  return sent.flatMap((l) => {
+    if (l.projectId != null && l.projectId !== '') return [l];
+    if (shares.length < 2) return [{ ...l, projectId: shares.at(0)?.projectId ?? null }];
+    const sen = l.amountSen == null && sent.length === 1 ? amountSen : Number(l.amountSen);
+    if (l.unitId || l.maintenanceIssueId || !(Number.isInteger(sen) && sen > 0)) return [l];
+    return spreadOverProjects(sen, shares).map((part) => ({ ...l, amountSen: part.sen, projectId: part.projectId }));
+  });
+}
+
 /** The lines a person sends, made safe: their own department unless they chose another sub-department on the line (SOP
  *  1.1: 自动带出部门（可以改）; chew 16 Nov 2026), a maintenance job's unit and Rental, no account, and only jobs they may
  *  name. Returns a message when something is wrong. */
 export async function buildLines(sb: any, staff: Staff, raw: unknown, amountSen: number, companyId: number): Promise<{ ok: true; lines: LineRow[] } | { ok: false; message: string }> {
   const list = Array.isArray(raw) && raw.length ? (raw as Array<Record<string, unknown>>) : [{ amountSen }];
-  if (list.length > 20) return { ok: false, message: 'Twenty lines at most.' };
+  if (list.length > MAX_LINES) return { ok: false, message: `${MAX_LINES} lines at most.` };
   const jobIds = [...new Set(list.map(l => l.maintenanceIssueId).filter(Boolean).map(String))];
   const jobs = new Map<string, { unit_id: string; assignee_user_id: string | null; state: string }>();
   if (jobIds.length) {

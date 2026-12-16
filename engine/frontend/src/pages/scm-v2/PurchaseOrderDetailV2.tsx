@@ -1395,6 +1395,11 @@ function PurchaseOrderDetailV2ReadOnly() {
               key={purchaseOrder.id}
               poId={purchaseOrder.id}
               reno={reno}
+              nameOfLine={(itemId) => {
+                const line = items.find((l) => l.id === itemId);
+                return [line?.description || line?.material_name || line?.item_code, line?.notes?.trim()].filter(Boolean).join(": ");
+              }}
+              currency={purchaseOrder.currency}
               mayChange={mayEditPo && !isCancelled}
               onSaved={() => setProjectSaves((n) => n + 1)}
             />

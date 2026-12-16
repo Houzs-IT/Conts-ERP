@@ -222,7 +222,7 @@ export interface PoFlag {
 
 export type PayableOn = 'ON_CONFIRM' | 'ON_RECEIPT' | 'ON_HANDOVER' | 'MANUAL';
 export interface PoSchedule {
-  po: { id: string; poNumber: string; status: string; totalSen: number; supplierId: string; supplierName: string | null; fullyReceived: boolean; projectId: number | null };
+  po: { id: string; poNumber: string; status: string; totalSen: number; supplierId: string; supplierName: string | null; fullyReceived: boolean };
   handover: 'handed_over' | 'not_handed_over' | 'unknown';
   instalments: Array<{
     id: string; seq: number; label: string; pctBp: number; amountSen: number; payableOn: PayableOn; releasedAt: string | null;

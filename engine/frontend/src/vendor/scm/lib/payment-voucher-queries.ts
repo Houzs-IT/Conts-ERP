@@ -31,6 +31,9 @@ const baseQuery = <T>(key: string[], path: string) => useQuery({
   retryDelay: 800,
 });
 
+/** Conts: where a voucher's money goes; `others` when it pays claims to more than one account (chew, 16 Dec 2026). */
+export type PayeeBank = { bankName: string; accountNo: string; accountName: string | null; others?: PayeeBank[] };
+
 /* List row + detail shapes are loosely typed (accessors read by name), matching
    the PI/GRN list convention. */
 export type PaymentVoucherRow = Record<string, unknown> & {
@@ -69,7 +72,7 @@ export type PaymentVoucherRow = Record<string, unknown> & {
   requester_emails?: string[];
   /** Conts (chew, 18 Nov 2026): where the money goes: the supplier's bank, or for a claim paid back the claim's or the
    *  person's saved bank (list only). */
-  payee_bank?: { bankName: string; accountNo: string; accountName: string | null } | null;
+  payee_bank?: PayeeBank | null;
 };
 
 export type PaymentVoucherAllocation = {

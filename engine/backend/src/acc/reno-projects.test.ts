@@ -2,13 +2,14 @@
    example contract's money, work, cost and margins; work ahead of money at 20 points; the gaps between instalments by
    invoice and by payment; the old-contract flag passes through; another company's contracts never show. */
 import { describe, expect, it } from 'vitest';
+import { withPoLineProjects } from '../scm/lib/fake-po-line-projects';
 import { fakeSb, type Row } from '../scm/lib/fake-postgrest';
 import { renoProjectRows } from './reno-projects';
 
 const CO = 2;
 const SO = 'SO-2611-001';
 function world(over: Record<string, Row[]> = {}) {
-  return fakeSb({
+  return fakeSb(withPoLineProjects<Record<string, Row[]>>({
     acc_company_settings: [{ company_id: CO, ledger_start_date: '2026-11-01' }],
     accounts: [{ company_id: CO, account_code: '620-0010', account_type: 'EXPENSE' }],
     reno_so_contracts: [{ so_doc_no: SO, company_id: CO, project_id: 7, doc_date: '2026-11-03', billed_before_golive_sen: 0, golive_cost_sen: null,
@@ -75,7 +76,7 @@ function world(over: Record<string, Row[]> = {}) {
     ap_invoices: [{ id: 'ap1', company_id: CO, status: 'POSTED', total_sen: 1_000_000, paid_sen: 0, invoice_date: '2026-11-12' }],
     reno_contract_credits: [], acc_credit_notes: [],
     ...over,
-  });
+  }));
 }
 
 describe('renovation project status rows', () => {
@@ -104,6 +105,20 @@ describe('renovation project status rows', () => {
       { id: 'r2', company_id: CO, purchase_order_id: 'po4', amount_sen: 20_000, status: 'REJECTED' },
     ];
     expect((await renoProjectRows(w, CO, '2026-11-30'))[0]!.orderedNotBilledSen).toBe(1_000_000 + 20_000);
+  });
+
+  it('a PO for several projects counts on each only what it buys there (chew, 16 Dec 2026)', async () => {
+    const w = world();
+    const line = (id: string, po: string, project: number | null, sen: number): Row => ({ id, company_id: CO, purchase_order_id: po, line_no: 1, project_id: project, line_total_sen: sen });
+    w.tables.purchase_orders.push({ id: 'po5', company_id: CO, project_id: 9, status: 'SUBMITTED', total_sen: 60_000, po_date: '2026-11-20' });
+    /* po1 is on the project itself, yet three quarters of it is for another: of the RM 10,000 not billed and the RM 15,000 owed, a quarter. */
+    w.tables.purchase_order_items = [line('a', 'po1', null, 750_000), line('b', 'po1', 9, 2_250_000), line('c', 'po5', 7, 20_000), line('d', 'po5', null, 40_000)];
+    const [r] = await renoProjectRows(w, CO, '2026-11-30');
+    expect(r).toMatchObject({ orderedNotBilledSen: 250_000 + 20_000, owedToSuppliersSen: 375_000 + 400_000 });
+    /* A claim that pays several POs names po5 on its line: RM 450 of RM 600 paid leaves RM 150, a third of it here. */
+    w.tables.staff_receipts = [{ id: 'r1', company_id: CO, purchase_order_id: null, amount_sen: 99_000, status: 'CHECKED' }];
+    w.tables.staff_receipt_lines = [{ id: 'l1', receipt_id: 'r1', purchase_order_id: 'po5', amount_sen: 45_000 }];
+    expect((await renoProjectRows(w, CO, '2026-11-30'))[0].orderedNotBilledSen).toBe(250_000 + 5_000);
   });
 
   it('a cancelled instalment invoice billed nothing: the next instalment is that one again at its own amount', async () => {

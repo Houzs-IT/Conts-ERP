@@ -2754,9 +2754,9 @@ app.post("/:id/archive", requirePermission("projects.manage"), async (c) => {
   const co = activeCompanySql(c);
   const { results: live } = await c.env.DB.prepare(
     `SELECT doc_no AS no FROM scm.mfg_sales_orders WHERE project_id = ?${co} AND status::text NOT IN (${SO_NOT_LIVE})
-     UNION ALL SELECT po_number FROM scm.purchase_orders WHERE project_id = ?${co} AND status::text NOT IN ('CANCELLED', 'RECEIVED')
+     UNION ALL SELECT po_number FROM scm.purchase_orders WHERE (project_id = ? OR id IN (SELECT purchase_order_id FROM scm.v_po_line_projects WHERE project_id = ?))${co} AND status::text NOT IN ('CANCELLED', 'RECEIVED')
      UNION ALL SELECT po_number FROM scm.production_orders WHERE project_id = ?${co} AND status::text NOT IN ('CANCELLED', 'RECEIVED')`,
-  ).bind(id, id, id).all<{ no: string }>();
+  ).bind(id, id, id, id).all<{ no: string }>();
   if ((live ?? []).length > 0) {
     return c.json({ error: "project_has_live_documents", message: `This project still has live documents: ${liveDocList(live.map((r) => r.no))}. Finish or cancel them first, then archive it.` }, 409);
   }

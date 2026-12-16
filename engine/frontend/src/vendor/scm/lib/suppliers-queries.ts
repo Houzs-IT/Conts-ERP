@@ -301,6 +301,8 @@ export type PoItemRow = {
       owner 2026-08-07). Null for manual / MRP lines. */
   so_doc_no?: string | null;
   so_project?: string | null;
+  /** Conts — the project chosen on the line itself; null follows the PO's (conts/poProject.ts). */
+  project_id?: number | null;
   /** SO→PO drift (Commander 2026-06-16) — set by GET /:id when this line's
       source SO line was edited AFTER the PO was raised, so the PO snapshot no
       longer matches the live SO (e.g. customer changed the fabric). The
@@ -959,6 +961,8 @@ export type NewPoItem = {
      po_qty_picked so it drops from the picker. NULL for manual PO lines. */
   soItemId?: string | null;  /* Conts — production order raw material this line buys (Transfer from Production Order). */
   productionMaterialId?: string | null;
+  /* Conts — the project this line is for when it is not the PO's (conts/poProject.ts). */
+  projectId?: number | null;
 };
 
 /** PR — Phase 1: outstanding SO items for the "From SO" picker.
@@ -1559,6 +1563,9 @@ export function useUpdatePurchaseOrderHeader() {
   });
 }
 
+/* Conts — what each line of the PO is for is read apart from its lines (conts/poProject.ts). */
+const PO_PROJECT_KEY = 'po-project';
+
 export function useAddPurchaseOrderItem() {
   const qc = useQueryClient();
   return useMutation({
@@ -1568,6 +1575,7 @@ export function useAddPurchaseOrderItem() {
       }),
     onSuccess: (_, vars) => {
       qc.invalidateQueries({ queryKey: ['mfg-purchase-order-detail', vars.poId] });
+      void qc.invalidateQueries({ queryKey: [PO_PROJECT_KEY, vars.poId] });
       /* #2/#3 — adding a line can change the header expected_at; refresh list. */
       qc.invalidateQueries({ queryKey: ['mfg-purchase-orders'] });
     },
@@ -1583,6 +1591,7 @@ export function useUpdatePurchaseOrderItem() {
       }),
     onSuccess: (_, vars) => {
       qc.invalidateQueries({ queryKey: ['mfg-purchase-order-detail', vars.poId] });
+      void qc.invalidateQueries({ queryKey: [PO_PROJECT_KEY, vars.poId] });
       /* #2/#3 — a per-line delivery-date edit now recomputes the header
          expected_at server-side, so refresh the list (it reads expected_at). */
       qc.invalidateQueries({ queryKey: ['mfg-purchase-orders'] });
@@ -1597,6 +1606,7 @@ export function useDeletePurchaseOrderItem() {
       authedFetch<void>(`/mfg-purchase-orders/${poId}/items/${itemId}`, { method: 'DELETE' }),
     onSuccess: (_, vars) => {
       qc.invalidateQueries({ queryKey: ['mfg-purchase-order-detail', vars.poId] });
+      void qc.invalidateQueries({ queryKey: [PO_PROJECT_KEY, vars.poId] });
       /* Commander 2026-05-29 (BUG 1) — deleting a PO line releases the source
          SO line's po_qty_picked back. Refresh the PO list (new total) AND the
          From-SO picker (the released line should reappear). The prefix key

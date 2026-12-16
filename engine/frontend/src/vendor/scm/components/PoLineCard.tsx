@@ -107,6 +107,8 @@ export type PoLineDraft = {
       editable on the PO detail grid so a hand-typed line can be bound to the
       Sales Order line it is actually buying for. Null = stock replenishment. */
   soItemId?: string | null;
+  /** Conts — the project chosen on the line; null follows the PO (conts/PoLineProjectField.tsx). */
+  projectId?: number | null;
 };
 
 /** Factory for a fresh blank PO line draft. */
@@ -148,6 +150,7 @@ export const PoLineCard = ({
   soLinkOptions,
   soLinkBinder,
   showRemarks = false,
+  projectBox = null,
   photos = null,
 }: {
   index: number;
@@ -223,8 +226,12 @@ export const PoLineCard = ({
       in BOTH its add-item and update-item payloads. On today's tree that is
       the Purchase Order detail. */
   showRemarks?: boolean;
+  /** Conts — the line's Project box (conts/PoLineProjectField.tsx), a render slot like the photo rail: it sits beside the
+      Remarks on a row of their own. Only for a parent that saves `projectId`, as with the Remarks box. */
+  projectBox?: React.ReactNode;
 }) => {
   const l = line;
+  const showProject = Boolean(projectBox);
   /* Per-Model allowed_options for this line's SKU — the SAME by-code source
      SoLineCard reads, so a PO variant dropdown offers ONLY what the SKU's Model
      permits (owner 2026-07-15 "not a backdoor"). Null for legacy/unknown codes
@@ -607,7 +614,7 @@ export const PoLineCard = ({
             style={{ textAlign: 'right' }}
           />
         </PoLineField>
-        <PoLineField label={`Unit Price (${currency})`} className={hidePoFields ? 'lg:col-span-4' : 'lg:col-span-2'}>
+        <PoLineField label={`Unit Price (${currency})`} className={hidePoFields ? 'lg:col-span-4' : showProject ? 'lg:col-span-3' : 'lg:col-span-2'}>
           <MoneyInput
             bare
             valueSen={l.unitPriceSen}
@@ -630,7 +637,7 @@ export const PoLineCard = ({
           />
         </PoLineField>
         {!hidePoFields && (
-        <PoLineField label="Delivery Date" className="lg:col-span-2">
+        <PoLineField label="Delivery Date" className={showProject ? 'lg:col-span-3' : 'lg:col-span-2'}>
           <DateField
             fullWidth
             value={l.deliveryDate ?? ''}
@@ -654,8 +661,9 @@ export const PoLineCard = ({
           />
         </PoLineField>
         )}
+        {projectBox}
         {showRemarks && (
-        <PoLineField label="Remarks" className={hidePoFields ? 'col-span-2 lg:col-span-12' : 'col-span-2 lg:col-span-2'}>
+        <PoLineField label="Remarks" className={hidePoFields ? 'col-span-2 lg:col-span-12' : showProject ? 'col-span-2 lg:col-span-7' : 'col-span-2 lg:col-span-2'}>
           <input
             type="text"
             value={l.notes ?? ''}

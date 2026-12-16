@@ -111,6 +111,8 @@ export type PurchaseLineDraft = {
    *  line with no price is. */
   unitPriceSen: number | null;
   remark: string;
+  /** PO: the project the line is for when it is not the PO's (conts/PoLineProjectField.tsx) · GRN / PI: not used */
+  projectId: number | null;
 };
 
 /** The header, in one shape for all three documents. Which fields a document
@@ -262,6 +264,7 @@ export function buildPoPayload(header: PurchaseHeaderDraft, lines: PurchaseLineD
       notes: trimmedOrUndefined(l.remark),
       itemGroup: l.itemGroup || undefined,
       soItemId: null,
+      projectId: l.projectId ?? undefined,
     })),
   };
 }
