@@ -99,7 +99,7 @@ import { baseKeyOf, thumbKeyFor } from '../../services/photoThumbs';
 import { proxyFallbackPayload, type PhotoUrlPayload } from '../lib/photoProxyFallback';
 import { refuseWithoutWriting } from '../lib/no-write-refusal';
 import { loadMaterialsForLines, materialIdOf, materialLineFields, materialLineRefusal, singleMaterialProject } from '../lib/renovation-po-material-lines';
-import { projectOfSoLines, readNamedProject } from '../lib/po-project';
+import { projectChange, projectOfSoLines, readNamedLineProjects, readNamedProject } from '../lib/po-project';
 import { unknownProductCodeRefusal } from '../lib/validate-item-codes';
 import { supabaseAuth } from '../middleware/auth';
 import { recordEntityAudit, diffFields, compactChanges, fieldChange, statusChange } from '../lib/entity-audit';
@@ -392,6 +392,8 @@ const ITEM_COLS =
      per-line so_doc_no for the PO PDF's "For SO" provenance column
      (relabelled from "Transferred SO", owner 2026-08-07). */
   'so_item_id, ' +
+  /* Migration 0491 — the project named on the line; null follows the PO's. */
+  'project_id, ' +
   /* Migration 0274 — per-line photo keys, carried from the source SO line on
      convert. Read like the SO's: the key alone is not viewable, so the client
      trades it for a short-lived signed URL via
@@ -1244,7 +1246,10 @@ export const createMfgPurchaseOrderHandler = async (c: any) => {
      sales order or a production order keep theirs (lib/po-project.ts). */
   const named = await readNamedProject(supabase, activeCompanyId(c), body.projectId);
   if (!named.ok) return refuseWithoutWriting(c, named.body, named.status);
-  let formProject = named.project?.id ?? null;
+  /* Each line's own (chew, 16 Dec 2026). All for one project, with none named on the PO: the PO is for it too. */
+  const lineProjects = await readNamedLineProjects(supabase, activeCompanyId(c), items);
+  if (!lineProjects.ok) return refuseWithoutWriting(c, lineProjects.body, lineProjects.status);
+  let formProject = named.project?.id ?? lineProjects.shared;
   const materialUom = new Map(matLoad.materials.map((m) => [m.id, m.uom]));
   {
     const lineSoItemIds = items
@@ -1385,6 +1390,7 @@ export const createMfgPurchaseOrderHandler = async (c: any) => {
          0098) so deleting this PO line can release po_qty_picked back to the
          From-SO picker. NULL for manually-added lines. */
       so_item_id:   soItemId,
+      project_id: lineProjects.of(it),
       ...materialLineFields(materialIdOf(it), materialUom),
     };
   });
@@ -3123,6 +3129,8 @@ export const addPoLineHandler = async (c: any) => {
   if (unknownAdd) return c.json(unknownAdd, 409);
   const addGroupOf = await skuCategoryResolver(sb, [it], co.companyId ?? null); // SKU wins — lib/sku-category.ts
   const addUomOf = await skuUomResolver(sb, [it], co.companyId ?? null);
+  const named = await readNamedProject(sb, co.companyId, it.projectId); // the line's own project (lib/po-project.ts)
+  if (!named.ok) return c.json(named.body, named.status);
   /* Non-finite guard — the clamp below cannot catch NaN (Math.max(0, NaN) is
      NaN), so a junk qty/price reached line_total_sen and the PO total. */
   const parsedLine = parseLineNumbers({
@@ -3190,6 +3198,7 @@ export const addPoLineHandler = async (c: any) => {
     supplier_delivery_date_4: dateOrNull(it.supplierDeliveryDate4),
     /* The PO header's place, like every other line on it (owner, 3 Dec 2026). */
     warehouse_id: (parentPo.purchase_location_id as string | null) ?? (it.warehouseId as string) ?? null,
+    project_id: named.project?.id ?? null,
   };
   const lineNo = await nextPoLineNo(sb, poId);   // a hand-added line goes last
   const { data, error } = await sb.from('purchase_order_items').insert({ ...row, line_no: lineNo, company_id: activeCompanyId(c) }).select('*').single();
@@ -3218,9 +3227,10 @@ export const addPoLineHandler = async (c: any) => {
       companyId: meta.companyId ?? activeCompanyId(c),
       statusSnapshot: meta.status,
       note: `Line added: ${String(it.itemCode ?? '')}`,
-      fieldChanges: compactChanges(
-        PO_LINE_AUDIT_FIELDS.map(([camel, snake]) => fieldChange(camel, null, added[snake] ?? null)),
-      ),
+      fieldChanges: [
+        ...compactChanges(PO_LINE_AUDIT_FIELDS.map(([camel, snake]) => fieldChange(camel, null, added[snake] ?? null))),
+        ...await projectChange(sb, null, named.project),
+      ],
     });
   }
 
@@ -3248,9 +3258,11 @@ mfgPurchaseOrders.patch('/:id/items/:itemId', async (c) => {
      PO_LINE_AUDIT_FIELDS — variants render into description2, which is
      server-owned and derived, not an operator edit. */
   const { data: prevRow } = await scopeToCompanyId(sb.from('purchase_order_items')
-    .select(PO_LINE_AUDIT_SELECT + ', variants, so_item_id, material_kind')
+    .select(PO_LINE_AUDIT_SELECT + ', variants, so_item_id, material_kind, project_id')
     .eq('id', itemId), co.companyId).maybeSingle();
   if (!prevRow) return c.json(NOT_THIS_COMPANY, 404);
+  const named = await readNamedProject(sb, co.companyId, it.projectId); // the line's own project (lib/po-project.ts)
+  if (!named.ok) return c.json(named.body, named.status);
   /* Cast through `unknown`: a .select() built from a concatenated string infers
      as GenericStringError on the SupabaseClient<any> the scm client is, so the
      row shape only exists after this. Project-wide pattern in these routes. */
@@ -3325,6 +3337,8 @@ mfgPurchaseOrders.patch('/:id/items/:itemId', async (c) => {
   ] as const) {
     if (it[from] !== undefined) updates[to] = it[from];
   }
+  const projectMoved = it.projectId === undefined ? [] : await projectChange(sb, prev.project_id as number | null, named.project);
+  if (projectMoved.length > 0) updates.project_id = named.project?.id ?? null;
   /* Commander 2026-05-28 — Description 2 is server-owned: recompute from the
      effective itemGroup + variants, but ONLY when one of them moves
      (lib/po-line-description2.ts says why a date save must not rebuild it). */
@@ -3384,7 +3398,7 @@ mfgPurchaseOrders.patch('/:id/items/:itemId', async (c) => {
     for (const [camel, snake] of PO_LINE_AUDIT_FIELDS) {
       if (updates[snake] !== undefined) auditPatch[camel] = updates[snake];
     }
-    const lineChanges = diffFields(prev, auditPatch, PO_LINE_AUDIT_FIELDS);
+    const lineChanges = [...diffFields(prev, auditPatch, PO_LINE_AUDIT_FIELDS), ...projectMoved];
     if (lineChanges.length > 0) {
       const meta = await loadPoAuditMeta(sb, poId);
       await recordEntityAudit(sb, {

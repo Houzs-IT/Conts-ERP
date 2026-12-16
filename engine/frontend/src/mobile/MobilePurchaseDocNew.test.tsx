@@ -129,7 +129,8 @@ describe("MobilePurchaseDocNew — what it refuses before sending", () => {
 describe("MobilePurchaseDocNew — what it sends", () => {
   it("PO: the project chosen from the Purchase Orders list; a receipt or invoice has no such field", async () => {
     mount("grn");
-    expect(screen.queryByRole("combobox", { name: "Project" })).toBeNull();
+    await fill("grn");
+    expect(screen.queryByRole("combobox", { name: /Project/ })).toBeNull();
     cleanup();
     mount("po");
     await fill("po");
@@ -137,7 +138,19 @@ describe("MobilePurchaseDocNew — what it sends", () => {
     fireEvent.click(await screen.findByText("MS LEE"));
     await userEvent.click(screen.getByRole("button", { name: "Confirm PO" }));
     await okDialog();
-    expect(bodyOf(writes()[0]!)).toMatchObject({ projectId: 7, supplierId: "sup-1" });
+    expect(bodyOf(writes()[0]!)).toMatchObject({ projectId: 7, supplierId: "sup-1", items: [{ itemCode: "PILLOW-STD" }] });
+    expect(bodyOf(writes()[0]!).items[0].projectId).toBeUndefined();
+  });
+
+  it("PO: a line that is for another project names its own", async () => {
+    mount("po");
+    await fill("po");
+    fireEvent.click(screen.getByRole("combobox", { name: "Project PILLOW-STD" }));
+    fireEvent.click(await screen.findByText("MS LEE"));
+    await userEvent.click(screen.getByRole("button", { name: "Confirm PO" }));
+    await okDialog();
+    expect(bodyOf(writes()[0]!).projectId).toBeUndefined();
+    expect(bodyOf(writes()[0]!).items[0]).toMatchObject({ itemCode: "PILLOW-STD", projectId: 7 });
   });
 
   it("GRN: creates the manual receipt with an idempotency key, posts it, refreshes the phone lists", async () => {

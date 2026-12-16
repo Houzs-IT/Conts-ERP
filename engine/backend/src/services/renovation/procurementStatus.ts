@@ -3,12 +3,13 @@
    over, or a site receipt took it in at the unit itself), with the goods receipts and delivery orders that did it.
    The project's Procurement details card counts these per category / sub-category; it never lists the lines.
 
-   An item line is a line of one of the project's sales orders (not the RENO- system rows), or a line of a project PO
-   that no sales order line stands behind. Its category is its product's (migration 0061), else the PO line's
-   (migration 0116). Reads only; the documents are linked the same way GET /:id/documents links them. */
+   An item line is a line of one of the project's sales orders (not the RENO- system rows), or a PO line for the project
+   (scm.v_po_line_projects: one PO can buy for several) that no sales order line stands behind. Its category is its
+   product's (migration 0061), else the PO line's (migration 0116). Reads only; the documents are linked the same way
+   GET /:id/documents links them. */
 
 import type { Db } from "./load";
-import { DOS, GRS, POS, SOS, expand } from "./documents";
+import { DOS, GRS, SOS, expand } from "./documents";
 
 export interface GrRef { id: string; no: string; date: string | null; atSite: boolean; photos: number }
 export interface DoRef { id: string; no: string; date: string | null; status: string; delivered: boolean; signed: boolean; hasPod: boolean }
@@ -100,8 +101,9 @@ export async function readStatusLines(db: Db, projectId: number, companyId: numb
       `SELECT x.id::text AS id, x.so_item_id::text AS so_item_id, x.qty, po.id::text AS po_id, po.po_number,
               po.po_date::text AS po_date, po.status::text AS po_status,
               coalesce(x.category_group, pr.category_group) AS category_group, coalesce(x.sub_category, pr.sub_category) AS sub_category
-         FROM scm.purchase_order_items x JOIN scm.purchase_orders po ON po.id = x.purchase_order_id ${PRODUCT("x.item_code")}
-        WHERE po.id IN (${POS}) AND po.status::text <> 'CANCELLED'`),
+         FROM scm.v_po_line_projects v JOIN scm.purchase_order_items x ON x.id = v.po_item_id
+              JOIN scm.purchase_orders po ON po.id = x.purchase_order_id ${PRODUCT("x.item_code")}
+        WHERE v.project_id = ?1 AND v.company_id = ?2 AND po.status::text <> 'CANCELLED'`),
     run<GrLineRow>(
       `SELECT gi.purchase_order_item_id::text AS po_item_id, gi.qty_accepted AS qty, g.id::text AS grn_id, g.grn_number,
               coalesce(g.site_received_at::date, g.received_at)::text AS date, g.received_at_site AS at_site,

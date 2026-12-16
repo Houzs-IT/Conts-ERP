@@ -20,6 +20,8 @@ import { goLiveOf } from './go-live';
 import { countsInTheBooks } from './reversal-pairs';
 import { closeOutOf, RENOVATION_DEPOSIT_ACCOUNT, type CloseOut } from './reno-close-out';
 import { OPENING_DEPOSITS } from './opening-deposits';
+import { claimedSen, claimsOnPos } from '../conts/po-claims';
+import { poIdsOfProjects, poProjectShares, spreadOverProjects } from '../scm/lib/po-project';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped throughout the acc layer */
 type Db = any;
@@ -79,7 +81,8 @@ export async function renoProjectRows(sb: Db, companyId: number, asOf: string): 
     inChunks(docs, (b, f, t) => sb.from('reno_instalment_bills').select('so_doc_no, seq, kind, amount_sen, invoice_date, sales_invoice_id').in('so_doc_no', b).order('so_doc_no').order('seq').range(f, t), 'bills'),
     inChunks(docs, (b, f, t) => sb.from('mfg_sales_order_payments').select('id, so_doc_no, paid_at, amount_sen').eq('company_id', companyId).in('so_doc_no', b).order('id').range(f, t), 'order payments'),
     inChunks(docs, (b, f, t) => sb.from('sales_invoices').select('id, so_doc_no, status').eq('company_id', companyId).in('so_doc_no', b).order('id').range(f, t), 'invoices'),
-    inChunks(projectIds, (b, f, t) => sb.from('purchase_orders').select('id, project_id, status, total_sen, po_date, supplier:suppliers (code)').eq('company_id', companyId).in('project_id', b).order('id').range(f, t), 'purchase orders'),
+    poIdsOfProjects(sb, companyId, projectIds).then(({ ids, error }) => (error ? fail('purchase orders', { message: error })
+      : inChunks(ids, (b, f, t) => sb.from('purchase_orders').select('id, status, total_sen, po_date, supplier:suppliers (code)').eq('company_id', companyId).in('id', b).order('id').range(f, t), 'purchase orders'))),
   ]);
 
   /* A contract signed before go-live: what AutoCount still had open on it came over as opening invoices of the project's
@@ -113,7 +116,10 @@ export async function renoProjectRows(sb: Db, companyId: number, asOf: string): 
   const livePos = pos.filter((p) => !['CANCELLED', 'DRAFT'].includes(String(p.status).toUpperCase()) && (!p.po_date || day(p.po_date) <= asOf));
   const poIds = livePos.map((p) => String(p.id));
   const advanceCodes = [...new Set(contracts.map((c) => String(c.advance_account_code ?? '').trim()).filter(Boolean))];
-  const [siPays, pis, apLines, advLines, depLines, settings, openingDeposits] = await Promise.all([
+  const [poProjects, poClaims, siPays, pis, apLines, advLines, depLines, settings, openingDeposits] = await Promise.all([
+    poProjectShares(sb, companyId, poIds),
+    /* A PO petty cash paid (a claim names it; finance, 14 Dec 2026) waits for no supplier bill: the claim is its bill. */
+    claimsOnPos(sb, companyId, poIds),
     inChunks(liveSi.map((i) => String(i.id)), (b, f, t) => sb.from('sales_invoice_payments').select('id, sales_invoice_id, paid_at, amount_sen').eq('company_id', companyId)
       .in('sales_invoice_id', b).order('id').range(f, t), 'invoice payments'),
     inChunks(poIds, (b, f, t) => sb.from('purchase_invoices').select('id, purchase_order_id, status, total_sen, invoice_date').eq('company_id', companyId).in('purchase_order_id', b).order('id').range(f, t), 'purchase invoices'),
@@ -125,6 +131,7 @@ export async function renoProjectRows(sb: Db, companyId: number, asOf: string): 
     sb.from('acc_company_settings').select('ledger_start_date, documents_cutover_date').eq('company_id', companyId).maybeSingle(),
     sb.from('journal_entries').select('id, posted, reversed, reversed_by_je').eq('company_id', companyId).eq('source_type', OPENING_DEPOSITS),
   ]);
+  if (poProjects.error) fail('purchase order projects', { message: poProjects.error });
   if (settings.error) fail('settings', settings.error);
   if (openingDeposits.error) fail('opening deposits', openingDeposits.error);
   const ledgerStart = day((settings.data as Row | null)?.ledger_start_date) || null;
@@ -224,22 +231,16 @@ export async function renoProjectRows(sb: Db, companyId: number, asOf: string): 
   const orderedNotBilled = new Map<number, number>();
   const owed = new Map<number, number>();
   const add = (m: Map<number, number>, k: number, v: number) => m.set(k, (m.get(k) ?? 0) + v);
-  /* A PO petty cash paid (a receipt names it; finance, 14 Dec 2026) waits for no supplier bill: the receipt is its bill. */
-  const paidByReceipt = new Map<string, number>();
-  if (poIds.length > 0) {
-    const receipts = await inChunks(poIds, (b, f, t) => sb.from('staff_receipts').select('id, purchase_order_id, amount_sen, status').eq('company_id', companyId)
-      .in('purchase_order_id', b).order('id').range(f, t), 'petty cash receipts');
-    for (const r of receipts) {
-      if (String(r.status).toUpperCase() === 'REJECTED') continue;
-      paidByReceipt.set(String(r.purchase_order_id), (paidByReceipt.get(String(r.purchase_order_id)) ?? 0) + Number(r.amount_sen ?? 0));
-    }
-  }
   for (const po of livePos) {
-    const p = Number(po.project_id);
-    const billed = (piByPo.get(String(po.id)) ?? []).reduce((s, pi) => s + Number(pi.total_sen ?? 0), 0) + (paidByReceipt.get(String(po.id)) ?? 0);
+    /* One PO can buy for several projects (chew, 16 Dec 2026): each takes its part of what the PO still owes. */
+    const addByProject = (m: Map<number, number>, sen: number) => {
+      for (const part of spreadOverProjects(sen, poProjects.shares.get(String(po.id)) ?? [])) if (part.projectId != null) add(m, part.projectId, part.sen);
+    };
+    const bought = piByPo.get(String(po.id)) ?? [];
+    const billed = bought.reduce((s, pi) => s + Number(pi.total_sen ?? 0), 0) + claimedSen(poClaims.get(String(po.id)));
     /* A PO to our own team has no bill to wait for (owner, 4 Nov 2026). */
-    if ((po as { supplier?: { code?: string | null } | null }).supplier?.code !== 'INHOUSE') add(orderedNotBilled, p, Math.max(Number(po.total_sen ?? 0) - billed, 0));
-    for (const pi of piByPo.get(String(po.id)) ?? []) add(owed, p, Math.max(Number(pi.total_sen ?? 0) - (piPaid.get(String(pi.id)) ?? 0), 0));
+    if ((po as { supplier?: { code?: string | null } | null }).supplier?.code !== 'INHOUSE') addByProject(orderedNotBilled, Math.max(Number(po.total_sen ?? 0) - billed, 0));
+    for (const pi of bought) addByProject(owed, Math.max(Number(pi.total_sen ?? 0) - (piPaid.get(String(pi.id)) ?? 0), 0));
   }
   const apById = new Map(liveAps.map((a) => [String(a.id), a]));
   for (const l of apLines) {

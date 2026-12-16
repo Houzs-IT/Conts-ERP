@@ -93,7 +93,8 @@ export async function syncFromVoucherBestEffort(sb: Db, pvId: string): Promise<v
       if (!mine.length || same(mine, current)) continue;
       const gone = await sb.from('staff_receipt_lines').delete().eq('receipt_id', id);
       if (gone.error) throw new Error(gone.error.message);
-      const ins = await sb.from('staff_receipt_lines').insert(mine.map((l, i) => ({ ...l, maintenance_issue_id: current[i]?.maintenance_issue_id ?? null, sort: i, receipt_id: id })));
+      const ins = await sb.from('staff_receipt_lines').insert(mine.map((l, i) => ({ ...l, maintenance_issue_id: current[i]?.maintenance_issue_id ?? null,
+        purchase_order_id: current[i]?.purchase_order_id ?? null, sort: i, receipt_id: id })));
       if (ins.error) {
         await sb.from('staff_receipt_lines').insert(current.map(({ id: _i, ...l }) => l));
         throw new Error(ins.error.message);

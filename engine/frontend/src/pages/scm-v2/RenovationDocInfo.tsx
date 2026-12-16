@@ -1,5 +1,6 @@
 /* Renovation mode (Conts, 14 Oct 2026, "batch 4"; mig 0116): the "Project" block and the Room (and, on a PO or
-   GR, Category) column of a delivery order, sales invoice, purchase order or goods receipt page. Everything here
+   GR, Category, and Project when its lines are for several) column of a delivery order, sales invoice, purchase
+   order or goods receipt page. Everything here
    is copied from the sales order when the document is made (the 0116 triggers) and read back from
    GET <document>/:id/renovation-info. Outside renovation mode the read answers ready: false and nothing shows. */
 
@@ -8,7 +9,7 @@ import { Link } from "react-router-dom";
 import { authedFetch } from "../../vendor/scm/lib/authed-fetch";
 import type { Column } from "../../components/dataTableTypes";
 import { cn } from "../../lib/utils";
-import { renoCategoryLabel, renoHasInfo, renoProjectLabel, type RenoDocInfo, type RenoDocLine } from "../../vendor/scm/lib/renovation-doc-print";
+import { projectText, renoCategoryLabel, renoHasInfo, renoLineProjects, renoProjectLabel, renoSeveralProjects, type RenoDocInfo, type RenoDocLine } from "../../vendor/scm/lib/renovation-doc-print";
 
 export type RenoDocKind = "do" | "si" | "po" | "gr" | "pro";
 const PREFIX: Record<RenoDocKind, string> = {
@@ -55,14 +56,25 @@ function DocLinks({ nos, to }: { nos: string[]; to: (no: string) => string }) {
   );
 }
 
-/** Project, building, unit and the sales orders (and, on a GR, purchase orders) this document came from. */
-export function RenovationDocBlock({ data, kind }: { data: RenoDocInfo; kind: RenoDocKind }) {
+function ProjectLinks({ data }: { data: RenoDocInfo }) {
+  return (
+    <span className="flex flex-col gap-1">
+      {renoLineProjects(data).map((p) => p
+        ? <Link key={p.id} to={`/projects/${p.id}`} className="text-primary hover:underline">{projectText(p)}</Link>
+        : <span key="none" className="text-ink-muted">No project</span>)}
+    </span>
+  );
+}
+
+/** Project, building, unit and the sales orders (and, on a GR, purchase orders) this document came from. `project`
+    stands in for the project here, on a page that says more of it. */
+export function RenovationDocBlock({ data, kind, project: ownProject }: { data: RenoDocInfo; kind: RenoDocKind; project?: ReactNode }) {
   const i = data.info!;
   const project = renoProjectLabel(data);
   const showUnit = kind === "do" || kind === "si";
   return (
     <div className="grid grid-cols-2 gap-x-5 gap-y-4 sm:grid-cols-4">
-      {i.projectCode && i.projectId != null ? (
+      {ownProject ?? (renoSeveralProjects(data) ? <Cell label="Projects" span value={<ProjectLinks data={data} />} /> : i.projectCode && i.projectId != null ? (
         <>
           <Cell label="Project ID" value={<Link to={`/projects/${i.projectId}`} className="text-primary hover:underline">{i.projectCode}</Link>} />
           <Cell label="Project Name" value={i.projectName || "—"} muted={!i.projectName} />
@@ -76,7 +88,7 @@ export function RenovationDocBlock({ data, kind }: { data: RenoDocInfo; kind: Re
             ? <Link to={`/projects/${i.projectId}`} className="text-primary hover:underline">{project}</Link>
             : "No project"}
         />
-      )}
+      ))}
       {showUnit && <Cell label="Building" value={i.building || "—"} muted={!i.building} />}
       {showUnit && <Cell label="Unit" value={i.unitNo || "—"} muted={!i.unitNo} />}
       <Cell
@@ -95,12 +107,33 @@ export function RenovationDocBlock({ data, kind }: { data: RenoDocInfo; kind: Re
   );
 }
 
-/** Room (and Category) columns for the document's lines table, put in front of its own columns. */
+/** Room (and Category) columns for the document's lines table, put in front of its own columns; and each line's project
+    when they are for several (chew, 16 Dec 2026: "per item line 可能多个project呢？"). */
 export function renoLineColumns<T extends { id: string }>(data: RenoDocInfo | null, withCategory: boolean): Column<T>[] {
   if (!data) return [];
   const lines = data.lines;
   const at = (id: string): RenoDocLine | undefined => lines[id];
   const cols: Column<T>[] = [];
+  if (renoSeveralProjects(data)) {
+    const of = (r: T): string => { const p = at(r.id)?.project; return p ? projectText(p) : ""; };
+    cols.push({
+      key: "reno_project",
+      label: "Project",
+      width: "190px",
+      alwaysVisible: true,
+      getValue: of,
+      render: (r) => {
+        const p = at(r.id)?.project;
+        if (!p) return <span className="text-[12px] text-ink-muted">No project</span>;
+        return (
+          <div className="min-w-0" title={of(r)}>
+            <div className="truncate text-[12.5px] font-semibold text-ink">{p.name ?? p.code ?? `Project ${p.id}`}</div>
+            {p.name && p.code && <div className="mt-0.5 truncate font-mono text-[11px] text-ink-muted">{p.code}</div>}
+          </div>
+        );
+      },
+    });
+  }
   if (Object.values(lines).some((l) => l.room)) {
     cols.push({
       key: "reno_room",

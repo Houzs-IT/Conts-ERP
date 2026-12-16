@@ -95,7 +95,8 @@ import { partyLedgerHandler } from '../../conts/party-ledger';
 import { apAgingHandler, arAgingHandler } from '../../conts/aging-routes';
 import { createSubDepartmentHandler, listStaffDepartmentsHandler, listSubDepartmentsHandler, updateSubDepartmentHandler } from '../../conts/sub-department-routes';
 import { approveLimitRequestHandler, createLimitRequestHandler, getLimitSettingsHandler, listEverydayExpenseHandler, listLimitRequestsHandler, listProjectsHandler, projectLimitHandler, rejectLimitRequestHandler, setEverydayExpenseHandler, setLimitSettingsHandler } from '../../conts/project-limit-routes';
-import { projectOfPurchaseInvoice } from '../../conts/project-limit';
+import { projectsOfPurchaseInvoice } from '../../conts/project-limit';
+import { spreadOverProjects } from '../lib/po-project';
 import * as pettyCash from '../../conts/petty-cash-routes';
 import { listStaffEmailsHandler, putStaffEmailHandler } from '../../conts/staff-emails';
 import { financeTodoCountHandler, financeTodoHandler, todoSettingsGetHandler, todoSettingsPutHandler } from '../../conts/finance-todo-routes';
@@ -1192,16 +1193,16 @@ export async function postPiAccounting(sb: any, invoiceNumber: string): Promise<
     totalSen,
   });
   if (!split.ok) return { ok: false, status: split.status, reason: split.reason };
-  const groupDebits = split.groups;
 
   /* Through the ONE gate (acc/engine). The engine owns the idempotency guard
      (fails closed on a read blip — a blip must never book a SECOND payable),
      the je_no mint, and the write sequence; this function owns the PI
      specifics: the fetch, the migrated guard, FX, and the rule's lines. */
-  /* The project the purchase was for (its PO, else its GRN): the renovation completion % reads booked cost by it. */
-  const projectId = companyId != null
-    ? await projectOfPurchaseInvoice(sb, companyId, piRaw as { purchase_order_id?: string | null; grn_id?: string | null })
-    : null;
+  /* The projects the purchase was for (its PO's, else its GRN's): the renovation completion % reads booked cost by them. */
+  const bought = companyId != null
+    ? await projectsOfPurchaseInvoice(sb, companyId, piRaw as { purchase_order_id?: string | null; grn_id?: string | null })
+    : [];
+  const groupDebits = split.groups.flatMap((g) => spreadOverProjects(g.myrSen, bought).map((part) => ({ ...g, myrSen: part.sen, projectId: part.projectId })));
   const roles = await resolveRoles(sb, companyId);
   const r = await postJournal(sb, {
     companyId,
@@ -1209,7 +1210,7 @@ export async function postPiAccounting(sb: any, invoiceNumber: string): Promise<
     sourceType: 'PI',
     sourceDocNo: pi.invoice_number,
     narration: `Purchase invoice ${pi.invoice_number} — ${supplier.name ?? ''}`,
-    lines: piLines(roles, pi, supplier, groupDebits, projectId),
+    lines: piLines(roles, pi, supplier, groupDebits),
   });
   if (r.ok) {
     if (r.status === 'already_posted') return { ok: true, status: 'already_posted', jeNo: r.jeNo, jeId: r.jeId };

@@ -28,7 +28,9 @@ import {
   CheckCircle2,
   Package,
   CalendarClock,
+  Receipt,
 } from "lucide-react";
+import { CONTS_EMBEDDED, openInPropertyOs } from "../../conts/embed";
 import { fetchPoExportRows } from "../../vendor/scm/lib/po-list-export";
 import { PO_LINE_LABELS, poStatusWord, senToRinggit, type PoListLine } from "../../vendor/scm/lib/po-line-export-columns";
 import { poLineColumns, type PoColumn, type PoGridRow } from "./po-list-line-columns";
@@ -89,6 +91,9 @@ import { PrintPreviewBatchModal, usePrintPreview } from "../../components/scm-v2
 import type { PdfAction } from "../../vendor/scm/lib/pdf-common";
 import { useStaffLookup } from "../../hooks/useStaffLookup";
 import { purchaseOrderPrintChain } from "../../lib/printChain";
+
+/** As many POs as one claim takes (backend conts/po-claims.ts). */
+const MAX_CLAIM_POS = 50;
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -1670,6 +1675,18 @@ export function PurchaseOrdersListV2() {
                       docNos={rows.filter((r) => selectedIds.has(r.id)).map((r) => poDisplayNumber(r.po_number, r.revision))}
                       {...batchPrint.handlers}
                     />
+                    {/* One claim for what the person paid on the ticked POs (chew, 16 Dec 2026), on Property OS's My claims. */}
+                    {CONTS_EMBEDDED && (
+                      <Button
+                        variant="secondary"
+                        icon={<Receipt size={14} />}
+                        disabled={selectedIds.size > MAX_CLAIM_POS}
+                        title={selectedIds.size > MAX_CLAIM_POS ? `Up to ${MAX_CLAIM_POS} purchase orders on one claim.` : undefined}
+                        onClick={() => openInPropertyOs(`/supply/my-claims?po=${[...selectedIds].join(",")}`)}
+                      >
+                        Claim to me ({selectedIds.size})
+                      </Button>
+                    )}
                     <Button
                       variant="primary"
                       icon={<Package size={14} />}

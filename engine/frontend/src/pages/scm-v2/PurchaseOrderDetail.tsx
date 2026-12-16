@@ -107,6 +107,8 @@ import { useRenoDocInfo } from './RenovationDocInfo';
 import { useFormDraft } from '../../lib/formDraft';
 import { FormDraftBar } from '../../components/FormDraftBar';
 import { renoPoCategoryClashes, renoPoCategoryRefusal } from './renovationPoCategory';
+import { PoLineProjectField } from '../../conts/PoLineProjectField';
+import { fromOrder, poProjectName, usePoProject } from '../../conts/poProject';
 
 /** The one-category note: the same red as the SO-drift note on a line. */
 const RENO_CATEGORY_NOTE = {
@@ -215,6 +217,7 @@ const draftFromItem = (it: PoItemRow): EditLine => ({
      this the draft always read null, so the Save diff could never tell a bound
      line from an unbound one. */
   soItemId:       it.so_item_id ?? null,
+  projectId:      it.project_id ?? null,
   /* An existing line's stored price is authoritative — don't let the cost
      auto-recompute clobber it on enter-edit. Editing the variants re-arms it. */
   priceTouched:   true,
@@ -354,6 +357,7 @@ export const PurchaseOrderDetail = () => {
      rule), so renoPoCategoryClashes holds nothing back; a database still on the old rule has its refusal shown here in
      plain words instead of a generic failed save. */
   const reno = useRenoDocInfo('po', id);
+  const named = usePoProject(id).data;
   const [categoryRefusal, setCategoryRefusal] = useState<string | null>(null);
 
   // PR-DRAFT-removal — POs are always SUBMITTED on create (no DRAFT). Header
@@ -703,6 +707,14 @@ export const PurchaseOrderDetail = () => {
     }
   };
 
+  /** The project a saved line has from its order, which it keeps; not once it is bound to another order's line here. */
+  const orderProjectOf = (l: EditLine): string | null => {
+    const read = named?.lines.find((x) => x.itemId === l.itemId);
+    if (!read?.project || !fromOrder(read)) return null;
+    if (read.from === 'sales order' && (l.soItemId ?? null) !== (items.find((it) => it.id === l.itemId)?.so_item_id ?? null)) return null;
+    return poProjectName(read.project);
+  };
+
   const enterEdit = () => {
     setHeaderDraft(null);
     setCategoryRefusal(null);
@@ -770,6 +782,7 @@ export const PurchaseOrderDetail = () => {
             itemGroup:      d.category,
             variants:       Object.keys(d.variants).length ? d.variants : undefined,
             soItemId:       d.soItemId ?? null,
+            projectId:      d.projectId ?? undefined,
           });
           savedNow.set(d.rid, added.item);
           continue;
@@ -791,6 +804,7 @@ export const PurchaseOrderDetail = () => {
           (d.supplierDeliveryDate4 ?? null) !== (it.supplier_delivery_date_4 ?? null) ||
           (d.warehouseId ?? null) !== (it.warehouse_id ?? null) ||
           (d.soItemId ?? null) !== (it.so_item_id ?? null) ||
+          (d.projectId ?? null) !== (it.project_id ?? null) ||
           JSON.stringify(d.variants ?? {}) !== JSON.stringify((it.variants as Record<string, unknown> | null) ?? {});
         if (!changed) continue;
         await updateItem.mutateAsync({
@@ -814,6 +828,7 @@ export const PurchaseOrderDetail = () => {
           /* Explicit null UNBINDS; the key is always sent so a cleared picker
              actually reaches the server (an absent key means "keep"). */
           soItemId:       d.soItemId ?? null,
+          projectId:      d.projectId ?? null,
         });
       }
       editDraft.clear();
@@ -1374,6 +1389,16 @@ export const PurchaseOrderDetail = () => {
                        the add-item and the update-item payload below, which is
                        what the prop's contract requires. */
                     showRemarks
+                    projectBox={(
+                      <PoLineProjectField
+                        lineNumber={idx + 1}
+                        value={l.projectId ?? null}
+                        orderProject={orderProjectOf(l)}
+                        poProject={named?.project && poProjectName(named.project)}
+                        disabled={isLocked}
+                        onChange={(projectId) => patchLine(l.rid, { projectId })}
+                      />
+                    )}
                     currency={po.currency}
                     supplierId={poSupplierId}
                     bindings={bindings}

@@ -49,6 +49,7 @@ const line = (over: Partial<PurchaseLineDraft> = {}): PurchaseLineDraft => ({
   qty: 2,
   unitPriceSen: 1250,
   remark: "",
+  projectId: null,
   ...over,
 });
 
@@ -122,6 +123,8 @@ describe("request bodies — the field names each endpoint reads", () => {
   it("PO: the project chosen on the form, or none (chew, 16 Dec 2026)", () => {
     expect(buildPoPayload(header({ projectId: 7 }), [line()], false).projectId).toBe(7);
     expect(buildPoPayload(header(), [line()], false).projectId).toBeUndefined();
+    /* A line names its own only when it has one; else it follows the PO. */
+    expect(buildPoPayload(header({ projectId: 7 }), [line(), line({ key: "l2", projectId: 8 })], false).items.map((i) => i.projectId)).toEqual([undefined, 8]);
   });
 
   it("PO: supplier, purchase location, draft flag, typed price, blank lines dropped", () => {

@@ -58,7 +58,8 @@ import { useMfgProducts, useMaintenanceConfig, useSpecialAddons, mfgCategoryLabe
 import { activeOptions, maintPickerValues, fmtMoneySen } from '@2990s/shared';
 import { useFabricTrackings, fabricOptionLabel } from '../../vendor/scm/lib/fabric-queries';
 import { poMissingOptionLabels } from '../../conts/flowRules';
-import { lineProjectOf, projectFromLines, type LineProject } from '../../conts/poProject';
+import { lineProjectOf, projectFromLines, projectsOfReceipt, type LineProject } from '../../conts/poProject';
+import { PoLineProjectField } from '../../conts/PoLineProjectField';
 import { useWarehouses } from '../../vendor/scm/lib/inventory-queries';
 import { sortByText, sortByNumeric, byText } from '../../vendor/scm/lib/sort-options';
 import {
@@ -144,6 +145,8 @@ type DraftLine = {
   soSourceLabel?: string;
   /** Conts — the project of the sales order or production order this line was picked from (conts/poProject.ts). */
   project?: LineProject | null;
+  /** Conts — the project chosen on the line; null follows the PO's. A line whose order brings one keeps that. */
+  projectId?: number | null;
   /** Conts — the production order raw material this line buys (Transfer from Production Order). Saved on the PO line. */
   productionMaterialId?: string | null;
   /** Conts — the material's main supplier code when it came from Transfer from Production Order; such a line follows it. */
@@ -590,9 +593,9 @@ export const PurchaseOrderNew = () => {
      code, trade creditors control), and picks it. Not on arrival, so a PO opened and then cancelled leaves no
      creditor behind. */
   const [newShop, setNewShop] = useState<{ name: string; receiptNo: string } | null>(null);
-  /* The receipt's project (finance, 14 Dec 2026: "the purchase order is not linked to projects") fills the header's when
-     its lines name one project. */
-  const [receiptProjects, setReceiptProjects] = useState(0);
+  /* The receipt's project (finance, 14 Dec 2026: "the purchase order is not linked to projects"): the PO's when every line
+     names the same one, else each line has its own (chew, 16 Dec 2026). */
+  const [receiptProjects, setReceiptProjects] = useState<ReturnType<typeof projectsOfReceipt> | null>(null);
   const receiptNoRef = useRef('');
   const createSupplier = useCreateSupplier();
   const addShopAsCreditor = () => {
@@ -606,9 +609,9 @@ export const PurchaseOrderNew = () => {
     receiptApplied.current = true;
     const r = readScmHandoff<{ receiptId: string; receiptNo: string; keeperName: string; vendorName: string | null; supplierId: string | null; floatId?: string | null; spendDate?: string; lines: Array<{ description: string; amountSen: number; projectId?: number | null }> }>('poFromReceipt');
     if (!r || r.receiptId !== fromReceipt) return;
-    const lineProjects = [...new Set(r.lines.map((l) => l.projectId).filter((p): p is number => p != null))];
-    setReceiptProjects(lineProjects.length);
-    if (lineProjects.length === 1) setProjectId(lineProjects[0]!);
+    const named = projectsOfReceipt(r.lines);
+    setReceiptProjects(named);
+    if (named.po != null) setProjectId(named.po);
     receiptFloatId.current = r.floatId ?? null;
     receiptNoRef.current = r.receiptNo;
     if (r.supplierId) setSupplierId(r.supplierId);
@@ -618,7 +621,7 @@ export const PurchaseOrderNew = () => {
     if (loc) setPurchaseLocationId(loc);
     setNotes(`Paid by petty cash: ${r.receiptNo}${r.keeperName ? ` (${r.keeperName})` : ''}${r.vendorName ? `, ${r.vendorName}` : ''}. Not to be paid again.`);
     if (r.lines.length > 0) {
-      setLines(r.lines.map((l) => ({ ...newLine(), materialName: l.description, notes: l.description, qty: 1, unitPriceSen: l.amountSen, priceTouched: true })));
+      setLines(r.lines.map((l) => ({ ...newLine(), materialName: l.description, notes: l.description, qty: 1, unitPriceSen: l.amountSen, priceTouched: true, projectId: named.perLine ? l.projectId ?? null : null })));
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on arrival from the float page
   }, [fromReceipt]);
@@ -1096,6 +1099,7 @@ export const PurchaseOrderNew = () => {
       // the line disappears from the From-SO picker.
       soItemId:       l.soItemId ?? null,
       productionMaterialId: l.productionMaterialId ?? null,
+      projectId:      l.project ? undefined : l.projectId ?? undefined,
     }));
 
     const basePayload = {
@@ -1192,9 +1196,9 @@ export const PurchaseOrderNew = () => {
   };
 
   const projectHint = linesProject ? `From the ${linesProject.from}.`
-    : !fromReceipt ? 'Leave blank when the purchase is for no project.'
-    : receiptProjects > 1 ? 'The receipt\'s lines name more than one project: pick the one this PO is for.'
-    : receiptProjects === 1 ? 'From the receipt.' : 'The receipt names no project.';
+    : !fromReceipt ? 'Default for every line. Each line can change it.'
+    : receiptProjects?.perLine ? 'Each line has its own, from the receipt.'
+    : receiptProjects?.po != null ? 'From the receipt.' : 'The receipt names no project.';
 
   return (
     <div className={`${layout.page} mx-auto w-full max-w-7xl space-y-4`}>
@@ -1723,7 +1727,7 @@ export const PurchaseOrderNew = () => {
                       style={{ textAlign: 'right' }}
                     />
                   </PoLineField>
-                  <PoLineField label={`Unit Price (${currency})`} className="lg:col-span-2">
+                  <PoLineField label={`Unit Price (${currency})`} className="lg:col-span-3">
                     <MoneyInput
                       bare
                       valueSen={l.unitPriceSen}
@@ -1743,7 +1747,7 @@ export const PurchaseOrderNew = () => {
                       currency={currency}
                     />
                   </PoLineField>
-                  <PoLineField label="Delivery Date" className="lg:col-span-2">
+                  <PoLineField label="Delivery Date" className="lg:col-span-3">
                     <DateField
                       fullWidth
                       value={l.deliveryDate ?? ''}
@@ -1763,7 +1767,13 @@ export const PurchaseOrderNew = () => {
                       ))}
                     </select>
                   </PoLineField>
-                  <PoLineField label="Remarks" className="col-span-2 lg:col-span-2">
+                  <PoLineProjectField
+                    lineNumber={idx + 1}
+                    value={l.projectId ?? null}
+                    orderProject={l.project?.label ?? null}
+                    onChange={(chosen) => setLine(l.rid, { projectId: chosen })}
+                  />
+                  <PoLineField label="Remarks" className="col-span-2 lg:col-span-7">
                     <input
                       type="text"
                       value={l.notes ?? ''}

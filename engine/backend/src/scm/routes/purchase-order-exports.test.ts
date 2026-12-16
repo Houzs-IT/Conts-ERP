@@ -19,6 +19,7 @@ import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 import type { Env, Variables } from '../env';
 
+import { withPoLineProjects } from '../lib/fake-po-line-projects';
 import { fakeSb } from '../lib/fake-postgrest';
 import type { PoListLine } from '../lib/po-line-export-columns';
 import { poExportRowsHandler } from './purchase-order-exports';
@@ -77,7 +78,7 @@ const line = (poRow: Row, over: Row = {}): Row => {
 };
 
 function harness(tables: { pos: Row[]; lines: Row[]; so?: Row[]; grns?: Row[]; orders?: Row[]; projects?: Row[] }, companyId = 1, maxRows: number | null = null) {
-  const sb = fakeSb({
+  const sb = fakeSb(withPoLineProjects({
     purchase_orders: tables.pos,
     purchase_order_items: tables.lines,
     mfg_sales_order_items: tables.so ?? [],
@@ -88,7 +89,7 @@ function harness(tables: { pos: Row[]; lines: Row[]; so?: Row[]; grns?: Row[]; o
       { id: 'wh-pg', code: 'PG WAREHOUSE', name: 'PENANG WAREHOUSE' },
     ],
     grns: tables.grns ?? [],
-  }, {}, [], [], maxRows);
+  }), {}, [], [], maxRows);
   const app = new Hono<{ Bindings: Env; Variables: Variables }>();
   app.use('*', async (c, next) => {
     c.set('supabase', sb as unknown as Variables['supabase']);
@@ -273,17 +274,17 @@ describe('the line values', () => {
     } satisfies PoListLine]);
   });
 
-  it('names its sales order’s project, else the one its PO names (a PO raised by hand, chew 16 Dec 2026)', async () => {
+  it('names its sales order’s project, else its own, else the one its PO names (a PO raised by hand, chew 16 Dec 2026)', async () => {
     const named = po({ project_id: 8 });
     const unnamed = po();
-    const lines = [line(named, { so_item_id: 'soi-1' }), line(named, { line_no: 2 }), line(unnamed)];
+    const lines = [line(named, { so_item_id: 'soi-1' }), line(named, { line_no: 2 }), line(named, { line_no: 3, project_id: 9 }), line(unnamed)];
     const { body } = await get(harness({
       pos: [named, unnamed], lines, so: [{ id: 'soi-1', company_id: 1, doc_no: 'TC-SO-1' }],
       orders: [{ doc_no: 'TC-SO-1', company_id: 1, project_id: 7 }],
-      projects: [{ id: 7, company_id: 1, name: 'BLOSSOM A-12-3' }, { id: 8, company_id: 1, name: 'CEDAR B-8-2' }],
+      projects: [{ id: 7, company_id: 1, name: 'BLOSSOM A-12-3' }, { id: 8, company_id: 1, name: 'CEDAR B-8-2' }, { id: 9, company_id: 1, name: 'QUAVER C-1-1' }],
     }));
     const byPo = new Map(body.purchaseOrders.map((r) => [r.po_number, r.lines.map((l) => l.project_name)]));
-    expect(byPo.get(named.po_number)).toEqual(['BLOSSOM A-12-3', 'CEDAR B-8-2']);
+    expect(byPo.get(named.po_number)).toEqual(['BLOSSOM A-12-3', 'CEDAR B-8-2', 'QUAVER C-1-1']);
     expect(byPo.get(unnamed.po_number)).toEqual([null]);
   });
 
