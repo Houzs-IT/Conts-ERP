@@ -36,6 +36,7 @@ const header = (over: Partial<PurchaseHeaderDraft> = {}): PurchaseHeaderDraft =>
   secondDate: "",
   warehouseId: "wh-1",
   reference: "",
+  projectId: null,
   notes: "",
   ...over,
 });
@@ -118,6 +119,11 @@ describe("poConfirmVariantGaps — the SHARED PO variant gate", () => {
 });
 
 describe("request bodies — the field names each endpoint reads", () => {
+  it("PO: the project chosen on the form, or none (chew, 16 Dec 2026)", () => {
+    expect(buildPoPayload(header({ projectId: 7 }), [line()], false).projectId).toBe(7);
+    expect(buildPoPayload(header(), [line()], false).projectId).toBeUndefined();
+  });
+
   it("PO: supplier, purchase location, draft flag, typed price, blank lines dropped", () => {
     const body = buildPoPayload(
       header({ secondDate: "", notes: "  urgent  " }),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { inArm, poIdsByLineText, poIdsForSoDocNos, projectTextBySoDocNo, soDocNosByProject, soDocNosByRef, soDocNosByRefOrProject, SO_REF_MATCH_CAP } from './so-ref-search';
+import { inArm, poIdsByLineText, poIdsForSoDocNos, projectTextBySoDocNo, soDocNosByProject, soDocNosByRef, soDocNosByRefOrProject, SO_REF_MATCH_CAP, withSoRefPoIds } from './so-ref-search';
 import { filterDoList, type DoListParams } from './do-list-read';
 import { filterSiList, type SiListFilters } from './si-list-read';
 import { filterPoList, type PoListFilters } from './po-list-read';
@@ -123,6 +123,16 @@ describe('documents are found by their project name or code (owner, 24 Nov 2026)
   it('the SO link admits both reference and project matches, once each', async () => {
     const { sb } = fakeSb({ projects: [{ id: 7 }], mfg_sales_orders: [{ doc_no: 'TC-SO-1' }] });
     expect(await soDocNosByRefOrProject(sb, ctx, 'quaver')).toEqual(['TC-SO-1']);
+  });
+  it('a purchase order raised by hand, with no sales order, is found by the project it names (chew, 16 Dec 2026)', async () => {
+    const { sb } = fakeSb({ projects: [{ id: 7 }, { id: 9 }] });
+    const filters: PoListFilters = {
+      status: null, supplierId: null, q: 'quaver', from: null, to: null, sort: null,
+      creditorNames: null, creditorCodes: null, currencies: null, docDates: null, soRefPoIds: [],
+    };
+    const { self, calls } = recorder();
+    filterPoList(self, await withSoRefPoIds(sb, ctx, filters), ctx, new Set());
+    expect(orString(calls)).toContain('project_id.in.("7","9")');
   });
   it("labels each order with its project's code and name, and leaves orders without one out", async () => {
     const { sb } = fakeSb({

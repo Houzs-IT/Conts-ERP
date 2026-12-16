@@ -99,6 +99,7 @@ import { baseKeyOf, thumbKeyFor } from '../../services/photoThumbs';
 import { proxyFallbackPayload, type PhotoUrlPayload } from '../lib/photoProxyFallback';
 import { refuseWithoutWriting } from '../lib/no-write-refusal';
 import { loadMaterialsForLines, materialIdOf, materialLineFields, materialLineRefusal, singleMaterialProject } from '../lib/renovation-po-material-lines';
+import { projectOfSoLines, readNamedProject } from '../lib/po-project';
 import { unknownProductCodeRefusal } from '../lib/validate-item-codes';
 import { supabaseAuth } from '../middleware/auth';
 import { recordEntityAudit, diffFields, compactChanges, fieldChange, statusChange } from '../lib/entity-audit';
@@ -1239,18 +1240,11 @@ export const createMfgPurchaseOrderHandler = async (c: any) => {
   if (matLoad.error) return refuseWithoutWriting(c, { error: 'load_failed', reason: matLoad.error }, 500);
   { const bad = materialLineRefusal(items, matLoad.materials, matLoad.poLines); if (bad) return refuseWithoutWriting(c, bad, 409); }
   /* A project named on the form (finance, 14 Dec 2026: a PO issued from a petty cash receipt was not linked to the
-     receipt's project). Only one of this company's projects; lines from a production order keep theirs. */
-  let formProject: number | null = null;
-  if (body.projectId != null && body.projectId !== '') {
-    const pid = Number(body.projectId);
-    if (!Number.isInteger(pid) || pid <= 0) return refuseWithoutWriting(c, { error: 'bad_project', reason: 'The project is not valid.' }, 400);
-    const companyForProject = activeCompanyId(c);
-    const pq = supabase.schema('public').from('projects').select('id').eq('id', pid);
-    const { data: proj, error: projErr } = await (companyForProject == null ? pq : pq.eq('company_id', companyForProject)).maybeSingle();
-    if (projErr) return refuseWithoutWriting(c, { error: 'load_failed', reason: projErr.message }, 500);
-    if (!proj) return refuseWithoutWriting(c, { error: 'bad_project', reason: 'That project is not one of this company\'s.' }, 400);
-    formProject = pid;
-  }
+     receipt's project; chew, 16 Dec 2026: any PO raised by hand). Only one of this company's projects; lines from a
+     sales order or a production order keep theirs (lib/po-project.ts). */
+  const named = await readNamedProject(supabase, activeCompanyId(c), body.projectId);
+  if (!named.ok) return refuseWithoutWriting(c, named.body, named.status);
+  let formProject = named.project?.id ?? null;
   const materialUom = new Map(matLoad.materials.map((m) => [m.id, m.uom]));
   {
     const lineSoItemIds = items
@@ -1270,6 +1264,11 @@ export const createMfgPurchaseOrderHandler = async (c: any) => {
       if (badSoLink) return refuseWithoutWriting(c, badSoLink, 409);
       const badCategory = firstSoLinkCategoryMismatch(items, soRows, groupOf);
       if (badCategory) return refuseWithoutWriting(c, badCategory, 409);
+      if (formProject != null) {
+        const so = await projectOfSoLines(supabase, activeCompanyId(c), lineSoItemIds);
+        if (so.error) return refuseWithoutWriting(c, { error: 'load_failed', reason: so.error }, 500);
+        if (so.projectId != null) formProject = null;
+      }
       const offender = await firstUnorderableSo(
         supabase,
         soRows.map((r) => r.doc_no),

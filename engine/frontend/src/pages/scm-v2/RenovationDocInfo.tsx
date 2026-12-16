@@ -19,21 +19,22 @@ const PREFIX: Record<RenoDocKind, string> = {
   gr: "/grns",
 };
 
-/** The document's renovation information; null until read, or when the install is not in renovation mode. */
+/** The document's renovation information; null until read, or when the install is not in renovation mode. A new `version`
+    reads it again (a PO's project was changed), showing what was read before until the answer comes. */
 /* A plain effect, not a query: these Houzs pages (and their tests) do not all sit under a QueryClientProvider, and a
    failed read must only mean "nothing extra to show". */
-export function useRenoDocInfo(kind: RenoDocKind, id: string | null | undefined): RenoDocInfo | null {
-  const [d, setD] = useState<RenoDocInfo | null>(null);
+export function useRenoDocInfo(kind: RenoDocKind, id: string | null | undefined, version = 0): RenoDocInfo | null {
+  const [read, setRead] = useState<{ doc: string; info: RenoDocInfo } | null>(null);
+  const doc = id ? `${PREFIX[kind]}/${encodeURIComponent(id)}` : null;
   useEffect(() => {
-    setD(null);
-    if (!id) return;
+    if (!doc) return;
     let live = true;
-    authedFetch<RenoDocInfo>(`${PREFIX[kind]}/${encodeURIComponent(id)}/renovation-info`)
-      .then((r) => { if (live) setD(r); })
+    authedFetch<RenoDocInfo>(`${doc}/renovation-info`)
+      .then((info) => { if (live) setRead({ doc, info }); })
       .catch(() => { /* not renovation mode, or the read failed: show the page as it was */ });
     return () => { live = false; };
-  }, [kind, id]);
-  return d && renoHasInfo(d) ? d : null;
+  }, [doc, version]);
+  return read && read.doc === doc && renoHasInfo(read.info) ? read.info : null;
 }
 
 function Cell({ label, value, muted, span }: { label: string; value: ReactNode; muted?: boolean; span?: boolean }) {

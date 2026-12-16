@@ -126,6 +126,8 @@ export type PurchaseHeaderDraft = {
   warehouseId: string;
   /** GRN: deliveryNoteRef · PI: supplierInvoiceRef · PO: not used */
   reference: string;
+  /** PO: projectId, the project it is for (conts/poProject.ts) · GRN / PI: not used */
+  projectId: number | null;
   notes: string;
 };
 
@@ -248,6 +250,7 @@ export function buildPoPayload(header: PurchaseHeaderDraft, lines: PurchaseLineD
        "Expected Delivery must NOT block opening a PO"). */
     expectedAt: trimmedOrUndefined(header.secondDate),
     purchaseLocationId: header.warehouseId,
+    projectId: header.projectId ?? undefined,
     notes: trimmedOrUndefined(header.notes),
     asDraft,
     items: realLines(lines).map((l) => ({

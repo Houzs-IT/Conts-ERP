@@ -3,6 +3,7 @@ import { ChevronDown } from 'lucide-react';
 import { formatPhone } from '@2990s/shared/phone';
 import { DateField } from '../../vendor/scm/components/DateField';
 import { SearchableSelect } from '../../vendor/scm/components/SearchableSelect';
+import { ProjectPicker } from '../../conts/Pickers';
 import styles from './SalesOrderDetail.module.css';
 import layout from './PurchaseOrderHeaderCard.module.css';
 
@@ -34,6 +35,14 @@ export interface PoHeaderDates {
 
 export type PoHeaderDateKey = keyof PoHeaderDates;
 
+export interface PoHeaderProject {
+  value: number | null;
+  onChange: (projectId: number | null) => void;
+  /** The project the lines bring, which the PO is saved with; nothing to choose then. */
+  fromLines: string | null;
+  hint: string;
+}
+
 export interface PurchaseOrderHeaderCardProps {
   supplierId: string;
   creditorOptions: PoHeaderOption[];
@@ -45,6 +54,7 @@ export interface PurchaseOrderHeaderCardProps {
   purchaseLocationId: string;
   warehouseOptions: PoHeaderOption[];
   onPurchaseLocationChange: (warehouseId: string) => void;
+  project: PoHeaderProject;
   notes: string;
   onNotesChange: (notes: string) => void;
 }
@@ -86,7 +96,7 @@ function RequiredLabel({ text }: { text: string }): ReactElement {
 
 export function PurchaseOrderHeaderCard({
   supplierId, creditorOptions, onCreditorChange, supplier, currency, dates, onDateChange,
-  purchaseLocationId, warehouseOptions, onPurchaseLocationChange, notes, onNotesChange,
+  purchaseLocationId, warehouseOptions, onPurchaseLocationChange, project, notes, onNotesChange,
 }: PurchaseOrderHeaderCardProps): ReactElement {
   const control = `${styles.fieldInput} ${layout.control}`;
   const dateControl = `${styles.fieldInput} ${layout.dateControl}`;
@@ -129,6 +139,13 @@ export function PurchaseOrderHeaderCard({
                 <DateField fullWidth value={dates.expectedAt} onChange={(iso) => onDateChange('expectedAt', iso)} className={dateControl} />
                 <span className={layout.caption}>Defaults to today</span>
               </label>
+            </div>
+            <div className={styles.field}>
+              <span className={styles.fieldLabel}>Project</span>
+              {project.fromLines
+                ? <input type="text" readOnly aria-label="Project" value={project.fromLines} className={control} />
+                : <ProjectPicker list="purchaseOrders" value={project.value} onChange={project.onChange} inputClass={control} placeholder="Project name, customer or code" />}
+              <span className={layout.caption}>{project.hint}</span>
             </div>
           </div>
         </div>

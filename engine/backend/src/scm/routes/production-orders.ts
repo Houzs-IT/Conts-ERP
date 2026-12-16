@@ -86,7 +86,8 @@ async function builtInAmong(sb: Variables['supabase'], companyId: number, codes:
 export const builtInRefusal = (code: string) => ({ error: 'built_in_no_production', message: `${code} is Built-in: it goes on a PO from MRP, not a production order.` });
 
 const toProduction = (select: string): string => select.replace('items:purchase_order_items', 'items:production_order_items');
-const PRODUCTION_COLS = 'production_time_days, production_time_hours, plan_start, actual_start_at, project_id, source_po_id';
+// project_id comes with PO_HEADER_COLS, which every read below puts in front of these.
+const PRODUCTION_COLS = 'production_time_days, production_time_hours, plan_start, actual_start_at, source_po_id';
 const PRODUCTION_LIST_SELECT = `${toProduction(PO_LIST_SELECT)}, ${PRODUCTION_COLS}`;
 export const productionListSelect = (f: Parameters<typeof poListSelect>[0]): string => `${toProduction(poListSelect(f))}, ${PRODUCTION_COLS}`;
 
