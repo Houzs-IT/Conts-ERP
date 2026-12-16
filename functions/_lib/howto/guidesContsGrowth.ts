@@ -147,8 +147,9 @@ export const GUIDES: HowToGuide[] = [
       {
         do: 'Claim to me: if you paid a supplier, or for a PO, pick them under "Supplier and PO" (optional); add the receipt, then check the date, amount and shop it read.',
         fields: [
-          { label: 'Paid back by', required: false, value: '"Petty cash" or "Finance, by transfer" (only when your department keeps petty cash).', example: "'Finance, by transfer'" },
-          { label: 'Whose account', required: false, value: 'For "Finance, by transfer": "Mine", or "Someone else\'s" when another person paid and you hand it in for them. Fill in their bank, account number and the name on the account.', example: "'Someone else's'" },
+          { label: 'Paid back by', required: false, value: '"Petty cash" or "Finance, by transfer" (only when your department keeps petty cash). A claim for a PO starts on "Finance, by transfer".', example: "'Finance, by transfer'" },
+          { label: 'Whose account', required: false, value: 'For "Finance, by transfer": "Mine", or "Someone else\'s" when another person paid and you hand it in for them.', example: "'Someone else's'" },
+          { label: 'Who paid', required: false, value: 'For "Someone else\'s": the person, when their account is saved. Otherwise "Not on the list" and fill in their bank, account number and the name on the account.', example: "'William'" },
           { label: 'Purchase order (optional)', required: false, value: "The PO you paid for; its supplier is the shop and its total the amount, when those are empty.", example: "'TC-PO-2612-006'" },
           { label: 'Date on the receipt', required: true, value: 'Not in the future.', example: "'2026-11-26'" },
           { label: 'Amount', required: true, value: 'The receipt total in RM.', example: "'86.40'" },

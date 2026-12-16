@@ -28,6 +28,8 @@ export type Receipt = {
   /** Finance's pay-back list only: who the money goes to, when a claim is handed in for someone else (chew, 16 Dec 2026);
    *  else the person who handed it in. */
   payTo?: string;
+  /** Whose saved account that is, when it is someone else's on the staff list; null when it is nobody's saved one. */
+  bankSavedFor?: string | null;
   /** Finance's pay-back list only, on a claim still to be paid: the person keeps a petty cash float, and its last top-up
    *  (finance, 7 Dec 2026: CLM-2611-008 claimed what the float's top-up had already paid). */
   keepsFloat?: { department: string | null; lastTopUp: { pvNumber: string; amountSen: number; date: string | null; status: string } | null } | null;

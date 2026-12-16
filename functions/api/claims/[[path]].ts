@@ -8,7 +8,7 @@ import { fileToUpload, forwardClaims } from '../../_lib/claimsForward';
  *    GET  me, my-bank, receipts, receipts/:id/files/:fileId, requests, requests/:id/files/:fileId, float, jobs, units,
  *         accounts, projects                                                                  (everyone;
  *         requests are the person's own: a field worker sees what became of a Direct Pay to Supplier)
- *    GET  suppliers, purchase-orders                                                          (office staff)
+ *    GET  suppliers, purchase-orders, payees (who else a claim can be paid to by name)         (office staff)
  *    POST extract, receipts            multipart: `data` (JSON) and `file` (one or more)       (everyone)
  *    POST requests (multipart)                                                                (everyone; a field worker
  *         asks finance to pay a supplier by the name on the bill only: Direct Pay to Supplier, chew 12 Nov 2026)
@@ -25,7 +25,7 @@ import { fileToUpload, forwardClaims } from '../../_lib/claimsForward';
 const GET_ANYONE = /^(me|my-bank|receipts|receipts\/[^/]+\/files\/[^/]+|requests|requests\/[^/]+\/files\/[^/]+|float|jobs|units|accounts|projects|sub-departments)$/;
 const GET_RENO_REVIEW = /^reno-review(\/[^/]+\/files\/[^/]+)?$/;
 const POST_RENO_REVIEW = /^reno-review\/[^/]+\/(send|reject)$/;
-const GET_OFFICE = /^(suppliers|purchase-orders)$/;
+const GET_OFFICE = /^(suppliers|purchase-orders|payees)$/;
 const MAX_FILES = 8;
 /** A claim for several POs brings a receipt for each (chew, 16 Dec 2026; engine conts/claims-files.ts MAX_CLAIM_FILES). */
 const MAX_CLAIM_FILES = 20;

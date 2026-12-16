@@ -69,6 +69,9 @@ const poOf = (r: Row) => (r.kind === "request" ? r.q.poNumber : r.c.poNumber) ??
 const askedOn = (r: Row) => (r.kind === "request" ? r.q.createdAt.slice(0, 10) : r.c.spendDate);
 const by = (r: Row) => (r.kind === "request" ? r.q.requesterName : r.c.submitterName);
 const payTo = (c: Receipt) => c.payTo ?? c.submitterName;
+/** Beside an account that is not the person's own: whose saved one it is, or that it is nobody's, so finance looks twice. */
+export const accountNote = (c: Receipt) =>
+  (!c.bank?.differsFromSaved ? "" : c.bankSavedFor ? ` · ${c.bankSavedFor}'s saved account` : " · not the saved account");
 const payee = (r: Row) => (r.kind === "request" ? r.q.payeeName : payTo(r.c));
 const amount = (r: Row) => (r.kind === "request" ? r.q.amountSen : r.c.amountSen);
 /** The page's tabs: payment requests, staff claims, and utility bills (requests made from bills). */
@@ -223,7 +226,7 @@ export function PaymentRequests() {
       ) : (
         <span>
           {payTo(r.c)} <span className="text-xs text-ink-muted">(claim)</span>
-          {r.c.bank ? <span className="block text-xs text-ink-muted">{r.c.bank.bankName} {r.c.bank.accountNo}{r.c.bank.differsFromSaved ? " · not the saved account" : ""}</span>
+          {r.c.bank ? <span className="block text-xs text-ink-muted">{r.c.bank.bankName} {r.c.bank.accountNo}{accountNote(r.c)}</span>
             : <span className="block text-xs text-err">No bank details</span>}
           {r.c.keepsFloat && <span className="block text-xs text-err" style={{ maxWidth: 260, whiteSpace: "normal" }}>{floatWarningText(r.c.keepsFloat)}</span>}
         </span>

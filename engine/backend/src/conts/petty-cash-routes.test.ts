@@ -399,6 +399,18 @@ describe('a claim handed in for someone else', () => {
     give(sb, '', { payee_bank_name: null, payee_account_no: null, payee_account_name: null });
     expect((await listed(sb)).payTo).toBe('Wei Wen');
   });
+
+  test('the list names whose saved account it is, so finance looks twice only at one saved for nobody', async () => {
+    const sb = world();
+    sb.tables.conts_staff.push({ id: 'u-boss', full_name: 'William' });
+    give(sb, 'LIM WEI LIANG');
+    expect(await listed(sb)).toMatchObject({ bankSavedFor: null, bank: { differsFromSaved: true } });
+    sb.tables.staff_bank_details.push({ company_id: CO, user_id: 'u-boss', bank_name: 'CIMB Bank', account_no: '8000 111 222', account_name: 'William' });
+    expect(await listed(sb)).toMatchObject({ bankSavedFor: 'William', payTo: 'LIM WEI LIANG', bank: { differsFromSaved: true } });
+    // The person's own saved account needs no name.
+    sb.tables.staff_bank_details.push({ company_id: CO, user_id: 'u-ops', bank_name: 'CIMB Bank', account_no: '8000111222', account_name: 'Wei Wen' });
+    expect((await listed(sb)).bankSavedFor).toBeNull();
+  });
 });
 
 describe('who sees an account number (final review)', () => {

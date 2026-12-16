@@ -186,6 +186,51 @@ describe('Direct Claim to Me (chew, 12 Nov 2026): finance pays it back, to the b
   });
 });
 
+/* chew, 16 Dec 2026: KENG hands claims in for others, most of them for one person, so they are paid by name. */
+describe('a claim paid to a colleague by name, to the account saved for them', () => {
+  const withPeople = () => {
+    const sb = world();
+    sb.tables.conts_staff = [['u-ops', 'Wei Wen', true], ['u-boss', 'William', true], ['u-hr', 'Mei Ling', true], ['u-none', 'No Account', true], ['u-left', 'Gone', false]]
+      .map(([id, full_name, active]) => ({ id, full_name, active }));
+    sb.tables.staff_bank_details.push(...[['u-boss', 'LIM WEI LIANG'], ['u-ops', 'Wei Wen'], ['u-left', 'Gone']]
+      .map(([user_id, account_name], i) => ({ company_id: CO, user_id, bank_name: 'Maybank', account_no: `11112222${i}${i}`, account_name })));
+    sb.tables.conts_employee_bank.push({ user_id: 'u-hr', bank_name: 'CIMB Bank', bank_account: '8000-111-222' });
+    return sb;
+  };
+  const byName = (sb: ReturnType<typeof world>, staff: Staff, payeeUserId: string, over: Record<string, unknown> = {}) => handIn(appFor(sb, staff), { payBack: 'finance', payeeUserId, ...over });
+
+  test('the list: active staff with a saved account but not the person, by name, with no account number in it', async () => {
+    const body = await (await get(appFor(withPeople(), OPS), '/payees')).text();
+    expect(JSON.parse(body)).toEqual({ payees: [{ userId: 'u-hr', name: 'Mei Ling', accountName: null }, { userId: 'u-boss', name: 'William', accountName: 'LIM WEI LIANG' }] });
+    expect(body).not.toMatch(/1111|8000/);
+    expect(await (await get(appFor(withPeople(), TECH), '/payees')).json()).toEqual({ payees: [] });
+  });
+
+  test("the claim keeps their saved account: finance's record, else HR's with the person's own name", async () => {
+    const sb = withPeople();
+    expect(await (await byName(sb, OPS, 'u-boss')).json()).toMatchObject({ route: 'finance' });
+    expect((await byName(sb, OPS, 'u-hr')).status).toBe(201);
+    expect(sb.tables.staff_receipts.map(r => [r.submitter_user_id, r.float_id, r.payee_bank_name, r.payee_account_no, r.payee_account_name])).toEqual([
+      ['u-ops', null, 'Maybank', '1111222200', 'LIM WEI LIANG'], ['u-ops', null, 'CIMB Bank', '8000111222', 'Mei Ling']]);
+  });
+
+  test('refused: nothing saved, no longer active, not on the list, or asked for by a field worker', async () => {
+    const sb = withPeople();
+    const typed = { bank: { bankName: 'Maybank', accountNo: '1234567890', accountName: 'AH WAI' } };
+    for (const who of ['u-none', 'u-left', 'u-nobody']) expect((await byName(sb, OPS, who, typed)).status).toBe(422);
+    expect((await byName(sb, TECH, 'u-boss', typed)).status).toBe(422);
+    expect(sb.tables.staff_receipts).toHaveLength(0);
+  });
+
+  test('my own list shows the account by its last four digits', async () => {
+    const sb = withPeople();
+    await byName(sb, OPS, 'u-boss');
+    const mine = await (await get(appFor(sb, OPS), '/receipts?month=2026-10')).text();
+    expect(JSON.parse(mine).receipts[0].bank).toEqual({ bankName: 'Maybank', accountNo: '•••• 2200', accountName: 'LIM WEI LIANG' });
+    expect(mine).not.toContain('1111222200');
+  });
+});
+
 describe('Claim to Me against a PO (chew, 2 Dec 2026: the same as Direct pay)', () => {
   const poWorld = () => {
     const sb = world();

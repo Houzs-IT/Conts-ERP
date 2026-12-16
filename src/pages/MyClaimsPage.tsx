@@ -26,18 +26,18 @@ import { useApi } from '../lib/useApi';
 import { api, errorMessage } from '../lib/api';
 import { date, monthLabel, rm, todayMyt } from '../lib/format';
 import {
-  bankProblem, RECEIPT_STATUS, RECEIPT_TONE, REQUEST_STATUS, REQUEST_TONE, describeClaimLine, postWithFiles, readReceipt, readRequestBill, receiptFileHref, renoReviewFileHref, requestBillFill, requestFileHref, thisMonthMyt,
-  type ClaimBank, type ClaimFile, type ClaimLine, type Me, type MyFloat, type PaymentRequest, type Receipt
+  RECEIPT_STATUS, RECEIPT_TONE, REQUEST_STATUS, REQUEST_TONE, describeClaimLine, postWithFiles, readReceipt, readRequestBill, receiptFileHref, renoReviewFileHref, requestBillFill, requestFileHref, thisMonthMyt,
+  type ClaimFile, type ClaimLine, type Me, type MyFloat, type PaymentRequest, type Receipt
 } from '../lib/claims';
 import { canResubmit, fixOnUtilityBills, lineDraftOf, reasonNote, wantedOnAgain } from '../lib/requestResubmit';
 import { balanceSen, billLabel, canAskBalance, onBill, quoteTotalOfNote, updatedFromBill } from '../lib/requestApInvoice';
 import { depositSen, percentOf } from '../lib/deposit';
+import { paidBackBy } from '../lib/claimBank';
 import { MAX_CLAIM_FILES, poGoesTo, poNote, posOfAddress } from '../lib/claimPos';
 import { smallerPhotos } from '../lib/smallerPhoto';
-import { ClaimBankFields, NO_BANK, useSavedBank } from '../components/ops/ClaimBankFields';
-import { usePortalText } from '../lib/portalI18n';
 import { LinesEditor, blankLine, toLines, type LineDraft } from './claims/ClaimLines';
 import { ClaimPos, useClaimPos, useOnePo } from './claims/ClaimPos';
+import { PaidBackTo, usePaidBackTo } from './claims/PaidBackTo';
 import { ClaimSection, FORM_FOOTER, GridRow, TWO_COLUMN_GRID, RowHelp } from './claims/FormLayout';
 import { SupplierPicker, type Supplier } from './claims/SupplierPicker';
 
@@ -132,22 +132,6 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
   const [kept, setKept] = useState<ClaimFile[]>(seed?.files ?? []);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  /* Paid back by transfer: the person confirms or changes the account on the claim, as the phone's Direct Claim to Me
-     does (chew, 23 Nov 2026); it starts from their saved details and a change stays on this claim. */
-  const t = usePortalText();
-  /* Someone whose department keeps petty cash chooses, as on the phone, whether this claim is paid from it or by
-     finance's transfer (chew, 26 Nov 2026: Alex's own claims are not all petty cash). */
-  const floatOffered = me.route === 'float';
-  const [payBack, setPayBack] = useState<'float' | 'finance'>('float');
-  const paidFromFloat = floatOffered && payBack === 'float';
-  const transfer = kind === 'claim' && !paidFromFloat;
-  const [ownBank, setOwnBank] = useSavedBank(transfer);
-  /* Handed in for someone else, who is paid (chew, 16 Dec 2026: KENG hands claims in for others): an account of its own,
-     so one person's number is never sent with another's name. */
-  const [forOther, setForOther] = useState(false);
-  const [otherBank, setOtherBank] = useState<ClaimBank>(NO_BANK);
-  const [bank, setBank] = forOther ? [otherBank, setOtherBank] : [ownBank, setOwnBank];
-  const [wrongBank, setWrongBank] = useState<keyof ClaimBank | null>(null);
   /* Claim to me */
   const [reading, setReading] = useState(false);
   const [spendDate, setSpendDate] = useState(todayMyt());
@@ -175,6 +159,15 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
   /* A claim for several POs: they take the place of the one supplier and PO, the typed amount and the lines. */
   const claimPos = useClaimPos(posOfAddress(ticked));
   const several = kind === 'claim' && claimPos.isOpen;
+  /* Someone whose department keeps petty cash chooses, as on the phone, whether this claim is paid from it or by
+     finance's transfer (chew, 26 Nov 2026: Alex's own claims are not all petty cash). */
+  const floatOffered = me.route === 'float';
+  const namesPo = several || !!poId;
+  const [payBackPicked, setPayBackPicked] = useState<'float' | 'finance' | null>(null);
+  const payBack = paidBackBy(payBackPicked, namesPo);
+  const paidFromFloat = floatOffered && payBack === 'float';
+  const transfer = kind === 'claim' && !paidFromFloat;
+  const paidBack = usePaidBackTo(transfer);
   const [payeeName, setPayeeName] = useState(seed && !seed.supplierId ? seed.payeeName : '');
   const [wantedOn, setWantedOn] = useState(wantedOnAgain(seed?.wantedOn ?? null, todayMyt()));
   const pq = poSearch.trim();
@@ -280,16 +273,16 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
     }
     const built = onPos ?? toLines(lines, askedSen);
     if (!built.ok) return setProblem(built.message);
-    const badBank = transfer ? bankProblem(bank) : null;
-    if (badBank) { setWrongBank(badBank); return setProblem('Check the bank account the money goes to.'); }
+    const paidTo = transfer ? paidBack.check() : null;
+    if (paidTo && !paidTo.ok) return setProblem(paidTo.wrong === 'payee' ? 'Choose who paid.' : 'Check the bank account the money goes to.');
     setBusy(true);
     try {
       if (kind === 'claim') {
         const made = await postWithFiles<{ receiptNo: string; route: 'float' | 'finance' }>('/claims/receipts',
           { spendDate, amountSen: askedSen, note: note.trim() || undefined, lines: built.lines,
             ...(several ? {} : { vendorName: vendorName.trim() || undefined, supplierId: supplier?.id, purchaseOrderId: poId || undefined }),
-            ...(transfer ? { payBack: 'finance', bank } : {}) }, several ? await smallerPhotos(files) : files);
-        toast({ tone: 'success', title: `Receipt ${made.receiptNo} handed in`, body: made.route === 'float' ? 'Your department\'s petty cash pays you back.' : `Finance pays ${forOther ? bank.accountName.trim() : 'you'} back by transfer.` });
+            ...(paidTo ? { payBack: 'finance', ...paidTo.send } : {}) }, several ? await smallerPhotos(files) : files);
+        toast({ tone: 'success', title: `Receipt ${made.receiptNo} handed in`, body: made.route === 'float' ? 'Your department\'s petty cash pays you back.' : `Finance pays ${paidTo?.name ?? 'you'} back by transfer.` });
       } else {
         const body = {
           type, supplierId: supplier?.id, purchaseOrderId: poId || undefined, payeeName: !poId && !supplier ? payeeName.trim() || undefined : undefined,
@@ -333,7 +326,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
         several ? { label: 'Purchase orders', value: String(claimPos.pos.length) } : { label: 'Lines', value: String(lines.length) },
         { label: 'Amount', value: shownSen ? rm(shownSen) : 'Not entered' },
         { label: claim ? 'Paid back by' : 'Paid by', value: claim ? (paidFromFloat ? 'Petty cash' : 'Finance, by transfer') : 'Finance, by transfer' },
-        ...(transfer ? [{ label: 'Paid back to', value: <WrappedFact text={forOther ? bank.accountName.trim() || 'Someone else' : 'You'} /> }] : []),
+        ...(transfer ? [{ label: 'Paid back to', value: <WrappedFact text={paidBack.shownName} /> }] : []),
       ]} />
       <p className="m-0 text-meta text-muted-ink">
         {claim ? (paidFromFloat ? 'Your department keeps petty cash, so it pays back once the receipt is checked.' : floatOffered ? 'Finance pays this one back by bank transfer; your petty cash is not used.' : 'Your department has no petty cash: finance pays back by bank transfer.')
@@ -363,8 +356,9 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
         {claim ? (
           <>
           {floatOffered && (
-            <ClaimSection title="Paid back by" hint={paidFromFloat ? 'Paid back from your department\'s petty cash' : 'Finance transfers it to the account under "Paid back to"; petty cash is not used'}>
-              <ChoiceChips label="Paid back by" value={payBack} onChange={v => setPayBack(v as 'float' | 'finance')}
+            <ClaimSection title="Paid back by" hint={!paidFromFloat ? 'Finance transfers it to the account under "Paid back to"; petty cash is not used'
+              : namesPo ? 'From your department\'s petty cash. What is on a PO is normally paid back by finance' : 'Paid back from your department\'s petty cash'}>
+              <ChoiceChips label="Paid back by" value={payBack} onChange={v => setPayBackPicked(v as 'float' | 'finance')}
                 options={[{ value: 'float', label: 'Petty cash' }, { value: 'finance', label: 'Finance, by transfer' }]} />
             </ClaimSection>
           )}
@@ -436,16 +430,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
             <LinesEditor lines={lines} setLines={setLines} totalSen={amountSen} department={me.lineDepartment} recoverOn={kind === 'direct' ? 'paid' : 'checked'} />
           </ClaimSection>
         )}
-        {transfer && (
-          <ClaimSection title="Paid back to" hint={forOther ? 'The person who paid: the whole claim goes to this account' : 'Your saved account; change it for this claim if needed'}>
-            <ChoiceChips label="Whose account" value={forOther ? 'other' : 'mine'} onChange={v => { setForOther(v === 'other'); setWrongBank(null); }}
-              options={[{ value: 'mine', label: 'Mine' }, { value: 'other', label: 'Someone else\'s' }]} />
-            <GridRow className="sm:[&>span]:col-span-3">
-              <ClaimBankFields bank={bank} wrong={wrongBank} t={t}
-                onChange={(k, v) => { setBank(b => ({ ...b, [k]: v })); if (wrongBank === k) setWrongBank(null); }} />
-            </GridRow>
-          </ClaimSection>
-        )}
+        {transfer && <PaidBackTo to={paidBack} />}
         <ClaimSection title="Note">
           <Field label="Anything finance should know (optional)" value={note} onChange={e => setNote(e.target.value)} maxLength={500} />
         </ClaimSection>

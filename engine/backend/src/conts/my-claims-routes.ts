@@ -6,6 +6,7 @@
 //   GET  /me                       who I am here: field or office, where my receipts go, whether I keep a float
 //   POST /extract                  { files: [{ name, mime, dataBase64 }], kind? } -> { amountSen, date, vendorName }; kind
 //                                  'request' (a Direct pay bill) adds { dueDate, summary, documentKind, supplier }
+//   GET  /payees                   who else a claim can be paid to by name: staff whose account is saved (office staff)
 //   POST /receipts                 hand in a receipt (paid from my department's float, or by finance)
 //   GET  /receipts?month=          my receipts
 //   POST /receipts/:id/withdraw    delete my receipt while finance has not checked it
@@ -36,7 +37,7 @@ import { CLAIM_WAITING_STATUSES, stillWaiting } from './finance-waiting';
 import { RECEIPT_COLS, allRows, filesOf, floatBalances, linesAndPos, monthRange, receiptView, staffNames, type FloatRow, type ReceiptRow } from './petty-cash-store';
 import { MAX_CLAIM_POS, claimOnPos, posNamed, posToClaim } from './po-claims';
 import type { Staff } from './staff-identity';
-import { bankDetailsOf } from './petty-cash-routes';
+import { bankDetailsOf, lastFour, sameName, savedBanksOf } from './petty-cash-routes';
 import { askTopUp, openTopUpRequests } from './petty-cash-topup';
 import { buildLines, defaultLineSubs, linesOnPo, withTargetLabels } from './claims-lines';
 import { readRecoveries, recoveriesOf, saveRecoveries } from './owner-recovery';
@@ -88,6 +89,35 @@ export const myBankHandler = async (c: Ctx): Promise<Response> => {
   /* HR keeps no name on the account: the person's own name is the likeliest, and the form lets them change it. */
   return c.json({ bank: bank ? { ...bank, accountName: bank.accountName || s.name || null } : null });
 };
+
+/** GET /payees — the staff a claim can be paid to by name, because their account is saved (chew, 16 Dec 2026: KENG hands
+ *  claims in for Mr Lim Wei Liang). Names only, with the name on the account when it is another: the number is read here
+ *  when the claim is handed in (savedPayee) and never goes to the form. Office staff only. */
+export const payeesHandler = async (c: Ctx): Promise<Response> => {
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  const me = staffOf(c);
+  if (me.field) return c.json({ payees: [] });
+  const sb = c.get('supabase');
+  const { data, error } = await sb.schema('public').from('conts_staff').select('id, full_name').eq('active', true);
+  if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
+  const others = ((data ?? []) as Array<{ id: string; full_name: string }>).filter(p => String(p.id) !== me.userId);
+  const saved = await savedBanksOf(sb, co.companyId, others.map(p => String(p.id)));
+  const payees = others.flatMap(p => {
+    const bank = saved.get(String(p.id));
+    return bank ? [{ userId: String(p.id), name: p.full_name, accountName: bank.accountName && !sameName(bank.accountName, p.full_name) ? bank.accountName : null }] : [];
+  }).sort((a, b) => a.name.localeCompare(b.name));
+  return c.json({ payees });
+};
+
+/** The saved account of the person a claim names, as the claim keeps it; null when they are not active staff or nothing
+ *  usable is saved. */
+async function savedPayee(sb: any, companyId: number, userId: string): Promise<ReturnType<typeof claimBank>> {
+  const { data } = await sb.schema('public').from('conts_staff').select('id, full_name').eq('id', userId).eq('active', true).maybeSingle();
+  const person = data as { id: string; full_name: string } | null;
+  const bank = person ? await bankDetailsOf(sb, companyId, String(person.id)) : null;
+  return bank ? claimBank({ ...bank, accountName: bank.accountName || person!.full_name }) : null;
+}
 
 export const extractHandler = async (c: Ctx): Promise<Response> => {
   const key = (c.env as { ANTHROPIC_API_KEY?: string } | undefined)?.ANTHROPIC_API_KEY;
@@ -145,7 +175,11 @@ export const handInHandler = async (c: Ctx): Promise<Response> => {
   /* Direct Claim to Me (chew, 12 Nov 2026): finance pays it back by transfer, to the bank given on the claim, and no float
      is touched. The saved bank records (HR's and finance's own) are only read, for the form's prefill (GET /my-bank). */
   const direct = b.payBack === 'finance';
-  const bank = direct ? claimBank(b.bank) : null;
+  /* Or to a member of staff named by the office: the account saved for them (GET /payees). */
+  const payeeUserId = direct && b.payeeUserId ? String(b.payeeUserId) : null;
+  if (payeeUserId && staff.field) return c.json({ error: 'validation', message: 'Paying someone else back is asked for by the office.' }, 422);
+  const bank = !direct ? null : payeeUserId ? await savedPayee(sb, co.companyId, payeeUserId) : claimBank(b.bank);
+  if (payeeUserId && !bank) return c.json({ error: 'validation', message: 'No bank account is saved for that person. Type the account instead.' }, 422);
   if (direct && !bank) return c.json({ error: 'validation', message: 'Enter the bank the money goes to: the bank, the account number (digits only) and the name on the account.' }, 422);
   /* The caller may name the receipt's id (a uuid): sent again after a lost reply, the same receipt comes back instead
      of a second one being made. */
@@ -264,7 +298,11 @@ export const myReceiptsHandler = async (c: Ctx): Promise<Response> => {
   const rows = all.sort((a, b) => String(b.spend_date).localeCompare(String(a.spend_date)) || b.receipt_no.localeCompare(a.receipt_no));
   const ids = rows.map(r => r.id);
   const [{ lines, pos }, files, names, recovers] = await Promise.all([linesAndPos(sb, rows), filesOf(sb, ids), staffNames(sb), recoveriesOf(sb, ids, 'receipt')]);
-  const views = rows.map(r => ({ ...receiptView(r, lines.get(r.id) ?? [], files.get(r.id) ?? [], names, pos), recoveries: recovers.get(r.id) ?? [] }));
+  /* The account by its last four digits: a claim paid to a colleague by name holds their number (GET /payees). */
+  const views = rows.map(r => {
+    const v = receiptView(r, lines.get(r.id) ?? [], files.get(r.id) ?? [], names, pos);
+    return { ...v, bank: v.bank && { ...v.bank, accountNo: lastFour(v.bank.accountNo) }, recoveries: recovers.get(r.id) ?? [] };
+  });
   return c.json({ receipts: await withTargetLabels(sb, co.companyId, views) });
 };
 
@@ -468,6 +506,7 @@ export function myClaimsRouter(source: 'session' | 'forward') {
   r.use('*', async (c, next) => { c.set('claimsSource', source); await next(); });
   r.get('/me', meHandler);
   r.get('/my-bank', myBankHandler);
+  r.get('/payees', payeesHandler);
   r.post('/extract', extractHandler);
   r.post('/receipts', handInHandler);
   r.get('/receipts', myReceiptsHandler);

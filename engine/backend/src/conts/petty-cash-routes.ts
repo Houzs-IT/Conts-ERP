@@ -400,20 +400,24 @@ export const financeReceiptsHandler = async (c: Ctx): Promise<Response> => {
   /* Only a claim still to be paid back carries the float note: one paid, rejected or in a float needs no warning. */
   const toPay = (r: { float_id: string | null; status: string; payback_pv_id: string | null }) =>
     !r.float_id && (r.status === 'HANDED_IN' || r.status === 'CHECKED') && !r.payback_pv_id;
+  const names = await staffNames(sb);
   const [views, saved, keepers] = await Promise.all([
-    receiptViews(sb, co.companyId, rows), savedBanksOf(sb, co.companyId, rows.map(r => r.submitter_user_id)),
+    receiptViews(sb, co.companyId, rows), savedBanksOf(sb, co.companyId, [...names.keys(), ...rows.map(r => String(r.submitter_user_id))]),
     floatKeepersOf(sb, co.companyId, rows.filter(toPay).map(r => String(r.submitter_user_id))),
   ]);
   /* Reading bank details is Ledger full's, as on GET /accounting/staff-bank (final review): view and edit see the bank,
      the name and the flags, with only the last four digits of the account. */
   const full = hasHouzsPerm(c, FULL_KEY);
+  /* An account that is not the person's own but is saved for someone else names them, so finance need not look it up
+     (chew, 16 Dec 2026: KENG's claims go to Mr Lim Wei Liang, saved as William). */
+  const savedFor = new Map([...saved].map(([userId, b]) => [digitsOf(b.accountNo), names.get(userId) ?? null]));
   /* Each line names its unit, job or project, for finance's Unit column (chew, 20 Nov 2026). */
   const labelled = await withTargetLabels(sb, co.companyId, views);
   return c.json({
     receipts: labelled.map((v, i) => {
       const bank = payBackBank(rows[i], saved.get(rows[i].submitter_user_id) ?? null);
       const keeps = toPay(rows[i]) ? keepers.get(String(rows[i].submitter_user_id)) ?? null : null;
-      return { ...v, payTo: claimPayee(v.submitterName, bank), bank: bank && !full ? { ...bank, accountNo: lastFour(bank.accountNo) } : bank, keepsFloat: keeps };
+      return { ...v, payTo: claimPayee(v.submitterName, bank), bankSavedFor: bank?.differsFromSaved ? savedFor.get(digitsOf(bank.accountNo)) ?? null : null, bank: bank && !full ? { ...bank, accountNo: lastFour(bank.accountNo) } : bank, keepsFloat: keeps };
     }),
   });
 };
@@ -823,7 +827,7 @@ export async function bankDetailsOf(sb: any, companyId: number, userId: string):
 
 const digitsOf = (v: string) => v.replace(/[\s-]/g, '');
 /** An account number shown to someone who may not read it whole: its last four digits. */
-const lastFour = (v: string) => `•••• ${digitsOf(v).slice(-4)}`;
+export const lastFour = (v: string) => `•••• ${digitsOf(v).slice(-4)}`;
 /** Where a receipt finance pays back goes: the bank given on the claim (Direct Claim to Me), else the person's saved
  *  details; null when there is neither. differsFromSaved tells finance that the claim's account number is not the
  *  saved one, or that nothing is saved to compare it with. */
@@ -838,11 +842,14 @@ export function payBackBank(r: Pick<ReceiptRow, 'payee_bank_name' | 'payee_accou
   return saved ? { ...saved, fromClaim: false, differsFromSaved: false } : null;
 }
 
+/** Two names alike but for case, spaces and punctuation. */
+const lettersOf = (v: string) => v.replace(/[^\p{L}]/gu, '').toUpperCase();
+export const sameName = (a: string, b: string): boolean => lettersOf(a) === lettersOf(b);
+
 /** Who a claim's money goes to: the person who handed it in, or the name on the account when the claim gives one that is
  *  not theirs (chew, 16 Dec 2026: KENG hands claims in for others, so the money goes to another person's account). */
 export function claimPayee(who: string, bank: ReturnType<typeof payBackBank>): string {
-  const letters = (v: string) => v.replace(/[^\p{L}]/gu, '').toUpperCase();
-  return bank?.differsFromSaved && bank.accountName && letters(bank.accountName) !== letters(who) ? bank.accountName : who;
+  return bank?.differsFromSaved && bank.accountName && !sameName(bank.accountName, who) ? bank.accountName : who;
 }
 
 export const receiptVoucherHandler = async (c: Ctx): Promise<Response> => {

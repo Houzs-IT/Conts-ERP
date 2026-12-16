@@ -1,7 +1,7 @@
 /* Make voucher on staff claims fills the New voucher form (chew, 16 Nov 2026). A claim handed in for someone else pays that
    person (chew, 16 Dec 2026: KENG hands claims in for others). */
 import { describe, expect, test } from "vitest";
-import { voucherPrefill } from "./PaymentRequests";
+import { accountNote, voucherPrefill } from "./PaymentRequests";
 import type { Receipt } from "./claimsQueries";
 
 const claim = (receiptNo: string, over: Partial<Receipt> = {}): Receipt => ({
@@ -28,4 +28,10 @@ describe("the voucher form filled in from claims", () => {
   test("an engine that does not say yet: the person who handed it in", () => {
     expect(prefill(claim("CLM-2612-058", { payTo: undefined })).payeeName).toBe("KENG");
   });
+});
+
+test("beside the account: nothing for the person's own, whose it is when it is saved for a colleague, else a warning", () => {
+  expect(accountNote(claim("CLM-2612-058", { bank: { ...forAli.bank!, differsFromSaved: false } }))).toBe("");
+  expect(accountNote({ ...forAli, bankSavedFor: "William" })).toBe(" · William's saved account");
+  expect(accountNote(forAli)).toBe(" · not the saved account");
 });
