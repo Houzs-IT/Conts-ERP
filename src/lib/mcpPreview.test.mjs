@@ -79,13 +79,19 @@ test('a dry run refuses every binding but the transaction and plain settings', (
 });
 
 test('every previewed entry: high (never from the chat), no reason, admitted by the fence, never a delete', () => {
-  // Routes the delete scan found deleting rows in some runs stay open only through the dry run (C.deleteBlocked).
-  for (const id of ['tasks_bulk_assign', 'reservations_create', 'statements_generate']) {
+  // A route the delete scan flags stays closed even with a dry run (review of #1780); the dry run's own delete check
+  // is a second layer only.
+  for (const id of ['tasks_bulk_assign', 'reservations_create', 'statements_generate', 'housekeeping_assign_building']) {
     const e = C.catalogEntry(id);
-    assert.equal(C.deleteBlocked(e), false, id);
-    assert.equal(C.deleteBlocked({ ...e, preview: undefined }), true, `${id} without its dry run`);
+    assert.equal(C.deleteBlocked(e), true, id);
+    assert.equal(e.tier, 'excluded', id);
   }
-  assert.ok(PREVIEWED.length >= 35, `${PREVIEWED.length}`);
+  // Closed by the same review: sends queued outside, channel prices, standing rules, runs that never match.
+  for (const id of ['payouts_update', 'rates_set', 'rates_bulk', 'pricing_batch', 'holidays_create', 'holidays_load', 'automations_update', 'penalties_create', 'payouts_run']) {
+    assert.equal(C.catalogEntry(id).tier, 'excluded', id);
+    assert.ok(C.catalogEntry(id).reason, id);
+  }
+  assert.ok(PREVIEWED.length >= 15, `${PREVIEWED.length}`);
   for (const e of PREVIEWED) {
     assert.equal(e.tier, 'high', e.id);
     assert.equal(e.reason, undefined, e.id);
@@ -94,8 +100,7 @@ test('every previewed entry: high (never from the chat), no reason, admitted by 
     assert.notEqual(e.method, 'DELETE', e.id);
     assert.ok(!C.NORMAL_ALLOW.has(e.id), e.id);
   }
-  for (const id of ['payouts_create', 'payouts_run', 'payouts_update', 'payroll_generate', 'housekeeping_plan', 'tasks_bulk_assign', 'housekeeping_assign_building',
-    'reservations_create', 'expenses_create', 'contracts_create']) assert.ok(PREVIEWED.some(e => e.id === id), `${id} is previewed`);
+  for (const id of ['payouts_create', 'payroll_generate', 'housekeeping_plan', 'expenses_create', 'contracts_create']) assert.ok(PREVIEWED.some(e => e.id === id), `${id} is previewed`);
   // Made in the engine at once (another system): a dry run cannot roll that back, so they stay closed with the reason.
   for (const id of ['housekeeping_cleaning_invoices_create', 'expenses_utilities_payment_requests_create']) {
     assert.equal(C.catalogEntry(id).tier, 'excluded', id);
@@ -150,7 +155,7 @@ function erp({ plans = [{ ok: true, status: 200, answer: {}, changes: plan('0b1c
   return { st, deps, approval };
 }
 
-const RUN = { action_id: 'payouts_run', changes: { payoutIds: ['ZZTEST-PO1'], reason: 'ZZTEST December run' } };
+const RUN = { action_id: 'payouts_create', changes: { statementIds: ['ZZTEST-ST1'] } };
 
 test('propose: the dry run lists what it changes on the card, stores its key, and writes nothing', async () => {
   const { st, deps } = erp();
@@ -158,7 +163,7 @@ test('propose: the dry run lists what it changes on the card, stores its key, an
   assert.equal(p.ok, true, p.message);
   assert.equal(st.writes.length, 0);
   assert.equal(st.previews.length, 1);
-  assert.deepEqual(st.previews[0], { entryId: 'payouts_run', method: 'POST', path: '/api/payouts/run', body: RUN.changes });
+  assert.deepEqual(st.previews[0], { entryId: 'payouts_create', method: 'POST', path: '/api/payouts', body: RUN.changes });
   const card = p.body.summary;
   assert.match(card, /What it changes when it runs .* 2 records/);
   assert.match(card, /payouts new#1 \(new\)/);
@@ -181,12 +186,12 @@ test('approve: one real run as the person, committed only when it does what was 
   assert.equal(a.ok, true, a.message);
   assert.equal(same.st.previews.length, 2, 'one run at propose (rolled back), one at approval');
   assert.equal(same.st.commits.length, 1);
-  assert.equal(same.st.commits[0].path, '/api/payouts/run');
+  assert.equal(same.st.commits[0].path, '/api/payouts');
   assert.equal(same.st.writes.length, 0, 'never a second, unchecked call');
   const again = await X.approveChange(same.approval(), p.body.confirmationId);
   assert.equal(again.ok, false, 'approved twice');
   assert.equal(same.st.commits.length, 1);
-  assert.ok(same.st.audits.some(r => r.action === 'ai_connector.payouts_run' && r.after?.via === 'ai_connector'));
+  assert.ok(same.st.audits.some(r => r.action === 'ai_connector.payouts_create' && r.after?.via === 'ai_connector'));
 
   const stale = erp({ plans: [
     { ok: true, status: 200, answer: {}, changes: plan('a', 't1') },

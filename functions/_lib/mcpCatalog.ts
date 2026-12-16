@@ -169,21 +169,18 @@ export function deletesRowsUnallowed(method: string, path: string): boolean {
   return scan.tables.some(t => !allow.tables.includes(t));
 }
 
-/** Whether the no-delete rule closes an entry. A previewed entry (mcpPreview.ts) whose route deletes rows only in some
- *  runs (a recompute that replaces rows it made, e.g. a job's cleaner list) stays open: its dry run refuses every run
- *  that deletes a row, or marks one deleted, at propose; and the approved run commits only when it deleted nothing. So
- *  nothing is ever deleted through it. A soft delete the scan found stays closed (the run's own flag may not show it). */
+/** Whether the no-delete rule closes an entry: the static scan alone (review of #1780). A previewed entry's dry run
+ *  also refuses any run that deletes, as a second layer, but never opens a route the scan flags. */
 export function deleteBlocked(e: Pick<CatalogEntry, 'method' | 'path' | 'preview'>): boolean {
-  if (!deletesRowsUnallowed(e.method, e.path)) return false;
-  const scan = DELETE_SCAN[`${e.method.toUpperCase()} ${e.path}`];
-  return !(e.preview && scan && !scan.soft);
+  return deletesRowsUnallowed(e.method, e.path);
 }
 
 /** The rule applied to every catalog entry as it is loaded, after mcpCatalogData.ts: a delete is excluded (never), with
  *  the reason, and no named tool may use it inside its own step either (`internal` dropped). An override never lifts
  *  it. A route that deletes rows beyond its override is excluded too. */
 export function enforceNoDelete(e: CatalogEntry): CatalogEntry {
-  const { internal: _internal, ...rest } = e;
+  // An excluded entry keeps no dry run either (a preview never opens what the scan closes).
+  const { internal: _internal, preview: _preview, ...rest } = e;
   if (isDeleteRoute(e.method, e.path)) return { ...rest, tier: 'excluded', reason: NO_DELETE_REASON };
   if (isRelayedWrite(e.method, e.path)) return { ...rest, tier: 'excluded', reason: RELAYED_REASON };
   if (deleteBlocked(e)) return { ...rest, tier: 'excluded', reason: ROWS_DELETE_REASON };

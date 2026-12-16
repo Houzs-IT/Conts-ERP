@@ -157,12 +157,13 @@ test('round 2, Conts: user accounts, access, security and approval settings, inv
   // Whole runs (independent review of 4ec5f9a7), and a "create" that also changes existing records (re-review of
   // 76c24ac4: a voucher pays down an invoice): offered only through their dry run (owner, 16 Dec 2026), which lists
   // every record they change on the approval card; high, never from the chat.
-  for (const [m, p] of [['POST', '/api/payouts'], ['PATCH', '/api/payouts'], ['POST', '/api/payouts/run'], ['POST', '/api/reservations/mark-paid-out'], ['POST', '/api/payroll/generate'],
-    ['POST', '/api/payment-vouchers']]) {
+  for (const [m, p] of [['POST', '/api/payouts'], ['POST', '/api/reservations/mark-paid-out'], ['POST', '/api/payroll/generate'], ['POST', '/api/payment-vouchers']]) {
     const e = C.CATALOG.find(x => x.method === m && x.path === p);
     assert.equal(e.tier, 'high', `${m} ${p}`);
     assert.equal(e.preview, true, `${m} ${p}`);
   }
+  // A payout's state change queues the owner's notice; a payout run's reference is random: excluded (review of #1780).
+  for (const [m, p] of [['PATCH', '/api/payouts'], ['POST', '/api/payouts/run']]) assert.equal(tierOf(m, p), 'excluded', `${m} ${p}`);
   // Owners: never their bank or IC details through an AI app.
   for (const [m, p] of [['PATCH', '/api/owners/:id'], ['POST', '/api/owners']]) {
     const e = C.CATALOG.find(x => x.method === m && x.path === p);
@@ -729,12 +730,14 @@ test('independent review item 6: a high entry is offered only with a read that f
   // Ratchet: every offered high entry can show what it changes.
   for (const e of C.CATALOG.filter(x => x.tier === 'high')) assert.ok(C.hasBeforeRead(e), `${e.id}: high with no usable read (exclude it or give it a by-id read)`);
   // Bulk and whole-run actions are offered only through their dry run (mcpPreview.ts): high, never from the chat.
-  for (const id of ['payouts_run', 'payroll_generate', 'statements_generate', 'rates_bulk', 'pricing_batch']) {
+  for (const id of ['payouts_create', 'payroll_generate']) {
     const e = C.catalogEntry(id);
     assert.equal(e.tier, 'high', id);
     assert.equal(e.preview, true, id);
   }
-  for (const id of ['statements_send', 'attendance_delete', 'payroll_advances_delete']) {
+  // Closed even with a dry run (review of #1780): a run that can never match (random reference), a delete the scan
+  // finds, channel prices, sends queued outside.
+  for (const id of ['payouts_run', 'statements_generate', 'rates_bulk', 'pricing_batch', 'statements_send', 'attendance_delete', 'payroll_advances_delete']) {
     const e = C.catalogEntry(id) ?? C.CATALOG.find(x => x.id.startsWith(id));
     assert.equal(e?.tier ?? 'excluded', 'excluded', id);
   }
@@ -852,11 +855,11 @@ test('re-review 2 and 5: cleaner pay, re-pricing, reinstating and guest review r
   for (const id of ['housekeeping_tasks_create', 'housekeeping_tasks_assign', 'housekeeping_plan', 'tasks_bulk_assign', 'housekeeping_assign_building', 'maintenance_issues_no_job']) {
     assert.notEqual(C.catalogEntry(id).tier, 'normal', id);
   }
-  // Bulk cleaning plans and assignments: only through their dry run (owner, 16 Dec 2026), every job they change listed.
-  for (const id of ['housekeeping_plan', 'tasks_bulk_assign', 'housekeeping_assign_building']) {
-    assert.equal(C.catalogEntry(id).tier, 'high', id);
-    assert.equal(C.catalogEntry(id).preview, true, id);
-  }
+  // The cleaning plan: only through its dry run (owner, 16 Dec 2026), every job it makes listed. Bulk assign and
+  // assign building replace a job's cleaner rows (the delete scan): excluded, dry run or not (review of #1780).
+  assert.equal(C.catalogEntry('housekeeping_plan').tier, 'high');
+  assert.equal(C.catalogEntry('housekeeping_plan').preview, true);
+  for (const id of ['tasks_bulk_assign', 'housekeeping_assign_building']) assert.equal(C.catalogEntry(id).tier, 'excluded', id);
   const job = C.catalogEntry('cleaning_job_update');
   for (const k of ['kind', 'day', 'scheduledFor', 'dueAt', 'amount', 'chargeTo', 'completedAt']) assert.equal(C.tierFor(job, { [k]: 'x' }), 'high', k);
   assert.equal(C.tierFor(job, { instructions: 'ZZTEST' }), 'normal');
@@ -1001,9 +1004,7 @@ test('no delete: every handler that runs DELETE FROM or a soft delete is never, 
     const e = C.CATALOG.find(x => x.method === m && x.path === p);
     if (!e) continue; // the ratchet names it
     const allow = WRITE_OVERRIDES[k]?.allowDelete;
-    // Or a previewed entry (C.deleteBlocked): its dry run refuses any run that deletes, and the approved run commits only
-    // when it deleted nothing (mcpPreview.ts).
-    const covered = (!!allow && allow.reason.trim() && scan.tables.every(t => allow.tables.includes(t)) && (!scan.soft || allow.soft)) || !C.deleteBlocked(e);
+    const covered = !!allow && allow.reason.trim() && scan.tables.every(t => allow.tables.includes(t)) && (!scan.soft || allow.soft);
     if (e.tier !== 'excluded' && !covered) bad.push(`${k}: deletes ${scan.tables.join(', ')}${scan.soft ? ' (soft)' : ''} with no override`);
     if (!covered) {
       assert.equal(C.fenceAdmits(e), false, k);

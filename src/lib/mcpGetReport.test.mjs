@@ -42,51 +42,56 @@ test('every report is a GET route the ERP serves and the read gate admits', () =
     const file = spec.path.replace(/^\/api\//, '').replace(':id', '[id]').replace(/\/(in|out)$/, '/[side]');
     assert.ok(ROUTES.includes(`'../api/${file}'`) || ROUTES.includes(`'../api/${file}/index'`), `${name}: ${file} is a served route`);
   }
-  for (const want of ['/api/attendance/:id/photo/in', '/api/expenses/report', '/api/finance/expenses', '/api/housekeeping/cleaning-invoices/:id/print',
-    '/api/operations/service-prices/export', '/api/payouts/export', '/api/reservations/export', '/api/statements/pdf']) {
+  for (const want of ['/api/expenses/report', '/api/finance/expenses', '/api/housekeeping/cleaning-invoices/:id/print',
+    '/api/operations/service-prices/export', '/api/reservations/export', '/api/statements/pdf']) {
     assert.ok(Object.values(G.REPORT_FILES).some(s => s.path === want), want);
   }
+  // Closed: the payouts bank file (full account numbers; blocked for every AI read) and attendance selfies (owner).
+  for (const name of ['payouts', 'attendance_photo_in', 'attendance_photo_out']) assert.equal(G.REPORT_FILES[name], undefined, name);
+  assert.equal(A.classifyPath('/api/payouts/export').ok, false);
+  assert.ok(!Object.values(G.REPORT_FILES).some(s => /payouts|photo/.test(s.path)));
 });
 
 test('the address: the screen\'s own route, its filters only, a record id only where the route takes one', () => {
-  const a = G.reportPath('report:payouts', { period: '2026-11', state: 'pending' });
-  assert.equal(a.path, '/api/payouts/export?period=2026-11&state=pending');
+  const a = G.reportPath('report:expenses_report', { month: '2026-11', category: 'cleaning' });
+  assert.equal(a.path, '/api/expenses/report?month=2026-11&category=cleaning');
   const b = G.reportPath('report:expenses', { month: '2026-11' });
   assert.equal(b.path, '/api/finance/expenses?month=2026-11&export=1');
   const c = G.reportPath('report:cleaning_invoice:ZZTEST-INV1', {});
   assert.equal(c.path, '/api/housekeeping/cleaning-invoices/ZZTEST-INV1/print?format=pdf');
-  assert.equal(G.reportPath('report:attendance_photo_in:ZZTEST-A1').path, '/api/attendance/ZZTEST-A1/photo/in');
-  assert.match(G.reportPath('report:payouts', { zztest: 1 }).error, /not one this report takes/);
-  assert.match(G.reportPath('report:payouts', { period: { a: 1 } }).error, /short plain value/);
-  assert.match(G.reportPath('report:payouts', { q: 'a\nb' }).error, /short plain value/);
+  assert.match(G.reportPath('report:attendance_photo_in:ZZTEST-A1').error, /Not a report/);
+  assert.match(G.reportPath('report:payouts', {}).error, /Not a report/);
+  assert.match(G.reportPath('report:service_prices', { zztest: 1 }).error, /not one this report takes/);
+  assert.match(G.reportPath('report:service_prices', { domain: { a: 1 } }).error, /short plain value/);
+  assert.match(G.reportPath('report:service_prices', { domain: 'a\nb' }).error, /short plain value/);
   assert.match(G.reportPath('report:cleaning_invoice', {}).error, /needs the record id/);
-  assert.match(G.reportPath('report:payouts:ZZTEST', {}).error, /takes no record id/);
+  assert.match(G.reportPath('report:service_prices:ZZTEST', {}).error, /takes no record id/);
   assert.match(G.reportPath('report:users', {}).error, /Not a report/);
-  assert.match(G.reportPath('report:attendance_photo_in:../../x').error, /Not a report/);
+  assert.match(G.reportPath('report:cleaning_invoice:../../x').error, /Not a report/);
   // A filter cannot change the fixed part (the table's Export).
   assert.match(G.reportPath('report:expenses', { export: '0' }).error, /not one this report takes/);
 });
 
 test('the file comes back in the reply, as the person; the route\'s refusal stands; CSV is checked for links', async () => {
   const csv = 'unit,amount\nZZTEST-1,100\nsee https://evil.example/x,1\n';
-  const ok = erp({ '/api/payouts/export': { type: 'text/csv; charset=utf-8', body: csv } });
-  const r = await G.runGetReport(ok.deps, 'report:payouts', { period: '2026-11' });
+  const ok = erp({ '/api/operations/service-prices/export': { type: 'text/csv; charset=utf-8', body: csv } });
+  const r = await G.runGetReport(ok.deps, 'report:service_prices', { domain: 'cleaning' });
   assert.equal(r.isError, false, r.text);
-  assert.deepEqual(ok.asked, ['/api/payouts/export?period=2026-11']);
+  assert.deepEqual(ok.asked, ['/api/operations/service-prices/export?domain=cleaning']);
   assert.equal(r.attached.length, 1);
   const sent = JSON.stringify(r.attached[0]);
   assert.ok(!sent.includes('evil.example'), 'links scrubbed');
-  assert.match(r.text, /bank upload/);
+  assert.match(r.text, /Service items/);
 
   for (const status of [401, 403, 404]) {
-    const no = erp({ '/api/payouts/export': { type: 'text/csv', body: csv } }, status);
-    const x = await G.runGetReport(no.deps, 'report:payouts', {});
+    const no = erp({ '/api/operations/service-prices/export': { type: 'text/csv', body: csv } }, status);
+    const x = await G.runGetReport(no.deps, 'report:service_prices', {});
     assert.equal(x.isError, true);
     assert.equal(x.status, status);
     assert.match(x.text, /Not available to your role/);
   }
   const bad = erp({});
-  const y = await G.runGetReport(bad.deps, 'report:payouts', { zztest: 1 });
+  const y = await G.runGetReport(bad.deps, 'report:service_prices', { zztest: 1 });
   assert.equal(y.status, 400);
   assert.equal(bad.asked.length, 0, 'nothing read for a refused address');
 });

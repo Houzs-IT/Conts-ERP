@@ -74,7 +74,12 @@ const gated = (sql: NonNullable<Env['TX']>, store: DryStore) => new Proxy(sql, {
   get(t, k, r) {
     const v = Reflect.get(t, k, r);
     if (k !== 'unsafe' || typeof v !== 'function') return v;
-    return (...a: unknown[]) => { if (!store.open) throw new Error('dry run: answered, closed'); return (v as (...x: unknown[]) => unknown).apply(t, a); };
+    return (...a: unknown[]) => {
+      if (!store.open) throw new Error('dry run: answered, closed');
+      // TRUNCATE empties a table without counting a deleted row (pg_stat_xact_user_tables): refused outright.
+      if (/\btruncate\b/i.test(String(a[0] ?? ''))) throw new OutsideDuringDryRun('TRUNCATE');
+      return (v as (...x: unknown[]) => unknown).apply(t, a);
+    };
   },
 });
 
@@ -98,6 +103,11 @@ const SAFE_TABLE = /^[a-z_][a-z0-9_]{0,62}$/;
 /** Tables of the ERP's own bookkeeping that any request touches (its session, the trail, the idempotency record, the
  *  connector's own rows, running numbers, in-app notices): not part of what an action changes. */
 const BOOKKEEPING = /^(audit_log|idempotency_keys|user_sessions|login_events|mcp_[a-z_]+|booking_ref_counters|document_counters|user_notifications)$/;
+/** Tables whose rows are sent out of the company once committed (emails and WhatsApp, Channex updates, guest
+ *  messages, any outbox or queue): a run that adds or changes one cannot be previewed, in any status. */
+const OUTWARD = /^(notification_log|channex_outbox|messages|[a-z_]*(outbox|queue)[a-z_]*)$/;
+export const PREVIEW_SENDS = 'It queues something to be sent outside the company (an email, a WhatsApp, a channel update or a guest message), so it cannot be shown before it runs. Do it in the ERP.';
+export const PREVIEW_OTHER_SCHEMA = 'It writes outside the ERP\'s own tables, which the preview cannot list. Do it in the ERP.';
 
 type Run = { ok: true; status: number; answer: unknown; raw: PlanChange[] } | { ok: false; status: number; message: string };
 const COULD_NOT = { ok: false as const, status: 500, message: 'The preview could not be worked out. Do it in the ERP.' };
@@ -124,12 +134,16 @@ async function runOnce(env: Env, call: (env: Env) => Promise<Response>, keep: (r
         throw new Rollback({ ok: false, status: res.status, message: typeof msg === 'string' && msg ? msg : `The ERP answered ${res.status}.` });
       }
       // Every table the run wrote, from the transaction's own statistics; then each row it wrote there (xmin).
-      const touched = await all<{ t: string; del: number }>(tx,
-        `SELECT relname AS t, n_tup_del::int AS del FROM pg_stat_xact_user_tables WHERE schemaname = current_schema() AND (n_tup_ins + n_tup_upd + n_tup_del) > 0 ORDER BY relname`);
+      // Every schema: a write anywhere but the ERP's own tables is refused, as is any send queued, and a delete in
+      // any table (the ERP's bookkeeping included) shows as one.
+      const touched = await all<{ t: string; del: number; mine: boolean }>(tx,
+        `SELECT relname AS t, n_tup_del::int AS del, (schemaname = current_schema()) AS mine FROM pg_stat_xact_user_tables WHERE (n_tup_ins + n_tup_upd + n_tup_del) > 0 ORDER BY relname`);
+      if (touched.some(x => !x.mine)) throw new Rollback({ ok: false, status: 409, message: PREVIEW_OTHER_SCHEMA });
+      if (touched.some(x => OUTWARD.test(x.t))) throw new Rollback({ ok: false, status: 409, message: PREVIEW_SENDS });
       const raw: PlanChange[] = [];
       for (const { t, del } of touched) {
-        if (BOOKKEEPING.test(t) || !SAFE_TABLE.test(t)) continue;
         if (del > 0) raw.push({ table: t, id: `${del} row(s)`, action: `${t}.delete`, before: null, after: null });
+        if (BOOKKEEPING.test(t) || !SAFE_TABLE.test(t)) continue;
         for (const n of await all<Obj>(tx, `SELECT * FROM "${t}" WHERE ${MINE}`)) raw.push({ table: t, id: String(n.id ?? '?'), action: `${t}.write`, before: null, after: maskSecrets(n) });
       }
       if (await keep(raw)) return { ok: true, status: res.status, answer, raw, kept: true };

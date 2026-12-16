@@ -633,7 +633,8 @@ export function scrubMime(entity: string, depth = 0): string {
  * "report:<name>:<recordId>", with `filters` as the screen sends them. Each is the screen's own GET route, read in
  * process as the person: the route's own access check, company scope and row scope decide, exactly as on the screen,
  * and the read gate (mcpAccess.ts classifyPath) applies first. Text (CSV, a print-ready page) is checked for links
- * like every text file. A record's own files (documents/:id/download) are already get_document's file list.
+ * like every text file. A record's own files (documents/:id/download) are already get_document's file list. Not
+ * here: the payouts bank file (full account numbers; blocked for AI reads) and attendance selfies (owner to decide).
  */
 export interface ReportFile {
   /** The route; `:id` is the record id from the fileId. */
@@ -647,14 +648,11 @@ export interface ReportFile {
 }
 export const REPORT_FILES: Readonly<Record<string, ReportFile>> = {
   reservations: { path: '/api/reservations/export', fileName: 'reservations.csv', label: 'Reservations list as CSV (the list\'s tab (view), to-do card, filters and searches)', filters: ['view', 'todo', 'q', 'ref', 'guest', 'unit', 'channel', 'stay', 'gross', 'status', 'ch', 'building', 'st', 'country', 'from', 'to', 'cancelledFrom', 'cancelledTo', 'sort'] },
-  payouts: { path: '/api/payouts/export', fileName: 'payouts.csv', label: 'Owner payouts as CSV (the bank upload)', filters: ['period', 'state', 'q', 'group', 'ids'] },
   expenses_report: { path: '/api/expenses/report', fileName: 'expenses-report.csv', label: 'Expenses report as CSV', filters: ['month', 'category', 'building', 'unit', 'owner', 'q', 'unitId', 'period'] },
   expenses: { path: '/api/finance/expenses', fileName: 'expenses.json', label: 'Expenses table export (every row, as the table\'s Export reads it)', filters: ['month', 'category', 'building', 'unit', 'owner', 'q', 'sort', 'view'], fixed: { export: '1' } },
   service_prices: { path: '/api/operations/service-prices/export', fileName: 'service-prices.csv', label: 'Service items with today\'s prices as CSV', filters: ['domain'] },
   statement: { path: '/api/statements/pdf', fileName: 'owner-statement.html', label: 'Owner statement, print-ready (Save as PDF); get_document gives its PDF', filters: ['id'] },
   cleaning_invoice: { path: '/api/housekeeping/cleaning-invoices/:id/print', fileName: 'cleaning-invoice.pdf', label: 'Cleaning invoice to a client as PDF (or a payment\'s receipt with payment=)', filters: ['payment'], fixed: { format: 'pdf' } },
-  attendance_photo_in: { path: '/api/attendance/:id/photo/in', fileName: 'clock-in.jpg', label: 'An attendance record\'s clock-in selfie', filters: [] },
-  attendance_photo_out: { path: '/api/attendance/:id/photo/out', fileName: 'clock-out.jpg', label: 'An attendance record\'s clock-out selfie', filters: [] },
 };
 
 const REPORT_ID = /^report:([a-z_]{2,40})(?::([A-Za-z0-9._-]{1,100}))?$/;
