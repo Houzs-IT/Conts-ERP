@@ -17,6 +17,7 @@
 
 import { useMemo, useState } from 'react';
 import { DEPARTMENT_OPTIONS, DepartmentSelect } from '../../conts/department';
+import { ProjectPicker, UnitPicker } from '../../conts/Pickers';
 import { useSearchParams } from 'react-router-dom';
 import { Button } from '@2990s/design-system';
 import { Download, Printer } from 'lucide-react';
@@ -59,6 +60,8 @@ export const ledgerParamsFromSearch = (params: URLSearchParams): LedgerParams =>
     toAccount: params.get('toAccount') ?? '',
     showReversed: ['1', 'true'].includes(params.get('showReversed') ?? ''),
     department: DEPARTMENT_OPTIONS.find((o) => o.value === params.get('department'))?.value ?? '',
+    unit: params.get('unit') ?? '',
+    project: /^\d+$/.test(params.get('project') ?? '') ? Number(params.get('project')) : null,
   };
 };
 
@@ -128,6 +131,8 @@ export const GeneralLedger = () => {
     if (next.toAccount) q.set('toAccount', next.toAccount); else q.delete('toAccount');
     if (next.showReversed) q.set('showReversed', '1'); else q.delete('showReversed');
     if (next.department) q.set('department', next.department); else q.delete('department');
+    if (next.unit) q.set('unit', next.unit); else q.delete('unit');
+    if (next.project != null) q.set('project', String(next.project)); else q.delete('project');
     setParams(q, { replace: true });
   };
 
@@ -150,6 +155,8 @@ export const GeneralLedger = () => {
             onChange={(code) => { setAdding(''); if (code && !picked.includes(code)) update({ accounts: [...picked, code], fromAccount: '', toAccount: '' }); }} />
         </span>
         <DepartmentSelect label="Ledger department" blank="All departments" value={p.department ?? ''} onChange={(d) => update({ department: d })} />
+        <span style={{ minWidth: 200 }}><UnitPicker value={p.unit || null} onChange={(id) => update({ unit: id ?? '' })} ariaLabel="Ledger unit" placeholder="All units" /></span>
+        <span style={{ minWidth: 220 }}><ProjectPicker value={p.project ?? null} onChange={(id) => update({ project: id })} ariaLabel="Ledger project" placeholder="All projects" /></span>
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 'var(--fs-13)', cursor: 'pointer' }}>
           <input type="checkbox" checked={Boolean(p.showReversed)} onChange={(e) => update({ showReversed: e.target.checked })} aria-label="Show reversed entries" />
           Show reversed entries
