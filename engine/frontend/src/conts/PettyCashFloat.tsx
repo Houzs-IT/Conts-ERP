@@ -191,6 +191,9 @@ export function PettyCashFloat() {
           <span className="block text-xs text-ink-muted">
             {r.lines.map((l) => [deptLabel(l), l.maintenanceIssueId ? "maintenance job" : null, l.projectId != null ? projectName(l.projectId) : null].filter(Boolean).join(" · ")).join("; ")}
           </span>
+          {r.note?.trim() && (
+            <span className="block text-xs text-ink-muted whitespace-pre-line" data-testid="receipt-note">Note: {r.note.trim()}</span>
+          )}
         </span>
       ),
     },

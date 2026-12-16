@@ -14,7 +14,7 @@ const receipt = (over: Partial<Receipt>): Receipt => ({
   source: "web", lines: [{ id: "L1", department: "supply", unitId: null, maintenanceIssueId: null, projectId: null, accountCode: "905-0000", amountSen: 4800, description: "Screws 2 boxes" }],
   files: [], ...over,
 });
-const receipts = [receipt({}), receipt({ id: "R2", receiptNo: "CLM-2612-011", status: "REJECTED" }), receipt({ id: "R3", receiptNo: "CLM-2612-012", purchaseOrderId: "P1", poNumber: "TC-PO-2612-001" })];
+const receipts = [receipt({}), receipt({ id: "R2", receiptNo: "CLM-2612-011", status: "REJECTED", note: "Lalamove: tiles to Candela No.46" }), receipt({ id: "R3", receiptNo: "CLM-2612-012", purchaseOrderId: "P1", poNumber: "TC-PO-2612-001" })];
 vi.mock("./claimsQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./claimsQueries")>()),
   useFloatReceipts: () => ({ data: { float: { id: "F1", floatSen: 100000, balanceSen: 50000, low: false, lastTopUpOn: null, accountCode: "315-0100", accountName: "PETTY CASH - ALEX", keeperName: "Alex", departmentName: "Renovation", canIssuePo } as FloatSummary, receipts }, isLoading: false, isError: false, refetch: vi.fn() }),
@@ -55,5 +55,16 @@ describe("Issue PO on a petty cash receipt", () => {
     canIssuePo = true; edit = false;
     draw();
     expect(screen.queryByRole("button", { name: "Issue PO" })).toBeNull();
+  });
+});
+
+// The note the submitter wrote for finance shows on the float page (finance, 16 Dec 2026: what was the Lalamove for?).
+describe("the submitter's note", () => {
+  it("shows under what the receipt was for, and only where there is one", () => {
+    canIssuePo = true; edit = true;
+    draw();
+    const notes = screen.getAllByTestId("receipt-note");
+    expect(notes).toHaveLength(1);
+    expect(notes[0]!.textContent).toBe("Note: Lalamove: tiles to Candela No.46");
   });
 });
