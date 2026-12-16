@@ -77,6 +77,7 @@ import { PrintPreviewModal, usePrintPreview } from '../../components/scm-v2/Prin
 import type { PdfAction } from '../../vendor/scm/lib/pdf-common';
 import { DateField } from "../../vendor/scm/components/DateField";
 import { warehouseLabel } from "../../vendor/scm/lib/warehouse-label";
+import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL, ADDRESS_LINE_1_PLACEHOLDER, ADDRESS_LINE_2_PLACEHOLDER } from '../../lib/addressLineCopy';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -1175,16 +1176,16 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
         <div className={styles.cardBody}>
           <div className={styles.formGrid4}>
             <label className={`${styles.field}`} style={{ gridColumn: 'span 4' }}>
-              <span className={styles.fieldLabel}>Address Line 1</span>
+              <span className={styles.fieldLabel}>{ADDRESS_LINE_1_LABEL}</span>
               <input className={styles.fieldInput} value={form.address1}
-                placeholder="Unit, street, area"
+                placeholder={ADDRESS_LINE_1_PLACEHOLDER}
                 disabled={inputsDisabled}
                 onChange={(e) => set('address1', e.target.value)} />
             </label>
             <label className={`${styles.field}`} style={{ gridColumn: 'span 4' }}>
-              <span className={styles.fieldLabel}>Address Line 2</span>
+              <span className={styles.fieldLabel}>{ADDRESS_LINE_2_LABEL}</span>
               <input className={styles.fieldInput} value={form.address2}
-                placeholder="Apt, floor, building (optional)"
+                placeholder={ADDRESS_LINE_2_PLACEHOLDER}
                 disabled={inputsDisabled}
                 onChange={(e) => set('address2', e.target.value)} />
             </label>

@@ -31,6 +31,8 @@
 // DERIVED from customerState (deriveWarehouseIdFromState) and is re-derived
 // server-side when the amendment applies, exactly as the header PATCH does.
 // ----------------------------------------------------------------------------
+import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL } from '../../../lib/addressLineCopy';
+
 
 /** The header fields an amendment can request a change to. Payload keys are the
     camelCase names the API already uses on the SO header PATCH.
@@ -106,8 +108,8 @@ export const AMENDABLE_HEADER_LABELS: Record<AmendableHeaderKey, string> = {
   customerState:        'State',
   postcode:             'Postcode',
   city:                 'City',
-  address1:             'Address line 1',
-  address2:             'Address line 2',
+  address1:             ADDRESS_LINE_1_LABEL,
+  address2:             ADDRESS_LINE_2_LABEL,
   address3:             'Address line 3',
   address4:             'Address line 4',
   shipToAddress:        'Ship-to address',

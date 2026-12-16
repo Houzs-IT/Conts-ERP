@@ -64,6 +64,14 @@ export async function staffViewReady(db: Db): Promise<boolean> {
   return staffViewKnown;
 }
 
+let projectPicViewKnown = false;
+export async function projectPicViewReady(db: Db): Promise<boolean> {
+  if (projectPicViewKnown) return true;
+  const r = await db.prepare(`SELECT to_regclass('public.conts_project_pic') IS NOT NULL AS ready`).first<{ ready: boolean }>();
+  projectPicViewKnown = !!r?.ready;
+  return projectPicViewKnown;
+}
+
 /** Brings the company's people in line with the user accounts. False (and no writes) before migration 0113. */
 export async function syncPeopleFromUsers(db: Db, companyId: number): Promise<boolean> {
   if (!(await staffViewReady(db))) return false;

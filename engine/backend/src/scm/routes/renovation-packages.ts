@@ -9,7 +9,7 @@ import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
 import { normaliseSections } from '../lib/renovation-validate';
 import {
-  createPackage, expandPackage, getPackage, listPackages, nextCode, normalisePackageHeader, savePackage, searchPackages, type PackageBody,
+  createPackage, duplicatePackage, expandPackage, getPackage, listPackages, nextCode, normalisePackageHeader, savePackage, searchPackages, type PackageBody,
 } from '../lib/renovation-packages';
 import { loadUomsSql } from './renovation-catalog-settings';
 import { actorOf, handle, json, need, param } from './renovation';
@@ -43,6 +43,9 @@ renovationPackages.post('/packages', handle(QUOTE, async (c, { tx, sqlRead }) =>
   const body = await bodyOf(c, sqlRead, false);
   return c.json(await tx((db) => createPackage(db, actorOf(c), body)), 201);
 }));
+
+renovationPackages.post('/packages/:id/duplicate', handle(QUOTE, async (c, { tx }) =>
+  c.json(await tx((db) => duplicatePackage(db, actorOf(c), param(c, 'id'))), 201)));
 
 renovationPackages.put('/packages/:id', handle(QUOTE, async (c, { tx, sqlRead }) => {
   const body = await bodyOf(c, sqlRead, true);

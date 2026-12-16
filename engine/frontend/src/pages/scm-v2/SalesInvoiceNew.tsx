@@ -59,6 +59,7 @@ import { useSalesOrderPayments } from '../../vendor/scm/lib/sales-order-queries'
 import styles from './SalesOrderDetail.module.css';
 import { PageHeader } from '../../components/Layout';
 import { fmtMoneySen } from '@2990s/shared';
+import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL, ADDRESS_LINE_1_PLACEHOLDER, ADDRESS_LINE_2_PLACEHOLDER } from '../../lib/addressLineCopy';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -678,12 +679,12 @@ export const SalesInvoiceNew = () => {
         <div className={styles.cardBody}>
           <div className={styles.formGrid4}>
             <label className={styles.field} style={{ gridColumn: 'span 4' }}>
-              <span className={styles.fieldLabel}>Address Line 1</span>
-              <input className={styles.fieldInput} value={address1} onChange={(e) => setAddress1(e.target.value)} placeholder="Unit, street, area" />
+              <span className={styles.fieldLabel}>{ADDRESS_LINE_1_LABEL}</span>
+              <input className={styles.fieldInput} value={address1} onChange={(e) => setAddress1(e.target.value)} placeholder={ADDRESS_LINE_1_PLACEHOLDER} />
             </label>
             <label className={styles.field} style={{ gridColumn: 'span 4' }}>
-              <span className={styles.fieldLabel}>Address Line 2</span>
-              <input className={styles.fieldInput} value={address2} onChange={(e) => setAddress2(e.target.value)} placeholder="Apt, floor, building (optional)" />
+              <span className={styles.fieldLabel}>{ADDRESS_LINE_2_LABEL}</span>
+              <input className={styles.fieldInput} value={address2} onChange={(e) => setAddress2(e.target.value)} placeholder={ADDRESS_LINE_2_PLACEHOLDER} />
             </label>
             {/* Owner spec 2026-07-23 — StatePicker (MY-default, click Others for CN/SG, Search). Same shared component as Warehouse / Supplier / Venue / MobileNewSO / SalesOrderNew. No `(legacy)` sneak-through, no free-text fallback. */}
             <label className={styles.field}>

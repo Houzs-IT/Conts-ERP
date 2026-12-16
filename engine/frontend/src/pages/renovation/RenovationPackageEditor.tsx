@@ -12,7 +12,7 @@ import { useAuth } from '../../auth/AuthContext';
 import { useToast } from '../../hooks/useToast';
 import { refusalOf, useRenoMutation } from '../../lib/renovation/api';
 import {
-  createPackage, KIND_LONG, NO_AREA, nextPackageCode, savePackage, usePackage, type PackageKind, type PackageSection, type PackageStatus,
+  duplicatePackage, KIND_LONG, NO_AREA, savePackage, usePackage, type PackageKind, type PackageSection, type PackageStatus,
 } from '../../lib/renovation/renovationPackagesApi';
 import { Card, ErrorBanner, Field, fmtDate, inputCls, StatusPill } from './shared';
 import { AddAreaBar, emptyArea, PackageAddSearch, PackageLinesTable, withoutBlankLines } from './RenovationPackageLines';
@@ -75,10 +75,10 @@ export function RenovationPackageEditor(): ReactElement {
     void act(() => savePackage(p.id, { status }), status === 'ACTIVE' ? `${p.code} is active.` : status === 'INACTIVE' ? `${p.code} is inactive: it no longer shows in the sales order search.` : undefined);
   };
   const duplicate = async () => {
+    if (dirty) { setError('Save your changes first: the copy is made from the saved package.'); return; }
     setError(null);
     try {
-      const { code: next } = await nextPackageCode(kind);
-      const r = await createPackage({ ...head, code: next, name: `${name.trim()} (copy)`, status: 'DRAFT', sections: withoutBlankLines(sections) });
+      const r = await duplicatePackage(p.id);
       toast.success(`Copied to ${r.code} (draft).`);
       navigate(`/scm/renovation/packages/${r.id}`);
     } catch (e) { setError(refusalOf(e).message); }

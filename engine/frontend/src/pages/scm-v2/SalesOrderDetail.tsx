@@ -209,6 +209,7 @@ import { CancelRequestPanel } from "../../vendor/scm/components/CancelRequestPan
 
 import { ADD_LINE_LABEL } from '../../vendor/scm/lib/add-line-handoff';
 import { useAddLineHandoff } from '../../vendor/scm/lib/useAddLineHandoff';
+import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL, ADDRESS_LINE_1_PLACEHOLDER, ADDRESS_LINE_2_PLACEHOLDER } from '../../lib/addressLineCopy';
 
 /** `rows` in the order `keys` names; rows it does not name keep their own order, after the named ones. */
 function sortByKeys<T extends { key: string }>(rows: readonly T[], keys: readonly string[]): T[] {
@@ -3429,7 +3430,7 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
     if (!p) { setRenoInfo((v) => ({ ...v, projectId: null })); return; }
     applyBlock(mergeProjectIntoSo(blockValue, p));
   };
-  const renoMissing = renoTried ? missingFields(blockValue) : new Set<string>();
+  const renoMissing = renoTried ? missingFields(blockValue, false) : new Set<string>();
   const renoLayoutKey = `${renoInfo.layoutLabel}|${renoInfo.bedrooms}|${renoInfo.bathrooms}`;
   useEffect(() => {
     if (reno) onRenoLayout?.(roomLayoutOf(renoInfo));
@@ -3762,7 +3763,7 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
     /* Checked only when the block is being written: the imported contracts came without a layout or size, and a VO on
        their lines alone must not ask for them. */
     /* Nor on an order with a project: those fields are the project's, and the order only follows them. */
-    const miss = renoChanged() && !renoProject ? missingFields(blockValue) : new Set<string>();
+    const miss = renoChanged() && !renoProject ? missingFields(blockValue, false) : new Set<string>();
     if (miss.size > 0) {
       const msg = `Fill in: ${[...miss].join(', ')}.`;
       if (cb?.onError) cb.onError(msg);
@@ -3883,7 +3884,7 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
             </label>
             )}
             <label className={`${styles.field} ${reno ? styles.renoSpan2 : ''}`}>
-              <span className={styles.fieldLabel}>Phone *</span>
+              <span className={styles.fieldLabel}>{reno ? 'Phone' : 'Phone *'}</span>
               {/* Task #91 — PhoneInput normalizes to E.164 on blur and shows
                   the pretty Malaysian format when unfocused. */}
               <PhoneInput
@@ -4132,7 +4133,7 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
           {!isEditing ? <SoAddressFields header={header} /> : (<>
           <div className={reno ? styles.renoGrid : styles.formGrid4}>
             <label className={`${styles.field}`} style={{ gridColumn: reno ? '1 / -1' : 'span 4' }}>
-              <span className={styles.fieldLabel}>Address Line 1</span>
+              <span className={styles.fieldLabel}>{ADDRESS_LINE_1_LABEL}</span>
               {/* KEEP CHROME'S ADDRESS AUTOFILL OFF THIS BLOCK.
                   Chrome classifies a form by its FIELDS, not one at a time, so
                   a bare address input here makes it treat the whole group as an
@@ -4144,15 +4145,15 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
                   stops the heuristic, because it is neither a known field type
                   nor the `off` it argues with. */}
               <input className={styles.fieldInput} value={form.address1}
-                placeholder="Unit, street, area"
+                placeholder={ADDRESS_LINE_1_PLACEHOLDER}
                 autoComplete="houzs-no-autofill"
                 disabled={contactDisabled} {...addressLineProps((v) => set('address1', v), { value: form.address2, set: (v) => set('address2', v) })}
                 onChange={(e) => set('address1', e.target.value)} />
             </label>
             <label className={`${styles.field}`} style={{ gridColumn: reno ? '1 / -1' : 'span 4' }}>
-              <span className={styles.fieldLabel}>Address Line 2</span>
+              <span className={styles.fieldLabel}>{ADDRESS_LINE_2_LABEL}</span>
               <input className={styles.fieldInput} value={form.address2}
-                placeholder="Apt, floor, building (optional)"
+                placeholder={ADDRESS_LINE_2_PLACEHOLDER}
                 autoComplete="houzs-no-autofill"
                 disabled={contactDisabled} {...addressLineProps((v) => set('address2', v), null)}
                 onChange={(e) => set('address2', e.target.value)} />

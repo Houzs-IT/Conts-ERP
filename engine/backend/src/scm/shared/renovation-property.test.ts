@@ -59,15 +59,23 @@ describe('what a renovation SO must have', () => {
 
   test('every missing field is named, in form order', () => {
     const p = renoSoRequiredProblems({
-      customerName: ' ', phone: '', address1: '',
+      customerName: ' ', phone: '', address1: '', isNew: true,
       property: { propertyType: '', layoutLabel: '', bedrooms: null, bathrooms: null, builtUpSqft: null },
     });
-    expect(p.map((x) => x.field)).toEqual(['Customer name', 'Phone number', 'Address line 1', 'Property type', 'Layout', 'Built-up sq ft']);
+    expect(p.map((x) => x.field)).toEqual(['Customer name', 'Address line 1', 'Address line 2', 'State', 'City', 'Postcode', 'Property type', 'Layout', 'Built-up sq ft']);
   });
 
-  test('a layout label without its counts is not a layout', () => {
-    const p = renoSoRequiredProblems({ ...full, property: { ...full.property, bathrooms: null } });
-    expect(p.map((x) => x.field)).toEqual(['Layout']);
+  test('a typed layout name counts without bedroom and bathroom counts', () => {
+    expect(renoSoRequiredProblems({ ...full, property: { ...full.property, layoutLabel: 'Duplex', bedrooms: null, bathrooms: null } })).toEqual([]);
+  });
+
+  test('a missing phone is fine', () => {
+    expect(renoSoRequiredProblems({ ...full, phone: '' })).toEqual([]);
+  });
+
+  test('the extra address lines are asked only of a new record', () => {
+    expect(renoSoRequiredProblems(full)).toEqual([]);
+    expect(renoSoRequiredProblems({ ...full, isNew: true }).map((x) => x.field)).toEqual(['Address line 2', 'State', 'City', 'Postcode']);
   });
 });
 
@@ -155,7 +163,7 @@ describe('the SO and the project ask for the same fields (owner, 14 Oct 2026)', 
   });
 
   test('the required list is what renoSoRequiredProblems asks for', () => {
-    const p = renoSoRequiredProblems({ customerName: '', phone: '', address1: '', property: { propertyType: '', layoutLabel: '', bedrooms: null, bathrooms: null, builtUpSqft: null } });
+    const p = renoSoRequiredProblems({ customerName: '', phone: '', address1: '', isNew: true, property: { propertyType: '', layoutLabel: '', bedrooms: null, bathrooms: null, builtUpSqft: null } });
     expect(p.map((x) => x.field)).toEqual([...REQUIRED_FIELDS]);
   });
 

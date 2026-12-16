@@ -62,6 +62,7 @@ import { PageHeader } from '../../components/Layout';
 import { PrintPreviewModal, usePrintPreview } from '../../components/scm-v2/PrintPreviewModal';
 import type { PdfAction } from '../../vendor/scm/lib/pdf-common';
 import { DateField } from "../../vendor/scm/components/DateField";
+import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL, ADDRESS_LINE_1_PLACEHOLDER, ADDRESS_LINE_2_PLACEHOLDER } from '../../lib/addressLineCopy';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -850,15 +851,15 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
         <div className={styles.cardBody}>
           <div className={styles.formGrid4}>
             <label className={styles.field} style={{ gridColumn: 'span 4' }}>
-              <span className={styles.fieldLabel}>Address Line 1</span>
+              <span className={styles.fieldLabel}>{ADDRESS_LINE_1_LABEL}</span>
               <input className={styles.fieldInput} value={form.address1}
-                placeholder="Unit, street, area" disabled={inputsDisabled}
+                placeholder={ADDRESS_LINE_1_PLACEHOLDER} disabled={inputsDisabled}
                 onChange={(e) => set('address1', e.target.value)} />
             </label>
             <label className={styles.field} style={{ gridColumn: 'span 4' }}>
-              <span className={styles.fieldLabel}>Address Line 2</span>
+              <span className={styles.fieldLabel}>{ADDRESS_LINE_2_LABEL}</span>
               <input className={styles.fieldInput} value={form.address2}
-                placeholder="Apt, floor, building (optional)" disabled={inputsDisabled}
+                placeholder={ADDRESS_LINE_2_PLACEHOLDER} disabled={inputsDisabled}
                 onChange={(e) => set('address2', e.target.value)} />
             </label>
             {/* Owner spec 2026-07-23 — StatePicker (MY-default, click Others for CN/SG, Search). Same shared component as Warehouse / Supplier / Venue / MobileNewSO / SalesOrderNew / SalesOrderDetail. No `(legacy)` sneak-through, no free-text fallback. */}
