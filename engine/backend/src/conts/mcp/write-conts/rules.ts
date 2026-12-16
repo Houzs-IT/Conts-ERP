@@ -73,6 +73,12 @@ export const CONTS_TIER_RULES: TierRules = {
     // Reviewed one by one: a plain-looking route that can cancel, charge or send outside.
     "POST /api/assr/:id/approve": { tier: "high", reason: "approves a service case (its charges and the work)" },
     "POST /api/beta/projects/:id/client-link": { tier: "excluded", reason: "makes a link the customer opens outside the company: nothing new leaves the company through the AI connector (owner rule)" },
+    // Gap brief (16 Dec 2026), closed on purpose when the record became readable: the company's bank details printed on
+    // every document, the email channels that decide what goes outside, and departments (their lead approves for them).
+    "PUT /api/branding": { tier: "excluded", reason: "the company's payment details (bank account) printed on every document: no bank account goes through the AI connector" },
+    "PATCH /api/settings/email": { tier: "excluded", reason: "the email channels decide what is sent outside the company: only an admin on the Settings screen" },
+    "POST /api/departments": { tier: "excluded", reason: "departments and their leads decide who approves for whom: only a person on the Team screen" },
+    "PATCH /api/departments/:id": { tier: "excluded", reason: "departments and their leads decide who approves for whom: only a person on the Team screen" },
     "POST /api/projects/contractors/:id/share-link": { tier: "excluded", reason: "makes a link an outside contractor opens: nothing new leaves the company through the AI connector (owner rule)" },
     "POST /api/scm/mfg-sales-orders/:docNo/amendments": { tier: "high", reason: "changes a confirmed sales order (price, items)" },
     "POST /api/beta/projects/:id/amendments": { tier: "high", reason: "changes a signed project's scope and price" },
@@ -136,7 +142,6 @@ export const CONTS_READ_PICKS: Readonly<Record<string, { read: string; readPick:
 export const CONTS_CREATES: ReadonlySet<string> = new Set<string>([
   "POST /api/assr/creditors/create",
   "POST /api/assr/portal/profiles",
-  "POST /api/departments",
   "POST /api/document-types",
   "POST /api/fleet-maintenance/workshops",
   "POST /api/memos",
