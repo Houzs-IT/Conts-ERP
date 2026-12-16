@@ -2,13 +2,13 @@
 // scripts/gen-mcp-write-catalog.ts (which writes catalog.generated.ts and the CSV) and by the ratchet test (which
 // rebuilds it at test time and compares). Pure: it reads only `app.routes`, the gate tags and handler source text.
 import { gateTagOf } from "../../../lib/gate-tags";
-import { classifyPath } from "../access";
+import { classifyPath, PERSONAL_ID_KEY } from "../access";
 import { ROWS_DELETE_REASON, classifyRoute, deleteScanVerdict } from "../write/classify";
 import { catalogCounts, parsePattern, writeRoutesOf, type PatternSeg } from "../write/catalog";
 import type { CatalogEntry, DeleteScan, Gate, WriteMethod } from "../write/types";
 import { DELETE_PLACE_ALLOW, DELETE_ROUTE_ALLOW } from "./delete-overrides";
 import { moduleOf, WRITE_MODULES } from "./modules";
-import { CONTS_CREATES, CONTS_READ_OVERRIDES, CONTS_READ_PICKS, CONTS_TIER_RULES } from "./rules";
+import { CONTS_BODY_DROP, CONTS_CREATES, CONTS_READ_OVERRIDES, CONTS_READ_PICKS, CONTS_READ_QUERY, CONTS_TIER_RULES } from "./rules";
 import { WRAPPER_BODIES } from "./wrappers";
 
 type RouteRow = { method: string; path: string; handler: unknown };
@@ -238,9 +238,11 @@ export function buildCatalog(routes: readonly RouteRow[], gate: unknown, deletes
       summary: summaryFor(w.method, w.path),
       permission: preAuth ? "none (outside the staff sign-in)" : words.length ? words.join(" + ") : "signed-in staff (the route checks the rest)",
       gates: preAuth ? [] : gates,
-      body: strict ? { keys: [...strict].sort(), strict: true } : { keys: bodyKeysOf(sources), strict: false },
+      // Fields an AI app may never send are not advertised either (the adapter refuses them: independent review of #1776).
+      body: strict ? { keys: [...strict].sort(), strict: true } : { keys: bodyKeysOf(sources).filter((x) => !PERSONAL_ID_KEY.test(x) && !(CONTS_BODY_DROP[`${w.method} ${w.path}`] ?? []).includes(x)), strict: false },
       read: preAuth ? null : (CONTS_READ_OVERRIDES[`${w.method} ${w.path}`] ?? readRouteFor(w.path, gets)),
       ...(!preAuth && CONTS_CREATES.has(`${w.method} ${w.path}`) ? { create: true } : {}),
+      ...(!preAuth && `${w.method} ${w.path}` in CONTS_READ_QUERY ? { readQuery: CONTS_READ_QUERY[`${w.method} ${w.path}`] } : {}),
       ...(reason ? { reason } : tier === "excluded" ? { reason: "excluded" } : {}),
       ...(scan ? { deletesRows: { tables: scan.tables, soft: scan.soft, ...(verdict?.allowed ? { allowed: verdict.why } : {}) } } : {}),
       ...(keep?.keepLines?.length ? { keepLines: keep.keepLines } : {}),

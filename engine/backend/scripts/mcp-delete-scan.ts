@@ -138,6 +138,75 @@ const fnText = (h: unknown): string => {
     return "";
   }
 };
+/**
+ * The route's registration in the source (independent review of #1776, MUST-FIX 1): a handler wrapped in a helper
+ * (`guarded(false, async (c) => ...)`, `handle(...)`) is, at run time, the wrapper's closure, so its compiled text is
+ * the wrapper and not the code inside. The registration statement in the source holds that code, so it is read too.
+ * Which statement: same method, the full path ends with its path text at a segment boundary, in a file mounted at the
+ * prefix before it; the longest such text wins.
+ */
+const REG = /^[ \t]*\w+\.(get|post|put|patch|delete|all|on)\(\s*(['"`])([^'"`]*)\2/gm;
+let REGS: { method: string; text: string; file: string; body: string }[] | null = null;
+function registrations() {
+  if (REGS) return REGS;
+  REGS = [];
+  for (const f of walkFiles(SRC)) {
+    const src = info(f).src;
+    const tops = [...src.matchAll(TOP)].map((m) => m.index!);
+    const regs = [...src.matchAll(REG)];
+    regs.forEach((m, i) => {
+      const next = Math.min(regs[i + 1]?.index ?? src.length, tops.find((t) => t > m.index! + 1) ?? src.length);
+      REGS!.push({ method: m[1].toUpperCase(), text: m[3], file: f, body: src.slice(m.index!, next) });
+    });
+  }
+  return REGS;
+}
+const endsAtSegment = (full: string, text: string) => text !== "" && text !== "/" && full.endsWith(text) && (full.length === text.length || text.startsWith("/") || full[full.length - text.length - 1] === "/");
+/** Where each router file is mounted: `.route("/grns", grns)` with grns imported from that file -> "/grns". */
+let MOUNTS: Map<string, string[]> | null = null;
+function mounts() {
+  if (MOUNTS) return MOUNTS;
+  const out = new Map<string, string[]>();
+  for (const f of walkFiles(SRC)) {
+    const mod = info(f);
+    const defaults = new Map<string, string>();
+    for (const m of mod.src.matchAll(/^import\s+(\w+)\s*(?:,\s*\{[^}]*\})?\s+from\s+['"](\.{1,2}\/[^'"]+)['"]/gm)) {
+      const base = path.join(path.dirname(f), m[2].replace(/\.(ts|js)$/, ""));
+      const target = [`${base}.ts`, path.join(base, "index.ts")].find((x) => fs.existsSync(x));
+      if (target) defaults.set(m[1], target);
+    }
+    for (const m of mod.src.matchAll(/\.route\(\s*['"`]([^'"`]*)['"`]\s*,\s*(\w+)\s*\)/g)) {
+      const target = mod.imports.get(m[2])?.file ?? defaults.get(m[2]) ?? (mod.fns.has(m[2]) ? f : undefined);
+      if (target) out.set(target, [...(out.get(target) ?? []), m[1].replace(/\/$/, "")]);
+    }
+  }
+  MOUNTS = out;
+  return out;
+}
+function registrationScan(method: string, full: string): DeleteScan {
+  const none: DeleteScan = { tables: [], soft: false, hits: [] };
+  const cands = registrations().filter((r) => r.method === method && endsAtSegment(full, r.text));
+  // The file must be mounted where the path says (several routers register "/:id/items"); a file with no mount found
+  // counts only when it is the one candidate.
+  const placed = cands.filter((r) => (mounts().get(r.file) ?? []).some((p) => full.endsWith(p + (r.text.startsWith("/") ? r.text : `/${r.text}`))));
+  const pick = placed.length ? placed : cands.length === 1 && !mounts().has(cands[0].file) ? cands : [];
+  if (!pick.length) return none;
+  const longest = Math.max(...pick.map((r) => r.text.length));
+  return mergeAll(pick.filter((r) => r.text.length === longest).map((r) => deletesIn(r.body, r.file)));
+}
+function mergeAll(list: DeleteScan[]): DeleteScan {
+  const by = new Map<string, { tables: Set<string>; soft: boolean }>();
+  for (const d of list) for (const h of d.hits) {
+    const at = by.get(h.where) ?? { tables: new Set<string>(), soft: false };
+    for (const t of h.tables) at.tables.add(t);
+    at.soft ||= h.soft;
+    by.set(h.where, at);
+  }
+  const hits = [...by].map(([where, h]) => ({ where, tables: [...h.tables].sort(), soft: h.soft })).sort((a, b) => (a.where < b.where ? -1 : 1));
+  return { tables: [...new Set(hits.flatMap((h) => h.tables))].sort(), soft: hits.some((h) => h.soft), hits };
+}
+const merged = (a: DeleteScan, b: DeleteScan): DeleteScan => mergeAll([a, b]);
+
 /** Every write route (not an HTTP DELETE: that is never by the rule) whose handler deletes rows, by "METHOD /path". */
 export function scanDeletes(routes: readonly RouteRow[]): Record<string, DeleteScan> {
   if (!GLOBAL.size) {
@@ -149,7 +218,7 @@ export function scanDeletes(routes: readonly RouteRow[]): Record<string, DeleteS
     // The route's own handlers (compiled text: the same names and strings in every compiler), then their helpers in
     // the source files, followed file by file.
     const own = routes.filter((r) => r.method.toUpperCase() === w.method && r.path === w.path).map((r) => fnText(r.handler)).join("\n;\n");
-    const d = deletesIn(own, null);
+    const d = merged(deletesIn(own, null), registrationScan(w.method, w.path));
     if (d.hits.length) out[`${w.method} ${w.path}`] = d;
   }
   return Object.fromEntries(Object.entries(out).sort(([a], [b]) => (a < b ? -1 : 1)));

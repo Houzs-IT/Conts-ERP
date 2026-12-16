@@ -167,10 +167,12 @@ export async function proposeChange<P extends WritePerson>(ad: WriteAdapter<P>, 
   if (!checked.ok) return refuse(checked.error, 400, tgt);
   const risky = e.tier === "normal" && ad.normalBodyRefusal ? ad.normalBodyRefusal(e, checked.body) : null;
   if (risky) return refuse(risky, 403, tgt, "normal body limit");
+  const field = ad.bodyRefusal ? ad.bodyRefusal(e, checked.body) : null;
+  if (field) return refuse(field, 403, tgt, "body field refused");
   const kind = kindOf(e);
   let before: unknown = null;
   if (e.read) {
-    const r = await readRecord(ad, caller.person, e, filled.params);
+    const r = await readRecord(ad, caller.person, e, filled.params, checked.body);
     if (r && !r.ok) {
       const why = r.status === 404 ? "was not found, or is not in your company" : r.status === 401 || r.status === 403 ? "is not open to your role" : `could not be read (${r.message})`;
       return refuse(`That record ${why} in ${ad.systemName}, so nothing was proposed.`, r.status === 404 ? 404 : 403, `${tgt} ${filled.path}`);
@@ -241,11 +243,17 @@ export function pickFromList(value: unknown, field: string, want: string, inKey?
 
 /** The record "before" (and after), as the person: the entry's read route filled with the write's parameters, and,
  *  for a list read, the one item it names (readPick). Null when the entry has no read route. */
-export async function readRecord<P extends WritePerson>(ad: WriteAdapter<P>, person: P, e: CatalogEntry, params: readonly string[]): Promise<ReadResult | null> {
+export async function readRecord<P extends WritePerson>(ad: WriteAdapter<P>, person: P, e: CatalogEntry, params: readonly string[], body?: Readonly<Record<string, unknown>> | null): Promise<ReadResult | null> {
   if (!e.read) return null;
   const path = fillByPosition(e.read, params);
   if (!path) return { ok: false, status: 400, message: "the read route could not be filled" };
-  const r = await ad.readAs(person, path);
+  let query: Record<string, string> | undefined;
+  for (const [q, key] of Object.entries(e.readQuery ?? {})) {
+    const v = body?.[key];
+    if (typeof v !== "string" && typeof v !== "number") return { ok: false, status: 400, message: `${key} must be sent: it names the record to read` };
+    query = { ...query, [q]: String(v) };
+  }
+  const r = await ad.readAs(person, path, query);
   if (!r.ok || !e.readPick) return r;
   const want = params.at(e.readPick.param ?? -1);
   if (want === undefined) return { ok: false, status: 400, message: "no record named" };
@@ -305,8 +313,8 @@ async function runClaimed<P extends WritePerson>(ad: WriteAdapter<P>, person: P,
   }
   const params = decodeParams(row.path, e.path);
   const readPath = e.read ? fillByPosition(e.read, params) : null;
-  const readNow = () => readRecord(ad, person, e, params) as Promise<ReadResult>;
   const body = row.body ? (JSON.parse(row.body) as Record<string, unknown>) : null;
+  const readNow = () => readRecord(ad, person, e, params, body) as Promise<ReadResult>;
   let fresh: unknown = null;
   if (readPath) {
     const r = await readNow();

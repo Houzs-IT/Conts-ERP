@@ -90,6 +90,31 @@ export const CONTS_TIER_RULES: TierRules = {
     "PATCH /api/scm/grns/:id/post": { tier: "high", reason: "posts goods received into stock and the payables" },
     "POST /api/renovation/:id/handover": { tier: "high", reason: "hands the property over and records the customer's signature" },
     "POST /api/scm/mfg-sales-orders/:docNo/money/refund": { tier: "high", reason: "refunds the customer" },
+    // Independent review of #1776 (MUST-FIX 3-6): whole lists replaced, fields reset when left out, data sent outside,
+    // and a scheme that changes open months.
+    "PUT /api/scm/model-free-gifts": { tier: "excluded", reason: "replaces a model's whole free-gift list: its lines can be dropped by leaving them out (a dropped line is a delete), and the card cannot show it honestly" },
+    "PATCH /api/scm/quotes/:id": { tier: "excluded", reason: "replaces a quotation's whole cart: its lines can be dropped by leaving them out (a dropped line is a delete), and the card cannot show it honestly" },
+    "PUT /api/scm/pos-cart": { tier: "excluded", reason: "replaces the till's whole cart: its lines can be dropped by leaving them out (a dropped line is a delete), and the card cannot show it honestly" },
+    "PUT /api/scm/accounting/reports/layout": { tier: "excluded", reason: "replaces the company's whole report layout: its lines can be dropped by leaving them out (a dropped line is a delete), and the card cannot show it honestly" },
+    "PUT /api/scm/sofa-combos/:id": { tier: "excluded", reason: "replaces a combo's whole price lists and recalculates the master cost on another row: its lines can be dropped by leaving them out (a dropped line is a delete), and the card cannot show it honestly" },
+    "PUT /api/scm/pos-pools/sofa-combos/:id": { tier: "excluded", reason: "replaces a combo's whole price lists and recalculates the master cost on another row: its lines can be dropped by leaving them out (a dropped line is a delete), and the card cannot show it honestly" },
+    "PUT /api/scm/accounting/einvoice/settings": { tier: "excluded", reason: "replaces the company's whole e-invoice settings: a field left out is reset, not kept, so the card would not show what really changes" },
+    "PUT /api/scm/accounting/everyday-expense": { tier: "excluded", reason: "replaces the everyday-expense setting: a field left out is reset, not kept, so the card would not show what really changes" },
+    "PUT /api/scm/accounting/daily-close": { tier: "excluded", reason: "saves a day's whole cash count, and the screen's read of it is shaped differently: a field left out is reset, not kept, so the card would not show what really changes" },
+    "PUT /api/scm/delivery-fees/special": { tier: "excluded", reason: "replaces the special delivery fees: a field left out is reset, not kept, so the card would not show what really changes" },
+    "PUT /api/scm/accounting/reno-alert-settings": { tier: "excluded", reason: "sets the email addresses alerts are sent to, any address: nothing new leaves the company through the AI connector (owner rule)" },
+    "POST /api/scm/autocount-outbox/:id/send-now": { tier: "excluded", reason: "sends a document to the outside accounting system now: nothing new leaves the company through the AI connector (owner rule)" },
+    "POST /api/scm/autocount-outbox/:id/requeue": { tier: "excluded", reason: "queues a document to be sent to the outside accounting system: nothing new leaves the company through the AI connector (owner rule)" },
+    "POST /api/scm/mfg-purchase-orders/:id/send-to-supplier": { tier: "excluded", reason: "emails the order to the supplier: nothing new leaves the company through the AI connector (owner rule)" },
+    "POST /api/scm/mfg-products": { tier: "excluded", reason: "a new product is pushed to the Venture Portal outside the company: nothing new leaves the company through the AI connector (owner rule). Could reopen if the owner accepts the portal push" },
+    "POST /api/scm/product-models": { tier: "excluded", reason: "a new model is pushed to the Venture Portal outside the company: nothing new leaves the company through the AI connector (owner rule). Could reopen if the owner accepts the portal push" },
+    "POST /api/scm/special-addons": { tier: "excluded", reason: "a new add-on is pushed to the Venture Portal outside the company: nothing new leaves the company through the AI connector (owner rule). Could reopen if the owner accepts the portal push" },
+    "PATCH /api/projects/contractors/:id": { tier: "excluded", reason: "sets how much of the calendar an outside contractor's share link exports: nothing new leaves the company through the AI connector (owner rule)" },
+    "POST /api/assr/:id/track-link": { tier: "excluded", reason: "makes the tracking link the customer opens outside the company: nothing new leaves the company through the AI connector (owner rule)" },
+    "POST /api/assr/:id/survey-token": { tier: "excluded", reason: "makes the survey link the customer opens outside the company: nothing new leaves the company through the AI connector (owner rule)" },
+    "POST /api/assr/:id/supplier-link": { tier: "excluded", reason: "makes the link a supplier opens outside the company: nothing new leaves the company through the AI connector (owner rule)" },
+    "POST /api/assr/:id/sales-link": { tier: "excluded", reason: "makes the link opened outside the company: nothing new leaves the company through the AI connector (owner rule)" },
+    "POST /api/scm/commission/schemes": { tier: "excluded", reason: "a new scheme goes live at once and changes the commission of open months, which the card cannot show: only a person in the app" },
   },
 };
 
@@ -156,7 +181,6 @@ export const CONTS_CREATES: ReadonlySet<string> = new Set<string>([
   "POST /api/scm/accounting/sub-departments",
   "POST /api/scm/addons",
   "POST /api/scm/categories",
-  "POST /api/scm/commission/schemes",
   "POST /api/scm/currencies",
   "POST /api/scm/delivery-planning-regions",
   "POST /api/scm/delivery-rate-cards",
@@ -172,17 +196,33 @@ export const CONTS_CREATES: ReadonlySet<string> = new Set<string>([
   "POST /api/scm/localities",
   "POST /api/scm/lorries",
   "POST /api/scm/lorry-service-records",
-  "POST /api/scm/mfg-products",
   "POST /api/scm/other-debtors",
   "POST /api/scm/personal-quick-picks",
-  "POST /api/scm/product-models",
   "POST /api/scm/pwp-rules",
   "POST /api/scm/quotes",
   "POST /api/scm/renovation-catalog/sub-categories",
   "POST /api/scm/renovation-catalog/uoms",
   "POST /api/scm/so-dropdown-options",
-  "POST /api/scm/special-addons",
   "POST /api/scm/suppliers",
   "POST /api/scm/threepl-companies",
   "POST /api/scm/production-orders/sku-composition",
 ]);
+
+/**
+ * A read that needs a query value from the body (independent review of #1776, MUST-FIX 8): "METHOD /path" -> query
+ * parameter -> body key. The record read is the one the body names; the value is sent encoded, and a body without it
+ * proposes nothing.
+ */
+export const CONTS_READ_QUERY: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  "PUT /api/scm/mrp-supplier-lead-times": { supplierId: "supplierId" },
+};
+
+/**
+ * Body fields an AI app may not send on a route (independent review of #1776, MUST-FIX 6): they choose who holds a
+ * float or who a person signs in as, which are grants, not data. Personal ID and bank numbers are refused on every
+ * route (../access.ts PERSONAL_ID_KEY).
+ */
+export const CONTS_BODY_DROP: Readonly<Record<string, readonly string[]>> = {
+  "POST /api/renovation/people": ["userId", "user_id"],
+  "POST /api/scm/accounting/petty-cash/floats": ["keeperUserId", "keeper_user_id"],
+};

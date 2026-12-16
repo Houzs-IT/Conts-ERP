@@ -544,11 +544,20 @@ function stripKeys(v: unknown, hidden: (key: string) => boolean, mapString?: (s:
   return { value: walk(v, 0), removed };
 }
 
-/** Strip credential-shaped and sign-in-link fields (any depth), and withhold any sign-in-capable link left inside
- *  another field's text (a note, a message, a link field by another name). Returns the cleaned value and the names
- *  removed. */
+/**
+ * Personal ID and bank numbers (independent review of #1776, MUST-FIX 2 and 7): a bank account number, an IC / NRIC /
+ * MyKad number, a passport number or another personal ID number. Removed from every reply, the "before" kept on a
+ * proposal, and the audit copy; refused in every write body (./write-conts/adapter.ts). No answer needs one.
+ * account_no, accountNo, payee_account_no, bank_account_number; ic, ic_no, icNumber, nric, my_kad; passport_no;
+ * id_number, idNumber, identity_no.
+ */
+export const PERSONAL_ID_KEY = /(account_?(no|num|number)$|(^|_)(n?ric|ic|my_?kad)(_?(no|num|number))?$|^(n?ric|ic|my_?kad)(no|num|number)$|passport|(^|_)id_?(no|num|number)$|^id(no|num|number)$|identity_?(no|num|number|card)$)/i;
+
+/** Strip credential-shaped, sign-in-link and personal ID fields (any depth), and withhold any sign-in-capable link
+ *  left inside another field's text (a note, a message, a link field by another name). Returns the cleaned value and
+ *  the names removed. */
 export function redactSecrets(v: unknown): { value: unknown; removed: Set<string> } {
-  return stripKeys(v, (k) => SECRET_KEY.test(k) || LINK_KEY.test(k), withholdSigninLinks);
+  return stripKeys(v, (k) => SECRET_KEY.test(k) || LINK_KEY.test(k) || PERSONAL_ID_KEY.test(k), withholdSigninLinks);
 }
 
 export const PROFIT_KEY = /(margin|profit|gross_?pct|gp_?pct|markup)/i;

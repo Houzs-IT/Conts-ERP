@@ -43,6 +43,9 @@ export interface CatalogEntry {
    *  holds several lists (else any list in it). None found, or more than one: nothing is
    *  proposed. The list is read as the person, so a record outside their company is never found. */
   readPick?: { field: string; param?: number; in?: string };
+  /** The read needs query values from the body: query parameter -> body key (a read by ?supplierId=). A body without
+   *  the value, or with one that is not a plain string or number, proposes nothing. */
+  readQuery?: Readonly<Record<string, string>>;
   /** A POST that only adds a new record, reviewed one by one (../write-conts/rules.ts CONTS_CREATES): there is nothing
    *  to read before it, and the approval screen shows every field it will have. A high-tier create needs no read. */
   create?: boolean;
@@ -186,7 +189,7 @@ export interface WriteAdapter<P extends WritePerson = WritePerson> {
   /** Whether this person passes these gates (advisory: the route decides again). */
   personMay(person: P, gates: readonly Gate[]): boolean;
   /** One GET as the person through the app's own route. */
-  readAs(person: P, path: string): Promise<ReadResult>;
+  readAs(person: P, path: string, query?: Readonly<Record<string, string>>): Promise<ReadResult>;
   /** The ONE write, through the app's own route, in-process, as the person, carrying the permit. */
   invoke(person: P, call: { method: WriteMethod; path: string; body: string | null; permitId: string }): Promise<InvokeResult>;
   /** Writes the audit row in the system's own audit trail. Must not throw. */
@@ -196,4 +199,6 @@ export interface WriteAdapter<P extends WritePerson = WritePerson> {
    *  supplier), or null. Normal entries run on a chat "yes", so the few fields that would make one risky are refused
    *  here and must be done in the app. Optional: none means no extra limit. */
   normalBodyRefusal?(entry: CatalogEntry, body: Readonly<Record<string, unknown>> | null): string | null;
+  /** Any tier: a field this route, or every route, never takes from an AI app (a grant, a personal ID). Why, or null. */
+  bodyRefusal?(entry: CatalogEntry, body: Readonly<Record<string, unknown>> | null): string | null;
 }
