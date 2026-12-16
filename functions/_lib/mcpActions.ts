@@ -16,7 +16,7 @@
  * entry's body keys (a named action's narrower BODY_FENCE where it has one). The permit is single use and lives 60
  * seconds (mcpInner.ts). Anything else stays 403.
  */
-import { COMPANY_DOMAINS, DAILY_LIMITS, bodyAllowed, catalogEntry, deletesRowsUnallowed, entryMatches, fenceAdmits, isDeleteAction, isDeleteRoute, isOutside, outsideAddresses, queryAllowed } from './mcpCatalog';
+import { COMPANY_DOMAINS, DAILY_LIMITS, bodyAllowed, catalogEntry, deleteBlocked, entryMatches, fenceAdmits, isDeleteAction, isDeleteRoute, isOutside, outsideAddresses, queryAllowed } from './mcpCatalog';
 
 export const ACTION_KINDS = ['meeting', 'email', 'mail_reply', 'reservation_note', 'cleaning_note', 'change'] as const;
 export type ActionKind = typeof ACTION_KINDS[number];
@@ -85,7 +85,7 @@ export function connectorDecision(x: { method: string; path: string; innerOk: bo
   // on the request itself, whatever the catalog data says: the method, the address, the entry's own address, an
   // action word in the body, and a handler that deletes rows beyond its override.
   if (!e || !fenceAdmits(e) || !entryMatches(e, method, x.path)) return 'refuse';
-  if (isDeleteRoute(method, x.path) || isDeleteRoute(e.method, e.path) || deletesRowsUnallowed(e.method, e.path) || isDeleteAction(x.body)) return 'refuse';
+  if (isDeleteRoute(method, x.path) || isDeleteRoute(e.method, e.path) || deleteBlocked(e) || isDeleteAction(x.body)) return 'refuse';
   if (p.exp <= x.now || p.userId !== x.userId || p.method.toUpperCase() !== method) return 'refuse';
   const [path, ...q] = String(x.path).split('?');
   const [ppath, ...pq] = String(p.path).split('?');

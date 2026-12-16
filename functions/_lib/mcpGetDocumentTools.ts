@@ -9,7 +9,7 @@ import { MCP_INNER_HEADER, mcpInnerSecret } from './mcpInner';
 import { dispatchGet } from './mcpDispatch';
 import { BAD_PART, partArg } from './mcpFileParts';
 import { renderStatementPdf, type Outcome, type ToolCtx } from './mcpActionTools';
-import { runGetDocument, runGetFile, type FetchedFile, type GetDocumentDeps, type GetDocumentReply } from './mcpGetDocument';
+import { REPORT_FILES, runGetDocument, runGetFile, runGetReport, type FetchedFile, type GetDocumentDeps, type GetDocumentReply } from './mcpGetDocument';
 
 const RO = { readOnlyHint: true, openWorldHint: false };
 
@@ -30,11 +30,12 @@ export const GET_DOCUMENT_TOOLS = [
   },
   {
     name: 'get_file', title: 'Get one file of a record',
-    description: 'ONE file get_document listed (a photo, a receipt, a contract, a job document), by its fileId. Checks the person may still open the record and that the file is on it, then returns the file itself IN the reply: a photo as an image, anything else as an embedded file with its real type. No download link. A file over 10 MB comes in parts: call again with part = 2..N (a PDF is split by pages, each part opens on its own; other files are byte ranges to join in order). Over 100 MB it is refused.',
+    description: `ONE file get_document listed (a photo, a receipt, a contract, a job document), by its fileId. Checks the person may still open the record and that the file is on it, then returns the file itself IN the reply: a photo as an image, anything else as an embedded file with its real type. No download link. Also the ERP screens' own exports and print pages, as the person (the screen's own access applies), by id "report:<name>" (or "report:<name>:<record id>") with the screen's filters: ${Object.entries(REPORT_FILES).map(([k, v]) => `report:${k}${v.path.includes(':id') ? ':<id>' : ''} (${v.label}${v.filters.length ? `; filters ${v.filters.join(', ')}` : ''})`).join('; ')}. A file over 10 MB comes in parts: call again with part = 2..N (a PDF is split by pages, each part opens on its own; other files are byte ranges to join in order). Over 100 MB it is refused.`,
     inputSchema: {
       type: 'object',
       properties: {
-        id: { type: 'string', description: 'A fileId from get_document, e.g. "maintenance:abc:doc/def".' },
+        id: { type: 'string', description: 'A fileId from get_document, e.g. "maintenance:abc:doc/def"; or a report, e.g. "report:payouts".' },
+        filters: { type: 'object', description: 'For a report only: the screen\'s filters, name: value (e.g. {"period": "2026-11"}).', additionalProperties: { type: ['string', 'number', 'boolean'] } },
         part: { type: 'number', description: 'For a file over 10 MB: which part, 1..N (default 1). The reply says how many parts there are.' },
       },
       required: ['id'], additionalProperties: false,
@@ -81,5 +82,7 @@ export async function runGetDocumentTool(name: string, args: Record<string, unkn
   const part = partArg(args.part);
   if (part === null) return { result: { content: [{ type: 'text', text: BAD_PART }], isError: true }, status: 400, note: 'bad part', target: name };
   if (name === 'get_document') return outcome(await runGetDocument(getDocumentDeps(c), String(args.number ?? args.id ?? ''), args.attachments !== false, part));
-  return outcome(await runGetFile(getDocumentDeps(c), String(args.id ?? args.fileId ?? ''), part));
+  const fileId = String(args.id ?? args.fileId ?? '');
+  if (fileId.trim().startsWith('report:')) return outcome(await runGetReport(getDocumentDeps(c), fileId, args.filters, part));
+  return outcome(await runGetFile(getDocumentDeps(c), fileId, part));
 }

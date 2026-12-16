@@ -83,6 +83,13 @@ export interface CatalogEntry {
   /** Set by enforceNoDelete from mcpWriteOverrides.ts: the record's own lines a whole-record edit rewrites (a proposal
    *  may never leave fewer than the record has now). */
   readonly ownLines?: readonly OwnLines[];
+  /** A bulk or whole-run action shown by its dry run (mcpPreview.ts): its own route run as the person in a transaction
+   *  that is always rolled back, every record it would change listed on the card and checked again at approval. */
+  readonly preview?: true;
+  /** A whole-set replace (every field sent each time): the proposal starts from the record as read, so a field the AI
+   *  app leaves out keeps its stored value (an object field is merged one level down), and the card shows every one
+   *  of `keys`, the whole set the route saves. */
+  readonly wholeSet?: { readonly keys: readonly string[] };
 }
 
 /* ---------- no delete, ever (owner rule, 15 Dec 2026) ---------- */
@@ -162,6 +169,16 @@ export function deletesRowsUnallowed(method: string, path: string): boolean {
   return scan.tables.some(t => !allow.tables.includes(t));
 }
 
+/** Whether the no-delete rule closes an entry. A previewed entry (mcpPreview.ts) whose route deletes rows only in some
+ *  runs (a recompute that replaces rows it made, e.g. a job's cleaner list) stays open: its dry run refuses every run
+ *  that deletes a row, or marks one deleted, at propose; and the approved run commits only when it deleted nothing. So
+ *  nothing is ever deleted through it. A soft delete the scan found stays closed (the run's own flag may not show it). */
+export function deleteBlocked(e: Pick<CatalogEntry, 'method' | 'path' | 'preview'>): boolean {
+  if (!deletesRowsUnallowed(e.method, e.path)) return false;
+  const scan = DELETE_SCAN[`${e.method.toUpperCase()} ${e.path}`];
+  return !(e.preview && scan && !scan.soft);
+}
+
 /** The rule applied to every catalog entry as it is loaded, after mcpCatalogData.ts: a delete is excluded (never), with
  *  the reason, and no named tool may use it inside its own step either (`internal` dropped). An override never lifts
  *  it. A route that deletes rows beyond its override is excluded too. */
@@ -169,7 +186,7 @@ export function enforceNoDelete(e: CatalogEntry): CatalogEntry {
   const { internal: _internal, ...rest } = e;
   if (isDeleteRoute(e.method, e.path)) return { ...rest, tier: 'excluded', reason: NO_DELETE_REASON };
   if (isRelayedWrite(e.method, e.path)) return { ...rest, tier: 'excluded', reason: RELAYED_REASON };
-  if (deletesRowsUnallowed(e.method, e.path)) return { ...rest, tier: 'excluded', reason: ROWS_DELETE_REASON };
+  if (deleteBlocked(e)) return { ...rest, tier: 'excluded', reason: ROWS_DELETE_REASON };
   const allow = DELETE_SCAN[`${e.method} ${e.path}`] ? WRITE_OVERRIDES[`${e.method} ${e.path}`]?.allowDelete : undefined;
   if (allow?.ownLines?.length) return { ...e, ownLines: allow.ownLines, tier: e.tier === 'normal' ? 'high' : e.tier };
   return e;
@@ -326,11 +343,11 @@ export const tierWatchKeys = (e: CatalogEntry): string[] => [...(e.storedRecipie
 /** Whether a high-risk proposal of this entry can show what it changes (independent review of 4ec5f9a7): an entry with
  *  an address :param needs a read of that record (by id, or a list it is found in); one without needs to be a create
  *  (every field it will have is shown) or to read the whole thing it replaces. Anything else is never offered high. */
-export const hasBeforeRead = (e: CatalogEntry) => (e.path.includes(':') ? !!e.read : !!(e.create || e.read));
+export const hasBeforeRead = (e: CatalogEntry) => !!e.preview || (e.path.includes(':') ? !!e.read : !!(e.create || e.read));
 
 /** Whether the fence may admit a permit for this entry: every entry that is not excluded, plus the excluded ones a
  *  named propose_ tool uses inside its own confirmed step (`internal`). */
-export const fenceAdmits = (e: CatalogEntry) => !isDeleteRoute(e.method, e.path) && !isRelayedWrite(e.method, e.path) && !deletesRowsUnallowed(e.method, e.path) && (e.tier !== 'excluded' || (e.internal?.length ?? 0) > 0);
+export const fenceAdmits = (e: CatalogEntry) => !isDeleteRoute(e.method, e.path) && !isRelayedWrite(e.method, e.path) && !deleteBlocked(e) && (e.tier !== 'excluded' || (e.internal?.length ?? 0) > 0);
 
 /* ---------- limits ---------- */
 
