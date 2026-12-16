@@ -53,6 +53,12 @@ export function useClaimPos(ticked: string[]) {
 }
 export type ClaimPosState = ReturnType<typeof useClaimPos>;
 
+/** The one PO picked on the form, with its projects and what already pays it; null until it is read. */
+export function useOnePo(poId: string): ClaimPo | null {
+  const read = useApi<{ purchaseOrders: ClaimPo[] }>(poId ? `/claims/purchase-orders?ids=${poId}` : null);
+  return read.data?.purchaseOrders.find(po => po.id === poId) ?? null;
+}
+
 function PoRow({ po, claim }: { po: ClaimPo; claim: ClaimPosState }) {
   const note = poNote(po, rm);
   return (
@@ -65,7 +71,7 @@ function PoRow({ po, claim }: { po: ClaimPo; claim: ClaimPosState }) {
         <Button variant="tertiary" size="sm" aria-label={`Remove ${po.poNumber}`} onClick={() => claim.remove(po.id)}>Remove</Button>
       </div>
       {po.status !== 'CANCELLED' && po.projects.map(project => (
-        <div key={project.projectId ?? 'none'} className="grid grid-cols-[minmax(0,1fr)_minmax(112px,170px)] gap-3 items-center">
+        <div key={project.projectId ?? 'none'} className="grid grid-cols-[minmax(0,1fr)_124px] sm:grid-cols-[minmax(0,1fr)_170px] gap-3 items-center">
           <span className="text-copy [overflow-wrap:anywhere]">{project.label ?? <>No project<span className="block text-meta text-muted-ink">Your department's own cost</span></>}</span>
           <MoneyInput aria-label={`Paid on ${po.poNumber}${project.label ? ` for ${project.label}` : ''}`} valueSen={paidOn(po, project, claim.typed)}
             onChangeSen={sen => claim.setPaid(po.id, project.projectId, sen)} />

@@ -32,12 +32,12 @@ import {
 import { canResubmit, fixOnUtilityBills, lineDraftOf, reasonNote, wantedOnAgain } from '../lib/requestResubmit';
 import { balanceSen, billLabel, canAskBalance, onBill, quoteTotalOfNote, updatedFromBill } from '../lib/requestApInvoice';
 import { depositSen, percentOf } from '../lib/deposit';
-import { MAX_CLAIM_FILES, posOfAddress } from '../lib/claimPos';
+import { MAX_CLAIM_FILES, poGoesTo, poNote, posOfAddress } from '../lib/claimPos';
 import { smallerPhotos } from '../lib/smallerPhoto';
 import { ClaimBankFields, useSavedBank } from '../components/ops/ClaimBankFields';
 import { usePortalText } from '../lib/portalI18n';
 import { LinesEditor, blankLine, toLines, type LineDraft } from './claims/ClaimLines';
-import { ClaimPos, useClaimPos } from './claims/ClaimPos';
+import { ClaimPos, useClaimPos, useOnePo } from './claims/ClaimPos';
 import { ClaimSection, FORM_FOOTER, GridRow, TWO_COLUMN_GRID, RowHelp } from './claims/FormLayout';
 import { SupplierPicker, type Supplier } from './claims/SupplierPicker';
 
@@ -166,6 +166,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
   const [poSearch, setPoSearch] = useState('');
   const [po, setPo] = useState<{ id: string; label: string } | null>(seed?.purchaseOrderId ? { id: seed.purchaseOrderId, label: seed.poNumber ?? 'The PO on this request' } : null);
   const poId = po?.id ?? '';
+  const onePo = useOnePo(poId);
   /* A claim for several POs: they take the place of the one supplier and PO, the typed amount and the lines. */
   const claimPos = useClaimPos(posOfAddress(ticked));
   const several = kind === 'claim' && claimPos.isOpen;
@@ -370,6 +371,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
                 {poBox}
               </div>
               {po && !supplier && <RowHelp>The shop is the PO's supplier when none is typed.</RowHelp>}
+              {onePo && onePo.coveredBy.length > 0 && <RowHelp><span className={poNote(onePo, rm).isWarning ? 'text-danger' : undefined}>{poNote(onePo, rm).text}</span></RowHelp>}
               {po && <div><Button variant="ghost" size="sm" icon={<Icon name="Plus" size="sm" />} onClick={() => { claimPos.add(po.id); setPo(null); }}>Claim more purchase orders together</Button></div>}
             </ClaimSection>
           )}
@@ -424,6 +426,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
         )}
         {!several && (
           <ClaimSection title="What it was for" hint={lines.length > 1 ? 'The lines must add up to the amount' : 'Finance chooses the account while checking'}>
+            {onePo && lines.some(l => l.where !== 'project') && <RowHelp>{poGoesTo(onePo)}</RowHelp>}
             <LinesEditor lines={lines} setLines={setLines} totalSen={amountSen} department={me.lineDepartment} recoverOn={kind === 'direct' ? 'paid' : 'checked'} />
           </ClaimSection>
         )}

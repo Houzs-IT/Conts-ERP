@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { MAX_CLAIM_POS, amountKey, linesOnPos, paidOn, poNote, posOfAddress, totalPaidSen } = await import('./claimPos.ts');
+const { MAX_CLAIM_POS, amountKey, linesOnPos, paidOn, poGoesTo, poNote, posOfAddress, totalPaidSen } = await import('./claimPos.ts');
 
 const uuid = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const PANELS = { id: uuid(1), poNumber: 'TC-PO-2612-094', supplierName: 'ENOCH', status: 'SUBMITTED', totalSen: 10_000, coveredBy: [],
@@ -36,7 +36,12 @@ test('a PO already claimed starts blank and stops the claim until it is filled i
   assert.equal(paidOn(CLAIMED, CLAIMED.projects[0], {}), null);
   assert.deepEqual(linesOnPos([TRIP, CLAIMED], {}), { ok: false, message: 'Enter what you paid on TC-PO-2612-100, or remove it.' });
   assert.equal(linesOnPos([TRIP, CLAIMED], { [amountKey(CLAIMED.id, null)]: 900 }).ok, true);
-  assert.deepEqual(linesOnPos([{ ...TRIP, status: 'CANCELLED' }], {}), { ok: false, message: 'TC-PO-2612-093 is cancelled. Remove it from this claim.' });
+});
+
+test('a cancelled PO stops the claim until it is removed, and adds nothing to the total', () => {
+  const cancelled = { ...TRIP, status: 'CANCELLED' };
+  assert.deepEqual(linesOnPos([cancelled], {}), { ok: false, message: 'TC-PO-2612-093 is cancelled. Remove it from this claim.' });
+  assert.equal(totalPaidSen([cancelled, PANELS], {}), 10_000);
 });
 
 test('what it says under each PO', () => {
@@ -46,4 +51,10 @@ test('what it says under each PO', () => {
   assert.equal(poNote(part, money).text, 'Part of it is already on PRQ-2612-001: RM 25.00 of RM 100.00 is left.');
   assert.equal(poNote({ ...TRIP, projects: [{ projectId: null, label: null, leftSen: 0 }] }, money).text, 'Not in ringgit: enter what you paid in RM.');
   assert.equal(poNote({ ...TRIP, status: 'CANCELLED' }, money).isWarning, true);
+});
+
+test('where the cost of one PO goes: its project, its projects, or no project at all', () => {
+  assert.equal(poGoesTo({ ...PANELS, projects: PANELS.projects.slice(0, 1) }), 'TC-PO-2612-094 is for SHOWROOM: the cost goes to that project.');
+  assert.equal(poGoesTo({ ...PANELS, projects: [...PANELS.projects, ...TRIP.projects] }), 'TC-PO-2612-094 is for several projects, and the cost is split between them: SHOWROOM; HARMONI; no project.');
+  assert.match(poGoesTo(TRIP), /^TC-PO-2612-093 has no project, so this counts as a department's cost\./);
 });

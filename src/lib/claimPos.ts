@@ -31,8 +31,9 @@ export function paidOn(po: ClaimPo, project: ClaimPo['projects'][number], typed:
   return key in typed ? typed[key] : project.leftSen || null;
 }
 
+/** What the claim comes to. A cancelled PO shows no amount, so it adds none. */
 export const totalPaidSen = (pos: readonly ClaimPo[], typed: TypedAmounts): number =>
-  pos.reduce((n, po) => n + po.projects.reduce((m, p) => m + (paidOn(po, p, typed) ?? 0), 0), 0);
+  pos.filter(po => po.status !== 'CANCELLED').reduce((n, po) => n + po.projects.reduce((m, p) => m + (paidOn(po, p, typed) ?? 0), 0), 0);
 
 /** The claim's lines: one for each PO and project something was paid on. Every PO needs an amount, or it is removed. */
 export function linesOnPos(pos: readonly ClaimPo[], typed: TypedAmounts): { ok: true; lines: NewLine[] } | { ok: false; message: string } {
@@ -44,6 +45,14 @@ export function linesOnPos(pos: readonly ClaimPo[], typed: TypedAmounts): { ok: 
     lines.push(...paid);
   }
   return { ok: true, lines };
+}
+
+/** Where the cost goes when one PO is picked and no project is chosen on the line: to the PO's projects, as the engine
+ *  puts it (conts/claims-lines.ts linesOnPo), or to none, which is how a claim came to show as Company. */
+export function poGoesTo(po: ClaimPo): string {
+  if (po.projects.every(p => p.projectId == null)) return `${po.poNumber} has no project, so this counts as a department's cost. If it was for a project, choose the project on the purchase order first.`;
+  const names = po.projects.map(p => p.label ?? 'no project');
+  return names.length === 1 ? `${po.poNumber} is for ${names[0]}: the cost goes to that project.` : `${po.poNumber} is for several projects, and the cost is split between them: ${names.join('; ')}.`;
 }
 
 export type PoNote = { text: string; isWarning: boolean };

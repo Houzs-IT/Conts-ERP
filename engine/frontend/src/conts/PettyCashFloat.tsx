@@ -28,6 +28,8 @@ const ringgitToSen = (v: string): number | null => {
 };
 /** As ringgitToSen, but 0 (or blank) is allowed: the cash a keeper held at the start may be nothing. */
 const ringgitToSen0 = (v: string): number | null => (v.trim() === "" || Number(v.replace(/[,\s]/g, "").replace(/^RM/i, "")) === 0 ? 0 : ringgitToSen(v));
+/** What the lines say, each thing once: a claim for several POs often repeats itself. */
+const eachOnce = (said: (string | null | undefined)[]): string => [...new Set(said.filter(Boolean))].join("; ");
 
 export function PettyCashFloat() {
   const { id = "" } = useParams();
@@ -64,6 +66,8 @@ export function PettyCashFloat() {
     const p = projects.data?.projects.find((x) => x.id === id);
     return p ? projectLabel(p) : `project ${id}`;
   };
+  /** A line's amount and the project it is for: a PO for two projects has a line for each, with the same words. */
+  const lineAmount = (l: ClaimLine) => `RM ${fmtSenPlain(l.amountSen)}${l.projectId != null ? ` for ${projectName(l.projectId)}` : ""}`;
   const waiting = receipts.filter((r) => r.status === "HANDED_IN");
   const accountName = (code: string | null) => (code ? opts.data?.expenseAccounts.find((a) => a.code === code)?.name ?? code : "—");
 
@@ -91,7 +95,7 @@ export function PettyCashFloat() {
   const linesWithAccounts = async (r: Receipt) => {
     const open = r.lines.filter((l) => !l.accountCode);
     const codes = await askAccounts(open, (l) => ({
-      title: `What was ${l.description ?? r.vendorName ?? r.receiptNo} for?`, body: `RM ${fmtSenPlain(l.amountSen)} — handed in by ${r.submitterName}`,
+      title: `What was ${l.description ?? r.vendorName ?? r.receiptNo} for?`, body: `${lineAmount(l)} — handed in by ${r.submitterName}`,
     }));
     return codes && r.lines.map((l) => ({ ...l, accountCode: l.accountCode ?? codes[open.indexOf(l)] }));
   };
@@ -119,7 +123,7 @@ export function PettyCashFloat() {
     const saved = r.lines.filter((l) => l.id);
     const codes = await askAccounts(saved, (l) => ({
       title: `Account for ${l.description ?? r.vendorName ?? r.receiptNo}`,
-      body: `RM ${fmtSenPlain(l.amountSen)} — now ${l.accountCode ? `${l.accountCode} ${accountName(l.accountCode)}` : "no account"}`,
+      body: `${lineAmount(l)} — now ${l.accountCode ? `${l.accountCode} ${accountName(l.accountCode)}` : "no account"}`,
     }));
     if (!codes) return;
     const lines = saved.map((l, i) => ({ id: l.id, accountCode: codes[i] }));
@@ -198,7 +202,7 @@ export function PettyCashFloat() {
       key: "what", label: "For", getValue: (r) => r.vendorName ?? "",
       render: (r) => (
         <span>
-          {[r.vendorName, r.lines.map((l) => l.description).filter(Boolean).join("; ")].filter(Boolean).join(" — ") || "—"}
+          {[r.vendorName, eachOnce(r.lines.map((l) => l.description))].filter(Boolean).join(" — ") || "—"}
           <span className="block text-xs text-ink-muted">
             {r.lines.map((l) => [deptLabel(l), l.maintenanceIssueId ? "maintenance job" : null, l.projectId != null ? projectName(l.projectId) : null].filter(Boolean).join(" · ")).join("; ")}
           </span>
@@ -210,7 +214,7 @@ export function PettyCashFloat() {
     },
     { key: "account", label: "Account", render: (r) => (
       <span>
-        {r.lines.map((l) => accountName(l.accountCode)).join("; ")}
+        {eachOnce(r.lines.map((l) => accountName(l.accountCode)))}
         {edit && r.status === "HANDED_IN" && r.lines.some((l) => l.accountCode) && (
           <button type="button" className="block text-xs underline text-ink-muted" disabled={act.isPending} onClick={() => void changeAccount(r)}>Change</button>
         )}
@@ -244,7 +248,7 @@ export function PettyCashFloat() {
       ),
     },
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the actions read the latest options and permissions through closures
-  ], [edit, full, act.isPending, opts.data, f?.canIssuePo, f?.keeperName]);
+  ], [edit, full, act.isPending, opts.data, projects.data, f?.canIssuePo, f?.keeperName]);
 
   const spent = receipts.filter((r) => r.status !== "REPLACED").reduce((n, r) => n + r.amountSen, 0);
   return (
