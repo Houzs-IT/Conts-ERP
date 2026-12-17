@@ -1595,6 +1595,8 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     customerDeliveryDate: deliveryDate,
     fillAddressLater,
     address1,
+    address2,
+    city,
     postcode,
     payments: paymentDrafts.map((d) => ({
       methodLabel: d.methodLabel,
@@ -1606,7 +1608,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     })),
     /* Renovation mode: no fair and no venue; the block's own required fields instead. */
     ...(reno ? { renovation: toRenovationBlock(renoInfo), noFair: true } : {}),
-  }), [debtorName, phone, lines, effectiveVenueId, fairPick, noFair, salespersonId, branding.companyCode, salesLocation, state, processingDate, deliveryDate, fillAddressLater, address1, postcode, paymentDrafts, reno, renoInfo]);
+  }), [debtorName, phone, lines, effectiveVenueId, fairPick, noFair, salespersonId, branding.companyCode, salesLocation, state, processingDate, deliveryDate, fillAddressLater, address1, address2, city, postcode, paymentDrafts, reno, renoInfo]);
 
   /* Live "Can't save — N to fix" list, asked of the backend as the operator
      types (debounced). Based on the CONFIRMED create (asDraft:false), which is
