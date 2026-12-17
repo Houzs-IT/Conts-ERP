@@ -243,7 +243,8 @@ describe('GET /bank/statements/:id — the response is pinned whole', () => {
   test('the matches are read for THIS statement\'s lines, not every match the company holds', async () => {
     const { app, opened } = bankRig();
     expect((await app.request('/bank/statements/1')).status).toBe(200);
-    /* Old: the whole table, 1,106 rows = two pages and growing. */
-    expect(opened.filter((t) => t === 'acc_bank_statement_matches').length).toBeLessThanOrEqual(1);
+    /* Old: the whole table, 1,106 rows = two pages and growing. Now two per-statement reads, by design:
+       loadLineMatches (this statement's lines) and loadClaimedElsewhere (posted lines, chunked), f5eaa6eff. */
+    expect(opened.filter((t) => t === 'acc_bank_statement_matches').length).toBeLessThanOrEqual(2);
   });
 });
