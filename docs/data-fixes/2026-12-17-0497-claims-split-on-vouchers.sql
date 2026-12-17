@@ -1,3 +1,15 @@
+-- APPLIED to production on 17 Dec 2026 (12:22 Malaysian time) as migration 0497_claims_split_on_vouchers
+-- (migrate-production.yml, --only=0497_claims_split_on_vouchers, the dry run first), after #1797 was merged and with #1798
+-- live since 12:20. Kept here, not in migrations-pg: a one-off change of production rows; public.pos_migrations keeps its
+-- row. The run ended green ("Applied 1."): the nine claims of the table below went to the amounts in it, "9 claims written
+-- again from their vouchers".
+-- Confirmed before it ran: chew, 17 Dec 2026, "要，改", then "两张都合并".
+-- Checked after (read only): each claim comes to its lines and to what its voucher pays for it, and the eight for a PO to
+-- that PO's total; each of the 61 voucher lines names the claim that has the same line. TC-HPV-2612-292 (RM 6,400.72) and
+-- TC-HPV-2612-288 (RM 2,177.88) are as they were: checked, not approved, nothing posted. No other claim differs from its
+-- voucher.
+-- Live: Payment requests, Claims, "Voucher made, not paid yet" lists the whole amounts, and TC-HPV-2612-292 says which
+-- claim each line pays.
 -- 0497_claims_split_on_vouchers: nine claims that came to less once finance split them on a voucher get their whole
 -- amount back, as that voucher pays them. chew, 17 Dec 2026: "为什么会变小？手动更改的关系？", then "要，改".
 --
