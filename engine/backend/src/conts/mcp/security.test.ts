@@ -255,7 +255,9 @@ describe("round 2 (engine): accounts and access never offered; approvals are hig
     ]) {
       // High; or never when the route deletes rows (no delete, ever: owner rule, 15 Dec 2026).
       const e = WRITE_CATALOG.find((x) => x.method === m && x.path === p);
-      expect(tierOf(m, p) === "high" || (tierOf(m, p) === "excluded" && !!e?.deletesRows && !e.deletesRows.allowed), `${m} ${p}: ${tierOf(m, p)}`).toBe(true);
+      // Or never when it makes a link someone outside opens (gap brief, 16 Dec 2026: nothing new leaves the company).
+      const outside = tierOf(m, p) === "excluded" && /leaves the company/.test(e?.reason ?? "");
+      expect(tierOf(m, p) === "high" || outside || (tierOf(m, p) === "excluded" && !!e?.deletesRows && !e.deletesRows.allowed), `${m} ${p}: ${tierOf(m, p)}`).toBe(true);
     }
   });
   it("a write reply carrying a token, invite URL or reset link comes back as status and id only", () => {
@@ -373,9 +375,9 @@ describe("independent review of 8cbe2dde", () => {
     expect(pos.length).toBeGreaterThanOrEqual(3);
     for (const e of pos) expect(e.tier, `${e.method} ${e.path}`).toBe("excluded");
   });
-  it("item 4: a high entry is offered only with a read route; every offered high entry has one", () => {
-    for (const e of WRITE_CATALOG.filter((x) => x.tier === "high")) expect(offered(e), e.id).toBe(!!e.read);
-    expect(WRITE_CATALOG.filter((x) => x.tier === "high" && offered(x)).every((x) => x.read)).toBe(true);
+  it("item 4: a high entry is offered only with a read route (or as a reviewed create, nothing before it); every offered high entry has one", () => {
+    for (const e of WRITE_CATALOG.filter((x) => x.tier === "high")) expect(offered(e), e.id).toBe(!!e.read || e.create === true);
+    expect(WRITE_CATALOG.filter((x) => x.tier === "high" && offered(x)).every((x) => x.read || (x.create && x.method === "POST" && !x.path.includes(":")))).toBe(true);
   });
   it("nit: a credential-shaped key is refused at any depth", () => {
     expect(forbiddenKeyIn({ a: { b: [{ c: 1 }, { user_password: "x" }] } })).toBe("user_password");

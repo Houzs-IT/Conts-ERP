@@ -42,7 +42,7 @@ import {
   validConfirmationId,
   type PendingRow,
 } from "./store";
-import type { CatalogEntry, WriteAdapter, WriteCaller, WritePerson } from "./types";
+import type { CatalogEntry, ReadResult, WriteAdapter, WriteCaller, WritePerson } from "./types";
 
 export type FlowAnswer = { ok: boolean; status: number; value: Record<string, unknown>; note: string; target: string };
 
@@ -60,7 +60,7 @@ const refuse = (message: string, status = 403, target = "", note = ""): FlowAnsw
  * 8cbe2dde, item 4): without one there is no "before" for the approval screen and no stale check, so it is not offered.
  */
 export const offered = (e: CatalogEntry): boolean =>
-  e.tier !== "excluded" && !(e.tier === "high" && !e.read) &&
+  e.tier !== "excluded" && !(e.tier === "high" && !e.read && !e.create) &&
   // No delete, ever (owner rule, 15 Dec 2026), whatever the catalog data says.
   !isDeleteRoute(e.method, e.path) && !(e.deletesRows && !e.deletesRows.allowed);
 export const NO_READ_HIGH = "This high-risk action has no route that reads the record first, so its current values cannot be shown for approval or checked for changes. It is not offered through the AI connector; make it in the app directly.";
@@ -91,7 +91,7 @@ export function switchRefusal(ad: Pick<WriteAdapter, "modules" | "systemName">, 
 
 function kindOf(e: CatalogEntry): ChangeKind {
   if (e.method === "DELETE") return "delete";
-  if (e.method === "POST" && !e.read) return "create";
+  if (e.create || (e.method === "POST" && !e.read)) return "create";
   return e.method === "POST" ? "action" : "update";
 }
 
@@ -167,11 +167,12 @@ export async function proposeChange<P extends WritePerson>(ad: WriteAdapter<P>, 
   if (!checked.ok) return refuse(checked.error, 400, tgt);
   const risky = e.tier === "normal" && ad.normalBodyRefusal ? ad.normalBodyRefusal(e, checked.body) : null;
   if (risky) return refuse(risky, 403, tgt, "normal body limit");
+  const field = ad.bodyRefusal ? ad.bodyRefusal(e, checked.body) : null;
+  if (field) return refuse(field, 403, tgt, "body field refused");
   const kind = kindOf(e);
   let before: unknown = null;
   if (e.read) {
-    const readPath = fillByPosition(e.read, filled.params);
-    const r = readPath ? await ad.readAs(caller.person, readPath) : null;
+    const r = await readRecord(ad, caller.person, e, filled.params, checked.body);
     if (r && !r.ok) {
       const why = r.status === 404 ? "was not found, or is not in your company" : r.status === 401 || r.status === 403 ? "is not open to your role" : `could not be read (${r.message})`;
       return refuse(`That record ${why} in ${ad.systemName}, so nothing was proposed.`, r.status === 404 ? 404 : 403, `${tgt} ${filled.path}`);
@@ -214,6 +215,50 @@ export async function proposeChange<P extends WritePerson>(ad: WriteAdapter<P>, 
         ? `Nothing has changed. This is a high-risk change: it is never made from the chat. Show this to the person; if they want it, call confirm_action {confirmationId} to send it for their approval, then they approve it themselves in ${ad.approvalPlace}.`
         : "Nothing has changed. Show this to the person and call confirm_action {confirmationId} only after they say yes.",
   }, `${tgt} ${filled.path}`);
+}
+
+/** The one item of a list whose `field` equals `want`, looked for in the list itself or in a list one or two levels
+ *  down ({ rows: [...] }, { data: { items: [...] } }). Not found, or found more than once: why not. */
+export function pickFromList(value: unknown, field: string, want: string, inKey?: string): { ok: true; value: unknown } | { ok: false; why: string } {
+  if (inKey) {
+    const o = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+    const d = o.data && typeof o.data === "object" && !Array.isArray(o.data) ? (o.data as Record<string, unknown>) : {};
+    const list = Array.isArray(o[inKey]) ? o[inKey] : d[inKey];
+    if (!Array.isArray(list)) return { ok: false, why: "not_found" };
+    value = list;
+  }
+  const lists: unknown[][] = [];
+  const collect = (v: unknown, depth: number) => {
+    if (Array.isArray(v)) {
+      lists.push(v);
+      return;
+    }
+    if (depth < 2 && v && typeof v === "object") for (const x of Object.values(v as Record<string, unknown>)) collect(x, depth + 1);
+  };
+  collect(value, 0);
+  const hits = lists.flat().filter((x) => x && typeof x === "object" && !Array.isArray(x) && (x as Record<string, unknown>)[field] !== undefined && (x as Record<string, unknown>)[field] !== null && String((x as Record<string, unknown>)[field]) === want);
+  if (hits.length === 1) return { ok: true, value: hits[0] };
+  return { ok: false, why: hits.length ? "more than one record matches" : "not_found" };
+}
+
+/** The record "before" (and after), as the person: the entry's read route filled with the write's parameters, and,
+ *  for a list read, the one item it names (readPick). Null when the entry has no read route. */
+export async function readRecord<P extends WritePerson>(ad: WriteAdapter<P>, person: P, e: CatalogEntry, params: readonly string[], body?: Readonly<Record<string, unknown>> | null): Promise<ReadResult | null> {
+  if (!e.read) return null;
+  const path = fillByPosition(e.read, params);
+  if (!path) return { ok: false, status: 400, message: "the read route could not be filled" };
+  let query: Record<string, string> | undefined;
+  for (const [q, key] of Object.entries(e.readQuery ?? {})) {
+    const v = body?.[key];
+    if (typeof v !== "string" && typeof v !== "number") return { ok: false, status: 400, message: `${key} must be sent: it names the record to read` };
+    query = { ...query, [q]: String(v) };
+  }
+  const r = await ad.readAs(person, path, query);
+  if (!r.ok || !e.readPick) return r;
+  const want = params.at(e.readPick.param ?? -1);
+  if (want === undefined) return { ok: false, status: 400, message: "no record named" };
+  const hit = pickFromList(r.value, e.readPick.field, want, e.readPick.in);
+  return hit.ok ? { ok: true, status: 200, value: hit.value } : { ok: false, status: hit.why === "not_found" ? 404 : 409, message: hit.why };
 }
 
 /** confirm_action: normal tier, the one write as the person after their yes; high tier, sent for in-app approval. */
@@ -269,9 +314,10 @@ async function runClaimed<P extends WritePerson>(ad: WriteAdapter<P>, person: P,
   const params = decodeParams(row.path, e.path);
   const readPath = e.read ? fillByPosition(e.read, params) : null;
   const body = row.body ? (JSON.parse(row.body) as Record<string, unknown>) : null;
+  const readNow = () => readRecord(ad, person, e, params, body) as Promise<ReadResult>;
   let fresh: unknown = null;
   if (readPath) {
-    const r = await ad.readAs(person, readPath);
+    const r = await readNow();
     fresh = r.ok ? r.value : null;
     const nowHash = r.ok ? await beforeFingerprint(r.value, body) : `unreadable:${r.status}`;
     if (nowHash !== row.beforeHash) {
@@ -301,7 +347,7 @@ async function runClaimed<P extends WritePerson>(ad: WriteAdapter<P>, person: P,
   if (res.status >= 500) console.error(`[mcp write] ${row.actionId} ${res.status}:`, errorText(res.value));
   let after: unknown = e.method === "DELETE" && ok ? "deleted" : null;
   if (ok && readPath && e.method !== "DELETE") {
-    const r = await ad.readAs(person, readPath);
+    const r = await readNow();
     after = r.ok ? r.value : null;
   }
   const before = row.before ? safeJson(row.before) : null;
