@@ -86,6 +86,10 @@ export type PoLineDraft = {
   qty: number;
   unitPriceSen: number;
   discountSen?: number;
+  /** Conts — the total typed in the line's Total box, which a new qty keeps, and the sen of the discount that even it
+      out (conts/poLineTotal.ts). Not saved: the PO keeps qty, price and discount. */
+  totalSen?: number | null;
+  roundingSen?: number;
   deliveryDate?: string;
   /* Supplier-revised per-line delivery dates (migration 0180). All optional;
      the supplier pushes the date back. The EFFECTIVE line date readers use =
@@ -151,6 +155,7 @@ export const PoLineCard = ({
   soLinkBinder,
   showRemarks = false,
   projectBox = null,
+  totalBox = null,
   photos = null,
 }: {
   index: number;
@@ -229,6 +234,9 @@ export const PoLineCard = ({
   /** Conts — the line's Project box (conts/PoLineProjectField.tsx), a render slot like the photo rail: it sits beside the
       Remarks on a row of their own. Only for a parent that saves `projectId`, as with the Remarks box. */
   projectBox?: React.ReactNode;
+  /** Conts — the line's Total box (conts/PoLineTotalField.tsx), a render slot beside the Discount. Only for a parent that
+      prices the line from it (conts/poLineTotal.ts withTotal), as the PO editor does. */
+  totalBox?: React.ReactNode;
 }) => {
   const l = line;
   const showProject = Boolean(projectBox);
@@ -614,7 +622,7 @@ export const PoLineCard = ({
             style={{ textAlign: 'right' }}
           />
         </PoLineField>
-        <PoLineField label={`Unit Price (${currency})`} className={hidePoFields ? 'lg:col-span-4' : showProject ? 'lg:col-span-3' : 'lg:col-span-2'}>
+        <PoLineField label={`Unit Price (${currency})`} className={hidePoFields ? 'lg:col-span-4' : showProject && !totalBox ? 'lg:col-span-3' : 'lg:col-span-2'}>
           <MoneyInput
             bare
             valueSen={l.unitPriceSen}
@@ -636,8 +644,9 @@ export const PoLineCard = ({
             currency={currency}
           />
         </PoLineField>
+        {totalBox}
         {!hidePoFields && (
-        <PoLineField label="Delivery Date" className={showProject ? 'lg:col-span-3' : 'lg:col-span-2'}>
+        <PoLineField label="Delivery Date" className={showProject && !totalBox ? 'lg:col-span-3' : 'lg:col-span-2'}>
           <DateField
             fullWidth
             value={l.deliveryDate ?? ''}
@@ -648,7 +657,7 @@ export const PoLineCard = ({
         </PoLineField>
         )}
         {!hidePoFields && (
-        <PoLineField label="Ship-to" className={showRemarks ? 'col-span-2 lg:col-span-3' : 'col-span-2 lg:col-span-5'}>
+        <PoLineField label="Ship-to" className={showRemarks || totalBox ? 'col-span-2 lg:col-span-3' : 'col-span-2 lg:col-span-5'}>
           <SearchableSelect
             className={`${styles.fieldInput} ${PO_LINE_CONTROL}`}
             value={l.warehouseId ?? ''}

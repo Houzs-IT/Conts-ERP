@@ -75,6 +75,8 @@ import {
   type PoPriceMatrix,
 } from '@2990s/shared/mfg-pricing';
 import { PoLineCard, emptyPoLine, type PoLineDraft } from '../../vendor/scm/components/PoLineCard';
+import { PoLineTotalField } from '../../conts/PoLineTotalField';
+import { withTotal } from '../../conts/poLineTotal';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
 import { SkeletonDetailPage } from '../../vendor/scm/components/Skeleton';
@@ -647,6 +649,10 @@ export const PurchaseOrderDetail = () => {
   /* Patch one editLine by rid (mirrors Create's setLine). */
   const patchLine = (rid: string, patch: Partial<EditLine>) =>
     setEditLines((prev) => prev.map((l) => (l.rid === rid ? { ...l, ...patch } : l)));
+  /* Conts — what the card's boxes change goes through the line's price: a typed total works it out
+     (conts/poLineTotal.ts). */
+  const priceLine = (rid: string, patch: Partial<EditLine>) =>
+    setEditLines((prev) => prev.map((l) => (l.rid === rid ? { ...l, ...withTotal(l, patch) } : l)));
 
   /* Adopt a supplier binding into a line (mirrors Create's pickBinding) — fills
      code + name + SKU + price + category and re-arms supplier-price auto-fill. */
@@ -1407,7 +1413,11 @@ export const PurchaseOrderDetail = () => {
                     maint={maint}
                     fabrics={fabrics}
                     specialsPools={specialsPools}
-                    onChange={(patch) => patchLine(l.rid, patch)}
+                    totalBox={(
+                      <PoLineTotalField lineNumber={idx + 1} line={l} currency={po.currency} disabled={isLocked}
+                        onTotal={(totalSen) => priceLine(l.rid, { totalSen })} />
+                    )}
+                    onChange={(patch) => priceLine(l.rid, patch)}
                     onPickBinding={(b) => pickBinding(l.rid, b)}
                     onSetVariant={(k, v) => setVariant(l.rid, k, v)}
                     /* Item-first reverse lookup is a Create-only affordance (no
