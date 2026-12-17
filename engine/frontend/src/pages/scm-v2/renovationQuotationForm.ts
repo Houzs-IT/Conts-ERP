@@ -2,7 +2,7 @@
    rooms and flat lines; a quotation keeps sections and doc lines. These two functions carry one to the other, and a
    saved line keeps every field the SO's row does not show (lump sums, TEXT lines, amount overrides, highlights). */
 
-import type { DocHeader, DocLine, DocSection } from '../../lib/renovation/api';
+import { descriptionWithRemark, type DocHeader, type DocLine, type DocSection } from '../../lib/renovation/api';
 import { EMPTY_CUSTOMER_PROPERTY, type CustomerPropertyValue } from '../projects/renovation/customerPropertyModel';
 import type { QuoteParty } from '../renovation/QuotationCustomerCard';
 import { placeRows } from '../renovation/roomSections';
@@ -222,8 +222,8 @@ export function quotationLines(sections: readonly DocSection[]): { rows: Quotati
       const gross = grossSen(formQty(l), l.unitPriceSen);
       const total = s.lumpSumSen != null ? 0 : l.netSen ?? gross;
       rows.push({
-        id, item_code: l.itemCode ?? '', description: l.description, description2: null, uom: (l.measure ? l.measureUom : null) ?? l.uom ?? '', qty: formQty(l), unit_price_sen: l.unitPriceSen,
-        remark: l.remark || null, discount_sen: s.lumpSumSen != null ? 0 : Math.max(0, gross - total), total_sen: total,
+        id, item_code: l.itemCode ?? '', description: descriptionWithRemark(l), description2: null, uom: (l.measure ? l.measureUom : null) ?? l.uom ?? '', qty: formQty(l), unit_price_sen: l.unitPriceSen,
+        discount_sen: s.lumpSumSen != null ? 0 : Math.max(0, gross - total), total_sen: total,
       });
       byItem[id] = room;
     });

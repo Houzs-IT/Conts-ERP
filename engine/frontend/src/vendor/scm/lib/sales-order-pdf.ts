@@ -697,16 +697,13 @@ export async function renderSalesOrderInto(
        ONCE (the fresh, fabric-expanded `specs` preferred over the stored
        description2) so a split-sofa module line no longer shows SEAT/SPECIAL
        twice (Loo 2026-06-13); it also keeps the legacy remark dedup. */
-    const printedRemark = stripBookText(typeof it.remark === 'string' ? it.remark : null) || null;
-    /* A renovation line prints "item - remark" on one line, as the contract read when the quotation folded the remark in. */
-    const isRenovationLine = it.item_group === 'RENOVATION';
     const composed = composeSoLineDescription({
-      description: isRenovationLine && printedRemark ? `${it.description ?? it.item_code} - ${printedRemark}` : (it.description ?? it.item_code),
+      description: it.description ?? it.item_code,
       description2: (it.description2 ?? '').trim(),
       specs: variantLine(it, fabricDescMap, fabricExtMap) ?? '',
       /* The migrated AutoCount book text (`账本原文: …`) is stripped from the
          CUSTOMER's copy here; it stays on the ERP screen. See book-text.ts. */
-      remark: isRenovationLine ? null : printedRemark,
+      remark: stripBookText(typeof it.remark === 'string' ? it.remark : null) || null,
       notes,
     });
     /* Owner spec: a row carries NO image — the " (photo)" marker on the first

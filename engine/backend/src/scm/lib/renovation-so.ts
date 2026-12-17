@@ -43,7 +43,6 @@ interface SoItemInsert {
   qty: number; unit_price_sen: number; discount_sen: number; total_sen: number; unit_cost_sen: number; line_cost_sen: number;
   /* Mig 0419 — a measured line's size, unit and rate, so Edit SO and the SO print show 20.5 FT at the rate. */
   measure?: string | null; measure_uom?: string | null; measure_rate_sen?: number | null;
-  remark?: string;
 }
 
 /** SO item rows for a structure (also used by VO apply for added lines).
@@ -73,7 +72,6 @@ export function mirrorRowsFor(sections: NormSection[], productName: (code: strin
         /* A measured line carries its size in the measure columns now, so the "20.5 FT @ RMx" note is not repeated. */
         description2: measured ? null : m.description2, uom: m.uom, location: l.room, qty: m.qty, unit_price_sen: m.unit_price_sen,
         discount_sen: m.discount_sen, total_sen: m.total_sen, unit_cost_sen: m.qty > 0 ? Math.round(cost / m.qty) : cost, line_cost_sen: cost,
-        ...(l.remark ? { remark: l.remark } : {}),
         ...(measured ? { measure: formatMeasure(l.measureMilli!), measure_uom: String(l.measureUom ?? l.uom ?? 'FT').toUpperCase(), measure_rate_sen: l.unitPriceSen } : {}),
       });
     }
@@ -86,15 +84,15 @@ export async function insertSoItems(db: RenoDb, docNo: string, rows: SoItemInser
   await db.q(
     `insert into scm.mfg_sales_order_items (id, doc_no, line_date, debtor_name, item_group, item_code, description, description2, uom, location,
         qty, unit_price_sen, discount_sen, total_sen, total_inc_sen, balance_sen, unit_cost_sen, line_cost_sen, line_margin_sen, line_no, company_id, warehouse_id,
-        measure, measure_uom, measure_rate_sen, remark)
+        measure, measure_uom, measure_rate_sen)
      select x.id, $2, $3::date, $4, 'RENOVATION', x.item_code, x.description, x.description2, x.uom, x.location,
         x.qty, x.unit_price_sen, x.discount_sen, x.total_sen, x.total_sen, x.total_sen, x.unit_cost_sen, x.line_cost_sen, x.total_sen - x.line_cost_sen,
         x.line_no, $5, coalesce((select o.warehouse_id from scm.mfg_sales_orders o where o.doc_no = $2),
           (select w.id from scm.warehouses w where w.company_id = $5 and w.is_default and w.is_active order by w.code limit 1)),
-        x.measure, x.measure_uom, x.measure_rate_sen, nullif(x.remark, '')
+        x.measure, x.measure_uom, x.measure_rate_sen
        from jsonb_to_recordset($1::text::jsonb) as x(id uuid, line_no int, item_code text, description text, description2 text, uom text,
         location text, qty int, unit_price_sen int, discount_sen int, total_sen int, unit_cost_sen int, line_cost_sen int,
-        measure numeric, measure_uom text, measure_rate_sen int, remark text)`,
+        measure numeric, measure_uom text, measure_rate_sen int)`,
     [JSON.stringify(rows), docNo, p.lineDate, p.debtorName, p.companyId],
   );
 }
@@ -189,7 +187,11 @@ export async function convertQuotationToSo(
 
   const soDate = body.soDate || todayKl();
   const docNo = await mintDocNo(db, 'mfg_sales_orders', 'doc_no', `${actor.docPrefix}SO-${yymmOf(soDate)}`);
-  const sections = cloneSections(rev.sections);
+  /* The sales order reads each line as the quotation printed it, "item - remark"; only the quotation's form keeps them apart. */
+  const sections = cloneSections(rev.sections).map((s) => ({
+    ...s,
+    lines: s.lines.map((l) => (l.remark ? { ...l, description: `${l.description} - ${l.remark}`, remark: '' } : l)),
+  }));
   const rows = mirrorRowsFor(sections, (c) => products.get(c)?.name, 1);
   const h = rev.header;
   let discountItemId: string | null = null;

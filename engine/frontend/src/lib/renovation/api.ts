@@ -409,6 +409,13 @@ export function useRenoMutation<TVars, TResult = unknown>(fn: (v: TVars) => Prom
 }
 
 /** Strip read-only fields before sending a structure back. */
+/** A line as printed and as every screen but the quotation form shows it: "item - remark". */
+export const descriptionWithRemark = (l: Pick<DocLine, 'description' | 'remark'>): string =>
+  [l.description, l.remark ?? ''].filter((text) => text.trim()).join(' - ');
+
+export const sectionsWithRemarkInItem = (sections: DocSection[]): DocSection[] =>
+  sections.map((s) => ({ ...s, lines: s.lines.map((l) => (l.remark ? { ...l, description: descriptionWithRemark(l), remark: '' } : l)) }));
+
 export function sectionsForSave(sections: DocSection[]): unknown[] {
   return sections.map((s) => ({
     heading: s.heading, bandColor: s.bandColor, lumpSumSen: s.lumpSumSen, pageBreakBefore: s.pageBreakBefore,
