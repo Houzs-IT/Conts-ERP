@@ -1359,7 +1359,8 @@ export const SalesOrderDetail = () => {
         /* mig 0280 — the line's remark rides the amendment. Sent ONLY when it
            actually moved: null/absent means "not requested", which is what stops
            the apply from rewriting a remark this session never touched. */
-        ...(((draft.remark ?? '') !== (orig.remark ?? ''))
+        // A line swapped to another SKU is replaced on the server, so its remark is sent to carry over.
+        ...(((draft.remark ?? '') !== (orig.remark ?? '') || draft.itemCode !== orig.itemCode)
           ? { newRemark: draft.remark ?? '' }
           : {}),
         /* mig 0317 — the discount rides only when it moved (the fee cell's one
