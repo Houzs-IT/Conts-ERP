@@ -21,7 +21,7 @@
 
 import { emptySoLine, type SoLineDraft } from '../../vendor/scm/components/SoLineCard';
 import type { DocSection } from '../../lib/renovation/api';
-import { packageIntoForm } from './renovationQuotationForm';
+import { packageIntoForm, packageLineNotes } from './renovationQuotationForm';
 /* THE FAILURE VOCABULARY MOVED, it did not fork. `LineWriteFailure`, the
    capture and the naming half of the message now live in
    vendor/scm/lib/line-write-failures.ts so the PHONE editor can share them —
@@ -127,7 +127,7 @@ export function stagedAddsFromPackage(
     adds: fromPackage.lines.map(({ rid, ...packageLine }) => ({
       key: rid,
       idempotencyKey: newKey(),
-      draft: { ...emptySoLine(), ...packageLine, priceAuthored: true, lineDeliveryDate, lineDeliveryDateOverridden: false },
+      draft: { ...emptySoLine(), ...packageLine, ...packageLineNotes(fromPackage.sourceLines[rid]), priceAuthored: true, lineDeliveryDate, lineDeliveryDateOverridden: false },
     })),
   };
 }
