@@ -44,6 +44,7 @@
 // source_type='PV' + the pv_number; a cancel reverses that JE (contra) keyed on
 // the original JE's reversed flag — re-cancels / retries no-op.
 
+import { replaceRowsInOneTransaction } from '../lib/replace-rows';
 import { PV_DUE_SOON_DAYS, paymentListingHandler, payeeBanksOf, voucherSources, pvIdsMatching, sortByComputed, utilityPvIds, pvIdsDueOn, pvIdsOverdue, pvIdsDueSoon, PV_COMPUTED_SORT_COLS, type PayeeBank } from './payment-vouchers-listing';
 import { Hono, type Context } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
@@ -65,10 +66,11 @@ import { escapeForOr } from '../lib/postgrest-search';
 import { withTargetLabels } from '../../conts/claims-lines';
 import { scopeToCompany, activeCompanyId, stampCompany, companyDocPrefix,
   requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY } from '../lib/companyScope';
+import { PAYMENT_VOUCHER_DOC, resolveDocId } from '../lib/doc-ref';
 import { hasHouzsPerm } from '../lib/houzs-perms';
 import { postNowHandler } from '../../conts/pv-post-now';
 import { afterVoucherCancelledBestEffort, afterVoucherPostedBestEffort, settleRequestsOfBillBestEffort } from "../../conts/claims-voucher-hooks";
-import { checkClaimLinks, checkClaimsOnVoucher, linkClaimsToVoucher, whoOf } from "../../conts/combined-voucher";
+import { checkClaimLinks, checkClaimsOnVoucher, lineSources, linkClaimsToVoucher, linksAfterEdit, whoOf, type ClaimLink } from "../../conts/combined-voucher";
 import { copyPapers, toVoucher } from "../../conts/copy-papers";
 import { syncFromVoucherBestEffort } from "../../conts/voucher-sync";
 import { recoveriesOf } from "../../conts/owner-recovery";
@@ -111,7 +113,7 @@ const HEADER =
 
 const PV_LIST_SELECT = `${HEADER}, supplier:suppliers(id, code, name, bank_name, bank_account_no, bank_account_name)`;
 
-const LINE = 'id, pv_id, line_no, description, debit_account_code, amount_sen, created_at, department, project_id, unit_id, sub_department_id';
+const LINE = 'id, pv_id, line_no, description, debit_account_code, amount_sen, created_at, department, project_id, unit_id, sub_department_id, payment_request_id, staff_receipt_id';
 
 /* Migration 0202 — the PV purpose. Only SUPPLIER_PAYMENT settles AP (its
    allocations decrement the linked PIs' paid_sen); FREIGHT / OTHER post the GL
@@ -853,7 +855,10 @@ paymentVouchers.delete('/:id/files/:fileId', deletePvFileHandler);
 paymentVouchers.put('/:id/files/order', reorderPvFilesHandler);
 
 paymentVouchers.get('/:id', async (c) => {
-  const sb = c.get('supabase'); const id = c.req.param('id');
+  const sb = c.get('supabase');
+  const resolved = await resolveDocId(PAYMENT_VOUCHER_DOC, c.req.param('id'), (q) => scopeToCompany(q, c), sb);
+  if (!resolved.ok) return c.json(resolved.body, resolved.status);
+  const id = resolved.id;
   const [h, i, a] = await Promise.all([
     scopeToCompany(sb.from('payment_vouchers').select(`${HEADER}, supplier:suppliers(id, code, name)`).eq('id', id), c).maybeSingle(),
     scopeToCompany(sb.from('payment_voucher_lines').select(LINE).eq('pv_id', id), c).order('line_no'),
@@ -910,7 +915,7 @@ paymentVouchers.get('/:id', async (c) => {
   }
   /* The unit or project each line names, by line id (finance, 11 Dec 2026: printed under the line's description), as
      the list's Unit / Project column names them. Best effort: a failed read prints none. */
-  const lineRows = (i.data ?? []) as Array<{ id: string; unit_id?: string | null; project_id?: number | string | null }>;
+  const lineRows = (i.data ?? []) as Array<{ id: string; unit_id?: string | null; project_id?: number | string | null; payment_request_id?: string | null; staff_receipt_id?: string | null }>;
   const lineTargets: Record<string, string> = {};
   const coId = activeCompanyId(c);
   if (coId != null && lineRows.some((l) => l.unit_id || l.project_id != null)) {
@@ -921,7 +926,11 @@ paymentVouchers.get('/:id', async (c) => {
       console.warn('[payment-vouchers] line units and projects not read:', e instanceof Error ? e.message : e);
     }
   }
-  return c.json({ paymentVoucher: h.data, lines: i.data ?? [], allocations, unfinished, lineTargets });
+  /* The request or claim each line pays, by line id (chew, 17 Dec 2026): on a voucher for several, the page says it on
+     each line. Best effort, as above. */
+  let paysNo: Record<string, string> = {};
+  try { paysNo = await lineSources(sb, lineRows); } catch (e) { console.warn('[payment-vouchers] what each line pays not read:', e instanceof Error ? e.message : e); }
+  return c.json({ paymentVoucher: h.data, lines: i.data ?? [], allocations, unfinished, lineTargets, lineSources: paysNo });
 });
 
 /* ────────────────────────────────────────────────────────────────────────
@@ -1478,9 +1487,14 @@ export const updatePaymentVoucherHandler = async (c: any) => {
     /* A line the edit does not name a unit or a project for keeps the one it had (by line number): the unit unless it
        is no longer Rental, the project unless it now names a unit. A voucher paying bills pays its one project on every
        line; on a plain voucher a project named in the header (an older caller) fills only lines naming neither. */
-    const { data: hadLines } = await sb.from('payment_voucher_lines').select('line_no, unit_id, project_id, department, sub_department_id, payment_request_id, staff_receipt_id').eq('pv_id', id);
-    const had = new Map(((hadLines ?? []) as Array<{ line_no: number; unit_id: string | null; project_id: number | null; department: Department; sub_department_id?: string | null; payment_request_id?: string | null; staff_receipt_id?: string | null }>).map((l) => [Number(l.line_no), l]));
-    const keptRows = built.rows.map((r) => {
+    const { data: hadLines, error: hadErr } = await sb.from('payment_voucher_lines').select('line_no, description, amount_sen, unit_id, project_id, department, sub_department_id, payment_request_id, staff_receipt_id').eq('pv_id', id).order('line_no');
+    if (hadErr) return c.json({ error: 'load_failed', reason: hadErr.message }, 500);
+    const hadRows = (hadLines ?? []) as Array<{ line_no: number; description: string | null; amount_sen: number; unit_id: string | null; project_id: number | null; department: Department; sub_department_id?: string | null; payment_request_id?: string | null; staff_receipt_id?: string | null }>;
+    const had = new Map(hadRows.map((l) => [Number(l.line_no), l]));
+    /* Conts (0330): the payment request or claim each line pays, through the edit (conts/combined-voucher.ts). */
+    const pays = paysBills ? { ok: true as const, links: [] as ClaimLink[] } : linksAfterEdit(hadRows, built.rows, body.claimLinks);
+    if (!pays.ok) return c.json(pays.body, 400);
+    const keptRows = built.rows.map((r, i) => {
       const unit_id = r.unit_id !== undefined ? r.unit_id : r.department === 'rental' && r.project_id == null ? had.get(r.line_no)?.unit_id ?? null : null;
       const project_id = paysBills ? voucherProject ?? null
         : r.project_id !== undefined ? r.project_id
@@ -1490,12 +1504,8 @@ export const updatePaymentVoucherHandler = async (c: any) => {
       /* The sub-department too (SOP 1.1): kept when the edit names none and the line stays in its department. */
       const h0 = had.get(r.line_no);
       const sub_department_id = r.sub_department_id !== undefined ? r.sub_department_id : h0 && h0.department === r.department ? h0.sub_department_id ?? null : null;
-      /* Conts (0330): a line keeps the payment request or claim it pays, by line number, through the edit. */
-      const pays = paysBills ? {} : {
-        ...(h0?.payment_request_id ? { payment_request_id: h0.payment_request_id } : {}),
-        ...(h0?.staff_receipt_id ? { staff_receipt_id: h0.staff_receipt_id } : {}),
-      };
-      return { ...r, unit_id, project_id, sub_department_id, ...pays };
+      const link = pays.links.at(i);
+      return { ...r, unit_id, project_id, sub_department_id, ...(link ? { payment_request_id: link.paymentRequestId, staff_receipt_id: link.staffReceiptId } : {}) };
     });
     /* Bills of two or more projects: the AP line split over them (chew 11 Nov 2026), before the old lines go. */
     let finalRows = keptRows;
@@ -1504,9 +1514,9 @@ export const updatePaymentVoucherHandler = async (c: any) => {
       if (!sp.ok) return c.json(sp.body, sp.status);
       finalRows = sp.rows;
     }
-    await sb.from('payment_voucher_lines').delete().eq('pv_id', id);
-    const { error: lErr } = await sb.from('payment_voucher_lines').insert(stampCompany(finalRows.map((r) => ({ ...r, pv_id: id })), c));
-    if (lErr) return c.json({ error: 'lines_update_failed', reason: lErr.message }, 500);
+    // One transaction (review of #1768): the voucher's lines are the new ones or still the old ones, never none.
+    const replaced = await replaceRowsInOneTransaction(c, 'payment_voucher_lines', { pv_id: id }, stampCompany(finalRows.map((r) => ({ ...r, pv_id: id })), c));
+    if (!replaced.ok) return c.json({ error: 'lines_update_failed', reason: replaced.reason }, 500);
     updates.total_sen = built.total;
     newTotal = built.total;
     newLines = built.rows;
@@ -1539,11 +1549,9 @@ export const updatePaymentVoucherHandler = async (c: any) => {
       const breach = await allocationHeadroomBreach(sb, c, allocBuilt.rows, id);
       if (breach) return c.json(breach, breach.error === 'load_failed' ? 500 : 409);
     }
-    await sb.from('pv_allocations').delete().eq('pv_id', id);
-    if (allocBuilt.rows.length > 0) {
-      const { error: aErr } = await sb.from('pv_allocations').insert(stampCompany(allocBuilt.rows.map((r) => ({ ...r, pv_id: id })), c));
-      if (aErr) return c.json({ error: 'allocations_update_failed', reason: aErr.message }, 500);
-    }
+    // One transaction (review of #1768): the bills it pays are the new set or still the old one, never none.
+    const replacedAllocs = await replaceRowsInOneTransaction(c, 'pv_allocations', { pv_id: id }, allocBuilt.rows.length > 0 ? stampCompany(allocBuilt.rows.map((r) => ({ ...r, pv_id: id })), c) : []);
+    if (!replacedAllocs.ok) return c.json({ error: 'allocations_update_failed', reason: replacedAllocs.reason }, 500);
   }
 
   const { data, error } = await sb.from('payment_vouchers').update(updates).eq('id', id).select(HEADER).single();

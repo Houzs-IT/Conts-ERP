@@ -5,6 +5,8 @@ import { DOC_FILE_MIMES, MAX_DOC_FILE_BYTES, decodeBase64 } from '../scm/lib/doc
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- the R2 binding and the PostgREST client, untyped as in doc-files.ts */
 export const MAX_FILES = 8;
+/** One claim can pay many POs, each with its own receipt (chew, 16 Dec 2026). */
+export const MAX_CLAIM_FILES = 20;
 /** All files on one receipt or request together: base64 JSON is held in the Worker's memory at once. */
 export const MAX_TOTAL_BYTES = 25 * 1024 * 1024;
 const EXT: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf' };
@@ -12,9 +14,9 @@ const EXT: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', '
 export type Decoded = { name: string; mime: string; bytes: Uint8Array };
 
 /** The files a person sent, checked; or the message saying what is wrong. */
-export function decodeFiles(raw: unknown, what: string): { ok: true; files: Decoded[] } | { ok: false; status: 400 | 422; error: string; message: string } {
+export function decodeFiles(raw: unknown, what: string, most = MAX_FILES): { ok: true; files: Decoded[] } | { ok: false; status: 400 | 422; error: string; message: string } {
   const list = Array.isArray(raw) ? (raw as Array<Record<string, unknown>>) : [];
-  if (list.length === 0 || list.length > MAX_FILES) return { ok: false, status: 422, error: 'validation', message: `Add ${what} (up to ${MAX_FILES} files).` };
+  if (list.length === 0 || list.length > most) return { ok: false, status: 422, error: 'validation', message: `Add ${what} (up to ${most} files).` };
   const out: Decoded[] = [];
   let total = 0;
   for (const f of list) {

@@ -11,6 +11,11 @@ import { retryUnlessClientError } from '../../lib/retryPolicy';
 export type BankAccountSetup = {
   account_code: string;
   bank_code: string;
+  /** The bank as people say it ("Maybank") and the account's own name off the
+      chart — the Bank statements cards print both. Optional only for the
+      minute a newer screen reads an older server. */
+  bank_name?: string;
+  account_name?: string | null;
   account_no: string | null;
   statement_format: string;
   is_active: boolean;
@@ -40,7 +45,24 @@ export type BankStatement = {
 };
 
 /** What the matcher made of one movement. */
-export type BankLineKind = 'PAYOUT' | 'PAYOUT_SPLIT' | 'PAYOUT_UNSURE' | 'PAYOUT_NO_BATCH' | 'DUPLICATE' | 'OTHER';
+/* QR: a day's DuitNow QR money (owner 2026-11-09) — decided on read, never stored. */
+export type BankLineKind = 'PAYOUT' | 'PAYOUT_SPLIT' | 'PAYOUT_UNSURE' | 'PAYOUT_NO_BATCH' | 'DUPLICATE' | 'OTHER' | 'QR';
+
+/** The QR sales a DuitNow QR credit is: the merchant's QR report of the day, its
+    lines' linked Online sales and their entries — ready when every one can be
+    matched (owner 2026-11-09: 0000PP 是 qr direct 去 bank 的，不算卡机的). */
+export type BankQrSales = {
+  batchId: number;
+  fileName: string | null;
+  tradingDate: string | null;
+  sales: Array<{ docNo: string | null; amountSen: number; jeNo: string | null }>;
+  /** QR lines nobody has linked to a sale yet. */
+  waiting: Array<{ lineNo: number; txnDate: string; grossSen: number }>;
+  /** What to match the credit to — only when ready. */
+  jeNos: string[];
+  ready: boolean;
+  clue: string;
+};
 
 export type BankCandidate = {
   id: number;
@@ -66,6 +88,13 @@ export type BankEntryCandidate = {
   /** Signed the way the statement signs it: positive is money in. */
   amountSen: number;
   daysApart: number;
+  /** Past the week: a voucher written long before the bank paid it. Offered to
+      choose, never sorted under To match. */
+  late?: boolean;
+  /** What the entry was for — its other line's note ("SKYLINE A-18-11 WIFI NOV 26"). */
+  detail?: string | null;
+  /** The bank's line carries the number this entry was written for (a telco account). */
+  numberAgrees?: boolean;
   /** Who was paid / who paid, off the entry. */
   partyName?: string | null;
   /** The document a person holds — OR · SO, the PV number, "HLB payout dd/mm/yyyy" (docs/bugs/0918). */
@@ -101,6 +130,8 @@ export type BankLine = {
   matches: Array<{ je_no: string; amount_sen: number; match_reason: string | null }>;
   candidates: BankCandidate[];
   entryCandidates: BankEntryCandidate[];
+  /** On a DuitNow QR credit only (kind QR). */
+  qr_sales?: BankQrSales;
 };
 
 export type Reconciliation = {
@@ -185,7 +216,7 @@ export const useBankStatement = (id: number | null) => useQuery({
 /* A bank movement changes the LEDGER, so everything downstream of the ledger is
    stale after one — the settlement side included, since booking a credit here
    writes a receipt there. */
-const invalidateAfterBankPosting = (qc: ReturnType<typeof useQueryClient>) => {
+export const invalidateAfterBankPosting = (qc: ReturnType<typeof useQueryClient>) => {
   void qc.invalidateQueries({ queryKey: ['bank-statement'] });
   void qc.invalidateQueries({ queryKey: ['bank-statements'] });
   /* The month is the same movements counted a second way, so a decision on one
@@ -198,6 +229,8 @@ const invalidateAfterBankPosting = (qc: ReturnType<typeof useQueryClient>) => {
   void qc.invalidateQueries({ queryKey: ['settlement-batches'] });
   void qc.invalidateQueries({ queryKey: ['settlement-in-transit'] });
   void qc.invalidateQueries({ queryKey: ['account-balances'] });
+  /* Finance's To do counts the open lines; it moves with them. */
+  void qc.invalidateQueries({ queryKey: ['finance-todo'] });
   void qc.invalidateQueries({ queryKey: ['control-check'] });
   void qc.invalidateQueries({ queryKey: ['daily-bank'] });
 };
@@ -223,7 +256,10 @@ export const useUploadBankStatement = () => {
         openingBalanceSen: number | null; closingBalanceSen: number | null;
         kinds: Record<string, number>;
       }>('/accounting/bank/statements', { method: 'POST', body: JSON.stringify(body) }),
-    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['bank-statements'] }); },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['bank-statements'] });
+      void qc.invalidateQueries({ queryKey: ['finance-todo'] });
+    },
     /* No writeFailedAs: a refused statement says WHY, and the page shows the
        server's own sentence verbatim (§2.14). */
   });
@@ -233,14 +269,17 @@ export const useUploadBankStatement = () => {
 export const useBookBankReceipt = () => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ lineId, allocations }: {
+    mutationFn: ({ lineId, allocations, charge }: {
       lineId: number;
       /** One entry for the ordinary payout, several when one credit pays
           several statements. The shares must add up to the credit. */
       allocations: Array<{ batchId: number; amountSen: number }>;
+      /** What the acquirer KEPT off this credit, named against one of those
+          statements (owner 2026-09-30: GHL's RM 54, no advice to book it on). */
+      charge?: { batchId: number; amountSen: number; accountCode: string; note: string } | null;
     }) =>
-      authedFetch<{ ok: boolean; status: string; jeNo?: string; results: Array<{ batchId: number; jeNo: string | null; outstandingSen: number }> }>(
-        `/accounting/bank/lines/${lineId}/receipt`, { method: 'POST', body: JSON.stringify({ allocations }) },
+      authedFetch<{ ok: boolean; status: string; jeNo?: string; results: Array<{ batchId: number; jeNo: string | null; outstandingSen: number; chargeSen?: number }> }>(
+        `/accounting/bank/lines/${lineId}/receipt`, { method: 'POST', body: JSON.stringify(charge ? { allocations, charge } : { allocations }) },
       ),
     onSuccess: () => invalidateAfterBankPosting(qc),
   });
@@ -420,6 +459,8 @@ export type BankBalanceSource = {
   fileName: string | null;
   on: string;
   typed?: { month: string; by: string | null; at: string; note: string | null };
+  /** An opening carried from the previous month's printed closing: the month that closed there. */
+  carried?: { month: string };
 };
 
 /** A month-end figure somebody typed off the bank's own statement. */
@@ -462,21 +503,32 @@ export const useBankMonths = () => useQuery({
   retryDelay: 800,
 });
 
+export type BankMonthDetail = {
+  accountCode: string;
+  month: string;
+  assembly: BankMonthAssembly;
+  reconciliation: Reconciliation;
+  lock: BankMonthLock | null;
+  /** The typed month-end figures as stored (docs/bugs/0858). Optional only
+      for the minute a newer screen reads an older server. */
+  balances?: BankMonthBalances;
+  statements: Array<BankStatement & { spanning: boolean }>;
+  lines: Array<BankLine & { file_name: string | null }>;
+  unmatchedEntries: LedgerEntry[];
+  /** This month's movements still to decide that an earlier file of the
+      account already recorded, and the files carrying them (owner
+      2026-10-14). Optional only for the minute a newer screen reads an older server. */
+  repeats?: { count: number; statementIds: number[] };
+};
+
+/** One account's month as the server assembles it — the month view's read, and
+    the fresh look Record journal takes before it writes anything. */
+export const fetchBankMonth = (accountCode: string, month: string) =>
+  authedFetch<BankMonthDetail>(`/accounting/bank/months/${encodeURIComponent(accountCode)}/${encodeURIComponent(month)}`);
+
 export const useBankMonth = (accountCode: string | null, month: string | null) => useQuery({
   queryKey: ['bank-month', accountCode, month],
-  queryFn: () => authedFetch<{
-    accountCode: string;
-    month: string;
-    assembly: BankMonthAssembly;
-    reconciliation: Reconciliation;
-    lock: BankMonthLock | null;
-    /** The typed month-end figures as stored (docs/bugs/0858). Optional only
-        for the minute a newer screen reads an older server. */
-    balances?: BankMonthBalances;
-    statements: Array<BankStatement & { spanning: boolean }>;
-    lines: Array<BankLine & { file_name: string | null }>;
-    unmatchedEntries: LedgerEntry[];
-  }>(`/accounting/bank/months/${encodeURIComponent(accountCode!)}/${encodeURIComponent(month!)}`),
+  queryFn: () => fetchBankMonth(accountCode!, month!),
   enabled: accountCode != null && month != null,
   retry: retryUnlessClientError,
   retryDelay: 800,
@@ -508,6 +560,20 @@ export const useAutoMatchStatement = () => {
     mutationFn: (id: number) =>
       authedFetch<{ ok: boolean; matched: number; jeNos: string[]; contraPairs: number }>(
         `/accounting/bank/statements/${id}/auto-match`, { method: 'POST', body: '{}' },
+      ),
+    onSuccess: () => invalidateAfterBankPosting(qc),
+  });
+};
+
+/* What an earlier file of the account already recorded, left out of a statement
+   already in (owner 2026-10-14: a month-end file that printed the export's
+   movements with more words brought them back as still to decide). */
+export const useLeaveOutRepeats = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) =>
+      authedFetch<{ ok: boolean; leftOut: number; lineIds: number[] }>(
+        `/accounting/bank/statements/${id}/repeats`, { method: 'POST', body: '{}' },
       ),
     onSuccess: () => invalidateAfterBankPosting(qc),
   });

@@ -140,6 +140,17 @@
   cursor: not-allowed;
 }
 
+.remarkInput {
+  composes: input;
+  height: auto;
+  min-height: 28px;
+  padding-top: var(--space-1);
+  padding-bottom: var(--space-1);
+  resize: none;
+  overflow-wrap: anywhere;
+  field-sizing: content;
+}
+
 .numericInput {
   composes: input;
   text-align: right;
@@ -187,11 +198,29 @@
   position: relative;
 }
 
+.pickedRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.skuThumb {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  object-fit: cover;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  background: var(--c-paper);
+}
+
 .pickerInputCol {
   display: flex;
   flex-direction: column;
   gap: 1px;
   line-height: 1.2;
+  min-width: 0;
 }
 
 /* The picked line's ONE identity line — the description (falling back to the
@@ -206,9 +235,7 @@
   font-size: var(--fs-12);
   font-weight: 600;
   color: var(--c-burnt);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .suggestList {
@@ -686,7 +713,7 @@
 
 .priceTotalRow {
   composes: priceRow;
-  padding-top: 4px;
+  padding-top: var(--space-1);
   margin-top: 2px;
   border-top: 1px solid var(--line);
 }

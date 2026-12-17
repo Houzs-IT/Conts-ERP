@@ -85,6 +85,41 @@ describe('the unique reference is the only automatic path', () => {
   });
 });
 
+/* Owner 2026-10-21: 同一个 approval code 但金额不一样时，不自动配，改成让你自己
+   选. PBB's 16/09 RM 4,000 line was auto-matched to the RM 3,500 payment that
+   carried its code — the only one the screen could see — and the confirm,
+   which needs the line made to the sen, refused it at every "Confirm all". */
+describe('one payment carrying the reference, but for a different amount', () => {
+  it('is never taken by itself: offered first, with the payments that could make the line, nothing ticked', () => {
+    const [d] = matchStatement(cfg(), [row({ ref: '213017', grossSen: 400000 })], [
+      pay({ id: 'p97', docNo: 'HC-SO-2609-097', approvalCode: '213017', amountSen: 350000 }),
+      pay({ id: 'x1', docNo: 'SO-X1', approvalCode: null, amountSen: 50000 }),
+      pay({ id: 'x2', docNo: 'SO-X2', approvalCode: null, amountSen: 400000 }),
+      pay({ id: 'far', docNo: 'SO-FAR', approvalCode: null, amountSen: 400000, paidOn: '2026-07-01' }),
+    ]);
+    expect(d.bucket).toBe('NEEDS_CONFIRM');
+    expect(d.matchReason).toBe('ref');
+    expect(d.matched).toEqual([]);
+    expect(d.suggested).toEqual([]);
+    /* The code's own payment first, then the exact amount, then the rest; the
+       one outside the window is not offered. */
+    expect(d.candidates.map((p) => p.id)).toEqual(['p97', 'x2', 'x1']);
+    expect(d.comboHints).toEqual([['p97', 'x1']]);
+    expect(d.clue).toBe('Reference 213017 is on HC-SO-2609-097, but for RM 3,500.00 — this line is RM 4,000.00. Pick the payment(s) that make it.');
+  });
+
+  it('claims nothing, so the same payment is still there for the line it does belong to', () => {
+    const ds = matchStatement(cfg(), [
+      row({ lineNo: 1, ref: '213017', grossSen: 400000 }),
+      row({ lineNo: 2, ref: '555', grossSen: 350000 }),
+    ], [pay({ id: 'p97', approvalCode: '213017', amountSen: 350000 })]);
+    expect(ds[0]!.bucket).toBe('NEEDS_CONFIRM');
+    /* The second line has no code match; the payment is still unclaimed, so the
+       amount+date path can still offer it. */
+    expect(ds[1]!.candidates.map((p) => p.id)).toEqual(['p97']);
+  });
+});
+
 describe('the date tolerance is the configured number', () => {
   it('3 days accepts day 3 and refuses day 4', () => {
     const inside = matchStatement(cfg({ has_unique_ref: false }), [row({ txnDate: '2026-08-04' })], [pay({ paidOn: '2026-08-01' })]);
@@ -451,5 +486,101 @@ describe('a reference that matches outside the date window', () => {
     /* The line it really belongs to still auto-matches. */
     expect(ds[1]!.bucket).toBe('MATCHED');
     expect(ds[1]!.matched.map((p) => p.id)).toEqual(['one']);
+  });
+});
+
+/* A DuitNow QR line (owner 2026-11-09: 这个hlbb merchant 的0000PP 是qr direct
+   去bank 的，不算卡机的). Its money went straight to the bank, so the sale behind
+   it was keyed Online, never Merchant. 2990's 31/10 RM 3,240 QR line was
+   "the system's guess" HOW YEE WEN — a card instalment keyed with no bank on
+   07/11 — while the QR sale itself, Jenny's, sat keyed Online with the QR's
+   own code and the matcher never looked at Online money. */
+describe('a QR line is matched to the Online sale, never to card money', () => {
+  const qrLine = (over: Partial<ParsedRow> = {}): ParsedRow =>
+    row({ lineNo: 23, txnDate: '2026-10-31', ref: null, grossSen: 324000, feeSen: 0, netSen: 324000, channel: 'QR', ...over });
+  const howYeeWen = pay({ id: 'how', docNo: '2990-SO-2611-042', paidOn: '2026-11-07', amountSen: 324000, approvalCode: '078120' });
+  const jenny = pay({ id: 'jenny', docNo: '2990-SO-2611-041', paidOn: '2026-11-07', amountSen: 324000, approvalCode: '20261031HLBBMYKLA30OQR77370349' });
+  const hlb = cfg({ code: 'HLB', has_unique_ref: true, date_tolerance_days: 7 });
+
+  it('takes the one Online payment of the amount as its suggestion, and offers no card payment', () => {
+    const [d] = matchStatement(hlb, [qrLine()], [howYeeWen], new Set(), [jenny]);
+    expect(d!.bucket).toBe('NEEDS_CONFIRM');
+    expect(d!.matchReason).toBe('amount+date');
+    expect(d!.matched).toEqual([]);
+    expect(d!.candidates.map((p) => p.id)).toEqual(['jenny']);
+    expect(d!.suggested.map((p) => p.id)).toEqual(['jenny']);
+    expect(d!.clue).toMatch(/QR/);
+    expect(d!.clue).toMatch(/2990-SO-2611-041/);
+    expect(d!.clue).not.toMatch(/2990-SO-2611-042/);
+  });
+
+  it('two Online payments of the amount are offered, neither ticked', () => {
+    const [d] = matchStatement(hlb, [qrLine()], [], new Set(), [jenny, pay({ ...jenny, id: 'other', docNo: '2990-SO-2611-099' })]);
+    expect(d!.bucket).toBe('NEEDS_CONFIRM');
+    expect(d!.candidates.map((p) => p.id)).toEqual(['jenny', 'other']);
+    expect(d!.suggested).toEqual([]);
+  });
+
+  it('with no Online sale it is "no sale", and says a card payment of the amount may be the QR keyed as card', () => {
+    const [d] = matchStatement(hlb, [qrLine()], [howYeeWen], new Set(), []);
+    expect(d!.bucket).toBe('UNMATCHED');
+    expect(d!.candidates).toEqual([]);
+    expect(d!.suggested).toEqual([]);
+    expect(d!.clue).toMatch(/2990-SO-2611-042/);
+    expect(d!.clue).toMatch(/Online/);
+  });
+
+  it('with nothing at all it is simply "no sale"', () => {
+    const [d] = matchStatement(hlb, [qrLine({ grossSen: 350000, netSen: 350000 })], [], new Set(), []);
+    expect(d!.bucket).toBe('UNMATCHED');
+    expect(d!.clue).toMatch(/QR/);
+  });
+
+  it('an Online payment outside the window, or already claimed, is not offered', () => {
+    const far = pay({ ...jenny, id: 'far', paidOn: '2026-11-09' });
+    const [d] = matchStatement(hlb, [qrLine()], [], new Set(['SOPAY:jenny']), [jenny, far]);
+    expect(d!.bucket).toBe('UNMATCHED');
+  });
+
+  it('one QR payment for two orders of ONE customer: that set is ticked', () => {
+    const [d] = matchStatement(hlb, [qrLine({ grossSen: 350000, netSen: 350000 })], [], new Set(), [
+      pay({ id: 'a', docNo: 'SO-A', paidOn: '2026-10-31', amountSen: 200000, customerName: 'Tan Ah Kow' }),
+      pay({ id: 'b', docNo: 'SO-B', paidOn: '2026-10-31', amountSen: 150000, customerName: ' tan ah kow ' }),
+    ]);
+    expect(d!.bucket).toBe('NEEDS_CONFIRM');
+    expect(d!.suggested.map((p) => p.id).sort()).toEqual(['a', 'b']);
+  });
+
+  /* 2990's 31/10 RM 3,500 QR line, on production after #5449: four Online
+     payments of four different orders and customers in the window happened to
+     add up to it, and were pre-ticked. One QR scan is ONE payer — a set across
+     customers is arithmetic, not a payment. */
+  it('Online payments of different customers that happen to add up are not offered', () => {
+    const [d] = matchStatement(hlb, [qrLine({ grossSen: 350000, netSen: 350000 })], [], new Set(), [
+      pay({ id: 'w', docNo: '2990-SO-2608-040', paidOn: '2026-10-29', amountSen: 100000, customerName: 'Wong' }),
+      pay({ id: 'x', docNo: '2990-SO-2608-010', paidOn: '2026-10-30', amountSen: 100000, customerName: 'Lim' }),
+      pay({ id: 'y', docNo: '2990-SO-2611-035', paidOn: '2026-11-01', amountSen: 90000, customerName: 'Ng' }),
+      pay({ id: 'z', docNo: '2990-SO-2610-060', paidOn: '2026-11-02', amountSen: 60000, customerName: 'Tan' }),
+    ]);
+    expect(d!.bucket).toBe('UNMATCHED');
+    expect(d!.candidates).toEqual([]);
+    expect(d!.suggested).toEqual([]);
+    expect(d!.clue).toMatch(/no Online payment of RM 3,500\.00/);
+  });
+
+  it('a set with an order whose customer is unknown is not offered either', () => {
+    const [d] = matchStatement(hlb, [qrLine({ grossSen: 350000, netSen: 350000 })], [], new Set(), [
+      pay({ id: 'a', docNo: 'SO-A', paidOn: '2026-10-31', amountSen: 200000, customerName: 'Tan Ah Kow' }),
+      pay({ id: 'b', docNo: 'SO-B', paidOn: '2026-10-31', amountSen: 150000, customerName: null }),
+    ]);
+    expect(d!.bucket).toBe('UNMATCHED');
+  });
+
+  it('a card line beside it never takes the Online payment', () => {
+    const [card, qr] = matchStatement(hlb, [row({ lineNo: 17, txnDate: '2026-10-31', ref: '501995', grossSen: 324000, netSen: 320760, feeSen: 3240 }), qrLine()], [], new Set(), [jenny]);
+    expect(card!.candidates).toEqual([]);
+    expect(card!.suggested).toEqual([]);
+    expect(card!.bucket).toBe('UNMATCHED');
+    expect(qr!.suggested.map((p) => p.id)).toEqual(['jenny']);
   });
 });

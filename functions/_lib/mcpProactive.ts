@@ -304,9 +304,9 @@ export const safeLink = (v: unknown): string => { const s = str(v); return /^htt
 
 interface Section { title: string; count: number; note?: string; lines: { text: string; link: string }[]; more: number }
 
-const FONT = 'font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif';
+export const FONT = 'font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif';
 // Email clients ignore the app's theme, so the email carries its own fixed colours (The Conts' ink and accent).
-const C = { page: '#F5F5F3', card: '#FFFFFF', line: '#E6E6E1', ink: '#1F1F1C', muted: '#5F5F5A', accent: '#2F5D50', warnBg: '#FBF1DF', warnInk: '#7A5212', okBg: '#E8F3EC', okInk: '#1E6B3F' };
+export const C = { page: '#F5F5F3', card: '#FFFFFF', line: '#E6E6E1', ink: '#1F1F1C', muted: '#5F5F5A', accent: '#2F5D50', warnBg: '#FBF1DF', warnInk: '#7A5212', okBg: '#E8F3EC', okInk: '#1E6B3F' };
 
 function sectionHtml(s: Section): string {
   const items = s.lines.map(l => {
@@ -322,7 +322,7 @@ ${note}${s.lines.length ? `<ul style="margin:6px 0 0 18px;padding:0;font-size:14
 </td></tr>`;
 }
 
-function shell(title: string, introHtml: string, body: string, footer: string): string {
+export function shell(title: string, introHtml: string, body: string, footer: string): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title></head><body style="margin:0;padding:0;background:${C.page}">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${C.page};${FONT}"><tr><td align="center" style="padding:24px 12px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:640px;background:${C.card};border:1px solid ${C.line};border-radius:12px;${FONT}">

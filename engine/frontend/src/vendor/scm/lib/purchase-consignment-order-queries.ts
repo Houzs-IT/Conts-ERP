@@ -28,6 +28,7 @@ import type {
   NewPoItem,
 } from './suppliers-queries';
 import { authedFetch } from './authed-fetch';
+import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
 import { writeFailed } from './mutation-error';
 import { idempotentInit } from '../../../lib/idempotency';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
@@ -52,16 +53,16 @@ export function usePurchaseConsignmentOrders(opts?: { status?: PoStatus; supplie
 }
 
 /* ── Detail ──────────────────────────────────────────────────────────── */
-export function usePurchaseConsignmentOrderDetail(id: string | null) {
-  return useQuery({
-    queryKey: ['pc-order-detail', id],
-    queryFn: () => authedFetch<{ purchaseOrder: PoHeaderRow; items: PoItemRow[] }>(`/purchase-consignment-orders/${id}`),
-    enabled: Boolean(id),
-    staleTime: 30_000,
-    retry: retryUnlessClientError,
-    retryDelay: 800,
-  });
-}
+type PurchaseConsignmentOrderDetail = { purchaseOrder: PoHeaderRow; items: PoItemRow[] };
+export const PURCHASE_CONSIGNMENT_ORDER_REF: DocRefSpec<PurchaseConsignmentOrderDetail> = {
+  detailKey: (recordId) => ['pc-order-detail', recordId],
+  refKey: (docNumber) => ['pc-order-ref', docNumber],
+  fetchDetail: (ref) => authedFetch<PurchaseConsignmentOrderDetail>(`/purchase-consignment-orders/${encodeURIComponent(ref)}`),
+  recordIdOf: (detail) => String(detail.purchaseOrder.id),
+  docNumberOf: (detail) => (detail.purchaseOrder as { pc_number?: string }).pc_number ?? null,
+  pagePath: (ref) => `/scm/purchase-consignment-orders/${encodeURIComponent(ref)}`,
+};
+export const usePurchaseConsignmentOrderDetail = (ref: string | null) => useDocByRef(PURCHASE_CONSIGNMENT_ORDER_REF, ref);
 
 /* ── Create ──────────────────────────────────────────────────────────── */
 /* `idempotencyKey` is OPTIONAL and is destructured OUT of the body — the

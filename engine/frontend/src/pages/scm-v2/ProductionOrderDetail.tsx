@@ -56,6 +56,7 @@ import {
 } from '../../vendor/scm/lib/production-order-queries';
 import {
   useProductionOrderDetail,
+  PRODUCTION_ORDER_REF,
   useUpdateProductionOrderHeader,
   useAddProductionOrderItem,
   useUpdateProductionOrderItem,
@@ -226,14 +227,15 @@ const draftFromItem = (it: PoItemRow): EditLine => ({
 });
 
 export const ProductionOrderDetail = () => {
-  const { id } = useParams<{ id: string }>();
+  const { id: docRef } = useParams<{ id: string }>();
   const navigate = useNavigate();
   /* "Add line" from the detail page. At the TOP with the other hooks: this
      editor returns early while the document loads, and a hook written below
      that return is the rules-of-hooks violation the linter caught when this
      was first pasted in per-file (docs/bugs/0853). */
   const addLineHandoff = useAddLineHandoff();
-  const detail = useProductionOrderDetail(id ?? null);
+  const detail = useProductionOrderDetail(docRef ?? null);
+  const id: string | undefined = detail.data?.purchaseOrder.id;
   const updateHeader = useUpdateProductionOrderHeader();
   // PR-DRAFT-removal — Submit button removed (Production Orders are SUBMITTED on create).
   const { cancelPo, isPending: cancelling } = usePoCancelAction();
@@ -385,7 +387,7 @@ export const ProductionOrderDetail = () => {
      GRN stays editable for its own-stage fields, so children must NOT kick us
      back to View. */
   useEffect(() => {
-    if (hardLocked && isEditing) navigate(`/scm/production-orders/${id}`, { replace: true });
+    if (hardLocked && isEditing && docRef) navigate(PRODUCTION_ORDER_REF.pagePath(docRef), { replace: true });
   }, [hardLocked, isEditing]);
 
   /* Seed/clear the whole-line drafts (owner 2026-06-19) — entering Edit

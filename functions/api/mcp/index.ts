@@ -2,6 +2,7 @@ import { type Env, json } from '../../_lib/db';
 import { mcpReady, resolveAccessToken } from '../../_lib/mcpStore';
 import { handleRpc, originOf, type RpcReq } from '../../_lib/mcpServer';
 import { rememberVerified } from '../../_lib/mcpInner';
+import { MAX_BATCH } from '../../_lib/mcpMore';
 
 /**
  * POST /api/mcp: the AI Connector's MCP endpoint (Streamable HTTP, stateless JSON-RPC), called by Claude or ChatGPT
@@ -28,7 +29,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
   try { body = await request.json(); } catch { return json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }, 400); }
   const batch = Array.isArray(body);
   const msgs = (batch ? body : [body]) as RpcReq[];
-  if (msgs.length === 0 || msgs.length > 20) return json({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid request' } }, 400);
+  if (msgs.length === 0 || msgs.length > MAX_BATCH) return json({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid request' } }, 400);
   const out: unknown[] = [];
   for (const m of msgs) {
     const r = await handleRpc(request, env, waitUntil, id, token, m);

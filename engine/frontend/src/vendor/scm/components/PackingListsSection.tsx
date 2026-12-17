@@ -29,6 +29,7 @@ import { usePackingLists, type PackingListRow } from '../lib/packing-list-querie
 import { rollupDeliveryStatus, rollupLabel, fmtM3 } from '../lib/packing-list-model';
 import { generatePackingListPdf, packingRunUrl } from '../lib/packing-list-pdf';
 import { fmtDate } from '../../shared/format';
+import { publicLinkOrigin } from '../../../conts/embed';
 
 const TONE_FOR: Record<string, 'neutral' | 'warning' | 'success'> = {
   Draft: 'neutral',
@@ -44,7 +45,7 @@ export function PackingListsSection(props: { date: string; warehouseId: string |
   const [qrOpen, setQrOpen] = useState<Set<string>>(new Set());
   const lists = query.data?.lists ?? [];
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const origin = typeof window !== 'undefined' ? publicLinkOrigin() : '';
   const toggleQr = (tripId: string) =>
     setQrOpen((prev) => (prev.has(tripId) ? new Set() : new Set([tripId])));
   const columns: Column<PackingListRow>[] = [

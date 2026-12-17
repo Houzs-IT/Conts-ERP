@@ -43,6 +43,7 @@ import { dateOrNull } from '../lib/date-coerce';
 import { todayMyt } from '../lib/my-time';
 import { escapeForOr } from '../lib/postgrest-search';
 import { inArm } from '../lib/so-ref-search';
+import { pageWithTruncation } from '../lib/outstanding-po-lines';
 import { postJournal, reverseJournal } from '../../acc/engine';
 import { apInvoiceLines, DEFAULT_DEPARTMENT, isDepartment, resolveRoles, type Department } from '../../acc/rules';
 import { requireLeafAccount } from './accounting-chart';
@@ -76,7 +77,7 @@ const MAX_LINES = 50;
 const MAX_REQUEST_LINES = 500;
 
 /** 1–50 lines (500 on a bill made from a payment request), each with a leaf account and a positive integer sen. */
-function buildLines(raw: unknown, maxLines = MAX_LINES): { lines: CleanLine[]; total: number } | { error: string; message: string } {
+export function buildLines(raw: unknown, maxLines = MAX_LINES): { lines: CleanLine[]; total: number } | { error: string; message: string } {
   const arr = Array.isArray(raw) ? raw : [];
   if (arr.length === 0 || arr.length > maxLines) return { error: 'lines_required', message: `An AP invoice takes 1 to ${maxLines} lines.` };
   const lines: CleanLine[] = [];
@@ -94,7 +95,10 @@ function buildLines(raw: unknown, maxLines = MAX_LINES): { lines: CleanLine[]; t
     const project = l?.projectId == null || l.projectId === '' ? null : Number(l.projectId);
     if (project != null && !Number.isSafeInteger(project)) return { error: 'bad_line', message: `Line ${i + 1}: choose the project from the list.` };
     const unitId = l?.unitId == null || String(l.unitId).trim() === '' ? null : String(l.unitId).trim().slice(0, 80);
-    const source = l?.sourceRequestLineId && UUID.test(String(l.sourceRequestLineId)) ? String(l.sourceRequestLineId).toLowerCase() : null;
+    /* The read gives source_request_line_id; a line sent back as read keeps its link too (review of #1768: the
+       maintenance-issue link of a request line hangs off it). */
+    const sourceRaw = l?.sourceRequestLineId ?? l?.source_request_line_id;
+    const source = sourceRaw && UUID.test(String(sourceRaw)) ? String(sourceRaw).toLowerCase() : null;
     /* The stock group the line buys (chew, 18 Nov 2026), blank for none: a group code, as the item groups page names it. */
     const group = String(l?.itemGroup ?? '').trim().toUpperCase();
     if (group && !/^[A-Z0-9_]{1,40}$/.test(group)) return { error: 'bad_line', message: `Line ${i + 1}: choose the stock group from the list.` };
@@ -198,6 +202,25 @@ async function withTags(sb: ApSupabase, companyId: number, rows: Row[]): Promise
     if (error) return { error: error.message };
     lines.push(...(data as typeof lines));
   }
+  const names = await tagNames(sb, companyId, lines);
+  if ('error' in names) return names;
+  const { project, unit } = names;
+  const byId = new Map(api.map((r) => [String(r.id), r]));
+  for (const l of lines) {
+    const r = byId.get(String(l.invoice_id));
+    if (!r) continue;
+    const pn = l.project_id != null ? project.get(Number(l.project_id)) : undefined;
+    if (pn && !(r.projects as string[]).includes(pn)) (r.projects as string[]).push(pn);
+    const un = l.unit_id ? unit.get(String(l.unit_id)) ?? 'Unit' : undefined;
+    if (un && !(r.units as string[]).includes(un)) (r.units as string[]).push(un);
+  }
+  return { ok: true };
+}
+
+/** The names of the projects and units some AP invoice lines point at: a project by name, a unit as building and
+    unit, as the ledger names them. Shared by the list's Project / unit column and the bill's own page. */
+async function tagNames(sb: ApSupabase, companyId: number, lines: Array<{ project_id: number | null; unit_id: string | null }>):
+  Promise<{ project: Map<number, string>; unit: Map<string, string> } | { error: string }> {
   const projectIds = [...new Set(lines.map((l) => l.project_id).filter((p): p is number => p != null).map(Number))];
   const unitIds = [...new Set(lines.map((l) => l.unit_id).filter((u): u is string => !!u).map(String))];
   const project = new Map<number, string>();
@@ -214,16 +237,7 @@ async function withTags(sb: ApSupabase, companyId: number, rows: Row[]): Promise
       unit.set(String(u.id), `${u.building ?? ''} ${u.unit_code || u.unit_number || ''}`.trim() || String(u.id));
     }
   }
-  const byId = new Map(api.map((r) => [String(r.id), r]));
-  for (const l of lines) {
-    const r = byId.get(String(l.invoice_id));
-    if (!r) continue;
-    const pn = l.project_id != null ? project.get(Number(l.project_id)) : undefined;
-    if (pn && !(r.projects as string[]).includes(pn)) (r.projects as string[]).push(pn);
-    const un = l.unit_id ? unit.get(String(l.unit_id)) ?? 'Unit' : undefined;
-    if (un && !(r.units as string[]).includes(un)) (r.units as string[]).push(un);
-  }
-  return { ok: true };
+  return { project, unit };
 }
 
 const compareApListRows = (a: Row, b: Row): number =>
@@ -246,7 +260,9 @@ type ApFilterable = {
   or(filters: string): ApFilterable;
 };
 
-type ApListFilters = { supplierId: string; statuses: string[]; from: string; to: string; searchArms: string[] };
+/* dates / supplierIds: the Date and Supplier funnels' ticks, read over every bill, not the page on screen
+   (finance, 15 Dec 2026: the filter could not reach a bill before 30/11). supplierIds is null when no name is ticked. */
+type ApListFilters = { supplierId: string; statuses: string[]; from: string; to: string; searchArms: string[]; dates: string[]; supplierIds: string[] | null };
 
 async function readApListFilters(c: ApCtx, sb: ApSupabase, companyId: number): Promise<ApListFilters | { error: string }> {
   const from = String(c.req.query('from') ?? '');
@@ -260,7 +276,19 @@ async function readApListFilters(c: ApCtx, sb: ApSupabase, companyId: number): P
     if (error) return { error: error.message };
     searchArms.push(...inArm('supplier_id', (data as Array<{ id: string }>).map((s) => String(s.id))));
   }
+  const dates = String(c.req.query('dates') ?? '').split(',').map((d) => d.trim()).filter((d) => ISO_DAY.test(d));
+  const names = [...new Set((c.req.queries('supplierName') ?? []).map((n: string) => n.trim()).filter((n: string) => n !== '' && n !== '—'))];
+  let supplierIds: string[] | null = null;
+  if (names.length > 0) {
+    const { data, error } = await sb.from('suppliers').select('id').eq('company_id', companyId).in('name', names.slice(0, MAX_SEARCH_SUPPLIER_IDS));
+    if (error) return { error: error.message };
+    /* A name no supplier carries matches no bill, never every bill. */
+    supplierIds = (data as Array<{ id: string }>).map((s) => String(s.id));
+    if (supplierIds.length === 0) supplierIds = ['00000000-0000-0000-0000-000000000000'];
+  }
   return {
+    dates,
+    supplierIds,
     supplierId: String(c.req.query('supplierId') ?? ''),
     statuses: String(c.req.query('status') ?? '').split(',').map((s) => s.trim().toUpperCase()).filter(Boolean),
     from: ISO_DAY.test(from) ? from : '',
@@ -275,6 +303,8 @@ function applyApListFilters<Q>(q: Q, f: ApListFilters, statuses: string[]): Q {
   if (statuses.length > 0) out = out.in('status', statuses);
   if (f.from) out = out.gte('invoice_date', f.from);
   if (f.to) out = out.lte('invoice_date', f.to);
+  if (f.dates.length > 0) out = out.in('invoice_date', f.dates);
+  if (f.supplierIds) out = out.in('supplier_id', f.supplierIds);
   if (f.searchArms.length > 0) out = out.or(f.searchArms.join(','));
   return out as unknown as Q;
 }
@@ -310,6 +340,58 @@ async function listApInvoicesPaged(c: ApCtx, sb: ApSupabase, companyId: number, 
   if ('error' in tagged) return c.json({ error: 'load_failed', reason: tagged.error }, 500);
   return c.json({ rows, total, page, pageSize });
 }
+
+/* GET /facets?<list params> -> { facets, truncated }: the Date, Supplier and Status funnels' options, counted over
+   EVERY bill the list's other filters match, both kinds — not the 50 on screen (finance, 15 Dec 2026: the filter should
+   see all the AP invoices). A column is counted without its own filter, as the grid does, so its unticked options stay.
+   The keys are the grid's own (ApInvoices getValue): the ISO date, the supplier's name, the status. */
+export const AP_FACET_COLS = ['date', 'supplier', 'status'] as const;
+export type ApFacetCol = (typeof AP_FACET_COLS)[number];
+type ApFacetRow = { invoice_date: string | null; status: string | null; supplier: { name: string | null } | Array<{ name: string | null }> | null };
+export function countApFacet(rows: readonly ApFacetRow[], col: ApFacetCol): Array<[string, number]> {
+  const counts = new Map<string, number>();
+  for (const r of rows) {
+    const sup = Array.isArray(r.supplier) ? r.supplier[0] : r.supplier;
+    const v = col === 'date' ? r.invoice_date : col === 'supplier' ? sup?.name : r.status;
+    const k = v ? (col === 'date' ? String(v).slice(0, 10) : String(v)) : '—';
+    counts.set(k, (counts.get(k) ?? 0) + 1);
+  }
+  return [...counts.entries()];
+}
+const withoutOwn = (f: ApListFilters, col: ApFacetCol): ApListFilters =>
+  col === 'date' ? { ...f, dates: [], from: '', to: '' }
+  : col === 'supplier' ? { ...f, supplierIds: null }
+  : { ...f, statuses: [] };
+
+export const apInvoiceFacetsHandler = async (c: ApCtx): Promise<Response> => {
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  const sb = c.get('supabase');
+  const kind = String(c.req.query('kind') ?? 'ALL').toUpperCase();
+  const filters = await readApListFilters(c, sb, co.companyId);
+  if ('error' in filters) return c.json({ error: 'facets_failed', reason: filters.error }, 500);
+  const select = 'id, supplier_id, invoice_date, status, supplier:suppliers(name)';
+  const out: Record<string, Array<[string, number]>> = {};
+  let truncated = false;
+  for (const col of AP_FACET_COLS) {
+    const f = withoutOwn(filters, col);
+    const piStatuses = f.statuses.length > 0 ? f.statuses.filter((s) => PI_LIST_STATUSES.includes(s)) : PI_LIST_STATUSES;
+    const sources: Array<{ table: string; statuses: string[] }> = [];
+    if (kind === 'ALL' || kind === 'API') sources.push({ table: 'ap_invoices', statuses: f.statuses });
+    if ((kind === 'ALL' || kind === 'PI') && piStatuses.length > 0) sources.push({ table: 'purchase_invoices', statuses: piStatuses });
+    const rows: ApFacetRow[] = [];
+    for (const source of sources) {
+      const read = await pageWithTruncation<ApFacetRow>((from, to) =>
+        applyApListFilters(scopeToCompany(sb.from(source.table).select(select), c), f, source.statuses)
+          .order('id', { ascending: true }).range(from, to));
+      if (read.error) return c.json({ error: 'facets_failed', reason: read.error.message }, 500);
+      rows.push(...(read.data ?? []));
+      truncated ||= read.truncated;
+    }
+    out[col] = countApFacet(rows, col);
+  }
+  return c.json({ facets: out, truncated });
+};
 
 function shape(kind: 'API' | 'PI', r: Row): Row {
   const sup = Array.isArray(r.supplier) ? r.supplier[0] : r.supplier;
@@ -353,7 +435,21 @@ export const apInvoiceDetailHandler = async (c: any): Promise<Response> => {
   const { data: reqs } = await sb.from('payment_requests').select('id, request_no, type, status, amount_sen, parent_request_id')
     .eq('company_id', found.inv.company_id).eq('ap_invoice_id', found.inv.id);
   const requests = ((reqs ?? []) as Row[]).map((r) => ({ id: r.id, requestNo: r.request_no, type: r.type, status: r.status, amountSen: Number(r.amount_sen), balance: !!r.parent_request_id }));
-  return c.json({ invoice: found.inv, lines: lines.data ?? [], supplier: sup.data ?? null, requests });
+  /* What the bill is for (finance, 15 Dec 2026): each line's project and unit by name, and the bill's own list of
+     them for its header, as the list's Project / unit column shows them. */
+  const lineRows = (lines.data ?? []) as Row[];
+  const names = await tagNames(sb, Number(found.inv.company_id), lineRows as Array<{ project_id: number | null; unit_id: string | null }>);
+  if ('error' in names) return c.json({ error: 'load_failed', reason: names.error }, 500);
+  const projects: string[] = [];
+  const units: string[] = [];
+  const named = lineRows.map((l) => {
+    const projectName = l.project_id != null ? names.project.get(Number(l.project_id)) ?? null : null;
+    const unitLabel = l.unit_id ? names.unit.get(String(l.unit_id)) ?? 'Unit' : null;
+    if (projectName && !projects.includes(projectName)) projects.push(projectName);
+    if (unitLabel && !units.includes(unitLabel)) units.push(unitLabel);
+    return { ...l, project_name: projectName, unit_label: unitLabel };
+  });
+  return c.json({ invoice: found.inv, lines: named, supplier: sup.data ?? null, requests, projects, units });
 };
 
 /* ── POST / — raise a DRAFT ──────────────────────────────────────────────── */
@@ -700,6 +796,7 @@ apInvoices.get('/', listApInvoicesHandler);
 apInvoices.post('/', createApInvoiceHandler);
 /* Before /:id, so the detail matcher never takes it. */
 apInvoices.get('/duplicate-bills', listDuplicateSupplierBillsHandler);
+apInvoices.get('/facets', apInvoiceFacetsHandler);
 /* Files before /:id, as the PV mounts them — the evidence paths never fall
    into the detail matcher. */
 apInvoices.post('/:id/files', uploadApInvoiceFileHandler);

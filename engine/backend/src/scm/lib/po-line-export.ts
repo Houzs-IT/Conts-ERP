@@ -13,11 +13,13 @@
 // file cannot come from two different reads.
 // ----------------------------------------------------------------------------
 
-import { scopeToCompany, type CompanyScopeCtx } from './companyScope';
+import type { Variables } from '../env';
+import { activeCompanyId, scopeToCompany, type CompanyScopeCtx } from './companyScope';
 import { lookupByIds } from './document-line-export';
 import { chunkIn } from './paginate-all';
 import { pageWithTruncation } from './outstanding-po-lines';
 import { poListSelect, filterPoList, orderPoList, stampPoListGrns, type PoListFilters } from './po-list-read';
+import { projectsById, readPoLineProjects } from './po-project';
 import { warehouseLabel } from './warehouse-label';
 import { bookSpellingOrOwn } from '../../services/autocount-writeback';
 import { LOCATION_MAP } from '../../services/autocount-master-maps';
@@ -109,23 +111,11 @@ export async function attachPoLines<H extends PoLineHeader>(
   );
   if (so.error) return { error: `sales order numbers: ${so.error}`, rows: [], lineCount: 0 };
 
-  const soDocNos = [...new Set([...so.byId.values()].map(({ doc_no }) => doc_no).filter((d): d is string => !!d))];
-  const soProjects = await chunkIn<{ doc_no: string; project_id: number | null }>(soDocNos, (batch, from, to) =>
-    scopeToCompany(sb.from('mfg_sales_orders').select('doc_no, project_id'), c)
-      .in('doc_no', batch)
-      .order('doc_no', { ascending: true })
-      .range(from, to) as Page<{ doc_no: string; project_id: number | null }>);
-  if (soProjects.error) return { error: `sales order projects: ${soProjects.error.message}`, rows: [], lineCount: 0 };
-  const projectIds = [...new Set(soProjects.data.map(({ project_id }) => project_id).filter((id): id is number => id != null))];
-  /* Projects live only in the public schema (lib/fake-postgrest.ts publicTablesOnly). */
-  const projects = await chunkIn<{ id: number; name: string | null }, number>(projectIds, (batch, from, to) =>
-    sb.schema('public').from('projects').select('id, name')
-      .in('id', batch.map(String))
-      .order('id', { ascending: true })
-      .range(from, to) as Page<{ id: number; name: string | null }>);
-  if (projects.error) return { error: `project names: ${projects.error.message}`, rows: [], lineCount: 0 };
-  const projectNameById = new Map(projects.data.map(({ id, name }) => [Number(id), name]));
-  const projectNameBySo = new Map(soProjects.data.map(({ doc_no, project_id }) => [doc_no, project_id == null ? null : projectNameById.get(Number(project_id)) ?? null]));
+  const lineProjects = await readPoLineProjects(sbIn as Variables['supabase'], activeCompanyId(c), ids);
+  if (lineProjects.error) return { error: `line projects: ${lineProjects.error}`, rows: [], lineCount: 0 };
+  const projectOf = new Map(lineProjects.lines.map((l) => [l.po_item_id, l.project_id == null ? null : Number(l.project_id)]));
+  const { projects, error: projectError } = await projectsById(sbIn as Variables['supabase'], [...projectOf.values()]);
+  if (projectError) return { error: `project names: ${projectError}`, rows: [], lineCount: 0 };
 
   /* The line's warehouse, else the PO header's — the line OVERRIDES the header
      (lib/outstanding-po-lines.ts toOutstandingPoItems) — as AutoCount's SHORT
@@ -160,7 +150,7 @@ export async function attachPoLines<H extends PoLineHeader>(
       const soDocNo = l.so_item_id ? so.byId.get(l.so_item_id)?.doc_no ?? null : null;
       return toPoListLine(h, { ...l, description2: poLineDescription2(l.item_group, l.variants, l.description2) }, {
       soDocNo,
-      projectName: soDocNo ? projectNameBySo.get(soDocNo) ?? null : null,
+      projectName: projects.get(projectOf.get(l.id) ?? 0)?.name ?? null,
       /* AutoCount lists a purchase line under the SUPPLIER's item code, and its
          Item Description / Item Group are that item's (the book's item master,
          services/autocount-book-item.ts). Measured 2026-09-15 against the owner's

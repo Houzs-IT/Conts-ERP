@@ -99,6 +99,8 @@ import { baseKeyOf, thumbKeyFor } from '../../services/photoThumbs';
 import { proxyFallbackPayload, type PhotoUrlPayload } from '../lib/photoProxyFallback';
 import { refuseWithoutWriting } from '../lib/no-write-refusal';
 import { loadMaterialsForLines, materialIdOf, materialLineFields, materialLineRefusal, singleMaterialProject } from '../lib/renovation-po-material-lines';
+import { projectChange, projectOfSoLines, readNamedLineProjects, readNamedProject } from '../lib/po-project';
+import { noteWithClaims, savePoWithClaims } from '../../conts/claims-follow-po';
 import { unknownProductCodeRefusal } from '../lib/validate-item-codes';
 import { supabaseAuth } from '../middleware/auth';
 import { recordEntityAudit, diffFields, compactChanges, fieldChange, statusChange } from '../lib/entity-audit';
@@ -121,6 +123,7 @@ import { poPickerOffers } from '../lib/renovation-po-split';
 import { chunkIn } from '../lib/paginate-all';
 import { resolveCreatorStaffId } from '../lib/salesScope';
 import { dbWriteFailure } from '../lib/pg-rule-error';
+import { PURCHASE_ORDER_DOC, resolveDocId } from '../lib/doc-ref';
 
 /* ── Supplier sofa-combo auto-pricing (Commander 2026-05-29) ─────────────────
    The supplier prices a sofa SET (a colour-matched bundle of modules) as a
@@ -390,6 +393,8 @@ const ITEM_COLS =
      per-line so_doc_no for the PO PDF's "For SO" provenance column
      (relabelled from "Transferred SO", owner 2026-08-07). */
   'so_item_id, ' +
+  /* Migration 0491 — the project named on the line; null follows the PO's. */
+  'project_id, ' +
   /* Migration 0274 — per-line photo keys, carried from the source SO line on
      convert. Read like the SO's: the key alone is not viewable, so the client
      trades it for a short-lived signed URL via
@@ -922,31 +927,9 @@ async function onSiteWarehouseId(sb: Variables['supabase'], c: Parameters<typeof
   return (data as { id: string } | null)?.id ?? null;
 }
 
-const PO_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/** A PO route parameter as the PO's id: a uuid as it is, otherwise looked up as the PO number in this company. */
-export async function resolvePoId(
-  raw: string,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  scope: (q: any) => any,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  supabase: any,
-): Promise<{ ok: true; id: string } | { ok: false; status: 404 | 500; body: Record<string, unknown> }> {
-  const value = raw.trim();
-  if (PO_UUID_RE.test(value)) return { ok: true, id: value };
-  const notFound = { ok: false as const, status: 404 as const, body: { error: 'not_found', message: `Purchase order ${value || '(blank)'} was not found.` } };
-  if (!value || value.length > 64) return notFound;
-  const { data, error } = await scope(supabase.from('purchase_orders').select('id').eq('po_number', value)).limit(1).maybeSingle();
-  if (error) return { ok: false, status: 500, body: { error: 'load_failed', reason: String((error as { message?: unknown }).message ?? error) } };
-  const id = (data as { id?: string } | null)?.id;
-  return id ? { ok: true, id } : notFound;
-}
-
 mfgPurchaseOrders.get('/:id', async (c) => {
   const supabase = c.get('supabase');
-  /* A pasted or typed link names the PO by its number (/scm/purchase-orders/TC-PO-2611-104); the id column is a uuid,
-     so comparing the number to it was a Postgres cast error and a 500 (click sweep F20, 21 Nov 2026). */
-  const resolved = await resolvePoId(c.req.param('id'), (q) => scopeToCompany(q, c), supabase);
+  const resolved = await resolveDocId(PURCHASE_ORDER_DOC, c.req.param('id'), (q) => scopeToCompany(q, c), supabase);
   if (!resolved.ok) return c.json(resolved.body, resolved.status);
   const id = resolved.id;
 
@@ -1259,6 +1242,15 @@ export const createMfgPurchaseOrderHandler = async (c: any) => {
   const matLoad = await loadMaterialsForLines(supabase, activeCompanyId(c) ?? null, items);
   if (matLoad.error) return refuseWithoutWriting(c, { error: 'load_failed', reason: matLoad.error }, 500);
   { const bad = materialLineRefusal(items, matLoad.materials, matLoad.poLines); if (bad) return refuseWithoutWriting(c, bad, 409); }
+  /* A project named on the form (finance, 14 Dec 2026: a PO issued from a petty cash receipt was not linked to the
+     receipt's project; chew, 16 Dec 2026: any PO raised by hand). Only one of this company's projects; lines from a
+     sales order or a production order keep theirs (lib/po-project.ts). */
+  const named = await readNamedProject(supabase, activeCompanyId(c), body.projectId);
+  if (!named.ok) return refuseWithoutWriting(c, named.body, named.status);
+  /* Each line's own (chew, 16 Dec 2026). All for one project, with none named on the PO: the PO is for it too. */
+  const lineProjects = await readNamedLineProjects(supabase, activeCompanyId(c), items);
+  if (!lineProjects.ok) return refuseWithoutWriting(c, lineProjects.body, lineProjects.status);
+  let formProject = named.project?.id ?? lineProjects.shared;
   const materialUom = new Map(matLoad.materials.map((m) => [m.id, m.uom]));
   {
     const lineSoItemIds = items
@@ -1278,6 +1270,11 @@ export const createMfgPurchaseOrderHandler = async (c: any) => {
       if (badSoLink) return refuseWithoutWriting(c, badSoLink, 409);
       const badCategory = firstSoLinkCategoryMismatch(items, soRows, groupOf);
       if (badCategory) return refuseWithoutWriting(c, badCategory, 409);
+      if (formProject != null) {
+        const so = await projectOfSoLines(supabase, activeCompanyId(c), lineSoItemIds);
+        if (so.error) return refuseWithoutWriting(c, { error: 'load_failed', reason: so.error }, 500);
+        if (so.projectId != null) formProject = null;
+      }
       const offender = await firstUnorderableSo(
         supabase,
         soRows.map((r) => r.doc_no),
@@ -1394,6 +1391,7 @@ export const createMfgPurchaseOrderHandler = async (c: any) => {
          0098) so deleting this PO line can release po_qty_picked back to the
          From-SO picker. NULL for manually-added lines. */
       so_item_id:   soItemId,
+      project_id: lineProjects.of(it),
       ...materialLineFields(materialIdOf(it), materialUom),
     };
   });
@@ -1436,6 +1434,7 @@ export const createMfgPurchaseOrderHandler = async (c: any) => {
   headerInsert.po_date = body.poDate || todayMyt();
   const materialProject = singleMaterialProject(items, matLoad.materials);
   if (materialProject != null) headerInsert.project_id = materialProject;
+  else if (formProject != null) headerInsert.project_id = formProject;
 
   /* Doc-no collision retry (2026-07-14): two buyers cutting a PO in the same
      company + YYMM both read the same max and mint the same po_number; without a
@@ -3131,6 +3130,8 @@ export const addPoLineHandler = async (c: any) => {
   if (unknownAdd) return c.json(unknownAdd, 409);
   const addGroupOf = await skuCategoryResolver(sb, [it], co.companyId ?? null); // SKU wins — lib/sku-category.ts
   const addUomOf = await skuUomResolver(sb, [it], co.companyId ?? null);
+  const named = await readNamedProject(sb, co.companyId, it.projectId); // the line's own project (lib/po-project.ts)
+  if (!named.ok) return c.json(named.body, named.status);
   /* Non-finite guard — the clamp below cannot catch NaN (Math.max(0, NaN) is
      NaN), so a junk qty/price reached line_total_sen and the PO total. */
   const parsedLine = parseLineNumbers({
@@ -3198,6 +3199,7 @@ export const addPoLineHandler = async (c: any) => {
     supplier_delivery_date_4: dateOrNull(it.supplierDeliveryDate4),
     /* The PO header's place, like every other line on it (owner, 3 Dec 2026). */
     warehouse_id: (parentPo.purchase_location_id as string | null) ?? (it.warehouseId as string) ?? null,
+    project_id: named.project?.id ?? null,
   };
   const lineNo = await nextPoLineNo(sb, poId);   // a hand-added line goes last
   const { data, error } = await sb.from('purchase_order_items').insert({ ...row, line_no: lineNo, company_id: activeCompanyId(c) }).select('*').single();
@@ -3226,9 +3228,10 @@ export const addPoLineHandler = async (c: any) => {
       companyId: meta.companyId ?? activeCompanyId(c),
       statusSnapshot: meta.status,
       note: `Line added: ${String(it.itemCode ?? '')}`,
-      fieldChanges: compactChanges(
-        PO_LINE_AUDIT_FIELDS.map(([camel, snake]) => fieldChange(camel, null, added[snake] ?? null)),
-      ),
+      fieldChanges: [
+        ...compactChanges(PO_LINE_AUDIT_FIELDS.map(([camel, snake]) => fieldChange(camel, null, added[snake] ?? null))),
+        ...await projectChange(sb, null, named.project),
+      ],
     });
   }
 
@@ -3256,9 +3259,11 @@ mfgPurchaseOrders.patch('/:id/items/:itemId', async (c) => {
      PO_LINE_AUDIT_FIELDS — variants render into description2, which is
      server-owned and derived, not an operator edit. */
   const { data: prevRow } = await scopeToCompanyId(sb.from('purchase_order_items')
-    .select(PO_LINE_AUDIT_SELECT + ', variants, so_item_id, material_kind')
+    .select(PO_LINE_AUDIT_SELECT + ', variants, so_item_id, material_kind, project_id')
     .eq('id', itemId), co.companyId).maybeSingle();
   if (!prevRow) return c.json(NOT_THIS_COMPANY, 404);
+  const named = await readNamedProject(sb, co.companyId, it.projectId); // the line's own project (lib/po-project.ts)
+  if (!named.ok) return c.json(named.body, named.status);
   /* Cast through `unknown`: a .select() built from a concatenated string infers
      as GenericStringError on the SupabaseClient<any> the scm client is, so the
      row shape only exists after this. Project-wide pattern in these routes. */
@@ -3333,6 +3338,8 @@ mfgPurchaseOrders.patch('/:id/items/:itemId', async (c) => {
   ] as const) {
     if (it[from] !== undefined) updates[to] = it[from];
   }
+  const projectMoved = it.projectId === undefined ? [] : await projectChange(sb, prev.project_id as number | null, named.project);
+  if (projectMoved.length > 0) updates.project_id = named.project?.id ?? null;
   /* Commander 2026-05-28 — Description 2 is server-owned: recompute from the
      effective itemGroup + variants, but ONLY when one of them moves
      (lib/po-line-description2.ts says why a date save must not rebuild it). */
@@ -3379,7 +3386,10 @@ mfgPurchaseOrders.patch('/:id/items/:itemId', async (c) => {
     if (over) return c.json({ error: 'qty_exceeds_remaining', ...over }, 409);
   }
 
-  const { error } = await scopeToCompanyId(sb.from('purchase_order_items').update(coerceEmptyDates(updates)).eq('id', itemId), co.companyId);
+  const save = (db: typeof sb) => scopeToCompanyId(db.from('purchase_order_items').update(coerceEmptyDates(updates)).eq('id', itemId), co.companyId);
+  /* Claims nobody pays yet go with a line that moves to another project, named on it or its new sales order's. */
+  const movesProject = projectMoved.length > 0 || nextSoItemId !== prevSoItemId;
+  const { error, claims } = movesProject ? await savePoWithClaims(c, co.companyId, poId, save) : { error: (await save(sb)).error, claims: [] };
   // HC-0004: the DB floor (migration 0275) refused a cut below what a GRN, posted after the lock read above, received.
   if (isPoLineOverReceived(error)) return c.json({ error: 'received_floor', message: 'A goods received note has just received this line. Its qty can no longer be cut below what was received. Refresh and check the order.', reason: error!.message }, 409);
   if (error) return c.json({ error: 'update_failed', reason: error.message }, 500);
@@ -3392,8 +3402,8 @@ mfgPurchaseOrders.patch('/:id/items/:itemId', async (c) => {
     for (const [camel, snake] of PO_LINE_AUDIT_FIELDS) {
       if (updates[snake] !== undefined) auditPatch[camel] = updates[snake];
     }
-    const lineChanges = diffFields(prev, auditPatch, PO_LINE_AUDIT_FIELDS);
-    if (lineChanges.length > 0) {
+    const lineChanges = [...diffFields(prev, auditPatch, PO_LINE_AUDIT_FIELDS), ...projectMoved];
+    if (lineChanges.length > 0 || claims.length > 0) {
       const meta = await loadPoAuditMeta(sb, poId);
       await recordEntityAudit(sb, {
         entityType: 'PURCHASE_ORDER',
@@ -3403,7 +3413,7 @@ mfgPurchaseOrders.patch('/:id/items/:itemId', async (c) => {
         actor: c.get('houzsUser'),
         companyId: meta.companyId ?? activeCompanyId(c),
         statusSnapshot: meta.status,
-        note: `Line edited: ${String(prev.item_code ?? itemId)}`,
+        note: noteWithClaims(`Line edited: ${String(prev.item_code ?? itemId)}`, claims),
         fieldChanges: lineChanges,
       });
     }

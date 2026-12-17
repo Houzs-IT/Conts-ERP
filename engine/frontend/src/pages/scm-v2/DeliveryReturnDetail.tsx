@@ -109,10 +109,11 @@ const draftFromItem = (it: DrItem): SoLineDraft => ({
 });
 
 export const DeliveryReturnDetail = () => {
-  const { id } = useParams<{ id: string }>();
+  const { id: docRef } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const askConfirm = useConfirm();
-  const detail = useDeliveryReturnDetail(id ?? null);
+  const detail = useDeliveryReturnDetail(docRef ?? null);
+  const id: string | undefined = detail.data?.deliveryReturn?.id;
   const updateHeader = useUpdateDeliveryReturnHeader();
   const updateItem = useUpdateDeliveryReturnItem();
   const deleteItem = useDeleteDeliveryReturnItem();

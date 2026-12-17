@@ -1,3 +1,4 @@
+import { maySeeCleanerPay } from '../../_lib/cleaningPowers';
 import { type Env, all, json, fail } from '../../_lib/db';
 import { requireSession, isFieldRole, hasColumn } from '../../_lib/auth';
 import { MYT_DATE } from '../../_lib/ops';
@@ -17,6 +18,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (isFieldRole(session.role)) return fail('FORBIDDEN', 'Only the office sees cleaner pay.', 403);
+  if (!maySeeCleanerPay(session)) return fail('FORBIDDEN', 'Cleaner pay is not in your access.', 403);
   const month = new URL(request.url).searchParams.get('month') ?? new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 7);
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return fail('VALIDATION', 'Pick a month.', 422, { month: 'YYYY-MM' });
   if (!(await hasCleanPrices(env))) return json({ month, ready: false, rows: [] });

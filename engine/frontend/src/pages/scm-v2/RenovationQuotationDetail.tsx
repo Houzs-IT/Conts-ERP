@@ -12,7 +12,7 @@ import { DocAttachments } from '../../components/doc-attachments/DocAttachments'
 import { coverageStateOf } from '../../components/coverage-state';
 import { DataTable } from '../../components/DataTable';
 import { DetailAside, DetailGrid, DetailMain, Section } from '../../components/DetailLayout';
-import { refusalOf, useBrands, useQuotation, type QuotationView } from '../../lib/renovation/api';
+import { refusalOf, useBrands, useQuotation, useQuotationNumberInAddress, type QuotationView } from '../../lib/renovation/api';
 import { DATA_TABLE_LAYOUT_FAMILIES } from '../../components/dataTableLayoutFamilies';
 import { categoryRooms, roomOrdered } from '../../vendor/scm/lib/so-print-rooms';
 import { useMfgProducts } from '../../vendor/scm/lib/mfg-products-queries';
@@ -190,6 +190,7 @@ export function RenovationQuotationDetail() {
   const [params] = useSearchParams();
   const rev = params.get('rev') ? Number(params.get('rev')) : undefined;
   const q = useQuotation(id, rev);
+  useQuotationNumberInAddress(id, rev, q.data);
   if (params.get('edit') === '1') return <SalesOrderNew asQuotation />;
   if (!q.data) return <div className="p-8 text-center text-[13px] text-ink-muted">{q.error ? refusalOf(q.error).message : 'Loading quotation…'}</div>;
   return <QuotationView_ view={q.data} />;

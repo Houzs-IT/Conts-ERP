@@ -10,14 +10,14 @@
 import { hasHouzsPerm } from '../scm/lib/houzs-perms';
 import { requireActiveCompanyId } from '../scm/lib/companyScope';
 import { linesStillOwed } from './payment-requests';
-import { claimsDeps, FULL_KEY, isFloatAccountCode, NOT_A_BANK, payBackBank, raiseTopUp, savedBanksOf } from './petty-cash-routes';
+import { claimPayee, claimsDeps, FULL_KEY, isFloatAccountCode, NOT_A_BANK, payBackBank, raiseTopUp, savedBanksOf } from './petty-cash-routes';
 import { topUpFloatOf } from './petty-cash-topup';
 import { linesOf, staffNames, type ReceiptLineRow } from './petty-cash-store';
 import { liveBillOf } from './request-ap-invoice';
 import { requestPayments } from './request-vouchers';
 import { copyPapers, toVoucher } from './copy-papers';
 import { fitRecoveries, recoveriesOf } from './owner-recovery';
-import { syncFromVoucherBestEffort } from './voucher-sync';
+import { cameFrom, syncFromVoucherBestEffort } from './voucher-sync';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- Hono context and PostgREST client, untyped as in the routes they sit beside */
 type Ctx = any;
@@ -108,12 +108,13 @@ export async function makeCombinedVoucher(c: Ctx, input: { requestIds: string[];
     const who = names.get(r.submitter_user_id) || 'Staff';
     const details = payBackBank(r, saved.get(r.submitter_user_id) ?? null);
     if (!details) { problems.push(`${r.receipt_no}: bank details missing for ${who}.`); continue; }
-    payees.add(who);
+    const payTo = claimPayee(who, details);
+    payees.add(payTo);
     notes.push(`${r.receipt_no} ${who} — ${details.bankName} ${details.accountNo}${details.accountName ? ` (${details.accountName})` : ''}`);
     for (const l of rlines.get(r.id) ?? []) {
       const debit = (input.accounts[l.id] || l.account_code || input.fallbackAccount || '').trim();
       if (!debit) { problems.push(`${r.receipt_no}: choose the account for "${l.description ?? 'a line'}".`); continue; }
-      out.push({ debit, amount: Number(l.amount_sen), description: [who, l.description ?? `Receipt ${r.receipt_no}`].join(' · ').slice(0, 300), department: l.department,
+      out.push({ debit, amount: Number(l.amount_sen), description: [payTo, l.description ?? `Receipt ${r.receipt_no}`].join(' · ').slice(0, 300), department: l.department,
         project_id: l.project_id, unit_id: l.unit_id, sub_department_id: l.sub_department_id ?? null, payment_request_id: null, staff_receipt_id: r.id });
     }
   }
@@ -176,16 +177,62 @@ export const combinedVoucherHandler = async (c: Ctx): Promise<Response> => {
 
 /** What a voucher line pays: a payment request, a staff claim, or neither. */
 export type ClaimLink = { paymentRequestId: string | null; staffReceiptId: string | null };
+type PayingLine = { payment_request_id?: string | null; staff_receipt_id?: string | null };
+const linkOf = (l: PayingLine | undefined): ClaimLink => ({ paymentRequestId: l?.payment_request_id ?? null, staffReceiptId: l?.staff_receipt_id ?? null });
+const named = (l: ClaimLink): boolean => !!(l.paymentRequestId || l.staffReceiptId);
+
+/** On a voucher for requests or claims every line pays one of them: a line naming none pays what the line above it pays
+ *  (one above them all, the first named). Finance adds lines to split one over projects; left unnamed, they were paid
+ *  while the claim came to its first line alone (chew, 17 Dec 2026: CLM-2612-056 from RM 443.30 to RM 120.00). */
+function eachPays(links: ClaimLink[]): ClaimLink[] {
+  let above = links.find(named);
+  if (!above) return links;
+  return links.map(l => { if (named(l)) above = l; return above!; });
+}
+/** What a page says each line pays (`claimLinks`, one per line), or null when it says something else. */
+function linksSent(raw: unknown, lineCount: number): ClaimLink[] | null {
+  if (!Array.isArray(raw) || raw.length !== lineCount) return null;
+  return eachPays((raw as Array<Record<string, unknown> | null>).map(l => ({
+    paymentRequestId: l?.paymentRequestId ? String(l.paymentRequestId) : null, staffReceiptId: l?.staffReceiptId ? String(l.staffReceiptId) : null,
+  })));
+}
+
+/** What each line of an edited draft for several pays: as the page says, line by line, and only what the draft already
+ *  pays. A caller that says nothing (an older page): what the line it came from paid. None on an ordinary voucher. */
+export function linksAfterEdit(had: ReadonlyArray<PayingLine & { amount_sen: number; description?: string | null }>, lines: ReadonlyArray<{ amount_sen: number; description?: string | null }>, raw: unknown):
+  { ok: true; links: ClaimLink[] } | { ok: false; body: Record<string, unknown> } {
+  const paid = new Set(had.map(linkOf).filter(named).map(l => JSON.stringify(l)));
+  if (paid.size === 0) return { ok: true, links: [] };
+  if (raw == null) return { ok: true, links: eachPays(cameFrom(lines, had).map(linkOf)) };
+  const links = linksSent(raw, lines.length);
+  if (!links?.every(l => paid.has(JSON.stringify(l)))) {
+    return { ok: false, body: { error: 'claim_links_invalid', message: 'A line pays a request or claim that is not on this voucher. Open the voucher again and edit it from there.' } };
+  }
+  return { ok: true, links };
+}
+
+/** The number of the request or claim each voucher line pays, by the line's id. */
+export async function lineSources(sb: Db, lines: ReadonlyArray<PayingLine & { id: string }>): Promise<Record<string, string>> {
+  const idsOf = (key: keyof PayingLine) => [...new Set(lines.map(l => l[key]).filter((x): x is string => !!x))];
+  const read = async (table: string, no: string, of: string[]): Promise<Array<[string, string]>> => {
+    if (!of.length) return [];
+    const { data, error } = await sb.from(table).select(`id, ${no}`).in('id', of);
+    if (error) throw new Error(error.message);
+    return ((data ?? []) as Array<Record<string, string>>).map(x => [String(x.id), String(x[no])]);
+  };
+  const numbers = new Map((await Promise.all([
+    read('payment_requests', 'request_no', idsOf('payment_request_id')), read('staff_receipts', 'receipt_no', idsOf('staff_receipt_id')),
+  ])).flat());
+  return Object.fromEntries(lines.flatMap(l => { const n = numbers.get(String(l.payment_request_id ?? l.staff_receipt_id ?? '')); return n ? [[l.id, n]] : []; }));
+}
 
 /** The New voucher form opened from payment requests or claims (chew, 16 Nov 2026: the accounts are chosen on the
  *  voucher itself) names, per line, what it pays: `claimLinks`, one per line. Each must still be payable: a request open,
  *  not paid through an AP invoice, not on another draft; a claim checked, not from a float, not being paid back. */
 export async function checkClaimLinks(sb: Db, companyId: number, raw: unknown, lineCount: number): Promise<{ ok: true; links: ClaimLink[] } | { ok: false; status: 409 | 400; body: Record<string, unknown> }> {
   if (raw == null) return { ok: true, links: [] };
-  if (!Array.isArray(raw) || raw.length !== lineCount) return { ok: false, status: 400, body: { error: 'claim_links_invalid', message: 'Open the requests again and make the voucher from there.' } };
-  const links: ClaimLink[] = (raw as Array<Record<string, unknown> | null>).map(l => ({
-    paymentRequestId: l?.paymentRequestId ? String(l.paymentRequestId) : null, staffReceiptId: l?.staffReceiptId ? String(l.staffReceiptId) : null,
-  }));
+  const links = linksSent(raw, lineCount);
+  if (!links) return { ok: false, status: 400, body: { error: 'claim_links_invalid', message: 'Open the requests again and make the voucher from there.' } };
   const reqIds = [...new Set(links.map(l => l.paymentRequestId).filter((x): x is string => !!x))];
   const recIds = [...new Set(links.map(l => l.staffReceiptId).filter((x): x is string => !!x))];
   const problems: string[] = [];
@@ -251,8 +298,8 @@ export const whoOf = (c: Ctx): string => String(c.get('houzsUser')?.name ?? c.ge
  *  the owners (0363). The caller then carries the voucher's lines and accounts back (syncFromVoucherBestEffort). */
 export async function checkClaimsOnVoucher(sb: Db, pvId: string, receiptIds: string[], by: string): Promise<void> {
   if (!receiptIds.length) return;
-  const { data: lr } = await sb.from('payment_voucher_lines').select('staff_receipt_id, unit_id, amount_sen, line_no').eq('pv_id', pvId);
-  const pvLines = ((lr ?? []) as Array<{ staff_receipt_id: string | null; unit_id: string | null; amount_sen: number; line_no: number }>);
+  const { data: lr } = await sb.from('payment_voucher_lines').select('staff_receipt_id, unit_id, amount_sen, description, line_no').eq('pv_id', pvId);
+  const pvLines = ((lr ?? []) as Array<{ staff_receipt_id: string | null; unit_id: string | null; amount_sen: number; description?: string | null; line_no: number }>);
   const recs = await recoveriesOf(sb, receiptIds, 'receipt');
   const had = await linesOf(sb, receiptIds);
   for (const id of receiptIds) {
@@ -260,7 +307,7 @@ export async function checkClaimsOnVoucher(sb: Db, pvId: string, receiptIds: str
     const r = rr as { status: string; payback_pv_id: string | null } | null;
     if (!r || r.status !== 'HANDED_IN' || r.payback_pv_id !== pvId) continue;
     const mine = pvLines.filter(l => l.staff_receipt_id === id).sort((a, b) => Number(a.line_no) - Number(b.line_no));
-    const jobs = had.get(id) ?? [];
+    const jobs = cameFrom(mine, had.get(id) ?? []);
     const fit = fitRecoveries(recs.get(id) ?? [], mine.map((l, i) => ({ unit_id: l.unit_id, maintenance_issue_id: jobs[i]?.maintenance_issue_id ?? null, amount_sen: Number(l.amount_sen) })));
     for (const unitId of fit.drop) await sb.from('staff_receipt_recoveries').delete().eq('receipt_id', id).eq('unit_id', unitId);
     for (const x of fit.lower) await sb.from('staff_receipt_recoveries').update({ amount_sen: x.amountSen }).eq('receipt_id', id).eq('unit_id', x.unitId);

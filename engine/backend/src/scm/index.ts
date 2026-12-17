@@ -20,7 +20,7 @@ import { pwpRules } from "./routes/pwp-rules";
 import { pwpCodes } from "./routes/pwp-codes";
 import { specialAddons } from "./routes/special-addons";
 import { fabricLibrary } from "./routes/fabric-library";
-import { mfgProducts } from "./routes/mfg-products";
+import { mfgProducts, skuWriteBypass } from "./routes/mfg-products";
 import { renovationCatalogSettings } from "./routes/renovation-catalog-settings";
 import { renovationCommission } from "./routes/renovation-commission";
 import { productModels } from "./routes/product-models";
@@ -32,6 +32,7 @@ import { suppliers } from "./routes/suppliers";
 import { mfgPurchaseOrders } from "./routes/mfg-purchase-orders";
 import { mfgPurchaseOrdersListEnrichment } from "./routes/mfg-purchase-orders-list-enrichment";
 import { poLineImport } from "./routes/po-line-import";
+import { poProject } from "./routes/po-project";
 import { purchaseOrderItemPhotos } from "./routes/purchase-order-item-photos";
 import { purchaseOrderExports } from "./routes/purchase-order-exports";
 import {
@@ -95,6 +96,7 @@ import { stockTransfers } from "./routes/stock-transfers";
 import { stockTakes } from "./routes/stock-takes";
 import { accounting } from "./routes/accounting";
 import { mrp } from "./routes/mrp";
+import { hinlimStock } from "./routes/hinlim-stock";
 import { mrpLeadTimes } from "./routes/mrp-lead-times";
 import { mrpSupplierLeadTimes } from "./routes/mrp-supplier-lead-times";
 import { outstanding } from "./routes/outstanding";
@@ -263,7 +265,7 @@ scm.use("/special-addons/*", scmAreaGuard("scm.procurement.products", { openRead
 scm.route("/special-addons", specialAddons);
 scm.use("/fabric-library/*", scmAreaGuard("scm.procurement.products", { openRead: true }));
 scm.route("/fabric-library", fabricLibrary);
-scm.use("/mfg-products/*", scmAreaGuard("scm.procurement.products", { openRead: true }));
+scm.use("/mfg-products/*", scmAreaGuard("scm.procurement.products", { openRead: true, writeBypass: skuWriteBypass }));
 scm.route("/mfg-products", mfgProducts);
 scm.use("/renovation-catalog/*", scmAreaGuard("scm.procurement.products", { openRead: true }));
 scm.route("/renovation-catalog", renovationCatalogSettings);
@@ -363,6 +365,7 @@ scm.route("/mfg-purchase-orders", purchaseOrderExports);
 scm.route("/mfg-purchase-orders", poCancelRequests);
 scm.route("/mfg-purchase-orders", purchaseOrderAttachments); // photos and documents (mig 0119)
 scm.route("/mfg-purchase-orders", renovationPoInfo); // renovation mode (mig 0116): GET /:id/renovation-info
+scm.route("/mfg-purchase-orders", poProject); // the project of a PO raised by hand: /project-options, /:id/project
 scm.route("/mfg-purchase-orders", mfgPurchaseOrders);
 // Per-line photo WRITES (upload / delete PO-owned keys) — separate file because
 // the main router is at its size ceiling; same prefix, same area guard.
@@ -465,7 +468,7 @@ scm.route("/mfg-sales-orders", mfgSalesOrders);
 // SO amendment / revision workflow — SO-centric, so it rides the same L2 area
 // guard as Sales Orders (GET=view, PATCH=edit); the finer scm.amendment.* gates
 // layer on inside the handlers.
-scm.use("/so-amendments/*", scmAreaGuard("scm.sales.orders"));
+scm.use("/so-amendments/*", scmAreaGuard("scm.sales.amendments", { readInheritsFrom: "scm.sales.orders" }));
 /* MIGRATED sales orders are READ-ONLY here too — the SECOND door onto the same
    document. `POST /mfg-sales-orders/:docNo/amendments` (raise one) is already
    behind the guard on that prefix, but every GATE lives here, and approve-so is
@@ -761,6 +764,8 @@ scm.route("/hr", hr);
 // ── MRP (scm.procurement.mrp) ───────────────────────────────────────────────
 scm.use("/mrp/*", scmAreaGuard("scm.procurement.mrp"));
 scm.route("/mrp", mrp);
+scm.use("/hinlim-stock/*", scmAreaGuard("scm.procurement.hinlim_stock"));
+scm.route("/hinlim-stock", hinlimStock);
 scm.use("/mrp-lead-times/*", scmAreaGuard("scm.procurement.mrp"));
 scm.route("/mrp-lead-times", mrpLeadTimes);
 scm.use("/mrp-supplier-lead-times/*", scmAreaGuard("scm.procurement.mrp"));
@@ -1043,6 +1048,10 @@ scm.route("/site-receipts", siteReceipts);
 // scm.renovation.* key inside routes/renovation.ts.
 import { renovation } from "./routes/renovation";
 import { renovationPackages } from "./routes/renovation-packages";
+scm.use("/renovation/quotations/*", scmAreaGuard("scm.sales.quotations", { readInheritsFrom: "scm.sales.orders" }));
+scm.use("/renovation/templates/*", scmAreaGuard("scm.sales.quotations", { readInheritsFrom: "scm.sales.orders" }));
+scm.use("/renovation/packages/*", scmAreaGuard("scm.sales.packages", { readInheritsFrom: "scm.sales.orders" }));
+scm.use("/renovation/variation-orders/*", scmAreaGuard("scm.sales.amendments", { readInheritsFrom: "scm.sales.orders" }));
 scm.use("/renovation/*", scmAreaGuard("scm.sales.orders", { writeLevel: "view" }));
 scm.route("/renovation", renovationPackages); // the Packages module (mig 0347): /packages*
 scm.route("/renovation", quotationAttachments); // photos and documents (mig 0119)

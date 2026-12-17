@@ -108,6 +108,12 @@ export interface Column<R> {
   /** Phone card role: title (bold first line), right (top right, e.g. the amount), badge, meta (default), hide, or
    *  action: the column's own render (a row's button) under the card, so a phone can do what the desk row's button does. */
   phone?: 'title' | 'right' | 'badge' | 'meta' | 'hide' | 'action';
+  struck?: (r: R) => boolean;
+}
+
+export interface TotalRow {
+  label: ReactNode;
+  cells: Partial<Record<string, ReactNode>>;
 }
 
 export interface ServerMode<R> {
@@ -183,6 +189,7 @@ export interface DataTableProps<R> {
   /** No Columns menu (lists embedded in a record, owner Oct 2026); Export stays. */
   noColumns?: boolean;
   footer?: ReactNode;
+  totalRow?: TotalRow;
 }
 
 /* ------------------------------------------------------------------ */
@@ -259,6 +266,11 @@ function exportCell<R>(c: Column<R>, r: R): ExportCell {
 const splitRange = (v: string): [string, string] => { const i = v.indexOf('~'); return i < 0 ? [v, ''] : [v.slice(0, i), v.slice(i + 1)]; };
 
 function cellFace<R>(c: Column<R>, r: R): ReactNode {
+  const face = plainCellFace(c, r);
+  return c.struck?.(r) ? <span className="line-through text-muted-ink">{face}</span> : face;
+}
+
+function plainCellFace<R>(c: Column<R>, r: R): ReactNode {
   if (c.render) return c.render(r);
   const t = typeOf(c);
   const v = rawOf(c, r);
@@ -321,7 +333,7 @@ export function DataTable<R>(props: DataTableProps<R>) {
   const {
     id, columns, rows, rowKey, loading, error, onRetry, onRowClick, rowTone, urlPrefix = '', pageSize: clientSize = 50,
     server, header, toolbar, actions, above, viewParams = [], filtered, onClearFilters, empty, selectable, bulkActions, selectionKey,
-    exportName, onExport, noun = ['row', 'rows'], renderCard, cardsOnly, maxHeight, bare, noToolbar, noViews, noColumns, footer, defaultSort, phoneSort = true,
+    exportName, onExport, noun = ['row', 'rows'], renderCard, cardsOnly, maxHeight, bare, noToolbar, noViews, noColumns, footer, totalRow, defaultSort, phoneSort = true,
     inlineFiltersTarget,
   } = props;
   const [rootBox, setRootBox] = useState<HTMLDivElement | null>(null);
@@ -849,6 +861,22 @@ export function DataTable<R>(props: DataTableProps<R>) {
                   );
                 })}
               </tbody>
+              {totalRow && shown.length > 0 && (
+                <tfoot>
+                  <tr className="[&>td]:sticky [&>td]:bottom-0 [&>td]:z-[1] [&>td]:bg-muted [&>td]:[box-shadow:inset_0_1px_0_var(--color-line)]">
+                    {pickCol && <td />}
+                    {visible.map((c, i) => {
+                      const right = c.align === 'right' || (!c.align && RIGHT.includes(typeOf(c)));
+                      return (
+                        <td key={c.key} className={cx('py-1.5 h-[var(--table-row-height)] align-middle text-copy font-semibold text-ink whitespace-nowrap',
+                          i === 0 && !pickCol ? 'pl-[22px] pr-[7px]' : 'px-[7px]', i === visible.length - 1 && 'pr-[22px]', right ? 'text-right tabular-nums' : 'text-left')}>
+                          {i === 0 ? totalRow.label : totalRow.cells[c.key]}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                </tfoot>
+              )}
             </table>
           )}
         </div>
@@ -888,6 +916,12 @@ export function DataTable<R>(props: DataTableProps<R>) {
             })}
           </ul>
         ))}
+        {totalRow && !firstLoad && !errorView && shown.length > 0 && (
+          <div className="flex items-center justify-between gap-3 px-4 py-3 bg-muted text-copy font-semibold text-ink">
+            <span className="min-w-0">{totalRow.label}</span>
+            <span className="tabular-nums whitespace-nowrap">{Object.values(totalRow.cells)}</span>
+          </div>
+        )}
       </div>
 
       {size > 0 && total > 0 && (server || total > size) && (

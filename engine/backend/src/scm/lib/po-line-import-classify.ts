@@ -26,6 +26,7 @@ import {
   type PoLineImportRowResult,
 } from './po-line-import';
 import { poLineDescription2 } from './po-line-description2';
+import { UUID_RE } from './doc-ref';
 
 /** What the exported file showed for a LINE field: Item Description 2 is the
  *  variant summary, else the stored text (po-line-description2.ts); every other
@@ -35,7 +36,7 @@ const lineFieldNow = (field: PoLineImportField, line: ImportLineRow): string | n
     ? storedImportValue(field, poLineDescription2(line.item_group as string | null, line.variants, line.description2 as string | null))
     : storedImportValue(field, line[poLineImportSpec(field).column]);
 
-export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export { UUID_RE };
 
 /** A purchase_order_items row as the importer reads it. */
 export type ImportLineRow = {

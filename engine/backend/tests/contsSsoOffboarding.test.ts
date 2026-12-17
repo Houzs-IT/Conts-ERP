@@ -1,0 +1,209 @@
+// DC-02 (security audit, 15 Dec 2026): an engine account made by the Property OS sign-on survived offboarding there,
+// and Forgot password gave it a standalone login. Pinned here, through the real routers, over a stand-in database
+// (in-memory SQLite with the columns these routes read). Synthetic ZZTEST data only.
+//   · a sign-on account never gets a reset link, never signs in with a password (even one set before this rule), and an
+//     old reset link never sets one;
+//   · POST /api/conts-sso/end (sent by Property OS when the person's access ends there) ends every session and AI
+//     connector token and switches the account off, and only a valid end-access statement does it;
+//   · the next sign-on from Property OS switches it back on; an account switched off in the engine itself stays off;
+//   · a sign-on session lives about a day (not 7), and a one-read session five minutes.
+import Database from "better-sqlite3";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const sent = vi.hoisted(() => [] as Array<{ to: unknown; purpose: unknown }>);
+vi.mock("../src/services/email", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../src/services/email")>();
+  return {
+    ...real,
+    sendEmail: async (_env: unknown, opts: { to: unknown; purpose: unknown }) => {
+      sent.push({ to: opts.to, purpose: opts.purpose });
+      return { status: "skipped", reason: "ZZTEST" };
+    },
+  };
+});
+
+import sso from "../src/conts/sso";
+import authRoutes from "../src/routes/auth";
+import { hashPassword } from "../src/services/auth";
+import { CONTS_AREAS } from "../src/conts/access";
+import { CONTS_ACCESS_ENDED, statusReasonPatch } from "../src/conts/sso-account";
+
+const SECRET = "zztest-sso-secret-0123456789abcdef0123456789";
+const EMAIL = "zztest.clerk@zztest.invalid";
+
+const DDL = `
+CREATE TABLE roles (id integer primary key, name text unique, description text, permissions text not null default '[]', is_system integer default 0, scope_to_pic integer default 0);
+CREATE TABLE users (id integer primary key, email text unique not null, name text, password_hash text, role_id integer not null,
+  status text not null default 'invited', status_reason text, invited_by integer, invited_at text, joined_at text, last_login_at text,
+  department_id integer, position_id integer, manager_id integer, totp_enabled integer default 0, sso_source text);
+CREATE TABLE sessions (token text primary key, user_id integer not null, expires_at text not null, origin text, renew_seconds integer);
+CREATE TABLE password_resets (id integer primary key, user_id integer, token text, requested_by integer, expires_at text, consumed_at text, created_at text default (datetime('now')));
+CREATE TABLE invitations (id integer primary key, email text, role_id integer, token text, invited_by integer, expires_at text, accepted_at text, created_at text, department_id integer, position_id integer, manager_id integer);
+CREATE TABLE mcp_tokens (id text primary key, user_id integer not null, revoked_at text);
+`;
+
+let raw: Database.Database;
+const DB = {
+  prepare(sql: string) {
+    const st = raw.prepare(sql);
+    const exec = (v: unknown[]) => ({
+      first: async () => (st.reader ? st.get(...(v as never[])) : (st.run(...(v as never[])), undefined)) ?? null,
+      run: async () => {
+        const r = st.run(...(v as never[]));
+        return { success: true, meta: { changes: r.changes, last_row_id: Number(r.lastInsertRowid) } };
+      },
+      all: async () => ({ results: st.all(...(v as never[])) }),
+    });
+    return { ...exec([]), bind: (...v: unknown[]) => exec(v) };
+  },
+};
+const env = { DB, CONTS_SSO_SECRET: SECRET, PUBLIC_APP_URL: "https://engine.zztest.invalid" } as never;
+const ctx = { waitUntil: (p: Promise<unknown>) => void p.catch(() => undefined), passThroughOnException: () => undefined } as never;
+
+const b64url = (bytes: ArrayBuffer | Uint8Array) =>
+  Buffer.from(bytes as Uint8Array).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+async function sign(claims: Record<string, unknown>, secret = SECRET): Promise<string> {
+  const body = b64url(new TextEncoder().encode(JSON.stringify(claims)));
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return `${body}.${b64url(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body)))}`;
+}
+/** Full in every supply chain area, no ledger or mail: the "*" role, as Property OS signs on a manager. */
+const ACCESS = Object.fromEntries([...CONTS_AREAS.map((k) => [k, "full"]), ["ledger", "none"], ["mail", "none"]]);
+const signOnStatement = () => sign({ email: EMAIL, name: "ZZTEST Clerk", role: "management", access: ACCESS, exp: Date.now() + 45_000 });
+
+const post = (app: { fetch: (r: Request, e: never, c: never) => Response | Promise<Response> }, path: string, body: unknown) =>
+  app.fetch(new Request(`https://engine.zztest.invalid${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), env, ctx);
+const signOn = async (extra: Record<string, unknown> = {}) => post(sso, "/", { assertion: await signOnStatement(), ...extra });
+const user = () => raw.prepare("SELECT id, status, status_reason, password_hash, sso_source FROM users WHERE email = ?").get(EMAIL) as
+  { id: number; status: string; status_reason: string | null; password_hash: string | null; sso_source: string | null };
+const count = (sql: string, ...v: unknown[]) => (raw.prepare(sql).get(...(v as never[])) as { n: number }).n;
+const hoursLeft = (token: string) =>
+  (Date.parse((raw.prepare("SELECT expires_at FROM sessions WHERE token = ?").get(token) as { expires_at: string }).expires_at) - Date.now()) / 3_600_000;
+
+beforeEach(() => {
+  raw = new Database(":memory:");
+  raw.exec(DDL);
+  raw.prepare(`INSERT INTO roles (id, name, permissions, is_system) VALUES (1, 'Owner', '["*"]', 1)`).run();
+  sent.length = 0;
+});
+
+describe("DC-02: an account Property OS owns has no standalone login", () => {
+  it("Forgot password sends a sign-on account nothing and makes no reset link", async () => {
+    expect((await signOn()).status).toBe(200);
+    const res = await post(authRoutes, "/forgot-password", { email: EMAIL });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+    expect(count("SELECT COUNT(*) AS n FROM password_resets")).toBe(0);
+    expect(sent).toEqual([]);
+  });
+
+  it("a password set before the rule (an earlier reset) does not sign a sign-on account in", async () => {
+    expect((await signOn()).status).toBe(200);
+    raw.prepare("UPDATE users SET password_hash = ? WHERE email = ?").run(await hashPassword("ZZtest-Passw0rd!x"), EMAIL);
+    const before = count("SELECT COUNT(*) AS n FROM sessions");
+    const res = await post(authRoutes, "/login", { email: EMAIL, password: "ZZtest-Passw0rd!x" });
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { token?: string }).token).toBeUndefined();
+    expect(count("SELECT COUNT(*) AS n FROM sessions")).toBe(before);
+  });
+
+  it("an old reset link never sets a password on a sign-on account", async () => {
+    expect((await signOn()).status).toBe(200);
+    raw.prepare("INSERT INTO password_resets (user_id, token, expires_at) VALUES (?, 'zztest-reset-token', ?)").run(user().id, new Date(Date.now() + 3_600_000).toISOString());
+    expect((await authRoutes.fetch(new Request("https://engine.zztest.invalid/reset/zztest-reset-token"), env, ctx)).status).toBe(410);
+    const res = await post(authRoutes, "/reset/zztest-reset-token", { password: "ZZtest-Passw0rd!x" });
+    expect(res.status).toBe(410);
+    expect(user().password_hash).toBeNull();
+  });
+
+  it("an account made before the mark is marked at its next sign-on", async () => {
+    raw.prepare("INSERT INTO users (email, name, role_id, status) VALUES (?, 'ZZTEST Clerk', 1, 'active')").run(EMAIL);
+    expect(user().sso_source).toBeNull();
+    expect((await signOn()).status).toBe(200);
+    expect(user().sso_source).toBe("conts");
+  });
+
+  it("a password account that never used the sign-on still signs in with its password", async () => {
+    raw.prepare("INSERT INTO users (email, name, role_id, status, password_hash) VALUES ('zztest.admin@zztest.invalid', 'ZZTEST Admin', 1, 'active', ?)").run(await hashPassword("ZZtest-Passw0rd!x"));
+    const res = await post(authRoutes, "/login", { email: "zztest.admin@zztest.invalid", password: "ZZtest-Passw0rd!x" });
+    expect(res.status).toBe(200);
+  });
+});
+
+describe("DC-02: engine access follows Property OS", () => {
+  it("the end-access message ends every session and AI connector token and switches the account off", async () => {
+    const { token } = (await (await signOn()).json()) as { token: string };
+    await signOn();
+    const id = user().id;
+    raw.prepare("INSERT INTO mcp_tokens (id, user_id) VALUES ('zztest-mcp', ?)").run(id);
+    expect(count("SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?", id)).toBe(2);
+
+    const res = await post(sso, "/end", { statement: await sign({ aud: "end-access", email: EMAIL, exp: Date.now() + 45_000 }) });
+    expect(res.status).toBe(200);
+    expect(count("SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?", id)).toBe(0);
+    expect(count("SELECT COUNT(*) AS n FROM sessions WHERE token = ?", token)).toBe(0);
+    expect(count("SELECT COUNT(*) AS n FROM mcp_tokens WHERE revoked_at IS NULL")).toBe(0);
+    expect(user().status).toBe("disabled");
+  });
+
+  it("only a valid end-access statement is taken, and it never signs anyone in", async () => {
+    await signOn();
+    const wrongKey = await sign({ aud: "end-access", email: EMAIL, exp: Date.now() + 45_000 }, "zztest-not-the-secret-0123456789abcdef");
+    const noAud = await signOnStatement();
+    const stale = await sign({ aud: "end-access", email: EMAIL, exp: Date.now() - 1 });
+    for (const statement of [wrongKey, noAud, stale]) expect((await post(sso, "/end", { statement })).status).toBe(401);
+    expect(user().status).toBe("active");
+    const asSignOn = await post(sso, "/", { assertion: await sign({ aud: "end-access", email: EMAIL, name: "x", role: "management", access: ACCESS, exp: Date.now() + 45_000 }) });
+    expect(asSignOn.status).toBe(401);
+  });
+
+  it("the next sign-on from Property OS switches an ended account back on; an engine switch-off stays", async () => {
+    await signOn();
+    await post(sso, "/end", { statement: await sign({ aud: "end-access", email: EMAIL, exp: Date.now() + 45_000 }) });
+    expect((await signOn()).status).toBe(200);
+    expect(user()).toMatchObject({ status: "active", status_reason: null });
+
+    raw.prepare("UPDATE users SET status = 'disabled', status_reason = 'ZZTEST switched off in the engine' WHERE email = ?").run(EMAIL);
+    expect((await signOn()).status).toBe(403);
+  });
+
+  it("a sign-on session lives about a day, and a one-read session five minutes with no signed pass", async () => {
+    const day = (await (await signOn()).json()) as { token: string };
+    expect(hoursLeft(day.token)).toBeGreaterThan(24);
+    expect(hoursLeft(day.token)).toBeLessThanOrEqual(26);
+    const once = (await (await signOn({ once: true })).json()) as { token: string; session_pass?: string };
+    expect(hoursLeft(once.token) * 60).toBeLessThanOrEqual(5);
+    expect(once.session_pass).toBeUndefined();
+  });
+
+  it("the end-access message ends an engine-only account's sessions but leaves its status to the engine", async () => {
+    raw.prepare("INSERT INTO users (email, name, role_id, status, password_hash) VALUES (?, 'ZZTEST Clerk', 1, 'active', 'x')").run(EMAIL);
+    raw.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES ('zztest-own', ?, ?)").run(user().id, new Date(Date.now() + 3_600_000).toISOString());
+    raw.prepare("INSERT INTO mcp_tokens (id, user_id) VALUES ('zztest-mcp', ?)").run(user().id);
+    const res = await post(sso, "/end", { statement: await sign({ aud: "end-access", email: EMAIL, exp: Date.now() + 45_000 }) });
+    expect(await res.json()).toEqual({ ok: true, found: true });
+    expect(user()).toMatchObject({ status: "active", status_reason: null, sso_source: null });
+    expect(count("SELECT COUNT(*) AS n FROM sessions")).toBe(0);
+    expect(count("SELECT COUNT(*) AS n FROM mcp_tokens WHERE revoked_at IS NULL")).toBe(0);
+  });
+
+  it("a refused sign-on does not make Property OS the owner of an account switched off here", async () => {
+    raw.prepare("INSERT INTO users (email, name, role_id, status, status_reason) VALUES (?, 'ZZTEST Clerk', 1, 'disabled', 'ZZTEST left')").run(EMAIL);
+    expect((await signOn()).status).toBe(403);
+    expect(user().sso_source).toBeNull();
+  });
+
+  it("an admin's switch-off with no reason replaces Property OS's, so the next sign-on keeps the account off", async () => {
+    await signOn();
+    await post(sso, "/end", { statement: await sign({ aud: "end-access", email: EMAIL, exp: Date.now() + 45_000 }) });
+    expect(user().status_reason).toBe(CONTS_ACCESS_ENDED);
+    // PATCH /api/users/:id { status: 'disabled' } with no reason, as the Team page sends it.
+    const reason = statusReasonPatch("disabled", undefined);
+    expect(reason).toBeNull();
+    raw.prepare("UPDATE users SET status = 'disabled', status_reason = ? WHERE email = ?").run(reason, EMAIL);
+    expect((await signOn()).status).toBe(403);
+    expect(statusReasonPatch("disabled", "  ZZTEST left  ")).toBe("ZZTEST left");
+    expect(statusReasonPatch("active", "x")).toBeNull();
+    expect(statusReasonPatch(undefined, undefined)).toBeUndefined();
+  });
+});

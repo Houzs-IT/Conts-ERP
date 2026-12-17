@@ -112,6 +112,41 @@ describe('a voucher made on the New voucher form from requests', () => {
     /* Q1 is on that draft now: a second voucher for it is refused. */
     expect(await checkClaimLinks(sb, CO, [{ paymentRequestId: 'Q1' }], 1)).toMatchObject({ ok: false, body: { message: expect.stringContaining('PV9') } });
   });
+
+  /* chew, 17 Dec 2026: finance split claims over projects on their vouchers, and each claim came to its first line. */
+  test('a line naming nothing pays what the line above it pays; one above them all, the first named', async () => {
+    const { checkClaimLinks } = await import('./combined-voucher');
+    const links = async (raw: unknown[]) => { const r = await checkClaimLinks(world(), CO, raw, raw.length); return r.ok ? r.links.map(l => l.paymentRequestId ?? l.staffReceiptId) : r.body; };
+    expect(await links([{ staffReceiptId: 'R1' }, null, { paymentRequestId: null, staffReceiptId: null }])).toEqual(['R1', 'R1', 'R1']);
+    expect(await links([null, { staffReceiptId: 'R1' }, {}, { paymentRequestId: 'Q1' }, {}])).toEqual(['R1', 'R1', 'R1', 'Q1', 'Q1']);
+    expect(await links([null, {}])).toEqual([null, null]);
+  });
+});
+
+/* chew, 16 Dec 2026: KENG hands claims in for others, so the money goes to another person's account. */
+describe('claims one person hands in for others', () => {
+  const forOther = (sb: ReturnType<typeof world>) => {
+    sb.tables.staff_receipts.push({ id: 'R3', company_id: CO, receipt_no: 'RC-2611-003', submitter_user_id: 'u-siti', float_id: null, status: 'CHECKED', payback_pv_id: null,
+      payee_bank_name: 'CIMB Bank', payee_account_no: '8000111222', payee_account_name: 'AH MENG' });
+    sb.tables.staff_receipt_lines.push({ id: 'RL4', receipt_id: 'R3', department: 'rental', unit_id: null, maintenance_issue_id: null, project_id: null, account_code: '601-0002', amount_sen: 900, description: 'Paint', sort: 0 });
+  };
+
+  test('one for someone else is paid to them', async () => {
+    const sb = world();
+    const bodies = capture(sb);
+    forOther(sb);
+    expect((await post(finance(sb), { receiptIds: ['R3'], bankAccountCode: '310-0010' })).status).toBe(201);
+    expect(bodies[0]).toMatchObject({ payeeName: 'AH MENG', notes: 'RC-2611-003 Siti — CIMB Bank 8000111222 (AH MENG)' });
+  });
+
+  test("with the person's own on the same voucher, two payees, each line under who is paid", async () => {
+    const sb = world();
+    const bodies = capture(sb);
+    forOther(sb);
+    expect((await post(finance(sb), { receiptIds: ['R1', 'R3'], bankAccountCode: '310-0010' })).status).toBe(201);
+    expect(bodies[0]!.payeeName).toBe('Various (2)');
+    expect((bodies[0]!.lines as Array<{ description: string }>).map(l => l.description)).toEqual(['Siti · Detergent', 'AH MENG · Paint']);
+  });
 });
 
 /* A claim needs no Check of its own (chew, 30 Nov 2026: 选account的动作本来就应该是在pv 还是ap invoice): one handed in

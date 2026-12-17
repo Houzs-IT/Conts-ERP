@@ -69,6 +69,7 @@ import {
 } from "../../components/DetailLayout";
 import {
   useSalesInvoiceDetail,
+  SALES_INVOICE_REF,
   useUpdateSalesInvoiceStatus,
   useUpdateSalesInvoiceHeader,
   useSalesInvoicePayments,
@@ -77,6 +78,7 @@ import {
 } from "../../vendor/scm/lib/sales-invoice-queries";
 import { useSetBreadcrumbs } from "../../hooks/useBreadcrumbs";
 import { useStaffLookup } from "../../hooks/useStaffLookup";
+import { useDocNumberInAddress } from "../../lib/docRef";
 import { useNotify } from "../../vendor/scm/components/NotifyDialog";
 import { DateField } from "../../vendor/scm/components/DateField";
 import { useSiRelationshipMap } from "./sales-doc-relationship-map";
@@ -586,14 +588,16 @@ function HeroLine({
 
 export function SalesInvoiceDetailV2() {
   const [moreOpen, setMoreOpen] = useState(false);
-  const { id } = useParams<{ id: string }>();
-  /* Renovation mode (mig 0116): project, building, unit and line rooms copied from the SO / DO. */
-  const reno = useRenoDocInfo("si", id);
+  const { id: docRef } = useParams<{ id: string }>();
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const location = useLocation();
 
-  const detail = useSalesInvoiceDetail(id ?? null);
+  const detail = useSalesInvoiceDetail(docRef ?? null);
+  const id: string | undefined = detail.data?.salesInvoice?.id;
+  useDocNumberInAddress(SALES_INVOICE_REF, docRef, detail.data);
+  /* Renovation mode (mig 0116): project, building, unit and line rooms copied from the SO / DO. */
+  const reno = useRenoDocInfo("si", id);
   const updateStatus = useUpdateSalesInvoiceStatus();
   const { nameOf: salespersonNameOf } = useStaffLookup();
   const notify = useNotify();
@@ -719,7 +723,7 @@ export function SalesInvoiceDetailV2() {
 
   useSetBreadcrumbs([
     { label: "Sales Invoices", to: "/scm/sales-invoices" },
-    { label: salesInvoice?.invoice_number ?? id ?? "Sales Invoice" },
+    { label: salesInvoice?.invoice_number ?? docRef ?? "Sales Invoice" },
   ]);
 
   const eff = salesInvoice ? effectiveOf(salesInvoice, items, depositSen) : null;
@@ -1126,7 +1130,7 @@ export function SalesInvoiceDetailV2() {
   ];
 
   // ── Loading / error states ───────────────────────────────────────────
-  if (!id) {
+  if (!docRef) {
     return (
       <div className="p-8 text-center text-ink-muted">
         No sales invoice specified.

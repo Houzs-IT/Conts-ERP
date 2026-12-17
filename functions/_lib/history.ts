@@ -1,4 +1,5 @@
 import { type Env, run, nowIso } from './db';
+import { maskSecrets } from './auditMask';
 
 /** Only what changed between two snapshots of a record, as the before / after an audit row keeps. */
 export function changedFields(was: Record<string, unknown>, now: Record<string, unknown>) {
@@ -15,13 +16,24 @@ export interface AuditEntry {
   before?: unknown; after?: unknown; source?: string;
 }
 
-/** Many audit rows in one statement, for actions that touch many records at once (generating a month of statements). */
+/** Many audit rows in one statement, for actions that touch many records at once (generating a month of statements).
+ *  Masked and failure-safe as audit() (db.ts): secret-shaped values never reach the row, and outside a transaction a
+ *  failed batch is logged rather than failing the action. */
 export async function auditMany(env: Env, entries: AuditEntry[]) {
+  try {
+    await auditManyRows(env, entries);
+  } catch (err) {
+    if (env.TX) throw err;
+    console.error('Audit rows not recorded', entries[0]?.action, entries.length, err);
+  }
+}
+
+async function auditManyRows(env: Env, entries: AuditEntry[]) {
   const at = nowIso();
   for (let i = 0; i < entries.length; i += 1000) {
     const rows = entries.slice(i, i + 1000).map(e => ({
       actor_id: e.actorId, actor_label: e.actorLabel, action: e.action, entity_table: e.entityTable, entity_id: e.entityId,
-      before_state: e.before ? JSON.stringify(e.before) : null, after_state: e.after ? JSON.stringify(e.after) : null,
+      before_state: e.before ? JSON.stringify(maskSecrets(e.before)) : null, after_state: e.after ? JSON.stringify(maskSecrets(e.after)) : null,
       source: e.source ?? 'web', occurred_at: at,
     }));
     await run(env, `

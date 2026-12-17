@@ -1,3 +1,4 @@
+import { maySetServicePrices } from '../../_lib/cleaningPowers';
 import { type Env, all, one, run, json, fail, audit, nowIso, mytToday, transaction } from '../../_lib/db';
 import { requireSession, hasColumn } from '../../_lib/auth';
 import { layoutKey } from '../../_lib/cleaningPrices';
@@ -82,11 +83,11 @@ const raisedOrKept = (merged: number | null, own: number | null, basisPoints: nu
  *  own figures in force then (only the figures it has; a figure following the list keeps following it). With `unitId`:
  *  that unit's price on that date, saved as its own price. With `effectiveTo` the change lasts to that day only: the
  *  prices in force before it are saved again from the day after, unless a change is already set on that day. A change
- *  already set inside the window is refused (409). `dryRun` answers what would be saved. Management only. */
+ *  already set inside the window is refused (409). `dryRun` answers what would be saved. Needs Set cleaning prices, or Full on Maintenance. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
-  if (!session.manage) return fail('FORBIDDEN', 'Only management changes prices.', 403);
+  if (!maySetServicePrices(session)) return fail('FORBIDDEN', 'Setting prices is not in your access.', 403);
   if (!(await hasServicePrices(env))) return fail('NOT_CONFIGURED', 'Service prices need a database update (migration 0127) that is not applied yet.', 501);
   const asked = readRequest(await request.json().catch(() => null), mytToday());
   if (asked instanceof Response) return asked;

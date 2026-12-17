@@ -37,7 +37,7 @@ const EmployeesPage = lazy(() => import('./pages/EmployeesPage'));
 const MaintenancePage = lazy(() => import('./pages/MaintenancePage'));
 import { armEngineSignIn, loadEngineFrame } from './lib/engineSignIn';
 const SupplyChainEngine = lazy(loadEngineFrame);
-import { ENGINE_PATH } from './lib/scmEngine';
+import { engineOpenAddress, engineScreenAt } from './lib/scmEngine';
 import { useScmEngine } from './lib/useScmEngine';
 import { prefetchScreen } from './lib/routePrefetch';
 const UnitsPage = lazy(() => import('./pages/UnitsPage'));
@@ -101,6 +101,7 @@ function HighlightFromUrl() {
   return new URLSearchParams(search).has('highlight') ? <Suspense fallback={null}><HighlightOverlay /></Suspense> : null;
 }
 const AiConnectPage = lazy(() => import('./pages/AiConnectPage'));
+const DreamCrafterAiConnectPage = lazy(() => import('./pages/DreamCrafterAiConnectPage'));
 const NotDesignedPage = lazy(() => import('./pages/NotDesignedPage'));
 // The portal's shell carries its four-language strings (src/lib/portalI18n.ts): only cleaners and technicians load it.
 const FieldShell = lazy(() => import('./components/FieldShell'));
@@ -137,24 +138,24 @@ function AppLayout() {
   const navigate = useNavigate();
   // Supply chain destinations open the engine's screens where it is set up, the built-in ones elsewhere.
   // ?engine=<engine screen> opens one record inside the frame (the top-bar search's results, functions/api/search).
-  const deepEngine = new URLSearchParams(location.search).get('engine');
-  const enginePath = ENGINE_PATH[location.pathname] && deepEngine && deepEngine.startsWith('/') && !deepEngine.startsWith('//')
-    ? deepEngine : ENGINE_PATH[location.pathname];
+  const engineScreen = engineScreenAt(location.pathname, location.search);
+  const enginePath = engineScreen?.enginePath;
+  const screenPath = engineScreen?.menu ?? location.pathname;
   const engine = useScmEngine();
   const viaEngine = !!enginePath && !!engine.data?.enabled;
   const lastEnginePath = useRef<string | null>(null);
   if (viaEngine) lastEnginePath.current = enginePath;
   // A screen whose area is closed to this person (Users and roles > Permissions) is not shown even by its address.
   const { user } = useSession();
-  const closed = screenClosed(location.pathname, user?.access);
+  const closed = screenClosed(screenPath, user?.access);
   // A screen's first reads start now, while its code downloads (lib/routePrefetch.ts); never for a screen closed to them.
-  useEffect(() => { if (!closed) prefetchScreen(location.pathname, location.search, user); }, [location.pathname]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!closed) prefetchScreen(screenPath, location.search, user); }, [location.pathname]); // eslint-disable-line react-hooks/exhaustive-deps
   // The early engine sign-in waits until the menu says a supply chain screen is near (Sidebar.tsx), not every page load.
   useEffect(() => { armEngineSignIn(engine.data?.enabled && user ? user.id : null); }, [engine.data?.enabled, user?.id]);
-  if (switchedOff(location.pathname)) return <Navigate to={user ? homeFor(user) : '/'} replace />;
+  if (switchedOff(screenPath)) return <Navigate to={user ? homeFor(user) : '/'} replace />;
   const engineShown = viaEngine && !closed;
   return (
-    <AppShell path={location.pathname} navigate={(p: string) => navigate(p)} flush={viaEngine}>
+    <AppShell path={screenPath} navigate={(p: string) => navigate(p)} flush={viaEngine}>
       {/* ?highlight=<label> from the AI Connector's links outlines that button for a few seconds (read-only). */}
       <HighlightFromUrl />
       {lastEnginePath.current && (
@@ -209,6 +210,12 @@ const WORKERS_MOVED: Record<string, string> = { attendance: 'attendance', leave:
 function ToEmployees() {
   const asked = new URLSearchParams(useLocation().search).get('tab');
   return <Navigate replace to={`/hr/employees?tab=${(asked && WORKERS_MOVED[asked]) || 'employee-master'}`} />;
+}
+
+/** An engine screen opened in a new tab from inside the frame (lib/scmEngine.ts engineOpenAddress): under its menu item. */
+function ToEngineScreen() {
+  const to = engineOpenAddress(new URLSearchParams(useLocation().search).get('path'));
+  return <Navigate replace to={to ?? '/'} />;
 }
 
 /** The old All tasks list: maintenance work opens Maintenance's History, everything else Cleaning's History. */
@@ -272,7 +279,7 @@ function Routed() {
   // A guest booking a meeting room through a link someone sent them: no sign-in, signed in or not (MeetingBookPage).
   if (/^\/book\/[^/]+$/.test(location.pathname)) return <div className="meetings-ui"><Suspense fallback={<BootScreen />}><MeetingBookPage /></Suspense></div>;
   // An AI app's "Allow?" screen opened before signing in comes back after sign-in (lib/aiConnectReturn.ts).
-  if (!user && location.pathname === '/ai-connect') rememberAiConnect(location.pathname + location.search);
+  if (!user && (location.pathname === '/ai-connect' || location.pathname === '/dream-crafter-ai-connect')) rememberAiConnect(location.pathname + location.search);
   if (!user) return <Suspense fallback={<BootScreen />}><LoginPage /></Suspense>;
   // A temporary password (invite, or management's Reset password) must be replaced before anything else. Sign-in
   // sends the browser to /change-password, which has no screen of its own, so this holds on every address.
@@ -289,6 +296,8 @@ function Routed() {
   }
   // The AI Connector's "Allow?" screen (Claude / ChatGPT sends people here): on its own, no menu, any device.
   if (location.pathname === '/ai-connect') return <Suspense fallback={<BootScreen />}><AiConnectPage /></Suspense>;
+  // The same for the Dream Crafter AI Connector, the supply chain engine's own (engine/backend/src/conts/mcp).
+  if (location.pathname === '/dream-crafter-ai-connect') return <Suspense fallback={<BootScreen />}><DreamCrafterAiConnectPage /></Suspense>;
   const account = location.pathname === '/account';
   // Field roles: single-column 44px shell, not the desk nav.
   if (user.role === 'renovator') {
@@ -324,6 +333,7 @@ function Routed() {
       <Route path="/performance/showcase/owner" element={<ShowcaseRoute><OwnerPortalDemoPage /></ShowcaseRoute>} />
       <Route element={<AppLayout />}>
         <Route path="/" element={<DashboardPage />} />
+        <Route path="/engine" element={<ToEngineScreen />} />
         <Route path="/notifications" element={<NotificationsPage />} />
         <Route path="/portfolio" element={<PortfolioPage />} />
         <Route path="/portfolio/owner-report" element={<OwnerOverallReportPage />} />

@@ -1,8 +1,9 @@
 import { type Env, audit, fail, json, nowIso, one, run } from '../../../_lib/db';
 import { actorOf, connectorGate } from '../../../_lib/aiConnector';
 import { analyseBody, leakCheckPaths, type LeakRow } from '../../../_lib/mcpAccess';
-import { isDeskRole, isMcpAdmin, issueTokens, LEAK_CLIENT_ID, revokeToken } from '../../../_lib/mcpStore';
+import { isDeskRole, isMcpAdmin, issueTokens, LEAK_CLIENT_ID, resolveAccessToken, revokeToken } from '../../../_lib/mcpStore';
 import { mcpRouteInfo, readEndpoint } from '../../../_lib/mcpServer';
+import { rememberVerified } from '../../../_lib/mcpInner';
 
 const PAGE = 20;
 const PARALLEL = 4;
@@ -32,6 +33,9 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
   const paths = leakCheckPaths(mcpRouteInfo());
   const page = paths.slice(offset, offset + PAGE);
   const tok = await issueTokens(env, userId, LEAK_CLIENT_ID, 5 * 60_000);
+  // The reads mask by that account's own role (mcpRedact.ts), as a tool call of theirs would.
+  const who = await resolveAccessToken(env, tok.accessToken);
+  if (who) rememberVerified(tok.accessToken, who);
   const rows: LeakRow[] = [];
   try {
     for (let i = 0; i < page.length; i += PARALLEL) {

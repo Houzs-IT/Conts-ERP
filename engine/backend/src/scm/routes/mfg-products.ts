@@ -26,7 +26,9 @@ import { autoDeriveEnabled, mergeRetailOntoDerivedSeatGrid } from '../lib/auto-d
 import { resolveProductCostAnchor, comparableCostSen, type SupplierBindingCost } from '../lib/derive-product-cost-from-suppliers';
 import { readMfgProductBindings } from '../lib/supplier-bindings';
 import { moduleCodeFromSku, normalizeSofaTier, parseDefaultFreeGifts } from '../shared';
-import { canWriteScmConfig, canViewScmProductCost } from '../lib/houzs-perms';
+import { canEditSku, canWriteScmConfig, canViewScmProductCost, hasHouzsPerm, SKU_EDIT_KEY } from '../lib/houzs-perms';
+import { hasPermission } from '../../services/permissions';
+import type { AuthUser } from '../../services/auth';
 import { PRODUCT_FINANCE_KEYS, stripProductPriceHistory } from '../lib/finance-keys';
 import { scopeToCompany, activeCompanyId,
   requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY,
@@ -384,12 +386,46 @@ export { MFG_PRODUCT_CATEGORIES };
 const VALID_CATEGORIES = new Set<string>(MFG_PRODUCT_CATEGORIES);
 /* Exported so the renovation create rules (sub-category, unit, photo-gated
    status) can be driven by a test. */
+const SKU_CREATE_KEY = 'scm.products.create_sku';
+const SKU_CREATE_PATH = /\/mfg-products\/?$/;
+const SKU_PRICE_FIELDS = ['basePriceSen', 'price1Sen', 'costPriceSen'] as const;
+
+export const skuCreateBypass = (c: AppContext): boolean => {
+  const caller = c.get('user') as unknown as Partial<AuthUser> | undefined;
+  const granted = caller?.permissions_set ?? caller?.permissions ?? [];
+  return c.req.method.toUpperCase() === 'POST' && SKU_CREATE_PATH.test(c.req.path) && hasPermission(granted, SKU_CREATE_KEY);
+};
+
+const SKU_EDIT_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
+  ['PATCH', /\/mfg-products\/[^/]+\/?$/],
+  ['POST', /\/mfg-products\/batch-import\/?$/],
+  ['POST', /\/mfg-products\/[^/]+\/photos\/?$/],
+  ['PATCH', /\/mfg-products\/[^/]+\/photos\/[^/]+\/?$/],
+  ['DELETE', /\/mfg-products\/[^/]+\/photos\/[^/]+\/?$/],
+];
+const SKU_IMPORT_PRICE_FIELDS = ['base_price_sen', 'price1_sen', 'seat_height_prices', 'seatHeightPrices'] as const;
+const SKU_PRICE_REFUSAL = { error: 'forbidden', reason: 'sku_price_needs_scm_config_write' } as const;
+
+export const skuEditBypass = (c: AppContext): boolean => {
+  const caller = c.get('user') as unknown as Partial<AuthUser> | undefined;
+  const granted = caller?.permissions_set ?? caller?.permissions ?? [];
+  const method = c.req.method.toUpperCase();
+  return SKU_EDIT_ROUTES.some(([routeMethod, routePath]) => routeMethod === method && routePath.test(c.req.path)) && hasPermission(granted, SKU_EDIT_KEY);
+};
+
+export const skuWriteBypass = (c: AppContext): boolean => skuCreateBypass(c) || skuEditBypass(c);
+
 export const createMfgProductHandler = async (c: AppContext) => {
-  const gate = await requireRole(c);
-  if (!gate.ok) return gate.res;
+  const isConfigWriter = canWriteScmConfig(c);
+  if (!isConfigWriter && !hasHouzsPerm(c, SKU_CREATE_KEY)) {
+    return c.json({ error: 'forbidden', reason: 'missing_scm_config_write' }, 403);
+  }
   let body: Record<string, unknown>;
   try { body = (await c.req.json()) as Record<string, unknown>; } catch {
     return c.json({ error: 'invalid_json' }, 400);
+  }
+  if (!isConfigWriter && SKU_PRICE_FIELDS.some((field) => body[field] != null)) {
+    return c.json({ error: 'forbidden', reason: 'sku_price_needs_scm_config_write' }, 403);
   }
 
   const code = String(body.code ?? '').trim();
@@ -490,8 +526,8 @@ mfgProducts.post('/', createMfgProductHandler);
 /* Exported so the import's field rules (what an existing SKU takes from a
    sheet) can be driven by a test. */
 export const batchImportMfgProductsHandler = async (c: AppContext) => {
-  const gate = await requireRole(c);
-  if (!gate.ok) return gate.res;
+  const isConfigWriter = canWriteScmConfig(c);
+  if (!canEditSku(c)) return c.json({ error: 'forbidden', reason: 'missing_scm_config_write' }, 403);
   let body: { rows?: Array<Record<string, unknown>>; dryRun?: boolean };
   try { body = (await c.req.json()) as typeof body; } catch { return c.json({ error: 'invalid_json' }, 400); }
   const list = body.rows ?? [];
@@ -501,6 +537,8 @@ export const batchImportMfgProductsHandler = async (c: AppContext) => {
   const dryRun = body.dryRun === true;
   if (list.length === 0) return c.json({ error: 'rows_required' }, 400);
   if (list.length > 500) return c.json({ error: 'too_many', message: 'Max 500 rows per import' }, 400);
+  const hasPriceCell = (row: Record<string, unknown>): boolean => SKU_IMPORT_PRICE_FIELDS.some((field) => row[field] != null && row[field] !== '');
+  if (!isConfigWriter && list.some(hasPriceCell)) return c.json(SKU_PRICE_REFUSAL, 403);
 
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
@@ -970,8 +1008,8 @@ mfgProducts.get('/:id', async (c) => {
    gates the cascade rename) can be driven by a test — same reason
    deleteMfgProductHandler is exported. */
 export const patchMfgProductHandler = async (c: AppContext) => {
-  const gate = await requireRole(c);
-  if (!gate.ok) return gate.res;
+  const isConfigWriter = canWriteScmConfig(c);
+  if (!canEditSku(c)) return c.json({ error: 'forbidden', reason: 'missing_scm_config_write' }, 403);
   const id = c.req.param('id');
   let body: {
     basePriceSen?: number | null;
@@ -1218,6 +1256,9 @@ export const patchMfgProductHandler = async (c: AppContext) => {
       }
     }
   }
+
+  const touchesSellingSetup = priceChanges.length > 0 || body.includedAddons !== undefined || body.defaultFreeGifts !== undefined;
+  if (!isConfigWriter && touchesSellingSetup) return c.json(SKU_PRICE_REFUSAL, 403);
 
   if (Object.keys(updates).length === 1) {
     // only updated_at — nothing meaningful to write

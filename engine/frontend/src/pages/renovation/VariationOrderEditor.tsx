@@ -14,7 +14,7 @@ import { useAuth } from '../../auth/AuthContext';
 import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
 import { serviceConfirm } from '../../vendor/scm/lib/dialog-service';
 import { lineAmounts, qtyLabel } from '../../vendor/shared/renovation-money';
-import { contractPostingWarning, refusalOf, renoSend, sectionsForSave, useBrands, useContract, useRenoMutation, useVo, type ContractPosting, type DocHeader, type DocLine, type DocSection, type VoView } from '../../lib/renovation/api';
+import { contractPostingWarning, refusalOf, renoSend, sectionsForSave, useBrands, useContract, useRenoMutation, useVo, useVoNumberInAddress, type ContractPosting, type DocHeader, type DocLine, type DocSection, type VoView } from '../../lib/renovation/api';
 import { useToast } from '../../hooks/useToast';
 import { amountsOf, blankSection, DocEditor } from './DocEditor';
 import { DocAttachments } from '../../components/doc-attachments/DocAttachments';
@@ -56,6 +56,7 @@ export function VariationOrderEditor() {
   /* New VO opens /variation-orders/new?so=<docNo>: nothing is created until the first save with a change. */
   const newSo = id === 'new' ? params.get('so') : null;
   const vo = useVo(newSo ? undefined : id);
+  useVoNumberInAddress(newSo ? undefined : id, vo.data);
   const contract = useContract(vo.data?.soDocNo ?? newSo ?? undefined);
   const brands = useBrands();
   const { can } = useAuth();

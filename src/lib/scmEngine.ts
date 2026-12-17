@@ -91,6 +91,7 @@ export const ENGINE_PATH: Record<string, string> = {
   '/procurement/products': '/scm/products',
   '/procurement/suppliers': '/scm/suppliers',
   '/procurement/mrp': '/scm/mrp',
+  '/procurement/hinlim-stock': '/scm/hinlim-stock',
   '/procurement/purchase-orders': '/scm/purchase-orders',
   '/production/production-orders': '/scm/production-orders',
   '/production/sku-composition': '/scm/sku-composition',
@@ -147,17 +148,65 @@ export function menuPathFor(enginePath: string, current?: string | null): string
   return (sameSide.length ? sameSide : tied)[(sameSide.length ? sameSide : tied).length - 1];
 }
 
+const CLAIM_FOR_POS = /^\/supply\/my-claims\?po=[0-9a-f-]{36}(,[0-9a-f-]{36}){0,49}$/;
 /** A Property OS page the engine's frame may open with { type: 'conts:open', path } (engine conts/embed.ts
- *  openInPropertyOs): only a maintenance job, by its id, from Maintenance spend's Job column (chew, 4 Dec 2026: the job
- *  opens from the list). Anything else is null and nothing opens, so a page inside the frame cannot send someone elsewhere. */
+ *  openInPropertyOs): a maintenance job, by its id, from Maintenance spend's Job column (chew, 4 Dec 2026: the job
+ *  opens from the list), or My claims on the POs ticked on the purchase order list (chew, 16 Dec 2026). Anything else is
+ *  null and nothing opens, so a page inside the frame cannot send someone elsewhere. */
 export function openablePath(path: unknown): string | null {
   if (typeof path !== 'string') return null;
+  if (CLAIM_FOR_POS.test(path)) return path;
   const job = /^\/operations\/maintenance\?id=([A-Za-z0-9_-]{1,80})$/.exec(path);
   return job ? `/operations/maintenance?id=${job[1]}` : null;
 }
 
-/** The address for an engine screen under a menu item: the menu alone for its own screen, else the screen in ?engine=
- *  (App.tsx opens it inside the frame), so an open record can be refreshed, bookmarked and shared. */
+/** Where /engine?path=<engine screen> goes (App.tsx ToEngineScreen): a link inside the engine's frame opened in a NEW TAB
+ *  (finance, 14 Dec 2026: "when i tried to open the SO in new tab, it prompts me to this page", the sign-in page). The
+ *  frame is signed in by this app for itself only, so the engine's frame sends a new tab here (engine conts/embed.ts), and
+ *  this opens the screen under the menu item it sits under, signed in. null for anything that is not an engine screen. */
+export function engineOpenAddress(path: unknown): string | null {
+  if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//') || path.includes('\\')) return null;
+  const menu = menuPathFor(path);
+  return menu ? engineAddress(menu, path) : null;
+}
+
+export type EngineScreen = { menu: string; enginePath: string };
+
+const ADDRESS_SAFE_RECORD_PATH = /^(\/[A-Za-z0-9._-]+)+$/;
+
+const isOwnEnginePath = (path: string): boolean => path.startsWith('/') && !path.startsWith('//');
+
+function menuHolding(pathname: string): string | null {
+  let holdingMenu: string | null = null;
+  for (const menu of Object.keys(ENGINE_PATH)) {
+    const holds = pathname === menu || pathname.startsWith(`${menu}/`);
+    if (holds && (!holdingMenu || menu.length > holdingMenu.length)) holdingMenu = menu;
+  }
+  return holdingMenu;
+}
+
+export function engineScreenAt(pathname: string, search: string): EngineScreen | null {
+  const menu = menuHolding(pathname);
+  if (!menu) return null;
+  const listPath = ENGINE_PATH[menu];
+  if (pathname === menu) {
+    const deepLink = new URLSearchParams(search).get('engine');
+    return { menu, enginePath: deepLink && isOwnEnginePath(deepLink) ? deepLink : listPath };
+  }
+  const recordPath = pathname.slice(menu.length);
+  if (listPath.includes('?') || !ADDRESS_SAFE_RECORD_PATH.test(recordPath)) return null;
+  return { menu, enginePath: `${listPath}${recordPath}` };
+}
+
+function recordAddress(menu: string, enginePath: string): string | null {
+  const listPath = ENGINE_PATH[menu];
+  if (!listPath || listPath.includes('?') || !enginePath.startsWith(`${listPath}/`)) return null;
+  const address = `${menu}${enginePath.slice(listPath.length)}`;
+  const screen = engineScreenAt(address, '');
+  return screen?.menu === menu && screen.enginePath === enginePath ? address : null;
+}
+
 export function engineAddress(menu: string, enginePath: string): string {
-  return ENGINE_PATH[menu] === enginePath ? menu : `${menu}?engine=${encodeURIComponent(enginePath)}`;
+  if (ENGINE_PATH[menu] === enginePath) return menu;
+  return recordAddress(menu, enginePath) ?? `${menu}?engine=${encodeURIComponent(enginePath)}`;
 }

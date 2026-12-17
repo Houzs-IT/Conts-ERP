@@ -27,7 +27,8 @@ import { requireActiveCompanyId } from '../scm/lib/companyScope';
 import { docMonthTag, insertWithDocNoRetry, mintMonthlyDocNo } from '../scm/lib/doc-no';
 import { todayMyt } from '../scm/lib/my-time';
 import { apControlOf, resolveRoles } from '../acc/rules';
-import { buildLines, defaultLineSubs, withTargetLabels, type LineRow } from './claims-lines';
+import { buildLines, defaultLineSubs, linesOnPo, withTargetLabels, type LineRow } from './claims-lines';
+import { posNamed } from './po-claims';
 import { readRecoveries, recoveriesOf, saveRecoveries } from './owner-recovery';
 import { decodeFiles, fileResponse, MAX_FILES, removeFiles, storeFiles, type Decoded } from './claims-files';
 import { overLimitBody, projectLimit } from './project-limit';
@@ -183,13 +184,9 @@ export async function readRequestForm(c: Ctx, sb: any, companyId: number, staff:
   }
   let supplierId = b.supplierId ? String(b.supplierId) : null;
   const purchaseOrderId = b.purchaseOrderId ? String(b.purchaseOrderId) : null;
-  let poProject: number | null = null;
-  if (purchaseOrderId) {
-    const { data: po } = await sb.from('purchase_orders').select('id, supplier_id, project_id').eq('company_id', companyId).eq('id', purchaseOrderId).maybeSingle();
-    if (!po) return c.json({ error: 'validation', message: 'That purchase order was not found.' }, 422);
-    supplierId = String(po.supplier_id);
-    poProject = po.project_id == null ? null : Number(po.project_id);
-  }
+  const po = purchaseOrderId ? (await posNamed(sb, companyId, [purchaseOrderId])).at(0) : null;
+  if (po === undefined) return c.json({ error: 'validation', message: 'That purchase order was not found.' }, 422);
+  if (po) supplierId = po.supplierId;
   let payeeName = String(b.payeeName ?? '').trim();
   if (supplierId) {
     const { data: s } = await sb.from('suppliers').select('id, name').eq('company_id', companyId).eq('id', supplierId).maybeSingle();
@@ -201,10 +198,7 @@ export async function readRequestForm(c: Ctx, sb: any, companyId: number, staff:
   const amountSen = Number(b.amountSen);
   if (!(Number.isInteger(amountSen) && amountSen > 0)) return c.json({ error: 'validation', message: 'Enter the amount.' }, 422);
   const wantedOn = DATE.test(String(b.wantedOn ?? '')) ? String(b.wantedOn) : null;
-  /* A PO's project fills lines that name none. */
-  const rawLines = Array.isArray(b.lines) && poProject != null
-    ? (b.lines as Array<Record<string, unknown>>).map(l => (l.projectId == null || l.projectId === '' ? { ...l, projectId: poProject } : l))
-    : b.lines;
+  const rawLines = po ? linesOnPo(b.lines, po.shares, amountSen) : b.lines;
   const built = await buildLines(sb, staff, rawLines, amountSen, companyId);
   if (!built.ok) return c.json({ error: 'validation', message: built.message }, 422);
   /* SOP 1.1: each line starts on the person's own department's sub-department. */

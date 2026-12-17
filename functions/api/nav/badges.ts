@@ -91,9 +91,15 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   add(inbox > 0, { key: 'inbox', tone: 'info', count: inbox, title: `${plural(inbox, 'unread conversation')}`, body: 'Guest messages waiting for a reply.', target: '/communication/inbox' });
 
 
+  // The person's own AI actions waiting for their approval in the ERP (security review round 2; the Connect rule).
+  // 0 before migration 0475 or on any error: a menu count never holds the menu up.
+  const aiApprovals = Number((await one<{ n: number }>(env, `SELECT count(*) AS n FROM mcp_pending_actions
+      WHERE user_id = ? AND tier = 'high' AND armed_at IS NOT NULL AND used_at IS NULL AND expires_at > ?`, session.userId, nowIso()).catch(() => null))?.n ?? 0);
+  add(aiApprovals > 0, { key: 'ai_approvals', tone: 'warning', count: aiApprovals, title: `${plural(aiApprovals, 'AI action')} waiting for your approval`, body: 'Proposed in your AI app; nothing happens until you approve it here.', target: '/system/ai-connector?approvals=1' });
+
   // Today counts the day's check-ins and checkouts; Cleaning counts the open clean jobs up to today (carried-over ones included).
   return json({
     channels, today: ops ? n.today : 0, reviews, cleaning: cleans ? n.cleaning : 0, maintenance: repairs ? n.maintenance : 0, inbox,
-    statements: money ? n.statements : 0, approvals, approvalsOn, alerts, paymentRequests,
+    statements: money ? n.statements : 0, approvals, approvalsOn, alerts, paymentRequests, aiApprovals,
   });
 };

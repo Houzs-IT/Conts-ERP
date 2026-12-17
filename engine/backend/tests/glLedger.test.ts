@@ -262,4 +262,18 @@ describe('each line names its unit and project', () => {
     const one = await fetchLedger(harness(undefined, before0438, { v_gl_entries: ['unit_id', 'project_id'] }), 'from=2026-08-01&to=2026-08-31&accounts=310-0010');
     expect(one.blocks[0]!.lines[0]!.counter).toEqual({ code: '900-A001', name: 'ADVERTISEMENT', more: 0 });
   });
+
+  /* Filter by unit or project (finance, 16 Dec 2026: "add a filter for project / unit"). */
+  test('a unit or a project keeps only its own lines, the other side still named; a bad one is a 400', async () => {
+    const app = harness(undefined, tagged);
+    const byUnit = await fetchLedger(app, 'from=2026-08-01&to=2026-08-31&unit=u-d1803');
+    expect(byUnit.blocks.map((b) => [b.code, b.lines.map((l) => [l.jeNo, l.unit])])).toEqual([['900-A001', [['2990-JE-2608-0002', 'M VERTICA D-18-03']]]]);
+    expect(byUnit.blocks[0]!.lines[0]!.counter?.code).toBe('310-0010');
+    const byProject = await fetchLedger(app, 'from=2026-08-01&to=2026-08-31&project=7');
+    expect(byProject.blocks.map((b) => b.code)).toEqual(['900-A001']);
+    const none = await fetchLedger(app, 'from=2026-08-01&to=2026-08-31&unit=u-nobody');
+    expect(none.blocks).toEqual([]);
+    expect((await app.request('/accounting/gl/ledger?from=2026-08-01&to=2026-08-31&project=abc')).status).toBe(400);
+    expect((await app.request('/accounting/gl/ledger?from=2026-08-01&to=2026-08-31&unit=a%20b')).status).toBe(400);
+  });
 });

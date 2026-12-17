@@ -2,7 +2,7 @@ import type { UserRole, AccessLevel, SessionUser } from './types';
 import { LEDGER_SCREENS } from './scmEngine';
 
 /** `badge` names a live count from /api/nav/badges; shown only when above zero. */
-export type BadgeKey = 'today' | 'cleaning' | 'maintenance' | 'inbox' | 'reviews' | 'statements' | 'approvals' | 'itSupport' | 'paymentRequests' | 'meetings';
+export type BadgeKey = 'today' | 'cleaning' | 'maintenance' | 'inbox' | 'reviews' | 'statements' | 'approvals' | 'itSupport' | 'paymentRequests' | 'meetings' | 'aiApprovals';
 /** The sidebar shows one workspace at a time. Rental (The Conts) is the daily work; supply chain (Dream Crafter) sits behind the switch. */
 export type Workspace = 'rental' | 'supply';
 /** `area` is the permission area (functions/_lib/access.ts AREAS) the screen belongs to. */
@@ -239,7 +239,7 @@ export const NAV: NavGroup[] = [
     { key: 'meetings', label: 'Meetings', icon: 'calendar-clock', path: '/system/meetings', badge: 'meetings' },
     // Claude / ChatGPT reading the ERP with the person's own login (owner, 25 Nov 2026). Every desk person: staff ask for
     // access here; management approves, sees every lookup and disconnects (functions/api/ai-connector checks who).
-    { key: 'aiConnector', label: 'AI Connector', icon: 'bot', path: '/system/ai-connector' },
+    { key: 'aiConnector', label: 'AI Connector', icon: 'bot', path: '/system/ai-connector', badge: 'aiApprovals' },
   ] },
 
   // Supply chain workspace. Mirrors Houzs's hierarchy: section -> collapsible area -> page.
@@ -273,14 +273,14 @@ export const NAV: NavGroup[] = [
   { label: 'SUPPLY CHAIN', workspace: 'supply', items: [
     { key: 'scSales', label: 'Sales order', icon: 'shopping-cart', area: 'scSales', children: [
       // Renovation quotations (revisions, package templates, convert to the contract SO): engine only.
-      { key: 'renoQuotations', label: 'Quotations', icon: 'file-text', path: '/sales/quotations' },
+      { key: 'renoQuotations', label: 'Quotations', icon: 'file-text', path: '/sales/quotations', area: 'scQuotations' },
       { key: 'salesOrders', label: 'Sales orders', icon: 'shopping-cart', path: '/sales/orders' },
       // The Packages module (owner, 20 Nov 2026): packages and kits for the renovation sales order: engine only.
-      { key: 'renoPackages', label: 'Packages', icon: 'package', path: '/sales/packages' },
-      { key: 'salesOrderAmendment', label: 'VO', icon: 'file-pen-line', path: '/sales/amendments' },
-      { key: 'deliveryOrders', label: 'Delivery orders', icon: 'truck', path: '/sales/delivery-orders' },
+      { key: 'renoPackages', label: 'Packages', icon: 'package', path: '/sales/packages', area: 'scPackages' },
+      { key: 'salesOrderAmendment', label: 'VO', icon: 'file-pen-line', path: '/sales/amendments', area: 'scVariationOrders' },
+      { key: 'deliveryOrders', label: 'Delivery orders', icon: 'truck', path: '/sales/delivery-orders', area: 'scDeliveryOrders' },
       { key: 'salesInvoices', label: 'Sales invoices', icon: 'receipt', path: '/sales/invoices', area: 'scInvoices' },
-      { key: 'salesReturns', label: 'Delivery returns', icon: 'undo-2', path: '/sales/returns' },
+      { key: 'salesReturns', label: 'Delivery returns', icon: 'undo-2', path: '/sales/returns', area: 'scDeliveryReturns' },
     ] },
     { key: 'scConsignment', label: 'Consignment', icon: 'handshake', area: 'scConsignment', children: [
       { key: 'consignmentOrder', label: 'Consignment order', path: '/consignment/order' },
@@ -291,13 +291,14 @@ export const NAV: NavGroup[] = [
       { key: 'purchaseConsignmentReturn', label: 'Purchase consignment return', path: '/consignment/purchase-return' },
     ] },
     { key: 'scProcurement', label: 'Procurement', icon: 'package', area: 'scProcurement', children: [
-      { key: 'procurement', label: 'Products', icon: 'package', path: '/procurement/products' },
-      { key: 'suppliers', label: 'Suppliers', icon: 'factory', path: '/procurement/suppliers' },
+      { key: 'procurement', label: 'Products', icon: 'package', path: '/procurement/products', area: 'scProducts' },
+      { key: 'suppliers', label: 'Suppliers', icon: 'factory', path: '/procurement/suppliers', area: 'scSuppliers' },
       { key: 'mrp', label: 'MRP · stock status', icon: 'chart-column', path: '/procurement/mrp' },
+      { key: 'hinlimStock', label: 'Hinlim stock status', icon: 'boxes', path: '/procurement/hinlim-stock', area: 'scHinlimStock' },
       { key: 'purchaseOrders', label: 'Purchase orders', icon: 'clipboard-list', path: '/procurement/purchase-orders' },
       { key: 'poAmendments', label: 'PO amendments', icon: 'file-diff', path: '/procurement/po-amendments' },
       { key: 'cancellationRequests', label: 'Cancellation requests', icon: 'ban', path: '/procurement/cancellations' },
-      { key: 'goodsReceived', label: 'Goods receipt', icon: 'package-check', path: '/procurement/goods-received' },
+      { key: 'goodsReceived', label: 'Goods receipt', icon: 'package-check', path: '/procurement/goods-received', area: 'scGoodsReceipt' },
       { key: 'purchaseInvoices', label: 'Purchase invoices', icon: 'receipt-text', path: '/procurement/purchase-invoices', area: 'scInvoices' },
       { key: 'purchaseReturns', label: 'Purchase returns', icon: 'package-x', path: '/procurement/purchase-returns' },
     ] },
@@ -318,9 +319,9 @@ export const NAV: NavGroup[] = [
       { key: 'warehouses', label: 'Warehouses', icon: 'warehouse', path: '/procurement/warehouses' },
       { key: 'racksBins', label: 'Racks & bins', icon: 'archive', path: '/procurement/racks' },
       { key: 'stock', label: 'Stock', icon: 'boxes', path: '/procurement/stock' },
-      { key: 'adjustments', label: 'Stock adjustments', icon: 'sliders-horizontal', path: '/procurement/adjustments' },
-      { key: 'stockTransfers', label: 'Transfers', icon: 'arrow-left-right', path: '/procurement/stock-transfers' },
-      { key: 'stockTakes', label: 'Stock take', icon: 'clipboard-check', path: '/procurement/stock-takes' },
+      { key: 'adjustments', label: 'Stock adjustments', icon: 'sliders-horizontal', path: '/procurement/adjustments', area: 'scStockAdjustments' },
+      { key: 'stockTransfers', label: 'Transfers', icon: 'arrow-left-right', path: '/procurement/stock-transfers', area: 'scStockTransfers' },
+      { key: 'stockTakes', label: 'Stock take', icon: 'clipboard-check', path: '/procurement/stock-takes', area: 'scStockTakes' },
     ] },
     // Houzs keeps credit / debit notes under Finance > Money in; finance roles only.
   ] },

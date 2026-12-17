@@ -14,8 +14,9 @@ const A = await import('../../functions/_lib/mcpActions.ts');
 const { grantActionPermit, takeActionPermit } = await import('../../functions/_lib/mcpInner.ts');
 
 const NOW = Date.parse('2026-11-26T02:00:00Z'); // 10:00 Malaysia time
-const okPermit = { userId: 'u1', method: 'POST', path: '/api/meetings/meetings', exp: NOW + 60_000 };
-const base = { method: 'POST', path: '/api/meetings/meetings', innerOk: true, actionId: 'mcpx_aaaaaaaaaaaaaaaaaaaa', permit: okPermit, userId: 'u1', now: NOW };
+// The engine session entry (its named action), not Meetings: every Meetings write is never offered (review of #1765).
+const okPermit = { userId: 'u1', entryId: 'supply_chain_engine_session', method: 'POST', path: '/api/supply-chain/engine-session', exp: NOW + 60_000 };
+const base = { method: 'POST', path: '/api/supply-chain/engine-session', innerOk: true, actionId: 'mcpx_aaaaaaaaaaaaaaaaaaaa', permit: okPermit, userId: 'u1', now: NOW };
 
 test('write fence: a plain connector token POST (no inner secret) is refused', () => {
   assert.equal(A.connectorDecision({ ...base, innerOk: false }), 'refuse');
@@ -23,33 +24,36 @@ test('write fence: a plain connector token POST (no inner secret) is refused', (
   for (const m of ['PUT', 'PATCH', 'DELETE']) assert.equal(A.connectorDecision({ ...base, method: m, innerOk: false }), 'refuse');
 });
 
-test('write fence: reads from the tool runner pass; a write needs the action id, a permit and an allow-listed path', () => {
+test('write fence: reads from the tool runner pass; a write needs the action id, a permit and its catalog entry', () => {
   assert.equal(A.connectorDecision({ ...base, method: 'GET', actionId: '', permit: null }), 'read');
   assert.equal(A.connectorDecision({ ...base, method: 'GET', innerOk: false }), 'refuse');
   assert.equal(A.connectorDecision(base), 'write');
-  assert.equal(A.connectorDecision({ ...base, path: '/api/meetings/meetings/' }), 'write');
+  assert.equal(A.connectorDecision({ ...base, path: '/api/supply-chain/engine-session/' }), 'write');
+  // A Meetings booking, even with its permit: refused (passed on to the hub, never offered).
+  const meet = { ...okPermit, entryId: 'meeting_book', path: '/api/meetings/meetings' };
+  assert.equal(A.connectorDecision({ ...base, path: meet.path, permit: meet }), 'refuse');
   assert.equal(A.connectorDecision({ ...base, actionId: '' }), 'refuse');
   assert.equal(A.connectorDecision({ ...base, permit: null }), 'refuse');
   assert.equal(A.connectorDecision({ ...base, permit: { ...okPermit, userId: 'u2' } }), 'refuse', 'another person');
   assert.equal(A.connectorDecision({ ...base, permit: { ...okPermit, exp: NOW } }), 'refuse', 'expired');
   assert.equal(A.connectorDecision({ ...base, method: 'PATCH' }), 'refuse', 'other method');
-  // A permit for the meeting route does not open the email route, and nothing opens a route off the list.
-  assert.equal(A.connectorDecision({ ...base, path: '/api/supply-chain/engine-session' }), 'refuse');
+  // A permit for the engine session entry opens no other route, even with a matching address in the permit.
+  assert.equal(A.connectorDecision({ ...base, path: '/api/meetings/meetings' }), 'refuse');
   for (const p of ['/api/reservations', '/api/statements/finalise', '/api/payouts', '/api/meetings/meetings/1/cancel', '/api/users']) {
     assert.equal(A.connectorDecision({ ...base, path: p, permit: { ...okPermit, path: p } }), 'refuse', p);
   }
 });
 
-test('the allow-list is exactly booking a meeting, the Mail Center sign-on and the two round 4b note saves', () => {
-  assert.deepEqual(A.ACTION_ALLOWLIST.map(([m, p]) => `${m} ${p}`), [
-    'POST /api/meetings/meetings', 'POST /api/supply-chain/engine-session', 'PATCH /api/reservations/:ref/details', 'PATCH /api/housekeeping/tasks/:ref',
-  ]);
-  assert.equal(A.isAllowlisted('post', '/api/meetings/meetings?x=1'), true);
-  assert.equal(A.isAllowlisted('GET', '/api/meetings/meetings'), false);
+test('the named actions write through their catalog entries', () => {
+  assert.deepEqual(A.NAMED_ENTRY, { meeting: 'meeting_book', engine_session: 'supply_chain_engine_session', reservation_note: 'reservation_details', cleaning_note: 'cleaning_job_update' });
+  // The Mail Center sign-on is excluded from propose_change, but its named actions may still use it.
+  const eng = { userId: 'u1', entryId: 'supply_chain_engine_session', method: 'POST', path: '/api/supply-chain/engine-session', exp: NOW + 60_000 };
+  assert.equal(A.connectorDecision({ ...base, path: '/api/supply-chain/engine-session', permit: eng }), 'write');
+  assert.equal(A.connectorDecision({ ...base, path: '/api/supply-chain/engine-session', permit: { ...eng, entryId: 'nope' } }), 'refuse', 'unknown entry');
 });
 
 test('permits are single use', () => {
-  grantActionPermit('mcpx_permit_test_123456', { userId: 'u1', method: 'post', path: '/api/meetings/meetings' });
+  grantActionPermit('mcpx_permit_test_123456', { userId: 'u1', entryId: 'meeting_book', method: 'post', path: '/api/meetings/meetings' });
   const p = takeActionPermit('mcpx_permit_test_123456');
   assert.equal(p?.method, 'POST');
   assert.equal(p?.userId, 'u1');
@@ -164,18 +168,11 @@ test('reservation flow without finance access: money parts absent and the refusa
   assert.deepEqual(f.notes, ['Payments, invoices and receipts are not available to your role.']);
 });
 
-test('signed export links: valid, tampered, foreign key and expired', async () => {
-  const key = 'mcp-exports/2026-11-26/abc/Owner statement.pdf';
-  const qs = await A.signExport('secret-1', key, NOW + 1000);
-  const q = new URLSearchParams(qs);
-  assert.equal(q.get('k'), key);
-  assert.equal(await A.verifyExport('secret-1', q.get('k'), q.get('e'), q.get('s'), NOW), 'ok');
-  assert.equal(await A.verifyExport('secret-1', q.get('k'), q.get('e'), q.get('s'), NOW + 2000), 'expired');
-  assert.equal(await A.verifyExport('secret-2', q.get('k'), q.get('e'), q.get('s'), NOW), 'bad');
-  assert.equal(await A.verifyExport('secret-1', key, String(NOW + 99_000), q.get('s'), NOW), 'bad', 'expiry changed');
-  assert.equal(await A.verifyExport('secret-1', 'receipts/x.pdf', q.get('e'), q.get('s'), NOW), 'bad', 'outside mcp-exports');
-  assert.equal(await A.verifyExport('', key, q.get('e'), q.get('s'), NOW), 'bad');
-  assert.equal(A.safeFileName('Owner statement Tan/Ah "Kow" 2026-11'), 'Owner statement Tan Ah Kow 2026-11');
+test('no download links: the signed-export helpers and the GET /api/mcp/export route are gone', () => {
+  assert.equal(A.signExport, undefined);
+  assert.equal(A.verifyExport, undefined);
+  assert.equal(A.EXPORT_PREFIX, undefined);
+  assert.equal(fs.existsSync(new URL('../../functions/api/mcp/export.ts', import.meta.url)), false);
 });
 
 test('pending-action lifecycle on real SQL: single use, lapse, wrong owner, cancel, daily count', async () => {
@@ -210,4 +207,16 @@ test('pending-action lifecycle on real SQL: single use, lapse, wrong owner, canc
   assert.equal(n, 1, 'only the confirmed one counts toward the daily limit');
   await assert.rejects(() => q("INSERT INTO mcp_pending_actions (id, token_id, user_id, kind, payload_json, summary, created_at, expires_at) VALUES ('z', 't', 'u1', 'order', '{}', 's', 'x', 'y')"), /check/i);
   await db.close();
+});
+
+test('propose_email marks every recipient outside the company and counts them (security review)', () => {
+  const p = A.proposeEmail({ to: ['ops@theconts.com', 'zztest@gmail.com'], cc: ['buyer@erp.dreamcrafter.my', 'zztest@example.test'], subject: 's', body: 'b' }, 'me@theconts.com');
+  assert.match(p.summary, /To: ops@theconts.com, OUTSIDE: zztest@gmail.com/);
+  assert.match(p.summary, /Cc: buyer@erp.dreamcrafter.my, OUTSIDE: zztest@example.test/);
+  assert.match(p.summary, /2 of 4 recipients are OUTSIDE the company/);
+  const inside = A.proposeEmail({ to: ['ops@theconts.com'], subject: 's', body: 'b' }, 'me@theconts.com');
+  assert.match(inside.summary, /All 1 recipient is inside the company/);
+  assert.doesNotMatch(inside.summary, /OUTSIDE/);
+  assert.equal(A.isOutside('a@notheconts.com'), true, 'a look-alike domain is outside');
+  assert.equal(A.isOutside('a@sub.theconts.com'), false);
 });

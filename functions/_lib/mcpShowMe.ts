@@ -2,12 +2,12 @@
  * mcpShowMe.ts: show_me (owner, 27 Nov 2026): a picture of the real ERP screen with a RED BOX on the button to press,
  * next to the ?highlight= link that outlines it on the live page. Mirrors Houzs PR 6132, including its lesson: the AI
  * app gets the screenshot itself as a plain WebP image (Claude rejects SVG images) plus the box coordinates; the
- * annotated picture (red box, arrow, caption drawn over the screenshot) is an HTML page behind a 15-minute link.
+ * annotated picture (red box, arrow, caption drawn over the screenshot) is an SVG file in the same reply (no links).
  *
  * Screenshots: public/help-shots/*.webp + boxes in ./howto/helpShots.ts, captured by scripts/capture-help-shots.mjs
  * from the local dev server with demo data only (no production data, no sign-in). Supply chain engine screens are not
  * captured (a separate site inside the ERP); show_me says so and gives the link. Pure: the tool
- * layer (mcpHowtoTools.ts) loads the file and stores the annotated page.
+ * layer (mcpHowtoTools.ts) loads the screenshot and attaches both files.
  */
 import { HELP_SHOTS, type HelpShot } from './howto/helpShots';
 import { GUIDES, isEngineScreen, normaliseLabelText, pageLink } from './mcpHowto';
@@ -98,18 +98,14 @@ export function annotatedSvg(hit: ShotHit, webpBase64: string, caption: string):
 </svg>`;
 }
 
-/** A small HTML page holding the annotated picture, for the 15-minute link. */
-export const annotatedHtml = (svg: string, title: string): string =>
-  `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>body{margin:0;background:black;display:flex;justify-content:center}svg{max-width:100%;height:auto}</style></head><body>${svg}</body></html>`;
-
 /** What show_me hands back besides the picture itself. */
-export function showMeText(hit: ShotHit, origin: string, caption: string, annotatedLink: string | null, capturedAt: string) {
+export function showMeText(hit: ShotHit, origin: string, caption: string, annotatedFile: string | null, capturedAt: string) {
   return {
     caption,
     press: hit.label,
     page: hit.page,
     box: { x: hit.box[0], y: hit.box[1], width: hit.box[2], height: hit.box[3], imageWidth: hit.shot.w, imageHeight: hit.shot.h },
-    ...(annotatedLink ? { annotatedImage: annotatedLink, annotatedImageExpires: '15 minutes' } : {}),
+    ...(annotatedFile ? { annotatedImage: `${annotatedFile} (attached: the screenshot with a red box and an arrow on the button)` } : {}),
     openThePage: pageLink(origin, hit.page, hit.label) ?? hit.page,
     note: SHOT_NOTE,
     capturedAt,
@@ -120,7 +116,7 @@ export function showMeText(hit: ShotHit, origin: string, caption: string, annota
 export const SHOW_ME_TOOL = {
   name: 'show_me',
   title: 'Show me where to click (annotated screenshot)',
-  description: "A screenshot of the real ERP screen (WebP) with the box of the button to press (x, y, width, height), a 15-minute link to the same picture with a red box and an arrow drawn on it, and the live-page link that outlines the button. Pass guide_id (+ step) from how_to, or path (+ label) from where_is / explain_screen, or just label. The screenshot uses test data: names and numbers differ, the layout is the same. The Conts' own screens only; supply chain screens answer with their link.",
+  description: "A screenshot of the real ERP screen (WebP) with the box of the button to press (x, y, width, height), the same picture with a red box and an arrow drawn on it as an SVG file (both IN the reply, no download links), and the live-page link that outlines the button. Pass guide_id (+ step) from how_to, or path (+ label) from where_is / explain_screen, or just label. The screenshot uses test data: names and numbers differ, the layout is the same. The Conts' own screens only; supply chain screens answer with their link.",
   inputSchema: {
     type: 'object',
     properties: {

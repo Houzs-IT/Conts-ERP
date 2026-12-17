@@ -179,4 +179,9 @@ describe('the SKU decides the SO line variant fields', () => {
     expect(variantCategoryOf('SOFT', 'BED_LINEN')).toBe('SOFT');
     expect(variantCategoryOf(null, null)).toBeNull();
   });
+  it('a Soft curtain or blinds SKU gets the curtain fields, other Soft SKUs stay Soft', () => {
+    expect(variantCategoryOf('SOFT', 'CURTAIN_BLINDS')).toBe('CURTAIN');
+    expect(variantCategoryOf('soft', 'curtain_blinds')).toBe('CURTAIN');
+    expect(variantCategoryOf('SOFT', 'BED_LINEN')).toBe('SOFT');
+  });
 });

@@ -6,6 +6,7 @@ import { poListParams, type PoListFilterParams } from './po-list-export';
 import { writeFailed, writeFailedAs } from './mutation-error';
 import { idempotentInit } from '../../../lib/idempotency';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
+import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
 import type { Currency, MaterialKind, PoHeaderRow, PoItemRow, PoStatus } from './suppliers-queries';
 export type { PoHeaderRow, PoItemRow } from './suppliers-queries';
 
@@ -104,16 +105,16 @@ export function useEnrichedPoListRows<T>(rows: T[], _enabled: boolean): T[] {
   return rows;
 }
 
-export function useProductionOrderDetail(id: string | null) {
-  return useQuery({
-    queryKey: ['production-order-detail', id],
-    queryFn: () => authedFetch<{ purchaseOrder: PoHeaderRow; items: PoItemRow[] }>(`/production-orders/${id}`),
-    enabled: Boolean(id),
-    staleTime: 30_000,
-    retry: retryUnlessClientError,
-    retryDelay: 800,
-  });
-}
+type ProductionOrderDetail = { purchaseOrder: PoHeaderRow; items: PoItemRow[] };
+export const PRODUCTION_ORDER_REF: DocRefSpec<ProductionOrderDetail> = {
+  detailKey: (recordId) => ['production-order-detail', recordId],
+  refKey: (docNumber) => ['production-order-ref', docNumber],
+  fetchDetail: (ref) => authedFetch<ProductionOrderDetail>(`/production-orders/${encodeURIComponent(ref)}`),
+  recordIdOf: (detail) => String(detail.purchaseOrder.id),
+  docNumberOf: (detail) => detail.purchaseOrder.po_number,
+  pagePath: (ref) => `/scm/production-orders/${encodeURIComponent(ref)}`,
+};
+export const useProductionOrderDetail = (ref: string | null) => useDocByRef(PRODUCTION_ORDER_REF, ref);
 
 /* Plain (non-hook) fetch of a Production Order's full detail, for loops like batch print —
    same shape + cache key as useProductionOrderDetail. */

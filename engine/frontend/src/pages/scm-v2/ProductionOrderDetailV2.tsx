@@ -61,6 +61,7 @@ import {
 } from "../../vendor/scm/lib/production-order-queries";
 import {
   useProductionOrderDetail,
+  PRODUCTION_ORDER_REF,
   useReopenProductionOrder,
   useConfirmProductionOrder,
   type ProductionDetail,
@@ -68,6 +69,7 @@ import {
 import {
   useSupplierDetail,
 } from "../../vendor/scm/lib/suppliers-queries";
+import { useDocNumberInAddress } from "../../lib/docRef";
 import {
   deleteProductionItemPhoto,
   isProductionOwnedPhotoKey,
@@ -372,13 +374,15 @@ export function ProductionOrderDetailV2() {
 }
 
 function ProductionOrderDetailV2ReadOnly() {
-  const { id } = useParams<{ id: string }>();
-  /* Renovation mode (mig 0116): the project and each line's room / category copied from the SO. */
-  const reno = useRenoDocInfo("pro", id);
+  const { id: docRef } = useParams<{ id: string }>();
   const [params] = useSearchParams();
   const navigate = useNavigate();
 
-  const detail = useProductionOrderDetail(id ?? null);
+  const detail = useProductionOrderDetail(docRef ?? null);
+  const id: string | undefined = detail.data?.purchaseOrder.id;
+  useDocNumberInAddress(PRODUCTION_ORDER_REF, docRef, detail.data);
+  /* Renovation mode (mig 0116): the project and each line's room / category copied from the SO. */
+  const reno = useRenoDocInfo("pro", id);
   const confirmPo = useConfirmProductionOrder();
   const { cancelPo, isPending: cancelling } = usePoCancelAction();
   const reopenPo = useReopenProductionOrder();
@@ -477,7 +481,7 @@ function ProductionOrderDetailV2ReadOnly() {
 
   useSetBreadcrumbs([
     { label: "Production Orders", to: "/scm/production-orders" },
-    { label: purchaseOrder?.po_number ?? id ?? "Production Order" },
+    { label: purchaseOrder?.po_number ?? docRef ?? "Production Order" },
   ]);
 
   /* Supplier SKU — the code the SUPPLIER acts on, and the one the purchaser
@@ -513,11 +517,11 @@ function ProductionOrderDetailV2ReadOnly() {
   // browser history happens to point). The list restores its own sticky
   // filters, so the prior filtered view comes back — no context lost.
   const goBack = () => navigate(takeBack(`${window.location.pathname}${window.location.search}`) ?? scmListReturnTo("/scm/production-orders"));
-  const goEdit = () => id && navigate(`/scm/production-orders/${id}?edit=1`);
+  const goEdit = () => docRef && navigate(`${PRODUCTION_ORDER_REF.pagePath(docRef)}?edit=1`);
   /* "Add line" from the page you START on — the affordance lived only
      inside the editor, under a different name per document, so it read as
      missing (docs/bugs/0853). */
-  const goAddLine = () => id && navigate(addLineHref(`/scm/production-orders/${id}`));
+  const goAddLine = () => docRef && navigate(addLineHref(PRODUCTION_ORDER_REF.pagePath(docRef)));
   // Render + download the Production Order PDF via the shared jspdf generator (client-side),
   // mirroring the V1 ProductionOrderDetail handler. The old `?print=1` navigation
   // was dead — nothing consumed that param — so the button did nothing.
@@ -782,7 +786,7 @@ function ProductionOrderDetailV2ReadOnly() {
   const workColumns = ["reno_room", "item", "reno_category", "qty"].flatMap((key) => [...renoLineColumns<PoItemRow>(reno, true), ...lineColumns].filter((col) => col.key === key));
 
   // ── Loading / error states ───────────────────────────────────────────
-  if (!id) {
+  if (!docRef) {
     return <div className="p-8 text-center text-ink-muted">No production order specified.</div>;
   }
   if (detail.isPending) {

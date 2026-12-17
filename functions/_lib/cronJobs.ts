@@ -1,4 +1,4 @@
-import { type Env, all, one, run, audit, nowIso } from './db';
+import { type Env, all, one, run, audit, nowIso, runAsImport } from './db';
 import { numericDate } from './format';
 import { ensureTurnovers, replanTurnover, CLEAN_KINDS_SQL } from './cleaning';
 import { overdueCleans } from './cleanOverdue';
@@ -273,7 +273,8 @@ async function hostplatformWrite(env: Env, job: string, startedAt: Date, w: { up
   const items = malformed ? [`${malformed} reservation(s) were missing their code, dates or unit and were left out.`] : [];
   if (o.dryRun) return { dryRun: true as const, pulled: pulled.length, created: 0, updated: 0, items };
 
-  const db: Db = { all: (sql, ...args) => all(env, sql, ...args) as never, run: (sql, ...args) => run(env, sql, ...args) };
+  // Recorded in the history as an import by System (runAsImport, db.ts).
+  const db: Db = { all: (sql, ...args) => runAsImport(() => all(env, sql, ...args)) as never, run: (sql, ...args) => runAsImport(() => run(env, sql, ...args)) };
   const result = pulled.length ? await importReservations(db, mapApiReservations(pulled, mytParts(startedAt).day), nowIso(), { source: 'api' }) : null;
   const { effects } = result ?? {};
   if (effects) {

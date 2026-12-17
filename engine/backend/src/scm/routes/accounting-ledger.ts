@@ -163,7 +163,11 @@ async function tagLabels(sb: Parameters<typeof resolveJournalRefs>[0], companyId
 const byDateThenEntry = (a: GlLine, b: GlLine): number =>
   a.entry_date.localeCompare(b.entry_date) || a.je_no.localeCompare(b.je_no) || Number(a.line_no) - Number(b.line_no);
 
-/* ── GET /accounting/gl/ledger?from&to&accounts=a,b&fromAccount&toAccount&showReversed=1 ── */
+/** Conts (finance, 16 Dec 2026: "add a filter for project / unit"): one unit's or one project's lines, the way the
+    department narrows the ledger, so the balance brought forward is that unit's or project's too. */
+const UNIT_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/* ── GET /accounting/gl/ledger?from&to&accounts=a,b&fromAccount&toAccount&showReversed=1&department&unit&project ── */
 export const ledgerReport = async (c: any): Promise<Response> => {
   if (!requirePerm(c)) return c.json(NO_PERM, 403);
   const co = requireActiveCompanyId(c);
@@ -179,6 +183,13 @@ export const ledgerReport = async (c: any): Promise<Response> => {
   const showReversed = ['1', 'true'].includes(String(c.req.query('showReversed') ?? ''));
   const department = departmentQuery(c.req.query('department'));
   if (department === false) return c.json(BAD_DEPARTMENT, 400);
+  const unitId = String(c.req.query('unit') ?? '').trim() || null;
+  const projectRaw = String(c.req.query('project') ?? '').trim();
+  const projectId = projectRaw ? Number(projectRaw) : null;
+  if ((unitId && !UNIT_ID.test(unitId)) || (projectId != null && (!Number.isInteger(projectId) || projectId <= 0))) {
+    return c.json({ error: 'bad_tag', message: 'unit is a unit id and project a project number.' }, 400);
+  }
+  const tagged = unitId != null || projectId != null;
   const sb = c.get('supabase');
 
   /* The chart: which accounts the ledger prints, in code order. */
@@ -209,11 +220,14 @@ export const ledgerReport = async (c: any): Promise<Response> => {
     if (!readAll) q = q.in('account_code', codes.length > 0 ? codes : ['—none—']);
     // Conts (spec 3.5): only the chosen department's lines; the other side of each entry is read in full below.
     if (department) q = q.eq('department', department);
+    if (unitId) q = q.eq('unit_id', unitId);
+    if (projectId != null) q = q.eq('project_id', projectId);
     return q.order('line_id').range(f, t);
   });
   let select = SELECT_TAGGED;
   let ledger = await readLedger(select);
-  if (ledger.error && missingColumn(ledger.error)) {
+  /* A unit or project asked of a view without those columns cannot be answered by reading every line. */
+  if (ledger.error && missingColumn(ledger.error) && !tagged) {
     select = SELECT;
     ledger = await readLedger(select);
   }
@@ -228,7 +242,7 @@ export const ledgerReport = async (c: any): Promise<Response> => {
   const jeNos = [...jeNoSet];
   const entryLines = new Map<string, GlLine[]>();
   const remember = (l: GlLine) => { const at = entryLines.get(l.je_no) ?? []; at.push(l); entryLines.set(l.je_no, at); };
-  if (readAll && !department) {
+  if (readAll && !department && !tagged) {
     for (const l of ledger.data ?? []) if (jeNoSet.has(l.je_no)) remember(l);
   } else {
     for (const ns of chunks(jeNos)) {

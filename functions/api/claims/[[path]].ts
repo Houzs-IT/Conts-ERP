@@ -8,12 +8,13 @@ import { fileToUpload, forwardClaims } from '../../_lib/claimsForward';
  *    GET  me, my-bank, receipts, receipts/:id/files/:fileId, requests, requests/:id/files/:fileId, float, jobs, units,
  *         accounts, projects                                                                  (everyone;
  *         requests are the person's own: a field worker sees what became of a Direct Pay to Supplier)
- *    GET  suppliers, purchase-orders                                                          (office staff)
+ *    GET  suppliers, purchase-orders, payees (who else a claim can be paid to by name)         (office staff)
  *    POST extract, receipts            multipart: `data` (JSON) and `file` (one or more)       (everyone)
  *    POST requests (multipart)                                                                (everyone; a field worker
  *         asks finance to pay a supplier by the name on the bill only: Direct Pay to Supplier, chew 12 Nov 2026)
  *    POST float/top-up-request                                                                (a float's keeper)
  *    POST requests/:id/withdraw                                                               (office staff)
+ *    POST receipts/:id/withdraw: deletes the person's own receipt while finance has not checked it   (everyone)
  *    POST requests/:id/resubmit (multipart): a withdrawn or rejected request changed and sent again, the same number
  *         (chew, 13 Nov 2026)                                                                 (office staff)
  *    POST requests/:id/balance (multipart): the rest of a paid deposit's AP invoice, nothing filled in again; the formal
@@ -24,8 +25,10 @@ import { fileToUpload, forwardClaims } from '../../_lib/claimsForward';
 const GET_ANYONE = /^(me|my-bank|receipts|receipts\/[^/]+\/files\/[^/]+|requests|requests\/[^/]+\/files\/[^/]+|float|jobs|units|accounts|projects|sub-departments)$/;
 const GET_RENO_REVIEW = /^reno-review(\/[^/]+\/files\/[^/]+)?$/;
 const POST_RENO_REVIEW = /^reno-review\/[^/]+\/(send|reject)$/;
-const GET_OFFICE = /^(suppliers|purchase-orders)$/;
+const GET_OFFICE = /^(suppliers|purchase-orders|payees)$/;
 const MAX_FILES = 8;
+/** A claim for several POs brings a receipt for each (chew, 16 Dec 2026; engine conts/claims-files.ts MAX_CLAIM_FILES). */
+const MAX_CLAIM_FILES = 20;
 const MAX_BYTES = 25 * 1024 * 1024;
 
 const pathOf = (params: Record<string, string | string[]>) => (Array.isArray(params.path) ? params.path.join('/') : String(params.path ?? ''));
@@ -42,13 +45,13 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
 };
 
 /** The files and the JSON `data` field of a multipart post. */
-async function readForm(request: Request): Promise<{ data: Record<string, unknown>; files: File[] } | Response> {
+async function readForm(request: Request, most = MAX_FILES): Promise<{ data: Record<string, unknown>; files: File[] } | Response> {
   const form = await request.formData().catch(() => null);
   if (!form) return fail('VALIDATION', 'Send the form with its files.', 422);
   let data: Record<string, unknown> = {};
   try { data = JSON.parse(String(form.get('data') ?? '{}')) as Record<string, unknown>; } catch { return fail('VALIDATION', 'The form could not be read.', 422); }
   const files = form.getAll('file').filter((f): f is File => f instanceof File);
-  if (files.length > MAX_FILES) return fail('VALIDATION', `Up to ${MAX_FILES} files.`, 422);
+  if (files.length > most) return fail('VALIDATION', `Up to ${most} files.`, 422);
   if (files.reduce((n, f) => n + f.size, 0) > MAX_BYTES) return fail('VALIDATION', 'The files together must be under 25 MB.', 422);
   return { data, files };
 }
@@ -87,7 +90,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   const resubmit = !field && /^requests\/[^/]+\/resubmit$/.test(path);
   const balance = !field && /^requests\/[^/]+\/balance$/.test(path);
   if (path === 'extract' || path === 'receipts' || path === 'requests' || resubmit || balance) {
-    const form = await readForm(request);
+    const form = await readForm(request, path === 'receipts' ? MAX_CLAIM_FILES : MAX_FILES);
     if (form instanceof Response) return form;
     const files = await Promise.all(form.files.map(fileToUpload));
     const res = await forwardClaims(env, session, 'POST', `/${path}`, { ...form.data, files });
@@ -100,11 +103,12 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     }
     return res;
   }
-  if (path === 'float/top-up-request' || (!field && /^requests\/[^/]+\/withdraw$/.test(path))) {
+  const isReceiptWithdraw = /^receipts\/[^/]+\/withdraw$/.test(path);
+  if (path === 'float/top-up-request' || isReceiptWithdraw || (!field && /^requests\/[^/]+\/withdraw$/.test(path))) {
     const res = await forwardClaims(env, session, 'POST', `/${path}`, {});
     if (res.ok) {
-      await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: path === 'float/top-up-request' ? 'claims.top_up_asked' : 'claims.request_withdrawn',
-        entityTable: path === 'float/top-up-request' ? 'petty_cash_floats' : 'payment_requests', entityId: path.split('/')[1] ?? '', source });
+      await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: path === 'float/top-up-request' ? 'claims.top_up_asked' : isReceiptWithdraw ? 'claims.receipt_deleted' : 'claims.request_withdrawn',
+        entityTable: path === 'float/top-up-request' ? 'petty_cash_floats' : isReceiptWithdraw ? 'staff_receipts' : 'payment_requests', entityId: path.split('/')[1] ?? '', source });
     }
     return res;
   }

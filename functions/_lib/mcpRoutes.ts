@@ -11,7 +11,7 @@
 
 /** A handler as the generated table holds it; dispatch passes it a full Pages context. */
 export type RouteHandler = (ctx: never) => Response | Promise<Response>;
-export interface ApiRoute { path: string; method: '' | 'GET'; handler: RouteHandler }
+export interface ApiRoute { path: string; method: '' | 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; handler: RouteHandler }
 
 const compiled = new WeakMap<ApiRoute, { re: RegExp; keys: { name: string; many: boolean }[] }>();
 
@@ -31,9 +31,11 @@ export function compileRoute(path: string): { re: RegExp; keys: { name: string; 
   return { re: new RegExp(`^${src || ''}/?$`, 'i'), keys };
 }
 
-/** The first route that answers a GET of `path`, with its params, or null. `routes` is in Pages' order. */
-export function matchRoute(routes: ApiRoute[], path: string): { route: ApiRoute; params: Record<string, string | string[]> } | null {
+/** The first route that answers `path`, with its params, or null. `routes` is in Pages' order; with `method`, a route
+ *  that names another method is passed over (a write table holds onRequestPost, onRequestPatch... of one path). */
+export function matchRoute(routes: ApiRoute[], path: string, method?: string): { route: ApiRoute; params: Record<string, string | string[]> } | null {
   for (const route of routes) {
+    if (method && route.method && route.method !== method) continue;
     let c = compiled.get(route);
     if (!c) { c = compileRoute(route.path); compiled.set(route, c); }
     const m = c.re.exec(path);

@@ -61,6 +61,33 @@
   background: rgba(22, 105, 95, 0.18);
 }
 
+.useToggles {
+  display: flex;
+  gap: 4px;
+}
+
+.useToggle {
+  font-family: var(--font-button);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  background: transparent;
+  color: var(--fg-muted);
+  border: 1px dashed var(--border, rgba(0, 0, 0, 0.2));
+  border-radius: var(--radius-pill);
+  padding: 4px 8px;
+  cursor: pointer;
+}
+
+.useToggle[aria-pressed='true'] {
+  background: rgba(22, 105, 95, 0.10);
+  color: rgb(var(--eng-primary-ink));
+  border: 1px solid rgba(22, 105, 95, 0.30);
+}
+
+.useToggle:disabled {
+  cursor: progress;
+}
+
 /* ── Active toggle ──────────────────────────────────────────────────── */
 /* Plain green "Active" text matching the Maintenance pools' active style
    (owner 2026-06-22), not a pill. Colour is set inline by FabricsTable

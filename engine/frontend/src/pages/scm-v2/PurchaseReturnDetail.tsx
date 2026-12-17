@@ -168,8 +168,9 @@ const lineSnapshot = (it: PrItemRow): LineDraft => ({
 });
 
 export const PurchaseReturnDetail = () => {
-  const { id } = useParams<{ id: string }>();
-  const detail = usePurchaseReturnDetail(id ?? null);
+  const { id: docRef } = useParams<{ id: string }>();
+  const detail = usePurchaseReturnDetail(docRef ?? null);
+  const id: string | undefined = detail.data?.purchaseReturn?.id;
   const updateHeader = useUpdatePurchaseReturnHeader();
   const updateItem = useUpdatePurchaseReturnItem();
   const deleteItem = useDeletePurchaseReturnItem();

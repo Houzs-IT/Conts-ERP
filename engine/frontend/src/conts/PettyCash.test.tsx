@@ -21,6 +21,8 @@ const request: PaymentRequest = {
 };
 /* Staff claims paid back by finance, listed on Payment requests beside the requests (chew, 16 Nov 2026). */
 let claims: Receipt[] = [];
+/** What reading them again gives; null when that fails. */
+let claimsNow: Receipt[] | null = null;
 let requests: PaymentRequest[] | null = null;
 const claim = (status: Receipt["status"]): Receipt => ({
   id: "R1", receiptNo: "CLM-2611-001", submitterUserId: "u5", submitterName: "Jiaxin", floatId: null, spendDate: "2026-11-08", amountSen: 10090,
@@ -33,7 +35,7 @@ vi.mock("./subDepartmentQueries", () => ({ useSubDepartments: () => ({ data: { s
 vi.mock("./claimsQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./claimsQueries")>()),
   useFloats: () => ({ data: { floats, totals: { floatSen: 150000, balanceSen: 13000, waitingCheckSen: 4500 } }, isLoading: false, isError: false, refetch: vi.fn() }),
-  useFinanceReceipts: () => ({ data: { receipts: claims }, isLoading: false, isError: false }),
+  useFinanceReceipts: () => ({ data: { receipts: claims }, isLoading: false, isError: false, refetch: async () => ({ data: { receipts: claimsNow ?? claims }, isError: !claimsNow }) }),
   useOverrides: () => ({ data: { overrides: [] } }),
   usePaymentRequests: () => ({ data: { requests: requests ?? [request] }, isLoading: false, isError: false }),
   useFinanceAction: () => ({ mutateAsync: act, isPending: false }),
@@ -124,6 +126,18 @@ describe("Payment requests", () => {
     render(<MemoryRouter initialEntries={["/r?tab=claims"]}><Routes><Route path="/r" element={<PaymentRequests />} /><Route path="/scm/payment-vouchers/new" element={<Probe />} /></Routes></MemoryRouter>);
     fireEvent.click(screen.getByText("Make voucher"));
     expect(await screen.findByText("opened R1:906-0000")).toBeTruthy();
+    claims = [];
+  });
+  it("a claim on a PO is read again before its voucher, for the project the PO was given since (chew, 16 Dec 2026)", async () => {
+    const handedIn: Receipt = { ...claim("HANDED_IN"), poNumber: "TC-PO-2612-093" };
+    claims = [handedIn];
+    const Probe = () => { const st = useLocation().state as { claimsPrefill?: { lines: Array<{ projectId?: number | null }> } } | null; return <div>{`opened for ${st?.claimsPrefill?.lines.map((l) => l.projectId).join(",")}`}</div>; };
+    render(<MemoryRouter initialEntries={["/r?tab=claims"]}><Routes><Route path="/r" element={<PaymentRequests />} /><Route path="/scm/payment-vouchers/new" element={<Probe />} /></Routes></MemoryRouter>);
+    fireEvent.click(screen.getByText("Make voucher"));
+    expect((await screen.findByRole("alert")).textContent).toBe("The claims could not be read again. Please try again.");
+    claimsNow = [{ ...handedIn, lines: [{ ...handedIn.lines[0]!, projectId: 7 }] }];
+    fireEvent.click(screen.getByText("Make voucher"));
+    expect(await screen.findByText("opened for 7")).toBeTruthy();
     claims = [];
   });
   it("a utility request is paid by voucher against its accrual, never an AP invoice (chew, 16 Nov 2026)", async () => {

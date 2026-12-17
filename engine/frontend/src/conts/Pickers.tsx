@@ -8,7 +8,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import { createPortal } from "react-dom";
 import { Modal } from "../vendor/scm/components/Modal";
 import { placePanel, type Placement } from "./pickerPlace";
-import { useProjectOptions, useUnitOptions, type ProjectOption } from "./projectLimitQueries";
+import { useProjectOptions, useUnitOptions, type ProjectList, type ProjectOption } from "./projectLimitQueries";
 import { cleanProjectName, contractStatusLabel, projectRows, unitRows, type PickProject, type PickUnit } from "./pickerRows";
 
 const MUTED = "var(--fg-muted)";
@@ -180,12 +180,14 @@ export function ProjectName({ id }: { id: number | null | undefined }) {
   return <>{p ? projectLabel(p) : `Project ${id}`}</>;
 }
 
-export function ProjectPicker({ value, onChange, disabled, inputClass, placeholder = "Choose a project…", ariaLabel = "Project", filter }: {
+export function ProjectPicker({ value, onChange, disabled, inputClass, placeholder = "Choose a project…", ariaLabel = "Project", filter, list }: {
   value: number | null; onChange: (id: number | null) => void; disabled?: boolean; inputClass?: string; placeholder?: string; ariaLabel?: string;
+  /** Whose right reads the list: the Ledger's unless the page says otherwise. */
+  list?: ProjectList;
   /** Only the projects that fit (a renovation sub-department's own brand, SOP 1.1); the chosen one always shows. */
   filter?: (p: ProjectOption) => boolean;
 }) {
-  const q = useProjectOptions();
+  const q = useProjectOptions(list);
   const anchorRef = useRef<HTMLSpanElement>(null);
   const every = (q.data?.projects ?? []) as PickProject[] & ProjectOption[];
   const all = useMemo(() => (filter ? every.filter((p) => p.id === value || filter(p as ProjectOption)) : every) as PickProject[] & ProjectOption[], [every, filter, value]);
@@ -215,7 +217,7 @@ export function ProjectPicker({ value, onChange, disabled, inputClass, placehold
             <thead><tr><th style={head}>Project</th><th style={head}>Customer</th><th style={head}>Code</th><th style={head}>Status</th><th style={head}>Handover</th></tr></thead>
             <tbody role="listbox">
               {q.isLoading && <tr><td colSpan={5} style={{ ...cell, color: MUTED }}>Loading…</td></tr>}
-              {!q.isLoading && empty && <tr><td colSpan={5} style={{ ...cell, color: MUTED }}>No project matches.</td></tr>}
+              {!q.isLoading && empty && <tr><td colSpan={5} style={{ ...cell, color: MUTED }}>{q.isError ? "The projects could not be loaded. Refresh the page and try again." : "No project matches."}</td></tr>}
               {groups.open.map((p) => row(p))}
               {groups.completed.length > 0 && <tr><td colSpan={5} style={section}>Completed</td></tr>}
               {groups.completed.map((p) => row(p))}

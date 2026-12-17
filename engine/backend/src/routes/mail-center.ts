@@ -1883,6 +1883,10 @@ app.post("/threads/:id/reply", async (c) => {
     needsAck?: boolean;
     afterMessageId?: string | null; // newest message seen; `force` sends past a newer colleague reply
     force?: boolean;
+    /* Conts (AI connector, 14 Dec 2026): true = refuse (409) if ANY message on the thread is newer than
+       afterMessageId, or afterMessageId is missing / not on this thread. `force` does not override it. Default false:
+       the screen's behaviour is unchanged. */
+    strictAfter?: boolean;
   };
   const body: ReplyBody = await c.req
     .json<ReplyBody>()
@@ -1913,8 +1917,9 @@ app.post("/threads/:id/reply", async (c) => {
     return c.json({ error: "Thread not found" }, 404);
   }
 
-  const clash = body.force ? null : await replyConflict(c.env.DB, id, body.afterMessageId ?? null, scope.userId);
-  if (clash) return c.json({ code: "already_replied", ...clash, error: `${clash.by} already replied.` }, 409);
+  const strictAfter = body.strictAfter === true;
+  const clash = body.force && !strictAfter ? null : await replyConflict(c.env.DB, id, body.afterMessageId ?? null, scope.userId, strictAfter);
+  if (clash) return c.json({ code: clash.code ?? "already_replied", by: clash.by, at: clash.at, error: clash.error ?? `${clash.by} already replied.` }, 409);
   const mailbox = (thread.mailbox_address ?? "").trim();
 
   /* WHO THE REPLY GOES TO.
