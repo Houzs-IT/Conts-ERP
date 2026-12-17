@@ -4,7 +4,7 @@ import { blockFromQuote, discountLinesToHeader, grossSen, packageIntoForm, party
 
 const line = (p: Partial<DocLine> = {}): DocLine => ({
   kind: 'ITEM', room: '', itemCode: 'RN-DESIGN', description: 'Design fee', qty: 2, measure: null, measureUom: null, uom: 'UNIT', unitPriceSen: 10000, listPriceSen: 12000,
-  discountBp: 1000, amountOverrideSen: null, isFoc: false, supplyByOwner: false, highlight: 'PINK', supplierId: 'sup-1', unitCostSen: 500, stageCode: 'hardware', pageBreakBefore: true, ...p,
+  discountBp: 1000, amountOverrideSen: null, isFoc: false, supplyByOwner: false, highlight: 'PINK', supplierId: 'sup-1', unitCostSen: 500, stageCode: 'hardware', pageBreakBefore: true, remark: '', variants: {}, ...p,
 });
 const section = (heading: string, lines: DocLine[], p: Partial<DocSection> = {}): DocSection => ({ heading, bandColor: '#123', lumpSumSen: null, pageBreakBefore: false, lines, ...p });
 
@@ -56,7 +56,7 @@ describe('a saved quotation on the sales order form', () => {
 
   test('a row with no product and nothing saved behind it is left out', () => {
     const s = seedOf([section('A', [line()])]);
-    const blank = { rid: 'new', itemCode: '', description: '', uom: 'UNIT', qty: 1, unitPriceSen: 0, discountSen: 0, unitCostSen: 0, remark: '' };
+    const blank = { rid: 'new', itemCode: '', description: '', uom: 'UNIT', qty: 1, unitPriceSen: 0, discountSen: 0, unitCostSen: 0, remark: '', variants: {} };
     expect(sectionsFromForm(s.rooms, [...s.lines, blank], { ...s.lineRoom, new: 'A' }, s.sources)[0].lines).toHaveLength(1);
   });
 
@@ -102,6 +102,16 @@ describe('a package or kit added on the sales order form', () => {
     expect(out.sourceLines.p1).toMatchObject({ fromPackageId: 'pkg-1', processingAfterDays: 3, deliveryAfterDays: 7, supplierId: 'sup-1', voChange: null });
     const saved = sectionsFromForm(out.rooms, out.lines, out.lineRoom, { lines: out.sourceLines, openedDiscountSen: {}, rooms: {} });
     expect(saved[0].lines[0]).toMatchObject({ fromPackageId: 'pkg-1', processingAfterDays: 3, voChange: null, discountBp: 0 });
+  });
+
+  test('a package line remark and options show on the row, save from the row, and reach the detail page', () => {
+    const out = add([section('A', [line({ remark: 'Deliver after 6pm', variants: { gap: '4"' } })])], [], '');
+    expect(out.lines[0]).toMatchObject({ remark: 'Deliver after 6pm', variants: { gap: '4"' } });
+    const picked = { ...out.lines[0], remark: 'Call first', variants: { gap: '6"' } };
+    const saved = sectionsFromForm(out.rooms, [picked], out.lineRoom, { lines: out.sourceLines, openedDiscountSen: {}, rooms: {} });
+    expect(saved[0].lines[0]).toMatchObject({ description: 'Design fee', remark: 'Call first', variants: { gap: '6"' } });
+    expect(seedOf(saved).lines[0]).toMatchObject({ remark: 'Call first', variants: { gap: '6"' } });
+    expect(quotationLines(saved).rows[0]).toMatchObject({ remark: 'Call first', variants: { gap: '6"' } });
   });
 });
 
