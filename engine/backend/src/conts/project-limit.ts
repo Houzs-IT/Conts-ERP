@@ -31,12 +31,12 @@ export type ProjectLimit = {
   pctBp: number | null; receivedSen: number | null; limitSen: number; usedSen: number; reservedSen: number; leftSen: number;
 };
 
-type PvLine = { pv_id: string; project_id: number | null; amount_sen: number; debit_account_code: string };
+type PvLine = { pv_id: string; project_id: number | null; amount_sen: number; debit_account_code: string; staff_receipt_id?: string | null };
 type Pv = { id: string; status: string; submitted_at: string | null; staff_receipt_id?: string | null };
 
 /** The project's lines on every voucher, with each voucher's state; everyday-expense lines left out. */
 async function projectLines(sb: Db, companyId: number, projectIds: number[]): Promise<{ ok: true; lines: Array<PvLine & { pv: Pv }> } | Fail> {
-  const read = await paginateAll<PvLine>((f, t) => sb.from('payment_voucher_lines').select('pv_id, project_id, amount_sen, debit_account_code')
+  const read = await paginateAll<PvLine>((f, t) => sb.from('payment_voucher_lines').select('pv_id, project_id, amount_sen, debit_account_code, staff_receipt_id')
     .eq('company_id', companyId).in('project_id', projectIds).order('pv_id').range(f, t));
   if (read.error) return { ok: false, error: String((read.error as { message?: string }).message ?? read.error) };
   const lines = (read.data ?? []) as PvLine[];
@@ -49,10 +49,12 @@ async function projectLines(sb: Db, companyId: number, projectIds: number[]): Pr
   if (accts.error) return { ok: false, error: accts.error.message };
   const pvOf = new Map(((pvs.data ?? []) as Pv[]).map((p) => [p.id, p]));
   const everyday = new Set(((accts.data ?? []) as Array<{ account_code: string; everyday_expense: boolean | null }>).filter((a) => a.everyday_expense === true).map((a) => a.account_code));
+  /* A line paying a staff receipt back (its voucher names the receipt, or it does on a voucher for several) counts once
+     the voucher has posted; until then the receipt itself counts. */
+  const receiptCounts = (l: PvLine, pv: Pv) => !!(pv.staff_receipt_id || l.staff_receipt_id) && pv.status !== 'POSTED';
   return {
     ok: true,
-    /* A voucher paying a staff receipt back counts once it has posted; until then the receipt itself counts. */
-    lines: lines.filter((l) => !everyday.has(l.debit_account_code) && pvOf.has(l.pv_id) && !(pvOf.get(l.pv_id)!.staff_receipt_id && pvOf.get(l.pv_id)!.status !== 'POSTED')).map((l) => ({ ...l, pv: pvOf.get(l.pv_id)! })),
+    lines: lines.filter((l) => !everyday.has(l.debit_account_code) && pvOf.has(l.pv_id) && !receiptCounts(l, pvOf.get(l.pv_id)!)).map((l) => ({ ...l, pv: pvOf.get(l.pv_id)! })),
   };
 }
 
@@ -239,9 +241,9 @@ export async function checkVoucherLimit(sb: Db, companyId: number, pvId: string)
   const st = await limitSettings(sb, companyId);
   if (!st.ok) return st;
   if (!st.checked) return { ok: true };
-  const { data: lines, error } = await sb.from('payment_voucher_lines').select('pv_id, project_id, amount_sen, debit_account_code').eq('company_id', companyId).eq('pv_id', pvId);
+  const { data: lines, error } = await sb.from('payment_voucher_lines').select('pv_id, project_id, amount_sen, debit_account_code, staff_receipt_id').eq('company_id', companyId).eq('pv_id', pvId);
   if (error) return { ok: false, error: error.message };
-  const mine = ((lines ?? []) as PvLine[]).filter((l) => l.project_id != null);
+  const mine = ((lines ?? []) as PvLine[]).filter((l) => l.project_id != null && !l.staff_receipt_id);
   if (mine.length === 0) return { ok: true };
   const { data: accts, error: aErr } = await sb.from('accounts').select('account_code, everyday_expense').eq('company_id', companyId).in('account_code', [...new Set(mine.map((l) => l.debit_account_code))]);
   if (aErr) return { ok: false, error: aErr.message };
