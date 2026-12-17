@@ -519,6 +519,8 @@ const SoLineCardInner = ({
       priceAuthored:  false,
       variants:       seedVariants,
       overriddenKeys: [],
+      // The old item's remark leaves with it, as the save already drops it; a remark typed before the first pick stays.
+      ...(draft.itemCode && draft.itemCode !== p.code ? { remark: '' } : {}),
     });
     setSearch(p.name);
   };
