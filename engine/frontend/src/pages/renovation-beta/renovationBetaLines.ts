@@ -184,18 +184,14 @@ export function effectiveEdit(l: ManagedLine, e: LineEdit | undefined): LineEdit
   return Object.keys(out).length ? out : null;
 }
 
-/** The unit price after the edit, by the SO edit's own rule: a picked SKU starts at its catalog sell price
-    (SoLineCard pickProduct), a qty change keeps the line's price. The server re-derives it when the VO applies.
-    A picked SKU with no sell price (0) keeps the line's price: that 0 is "no price found", not a price anyone typed. */
-export function unitAfter(l: ManagedLine, e: LineEdit | null): number | null {
-  if (l.unitPriceSen === null) return null;
-  if (e?.itemCode && e.pickedPriceSen !== undefined && e.pickedPriceSen > 0) return e.pickedPriceSen;
+// Same rule as the SO line card: a SKU swap keeps the line's price, so the picked SKU's sell price is not used.
+export function unitAfter(l: ManagedLine): number | null {
   return l.unitPriceSen;
 }
 
 /** The line amount after the edit: qty x unit less the line's discount (never below zero). */
 export function amountAfter(l: ManagedLine, e: LineEdit | null): number | null {
-  const unit = unitAfter(l, e);
+  const unit = unitAfter(l);
   if (unit === null || l.amountSen === null) return null;
   if (!e || (e.qty === undefined && e.itemCode === undefined)) return l.amountSen;
   const qty = e.qty ?? l.qty;
@@ -231,7 +227,7 @@ export function amendmentLine(l: ManagedLine, e: LineEdit): CreateAmendmentLine 
     else delete variants.colorCode;
   }
   const qtyOnly = e.qty !== undefined && e.itemCode === undefined && e.colour === undefined && e.variants === undefined && e.remark === undefined;
-  const unit = unitAfter(l, e);
+  const unit = unitAfter(l);
   return {
     salesOrderItemId: l.id,
     changeType: qtyOnly ? "QTY" : "SPEC",
@@ -239,7 +235,8 @@ export function amendmentLine(l: ManagedLine, e: LineEdit): CreateAmendmentLine 
     newVariants: variants,
     newQty: e.qty ?? l.qty,
     ...(unit !== null ? { newUnitPriceSen: unit } : {}),
-    ...(e.remark !== undefined ? { newRemark: e.remark } : {}),
+    // A SKU swap replaces the line on the server, so the remark is sent to carry over.
+    ...(e.remark !== undefined || e.itemCode !== undefined ? { newRemark: e.remark ?? l.remark ?? "" } : {}),
     oldSnapshot: { itemCode: l.itemCode, variants: l.variants, qty: l.qty, unitPriceSen: l.unitPriceSen, description2: l.variantText },
   };
 }
@@ -306,7 +303,7 @@ export function contractLineEdits(b: VoBatch): ContractLineEdit[] {
   return b.lines.flatMap((l) => {
     const old = (l.oldSnapshot ?? {}) as { itemCode?: string; qty?: number };
     const e: ContractLineEdit = { soItemId: l.salesOrderItemId ?? "" };
-    if (l.newItemCode && l.newItemCode !== old.itemCode) e.itemCode = l.newItemCode;
+    if (l.newItemCode && l.newItemCode !== old.itemCode) Object.assign(e, { itemCode: l.newItemCode, remark: l.newRemark ?? "" });
     if (l.newQty !== undefined && l.newQty !== old.qty) e.qty = l.newQty;
     return e.itemCode !== undefined || e.qty !== undefined ? [e] : [];
   });

@@ -161,7 +161,8 @@ function settle(edits: VoEdits, line: DocLine, e: VoLineEdit, spec?: LineSpec | 
   if (e.unitPriceSen !== undefined && e.unitPriceSen !== line.unitPriceSen) out.unitPriceSen = e.unitPriceSen;
   // Without the line's spec, options and remark already on the edit are kept as they are.
   if (e.variants !== undefined && !(spec && sameOptions(e.variants, spec.variants))) out.variants = e.variants;
-  if (e.remark !== undefined && !(spec && e.remark.trim() === (spec.remark ?? '').trim())) out.remark = e.remark;
+  // A swapped line is replaced on the server, so its remark goes along even when unchanged.
+  if (e.remark !== undefined && (out.itemCode !== undefined || !(spec && e.remark.trim() === (spec.remark ?? '').trim()))) out.remark = e.remark;
   return { ...edits, lines: Object.keys(out).length > 1 ? [...rest, out] : rest };
 }
 
@@ -206,10 +207,11 @@ export function setLinePrice(edits: VoEdits, line: DocLine, unitPriceSen: number
   return settle(edits, line, { ...editOf(edits, line), unitPriceSen: Math.max(0, Math.round(unitPriceSen)) });
 }
 
-export function swapLine(edits: VoEdits, line: DocLine, p: { code: string; name: string; sellPriceSen: number }): VoEdits {
+// Same rule as the SO line card: a swap keeps the line's price and remark. Without the spec the remark is unknown, so none is sent.
+export function swapLine(edits: VoEdits, line: DocLine, p: { code: string; name: string }, spec: LineSpec | null = null): VoEdits {
   const e = editOf(edits, line);
-  if (p.code === line.itemCode) return settle(edits, line, { ...e, itemCode: undefined, label: undefined, unitPriceSen: undefined });
-  return settle(edits, line, { ...e, itemCode: p.code, label: p.name, unitPriceSen: p.sellPriceSen > 0 ? p.sellPriceSen : e.unitPriceSen });
+  if (p.code === line.itemCode) return settle(edits, line, { ...e, itemCode: undefined, label: undefined }, spec);
+  return settle(edits, line, { ...e, itemCode: p.code, label: p.name, ...(spec ? { remark: e.remark ?? spec.remark ?? '' } : {}) }, spec);
 }
 
 export function removeLine(edits: VoEdits, line: DocLine): VoEdits {

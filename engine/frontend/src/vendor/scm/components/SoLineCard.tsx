@@ -514,13 +514,14 @@ const SoLineCardInner = ({
          predates the cost/sell split; base_price_sen remains COST and still
          never auto-populates). The server recompute stays authoritative at
          save; sofa module / seat-height pools land their exact figure there. */
-      unitPriceSen: p.sell_price_sen ?? 0,
-      // A seeded price is not a typed one: its 0 must not be claimed as free (BUG-63).
-      priceAuthored:  false,
+      // Swapping the SKU on a line keeps the line's price (and its remark and discount, which this patch never touches).
+      ...(draft.itemCode ? {} : {
+        unitPriceSen: p.sell_price_sen ?? 0,
+        // A seeded price is not a typed one: its 0 must not be claimed as free (BUG-63).
+        priceAuthored:  false,
+      }),
       variants:       seedVariants,
       overriddenKeys: [],
-      // The old item's remark leaves with it, as the save already drops it; a remark typed before the first pick stays.
-      ...(draft.itemCode && draft.itemCode !== p.code ? { remark: '' } : {}),
     });
     setSearch(p.name);
   };

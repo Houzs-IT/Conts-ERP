@@ -26,10 +26,10 @@ describe("edits", () => {
   it("an edit equal to the line is no edit", () => {
     expect(effectiveEdit(line(), { qty: 2, colour: "White ", remark: "" })).toBeNull();
   });
-  it("amount follows qty at the line's price, and a swapped SKU at its sell price", () => {
+  it("amount follows qty at the line's price, and a swapped SKU keeps the line's price and discount", () => {
     const l = line({ discountSen: 1000, amountSen: 19000 });
     expect(amountAfter(l, effectiveEdit(l, { qty: 3 }))).toBe(29000);
-    expect(amountAfter(l, effectiveEdit(l, { itemCode: "PNT-10L", pickedPriceSen: 18000 }))).toBe(35000);
+    expect(amountAfter(l, effectiveEdit(l, { itemCode: "PNT-10L", pickedPriceSen: 18000 }))).toBe(19000);
     expect(amountAfter(l, effectiveEdit(l, { remark: "x" }))).toBe(19000);
   });
   it("refuses a qty below 1 or not whole", () => {
@@ -52,8 +52,9 @@ describe("Save & post to VO", () => {
     expect(a.newRemark).toBe("Feature wall");
     expect(a.newQty).toBe(2);
   });
-  it("a SKU swap carries the new code and its price", () => {
-    expect(amendmentLine(line(), { itemCode: "PNT-10L", pickedPriceSen: 18000 })).toMatchObject({ changeType: "SPEC", newItemCode: "PNT-10L", newUnitPriceSen: 18000 });
+  it("a SKU swap carries the new code with the line's own price and remark", () => {
+    expect(amendmentLine(line({ remark: "Feature wall" }), { itemCode: "PNT-10L", pickedPriceSen: 18000 }))
+      .toMatchObject({ changeType: "SPEC", newItemCode: "PNT-10L", newUnitPriceSen: 10000, newRemark: "Feature wall" });
   });
   it("one VO per sales order; draft orders and untouched lines are left out", () => {
     const lines = [line(), line({ id: "i2", itemCode: "TILE" }), line({ id: "i3", soDocNo: "TC-SO-2" }), line({ id: "i4", soDocNo: "TC-SO-3", voLocked: false })];
@@ -127,8 +128,8 @@ describe("contractLineEdits", () => {
     const l = line();
     const b = voBatches([l, line({ id: "i2", itemCode: "LT-1", qty: 3 })], { i1: { qty: 4 }, i2: { remark: "white" } });
     expect(contractLineEdits(b[0])).toEqual([{ soItemId: "i1", qty: 4 }]);
-    const sku = voBatches([l], { i1: { itemCode: "PNT-10L" } });
-    expect(contractLineEdits(sku[0])).toEqual([{ soItemId: "i1", itemCode: "PNT-10L" }]);
+    const sku = voBatches([line({ remark: "Feature wall" })], { i1: { itemCode: "PNT-10L" } });
+    expect(contractLineEdits(sku[0])).toEqual([{ soItemId: "i1", itemCode: "PNT-10L", remark: "Feature wall" }]);
   });
 });
 
@@ -176,12 +177,10 @@ describe("postContractLines", () => {
   });
 });
 
-describe("unitAfter: a picked SKU with no sell price keeps the line's price", () => {
-  it("keeps the stored price when the picked SKU's price is 0", () => {
-    expect(unitAfter(line(), { itemCode: "PNT-1L", pickedPriceSen: 0 })).toBe(10000);
+describe("unitAfter: a SKU swap keeps the line's price", () => {
+  it("keeps the stored price whatever the picked SKU sells at", () => {
+    expect(unitAfter(line())).toBe(10000);
     expect(amountAfter(line(), { itemCode: "PNT-1L", pickedPriceSen: 0 })).toBe(20000);
-  });
-  it("takes the picked SKU's own price when it has one", () => {
-    expect(unitAfter(line(), { itemCode: "PNT-1L", pickedPriceSen: 4500 })).toBe(4500);
+    expect(amountAfter(line(), { itemCode: "PNT-1L", pickedPriceSen: 4500 })).toBe(20000);
   });
 });
