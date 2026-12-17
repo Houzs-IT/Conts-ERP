@@ -40,6 +40,7 @@ export interface DocLine {
   deliveryAfterDays?: number | null;
   /** Packages module (owner, 20 Nov 2026): the package the line was added from; screen only, never printed. */
   fromPackageId?: string | null;
+  remark?: string;
   pageBreakBefore: boolean;
   voChange?: 'ADD' | 'OMIT' | null;
   omitTargetLineId?: string | null;
@@ -418,6 +419,7 @@ export function sectionsForSave(sections: DocSection[]): unknown[] {
       stageCode: l.stageCode, pageBreakBefore: l.pageBreakBefore,
       processingAfterDays: l.processingAfterDays ?? null, deliveryAfterDays: l.deliveryAfterDays ?? null,
       ...(l.fromPackageId ? { fromPackageId: l.fromPackageId } : {}),
+      ...(l.remark ? { remark: l.remark } : {}),
       ...(l.voChange ? { voChange: l.voChange, omitTargetLineId: l.omitTargetLineId ?? null, omitQty: l.omitQty ?? null } : {}),
     })),
   }));

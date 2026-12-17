@@ -10,7 +10,7 @@ import type { DocKind, PrintBrand, PrintDoc, PrintLineInput, PrintSectionInput }
 export function toPrintLine(l: DocLine): PrintLineInput {
   const m = l.measureMilli ?? (l.measure ? parseMeasureMilli(l.measure) : null);
   return {
-    id: l.id, itemCode: l.itemCode, kind: l.kind, description: l.description, room: l.room, qty: l.qty,
+    id: l.id, itemCode: l.itemCode, kind: l.kind, description: [l.description, l.remark ?? ''].filter((text) => text.trim()).join(' - '), room: l.room, qty: l.qty,
     measureMilli: m !== null && !Number.isNaN(m) ? m : null, measureUom: l.measureUom, uom: l.uom,
     unitPriceSen: l.unitPriceSen, listPriceSen: l.listPriceSen, discountBp: l.discountBp, amountOverrideSen: l.amountOverrideSen,
     isFoc: l.isFoc, highlight: l.highlight, pageBreakBefore: l.pageBreakBefore, parentId: l.parentId ?? null,

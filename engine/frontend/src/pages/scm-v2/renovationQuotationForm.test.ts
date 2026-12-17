@@ -4,7 +4,7 @@ import { blockFromQuote, discountLinesToHeader, grossSen, packageIntoForm, party
 
 const line = (p: Partial<DocLine> = {}): DocLine => ({
   kind: 'ITEM', room: '', itemCode: 'RN-DESIGN', description: 'Design fee', qty: 2, measure: null, measureUom: null, uom: 'UNIT', unitPriceSen: 10000, listPriceSen: 12000,
-  discountBp: 1000, amountOverrideSen: null, isFoc: false, supplyByOwner: false, highlight: 'PINK', supplierId: 'sup-1', unitCostSen: 500, stageCode: 'hardware', pageBreakBefore: true, ...p,
+  discountBp: 1000, amountOverrideSen: null, isFoc: false, supplyByOwner: false, highlight: 'PINK', supplierId: 'sup-1', unitCostSen: 500, stageCode: 'hardware', pageBreakBefore: true, remark: '', ...p,
 });
 const section = (heading: string, lines: DocLine[], p: Partial<DocSection> = {}): DocSection => ({ heading, bandColor: '#123', lumpSumSen: null, pageBreakBefore: false, lines, ...p });
 
@@ -58,6 +58,14 @@ describe('a saved quotation on the sales order form', () => {
     const s = seedOf([section('A', [line()])]);
     const blank = { rid: 'new', itemCode: '', description: '', uom: 'UNIT', qty: 1, unitPriceSen: 0, discountSen: 0, unitCostSen: 0, remark: '' };
     expect(sectionsFromForm(s.rooms, [...s.lines, blank], { ...s.lineRoom, new: 'A' }, s.sources)[0].lines).toHaveLength(1);
+  });
+
+  test('a remark saves in its own field and reopens in the remark box, leaving the item untouched', () => {
+    const s = seedOf([section('A', [line()])]);
+    const first = sectionsFromForm(s.rooms, [{ ...s.lines[0], remark: ' Soft close hinge ' }], s.lineRoom, s.sources)[0].lines[0];
+    expect([first.description, first.remark]).toEqual(['Design fee', 'Soft close hinge']);
+    const reopened = seedOf([section('A', [first])]).lines[0];
+    expect([reopened.description, reopened.remark]).toEqual(['Design fee', 'Soft close hinge']);
   });
 
   test('the site address and property come back as they went in', () => {
