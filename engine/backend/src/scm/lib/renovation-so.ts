@@ -187,7 +187,11 @@ export async function convertQuotationToSo(
 
   const soDate = body.soDate || todayKl();
   const docNo = await mintDocNo(db, 'mfg_sales_orders', 'doc_no', `${actor.docPrefix}SO-${yymmOf(soDate)}`);
-  const sections = cloneSections(rev.sections);
+  /* The sales order reads each line as the quotation printed it, "item - remark"; only the quotation's form keeps them apart. */
+  const sections = cloneSections(rev.sections).map((s) => ({
+    ...s,
+    lines: s.lines.map((l) => (l.remark ? { ...l, description: `${l.description} - ${l.remark}`, remark: '' } : l)),
+  }));
   const rows = mirrorRowsFor(sections, (c) => products.get(c)?.name, 1);
   const h = rev.header;
   let discountItemId: string | null = null;

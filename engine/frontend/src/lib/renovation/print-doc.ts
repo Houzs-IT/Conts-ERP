@@ -3,14 +3,14 @@
 
 import { parseMeasureMilli } from '../../vendor/shared/renovation-money';
 import { ensureBrandLogoLoaded, getBrandLogoCache } from '../branding';
-import type { BrandProfile, DocHeader, DocLine, DocSection, Instalment } from './api';
+import { descriptionWithRemark, type BrandProfile, type DocHeader, type DocLine, type DocSection, type Instalment } from './api';
 import type { PrintFormat } from './print-formats';
 import type { DocKind, PrintBrand, PrintDoc, PrintLineInput, PrintSectionInput } from './print-model';
 
 export function toPrintLine(l: DocLine): PrintLineInput {
   const m = l.measureMilli ?? (l.measure ? parseMeasureMilli(l.measure) : null);
   return {
-    id: l.id, itemCode: l.itemCode, kind: l.kind, description: l.description, room: l.room, qty: l.qty,
+    id: l.id, itemCode: l.itemCode, kind: l.kind, description: descriptionWithRemark(l), room: l.room, qty: l.qty,
     measureMilli: m !== null && !Number.isNaN(m) ? m : null, measureUom: l.measureUom, uom: l.uom,
     unitPriceSen: l.unitPriceSen, listPriceSen: l.listPriceSen, discountBp: l.discountBp, amountOverrideSen: l.amountOverrideSen,
     isFoc: l.isFoc, highlight: l.highlight, pageBreakBefore: l.pageBreakBefore, parentId: l.parentId ?? null,

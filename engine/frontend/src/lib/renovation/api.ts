@@ -40,6 +40,7 @@ export interface DocLine {
   deliveryAfterDays?: number | null;
   /** Packages module (owner, 20 Nov 2026): the package the line was added from; screen only, never printed. */
   fromPackageId?: string | null;
+  remark?: string;
   pageBreakBefore: boolean;
   voChange?: 'ADD' | 'OMIT' | null;
   omitTargetLineId?: string | null;
@@ -408,6 +409,13 @@ export function useRenoMutation<TVars, TResult = unknown>(fn: (v: TVars) => Prom
 }
 
 /** Strip read-only fields before sending a structure back. */
+/** A line as printed and as every screen but the quotation form shows it: "item - remark". */
+export const descriptionWithRemark = (l: Pick<DocLine, 'description' | 'remark'>): string =>
+  [l.description, l.remark ?? ''].filter((text) => text.trim()).join(' - ');
+
+export const sectionsWithRemarkInItem = (sections: DocSection[]): DocSection[] =>
+  sections.map((s) => ({ ...s, lines: s.lines.map((l) => (l.remark ? { ...l, description: descriptionWithRemark(l), remark: '' } : l)) }));
+
 export function sectionsForSave(sections: DocSection[]): unknown[] {
   return sections.map((s) => ({
     heading: s.heading, bandColor: s.bandColor, lumpSumSen: s.lumpSumSen, pageBreakBefore: s.pageBreakBefore,
@@ -418,6 +426,7 @@ export function sectionsForSave(sections: DocSection[]): unknown[] {
       stageCode: l.stageCode, pageBreakBefore: l.pageBreakBefore,
       processingAfterDays: l.processingAfterDays ?? null, deliveryAfterDays: l.deliveryAfterDays ?? null,
       ...(l.fromPackageId ? { fromPackageId: l.fromPackageId } : {}),
+      ...(l.remark ? { remark: l.remark } : {}),
       ...(l.voChange ? { voChange: l.voChange, omitTargetLineId: l.omitTargetLineId ?? null, omitQty: l.omitQty ?? null } : {}),
     })),
   }));
