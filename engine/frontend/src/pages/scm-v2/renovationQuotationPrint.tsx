@@ -49,13 +49,13 @@ export function QuotationSoPrint({ open, onClose, docNo, status, header, section
   const totalSen = netSen - (header.docDiscountSen || 0);
 
   const run = async (action: PdfAction) => {
-    const items: Array<QuotationLine & { item_group: string; variants: null }> = rows.map((r) => {
+    const items: Array<QuotationLine & { item_group: string; variants: Record<string, unknown> | null }> = rows.map((r) => {
       /* An omitted line takes money off: its price prints as a minus, as its amount does. */
       if (kind === 'VARIATION_ORDER' && Number(r.total_sen) < 0) {
         const unit = -Math.abs(Number(r.unit_price_sen));
-        return { ...r, unit_price_sen: unit, discount_sen: Math.max(0, Math.round(Math.abs(unit * Number(r.qty))) - Math.abs(Number(r.total_sen))), item_group: 'RENOVATION', variants: null };
+        return { ...r, unit_price_sen: unit, discount_sen: Math.max(0, Math.round(Math.abs(unit * Number(r.qty))) - Math.abs(Number(r.total_sen))), item_group: 'RENOVATION', variants: r.variants ?? null };
       }
-      return { ...r, item_group: 'RENOVATION', variants: null };
+      return { ...r, item_group: 'RENOVATION', variants: r.variants ?? null };
     });
     /* The document discount prints as a line of its own, as the sales order carries it once converted. A VO that takes
        discount off passes it negative, so the line adds to the total. */
