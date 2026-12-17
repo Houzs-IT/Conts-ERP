@@ -99,11 +99,11 @@ export const voucherPrefill = (rows: Row[]): ClaimsPrefill => {
     lines: rows.flatMap((r): ClaimsPrefill["lines"] => (r.kind === "request"
       ? r.q.lines.map((l) => ({
         description: [many ? r.q.payeeName : null, l.description ?? r.q.requestNo].filter(Boolean).join(" · "), amountSen: l.amountSen,
-        department: l.department, unitId: l.unitId, projectId: l.projectId, subDepartmentId: l.subDepartmentId ?? null, accountCode: accountOf(r.q, l), paymentRequestId: r.q.id,
+        department: l.department, unitId: l.unitId, projectId: l.projectId, subDepartmentId: l.subDepartmentId ?? null, accountCode: accountOf(r.q, l), paymentRequestId: r.q.id, sourceNo: r.q.requestNo,
       }))
       : r.c.lines.map((l) => ({
         description: [many ? payTo(r.c) : null, l.description ?? r.c.vendorName ?? `Receipt ${r.c.receiptNo}`].filter(Boolean).join(" · "), amountSen: l.amountSen,
-        department: l.department, unitId: l.unitId, projectId: l.projectId, subDepartmentId: l.subDepartmentId ?? null, accountCode: l.accountCode, staffReceiptId: r.c.id,
+        department: l.department, unitId: l.unitId, projectId: l.projectId, subDepartmentId: l.subDepartmentId ?? null, accountCode: l.accountCode, staffReceiptId: r.c.id, sourceNo: r.c.receiptNo,
       })))),
   };
 };

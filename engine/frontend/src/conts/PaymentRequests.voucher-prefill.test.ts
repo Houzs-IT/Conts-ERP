@@ -24,6 +24,7 @@ describe("the voucher form filled in from claims", () => {
     const v = prefill(claim("CLM-2612-058"), forAli);
     expect(v.payeeName).toBe("Various (2)");
     expect(v.lines.map((l) => l.description)).toEqual(["KENG · Lights", "ALI BIN ABU · Lights"]);
+    expect(v.lines.map((l) => [l.staffReceiptId, l.sourceNo])).toEqual([["CLM-2612-058", "CLM-2612-058"], ["CLM-2612-059", "CLM-2612-059"]]);
   });
   test("an engine that does not say yet: the person who handed it in", () => {
     expect(prefill(claim("CLM-2612-058", { payTo: undefined })).payeeName).toBe("KENG");

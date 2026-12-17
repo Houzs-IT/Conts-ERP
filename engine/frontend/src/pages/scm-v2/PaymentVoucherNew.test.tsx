@@ -784,3 +784,75 @@ describe('each line says what it is for', () => {
     expect(sent().projectId).toBe(7);
   });
 });
+
+/* Finance splits a claim over projects by adding lines under it; those named no claim, and the claim came to its first
+   line alone (chew, 17 Dec 2026: RM 6,400.72 of Mr Lim's claims became RM 1,719.12). */
+describe('opened from claims: a line added pays what the line above it pays', () => {
+  const claimLine = (staffReceiptId: string, sourceNo: string, amountSen: number, description: string) => ({
+    description, amountSen, department: 'supply', unitId: null, projectId: null, subDepartmentId: 's-dc', accountCode: '900-A002', staffReceiptId, sourceNo,
+  });
+  const open = (...lines: Array<ReturnType<typeof claimLine>>) => {
+    mutateAsync.mockClear();
+    return render(
+      <MemoryRouter initialEntries={[{ pathname: '/scm/payment-vouchers/new', state: { claimsPrefill: { payeeName: 'LIM WEI LIANG', notes: '', sources: lines.map((l) => l.sourceNo), lines } } }]}>
+        <PaymentVoucherNew />
+      </MemoryRouter>,
+    );
+  };
+  const fill = (n: number, rm: string, project: string) => {
+    const amount = screen.getByLabelText(`line ${n} amount`);
+    fireEvent.focus(amount);
+    fireEvent.change(amount, { target: { value: rm } });
+    fireEvent.blur(amount);
+    fireEvent.change(screen.getByLabelText(`Line ${n} project`), { target: { value: project } });
+  };
+  const account = (n: number) => {
+    const box = screen.getByLabelText(`line ${n} amount`).closest('[data-line]')!.querySelector('[data-land] input[role="combobox"]')!;
+    fireEvent.focus(box);
+    fireEvent.mouseDown(screen.getAllByText('900-A002 · Advertisement').at(-1)!);
+    fireEvent.blur(box);
+  };
+  const save = () => fireEvent.click(screen.getByText('Create Voucher').closest('button')!);
+  const sent = () => mutateAsync.mock.calls[0]![0] as { lines: Array<{ amountSen: number; projectId: number | null }>; claimLinks?: Array<{ paymentRequestId: string | null; staffReceiptId: string | null }> };
+  const pays = () => screen.queryAllByLabelText(/^Line \d+ pays$/).map((s) => (s as HTMLSelectElement).selectedOptions[0]!.textContent);
+
+  test('one claim: its added lines are its own, and there is nothing to choose', async () => {
+    open(claimLine('R1', 'CLM-2612-056', 44_330, 'TC-PO-2612-061'));
+    fill(1, '120.00', '7');
+    fireEvent.click(screen.getByLabelText('Add a line below line 1'));
+    account(2);
+    fill(2, '323.30', '8');
+    expect(pays()).toEqual([]);
+    save();
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalled());
+    expect(sent().lines.map((l) => [l.amountSen, l.projectId])).toEqual([[12_000, 7], [32_330, null]]);
+    expect(sent().claimLinks).toEqual([{ paymentRequestId: null, staffReceiptId: 'R1' }, { paymentRequestId: null, staffReceiptId: 'R1' }]);
+  });
+
+  test('several: each line says which it pays; one added under a line takes its claim, one at the end the last, and each can be changed', async () => {
+    open(claimLine('R1', 'CLM-2612-056', 44_330, 'TC-PO-2612-061'), claimLine('R2', 'CLM-2612-058', 195_200, 'TC-PO-2612-063'));
+    expect(pays()).toEqual(['Pays CLM-2612-056', 'Pays CLM-2612-058']);
+    fill(1, '120.00', '7');
+    fireEvent.click(screen.getByLabelText('Add a line below line 1'));
+    fill(2, '323.30', '7');
+    fireEvent.keyDown(screen.getByLabelText('line 3 amount'), { key: 'Enter' });
+    fill(4, '10.00', '7');
+    expect(pays()).toEqual(['Pays CLM-2612-056', 'Pays CLM-2612-056', 'Pays CLM-2612-058', 'Pays CLM-2612-058']);
+    /* An amount with no account yet: asked for, never left off the voucher. */
+    save();
+    expect(await screen.findByText("Choose each line's account")).toBeTruthy();
+    expect(mutateAsync).not.toHaveBeenCalled();
+    account(2);
+    account(4);
+    /* The last line is the first claim's after all; a wrong choice goes back. */
+    const last = screen.getByLabelText('Line 4 pays');
+    fireEvent.change(last, { target: { value: 'R1' } });
+    expect(pays()[3]).toBe('Pays CLM-2612-056');
+    fireEvent.change(screen.getByLabelText('Line 3 pays'), { target: { value: 'R1' } });
+    fireEvent.change(screen.getByLabelText('Line 3 pays'), { target: { value: 'R2' } });
+    save();
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalled());
+    expect(sent().lines.map((l) => l.amountSen)).toEqual([12_000, 32_330, 195_200, 1_000]);
+    expect(sent().claimLinks?.map((l) => l.staffReceiptId)).toEqual(['R1', 'R1', 'R2', 'R1']);
+  });
+});
