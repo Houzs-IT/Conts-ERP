@@ -87,6 +87,7 @@ export interface Employee extends EmployeeInput {
   brandName: string | null;
   name: string;
   phone: string | null;
+  email: string | null;
   /** EMP-001, from the login "Give app access" made; null without app access. */
   employeeId: string | null;
   /** At least one of their roster entries is switched on. */

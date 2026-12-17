@@ -1,6 +1,7 @@
 import { type Env, all, one, run, nowIso, transaction } from './db';
 import { hasColumn } from './auth';
 import { moveLoginToRenovation } from './fieldAccess';
+import { hasRealEmail } from './fieldPin';
 import { EMPLOYEE_DEFAULTS, type Bank, type Employee, type EmployeeStatus, type PayBasis, type PaymentMethod, type RenovationBrand, type RenovationPersonInput, type TaxCategory, type TaxResidency } from './hrFields';
 
 /**
@@ -28,7 +29,7 @@ const PEOPLE = `
     WHERE t.employment_type = 'internal'
       AND NOT EXISTS (SELECT 1 FROM cleaners c WHERE c.employment_type = 'internal' AND c.user_id = t.user_id)
   )
-  SELECT p.cleaner_id AS p_cleaner_id, p.technician_id AS p_technician_id, p.full_name, p.phone, p.is_active, p.cleaner_active, p.technician_active, p.user_id AS p_user_id, u.employee_id, e.*
+  SELECT p.cleaner_id AS p_cleaner_id, p.technician_id AS p_technician_id, p.full_name, p.phone, p.is_active, p.cleaner_active, p.technician_active, p.user_id AS p_user_id, u.employee_id, u.email AS login_email, e.*
   FROM people p
   LEFT JOIN users u ON u.id = p.user_id
   LEFT JOIN LATERAL (
@@ -38,7 +39,7 @@ const PEOPLE = `
 
 interface Row {
   p_cleaner_id: string | null; p_technician_id: string | null; renovator_id?: string | null;
-  brand_id?: string | number | null; brand_name?: string | null; full_name: string; phone: string | null; is_active: number; employee_id: string | null;
+  brand_id?: string | number | null; brand_name?: string | null; full_name: string; phone: string | null; is_active: number; employee_id: string | null; login_email: string | null;
   cleaner_active: number | null; technician_active: number | null; p_user_id: string | null;
   id: string | null; position: string | null; nationality: string | null; join_date: string | null;
   leader_allowance_sen: number | null; efficiency_allowance_sen: number | null; efficiency_threshold_pct: number | null;
@@ -54,6 +55,7 @@ function toEmployee(r: Row): Employee {
   const d = EMPLOYEE_DEFAULTS;
   return {
     id: r.id, cleanerId: r.p_cleaner_id, technicianId: r.p_technician_id, name: r.full_name, phone: r.phone,
+    email: hasRealEmail(r.login_email) ? r.login_email : null,
     renovatorId: r.renovator_id ?? null,
     brandId: r.brand_id == null ? null : Number(r.brand_id), brandName: r.brand_name ?? null,
     employeeId: r.employee_id, isActive: !!r.is_active, cleanerActive: !!r.cleaner_active, technicianActive: !!r.technician_active, userId: r.p_user_id,
@@ -109,7 +111,7 @@ async function renovationPeople(env: Env): Promise<string> {
     : { columns: '', join: '' };
   return `
   SELECT NULL AS p_cleaner_id, NULL AS p_technician_id, r.full_name, r.phone, r.is_active, NULL AS cleaner_active,
-    NULL AS technician_active, r.user_id AS p_user_id, u.employee_id, ${brand.columns} e.*
+    NULL AS technician_active, r.user_id AS p_user_id, u.employee_id, u.email AS login_email, ${brand.columns} e.*
   FROM renovators r JOIN employees e ON e.renovator_id = r.id
   LEFT JOIN users u ON u.id = r.user_id
   ${brand.join}`;

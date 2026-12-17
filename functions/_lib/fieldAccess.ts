@@ -1,7 +1,7 @@
 import { type Env, one, run, json, fail, audit, nowIso, transaction } from './db';
 import { type Session, hashPassword, revokeSessions } from './auth';
 import { can, roleForKind } from './access';
-import { NO_EMAIL_DOMAIN, PIN_ROLES, RENOVATION_WORKER_POSITION, employeeIdFor, hasEmployeeIds, tempPin } from './fieldPin';
+import { NO_EMAIL_DOMAIN, PIN_ROLES, RENOVATION_WORKER_POSITION, employeeIdFor, hasEmployeeIds, hasRealEmail, tempPin } from './fieldPin';
 
 
 /** The rosters on HR > Employees: cleaners sign in as housekeepers, technicians as technicians, Renovation staff as
@@ -143,6 +143,25 @@ export interface FieldDetails { fullName?: string; phone?: string | null }
 
 const LEADER_POSITION = 'leader';
 const hrPositionOf = (loginPosition: string): 'leader' | 'employee' => (loginPosition.trim().toLowerCase() === LEADER_POSITION ? 'leader' : 'employee');
+
+const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export async function fieldEmailProblem(env: Env, userId: string | null, typed: string): Promise<string | null> {
+  const address = typed.trim().toLowerCase();
+  if (!address) return null;
+  if (!EMAIL_SHAPE.test(address) || !hasRealEmail(address)) return 'Enter a valid email address, or leave it empty.';
+  if (await one(env, 'SELECT 1 AS x FROM users WHERE lower(email) = ? AND id IS DISTINCT FROM ?', address, userId)) return 'Already in use by another account.';
+  return null;
+}
+
+// users.email is NOT NULL and unique, so an emptied email gets the never-deliverable placeholder back.
+export async function saveFieldEmail(env: Env, userId: string, typed: string): Promise<boolean> {
+  const address = typed.trim().toLowerCase() || `${userId}${NO_EMAIL_DOMAIN}`;
+  const saved = await one(env, `UPDATE users SET email = ?, updated_at = ?
+    WHERE id = ? AND role IN (${PIN_ROLES.map(() => '?').join(', ')}) AND email IS DISTINCT FROM ? RETURNING id`,
+    address, nowIso(), userId, ...PIN_ROLES, address);
+  return !!saved;
+}
 
 export async function followLeaderTick(env: Env, userId: string | null, isLeader: boolean): Promise<void> {
   if (!userId) return;
