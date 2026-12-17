@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CircleAlert, RefreshCw, Search } from 'lucide-react';
+import { CircleAlert, ImageOff, RefreshCw, Search, X } from 'lucide-react';
 import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
 import { fmtDateTime, fmtQty, fmtSen } from '../../vendor/shared/format';
 import { DataTable, type Column } from '../../components/DataTable';
@@ -8,6 +9,7 @@ import { StatCard } from '../../components/StatCard';
 import { Button } from '../../components/Button';
 import { PageHeader } from '../../components/Layout';
 import { cn } from '../../lib/utils';
+import { resolveApiAssetUrl } from '../../components/scm-v2/PhotoGallery';
 
 type HinlimStockRow = {
   hinlimId: string;
@@ -25,6 +27,9 @@ type HinlimStockRow = {
   poEta: string | null;
   rrpRm: number | null;
   lastModified: string | null;
+  productCode: string | null;
+  photoUrl: string | null;
+  thumbUrl: string | null;
 };
 
 type HinlimStockResponse = { rows: HinlimStockRow[]; fetchedAt: string };
@@ -86,14 +91,77 @@ const styleGroupLabel = (row: HinlimStockRow): string =>
 const sumQty = (rows: HinlimStockRow[], pickQty: (row: HinlimStockRow) => number | null): number =>
   rows.reduce((total, row) => total + (pickQty(row) ?? 0), 0);
 
-const HINLIM_COLUMN_SPECS: Column<HinlimStockRow>[] = [
+const PHOTO_THUMB_BOX = 'size-11 shrink-0 rounded-md border border-border';
+
+function ProductPhotoThumb({ row, onOpenPhoto }: { row: HinlimStockRow; onOpenPhoto: (row: HinlimStockRow) => void }) {
+  const thumbSrc = row.thumbUrl ?? row.photoUrl;
+  if (!thumbSrc) {
+    return (
+      <span title="No product photo" className={cn(PHOTO_THUMB_BOX, 'inline-flex items-center justify-center bg-surface-2 text-ink-muted')}>
+        <ImageOff size={14} strokeWidth={1.75} aria-hidden />
+      </span>
+    );
+  }
+  return (
+    <button
+      type="button"
+      aria-label={`See photo of ${row.name}`}
+      onClick={() => onOpenPhoto(row)}
+      className={cn(PHOTO_THUMB_BOX, 'cursor-zoom-in overflow-hidden bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary')}
+    >
+      <img src={resolveApiAssetUrl(thumbSrc)} alt="" loading="lazy" className="size-full object-cover" />
+    </button>
+  );
+}
+
+function ProductPhotoViewer({ row, onClose }: { row: HinlimStockRow; onClose: () => void }) {
+  useEffect(() => {
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [onClose]);
+  if (!row.photoUrl) return null;
+  return createPortal(
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Photo of ${row.name}`}
+      onClick={onClose}
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm animate-fade-in"
+    >
+      <button
+        type="button"
+        aria-label="Close photo"
+        onClick={onClose}
+        className="absolute right-3 top-3 inline-flex size-11 items-center justify-center rounded-full text-white hover:bg-white/10"
+      >
+        <X size={20} strokeWidth={1.75} />
+      </button>
+      <figure onClick={(event) => event.stopPropagation()} className="m-0 flex max-h-full max-w-full flex-col items-center gap-2">
+        <img src={resolveApiAssetUrl(row.photoUrl)} alt={row.name} className="max-h-[75dvh] max-w-full rounded-lg object-contain" />
+        <figcaption className="text-center text-white">
+          <span className="block text-sm font-semibold">{row.name}</span>
+          <span className="block text-xs text-white/70">Id {row.hinlimId}{row.productCode ? ` · Product ${row.productCode}` : ''}</span>
+        </figcaption>
+      </figure>
+    </div>,
+    document.body,
+  );
+}
+
+const buildHinlimColumns = (onOpenPhoto: (row: HinlimStockRow) => void): Column<HinlimStockRow>[] => ([
   { key: 'id', label: 'Id', width: '96px', render: (row) => row.hinlimId, getValue: (row) => row.hinlimId },
   {
-    key: 'name', label: 'Name', width: '300px',
+    key: 'name', label: 'Name', width: '354px',
     render: (row) => (
-      <div className="flex flex-col whitespace-normal leading-tight">
-        <span className="font-semibold">{row.name}</span>
-        {row.material && <span className="text-[11px] text-ink-muted">{row.material}</span>}
+      <div className="flex min-w-0 items-center gap-2.5">
+        <ProductPhotoThumb row={row} onOpenPhoto={onOpenPhoto} />
+        <div className="flex min-w-0 flex-col whitespace-normal leading-tight">
+          <span className="font-semibold">{row.name}</span>
+          {row.material && <span className="text-[11px] text-ink-muted">{row.material}</span>}
+        </div>
       </div>
     ),
     getValue: (row) => row.name,
@@ -123,9 +191,7 @@ const HINLIM_COLUMN_SPECS: Column<HinlimStockRow>[] = [
     key: 'modified', label: 'Modified', width: '104px', filterType: 'date',
     render: (row) => row.lastModified ?? '-', getValue: (row) => row.lastModified ?? '', dateValue: (row) => row.lastModified,
   },
-];
-
-const HINLIM_COLUMNS = HINLIM_COLUMN_SPECS.map((column) => ({ ...column, disableFilter: true }));
+] satisfies Column<HinlimStockRow>[]).map((column) => ({ ...column, disableFilter: true }));
 
 export function HinlimStock() {
   const queryClient = useQueryClient();
@@ -143,6 +209,9 @@ export function HinlimStock() {
   const [pageSize, setPageSize] = useState(PAGE_SIZE_CHOICES[0]);
   const [filteredRows, setFilteredRows] = useState<HinlimStockRow[] | null>(null);
   const [stockFilters, setStockFilters] = useState<StockFilters>(NO_STOCK_FILTERS);
+  const [photoRow, setPhotoRow] = useState<HinlimStockRow | null>(null);
+  const hinlimColumns = useMemo(() => buildHinlimColumns(setPhotoRow), []);
+  const closePhoto = useCallback(() => setPhotoRow(null), []);
   const allRows = useMemo(() => stockQuery.data?.rows ?? [], [stockQuery.data]);
   const filterChoices = useMemo(() => ({
     style: distinctSorted(allRows, (row) => row.style),
@@ -277,7 +346,7 @@ export function HinlimStock() {
           tableId="hinlim-stock"
           exportName="hinlim-stock"
           exportXlsx
-          columns={HINLIM_COLUMNS}
+          columns={hinlimColumns}
           rows={matchingRows}
           loading={stockQuery.isLoading}
           emptyLabel={stockQuery.isLoading ? 'Asking Hin Lim for stock…' : 'No Hin Lim items to show.'}
@@ -292,6 +361,7 @@ export function HinlimStock() {
           onFilteredRowsChange={setFilteredRows}
         />
       )}
+      {photoRow && <ProductPhotoViewer row={photoRow} onClose={closePhoto} />}
     </div>
   );
 }

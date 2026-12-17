@@ -78,7 +78,7 @@ export function PoProjectSection({ poId, reno, nameOfLine, currency, mayChange, 
       : <Button variant="secondary" className={ACTION} onClick={start}>{project || shares.some((s) => s.project) ? "Change project" : "Choose project"}</Button>;
   const ofPo = from && project ? <>{poProjectName(project)}, from the {from}</>
     : <ProjectPicker list="purchaseOrders" ariaLabel="Project" value={project?.id ?? null} onChange={(id) => change(id)} disabled={save.isPending} inputClass={inputCls} placeholder="Choose a project" />;
-  const saved = byLine ? "Saved as soon as you choose. A line left empty is for the PO's project." : "Saved as soon as you choose. The PO's goods receipts move with it.";
+  const saved = `Saved as soon as you choose. ${byLine ? "A line left empty is for the PO's project." : "The PO's goods receipts move with it."} Claims on this PO with no voucher yet move too.`;
   return (
     <Section title="Project" actions={action}>
       {choosing ? (

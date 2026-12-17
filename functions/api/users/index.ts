@@ -1,6 +1,7 @@
 import { type Env, all, one, run, json, fail, audit, nowIso } from '../../_lib/db';
 import { requireSession, hashPassword } from '../../_lib/auth';
 import { notify } from '../../_lib/notify';
+import { buildInviteEmail, signInUrlFor } from '../../_lib/inviteMail';
 import { twoFactorTables } from '../../_lib/twoFactor';
 import { userJobReady } from '../../_lib/userJob';
 import { hasEmployeeIds, isRenovationWorkerPosition } from '../../_lib/fieldPin';
@@ -109,8 +110,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   // The temporary password leaves the server here and nowhere else: never in the response, a log line or the audit entry.
   const delivery = await notify(env, {
-    template: 'account.invited', recipient: email, channel: 'email', subject: 'Your Conts ERP account',
-    body: `${session.fullName} created an account for you.\n\nEmail: ${email}\nTemporary password: ${temp}\n\nYou will be asked to choose a new password when you first sign in.`,
+    template: 'account.invited', recipient: email, channel: 'email', ...buildInviteEmail({ subject: 'Your Conts ERP account', opening: `${session.fullName} created an account for you.`,
+      email, temporaryPassword: temp, signInUrl: signInUrlFor(request, 'staff'), audience: 'staff' }),
     entityTable: 'users', entityId: id,
     urgent: true, // an account invite is transactional — it must not wait for quiet hours to end at 08:00
   });

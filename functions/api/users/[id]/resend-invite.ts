@@ -1,6 +1,7 @@
 import { type Env, one, run, json, fail, audit, nowIso } from '../../../_lib/db';
 import { requireSession, hashPassword } from '../../../_lib/auth';
 import { notify } from '../../../_lib/notify';
+import { buildInviteEmail, signInUrlFor } from '../../../_lib/inviteMail';
 import { hasRealEmail } from '../../../_lib/fieldPin';
 
 const MANAGE = ['management'];
@@ -38,8 +39,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
 
   // The temporary password leaves the server here and nowhere else.
   const delivery = await notify(env, {
-    template: 'account.invited', recipient: user.email, channel: 'email', subject: 'Your Conts ERP account',
-    body: `${session.fullName} re-sent your account invitation.\n\nEmail: ${user.email}\nTemporary password: ${temp}\n\nYou will be asked to choose a new password when you first sign in.`,
+    template: 'account.invited', recipient: user.email, channel: 'email', ...buildInviteEmail({ subject: 'Your Conts ERP account', opening: `${session.fullName} re-sent your account invitation.`,
+      email: user.email, temporaryPassword: temp, signInUrl: signInUrlFor(request, 'staff'), audience: 'staff' }),
     entityTable: 'users', entityId: id,
     // Every resend carries a new password, so it is a new message: the default hourly key would skip a second
     // send within the hour of the first and leave the person holding a password that no longer works.

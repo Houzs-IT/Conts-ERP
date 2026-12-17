@@ -191,18 +191,18 @@ export async function projectOfPoLines(sb: Sb, companyId: CompanyId, poId: strin
  *  project it leaves (one named for another project stays), its goods receipts and an in-house PO's production order, but
  *  not a receipt signed on site, which is at that project. They are moved first, so a save that fails half way is put
  *  right by saving again. */
-export async function movePoToProject(sb: Sb, companyId: number, poId: string, from: number | null, to: number | null): Promise<{ error: string | null }> {
+export async function movePoToProject(sb: Sb, companyId: number, poId: string, from: number | null, to: number | null): Promise<{ error: { message: string } | null }> {
   const receipts = sb.from('grns').update({ project_id: to }).eq('purchase_order_id', poId).eq('company_id', companyId).eq('received_at_site', false);
   const { error: receiptError } = await (from == null ? receipts.is('project_id', null) : receipts.eq('project_id', from));
-  if (receiptError) return { error: receiptError.message };
+  if (receiptError) return { error: receiptError };
   const production = sb.from('production_orders').update({ project_id: to }).eq('source_po_id', poId).eq('company_id', companyId);
   const { error: productionError } = await (from == null ? production.is('project_id', null) : production.eq('project_id', from));
-  if (productionError) return { error: productionError.message };
+  if (productionError) return { error: productionError };
   if (from != null) {
     const { error: lineError } = await sb.from('purchase_order_items').update({ project_id: null })
       .eq('purchase_order_id', poId).eq('company_id', companyId).eq('project_id', from);
-    if (lineError) return { error: lineError.message };
+    if (lineError) return { error: lineError };
   }
   const { error } = await sb.from('purchase_orders').update({ project_id: to, updated_at: new Date().toISOString() }).eq('id', poId).eq('company_id', companyId);
-  return { error: error ? error.message : null };
+  return { error };
 }

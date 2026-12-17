@@ -273,26 +273,191 @@ export function MediaGallery({ items, upload, onDone, addLabel = 'Add photo', ca
   );
 }
 
-export function MediaViewer({ item, onClose }: { item: MediaItem; onClose: () => void }) {
+const MIN_ZOOM = 0.5;
+const MAX_ZOOM = 5;
+const BUTTON_ZOOM_STEP = 1.25;
+const WHEEL_ZOOM_STEP = 1.1;
+const DOUBLE_TAP_ZOOM = 2.5;
+// A press that travels less than this is a tap, so letting go on the dark area still closes the viewer.
+const TAP_SLOP_PX = 4;
+
+interface PhotoView { scale: number; rotationDeg: number; offsetX: number; offsetY: number }
+interface GestureStart { scale: number; offsetX: number; offsetY: number; pointerX: number; pointerY: number; pinchDistance: number }
+const FITTED_VIEW: PhotoView = { scale: 1, rotationDeg: 0, offsetX: 0, offsetY: 0 };
+
+function withScale(view: PhotoView, nextScale: number): PhotoView {
+  const scale = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(nextScale * 100) / 100));
+  return scale <= 1 ? { ...view, scale, offsetX: 0, offsetY: 0 } : { ...view, scale };
+}
+
+function usePhotoPanZoom(stageRef: React.RefObject<HTMLDivElement | null>) {
+  const [view, setView] = useState<PhotoView>(FITTED_VIEW);
+  const [isGesturing, setIsGesturing] = useState(false);
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const activePointers = useRef(new Map<number, { x: number; y: number }>());
+  const gestureStart = useRef<GestureStart | null>(null);
+  const didMove = useRef(false);
+  const didPressBackdrop = useRef(false);
+
+  function snapshotGesture() {
+    const [first, second] = [...activePointers.current.values()];
+    if (!first) { gestureStart.current = null; return; }
+    const { scale, offsetX, offsetY } = viewRef.current;
+    const pinchDistance = second ? Math.hypot(second.x - first.x, second.y - first.y) : 0;
+    gestureStart.current = { scale, offsetX, offsetY, pointerX: first.x, pointerY: first.y, pinchDistance };
+  }
+
+  function handlePointerDown(event: React.PointerEvent<HTMLDivElement>) {
+    event.currentTarget.setPointerCapture(event.pointerId);
+    activePointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    // Pointer capture retargets the later click to the stage, so remember where the press began.
+    if (activePointers.current.size === 1) { didMove.current = false; didPressBackdrop.current = event.target === event.currentTarget; }
+    snapshotGesture();
+    setIsGesturing(true);
+  }
+
+  function handlePointerMove(event: React.PointerEvent<HTMLDivElement>) {
+    const start = gestureStart.current;
+    if (!start || !activePointers.current.has(event.pointerId)) return;
+    activePointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    const [first, second] = [...activePointers.current.values()];
+    if (second && start.pinchDistance > 0) {
+      didMove.current = true;
+      setView(current => withScale(current, start.scale * Math.hypot(second.x - first.x, second.y - first.y) / start.pinchDistance));
+      return;
+    }
+    const deltaX = first.x - start.pointerX;
+    const deltaY = first.y - start.pointerY;
+    if (Math.hypot(deltaX, deltaY) > TAP_SLOP_PX) didMove.current = true;
+    if (start.scale > 1) setView(current => ({ ...current, offsetX: start.offsetX + deltaX, offsetY: start.offsetY + deltaY }));
+  }
+
+  function handlePointerUp(event: React.PointerEvent<HTMLDivElement>) {
+    activePointers.current.delete(event.pointerId);
+    snapshotGesture();
+    if (activePointers.current.size === 0) setIsGesturing(false);
+  }
+
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
+    const stage = stageRef.current;
+    if (!stage) return;
+    // React registers wheel listeners as passive, so preventDefault (stop the page behind from scrolling) needs a native one.
+    const handleWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      setView(current => withScale(current, current.scale * (event.deltaY < 0 ? WHEEL_ZOOM_STEP : 1 / WHEEL_ZOOM_STEP)));
+    };
+    stage.addEventListener('wheel', handleWheel, { passive: false });
+    return () => stage.removeEventListener('wheel', handleWheel);
+  }, [stageRef]);
+
+  return {
+    view, isGesturing, didMove, didPressBackdrop,
+    zoomIn: () => setView(current => withScale(current, current.scale * BUTTON_ZOOM_STEP)),
+    zoomOut: () => setView(current => withScale(current, current.scale / BUTTON_ZOOM_STEP)),
+    toggleZoom: () => setView(current => withScale(current, current.scale > 1 ? 1 : DOUBLE_TAP_ZOOM)),
+    fit: () => setView(current => ({ ...FITTED_VIEW, rotationDeg: current.rotationDeg })),
+    rotate: () => setView(current => ({ ...current, rotationDeg: (current.rotationDeg + 90) % 360 })),
+    pointerHandlers: { onPointerDown: handlePointerDown, onPointerMove: handlePointerMove, onPointerUp: handlePointerUp, onPointerCancel: handlePointerUp },
+  };
+}
+
+// The global `a { color }` in tokens.css is unlayered, so it beats Tailwind text colours on links over this dark cover.
+const UNSTYLED_LINK_COLOR = { color: 'inherit' } as const;
+const GOLD_LINK_COLOR = { color: 'var(--color-gold)' } as const;
+const VIEWER_ICON_BUTTON = 'w-11 h-11 grid place-items-center rounded-control border-0 bg-transparent p-0 text-white cursor-pointer hover:bg-[var(--color-border-on-dark)] focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)]';
+
+function ZoomControls({ zoom }: { zoom: ReturnType<typeof usePhotoPanZoom> }) {
+  return (
+    <>
+      <button type="button" onClick={zoom.zoomOut} disabled={zoom.view.scale <= MIN_ZOOM} aria-label="Zoom out" className={cx(VIEWER_ICON_BUTTON, 'disabled:opacity-40 disabled:cursor-default')}><Icon name="ZoomOut" size="sm" /></button>
+      <button type="button" onClick={zoom.fit} aria-label={`Fit to screen, now ${Math.round(zoom.view.scale * 100)}%`} title="Fit to screen" className={cx(VIEWER_ICON_BUTTON, 'w-auto min-w-16 px-2 text-copy font-medium tabular-nums')}>{Math.round(zoom.view.scale * 100)}%</button>
+      <button type="button" onClick={zoom.zoomIn} disabled={zoom.view.scale >= MAX_ZOOM} aria-label="Zoom in" className={cx(VIEWER_ICON_BUTTON, 'disabled:opacity-40 disabled:cursor-default')}><Icon name="ZoomIn" size="sm" /></button>
+      <button type="button" onClick={zoom.rotate} aria-label="Rotate" className={VIEWER_ICON_BUTTON}><Icon name="RotateCw" size="sm" /></button>
+    </>
+  );
+}
+
+function PhotoStage({ item, zoom }: { item: MediaItem; zoom: ReturnType<typeof usePhotoPanZoom> }) {
+  const { view } = zoom;
+  return (
+    <img src={item.url} alt={item.fileName} draggable={false}
+      className="max-w-full max-h-full object-contain select-none"
+      style={{
+        transform: `translate(${view.offsetX}px, ${view.offsetY}px) rotate(${view.rotationDeg}deg) scale(${view.scale})`,
+        transition: zoom.isGesturing ? 'none' : 'transform var(--motion-fast) ease-out',
+        cursor: view.scale > 1 ? (zoom.isGesturing ? 'grabbing' : 'grab') : 'zoom-in',
+      }} />
+  );
+}
+
+export function MediaViewer({ item, onClose }: { item: MediaItem; onClose: () => void }) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const zoom = usePhotoPanZoom(stageRef);
+  const isPhoto = !isPdfItem(item) && item.kind !== 'video';
+  const { zoomIn, zoomOut, fit } = zoom;
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.stopPropagation(); onClose(); return; }
+      if (!isPhoto) return;
+      if (e.key === '+' || e.key === '=') zoomIn();
+      else if (e.key === '-') zoomOut();
+      else if (e.key === '0') fit();
+    };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [onClose]);
+  }, [onClose, isPhoto, zoomIn, zoomOut, fit]);
+
+  const toggleFullScreen = () => {
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else void dialogRef.current?.requestFullscreen();
+  };
+  const closeOnBackdropTap = () => { if (zoom.didPressBackdrop.current && !zoom.didMove.current) onClose(); };
+
   return createPortal(
-    <div role="dialog" aria-modal="true" aria-label={item.fileName} className="fixed inset-0 z-[70] grid place-items-center p-4 bg-[rgba(21,21,21,0.86)]" onClick={onClose}>
-      <div className="relative max-w-[min(960px,100%)] max-h-full flex flex-col gap-2" onClick={e => e.stopPropagation()}>
-        <div className="flex items-center gap-2 text-white text-copy">
-          <span className="flex-1 truncate">{item.fileName}</span>
-          <a href={item.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 min-h-11 px-3 rounded-control text-gold hover:bg-[rgba(255,255,255,0.1)]"><Icon name="ExternalLink" size="sm" />Open</a>
-          <button type="button" onClick={onClose} aria-label="Close" className="w-11 h-11 grid place-items-center rounded-control bg-[rgba(255,255,255,0.1)] text-white cursor-pointer"><Icon name="X" size="sm" /></button>
-        </div>
-        {isPdfItem(item)
-          ? <iframe src={item.url} title={item.fileName} className="w-[min(960px,92vw)] h-[80dvh] bg-white rounded-control border-0" />
-          : item.kind === 'video'
-          ? <video src={item.url} controls autoPlay className="max-w-full max-h-[80dvh] bg-black rounded-control" />
-          : <img src={item.url} alt={item.fileName} className="max-w-full max-h-[80dvh] object-contain rounded-control" />}
+    <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={item.fileName} className="fixed inset-0 z-[70] flex flex-col bg-[rgba(21,21,21,0.86)] text-white">
+      <div className="flex-none flex items-center gap-1 sm:gap-2 min-h-16 pl-4 pr-2 sm:pl-6 sm:pr-4 text-copy">
+        <span className="flex-1 min-w-0 truncate">{item.fileName}</span>
+        {isPhoto && (
+          <div className="hidden sm:flex items-center gap-1">
+            <ZoomControls zoom={zoom} />
+            {document.fullscreenEnabled && <button type="button" onClick={toggleFullScreen} aria-label="Full screen" className={VIEWER_ICON_BUTTON}><Icon name="Maximize" size="sm" /></button>}
+            <span aria-hidden className="w-px h-6 mx-1 bg-[var(--color-border-on-dark)]" />
+          </div>
+        )}
+        <a href={item.url} download={item.fileName} aria-label="Download" className={VIEWER_ICON_BUTTON} style={UNSTYLED_LINK_COLOR}><Icon name="Download" size="sm" /></a>
+        <a href={item.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 min-h-11 px-3 rounded-control hover:bg-[var(--color-border-on-dark)]" style={GOLD_LINK_COLOR}><Icon name="ExternalLink" size="sm" />Open</a>
+        <button type="button" onClick={onClose} aria-label="Close" className={cx(VIEWER_ICON_BUTTON, 'bg-[var(--color-border-on-dark)]')}><Icon name="X" size="sm" /></button>
       </div>
+
+      {isPhoto
+        ? (
+          <div ref={stageRef} {...zoom.pointerHandlers} onDoubleClick={zoom.toggleZoom} onClick={closeOnBackdropTap}
+            className="relative flex-1 min-h-0 overflow-hidden touch-none select-none">
+            <div className="absolute inset-2 sm:inset-4 flex items-center justify-center pointer-events-none [&>img]:pointer-events-auto">
+              <PhotoStage item={item} zoom={zoom} />
+            </div>
+          </div>
+        )
+        : (
+          <div className="flex-1 min-h-0 grid place-items-center p-4" onClick={onClose}>
+            <div onClick={e => e.stopPropagation()}>
+              {isPdfItem(item)
+                ? <iframe src={item.url} title={item.fileName} className="w-[min(960px,92vw)] h-[80dvh] bg-white rounded-control border-0" />
+                : <video src={item.url} controls autoPlay className="max-w-full max-h-[80dvh] bg-black rounded-control" />}
+            </div>
+          </div>
+        )}
+
+      {isPhoto && (
+        <div className="flex-none flex flex-col items-center gap-1 pt-2 pb-[max(8px,env(safe-area-inset-bottom))]">
+          <div className="sm:hidden flex items-center gap-1 p-1 rounded-card bg-[var(--color-border-on-dark)]"><ZoomControls zoom={zoom} /></div>
+          <span className="text-meta text-[var(--color-text-on-dark)] sm:hidden">Pinch or double-tap to zoom · drag to move</span>
+          <span className="text-meta text-[var(--color-text-on-dark)] hidden sm:block">Scroll to zoom · drag to move · double-click to zoom in or back · Esc closes</span>
+        </div>
+      )}
     </div>,
     document.body,
   );

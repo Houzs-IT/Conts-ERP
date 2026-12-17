@@ -14,7 +14,7 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 import { StaleBanner } from '../components/DataState';
 import Icon from '../components/Icon';
 import { TONE, cx } from '../lib/design-tokens';
-import { DataTable, type Column } from '../components/DataTable';
+import { DataTable, type Column, type TotalRow } from '../components/DataTable';
 import { FileDropRow, MediaViewer, type MediaItem } from '../components/Attachments';
 import { ClaimPapers, claimFileItem } from './claims/ClaimPapers';
 import { MoneyInput, DateField } from '../components/inputs';
@@ -24,10 +24,10 @@ import { useSession } from '../lib/session';
 import { mayWork } from '../lib/areaAccess';
 import { useApi } from '../lib/useApi';
 import { api, errorMessage } from '../lib/api';
-import { date, monthLabel, rm, todayMyt } from '../lib/format';
+import { date, monthLabel, plural, rm, todayMyt } from '../lib/format';
 import {
   RECEIPT_STATUS, RECEIPT_TONE, REQUEST_STATUS, REQUEST_TONE, describeClaimLine, postWithFiles, readReceipt, readRequestBill, receiptFileHref, renoReviewFileHref, requestBillFill, requestFileHref, thisMonthMyt,
-  type ClaimFile, type ClaimLine, type Me, type MyFloat, type PaymentRequest, type Receipt
+  type ClaimFile, type ClaimLine, type Me, type MyFloat, type PaymentRequest, type Receipt, type ReceiptStatus
 } from '../lib/claims';
 import { canResubmit, fixOnUtilityBills, lineDraftOf, reasonNote, wantedOnAgain } from '../lib/requestResubmit';
 import { balanceSen, billLabel, canAskBalance, onBill, quoteTotalOfNote, updatedFromBill } from '../lib/requestApInvoice';
@@ -479,6 +479,17 @@ const canDeleteReceipt = (receipt: Receipt) => receipt.status === 'HANDED_IN';
 
 const receiptStatus = (receipt: Receipt) => ({ label: RECEIPT_STATUS[receipt.status], tone: RECEIPT_TONE[receipt.status] });
 const requestStatus = (request: PaymentRequest) => ({ label: REQUEST_STATUS[request.status], tone: REQUEST_TONE[request.status] });
+const NOT_PAID_BACK: ReadonlySet<ReceiptStatus> = new Set(['REJECTED', 'REPLACED']);
+const isPaidBack = (receipt: Receipt) => !NOT_PAID_BACK.has(receipt.status);
+
+function receiptsTotalRow(receipts: Receipt[]): TotalRow {
+  const counted = receipts.filter(isPaidBack);
+  return {
+    label: <>Total <span className="font-normal text-muted-ink">· {plural(counted.length, 'receipt')}</span></>,
+    cells: { amount: rm(counted.reduce((sumSen, receipt) => sumSen + receipt.amountSen, 0)) },
+  };
+}
+
 const paybackRoute = (receipt: Receipt) => (receipt.floatId ? 'Petty cash' : 'Finance, by transfer');
 /** Who finance pays, on the list: one person hands claims in for several (chew, 16 Dec 2026). */
 const paybackTo = (receipt: Receipt) => (!receipt.floatId && receipt.bank ? `Finance, to ${receipt.bank.accountName}` : paybackRoute(receipt));
@@ -669,13 +680,13 @@ function Mine({ month, onMonthChange, onHandIn, onEdit }: { month: string; onMon
   const [openReceipt, setOpenReceipt] = useState<Receipt | null>(null);
   const [openRequest, setOpenRequest] = useState<PaymentRequest | null>(null);
   const rCols: Column<Receipt>[] = [
-    { key: 'date', label: 'Date', type: 'date', value: r => r.spendDate },
+    { key: 'date', label: 'Date', type: 'date', value: r => r.spendDate, phone: 'meta' },
     { key: 'no', label: 'Receipt', value: r => r.receiptNo, sub: r => r.poNumber ?? null },
-    { key: 'shop', label: 'Shop', value: r => r.vendorName ?? '', sub: r => r.lines.map(l => l.description).filter(Boolean).join('; ') },
-    { key: 'amount', label: 'Amount', type: 'money', value: r => r.amountSen },
+    { key: 'shop', label: 'Shop', value: r => r.vendorName ?? '', sub: r => r.lines.map(l => l.description).filter(Boolean).join('; '), phone: 'title' },
+    { key: 'amount', label: 'Amount', type: 'money', value: r => r.amountSen, struck: r => !isPaidBack(r) },
     { key: 'status', label: 'Status', type: 'status', status: receiptStatus, sub: r => r.rejectReason ?? paybackTo(r) },
     {
-      key: 'act', label: '', value: () => '', phone: 'hide', noExport: true,
+      key: 'act', label: '', value: () => '', phone: 'hide', noExport: true, align: 'right', width: 112,
       render: receipt => (canDeleteReceipt(receipt) ? (
         <Button variant="danger" size="sm" icon={<Icon name="Trash2" size="sm" />} onClick={event => { event.stopPropagation(); setReceiptToDelete(receipt); }}>Delete</Button>
       ) : null),
@@ -692,7 +703,7 @@ function Mine({ month, onMonthChange, onHandIn, onEdit }: { month: string; onMon
       return note?.now ? note.text : pvs || billLabel(q) || note?.text || '';
     } },
     {
-      key: 'act', label: '', value: () => '', phone: 'action', noExport: true,
+      key: 'act', label: '', value: () => '', phone: 'action', noExport: true, align: 'right', width: 190,
       render: q => (canWithdraw(q) ? (
         <Button variant="secondary" size="sm" icon={<Icon name="Undo2" size="sm" />} onClick={e => { e.stopPropagation(); setWithdraw(q); }}>Withdraw</Button>
       ) : canResubmit(q) ? (
@@ -704,7 +715,7 @@ function Mine({ month, onMonthChange, onHandIn, onEdit }: { month: string; onMon
   ];
   return (
     <div className="flex flex-col gap-4">
-      <DataTable id="my-claims-receipts" toolbar={<MonthToolbar title="My receipts" count={receipts.data?.receipts.length} month={month} onMonthChange={onMonthChange} />} columns={rCols} rows={receipts.data?.receipts ?? null} rowKey={r => r.id} loading={receipts.loading} error={receipts.error} onRetry={receipts.reload}
+      <DataTable id="my-claims-receipts" toolbar={<MonthToolbar title="My receipts" count={receipts.data?.receipts.length} month={month} onMonthChange={onMonthChange} />} columns={rCols} rows={receipts.data?.receipts ?? null} rowKey={r => r.id} totalRow={receipts.data ? receiptsTotalRow(receipts.data.receipts) : undefined} loading={receipts.loading} error={receipts.error} onRetry={receipts.reload}
         onRowClick={setOpenReceipt} empty={{ title: noReceiptsIn(month), body: 'Receipts are listed by the date on the receipt.', action: { label: 'Hand in a receipt', onClick: () => onHandIn('claim') } }} />
       <DataTable id="my-claims-requests" toolbar={<TableTitle title="Asked finance to pay" count={requests.data?.requests.length} note="all months" />} columns={qCols} rows={requests.data?.requests ?? null} rowKey={q => q.id} loading={requests.loading} error={requests.error} onRetry={requests.reload}
         onRowClick={setOpenRequest} empty={{ title: 'Nothing asked yet', action: { label: 'Ask finance to pay', onClick: () => onHandIn('direct') } }} />
