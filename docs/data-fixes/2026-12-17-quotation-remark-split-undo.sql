@@ -1,4 +1,4 @@
--- UNDO of the quotation remark split (2026-12-17-quotation-remark-split.sql), ready to run, NOT applied. Kept here, not
+-- UNDO of the quotation remark split (migrations-pg/0496_quotation_remark_split.sql), ready to run, NOT applied. Kept here, not
 -- in migrations-pg, so no migrate run picks it up by itself.
 --
 -- What it does, all or nothing: every line the split changed gets back the description and remark it had before, from
