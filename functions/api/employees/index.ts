@@ -4,7 +4,7 @@ import { requireSession, isFieldRole, type Session } from '../../_lib/auth';
 import { hasEmployees, listEmployees, findEmployee, hasRenovationDepartment, hasRenovatorBrand, isActiveRenovationBrand, saveRenovationPerson, moveIntoRenovation, isInRenovation, deleteEmployee, type DeleteRefusal } from '../../_lib/hr';
 import { employeeInput, renovationPersonInput, type Employee, type EmployeeInput, type RenovationPersonInput } from '../../_lib/hrFields';
 import { hasPayroll } from '../../_lib/payroll';
-import { followLeaderTick } from '../../_lib/fieldAccess';
+import { fieldEmailProblem, followLeaderTick, saveFieldEmail } from '../../_lib/fieldAccess';
 
 const MANAGE = ['management']; // everyone else follows their level in HR (functions/_lib/access.ts)
 const NOT_MIGRATED = 'The employee record needs a database update (migration 0165) that has not been applied yet.';
@@ -46,6 +46,9 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env }) => {
   const found = await findEmployee(env, by);
   if (!found) return fail('NOT_FOUND', 'That person is not an in-house cleaner, technician or Renovation employee.', 404);
   const before = renovation?.isNew ? { ...found, id: null } : found;
+  const typedEmail = typeof b?.email === 'string' ? b.email : null;
+  const emailProblem = typedEmail !== null && found.userId ? await fieldEmailProblem(env, found.userId, typedEmail) : null;
+  if (emailProblem) return fail('VALIDATION', 'Some fields need a fix.', 422, { email: emailProblem });
 
   const e = parsed.data;
   // Resigned people keep their record; an active one has no last day.
@@ -89,6 +92,7 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env }) => {
       crypto.randomUUID(), id, e.basicSalarySen, from, before.id ? `Was ${before.basicSalarySen} sen` : 'First salary', session.userId, now);
   }
 
+  if (typedEmail !== null && found.userId) await saveFieldEmail(env, found.userId, typedEmail);
   const after = await findEmployee(env, by);
   if (!renovation && before.position !== e.position) await followLeaderTick(env, after?.userId ?? null, e.position === 'leader');
   await audit(env, {
