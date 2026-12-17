@@ -36,8 +36,8 @@ const STATUS: Record<string, { tone: 'success' | 'warning' | 'error' | 'neutral'
   REJECTED: { tone: 'error', label: 'Rejected', blurb: 'Rejected' },
   EXPIRED: { tone: 'error', label: 'Expired', blurb: 'Expired' },
 };
-const LINE_COLUMNS = ['item', 'qty', 'unit', 'disc', 'total', 'photos'];
-const AREA_COLUMNS = ['item', 'qty', 'unit', 'disc', 'total'];
+const LINE_COLUMNS = ['item', 'qty', 'unit', 'disc', 'total', 'remark', 'photos'];
+const AREA_COLUMNS = ['item', 'qty', 'unit', 'disc', 'total', 'remark'];
 
 function QuotationView_({ view }: { view: QuotationView }) {
   const { quotation, revision, revisions } = view;
