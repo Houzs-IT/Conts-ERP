@@ -235,7 +235,7 @@ function RowView({ r, edits, onChange, disabled, drag }: { r: RoomRow; edits: Vo
 
       <div className="min-w-0 lg:order-1">
         {line && !isRemoved && !disabled ? (
-          <VoItemPicker mode="replace" value={r.sku} title={`Change item · ${r.name}`} onPick={(p) => onChange(swapLine(edits, line, p))} />
+          <VoItemPicker mode="replace" value={r.sku} title={`Change item · ${r.name}`} onPick={(p) => onChange(swapLine(edits, line, p, r.spec))} />
         ) : (
           <span className={cn('block truncate font-mono text-[11.5px]', isRemoved && 'text-err line-through')}>{r.sku ?? '-'}</span>
         )}
