@@ -11,7 +11,7 @@ import { useAuth } from '../../auth/AuthContext';
 import { useToast } from '../../hooks/useToast';
 import { refusalOf, useRenoMutation } from '../../lib/renovation/api';
 import {
-  createPackage, KIND_LABEL, KIND_LONG, NO_AREA, nextPackageCode, productLinesOf, type PackageKind, type PackageSection, type PackageStatus,
+  createPackage, getPackage, KIND_LABEL, KIND_LONG, NO_AREA, nextPackageCode, productLinesOf, usePackages, type PackageKind, type PackageSection, type PackageStatus,
 } from '../../lib/renovation/renovationPackagesApi';
 import { Card, ErrorBanner, Field, inputCls, rm } from './shared';
 import { AddAreaBar, emptyArea, PackageAddSearch, PackageLinesTable, withoutBlankLines } from './RenovationPackageLines';
@@ -40,6 +40,7 @@ export function RenovationPackageSetup(): ReactElement {
   const [bulk, setBulk] = useState<{ o: number | null; d: number | null }>({ o: null, d: null });
   const [error, setError] = useState<string | null>(null);
   const [added, setAdded] = useState<string | null>(null);
+  const existingPackages = usePackages().data?.packages ?? [];
 
   useEffect(() => {
     if (codeTyped.current) return;
@@ -54,6 +55,20 @@ export function RenovationPackageSetup(): ReactElement {
     if (k === 'KIT') setAreas((a) => [{ ...emptyArea(''), lines: a.flatMap((s) => s.lines) }]);
     else setAreas((a) => (a.length === 1 && !a[0].heading ? [{ ...emptyArea('Living room'), lines: a[0].lines }, emptyArea('Master bedroom')] : a));
     setCur(0);
+  };
+
+  const copyFromExisting = async (sourceId: string) => {
+    if (!sourceId) return;
+    setError(null);
+    try {
+      const source = await getPackage(sourceId);
+      const next = await nextPackageCode(source.kind);
+      codeTyped.current = true;
+      setKind(source.kind); setCode(next.code); setName(`${source.name} (copy)`); setBuilding(source.building); setUnitType(source.unitType); setSalesNote(source.salesNote);
+      setAreas(source.sections.length ? source.sections.map((section) => ({ ...section, id: undefined, lines: section.lines.map((line) => ({ ...line, id: undefined, fromPackageId: null })) })) : [emptyArea('')]);
+      setCur(0);
+      toast.success(`Copied ${source.code}. Change what you need, then save.`);
+    } catch (e) { setError(refusalOf(e).message); }
   };
 
   const lines = productLinesOf(withoutBlankLines(areas));
@@ -112,6 +127,11 @@ export function RenovationPackageSetup(): ReactElement {
 
       {step === 1 && (
         <Card title="Basic info">
+          <div className="mb-3 max-w-[560px]">
+            <Field label="Start from an existing package (optional)"><select className={inputCls} value="" onChange={(e) => void copyFromExisting(e.target.value)}>
+              <option value="">Copy areas, products, options and remarks from...</option>
+              {existingPackages.map((existing) => <option key={existing.id} value={existing.id}>{existing.code} · {existing.name}</option>)}</select></Field>
+          </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <Field label="Type"><select className={inputCls} value={kind} onChange={(e) => changeKind(e.target.value as PackageKind)}>
               <option value="PACKAGE">{KIND_LONG.PACKAGE}</option><option value="KIT">{KIND_LONG.KIT}</option></select></Field>

@@ -61,6 +61,7 @@ import { PhoneInput } from "../vendor/scm/components/PhoneInput";
 import { DateField } from "../vendor/scm/components/DateField";
 import { useNotify } from "../vendor/scm/components/NotifyDialog";
 import { todayMyt } from "../vendor/scm/lib/dates";
+import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL, ADDRESS_LINE_1_PLACEHOLDER, ADDRESS_LINE_2_PLACEHOLDER } from "../lib/addressLineCopy";
 
 type ItemRow = { id?: unknown; line_delivery_date?: unknown; line_delivery_date_overridden?: unknown };
 
@@ -229,8 +230,8 @@ export function MobileDoHeaderEdit({ id, onBack, onSaved }: {
       {choice("Salesperson", "salespersonId", "salespersonId", salesStaff.map((s) => [s.id, s.name]))}
 
       {section("Delivery address")}
-      {text("Address line 1", "address1", "address1", { placeholder: "Unit, street, area" })}
-      {text("Address line 2", "address2", "address2", { placeholder: "Apt, floor, building (optional)" })}
+      {text(ADDRESS_LINE_1_LABEL, "address1", "address1", { placeholder: ADDRESS_LINE_1_PLACEHOLDER })}
+      {text(ADDRESS_LINE_2_LABEL, "address2", "address2", { placeholder: ADDRESS_LINE_2_PLACEHOLDER })}
       {field("State", (
         <StatePicker compact value={form.state} disabled={addrLocked} placeholder="Pick state" selectClassName="cal-sel"
           onChange={(next) => {

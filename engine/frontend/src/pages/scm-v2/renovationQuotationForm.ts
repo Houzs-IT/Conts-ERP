@@ -22,6 +22,7 @@ export interface QuoteFormLine {
   discountSen: number;
   unitCostSen: number;
   remark: string;
+  variants: Record<string, unknown>;
 }
 
 export interface QuoteSources {
@@ -92,7 +93,7 @@ export function seedQuoteForm(sections: readonly DocSection[], newRid: () => str
       const discountSen = openingDiscount(l);
       lines.push({
         rid, itemCode: l.itemCode ?? '', description: l.description, uom: (l.measure ? l.measureUom : null) ?? l.uom ?? 'UNIT', qty: formQty(l),
-        unitPriceSen: l.unitPriceSen, discountSen, unitCostSen: l.unitCostSen, remark: l.remark ?? '',
+        unitPriceSen: l.unitPriceSen, discountSen, unitCostSen: l.unitCostSen, remark: l.remark ?? '', variants: l.variants ?? {},
       });
       lineRoom[rid] = room;
       sources.lines[rid] = l;
@@ -116,7 +117,8 @@ export function packageIntoForm(sections: readonly DocSection[], rooms: readonly
       const rid = newRid();
       lines.push({
         rid, itemCode: packageLine.itemCode, description: packageLine.description, uom: (packageLine.measure ? packageLine.measureUom : null) ?? packageLine.uom ?? 'UNIT', qty: formQty(packageLine),
-        unitPriceSen: packageLine.unitPriceSen, discountSen: 0, unitCostSen: packageLine.unitCostSen, remark: '',
+        unitPriceSen: packageLine.unitPriceSen, discountSen: 0, unitCostSen: packageLine.unitCostSen,
+        remark: packageLine.remark ?? '', variants: packageLine.variants ?? {},
       });
       lineRoom[rid] = room;
       sourceLines[rid] = { ...packageLine, voChange: null };
@@ -173,7 +175,7 @@ export function sectionsFromForm(
           ...(o ?? emptyDocLine(heading)),
           room: heading, itemCode: l.itemCode.trim() || (o?.itemCode ?? null), uom: l.uom || null, ...(unchanged ? { qty: o.qty, measure: o.measure, measureUom: o.measureUom } : qtyFields(l.qty, l.uom, Boolean(o?.measure))),
           unitPriceSen: l.unitPriceSen, unitCostSen: l.unitCostSen,
-          description: l.description, remark: l.remark.trim(),
+          description: l.description, remark: l.remark.trim(), variants: l.variants,
           discountBp: unchanged ? o.discountBp : gross > 0 ? Math.min(10000, Math.round((l.discountSen / gross) * 10000)) : 0,
           amountOverrideSen: unchanged ? o.amountOverrideSen : null,
         };
@@ -224,6 +226,7 @@ export function quotationLines(sections: readonly DocSection[]): { rows: Quotati
       rows.push({
         id, item_code: l.itemCode ?? '', description: descriptionWithRemark(l), description2: null, uom: (l.measure ? l.measureUom : null) ?? l.uom ?? '', qty: formQty(l), unit_price_sen: l.unitPriceSen,
         discount_sen: s.lumpSumSen != null ? 0 : Math.max(0, gross - total), total_sen: total,
+        item_group: 'RENOVATION', variants: l.variants ?? null,
       });
       byItem[id] = room;
     });

@@ -44,7 +44,7 @@ export function CustomerInfoCard({ d, canWrite, onDone, onError: _onError }: {
   async function save() {
     if (!editing) return;
     setTried(true);
-    const miss = missingFields(editing);
+    const miss = missingFields(editing, false);
     if (miss.size > 0) { setError(`Fill in: ${[...miss].join(", ")}.`); return; }
     setBusy(true);
     setError(null);
@@ -95,7 +95,7 @@ export function CustomerInfoCard({ d, canWrite, onDone, onError: _onError }: {
           </>}
         >
           <CustomerBlock mode="project" value={editing} onChange={setEditing} lists={lists.data ?? undefined} project={p} disabled={busy}
-            missing={tried ? missingFields(editing) : undefined} />
+            missing={tried ? missingFields(editing, false) : undefined} />
           <p className="mt-3 text-xs text-ink-secondary">Open sales orders of this project take these values when you save.</p>
           {error && <p role="alert" className="mt-2 text-sm text-err">{error}</p>}
         </Dialog>

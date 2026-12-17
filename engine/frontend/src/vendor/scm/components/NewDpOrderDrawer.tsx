@@ -46,6 +46,7 @@ import { api } from '../../../api/client';
 import { useProjectSearch } from '../../../lib/projectSearch';
 import styles from '../../../pages/scm-v2/Suppliers.module.css';
 import { DateField } from "./DateField";
+import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL } from '../../../lib/addressLineCopy';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -663,11 +664,11 @@ export const NewDpOrderDrawer = ({ onClose }: { onClose: () => void }) => {
           </div>
 
           <label style={fieldRow}>
-            <div className={styles.eyebrow} style={{ marginBottom: 'var(--space-1)' }}>Address line 1</div>
+            <div className={styles.eyebrow} style={{ marginBottom: 'var(--space-1)' }}>{ADDRESS_LINE_1_LABEL}</div>
             <input className={styles.searchInput} style={inputStyle} value={form.address1} onChange={(e) => set('address1', e.target.value)} />
           </label>
           <label style={fieldRow}>
-            <div className={styles.eyebrow} style={{ marginBottom: 'var(--space-1)' }}>Address line 2</div>
+            <div className={styles.eyebrow} style={{ marginBottom: 'var(--space-1)' }}>{ADDRESS_LINE_2_LABEL}</div>
             <input className={styles.searchInput} style={inputStyle} value={form.address2} onChange={(e) => set('address2', e.target.value)} />
           </label>
           <div style={row2}>

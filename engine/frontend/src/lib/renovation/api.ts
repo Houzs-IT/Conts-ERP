@@ -40,7 +40,9 @@ export interface DocLine {
   deliveryAfterDays?: number | null;
   /** Packages module (owner, 20 Nov 2026): the package the line was added from; screen only, never printed. */
   fromPackageId?: string | null;
+  /** A package line's remark and option picks (migration 0493); they travel onto the order line. */
   remark?: string;
+  variants?: Record<string, unknown>;
   pageBreakBefore: boolean;
   voChange?: 'ADD' | 'OMIT' | null;
   omitTargetLineId?: string | null;
@@ -213,7 +215,7 @@ export interface VoLineEdit {
   soItemId: string; qty?: number; measure?: number | null; itemCode?: string; unitPriceSen?: number; remove?: boolean; label?: string;
   variants?: Record<string, unknown>; remark?: string;
 }
-export interface VoLineAdd { room: string; itemCode: string; qty: number; measure?: number | null; uom?: string | null; unitPriceSen: number; label?: string; fromPackageId?: string | null; remark?: string }
+export interface VoLineAdd { room: string; itemCode: string; qty: number; measure?: number | null; uom?: string | null; unitPriceSen: number; label?: string; fromPackageId?: string | null; remark?: string; variants?: Record<string, unknown> }
 export interface VoEdits { lines: VoLineEdit[]; adds: VoLineAdd[] }
 
 export interface PoFlag {
@@ -427,6 +429,7 @@ export function sectionsForSave(sections: DocSection[]): unknown[] {
       processingAfterDays: l.processingAfterDays ?? null, deliveryAfterDays: l.deliveryAfterDays ?? null,
       ...(l.fromPackageId ? { fromPackageId: l.fromPackageId } : {}),
       ...(l.remark ? { remark: l.remark } : {}),
+      ...(l.variants && Object.keys(l.variants).length > 0 ? { variants: l.variants } : {}),
       ...(l.voChange ? { voChange: l.voChange, omitTargetLineId: l.omitTargetLineId ?? null, omitQty: l.omitQty ?? null } : {}),
     })),
   }));

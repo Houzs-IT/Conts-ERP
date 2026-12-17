@@ -95,6 +95,7 @@ import "./mobile.css";
 
 import { isFocLine } from '../vendor/scm/lib/foc-line';
 import { formLineOf, qtyText } from '../vendor/scm/lib/so-line-measure';
+import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL } from '../lib/addressLineCopy';
 /* Shapes are the subset of the /mfg-sales-orders/:docNo + /:docNo/payments
    responses the mobile detail screen reads. The backend camelCases nothing —
    these are the raw snake_case columns. */
@@ -1053,8 +1054,8 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
                 postcode ?? address4; State = customer_state; Country =
                 customer_country. Individually em-dashed when blank. */}
             <div className="card"><div className="card-h"><span className="card-t">Delivery address</span></div><div className="card-b">
-              <RoField label="Address line 1" value={val(h.address1)} />
-              <RoField label="Address line 2" value={val(h.address2)} />
+              <RoField label={ADDRESS_LINE_1_LABEL} value={val(h.address1)} />
+              <RoField label={ADDRESS_LINE_2_LABEL} value={val(h.address2)} />
               <div style={{ display: "flex", gap: 9 }}>
                 <div style={{ flex: 1, minWidth: 0 }}><RoField label="City" value={val(h.city ?? h.address3)} /></div>
                 <div style={{ flex: 1, minWidth: 0 }}><RoField label="Postcode" value={val(h.postcode ?? h.address4)} mono /></div>

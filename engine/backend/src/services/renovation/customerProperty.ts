@@ -331,7 +331,7 @@ const clip = (v: unknown, max: number): string => (typeof v === "string" ? v.tri
 
 /** The project's Customer info as the shared block sends it, checked by the SO's own rules (same required
     fields, same number checks). `problems` empty means it may be saved. */
-export async function readProjectCustomerInfo(db: Db, b: Record<string, unknown>): Promise<{ value: Partial<Record<SharedFieldKey, unknown>>; problems: PropertyProblem[] }> {
+export async function readProjectCustomerInfo(db: Db, b: Record<string, unknown>, isNew: boolean): Promise<{ value: Partial<Record<SharedFieldKey, unknown>>; problems: PropertyProblem[] }> {
   const { value: prop, problems } = readPropertyInput(b);
   const value: Partial<Record<SharedFieldKey, unknown>> = {
     customerName: clip(b.customerName, 160), customerPhone: clip(b.customerPhone, 40), customerEmail: clip(b.customerEmail, 160),
@@ -345,7 +345,7 @@ export async function readProjectCustomerInfo(db: Db, b: Record<string, unknown>
     if (!ok) problems.push({ code: "salesperson_unknown", message: "That salesperson is not an employee here.", field: "Salesperson" });
   }
   const invalid = new Set(problems.map((p) => p.field));
-  for (const p of renoSoRequiredProblems({ customerName: String(value.customerName), phone: String(value.customerPhone), address1: String(value.address1), property: prop })) {
+  for (const p of renoSoRequiredProblems({ customerName: String(value.customerName), phone: String(value.customerPhone), address1: String(value.address1), address2: String(value.address2), state: String(value.state), city: String(value.city), postcode: String(value.postcode), isNew, property: prop })) {
     if (!invalid.has(p.field)) problems.push(p);
   }
   return { value, problems };

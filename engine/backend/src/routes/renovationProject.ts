@@ -40,7 +40,7 @@ import { audit } from "../services/audit";
 import { cleanNewWorkType, cleanWorkTypePatch, listWorkTypes } from "../services/renovation/workTypes";
 import { FILL_SLA_DATES_SQL } from "../scm/lib/renovation-sla";
 import { SUPPLY_CONDITION_LABEL } from "../services/renovation/conditions";
-import { staffViewReady, syncPeopleFromUsers } from "../services/renovation/peopleSync";
+import { projectPicViewReady, staffViewReady, syncPeopleFromUsers } from "../services/renovation/peopleSync";
 import { brandVisibleSql, loadBrandSide } from "../services/projectBrandScope";
 import { hasPermission } from "../services/permissions";
 import { DESIGN_OVERRIDE_PERMISSION, amendmentNeedsApproval, amendmentState } from "../services/renovation/designAmendments";
@@ -137,20 +137,31 @@ app.get("/people", requireAnyAccess(["projects.list", "projects.maintenance"]), 
     // The list must still open (old records, pickers' current values) when the accounts cannot be read.
     console.error("[renovation] people sync failed", e);
   }
+  let hasPicView = false;
+  try {
+    hasPicView = fromUsers && (await projectPicViewReady(db(c)));
+  } catch (e) {
+    console.error("[renovation] project PIC view check failed", e);
+  }
   const activeArg = active === "1" ? true : active === "0" ? false : null;
   const res = await db(c).prepare(
     fromUsers
       ? `SELECT ${PP_COLS}, s.position, s.department, (pp.pos_user_id IS NOT NULL AND pp.active) AS offered,
-                  (pp.pos_user_id IS NOT NULL) AS linked, (pp.pos_user_id IS NULL AND pp.active AND 'site_crew' = ANY(pp.roles)) AS crew
+                  (pp.pos_user_id IS NOT NULL) AS linked, (pp.pos_user_id IS NULL AND pp.active AND 'site_crew' = ANY(pp.roles)) AS crew,
+                  ${hasPicView ? "COALESCE(pic.holds, false)" : "true"} AS pic, ${hasPicView ? "COALESCE(pic.ticked, false)" : "false"} AS pic_ticked
            FROM project_people pp LEFT JOIN conts_staff s ON s.id = pp.pos_user_id
+                ${hasPicView ? "LEFT JOIN conts_project_pic pic ON pic.user_id = pp.pos_user_id" : ""}
           WHERE true${coSql(c, "pp.company_id")} AND (? = '' OR ? = ANY(pp.roles)) AND (?::boolean IS NULL OR pp.active = ?::boolean)
           ORDER BY pp.active DESC, lower(pp.name)`
       : `SELECT ${PERSON_COLS}, NULL AS position, NULL AS department, active AS offered, false AS linked,
-                (active AND 'site_crew' = ANY(roles)) AS crew FROM project_people
+                (active AND 'site_crew' = ANY(roles)) AS crew, true AS pic, false AS pic_ticked FROM project_people
           WHERE true${coSql(c)} AND (? = '' OR ? = ANY(roles)) AND (?::boolean IS NULL OR active = ?::boolean)
           ORDER BY active DESC, lower(name)`,
-  ).bind(role, role, activeArg, activeArg).all();
-  return c.json({ data: res.results ?? [], roles: PERSON_ROLES, fromUsers });
+  ).bind(role, role, activeArg, activeArg).all<{ offered: boolean; pic_ticked: boolean }>();
+  const people = res.results ?? [];
+  // Until someone is ticked for Project PIC, everyone stays offered, so a project can still be created.
+  const picListed = people.some((p) => p.offered && p.pic_ticked);
+  return c.json({ data: people, roles: PERSON_ROLES, fromUsers, picListed });
 });
 
 /* Which projects and site tasks each person is crew on (owner, 16 Oct 2026: Project Maintenance shows it next to
