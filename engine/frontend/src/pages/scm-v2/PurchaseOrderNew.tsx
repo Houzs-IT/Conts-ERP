@@ -72,6 +72,8 @@ import { NumberInput } from '../../vendor/scm/components/NumberInput';
 import { DiscountInput } from '../../vendor/scm/components/DiscountInput';
 import { SpecialOrders } from '../../vendor/scm/components/SpecialOrders';
 import { PO_LINE_CONTROL, PO_LINE_IDENTITY_GRID, PO_LINE_PRICING_GRID, PoLineCardBody, PoLineCardFrame, PoLineCategoryBadge, PoLineField, PoLineFieldLabel, PoLineHeader, PoLineRemoveButton } from '../../vendor/scm/components/PoLineCardShell';
+import { PoLineTotalField } from '../../conts/PoLineTotalField';
+import { withTotal } from '../../conts/poLineTotal';
 import { specialOrderSurface } from '../../vendor/scm/lib/special-order-surface';
 import { ActionResultDialog } from '../../vendor/scm/components/ActionResultDialog';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
@@ -115,6 +117,10 @@ type DraftLine = {
   qty: number;
   unitPriceSen: number;
   discountSen?: number;
+  /** Conts — the total typed in the line's Total box, which a new qty keeps, and the sen of the discount that even it
+      out (conts/poLineTotal.ts). Not saved: the PO keeps qty, price and discount. */
+  totalSen?: number | null;
+  roundingSen?: number;
   deliveryDate?: string;
   /* Mig 0026 — supplier-revised per-line delivery dates (optional). The
      supplier pushes the date back; effective = MAX over non-null of
@@ -757,6 +763,9 @@ export const PurchaseOrderNew = () => {
   // ── Helpers ─────────────────────────────────────────────────────────
   const setLine  = (rid: string, patch: Partial<DraftLine>) =>
     setLines((prev) => prev.map((l) => (l.rid === rid ? { ...l, ...patch } : l)));
+  /* Conts — the qty, price, discount and Total boxes: a typed total works the price out (conts/poLineTotal.ts). */
+  const priceLine = (rid: string, patch: Partial<DraftLine>) =>
+    setLines((prev) => prev.map((l) => (l.rid === rid ? { ...l, ...withTotal(l, patch) } : l)));
   const addLine  = () => setLines((prev) => [...prev, { ...newLine(), warehouseId: purchaseLocationId || undefined, deliveryDate: expectedAt || undefined }]);
   const dropLine = (rid: string) => setLines((prev) =>
     prev.filter((l) => l.rid !== rid),
@@ -1722,16 +1731,16 @@ export const PurchaseOrderNew = () => {
                       value={l.qty}
                       sign="unsigned"
                       decimal={false}
-                      onValueChange={(n) => setLine(l.rid, { qty: n ?? 0 })}
+                      onValueChange={(n) => priceLine(l.rid, { qty: n ?? 0 })}
                       className={`${styles.fieldInput} ${PO_LINE_CONTROL} tabular-nums`}
                       style={{ textAlign: 'right' }}
                     />
                   </PoLineField>
-                  <PoLineField label={`Unit Price (${currency})`} className="lg:col-span-3">
+                  <PoLineField label={`Unit Price (${currency})`} className="lg:col-span-2">
                     <MoneyInput
                       bare
                       valueSen={l.unitPriceSen}
-                      onCommit={(sen) => setLine(l.rid, { unitPriceSen: sen ?? 0, priceTouched: true })}
+                      onCommit={(sen) => priceLine(l.rid, { unitPriceSen: sen ?? 0, priceTouched: true })}
                       inputClassName={`${styles.fieldInput} ${PO_LINE_CONTROL} tabular-nums`}
                       selectOnFocus
                     />
@@ -1741,13 +1750,14 @@ export const PurchaseOrderNew = () => {
                       bare
                       valueSen={l.discountSen ?? 0}
                       baseSen={l.qty * l.unitPriceSen}
-                      onCommit={(sen) => setLine(l.rid, { discountSen: sen ?? 0 })}
+                      onCommit={(sen) => priceLine(l.rid, { discountSen: sen ?? 0 })}
                       inputClassName={`${styles.fieldInput} ${PO_LINE_CONTROL} tabular-nums`}
                       selectOnFocus
                       currency={currency}
                     />
                   </PoLineField>
-                  <PoLineField label="Delivery Date" className="lg:col-span-3">
+                  <PoLineTotalField lineNumber={idx + 1} line={l} currency={currency} onTotal={(totalSen) => priceLine(l.rid, { totalSen })} />
+                  <PoLineField label="Delivery Date" className="lg:col-span-2">
                     <DateField
                       fullWidth
                       value={l.deliveryDate ?? ''}
