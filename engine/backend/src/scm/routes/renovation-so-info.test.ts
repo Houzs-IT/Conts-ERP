@@ -73,7 +73,7 @@ describe('click sweep F9: rooms on a renovation contract', () => {
 
 describe('address lines on a renovation SO', () => {
   const head = { customerName: 'Tan', phone: '', address1: 'A-1' };
-  const block = readRenovationBlock({ propertyType: 'Condo', layoutLabel: 'Studio', builtUpSqft: 500 });
+  const block = readRenovationBlock({ propertyType: 'Condo', layoutLabel: 'Studio', bedrooms: 1, bathrooms: 1, builtUpSqft: 500 });
 
   test('an existing order with blank address lines still saves', () => {
     expect(renovationSoProblems(block, { ...head, isNew: false })).toEqual([]);
