@@ -31,12 +31,14 @@ import { PhoneInput } from '../../vendor/scm/components/PhoneInput';
 import { StatusPill } from '../../vendor/scm/components/StatusPill';
 import {
   useConsignmentReturnDetail,
+  CONSIGNMENT_RETURN_REF,
   useUpdateConsignmentReturnHeader,
   useUpdateConsignmentReturnStatus,
   useAddConsignmentReturnItem,
   useUpdateConsignmentReturnItem,
   useDeleteConsignmentReturnItem,
 } from '../../vendor/scm/lib/consignment-return-queries';
+import { useDocNumberInAddress } from '../../lib/docRef';
 import { SoLineCard, emptySoLine, type SoLineDraft } from '../../vendor/scm/components/SoLineCard';
 import { buildVariantSummary, fmtDateOrDash, fmtMoneySen, orderLineIdentity } from '@2990s/shared';
 import { useAuth } from '../../auth/AuthContext';
@@ -160,7 +162,7 @@ const draftFromItem = (it: CrnItem): SoLineDraft => ({
 });
 
 export const ConsignmentReturnDetail = () => {
-  const { id } = useParams<{ id: string }>();
+  const { id: docRef } = useParams<{ id: string }>();
   const askConfirm = useConfirm();
   const notify = useNotify();
   /* Finance-viewer gate — cost / margin (the line columns AND the whole
@@ -169,7 +171,9 @@ export const ConsignmentReturnDetail = () => {
   const { user } = useAuth();
   const canFinance = canViewScmCosting(user);
   const [searchParams] = useSearchParams();
-  const detail = useConsignmentReturnDetail(id ?? null);
+  const detail = useConsignmentReturnDetail(docRef ?? null);
+  const id: string | undefined = detail.data?.deliveryReturn?.id;
+  useDocNumberInAddress(CONSIGNMENT_RETURN_REF, docRef, detail.data);
   const updateHeader = useUpdateConsignmentReturnHeader();
   const updateStatus = useUpdateConsignmentReturnStatus();
   const addItem = useAddConsignmentReturnItem();

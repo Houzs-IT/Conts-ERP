@@ -3,6 +3,7 @@ import { CLEAN_KINDS_SQL } from '../../../_lib/cleaning';
 import { CLEAN_DAY_SQL } from '../../../_lib/cleanOverdue';
 import { requireSession, isFieldRole } from '../../../_lib/auth';
 import { hasPassKeyJobs, syncPassKeyJobs } from '../../../_lib/passKeyJobs';
+import { can } from '../../../_lib/access';
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -17,6 +18,8 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   const id = String(params.id);
   const b = await request.json<any>().catch(() => null);
   if (!b || typeof b !== 'object') return fail('VALIDATION', 'Nothing to change.', 422);
+  const changesBookingNotes = b.staffNotes !== undefined || b.selfCheckIn !== undefined;
+  if (changesBookingNotes && !can(session, 'reservations', 'edit')) return fail('FORBIDDEN', 'Staff notes and self check-in need edit access to Reservations.', 403);
   const cur = await one<any>(env, 'SELECT id, unit_id, check_in, state, check_in_time, check_out_time, staff_notes FROM reservations WHERE id = ?', id);
   if (!cur) return fail('NOT_FOUND', 'That reservation does not exist.', 404);
 

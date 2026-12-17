@@ -3,6 +3,7 @@ import { requireSession, revokeSessions, sendPasswordReset, hashPassword } from 
 import { doorFor } from '../../../_lib/door';
 import { twoFactorTables } from '../../../_lib/twoFactor';
 import { signsInWithPin, tempPin } from '../../../_lib/fieldPin';
+import { endEngineAccess } from '../../../_lib/engineAccessEnd';
 
 const ACTIONS = ['reset_email', 'temp_password', 'revoke_sessions', 'unlock', 'reset_2fa'] as const;
 type Action = typeof ACTIONS[number];
@@ -61,6 +62,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   }
 
   await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: `user.${action}`, entityTable: 'users', entityId: id, after: { email: user.email } });
+  // Signed out everywhere here means signed out of the supply chain engine too (DC-02).
+  if (action === 'temp_password' || action === 'revoke_sessions') await endEngineAccess(env, id, { email: user.email, role: user.role });
   return json(result, 200, { 'cache-control': 'no-store' });
 };
 

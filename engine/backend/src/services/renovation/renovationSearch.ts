@@ -59,7 +59,7 @@ type Level = "none" | "view" | "edit" | "full";
 export type RenoSearchAccess = Record<string, Level | undefined>;
 
 /** The Property OS area whose level opens each kind (conts/access.ts maps the areas to the engine's pages). */
-const AREA_OF: Record<RenoSearchKind, string[]> = {
+export const AREA_OF: Record<RenoSearchKind, string[]> = {
   project: ["projects"],
   customer: ["scSales", "projects"],
   quotation: ["scSales"],

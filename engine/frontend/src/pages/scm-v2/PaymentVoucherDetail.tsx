@@ -25,6 +25,7 @@ import { Button } from '@2990s/design-system';
 import { fmtDate, fmtDateOrDash } from '../../vendor/shared/format';
 import {
   usePaymentVoucherDetail,
+  PAYMENT_VOUCHER_REF,
   useUpdatePaymentVoucher,
   useCancelPaymentVoucher,
   useSubmitPaymentVoucher,
@@ -38,6 +39,7 @@ import {
   usePvFiles, useUploadPvFile, useDeletePvFile, useReorderPvFiles, fetchPvFileBlobUrl,
   usePvReservations, NO_RESERVATIONS, useUpdatePvLines,
 } from '../../vendor/scm/lib/payment-voucher-queries';
+import { useDocNumberInAddress } from '../../lib/docRef';
 import { isRefundPurpose, pvTypeLabel, pvTypeOf } from '../../vendor/scm/lib/pv-type-label';
 import { DocFilesCard } from '../../vendor/scm/components/DocFilesCard';
 import { LineFilesButton } from '../../components/doc-attachments/DocAttachments';
@@ -70,8 +72,8 @@ import { fmtMoneySen } from '../../vendor/shared/format';
 import { ProjectLimitField } from '../../conts/ProjectLimitField';
 import { ProjectName, UnitName, UnitPicker } from '../../conts/Pickers';
 import {
-  DepartmentTag, LineSubSelect, LineTarget, lineDepartment, missingTarget, purposeOfNew, purposeOfSaved, purposePayload,
-  repurpose, useProjectSides, voucherLineCss, type PurposeDraft,
+  DepartmentTag, LinePaysSelect, LineSubSelect, LineTarget, claimLinksOf, lineDepartment, missingAccount, missingTarget, paidByLines, paysOfSaved, purposeOfNew,
+  purposeOfSaved, purposePayload, repurpose, useProjectSides, voucherLineCss, type LinePays, type PurposeDraft,
 } from '../../conts/VoucherLineFor';
 import { useSubDepartments } from '../../conts/subDepartmentQueries';
 const ICON    = { size: 16, strokeWidth: 1.75 } as const;
@@ -104,14 +106,17 @@ type EditLine = PurposeDraft & {
   description:      string;
   debitAccountCode: string;
   amountSen:      number;
+  /** The payment request or claim it pays (conts/combined-voucher.ts). */
+  pays?:            LinePays;
 };
 
-const newLine = (purpose: PurposeDraft = purposeOfNew([])): EditLine => ({
+const newLine = (purpose: PurposeDraft = purposeOfNew([]), pays?: LinePays): EditLine => ({
   rid:              `l${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
   description:      '',
   debitAccountCode: '',
   amountSen:      0,
   ...purpose,
+  ...(pays ? { pays } : {}),
 });
 
 function InfoCell({ label, value }: { label: string; value: ReactNode }) {
@@ -124,7 +129,7 @@ function InfoCell({ label, value }: { label: string; value: ReactNode }) {
 }
 
 export const PaymentVoucherDetail = () => {
-  const { id = '' } = useParams();
+  const { id: docRef = '' } = useParams();
   const [searchParams] = useSearchParams();
   const askConfirm = useConfirm();
   const notify = useNotify();
@@ -136,7 +141,9 @@ export const PaymentVoucherDetail = () => {
   const closeHistory = useCallback(() => setHistoryOpen(false), []);
   const navigate = useNavigate();
 
-  const detailQ = usePaymentVoucherDetail(id || null);
+  const detailQ = usePaymentVoucherDetail(docRef || null);
+  const id = detailQ.data ? String(detailQ.data.paymentVoucher.id) : '';
+  useDocNumberInAddress(PAYMENT_VOUCHER_REF, docRef, detailQ.data);
   const pv    = detailQ.data?.paymentVoucher as Record<string, any> | undefined;
   const lines = (detailQ.data?.lines ?? []) as Array<Record<string, any>>;
   /* The projects its lines name. An AP payment over invoices of two or more projects is split over them (chew 11 Nov
@@ -274,6 +281,10 @@ export const PaymentVoucherDetail = () => {
   const [editAdvanceSen, setEditAdvanceSen]       = useState<number>(0);
   const rolesQ = useAccountRoles();
 
+  /* Conts: the payment request or claim each line pays, and everything the voucher pays (LinePaysSelect). */
+  const linePays = paysOfSaved(lines, detailQ.data?.lineSources);
+  const paying = paidByLines(linePays);
+
   // A POSTED/CANCELLED voucher can never enter edit mode.
   useEffect(() => { if (!isDraft && isEditing) setIsEditing(false); }, [isDraft, isEditing]);
   // The in-page edit toggle leaves the URL alone, so an automatic stale-chunk
@@ -307,7 +318,7 @@ export const PaymentVoucherDetail = () => {
     /* Each line opens as what it was for: its unit, its project, or else its department (an older voucher's
        Rental line with no unit is a Unit line still to be filled in; see lineForOf). */
     const loaded: EditLine[] = lines.length > 0
-      ? lines.map((l) => {
+      ? lines.map((l, i) => {
           const saved = l as { unit_id?: string | null; project_id?: number | null; sub_department_id?: string | null };
           return {
             rid:              `l${l.id}`,
@@ -320,6 +331,7 @@ export const PaymentVoucherDetail = () => {
               projectId:  saved.project_id == null ? null : Number(saved.project_id),
               subDepartmentId: saved.sub_department_id ? String(saved.sub_department_id) : null,
             }),
+            ...(linePays[i] ? { pays: linePays[i] } : {}),
           };
         })
       : [newLine()];
@@ -375,8 +387,12 @@ export const PaymentVoucherDetail = () => {
   const setLine  = (rid: string, patch: Partial<EditLine>) =>
     setEditLines((prev) => prev.map((l) => (l.rid === rid ? { ...l, ...patch } : l)));
   const dropLine = (rid: string) => setEditLines((prev) => (prev.length <= 1 ? prev : prev.filter((l) => l.rid !== rid)));
-  /* A new line is for what the line above was for. */
-  const addLine  = () => setEditLines((prev) => [...prev, newLine(purposeOfNew(prev))]);
+  /* A new line, at the end or right below `afterRid`, is for what the line above was for and pays what it pays. */
+  const addLine  = (afterRid?: string) => setEditLines((prev) => {
+    const at = afterRid == null ? prev.length : prev.findIndex((l) => l.rid === afterRid) + 1;
+    const above = prev.slice(0, at);
+    return [...above, newLine(purposeOfNew(above), above.at(-1)?.pays), ...prev.slice(at)];
+  });
   /* A line's For, unit or project changed: what no longer applies goes, and the department follows. */
   const setLinePurpose = (rid: string, patch: Partial<Pick<PurposeDraft, 'lineFor' | 'unitId' | 'projectId' | 'subDepartmentId'>>) =>
     setEditLines((prev) => prev.map((l) => (l.rid === rid ? repurpose(l, patch, sideOf, subs) : l)));
@@ -508,7 +524,7 @@ export const PaymentVoucherDetail = () => {
     if (!isRefundPv && !apEdit && realLines.length === 0) { notify({ title: 'Add at least one line', body: 'Each line needs a debit account and an amount > 0.', tone: 'error' }); return; }
     if (!isRefundPv && !apEdit) {
       /* A Unit line names its unit, a Project line its project. */
-      const missing = missingTarget(editLines.map((l, i) => ({ ...l, n: i + 1 })).filter((l) => l.debitAccountCode && l.amountSen > 0));
+      const missing = missingAccount(editLines) ?? missingTarget(editLines.map((l, i) => ({ ...l, n: i + 1 })).filter((l) => l.debitAccountCode && l.amountSen > 0));
       if (missing) { void notify({ ...missing, tone: 'error' }); return; }
     }
     if (editOverAllocated) {
@@ -563,7 +579,7 @@ export const PaymentVoucherDetail = () => {
               debitAccountCode: l.debitAccountCode,
               amountSen:      l.amountSen,
               ...purposePayload(l, sideOf(l.projectId)),
-            })) }),
+            })), ...claimLinksOf(realLines) }),
         // Always send allocations for a SUPPLIER_PAYMENT edit (empty clears
         // them); FREIGHT/OTHER omit the key so the server leaves them untouched.
         ...(editApplyToPi ? { allocations: sendAllocations } : {}),
@@ -975,7 +991,12 @@ export const PaymentVoucherDetail = () => {
                       <td style={{ padding: '6px 8px' }}>{accountLabel(l.debit_account_code)}{isRefundPv && pv.payee_name ? ` · ${pv.payee_name}` : ''}</td>
                       <td style={{ padding: '6px 8px' }}>
                         <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-                          <span style={{ flex: 1, minWidth: 0 }}>{l.description || '—'}</span>
+                          <span style={{ flex: 1, minWidth: 0 }}>
+                            {l.description || '—'}
+                            {paying.length > 1 && detailQ.data?.lineSources?.[String(l.id)] && (
+                              <span style={{ display: 'block', fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' }}>Pays {detailQ.data.lineSources[String(l.id)]}</span>
+                            )}
+                          </span>
                           <LineFilesButton docType="payment_voucher" docId={String(pv.id)} lineId={String(l.id)} canEdit={pv.status !== 'CANCELLED'} />
                         </div>
                       </td>
@@ -1016,10 +1037,13 @@ export const PaymentVoucherDetail = () => {
                     <span className={styles.fieldLabel}>Account (Debit) *</span>
                     <AccountSelect accounts={accounts} value={l.debitAccountCode} onChange={(v) => setLine(l.rid, { debitAccountCode: v })} className={styles.fieldInput} />
                   </label>
-                  <label className={voucherLineCss.cell}>
-                    <span className={styles.fieldLabel}>Description</span>
-                    <input type="text" value={l.description} onChange={(e) => setLine(l.rid, { description: e.target.value })} className={styles.fieldInput} />
-                  </label>
+                  <div className={voucherLineCss.cell}>
+                    <label className={voucherLineCss.cell}>
+                      <span className={styles.fieldLabel}>Description</span>
+                      <input type="text" value={l.description} onChange={(e) => setLine(l.rid, { description: e.target.value })} className={styles.fieldInput} />
+                    </label>
+                    <LinePaysSelect n={idx + 1} pays={l.pays} from={paying} onChange={(pays) => setLine(l.rid, { pays })} />
+                  </div>
                   <label className={voucherLineCss.cell}>
                     <span className={styles.fieldLabel}>Amount (MYR)</span>
                     <MoneyInput bare valueSen={l.amountSen} aria-label={`line ${idx + 1} amount`}
@@ -1031,6 +1055,10 @@ export const PaymentVoucherDetail = () => {
                     <DepartmentTag n={idx + 1} department={lineDepartment(l, sideOf(l.projectId))} />
                   </div>
                   <div className={voucherLineCss.remove}>
+                    <button type="button" onClick={() => addLine(l.rid)} title="Add a line below" aria-label={`Add a line below line ${idx + 1}`}
+                      style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: 'var(--fg-muted)', padding: 4, display: 'inline-flex' }}>
+                      <Plus {...SM_ICON} />
+                    </button>
                     {editLines.length > 1 && (
                       <button type="button" onClick={() => dropLine(l.rid)} title="Remove line" aria-label={`Remove line ${idx + 1}`}
                         style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: 'var(--c-festive-b, #B8331F)', padding: 4, display: 'inline-flex' }}>
@@ -1041,7 +1069,7 @@ export const PaymentVoucherDetail = () => {
                 </div>
               ))}
               </div>
-              <button type="button" onClick={addLine}
+              <button type="button" onClick={() => addLine()}
                 style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, width: '100%', padding: '12px 14px', border: '1px dashed var(--c-orange)', borderRadius: 'var(--radius-md)', background: 'transparent', color: 'var(--c-orange)', fontFamily: 'var(--font-sans)', fontSize: 'var(--fs-13)', fontWeight: 600, cursor: 'pointer' }}>
                 <Plus {...SM_ICON} /> Add another line
               </button>

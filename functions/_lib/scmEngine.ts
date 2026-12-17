@@ -3,7 +3,7 @@ import { type Session, isFieldRole } from './auth';
 import { levelsFor } from './access';
 
 /** The areas whose screens come from the engine. Keep in step with engine/backend/src/conts/access.ts. */
-const ENGINE_AREAS = ['scSales', 'scInvoices', 'scConsignment', 'scProcurement', 'scProduction', 'scTransportPlan', 'scWarehouse', 'serviceCases', 'serviceMetrics', 'serviceSettings', 'serviceMyCases', 'projects', 'projectDefects', 'projectHandover', 'projectFinances', 'projectSettings', 'designOverride', 'ledger', 'mail'];
+const ENGINE_AREAS = ['scSales', 'scQuotations', 'scPackages', 'scVariationOrders', 'scDeliveryOrders', 'scDeliveryReturns', 'soPickSalesperson', 'soSeeAllOrders', 'renoTerms', 'renoBillOwn', 'soPriceOverride', 'soRemoveProcessingDate', 'skuCreate', 'skuEdit', 'productSetupEdit', 'scInvoices', 'scConsignment', 'scProcurement', 'scProducts', 'scSuppliers', 'scGoodsReceipt', 'poAmendRaise', 'poAmendApprove', 'scProduction', 'scHinlimStock', 'scTransportPlan', 'scWarehouse', 'scStockAdjustments', 'scStockTransfers', 'scStockTakes', 'stockTakeSupervise', 'serviceCases', 'serviceMetrics', 'serviceSettings', 'serviceMyCases', 'projects', 'projectDefects', 'projectHandover', 'projectFinances', 'projectSettings', 'designOverride', 'ledger', 'mail'];
 
 /** The supply chain engine is Houzs's code run as its own server and site (see engine/ and CLAUDE.md).
  *  It is in use on an environment only when all three settings are present. */
@@ -16,15 +16,44 @@ const b64url = (bytes: ArrayBuffer | Uint8Array) =>
   btoa(String.fromCharCode(...new Uint8Array(bytes as ArrayBuffer))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
 /** A one-minute statement of who is signed in here, signed with the secret only the two servers hold.
- *  The engine checks it and opens a session for that person (engine/backend/src/conts/sso.ts). */
-export async function scmEngineAssertion(env: Env, session: Session): Promise<string> {
+ *  The engine checks it and opens a session for that person (engine/backend/src/conts/sso.ts). `extra` marks a
+ *  statement made for something else (the Dream Crafter AI Connector's `purpose`, api/supply-chain/mcp-*.ts), which the
+ *  engine never takes as a sign-on. */
+export async function scmEngineAssertion(env: Env, session: Session, extra: Record<string, unknown> | null = null): Promise<string> {
   const enc = new TextEncoder();
   // The role's level in each engine area travels with the sign-on, so the engine enforces the same chart.
   const levels = await levelsFor(env, session);
   const access = Object.fromEntries(ENGINE_AREAS.map(k => [k, levels[k]]));
-  const body = b64url(enc.encode(JSON.stringify({ email: session.email, name: session.fullName, role: session.role, access, exp: Date.now() + 45_000 })));
+  const body = b64url(enc.encode(JSON.stringify({ email: session.email, name: session.fullName, role: session.role, access, exp: Date.now() + 45_000, ...(extra ?? {}) })));
   const key = await crypto.subtle.importKey('raw', enc.encode(env.SCM_ENGINE_SSO_SECRET!), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   return `${body}.${b64url(await crypto.subtle.sign('HMAC', key, enc.encode(body)))}`;
+}
+
+/** Any statement the two servers exchange, in the sign-on's shape (`base64url(JSON).base64url(HMAC-SHA256)`), for the
+ *  Dream Crafter AI Connector's answers that have no signed-in session behind them (api/supply-chain/mcp-recheck.ts). */
+export async function signEngineStatement(secret: string, claims: Record<string, unknown>): Promise<string> {
+  const enc = new TextEncoder();
+  const body = b64url(enc.encode(JSON.stringify(claims)));
+  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return `${body}.${b64url(await crypto.subtle.sign('HMAC', key, enc.encode(body)))}`;
+}
+
+/** A statement the engine signed for `aud`, at most a minute old, naming an email; null for anything else. */
+export async function verifyEngineStatement(secret: string, token: string, aud: string, now = Date.now()): Promise<{ email: string } | null> {
+  const [body, sig] = token.split('.');
+  if (!body || !sig) return null;
+  const bytes = (v: string) => Uint8Array.from(atob(v.replace(/-/g, '+').replace(/_/g, '/')), ch => ch.charCodeAt(0));
+  try {
+    const enc = new TextEncoder();
+    const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
+    if (!(await crypto.subtle.verify('HMAC', key, bytes(sig), enc.encode(body)))) return null;
+    const a = JSON.parse(new TextDecoder().decode(bytes(body))) as { aud?: unknown; email?: unknown; exp?: unknown };
+    if (a.aud !== aud || typeof a.email !== 'string' || !a.email || typeof a.exp !== 'number') return null;
+    if (a.exp < now || a.exp > now + 60_000) return null;
+    return { email: a.email.trim().toLowerCase() };
+  } catch {
+    return null;
+  }
 }
 
 /** A one-minute statement, for the engine's staff claim routes, of which staff member a forwarded call is for: their
@@ -72,15 +101,19 @@ export async function readEngineRows(env: Env, session: Session, listPath: strin
   if (!scmEngineConfigured(env)) return { ok: false, status: 501, message: 'The supply chain engine is not set up on this environment.' };
   const base = (env.SCM_ENGINE_API ?? '').replace(/\/+$/, '');
   try {
+    // `once`: a five-minute session for this one read, signed out straight after it (DC-02). Each read used to leave
+    // a fresh 7-day session behind.
     const signOn = await fetch(`${base}/api/conts-sso`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ assertion: await scmEngineAssertion(env, session) }), signal: AbortSignal.timeout(8000),
+      body: JSON.stringify({ assertion: await scmEngineAssertion(env, session), once: true }), signal: AbortSignal.timeout(8000),
     });
     const signed = await signOn.json<{ token?: unknown; error?: unknown }>().catch(() => null);
     if (!signOn.ok || typeof signed?.token !== 'string') {
       return { ok: false, status: signOn.status === 403 ? 403 : 502, message: typeof signed?.error === 'string' ? signed.error : `The supply chain engine did not sign you in (${signOn.status}).` };
     }
-    const res = await fetch(`${base}/api/scm/${listPath}`, { headers: { authorization: `Bearer ${signed.token}` }, signal: AbortSignal.timeout(15000) });
+    const bearer = { authorization: `Bearer ${signed.token}` };
+    const res = await fetch(`${base}/api/scm/${listPath}`, { headers: bearer, signal: AbortSignal.timeout(15000) })
+      .finally(() => fetch(`${base}/api/auth/logout`, { method: 'POST', headers: bearer, signal: AbortSignal.timeout(5000) }).catch(() => undefined));
     const body = await res.json<Record<string, unknown>>().catch(() => null);
     if (res.status === 401 || res.status === 403) return { ok: false, status: 403, message: 'Your supply chain role does not open this list.' };
     const rows = body?.[rowsKey];
@@ -108,11 +141,16 @@ export async function searchEngine(env: Env, session: Session, levels: Record<st
   try {
     let res = await ask();
     if (res.status === 409) {
+      // Only to make the account: the session it answers with is a five-minute one, signed out at once.
       const signOn = await fetch(`${base}/api/conts-sso`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ assertion: await scmEngineAssertion(env, session) }), signal: AbortSignal.timeout(6000),
+        body: JSON.stringify({ assertion: await scmEngineAssertion(env, session), once: true }), signal: AbortSignal.timeout(6000),
       });
       if (!signOn.ok) return { hits: [], degraded: [], failed: signOn.status !== 403 };
+      const made = await signOn.json<{ token?: unknown }>().catch(() => null);
+      if (typeof made?.token === 'string') {
+        await fetch(`${base}/api/auth/logout`, { method: 'POST', headers: { authorization: `Bearer ${made.token}` }, signal: AbortSignal.timeout(5000) }).catch(() => undefined);
+      }
       res = await ask();
     }
     if (!res.ok) return { hits: [], degraded: [], failed: true };

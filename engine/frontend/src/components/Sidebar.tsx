@@ -498,18 +498,18 @@ export const ALL_NAV_TABS: NavTab[] = [
         groupId: "scm-sales",
         to: "/scm/sales-order",
         anyPerm: ["*", "scm.access"],
-        anyAccess: ["scm.sales", "scm.sales.orders", "scm.sales.delivery", "scm.sales.invoices", "scm.sales.returns"],
+        anyAccess: ["scm.sales", "scm.sales.orders", "scm.sales.delivery", "scm.sales.invoices", "scm.sales.returns", "scm.sales.quotations", "scm.sales.packages", "scm.sales.amendments"],
         children: [
           { to: "/scm/sales-orders", label: "Sales orders", icon: ShoppingCart, anyPerm: ["*", "scm.access"], anyAccess: ["scm.sales.orders"] },
           // The Packages module (owner, 20 Nov 2026): packages and kits the SO / VO product search offers.
-          { to: "/scm/renovation/packages", label: "Packages", icon: Package, anyPerm: ["*", "scm.access"], anyAccess: ["scm.sales.orders"], hideForSalesRep: true },
+          { to: "/scm/renovation/packages", label: "Packages", icon: Package, anyPerm: ["*", "scm.access"], anyAccess: ["scm.sales.packages"], hideForSalesRep: true },
           // Renovation quotations, contracts and VOs (Conts, 2026-10-09).
-          { to: "/scm/renovation/quotations", label: "Quotations", icon: FileText, anyPerm: ["*", "scm.access"], anyAccess: ["scm.sales.orders"], hideForSalesRep: true },
+          { to: "/scm/renovation/quotations", label: "Quotations", icon: FileText, anyPerm: ["*", "scm.access"], anyAccess: ["scm.sales.quotations"], hideForSalesRep: true },
           // The office / director path to Amendments. A rep reaches it via the
           // rep-only leaf above instead, so this carries hideForSalesRep like its
           // DO / SI siblings — belt-and-braces against the parent's flag being
           // removed, which would otherwise render the row TWICE for a rep.
-          { to: "/scm/amendments", label: "VO", icon: History, anyPerm: ["*", "scm.access", "scm.amendment.create", "scm.amendment.supplier_confirm", "scm.amendment.approve_so", "scm.amendment.approve_po", "scm.so_cancel.approve_l1", "scm.so_cancel.approve_l2"], anyAccess: ["scm.sales.orders"], hideForSalesRep: true, badge: "amendment-approvals" },
+          { to: "/scm/amendments", label: "VO", icon: History, anyPerm: ["*", "scm.access", "scm.amendment.create", "scm.amendment.supplier_confirm", "scm.amendment.approve_so", "scm.amendment.approve_po", "scm.so_cancel.approve_l1", "scm.so_cancel.approve_l2"], anyAccess: ["scm.sales.amendments"], hideForSalesRep: true, badge: "amendment-approvals" },
           { to: "/scm/delivery-orders", label: "Delivery orders", icon: Send, anyPerm: ["*", "scm.access"], anyAccess: ["scm.sales.delivery"], hideForSalesRep: true },
           { to: "/scm/sales-invoices", label: "Sales invoices", icon: FileText, anyPerm: ["*", "scm.access"], anyAccess: ["scm.sales.invoices"], hideForSalesRep: true },
           { to: "/scm/delivery-returns", label: "Delivery returns", icon: RotateCcw, anyPerm: ["*", "scm.access"], anyAccess: ["scm.sales.returns"], hideForSales: true },
@@ -539,11 +539,12 @@ export const ALL_NAV_TABS: NavTab[] = [
         groupId: "scm-procurement",
         to: "/scm/procurement",
         anyPerm: ["*", "scm.access"],
-        anyAccess: ["scm.procurement", "scm.procurement.products", "scm.procurement.suppliers", "scm.procurement.mrp", "scm.procurement.po", "scm.procurement.grn", "scm.procurement.pi", "scm.procurement.pr"],
+        anyAccess: ["scm.procurement", "scm.procurement.products", "scm.procurement.suppliers", "scm.procurement.mrp", "scm.procurement.hinlim_stock", "scm.procurement.po", "scm.procurement.grn", "scm.procurement.pi", "scm.procurement.pr"],
         children: [
           { to: "/scm/products", label: "Products & maintenance", icon: Sofa, anyPerm: ["*", "scm.access"], anyAccess: ["scm.procurement.products"], hideForSalesRep: true },
           { to: "/scm/suppliers", label: "Suppliers", icon: Truck, anyPerm: ["*", "scm.access"], anyAccess: ["scm.procurement.suppliers"], hideForSalesRep: true },
           { to: "/scm/mrp", label: "MRP · stock status", icon: Calculator, anyPerm: ["*", "scm.access"], anyAccess: ["scm.procurement.mrp"], hideForSalesRep: true },
+          { to: "/scm/hinlim-stock", label: "Hinlim stock status", icon: Boxes, anyPerm: ["*", "scm.access"], anyAccess: ["scm.procurement.hinlim_stock"], hideForSalesRep: true },
           { to: "/scm/purchase-orders", label: "Purchase orders", icon: ClipboardList, anyPerm: ["*", "scm.access"], anyAccess: ["scm.procurement.po"], hideForSalesRep: true },
           { to: "/scm/po-amendments", label: "PO amendments", icon: History, anyPerm: ["*", "scm.access", "scm.po_amendment.create", "scm.po_amendment.approve"], anyAccess: ["scm.procurement.po"], hideForSalesRep: true, badge: "po-amendment-approvals" },
           { to: "/scm/cancel-requests", label: "Cancellation requests", icon: ClipboardCheck, anyPerm: ["*", "scm.access", "scm.so_cancel.approve_l1", "scm.so_cancel.approve_l2"], anyAccess: ["scm.procurement.po", "scm.sales.orders"], hideForSalesRep: true },

@@ -41,6 +41,8 @@ export const TOOL_NEEDS: Record<string, ToolNeed> = {
   company_report: { any: ['/api/dashboard/kpis', '/api/portfolio/performance', '/api/statements', '/api/reservations', '/api/analytics', '/api/sales-invoices', '/api/purchase-invoices'] },
   document_flow: { any: ['/api/reservations', '/api/statements'] },
   get_pdf: { any: ['/api/statements', '/api/guest-documents'] },
+  get_document: { all: ['/api/search'] },
+  get_file: { all: ['/api/search'] },
 };
 
 /** Whether a read tool is usable by someone whose GET gate answers `canRead(path)`. */

@@ -1,3 +1,4 @@
+import { maySeeCleanerPay, maySetCleaningPrices } from '../../_lib/cleaningPowers';
 import { type Env, all, json, fail, audit, mytToday } from '../../_lib/db';
 import { requireSession, isFieldRole } from '../../_lib/auth';
 import { hasServicePrices, hasGuestPrices, bedPricingMode, priceGrids, loadPrices, itemView, serviceBook, writePriceSets, type ServiceItem } from '../../_lib/servicePrices';
@@ -23,6 +24,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (isFieldRole(session.role)) return fail('FORBIDDEN', 'Only the office sees cleaning prices.', 403);
+  if (!maySeeCleanerPay(session)) return fail('FORBIDDEN', 'The cleaning price table shows cleaner pay, which is not in your access.', 403);
   if (!(await hasServicePrices(env))) return json({ ready: false, byCount: false });
   const [{ basic, deep }, mode] = await Promise.all([cleaningItems(env), bedPricingMode(env)]);
   if (mode !== 'count' || !basic?.by_bed || !deep?.by_bed) return json({ ready: true, byCount: false });
@@ -47,7 +49,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     return { owner: a.owner, guest: a.guest, cost: a.internal };
   };
   return json({
-    ready: true, byCount: true, guestPrices, mayEdit: !!session.manage, today, since: since[since.length - 1] ?? null,
+    ready: true, byCount: true, guestPrices, mayEdit: maySetCleaningPrices(session), today, since: since[since.length - 1] ?? null,
     rows: keys.map(k => ({ key: k, label: grids.bed.labels[k] ?? k, basic: figures(vb.current[k]), deep: figures(vd.current[k]) })),
     next: nextFrom ? { effectiveFrom: nextFrom, rows: keys.map(k => ({ key: k, label: grids.bed.labels[k] ?? k, basic: figures(at(vb, k)), deep: figures(at(vd, k)) })) } : null,
     own: own.map(o => ({ unitId: o.unit_id, unitNumber: o.unit_number, propertyName: o.property_name, beds: countedBeds(parseBeds(o.beds)),
@@ -57,11 +59,11 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
 
 /** POST /api/housekeeping/clean-prices { effectiveFrom, note?, rows: [{ layout, basic: { owner, guest, cost }, deep: { … } }] }
  *  The whole table from a date, Basic and Deep in one statement (the same date again replaces it). Jobs before the
- *  date, and every finished job, keep the prices they had. Management only. */
+ *  date, and every finished job, keep the prices they had. Needs Set cleaning prices. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
-  if (!session.manage) return fail('FORBIDDEN', 'Only management sets prices.', 403);
+  if (!maySetCleaningPrices(session)) return fail('FORBIDDEN', 'Setting cleaning prices is not in your access.', 403);
   if (!(await hasServicePrices(env))) return fail('NOT_CONFIGURED', 'Service prices need a database update (migration 0127) that is not applied yet.', 501);
   const [{ basic, deep }, mode] = await Promise.all([cleaningItems(env), bedPricingMode(env)]);
   if (mode !== 'count' || !basic?.by_bed || !deep?.by_bed) return fail('CONFLICT', 'Cleaning is not priced by number of beds, so this table is not in use.', 409);

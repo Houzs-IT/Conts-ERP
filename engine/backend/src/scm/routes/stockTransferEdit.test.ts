@@ -11,6 +11,13 @@
 //   - items can only be edited while POSTED
 //   - a transfer belonging to another company 404s instead of leaking a write
 import { describe, expect, it, vi } from 'vitest';
+import { fakeRunScmPgCommand } from '../../../tests/lib/fake-scm-command';
+
+// The lines' delete-then-insert runs in one transaction (review of #1768): the fake rolls back like the real one.
+vi.mock('../lib/pg-supabase-transaction', async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  runScmPgCommand: fakeRunScmPgCommand,
+}));
 import { Hono } from 'hono';
 import type { User } from '@supabase/supabase-js';
 

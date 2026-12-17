@@ -4,6 +4,8 @@ import type { AuthUser } from "../../services/auth";
 import { meetsLevel, type AccessLevel } from "../../services/pageAccess";
 import { salesJdDenial, salesJdWriteDenial } from "../../services/salesJdAccess";
 import { moneyWriteDenial } from "../../services/positionPolicy";
+// The AI Connector write catalog reads back which area a route is guarded by (lib/gate-tags.ts).
+import { tagGate } from "../../lib/gate-tags";
 
 // ── L2 per-area WRITE authorization for /api/scm/* ──────────────────────────
 //
@@ -135,7 +137,7 @@ export function scmAreaGuard(area: string, opts?: ScmAreaGuardOpts): MiddlewareH
   Bindings: Env;
   Variables: Variables;
 }> {
-  return async (c, next) => {
+  return tagGate(async (c, next) => {
     // c.get('user') is still the Houzs AuthUser at this point (supabaseAuth has
     // not run yet — see ordering note above).
     const user = c.get("user") as unknown as AuthUser | undefined;
@@ -240,5 +242,5 @@ export function scmAreaGuard(area: string, opts?: ScmAreaGuardOpts): MiddlewareH
       );
     }
     await next();
-  };
+  }, { kind: "area", key: area, writeLevel: opts?.writeLevel ?? "edit" });
 }

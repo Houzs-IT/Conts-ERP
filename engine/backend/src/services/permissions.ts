@@ -85,6 +85,8 @@ export const PERMISSIONS: PermissionDef[] = [
   // to one super_admin row). Owner + IT Admin already cover all four via "*";
   // grant it to a ROLE later under Team > Roles & Permissions.
   { key: "scm.config.write",        resource: "Supply Chain", verb: "write",  label: "Edit SCM master data",         description: "Edit SCM master data: products, sofa combos, delivery fees, fabric library + tier add-ons, PWP rules, sofa quick picks, special add-ons, Maintenance config, category hero images" },
+  { key: "scm.products.create_sku", resource: "Supply Chain", verb: "create", label: "Create SKUs",                  description: "Add a new SKU from SKU Master (New SKU). Prices and the rest of product setup still need Edit SCM master data." },
+  { key: "scm.products.edit_sku",   resource: "Supply Chain", verb: "write",  label: "Edit SKUs",                    description: "Change a SKU's details, import SKUs and manage SKU photos. Prices, price changes, deleting and activating still need Edit SCM master data." },
   { key: "scm.so.price_override",   resource: "Supply Chain", verb: "manage", label: "Override SO line unit price",  description: "Hand-override the unit price on a SCM Sales Order line (audited, admin-level)" },
   { key: "scm.so.view_all",         resource: "Supply Chain", verb: "read",   label: "View all salespersons' SOs",   description: "View every salesperson's My-Orders board (bypass per-rep attribution scoping)" },
   { key: "scm.so.attribute_other",  resource: "Supply Chain", verb: "manage", label: "Attribute SO to another rep",  description: "Create or edit a SCM Sales Order on behalf of another salesperson (stamp a different salesperson_id)" },

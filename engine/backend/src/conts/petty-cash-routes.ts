@@ -28,7 +28,7 @@ import { requireActiveCompanyId } from '../scm/lib/companyScope';
 import { todayMyt } from '../scm/lib/my-time';
 import { CONTROL_ROLES, resolveRoles } from '../acc/rules';
 import { projectLimit } from './project-limit';
-import { topUpAmount } from './petty-cash';
+import { MAX_LINES, topUpAmount } from './petty-cash';
 import { linkTopUpRequest, openTopUpRequests } from './petty-cash-topup';
 import { postReceiptJournal, postWriteOffJournal } from './petty-cash-ledger';
 import { reverseJournal } from '../acc/engine';
@@ -38,7 +38,7 @@ import { withTargetLabels } from './claims-lines';
 import { RECEIPT_CHARGED_STATUSES, fitRecoveries, recoveriesOf, unitCaps } from './owner-recovery';
 import type { Staff } from './staff-identity';
 import {
-  RECEIPT_COLS, allRows, departmentNames, filesOf, floatBalances, floatsOf, linesOf, monthRange, poNumbersOf, receiptView, staffNames,
+  RECEIPT_COLS, allRows, departmentNames, filesOf, floatBalances, floatsOf, linesAndPos, linesOf, monthRange, receiptView, staffNames,
   type FloatRow, type ReceiptLineRow, type ReceiptRow,
 } from './petty-cash-store';
 
@@ -181,8 +181,7 @@ async function loadReceipt(c: Ctx, companyId: number, id: string): Promise<Recei
 /** Receipts with their lines, files, names, and an over-limit flag on any project already past its limit. */
 async function receiptViews(sb: any, companyId: number, rows: ReceiptRow[]) {
   const ids = rows.map(r => r.id);
-  const [lines, files, names, recovers, pos] = await Promise.all([linesOf(sb, ids), filesOf(sb, ids), staffNames(sb), recoveriesOf(sb, ids, 'receipt'),
-    poNumbersOf(sb, rows.map(r => r.purchase_order_id))]);
+  const [{ lines, pos }, files, names, recovers] = await Promise.all([linesAndPos(sb, rows), filesOf(sb, ids), staffNames(sb), recoveriesOf(sb, ids, 'receipt')]);
   const projects = [...new Set([...lines.values()].flat().map(l => l.project_id).filter((p): p is number => p != null))];
   const over = new Set<number>();
   for (const p of projects) {
@@ -229,6 +228,7 @@ export const listFloatsHandler = async (c: Ctx): Promise<Response> => {
       floatSen: Number(f.float_sen), warnPct: Number(f.warn_pct), active: f.active,
       balanceSen: b.balanceSen, low: b.low, lastTopUpOn: b.lastTopUpOn, topUpRequested: asked.has(f.id), topUpRequestNo: asked.get(f.id)?.requestNo ?? null,
       waitingCheckSen: w.reduce((n, r) => n + Number(r.amount_sen), 0), waitingCheckCount: w.length,
+      canIssuePo: f.can_issue_po === true,
     };
   });
   const live = rows.filter(r => r.active);
@@ -277,6 +277,7 @@ export const updateFloatHandler = async (c: Ctx): Promise<Response> => {
   if (b.floatSen !== undefined) { const v = sen(b.floatSen); if (v == null) return c.json({ error: 'validation', message: 'Enter the float.' }, 422); patch.float_sen = v; }
   if (b.warnPct !== undefined) { const v = Number(b.warnPct); if (!(Number.isInteger(v) && v >= 0 && v <= 100)) return c.json({ error: 'validation' }, 422); patch.warn_pct = v; }
   if (b.active !== undefined) patch.active = b.active === true;
+  if (b.canIssuePo !== undefined) patch.can_issue_po = b.canIssuePo === true;
   /* Opening a closed float again: its department, keeper and account may have gone to another float meanwhile. */
   if (b.active === true && !f.active) {
     const sb = c.get('supabase');
@@ -336,7 +337,7 @@ export const floatReceiptsHandler = async (c: Ctx): Promise<Response> => {
   return c.json({
     float: { id: f.id, departmentName: depts.get(f.department_id) ?? '', keeperName: names.get(f.keeper_user_id) ?? '',
       accountCode: f.account_code, accountName: f.account_code ? accts.get(f.account_code) ?? '' : null,
-      openingSen: Number(f.opening_sen ?? 0), openingOn: f.opening_on ?? null, floatSen: Number(f.float_sen), warnPct: Number(f.warn_pct), active: f.active, ...bal.get(f.id) },
+      openingSen: Number(f.opening_sen ?? 0), openingOn: f.opening_on ?? null, floatSen: Number(f.float_sen), warnPct: Number(f.warn_pct), active: f.active, canIssuePo: f.can_issue_po === true, ...bal.get(f.id) },
     receipts: await receiptViews(sb, co.companyId, rows),
   });
 };
@@ -399,20 +400,24 @@ export const financeReceiptsHandler = async (c: Ctx): Promise<Response> => {
   /* Only a claim still to be paid back carries the float note: one paid, rejected or in a float needs no warning. */
   const toPay = (r: { float_id: string | null; status: string; payback_pv_id: string | null }) =>
     !r.float_id && (r.status === 'HANDED_IN' || r.status === 'CHECKED') && !r.payback_pv_id;
+  const names = await staffNames(sb);
   const [views, saved, keepers] = await Promise.all([
-    receiptViews(sb, co.companyId, rows), savedBanksOf(sb, co.companyId, rows.map(r => r.submitter_user_id)),
+    receiptViews(sb, co.companyId, rows), savedBanksOf(sb, co.companyId, [...names.keys(), ...rows.map(r => String(r.submitter_user_id))]),
     floatKeepersOf(sb, co.companyId, rows.filter(toPay).map(r => String(r.submitter_user_id))),
   ]);
   /* Reading bank details is Ledger full's, as on GET /accounting/staff-bank (final review): view and edit see the bank,
      the name and the flags, with only the last four digits of the account. */
   const full = hasHouzsPerm(c, FULL_KEY);
+  /* An account that is not the person's own but is saved for someone else names them, so finance need not look it up
+     (chew, 16 Dec 2026: KENG's claims go to Mr Lim Wei Liang, saved as William). */
+  const savedFor = new Map([...saved].map(([userId, b]) => [digitsOf(b.accountNo), names.get(userId) ?? null]));
   /* Each line names its unit, job or project, for finance's Unit column (chew, 20 Nov 2026). */
   const labelled = await withTargetLabels(sb, co.companyId, views);
   return c.json({
     receipts: labelled.map((v, i) => {
       const bank = payBackBank(rows[i], saved.get(rows[i].submitter_user_id) ?? null);
       const keeps = toPay(rows[i]) ? keepers.get(String(rows[i].submitter_user_id)) ?? null : null;
-      return { ...v, bank: bank && !full ? { ...bank, accountNo: lastFour(bank.accountNo) } : bank, keepsFloat: keeps };
+      return { ...v, payTo: claimPayee(v.submitterName, bank), bankSavedFor: bank?.differsFromSaved ? savedFor.get(digitsOf(bank.accountNo)) ?? null : null, bank: bank && !full ? { ...bank, accountNo: lastFour(bank.accountNo) } : bank, keepsFloat: keeps };
     }),
   });
 };
@@ -428,12 +433,12 @@ export const financeReceiptFileHandler = async (c: Ctx): Promise<Response> => {
   return fileResponse(obj, f.file_name, f.mime);
 };
 
-type LineIn = { department?: unknown; unitId?: unknown; maintenanceIssueId?: unknown; projectId?: unknown; accountCode?: unknown; amountSen?: unknown; description?: unknown; subDepartmentId?: unknown };
+type LineIn = { id?: unknown; department?: unknown; unitId?: unknown; maintenanceIssueId?: unknown; projectId?: unknown; accountCode?: unknown; amountSen?: unknown; description?: unknown; subDepartmentId?: unknown };
 type NewLine = Omit<ReceiptLineRow, 'id' | 'receipt_id'>;
 const DEPTS = new Set(['rental', 'supply', 'shared']);
 /** Lines finance corrected while checking; null when any is malformed. */
 export function parseLines(raw: unknown): NewLine[] | null {
-  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 20) return null;
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_LINES) return null;
   const out: NewLine[] = [];
   for (const [i, l] of (raw as LineIn[]).entries()) {
     const amount = Number(l.amountSen);
@@ -464,13 +469,16 @@ async function checkOne(c: Ctx, companyId: number, it: Record<string, unknown>):
   if (it.lines !== undefined) {
     const parsed = parseLines(it.lines);
     if (!parsed) return { id, ok: false, error: 'lines_invalid', message: `${r.receipt_no}: check the lines.` };
+    /* Read before the receipt went with its PO to another project (claims-follow-po.ts): the old one is not put back. */
+    if ((it.lines as LineIn[]).some((l) => l.id && !current.some((now) => now.id === l.id))) return { id, ok: false, error: 'lines_changed', message: `${r.receipt_no} has changed since this page read it. Check it again.` };
     /* Each named sub-department sets its line's department; one the receipt already had is kept even if retired. */
     const subs = await resolveLinesSub(sb, companyId, parsed.map((l) => ({ subDepartmentId: l.sub_department_id })), current.map((l) => l.sub_department_id ?? null));
     if (!subs.ok) return { id, ok: false, error: subs.error, message: `${r.receipt_no}: ${subs.message}` };
     subs.lines.forEach((s, i) => { if (s) parsed[i]!.department = s.department; });
     const fit = await checkProjectsFit(sb, companyId, subs.list, parsed.map((l) => ({ subDepartmentId: l.sub_department_id ?? null, department: l.department, projectId: l.project_id })));
     if (fit) return { id, ok: false, error: 'project_mismatch', message: `${r.receipt_no}: ${fit}` };
-    lines = parsed;
+    /* The PO a line paid for stays on the line in its place. */
+    lines = parsed.map((l, i) => ({ ...l, purchase_order_id: current[i]?.purchase_order_id ?? null }));
   } else if (it.amountSen !== undefined) {
     const v = Number(it.amountSen);
     if (!(Number.isInteger(v) && v > 0) || lines.length !== 1) return { id, ok: false, error: 'lines_invalid', message: `${r.receipt_no}: send the lines with the new amount.` };
@@ -657,6 +665,34 @@ export const rejectReceiptHandler = async (c: Ctx): Promise<Response> => {
   return c.json({ ok: true });
 };
 
+/** A purchase order issued from a receipt on a float that allows it (finance, 11 Dec 2026): the receipt names the PO, as a
+ *  Claim to Me names the PO it paid for (0424), so finance sees its number beside the receipt. The keeper's cash paid the
+ *  supplier, so the PO is not paid again. */
+export const linkReceiptPoHandler = async (c: Ctx): Promise<Response> => {
+  if (!hasHouzsPerm(c, EDIT_KEY)) return forbid(c);
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  const poId = String((await bodyOf(c))?.purchaseOrderId ?? '').trim();
+  if (!poId) return c.json({ error: 'validation', message: 'Name the purchase order.' }, 422);
+  const r = await loadReceipt(c, co.companyId, c.req.param('id'));
+  if (!r) return c.json({ error: 'not_found' }, 404);
+  const sb = c.get('supabase');
+  const { data: fl } = r.float_id ? await sb.from('petty_cash_floats').select('id, can_issue_po').eq('company_id', co.companyId).eq('id', r.float_id).maybeSingle() : { data: null };
+  if (!(fl as { can_issue_po?: boolean } | null)?.can_issue_po) {
+    return c.json({ error: 'not_allowed', message: 'Purchase orders are not issued from this float. Turn it on in Change float first.' }, 409);
+  }
+  if (r.status === 'REJECTED') return c.json({ error: 'rejected', message: `${r.receipt_no} is rejected.` }, 409);
+  const onLines = ((await linesOf(sb, [r.id])).get(r.id) ?? []).some(l => l.purchase_order_id);
+  if (onLines || (r.purchase_order_id && r.purchase_order_id !== poId)) return c.json({ error: 'has_po', message: `${r.receipt_no} already names another purchase order.` }, 409);
+  const { data: po } = await sb.from('purchase_orders').select('id, supplier_id').eq('company_id', co.companyId).eq('id', poId).maybeSingle();
+  if (!po) return c.json({ error: 'po_not_found', message: 'That purchase order is not in this company.' }, 404);
+  const patch: Record<string, unknown> = { purchase_order_id: poId };
+  if (!r.supplier_id && (po as { supplier_id?: string | null }).supplier_id) patch.supplier_id = (po as { supplier_id: string }).supplier_id;
+  const { error } = await sb.from('staff_receipts').update(patch).eq('company_id', co.companyId).eq('id', r.id);
+  if (error) return c.json({ error: 'update_failed', reason: error.message }, 500);
+  return c.json({ ok: true });
+};
+
 export const repaidReceiptHandler = async (c: Ctx): Promise<Response> => {
   if (!hasHouzsPerm(c, EDIT_KEY)) return forbid(c);
   const co = requireActiveCompanyId(c);
@@ -793,7 +829,7 @@ export async function bankDetailsOf(sb: any, companyId: number, userId: string):
 
 const digitsOf = (v: string) => v.replace(/[\s-]/g, '');
 /** An account number shown to someone who may not read it whole: its last four digits. */
-const lastFour = (v: string) => `•••• ${digitsOf(v).slice(-4)}`;
+export const lastFour = (v: string) => `•••• ${digitsOf(v).slice(-4)}`;
 /** Where a receipt finance pays back goes: the bank given on the claim (Direct Claim to Me), else the person's saved
  *  details; null when there is neither. differsFromSaved tells finance that the claim's account number is not the
  *  saved one, or that nothing is saved to compare it with. */
@@ -806,6 +842,16 @@ export function payBackBank(r: Pick<ReceiptRow, 'payee_bank_name' | 'payee_accou
     };
   }
   return saved ? { ...saved, fromClaim: false, differsFromSaved: false } : null;
+}
+
+/** Two names alike but for case, spaces and punctuation. */
+const lettersOf = (v: string) => v.replace(/[^\p{L}]/gu, '').toUpperCase();
+export const sameName = (a: string, b: string): boolean => lettersOf(a) === lettersOf(b);
+
+/** Who a claim's money goes to: the person who handed it in, or the name on the account when the claim gives one that is
+ *  not theirs (chew, 16 Dec 2026: KENG hands claims in for others, so the money goes to another person's account). */
+export function claimPayee(who: string, bank: ReturnType<typeof payBackBank>): string {
+  return bank?.differsFromSaved && bank.accountName && !sameName(bank.accountName, who) ? bank.accountName : who;
 }
 
 export const receiptVoucherHandler = async (c: Ctx): Promise<Response> => {
@@ -826,7 +872,7 @@ export const receiptVoucherHandler = async (c: Ctx): Promise<Response> => {
   const lines = (await linesOf(sb, [r.id])).get(r.id) ?? [];
   const names = await staffNames(sb);
   const made = await claimsDeps.createVoucher(c, {
-    payeeName: names.get(r.submitter_user_id) || 'Staff', creditAccountCode: bank, purpose: 'OTHER',
+    payeeName: claimPayee(names.get(r.submitter_user_id) || 'Staff', details), creditAccountCode: bank, purpose: 'OTHER',
     lines: lines.map(l => ({ debitAccountCode: l.account_code, amountSen: Number(l.amount_sen), description: l.description ?? `Receipt ${r.receipt_no}`, department: l.department })),
     notes: `Pays back receipt ${r.receipt_no}. Bank: ${details.bankName} ${details.accountNo}${details.accountName ? ` (${details.accountName})` : ''}`,
   });

@@ -64,6 +64,7 @@ vi.mock('../../conts/projectLimitQueries', () => ({
   ] } }),
 }));
 vi.mock('../../components/doc-attachments/DocAttachments', () => ({ LineFilesButton: () => null, DocAttachments: () => null }));
+vi.mock('../../lib/docRef', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../lib/docRef')>()), useDocNumberInAddress: () => undefined }));
 vi.mock('../../vendor/scm/lib/payment-voucher-queries', async (importOriginal) => ({
   /* The real constants stay (PV_FILE_ACCEPT for the files card); only the hooks are stubbed. */
   ...(await importOriginal<typeof import('../../vendor/scm/lib/payment-voucher-queries')>()),
@@ -220,6 +221,8 @@ describe('a plain voucher: each line says what it is for', () => {
         expect.objectContaining({ description: 'Stationery', department: 'shared', unitId: null, projectId: null }),
       ]);
       expect('projectId' in body).toBe(false);
+      /* It pays no request and no claim. */
+      expect('claimLinks' in body).toBe(false);
     } finally {
       shown.detail = DETAIL;
     }
@@ -383,4 +386,66 @@ describe('Edit lines on a posted voucher', () => {
       shown.detail = DETAIL;
     }
   });
+});
+
+/* One voucher for several claims (chew, 17 Dec 2026: a line added on a saved draft named no claim, and the claim came out
+   smaller by its amount). */
+describe('a voucher for several claims', () => {
+  const part = (id: string, n: number, amount_sen: number, staff_receipt_id: string | null, over: Record<string, unknown> = {}) => ({
+    id, line_no: n, description: `Part ${n}`, debit_account_code: '900-A002', amount_sen, department: 'supply', sub_department_id: 's-dc', unit_id: null, project_id: 7,
+    payment_request_id: null, staff_receipt_id, ...over,
+  });
+  const FOR_TWO = {
+    paymentVoucher: { ...DETAIL.paymentVoucher, pv_number: 'TC-Draft-2612-330', purpose: 'OTHER', supplier_id: null, payee_name: 'LIM WEI LIANG', total_sen: 75_000 },
+    lines: [part('c1', 1, 12_000, 'R1'), part('c2', 2, 43_000, 'R2'), part('c3', 3, 20_000, 'R2')],
+    allocations: [], lineSources: { c1: 'CLM-2612-056', c2: 'CLM-2612-058', c3: 'CLM-2612-058' },
+  };
+  const pays = () => screen.queryAllByLabelText(/^Line \d+ pays$/).map((s) => (s as HTMLSelectElement).selectedOptions[0]!.textContent);
+  const links = () => (updateAsync.mock.calls[0]![0] as { claimLinks?: Array<{ staffReceiptId: string | null }> }).claimLinks?.map((l) => l.staffReceiptId);
+  const on = async (detail: Record<string, unknown>, run: () => Promise<void>) => {
+    shown.detail = detail;
+    updateAsync.mockClear();
+    notifyMock.mockClear();
+    try { await run(); } finally { shown.detail = DETAIL; }
+  };
+
+  test('each line says the claim it pays; a voucher for one says nothing', () => on(FOR_TWO, async () => {
+    const { unmount } = draw('/scm/payment-vouchers/pv-9');
+    const row = async (text: string) => (await screen.findByText(text)).closest('tr')!.textContent;
+    expect(await row('Part 1')).toContain('Pays CLM-2612-056');
+    expect(await row('Part 3')).toContain('Pays CLM-2612-058');
+    unmount();
+    shown.detail = { ...FOR_TWO, lines: FOR_TWO.lines.slice(1) };
+    draw('/scm/payment-vouchers/pv-9');
+    expect(await row('Part 3')).not.toContain('Pays');
+  }));
+
+  test('a line added under another pays its claim, and is never left out for want of an account', () => on(FOR_TWO, async () => {
+    draw();
+    fireEvent.click(await screen.findByLabelText('Add a line below line 1'));
+    expect(pays()).toEqual(['Pays CLM-2612-056', 'Pays CLM-2612-056', 'Pays CLM-2612-058', 'Pays CLM-2612-058']);
+    const amount = screen.getByLabelText('line 2 amount');
+    fireEvent.focus(amount);
+    fireEvent.change(amount, { target: { value: '323.30' } });
+    fireEvent.blur(amount);
+    fireEvent.click(screen.getByText('Save'));
+    await waitFor(() => expect(notifyMock).toHaveBeenCalledWith(expect.objectContaining({ title: "Choose each line's account" })));
+    expect(updateAsync).not.toHaveBeenCalled();
+    const box = amount.closest('div[class*="row"]')!.querySelector('input[role="combobox"]')!;
+    fireEvent.focus(box);
+    fireEvent.mouseDown(screen.getByText('900-A002 · Advertisement'));
+    fireEvent.click(screen.getByText('Save'));
+    await waitFor(() => expect(updateAsync).toHaveBeenCalledTimes(1));
+    expect(links()).toEqual(['R1', 'R1', 'R2', 'R2']);
+  }));
+
+  test('a draft saved before this: its line naming none is the one above\'s', () => on({ ...FOR_TWO, lines: [FOR_TWO.lines[0]!, part('old', 2, 32_330, null), FOR_TWO.lines[1]!] }, async () => {
+    draw();
+    await screen.findByLabelText('Line 1 pays');
+    expect(pays()).toEqual(['Pays CLM-2612-056', 'Pays CLM-2612-056', 'Pays CLM-2612-058']);
+    fireEvent.change(screen.getByLabelText('Line 2 pays'), { target: { value: 'R2' } });
+    fireEvent.click(screen.getByText('Save'));
+    await waitFor(() => expect(updateAsync).toHaveBeenCalledTimes(1));
+    expect(links()).toEqual(['R1', 'R2', 'R2']);
+  }));
 });

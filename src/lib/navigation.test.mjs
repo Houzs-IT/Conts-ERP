@@ -46,7 +46,18 @@ test('one-side screens still switch the sidebar to their side', () => {
 const { areaOfPath, screenClosed, findNav, subTabsFor } = await import('./navigation.ts');
 const { ENGINE_PATH, menuPathFor, openablePath } = await import('./scmEngine.ts');
 
-test('The frame may open a maintenance job and nothing else', () => {
+test('The frame may open My claims on the ticked purchase orders, fifty at most', () => {
+  // chew, 16 Dec 2026: tick several POs on the purchase order list and claim them together.
+  const po = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  const claim = (...ids) => `/supply/my-claims?po=${ids.join(',')}`;
+  assert.equal(openablePath(claim(po(1))), claim(po(1)));
+  assert.equal(openablePath(claim(po(1), po(2))), claim(po(1), po(2)));
+  for (const bad of ['/supply/my-claims', '/my-claims', claim(), claim('1'), `${claim(po(1))}&tab=mine`, `${claim(po(1))},`, claim(...Array.from({ length: 51 }, (_, i) => po(i)))]) {
+    assert.equal(openablePath(bad), null, bad);
+  }
+});
+
+test('The frame may open a maintenance job and no other page', () => {
   // chew, 4 Dec 2026: the job opens from Maintenance spend's Job column (engine conts/embed.ts openInPropertyOs).
   const id = 'efdbee82-8604-497d-86d3-bd35f3c9c120';
   assert.equal(openablePath(`/operations/maintenance?id=${id}`), `/operations/maintenance?id=${id}`);

@@ -1,6 +1,6 @@
 /**
- * AI Connector: runs one request through the real API in-process (a GET for every read; the one allow-listed POST a
- * confirmed action makes, see mcpActions.ts), the way Cloudflare Pages would run it: the session
+ * AI Connector: runs one request through the real API in-process (a GET for every read; the one write a confirmed
+ * action makes, which the session middleware admits only for its write catalog entry, see mcpActions.ts), the way Cloudflare Pages would run it: the session
  * middleware first (functions/api/_middleware.ts), then the handler the route table matches (apiRoutes.generated.ts,
  * in Pages' own order; an unknown path reaches the catch-all 404). Nothing goes over the network, so the per-isolate
  * secret on the request (mcpInner.ts) is only ever seen by this isolate.
@@ -9,28 +9,25 @@
  * costs no extra connection; an error is answered here the way the middleware's onRequest would answer it.
  */
 import { type Env, fail, json, transientDb } from './db';
-import { apiRoutes } from './apiRoutes.generated';
-import { matchRoute, type ApiRoute, type RouteHandler } from './mcpRoutes';
+import { apiRoutes, apiWriteRoutes } from './apiRoutes.generated';
+import { matchRoute } from './mcpRoutes';
+import { connectorLandingOk } from './mcpCatalog';
 import { handleApiRequest } from '../api/_middleware';
-import { onRequest as meetingsHandler } from '../api/meetings/[[path]]';
-import { onRequestPost as engineSessionPost } from '../api/supply-chain/engine-session';
-import { onRequestPatch as reservationDetailsPatch } from '../api/reservations/[id]/details';
-import { onRequestPatch as cleaningTaskPatch } from '../api/housekeeping/tasks/[id]';
-
-/** The only handlers a dispatched WRITE can reach: those behind mcpActions.ts ACTION_ALLOWLIST (the middleware refuses
- *  anything else first; this is the second wall). Built on first use, as apiRoutes. */
-let writeRoutes: ApiRoute[] | undefined;
-const actionRoutes = (): ApiRoute[] => (writeRoutes ??= [
-  { path: '/api/supply-chain/engine-session', method: '', handler: engineSessionPost as unknown as RouteHandler },
-  { path: '/api/meetings/:path*', method: '', handler: meetingsHandler as unknown as RouteHandler },
-  // Round 4b notes (PATCH only; the middleware already refused any other method or body).
-  { path: '/api/reservations/:id/details', method: '', handler: reservationDetailsPatch as unknown as RouteHandler },
-  { path: '/api/housekeeping/tasks/:id', method: '', handler: cleaningTaskPatch as unknown as RouteHandler },
-]);
 
 type Ctx = Parameters<PagesFunction<Env>>[0];
 
+/** Security review (14 Dec 2026): the connector's path gate on the pathname a request really lands on, after
+ *  `new Request` / `new URL` normalised it (mcpCatalog.ts connectorLandingOk: a read never reaches a blocked prefix or a
+ *  /reveal route, a write only a catalog entry's address, each in one spelling). Every caller of this dispatcher is the
+ *  connector: its reads, its confirmed writes, and a high-risk action the person approves. Null: it may go ahead. */
+export function landingRefusal(req: Request): Response | null {
+  if (connectorLandingOk(req.method, new URL(req.url).pathname)) return null;
+  return fail('FORBIDDEN', 'That part of the ERP is not available through the AI Connector.', 403);
+}
+
 export async function dispatchRequest(request: Request, env: Env, waitUntil: (p: Promise<unknown>) => void): Promise<Response> {
+  const refused = landingRefusal(request);
+  if (refused) return refused;
   const data: Record<string, unknown> = {};
   const base = { env, waitUntil, passThroughOnException: () => {}, data } as unknown as Omit<Ctx, 'request' | 'next' | 'params' | 'functionPath'>;
   let used = false;
@@ -38,9 +35,12 @@ export async function dispatchRequest(request: Request, env: Env, waitUntil: (p:
     if (used) return fail('INTERNAL', 'The request was answered twice.', 500);
     used = true;
     const req = input === undefined ? request : typeof input === 'string' ? new Request(new URL(input, request.url), init) : input;
+    // The middleware may hand on a new request (the connector's own, with its cookie): gated again where it lands.
+    const again = landingRefusal(req);
+    if (again) return again;
     const path = new URL(req.url).pathname;
     const read = req.method === 'GET' || req.method === 'HEAD';
-    const hit = matchRoute(read ? apiRoutes() : actionRoutes(), path);
+    const hit = read ? matchRoute(apiRoutes(), path) : matchRoute(apiWriteRoutes(), path, req.method.toUpperCase());
     if (!hit) return fail('NOT_FOUND', 'That address does not exist.', 404);
     const run = hit.route.handler as unknown as (c: Ctx) => Response | Promise<Response>;
     return run({ ...base, request: req, params: hit.params, functionPath: path, next: () => fail('NOT_FOUND', 'That address does not exist.', 404) } as unknown as Ctx);

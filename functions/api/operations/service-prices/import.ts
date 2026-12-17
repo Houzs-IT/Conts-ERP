@@ -1,3 +1,4 @@
+import { maySetServicePrices } from '../../../_lib/cleaningPowers';
 import { type Env, all, run, json, fail, audit, nowIso, mytToday, transaction } from '../../../_lib/db';
 import { requireSession } from '../../../_lib/auth';
 import { mayWork } from '../../../_lib/access';
@@ -22,7 +23,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const items = await all<any>(env, 'SELECT * FROM service_items');
   const plan = planImport(b.rows, items, await loadPrices(env), effectiveFrom, await priceGrids(env));
   const priceChanges = plan.prices.length + plan.creates.filter(c => c.prices).length;
-  if (priceChanges && !session.manage) plan.errors.push({ line: 0, message: 'The file changes prices, and only management sets prices.' });
+  if (priceChanges && !maySetServicePrices(session)) plan.errors.push({ line: 0, message: 'The file changes prices, and setting prices is not in your access.' });
   const summary = {
     effectiveFrom, created: plan.creates.length, updated: plan.updates.length, priceChanges, unchanged: plan.unchanged, errors: plan.errors.slice(0, 100),
     changes: [

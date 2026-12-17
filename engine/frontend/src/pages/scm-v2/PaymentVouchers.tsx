@@ -17,7 +17,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, Plus, X } from 'lucide-react';
 import { Button } from '@2990s/design-system';
-import { usePaymentVouchersPaged, usePaymentVouchersDueOn, fetchPaymentVouchersForExport, useCancelPaymentVoucher, useSubmitPaymentVoucher, useCheckPaymentVoucher, useApprovePaymentVoucher, fetchPvPrintDetail, fetchPvPrintBundle, type PaymentVoucherRow } from '../../vendor/scm/lib/payment-voucher-queries';
+import { usePaymentVouchersPaged, usePaymentVouchersDueOn, fetchPaymentVouchersForExport, useCancelPaymentVoucher, useSubmitPaymentVoucher, useCheckPaymentVoucher, useApprovePaymentVoucher, fetchPvPrintDetail, fetchPvPrintBundle, type PayeeBank, type PaymentVoucherRow } from '../../vendor/scm/lib/payment-voucher-queries';
 import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
 import { deliverPdfBlob, type PdfAction } from '../../vendor/scm/lib/pdf-common';
 import { DataGridCompat, type GridColumn } from '../../components/DataGridCompat';
@@ -65,6 +65,8 @@ const fmtMoney = (centi: number, currency = 'MYR'): string => fmtMoneySen(centi,
 
 const PV_LIST_STORAGE_KEY = 'pv-list.layout.v1';
 
+const payeeBanks = (r: PaymentVoucherRow): PayeeBank[] => (r.payee_bank ? [r.payee_bank, ...(r.payee_bank.others ?? [])] : []);
+
 const buildPvColumns = (): GridColumn<PaymentVoucherRow>[] => [
   {
     key: 'pv_number', serverSortable: true, label: 'Voucher No.', width: 150, sortable: true,
@@ -100,11 +102,14 @@ const buildPvColumns = (): GridColumn<PaymentVoucherRow>[] => [
   },
   {
     key: 'payee_bank', serverSortable: true, label: 'Bank Account', width: 200, sortable: true,
+    /* One voucher may pay claims to several accounts (chew, 16 Dec 2026): each is listed, so none is taken for the whole. */
     accessor: (r) => (r.payee_bank
-      ? <span style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }} title={[r.payee_bank.bankName, r.payee_bank.accountName].filter(Boolean).join(' · ')}>{r.payee_bank.bankName} {r.payee_bank.accountNo}</span>
+      ? <span style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{payeeBanks(r).map((b) => (
+        <span key={b.accountNo} style={{ display: 'block' }} title={[b.bankName, b.accountName].filter(Boolean).join(' · ')}>{b.bankName} {b.accountNo}</span>
+      ))}</span>
       : <span style={{ color: 'var(--c-error, #b3261e)', fontSize: 12 }}>No bank details</span>),
-    searchValue: (r) => r.payee_bank?.accountNo ?? '',
-    exportValue: (r) => (r.payee_bank ? `${r.payee_bank.bankName} ${r.payee_bank.accountNo}` : ''),
+    searchValue: (r) => payeeBanks(r).map((b) => b.accountNo).join(' '),
+    exportValue: (r) => payeeBanks(r).map((b) => `${b.bankName} ${b.accountNo}`).join(', '),
     sortFn: (a, b) => (a.payee_bank?.accountNo ?? '').localeCompare(b.payee_bank?.accountNo ?? ''),
   },
   {
@@ -224,6 +229,14 @@ export function TickedTotalBar({ rows }: { rows: readonly PaymentVoucherRow[] })
 /** The count of vouchers still to pay that fall due today, in the space right of the search (finance, 11 Dec 2026).
     A click lists them; another click (or Show all vouchers) goes back. */
 type DueKind = 'today' | 'overdue' | 'soon';
+/* The card being viewed is filled with its own colour (finance, 14 Dec 2026: "add a background color on the 3 due cards, when
+   viewed so that i am aware"): overdue red, due today amber, due soon the main colour. Its glass finish is dropped while it is
+   viewed, since the glass painted over the old selected fill in the Conts app. */
+const DUE_ON: Record<DueKind, string> = {
+  overdue: 'border-err bg-err-bg',
+  today: 'border-warning-text bg-warning-bg',
+  soon: 'border-primary bg-primary-soft',
+};
 const DUE_CARD: Record<DueKind, { testId: string; hint: string }> = {
   overdue: { testId: 'pv-overdue', hint: 'List the vouchers still to pay whose Wanted by has passed' },
   today: { testId: 'pv-due-today', hint: 'List the vouchers still to pay that are due today' },
@@ -237,7 +250,7 @@ export function DueTodayCard({ on, count, loading, active, onClick, kind = 'toda
   return (
     <button type="button" onClick={onClick} aria-pressed={active} data-testid={DUE_CARD[kind].testId}
       title={active ? 'Show every voucher again' : DUE_CARD[kind].hint}
-      className={`dc-glass min-w-[180px] rounded-lg border px-5 py-4 text-left transition-colors hover:border-primary ${active ? 'border-primary bg-primary-soft' : 'border-border bg-surface'}`}>
+      className={`min-w-[180px] rounded-lg text-left transition-colors hover:border-primary ${active ? `border-2 px-[19px] py-[15px] ${DUE_ON[kind]}` : 'dc-glass border border-border bg-surface px-5 py-4'}`}>
       <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-muted">{kind === 'overdue' ? 'Overdue' : kind === 'soon' ? `Due in next ${soonDays} days` : `Due today · ${fmtDateOrDash(on)}`}</div>
       <div className={`mt-1 text-[28px] font-semibold leading-tight tabular-nums ${late ? 'text-err' : 'text-ink'}`}>{loading ? '…' : count ?? '—'}</div>
       <div className="text-[12px] text-ink-muted">

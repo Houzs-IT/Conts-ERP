@@ -56,6 +56,7 @@ import { mintMonthlyDocNo, insertWithDocNoRetry } from '../lib/doc-no';
 import { enrichLinesWithFabricSupplierCode } from '../lib/fabric-supplier-code';
 import { scopeToCompany, activeCompanyId, stampCompany, companyDocPrefix,
   requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY } from '../lib/companyScope';
+import { PURCHASE_CONSIGNMENT_ORDER_DOC, resolveDocId } from '../lib/doc-ref';
 import type { Env, Variables } from '../env';
 
 export const purchaseConsignmentOrders = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -201,8 +202,10 @@ async function pcoLineReceipts(
 
 // ── Detail ────────────────────────────────────────────────────────────
 purchaseConsignmentOrders.get('/:id', async (c) => {
-  const id = c.req.param('id');
   const supabase = c.get('supabase');
+  const resolved = await resolveDocId(PURCHASE_CONSIGNMENT_ORDER_DOC, c.req.param('id'), (q) => scopeToCompany(q, c), supabase);
+  if (!resolved.ok) return c.json(resolved.body, resolved.status);
+  const id = resolved.id;
 
   const [headerRes, itemsRes] = await Promise.all([
     scopeToCompany(supabase

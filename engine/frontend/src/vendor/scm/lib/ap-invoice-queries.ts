@@ -50,6 +50,8 @@ export type ApInvoiceLine = {
   id: string; line_no: number; description: string | null; debit_account_code: string; amount_sen: number;
   /** Conts: the unit, and the payment request line it came from (kept through every edit). */
   unit_id?: string | null; source_request_line_id?: string | null;
+  /** Conts (finance, 15 Dec 2026): the line's project and unit by name, as the bill's page shows them. */
+  project_id?: number | null; project_name?: string | null; unit_label?: string | null;
 };
 /** Conts: the payment requests paid through a bill — the one it was made from, a deposit's balance. */
 export type ApInvoiceRequest = { id: string; requestNo: string; type: 'PAYMENT' | 'DEPOSIT'; status: string; amountSen: number; balance: boolean };
@@ -60,17 +62,42 @@ export const useApInvoices = (kind: ApListKind = 'ALL') => useQuery({
   staleTime: 15_000,
 });
 
-export type ApListFilters = { kind: ApListKind; supplierId?: string; statuses?: string[]; from?: string; to?: string; q?: string };
+/* dates / supplierNames: the Date and Supplier funnels' ticks, applied by the server over every bill (finance,
+   15 Dec 2026: the filter only reached the page on screen, so nothing before 30/11). */
+export type ApListFilters = { kind: ApListKind; supplierId?: string; statuses?: string[]; from?: string; to?: string; q?: string; dates?: string[]; supplierNames?: string[] };
 export type ApListPage = { rows: ApListRow[]; total: number; page: number; pageSize: number };
 
-const apListParams = (filters: ApListFilters, page: number, pageSize: number): string => {
-  const usp = new URLSearchParams({ kind: filters.kind, page: String(page), pageSize: String(pageSize) });
+const apFilterParams = (filters: ApListFilters): URLSearchParams => {
+  const usp = new URLSearchParams({ kind: filters.kind });
   if (filters.supplierId) usp.set('supplierId', filters.supplierId);
   if (filters.statuses?.length) usp.set('status', filters.statuses.join(','));
   if (filters.from) usp.set('from', filters.from);
   if (filters.to) usp.set('to', filters.to);
   if (filters.q?.trim()) usp.set('q', filters.q.trim());
+  if (filters.dates?.length) usp.set('dates', filters.dates.join(','));
+  /* A supplier's name may carry a comma: one parameter each. */
+  for (const name of filters.supplierNames ?? []) usp.append('supplierName', name);
+  return usp;
+};
+
+const apListParams = (filters: ApListFilters, page: number, pageSize: number): string => {
+  const usp = apFilterParams(filters);
+  usp.set('page', String(page));
+  usp.set('pageSize', String(pageSize));
   return usp.toString();
+};
+
+/** The Date, Supplier and Status funnels' options with their counts, over every bill the filters match (GET /facets). */
+export type ApListFacets = Record<'date' | 'supplier' | 'status', Array<[string, number]>>;
+export const useApInvoiceFacets = (filters: ApListFilters) => {
+  const usp = apFilterParams(filters).toString();
+  return useQuery({
+    queryKey: ['ap-invoices', 'facets', usp],
+    queryFn: ({ signal }) => authedFetch<{ facets: ApListFacets }>(`/ap-invoices/facets?${usp}`, { signal }),
+    placeholderData: (previous) => previous,
+    staleTime: 15_000,
+    retry: retryUnlessClientError,
+  });
 };
 
 export const useApInvoicesPaged = (filters: ApListFilters, page: number, pageSize: number) => useQuery({
@@ -115,7 +142,7 @@ export const useDuplicateSupplierBills = () => useQuery({
 
 export const useApInvoiceDetail = (id: string | null) => useQuery({
   queryKey: ['ap-invoice', id],
-  queryFn: () => authedFetch<{ invoice: ApInvoiceHeader; lines: ApInvoiceLine[]; supplier: { id: string; code: string; name: string } | null; requests?: ApInvoiceRequest[] }>(`/ap-invoices/${id}`),
+  queryFn: () => authedFetch<{ invoice: ApInvoiceHeader; lines: ApInvoiceLine[]; supplier: { id: string; code: string; name: string } | null; requests?: ApInvoiceRequest[]; projects?: string[]; units?: string[] }>(`/ap-invoices/${id}`),
   enabled: !!id,
 });
 

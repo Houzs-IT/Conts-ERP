@@ -157,7 +157,10 @@ export default function OwnerOverallReportPage() {
   const MONTHS = useMemo(monthOptions, []);
   const [params, setParams] = useSearchParams();
   const month = MONTHS.some(o => o.value === params.get('month')) ? params.get('month')! : MONTHS[0].value;
-  const { data, loading, error, reload } = useApi<Payload>(`/portfolio/owner-report?month=${month}`);
+  const { data: answer, loading, error, reload } = useApi<Payload>(`/portfolio/owner-report?month=${month}`);
+  /* Only the month asked for. While another month loads, useApi keeps the last answer on screen; finance exported
+     December's rows as November that way (14 Dec 2026). The table, totals, locks and both exports wait instead. */
+  const data = answer?.month === month ? answer : null;
   const [confirmUi, ask] = useConfirm();
 
   const [q, setQ] = useState('');

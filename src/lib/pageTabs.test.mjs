@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { visit, close, pageOf, tabKey, dedupe, MAX_TABS } = await import('./pageTabs.ts');
+const { visit, close, pageOf, tabKey, dedupe, MAX_TABS, isFinancePage } = await import('./pageTabs.ts');
 
 test('a new page goes on the end; the same page with another query keeps its place and takes the query', () => {
   let t = visit([], '/finance/payment-requests', 'Payment requests', 1);
@@ -53,4 +53,12 @@ test('a row saved with both copies keeps one tab per page, the one used last, wh
     { path: '/supply/finance/payment-vouchers', title: 'Payment vouchers', at: 1 },
   ];
   assert.deepEqual(dedupe(saved).map(x => x.path), ['/supply/finance/ap-invoices?x=1', '/finance/payment-vouchers']);
+});
+
+test('Finance pages, and only they, keep no tabs (finance, 11 Dec 2026)', () => {
+  assert.equal(isFinancePage('/finance/ap-invoices?tab=x'), true);
+  assert.equal(isFinancePage('/supply/finance/payment-vouchers'), true);
+  assert.equal(isFinancePage('/finance'), true);
+  assert.equal(isFinancePage('/supply/products'), false);
+  assert.equal(isFinancePage('/financed-units'), false);
 });

@@ -111,6 +111,8 @@ export type PurchaseLineDraft = {
    *  line with no price is. */
   unitPriceSen: number | null;
   remark: string;
+  /** PO: the project the line is for when it is not the PO's (conts/PoLineProjectField.tsx) · GRN / PI: not used */
+  projectId: number | null;
 };
 
 /** The header, in one shape for all three documents. Which fields a document
@@ -126,6 +128,8 @@ export type PurchaseHeaderDraft = {
   warehouseId: string;
   /** GRN: deliveryNoteRef · PI: supplierInvoiceRef · PO: not used */
   reference: string;
+  /** PO: projectId, the project it is for (conts/poProject.ts) · GRN / PI: not used */
+  projectId: number | null;
   notes: string;
 };
 
@@ -248,6 +252,7 @@ export function buildPoPayload(header: PurchaseHeaderDraft, lines: PurchaseLineD
        "Expected Delivery must NOT block opening a PO"). */
     expectedAt: trimmedOrUndefined(header.secondDate),
     purchaseLocationId: header.warehouseId,
+    projectId: header.projectId ?? undefined,
     notes: trimmedOrUndefined(header.notes),
     asDraft,
     items: realLines(lines).map((l) => ({
@@ -259,6 +264,7 @@ export function buildPoPayload(header: PurchaseHeaderDraft, lines: PurchaseLineD
       notes: trimmedOrUndefined(l.remark),
       itemGroup: l.itemGroup || undefined,
       soItemId: null,
+      projectId: l.projectId ?? undefined,
     })),
   };
 }

@@ -38,7 +38,9 @@ import {
   usePurchaseInvoiceDetail,
   useCancelPurchaseInvoice,
   usePostPurchaseInvoice,
+  PURCHASE_INVOICE_REF,
 } from "../../vendor/scm/lib/purchase-invoice-queries";
+import { useDocNumberInAddress } from "../../lib/docRef";
 import { useAuth as useHouzsAuth } from "../../auth/AuthContext";
 import { apPaymentHrefFor, canOpenApPayment, piAwaitsPayment } from "../../vendor/scm/lib/pi-payment-path";
 import { useSupplierDetail } from "../../vendor/scm/lib/suppliers-queries";
@@ -388,11 +390,13 @@ export function PurchaseInvoiceDetailV2() {
 
 function PurchaseInvoiceDetailV2ReadOnly() {
   const [moreOpen, setMoreOpen] = useState(false);
-  const { id } = useParams<{ id: string }>();
+  const { id: docRef } = useParams<{ id: string }>();
   const [params] = useSearchParams();
   const navigate = useNavigate();
 
-  const detail = usePurchaseInvoiceDetail(id ?? null);
+  const detail = usePurchaseInvoiceDetail(docRef ?? null);
+  const id: string | undefined = detail.data?.purchaseInvoice?.id;
+  useDocNumberInAddress(PURCHASE_INVOICE_REF, docRef, detail.data);
   const cancelPi = useCancelPurchaseInvoice();
   const postPi = usePostPurchaseInvoice();
   const { can, pageAccess } = useHouzsAuth();
@@ -463,11 +467,11 @@ function PurchaseInvoiceDetailV2ReadOnly() {
   // browser history happens to point). The list restores its own sticky
   // filters, so the prior filtered view comes back — no context lost.
   const goBack = () => navigate(takeBack(`${window.location.pathname}${window.location.search}`) ?? scmListReturnTo("/scm/purchase-invoices"));
-  const goEdit = () => id && navigate(`/scm/purchase-invoices/${id}?edit=1`);
+  const goEdit = () => docRef && navigate(`${PURCHASE_INVOICE_REF.pagePath(docRef)}?edit=1`);
   /* "Add line" from the page you START on — the affordance lived only
      inside the editor, under a different name per document, so it read as
      missing (docs/bugs/0853). */
-  const goAddLine = () => id && navigate(addLineHref(`/scm/purchase-invoices/${id}`));
+  const goAddLine = () => docRef && navigate(addLineHref(PURCHASE_INVOICE_REF.pagePath(docRef)));
   // Render + download the PI PDF via the shared jspdf generator (client-side),
   // mirroring the V1 PurchaseInvoiceDetail handler. The old `?print=1`
   // navigation was dead — nothing consumed that param — so the button did nothing.
@@ -676,7 +680,7 @@ function PurchaseInvoiceDetailV2ReadOnly() {
     },
   ];
 
-  if (!id) {
+  if (!docRef) {
     return <div className="p-8 text-center text-ink-muted">No purchase invoice specified.</div>;
   }
   if (detail.isPending) {

@@ -44,6 +44,7 @@ import {
   useSpecialAddons,
   useModelAllowedOptionsByCode,
   useSkuCategoryByCode,
+  useSkuPhotoThumbByCode,
   type MfgProductRow,
   type SpecialAddonRow,
 } from '../lib/mfg-products-queries';
@@ -64,6 +65,7 @@ import { sortByNumeric } from '../lib/sort-options';
 import { posRemarkSpecialOf } from '../lib/pos-remark-special';
 import { seedFollowerVariants } from '../lib/so-variant-cascade';
 import { useAnchoredPanel, anchoredPanelStyle } from '../../../lib/anchoredPanel';
+import { resolveApiAssetUrl } from '../../../components/scm-v2/PhotoGallery';
 import { useNotify } from './NotifyDialog';
 import { SpecialOrders } from './SpecialOrders';
 import styles from './SoLineCard.module.css';
@@ -71,6 +73,7 @@ import { DateField } from "./DateField";
 import { DiscountInput } from './DiscountInput';
 import { NumberInput, cleanNumericText } from './NumberInput';
 import { variantCategoryOf } from '../lib/renovationVariantCategory';
+import { CURTAIN_LAYER_OPTIONS, curtainLayerOf } from '../lib/variant-editor-groups';
 import { RenovationPhotoButton, qtyForAmount, renovationLineStyles as compactStyles } from './renovationSoLineCompact';
 
 const SYSTEM_WRITTEN_ITEM_CODES: ReadonlySet<string> = new Set(['RENO-ADJUST', 'RENO-PROGRESS', 'RENO-CREDIT']);
@@ -416,6 +419,7 @@ const SoLineCardInner = ({
      the persisted itemGroup. This makes an already-malformed draft show the
      right configurator the moment it's opened — not only future lines. */
   const skuCategoryQ = useSkuCategoryByCode(draft.itemCode || undefined);
+  const skuPhotoThumbUrl = useSkuPhotoThumbByCode(draft.itemCode || undefined).data ?? null;
   const resolvedCategory = String((picked ? variantCategoryOf(picked.category, picked.sub_category) : '') || (skuCategoryQ.data ?? '')).toLowerCase();
   const category = resolvedCategory || draft.itemGroup.toLowerCase();
 
@@ -500,7 +504,7 @@ const SoLineCardInner = ({
     const seedVariants = seedFollowerVariants(inheritVariantsByCategory?.[category]);
     onChange({
       itemCode:       p.code,
-      itemGroup:      category,
+      itemGroup:      category === 'curtain' ? p.category.toLowerCase() : category,
       description:    p.name,
       /* The line sells in the SKU's own unit (RN-PLASTER_CEILING by the SQFT); a SKU with no unit keeps the line's. */
       ...(p.uom ? { uom: p.uom } : {}),
@@ -809,7 +813,7 @@ const SoLineCardInner = ({
   /* fabric_accessory = "Sofa Accessory" (owner 2026-09-14): colour ONLY, from the same
      fabric master and the same picker as a sofa. tasks/PLAN-sofa-accessories-category.md */
   const hasVariants = Boolean(draft.itemCode) && Boolean(maint)
-    && (category === 'bedframe' || category === 'sofa' || category === 'fabric_accessory');
+    && (category === 'bedframe' || category === 'sofa' || category === 'fabric_accessory' || category === 'curtain');
   const specials = specialsList(draft.variants.specials ?? draft.variants.special);
   /* SO-parity (Loo 2026-06-06) — mattress lines can carry Special Add-ons too
      (POS prices MATTRESS specials since PR #456). Render JUST the accordion for
@@ -1017,11 +1021,23 @@ const SoLineCardInner = ({
                   list it was chosen from. The code still BINDS — draft.itemCode
                   is untouched and still travels to the payload; the button's own
                   gate compares `search` against `description`, not the code. */}
-              <div className={styles.pickerInputCol}>
-                <span className={styles.pickerCode}>
-                  {lineIdentity({ code: draft.itemCode, description: draft.description }).primary}
-                </span>
-              </div>
+              <span className={styles.pickedRow}>
+                {skuPhotoThumbUrl && (
+                  <img
+                    className={styles.skuThumb}
+                    src={resolveApiAssetUrl(skuPhotoThumbUrl)}
+                    alt=""
+                    width={32}
+                    height={32}
+                    loading="lazy"
+                  />
+                )}
+                <div className={styles.pickerInputCol}>
+                  <span className={styles.pickerCode}>
+                    {lineIdentity({ code: draft.itemCode, description: draft.description }).primary}
+                  </span>
+                </div>
+              </span>
             </button>
           ) : (
             <>
@@ -1138,8 +1154,9 @@ const SoLineCardInner = ({
         </div>
 
         {/* 3. Remarks */}
-        <input
-          className={styles.input}
+        <textarea
+          rows={1}
+          className={styles.remarkInput}
           placeholder="Type remarks…"
           value={draft.remark}
           disabled={!isEditing && !remarkOpen}
@@ -1431,6 +1448,29 @@ const SoLineCardInner = ({
               inactiveCodes={inactiveFabricCodes}
               itemCode={draft.itemCode || null}
               onSelect={pickFabricColour}
+            />
+          </div>
+        </div>
+      )}
+      {hasVariants && category === 'curtain' && (
+        <div className={styles.variants}>
+          <div className={styles.variantsHead}>CURTAIN FABRIC</div>
+          <div className={styles.variantsGrid}>
+            <FabricColourCombobox
+              label="Fabrics" required={variantsRequired}
+              value={String(draft.variants.fabricCode ?? '')}
+              disabled={!specOpen}
+              pool={allowOpts?.fabrics ?? null}
+              inactiveCodes={inactiveFabricCodes}
+              itemCode={draft.itemCode || null}
+              onSelect={pickFabricColour}
+            />
+            <VariantSelect
+              label="Layers"
+              value={curtainLayerOf(draft.variants)}
+              disabled={!specOpen}
+              options={CURTAIN_LAYER_OPTIONS.map((layer) => ({ value: layer.value, priceSen: 0, display: layer.label }))}
+              onChange={(layer) => setVariant('curtainLayer', layer)}
             />
           </div>
         </div>

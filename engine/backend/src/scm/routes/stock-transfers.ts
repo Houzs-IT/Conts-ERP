@@ -30,6 +30,7 @@
 //   DELETE /stock-transfers/:id           — disabled (only CANCELLED allowed)
 // ----------------------------------------------------------------------------
 
+import { replaceRowsInOneTransaction } from '../lib/replace-rows';
 import { Hono } from 'hono';
 import { stockTransferDeliveryPodHandler, stockTransferDeliveryPhotoHandler } from './delivery-job-progress';
 import { supabaseAuth } from '../middleware/auth';
@@ -40,8 +41,9 @@ import { refuseWithoutWriting } from '../lib/no-write-refusal';
 import { findTransferShortages, insufficientStockBody, shortageFromPgError, transferBucketKey,
   type TransferShortage } from '../lib/stock-transfer-availability';
 import { reconcileUncostedAfterIn } from '../lib/oversell-retrocost';
-import { activeCompanyId, companyDocPrefix, requireActiveCompanyId,
+import { activeCompanyId, companyDocPrefix, requireActiveCompanyId, scopeToCompany,
   NOT_THIS_COMPANY, type CompanyScopeCtx } from '../lib/companyScope';
+import { STOCK_TRANSFER_DOC, resolveDocId } from '../lib/doc-ref';
 /* CONVERTED to scopedDb (2026-08-20 pilot). Every statement below NAMES the
    company scope it runs under, and omitting one is a TS2554 rather than a
    silently cross-company query. backend/scripts/company-scope-converted.json
@@ -169,7 +171,9 @@ stockTransfers.get('/:id/delivery-pod/:dpId/photo/:n', stockTransferDeliveryPhot
 
 stockTransfers.get('/:id', async (c) => {
   const db = scmDb(c);
-  const id = c.req.param('id');
+  const resolved = await resolveDocId(STOCK_TRANSFER_DOC, c.req.param('id'), (q) => scopeToCompany(q, c), c.get('supabase'));
+  if (!resolved.ok) return c.json(resolved.body, resolved.status);
+  const id = resolved.id;
 
   const [headerRes, linesRes] = await Promise.all([
     db.from('stock_transfers', companyScope(c))
@@ -361,17 +365,12 @@ stockTransfers.patch('/:id', async (c) => {
       return c.json({ error: 'reversal_incomplete', reason: rev.reason ?? 'partial reversal', reversal: rev }, 500);
     }
 
-    const { error: delErr } = await db
-      .from('stock_transfer_lines', CENTRALISED(
-        'the header read above already proved this transfer is this company\'s — replacing its own lines',
-      ))
-      .delete().eq('stock_transfer_id', id);
-    if (delErr) return c.json({ error: 'lines_replace_failed', reason: delErr.message }, 500);
-
-    const { error: insErr } = await db
-      .from('stock_transfer_lines', companyScope(c))
-      .insert(newLineRows.map((l) => ({ ...l, stock_transfer_id: id })));
-    if (insErr) return c.json({ error: 'lines_replace_failed', reason: insErr.message }, 500);
+    /* One transaction (review of #1768): the transfer's lines are the new ones or still the old ones, never none. The
+       header read above already proved this transfer is this company's; the new lines carry its company, or the
+       active company for a header from before company ids (mig 0061), as companyScope stamped them before. */
+    const replaced = await replaceRowsInOneTransaction(c, 'stock_transfer_lines', { stock_transfer_id: id },
+      newLineRows.map((l) => ({ ...l, stock_transfer_id: id, company_id: before.company_id ?? activeCompanyId(c) ?? null })));
+    if (!replaced.ok) return c.json({ error: 'lines_replace_failed', reason: replaced.reason }, 500);
 
     movementErrors = (await writeTransferMovements(
       db,

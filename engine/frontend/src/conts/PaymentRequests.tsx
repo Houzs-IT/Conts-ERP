@@ -68,7 +68,11 @@ const no = (r: Row) => (r.kind === "request" ? r.q.requestNo : r.c.receiptNo);
 const poOf = (r: Row) => (r.kind === "request" ? r.q.poNumber : r.c.poNumber) ?? null;
 const askedOn = (r: Row) => (r.kind === "request" ? r.q.createdAt.slice(0, 10) : r.c.spendDate);
 const by = (r: Row) => (r.kind === "request" ? r.q.requesterName : r.c.submitterName);
-const payee = (r: Row) => (r.kind === "request" ? r.q.payeeName : r.c.submitterName);
+const payTo = (c: Receipt) => c.payTo ?? c.submitterName;
+/** Beside an account that is not the person's own: whose saved one it is, or that it is nobody's, so finance looks twice. */
+export const accountNote = (c: Receipt) =>
+  (!c.bank?.differsFromSaved ? "" : c.bankSavedFor ? ` · ${c.bankSavedFor}'s saved account` : " · not the saved account");
+const payee = (r: Row) => (r.kind === "request" ? r.q.payeeName : payTo(r.c));
 const amount = (r: Row) => (r.kind === "request" ? r.q.amountSen : r.c.amountSen);
 /** The page's tabs: payment requests, staff claims, and utility bills (requests made from bills). */
 const TABS = ["requests", "claims", "utilities"] as const;
@@ -83,7 +87,7 @@ const accountOf = (r: PaymentRequest, l: Line): string | null =>
   l.accountCode ?? (r.fromBills ? UTILITY_ACCRUAL.find(([kind]) => kind.test(l.description ?? ""))?.[1] ?? null : null);
 
 /** The New voucher form's lines, payee and notes from these requests and claims (chew, 16 Nov 2026). */
-const voucherPrefill = (rows: Row[]): ClaimsPrefill => {
+export const voucherPrefill = (rows: Row[]): ClaimsPrefill => {
   const payees = [...new Set(rows.map(payee))];
   const many = payees.length > 1;
   return {
@@ -95,11 +99,11 @@ const voucherPrefill = (rows: Row[]): ClaimsPrefill => {
     lines: rows.flatMap((r): ClaimsPrefill["lines"] => (r.kind === "request"
       ? r.q.lines.map((l) => ({
         description: [many ? r.q.payeeName : null, l.description ?? r.q.requestNo].filter(Boolean).join(" · "), amountSen: l.amountSen,
-        department: l.department, unitId: l.unitId, projectId: l.projectId, subDepartmentId: l.subDepartmentId ?? null, accountCode: accountOf(r.q, l), paymentRequestId: r.q.id,
+        department: l.department, unitId: l.unitId, projectId: l.projectId, subDepartmentId: l.subDepartmentId ?? null, accountCode: accountOf(r.q, l), paymentRequestId: r.q.id, sourceNo: r.q.requestNo,
       }))
       : r.c.lines.map((l) => ({
-        description: [many ? r.c.submitterName : null, l.description ?? r.c.vendorName ?? `Receipt ${r.c.receiptNo}`].filter(Boolean).join(" · "), amountSen: l.amountSen,
-        department: l.department, unitId: l.unitId, projectId: l.projectId, subDepartmentId: l.subDepartmentId ?? null, accountCode: l.accountCode, staffReceiptId: r.c.id,
+        description: [many ? payTo(r.c) : null, l.description ?? r.c.vendorName ?? `Receipt ${r.c.receiptNo}`].filter(Boolean).join(" · "), amountSen: l.amountSen,
+        department: l.department, unitId: l.unitId, projectId: l.projectId, subDepartmentId: l.subDepartmentId ?? null, accountCode: l.accountCode, staffReceiptId: r.c.id, sourceNo: r.c.receiptNo,
       })))),
   };
 };
@@ -149,6 +153,7 @@ export function PaymentRequests() {
   const edit = can("scm.payment_voucher.write");
   const [note, setNote] = useState<string | null>(null);
   const [ticked, setTicked] = useState<Set<string>>(new Set());
+  const [opening, setOpening] = useState(false);
 
   /* Every request and claim the "Show" choice lists, before the tabs split them. */
   const listed = useMemo<Row[] | null>(() => {
@@ -175,7 +180,21 @@ export function PaymentRequests() {
     try { return await act.mutateAsync({ path, body, method }); } catch (e) { setNote(e instanceof Error ? e.message : "Not saved."); return null; }
   };
   /* Paid exactly as the forms say: the accounts (and a payee's supplier) are chosen there (chew, 16 Nov 2026). */
-  const openVoucher = (rs: Row[]) => { setTicked(new Set()); navigate("/scm/payment-vouchers/new", { state: { claimsPrefill: voucherPrefill(rs) } }); };
+  const openVoucher = async (rs: Row[]) => {
+    let rows = rs;
+    /* A claim goes to its PO's project until a voucher pays it (chew, 16 Dec 2026): read again, as this list may be from
+       before the PO was given one. */
+    if (rs.some((r) => r.kind === "claim" && r.c.poNumber)) {
+      setNote(null);
+      setOpening(true);
+      const now = await claimsQ.refetch();
+      setOpening(false);
+      if (now.isError) { setNote("The claims could not be read again. Please try again."); return; }
+      rows = rs.map((r) => (r.kind === "claim" ? { ...r, c: now.data?.receipts.find((c) => c.id === r.c.id) ?? r.c } : r));
+    }
+    setTicked(new Set());
+    navigate("/scm/payment-vouchers/new", { state: { claimsPrefill: voucherPrefill(rows) } });
+  };
   /* Make voucher on a request paid through its bill (finance, 10 Dec 2026: so a balance is paid from here, like any
      request): an AP Payment to its supplier, the bill ticked for what the request asks (at most what the bill owes). */
   const payBill = (x: PaymentRequest) => {
@@ -221,8 +240,8 @@ export function PaymentRequests() {
         </span>
       ) : (
         <span>
-          {r.c.submitterName} <span className="text-xs text-ink-muted">(claim)</span>
-          {r.c.bank ? <span className="block text-xs text-ink-muted">{r.c.bank.bankName} {r.c.bank.accountNo}{r.c.bank.differsFromSaved ? " · not the saved account" : ""}</span>
+          {payTo(r.c)} <span className="text-xs text-ink-muted">(claim)</span>
+          {r.c.bank ? <span className="block text-xs text-ink-muted">{r.c.bank.bankName} {r.c.bank.accountNo}{accountNote(r.c)}</span>
             : <span className="block text-xs text-err">No bank details</span>}
           {r.c.keepsFloat && <span className="block text-xs text-err" style={{ maxWidth: 260, whiteSpace: "normal" }}>{floatWarningText(r.c.keepsFloat)}</span>}
         </span>
@@ -293,7 +312,7 @@ export function PaymentRequests() {
           if (!voucher && !rejectable) return null;
           return (
             <span style={actionGrid}>
-              {voucher ? <Button className={slotBtn} disabled={act.isPending} onClick={() => openVoucher([r])}>Make voucher</Button> : <span />}
+              {voucher ? <Button className={slotBtn} disabled={act.isPending || opening} onClick={() => void openVoucher([r])}>Make voucher</Button> : <span />}
               <span />
               {rejectable ? <Button className={slotBtn} variant="secondary" disabled={act.isPending} onClick={() => void rejectClaim(c)}>Reject</Button> : <span />}
             </span>
@@ -333,7 +352,7 @@ export function PaymentRequests() {
           : closable ? <Button className={slotBtn} variant="secondary" disabled={act.isPending} onClick={() => void close(x)}>Close</Button> : <span />;
         return (
           <span style={actionGrid}>
-            {voucher ? <Button className={slotBtn} disabled={act.isPending} onClick={() => openVoucher([r])}>Make voucher</Button> : <span />}
+            {voucher ? <Button className={slotBtn} disabled={act.isPending || opening} onClick={() => void openVoucher([r])}>Make voucher</Button> : <span />}
             {bill ? <Button className={slotBtn} variant="secondary" disabled={act.isPending} onClick={() => openBills([x])}>Make AP invoice</Button> : <span />}
             {third}
           </span>
@@ -341,7 +360,7 @@ export function PaymentRequests() {
       },
     },
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the actions read the latest options and permissions through closures
-  ], [full, edit, act.isPending, deptLabel, tab]);
+  ], [full, edit, act.isPending, opening, deptLabel, tab]);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -383,7 +402,7 @@ export function PaymentRequests() {
       {tickedRows.length > 0 && (
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <span style={{ fontWeight: 600 }}>{tickedRows.length} ticked · <Money sen={tickedRows.reduce((n, r) => n + amount(r), 0)} /></span>
-          {full && <Button className="h-8" disabled={act.isPending} onClick={() => openVoucher(tickedRows)}>Make one voucher</Button>}
+          {full && <Button className="h-8" disabled={act.isPending || opening} onClick={() => void openVoucher(tickedRows)}>Make one voucher</Button>}
           {edit && tab === "requests" && (
             <Button className="h-8" variant="secondary" disabled={act.isPending || tickedRequests.length !== tickedRows.length || tickedRequests.some((r) => r.fromBills)}
               title={tickedRequests.length !== tickedRows.length ? "A claim is paid back by voucher, not an AP invoice: untick the claims."
@@ -450,6 +469,7 @@ function RowDetail({ r, lineText }: { r: Row; lineText: (l: Line) => string }) {
           {field("By", <>{r.c.submitterName}{r.c.keepsFloat && <span className="block text-xs text-err">{floatWarningText(r.c.keepsFloat)}</span>}</>)}
           {field("Shop", r.c.vendorName)}
           {r.c.poNumber && field("PO", r.c.poNumber)}
+          {payTo(r.c) !== r.c.submitterName && field("Pay", payTo(r.c))}
           {field("Bank", r.c.bank ? `${r.c.bank.bankName} ${r.c.bank.accountNo}` : <span className="text-err">No bank details</span>)}
           {field("Amount", <Money sen={r.c.amountSen} />)}
           {field("Note", r.c.note)}

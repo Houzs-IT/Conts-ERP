@@ -9,6 +9,7 @@ const refreshMutate = vi.fn();
 const SETTINGS = {
   active: false, classificationCode: "022", taxType: "06", sstEnabled: false, sstMode: null, sstOutputAccount: null,
   renoDescriptionTemplate: "{ordinal} Progress Billing for Interior Design & Renovation Works ({pct} {label} as per Sales Order, refer to attached breakdown)",
+  renoDescriptionTemplateConts: "{ordinal} Progress Billing for Renovation Works ({pct} {label} as per Sales Order)",
   seller: { tin: "", brn: "", sstNo: "", msicCode: "", activityDesc: "", address1: "", address2: "", city: "", postcode: "", stateCode: "", phone: "", email: "" },
   sellerMissing: ["seller TIN"], taxTypes: { "06": "Not applicable", E: "Tax exemption" },
 };
@@ -82,6 +83,12 @@ describe("E-invoice page", () => {
     page();
     expect(screen.getByTestId("template-preview").textContent)
       .toBe("1st Progress Billing for Interior Design & Renovation Works (15% Deposit & Design Fee as per Sales Order, refer to attached breakdown)");
+  });
+
+  it("The Conts wording has its own box and preview, without Interior Design or the breakdown", () => {
+    page();
+    expect(screen.getByTestId("template-preview-conts").textContent)
+      .toBe("2nd Progress Billing for Renovation Works (50% 2ND PAYMENT as per Sales Order)");
   });
 
   it("re-check all asks the server and says what is left", async () => {

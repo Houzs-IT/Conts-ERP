@@ -25,6 +25,7 @@ import { serviceNotify } from './dialog-service';
 import { afterOnsiteConfirm } from './onsite-twin-queries';
 import { invalidateSoLists } from './sales-order-queries';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
+import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
 
 // Re-export the SO-side prefill hooks the New-DO page pulls from this module in
 // the source (they live in the vendored SO slice — single source of truth).
@@ -299,11 +300,16 @@ export function useMfgDeliveryOrdersPaged(params: { from?: string; to?: string; 
   });
 }
 
-export const useMfgDeliveryOrderDetail = (id: string | null) => useQuery({
-  queryKey: ['mfg-delivery-order-detail', id],
-  queryFn: () => authedFetch<{ deliveryOrder: any; items: any[] }>(`/delivery-orders-mfg/${id}`),
-  enabled: Boolean(id), staleTime: 30_000, retry: retryUnlessClientError, retryDelay: 800,
-});
+type DeliveryOrderDetail = { deliveryOrder: any; items: any[] };
+export const DELIVERY_ORDER_REF: DocRefSpec<DeliveryOrderDetail> = {
+  detailKey: (recordId) => ['mfg-delivery-order-detail', recordId],
+  refKey: (docNumber) => ['mfg-delivery-order-ref', docNumber],
+  fetchDetail: (ref) => authedFetch<DeliveryOrderDetail>(`/delivery-orders-mfg/${encodeURIComponent(ref)}`),
+  recordIdOf: (detail) => String(detail.deliveryOrder.id),
+  docNumberOf: (detail) => detail.deliveryOrder.do_number ?? null,
+  pagePath: (ref) => `/scm/delivery-orders/${encodeURIComponent(ref)}`,
+};
+export const useMfgDeliveryOrderDetail = (ref: string | null) => useDocByRef(DELIVERY_ORDER_REF, ref);
 
 /* `idempotencyKey` is OPTIONAL and must be destructured OUT of the body — the
    rest-spread would otherwise post it as a DO field. Pass one per DO intent (see

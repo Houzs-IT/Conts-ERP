@@ -4,8 +4,9 @@
    When an instalment is payable is decided at read time, never stored:
      ON_CONFIRM   the PO is confirmed (not DRAFT / CANCELLED)
      ON_RECEIPT   every PO line is fully received
-     ON_HANDOVER  the project is handed over (projectHandoverState; 'unknown'
-                  until phase 3 keeps it closed) or someone released it by hand
+     ON_HANDOVER  every project the PO buys for is handed over
+                  (projectHandoverState; 'unknown' until phase 3 keeps it
+                  closed) or someone released it by hand
      MANUAL       someone released it
    A payment links the payment voucher that paid it; the voucher must exist, not
    be cancelled, and be for the PO's supplier. */
@@ -13,6 +14,7 @@
 import type { PoPaymentFacts } from './renovation-po-voucher';
 import { auditEntity, refuse, todayKl, type RenoDb } from './renovation-db';
 import { projectHandoverState, type HandoverState } from './renovation-hooks';
+import { sharesOfLines, type ProjectShare } from './po-project';
 import type { RenoActor } from './renovation-quotation';
 import { poInstalmentAmounts } from '../shared/renovation-money';
 import { fmtSen } from '../shared/format';
@@ -32,9 +34,7 @@ async function poHead(db: RenoDb, poId: string, companyId: number, forUpdate = f
   const [po] = await db.q(
     `select po.id, po.po_number, po.status::text as status, po.total_sen, po.supplier_id, s.name as supplier_name,
             (select count(*) from scm.purchase_order_items pi where pi.purchase_order_id = po.id)::int as line_count,
-            (select count(*) from scm.purchase_order_items pi where pi.purchase_order_id = po.id and pi.received_qty < pi.qty)::int as open_lines,
-            (select so.project_id from scm.purchase_order_items pi join scm.mfg_sales_order_items si on si.id = pi.so_item_id
-               join scm.mfg_sales_orders so on so.doc_no = si.doc_no where pi.purchase_order_id = po.id and so.project_id is not null limit 1) as project_id
+            (select count(*) from scm.purchase_order_items pi where pi.purchase_order_id = po.id and pi.received_qty < pi.qty)::int as open_lines
        from scm.purchase_orders po left join scm.suppliers s on s.id = po.supplier_id
       where po.id = $1 and po.company_id = $2 ${forUpdate ? 'for update of po' : ''}`,
     [poId, companyId],
@@ -44,8 +44,25 @@ async function poHead(db: RenoDb, poId: string, companyId: number, forUpdate = f
     id: po.id as string, poNumber: po.po_number as string, status: po.status as string, totalSen: Number(po.total_sen),
     supplierId: po.supplier_id as string, supplierName: po.supplier_name as string | null,
     fullyReceived: Number(po.line_count) > 0 && Number(po.open_lines) === 0,
-    projectId: po.project_id === null ? null : Number(po.project_id),
   };
+}
+
+/** What the PO buys for each project; a PO with no lines yet is for the project on it. */
+async function projectsOfPo(db: RenoDb, poId: string): Promise<ProjectShare[]> {
+  return sharesOfLines(await db.q<{ project_id: number | null; line_total_sen: number | null }>(
+    `select case when v.po_item_id is null then po.project_id else v.project_id end as project_id, v.line_total_sen
+       from scm.purchase_orders po left join scm.v_po_line_projects v on v.purchase_order_id = po.id
+      where po.id = $1 order by v.line_no, v.po_item_id`,
+    [poId],
+  ));
+}
+
+/** One project still going on keeps the whole PO's last payment back. */
+async function handoverOfPo(db: RenoDb, poId: string): Promise<HandoverState> {
+  const states = new Set<HandoverState>();
+  for (const { projectId } of await projectsOfPo(db, poId)) if (projectId != null) states.add(await projectHandoverState(db, projectId));
+  if (states.has('not_handed_over')) return 'not_handed_over';
+  return states.size === 1 && states.has('handed_over') ? 'handed_over' : 'unknown';
 }
 
 /* D13: the payment row is written before its voucher and stays when the voucher is later cancelled. A payment whose
@@ -57,7 +74,7 @@ const PAYMENT_STANDS = `not exists (select 1 from scm.payment_vouchers v where v
 
 export async function readPoSchedule(db: RenoDb, poId: string, companyId: number) {
   const po = await poHead(db, poId, companyId);
-  const handover = await projectHandoverState(db, po.projectId);
+  const handover = await handoverOfPo(db, poId);
   const rows = await db.q(
     `select i.id, i.seq, i.label, i.pct_bp, i.amount_sen, i.payable_on, i.released_at::text as released_at, i.released_by, i.release_note,
             coalesce((select sum(p.amount_sen) from scm.reno_po_instalment_payments p
@@ -190,10 +207,10 @@ export async function recordPoPayment(
   );
   await auditEntity(db, { companyId: actor.companyId, entityType: 'purchase_order', entityId: inst.purchase_order_id, docNo: view.po.poNumber, action: 'INSTALMENT_PAYMENT', actorName: actor.name, note: `${inst.label}: ${fmtSen(body.amountSen)}` });
   /* No voucher named: Pay makes its own behind the press (renovation-po-voucher.ts). */
-  const [sup] = body.paymentVoucherId ? [] : await db.q<{ id: string; name: string; code: string | null; control_account: string | null; project_id: number | null }>(
-    `select s.id::text as id, s.name, s.code, s.control_account, po.project_id from scm.purchase_orders po join scm.suppliers s on s.id = po.supplier_id where po.id = $1`,
+  const [sup] = body.paymentVoucherId ? [] : await db.q<{ id: string; name: string; code: string | null; control_account: string | null }>(
+    `select s.id::text as id, s.name, s.code, s.control_account from scm.purchase_orders po join scm.suppliers s on s.id = po.supplier_id where po.id = $1`,
     [inst.purchase_order_id],
   );
-  const voucher = sup ? { paidOn: body.paidOn || todayKl(), amountSen: body.amountSen, label: inst.label, poNumber: view.po.poNumber, projectId: sup.project_id, supplier: sup } : null;
+  const voucher = sup ? { paidOn: body.paidOn || todayKl(), amountSen: body.amountSen, label: inst.label, poNumber: view.po.poNumber, projects: await projectsOfPo(db, inst.purchase_order_id), supplier: sup } : null;
   return { id: p.id, voucher };
 }

@@ -934,6 +934,8 @@ export const SalesOrderDetail = () => {
       ? { ...current, drafts: current.drafts.filter((row) => row.idempotencyKey !== draft.idempotencyKey) }
       : current);
   };
+  /* The bin on a carried retry row drops it from this browser's store too, so it does not come back (finance, 14 Dec 2026). */
+  const paymentRetryDiscarded = paymentRetryCommitted;
   const [relMapOpen, setRelMapOpen] = useState(false);
   /* Relationship-map chain + destinations. Called here (not at the render site)
      because the early returns below would otherwise make the hook conditional. */
@@ -2963,6 +2965,7 @@ export const SalesOrderDetail = () => {
               defaultCollectedBy={selfStaffMatch?.id ?? ''}
               initialDrafts={paymentRetryDrafts}
               onDraftCommitted={paymentRetryCommitted}
+              onDraftDiscarded={paymentRetryDiscarded}
               onUnsavedChange={setUnsavedPayments}
               onRegisterCommitAll={(fn) => { commitPaymentsRef.current = fn; }}
               receiptFor={{ source: 'SOPAY' }}

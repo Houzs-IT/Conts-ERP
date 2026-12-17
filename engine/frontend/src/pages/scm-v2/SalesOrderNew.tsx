@@ -334,7 +334,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
   const quoteRev = searchParams.get('rev') ? Number(searchParams.get('rev')) : undefined;
   const savedQuote = useQuotation(quoteId, quoteRev);
   const quoteView = savedQuote.data;
-  const quoteSave = useRenoMutation((body: { version: number; payload: object }) => renoSend<{ version: number }>(`/quotations/${quoteId}`, 'PUT', { version: body.version, ...body.payload }));
+  const quoteSave = useRenoMutation((body: { version: number; payload: object }) => renoSend<{ version: number }>(`/quotations/${quoteView?.quotation.id ?? quoteId}`, 'PUT', { version: body.version, ...body.payload }));
   const quoteSources = useRef<QuoteSources>({ lines: {}, openedDiscountSen: {}, rooms: {} });
   const [isPackagePickerOpen, setIsPackagePickerOpen] = useState(false);
   const [packageIdToConfirm, setPackageIdToConfirm] = useState<string | null>(null);

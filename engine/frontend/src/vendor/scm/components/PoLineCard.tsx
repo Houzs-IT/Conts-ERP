@@ -52,7 +52,7 @@ import { SearchableSelect } from './SearchableSelect';
 import { SoLineBinderSelect } from './SoLineBinderSelect';
 import styles from '../../../pages/scm-v2/SalesOrderDetail.module.css';
 import { DateField } from "./DateField";
-import { showsVariantEditor } from '../lib/variant-editor-groups';
+import { CURTAIN_LAYER_OPTIONS, curtainLayerOf, purchaseLineVariantCategory, showsVariantEditor } from '../lib/variant-editor-groups';
 
 
 const fmtRm = (centi: number | null | undefined, currency = 'MYR'): string => {
@@ -107,6 +107,8 @@ export type PoLineDraft = {
       editable on the PO detail grid so a hand-typed line can be bound to the
       Sales Order line it is actually buying for. Null = stock replenishment. */
   soItemId?: string | null;
+  /** Conts — the project chosen on the line; null follows the PO (conts/PoLineProjectField.tsx). */
+  projectId?: number | null;
 };
 
 /** Factory for a fresh blank PO line draft. */
@@ -148,6 +150,7 @@ export const PoLineCard = ({
   soLinkOptions,
   soLinkBinder,
   showRemarks = false,
+  projectBox = null,
   photos = null,
 }: {
   index: number;
@@ -223,8 +226,12 @@ export const PoLineCard = ({
       in BOTH its add-item and update-item payloads. On today's tree that is
       the Purchase Order detail. */
   showRemarks?: boolean;
+  /** Conts — the line's Project box (conts/PoLineProjectField.tsx), a render slot like the photo rail: it sits beside the
+      Remarks on a row of their own. Only for a parent that saves `projectId`, as with the Remarks box. */
+  projectBox?: React.ReactNode;
 }) => {
   const l = line;
+  const showProject = Boolean(projectBox);
   /* Per-Model allowed_options for this line's SKU — the SAME by-code source
      SoLineCard reads, so a PO variant dropdown offers ONLY what the SKU's Model
      permits (owner 2026-07-15 "not a backdoor"). Null for legacy/unknown codes
@@ -234,7 +241,8 @@ export const PoLineCard = ({
   const categoryLabel = l.category?.toUpperCase() ?? 'UNSET';
   // PR #135 — only sofa / bedframe carry a variant editor (mattress size +
   // branding are encoded in the SKU code itself).
-  const showVariants = showsVariantEditor(l.category) && Boolean(maint);
+  const variantCategory = purchaseLineVariantCategory(l.category, allSkus.find((sku) => sku.code === l.itemCode));
+  const showVariants = showsVariantEditor(variantCategory) && Boolean(maint);
   /* THE SPECIAL ORDER IS NOT A BEDFRAME/SOFA FEATURE. Owner 2026-09-10, after
      the field opened on the Sales Order: 「你确定是 CS order 有而已，还是全部吗？
      我们的包括 DO 等等，全部都是要带过去的哦…POGR 是不是也是要能看得到这些数据？」
@@ -457,8 +465,33 @@ export const PoLineCard = ({
             color: 'var(--fg-muted)',
             marginBottom: 'var(--space-2)',
           }}>
-            {mfgCategoryLabel(l.category)} Variants
+            {mfgCategoryLabel(variantCategory)} Variants
           </div>
+
+          {variantCategory === 'curtain' && (
+            <div className={styles.formGrid4}>
+              <label className={styles.field}>
+                <span className={styles.fieldLabel}>Fabrics</span>
+                <SearchableSelect
+                  className={styles.fieldSelect}
+                  value={String(l.variants.fabricCode ?? '')}
+                  disabled={identityLocked}
+                  onChange={(fabricCode) => onSetVariant('fabricCode', fabricCode)}
+                  options={[...fabrics.filter((f) => f.is_active !== false || f.fabric_code === String(l.variants.fabricCode ?? ''))].sort((a, b) => byText(fabricOptionLabel(a), fabricOptionLabel(b))).map((f) => ({ value: f.fabric_code, label: fabricOptionLabel(f) }))}
+                />
+              </label>
+              <label className={styles.field}>
+                <span className={styles.fieldLabel}>Layers</span>
+                <SearchableSelect
+                  className={styles.fieldSelect}
+                  value={curtainLayerOf(l.variants)}
+                  disabled={identityLocked}
+                  onChange={(layer) => onSetVariant('curtainLayer', layer)}
+                  options={CURTAIN_LAYER_OPTIONS.map((layer) => ({ value: layer.value, label: layer.label }))}
+                />
+              </label>
+            </div>
+          )}
 
           {/* BEDFRAME — Fabrics · Gaps · Divan · Leg (dropdowns) + Special Orders.
               Total Height is AUTO-COMPUTED (Divan + Leg + Gap) in the parent's
@@ -581,7 +614,7 @@ export const PoLineCard = ({
             style={{ textAlign: 'right' }}
           />
         </PoLineField>
-        <PoLineField label={`Unit Price (${currency})`} className={hidePoFields ? 'lg:col-span-4' : 'lg:col-span-2'}>
+        <PoLineField label={`Unit Price (${currency})`} className={hidePoFields ? 'lg:col-span-4' : showProject ? 'lg:col-span-3' : 'lg:col-span-2'}>
           <MoneyInput
             bare
             valueSen={l.unitPriceSen}
@@ -604,7 +637,7 @@ export const PoLineCard = ({
           />
         </PoLineField>
         {!hidePoFields && (
-        <PoLineField label="Delivery Date" className="lg:col-span-2">
+        <PoLineField label="Delivery Date" className={showProject ? 'lg:col-span-3' : 'lg:col-span-2'}>
           <DateField
             fullWidth
             value={l.deliveryDate ?? ''}
@@ -628,8 +661,9 @@ export const PoLineCard = ({
           />
         </PoLineField>
         )}
+        {projectBox}
         {showRemarks && (
-        <PoLineField label="Remarks" className={hidePoFields ? 'col-span-2 lg:col-span-12' : 'col-span-2 lg:col-span-2'}>
+        <PoLineField label="Remarks" className={hidePoFields ? 'col-span-2 lg:col-span-12' : showProject ? 'col-span-2 lg:col-span-7' : 'col-span-2 lg:col-span-2'}>
           <input
             type="text"
             value={l.notes ?? ''}

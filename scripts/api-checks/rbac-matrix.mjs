@@ -60,7 +60,8 @@ async function callOnce(u, method, path, body) {
   try {
     const r = await fetch(BASE + path, {
       method, redirect: 'manual', signal: ctl.signal,
-      headers: { ...(u ? { cookie: cookieOf(u) } : {}), 'content-type': 'application/json' },
+      // sec-fetch-site: what a browser sends from the ERP's own pages (admin switch routes refuse any other origin).
+      headers: { ...(u ? { cookie: cookieOf(u) } : {}), 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' },
       body: body === undefined || method === 'GET' ? undefined : JSON.stringify(body),
     });
     const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch {}

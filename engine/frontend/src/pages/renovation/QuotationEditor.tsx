@@ -14,7 +14,7 @@ import { serviceConfirm } from '../../vendor/scm/lib/dialog-service';
 import { useDialog } from '../../hooks/useDialog';
 import { useToast } from '../../hooks/useToast';
 import {
-  contractPostingWarning, instalmentsForSave, refusalOf, renoSend, sectionsForSave, useBrands, useQuotation, useRenoMutation, useTerms,
+  contractPostingWarning, instalmentsForSave, refusalOf, renoSend, sectionsForSave, sectionsWithRemarkInItem, useBrands, useQuotation, useQuotationNumberInAddress, useRenoMutation, useTerms,
   type ContractPosting, type DocHeader, type DocSection, type Instalment,
 } from '../../lib/renovation/api';
 import { DocEditor, type RoomLayout } from './DocEditor';
@@ -35,6 +35,7 @@ export function QuotationEditor() {
   const [params, setParams] = useSearchParams();
   const rev = params.get('rev') ? Number(params.get('rev')) : undefined;
   const q = useQuotation(id, rev);
+  useQuotationNumberInAddress(id, rev, q.data);
   const brands = useBrands();
   const terms = useTerms();
   const navigate = useNavigate();
@@ -59,7 +60,7 @@ export function QuotationEditor() {
   useEffect(() => {
     if (!q.data) return;
     setHeader(q.data.revision.header);
-    setSections(q.data.revision.sections);
+    setSections(sectionsWithRemarkInItem(q.data.revision.sections));
     setInstalments(q.data.revision.instalments);
     setBrandId(q.data.quotation.brandId);
     setDirty(false);

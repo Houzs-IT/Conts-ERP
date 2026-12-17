@@ -1,3 +1,4 @@
+import { mayBillCleaning } from '../../../../_lib/cleaningPowers';
 import { type Env, json, fail, audit } from '../../../../_lib/db';
 import { requireSession, isFieldRole } from '../../../../_lib/auth';
 import { knownInvoice, reviseInvoice } from '../../../../_lib/cleaningBilling';
@@ -8,6 +9,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (isFieldRole(session.role)) return fail('FORBIDDEN', 'Cleaning invoices are changed by the office.', 403);
+  if (!mayBillCleaning(session)) return fail('FORBIDDEN', 'Outside billing is not in your access.', 403);
   const id = String(params.id);
   const known = await knownInvoice(env, id);
   if (!known) return fail('NOT_FOUND', 'No cleaning job is billed on that invoice.', 404);

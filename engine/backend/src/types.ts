@@ -121,6 +121,8 @@ export type Env = {
   // Email (Resend). Leave RESEND_API_KEY unset to run in no-op mode —
   // send() will log + skip, never throw.
   RESEND_API_KEY?: string;
+  HINLIM_API_USER?: string;
+  HINLIM_API_PASSWORD?: string;
   // Singapore postcode lookup via OneMap (scm/routes/sg-postcode.ts). Leave
   // BOTH unset to run in no-op mode — the endpoint returns { configured: false }
   // and every SG address form keeps the seeded 55-area picker. Set as Worker

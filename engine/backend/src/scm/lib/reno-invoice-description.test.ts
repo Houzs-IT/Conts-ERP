@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ordinal, renderRenoDescription } from './reno-invoice-description';
+import { DEFAULT_RENO_DESCRIPTION_CONTS, isContsBranding } from '../../acc/einvoice-settings';
 
 const CHEW = '1st Progress Billing for Interior Design & Renovation Works (15% Deposit & Design Fee as per Sales Order, refer to attached breakdown)';
 
@@ -39,5 +40,18 @@ describe('renovation invoice description', () => {
 describe('renovation invoice description (review)', () => {
   it('a label with $ patterns stays as typed', () => {
     expect(renderRenoDescription('{label} end', { seq: 1, pctBp: 1000, label: "A $' B $& C $$", soDocNo: 'SO-1' })).toBe("A $' B $& C $$ end");
+  });
+});
+
+describe('The Conts-branded wording (finance, 14 Dec 2026)', () => {
+  it('drops Interior Design and the breakdown', () => {
+    expect(renderRenoDescription(DEFAULT_RENO_DESCRIPTION_CONTS, { seq: 2, pctBp: 5000, label: '2ND PAYMENT', soDocNo: 'TC-SO-2610-020' }))
+      .toBe('2nd Progress Billing for Renovation Works (50% 2ND PAYMENT as per Sales Order)');
+  });
+  it('knows The Conts branding, and nothing else', () => {
+    expect(isContsBranding('The Conts')).toBe(true);
+    expect(isContsBranding('THE CONTS')).toBe(true);
+    expect(isContsBranding('Dream Crafter')).toBe(false);
+    expect(isContsBranding(null)).toBe(false);
   });
 });

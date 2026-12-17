@@ -31,12 +31,20 @@ export interface EInvoiceSettings {
   sstMode: 'EXCLUSIVE' | 'INCLUSIVE' | null;
   sstOutputAccount: string | null;
   renoDescriptionTemplate: string;
+  /** The same line on a The Conts-branded invoice (finance, 14 Dec 2026); renoDescriptionTemplate is Dream Crafter's. */
+  renoDescriptionTemplateConts: string;
   seller: EInvoiceSeller;
 }
 
 /** chew's example, with its parts as placeholders (scm/lib/reno-invoice-description.ts renders it). */
 export const DEFAULT_RENO_DESCRIPTION =
   '{ordinal} Progress Billing for Interior Design & Renovation Works ({pct} {label} as per Sales Order, refer to attached breakdown)';
+
+/** The Conts-branded invoices' wording (finance, 14 Dec 2026): no "Interior Design", no "refer to attached breakdown". */
+export const DEFAULT_RENO_DESCRIPTION_CONTS = '{ordinal} Progress Billing for Renovation Works ({pct} {label} as per Sales Order)';
+
+/** Whether an invoice's branding is The Conts (project_brands name "The Conts"); anything else keeps the main wording. */
+export const isContsBranding = (branding: string | null | undefined): boolean => /^\s*the\s*conts\b/i.test(branding ?? '');
 
 /** LHDN tax types (MyInvois SDK code list). */
 export const TAX_TYPES: Record<string, string> = {
@@ -50,10 +58,10 @@ const EMPTY_SELLER: EInvoiceSeller = {
 
 export const EINVOICE_DEFAULTS: EInvoiceSettings = {
   active: false, classificationCode: '022', taxType: '06', sstEnabled: false, sstMode: null, sstOutputAccount: null,
-  renoDescriptionTemplate: DEFAULT_RENO_DESCRIPTION, seller: EMPTY_SELLER,
+  renoDescriptionTemplate: DEFAULT_RENO_DESCRIPTION, renoDescriptionTemplateConts: DEFAULT_RENO_DESCRIPTION_CONTS, seller: EMPTY_SELLER,
 };
 
-const SELECT = 'einvoice_active, einvoice_classification, einvoice_tax_type, sst_enabled, sst_mode, sst_output_account, reno_invoice_description, '
+const SELECT = 'einvoice_active, einvoice_classification, einvoice_tax_type, sst_enabled, sst_mode, sst_output_account, reno_invoice_description, reno_invoice_description_conts, '
   + 'seller_tin, seller_brn, seller_sst_no, seller_msic, seller_activity, seller_address1, seller_address2, seller_city, seller_postcode, '
   + 'seller_state_code, seller_phone, seller_email';
 
@@ -70,6 +78,7 @@ export function eInvoiceSettingsOf(row: Record<string, unknown> | null): EInvoic
     sstMode: mode === 'EXCLUSIVE' || mode === 'INCLUSIVE' ? mode : null,
     sstOutputAccount: str(row.sst_output_account) || null,
     renoDescriptionTemplate: str(row.reno_invoice_description) || DEFAULT_RENO_DESCRIPTION,
+    renoDescriptionTemplateConts: str(row.reno_invoice_description_conts) || DEFAULT_RENO_DESCRIPTION_CONTS,
     seller: {
       tin: str(row.seller_tin), brn: str(row.seller_brn), sstNo: str(row.seller_sst_no), msicCode: str(row.seller_msic),
       activityDesc: str(row.seller_activity), address1: str(row.seller_address1), address2: str(row.seller_address2), city: str(row.seller_city),
@@ -132,6 +141,7 @@ export async function saveEInvoiceSettings(sb: Db, companyId: number, s: EInvoic
     einvoice_active: s.active, einvoice_classification: s.classificationCode, einvoice_tax_type: s.taxType,
     sst_enabled: s.sstEnabled, sst_mode: s.sstMode, sst_output_account: s.sstOutputAccount,
     reno_invoice_description: s.renoDescriptionTemplate.trim() === DEFAULT_RENO_DESCRIPTION ? null : s.renoDescriptionTemplate.trim() || null,
+    reno_invoice_description_conts: s.renoDescriptionTemplateConts.trim() === DEFAULT_RENO_DESCRIPTION_CONTS ? null : s.renoDescriptionTemplateConts.trim() || null,
     seller_tin: x.tin.toUpperCase() || null, seller_brn: x.brn || null, seller_sst_no: x.sstNo || null, seller_msic: x.msicCode || null,
     seller_activity: x.activityDesc || null, seller_address1: x.address1 || null, seller_address2: x.address2 || null, seller_city: x.city || null,
     seller_postcode: x.postcode || null, seller_state_code: x.stateCode || null, seller_phone: x.phone || null, seller_email: x.email || null,

@@ -38,6 +38,7 @@
 // autotable didDrawPage hook + jsPDF putTotalPages.
 // ----------------------------------------------------------------------------
 
+import { noteRenderedFrom } from '../../../lib/printedPdfArchive';
 import { buildDefaultSofaCells, effectiveDelivery, findModule, fmtMoneySen, isoForExport, SOFA_MODULES, type Cell, type Depth } from '@2990s/shared';
 import { formatPhone } from '@2990s/shared/phone';
 import { parseProvenanceNote } from '../../shared/transfer-vocabulary';
@@ -73,8 +74,9 @@ import {
   type PhotoRegion,
 } from './pdf-item-photos';
 import { isAttachmentKey, loadDocPdfPhotos } from './pdf-doc-photos';
+import { ROW_PHOTO_PX, loadRowSkuPhotos, rowSkuPhotoHooks } from './pdf-row-sku-photos';
 import { fetchPoItemPhotoBlob } from './sales-order-queries';
-import { renoCategoryLabel, renoDetailRows, type RenoDocInfo } from './renovation-doc-print';
+import { renoCategoryLabel, renoDetailRows, renoLineProjectNote, type RenoDocInfo } from './renovation-doc-print';
 import { deliverToAddress } from './warehouse-print';
 import { stampWatermark } from '../../../lib/renovation/doc-watermark';
 
@@ -354,6 +356,10 @@ async function renderPurchaseOrderInto(
         (blob) => blobToSquarePdfImage(blob, opts?.emailCopy ? PDF_EMAIL_THUMB_PX : undefined),
       )
     : new Map<string, PdfPhotoImage>();
+  const rowSkuPhotos = await loadRowSkuPhotos(
+    orderedItems.map((it) => it.item_code),
+    (blob) => blobToSquarePdfImage(blob, ROW_PHOTO_PX),
+  );
 
   /* Before ANY drawing, and after the supplier lookup so its name / address
      count too (a China supplier's are the likely CJK on this document): text
@@ -535,6 +541,8 @@ async function renderPurchaseOrderInto(
       /* No per-line "Delivery:" (owner, 24 Nov 2026): the header Delivery Date is the one the supplier works to. */
       /* No "Room:" on the supplier's PO (owner, 24 Nov 2026); the category stays. */
       (opts?.renovation?.ready && it.id ? renoCategoryLabel(opts.renovation.lines[it.id]) : '') || null,
+      /* One PO for several projects (chew, 16 Dec 2026): each line says its own, as the details above cannot. */
+      renoLineProjectNote(opts?.renovation, it.id) || null,
     ].filter(Boolean) as string[];
     return [
       (it.so_doc_no ?? '').trim() || singleSourceSo || '—',
@@ -592,6 +600,7 @@ async function renderPurchaseOrderInto(
       7: { cellWidth: 19, halign: 'right' },   // Total
     },
     margin: { left: margin, right: margin, top: 16 },
+    ...rowSkuPhotoHooks(doc, 2, (rowIndex) => rowSkuPhotos.get((orderedItems[rowIndex]?.item_code ?? '').trim())),
     didDrawPage: (data) => drawPageHeader(data.pageNumber),
   });
 
@@ -903,6 +912,8 @@ export async function generatePurchaseOrderPdf(
   await opts?.appendAfter?.(doc);
   // Was a private copy of the old ASCII-only scrub — a China supplier's name is
   // exactly the case it destroyed, and the PO is the document that goes to them.
+  // Conts: the kept copy records the version this PDF was drawn from (lib/printedPdfArchive.ts).
+  noteRenderedFrom(header);
   deliverPdf(
     doc,
     `${poDisplayNumber(header.po_number, header.revision)}-${safeName(supplierName)}.pdf`,

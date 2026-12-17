@@ -6,7 +6,14 @@
      · a voucher made from a payment request keeps its lines' projects when its header changes;
      · a voucher paying bills still pays one project. */
 import { Hono } from 'hono';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
+import { fakeRunScmPgCommand } from './lib/fake-scm-command';
+
+// The lines' delete-then-insert runs in one transaction (review of #1768): the fake rolls back like the real one.
+vi.mock('../src/scm/lib/pg-supabase-transaction', async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  runScmPgCommand: fakeRunScmPgCommand,
+}));
 import { fakeSb, publicTablesOnly, type Row } from '../src/scm/lib/fake-postgrest';
 import { buildLines, createPaymentVoucherHandler, submitPaymentVoucherHandler, updatePaymentVoucherHandler } from '../src/scm/routes/payment-vouchers';
 import { lineDepartmentOfProject } from '../src/conts/project-limit';

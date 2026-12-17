@@ -34,6 +34,9 @@ export function cardFieldProblems(b: Record<string, unknown>) {
   const min = Number(b.minChargeSen), cap = Number(b.capSen);
   if (!fields.minChargeSen && !fields.capSen && b.minChargeSen != null && b.capSen != null && b.minChargeSen !== '' && b.capSen !== '' && cap < min) fields.capSen = 'The charge cap cannot be below the minimum charge.';
   if (Array.isArray(b.rules)) (b.rules as RuleInput[]).forEach((r, i) => {
+    // Every rule is written or the whole save is refused: a rule with no known type was skipped before, after the
+    // card's old rules were already gone (review of #1765, 15 Dec 2026).
+    if (!r || typeof r !== 'object' || !isRateRuleType(r.ruleType)) fields[`rules.${i}.ruleType`] = 'Pick the rule type.';
     checkInt(fields, `rules.${i}.tierPosition`, r?.tierPosition, { label: 'Position', min: 0 });
     checkInt(fields, `rules.${i}.bracketMin`, r?.bracketMin, { label: 'Bracket min', min: 0 });
     checkInt(fields, `rules.${i}.bracketMax`, r?.bracketMax, { label: 'Bracket max', min: 0 });
@@ -47,7 +50,8 @@ export async function insertRules(env: Env, cardId: string, raw: unknown): Promi
   const rules = Array.isArray(raw) ? (raw as RuleInput[]) : [];
   let sort = 0;
   for (const r of rules) {
-    if (!isRateRuleType(r.ruleType)) continue;
+    // cardFieldProblems refused any rule without a known type before anything was written.
+    if (!isRateRuleType(r.ruleType)) throw new Error(`rate card ${cardId}: rule ${sort + 1} has no known type`);
     await run(env, `INSERT INTO delivery_rate_rules (id, card_id, rule_type, tier_position, bracket_min, bracket_max, zone, amount_sen, sort_order)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       genId('rr'), cardId, r.ruleType, intOrNull(r.tierPosition), intOrNull(r.bracketMin), intOrNull(r.bracketMax), strOrNull(r.zone), Math.max(0, intOrNull(r.amountSen) ?? 0), sort++);
