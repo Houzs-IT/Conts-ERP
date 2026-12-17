@@ -1,10 +1,9 @@
--- Quotation remarks merged into the item: split them back out. Ready to run, NOT applied. Kept here, not in
--- migrations-pg, so no migrate run picks it up by itself.
---
--- Why: the quotation form (cloned from the sales order form, 6 Nov 2026) saved each line's Remarks box as
--- "item - remark" in reno_doc_lines.description and opened every line with an empty Remarks box, so a saved remark could
--- no longer be amended (Mr Meng Keat, QT-2612-018). The form now keeps the remark in reno_doc_lines.remark (migration
--- 0495); this moves the old ones there.
+-- REVERSAL: docs/data-fixes/2026-12-17-quotation-remark-split-undo.sql (restores every line still as this left it,
+--   names the ones edited since, then drops scm.data_fix_quote_remark_split).
+-- Quotation remarks merged into the item: split them back out. The quotation form (cloned from the sales order form,
+-- 6 Nov 2026) saved each line's Remarks box as "item - remark" in reno_doc_lines.description and opened every line with
+-- an empty Remarks box, so a saved remark could no longer be amended (Mr Meng Keat, QT-2612-018). Since 0495 the form
+-- keeps the remark in reno_doc_lines.remark; this moves the old ones there.
 --
 -- Which lines: ITEM lines on the current revision of the 24 draft quotations below, whose description is the product's
 -- own text (mfg_products.name or .description, optionally followed by " - @ <room>") then " - " and more. The longest
@@ -18,11 +17,9 @@
 -- read only on QT-2612-018 that day, was checked line by line and found right.
 --
 -- Safety: every changed line's old description and remark go into scm.data_fix_quote_remark_split first, in the same
--- transaction. Run again it changes nothing (a split line has a remark). Undo: 2026-12-17-quotation-remark-split-undo.sql.
---
--- APPLY: after migration 0495 is on production. Copy this file into migrations-pg under the next free number, merge,
--- then the GitHub workflow "Apply migrations to production" with only=<that number>, dry run first. Afterwards move the
--- file back here with a note.
+-- transaction. Run again it changes nothing (a split line has a remark).
+-- APPLY: production through the GitHub workflow "Apply migrations to production" with only=0496, dry run first.
+-- Needs 0495 (it stops if the remark column is missing).
 
 set local search_path = scm, public, extensions;
 set local lock_timeout = '5s';
