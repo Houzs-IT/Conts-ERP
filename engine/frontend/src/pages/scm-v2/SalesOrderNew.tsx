@@ -141,7 +141,7 @@ import {
 } from '../../lib/renovation/api';
 import { headerFromParty } from '../renovation/QuotationCustomerCard';
 import { QuotationCards, QuotationNotices } from './renovationQuotationChrome';
-import { blockFromQuote, discountLinesToHeader, grossSen, packageIntoForm, partyFromBlock, sectionsFromForm, seedQuoteForm, soFieldsFromBlock, withoutPackageRows, type QuoteSources } from './renovationQuotationForm';
+import { blockFromQuote, discountLinesToHeader, grossSen, packageIntoForm, packageLineNotes, partyFromBlock, sectionsFromForm, seedQuoteForm, soFieldsFromBlock, withoutPackageRows, type QuoteSources } from './renovationQuotationForm';
 import { PaymentTermPicker } from './renovationSoInstalments';
 import { PackageConfirmDialog, PackagePickerDialog, type PackageAdd } from '../renovation/renovationPackagePick';
 import { usePackages } from '../../lib/renovation/renovationPackagesApi';
@@ -876,7 +876,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     setRenoLineRoom({ ...base.lineRoom, ...fromPackage.lineRoom });
     setLines([
       ...base.lines.filter((l) => !isUntouchedLine(l)),
-      ...fromPackage.lines.map((l) => ({ ...newLine(deliveryDate || null), ...l, itemGroup: 'others', priceAuthored: true })),
+      ...fromPackage.lines.map((l) => ({ ...newLine(deliveryDate || null), ...l, ...(asQuotation ? {} : packageLineNotes(fromPackage.sourceLines[l.rid])), itemGroup: 'others', priceAuthored: true })),
     ]);
     setPackageIdToConfirm(null);
     setPackageIdToSwap(null);

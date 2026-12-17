@@ -125,6 +125,11 @@ export function packageIntoForm(sections: readonly DocSection[], rooms: readonly
   return { rooms: nextRooms, lineRoom, lines, sourceLines };
 }
 
+/* Quotation rows keep these on the saved line itself; a sales order line carries them on the row. */
+export function packageLineNotes(packageLine: DocLine | undefined): { remark: string; variants: Record<string, unknown> } {
+  return { remark: packageLine?.remark ?? '', variants: packageLine?.variants ?? {} };
+}
+
 export function withoutPackageRows<Row extends { rid: string }>(
   form: { rooms: readonly string[]; lineRoom: Readonly<Record<string, string>>; lines: readonly Row[] },
   packageId: string,
