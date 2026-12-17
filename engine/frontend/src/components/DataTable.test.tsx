@@ -10,6 +10,9 @@ vi.mock("../lib/csv", async (importOriginal) => {
   return { ...actual, downloadCSV: vi.fn() };
 });
 
+// jsdom has no Element.scrollTo; DataTable calls it on page change (DataTable.tsx:2281).
+Element.prototype.scrollTo = () => {};
+
 type Row = { id: number; name: string; status: string };
 
 const rows: Row[] = Array.from({ length: 200 }, (_, index) => ({
