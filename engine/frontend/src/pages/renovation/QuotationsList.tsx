@@ -48,7 +48,7 @@ function QuotationLinesExpansion({ id }: { id: string }) {
       {rows.map((l) => (
         <div key={l.id} className={cn(grid, 'border-b border-border-subtle py-2 text-[12.5px] last:border-b-0')}>
           <span className="truncate text-ink-secondary">{rooms.byItem[l.id]}</span>
-          <span className="min-w-0 truncate font-semibold text-ink">{l.description || l.item_code || '—'}</span>
+          <span className="min-w-0 truncate font-semibold text-ink">{[l.description || l.item_code || '—', l.remark].filter(Boolean).join(' - ')}</span>
           <span className="text-right font-money text-ink-secondary">{l.qty}</span>
           <span className="text-right font-money text-ink-secondary">{rm(l.unit_price_sen)}</span>
           <span className="text-right font-money font-semibold text-ink">{rm(l.total_sen)}</span>
@@ -198,6 +198,7 @@ function QuotationDrawer({ row, onClose }: { row: QuotationListRow | null; onClo
                     <div key={l.id ?? i} className="grid grid-cols-[minmax(0,1fr)_40px_96px] items-start gap-2 border-b border-border-subtle px-4 py-2.5">
                       <div className={cn('min-w-0 text-[12.5px] leading-snug text-ink', l.kind === 'CHILD' && 'pl-3 text-ink-secondary')}>
                         {l.itemCode && <span className="font-medium">{l.itemCode} </span>}{l.description}
+                        {l.remark && <div className="text-ink-secondary">{l.remark}</div>}
                       </div>
                       <span className="text-right font-money text-[12.5px] text-ink-secondary">{l.qty}</span>
                       <span className="text-right font-money text-[12.5px] font-semibold text-ink">{l.isFoc ? 'FOC' : rm(l.netSen)}</span>
