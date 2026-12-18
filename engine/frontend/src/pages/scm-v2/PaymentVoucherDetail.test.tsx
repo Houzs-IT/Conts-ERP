@@ -87,6 +87,11 @@ vi.mock('../../vendor/scm/lib/ap-invoice-queries', () => ({
     { kind: 'API', id: 'api-meta', invoiceNumber: '2990-API-2609-004', supplierId: 'sup-meta', supplierCode: '405-M001', supplierName: 'META PLATFORM IRELAND LIMITED', supplierInvoiceRef: 'META-SEP', invoiceDate: '2026-09-01', dueDate: null, currency: 'MYR', totalSen: 1007742, paidSen: 0, outstandingSen: 1007742, status: 'POSTED' },
     { kind: 'API', id: 'api-other', invoiceNumber: '2990-API-2609-777', supplierId: 'sup-x', supplierCode: '405-X001', supplierName: 'SOMEONE ELSE', supplierInvoiceRef: null, invoiceDate: '2026-09-02', dueDate: null, currency: 'MYR', totalSen: 5000, paidSen: 0, outstandingSen: 5000, status: 'POSTED' },
   ] }, isLoading: false }),
+  /* The META bill carries the supplier's PDF; the voucher shows it (finance, 18 Dec 2026). */
+  useApInvoiceFiles: (id: string | null) => ({ data: { files: id === 'api-meta'
+    ? [{ id: 'f-meta', file_name: 'META-SEP invoice.pdf', mime: 'application/pdf', size_bytes: 1200, sort_no: 1, created_at: '2026-09-01T00:00:00Z' }]
+    : [] } }),
+  fetchApInvoiceFileBlobUrl: vi.fn(async () => ({ url: 'blob:x', contentType: 'application/pdf' })),
 }));
 vi.mock('../../vendor/scm/lib/purchase-invoice-queries', () => ({
   usePurchaseInvoices: () => ({ data: { purchaseInvoices: [] }, isLoading: false }),
@@ -448,4 +453,14 @@ describe('a voucher for several claims', () => {
     await waitFor(() => expect(updateAsync).toHaveBeenCalledTimes(1));
     expect(links()).toEqual(['R1', 'R2', 'R2']);
   }));
+});
+
+describe('the bills a voucher pays bring their files', () => {
+  test('a linked AP invoice\'s file shows on the voucher, view only', async () => {
+    draw('/scm/payment-vouchers/pv-9');
+    await waitFor(() => expect(screen.getByText('Files on AP invoice 2990-API-2609-004')).toBeTruthy());
+    expect(screen.getByText('META-SEP invoice.pdf')).toBeTruthy();
+    expect(screen.queryByLabelText('Files on AP invoice 2990-API-2609-004')).toBeNull();
+    expect(screen.queryByLabelText('Remove META-SEP invoice.pdf')).toBeNull();
+  });
 });
