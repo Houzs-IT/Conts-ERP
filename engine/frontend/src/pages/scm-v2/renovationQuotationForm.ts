@@ -22,6 +22,7 @@ export interface QuoteFormLine {
   discountSen: number;
   unitCostSen: number;
   remark: string;
+  photoUrls?: string[];
   variants: Record<string, unknown>;
 }
 
@@ -93,7 +94,7 @@ export function seedQuoteForm(sections: readonly DocSection[], newRid: () => str
       const discountSen = openingDiscount(l);
       lines.push({
         rid, itemCode: l.itemCode ?? '', description: l.description, uom: (l.measure ? l.measureUom : null) ?? l.uom ?? 'UNIT', qty: formQty(l),
-        unitPriceSen: l.unitPriceSen, discountSen, unitCostSen: l.unitCostSen, remark: l.remark ?? '', variants: l.variants ?? {},
+        unitPriceSen: l.unitPriceSen, discountSen, unitCostSen: l.unitCostSen, remark: l.remark ?? '', photoUrls: l.photoUrls, variants: l.variants ?? {},
       });
       lineRoom[rid] = room;
       sources.lines[rid] = l;
@@ -175,7 +176,7 @@ export function sectionsFromForm(
           ...(o ?? emptyDocLine(heading)),
           room: heading, itemCode: l.itemCode.trim() || (o?.itemCode ?? null), uom: l.uom || null, ...(unchanged ? { qty: o.qty, measure: o.measure, measureUom: o.measureUom } : qtyFields(l.qty, l.uom, Boolean(o?.measure))),
           unitPriceSen: l.unitPriceSen, unitCostSen: l.unitCostSen,
-          description: l.description, remark: l.remark.trim(), variants: l.variants,
+          description: l.description, remark: l.remark.trim(), ...(l.photoUrls ? { photoUrls: l.photoUrls } : {}), variants: l.variants,
           discountBp: unchanged ? o.discountBp : gross > 0 ? Math.min(10000, Math.round((l.discountSen / gross) * 10000)) : 0,
           amountOverrideSen: unchanged ? o.amountOverrideSen : null,
         };
@@ -226,7 +227,7 @@ export function quotationLines(sections: readonly DocSection[]): { rows: Quotati
       rows.push({
         id, item_code: l.itemCode ?? '', description: descriptionWithRemark(l), description2: null, uom: (l.measure ? l.measureUom : null) ?? l.uom ?? '', qty: formQty(l), unit_price_sen: l.unitPriceSen,
         discount_sen: s.lumpSumSen != null ? 0 : Math.max(0, gross - total), total_sen: total,
-        item_group: 'RENOVATION', variants: l.variants ?? null,
+        item_group: 'RENOVATION', variants: l.variants ?? null, photo_urls: l.photoUrls ?? [],
       });
       byItem[id] = room;
     });

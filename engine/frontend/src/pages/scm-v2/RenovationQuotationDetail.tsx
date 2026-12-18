@@ -71,7 +71,7 @@ function QuotationView_({ view }: { view: QuotationView }) {
   const status = STATUS[quotation.status] ?? STATUS.DRAFT;
   const totals = revision.totals;
   const money = (sen: number) => fmtMoney(sen, 'MYR');
-  const columns = soLineColumns<QuotationLine>({ docNo: revision.docNo, docId: undefined, currency: 'MYR', status: quotation.status, coverage: coverageStateOf({ isLoading: false }) });
+  const columns = soLineColumns<QuotationLine>({ docNo: revision.docNo, docId: undefined, photoSource: 'reno', currency: 'MYR', status: quotation.status, coverage: coverageStateOf({ isLoading: false }) });
   const lineColumns = columns.filter((c) => LINE_COLUMNS.includes(c.key));
   const shownCount = rows.length;
   const editable = view.editable && canQuote;

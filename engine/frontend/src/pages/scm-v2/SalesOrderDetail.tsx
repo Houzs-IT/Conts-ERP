@@ -26,7 +26,7 @@ import {
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import {
-  ArrowLeft, FileText, Plus, X, Printer, Save, Edit3, Wallet, XCircle, Phone as PhoneIcon,
+  ArrowLeft, FileDown, FileText, Plus, X, Printer, Save, Edit3, Wallet, XCircle, Phone as PhoneIcon,
   DollarSign, Lock, History, ChevronDown, Ban, Share2, Check, Trash2,
 } from 'lucide-react';
 import { Button } from '../../components/Button';
@@ -52,6 +52,7 @@ import { SoAreaLines, SoLinesViewToggle, type SoLinesView } from './renovationSo
 import { SoInstalments, SoInstalmentsEdit, instalmentRows, nextInstalmentSen, paymentSlots, useSoInstalments } from './renovationSoInstalments';
 import { ContractQuickLinks, ContractSections, InstalmentBillDialog } from '../renovation/RenovationSalesOrder';
 import { useBrands, useContract } from '../../lib/renovation/api';
+import { SaveAsPackageDialog } from '../renovation/renovationPackagePick';
 import { SPEC_LOCKED_NOTE } from '../renovation-beta/renovationBetaLines';
 import {
   Field, SoAddressFields, SoCustomerFields, SoDetailAsideCards, SoDetailHeader, SoEmergencyFields, SoOrderInfoFields, SoRecentActivityCard,
@@ -851,6 +852,7 @@ export const SalesOrderDetail = () => {
   const contractQ = useContract(soKind === 'RENOVATION' ? docNo : undefined);
   useDocumentFlow('so', docNo ?? null);
   const brandsQ = useBrands();
+  const [isSavingPackage, setIsSavingPackage] = useState(false);
   const [billingId, setBillingId] = useState<string | null>(null);
   const [isEditingInstalments, setIsEditingInstalments] = useState(false);
   /* Every salesperson bills their own contracts (chew, 21 Nov 2026): scm.renovation.bill_own, which the bill route holds
@@ -2508,6 +2510,14 @@ export const SalesOrderDetail = () => {
             <Button variant="ghost" icon={<History size={14} />} onClick={() => setHistoryOpen(true)}>History</Button>
             <Button variant="ghost" icon={<Share2 size={14} />} onClick={() => setRelMapOpen(true)}>Relationship Map</Button>
             <Button variant="secondary" icon={<Printer size={14} />} onClick={print.openPreview}>Print PDF</Button>
+            {header.so_kind === 'RENOVATION' && contractQ.data && can('scm.renovation.quote') && (
+              <>
+                <Button variant="secondary" icon={<FileDown size={14} />} onClick={() => setIsSavingPackage(true)}>Save as package</Button>
+                <SaveAsPackageDialog docNo={contractQ.data.docNo} defaultName={`${contractQ.data.header.building || contractQ.data.debtorName} ${contractQ.data.header.unitNo}`.trim()}
+                  sections={contractQ.data.sections} open={isSavingPackage} onClose={() => setIsSavingPackage(false)}
+                  onSaved={(id, code, openIt, replaced) => { setIsSavingPackage(false); if (openIt) navigate(`/scm/renovation/packages/${id}`); else void notify({ title: replaced ? `Lines in ${code} replaced` : `${code} saved as a draft package`, tone: 'info' }); }} />
+              </>
+            )}
             {isEditing ? (
               <>
                 <Button variant="ghost" onClick={cancelEdit} disabled={updateHeader.isPending || savingOrder}>Cancel</Button>
@@ -3894,7 +3904,7 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
             </label>
             )}
             <label className={`${styles.field} ${reno ? styles.renoSpan2 : ''}`}>
-              <span className={styles.fieldLabel}>{reno ? 'Phone' : 'Phone *'}</span>
+              <span className={styles.fieldLabel}>Phone *</span>
               {/* Task #91 — PhoneInput normalizes to E.164 on blur and shows
                   the pretty Malaysian format when unfocused. */}
               <PhoneInput

@@ -7,7 +7,7 @@ import { KIND_LABEL, STATUS_LABEL, type PackageKind, type PackageStatus } from '
 const pill = 'inline-flex items-center whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-semibold';
 
 export function KindPill({ kind, className }: { kind: PackageKind; className?: string }): ReactElement {
-  return <span className={cn(pill, kind === 'KIT' ? 'border-primary/20 bg-primary-soft text-primary-ink' : 'border-[var(--badge-package-kind-line,#e7b7d3)] bg-[var(--badge-package-kind-bg,#fbe7f2)] text-[var(--badge-package-kind-fg,#9b2c6b)]', className)}>{KIND_LABEL[kind]}</span>;
+  return <span className={cn(pill, kind === 'KIT' || kind === 'PACKAGE_KIT' ? 'border-primary/20 bg-primary-soft text-primary-ink' : 'border-[var(--badge-package-kind-line,#e7b7d3)] bg-[var(--badge-package-kind-bg,#fbe7f2)] text-[var(--badge-package-kind-fg,#9b2c6b)]', className)}>{KIND_LABEL[kind]}</span>;
 }
 
 export function PackageStatusPill({ status, className }: { status: PackageStatus; className?: string }): ReactElement {

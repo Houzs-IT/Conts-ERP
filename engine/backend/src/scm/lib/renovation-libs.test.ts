@@ -55,6 +55,24 @@ describe('normaliseSections', () => {
   });
 });
 
+describe('quotation line photos', () => {
+  const key = 'reno-lines/1/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jpg';
+
+  test('photo keys are kept on the line, and a key outside reno-lines or past ten is refused', () => {
+    const kept = normaliseSections([{ lines: [{ kind: 'ITEM', itemCode: 'RN-X', photoUrls: [key] }] }]);
+    expect(kept.ok && kept.value[0].lines[0].photoUrls).toEqual([key]);
+    expect(normaliseSections([{ lines: [{ kind: 'ITEM', itemCode: 'RN-X', photoUrls: ['so-items/SO-1/x/y.jpg'] }] }]).ok).toBe(false);
+    expect(normaliseSections([{ lines: [{ kind: 'ITEM', itemCode: 'RN-X', photoUrls: Array(11).fill(key) }] }]).ok).toBe(false);
+  });
+
+  test('converting a quotation puts the line photos on the sales order line', () => {
+    const normalised = normaliseSections([{ lines: [{ kind: 'ITEM', itemCode: 'RN-X', unitPriceSen: 500, photoUrls: [key] }, { kind: 'ITEM', itemCode: 'RN-Y', unitPriceSen: 500 }] }]);
+    if (!normalised.ok) throw new Error(normalised.problems.join());
+    const rows = mirrorRowsFor(normalised.value, () => 'name', 1);
+    expect(rows.map((x) => x.photo_urls)).toEqual([[key], undefined]);
+  });
+});
+
 describe('instalments and schedules', () => {
   test('customer instalments must add to 100% and name real stages', () => {
     expect(normaliseInstalments([{ seq: 1, pctBp: 3000 }, { seq: 2, pctBp: 7000, stageCode: 'handover', trigger: 'stage_done' }]).ok).toBe(true);

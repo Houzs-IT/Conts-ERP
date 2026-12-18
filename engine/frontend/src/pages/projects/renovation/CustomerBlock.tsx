@@ -4,7 +4,7 @@
    labels and required marks everywhere it is used:
 
      Order information  Project, Start date, End date, Building, Unit, Property type *, Layout *, Built-up sq ft *
-     Customer           Customer name *, Phone, Email, Salesperson
+     Customer           Customer name *, Phone *, Email, Salesperson
      Delivery address   Address line 1 *, Address line 2, State, City, Postcode (the last four required on a new record), Country, Sales location
 
    Order information comes first (picking the project fills the rest), full width;
@@ -296,8 +296,10 @@ export function CustomerBlock({
           <input id={id("name")} className={cn(input, miss("Customer name") && ring)} value={value.customerName} disabled={off("customerName")}
             placeholder="e.g. Lim Mei Hua" onChange={(e) => set({ customerName: e.target.value })} />
         </Cell>
-        <Cell label="Phone">
-          <PhoneInput className={input} value={value.customerPhone} onChange={(v) => set({ customerPhone: v })} disabled={off("customerPhone")} aria-label="Phone" />
+        <Cell label="Phone" required missing={miss("Phone number")}>
+          <div className={cn(miss("Phone number") && "rounded-md ring-2 ring-err/30")}>
+            <PhoneInput className={input} value={value.customerPhone} onChange={(phone) => set({ customerPhone: phone })} disabled={off("customerPhone")} aria-label="Phone" />
+          </div>
         </Cell>
         <Cell label="Email" htmlFor={id("email")}>
           <input id={id("email")} type="email" className={input} value={value.customerEmail} disabled={off("customerEmail")}

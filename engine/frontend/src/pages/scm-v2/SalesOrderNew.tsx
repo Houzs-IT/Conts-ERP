@@ -1292,7 +1292,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoVenue]);
 
-  /* Customer name is compulsory on every SO, phone too except on a renovation SO. We no longer pre-disable the Save
+  /* Customer name is compulsory on every SO, phone too. We no longer pre-disable the Save
      button on it — onSave validates and tells the operator exactly what's
      missing (a silently-greyed button left them guessing). */
 
@@ -2159,6 +2159,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
                   compact={reno}
                   /* A quotation, or a SKU sold by length or area (20.5 FT, owner 2 Dec 2026), takes a decimal qty. */
                   decimalQty={asQuotation || isMeasuredUom(line.uom)}
+                  quotationPhotos={asQuotation}
                   actions={reno ? move : undefined}
                   index={idx}
                   draft={line}
@@ -2228,7 +2229,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
             </label>
             )}
             <label className={`${styles.field} ${reno ? styles.renoSpan2 : ''}`} style={reno ? undefined : { gridColumn: 'span 2' }}>
-              <span className={`${styles.fieldLabel} ${reno ? '' : styles.fieldLabelReq}`}>Phone{!reno && <span className={styles.req}> *</span>}</span>
+              <span className={`${styles.fieldLabel} ${styles.fieldLabelReq}`}>Phone <span className={styles.req}>*</span></span>
               <PhoneInput
                 className={styles.fieldInput}
                 value={phone}

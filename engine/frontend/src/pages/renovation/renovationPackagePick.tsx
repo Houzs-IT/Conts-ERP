@@ -8,19 +8,22 @@
      SLA days copied, prices not). */
 
 import { useEffect, useMemo, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { FileDown, Package, Search } from 'lucide-react';
 import { Button } from '../../components/Button';
 import { ModalOverlay } from '../../components/scm-v2/DocumentRelationshipMapModal';
-import { refusalOf, type ContractView, type DocLine, type DocSection } from '../../lib/renovation/api';
+import { refusalOf, type DocSection } from '../../lib/renovation/api';
 import {
-  createPackage, expandPackage, KIND_LONG, NO_AREA, nextPackageCode, searchPackages, type ExpandedPackage, type PackageHit, type PackageKind,
+  createPackage, expandPackage, KIND_LONG, kindHasAreas, NO_AREA, nextPackageCode, pkgKeys, savePackage, searchPackages, STATUS_LABEL, usePackages, type ExpandedPackage, type PackageHit, type PackageKind,
 } from '../../lib/renovation/renovationPackagesApi';
 import { amountsOf } from './DocEditor';
 import { chosenPackageSections } from './renovationPackageAdd';
 import { ErrorBanner, Field, inputCls, rm } from './shared';
 import { dayCell, KindPill } from './renovationPackageParts';
 import { cn } from '../../lib/utils';
+import { serviceConfirm } from '../../vendor/scm/lib/dialog-service';
+import { isPricedLine, packageSectionsToSave, savableSections } from './renovationPackageSave';
 
 /** Grouped results: packages first, then kits. Shared by the picker dialog and the line product search. */
 export function PackageHits({ hits, onPick }: { hits: PackageHit[]; onPick: (h: PackageHit) => void }): ReactElement | null {
@@ -37,7 +40,7 @@ export function PackageHits({ hits, onPick }: { hits: PackageHit[]; onPick: (h: 
             <span className="min-w-0">
               <span className="block text-[12.5px] font-semibold text-ink">{h.code} · {h.name}</span>
               <span className="block truncate text-[11px] text-ink-muted">
-                {h.kind === 'PACKAGE' ? `${h.areas} area${h.areas === 1 ? '' : 's'} · ` : ''}{h.lines} line{h.lines === 1 ? '' : 's'}
+                {kindHasAreas(h.kind) ? `${h.areas} area${h.areas === 1 ? '' : 's'} · ` : ''}{h.lines} line{h.lines === 1 ? '' : 's'}
                 {h.kind === 'KIT' && h.itemCodes.length ? ` · ${h.itemCodes.slice(0, 4).join(', ')}` : ''} · {rm(h.totalSen)}
                 {h.building ? ` · ${h.building}` : ''}
               </span>
@@ -47,7 +50,7 @@ export function PackageHits({ hits, onPick }: { hits: PackageHit[]; onPick: (h: 
       </>
     );
   };
-  return <>{group('PACKAGE', 'Packages')}{group('KIT', 'Kits')}</>;
+  return <>{group('PACKAGE', 'Packages')}{group('PACKAGE_KIT', 'Packages and kits')}{group('KIT', 'Kits')}</>;
 }
 
 /** Package search with live results, debounced. */
@@ -98,7 +101,7 @@ export function FromPackageButton({ docNo, className, style }: { docNo: string; 
 }
 
 interface LinePick { on: boolean; qty: number }
-const priced = (l: Pick<DocLine, 'kind'>) => l.kind === 'ITEM' || l.kind === 'CHILD';
+const priced = isPricedLine;
 
 /** What came in from one package: the dialog's answer, kept to reopen it (Change picks). */
 export interface PackageAdd { packageId: string; code: string; name: string; total: number; sections: DocSection[] }
@@ -152,7 +155,7 @@ export function PackageConfirmDialog({ packageId, defaultArea, initial, onClose,
       {!pkg && !error && <p className="py-6 text-center text-[13px] text-ink-muted">Loading…</p>}
       {pkg && (
         <div className="space-y-2">
-          <p className="text-[12.5px] text-ink-secondary">{all.length} lines{pkg.kind === 'PACKAGE' ? ` in ${pkg.sections.length} area${pkg.sections.length === 1 ? '' : 's'}` : ''}. Untick what this project does not need. Prices are today's SKU Master prices and can be changed on the VO.</p>
+          <p className="text-[12.5px] text-ink-secondary">{all.length} lines{kindHasAreas(pkg.kind) ? ` in ${pkg.sections.length} area${pkg.sections.length === 1 ? '' : 's'}` : ''}. Untick what this project does not need. Prices are today's SKU Master prices and can be changed on the VO.</p>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[640px] text-left text-[12.5px]">
               <thead className="bg-surface-2 text-[10.5px] uppercase tracking-wide text-ink-muted">
@@ -195,11 +198,18 @@ export function PackageConfirmDialog({ packageId, defaultArea, initial, onClose,
 
 function SectionRows({ children }: { children: ReactNode }): ReactElement { return <>{children}</>; }
 
-/** Save the ticked areas and lines of a sales order as a new package. Quantities and SLA days are copied, prices not. */
-export function SaveAsPackageDialog({ contract, open, onClose, onSaved }: { contract: ContractView; open: boolean; onClose: () => void; onSaved: (id: string, code: string, openIt: boolean) => void }): ReactElement {
-  const live = useMemo(() => contract.sections
-    .map((s) => ({ ...s, lines: s.lines.filter((l) => priced(l) && l.itemCode && !l.omittedByVoId && !l.soItemCancelled) }))
-    .filter((s) => s.lines.length > 0), [contract.sections]);
+type SaveMode = 'NEW' | 'REPLACE';
+const SAVE_MODES: Array<{ mode: SaveMode; label: string }> = [{ mode: 'NEW', label: 'Create a new package' }, { mode: 'REPLACE', label: 'Replace an existing one' }];
+
+export function SaveAsPackageDialog({ docNo, defaultName, sections, open, onClose, onSaved }: {
+  docNo: string; defaultName: string; sections: DocSection[]; open: boolean; onClose: () => void;
+  onSaved: (id: string, code: string, openIt: boolean, replaced: boolean) => void;
+}): ReactElement {
+  const live = useMemo(() => savableSections(sections), [sections]);
+  const packages = usePackages();
+  const queryClient = useQueryClient();
+  const [saveMode, setSaveMode] = useState<SaveMode>('NEW');
+  const [targetId, setTargetId] = useState('');
   const [kind, setKind] = useState<PackageKind>('PACKAGE');
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
@@ -210,9 +220,11 @@ export function SaveAsPackageDialog({ contract, open, onClose, onSaved }: { cont
   useEffect(() => {
     if (!open) return;
     setTicked(Object.fromEntries(live.flatMap((s, si) => s.lines.map((_, li) => [`${si}_${li}`, true]))));
-    setName(`${contract.header.building || contract.debtorName} ${contract.header.unitNo ?? ''}`.trim());
+    setName(defaultName);
+    setSaveMode('NEW');
+    setTargetId('');
     setError(null);
-  }, [open, live, contract]);
+  }, [open, live, defaultName]);
   useEffect(() => {
     if (!open) return;
     let alive = true;
@@ -220,36 +232,77 @@ export function SaveAsPackageDialog({ contract, open, onClose, onSaved }: { cont
     return () => { alive = false; };
   }, [open, kind]);
   const n = Object.values(ticked).filter(Boolean).length;
+  const isReplace = saveMode === 'REPLACE';
+  const target = packages.data?.packages.find((p) => p.id === targetId) ?? null;
+  const canSave = n > 0 && !busy && (isReplace ? target !== null : Boolean(code.trim() && name.trim()));
   const save = async () => {
-    setBusy(true); setError(null);
+    setError(null);
+    if (isReplace && target) {
+      const confirmed = await serviceConfirm({
+        title: `Replace the lines in ${target.code}?`,
+        body: `All ${target.lines} lines in ${target.code} will be swapped for the ${n} lines ticked. This cannot be undone.`,
+        confirmLabel: 'Replace lines', danger: true,
+      });
+      if (!confirmed) return;
+    }
+    setBusy(true);
     try {
-      const sections: DocSection[] = live.map((s, si) => ({
-        heading: kind === 'KIT' ? '' : s.heading, bandColor: null, lumpSumSen: null, pageBreakBefore: false,
-        lines: s.lines.filter((_, li) => ticked[`${si}_${li}`]).map((l) => ({ ...l, id: undefined, parentId: undefined, soItemId: null, kind: l.kind === 'CHILD' ? 'ITEM' : l.kind })),
-      })).filter((s) => s.lines.length > 0);
-      const merged = kind === 'KIT' ? [{ ...sections[0], lines: sections.flatMap((s) => s.lines) }] : sections;
-      const r = await createPackage({ kind, code: code.trim(), name: name.trim(), status: 'DRAFT', sections: merged, fromSoDocNo: contract.docNo });
-      onSaved(r.id, r.code, openIt);
+      if (isReplace && target) {
+        await savePackage(target.id, { sections: packageSectionsToSave(live, ticked, target.kind) });
+        await queryClient.invalidateQueries({ queryKey: pkgKeys.list });
+        await queryClient.invalidateQueries({ queryKey: pkgKeys.one(target.id) });
+        onSaved(target.id, target.code, openIt, true);
+      } else {
+        const created = await createPackage({ kind, code: code.trim(), name: name.trim(), status: 'DRAFT', sections: packageSectionsToSave(live, ticked, kind), fromSoDocNo: docNo });
+        await queryClient.invalidateQueries({ queryKey: pkgKeys.list });
+        onSaved(created.id, created.code, openIt, false);
+      }
     } catch (e) { setError(refusalOf(e).message); } finally { setBusy(false); }
   };
   return (
-    <ModalOverlay open={open} onClose={onClose} size="lg" title={`Save ${contract.docNo} as a package`} icon={<FileDown size={16} />}
+    <ModalOverlay open={open} onClose={onClose} size="lg" title={`Save ${docNo} as a package`} icon={<FileDown size={16} />}
       footer={(
         <div className="flex w-full flex-wrap items-center gap-2">
-          <label className="flex items-center gap-1.5 text-[12.5px] text-ink-secondary"><input type="checkbox" checked={openIt} onChange={(e) => setOpenIt(e.target.checked)} /> Open it after saving to fill SLA days</label>
+          <label className="flex min-h-11 items-center gap-1.5 text-[12.5px] text-ink-secondary"><input type="checkbox" checked={openIt} onChange={(event) => setOpenIt(event.target.checked)} /> Open it after saving to fill SLA days</label>
           <span className="flex-1" />
-          <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button disabled={busy || n === 0 || !code.trim() || !name.trim()} onClick={() => void save()}>{busy ? 'Saving…' : 'Save package'}</Button>
+          <Button variant="secondary" className="min-h-11" onClick={onClose}>Cancel</Button>
+          <Button variant={isReplace ? 'danger' : 'primary'} className="min-h-11" disabled={!canSave} onClick={() => void save()}>
+            {busy ? 'Saving…' : isReplace ? 'Replace lines' : 'Save package'}
+          </Button>
         </div>
       )}>
       <div className="space-y-3">
-        <p className="text-[12.5px] text-ink-secondary">Tick the areas and lines to keep. Quantities and SLA days come from the sales order; prices are not kept (each line takes the SKU Master price when it is used). It is saved as a draft.</p>
-        <ErrorBanner error={error} />
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <Field label="Code"><input className={cn(inputCls, 'font-mono uppercase')} value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} /></Field>
-          <Field label="Name"><input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} /></Field>
-          <Field label="Type"><select className={inputCls} value={kind} onChange={(e) => setKind(e.target.value as PackageKind)}><option value="PACKAGE">{KIND_LONG.PACKAGE}</option><option value="KIT">{KIND_LONG.KIT}</option></select></Field>
+        <div role="group" aria-label="Save as" className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {SAVE_MODES.map((option) => (
+            <button key={option.mode} type="button" aria-pressed={saveMode === option.mode} onClick={() => setSaveMode(option.mode)}
+              className={cn('min-h-11 rounded-lg border px-3 text-[13px] font-semibold', saveMode === option.mode ? 'border-primary bg-primary-soft text-primary' : 'border-border bg-surface text-ink-secondary hover:bg-surface-2')}>
+              {option.label}
+            </button>
+          ))}
         </div>
+        <p className="text-[12.5px] text-ink-secondary">Tick the areas and lines to keep. Quantities, options, remarks and SLA days are copied; prices are not kept (each line takes the SKU Master price when it is used).{isReplace ? '' : ' It is saved as a draft.'}</p>
+        <ErrorBanner error={error} />
+        {isReplace ? (
+          <div className="space-y-2">
+            <Field label="Package to replace">
+              <select className={cn(inputCls, 'min-h-11')} value={targetId} onChange={(event) => setTargetId(event.target.value)}>
+                <option value="">{packages.isLoading ? 'Loading…' : 'Choose a package or kit'}</option>
+                {(packages.data?.packages ?? []).map((p) => <option key={p.id} value={p.id}>{p.code} · {p.name} ({STATUS_LABEL[p.status]})</option>)}
+              </select>
+            </Field>
+            {target && (
+              <p role="alert" className="rounded-lg border border-err/30 bg-err-bg px-3 py-2 text-[12.5px] text-err">
+                All {target.lines} lines in {target.code} will be swapped for the {n} lines ticked below. Its code, name and status stay. This cannot be undone.
+              </p>
+            )}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <Field label="Code"><input className={cn(inputCls, 'min-h-11 font-mono uppercase')} value={code} onChange={(event) => setCode(event.target.value.toUpperCase())} /></Field>
+            <Field label="Name"><input className={cn(inputCls, 'min-h-11')} value={name} onChange={(event) => setName(event.target.value)} /></Field>
+            <Field label="Type"><select className={cn(inputCls, 'min-h-11')} value={kind} onChange={(event) => setKind(event.target.value as PackageKind)}><option value="PACKAGE">{KIND_LONG.PACKAGE}</option><option value="KIT">{KIND_LONG.KIT}</option><option value="PACKAGE_KIT">{KIND_LONG.PACKAGE_KIT}</option></select></Field>
+          </div>
+        )}
         <div className="max-h-[42vh] overflow-auto rounded-lg border border-border">
           <table className="w-full text-left text-[12.5px]">
             <thead className="sticky top-0 bg-surface-2 text-[10.5px] uppercase tracking-wide text-ink-muted"><tr><th className="w-8 py-2" /><th>Code</th><th>Description</th><th className="pr-3 text-right">Qty</th></tr></thead>
@@ -274,7 +327,7 @@ export function SaveAsPackageDialog({ contract, open, onClose, onSaved }: { cont
                   </SectionRows>
                 );
               })}
-              {live.length === 0 && <tr><td colSpan={4} className="px-3 py-6 text-center text-ink-muted">This sales order has no product line to save.</td></tr>}
+              {live.length === 0 && <tr><td colSpan={4} className="px-3 py-6 text-center text-ink-muted">{docNo} has no product line to save.</td></tr>}
             </tbody>
           </table>
         </div>
