@@ -1,7 +1,7 @@
 import { type CSSProperties, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { color, dcGlass, shell, radius, motion, text } from '../theme';
-import { entryPath, groupName, isDreamCrafterHost, navFor, withoutOffItems, workspaceOf, WORKSPACE_LABEL, type BadgeKey, type NavGroup, type Workspace } from '../lib/navigation';
+import { entryPath, groupName, groupsForSide, isDreamCrafterHost, navFor, withoutOffItems, workspaceOf, WORKSPACE_LABEL, type BadgeKey, type NavGroup, type Workspace } from '../lib/navigation';
 import { useScmEngine } from '../lib/useScmEngine';
 import { useSession } from '../lib/session';
 import { confirmLeaving } from '../lib/useLeaveGuard';
@@ -169,7 +169,7 @@ export default function Sidebar({ path, navigate, open, onToggle }: Props) {
   const counts = useNavCounts(path);
   const approvalsOn = counts?.approvalsOn === true;
   // A phone-only screen stays out of the desktop menu; the phone menu reads the full list.
-  const all = useMemo(() => withoutOffItems(navFor(user!.role, !!engine.data?.enabled, user!.access), approvalsOn)
+  const all = useMemo(() => groupsForSide(withoutOffItems(navFor(user!.role, !!engine.data?.enabled, user!.access), approvalsOn), user!.side)
     .map(g => ({ ...g, items: g.items.map(i => (i.children ? { ...i, children: i.children.filter(c => !c.phoneOnly) } : i)) })),
     [user, engine.data?.enabled, approvalsOn]);
 
@@ -184,13 +184,16 @@ export default function Sidebar({ path, navigate, open, onToggle }: Props) {
     return () => { document.removeEventListener('keydown', onKey); document.removeEventListener('pointerdown', onDown); };
   }, [profileOpen]);
   const hasSupply = all.some(g => g.workspace === 'supply');
+  const hasBothWorkspaces = hasSupply && all.some(g => g.workspace === 'rental');
 
   // Opening a supply chain address (a link, the back button) shows its workspace; otherwise the last choice stands.
   const [ws, setWs] = useState<Workspace>(() => workspaceOf(path) ?? readWs());
   useEffect(() => { const w = workspaceOf(path); if (w) { setWs(w); saveWs(w); } }, [path]);
   useEffect(() => rememberPage(path), [path]);
   // The Supply chain side is open: its screens are near, so the engine signs in now rather than on the first click.
-  useEffect(() => { if (hasSupply && ws === 'supply') engineSoon(); }, [hasSupply, ws]);
+  const shownWs: Workspace = hasBothWorkspaces ? ws : hasSupply ? 'supply' : 'rental';
+  useEffect(() => { if (readWs() !== shownWs) saveWs(shownWs); }, [shownWs, ws]);
+  useEffect(() => { if (shownWs === 'supply') engineSoon(); }, [shownWs]);
   const pick = async (w: Workspace): Promise<void> => {
     const first = all.find(g => g.workspace === w)?.items[0];
     const target = first?.path ?? first?.children?.[0]?.path;
@@ -207,9 +210,9 @@ export default function Sidebar({ path, navigate, open, onToggle }: Props) {
     if (w !== ws && document.startViewTransition && !reduce) document.startViewTransition(swap);
     else swap();
   };
-  const groups = all.filter(g => g.workspace === (hasSupply ? ws : 'rental'));
+  const groups = all.filter(g => g.workspace === shownWs);
   // The supply chain workspace is Dream Crafter's side of the business, so its logo heads the menu there.
-  const brand = hasSupply && ws === 'supply' ? 'dreamCrafter' : 'theConts';
+  const brand = shownWs === 'supply' ? 'dreamCrafter' : 'theConts';
   const dark = useDarkTheme();
   const lookKey = sidebarLookKey(brand === 'dreamCrafter', dark);
   const look = LOOKS[lookKey];
@@ -280,7 +283,7 @@ export default function Sidebar({ path, navigate, open, onToggle }: Props) {
         </button>
       </div>
 
-      {hasSupply && (
+      {hasBothWorkspaces && (
         open ? (
           <div role="tablist" aria-label="Workspace" style={{ margin: '12px 10px 0', padding: 3, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 3, borderRadius: radius.control, background: look.track }}>
             {(['rental', 'supply'] as Workspace[]).map(w => (
@@ -303,7 +306,7 @@ export default function Sidebar({ path, navigate, open, onToggle }: Props) {
 
       {/* Own scroller: the sidebar never rides the page scroll. Its bar is thin and dark and shows only while the
           menu is scrolling (.nav-scroll in tokens.css), never the grey browser bar with arrows. */}
-      <nav aria-label={hasSupply ? WORKSPACE_LABEL[ws] : 'Main'} className={cx('nav-scroll', scrolling && 'is-scrolling')} onScroll={onNavScroll}
+      <nav aria-label={hasSupply ? WORKSPACE_LABEL[shownWs] : 'Main'} className={cx('nav-scroll', scrolling && 'is-scrolling')} onScroll={onNavScroll}
         style={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', padding: open ? '12px 10px 20px' : `10px ${glass ? 6 : 10}px 20px`, display: 'flex', flexDirection: 'column', gap: open ? 14 : 6 }}>
         {groups.map((g, gi) => {
           const sectionKey = `${g.workspace}:${g.label}`; // SYSTEM is a group of both workspaces

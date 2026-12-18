@@ -63,6 +63,9 @@ export const BASIC_SCREENS: Record<string, BasicScreen> = {
   '/supply/it-support': { company: D, title: 'IT Support', sidebar: 'SYSTEM > IT Support', purpose: 'Report a problem with the system or ask for a change.' },
   '/system/meetings': { company: C, purpose: 'Book meeting rooms shared with the other companies and see the meetings.' }, // vocab-ok: meeting rooms, not rental units
   '/supply/meetings': { company: D, title: 'Meetings', sidebar: 'SYSTEM > Meetings', purpose: 'Book meeting rooms and see the meetings.' }, // vocab-ok: meeting rooms, not rental units
+  '/supply/mail': { company: D, title: 'Mail center', sidebar: 'SYSTEM > Mail center', purpose: 'The shared email inbox on the company addresses.' },
+  '/supply/mail/mailboxes': { company: D, title: 'Mailboxes', sidebar: 'SYSTEM > Mailboxes', purpose: 'Who reads which company email address (Full).' },
+  '/supply/ai-connector': { company: D, title: 'AI Connector', sidebar: 'SYSTEM > AI Connector', purpose: 'Connect Claude or ChatGPT to the ERP; management approves people and sees every lookup.' },
   '/supply/my-claims': { company: D, purpose: 'Hand in a receipt to claim money back or ask finance to pay a supplier (the same as My claims).' },
   // ── Dream Crafter: service cases and projects ───────────────────────────────
   '/service/cases': { company: D, purpose: "Customers' after-sales service cases from report to closing." },

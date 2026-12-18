@@ -1,4 +1,4 @@
-import type { UserRole, AccessLevel, SessionUser } from './types';
+import type { UserRole, AccessLevel, SessionUser, UserSide } from './types';
 import { LEDGER_SCREENS } from './scmEngine';
 
 /** `badge` names a live count from /api/nav/badges; shown only when above zero. */
@@ -336,6 +336,9 @@ export const NAV: NavGroup[] = [
     { key: 'categoryAccess', label: 'Category access', icon: 'tags', path: '/system/category-access', area: 'users', full: true },
     { key: 'itSupportSupply', label: 'IT Support', icon: 'life-buoy', path: '/supply/it-support', area: 'itSupport', badge: 'itSupport' },
     { key: 'meetingsSupply', label: 'Meetings', icon: 'calendar-clock', path: '/supply/meetings' },
+    { key: 'mailCenterSupply', label: 'Mail center', icon: 'mail', path: '/supply/mail', area: 'mail' },
+    { key: 'mailboxesSupply', label: 'Mailboxes', icon: 'at-sign', path: '/supply/mail/mailboxes', area: 'mail', full: true },
+    { key: 'aiConnectorSupply', label: 'AI Connector', icon: 'bot', path: '/supply/ai-connector', badge: 'aiApprovals' },
   ] },
 ];
 
@@ -347,7 +350,12 @@ export const withoutOffItems = (groups: NavGroup[], approvalsOn: boolean) =>
     .map(it => (it.children ? { ...it, children: it.children.filter(c => c.badge !== 'approvals' || approvalsOn) } : it))
     .filter(it => !it.children || it.children.length > 0) }));
 
-export const WORKSPACE_LABEL: Record<Workspace, string> ={ rental: 'The Conts', supply: 'Dream Crafter' };
+export function groupsForSide(groups: NavGroup[], side: UserSide | undefined): NavGroup[] {
+  const supplyGroups = groups.filter(g => g.workspace === 'supply');
+  return side === 'dream_crafter' && supplyGroups.length > 0 ? supplyGroups : groups;
+}
+
+export const WORKSPACE_LABEL: Record<Workspace, string> = { rental: 'Rental', supply: 'Supply Chain' };
 
 /** Destinations a role cannot reach are removed, never disabled — routes.json permissionRules.
  *  Entries are permission areas (or single menu keys). System health matches MASTER_ROLES in

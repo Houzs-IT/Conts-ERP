@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { color, radius } from '../theme';
-import { navFor, workspaceOf, WORKSPACE_LABEL, type BadgeKey, type NavGroup, type NavItem, type Workspace } from '../lib/navigation';
+import { groupsForSide, navFor, workspaceOf, WORKSPACE_LABEL, type BadgeKey, type NavGroup, type NavItem, type Workspace } from '../lib/navigation';
 import { useScmEngine } from '../lib/useScmEngine';
 import { useSession } from '../lib/session';
 import { useNavCounts } from '../lib/navBadges';
@@ -44,7 +44,7 @@ export default function MobileTabBar({ path, navigate, dreamCrafter = false }: {
   const { user } = useSession();
   const glassLook = LOOKS[sidebarLookKey(true, useDarkTheme())];
   const [moreOpen, setMoreOpen] = useState(false);
-  const tabs = useMemo(() => (user ? mainTabs(navFor(user.role, false, user.access)) : []), [user]);
+  const tabs = useMemo(() => (user ? mainTabs(groupsForSide(navFor(user.role, false, user.access), user.side)) : []), [user]);
   const under = (p: string) => path === p || path.startsWith(p + '/');
   const onTab = (t: Tab) => t.path === '/' ? path === '/' : (t.tabbed ?? [t.path]).some(under);
 
@@ -90,7 +90,7 @@ export default function MobileTabBar({ path, navigate, dreamCrafter = false }: {
 /** Everyone has My account, so the Settings hub is always offered. */
 const SETTINGS_ROW: NavItem = { key: 'settingsHub', label: 'Settings', icon: 'settings', path: '/settings' };
 /** The System entries that keep their own row on a phone, on either side; the rest open from the Settings hub. */
-const PHONE_SYSTEM_ROWS = ['itSupport', 'meetings', 'itSupportSupply', 'meetingsSupply', 'categoryAccess'];
+const PHONE_SYSTEM_ROWS = ['itSupport', 'meetings', 'itSupportSupply', 'meetingsSupply', 'mailCenterSupply', 'mailboxesSupply', 'categoryAccess'];
 
 /** `keys`: the sub-tabs a tabbed entry's row stands for, so the row is lit on any of them. */
 type MenuRow = { key: string; label: string; icon: string; path: string; count: number; keys?: string[] };
@@ -115,7 +115,7 @@ function MoreSheet({ path, navigate, onClose }: { path: string; navigate: (p: st
   // System pages live under Settings, except IT Support, which every desk role needs: on the rental side it gets
   // the same SUPPORT card as on the supply chain side.
   // Groups marked phone: false (Finance, owner 11 Oct 2026) stay off the phone; switched-off items stay off as on the desk.
-  const all = useMemo(() => withoutOffItems(navFor(user!.role, !!engine.data?.enabled, user!.access), counts?.approvalsOn === true)
+  const all = useMemo(() => groupsForSide(withoutOffItems(navFor(user!.role, !!engine.data?.enabled, user!.access), counts?.approvalsOn === true), user!.side)
     .filter(g => g.phone !== false)
     .map(g => ({ ...g, items: g.items.filter(item => item.phone !== false) }))
     .filter(g => g.items.length > 0)
@@ -127,6 +127,9 @@ function MoreSheet({ path, navigate, onClose }: { path: string; navigate: (p: st
   const current = useMemo(() => activeKey(all, path), [all, path]);
   const meetingsUnread = useMeetingsUnread();
   const hasSupply = all.some(g => g.workspace === 'supply');
+  const hasBothWorkspaces = hasSupply && all.some(g => g.workspace === 'rental');
+  const shownWs: Workspace = hasBothWorkspaces ? ws : hasSupply ? 'supply' : 'rental';
+  useEffect(() => { if (readWs() !== shownWs) saveWs(shownWs); }, [shownWs, ws]);
   const sections = useMemo((): MenuSection[] => {
     const needle = q.trim().toLowerCase();
     const n = (b?: BadgeKey) => (b === 'meetings' ? meetingsUnread : b ? Number(counts?.[b] ?? 0) : 0);
@@ -134,7 +137,7 @@ function MoreSheet({ path, navigate, onClose }: { path: string; navigate: (p: st
     // Matching a category's own name shows all of its screens.
     const hit = (label: string) => !needle || label.toLowerCase().includes(needle);
     return all
-      .filter(g => needle || !hasSupply || g.workspace === ws)
+      .filter(g => needle || g.workspace === shownWs)
       .flatMap(g => {
         const out: MenuSection[] = [];
         let loose: MenuRow[] = [];
@@ -161,7 +164,7 @@ function MoreSheet({ path, navigate, onClose }: { path: string; navigate: (p: st
         flush();
         return out;
       });
-  }, [all, hasSupply, ws, q, counts, meetingsUnread]);
+  }, [all, shownWs, q, counts, meetingsUnread]);
 
 
   return (
@@ -178,7 +181,7 @@ function MoreSheet({ path, navigate, onClose }: { path: string; navigate: (p: st
             <Icon name="X" size="base" />
           </button>
         </div>
-        {hasSupply && (
+        {hasBothWorkspaces && (
           <div role="tablist" aria-label="Workspace" style={{ margin: '8px 18px 0', padding: 3, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 3, borderRadius: 14, border: `1px solid ${color.border}`, background: color.card }}>
             {(['rental', 'supply'] as Workspace[]).map(w => (
               <button key={w} type="button" role="tab" aria-selected={ws === w} onClick={() => pick(w)}

@@ -2,7 +2,7 @@ import { NAV, WORKSPACE_LABEL, groupName } from './navigation';
 
 /**
  * Which part of the system an IT request is about, so the IT Hub's Reports can say which module has the most
- * problems: the workspace and its menu group ("The Conts · Reservations", "Dream Crafter · Supply chain"), read from
+ * problems: the workspace and its menu group ("Rental · Reservations", "Supply Chain · Supply chain"), read from
  * NAV so a new screen needs no list edit.
  */
 const moduleOf = (g: (typeof NAV)[number]) => `${WORKSPACE_LABEL[g.workspace]} · ${groupName(g.label)}`;

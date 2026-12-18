@@ -2,7 +2,7 @@ import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState,
 import { createPortal } from 'react-dom';
 import { LOOKS, readWs, sidebarLookKey, useDarkTheme, type SidebarLook } from './Sidebar';
 import { color, radius, text, shell, motion } from '../theme';
-import { findNav, workspaceOf } from '../lib/navigation';
+import { findNav, workspaceOf, WORKSPACE_LABEL } from '../lib/navigation';
 import { useNavCounts } from '../lib/navBadges';
 import { relative } from '../lib/format';
 import Icon from './Icon';
@@ -44,9 +44,8 @@ export default function TopBar({
   const nav = findNav(path);
   // The browser tab names the page, so tabs, history and screen readers can tell pages apart.
   const pageName = nav ? (nav.page ?? nav.label) : path === '/account' ? 'My account' : path === '/notifications' ? 'Notifications' : null;
-  // A supply chain screen is Dream Crafter's side; a page on neither side (My account) follows the sidebar's last company switch.
-  const company = (workspaceOf(path) ?? readWs()) === 'supply' ? 'Dream Crafter' : 'The Conts';
-  useEffect(() => { document.title = pageName ? `${pageName} · ${company}` : 'The Conts Property OS'; }, [pageName, company]);
+  const workspaceLabel = WORKSPACE_LABEL[workspaceOf(path) ?? readWs()];
+  useEffect(() => { document.title = pageName ? `${pageName} · ${workspaceLabel}` : 'The Conts Property OS'; }, [pageName, workspaceLabel]);
   const ctl = compact ? 40 : shell.controlSm;
   const go = (p: string) => navigate?.(p);
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);

@@ -441,6 +441,7 @@ function Routed() {
         <Route path="/system/audit" element={<Navigate to="/system/health" replace />} />
         <Route path="/system/health" element={<SystemHealthPage />} />
         <Route path="/system/ai-connector" element={<AiConnectorPage />} />
+        <Route path="/supply/ai-connector" element={<AiConnectorPage />} />
         <Route path="/system/it-support" element={<ItSupportPage />} />
         <Route path="/supply/it-support" element={<ItSupportPage />} />
         <Route path="/system/meetings" element={<MeetingsPage />} />

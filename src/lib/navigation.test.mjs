@@ -6,7 +6,7 @@ import { register } from 'node:module';
 register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
   try { return await next(s, c); } catch (e) { if (s.startsWith('.') && !/\\.[a-z]+$/.test(s)) return next(s + '.ts', c); throw e; }
 }`));
-const { navFor, workspaceOf } = await import('./navigation.ts');
+const { groupsForSide, navFor, workspaceOf } = await import('./navigation.ts');
 
 const systemPaths = side => navFor('management', true)
   .filter(group => group.workspace === side && group.label === 'SYSTEM')
@@ -97,4 +97,24 @@ test('Deductions is a Unit report tab beside Airbnb reconciliation, no longer an
   assert.equal(workspaceOf(path), 'rental');
   const owners = groups.flatMap(group => group.items).find(item => item.key === 'ownerList');
   assert.deepEqual(owners?.children?.map(tab => tab.key), ['owners', 'ownerStatements', 'ownerPayouts', 'contracts', 'ownerBanks', 'ownerPortal']);
+});
+
+test('Dream Crafter people lose the Rental groups when Supply Chain groups exist, everyone else keeps all', () => {
+  const groups = navFor('management', true);
+  const sidesOf = list => new Set(list.map(group => group.workspace));
+  assert.deepEqual([...sidesOf(groups)].sort(), ['rental', 'supply']);
+  assert.deepEqual([...sidesOf(groupsForSide(groups, 'dream_crafter'))], ['supply']);
+  for (const side of ['conts', 'both', undefined]) assert.equal(groupsForSide(groups, side), groups, String(side));
+  const rentalOnly = groups.filter(group => group.workspace === 'rental');
+  assert.equal(groupsForSide(rentalOnly, 'dream_crafter'), rentalOnly);
+});
+
+test('Supply Chain holds its own Mail center, Mailboxes and AI Connector', () => {
+  assert.equal(workspaceOf('/supply/mail'), 'supply');
+  assert.equal(workspaceOf('/supply/mail/mailboxes'), 'supply');
+  assert.equal(workspaceOf('/supply/ai-connector'), 'supply');
+  assert.equal(workspaceOf('/mail'), 'rental');
+  const supplySystem = navFor('management', true).find(group => group.workspace === 'supply' && group.label === 'SYSTEM');
+  const keys = supplySystem?.items.map(item => item.key) ?? [];
+  for (const key of ['mailCenterSupply', 'mailboxesSupply', 'aiConnectorSupply']) assert.ok(keys.includes(key), key);
 });

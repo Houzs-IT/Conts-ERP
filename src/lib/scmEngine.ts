@@ -114,6 +114,8 @@ export const ENGINE_PATH: Record<string, string> = {
   '/procurement/stock-transfers': '/scm/stock-transfers',
   '/procurement/stock-takes': '/scm/stock-takes',
   '/accounting/credit-notes': '/scm/credit-notes',
+  '/supply/mail': '/mail-center',
+  '/supply/mail/mailboxes': '/team?tab=mail2',
   '/mail': '/mail-center',
   '/mail/mailboxes': '/team?tab=mail2',
   // Maintenance spend opens from Maintenance's Spend button too, the menu staying on Maintenance (chew, 4 Dec 2026:
