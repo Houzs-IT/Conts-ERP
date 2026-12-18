@@ -1,7 +1,7 @@
 import { type Env, all, json, fail, mytToday } from '../../_lib/db';
 import { requireSession, hasColumn } from '../../_lib/auth';
 import { can } from '../../_lib/access';
-import { reconcileMonth, proposeIncomeType, RULES, INCOME_KINDS, type ReconTxn, type Recorded, type Stay } from '../../_lib/airbnbRecon';
+import { reconcileMonth, proposeIncomeType, RULES, INCOME_KINDS, type Line, type ReconTxn, type Recorded, type Stay } from '../../_lib/airbnbRecon';
 import { bulkEligible, checkIncomeType, incomeKey, type Applied } from '../../_lib/airbnbConfirm';
 import { confirmContext, planWith, previewOf } from '../../_lib/airbnbConfirmLoad';
 import { hasIncomeTypes, loadIncomeTypes, type IncomeType } from './income-types';
@@ -83,16 +83,28 @@ export async function loadMonth(env: Env, month: string, today: string) {
   return { recon: reconcileMonth(month, [...monthRows, ...codeRows].map(txnOf), stays, today, recorded), files, months };
 }
 
-interface PayoutRow {
+export interface PayoutRow {
   id: string; dedupe_key: string; payout_key: string | null; txn_date: string; type: string; code: string | null; guest: string | null;
   listing: string | null; details: string | null; currency: string | null; amount: number; paid_out: number;
 }
-interface DecisionRow { id: string; code: string; action: string; note: string | null; applied: string | null; confirmed_at: string; confirmed_by: string | null }
-interface RecordedRow { code: string | null; transaction_ids: string | null; type_id: string | null; sub_type_id: string | null; amount: number }
+export interface DecisionRow { id: string; code: string; action: string; note: string | null; applied: string | null; confirmed_at: string; confirmed_by: string | null }
+export interface RecordedRow { code: string | null; transaction_ids: string | null; type_id: string | null; sub_type_id: string | null; amount: number }
 /** A recorded income line's key, as incomeKey gives it for the line it came from. */
-const recordedKey = (r: RecordedRow) => {
+export const recordedKey = (r: RecordedRow) => {
   try { return (JSON.parse(r.transaction_ids ?? '[]') as string[]).join(','); } catch { return ''; }
 };
+
+export const PAYOUT_COLS = 'id, dedupe_key, payout_key, txn_date, type, code, guest, listing, details, currency, amount, paid_out';
+/** Each payout's breakdown (airbnbPayouts.ts), with what finance has decided and the company income it recorded. */
+export function payoutBreakdowns(payoutRows: PayoutRow[], lines: Line[], decisions: Pick<DecisionRow, 'code'>[], recorded: RecordedRow[]) {
+  return breakdownPayouts(payoutRows.map((r): PayoutTxn => ({
+    id: r.id, dedupeKey: r.dedupe_key, payoutKey: r.payout_key, txnDate: r.txn_date, type: r.type, code: r.code, guest: r.guest, listing: r.listing,
+    details: r.details, currency: r.currency, amount: Number(r.amount), paidOut: Number(r.paid_out),
+  })), lines, {
+    decided: new Set(decisions.map(d => d.code)),
+    income: new Map(recorded.flatMap(r => recordedKey(r).split(',').filter(Boolean).map(id => [id, { typeId: r.type_id, subTypeId: r.sub_type_id }] as const))),
+  });
+}
 
 /** GET /api/airbnb-recon?month=YYYY-MM (default last month) — the month's reconciliation, and for step 2: each line's
  *  decision, the type each company income line starts with, what confirming would change (`preview`; for a line to
@@ -120,8 +132,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     confirmReady ? all<RecordedRow>(env, `SELECT code, transaction_ids, type_id, sub_type_id, amount FROM airbnb_company_income WHERE month = ?`, month)
       : Promise.resolve([] as RecordedRow[]),
     linked ? all<PayoutRow>(env, `
-      SELECT id, dedupe_key, payout_key, txn_date, type, code, guest, listing, details, currency, amount, paid_out
-      FROM airbnb_transactions WHERE month = ?`, month) : Promise.resolve([] as PayoutRow[]),
+      SELECT ${PAYOUT_COLS} FROM airbnb_transactions WHERE month = ?`, month) : Promise.resolve([] as PayoutRow[]),
   ]);
 
   const decided = new Map(decisions.map(d => [d.code, d]));
@@ -156,13 +167,13 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     return { ...l, income, decision, preview, previewSet, bulk, lockedMonths };
   });
 
-  const breakdown = breakdownPayouts(payoutRows.map((r): PayoutTxn => ({
-    id: r.id, dedupeKey: r.dedupe_key, payoutKey: r.payout_key, txnDate: r.txn_date, type: r.type, code: r.code, guest: r.guest, listing: r.listing,
-    details: r.details, currency: r.currency, amount: Number(r.amount), paidOut: Number(r.paid_out),
-  })), recon.lines, {
-    decided: new Set(decisions.map(d => d.code)),
-    income: new Map(recorded.flatMap(r => recordedKey(r).split(',').filter(Boolean).map(id => [id, { typeId: r.type_id, subTypeId: r.sub_type_id }] as const))),
-  });
+  const breakdown = payoutBreakdowns(payoutRows, recon.lines, decisions, recorded);
+  // Migration 0489: the journal entry made for each payout (journal.ts).
+  const journals = linked && (await hasColumn(env, 'airbnb_payout_journals', 'payout_key'))
+    ? new Map((await all<{ payout_key: string; je_no: string; total_sen: number; posted_at: string }>(env,
+      `SELECT payout_key, je_no, total_sen, posted_at FROM airbnb_payout_journals WHERE month = ?`, month)).map(j => [j.payout_key, j]))
+    : new Map<string, { payout_key: string; je_no: string; total_sen: number; posted_at: string }>();
+  const keyOfPayout = new Map(payoutRows.map(r => [r.id, r.dedupe_key]));
 
   return json({
     ready: true, confirmReady, month, today, mayUpload,
@@ -176,6 +187,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     payouts: recon.payouts.map(p => ({
       id: p.id, date: p.txnDate, arrivingBy: p.arrivingBy ?? null, details: p.details, referenceCode: p.referenceCode ?? null, paidOut: p.paidOut,
       breakdown: breakdown.get(p.id) ?? null,
+      journal: ((j) => (j ? { jeNo: j.je_no, totalSen: Number(j.total_sen), postedAt: j.posted_at } : null))(journals.get(keyOfPayout.get(p.id) ?? '')),
     })),
     loose: recon.loose.map(t => ({ id: t.id, date: t.txnDate, type: t.type, details: t.details, amount: t.amount })),
   });
