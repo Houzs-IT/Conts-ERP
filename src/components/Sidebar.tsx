@@ -383,8 +383,8 @@ export default function Sidebar({ path, navigate, open, onToggle }: Props) {
                         if (!it.children) return;
                         if (!open) { navigate(it.children[0].path); return; }
                         const willOpen = !(expanded[it.key] ?? activeParent === it.key);
+                        // Opening a group only shows its pages; the page in view stays (finance, 18 Dec 2026).
                         setExpanded(e => ({ ...e, [it.key]: willOpen }));
-                        if (willOpen && activeParent !== it.key) navigate(it.children[0].path);
                       }}>
                       {itemInner}
                     </button>
