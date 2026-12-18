@@ -98,3 +98,21 @@ test('Deductions is a Unit report tab beside Airbnb reconciliation, no longer an
   const owners = groups.flatMap(group => group.items).find(item => item.key === 'ownerList');
   assert.deepEqual(owners?.children?.map(tab => tab.key), ['owners', 'ownerStatements', 'ownerPayouts', 'contracts', 'ownerBanks', 'ownerPortal']);
 });
+
+test('Profit and loss and Airbnb fold: open on one of their own pages, then as the person leaves them', async () => {
+  const { foldedChildren } = await import('./navigation.ts');
+  const reports = navFor('management', true).flatMap(g => g.items).find(i => i.key === 'finance_reports');
+  const labels = (heads, path) => foldedChildren(reports.children, heads, path).map(c => c.label);
+  // On another page both are closed: one Profit and loss line, the rest of Reports after it.
+  assert.deepEqual(labels({}, '/finance/balance-sheet').slice(0, 2), ['Profit and loss', 'Balance sheet']);
+  // On Cleaning both open, and Cleaning's neighbours show.
+  assert.deepEqual(labels({}, '/finance/profit-and-loss-cleaning').slice(0, 8),
+    ['Profit and loss', 'Overall', 'Airbnb', 'Rental', 'Cleaning', 'Maintenance', 'Renovation', 'Balance sheet']);
+  // On Overall, Airbnb stays closed until opened.
+  assert.deepEqual(labels({}, '/finance/profit-and-loss').slice(0, 5), ['Profit and loss', 'Overall', 'Airbnb', 'Renovation', 'Balance sheet']);
+  const airbnb = reports.children.find(c => c.heading && c.label === 'Airbnb').key;
+  assert.deepEqual(labels({ [airbnb]: true }, '/finance/profit-and-loss').slice(0, 7), ['Profit and loss', 'Overall', 'Airbnb', 'Rental', 'Cleaning', 'Maintenance', 'Renovation']);
+  // Closed by the person on its own page: hidden all the same.
+  const pnl = reports.children.find(c => c.heading && c.label === 'Profit and loss').key;
+  assert.deepEqual(labels({ [pnl]: false }, '/finance/profit-and-loss-rental').slice(0, 2), ['Profit and loss', 'Balance sheet']);
+});

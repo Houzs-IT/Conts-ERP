@@ -1,7 +1,7 @@
 import { type CSSProperties, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { color, dcGlass, shell, radius, motion, text } from '../theme';
-import { entryPath, groupName, isDreamCrafterHost, navFor, withoutOffItems, workspaceOf, WORKSPACE_LABEL, type BadgeKey, type NavGroup, type Workspace } from '../lib/navigation';
+import { entryPath, foldedChildren, groupName, isDreamCrafterHost, navFor, withoutOffItems, workspaceOf, WORKSPACE_LABEL, type BadgeKey, type NavGroup, type Workspace } from '../lib/navigation';
 import { useScmEngine } from '../lib/useScmEngine';
 import { useSession } from '../lib/session';
 import { confirmLeaving } from '../lib/useLeaveGuard';
@@ -163,6 +163,8 @@ export { withoutOffItems };
 export default function Sidebar({ path, navigate, open, onToggle }: Props) {
   const { user, logout } = useSession();
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  // A heading inside a folding list (Profit and loss, Airbnb), opened or closed by the person.
+  const [openHeads, setOpenHeads] = useState<Record<string, boolean>>({});
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
   const [profileOpen, setProfileOpen] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
@@ -393,8 +395,24 @@ export default function Sidebar({ path, navigate, open, onToggle }: Props) {
 
                   {isOpen && it.children && (
                     <div style={{ margin: `2px 0 4px ${look.tile ? 22 : 20}px`, paddingLeft: 12, borderLeft: `1px solid ${look.rule}`, display: 'flex', flexDirection: 'column', gap: 1 }}>
-                      {it.children.map(c => {
+                      {foldedChildren(it.children, openHeads, path).map(c => {
                         const on = !c.heading && c.path === path;
+                        const pad = `0 9px 0 ${9 + (c.indent ?? 0) * 12}px`;
+                        if (c.heading) return (
+                          // A heading shows or hides the entries under it; it opens no page (finance, 18 Dec 2026).
+                          <button key={c.key} type="button" aria-expanded={!!c.open} onClick={() => setOpenHeads(h => ({ ...h, [c.key]: !c.open }))}
+                            style={{
+                              display: 'flex', alignItems: 'center', gap: 8, height: shell.navItemL3, padding: pad, borderRadius: 7, cursor: 'pointer',
+                              border: 'none', width: '100%', font: 'inherit', textAlign: 'left', boxSizing: 'border-box', background: 'transparent',
+                              // Quieter than the page in view (finance, 18 Dec 2026: the white bold headings read as selected).
+                              color: look.text, fontWeight: 500, paddingLeft: 1 + (c.indent ?? 0) * 12,
+                            }}>
+                            <span aria-hidden style={{ display: 'flex', flex: 'none', opacity: 0.55, transition: `transform 180ms ${motion.ease}`, transform: `rotate(${c.open ? 90 : 0}deg)` }}>
+                              <Icon name="ChevronRight" size="sm" />
+                            </span>
+                            <span style={{ flex: 1, minWidth: 0, fontSize: text.meta, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.label}</span>
+                          </button>
+                        );
                         return (
                           <a key={c.key} href={c.path} onClick={e => { if (!opensInPlace(e)) return; e.preventDefault(); navigate(c.path); }} aria-current={on ? 'page' : undefined}
                             onPointerEnter={() => linkSoon(c.path)}
@@ -402,12 +420,12 @@ export default function Sidebar({ path, navigate, open, onToggle }: Props) {
                             title={countOf(c.badge) > 0 ? `${c.label}: ${countWords(c.badge, countOf(c.badge))}` : undefined}
                             style={{
                               display: 'flex', alignItems: 'center', gap: 8, height: shell.navItemL3,
-                              padding: `0 9px 0 ${9 + (c.indent ?? 0) * 12}px`, borderRadius: 7, cursor: 'pointer', border: 'none', width: '100%',
+                              padding: pad, borderRadius: 7, cursor: 'pointer', border: 'none', width: '100%',
                               font: 'inherit', textAlign: 'left', textDecoration: 'none', boxSizing: 'border-box',
-                              color: on || c.heading ? look.textOn : look.faint,
+                              color: on ? look.textOn : look.faint,
                               background: on ? look.childOnBg : 'transparent',
                               boxShadow: on ? look.childOnShadow : 'none',
-                              fontWeight: on || c.heading ? 500 : 400,
+                              fontWeight: on ? 500 : 400,
                             }}>
                             <span style={{ flex: 1, minWidth: 0, fontSize: text.meta, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.label}</span>
                             {countOf(c.badge) > 0 && <span style={badge(on)}>{countLabel(countOf(c.badge))}</span>}
