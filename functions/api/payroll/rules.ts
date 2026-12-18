@@ -6,6 +6,16 @@ import { hasPayroll, NOT_MIGRATED, readPayRules, RULES_KEY } from '../../_lib/pa
 
 const MANAGE = ['management']; // everyone else needs Full on HR (functions/_lib/access.ts)
 
+/** GET /api/payroll/rules — the whole set of pay rules in force (the AI Connector starts a change from these, so a
+ *  rule it does not name stays as it is, never back to its default). The same access as changing them. */
+export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
+  const { session, response } = await requireSession(request, env);
+  if (!session) return response!;
+  if (!mayRun(session, MANAGE)) return fail('FORBIDDEN', 'Changing pay rules needs Full access to HR.', 403);
+  if (!(await hasPayroll(env))) return fail('NOT_MIGRATED', NOT_MIGRATED, 503);
+  return json({ id: RULES_KEY, ...(await readPayRules(env)) });
+};
+
 /** PUT /api/payroll/rules — the whole set of pay rules (statutory amounts, overtime, Sunday and holiday rates, emergency
  *  leave). Applies to slips made from now on; approved and paid slips keep the rules they were made with. */
 export const onRequestPut: PagesFunction<Env> = async ({ request, env }) => {

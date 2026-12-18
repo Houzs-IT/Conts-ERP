@@ -56,7 +56,7 @@ test('catalog entries are well formed', () => {
     assert.ok(e.summary && e.summary.length <= 120, `${e.id}: summary`);
     assert.ok(Array.isArray(e.body) || e.body === 'any' || e.body === 'list', `${e.id}: body`);
     if (e.tier === 'excluded') assert.ok(e.reason, `${e.id}: an excluded entry says why`);
-    else assert.ok(e.read === null || (typeof e.read === 'string' && e.read.startsWith('/api/')), `${e.id}: read`);
+    else assert.ok(e.preview === true || e.read === null || (typeof e.read === 'string' && e.read.startsWith('/api/')), `${e.id}: read`);
     for (const k of Object.keys(e.highWhen ?? {})) assert.ok(Array.isArray(e.body) && e.body.includes(k), `${e.id}: highWhen ${k} is a body key`);
   }
   // The brief's tiers, spot-checked: deletes and cancels, money, access, sending outside are high; sign-in, webhooks,
@@ -154,10 +154,16 @@ test('round 2, Conts: user accounts, access, security and approval settings, inv
     ['POST', '/api/reservations/:id/payments']]) assert.equal(tierOf(m, p), 'high', `${m} ${p}`);
   // No delete, ever (owner rule, 15 Dec 2026): taking a payment off is done in the ERP.
   assert.equal(tierOf('DELETE', '/api/reservations/:id/payments/:paymentId'), 'excluded');
-  // Whole runs with no preview the card could show (independent review of 4ec5f9a7): excluded.
-  for (const [m, p] of [['POST', '/api/payouts'], ['PATCH', '/api/payouts'], ['POST', '/api/payouts/run'], ['POST', '/api/reservations/mark-paid-out'], ['POST', '/api/payroll/generate'],
-    // Re-review of 76c24ac4: a "create" that also changes existing records (a voucher pays down an invoice).
-    ['POST', '/api/payment-vouchers']]) assert.equal(tierOf(m, p), 'excluded', `${m} ${p}`);
+  // Whole runs (independent review of 4ec5f9a7), and a "create" that also changes existing records (re-review of
+  // 76c24ac4: a voucher pays down an invoice): offered only through their dry run (owner, 16 Dec 2026), which lists
+  // every record they change on the approval card; high, never from the chat.
+  for (const [m, p] of [['POST', '/api/payouts'], ['POST', '/api/reservations/mark-paid-out'], ['POST', '/api/payroll/generate'], ['POST', '/api/payment-vouchers']]) {
+    const e = C.CATALOG.find(x => x.method === m && x.path === p);
+    assert.equal(e.tier, 'high', `${m} ${p}`);
+    assert.equal(e.preview, true, `${m} ${p}`);
+  }
+  // A payout's state change queues the owner's notice; a payout run's reference is random: excluded (review of #1780).
+  for (const [m, p] of [['PATCH', '/api/payouts'], ['POST', '/api/payouts/run']]) assert.equal(tierOf(m, p), 'excluded', `${m} ${p}`);
   // Owners: never their bank or IC details through an AI app.
   for (const [m, p] of [['PATCH', '/api/owners/:id'], ['POST', '/api/owners']]) {
     const e = C.CATALOG.find(x => x.method === m && x.path === p);
@@ -723,7 +729,15 @@ test('independent review item 4: the approval card is built from the stored fiel
 test('independent review item 6: a high entry is offered only with a read that finds the row; whole records are watched; deletes show the record', async () => {
   // Ratchet: every offered high entry can show what it changes.
   for (const e of C.CATALOG.filter(x => x.tier === 'high')) assert.ok(C.hasBeforeRead(e), `${e.id}: high with no usable read (exclude it or give it a by-id read)`);
-  for (const id of ['payouts_run', 'payroll_generate', 'statements_generate', 'statements_send', 'rates_bulk', 'pricing_batch', 'attendance_delete', 'payroll_advances_delete']) {
+  // Bulk and whole-run actions are offered only through their dry run (mcpPreview.ts): high, never from the chat.
+  for (const id of ['payouts_create', 'payroll_generate']) {
+    const e = C.catalogEntry(id);
+    assert.equal(e.tier, 'high', id);
+    assert.equal(e.preview, true, id);
+  }
+  // Closed even with a dry run (review of #1780): a run that can never match (random reference), a delete the scan
+  // finds, channel prices, sends queued outside.
+  for (const id of ['payouts_run', 'statements_generate', 'rates_bulk', 'pricing_batch', 'statements_send', 'attendance_delete', 'payroll_advances_delete']) {
     const e = C.catalogEntry(id) ?? C.CATALOG.find(x => x.id.startsWith(id));
     assert.equal(e?.tier ?? 'excluded', 'excluded', id);
   }
@@ -841,7 +855,11 @@ test('re-review 2 and 5: cleaner pay, re-pricing, reinstating and guest review r
   for (const id of ['housekeeping_tasks_create', 'housekeeping_tasks_assign', 'housekeeping_plan', 'tasks_bulk_assign', 'housekeeping_assign_building', 'maintenance_issues_no_job']) {
     assert.notEqual(C.catalogEntry(id).tier, 'normal', id);
   }
-  for (const id of ['housekeeping_plan', 'tasks_bulk_assign', 'housekeeping_assign_building']) assert.equal(C.catalogEntry(id).tier, 'excluded', id);
+  // The cleaning plan: only through its dry run (owner, 16 Dec 2026), every job it makes listed. Bulk assign and
+  // assign building replace a job's cleaner rows (the delete scan): excluded, dry run or not (review of #1780).
+  assert.equal(C.catalogEntry('housekeeping_plan').tier, 'high');
+  assert.equal(C.catalogEntry('housekeeping_plan').preview, true);
+  for (const id of ['tasks_bulk_assign', 'housekeeping_assign_building']) assert.equal(C.catalogEntry(id).tier, 'excluded', id);
   const job = C.catalogEntry('cleaning_job_update');
   for (const k of ['kind', 'day', 'scheduledFor', 'dueAt', 'amount', 'chargeTo', 'completedAt']) assert.equal(C.tierFor(job, { [k]: 'x' }), 'high', k);
   assert.equal(C.tierFor(job, { instructions: 'ZZTEST' }), 'normal');
@@ -883,11 +901,15 @@ test('re-review 4: every offered "create" only adds a record; ones that change e
     'owners_create', 'payroll_advances_create', 'properties_create', 'rate_cards_create', 'reviews_guest_rules_create', 'reviews_guest_templates_create',
     'suppliers_create', 'threepl_companies_create', 'units_create'];
   assert.deepEqual(C.CATALOG.filter(e => e.create && e.tier !== 'excluded').map(e => e.id).sort(), [...REVIEWED_CREATES].sort(), 'a new create: check it changes no existing record, then list it');
+  // Creates that also change existing records: excluded, or offered only through their dry run (owner, 16 Dec 2026),
+  // which shows every record they change, existing ones included, on the approval card.
   for (const id of ['finance_payables_create', 'housekeeping_clean_prices_create', 'expenses_utilities_payment_requests_create', 'housekeeping_cleaning_invoices_create',
     'payment_vouchers_create', 'purchase_invoices_create', 'contracts_create', 'blocks', 'reservations_create', 'reviews_guest_reviews_create', 'expenses_utilities_create',
     'expenses_create', 'holidays_create', 'penalties_create', 'operations_service_prices_create', 'airbnb_recon_income_types_create']) {
-    assert.equal(C.catalogEntry(id).tier, 'excluded', id);
+    const e = C.catalogEntry(id);
+    assert.ok(e.tier === 'excluded' || (e.tier === 'high' && e.preview === true), id);
   }
+  for (const id of ['expenses_utilities_payment_requests_create', 'housekeeping_cleaning_invoices_create', 'reviews_guest_reviews_create']) assert.equal(C.catalogEntry(id).tier, 'excluded', id);
   assert.equal(X.NAMED.some(w => w.entry === 'blocks'), false, 'no wrapper for an excluded entry');
 });
 

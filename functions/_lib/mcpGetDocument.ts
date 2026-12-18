@@ -625,6 +625,85 @@ export function scrubMime(entity: string, depth = 0): string {
   return newHead + sep + clean.replace(/\r?\n/g, nl) + (body.endsWith('\n') && !clean.endsWith('\n') ? nl : '');
 }
 
+/* ---------- the ERP's own exports and print pages ---------- */
+
+/**
+ * The file replies of the ERP's screens that belong to no one record (owner, 16 Dec 2026: "map the exports and PDFs
+ * into get_file, as the person and with the same gates as the UI"): get_file {id: "report:<name>"} or
+ * "report:<name>:<recordId>", with `filters` as the screen sends them. Each is the screen's own GET route, read in
+ * process as the person: the route's own access check, company scope and row scope decide, exactly as on the screen,
+ * and the read gate (mcpAccess.ts classifyPath) applies first. Text (CSV, a print-ready page) is checked for links
+ * like every text file. A record's own files (documents/:id/download) are already get_document's file list. Not
+ * here: the payouts bank file (full account numbers; blocked for AI reads) and attendance selfies (owner to decide).
+ */
+export interface ReportFile {
+  /** The route; `:id` is the record id from the fileId. */
+  readonly path: string;
+  readonly fileName: string;
+  readonly label: string;
+  /** Filters the screen sends, passed on as they are (the route reads and checks them). */
+  readonly filters: readonly string[];
+  /** Fixed query the screen adds (the table's Export: export=1). */
+  readonly fixed?: Readonly<Record<string, string>>;
+}
+export const REPORT_FILES: Readonly<Record<string, ReportFile>> = {
+  reservations: { path: '/api/reservations/export', fileName: 'reservations.csv', label: 'Reservations list as CSV (the list\'s tab (view), to-do card, filters and searches)', filters: ['view', 'todo', 'q', 'ref', 'guest', 'unit', 'channel', 'stay', 'gross', 'status', 'ch', 'building', 'st', 'country', 'from', 'to', 'cancelledFrom', 'cancelledTo', 'sort'] },
+  expenses_report: { path: '/api/expenses/report', fileName: 'expenses-report.csv', label: 'Expenses report as CSV', filters: ['month', 'category', 'building', 'unit', 'owner', 'q', 'unitId', 'period'] },
+  expenses: { path: '/api/finance/expenses', fileName: 'expenses.json', label: 'Expenses table export (every row, as the table\'s Export reads it)', filters: ['month', 'category', 'building', 'unit', 'owner', 'q', 'sort', 'view'], fixed: { export: '1' } },
+  service_prices: { path: '/api/operations/service-prices/export', fileName: 'service-prices.csv', label: 'Service items with today\'s prices as CSV', filters: ['domain'] },
+  statement: { path: '/api/statements/pdf', fileName: 'owner-statement.html', label: 'Owner statement, print-ready (Save as PDF); get_document gives its PDF', filters: ['id'] },
+  cleaning_invoice: { path: '/api/housekeeping/cleaning-invoices/:id/print', fileName: 'cleaning-invoice.pdf', label: 'Cleaning invoice to a client as PDF (or a payment\'s receipt with payment=)', filters: ['payment'], fixed: { format: 'pdf' } },
+};
+
+const REPORT_ID = /^report:([a-z_]{2,40})(?::([A-Za-z0-9._-]{1,100}))?$/;
+const FILTER_VALUE = /^[^\u0000-\u001f]{0,200}$/;
+
+/** The route address for a report fileId and its filters, or why not. */
+export function reportPath(rawId: string, filters: unknown): { path: string; spec: ReportFile; name: string } | { error: string } {
+  const m = REPORT_ID.exec(rawId.trim());
+  const spec = m ? REPORT_FILES[m[1]] : undefined;
+  if (!m || !spec) return { error: `Not a report get_file knows. Use one of: ${Object.keys(REPORT_FILES).map(k => `report:${k}${REPORT_FILES[k].path.includes(':id') ? ':<id>' : ''}`).join(', ')}.` };
+  const id = m[2];
+  if (spec.path.includes(':id') !== !!id) return { error: spec.path.includes(':id') ? `This one needs the record id: report:${m[1]}:<id>.` : `This one takes no record id: report:${m[1]}.` };
+  const f = filters === undefined || filters === null ? {} : filters;
+  if (typeof f !== 'object' || Array.isArray(f)) return { error: 'filters must be an object of name: value.' };
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(f as Record<string, unknown>)) {
+    if (!spec.filters.includes(k)) return { error: `The filter "${k}" is not one this report takes (${spec.filters.join(', ') || 'none'}).` };
+    if (!['string', 'number', 'boolean'].includes(typeof v) || !FILTER_VALUE.test(String(v))) return { error: `The filter "${k}" must be a short plain value.` };
+    q.set(k, String(v));
+  }
+  for (const [k, v] of Object.entries(spec.fixed ?? {})) q.set(k, v);
+  const path = spec.path.replace(':id', encodeURIComponent(id ?? ''));
+  const qs = q.toString();
+  return { path: qs ? `${path}?${qs}` : path, spec, name: id ? spec.fileName.replace(/^([^.]+)/, `$1-${id}`) : spec.fileName };
+}
+
+/** get_file for a report: the screen's own route as the person, the file itself in the reply. */
+export async function runGetReport(deps: GetDocumentDeps, rawId: string, filters: unknown, part = 1): Promise<GetDocumentReply> {
+  const fileId = rawId.trim().slice(0, 300);
+  const target = `file:${fileId}`.slice(0, 200);
+  const fail = (text: string, status: number, note: string): GetDocumentReply => ({ text, isError: true, status, note, target, attached: [] });
+  const r = reportPath(fileId, filters);
+  if ('error' in r) return fail(r.error, 400, 'bad report');
+  const got = await deps.fetchFile(r.path);
+  if (got.status === 401 || got.status === 403 || got.status === 404) {
+    return fail('Not available to your role: the ERP does not give this file to your account (or the record was not found).', got.status, `report ${got.status}`);
+  }
+  if (got.status !== 200) return fail(`The file could not be made (HTTP ${got.status}). Open it in The Conts.`, got.status, `report ${got.status}`);
+  const served = (got.contentType.split(';')[0] || '').trim().toLowerCase();
+  const mime = served && served !== 'application/octet-stream' ? served : mimeFromName(r.name) ?? 'application/octet-stream';
+  const name = mime === 'text/html' ? r.name.replace(/\.[a-z]+$/, '.html') : mime === 'application/json' ? r.name.replace(/\.[a-z]+$/, '.json') : r.name;
+  const scrubbed = scrubTextFile(got.body, mime, name);
+  if (!scrubbed) return fail(TEXT_TOO_LARGE, 413, 'text too large');
+  const fp = await filePart({
+    bytes: scrubbed, fileName: name, mimeType: mime, uriKind: 'report', uriId: fileId.slice('report:'.length).replace(/[^A-Za-z0-9._-]/g, '_'), part,
+    callFor: k => `get_file {id: ${JSON.stringify(fileId)}${filters && Object.keys(filters as object).length ? `, filters: ${JSON.stringify(filters)}` : ''}, part: ${k}}`,
+  });
+  if (!fp.ok) return fail(fp.message, fp.status, 'file part');
+  return { text: JSON.stringify({ ...fp.meta, report: r.spec.label }), isError: false, status: 200, note: fp.note, target, attached: [fp.item] };
+}
+
 /** get_file: ONE file by the fileId get_document listed; the owning record is re-opened as the person first. The file
  *  itself comes back (mcpFileParts.ts), part `part` when it is over 10 MB. */
 export async function runGetFile(deps: GetDocumentDeps, rawId: string, part = 1): Promise<GetDocumentReply> {

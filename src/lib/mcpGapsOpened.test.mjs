@@ -174,10 +174,10 @@ test('opened entries: the route\'s own refusal stands, and a record changed sinc
   }
 });
 
-test('closed on purpose stays closed: deletes, outside sends, channel providers, whole-set replaces', () => {
+test('closed on purpose stays closed: deletes, outside sends, channel providers', () => {
   for (const id of ['housekeeping_cancel', 'housekeeping_overdue', 'statements_send', 'reviews_guest_reviews_run', 'reviews_guest_reviews_create',
     'integrations_update', 'integrations_provider_connect', 'integrations_provider_sync', 'integrations_channex_full_sync', 'integrations_sync',
-    'finance_unit_pnl_limits_set', 'payroll_rules_set', 'attendance_delete', 'payroll_advances_delete']) {
+    'attendance_delete', 'payroll_advances_delete']) {
     const e = C.catalogEntry(id);
     assert.ok(e, id);
     assert.equal(e.tier, 'excluded', id);

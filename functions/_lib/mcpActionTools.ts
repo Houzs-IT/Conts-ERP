@@ -27,6 +27,7 @@ import { confirmWrite, proposeWrite, runMailReply, type WriteDeps } from './mcpW
 import { OUTSIDE_APPROVAL_NOTE, RELAYED_REASON, approvalReplyText, catalogEntry, fenceAdmits, dailyLimitRefusal, payloadTextRefusal, switchRefusal } from './mcpCatalog';
 import { CHANGE_TOOL_NAMES, confirmChange, runChangeTool, type ChangeDeps, type ChangeOutcome } from './mcpChange';
 import { BAD_PART, filePart, partArg, safeName, type FileItem } from './mcpFileParts';
+import { dryRun } from './mcpPreview';
 import { TEXT_TOO_LARGE, scrubTextFile } from './mcpGetDocument';
 
 /** A tool's content: text, or a file itself (mcpFileParts.ts): an image item, or a resource with its bytes as a blob. */
@@ -53,13 +54,14 @@ const enc = encodeURIComponent;
 
 /** One request through the API in-process as the person (mcpDispatch.ts). A write carries the action id the middleware
  *  needs a permit for; nothing else can make one. */
-async function inner(c: ToolCtx, method: string, path: string, o: { body?: unknown; actionId?: string } = {}): Promise<Response> {
+async function inner(c: ToolCtx, method: string, path: string, o: { body?: unknown; actionId?: string; env?: Env } = {}): Promise<Response> {
   const headers: Record<string, string> = {
     authorization: `Bearer ${c.token}`, [MCP_INNER_HEADER]: mcpInnerSecret(), accept: 'application/json', 'user-agent': 'Conts AI Connector',
   };
   if (o.actionId) { headers[MCP_ACTION_HEADER] = o.actionId; headers['idempotency-key'] = `mcp-${o.actionId}`; }
   if (o.body !== undefined) headers['content-type'] = 'application/json';
-  return dispatchRequest(new Request(c.origin + path, { method, headers, body: o.body === undefined ? undefined : JSON.stringify(o.body) }), c.env, c.waitUntil);
+  // A dry run (mcpPreview.ts) passes its own env (the rolled-back transaction) and keeps nothing for after the answer.
+  return dispatchRequest(new Request(c.origin + path, { method, headers, body: o.body === undefined ? undefined : JSON.stringify(o.body) }), o.env ?? c.env, o.env ? () => {} : c.waitUntil);
 }
 
 /** Who a named action runs as, and how: the connector (its token, a single-use permit per call) or, for an action
@@ -339,6 +341,12 @@ export function changeDeps(c: ToolCtx): ChangeDeps {
     },
     audit: row => audit(c.env, { actorId: uid, actorLabel: c.id.user.fullName, ...row, source: 'ai_connector' }),
     origin: c.origin,
+    // The dry run: the same permit and in-process call as the write, inside a transaction that is always rolled back.
+    preview: (req, commitKey) => dryRun(c.env, env => {
+      const actionId = `preview-${crypto.randomUUID()}`;
+      grantActionPermit(actionId, { userId: uid, entryId: req.entryId, method: req.method, path: req.path });
+      return inner(c, req.method, req.path, { body: req.body, actionId, env });
+    }, commitKey),
   };
 }
 

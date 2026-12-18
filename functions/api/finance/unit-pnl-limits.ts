@@ -3,6 +3,21 @@ import { requireSession } from '../../_lib/auth';
 import { COST_KEYS, type Limits } from '../../../src/lib/unitPnl';
 import { LIMITS_KEY } from './unit-pnl';
 
+/** GET /api/finance/unit-pnl-limits — the limits as saved, every field (the AI Connector starts a change from these,
+ *  so a limit it does not name stays as it is). Management only, like changing them. */
+export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
+  const { session, response } = await requireSession(request, env);
+  if (!session) return response!;
+  if (session.role !== 'management') return fail('FORBIDDEN', 'Only management can change the report limits.', 403);
+  const saved = await one<{ value: string }>(env, 'SELECT value FROM settings WHERE key = ?', LIMITS_KEY);
+  let limits: Limits = { lines: {} };
+  try {
+    const v = saved?.value ? JSON.parse(saved.value) : null;
+    if (v && typeof v === 'object') limits = { lines: v.lines && typeof v.lines === 'object' ? v.lines : {}, ...(typeof v.marginMin === 'number' ? { marginMin: v.marginMin } : {}) };
+  } catch { /* a bad value reads as no limits, as the report reads it */ }
+  return json({ id: LIMITS_KEY, lines: limits.lines, marginMin: limits.marginMin ?? null });
+};
+
 /** PUT /api/finance/unit-pnl-limits { lines: { cleaning: { pctMax?, perNightMax? }, … }, marginMin? } — the limits the
  *  unit P&L report checks (plan docs/superpowers/plans/2026-10-28-unit-pnl.md, Task 4). Management only, like the
  *  organisation settings. Percent 0-100; per night in sen. An empty field means no limit. */
