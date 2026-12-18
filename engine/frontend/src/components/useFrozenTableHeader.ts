@@ -101,9 +101,13 @@ export function useFrozenTableHeader(enabled: boolean) {
         cand && (cand.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
           ? cand
           : rootEl;
+      const stickyBox = el.parentElement !== rootEl ? el.parentElement : null;
+      const stuckPosition = stickyBox?.style.position ?? "";
+      if (stickyBox) stickyBox.style.position = "static";
       const rootRect = rootEl.getBoundingClientRect();
       const anchorRect = anchorEl.getBoundingClientRect();
       const boxRect = el.getBoundingClientRect();
+      if (stickyBox) stickyBox.style.position = stuckPosition;
       const aboveBox = Math.max(0, Math.round(boxRect.top - anchorRect.top));
       const spacerH = runwaySpacerRef.current?.offsetHeight ?? 0;
       const belowBox = Math.max(0, Math.round(rootRect.bottom - spacerH - boxRect.bottom));
