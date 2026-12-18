@@ -186,7 +186,7 @@ describe("Formal invoices (chew, 18 Dec 2026)", () => {
     routes("/r");
     fireEvent.click(screen.getByText(/^Formal invoices/));
     expect(screen.queryByText("Show")).toBeNull();
-    const rows = screen.getAllByRole("row").slice(1).map((r) => r.textContent ?? "");
+    const rows = screen.getAllByRole("row").slice(1).map((r) => r.textContent);
     expect(rows[0]).toContain("PC-2612-009");
     expect(rows[0]).toContain("Petty cash · Cleaning");
     expect(rows[0]).toContain("Sent 17 Dec 2026: check it");
