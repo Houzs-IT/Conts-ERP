@@ -66,6 +66,13 @@ describe('handing in a receipt', () => {
     expect(sb.tables.staff_receipt_files).toHaveLength(2);
     expect([...env.SLIPS.m.keys()].every(k => k.startsWith('claims/1/'))).toBe(true);
   });
+  test('what the receipt says is kept with it (a Lalamove order ID, its date and items), for the already-booked check', async () => {
+    const sb = world();
+    await handIn(appFor(sb, TECH), { billNo: 'LLM 3412-987', billDate: '2026-10-03', billItems: 'Delivery Cheras to Mont Kiara' });
+    await handIn(appFor(sb, TECH));
+    expect(sb.tables.staff_receipts.map(r => [r.bill_no, r.bill_no_key, r.bill_date, r.bill_items])).toEqual([
+      ['LLM 3412-987', 'LLM3412987', '2026-10-03', 'Delivery Cheras to Mont Kiara'], [undefined, undefined, undefined, undefined]]);
+  });
   test('a person pointed at another float uses that one', async () => {
     const sb = world();
     sb.tables.petty_cash_overrides.push({ company_id: CO, user_id: 'u-clean', float_id: 'F1' });
@@ -381,6 +388,12 @@ describe('payment requests', () => {
   const realCreate = claimsDeps.createVoucher;
   afterEach(() => { claimsDeps.createVoucher = realCreate; });
 
+  test('the bill\'s own number, date and items are kept with the request', async () => {
+    const sb = world();
+    await ask(appFor(sb, OPS, 'session'), { billNo: 'JY5041 PI', billDate: '2026-10-20', billItems: 'KPQ008 Sesame white' });
+    expect(sb.tables.payment_requests[0]).toMatchObject({ bill_no: 'JY5041 PI', bill_no_key: 'JY5041PI', bill_date: '2026-10-20', bill_items: 'KPQ008 Sesame white' });
+  });
+
   test('the requester reads the note and opens the files on their own request; nobody else opens them', async () => {
     const sb = world();
     const made = await (await ask(appFor(sb, OPS, 'session'), { note: 'Pay before Friday' })).json() as { id: string };
@@ -621,6 +634,7 @@ describe('sub-departments on staff documents', () => {
    Direct pay request also gives the due date, what it is for and the supplier on the list it names. The AI service is a
    stub here: no real call is made. */
 describe('reading a receipt or a request bill', () => {
+  /* The bill's own number comes back for the already-booked check (finance, 18 Dec 2026). */
   const modelSays = (json: Record<string, unknown>) => vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({
     model: 'claude-sonnet-5-5', usage: { input_tokens: 10, output_tokens: 5 },
     content: [{ type: 'text', text: JSON.stringify(json) }],
@@ -630,9 +644,9 @@ describe('reading a receipt or a request bill', () => {
   afterEach(() => { vi.unstubAllGlobals(); });
 
   test('a receipt: amount, date and shop only', async () => {
-    vi.stubGlobal('fetch', modelSays({ vendorName: 'ACE HARDWARE SDN BHD', totalRm: 45, invoiceDate: '2026-11-02', summary: 'Tap washers' }));
+    vi.stubGlobal('fetch', modelSays({ vendorName: 'ACE HARDWARE SDN BHD', totalRm: 45, invoiceDate: '2026-11-02', invoiceNumber: 'CS-0042', summary: 'Tap washers' }));
     const r = await read(appFor(world(), OPS), { files: [PNG] });
-    expect(await r.json()).toEqual({ amountSen: 4500, date: '2026-11-02', vendorName: 'ACE HARDWARE SDN BHD' });
+    expect(await r.json()).toEqual({ amountSen: 4500, date: '2026-11-02', vendorName: 'ACE HARDWARE SDN BHD', invoiceNumber: 'CS-0042', items: 'Tap washers' });
   });
 
   test('a request bill: due date, what it is for and the matched supplier come back too', async () => {
@@ -640,7 +654,7 @@ describe('reading a receipt or a request bill', () => {
     vi.stubGlobal('fetch', f);
     const r = await read(appFor(world(), OPS), { kind: 'request', files: [PNG] });
     expect(await r.json()).toEqual({
-      amountSen: 120050, date: '2026-11-02', vendorName: 'ACE HARDWARE SDN BHD', dueDate: '2026-12-02',
+      amountSen: 120050, date: '2026-11-02', vendorName: 'ACE HARDWARE SDN BHD', invoiceNumber: null, items: 'Door hinges, Skyline A-01', dueDate: '2026-12-02',
       summary: 'Door hinges, Skyline A-01', documentKind: 'invoice', supplier: { id: 'S1', code: '400-A001', name: 'ACE HARDWARE' },
     });
     expect(JSON.parse(String(f.mock.calls[0]![1]!.body)).model).toBe('claude-sonnet-5-5');

@@ -88,8 +88,9 @@ export const receiptFileHref = (receiptId: string, fileId: string) => `/api/clai
 export const renoReviewFileHref = (requestId: string, fileId: string) => `/api/claims/reno-review/${requestId}/files/${fileId}`;
 export const requestFileHref = (requestId: string, fileId: string) => `/api/claims/requests/${requestId}/files/${fileId}`;
 
-/** What the photo says: the amount, the date and the shop, or nothing when it cannot be read. */
-export async function readReceipt(files: File[]): Promise<{ amountSen: number | null; date: string | null; vendorName: string | null }> {
+/** What the photo says: the amount, the date and the shop, its own number (a Lalamove order ID too) and its items, or
+ *  nothing when it cannot be read. */
+export async function readReceipt(files: File[]): Promise<{ amountSen: number | null; date: string | null; vendorName: string | null; invoiceNumber?: string | null; items?: string | null }> {
   const form = new FormData();
   form.set('data', '{}');
   for (const f of files) form.append('file', f);
@@ -104,6 +105,20 @@ export async function readRequestBill(files: File[]): Promise<RequestBillRead> {
   try { return await api.post('/claims/extract', form); } catch { return { amountSen: null, date: null, vendorName: null }; }
 }
 export { requestBillFill };
+
+/** A paper already in that looks like this bill (engine conts/already-booked.ts). */
+export type BookedMatch = {
+  source: string; docNo: string; date: string | null; amountSen: number | null; party: string | null; status: string | null;
+  /** The bill's own number on that paper, when it has one. */
+  billNo: string | null;
+  /** What it and this bill have in common: of invoice no., company, amount, date, items. */
+  same: string[];
+};
+/** Has this bill been booked before? Asked before sending (finance, 18 Dec 2026). A check that cannot be made finds
+ *  nothing: it never stops anyone handing a bill in. */
+export async function bookedBefore(ask: { amountSen: number; supplierId?: string; name?: string; date?: string; invoiceNumber?: string | null; items?: string | null; excludeRequestId?: string }): Promise<BookedMatch[]> {
+  try { return (await api.post<{ matches: BookedMatch[] }>('/claims/already-booked', ask)).matches ?? []; } catch { return []; }
+}
 
 export { bankProblem, type ClaimBank };
 /** The person's own saved bank details, to prefill a Direct Claim to Me; null when none are saved or the read fails, and

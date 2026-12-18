@@ -41,6 +41,7 @@ import { balanceRequestHandler, billRefusal, liveBillOf, makeRequestApInvoiceHan
 import { makeCombinedVoucher } from './combined-voucher';
 import { requestPayments, type PvRef } from './request-vouchers';
 import { billDraftVouchers } from './finance-waiting';
+import { billColumns } from './already-booked';
 
 export { makeRequestApInvoiceHandler };
 
@@ -221,6 +222,9 @@ export async function readRequestForm(c: Ctx, sb: any, companyId: number, staff:
 export const headerOf = (f: RequestForm, b: Record<string, unknown>) => ({
   type: f.type, supplier_id: f.supplierId, payee_name: f.payeeName.slice(0, 200), payee_to_check: !f.supplierId, purchase_order_id: f.purchaseOrderId,
   wanted_on: f.wantedOn, owes_formal_invoice: f.type === 'DEPOSIT' || b.owesFormalInvoice === true, note: b.note ? String(b.note).slice(0, 500) : null, amount_sen: f.amountSen,
+  /* What the bill says (its number, date and items), for the already-booked check (already-booked.ts, migration 0498);
+     a form that sends none leaves what was kept. */
+  ...billColumns(b),
 });
 
 export const submitRequestHandler = async (c: Ctx): Promise<Response> => {

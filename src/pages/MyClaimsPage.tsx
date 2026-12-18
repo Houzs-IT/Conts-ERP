@@ -10,7 +10,7 @@ import { ChoiceChips } from '../components/ChoiceChips';
 import { KeyFacts } from '../components/KeyFacts';
 import { MoneyLines } from '../components/MoneyLines';
 import { ListToolbar } from '../components/ListToolbar';
-import { ConfirmDialog } from '../components/ConfirmDialog';
+import { ConfirmDialog, useConfirm } from '../components/ConfirmDialog';
 import { StaleBanner } from '../components/DataState';
 import Icon from '../components/Icon';
 import { TONE, cx } from '../lib/design-tokens';
@@ -26,8 +26,8 @@ import { useApi } from '../lib/useApi';
 import { api, errorMessage } from '../lib/api';
 import { date, monthLabel, plural, rm, todayMyt } from '../lib/format';
 import {
-  RECEIPT_STATUS, RECEIPT_TONE, REQUEST_STATUS, REQUEST_TONE, describeClaimLine, postWithFiles, readReceipt, readRequestBill, receiptFileHref, renoReviewFileHref, requestBillFill, requestFileHref, thisMonthMyt,
-  type ClaimFile, type ClaimLine, type Me, type MyFloat, type PaymentRequest, type Receipt, type ReceiptStatus
+  RECEIPT_STATUS, RECEIPT_TONE, REQUEST_STATUS, REQUEST_TONE, bookedBefore, describeClaimLine, postWithFiles, readReceipt, readRequestBill, receiptFileHref, renoReviewFileHref, requestBillFill, requestFileHref, thisMonthMyt,
+  type BookedMatch, type ClaimFile, type ClaimLine, type Me, type MyFloat, type PaymentRequest, type Receipt, type ReceiptStatus
 } from '../lib/claims';
 import { canResubmit, fixOnUtilityBills, lineDraftOf, reasonNote, wantedOnAgain } from '../lib/requestResubmit';
 import { balanceSen, billLabel, canAskBalance, onBill, quoteTotalOfNote, updatedFromBill } from '../lib/requestApInvoice';
@@ -101,6 +101,26 @@ export default function MyClaimsPage() {
   );
 }
 
+/** What the already-booked check found (finance, 18 Dec 2026): each paper already in that looks like this bill. */
+function BookedList({ matches }: { matches: BookedMatch[] }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <span>{matches.length === 1 ? 'This bill looks like one already in.' : `This bill looks like ${matches.length} papers already in.`} Check it is not the same bill before asking to pay it again.</span>
+      <ul className="m-0 pl-0 list-none flex flex-col gap-1.5" data-testid="booked-before">
+        {matches.map(m => (
+          <li key={`${m.source}-${m.docNo}`} className="rounded-control bg-muted px-3 py-2 text-meta">
+            <span className="font-semibold">{m.source} {m.docNo}</span>
+            {m.date ? ` · ${date(m.date)}` : ''}{m.amountSen != null ? ` · ${rm(m.amountSen)}` : ''}{m.status ? ` · ${m.status}` : ''}
+            {m.party ? <span className="block text-muted-ink">{m.party}</span> : null}
+            {m.billNo ? <span className="block text-muted-ink">Its invoice / order no.: {m.billNo}</span> : null}
+            <span className="block text-muted-ink">Same: <b className="text-ink">{m.same.join(', ')}</b></span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /** One form: Claim to me (I paid; pay me back) or Direct pay (finance pays a supplier). What both share stays when switching.
  *  With `editing`, a withdrawn or rejected request filled in as it was, to change and send again under its own number
  *  (chew, 13 Nov 2026); its papers stay unless removed, and new ones can be added. */
@@ -111,6 +131,12 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
   ticked?: string | null;
 }) {
   const toast = useToast();
+  const [bookedDialog, askBooked] = useConfirm();
+  /* What the bill says beyond the amount (finance, 18 Dec 2026: "cross check with a few dimensions, like company name,
+     invoice no, date, items, amount ... lalamove ... the order ID"): its own number, its date and its items as read from the
+     photo. Nothing to fill in (finance: requesters would not fill it); checked against papers already in before sending,
+     and handed in with the bill (migration 0498). */
+  const billRead = useRef<{ no: string | null; date: string | null; items: string | null }>({ no: null, date: null, items: null });
   const seed = editing ?? reviewing?.request ?? null;
   const [isSendingBack, setIsSendingBack] = useState(false);
   const [kind, setKind] = useState<Kind>(initialKind);
@@ -238,6 +264,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
       const read = await readRequestBill(chosen);
       if (mine !== readNo.current) return;
       setReading(false);
+      billRead.current = { no: read.invoiceNumber ?? null, date: read.date, items: read.items ?? null };
       const fill = requestBillFill(read, { ...formNow.current, today: todayMyt() });
       /* A deposit's bill is the whole quotation: its total, of which the deposit is a share. */
       const f = formNow.current;
@@ -253,6 +280,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
     const read = await readReceipt(chosen);
     if (mine !== readNo.current) return;
     setReading(false);
+    billRead.current = { no: read.invoiceNumber ?? null, date: read.date, items: read.items ?? null };
     /* A figure typed (now or while it was reading) stays; one the last papers put in is replaced. */
     takeRead('amountSen', formNow.current.amountSen, read.amountSen, setAmountSen);
     if (read.date && read.date <= todayMyt() && !dateTyped.current) setSpendDate(read.date);
@@ -275,18 +303,39 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
     if (!built.ok) return setProblem(built.message);
     const paidTo = transfer ? paidBack.check() : null;
     if (paidTo && !paidTo.ok) return setProblem(paidTo.wrong === 'payee' ? 'Choose who paid.' : 'Check the bank account the money goes to.');
+    /* Booked before? (finance, 18 Dec 2026: an AutoCount bill was paid again in the ERP.) The person decides; a reviewer
+       sending someone else's request on, and a claim for several POs (each PO is its own bill), are not asked. */
+    if (!reviewing && !several) {
+      setBusy(true);
+      const matches = await bookedBefore({
+        amountSen: askedSen, supplierId: supplier?.id,
+        name: (kind === 'claim' ? vendorName : supplier ? '' : payeeName).trim() || undefined,
+        date: kind === 'claim' ? spendDate : billRead.current.date ?? undefined,
+        invoiceNumber: billRead.current.no, items: billRead.current.items, excludeRequestId: editing?.id,
+      });
+      setBusy(false);
+      if (matches.length > 0) {
+        const go = await askBooked({
+          title: 'Has this bill been paid already?', body: <BookedList matches={matches} />,
+          confirmLabel: kind === 'claim' ? 'Not the same, hand it in' : 'Not the same, send it', cancelLabel: 'Go back and check', danger: true,
+        });
+        if (go === null) return;
+      }
+    }
+    /* A claim for several POs carries several receipts: no one number. */
+    const bill = several ? {} : { billNo: billRead.current.no ?? undefined, billDate: billRead.current.date ?? undefined, billItems: billRead.current.items ?? undefined };
     setBusy(true);
     try {
       if (kind === 'claim') {
         const made = await postWithFiles<{ receiptNo: string; route: 'float' | 'finance' }>('/claims/receipts',
-          { spendDate, amountSen: askedSen, note: note.trim() || undefined, lines: built.lines,
+          { spendDate, amountSen: askedSen, note: note.trim() || undefined, lines: built.lines, ...bill,
             ...(several ? {} : { vendorName: vendorName.trim() || undefined, supplierId: supplier?.id, purchaseOrderId: poId || undefined }),
             ...(paidTo ? { payBack: 'finance', ...paidTo.send } : {}) }, several ? await smallerPhotos(files) : files);
         toast({ tone: 'success', title: `Receipt ${made.receiptNo} handed in`, body: made.route === 'float' ? 'Your department\'s petty cash pays you back.' : `Finance pays ${paidTo?.name ?? 'you'} back by transfer.` });
       } else {
         const body = {
           type, supplierId: supplier?.id, purchaseOrderId: poId || undefined, payeeName: !poId && !supplier ? payeeName.trim() || undefined : undefined,
-          amountSen: askedSen, wantedOn: wantedOn || undefined, note: depositNote() || undefined, lines: built.lines,
+          amountSen: askedSen, wantedOn: wantedOn || undefined, note: depositNote() || undefined, lines: built.lines, ...bill,
         };
         if (reviewing) {
           await postWithFiles(`/claims/reno-review/${reviewing.request.id}/send`, { ...body, keepFileIds: kept.map(f => f.id) }, files);
@@ -336,6 +385,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
   );
   return (
     <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_300px] gap-4 items-start">
+      {bookedDialog}
       <Card className="claim-form-compact p-4 sm:p-5 flex flex-col gap-4">
         {reviewing ? (
           <ClaimSection title={`Reviewing ${reviewing.request.requestNo}, asked by ${reviewing.request.requesterName ?? 'someone'}`}>
