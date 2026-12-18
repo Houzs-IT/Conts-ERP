@@ -51,7 +51,6 @@ import { SoInstalments, SoInstalmentsEdit, instalmentRows, nextInstalmentSen, pa
 import { ContractQuickLinks, ContractSections, InstalmentBillDialog } from '../renovation/RenovationSalesOrder';
 import { useBrands, useContract } from '../../lib/renovation/api';
 import { SaveAsPackageDialog } from '../renovation/renovationPackagePick';
-import { useToast } from '../../hooks/useToast';
 import { SPEC_LOCKED_NOTE } from '../renovation-beta/renovationBetaLines';
 import {
   Field, SoAddressFields, SoCustomerFields, SoDetailAsideCards, SoDetailHeader, SoEmergencyFields, SoOrderInfoFields, SoRecentActivityCard,
@@ -849,7 +848,6 @@ export const SalesOrderDetail = () => {
   const contractQ = useContract(soKind === 'RENOVATION' ? docNo : undefined);
   useDocumentFlow('so', docNo ?? null);
   const brandsQ = useBrands();
-  const toast = useToast();
   const [isSavingPackage, setIsSavingPackage] = useState(false);
   const [billingId, setBillingId] = useState<string | null>(null);
   const [isEditingInstalments, setIsEditingInstalments] = useState(false);
@@ -2513,7 +2511,7 @@ export const SalesOrderDetail = () => {
                 <Button variant="secondary" icon={<FileDown size={14} />} onClick={() => setIsSavingPackage(true)}>Save as package</Button>
                 <SaveAsPackageDialog docNo={contractQ.data.docNo} defaultName={`${contractQ.data.header.building || contractQ.data.debtorName} ${contractQ.data.header.unitNo}`.trim()}
                   sections={contractQ.data.sections} open={isSavingPackage} onClose={() => setIsSavingPackage(false)}
-                  onSaved={(id, code, openIt, replaced) => { setIsSavingPackage(false); toast.success(replaced ? `Lines in ${code} replaced.` : `${code} saved as a draft package.`); if (openIt) navigate(`/scm/renovation/packages/${id}`); }} />
+                  onSaved={(id, code, openIt, replaced) => { setIsSavingPackage(false); if (openIt) navigate(`/scm/renovation/packages/${id}`); else void notify({ title: replaced ? `Lines in ${code} replaced` : `${code} saved as a draft package`, tone: 'info' }); }} />
               </>
             )}
             {isEditing ? (
