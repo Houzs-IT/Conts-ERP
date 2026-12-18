@@ -53,7 +53,7 @@ describe("profit and loss by department", () => {
     splitDown = false;
     draw("rental");
     const table = await screen.findByRole("table", { name: "Profit and loss · Airbnb › Rental" });
-    const heads = within(table).getAllByRole("columnheader").map((h) => h.textContent ?? "");
+    const heads = within(table).getAllByRole("columnheader").map((h) => h.textContent);
     [/^PS/, /^LT/, /^LM/, /^R2R/, /^Total rental/].forEach((re, i) => expect(heads[i + 1]).toMatch(re));
     expect(heads).toHaveLength(6);
     const row = (label: string) => within(table).getByText(label).closest("tr")!;
