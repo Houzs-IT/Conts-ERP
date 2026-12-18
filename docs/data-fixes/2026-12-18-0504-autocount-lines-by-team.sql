@@ -1,3 +1,15 @@
+-- APPLIED to production on 18 Dec 2026 (20:33 Malaysian time) as migration 0504_autocount_lines_by_team
+-- (migrate-production.yml, --only=0504_autocount_lines_by_team, the dry run first, which had it as the only one
+-- pending), after #1826 was merged. Kept here, not in migrations-pg: a one-off change of production rows;
+-- public.pos_migrations keeps its row. The run ended green ("Applied 1."): "0504: 1,067 AutoCount lines in their team:
+-- 69 to Cleaning, 88 from Company to Rental, 910 to In-house Reno (The Conts)". The engine was deployed again after it
+-- (deploy-engine-production.yml, part=both, green).
+-- Confirmed before it ran: chew, 18 Dec 2026, "要，改", then "不只是 cleaning department，还有 rental department、
+-- renovation department 等等", then "合并".
+-- Checked after (read only), AutoCount's income and expense lines the books count: Rental > Cleaning 69 lines, net
+-- RM 113,817.43 (Sep 53,298.75, Oct 51,566.88, Nov 8,951.80); Rental (general) 88 lines, RM 60,179.10; In-house Reno
+-- (The Conts) 910 lines, net -RM 38,797.52; the rest with no team, as before (Rental 3,053, Company 93, Renovation 962).
+-- HPV-2611-083 (warehouse rent, Nov 2026, RM 1,600) is Cleaning's.
 -- REVERSAL: the same lines back to no team (sub_department_id null), and the 88 of AutoCount's PS/LT EXP back to
 --   department 'shared'. A one-off change of production rows: once applied it moves to docs/data-fixes.
 -- 0504_autocount_lines_by_team: the lines brought in from AutoCount (journals of source ACJ, 1 Sep to 16 Nov 2026) go to
