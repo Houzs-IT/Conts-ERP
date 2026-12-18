@@ -230,7 +230,7 @@ export async function readSectionsMany(db: RenoDb, kind: DocOwner['kind'], ids: 
   const lines = await db.q<LineRow>(
     `select l.id, l.section_id, l.parent_line_id, l.kind, l.sort_order, l.room, l.item_code, l.description, l.qty, l.measure::text as measure,
             l.measure_uom, l.uom, l.unit_price_sen, l.list_price_sen, l.discount_bp, l.amount_override_sen, l.is_foc, l.supply_by_owner,
-            l.highlight, l.supplier_id, l.unit_cost_sen, l.stage_code, l.processing_after_days, l.delivery_after_days, l.from_package_id, l.remark, l.photo_urls, l.variants, l.page_break_before, l.so_item_id, l.vo_id, l.vo_change,
+            l.highlight, l.supplier_id, l.unit_cost_sen, l.stage_code, l.processing_after_days, l.delivery_after_days, l.from_package_id, l.remark, to_jsonb(l.photo_urls) as photo_urls, l.variants, l.page_break_before, l.so_item_id, l.vo_id, l.vo_change,
             l.omit_target_line_id, l.omit_qty, l.omitted_by_vo_id, i.cancelled as so_item_cancelled, i.line_no as so_line_no
        from scm.reno_doc_lines l
        join scm.reno_doc_sections s on s.id = l.section_id
