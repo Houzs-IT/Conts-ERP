@@ -18,6 +18,9 @@ import { PoPaymentScheduleCard } from "../renovation/PoPaymentScheduleCard";
 import { LazySlot } from "../../components/LazySlot";
 import { ProductionOrderChips, useProductionOrderLinks } from "./ProductionOrderChips";
 import { PoApprovedDrawings } from "../renovation-beta/BetaApprovedDrawings";
+import { AmendmentHistorySection } from "./amendment-history-section";
+import { poAmendmentHistoryRowOf } from "../../vendor/scm/lib/amendment-history-rows";
+import { usePoAmendmentsForOrder } from "../../vendor/scm/lib/po-amendment-queries";
 import { scmListReturnTo } from "../../lib/scmListReturn";
 import { buildVariantSummary, fmtDate, fmtMoneySen, orderLineIdentity, fmtQty } from "@2990s/shared";
 import { formatPhone } from "@2990s/shared/phone";
@@ -443,6 +446,7 @@ function PurchaseOrderDetailV2ReadOnly() {
 
   const detail = usePurchaseOrderDetail(docRef ?? null);
   const id = detail.data?.purchaseOrder.id;
+  const poAmendmentsQ = usePoAmendmentsForOrder(id);
   useDocNumberInAddress(PURCHASE_ORDER_REF, docRef, detail.data);
   /* Renovation mode (mig 0116): the project and each line's room / category copied from the SO. */
   const [projectSaves, setProjectSaves] = useState(0);
@@ -1499,6 +1503,12 @@ function PurchaseOrderDetailV2ReadOnly() {
                 emptyLabel="No line items"
               />
             </Section>
+            <AmendmentHistorySection
+              rows={(poAmendmentsQ.data ?? []).map(poAmendmentHistoryRowOf)}
+              isLoading={poAmendmentsQ.isLoading}
+              error={poAmendmentsQ.error}
+              contextHeading="From SO amendment"
+            />
             <PoApprovedDrawings poId={purchaseOrder.id} />
             <DocAttachments docType="purchase_order" docId={purchaseOrder.id} canEdit={!isCancelled} />
             {/* Renovation PO payment schedule (Conts, 2026-10-09): Mobilise / Completion / Retention. */}

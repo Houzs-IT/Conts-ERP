@@ -33,6 +33,8 @@ import { Button } from '../../components/Button';
 import { DataTable } from '../../components/DataTable';
 import { DATA_TABLE_LAYOUT_FAMILIES } from '../../components/dataTableLayoutFamilies';
 import { DetailAside, DetailGrid, DetailMain, Section } from '../../components/DetailLayout';
+import { AmendmentHistorySection } from './amendment-history-section';
+import { soAmendmentHistoryRowOf } from '../../vendor/scm/lib/amendment-history-rows';
 import { ProductionOrderChips } from './ProductionOrderChips';
 import { coverageStateOf } from '../../components/coverage-state';
 import { useOpenPrintPreviewFromUrl, usePrintPreview } from '../../components/scm-v2/PrintPreviewModal';
@@ -135,6 +137,7 @@ import {
   useSupplierConfirm,
   useApproveSo,
   useAmendmentDetail,
+  useSoAmendmentsForOrder,
   type CreateAmendmentLine,
   type AmendmentLine,
 } from '../../vendor/scm/lib/so-amendment-queries';
@@ -675,6 +678,7 @@ export const SalesOrderDetail = () => {
   const [linesView, setLinesView] = useState<SoLinesView>('item');
   const { nameOf: salespersonNameOf } = useStaffLookup();
   const auditQ = useSalesOrderAuditLog(docNo ?? null);
+  const soAmendmentsQ = useSoAmendmentsForOrder(docNo);
   const itemIdsInOrder = useMemo(() => items.map((it) => it.id), [items]); // stable render-order ids for the variant cascade
   const frozenIdsRef = useRef<ReadonlySet<string>>(new Set()); frozenIdsRef.current = new Set(items.filter(soItemFrozen).map((it) => it.id)); // the header date cascade skips these
 
@@ -2822,6 +2826,11 @@ export const SalesOrderDetail = () => {
                 onRenoLayout={setRenoLayout}
               />
               <SoRecentActivityCard header={header} auditEntries={auditQ.data ?? []} lineCount={lineRows.length} />
+              <AmendmentHistorySection
+                rows={(soAmendmentsQ.data ?? []).map(soAmendmentHistoryRowOf)}
+                isLoading={soAmendmentsQ.isLoading}
+                error={soAmendmentsQ.error}
+              />
             </DetailMain>
             <DetailAside>
               {/* Hidden on phone (the Order total above stands in). */}

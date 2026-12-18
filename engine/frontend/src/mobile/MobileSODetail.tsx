@@ -78,6 +78,9 @@ import { PrintPreviewModal, usePrintPreview } from "../components/scm-v2/PrintPr
 import type { PdfAction } from "../vendor/scm/lib/pdf-common";
 import { amendmentPrintedStatus, soAmendmentToPdfInput } from "../vendor/scm/lib/amendment-pdf-map";
 import { useStaffLookup } from "../hooks/useStaffLookup";
+import { MobileAmendmentHistory } from "./MobileAmendmentHistory";
+import { useSoAmendmentsForOrder } from "../vendor/scm/lib/so-amendment-queries";
+import { soAmendmentHistoryRowOf } from "../vendor/scm/lib/amendment-history-rows";
 import {
   buildAmendmentDecisionHistory,
   isRejectDecision,
@@ -312,6 +315,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
      invalidate ['mfg-sales-order-detail'] + ['mfg-sales-orders', docNo,
      'payments'] and those invalidations now reach this screen too. */
   const detail = useMfgSalesOrderDetail(docNo);
+  const amendmentsQ = useSoAmendmentsForOrder(docNo);
   /* The live Stock / Incoming PO / READY-source fields are NOT in GET /:docNo
      (it returns coverage_po null since docs/bugs/0592); they come from this
      second call, overlaid below with the SAME function the desktop uses. The
@@ -1238,6 +1242,8 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
                 the first time the section is opened (mirrors desktop's
                 historyOpen-mounted HistoryPanel). */}
             <HistoryCard docNo={docNo} />
+
+            <MobileAmendmentHistory rows={(amendmentsQ.data ?? []).map(soAmendmentHistoryRowOf)} isLoading={amendmentsQ.isLoading} error={amendmentsQ.error} />
 
             {/* Confirm-gate refusals arrive as a bullet-per-reason list
                 (humanApiError renders validation_failed problems one per

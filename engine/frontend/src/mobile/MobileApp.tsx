@@ -1030,7 +1030,8 @@ function MobileAppInner() {
           ? () => setScreen({ t: "do-edit", key: screen.key, row: screen.row, title: screen.title })
           : undefined}
       onPOD={canPod ? () => setScreen({ t: "pod", docNo: String(doNo) }) : undefined}
-      flowNav={flowNav} />;
+      flowNav={flowNav}
+      onOpenPoAmendment={(amendment) => setScreen({ t: "po-amendment-detail", id: amendment.id })} />;
   }
   else if (screen.t === "module-form") {
     const cfg = MODULE_CONFIGS[screen.key];
