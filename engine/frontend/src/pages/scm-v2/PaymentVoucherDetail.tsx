@@ -48,7 +48,7 @@ import type { PdfAction } from '../../vendor/scm/lib/pdf-common';
 import { useAccounts, useAccountRoles, postableAccounts, type Account } from '../../vendor/scm/lib/accounting-queries';
 import { useSaveHotkey, SAVE_HOTKEY_HINT } from '../../vendor/scm/lib/use-save-hotkey';
 import { useSupplierPayablePis } from '../../vendor/scm/lib/purchase-invoice-queries';
-import { useApInvoices } from '../../vendor/scm/lib/ap-invoice-queries';
+import { fetchApInvoiceFileBlobUrl, useApInvoiceFiles, useApInvoices } from '../../vendor/scm/lib/ap-invoice-queries';
 import { useSuppliers, useSupplierDetail } from '../../vendor/scm/lib/suppliers-queries';
 import { sortByText } from '../../vendor/scm/lib/sort-options';
 import { useAuth as useHouzsAuth } from '../../auth/AuthContext';
@@ -1240,6 +1240,12 @@ export const PaymentVoucherDetail = () => {
           views, and deletes — deleting only until CHECKED: evidence locks
           with the document (server enforces both). */}
       <PvFilesCard pvId={String(pv.id)} canWrite={canWrite} locked={isApprovedPv || pv.status === 'POSTED'} cancelled={pv.status === 'CANCELLED'} />
+      {/* The bills this voucher pays, with their own files, so the approver need not open each AP invoice (finance,
+          18 Dec 2026: "link the ap invoice attached file to the payment voucher also"). View only: they stay the invoice's. */}
+      {[...new Map(allocations
+        .map((a) => [String(a.apInvoiceId ?? a.ap_invoice_id ?? ''), String(a.invoiceNumber ?? a.invoice_number ?? '')] as const)
+        .filter(([apId]) => apId)).entries()]
+        .map(([apId, no]) => <ApInvoiceFilesCard key={apId} invoiceId={apId} invoiceNo={no || apId} />)}
 
       {/* ── The advance this voucher holds, and the knock-off that spends it
           (预付挂在 supplier, 2026-09-02). Rendered only when a posted supplier
@@ -1416,6 +1422,29 @@ const AdvanceCard = ({ pvId, supplierId }: { pvId: string; supplierId: string })
         </div>
       </div>
     </section>
+  );
+};
+
+/* ── A linked AP invoice's files, view only, on the voucher that pays it (finance, 18 Dec 2026). Nothing is copied: the
+   files stay the invoice's, read through its own reader. An invoice with none shows no card. */
+const ApInvoiceFilesCard = ({ invoiceId, invoiceNo }: { invoiceId: string; invoiceNo: string }) => {
+  const filesQ = useApInvoiceFiles(invoiceId);
+  const files = filesQ.data?.files ?? [];
+  if (files.length === 0) return null;
+  const none = async () => undefined;
+  return (
+    <DocFilesCard
+      title={`Files on AP invoice ${invoiceNo}`}
+      files={files}
+      canWrite={false} locked closed
+      lockedNote=" · attached to the AP invoice"
+      emptyNote=""
+      removeBody=""
+      attachAriaLabel={`Files on AP invoice ${invoiceNo}`}
+      uploading={false} removing={false}
+      onUpload={none} onRemove={none}
+      openUrl={(fileId) => fetchApInvoiceFileBlobUrl(invoiceId, fileId)}
+    />
   );
 };
 
