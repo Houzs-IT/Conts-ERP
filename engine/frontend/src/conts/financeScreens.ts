@@ -30,6 +30,7 @@ export const FINANCE_ENGINE_PATHS: readonly string[] = [
   "/scm/payment-requests",
   "/scm/payment-vouchers",
   "/scm/petty-cash",
+  "/scm/pnl",
   "/scm/receipts",
   "/scm/reno-projects",
   "/scm/rental-unit-costs",

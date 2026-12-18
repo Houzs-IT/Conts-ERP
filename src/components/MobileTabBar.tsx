@@ -151,7 +151,8 @@ function MoreSheet({ path, navigate, onClose }: { path: string; navigate: (p: st
             }
           } else if (it.children?.length) {
             flush();
-            const rows = it.children.filter(c => hit(it.label) || hit(c.label))
+            // A heading is not a screen of its own: the entry under it is.
+            const rows = it.children.filter(c => !c.heading && (hit(it.label) || hit(c.label)))
               .map(c => ({ key: c.key, label: c.label, icon: c.icon ?? it.icon, path: c.path, count: n(c.badge) }));
             if (rows.length) out.push({ key: it.key, label: it.label.toUpperCase(), rows });
           } else if (it.path && hit(it.label)) {
