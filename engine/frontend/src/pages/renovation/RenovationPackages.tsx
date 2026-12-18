@@ -14,13 +14,13 @@ import { StatCard } from '../../components/StatCard';
 import { ModalOverlay } from '../../components/scm-v2/DocumentRelationshipMapModal';
 import { useAuth } from '../../auth/AuthContext';
 import { refusalOf } from '../../lib/renovation/api';
-import { STATUS_LABEL, usePackages, type PackageKind, type PackageRow, type PackageStatus } from '../../lib/renovation/renovationPackagesApi';
+import { KIND_LABEL, kindHasAreas, STATUS_LABEL, usePackages, type PackageKind, type PackageRow, type PackageStatus } from '../../lib/renovation/renovationPackagesApi';
 import { fmtDate, inputCls, rm } from './shared';
 import { KindPill, PackageStatusPill, SlaPill } from './renovationPackageParts';
 import { cn } from '../../lib/utils';
 
 const COLUMNS: Column<PackageRow>[] = [
-  { key: 'kind', label: 'Type', width: '110px', getValue: (r) => (r.kind === 'KIT' ? 'Kit' : 'Package'), render: (r) => <KindPill kind={r.kind} /> },
+  { key: 'kind', label: 'Type', width: '110px', getValue: (r) => KIND_LABEL[r.kind], render: (r) => <KindPill kind={r.kind} /> },
   { key: 'code', label: 'Code', alwaysVisible: true, getValue: (r) => r.code, disableFilter: true, render: (r) => <span className="font-mono font-semibold text-primary">{r.code}</span> },
   { key: 'name', label: 'Name', getValue: (r) => r.name, render: (r) => <span className="font-semibold">{r.name}</span> },
   { key: 'building', label: 'Building', getValue: (r) => r.building || 'Any', render: (r) => <span className="text-ink-secondary">{r.building || 'Any'}</span> },
@@ -35,7 +35,7 @@ const COLUMNS: Column<PackageRow>[] = [
     render: (r) => <span className="whitespace-nowrap text-ink-secondary">{fmtDate(r.updatedAt)}</span> },
 ];
 
-const KIND_FILTERS: Array<{ value: '' | PackageKind; label: string }> = [{ value: '', label: 'All' }, { value: 'PACKAGE', label: 'Package' }, { value: 'KIT', label: 'Kit' }];
+const KIND_FILTERS: Array<{ value: '' | PackageKind; label: string }> = [{ value: '', label: 'All' }, { value: 'PACKAGE', label: 'Package' }, { value: 'KIT', label: 'Kit' }, { value: 'PACKAGE_KIT', label: 'Package and Kit' }];
 
 /** "Save from a sales order": the sales order number to open; the Save as package button waits on its page. */
 function SaveFromSoDialog({ open, onClose }: { open: boolean; onClose: () => void }): ReactElement {
@@ -83,7 +83,7 @@ export function RenovationPackages(): ReactElement {
         actions={canEdit ? <Button variant="secondary" icon={<FileDown size={14} />} onClick={() => setFromSo(true)}>Save from a sales order</Button> : undefined}
       />
       <div className="mb-3 flex flex-wrap gap-2">
-        <StatCard compact pending={pending} {...failed} label="Active packages" value={String(active.filter((r) => r.kind === 'PACKAGE').length)} subtitle="Offered in the SO search" active />
+        <StatCard compact pending={pending} {...failed} label="Active packages" value={String(active.filter((r) => kindHasAreas(r.kind)).length)} subtitle="Offered in the SO search" active />
         <StatCard compact pending={pending} {...failed} label="Active kits" value={String(active.filter((r) => r.kind === 'KIT').length)} subtitle="Kits of a few items" />
         <StatCard compact pending={pending} {...failed} label="Used" value={String(all.reduce((s, r) => s + r.used, 0))} subtitle="Variation orders that took one" />
         <StatCard compact pending={pending} {...failed} label="No SLA yet" value={String(active.filter((r) => !r.slaSet).length)} subtitle="Active ones without SLA days" tone="error" />

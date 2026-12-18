@@ -42,6 +42,7 @@ export interface DocLine {
   fromPackageId?: string | null;
   /** A package line's remark and option picks (migration 0493); they travel onto the order line. */
   remark?: string;
+  photoUrls?: string[];
   variants?: Record<string, unknown>;
   pageBreakBefore: boolean;
   voChange?: 'ADD' | 'OMIT' | null;
@@ -429,6 +430,7 @@ export function sectionsForSave(sections: DocSection[]): unknown[] {
       processingAfterDays: l.processingAfterDays ?? null, deliveryAfterDays: l.deliveryAfterDays ?? null,
       ...(l.fromPackageId ? { fromPackageId: l.fromPackageId } : {}),
       ...(l.remark ? { remark: l.remark } : {}),
+      ...(l.photoUrls?.length ? { photoUrls: l.photoUrls } : {}),
       ...(l.variants && Object.keys(l.variants).length > 0 ? { variants: l.variants } : {}),
       ...(l.voChange ? { voChange: l.voChange, omitTargetLineId: l.omitTargetLineId ?? null, omitQty: l.omitQty ?? null } : {}),
     })),

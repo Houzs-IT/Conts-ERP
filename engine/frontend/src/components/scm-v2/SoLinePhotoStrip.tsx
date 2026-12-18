@@ -36,6 +36,7 @@ import { MediaLightbox } from "../MediaLightbox";
 import {
   photoContentType,
   poLinePhotoLightboxBase,
+  renoLinePhotoLightboxBase,
   productionLinePhotoLightboxBase,
   soLinePhotoLightboxBase,
   useScmLinePhoto,
@@ -220,6 +221,8 @@ export function SoLinePhotoStrip({
               ? productionLinePhotoLightboxBase(docId, itemId)
               : source === "po"
               ? poLinePhotoLightboxBase(docId, itemId)
+              : source === "reno"
+              ? renoLinePhotoLightboxBase()
               : soLinePhotoLightboxBase(docId, itemId)
           }
           badge="Line photo"

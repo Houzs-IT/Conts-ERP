@@ -453,8 +453,8 @@ export function ContractSections({ docNo, embedded = false }: { docNo: string | 
       {!embedded && <DocAttachments docType="sales_order" docId={k.docNo} canEdit={k.status !== 'CANCELLED'} />}
       <BillDialog c={k} inst={billing} onClose={() => setBilling(null)} />
       <CreditDialog c={k} open={crediting} onClose={() => setCrediting(false)} />
-      {can('scm.renovation.quote') && <SaveAsPackageDialog contract={k} open={savingPackage} onClose={() => setSavingPackage(false)}
-        onSaved={(id, code, openIt) => { setSavingPackage(false); toast.success(`${code} saved as a draft package.`); if (openIt) navigate(`/scm/renovation/packages/${id}`); }} />}
+      {can('scm.renovation.quote') && <SaveAsPackageDialog docNo={k.docNo} defaultName={`${k.header.building || k.debtorName} ${k.header.unitNo}`.trim()} sections={k.sections} open={savingPackage} onClose={() => setSavingPackage(false)}
+        onSaved={(id, code, openIt, replaced) => { setSavingPackage(false); toast.success(replaced ? `Lines in ${code} replaced.` : `${code} saved as a draft package.`); if (openIt) navigate(`/scm/renovation/packages/${id}`); }} />}
     </div>
   );
 }

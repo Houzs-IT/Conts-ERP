@@ -12,7 +12,7 @@ import { useAuth } from '../../auth/AuthContext';
 import { useToast } from '../../hooks/useToast';
 import { refusalOf, useRenoMutation } from '../../lib/renovation/api';
 import {
-  duplicatePackage, KIND_LONG, NO_AREA, savePackage, usePackage, type PackageKind, type PackageSection, type PackageStatus,
+  duplicatePackage, KIND_LABEL, KIND_LONG, kindHasAreas, NO_AREA, savePackage, usePackage, type PackageKind, type PackageSection, type PackageStatus,
 } from '../../lib/renovation/renovationPackagesApi';
 import { Card, ErrorBanner, Field, fmtDate, inputCls, StatusPill } from './shared';
 import { AddAreaBar, emptyArea, PackageAddSearch, PackageLinesTable, withoutBlankLines } from './RenovationPackageLines';
@@ -105,7 +105,7 @@ export function RenovationPackageEditor(): ReactElement {
           <Field label="Code"><input className={cn(inputCls, 'font-mono uppercase')} disabled={!canEdit} value={code} onChange={(e) => { setCode(e.target.value.toUpperCase()); mark(); }} /></Field>
           <Field label="Name" className="lg:col-span-3"><input className={inputCls} disabled={!canEdit} value={name} onChange={(e) => { setName(e.target.value); mark(); }} /></Field>
           <Field label="Type" className="lg:col-span-2"><select className={inputCls} disabled={!canEdit} value={kind} onChange={(e) => { setKind(e.target.value as PackageKind); mark(); }}>
-            <option value="PACKAGE">{KIND_LONG.PACKAGE}</option><option value="KIT">{KIND_LONG.KIT}</option></select></Field>
+            <option value="PACKAGE">{KIND_LONG.PACKAGE}</option><option value="KIT">{KIND_LONG.KIT}</option><option value="PACKAGE_KIT">{KIND_LONG.PACKAGE_KIT}</option></select></Field>
           <Field label="Building (optional)"><input className={inputCls} disabled={!canEdit} value={building} onChange={(e) => { setBuilding(e.target.value); mark(); }} /></Field>
           <Field label="Unit type (optional)"><input className={inputCls} disabled={!canEdit} value={unitType} onChange={(e) => { setUnitType(e.target.value); mark(); }} /></Field>
           <Field label="Note for sales (optional)" className="lg:col-span-4"><input className={inputCls} disabled={!canEdit} value={salesNote} onChange={(e) => { setSalesNote(e.target.value); mark(); }} /></Field>
@@ -121,11 +121,11 @@ export function RenovationPackageEditor(): ReactElement {
 
       {tab === 'lines' && (
         <div className="overflow-hidden rounded-xl border border-border bg-surface">
-          <PackageLinesTable sections={sections} disabled={!canEdit} showAreas={kind === 'PACKAGE' || sections.length > 1 || Boolean(sections[0]?.heading)}
+          <PackageLinesTable sections={sections} disabled={!canEdit} showAreas={kindHasAreas(kind) || sections.length > 1 || Boolean(sections[0]?.heading)}
             onChange={(s) => { setSections(s); mark(); }} />
           {canEdit && (
             <div className="flex flex-wrap items-center gap-2 border-t border-border-subtle px-3 py-2">
-              {kind === 'PACKAGE' && <AddAreaBar existing={sections.map((s) => s.heading)} onAdd={addArea} />}
+              {kindHasAreas(kind) && <AddAreaBar existing={sections.map((s) => s.heading)} onAdd={addArea} />}
               <Button variant="secondary" className="h-8" icon={<Plus size={13} />} onClick={() => { if (sections.length === 0) setSections([emptyArea('')]); setAdding(0); }}>Add product or kit</Button>
             </div>
           )}
@@ -148,7 +148,7 @@ export function RenovationPackageEditor(): ReactElement {
                     <td className="px-3"><StatusPill status={u.status} /></td>
                   </tr>
                 ))}
-                {p.usedIn.length === 0 && <tr><td colSpan={6} className="px-3 py-6 text-center text-ink-muted">No sales order has taken this {kind === 'KIT' ? 'kit' : 'package'} yet.</td></tr>}
+                {p.usedIn.length === 0 && <tr><td colSpan={6} className="px-3 py-6 text-center text-ink-muted">No sales order has taken this {KIND_LABEL[kind].toLowerCase()} yet.</td></tr>}
               </tbody>
             </table>
           </div>

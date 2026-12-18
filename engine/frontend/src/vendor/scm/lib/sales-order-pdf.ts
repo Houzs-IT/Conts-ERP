@@ -40,7 +40,7 @@ import {
   type PdfPhotoImage,
 } from './pdf-item-photos';
 import { isAttachmentKey, loadDocPdfPhotos } from './pdf-doc-photos';
-import { fetchSoItemPhotoBlob } from './sales-order-queries';
+import { fetchRenoLinePhotoBlob, fetchSoItemPhotoBlob } from './sales-order-queries';
 import {
   ensureBrandingLogoLoaded,
   ensureBrandLogoLoaded,
@@ -503,7 +503,7 @@ export async function renderSalesOrderInto(
           if (isAttachmentKey(key)) return attached.readBlob(key);
           const ownerId = photoOwners.get(key);
           if (!ownerId) return Promise.reject(new Error('photo_owner_missing'));
-          return fetchLinePhotoForPdf((k) => fetchSoItemPhotoBlob(header.doc_no, ownerId, k), key);
+          return fetchLinePhotoForPdf((k) => (opts?.quotation ? fetchRenoLinePhotoBlob(header.doc_no, ownerId, k) : fetchSoItemPhotoBlob(header.doc_no, ownerId, k)), key);
         },
         blobToSquarePdfImage,
       )

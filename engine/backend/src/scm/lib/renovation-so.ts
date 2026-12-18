@@ -43,7 +43,7 @@ interface SoItemInsert {
   qty: number; unit_price_sen: number; discount_sen: number; total_sen: number; unit_cost_sen: number; line_cost_sen: number;
   /* Mig 0419 — a measured line's size, unit and rate, so Edit SO and the SO print show 20.5 FT at the rate. */
   measure?: string | null; measure_uom?: string | null; measure_rate_sen?: number | null;
-  remark?: string; variants?: Record<string, unknown>;
+  remark?: string; variants?: Record<string, unknown>; photo_urls?: string[];
 }
 
 /** SO item rows for a structure (also used by VO apply for added lines).
@@ -74,6 +74,7 @@ export function mirrorRowsFor(sections: NormSection[], productName: (code: strin
         description2: measured ? null : m.description2, uom: m.uom, location: l.room, qty: m.qty, unit_price_sen: m.unit_price_sen,
         discount_sen: m.discount_sen, total_sen: m.total_sen, unit_cost_sen: m.qty > 0 ? Math.round(cost / m.qty) : cost, line_cost_sen: cost,
         ...(l.remark ? { remark: l.remark } : {}),
+        ...(l.photoUrls?.length ? { photo_urls: l.photoUrls } : {}),
         ...(l.variants && Object.keys(l.variants).length > 0 ? { variants: l.variants } : {}),
         ...(measured ? { measure: formatMeasure(l.measureMilli!), measure_uom: String(l.measureUom ?? l.uom ?? 'FT').toUpperCase(), measure_rate_sen: l.unitPriceSen } : {}),
       });
@@ -87,15 +88,16 @@ export async function insertSoItems(db: RenoDb, docNo: string, rows: SoItemInser
   await db.q(
     `insert into scm.mfg_sales_order_items (id, doc_no, line_date, debtor_name, item_group, item_code, description, description2, uom, location,
         qty, unit_price_sen, discount_sen, total_sen, total_inc_sen, balance_sen, unit_cost_sen, line_cost_sen, line_margin_sen, line_no, company_id, warehouse_id,
-        measure, measure_uom, measure_rate_sen, remark, variants)
+        measure, measure_uom, measure_rate_sen, remark, variants, photo_urls)
      select x.id, $2, $3::date, $4, 'RENOVATION', x.item_code, x.description, x.description2, x.uom, x.location,
         x.qty, x.unit_price_sen, x.discount_sen, x.total_sen, x.total_sen, x.total_sen, x.unit_cost_sen, x.line_cost_sen, x.total_sen - x.line_cost_sen,
         x.line_no, $5, coalesce((select o.warehouse_id from scm.mfg_sales_orders o where o.doc_no = $2),
           (select w.id from scm.warehouses w where w.company_id = $5 and w.is_default and w.is_active order by w.code limit 1)),
-        x.measure, x.measure_uom, x.measure_rate_sen, nullif(x.remark, ''), x.variants
+        x.measure, x.measure_uom, x.measure_rate_sen, nullif(x.remark, ''), x.variants,
+        coalesce(array(select jsonb_array_elements_text(x.photo_urls)), '{}'::text[])
        from jsonb_to_recordset($1::text::jsonb) as x(id uuid, line_no int, item_code text, description text, description2 text, uom text,
         location text, qty int, unit_price_sen int, discount_sen int, total_sen int, unit_cost_sen int, line_cost_sen int,
-        measure numeric, measure_uom text, measure_rate_sen int, remark text, variants jsonb)`,
+        measure numeric, measure_uom text, measure_rate_sen int, remark text, variants jsonb, photo_urls jsonb)`,
     [JSON.stringify(rows), docNo, p.lineDate, p.debtorName, p.companyId],
   );
 }

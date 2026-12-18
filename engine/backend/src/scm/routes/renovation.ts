@@ -43,6 +43,7 @@ import { CREDIT_NOTE_HEADER, postCreditNote } from '../../acc/credit-notes';
 import { einvoiceWarning, type DocKind } from '../../acc/einvoice-outbox';
 import { categoryGroupOf, type UomDef } from '../shared/renovation-catalog';
 import { loadUomsSql } from './renovation-catalog-settings';
+import { renovationLinePhotos } from './renovation-line-photos';
 
 type C = Context<{ Bindings: Env; Variables: Variables }>;
 
@@ -51,6 +52,7 @@ export const pageEditRefusal = (c: C, page: string): Response | null =>
 
 export const renovation = new Hono<{ Bindings: Env; Variables: Variables }>();
 renovation.use('*', supabaseAuth);
+renovation.route('/quotations/photos', renovationLinePhotos);
 
 const PERM = {
   quote: 'scm.renovation.quote',

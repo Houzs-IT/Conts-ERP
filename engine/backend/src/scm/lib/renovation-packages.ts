@@ -11,10 +11,12 @@ import type { RenoActor } from './renovation-quotation';
 import { lineAmounts } from '../shared/renovation-money';
 import { variantCategoryOf } from './renovation-flow-rules';
 
-export const PACKAGE_KINDS = ['PACKAGE', 'KIT'] as const;
+export const PACKAGE_KINDS = ['PACKAGE', 'KIT', 'PACKAGE_KIT'] as const;
 export const PACKAGE_STATUSES = ['DRAFT', 'ACTIVE', 'INACTIVE'] as const;
 export type PackageKind = (typeof PACKAGE_KINDS)[number];
 export type PackageStatus = (typeof PACKAGE_STATUSES)[number];
+
+export const packageKindOf = (value: string | undefined): PackageKind => PACKAGE_KINDS.find((kind) => kind === value) ?? 'PACKAGE';
 
 export const codePrefixOf = (kind: PackageKind): string => (kind === 'KIT' ? 'KIT-' : 'PKG-');
 
@@ -53,7 +55,7 @@ export function normalisePackageHeader(b: Record<string, unknown>, partial: bool
   };
   if (b.kind !== undefined) {
     if ((PACKAGE_KINDS as readonly unknown[]).includes(b.kind)) out.kind = b.kind as PackageKind;
-    else problems.push('kind must be PACKAGE or KIT.');
+    else problems.push('kind must be PACKAGE, KIT or PACKAGE_KIT.');
   } else if (!partial) out.kind = 'PACKAGE';
   if (b.status !== undefined) {
     if ((PACKAGE_STATUSES as readonly unknown[]).includes(b.status)) out.status = b.status as PackageStatus;
@@ -251,7 +253,7 @@ export async function nextCode(db: RenoDb, companyId: number, kind: PackageKind)
 }
 
 const STATUS_LABEL: Record<PackageStatus, string> = { DRAFT: 'Draft', ACTIVE: 'Active', INACTIVE: 'Inactive' };
-const KIND_LABEL: Record<PackageKind, string> = { PACKAGE: 'Package', KIT: 'Kit' };
+const KIND_LABEL: Record<PackageKind, string> = { PACKAGE: 'Package', KIT: 'Kit', PACKAGE_KIT: 'Package and Kit' };
 
 /** One line for History: what a save changed, in plain words. */
 export function describeChange(before: PackageHeader & { lines: Array<{ code: string; qty: number }> }, after: Partial<PackageHeader> & { lines?: Array<{ code: string; qty: number }> }): string {

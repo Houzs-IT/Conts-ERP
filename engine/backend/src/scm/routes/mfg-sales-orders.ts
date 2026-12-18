@@ -2443,8 +2443,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
      non-MY / unparseable number keeps its raw form (normalizePhone → null)
      rather than being rejected — only an empty phone is blocked. */
   const rawPhone = typeof body.phone === 'string' ? body.phone.trim() : '';
-  const isRenovationCreate = !!body.renovation && typeof body.renovation === 'object';
-  if (!rawPhone && !isRenovationCreate) {
+  if (!rawPhone) {
     return c.json({ error: 'phone_required', reason: 'A phone number is required on every sales order.' }, 400);
   }
   const normPhone = normalizePhone(rawPhone) ?? rawPhone;
@@ -2861,7 +2860,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
      placeholders would spawn a phantom customer (and collide every blank shell
      onto one bogus record), so shells skip the upsert; customer_id stays null
      until the rep fills the real name/phone and re-saves. */
-  if (body._scanShell !== true && normPhone) {
+  if (body._scanShell !== true) {
     const { data: resolvedCustomerId, error: customerErr } = await sb.rpc('upsert_customer_by_name_phone', {
       p_name:  customerName,
       p_phone: normPhone,
@@ -5050,13 +5049,13 @@ mfgSalesOrders.post('/validate', async (c) => {
     ? renovationSoProblems(renoBlock, {
       customerName: str(body.debtorName) || str(body.customerName), phone: str(body.phone), address1: str(body.address1),
       address2: str(body.address2), state: str(body.customerState), city: str(body.city), postcode: str(body.postcode), isNew: !isEdit,
-    }).filter((p) => p.field !== 'Customer name' && !(fillAddressLater && ADDRESS_FIELD_NAMES.has(p.field)))
+    }).filter((p) => p.field !== 'Customer name' && p.field !== 'Phone number' && !(fillAddressLater && ADDRESS_FIELD_NAMES.has(p.field)))
     : [];
   /* An edit sends the stored phone as origPhone. The PATCH only refuses blanking a stored phone, so an order
      saved without one (the imported renovation SOs have none) is not blocked here for a value it never had. */
   const phoneSavedBlank = isEdit && typeof body.origPhone === 'string' && body.origPhone.trim() === '';
   const problems = collectSoSubmitProblems({
-    phoneOptional: phoneSavedBlank || !!renoBlock,
+    phoneOptional: phoneSavedBlank,
     renovation: !!renoBlock,
     extra: renoExtra,
     customerName: str(body.debtorName) || str(body.customerName),
@@ -10325,8 +10324,11 @@ mfgSalesOrders.delete('/:docNo/items/:itemId/photos/:photoKey', async (c) => {
   // R2 delete best-effort — if it fails we've already removed the key
   // from the array, so the orphan is invisible to the UI. A future
   // reaper job could sweep for dangling objects.
-  await c.env.SO_ITEM_PHOTOS.delete(photoKey).catch(() => {});
-  await deleteThumbFor(c.env.SO_ITEM_PHOTOS, photoKey);
+  const isSoOwnedPhoto = photoKey.startsWith('so-items/');
+  if (isSoOwnedPhoto) {
+    await c.env.SO_ITEM_PHOTOS.delete(photoKey).catch(() => {});
+    await deleteThumbFor(c.env.SO_ITEM_PHOTOS, photoKey);
+  }
 
   await recordSoAudit(sb, {
     docNo,

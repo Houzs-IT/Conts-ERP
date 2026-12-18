@@ -11,7 +11,7 @@ import { useAuth } from '../../auth/AuthContext';
 import { useToast } from '../../hooks/useToast';
 import { refusalOf, useRenoMutation } from '../../lib/renovation/api';
 import {
-  createPackage, getPackage, KIND_LABEL, KIND_LONG, NO_AREA, nextPackageCode, productLinesOf, usePackages, type PackageKind, type PackageSection, type PackageStatus,
+  createPackage, getPackage, KIND_LABEL, KIND_LONG, kindHasAreas, NO_AREA, nextPackageCode, productLinesOf, usePackages, type PackageKind, type PackageSection, type PackageStatus,
 } from '../../lib/renovation/renovationPackagesApi';
 import { Card, ErrorBanner, Field, inputCls, rm } from './shared';
 import { AddAreaBar, emptyArea, PackageAddSearch, PackageLinesTable, withoutBlankLines } from './RenovationPackageLines';
@@ -52,7 +52,8 @@ export function RenovationPackageSetup(): ReactElement {
   const changeKind = (k: PackageKind) => {
     setKind(k);
     if (!codeTyped.current) setCode('');
-    if (k === 'KIT') setAreas((a) => [{ ...emptyArea(''), lines: a.flatMap((s) => s.lines) }]);
+    if (k === 'PACKAGE_KIT') setAreas((a) => (a.length === 1 && !a[0].heading ? [a[0], emptyArea('Living room')] : a));
+    else if (k === 'KIT') setAreas((a) => [{ ...emptyArea(''), lines: a.flatMap((s) => s.lines) }]);
     else setAreas((a) => (a.length === 1 && !a[0].heading ? [{ ...emptyArea('Living room'), lines: a[0].lines }, emptyArea('Master bedroom')] : a));
     setCur(0);
   };
@@ -96,7 +97,7 @@ export function RenovationPackageSetup(): ReactElement {
 
   return (
     <div className="space-y-4 pb-20">
-      <PageHeader back="/scm/renovation/packages" eyebrow="Packages / New" title={`New ${kind === 'KIT' ? 'kit' : 'package'}`}
+      <PageHeader back="/scm/renovation/packages" eyebrow="Packages / New" title={`New ${KIND_LABEL[kind].toLowerCase()}`}
         actions={(
           <div className="flex flex-wrap items-center gap-2">
             <KindPill kind={kind} />
@@ -134,14 +135,14 @@ export function RenovationPackageSetup(): ReactElement {
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <Field label="Type"><select className={inputCls} value={kind} onChange={(e) => changeKind(e.target.value as PackageKind)}>
-              <option value="PACKAGE">{KIND_LONG.PACKAGE}</option><option value="KIT">{KIND_LONG.KIT}</option></select></Field>
+              <option value="PACKAGE">{KIND_LONG.PACKAGE}</option><option value="KIT">{KIND_LONG.KIT}</option><option value="PACKAGE_KIT">{KIND_LONG.PACKAGE_KIT}</option></select></Field>
             <Field label="Code"><input className={cn(inputCls, 'font-mono uppercase')} value={code} onChange={(e) => { codeTyped.current = true; setCode(e.target.value.toUpperCase()); }} /></Field>
             <Field label="Name"><input className={inputCls} value={name} placeholder={kind === 'KIT' ? 'e.g. Master bedroom set (King)' : 'e.g. Skyline Embassy Type C Classic'} onChange={(e) => setName(e.target.value)} /></Field>
             <Field label="Building (optional)"><input className={inputCls} value={building} onChange={(e) => setBuilding(e.target.value)} /></Field>
             <Field label="Unit type (optional)"><input className={inputCls} value={unitType} placeholder="e.g. Type A, 3 rooms" onChange={(e) => setUnitType(e.target.value)} /></Field>
             <Field label="Note for sales (optional)"><input className={inputCls} value={salesNote} placeholder="e.g. Classic look; sofa colour can change" onChange={(e) => setSalesNote(e.target.value)} /></Field>
           </div>
-          <p className="mt-3 text-[12.5px] text-ink-secondary">The code is suggested for you: <b>PKG-</b> for a package, <b>KIT-</b> for a kit. Sales type this code in the sales order search, so pick one that is easy to remember.<br />A kit skips the Areas step: it has no area, and goes into whichever area the salesperson is working in.</p>
+          <p className="mt-3 text-[12.5px] text-ink-secondary">The code is suggested for you: <b>PKG-</b> for a package or a package and kit, <b>KIT-</b> for a kit. Sales type this code in the sales order search, so pick one that is easy to remember.<br />A kit skips the Areas step: it has no area, and goes into whichever area the salesperson is working in. A package and kit does both: its named areas come in as new areas, and its lines under "{NO_AREA}" go in where the salesperson is working.</p>
         </Card>
       )}
 
@@ -165,7 +166,7 @@ export function RenovationPackageSetup(): ReactElement {
         <Card title="Products">
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
             <div className="min-w-0 space-y-2">
-              {kind === 'PACKAGE' && (
+              {kindHasAreas(kind) && (
                 <Field label="Adding to area"><select className={inputCls} value={cur} onChange={(e) => setCur(Number(e.target.value))}>
                   {areas.map((a, i) => <option key={i} value={i}>{a.heading || NO_AREA}</option>)}</select></Field>
               )}
@@ -173,7 +174,7 @@ export function RenovationPackageSetup(): ReactElement {
               {added && <p role="status" className="text-[12px] text-synced">{added}</p>}
             </div>
             <div className="min-w-0 rounded-lg border border-border">
-              <PackageLinesTable sections={areas} onChange={setAreas} showAreas={kind === 'PACKAGE'} showSla={false} />
+              <PackageLinesTable sections={areas} onChange={setAreas} showAreas={kindHasAreas(kind)} showSla={false} />
             </div>
           </div>
           <p className="mt-3 text-[12.5px] text-ink-secondary">A package keeps <b>which products and how many</b>, not prices. The grey price is today's SKU Master selling price, for reference only; a sales order takes the SKU price of that day, and it can still be changed there. Tick several SKUs or kits and add them in one go; a kit adds all its lines.</p>
@@ -195,7 +196,7 @@ export function RenovationPackageSetup(): ReactElement {
             })) })))}>Apply</Button>
             <span className="ml-auto text-ink-muted">{missing} of {lines.length} lines without SLA</span>
           </div>
-          <div className="rounded-lg border border-border"><PackageLinesTable sections={areas} onChange={setAreas} showAreas={kind === 'PACKAGE'} /></div>
+          <div className="rounded-lg border border-border"><PackageLinesTable sections={areas} onChange={setAreas} showAreas={kindHasAreas(kind)} /></div>
           <p className="mt-3 text-[12.5px] text-ink-secondary">Both counts are days from the <b>project start date</b>. Example: order after 7 days, deliver after 30 days, start on 1 Dec: order by 8 Dec, deliver by 31 Dec. Use "Fill every empty line" to fill them all at once, then change the few that differ. Both are optional: a line left blank gets no automatic dates, and its dates are typed by hand.</p>
         </Card>
       )}
@@ -234,7 +235,7 @@ export function RenovationPackageSetup(): ReactElement {
           ? <Button disabled={!canNext} onClick={() => setStep(nextStep)}>Next: {STEPS[nextStep - 1][0]}</Button>
           : <Button disabled={!headOk || lines.length === 0 || save.isPending} onClick={() => void finish('ACTIVE')}>{save.isPending ? 'Saving…' : 'Activate'}</Button>}
       </div>
-      <p className="text-[11.5px] text-ink-muted">{KIND_LABEL[kind]}: {kind === 'KIT' ? 'a few items that go in together, usually without an area.' : 'a whole unit, grouped by area.'}</p>
+      <p className="text-[11.5px] text-ink-muted">{KIND_LABEL[kind]}: {kind === 'KIT' ? 'a few items that go in together, usually without an area.' : kind === 'PACKAGE_KIT' ? 'some areas, plus lines under no area that go in where the salesperson is working.' : 'a whole unit, grouped by area.'}</p>
     </div>
   );
 }

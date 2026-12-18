@@ -62,15 +62,15 @@ describe('what a renovation SO must have', () => {
       customerName: ' ', phone: '', address1: '', isNew: true,
       property: { propertyType: '', layoutLabel: '', bedrooms: null, bathrooms: null, builtUpSqft: null },
     });
-    expect(p.map((x) => x.field)).toEqual(['Customer name', 'Address line 1', 'Address line 2', 'State', 'City', 'Postcode', 'Property type', 'Layout', 'Built-up sq ft']);
+    expect(p.map((x) => x.field)).toEqual(['Customer name', 'Phone number', 'Address line 1', 'Address line 2', 'State', 'City', 'Postcode', 'Property type', 'Layout', 'Built-up sq ft']);
   });
 
   test('a typed layout name counts without bedroom and bathroom counts', () => {
     expect(renoSoRequiredProblems({ ...full, property: { ...full.property, layoutLabel: 'Duplex', bedrooms: null, bathrooms: null } })).toEqual([]);
   });
 
-  test('a missing phone is fine', () => {
-    expect(renoSoRequiredProblems({ ...full, phone: '' })).toEqual([]);
+  test('a missing phone is named', () => {
+    expect(renoSoRequiredProblems({ ...full, phone: '' }).map((x) => x.field)).toEqual(['Phone number']);
   });
 
   test('the extra address lines are asked only of a new record', () => {

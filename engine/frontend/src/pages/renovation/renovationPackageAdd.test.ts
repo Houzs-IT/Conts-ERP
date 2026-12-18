@@ -36,6 +36,23 @@ describe('withPackageAdd', () => {
   });
 });
 
+describe('withPackageAdd with a package and kit', () => {
+  const mixed = (id: string) => add(id, [sec('Living room', [line('SOF', id)]), sec('', [line('BED', id), line('MAT', id)]), sec('Study', [line('DESK', id)])]);
+  it('named rooms come in as new areas and the no-room lines go in at the picked line', () => {
+    const adds = [sec('Kitchen', [line('RN-1'), { ...line(''), itemCode: null, description: '' }, line('RN-2')])];
+    const out = withPackageAdd(adds, mixed('m'), 'PACKAGE_KIT', { sectionIndex: 0, lineIndex: 1 }, false);
+    expect(out.map((s) => [s.heading, s.lines.map((l) => l.itemCode)])).toEqual([['Kitchen', ['RN-1', 'BED', 'MAT', 'RN-2']], ['Living room', ['SOF']], ['Study', ['DESK']]]);
+  });
+  it('with no line picked the no-room lines join the last area', () => {
+    const out = withPackageAdd([sec('Kitchen', [line('RN-1')])], mixed('m'), 'PACKAGE_KIT', { sectionIndex: null, lineIndex: null }, false);
+    expect(out.map((s) => [s.heading, s.lines.map((l) => l.itemCode)])).toEqual([['Kitchen', ['RN-1', 'BED', 'MAT']], ['Living room', ['SOF']], ['Study', ['DESK']]]);
+  });
+  it('with no area to join the no-room lines stay as their own section', () => {
+    const out = withPackageAdd([blankSection('ADD ON :')], mixed('m'), 'PACKAGE_KIT', { sectionIndex: null, lineIndex: null }, false);
+    expect(out.map((s) => s.heading)).toEqual(['Living room', '', 'Study']);
+  });
+});
+
 describe('package order is kept from package to VO', () => {
   const pkg = {
     id: 'p',

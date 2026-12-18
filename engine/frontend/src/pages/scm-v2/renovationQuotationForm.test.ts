@@ -68,6 +68,18 @@ describe('a saved quotation on the sales order form', () => {
     expect([reopened.description, reopened.remark]).toEqual(['Design fee', 'Soft close hinge']);
   });
 
+  test("a line's photos open on the row, save back, and a removed photo leaves the line", () => {
+    const keys = ['reno-lines/1/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jpg', 'reno-lines/1/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb.jpg'];
+    const s = seedOf([section('A', [line({ photoUrls: keys })])]);
+    expect(s.lines[0].photoUrls).toEqual(keys);
+    expect(saved(s)[0].lines[0].photoUrls).toEqual(keys);
+    const withoutFirst = sectionsFromForm(s.rooms, [{ ...s.lines[0], photoUrls: [keys[1]] }], s.lineRoom, s.sources)[0].lines[0];
+    expect(withoutFirst.photoUrls).toEqual([keys[1]]);
+    const none = sectionsFromForm(s.rooms, [{ ...s.lines[0], photoUrls: [] }], s.lineRoom, s.sources)[0].lines[0];
+    expect(none.photoUrls).toEqual([]);
+    expect(quotationLines(saved(s)).rows[0].photo_urls).toEqual(keys);
+  });
+
   test('the site address and property come back as they went in', () => {
     const b = blockFromQuote({ customerName: 'A', siteAddress: 'Line 1\nLine 2\nLine 3', building: 'B', unitNo: 'U', bedrooms: 3, builtUpSqft: 1100 } as never, 5);
     expect(b).toMatchObject({ projectId: 5, address1: 'Line 1', address2: 'Line 2\nLine 3', bedrooms: '3', builtUpSqft: '1100' });

@@ -1060,6 +1060,26 @@ export async function fetchDoItemPhotoBlob(
   );
 }
 
+/* Quotation line photos: keys under reno-lines/<company>/ stored on the quotation line itself, read through one proxy
+   route and uploaded before the quotation is saved (the save carries the keys). */
+export const RENO_PHOTO_BASE = '/renovation/quotations';
+
+export async function fetchRenoLinePhotoSignedUrl(): Promise<PhotoUrlPayload> {
+  return { mode: 'proxy', proxyPath: '', thumbProxyPath: '', expiresAt: null, reason: 'quotation_photo' };
+}
+
+export async function fetchRenoLinePhotoBlob(_docId: string, _itemId: string, photoKey: string): Promise<Blob> {
+  return fetchItemPhotoBlobAt(RENO_PHOTO_BASE, photoKey);
+}
+
+export async function uploadRenoLinePhoto(file: File): Promise<{ photoKey: string }> {
+  const prepared = await prepareImageForUpload(file);
+  const fd = new FormData();
+  fd.append('file', prepared.file);
+  if (prepared.thumb) fd.append('thumb', prepared.thumb);
+  return authedFetch<{ photoKey: string }>(`${RENO_PHOTO_BASE}/photos`, { method: 'POST', body: fd });
+}
+
 /* PO WRITE twins (owner 2026-08-28: 如果我要 add on 照片在 PO 而已 — a purchaser
    attaches photos DIRECTLY on a PO line). Two ownership classes share the
    photo_urls column, told apart by key prefix: carried `so-items/...` keys are

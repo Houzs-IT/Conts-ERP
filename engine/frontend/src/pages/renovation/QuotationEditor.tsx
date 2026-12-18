@@ -5,20 +5,19 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Copy, FileCheck2, Printer, Save, Send } from 'lucide-react';
+import { FileCheck2, FileDown, Printer, Save, Send } from 'lucide-react';
 import { QuotationSoPrint } from '../scm-v2/renovationQuotationPrint';
 import { PageHeader } from '../../components/Layout';
 import { Button } from '../../components/Button';
 import { useAuth } from '../../auth/AuthContext';
 import { serviceConfirm } from '../../vendor/scm/lib/dialog-service';
-import { useDialog } from '../../hooks/useDialog';
 import { useToast } from '../../hooks/useToast';
 import {
   contractPostingWarning, instalmentsForSave, refusalOf, renoSend, sectionsForSave, sectionsWithRemarkInItem, useBrands, useQuotation, useQuotationNumberInAddress, useRenoMutation, useTerms,
   type ContractPosting, type DocHeader, type DocSection, type Instalment,
 } from '../../lib/renovation/api';
 import { DocEditor, type RoomLayout } from './DocEditor';
-import { PackageConfirmDialog, type PackageAdd } from './renovationPackagePick';
+import { PackageConfirmDialog, SaveAsPackageDialog, type PackageAdd } from './renovationPackagePick';
 import { withPackageAdd } from './renovationPackageAdd';
 import type { PackageKind } from '../../lib/renovation/renovationPackagesApi';
 import { DocAttachments } from '../../components/doc-attachments/DocAttachments';
@@ -41,7 +40,6 @@ export function QuotationEditor() {
   const navigate = useNavigate();
   const toast = useToast();
   const { can } = useAuth();
-  const dialog = useDialog();
   const canQuote = can('scm.renovation.quote');
 
   const [header, setHeader] = useState<DocHeader | null>(null);
@@ -51,6 +49,7 @@ export function QuotationEditor() {
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [printOpen, setPrintOpen] = useState(false);
+  const [isSavingPackage, setIsSavingPackage] = useState(false);
   /* What keeps the customer + property block from saving (an invalid sq ft), [] when fine. */
   const [partyProblems, setPartyProblems] = useState<string[]>([]);
   /* Saved, and the server's copy is on its way: the form stays shut until it lands, or the refetch would replace what was typed meanwhile. */
@@ -147,11 +146,6 @@ export function QuotationEditor() {
       navigate(`/scm/renovation/contracts/${encodeURIComponent(r.docNo)}`);
     } catch (e) { setError(refusalOf(e).message); }
   };
-  const saveAsTemplate = async () => {
-    const name = await dialog.prompt('Name for the package template (e.g. Skyline Embassy Type A Classic)');
-    if (!name) return;
-    await act(() => renoSend('/quotations/' + quotation.id + '/save-as-template', 'POST', { name, revNo: revision.revNo })).catch(() => undefined);
-  };
   const brand = brands.data?.brands.find((b) => b.brandId === brandId);
 
   return (
@@ -193,7 +187,7 @@ export function QuotationEditor() {
           {quotation.status === 'ACCEPTED' && <Button variant="ghost" onClick={() => status('SENT')}>Undo accept</Button>}
           {quotation.status !== 'ACCEPTED' && quotation.status !== 'DRAFT' && <Button variant="secondary" onClick={newRevision}>New revision R{quotation.currentRev + 1}</Button>}
           {quotation.status === 'ACCEPTED' && <Button onClick={convert}>Convert to sales order</Button>}
-          <Button variant="ghost" icon={<Copy size={15} />} onClick={saveAsTemplate}>Save as package template</Button>
+          <Button variant="ghost" icon={<FileDown size={15} />} onClick={() => setIsSavingPackage(true)}>Save as package</Button>
         </div>
       )}
       <div className="grid grid-cols-1 gap-4 2xl:grid-cols-[1fr_300px]">
@@ -212,6 +206,9 @@ export function QuotationEditor() {
           <DocEditor sections={sections} disabled={locked} roomLayout={roomLayout} onChange={(s) => { setSections(s); setDirty(true); }}
             files={{ docType: 'quotation', docId: quotation.id, canEdit: canQuote }}
             onPickPackage={locked ? undefined : (hit, sectionIndex, lineIndex) => setPackagePick({ packageId: hit.id, kind: hit.kind, defaultArea: sections[sectionIndex]?.heading ?? '', sectionIndex, lineIndex })} />
+          <SaveAsPackageDialog docNo={revision.docNo} defaultName={`${header.building || header.customerName} ${header.unitNo}`.trim()} sections={sections}
+        open={isSavingPackage} onClose={() => setIsSavingPackage(false)}
+        onSaved={(id, code, openIt, replaced) => { setIsSavingPackage(false); toast.success(replaced ? `Lines in ${code} replaced.` : `${code} saved as a draft package.`); if (openIt) navigate(`/scm/renovation/packages/${id}`); }} />
           <PackageConfirmDialog packageId={packagePick?.packageId ?? null} defaultArea={packagePick?.defaultArea ?? ''} onClose={() => setPackagePick(null)} onAdd={addPackage} />
           <DocAttachments docType="quotation" docId={quotation.id} canEdit={canQuote} />
           <Card title="Payment terms">
