@@ -1,6 +1,6 @@
 /** What each Airbnb payout is made of (finance, 15 Dec 2026: "is it able to get the breakdown of incomes for these
  *  payouts?", for a journal entry from it later). Airbnb's CSV lists a Payout line and under it the lines it pays; the
- *  upload records each line's payout (airbnb_transactions.payout_key, migration 0500). Here each of those lines is sorted
+ *  upload records each line's payout (airbnb_transactions.payout_key, migration 0502). Here each of those lines is sorted
  *  into what it is for the books, using the month's reconciliation (airbnbRecon.ts):
  *    stay      a reservation's money (Reservation, Adjustment, Resolution Adjustment, a resolution payout the rules do
  *              not call company income): the stay's revenue, which the owner statement shares out;
@@ -42,7 +42,7 @@ export interface PayoutPart {
   value: number;
 }
 export interface PayoutBreakdown {
-  /** False when no line names this payout (its file was uploaded before migration 0500: upload it again). */
+  /** False when no line names this payout (its file was uploaded before migration 0502: upload it again). */
   linked: boolean;
   /** Every line settled, and the lines explain the whole transfer: a journal entry may be made from it. */
   settled: boolean;

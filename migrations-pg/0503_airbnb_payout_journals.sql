@@ -1,4 +1,4 @@
--- 0501_airbnb_payout_journals: the journal entry for each Airbnb payout, and the accounts it posts to (finance, 18 Dec
+-- 0503_airbnb_payout_journals: the journal entry for each Airbnb payout, and the accounts it posts to (finance, 18 Dec
 -- 2026: "i want a function to create a journal entry based on the payout breakdown"; codes given the same day, 810-0030
 -- "for all the rest first, then let me change it if anything afterwards").
 --

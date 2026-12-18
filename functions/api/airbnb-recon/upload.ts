@@ -62,7 +62,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     const fresh = rows.filter(r => (seen.has(r.dedupe_key) ? false : (seen.add(r.dedupe_key), true)));
     return { id: fileId, name: f.name, lines: f.txns.length, rows: fresh, links: rows.filter(r => r.payout_key).map(r => ({ dedupe_key: r.dedupe_key, payout_key: r.payout_key })) };
   });
-  // Migration 0500: until it runs, lines are kept without their payout, as before.
+  // Migration 0502: until it runs, lines are kept without their payout, as before.
   const linked = await hasColumn(env, 'airbnb_transactions', 'payout_key');
   const cols = linked ? COLS : COLS.filter(c => c !== 'payout_key');
   const record = cols.map(c => `${c} ${INT_COLS.has(c) ? 'integer' : 'text'}`).join(', ');
@@ -77,7 +77,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         SELECT ${cols.join(', ')} FROM jsonb_to_recordset(?::text::jsonb) AS x(${record})
         ON CONFLICT (dedupe_key) DO NOTHING RETURNING file_id)
       SELECT file_id, count(*)::int AS n FROM ins GROUP BY file_id`, JSON.stringify(plan.flatMap(p => p.rows)));
-    // A line uploaded before its payout was kept (before migration 0500) learns it now; one that knows it keeps it.
+    // A line uploaded before its payout was kept (before migration 0502) learns it now; one that knows it keeps it.
     if (linked) {
       await run(tx, `
         UPDATE airbnb_transactions t SET payout_key = x.payout_key

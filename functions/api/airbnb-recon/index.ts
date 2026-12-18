@@ -121,7 +121,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   // Migration 0259: income types, and company income by type. Until it runs the page only shows, as in step 1.
   const confirmReady = await hasIncomeTypes(env);
 
-  // Migration 0500: each line's payout, for the payouts' breakdown. Until it runs the Bank transfers tab lists them only.
+  // Migration 0502: each line's payout, for the payouts' breakdown. Until it runs the Bank transfers tab lists them only.
   const linked = await hasColumn(env, 'airbnb_transactions', 'payout_key');
   const [{ recon, files, months }, decisions, types, recorded, payoutRows] = await Promise.all([
     loadMonth(env, month, today),
@@ -168,7 +168,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   });
 
   const breakdown = payoutBreakdowns(payoutRows, recon.lines, decisions, recorded);
-  // Migration 0501: the journal entry made for each payout (journal.ts).
+  // Migration 0503: the journal entry made for each payout (journal.ts).
   const journals = linked && (await hasColumn(env, 'airbnb_payout_journals', 'payout_key'))
     ? new Map((await all<{ payout_key: string; je_no: string; total_sen: number; posted_at: string }>(env,
       `SELECT payout_key, je_no, total_sen, posted_at FROM airbnb_payout_journals WHERE month = ?`, month)).map(j => [j.payout_key, j]))

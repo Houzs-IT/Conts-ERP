@@ -4,7 +4,7 @@ import { can } from '../../_lib/access';
 import { hasPayoutJournals } from './journal';
 
 /* The account each part of an Airbnb payout posts to (finance, 18 Dec 2026: 810-0030 "for all the rest first, then let me
-   change it if anything afterwards"). key: bank, stay, host_fee, other, or an income type's id. Migration 0501. */
+   change it if anything afterwards"). key: bank, stay, host_fee, other, or an income type's id. Migration 0503. */
 
 const SLOTS: Record<string, string> = { bank: 'Bank (the transfer)', stay: 'Reservations', host_fee: 'Host cancellation fees', other: 'Other Airbnb lines' };
 const CODE = /^[0-9A-Z][0-9A-Z-]{1,19}$/;
@@ -33,7 +33,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!can(session, 'airbnbRecon', 'full')) return fail('FORBIDDEN', 'Only people with full access to Airbnb reconciliation change its accounts.', 403);
-  if (!(await hasPayoutJournals(env))) return fail('NOT_READY', 'Airbnb journal entries are not set up on this database yet (migration 0501).', 503);
+  if (!(await hasPayoutJournals(env))) return fail('NOT_READY', 'Airbnb journal entries are not set up on this database yet (migration 0503).', 503);
   const b = await request.json<{ key?: unknown; accountCode?: unknown }>().catch(() => null);
   const key = typeof b?.key === 'string' ? b.key.trim() : '';
   const accountCode = typeof b?.accountCode === 'string' ? b.accountCode.trim().toUpperCase() : '';

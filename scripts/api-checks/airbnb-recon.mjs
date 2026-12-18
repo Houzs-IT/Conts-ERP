@@ -203,7 +203,7 @@ check('… and an inactive type cannot be chosen', r.status === 422 && /inactive
 r = await call('POST', '/api/airbnb-recon/income-types', { id: 'ait-aircover', name: 'AirCover', matchWords: 'AirCover', active: true });
 check('AirCover active again', r.status === 200 && lineOf(await month(), 'HMCHECK0AR2')?.income?.[0]?.proposed?.typeId === 'ait-aircover', r.text);
 
-// What each payout is made of (finance, 15 Dec 2026; migration 0500): the lines under a Payout in the file are its
+// What each payout is made of (finance, 15 Dec 2026; migration 0502): the lines under a Payout in the file are its
 // lines, sorted for the books, and a line in another currency is what the payout leaves after its ringgit lines.
 {
   const PAY = '2026-12';
@@ -216,7 +216,7 @@ check('AirCover active again', r.status === 200 && lineOf(await month(), 'HMCHEC
   ];
   r = await call('POST', '/api/airbnb-recon/upload', { month: PAY, files: [{ name: 'airbnb-payout-check.csv', rows: payFile }] });
   check('a file with a payout uploads', r.status < 300 && r.json?.added === payFile.length, r.text);
-  // As a file uploaded before migration 0500 left them: no line names its payout.
+  // As a file uploaded before migration 0502 left them: no line names its payout.
   await db(`UPDATE airbnb_transactions SET payout_key = NULL WHERE month = $1`, PAY);
   const payoutOf = async () => (await call('GET', `/api/airbnb-recon?month=${PAY}`)).json?.payouts?.find(p => p.referenceCode === 'PCHECK1');
   let p = await payoutOf();
