@@ -77,3 +77,14 @@ export function readAirbnbRows(rows: Record<string, unknown>[]): { txns: AirbnbT
   });
   return { txns, errors };
 }
+
+/** Each line's payout, in the order the file lists them: Airbnb writes a Payout line and then the lines it pays, so a
+ *  line belongs to the nearest Payout above it. Returns the payout's dedupe key per line (null for a Payout line and a
+ *  line above every payout). The key, not an id, so uploading the file again names the same payout. */
+export function payoutKeysOf(txns: Pick<AirbnbTxn, 'type' | 'dedupeKey'>[]): (string | null)[] {
+  let current: string | null = null;
+  return txns.map(t => {
+    if (t.type === 'Payout') { current = t.dedupeKey; return null; }
+    return current;
+  });
+}

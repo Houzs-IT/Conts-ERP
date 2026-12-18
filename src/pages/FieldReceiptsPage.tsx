@@ -17,7 +17,7 @@ import {
   bankProblem, postWithFiles, readReceipt, readRequestBill, receiptFileHref, sendFormalInvoice, thisMonthMyt,
   type ClaimBank, type Me, type MyFloat, type PaymentRequest, type Receipt,
 } from '../lib/claims';
-import { owedItems, type InvoicesOwed, type OwedItem } from '../lib/invoiceOwed';
+import { owedFileHref, owedItems, type InvoicesOwed, type OwedItem } from '../lib/invoiceOwed';
 import { smallerPhotos } from '../lib/smallerPhoto';
 
 /* ------------------------------------------------------------------ *
@@ -125,6 +125,11 @@ function OwedCard({ o, onSent }: { o: OwedItem; onSent: () => void }) {
       </span>
       <span className="text-meta text-muted-ink">{short(o.on)} · {o.no}</span>
       <span className={f.state === 'OWED' ? 'text-meta text-warning' : 'text-meta text-muted-ink'}>{words}</span>
+      {o.papers.length > 0 && (
+        <span className="flex flex-wrap gap-3">
+          {o.papers.map((p, i) => <a key={p.id} className="text-meta underline" href={owedFileHref(o, p.id)} target="_blank" rel="noreferrer">{o.quotation ? tr.owedQuoteFile : tr.open}{o.papers.length > 1 ? ` ${i + 1}` : ''}</a>)}
+        </span>
+      )}
       <FileDropRow compact label={tr.owedPhoto} accept="image/*,application/pdf" multiple disabled={busy}
         onPick={l => setFiles(x => [...x, ...Array.from(l)].slice(0, 8))} chosen={files.length ? files.map(x => x.name).join(', ') : null} />
       {files.length > 0 && <Button size="touch" variant="primary" className="w-full" loading={busy} onClick={() => void send()}>{tr.owedSend}</Button>}

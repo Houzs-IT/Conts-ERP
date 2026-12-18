@@ -1,8 +1,8 @@
 // sku-usage — "has this SKU / Model been used yet?" guard.
 //
-// Wei Siang 2026-06-08: once a SKU has been USED in a real document — sold on a
-// Sales Order, ordered on a Purchase Order, or moved in stock (any inventory
-// movement) — it must NOT be deletable, not even by force. Deleting it would
+// Once a SKU has been USED in a real document (every table in CHECKS below:
+// orders, consignments, stock movements, stock counts, racks, or as a material
+// in another SKU's composition) it must NOT be deletable, not even by force. Deleting it would
 // orphan live order lines (which store item_code as a text snapshot, no FK) and
 // destroy stock-movement history. A Model is locked the moment ANY of its SKUs
 // is used. Before first use (setup phase) deletes stay allowed so a mistyped
@@ -42,6 +42,16 @@ const CHECKS: Array<{ table: string; col: string; label: string; docCol: string 
   { table: 'mfg_sales_order_items', col: 'item_code',    label: 'a sales order',    docCol: 'doc_no' },
   { table: 'purchase_order_items',  col: 'item_code',    label: 'a purchase order', docCol: null },
   { table: 'inventory_movements',   col: 'item_code', label: 'a stock movement', docCol: 'source_doc_no' },
+  { table: 'consignment_sales_order_items',      col: 'item_code',     label: 'a consignment order',           docCol: 'doc_no' },
+  { table: 'consignment_delivery_order_items',   col: 'item_code',     label: 'a consignment note',            docCol: null },
+  { table: 'consignment_delivery_return_items',  col: 'item_code',     label: 'a consignment return',          docCol: null },
+  { table: 'purchase_consignment_order_items',   col: 'item_code',     label: 'a purchase consignment order',  docCol: null },
+  { table: 'purchase_consignment_receive_items', col: 'item_code',     label: 'a purchase consignment receipt', docCol: null },
+  { table: 'purchase_consignment_return_items',  col: 'item_code',     label: 'a purchase consignment return', docCol: null },
+  { table: 'stock_take_lines',                   col: 'item_code',     label: 'a stock take',                  docCol: null },
+  { table: 'stock_transfer_lines',               col: 'item_code',     label: 'a stock transfer',              docCol: null },
+  { table: 'warehouse_rack_items',               col: 'item_code',     label: 'a warehouse rack',              docCol: 'source_doc_no' },
+  { table: 'sku_compositions',                   col: 'material_code', label: "another SKU's composition",     docCol: 'sku_code' },
 ];
 
 /**
