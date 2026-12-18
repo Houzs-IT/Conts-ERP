@@ -9,7 +9,8 @@ export type Workspace = 'rental' | 'supply';
 /** `icon`: drawn only in the phone menu, where each screen is its own row; the desktop shows its category's icon. */
 /** A child's `full` works as the item's does; `phone: false` leaves it off the sub-tabs at phone width (its address still opens). */
 /** `indent`: how far in a folding list draws it (Profit and loss's departments). `heading`: a label over the entries
- *  below it, not a screen of its own: it opens `path`, the first of them, and is never the one marked current. */
+ *  below it, not a screen of its own: it shows or hides them (foldedChildren), and is never the one marked current;
+ *  `path` is the first of them, for whatever needs a screen to open. */
 export interface NavChild { key: string; label: string; path: string; area?: string; badge?: BadgeKey; icon?: string; phoneOnly?: boolean; full?: boolean; phone?: boolean; indent?: 1 | 2; heading?: boolean }
 /** `full`: the screen's data is for roles with Full on its area (the server refuses Edit), so it is shown only then.
  *  `fresh`: a newly added screen, marked New in the desktop menu.
@@ -83,6 +84,31 @@ const FINANCE_LAYOUT: Array<[part: string, entries: string[]]> = [
   ['Reports', ['pnl', 'balance-sheet', 'trial-balance', 'general-ledger', 'journal-entries', 'desk:unitPnl', 'rental-unit-costs', 'department-spend', 'maintenance-spend', 'renovation-projects', 'commission', 'ai-usage']],
   ['Setup', ['chart-of-accounts', 'item-group-accounts', 'ledger-setup', 'branding', 'staff-banks', 'staff-emails']],
 ];
+
+/** A folding list's entries as they show, each with whether it is a heading's and that heading open (finance, 18 Dec
+ *  2026: show and hide the Profit and loss list). A heading holds the entries after it drawn further in, up to the next
+ *  one drawn no further in. It is open as the person last left it; until then, open while the page in view is one of
+ *  its own. An entry under a closed heading is left out. */
+export function foldedChildren(children: readonly NavChild[], openHeads: Readonly<Record<string, boolean>>, path: string): Array<NavChild & { open?: boolean }> {
+  const holds = (i: number): NavChild[] => {
+    const depth = children[i].indent ?? 0;
+    const out: NavChild[] = [];
+    for (let j = i + 1; j < children.length && (children[j].indent ?? 0) > depth; j += 1) out.push(children[j]);
+    return out;
+  };
+  const out: Array<NavChild & { open?: boolean }> = [];
+  let hiddenBelow: number | null = null;
+  children.forEach((c, i) => {
+    const depth = c.indent ?? 0;
+    if (hiddenBelow !== null && depth > hiddenBelow) return;
+    hiddenBelow = null;
+    if (!c.heading) { out.push(c); return; }
+    const open = openHeads[c.key] ?? holds(i).some(x => !x.heading && x.path === path);
+    out.push({ ...c, open });
+    if (!open) hiddenBelow = depth;
+  });
+  return out;
+}
 
 /** Profit and loss by department (finance, 18 Dec 2026): Overall; Airbnb, which is three departments (Rental, Cleaning,
  *  Maintenance); Renovation. Each entry is a ledger screen's slug and the words the menu gives it; a null slug is a
