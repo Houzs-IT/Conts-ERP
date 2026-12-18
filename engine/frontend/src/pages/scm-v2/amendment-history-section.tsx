@@ -34,7 +34,7 @@ export function AmendmentHistorySection({
 
   return (
     <Section title={title} dense>
-      <ul className="flex flex-col gap-2 md:hidden">
+      <ul className="flex min-w-0 flex-col gap-2 md:hidden">
         {rows.map((row) => (
           <li key={row.id}>
             <Link
@@ -42,13 +42,13 @@ export function AmendmentHistorySection({
               className="flex min-h-11 flex-col gap-1 rounded-lg border border-border-subtle px-3 py-2.5 text-[13px] text-ink"
             >
               <span className="flex items-center justify-between gap-2">
-                <span className="min-w-0 truncate font-semibold tabular-nums">
+                <span className="min-w-0 font-semibold tabular-nums [overflow-wrap:anywhere]">
                   {row.amendmentNo}
                   {row.context ? ` · ${row.context}` : ''}
                 </span>
                 <TonedPill label={row.statusLabel} tone={row.statusTone} />
               </span>
-              <span className="truncate">{row.reason ?? MISSING_VALUE}</span>
+              <span className="line-clamp-2 [overflow-wrap:anywhere]">{row.reason ?? MISSING_VALUE}</span>
               <span className="text-[12px] text-ink-muted">
                 {actorNameOf(row.requestedByStaffId, MISSING_VALUE)} · {row.raisedAt ? fmtDateTime(row.raisedAt) : MISSING_VALUE}
               </span>
