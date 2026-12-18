@@ -48,7 +48,7 @@ export interface FlowStageStatus {
   label: string;
   /** The stage's own rule is met. */
   complete: boolean;
-  /** Complete, yet the project waits here: Sales order linked, first payment not received. */
+  /** Complete, yet the project waits here: Sales order linked, no payment recorded on it yet. */
   waiting: boolean;
   state: string;
   /** Design only. */

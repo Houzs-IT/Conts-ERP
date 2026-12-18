@@ -1,8 +1,10 @@
 /* The main flow of a renovation project: six stages, each derived from the module that owns the fact.
    Rules from the owner, 19 Nov 2026 (they replace those of 11 and 14 Oct 2026):
 
-     signed      Sales order: complete once a sales order is linked. The project moves on to Design only after the
-                 FIRST payment is received (any amount on the order); linked but unpaid stays here, "Waiting first payment".
+     signed      Sales order: complete once a sales order is linked. The project moves on to Design once the FIRST
+                 payment is recorded on the order (any amount), without waiting for finance to confirm it (chew,
+                 18 Dec 2026); linked with nothing recorded stays here, "Waiting first payment". The money figures
+                 (received, instalments, closing) still count only money finance has confirmed (chew, 21 Nov 2026).
      design      every Design step is done (stageRules.ts designSteps: the works In Design, then Variants)
      ordering    the sales order has a variation order that is not cancelled
      renovation  every product category the sales order uses is complete (stageRules.ts renovationCategories)
@@ -29,8 +31,10 @@ export interface FlowStepRow {
 export interface FlowFacts {
   /** A live sales order is linked to the project. */
   hasSo: boolean;
-  /** Any money received on the sales order. */
+  /** Any money recorded on the sales order, whether finance has confirmed it yet or not (chew, 18 Dec 2026). */
   firstPaymentReceived: boolean;
+  /** Money is recorded on the sales order, but finance has not confirmed any of it yet. */
+  paymentWaitingFinance?: boolean;
   /** Every Design step is done. */
   designDone: boolean;
   /** The sales order has a variation order that is not cancelled. */
@@ -85,7 +89,7 @@ export function stageComplete(key: FlowStepKey, f: FlowFacts): boolean {
   }
 }
 
-/** Linked to a sales order but nothing received: complete, yet the project waits on this stage. */
+/** Linked to a sales order but no payment recorded on it: complete, yet the project waits on this stage. */
 export function waitingFirstPayment(f: FlowFacts): boolean {
   return f.hasSo && !f.firstPaymentReceived;
 }
@@ -137,7 +141,7 @@ export interface FlowStageStatus {
   key: FlowStepKey;
   label: string;
   complete: boolean;
-  /** Complete but the project still waits here: Sales order linked, first payment not received. */
+  /** Complete but the project still waits here: Sales order linked, no payment recorded on it yet. */
   waiting: boolean;
   state: string;
   /** Design only: each Design step, in order. */
@@ -154,7 +158,9 @@ export interface ProjectFlow extends FlowView {
 function stageState(key: FlowStepKey, f: FlowFacts, design: readonly DesignStepStatus[], cats: readonly RenovationCategoryStatus[]): string {
   switch (key) {
     case "signed":
-      return !f.hasSo ? "No sales order yet" : f.firstPaymentReceived ? "First payment received" : "Waiting first payment";
+      if (!f.hasSo) return "No sales order yet";
+      if (!f.firstPaymentReceived) return "Waiting first payment";
+      return f.paymentWaitingFinance ? "First payment recorded, finance to confirm" : "First payment received";
     case "design": {
       if (f.designDone) return "Design done";
       return `${design.filter((s) => s.done).length} of ${design.length} steps done`;
