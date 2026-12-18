@@ -225,7 +225,7 @@ export function ProfitAndLoss() {
                     {tableColumns.map((c) => (
                       <th key={c.key} colSpan={2} style={{ ...th, background: c.cumulative ? C.band : C.surface, borderLeft: `1px solid ${C.rule}` }}>
                         {c.label}
-                        {"sub" in c && <div style={{ fontSize: 11, letterSpacing: 0, textTransform: "none", fontWeight: 400, color: C.muted, marginTop: 2 }}>{c.sub}</div>}
+                        {"sub" in c && typeof c.sub === "string" && <div style={{ fontSize: 11, letterSpacing: 0, textTransform: "none", fontWeight: 400, color: C.muted, marginTop: 2 }}>{c.sub}</div>}
                       </th>
                     ))}
                   </tr>
