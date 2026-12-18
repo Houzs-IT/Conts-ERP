@@ -298,7 +298,6 @@ const SoLineCardInner = ({
   actions?: ReactNode;
   /** Quotation only: Qty takes up to 3 decimals (5.5 FT), saved as the line's measure. SO lines stay whole numbers. */
   decimalQty?: boolean;
-  /** Quotation only: photos upload at once and the line keeps their keys, which the quotation's save carries. */
   quotationPhotos?: boolean;
 }) => {
   const notify = useNotify();

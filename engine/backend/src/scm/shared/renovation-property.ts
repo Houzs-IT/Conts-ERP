@@ -141,9 +141,9 @@ export function readPropertyInput(raw: Record<string, unknown> | null | undefine
   };
 }
 
-/** What a renovation sales order must carry before it is saved (not a draft): customer name, phone, address line 1,
-    property type, layout, sq ft. A new record also needs address line 2, state, city and postcode, so an old
-    record with blanks still saves. The project asks the same. */
+// What a renovation sales order must carry before it is saved (not a draft): customer name, phone, address line 1,
+// property type, layout, sq ft. A new record also needs address line 2, state, city and postcode, so an old
+// record with blanks still saves. The project asks the same.
 export function renoSoRequiredProblems(f: {
   customerName: string;
   phone: string;

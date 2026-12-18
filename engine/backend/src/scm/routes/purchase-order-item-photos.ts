@@ -42,7 +42,7 @@ purchaseOrderItemPhotos.use('*', supabaseAuth);
 
 type Ctx = Context<{ Bindings: Env; Variables: Variables }>;
 
-export const MAX_PHOTO_BYTES = 10 * 1024 * 1024; // 10 MB — same ceiling as the SO route
+export const MAX_PHOTO_BYTES = 10 * 1024 * 1024; // 10 MB, same ceiling as the SO route
 
 /** PO-owned keys live under this prefix; everything else in photo_urls is a
  *  carried SO key (or a future producer) and is not this route's to delete. */

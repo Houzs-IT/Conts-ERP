@@ -263,7 +263,7 @@ export function SaveAsPackageDialog({ docNo, defaultName, sections, open, onClos
     <ModalOverlay open={open} onClose={onClose} size="lg" title={`Save ${docNo} as a package`} icon={<FileDown size={16} />}
       footer={(
         <div className="flex w-full flex-wrap items-center gap-2">
-          <label className="flex min-h-11 items-center gap-1.5 text-[12.5px] text-ink-secondary"><input type="checkbox" checked={openIt} onChange={(e) => setOpenIt(e.target.checked)} /> Open it after saving to fill SLA days</label>
+          <label className="flex min-h-11 items-center gap-1.5 text-[12.5px] text-ink-secondary"><input type="checkbox" checked={openIt} onChange={(event) => setOpenIt(event.target.checked)} /> Open it after saving to fill SLA days</label>
           <span className="flex-1" />
           <Button variant="secondary" className="min-h-11" onClick={onClose}>Cancel</Button>
           <Button variant={isReplace ? 'danger' : 'primary'} className="min-h-11" disabled={!canSave} onClick={() => void save()}>
@@ -285,7 +285,7 @@ export function SaveAsPackageDialog({ docNo, defaultName, sections, open, onClos
         {isReplace ? (
           <div className="space-y-2">
             <Field label="Package to replace">
-              <select className={cn(inputCls, 'min-h-11')} value={targetId} onChange={(e) => setTargetId(e.target.value)}>
+              <select className={cn(inputCls, 'min-h-11')} value={targetId} onChange={(event) => setTargetId(event.target.value)}>
                 <option value="">{packages.isLoading ? 'Loading…' : 'Choose a package or kit'}</option>
                 {(packages.data?.packages ?? []).map((p) => <option key={p.id} value={p.id}>{p.code} · {p.name} ({STATUS_LABEL[p.status]})</option>)}
               </select>
@@ -298,9 +298,9 @@ export function SaveAsPackageDialog({ docNo, defaultName, sections, open, onClos
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <Field label="Code"><input className={cn(inputCls, 'min-h-11 font-mono uppercase')} value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} /></Field>
-            <Field label="Name"><input className={cn(inputCls, 'min-h-11')} value={name} onChange={(e) => setName(e.target.value)} /></Field>
-            <Field label="Type"><select className={cn(inputCls, 'min-h-11')} value={kind} onChange={(e) => setKind(e.target.value as PackageKind)}><option value="PACKAGE">{KIND_LONG.PACKAGE}</option><option value="KIT">{KIND_LONG.KIT}</option><option value="PACKAGE_KIT">{KIND_LONG.PACKAGE_KIT}</option></select></Field>
+            <Field label="Code"><input className={cn(inputCls, 'min-h-11 font-mono uppercase')} value={code} onChange={(event) => setCode(event.target.value.toUpperCase())} /></Field>
+            <Field label="Name"><input className={cn(inputCls, 'min-h-11')} value={name} onChange={(event) => setName(event.target.value)} /></Field>
+            <Field label="Type"><select className={cn(inputCls, 'min-h-11')} value={kind} onChange={(event) => setKind(event.target.value as PackageKind)}><option value="PACKAGE">{KIND_LONG.PACKAGE}</option><option value="KIT">{KIND_LONG.KIT}</option><option value="PACKAGE_KIT">{KIND_LONG.PACKAGE_KIT}</option></select></Field>
           </div>
         )}
         <div className="max-h-[42vh] overflow-auto rounded-lg border border-border">

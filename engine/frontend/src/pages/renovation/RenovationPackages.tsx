@@ -20,7 +20,7 @@ import { KindPill, PackageStatusPill, SlaPill } from './renovationPackageParts';
 import { cn } from '../../lib/utils';
 
 const COLUMNS: Column<PackageRow>[] = [
-  { key: 'kind', label: 'Type', width: '110px', getValue: (r) => KIND_LABEL[r.kind], render: (r) => <KindPill kind={r.kind} /> },
+  { key: 'kind', label: 'Type', width: '110px', getValue: (pkg) => KIND_LABEL[pkg.kind], render: (pkg) => <KindPill kind={pkg.kind} /> },
   { key: 'code', label: 'Code', alwaysVisible: true, getValue: (r) => r.code, disableFilter: true, render: (r) => <span className="font-mono font-semibold text-primary">{r.code}</span> },
   { key: 'name', label: 'Name', getValue: (r) => r.name, render: (r) => <span className="font-semibold">{r.name}</span> },
   { key: 'building', label: 'Building', getValue: (r) => r.building || 'Any', render: (r) => <span className="text-ink-secondary">{r.building || 'Any'}</span> },

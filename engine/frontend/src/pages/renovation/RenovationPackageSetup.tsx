@@ -52,7 +52,7 @@ export function RenovationPackageSetup(): ReactElement {
   const changeKind = (k: PackageKind) => {
     setKind(k);
     if (!codeTyped.current) setCode('');
-    if (k === 'PACKAGE_KIT') setAreas((a) => withNoAreaGroup(a.length === 1 && !a[0].heading ? [emptyArea('Living room'), a[0]] : a));
+    if (k === 'PACKAGE_KIT') setAreas((currentAreas) => withNoAreaGroup(currentAreas.length === 1 && !currentAreas[0].heading ? [emptyArea('Living room'), currentAreas[0]] : currentAreas));
     else if (k === 'KIT') setAreas((a) => [{ ...emptyArea(''), lines: a.flatMap((s) => s.lines) }]);
     else setAreas((a) => (a.length === 1 && !a[0].heading ? [{ ...emptyArea('Living room'), lines: a[0].lines }, emptyArea('Master bedroom')] : a));
     setCur(0);

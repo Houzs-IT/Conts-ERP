@@ -503,7 +503,7 @@ export async function renderSalesOrderInto(
           if (isAttachmentKey(key)) return attached.readBlob(key);
           const ownerId = photoOwners.get(key);
           if (!ownerId) return Promise.reject(new Error('photo_owner_missing'));
-          return fetchLinePhotoForPdf((k) => (opts?.quotation ? fetchRenoLinePhotoBlob(header.doc_no, ownerId, k) : fetchSoItemPhotoBlob(header.doc_no, ownerId, k)), key);
+          return fetchLinePhotoForPdf((photoKey) => (opts?.quotation ? fetchRenoLinePhotoBlob(header.doc_no, ownerId, photoKey) : fetchSoItemPhotoBlob(header.doc_no, ownerId, photoKey)), key);
         },
         blobToSquarePdfImage,
       )

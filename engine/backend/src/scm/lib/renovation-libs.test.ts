@@ -66,9 +66,9 @@ describe('quotation line photos', () => {
   });
 
   test('converting a quotation puts the line photos on the sales order line', () => {
-    const r = normaliseSections([{ lines: [{ kind: 'ITEM', itemCode: 'RN-X', unitPriceSen: 500, photoUrls: [key] }, { kind: 'ITEM', itemCode: 'RN-Y', unitPriceSen: 500 }] }]);
-    if (!r.ok) throw new Error(r.problems.join());
-    const rows = mirrorRowsFor(r.value, () => 'name', 1);
+    const normalised = normaliseSections([{ lines: [{ kind: 'ITEM', itemCode: 'RN-X', unitPriceSen: 500, photoUrls: [key] }, { kind: 'ITEM', itemCode: 'RN-Y', unitPriceSen: 500 }] }]);
+    if (!normalised.ok) throw new Error(normalised.problems.join());
+    const rows = mirrorRowsFor(normalised.value, () => 'name', 1);
     expect(rows.map((x) => x.photo_urls)).toEqual([[key], undefined]);
   });
 });

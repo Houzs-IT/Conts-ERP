@@ -70,14 +70,14 @@ describe('a saved quotation on the sales order form', () => {
 
   test("a line's photos open on the row, save back, and a removed photo leaves the line", () => {
     const keys = ['reno-lines/1/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jpg', 'reno-lines/1/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb.jpg'];
-    const s = seedOf([section('A', [line({ photoUrls: keys })])]);
-    expect(s.lines[0].photoUrls).toEqual(keys);
-    expect(saved(s)[0].lines[0].photoUrls).toEqual(keys);
-    const withoutFirst = sectionsFromForm(s.rooms, [{ ...s.lines[0], photoUrls: [keys[1]] }], s.lineRoom, s.sources)[0].lines[0];
+    const seed = seedOf([section('A', [line({ photoUrls: keys })])]);
+    expect(seed.lines[0].photoUrls).toEqual(keys);
+    expect(saved(seed)[0].lines[0].photoUrls).toEqual(keys);
+    const withoutFirst = sectionsFromForm(seed.rooms, [{ ...seed.lines[0], photoUrls: [keys[1]] }], seed.lineRoom, seed.sources)[0].lines[0];
     expect(withoutFirst.photoUrls).toEqual([keys[1]]);
-    const none = sectionsFromForm(s.rooms, [{ ...s.lines[0], photoUrls: [] }], s.lineRoom, s.sources)[0].lines[0];
+    const none = sectionsFromForm(seed.rooms, [{ ...seed.lines[0], photoUrls: [] }], seed.lineRoom, seed.sources)[0].lines[0];
     expect(none.photoUrls).toEqual([]);
-    expect(quotationLines(saved(s)).rows[0].photo_urls).toEqual(keys);
+    expect(quotationLines(saved(seed)).rows[0].photo_urls).toEqual(keys);
   });
 
   test('the site address and property come back as they went in', () => {

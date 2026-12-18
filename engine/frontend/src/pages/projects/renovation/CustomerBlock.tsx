@@ -298,7 +298,7 @@ export function CustomerBlock({
         </Cell>
         <Cell label="Phone" required missing={miss("Phone number")}>
           <div className={cn(miss("Phone number") && "rounded-md ring-2 ring-err/30")}>
-            <PhoneInput className={input} value={value.customerPhone} onChange={(v) => set({ customerPhone: v })} disabled={off("customerPhone")} aria-label="Phone" />
+            <PhoneInput className={input} value={value.customerPhone} onChange={(phone) => set({ customerPhone: phone })} disabled={off("customerPhone")} aria-label="Phone" />
           </div>
         </Cell>
         <Cell label="Email" htmlFor={id("email")}>
