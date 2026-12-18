@@ -149,7 +149,8 @@ function parentOf(groups: NavGroup[], path: string) {
 export function activeKey(groups: NavGroup[], path: string) {
   let best: { key: string; len: number } | null = null;
   for (const g of groups) for (const it of [...g.items, ...g.items.flatMap(i => i.children ?? [])]) {
-    if (!it.path) continue;
+    // A heading opens the entry under it, which is the one that is current.
+    if (!it.path || ('heading' in it && it.heading)) continue;
     if (it.path === path) return it.key;
     if (it.path !== '/' && path.startsWith(it.path + '/') && (!best || it.path.length > best.len)) best = { key: it.key, len: it.path.length };
   }
@@ -393,7 +394,7 @@ export default function Sidebar({ path, navigate, open, onToggle }: Props) {
                   {isOpen && it.children && (
                     <div style={{ margin: `2px 0 4px ${look.tile ? 22 : 20}px`, paddingLeft: 12, borderLeft: `1px solid ${look.rule}`, display: 'flex', flexDirection: 'column', gap: 1 }}>
                       {it.children.map(c => {
-                        const on = c.path === path;
+                        const on = !c.heading && c.path === path;
                         return (
                           <a key={c.key} href={c.path} onClick={e => { if (!opensInPlace(e)) return; e.preventDefault(); navigate(c.path); }} aria-current={on ? 'page' : undefined}
                             onPointerEnter={() => linkSoon(c.path)}
@@ -401,12 +402,12 @@ export default function Sidebar({ path, navigate, open, onToggle }: Props) {
                             title={countOf(c.badge) > 0 ? `${c.label}: ${countWords(c.badge, countOf(c.badge))}` : undefined}
                             style={{
                               display: 'flex', alignItems: 'center', gap: 8, height: shell.navItemL3,
-                              padding: '0 9px', borderRadius: 7, cursor: 'pointer', border: 'none', width: '100%',
+                              padding: `0 9px 0 ${9 + (c.indent ?? 0) * 12}px`, borderRadius: 7, cursor: 'pointer', border: 'none', width: '100%',
                               font: 'inherit', textAlign: 'left', textDecoration: 'none', boxSizing: 'border-box',
-                              color: on ? look.textOn : look.faint,
+                              color: on || c.heading ? look.textOn : look.faint,
                               background: on ? look.childOnBg : 'transparent',
                               boxShadow: on ? look.childOnShadow : 'none',
-                              fontWeight: on ? 500 : 400,
+                              fontWeight: on || c.heading ? 500 : 400,
                             }}>
                             <span style={{ flex: 1, minWidth: 0, fontSize: text.meta, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.label}</span>
                             {countOf(c.badge) > 0 && <span style={badge(on)}>{countLabel(countOf(c.badge))}</span>}

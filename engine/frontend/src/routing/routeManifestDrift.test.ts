@@ -103,7 +103,8 @@ describe("executable route contract", () => {
     // 209 since 2026-11-25 (Conts): +1 /scm/my-commission (each person's own commission).
     // 212 since 2026-12-11 (Conts): +1 /scm/staff-emails (Staff emails, finance's setup).
     // 213 since 2026-12-14 (Conts): +1 /ai-actions (approve the AI Connector's high-risk changes).
-    expect(STAFF_ROUTE_PATTERNS).toHaveLength(214);
+    // 215 since 2026-12-18 (Conts): +1 /scm/pnl (Profit and loss by department).
+    expect(STAFF_ROUTE_PATTERNS).toHaveLength(215);
     expect(new Set(STAFF_ROUTE_PATTERNS).size).toBe(STAFF_ROUTE_PATTERNS.length);
     expect([...STAFF_ROUTE_PATTERNS].sort()).toEqual([...appPages].sort());
   });
@@ -162,7 +163,8 @@ describe("executable route contract", () => {
     // 219 since 2026-11-25: +1 /scm/my-commission.
     // 228 since 2026-12-11: +1 /scm/staff-emails.
     // 229 since 2026-12-14: +1 /ai-actions.
-    expect(ROUTE_CONTRACT).toHaveLength(230);
+    // 231 since 2026-12-18: +1 /scm/pnl.
+    expect(ROUTE_CONTRACT).toHaveLength(231);
   });
 
   it("keeps every desktop nav destination on a live staff route", () => {
