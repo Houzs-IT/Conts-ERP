@@ -37,6 +37,7 @@ export const allow = {
   'functions/api/table-layouts/index.ts': 'A person\'s own saved table views; company views are management-only inside (mayShare).',
   'functions/api/coverage-fleet/index.ts': 'Supply chain (Transportation): field and owner accounts are refused by the middleware; same data as drivers/vehicles.',
   'functions/api/supply-chain/mcp-recheck.ts': 'Server to server for the Dream Crafter AI Connector: the engine\'s signed statement is the credential; the answer applies this person\'s own rules (active, mayUseScmEngine, AI Connector approval, levelsFor).',
+  'functions/api/supply-chain/pnl-rental-split.ts': 'Server to server for the engine\'s Profit and loss · Rental: the engine\'s signed statement is the credential; the answer applies this person\'s own rules (active, and may open the Unit report: accessFor + canManage on /api/portfolio/owner-report).',
   'functions/api/mcp/index.ts': 'The AI Connector (MCP): the connector token is the credential, and every read runs as its person through the session middleware, so their own access applies to every handler.',
   'functions/api/mcp/proactive/unsubscribe.ts': 'The unsubscribe link in a morning brief / alert email, opened from a mail client with no cookie; the 32-character random token in the link is the credential, and it can only turn the emails of that one person off (GET only shows the button).',
   'functions/api/mcp/oauth/register.ts': 'OAuth client registration for the AI Connector, called by the AI app before anyone signs in; registering grants nothing.',

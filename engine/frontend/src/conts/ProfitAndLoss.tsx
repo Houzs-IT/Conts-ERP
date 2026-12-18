@@ -14,14 +14,14 @@ import { useQueries } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Download, Printer } from "lucide-react";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 import { fmtSenPlain } from "../vendor/shared/format";
-import { mergeColumns, monthlyLinesAtLevel, pnlLines, type FlatLine, type MonthlyLine } from "../vendor/scm/lib/report-monthly";
+import { mergeColumns, monthlyLinesAtLevel, monthsBack, pnlLines, type FlatLine, type MonthlyLine } from "../vendor/scm/lib/report-monthly";
 import { monthlyTable, type ReportSheet } from "../vendor/scm/lib/report-sheet";
 import { downloadReportXlsx } from "../vendor/scm/lib/report-sheet-xlsx";
 import { generateReportPdf } from "../vendor/scm/lib/report-sheet-pdf";
 import { useSubDepartments } from "./subDepartmentQueries";
 import {
-  LEVELS, MONTH_NAMES, SPANS, lessLines, monthWords, periodColumns, planFor, queryString, tilesOf, viewInfo, viewOf,
-  type PnlQuery, type Span,
+  LEVELS, MONTH_NAMES, SPANS, addSplits, lessLines, monthWords, periodColumns, planFor, queryString, rentalSplitLines, splitColumns, splitTilesOf,
+  tilesOf, viewInfo, viewOf, type PnlQuery, type RentalSplit, type Span,
 } from "./profitAndLoss";
 
 type PnlResponse = Parameters<typeof pnlLines>[0];
@@ -76,8 +76,26 @@ export function ProfitAndLoss() {
 
   const subs = useSubDepartments();
   const plan = subs.data ? planFor(view, subs.data.subDepartments) : null;
-  const columns = useMemo(() => periodColumns(latest, span), [latest, span]);
+  const periodColumnsAll = useMemo(() => periodColumns(latest, span), [latest, span]);
   const reads: PnlQuery[] = plan && !("missing" in plan) ? [plan.plus, ...plan.minus] : [];
+
+  /* Rental by contract type (finance, 18 Dec 2026): the Unit report's totals, month by month, added up for the period;
+     the ledger is read for the period alone (its lines below Gross profit, and LM's account). If the Unit report's
+     figures cannot be had, the page says why and shows the ledger's ordinary Rental statement instead. */
+  const split = view === "rental";
+  const splitMonths = split ? monthsBack(latest, span) : [];
+  const splitReads = useQueries({
+    queries: splitMonths.map((m) => ({
+      queryKey: ["conts-rental-split", m],
+      queryFn: () => authedFetch<RentalSplit>(`/accounting/reports/rental-split?month=${m}`),
+      staleTime: 60_000,
+      retry: false,
+    })),
+  });
+  const splitFailed = splitReads.find((r) => r.isError);
+  const splitLoading = splitReads.some((r) => r.isLoading);
+  const splitOn = split && !splitFailed;
+  const columns = splitOn ? periodColumnsAll.slice(0, 1) : periodColumnsAll;
 
   /* One request per column and per P&L the view reads: the view's own, then each it is less. */
   const results = useQueries({
@@ -87,7 +105,7 @@ export function ProfitAndLoss() {
       staleTime: 30_000,
     }))),
   });
-  const loading = subs.isLoading || results.some((r) => r.isLoading);
+  const loading = subs.isLoading || results.some((r) => r.isLoading) || (splitOn && splitLoading);
   const failed = subs.isError || results.some((r) => r.isError);
   const perColumn: Array<{ key: string; lines: FlatLine[] }> = columns.flatMap((col, i) => {
     const got = reads.map((_, j) => results[i * reads.length + j]?.data);
@@ -95,23 +113,28 @@ export function ProfitAndLoss() {
     const [own, ...less] = (got as PnlResponse[]).map(pnlLines);
     return [{ key: col.key, lines: lessLines(own!, less) }];
   });
-  const lines = mergeColumns(perColumn);
+  const splitData = splitOn && !splitLoading ? splitReads.map((r) => r.data).filter((d): d is RentalSplit => !!d) : [];
+  const periodLines = perColumn.find((c) => c.key === columns[0]!.key)?.lines;
+  const splitLines = splitOn && periodLines && splitData.length === splitMonths.length ? rentalSplitLines(addSplits(splitData), periodLines) : null;
+  const lines = splitOn ? (splitLines ?? []) : mergeColumns(perColumn);
   /* The profits as the design writes them: Gross profit, Net profit (the ledger prints them in capitals). */
   const NET_LABEL: Record<string, string> = { "net:gross": "Gross profit", "net:pbt": "Profit before tax", "net:net": "Net profit" };
   const shown = monthlyLinesAtLevel(lines, level).map((l) => (NET_LABEL[l.id] ? { ...l, label: NET_LABEL[l.id]! } : l));
   const period = perColumn.find((c) => c.key === columns[0]!.key);
-  const tiles = period ? tilesOf(period.lines) : null;
+  const tiles = splitOn ? (splitLines ? splitTilesOf(splitLines) : null) : period ? tilesOf(period.lines) : null;
   const periodName = columns[0]!.label.replace(/^Total /, "");
+  const tableColumns = splitOn ? splitColumns(periodName) : columns;
 
   const fileBase = `pnl-${view}-${columns[columns.length - 1]!.key}-to-${latest}`;
   const sheet = (): ReportSheet => ({
     title: info.title,
     subtitle: `${periodName} · level ${level}`,
     meta: [{ label: "Period", value: periodName }, { label: "Department", value: info.label }],
-    tables: [monthlyTable(columns, shown, false)],
+    tables: [monthlyTable(tableColumns, shown, false)],
     fmt: fmtSenPlain,
   });
   const retry = () => { void subs.refetch(); results.forEach((r) => { if (r.isError) void r.refetch(); }); };
+  const retrySplit = () => splitReads.forEach((r) => { if (r.isError) void r.refetch(); });
 
   const name = info.title.replace(/^Profit and loss · /, "");
   const years = Array.from({ length: Number(latestOpen.slice(0, 4)) - FIRST_YEAR + 1 }, (_, i) => String(FIRST_YEAR + i));
@@ -119,8 +142,8 @@ export function ProfitAndLoss() {
   const withPct = (l: MonthlyLine) => l.kind === "net";
   const stats = tiles ? [
     { name: "GROSS PROFIT", v: fmtSenPlain(tiles.grossProfitSen), unit: "RM ", note: `${periodName} · ${info.label}`, dark: true },
-    { name: "TOTAL INCOME", v: fmtSenPlain(tiles.incomeSen), unit: "RM ", note: "Trading income" },
-    { name: "COST OF SALES", v: fmtSenPlain(tiles.costSen), unit: "RM ", note: "Direct costs" },
+    { name: "TOTAL INCOME", v: fmtSenPlain(tiles.incomeSen), unit: "RM ", note: splitOn ? "Unit managing income" : "Trading income" },
+    { name: "COST OF SALES", v: fmtSenPlain(tiles.costSen), unit: "RM ", note: splitOn ? "Rental (cost): owner payout" : "Direct costs" },
     { name: "GROSS MARGIN", v: tiles.marginPct === null ? "–" : `${tiles.marginPct.toFixed(1)}%`, unit: "", note: tiles.marginPct === null ? "No income in this period" : "Gross profit ÷ income" },
   ] : [];
 
@@ -184,6 +207,11 @@ export function ProfitAndLoss() {
             ))}
           </div>
 
+          {splitFailed && (
+            <div role="alert" style={{ color: C.bad }}>
+              The Unit report figures for {periodName} did not load ({splitFailed.error instanceof Error ? splitFailed.error.message : "no answer"}), so this is the ledger's ordinary Rental statement. <button type="button" onClick={retrySplit}>Retry</button>
+            </div>
+          )}
           {failed && (
             <div role="alert" style={{ color: C.bad }}>Part of the statement did not load. <button type="button" onClick={retry}>Retry</button></div>
           )}
@@ -194,8 +222,11 @@ export function ProfitAndLoss() {
                 <thead>
                   <tr>
                     <th style={{ ...th, textAlign: "left", position: "sticky", left: 0, zIndex: 2, background: C.surface, boxShadow: `1px 0 0 ${C.rule}` }}>{info.label} P&L</th>
-                    {columns.map((c) => (
-                      <th key={c.key} colSpan={2} style={{ ...th, background: c.cumulative ? C.band : C.surface, borderLeft: `1px solid ${C.rule}` }}>{c.label}</th>
+                    {tableColumns.map((c) => (
+                      <th key={c.key} colSpan={2} style={{ ...th, background: c.cumulative ? C.band : C.surface, borderLeft: `1px solid ${C.rule}` }}>
+                        {c.label}
+                        {"sub" in c && <div style={{ fontSize: 11, letterSpacing: 0, textTransform: "none", fontWeight: 400, color: C.muted, marginTop: 2 }}>{c.sub}</div>}
+                      </th>
                     ))}
                   </tr>
                 </thead>
@@ -205,10 +236,12 @@ export function ProfitAndLoss() {
                     return (
                       <tr key={l.id} style={{ background: look.bg }}>
                         <td style={{ ...td, textAlign: "left", padding: `8px 12px 8px ${14 + Math.max(0, l.depth - 1) * 16 + (l.depth > 0 ? 16 : 0)}px`, fontWeight: look.weight, position: "sticky", left: 0, zIndex: 1, background: look.bg, boxShadow: `1px 0 0 ${C.rule}`, whiteSpace: "normal", minWidth: 240 }}>{l.label}</td>
-                        {columns.map((c) => {
+                        {tableColumns.map((c) => {
                           const cell = l.cells[c.key];
+                          /* The split's own lines: a contract type with no figure on the line (PS and LM have no Rental (Cost)) shows a dash. */
+                          const dash = !cell && l.id.startsWith("split:") && l.kind !== "block";
                           const band = c.cumulative && l.kind !== "net" && l.kind !== "total" ? C.band : undefined;
-                          const v = l.kind === "block" || !cell ? "" : fmtSenPlain(cell.amountSen);
+                          const v = dash ? "–" : l.kind === "block" || !cell ? "" : fmtSenPlain(cell.amountSen);
                           return [
                             <td key={`${c.key}-v`} style={{ ...td, fontWeight: look.weight, borderLeft: `1px solid ${C.rule}`, ...(band ? { background: band } : {}), color: cell && cell.amountSen < 0 && l.kind === "net" ? C.bad : "inherit" }}>{v}</td>,
                             <td key={`${c.key}-p`} style={{ ...pctTd, ...(band ? { background: band } : {}) }}>{cell && withPct(l) && cell.pct !== null ? `${cell.pct.toFixed(1)}%` : ""}</td>,
@@ -227,7 +260,10 @@ export function ProfitAndLoss() {
             </p>
           )}
           <p style={{ margin: 0, color: C.muted, fontSize: 12 }}>
-            {latest === latestOpen ? `${monthWords(latest)} is still open: its figures are to date. ` : ""}From the ledger: a voucher counts in the department and team it is tagged to.
+            {latest === latestOpen ? `${monthWords(latest)} is still open: its figures are to date. ` : ""}
+            {splitOn
+              ? "PS: the Unit report's Operator share. LT and R2R: their Net Income on the Unit report, less the Owner payout as Rental (Cost). LM: ledger account 550-0060 Long Term Income. Below Gross profit: Rental's own ledger lines, in Total rental."
+              : "From the ledger: a voucher counts in the department and team it is tagged to."}
           </p>
         </>
       )}
