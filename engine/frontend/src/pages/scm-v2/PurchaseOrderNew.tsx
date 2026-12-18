@@ -56,7 +56,7 @@ import { CreditorRematchSummary } from './CreditorRematchSummary';
 import { creditorIdsForLines } from './po-creditor-options';
 import { useMfgProducts, useMaintenanceConfig, useSpecialAddons, mfgCategoryLabel } from '../../vendor/scm/lib/mfg-products-queries';
 import { activeOptions, maintPickerValues, fmtMoneySen } from '@2990s/shared';
-import { useFabricTrackings, fabricOptionLabel } from '../../vendor/scm/lib/fabric-queries';
+import { useFabricTrackings, fabricOptionLabel, type FabricTrackingRow } from '../../vendor/scm/lib/fabric-queries';
 import { poMissingOptionLabels } from '../../conts/flowRules';
 import { lineProjectOf, projectFromLines, projectsOfReceipt, type LineProject } from '../../conts/poProject';
 import { PoLineProjectField } from '../../conts/PoLineProjectField';
@@ -85,7 +85,8 @@ import { DateField } from "../../vendor/scm/components/DateField";
 import { PurchaseOrderHeaderCard, type PoHeaderDateKey } from './PurchaseOrderHeaderCard';
 import { PurchaseOrderReceiptPanel } from './PurchaseOrderReceiptPanel';
 import layout from './PurchaseOrderLayout.module.css';
-import { CURTAIN_LAYER_OPTIONS, curtainLayerOf, purchaseLineVariantCategory, showsVariantEditor } from '../../vendor/scm/lib/variant-editor-groups';
+import { extraFabricCodesOf, purchaseLineVariantCategory, showsVariantEditor } from '../../vendor/scm/lib/variant-editor-groups';
+import { CurtainExtraFabrics } from '../../vendor/scm/components/CurtainExtraFabrics';
 
 const ICON    = { size: 16, strokeWidth: 1.75 } as const;
 const SM_ICON = { size: 14, strokeWidth: 1.75 } as const;
@@ -284,6 +285,9 @@ export const PurchaseOrderNew = () => {
   const maint =
     supplierMaintQ.data?.data ?? masterMaintQ.data?.data ?? null;
   const fabrics = useFabricTrackings().data ?? [];
+  const curtainFabricOptions = (selectedCode: string): FabricTrackingRow[] =>
+    fabrics.filter((fabric) => fabric.is_active !== false || fabric.fabric_code === selectedCode)
+      .sort((a, b) => byText(fabricOptionLabel(a), fabricOptionLabel(b)));
 
   // Special Orders pool from special_addons (Backend↔POS parity, Loo
   // 2026-06-08), filtered by category. The FULL rows feed the shared
@@ -1544,33 +1548,41 @@ export const PurchaseOrderNew = () => {
                     {variantCategory === 'curtain' && (
                       <div className={styles.formGrid4}>
                         <label className={styles.field}>
-                          <span className={styles.fieldLabel}>Fabrics</span>
+                          <span className={styles.fieldLabel}>Fabric 1</span>
                           <select
                             className={styles.fieldSelect}
                             value={String(l.variants.fabricCode ?? '')}
                             onChange={(changeEvent) => setVariant(l.rid, 'fabricCode', changeEvent.target.value)}
                           >
                             <option value="" disabled>Select…</option>
-                            {[...fabrics.filter((f) => f.is_active !== false || f.fabric_code === String(l.variants.fabricCode ?? ''))].sort((a, b) => byText(fabricOptionLabel(a), fabricOptionLabel(b))).map((f) => (
-                              <option key={f.id} value={f.fabric_code}>
-                                {fabricOptionLabel(f)}
+                            {curtainFabricOptions(String(l.variants.fabricCode ?? '')).map((fabric) => (
+                              <option key={fabric.id} value={fabric.fabric_code}>
+                                {fabricOptionLabel(fabric)}
                               </option>
                             ))}
                           </select>
                         </label>
-                        <label className={styles.field}>
-                          <span className={styles.fieldLabel}>Layers</span>
-                          <select
-                            className={styles.fieldSelect}
-                            value={curtainLayerOf(l.variants)}
-                            onChange={(changeEvent) => setVariant(l.rid, 'curtainLayer', changeEvent.target.value)}
-                          >
-                            <option value="" disabled>Select…</option>
-                            {CURTAIN_LAYER_OPTIONS.map((layer) => (
-                              <option key={layer.value} value={layer.value}>{layer.label}</option>
-                            ))}
-                          </select>
-                        </label>
+                        <CurtainExtraFabrics
+                          codes={extraFabricCodesOf(l.variants)}
+                          onChangeCodes={(codes) => setVariant(l.rid, 'extraFabricCodes', codes)}
+                          renderPicker={(code, onPick, label) => (
+                            <label className={styles.field}>
+                              <span className={styles.fieldLabel}>{label}</span>
+                              <select
+                                className={styles.fieldSelect}
+                                value={code}
+                                onChange={(changeEvent) => onPick(changeEvent.target.value)}
+                              >
+                                <option value="" disabled>Select…</option>
+                                {curtainFabricOptions(code).map((fabric) => (
+                                  <option key={fabric.id} value={fabric.fabric_code}>
+                                    {fabricOptionLabel(fabric)}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          )}
+                        />
                       </div>
                     )}
 

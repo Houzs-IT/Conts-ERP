@@ -25,7 +25,7 @@ import {
 } from './pdf-common';
 import { billToBlock } from './pdf-party-blocks';
 import { mfgCategoryLabel } from '../../shared/product-categories';
-import { loadFabricDescriptionMap, loadFabricSupplierMap } from './supplier-doc-data';
+import { extraFabricCodesForPrint, fabricCodesOfVariants, loadFabricDescriptionMap, loadFabricSupplierMap } from './supplier-doc-data';
 import { composeSoLineDescription } from './so-line-description';
 import { stripBookText } from './book-text';
 import {
@@ -242,10 +242,7 @@ const collectFabricCodes = (items: SoItem[]): string[] => {
   for (const it of items) {
     const v = it.variants;
     if (!v || typeof v !== 'object') continue;
-    for (const key of FABRIC_VARIANT_KEYS) {
-      const raw = v[key];
-      if (typeof raw === 'string' && raw.trim()) codes.add(raw.trim());
-    }
+    for (const code of fabricCodesOfVariants(v)) codes.add(code);
   }
   return [...codes];
 };
@@ -290,6 +287,8 @@ const variantLine = (
       }
     }
   }
+  const printedExtraFabrics = extraFabricCodesForPrint(v, fabricExtMap, fabricDescMap);
+  if (printedExtraFabrics.length > 0) mapped = { ...mapped, extraFabricCodes: printedExtraFabrics };
   return buildVariantSummary(it.item_group ?? null, mapped);
 };
 

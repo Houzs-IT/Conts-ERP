@@ -13,13 +13,8 @@ export const VARIANT_EDITOR_GROUPS: ReadonlySet<string> = new Set(['sofa', 'bedf
 export const showsVariantEditor = (category: string | null | undefined): boolean =>
   Boolean(category) && VARIANT_EDITOR_GROUPS.has(category ?? '');
 
-export const CURTAIN_LAYER_OPTIONS = [
-  { value: 'SINGLE', label: 'Single' },
-  { value: 'DOUBLE', label: 'Double' },
-] as const;
-
-export const curtainLayerOf = (variants: Record<string, unknown>): 'SINGLE' | 'DOUBLE' =>
-  String(variants.curtainLayer ?? '').toUpperCase() === 'DOUBLE' ? 'DOUBLE' : 'SINGLE';
+export const extraFabricCodesOf = (variants: Record<string, unknown>): string[] =>
+  Array.isArray(variants.extraFabricCodes) ? variants.extraFabricCodes.map((code) => String(code ?? '')) : [];
 
 type SkuCategoryFields = { category: string; sub_category?: string | null };
 

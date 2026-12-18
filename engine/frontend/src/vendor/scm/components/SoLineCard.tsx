@@ -73,7 +73,8 @@ import { DateField } from "./DateField";
 import { DiscountInput } from './DiscountInput';
 import { NumberInput, cleanNumericText } from './NumberInput';
 import { variantCategoryOf } from '../lib/renovationVariantCategory';
-import { CURTAIN_LAYER_OPTIONS, curtainLayerOf } from '../lib/variant-editor-groups';
+import { extraFabricCodesOf } from '../lib/variant-editor-groups';
+import { CurtainExtraFabrics } from './CurtainExtraFabrics';
 import { RenovationPhotoButton, qtyForAmount, renovationLineStyles as compactStyles } from './renovationSoLineCompact';
 
 const SYSTEM_WRITTEN_ITEM_CODES: ReadonlySet<string> = new Set(['RENO-ADJUST', 'RENO-PROGRESS', 'RENO-CREDIT']);
@@ -1460,7 +1461,7 @@ const SoLineCardInner = ({
           <div className={styles.variantsHead}>CURTAIN FABRIC</div>
           <div className={styles.variantsGrid}>
             <FabricColourCombobox
-              label="Fabrics" required={variantsRequired}
+              label="Fabric 1" required={variantsRequired}
               value={String(draft.variants.fabricCode ?? '')}
               disabled={!specOpen}
               pool={allowOpts?.fabrics ?? null}
@@ -1468,12 +1469,21 @@ const SoLineCardInner = ({
               itemCode={draft.itemCode || null}
               onSelect={pickFabricColour}
             />
-            <VariantSelect
-              label="Layers"
-              value={curtainLayerOf(draft.variants)}
-              disabled={!specOpen}
-              options={CURTAIN_LAYER_OPTIONS.map((layer) => ({ value: layer.value, priceSen: 0, display: layer.label }))}
-              onChange={(layer) => setVariant('curtainLayer', layer)}
+            <CurtainExtraFabrics
+              codes={extraFabricCodesOf(draft.variants)}
+              isDisabled={!specOpen}
+              onChangeCodes={(codes) => setVariant('extraFabricCodes', codes)}
+              renderPicker={(code, onPick, label) => (
+                <FabricColourCombobox
+                  label={label}
+                  value={code}
+                  disabled={!specOpen}
+                  pool={allowOpts?.fabrics ?? null}
+                  inactiveCodes={inactiveFabricCodes}
+                  itemCode={draft.itemCode || null}
+                  onSelect={(colour) => onPick(colour.colourId)}
+                />
+              )}
             />
           </div>
         </div>
