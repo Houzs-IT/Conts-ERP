@@ -1003,7 +1003,7 @@ const SoLineCardInner = ({
             </>
           )}
 
-          {!canMutatePhotos && !canStagePhotos
+          {!canMutatePhotos && !canStagePhotos && !canKeepPhotoKeys
             && photoUrls.length === 0 && pendingFiles.length === 0 && (
             <span className={styles.photoHint}>
               Read-only — photos can be edited in edit mode.
