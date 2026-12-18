@@ -8,6 +8,9 @@ import { fileToUpload, forwardClaims } from '../../_lib/claimsForward';
  *    GET  me, my-bank, receipts, receipts/:id/files/:fileId, requests, requests/:id/files/:fileId, float, jobs, units,
  *         accounts, projects                                                                  (everyone;
  *         requests are the person's own: a field worker sees what became of a Direct Pay to Supplier)
+ *    GET  formal-invoices: the person's requests and receipts whose formal invoice finance asked for, or that wait for
+ *         finance to accept the one sent (chew, 18 Dec 2026)                                   (everyone)
+ *    POST requests/:id/formal-invoice, receipts/:id/formal-invoice (multipart `file`): send it (everyone)
  *    GET  suppliers, purchase-orders, payees (who else a claim can be paid to by name)         (office staff)
  *    POST extract, receipts            multipart: `data` (JSON) and `file` (one or more)       (everyone)
  *    POST requests (multipart)                                                                (everyone; a field worker
@@ -24,7 +27,9 @@ import { fileToUpload, forwardClaims } from '../../_lib/claimsForward';
  *    GET  reno-review (requests waiting), reno-review/:id/files/:fileId                       (Review renovation claims)
  *    POST reno-review/:id/send (JSON `{}`, or multipart `data` and `file` when the reviewer changed the request: it goes
  *         on to finance as edited), reno-review/:id/reject (JSON `reason`)                                              (Review renovation claims) */
-const GET_ANYONE = /^(me|my-bank|receipts|receipts\/[^/]+\/files\/[^/]+|requests|requests\/[^/]+\/files\/[^/]+|float|jobs|units|accounts|projects|sub-departments)$/;
+const GET_ANYONE = /^(me|my-bank|receipts|receipts\/[^/]+\/files\/[^/]+|requests|requests\/[^/]+\/files\/[^/]+|float|jobs|units|accounts|projects|sub-departments|formal-invoices)$/;
+/** The formal invoice finance asked for, sent by the person (chew, 18 Dec 2026; engine conts/formal-invoice-routes.ts). */
+const POST_FORMAL_INVOICE = /^(requests|receipts)\/[^/]+\/formal-invoice$/;
 const GET_RENO_REVIEW = /^reno-review(\/[^/]+\/files\/[^/]+)?$/;
 const POST_RENO_REVIEW = /^reno-review\/[^/]+\/(send|reject)$/;
 const GET_OFFICE = /^(suppliers|purchase-orders|payees)$/;
@@ -102,6 +107,17 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
         entityTable: path === 'receipts' ? 'staff_receipts' : 'payment_requests', entityId: String(made?.id ?? ''),
         after: { no: made?.receiptNo ?? made?.requestNo, amountSen: form.data.amountSen ?? made?.amountSen, files: files.length,
           ...(balance ? { depositRequestId: path.split('/')[1] } : {}) }, source });
+    }
+    return res;
+  }
+  if (POST_FORMAL_INVOICE.test(path)) {
+    const form = await readForm(request);
+    if (form instanceof Response) return form;
+    const files = await Promise.all(form.files.map(fileToUpload));
+    const res = await forwardClaims(env, session, 'POST', `/${path}`, { files });
+    if (res.ok) {
+      await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'claims.formal_invoice_sent',
+        entityTable: path.startsWith('requests/') ? 'payment_requests' : 'staff_receipts', entityId: path.split('/')[1] ?? '', after: { files: files.length }, source });
     }
     return res;
   }

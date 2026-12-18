@@ -24,6 +24,9 @@
 //   /cleaning-invoices/*           outside cleaning jobs billed and paid, from Property OS (cleaning-billing.ts; office staff)
 //   GET  /finance-waiting          how many payment requests and claims wait for finance to pay (office staff; Property
 //                                  OS shows it on the Payment requests menu entry only to those who open the Ledger)
+//   GET  /formal-invoices          my requests and receipts whose formal invoice finance asked for, or that wait for
+//                                  finance to accept the one I sent (formal-invoice-routes.ts; chew, 18 Dec 2026)
+//   POST /requests/:id/formal-invoice, /receipts/:id/formal-invoice   { files } send it
 import { cleaningBillingRoutes } from './cleaning-billing';
 import { paginateAll } from '../scm/lib/paginate-all';
 import { Hono } from 'hono';
@@ -48,6 +51,7 @@ import { RENO_KIND_OF, loadSubDepartments, projectRenoKind, projectSide, subForS
 import { myRequestRoutes } from './payment-request-routes';
 import { renoReviewRoutes } from './reno-review-routes';
 import { utilityBillRoutes } from './utility-bill-routes';
+import { myFormalInvoicesHandler, sendReceiptFormalInvoiceHandler, sendRequestFormalInvoiceHandler } from './formal-invoice-routes';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- Hono context and PostgREST client, untyped as in the routes they sit beside */
 type Ctx = any;
@@ -546,6 +550,9 @@ export function myClaimsRouter(source: 'session' | 'forward') {
   r.get('/finance-waiting', financeWaitingHandler);
   r.get('/suppliers', suppliersHandler);
   r.get('/purchase-orders', purchaseOrdersHandler);
+  r.get('/formal-invoices', myFormalInvoicesHandler);
+  r.post('/receipts/:id/formal-invoice', sendReceiptFormalInvoiceHandler);
+  r.post('/requests/:id/formal-invoice', sendRequestFormalInvoiceHandler);
   myRequestRoutes(r);
   utilityBillRoutes(r);
   if (source === 'forward') renoReviewRoutes(r);

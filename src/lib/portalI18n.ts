@@ -256,6 +256,9 @@ const en = {
     keeper: 'Petty cash you keep', balance: 'Cash you should hold', float: (amount: string): string => `Float ${amount}`,
     belowZero: 'Below zero: the next top-up pays you back.', low: 'Running low.', askTopUp: 'Ask for a top-up', topUpAsked: 'Top-up asked for',
     askedTopUp: 'Finance has been asked for a top-up.', onFloat: 'Receipts on your float this month', by: (name: string): string => `by ${name}`,
+    owedTitle: 'Formal invoices to send', owedIntro: "Finance needs the supplier's or shop's formal invoice for these. Send it here.",
+    owedAsked: (note: string): string => `Finance asked for: ${note}`, owedQuote: 'Paid on a quotation: send the formal invoice.', owedNeeded: 'Finance needs the formal invoice.',
+    owedSent: 'Sent. Waiting for finance to check it.', owedPhoto: 'Photo or PDF of the formal invoice', owedSend: 'Send to finance', owedDone: 'Formal invoice sent to finance', owedNeedFile: 'Add a photo of the formal invoice.',
   },
   claimPay: {
     label: 'How you are paid back', pettyCash: 'Petty Cash (Claim)', direct: 'Direct Claim to Me', supplier: 'Direct Pay to Supplier',
@@ -476,6 +479,9 @@ const ms: PortalStrings = {
     keeper: 'Wang runcit yang anda simpan', balance: 'Wang tunai yang patut ada', float: amount => `Apungan ${amount}`,
     belowZero: 'Bawah sifar: tambahan seterusnya membayar balik anda.', low: 'Semakin rendah.', askTopUp: 'Minta tambahan', topUpAsked: 'Tambahan telah diminta',
     askedTopUp: 'Kewangan telah diminta untuk tambahan.', onFloat: 'Resit pada apungan anda bulan ini', by: name => `oleh ${name}`,
+    owedTitle: 'Invois rasmi untuk dihantar', owedIntro: 'Kewangan memerlukan invois rasmi pembekal atau kedai untuk yang berikut. Hantar di sini.',
+    owedAsked: note => `Kewangan minta: ${note}`, owedQuote: 'Dibayar atas sebut harga: hantar invois rasmi.', owedNeeded: 'Kewangan memerlukan invois rasmi.',
+    owedSent: 'Dihantar. Menunggu kewangan menyemak.', owedPhoto: 'Foto atau PDF invois rasmi', owedSend: 'Hantar kepada kewangan', owedDone: 'Invois rasmi dihantar kepada kewangan', owedNeedFile: 'Tambah foto invois rasmi.',
   },
   claimPay: {
     label: 'Cara anda dibayar balik', pettyCash: 'Petty Cash (Claim)', direct: 'Direct Claim to Me', supplier: 'Direct Pay to Supplier',
@@ -690,6 +696,9 @@ const zh: PortalStrings = {
     keeper: '你保管的零用金', balance: '你手上应有的现金', float: amount => `定额 ${amount}`,
     belowZero: '低于零：下次补回时会还给你。', low: '快用完了。', askTopUp: '申请补回', topUpAsked: '已申请补回',
     askedTopUp: '已通知财务补回。', onFloat: '这个月你零用金的收据', by: name => `由 ${name} 提交`,
+    owedTitle: '要补的正单', owedIntro: '财务需要这些的正单（供应商或店家的正式发票）。请在这里补上。',
+    owedAsked: note => `财务要：${note}`, owedQuote: '是按报价单付的款：请补正单。', owedNeeded: '财务需要正单。',
+    owedSent: '已补上，等财务核对。', owedPhoto: '正单的照片或 PDF', owedSend: '发给财务', owedDone: '正单已发给财务', owedNeedFile: '请加正单的照片。',
   },
   claimPay: {
     label: '怎么还钱给你', pettyCash: 'Petty Cash (Claim)', direct: 'Direct Claim to Me', supplier: 'Direct Pay to Supplier',
@@ -904,6 +913,9 @@ const my: PortalStrings = {
     keeper: 'သင် ထိန်းသိမ်းသော အသုံးစရိတ်ငွေ', balance: 'သင့်လက်ထဲ ရှိသင့်သော ငွေသား', float: amount => `သတ်မှတ်ငွေ ${amount}`,
     belowZero: 'သုညအောက်: နောက်တစ်ကြိမ် ဖြည့်သောအခါ ပြန်ပေးပါမည်။', low: 'နည်းလာပြီ။', askTopUp: 'ငွေဖြည့်ရန် တောင်းဆိုရန်', topUpAsked: 'ငွေဖြည့်ရန် တောင်းဆိုပြီး',
     askedTopUp: 'ငွေစာရင်းဌာနကို ငွေဖြည့်ရန် တောင်းဆိုပြီးပါပြီ။', onFloat: 'ဤလ သင့်ငွေမှ ပြေစာများ', by: name => `${name} တင်သည်`,
+    owedTitle: 'ပို့ရန် တရားဝင် ငွေတောင်းခံလွှာများ', owedIntro: 'ငွေစာရင်းဌာနသည် ဤအရာများအတွက် ပစ္စည်းပေးသူ သို့မဟုတ် ဆိုင်၏ တရားဝင် ငွေတောင်းခံလွှာကို လိုအပ်ပါသည်။ ဤနေရာတွင် ပို့ပါ။',
+    owedAsked: note => `ငွေစာရင်းဌာနက တောင်းဆိုသည် - ${note}`, owedQuote: 'စျေးနှုန်းစာဖြင့် ပေးချေထားသည် - တရားဝင် ငွေတောင်းခံလွှာကို ပို့ပါ။', owedNeeded: 'ငွေစာရင်းဌာနသည် တရားဝင် ငွေတောင်းခံလွှာကို လိုအပ်ပါသည်။',
+    owedSent: 'ပို့ပြီးပါပြီ။ ငွေစာရင်းဌာန စစ်ဆေးရန် စောင့်နေသည်။', owedPhoto: 'တရားဝင် ငွေတောင်းခံလွှာ ဓာတ်ပုံ သို့မဟုတ် PDF', owedSend: 'ငွေစာရင်းဌာနသို့ ပို့ရန်', owedDone: 'တရားဝင် ငွေတောင်းခံလွှာကို ငွေစာရင်းဌာနသို့ ပို့ပြီးပါပြီ', owedNeedFile: 'တရားဝင် ငွေတောင်းခံလွှာ ဓာတ်ပုံ ထည့်ပါ။',
   },
   claimPay: {
     label: 'ငွေပြန်ရမည့်နည်း', pettyCash: 'Petty Cash (Claim)', direct: 'Direct Claim to Me', supplier: 'Direct Pay to Supplier',

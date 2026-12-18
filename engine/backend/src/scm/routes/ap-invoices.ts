@@ -56,6 +56,7 @@ import { fmtSen } from '../shared/format';
 import { duplicateBillRefusal, findDuplicateSupplierBill } from '../lib/duplicate-supplier-bill';
 import { listDuplicateSupplierBillsHandler } from './ap-duplicate-bills';
 import { afterBillSavedBestEffort, billableRequest, linkBillToRequest, releaseRequestsOfBillBestEffort } from '../../conts/request-ap-invoice';
+import { formalInvoiceBookedBestEffort } from '../../conts/formal-invoice';
 
 const isUniqueClash = (e: { code?: string; message?: string } | null | undefined) => !!e && (e.code === '23505' || /duplicate key/i.test(String(e.message ?? '')));
 
@@ -601,6 +602,7 @@ export const updateApInvoiceHandler = async (c: any): Promise<Response> => {
      date here, and the contra must be dated as the OLD bill was. */
   const oldDate = String(inv.invoice_date);
   const oldSupplierId = String(inv.supplier_id);
+  const wasQuotation = inv.provisional === true;
   const sb = c.get('supabase');
   const patch: Row = { updated_at: new Date().toISOString() };
   if (body.supplierId !== undefined) {
@@ -682,6 +684,11 @@ export const updateApInvoiceHandler = async (c: any): Promise<Response> => {
     /* The request it was made from follows the bill; every request paid through it settles again (a new total may make
        it paid). Conts, chew 15 Nov 2026. After the commit, so it reads the saved bill. */
     deferScmAfterCommit(c, () => afterBillSavedBestEffort(sb, inv.id));
+    /* The quotation replaced by its formal invoice: the requests it pays have theirs (conts/formal-invoice.ts; chew, 18 Dec 2026). */
+    if (wasQuotation && patch.provisional === false) {
+      const by = String(c.get('houzsUser')?.name ?? c.get('houzsUser')?.email ?? 'unknown');
+      deferScmAfterCommit(c, () => formalInvoiceBookedBestEffort(sb, inv.id, by));
+    }
     if (!posted) return c.json({ ok: true, invoice: data });
     if (side === 'before') return c.json({ ok: true, invoice: data, reposted: false });
 
