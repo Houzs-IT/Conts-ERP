@@ -6,6 +6,7 @@ import { finalMonthsFor } from '../../_lib/expenses';
 import { NET_FROM_MONTH, monthName, undoProblem, type Applied } from '../../_lib/airbnbConfirm';
 import { MONTH, hasAirbnbRecon } from './index';
 import { hasIncomeTypes } from './income-types';
+import { hasPayoutJournals } from './journal';
 import { syncLate } from '../../_lib/ownerLocks';
 import { refusedText, monthLabel as stageMonthLabel } from '../../_lib/stageLocks';
 
@@ -32,6 +33,14 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const d = await one<{ id: string; rule: string; action: string; applied: string | null }>(env,
     `SELECT id, rule, action, applied FROM airbnb_recon_decisions WHERE month = ? AND code = ?`, month, code);
   if (!d) return fail('NOT_FOUND', `Nothing was confirmed for ${code} in ${monthName(month)}.`, 404);
+  // A payout with this reservation's lines already has its journal entry (journal.ts): the entry follows what was
+  // decided, so the decision stays.
+  if (await hasPayoutJournals(env)) {
+    const posted = await one<{ je_no: string }>(env, `
+      SELECT j.je_no FROM airbnb_transactions t JOIN airbnb_payout_journals j ON j.payout_key = t.payout_key
+      WHERE UPPER(TRIM(t.code)) = ? LIMIT 1`, code);
+    if (posted) return fail('CANNOT_UNDO', `${code}: its Airbnb payout is already in the books (${posted.je_no}), so this cannot be undone here.`, 409);
+  }
   const applied: Applied = d.applied ? JSON.parse(d.applied) : { changes: [], shares: [], incomeIds: [] };
   const { changes, shares } = applied;
 

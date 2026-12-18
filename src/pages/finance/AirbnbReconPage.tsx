@@ -68,7 +68,7 @@ interface Payload {
   lines?: Line[]; summary?: RuleTotal[];
   totals?: { bank: number; money: number; reservations: number; adjustments: number; resolutions: number; cancellationFees: number; income: Record<IncomeKind, number>; needsConfirm: number };
   recordedIncome?: Recorded[];
-  payouts?: { id: string; date: string; arrivingBy: string | null; details: string | null; referenceCode: string | null; paidOut: number }[];
+  payouts?: { id: string; date: string; arrivingBy: string | null; details: string | null; referenceCode: string | null; paidOut: number; journal?: { jeNo: string } | null }[];
   loose?: { id: string; date: string; type: string; details: string | null; amount: number }[];
 }
 interface UploadAnswer { files: { name: string; lines: number; added: number; duplicates: number }[]; added: number; duplicates: number; months: { month: string; lines: number }[] }
@@ -265,7 +265,7 @@ export default function AirbnbReconPage() {
               )}
               {view === 'income' ? <IncomeTable rows={income} kinds={data.incomeKinds} typeName={typeName} ready={!!data.confirmReady} ruleText={ruleText} month={month}
                   onTypes={data.confirmReady ? () => setTypesOpen(true) : undefined} />
-                : view === 'bank' ? <BankTable payouts={data.payouts ?? []} loose={data.loose ?? []} month={month} />
+                : view === 'bank' ? <BankTable payouts={data.payouts ?? []} loose={data.loose ?? []} month={month} onPosted={reload} />
                 : <BookingTable key={view} rows={shownLines} ruleText={ruleText} month={month} view={view} typeName={typeName}
                     onOpen={mayConfirm && view === 'confirm' ? l => { if (l.preview) setConfirming(l); } : undefined}
                     onUndo={mayConfirm ? undo : undefined}
@@ -773,7 +773,8 @@ function TypeForm({ value, onClose, onSaved }: {
   );
 }
 
-function BankTable({ payouts, loose, month }: { payouts: NonNullable<Payload['payouts']>; loose: NonNullable<Payload['loose']>; month: string }) {
+function BankTable({ payouts, loose, month, onPosted }: { payouts: NonNullable<Payload['payouts']>; loose: NonNullable<Payload['loose']>; month: string; onPosted: () => void }) {
+  const [open, setOpen] = useState<NonNullable<Payload['payouts']>[number] | null>(null);
   const total = payouts.reduce((n, p) => n + p.paidOut, 0);
   const columns: Column<NonNullable<Payload['payouts']>[number]>[] = [
     { key: 'date', label: 'Date', type: 'date', value: p => p.date, phone: 'title', width: 110 },
@@ -786,7 +787,8 @@ function BankTable({ payouts, loose, month }: { payouts: NonNullable<Payload['pa
     <div className="flex flex-col gap-3">
       <DataTable id="airbnb-recon.bank" urlPrefix="p" columns={columns} rows={payouts} rowKey={p => p.id} exportName={`airbnb-bank-transfers-${month}`}
         above={<div className="px-4 py-2 text-meta text-muted-ink">{plural(payouts.length, 'transfer')}, total <span className="font-semibold text-ink tabular-nums">{rm(total)}</span>.</div>}
-        noun={['transfer', 'transfers']} empty={{ title: 'No bank transfers this month.' }} />
+        noun={['transfer', 'transfers']} empty={{ title: 'No bank transfers this month.' }} onRowClick={setOpen} />
+      {open && <PayoutJournal payout={open} onClose={() => setOpen(null)} onPosted={onPosted} />}
       {loose.length > 0 && (
         <SectionCard title="Lines with no confirmation code">
           <ul className="m-0 pl-4 text-copy">
@@ -795,5 +797,90 @@ function BankTable({ payouts, loose, month }: { payouts: NonNullable<Payload['pa
         </SectionCard>
       )}
     </div>
+  );
+}
+
+interface JournalPlan {
+  payoutId: string; date: string; paidOut: number; docNo: string; mayPost: boolean;
+  journal: { jeNo: string; totalSen: number; postedAt: string } | null;
+  ready: boolean; reason: string | null;
+  lines: { accountCode: string; debitSen: number; creditSen: number; notes: string; key: string }[];
+}
+
+/** One bank transfer's journal entry (finance, 18 Dec 2026: the button in the payout's popup): the lines it posts, and
+ *  the button, once every line in the transfer is settled; the entry's number once it is made. */
+function PayoutJournal({ payout, onClose, onPosted }: { payout: NonNullable<Payload['payouts']>[number]; onClose: () => void; onPosted: () => void }) {
+  const toast = useToast();
+  const { data, loading, error, reload } = useApi<JournalPlan>(`/airbnb-recon/journal?payoutId=${encodeURIComponent(payout.id)}`);
+  const [busy, setBusy] = useState(false);
+  const debit = (data?.lines ?? []).reduce((n, l) => n + l.debitSen, 0);
+  const credit = (data?.lines ?? []).reduce((n, l) => n + l.creditSen, 0);
+
+  async function post() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const out = await api.post<{ jeNo: string }>('/airbnb-recon/journal', { payoutId: payout.id });
+      toast({ tone: 'success', title: `Journal entry ${out.jeNo} made.` });
+      reload();
+      onPosted();
+    } catch (err) {
+      notifyFailure(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const posted = data?.journal ?? null;
+  return (
+    <Modal title={`Airbnb payout ${date(payout.date)}`} sub={`${rm(payout.paidOut)}${payout.referenceCode ? ` · ${payout.referenceCode}` : ''}`} width={760} onClose={onClose} busy={busy}
+      footer={<>
+        <Button size="sm" variant="secondary" type="button" onClick={onClose} disabled={busy} disabledReason="Working on it.">Close</Button>
+        {data && !posted && data.mayPost && (
+          <Button size="sm" variant="primary" onClick={post} loading={busy} disabled={!data.ready}
+            disabledReason={data.reason ?? 'Not ready yet.'}>Create journal entry</Button>
+        )}
+      </>}>
+      {loading && !data ? <TableSkeleton rows={4} />
+        : error && !data ? <p className="m-0 text-copy text-muted-ink">{error}</p>
+        : data && <>
+          {posted
+            ? <p className="m-0 text-copy">In the books as <span className="font-semibold">{posted.jeNo}</span>, made {dateTime(posted.postedAt)}.</p>
+            : !data.ready
+              ? <p className="m-0 text-copy text-muted-ink">No journal entry yet. {data.reason}</p>
+              : <p className="m-0 text-copy text-muted-ink">The journal entry this transfer makes, dated {date(data.date)}. Nothing is posted until you create it.</p>}
+          {data.ready && !posted && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-copy border-collapse">
+                <thead>
+                  <tr className="text-meta text-muted-ink text-left [border-bottom:1px_solid_var(--color-line-soft)]">
+                    <th className="py-2 pr-3 font-medium">Account</th>
+                    <th className="py-2 pr-3 font-medium">Description</th>
+                    <th className="py-2 pr-3 font-medium text-right">Debit</th>
+                    <th className="py-2 font-medium text-right">Credit</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.lines.map((l, n) => (
+                    <tr key={n} className="[border-bottom:1px_solid_var(--color-line-soft)] align-top">
+                      <td className="py-2 pr-3 font-semibold whitespace-nowrap">{l.accountCode}</td>
+                      <td className="py-2 pr-3">{l.notes}</td>
+                      <td className="py-2 pr-3 text-right tabular-nums whitespace-nowrap">{l.debitSen ? rm(l.debitSen) : ''}</td>
+                      <td className="py-2 text-right tabular-nums whitespace-nowrap">{l.creditSen ? rm(l.creditSen) : ''}</td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr className="font-semibold">
+                    <td className="py-2 pr-3" colSpan={2}>Total</td>
+                    <td className="py-2 pr-3 text-right tabular-nums whitespace-nowrap">{rm(debit)}</td>
+                    <td className="py-2 text-right tabular-nums whitespace-nowrap">{rm(credit)}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          )}
+        </>}
+    </Modal>
   );
 }
