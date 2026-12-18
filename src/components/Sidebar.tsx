@@ -404,12 +404,13 @@ export default function Sidebar({ path, navigate, open, onToggle }: Props) {
                             style={{
                               display: 'flex', alignItems: 'center', gap: 8, height: shell.navItemL3, padding: pad, borderRadius: 7, cursor: 'pointer',
                               border: 'none', width: '100%', font: 'inherit', textAlign: 'left', boxSizing: 'border-box', background: 'transparent',
-                              color: look.textOn, fontWeight: 500,
+                              // Quieter than the page in view (finance, 18 Dec 2026: the white bold headings read as selected).
+                              color: look.text, fontWeight: 500, paddingLeft: 1 + (c.indent ?? 0) * 12,
                             }}>
-                            <span style={{ flex: 1, minWidth: 0, fontSize: text.meta, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.label}</span>
-                            <span style={{ display: 'flex', opacity: 0.6, transition: `transform 180ms ${motion.ease}`, transform: `rotate(${c.open ? 90 : 0}deg)` }}>
+                            <span aria-hidden style={{ display: 'flex', flex: 'none', opacity: 0.55, transition: `transform 180ms ${motion.ease}`, transform: `rotate(${c.open ? 90 : 0}deg)` }}>
                               <Icon name="ChevronRight" size="sm" />
                             </span>
+                            <span style={{ flex: 1, minWidth: 0, fontSize: text.meta, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.label}</span>
                           </button>
                         );
                         return (
