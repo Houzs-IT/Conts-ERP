@@ -18,7 +18,7 @@ import {
   MAX_CHARGE_SHARE, groupBankMovements, recogniseAcquirer, matchBankMovements, exactCombination,
   type BankRecognitionRule, type PayableBatch, type PayoutAdviceForMatch, namesAgree, obviousEntryFor,
   bankReversalPairs, type ReversalSource, voucherEntryFor, voucherNumbersIn,
-  entryCandidatesFor, numbersAgree, withDetail, ENTRY_PAID_LATER_DAYS } from './bank-match';
+  entryCandidatesFor, numbersAgree, withDetail, ENTRY_PAID_LATER_DAYS, olderPaymentsWaiting } from './bank-match';
 import type { BankLine } from './bank-parse';
 
 let seq = 0;
@@ -843,5 +843,32 @@ describe('a voucher the bank paid weeks later', () => {
       ['JE-2610-0300', true, 'Internet 2026-10 7038429614'],
       ['JE-2611-0109', false, 'SKYLINE A-18-11 WIFI NOV 26'],
     ]);
+  });
+});
+
+/* ── One voucher, two movements (owner 2026-12-18) ────────────────────────────
+   HLB November 2026, lines 35 and 44: U Mobile RM 72.10 twice on 02/11 for
+   Skyline C10-13. AutoCount's HPV-2610-360 (JE-2610-0715, 23/10) is RM 144.20
+   — October and November together. No single line equals it and the month's
+   list starts at the first statement, so neither line could reach it. */
+describe('older payment vouchers the month list does not show', () => {
+  const ledger = [
+    { jeNo: 'JE-2610-0715', entryDate: '2026-10-23', sourceType: 'ACJ', sourceDocNo: 'HPV-2610-360', debitSen: 0, creditSen: 14420, partyName: 'U MOBILE SDN. BHD.' },
+    { jeNo: 'JE-2610-0594', entryDate: '2026-10-19', sourceType: 'ACJ', sourceDocNo: 'HPV-2610-303', debitSen: 0, creditSen: 3500, partyName: 'U MOBILE SDN. BHD.' },
+    { jeNo: 'JE-2610-0001', entryDate: '2026-10-01', sourceType: 'RCT', sourceDocNo: 'OR-1', debitSen: 5000, creditSen: 0, partyName: 'A TENANT' },
+    { jeNo: 'JE-2604-0001', entryDate: '2026-04-01', sourceType: 'ACJ', sourceDocNo: 'HPV-2604-001', debitSen: 0, creditSen: 9435, partyName: 'TM UNIFI' },
+    { jeNo: 'JE-2611-0005', entryDate: '2026-11-03', sourceType: 'PV', sourceDocNo: 'TC-HPV-2611-005', debitSen: 0, creditSen: 7210, partyName: 'U MOBILE' },
+    { jeNo: 'JE-2610-0900', entryDate: '2026-10-30', sourceType: 'ACJ', sourceDocNo: 'HPV-2610-400', debitSen: 0, creditSen: 1000, partyName: 'SHOWN' },
+  ];
+  const opts = { periodFrom: '2026-11-01', shown: new Set(['JE-2610-0900']), claimed: new Set(['JE-2610-0594']), days: ENTRY_PAID_LATER_DAYS };
+
+  it('lists the unclaimed payments of the half year before the month, newest first', () => {
+    expect(olderPaymentsWaiting(ledger, opts).map((e) => e.jeNo)).toEqual(['JE-2610-0715']);
+  });
+
+  it('leaves out money in, a claimed voucher, one already listed, one past half a year and the month\'s own', () => {
+    const got = olderPaymentsWaiting(ledger, { ...opts, claimed: new Set(), shown: new Set() }).map((e) => e.jeNo);
+    expect(got).toEqual(['JE-2610-0900', 'JE-2610-0715', 'JE-2610-0594']);
+    expect(olderPaymentsWaiting(ledger, { ...opts, periodFrom: 'not a day' })).toEqual([]);
   });
 });

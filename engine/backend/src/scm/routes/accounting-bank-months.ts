@@ -30,7 +30,7 @@ import {
 } from '../../acc/bank-month';
 import { lockedRefusal, monthAsDate, monthFromDate } from '../../acc/bank-lock';
 import { reconcileBankStatement, type StatementMovement } from '../../acc/bank-reconcile';
-import { ENTRY_PAID_LATER_DAYS, entryCandidatesFor, withDetail, type EntryCandidate } from '../../acc/bank-match';
+import { ENTRY_PAID_LATER_DAYS, entryCandidatesFor, olderPaymentsWaiting, withDetail, type EntryCandidate } from '../../acc/bank-match';
 import { lineForRepeats, repeatsAmong } from '../../acc/bank-repeats';
 import { withJournalRefs } from '../../acc/journal-refs';
 import {
@@ -590,7 +590,17 @@ export const bankMonthDetail = bankGuard(async (c) => {
       ledger.movements, offerClaimed, { paidLaterDays: ENTRY_PAID_LATER_DAYS },
     ));
   }
-  const details = await loadEntryDetails(sb, co.companyId, accountCode, [...offered.values()].flat().map((e) => e.jeNo));
+  /* The payment vouchers the list below hides because they are older than the
+     first statement — still unpaid as far as any bank line says (owner
+     2026-12-18: HPV-2610-360, RM 144.20 for C10-13's October and November wifi,
+     paid as two RM 72.10 lines on 02/11 — one voucher, two movements, and
+     neither line could reach it). Ticked like the list's own entries. */
+  const shownJes = new Set(unmatchedEntries.map((e) => e.jeNo));
+  const olderEntries = olderPaymentsWaiting(ledger.movements, {
+    periodFrom: assembly.periodFrom, shown: shownJes, claimed: offerClaimed, days: ENTRY_PAID_LATER_DAYS,
+  });
+  const details = await loadEntryDetails(sb, co.companyId, accountCode,
+    [...[...offered.values()].flat().map((e) => e.jeNo), ...olderEntries.map((e) => e.jeNo)]);
   if (!details.ok) return c.json({ error: 'load_failed', reason: details.reason }, 500);
 
   return c.json({
@@ -632,6 +642,7 @@ export const bankMonthDetail = bankGuard(async (c) => {
       };
     }),
     unmatchedEntries,
+    olderEntries: olderEntries.map((e) => ({ ...e, detail: details.detailOf.get(e.jeNo) ?? null })),
   });
 });
 
