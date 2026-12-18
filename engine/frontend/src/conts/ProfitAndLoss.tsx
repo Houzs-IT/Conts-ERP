@@ -11,10 +11,7 @@
 import { useMemo, useState, type CSSProperties } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQueries } from "@tanstack/react-query";
-import { Download, Printer } from "lucide-react";
-import { Button } from "@2990s/design-system";
-import { PageHeader } from "../components/Layout";
-import { StatCard } from "../components/StatCard";
+import { ChevronLeft, ChevronRight, Download, Printer } from "lucide-react";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 import { fmtSenPlain } from "../vendor/shared/format";
 import { mergeColumns, monthlyLinesAtLevel, pnlLines, type FlatLine, type MonthlyLine } from "../vendor/scm/lib/report-monthly";
@@ -29,7 +26,6 @@ import {
 
 type PnlResponse = Parameters<typeof pnlLines>[0];
 
-const MUTED = "var(--fg-muted)";
 /** This month in Malaysia, YYYY-MM. */
 const thisMonth = (): string => new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 7);
 const shift = (ym: string, by: number): string => {
@@ -39,21 +35,32 @@ const shift = (ym: string, by: number): string => {
 /** The first month the page offers: January of last year. */
 const FIRST_YEAR = Number(thisMonth().slice(0, 4)) - 1;
 
-const pill = (on: boolean): CSSProperties => ({
-  padding: "4px 10px", border: "1px solid var(--line)", borderRadius: 8, cursor: "pointer", font: "inherit", fontSize: "var(--fs-13)",
-  background: on ? "var(--fg)" : "transparent", color: on ? "var(--bg)" : "inherit", fontWeight: on ? 600 : 400,
+/* The design's look (finance, 18 Dec 2026: the P&L canvas), on the engine's own colours, so night mode follows. */
+const C = {
+  ink: "rgb(var(--eng-ink))", muted: "rgb(var(--eng-ink-muted))", surface: "rgb(var(--eng-surface))", band: "rgb(var(--eng-surface-2))",
+  shade: "rgb(var(--eng-surface-dim))", border: "rgb(var(--eng-border))", rule: "rgb(var(--eng-border-subtle))", bad: "var(--c-error)",
+};
+const box: CSSProperties = { display: "flex", alignItems: "center", border: `1px solid ${C.border}`, borderRadius: 8, background: C.surface };
+const seg = (on: boolean): CSSProperties => ({
+  border: 0, cursor: "pointer", font: "inherit", fontSize: 13, height: 30, minWidth: 34, padding: "0 12px", borderRadius: 6,
+  background: on ? C.ink : "transparent", color: on ? C.surface : C.ink, fontWeight: on ? 600 : 400,
 });
-const arrow: CSSProperties = { padding: "4px 10px", border: "1px solid var(--line)", borderRadius: 8, background: "transparent", cursor: "pointer" };
-const th: CSSProperties = { padding: "8px 12px", fontSize: "var(--fs-12)", fontWeight: 600, color: MUTED, borderBottom: "1px solid var(--line)", textAlign: "right", whiteSpace: "nowrap" };
-const td: CSSProperties = { padding: "7px 12px", borderBottom: "1px solid var(--line)", fontVariantNumeric: "tabular-nums", textAlign: "right", whiteSpace: "nowrap" };
+const arrowBtn: CSSProperties = { width: 34, height: 36, border: 0, background: "transparent", cursor: "pointer", color: C.ink, display: "flex", alignItems: "center", justifyContent: "center" };
+const pickStyle: CSSProperties = { height: 36, border: 0, font: "inherit", fontSize: 13, fontWeight: 500, color: C.ink, background: "transparent", padding: "0 4px" };
+const th: CSSProperties = {
+  fontSize: 11, letterSpacing: ".06em", textTransform: "uppercase", color: C.muted, fontWeight: 600, textAlign: "right",
+  padding: "10px 12px", borderBottom: `1px solid ${C.border}`, whiteSpace: "nowrap", verticalAlign: "bottom",
+};
+const td: CSSProperties = { fontSize: 13, borderBottom: `1px solid ${C.rule}`, whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums", textAlign: "right", padding: "8px 6px 8px 12px" };
+const pctTd: CSSProperties = { ...td, padding: "8px 12px 8px 4px", fontSize: 11, color: C.muted };
 
-/** How a line is dressed: headings and totals bold, the two profits shaded, accounts indented by depth. */
-const rowStyle = (l: MonthlyLine): CSSProperties => {
-  if (l.kind === "net") return { fontWeight: 700, background: "var(--surface-2, rgba(0,0,0,0.05))" };
-  if (l.kind === "total") return { fontWeight: 600, background: "var(--surface-1, rgba(0,0,0,0.025))" };
-  if (l.kind === "block") return { fontWeight: 700 };
-  if (l.kind === "category") return { fontWeight: 600 };
-  return {};
+/** How a line is dressed: headings bold, totals banded, the profits shaded with their % beside. */
+const rowLook = (l: MonthlyLine): { bg: string; weight: number } => {
+  if (l.kind === "net") return { bg: C.shade, weight: 700 };
+  if (l.kind === "total") return { bg: C.band, weight: 600 };
+  if (l.kind === "block") return { bg: C.surface, weight: 700 };
+  if (l.kind === "category") return { bg: C.surface, weight: 600 };
+  return { bg: C.surface, weight: 400 };
 };
 
 export function ProfitAndLoss() {
@@ -64,6 +71,7 @@ export function ProfitAndLoss() {
   const [latest, setLatest] = useState(shift(latestOpen, -1));
   const [span, setSpan] = useState<Span>(1);
   const [level, setLevel] = useState<number>(5);
+  const [exportOpen, setExportOpen] = useState(false);
   const setMonth = (ym: string) => setLatest(ym > latestOpen ? latestOpen : ym < `${FIRST_YEAR}-01` ? `${FIRST_YEAR}-01` : ym);
 
   const subs = useSubDepartments();
@@ -88,7 +96,9 @@ export function ProfitAndLoss() {
     return [{ key: col.key, lines: lessLines(own!, less) }];
   });
   const lines = mergeColumns(perColumn);
-  const shown = monthlyLinesAtLevel(lines, level);
+  /* The profits as the design writes them: Gross profit, Net profit (the ledger prints them in capitals). */
+  const NET_LABEL: Record<string, string> = { "net:gross": "Gross profit", "net:pbt": "Profit before tax", "net:net": "Net profit" };
+  const shown = monthlyLinesAtLevel(lines, level).map((l) => (NET_LABEL[l.id] ? { ...l, label: NET_LABEL[l.id]! } : l));
   const period = perColumn.find((c) => c.key === columns[0]!.key);
   const tiles = period ? tilesOf(period.lines) : null;
   const periodName = columns[0]!.label.replace(/^Total /, "");
@@ -103,95 +113,120 @@ export function ProfitAndLoss() {
   });
   const retry = () => { void subs.refetch(); results.forEach((r) => { if (r.isError) void r.refetch(); }); };
 
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 16, maxWidth: 1280 }}>
-      <PageHeader eyebrow="Finance" title={info.title} description={info.description} />
+  const name = info.title.replace(/^Profit and loss · /, "");
+  const years = Array.from({ length: Number(latestOpen.slice(0, 4)) - FIRST_YEAR + 1 }, (_, i) => String(FIRST_YEAR + i));
+  /* The profits carry their % of income beside them (the design); the other lines carry none. */
+  const withPct = (l: MonthlyLine) => l.kind === "net";
+  const stats = tiles ? [
+    { name: "GROSS PROFIT", v: fmtSenPlain(tiles.grossProfitSen), unit: "RM ", note: `${periodName} · ${info.label}`, dark: true },
+    { name: "TOTAL INCOME", v: fmtSenPlain(tiles.incomeSen), unit: "RM ", note: "Trading income" },
+    { name: "COST OF SALES", v: fmtSenPlain(tiles.costSen), unit: "RM ", note: "Direct costs" },
+    { name: "GROSS MARGIN", v: tiles.marginPct === null ? "–" : `${tiles.marginPct.toFixed(1)}%`, unit: "", note: tiles.marginPct === null ? "No income in this period" : "Gross profit ÷ income" },
+  ] : [];
 
-      <div role="toolbar" aria-label="Period and level" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-        <button type="button" style={arrow} aria-label="Previous month" disabled={latest <= `${FIRST_YEAR}-01`} onClick={() => setMonth(shift(latest, -1))}>‹</button>
-        <select aria-label="Month" value={Number(latest.slice(5, 7))} onChange={(e) => setMonth(`${latest.slice(0, 4)}-${e.target.value.padStart(2, "0")}`)}>
-          {MONTH_NAMES.map((m, i) => (
-            <option key={m} value={i + 1} disabled={`${latest.slice(0, 4)}-${String(i + 1).padStart(2, "0")}` > latestOpen}>{m}</option>
-          ))}
-        </select>
-        <select aria-label="Year" value={latest.slice(0, 4)} onChange={(e) => setMonth(`${e.target.value}-${latest.slice(5, 7)}`)}>
-          {Array.from({ length: Number(latestOpen.slice(0, 4)) - FIRST_YEAR + 1 }, (_, i) => String(FIRST_YEAR + i)).map((y) => <option key={y} value={y}>{y}</option>)}
-        </select>
-        <button type="button" style={arrow} aria-label="Next month" disabled={latest >= latestOpen} onClick={() => setMonth(shift(latest, 1))}>›</button>
-        <span style={{ width: 8 }} />
-        <div role="group" aria-label="Months shown" style={{ display: "flex", gap: 4 }}>
-          {SPANS.map((n) => <button key={n} type="button" style={pill(n === span)} aria-pressed={n === span} onClick={() => setSpan(n)}>{n === 1 ? "1 month" : `${n} months`}</button>)}
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 18, color: C.ink }}>
+      <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "12px 20px" }}>
+        <div>
+          <h1 style={{ margin: 0, fontSize: 24, fontWeight: 600 }}>Profit and loss <span style={{ color: C.muted, fontWeight: 400 }}>· {name}</span></h1>
+          <div style={{ fontSize: 14, color: C.muted, marginTop: 2 }}>{info.description}</div>
         </div>
-        <span style={{ width: 8 }} />
-        <div role="group" aria-label="Level" style={{ display: "flex", gap: 4 }}>
-          {LEVELS.map((n) => <button key={n} type="button" style={pill(n === level)} aria-pressed={n === level} onClick={() => setLevel(n)}>L{n}</button>)}
+        <div role="toolbar" aria-label="Period and level" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10, fontSize: 13 }}>
+          <div style={box}>
+            <button type="button" style={arrowBtn} aria-label="Previous month" disabled={latest <= `${FIRST_YEAR}-01`} onClick={() => setMonth(shift(latest, -1))}><ChevronLeft size={14} strokeWidth={2.5} /></button>
+            <select aria-label="Month" style={pickStyle} value={Number(latest.slice(5, 7))} onChange={(e) => setMonth(`${latest.slice(0, 4)}-${e.target.value.padStart(2, "0")}`)}>
+              {MONTH_NAMES.map((m, i) => (
+                <option key={m} value={i + 1} disabled={`${latest.slice(0, 4)}-${String(i + 1).padStart(2, "0")}` > latestOpen}>{m}</option>
+              ))}
+            </select>
+            <select aria-label="Year" style={{ ...pickStyle, borderLeft: `1px solid ${C.rule}`, paddingLeft: 8 }} value={latest.slice(0, 4)} onChange={(e) => setMonth(`${e.target.value}-${latest.slice(5, 7)}`)}>
+              {years.map((y) => <option key={y} value={y}>{y}</option>)}
+            </select>
+            <button type="button" style={arrowBtn} aria-label="Next month" disabled={latest >= latestOpen} onClick={() => setMonth(shift(latest, 1))}><ChevronRight size={14} strokeWidth={2.5} /></button>
+          </div>
+          <div role="group" aria-label="Months shown" style={{ ...box, padding: 2 }}>
+            {SPANS.map((n) => <button key={n} type="button" style={seg(n === span)} aria-pressed={n === span} onClick={() => setSpan(n)}>{n === 1 ? "1 month" : `${n} months`}</button>)}
+          </div>
+          <div role="group" aria-label="Level" style={{ display: "flex", alignItems: "center", gap: 6, color: C.muted }}>Level
+            <div style={{ ...box, padding: 2 }}>
+              {LEVELS.map((n) => <button key={n} type="button" style={{ ...seg(n === level), padding: "0 8px" }} aria-pressed={n === level} onClick={() => setLevel(n)}>L{n}</button>)}
+            </div>
+          </div>
+          <div style={{ position: "relative" }}>
+            <button type="button" aria-haspopup="menu" aria-expanded={exportOpen} disabled={shown.length === 0} onClick={() => setExportOpen((o) => !o)}
+              style={{ ...box, height: 36, padding: "0 12px", font: "inherit", fontSize: 13, color: C.ink, cursor: "pointer" }}>Export</button>
+            {exportOpen && (
+              <div role="menu" style={{ position: "absolute", right: 0, top: 40, zIndex: 5, ...box, flexDirection: "column", alignItems: "stretch", padding: 4, minWidth: 120 }}>
+                <button type="button" role="menuitem" style={{ ...seg(false), textAlign: "left", display: "flex", alignItems: "center", gap: 8 }}
+                  onClick={() => { setExportOpen(false); void downloadReportXlsx(sheet(), `${fileBase}.xlsx`); }}><Download size={14} strokeWidth={1.75} /> Excel</button>
+                <button type="button" role="menuitem" style={{ ...seg(false), textAlign: "left", display: "flex", alignItems: "center", gap: 8 }}
+                  onClick={() => { setExportOpen(false); void generateReportPdf(sheet(), { fileName: `${fileBase}.pdf` }); }}><Printer size={14} strokeWidth={1.75} /> PDF</button>
+              </div>
+            )}
+          </div>
         </div>
-        <span style={{ flex: 1 }} />
-        <Button variant="ghost" size="sm" disabled={shown.length === 0} onClick={() => void downloadReportXlsx(sheet(), `${fileBase}.xlsx`)}>
-          <Download size={16} strokeWidth={1.75} /> Excel
-        </Button>
-        <Button variant="ghost" size="sm" disabled={shown.length === 0} onClick={() => void generateReportPdf(sheet(), { fileName: `${fileBase}.pdf` })}>
-          <Printer size={16} strokeWidth={1.75} /> PDF
-        </Button>
       </div>
 
       {plan && "missing" in plan ? (
-        <p role="status" style={{ margin: 0, color: MUTED }}>
+        <p role="status" style={{ margin: 0, color: C.muted }}>
           The ledger has no {plan.missing === "cleaning" ? "Cleaning" : "Maintenance"} team yet. Add it under Rental in Ledger setup › Sub-departments, and tag its vouchers to it; its P&L shows here.
         </p>
       ) : (
         <>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 16 }}>
-            {[
-              { label: "Gross profit (RM)", value: tiles ? fmtSenPlain(tiles.grossProfitSen) : null, sub: `${periodName} · ${info.label}`, tone: tiles ? (tiles.grossProfitSen < 0 ? "error" : "success") : "default" },
-              { label: "Total income (RM)", value: tiles ? fmtSenPlain(tiles.incomeSen) : null, sub: "Trading income" },
-              { label: "Cost of sales (RM)", value: tiles ? fmtSenPlain(tiles.costSen) : null, sub: "Direct costs" },
-              { label: "Gross margin", value: tiles ? (tiles.marginPct === null ? "–" : `${tiles.marginPct.toFixed(1)}%`) : null, sub: tiles?.marginPct === null ? "No income in this period" : "Gross profit ÷ income" },
-            ].map((s) => (
-              <div key={s.label} role="group" aria-label={s.label}>
-                <StatCard label={s.label} value={s.value} subtitle={s.sub} tone={(s.tone ?? "default") as "default" | "success" | "error"}
-                  pending={loading && !tiles} failed={failed && !tiles} onRetry={retry} />
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12 }}>
+            {(stats.length ? stats : ["GROSS PROFIT", "TOTAL INCOME", "COST OF SALES", "GROSS MARGIN"].map((n, i) => ({ name: n, v: loading ? "…" : "–", unit: "", note: " ", dark: i === 0 }))).map((t) => (
+              <div key={t.name} role="group" aria-label={t.name.charAt(0) + t.name.slice(1).toLowerCase()}
+                style={{ borderRadius: 12, padding: "16px 18px", display: "flex", flexDirection: "column", gap: 6, background: t.dark ? C.ink : C.surface, color: t.dark ? C.surface : C.ink }}>
+                <span style={{ fontSize: 11, letterSpacing: ".12em", fontWeight: 600, opacity: t.dark ? 0.8 : 1, color: t.dark ? "inherit" : C.muted }}>{t.name}</span>
+                <span style={{ fontSize: 24, fontWeight: 700 }}><span style={{ fontSize: 12, fontWeight: 500 }}>{t.unit}</span>{t.v}</span>
+                <span style={{ fontSize: 12, opacity: t.dark ? 0.8 : 1, color: t.dark ? "inherit" : C.muted }}>{t.note}</span>
               </div>
             ))}
           </div>
 
           {failed && (
-            <div role="alert" style={{ color: "var(--c-error)" }}>Part of the statement did not load. <button type="button" onClick={retry}>Retry</button></div>
+            <div role="alert" style={{ color: C.bad }}>Part of the statement did not load. <button type="button" onClick={retry}>Retry</button></div>
           )}
-          {loading && lines.length === 0 && <div style={{ height: 240, borderRadius: 8, background: "var(--line)", opacity: 0.4 }} aria-hidden />}
+          {loading && lines.length === 0 && <div style={{ height: 240, borderRadius: 14, background: C.surface, opacity: 0.6 }} aria-hidden />}
           {lines.length > 0 && (
-            <div style={{ border: "1px solid var(--line)", borderRadius: 12, overflowX: "auto" }}>
-              <table aria-label={info.title} style={{ width: "100%", borderCollapse: "collapse", fontSize: "var(--fs-13)" }}>
+            <div style={{ overflowX: "auto", scrollbarWidth: "thin", paddingBottom: 4, background: C.surface, borderRadius: 14, boxShadow: "0 1px 2px rgba(18,23,20,.06)" }}>
+              <table aria-label={info.title} style={{ width: "100%", borderCollapse: "collapse", minWidth: 640 }}>
                 <thead>
                   <tr>
-                    <th style={{ ...th, textAlign: "left", position: "sticky", left: 0, background: "var(--bg)", zIndex: 1 }}>{info.label} · RM</th>
-                    {columns.map((c) => <th key={c.key} style={{ ...th, ...(c.cumulative ? { borderRight: "1px solid var(--line)" } : {}) }}>{c.label}</th>)}
+                    <th style={{ ...th, textAlign: "left", position: "sticky", left: 0, zIndex: 2, background: C.surface, boxShadow: `1px 0 0 ${C.rule}` }}>{info.label} P&L</th>
+                    {columns.map((c) => (
+                      <th key={c.key} colSpan={2} style={{ ...th, background: c.cumulative ? C.band : C.surface, borderLeft: `1px solid ${C.rule}` }}>{c.label}</th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody>
-                  {shown.map((l) => (
-                    <tr key={l.id} style={rowStyle(l)}>
-                      <td style={{ ...td, textAlign: "left", paddingLeft: 12 + Math.max(0, l.depth) * 16, position: "sticky", left: 0, background: "var(--bg)", whiteSpace: "normal", minWidth: 240 }}>{l.label}</td>
-                      {columns.map((c) => {
-                        const cell = l.cells[c.key];
-                        return (
-                          <td key={c.key} style={{ ...td, ...(c.cumulative ? { borderRight: "1px solid var(--line)" } : {}) }}>
-                            {l.kind === "block" || !cell ? "" : fmtSenPlain(cell.amountSen)}
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  ))}
+                  {shown.map((l) => {
+                    const look = rowLook(l);
+                    return (
+                      <tr key={l.id} style={{ background: look.bg }}>
+                        <td style={{ ...td, textAlign: "left", padding: `8px 12px 8px ${14 + Math.max(0, l.depth - 1) * 16 + (l.depth > 0 ? 16 : 0)}px`, fontWeight: look.weight, position: "sticky", left: 0, zIndex: 1, background: look.bg, boxShadow: `1px 0 0 ${C.rule}`, whiteSpace: "normal", minWidth: 240 }}>{l.label}</td>
+                        {columns.map((c) => {
+                          const cell = l.cells[c.key];
+                          const band = c.cumulative && l.kind !== "net" && l.kind !== "total" ? C.band : undefined;
+                          const v = l.kind === "block" || !cell ? "" : fmtSenPlain(cell.amountSen);
+                          return [
+                            <td key={`${c.key}-v`} style={{ ...td, fontWeight: look.weight, borderLeft: `1px solid ${C.rule}`, ...(band ? { background: band } : {}), color: cell && cell.amountSen < 0 && l.kind === "net" ? C.bad : "inherit" }}>{v}</td>,
+                            <td key={`${c.key}-p`} style={{ ...pctTd, ...(band ? { background: band } : {}) }}>{cell && withPct(l) && cell.pct !== null ? `${cell.pct.toFixed(1)}%` : ""}</td>,
+                          ];
+                        })}
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
           )}
           {view === "cleaning" && (
-            <p style={{ margin: 0, color: MUTED, fontSize: "var(--fs-13)" }}>
+            <p style={{ margin: 0, color: C.muted, fontSize: 13 }}>
               The cleaning jobs themselves (what each was charged, the cleaners' pay) are on the <Link to="/scm/cleaning-pnl">Cleaning jobs report</Link>.
             </p>
           )}
-          <p style={{ margin: 0, color: MUTED, fontSize: "var(--fs-12)" }}>
+          <p style={{ margin: 0, color: C.muted, fontSize: 12 }}>
             {latest === latestOpen ? `${monthWords(latest)} is still open: its figures are to date. ` : ""}From the ledger: a voucher counts in the department and team it is tagged to.
           </p>
         </>
