@@ -50,6 +50,7 @@
 
 @media (min-width: 821px) {
   .extraRow {
+    grid-column: 1;
     grid-template-columns: minmax(0, 1fr) 30px;
     gap: var(--space-1);
   }
@@ -66,6 +67,7 @@
   }
 
   .addBtn {
+    grid-column: 1;
     justify-self: start;
     min-height: 30px;
     padding: 0 var(--space-2);
