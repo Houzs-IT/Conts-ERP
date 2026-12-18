@@ -45,6 +45,18 @@ const SERVICE_USER: AuthUser = {
   scm_l2_configured: false,
 };
 
+/** A static service key: DASHBOARD_API_KEY or CONNECT_SERVICE_TOKEN, each signing in as user 0 with "*". Honoured only
+ *  when SERVICE_KEYS_ENABLED is "true" (security finding DC-11, 15 Dec 2026). Nothing in the Conts deployment calls the
+ *  engine with either key (Property OS signs on per person), yet any holder of one had every permission; with the switch
+ *  absent a leaked key opens nothing. Houzs tooling that needs one sets the switch on purpose. */
+export function isServiceKey(env: { SERVICE_KEYS_ENABLED?: string; DASHBOARD_API_KEY?: string; CONNECT_SERVICE_TOKEN?: string }, token: string): boolean {
+  if ((env.SERVICE_KEYS_ENABLED ?? "").trim().toLowerCase() !== "true" || !token) return false;
+  return Boolean(
+    (env.DASHBOARD_API_KEY && timingSafeEqualStr(token, env.DASHBOARD_API_KEY)) ||
+      (env.CONNECT_SERVICE_TOKEN && timingSafeEqualStr(token, env.CONNECT_SERVICE_TOKEN)),
+  );
+}
+
 declare module "hono" {
   interface ContextVariableMap {
     user: AuthUser;
@@ -179,16 +191,14 @@ export const auth: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
     return;
   }
 
-  // Service-tier access. DASHBOARD_API_KEY = legacy shared key (tooling/cron);
+  // Service-tier access (only with SERVICE_KEYS_ENABLED = "true", DC-11; see isServiceKey).
+  // DASHBOARD_API_KEY = legacy shared key (tooling/cron);
   // CONNECT_SERVICE_TOKEN = dedicated key for Houzs Connect's org sync, so that
   // integration has its own credential and the legacy key never needs rotating.
   // No session row exists, so `sessionOrigin` is deliberately left unset: these
   // are trusted backend callers, never a POS tablet, and must keep pricing
   // freely.
-  if (
-    (c.env.DASHBOARD_API_KEY && timingSafeEqualStr(token, c.env.DASHBOARD_API_KEY)) ||
-    (c.env.CONNECT_SERVICE_TOKEN && timingSafeEqualStr(token, c.env.CONNECT_SERVICE_TOKEN))
-  ) {
+  if (isServiceKey(c.env, token)) {
     c.set("user", SERVICE_USER);
     c.set("userId", (SERVICE_USER as any).id ?? null);
     await next();

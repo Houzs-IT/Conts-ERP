@@ -14,6 +14,8 @@ import {
   REMEMBER_TTL_SECONDS,
 } from "../services/auth";
 import { bustUserSessions } from "../services/sessionCache";
+import { lookupKeys, storedTokenKey } from "../services/token-hash";
+import { isServiceKey } from "../middleware/auth";
 import { isFinanceViewer, isProductCostViewer } from "../services/pmsAccess";
 import { userCanWriteScmConfig } from "../services/positionPolicy";
 import { resolveCapabilities } from "../services/capabilities";
@@ -99,6 +101,30 @@ app.post("/bootstrap", async (c) => {
   return c.json({ token, user_id: userId, ...(sessionPass ? { session_pass: sessionPass } : {}) });
 });
 
+export const LOGIN_LOCK_AFTER = 10;
+export const LOGIN_LOCK_SECONDS = 15 * 60;
+const TOO_MANY_ATTEMPTS = "Too many attempts. Please wait a few minutes and try again.";
+
+function isLoginLocked(lockedUntil: string | null | undefined): boolean {
+  if (!lockedUntil) return false;
+  const until = Date.parse(lockedUntil);
+  return Number.isFinite(until) && until > Date.now();
+}
+
+/** One wrong password on an account. The count is raised in the database and the lock decided on the value it returns,
+ *  so parallel guesses each count (a read-then-write counter let N parallel requests count as one). */
+async function countFailedLogin(env: Env, userId: number): Promise<void> {
+  const row = await env.DB.prepare(
+    `UPDATE users SET failed_login_count = COALESCE(failed_login_count, 0) + 1 WHERE id = ? RETURNING failed_login_count`
+  )
+    .bind(userId)
+    .first<{ failed_login_count: number | string }>();
+  if (Number(row?.failed_login_count ?? 0) < LOGIN_LOCK_AFTER) return;
+  await env.DB.prepare(`UPDATE users SET login_locked_until = ?, failed_login_count = 0 WHERE id = ?`)
+    .bind(isoIn(LOGIN_LOCK_SECONDS), userId)
+    .run();
+}
+
 /**
  * POST /api/auth/login
  * Public — exchanges email + password for a session token.
@@ -116,16 +142,23 @@ app.post("/login", async (c) => {
   }
   const email = body.email.toLowerCase().trim();
 
-  // Brute-force speed bump: 10 attempts / 15 min per email+IP. Fail-open.
+  // Brute-force speed bump: 10 attempts / 15 min per email+IP. Fail-open; the per-account lock below is the control
+  // that holds when the IP changes or the KV store is down.
   const rlKey = `${email}:${clientIp(c)}`;
   const limited = await checkRateLimit(c, "login", rlKey);
   if (limited) return limited;
 
   const user = await c.env.DB.prepare(
-    `SELECT id, password_hash, status, totp_enabled, sso_source FROM users WHERE email = ?`
+    `SELECT id, password_hash, status, totp_enabled, sso_source, login_locked_until FROM users WHERE email = ?`
   )
     .bind(email)
-    .first<{ id: number; password_hash: string; status: string; totp_enabled: number; sso_source: string | null }>();
+    .first<{ id: number; password_hash: string; status: string; totp_enabled: number; sso_source: string | null; login_locked_until: string | null }>();
+
+  // Per-account lock (DC-03): LOGIN_LOCK_AFTER wrong passwords in a row lock the account for LOGIN_LOCK_SECONDS, from
+  // any number of addresses. Same answer and text as the per-address limit, and no password is checked while locked.
+  if (user && isLoginLocked(user.login_locked_until)) {
+    return c.json({ error: TOO_MANY_ATTEMPTS, retryAfterSec: LOGIN_LOCK_SECONDS }, 429);
+  }
 
   /* Two account-existence oracles used to live here, and both are closed below.
      Telling someone WHICH half of the pair was wrong hands anyone holding a list
@@ -154,6 +187,7 @@ app.post("/login", async (c) => {
   const ok = await verifyPassword(body.password, stored);
 
   if (!user || !user.password_hash || !ok) {
+    if (user?.password_hash) await countFailedLogin(c.env, user.id);
     /* ONE message for both halves — owner-approved 2026-07-19. Note it also
        stops the frontend telling a user who mistyped their EMAIL that their
        password was wrong, which sent people off resetting a password that was
@@ -169,8 +203,11 @@ app.post("/login", async (c) => {
     return c.json({ error: SIGN_IN_THROUGH_PROPERTY_OS }, 403);
   }
 
-  // Clear the counter — the password was correct, so this isn't a brute force.
+  // Clear the counters — the password was correct, so this isn't a brute force.
   await clearRateLimit(c, "login", rlKey);
+  await c.env.DB.prepare(`UPDATE users SET failed_login_count = 0, login_locked_until = NULL WHERE id = ? AND (failed_login_count > 0 OR login_locked_until IS NOT NULL)`)
+    .bind(user.id)
+    .run();
 
   // Second factor: when 2FA is on we do NOT mint a session here. Instead we
   // stash a short-lived challenge in KV and ask the client for a code; the real
@@ -454,7 +491,7 @@ app.post("/forgot-password", async (c) => {
     `INSERT INTO password_resets (user_id, token, requested_by, expires_at)
      VALUES (?, ?, NULL, ?)`
   )
-    .bind(user.id, token, expiresAt)
+    .bind(user.id, await storedTokenKey(token), expiresAt)
     .run();
 
   const name = (user.name || user.email.split("@")[0]).split(" ")[0];
@@ -628,7 +665,7 @@ app.get("/me", async (c) => {
   if (!token) return c.json({ error: "Unauthorized" }, 401);
 
   // Legacy shared key — service identity, no DB lookup.
-  if (c.env.DASHBOARD_API_KEY && timingSafeEqualStr(token, c.env.DASHBOARD_API_KEY)) {
+  if (isServiceKey(c.env, token) && c.env.DASHBOARD_API_KEY && timingSafeEqualStr(token, c.env.DASHBOARD_API_KEY)) {
     return c.json({
       user: {
         id: 0,
@@ -730,14 +767,16 @@ app.get("/me", async (c) => {
 app.get("/reset/:token", async (c) => {
   const token = c.req.param("token");
   if (!token) return c.json({ error: "Bad token" }, 400);
+  const keys = await lookupKeys(token);
+  if (!keys) return c.json({ error: "Invalid or expired link" }, 404);
   const row = await c.env.DB.prepare(
     `SELECT pr.id, pr.user_id, pr.expires_at, pr.consumed_at,
             u.email, u.name, u.sso_source
        FROM password_resets pr
        JOIN users u ON u.id = pr.user_id
-      WHERE pr.token = ?`
+      WHERE pr.token IN (?, ?)`
   )
-    .bind(token)
+    .bind(...keys)
     .first<{
       id: number;
       user_id: number;
@@ -770,13 +809,15 @@ app.post("/reset/:token", async (c) => {
   if (!body.password) {
     return c.json({ error: "password is required" }, 400);
   }
+  const keys = await lookupKeys(token);
+  if (!keys) return c.json({ error: "Invalid or expired link" }, 404);
   const row = await c.env.DB.prepare(
     `SELECT pr.id, pr.user_id, pr.expires_at, pr.consumed_at, u.email, u.sso_source
        FROM password_resets pr
        JOIN users u ON u.id = pr.user_id
-      WHERE pr.token = ?`
+      WHERE pr.token IN (?, ?)`
   )
-    .bind(token)
+    .bind(...keys)
     .first<{
       id: number;
       user_id: number;
@@ -883,9 +924,9 @@ app.post("/me/password", async (c) => {
   // sessions can't ride the 60s cache.
   await bustUserSessions(c.env, auth.user.id, auth.token);
   await c.env.DB.prepare(
-    `DELETE FROM sessions WHERE user_id = ? AND token != ?`
+    `DELETE FROM sessions WHERE user_id = ? AND token NOT IN (?, ?)`
   )
-    .bind(auth.user.id, auth.token)
+    .bind(auth.user.id, await storedTokenKey(auth.token), auth.token)
     .run();
   return c.json({ ok: true });
 });

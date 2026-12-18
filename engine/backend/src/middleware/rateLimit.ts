@@ -12,13 +12,10 @@ import type { Env } from "../types";
 
 const RL_PREFIX = "rl:";
 
-/** Client IP from Cloudflare's edge headers. */
+/** The caller's address: the one the app's own proxy proved (middleware/clientIpProof.ts), else the one Cloudflare's
+ *  edge saw. Never X-Forwarded-For, which the caller writes (DC-03). */
 export function clientIp(c: Context<{ Bindings: Env }>): string {
-  return (
-    c.req.header("CF-Connecting-IP") ||
-    c.req.header("X-Forwarded-For")?.split(",")[0]?.trim() ||
-    "unknown"
-  );
+  return c.get("clientIp") || c.req.header("CF-Connecting-IP") || "unknown";
 }
 
 const keyFor = (bucket: string, key: string) =>

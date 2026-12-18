@@ -26,6 +26,22 @@ export function normalizeRequestId(candidate: string | undefined): string {
   return value && SAFE_REQUEST_ID.test(value) ? value : requestId();
 }
 
+// A path segment this long is an id or a token, never a word (reset, invite, survey and public share links carry a
+// 43-character token in the path).
+const LONG_SEGMENT = /^[^/]{20,}$/;
+
+/** The path as it may be logged (security finding DC-13, 15 Dec 2026). One-time tokens ride in some paths
+ *  (/api/auth/reset/:token, /invite/:token, /api/survey/:token, public share links), and the access log and Analytics
+ *  Engine kept them. The matched route pattern is logged instead (/api/auth/reset/:token); when the request ended
+ *  before a route matched (a 401 from a middleware, a 404), every long segment of the raw path is masked. */
+export function loggablePath(routePath: string | undefined, rawPath: string): string {
+  if (routePath && routePath !== "*" && !routePath.endsWith("/*")) return routePath;
+  return rawPath
+    .split("/")
+    .map((seg) => (LONG_SEGMENT.test(seg) ? ":redacted" : seg))
+    .join("/");
+}
+
 export const requestLog: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
   // Never put an arbitrary caller-controlled value into logs or Analytics
   // Engine indexes. Besides cardinality abuse, whitespace/control characters
@@ -36,19 +52,20 @@ export const requestLog: MiddlewareHandler<{ Bindings: Env }> = async (c, next) 
   const t0 = Date.now();
   await next();
   const ms = Date.now() - t0;
-  const path = new URL(c.req.url).pathname;
-  if (path === "/health") return; // skip keep-alive noise
+  const rawPath = new URL(c.req.url).pathname;
+  if (rawPath === "/health") return; // skip keep-alive noise
+  const path = loggablePath(c.req.routePath, rawPath);
   const uid = c.get("user")?.id ?? "-";
   console.log(`[req] ${c.req.method} ${path} ${c.res.status} ${ms}ms id=${id} user=${uid}`);
 
   // Analytics Engine timing point for System Health (phase 2). Guarded so it's
   // a no-op when the binding is absent. Route uses the matched Hono pattern
   // (e.g. /api/users/:id) to keep AE index cardinality low; falls back to the
-  // raw path. blob/double layout MUST match the read SQL in routes/systemHealth
+  // raw path with its long segments masked (loggablePath). blob/double layout MUST match the read SQL in routes/systemHealth
   // (blob1=kind, blob2=route, blob3=status, blob4=reqId, blob5=method;
   // double1=dur_ms, double2=db_ms, double3=db_count).
   try {
-    const route = c.req.routePath || path;
+    const route = path;
     const status = c.res.status;
     c.env.ERP_METRICS?.writeDataPoint?.({
       indexes: [`req|${route}|${status}`],

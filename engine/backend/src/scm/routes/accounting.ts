@@ -101,6 +101,7 @@ import * as pettyCash from '../../conts/petty-cash-routes';
 import { listStaffEmailsHandler, putStaffEmailHandler } from '../../conts/staff-emails';
 import { financeTodoCountHandler, financeTodoHandler, todoSettingsGetHandler, todoSettingsPutHandler } from '../../conts/finance-todo-routes';
 import * as paymentRequests from '../../conts/payment-request-routes';
+import { auditWrites } from '../../middleware/auditWrites';
 import * as combinedVoucher from '../../conts/combined-voucher';
 import { assertAuditWritable, auditUnavailableBody, compactChanges, fieldChange, recordEntityAudit, type AuditActor } from '../lib/entity-audit';
 import { journalEntryEdit } from './accounting-journal-edit';
@@ -148,6 +149,8 @@ import {
 type AccCtx = Context<{ Bindings: Env; Variables: Variables }>;
 export const accounting = new Hono<{ Bindings: Env; Variables: Variables }>();
 accounting.use('*', supabaseAuth);
+// Every successful write here leaves an audit row: actor, route, ids and the masked body (DC-04).
+accounting.use('*', auditWrites('accounting'));
 
 /* Layer 3 — acquirer settlement reconciliation (brief §3.5). The handlers live
    in accounting-settlement.ts because it is a feature, not an endpoint; they

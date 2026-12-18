@@ -68,8 +68,8 @@ declare module "hono" {
     companyCode?: string;
     /** Companies this caller may see/act in. Phase 0e, multi-company active:
      *  the user's granted set from `user_companies` when they have >=1 grant;
-     *  `[]` (fail-CLOSED, §6.1) when a resolved user has ZERO grants; ALL
-     *  active companies only on a grant-read error (never lock out on a blip).
+     *  `[]` (fail-CLOSED, §6.1) when a resolved user has ZERO grants. A
+     *  grant-read error refuses the request (503, DC-14).
      *  Single-company / pre-activation this is left unset. */
     allowedCompanyIds?: number[];
     /** All active companies — lets cross-company views map company_id -> code
@@ -206,9 +206,8 @@ export const companyContext = createMiddleware<{ Bindings: Env }>(async (c, next
             // scoping helpers already read (isRestrictedToNoCompany / the `1=0`
             // / empty-`.in` MATCH_NOTHING paths in scm/lib/companyScope.ts), so
             // a zero-grant user sees no company rather than all of them. This
-            // only fires on a CONFIRMED empty grant read: a DB error / absent
-            // table throws to the catch below and keeps the ALL-companies
-            // default (a transient blip must not lock everyone out), and an
+            // only fires on a CONFIRMED empty grant read: a DB error throws to
+            // the catch below, which refuses the request (DC-14), and an
             // unresolvable uid skips this block entirely. Safe today because a
             // live audit found 0 users with zero grants, so nobody is locked
             // out — it is a safety default for the future.
@@ -216,8 +215,13 @@ export const companyContext = createMiddleware<{ Bindings: Env }>(async (c, next
           }
         }
       } catch {
-        // user_companies absent (pre-0f) or a transient DB error — keep the
-        // ALL-companies default. Never lock anyone out.
+        // FAIL CLOSED (security finding DC-14, 15 Dec 2026). This used to keep the ALL-companies default, so one failed
+        // user_companies read handed the caller every company's books. The request is refused instead; it is a
+        // transient error (the table exists since 0f), and the next request reads the grants again.
+        return c.json(
+          { error: "Could not check which companies you may open. Please try again." },
+          503,
+        );
       }
     }
 

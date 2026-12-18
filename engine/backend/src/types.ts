@@ -117,6 +117,15 @@ export type Env = {
   // same service-tier caller as DASHBOARD_API_KEY (see middleware/auth.ts),
   // so Connect authenticates with its own credential.
   CONNECT_SERVICE_TOKEN: string;
+  // "true" lets DASHBOARD_API_KEY / CONNECT_SERVICE_TOKEN sign in as the wildcard service user (middleware/auth.ts
+  // isServiceKey). Absent on Conts: the keys open nothing (DC-11).
+  SERVICE_KEYS_ENABLED?: string;
+  // Shared with the Pages proxy (engine/frontend/functions/api/[[path]].ts), which signs the person's address with it
+  // (middleware/clientIpProof.ts). A secret, at least 32 characters. Unset: the proxy's address is used, as before.
+  CLIENT_IP_PROOF_SECRET?: string;
+  // "true" lets a localhost origin through CORS (index.ts corsOriginAllowed). For a local .dev.vars only; never set on a
+  // deployed Worker.
+  CORS_ALLOW_LOCALHOST?: string;
   GOOGLE_MAPS_API_KEY?: string;
   // Email (Resend). Leave RESEND_API_KEY unset to run in no-op mode —
   // send() will log + skip, never throw.

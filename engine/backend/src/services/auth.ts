@@ -19,6 +19,7 @@ import {
 import { applySalesJdOverride } from "./salesJdAccess";
 import { issueSessionPass, sessionSigningSecret } from "./session-pass";
 import { sidFor, revokeSession } from "./session-revocation";
+import { lookupKeys, storedTokenKey } from "./token-hash";
 import { resolvePositionPolicy, positionGrantsWildcard } from "./positionPolicy";
 import { policyRowFromDb, type PositionPolicyRow } from "./positionPolicyRows";
 import { contsRoleAccess } from "../conts/access";
@@ -307,7 +308,7 @@ export async function createSession(
   await env.DB.prepare(
     `INSERT INTO sessions (token, user_id, expires_at, origin, renew_seconds) VALUES (?, ?, ?, ?, ?)`
   )
-    .bind(token, userId, expires, origin ?? null, renewSeconds)
+    .bind(await storedTokenKey(token), userId, expires, origin ?? null, renewSeconds)
     .run();
   return token;
 }
@@ -324,7 +325,7 @@ export async function createSession(
  */
 async function renewRollingSession(
   env: Env,
-  token: string,
+  storedKey: string,
   expiresAt: string | null,
   renewSeconds: number | null,
 ): Promise<void> {
@@ -334,7 +335,7 @@ async function renewRollingSession(
   if (remainingMs > (renewSeconds * 1000) / 2) return; // still fresh — no write
   try {
     await env.DB.prepare(`UPDATE sessions SET expires_at = ? WHERE token = ?`)
-      .bind(isoIn(renewSeconds), token)
+      .bind(isoIn(renewSeconds), storedKey)
       .run();
   } catch (e) {
     console.warn("[auth] rolling session renewal failed", e);
@@ -373,7 +374,9 @@ export async function mintSessionPass(
 }
 
 export async function deleteSession(env: Env, token: string): Promise<void> {
-  await env.DB.prepare(`DELETE FROM sessions WHERE token = ?`).bind(token).run();
+  const keys = await lookupKeys(token);
+  if (!keys) return;
+  await env.DB.prepare(`DELETE FROM sessions WHERE token IN (?, ?)`).bind(...keys).run();
   // Void this session's SIGNED PASS. A pass verifies with no DB read, so
   // deleting the session row does not log it out — the revocation board is what
   // does. Best-effort; the pass also self-expires in 8h.
@@ -382,11 +385,13 @@ export async function deleteSession(env: Env, token: string): Promise<void> {
   // rather than waiting out the 60s TTL. Also forget the in-memory liveness
   // fallback so a same-isolate logout cannot be re-served during a DB blip
   // (cross-isolate entries are still bounded by the fallback TTL).
-  await bustCachedUser(env, token);
+  await bustCachedUser(env, keys[0]);
   forgetSessionLiveness(token);
 }
 
 interface SessionAuthority {
+  /** The row's stored token: the hash, or the plain token on a row written before DC-08. */
+  stored_token: string;
   user_id: number;
   email: string;
   email_alias: string | null;
@@ -667,6 +672,9 @@ export async function getUserBySession(env: Env, token: string): Promise<AuthUse
   // UNGUARDED on purpose — it only ever removes state, so entries recorded while
   // the switch was on are still dropped by an authoritative revocation after it
   // is turned off.
+  const keys = await lookupKeys(token);
+  if (!keys) return null;
+  const [storedKey] = keys;
   const fallbackEnabled = isSessionFallbackEnabled(env);
   const fallbackTtlMs = fallbackEnabled
     ? sessionFallbackTtlMs(env)
@@ -688,9 +696,9 @@ export async function getUserBySession(env: Env, token: string): Promise<AuthUse
   // three keeps the same parallelism and the same max(KV, DB) latency while
   // guaranteeing no storage promise outlives this call.
   const settled = Promise.allSettled([
-    getCachedUser(env, token),
+    getCachedUser(env, storedKey),
     env.DB.prepare(
-      `SELECT s.user_id, s.expires_at, s.origin, s.renew_seconds,
+      `SELECT s.token AS stored_token, s.user_id, s.expires_at, s.origin, s.renew_seconds,
               u.email, u.email_alias, u.name,
               u.status, u.role_id, u.position_id, u.department_id, u.manager_id,
               r.name AS role_name, r.permissions AS role_permissions,
@@ -709,9 +717,9 @@ export async function getUserBySession(env: Env, token: string): Promise<AuthUse
        LEFT JOIN departments pd ON pd.id = p.department_id
        LEFT JOIN position_policy pp ON pp.position_id = u.position_id
        LEFT JOIN departments d ON d.id = u.department_id
-       WHERE s.token = ?`
+       WHERE s.token IN (?, ?)`
     )
-      .bind(token)
+      .bind(...keys)
       .first<SessionAuthority>(),
     // One stable, cross-database result set captures collection-valued authz
     // dependencies without PostgreSQL-only aggregation or a page×brand join.
@@ -720,7 +728,7 @@ export async function getUserBySession(env: Env, token: string): Promise<AuthUse
          SELECT u.id AS user_id, u.role_id, u.manager_id, u.position_id
          FROM sessions s
          JOIN users u ON u.id = s.user_id
-         WHERE s.token = ?
+         WHERE s.token IN (?, ?)
        )
        SELECT 'brand' AS kind, 'self' AS owner_key,
               ub.brand AS item_key, '' AS item_value
@@ -738,7 +746,7 @@ export async function getUserBySession(env: Env, token: string): Promise<AuthUse
        JOIN position_capabilities pc ON pc.position_id = pr.position_id
        ORDER BY kind, owner_key, item_key, item_value`
     )
-      .bind(token)
+      .bind(...keys)
       .all<AuthzComponent>(),
   ]);
 
@@ -773,7 +781,7 @@ export async function getUserBySession(env: Env, token: string): Promise<AuthUse
     // Session row is gone — an authoritative revoke. Forget the fallback entry
     // so a subsequent DB blip can never re-serve it.
     forgetSessionLiveness(token);
-    await bustCachedUser(env, token);
+    await bustCachedUser(env, storedKey);
     return null;
   }
 
@@ -787,7 +795,8 @@ export async function getUserBySession(env: Env, token: string): Promise<AuthUse
   // live, so an expired or revoked token is never extended, and before the
   // cached-envelope return below, so a cache HIT renews too (that is the common
   // path for a daily user, and it is exactly the one that must not sign out).
-  await renewRollingSession(env, token, authority.expires_at, authority.renew_seconds ?? null);
+  await upgradePlainSessionRow(env, authority.stored_token, storedKey);
+  await renewRollingSession(env, storedKey, authority.expires_at, authority.renew_seconds ?? null);
 
   const authzFingerprint = buildAuthzFingerprint(
     authority,
@@ -808,7 +817,7 @@ export async function getUserBySession(env: Env, token: string): Promise<AuthUse
   if (cached) {
     // A role/org assignment changed while invalidation was unavailable. Do not
     // grant the stale permission envelope; rebuild it below.
-    await bustCachedUser(env, token);
+    await bustCachedUser(env, storedKey);
   }
 
   // The session/user could change between the authority read and hydration.
@@ -836,9 +845,9 @@ export async function getUserBySession(env: Env, token: string): Promise<AuthUse
        LEFT JOIN positions p ON p.id = u.position_id
        LEFT JOIN position_policy pp ON pp.position_id = u.position_id
        LEFT JOIN departments d ON d.id = u.department_id
-       WHERE s.token = ?`
+       WHERE s.token IN (?, ?)`
     )
-      .bind(token)
+      .bind(...keys)
       .first<any>();
   } catch (err) {
     if (fallbackEnabled) {
@@ -851,7 +860,7 @@ export async function getUserBySession(env: Env, token: string): Promise<AuthUse
   // Re-check the full row before caching it.
   if (!row) {
     forgetSessionLiveness(token);
-    await bustCachedUser(env, token);
+    await bustCachedUser(env, storedKey);
     return null;
   }
   if (row.status !== "active" || isExpiredSession(row.expires_at)) {
@@ -862,11 +871,22 @@ export async function getUserBySession(env: Env, token: string): Promise<AuthUse
 
   const user = await hydrateAuthUser(env, row);
   user.authz_fingerprint = authzFingerprint;
-  await setCachedUser(env, token, user);
+  await setCachedUser(env, storedKey, user);
   // Authoritatively hydrated + confirmed active — record for the bounded blip
   // fallback, but only when the switch is on.
   if (fallbackEnabled) rememberSessionLiveness(token, user);
   return user;
+}
+
+/** A session row written before DC-08 holds the plain token: rewrite it to the hash on its first use after the deploy,
+ *  so the plain token leaves the database without signing anyone out. Best-effort; the next request tries again. */
+async function upgradePlainSessionRow(env: Env, stored: string, storedKey: string): Promise<void> {
+  if (!stored || stored === storedKey) return;
+  try {
+    await env.DB.prepare(`UPDATE sessions SET token = ? WHERE token = ?`).bind(storedKey, stored).run();
+  } catch (e) {
+    console.warn("[auth] session token hash upgrade failed", e);
+  }
 }
 
 export async function getUserById(env: Env, id: number): Promise<AuthUser | null> {

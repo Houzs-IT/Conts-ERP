@@ -26,6 +26,7 @@ import { todayMyt } from '../lib/my-time';
 import type { Env, Variables } from '../env';
 import { renoProjectRows } from '../../acc/reno-projects';
 import { inChunks } from '../../acc/reno-completion';
+import { auditWrites } from '../../middleware/auditWrites';
 import {
   contractCommission, contractPortions, monthlySales, portionKey, schemeProblems, type CommissionScheme, type CommissionStage, type CommissionTier,
   type ContractCommission, type ContractPortion, type PortionLock,
@@ -36,6 +37,8 @@ type Row = Record<string, unknown>;
 
 export const renovationCommission = new Hono<{ Bindings: Env; Variables: Variables }>();
 renovationCommission.use('*', supabaseAuth);
+// Payouts, voids and every other write leave an audit row: actor, route, ids and the masked body (DC-04).
+renovationCommission.use('*', auditWrites('commission'));
 
 /* Management only: adding or deleting a scheme, and paying commission out. */
 const adminOnly = (c: C) => (hasHouzsPerm(c, '*') ? null : c.json({ error: 'forbidden', message: 'Only management can do this.' }, 403));
