@@ -1404,7 +1404,7 @@ function PoAmendmentHistory({ poId, onOpen }: { poId: string; onOpen: (row: Amen
   );
 }
 
-function DocumentDetail({ map, row, moduleKey, onBack, onEdit, onPOD, flowNav, onOpenPoAmendment }: { map: DocMap; row: any; moduleKey: string; onBack: () => void; onEdit?: () => void; onPOD?: () => void; flowNav?: FlowNav; onOpenPoAmendment: (row: AmendmentHistoryRow) => void }) {
+function DocumentDetail({ map, row, moduleKey, onBack, onEdit, onPOD, flowNav, onOpenPoAmendment }: { map: DocMap; row: unknown; moduleKey: string; onBack: () => void; onEdit?: () => void; onPOD?: () => void; flowNav?: FlowNav; onOpenPoAmendment: (row: AmendmentHistoryRow) => void }) {
   const id = docId(row);
   const qc = useQueryClient();
   const detailNotify = useNotify();

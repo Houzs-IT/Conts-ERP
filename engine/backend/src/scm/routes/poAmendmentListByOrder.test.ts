@@ -18,14 +18,14 @@ const AMENDMENTS = (): Row[] => [
 ];
 
 function app() {
-  const a = new Hono<{ Bindings: Env; Variables: Variables }>();
-  a.use('*', async (c, next) => {
+  const testApp = new Hono<{ Bindings: Env; Variables: Variables }>();
+  testApp.use('*', async (c, next) => {
     c.set('companyId', 1);
     c.set('user', { id: 9, email: 'buyer@houzs.test', name: 'Buyer', permissions: ['*'] } as unknown as User);
     await next();
   });
-  a.route('/', poAmendments);
-  return a;
+  testApp.route('/', poAmendments);
+  return testApp;
 }
 
 async function listIds(query: string): Promise<string[]> {
