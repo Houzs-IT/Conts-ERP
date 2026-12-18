@@ -1,4 +1,4 @@
--- 0488_airbnb_payout_lines: which Airbnb payout each uploaded line was paid in (finance, 15 Dec 2026: "is it able to get
+-- 0500_airbnb_payout_lines: which Airbnb payout each uploaded line was paid in (finance, 15 Dec 2026: "is it able to get
 -- the breakdown of incomes for these payouts?", then a journal entry from that breakdown later).
 --
 -- Airbnb's transaction CSV lists a Payout line and, under it, the lines that payout pays (reservations, adjustments,

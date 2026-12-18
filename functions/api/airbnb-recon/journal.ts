@@ -11,7 +11,7 @@ import { PAYOUT_COLS, hasAirbnbRecon, loadMonth, payoutBreakdowns, type PayoutRo
    breakdown is settled"); one line per booking ("choose option 2"); dated on the payout date ("payout date should be
    the same as bank arrival date"). The breakdown is worked out again here from fresh figures, never taken from the
    page. The entry is posted in the books (the engine, source ABNB), once per payout: the payout's key names it, so
-   asking twice gives the same entry. Accounts: airbnb_journal_accounts (migration 0489; journal-accounts.ts). */
+   asking twice gives the same entry. Accounts: airbnb_journal_accounts (migration 0501; journal-accounts.ts). */
 
 export const hasPayoutJournals = (env: Env) => hasColumn(env, 'airbnb_payout_journals', 'payout_key');
 
@@ -50,7 +50,7 @@ async function plan(env: Env, payoutId: string) {
 
 async function ready(env: Env): Promise<Response | null> {
   if (!(await hasAirbnbRecon(env)) || !(await hasIncomeTypes(env)) || !(await hasPayoutJournals(env))) {
-    return fail('NOT_READY', 'Airbnb journal entries are not set up on this database yet (migration 0489).', 503);
+    return fail('NOT_READY', 'Airbnb journal entries are not set up on this database yet (migration 0501).', 503);
   }
   return null;
 }
