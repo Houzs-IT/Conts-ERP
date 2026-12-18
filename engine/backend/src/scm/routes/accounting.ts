@@ -37,6 +37,7 @@ import { listUnitsHandler } from '../../conts/units-route';
 import { rentalUnitCostsHandler } from '../../acc/rental-unit-costs';
 import { noUnitCostsHandler, subDepartmentSpendHandler } from '../../acc/sub-department-spend';
 import { cleaningPnlHandler } from '../../acc/cleaning-pnl';
+import { rentalSplitHandler } from '../../conts/pnl-rental-split';
 import { setFinanceChargesHandler } from '../../conts/finance-payments';
 import { chooseJobHandler, maintenanceSpendHandler } from '../../conts/maintenance-spend';
 import {
@@ -274,6 +275,8 @@ accounting.get('/reports/sub-departments', subDepartmentSpendHandler);
 accounting.get('/no-unit-costs', noUnitCostsHandler);
 /* Cleaning P&L: the month's cleans less the Cleaning team's costs (chew 2 Dec 2026) — acc/cleaning-pnl.ts. */
 accounting.get('/reports/cleaning-pnl', cleaningPnlHandler);
+/* Profit and loss · Rental by contract type: the Unit report's totals, from Property OS (finance, 18 Dec 2026). */
+accounting.get('/reports/rental-split', rentalSplitHandler);
 /* Maintenance spend: the month's receipt lines for maintenance jobs or on Maintenance (chew 4 Dec 2026) — conts/maintenance-spend.ts. */
 accounting.get('/reports/maintenance-spend', maintenanceSpendHandler);
 /* ...and a no-job line put on one of its unit's jobs there ("就放在到时让他们选job", chew 4 Dec 2026). */

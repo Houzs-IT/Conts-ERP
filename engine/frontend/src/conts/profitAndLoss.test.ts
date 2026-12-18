@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lessLines, periodColumns, planFor, queryString, teamOf, tilesOf, viewOf } from "./profitAndLoss";
+import { addSplits, lessLines, periodColumns, planFor, queryString, rentalSplitLines, splitColumns, splitTilesOf, teamOf, tilesOf, viewOf, type RentalSplit } from "./profitAndLoss";
 import type { SubDepartment } from "./subDepartmentQueries";
 import type { FlatLine } from "../vendor/scm/lib/report-monthly";
 
@@ -82,5 +82,53 @@ describe("the period", () => {
     expect(tilesOf([line("tot:tradingIncome", 20_000, "total"), line("tot:costOfSales", 5_000, "total"), line("net:gross", 15_000, "net")]))
       .toEqual({ grossProfitSen: 15_000, incomeSen: 20_000, costSen: 5_000, marginPct: 75 });
     expect(tilesOf([]).marginPct).toBeNull();
+  });
+});
+
+describe("Rental by contract type (finance, 18 Dec 2026)", () => {
+  // Nov 2026 as the P&L design has it: PS 113,720.55; LT 99,265.26 less 98,126.39; R2R 0 less 16,142.75; LM from 550-0060.
+  const SPLIT: RentalSplit = { ps: { income: 11372055, units: 40 }, lt: { income: 9926526, cost: 9812639, units: 30 }, r2r: { income: 0, cost: 1614275, units: 3 } };
+  const L = (id: string, kind: FlatLine["kind"], amountSen: number, extra: Partial<FlatLine> = {}): FlatLine => ({ id, label: id, kind, depth: 0, amountSen, pct: null, ...extra });
+  // The ledger's Rental P&L for the month: 550-0060 917,988 sen; gross 50,000.00; other income 4,180.00; expenses 22,620.00.
+  const LEDGER: FlatLine[] = [
+    L("blk:tradingIncome", "block", 0),
+    L("a:550-0060", "row", 917988, { code: "550-0060", depth: 1 }),
+    L("tot:tradingIncome", "total", 6000000),
+    L("net:gross", "net", 5000000),
+    L("blk:otherIncome", "block", 0),
+    L("a:520-0010", "row", 418000, { code: "520-0010", depth: 1 }),
+    L("tot:otherIncome", "total", 418000),
+    L("blk:expenses", "block", 0),
+    L("a:900-0010", "row", 2262000, { code: "900-0010", depth: 1 }),
+    L("tot:expenses", "total", 2262000),
+    L("net:net", "net", 5000000 + 418000 - 2262000),
+  ];
+  const lines = rentalSplitLines(SPLIT, LEDGER);
+  const row = (id: string) => lines.find((l) => l.id === id)!;
+
+  it("puts each contract type's income, cost and gross profit in its own column", () => {
+    expect(row("split:income").cells).toMatchObject({ ps: { amountSen: 11372055 }, lt: { amountSen: 9926526 }, lm: { amountSen: 917988 }, r2r: { amountSen: 0 }, total: { amountSen: 22216569 } });
+    expect(row("split:cost").cells.ps).toBeUndefined();
+    expect(row("split:cost").cells.lm).toBeUndefined();
+    expect(row("split:cost").cells).toMatchObject({ lt: { amountSen: 9812639 }, r2r: { amountSen: 1614275 }, total: { amountSen: 11426914 } });
+    const gross = row("net:gross").cells;
+    expect(gross.ps).toEqual({ amountSen: 11372055, pct: 100 });
+    expect(gross.lt).toEqual({ amountSen: 113887, pct: 1.1 });
+    expect(gross.r2r).toEqual({ amountSen: -1614275, pct: null });
+    expect(gross.total).toEqual({ amountSen: 10789655, pct: 48.6 });
+  });
+
+  it("keeps the ledger's lines below Gross profit in Total rental, and Net profit follows the split", () => {
+    expect(lines.map((l) => l.id).slice(5)).toEqual(["blk:otherIncome", "a:520-0010", "tot:otherIncome", "blk:expenses", "a:900-0010", "tot:expenses", "net:net"]);
+    expect(row("a:520-0010").cells).toEqual({ total: { amountSen: 418000, pct: null } });
+    expect(row("net:net").cells.total!.amountSen).toBe(10789655 + 418000 - 2262000);
+    expect(row("tot:tradingIncome")).toBeUndefined();
+    expect(splitTilesOf(lines)).toEqual({ grossProfitSen: 10789655, incomeSen: 22216569, costSen: 11426914, marginPct: 48.6 });
+  });
+
+  it("adds months together and names the period on Total rental", () => {
+    expect(addSplits([SPLIT, SPLIT]).lt).toEqual({ income: 19853052, cost: 19625278, units: 60 });
+    expect(splitColumns("Sep–Nov 2026").map((c) => c.label)).toEqual(["PS", "LT", "LM", "R2R", "Total rental"]);
+    expect(splitColumns("Sep–Nov 2026")[4]).toMatchObject({ sub: "Sep–Nov 2026", cumulative: true });
   });
 });
