@@ -64,7 +64,7 @@ export function MobileAmendmentHistory({
             <AmendmentCard key={row.id} onOpen={onOpen ? () => onOpen(row) : undefined}>
               <span style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
                 <span style={{ ...ellipsisStyle, fontSize: 13, fontWeight: 800, color: "var(--ink)" }}>
-                  #{row.amendmentNo}
+                  {row.amendmentNo}
                   {row.context ? ` · ${row.context}` : ""}
                 </span>
                 <TonedPill label={row.statusLabel} tone={row.statusTone} />

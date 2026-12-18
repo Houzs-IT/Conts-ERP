@@ -34,23 +34,45 @@ export function AmendmentHistorySection({
 
   return (
     <Section title={title} dense>
-      <div className="overflow-x-auto">
+      <ul className="flex flex-col gap-2 md:hidden">
+        {rows.map((row) => (
+          <li key={row.id}>
+            <Link
+              to={row.detailPath}
+              className="flex min-h-11 flex-col gap-1 rounded-lg border border-border-subtle px-3 py-2.5 text-[13px] text-ink"
+            >
+              <span className="flex items-center justify-between gap-2">
+                <span className="min-w-0 truncate font-semibold tabular-nums">
+                  {row.amendmentNo}
+                  {row.context ? ` · ${row.context}` : ''}
+                </span>
+                <TonedPill label={row.statusLabel} tone={row.statusTone} />
+              </span>
+              <span className="truncate">{row.reason ?? MISSING_VALUE}</span>
+              <span className="text-[12px] text-ink-muted">
+                {actorNameOf(row.requestedByStaffId, MISSING_VALUE)} · {row.raisedAt ? fmtDateTime(row.raisedAt) : MISSING_VALUE}
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+      <div className="hidden overflow-x-auto md:block">
         <table className="w-full border-collapse text-[13px]">
           <thead>
             <tr className="border-b border-border-subtle text-left text-[12px] font-semibold text-ink-muted">
-              <th className="px-3 py-1.5">No.</th>
-              <th className="px-3 py-1.5">Raised</th>
-              <th className="px-3 py-1.5">Raised by</th>
-              <th className="px-3 py-1.5">{contextHeading}</th>
-              <th className="px-3 py-1.5">Reason</th>
-              <th className="px-3 py-1.5">Status</th>
-              <th className="px-3 py-1.5" />
+              <th className="whitespace-nowrap px-3 py-1.5">No.</th>
+              <th className="whitespace-nowrap px-3 py-1.5">Raised</th>
+              <th className="whitespace-nowrap px-3 py-1.5">Raised by</th>
+              <th className="whitespace-nowrap px-3 py-1.5">{contextHeading}</th>
+              <th className="whitespace-nowrap px-3 py-1.5">Reason</th>
+              <th className="whitespace-nowrap px-3 py-1.5">Status</th>
+              <th className="whitespace-nowrap px-3 py-1.5" />
             </tr>
           </thead>
           <tbody>
             {rows.map((row) => (
               <tr key={row.id} className="border-b border-border-subtle align-top last:border-b-0">
-                <td className="whitespace-nowrap px-3 py-2 font-semibold tabular-nums text-ink">#{row.amendmentNo}</td>
+                <td className="whitespace-nowrap px-3 py-2 font-semibold tabular-nums text-ink">{row.amendmentNo}</td>
                 <td className="whitespace-nowrap px-3 py-2 tabular-nums text-ink-muted">
                   {row.raisedAt ? fmtDateTime(row.raisedAt) : MISSING_VALUE}
                 </td>
