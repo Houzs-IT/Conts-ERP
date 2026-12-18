@@ -1,15 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { curtainLayerOf, purchaseLineVariantCategory, showsVariantEditor } from './variant-editor-groups';
+import { extraFabricCodesOf, purchaseLineVariantCategory, showsVariantEditor } from './variant-editor-groups';
 
-describe('curtainLayerOf', () => {
-  it('reads a line with no layer picked as single', () => {
-    expect(curtainLayerOf({})).toBe('SINGLE');
-    expect(curtainLayerOf({ curtainLayer: '' })).toBe('SINGLE');
+describe('extraFabricCodesOf', () => {
+  it('reads a line with no extra fabrics as an empty list', () => {
+    expect(extraFabricCodesOf({})).toEqual([]);
+    expect(extraFabricCodesOf({ extraFabricCodes: 'CT-204' })).toEqual([]);
   });
 
-  it('reads double only when double was picked', () => {
-    expect(curtainLayerOf({ curtainLayer: 'DOUBLE' })).toBe('DOUBLE');
-    expect(curtainLayerOf({ curtainLayer: 'SINGLE' })).toBe('SINGLE');
+  it('keeps every extra fabric row in order, including a row still being picked', () => {
+    expect(extraFabricCodesOf({ fabricCode: 'CT-204', extraFabricCodes: ['SH-12', ''] })).toEqual(['SH-12', '']);
   });
 });
 
