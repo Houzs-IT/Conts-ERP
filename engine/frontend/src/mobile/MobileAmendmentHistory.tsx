@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { fmtDateTime } from "@2990s/shared";
 import { useStaffLookup } from "../hooks/useStaffLookup";
 import { TonedPill } from "../vendor/scm/components/StatusPill";
@@ -20,7 +20,7 @@ const cardStyle = {
   borderRadius: 10,
 } as const;
 
-function AmendmentCard({ onOpen, children }: { onOpen?: () => void; children: ReactNode }): JSX.Element {
+function AmendmentCard({ onOpen, children }: { onOpen?: () => void; children: ReactNode }): ReactElement {
   if (!onOpen) return <div style={cardStyle}>{children}</div>;
   return <button type="button" style={{ ...cardStyle, cursor: "pointer" }} onClick={onOpen}>{children}</button>;
 }
@@ -39,7 +39,7 @@ export function MobileAmendmentHistory({
   isLoading: boolean;
   error: unknown;
   onOpen?: (row: AmendmentHistoryRow) => void;
-}): JSX.Element {
+}): ReactElement {
   const { actorNameOf } = useStaffLookup();
   const hasRows = rows.length > 0 && !isLoading && !error;
 

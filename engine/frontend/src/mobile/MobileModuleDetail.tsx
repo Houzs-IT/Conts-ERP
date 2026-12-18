@@ -1,5 +1,5 @@
 import { rmFromText } from "../lib/money";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactElement } from "react";
 import { siCreditNotesSen, siDepositAppliedSen, siOutstandingSen } from "../vendor/scm/lib/si-outstanding";
 import { offersRecordPayment, piPaymentHint } from "./doc-payment";
 import { visibleFields, canOperateDeliveryOrders, canOperateSalesInvoices } from "../auth/salesAccess";
@@ -1392,7 +1392,7 @@ const COVERAGE_TYPE: Record<string, "po" | "grn" | "pi"> = {
 
 const PURCHASE_ORDER_MODULE_KEY = "mfg-purchase-orders";
 
-function PoAmendmentHistory({ poId, onOpen }: { poId: string; onOpen: (row: AmendmentHistoryRow) => void }): JSX.Element {
+function PoAmendmentHistory({ poId, onOpen }: { poId: string; onOpen: (row: AmendmentHistoryRow) => void }): ReactElement {
   const amendmentsQuery = usePoAmendmentsForOrder(poId);
   return (
     <MobileAmendmentHistory
