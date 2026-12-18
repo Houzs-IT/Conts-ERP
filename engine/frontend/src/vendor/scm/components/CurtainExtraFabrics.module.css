@@ -38,7 +38,7 @@
 
 .removeBtn:focus-visible,
 .addBtn:focus-visible {
-  outline: 2px solid var(--brand);
+  outline: 2px solid var(--fg-accent, var(--fg));
   outline-offset: 2px;
 }
 
@@ -46,4 +46,35 @@
 .addBtn:disabled {
   cursor: not-allowed;
   opacity: 0.5;
+}
+
+@media (min-width: 821px) {
+  .extraRow {
+    grid-template-columns: minmax(0, 1fr) 30px;
+    gap: var(--space-1);
+  }
+
+  .removeBtn {
+    width: 30px;
+    min-height: 30px;
+    border-color: transparent;
+  }
+
+  .removeBtn:hover {
+    border-color: var(--line);
+    color: var(--fg);
+  }
+
+  .addBtn {
+    justify-self: start;
+    min-height: 30px;
+    padding: 0 var(--space-2);
+    border: none;
+    color: var(--fg-accent, var(--fg));
+    font-size: var(--fs-12);
+  }
+
+  .addBtn:hover {
+    text-decoration: underline;
+  }
 }
