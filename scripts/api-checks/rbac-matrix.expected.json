@@ -79,6 +79,7 @@
  "GET /api/banks": "AAAAFFFU",
  "GET /api/categories": "AFFAFFFU",
  "GET /api/claims/[[path]]": "AAAAFFFU",
+ "GET /api/connect/users": "UUUUUUUU",
  "GET /api/contract-types": "AAAAFFFU",
  "GET /api/contracts": "AAFAFFFU",
  "GET /api/coverage-fleet": "AFFAFFFU",
