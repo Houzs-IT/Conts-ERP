@@ -52,7 +52,10 @@ export function stageInputsOf(f: ProjectFacts): StageInputs {
   return {
     hasSo: !!f.so || !!f.signedSo,
     payment: f.so && f.billing.available
-      ? { contractSen: f.billing.contractSen ?? 0, receivedSen: received, paidInstalments: f.billing.instalments.filter((i) => i.billed && (i.dueSen ?? 0) > 0 && (i.receivedSen ?? 0) >= (i.dueSen ?? 0)).length }
+      ? {
+        contractSen: f.billing.contractSen ?? 0, receivedSen: received, waitingSen: f.billing.waitingTotalSen ?? 0,
+        paidInstalments: f.billing.instalments.filter((i) => i.billed && (i.dueSen ?? 0) > 0 && (i.receivedSen ?? 0) >= (i.dueSen ?? 0)).length,
+      }
       : null,
     workTypes: LEGACY_WORK_TYPES, measuredOn: null, appointments: [], works: [], files: [], notes: [], reviews: [],
     variants: { lines: 0, missing: 0 },
@@ -71,12 +74,17 @@ export function flowDetailOf(f: ProjectFacts, today: string): FlowDetail {
   const categories = renovationCategories(s);
   const on = categories.filter((c) => c.onProject);
   const billingContract = f.billing.available ? f.billing.contractSen : (f.so?.local_total_sen ?? null);
+  /* Design opens once the first payment is recorded on the sales order, before finance confirms it (chew, 18 Dec 2026).
+     Every money figure still counts only the money finance has confirmed (chew, 21 Nov 2026). */
+  const confirmedSen = s.payment?.receivedSen ?? f.billing.receivedTotalSen ?? 0;
+  const waitingSen = s.payment ? (s.payment.waitingSen ?? 0) : (f.billing.waitingTotalSen ?? 0);
   return {
     designSteps: design,
     categories,
     facts: {
       hasSo: s.hasSo,
-      firstPaymentReceived: (s.payment?.receivedSen ?? f.billing.receivedTotalSen ?? 0) > 0,
+      firstPaymentReceived: confirmedSen > 0 || waitingSen > 0,
+      paymentWaitingFinance: confirmedSen <= 0 && waitingSen > 0,
       designDone: design.length > 0 && design.every((d) => d.done),
       hasVo: s.voCount > 0,
       renovationDone: on.length > 0 && on.every((c) => c.done),

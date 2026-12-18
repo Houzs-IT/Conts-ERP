@@ -112,7 +112,10 @@ async function companyPayments(db: Db, companyId: number, pids: readonly number[
     if (pre === null && sos.some((s) => s.kind === "RENOVATION")) return { sos: [], pay };
     for (const [id, p] of await projectPayments(db, companyId, sos, pre ?? undefined)) {
       if (p.state !== "ok") continue;
-      pay.set(id, { contractSen: p.contractSen, receivedSen: p.receivedSen, paidInstalments: p.instalments.filter((x) => x.status === "paid" && x.amountSen > 0).length });
+      pay.set(id, {
+        contractSen: p.contractSen, receivedSen: p.receivedSen, waitingSen: p.waitingSen ?? 0,
+        paidInstalments: p.instalments.filter((x) => x.status === "paid" && x.amountSen > 0).length,
+      });
     }
     return { sos, pay };
   } catch (e) {

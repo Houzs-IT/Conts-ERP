@@ -609,6 +609,7 @@ export function billingFactsOf(v: BillingView): BillingFacts {
     available: true,
     contractSen: v.revisedContractSen,
     receivedTotalSen: v.receivedSen,
+    waitingTotalSen: v.waitingSen,
     voTotalSen: v.voTotalSen,
     instalments: v.instalments.map((i): InstalmentFact => ({
       id: i.id,
