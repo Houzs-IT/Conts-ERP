@@ -7,6 +7,8 @@
 //   POST /extract                  { files: [{ name, mime, dataBase64 }], kind? } -> { amountSen, date, vendorName }; kind
 //                                  'request' (a Direct pay bill) adds { dueDate, summary, documentKind, supplier }
 //   GET  /payees                   who else a claim can be paid to by name: staff whose account is saved (office staff)
+//   POST /already-booked           { amountSen, supplierId?, name?, date?, invoiceNumber?, items?, excludeRequestId? } -> { matches }:
+//                                  the bill booked before? asked before sending (already-booked.ts)
 //   POST /receipts                 hand in a receipt (paid from my department's float, or by finance)
 //   GET  /receipts?month=          my receipts
 //   POST /receipts/:id/withdraw    delete my receipt while finance has not checked it
@@ -38,6 +40,7 @@ import { RECEIPT_COLS, allRows, filesOf, floatBalances, linesAndPos, monthRange,
 import { MAX_CLAIM_POS, claimOnPos, posNamed, posToClaim } from './po-claims';
 import type { Staff } from './staff-identity';
 import { bankDetailsOf, lastFour, sameName, savedBanksOf } from './petty-cash-routes';
+import { billColumns, findBooked, readAsk } from './already-booked';
 import { askTopUp, openTopUpRequests } from './petty-cash-topup';
 import { buildLines, defaultLineSubs, linesOnPo, withTargetLabels } from './claims-lines';
 import { readRecoveries, recoveriesOf, saveRecoveries } from './owner-recovery';
@@ -133,7 +136,12 @@ export const extractHandler = async (c: Ctx): Promise<Response> => {
   const r = await extractOneBill(key, bill, requestAiTag(c, forRequest ? 'request_bill' : 'claim_receipt', BILL_MODEL));
   if (!r.ok) return c.json({ amountSen: null, date: null, vendorName: null, unreadable: true });
   const x = r.extraction;
-  const read = { amountSen: x.totalSen ?? null, date: x.invoiceDate && DATE.test(x.invoiceDate) ? x.invoiceDate : null, vendorName: x.vendorName ?? null };
+  /* The bill's own number (a Lalamove / Grab order ID too) and what it is for go back as well: the form checks them
+     against papers already in before sending (already-booked.ts) and hands them in with the bill, so the next bill is
+     checked against this one (migration 0498). */
+  const items = x.lines.map(l => l.description).filter((d): d is string => !!d).join(" · ").slice(0, 500);
+  const read = { amountSen: x.totalSen ?? null, date: x.invoiceDate && DATE.test(x.invoiceDate) ? x.invoiceDate : null, vendorName: x.vendorName ?? null,
+    invoiceNumber: x.invoiceNumber ?? null, items: items || x.summary || null };
   if (!forRequest) return c.json(read);
   /* The supplier the bill names, matched in plain code against the company's list (office staff only, as the supplier
      picker); none when two fit equally. The person still picks; nothing is written here. */
@@ -269,6 +277,8 @@ export const handInHandler = async (c: Ctx): Promise<Response> => {
     no => sb.from('staff_receipts').insert({
       id, company_id: co.companyId, receipt_no: no, submitter_user_id: staff.userId, float_id: floatId, spend_date: spendDate,
       amount_sen: amountSen, vendor_name: (b.vendorName ? String(b.vendorName) : supplierName)?.slice(0, 200) || null, note: b.note ? String(b.note).slice(0, 500) : null,
+      /* What the receipt says (its number, a Lalamove order ID, its date and items), for the already-booked check (0498). */
+      ...billColumns(b),
       status: 'HANDED_IN', replaces_id: replaces?.id ?? null, source,
       ...(bank ? { payee_bank_name: bank.bankName, payee_account_no: bank.accountNo, payee_account_name: bank.accountName } : {}),
       ...(supplierId ? { supplier_id: supplierId } : {}), ...(purchaseOrderId ? { purchase_order_id: purchaseOrderId } : {}),
@@ -501,6 +511,19 @@ export const financeWaitingHandler = async (c: Ctx): Promise<Response> => {
   }
 };
 
+/** Has this bill been booked before? Asked by the form before it sends a request, claim or petty cash receipt
+ *  (already-booked.ts). Read only; the person decides. */
+export const alreadyBookedHandler = async (c: Ctx): Promise<Response> => {
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  const b = await bodyOf(c);
+  const ask = b ? readAsk(b, todayMyt()) : null;
+  if (!ask) return c.json({ error: 'validation', message: 'Send the amount.' }, 422);
+  /* A field worker names no supplier (the office does); their check is by the name on the receipt. */
+  if (staffOf(c).field) ask.supplierId = null;
+  return c.json({ matches: await findBooked(c.get('supabase'), co.companyId, ask) });
+};
+
 export function myClaimsRouter(source: 'session' | 'forward') {
   const r = new Hono<{ Variables: Record<string, unknown> }>();
   r.use('*', async (c, next) => { c.set('claimsSource', source); await next(); });
@@ -508,6 +531,7 @@ export function myClaimsRouter(source: 'session' | 'forward') {
   r.get('/my-bank', myBankHandler);
   r.get('/payees', payeesHandler);
   r.post('/extract', extractHandler);
+  r.post('/already-booked', alreadyBookedHandler);
   r.post('/receipts', handInHandler);
   r.get('/receipts', myReceiptsHandler);
   r.post('/receipts/:id/withdraw', withdrawReceiptHandler);

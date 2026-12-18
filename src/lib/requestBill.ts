@@ -8,6 +8,8 @@
  *  (matched in the engine; none when two fit equally). Nothing when it cannot be read. */
 export interface RequestBillRead {
   amountSen: number | null; date: string | null; vendorName: string | null;
+  /** The bill's own number and what it lists, for the already-booked check before sending; handed in with the request. */
+  invoiceNumber?: string | null; items?: string | null;
   dueDate?: string | null; summary?: string | null; documentKind?: string;
   supplier?: { id: string; code: string | null; name: string } | null;
 }
