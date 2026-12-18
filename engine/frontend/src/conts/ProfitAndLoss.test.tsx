@@ -53,7 +53,7 @@ describe("profit and loss by department", () => {
     await waitFor(() => expect(within(row("570-0000 · CLEANING SERVICES INCOME")).getByText("0.00")).toBeTruthy());
     expect(within(row("550-0010 · AIRBNB")).getByText("1,000.00")).toBeTruthy();
     expect(within(row("Total income")).getByText("1,000.00")).toBeTruthy();
-    expect(within(row("GROSS PROFIT")).getByText("450.00")).toBeTruthy();
+    expect(within(row("Gross profit")).getByText("450.00")).toBeTruthy();
     expect(within(screen.getByRole("group", { name: "Gross margin" })).getByText("45.0%")).toBeTruthy();
     expect(fetched.some((u) => u.includes("department=rental"))).toBe(true);
     expect(fetched.some((u) => u.includes("subDepartment=c"))).toBe(true);
