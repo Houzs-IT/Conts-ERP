@@ -30,7 +30,7 @@ import {
   sendFormalInvoice, thisMonthMyt,
   type BookedMatch, type ClaimFile, type ClaimLine, type Me, type MyFloat, type PaymentRequest, type Receipt, type ReceiptStatus
 } from '../lib/claims';
-import { owedItems, owedWords, type InvoicesOwed, type OwedItem } from '../lib/invoiceOwed';
+import { owedFileHref, owedItems, owedWords, type InvoicesOwed, type OwedItem } from '../lib/invoiceOwed';
 import { canResubmit, fixOnUtilityBills, lineDraftOf, reasonNote, wantedOnAgain } from '../lib/requestResubmit';
 import { balanceSen, billLabel, canAskBalance, onBill, quoteTotalOfNote, updatedFromBill } from '../lib/requestApInvoice';
 import { depositSen, percentOf } from '../lib/deposit';
@@ -602,11 +602,11 @@ function NoteBlock({ text }: { text: string }) {
   );
 }
 
-function Papers({ files, hrefOf }: { files: ClaimFile[]; hrefOf: (fileId: string) => string }) {
+function Papers({ files, hrefOf, title = 'Papers' }: { files: ClaimFile[]; hrefOf: (fileId: string) => string; title?: string }) {
   if (files.length === 0) return null;
   return (
     <section className="flex flex-col gap-2">
-      <span className="ds-eyebrow">Papers</span>
+      <span className="ds-eyebrow">{title}</span>
       <ClaimPapers saved={files} hrefOf={hrefOf} picked={[]} />
     </section>
   );
@@ -832,6 +832,8 @@ function InvoiceOwed({ items, loading, error, reload }: { items: OwedItem[]; loa
     { key: 'no', label: 'Request / receipt', value: o => o.no, sub: o => (o.quotation ? `${o.quotation} (quotation)` : null) },
     { key: 'from', label: 'Invoice from', value: o => o.from, sub: o => o.what || null, phone: 'title' },
     { key: 'amount', label: 'Amount', type: 'money', value: o => o.amountSen },
+    { key: 'papers', label: 'Quotation / papers', value: o => o.papers.length, noExport: true,
+      render: o => <Files r={{ id: o.id, files: o.papers }} hrefOf={(_, fileId) => owedFileHref(o, fileId)} /> },
     { key: 'status', label: 'Status', type: 'status', sub: o => owedWords(o),
       status: o => (o.formalInvoice.state === 'OWED' ? { label: 'Owed', tone: 'warning' as const } : { label: 'Sent', tone: 'info' as const }) },
     {
@@ -882,6 +884,7 @@ function FormalInvoiceDialog({ item, onClose, onSent }: { item: OwedItem; onClos
         ...(item.quotation ? [{ label: 'Paid on', value: `${item.quotation} (quotation)` }] : []),
       ]} />
       <p className="m-0 text-copy">{owedWords(item)}</p>
+      <Papers files={item.papers} hrefOf={fileId => owedFileHref(item, fileId)} title={item.quotation ? 'The quotation and papers you sent' : 'What you sent'} />
       {f.state === 'RECEIVED' && <p className="m-0 text-meta text-muted-ink">Anything attached now is added to what you sent.</p>}
       <FileDropRow label="Attach the formal invoice" hint="Photos or a PDF." accept="image/*,application/pdf" multiple
         onPick={l => setFiles(x => [...x, ...Array.from(l)].slice(0, 8))} chosen={files.length ? files.map(x => x.name).join(', ') : null} disabled={busy} />
