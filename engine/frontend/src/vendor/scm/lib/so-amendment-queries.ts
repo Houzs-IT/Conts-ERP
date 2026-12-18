@@ -219,6 +219,16 @@ export const useAmendments = () => useQuery({
   retryDelay: 800,
 });
 
+export const useSoAmendmentsForOrder = (docNo: string | undefined) => useQuery({
+  queryKey: ['amendments', 'by-so', docNo],
+  queryFn: () => authedFetch<{ amendments: AmendmentRow[] }>(`/so-amendments?soDocNo=${encodeURIComponent(docNo ?? '')}`),
+  select: (response): AmendmentRow[] => [...response.amendments].sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? '')),
+  enabled: Boolean(docNo),
+  staleTime: 30_000,
+  retry: retryUnlessClientError,
+  retryDelay: 800,
+});
+
 /* ── Detail ────────────────────────────────────────────────────────────── */
 export const useAmendmentDetail = (id: string | null) => useQuery({
   queryKey: ['amendment-detail', id],

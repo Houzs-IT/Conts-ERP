@@ -1390,7 +1390,21 @@ const COVERAGE_TYPE: Record<string, "po" | "grn" | "pi"> = {
   "purchase-invoices": "pi",
 };
 
-function DocumentDetail({ map, row, moduleKey, onBack, onEdit, onPOD, flowNav }: { map: DocMap; row: any; moduleKey: string; onBack: () => void; onEdit?: () => void; onPOD?: () => void; flowNav?: FlowNav }) {
+const PURCHASE_ORDER_MODULE_KEY = "mfg-purchase-orders";
+
+function PoAmendmentHistory({ poId, onOpen }: { poId: string; onOpen: (row: AmendmentHistoryRow) => void }): JSX.Element {
+  const amendmentsQuery = usePoAmendmentsForOrder(poId);
+  return (
+    <MobileAmendmentHistory
+      rows={(amendmentsQuery.data ?? []).map(poAmendmentHistoryRowOf)}
+      isLoading={amendmentsQuery.isLoading}
+      error={amendmentsQuery.error}
+      onOpen={onOpen}
+    />
+  );
+}
+
+function DocumentDetail({ map, row, moduleKey, onBack, onEdit, onPOD, flowNav, onOpenPoAmendment }: { map: DocMap; row: any; moduleKey: string; onBack: () => void; onEdit?: () => void; onPOD?: () => void; flowNav?: FlowNav; onOpenPoAmendment: (row: AmendmentHistoryRow) => void }) {
   const id = docId(row);
   const qc = useQueryClient();
   const detailNotify = useNotify();
@@ -1605,6 +1619,7 @@ function DocumentDetail({ map, row, moduleKey, onBack, onEdit, onPOD, flowNav }:
             {!isLoading && !error && id && <MobileAddLine moduleKey={moduleKey} docId={id} header={header} onAdded={invalidate} />}
           </div>
         )}
+        {!!id && moduleKey === PURCHASE_ORDER_MODULE_KEY && <PoAmendmentHistory poId={id} onOpen={onOpenPoAmendment} />}
       </div>
       {/* Collected on the ORDER — desktop parity (DeliveryOrderDetailV2's aside
           card). Read-only on both surfaces: the order is the one place a
@@ -1947,8 +1962,9 @@ function SimpleDetail({ moduleKey, row, title, onBack, onEdit }: { moduleKey: st
 // Public entry — routes by moduleKey to the document or the simple detail.
 // ---------------------------------------------------------------------------
 
-export function MobileModuleDetail({ moduleKey, row, title, onBack, onPOD, onEdit, flowNav }: {
+export function MobileModuleDetail({ moduleKey, row, title, onBack, onPOD, onEdit, flowNav, onOpenPoAmendment }: {
   moduleKey: string; row: any; title: string; onBack: () => void; onPOD?: () => void;
+  onOpenPoAmendment: (row: AmendmentHistoryRow) => void;
   /** Wired by the parent when the module's form supports edit (updatePath).
    *  The header "Edit" button calls this. MobileApp passes the current row's
    *  id + the module's FormSchema through to MobileModuleForm. */
@@ -1966,10 +1982,13 @@ export function MobileModuleDetail({ moduleKey, row, title, onBack, onPOD, onEdi
   // modules (Sales/Purchase Returns, Purchase Invoices) get a status action bar
   // driven off the list row's id + status.
   if (doc) {
-    return <DocumentDetail map={doc} row={row} moduleKey={moduleKey} onBack={onBack} onEdit={editHandler} onPOD={onPOD} flowNav={flowNav} />;
+    return <DocumentDetail map={doc} row={row} moduleKey={moduleKey} onBack={onBack} onEdit={editHandler} onPOD={onPOD} flowNav={flowNav} onOpenPoAmendment={onOpenPoAmendment} />;
   }
   return <SimpleDetail moduleKey={moduleKey} row={row} title={title} onBack={onBack} onEdit={editHandler} />;
 }
 
 import { DateField } from "../vendor/scm/components/DateField";
 import { MobileCollectedOnOrder } from "./MobileCollectedOnOrder";
+import { MobileAmendmentHistory } from "./MobileAmendmentHistory";
+import { usePoAmendmentsForOrder } from "../vendor/scm/lib/po-amendment-queries";
+import { poAmendmentHistoryRowOf, type AmendmentHistoryRow } from "../vendor/scm/lib/amendment-history-rows";
