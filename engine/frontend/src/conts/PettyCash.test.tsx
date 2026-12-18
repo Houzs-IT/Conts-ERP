@@ -21,6 +21,8 @@ const request: PaymentRequest = {
 };
 /* Staff claims paid back by finance, listed on Payment requests beside the requests (chew, 16 Nov 2026). */
 let claims: Receipt[] = [];
+/* The formal invoices owed or sent (chew, 18 Dec 2026). */
+let formal: { requests: PaymentRequest[]; receipts: Receipt[] } = { requests: [], receipts: [] };
 /** What reading them again gives; null when that fails. */
 let claimsNow: Receipt[] | null = null;
 let requests: PaymentRequest[] | null = null;
@@ -38,6 +40,7 @@ vi.mock("./claimsQueries", async (importOriginal) => ({
   useFinanceReceipts: () => ({ data: { receipts: claims }, isLoading: false, isError: false, refetch: async () => ({ data: { receipts: claimsNow ?? claims }, isError: !claimsNow }) }),
   useOverrides: () => ({ data: { overrides: [] } }),
   usePaymentRequests: () => ({ data: { requests: requests ?? [request] }, isLoading: false, isError: false }),
+  useFormalInvoices: () => ({ data: formal, isLoading: false, isError: false }),
   useFinanceAction: () => ({ mutateAsync: act, isPending: false }),
 }));
 vi.mock("./ClaimsParts", async (importOriginal) => ({
@@ -164,5 +167,59 @@ describe("Payment requests", () => {
     render(<MemoryRouter><PaymentRequests /></MemoryRouter>);
     expect(screen.queryByText("Make voucher")).toBeNull();
     full = true;
+  });
+});
+
+describe("Formal invoices (chew, 18 Dec 2026)", () => {
+  const paid: PaymentRequest = { ...request, id: "Q2", requestNo: "PRQ-2612-002", type: "PAYMENT", status: "PAID", owesFormalInvoice: false,
+    apInvoice: { id: "B2", invoiceNumber: "HCAPI-2612-002", status: "PAID", provisional: true, totalSen: 500000, paidSen: 500000 },
+    formalInvoice: { state: "OWED", note: null, at: null, by: null, auto: true } };
+  const sent: Receipt = { ...claim("CHECKED"), id: "R9", receiptNo: "PC-2612-009", floatId: "F2", floatName: "Cleaning", bank: null,
+    files: [{ id: "f1", fileName: "receipt.jpg", mime: "image/jpeg" }, { id: "f2", fileName: "invoice.pdf", mime: "application/pdf", officialDoc: true }],
+    formalInvoice: { state: "RECEIVED", note: "The tax invoice", at: "2026-12-17T03:00:00Z", by: "Jiaxin", auto: false } };
+  const routes = (path: string) => render(
+    <MemoryRouter initialEntries={[path]}><Routes><Route path="/r" element={<PaymentRequests />} /><Route path="/scm/payment-requests/:kind/:id" element={<PaymentRequestDetail />} /></Routes></MemoryRouter>,
+  );
+
+  it("the tab lists every one still open, sent ones first, petty cash too; double-click opens it", async () => {
+    formal = { requests: [paid], receipts: [sent] };
+    routes("/r");
+    fireEvent.click(screen.getByText(/^Formal invoices/));
+    expect(screen.queryByText("Show")).toBeNull();
+    const rows = screen.getAllByRole("row").slice(1).map((r) => r.textContent ?? "");
+    expect(rows[0]).toContain("PC-2612-009");
+    expect(rows[0]).toContain("Petty cash · Cleaning");
+    expect(rows[0]).toContain("Sent 17 Dec 2026: check it");
+    expect(rows[0]).toContain("Asked for: The tax invoice");
+    expect(rows[1]).toContain("PRQ-2612-002");
+    expect(rows[1]).toContain("Owed (paid on a quotation)");
+    expect(screen.getByTitle("invoice.pdf (formal invoice)")).toBeTruthy();
+    fireEvent.doubleClick(screen.getByText("PC-2612-009"));
+    expect(await screen.findByRole("heading", { name: "PC-2612-009" })).toBeTruthy();
+    expect(screen.getByText("Sent by Jiaxin on 17 Dec 2026: in Documents.")).toBeTruthy();
+    act.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Formal invoice OK" }));
+    await waitFor(() => expect(act).toHaveBeenCalledWith({ path: "/accounting/petty-cash/receipts/R9/formal-invoice", body: { action: "checked" } }));
+    formal = { requests: [], receipts: [] };
+  });
+
+  it("finance marks a request with no formal invoice, saying what is wanted; one sent is asked for again only with a reason", async () => {
+    requests = [request];
+    routes("/scm/payment-requests/r/Q1");
+    act.mockClear();
+    promptFn.mockResolvedValueOnce("The tax invoice from ACE");
+    fireEvent.click(await screen.findByRole("button", { name: "No formal invoice" }));
+    await waitFor(() => expect(act).toHaveBeenCalledWith({ path: "/accounting/payment-requests/Q1/formal-invoice", body: { action: "owed", note: "The tax invoice from ACE" } }));
+    requests = null;
+  });
+
+  it("one owed on a quotation is replaced on its AP invoice, or accepted; it cannot be taken back", async () => {
+    requests = [paid];
+    routes("/scm/payment-requests/r/Q2");
+    expect(await screen.findByText("Owed: HCAPI-2612-002 is still a quotation, paid in full.")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Replace the quotation HCAPI-2612-002 with it" }).getAttribute("href")).toBe("/scm/ap-invoices?open=B2");
+    expect(screen.queryByRole("button", { name: "Take back" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Formal invoice OK" })).toBeTruthy();
+    requests = null;
   });
 });

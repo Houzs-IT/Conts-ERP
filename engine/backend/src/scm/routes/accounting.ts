@@ -98,6 +98,7 @@ import { approveLimitRequestHandler, createLimitRequestHandler, getLimitSettings
 import { projectsOfPurchaseInvoice } from '../../conts/project-limit';
 import { spreadOverProjects } from '../lib/po-project';
 import * as pettyCash from '../../conts/petty-cash-routes';
+import * as formalInvoice from '../../conts/formal-invoice-routes';
 import { listStaffEmailsHandler, putStaffEmailHandler } from '../../conts/staff-emails';
 import { financeTodoCountHandler, financeTodoHandler, todoSettingsGetHandler, todoSettingsPutHandler } from '../../conts/finance-todo-routes';
 import * as paymentRequests from '../../conts/payment-request-routes';
@@ -315,6 +316,10 @@ accounting.put('/petty-cash/receipts/:id/purchase-order', pettyCash.linkReceiptP
 accounting.post('/petty-cash/receipts/:id/write-off', pettyCash.writeOffReceiptHandler);
 accounting.post('/petty-cash/receipts/:id/voucher', pettyCash.receiptVoucherHandler);
 accounting.put('/petty-cash/receipts/:id/recoveries', pettyCash.setReceiptRecoveryHandler);
+/* A formal invoice owed on a claim or petty cash receipt, or on a request (conts/formal-invoice-routes.ts; chew, 18 Dec 2026). */
+accounting.get('/formal-invoices', formalInvoice.financeFormalInvoicesHandler);
+accounting.post('/petty-cash/receipts/:id/formal-invoice', formalInvoice.receiptFormalInvoiceHandler);
+accounting.post('/payment-requests/:id/formal-invoice', formalInvoice.requestFormalInvoiceHandler);
 accounting.get('/petty-cash/overrides', pettyCash.listOverridesHandler);
 accounting.put('/petty-cash/overrides', pettyCash.putOverridesHandler);
 accounting.get('/staff-banks', pettyCash.listStaffBanksHandler);

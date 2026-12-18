@@ -1,7 +1,8 @@
 // Conts only (not part of Houzs's code): /scm/petty-cash/:id — one department's float: the balance, and every receipt
 // handed in on it for a month, with photos (finance, chew 28 Oct 2026: 收据照片、按月份筛选和导出 Excel). Finance checks
 // each receipt (choosing the account), rejects with a reason, records money repaid or returned, writes off, tops the
-// float up, and exports the month to Excel. SOP 6; design §4.5, §4.7.
+// float up, and exports the month to Excel. SOP 6; design §4.5, §4.7. A receipt that is no formal invoice is marked
+// so (No formal invoice): the person sends the formal invoice from My claims (chew, 18 Dec 2026; FormalInvoiceControl).
 import { useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { writeScmHandoff } from "../lib/scmHandoffStorage";
@@ -18,6 +19,7 @@ import { RECEIPT_STATUS, financeReceiptFileUrl, pettyPath, useFinanceAction, use
 import { FileButtons, Money, thisMonth, useChooseBank, usePettyOptions } from "./ClaimsParts";
 import { useLineDepartmentLabel } from "./SubDepartmentSelect";
 import { exportPettyCash } from "./pettyCashExport";
+import { FormalInvoiceControl, formalInvoiceLine } from "./FormalInvoiceControl";
 import { projectLabel } from "./Pickers";
 import { useProjectOptions } from "./projectLimitQueries";
 import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
@@ -230,6 +232,8 @@ export function PettyCashFloat() {
           {r.rejectReason && <span className="block text-xs text-ink-muted">{r.rejectReason}</span>}
           {r.overLimit && <span className="block text-xs text-err">Project over its limit</span>}
           {r.poNumber && <span className="block text-xs text-ink-muted">PO {r.poNumber}</span>}
+          {formalInvoiceLine(r.formalInvoice) && <span className="block text-xs text-err">{formalInvoiceLine(r.formalInvoice)}</span>}
+          {r.formalInvoice && r.formalInvoice.state !== "CHECKED" && r.formalInvoice.note && <span className="block text-xs text-ink-muted">Asked for: {r.formalInvoice.note}</span>}
         </span>
       ),
     },
@@ -244,6 +248,7 @@ export function PettyCashFloat() {
           {edit && r.status === "REJECTED" && <Button className="h-8" variant="secondary" disabled={act.isPending} onClick={() => void repaid(r)}>Repaid</Button>}
           {full && r.status === "REJECTED" && <Button className="h-8" variant="ghost" disabled={act.isPending} onClick={() => void writeOff(r)}>Write off</Button>}
           {edit && f?.canIssuePo && r.status !== "REJECTED" && !r.poNumber && <Button className="h-8" variant="secondary" onClick={() => issuePo(r)}>Issue PO</Button>}
+          <FormalInvoiceControl compact kind="receipt" id={r.id} no={r.receiptNo} closed={r.status === "REJECTED" || r.status === "REPLACED"} formalInvoice={r.formalInvoice} />
         </span>
       ),
     },

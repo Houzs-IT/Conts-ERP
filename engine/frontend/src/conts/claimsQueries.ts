@@ -6,6 +6,12 @@ import { api } from "../api/client";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 
 export type LineDepartment = "rental" | "supply" | "shared";
+/** A formal invoice owed on a request, a claim or a petty cash receipt (chew, 18 Dec 2026; engine conts/formal-invoice.ts):
+ *  OWED finance marked it, with what is wanted (`note`), or `auto` on a quotation paid in full; RECEIVED the person sent
+ *  it from My claims; CHECKED finance accepted it. `at` and `by` are the last change. */
+export type FormalInvoice = { state: "OWED" | "RECEIVED" | "CHECKED"; note: string | null; at: string | null; by: string | null; auto: boolean };
+/** A file handed in, or sent later as the formal invoice (`officialDoc`). */
+export type ClaimFile = { id: string; fileName: string; mime: string; officialDoc?: boolean };
 export type ReceiptStatus = "RENO_REVIEW" | "HANDED_IN" | "CHECKED" | "TOPPED_UP" | "PAID_BACK" | "REJECTED" | "REPAID" | "WRITTEN_OFF" | "REPLACED";
 export type ClaimLine = {
   /** A request line's id: the account finance chooses for it on Make voucher / Make AP invoice is keyed by it. */
@@ -21,7 +27,10 @@ export type Receipt = {
   id: string; receiptNo: string; submitterUserId: string; submitterName: string; floatId: string | null; spendDate: string;
   amountSen: number; vendorName: string | null; note: string | null; status: ReceiptStatus; rejectReason: string | null;
   checkedAt: string | null; checkedBy: string | null; renoReviewedBy?: string | null; renoReviewedAt?: string | null; topUpPvId: string | null; paybackPvId: string | null; replacesId: string | null;
-  source: string; lines: ClaimLine[]; files: { id: string; fileName: string; mime: string }[]; overLimit?: boolean;
+  source: string; lines: ClaimLine[]; files: ClaimFile[]; overLimit?: boolean;
+  formalInvoice?: FormalInvoice | null;
+  /** The Formal invoices list only: the department of the petty cash float it was handed in on. */
+  floatName?: string | null;
   /** Finance's pay-back list only: where the money goes. The bank given on the claim (Direct Claim to Me) when there is
    *  one, else the saved details; differsFromSaved when the claim's account is not the saved one or nothing is saved. */
   bank?: { bankName: string; accountNo: string; accountName: string | null; fromClaim: boolean; differsFromSaved: boolean } | null;
@@ -46,7 +55,8 @@ export type PaymentRequest = {
   poNumber?: string | null;
   note: string | null; amountSen: number; status: RequestStatus; reason: string | null; decidedBy: string | null; createdAt: string;
   renoReviewedBy?: string | null; renoReviewedAt?: string | null;
-  lines: ClaimLine[]; files: { id: string; fileName: string; mime: string }[]; vouchers: { id: string; pvNumber: string; status: string }[];
+  lines: ClaimLine[]; files: ClaimFile[]; vouchers: { id: string; pvNumber: string; status: string }[];
+  formalInvoice?: FormalInvoice | null;
   /** What each unit's owner pays back (0352): charged to the owner as O2 once the request is paid (`charged`). */
   recoveries?: { unitId: string; amountSen: number; charged: boolean }[];
   /** Conts (chew, 15 Nov 2026): the AP invoice it is paid through (then paid on the Payment voucher page, against the
@@ -115,6 +125,10 @@ export const useOverrides = () => useQuery({ queryKey: ["petty-overrides"], quer
 export const usePaymentRequests = (status: string) => useQuery({
   queryKey: ["payment-requests", status], queryFn: () => authedFetch<{ requests: PaymentRequest[] }>(`${REQUESTS}${status ? `?status=${status}` : ""}`),
 });
+/** Every request, claim and petty cash receipt whose formal invoice is owed, or sent and waiting for finance. */
+export const useFormalInvoices = () => useQuery({
+  queryKey: ["formal-invoices"], queryFn: () => authedFetch<{ requests: PaymentRequest[]; receipts: Receipt[] }>("/accounting/formal-invoices"),
+});
 
 /** One mutation for every finance action: the path and body, then everything petty cash and requests refreshes. */
 export const useFinanceAction = () => {
@@ -123,7 +137,7 @@ export const useFinanceAction = () => {
     mutationFn: ({ path, method = "POST", body = {} }: { path: string; method?: "POST" | "PATCH" | "PUT"; body?: unknown }) =>
       authedFetch<Record<string, unknown>>(path, { method, body: JSON.stringify(body) }),
     onSuccess: () => {
-      for (const key of ["petty-floats", "petty-float", "petty-finance", "petty-overrides", "payment-requests"]) void qc.invalidateQueries({ queryKey: [key] });
+      for (const key of ["petty-floats", "petty-float", "petty-finance", "petty-overrides", "payment-requests", "formal-invoices"]) void qc.invalidateQueries({ queryKey: [key] });
     },
   });
 };

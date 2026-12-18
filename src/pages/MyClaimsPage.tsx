@@ -26,9 +26,11 @@ import { useApi } from '../lib/useApi';
 import { api, errorMessage } from '../lib/api';
 import { date, monthLabel, plural, rm, todayMyt } from '../lib/format';
 import {
-  RECEIPT_STATUS, RECEIPT_TONE, REQUEST_STATUS, REQUEST_TONE, bookedBefore, describeClaimLine, postWithFiles, readReceipt, readRequestBill, receiptFileHref, renoReviewFileHref, requestBillFill, requestFileHref, thisMonthMyt,
+  RECEIPT_STATUS, RECEIPT_TONE, REQUEST_STATUS, REQUEST_TONE, bookedBefore, describeClaimLine, postWithFiles, readReceipt, readRequestBill, receiptFileHref, renoReviewFileHref, requestBillFill, requestFileHref,
+  sendFormalInvoice, thisMonthMyt,
   type BookedMatch, type ClaimFile, type ClaimLine, type Me, type MyFloat, type PaymentRequest, type Receipt, type ReceiptStatus
 } from '../lib/claims';
+import { owedItems, owedWords, type InvoicesOwed, type OwedItem } from '../lib/invoiceOwed';
 import { canResubmit, fixOnUtilityBills, lineDraftOf, reasonNote, wantedOnAgain } from '../lib/requestResubmit';
 import { balanceSen, billLabel, canAskBalance, onBill, quoteTotalOfNote, updatedFromBill } from '../lib/requestApInvoice';
 import { depositSen, percentOf } from '../lib/deposit';
@@ -48,8 +50,10 @@ import { SupplierPicker, type Supplier } from './claims/SupplierPicker';
  * none), or "Direct pay" for finance to pay a supplier (a payment, or a deposit before the bill). Nobody who hands in
  * chooses the account (finance does, while checking), and a line's department is the person's (the engine sets it).
  * Everything is kept in the engine; this page reaches it through /api/claims (functions/api/claims/[[path]].ts).
+ * Invoice owed (chew, 18 Dec 2026): what finance marked as having no formal invoice, or paid on a quotation, listed for
+ * the person to send the formal invoice; it leaves the list once finance has it.
  */
-type Tab = 'handin' | 'mine' | 'float' | 'review';
+type Tab = 'handin' | 'mine' | 'owed' | 'float' | 'review';
 type Kind = 'claim' | 'direct';
 const RENO_FIRST_NOTE = 'It goes to the renovation reviewer first, then to finance.';
 const lastMonths = (n: number): SelectOption[] => {
@@ -66,6 +70,10 @@ export default function MyClaimsPage() {
   const { user } = useSession();
   const canReview = mayWork(user, 'renoClaimReview');
   const [tab, setTab] = useState<Tab>('handin');
+  /* The tab shows while something is owed or waits for finance (or while it is open); a failed read hides it. */
+  const owed = useApi<InvoicesOwed>('/claims/formal-invoices');
+  const owedList = owedItems(owed.data);
+  const owedByMe = owedList.filter(o => o.formalInvoice.state === 'OWED').length;
   const [handInKind, setHandInKind] = useState<Kind>('claim');
   const [mineMonth, setMineMonth] = useState(thisMonthMyt());
   /* A withdrawn or rejected request being changed to send again (chew, 13 Nov 2026): the Hand in form, filled in. */
@@ -81,6 +89,7 @@ export default function MyClaimsPage() {
   const tabs = [
     { key: 'handin' as const, label: 'Hand in' },
     { key: 'mine' as const, label: 'Mine' },
+    ...(owedList.length > 0 || tab === 'owed' ? [{ key: 'owed' as const, label: 'Invoice owed', count: owedList.length, tone: owedByMe > 0 ? 'warning' as const : undefined }] : []),
     ...(me.data?.keepsFloat ? [{ key: 'float' as const, label: 'Petty cash I keep' }] : []),
     ...(canReview ? [{ key: 'review' as const, label: 'To review' }] : []),
   ];
@@ -92,6 +101,7 @@ export default function MyClaimsPage() {
       {tab === 'handin' && me.data && <HandInForm key={editing?.id ?? ticked ?? 'new'} me={me.data} initialKind={editing ? 'direct' : handInKind} editing={editing} ticked={editing ? null : ticked}
         onDone={showMine} onCancelEdit={() => { setEditing(null); setTab('mine'); }} />}
       {tab === 'mine' && <Mine month={mineMonth} onMonthChange={setMineMonth} onHandIn={startHandIn} onEdit={startEdit} />}
+      {tab === 'owed' && <InvoiceOwed items={owedList} loading={owed.loading} error={owed.error} reload={owed.reload} />}
       {tab === 'float' && <KeptFloat />}
       {tab === 'review' && canReview && (reviewing && me.data
         ? <HandInForm key={reviewing.id} me={me.data} initialKind="direct" onDone={showMine}
@@ -810,6 +820,74 @@ function Mine({ month, onMonthChange, onHandIn, onEdit }: { month: string; onMon
         },
       }} />
     </div>
+  );
+}
+
+/** What finance needs a formal invoice for (chew, 18 Dec 2026): marked so by finance, with what is wanted, or paid on a
+ *  quotation. The person sends it here; it stays, as sent, until finance has checked it. */
+function InvoiceOwed({ items, loading, error, reload }: { items: OwedItem[]; loading: boolean; error: string | null; reload: () => void }) {
+  const [sending, setSending] = useState<OwedItem | null>(null);
+  const cols: Column<OwedItem>[] = [
+    { key: 'on', label: 'Date', type: 'date', value: o => o.on, phone: 'meta' },
+    { key: 'no', label: 'Request / receipt', value: o => o.no, sub: o => (o.quotation ? `${o.quotation} (quotation)` : null) },
+    { key: 'from', label: 'Invoice from', value: o => o.from, sub: o => o.what || null, phone: 'title' },
+    { key: 'amount', label: 'Amount', type: 'money', value: o => o.amountSen },
+    { key: 'status', label: 'Status', type: 'status', sub: o => owedWords(o),
+      status: o => (o.formalInvoice.state === 'OWED' ? { label: 'Owed', tone: 'warning' as const } : { label: 'Sent', tone: 'info' as const }) },
+    {
+      key: 'act', label: '', value: () => '', phone: 'action', noExport: true, align: 'right', width: 200,
+      render: o => (
+        <Button variant={o.formalInvoice.state === 'OWED' ? 'primary' : 'secondary'} size="sm" icon={<Icon name="Paperclip" size="sm" />}
+          onClick={e => { e.stopPropagation(); setSending(o); }}>{o.formalInvoice.state === 'OWED' ? 'Send the formal invoice' : 'Send more'}</Button>
+      ),
+    },
+  ];
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="m-0 text-copy text-muted-ink">Finance needs the supplier's or shop's formal invoice for these. Send it here; each leaves this list once finance has checked it.</p>
+      <DataTable id="my-claims-invoice-owed" toolbar={<TableTitle title="Formal invoice owed" count={items.length} note="all months" />} columns={cols} rows={error ? null : items}
+        rowKey={o => `${o.kind}:${o.id}`} loading={loading} error={error} onRetry={reload} onRowClick={setSending}
+        empty={{ title: 'Nothing owed', body: 'Finance has every formal invoice it asked you for.' }} />
+      {sending && <FormalInvoiceDialog item={sending} onClose={() => setSending(null)} onSent={() => { setSending(null); reload(); }} />}
+    </div>
+  );
+}
+
+/** Send the formal invoice for one: photos or a PDF, added to its papers for finance to check. */
+function FormalInvoiceDialog({ item, onClose, onSent }: { item: OwedItem; onClose: () => void; onSent: () => void }) {
+  const toast = useToast();
+  const [files, setFiles] = useState<File[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const f = item.formalInvoice;
+  const send = async () => {
+    if (!files.length) { setProblem('Attach the formal invoice first.'); return; }
+    setBusy(true); setProblem(null);
+    try {
+      await sendFormalInvoice(item, await smallerPhotos(files));
+      toast({ tone: 'success', title: `Formal invoice sent for ${item.no}`, body: 'Finance checks it; it leaves Invoice owed once they have it.' });
+      onSent();
+    } catch (e) { setProblem(errorMessage(e)); } finally { setBusy(false); }
+  };
+  return (
+    <Modal title={`Formal invoice for ${item.no}`} eyebrow="My claims" size="md" onClose={onClose} busy={busy} dirty={files.length > 0}
+      footer={<>
+        <Button variant="secondary" className="mr-auto" onClick={onClose} disabled={busy}>Cancel</Button>
+        <Button variant="primary" loading={busy} disabled={!files.length} disabledReason="Attach the formal invoice first." onClick={() => void send()}>Send to finance</Button>
+      </>}>
+      <KeyFacts cols={2} items={[
+        { label: 'Invoice from', value: <WrappedFact text={item.from || '—'} /> },
+        { label: 'Amount', value: rm(item.amountSen) },
+        { label: item.kind === 'request' ? 'Asked on' : 'Date on the receipt', value: date(item.on) },
+        ...(item.quotation ? [{ label: 'Paid on', value: `${item.quotation} (quotation)` }] : []),
+      ]} />
+      <p className="m-0 text-copy">{owedWords(item)}</p>
+      {f.state === 'RECEIVED' && <p className="m-0 text-meta text-muted-ink">Anything attached now is added to what you sent.</p>}
+      <FileDropRow label="Attach the formal invoice" hint="Photos or a PDF." accept="image/*,application/pdf" multiple
+        onPick={l => setFiles(x => [...x, ...Array.from(l)].slice(0, 8))} chosen={files.length ? files.map(x => x.name).join(', ') : null} disabled={busy} />
+      {files.length > 0 && <div><Button variant="tertiary" size="sm" onClick={() => setFiles([])} disabled={busy}>Remove the files</Button></div>}
+      {problem && <Problem text={problem} />}
+    </Modal>
   );
 }
 
