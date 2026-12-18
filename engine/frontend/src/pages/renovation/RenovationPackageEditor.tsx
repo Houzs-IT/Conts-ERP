@@ -15,7 +15,7 @@ import {
   duplicatePackage, KIND_LABEL, KIND_LONG, kindHasAreas, NO_AREA, savePackage, usePackage, type PackageKind, type PackageSection, type PackageStatus,
 } from '../../lib/renovation/renovationPackagesApi';
 import { Card, ErrorBanner, Field, fmtDate, inputCls, StatusPill } from './shared';
-import { AddAreaBar, emptyArea, PackageAddSearch, PackageLinesTable, withoutBlankLines } from './RenovationPackageLines';
+import { AddAreaBar, emptyArea, PackageAddSearch, PackageLinesTable, withNoAreaGroup, withoutBlankLines } from './RenovationPackageLines';
 import { KindPill, PackageStatusPill } from './renovationPackageParts';
 import { cn } from '../../lib/utils';
 import { useFormDraft } from '../../lib/formDraft';
@@ -45,7 +45,7 @@ export function RenovationPackageEditor(): ReactElement {
     const p = pq.data;
     if (!p) return;
     setKind(p.kind); setCode(p.code); setName(p.name); setBuilding(p.building); setUnitType(p.unitType); setSalesNote(p.salesNote);
-    setSections(p.sections); setDirty(false);
+    setSections(p.kind === 'PACKAGE_KIT' ? withNoAreaGroup(p.sections) : p.sections); setDirty(false);
   }, [pq.data]);
   const run = useRenoMutation(async (fn: () => Promise<unknown>) => fn());
   /* Unsaved changes kept in this browser (lib/formDraft.ts) and offered back after a reload; a draft from before
@@ -104,7 +104,7 @@ export function RenovationPackageEditor(): ReactElement {
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
           <Field label="Code"><input className={cn(inputCls, 'font-mono uppercase')} disabled={!canEdit} value={code} onChange={(e) => { setCode(e.target.value.toUpperCase()); mark(); }} /></Field>
           <Field label="Name" className="lg:col-span-3"><input className={inputCls} disabled={!canEdit} value={name} onChange={(e) => { setName(e.target.value); mark(); }} /></Field>
-          <Field label="Type" className="lg:col-span-2"><select className={inputCls} disabled={!canEdit} value={kind} onChange={(e) => { setKind(e.target.value as PackageKind); mark(); }}>
+          <Field label="Type" className="lg:col-span-2"><select className={inputCls} disabled={!canEdit} value={kind} onChange={(e) => { const nextKind = e.target.value as PackageKind; setKind(nextKind); if (nextKind === 'PACKAGE_KIT') setSections(withNoAreaGroup(sections)); mark(); }}>
             <option value="PACKAGE">{KIND_LONG.PACKAGE}</option><option value="KIT">{KIND_LONG.KIT}</option><option value="PACKAGE_KIT">{KIND_LONG.PACKAGE_KIT}</option></select></Field>
           <Field label="Building (optional)"><input className={inputCls} disabled={!canEdit} value={building} onChange={(e) => { setBuilding(e.target.value); mark(); }} /></Field>
           <Field label="Unit type (optional)"><input className={inputCls} disabled={!canEdit} value={unitType} onChange={(e) => { setUnitType(e.target.value); mark(); }} /></Field>

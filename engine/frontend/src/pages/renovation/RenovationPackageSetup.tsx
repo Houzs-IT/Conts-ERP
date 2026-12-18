@@ -14,7 +14,7 @@ import {
   createPackage, getPackage, KIND_LABEL, KIND_LONG, kindHasAreas, NO_AREA, nextPackageCode, productLinesOf, usePackages, type PackageKind, type PackageSection, type PackageStatus,
 } from '../../lib/renovation/renovationPackagesApi';
 import { Card, ErrorBanner, Field, inputCls, rm } from './shared';
-import { AddAreaBar, emptyArea, PackageAddSearch, PackageLinesTable, withoutBlankLines } from './RenovationPackageLines';
+import { AddAreaBar, emptyArea, PackageAddSearch, PackageLinesTable, withNoAreaGroup, withoutBlankLines } from './RenovationPackageLines';
 import { DaysInput, KindPill } from './renovationPackageParts';
 import { cn } from '../../lib/utils';
 
@@ -52,7 +52,7 @@ export function RenovationPackageSetup(): ReactElement {
   const changeKind = (k: PackageKind) => {
     setKind(k);
     if (!codeTyped.current) setCode('');
-    if (k === 'PACKAGE_KIT') setAreas((a) => (a.length === 1 && !a[0].heading ? [a[0], emptyArea('Living room')] : a));
+    if (k === 'PACKAGE_KIT') setAreas((a) => withNoAreaGroup(a.length === 1 && !a[0].heading ? [emptyArea('Living room'), a[0]] : a));
     else if (k === 'KIT') setAreas((a) => [{ ...emptyArea(''), lines: a.flatMap((s) => s.lines) }]);
     else setAreas((a) => (a.length === 1 && !a[0].heading ? [{ ...emptyArea('Living room'), lines: a[0].lines }, emptyArea('Master bedroom')] : a));
     setCur(0);
