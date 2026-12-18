@@ -7,7 +7,8 @@
 // decided; nothing here posts or links unless its own button is pressed.
 // ----------------------------------------------------------------------------
 
-import { AlertTriangle, Landmark, Link2 } from 'lucide-react';
+import { useState } from 'react';
+import { AlertTriangle, Landmark, Link2, Search } from 'lucide-react';
 import { useBookBankReceipt, useMatchBankLine, type BankLine, type LedgerEntry } from './bank-queries';
 import { BookAllMatched, DepWd, DoneLine, OpenLine, certainAllocation, decisionKey } from './BankStatementTab';
 import { useReconcilePick } from './bank-reconcile-pick';
@@ -143,12 +144,13 @@ function entryState(e: LedgerEntry, open: BankLine[], chooseAnyway: ReadonlySet<
   return null;
 }
 
-function NotOnBankYet({ entries, open, chooseAnyway, periodTo }: { entries: LedgerEntry[]; open: BankLine[]; chooseAnyway: ReadonlySet<number>; periodTo: string }) {
+function NotOnBankYet({ entries, older, open, chooseAnyway, periodTo }: { entries: LedgerEntry[]; older: LedgerEntry[]; open: BankLine[]; chooseAnyway: ReadonlySet<number>; periodTo: string }) {
   /* The tick matches entries to the lines ticked under To choose / No entry
      found; the bar at the foot carries the totals (bank-reconcile-pick). */
   const pick = useReconcilePick();
   return (
-    <table className={grid.grid}>
+    <div className={look.section}>
+    {entries.length > 0 && <table className={grid.grid}>
       <thead>
         <tr><th /><th>Date</th><th>Document</th><th>Party</th><th className={grid.num}>In</th><th className={grid.num}>Out</th><th>Entry</th><th>State</th></tr>
       </thead>
@@ -169,7 +171,77 @@ function NotOnBankYet({ entries, open, chooseAnyway, periodTo }: { entries: Ledg
           );
         })}
       </tbody>
-    </table>
+    </table>}
+    {older.length > 0 && <OlderVouchers older={older} />}
+    </div>
+  );
+}
+
+/* ── Older vouchers: paid in parts, or several paid as one ──────────────────
+   Owner 2026-12-18: HPV-2610-360 is RM 144.20 for C10-13's October and
+   November wifi, and the bank paid it as two RM 72.10 lines on 02/11. The list
+   above starts at the first statement, so the voucher was nowhere to tick. These
+   are the payment vouchers of the half year before the month that no bank line
+   has taken: searched, not listed (there are hundreds), and ticked like the
+   rows above — the bar at the foot checks that the two sides agree. */
+
+/** Every word typed is somewhere in the voucher: its numbers, payee, what it
+    was for, or its amount ("144.20"). */
+export const olderVoucherMatches = (e: LedgerEntry, query: string): boolean => {
+  const words = query.toUpperCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return false;
+  const amount = ((e.creditSen - e.debitSen) / 100).toFixed(2);
+  const hay = [e.jeNo, e.sourceDocNo, e.reference, e.who, e.partyName, e.notes, e.detail, amount, amount.replace(/\.00$/, '')]
+    .filter(Boolean).join(' ').toUpperCase();
+  return words.every((w) => hay.includes(w));
+};
+
+const OLDER_SHOWN = 30;
+
+function OlderVouchers({ older }: { older: LedgerEntry[] }) {
+  const pick = useReconcilePick();
+  const [query, setQuery] = useState('');
+  const ticked = older.filter((e) => pick.pickedEntries.includes(e.jeNo));
+  const found = older.filter((e) => !pick.pickedEntries.includes(e.jeNo) && olderVoucherMatches(e, query));
+  const rows = [...ticked, ...found.slice(0, OLDER_SHOWN)];
+  return (
+    <div className={look.section} aria-label="Older vouchers">
+      <div>
+        <b>Older vouchers</b>
+        <span className={look.muted}> · {older.length} payment voucher{older.length === 1 ? '' : 's'} from the six months before this month that no bank line has taken yet.
+          Find one paid in parts, or several paid in one go, and tick it with its bank lines.</span>
+      </div>
+      <label style={{ display: 'flex', alignItems: 'center', gap: 6, maxWidth: 420 }}>
+        <Search {...ICON} />
+        <input type="search" value={query} onChange={(ev) => setQuery(ev.target.value)}
+          placeholder="Voucher no., payee, unit or amount — e.g. HPV-2610-360, C10-13, 144.20"
+          aria-label="Search older vouchers" style={{ flex: 1, padding: '4px 8px' }} />
+      </label>
+      {query.trim() !== '' && found.length === 0 && <span className={look.muted}>No older voucher matches “{query.trim()}”.</span>}
+      {found.length > OLDER_SHOWN && <span className={look.muted}>Showing {OLDER_SHOWN} of {found.length} — type more to narrow it.</span>}
+      {rows.length > 0 && (
+        <table className={grid.grid}>
+          <thead>
+            <tr><th /><th>Date</th><th>Document</th><th>Party · what for</th><th className={grid.num}>Out</th><th>Entry</th></tr>
+          </thead>
+          <tbody>
+            {rows.map((e) => (
+              <tr key={e.jeNo} className={pick.pickedEntries.includes(e.jeNo) ? look.picked : undefined}>
+                <td><input type="checkbox" checked={pick.pickedEntries.includes(e.jeNo)} onChange={() => pick.toggleEntry(e.jeNo)} aria-label={`Older entry ${e.jeNo} for the picked movements`} /></td>
+                <td className={look.dateCell}>{fmtDateOrDash(e.entryDate)}</td>
+                <td><b><EntryDocument text={entryDocText(e)} /></b></td>
+                <td>
+                  <div>{e.who ?? e.partyName ?? '—'}</div>
+                  {e.detail && <div className={grid.sub}>{e.detail}</div>}
+                </td>
+                <td className={grid.num}>{fmt(e.creditSen - e.debitSen)}</td>
+                <td>{e.jeNo}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
   );
 }
 
@@ -177,6 +249,8 @@ function NotOnBankYet({ entries, open, chooseAnyway, periodTo }: { entries: Ledg
 
 type TabBodyProps = {
   tab: LineTab; lines: BankLine[]; entries: LedgerEntry[]; locked: boolean; periodTo: string;
+  /** Payment vouchers from before the month that no line has taken (owner 2026-12-18). */
+  older?: LedgerEntry[];
   chooseAnyway: ReadonlySet<number>; onNotThis: (lineId: number) => void;
 };
 
@@ -188,15 +262,15 @@ export function LineTabBody({ accountCode: _accountCode, ...body }: TabBodyProps
   return <TabBody {...body} onRecord={null} />;
 }
 
-function TabBody({ tab, lines, entries, locked, periodTo, chooseAnyway, onNotThis, onRecord }: TabBodyProps & {
+function TabBody({ tab, lines, entries, older = [], locked, periodTo, chooseAnyway, onNotThis, onRecord }: TabBodyProps & {
   /** Record journal on a No entry found line; null where it is not offered. */
   onRecord: ((line: BankLine) => void) | null;
 }) {
   const pick = useReconcilePick();
   const inTab = tab === 'not-on-bank' ? [] : lines.filter((l) => bankLineTab(l, chooseAnyway) === tab);
   const open = lines.filter((l) => l.state === 'OPEN');
-  if ((tab === 'not-on-bank' ? entries.length : inTab.length) === 0) return <div className={look.emptyTab}>{EMPTY[tab]}</div>;
-  if (tab === 'not-on-bank') return <NotOnBankYet entries={entries} open={open} chooseAnyway={chooseAnyway} periodTo={periodTo} />;
+  if ((tab === 'not-on-bank' ? entries.length + older.length : inTab.length) === 0) return <div className={look.emptyTab}>{EMPTY[tab]}</div>;
+  if (tab === 'not-on-bank') return <NotOnBankYet entries={entries} older={older} open={open} chooseAnyway={chooseAnyway} periodTo={periodTo} />;
   if (tab === 'to-match') {
     return (
       <div className={look.section}>

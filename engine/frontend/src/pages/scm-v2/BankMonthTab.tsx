@@ -187,6 +187,9 @@ const MonthView = ({ picked, bank, missingSince, onUpload }: {
      the line — the file screen's own order (docs/bugs/0918). */
   const ordered = byDateThenLine(open);
   const entries = data?.unmatchedEntries ?? [];
+  /* Older payment vouchers, ticked with the lines they were paid as (owner 2026-12-18). */
+  const older = data?.olderEntries ?? [];
+  const pickable = useMemo(() => [...entries, ...older], [entries, older]);
   /* The redesign's six tabs; the tab lives in the address (?tab=) and a month
      opens on the first with lines to work. */
   const counts = tabCounts(lines, entries, chooseAnyway);
@@ -225,7 +228,7 @@ const MonthView = ({ picked, bank, missingSince, onUpload }: {
   ]));
 
   return (
-    <ReconcilePickProvider lines={ordered} entries={entries}>
+    <ReconcilePickProvider lines={ordered} entries={pickable}>
     <section className={look.panel} aria-label={`${monthTitle(picked.month)} · ${picked.accountCode}`}>
       {missing && <MissingBanner bank={bank} a={a} from={missing} onUpload={onUpload} />}
       <MonthHeader data={data} picked={picked} bank={bank} open={open.length} asideSen={f.asideSen} onPrint={() => setPrinting(true)} onExport={exportCsv} />
@@ -308,7 +311,7 @@ const MonthView = ({ picked, bank, missingSince, onUpload }: {
 
       <div ref={tabsRef} className={look.section}>
         <LineTabs tab={tab} counts={counts} locked={data.lock != null} onTab={setTab} />
-        <LineTabBody tab={tab} lines={byDateThenLine(lines)} entries={entries} locked={data.lock != null} periodTo={a.periodTo}
+        <LineTabBody tab={tab} lines={byDateThenLine(lines)} entries={entries} older={older} locked={data.lock != null} periodTo={a.periodTo}
           chooseAnyway={chooseAnyway} onNotThis={(id) => setChooseAnyway((was) => new Set(was).add(id))} accountCode={data.accountCode} />
       </div>
 

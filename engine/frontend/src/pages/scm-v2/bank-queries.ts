@@ -183,6 +183,8 @@ export type LedgerEntry = {
   /** Posted before this period and still not on any statement — carried
       (owner: 之前 in book 还没有 recon 的也要带下来，因为可能下个月才过钱). */
   carried?: boolean;
+  /** What the voucher was for — the other leg's line ("SKYLINE C10-13 WIFI OCT - NOV26"). */
+  detail?: string | null;
 };
 
 export const useBankSetup = () => useQuery({
@@ -515,6 +517,10 @@ export type BankMonthDetail = {
   statements: Array<BankStatement & { spanning: boolean }>;
   lines: Array<BankLine & { file_name: string | null }>;
   unmatchedEntries: LedgerEntry[];
+  /** Payment vouchers from the half year before the month that no bank line has
+      taken and the list above does not show (owner 2026-12-18) — ticked with the
+      movements they were paid as. Optional for an older server. */
+  olderEntries?: LedgerEntry[];
   /** This month's movements still to decide that an earlier file of the
       account already recorded, and the files carrying them (owner
       2026-10-14). Optional only for the minute a newer screen reads an older server. */
