@@ -90,8 +90,8 @@ export function useApprovalBadgeCounts(): Record<ApprovalBadgeSource, number> {
       "/api/scm/po-amendments/pending-count",
       enabled,
     ),
-    /* Conts (SOP 4.2.1): renovation cost alerts waiting for finance. Behind the Ledger, so only its users ask; the
-       sweep runs every 30 minutes, so a 5-minute poll is plenty (a decision on the review screen drops it at once). */
+    /* Conts (SOP 4.2.1): renovation cost alerts waiting for finance. Behind the Ledger, so only its users ask; they are
+       checked at most every 30 minutes, so a 5-minute poll is plenty (a decision on the review screen drops it at once). */
     "reno-cost-alerts": usePendingCount(
       COST_ALERTS_BADGE_KEY,
       "/api/scm/accounting/reno-cost-alerts/pending-count",

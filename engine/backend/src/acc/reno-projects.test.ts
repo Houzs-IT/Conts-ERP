@@ -56,8 +56,8 @@ function world(over: Record<string, Row[]> = {}) {
       { company_id: CO, payment_source: 'SIPAY', payment_id: 'p2', status: 'FORMAL' },
     ],
     purchase_orders: [
-      { id: 'po1', company_id: CO, project_id: 7, status: 'SUBMITTED', total_sen: 3_000_000, po_date: '2026-11-05' },
-      { id: 'po2', company_id: CO, project_id: 7, status: 'SUBMITTED', total_sen: 9_000_000, po_date: '2026-12-05' },  // after the date
+      { id: 'po1', company_id: CO, supplier_id: 's1', project_id: 7, status: 'SUBMITTED', total_sen: 3_000_000, po_date: '2026-11-05' },
+      { id: 'po2', company_id: CO, supplier_id: 's1', project_id: 7, status: 'SUBMITTED', total_sen: 9_000_000, po_date: '2026-12-05' },  // after the date
     ],
     purchase_invoices: [
       { id: 'pi1', company_id: CO, purchase_order_id: 'po1', status: 'POSTED', total_sen: 2_000_000, paid_sen: 2_000_000, invoice_date: '2026-11-08' },
@@ -73,7 +73,7 @@ function world(over: Record<string, Row[]> = {}) {
       { id: 'pv2', company_id: CO, status: 'POSTED', voucher_date: '2026-12-03' },
     ],
     ap_invoice_lines: [{ company_id: CO, invoice_id: 'ap1', project_id: 7, amount_sen: 400_000 }, { company_id: CO, invoice_id: 'ap1', project_id: 9, amount_sen: 600_000 }],
-    ap_invoices: [{ id: 'ap1', company_id: CO, status: 'POSTED', total_sen: 1_000_000, paid_sen: 0, invoice_date: '2026-11-12' }],
+    ap_invoices: [{ id: 'ap1', company_id: CO, supplier_id: 's2', status: 'POSTED', total_sen: 1_000_000, paid_sen: 0, invoice_date: '2026-11-12' }],
     reno_contract_credits: [], acc_credit_notes: [],
     ...over,
   }));
@@ -98,8 +98,8 @@ describe('renovation project status rows', () => {
 
   it('a PO petty cash paid is not waiting for a bill; one on a rejected receipt still is (finance, 14 Dec 2026)', async () => {
     const w = world();
-    w.tables.purchase_orders.push({ id: 'po3', company_id: CO, project_id: 7, status: 'SUBMITTED', total_sen: 50_000, po_date: '2026-11-20' });
-    w.tables.purchase_orders.push({ id: 'po4', company_id: CO, project_id: 7, status: 'SUBMITTED', total_sen: 20_000, po_date: '2026-11-21' });
+    w.tables.purchase_orders.push({ id: 'po3', company_id: CO, supplier_id: 's1', project_id: 7, status: 'SUBMITTED', total_sen: 50_000, po_date: '2026-11-20' });
+    w.tables.purchase_orders.push({ id: 'po4', company_id: CO, supplier_id: 's1', project_id: 7, status: 'SUBMITTED', total_sen: 20_000, po_date: '2026-11-21' });
     w.tables.staff_receipts = [
       { id: 'r1', company_id: CO, purchase_order_id: 'po3', amount_sen: 50_000, status: 'CHECKED' },
       { id: 'r2', company_id: CO, purchase_order_id: 'po4', amount_sen: 20_000, status: 'REJECTED' },
@@ -110,7 +110,7 @@ describe('renovation project status rows', () => {
   it('a PO for several projects counts on each only what it buys there (chew, 16 Dec 2026)', async () => {
     const w = world();
     const line = (id: string, po: string, project: number | null, sen: number): Row => ({ id, company_id: CO, purchase_order_id: po, line_no: 1, project_id: project, line_total_sen: sen });
-    w.tables.purchase_orders.push({ id: 'po5', company_id: CO, project_id: 9, status: 'SUBMITTED', total_sen: 60_000, po_date: '2026-11-20' });
+    w.tables.purchase_orders.push({ id: 'po5', company_id: CO, supplier_id: 's1', project_id: 9, status: 'SUBMITTED', total_sen: 60_000, po_date: '2026-11-20' });
     /* po1 is on the project itself, yet three quarters of it is for another: of the RM 10,000 not billed and the RM 15,000 owed, a quarter. */
     w.tables.purchase_order_items = [line('a', 'po1', null, 750_000), line('b', 'po1', 9, 2_250_000), line('c', 'po5', 7, 20_000), line('d', 'po5', null, 40_000)];
     const [r] = await renoProjectRows(w, CO, '2026-11-30');
@@ -119,6 +119,80 @@ describe('renovation project status rows', () => {
     w.tables.staff_receipts = [{ id: 'r1', company_id: CO, purchase_order_id: null, amount_sen: 99_000, status: 'CHECKED' }];
     w.tables.staff_receipt_lines = [{ id: 'l1', receipt_id: 'r1', purchase_order_id: 'po5', amount_sen: 45_000 }];
     expect((await renoProjectRows(w, CO, '2026-11-30'))[0].orderedNotBilledSen).toBe(250_000 + 5_000);
+  });
+
+  describe('ordered, not billed: what the books hold from the same supplier on the project is off (19 Dec 2026)', () => {
+    const at = async (w: ReturnType<typeof world>) => (await renoProjectRows(w, CO, '2026-11-30'))[0]!.orderedNotBilledSen;
+    /** RM 5,000 more ordered from a painter, on top of the RM 10,000 po1 still waits for. */
+    const painting = (over: Row = {}): Row => ({ id: 'po6', company_id: CO, supplier_id: 's3', project_id: 7, status: 'SUBMITTED', total_sen: 500_000, po_date: '2026-11-20',
+      supplier: { code: '400-M001', name: 'ALI (X0000001) (PAINTING)' }, ...over });
+    const bill = (w: ReturnType<typeof world>, id: string, over: Row, sen: number, project = 7) => {
+      w.tables.ap_invoices.push({ id, company_id: CO, supplier_id: 's3', status: 'POSTED', total_sen: sen, invoice_date: '2026-11-15', ...over });
+      w.tables.ap_invoice_lines.push({ company_id: CO, invoice_id: id, project_id: project, amount_sen: sen });
+    };
+
+    it('a bill from the supplier, named on no PO and dated before it or after', async () => {
+      const w = world();
+      w.tables.purchase_orders.push(painting());
+      expect(await at(w)).toBe(1_000_000 + 500_000);
+      bill(w, 'deposit', {}, 200_000);
+      expect(await at(w)).toBe(1_000_000 + 300_000);
+      bill(w, 'balance', { invoice_date: '2026-11-28' }, 300_000);
+      expect(await at(w)).toBe(1_000_000);
+    });
+
+    it('not a draft, a cancelled or a later bill, another supplier\'s, or one on another project', async () => {
+      const w = world();
+      w.tables.purchase_orders.push(painting());
+      bill(w, 'draft', { status: 'DRAFT' }, 500_000);
+      bill(w, 'cancelled', { status: 'CANCELLED' }, 500_000);
+      bill(w, 'later', { invoice_date: '2026-12-01' }, 500_000);
+      bill(w, 'other-supplier', { supplier_id: 's4' }, 500_000);
+      bill(w, 'other-project', {}, 500_000, 9);
+      expect(await at(w)).toBe(1_000_000 + 500_000);
+    });
+
+    it('a supplier who billed more than was ordered covers nobody else\'s PO', async () => {
+      const w = world();
+      w.tables.purchase_orders.push(painting());
+      bill(w, 'over', {}, 900_000);
+      expect(await at(w)).toBe(1_000_000);
+    });
+
+    it('a voucher that paid the supplier with no bill: by the supplier on it, on its request, or by the payee\'s name', async () => {
+      const w = world();
+      w.tables.purchase_orders.push(painting());
+      w.tables.payment_requests = [{ id: 'rq', company_id: CO, supplier_id: 's3' }];
+      w.tables.payment_voucher_lines = [];
+      const pay = (id: string, over: Row, line: Row = {}) => {
+        w.tables.payment_vouchers.push({ id, company_id: CO, status: 'POSTED', voucher_date: '2026-11-20', payee_name: 'BALA', ...over });
+        w.tables.payment_voucher_lines.push({ id, company_id: CO, pv_id: id, project_id: 7, debit_account_code: '620-0010', amount_sen: 100_000, ...line });
+      };
+      pay('supplier', { supplier_id: 's3' });
+      pay('request', { payment_request_id: 'rq' });
+      pay('line-request', {}, { payment_request_id: 'rq' });
+      pay('name', { payee_name: 'Ali (X0000001)' });
+      expect(await at(w)).toBe(1_000_000 + 100_000);
+
+      /* None of these is the painter's cost in the books by the date. */
+      pay('someone-else', {});
+      pay('no-name', { payee_name: '(PAID ON BEHALF)' });
+      pay('draft', { supplier_id: 's3', status: 'DRAFT' });
+      pay('later', { supplier_id: 's3', voucher_date: '2026-12-01' });
+      pay('claim', { supplier_id: 's3', staff_receipt_id: 'r1' });
+      pay('claim-line', { supplier_id: 's3' }, { staff_receipt_id: 'r1' });
+      pay('pays-a-bill', { supplier_id: 's3' }, { debit_account_code: '400-0000' });
+      pay('other-project', { supplier_id: 's3' }, { project_id: 9 });
+      expect(await at(w)).toBe(1_000_000 + 100_000);
+    });
+
+    it('a payee\'s name two suppliers share says nothing', async () => {
+      const w = world();
+      w.tables.purchase_orders.push(painting(), painting({ id: 'po7', supplier_id: 's5', total_sen: 200_000, supplier: { code: '400-M002', name: 'ALI (TILING)' } }));
+      w.tables.payment_vouchers.push({ id: 'pv9', company_id: CO, status: 'POSTED', voucher_date: '2026-11-20', payee_name: 'ALI' });
+      w.tables.payment_voucher_lines = [{ id: 'vl9', company_id: CO, pv_id: 'pv9', project_id: 7, debit_account_code: '620-0010', amount_sen: 200_000 }];
+      expect(await at(w)).toBe(1_000_000 + 500_000 + 200_000);
+    });
   });
 
   it('a cancelled instalment invoice billed nothing: the next instalment is that one again at its own amount', async () => {
