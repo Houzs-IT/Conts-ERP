@@ -1,8 +1,9 @@
 /* Renovation cost alerts (plan docs/superpowers/plans/2026-11-02-renovation-expected-cost-review.md Task 2; SOP 4.2.1,
    chew 2 Nov 2026). Pinned: the threshold (RM 500 or 5%, the larger); several POs on one line make one alert; a
-   cancelled or draft PO does not count; a saving needs the line fully ordered; the project level; a kept alert stays
-   kept until the gap grows by another threshold; a gone condition clears; the HOD email is off by default and sent
-   once per alert when on. */
+   cancelled or draft PO does not count; a line with no cost has nothing to go over; a saving needs the line fully
+   ordered, at a price; the project level, a PO already in the books counted once; a kept alert stays kept until the
+   gap grows by another threshold; a gone condition clears; the HOD email is off by default and sent once per alert
+   when on. When the check runs is in reno-cost-review-routes.test.ts. */
 import { describe, expect, it, vi } from 'vitest';
 import { fakeSb, type Row } from '../scm/lib/fake-postgrest';
 import { alertConditions, DEFAULT_ALERT_SETTINGS, sweepCostAlerts, thresholdSen, type AlertInput } from './reno-cost-alerts';
@@ -46,6 +47,22 @@ describe('alertConditions', () => {
     expect(alertConditions(input({ ...two, poItems: [po('k', 600_000, 2)] }), S)).toMatchObject([{ kind: 'LINE_UNDER', gapSen: 200_000 }]);
   });
 
+  it('a line with no cost has nothing to go over (104 false alerts on production, 19 Dec 2026)', () => {
+    const lines = [{ id: 'k', soDocNo: 'SO-1', qty: 1, costSen: 0, description: 'Kitchen cabinet' }];
+    expect(alertConditions(input({ lines, poItems: [po('k', 900_000)] }), S)).toEqual([]);
+    /* One with a cost, however small, does: RM 200 for an item ordered at RM 991.40. */
+    expect(alertConditions(input({ lines: [{ ...lines[0]!, costSen: 20_000 }], poItems: [po('k', 99_140)] }), S))
+      .toMatchObject([{ kind: 'LINE_OVER', gapSen: 79_140 }]);
+  });
+
+  it('a PO line with no price yet is not a saving', () => {
+    const two = { lines: [{ id: 'k', soDocNo: 'SO-1', qty: 2, costSen: 800_000, description: 'Kitchen cabinet' }] };
+    expect(alertConditions(input({ ...two, poItems: [po('k', 0, 2)] }), S)).toEqual([]);
+    expect(alertConditions(input({ ...two, poItems: [po('k', 300_000), po('k', 0)] }), S)).toEqual([]);
+    /* All of it priced, and something free on top: that is a saving. */
+    expect(alertConditions(input({ ...two, poItems: [po('k', 600_000, 2), po('k', 0)] }), S)).toMatchObject([{ kind: 'LINE_UNDER', gapSen: 200_000 }]);
+  });
+
   it('the project: cost spent and ordered against the expected cost', () => {
     const at = (ordered: number) => alertConditions(input({
       lines: [], projects: [{ soDocNo: 'SO-1', expectedCostSen: 6_500_000, costSpentSen: 5_000_000, orderedNotBilledSen: ordered, handedOver: false }],
@@ -87,6 +104,46 @@ function world(over: Record<string, Row[]> = {}) {
   });
 }
 const TODAY = '2026-11-20';
+
+describe('a PO already in the books is counted once (19 Dec 2026)', () => {
+  /* RM 40,000 of the RM 65,000 expected is ordered from one supplier and in the books. Counted as ordered too, the
+     project would stand at RM 89,500. */
+  const bought = (over: Record<string, Row[]>) => world({
+    purchase_orders: [
+      { id: 'p1', company_id: CO, project_id: 7, supplier_id: 's1', status: 'SUBMITTED', total_sen: 950_000, po_date: '2026-11-05', po_number: 'PO-0123' },
+      { id: 'p2', company_id: CO, project_id: 7, supplier_id: 's2', supplier: { code: '400-M001', name: 'ALI (X0000001) (PAINTING)' },
+        status: 'SUBMITTED', total_sen: 4_000_000, po_date: '2026-11-06', po_number: 'PO-0124' },
+    ],
+    journal_entries: [{ id: 'je', company_id: CO, entry_date: '2026-11-10', posted: true }],
+    journal_entry_lines: [{ id: 'jl', company_id: CO, journal_entry_id: 'je', account_code: '620-0010', debit_sen: 4_000_000, credit_sen: 0, project_id: 7 }],
+    ...over,
+  });
+  const kinds = (sb: ReturnType<typeof world>) => sb.tables.reno_cost_alerts.map((a) => a.kind);
+
+  it('billed through a payment request: the AP invoice does not name the PO', async () => {
+    const sb = bought({
+      ap_invoices: [{ id: 'ap', company_id: CO, supplier_id: 's2', status: 'POSTED', total_sen: 4_000_000, invoice_date: '2026-11-10' }],
+      ap_invoice_lines: [{ id: 'al', company_id: CO, invoice_id: 'ap', project_id: 7, amount_sen: 4_000_000 }],
+    });
+    await sweepCostAlerts(sb, CO, { today: TODAY });
+    expect(kinds(sb)).toEqual(['LINE_OVER']);
+  });
+
+  it('paid by a voucher with no bill, the payee typed in', async () => {
+    const sb = bought({
+      payment_vouchers: [{ id: 'pv', company_id: CO, status: 'POSTED', voucher_date: '2026-11-10', payee_name: 'ALI (X0000001)' }],
+      payment_voucher_lines: [{ id: 'vl', company_id: CO, pv_id: 'pv', project_id: 7, debit_account_code: '620-0010', amount_sen: 4_000_000 }],
+    });
+    await sweepCostAlerts(sb, CO, { today: TODAY });
+    expect(kinds(sb)).toEqual(['LINE_OVER']);
+  });
+
+  it('still waiting for its bill: ordered on top of what is spent, and over', async () => {
+    const sb = bought({});
+    await sweepCostAlerts(sb, CO, { today: TODAY });
+    expect(sb.tables.reno_cost_alerts.find((a) => a.kind === 'PROJECT_OVER')).toMatchObject({ budget_sen: 6_500_000, committed_sen: 8_950_000, gap_sen: 2_450_000 });
+  });
+});
 
 describe('sweepCostAlerts', () => {
   it('raises one line alert and leaves it open on the next sweep', async () => {

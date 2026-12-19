@@ -155,8 +155,8 @@ import renovationBetaDesign from "./routes/renovationBetaDesign";
 import renovationBetaHandover from "./routes/renovationBetaHandover";
 import renovationBetaSiteTasks from "./routes/renovationBetaSiteTasks";
 import renovationBetaMediaUpload from "./routes/renovationBetaMediaUpload";
-import { drainEmailOutbox, sendEmail } from "./services/email";
-import { sweepAllCostAlerts } from "./acc/reno-cost-alerts";
+import { drainEmailOutbox } from "./services/email";
+import { hodMailer, sweepAllCostAlerts } from "./acc/reno-cost-alerts";
 import { runClientErrorDigest } from "./services/clientErrors";
 import { runSlaEscalation } from "./services/assrEscalation";
 import { runAssrAlerts, runAssrDailyDigest } from "./services/assrAlerts";
@@ -896,10 +896,10 @@ export default {
       );
       /* Renovation cost alerts (SOP 4.2.1; acc/reno-cost-alerts): finance's
          "Needs review" list and the sidebar count read what this keeps. The
-         HOD email inside it is off until a company switches it on. */
+         HOD email inside it is off until a company switches it on. Production
+         has no timer: there, opening the list runs it (checkWhenDue). */
       ctx.waitUntil(
-        sweepAllCostAlerts(getSupabaseService(env), async (m) =>
-          (await sendEmail(env, { to: m.to, subject: m.subject, html: m.html, purpose: "reno_cost_alert" })).status !== "skipped")
+        sweepAllCostAlerts(getSupabaseService(env), hodMailer(env))
           .then((r) => {
             const busy = r.filter((x) => "error" in x || x.raised || x.cleared || x.mailed);
             if (busy.length) console.log(`[cron reno-cost-alerts] ${JSON.stringify(busy)}`);

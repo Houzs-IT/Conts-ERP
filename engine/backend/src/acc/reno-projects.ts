@@ -19,6 +19,7 @@ import { contractCompletions, inChunks, type ContractCompletion } from './reno-c
 import { goLiveOf } from './go-live';
 import { countsInTheBooks } from './reversal-pairs';
 import { closeOutOf, RENOVATION_DEPOSIT_ACCOUNT, type CloseOut } from './reno-close-out';
+import { notBilledByProject, paidWithoutBill, type SupplierSen } from './reno-not-billed';
 import { OPENING_DEPOSITS } from './opening-deposits';
 import { claimedSen, claimsOnPos } from '../conts/po-claims';
 import { poIdsOfProjects, poProjectShares, spreadOverProjects } from '../scm/lib/po-project';
@@ -82,7 +83,7 @@ export async function renoProjectRows(sb: Db, companyId: number, asOf: string): 
     inChunks(docs, (b, f, t) => sb.from('mfg_sales_order_payments').select('id, so_doc_no, paid_at, amount_sen').eq('company_id', companyId).in('so_doc_no', b).order('id').range(f, t), 'order payments'),
     inChunks(docs, (b, f, t) => sb.from('sales_invoices').select('id, so_doc_no, status').eq('company_id', companyId).in('so_doc_no', b).order('id').range(f, t), 'invoices'),
     poIdsOfProjects(sb, companyId, projectIds).then(({ ids, error }) => (error ? fail('purchase orders', { message: error })
-      : inChunks(ids, (b, f, t) => sb.from('purchase_orders').select('id, status, total_sen, po_date, supplier:suppliers (code)').eq('company_id', companyId).in('id', b).order('id').range(f, t), 'purchase orders'))),
+      : inChunks(ids, (b, f, t) => sb.from('purchase_orders').select('id, status, total_sen, po_date, supplier_id, supplier:suppliers (code, name)').eq('company_id', companyId).in('id', b).order('id').range(f, t), 'purchase orders'))),
   ]);
 
   /* A contract signed before go-live: what AutoCount still had open on it came over as opening invoices of the project's
@@ -115,11 +116,13 @@ export async function renoProjectRows(sb: Db, companyId: number, asOf: string): 
   /* As at the date: a PO raised by then, not drafted or cancelled. */
   const livePos = pos.filter((p) => !['CANCELLED', 'DRAFT'].includes(String(p.status).toUpperCase()) && (!p.po_date || day(p.po_date) <= asOf));
   const poIds = livePos.map((p) => String(p.id));
+  const poSuppliers = new Map(livePos.map((p) => [String(p.supplier_id), String(p.supplier?.name ?? '')]));
   const advanceCodes = [...new Set(contracts.map((c) => String(c.advance_account_code ?? '').trim()).filter(Boolean))];
-  const [poProjects, poClaims, siPays, pis, apLines, advLines, depLines, settings, openingDeposits] = await Promise.all([
+  const [poProjects, poClaims, paidDirect, siPays, pis, apLines, advLines, depLines, settings, openingDeposits] = await Promise.all([
     poProjectShares(sb, companyId, poIds),
     /* A PO petty cash paid (a claim names it; finance, 14 Dec 2026) waits for no supplier bill: the claim is its bill. */
     claimsOnPos(sb, companyId, poIds),
+    paidWithoutBill(sb, companyId, projectIds, asOf, poSuppliers),
     inChunks(liveSi.map((i) => String(i.id)), (b, f, t) => sb.from('sales_invoice_payments').select('id, sales_invoice_id, paid_at, amount_sen').eq('company_id', companyId)
       .in('sales_invoice_id', b).order('id').range(f, t), 'invoice payments'),
     inChunks(poIds, (b, f, t) => sb.from('purchase_invoices').select('id, purchase_order_id, status, total_sen, invoice_date').eq('company_id', companyId).in('purchase_order_id', b).order('id').range(f, t), 'purchase invoices'),
@@ -150,7 +153,7 @@ export async function renoProjectRows(sb: Db, companyId: number, asOf: string): 
   /* As at the date: bills dated by then and posted (a draft is not owed yet). */
   const livePis = pis.filter((x) => !['CANCELLED', 'DRAFT'].includes(String(x.status).toUpperCase()) && day(x.invoice_date) <= asOf);
   const [aps, advJes] = await Promise.all([
-    inChunks(apIds, (b, f, t) => sb.from('ap_invoices').select('id, status, total_sen, invoice_date').eq('company_id', companyId).in('id', b).order('id').range(f, t), 'AP invoices'),
+    inChunks(apIds, (b, f, t) => sb.from('ap_invoices').select('id, supplier_id, status, total_sen, invoice_date').eq('company_id', companyId).in('id', b).order('id').range(f, t), 'AP invoices'),
     inChunks([...new Set([...advLines, ...depLines].map((l) => String(l.journal_entry_id)))], (b, f, t) => sb.from('journal_entries').select('id, entry_date, posted, reversed, reversed_by_je')
       .eq('company_id', companyId).in('id', b).order('id').range(f, t), 'advance entries'),
   ]);
@@ -228,28 +231,29 @@ export async function renoProjectRows(sb: Db, companyId: number, asOf: string): 
     at.push(pi);
     piByPo.set(String(pi.purchase_order_id), at);
   }
-  const orderedNotBilled = new Map<number, number>();
+  const ordered: SupplierSen[] = [];
+  const booked: SupplierSen[] = [...paidDirect];
   const owed = new Map<number, number>();
   const add = (m: Map<number, number>, k: number, v: number) => m.set(k, (m.get(k) ?? 0) + v);
   for (const po of livePos) {
     /* One PO can buy for several projects (chew, 16 Dec 2026): each takes its part of what the PO still owes. */
-    const addByProject = (m: Map<number, number>, sen: number) => {
-      for (const part of spreadOverProjects(sen, poProjects.shares.get(String(po.id)) ?? [])) if (part.projectId != null) add(m, part.projectId, part.sen);
-    };
+    const byProject = (sen: number) => spreadOverProjects(sen, poProjects.shares.get(String(po.id)) ?? []).flatMap((part) => (part.projectId == null ? [] : [{ projectId: part.projectId, sen: part.sen }]));
     const bought = piByPo.get(String(po.id)) ?? [];
     const billed = bought.reduce((s, pi) => s + Number(pi.total_sen ?? 0), 0) + claimedSen(poClaims.get(String(po.id)));
     /* A PO to our own team has no bill to wait for (owner, 4 Nov 2026). */
-    if ((po as { supplier?: { code?: string | null } | null }).supplier?.code !== 'INHOUSE') addByProject(orderedNotBilled, Math.max(Number(po.total_sen ?? 0) - billed, 0));
-    for (const pi of bought) addByProject(owed, Math.max(Number(pi.total_sen ?? 0) - (piPaid.get(String(pi.id)) ?? 0), 0));
+    if (po.supplier?.code !== 'INHOUSE') ordered.push(...byProject(Math.max(Number(po.total_sen ?? 0) - billed, 0)).map((part) => ({ ...part, supplierId: String(po.supplier_id) })));
+    for (const pi of bought) for (const part of byProject(Math.max(Number(pi.total_sen ?? 0) - (piPaid.get(String(pi.id)) ?? 0), 0))) add(owed, part.projectId, part.sen);
   }
   const apById = new Map(liveAps.map((a) => [String(a.id), a]));
   for (const l of apLines) {
     const ap = apById.get(String(l.invoice_id));
     if (!ap) continue;
+    booked.push({ projectId: Number(l.project_id), supplierId: String(ap.supplier_id), sen: Number(l.amount_sen ?? 0) });
     const total = Number(ap.total_sen ?? 0);
     const outstanding = Math.max(total - (apPaid.get(String(ap.id)) ?? 0), 0);
     if (total > 0) add(owed, Number(l.project_id), Math.round((outstanding * Number(l.amount_sen ?? 0)) / total));
   }
+  const orderedNotBilled = notBilledByProject(ordered, booked);
 
   const contractOf = new Map(contracts.map((c) => [String(c.so_doc_no), c]));
   const orderOf = new Map(orders.map((o) => [String(o.doc_no), o]));

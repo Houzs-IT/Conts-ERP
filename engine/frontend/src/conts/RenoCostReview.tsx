@@ -7,6 +7,7 @@ import { DataTable, type Column } from "../components/DataTable";
 import { Modal } from "../vendor/scm/components/Modal";
 import { DateField } from "../vendor/scm/components/DateField";
 import { useAuth } from "../auth/AuthContext";
+import { fmtDateTime } from "../vendor/shared/format";
 import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
 import {
   belowSpent, CHANGE_KEY, mytDay, pctFromBp, senFromRm, useAlertSettings, useChangeExpectedCost, useCostAlerts, useCostLog, useKeepAlert,
@@ -147,7 +148,8 @@ export function NeedsReview({ rows }: { rows: RenoProjectRow[] }) {
         getRowKey={(a) => a.id}
       />
       <p style={{ margin: 0, fontSize: "var(--fs-12)", color: MUTED }}>
-        Checked every 30 minutes. A line alert compares its purchase orders with the line's cost; a project alert compares cost spent and ordered with the expected cost.
+        {q.data && <>Last checked {fmtDateTime(q.data.checkedAt)}. </>}Opening this page checks again after 30 minutes.
+        A line alert compares its purchase orders with the line's cost; a project alert compares cost spent and ordered with the expected cost.
       </p>
       {changing && <ExpectedCostDialog row={changing} onClose={() => setChanging(null)} />}
       {keeping && <KeepDialog alert={keeping} onClose={() => setKeeping(null)} />}

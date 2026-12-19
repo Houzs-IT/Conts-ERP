@@ -1,9 +1,9 @@
 /* The expected-cost review routes (plan docs/superpowers/plans/2026-11-02-renovation-expected-cost-review.md Task 3;
    SOP 4.2.1). Pinned: a change is stored as an adjustment on what the expected cost is now, answers the contract's open
    alerts and shows in the log; refusals for no permission, a bad amount, no reason and a handed-over project; keep
-   once only; the count is the company's own; the settings are checked. */
+   once only; the count is the company's own; opening the list runs a check that is due; the settings are checked. */
 import { Hono } from 'hono';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { fakeSb, publicTablesOnly, type Row } from '../scm/lib/fake-postgrest';
 import {
   changeExpectedCostHandler, expectedCostLogHandler, keepCostAlertHandler, listCostAlertsHandler, pendingCostAlertsHandler, putAlertSettingsHandler,
@@ -11,6 +11,8 @@ import {
 
 const CO = 2;
 const SO = 'SO-2611-001';
+const CHECKED = `scm.reno_cost_alerts_checked:${CO}`;
+const minutesAgo = (m: number): string => new Date(Date.now() - m * 60_000).toISOString();
 const alert = (id: string, over: Row = {}): Row => ({
   id, company_id: CO, so_doc_no: SO, kind: 'LINE_OVER', so_item_id: 'k', budget_sen: 800_000, committed_sen: 950_000, gap_sen: 150_000,
   status: 'OPEN', raised_at: '2026-11-20T01:00:00Z', ...over,
@@ -28,11 +30,13 @@ function world(over: Record<string, Row[]> = {}) {
     purchase_order_items: [{ id: 'i1', company_id: CO, purchase_order_id: 'p1', so_item_id: 'k', qty: 1, line_total_sen: 950_000 }],
     journal_entries: [], journal_entry_lines: [], sales_invoices: [], reno_contract_credits: [], reno_instalment_bills: [], acc_credit_notes: [],
     reno_expected_cost_changes: [],
+    /* Checked just now: the alerts below stand as they are. */
+    app_config: [{ key: CHECKED, value: minutesAgo(1) }],
     reno_cost_alerts: [alert('a1'), alert('a2', { kind: 'PROJECT_OVER', so_item_id: null }), alert('z', { company_id: 9 })],
     ...over,
   }), ['projects']);
 }
-const app = (sb: ReturnType<typeof world>, perms: string[]) => {
+const app = (sb: ReturnType<typeof fakeSb>, perms: string[]) => {
   const a = new Hono();
   a.use('*', async (c, next) => {
     c.set('supabase' as never, sb as never);
@@ -175,6 +179,61 @@ describe('keep, the list and the count', () => {
     expect(list.alerts.map((x) => x.what).sort()).toEqual(['Line over budget: Kitchen cabinet', 'Project cost over the expected cost']);
     expect(list.alerts.find((x) => x.kind === 'LINE_OVER')).toMatchObject({ project_name: 'SKYLINE D-25-13', po_numbers: ['PO-0123'] });
     expect(await (await a.request('/reno-cost-alerts/pending-count')).json()).toEqual({ count: 2 });
+  });
+});
+
+describe('opening the list runs the check when it is due: production has no timer for it (19 Dec 2026)', () => {
+  type List = { checkedAt: string | null; alerts: Row[] };
+  const open = async (sb: ReturnType<typeof fakeSb>) => await (await app(sb, FIN).request('/reno-cost-alerts')).json() as List;
+  /** RM 9,500 ordered for a line that costs RM 65,000: what the check finds is a saving, not the two alerts kept so far. */
+  const found = ['LINE_UNDER'];
+  const kept = ['LINE_OVER', 'PROJECT_OVER'];
+  const kindsOf = (l: List) => l.alerts.map((a) => a.kind).sort();
+
+  test('never checked: it runs, says when, and stands for 30 minutes', async () => {
+    const sb = world({ app_config: [] });
+    const first = await open(sb);
+    expect(kindsOf(first)).toEqual(found);
+    expect(Date.now() - Date.parse(first.checkedAt!)).toBeLessThan(5_000);
+    /* The PO is cancelled a minute later: the list waits for the next check to say so. */
+    sb.tables.purchase_orders[0]!.status = 'CANCELLED';
+    expect(await open(sb)).toMatchObject({ checkedAt: first.checkedAt, alerts: [{ kind: 'LINE_UNDER' }] });
+    sb.tables.app_config[0]!.value = minutesAgo(31);
+    expect(kindsOf(await open(sb))).toEqual([]);
+    expect(sb.tables.app_config).toHaveLength(1);
+  });
+
+  test('29 minutes ago is recent enough; another company\'s check is not ours', async () => {
+    const recent = minutesAgo(29);
+    const still = await open(world({ app_config: [{ key: CHECKED, value: recent }] }));
+    expect(still.checkedAt).toBe(recent);
+    expect(kindsOf(still)).toEqual(kept);
+    expect(kindsOf(await open(world({ app_config: [{ key: 'scm.reno_cost_alerts_checked:9', value: recent }] })))).toEqual(found);
+  });
+
+  test('a check that fails leaves the list as it was, with the time of the last good one', async () => {
+    const old = minutesAgo(120);
+    const good = world({ app_config: [{ key: CHECKED, value: old }] });
+    const failing = publicTablesOnly(fakeSb(good.tables, { purchase_order_items: ['line_total_sen'] }), ['projects']);
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const r = await open(failing);
+    expect(r.checkedAt).toBe(old);
+    expect(kindsOf(r)).toEqual(kept);
+    expect(said).toHaveBeenCalledOnce();
+    said.mockRestore();
+  });
+
+  test('a project with costs and no expected cost says so', async () => {
+    const sb = world({
+      app_config: [],
+      accounts: [{ company_id: CO, account_code: '620-0010', account_type: 'EXPENSE' }],
+      mfg_sales_order_items: [{ id: 'k', doc_no: SO, company_id: CO, qty: 1, total_sen: 10_000_000, line_cost_sen: 0, cancelled: false,
+        description: 'Kitchen cabinet', created_at: '2026-10-03T03:00:00Z' }],
+      journal_entries: [{ id: 'je', company_id: CO, entry_date: '2026-10-10', posted: true }],
+      journal_entry_lines: [{ id: 'jl', company_id: CO, journal_entry_id: 'je', account_code: '620-0010', debit_sen: 700_000, credit_sen: 0, project_id: 7 }],
+      reno_cost_alerts: [],
+    });
+    expect((await open(sb)).alerts).toMatchObject([{ kind: 'PROJECT_OVER', budget_sen: 0, committed_sen: 700_000, what: 'No expected cost entered yet' }]);
   });
 });
 
