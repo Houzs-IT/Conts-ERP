@@ -1,6 +1,7 @@
 /* Outside cleaning jobs billed and paid from Property OS (chew, 26 Nov 2026). Pinned:
      · an invoice is issued at once on 300-C002 CLEANING CUSTOMER with the client's own name, one line per job, and
-       posts Dr 300-C002 / Cr 570-0000 (the CLEANING group's income), as AutoCount booked these clients;
+       posts Dr 300-C002 / Cr 570-0000 (the CLEANING group's income), as AutoCount booked these clients: in Rental, the
+       income in its Cleaning team, through every edit and payment;
      · the same jobs sent again answer with the invoice already made; field staff are refused; without finance's set-up
        nothing is made;
      · a payment waits for finance: it is recorded with a draft receipt and posts nothing; a transfer needs its slip;
@@ -10,6 +11,7 @@ import { describe, expect, test } from 'vitest';
 import { fakeSb, type Row } from '../scm/lib/fake-postgrest';
 import { myClaimsRouter } from './my-claims-routes';
 import { cleaningLines } from './cleaning-billing';
+import { postUnpostedSiPayments } from '../acc/payments';
 import type { Staff } from './staff-identity';
 /* eslint-disable @typescript-eslint/no-explicit-any -- Hono context and PostgREST client, untyped as in the routes they test */
 
@@ -27,6 +29,11 @@ const world = (over: Record<string, Row[]> = {}) => fakeSb({
   debtors: [{ id: 'd-c002', company_id: CO, code: '300-C002', name: 'CLEANING CUSTOMER', control_account: '300-0000', is_active: true }],
   mfg_sales_orders: [], sales_invoices: [], sales_invoice_items: [], sales_invoice_payments: [], acc_official_receipts: [],
   journal_entries: [], journal_entry_lines: [], customer_credits: [], customer_credit_applications: [],
+  acc_sub_departments: [
+    { id: 'sd-general', company_id: CO, department: 'rental', name: 'Rental (general)', fixed_key: 'rental_general', active: true, sort: 10 },
+    { id: 'sd-clean', company_id: CO, department: 'rental', name: 'Cleaning', fixed_key: null, active: true, sort: 30 },
+    { id: 'sd-dc', company_id: CO, department: 'supply', name: 'Renovation (Dream Crafter)', fixed_key: 'dreamcrafter', active: true, sort: 10 },
+  ],
   ...over,
 }, {}, [], ['journal_entry_lines']);
 
@@ -116,6 +123,35 @@ describe('recording what the client paid', () => {
     const ok = await call(a, 'POST', `/cleaning-invoices/${id}/payments`, { paidAt: today, method: 'transfer', amountSen: 48_000, slip: { name: 's.png', mime: 'image/png', dataBase64: btoa('png') } });
     expect(ok.status).toBe(201);
     expect(((await ok.json()) as any).invoice.payments[0]).toMatchObject({ hasSlip: true, amountSen: 48_000 });
+  });
+});
+
+/* The entry named no department, so the income read as the renovation side's (owner, 19 Dec 2026). */
+describe('the books: Rental, its Cleaning team', () => {
+  /** What each account comes to (Dr less Cr) in each department and team, nothing left out. */
+  const books = (sb: ReturnType<typeof world>) => {
+    const out: Record<string, number> = {};
+    for (const l of sb.tables.journal_entry_lines as Row[]) {
+      const key = [l.account_code, l.department, l.sub_department_id ?? 'no team'].join(' ');
+      out[key] = (out[key] ?? 0) + Number(l.debit_sen) - Number(l.credit_sen);
+    }
+    return out;
+  };
+
+  test('billed, re-priced, then paid: the income stays the team\'s and what the client owes nets to nothing in Rental', async () => {
+    const sb = world();
+    const a = appFor(sb, YJ);
+    const { invoice } = await (await call(a, 'POST', '/cleaning-invoices', BILL)).json() as any;
+    expect(books(sb)).toEqual({ '300-0000 rental no team': 48_000, '570-0000 rental sd-clean': -48_000 });
+
+    await call(a, 'POST', `/cleaning-invoices/${invoice.id}/revise`, { lines: [{ ...BILL.lines[0], amountSen: 40_000 }, BILL.lines[1]] });
+    expect(books(sb)).toEqual({ '300-0000 rental no team': 53_000, '570-0000 rental sd-clean': -53_000 });
+
+    await call(a, 'POST', `/cleaning-invoices/${invoice.id}/payments`, { paidAt: today, method: 'cash', amountSen: 53_000 });
+    /* Finance confirms the money onto its bank (acc/receipt-confirm): the receipt is formal and the payment posts. */
+    Object.assign((sb.tables.acc_official_receipts as Row[])[0]!, { status: 'FORMAL', channel_account_code: '310-0010' });
+    expect(await postUnpostedSiPayments(sb, invoice.id)).toMatchObject({ ok: true, posted: 1, failed: 0 });
+    expect(books(sb)).toEqual({ '300-0000 rental no team': 0, '570-0000 rental sd-clean': -53_000, '310-0010 rental no team': 53_000 });
   });
 });
 

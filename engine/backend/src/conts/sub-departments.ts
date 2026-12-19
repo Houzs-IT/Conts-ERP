@@ -54,6 +54,20 @@ export function defaultSubDepartment(list: readonly SubDepartment[], department:
   return s;
 }
 
+/** The ledger's Cleaning sub-department: a rental team named for cleaning. The Cleaning P&L reads its costs, and cleaning
+    billed to an outside client books its income to it (scm/lib/post-si-revenue). */
+export const cleaningTeam = (list: readonly SubDepartment[]): SubDepartment | null =>
+  list.filter((s) => s.department === 'rental' && !s.fixedKey && /\bclean/i.test(s.name)).sort((a, b) => Number(b.active) - Number(a.active) || a.sort - b.sort)[0] ?? null;
+
+/** The product group of cleaning billed to an outside client (conts/cleaning-billing). */
+export const CLEANING_GROUP = 'CLEANING';
+
+/** The department a product group's sales belong to: the invoice's income, its customer line and the payments on it.
+    Cleaning is Rental's (owner, 19 Dec 2026), as AutoCount's cleaning invoices are; every other group names none and
+    reads as Supply chain. */
+export const salesDepartment = (group: string | null | undefined): Department | null =>
+  (String(group ?? '').trim().toUpperCase() === CLEANING_GROUP ? 'rental' : null);
+
 type LineSub = { ok: true; department: Department; subDepartmentId: string | null }
   | { ok: false; error: 'sub_department_invalid' | 'sub_department_mismatch'; message: string };
 
