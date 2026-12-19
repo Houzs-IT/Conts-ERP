@@ -25,6 +25,7 @@ import {
   setQuotationStatus, type QuotationStatus, type RenoActor,
 } from '../lib/renovation-quotation';
 import { convertQuotationToSo, patchContract, readContract, setContractStatus, type RenoSoStatus } from '../lib/renovation-so';
+import { readTurnFacts, suggestAccounts, turnOrderIntoContract, turnPreview, type TurnInput } from '../lib/renovation-from-order';
 import { previewPoSplit, raisePos } from '../lib/renovation-po-split';
 import { billingView, billInstalment, creditContract } from '../lib/renovation-billing';
 import { applyCustomerCreditToSi } from '../lib/customer-credits';
@@ -37,6 +38,7 @@ import { normaliseHeader, normaliseInstalments, normalisePoSchedule, normaliseSe
 import { onRenovationSoLinesChanged } from '../lib/renovation-hooks';
 import { postSiRevenue } from '../lib/post-si-revenue';
 import { cancelGate, contractPostingState, postContractCancel, postContractChange } from '../../acc/reno-ledger';
+import { bookPaymentsOnCustomer, type RebookResult } from '../../acc/reno-order-payments';
 import { applyGoLiveCorrection, goLiveCorrectionPreview, goLiveCorrectionProblems, readGoLiveCorrectionState } from '../../acc/reno-golive-correction';
 import { paidBeforeGoLiveOf } from '../../acc/reno-paid-before-golive';
 import { CREDIT_NOTE_HEADER, postCreditNote } from '../../acc/credit-notes';
@@ -649,6 +651,45 @@ renovation.post('/sales-orders/:docNo/golive-correction', handle(PERM.voApply, a
   /* The contract now equals its seeded amount: 'in_step', nothing to post. */
   const posting = await contractPostingState(sb, { companyId: actor.companyId, soDocNo: input.soDocNo });
   return c.json({ ok: true, contractSen: input.contractSen, paidSen: paidAfter, posting });
+}));
+
+/* An ordinary sales order turned into the renovation contract it should have been (lib/renovation-from-order; owner,
+   19 Dec 2026). { customerCode?, advanceAccountCode?, receivedSen?, version, dryRun? } → dryRun: { ok, preview }; else
+   the order becomes a contract in one transaction, then its payments move to the contract's customer and the contract
+   posts. Each of those can be refused on its own and is reported; sending it again on an order turned here finishes
+   only what is left. Finance's alone (the ledger's post permission). */
+const TURN_BODY = z.object({
+  customerCode: z.string().nullish(), advanceAccountCode: z.string().nullish(), receivedSen: z.number().int().nullish(),
+  version: z.number().int().optional(), dryRun: z.boolean().optional(),
+});
+
+renovation.post('/sales-orders/:docNo/turn-into-contract', handle(FINANCE_POST, async (c, { tx, sqlRead }) => {
+  const s = TURN_BODY.safeParse(await json(c));
+  if (!s.success) throw new RenoError(400, 'invalid_body', 'Send customerCode, advanceAccountCode, receivedSen (in sen) and the version of the order.');
+  const actor = actorOf(c);
+  const input: TurnInput = {
+    soDocNo: param(c, 'docNo'), customerCode: s.data.customerCode?.trim() || null, advanceAccountCode: s.data.advanceAccountCode?.trim() || null,
+    receivedSen: s.data.receivedSen ?? null,
+  };
+  const facts = await readTurnFacts(sqlRead, actor.companyId, input);
+  const preview = turnPreview(facts, input, await suggestAccounts(sqlRead, actor.companyId, facts));
+  if (s.data.dryRun) return c.json({ ok: true, preview });
+  if (preview.problems.length) return c.json({ error: 'order_not_ready', message: `Nothing was changed: ${preview.problems.join(' ')}`, preview }, 409);
+  if (!preview.turned) {
+    if (s.data.version === undefined) throw new RenoError(400, 'invalid_body', 'Send the version of the order that was checked.');
+    const version = s.data.version;
+    await tx((db) => turnOrderIntoContract(db, actor, input, version));
+    await onRenovationSoLinesChanged(input.soDocNo, sqlRead);
+  }
+  /* After the commit, so a refusal here never reads as "nothing was saved". */
+  let payments: RebookResult;
+  try {
+    payments = await bookPaymentsOnCustomer(c.get('supabase'), { companyId: actor.companyId, soDocNo: input.soDocNo });
+  } catch (err) {
+    payments = { ok: false, reason: err instanceof Error ? err.message : String(err) };
+  }
+  const posting = await postContractAfterCommit(c, actor, input.soDocNo, preview.soDate);
+  return c.json({ ok: true, soDocNo: input.soDocNo, payments, posting });
 }));
 
 async function runQuickVo(

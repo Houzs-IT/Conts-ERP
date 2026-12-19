@@ -146,6 +146,7 @@ import { PaymentTermPicker } from './renovationSoInstalments';
 import { PackageConfirmDialog, PackagePickerDialog, type PackageAdd } from '../renovation/renovationPackagePick';
 import { usePackages } from '../../lib/renovation/renovationPackagesApi';
 import { soInfoApi, useSoInfoLists, useSoRooms } from '../projects/renovation/customerPropertyApi';
+import { accountToSend, copiedAccount, type CustomerAccount } from '../../conts/orderCustomerAccount';
 import {
   EMPTY_CUSTOMER_PROPERTY, mergeProjectIntoSo, missingFields, quoteBrandFor, toRenovationBlock,
   type CustomerPropertyValue, type ProjectShared,
@@ -252,7 +253,8 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
      this page no longer reads it. */
 
   // ── Customer fields ────────────────────────────────────────────────
-  const [debtorCode,    setDebtorCode]    = useState('');
+  /* The customer's account, with the customer it came with: conts/orderCustomerAccount.ts decides when it is sent. */
+  const [customerAccount, setCustomerAccount] = useState<CustomerAccount | null>(null);
   const [debtorName,    setDebtorName]    = useState('');
   const [phone,         setPhone]         = useState('');
   const [email,         setEmail]         = useState('');
@@ -434,7 +436,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     if (!h) return;
     /* Rooms live outside the SO detail: wait for them, or every copied line lands in Common area. */
     if (renoListsQ.isLoading || (reno && copyRooms.isLoading)) return;
-    setDebtorCode(h.debtor_code ?? '');
+    setCustomerAccount(copiedAccount(h, { renovation: reno, movesMoney: Boolean(searchParams.get('convert')) }));
     setDebtorName(h.debtor_name ?? '');
     setPhone(h.phone ?? '');
     setEmail(h.email ?? '');
@@ -775,7 +777,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     (d) => (d.debtor_name ?? '').toLowerCase() !== debtorName.trim().toLowerCase(),
   );
   const applyDebtorSuggestion = (d: DebtorSuggestion) => {
-    setDebtorCode(d.debtor_code ?? '');
+    setCustomerAccount(d.debtor_code ? { code: d.debtor_code, name: d.debtor_name ?? '' } : null);
     setDebtorName(d.debtor_name ?? '');
     setPhone(d.phone ?? '');
     setAddress1(d.address1 ?? '');
@@ -1841,7 +1843,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
            2026-08-20 (「以电脑为准 —— 两边都不查」) removed the condition itself,
            so there is nothing left to waive and no flag to send. */
         debtorName,
-        debtorCode: debtorCode || undefined,
+        debtorCode: accountToSend(customerAccount, debtorName),
         phone: phone || undefined,
         email: email || undefined,
         /* Always a real scm.staff uuid now — the roster carries the caller, so
@@ -2032,7 +2034,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
      Payment rows (their slips cannot be kept) and photos not yet uploaded stay out; each line keeps the cost it
      was picked with, which the save sends. */
   const soDraftValue = {
-    debtorCode, debtorName, phone, email, salespersonId, customerType, customerSoNo,
+    debtorCode: accountToSend(customerAccount, debtorName) ?? '', debtorName, phone, email, salespersonId, customerType, customerSoNo,
     buildingType, processingDate, deliveryDate, note,
     fillAddressLater, address1, address2, state, city, postcode, salesLocation,
     emergencyName, emergencyRel, emergencyPhone,
@@ -2046,7 +2048,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     keys: idemKeys,
   });
   const restoreSoDraft = (v: typeof soDraftValue) => {
-    setDebtorCode(v.debtorCode); setDebtorName(v.debtorName); setPhone(v.phone); setEmail(v.email);
+    setCustomerAccount(v.debtorCode ? { code: v.debtorCode, name: v.debtorName } : null); setDebtorName(v.debtorName); setPhone(v.phone); setEmail(v.email);
     setSalespersonId(v.salespersonId); setCustomerType(v.customerType); setCustomerSoNo(v.customerSoNo);
     setBuildingType(v.buildingType); setProcessingDate(v.processingDate); setDeliveryDate(v.deliveryDate); setNote(v.note);
     setFillAddressLater(v.fillAddressLater); setAddress1(v.address1); setAddress2(v.address2);
