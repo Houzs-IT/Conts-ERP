@@ -53,6 +53,7 @@ import { SoInstalments, SoInstalmentsEdit, instalmentRows, nextInstalmentSen, pa
 import { ContractQuickLinks, ContractSections, InstalmentBillDialog } from '../renovation/RenovationSalesOrder';
 import { useBrands, useContract } from '../../lib/renovation/api';
 import { SaveAsPackageDialog } from '../renovation/renovationPackagePick';
+import { TurnOrderButton } from '../../conts/TurnOrderIntoContract';
 import { SPEC_LOCKED_NOTE } from '../renovation-beta/renovationBetaLines';
 import {
   Field, SoAddressFields, SoCustomerFields, SoDetailAsideCards, SoDetailHeader, SoEmergencyFields, SoOrderInfoFields, SoRecentActivityCard,
@@ -2510,6 +2511,10 @@ export const SalesOrderDetail = () => {
             <Button variant="ghost" icon={<History size={14} />} onClick={() => setHistoryOpen(true)}>History</Button>
             <Button variant="ghost" icon={<Share2 size={14} />} onClick={() => setRelMapOpen(true)}>Relationship Map</Button>
             <Button variant="secondary" icon={<Printer size={14} />} onClick={print.openPreview}>Print PDF</Button>
+            {!isEditing && (
+              <TurnOrderButton docNo={header.doc_no} soKind={header.so_kind} status={header.status}
+                turned={(auditQ.data ?? []).some((e) => e.action === 'turned_into_contract')} />
+            )}
             {header.so_kind === 'RENOVATION' && contractQ.data && can('scm.renovation.quote') && (
               <>
                 <Button variant="secondary" icon={<FileDown size={14} />} onClick={() => setIsSavingPackage(true)}>Save as package</Button>
