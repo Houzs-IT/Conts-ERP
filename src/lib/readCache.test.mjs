@@ -12,7 +12,7 @@ register('data:text/javascript,' + encodeURIComponent(`
   }`));
 
 const { api, readCache, remember, writeCount } = await import('./api.ts');
-const { sharedGet } = await import('./useApi.ts');
+const { sharedGet, readAgainOnReturn } = await import('./useApi.ts');
 
 /** A fetch whose answers the test hands out one by one. */
 let calls = [];
@@ -93,4 +93,31 @@ test('remember refuses an answer sent before the latest write', () => {
   void api.post('/units', {}).catch(() => {});
   remember('/x', 2, sentAt);
   assert.equal(readCache.has('/x'), false);
+});
+
+// Coming back to a browser tab where the Unit report is open (useApi refreshOnReturn, chew 10 Dec 2026).
+test('coming back to the tab reads again only when the figures may be out of date', () => {
+  const path = '/portfolio/owner-report?month=2026-11';
+  remember(path, { rows: [] }, writeCount());
+  assert.equal(readAgainOnReturn(path), false, 'just read: nothing to do');
+  const realNow = Date.now;
+  try {
+    Date.now = () => realNow() + 11_000;
+    assert.equal(readAgainOnReturn(path), true, 'more than ten seconds old: someone else may have changed something');
+  } finally { Date.now = realNow; }
+});
+
+test('a save in this tab or in another tab of the browser makes coming back read again', async () => {
+  const path = '/portfolio/owner-report?month=2026-10';
+  remember(path, { rows: [] }, writeCount());
+  void api.post('/units', {}).catch(() => {});
+  assert.equal(readAgainOnReturn(path), true, 'saved in this tab');
+
+  remember(path, { rows: [] }, writeCount());
+  assert.equal(readAgainOnReturn(path), false);
+  const otherTab = new BroadcastChannel('conts-writes');
+  otherTab.postMessage(1);
+  await new Promise(r => setTimeout(r, 50));
+  otherTab.close();
+  assert.equal(readAgainOnReturn(path), true, 'saved in another tab');
 });

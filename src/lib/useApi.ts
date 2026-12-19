@@ -44,6 +44,11 @@ export function sharedGet<T>(path: string): Promise<T> {
  *  was asked for while its code was still downloading (prefetch). Older answers still show at once and are re-read. */
 const FRESH_MS = 10_000;
 
+/** Whether a screen should read `path` again when the person comes back to this browser tab or window: by the rule for
+ *  going back to a page in the app. Its kept answer is gone because something was saved since, in this tab or another
+ *  tab of this browser (api.ts wrote), or it is older than FRESH_MS and someone else may have changed something. */
+export const readAgainOnReturn = (path: string) => !answeredWithin(path, FRESH_MS);
+
 /** Starts a read a screen is about to make, so it runs while the screen's code downloads (App.tsx routes). The
  *  screen's own useApi of the same path joins it, or uses its answer, instead of asking again. */
 export function prefetch(path: string) {
@@ -86,8 +91,11 @@ export interface Query<T> {
  * `path` may be `null` to skip fetching entirely — for a detail call whose id comes
  * from a list that hasn't loaded yet, pass `list.length ? \`/thing?id=${id}\` : null`
  * rather than firing a request with a blank id that the API will only reject.
+ *
+ * `refreshOnReturn`: also read again when the person comes back to this browser tab or window and the figures on
+ * screen may be out of date (readAgainOnReturn). For a report kept open while things are changed in another tab.
  */
-export function useApi<T>(path: string | null, fallback?: T): Query<T> {
+export function useApi<T>(path: string | null, fallback?: T, { refreshOnReturn = false }: { refreshOnReturn?: boolean } = {}): Query<T> {
   // The fallback is design sample data. It exists only in dev; a real build shows nothing rather than invented figures.
   const cached = path !== null ? readCache.get(path) as T | undefined : undefined;
   // Nothing from this tab yet: the answer saved on an earlier visit, shown at once while the read below refreshes it.
@@ -141,6 +149,23 @@ export function useApi<T>(path: string | null, fallback?: T): Query<T> {
   // The same functions on every render, so a timer set up with them is not torn down and set again each time.
   const reload = useCallback(() => setNonce(n => n + 1), []);
   const poll = useCallback(() => { if (!inFlight.current) setNonce(n => n + 1); }, []);
+
+  // Back in this browser tab or window: read again if the figures may be out of date. The figures stay on screen
+  // under the thin gold line while they are read.
+  useEffect(() => {
+    if (!refreshOnReturn || path === null) return;
+    let last = 0;
+    const onReturn = () => {
+      if (document.visibilityState !== 'visible') return;
+      // Coming back fires both focus and visibilitychange: one read is enough.
+      if (Date.now() - last < 1000) return;
+      last = Date.now();
+      if (readAgainOnReturn(path)) poll();
+    };
+    document.addEventListener('visibilitychange', onReturn);
+    window.addEventListener('focus', onReturn);
+    return () => { document.removeEventListener('visibilitychange', onReturn); window.removeEventListener('focus', onReturn); };
+  }, [refreshOnReturn, path, poll]);
 
   // While a snapshot is on screen the page says how old it is and every action stays disabled (lib/snapshotView.ts).
   const slot = useRef(0);
