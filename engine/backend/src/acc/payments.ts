@@ -25,8 +25,9 @@
 // ----------------------------------------------------------------------------
 
 import { postJournal, reverseJournal, validateJournal, type ReverseJournalResult } from './engine';
-import { resolveRoles, customerPaymentLines, orderMoneyTransferLines, type RuleLine } from './rules';
+import { resolveRoles, customerPaymentLines, orderMoneyTransferLines, settlementDepartments, type RuleLine } from './rules';
 import { debtorControl, noCustomerAccountReason, resolveDebtorRoles } from '../conts/parties';
+import { salesDepartment } from '../conts/sub-departments';
 import { accMastersCompanyId } from './masters-company';
 import { paymentEntryDrift, type EntryFact, type PaymentDrift, type PaymentFact } from './payment-drift';
 import { mytDateOf } from '../scm/lib/my-time';
@@ -350,6 +351,14 @@ export async function postSiPayment(sb: any, p: SiPaymentRow): Promise<PostPayme
   const transit = p.method === 'merchant' || p.method === 'installment'
     ? await transitFor(sb, companyId, p.merchant_provider)
     : null;
+  /* Conts: it comes off the departments the invoice was debited in (acc/rules siLines), so the aging and the trial
+     balance of one department net out as it is paid: cleaning billed to an outside client is Rental's. */
+  const { data: items, error: itemsErr } = await sb.from('sales_invoice_items').select('item_group, line_total_sen').eq('sales_invoice_id', p.sales_invoice_id);
+  if (itemsErr) return { ok: false, status: 'si_read_failed', reason: `lines: ${itemsErr.message}` };
+  const departments = settlementDepartments(amountSen, [{
+    sen: amountSen,
+    lines: ((items ?? []) as Array<{ item_group: string | null; line_total_sen: number | null }>).map((i) => ({ department: salesDepartment(i.item_group), sen: Number(i.line_total_sen ?? 0) })),
+  }]);
 
   const r = await postJournal(sb, {
     companyId,
@@ -364,6 +373,7 @@ export async function postSiPayment(sb: any, p: SiPaymentRow): Promise<PostPayme
       moneyAccountCode: moneyAccountOf(money, roles.BANK_DEFAULT),
       customerCode,
       customerName: inv.debtor_name ?? null,
+      departments,
     }, amountSen),
   });
   if (r.ok) {
