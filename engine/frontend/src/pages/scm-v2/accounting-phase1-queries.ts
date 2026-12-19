@@ -229,6 +229,20 @@ export const usePaymentCorrections = (month: string) => useQuery({
   retryDelay: 800,
 });
 
+/** Book a sales invoice the ledger does not have: the posting its issue tried, run again. A refusal carries the server's
+    own reason (the Self-check card prints it). */
+export type InvoiceBooked = { ok: boolean; jeNo?: string; message?: string };
+export const useBookSalesInvoice = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (invoiceNumber: string) =>
+      authedFetch<InvoiceBooked>(`/accounting/post/si/${encodeURIComponent(invoiceNumber)}`, { method: 'POST' }),
+    onSettled: () => {
+      for (const key of ['control-check', 'journal-entries', 'gl-entries', 'account-balances']) void qc.invalidateQueries({ queryKey: [key] });
+    },
+  });
+};
+
 export const useControlCheck = () => useQuery({
   queryKey: ['control-check'],
   queryFn: () => authedFetch<{ checks: ControlCheckRow[]; payments: UnbookedPayments; paymentDrift?: PaymentDrift }>(`/accounting/control-check`),

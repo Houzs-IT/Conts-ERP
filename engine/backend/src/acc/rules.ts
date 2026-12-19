@@ -251,8 +251,8 @@ export type RuleLine = {
   /** The Rental unit a cost line was paid for (public.conts_units id; finance only, never charged to the owner): the
       Rental costs by unit report reads it (chew 2 Nov 2026). */
   unitId?: string | null;
-  /** The line's sub-department (scm.acc_sub_departments id; SOP 1.1, chew 4 Nov 2026): cost lines only — null reads
-      as its department's built-in row. */
+  /** The line's sub-department (scm.acc_sub_departments id; SOP 1.1, chew 4 Nov 2026): cost lines, and the revenue of an
+      inhouse renovation contract — null reads as its department's built-in row. */
   subDepartmentId?: string | null;
 };
 
