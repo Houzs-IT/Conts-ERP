@@ -1,3 +1,12 @@
+-- APPLIED to production on 19 Dec 2026 (14:15 Malaysian time) as migration 0505_reno_cost_before_september
+-- (migrate-production.yml, --only=0505_reno_cost_before_september, the dry run first, which had it as the only one
+-- pending), after #1829 was merged. Kept here, not in migrations-pg: a one-off change of production rows;
+-- public.pos_migrations keeps its row. The run ended green ("Applied 1."), with the cost filled in on all 14 contracts.
+-- The engine was deployed again after it (deploy-engine-production.yml, part=both, green).
+-- Confirmed before it ran: the owner, 19 Dec 2026, "要" to 13 of them, then "合并" to the list of 14.
+-- Checked after (read only): each of the 14 has its figure, no contract signed before 1 Sep 2026 is left without one, and
+-- the run wrote no other contract. Renovation projects and the Performance P&L on the live system read as worked out
+-- before the run.
 -- REVERSAL: update scm.reno_so_contracts set golive_cost_sen = null, updated_at = now() where company_id = 1 and
 --   so_doc_no in (<the 14 below>). A one-off change of production rows: once applied it moves to docs/data-fixes.
 -- 0505_reno_cost_before_september: what AutoCount spent before 1 Sep 2026 on the 14 old renovation contracts that still
