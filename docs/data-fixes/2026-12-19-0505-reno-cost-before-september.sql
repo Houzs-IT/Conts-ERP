@@ -1,3 +1,15 @@
+-- APPLIED to production on 19 Dec 2026 (14:15 Malaysian time) as migration 0505_reno_cost_before_september
+-- (migrate-production.yml, --only=0505_reno_cost_before_september, the dry run first, which had it as the only one
+-- pending), after #1829 was merged. Kept here, not in migrations-pg: a one-off change of production rows;
+-- public.pos_migrations keeps its row. The run ended green ("Applied 1."): "0505: cost before 1 Sep 2026 filled in on
+-- 14 contracts: RM 227,146.89 on 10, nil on 4". The engine was deployed again after it (deploy-engine-production.yml,
+-- part=both, green).
+-- Confirmed before it ran: chew, 19 Dec 2026, "要" to 13 of them, then "合并" to the list of 14 with AVA A21-11 in it.
+-- Checked after (read only): each of the 14 has its figure; 74 contracts signed before 1 Sep 2026 have one in all and
+-- none is left without it; the run wrote no other contract. On the live pages: Renovation projects shows 17 over budget
+-- (15 before) and RM 184,016.22 more earned by completion, SUNWAY ALISHAN A27-03 at 71,604.53 spent and 99%, AVA KIARA
+-- BAY A21-11 at 250.00 spent and 0.5%; Performance P&L, Renovation (by completion), reads 1,846,578.53 for November 2026
+-- and 391,083.07 for December to the 19th.
 -- REVERSAL: update scm.reno_so_contracts set golive_cost_sen = null, updated_at = now() where company_id = 1 and
 --   so_doc_no in (<the 14 below>). A one-off change of production rows: once applied it moves to docs/data-fixes.
 -- 0505_reno_cost_before_september: what AutoCount spent before 1 Sep 2026 on the 14 old renovation contracts that still
