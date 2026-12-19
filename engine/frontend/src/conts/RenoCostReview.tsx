@@ -1,6 +1,6 @@
 // Conts only: the expected-cost review on Renovation Projects (SOP 4.2.1; plan 2026-11-02-renovation-expected-cost-review.md
-// Task 4). Needs review: the open cost alerts, each answered by changing the expected cost or keeping it. Changes: every
-// decision, filterable and exported. Alert settings: the threshold and the HOD email (off until finance turns it on).
+// Task 4). Needs review: the open cost alerts; a click opens one, to change the expected cost or keep it. Changes:
+// every decision, filterable and exported. Alert settings: the threshold and the HOD email (off until finance turns it on).
 import { useMemo, useState } from "react";
 import { Button } from "../components/Button";
 import { DataTable, type Column } from "../components/DataTable";
@@ -24,12 +24,22 @@ const rm = (sen: number): string => {
 };
 const errText = (e: unknown): string => (e instanceof Error ? e.message : "Not saved.");
 
-/** Change a contract's expected total cost (from today; earlier months stay as they were). */
-export function ExpectedCostDialog({ row, onClose }: { row: Pick<RenoProjectRow, "soDocNo" | "projectName" | "expectedCostSen" | "costSpentSen" | "orderedNotBilledSen">; onClose: () => void }) {
+const What = ({ alert }: { alert: CostAlert }) => (
+  <span>{alert.what}{alert.po_numbers.length > 0 && <span style={{ color: MUTED }}> ({alert.po_numbers.join(", ")})</span>}</span>
+);
+
+/** Change a contract's expected total cost (from today; earlier months stay as they were) or, opened from an alert, keep
+ *  it. Both need a reason. */
+export function ExpectedCostDialog({ row, alert, onClose }: {
+  row: Pick<RenoProjectRow, "soDocNo" | "projectName" | "expectedCostSen" | "costSpentSen" | "orderedNotBilledSen">; alert?: CostAlert; onClose: () => void;
+}) {
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("");
   const [note, setNote] = useState<string | null>(null);
   const save = useChangeExpectedCost();
+  const keep = useKeepAlert();
+  const busy = save.isPending || keep.isPending;
+  const title = alert ? "Review expected cost" : "Change expected cost";
   const sen = senFromRm(amount);
   const submit = async () => {
     setNote(null);
@@ -37,10 +47,16 @@ export function ExpectedCostDialog({ row, onClose }: { row: Pick<RenoProjectRow,
     if (!reason.trim()) { setNote("Say why the expected cost changes."); return; }
     try { await save.mutateAsync({ soDocNo: row.soDocNo, newExpectedSen: sen, expectedOldSen: row.expectedCostSen, reason: reason.trim() }); onClose(); } catch (e) { setNote(errText(e)); }
   };
+  const keepIt = async (id: string) => {
+    setNote(null);
+    if (!reason.trim()) { setNote("Say why the expected cost stays."); return; }
+    try { await keep.mutateAsync({ id, note: reason.trim() }); onClose(); } catch (e) { setNote(errText(e)); }
+  };
   return (
-    <Modal title="Change expected cost" ariaLabel="Change expected cost" onClose={onClose} width="min(520px, 100%)">
+    <Modal title={title} ariaLabel={title} onClose={onClose} width="min(520px, 100%)">
       <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-3)", fontSize: "var(--fs-13)" }}>
         <div style={{ fontWeight: 600 }}>{row.projectName} <span style={{ color: MUTED, fontWeight: 400 }}>{row.soDocNo}</span></div>
+        {alert && <div><What alert={alert} /></div>}
         <dl style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: "4px 16px", margin: 0 }}>
           <dt style={{ color: MUTED }}>Current expected cost</dt><dd style={{ ...num, margin: 0, textAlign: "right" }}>RM {rm(row.expectedCostSen)}</dd>
           <dt style={{ color: MUTED }}>Cost spent</dt><dd style={{ ...num, margin: 0, textAlign: "right" }}>RM {rm(row.costSpentSen)}</dd>
@@ -59,36 +75,10 @@ export function ExpectedCostDialog({ row, onClose }: { row: Pick<RenoProjectRow,
         </label>
         <p style={{ margin: 0, color: MUTED }}>Counts from today. Earlier months stay as they were.</p>
         {note && <div role="alert" style={{ color: BAD }}>{note}</div>}
-        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+        <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "flex-end", gap: 8 }}>
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button disabled={save.isPending} onClick={() => void submit()}>Save</Button>
-        </div>
-      </div>
-    </Modal>
-  );
-}
-
-function KeepDialog({ alert, onClose }: { alert: CostAlert; onClose: () => void }) {
-  const [why, setWhy] = useState("");
-  const [note, setNote] = useState<string | null>(null);
-  const keep = useKeepAlert();
-  const submit = async () => {
-    setNote(null);
-    if (!why.trim()) { setNote("Say why the expected cost stays."); return; }
-    try { await keep.mutateAsync({ id: alert.id, note: why.trim() }); onClose(); } catch (e) { setNote(errText(e)); }
-  };
-  return (
-    <Modal title="Keep the expected cost" ariaLabel="Keep the expected cost" onClose={onClose} width="min(480px, 100%)">
-      <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-3)", fontSize: "var(--fs-13)" }}>
-        <div><b>{alert.project_name}</b>: {alert.what}</div>
-        <label className={styles.field}>
-          <span className={styles.fieldLabel}>Why keep it</span>
-          <textarea className={styles.fieldInput} rows={3} value={why} onChange={(e) => setWhy(e.target.value)} autoFocus />
-        </label>
-        {note && <div role="alert" style={{ color: BAD }}>{note}</div>}
-        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-          <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button disabled={keep.isPending} onClick={() => void submit()}>Keep</Button>
+          {alert && <Button variant="secondary" disabled={busy} onClick={() => void keepIt(alert.id)}>Keep as it is</Button>}
+          <Button disabled={busy} onClick={() => void submit()}>{alert ? "Change expected cost" : "Save"}</Button>
         </div>
       </div>
     </Modal>
@@ -102,57 +92,46 @@ const money = <T,>(key: string, label: string, get: (r: T) => number | null): Co
   exportValue: (r) => { const v = get(r); return v == null ? null : v / 100; }, exportFormat: "money",
 });
 
-/** The open alerts. `rows` gives the change dialog the project's current figures. */
+const ALERT_COLUMNS: Column<CostAlert>[] = [
+  { key: "project", label: "Project", width: "380px", render: (a) => <span style={{ fontWeight: 600 }}>{a.project_name}</span>, getValue: (a) => a.project_name },
+  { key: "what", label: "What", width: "250px", render: (a) => <What alert={a} />, getValue: (a) => a.what },
+  money<CostAlert>("budget", "Budget (RM)", (a) => a.budget_sen),
+  money<CostAlert>("committed", "Committed (RM)", (a) => a.committed_sen),
+  {
+    key: "gap", label: "Gap (RM)", align: "right",
+    render: (a) => <span style={{ ...num, color: a.kind === "LINE_UNDER" ? undefined : BAD }}>{a.kind === "LINE_UNDER" ? "−" : "+"}{rm(a.gap_sen)}</span>,
+    getValue: (a) => a.gap_sen, exportValue: (a) => (a.kind === "LINE_UNDER" ? -a.gap_sen : a.gap_sen) / 100, exportFormat: "money",
+  },
+  { key: "raised", label: "Raised", render: (a) => mytDay(a.raised_at), getValue: (a) => a.raised_at },
+];
+
+/** The open alerts. `rows` gives the dialog the project's current figures. */
 export function NeedsReview({ rows }: { rows: RenoProjectRow[] }) {
   const q = useCostAlerts();
   const { can } = useAuth();
   const canAct = can(CHANGE_KEY);
-  const [changing, setChanging] = useState<RenoProjectRow | null>(null);
-  const [keeping, setKeeping] = useState<CostAlert | null>(null);
-  const rowOf = useMemo(() => new Map(rows.map((r) => [r.soDocNo, r])), [rows]);
-  const columns = useMemo<Column<CostAlert>[]>(() => [
-    { key: "project", label: "Project", render: (a) => <span style={{ fontWeight: 600 }}>{a.project_name}</span>, getValue: (a) => a.project_name },
-    {
-      key: "what", label: "What",
-      render: (a) => <span>{a.what}{a.po_numbers.length > 0 && <span style={{ color: MUTED }}> ({a.po_numbers.join(", ")})</span>}</span>,
-      getValue: (a) => a.what,
-    },
-    money<CostAlert>("budget", "Budget (RM)", (a) => a.budget_sen),
-    money<CostAlert>("committed", "Committed (RM)", (a) => a.committed_sen),
-    {
-      key: "gap", label: "Gap (RM)", align: "right",
-      render: (a) => <span style={{ ...num, color: a.kind === "LINE_UNDER" ? undefined : BAD }}>{a.kind === "LINE_UNDER" ? "−" : "+"}{rm(a.gap_sen)}</span>,
-      getValue: (a) => a.gap_sen, exportValue: (a) => (a.kind === "LINE_UNDER" ? -a.gap_sen : a.gap_sen) / 100, exportFormat: "money",
-    },
-    { key: "raised", label: "Raised", render: (a) => mytDay(a.raised_at), getValue: (a) => a.raised_at },
-    {
-      key: "act", label: "",
-      render: (a) => (canAct ? (
-        <span style={{ display: "inline-flex", gap: 6 }}>
-          <Button className="h-8" disabled={!rowOf.get(a.so_doc_no)} onClick={() => setChanging(rowOf.get(a.so_doc_no) ?? null)}>Change expected cost</Button>
-          <Button className="h-8" variant="secondary" onClick={() => setKeeping(a)}>Keep</Button>
-        </span>
-      ) : null),
-      getValue: () => "", exportValue: () => null,
-    },
-  ], [canAct, rowOf]);
+  const [open, setOpen] = useState<CostAlert | null>(null);
+  const openRow = open && rows.find((r) => r.soDocNo === open.so_doc_no);
   return (
     <>
       <DataTable<CostAlert>
         tableId="conts-reno-cost-alerts"
-        columns={columns}
+        columns={ALERT_COLUMNS}
         rows={q.data ? q.data.alerts : null}
         loading={q.isLoading}
         error={q.isError ? "The alerts did not load." : null}
         emptyLabel="Nothing to review."
         getRowKey={(a) => a.id}
+        /* Both: a phone's card takes a tap only, and the second click of a double-click would land beside the dialog and close it. */
+        onRowClick={canAct ? setOpen : undefined}
+        onRowDoubleClick={canAct ? setOpen : undefined}
       />
       <p style={{ margin: 0, fontSize: "var(--fs-12)", color: MUTED }}>
+        {canAct && "Click an alert to change the expected cost or keep it. "}
         {q.data && <>Last checked {fmtDateTime(q.data.checkedAt)}. Opening this page checks again once that is over 30 minutes old. </>}
         A line alert compares its purchase orders with the line's cost; a project alert compares cost spent and ordered with the expected cost.
       </p>
-      {changing && <ExpectedCostDialog row={changing} onClose={() => setChanging(null)} />}
-      {keeping && <KeepDialog alert={keeping} onClose={() => setKeeping(null)} />}
+      {openRow && <ExpectedCostDialog row={openRow} alert={open} onClose={() => setOpen(null)} />}
     </>
   );
 }
