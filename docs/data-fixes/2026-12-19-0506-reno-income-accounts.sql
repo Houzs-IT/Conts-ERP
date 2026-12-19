@@ -1,3 +1,13 @@
+-- APPLIED to production on 19 Dec 2026 (15:14 Malaysian time) as migration 0506_reno_income_accounts
+-- (migrate-production.yml, --only=0506_reno_income_accounts, the dry run first, which had it as the only one pending),
+-- after #1832 was merged. Kept here, not in migrations-pg: a one-off change of production rows; public.pos_migrations
+-- keeps its row. The run ended green ("Applied 1."): "0506: income account set on 58 product sub-categories". The engine
+-- was deployed again after it (deploy-engine-production.yml, part=both, green).
+-- Confirmed before it ran: the owner, 19 Dec 2026, "要，绑好进账" to the table below, then "合并" to the pull request.
+-- Checked after (read only): the 58 rows are the table's, account by account; the 19 sub-categories bound before are as
+-- they were; no purchase account was written. The six invoices were then booked on Accounting > Self-check, the smallest
+-- first, and the rest once its journal was checked. Each journal is the one worked out beforehand on a copy, to the sen,
+-- and no renovation invoice is left out of the books.
 -- REVERSAL: delete from scm.acc_sub_category_accounts where company_id = 1 and updated_by = 'migration 0506';
 --   An invoice booked meanwhile keeps its journal. A one-off change of production rows: once applied it moves to
 --   docs/data-fixes.
