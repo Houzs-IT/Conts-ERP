@@ -19,7 +19,7 @@ describe("when the alerts were last checked", () => {
   it("shows the day and time in Malaysia", () => {
     asked = { data: { checkedAt: "2026-12-19T23:05:00Z", alerts: [] }, isLoading: false, isError: false };
     render(<NeedsReview rows={[]} />);
-    expect(screen.getByText(/^Last checked 20\/12\/2026 07:05\./)).toBeTruthy();
+    expect(screen.getByText(/^Last checked 20\/12\/2026 07:05\. Opening this page .+ old\. A line alert/)).toBeTruthy();
   });
 
   it("claims no check while the list has not loaded", () => {

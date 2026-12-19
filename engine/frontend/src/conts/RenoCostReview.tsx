@@ -148,7 +148,7 @@ export function NeedsReview({ rows }: { rows: RenoProjectRow[] }) {
         getRowKey={(a) => a.id}
       />
       <p style={{ margin: 0, fontSize: "var(--fs-12)", color: MUTED }}>
-        {q.data && <>Last checked {fmtDateTime(q.data.checkedAt)}. </>}Opening this page checks again after 30 minutes.
+        {q.data && <>Last checked {fmtDateTime(q.data.checkedAt)}. Opening this page checks again once that is over 30 minutes old. </>}
         A line alert compares its purchase orders with the line's cost; a project alert compares cost spent and ordered with the expected cost.
       </p>
       {changing && <ExpectedCostDialog row={changing} onClose={() => setChanging(null)} />}
