@@ -1,3 +1,11 @@
+-- APPLIED to production on 21 Dec 2026 (18:52 Malaysian time) as migration 0512_reno_billed_before_golive_four
+-- (migrate-production.yml, --only, the dry run first, which had it as the only one pending), after #1855 was merged. Kept
+-- here, not in migrations-pg: a one-off change of production rows; public.pos_migrations keeps its row. The run ended green:
+-- "0512: 4 contracts corrected". No program file changed, so nothing was deployed.
+-- Confirmed before it ran: the owner, 21 Dec 2026, to the four contracts, then to merging #1855.
+-- Checked after (read only): the four hold the figures worked out before the run, the other 173 renovation contracts and the
+-- ledger read as before, and the four live sales orders show the Bill button on the right payment. Renovation projects shows
+-- the same figures as Invoiced.
 -- 0512_reno_billed_before_golive_four: four more renovation contracts get the income AutoCount had really taken of them
 -- before go-live, as 0511 did for ten. The owner, 21 Dec 2026: "帮我改", to a list of the four.
 --
@@ -16,7 +24,6 @@
 -- longer a live contract, has been billed, credited or allocated since, or has anything but its own variation orders on its
 -- advance account since AutoCount; or when the four figures are not the ones checked on production on 21 Dec 2026 (one
 -- fingerprint). On an empty database it does nothing.
--- A one-off change of production rows: once applied it moves to docs/data-fixes.
 --
 -- REVERSAL, while none of the four is billed again (what is billed after this carries on from the new figure):
 --   update scm.reno_so_contracts c set billed_before_golive_sen = (h.field_changes->0->>'from')::bigint, updated_at = now()
