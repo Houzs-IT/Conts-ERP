@@ -323,6 +323,7 @@ export async function formaliseReceipt(
       issued_at: at,
       issued_by: input.actor,
     }).eq('id', r.id).eq('status', 'DRAFT').select('id').maybeSingle();
+    /* Its draft entry, if it has one, is posted in place by the payment's posting that follows (acc/payments). */
     if (!error && won) return { ok: true, orNumber: formalNo };
     if (!error) {
       const { data: again, error: againErr } = await sb.from('acc_official_receipts')
@@ -427,7 +428,29 @@ export async function confirmedPaymentIds(
     number, and confirming money that is gone must be impossible. A FORMAL one
     stays on file (the receipts check names it as a receipt whose payment is
     gone); its number is never re-used and it cannot be confirmed again. */
+/** The DRAFT entry money waiting for the bank carries (acc/payments DRAFT_SOURCE; finance, 21 Dec 2026), thrown away:
+    a draft booked nothing, so it is deleted, never reversed. Called when the payment is deleted, when an edit leaves
+    nothing to draft, and when a draft cannot be posted in place. Best-effort and quiet. Spelled out here rather than
+    imported: acc/payments reads this module. */
+export async function discardDraftEntry(sb: any, source: 'SOPAY' | 'SIPAY', paymentId: string): Promise<void> {
+  try {
+    const { data, error } = await sb.from('journal_entries').select('id')
+      .eq('source_type', `${source}_DRAFT`).eq('source_doc_no', paymentId).eq('posted', false);
+    if (error) throw new Error(error.message);
+    for (const je of (data ?? []) as Array<{ id: string }>) {
+      const lines = await sb.from('journal_entry_lines').delete().eq('journal_entry_id', je.id);
+      if (lines.error) throw new Error(lines.error.message);
+      const head = await sb.from('journal_entries').delete().eq('id', je.id).eq('posted', false);
+      if (head.error) throw new Error(head.error.message);
+    }
+  } catch (e) {
+    // eslint-disable-next-line no-console
+    console.error('[receipts] draft entry not discarded:', source, paymentId, e instanceof Error ? e.message : e);
+  }
+}
+
 export async function dropDraftReceipt(sb: any, source: 'SOPAY' | 'SIPAY', paymentId: string): Promise<void> {
+  await discardDraftEntry(sb, source, paymentId);
   const { error } = await sb.from('acc_official_receipts').delete()
     .eq('payment_source', source).eq('payment_id', paymentId).eq('status', 'DRAFT');
   // eslint-disable-next-line no-console

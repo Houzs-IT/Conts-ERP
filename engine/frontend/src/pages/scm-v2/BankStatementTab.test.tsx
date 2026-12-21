@@ -97,6 +97,7 @@ vi.mock('./bank-queries', () => ({
   useUploadBankStatement: () => ({ mutate: uploadMutate, isPending: false }),
   useBookBankReceipt: () => ({ mutate: bookMutate, mutateAsync: bookMutateAsync, isPending: false, isError: false, error: null }),
   useMatchBankLine: () => ({ mutate: matchMutate, isPending: false, isError: false, error: null }),
+  useConfirmBankReceipt: () => ({ mutate: vi.fn(), isPending: false, isError: false, error: null, data: undefined }),
   useMatchBankGroup: () => ({ mutate: groupMutate, isPending: false, isError: false, error: null }),
   useSetStatementPeriod: () => ({ mutate: periodMutate, isPending: false, isError: false, error: null }),
   useAutoMatchStatement: () => ({ mutate: autoMatchMutate, isPending: false, isError: false, error: null, data: autoMatchResult }),
