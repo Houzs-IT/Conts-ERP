@@ -76,6 +76,7 @@ import {
   purposeOfSaved, purposePayload, repurpose, useProjectSides, voucherLineCss, type LinePays, type PurposeDraft,
 } from '../../conts/VoucherLineFor';
 import { useSubDepartments } from '../../conts/subDepartmentQueries';
+import { cancelVoucherAsk } from '../../conts/cancelVoucherAsk';
 const ICON    = { size: 16, strokeWidth: 1.75 } as const;
 const SM_ICON = { size: 14, strokeWidth: 1.75 } as const;
 
@@ -596,7 +597,7 @@ export const PaymentVoucherDetail = () => {
   saveRef.current = () => { void onSave(); };
 
   const onCancel = async () => {
-    if (!(await askConfirm({ title: `Cancel voucher ${pv.pv_number}?`, body: 'This sets status to CANCELLED and reverses the GL entry if it was posted.', confirmLabel: 'Cancel voucher', danger: true }))) return;
+    if (!(await askConfirm(cancelVoucherAsk(pv)))) return;
     try {
       await cancel.mutateAsync(id);
     } catch (err) {
