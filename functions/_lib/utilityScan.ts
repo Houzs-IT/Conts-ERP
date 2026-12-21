@@ -164,7 +164,10 @@ export async function recordScannedBills(env: Env, session: { userId: string; fu
         WHERE batch_id = ? AND id IN (SELECT jsonb_array_elements_text(?::text::jsonb)) FOR UPDATE`, batchId, JSON.stringify(rows.map(r => r.scanId)));
       const scanOf = new Map(scans.map(s => [s.id, s]));
       const readOf = (s: ScanRow) => (typeof s.read === 'string' ? JSON.parse(s.read) : s.read) as Record<string, unknown>;
-      const numbered = await numberedBills(tx, scans.map(s => billNoKey(readOf(s).invoiceNo)));
+      /* Each number is locked first, in one order: two people saving the same paper at once, whatever month each typed. */
+      const numbers = scans.map(s => billNoKey(readOf(s).invoiceNo));
+      await run(tx, `SELECT pg_advisory_xact_lock(hashtext('utility-bill-no|' || n)) FROM (SELECT DISTINCT n FROM jsonb_array_elements_text(?::text::jsonb) AS x(n) ORDER BY n) o`, JSON.stringify(numbers.filter(Boolean)));
+      const numbered = await numberedBills(tx, numbers);
       for (const r of rows) {
         const scan = scanOf.get(r.scanId);
         if (!scan) throw new Refused(r.scanId, 'This page was not found in the scan. Scan it again.');
