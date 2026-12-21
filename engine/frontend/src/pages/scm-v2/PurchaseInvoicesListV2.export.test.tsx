@@ -137,17 +137,26 @@ describe("Purchase Invoices list: the one Export", () => {
     expect(screen.queryByRole("button", { name: "Export lines" })).toBeNull();
   });
 
-  it("names a bill numbered by its supplier's own invoice by that number, not by the order AutoCount held it under", async () => {
-    const formal = pi("p-3", "IV-2609-0007", [line("l-4")], { supplier_invoice_ref: "IV-2609-0007", linked_ac_docno: "SO-2609-0031" });
-    h.rows = [formal];
+  it("names a bill by its supplier's invoice, whether an order came before it or not", async () => {
+    const bills = [
+      // Booked in AutoCount on the supplier's order, its formal invoice after.
+      pi("p-3", "IV-2609-0007", [line("l-4")], { supplier_invoice_ref: "IV-2609-0007", linked_ac_docno: "SO-2609-0031" }),
+      // Straight from the invoice, no order: in AutoCount, then here.
+      pi("p-4", "IV-2609-0008", [line("l-5")], { supplier_invoice_ref: null, linked_ac_docno: "IV-2609-0008" }),
+      pi("p-5", "HC-PI-000253", [line("l-6")], { supplier_invoice_ref: "IV-2609-0009", linked_ac_docno: null }),
+    ];
+    h.rows = bills;
     h.authed.mockImplementation(async (path: string) =>
-      path.startsWith("/purchase-invoices/export/rows") ? { purchaseInvoices: [formal], total: 1, lineCount: 1, truncated: false } : { enrichment: {}, summary: {} });
+      path.startsWith("/purchase-invoices/export/rows") ? { purchaseInvoices: bills, total: 3, lineCount: 3, truncated: false } : { enrichment: {}, summary: {} });
     mount("/scm/purchase-invoices");
-    expect(screen.getAllByText("IV-2609-0007").length).toBeGreaterThan(0);
     expect(screen.queryByText("SO-2609-0031")).toBeNull();
+    for (const no of ["IV-2609-0007", "IV-2609-0008", "HC-PI-000253", "IV-2609-0009"]) expect(screen.getAllByText(no).length).toBeGreaterThan(0);
     await exportNow();
-    const docNo = (h.aoa[0] as string[]).indexOf("Doc No");
-    expect(h.aoa.slice(1).map((r) => r[docNo])).toEqual(["IV-2609-0007"]);
+    const head = h.aoa[0] as string[];
+    const shown = h.aoa.slice(1).map((r) => [r[head.indexOf("Doc No")], r[head.indexOf("Supplier Invoice No.")]]);
+    expect(shown.map(([docNo]) => docNo)).toEqual(["IV-2609-0007", "IV-2609-0008", "HC-PI-000253"]);
+    expect(shown[0]![1]).toBe("IV-2609-0007");
+    expect(shown[2]![1]).toBe("IV-2609-0009");
   });
 
   it("writes AutoCount's Detail Listing columns in its order, one row per line", async () => {
