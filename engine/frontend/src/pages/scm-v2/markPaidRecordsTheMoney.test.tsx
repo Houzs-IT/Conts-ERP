@@ -138,7 +138,10 @@ const header = {
   email: null,
 };
 
-const orderDeposit = {
+type OrderPayment = { id: string; paid_at: string; method: string; amount_sen: number; account_sheet: string | null; note: string | null };
+type OrderDeposit = { so_doc_no: string; order_collected_sen: number; applied_sen: number; autocount_sen?: number; transactions: OrderPayment[] };
+
+const orderDeposit: OrderDeposit = {
   so_doc_no: "HC-SO-2608-011",
   order_collected_sen: DEPOSIT_SEN,
   applied_sen: DEPOSIT_SEN,
@@ -156,7 +159,7 @@ const updateStatusMutate = vi.fn();
 function setup(overrides: {
   status?: string;
   paidSen?: number;
-  deposit?: typeof orderDeposit | null;
+  deposit?: OrderDeposit | null;
   depositUnavailable?: boolean;
   search?: string;
 } = {}) {
@@ -274,6 +277,24 @@ describe("Mark paid is not offered where the receipt would be dishonest", () => 
   it("is hidden when there is nothing outstanding — a zero receipt is not a payment", () => {
     setup({ paidSen: OUTSTANDING_SEN });
     expect(markPaidButton()).toBeNull();
+  });
+
+  /* A renovation instalment the customer had paid in AutoCount (chew, 21 Dec
+     2026): it has no payment row, so the panel says where the money is. */
+  it("is hidden when it was paid in AutoCount before go-live, and the screen says so", () => {
+    setup({ deposit: { ...orderDeposit, order_collected_sen: 500_000, autocount_sen: 500_000, applied_sen: TOTAL_SEN } });
+    expect(markPaidButton()).toBeNull();
+    expect(screen.getByText(/^Paid in AutoCount before go-live/).parentElement?.textContent).toContain("5,000.00");
+    cleanup();
+    setup();
+    expect(screen.queryByText(/AutoCount/)).toBeNull();
+  });
+
+  it("is offered when the order's money went to what AutoCount had billed first, and the screen says so", () => {
+    const paid: OrderPayment = { id: "p1", paid_at: "2026-12-10", method: "transfer", amount_sen: 250_000, account_sheet: null, note: null };
+    setup({ deposit: { ...orderDeposit, order_collected_sen: 0, autocount_sen: -300_000, applied_sen: 0, transactions: [paid] } });
+    expect(markPaidButton()).not.toBeNull();
+    expect(screen.getByText(/^Billed in AutoCount and not paid before go-live/).parentElement?.textContent).toMatch(/-.*3,000\.00/);
   });
 
   /* The screen's outstanding falls back to the FULL total when the server could

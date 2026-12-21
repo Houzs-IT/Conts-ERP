@@ -29,7 +29,7 @@ import { readTurnFacts, suggestAccounts, turnOrderIntoContract, turnPreview, typ
 import { previewPoSplit, raisePos } from '../lib/renovation-po-split';
 import { billingView, billInstalment, creditContract } from '../lib/renovation-billing';
 import { applyCustomerCreditToSi } from '../lib/customer-credits';
-import { recomputeSiPaid } from '../lib/si-order-deposit';
+import { recomputeSiPaid, recomputeSiPaidForOrder } from '../lib/si-order-deposit';
 import { approveVo, createVoWithEdits, listPoFlags, quickVo, readVo, resolvePoFlag, saveVo, saveVoEdits, setVoStatus, type QuickLineEdit, type QuickLineAdd } from '../lib/renovation-vo';
 import { voucherForPoPayment } from '../lib/renovation-po-voucher';
 import { applyDefaultPoSchedule, readPoSchedule, recordPoPayment, releasePoInstalment, savePoSchedule, takeBackPoPayment } from '../lib/renovation-po-schedule';
@@ -398,6 +398,9 @@ async function cancelContract(c: C, tx: <T>(f: (db: RenoDb) => Promise<T>) => Pr
   } catch (err) {
     posting = { status: 'post_failed', reason: err instanceof Error ? err.message : String(err) };
   }
+  /* What was paid in AutoCount no longer counts on the contract: it is the customer's credit again
+     (acc/reno-paid-before-golive). Its invoices may not go on reading PAID by it. */
+  await recomputeSiPaidForOrder(c.get('supabase'), docNo, actor.companyId);
   return { ...out, posting };
 }
 
@@ -456,7 +459,20 @@ renovation.get('/sales-orders/:docNo/billing', handle(null, async (c, { sqlRead 
   c.json(await billingView(sqlRead, param(c, 'docNo'), actorOf(c).companyId))));
 
 /* A paid invoice that was cancelled left its money as customer credit, and a new bill spends it as every other invoice does.
-   After commit, because a failure must not undo the bill: the credit stands and the invoice reads unpaid. */
+   Then its status, as every other invoice gets it: money already on the contract, what was paid in AutoCount included
+   (lib/si-order-deposit), pays it from the start. After commit, because a failure must not undo the bill: the credit
+   stands and the invoice reads unpaid. */
+async function settleNewBill(c: Context<{ Bindings: Env; Variables: Variables }>, siId: string): Promise<number> {
+  const sb = c.get('supabase');
+  const applied = await spendCustomerCredit(c, siId);
+  try {
+    await recomputeSiPaid(sb, siId);
+  } catch (e) {
+    console.error('[si-recompute-paid] a new bill was not rolled', siId, e);
+  }
+  return applied;
+}
+
 async function spendCustomerCredit(c: Context<{ Bindings: Env; Variables: Variables }>, siId: string): Promise<number> {
   const sb = c.get('supabase');
   try {
@@ -468,7 +484,6 @@ async function spendCustomerCredit(c: Context<{ Bindings: Env; Variables: Variab
       debtorCode: si.debtor_code, debtorName: si.debtor_name, siId, siNumber: si.invoice_number,
       remainingDueSen: Math.max(0, Number(si.total_sen) - Number(si.paid_sen ?? 0)), createdBy: c.get('user')?.id,
     });
-    if (res.applied > 0) await recomputeSiPaid(sb, siId);
     return res.applied;
   } catch (e) {
     console.error('[customer-credit] apply-on-bill failed', siId, e);
@@ -540,7 +555,7 @@ renovation.post('/sales-orders/:docNo/instalments/:id/bill', handle(null, async 
   } catch (err) {
     posting = { status: 'post_failed', reason: err instanceof Error ? err.message : String(err) };
   }
-  const creditApplied = result.kind === 'INVOICE' && result.salesInvoiceId ? await spendCustomerCredit(c, result.salesInvoiceId) : 0;
+  const creditApplied = result.kind === 'INVOICE' && result.salesInvoiceId ? await settleNewBill(c, result.salesInvoiceId) : 0;
   const einvoice = result.kind === 'INVOICE' ? await warningAfterPosting(c, actor, 'INVOICE', result.invoiceNumber)
     : result.kind === 'CREDIT_NOTE' ? await warningAfterPosting(c, actor, 'CREDIT_NOTE', result.noteNumber) : null;
   return c.json({ ...result, posting, creditApplied, einvoiceWarning: einvoice }, 201);
