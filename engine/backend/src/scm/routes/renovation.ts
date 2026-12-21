@@ -19,6 +19,7 @@ import { keepLineCosts, previousLines, stripLineCosts } from '../lib/renovation-
 import { soDocOutOfScope } from '../lib/salesScope';
 import { activeCompanyId, companyDocPrefix } from '../lib/companyScope';
 import type { Env, Variables } from '../env';
+import { isConnFailure } from '../../db/d1-compat';
 import { inRenoTx, qtyCapRefusalOf, renoDbOf, RenoError, sqlFor, type RenoDb } from '../lib/renovation-db';
 import {
   createQuotation, createTemplate, getQuotation, getTemplate, listQuotations, listTemplates, newRevision, saveRevision, saveTemplate,
@@ -103,13 +104,19 @@ export function handle(perm: string | null, fn: (c: C, ctx: { sqlRead: RenoDb; t
     if (perm && !hasHouzsPerm(c, perm)) return c.json({ error: 'forbidden', message: `You need the "${perm}" permission for this.` }, 403);
     const sql = sqlFor(c.env);
     if (!sql) return c.json({ error: 'database_unavailable', message: 'The database connection is not configured.' }, 503);
+    let began = false as boolean;
     try {
-      return await fn(c, { sqlRead: renoDbOf(sql), tx: (f) => inRenoTx(sql, (db) => f(db)) });
+      return await fn(c, { sqlRead: renoDbOf(sql), tx: (f) => inRenoTx(sql, (db) => { began = true; return f(db); }) });
     } catch (err) {
       if (err instanceof RenoError) return c.json({ error: err.code, message: err.message, ...(err.detail ?? {}) }, err.status);
       const capped = qtyCapRefusalOf(err);
       if (capped) return c.json(capped, 409);
       console.error('[renovation] request failed:', err);
+      /* Still no connection after the tries in db/retryingSql, and no transaction has run. The screens ask a read again by
+         themselves on a 503. */
+      if (!began && isConnFailure(err)) {
+        return c.json({ error: 'database_busy', message: `The database is busy right now${c.req.method === 'GET' ? '' : ', so nothing was saved'}. Please try again.` }, 503);
+      }
       return c.json({ error: 'renovation_failed', message: 'Something went wrong; nothing was saved. Please try again.' }, 500);
     }
   };
