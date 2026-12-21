@@ -17,7 +17,11 @@
    AutoCount's figures for ever, and the whole contract posts on the go-live day.
 
    The ledger follows after the commit: the order's payments move to the contract's customer (acc/reno-order-payments)
-   and the contract posts. */
+   and the contract posts.
+
+   Since 21 Dec 2026 a renovation order confirmed from New Sales Order takes the same step by itself
+   (lib/renovation-new-order): new accounts, no AutoCount figures. This stays finance's button for the orders entered
+   before that, and for a job AutoCount may already have booked. */
 
 import { auditSo, refuse, type RenoDb } from './renovation-db';
 import { insertSections, readInstalments } from './renovation-doc-lines';
@@ -33,6 +37,8 @@ import { fmtSen } from '../shared/format';
 
 /** The order's History row that says it was turned: running the tool again on such an order only finishes the books. */
 export const TURNED_ACTION = 'turned_into_contract';
+/** What an order that is not a contract yet reads as: confirmed, or confirmed with all its goods already in stock. */
+const CONFIRMED_STATUSES: ReadonlySet<string> = new Set(['CONFIRMED', 'READY_TO_SHIP']);
 /** Lines that name no area, as the order's own print heads them. */
 export const NO_AREA_HEADING = 'Other items';
 
@@ -232,7 +238,7 @@ export function turnProblems(f: TurnFacts, input: TurnInput): string[] {
   const doc = f.soDocNo;
   if (f.turned) return f.status === 'CANCELLED' ? [`${doc} is cancelled.`] : [];
   if (f.soKind === 'RENOVATION') return [`${doc} is already a renovation contract.`];
-  if (f.status !== 'CONFIRMED') return [`${doc} is ${f.status.toLowerCase()}: only a confirmed order can become a contract.`];
+  if (!CONFIRMED_STATUSES.has(f.status)) return [`${doc} is ${f.status.toLowerCase()}: only a confirmed order can become a contract.`];
   const p: string[] = [];
   if (f.projectId === null) p.push(`Link ${doc} to its project first.`);
   else if (!f.brand) p.push('Choose the brand on the project first: it decides which accounts the contract takes.');
@@ -452,21 +458,26 @@ export async function readTurnFacts(db: RenoDb, companyId: number, input: TurnIn
   };
 }
 
-/** Accounts whose names carry the order's unit number and that no live order uses: AutoCount's own, when it had the job. */
-export async function suggestAccounts(db: RenoDb, companyId: number, f: Pick<TurnFacts, 'soDocNo' | 'building' | 'unitNo' | 'kind' | 'control'>): Promise<TurnPreview['suggestions']> {
+/** Accounts whose names carry the order's unit number and that no live order uses: AutoCount's own, when it had the job.
+    One opened here since go-live for an order now cancelled is not AutoCount's: that job was never booked there. */
+export async function suggestAccounts(
+  db: RenoDb, companyId: number, f: Pick<TurnFacts, 'soDocNo' | 'building' | 'unitNo' | 'kind' | 'control' | 'goLiveDay'>,
+): Promise<TurnPreview['suggestions']> {
   if (!f.unitNo) return { customers: [], advances: [] };
   const customers = f.control ? await db.q<{ code: string; name: string }>(
     `select d.code, d.name from scm.debtors d
       where d.company_id = $1 and d.control_account = $2 and d.is_active and position(upper($3) in upper(d.name)) > 0
-        and not exists (select 1 from scm.mfg_sales_orders o where o.company_id = d.company_id and o.debtor_code = d.code and o.doc_no <> $4 and o.status::text <> 'CANCELLED')
-      order by d.code`, [companyId, f.control, f.unitNo, f.soDocNo]) : [];
+        and not exists (select 1 from scm.mfg_sales_orders o where o.company_id = d.company_id and o.debtor_code = d.code and o.doc_no <> $4
+                         and (o.status::text <> 'CANCELLED' or d.created_at >= $5::date))
+      order by d.code`, [companyId, f.control, f.unitNo, f.soDocNo, f.goLiveDay]) : [];
   const advances = await db.q<{ code: string; name: string }>(
     `select a.account_code as code, a.account_name as name from scm.accounts a
       where a.company_id = $1 and a.account_code like $2 and a.is_active and position(upper($3) in upper(a.account_name)) > 0
         and not exists (select 1 from scm.accounts k where k.company_id = a.company_id and k.parent_code = a.account_code)
         and not exists (select 1 from scm.reno_so_contracts c join scm.mfg_sales_orders o on o.doc_no = c.so_doc_no
-                         where c.company_id = a.company_id and c.advance_account_code = a.account_code and c.so_doc_no <> $4 and o.status::text <> 'CANCELLED')
-      order by a.account_code`, [companyId, `${ADVANCE_PARENT[f.kind].code.slice(0, 3)}-%`, f.unitNo, f.soDocNo]);
+                         where c.company_id = a.company_id and c.advance_account_code = a.account_code and c.so_doc_no <> $4
+                           and (o.status::text <> 'CANCELLED' or a.created_at >= $5::date))
+      order by a.account_code`, [companyId, `${ADVANCE_PARENT[f.kind].code.slice(0, 3)}-%`, f.unitNo, f.soDocNo, f.goLiveDay]);
   const named = (rows: Array<{ code: string; name: string }>) => rows.filter((r) => namesUnit(r.name, f.unitNo) && namesBuilding(r.name, f.building)).map((r) => ({ code: r.code, name: r.name }));
   return { customers: named(customers), advances: named(advances) };
 }
@@ -475,13 +486,14 @@ export async function suggestAccounts(db: RenoDb, companyId: number, f: Pick<Tur
 
 export interface Turned { docNo: string; soDate: string; contractSen: number; customerCode: string; advanceAccountCode: string }
 
-/** The whole change, inside the caller's transaction. The facts are read again with the order locked. */
-export async function turnOrderIntoContract(db: RenoDb, actor: RenoActor, input: TurnInput, version: number): Promise<Turned> {
+/** The whole change, inside the caller's transaction. The facts are read again with the order locked. `version` is the
+    order finance checked; null takes it as it stands, for the save that has just confirmed it. */
+export async function turnOrderIntoContract(db: RenoDb, actor: RenoActor, input: TurnInput, version: number | null): Promise<Turned> {
   const { companyId } = actor;
   const docNo = input.soDocNo;
   const f = await readTurnFacts(db, companyId, input, true);
   if (f.turned) throw refuse(409, 'already_turned', `${docNo} is already a renovation contract.`);
-  if (f.version !== version) throw refuse(409, 'stale_version', 'Someone else saved this order first. Check again to see their changes.', { version: f.version });
+  if (version !== null && f.version !== version) throw refuse(409, 'stale_version', 'Someone else saved this order first. Check again to see their changes.', { version: f.version });
   const problems = turnProblems(f, input);
   if (problems.length) throw refuse(409, 'order_not_ready', `Nothing was changed: ${problems.join(' ')}`, { problems });
 
@@ -517,8 +529,8 @@ export async function turnOrderIntoContract(db: RenoDb, actor: RenoActor, input:
   /* The contract holds what AutoCount collected from now on; left on the order it would count twice. */
   await db.q('delete from scm.so_autocount_received where so_doc_no = $1', [docNo]);
   await db.q(
-    `insert into scm.mfg_so_status_changes (doc_no, from_status, to_status, changed_by, notes, company_id) values ($1, 'CONFIRMED', 'RENO_CONFIRMED', $2, $3, $4)`,
-    [docNo, actor.staffId, 'Turned into a renovation contract', companyId]);
+    `insert into scm.mfg_so_status_changes (doc_no, from_status, to_status, changed_by, notes, company_id) values ($1, $5, 'RENO_CONFIRMED', $2, $3, $4)`,
+    [docNo, actor.staffId, 'Turned into a renovation contract', companyId, f.status]);
   await auditSo(db, {
     companyId, docNo, action: TURNED_ACTION, actorName: actor.name, status: 'RENO_CONFIRMED',
     note: `Turned into a renovation contract of ${fmtSen(contractSen)}${ac ? `; AutoCount had booked ${fmtSen(ac.bookedSen)} and collected ${fmtSen(ac.receivedSen)}` : ''}`,

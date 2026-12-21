@@ -56,7 +56,7 @@ import { PageHeader } from '../../components/Layout';
 import { api } from '../../api/client';
 import type { Department, TeamMember } from '../../types';
 import { PhoneInput } from '../../vendor/scm/components/PhoneInput';
-import { useNotify } from '../../vendor/scm/components/NotifyDialog';
+import { useNotify, type NotifyOpts } from '../../vendor/scm/components/NotifyDialog';
 import {
   useCreateMfgSalesOrder, useDebtorSearch, useAddSalesOrderPayment,
   useUploadSoItemPhoto, useMfgSalesOrderDetail,
@@ -136,9 +136,11 @@ import { CustomerBlock } from '../projects/renovation/CustomerBlock';
 import { RenovationSoRooms, roomLayoutKey, roomLayoutOf } from './RenovationSoRooms';
 import { autoRoomsPlan, moveKeyNear, placeRows } from '../renovation/roomSections';
 import {
-  instalmentsForSave, instalmentsFromTermLines, refusalOf, renoSend, saveSoInstalments, sectionsForSave, useBrands, useQuotation, useRenoMutation, useTemplates, useTerms,
+  instalmentsForSave, refusalOf, renoSend, saveSoInstalments, sectionsForSave, useBrands, useQuotation, useRenoMutation, useTemplates,
   type DocHeader, type Instalment,
 } from '../../lib/renovation/api';
+import { useStartingTerms } from '../../lib/renovation/paymentTerms';
+import { contractNotice, type ContractOutcome } from '../../conts/newContract';
 import { headerFromParty } from '../renovation/QuotationCustomerCard';
 import { QuotationCards, QuotationNotices } from './renovationQuotationChrome';
 import { blockFromQuote, discountLinesToHeader, grossSen, packageIntoForm, partyFromBlock, sectionsFromForm, seedQuoteForm, soFieldsFromBlock, withoutPackageRows, type QuoteSources } from './renovationQuotationForm';
@@ -325,9 +327,6 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
   const branding = useBranding();
   const quoteBrands = useBrands();
   const quoteTemplates = useTemplates();
-  const quoteTerms = useTerms();
-  /* The same four cards the saved order shows, worked out from the default terms until a contract sets them. */
-  const defaultTerms = (quoteTerms.data?.templates ?? []).find((t) => t.kind === 'CUSTOMER' && t.isDefault && t.brandId == null);
   const [quoteBrandId, setQuoteBrandId] = useState<number | null>(null);
   const [quoteTemplateId, setQuoteTemplateId] = useState('');
   const [quoteBusy, setQuoteBusy] = useState(false);
@@ -346,10 +345,6 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
   const [quoteHeader, setQuoteHeader] = useState<DocHeader | null>(null);
   const [quoteInstalments, setQuoteInstalments] = useState<Instalment[]>([]);
   const [soInstalments, setSoInstalments] = useState<Instalment[]>([]);
-  useEffect(() => {
-    if (defaultTerms && soInstalments.length === 0) setSoInstalments(instalmentsFromTermLines(defaultTerms.lines));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [defaultTerms]);
   const canQuote = can('scm.renovation.quote');
   const quoteEditable = Boolean(quoteView?.editable) && canQuote;
   useEffect(() => {
@@ -372,16 +367,17 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
   const renoPending = renoListsQ.isLoading;
   const [renoInfo, setRenoInfo] = useState<CustomerPropertyValue>(EMPTY_CUSTOMER_PROPERTY);
   const [renoProject, setRenoProject] = useState<ProjectShared | null>(null);
+  const renoBrandId = quoteBrandFor(renoProject, quoteBrands.data?.brands ?? []);
+  useStartingTerms(reno && !asQuotation, renoBrandId, setSoInstalments);
   /* chew, 10 Nov 2026: a new quotation opened for a project starts on the project's brand (its letterhead), once per
      project; it can still be changed, and a saved quotation keeps its own. */
   const brandSeededFor = useRef<number | null>(null);
   useEffect(() => {
     if (!asQuotation || quoteId || !renoProject || brandSeededFor.current === renoProject.id) return;
-    const id = quoteBrandFor(renoProject, quoteBrands.data?.brands ?? []);
-    if (id == null) return;
+    if (renoBrandId === null) return;
     brandSeededFor.current = renoProject.id;
-    setQuoteBrandId(id);
-  }, [asQuotation, quoteId, renoProject, quoteBrands.data]);
+    setQuoteBrandId(renoBrandId);
+  }, [asQuotation, quoteId, renoProject, renoBrandId]);
   const [renoTried, setRenoTried] = useState(false);
   /* Rooms: the order's room list and each line's room by its rid. */
   const [renoRooms, setRenoRooms] = useState<string[]>([]);
@@ -1584,7 +1580,9 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
   const buildValidateDraft = useCallback((asDraftFlag: boolean) => ({
     debtorName,
     phone,
-    items: lines.map((l) => ({ itemCode: l.itemCode, itemGroup: l.itemGroup, variants: l.variants, qty: l.qty })),
+    items: lines.map((l) => ({
+      itemCode: l.itemCode, itemGroup: l.itemGroup, variants: l.variants, ...qtySaveFields(l.qty, false), unitPriceSen: l.unitPriceSen, discountSen: l.discountSen,
+    })),
     asDraft: asDraftFlag,
     hasVenue: !!effectiveVenueId,
     ...fairDayCheck(fairEditPatch(fairEventOf(fairPick)), {}),
@@ -1609,8 +1607,8 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
       amountSen: d.amountSen,
     })),
     /* Renovation mode: no fair and no venue; the block's own required fields instead. */
-    ...(reno ? { renovation: toRenovationBlock(renoInfo), noFair: true } : {}),
-  }), [debtorName, phone, lines, effectiveVenueId, fairPick, noFair, salespersonId, branding.companyCode, salesLocation, state, processingDate, deliveryDate, fillAddressLater, address1, address2, city, postcode, paymentDrafts, reno, renoInfo]);
+    ...(reno ? { renovation: { ...toRenovationBlock(renoInfo), instalments: instalmentsForSave(soInstalments) }, noFair: true } : {}),
+  }), [debtorName, phone, lines, effectiveVenueId, fairPick, noFair, salespersonId, branding.companyCode, salesLocation, state, processingDate, deliveryDate, fillAddressLater, address1, address2, city, postcode, paymentDrafts, reno, renoInfo, soInstalments]);
 
   /* Live "Can't save — N to fix" list, asked of the backend as the operator
      types (debounced). Based on the CONFIRMED create (asDraft:false), which is
@@ -1776,11 +1774,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
       // failure must not block the operator, and the create call below is the
       // authoritative gate that surfaces any real refusal.
     }
-    const instalmentSumBp = soInstalments.reduce((sum, row) => sum + row.pctBp, 0);
-    const instalmentExtras: SaveProblem[] = reno && soInstalments.length > 0 && instalmentSumBp !== 10000
-      ? [{ code: 'instalments_not_100', message: 'The payment percentages must add up to 100%.', field: 'Payment schedule' }]
-      : [];
-    const problems = [...serverProblems, ...scannedExtras, ...slipDateExtras, ...instalmentExtras];
+    const problems = [...serverProblems, ...scannedExtras, ...slipDateExtras];
     if (problems.length > 0) {
       void notify({ title: saveProblemsTitle(problems.length), body: <SaveProblemsList problems={problems} />, tone: 'error' });
       return false;
@@ -1922,10 +1916,12 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
           ...(reno ? { room: renoPlaced.roomOf[l.rid] ?? '' } : {}),
         })),
         /* Renovation mode (mig 0112): the shared Order information block, stamped
-           on the order and written back to its project by the server. A sale for
-           a project has no fair, venue, building type or emergency contact. */
+           on the order and written back to its project by the server, and the
+           payment terms: a live order becomes the project's contract at once
+           (owner, 21 Dec 2026). A sale for a project has no fair, venue,
+           building type or emergency contact. */
         ...(reno ? {
-          renovation: { ...toRenovationBlock(renoInfo), roomSections: renoPlaced.rooms }, noFair: true,
+          renovation: { ...toRenovationBlock(renoInfo), roomSections: renoPlaced.rooms, instalments: instalmentsForSave(soInstalments) }, noFair: true,
           fairOrganizer: undefined, fairStart: undefined, fairEnd: undefined, fairDate: undefined,
           buildingType: undefined, customerType: undefined, customerSoNo: undefined, emergencyContactName: undefined, emergencyContactRelationship: undefined, emergencyContactPhone: undefined,
         } : {}),
@@ -1935,18 +1931,22 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     create.mutate(
       { ...payload, idempotencyKey: key },
       settleOutcome(idemKeys, {
-        onSuccess: async (res: { docNo: string; renovationInfoSaved?: boolean }) => {
+        onSuccess: async (res: { docNo: string; renovationInfoSaved?: boolean; termsSaved?: boolean; contract?: ContractOutcome }) => {
           soDraft.clear();
-          if (reno && soInstalments.length > 0) {
+          /* Said once the payments are on their way: a message left open must not hold them back. */
+          const left: NotifyOpts[] = [];
+          if (reno && soInstalments.length > 0 && res.termsSaved !== true) {
             try {
               await saveSoInstalments(res.docNo, soInstalments);
             } catch {
-              void notify({ title: `Sales order ${res.docNo} is saved`, body: 'Its payment percentages did not save. Open the order and set them in Payments.', tone: 'error' });
+              left.push({ title: `Sales order ${res.docNo} is saved`, body: 'Its payment percentages did not save. Open the order and set them in Payments.', tone: 'error' });
             }
           }
           if (res.renovationInfoSaved === false) {
-            void notify({ title: `Sales order ${res.docNo} is saved`, body: 'Its order information did not save. Open the order, press Edit and save the Order information again.', tone: 'error' });
+            left.push({ title: `Sales order ${res.docNo} is saved`, body: 'Its order information did not save. Open the order, press Edit and save the Order information again.', tone: 'error' });
           }
+          const contractSays = contractNotice(res.docNo, res.contract);
+          if (contractSays) left.push(contractSays);
           /* THE ACCOUNTS MAY HAVE REFUSED IT, and until 2026-08-19 only a queue
              behind a permission key knew. Never blocks — the order is saved. */
           await notifyAcNotSent(notify, res, 'Sales order');
@@ -1965,6 +1965,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
              payments: a photo failure leaves the SO intact and we
              surface a warning rather than rolling back. */
           const photoFailures = await flushPendingPhotos(res.docNo, validLines);
+          for (const says of left) await notify(says);
           if (failed > 0) {
             await notify({
               title: `Sales order ${res.docNo} was created, but ${failed} ` +
@@ -2123,6 +2124,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per project id; notify is stable enough for a one-off error
   }, [reno, renoProjectParam, pickRenoProject]);
   const renoMissing = renoTried ? missingFields(blockValue, true) : new Set<string>();
+  if (renoTried && blockValue.projectId === null) renoMissing.add('Project');
   /* Rooms as soon as a layout is chosen (or the project brings one), while the order
      has no rooms and no line with a product yet; the empty first line goes into the
      first room. Otherwise the "Generate rooms from layout" button does it. */
@@ -2742,6 +2744,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
           onPickProject={pickRenoProject}
           missing={renoMissing}
           isNew
+          isProjectRequired={!asQuotation}
           canChangeSalesperson={canChangeSalesperson}
           orderInfoFooter={asQuotation ? (
             <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -2867,11 +2870,11 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
         <QuotationCards view={quoteView} canQuote={canQuote} editable={quoteEditable} sections={quoteSections} header={quoteHeaderNow().header ?? quoteHeader}
           onHeader={(p) => setQuoteHeader((h) => (h ? { ...h, ...p } : h))} instalments={quoteInstalments} onInstalments={setQuoteInstalments} brandId={quoteBrandId} />
       )}
-      {!asQuotation && reno && defaultTerms && (
+      {!asQuotation && reno && (
         <section className={styles.card}>
           <header className={styles.cardHeader}><h2 className={styles.cardTitle}>Payment schedule</h2></header>
           <div className={styles.cardBody}>
-            <PaymentTermPicker rows={soInstalments} onChange={setSoInstalments} canCustomise={can('scm.renovation.terms')} totalSen={subtotalSen} />
+            <PaymentTermPicker rows={soInstalments} onChange={setSoInstalments} canCustomise={can('scm.renovation.terms')} totalSen={subtotalSen} brandId={renoBrandId} />
           </div>
         </section>
       )}

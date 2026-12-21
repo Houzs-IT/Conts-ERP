@@ -1,8 +1,10 @@
 // An ordinary sales order turned into a renovation contract (engine/backend/src/scm/lib/renovation-from-order.ts), end to
 // end on an in-memory Postgres (PGlite) built from migrations-pg: the SQL runs over postgres.js with the production
 // options, then the ledger part (payments re-booked, the contract posted) runs on the rows that SQL left behind.
-// Three orders: one never in AutoCount and copied from another customer's order, one AutoCount had booked before go-live,
-// and one older than go-live that AutoCount never had. Every name and figure is made up.
+// Three orders finance turns: one never in AutoCount and copied from another customer's order, one AutoCount had booked
+// before go-live, and one older than go-live that AutoCount never had. Then the orders New Sales Order signs by itself
+// (routes/renovation-new-order.ts): saved live, confirmed from a draft, and the ones it leaves to finance.
+// Every name and figure is made up.
 // No staging, no production, no secrets: the database lives and dies in this process.
 //
 // Run: node scripts/api-checks/renovation-turn-order.mjs
@@ -20,7 +22,10 @@ const out = await build({
     contents: ['db', 'so', 'from-order', 'billing', 'po-split'].map((f) => `export * from './engine/backend/src/scm/lib/renovation-${f}.ts';`).join('\n')
       + `\nexport { fakeSb } from './engine/backend/src/scm/lib/fake-postgrest.ts';
       export { bookPaymentsOnCustomer } from './engine/backend/src/acc/reno-order-payments.ts';
-      export { postContractChange, contractPostingState } from './engine/backend/src/acc/reno-ledger.ts';`,
+      export { postContractChange, contractPostingState } from './engine/backend/src/acc/reno-ledger.ts';
+      export { startNewOrder, confirmProblems, signConfirmed } from './engine/backend/src/scm/routes/renovation-new-order.ts';
+      export { d1Compat } from './engine/backend/src/db/d1-compat.ts';
+      export { Hono } from './engine/backend/node_modules/hono';`,
     resolveDir: root, loader: 'ts',
   },
   bundle: true, format: 'esm', platform: 'node', write: false, logLevel: 'error',
@@ -61,7 +66,8 @@ check(`all ${migrations.length} migrations apply on PGlite`, failed.length === 0
 
 const { PGLiteSocketServer } = await import('@electric-sql/pglite-socket');
 const { default: postgres } = await import('postgres');
-const server = new PGLiteSocketServer({ db: pg, port: PORT });
+/* The routes open connections of their own beside this script's. */
+const server = new PGLiteSocketServer({ db: pg, port: PORT, maxConnections: 40 });
 await server.start();
 // engine/backend/src/db/pg.ts options: no prepared statements, no type fetch, bigint as number.
 const sql = postgres(`postgres://postgres@127.0.0.1:${PORT}/postgres`, {
@@ -253,6 +259,112 @@ await tx((d) => M.turnOrderIntoContract(d, actor, plain(C), pc.version));
 const kc = await one(`select golive_contract_sen, billed_before_golive_sen, autocount_received_sen, advance_account_code from scm.reno_so_contracts where so_doc_no = $1`, [C]);
 check('C: a baseline of 0, on an advance account under 480-0000', kc.golive_contract_sen === 0 && kc.billed_before_golive_sen === 0 && kc.autocount_received_sen === null && kc.advance_account_code.startsWith('480-'), JSON.stringify(kc));
 
+/* ---------- New Sales Order: a live order is a contract at once ---------- */
+await db.q(`insert into app_settings (key, value) values ('projects_mode', 'renovation') on conflict (key) do update set value = excluded.value`);
+await debtor('302-W900', 'MS WONG (VISTA F-6-6)', '302-0000');
+const projectE = await project('VISTA E-5-5', 'VISTA', 'E-5-5', 'The Conts', 'INHOUSE_RENOVATION');
+const projectF = await project('VISTA F-6-6', 'VISTA', 'F-6-6', 'The Conts', 'INHOUSE_RENOVATION');
+const projectG = await project('VISTA G-7-7', 'VISTA', 'G-7-7', 'Dream Crafter', null);
+const noBrand = await project('VISTA H-8-8', 'VISTA', 'H-8-8', null, null);
+const stages = (...bps) => bps.map((pctBp, i) => ({ seq: i + 1, label: `Stage ${i + 1}`, pctBp, description: '', stageCode: null, trigger: 'stage_start' }));
+/** A New Sales Order form filled in; `over` changes the order, `reno` its renovation block. */
+const form = (docNo, projectId, unit, over = {}, reno = {}) => ({
+  docNo, soDate: '2026-12-21', asDraft: false, debtorName: 'MS KOH', phone: '0100000000', address1: unit, address2: 'JALAN VISTA', customerState: 'SELANGOR', city: 'SHAH ALAM', postcode: '40000',
+  items: [{ itemCode: 'RN-WARDROBE', qty: 2, unitPriceSen: RM(4500), room: 'Kitchen' }, { itemCode: 'RN-CURTAIN', qty: 1, unitPriceSen: RM(1000) }], ...over,
+  renovation: { projectId, building: 'VISTA', unitNo: unit, propertyType: 'Condominium', layoutLabel: '2 Bedrooms', bedrooms: 2, bathrooms: 1, builtUpSqft: 800, roomSections: ['Kitchen'], instalments: stages(1000, 5000, 3500, 500), ...reno },
+});
+let permissions = ['scm.renovation.terms'];
+const env = { DB: M.d1Compat(() => sql), DATABASE_URL: `postgres://postgres@127.0.0.1:${PORT}/postgres?application_name=hyperdrive.local` };
+const app = new M.Hono();
+app.use('*', async (c, next) => {
+  /* The ledger is out of reach here, as on a bad day: the order must still be saved and signed. It is posted further down. */
+  const vars = { companyId: CO, allowedCompanyIds: [CO], companyCode: 'HOUZS', user: { id: STAFF }, houzsUser: { id: 1, name: 'Check Runner', permissions }, supabase: { from() { throw new Error('no ledger here'); } } };
+  for (const [k, v] of Object.entries(vars)) c.set(k, v);
+  await next();
+});
+/* The sales order routes' own steps around these functions; the insert stands in for createSalesOrderCore. */
+app.post('/', async (c) => {
+  const body = await c.req.json();
+  const reno = await M.startNewOrder(c, body);
+  if (reno.refusal) return reno.refusal;
+  await order(body.docNo, body.soDate, null, { customer: body.debtorName, unit: null, terms: [], lines: body.items.map((i) => ({ item: i.itemCode, name: i.itemCode, qty: i.qty, price: i.unitPriceSen })) });
+  await db.q(`update scm.mfg_sales_orders set phone = $2, status = $3 where doc_no = $1`, [body.docNo, body.phone, body.asDraft ? 'DRAFT' : body.status ?? 'CONFIRMED']);
+  return c.json({ docNo: body.docNo, ...await reno.finish(body.docNo) }, 201);
+});
+app.patch('/:docNo/confirm', async (c) => {
+  const docNo = c.req.param('docNo');
+  const problems = await M.confirmProblems(c, docNo, [{ code: 'venue_required', message: 'Venue is required.', field: 'Venue' }]);
+  if (problems.length) return c.json({ problems }, 422);
+  await db.q(`update scm.mfg_sales_orders set status = 'CONFIRMED', version = version + 1 where doc_no = $1`, [docNo]);
+  return M.signConfirmed(c, docNo, c.json({ salesOrder: { doc_no: docNo, status: 'CONFIRMED' }, version: 2, vpBrand: { ask: true } }));
+});
+const send = async (method, path, body) => {
+  const waiting = [];
+  const res = await app.request(path, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) }, env, { waitUntil: (p) => waiting.push(p), passThroughOnException() {} });
+  await Promise.allSettled(waiting);
+  return { status: res.status, body: await res.json() };
+};
+const save = (body) => send('POST', '/', body);
+const codes = (r) => [r.status, (r.body.problems ?? []).map((p) => p.code)];
+const kindOf = async (docNo) => { const o = await one(`select so_kind, status::text as status from scm.mfg_sales_orders where doc_no = $1`, [docNo]); return o ? [o.so_kind, o.status] : null; };
+
+const { renovation: _none, ...plainForm } = form('TC-SO-2612-900', projectE, 'E-5-5');
+same('new: a live order from a screen without the form is refused', codes(await save(plainForm)), [422, ['renovation_form_required']]);
+same('new: a page from before the rule is told to reload', codes(await save(form('TC-SO-2612-900', projectE, 'E-5-5', {}, { instalments: undefined }))), [422, ['page_outdated']]);
+const bareForm = await save(form('TC-SO-2612-900', null, 'E-5-5', { phone: '', items: [{ itemCode: 'RN-CURTAIN', qty: 1, unitPriceSen: 0 }] }, { layoutLabel: '', instalments: [] }));
+same('new: everything missing is said at once', [bareForm.status, bareForm.body.problems.map((p) => p.message)], [422, ['Phone number is required.', 'Layout is required.',
+  'Project is required. No project yet? Save this as a draft, open its project from the draft, then confirm it.', 'Payment terms are required.', 'The order has no price yet. Put a price on the items, or save it as a draft.']]);
+same('new: instalments that miss 100%', codes(await save(form('TC-SO-2612-900', projectE, 'E-5-5', {}, { instalments: stages(5000, 4000) }))), [422, ['payment_terms_invalid']]);
+same('new: a project without a brand', codes(await save(form('TC-SO-2612-900', noBrand, 'H-8-8'))), [422, ['project_brand_required']]);
+same('new: a project that does not exist', codes(await save(form('TC-SO-2612-900', 999999, 'E-5-5'))), [422, ['project_not_found']]);
+permissions = [];
+same('new: a split of one’s own needs the right to set terms', codes(await save(form('TC-SO-2612-900', projectE, 'E-5-5'))), [422, ['custom_terms_forbidden']]);
+permissions = ['scm.renovation.terms'];
+same('new: nothing was written by any of them', await kindOf('TC-SO-2612-900'), null);
+
+const E = 'TC-SO-2612-901';
+const savedE = await save(form(E, projectE, 'E-5-5'));
+same('E: saved and signed; the ledger’s absence is reported, not thrown', [savedE.status, savedE.body.termsSaved, savedE.body.renovationInfoSaved, savedE.body.contract?.signed, savedE.body.contract?.payments?.ok, savedE.body.contract?.posting?.status], [201, true, undefined, true, false, 'post_failed']);
+const he = await headOf(E);
+const accountE = await one(`select name, control_account from scm.debtors where company_id = 1 and code = $1`, [he.debtor_code]);
+same('E: a renovation contract of RM 10,000 on its own customer account', [he.so_kind, he.status, he.branding, he.local_total_sen, accountE], ['RENOVATION', 'RENO_CONFIRMED', 'The Conts', RM(10000), { name: 'MS KOH (VISTA E-5-5)', control_account: '302-0000' }]);
+const ce = await M.readContract(db, E, CO);
+same('E: its rooms, its project and its terms', [ce.sections.map((s) => [s.heading, s.lines.length]), (await one('select project_id::int as p from scm.mfg_sales_orders where doc_no = $1', [E])).p, (await M.billingView(db, E, CO)).instalments.map((i) => i.amountSen)],
+  [[['Kitchen', 1], ['Other items', 1]], Number(projectE), [RM(1000), RM(5000), RM(3500), RM(500)]]);
+
+const second = 'TC-SO-2612-902';
+const saved2 = await save(form(second, projectE, 'E-5-5', { status: 'READY_TO_SHIP' }));
+const h2 = await headOf(second);
+check('a second order of the project, its goods already in stock, signs on accounts of its own', saved2.body.contract?.signed === true && h2.status === 'RENO_CONFIRMED' && h2.debtor_code !== he.debtor_code, JSON.stringify([saved2.body, h2]));
+
+const F = 'TC-SO-2612-903';
+const savedF = await save(form(F, projectF, 'F-6-6'));
+check('F: AutoCount has an account for the unit, so it stays an ordinary order for finance', savedF.status === 201 && savedF.body.contract?.signed === false && savedF.body.contract.reason.includes('302-W900'), JSON.stringify(savedF.body));
+same('F: with its project and terms, ready for the button', [await kindOf(F), (await preview({ ...plain(F), customerCode: '302-W900' })).problems], [['STANDARD', 'CONFIRMED'], []]);
+const early = 'TC-SO-2611-905';
+const savedEarly = await save(form(early, projectG, 'G-7-7', { soDate: '2026-11-10' }));
+same('one dated before go-live is left to finance too', [savedEarly.body.contract, await kindOf(early)], [{ signed: false, reason: 'It is dated before go-live, so AutoCount may have booked it already.' }, ['STANDARD', 'CONFIRMED']]);
+
+const G = 'TC-SO-2612-904';
+const draftG = await save(form(G, null, 'G-7-7', { asDraft: true, items: [{ itemCode: 'RN-CURTAIN', qty: 1, unitPriceSen: 0 }] }, { layoutLabel: '', instalments: [] }));
+same('G: a draft asks for none of it and is not signed', [draftG.status, draftG.body, await kindOf(G)], [201, { docNo: G }, ['STANDARD', 'DRAFT']]);
+same('a draft from another screen saves as before', [(await save({ ...plainForm, docNo: 'TC-SO-2612-905', asDraft: true })).body, await kindOf('TC-SO-2612-905')], [{ docNo: 'TC-SO-2612-905' }, ['STANDARD', 'DRAFT']]);
+const early2 = await send('PATCH', `/${G}/confirm`);
+same('G: confirming it says what is missing, and never asks for a venue', [early2.status, early2.body.problems.map((p) => p.message), await kindOf(G)], [422, ['Layout is required.',
+  'Project is required. Choose it, or open a new one, in the Project card.', 'Payment terms are required.', 'The order has no price yet. Put a price on its items.'], ['STANDARD', 'DRAFT']]);
+await db.q(`update scm.mfg_sales_orders set project_id = $2, layout_label = 'Studio', mattress_sofa_sen = $3, local_total_sen = $3, total_revenue_sen = $3, subtotal_sen = $3, balance_sen = $3 where doc_no = $1`, [G, projectG, RM(800)]);
+await db.q(`update scm.mfg_sales_order_items set unit_price_sen = $2, total_sen = $2, total_inc_sen = $2, balance_sen = $2 where doc_no = $1`, [G, RM(800)]);
+await db.q(`insert into scm.reno_doc_instalments (so_doc_no, seq, label, pct_bp, company_id) values ($1, 1, 'Full', 10000, $2)`, [G, CO]);
+const confirmedG = await send('PATCH', `/${G}/confirm`);
+same('G: complete, it is confirmed and signed; the answer carries the order as it is now', [confirmedG.status, confirmedG.body.contract?.signed, confirmedG.body.salesOrder.status, confirmedG.body.version, 'vpBrand' in confirmedG.body],
+  [200, true, 'RENO_CONFIRMED', (await headOf(G)).version, false]);
+
+/* A contract cancelled here leaves its accounts behind. They are not AutoCount's, so the unit's next order still signs. */
+await db.q(`update scm.mfg_sales_orders set status = 'CANCELLED' where doc_no = $1`, [G]);
+const G2 = 'TC-SO-2612-906';
+const savedG2 = await save(form(G2, projectG, 'G-7-7'));
+check('a unit whose earlier contract was cancelled signs again', savedG2.body.contract?.signed === true && (await kindOf(G2))[1] === 'RENO_CONFIRMED', JSON.stringify(savedG2.body));
+
 /* ---------- the books, on the rows left behind ---------- */
 const tables = {};
 for (const t of ['accounts', 'acc_account_roles', 'acc_acquirers', 'acc_company_settings', 'debtors', 'mfg_sales_orders', 'mfg_sales_order_items', 'mfg_sales_order_payments', 'acc_official_receipts', 'reno_so_contracts',
@@ -264,7 +376,7 @@ const sb = M.fakeSb(tables);
 const balance = (of) => sb.tables.journal_entry_lines.filter(of).reduce((s, l) => s + Number(l.debit_sen ?? 0) - Number(l.credit_sen ?? 0), 0);
 const bankBefore = balance((l) => l.account_code === '310-0010');
 const booked = {};
-for (const [doc, date] of [[A, '2026-11-27'], [B, '2026-11-30'], [C, '2026-11-09']]) {
+for (const [doc, date] of [[A, '2026-11-27'], [B, '2026-11-30'], [C, '2026-11-09'], [E, '2026-12-21'], [G2, '2026-12-21']]) {
   booked[doc] = await M.bookPaymentsOnCustomer(sb, { companyId: CO, soDocNo: doc });
   const r = await M.postContractChange(sb, { companyId: CO, soDocNo: doc, date, actor: 'x' });
   check(`${doc}: the contract posts`, r.ok && r.status === 'posted', JSON.stringify(r));
@@ -276,6 +388,7 @@ same('A: the bank statement line names the new entry', [sb.tables.acc_bank_state
 same('B: the advance ends at the contract less what AutoCount took to income', balance((l) => l.account_code === '481-V900'), -RM(21000 - 2000));
 const customerC = (await headOf(C)).debtor_code;
 same('C: its payment is booked at last; it owes the rest', [booked[C].payments.map((p) => p.status), balance((l) => l.party_code === customerC)], [['booked'], RM(12000 - 1200)]);
+same('E: signed from the form, its customer owes the whole of it', balance((l) => l.party_code === he.debtor_code), RM(10000));
 same('the bank moved only by C’s payment', balance((l) => l.account_code === '310-0010') - bankBefore, RM(1200));
 check('every journal balances', sb.tables.journal_entries.every((e) => sb.tables.journal_entry_lines.filter((l) => String(l.journal_entry_id) === String(e.id)).reduce((s, l) => s + Number(l.debit_sen ?? 0) - Number(l.credit_sen ?? 0), 0) === 0));
 

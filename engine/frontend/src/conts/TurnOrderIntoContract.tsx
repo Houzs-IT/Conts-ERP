@@ -21,6 +21,8 @@ import { serviceConfirm } from "../vendor/scm/lib/dialog-service";
 import { useDebtors } from "./debtorQueries";
 import { useTurnOrder, useTurnPreview, type NamedAccount, type RebookedPayment, type TurnChoice, type TurnPayment, type TurnPreview, type TurnResult } from "./turnOrderApi";
 
+/** Confirmed, or confirmed with all its goods already in stock: what the server turns. */
+const CONFIRMED_STATUSES: readonly string[] = ["CONFIRMED", "READY_TO_SHIP"];
 const NEW_ACCOUNTS: TurnChoice = { customerCode: null, advanceAccountCode: null, receivedSen: null };
 /** A payment the books still have on another customer, or not at all. */
 const isLeft = (p: TurnPayment): boolean => p.step === "move" || p.step === "book";
@@ -31,7 +33,7 @@ export function TurnOrderButton({ docNo, soKind, status, turned }: { docNo: stri
   const [isOpen, setIsOpen] = useState(false);
   const finance = can("scm.payment_voucher.post");
   const contract = soKind === "RENOVATION";
-  const ordinary = finance && !contract && status === "CONFIRMED";
+  const ordinary = finance && !contract && CONFIRMED_STATUSES.includes(status);
   const order = useSoRooms(docNo, ordinary);
   const books = useTurnPreview(docNo, NEW_ACCOUNTS, finance && contract && turned);
   const left = contract && turned && (books.data?.preview.payments ?? []).some(isLeft);

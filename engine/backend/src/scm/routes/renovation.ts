@@ -227,6 +227,18 @@ async function postContractAfterCommit(c: C, actor: RenoActor, soDocNo: string, 
   }
 }
 
+/** After an order became a contract: its payments move to the contract's customer and the contract posts. After the
+    commit, so a refusal here never reads as "nothing was saved": each is reported on its own. */
+export async function bookNewContract(c: C, actor: RenoActor, soDocNo: string, soDate: string): Promise<{ payments: RebookResult; posting: { status: string; reason?: string } }> {
+  let payments: RebookResult;
+  try {
+    payments = await bookPaymentsOnCustomer(c.get('supabase'), { companyId: actor.companyId, soDocNo });
+  } catch (err) {
+    payments = { ok: false, reason: err instanceof Error ? err.message : String(err) };
+  }
+  return { payments, posting: await postContractAfterCommit(c, actor, soDocNo, soDate) };
+}
+
 renovation.post('/quotations/:id/save-as-template', handle(PERM.quote, async (c, { tx, sqlRead }) => {
   const b = await json(c);
   const q = await getQuotation(sqlRead, param(c, 'id'), actorOf(c).companyId, b.revNo ? intParam(b.revNo, 'revNo') : undefined);
@@ -681,15 +693,7 @@ renovation.post('/sales-orders/:docNo/turn-into-contract', handle(FINANCE_POST, 
     await tx((db) => turnOrderIntoContract(db, actor, input, version));
     await onRenovationSoLinesChanged(input.soDocNo, sqlRead);
   }
-  /* After the commit, so a refusal here never reads as "nothing was saved". */
-  let payments: RebookResult;
-  try {
-    payments = await bookPaymentsOnCustomer(c.get('supabase'), { companyId: actor.companyId, soDocNo: input.soDocNo });
-  } catch (err) {
-    payments = { ok: false, reason: err instanceof Error ? err.message : String(err) };
-  }
-  const posting = await postContractAfterCommit(c, actor, input.soDocNo, preview.soDate);
-  return c.json({ ok: true, soDocNo: input.soDocNo, payments, posting });
+  return c.json({ ok: true, soDocNo: input.soDocNo, ...await bookNewContract(c, actor, input.soDocNo, preview.soDate) });
 }));
 
 async function runQuickVo(

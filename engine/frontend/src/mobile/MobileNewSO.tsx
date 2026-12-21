@@ -37,6 +37,7 @@ import { companyRequiresStockLocation } from "../vendor/scm/lib/so-form-validate
 import { useBranding } from "../hooks/useBranding";
 import { newIdempotencyKey, idempotentInit, useIdempotencyKey, useContentBoundIdempotencyKey, sendWithContentKey } from "../lib/idempotency";
 import { useRenovationDraft } from "../lib/renovation/renovationFormDraft";
+import { useSoInfoLists } from "../pages/projects/renovation/customerPropertyApi";
 import {
   buildAmendmentHeaderChanges,
   hasAmendmentHeaderChanges,
@@ -705,6 +706,9 @@ export function MobileNewSO({
      only. Mirrors SoLineCard.tsx:236 (was `isAdminLevel(authStaff?.role)`). */
   const showSpecialPrices = false;
   const isEdit = mode === "edit" || mode === "edit-draft";
+  /* Conts: a renovation order is a contract once it is confirmed (owner, 21 Dec 2026). That takes its project and payment
+     terms, which this form does not ask for, so a new one is saved as a draft, dates and all. */
+  const isDraftOnly = useSoInfoLists().data?.ready === true && !isEdit;
 
   /* FIX A — real DB-backed SO dropdowns (was hardcoded arrays). Same hooks +
      optionsOrFallback the desktop SalesOrderNew uses; the fallback seed keeps the
@@ -1466,8 +1470,8 @@ export function MobileNewSO({
     companyCode: branding.companyCode,
     salesLocation,
     customerState: state,
-    processingDate: asDraftFlag ? "" : procDate,
-    customerDeliveryDate: asDraftFlag ? "" : delivDate,
+    processingDate: asDraftFlag && !isDraftOnly ? "" : procDate,
+    customerDeliveryDate: asDraftFlag && !isDraftOnly ? "" : delivDate,
     fillAddressLater: false,
     address1: addr1,
     postcode,
@@ -1482,7 +1486,7 @@ export function MobileNewSO({
       convertedFromDocNo: p.convertedFromDocNo ?? "",
       amountSen: toSen(p.amount),
     })),
-  }), [name, phone, origPhone, namedLines, isEdit, outgoingVenueName, outgoingVenueId, fairPick, noFair, resolvedVenueName, linkedFair, linkedDay, canChangeSalesperson, outgoingSalespersonId, selfStaffMatch, branding.companyCode, salesLocation, state, procDate, delivDate, addr1, postcode, origProcDate, origDelivDate, origItems, pays]);
+  }), [name, phone, origPhone, namedLines, isEdit, isDraftOnly, outgoingVenueName, outgoingVenueId, fairPick, noFair, resolvedVenueName, linkedFair, linkedDay, canChangeSalesperson, outgoingSalespersonId, selfStaffMatch, branding.companyCode, salesLocation, state, procDate, delivDate, addr1, postcode, origProcDate, origDelivDate, origItems, pays]);
 
   /* The payment rows whose slip date falls outside the window (owner 2026-09-23).
      A blocker rather than a post-create failure: the payments are posted AFTER
@@ -1512,7 +1516,7 @@ export function MobileNewSO({
       : []),
   ], [emailErr, unpickedLines, outOfWindowPayments]);
 
-  const liveSoValidateDraft = useMemo(() => buildSoValidateDraft(false), [buildSoValidateDraft]);
+  const liveSoValidateDraft = useMemo(() => buildSoValidateDraft(isDraftOnly), [buildSoValidateDraft, isDraftOnly]);
   const { problems: soBackendProblems } = useSoValidate(liveSoValidateDraft, true);
   const soBlockingProblems = useMemo(() => [...soBackendProblems, ...soClientExtras], [soBackendProblems, soClientExtras]);
   const openSoBlockingList = () => {
@@ -1956,8 +1960,8 @@ export function MobileNewSO({
   // ---- Mutations ------------------------------------------------------------
   async function save(asDraft = false) {
     setTouched(true);
-    const procOut = asDraft ? "" : procDate;
-    const delivOut = asDraft ? "" : delivDate;
+    const procOut = asDraft && !isDraftOnly ? "" : procDate;
+    const delivOut = asDraft && !isDraftOnly ? "" : delivDate;
     /* The one value bag the EDIT patch and the CREATE body are both built from
        (soHeaderPatchFrom), so the two can never drift. */
     const headerPatchInput: SoHeaderPatchInput = {
@@ -2831,9 +2835,18 @@ export function MobileNewSO({
           <SaveBlockedIndicator problems={soBlockingProblems} onOpen={openSoBlockingList} />
         </div>
       )}
+      {!loading && isDraftOnly && (
+        <p style={{ margin: 0, padding: "0 16px 9px", textAlign: "center", fontSize: 11.5, lineHeight: 1.45, color: "var(--mut)" }}>
+          Saved as a draft here. Add its project and payment terms on the computer, then confirm it there.
+        </p>
+      )}
       {!loading && (
         <footer id="nso-footer" className="actbar" style={{ display: "flex", gap: 9 }}>
-          {mode === "edit" ? (
+          {isDraftOnly ? (
+            <button className="btn" disabled={submitting} onClick={() => save(true)} style={{ flex: 1, opacity: submitting ? 0.6 : 1 }}>
+              {submitting ? "Saving…" : "Save draft"}
+            </button>
+          ) : mode === "edit" ? (
             <button className="btn" disabled={submitting || migratedLocked} onClick={() => save(false)} style={{ flex: 1, opacity: submitting || migratedLocked ? 0.6 : 1 }}>
               {submitting ? (amendmentMode && !voOrder ? "Submitting…" : "Saving…") : migratedLocked ? "View only" : voOrder ? "Save" : amendmentMode ? "Submit Amendment" : "Save Changes"}
             </button>

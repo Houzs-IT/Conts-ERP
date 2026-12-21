@@ -26,22 +26,19 @@ describe('the renovation block of a sales order', () => {
 });
 
 describe('the create route checks before and stamps after the core', () => {
+  /* What is checked and stamped is routes/renovation-new-order.ts, with its own test. */
   const raw = soRouterSource();
   const start = raw.indexOf("mfgSalesOrders.post('/', async (c) => {");
   const handler = start < 0 ? '' : raw.slice(start, raw.indexOf('\nmfgSalesOrders.', start + 10));
 
   test('the refusal runs before createSalesOrderCore and the stamp after it', () => {
     expect(start).toBeGreaterThan(-1);
-    const refuse = handler.indexOf('renovationSoProblems(renoBlock');
+    const refuse = handler.indexOf('if (reno.refusal) return reno.refusal;');
     const core = handler.indexOf('createSalesOrderCore(');
-    const stamp = handler.indexOf('applyRenovationSoInfo(');
+    const stamp = handler.indexOf('reno.finish(');
     expect(refuse).toBeGreaterThan(-1);
     expect(refuse).toBeLessThan(core);
     expect(stamp).toBeGreaterThan(core);
-  });
-
-  test('a draft is not held to the renovation required fields', () => {
-    expect(handler).toContain("if (peek!.asDraft !== true) {");
   });
 });
 
