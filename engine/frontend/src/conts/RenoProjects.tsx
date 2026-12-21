@@ -33,13 +33,18 @@ const pct = (bp: number | null): string => (bp == null ? "—" : `${(bp / 100).t
 const days = (d: number | null): string => (d == null ? "—" : `${d}`);
 const num: React.CSSProperties = { fontVariantNumeric: "tabular-nums" };
 
+/** An amount that can go below zero: in brackets and red there, "—" when there is none. */
+function Amount({ sen }: { sen: number | null }) {
+  return <span style={{ ...num, color: (sen ?? 0) < 0 ? BAD : undefined }}>{sen == null ? "—" : rm(sen)}</span>;
+}
+
 /** The project's limit left, read per row from the project limit route (SOP 3.4). */
 function LimitLeft({ projectId }: { projectId: number | null }) {
   const q = useProjectLimit(projectId);
   if (projectId == null) return <>—</>;
   if (q.isLoading) return <span style={{ color: MUTED }}>…</span>;
   if (!q.data) return <>—</>;
-  return <span style={{ ...num, color: q.data.leftSen < 0 ? BAD : undefined }}>{rm(q.data.leftSen)}</span>;
+  return <Amount sen={q.data.leftSen} />;
 }
 
 const money = (key: keyof RenoProjectRow, label: string, defaultHidden = false): Column<RenoProjectRow> => ({
@@ -47,11 +52,11 @@ const money = (key: keyof RenoProjectRow, label: string, defaultHidden = false):
   render: (r) => <span style={num}>{rm(Number(r[key]))}</span>, getValue: (r) => Number(r[key]),
   exportValue: (r) => Number(r[key]) / 100, exportFormat: "money",
 });
-/** An amount worked out from two others on the row; below zero it is in brackets and red. */
-const workedOut = (key: string, label: string, description: string, sen: (r: RenoProjectRow) => number): Column<RenoProjectRow> => ({
+/** An amount worked out from two others on the row. "—" when there is none, sorted below every amount as the percentages are. */
+const workedOut = (key: string, label: string, description: string, sen: (r: RenoProjectRow) => number | null): Column<RenoProjectRow> => ({
   key, label, description, align: "right",
-  render: (r) => <span style={{ ...num, color: sen(r) < 0 ? BAD : undefined }}>{rm(sen(r))}</span>, getValue: sen,
-  exportValue: (r) => sen(r) / 100, exportFormat: "money",
+  render: (r) => <Amount sen={sen(r)} />, getValue: sen, sortValue: (r) => sen(r) ?? -1e15,
+  exportValue: (r) => { const v = sen(r); return v == null ? null : v / 100; }, exportFormat: "money",
 });
 const percent = (key: "collectedBp" | "completionBp" | "expectedGpBp" | "gpToDateBp", label: string, defaultHidden = false): Column<RenoProjectRow> => ({
   key, label, align: "right", defaultHidden,
@@ -122,7 +127,7 @@ const COLUMNS: Column<RenoProjectRow>[] = [
   ...under("Margin", [
     workedOut("expectedGpSen", "Expected GP", "Revised contract less expected cost.", expectedGpSen),
     percent("expectedGpBp", "Expected GP %", true),
-    workedOut("gpToDateSen", "GP to date", "Invoiced less cost spent.", gpToDateSen),
+    workedOut("gpToDateSen", "GP to date", "Invoiced less cost spent. A dash: nothing is invoiced yet.", gpToDateSen),
     percent("gpToDateBp", "GP to date %"),
   ]),
   ...about([

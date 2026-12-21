@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import type { RenoProjectRow } from "./renoProjectsQueries";
 
@@ -18,7 +18,20 @@ const ROWS = [
   row(1, {}),
   // Spent more than expected, and more than was invoiced.
   row(2, { expectedCostSen: 2_000_000, costSpentSen: 2_450_050, invoicedSen: 1_000_000, remainingCostSen: 0, overBudget: true, gpToDateBp: -14501 }),
+  // Money is spent on it and nothing is invoiced yet.
+  row(3, { costSpentSen: 1_200_000, invoicedSen: 0, remainingCostSen: 5_800_000, gpToDateBp: null }),
 ];
+
+const sheet = vi.hoisted(() => ({ aoa: [] as unknown[][] }));
+vi.mock("../lib/xlsx-runtime", () => ({
+  utils: {
+    aoa_to_sheet: (aoa: unknown[][]) => { sheet.aoa = aoa; return {}; },
+    encode_cell: ({ r, c }: { r: number; c: number }) => `${c}:${r}`,
+    book_new: () => ({}),
+    book_append_sheet: () => {},
+  },
+  writeFileXLSX: () => {},
+}));
 
 vi.mock("./renoProjectsQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./renoProjectsQueries")>()),
@@ -62,6 +75,7 @@ const headers = () => {
     return [c.textContent, under];
   });
 };
+const order = () => [...document.querySelectorAll<HTMLElement>("tr[data-rowkey]")].map((r) => r.dataset.rowkey);
 const cell = (so: string, key: string) => document.querySelector<HTMLElement>(`tr[data-rowkey="${so}"] [data-col-key="${key}"]`)!;
 
 /* A layout saved before the merged headers: the order the page had then, amounts and facts in between, "Still to
@@ -128,7 +142,25 @@ describe("Renovation projects, the merged headers", () => {
   it("Cost left sorts by its amount, the overspent project first", () => {
     page();
     fireEvent.click(document.querySelector('thead [data-col-key="costLeftSen"]')!);
-    expect([...document.querySelectorAll<HTMLElement>("tr[data-rowkey]")].map((r) => r.dataset.rowkey)).toEqual(["SO-2", "SO-1"]);
+    expect(order()).toEqual(["SO-2", "SO-1", "SO-3"]);
+  });
+
+  it("before anything is invoiced there is no margin to date: a dash, not the cost as a loss", async () => {
+    page();
+    expect(cell("SO-3", "gpToDateSen").textContent).toBe("—");
+    expect(cell("SO-3", "gpToDateSen").querySelector("span")!.style.color).toBe("");
+    expect(cell("SO-3", "gpToDateBp").textContent).toBe("—");
+    expect(cell("SO-3", "expectedGpSen").textContent).toBe("30,000.00");
+    // It sorts as the percentage beside it does: below the losses.
+    const lowestFirst = ["SO-3", "SO-2", "SO-1"];
+    for (const key of ["gpToDateSen", "gpToDateBp"]) {
+      fireEvent.click(document.querySelector(`thead [data-col-key="${key}"]`)!);
+      expect(order()).toEqual(lowestFirst);
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Export" }));
+    await waitFor(() => expect(sheet.aoa).toHaveLength(5));
+    const [, names, ...lines] = sheet.aoa;
+    expect(lines.map((l) => l[names.indexOf("GP to date")])).toEqual([null, -14_500.5, 15_000]);
   });
 
   it("says in words how Limit left is worked out", () => {
