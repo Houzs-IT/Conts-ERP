@@ -597,7 +597,7 @@ export const PaymentVoucherDetail = () => {
   saveRef.current = () => { void onSave(); };
 
   const onCancel = async () => {
-    if (!(await askConfirm(cancelVoucherAsk(pv)))) return;
+    if (!(await askConfirm(cancelVoucherAsk({ pv_number: pv.pv_number, status: pv.status, total_sen: pv.total_sen, currency: pv.currency })))) return;
     try {
       await cancel.mutateAsync(id);
     } catch (err) {
