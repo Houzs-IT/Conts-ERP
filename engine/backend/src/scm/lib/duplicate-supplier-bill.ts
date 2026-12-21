@@ -64,6 +64,15 @@ export const onQuotation = (table: BillTable, r: Row): OnQuotation =>
 export const billNumbers = (r: Row): string[] =>
   [r.supplier_invoice_ref, ...(fromAutoCount(r) ? [r.invoice_number, r.linked_ac_docno] : [])].filter(isBillNumber);
 
+/** An ilike pattern for numbers with this one's digits in this order, so stored spacing, dashes and zeros cannot hide a
+ *  match; which of them are the same is sameBillNumber's to say. */
+export const digitsLike = (ref: string): string => `%${[...billRuns(ref).join('').replace(/\D/g, '')].join('%')}%`;
+/** A query on a bill table, narrowed to the bills that may carry this number. */
+export const numberedLike = (table: BillTable, q: any, ref: string): any =>
+  table === 'ap_invoices'
+    ? q.ilike('supplier_invoice_ref', digitsLike(ref))
+    : q.or(['supplier_invoice_ref', 'invoice_number', 'linked_ac_docno'].map((c) => `${c}.ilike.${digitsLike(ref)}`).join(','));
+
 export type DuplicateBill = { id: string; kind: 'PI' | 'API'; invoiceNumber: string; status: string; fromAutoCount: boolean };
 
 /** The live bill this supplier already has with this number, on either page. `excludeId` is the row being edited (null
@@ -72,23 +81,18 @@ export async function findDuplicateSupplierBill(
   sb: Sb,
   q: { companyId: number; supplierId: string; ref: unknown; excludeId: string | null; quotation: OnQuotation },
 ): Promise<{ ok: true; duplicate: DuplicateBill | null } | { ok: false; reason: string }> {
-  if (!isBillNumber(q.ref) || !q.supplierId) return { ok: true, duplicate: null };
-  /* Narrowed in the database to numbers with these digits in this order (so stored spacing, dashes and zeros cannot
-     hide a match), then decided exactly here. */
-  const like = `%${[...billRuns(q.ref).join('').replace(/\D/g, '')].join('%')}%`;
-  const live = (table: BillTable) => sb.from(table).select(BILL_COLS[table])
-    .eq('company_id', q.companyId).eq('supplier_id', q.supplierId).neq('status', 'CANCELLED');
-  const [api, pi] = await Promise.all([
-    live('ap_invoices').ilike('supplier_invoice_ref', like),
-    live('purchase_invoices').or(['supplier_invoice_ref', 'invoice_number', 'linked_ac_docno'].map((c) => `${c}.ilike.${like}`).join(',')),
-  ]);
+  const ref = q.ref;
+  if (!isBillNumber(ref) || !q.supplierId) return { ok: true, duplicate: null };
+  const live = (table: BillTable) => numberedLike(table, sb.from(table).select(BILL_COLS[table])
+    .eq('company_id', q.companyId).eq('supplier_id', q.supplierId).neq('status', 'CANCELLED'), ref);
+  const [api, pi] = await Promise.all([live('ap_invoices'), live('purchase_invoices')]);
   const failed = api.error ?? pi.error;
   if (failed) return { ok: false, reason: String(failed.message ?? failed) };
   const pick = (table: BillTable, rows: Row[]): DuplicateBill | null => {
     const r = rows.find((x) => String(x.id) !== q.excludeId
       && String(x.status ?? '').toUpperCase() !== 'CANCELLED'
       && samePaper(onQuotation(table, x), q.quotation)
-      && billNumbers(x).some((n) => sameBillNumber(n, q.ref)));
+      && billNumbers(x).some((n) => sameBillNumber(n, ref)));
     return r ? { id: String(r.id), kind: table === 'ap_invoices' ? 'API' : 'PI', invoiceNumber: String(r.invoice_number), status: String(r.status), fromAutoCount: fromAutoCount(r) } : null;
   };
   return { ok: true, duplicate: pick('ap_invoices', api.data ?? []) ?? pick('purchase_invoices', pi.data ?? []) };

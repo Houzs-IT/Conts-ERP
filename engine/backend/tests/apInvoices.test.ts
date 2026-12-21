@@ -593,3 +593,35 @@ describe('the list filters reach every bill', () => {
     expect(nobody.total).toBe(0);
   });
 });
+
+/* Conts (chew, 21 Dec 2026): New AP invoice and New payment voucher ask before they save (conts/already-booked.ts). */
+describe('POST /ap-invoices/already-booked', () => {
+  const ask = async (tables: Record<string, Row[]>, body: Row, perms?: readonly string[]) => {
+    const h = harness({ suppliers: SUPPLIERS.map((r) => ({ ...r })), ...tables }, perms);
+    const res = await h.app.request('/ap-invoices/already-booked', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: res.status, body: (await res.json()) as { matches?: Array<{ docNo: string; same: string[] }>; error?: string } };
+  };
+  const order: Row = { id: 'api-1', company_id: CO, invoice_number: 'API-2609-001', supplier_id: 'sup-t', supplier_invoice_ref: 'SO-88', total_sen: 50_000, status: 'POSTED', invoice_date: '2026-09-02', provisional: true };
+
+  test('the bill on the form: its supplier\'s order booked before is named', async () => {
+    const bill = { supplierId: 'sup-t', invoiceNumber: 'IV-901', amountSen: 50_000, date: '2026-09-20', projects: [7], quotation: false };
+    const lines = [{ id: 'l1', invoice_id: 'api-1', description: 'Cabinet', project_id: 7 }];
+    const { status, body } = await ask({ ap_invoices: [order], ap_invoice_lines: lines }, bill);
+    expect(status).toBe(200);
+    expect(body.matches).toEqual([expect.objectContaining({ docNo: 'API-2609-001', same: ['company', 'project or unit', 'amount'] })]);
+    expect((await ask({ ap_invoices: [order], ap_invoice_lines: lines }, { ...bill, projects: [8] })).body.matches).toEqual([]);
+  });
+
+  test('requests about to be paid are asked about by their ids; nothing to go by is refused', async () => {
+    const request = { id: 'rq-1', company_id: CO, request_no: 'PRQ-1', supplier_id: null, payee_name: 'FAST NET', amount_sen: 9_900, status: 'SUBMITTED', created_at: '2026-09-10T02:00:00Z' };
+    const paid = { id: 'pv-1', company_id: CO, pv_number: 'HPV-1', supplier_id: null, payee_name: 'FAST NET', total_sen: 9_900, status: 'POSTED', voucher_date: '2026-09-12' };
+    const { body } = await ask({ payment_requests: [request], payment_vouchers: [paid] }, { requestIds: ['rq-1', 'gone'], receiptIds: [] });
+    expect(body.matches).toEqual([expect.objectContaining({ paper: 'PRQ-1', docNo: 'HPV-1' })]);
+    expect((await ask({}, { supplierId: 'sup-t' })).status).toBe(422);
+  });
+
+  test('only someone who may raise a bill or a voucher', async () => {
+    expect((await ask({}, { amountSen: 1 }, [])).status).toBe(403);
+    expect((await ask({}, { amountSen: 1 }, ['scm.payment_voucher.create'])).status).toBe(200);
+  });
+});

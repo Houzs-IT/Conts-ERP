@@ -1,11 +1,13 @@
-/* Has this bill been booked before? (finance, 18 Dec 2026). Pinned, on five things (company, the bill's own number,
-   amount, date, items): the same number is the same bill whatever the amount; two different numbers are two bills (every
-   Lalamove trip has its own order ID); without a number, the same company and amount need the same day or the same
-   items, or, with no items either side, 30 days; withdrawn, rejected and cancelled papers are not; the request being
-   sent again is not its own match; a place that cannot be read is skipped. */
+/* Has this bill been booked before? (finance, 18 Dec 2026). Pinned, on six things (company, the bill's own number,
+   project or unit, amount, date, items): the same number is the same bill whatever the amount; two different numbers are
+   two bills (every Lalamove trip has its own order ID); without a number, the same company and amount need the same day
+   or the same items, or, with no items either side, 25 days; withdrawn, rejected and cancelled papers are not; the
+   request being sent again is not its own match; a place that cannot be read is skipped. And (chew, 21 Dec 2026) a
+   supplier's order and its formal invoice are one purchase; two homes are two purchases; a voucher typed by hand; what a
+   voucher is about to pay. */
 import { describe, expect, test } from 'vitest';
 import { fakeSb, type Row } from '../scm/lib/fake-postgrest';
-import { billColumns, findBooked, readAsk, sameItems, type BookedAsk } from './already-booked';
+import { billColumns, findBooked, papersBooked, readAsk, sameItems, type BookedAsk } from './already-booked';
 
 const CO = 1;
 const world = (over: Record<string, Row[]> = {}) => fakeSb({
@@ -28,7 +30,7 @@ const world = (over: Record<string, Row[]> = {}) => fakeSb({
     { id: 'A1', company_id: CO, invoice_number: 'TC-API-2612-005', supplier_id: 'S-CLV', supplier_invoice_ref: 'INV2611046', total_sen: 123_110, status: 'POSTED', invoice_date: '2026-12-02', payment_request_id: 'R9' },
   ],
   ap_invoice_lines: [
-    { id: 'AL1', ap_invoice_id: 'A1', description: 'Curvo tempered glass panel' },
+    { id: 'AL1', invoice_id: 'A1', description: 'Curvo tempered glass panel' },
   ],
   purchase_invoices: [
     { id: 'P1', company_id: CO, invoice_number: 'PINV2610015', supplier_id: 'S-CLV', supplier_invoice_ref: null, total_sen: 197_500, status: 'POSTED', invoice_date: '2026-12-10' },
@@ -45,18 +47,18 @@ const world = (over: Record<string, Row[]> = {}) => fakeSb({
   ...over,
 });
 const ask = (over: Partial<BookedAsk>): BookedAsk =>
-  ({ amountSen: 1, supplierId: null, name: null, date: '2026-12-18', invoiceNumber: null, items: null, excludeRequestId: null, ...over });
+  ({ amountSen: 1, supplierId: null, name: null, date: '2026-12-18', invoiceNumber: null, items: null, places: [], quotation: null, voucher: false, own: null, ...over });
 const nos = (m: Array<{ docNo: string }>) => m.map(x => x.docNo).sort();
 
 describe('has this bill been booked before', () => {
-  test('the same company and amount, nothing else known: within 30 days only; not withdrawn, cancelled or another company', async () => {
+  test('the same company and amount, nothing else known: within 25 days only; not withdrawn, cancelled or another company', async () => {
     const m = await findBooked(world(), CO, ask({ amountSen: 197_500, supplierId: 'S-CLV' }));
     expect(nos(m)).toEqual(['PINV2610015', 'PRQ-2612-010']);
     expect(m.find(x => x.docNo === 'PINV2610015')?.same).toEqual(['company', 'amount']);
   });
 
   test('the request sent again is not its own match', async () => {
-    const m = await findBooked(world(), CO, ask({ amountSen: 197_500, supplierId: 'S-CLV', excludeRequestId: 'R1' }));
+    const m = await findBooked(world(), CO, ask({ amountSen: 197_500, supplierId: 'S-CLV', own: 'R1' }));
     expect(nos(m)).toEqual(['PINV2610015']);
   });
 
@@ -67,7 +69,7 @@ describe('has this bill been booked before', () => {
 
   test('Lalamove: a different order ID is a different trip, however alike; the same order ID is the same trip', async () => {
     const other = await findBooked(world(), CO, ask({ amountSen: 4_590, name: 'LALA MOVE', date: '2026-12-03', invoiceNumber: '3415550' }));
-    expect(nos(other)).toEqual(['CLM-2612-004']); /* that one has no order ID kept, and is within 30 days */
+    expect(nos(other)).toEqual(['CLM-2612-004']); /* that one has no order ID kept, and is within 25 days */
     const same = await findBooked(world(), CO, ask({ amountSen: 4_590, name: 'Lalamove', date: '2026-12-03', invoiceNumber: '3412987' }));
     expect(same[0]).toMatchObject({ docNo: 'CLM-2612-001', same: ['invoice no.', 'company', 'amount', 'date'] });
   });
@@ -78,7 +80,7 @@ describe('has this bill been booked before', () => {
     const items = await findBooked(world(), CO, ask({ amountSen: 4_590, name: 'Lalamove', date: '2027-01-20', items: 'Delivery from Cheras to Mont Kiara' }));
     expect(items.map(x => x.docNo)).toEqual(['CLM-2612-001']);
     const differ = await findBooked(world(), CO, ask({ amountSen: 4_590, name: 'Lalamove', date: '2026-12-20', items: 'Grocery run Puchong' }));
-    expect(nos(differ)).toEqual(['CLM-2612-004']); /* no items kept on that one: same company and amount within 30 days */
+    expect(nos(differ)).toEqual(['CLM-2612-004']); /* no items kept on that one: same company and amount within 25 days */
   });
 
   test('a voucher to the same payee for the same amount, close in time', async () => {
@@ -112,5 +114,130 @@ describe('has this bill been booked before', () => {
     expect(billColumns({})).toEqual({});
     expect(billColumns({ billNo: 'JY 5041-PI', billDate: '2026-10-20', billItems: 'Sink' }))
       .toEqual({ bill_no: 'JY 5041-PI', bill_no_key: 'JY5041PI', bill_date: '2026-10-20', bill_items: 'Sink' });
+  });
+});
+
+/* chew, 21 Dec 2026: a supplier's sales order was booked first, then its formal invoice booked beside it; and a request
+   whose voucher was copied, then cancelled, was paid a second time. */
+describe('one purchase on two papers', () => {
+  const SUPPLIERS = [
+    { id: 'S-K', company_id: CO, code: '400-K001', name: 'KAYU MAJU SDN BHD' },
+    { id: 'S-K2', company_id: CO, code: '400-K009', name: 'Kayu Maju Sdn. Bhd.' },
+    { id: 'S-O', company_id: CO, code: '400-O001', name: 'OTHER WOOD SDN BHD' },
+  ];
+  const api = (id: string, over: Row = {}): Row => ({ id, company_id: CO, invoice_number: `API-${id}`, supplier_id: 'S-K', supplier_invoice_ref: null, total_sen: 100_000, status: 'POSTED',
+    invoice_date: '2026-12-01', notes: null, payment_request_id: null, provisional: false, ...over });
+  const line = (of: string, over: Row): Row => ({ id: `${of}-l`, invoice_id: of, description: 'Wardrobe', ...over });
+  const at = (over: Record<string, Row[]>) => fakeSb({ suppliers: SUPPLIERS, ...over });
+  const bill = (over: Partial<BookedAsk> = {}) => ask({ amountSen: 100_000, supplierId: 'S-K', date: '2026-12-18', invoiceNumber: 'IV-2612-0040', places: ['p7'], quotation: false, ...over });
+
+  test('its order booked for the same project, about the same amount, under the order\'s own number: asked about', async () => {
+    const sb = at({ ap_invoices: [api('A', { supplier_invoice_ref: 'SO-0912', total_sen: 97_000, provisional: true })], ap_invoice_lines: [line('A', { project_id: 7 })] });
+    expect(await findBooked(sb, CO, bill())).toEqual([expect.objectContaining({ id: 'A', docNo: 'API-A', billNo: 'SO-0912', same: ['company', 'project or unit'],
+      todo: expect.stringContaining('Replace with formal invoice') })]);
+    /* 8% apart is another purchase. */
+    expect(await findBooked(sb, CO, bill({ amountSen: 106_000 }))).toEqual([]);
+  });
+
+  test('two invoices of one series are two purchases, unless one is known to be the quotation', async () => {
+    const sb = at({ ap_invoices: [api('A', { supplier_invoice_ref: 'IV-2612-0012' })], ap_invoice_lines: [line('A', { project_id: 7 })] });
+    expect(await findBooked(sb, CO, bill())).toEqual([]);
+    expect(nos(await findBooked(sb, CO, bill({ quotation: true })))).toEqual(['API-A']);
+  });
+
+  test('the same price for two homes is two purchases; a paper that does not say its home may be either', async () => {
+    const lines = (project_id: number | null) => ({ ap_invoices: [api('A', { supplier_invoice_ref: 'SO-0912' })], ap_invoice_lines: [line('A', { project_id })] });
+    expect(await findBooked(at(lines(8)), CO, bill())).toEqual([]);
+    expect(nos(await findBooked(at(lines(null)), CO, bill()))).toEqual(['API-A']);
+  });
+
+  test('the same company under two supplier records is one company', async () => {
+    const sb = at({ ap_invoices: [api('A', { supplier_id: 'S-K2', supplier_invoice_ref: 'IV 2612 40' }), api('B', { supplier_id: 'S-O', supplier_invoice_ref: 'IV-2612-0040' })] });
+    expect(await findBooked(sb, CO, bill())).toEqual([expect.objectContaining({ docNo: 'API-A', same: ['invoice no.', 'company', 'amount'] })]);
+  });
+
+  /* AutoCount's own lines are kept for reading; the bills still open there came over as purchase invoices. */
+  const acLine = (pi_no: string, over: Row = {}): Row => ({ company_id: CO, pi_no, line_no: 1, doc_date: '2026-11-02', supplier_code: '400-K001', supplier_ref: 'SO-0912', description: 'Wardrobe', debit_sen: 100_000, ...over });
+  const acEntry = (doc: string, project_id: number, reversed = false) => ({
+    journal_entries: [{ id: `J-${doc}`, company_id: CO, source_type: 'ACJ', source_doc_no: doc, reversed }],
+    journal_entry_lines: [{ id: `J-${doc}-1`, journal_entry_id: `J-${doc}`, project_id, unit_id: null }],
+  });
+
+  test('a bill brought from AutoCount is listed once, with what AutoCount had, not with what was left to pay', async () => {
+    const sb = at({ ...acEntry('PI-000301', 7), acc_autocount_pi_lines: [acLine('PI-000301')],
+      purchase_invoices: [{ id: 'P', company_id: CO, invoice_number: 'SO-0912', supplier_id: 'S-K', supplier_invoice_ref: null, opening_balance: true, linked_ac_docno: 'SO-0912', autocount_pi_no: 'PI-000301',
+        total_sen: 40_000, status: 'POSTED', invoice_date: '2026-11-02', notes: null }] });
+    expect(await findBooked(sb, CO, bill())).toEqual([expect.objectContaining({ source: 'Purchase invoice', id: 'P', amountSen: 100_000, same: ['company', 'project or unit', 'amount'],
+      todo: expect.stringContaining('Brought from AutoCount') })]);
+  });
+
+  test('one AutoCount had and finished paying is listed; one taken back as a copy is not', async () => {
+    const lines = { acc_autocount_pi_lines: [acLine('PI-000301')] };
+    expect(await findBooked(at({ ...lines, ...acEntry('PI-000301', 7) }), CO, bill())).toEqual([expect.objectContaining({ source: 'AutoCount purchase invoice', id: null, docNo: 'PI-000301' })]);
+    expect(await findBooked(at({ ...lines, ...acEntry('PI-000301', 7, true) }), CO, bill({ invoiceNumber: 'SO-0912' }))).toEqual([]);
+  });
+
+  test('a receipt whose money was given back pays nothing', async () => {
+    const claim = (status: string) => at({ staff_receipts: [{ id: 'C', company_id: CO, receipt_no: 'CLM-9', float_id: 'F', supplier_id: null, vendor_name: 'Kayu Maju Sdn Bhd', amount_sen: 100_000, status, spend_date: '2026-12-18', note: null }] });
+    expect(nos(await findBooked(claim('TOPPED_UP'), CO, bill()))).toEqual(['CLM-9']);
+    expect(await findBooked(claim('REPAID'), CO, bill())).toEqual([]);
+  });
+});
+
+describe('a voucher', () => {
+  const pv = (id: string, over: Row = {}): Row => ({ id, company_id: CO, pv_number: `PV-${id}`, supplier_id: null, payee_name: 'FAST NET SDN BHD', total_sen: 20_000, status: 'POSTED', voucher_date: '2026-11-30', notes: null,
+    payment_request_id: null, staff_receipt_id: null, petty_cash_float_id: null, ...over });
+  const request = (id: string, over: Row = {}): Row => ({ id, company_id: CO, request_no: `PRQ-${id}`, supplier_id: null, payee_name: 'Fast Net Sdn Bhd', amount_sen: 20_000, status: 'SUBMITTED', created_at: '2026-11-19T03:00:00Z',
+    note: 'Internet', bill_no: null, bill_no_key: null, bill_date: null, bill_items: null, ap_invoice_id: null, parent_request_id: null, owes_formal_invoice: false, source_key: null, ...over });
+  const typed = (over: Partial<BookedAsk> = {}) => ask({ amountSen: 20_000, name: 'FAST NET SDN BHD', date: '2026-12-10', places: ['unit-1'], voucher: true, ...over });
+
+  test('typed by hand: the same payee and amount within 20 days, never next month\'s fee', async () => {
+    const sb = fakeSb({ payment_vouchers: [pv('1')], payment_voucher_lines: [{ id: 'l', pv_id: '1', project_id: null, unit_id: 'unit-1', description: 'Internet' }] });
+    expect(await findBooked(sb, CO, typed())).toEqual([expect.objectContaining({ source: 'Payment voucher', docNo: 'PV-1', same: ['company', 'project or unit', 'amount'] })]);
+    expect(await findBooked(sb, CO, typed({ date: '2026-12-30' }))).toEqual([]);
+    /* Two units' fee, paid on one day. */
+    expect(await findBooked(sb, CO, typed({ places: ['unit-2'] }))).toEqual([]);
+  });
+
+  test('typed by hand for a request: the request is named, not the voucher that pays it', async () => {
+    const sb = fakeSb({ payment_requests: [request('1', { status: 'PAID', created_at: '2026-11-25T03:00:00Z' })], payment_vouchers: [pv('1', { payment_request_id: '1' }), pv('2')],
+      payment_voucher_lines: [{ id: 'l', pv_id: '2', payment_request_id: '1', staff_receipt_id: null }] });
+    expect(await findBooked(sb, CO, typed())).toEqual([expect.objectContaining({ docNo: 'PRQ-1', todo: expect.stringContaining('Make voucher') })]);
+  });
+
+  test('typed by hand for a bill still to be paid: pay the bill instead, however old it is', async () => {
+    const sb = fakeSb({ suppliers: [{ id: 'S', company_id: CO, code: '400-F001', name: 'Fast Net Sdn Bhd' }],
+      ap_invoices: [{ id: 'A', company_id: CO, invoice_number: 'API-1', supplier_id: 'S', supplier_invoice_ref: 'FN-1', total_sen: 20_000, status: 'POSTED', invoice_date: '2026-10-05', provisional: false },
+        { id: 'B', company_id: CO, invoice_number: 'API-2', supplier_id: 'S', supplier_invoice_ref: 'FN-2', total_sen: 20_000, status: 'PAID', invoice_date: '2026-10-05', provisional: false }] });
+    expect(await findBooked(sb, CO, typed())).toEqual([expect.objectContaining({ docNo: 'API-1', todo: expect.stringContaining('AP Payment') })]);
+  });
+
+  test('about to pay a request: what else already pays it, and not the request, its balance or its own bill', async () => {
+    const sb = fakeSb({
+      payment_requests: [request('1'), request('1b', { parent_request_id: '1', created_at: '2026-11-20T03:00:00Z' })],
+      ap_invoices: [{ id: 'A', company_id: CO, invoice_number: 'API-1', supplier_id: 'S', supplier_invoice_ref: null, total_sen: 20_000, status: 'POSTED', invoice_date: '2026-11-19', payment_request_id: '1', provisional: false }],
+      suppliers: [{ id: 'S', company_id: CO, code: '400-F001', name: 'Fast Net Sdn Bhd' }],
+      /* The voucher that paid it was copied, then cancelled: the copy pays the money and names no request. */
+      payment_vouchers: [pv('1', { status: 'CANCELLED', payment_request_id: '1' }), pv('2', { notes: 'PRQ-1 Fast Net, Internet' })],
+    });
+    const paying = (requestIds: string[]) => papersBooked(sb, CO, { requestIds }, '2026-12-21');
+    expect(await paying(['1'])).toEqual([expect.objectContaining({ paper: 'PRQ-1', docNo: 'PV-2', same: ['company', 'amount', 'items'] })]);
+    expect((await paying(['1b'])).map(m => m.docNo)).toEqual(['PV-2']);
+    expect(await paying(['none'])).toEqual([]);
+  });
+
+  test('two on one voucher that look like one bill are said once, each with its own number', async () => {
+    const receipt: Row = { id: 'C', company_id: CO, receipt_no: 'CLM-1', float_id: null, supplier_id: null, vendor_name: 'FAST NET', amount_sen: 20_000, status: 'HANDED_IN', spend_date: '2026-11-19', note: null };
+    const sb = fakeSb({ payment_requests: [request('1', { payee_name: 'Fast Net' })], staff_receipts: [receipt] });
+    expect(await papersBooked(sb, CO, { requestIds: ['1'], receiptIds: ['C'] }, '2026-12-21')).toEqual([expect.objectContaining({ paper: 'PRQ-1', docNo: 'CLM-1' })]);
+    expect(await papersBooked(sb, CO, { receiptIds: ['C'] }, '2026-12-21')).toEqual([expect.objectContaining({ paper: 'CLM-1', docNo: 'PRQ-1' })]);
+  });
+
+  test('two utility bills of one unit at the same amount are two months: Property OS takes each month once', async () => {
+    const of = (id: string, unit_id = 'unit-1'): Row => ({ id: `${id}-l`, request_id: id, project_id: null, unit_id, description: 'Internet' });
+    const sb = (key: string | null) => fakeSb({ payment_requests: [request('1', { source_key: 'utility:x1' }), request('2', { source_key: key })], payment_request_lines: [of('1'), of('2')] });
+    const found = async (key: string | null) => nos(await papersBooked(sb(key), CO, { requestIds: ['1'] }, '2026-12-21'));
+    expect(await found('utility:x2')).toEqual([]);
+    expect(await found(null)).toEqual(['PRQ-2']);
   });
 });

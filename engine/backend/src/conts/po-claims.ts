@@ -11,7 +11,7 @@ type Db = any;
 export type PoClaim = { receiptId: string; receiptNo: string; status: ReceiptStatus; sen: number };
 
 /** A claim pays its PO until it is turned down for good or another takes its place. */
-const PAYS_NOTHING: ReadonlySet<ReceiptStatus> = new Set(['REJECTED', 'REPAID', 'WRITTEN_OFF', 'REPLACED']);
+export const PAYS_NOTHING: ReadonlySet<ReceiptStatus> = new Set(['REJECTED', 'REPAID', 'WRITTEN_OFF', 'REPLACED']);
 
 type Head = { id: string; receipt_no: string; status: ReceiptStatus };
 

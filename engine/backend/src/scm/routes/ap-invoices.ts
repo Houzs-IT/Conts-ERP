@@ -57,6 +57,7 @@ import { duplicateBillRefusal, findDuplicateSupplierBill } from '../lib/duplicat
 import { listDuplicateSupplierBillsHandler } from './ap-duplicate-bills';
 import { afterBillSavedBestEffort, billableRequest, linkBillToRequest, releaseRequestsOfBillBestEffort } from '../../conts/request-ap-invoice';
 import { formalInvoiceBookedBestEffort } from '../../conts/formal-invoice';
+import { findBooked, papersBooked, readAsk } from '../../conts/already-booked';
 
 const isUniqueClash = (e: { code?: string; message?: string } | null | undefined) => !!e && (e.code === '23505' || /duplicate key/i.test(String(e.message ?? '')));
 
@@ -477,6 +478,26 @@ export async function vouchersPaying(c: any, sb: any, invoiceId: string): Promis
   return { rows };
 }
 
+/* ── POST /already-booked — Conts (chew, 21 Dec 2026): is this bill in the books already? ──
+   Finance's New AP invoice and New payment voucher ask before they save, with what the form says; a voucher paying
+   requests or claims, with their ids (conts/already-booked.ts). Reads only; the person decides. */
+export const alreadyBookedHandler = async (c: any): Promise<Response> => {
+  if (!hasHouzsPerm(c, 'scm.payment_voucher.create') && !hasHouzsPerm(c, 'scm.payment_voucher.write')) {
+    return c.json(NO_PERM('raise a bill or a voucher'), 403);
+  }
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  let body: any;
+  try { body = await c.req.json(); } catch { return c.json({ error: 'invalid_json' }, 400); }
+  const sb = c.get('supabase');
+  if (body?.requestIds || body?.receiptIds) {
+    return c.json({ matches: await papersBooked(sb, co.companyId, { requestIds: body.requestIds, receiptIds: body.receiptIds }, todayMyt()) });
+  }
+  const ask = readAsk(body ?? {}, todayMyt());
+  if (!ask) return c.json({ error: 'validation', message: 'Send the amount, or the requests or claims.' }, 422);
+  return c.json({ matches: await findBooked(sb, co.companyId, ask) });
+};
+
 /* ── POST / — raise a DRAFT ──────────────────────────────────────────────── */
 export const createApInvoiceHandler = async (c: any): Promise<Response> => {
   if (!hasHouzsPerm(c, 'scm.payment_voucher.create') && !hasHouzsPerm(c, 'scm.payment_voucher.write')) {
@@ -827,6 +848,7 @@ apInvoices.get('/', listApInvoicesHandler);
 apInvoices.post('/', createApInvoiceHandler);
 /* Before /:id, so the detail matcher never takes it. */
 apInvoices.get('/duplicate-bills', listDuplicateSupplierBillsHandler);
+apInvoices.post('/already-booked', alreadyBookedHandler);
 apInvoices.get('/facets', apInvoiceFacetsHandler);
 /* Files before /:id, as the PV mounts them — the evidence paths never fall
    into the detail matcher. */
