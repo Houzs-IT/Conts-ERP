@@ -231,6 +231,19 @@ describe('renovation invoices by the waterfall', () => {
     ]);
   });
 
+  test('an old contract nobody gave a figure for continues after the whole contract AutoCount booked', async () => {
+    /* AutoCount had finished it (golive_contract_sen, billed_before_golive_sen blank); a VO since is billed here. */
+    const sb = harness({ soDate: '2026-10-10' });
+    Object.assign(sb.tables.reno_so_contracts[0], { billed_before_golive_sen: null, golive_contract_sen: 9_900_000 });
+    const { no } = await invoice(sb, 100_000, '2026-11-12');
+    expect(sb.tables.reno_revenue_allocations.filter((a) => a.source_type === 'OPENING').reduce((s, a) => s + Number(a.amount_sen), 0)).toBe(9_900_000);
+    /* The last tier, not Service all over again. */
+    expect(journalOf(sb, 'SI', no)).toEqual([
+      { account: '480-S012', dr: 100_000, cr: 0, party: null },
+      { account: '503-0010', dr: 0, cr: 100_000, party: null },
+    ]);
+  });
+
   test('a contract with no advance account leaves the invoice unposted, by name', async () => {
     const sb = harness();
     sb.tables.reno_so_contracts[0].advance_account_code = null;

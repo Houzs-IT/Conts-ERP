@@ -9,6 +9,8 @@
 // finance has ALREADY CONFIRMED does not cover yet. Earlier confirmed money fills
 // the invoices in order, the invoice's own confirmed payments first; unconfirmed
 // money covers nothing (it is not received until finance confirms it, SOP 4.2).
+// What the customer had paid in AutoCount beyond what AutoCount had billed is
+// earlier money too (goLiveMoneyOf).
 // No such invoice (nothing billed yet, or every invoice already covered: money
 // ahead of its invoice) leaves the receipt on the order alone.
 //
@@ -23,6 +25,7 @@
 // ----------------------------------------------------------------------------
 
 import { awaitsConfirmation, confirmedPaymentIds } from './receipts';
+import { goLiveMoneyOf } from './reno-paid-before-golive';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped throughout the acc layer */
 type Db = any;
@@ -103,9 +106,15 @@ export async function renoInvoiceForPayment(sb: Db, companyId: number, soDocNo: 
   const others = ((pays.data ?? []) as Array<{ id: string; method: string | null; amount_sen: number }>).filter((p) => String(p.id) !== paymentId);
   const confirmed = await confirmedPaymentIds(sb, companyId, 'SOPAY', others.filter((p) => awaitsConfirmation(p.method, p.amount_sen)).map((p) => String(p.id)));
   if (!confirmed.ok) return { ok: false, reason: `order receipts: ${confirmed.reason}` };
+  let autocountSen: number;
+  try {
+    autocountSen = (await goLiveMoneyOf(sb, companyId, [soDocNo])).get(soDocNo)?.leftSen ?? 0;
+  } catch (e) {
+    return { ok: false, reason: e instanceof Error ? e.message : String(e) };
+  }
   const orderConfirmedSen = others
     .filter((p) => !awaitsConfirmation(p.method, p.amount_sen) || confirmed.ids.has(String(p.id)))
-    .reduce((s, p) => s + Number(p.amount_sen), 0);
+    .reduce((s, p) => s + Number(p.amount_sen), autocountSen);
   return { ok: true, renovation: true, invoice: pickInvoiceForPayment(invoices, orderConfirmedSen) };
 }
 

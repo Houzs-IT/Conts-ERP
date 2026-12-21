@@ -6,7 +6,7 @@ import { invoiceReceipts } from './si-receipts';
 describe('every sum received towards an invoice', () => {
   test("the order's rows and the invoice's own, each oldest first", () => {
     const r = invoiceReceipts({
-      so_doc_no: '2990-SO-2606-012', order_collected_sen: 300_000, applied_sen: 300_000,
+      so_doc_no: '2990-SO-2606-012', order_collected_sen: 300_000, autocount_sen: 0, applied_sen: 300_000,
       transactions: [
         { id: 't2', paid_at: '2026-06-20', method: 'installment', amount_sen: 200_000, account_sheet: null, note: null },
         { id: 't1', paid_at: '2026-06-15', method: 'cash', amount_sen: 100_000, account_sheet: null, note: null },

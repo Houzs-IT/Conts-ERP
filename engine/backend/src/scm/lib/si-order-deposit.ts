@@ -34,7 +34,14 @@
 // much less of the order's money and the rest spills to the next invoice. The
 // knock-off is Finance's own act; the spill is worked out again every time it
 // is read.
+//
+// MONEY PAID IN AUTOCOUNT (chew, 21 Dec 2026). A renovation contract AutoCount had
+// may have been paid there for more than AutoCount had billed. The rest pays the
+// instalments billed here since (acc/reno-paid-before-golive, goLiveMoneyOf), so it
+// joins the order's money: an instalment paid before go-live printed "Outstanding"
+// in full. It has no payment row here, for AutoCount's opening balances hold it.
 // ----------------------------------------------------------------------------
+import { goLiveMoneyOf } from '../../acc/reno-paid-before-golive';
 import { soOrderPaidSen, soPaidInputsOf } from '../shared/so-outstanding';
 import { creditNotesBySi } from './si-credit-notes';
 
@@ -154,12 +161,22 @@ export interface OrderDepositTransaction {
 
 export interface OrderDepositForInvoice {
   so_doc_no: string;
-  /** Everything the ORDER has collected, by the SO's own rule (so-outstanding). */
+  /** Everything the ORDER has collected, by the SO's own rule (so-outstanding), and `autocount_sen`. */
   order_collected_sen: number;
+  /** Of that, what a renovation contract's customer had paid in AutoCount beyond what AutoCount had billed. It has no
+      row in `transactions`. */
+  autocount_sen: number;
   /** The slice of that allocated to the invoice this was read for. */
   applied_sen: number;
   /** The order's payment rows, so the screen can say WHICH document took it. */
   transactions: OrderDepositTransaction[];
+}
+
+/** What each renovation contract among `orders` was paid in AutoCount beyond what AutoCount had billed. Throws on a
+    read that fails: money that could not be read is not money that was never paid. */
+async function autocountLeftOf(sb: Parameters<typeof goLiveMoneyOf>[0], companyId: number, orders: ReadonlyArray<Record<string, unknown>>): Promise<Map<string, number>> {
+  const reno = orders.filter((o) => o.so_kind === 'RENOVATION').map((o) => String(o.doc_no));
+  return new Map([...await goLiveMoneyOf(sb, companyId, reno)].map(([doc, m]) => [doc, m.leftSen]));
 }
 
 type ReadResult =
@@ -189,17 +206,17 @@ export async function readOrderDeposit(
   sb: any,
   soDocNo: string,
   companyId: number | null,
-): Promise<{ ok: true; slices: Map<string, number>; collectedSen: number; transactions: OrderDepositTransaction[]; credits: Map<string, number> | null } | { ok: false; reason: string }> {
+): Promise<{ ok: true; slices: Map<string, number>; collectedSen: number; autocountSen: number; transactions: OrderDepositTransaction[]; credits: Map<string, number> | null } | { ok: false; reason: string }> {
   if (companyId == null) return { ok: false, reason: 'no active company' };
 
   const { data: soRow, error: soErr } = await sb
     .from('mfg_sales_orders')
-    .select('doc_no, company_id, total_revenue_sen, deposit_sen')
+    .select('doc_no, company_id, so_kind, total_revenue_sen, deposit_sen')
     .eq('doc_no', soDocNo)
     .eq('company_id', companyId)
     .maybeSingle();
   if (soErr) return { ok: false, reason: `order header: ${soErr.message}` };
-  if (!soRow) return { ok: true, slices: new Map(), collectedSen: 0, transactions: [], credits: new Map() };
+  if (!soRow) return { ok: true, slices: new Map(), collectedSen: 0, autocountSen: 0, transactions: [], credits: new Map() };
 
   const [pays, sibs] = await Promise.all([
     sb.from('mfg_sales_order_payments')
@@ -223,7 +240,13 @@ export async function readOrderDeposit(
      shared/so-outstanding.ts exists. It is also what carries the LEGACY header
      deposit (an order migrated from AutoCount whose deposit never became a
      ledger row), which a bare SUM over the payments table would miss. */
-  const collectedSen = soOrderPaidSen(
+  let autocountSen: number;
+  try {
+    autocountSen = (await autocountLeftOf(sb, companyId, [soRow as Record<string, unknown>])).get(soDocNo) ?? 0;
+  } catch (e) {
+    return { ok: false, reason: e instanceof Error ? e.message : String(e) };
+  }
+  const collectedSen = autocountSen + soOrderPaidSen(
     soPaidInputsOf(soRow as Record<string, unknown>, ledgerPaidSen, depositInLedger, 0),
   );
 
@@ -248,6 +271,7 @@ export async function readOrderDeposit(
     ok: true,
     slices: allocateOrderDeposit(collectedSen, invoices),
     collectedSen,
+    autocountSen,
     transactions: payRows.map(({ is_deposit: _d, ...t }) => t),
     credits,
   };
@@ -274,6 +298,7 @@ export async function readOrderDepositForInvoice(
     deposit: {
       so_doc_no: soDocNo,
       order_collected_sen: r.collectedSen,
+      autocount_sen: r.autocountSen,
       applied_sen: r.slices.get(invoice.id) ?? 0,
       transactions: r.transactions,
     },
@@ -443,7 +468,8 @@ export async function recomputeSiPaidForOrder(sb: any, soDocNo: string, companyI
  * THREE batched reads per page regardless of page size, in the style of
  * `stampSoDates` / `stampDoNumber` (routes/sales-invoices.ts) — the rule itself
  * is not reimplemented here, it is `allocateOrderDeposit` above, so the list and
- * the detail cannot drift apart.
+ * the detail cannot drift apart. A page with renovation contracts on it takes a
+ * few more, for what they were paid in AutoCount (`autocountLeftOf`).
  *
  * DEGRADATION IS DELIBERATE AND ONE-DIRECTIONAL. On a read failure the field is
  * stamped `null`, which every consumer reads as "no deposit known" and renders
@@ -472,7 +498,7 @@ export async function stampOrderDeposit(
 
   const reads = soDocNos.length === 0 ? null : await Promise.all([
     sb.from('mfg_sales_orders')
-      .select('doc_no, total_revenue_sen, deposit_sen')
+      .select('doc_no, so_kind, total_revenue_sen, deposit_sen')
       .in('doc_no', soDocNos).eq('company_id', companyId),
     sb.from('mfg_sales_order_payments')
       .select('so_doc_no, amount_sen, is_deposit').in('so_doc_no', soDocNos),
@@ -504,6 +530,16 @@ export async function stampOrderDeposit(
     return;
   }
   const [sos, pays] = reads;
+  const orders = (sos.data ?? []) as Array<Record<string, unknown>>;
+
+  /* Unread, a renovation order's invoices keep the larger outstanding, as every failed read here leaves them. */
+  let autocountLeft: Map<string, number> | null = null;
+  try {
+    autocountLeft = await autocountLeftOf(sb, companyId, orders);
+  } catch (e) {
+    /* eslint-disable-next-line no-console */
+    console.error("[si-order-deposit] AutoCount's payments were not read — renovation rows keep the un-adjusted outstanding:", e);
+  }
 
   const ledgerByDoc = new Map<string, { sum: number; hasDeposit: boolean }>();
   for (const p of (pays.data ?? []) as Array<{ so_doc_no: string; amount_sen: number; is_deposit?: boolean | null }>) {
@@ -531,17 +567,20 @@ export async function stampOrderDeposit(
   }
 
   const applied = new Map<string, number>();
-  for (const so of (sos.data ?? []) as Array<Record<string, unknown>>) {
+  const unread = new Set<string>();
+  for (const so of orders) {
     const doc = (so.doc_no as string | null) ?? '';
     if (!doc) continue;
+    if (autocountLeft === null && so.so_kind === 'RENOVATION') { unread.add(doc); continue; }
     const led = ledgerByDoc.get(doc) ?? { sum: 0, hasDeposit: false };
-    const collected = soOrderPaidSen(soPaidInputsOf(so, led.sum, led.hasDeposit, 0));
+    const collected = (autocountLeft?.get(doc) ?? 0) + soOrderPaidSen(soPaidInputsOf(so, led.sum, led.hasDeposit, 0));
     for (const [id, take] of allocateOrderDeposit(collected, invoicesByDoc.get(doc) ?? [])) {
       applied.set(id, take);
     }
   }
 
   for (const r of list) {
+    if (unread.has(String(r.so_doc_no ?? ''))) continue;
     /* A row whose order is not in `sos` (no so_doc_no, or an order this company
        cannot see) resolves to 0 — it has no deposit to apply, which is a real
        answer, not a failed read. The failed-read case returned above with the

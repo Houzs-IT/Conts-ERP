@@ -156,7 +156,7 @@ const updateStatusMutate = vi.fn();
 function setup(overrides: {
   status?: string;
   paidSen?: number;
-  deposit?: typeof orderDeposit | null;
+  deposit?: (typeof orderDeposit & { autocount_sen?: number }) | null;
   depositUnavailable?: boolean;
   search?: string;
 } = {}) {
@@ -274,6 +274,17 @@ describe("Mark paid is not offered where the receipt would be dishonest", () => 
   it("is hidden when there is nothing outstanding — a zero receipt is not a payment", () => {
     setup({ paidSen: OUTSTANDING_SEN });
     expect(markPaidButton()).toBeNull();
+  });
+
+  /* A renovation instalment the customer had paid in AutoCount (chew, 21 Dec
+     2026): it has no payment row, so the panel says where the money is. */
+  it("is hidden when it was paid in AutoCount before go-live, and the screen says so", () => {
+    setup({ deposit: { ...orderDeposit, order_collected_sen: 500_000, autocount_sen: 500_000, applied_sen: TOTAL_SEN } });
+    expect(markPaidButton()).toBeNull();
+    expect(screen.getByText(/^Paid in AutoCount before go-live/).parentElement?.textContent).toContain("5,000.00");
+    cleanup();
+    setup();
+    expect(screen.queryByText(/^Paid in AutoCount before go-live/)).toBeNull();
   });
 
   /* The screen's outstanding falls back to the FULL total when the server could

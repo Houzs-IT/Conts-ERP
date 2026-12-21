@@ -1,11 +1,13 @@
 /* A renovation contract AutoCount had before go-live: how much of it counts as billed, and what was paid on it there.
      • the income AutoCount had taken is the figure given, 0 included (booked whole, none of it taken yet);
      • blank is a contract nobody gave a figure for: the whole contract AutoCount booked, so it is never billed again;
-     • with none of it billed, what the customer paid in AutoCount still counts. */
+     • with none of it billed, what the customer paid in AutoCount still counts;
+     • what was paid beyond what AutoCount had billed is left for the instalments billed here;
+     • the part of the customer's opening credit its contracts count is never more than the credit. */
 import { describe, expect, it } from 'vitest';
 import { fakeSb, type Row } from '../scm/lib/fake-postgrest';
 import { nextInstalmentOffer } from './receipt-confirm';
-import { billedBeforeGoLiveOf, paidBeforeGoLiveOf } from './reno-paid-before-golive';
+import { billedBeforeGoLiveOf, goLiveMoneyOf, openingCreditCounted, paidBeforeGoLiveOf, type PreGoLiveContract } from './reno-paid-before-golive';
 
 const CO = 1;
 const SO = 'TC-SO-2608-900';
@@ -53,8 +55,43 @@ describe('a contract AutoCount booked whole, its customer having paid RM 5,000 o
   it('part of it taken: the offer carries on after that part', async () => {
     expect(await nextInstalmentOffer(world(RM(7_000), RM(4_000)), CO, SO)).toMatchObject({ seq: 2, amountSen: RM(5_000), receivedSen: RM(9_000), billedSen: RM(7_000) });
   });
+  it('leaves what AutoCount had not billed for the instalments billed here', async () => {
+    const at = async (billed: number | null) => (await goLiveMoneyOf(world(billed, 0), CO, [SO])).get(SO);
+    expect(await at(0)).toEqual({ paidSen: RM(5_000), billedSen: 0, leftSen: RM(5_000) });
+    expect(await at(RM(2_000))).toEqual({ paidSen: RM(5_000), billedSen: RM(2_000), leftSen: RM(3_000) });
+    expect(await at(RM(6_000))).toEqual({ paidSen: RM(5_000), billedSen: RM(6_000), leftSen: 0 });
+    expect(await at(null)).toEqual({ paidSen: RM(5_000), billedSen: RM(20_000), leftSen: 0 });
+  });
   it('no figure given: it is billed whole, so nothing is offered', async () => {
     expect(await nextInstalmentOffer(world(null, RM(15_000)), CO, SO)).toBeNull();
     expect(await nextInstalmentOffer(world(null, RM(15_500)), CO, SO)).toBeNull();
+  });
+});
+
+describe('openingCreditCounted: the part of an opening credit the contracts count as paid already', () => {
+  const contract = (over: Partial<PreGoLiveContract> = {}): PreGoLiveContract =>
+    ({ soDocNo: SO, debtorCode: '301-T900', soDate: '2026-08-05', billedBeforeGoLiveSen: RM(10_000), contractSen: RM(10_000), autocountReceivedSen: null, ...over });
+
+  it('paid towards what AutoCount had invoiced: all of it', () => {
+    expect(openingCreditCounted([contract()], RM(10_000), RM(9_500))).toBe(RM(9_500));
+  });
+  it('paid ahead of a VO AutoCount never invoiced: up to the VO, and the rest is still a credit', () => {
+    expect(openingCreditCounted([contract({ contractSen: RM(12_000) })], 0, RM(700))).toBe(RM(700));
+    expect(openingCreditCounted([contract({ contractSen: RM(12_000) })], 0, RM(2_600))).toBe(RM(2_000));
+    expect(openingCreditCounted([contract()], 0, RM(700))).toBe(0);
+  });
+  it("given AutoCount's own collection, the credit is in it", () => {
+    expect(openingCreditCounted([contract({ autocountReceivedSen: RM(11_800) })], 0, RM(1_800))).toBe(RM(1_800));
+    expect(openingCreditCounted([contract({ billedBeforeGoLiveSen: 0, autocountReceivedSen: RM(1_000) })], 0, RM(1_000))).toBe(RM(1_000));
+    expect(openingCreditCounted([contract({ billedBeforeGoLiveSen: 0, autocountReceivedSen: RM(1_000) })], 0, RM(1_500))).toBe(RM(1_000));
+  });
+  it('two contracts of one customer count it once between them', () => {
+    const two = [contract(), contract({ soDocNo: 'TC-SO-2609-901', soDate: '2026-09-02', billedBeforeGoLiveSen: RM(4_000), contractSen: RM(4_000) })];
+    expect(openingCreditCounted(two, RM(14_000), RM(12_000))).toBe(RM(12_000));
+    expect(openingCreditCounted(two, RM(3_000), RM(5_000))).toBe(RM(3_000));
+  });
+  it('no contract AutoCount had, or no credit: none', () => {
+    expect(openingCreditCounted([], RM(10_000), RM(9_500))).toBe(0);
+    expect(openingCreditCounted([contract()], RM(10_000), 0)).toBe(0);
   });
 });
