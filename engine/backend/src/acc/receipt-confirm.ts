@@ -26,7 +26,7 @@ import { resolveRoles } from './rules';
 import { paymentReconciliation } from './payment-reconciled';
 import { creditConfirmedPaymentOfCancelledSo } from '../scm/lib/customer-credits';
 import { instalmentPreview } from '../scm/shared/renovation-money';
-import { paidBeforeGoLiveOf } from './reno-paid-before-golive';
+import { billedBeforeGoLiveOf, paidBeforeGoLiveOf } from './reno-paid-before-golive';
 import { linkReceiptInvoiceBestEffort } from './receipt-invoice';
 
 /* The untyped client the poster takes, borrowed rather than spelled out again
@@ -235,7 +235,7 @@ export async function nextInstalmentOffer(sb: Db, companyId: number, soDocNo: st
       sb.from('reno_doc_instalments').select('id, seq, label, pct_bp').eq('so_doc_no', soDocNo),
       sb.from('reno_instalment_bills').select('instalment_id, kind, amount_sen, sales_invoice_id, credit_note_id').eq('so_doc_no', soDocNo),
       sb.from('sales_invoices').select('id, status, total_sen').eq('company_id', companyId).eq('so_doc_no', soDocNo),
-      sb.from('reno_so_contracts').select('billed_before_golive_sen').eq('so_doc_no', soDocNo).maybeSingle(),
+      sb.from('reno_so_contracts').select('billed_before_golive_sen, golive_contract_sen').eq('so_doc_no', soDocNo).maybeSingle(),
       sb.from('reno_contract_credits').select('credit_note_id, amount_sen').eq('so_doc_no', soDocNo),
       sb.from('mfg_sales_order_payments').select('id').eq('company_id', companyId).eq('so_doc_no', soDocNo),
     ]);
@@ -257,7 +257,8 @@ export async function nextInstalmentOffer(sb: Db, companyId: number, soDocNo: st
     const creditedSen = creditRows.filter((c) => live(c.credit_note_id)).reduce((s, c) => s + Number(c.amount_sen), 0);
 
     const siRows = (sis.data ?? []) as Si[];
-    const billedBeforeSen = Number((contract.data as { billed_before_golive_sen?: number | string | null } | null)?.billed_before_golive_sen ?? 0);
+    const atGoLive = contract.data as { billed_before_golive_sen?: number | string | null; golive_contract_sen?: number | string | null } | null;
+    const billedBeforeSen = billedBeforeGoLiveOf(atGoLive);
     const issued = siRows.filter((s) => !['DRAFT', 'CANCELLED'].includes(String(s.status).toUpperCase()));
     const netBilledSen = issued.reduce((s, x) => s + Number(x.total_sen), 0)
       + billedBeforeSen
@@ -281,8 +282,8 @@ export async function nextInstalmentOffer(sb: Db, companyId: number, soDocNo: st
       receivedSen += ((recs ?? []) as Array<{ amount_sen: number }>).reduce((s, r) => s + Number(r.amount_sen), 0);
     }
     /* What AutoCount invoiced before go-live counts as billed above, so what it was paid there counts as received
-       (acc/reno-paid-before-golive; chew, 23 Nov 2026). */
-    if (billedBeforeSen > 0) receivedSen += (await paidBeforeGoLiveOf(sb, companyId, [soDocNo])).get(soDocNo) ?? 0;
+       (acc/reno-paid-before-golive; chew, 23 Nov 2026), with none of the contract taken to income yet too. */
+    if (billedBeforeSen > 0 || Number(atGoLive?.golive_contract_sen ?? 0) > 0) receivedSen += (await paidBeforeGoLiveOf(sb, companyId, [soDocNo])).get(soDocNo) ?? 0;
     if (receivedSen <= netBilledSen) return null;
 
     /* The next instalment at billInstalment's amount: the schedule as billingView reads it. */
