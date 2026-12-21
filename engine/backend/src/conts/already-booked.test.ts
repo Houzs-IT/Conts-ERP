@@ -2,7 +2,8 @@
    photo or file, project or unit, amount, date, items): the same number is the same bill whatever the amount; two different numbers are
    two bills (every Lalamove trip has its own order ID); without a number, the same company and amount need the same day
    or the same items, or, with no items either side, 25 days; withdrawn, rejected and cancelled papers are not; the
-   request being sent again is not its own match; a place that cannot be read is skipped. And (chew, 21 Dec 2026) a
+   request being sent again is not its own match; a place that cannot be read is skipped. And (chew, 21 Dec 2026) one
+   company goes by a long and a short name; a utility bill is both scanned and handed in; a
    supplier's order and its formal invoice are one purchase, and so are a bill, its deposit and its balance; two homes are two
    purchases, one home is one place; a voucher typed by hand; what a voucher is about to pay; and the very same photo or
    file, whatever company or home it names. */
@@ -48,7 +49,7 @@ const world = (over: Record<string, Row[]> = {}) => fakeSb({
   ...over,
 });
 const ask = (over: Partial<BookedAsk>): BookedAsk =>
-  ({ amountSen: 1, wholeSen: null, supplierId: null, name: null, date: '2026-12-18', invoiceNumber: null, items: null, places: [], lineSens: [], files: [], quotation: null, voucher: false, own: null, ...over });
+  ({ amountSen: 1, wholeSen: null, supplierId: null, name: null, date: '2026-12-18', handed: '2026-12-18', dated: true, invoiceNumber: null, items: null, places: [], lineSens: [], files: [], quotation: null, voucher: false, scanned: false, own: null, ...over });
 const nos = (m: Array<{ docNo: string }>) => m.map(x => x.docNo).sort();
 
 describe('has this bill been booked before', () => {
@@ -200,8 +201,18 @@ describe('one purchase on two papers', () => {
   });
 
   test('the same company under two supplier records is one company', async () => {
-    const sb = at({ ap_invoices: [api('A', { supplier_id: 'S-K2', supplier_invoice_ref: 'IV 2612 40' }), api('B', { supplier_id: 'S-O', supplier_invoice_ref: 'IV-2612-0040' })] });
-    expect(await findBooked(sb, CO, bill())).toEqual([expect.objectContaining({ docNo: 'API-A', same: ['invoice no.', 'company', 'amount'] })]);
+    const sb = (other: Row = {}) => at({ ap_invoices: [api('A', { supplier_id: 'S-K2', supplier_invoice_ref: 'IV 2612 40' }), api('B', { supplier_id: 'S-O', supplier_invoice_ref: 'IV-2612-0040', ...other })] });
+    expect(await findBooked(sb({ total_sen: 70_000 }), CO, bill())).toEqual([expect.objectContaining({ docNo: 'API-A', same: ['invoice no.', 'company', 'amount'] })]);
+    /* The same number and the same amount: the bill may be booked under the wrong supplier. */
+    expect((await findBooked(sb(), CO, bill())).map(m => [m.docNo, m.same])).toEqual([['API-A', ['invoice no.', 'company', 'amount']], ['API-B', ['invoice no.', 'amount']]]);
+  });
+
+  test('two numbers of one kind are two bills; an order\'s number beside a receipt\'s says nothing', async () => {
+    const sb = (bill_no: string) => at({ staff_receipts: [{ id: 'C', company_id: CO, receipt_no: 'CLM-9', float_id: null, supplier_id: null, vendor_name: 'Corner Shop', amount_sen: 8_800, status: 'PAID_BACK', spend_date: '2026-12-17', note: null, bill_no }] });
+    const again = ask({ amountSen: 8_800, name: 'CORNER SHOP', invoiceNumber: 'CS-20117' });
+    expect(await findBooked(sb('CS-20118'), CO, again)).toEqual([]);
+    expect(await findBooked(sb('880012345'), CO, again)).toEqual([expect.objectContaining({ docNo: 'CLM-9', same: ['company', 'amount', 'date'] })]);
+    expect(await findBooked(sb('880012345'), CO, { ...again, invoiceNumber: '880012399' })).toEqual([]);
   });
 
   /* AutoCount's own lines are kept for reading; the bills still open there came over as purchase invoices. */
@@ -293,6 +304,28 @@ describe('a voucher', () => {
     expect(await found('utility:x2')).toEqual([]);
     expect(await found(null)).toEqual(['PRQ-2']);
   });
+
+  /* Finance scans a utility bill (Utility bills > Scan bills) and staff hands the same one in on My claims. */
+  test('a scanned utility bill handed in as well: by its number, or by the amount, the unit and the day it came in', async () => {
+    const scan = (over: Row = {}) => request('S', { payee_name: 'Fast Net (FN Broadband Sdn Bhd)', source_key: 'utility:x1', note: '1 Fast Net bills from a scan on the Utility bills screen.', created_at: '2026-12-11T03:00:00Z', ...over });
+    const lines = [{ id: 'S-l', request_id: 'S', project_id: null, unit_id: 'unit-1', description: 'Internet 2026-12 7011', amount_sen: 20_000, bill_date: '2027-01-06' }];
+    const sb = (over: Row = {}) => fakeSb({ payment_requests: [scan(over)], payment_request_lines: lines });
+    const mine = (over: Partial<BookedAsk> = {}) => ask({ amountSen: 20_000, name: 'FN BROADBAND SDN BHD', items: 'Internet plan, monthly fee', places: ['unit-1'], date: '2026-12-07', handed: '2026-12-15', ...over });
+    const found = async (a: BookedAsk, over: Row = {}) => (await findBooked(sb(over), CO, a)).map(m => [m.docNo, m.date, m.same]);
+    /* Shown with the day it came in: its period ends next month. */
+    expect(await found(mine())).toEqual([['PRQ-S', '2026-12-11', ['company', 'project or unit', 'amount']]]);
+    expect(await found(mine({ places: ['unit-2'] }))).toEqual([]);
+    expect(await found(mine({ handed: '2027-01-12', date: '2027-01-07' }), { created_at: '2026-12-01T03:00:00Z' })).toEqual([['PRQ-S', '2026-12-01', ['company', 'project or unit', 'amount']]]);
+    expect(await found(mine({ handed: '2027-02-12', date: '2027-02-07' }))).toEqual([]);
+    /* What is due with last month's arrears on it is another amount: the number says it. Next month's bill has its own. */
+    expect(await found(mine({ amountSen: 31_500, invoiceNumber: 'INV0077120' }), { bill_no: 'INV0077120', bill_no_key: 'INV0077120' })).toEqual([['PRQ-S', '2026-12-11', ['invoice no.', 'company', 'project or unit']]]);
+    expect(await found(mine({ invoiceNumber: 'INV0077120' }), { bill_no: 'INV0088001', bill_no_key: 'INV0088001' })).toEqual([]);
+
+    /* The other way round: finance is about to pay the scan's request, and staff's claim is in. */
+    const claim: Row = { id: 'C', company_id: CO, receipt_no: 'CLM-1', float_id: null, supplier_id: null, vendor_name: 'FN Broadband Sdn Bhd', amount_sen: 20_000, status: 'PAID_BACK', spend_date: '2026-12-07', note: null, created_at: '2026-12-09T03:00:00Z' };
+    const both = fakeSb({ payment_requests: [scan()], payment_request_lines: lines, staff_receipts: [claim], staff_receipt_lines: [{ id: 'C-l', receipt_id: 'C', project_id: null, unit_id: 'unit-1', description: 'Internet', amount_sen: 20_000 }] });
+    expect(await papersBooked(both, CO, { requestIds: ['S'] }, '2026-12-21')).toEqual([expect.objectContaining({ paper: 'PRQ-S', docNo: 'CLM-1', same: ['company', 'project or unit', 'amount'] })]);
+  });
 });
 
 describe('the same photo or file', () => {
@@ -333,11 +366,14 @@ describe('the same photo or file', () => {
     expect(reads).toEqual(['k2', 'k3']);
   });
 
-  test('the shop written another way: the same photo is the same bill, the same number alone is not', async () => {
+  test('another shop\'s name on it: the same photo, or the same number for the same amount, is the same bill; the number alone is not', async () => {
     const sb = fakeSb({ payment_requests: [request('1', { payee_name: 'ONLINE SHOP', bill_no: 'ORD-77120', bill_no_key: 'ORD77120' })], payment_request_files: [requestFile('1', 'k1')] });
-    const bill = ask({ amountSen: 90_000, name: 'KAYU MAJU', invoiceNumber: 'ORD-77120', files: [await mark(PHOTO)] });
-    expect(await findBooked(sb, CO, bill, { kept: keptWith({ k1: PHOTO }).kept })).toEqual([expect.objectContaining({ docNo: 'PRQ-1', same: ['invoice no.', 'photo or file', 'amount'] })]);
-    expect(await findBooked(sb, CO, bill, { kept: keptWith({ k1: SAME_SIZE }).kept })).toEqual([]);
+    const { kept } = keptWith({ k1: PHOTO });
+    const found = async (over: Partial<BookedAsk>) => (await findBooked(sb, CO, ask({ amountSen: 90_000, name: 'KAYU MAJU', ...over }), { kept })).map(m => [m.docNo, m.same]);
+    expect(await found({ files: [await mark(PHOTO)] })).toEqual([['PRQ-1', ['photo or file', 'amount']]]);
+    expect(await found({ invoiceNumber: 'ORD-77120' })).toEqual([['PRQ-1', ['invoice no.', 'amount']]]);
+    expect(await found({ invoiceNumber: 'ORD-77120', amountSen: 50_000 })).toEqual([]);
+    expect(await found({ files: [await mark(SAME_SIZE)] })).toEqual([]);
   });
 
   test('one order\'s photo on two homes\' requests: asked about, the smaller after the larger and the larger after the smaller; for another amount it is a deposit and its balance', async () => {

@@ -32,7 +32,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   const [keep, ...others] = bills;
   const rest = others.slice(0, PER_CALL);
   const [providers, pages] = await Promise.all([providersOf(env, rest.map(b => b.expenseId)), billPages(env, [keep!.expenseId, ...rest.map(b => b.expenseId)])]);
-  const line = ({ unitId, kind, billMonth, billDate, dueDate, accountNo, amountSen }: typeof keep) => ({ unitId, kind, billMonth, billDate, dueDate, accountNo, amountSen });
+  const line = ({ unitId, kind, billMonth, billDate, dueDate, accountNo, billNo, amountSen }: typeof keep) => ({ unitId, kind, billMonth, billDate, dueDate, accountNo, billNo, amountSen });
   const page = (expenseId: string) => (pages.has(expenseId) ? [pages.get(expenseId)!] : undefined);
 
   if (waiting) {

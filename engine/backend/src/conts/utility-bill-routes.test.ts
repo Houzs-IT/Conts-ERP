@@ -90,6 +90,13 @@ describe('a payment request for a provider', () => {
     expect((await ask(appFor(sb, FIN), { bills: [{ ...BILLS[0], billDate: '2026-10-24' }, { ...BILLS[1], billDate: '24/10/2026' }] })).status).toBe(201);
     expect(sb.tables.payment_request_lines.map(l => l.bill_date)).toEqual(['2026-10-24', null]);
   });
+  test("the request of one bill keeps the bill's own number, so the same bill handed in by staff is asked about; one of several bills keeps none", async () => {
+    const sb = world();
+    expect((await ask(appFor(sb, FIN), { bills: [{ ...BILLS[0], billNo: 'INV 0077-120' }] })).status).toBe(201);
+    expect((await ask(appFor(sb, FIN), { scanBatchId: 'B2', bills: BILLS.map(x => ({ ...x, billNo: 'INV 0077-121' })) })).status).toBe(201);
+    expect((await ask(appFor(sb, FIN), { scanBatchId: 'B3', bills: [BILLS[1]] })).status).toBe(201);
+    expect(sb.tables.payment_requests.map(r => [r.bill_no ?? null, r.bill_no_key ?? null])).toEqual([['INV 0077-120', 'INV0077120'], [null, null], [null, null]]);
+  });
   test("the provider's supplier when one is on the list (this company's only)", async () => {
     const sb = world();
     expect((await ask(appFor(sb, FIN), { provider: 'Indah Water', bills: [{ ...BILLS[0], kind: 'sewerage' }] })).status).toBe(201);

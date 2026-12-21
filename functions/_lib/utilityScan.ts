@@ -3,6 +3,7 @@ import { numericDay } from './format';
 import { CHARGE_TO } from './expenses';
 import { closedMonthsFor, lateFromSetting } from './ownerLocks';
 import { o2Date } from './lockGuards';
+import { BILL_NO, type RequestBill } from './utilityRequests';
 import { chargeMonth, mytMonth } from '../../src/lib/deductMonth';
 import { contractSplit, type SplitContract } from '../../src/lib/utilitySplit';
 import { billNoKey, sameBill, type AccountMark, type NumberedBill, type RecentBill } from '../../src/lib/utilityMatch';
@@ -79,7 +80,7 @@ export async function numberedBills(env: Env, numbers: (string | null)[]): Promi
   if (!wanted.length) return [];
   const rows = await all<{ no: string; unit_id: string; label: string; category: string; incurred_on: string; bill_sen: number }>(env, `
     SELECT x.no, e.unit_id, p.name || ' ' || COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS label, e.category, e.incurred_on, coalesce(x.bill_sen, e.amount) AS bill_sen
-    FROM (SELECT s.expense_id, s.bill_sen, upper(regexp_replace((s.read #>> '{}')::jsonb ->> 'invoiceNo', '[^A-Za-z0-9]', '', 'g')) AS no
+    FROM (SELECT s.expense_id, s.bill_sen, upper(regexp_replace(${BILL_NO}, '[^A-Za-z0-9]', '', 'g')) AS no
           FROM utility_bill_scans s WHERE s.expense_id IS NOT NULL) x
     JOIN expenses e ON e.id = x.expense_id JOIN units u ON u.id = e.unit_id JOIN properties p ON p.id = u.property_id
     WHERE x.no IN (SELECT jsonb_array_elements_text(?::text::jsonb)) ORDER BY e.created_at`, JSON.stringify(wanted));
@@ -307,16 +308,17 @@ export async function recordScannedBills(env: Env, session: { userId: string; fu
 
 class Refused extends Error { constructor(public scanId: string, message: string) { super(message); } }
 
+type PayBill = Omit<RequestBill, 'expenseId'>;
 /** The bills of one save (`scanIds`) the company pays (not ticked "Owner paid"), by provider, for the payment requests. */
-export async function billsToPay(env: Env, batchId: string, scanIds: string[], provider?: string): Promise<{ provider: string; scanIds: string[]; expenseIds: string[]; bills: { unitId: string; kind: string; billMonth: string; billDate: string | null; dueDate: string | null; accountNo: string | null; amountSen: number }[] }[]> {
-  const rows = await all<{ id: string; expense_id: string; provider: string; unit_id: string; category: string; incurred_on: string; bill_date: string | null; due_date: string | null; account_no: string | null; bill_sen: number; parts: string[] | string }>(env, `
-    SELECT s.id, s.expense_id, s.provider, e.unit_id, e.category, e.incurred_on, left(coalesce(e.period_to::text, e.incurred_on::text), 10) AS bill_date, left(s.due_date::text, 10) AS due_date, s.account_no,
+export async function billsToPay(env: Env, batchId: string, scanIds: string[], provider?: string): Promise<{ provider: string; scanIds: string[]; expenseIds: string[]; bills: PayBill[] }[]> {
+  const rows = await all<{ id: string; expense_id: string; provider: string; unit_id: string; category: string; incurred_on: string; bill_date: string | null; due_date: string | null; account_no: string | null; bill_no: string | null; bill_sen: number; parts: string[] | string }>(env, `
+    SELECT s.id, s.expense_id, s.provider, e.unit_id, e.category, e.incurred_on, left(coalesce(e.period_to::text, e.incurred_on::text), 10) AS bill_date, left(s.due_date::text, 10) AS due_date, s.account_no, ${BILL_NO} AS bill_no,
       coalesce(s.payable_sen, s.bill_sen) AS bill_sen,
       coalesce((SELECT json_agg(x.id) FROM expenses x WHERE x.split_of = s.expense_id), '[]') AS parts
     FROM utility_bill_scans s JOIN expenses e ON e.id = s.expense_id
     WHERE s.batch_id = ? AND NOT s.owner_paid AND s.id IN (SELECT jsonb_array_elements_text(?::text::jsonb))
     ORDER BY s.provider, e.incurred_on, e.unit_id`, batchId, JSON.stringify(scanIds));
-  const out = new Map<string, { scanIds: string[]; expenseIds: string[]; bills: { unitId: string; kind: string; billMonth: string; billDate: string | null; dueDate: string | null; accountNo: string | null; amountSen: number }[] }>();
+  const out = new Map<string, { scanIds: string[]; expenseIds: string[]; bills: PayBill[] }>();
   for (const r of rows) {
     if (provider && r.provider !== provider) continue;
     const g = out.get(r.provider) ?? { scanIds: [], expenseIds: [], bills: [] };
@@ -325,7 +327,7 @@ export async function billsToPay(env: Env, batchId: string, scanIds: string[], p
     /* The parts split to other units go on the same request: the provider is paid once for the page. */
     const parts = (typeof r.parts === 'string' ? JSON.parse(r.parts) : r.parts) as string[];
     g.expenseIds.push(...parts);
-    g.bills.push({ unitId: r.unit_id, kind: r.category, billMonth: String(r.incurred_on).slice(0, 7), billDate: r.bill_date ?? null, dueDate: r.due_date ?? null, accountNo: r.account_no, amountSen: Number(r.bill_sen) });
+    g.bills.push({ unitId: r.unit_id, kind: r.category, billMonth: String(r.incurred_on).slice(0, 7), billDate: r.bill_date ?? null, dueDate: r.due_date ?? null, accountNo: r.account_no, billNo: r.bill_no, amountSen: Number(r.bill_sen) });
     out.set(r.provider, g);
   }
   return [...out].map(([p, g]) => ({ provider: p, ...g }));

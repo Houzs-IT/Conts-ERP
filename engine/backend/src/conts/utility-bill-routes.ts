@@ -3,8 +3,9 @@
 // units and records them; the engine reads a page (it holds the Anthropic key) and keeps the payment requests.
 // Mounted on the claims router, office staff only (Property OS lets finance and management in):
 //   POST /utility-bills/read              { file: { name, mime, dataBase64 } } -> { read, model }
-//   POST /utility-bills/payment-request   { provider, scanBatchId, note?, bills: [{ unitId, kind, billMonth, billDate?, dueDate?, accountNo, amountSen }], files? }
-//                                          -> { id, requestNo, amountSen }; 201 new, 200 when this scan's request exists
+//   POST /utility-bills/payment-request   { provider, scanBatchId, note?, bills: [{ unitId, kind, billMonth, billDate?, dueDate?, accountNo, billNo?, amountSen }], files? }
+//                                          -> { id, requestNo, amountSen }; 201 new, 200 when this scan's request exists;
+//                                          the request of one bill keeps the bill's own number (already-booked.ts)
 //   POST /utility-bills/payment-request/:id/resubmit   { bills }  a withdrawn or rejected one, sent again: same number
 //   POST /utility-bills/payment-request/:id/bills      { bills, files? }  one still waiting, its bills changed before any
 //                                          payment; files are kept only when the request has none yet (an old grouped
@@ -23,9 +24,11 @@ import { normalizeVendor } from '../acc/bill-extract';
 import { readUtilityPage, UTILITY_READ_MODEL } from '../acc/utility-bill-read';
 import { requestAiTag } from '../services/aiUsage';
 import { decodeFiles, removeFiles, storeFiles } from './claims-files';
+import { billColumns } from './already-booked';
 import { claimRequest, RETURNED, takeReturned } from './payment-request-routes';
 import { billRefusal, liveBillOf } from './request-ap-invoice';
 import { requestPayments } from './request-vouchers';
+import { SHORT_FORMS } from './same-name';
 import type { Staff } from './staff-identity';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- Hono context and PostgREST client, untyped as in the routes they sit beside */
@@ -49,14 +52,6 @@ export const readPageHandler = async (c: Ctx): Promise<Response> => {
   return c.json(r);
 };
 
-/* The long names on the bills and their short forms on the supplier list, as one (chew, 16 Nov 2026: TNB's bills went
-   to finance "to be checked" because the list names it differently; water is paid to each building's management). */
-const SHORT_FORMS: Array<[RegExp, string]> = [
-  [/\bTENAGA NASIONAL\b/g, 'TNB'],
-  [/\bINDAH WATER KONSORTIUM\b/g, 'IWK'],
-  [/\b(?:PERBADANAN PENGURUSAN|MANAGEMENT CORPORATION)\b/g, 'MC'],
-  [/\b(?:BADAN PENGURUSAN BERSAMA|JOINT MANAGEMENT BODY)\b/g, 'JMB'],
-];
 /** A provider's or supplier's name as compared: upper case, no "Sdn Bhd" / "Berhad"; as written, and with the long names
  *  in their short forms (both are tried). */
 export function providerKeys(name: string): string[] {
@@ -131,7 +126,7 @@ export const utilityRequestHandler = async (c: Ctx): Promise<Response> => {
       supplier_id: supplier?.id ?? null, payee_name: (supplier?.name ?? provider).slice(0, 200), payee_to_check: !supplier,
       purchase_order_id: null, wanted_on: earliestDue(lines), owes_formal_invoice: false, source_key: sourceKey,
       note: (b.note ? String(b.note) : `${lines.length} ${provider} bills from a scan on the Utility bills screen.`).slice(0, 500),
-      amount_sen: amountSen, status: 'SUBMITTED',
+      amount_sen: amountSen, status: 'SUBMITTED', ...(lines.length === 1 ? billColumns({ billNo: lines[0]!.billNo }) : {}),
     }).select('id, request_no').single(),
   );
   if (error || !row) {
@@ -260,7 +255,7 @@ async function addFilesIfNone(c: Ctx, sb: any, companyId: number, requestId: str
   return stored.length;
 }
 
-type BillLine = { unitId: string; amountSen: number; sort: number; description: string; kind: string; billDate: string | null; dueDate: string | null };
+type BillLine = { unitId: string; amountSen: number; sort: number; description: string; kind: string; billDate: string | null; dueDate: string | null; billNo?: unknown };
 
 /** The day the request has to be paid by: the earliest due date its bills print (chew, 18 Nov 2026), shown to finance as
     the request's "Wanted by". Null when none of them printed one. */
@@ -286,7 +281,7 @@ function billLines(c: Ctx, raw: unknown): BillLine[] | Response {
     unitId: String(x.unitId ?? ''), amountSen: Number(x.amountSen), sort: i, kind: String(x.kind ?? ''),
     /* The day its expense is booked on when it is paid: the end of the bill's period (utility-accrual.ts). */
     billDate: DAY.test(String(x.billDate ?? '')) ? String(x.billDate) : null,
-    dueDate: DAY.test(String(x.dueDate ?? '')) ? String(x.dueDate) : null,
+    dueDate: DAY.test(String(x.dueDate ?? '')) ? String(x.dueDate) : null, billNo: x.billNo,
     description: [KIND_LABEL[String(x.kind)] ?? 'Utility', MONTH.test(String(x.billMonth ?? '')) ? String(x.billMonth) : null, x.accountNo ? String(x.accountNo).slice(0, 40) : null].filter(Boolean).join(' '),
   }));
   if (lines.some(l => !l.unitId || !Number.isInteger(l.amountSen) || l.amountSen <= 0)) return c.json({ error: 'validation', message: 'Every bill needs its unit and an amount.' }, 422);

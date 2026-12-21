@@ -124,6 +124,8 @@ const [asObject] = await sql`select jsonb_typeof(read) t from utility_bill_scans
 await sql`update utility_bill_scans set read = to_jsonb(read::text) where id = ${n1}`;
 const asText = await wifi(n2, { billMonth: '2028-04' });
 check('the same when the page read is kept as text, as production keeps it', asObject.t === 'object' && !asText.ok && asText.code === 'ALREADY_RECORDED', { asObject, asText });
+const numbers = (await M.billsToPay(env, BATCH, [n1, n4, n5])).flatMap(g => g.bills.map(b => b.billNo)).sort();
+check("to pay: each bill goes with its own number, for finance's already-booked check; one that prints none goes without", numbers.length === 3 && numbers[0] === '7001 12233' && numbers[1] === '7001 12233' && numbers[2] == null, numbers);
 
 const bad = await M.recordScannedBills(env, session, BATCH, [{ scanId: s3, unitId: A.id, kind: 'electricity', billMonth: '2027-10', amountSen: 0 }]);
 check('no amount is refused before anything is written', !bad.ok && bad.status === 422, bad);
