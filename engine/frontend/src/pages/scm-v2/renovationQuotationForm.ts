@@ -154,19 +154,37 @@ const emptyDocLine = (room: string): DocLine => ({
   stageCode: null, pageBreakBefore: false,
 });
 
+/** A room's New page flag: its mark when the user set one, else the flag saved with the room. */
+export function newPageFor(room: string, marks: Readonly<Record<string, boolean>>, sources: QuoteSources): boolean {
+  if (Object.hasOwn(marks, room)) return marks[room] === true;
+  return (sources.rooms[room] as DocSection | undefined)?.pageBreakBefore ?? false;
+}
+
+/** Marks after the room list changes: a room no longer listed drops its mark; a renamed room keeps its flag under the new name. */
+export function marksAfterRoomChange(
+  marks: Readonly<Record<string, boolean>>,
+  rooms: readonly string[],
+  rename?: { from: string; to: string; on: boolean },
+): Record<string, boolean> {
+  const kept = Object.entries(marks).filter(([r]) => r !== rename?.from && rooms.includes(r));
+  return Object.fromEntries(rename ? [...kept, [rename.to, rename.on]] : kept);
+}
+
 /** The form's rooms and rows as the quotation's sections. A row with no product and nothing saved behind it is left out. */
 export function sectionsFromForm(
   rooms: readonly string[],
   lines: readonly QuoteFormLine[],
   lineRoom: Readonly<Record<string, string>>,
   sources: QuoteSources,
+  pageBreaks: Readonly<Record<string, boolean>> = {},
 ): DocSection[] {
   const placed = placeRows(rooms, lines.map((l) => ({ key: l.rid, room: lineRoom[l.rid] ?? '' })));
   return placed.rooms.map((room) => {
     const saved = sources.rooms[room] as DocSection | undefined;
     const heading = saved ? saved.heading : room;
     return {
-      heading, bandColor: saved?.bandColor ?? null, lumpSumSen: saved?.lumpSumSen ?? null, pageBreakBefore: saved?.pageBreakBefore ?? false,
+      heading, bandColor: saved?.bandColor ?? null, lumpSumSen: saved?.lumpSumSen ?? null,
+      pageBreakBefore: newPageFor(room, pageBreaks, sources),
       lines: lines.filter((l) => placed.roomOf[l.rid] === room && (l.itemCode.trim() !== '' || sources.lines[l.rid])).map((l): DocLine => {
         const o = sources.lines[l.rid] as DocLine | undefined;
         if (o?.kind === 'TEXT') return { ...o, room: heading, description: l.description };
@@ -212,9 +230,11 @@ export function quotationLines(sections: readonly DocSection[]): { rows: Quotati
   const rows: QuotationLine[] = [];
   const order: string[] = [];
   const byItem: Record<string, string> = {};
+  const breakBefore: string[] = [];
   sections.forEach((s, si) => {
     const room = s.heading.trim() || DEFAULT_ROOM;
     if (!order.some((r) => r.toLowerCase() === room.toLowerCase())) order.push(room);
+    if (s.pageBreakBefore && !breakBefore.includes(room)) breakBefore.push(room);
     if (s.lumpSumSen != null) {
       const id = `lump-${si}`;
       rows.push({ id, item_code: 'RENO-ADJUST', description: room, description2: null, uom: 'LOT', qty: 1, unit_price_sen: s.lumpSumSen, discount_sen: 0, total_sen: s.lumpSumSen });
@@ -232,7 +252,7 @@ export function quotationLines(sections: readonly DocSection[]): { rows: Quotati
       byItem[id] = room;
     });
   });
-  return { rows, rooms: { order, byItem } };
+  return { rows, rooms: { order, byItem, breakBefore } };
 }
 
 /** The sales order fields the quotation's save carries beside the party. */

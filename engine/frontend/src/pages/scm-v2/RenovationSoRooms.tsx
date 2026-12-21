@@ -113,7 +113,7 @@ function dropPlaceFromPointer(event: React.DragEvent<HTMLElement>): DropPlace {
   return event.clientY < bounds.top + bounds.height / 2 ? 'before' : 'after';
 }
 
-export function RenovationSoRooms({ rooms, onRoomsChange, rows, onRowRoom, onRowMove, onAddLine, layout, savedLayoutKey, disabled, card, compact, money }: {
+export function RenovationSoRooms({ rooms, onRoomsChange, rows, onRowRoom, onRowMove, onAddLine, layout, savedLayoutKey, disabled, card, compact, money, pageBreak }: {
   rooms: string[];
   /** `rename` is set when one room was renamed, so the parent moves its lines too. */
   onRoomsChange: (next: string[], rename?: { from: string; to: string }) => void;
@@ -132,6 +132,8 @@ export function RenovationSoRooms({ rooms, onRoomsChange, rows, onRowRoom, onRow
   compact?: boolean;
   /** Shows each room's total (the sum of its rows' amountSen) in its header. */
   money?: (sen: number) => string;
+  /** The New page box of each room (the quotation only): `isNewPage` is the flag the save will use, `set` changes it. */
+  pageBreak?: { isNewPage: (room: string) => boolean; set: (room: string, on: boolean) => void };
 }) {
   const [note, setNote] = useState<string | null>(null);
   const [draggedKey, setDraggedKey] = useState<string | null>(null);
@@ -206,6 +208,12 @@ export function RenovationSoRooms({ rooms, onRoomsChange, rows, onRowRoom, onRow
       <>
         <span className="whitespace-nowrap rounded-full border border-border bg-surface px-2 py-0.5 text-[11px] font-semibold text-ink-secondary">{g.rows.length} line{g.rows.length === 1 ? '' : 's'}</span>
         {money && <span aria-label={`${g.room} total`} className="whitespace-nowrap px-1 font-money text-[12px] font-bold text-ink">{money(g.rows.reduce((t, r) => t + (r.amountSen ?? 0), 0))}</span>}
+        {pageBreak && (
+          <label className={`flex items-center gap-1 whitespace-nowrap text-[12px] text-ink-secondary max-sm:min-h-11${disabled ? ' opacity-50' : ''}`}>
+            <input type="checkbox" aria-label={`New page in ${g.room}`} disabled={disabled} checked={pageBreak.isNewPage(g.room)}
+              onChange={(e) => pageBreak.set(g.room, e.target.checked)} /> New page
+          </label>
+        )}
         {!disabled && (
           <>
             <button type="button" aria-label={`Move ${g.room} up`} className={iconBtn} disabled={i === 0} onClick={() => onRoomsChange(moveRoom(shown, i, -1))}><ArrowUp size={15} /></button>
