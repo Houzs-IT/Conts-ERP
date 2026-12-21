@@ -70,6 +70,7 @@ import { PAYMENT_VOUCHER_DOC, resolveDocId } from '../lib/doc-ref';
 import { hasHouzsPerm } from '../lib/houzs-perms';
 import { postNowHandler } from '../../conts/pv-post-now';
 import { afterVoucherCancelledBestEffort, afterVoucherPostedBestEffort, settleRequestsOfBillBestEffort } from "../../conts/claims-voucher-hooks";
+import { handToCopyBestEffort } from "../../conts/copied-voucher";
 import { checkClaimLinks, checkClaimsOnVoucher, lineSources, linkClaimsToVoucher, linksAfterEdit, whoOf, type ClaimLink } from "../../conts/combined-voucher";
 import { copyPapers, toVoucher } from "../../conts/copy-papers";
 import { syncFromVoucherBestEffort } from "../../conts/voucher-sync";
@@ -2597,9 +2598,10 @@ async function finishCancelledVoucher(
     company_id: number | null; total_sen: number; payee_name: string; debtor_code?: string | null;
   },
   o: { id: string; companyId: number; resumed: boolean },
-): Promise<{ fxRateRetained?: string[]; settleErrors?: string[] }> {
+): Promise<{ fxRateRetained?: string[]; settleErrors?: string[]; handedOver?: { pvNumber: string; papers: string[] } }> {
   const id = o.id;
   const settleErrors: string[] = [];
+  let copy: Awaited<ReturnType<typeof handToCopyBestEffort>> = null;
 
   // Reverse the GL post if one exists. The contra is idempotent.
   const rev = await reversePvAccounting(sb, head.pv_number);
@@ -2609,8 +2611,19 @@ async function finishCancelledVoucher(
     const missed = await removeMirrorRowsBestEffort(sb, { companyId: o.companyId, match: { refund_pv_id: id }, why: `refund voucher ${head.pv_number} cancelled` });
     for (const m of missed) settleErrors.push(`${m} Press Cancel again to finish.`);
   }
-  /* Conts: undo what posting settled (a top-up, a staff pay-back, a payment request). */
-  if (rev.ok) await afterVoucherCancelledBestEffort(sb, id);
+  /* Conts: undo what posting settled (a top-up, a staff pay-back, a payment request); a live copy of the voucher takes
+     over the request or claim first, so it stays paid (copied-voucher.ts). */
+  if (rev.ok) {
+    copy = await handToCopyBestEffort(sb, id);
+    await afterVoucherCancelledBestEffort(sb, id);
+    if (copy) {
+      await recordEntityAudit(sb, {
+        entityType: 'PAYMENT_VOUCHER', entityId: copy.id, entityDocNo: copy.pvNumber, action: 'UPDATE', actor: c.get('houzsUser'), statusSnapshot: copy.status,
+        note: `Pays ${copy.papers.join(', ')} now: ${head.pv_number}, which it was copied from, is cancelled.`,
+        fieldChanges: compactChanges([fieldChange('pays', null, copy.papers.join(', '))]),
+      });
+    }
+  }
   if (!rev.ok) {
     // eslint-disable-next-line no-console
     console.error(`[pv-accounting] reversal failed for ${head.pv_number}:`, rev.status, rev.reason);
@@ -2712,6 +2725,7 @@ async function finishCancelledVoucher(
   return {
     ...(fxRateRetained.length > 0 ? { fxRateRetained } : {}),
     ...(settleErrors.length > 0 ? { settleErrors } : {}),
+    ...(copy ? { handedOver: { pvNumber: copy.pvNumber, papers: copy.papers } } : {}),
   };
 }
 

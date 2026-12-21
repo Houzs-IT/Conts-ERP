@@ -179,12 +179,12 @@ export const combinedVoucherHandler = async (c: Ctx): Promise<Response> => {
 export type ClaimLink = { paymentRequestId: string | null; staffReceiptId: string | null };
 type PayingLine = { payment_request_id?: string | null; staff_receipt_id?: string | null };
 const linkOf = (l: PayingLine | undefined): ClaimLink => ({ paymentRequestId: l?.payment_request_id ?? null, staffReceiptId: l?.staff_receipt_id ?? null });
-const named = (l: ClaimLink): boolean => !!(l.paymentRequestId || l.staffReceiptId);
+export const named = (l: ClaimLink): boolean => !!(l.paymentRequestId || l.staffReceiptId);
 
 /** On a voucher for requests or claims every line pays one of them: a line naming none pays what the line above it pays
  *  (one above them all, the first named). Finance adds lines to split one over projects; left unnamed, they were paid
  *  while the claim came to its first line alone (chew, 17 Dec 2026: CLM-2612-056 from RM 443.30 to RM 120.00). */
-function eachPays(links: ClaimLink[]): ClaimLink[] {
+export function eachPays(links: ClaimLink[]): ClaimLink[] {
   let above = links.find(named);
   if (!above) return links;
   return links.map(l => { if (named(l)) above = l; return above!; });
