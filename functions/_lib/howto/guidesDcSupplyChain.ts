@@ -511,14 +511,14 @@ export const GUIDES: HowToGuide[] = [
     // engine/frontend/src/App.tsx:839 — /scm/commission management only (Full on the Ledger menu); /scm/my-commission own share
     permission: ['area:myCommission:view'],
     page: '/supply/my-commission',
-    sidebar: 'HOME > My commission (salesperson); FINANCE > Reports > Commission (management)',
+    sidebar: 'HOME > My commission (salesperson); HOME > Commission (management)',
     steps: [
       {
         do: 'Salesperson: open HOME > My commission.',
         then: '"Can claim now", "Earned so far" and "Paid", and your orders with how each adds up ("Contract", "Collected", "Commission released", "Total commission").',
       },
       {
-        do: 'Management: open FINANCE > Reports > Commission, pick a person and an order, and click "Record payout".',
+        do: 'Management: open HOME > Commission, pick a person and an order, and click "Record payout".',
         page: '/supply/finance/commission',
         highlight: 'Record payout',
         then: 'The payout is recorded against that order and person; "Take back" reverses one (never deleted).',
