@@ -159,7 +159,7 @@ function homeColumns(showPay: boolean, variantsView: boolean): Column<TableRow>[
     ...(showPay ? [{ key: "payment", label: "Payment", group: "Project", width: "220px", getValue: (x: TableRow) => x.r.p.payment,
       render: (x: TableRow) => (x.r.p.payment != null ? <PayCell text={x.r.p.payment} outstandingSen={x.r.p.outstandingSen} /> : DASH) }] : []),
     { key: "stage", label: "Step", group: "Project", width: "130px", getValue: (x) => x.sla?.step, render: (x) => x.sla?.step ?? DASH },
-    { key: "pic", label: "PIC", group: "Project", width: "140px", getValue: (x) => x.board?.renoPic.name ?? "Unassigned", render: (x) => x.board?.renoPic.name ?? <span style={{ color: MUTED }}>Unassigned</span> },
+    { key: "pic", label: "PIC", group: "Project", width: "140px", getValue: (x) => (x.board ? x.board.renoPic.name ?? "Unassigned" : null), render: (x) => (x.board ? x.board.renoPic.name ?? <span style={{ color: MUTED }}>Unassigned</span> : DASH) },
     { key: "sales", label: "Salesperson", group: "Project", width: "140px", getValue: (x) => x.r.p.salesName, render: (x) => x.r.p.salesName ?? DASH },
     { key: "handover", label: "Handover", group: "Project", width: "120px", getValue: (x) => x.r.p.handover, render: (x) => (x.r.p.handover ? fmtDate(x.r.p.handover) : DASH) },
     { key: "vo", label: "VO", group: "Project", width: "110px", getValue: (x) => voCell(x.board?.vo), render: (x) => voCell(x.board?.vo) ?? DASH },
@@ -238,7 +238,8 @@ function HomeScreen(): ReactElement {
   const rows = list.map((p) => homeRow(m, p));
   const phoneNo = Math.min(phonePage.view === viewKey ? phonePage.n : 1, Math.max(1, Math.ceil(rows.length / PAGE)));
   const searched = m.projects.filter((p) => matchesSearch(p, query));
-  const stageCount = (key: string): number => searched.filter((p) => stageOf(p.id) === key).length;
+  // Null until the stages are read: a read that fails must not show as "0 projects" on every stage (21 Dec 2026).
+  const stageCount = (key: string): number | null => (steps.data ? searched.filter((p) => stageOf(p.id) === key).length : null);
   const stepCounts = filterCounts(m, searched.filter((p) => stageOf(p.id) === "design"));
   const inRenovation = searched.filter((p) => stageOf(p.id) === "renovation");
   const catCount = (code: string): number => inRenovation.filter((p) => openCats(p.id).includes(code)).length;
@@ -319,6 +320,10 @@ function HomeScreen(): ReactElement {
         {query.trim() && <span role="status" style={{ fontSize: 13, fontWeight: 600, color: INK_SOFT }}>{list.length} of {inFilter.length}</span>}
       </div>
 
+      {steps.error && (
+        <ErrorBanner onRetry={steps.reload}
+          text={`${steps.data ? "The stages could not be refreshed, so they may be out of date" : "The stages could not be read, so the projects are not counted by stage"}: ${steps.error}`} />
+      )}
       <BetaStageFilter stages={stages} selected={stage} onSelect={(k) => { setStage(k); setFilter("all"); setCat(null); }}
         layer={stage === "design" ? {
           label: "Design", rule: "The steps are set in Project Maintenance > Design work.",
