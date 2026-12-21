@@ -26,6 +26,14 @@ export interface PreGoLiveContract {
   autocountReceivedSen?: number | null;
 }
 
+/** What the ERP never bills again on a contract AutoCount had: what AutoCount had taken to income of it before go-live.
+    The figure given is the answer, 0 included (booked whole, no income taken yet: all of it is still to bill). Blank is a
+    contract whose figure was never given (migration 0510: the ones AutoCount had finished): the whole contract it booked.
+    scm/lib/renovation-billing reads the same rule in SQL (INVOICED_BEFORE_GOLIVE_SQL). */
+export function billedBeforeGoLiveOf(k: { billed_before_golive_sen?: number | string | null; golive_contract_sen?: number | string | null } | null | undefined): number {
+  return Number(k?.billed_before_golive_sen ?? k?.golive_contract_sen ?? 0) || 0;
+}
+
 /** Paid before go-live per contract (see the header). `owedByDebtor`: what each customer code still owed at go-live,
     net of what it had paid ahead (a negative owes nothing). A contract with no customer code owes its whole amount:
     nothing says it was paid. */

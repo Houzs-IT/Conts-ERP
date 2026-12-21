@@ -1,8 +1,9 @@
 // An ordinary sales order turned into a renovation contract (engine/backend/src/scm/lib/renovation-from-order.ts), end to
 // end on an in-memory Postgres (PGlite) built from migrations-pg: the SQL runs over postgres.js with the production
 // options, then the ledger part (payments re-booked, the contract posted) runs on the rows that SQL left behind.
-// Three orders finance turns: one never in AutoCount and copied from another customer's order, one AutoCount had booked
-// before go-live, and one older than go-live that AutoCount never had. Then the orders New Sales Order signs by itself
+// Four orders finance turns: one never in AutoCount and copied from another customer's order, one AutoCount had booked
+// before go-live, one older than go-live that AutoCount never had, and one AutoCount had booked whole and taken no income
+// of (which finance's go-live upload, acc/reno-opening, is then tried on). Then the orders New Sales Order signs by itself
 // (routes/renovation-new-order.ts): saved live, confirmed from a draft, and the ones it leaves to finance.
 // Every name and figure is made up.
 // No staging, no production, no secrets: the database lives and dies in this process.
@@ -23,6 +24,7 @@ const out = await build({
       + `\nexport { fakeSb } from './engine/backend/src/scm/lib/fake-postgrest.ts';
       export { bookPaymentsOnCustomer } from './engine/backend/src/acc/reno-order-payments.ts';
       export { postContractChange, contractPostingState } from './engine/backend/src/acc/reno-ledger.ts';
+      export { applyRenoOpening } from './engine/backend/src/acc/reno-opening.ts';
       export { startNewOrder, confirmProblems, signConfirmed } from './engine/backend/src/scm/routes/renovation-new-order.ts';
       export { d1Compat } from './engine/backend/src/db/d1-compat.ts';
       export { Hono } from './engine/backend/node_modules/hono';`,
@@ -259,6 +261,23 @@ await tx((d) => M.turnOrderIntoContract(d, actor, plain(C), pc.version));
 const kc = await one(`select golive_contract_sen, billed_before_golive_sen, autocount_received_sen, advance_account_code from scm.reno_so_contracts where so_doc_no = $1`, [C]);
 check('C: a baseline of 0, on an advance account under 480-0000', kc.golive_contract_sen === 0 && kc.billed_before_golive_sen === 0 && kc.autocount_received_sen === null && kc.advance_account_code.startsWith('480-'), JSON.stringify(kc));
 
+/* H: signed in August; AutoCount booked the whole 15,000 (1,000 collected, 14,000 still owed) and took no income of it. */
+const H = 'TC-SO-2608-907';
+await db.q(`insert into scm.accounts (company_id, account_code, account_name, account_type, parent_code) values ($1, '481-V950', 'VISTA H-1-1', 'LIABILITY', '481-0007')`, [CO]);
+await debtor('302-M950', 'MR HASSAN (VISTA H-1-1)', '302-0000');
+await order(H, '2026-08-05', await project('VISTA H-1-1', 'VISTA', 'H-1-1', 'The Conts', 'INHOUSE_RENOVATION'), { customer: 'MR HASSAN', unit: 'H-1-1', lines: [{ item: 'RN-WARDROBE', name: 'Wardrobe', qty: 1, price: RM(15000) }] });
+await db.q(`insert into scm.so_autocount_received (so_doc_no, company_id, received_sen) values ($1, $2, $3)`, [H, CO, RM(1000)]);
+await db.q(`insert into scm.sales_invoices (invoice_number, debtor_name, debtor_code, total_sen, status, opening_balance, company_id, created_by) values ('I-2608-907', 'MR HASSAN', '302-M950', $1, 'SENT', true, $2, $3)`, [RM(14000), CO, STAFF]);
+await journal('JE-2608-9004', '2026-08-31', 'OPENING', 'OPENING-H', [{ a: '302-0000', d: RM(15000), c: 0 }, { a: '481-V950', d: 0, c: RM(15000) }]);
+const inputH = { ...plain(H), customerCode: '302-M950', advanceAccountCode: '481-V950' };
+const ph = await preview(inputH);
+await tx((d) => M.turnOrderIntoContract(d, actor, inputH, ph.version));
+const figuresH = () => one(`select golive_contract_sen, billed_before_golive_sen from scm.reno_so_contracts where so_doc_no = $1`, [H]);
+same('H: all of it booked, none of it taken to income', await figuresH(), { golive_contract_sen: RM(15000), billed_before_golive_sen: 0 });
+const bh = await M.billingView(db, H, CO);
+same('H: so all of it is to bill, from the first instalment', [bh.nextSeq, bh.billedSen, await M.netBilledSql(db, H), bh.instalments.map((i) => i.amountSen)], [1, 0, 0, [RM(1500), RM(7500), RM(5250), RM(750)]]);
+same('H: and the 1,000 AutoCount collected counts as paid', [bh.paidBeforeGoLiveSen, bh.receivedSen], [RM(1000), RM(1000)]);
+
 /* ---------- New Sales Order: a live order is a contract at once ---------- */
 await db.q(`insert into app_settings (key, value) values ('projects_mode', 'renovation') on conflict (key) do update set value = excluded.value`);
 await debtor('302-W900', 'MS WONG (VISTA F-6-6)', '302-0000');
@@ -390,6 +409,13 @@ const customerC = (await headOf(C)).debtor_code;
 same('C: its payment is booked at last; it owes the rest', [booked[C].payments.map((p) => p.status), balance((l) => l.party_code === customerC)], [['booked'], RM(12000 - 1200)]);
 same('E: signed from the form, its customer owes the whole of it', balance((l) => l.party_code === he.debtor_code), RM(10000));
 same('the bank moved only by C’s payment', balance((l) => l.account_code === '310-0010') - bankBefore, RM(1200));
+
+/* ---------- finance's go-live upload: what AutoCount had taken of a contract ---------- */
+const upload = async (sen) => [
+  await M.applyRenoOpening(sb, CO, [{ soDocNo: H, debtorCode: '302-M950', advanceAccountCode: '481-V950', billedBeforeGoLiveSen: sen }], tx),
+  (await figuresH()).billed_before_golive_sen, (await M.billingView(db, H, CO)).nextSeq, await M.netBilledSql(db, H)];
+same('H: a figure is what is billed already: 1,500 is the first instalment', await upload(RM(1500)), [{ ok: true, applied: 1 }, RM(1500), 2, RM(1500)]);
+same('H: 0 or blank is not given, and reads as billed whole, as it always did', await upload(0), [{ ok: true, applied: 1 }, null, null, RM(15000)]);
 check('every journal balances', sb.tables.journal_entries.every((e) => sb.tables.journal_entry_lines.filter((l) => String(l.journal_entry_id) === String(e.id)).reduce((s, l) => s + Number(l.debit_sen ?? 0) - Number(l.credit_sen ?? 0), 0) === 0));
 
 console.log(`\n${passes} passed, ${fails} failed`);
