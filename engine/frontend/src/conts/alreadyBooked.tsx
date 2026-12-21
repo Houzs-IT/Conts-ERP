@@ -74,10 +74,10 @@ function Match({ m }: { m: BookedMatch }) {
   );
 }
 
-async function confirmed(matches: BookedMatch[], title: string, lead: string): Promise<boolean> {
+async function confirmed(matches: BookedMatch[], title: string, lead: string, confirmLabel: string): Promise<boolean> {
   if (matches.length === 0) return true;
   return serviceConfirm({
-    title, danger: true, confirmLabel: "Not the same, save it", cancelLabel: "Go back and check",
+    title, danger: true, confirmLabel, cancelLabel: "Go back and check",
     body: (
       <span style={{ ...line, maxHeight: "50vh", overflowY: "auto" }} data-testid="already-booked">
         {lead}
@@ -89,7 +89,7 @@ async function confirmed(matches: BookedMatch[], title: string, lead: string): P
 
 /** Before a new AP invoice is saved: true to save it. */
 export const billIsNew = async (ask: Ask): Promise<boolean> =>
-  confirmed(await bookedBefore(ask), "Is this bill in the books already?", "It looks like one already in. The same bill entered twice is a cost counted twice.");
+  confirmed(await bookedBefore(ask), "Is this bill in the books already?", "It looks like one already in. The same bill entered twice is a cost counted twice.", "Not the same, save it");
 
 /** Before a new payment voucher is saved: true to save it. `paying`: the requests and claims it pays, when it was made
  *  from them; otherwise it is asked about as typed. */
@@ -98,5 +98,5 @@ export const paymentIsNew = async (typed: Ask, paying: ReadonlyArray<{ paymentRe
   const requestIds = ids(paying.map((p) => p.paymentRequestId));
   const receiptIds = ids(paying.map((p) => p.staffReceiptId));
   return confirmed(await bookedBefore(requestIds.length + receiptIds.length ? { requestIds, receiptIds } : { ...typed, voucher: true }),
-    "Has this been paid already?", "It looks like a paper already in. Check it before paying again.");
+    "Has this been paid already?", "It looks like a paper already in. Check it before paying again.", "Save it anyway");
 };

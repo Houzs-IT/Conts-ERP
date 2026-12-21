@@ -74,7 +74,7 @@ describe("a new payment voucher", () => {
     expect(sent()).toEqual({ requestIds: ["q-1"], receiptIds: ["r-1"] });
     expect(screen.getByText("PRQ-2611-056 looks like")).toBeTruthy();
     expect(screen.getByRole("link").getAttribute("href")).toBe("/scm/payment-vouchers/v-1");
-    fireEvent.click(screen.getByText("Not the same, save it"));
+    fireEvent.click(screen.getByText("Save it anyway"));
     expect(await saved).toBe(true);
   });
 });

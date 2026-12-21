@@ -89,7 +89,9 @@ describe('a voucher cancelled while its copy stands', () => {
     expect(of('payment_requests', 'Q1').status).toBe('SUBMITTED');
   });
 
-  test('two that could be it, or a request another voucher pays already: nothing moves', async () => {
+  test('one paying a supplier\'s bill, two that could be it, or a request another voucher pays already: nothing moves', async () => {
+    const paysBill = await cancel({ payment_vouchers: paidAlone(), payment_voucher_lines: itsLines(), pv_allocations: [{ id: 'al', pv_id: 'b', ap_invoice_id: 'A', amount_sen: 20_000 }] });
+    expect([paysBill.body.handedOver, paysBill.of('payment_requests', 'Q1').status]).toEqual([undefined, 'SUBMITTED']);
     const two = await cancel({ payment_vouchers: [...paidAlone(), pv('c')], payment_voucher_lines: [...itsLines(), line('c', 1)] });
     expect([two.body.handedOver, two.of('payment_requests', 'Q1').status]).toEqual([undefined, 'SUBMITTED']);
     const paidAgain = await cancel({ payment_vouchers: [...paidAlone(), pv('c', { payment_request_id: 'Q1', payee_name: 'FAST NET' })], payment_voucher_lines: [...itsLines(), line('c', 1, { payment_request_id: 'Q1' })] });

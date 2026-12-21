@@ -49,8 +49,9 @@ async function handOver(sb: Db, pvId: string): Promise<{ id: string; pvNumber: s
   if (copies.length !== 1) return null;
   const [copy] = copies as [Voucher];
   const its = await linesOf(sb, copy.id);
+  const bills = await read(sb.from('pv_allocations').select('id').eq('pv_id', copy.id));
   const one = papers.length === 1;
-  if (its.some(l => named(linkOf(l))) || (!one && (its.length !== lines.length || its.some((l, i) => l.amount_sen !== lines[i]!.amount_sen)))) return null;
+  if (bills.length || its.some(l => named(linkOf(l))) || (!one && (its.length !== lines.length || its.some((l, i) => l.amount_sen !== lines[i]!.amount_sen)))) return null;
 
   const now = new Date().toISOString();
   if (one) await read(sb.from('payment_vouchers').update({ payment_request_id: pays[0]!.paymentRequestId, staff_receipt_id: pays[0]!.staffReceiptId, updated_at: now }).eq('id', copy.id));
