@@ -160,14 +160,18 @@ export function newPageFor(room: string, marks: Readonly<Record<string, boolean>
   return (sources.rooms[room] as DocSection | undefined)?.pageBreakBefore ?? false;
 }
 
-/** Marks after the room list changes: a room no longer listed drops its mark; a renamed room keeps its flag under the new name. */
+/** Marks after the room list changes. A room no longer listed gets an explicit false, so a saved flag cannot come back when a room of that name is added again. A renamed room takes its flag under the new name. */
 export function marksAfterRoomChange(
   marks: Readonly<Record<string, boolean>>,
   rooms: readonly string[],
+  sources: QuoteSources,
   rename?: { from: string; to: string; on: boolean },
 ): Record<string, boolean> {
-  const kept = Object.entries(marks).filter(([r]) => r !== rename?.from && rooms.includes(r));
-  return Object.fromEntries(rename ? [...kept, [rename.to, rename.on]] : kept);
+  const out: Record<string, boolean> = {};
+  for (const r of new Set([...Object.keys(marks), ...Object.keys(sources.rooms)])) if (!rooms.includes(r)) out[r] = false;
+  for (const [r, on] of Object.entries(marks)) if (rooms.includes(r)) out[r] = on;
+  if (rename) out[rename.to] = rename.on;
+  return out;
 }
 
 /** The form's rooms and rows as the quotation's sections. A row with no product and nothing saved behind it is left out. */
@@ -234,7 +238,7 @@ export function quotationLines(sections: readonly DocSection[]): { rows: Quotati
   sections.forEach((s, si) => {
     const room = s.heading.trim() || DEFAULT_ROOM;
     if (!order.some((r) => r.toLowerCase() === room.toLowerCase())) order.push(room);
-    if (s.pageBreakBefore && !breakBefore.includes(room)) breakBefore.push(room);
+    if (s.pageBreakBefore) breakBefore.push(room);
     if (s.lumpSumSen != null) {
       const id = `lump-${si}`;
       rows.push({ id, item_code: 'RENO-ADJUST', description: room, description2: null, uom: 'LOT', qty: 1, unit_price_sen: s.lumpSumSen, discount_sen: 0, total_sen: s.lumpSumSen });

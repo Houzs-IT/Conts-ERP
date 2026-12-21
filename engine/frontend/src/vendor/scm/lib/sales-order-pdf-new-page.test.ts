@@ -56,7 +56,9 @@ describe('sales order PDF: a room marked New page', () => {
     const drawn = await printedPages(['PAINTING']);
     expect(pageOf(drawn, 'Plaster wall').length).toBeGreaterThan(0);
     expect(pageOf(drawn, 'Plaster wall').every((p) => p === 1)).toBe(true);
+    expect(pageOf(drawn, 'PAINTING').length).toBeGreaterThan(0);
     expect(pageOf(drawn, 'PAINTING').every((p) => p === 2)).toBe(true);
+    expect(pageOf(drawn, 'Paint walls').length).toBeGreaterThan(0);
     expect(pageOf(drawn, 'Paint walls').every((p) => p === 2)).toBe(true);
   });
 
@@ -68,7 +70,7 @@ describe('sales order PDF: a room marked New page', () => {
 
   test('no room marked: everything stays on page 1', async () => {
     const drawn = await printedPages([]);
-    expect(pageOf(drawn, 'Paint walls').every((p) => p === 1)).toBe(true);
+    expect(pageOf(drawn, 'Paint walls')).toEqual([1]);
     expect(drawn.some((d) => d.text === 'Page 1 of 1')).toBe(true);
   });
 });

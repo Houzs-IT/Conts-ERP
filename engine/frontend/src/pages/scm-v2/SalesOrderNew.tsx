@@ -2808,7 +2808,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
             rooms={renoRooms}
             onRoomsChange={(next, rename) => {
               setRenoRooms(next);
-              setRenoPageBreaks((m) => marksAfterRoomChange(m, next, rename && { ...rename, on: newPageFor(rename.from, m, quoteSources.current) }));
+              setRenoPageBreaks((m) => marksAfterRoomChange(m, next, quoteSources.current, rename && { ...rename, on: newPageFor(rename.from, m, quoteSources.current) }));
               if (rename) setRenoLineRoom((m) => Object.fromEntries(Object.entries(m).map(([k, r]) => [k, r === rename.from ? rename.to : r])));
             }}
             pageBreak={asQuotation && !(quoteTemplateId && lines.every((l) => l.itemCode.trim() === '')) ? {

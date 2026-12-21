@@ -41,9 +41,23 @@ describe('the New page box shows the flag the save will use', () => {
     expect(flags(sectionsFromForm(['toString'], [], {}, seed([]).sources))).toEqual([false]);
   });
 
-  test('a room renamed keeps its mark under the new name, a removed room drops it', () => {
-    expect(marksAfterRoomChange({ PAINTING: true, LIVING: false }, ['LIVING', 'WALL'], { from: 'PAINTING', to: 'WALL', on: true }))
-      .toEqual({ LIVING: false, WALL: true });
-    expect(marksAfterRoomChange({ PAINTING: true }, ['LIVING'])).toEqual({});
+  test('a room renamed keeps its mark under the new name, a removed room is marked off', () => {
+    const s = seed([section('LIVING', [line()]), section('PAINTING', [line()])]);
+    expect(marksAfterRoomChange({ PAINTING: true, LIVING: false }, ['LIVING', 'WALL'], s.sources, { from: 'PAINTING', to: 'WALL', on: true }))
+      .toEqual({ PAINTING: false, LIVING: false, WALL: true });
+    expect(marksAfterRoomChange({ PAINTING: true }, ['LIVING'], s.sources)).toEqual({ PAINTING: false });
+  });
+
+  test('a room deleted then added again under the same name is not marked from its saved flag', () => {
+    const s = seed([section('LIVING', [line()]), section('PAINTING', [line()], { pageBreakBefore: true })]);
+    const afterDelete = marksAfterRoomChange({ PAINTING: false }, ['LIVING'], s.sources);
+    expect(newPageFor('PAINTING', afterDelete, s.sources)).toBe(false);
+  });
+
+  test('a room renamed away and a new room taking its old name is not marked from the saved flag', () => {
+    const s = seed([section('LIVING', [line()]), section('PAINTING', [line()], { pageBreakBefore: true })]);
+    const afterRename = marksAfterRoomChange({}, ['LIVING', 'WALL'], s.sources, { from: 'PAINTING', to: 'WALL', on: true });
+    expect(newPageFor('PAINTING', afterRename, s.sources)).toBe(false);
+    expect(newPageFor('WALL', afterRename, s.sources)).toBe(true);
   });
 });
