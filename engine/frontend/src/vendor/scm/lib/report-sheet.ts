@@ -30,7 +30,14 @@ export type SheetColumn = {
 /** sen for an amount column, one-decimal % for a pct column, a string for text; null prints a dash. */
 export type SheetValue = number | string | null;
 export type SheetRow = { kind: SheetRowKind; depth: number; label: string; cells: SheetValue[] };
-export type SheetTable = { columns: SheetColumn[]; rows: SheetRow[] };
+export type SheetTable = {
+  columns: SheetColumn[];
+  rows: SheetRow[];
+  /** Conts: what the header says over the name column; blank when absent. */
+  title?: string;
+  /** Conts: a small table that goes with the report's own. It never decides the paper. */
+  side?: boolean;
+};
 export type ReportSheet = {
   title: string;
   subtitle: string;

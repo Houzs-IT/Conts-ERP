@@ -4,36 +4,42 @@
  *    LT  income = Net Reservation Income (GP);  cost = Owner payout
  *    R2R income = Net Income (GP);              cost = Owner payout
  *  LM (listing management) comes from the ledger, not from here. Own use and No contract are not part of the split.
- *  Amounts in sen. */
+ *  Amounts in sen.
+ *
+ *  `cleaning`: the cleaning charged to these units, already taken off their income above. The ledger books no such cost in
+ *  Rental (the cleaners' pay is the Cleaning team's), so the page names it when it compares itself with the ledger.
+ *
+ *  `rentUnits`: every LT and R2R unit. Finance books any tenant's rent on one ledger account, the one LM reads (550-0060),
+ *  so the engine asks whose rent each line is: an LT or R2R unit's is not listing management's. It counts once (chew,
+ *  21 Dec 2026): `counted` says the split already has the unit's rent, from its rent to rent contract. */
 import { overallFigures, type OverallInput, type ReportGroup } from './ownerOverall';
 
+export interface RentUnit { unitId: string; type: 'lt' | 'r2r'; counted: boolean }
 export interface RentalSplit {
   ps: { income: number; units: number };
   lt: { income: number; cost: number; units: number };
   r2r: { income: number; cost: number; units: number };
+  cleaning: number;
+  rentUnits: RentUnit[];
 }
 
-export const emptySplit = (): RentalSplit => ({ ps: { income: 0, units: 0 }, lt: { income: 0, cost: 0, units: 0 }, r2r: { income: 0, cost: 0, units: 0 } });
+/** What the split reads on a Unit report row. `rentIn`: the part of its revenue that is the tenant's rent by a rent to
+ *  rent's contract. `unitIds`: a row standing for one unit's two listings (listingFold.ts). */
+export type SplitRow = OverallInput & { group: ReportGroup; unitId: string; unitIds?: readonly string[]; rentIn?: number };
 
-/** One month's split from the Unit report's rows (each its inputs and its group). */
-export function rentalSplitOf(rows: readonly (OverallInput & { group: ReportGroup })[]): RentalSplit {
-  const s = emptySplit();
+const TYPE: Partial<Record<ReportGroup, 'lt' | 'r2r'>> = { LT: 'lt', RTR: 'r2r' };
+
+/** One month's split from the Unit report's rows. */
+export function rentalSplitOf(rows: readonly SplitRow[]): RentalSplit {
+  const s: RentalSplit = { ps: { income: 0, units: 0 }, lt: { income: 0, cost: 0, units: 0 }, r2r: { income: 0, cost: 0, units: 0 }, cleaning: 0, rentUnits: [] };
   for (const row of rows) {
+    const type = TYPE[row.group];
+    if (!type && row.group !== 'PS') continue;
     const f = overallFigures(row);
-    if (row.group === 'PS') { s.ps.income += f.gainLoss; s.ps.units++; }
-    else if (row.group === 'LT') { s.lt.income += f.gp; s.lt.cost += f.payout; s.lt.units++; }
-    else if (row.group === 'RTR') { s.r2r.income += f.gp; s.r2r.cost += f.payout; s.r2r.units++; }
-  }
-  return s;
-}
-
-/** Months added together (the page shows a period as one total). */
-export function addSplits(list: readonly RentalSplit[]): RentalSplit {
-  const s = emptySplit();
-  for (const x of list) {
-    s.ps.income += x.ps.income; s.ps.units += x.ps.units;
-    s.lt.income += x.lt.income; s.lt.cost += x.lt.cost; s.lt.units += x.lt.units;
-    s.r2r.income += x.r2r.income; s.r2r.cost += x.r2r.cost; s.r2r.units += x.r2r.units;
+    s.cleaning += f.cleaning;
+    if (!type) { s.ps.income += f.gainLoss; s.ps.units++; continue; }
+    s[type].income += f.gp; s[type].cost += f.payout; s[type].units++;
+    for (const unitId of row.unitIds ?? [row.unitId]) s.rentUnits.push({ unitId, type, counted: !!row.rentIn });
   }
   return s;
 }

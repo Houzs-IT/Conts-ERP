@@ -27,7 +27,7 @@
 import { Hono } from 'hono';
 import { describe, expect, test } from 'vitest';
 import { fakeSb, type Row } from '../src/scm/lib/fake-postgrest';
-import { pnlReport, balanceSheetReport } from '../src/scm/routes/accounting-reports';
+import { pnlReport, balanceSheetReport, readWindows } from '../src/scm/routes/accounting-reports';
 
 const CO = 2;
 
@@ -208,6 +208,30 @@ describe('a reversal pair is nothing in either month (docs/bugs/0923)', () => {
   });
 });
 
+/* Year to date (chew, 21 Dec 2026): paginateAll stops at 50,000 lines and says nothing, and a year of the ledger is more. */
+describe('a long period is read month by month', () => {
+  test('its months, whole, from the day it starts to the day it ends; 24 pieces at most', () => {
+    expect(readWindows('2026-09-15', '2026-11-20')).toEqual([
+      { from: '2026-09-15', to: '2026-09-30' }, { from: '2026-10-01', to: '2026-10-31' }, { from: '2026-11-01', to: '2026-11-20' },
+    ]);
+    expect(readWindows('2026-12-01', '2027-02-28').map((w) => w.to)).toEqual(['2026-12-31', '2027-01-31', '2027-02-28']);
+    expect(readWindows('2026-11-01', '2026-11-30')).toEqual([{ from: '2026-11-01', to: '2026-11-30' }]);
+    expect(readWindows(null, '2026-11-30')).toEqual([{ from: null, to: '2026-11-30' }]);
+    expect(readWindows('2026-11-30', '2026-11-01')).toEqual([{ from: '2026-11-30', to: '2026-11-01' }]);
+    const decade = readWindows('2020-01-01', '2029-12-31');
+    expect(decade).toHaveLength(24);
+    expect(decade.slice(0, 2)).toEqual([{ from: '2020-01-01', to: '2020-05-31' }, { from: '2020-06-01', to: '2020-10-31' }]);
+    expect(decade.at(-1)).toEqual({ from: '2029-08-01', to: '2029-12-31' });
+  });
+
+  test('more than 50,000 lines are all counted', async () => {
+    const months = ['2026-06-10', '2026-07-10', '2026-08-10'];
+    const { app } = harness(Array.from({ length: 51_000 }, (_, i) => gl('501-0000', 'INCOME', 0, 100, { entry_date: months[i % 3]! })), []);
+    const b = await (await app.request('/accounting/reports/pnl?from=2026-06-01&to=2026-08-31')).json() as { totals: Record<string, number> };
+    expect(b.totals.tradingIncomeSen).toBe(5_100_000);
+  });
+});
+
 describe('the stock lines read the engine as of the date (owner 2026-09-21: 报表选 8月31号就应该显示当时 stock 拥有的 amount)', () => {
   test('a range that starts after goods arrived opens on them and closes on what is left; the buckets each print their own line; the month-close pair in the GL never counts twice', async () => {
     const { app } = harness(WORLD, [
@@ -361,6 +385,34 @@ describe('the P&L by sub-department', () => {
     expect(tc.expenses.map((l) => [l.code, l.amountSen])).toEqual([['900-A001', 7_000]]);
     const dc = await (await pnl(app, 'subDepartment=s-dc')).json() as Pnl;
     expect(dc.expenses.map((l) => [l.code, l.amountSen])).toEqual([['900-A001', 2_000]]);
+  });
+
+  /* The Overall page's By department table (chew, 21 Dec 2026: the departments' P&Ls did not add up to Overall). */
+  test('the whole company comes back by department and sub-department too, and the parts add up to it', async () => {
+    const { app } = harness([
+      ...ROWS,
+      gl('501-0000', 'INCOME', 0, 100_000, { department: 'supply', sub_department_id: 's-tc' }),
+      gl('601-0003', 'EXPENSE', 60_000, 0, { department: 'supply', sub_department_id: 's-tc' }),
+      gl('900-A001', 'EXPENSE', 12_000, 0, { department: 'shared' }),
+      gl('950-0000', 'EXPENSE', 700, 0),
+      gl('900-A001', 'EXPENSE', 99_999, 0, { department: 'shared', posted: false }),
+    ]);
+    type Totals = Record<string, number>;
+    const body = async (q: string) => (await (await pnl(app, q)).json()) as { totals: Totals; departments: Array<{ department: string | null; subDepartmentId: string | null; totals: Totals }> };
+    const all = await body('');
+    const net = (department: string | null, sub: string | null = null) => all.departments.find((d) => d.department === department && d.subDepartmentId === sub)?.totals.netProfitSen;
+    expect(net('rental')).toBe(150_000 - 3_000);
+    expect(net('rental', 's-cln')).toBe(-5_000);
+    expect(net('supply', 's-tc')).toBe(100_000 - 60_000);
+    /* The closing stock of 10,000 is the supply chain's, on its lines that name no sub-department. */
+    expect(net('supply')).toBe(10_000);
+    expect(net('shared')).toBe(-12_000);
+    expect(net(null)).toBe(-700);
+    for (const key of Object.keys(all.totals)) expect([key, all.departments.reduce((n, d) => n + d.totals[key]!, 0)]).toEqual([key, all.totals[key]]);
+    /* Rental alone names only its own parts, and holds no stock. */
+    const rental = await body('department=rental');
+    expect(rental.departments.map((d) => [d.department, d.subDepartmentId])).toEqual([['rental', null], ['rental', 's-cln']]);
+    expect(rental.departments.reduce((n, d) => n + d.totals.netProfitSen!, 0)).toBe(rental.totals.netProfitSen);
   });
 
   test('an unknown sub-department is a 400', async () => {

@@ -6,10 +6,10 @@ import { register } from 'node:module';
 register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
   try { return await next(s, c); } catch (e) { if (s.startsWith('.') && !/\\.[a-z]+$/.test(s)) return next(s + '.ts', c); throw e; }
 }`));
-const { rentalSplitOf, addSplits } = await import('./rentalSplit.ts');
+const { rentalSplitOf } = await import('./rentalSplit.ts');
 
 const row = (group, contract, revenue, deductions, ownerPct, ltGrr, o2 = 0, agentPct = 0) => ({
-  group, contract, revenue, cleaning: deductions, utilities: 0, additional: 0, misc: 0, electricity: 0, water: 0, internet: 0, sewerage: 0,
+  group, unitId: `${group}-1`, contract, revenue, cleaning: deductions, utilities: 0, additional: 0, misc: 0, electricity: 0, water: 0, internet: 0, sewerage: 0,
   ownerPct, agentPct, ltGrr, o2, nights: 0, days: 30,
 });
 
@@ -29,11 +29,34 @@ test('PS is the Operator share before the agent; LT and R2R are Net Income less 
     ps: { income: 20000, units: 1 },
     lt: { income: 250000, cost: 205000, units: 1 },
     r2r: { income: 90000, cost: 100000, units: 1 },
+    // The three units' cleaning; the own-use unit's stays out with it.
+    cleaning: 80000,
+    rentUnits: [{ unitId: 'LT-1', type: 'lt', counted: false }, { unitId: 'RTR-1', type: 'r2r', counted: false }],
   });
 });
 
-test('months add up', () => {
-  const a = rentalSplitOf([row('LT', 'LT', 300000, 50000, 0, 200000)]);
-  const b = rentalSplitOf([row('LT', 'LT', 100000, 0, 0, 80000), row('PS', 'PS', 10000, 0, 70, 0)]);
-  assert.deepEqual(addSplits([a, b]), { ps: { income: 3000, units: 1 }, lt: { income: 350000, cost: 280000, units: 2 }, r2r: { income: 0, cost: 0, units: 0 } });
+test("the LT and R2R units are named, each with whether its rent is in the split, so the ledger's rent counts once", () => {
+  const s = rentalSplitOf([
+    // Let to a tenant whose rent only the ledger has: no income here, the owner still paid.
+    { ...row('LT', 'LT', 0, 0, 0, 200000), unitId: 'tenant' },
+    // Stays, then a tenant in the same month: the stays are here, the tenant's rent is not.
+    { ...row('LT', 'LT', 100000, 0, 0, 80000), unitId: 'stays-then-tenant' },
+    // A rent to rent whose contract gives the tenant's rent: here already. Without that amount: only the ledger has it.
+    { ...row('RTR', 'LT', 300000, 0, 0, 250000), unitId: 'leased', rentIn: 300000 },
+    { ...row('RTR', 'LT', 0, 0, 0, 250000), unitId: 'no-rent-out', rentIn: 0 },
+    // One unit under two listings: its rent may be booked on either.
+    { ...row('LT', 'LT', 0, 0, 0, 80000), unitId: 'main', unitIds: ['main', 'second'] },
+    // Listing management is LM's own rent, and a share is no tenant's: neither is named.
+    { ...row('MANAGE', 'PS', 50000, 0, 100, 0), unitId: 'managed' },
+    { ...row('PS', 'PS', 50000, 0, 70, 0), unitId: 'shared' },
+  ]);
+  assert.deepEqual(s.rentUnits, [
+    { unitId: 'tenant', type: 'lt', counted: false },
+    { unitId: 'stays-then-tenant', type: 'lt', counted: false },
+    { unitId: 'leased', type: 'r2r', counted: true },
+    { unitId: 'no-rent-out', type: 'r2r', counted: false },
+    { unitId: 'main', type: 'lt', counted: false },
+    { unitId: 'second', type: 'lt', counted: false },
+  ]);
+  assert.deepEqual(s.lt, { income: 100000, cost: 360000, units: 3 });
 });
