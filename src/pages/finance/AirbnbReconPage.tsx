@@ -775,18 +775,31 @@ function TypeForm({ value, onClose, onSaved }: {
 
 function BankTable({ payouts, loose, month, onPosted }: { payouts: NonNullable<Payload['payouts']>; loose: NonNullable<Payload['loose']>; month: string; onPosted: () => void }) {
   const [open, setOpen] = useState<NonNullable<Payload['payouts']>[number] | null>(null);
+  /* Whether each transfer's journal entry is made yet (finance, 21 Dec 2026: "display a status if the journal entry is
+     created for that payout"), and a switch to see only the ones still to do. */
+  const [toDoOnly, setToDoOnly] = useState(false);
   const total = payouts.reduce((n, p) => n + p.paidOut, 0);
+  const made = payouts.filter(p => p.journal).length;
+  const toDo = payouts.length - made;
+  const shown = toDoOnly ? payouts.filter(p => !p.journal) : payouts;
   const columns: Column<NonNullable<Payload['payouts']>[number]>[] = [
     { key: 'date', label: 'Date', type: 'date', value: p => p.date, phone: 'title', width: 110 },
     { key: 'arrivingBy', label: 'Arriving by', type: 'date', value: p => p.arrivingBy, width: 110 },
     { key: 'details', label: 'Details', value: p => p.details, width: 260 },
     { key: 'reference', label: 'Reference', value: p => p.referenceCode, width: 160 },
+    { key: 'journal', label: 'Journal entry', value: p => p.journal?.jeNo ?? 'Not created', width: 140,
+      render: p => p.journal ? <StatusBadge tone="success" label={p.journal.jeNo} size="sm" /> : <StatusBadge tone="neutral" outline label="Not created" size="sm" /> },
     { key: 'paidOut', label: 'Paid out (RM)', type: 'money', align: 'right', value: p => p.paidOut, phone: 'right', width: 120 },
   ];
   return (
     <div className="flex flex-col gap-3">
-      <DataTable id="airbnb-recon.bank" urlPrefix="p" columns={columns} rows={payouts} rowKey={p => p.id} exportName={`airbnb-bank-transfers-${month}`}
-        above={<div className="px-4 py-2 text-meta text-muted-ink">{plural(payouts.length, 'transfer')}, total <span className="font-semibold text-ink tabular-nums">{rm(total)}</span>.</div>}
+      <DataTable id="airbnb-recon.bank" urlPrefix="p" columns={columns} rows={shown} rowKey={p => p.id} exportName={`airbnb-bank-transfers-${month}`}
+        above={<div className="px-4 py-2 text-meta text-muted-ink flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span>{plural(payouts.length, 'transfer')}, total <span className="font-semibold text-ink tabular-nums">{rm(total)}</span>.
+            {payouts.length > 0 && <> Journal entry made for <span className="font-semibold text-ink tabular-nums">{count(made)}</span>, <span className="font-semibold text-ink tabular-nums">{count(toDo)}</span> still to do.</>}</span>
+          {(toDo > 0 || toDoOnly) && <Button size="sm" variant={toDoOnly ? 'primary' : 'secondary'} onClick={() => setToDoOnly(v => !v)}>
+            {toDoOnly ? 'Show every transfer' : 'Show only the ones still to do'}</Button>}
+        </div>}
         noun={['transfer', 'transfers']} empty={{ title: 'No bank transfers this month.' }} onRowClick={setOpen} />
       {open && <PayoutJournal payout={open} onClose={() => setOpen(null)} onPosted={onPosted} />}
       {loose.length > 0 && (
