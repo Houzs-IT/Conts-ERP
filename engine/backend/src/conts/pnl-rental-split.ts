@@ -11,7 +11,7 @@
 //   cleaning               — the cleaning charged to these units, already off their income
 // LM (listing management) is not here: the page reads it from the ledger (550-0060 Long Term Income). Finance books any
 // tenant's rent there, an LT or R2R unit's too, so `rent` says how much of the month's 550-0060 is theirs, not LM's
-// (chew, 21 Dec 2026: the R2R units' rent counted twice, in R2R from their contracts and in LM from the ledger):
+// (finance, 21 Dec 2026: the R2R units' rent counted twice, in R2R from their contracts and in LM from the ledger):
 //   rent: { lt, r2r }      — rent only the ledger has: it joins its unit's own column
 //   rent: { counted }      — rent the split already has, from the unit's rent to rent contract: it is left out
 //

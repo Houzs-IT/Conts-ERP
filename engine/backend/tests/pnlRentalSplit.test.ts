@@ -56,7 +56,7 @@ describe('who reads it', () => {
   });
 });
 
-/* Finance books every tenant's rent on 550-0060, which LM reads (chew, 21 Dec 2026: an R2R unit's counted twice). */
+/* Finance books every tenant's rent on 550-0060, which LM reads (finance, 21 Dec 2026: an R2R unit's counted twice). */
 describe("the LT and R2R units' rent on 550-0060", () => {
   const rent = (unit: string | null, credit: number, over: Row = {}): Row => ({
     company_id: 1, account_code: RENT_ACCOUNT, department: 'rental', unit_id: unit, debit_sen: 0, credit_sen: credit,

@@ -208,7 +208,7 @@ describe('a reversal pair is nothing in either month (docs/bugs/0923)', () => {
   });
 });
 
-/* Year to date (chew, 21 Dec 2026): paginateAll stops at 50,000 lines and says nothing, and a year of the ledger is more. */
+/* Year to date (finance, 21 Dec 2026): paginateAll stops at 50,000 lines and says nothing, and a year of the ledger is more. */
 describe('a long period is read month by month', () => {
   test('its months, whole, from the day it starts to the day it ends; 24 pieces at most', () => {
     expect(readWindows('2026-09-15', '2026-11-20')).toEqual([
@@ -387,7 +387,7 @@ describe('the P&L by sub-department', () => {
     expect(dc.expenses.map((l) => [l.code, l.amountSen])).toEqual([['900-A001', 2_000]]);
   });
 
-  /* The Overall page's By department table (chew, 21 Dec 2026: the departments' P&Ls did not add up to Overall). */
+  /* The Overall page's By department table (finance, 21 Dec 2026: the departments' P&Ls did not add up to Overall). */
   test('the whole company comes back by department and sub-department too, and the parts add up to it', async () => {
     const { app } = harness([
       ...ROWS,

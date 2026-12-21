@@ -6,7 +6,7 @@
 //       Cleaning    — the Cleaning team (a Rental sub-department named for cleaning);
 //       Maintenance — the Maintenance team (a Rental sub-department named for maintenance);
 //   · Renovation  — the Renovation department;
-//   · Company     — what no department carries (chew, 21 Dec 2026: without it the others did not add up to Overall).
+//   · Company     — what no department carries (finance, 21 Dec 2026: without it the others did not add up to Overall).
 // Rental is worked out as Rental less the two teams so the three always add up to the Rental department: a line tagged
 // to any other Rental sub-department, or to none, stays in Rental. Every figure is linear (amounts, subtotals, totals),
 // so taking one P&L from another, line by line, is exact.
@@ -73,7 +73,7 @@ const withPcts = (lines: FlatLine[]): FlatLine[] => {
 
 /** A P&L less others, line by line. Lines keep the first P&L's order; a line only the others have is left out (a
     team's lines are always within its department's). An account that was all the others' goes, and a category left with
-    nothing under it (chew, 21 Dec 2026: Rental showed the Cleaning team's accounts at 0.00). Every % is worked on what
+    nothing under it (finance, 21 Dec 2026: Rental showed the Cleaning team's accounts at 0.00). Every % is worked on what
     is left: % of its income. */
 export function lessLines(plus: FlatLine[], minus: FlatLine[][]): FlatLine[] {
   if (minus.length === 0) return withPcts(plus);
@@ -91,7 +91,7 @@ export function lessLines(plus: FlatLine[], minus: FlatLine[][]): FlatLine[] {
 
 /* ── The period ─────────────────────────────────────────────────────────── */
 
-/** How many months the page shows, the chosen one and those before it; "ytd": from the fiscal year's first month (chew,
+/** How many months the page shows, the chosen one and those before it; "ytd": from the fiscal year's first month (finance,
     21 Dec 2026). */
 export const SPANS = [1, 3, 6, 12, "ytd"] as const;
 export type Span = (typeof SPANS)[number];
@@ -106,7 +106,7 @@ export const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Au
 export const monthWords = (ym: string): string => `${MONTH_NAMES[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`;
 
 /** The columns: one month alone; or the months together first, then each month, newest first. `start`, the day the books
-    start: no month before it (chew, 21 Dec 2026: the opening entry, last year's whole figures dated the day before, read
+    start: no month before it (finance, 21 Dec 2026: the opening entry, last year's whole figures dated the day before, read
     as that month's own). */
 export function periodColumns(latest: string, count: number, start: string | null = null): MonthColumn[] {
   const several = monthsBack(latest, count, start).length > 1;
@@ -157,7 +157,7 @@ export const sideSheet = (title: string, columns: readonly SideColumn[], rows: r
   rows: rows.map((l) => ({ kind: l.kind, depth: l.depth, label: l.label, cells: columns.map((c): SheetValue => l.cells[c.key]?.amountSen ?? "") })),
 });
 
-/* ── Overall, by department (chew, 21 Dec 2026) ─────────────────────────── */
+/* ── Overall, by department (finance, 21 Dec 2026) ─────────────────────────── */
 
 /** One department and sub-department's totals, as the whole company's P&L answers them (accounting-reports.ts). */
 export type PnlPart = {
@@ -219,7 +219,7 @@ export function departmentRows(parts: readonly PnlPart[], list: readonly SubDepa
 // the agent's cut); LT and R2R their Net Income, less the Owner payout as Rental (Cost); LM the ledger's 550-0060 Long
 // Term Income; with several months the columns show the period as one total.
 // Finance books every tenant's rent on 550-0060, an LT or R2R unit's too, so LM is what is left of it once theirs is out
-// (chew, 21 Dec 2026: an R2R unit's rent counted twice, in R2R from its contract and in LM from the ledger). Rent only
+// (finance, 21 Dec 2026: an R2R unit's rent counted twice, in R2R from its contract and in LM from the ledger). Rent only
 // the ledger has joins its unit's own column; rent the Unit report has from the contract is not added again.
 
 /** The Unit report's totals for a month or a period, in sen (GET /accounting/reports/rental-split). `cleaning`: the
@@ -304,7 +304,7 @@ export const splitTilesOf = (lines: readonly MonthlyLine[]) => {
   return { grossProfitSen, incomeSen, costSen: at("split:cost"), marginPct: pctOf(grossProfitSen, incomeSen) };
 };
 
-/* ── Rental, compared with the ledger (chew, 21 Dec 2026) ───────────────── */
+/* ── Rental, compared with the ledger (finance, 21 Dec 2026) ───────────────── */
 
 /** The costs of sales the Unit report has a figure for, by ledger account: the utilities, the cleaning, the maintenance
     owners pay back, and the owners' rent and share. Any other cost of sales is in the ledger alone. */

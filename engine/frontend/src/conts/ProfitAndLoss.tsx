@@ -8,7 +8,7 @@
 // department's totals; then the statement, one column for one month, or the months together first and then each month,
 // newest first; on Rental, what sets its profit apart from the ledger's. Each column is the ledger's own P&L for its
 // period, so it never argues with the General Ledger. No month before the books start (Ledger setup): the day before
-// holds the opening entry, last year's whole figures (chew, 21 Dec 2026). A figure is the positive amount it is; only a
+// holds the opening entry, last year's whole figures (finance, 21 Dec 2026). A figure is the positive amount it is; only a
 // line whose credits beat its debits prints in parentheses (fmtSenPlain, as every Finance report).
 import { useMemo, useState, type CSSProperties } from "react";
 import { Link, useSearchParams } from "react-router-dom";

@@ -82,7 +82,7 @@ const NO_PERM = { error: "You don't have permission to read the financial statem
 
 export type AccountRow = { account_code: string; account_name?: string | null; account_type: string; section: string | null };
 export type SumRow = { code: string; name: string; type: string; drSen: number; crSen: number };
-/** Conts (chew, 21 Dec 2026): the same sums for the lines tagged to one department and sub-department. */
+/** Conts (finance, 21 Dec 2026): the same sums for the lines tagged to one department and sub-department. */
 export type SumPart = { department: string | null; subDepartmentId: string | null; sums: SumRow[] };
 
 /** Sum the GL lines the books count per account inside [from, to] — posted,
@@ -116,7 +116,7 @@ export async function loadSums(
   return { ok: true, sums: sumGlRows(rows), parts: sumParts(rows) };
 }
 
-/** Conts (chew, 21 Dec 2026, Year to date): a range cut into its months, 24 pieces at most. A year of the ledger is more
+/** Conts (finance, 21 Dec 2026, Year to date): a range cut into its months, 24 pieces at most. A year of the ledger is more
     lines than one paginateAll reads (it stops at 50,000 and says nothing), and each page of one long read would sort the
     whole year again. */
 export function readWindows(from: string | null, to: string | null): Array<{ from: string | null; to: string | null }> {
@@ -315,7 +315,7 @@ export type PnlReport = {
   stock: { closingProvisional: boolean; asOf: string };
   layout: { stored: boolean; baseSen: number | null; tradingIncome: LaidNode[]; costOfSales: LaidNode[]; otherIncome: LaidNode[]; expenses: LaidNode[]; taxation: LaidNode[] };
   totals: PnlTotals;
-  /** Conts (chew, 21 Dec 2026): the totals of each department and sub-department the lines are tagged to, which add up to
+  /** Conts (finance, 21 Dec 2026): the totals of each department and sub-department the lines are tagged to, which add up to
       `totals`; the stock lines are the supply chain's. Absent when the source has no parts (the Dashboard). */
   departments?: Array<{ department: string | null; subDepartmentId: string | null; totals: PnlTotals }>;
 };

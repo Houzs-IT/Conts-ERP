@@ -10,7 +10,7 @@
  *  Rental (the cleaners' pay is the Cleaning team's), so the page names it when it compares itself with the ledger.
  *
  *  `rentUnits`: every LT and R2R unit. Finance books any tenant's rent on one ledger account, the one LM reads (550-0060),
- *  so the engine asks whose rent each line is: an LT or R2R unit's is not listing management's. It counts once (chew,
+ *  so the engine asks whose rent each line is: an LT or R2R unit's is not listing management's. It counts once (finance,
  *  21 Dec 2026): `counted` says the split already has the unit's rent, from its rent to rent contract. */
 import { overallFigures, type OverallInput, type ReportGroup } from './ownerOverall';
 
