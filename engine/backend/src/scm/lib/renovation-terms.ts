@@ -153,7 +153,8 @@ export function matchesTermTemplate(rows: SplitRow[], templates: SplitTemplate[]
     && template.lines.every((line, index) => line.pctBp === rows[index].pctBp && normaliseSplitLabel(line.label) === normaliseSplitLabel(rows[index].label)));
 }
 
-async function matchesActiveCustomerTemplate(db: RenoDb, companyId: number, rows: NormInstalment[]): Promise<boolean> {
+/** Whether this split is one of the active customer payment terms, any brand's. */
+export async function isActiveCustomerTerm(db: RenoDb, companyId: number, rows: NormInstalment[]): Promise<boolean> {
   const templates = await listTermTemplates(db, companyId, 'CUSTOMER');
   const orderedRows = [...rows].sort((left, right) => left.seq - right.seq);
   return matchesTermTemplate(orderedRows, templates.filter((template) => template.active));
@@ -189,7 +190,7 @@ export async function setContractInstalments(db: RenoDb, actor: RenoActor, soDoc
       note: `Payment terms changed after a payment to ${rows.map((r) => r.pctBp / 100).join('/')}%` });
     return { soDocNo, instalments: rows.length };
   }
-  if (!allowCustom && !(await matchesActiveCustomerTemplate(db, actor.companyId, rows))) {
+  if (!allowCustom && !(await isActiveCustomerTerm(db, actor.companyId, rows))) {
     throw refuse(403, 'custom_terms_forbidden', 'Only someone with the "scm.renovation.terms" permission can set a custom payment split. Pick a payment term instead.');
   }
   await db.q(`delete from scm.reno_doc_instalments where so_doc_no = $1`, [soDocNo]);

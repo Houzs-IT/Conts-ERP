@@ -13,7 +13,8 @@ import { authedFetch } from "../../vendor/scm/lib/authed-fetch";
 import { InstalmentEditor } from "../renovation/DocParts";
 import { Field, inputCls } from "../renovation/shared";
 import { cn } from "../../lib/utils";
-import { instalmentsFromTermLines, refusalOf, saveSoInstalments, useTerms, type Instalment, type TermTemplate } from "../../lib/renovation/api";
+import { instalmentsFromTermLines, refusalOf, saveSoInstalments, useTerms, type Instalment } from "../../lib/renovation/api";
+import { customerTerms, findMatchingTerm } from "../../lib/renovation/paymentTerms";
 
 interface BillingInstalment {
   id: string; seq: number; label: string; pctBp: number; amountSen: number; isNext?: boolean;
@@ -193,39 +194,36 @@ export function instalmentsFromBilling(view: BillingView | undefined): Instalmen
 
 const CUSTOM_TERM_VALUE = "custom";
 
-export function findMatchingTerm(rows: readonly Instalment[], templates: readonly TermTemplate[]): TermTemplate | undefined {
-  return templates.find((template) => template.lines.length === rows.length && template.lines.every((line, index) => {
-    const row = rows.at(index);
-    return row !== undefined && row.pctBp === line.pctBp && row.label.trim().toLowerCase() === line.label.trim().toLowerCase();
-  }));
-}
-
-export function PaymentTermPicker({ rows, onChange, canCustomise, totalSen, isDisabled }: {
-  rows: Instalment[]; onChange: (rows: Instalment[]) => void; canCustomise: boolean; totalSen: number; isDisabled?: boolean;
+export function PaymentTermPicker({ rows, onChange, canCustomise, totalSen, brandId, isDisabled }: {
+  rows: Instalment[]; onChange: (rows: Instalment[]) => void; canCustomise: boolean; totalSen: number;
+  /** The project's brand: its terms are offered. Null while it is not known: every brand's are. */
+  brandId: number | null; isDisabled?: boolean;
 }): ReactElement {
   const terms = useTerms();
-  const shopTemplates = (terms.data?.templates ?? []).filter((template) => template.kind === "CUSTOMER" && template.active && template.brandId == null);
-  const matchedTerm = findMatchingTerm(rows, shopTemplates);
-  const isCustom = matchedTerm === undefined;
+  const offered = customerTerms(terms.data?.templates ?? [], brandId);
+  const matchedTerm = findMatchingTerm(rows, offered);
+  const isUnset = rows.length === 0;
   const pickTerm = (value: string): void => {
-    const picked = shopTemplates.find((template) => template.id === value);
+    const picked = offered.find((template) => template.id === value);
     if (picked) onChange(instalmentsFromTermLines(picked.lines));
+    else if (value === CUSTOM_TERM_VALUE && isUnset) onChange([{ seq: 1, label: "", pctBp: INSTALMENT_TOTAL_BP, description: "", stageCode: null, trigger: "stage_start" }]);
   };
   return (
     <div className="space-y-3">
       <Field label="Payment term">
-        <select className={cn(inputCls, "h-11 md:h-9")} disabled={isDisabled} value={matchedTerm?.id ?? CUSTOM_TERM_VALUE} onChange={(event) => pickTerm(event.target.value)}>
-          {shopTemplates.map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}
-          {(canCustomise || isCustom) && <option value={CUSTOM_TERM_VALUE} disabled={!canCustomise}>Custom</option>}
+        <select className={cn(inputCls, "h-11 md:h-9")} disabled={isDisabled} value={matchedTerm?.id ?? (isUnset ? "" : CUSTOM_TERM_VALUE)} onChange={(event) => pickTerm(event.target.value)}>
+          {isUnset && <option value="">Choose...</option>}
+          {offered.map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}
+          {(canCustomise || (!isUnset && !matchedTerm)) && <option value={CUSTOM_TERM_VALUE} disabled={!canCustomise}>Custom</option>}
         </select>
       </Field>
-      <InstalmentEditor rows={rows} onChange={onChange} disabled={isDisabled || !canCustomise} terms={[]} totalSen={totalSen} />
+      {!isUnset && <InstalmentEditor rows={rows} onChange={onChange} disabled={isDisabled || !canCustomise} terms={[]} totalSen={totalSen} />}
     </div>
   );
 }
 
-export function SoInstalmentsEdit({ docNo, view, totalSen, canCustomise, onClose, onError }: {
-  docNo: string; view: BillingView | undefined; totalSen: number; canCustomise: boolean; onClose: () => void; onError: (message: string) => void;
+export function SoInstalmentsEdit({ docNo, view, totalSen, brandId, canCustomise, onClose, onError }: {
+  docNo: string; view: BillingView | undefined; totalSen: number; brandId: number | null; canCustomise: boolean; onClose: () => void; onError: (message: string) => void;
 }): ReactElement {
   const queryClient = useQueryClient();
   const [rows, setRows] = useState<Instalment[]>(() => instalmentsFromBilling(view));
@@ -245,7 +243,7 @@ export function SoInstalmentsEdit({ docNo, view, totalSen, canCustomise, onClose
   };
   return (
     <div className="mb-3 space-y-3 rounded-lg border border-border-subtle p-3">
-      <PaymentTermPicker rows={rows} onChange={setRows} canCustomise={canCustomise} totalSen={totalSen} isDisabled={isSaving} />
+      <PaymentTermPicker rows={rows} onChange={setRows} canCustomise={canCustomise} totalSen={totalSen} brandId={brandId} isDisabled={isSaving} />
       <div className="flex flex-wrap justify-end gap-2">
         <Button variant="secondary" className="min-h-11 md:h-7 md:min-h-0" disabled={isSaving} onClick={onClose}>Cancel</Button>
         <Button className="min-h-11 md:h-7 md:min-h-0" disabled={isSaving || sumBp !== INSTALMENT_TOTAL_BP} onClick={() => { void save(); }}>Save</Button>
