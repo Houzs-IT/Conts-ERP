@@ -318,7 +318,9 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
     if (!reviewing && !several) {
       setBusy(true);
       const matches = await bookedBefore({
-        amountSen: askedSen, supplierId: supplier?.id,
+        amountSen: askedSen, wholeSen: kind === 'direct' && type === 'DEPOSIT' ? billTotalSen ?? undefined : undefined,
+        /* A PO picked with no supplier says who is paid. */
+        supplierId: supplier?.id ?? onePo?.supplierId,
         name: (kind === 'claim' ? vendorName : supplier ? '' : payeeName).trim() || undefined,
         date: kind === 'claim' ? spendDate : billRead.current.date ?? undefined,
         invoiceNumber: billRead.current.no, items: billRead.current.items, excludeRequestId: editing?.id, lines: built.lines,

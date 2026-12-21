@@ -3,8 +3,8 @@
    two bills (every Lalamove trip has its own order ID); without a number, the same company and amount need the same day
    or the same items, or, with no items either side, 25 days; withdrawn, rejected and cancelled papers are not; the
    request being sent again is not its own match; a place that cannot be read is skipped. And (chew, 21 Dec 2026) a
-   supplier's order and its formal invoice are one purchase; two homes are two purchases; a voucher typed by hand; what a
-   voucher is about to pay. */
+   supplier's order and its formal invoice are one purchase, and so are a bill, its deposit and its balance; two homes are two
+   purchases, one home is one place; a voucher typed by hand; what a voucher is about to pay. */
 import { describe, expect, test } from 'vitest';
 import { fakeSb, type Row } from '../scm/lib/fake-postgrest';
 import { billColumns, findBooked, papersBooked, readAsk, sameItems, type BookedAsk } from './already-booked';
@@ -47,7 +47,7 @@ const world = (over: Record<string, Row[]> = {}) => fakeSb({
   ...over,
 });
 const ask = (over: Partial<BookedAsk>): BookedAsk =>
-  ({ amountSen: 1, supplierId: null, name: null, date: '2026-12-18', invoiceNumber: null, items: null, places: [], quotation: null, voucher: false, own: null, ...over });
+  ({ amountSen: 1, wholeSen: null, supplierId: null, name: null, date: '2026-12-18', invoiceNumber: null, items: null, places: [], quotation: null, voucher: false, own: null, ...over });
 const nos = (m: Array<{ docNo: string }>) => m.map(x => x.docNo).sort();
 
 describe('has this bill been booked before', () => {
@@ -110,6 +110,8 @@ describe('has this bill been booked before', () => {
 
   test('the ask and the kept bill: an amount is needed; a short number is not a number', () => {
     expect(readAsk({}, '2026-12-18')).toBeNull();
+    expect(readAsk({ amountSen: 100, wholeSen: 200 }, '2026-12-18')?.wholeSen).toBe(200);
+    expect(readAsk({ amountSen: 100, wholeSen: 100 }, '2026-12-18')?.wholeSen).toBeNull();
     expect(readAsk({ amountSen: 100, invoiceNumber: '1', items: ' Sink ' }, '2026-12-18')).toMatchObject({ amountSen: 100, invoiceNumber: null, items: 'Sink', date: '2026-12-18' });
     expect(billColumns({})).toEqual({});
     expect(billColumns({ billNo: 'JY 5041-PI', billDate: '2026-10-20', billItems: 'Sink' }))
@@ -151,6 +153,48 @@ describe('one purchase on two papers', () => {
     expect(nos(await findBooked(at(lines(null)), CO, bill()))).toEqual(['API-A']);
   });
 
+  test('the balance of a bill entered as a new bill: asked about, whichever number it has, before the balance is paid and after', async () => {
+    const half = (paid_sen: number, payments: number[]) => at({ ap_invoices: [api('A', { supplier_invoice_ref: 'IV-2612-0012', total_sen: 200_000, paid_sen })], ap_invoice_lines: [line('A', { project_id: 7 })],
+      pv_allocations: payments.map((applied_sen, i) => ({ id: `x${i}`, pv_id: `V${i}`, ap_invoice_id: 'A', pi_id: null, applied_sen })) });
+    expect(await findBooked(half(100_000, [100_000]), CO, bill())).toEqual([expect.objectContaining({ docNo: 'API-A', amountSen: 200_000, same: ['company', 'project or unit', 'part of the amount'],
+      todo: expect.stringMatching(/^RM 1,000\.00 of it is still to be paid/) })]);
+    expect((await findBooked(half(200_000, [100_000, 100_000]), CO, bill()))[0]?.todo).toMatch(/^RM 1,000\.00 of it is in already/);
+    /* Another home's, and a bill nothing was paid on yet. */
+    expect(await findBooked(half(100_000, [100_000]), CO, bill({ places: ['p8'] }))).toEqual([]);
+    expect(await findBooked(half(0, []), CO, bill())).toEqual([]);
+    /* A voucher typed by hand for the balance pays the bill. */
+    expect(await findBooked(half(100_000, [100_000]), CO, bill({ voucher: true }))).toEqual([expect.objectContaining({ docNo: 'API-A', todo: expect.stringContaining('AP Payment') })]);
+  });
+
+  test('a deposit asked for on a purchase that is in for the whole, or whose deposit was asked for before', async () => {
+    const request: Row = { id: 'R', company_id: CO, request_no: 'PRQ-1', supplier_id: 'S-K', payee_name: 'KAYU MAJU SDN BHD', amount_sen: 50_000, status: 'SUBMITTED', created_at: '2026-12-02T03:00:00Z',
+      note: 'Deposit 50% of RM 1,000.00 · Wardrobe', bill_no: null, bill_no_key: null, bill_date: null, bill_items: null, ap_invoice_id: null, parent_request_id: null, owes_formal_invoice: false, source_key: null };
+    const whole = { ap_invoices: [api('A', { supplier_invoice_ref: 'SO-0912' })], ap_invoice_lines: [line('A', { project_id: 7 })] };
+    const deposit = bill({ amountSen: 50_000, invoiceNumber: null });
+    expect(await findBooked(at(whole), CO, deposit)).toEqual([]);
+    expect(await findBooked(at(whole), CO, { ...deposit, wholeSen: 100_000 })).toEqual([expect.objectContaining({ docNo: 'API-A', same: ['company', 'project or unit', 'amount'], todo: expect.stringContaining('Booked for the whole') })]);
+    /* The first deposit's request became that bill, and nothing is paid yet. */
+    const billed = { ...whole, ap_invoices: [api('A', { payment_request_id: 'R' })], payment_requests: [{ ...request, ap_invoice_id: 'A' }] };
+    expect(await findBooked(at(billed), CO, deposit)).toEqual([expect.objectContaining({ docNo: 'API-A', same: ['company', 'project or unit', 'part of the amount'] })]);
+    /* About to pay a deposit: its note says the whole. Its own bill is not a match. */
+    const lines = { payment_request_lines: [{ id: 'l', request_id: 'R', project_id: 7, unit_id: null, description: 'Wardrobe' }] };
+    const paying = async (t: Record<string, Row[]>) => nos(await papersBooked(at({ ...t, ...lines }), CO, { requestIds: ['R'] }, '2026-12-21'));
+    expect(await paying({ ...whole, payment_requests: [request] })).toEqual(['API-A']);
+    expect(await paying(billed)).toEqual([]);
+    expect(await paying({ ...whole, payment_requests: [{ ...request, ap_invoice_id: 'A' }] })).toEqual([]);
+  });
+
+  test('one home is one place: its second project, or the rental unit on the other paper', async () => {
+    const homes = { projects: [{ id: 7, building: 'ELM', unit_no: 'A-01-02' }, { id: 9, building: 'Elm Residence', unit_no: 'A01-02' }, { id: 10, building: 'ELM', unit_no: 'A-01-03' }, { id: 11, building: 'OAK', unit_no: 'A-01-02' }],
+      conts_units: [{ id: 'u-1', building: 'ELM', unit_number: 'A-01-02' }] };
+    const sb = at({ ...homes, ap_invoices: [api('A', { supplier_invoice_ref: 'SO-0912' })], ap_invoice_lines: [line('A', { project_id: 7 })] });
+    const found = async (places: string[]) => (await findBooked(sb, CO, bill({ places }))).map(m => m.same);
+    expect(await found(['p9'])).toEqual([['company', 'project or unit', 'amount']]);
+    expect(await found(['u-1'])).toEqual([['company', 'project or unit', 'amount']]);
+    expect(await found(['p10'])).toEqual([]);
+    expect(await found(['p11'])).toEqual([]);
+  });
+
   test('the same company under two supplier records is one company', async () => {
     const sb = at({ ap_invoices: [api('A', { supplier_id: 'S-K2', supplier_invoice_ref: 'IV 2612 40' }), api('B', { supplier_id: 'S-O', supplier_invoice_ref: 'IV-2612-0040' })] });
     expect(await findBooked(sb, CO, bill())).toEqual([expect.objectContaining({ docNo: 'API-A', same: ['invoice no.', 'company', 'amount'] })]);
@@ -169,6 +213,10 @@ describe('one purchase on two papers', () => {
         total_sen: 40_000, status: 'POSTED', invoice_date: '2026-11-02', notes: null }] });
     expect(await findBooked(sb, CO, bill())).toEqual([expect.objectContaining({ source: 'Purchase invoice', id: 'P', amountSen: 100_000, same: ['company', 'project or unit', 'amount'],
       todo: expect.stringContaining('Brought from AutoCount') })]);
+    /* What was left to pay when it came over, billed again: that same bill. */
+    expect(await findBooked(sb, CO, bill({ amountSen: 40_000 }))).toEqual([expect.objectContaining({ id: 'P', amountSen: 100_000, same: ['company', 'project or unit', 'part of the amount'],
+      todo: expect.stringMatching(/^RM 400\.00 of it is still to be paid/) })]);
+    expect(await findBooked(sb, CO, bill({ amountSen: 40_000, places: ['p8'] }))).toEqual([]);
   });
 
   test('one AutoCount had and finished paying is listed; one taken back as a copy is not', async () => {

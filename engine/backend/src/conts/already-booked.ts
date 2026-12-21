@@ -6,8 +6,8 @@
 // and a balance AutoCount had booked asked for again (JY5041), all happened. Finance's own New AP invoice and New voucher
 // ask too (chew, 21 Dec 2026: a supplier's sales order was booked first, then its formal invoice booked beside it).
 //
-// POST /claims/already-booked      { amountSen, supplierId?, name?, date?, invoiceNumber?, items?, projects?, units?,
-//                                    quotation?, voucher?, excludeRequestId? }: the bill on the form
+// POST /claims/already-booked      { amountSen, wholeSen?, supplierId?, name?, date?, invoiceNumber?, items?, projects?,
+//                                    units?, quotation?, voucher?, excludeRequestId? }: the bill on the form
 // POST /ap-invoices/already-booked   the same; or { requestIds, receiptIds }: the requests and claims a voucher is about
 //                                    to pay, asked about once more, each match naming the one it is like (paper)
 //   -> { matches: [{ source, id, docNo, date, amountSen, party, status, billNo, same: ['invoice no.', 'company', ...], todo }] }
@@ -19,7 +19,11 @@
 //   · Without a number on both sides: the same company and amount, and the same day give or take 3, or the same items,
 //     within 90 days. When neither side lists items, the same company and amount within 25 days is enough to ask.
 //   · Two papers that each say what they are for, and name no project or unit in common, are two purchases, unless their
-//     number is the same (a supplier's price list asks the same for every home).
+//     number is the same (a supplier's price list asks the same for every home). One home is one place, though it has two
+//     projects, or is a project on one paper and a rental unit on the other.
+//   · A bill answers to its whole amount and to its parts, what is still to be paid of it and each payment on it: the
+//     balance of a bill, entered as a bill of its own, is that purchase again. A deposit asked for is compared by the
+//     whole it is a deposit on as well.
 //   · A voucher typed by hand: the same payee and amount within 20 days, or that supplier's bill for the amount still to
 //     be paid. A monthly fee's next voucher is further away than that.
 // A paper made from another counts once: the request, not the voucher that pays it; the bill, not the request it is from.
@@ -27,14 +31,16 @@
 // the check never stops a submission.
 import { chunkIn, paginateAll } from '../scm/lib/paginate-all';
 import { BILL_COLS, billNumbers, billRuns, digitsLike, isBillNumber, numberedLike, onQuotation, sameBillNumber, type BillTable, type OnQuotation } from '../scm/lib/duplicate-supplier-bill';
+import { quoteTotalOfNote } from './payment-requests';
 import { PAYS_NOTHING } from './po-claims';
 import { sameName } from './same-name';
+import { fmtSen } from '../scm/shared/format';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped as in the routes */
 type Db = any;
 type Row = Record<string, any>;
 
-export type Dimension = 'invoice no.' | 'company' | 'project or unit' | 'amount' | 'date' | 'items';
+export type Dimension = 'invoice no.' | 'company' | 'project or unit' | 'amount' | 'part of the amount' | 'date' | 'items';
 
 export type BookedMatch = {
   source: 'Payment request' | 'Claim' | 'Petty cash' | 'AP invoice' | 'Purchase invoice' | 'Payment voucher' | 'AutoCount purchase invoice';
@@ -55,6 +61,8 @@ export type BookedMatch = {
 
 export type BookedAsk = {
   amountSen: number;
+  /** The whole bill, when the amount is a deposit on it. */
+  wholeSen: number | null;
   supplierId: string | null;
   name: string | null;
   date: string;
@@ -126,9 +134,11 @@ export function readAsk(b: Record<string, unknown>, today: string): BookedAsk | 
   if (!(Number.isInteger(amountSen) && amountSen > 0)) return null;
   const date = /^\d{4}-\d{2}-\d{2}$/.test(String(b.date ?? '')) ? String(b.date) : today;
   const invoiceNumber = text(b.invoiceNumber, 80);
+  const wholeSen = Number(b.wholeSen);
   const list = (v: unknown): unknown[] => (Array.isArray(v) ? v.slice(0, 200) : []);
   return {
     amountSen, date,
+    wholeSen: Number.isInteger(wholeSen) && wholeSen > amountSen ? wholeSen : null,
     supplierId: text(b.supplierId, 64),
     name: text(b.name, 200),
     invoiceNumber: usable(invoiceNumber) ? invoiceNumber : null,
@@ -157,22 +167,35 @@ export type Candidate = {
   /** The supplier's numbers it answers to, the one shown first. */
   numbers: string[];
   items: string | null; places: string[]; quotation: OnQuotation;
+  /** Of a bill: what is still to be paid when that is not the whole of it, then what else was once a part of it (what was
+   *  open when it was brought from AutoCount, what a request it was made from asked for, a payment on it). */
+  leftSen: number | null; parts: number[];
 };
 
 const seriesOf = (no: string) => billRuns(no).filter(r => !/^\d/.test(r)).join('|');
 const close = (a: number | null, b: number) => a != null && Math.abs(a - b) <= PAPER_SHARE * Math.max(a, b);
 
+/** The amount asked for, and the whole it is a deposit on. */
+const sumsOf = (ask: BookedAsk): number[] => [ask.amountSen, ask.wholeSen].filter((n): n is number => n !== null);
+const about = (a: number | null, ask: BookedAsk) => sumsOf(ask).some(n => close(a, n));
+const sameSum = (c: Candidate, ask: BookedAsk) => sumsOf(ask).some(n => n === c.amountSen);
+/** This amount is a part of that bill: what is left of it, or a payment on it. */
+const isPart = (c: Candidate, sen: number) => c.amountSen !== sen && (c.leftSen === sen || c.parts.includes(sen));
+
 /** The supplier's order (or quotation) and its formal invoice: one purchase on two papers with two numbers. Within 120
  *  days, for the same project or unit and about the same amount; or, when one of the two does not say what it is for, for
  *  the same amount to the sen. Two numbers of one series ("INV-101", "INV-102") are two purchases, unless one of them is
- *  known to be the quotation. Tried on the books of Sep to Dec 2026: all 16 bills AutoCount had on the order were asked
- *  about, and few others. */
+ *  known to be the quotation, or the new one asks for exactly a part of the other for the same project or unit. Tried on
+ *  the books of Sep to Dec 2026: all 16 bills AutoCount had on the order were asked about, and few others. */
 function onePurchase(ask: BookedAsk, c: Candidate, theirs: string[]): boolean {
   if (!ask.supplierId || c.source === 'Payment voucher' || !c.date || daysApart(c.date, ask.date) > PAPER_DAYS) return false;
+  const place = ask.places.some(p => c.places.includes(p));
+  const part = isPart(c, ask.amountSen);
+  if (place && part) return true;
   const quoteAndInvoice = ask.quotation !== null && c.quotation !== null && ask.quotation !== c.quotation;
   if (ask.invoiceNumber && !quoteAndInvoice && theirs.some(n => seriesOf(n) === seriesOf(ask.invoiceNumber!))) return false;
-  if (ask.places.some(p => c.places.includes(p))) return close(c.amountSen, ask.amountSen);
-  return c.amountSen === ask.amountSen && (quoteAndInvoice || (!!ask.invoiceNumber && theirs.length > 0));
+  if (place) return about(c.amountSen, ask);
+  return (part || sameSum(c, ask)) && (quoteAndInvoice || (!!ask.invoiceNumber && theirs.length > 0));
 }
 
 /** A bill still to be paid: a voucher typed by hand for its amount books the cost a second time. */
@@ -182,7 +205,8 @@ const toPay = (c: Candidate) => (c.source === 'AP invoice' || c.source === 'Purc
 export function judge(ask: BookedAsk, c: Candidate): Dimension[] | null {
   const theirs = c.numbers.filter(usable);
   const sameNumber = theirs.some(n => sameBillNumber(n, ask.invoiceNumber));
-  const amount = c.amountSen === ask.amountSen;
+  const amount = sameSum(c, ask);
+  const part = isPart(c, ask.amountSen);
   const apart = c.date ? daysApart(c.date, ask.date) : Infinity;
   const items = sameItems(ask.items, c.items);
   const place = ask.places.some(p => c.places.includes(p));
@@ -191,14 +215,15 @@ export function judge(ask: BookedAsk, c: Candidate): Dimension[] | null {
   if (c.company === true) same.push('company');
   if (place) same.push('project or unit');
   if (amount) same.push('amount');
+  if (part) same.push('part of the amount');
   if (apart <= NEAR_DAYS) same.push('date');
   if (items) same.push('items');
   /* The same number: the same bill, unless the two name different companies. */
   if (sameNumber) return c.company === false ? null : same;
   if (c.company !== true || (ask.places.length && c.places.length && !place)) return null;
-  if (ask.voucher) return amount && (apart <= VOUCHER_DAYS || (toPay(c) && apart <= PAPER_DAYS)) ? same : null;
+  if (ask.voucher) return (amount || part) && (apart <= VOUCHER_DAYS || (toPay(c) && apart <= PAPER_DAYS)) ? same : null;
   if (onePurchase(ask, c, theirs)) return same;
-  if ((ask.invoiceNumber && theirs.length) || !amount || apart > AMOUNT_DAYS) return null;
+  if ((ask.invoiceNumber && theirs.length) || !(amount || part) || apart > AMOUNT_DAYS) return null;
   if (apart <= NEAR_DAYS || items) return same;
   return items === null && apart <= BARE_DAYS ? same : null;
 }
@@ -206,11 +231,11 @@ export function judge(ask: BookedAsk, c: Candidate): Dimension[] | null {
 type Paper = Omit<Candidate, 'company'>;
 const requestPaper = (r: Row): Paper => ({
   source: 'Payment request', id: r.id, docNo: r.request_no, date: day(r.bill_date) ?? day(r.created_at), amountSen: r.amount_sen, party: r.payee_name ?? null, status: r.status,
-  numbers: [r.bill_no].filter(Boolean), items: r.bill_items ?? r.note ?? null, places: [], quotation: r.owes_formal_invoice === true ? true : null,
+  numbers: [r.bill_no].filter(Boolean), items: r.bill_items ?? r.note ?? null, places: [], quotation: r.owes_formal_invoice === true ? true : null, leftSen: null, parts: [],
 });
 const receiptPaper = (r: Row): Paper => ({
   source: r.float_id ? 'Petty cash' : 'Claim', id: r.id, docNo: r.receipt_no, date: day(r.bill_date) ?? day(r.spend_date), amountSen: r.amount_sen, party: r.vendor_name ?? null, status: r.status,
-  numbers: [r.bill_no].filter(Boolean), items: r.bill_items ?? r.note ?? null, places: [], quotation: null,
+  numbers: [r.bill_no].filter(Boolean), items: r.bill_items ?? r.note ?? null, places: [], quotation: null, leftSen: null, parts: [],
 });
 const requestsOf = (sb: Db, companyId: number) => sb.from('payment_requests')
   .select('id, request_no, supplier_id, payee_name, amount_sen, status, created_at, note, bill_no, bill_no_key, bill_date, bill_items, ap_invoice_id, parent_request_id, owes_formal_invoice, source_key').eq('company_id', companyId);
@@ -228,7 +253,8 @@ export async function papersBooked(sb: Db, companyId: number, b: { requestIds?: 
   await addLines(sb, papers.map(x => x.p));
   const out: Array<BookedMatch & { paper: string }> = [];
   for (const { r, p } of papers) {
-    const found = await findBooked(sb, companyId, { amountSen: Number(p.amountSen), supplierId: r.supplier_id ?? null, name: p.party, date: p.date ?? today,
+    const whole = quoteTotalOfNote(r.note);
+    const found = await findBooked(sb, companyId, { amountSen: Number(p.amountSen), wholeSen: whole !== null && whole > Number(p.amountSen) ? whole : null, supplierId: r.supplier_id ?? null, name: p.party, date: p.date ?? today,
       invoiceNumber: p.numbers.find(usable) ?? null, items: p.items, places: p.places, quotation: p.quotation, voucher: false, own: String(r.id) }, suppliers);
     /* Two on the voucher that look like one bill: said once. */
     out.push(...found.filter(m => !out.some(x => x.paper === m.docNo && x.docNo === p.docNo)).map(m => ({ ...m, paper: p.docNo })));
@@ -242,6 +268,11 @@ const ASKED: ReadonlySet<BookedMatch['source']> = new Set(['Payment request', 'C
 function todoOf(ask: BookedAsk, c: Candidate): string | null {
   if (ask.voucher && toPay(c)) return 'Still to be paid. If this voucher pays it, make an AP Payment against that bill instead.';
   if (ask.voucher && ASKED.has(c.source) && !['PAID', 'PAID_BACK', 'TOPPED_UP', 'CLOSED'].includes(String(c.status))) return 'This voucher does not pay it. To pay it, press Make voucher on Payment requests.';
+  if (isPart(c, ask.amountSen)) {
+    return c.leftSen === ask.amountSen ? `${fmtSen(ask.amountSen)} of it is still to be paid. If this is that balance, pay it on that bill: do not enter it again.`
+      : `${fmtSen(ask.amountSen)} of it is in already. If this is that part, do not enter it again.`;
+  }
+  if (ask.wholeSen !== null && c.amountSen === ask.wholeSen && toPay(c)) return 'Booked for the whole, and still to be paid. If this is its deposit, pay it on that bill: do not enter it again.';
   if (c.source === 'AP invoice' && c.quotation === true && ask.quotation === false) return 'Booked on the quotation. If this is its formal invoice, open it and press Replace with formal invoice.';
   if (c.source === 'Purchase invoice' && c.quotation === null) return 'Brought from AutoCount. If this is its formal invoice, open it and put this number in Supplier Invoice Ref.';
   if (c.source === 'AutoCount purchase invoice') return 'Booked in AutoCount, and not open any more when the books moved here.';
@@ -250,13 +281,14 @@ function todoOf(ask: BookedAsk, c: Candidate): string | null {
 
 /** AutoCount's own bills of this supplier around the date, or with this number (its lines are kept, migration 0370), but
  *  the ones taken back as copies of a paper booked here. Each says what it was for as the ledger has it. */
-async function autocountBills(sb: Db, companyId: number, ask: BookedAsk, codes: string[]): Promise<Array<{ piNo: string; date: string | null; total: number; code: string; ref: string | null; items: string; places: string[] }>> {
+async function autocountBills(sb: Db, companyId: number, ask: BookedAsk, codes: string[], broughtOver: Row[] | PromiseLike<Row[]>): Promise<Array<{ piNo: string; date: string | null; total: number; code: string; ref: string | null; items: string; places: string[] }>> {
   if (ask.voucher) return [];
   const read = (narrow: (q: Db) => Db) => rows(() => paginateAll<Row>((f, t) =>
     narrow(sb.from('acc_autocount_pi_lines').select('pi_no, line_no, doc_date, supplier_code, supplier_ref, description, debit_sen').eq('company_id', companyId))
       .order('pi_no').order('line_no').range(f, t)));
   const no = ask.invoiceNumber;
-  const [near, numbered] = await Promise.all([
+  const [open, near, numbered] = await Promise.all([
+    broughtOver,
     codes.length ? read(q => q.in('supplier_code', codes).gte('doc_date', shift(ask.date, -PAPER_DAYS)).lte('doc_date', shift(ask.date, PAPER_DAYS))) : [],
     no ? read(q => (codes.length ? q.in('supplier_code', codes).ilike('supplier_ref', digitsLike(no)) : q.ilike('supplier_ref', `%${no.replace(/[%_\\,()]/g, '')}%`))) : [],
   ]);
@@ -267,8 +299,9 @@ async function autocountBills(sb: Db, companyId: number, ask: BookedAsk, codes: 
     p.lines.set(Number(l.line_no), l);
     bills.set(piNo, p);
   }
+  const partOf = new Set(open.filter(r => [Number(r.total_sen), leftOf(r)].includes(ask.amountSen)).map(r => String(r.autocount_pi_no)));
   const could = [...bills.values()].map(p => ({ ...p, total: [...p.lines.values()].reduce((n, l) => n + Number(l.debit_sen ?? 0), 0) }))
-    .filter(p => close(p.total, ask.amountSen) || sameBillNumber(p.ref, ask.invoiceNumber));
+    .filter(p => about(p.total, ask) || partOf.has(p.piNo) || sameBillNumber(p.ref, ask.invoiceNumber));
   if (!could.length) return [];
   /* Its entry in the ledger. Bills from before the books began here (1 Sep 2026) have none; one whose entry was reversed
      was taken back. */
@@ -285,6 +318,39 @@ async function autocountBills(sb: Db, companyId: number, ask: BookedAsk, codes: 
   }
   return could.filter(p => !takenBack.has(p.piNo)).map(p => ({ piNo: p.piNo, date: p.date, total: p.total, code: p.code, ref: p.ref,
     items: [...p.lines.values()].map(l => l.description).filter(Boolean).join(' · '), places: places.get(p.piNo) ?? [] }));
+}
+
+const leftOf = (r: Row) => Number(r.total_sen) - Number(r.paid_sen ?? 0);
+
+/** The bills with a payment of this very amount on them that was not the whole of them. */
+async function partPaid(sb: Db, ask: BookedAsk, aps: Row[], pis: Row[]): Promise<Set<string>> {
+  const read = (col: 'ap_invoice_id' | 'pi_id', bills: Row[]) => {
+    const ids = bills.filter(r => Number(r.total_sen) > ask.amountSen && Number(r.paid_sen ?? 0) >= ask.amountSen).map(r => String(r.id));
+    return ids.length ? rows(() => chunkIn<Row>(ids, (b, f, t) => sb.from('pv_allocations').select(`id, ${col}`).in(col, b).eq('applied_sen', ask.amountSen).order('id').range(f, t))) : [];
+  };
+  const found = await Promise.all([read('ap_invoice_id', aps), read('pi_id', pis)]);
+  return new Set(found.flat().map(a => String(a.ap_invoice_id ?? a.pi_id)));
+}
+
+/** One home is one place, though it has two projects (one closed, one that took over) or is a project on one paper and a
+ *  rental unit on the other: a paper for the bill's own home is given the bill's place. */
+async function sameHomes(sb: Db, ask: BookedAsk, papers: Paper[]): Promise<void> {
+  const others = papers.filter(p => p.places.length && !p.places.some(x => ask.places.includes(x)));
+  if (!ask.places.length || !others.length) return;
+  const places = [...new Set([...ask.places, ...others.flatMap(p => p.places)])];
+  const isProject = (p: string) => /^p\d+$/.test(p);
+  const read = <V extends string | number>(table: string, no: string, ids: V[]) => (ids.length
+    ? rows(() => chunkIn<Row, V>(ids, (b, f, t) => sb.schema('public').from(table).select(`id, building, ${no}`).in('id', b).order('id').range(f, t))) : []);
+  const [projects, units] = await Promise.all([
+    read('projects', 'unit_no', places.filter(isProject).map(p => Number(p.slice(1)))), read('conts_units', 'unit_number', places.filter(p => !isProject(p)))]);
+  const homes = new Map([...projects.map(r => [`p${String(r.id)}`, r.building, r.unit_no] as const), ...units.map(r => [String(r.id), r.building, r.unit_number] as const)]
+    .map(([place, building, no]) => [place, { building: refKey(building), no: refKey(no) }]));
+  /* A building goes by a shorter and a longer name ("ELM", "ELM RESIDENCE"). */
+  const same = (a: string, b: string) => {
+    const x = homes.get(a); const y = homes.get(b);
+    return !!x?.no && !!x.building && x.no === y?.no && !!y.building && (x.building.includes(y.building) || y.building.includes(x.building));
+  };
+  for (const p of others) p.places.push(...ask.places.filter(mine => p.places.some(x => same(mine, x))));
 }
 
 export async function findBooked(sb: Db, companyId: number, ask: BookedAsk, suppliers?: Row[]): Promise<BookedMatch[]> {
@@ -314,6 +380,7 @@ export async function findBooked(sb: Db, companyId: number, ask: BookedAsk, supp
       const q = sb.from(table).select(`${BILL_COLS[table]}, supplier_id, total_sen, invoice_date, notes, ${more}`).eq('company_id', companyId);
       return (ids.length ? q.in('supplier_id', ids) : numberedLike(table, q, no!)).order('id').range(f, t);
     })) : []);
+  const brought = billsOf('purchase_invoices', 'autocount_pi_no, paid_sen');
   const [ownRequest, reqByAmount, reqBySupplier, reqByNo, recByAmount, recByNo, aps, pis, sameTotal, acs] = await Promise.all([
     ask.own ? rows(() => requests().eq('id', ask.own)) : [],
     rows(() => inWindow(requests().eq('amount_sen', ask.amountSen), 'created_at')),
@@ -321,13 +388,13 @@ export async function findBooked(sb: Db, companyId: number, ask: BookedAsk, supp
     key ? rows(() => requests().eq('bill_no_key', key)) : [],
     rows(() => receipts().eq('amount_sen', ask.amountSen).gte('spend_date', from).lte('spend_date', to)),
     key ? rows(() => receipts().eq('bill_no_key', key)) : [],
-    billsOf('ap_invoices', 'payment_request_id'),
-    billsOf('purchase_invoices', 'autocount_pi_no'),
+    billsOf('ap_invoices', 'payment_request_id, paid_sen'),
+    brought,
     rows(() => sb.from('payment_vouchers').select('id, pv_number, supplier_id, payee_name, total_sen, status, voucher_date, notes, payment_request_id, staff_receipt_id, petty_cash_float_id')
       .eq('company_id', companyId).eq('total_sen', ask.amountSen).neq('status', 'CANCELLED').gte('voucher_date', from).lte('voucher_date', to)),
-    autocountBills(sb, companyId, ask, mine.map(s => s.code).filter(Boolean)),
+    autocountBills(sb, companyId, ask, mine.map(s => s.code).filter(Boolean), brought),
   ]);
-  const vouchers = await notPayingAnother(sb, sameTotal);
+  const [vouchers, inPart] = await Promise.all([notPayingAnother(sb, sameTotal), partPaid(sb, ask, aps, pis)]);
 
   const own = new Set([ask.own, ownRequest[0]?.parent_request_id].filter(Boolean));
   /* Utility bills: Property OS takes one per unit, kind and month, so two of its requests are never the same bill. */
@@ -349,27 +416,33 @@ export async function findBooked(sb: Db, companyId: number, ask: BookedAsk, supp
   const lineOf = new Map(acs.map(a => [a.piNo, a]));
   const opened = new Set<string>();
   const bill = (r: Row, table: BillTable) => {
-    if (!live(r) || own.has(r.payment_request_id)) return;
+    if (!live(r) || own.has(r.payment_request_id) || r.id === ownRequest[0]?.ap_invoice_id) return;
     const ac = lineOf.get(String(r.autocount_pi_no ?? ''));
     if (ac) opened.add(ac.piNo);
-    cands.push({ source: table === 'ap_invoices' ? 'AP invoice' : 'Purchase invoice', id: r.id, docNo: r.invoice_number, date: day(r.invoice_date), amountSen: ac?.total ?? r.total_sen,
+    const whole = ac?.total ?? r.total_sen;
+    const left = leftOf(r);
+    const madeFrom = asked.filter(q => q.ap_invoice_id === r.id);
+    cands.push({ source: table === 'ap_invoices' ? 'AP invoice' : 'Purchase invoice', id: r.id, docNo: r.invoice_number, date: day(r.invoice_date), amountSen: whole,
       party: nameOf.get(String(r.supplier_id)) ?? null, status: r.status, company: ids.length ? ids.includes(String(r.supplier_id)) : null,
-      numbers: [...billNumbers(r), ...asked.filter(q => q.ap_invoice_id === r.id && q.bill_no).map(q => q.bill_no)],
-      items: [ac?.items, r.notes].filter(Boolean).join(' · ') || null, places: ac?.places ?? [], quotation: onQuotation(table, r) });
+      numbers: [...billNumbers(r), ...madeFrom.map(q => q.bill_no).filter(Boolean)],
+      items: [ac?.items, r.notes].filter(Boolean).join(' · ') || null, places: ac?.places ?? [], quotation: onQuotation(table, r),
+      leftSen: left > 0 && left !== whole ? left : null, parts: [Number(r.total_sen), ...madeFrom.map(q => Number(q.amount_sen)), ...(inPart.has(String(r.id)) ? [ask.amountSen] : [])] });
   };
   for (const r of aps) bill(r, 'ap_invoices');
   for (const r of pis) bill(r, 'purchase_invoices');
   for (const r of vouchers) {
     cands.push({ source: 'Payment voucher', id: r.id, docNo: r.pv_number, date: day(r.voucher_date), amountSen: r.total_sen, party: r.payee_name ?? null,
-      status: r.status, company: companyOf(r.supplier_id, r.payee_name), numbers: [], items: r.notes ?? null, places: [], quotation: null });
+      status: r.status, company: companyOf(r.supplier_id, r.payee_name), numbers: [], items: r.notes ?? null, places: [], quotation: null, leftSen: null, parts: [] });
   }
   for (const a of acs) {
     if (opened.has(a.piNo)) continue;
     cands.push({ source: 'AutoCount purchase invoice', id: null, docNo: a.piNo, date: a.date, amountSen: a.total || null, party: all.find(s => s.code === a.code)?.name ?? a.code,
-      status: 'In the ledger', company: mine.length ? mine.some(s => s.code === a.code) : null, numbers: [a.ref].filter((n): n is string => !!n), items: a.items || null, places: a.places, quotation: null });
+      status: 'In the ledger', company: mine.length ? mine.some(s => s.code === a.code) : null, numbers: [a.ref].filter((n): n is string => !!n), items: a.items || null, places: a.places, quotation: null, leftSen: null, parts: [] });
   }
 
-  await addLines(sb, cands.filter(c => c.company !== false && (close(c.amountSen, ask.amountSen) || c.numbers.some(n => sameBillNumber(n, no)))));
+  const near = cands.filter(c => c.company !== false && (about(c.amountSen, ask) || isPart(c, ask.amountSen) || c.numbers.some(n => sameBillNumber(n, no))));
+  await addLines(sb, near);
+  await sameHomes(sb, ask, near);
   const out: BookedMatch[] = [];
   for (const c of cands) {
     const same = judge(ask, c);

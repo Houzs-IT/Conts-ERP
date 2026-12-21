@@ -7,7 +7,7 @@
 import type { NewLine } from './claims';
 
 export interface ClaimPo {
-  id: string; poNumber: string; supplierName: string; status: string; totalSen: number;
+  id: string; poNumber: string; supplierId: string; supplierName: string; status: string; totalSen: number;
   /** The claims and payment requests that already pay it, by number. */
   coveredBy: string[];
   /** What it buys for each project (null: no project), and what is left to pay there. */

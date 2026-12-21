@@ -12,7 +12,7 @@ export type BookedMatch = {
   id: string | null; docNo: string; date: string | null; amountSen: number | null; party: string | null; status: string | null;
   /** The bill's own number on that paper, when it has one. */
   billNo: string | null;
-  /** What it and this one have in common: invoice no., company, project or unit, amount, date, items. */
+  /** What it and this one have in common: invoice no., company, project or unit, amount, part of the amount, date, items. */
   same: string[];
   /** What to do with it instead of entering it again. */
   todo: string | null;
