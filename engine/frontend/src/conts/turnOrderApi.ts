@@ -36,8 +36,8 @@ export type TurnResult = {
 };
 
 const path = (docNo: string): string => `/sales-orders/${encodeURIComponent(docNo)}/turn-into-contract`;
-/** Read again once the order is a contract: its History, the orders list and the two lists of accounts. */
-const ALSO_TOUCHED = ["mfg-sales-order-audit-log", "mfg-sales-orders-paged", "conts-debtors", "accounts"];
+/** Read again once an order is a contract: its History, the orders list and the two lists of accounts. */
+export const CONTRACT_TOUCHED = ["mfg-sales-order-audit-log", "mfg-sales-orders-paged", "conts-debtors", "accounts"];
 
 export const useTurnPreview = (docNo: string, choice: TurnChoice, enabled: boolean) => useQuery({
   queryKey: ["reno", "turn-order", docNo, choice],
@@ -52,7 +52,7 @@ export function useTurnOrder(docNo: string) {
   const qc = useQueryClient();
   return useRenoMutation(async (v: TurnChoice & { version: number }) => {
     const done = await renoSend<TurnResult>(path(docNo), "POST", v);
-    for (const key of ALSO_TOUCHED) void qc.invalidateQueries({ queryKey: [key] });
+    for (const key of CONTRACT_TOUCHED) void qc.invalidateQueries({ queryKey: [key] });
     return done;
   });
 }

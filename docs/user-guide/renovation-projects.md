@@ -11,6 +11,16 @@ For Dream Crafter staff: designers and managers.
 - The line under the list counts all projects that match your filter and search, on every page.
 - Tap a row to open the project.
 
+## New sales order
+
+A confirmed sales order is its project's contract. It takes its own customer account and goes into the ledger the moment it is confirmed.
+
+- **Create Sales Order** needs the project, the payment terms and a price. The payment terms start on those of the project's brand; pick others if you need to.
+- No project yet? Press **Save as Draft**. Open the draft, open its project from the Project card, then confirm it.
+- On the phone a new order is always saved as a draft. Add its project and payment terms on the computer, then confirm it there.
+- A contract cannot go back to a draft. Changes to its lines are saved as a variation order.
+- An order stays an ordinary one when AutoCount already has an account for the unit, or when it is dated before go-live. The page says so, and finance finishes it with **Turn into contract** on the order.
+
 ## Calendar > Deadlines
 
 Deadlines are grouped. Each group lists projects with a date or a waiting task.
