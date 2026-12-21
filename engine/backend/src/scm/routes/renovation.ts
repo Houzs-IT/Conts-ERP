@@ -29,7 +29,7 @@ import { readTurnFacts, suggestAccounts, turnOrderIntoContract, turnPreview, typ
 import { previewPoSplit, raisePos } from '../lib/renovation-po-split';
 import { billingView, billInstalment, creditContract } from '../lib/renovation-billing';
 import { applyCustomerCreditToSi } from '../lib/customer-credits';
-import { recomputeSiPaid } from '../lib/si-order-deposit';
+import { recomputeSiPaid, recomputeSiPaidForOrder } from '../lib/si-order-deposit';
 import { approveVo, createVoWithEdits, listPoFlags, quickVo, readVo, resolvePoFlag, saveVo, saveVoEdits, setVoStatus, type QuickLineEdit, type QuickLineAdd } from '../lib/renovation-vo';
 import { voucherForPoPayment } from '../lib/renovation-po-voucher';
 import { applyDefaultPoSchedule, readPoSchedule, recordPoPayment, releasePoInstalment, savePoSchedule, takeBackPoPayment } from '../lib/renovation-po-schedule';
@@ -398,6 +398,9 @@ async function cancelContract(c: C, tx: <T>(f: (db: RenoDb) => Promise<T>) => Pr
   } catch (err) {
     posting = { status: 'post_failed', reason: err instanceof Error ? err.message : String(err) };
   }
+  /* What was paid in AutoCount no longer counts on the contract: it is the customer's credit again
+     (acc/reno-paid-before-golive). Its invoices may not go on reading PAID by it. */
+  await recomputeSiPaidForOrder(c.get('supabase'), docNo, actor.companyId);
   return { ...out, posting };
 }
 

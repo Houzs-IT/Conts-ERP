@@ -13,10 +13,11 @@
 // rest on the next: the newer contracts read as paid first. No posting changes: AutoCount's opening balances carry
 // the money already. Readers: scm/lib/renovation-billing (billingViews), acc/receipt-confirm (the bill-next offer).
 //
-// What was paid there beyond what AutoCount had billed pays the instalments billed here since (goLiveMoneyOf: the
-// sales invoice's Outstanding, scm/lib/si-order-deposit, and the invoice a receipt names, acc/receipt-invoice). An
-// opening credit the contracts count this way is spent: openingCreditOnContracts keeps scm/lib/customer-credits from
-// paying a new invoice with it a second time (chew, 21 Dec 2026).
+// What was paid there beyond what AutoCount had billed pays the instalments billed here since, and what AutoCount had
+// billed and was not paid comes before them (goLiveMoneyOf: the sales invoice's Outstanding, scm/lib/si-order-deposit,
+// and the invoice a receipt names, acc/receipt-invoice). An opening credit the contracts count this way is spent:
+// openingCreditOnContracts keeps scm/lib/customer-credits from paying a new invoice with it a second time (chew, 21
+// Dec 2026).
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped as everywhere in acc/ */
 type Db = any;
@@ -29,6 +30,8 @@ export interface PreGoLiveContract {
   /** What AutoCount actually collected on the contract up to go-live, from its AR collection list (chew, 25 Nov 2026:
       "开多少单我不理，先把collection做好先"). When given it is the answer, whatever was invoiced or still owed. */
   autocountReceivedSen?: number | null;
+  /** What AutoCount had taken to income of it (billedBeforeGoLiveOf). */
+  incomeSen?: number;
 }
 
 /** What the ERP never bills again on a contract AutoCount had: what AutoCount had taken to income of it before go-live.
@@ -76,15 +79,21 @@ export function allocatePaidBeforeGoLive(contracts: readonly PreGoLiveContract[]
   return out;
 }
 
-/** How much of `creditSen`, one customer's opening credit, its contracts count as paid before go-live: what they read
-    with it less what they read without it. A contract given AutoCount's own collection (autocountReceivedSen) counts up
-    to that figure, for the credit is money AutoCount collected. `owedSen`: what the customer still owed on its opening
-    invoices, the credit not taken off. */
+/** A contract's paid before go-live as its own page holds it (scm/lib/renovation-billing, assembleView): worked out from
+    the customer's account it stops at the contract, or at what AutoCount had taken to income of it when a VO since made
+    the contract less than that. AutoCount's own collection counts whole. */
+const heldToContract = (c: PreGoLiveContract, paidSen: number): number =>
+  c.autocountReceivedSen != null || c.contractSen == null ? paidSen : Math.min(paidSen, Math.max(c.contractSen, c.incomeSen ?? 0));
+
+/** How much of `creditSen`, one customer's opening credit, its contracts count as paid before go-live: what they count
+    beyond what was paid on AutoCount's invoices, which is what AutoCount had invoiced less `owedSen` (still owed on the
+    customer's opening invoices, the credit not taken off). The rest is the customer's to spend. */
 export function openingCreditCounted(contracts: readonly PreGoLiveContract[], owedSen: number, creditSen: number): number {
-  if (!(creditSen > 0) || contracts.length === 0) return 0;
-  const paid = (net: number): number => [...allocatePaidBeforeGoLive(contracts, new Map(contracts.map((c) => [String(c.debtorCode).trim(), net]))).values()].reduce((s, v) => s + v, 0);
-  const given = contracts.reduce((s, c) => s + Math.max(0, Math.trunc(Number(c.autocountReceivedSen ?? 0) || 0)), 0);
-  return Math.min(creditSen, Math.max(0, paid(owedSen - creditSen) - paid(owedSen)) + given);
+  if (!(creditSen > 0)) return 0;
+  const sum = (of: (c: PreGoLiveContract) => number): number => contracts.reduce((s, c) => s + of(c), 0);
+  const paid = allocatePaidBeforeGoLive(contracts, new Map(contracts.map((c) => [String(c.debtorCode).trim(), owedSen - creditSen])));
+  const paidOnInvoices = Math.max(0, sum((c) => c.billedBeforeGoLiveSen) - Math.max(0, owedSen));
+  return Math.min(creditSen, Math.max(0, sum((c) => heldToContract(c, paid.get(c.soDocNo) ?? 0)) - paidOnInvoices));
 }
 
 const LIVE_INVOICE = (status: unknown): boolean => !['DRAFT', 'CANCELLED', 'VOID'].includes(String(status ?? '').toUpperCase());
@@ -98,8 +107,6 @@ const read = async (q: any, what: string): Promise<any[]> => {
 type CustomersAtGoLive = {
   /** Every live contract of these customers AutoCount had. */
   contracts: PreGoLiveContract[];
-  /** What AutoCount had taken to income of each (billedBeforeGoLiveOf). */
-  incomeOf: Map<string, number>;
   /** Per customer code: owed on its opening invoices, and paid ahead (its opening credits). */
   owedOf: Map<string, number>;
   aheadOf: Map<string, number>;
@@ -125,17 +132,19 @@ async function readAtGoLive(sb: Db, companyId: number | null, codes: readonly st
   const aheadOf = new Map<string, number>();
   for (const c of credits) aheadOf.set(String(c.debtor_code), (aheadOf.get(String(c.debtor_code)) ?? 0) + Number(c.amount_sen ?? 0));
   const receivedOf = new Map(rows.filter((c) => c.autocount_received_sen != null).map((c) => [String(c.so_doc_no), Number(c.autocount_received_sen)]));
+  const incomeOf = new Map(rows.map((c) => [String(c.so_doc_no), billedBeforeGoLiveOf(c)]));
   const contracts = liveOrders.filter((o) => (billedOf.get(String(o.doc_no)) ?? 0) > 0 || receivedOf.has(String(o.doc_no))).map((o) => ({
     soDocNo: String(o.doc_no), debtorCode: String(o.debtor_code ?? ''), soDate: o.so_date ? String(o.so_date).slice(0, 10) : null,
     billedBeforeGoLiveSen: billedOf.get(String(o.doc_no)) ?? 0, contractSen: o.local_total_sen == null ? null : Number(o.local_total_sen),
-    autocountReceivedSen: receivedOf.get(String(o.doc_no)) ?? null,
+    autocountReceivedSen: receivedOf.get(String(o.doc_no)) ?? null, incomeSen: incomeOf.get(String(o.doc_no)) ?? 0,
   }));
-  return { contracts, incomeOf: new Map(rows.map((c) => [String(c.so_doc_no), billedBeforeGoLiveOf(c)])), owedOf, aheadOf };
+  return { contracts, owedOf, aheadOf };
 }
 
-/** What a contract AutoCount had brings along. `leftSen`: paid there beyond what AutoCount had billed (billedSen, which
-    is never billed again here): it pays the instalments billed since, the oldest first. */
-export type GoLiveMoney = { paidSen: number; billedSen: number; leftSen: number };
+/** What a contract AutoCount had brings along. `aheadSen`: paid there less what AutoCount had billed (billedSen, which is
+    never billed again here). Above 0 it pays the instalments billed since, the oldest first. Below 0 the customer still
+    owed that much of AutoCount's part, and the money taken since pays it before them. */
+export type GoLiveMoney = { paidSen: number; billedSen: number; aheadSen: number };
 
 /** GoLiveMoney for `soDocNos`. A contract AutoCount never had carries nothing. Throws on a read that fails. */
 export async function goLiveMoneyOf(sb: Db, companyId: number, soDocNos: readonly string[]): Promise<Map<string, GoLiveMoney>> {
@@ -147,10 +156,12 @@ export async function goLiveMoneyOf(sb: Db, companyId: number, soDocNos: readonl
   if (codes.length === 0) return out;
   const at = await readAtGoLive(sb, companyId, codes);
   const paid = allocatePaidBeforeGoLive(at.contracts, new Map(codes.map((c) => [c, (at.owedOf.get(c) ?? 0) - (at.aheadOf.get(c) ?? 0)])));
+  const contractOf = new Map(at.contracts.map((c) => [c.soDocNo, c]));
   for (const d of docs) {
-    const paidSen = paid.get(d) ?? 0;
-    const billedSen = at.incomeOf.get(d) ?? 0;
-    out.set(d, { paidSen, billedSen, leftSen: Math.max(0, paidSen - billedSen) });
+    const c = contractOf.get(d);
+    const paidSen = c ? heldToContract(c, paid.get(d) ?? 0) : 0;
+    const billedSen = c?.incomeSen ?? 0;
+    out.set(d, { paidSen, billedSen, aheadSen: paidSen - billedSen });
   }
   return out;
 }

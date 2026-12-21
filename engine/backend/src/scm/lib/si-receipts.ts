@@ -9,7 +9,9 @@
 // order's money belongs to this invoice — that is si-order-deposit's split
 // rule, served as `so_deposit_applied_sen`. The print lists the rows only when
 // they add up to exactly that, and falls back to one line per document when
-// they do not (an order split over several invoices).
+// they do not (an order split over several invoices). A renovation contract's
+// money from AutoCount has no row (`autocount_sen`): where it joins the order's,
+// the rows cannot say which invoice they paid, so none are served.
 // ----------------------------------------------------------------------------
 
 import type { OrderDepositForInvoice } from './si-order-deposit';
@@ -25,7 +27,7 @@ const byDay = (a: SiReceipt, b: SiReceipt): number => String(a.paid_at ?? '').lo
 /** The order's rows and the invoice's own, oldest first. */
 export function invoiceReceipts(deposit: OrderDepositForInvoice | null, own: readonly OwnRow[]): SiReceipts {
   return {
-    order: (deposit?.transactions ?? [])
+    order: (deposit?.autocount_sen === 0 ? deposit.transactions : [])
       .map((t) => ({ paid_at: t.paid_at, method: t.method, amount_sen: Number(t.amount_sen) }))
       .sort(byDay),
     invoice: own

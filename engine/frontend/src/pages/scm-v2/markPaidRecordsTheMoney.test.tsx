@@ -284,7 +284,14 @@ describe("Mark paid is not offered where the receipt would be dishonest", () => 
     expect(screen.getByText(/^Paid in AutoCount before go-live/).parentElement?.textContent).toContain("5,000.00");
     cleanup();
     setup();
-    expect(screen.queryByText(/^Paid in AutoCount before go-live/)).toBeNull();
+    expect(screen.queryByText(/AutoCount/)).toBeNull();
+  });
+
+  it("is offered when the order's money went to what AutoCount had billed first, and the screen says so", () => {
+    const paid = { id: "p1", paid_at: "2026-12-10", method: "transfer", amount_sen: 250_000, account_sheet: null };
+    setup({ deposit: { ...orderDeposit, order_collected_sen: 0, autocount_sen: -300_000, applied_sen: 0, transactions: [paid] as never } });
+    expect(markPaidButton()).not.toBeNull();
+    expect(screen.getByText(/^Billed in AutoCount and not paid before go-live/).parentElement?.textContent).toMatch(/-.*3,000\.00/);
   });
 
   /* The screen's outstanding falls back to the FULL total when the server could

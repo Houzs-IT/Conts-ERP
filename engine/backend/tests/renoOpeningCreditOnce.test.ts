@@ -6,12 +6,14 @@
        counts;
      • that money, beyond what AutoCount had billed, pays the instalments billed here, the oldest first: on the invoice,
        the list, the status, and the invoice a receipt names;
+     • where the customer still owed part of what AutoCount had billed, money taken on the order pays that first;
      • a read that fails spends nothing and answers "not known", never "nothing was paid". */
 import { describe, expect, test } from 'vitest';
 import { fakeSb, type Row } from '../src/scm/lib/fake-postgrest';
 import { applyCustomerCreditToSi, getCustomerCreditBalance } from '../src/scm/lib/customer-credits';
-import { readOrderDepositForInvoice, recomputeSiPaid, stampOrderDeposit } from '../src/scm/lib/si-order-deposit';
+import { readOrderDepositForInvoice, recomputeSiPaid, recomputeSiPaidForOrder, stampOrderDeposit } from '../src/scm/lib/si-order-deposit';
 import { renoInvoiceForPayment } from '../src/acc/receipt-invoice';
+import { goLiveMoneyOf } from '../src/acc/reno-paid-before-golive';
 
 const CO = 1;
 const SO = 'TC-SO-2609-900';
@@ -89,6 +91,36 @@ describe('an opening credit the contract counts as paid', () => {
     expect(await getCustomerCreditBalance(beyond, WHO, CO)).toBe(RM(300));
   });
 
+  test("paid beside AutoCount's own collection of the contract, or more than the contract now is: spent as before", async () => {
+    /* 10,000 collected on the contract's invoices, and 2,000 paid ahead of anything. */
+    const beside = world({ customer_credits: [{ company_id: CO, debtor_code: WHO, amount_sen: RM(2_000), source_type: 'OPENING' }] });
+    beside.tables.reno_so_contracts[0].autocount_received_sen = RM(10_000);
+    beside.tables.sales_invoices = beside.tables.sales_invoices.filter((r) => r.id !== 'open-1');
+    expect(await getCustomerCreditBalance(beside, WHO, CO)).toBe(RM(2_000));
+    expect(await list(beside)).toEqual({ 'si-2': RM(5_000), 'si-3': RM(3_000), 'si-4': RM(1_000) });
+    /* A VO took 2,500 off: the contract counts 7,500 of the 9,500. */
+    const less = world();
+    less.tables.mfg_sales_orders[0].local_total_sen = RM(7_500);
+    expect(await getCustomerCreditBalance(less, WHO, CO)).toBe(RM(2_000));
+    expect(await onInvoice(less, 'si-2')).toMatchObject({ order_collected_sen: RM(6_500), autocount_sen: RM(6_500) });
+  });
+
+  test('whatever was paid there, the contract and the credit still offered hold it once between them', async () => {
+    for (const owed of [0, 4_000, 10_000]) for (const ahead of [500, 4_000, 12_000]) {
+      const onInvoices = 10_000 - owed;
+      /* The contract as it was booked, with a VO since, with work taken off since; and AutoCount's own collection given,
+         the money paid ahead in it or not. */
+      for (const [contract, collected] of [[10_000, null], [12_000, null], [Math.max(onInvoices, 7_000), null], [10_000, onInvoices + ahead], [10_000, onInvoices]] as const) {
+        const sb = world({ customer_credits: [{ company_id: CO, debtor_code: WHO, amount_sen: RM(ahead), source_type: 'OPENING' }] });
+        sb.tables.mfg_sales_orders[0].local_total_sen = RM(contract);
+        sb.tables.sales_invoices[0].total_sen = RM(owed);
+        sb.tables.reno_so_contracts[0].autocount_received_sen = collected === null ? null : RM(collected);
+        const counted = (await goLiveMoneyOf(sb, CO, [SO])).get(SO)?.paidSen ?? 0;
+        expect({ owed, ahead, contract, collected, sen: counted + await getCustomerCreditBalance(sb, WHO, CO) }).toEqual({ owed, ahead, contract, collected, sen: RM(onInvoices + ahead) });
+      }
+    }
+  });
+
   test("another company's contract says nothing of this company's credit", async () => {
     const sb = world();
     sb.tables.mfg_sales_orders[0].company_id = 2;
@@ -125,6 +157,17 @@ describe('what was paid in AutoCount beyond what AutoCount had billed (9,500 les
     expect(of('si-4')).toMatchObject({ status: 'PARTIALLY_PAID', paid_sen: 0 });
   });
 
+  test('a cancelled contract gives it back to the customer, so its invoices are not paid by it', async () => {
+    const sb = world();
+    await recomputeSiPaidForOrder(sb, SO, CO);
+    const statuses = () => [2, 3, 4].map((seq) => sb.tables.sales_invoices.find((r) => r.id === `si-${seq}`)?.status);
+    expect(statuses()).toEqual(['PAID', 'PAID', 'PARTIALLY_PAID']);
+    sb.tables.mfg_sales_orders[0].status = 'CANCELLED';
+    await recomputeSiPaidForOrder(sb, SO, CO);
+    expect(statuses()).toEqual(['SENT', 'SENT', 'SENT']);
+    expect(await getCustomerCreditBalance(sb, WHO, CO)).toBe(RM(9_500));
+  });
+
   test("the customer's next payment is for the first instalment it does not cover", async () => {
     const pays = [{ id: 'p-1', so_doc_no: SO, company_id: CO, method: 'transfer', amount_sen: RM(500), paid_at: '2026-12-10' }];
     expect(await renoInvoiceForPayment(world({ mfg_sales_order_payments: pays }), CO, SO, 'p-1')).toEqual({ ok: true, renovation: true, invoice: { salesInvoiceId: 'si-4', invoiceNo: 'TC-SI-2612-904' } });
@@ -141,6 +184,40 @@ describe('what was paid in AutoCount beyond what AutoCount had billed (9,500 les
     const here = world({ reno_so_contracts: [], sales_invoices: [bill(2, RM(5_000))], customer_credits: [] });
     expect(await list(here)).toEqual({ 'si-2': 0 });
     expect(await onInvoice(here, 'si-2')).toBeNull();
+  });
+
+  test("what AutoCount had billed and was not paid comes first: the last instalment is not paid by that money", async () => {
+    /* 9,000 billed there and 6,000 paid; the 4th payment is billed here. */
+    const owing = (...paid: number[]): Sb => {
+      const sb = world({
+        customer_credits: [{ id: 'cr-1', company_id: CO, debtor_code: WHO, amount_sen: RM(6_000), source_type: 'OPENING' }],
+        mfg_sales_order_payments: paid.map((sen, i) => ({ id: `p-${i + 1}`, so_doc_no: SO, company_id: CO, method: 'transfer', amount_sen: RM(sen), paid_at: `2026-12-1${i}` })),
+        acc_official_receipts: paid.map((sen, i) => ({ company_id: CO, payment_source: 'SOPAY', payment_id: `p-${i + 1}`, status: 'FORMAL', amount_sen: RM(sen) })),
+      });
+      sb.tables.reno_so_contracts[0].billed_before_golive_sen = RM(9_000);
+      sb.tables.sales_invoices = sb.tables.sales_invoices.filter((r) => r.id === 'open-1' || r.id === 'si-4');
+      sb.tables.reno_instalment_bills = sb.tables.reno_instalment_bills.filter((b) => b.seq === 4);
+      return sb;
+    };
+    const status = async (sb: Sb) => { await recomputeSiPaid(sb, 'si-4'); return sb.tables.sales_invoices.find((r) => r.id === 'si-4')?.status; };
+
+    /* All of it goes there. The order's payment still shows, so it does not look lost. */
+    expect(await list(owing(2_500))).toMatchObject({ 'si-4': 0 });
+    expect(await onInvoice(owing(2_500), 'si-4')).toMatchObject({ order_collected_sen: 0, autocount_sen: -RM(3_000), applied_sen: 0, transactions: [{ id: 'p-1' }] });
+    expect(await status(owing(2_500))).toBe('SENT');
+    expect(await onInvoice(owing(), 'si-4')).toBeNull();
+    /* The rest comes here. */
+    expect(await list(owing(2_500, 900))).toMatchObject({ 'si-4': RM(400) });
+    expect(await onInvoice(owing(2_500, 900), 'si-4')).toMatchObject({ order_collected_sen: RM(400), autocount_sen: -RM(3_000), applied_sen: RM(400) });
+    expect(await status(owing(2_500, 900))).toBe('PARTIALLY_PAID');
+    expect(await status(owing(4_000))).toBe('PAID');
+
+    /* A receipt names the invoice only when some of its money reaches it. */
+    const names = async (id: string, ...paid: number[]) => { const r = await renoInvoiceForPayment(owing(...paid), CO, SO, id); return r.ok && r.renovation ? r.invoice?.invoiceNo ?? null : r; };
+    expect(await names('p-1', 2_500, 900)).toBe('TC-SI-2612-904');
+    expect(await names('p-1', 2_500)).toBeNull();
+    expect(await names('p-1', 3_000)).toBeNull();
+    expect(await names('p-2', 2_500, 900)).toBe('TC-SI-2612-904');
   });
 
   test('unread, it is "not known", and other orders are not held up', async () => {
