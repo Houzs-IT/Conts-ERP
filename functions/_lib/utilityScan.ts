@@ -5,7 +5,7 @@ import { closedMonthsFor, lateFromSetting } from './ownerLocks';
 import { o2Date } from './lockGuards';
 import { chargeMonth, mytMonth } from '../../src/lib/deductMonth';
 import { contractSplit, type SplitContract } from '../../src/lib/utilitySplit';
-import type { AccountMark, RecentBill } from '../../src/lib/utilityMatch';
+import { billNoKey, sameBill, type AccountMark, type NumberedBill, type RecentBill } from '../../src/lib/utilityMatch';
 
 /** Scanned utility bills (plan docs/superpowers/plans/2026-11-02-utility-bill-scan.md Task 4; spec
  *  docs/superpowers/specs/2026-10-27-utility-bills-design.md §5). The engine reads a page; this file holds what Property
@@ -19,6 +19,8 @@ import type { AccountMark, RecentBill } from '../../src/lib/utilityMatch';
  *      inside, the days outside are the owner's alone as an O2 charge; a bill wholly outside is kept record-only;
  *    - "Owner paid this bill": the full amount back to the owner as an O2 credit (chew, 2 Nov 2026);
  *    - the account's marks, so next month's page matches by itself.
+ *  A bill goes in once (chew, 21 Dec 2026): a page whose own number is on a bill already recorded is refused, also when
+ *  its month was changed by hand; the unit, kind and month alone let the same paper in a second time.
  *  What the user typed or picked is what is saved: the model's figures are never re-applied. */
 export const SCAN_KINDS = ['electricity', 'water', 'internet', 'sewerage'] as const;
 export const KIND_LABEL: Record<string, string> = { electricity: 'Electricity', water: 'Water', internet: 'Internet', sewerage: 'Indah Water' };
@@ -69,6 +71,19 @@ export async function recentBills(env: Env, kind: string, month: string): Promis
     SELECT unit_id, category, incurred_on, amount FROM expenses WHERE category = ? AND incurred_on >= ? AND incurred_on < ?`,
     kind, `${addMonths(month, -3)}-01`, `${addMonths(month, 2)}-01`);
   return rows.map(r => ({ unitId: r.unit_id, kind: r.category, billMonth: String(r.incurred_on).slice(0, 7), amountSen: Number(r.amount) }));
+}
+
+/** The recorded bills that carry one of these numbers (billNoKey). */
+export async function numberedBills(env: Env, numbers: (string | null)[]): Promise<NumberedBill[]> {
+  const wanted = [...new Set(numbers.filter((x): x is string => !!x))];
+  if (!wanted.length) return [];
+  const rows = await all<{ no: string; unit_id: string; label: string; category: string; incurred_on: string; bill_sen: number }>(env, `
+    SELECT x.no, e.unit_id, p.name || ' ' || COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS label, e.category, e.incurred_on, coalesce(x.bill_sen, e.amount) AS bill_sen
+    FROM (SELECT s.expense_id, s.bill_sen, upper(regexp_replace((s.read #>> '{}')::jsonb ->> 'invoiceNo', '[^A-Za-z0-9]', '', 'g')) AS no
+          FROM utility_bill_scans s WHERE s.expense_id IS NOT NULL) x
+    JOIN expenses e ON e.id = x.expense_id JOIN units u ON u.id = e.unit_id JOIN properties p ON p.id = u.property_id
+    WHERE x.no IN (SELECT jsonb_array_elements_text(?::text::jsonb)) ORDER BY e.created_at`, JSON.stringify(wanted));
+  return rows.map(r => ({ no: r.no, unitId: r.unit_id, label: r.label, kind: r.category, billMonth: String(r.incurred_on).slice(0, 7), amountSen: Number(r.bill_sen) }));
 }
 
 export type RecordRow = {
@@ -148,13 +163,15 @@ export async function recordScannedBills(env: Env, session: { userId: string; fu
       const scans = await all<ScanRow>(tx, `SELECT id, batch_id, document_id, read, expense_id FROM utility_bill_scans
         WHERE batch_id = ? AND id IN (SELECT jsonb_array_elements_text(?::text::jsonb)) FOR UPDATE`, batchId, JSON.stringify(rows.map(r => r.scanId)));
       const scanOf = new Map(scans.map(s => [s.id, s]));
+      const readOf = (s: ScanRow) => (typeof s.read === 'string' ? JSON.parse(s.read) : s.read) as Record<string, unknown>;
+      const numbered = await numberedBills(tx, scans.map(s => billNoKey(readOf(s).invoiceNo)));
       for (const r of rows) {
         const scan = scanOf.get(r.scanId);
         if (!scan) throw new Refused(r.scanId, 'This page was not found in the scan. Scan it again.');
         /* Recorded by an earlier press whose answer never came back: nothing is written again, and the save still
            lists it for finance (toPay), so the payment request can go out. */
         if (scan.expense_id) { alreadyDone++; continue; }
-        const read = (typeof scan.read === 'string' ? JSON.parse(scan.read) : scan.read) as Record<string, unknown>;
+        const read = readOf(scan);
 
         /* The account: the one picked, else the unit's account of this kind, else a new one named from the page. */
         let account = r.accountId
@@ -170,6 +187,11 @@ export async function recordScannedBills(env: Env, session: { userId: string; fu
           : await one(tx, `SELECT 1 AS x FROM expenses WHERE unit_id = ? AND category = ? AND incurred_on >= ? AND incurred_on <= ?`,
             r.unitId, r.kind, `${r.billMonth}-01`, lastDay(r.billMonth));
         if (there) throw new Refused(r.scanId, 'Already recorded');
+        /* The same paper under another month, or twice in this save. */
+        const no = billNoKey(read.invoiceNo);
+        const same = sameBill({ no, kind: r.kind, unitId: r.unitId, amountSen: r.amountSen }, numbered);
+        if (same) throw new Refused(r.scanId, `Already recorded: ${KIND_LABEL[r.kind]} bill ${String(read.invoiceNo).trim()} is on ${same.label} for ${monthName(same.billMonth)}. Untick it here.`);
+        if (no) numbered.push({ no, unitId: r.unitId, label: unitOf.get(r.unitId)!.label, kind: r.kind, billMonth: r.billMonth, amountSen: r.amountSen });
         /* The provider the page names only when the kind was not corrected by hand; else the account's, else the kind. */
         const provider = (read.kind === r.kind && typeof read.provider === 'string' && read.provider.trim()) || account?.provider || KIND_LABEL[r.kind];
         if (!account) {
@@ -271,7 +293,7 @@ export async function recordScannedBills(env: Env, session: { userId: string; fu
         after: { batchId, recorded: rows.length - alreadyDone, alreadyDone, rolled: rolled.length, ownerLines, notSplit } });
     });
   } catch (e) {
-    if (e instanceof Refused) return { ok: false, status: 409, code: e.message === 'Already recorded' ? 'ALREADY_RECORDED' : 'REFUSED', message: e.message, fields: { [e.scanId]: e.message } };
+    if (e instanceof Refused) return { ok: false, status: 409, code: e.message.startsWith('Already recorded') ? 'ALREADY_RECORDED' : 'REFUSED', message: e.message, fields: { [e.scanId]: e.message } };
     throw e;
   }
   /* One payment request per bill (chew, 18 Nov 2026), so finance pays and files each on its own, by its due date. */
