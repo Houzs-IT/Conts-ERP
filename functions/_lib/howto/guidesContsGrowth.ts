@@ -131,7 +131,7 @@ export const GUIDES: HowToGuide[] = [
     keywords: ['claim', 'my claims', 'expense claim', 'reimbursement', 'hand in receipt', 'petty cash', 'direct pay', 'pay supplier request', '报销', '报账', '收据报销', '零用钱', 'tuntutan', 'resit tuntutan'],
     module: 'My claims',
     companies: ['conts', 'dream_crafter'],
-    purpose: 'Get money back for something you paid for the company (a claim), or ask finance to pay a supplier directly (direct pay).',
+    purpose: 'Get money back for something you paid for the company (a claim), or ask finance to pay a supplier directly (request payment).',
     prerequisites: ['The receipt, invoice or quotation (photos or a PDF).'],
     who: 'Every staff member.',
     // functions/api/claims/[[path]].ts proxies to the engine as the signed-in person (claimsAssertion); no permission area
