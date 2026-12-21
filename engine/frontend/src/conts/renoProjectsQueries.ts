@@ -28,6 +28,12 @@ export const useRenoProjects = (asOf: string) => useQuery({
   staleTime: 60_000,
 });
 
+/** What is left of the expected cost: below zero, more is spent than expected (owner, 21 Dec 2026). */
+export const costLeftSen = (r: RenoProjectRow): number => r.expectedCostSen - r.costSpentSen;
+/** The two margins in RM: the amounts whose percentages are expectedGpBp and gpToDateBp. */
+export const expectedGpSen = (r: RenoProjectRow): number => r.revisedContractSen - r.expectedCostSen;
+export const gpToDateSen = (r: RenoProjectRow): number => r.invoicedSen - r.costSpentSen;
+
 /** The alerts a row raises, in plain words (SOP 4.2.1, 4.2.3). */
 export function alertsOf(r: RenoProjectRow): string[] {
   const out: string[] = [];
