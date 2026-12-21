@@ -2,7 +2,7 @@ import { type Env, one, run, json, fail, audit, nowIso, transaction, inDemo } fr
 import { requireSession } from '../../../../../_lib/auth';
 import { isExpenseLocked, isUtility, utilityDeduction } from '../../../../../_lib/expenses';
 import { DEMO_NOTHING_SENT, forwardClaims } from '../../../../../_lib/claimsForward';
-import { billsOnRequest, requestState, RETURNED } from '../../../../../_lib/utilityRequests';
+import { billsOnRequest, payBill, requestState, RETURNED } from '../../../../../_lib/utilityRequests';
 import { editNotices, keptCostProblem, o2Date, unitLabel } from '../../../../../_lib/lockGuards';
 import { costStageOf } from '../../../../../_lib/stageLocks';
 
@@ -65,8 +65,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     if (inDemo()) return fail('DEMO_MODE', DEMO_NOTHING_SENT, 409);
     const { bills } = await billsOnRequest(env, state.id);
     const res = await forwardClaims(env, session, 'POST', `/utility-bills/payment-request/${encodeURIComponent(state.id)}/bills`, {
-      bills: bills.map(({ expenseId, unitId, kind, billMonth, billDate, dueDate, accountNo, amountSen }) =>
-        ({ unitId: expenseId === id ? to : unitId, kind, billMonth, billDate, dueDate, accountNo, amountSen })),
+      bills: bills.map(b => ({ ...payBill(b), unitId: b.expenseId === id ? to : b.unitId })),
     });
     if (!res.ok) return res;
     resentTo = state.requestNo ?? state.id;

@@ -3,7 +3,7 @@ import { numericDay } from './format';
 import { CHARGE_TO } from './expenses';
 import { closedMonthsFor, lateFromSetting } from './ownerLocks';
 import { o2Date } from './lockGuards';
-import { BILL_NO, type RequestBill } from './utilityRequests';
+import { BILL_NO, type PayBill } from './utilityRequests';
 import { chargeMonth, mytMonth } from '../../src/lib/deductMonth';
 import { contractSplit, type SplitContract } from '../../src/lib/utilitySplit';
 import { billNoKey, sameBill, type AccountMark, type NumberedBill, type RecentBill } from '../../src/lib/utilityMatch';
@@ -308,7 +308,6 @@ export async function recordScannedBills(env: Env, session: { userId: string; fu
 
 class Refused extends Error { constructor(public scanId: string, message: string) { super(message); } }
 
-type PayBill = Omit<RequestBill, 'expenseId'>;
 /** The bills of one save (`scanIds`) the company pays (not ticked "Owner paid"), by provider, for the payment requests. */
 export async function billsToPay(env: Env, batchId: string, scanIds: string[], provider?: string): Promise<{ provider: string; scanIds: string[]; expenseIds: string[]; bills: PayBill[] }[]> {
   const rows = await all<{ id: string; expense_id: string; provider: string; unit_id: string; category: string; incurred_on: string; bill_date: string | null; due_date: string | null; account_no: string | null; bill_no: string | null; bill_sen: number; parts: string[] | string }>(env, `

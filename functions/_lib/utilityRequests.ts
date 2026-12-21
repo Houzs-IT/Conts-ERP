@@ -25,6 +25,9 @@ export const BILL_NO = `(s.read #>> '{}')::jsonb ->> 'invoiceNo'`;
  *  16 Nov 2026: the engine books the expense against the accrual on it when the bill is paid). billNo: its own number, so
  *  the same bill handed in by staff too is asked about (chew, 21 Dec 2026; engine conts/already-booked.ts). */
 export interface RequestBill { expenseId: string; unitId: string; kind: string; billMonth: string; billDate: string | null; dueDate: string | null; accountNo: string | null; billNo: string | null; amountSen: number }
+/** A bill as the engine takes it, without the expense it is kept as here. */
+export type PayBill = Omit<RequestBill, 'expenseId'>;
+export const payBill = ({ expenseId: _kept, ...bill }: RequestBill): PayBill => bill;
 
 /** The bills among `expenseIds` still to be sent for payment, by provider: utility bills not paid by the owner, above
  *  zero, not on a request yet and not paid already (expenses.paid_at: "Already paid" on Add a bill, chew, 8 Dec 2026,

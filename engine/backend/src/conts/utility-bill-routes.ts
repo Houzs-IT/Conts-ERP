@@ -126,7 +126,7 @@ export const utilityRequestHandler = async (c: Ctx): Promise<Response> => {
       supplier_id: supplier?.id ?? null, payee_name: (supplier?.name ?? provider).slice(0, 200), payee_to_check: !supplier,
       purchase_order_id: null, wanted_on: earliestDue(lines), owes_formal_invoice: false, source_key: sourceKey,
       note: (b.note ? String(b.note) : `${lines.length} ${provider} bills from a scan on the Utility bills screen.`).slice(0, 500),
-      amount_sen: amountSen, status: 'SUBMITTED', ...(lines.length === 1 ? billColumns({ billNo: lines[0]!.billNo }) : {}),
+      amount_sen: amountSen, status: 'SUBMITTED', ...ownNumber(lines),
     }).select('id, request_no').single(),
   );
   if (error || !row) {
@@ -177,7 +177,7 @@ export const resubmitUtilityRequestHandler = async (c: Ctx): Promise<Response> =
   if (gone.error) return c.json({ error: 'save_failed', reason: gone.error.message }, 500);
   const ins = await sb.from('payment_request_lines').insert(lineRows(r.id, lines, await accrualAccounts(sb, co.companyId)));
   if (ins.error) return c.json({ error: 'save_failed', reason: ins.error.message }, 500);
-  if (!(await claimRequest(sb, r.id, String(r.status), { amount_sen: amountSen, wanted_on: earliestDue(lines), status: 'SUBMITTED' }, claim))) return changedElsewhere();
+  if (!(await claimRequest(sb, r.id, String(r.status), { amount_sen: amountSen, wanted_on: earliestDue(lines), status: 'SUBMITTED', ...ownNumber(lines) }, claim))) return changedElsewhere();
   return c.json({ id: r.id, requestNo: r.request_no, amountSen }, 200);
 };
 
@@ -213,7 +213,7 @@ export const updateUtilityRequestBillsHandler = async (c: Ctx): Promise<Response
   if (gone.error) return c.json({ error: 'save_failed', reason: gone.error.message }, 500);
   const ins = await sb.from('payment_request_lines').insert(lineRows(r.id, lines, await accrualAccounts(sb, co.companyId)));
   if (ins.error) return c.json({ error: 'save_failed', reason: ins.error.message }, 500);
-  const { error } = await sb.from('payment_requests').update({ amount_sen: amountSen, wanted_on: earliestDue(lines) }).eq('id', r.id).eq('status', 'SUBMITTED');
+  const { error } = await sb.from('payment_requests').update({ amount_sen: amountSen, wanted_on: earliestDue(lines), ...ownNumber(lines) }).eq('id', r.id).eq('status', 'SUBMITTED');
   if (error) return c.json({ error: 'save_failed', reason: error.message }, 500);
   return c.json({ id: r.id, requestNo: r.request_no, amountSen, filesAdded: await addFilesIfNone(c, sb, co.companyId, r.id, files.files) }, 200);
 };
@@ -260,6 +260,9 @@ type BillLine = { unitId: string; amountSen: number; sort: number; description: 
 /** The day the request has to be paid by: the earliest due date its bills print (chew, 18 Nov 2026), shown to finance as
     the request's "Wanted by". Null when none of them printed one. */
 export const earliestDue = (lines: BillLine[]): string | null => lines.map(l => l.dueDate).filter((d): d is string => !!d).sort()[0] ?? null;
+
+/** The request of one bill carries that bill's own number, for the already-booked check; one of several carries none. */
+const ownNumber = (lines: BillLine[]) => ({ bill_no: null, bill_no_key: null, ...(lines.length === 1 ? billColumns({ billNo: lines[0]!.billNo }) : {}) });
 
 /* Each kind's accrual (chew, 16 Nov 2026: utilities are paid against "ACCRUAL - ABNB UTILITIES", one account per kind;
    no supplier, no AP invoice). The line starts on it, so Make voucher books the payment against the accrual. */
