@@ -19,13 +19,12 @@ const receipt = (id: string, over: Row = {}): Row => ({ id, company_id: CO, rece
 /** Cancels voucher `a`. */
 async function cancel(tables: Record<string, Row[]>) {
   const sb = fakeSb({ entity_audit_log: [], journal_entries: [], pv_allocations: [], acc_supplier_advances: [], staff_receipts: [], payment_requests: [request('Q1')], payment_request_lines: [], ...tables });
-  const app = new Hono();
+  const app = new Hono<{ Variables: Record<string, unknown> }>();
   app.use('*', async (c, next) => {
-    c.set('supabase' as never, sb as never); c.set('companyId' as never, CO as never);
-    c.set('houzsUser' as never, { name: 'Chew', permissions_set: ['scm.payment_voucher.cancel'] } as never);
+    c.set('supabase', sb); c.set('companyId', CO); c.set('houzsUser', { name: 'Chew', permissions_set: ['scm.payment_voucher.cancel'] });
     await next();
   });
-  app.post('/v/:id/cancel', cancelPaymentVoucherHandler as never);
+  app.post('/v/:id/cancel', cancelPaymentVoucherHandler);
   const res = await app.request('/v/a/cancel', { method: 'POST' });
   expect(res.status).toBe(200);
   const of = (table: string, id: string) => (sb.tables[table] as Row[]).find(r => r.id === id)!;

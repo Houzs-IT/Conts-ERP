@@ -481,17 +481,18 @@ export async function vouchersPaying(c: any, sb: any, invoiceId: string): Promis
 /* ── POST /already-booked — Conts (chew, 21 Dec 2026): is this bill in the books already? ──
    Finance's New AP invoice and New payment voucher ask before they save, with what the form says; a voucher paying
    requests or claims, with their ids (conts/already-booked.ts). Reads only; the person decides. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the Hono context is untyped in every handler here
 export const alreadyBookedHandler = async (c: any): Promise<Response> => {
   if (!hasHouzsPerm(c, 'scm.payment_voucher.create') && !hasHouzsPerm(c, 'scm.payment_voucher.write')) {
     return c.json(NO_PERM('raise a bill or a voucher'), 403);
   }
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
-  let body: any;
-  try { body = await c.req.json(); } catch { return c.json({ error: 'invalid_json' }, 400); }
+  let body: Record<string, unknown> | null;
+  try { body = (await c.req.json()) as Record<string, unknown> | null; } catch { return c.json({ error: 'invalid_json' }, 400); }
   const sb = c.get('supabase');
   if (body?.requestIds || body?.receiptIds) {
-    return c.json({ matches: await papersBooked(sb, co.companyId, { requestIds: body.requestIds, receiptIds: body.receiptIds }, todayMyt()) });
+    return c.json({ matches: await papersBooked(sb, co.companyId, body, todayMyt()) });
   }
   const ask = readAsk(body ?? {}, todayMyt());
   if (!ask) return c.json({ error: 'validation', message: 'Send the amount, or the requests or claims.' }, 422);

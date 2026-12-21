@@ -29,7 +29,7 @@ const shift = (d: string, days: number) => new Date(Date.parse(`${d.slice(0, 10)
 /** What the cancelled voucher paid, now paid by its copy: the copy's number and the requests and claims it took. Null when
  *  it paid none, or has no one copy. */
 async function handOver(sb: Db, pvId: string): Promise<{ id: string; pvNumber: string; status: string; papers: string[] } | null> {
-  const [pv] = await read<Voucher>(sb.from('payment_vouchers').select(VOUCHER).eq('id', pvId));
+  const pv = (await read<Voucher>(sb.from('payment_vouchers').select(VOUCHER).eq('id', pvId))).at(0);
   if (!pv) return null;
   const lines = await linesOf(sb, pvId);
   /* What each line paid; a voucher for one alone names it on itself. */
@@ -47,7 +47,7 @@ async function handOver(sb: Db, pvId: string): Promise<{ id: string; pvNumber: s
     .gte('voucher_date', shift(pv.voucher_date, -BARE_DAYS)).lte('voucher_date', shift(pv.voucher_date, BARE_DAYS)));
   const copies = alike.filter(v => { const first = new Set(String(v.notes ?? '').split('\n').map(l => l.trim().split(/\s/)[0])); return papers.every(no => first.has(no)); });
   if (copies.length !== 1) return null;
-  const copy = copies[0]!;
+  const [copy] = copies as [Voucher];
   const its = await linesOf(sb, copy.id);
   const one = papers.length === 1;
   if (its.some(l => named(linkOf(l))) || (!one && (its.length !== lines.length || its.some((l, i) => l.amount_sen !== lines[i]!.amount_sen)))) return null;
