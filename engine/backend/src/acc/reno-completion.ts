@@ -10,6 +10,13 @@
 //                  sen once: the SOP's October is 30,769.23, not 30,770.00);
 //   difference   = invoiced − earned (positive: invoiced ahead of the work).
 //
+// Invoiced is what the books hold: the invoices issued here less what was
+// credited back, plus what AutoCount had taken of the contract before go-live,
+// by the sales order page's own rule (acc/reno-paid-before-golive
+// billedBeforeGoLiveOf): the figure given, 0 included; blank is a contract
+// AutoCount had finished, so the whole of it. It counts from the day the
+// contract was signed, so it moves no period after that one.
+//
 // Everything is as at a date, so a past month never changes when the contract
 // moves on: a line counts from its own date (line_date, else the day it was
 // keyed in Malaysia); handover from the project's handed_over_at; a cancelled
@@ -35,6 +42,7 @@ import { chunkIn, paginateAll } from '../scm/lib/paginate-all';
 import { RENO_LIVE_STATUSES } from '../scm/lib/renovation-so';
 import { countsInTheBooks } from './reversal-pairs';
 import { CONTRACT_CANCELLED } from './reno-ledger';
+import { billedBeforeGoLiveOf } from './reno-paid-before-golive';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped throughout the acc layer */
 type Db = any;
@@ -59,6 +67,9 @@ export interface ContractCompletion extends Completion {
   /** As at the date: the order's status, or 'CANCELLED' once its advance was cleared. */
   status: string;
   revisedContractSen: number; expectedCostSen: number; costToDateSen: number; invoicedSen: number;
+  /** Two parts of invoicedSen: what AutoCount had taken before go-live, and (off it) what contract credit notes took back
+      by the date. What the next instalment bills is worked out from them (acc/reno-projects). */
+  billedBeforeGoLiveSen: number; creditedSen: number;
   /** The live lines' cost alone, before any change to the expected cost. */
   lineCostSen: number;
   /** Handed over (or closed by cancellation) by the date: the expected cost no longer matters. */
@@ -81,8 +92,10 @@ export interface RenovationData {
   ledgerStart: string | null;
   contracts: Contract[];
   lines: Line[];
-  /** Issued invoices (+), contract credits (−) and negative instalments (−), each on its own date. */
+  /** Issued invoices (+) and negative instalments (−), each on its own date. */
   invoiced: Dated[];
+  /** What contract credit notes took back (+), each on its note's date. */
+  credited: Dated[];
   costLines: CostLine[];
   /** Changes to the expected cost, each from its own day (effective_on). */
   adjustments: Dated[];
@@ -110,14 +123,15 @@ export async function inChunks<V extends string | number>(values: V[], q: (batch
 }
 
 const CANCELLED = new Set(['CANCELLED', 'RENO_CANCELLED']);
+const CONTRACT_COLS = 'so_doc_no, project_id, doc_date, billed_before_golive_sen, golive_contract_sen, golive_cost_sen';
 
 /** Every renovation contract of the company (or only `soDocNos`) with what the figures need, in one pass of reads.
     `knownLedgerStart`: the ledger start when the caller has it already (undefined = read it). */
 export async function loadRenovationData(sb: Db, companyId: number, soDocNos?: string[], knownLedgerStart?: string | null): Promise<RenovationData> {
   const contractRows = soDocNos
-    ? await inChunks(soDocNos, (b, f, t) => sb.from('reno_so_contracts').select('so_doc_no, project_id, doc_date, billed_before_golive_sen, golive_cost_sen')
+    ? await inChunks(soDocNos, (b, f, t) => sb.from('reno_so_contracts').select(CONTRACT_COLS)
       .eq('company_id', companyId).in('so_doc_no', b).order('so_doc_no').range(f, t), 'contracts')
-    : await all((f, t) => sb.from('reno_so_contracts').select('so_doc_no, project_id, doc_date, billed_before_golive_sen, golive_cost_sen')
+    : await all((f, t) => sb.from('reno_so_contracts').select(CONTRACT_COLS)
       .eq('company_id', companyId).order('so_doc_no').range(f, t), 'contracts');
   let ledgerStart = knownLedgerStart === undefined ? null : knownLedgerStart;
   if (knownLedgerStart === undefined) {
@@ -125,7 +139,7 @@ export async function loadRenovationData(sb: Db, companyId: number, soDocNos?: s
     if (setErr) fail('settings', setErr);
     ledgerStart = day((set as Row | null)?.ledger_start_date) || null;
   }
-  if (contractRows.length === 0) return { ledgerStart, contracts: [], lines: [], invoiced: [], costLines: [], adjustments: [] };
+  if (contractRows.length === 0) return { ledgerStart, contracts: [], lines: [], invoiced: [], credited: [], costLines: [], adjustments: [] };
   const docs = contractRows.map((c) => String(c.so_doc_no));
 
   const [orders, items, invoices, credits, negBills, rcan, expense, changes] = await Promise.all([
@@ -185,7 +199,7 @@ export async function loadRenovationData(sb: Db, companyId: number, soDocNos?: s
     const projectId = projectOf(c);
     return {
       soDocNo: doc, projectId, signedOn: c.doc_date ? day(c.doc_date) : null, status: String(orderOf.get(doc)?.status ?? ''),
-      billedBeforeGoLiveSen: Number(c.billed_before_golive_sen ?? 0), goliveCostSen: c.golive_cost_sen == null ? null : Number(c.golive_cost_sen),
+      billedBeforeGoLiveSen: billedBeforeGoLiveOf(c), goliveCostSen: c.golive_cost_sen == null ? null : Number(c.golive_cost_sen),
       handedOverOn: projectId != null ? handedOn.get(projectId) ?? null : null, cancelledOn: cancelledOn.get(doc) ?? null,
     };
   });
@@ -195,17 +209,20 @@ export async function loadRenovationData(sb: Db, companyId: number, soDocNos?: s
   }));
   const invoiced: Dated[] = [
     ...invoices.filter((i) => !['DRAFT', 'CANCELLED'].includes(String(i.status))).map((i) => ({ doc: String(i.so_doc_no), date: day(i.invoice_date), sen: Number(i.total_sen ?? 0) })),
-    ...credits.flatMap((r) => { const n = liveNote(r.credit_note_id); return n ? [{ doc: String(r.so_doc_no), date: day(n.note_date), sen: -Number(r.amount_sen ?? 0) }] : []; }),
     /* A negative instalment's amount is negative already. */
     ...negBills.filter((b) => liveNote(b.credit_note_id)).map((b) => ({ doc: String(b.so_doc_no), date: day(b.invoice_date), sen: Number(b.amount_sen ?? 0) })),
   ];
+  const credited: Dated[] = credits.flatMap((r) => {
+    const n = liveNote(r.credit_note_id);
+    return n ? [{ doc: String(r.so_doc_no), date: day(n.note_date), sen: Number(r.amount_sen ?? 0) }] : [];
+  });
   const costLines: CostLine[] = costRows.flatMap((l) => {
     const je = jeOf.get(String(l.journal_entry_id));
     if (!je || !countsInTheBooks(je) || !expenseCodes.has(String(l.account_code))) return [];
     return [{ projectId: Number(l.project_id), account: String(l.account_code), date: day(je.entry_date), sen: Number(l.debit_sen ?? 0) - Number(l.credit_sen ?? 0) }];
   });
   const adjustments: Dated[] = changes.map((x) => ({ doc: String(x.so_doc_no), date: day(x.effective_on), sen: Number(x.adjustment_sen ?? 0) }));
-  return { ledgerStart, contracts, lines, invoiced, costLines, adjustments };
+  return { ledgerStart, contracts, lines, invoiced, credited, costLines, adjustments };
 }
 
 /* ── The figures, in memory ──────────────────────────────────────────────── */
@@ -220,9 +237,11 @@ export function completionsAt(d: RenovationData, asOf: string): ContractCompleti
     if (!isCancelled && !(RENO_LIVE_STATUSES as readonly string[]).includes(c.status)) continue;
     const closed = isCancelled && !!c.cancelledOn && c.cancelledOn <= asOf;
     const mine = d.lines.filter((l) => l.doc === c.soDocNo && !l.cancelled && l.date <= asOf);
+    const byThen = (xs: Dated[]): number => xs.filter((x) => x.doc === c.soDocNo && x.date <= asOf).reduce((s, x) => s + x.sen, 0);
     const lineCostSen = mine.reduce((s, l) => s + l.costSen, 0);
-    const expectedCostSen = lineCostSen + d.adjustments.filter((x) => x.doc === c.soDocNo && x.date <= asOf).reduce((s, x) => s + x.sen, 0);
-    const invoicedSen = d.invoiced.filter((x) => x.doc === c.soDocNo && x.date <= asOf).reduce((s, x) => s + x.sen, 0) + c.billedBeforeGoLiveSen;
+    const expectedCostSen = lineCostSen + byThen(d.adjustments);
+    const creditedSen = byThen(d.credited);
+    const invoicedSen = byThen(d.invoiced) - creditedSen + c.billedBeforeGoLiveSen;
     const revisedContractSen = closed ? invoicedSen : mine.reduce((s, l) => s + l.sen, 0);
     const costToDateSen = (c.projectId != null
       ? d.costLines.filter((l) => l.projectId === c.projectId && l.date <= asOf).reduce((s, l) => s + l.sen, 0) : 0)
@@ -232,7 +251,7 @@ export function completionsAt(d: RenovationData, asOf: string): ContractCompleti
     const signedBefore = !!d.ledgerStart && !!c.signedOn && c.signedOn < d.ledgerStart;
     out.push({
       soDocNo: c.soDocNo, projectId: c.projectId, asOf, status: closed ? 'CANCELLED' : isCancelled ? 'RENO_IN_PROGRESS' : c.status,
-      revisedContractSen, expectedCostSen, costToDateSen, invoicedSen, lineCostSen, handedOver,
+      revisedContractSen, expectedCostSen, costToDateSen, invoicedSen, billedBeforeGoLiveSen: c.billedBeforeGoLiveSen, creditedSen, lineCostSen, handedOver,
       ...comp, differenceSen: invoicedSen - comp.earnedSen, goliveCostMissing: signedBefore && c.goliveCostSen == null,
     });
   }
