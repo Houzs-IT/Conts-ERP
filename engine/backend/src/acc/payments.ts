@@ -73,6 +73,7 @@ export const draftsWhileWaiting = (method: string | null | undefined, amountSen:
     (SOPAY / SIPAY). Drafting: the payment's draft is written again in place if it has one, else a new draft. Posting:
     its draft posts IN PLACE, keeping its number, so the entry finance saw waiting is the one that posts; with no draft
     it posts as it always did. A draft that cannot be reused (another month) is discarded first. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the untyped PostgREST client, as every poster here takes it
 async function writePaymentEntry(sb: any, source: 'SOPAY' | 'SIPAY', input: PostJournalInput, draft: boolean): Promise<PostJournalResult> {
   const sourceType = draft ? DRAFT_SOURCE[source] : source;
   const paymentId = String(input.sourceDocNo ?? '');
@@ -80,7 +81,7 @@ async function writePaymentEntry(sb: any, source: 'SOPAY' | 'SIPAY', input: Post
   if (input.companyId != null) q = q.eq('company_id', input.companyId);
   const { data, error } = await q;
   if (error) return { ok: false, status: 'idempotency_read_failed', reason: error.message };
-  const held = ((data ?? []) as Array<{ id: string }>)[0];
+  const held = ((data ?? []) as Array<{ id: string }>)[0] as { id: string } | undefined;
   if (held) {
     const r = await rewriteDraftJournal(sb, held.id, { ...input, sourceType, postNow: !draft });
     if (r && !(r.ok && r.status === 'already_posted')) return r;

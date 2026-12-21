@@ -158,6 +158,7 @@ export const receiptFormalise = async (c: any): Promise<Response> => {
    books start), stepped past so the run moves on; call again while `remaining` is above nought. Idempotent: a
    receipt that has its draft is never touched. */
 const DRAFT_BATCH = 60;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the Hono context, as every handler in this file takes it
 export const receiptDraftEntriesPlan = async (c: any): Promise<Response> => {
   if (!requireConfirmPerm(c)) return c.json({ error: "You don't have permission to confirm receipts." }, 403);
   const co = requireActiveCompanyId(c);
@@ -166,13 +167,14 @@ export const receiptDraftEntriesPlan = async (c: any): Promise<Response> => {
   if (!r.ok) return c.json({ error: 'load_failed', reason: r.reason }, 500);
   return c.json({ missing: r.missing.length });
 };
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the Hono context, as every handler in this file takes it
 export const receiptDraftEntriesRun = async (c: any): Promise<Response> => {
   if (!requireConfirmPerm(c)) return c.json({ error: "Only finance can do this." }, 403);
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
-  let body: any = {};
-  try { body = await c.req.json(); } catch { /* no body: start at the first */ }
-  const skip = Math.max(0, Math.floor(Number(body?.skip ?? 0)) || 0);
+  let body: { skip?: unknown } = {};
+  try { body = (await c.req.json()) as { skip?: unknown }; } catch { /* no body: start at the first */ }
+  const skip = Math.max(0, Math.floor(Number(body.skip ?? 0)) || 0);
   const sb = c.get('supabase');
   const r = await receiptsWithoutDraftEntry(sb, co.companyId);
   if (!r.ok) return c.json({ error: 'load_failed', reason: r.reason }, 500);

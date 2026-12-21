@@ -352,6 +352,7 @@ function lineRowsOf(jeId: string, companyCol: { company_id?: number }, lines: En
  * Null when there is no usable draft — it is gone, already posted, or the entry has moved to another month, whose
  * running number the draft's cannot be: the caller then discards it and goes through postJournal as usual.
  */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the untyped PostgREST client, as every function of the gate takes it
 export async function rewriteDraftJournal(sb: any, draftId: string, input: PostJournalInput): Promise<PostJournalResult | null> {
   const { companyId, sourceType, sourceDocNo } = input;
   const entryDate = dateOrNull(input.entryDate) ?? todayMyt();
@@ -384,7 +385,7 @@ export async function rewriteDraftJournal(sb: any, draftId: string, input: PostJ
   const companyCol = companyId != null ? { company_id: companyId } : {};
   const { error: delErr } = await sb.from('journal_entry_lines').delete().eq('journal_entry_id', head.id);
   if (delErr) return { ok: false, status: 'lines_insert_failed', reason: delErr.message };
-  const { error: linesErr } = await sb.from('journal_entry_lines').insert(lineRowsOf(head.id, companyCol, input.lines ?? []));
+  const { error: linesErr } = await sb.from('journal_entry_lines').insert(lineRowsOf(head.id, companyCol, input.lines));
   if (linesErr) return { ok: false, status: 'lines_insert_failed', reason: linesErr.message };
   const { data: won, error: upErr } = await sb.from('journal_entries').update({
     entry_date: entryDate, source_type: sourceType, source_doc_no: sourceDocNo, narration: input.narration,
