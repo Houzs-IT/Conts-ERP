@@ -17,6 +17,7 @@
  * and sort (dataTableRows.ts), so the file follows the view. */
 
 import { isoForExport } from "../lib/csv";
+import { headerRuns, type HeaderRun } from "./dataTableHeaderGroups";
 
 export type ExportCell = string | number | null;
 export type ExportFormat = "text" | "number" | "money" | "rate" | "date";
@@ -30,6 +31,8 @@ export type LineExportColumn<T, L> = {
   exportValue?: (row: T) => ExportCell;
   lineValue?(row: T, line: L): ExportCell;
   exportFormat?: ExportFormat;
+  /** The merged header the column stands under, if any. */
+  headerGroup?: string;
 };
 
 /** What a page gives DataTable to export by line. */
@@ -49,7 +52,13 @@ export type DataTableLineExport<T, L> = {
   onError: (e: Error) => void;
 };
 
-export type LineExportMatrix = { header: string[]; formats: ExportFormat[]; body: ExportCell[][] };
+export type LineExportMatrix = {
+  /** The merged header above the names; empty when no exported column stands under one. */
+  groups: HeaderRun[];
+  header: string[];
+  formats: ExportFormat[];
+  body: ExportCell[][];
+};
 
 const cellOf = (v: string | number | boolean | null | undefined): ExportCell => {
   if (v === null || v === undefined) return null;
@@ -84,6 +93,7 @@ export function buildLineExportMatrix<T, L>(
     }
   }
   return {
+    groups: headerRuns(cols, 0, 0),
     header: cols.map((c) => c.exportLabel || c.label || c.key),
     formats: cols.map((c) => c.exportFormat ?? "text"),
     body,
@@ -110,11 +120,18 @@ const NUMBER_FORMAT: Record<ExportFormat, string | null> = {
 
 export async function writeLineExportFile(matrix: LineExportMatrix, sheetName: string, fileName: string): Promise<void> {
   const XLSX = await import("../lib/xlsx-runtime");
-  const ws = XLSX.utils.aoa_to_sheet([matrix.header, ...matrix.body]) as Record<string, unknown>;
+  /* The merged header takes a row of its own above the names, which stay whole in the next one: the file sorts and
+     filters by them as before. Excel calls a merge of one cell damage, so a block of one column is only named. */
+  const blocks = matrix.groups.filter((g) => g.label !== null);
+  const top = blocks.length > 0 ? [matrix.header.map((_, c) => blocks.find((b) => b.from === c)?.label ?? null)] : [];
+  const firstRow = top.length + 1;
+  const ws = XLSX.utils.aoa_to_sheet([...top, matrix.header, ...matrix.body]) as Record<string, unknown>;
+  const merges = blocks.filter((b) => b.to > b.from).map((b) => ({ s: { r: 0, c: b.from }, e: { r: 0, c: b.to } }));
+  if (merges.length > 0) ws["!merges"] = merges;
   matrix.formats.forEach((fmt, c) => {
     const z = NUMBER_FORMAT[fmt];
     if (!z) return;
-    for (let r = 1; r <= matrix.body.length; r += 1) {
+    for (let r = firstRow; r < firstRow + matrix.body.length; r += 1) {
       const addr = XLSX.utils.encode_cell({ r, c });
       const cell = ws[addr] as { t?: string; v?: unknown; z?: string } | undefined;
       if (!cell) continue;
