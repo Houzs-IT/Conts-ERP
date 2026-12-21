@@ -34,6 +34,7 @@ import { todayMyt } from '../scm/lib/my-time';
 import { allocationDelta, waterfallTarget } from './reno-waterfall';
 import { resolveLineAccounts } from './reno-accounts';
 import { ADVANCE_PARENT } from './reno-advance-account';
+import { billedBeforeGoLiveOf } from './reno-paid-before-golive';
 import { contractRevenueLines, type ContractRevenueLine } from '../scm/lib/reno-contract-lines';
 import { fmtSen } from '../scm/shared/format';
 
@@ -265,7 +266,7 @@ async function loadRevenueCtx(sb: Sb, companyId: number, soDocNo: string): Promi
   if (soErr) return { ok: false, status: 'load_failed', reason: soErr.message };
   if (!so || so.so_kind !== 'RENOVATION') return { ok: false, status: 'not_renovation', reason: `${soDocNo} is not a renovation contract.` };
 
-  const { data: contract, error: cErr } = await sb.from('reno_so_contracts').select('advance_account_code, billed_before_golive_sen')
+  const { data: contract, error: cErr } = await sb.from('reno_so_contracts').select('advance_account_code, billed_before_golive_sen, golive_contract_sen')
     .eq('so_doc_no', soDocNo).maybeSingle();
   if (cErr) return { ok: false, status: 'load_failed', reason: cErr.message };
   const advance = String(contract?.advance_account_code ?? '').trim();
@@ -305,7 +306,7 @@ async function loadRevenueCtx(sb: Sb, companyId: number, soDocNo: string): Promi
     ok: true,
     ctx: {
       status: String(so.status ?? ''), advance, subDepartmentId, control: customer.control, debtorCode, partyName: customer.partyName,
-      billedBeforeSen: Number(contract?.billed_before_golive_sen ?? 0),
+      billedBeforeSen: billedBeforeGoLiveOf(contract),
       lines, accountOf: (l) => accounts.accountOf({ group: l.group, subCategory: l.subCategory }), allocs: allocs.rows,
     },
   };
