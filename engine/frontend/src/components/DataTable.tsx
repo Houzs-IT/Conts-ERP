@@ -1330,7 +1330,7 @@ function DataTableInner<T, L>({
              classifier rather than one flat scroll. */
           group: c.group || inferColumnGroup(c.key, c.label || c.key) || "",
           visible: !effectiveHidden.has(c.key),
-          width: resolveWidth(c),
+          width: Math.round(resolveWidth(c)),
           pinned: pinnedSet.has(c.key)
             ? ("left" as const)
             : pinnedRightSet.has(c.key)
@@ -1511,7 +1511,7 @@ function DataTableInner<T, L>({
     const onMove = (ev: MouseEvent) => {
       const r = resizeRef.current;
       if (r !== gesture) return;
-      const next = Math.max(MIN_COL_WIDTH, r.startW + (ev.clientX - r.startX));
+      const next = Math.max(MIN_COL_WIDTH, Math.round(r.startW + (ev.clientX - r.startX)));
       updateWidths((prev) => ({ ...prev, [r.key]: next }), false);
     };
     const onUp = () => finish();
@@ -1985,7 +1985,8 @@ function DataTableInner<T, L>({
       /* A wide list squeezes every column: the one naming the row keeps its declared width, or doc numbers cut off. */
       const col = displayColumns.find((c) => c.key === th.dataset.colKey);
       const floor = col?.alwaysVisible ? parsePxWidth(col.width) ?? 0 : 0;
-      next[th.dataset.colKey!] = Math.max(MIN_COL_WIDTH, floor, Math.round(w));
+      /* The exact width: rounded down, the longest amount no longer fitted by a fraction of a pixel and lost its end. */
+      next[th.dataset.colKey!] = Math.max(MIN_COL_WIDTH, floor, w);
     }
     setMeasured({ idKey, widths: next });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- scrollWrapRef is a ref
