@@ -1,3 +1,10 @@
+-- APPLIED to production on 21 Dec 2026 (21:29 Malaysian time) as migration 0515_airbnb_group_income_account
+-- (migrate-production.yml, --only, the dry run first, which had it as the only one pending), after #1860 was merged. Kept
+-- here, not in migrations-pg: a one-off change of production rows; public.pos_migrations keeps its row. The run ended green:
+-- "0515: the AIRBNB item group books its income to 504-0000". The engine was published after it, both parts (#1860's code).
+-- Confirmed before it ran: the owner, 21 Dec 2026, to merging #1860.
+-- Checked after (read only): the group's sales account is 504-0000, its purchase and return accounts and every other group
+-- are as before, nothing was ever booked to 550-0030, and no invoice, bill, credit or journal changed.
 -- REVERSAL: update scm.acc_item_group_accounts set sales_account = '550-0030' where company_id = 1 and group_code = 'AIRBNB' and updated_by = 'migration 0515';
 --   An invoice booked meanwhile keeps its journal. A one-off change of production rows: once applied it moves to
 --   docs/data-fixes.
