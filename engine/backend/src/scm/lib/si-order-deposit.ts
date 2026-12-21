@@ -234,18 +234,18 @@ export async function readOrderDeposit(
   const payRows = (pays.data ?? []) as Array<OrderDepositTransaction & { is_deposit?: boolean | null }>;
   const ledgerPaidSen = payRows.reduce((s, p) => s + Number(p.amount_sen ?? 0), 0);
   const depositInLedger = payRows.some((p) => p.is_deposit === true);
-  /* The SO's OWN rule for "what has this order collected", imported rather than
-     re-derived. A second implementation of a money rule is how the order screen
-     and the invoice screen start disagreeing quietly — the whole reason
-     shared/so-outstanding.ts exists. It is also what carries the LEGACY header
-     deposit (an order migrated from AutoCount whose deposit never became a
-     ledger row), which a bare SUM over the payments table would miss. */
   let autocountSen: number;
   try {
     autocountSen = (await autocountLeftOf(sb, companyId, [soRow as Record<string, unknown>])).get(soDocNo) ?? 0;
   } catch (e) {
     return { ok: false, reason: e instanceof Error ? e.message : String(e) };
   }
+  /* The SO's OWN rule for "what has this order collected", imported rather than
+     re-derived. A second implementation of a money rule is how the order screen
+     and the invoice screen start disagreeing quietly — the whole reason
+     shared/so-outstanding.ts exists. It is also what carries the LEGACY header
+     deposit (an order migrated from AutoCount whose deposit never became a
+     ledger row), which a bare SUM over the payments table would miss. */
   const collectedSen = autocountSen + soOrderPaidSen(
     soPaidInputsOf(soRow as Record<string, unknown>, ledgerPaidSen, depositInLedger, 0),
   );
