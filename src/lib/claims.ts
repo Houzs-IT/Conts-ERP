@@ -120,12 +120,14 @@ export type BookedMatch = {
   source: string; docNo: string; date: string | null; amountSen: number | null; party: string | null; status: string | null;
   /** The bill's own number on that paper, when it has one. */
   billNo: string | null;
-  /** What it and this bill have in common: of invoice no., company, amount, date, items. */
+  /** What it and this bill have in common: of invoice no., company, project or unit, amount, date, items. */
   same: string[];
 };
-/** Has this bill been booked before? Asked before sending (finance, 18 Dec 2026). A check that cannot be made finds
- *  nothing: it never stops anyone handing a bill in. */
-export async function bookedBefore(ask: { amountSen: number; supplierId?: string; name?: string; date?: string; invoiceNumber?: string | null; items?: string | null; excludeRequestId?: string }): Promise<BookedMatch[]> {
+/** Has this bill been booked before? Asked before sending (finance, 18 Dec 2026), with what each line is for: the same
+ *  price for two homes is two bills. A check that cannot be made finds nothing: it never stops anyone handing a bill in. */
+export async function bookedBefore({ lines, ...bill }: { amountSen: number; supplierId?: string; name?: string; date?: string; invoiceNumber?: string | null; items?: string | null;
+  excludeRequestId?: string; lines: Pick<NewLine, 'projectId' | 'unitId'>[] }): Promise<BookedMatch[]> {
+  const ask = { ...bill, projects: [...new Set(lines.flatMap(l => l.projectId ?? []))], units: [...new Set(lines.flatMap(l => l.unitId ?? []))] };
   try { return (await api.post<{ matches: BookedMatch[] }>('/claims/already-booked', ask)).matches ?? []; } catch { return []; }
 }
 

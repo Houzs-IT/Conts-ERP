@@ -237,10 +237,11 @@ export async function papersBooked(sb: Db, companyId: number, b: { requestIds?: 
 }
 const suppliersOf = (sb: Db, companyId: number) => rows(() => paginateAll<Row>((f, t) => sb.from('suppliers').select('id, code, name').eq('company_id', companyId).order('id').range(f, t)));
 
+const ASKED: ReadonlySet<BookedMatch['source']> = new Set(['Payment request', 'Claim', 'Petty cash']);
 /** What finance does instead of booking the bill again. */
 function todoOf(ask: BookedAsk, c: Candidate): string | null {
   if (ask.voucher && toPay(c)) return 'Still to be paid. If this voucher pays it, make an AP Payment against that bill instead.';
-  if (ask.voucher && c.source !== 'Payment voucher' && c.source !== 'AP invoice' && c.source !== 'Purchase invoice') return 'This voucher does not pay it. To pay it, press Make voucher on Payment requests.';
+  if (ask.voucher && ASKED.has(c.source) && !['PAID', 'PAID_BACK', 'TOPPED_UP', 'CLOSED'].includes(String(c.status))) return 'This voucher does not pay it. To pay it, press Make voucher on Payment requests.';
   if (c.source === 'AP invoice' && c.quotation === true && ask.quotation === false) return 'Booked on the quotation. If this is its formal invoice, open it and press Replace with formal invoice.';
   if (c.source === 'Purchase invoice' && c.quotation === null) return 'Brought from AutoCount. If this is its formal invoice, open it and put this number in Supplier Invoice Ref.';
   if (c.source === 'AutoCount purchase invoice') return 'Booked in AutoCount, and not open any more when the books moved here.';

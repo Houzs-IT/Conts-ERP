@@ -78,6 +78,28 @@ describe('a new supplier and its code', () => {
   });
 });
 
+/* chew, 21 Dec 2026: two shops were on the list twice; the same bill can then be booked on both. */
+describe('a new supplier whose name is on the list already', () => {
+  const listed = () => world([{ id: 's1', company_id: CO, code: '400-K001', name: 'KAYU MAJU SDN BHD', control_account: '400-0000' }, { id: 's2', company_id: 2, code: '400-A900', name: 'ACE BLINDS', control_account: '400-0000' }]);
+
+  test.each(['KAYU MAJU SDN BHD', 'Kayu-Maju Sdn. Bhd.', 'kayu maju'])('%s: asked about, naming the one on the list, and nothing is added', async (name) => {
+    const sb = listed();
+    const res = await post(sb, { name });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error: 'same_supplier_name', supplier: { code: '400-K001', name: 'KAYU MAJU SDN BHD' }, message: expect.stringContaining('400-K001 KAYU MAJU SDN BHD is on the list already.') });
+    expect(sb.tables.suppliers).toHaveLength(2);
+  });
+
+  test('added all the same once confirmed', async () => {
+    const res = await post(listed(), { name: 'KAYU MAJU', confirmSameName: true });
+    expect(res.status, await res.clone().text()).toBe(201);
+  });
+
+  test.each(['KAYU JAYA SDN BHD', 'ACE BLINDS', 'TRADING'])('%s: another name, another company\'s or no name to compare, is added without a question', async (name) => {
+    expect((await post(listed(), { name })).status).toBe(201);
+  });
+});
+
 describe('moving a supplier to another control', () => {
   const S1 = { id: 's1', company_id: CO, code: '400-H010', name: 'HOYEN SPACE', control_account: '400-0000' };
 

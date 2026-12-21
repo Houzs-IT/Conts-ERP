@@ -199,10 +199,11 @@ describe('a voucher', () => {
     expect(await findBooked(sb, CO, typed({ places: ['unit-2'] }))).toEqual([]);
   });
 
-  test('typed by hand for a request: the request is named, not the voucher that pays it', async () => {
-    const sb = fakeSb({ payment_requests: [request('1', { status: 'PAID', created_at: '2026-11-25T03:00:00Z' })], payment_vouchers: [pv('1', { payment_request_id: '1' }), pv('2')],
+  test('typed by hand for a request: the request is named, not the voucher that pays it; one still open says how to pay it', async () => {
+    const world = (status: string) => fakeSb({ payment_requests: [request('1', { status, created_at: '2026-11-25T03:00:00Z' })], payment_vouchers: [pv('1', { payment_request_id: '1' }), pv('2')],
       payment_voucher_lines: [{ id: 'l', pv_id: '2', payment_request_id: '1', staff_receipt_id: null }] });
-    expect(await findBooked(sb, CO, typed())).toEqual([expect.objectContaining({ docNo: 'PRQ-1', todo: expect.stringContaining('Make voucher') })]);
+    expect(await findBooked(world('PAID'), CO, typed())).toEqual([expect.objectContaining({ docNo: 'PRQ-1', status: 'PAID', todo: null })]);
+    expect(await findBooked(world('SUBMITTED'), CO, typed())).toEqual([expect.objectContaining({ docNo: 'PRQ-1', todo: expect.stringContaining('Make voucher') })]);
   });
 
   test('typed by hand for a bill still to be paid: pay the bill instead, however old it is', async () => {

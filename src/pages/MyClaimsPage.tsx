@@ -321,7 +321,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
         amountSen: askedSen, supplierId: supplier?.id,
         name: (kind === 'claim' ? vendorName : supplier ? '' : payeeName).trim() || undefined,
         date: kind === 'claim' ? spendDate : billRead.current.date ?? undefined,
-        invoiceNumber: billRead.current.no, items: billRead.current.items, excludeRequestId: editing?.id,
+        invoiceNumber: billRead.current.no, items: billRead.current.items, excludeRequestId: editing?.id, lines: built.lines,
       });
       setBusy(false);
       if (matches.length > 0) {
