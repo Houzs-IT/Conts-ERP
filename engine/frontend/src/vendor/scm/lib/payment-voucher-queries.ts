@@ -318,7 +318,7 @@ export const useCancelPaymentVoucher = () => {
     }>(`/payment-vouchers/${id}/cancel`, { method: 'POST' }),
     onSuccess: (d, id) => {
       reportInBandFailure('Voucher cancelled, but not every step finished', d);
-      if (d?.handedOver) {
+      if (d.handedOver) {
         const { pvNumber, papers } = d.handedOver;
         void serviceNotify({ title: `${pvNumber} pays ${papers.join(', ')} now`, body: `${pvNumber} is a copy of this voucher, so it takes over what this one paid. Do not pay it again.`, tone: 'info' });
       }

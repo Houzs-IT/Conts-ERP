@@ -394,7 +394,7 @@ describe('the bill pile hands one bill over as one AP invoice', () => {
     render(<MemoryRouter initialEntries={[{ pathname: '/scm/ap-invoices', state: { fromRequests: [req] } }]}><ApInvoices /></MemoryRouter>);
     const d = dialog();
     fireEvent.change(within(d).getByLabelText('Supplier invoice ref'), { target: { value: 'IV-40' } });
-    fireEvent.focus(within(d).getAllByRole('combobox').find((el) => (el as HTMLInputElement).placeholder?.includes('account this line'))!);
+    fireEvent.focus(within(d).getAllByRole('combobox').find((el) => (el as HTMLInputElement).placeholder.includes('account this line'))!);
     fireEvent.mouseDown(screen.getByText('900-A001 · RENTAL'));
     let answer: (isNew: boolean) => void = () => {};
     billIsNew.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
