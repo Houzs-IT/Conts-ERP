@@ -137,6 +137,19 @@ describe("Purchase Invoices list: the one Export", () => {
     expect(screen.queryByRole("button", { name: "Export lines" })).toBeNull();
   });
 
+  it("names a bill numbered by its supplier's own invoice by that number, not by the order AutoCount held it under", async () => {
+    const formal = pi("p-3", "IV-2609-0007", [line("l-4")], { supplier_invoice_ref: "IV-2609-0007", linked_ac_docno: "SO-2609-0031" });
+    h.rows = [formal];
+    h.authed.mockImplementation(async (path: string) =>
+      path.startsWith("/purchase-invoices/export/rows") ? { purchaseInvoices: [formal], total: 1, lineCount: 1, truncated: false } : { enrichment: {}, summary: {} });
+    mount("/scm/purchase-invoices");
+    expect(screen.getAllByText("IV-2609-0007").length).toBeGreaterThan(0);
+    expect(screen.queryByText("SO-2609-0031")).toBeNull();
+    await exportNow();
+    const docNo = (h.aoa[0] as string[]).indexOf("Doc No");
+    expect(h.aoa.slice(1).map((r) => r[docNo])).toEqual(["IV-2609-0007"]);
+  });
+
   it("writes AutoCount's Detail Listing columns in its order, one row per line", async () => {
     mount("/scm/purchase-invoices?status=posted");
     await exportNow();
