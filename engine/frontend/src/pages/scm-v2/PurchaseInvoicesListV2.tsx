@@ -959,7 +959,10 @@ export function PurchaseInvoicesListV2() {
      the AutoCount file). Every other column stays in the chooser, hidden until
      picked; the export follows whatever the operator shows. */
   const lineCols = piLineColumns<PiRow>();
-  const docNoOf = (r: PiRow): string => r.linked_ac_docno?.trim() || r.invoice_number;
+  /* A bill numbered by its supplier's own invoice shows that number, whatever AutoCount held it under: an order AutoCount
+     booked is its formal bill now (migration 0509). */
+  const docNoOf = (r: PiRow): string =>
+    r.invoice_number === r.supplier_invoice_ref ? r.invoice_number : r.linked_ac_docno?.trim() || r.invoice_number;
   const moneyCell = (sen: number | null | undefined) => <span className="font-money text-[13px] text-ink">{fmtRm(sen ?? 0)}</span>;
   const rateOf = (r: PiRow): number => { const n = Number(r.exchange_rate ?? 1); return Number.isFinite(n) && n > 0 ? n : 1; };
   const blankCol = (key: string, label: string): Column<PiRow, PiListLine> => ({
@@ -970,7 +973,7 @@ export function PurchaseInvoicesListV2() {
     invoice_number: {
       key: "invoice_number",
       /* AutoCount's own invoice number when the invoice is in the book, else ours —
-         the ERP number stays on ERP Doc No. */
+         the ERP number stays on ERP Doc No (docNoOf has the one exception). */
       label: PI_LABELS.docNo,
       width: "140px",
       alwaysVisible: true,

@@ -1,3 +1,15 @@
+-- APPLIED to production on 21 Dec 2026 (15:21 Malaysian time) as migration 0509_supplier_order_copies
+-- (migrate-production.yml, --only=0509_supplier_order_copies, the dry run first, which had it as the only one pending),
+-- after #1844 was merged. Kept here, not in migrations-pg: a one-off change of production rows; public.pos_migrations
+-- keeps its row. The run ended green: "0509: 20 entries taken back, 15 posted again, 6 bills cancelled, 14 renumbered, 2
+-- made". The engine was not deployed for it: no engine code came with it.
+-- Confirmed before it ran: the owner, 21 Dec 2026, to the formal bill staying and the doubled order going, then to merging
+-- #1844, with the units of the five formal bills in it.
+-- Checked after (read only): the cost of September and October, by department, the suppliers' control and what this
+-- supplier's open bills ask for moved by exactly the amounts worked out before the run; November, the company's own lines
+-- and every other account read the same before and after. The 20 entries each have their contra, line by line, every open
+-- bill is what its entries come to, and every entry of the ledger balances. The live AP invoices, Creditor ageing and
+-- Profit and loss show the new numbers and figures.
 -- REVERSAL, in one transaction and in this order. The rows this writes in entity_audit_log (actor 'migration 0509') name its
 -- bills; its contras are the ACJ_REVERSAL entries on those bills' AutoCount numbers (autocount_pi_no).
 --   (1) delete the ACJ entries, not reversed, on a contra's number (or on it with "-2"), then the contras, then set
