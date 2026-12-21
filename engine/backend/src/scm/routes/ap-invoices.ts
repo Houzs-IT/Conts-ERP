@@ -450,8 +450,32 @@ export const apInvoiceDetailHandler = async (c: any): Promise<Response> => {
     if (unitLabel && !units.includes(unitLabel)) units.push(unitLabel);
     return { ...l, project_name: projectName, unit_label: unitLabel };
   });
-  return c.json({ invoice: found.inv, lines: named, supplier: sup.data ?? null, requests, projects, units });
+  const payments = await vouchersPaying(c, sb, String(found.inv.id));
+  if ('error' in payments) return c.json({ error: 'load_failed', reason: payments.error }, 500);
+  return c.json({ invoice: found.inv, lines: named, supplier: sup.data ?? null, requests, projects, units, payments: payments.rows });
 };
+
+export type ApInvoicePayment = { id: string; pvNumber: string; voucherDate: string | null; status: string; amountSen: number; voucherTotalSen: number };
+
+/** The payment vouchers that pay this bill (finance, 21 Dec 2026: see the AP payment from the bill and open it), newest
+    first, with what each put on this bill. A cancelled voucher paid nothing, so it is left out, as on the duplicate
+    bills check. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the SCM PostgREST client and Hono context are untyped everywhere they are passed
+export async function vouchersPaying(c: any, sb: any, invoiceId: string): Promise<{ rows: ApInvoicePayment[] } | { error: string }> {
+  const allocs = await scopeToCompany(sb.from('pv_allocations').select('pv_id, amount_sen'), c).eq('ap_invoice_id', invoiceId);
+  if (allocs.error) return { error: allocs.error.message };
+  const appliedByPv = new Map<string, number>();
+  for (const a of (allocs.data ?? []) as Row[]) appliedByPv.set(String(a.pv_id), (appliedByPv.get(String(a.pv_id)) ?? 0) + Number(a.amount_sen ?? 0));
+  if (appliedByPv.size === 0) return { rows: [] };
+  const pvs = await scopeToCompany(sb.from('payment_vouchers').select('id, pv_number, voucher_date, status, total_sen'), c).in('id', [...appliedByPv.keys()]);
+  if (pvs.error) return { error: pvs.error.message };
+  const rows = ((pvs.data ?? []) as Row[])
+    .filter((p) => String(p.status).toUpperCase() !== 'CANCELLED')
+    .map((p) => ({ id: String(p.id), pvNumber: String(p.pv_number ?? ''), voucherDate: p.voucher_date ?? null, status: String(p.status),
+      amountSen: appliedByPv.get(String(p.id)) ?? 0, voucherTotalSen: Number(p.total_sen ?? 0) }))
+    .sort((a, b) => String(b.voucherDate ?? '').localeCompare(String(a.voucherDate ?? '')) || b.pvNumber.localeCompare(a.pvNumber));
+  return { rows };
+}
 
 /* ── POST / — raise a DRAFT ──────────────────────────────────────────────── */
 export const createApInvoiceHandler = async (c: any): Promise<Response> => {

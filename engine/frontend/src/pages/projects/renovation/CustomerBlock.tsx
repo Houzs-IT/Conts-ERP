@@ -187,6 +187,8 @@ export interface CustomerBlockProps {
   canChangeSalesperson?: boolean;
   /** A record not saved yet: Address line 2, State, City and Postcode are required too. */
   isNew?: boolean;
+  /** A new sales order: it becomes the project's contract, so it must name the project. */
+  isProjectRequired?: boolean;
   /** Before migration 0112: no property lists, so the property fields are left out. */
   hideProperty?: boolean;
   /** "columns": Customer and Delivery address on the left, Order information on the right (wide pages). */
@@ -197,7 +199,7 @@ export interface CustomerBlockProps {
 
 export function CustomerBlock({
   mode, value, onChange, lists, project, onPickProject, missing, disabled, lockedKeys, readOnly = false,
-  canChangeSalesperson = true, isNew = false, hideProperty = false, arrangement = "stack", orderInfoFooter,
+  canChangeSalesperson = true, isNew = false, isProjectRequired = false, hideProperty = false, arrangement = "stack", orderInfoFooter,
 }: CustomerBlockProps) {
   const uid = useId();
   const id = (k: string) => `${uid}-${k}`;
@@ -364,7 +366,7 @@ export function CustomerBlock({
       note={mode === "so" ? <span className="text-[11px] text-ink-secondary">Shared with the project</span> : undefined}
     >
       <div className="grid grid-cols-2 gap-x-3 gap-y-3 sm:grid-cols-4">
-        <Cell label="Project" className="col-span-2" htmlFor={id("project")}>
+        <Cell label="Project" required={isProjectRequired} missing={miss("Project")} className="col-span-2" htmlFor={id("project")}>
           {mode === "so"
             ? <ProjectPicker id={id("project")} value={value.projectId} project={project ?? null} onPick={(p) => onPickProject?.(p)} disabled={off("projectId")} />
             : <ReadOnly>{projectLabel}</ReadOnly>}
