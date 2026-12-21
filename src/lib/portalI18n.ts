@@ -267,6 +267,7 @@ const en = {
     bank: 'Bank', bankPick: 'Choose the bank', accountNo: 'Account number', accountName: 'Name on the account',
     bankNote: 'Changes here are kept on this claim only.', directSent: 'Finance will transfer it to your bank account.', renoSent: 'The renovation reviewer checks it first, then it goes to finance.',
     bankWrong: { bankName: 'Choose the bank.', accountNo: 'Digits only, 5 to 30.', accountName: 'Enter the name on the account.' },
+    booked: { title: 'Handed in before?', body: 'This looks like one that is already in. Check it is not the same one.', photo: 'The same photo', send: 'Not the same, send it' },
   },
 };
 export type PortalStrings = typeof en;
@@ -490,6 +491,7 @@ const ms: PortalStrings = {
     bank: 'Bank', bankPick: 'Pilih bank', accountNo: 'Nombor akaun', accountName: 'Nama pada akaun',
     bankNote: 'Perubahan di sini disimpan pada tuntutan ini sahaja.', directSent: 'Kewangan akan memindahkannya ke akaun bank anda.', renoSent: 'Penyemak renovasi menyemaknya dahulu, kemudian ia dihantar ke kewangan.',
     bankWrong: { bankName: 'Pilih bank.', accountNo: 'Digit sahaja, 5 hingga 30.', accountName: 'Masukkan nama pada akaun.' },
+    booked: { title: 'Sudah diserahkan sebelum ini?', body: 'Ini nampak sama dengan yang sudah diserahkan. Pastikan ia bukan resit yang sama.', photo: 'Foto yang sama', send: 'Bukan yang sama, hantar' },
   },
 };
 
@@ -707,6 +709,7 @@ const zh: PortalStrings = {
     bank: '银行', bankPick: '选择银行', accountNo: '户口号码', accountName: '户口名字',
     bankNote: '这里的修改只保存在这张报销单上。', directSent: '财务会转账到你的银行户口。', renoSent: '装修审核人会先核对，然后才交给财务。',
     bankWrong: { bankName: '请选择银行。', accountNo: '只能是数字，5 到 30 位。', accountName: '请填写户口名字。' },
+    booked: { title: '之前交过了吗？', body: '这张看起来已经交过了。请看清楚是不是同一张。', photo: '同一张照片', send: '不是同一张，提交' },
   },
 };
 
@@ -924,6 +927,7 @@ const my: PortalStrings = {
     bank: 'ဘဏ်', bankPick: 'ဘဏ် ရွေးပါ', accountNo: 'အကောင့်နံပါတ်', accountName: 'အကောင့်ပေါ်ရှိ အမည်',
     bankNote: 'ဤနေရာတွင် ပြင်ဆင်ချက်များကို ဤတောင်းခံလွှာတွင်သာ သိမ်းထားပါမည်။', directSent: 'ငွေစာရင်းဌာနက သင့်ဘဏ်အကောင့်သို့ လွှဲပေးပါမည်။', renoSent: 'ပြုပြင်မွမ်းမံရေး စစ်ဆေးသူက အရင်စစ်ပြီးမှ ငွေစာရင်းဌာနသို့ ပို့ပါမည်။',
     bankWrong: { bankName: 'ဘဏ် ရွေးပါ။', accountNo: 'ဂဏန်းများသာ၊ ၅ မှ ၃၀ လုံး။', accountName: 'အကောင့်ပေါ်ရှိ အမည် ထည့်ပါ။' },
+    booked: { title: 'အရင်က တင်ပြီးပြီလား။', body: 'ဤပြေစာသည် တင်ပြီးသား ပြေစာတစ်ခုနှင့် တူနေပါသည်။ အတူတူ ဟုတ်မဟုတ် စစ်ပါ။', photo: 'ဓာတ်ပုံ အတူတူပင်', send: 'မတူပါ၊ ပို့မည်' },
   },
 };
 

@@ -400,7 +400,7 @@ describe('the bill pile hands one bill over as one AP invoice', () => {
     billIsNew.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
     fireEvent.click(within(d).getByText('Save as draft'));
     await waitFor(() => expect(billIsNew).toHaveBeenCalledTimes(1));
-    expect(billIsNew.mock.calls[0]![0]).toMatchObject({ supplierId: 'sup-h', invoiceNumber: 'IV-40', amountSen: 150_000, projects: [7], units: ['u-1'], excludeRequestId: 'Q1' });
+    expect(billIsNew.mock.calls[0]![0]).toMatchObject({ supplierId: 'sup-h', invoiceNumber: 'IV-40', amountSen: 150_000, projects: [7], units: ['u-1'], excludeRequestId: 'Q1', files: [] });
     /* Not saved twice while the question is open. */
     expect((await within(d).findByText('Saving…')).closest('button')!.disabled).toBe(true);
     answer(false);

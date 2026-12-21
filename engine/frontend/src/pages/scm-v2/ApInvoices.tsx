@@ -343,7 +343,7 @@ export const ApInvoices = () => {
       setAsking(true);
       const isNew = await billIsNew({
         supplierId: values.supplierId, invoiceNumber: values.supplierInvoiceRef, date: values.invoiceDate, amountSen: values.lines.reduce((n, l) => n + l.amountSen, 0),
-        items: itemsOf([{ description: values.notes }, ...values.lines]), ...placesOf(values.lines), quotation: values.provisional, excludeRequestId: form.fromRequest?.request.id,
+        items: itemsOf([{ description: values.notes }, ...values.lines]), ...placesOf(values.lines), quotation: values.provisional, excludeRequestId: form.fromRequest?.request.id, files: pendingFiles,
       }).finally(() => setAsking(false));
       if (!isNew) return;
       const sent = await sendWithContentKey(createKeys, body,

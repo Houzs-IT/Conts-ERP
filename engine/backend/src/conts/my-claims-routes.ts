@@ -526,9 +526,12 @@ export const alreadyBookedHandler = async (c: Ctx): Promise<Response> => {
   const b = await bodyOf(c);
   const ask = b ? readAsk(b, todayMyt()) : null;
   if (!ask) return c.json({ error: 'validation', message: 'Send the amount.' }, 422);
-  /* A field worker names no supplier (the office does); their check is by the name on the receipt. */
-  if (staffOf(c).field) ask.supplierId = null;
-  return c.json({ matches: await findBooked(c.get('supabase'), co.companyId, ask) });
+  /* A field worker names no supplier (the office does); their check is by the name on the receipt and its photo. They are
+     told which paper it is like and its date, never what another person's paper cost or who was paid. */
+  const field = staffOf(c).field;
+  if (field) ask.supplierId = null;
+  const matches = await findBooked(c.get('supabase'), co.companyId, ask, { kept: c.env?.SLIPS });
+  return c.json({ matches: field ? matches.map(m => ({ ...m, id: null, amountSen: null, party: null, status: null, billNo: null, todo: null })) : matches });
 };
 
 export function myClaimsRouter(source: 'session' | 'forward') {

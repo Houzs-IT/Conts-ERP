@@ -656,7 +656,7 @@ function RepairSheet({ id, onClose, onChanged, onPicked, onDropped }: { id: stri
                   <AttachmentLabel title={tr.claims} count={claimFiles.length} />
                   {working && <span className="text-meta text-muted-ink">{tr.claimsHint}</span>}
                   <FileList files={claimFiles.map(fileRow)} />
-                  {working && <JobClaimBox jobId={id} route={me.data?.route ?? null} t={t} touch onDone={refresh} />}
+                  {working && <JobClaimBox jobId={id} unitId={j.unitId} route={me.data?.route ?? null} t={t} touch onDone={refresh} />}
                 </section>
               )}
 

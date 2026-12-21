@@ -314,16 +314,18 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
     const paidTo = transfer ? paidBack.check() : null;
     if (paidTo && !paidTo.ok) return setProblem(paidTo.wrong === 'payee' ? 'Choose who paid.' : 'Check the bank account the money goes to.');
     /* Booked before? (finance, 18 Dec 2026: an AutoCount bill was paid again in the ERP.) The person decides; a reviewer
-       sending someone else's request on, and a claim for several POs (each PO is its own bill), are not asked. */
-    if (!reviewing && !several) {
-      setBusy(true);
-      const matches = await bookedBefore({
+       sending someone else's request on is not asked. On a claim for several POs each PO is its own bill and no receipt
+       says which: only the same photo is asked about, as it is and as such a claim keeps it (made smaller). */
+    setBusy(true);
+    const sending = several ? await smallerPhotos(files) : files;
+    if (!reviewing) {
+      const matches = await bookedBefore(several ? { amountSen: askedSen, date: spendDate, lines: built.lines, files: [...new Set([...files, ...sending])] } : {
         amountSen: askedSen, wholeSen: kind === 'direct' && type === 'DEPOSIT' ? billTotalSen ?? undefined : undefined,
         /* A PO picked with no supplier says who is paid. */
         supplierId: supplier?.id ?? onePo?.supplierId,
         name: (kind === 'claim' ? vendorName : supplier ? '' : payeeName).trim() || undefined,
         date: kind === 'claim' ? spendDate : billRead.current.date ?? undefined,
-        invoiceNumber: billRead.current.no, items: billRead.current.items, excludeRequestId: editing?.id, lines: built.lines,
+        invoiceNumber: billRead.current.no, items: billRead.current.items, excludeRequestId: editing?.id, lines: built.lines, files,
       });
       setBusy(false);
       if (matches.length > 0) {
@@ -342,7 +344,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
         const made = await postWithFiles<{ receiptNo: string; route: 'float' | 'finance' }>('/claims/receipts',
           { spendDate, amountSen: askedSen, note: note.trim() || undefined, lines: built.lines, ...bill,
             ...(several ? {} : { vendorName: vendorName.trim() || undefined, supplierId: supplier?.id, purchaseOrderId: poId || undefined }),
-            ...(paidTo ? { payBack: 'finance', ...paidTo.send } : {}) }, several ? await smallerPhotos(files) : files);
+            ...(paidTo ? { payBack: 'finance', ...paidTo.send } : {}) }, sending);
         toast({ tone: 'success', title: `Receipt ${made.receiptNo} handed in`, body: made.route === 'float' ? 'Your department\'s petty cash pays you back.' : `Finance pays ${paidTo?.name ?? 'you'} back by transfer.` });
       } else {
         const body = {

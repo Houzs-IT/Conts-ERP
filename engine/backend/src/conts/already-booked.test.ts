@@ -1,13 +1,14 @@
-/* Has this bill been booked before? (finance, 18 Dec 2026). Pinned, on six things (company, the bill's own number,
-   project or unit, amount, date, items): the same number is the same bill whatever the amount; two different numbers are
+/* Has this bill been booked before? (finance, 18 Dec 2026). Pinned, on seven things (company, the bill's own number, its
+   photo or file, project or unit, amount, date, items): the same number is the same bill whatever the amount; two different numbers are
    two bills (every Lalamove trip has its own order ID); without a number, the same company and amount need the same day
    or the same items, or, with no items either side, 25 days; withdrawn, rejected and cancelled papers are not; the
    request being sent again is not its own match; a place that cannot be read is skipped. And (chew, 21 Dec 2026) a
    supplier's order and its formal invoice are one purchase, and so are a bill, its deposit and its balance; two homes are two
-   purchases, one home is one place; a voucher typed by hand; what a voucher is about to pay. */
+   purchases, one home is one place; a voucher typed by hand; what a voucher is about to pay; and the very same photo or
+   file, whatever company or home it names. */
 import { describe, expect, test } from 'vitest';
 import { fakeSb, type Row } from '../scm/lib/fake-postgrest';
-import { billColumns, findBooked, papersBooked, readAsk, sameItems, type BookedAsk } from './already-booked';
+import { billColumns, findBooked, papersBooked, readAsk, sameItems, type BookedAsk, type Kept } from './already-booked';
 
 const CO = 1;
 const world = (over: Record<string, Row[]> = {}) => fakeSb({
@@ -47,7 +48,7 @@ const world = (over: Record<string, Row[]> = {}) => fakeSb({
   ...over,
 });
 const ask = (over: Partial<BookedAsk>): BookedAsk =>
-  ({ amountSen: 1, wholeSen: null, supplierId: null, name: null, date: '2026-12-18', invoiceNumber: null, items: null, places: [], quotation: null, voucher: false, own: null, ...over });
+  ({ amountSen: 1, wholeSen: null, supplierId: null, name: null, date: '2026-12-18', invoiceNumber: null, items: null, places: [], lineSens: [], files: [], quotation: null, voucher: false, own: null, ...over });
 const nos = (m: Array<{ docNo: string }>) => m.map(x => x.docNo).sort();
 
 describe('has this bill been booked before', () => {
@@ -112,6 +113,9 @@ describe('has this bill been booked before', () => {
     expect(readAsk({}, '2026-12-18')).toBeNull();
     expect(readAsk({ amountSen: 100, wholeSen: 200 }, '2026-12-18')?.wholeSen).toBe(200);
     expect(readAsk({ amountSen: 100, wholeSen: 100 }, '2026-12-18')?.wholeSen).toBeNull();
+    const good = { size: 9, sha256: 'a'.repeat(64) };
+    expect(readAsk({ amountSen: 100, lineSens: [60, 40, 'x', -1], files: [good, { size: 9, sha256: 'short' }, { size: 0, sha256: good.sha256 }, null] }, '2026-12-18')).toMatchObject({ lineSens: [60, 40], files: [good] });
+    expect(readAsk({ amountSen: 100 }, '2026-12-18')).toMatchObject({ lineSens: [], files: [] });
     expect(readAsk({ amountSen: 100, invoiceNumber: '1', items: ' Sink ' }, '2026-12-18')).toMatchObject({ amountSen: 100, invoiceNumber: null, items: 'Sink', date: '2026-12-18' });
     expect(billColumns({})).toEqual({});
     expect(billColumns({ billNo: 'JY 5041-PI', billDate: '2026-10-20', billItems: 'Sink' }))
@@ -288,5 +292,89 @@ describe('a voucher', () => {
     const found = async (key: string | null) => nos(await papersBooked(sb(key), CO, { requestIds: ['1'] }, '2026-12-21'));
     expect(await found('utility:x2')).toEqual([]);
     expect(await found(null)).toEqual(['PRQ-2']);
+  });
+});
+
+describe('the same photo or file', () => {
+  const bytesOf = (s: string) => new TextEncoder().encode(s).buffer as ArrayBuffer;
+  const mark = async (s: string) => ({ size: s.length, sha256: [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytesOf(s)))].map(n => n.toString(16).padStart(2, '0')).join('') });
+  /* What is in the bucket, by key. Two photos of one size, as a supplier's system makes PDFs. */
+  const PHOTO = 'photo-one'; const SAME_SIZE = 'photo-two';
+  const keptWith = (files: Record<string, string>) => {
+    const reads: string[] = [];
+    const kept: Kept = { get: async key => { reads.push(key); return key in files ? { arrayBuffer: async () => bytesOf(files[key]!) } : null; } };
+    return { kept, reads };
+  };
+  const receipt = (id: string, over: Row = {}): Row => ({ id, company_id: CO, receipt_no: `CLM-${id}`, float_id: 'F', supplier_id: null, vendor_name: null, amount_sen: 1_290, status: 'HANDED_IN', spend_date: '2026-12-10', note: null, ...over });
+  const receiptFile = (of: string, key: string, size = PHOTO.length): Row => ({ id: `f-${key}`, receipt_id: of, r2_key: key, byte_size: size, created_at: '2026-12-10T03:00:00Z' });
+  const request = (id: string, over: Row = {}): Row => ({ id, company_id: CO, request_no: `PRQ-${id}`, supplier_id: null, payee_name: 'SOMEONE', amount_sen: 90_000, status: 'PAID', created_at: '2026-12-10T03:00:00Z',
+    note: null, bill_no: null, bill_no_key: null, bill_date: null, bill_items: null, ap_invoice_id: null, parent_request_id: null, owes_formal_invoice: false, source_key: null, ...over });
+  const requestFile = (of: string, key: string): Row => ({ id: `f-${key}`, request_id: of, r2_key: key, byte_size: PHOTO.length, created_at: '2026-12-10T03:00:00Z' });
+  const requestLines = (of: string, project_id: number, sens: number[]): Row[] => sens.map((amount_sen, i) => ({ id: `${of}-${i}`, request_id: of, project_id, unit_id: null, description: 'Dining set', amount_sen }));
+
+  test('one photo handed in twice on the phone, where no shop is named: asked about; another photo of that size, or none to read, is not', async () => {
+    const sb = () => fakeSb({ staff_receipts: [receipt('1')], staff_receipt_files: [receiptFile('1', 'k1')] });
+    const again = async (what: string, more: Partial<BookedAsk> = {}) => ask({ amountSen: 1_290, date: '2026-12-10', files: [await mark(what)], ...more });
+    const { kept } = keptWith({ k1: PHOTO });
+    expect(await findBooked(sb(), CO, await again(PHOTO), { kept })).toEqual([expect.objectContaining({ source: 'Petty cash', docNo: 'CLM-1', same: ['photo or file', 'amount', 'date'] })]);
+    expect(await findBooked(sb(), CO, await again(SAME_SIZE), { kept })).toEqual([]);
+    expect(await findBooked(sb(), CO, await again(PHOTO), { kept: keptWith({}).kept })).toEqual([]);
+    expect(await findBooked(sb(), CO, await again(PHOTO))).toEqual([]);
+    /* Sent again after a lost reply: the receipt is this one. Rejected: it may be handed in again. */
+    expect(await findBooked(sb(), CO, await again(PHOTO, { own: '1' }), { kept })).toEqual([]);
+    expect(await findBooked(fakeSb({ staff_receipts: [receipt('1', { status: 'REJECTED' })], staff_receipt_files: [receiptFile('1', 'k1')] }), CO, await again(PHOTO), { kept })).toEqual([]);
+  });
+
+  test('only files of the same size are read, the newest first', async () => {
+    const sb = fakeSb({ staff_receipts: [receipt('1'), receipt('2')], staff_receipt_files: [receiptFile('1', 'k1', 500), receiptFile('2', 'k2')],
+      payment_requests: [request('3')], payment_request_files: [{ ...requestFile('3', 'k3'), created_at: '2026-12-09T03:00:00Z' }] });
+    const { kept, reads } = keptWith({ k1: 'x', k2: PHOTO, k3: SAME_SIZE });
+    await findBooked(sb, CO, ask({ amountSen: 1_290, files: [await mark(PHOTO)] }), { kept });
+    expect(reads).toEqual(['k2', 'k3']);
+  });
+
+  test('the shop written another way: the same photo is the same bill, the same number alone is not', async () => {
+    const sb = fakeSb({ payment_requests: [request('1', { payee_name: 'ONLINE SHOP', bill_no: 'ORD-77120', bill_no_key: 'ORD77120' })], payment_request_files: [requestFile('1', 'k1')] });
+    const bill = ask({ amountSen: 90_000, name: 'KAYU MAJU', invoiceNumber: 'ORD-77120', files: [await mark(PHOTO)] });
+    expect(await findBooked(sb, CO, bill, { kept: keptWith({ k1: PHOTO }).kept })).toEqual([expect.objectContaining({ docNo: 'PRQ-1', same: ['invoice no.', 'photo or file', 'amount'] })]);
+    expect(await findBooked(sb, CO, bill, { kept: keptWith({ k1: SAME_SIZE }).kept })).toEqual([]);
+  });
+
+  test('one order\'s photo on two homes\' requests: asked about, the smaller after the larger and the larger after the smaller; for another amount it is a deposit and its balance', async () => {
+    const files = [await mark(PHOTO)];
+    const { kept } = keptWith({ k1: PHOTO });
+    const three = fakeSb({ payment_requests: [request('1')], payment_request_files: [requestFile('1', 'k1')], payment_request_lines: requestLines('1', 7, [25_000, 60_000, 5_000]) });
+    const one = { date: '2026-12-10', name: 'A SHOP', places: ['p8'], files };
+    expect(await findBooked(three, CO, ask({ ...one, amountSen: 60_000 }), { kept })).toEqual([expect.objectContaining({ docNo: 'PRQ-1', amountSen: 90_000, same: ['photo or file', 'part of the amount', 'date'],
+      todo: expect.stringMatching(/^RM 600\.00 of it is in already/) })]);
+    expect(await findBooked(three, CO, ask({ ...one, amountSen: 30_000 }), { kept })).toEqual([]);
+
+    const single = fakeSb({ payment_requests: [request('1', { amount_sen: 60_000 })], payment_request_files: [requestFile('1', 'k1')], payment_request_lines: requestLines('1', 7, [60_000]) });
+    expect(await findBooked(single, CO, ask({ ...one, amountSen: 90_000, lineSens: [25_000, 60_000, 5_000] }), { kept })).toEqual([expect.objectContaining({ docNo: 'PRQ-1', same: ['photo or file', 'part of the amount', 'date'],
+      todo: expect.stringMatching(/^This bill has a line of RM 600\.00/) })]);
+    expect(await findBooked(single, CO, ask({ ...one, amountSen: 90_000, lineSens: [45_000, 45_000] }), { kept })).toEqual([]);
+  });
+
+  test('about to pay a request, or to make its bill: its own files are looked for on other papers, not on its own bill', async () => {
+    const sb = fakeSb({
+      payment_requests: [request('1', { amount_sen: 60_000, status: 'SUBMITTED' }), request('2', { amount_sen: 60_000, payee_name: 'ANOTHER SHOP' })],
+      payment_request_files: [requestFile('1', 'k1'), requestFile('2', 'k2')], payment_request_lines: [...requestLines('1', 7, [60_000]), ...requestLines('2', 8, [60_000])],
+      ap_invoices: [{ id: 'A', company_id: CO, invoice_number: 'API-1', supplier_id: 'S', supplier_invoice_ref: null, total_sen: 60_000, status: 'POSTED', invoice_date: '2026-12-10', payment_request_id: '1', provisional: false },
+        { id: 'B', company_id: CO, invoice_number: 'API-2', supplier_id: 'S', supplier_invoice_ref: null, total_sen: 60_000, status: 'POSTED', invoice_date: '2026-12-10', payment_request_id: null, provisional: false }],
+      acc_ap_invoice_files: [{ id: 'fa', ap_invoice_id: 'A', file_key: 'k1b', size_bytes: PHOTO.length, created_at: '2026-12-11T03:00:00Z' }, { id: 'fb', ap_invoice_id: 'B', file_key: 'k3', size_bytes: PHOTO.length, created_at: '2026-12-11T03:00:00Z' }],
+    });
+    const { kept } = keptWith({ k1: PHOTO, k1b: PHOTO, k2: PHOTO, k3: SAME_SIZE });
+    expect((await papersBooked(sb, CO, { requestIds: ['1'] }, '2026-12-21', kept)).map(m => [m.paper, m.docNo, m.same])).toEqual([['PRQ-1', 'PRQ-2', ['photo or file', 'amount', 'date']]]);
+    expect(nos(await findBooked(sb, CO, ask({ amountSen: 60_000, supplierId: 'S9', date: '2026-12-12', own: '1' }), { kept }))).toEqual(['PRQ-2']);
+  });
+
+  test('a voucher typed by hand with a bill\'s own PDF names the bill or the request it is on', async () => {
+    const pv = (id: string, over: Row = {}): Row => ({ id, company_id: CO, pv_number: `PV-${id}`, supplier_id: null, payee_name: 'SOMEONE', total_sen: 60_000, status: 'POSTED', voucher_date: '2026-10-10', notes: null,
+      payment_request_id: null, staff_receipt_id: null, petty_cash_float_id: null, ...over });
+    const pvFile = (of: string): Row => ({ id: `f${of}`, pv_id: of, file_key: 'k1', size_bytes: PHOTO.length, created_at: '2026-10-10T03:00:00Z' });
+    const sb = fakeSb({ payment_requests: [request('1', { amount_sen: 60_000 })], payment_vouchers: [pv('1', { payment_request_id: '1' }), pv('2'), pv('3', { status: 'CANCELLED' })], acc_pv_files: [pvFile('1'), pvFile('2'), pvFile('3')],
+      payment_request_files: [requestFile('1', 'k1')] });
+    const m = await findBooked(sb, CO, ask({ amountSen: 60_000, name: 'A SHOP', date: '2026-12-12', voucher: true, files: [await mark(PHOTO)] }), { kept: keptWith({ k1: PHOTO }).kept });
+    expect(nos(m)).toEqual(['PRQ-1', 'PV-2']);
   });
 });

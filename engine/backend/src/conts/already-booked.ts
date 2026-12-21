@@ -7,13 +7,16 @@
 // ask too (chew, 21 Dec 2026: a supplier's sales order was booked first, then its formal invoice booked beside it).
 //
 // POST /claims/already-booked      { amountSen, wholeSen?, supplierId?, name?, date?, invoiceNumber?, items?, projects?,
-//                                    units?, quotation?, voucher?, excludeRequestId? }: the bill on the form
+//                                    units?, lineSens?, files?, quotation?, voucher?, excludeRequestId? }: the bill on the form
 // POST /ap-invoices/already-booked   the same; or { requestIds, receiptIds }: the requests and claims a voucher is about
 //                                    to pay, asked about once more, each match naming the one it is like (paper)
 //   -> { matches: [{ source, id, docNo, date, amountSen, party, status, billNo, same: ['invoice no.', 'company', ...], todo }] }
-// Six things are compared with each paper already in: the company, the bill's own number (an invoice number, or a
-// Lalamove / Grab order ID), the project or unit, the amount, the date and the items.
+// Seven things are compared with each paper already in: the company, the bill's own number (an invoice number, or a
+// Lalamove / Grab order ID), its photo or file, the project or unit, the amount, the date and the items.
 //   · The same number from the same company (or one side not naming it) is the same bill, whatever the amount or date.
+//   · The very same photo or file, for the same amount or for a line of the other, is the same bill, whatever company or
+//     home it names (Nov and Dec 2026: one photo handed in twice on the phone, where no shop is named; one order's photo
+//     on two homes' requests). For another amount it is not: a quotation pays a deposit, then the balance.
 //   · Two different numbers are two bills (every Lalamove trip has its own order ID), but for a supplier's order and its
 //     formal invoice, two papers for one purchase: see onePurchase.
 //   · Without a number on both sides: the same company and amount, and the same day give or take 3, or the same items,
@@ -40,7 +43,7 @@ import { fmtSen } from '../scm/shared/format';
 type Db = any;
 type Row = Record<string, any>;
 
-export type Dimension = 'invoice no.' | 'company' | 'project or unit' | 'amount' | 'part of the amount' | 'date' | 'items';
+export type Dimension = 'invoice no.' | 'photo or file' | 'company' | 'project or unit' | 'amount' | 'part of the amount' | 'date' | 'items';
 
 export type BookedMatch = {
   source: 'Payment request' | 'Claim' | 'Petty cash' | 'AP invoice' | 'Purchase invoice' | 'Payment voucher' | 'AutoCount purchase invoice';
@@ -70,15 +73,24 @@ export type BookedAsk = {
   items: string | null;
   /** The projects ("p12") and units it is for, as far as the form says. */
   places: string[];
+  /** Its lines' amounts, when it has more than one. */
+  lineSens: number[];
+  /** Its photos and files, as the page has them. */
+  files: Array<{ size: number; sha256: string }>;
   /** Booked on the supplier's quotation or order (true) or on its formal invoice (false); null when the form does not say. */
   quotation: OnQuotation;
   /** A payment voucher typed by hand, rather than a bill. */
   voucher: boolean;
-  /** The request or claim this very bill is on: it, the request it is the balance of, and their bill are not matches. */
+  /** The request or claim this very bill is on: it, the request it is the balance of, and their bill are not matches.
+   *  Its files are this bill's when the page names none. */
   own: string | null;
 };
 
 const MAX_MATCHES = 10;
+/** Files of the same size read to see if they are the same: more than a few is a supplier's system, not one photo. */
+const MAX_READS = 12;
+/** The files of one bill looked at: a claim carries up to 20, sent as they are or smaller. */
+const MAX_FILES = 40;
 /** Requests and claims asked about for one voucher, one after another: most vouchers pay one, the most so far 8. */
 const MAX_PAPERS = 20;
 /** How far either side of the bill's date a bill without the same number is looked for. */
@@ -144,6 +156,9 @@ export function readAsk(b: Record<string, unknown>, today: string): BookedAsk | 
     invoiceNumber: usable(invoiceNumber) ? invoiceNumber : null,
     items: text(b.items, 500),
     places: [...new Set([...list(b.projects).map(project_id => ({ project_id })), ...list(b.units).map(unit_id => ({ unit_id }))].flatMap(placeOf))],
+    lineSens: list(b.lineSens).map(Number).filter(n => Number.isInteger(n) && n > 0),
+    files: list(b.files).slice(0, MAX_FILES).map(v => (v ?? {}) as Record<string, unknown>).map(f => ({ size: Number(f.size), sha256: String(f.sha256 ?? '') }))
+      .filter(f => Number.isInteger(f.size) && f.size > 0 && /^[0-9a-f]{64}$/.test(f.sha256)),
     quotation: typeof b.quotation === 'boolean' ? b.quotation : null,
     voucher: b.voucher === true,
     own: text(b.excludeRequestId, 64),
@@ -170,6 +185,10 @@ export type Candidate = {
   /** Of a bill: what is still to be paid when that is not the whole of it, then what else was once a part of it (what was
    *  open when it was brought from AutoCount, what a request it was made from asked for, a payment on it). */
   leftSen: number | null; parts: number[];
+  /** It carries the very same photo or file. */
+  sameFile?: boolean;
+  /** Its lines' amounts. */
+  lineSens?: number[];
 };
 
 const seriesOf = (no: string) => billRuns(no).filter(r => !/^\d/.test(r)).join('|');
@@ -179,8 +198,10 @@ const close = (a: number | null, b: number) => a != null && Math.abs(a - b) <= P
 const sumsOf = (ask: BookedAsk): number[] => [ask.amountSen, ask.wholeSen].filter((n): n is number => n !== null);
 const about = (a: number | null, ask: BookedAsk) => sumsOf(ask).some(n => close(a, n));
 const sameSum = (c: Candidate, ask: BookedAsk) => sumsOf(ask).some(n => n === c.amountSen);
-/** This amount is a part of that bill: what is left of it, or a payment on it. */
-const isPart = (c: Candidate, sen: number) => c.amountSen !== sen && (c.leftSen === sen || c.parts.includes(sen));
+/** This amount is a part of that bill: what is left of it, a payment on it, or a line of it that has the same photo. */
+const isPart = (c: Candidate, sen: number) => c.amountSen !== sen && (c.leftSen === sen || c.parts.includes(sen) || (!!c.sameFile && !!c.lineSens?.includes(sen)));
+/** The other way round: that paper, with the same photo, is one line of this bill. */
+const isLineOf = (c: Candidate, ask: BookedAsk) => !!c.sameFile && c.amountSen !== null && c.amountSen !== ask.amountSen && ask.lineSens.includes(c.amountSen);
 
 /** The supplier's order (or quotation) and its formal invoice: one purchase on two papers with two numbers. Within 120
  *  days, for the same project or unit and about the same amount; or, when one of the two does not say what it is for, for
@@ -206,18 +227,21 @@ export function judge(ask: BookedAsk, c: Candidate): Dimension[] | null {
   const theirs = c.numbers.filter(usable);
   const sameNumber = theirs.some(n => sameBillNumber(n, ask.invoiceNumber));
   const amount = sameSum(c, ask);
-  const part = isPart(c, ask.amountSen);
+  const part = isPart(c, ask.amountSen) || isLineOf(c, ask);
   const apart = c.date ? daysApart(c.date, ask.date) : Infinity;
   const items = sameItems(ask.items, c.items);
   const place = ask.places.some(p => c.places.includes(p));
   const same: Dimension[] = [];
   if (sameNumber) same.push('invoice no.');
+  if (c.sameFile) same.push('photo or file');
   if (c.company === true) same.push('company');
   if (place) same.push('project or unit');
   if (amount) same.push('amount');
   if (part) same.push('part of the amount');
   if (apart <= NEAR_DAYS) same.push('date');
   if (items) same.push('items');
+  /* The same photo: the same bill, though its shop is written another way. */
+  if (c.sameFile && (amount || part)) return same;
   /* The same number: the same bill, unless the two name different companies. */
   if (sameNumber) return c.company === false ? null : same;
   if (c.company !== true || (ask.places.length && c.places.length && !place)) return null;
@@ -245,7 +269,7 @@ const receiptsOf = (sb: Db, companyId: number) => sb.from('staff_receipts')
 /** The requests and claims a voucher is about to pay, asked about once more, each as it says itself: what already pays
  *  it, or is the same bill. The voucher that paid a request is sometimes copied, then cancelled: the copy pays the money
  *  and names no request, and the request waits to be paid again (Nov 2026: one internet bill, two vouchers). */
-export async function papersBooked(sb: Db, companyId: number, b: { requestIds?: unknown; receiptIds?: unknown }, today: string): Promise<Array<BookedMatch & { paper: string }>> {
+export async function papersBooked(sb: Db, companyId: number, b: { requestIds?: unknown; receiptIds?: unknown }, today: string, kept?: Kept): Promise<Array<BookedMatch & { paper: string }>> {
   const ids = (v: unknown) => (Array.isArray(v) ? [...new Set(v.map(x => text(x, 64)).filter((x): x is string => !!x))].slice(0, MAX_PAPERS) : []);
   const read = (q: Db, of: string[]) => (of.length ? rows(() => q.in('id', of)) : Promise.resolve([] as Row[]));
   const [requests, receipts, suppliers] = await Promise.all([read(requestsOf(sb, companyId), ids(b.requestIds)), read(receiptsOf(sb, companyId), ids(b.receiptIds)), suppliersOf(sb, companyId)]);
@@ -255,7 +279,7 @@ export async function papersBooked(sb: Db, companyId: number, b: { requestIds?: 
   for (const { r, p } of papers) {
     const whole = quoteTotalOfNote(r.note);
     const found = await findBooked(sb, companyId, { amountSen: Number(p.amountSen), wholeSen: whole !== null && whole > Number(p.amountSen) ? whole : null, supplierId: r.supplier_id ?? null, name: p.party, date: p.date ?? today,
-      invoiceNumber: p.numbers.find(usable) ?? null, items: p.items, places: p.places, quotation: p.quotation, voucher: false, own: String(r.id) }, suppliers);
+      invoiceNumber: p.numbers.find(usable) ?? null, items: p.items, places: p.places, lineSens: p.lineSens ?? [], files: [], quotation: p.quotation, voucher: false, own: String(r.id) }, { suppliers, kept });
     /* Two on the voucher that look like one bill: said once. */
     out.push(...found.filter(m => !out.some(x => x.paper === m.docNo && x.docNo === p.docNo)).map(m => ({ ...m, paper: p.docNo })));
   }
@@ -268,6 +292,7 @@ const ASKED: ReadonlySet<BookedMatch['source']> = new Set(['Payment request', 'C
 function todoOf(ask: BookedAsk, c: Candidate): string | null {
   if (ask.voucher && toPay(c)) return 'Still to be paid. If this voucher pays it, make an AP Payment against that bill instead.';
   if (ask.voucher && ASKED.has(c.source) && !['PAID', 'PAID_BACK', 'TOPPED_UP', 'CLOSED'].includes(String(c.status))) return 'This voucher does not pay it. To pay it, press Make voucher on Payment requests.';
+  if (isLineOf(c, ask)) return `This bill has a line of ${fmtSen(c.amountSen!)} with the same photo. If it is the same purchase, leave that line out.`;
   if (isPart(c, ask.amountSen)) {
     return c.leftSen === ask.amountSen ? `${fmtSen(ask.amountSen)} of it is still to be paid. If this is that balance, pay it on that bill: do not enter it again.`
       : `${fmtSen(ask.amountSen)} of it is in already. If this is that part, do not enter it again.`;
@@ -353,12 +378,61 @@ async function sameHomes(sb: Db, ask: BookedAsk, papers: Paper[]): Promise<void>
   for (const p of others) p.places.push(...ask.places.filter(mine => p.places.some(x => same(mine, x))));
 }
 
-export async function findBooked(sb: Db, companyId: number, ask: BookedAsk, suppliers?: Row[]): Promise<BookedMatch[]> {
+/** Where the papers' photos and files are kept (the SLIPS bucket). */
+export type Kept = { get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null> };
+/** Each kind of paper's files: the column naming the paper, the size, and where the file is kept. */
+const FILES = {
+  payment_request_files: ['request_id', 'byte_size', 'r2_key'],
+  staff_receipt_files: ['receipt_id', 'byte_size', 'r2_key'],
+  acc_ap_invoice_files: ['ap_invoice_id', 'size_bytes', 'file_key'],
+  acc_pv_files: ['pv_id', 'size_bytes', 'file_key'],
+} as const;
+type FileTable = keyof typeof FILES;
+
+/** The papers that carry the very same photo or file, under any name: of the same size first, then read to be sure (a
+ *  supplier's system makes many PDFs of one size). A file that cannot be read is not the same. */
+async function sameFiles(sb: Db, ask: BookedAsk, kept: Kept | undefined): Promise<Record<FileTable, string[]>> {
+  const out: Record<FileTable, string[]> = { payment_request_files: [], staff_receipt_files: [], acc_ap_invoice_files: [], acc_pv_files: [] };
+  if (!kept || (!ask.files.length && !ask.own)) return out;
+  const read = async (table: FileTable, narrow: (q: Db) => Db, most: number) => {
+    const [of, size, key] = FILES[table];
+    return (await rows(() => narrow(sb.from(table).select(`id, ${of}, ${size}, ${key}, created_at`)).order('created_at', { ascending: false }).limit(most)))
+      .map(r => ({ table, paper: String(r[of]), size: Number(r[size]), key: String(r[key]), at: String(r.created_at) }));
+  };
+  const shas = new Map<string, Promise<string | null>>();
+  const shaAt = (key: string) => {
+    const sha = shas.get(key) ?? (async () => {
+      try {
+        const file = await kept.get(key);
+        return file ? [...new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer()))].map(n => n.toString(16).padStart(2, '0')).join('') : null;
+      } catch { return null; }
+    })();
+    shas.set(key, sha);
+    return sha;
+  };
+  const mine: Array<{ size: number; sha: () => string | Promise<string | null> }> = ask.files.length ? ask.files.map(f => ({ size: f.size, sha: () => f.sha256 }))
+    : (await Promise.all([read('payment_request_files', q => q.eq('request_id', ask.own), MAX_FILES), read('staff_receipt_files', q => q.eq('receipt_id', ask.own), MAX_FILES)])).flat()
+      .map(f => ({ size: f.size, sha: () => shaAt(f.key) }));
+  if (!mine.length) return out;
+  const sizes = [...new Set(mine.map(f => f.size))];
+  const alike = (await Promise.all((Object.keys(FILES) as FileTable[]).map(table => read(table, q => q.in(FILES[table][1], sizes), MAX_READS)))).flat().filter(f => f.paper !== ask.own)
+    .sort((a, b) => b.at.localeCompare(a.at));
+  /* The newest first, one after another: a Worker never holds several large files at once. */
+  for (const f of alike.slice(0, MAX_READS)) {
+    if (out[f.table].includes(f.paper)) continue;
+    const sha = await shaAt(f.key);
+    for (const m of mine) if (sha && m.size === f.size && (await m.sha()) === sha) { out[f.table].push(f.paper); break; }
+  }
+  return out;
+}
+
+export async function findBooked(sb: Db, companyId: number, ask: BookedAsk, given: { suppliers?: Row[]; kept?: Kept } = {}): Promise<BookedMatch[]> {
   const from = shift(ask.date, -PAPER_DAYS);
   const to = shift(ask.date, PAPER_DAYS);
   /* The supplier picked, and every other record of the same name: one shop is sometimes on the list twice, and a claim or
      a voucher names its shop in words. */
-  const all = suppliers ?? await suppliersOf(sb, companyId);
+  const files = sameFiles(sb, ask, given.kept);
+  const all = given.suppliers ?? await suppliersOf(sb, companyId);
   const names = [ask.name, all.find(s => s.id === ask.supplierId)?.name].filter((n): n is string => !!n && !!n.trim());
   const named = (n: unknown) => !!n && names.some(x => sameName(String(n), x));
   const mine = all.filter(s => s.id === ask.supplierId || named(s.name));
@@ -374,27 +448,34 @@ export async function findBooked(sb: Db, companyId: number, ask: BookedAsk, supp
   const inWindow = (q: Db, col: string) => q.gte(col, from).lte(col, `${to}T23:59:59`);
   const requests = () => requestsOf(sb, companyId);
   const receipts = () => receiptsOf(sb, companyId);
+  const bills = (table: BillTable) => sb.from(table)
+    .select(`${BILL_COLS[table]}, supplier_id, total_sen, paid_sen, invoice_date, notes, ${table === 'ap_invoices' ? 'payment_request_id' : 'autocount_pi_no'}`).eq('company_id', companyId);
   /* The supplier's own bills; with none known, the bills that may carry the number. */
-  const billsOf = (table: BillTable, more: string) => (ids.length || no
-    ? rows(() => paginateAll<Row>((f, t) => {
-      const q = sb.from(table).select(`${BILL_COLS[table]}, supplier_id, total_sen, invoice_date, notes, ${more}`).eq('company_id', companyId);
-      return (ids.length ? q.in('supplier_id', ids) : numberedLike(table, q, no!)).order('id').range(f, t);
-    })) : []);
-  const brought = billsOf('purchase_invoices', 'autocount_pi_no, paid_sen');
-  const [ownRequest, reqByAmount, reqBySupplier, reqByNo, recByAmount, recByNo, aps, pis, sameTotal, acs] = await Promise.all([
+  const billsOf = (table: BillTable) => (ids.length || no
+    ? rows(() => paginateAll<Row>((f, t) => (ids.length ? bills(table).in('supplier_id', ids) : numberedLike(table, bills(table), no!)).order('id').range(f, t))) : []);
+  const vouchersOf = () => sb.from('payment_vouchers').select('id, pv_number, supplier_id, payee_name, total_sen, status, voucher_date, notes, payment_request_id, staff_receipt_id, petty_cash_float_id')
+    .eq('company_id', companyId).neq('status', 'CANCELLED');
+  /* The papers with the same photo or file, whatever they say. */
+  const onFile = async (table: FileTable, q: () => Db) => { const of = (await files)[table]; return of.length ? rows(() => q().in('id', of)) : []; };
+  const brought = billsOf('purchase_invoices');
+  const [ownRequest, reqByAmount, reqBySupplier, reqByNo, reqOnFile, recByAmount, recByNo, recOnFile, apsOf, apsOnFile, pis, sameTotal, pvsOnFile, acs] = await Promise.all([
     ask.own ? rows(() => requests().eq('id', ask.own)) : [],
     rows(() => inWindow(requests().eq('amount_sen', ask.amountSen), 'created_at')),
     ids.length && !ask.voucher ? rows(() => inWindow(requests().in('supplier_id', ids), 'created_at')) : [],
     key ? rows(() => requests().eq('bill_no_key', key)) : [],
+    onFile('payment_request_files', requests),
     rows(() => receipts().eq('amount_sen', ask.amountSen).gte('spend_date', from).lte('spend_date', to)),
     key ? rows(() => receipts().eq('bill_no_key', key)) : [],
-    billsOf('ap_invoices', 'payment_request_id, paid_sen'),
+    onFile('staff_receipt_files', receipts),
+    billsOf('ap_invoices'),
+    onFile('acc_ap_invoice_files', () => bills('ap_invoices')),
     brought,
-    rows(() => sb.from('payment_vouchers').select('id, pv_number, supplier_id, payee_name, total_sen, status, voucher_date, notes, payment_request_id, staff_receipt_id, petty_cash_float_id')
-      .eq('company_id', companyId).eq('total_sen', ask.amountSen).neq('status', 'CANCELLED').gte('voucher_date', from).lte('voucher_date', to)),
+    rows(() => vouchersOf().eq('total_sen', ask.amountSen).gte('voucher_date', from).lte('voucher_date', to)),
+    onFile('acc_pv_files', vouchersOf),
     autocountBills(sb, companyId, ask, mine.map(s => s.code).filter(Boolean), brought),
   ]);
-  const [vouchers, inPart] = await Promise.all([notPayingAnother(sb, sameTotal), partPaid(sb, ask, aps, pis)]);
+  const aps = byId(apsOf, apsOnFile);
+  const [vouchers, inPart] = await Promise.all([notPayingAnother(sb, byId(sameTotal, pvsOnFile)), partPaid(sb, ask, aps, pis)]);
 
   const own = new Set([ask.own, ownRequest[0]?.parent_request_id].filter(Boolean));
   /* Utility bills: Property OS takes one per unit, kind and month, so two of its requests are never the same bill. */
@@ -402,13 +483,13 @@ export async function findBooked(sb: Db, companyId: number, ask: BookedAsk, supp
   const cands: Candidate[] = [];
   const live = (r: Row) => !['CANCELLED', 'VOID'].includes(String(r.status));
   const billed = new Set(aps.filter(live).map(r => r.id));
-  const asked = byId(reqByAmount, reqBySupplier, reqByNo);
+  const asked = byId(reqByAmount, reqBySupplier, reqByNo, reqOnFile);
   for (const r of asked) {
     if (['WITHDRAWN', 'REJECTED', 'CANCELLED'].includes(String(r.status)) || own.has(r.id) || own.has(r.parent_request_id) || billed.has(r.ap_invoice_id)
       || (fromUtilities(ownRequest[0]) && fromUtilities(r))) continue;
     cands.push({ ...requestPaper(r), company: companyOf(r.supplier_id, r.payee_name) });
   }
-  for (const r of byId(recByAmount, recByNo)) {
+  for (const r of byId(recByAmount, recByNo, recOnFile)) {
     if (!PAYS_NOTHING.has(r.status) && !own.has(r.id)) cands.push({ ...receiptPaper(r), company: companyOf(r.supplier_id, r.vendor_name) });
   }
   /* A bill brought from AutoCount shows what was still owed on the opening day; what it was for, and for how much, is on
@@ -440,7 +521,9 @@ export async function findBooked(sb: Db, companyId: number, ask: BookedAsk, supp
       status: 'In the ledger', company: mine.length ? mine.some(s => s.code === a.code) : null, numbers: [a.ref].filter((n): n is string => !!n), items: a.items || null, places: a.places, quotation: null, leftSen: null, parts: [] });
   }
 
-  const near = cands.filter(c => c.company !== false && (about(c.amountSen, ask) || isPart(c, ask.amountSen) || c.numbers.some(n => sameBillNumber(n, no))));
+  const carried = new Set(Object.values(await files).flat());
+  for (const c of cands) c.sameFile = c.id !== null && carried.has(String(c.id));
+  const near = cands.filter(c => c.sameFile || (c.company !== false && (about(c.amountSen, ask) || isPart(c, ask.amountSen) || c.numbers.some(n => sameBillNumber(n, no)))));
   await addLines(sb, near);
   await sameHomes(sb, ask, near);
   const out: BookedMatch[] = [];
@@ -468,15 +551,16 @@ async function notPayingAnother(sb: Db, vouchers: Row[]): Promise<Row[]> {
   return typed.filter(v => !pays.has(String(v.id)));
 }
 
-/** What each paper is for: its lines' projects and units, and an AP invoice's items. */
+/** What each paper is for: its lines' projects, units and amounts, and an AP invoice's items. */
 async function addLines(sb: Db, papers: Paper[]): Promise<void> {
   await Promise.all((['payment_request_lines.request_id', 'staff_receipt_lines.receipt_id', 'ap_invoice_lines.invoice_id', 'payment_voucher_lines.pv_id'] as const).map(async at => {
     const [table, of] = at.split('.') as [string, string];
     const paper = new Map(papers.filter(p => p.id && LINES[p.source] === table).map(p => [p.id!, p]));
     if (!paper.size) return;
-    for (const l of await rows(() => chunkIn<Row>([...paper.keys()], (b, f, t) => sb.from(table).select(`id, ${of}, project_id, unit_id, description`).in(of, b).order('id').range(f, t)))) {
+    for (const l of await rows(() => chunkIn<Row>([...paper.keys()], (b, f, t) => sb.from(table).select(`id, ${of}, project_id, unit_id, description, amount_sen`).in(of, b).order('id').range(f, t)))) {
       const p = paper.get(String(l[of]))!;
       p.places.push(...placeOf(l));
+      p.lineSens = [...(p.lineSens ?? []), Number(l.amount_sen)];
       if (p.source === 'AP invoice' && l.description) p.items = [p.items, l.description].filter(Boolean).join(' · ');
     }
   }));

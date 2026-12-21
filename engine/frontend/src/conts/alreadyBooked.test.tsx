@@ -2,6 +2,7 @@
      · a new bill or voucher that looks like a paper already in is asked about, with what the two share, what to do with
        the paper already in and a link that opens it in a new tab; "Go back and check" does not save;
      · a voucher made from requests asks about the requests, one typed by hand about what it says;
+     · a scanned bill goes as its size and SHA-256, never as the file;
      · nothing found, or a check that cannot be made, saves without a word. */
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
@@ -61,6 +62,25 @@ describe("a new AP invoice", () => {
   });
 });
 
+describe("the scanned bill to be attached", () => {
+  const file = (content: string, name = "bill.pdf") => ({ name, mime: "application/pdf", dataBase64: btoa(content) });
+  test("goes as its size and SHA-256, the same under any name; one that cannot be read is left out", async () => {
+    await billIsNew({ amountSen: 100, files: [file("one"), file("one", "copy.pdf"), { ...file("x"), dataBase64: "%%%" }, file("two")] });
+    const files = sent().files as Array<{ size: number; sha256: string }>;
+    expect(files.map((f) => f.size)).toEqual([3, 3, 3]);
+    expect(files[0]!.sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(files[1]).toEqual(files[0]);
+    expect(files[2]!.sha256).not.toBe(files[0]!.sha256);
+    expect(JSON.stringify(sent())).not.toContain(btoa("one"));
+  });
+
+  test("found on another paper: said so", async () => {
+    found(match({ same: ["photo or file", "amount"] }));
+    void billIsNew({ amountSen: 100, files: [file("one")] });
+    expect((await screen.findByTestId("already-booked")).textContent).toContain("Same: photo or file, amount");
+  });
+});
+
 describe("a new payment voucher", () => {
   test("typed by hand: asked about as typed", async () => {
     await paymentIsNew({ amountSen: 20_000, name: "FAST NET", date: "2026-12-10" }, []);
@@ -80,8 +100,9 @@ describe("a new payment voucher", () => {
 });
 
 test("what the lines are for, and their words", () => {
-  const lines = [{ projectId: 7, unitId: null, description: " Wardrobe " }, { projectId: 7, unitId: "u-1" }, { projectId: null, description: "" }];
-  expect(placesOf(lines)).toEqual({ projects: [7], units: ["u-1"] });
+  const lines = [{ projectId: 7, unitId: null, description: " Wardrobe ", amountSen: 60 }, { projectId: 7, unitId: "u-1", amountSen: 30 }, { projectId: null, description: "", amountSen: 10 }];
+  expect(placesOf(lines)).toEqual({ projects: [7], units: ["u-1"], lineSens: [60, 30, 10] });
+  expect(placesOf(lines.slice(0, 1)).lineSens).toEqual([]);
   expect(itemsOf(lines)).toBe("Wardrobe");
   expect(itemsOf([])).toBeUndefined();
 });

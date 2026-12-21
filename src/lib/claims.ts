@@ -8,6 +8,7 @@ import { api } from './api';
 import { buildingName, todayMyt } from './format';
 import { requestBillFill, type RequestBillRead } from './requestBill';
 import { bankProblem, type ClaimBank } from './claimBank';
+import { fileMarks, lineSens } from './fileMarks';
 import type { StatusTone } from './status';
 
 export type LineDepartment = 'rental' | 'supply' | 'shared';
@@ -117,18 +118,21 @@ export { requestBillFill };
 
 /** A paper already in that looks like this bill (engine conts/already-booked.ts). */
 export type BookedMatch = {
+  /** On the phone only the paper, its date and what is the same; the rest is empty. */
   source: string; docNo: string; date: string | null; amountSen: number | null; party: string | null; status: string | null;
   /** The bill's own number on that paper, when it has one. */
   billNo: string | null;
-  /** What it and this bill have in common: of invoice no., company, project or unit, amount, part of the amount, date, items. */
+  /** What it and this bill have in common: of invoice no., photo or file, company, project or unit, amount, part of the amount, date, items. */
   same: string[];
 };
 /** Has this bill been booked before? Asked before sending (finance, 18 Dec 2026), with what each line is for: the same
- *  price for two homes is two bills; a deposit, with the whole it is on. A check that cannot be made finds nothing: it
- *  never stops anyone handing a bill in. */
-export async function bookedBefore({ lines, ...bill }: { amountSen: number; wholeSen?: number; supplierId?: string; name?: string; date?: string; invoiceNumber?: string | null; items?: string | null;
-  excludeRequestId?: string; lines: Pick<NewLine, 'projectId' | 'unitId'>[] }): Promise<BookedMatch[]> {
-  const ask = { ...bill, projects: [...new Set(lines.flatMap(l => l.projectId ?? []))], units: [...new Set(lines.flatMap(l => l.unitId ?? []))] };
+ *  price for two homes is two bills; a deposit, with the whole it is on; and with its photos, for the very same photo is
+ *  the same bill whatever home it names. A check that cannot be made finds nothing: it never stops anyone handing a bill
+ *  in. */
+export async function bookedBefore({ lines, files = [], ...bill }: { amountSen: number; wholeSen?: number; supplierId?: string; name?: string; date?: string; invoiceNumber?: string | null; items?: string | null;
+  excludeRequestId?: string; files?: readonly File[]; lines: Pick<NewLine, 'projectId' | 'unitId' | 'amountSen' | 'purchaseOrderId'>[] }): Promise<BookedMatch[]> {
+  const ask = { ...bill, projects: [...new Set(lines.flatMap(l => l.projectId ?? []))], units: [...new Set(lines.flatMap(l => l.unitId ?? []))],
+    lineSens: lineSens(lines), files: await fileMarks(files) };
   try { return (await api.post<{ matches: BookedMatch[] }>('/claims/already-booked', ask)).matches ?? []; } catch { return []; }
 }
 

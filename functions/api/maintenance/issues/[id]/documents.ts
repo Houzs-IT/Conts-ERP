@@ -29,11 +29,12 @@ const MAX_BYTES = 15 * 1024 * 1024;
 
 /** POST /api/maintenance/issues/:id/documents — multipart `file`, `kind`:
  *  purchase — the job's claim (chew, 12 Nov 2026: the Claim box, on the phone and the desk alike): the invoice for
- *    something the person paid for the job. With `amountSen`, and optionally `spendDate` and `vendorName`, it is
- *    also handed in as a receipt on this job, to be paid back; the job's cost, never charged to the owner again (finance,
- *    28-29 Oct 2026). Paid back from the person's petty cash (Petty Cash (Claim), the default), or with
- *    `payBack`=finance (Direct Claim to Me) by finance, to the bank sent as `bankName`, `accountNo` and
- *    `accountName`: kept on the claim only, never on the person's saved records.
+ *    something the person paid for the job. With `amountSen`, and optionally `spendDate`, `vendorName` and what the
+ *    photo says (`billNo`, `billDate`, `billItems`, kept for the already-booked check), it is also handed in as a
+ *    receipt on this job, to be paid back; the job's cost, never charged to the owner again (finance, 28-29 Oct 2026).
+ *    Paid back from the person's petty cash (Petty Cash (Claim), the default), or with `payBack`=finance (Direct Claim
+ *    to Me) by finance, to the bank sent as `bankName`, `accountNo` and `accountName`: kept on the claim only, never on
+ *    the person's saved records.
  *  pod — "Receipt / Proof of work and product" (the second box): stored on the job only.
  *  claim, invoice, receipt — the old kinds, no longer offered on the screens; still taken, and the files already on
  *    jobs keep them.
@@ -88,9 +89,10 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   /* A job given to the technician by name only is theirs (isAssignee); the finance system knows jobs by account, so the
      account is written on the job before the receipt goes. */
   if (field) await run(env, 'UPDATE maintenance_issues SET assignee_user_id = ? WHERE id = ? AND assignee_user_id IS NULL', session.userId, id).catch(() => undefined);
+  const said = (k: string) => String(form?.get(k) ?? '').trim().slice(0, 500) || undefined;
   // The same photo is handed in as a receipt on this job; the document stays saved even if the finance system is down.
   const res = await forwardClaims(env, session, 'POST', '/receipts', {
-    id: docId, ...(spendDate ? { spendDate } : {}), amountSen, vendorName: form?.get('vendorName') ? String(form.get('vendorName')).slice(0, 200) : undefined,
+    id: docId, ...(spendDate ? { spendDate } : {}), amountSen, vendorName: said('vendorName')?.slice(0, 200), billNo: said('billNo'), billDate: said('billDate'), billItems: said('billItems'),
     lines: [{ maintenanceIssueId: id, amountSen }], files: [upload], ...(payBack === 'finance' ? { payBack, bank } : {}),
   });
   const body = await res.json<{ id?: string; receiptNo?: string; route?: string; error?: { message?: string } }>().catch(() => null);

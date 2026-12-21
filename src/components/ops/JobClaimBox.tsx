@@ -10,8 +10,11 @@ import { todayMyt } from '../../lib/format';
 import type { PortalStrings } from '../../lib/portalI18n';
 import { uploadTo } from './OpsUi';
 import { ClaimBankFields, useSavedBank } from './ClaimBankFields';
+import { useBookedBefore } from './BookedBefore';
 
-interface Picked { id: string; file: File; amountSen: number | null; typed: boolean; spendDate: string | null; reading: boolean }
+interface Picked { id: string; file: File; amountSen: number | null; typed: boolean; spendDate: string | null; reading: boolean;
+  /** What else the photo says: the shop, the bill's own number, its date and its items. Kept with the receipt. */
+  said: { vendorName?: string; billNo?: string; billDate?: string; billItems?: string } }
 
 /**
  * The job's Claim box (chew, 12 Nov 2026), the same on the phone's job sheet (FieldRepairsPage) and the desk's job page
@@ -23,9 +26,12 @@ interface Picked { id: string; file: File; amountSen: number | null; typed: bool
  * The invoice and the amount are required. The amount is read from the photo without waiting: the person may type it
  * while it reads, and a typed amount is never overwritten. Sent as POST /api/maintenance/issues/:id/documents, kind
  * purchase (the document and the receipt share one id, so sending again after a lost reply makes no second receipt).
+ * Before it goes the person is asked about a paper already in that looks like it (BookedBefore.tsx).
  */
-export function JobClaimBox({ jobId, route, t, touch, onDone }: {
+export function JobClaimBox({ jobId, unitId, route, t, touch, onDone }: {
   jobId: string;
+  /** The job's unit; none for a job in the building's common area. */
+  unitId: string | null;
   /** Where the person's receipts go (GET /api/claims/me): 'finance' when they have no petty cash, and then only Direct
    *  Claim to Me is offered; null while unknown. */
   route: 'float' | 'finance' | null;
@@ -45,18 +51,20 @@ export function JobClaimBox({ jobId, route, t, touch, onDone }: {
   const [bank, setBank] = useSavedBank(payBack === 'finance');
   const [wrong, setWrong] = useState<keyof ClaimBank | null>(null);
   const [busy, setBusy] = useState(false);
+  const [bookedDialog, isNew] = useBookedBefore(t);
   const setField = (k: keyof ClaimBank, v: string) => { setBank(b => ({ ...b, [k]: v })); if (wrong === k) setWrong(null); };
 
   function pick(list: FileList) {
     const file = list[0];
     if (!file) return;
     const id = crypto.randomUUID();
-    setPicked({ id, file, amountSen: null, typed: false, spendDate: null, reading: true });
+    setPicked({ id, file, amountSen: null, typed: false, spendDate: null, reading: true, said: {} });
     void readReceipt([file]).then(read => setPicked(c => (c && c.id === id ? {
       ...c, reading: false,
       amountSen: c.typed ? c.amountSen : read.amountSen ?? c.amountSen,
       // A date read the wrong way round can land in the future; then the day it is handed in is used.
       spendDate: read.date && read.date <= todayMyt() ? read.date : c.spendDate,
+      said: { vendorName: read.vendorName ?? undefined, billNo: read.invoiceNumber ?? undefined, billDate: read.date ?? undefined, billItems: read.items ?? undefined },
     } : c)));
   }
 
@@ -66,8 +74,12 @@ export function JobClaimBox({ jobId, route, t, touch, onDone }: {
     if (bad) { setWrong(bad); return; }
     setBusy(true);
     try {
+      const { said, amountSen } = picked;
+      if (!await isNew({ amountSen, name: said.vendorName, date: picked.spendDate ?? undefined, invoiceNumber: said.billNo, items: said.billItems, excludeRequestId: picked.id,
+        lines: [{ amountSen, unitId: unitId ?? undefined }], files: [picked.file] })) return;
       const res = await uploadTo(`/maintenance/issues/${jobId}/documents`, {
         kind: 'purchase', receiptId: picked.id, amountSen: String(picked.amountSen), ...(picked.spendDate ? { spendDate: picked.spendDate } : {}),
+        ...Object.fromEntries(Object.entries(said).flatMap(([k, v]) => (v ? [[k, v]] : []))),
         ...(payBack === 'finance' ? { payBack: 'finance', bankName: bank.bankName, accountNo: bank.accountNo, accountName: bank.accountName } : {}),
       })(picked.file) as { receipt?: unknown; message?: string | null };
       // Kept for another try: the same id finds the saved document and hands the receipt in once.
@@ -80,6 +92,7 @@ export function JobClaimBox({ jobId, route, t, touch, onDone }: {
   const size = touch ? 'touch' : undefined;
   return (
     <div className="flex flex-col gap-2">
+      {bookedDialog}
       {/* The same one-tap choice as the phone's Receipts page; without petty cash, Direct Claim to Me stands alone. */}
       <ChoiceChips label={p.label} value={payBack} onChange={v => { setChoice(v); setWrong(null); }}
         options={[...(pettyCashOffered ? [{ value: 'float' as const, label: p.pettyCash }] : []), { value: 'finance' as const, label: p.direct }]}

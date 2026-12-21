@@ -808,12 +808,14 @@ describe('each line says what it is for', () => {
   test('a payment like one already in: asked before it is saved, and going back saves nothing', async () => {
     mutateAsync.mockClear();
     paymentIsNew.mockClear();
+    const bill = { name: 'bill.pdf', mime: 'application/pdf', dataBase64: 'YmlsbA==' };
+    stashPvFiles([bill]);
     scanned();
     setDept(1, 's-co');
     paymentIsNew.mockResolvedValueOnce(false);
     save();
     await waitFor(() => expect(paymentIsNew).toHaveBeenCalledTimes(1));
-    expect(paymentIsNew.mock.calls[0]).toEqual([expect.objectContaining({ amountSen: 15_000, name: 'TNB', date: todayMyt(), projects: [], units: [] }), []]);
+    expect(paymentIsNew.mock.calls[0]).toEqual([expect.objectContaining({ amountSen: 15_000, name: 'TNB', date: todayMyt(), projects: [], units: [], files: [bill] }), []]);
     await waitFor(() => expect((screen.getByText('Create Voucher').closest('button') as HTMLButtonElement).disabled).toBe(false));
     expect(mutateAsync).not.toHaveBeenCalled();
     save();

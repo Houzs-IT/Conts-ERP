@@ -793,7 +793,7 @@ export const PaymentVoucherNew = () => {
         setAsking(true);
         const isNew = await paymentIsNew({
           amountSen: realLines.reduce((n, l) => n + l.amountSen, 0), name: payeeName.trim(), supplierId: supplierId || undefined, date: voucherDate,
-          items: itemsOf([{ description: notes }, ...realLines]), ...placesOf(realLines),
+          items: itemsOf([{ description: notes }, ...realLines]), ...placesOf(realLines), files: pendingFiles,
         }, claimLinksOf(realLines).claimLinks ?? []).finally(() => setAsking(false));
         if (!isNew) return;
       }

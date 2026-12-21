@@ -492,11 +492,11 @@ export const alreadyBookedHandler = async (c: any): Promise<Response> => {
   try { body = (await c.req.json()) as Record<string, unknown> | null; } catch { return c.json({ error: 'invalid_json' }, 400); }
   const sb = c.get('supabase');
   if (body?.requestIds || body?.receiptIds) {
-    return c.json({ matches: await papersBooked(sb, co.companyId, body, todayMyt()) });
+    return c.json({ matches: await papersBooked(sb, co.companyId, body, todayMyt(), c.env?.SLIPS) });
   }
   const ask = readAsk(body ?? {}, todayMyt());
   if (!ask) return c.json({ error: 'validation', message: 'Send the amount, or the requests or claims.' }, 422);
-  return c.json({ matches: await findBooked(sb, co.companyId, ask) });
+  return c.json({ matches: await findBooked(sb, co.companyId, ask, { kept: c.env?.SLIPS }) });
 };
 
 /* ── POST / — raise a DRAFT ──────────────────────────────────────────────── */
