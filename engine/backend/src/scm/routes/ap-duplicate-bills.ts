@@ -7,13 +7,15 @@
 // wrong copy on its own screen. No writes. Each copy carries what paid or
 // knocked it off, because the costly case is a bill paid twice.
 //
-// Conts: a quotation (ap_invoices.provisional) never pairs with a formal
-// invoice — see the lib — and a group says which of the two it is.
+// Conts: AP invoices and purchase invoices are compared together, the bills
+// brought from AutoCount too; a quotation (ap_invoices.provisional) never pairs
+// with a formal invoice (see the lib), and each copy says what it is.
 // ----------------------------------------------------------------------------
 
 import { hasHouzsPerm } from '../lib/houzs-perms';
 import { requireActiveCompanyId, scopeToCompany } from '../lib/companyScope';
 import { chunkIn, paginateAll } from '../lib/paginate-all';
+import { BILL_COLS, billNumbers, fromAutoCount, onQuotation, type BillTable } from '../lib/duplicate-supplier-bill';
 import { groupDuplicateBills, type BillRow } from '../lib/duplicate-supplier-bill-groups';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the SCM PostgREST client and Hono context are untyped everywhere they are passed
@@ -24,7 +26,7 @@ type Row = Record<string, any>;
 const REVIEW_KEYS = ['scm.payment_voucher.create', 'scm.payment_voucher.write', 'scm.payment_voucher.post', 'scm.payment_voucher.cancel'];
 
 type Settlement = { kind: 'PV' | 'CN'; id: string; number: string; status: string; amountSen: number };
-type Copy = BillRow & { invoiceNumber: string; invoiceDate: string | null; currency: string; totalSen: number; paidSen: number; settlements: Settlement[] };
+type Copy = BillRow & { supplierInvoiceRef: string | null; invoiceNumber: string; invoiceDate: string | null; currency: string; totalSen: number; paidSen: number; settlements: Settlement[] };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the SCM PostgREST client and Hono context are untyped everywhere they are passed
 export const listDuplicateSupplierBillsHandler = async (c: any): Promise<Response> => {
@@ -35,18 +37,18 @@ export const listDuplicateSupplierBillsHandler = async (c: any): Promise<Respons
   if (!co.ok) return c.json(co.refusal, 409);
   const sb = c.get('supabase');
 
-  const read = (table: 'purchase_invoices' | 'ap_invoices') => paginateAll<Row>((from, to) => scopeToCompany(
-    sb.from(table).select(`id, company_id, invoice_number, supplier_id, supplier_invoice_ref, invoice_date, currency, total_sen, paid_sen, status${table === 'ap_invoices' ? ', provisional' : ''}`)
-      .neq('status', 'CANCELLED').not('supplier_invoice_ref', 'is', null), c,
+  const read = (table: BillTable) => paginateAll<Row>((from, to) => scopeToCompany(
+    sb.from(table).select(`${BILL_COLS[table]}, company_id, supplier_id, invoice_date, currency, total_sen, paid_sen`)
+      .neq('status', 'CANCELLED'), c,
   ).order('id', { ascending: true }).range(from, to));
   const [pis, apis] = await Promise.all([read('purchase_invoices'), read('ap_invoices')]);
   if (pis.error) return c.json({ error: 'load_failed', reason: pis.error.message }, 500);
   if (apis.error) return c.json({ error: 'load_failed', reason: apis.error.message }, 500);
 
-  const toCopy = (table: 'purchase_invoices' | 'ap_invoices') => (r: Row): Copy => ({
+  const toCopy = (table: BillTable) => (r: Row): Copy => ({
     table, id: String(r.id), companyId: Number(r.company_id), supplierId: r.supplier_id == null ? null : String(r.supplier_id),
-    supplierInvoiceRef: r.supplier_invoice_ref ?? null,
-    quotation: table === 'ap_invoices' && r.provisional === true,
+    supplierInvoiceRef: r.supplier_invoice_ref ?? (fromAutoCount(r) ? r.invoice_number : null),
+    numbers: billNumbers(r), quotation: onQuotation(table, r),
     status: String(r.status ?? ''), invoiceNumber: String(r.invoice_number ?? ''), invoiceDate: r.invoice_date ?? null,
     currency: String(r.currency ?? 'MYR'), totalSen: Number(r.total_sen ?? 0), paidSen: Number(r.paid_sen ?? 0), settlements: [],
   });
@@ -104,8 +106,6 @@ export const listDuplicateSupplierBillsHandler = async (c: any): Promise<Respons
     const sup = supById.get(g.supplierId);
     const rows = [...g.rows].sort((a, b) => String(a.invoiceDate ?? '').localeCompare(String(b.invoiceDate ?? '')) || a.invoiceNumber.localeCompare(b.invoiceNumber));
     return {
-      kind: g.table === 'purchase_invoices' ? 'PI' : 'API',
-      quotation: g.quotation,
       supplierId: g.supplierId,
       supplierCode: sup?.code ?? null,
       supplierName: sup?.name ?? null,
@@ -113,7 +113,7 @@ export const listDuplicateSupplierBillsHandler = async (c: any): Promise<Respons
       /* More than one copy has money against it: the double-payment case. */
       paidMoreThanOnce: rows.filter((r) => r.paidSen > 0 || r.settlements.length > 0).length > 1,
       copies: rows.map((r) => ({
-        id: r.id, invoiceNumber: r.invoiceNumber, supplierInvoiceRef: r.supplierInvoiceRef, invoiceDate: r.invoiceDate,
+        id: r.id, kind: r.table === 'purchase_invoices' ? 'PI' : 'API', quotation: r.quotation === true, fromAutoCount: r.quotation === null, invoiceNumber: r.invoiceNumber, supplierInvoiceRef: r.supplierInvoiceRef, invoiceDate: r.invoiceDate,
         currency: r.currency, totalSen: r.totalSen, paidSen: r.paidSen, status: r.status, settlements: r.settlements,
       })),
     };

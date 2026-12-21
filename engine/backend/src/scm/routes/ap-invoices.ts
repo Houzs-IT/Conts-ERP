@@ -538,10 +538,10 @@ export async function createApInvoiceCore(c: any, body: any, from: { paymentRequ
   }
 
   const sb = c.get('supabase');
-  /* One supplier bill is owed once (ported from Houzs): a live bill of this supplier with the same bill number refuses,
-     naming it. A quotation and a formal invoice never pair (lib/duplicate-supplier-bill.ts). */
+  /* One supplier bill is owed once (ported from Houzs): a live bill of this supplier with the same bill number, here or
+     on Purchase invoices, refuses, naming it. A quotation and a formal invoice never pair (lib/duplicate-supplier-bill.ts). */
   {
-    const dup = await findDuplicateSupplierBill(sb, 'ap_invoices', { companyId: co.companyId, supplierId: String(sup.supplier.id), ref: body.supplierInvoiceRef, excludeId: null, quotation: body.provisional === true });
+    const dup = await findDuplicateSupplierBill(sb, { companyId: co.companyId, supplierId: String(sup.supplier.id), ref: body.supplierInvoiceRef, excludeId: null, quotation: body.provisional === true });
     if (!dup.ok) return c.json({ error: 'lookup_failed', reason: dup.reason }, 500);
     if (dup.duplicate) return c.json(duplicateBillRefusal(body.supplierInvoiceRef, dup.duplicate), 409);
   }
@@ -648,7 +648,7 @@ export const updateApInvoiceHandler = async (c: any): Promise<Response> => {
   if (patch.supplier_id !== undefined || patch.supplier_invoice_ref !== undefined || patch.provisional !== undefined) {
     const ref = patch.supplier_invoice_ref !== undefined ? patch.supplier_invoice_ref : inv.supplier_invoice_ref;
     const quotation = patch.provisional !== undefined ? patch.provisional === true : inv.provisional === true;
-    const dup = await findDuplicateSupplierBill(sb, 'ap_invoices', { companyId: co.companyId, supplierId: String(patch.supplier_id ?? inv.supplier_id), ref, excludeId: String(inv.id), quotation });
+    const dup = await findDuplicateSupplierBill(sb, { companyId: co.companyId, supplierId: String(patch.supplier_id ?? inv.supplier_id), ref, excludeId: String(inv.id), quotation });
     if (!dup.ok) return c.json({ error: 'lookup_failed', reason: dup.reason }, 500);
     if (dup.duplicate) return c.json(duplicateBillRefusal(ref, dup.duplicate), 409);
   }

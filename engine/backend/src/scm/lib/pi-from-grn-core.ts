@@ -214,7 +214,7 @@ export async function createDraftPisFromGrnItemsCore(
   const dupCompanyId = activeCompanyId(c);
   if (dupCompanyId != null) {
     for (const b of buckets.values()) {
-      const dup = await findDuplicateSupplierBill(sb, 'purchase_invoices', { companyId: dupCompanyId, supplierId: b.supplierId, ref: body.supplierInvoiceNumber, excludeId: null, quotation: null });
+      const dup = await findDuplicateSupplierBill(sb, { companyId: dupCompanyId, supplierId: b.supplierId, ref: body.supplierInvoiceNumber, excludeId: null, quotation: false });
       if (!dup.ok) return { ok: false, status: 500, body: { error: 'load_failed', reason: dup.reason } };
       if (dup.duplicate) return { ok: false, status: 409, body: duplicateBillRefusal(body.supplierInvoiceNumber, dup.duplicate) };
     }

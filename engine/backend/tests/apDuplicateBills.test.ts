@@ -1,6 +1,6 @@
 /* GET /ap-invoices/duplicate-bills — the supplier bills booked twice before
-   the save refused it (ported from Houzs). Pinned: the grouping key is the
-   refusal's (company, supplier, table, quotation or formal invoice, billRefKey), a cancelled copy never forms a
+   the save refused it (ported from Houzs). Pinned: what pairs is what the save refuses (company, supplier, the same
+   bill number, quotation or formal invoice, on either page), a cancelled copy never forms a
    group, another company's copy never joins one, the read needs a supplier-bill
    key, and each copy carries what paid it so a double payment shows. */
 
@@ -52,21 +52,21 @@ const get = async (app: Hono) => {
 
 describe('groupDuplicateBills', () => {
   const row = (over: Partial<BillRow>): BillRow => ({
-    table: 'purchase_invoices', id: 'x', companyId: CO, supplierId: 'sup-a', supplierInvoiceRef: 'SB-001', quotation: false, status: 'POSTED', ...over,
+    table: 'purchase_invoices', id: 'x', companyId: CO, supplierId: 'sup-a', numbers: ['SB-001'], quotation: false, status: 'POSTED', ...over,
   });
 
   test('spacing and case are one bill, the same key the refusal uses', () => {
-    const g = groupDuplicateBills([row({ id: '1', supplierInvoiceRef: 'sb 001' }), row({ id: '2', supplierInvoiceRef: ' SB001 ' })]);
+    const g = groupDuplicateBills([row({ id: '1', numbers: ['sb 001'] }), row({ id: '2', numbers: [' SB001 '] })]);
     expect(g).toHaveLength(1);
     expect(g[0].billKey).toBe('SB001');
   });
 
-  test('a cancelled copy, another supplier, company, table, or a quotation beside a formal invoice never pairs', () => {
+  test('a cancelled copy, another supplier, company, or a quotation beside a formal invoice never pairs; the other page does', () => {
     const base = row({ id: '1' });
     expect(groupDuplicateBills([base, row({ id: '2', status: 'CANCELLED' })])).toEqual([]);
     expect(groupDuplicateBills([base, row({ id: '2', supplierId: 'sup-b' })])).toEqual([]);
     expect(groupDuplicateBills([base, row({ id: '2', companyId: OTHER })])).toEqual([]);
-    expect(groupDuplicateBills([base, row({ id: '2', table: 'ap_invoices' })])).toEqual([]);
+    expect(groupDuplicateBills([base, row({ id: '2', table: 'ap_invoices' })])).toHaveLength(1);
     /* A quotation replaced by its formal invoice is not a duplicate (Conts). */
     expect(groupDuplicateBills([row({ id: '1', table: 'ap_invoices' }), row({ id: '2', table: 'ap_invoices', quotation: true })])).toEqual([]);
     /* Two live quotations of one number are. */
@@ -74,7 +74,14 @@ describe('groupDuplicateBills', () => {
   });
 
   test('a blank bill number is not a bill number', () => {
-    expect(groupDuplicateBills([row({ id: '1', supplierInvoiceRef: '  ' }), row({ id: '2', supplierInvoiceRef: '' })])).toEqual([]);
+    expect(groupDuplicateBills([row({ id: '1', numbers: [] }), row({ id: '2', numbers: [] })])).toEqual([]);
+  });
+
+  test('one brought from AutoCount pairs with a quotation and a formal invoice, whatever the order they are read in', () => {
+    const three = [row({ id: 'q', quotation: true }), row({ id: 'f' }), row({ id: 'ac', numbers: ['SO-9', 'SB-001'], quotation: null })];
+    for (const rows of [three, [...three].reverse()]) {
+      expect(groupDuplicateBills(rows).map((g) => g.rows.map((r) => r.id).sort())).toEqual([['ac', 'f', 'q']]);
+    }
   });
 });
 
@@ -98,11 +105,26 @@ describe('GET /ap-invoices/duplicate-bills', () => {
     expect(status).toBe(200);
     expect(body.groups).toHaveLength(2);
     const [first, second] = body.groups;
-    expect(first).toMatchObject({ kind: 'PI', supplierName: 'ALPHA', billKey: 'SB-001', paidMoreThanOnce: true });
+    expect(first).toMatchObject({ supplierName: 'ALPHA', billKey: 'SB-001', paidMoreThanOnce: true });
+    expect(first.copies.map((r: any) => r.kind)).toEqual(['PI', 'PI']);
     expect(first.copies.map((r: any) => r.invoiceNumber)).toEqual(['HC-PI-p1', 'HC-PI-p2']);
     expect(first.copies[0].settlements).toEqual([{ kind: 'PV', id: 'pv1', number: 'HC-PV-1', status: 'POSTED', amountSen: 350000 }]);
-    expect(second).toMatchObject({ kind: 'API', quotation: false, supplierName: 'BETA', billKey: 'R7', paidMoreThanOnce: false });
+    expect(second).toMatchObject({ supplierName: 'BETA', billKey: 'R7', paidMoreThanOnce: false });
+    expect(second.copies[0]).toMatchObject({ kind: 'API', quotation: false, fromAutoCount: false });
     expect(second.copies.every((r: any) => r.settlements.length === 0)).toBe(true);
+  });
+
+  test('a bill brought from AutoCount shows beside the AP invoice entered for it, each as what it is', async () => {
+    const app = harness({
+      purchase_invoices: [pi('ac', null, { invoice_number: 'SB/2609/0077', linked_ac_docno: 'SB/2609/0077', opening_balance: true, paid_sen: 100 })],
+      ap_invoices: [api('a1', 'sb-2609-77', { provisional: true, invoice_date: '2026-09-09' })],
+    });
+    const { body } = await get(app);
+    expect(body.groups).toHaveLength(1);
+    expect(body.groups[0].copies).toMatchObject([
+      { id: 'ac', kind: 'PI', quotation: false, fromAutoCount: true, supplierInvoiceRef: 'SB/2609/0077' },
+      { id: 'a1', kind: 'API', quotation: true, fromAutoCount: false },
+    ]);
   });
 
   test('a credit note knock-off counts as money against the copy', async () => {

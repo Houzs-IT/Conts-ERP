@@ -2,7 +2,9 @@
    Pinned:
      • a line's account and description change on a posted invoice, and the trail keeps the before and after;
      • on a PAID invoice too, but its money (qty, price) stays locked;
-     • a header account or one the chart does not hold is refused; a cancelled invoice is left alone.
+     • a header account or one the chart does not hold is refused; a cancelled invoice is left alone;
+     • a bill brought from AutoCount takes its formal invoice's number (chew, 21 Dec 2026), but keeps its supplier and
+       currency, and nothing about it is posted again.
    Same fake-PostgREST harness as tests/apInvoiceEdit.test.ts, through the router. */
 
 import { Hono } from 'hono';
@@ -80,5 +82,37 @@ describe("a purchase invoice line's account and description", () => {
     const { app, t } = harness();
     expect(await (await patch(app, { description: 'Tiles' })).json()).toEqual({ ok: true, changed: 0 });
     expect(t.entity_audit_log).toHaveLength(0);
+  });
+});
+
+describe('a bill brought from AutoCount', () => {
+  const opening = { invoice_number: 'SO/2609/00722', linked_ac_docno: 'SO/2609/00722', opening_balance: true, supplier_id: 'S1', supplier_invoice_ref: null, currency: 'MYR', exchange_rate: 1, invoice_date: '2026-09-21', notes: null };
+  const save = (app: Hono, body: unknown) => app.request('/purchase-invoices/pi-1', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  /* The page sends its whole header on every save. */
+  const header = { supplierId: 'S1', supplierInvoiceRef: 'AB/2610/00657', invoiceDate: '2026-09-21', dueDate: '', currency: 'MYR', notes: '' };
+
+  test("takes its formal invoice's number from the page, which sends the whole header", async () => {
+    const { app, t } = harness(opening);
+    expect((await save(app, header)).status).toBe(200);
+    expect(t.purchase_invoices![0]).toMatchObject({ supplier_invoice_ref: 'AB/2610/00657', currency: 'MYR', exchange_rate: 1 });
+    expect(t.journal_entries).toHaveLength(0);
+  });
+
+  test('keeps its supplier and currency', async () => {
+    for (const change of [{ currency: 'USD' }, { exchangeRate: 4.2 }, { supplierId: 'S2' }]) {
+      const { app, t } = harness(opening);
+      const res = await save(app, { ...header, ...change });
+      expect(res.status).toBe(409);
+      expect((await res.json() as { error: string }).error).toBe('pi_opening_balance');
+      expect(t.purchase_invoices![0]!.supplier_invoice_ref).toBeNull();
+    }
+  });
+
+  test('a number an AP invoice of the supplier already has is refused, naming that one', async () => {
+    const { app, t } = harness(opening);
+    t.ap_invoices = [{ id: 'a1', company_id: CO, supplier_id: 'S1', invoice_number: 'HC-API-2611-004', supplier_invoice_ref: 'ab-2610-657', provisional: false, status: 'POSTED' }];
+    const res = await save(app, header);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error: 'duplicate_supplier_bill', existing: { kind: 'API', invoiceNumber: 'HC-API-2611-004' } });
   });
 });
