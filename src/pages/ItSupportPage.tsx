@@ -278,7 +278,14 @@ function OneRequest({ code }: { code: string }) {
       toast({ tone: 'success', title: `${code} is changed.`, body: 'IT sees the new text.' });
       reload();
     } catch (err) {
-      setFailed(errorMessage(err, 'That was not saved. Try again in a moment.'));
+      // 409: IT picked the request up while the form was open. Leave edit mode and reload, so the Edit button goes.
+      if (err instanceof ApiFailure && err.status === 409) {
+        setEditing(false);
+        toast({ tone: 'critical', title: `${code} can no longer be changed.`, body: errorMessage(err, 'IT has this request now.') });
+        reload();
+      } else {
+        setFailed(errorMessage(err, 'That was not saved. Try again in a moment.'));
+      }
     } finally {
       setBusy('');
     }
