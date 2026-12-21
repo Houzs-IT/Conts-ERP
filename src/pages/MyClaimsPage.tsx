@@ -381,7 +381,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
       <span className="ds-eyebrow">Summary</span>
       <KeyFacts cols={2} items={[
         ...(reviewing ? [{ label: 'Reviewing', value: reviewing.request.requestNo }] : []),
-        { label: 'Hand in as', value: claim ? 'Claim to me' : 'Direct pay' },
+        { label: 'Hand in as', value: claim ? 'Claim to me' : 'Request payment' },
         several ? { label: 'Purchase orders', value: String(claimPos.pos.length) } : { label: 'Lines', value: String(lines.length) },
         { label: 'Amount', value: shownSen ? rm(shownSen) : 'Not entered' },
         { label: claim ? 'Paid back by' : 'Paid by', value: claim ? (paidFromFloat ? 'Petty cash' : 'Finance, by transfer') : 'Finance, by transfer' },
@@ -410,7 +410,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
           </ClaimSection>
         ) : (
           <ClaimSection title="What is this" hint={claim ? 'I paid, or someone I hand it in for' : 'Finance pays a supplier'}>
-            <ChoiceChips label="Hand in as" value={kind} onChange={switchKind} options={[{ value: 'claim', label: 'Claim to me' }, { value: 'direct', label: 'Direct pay' }]} />
+            <ChoiceChips label="Hand in as" value={kind} onChange={switchKind} options={[{ value: 'claim', label: 'Claim to me' }, { value: 'direct', label: 'Request payment' }]} />
           </ClaimSection>
         )}
         {claim ? (
@@ -941,6 +941,6 @@ function RenoReview({ onOpen }: { onOpen: (request: PaymentRequest) => void }) {
   ];
   return (
       <DataTable id="my-claims-reno-review" toolbar={<TableTitle title="Waiting for your review" count={queue.data?.requests.length} />} columns={cols} rows={queue.data?.requests ?? null} rowKey={q => q.id}
-        loading={queue.loading} error={queue.error} onRetry={queue.reload} onRowClick={onOpen} empty={{ title: 'Nothing to review', body: 'Renovation Direct pay requests show here before finance.' }} />
+        loading={queue.loading} error={queue.error} onRetry={queue.reload} onRowClick={onOpen} empty={{ title: 'Nothing to review', body: 'Renovation Request payment requests show here before finance.' }} />
   );
 }

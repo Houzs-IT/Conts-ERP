@@ -141,8 +141,8 @@ export const GUIDES: HowToGuide[] = [
     steps: [
       { do: 'Open HOME > My claims and the "Hand in" tab.', highlight: 'Hand in' },
       {
-        do: 'Under "Hand in as" choose "Claim to me" (you paid) or "Direct pay" (finance pays a supplier).',
-        fields: [{ label: 'Hand in as', required: true, value: '"Claim to me" or "Direct pay".', example: "'Claim to me'" }],
+        do: 'Under "Hand in as" choose "Claim to me" (you paid) or "Request payment" (finance pays a supplier).',
+        fields: [{ label: 'Hand in as', required: true, value: '"Claim to me" or "Request payment".', example: "'Claim to me'" }],
       },
       {
         do: 'Claim to me: if you paid a supplier, or for a PO, pick them under "Supplier and PO" (optional); add the receipt, then check the date, amount and shop it read.',
@@ -157,7 +157,7 @@ export const GUIDES: HowToGuide[] = [
         ],
       },
       {
-        do: 'Direct pay: pick the supplier (and its PO if any), add the invoice or quotation and check the total.',
+        do: 'Request payment: pick the supplier (and its PO if any), add the invoice or quotation and check the total.',
         fields: [
           { label: 'Purchase order (optional)', required: false, value: "The supplier's PO; picking it fills the bill total.", example: "'PO-2611-014'" },
           { label: 'Bill or quotation total', required: true, value: 'The full amount.', example: "'2,450.00'" },
@@ -166,7 +166,7 @@ export const GUIDES: HowToGuide[] = [
         ],
       },
       {
-        do: 'Under "What it was for" fill the line(s), add "Anything finance should know (optional)", then click "Hand in" (or "Send to finance" for direct pay).',
+        do: 'Under "What it was for" fill the line(s), add "Anything finance should know (optional)", then click "Hand in" (or "Send to finance" for a request payment).',
         check: 'When there are several lines they must add up to the amount.',
         then: 'It appears under "Mine" with its number; finance checks and pays it.',
       },
