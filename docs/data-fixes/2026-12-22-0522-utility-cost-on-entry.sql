@@ -1,3 +1,11 @@
+-- APPLIED to production on 22 Dec 2026 (21:30 Malaysian time) as migration 0522_utility_cost_on_entry
+-- (migrate-production.yml, --only=0522_utility_cost_on_entry, the dry run first, which had it as the only one pending),
+-- after #1873 was merged; the engine's deploy with #1873's code ended green two minutes later. Kept here, not in
+-- migrations-pg: a one-off change of production rows; public.pos_migrations keeps its row. The run ended green: 38
+-- journal(s) reversed on their own day, 287 posted, 249 kept. Checked the same evening (read only): no utility request
+-- holds a journal it should not or misses one it should, the 536 active UTA journals are each what their request holds,
+-- none unposted, and every journal made or reversed is in backup.utility_cost_0522. Finance's unposted drafts for
+-- November's utilities were left as they were.
 -- 0522_utility_cost_on_entry: a utility bill's cost is booked when the bill goes to finance, in the month the bill is for
 -- (engine/backend/src/conts/utility-accrual.ts, from this change); until now it was booked once the bill was paid, on the
 -- last day of its printed period. This brings the requests sent before it in line, as the engine's syncUtilityCost does
