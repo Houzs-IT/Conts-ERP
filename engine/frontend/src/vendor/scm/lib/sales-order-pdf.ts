@@ -734,7 +734,6 @@ export async function renderSalesOrderInto(
       { content: fmtRm(roomSubtotal, header.currency), styles: { fontStyle: 'bold', halign: 'right', fontSize: 7.5 } },
     ]);
   };
-  /* Row indexes where a room marked New page begins. Never the first row: nothing above it to break from. */
   const pageStarts: number[] = [];
   orderedItems.forEach((it, itIdx) => {
     if (rooms) {
@@ -765,7 +764,6 @@ export async function renderSalesOrderInto(
   });
   pushRoomSubtotal();
 
-  /* A room marked New page starts a new table on a new page; the column heads repeat on it. */
   const cuts = [0, ...pageStarts, bodyRows.length];
   for (let i = 0; i < cuts.length - 1; i += 1) {
     if (i > 0) doc.addPage();

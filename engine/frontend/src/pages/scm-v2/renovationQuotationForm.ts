@@ -154,13 +154,11 @@ const emptyDocLine = (room: string): DocLine => ({
   stageCode: null, pageBreakBefore: false,
 });
 
-/** A room's New page flag: its mark when the user set one, else the flag saved with the room. */
 export function newPageFor(room: string, marks: Readonly<Record<string, boolean>>, sources: QuoteSources): boolean {
   if (Object.hasOwn(marks, room)) return marks[room] === true;
   return (sources.rooms[room] as DocSection | undefined)?.pageBreakBefore ?? false;
 }
 
-/** Marks after the room list changes. A room no longer listed gets an explicit false, so a saved flag cannot come back when a room of that name is added again. A renamed room takes its flag under the new name. */
 export function marksAfterRoomChange(
   marks: Readonly<Record<string, boolean>>,
   rooms: readonly string[],

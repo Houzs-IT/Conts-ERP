@@ -3,6 +3,12 @@ import { act, renderHook } from "@testing-library/react";
 import { useSoPrintLayout } from "./soPrintPreview";
 
 const catalogRequests = vi.hoisted(() => ({ enabledFlags: [] as boolean[] }));
+const contract = vi.hoisted(() => ({ sections: [] as Array<{ heading: string; pageBreakBefore: boolean }> }));
+
+vi.mock("../../lib/renovation/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/renovation/api")>()),
+  useContract: () => ({ data: { sections: contract.sections } }),
+}));
 
 vi.mock("../projects/renovation/customerPropertyApi", () => ({
   useSoInfoLists: () => ({ data: { ready: true } }),
@@ -20,7 +26,13 @@ vi.mock("../../vendor/scm/lib/mfg-products-queries", () => ({
 const lastCatalogFlag = (): boolean | undefined => catalogRequests.enabledFlags.at(-1);
 
 describe("SO print layout: product catalogue", () => {
-  beforeEach(() => { catalogRequests.enabledFlags.length = 0; });
+  beforeEach(() => { catalogRequests.enabledFlags.length = 0; contract.sections = []; });
+
+  test("the preview's PDF starts a room marked New page on a new page", () => {
+    contract.sections = [{ heading: "Living", pageBreakBefore: true }];
+    const { result } = renderHook(() => useSoPrintLayout("TC-SO-1", []));
+    expect(result.current.pdfOpts.rooms).toMatchObject({ order: [{ key: "living", label: "Living" }], breakBefore: ["Living"] });
+  });
 
   test("does not load the catalogue for an order with rooms until By category is in use", () => {
     const { result } = renderHook(() => useSoPrintLayout("TC-SO-1", []));

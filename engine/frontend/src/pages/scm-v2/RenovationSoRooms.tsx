@@ -132,7 +132,6 @@ export function RenovationSoRooms({ rooms, onRoomsChange, rows, onRowRoom, onRow
   compact?: boolean;
   /** Shows each room's total (the sum of its rows' amountSen) in its header. */
   money?: (sen: number) => string;
-  /** The New page box of each room (the quotation only): `isNewPage` is the flag the save will use, `set` changes it. */
   pageBreak?: { isNewPage: (room: string) => boolean; set: (room: string, on: boolean) => void };
 }) {
   const [note, setNote] = useState<string | null>(null);

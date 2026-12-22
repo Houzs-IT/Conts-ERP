@@ -7,8 +7,9 @@ import { useMemo, useState, type ReactElement } from "react";
 import { PrintPreviewModal, type PrintPreviewRow } from "../../components/scm-v2/PrintPreviewModal";
 import { useSoInfoLists, useSoRooms } from "../projects/renovation/customerPropertyApi";
 import { projectDatesText } from "../projects/renovation/customerPropertyModel";
-import { categoryRooms } from "../../vendor/scm/lib/so-print-rooms";
+import { categoryRooms, newPageRooms } from "../../vendor/scm/lib/so-print-rooms";
 import type { SoPrintRooms } from "../../vendor/scm/lib/so-print-rooms";
+import { useContract } from "../../lib/renovation/api";
 import { useMfgProducts } from "../../vendor/scm/lib/mfg-products-queries";
 import { ALL_SO_PDF_COLUMNS, type SoPdfColumns } from "../../vendor/scm/lib/sales-order-pdf";
 import { useRenovationCatalog } from "../../vendor/scm/lib/renovation-catalog-queries";
@@ -26,6 +27,7 @@ export function useSoPrintLayout(docNo: string | null | undefined, items: readon
   const [columns, setColumns] = useState<SoPdfColumns>(ALL_SO_PDF_COLUMNS);
   const printRooms: SoPrintRooms | undefined = renoMode && renoRooms && renoRooms.roomSections.length > 0
     ? { order: renoRooms.roomSections, byItem: renoRooms.itemRooms } : undefined;
+  const areaBreaks = newPageRooms(useContract(printRooms && docNo ? docNo : undefined).data?.sections ?? []);
   /* The printed Start / End date are the linked project's (owner, 15 Oct 2026). The PDF's standard font has no em
      dash (it prints blank), so the print says "-" where the page says "—". */
   const renoDates = renoMode && renoRooms ? projectDatesText(renoRooms.project, "so") : null;
@@ -39,7 +41,8 @@ export function useSoPrintLayout(docNo: string | null | undefined, items: readon
     return categoryRooms(items as never, (code) => products.get(code), { groups: catalogNames.groups, subs: catalogNames.all });
   }, [printRooms, catalogQ.data, items, catalogNames.groups, catalogNames.all]);
   /* "By item" prints the plain line list; until the catalog has loaded, "By category" prints by area. */
-  const pdfRooms = printLayout === "item" ? undefined : printLayout === "category" ? categoryView ?? printRooms : printRooms;
+  const byCategoryOrArea = printLayout === "item" ? undefined : printLayout === "category" ? categoryView ?? printRooms : printRooms;
+  const pdfRooms = byCategoryOrArea && byCategoryOrArea === printRooms && areaBreaks.length > 0 ? { ...byCategoryOrArea, breakBefore: areaBreaks } : byCategoryOrArea;
   return {
     renoMode, renoRooms, renoDates, printRooms, categoryView, printLayout, setPrintLayout, columns, setColumns,
     /** The generator's last argument (generateSalesOrderPdf opts). */

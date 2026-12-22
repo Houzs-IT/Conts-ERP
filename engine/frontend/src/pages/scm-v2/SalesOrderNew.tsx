@@ -382,7 +382,6 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
   /* Rooms: the order's room list and each line's room by its rid. */
   const [renoRooms, setRenoRooms] = useState<string[]>([]);
   const [renoLineRoom, setRenoLineRoom] = useState<Record<string, string>>({});
-  /* The New page box of each room the user changed, keyed by room name; an unchanged room keeps its saved flag. */
   const [renoPageBreaks, setRenoPageBreaks] = useState<Record<string, boolean>>({});
 
   // ── Items state ────────────────────────────────────────────────────
@@ -1663,6 +1662,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
      The two header buttons both call onSave; only the flag differs. When the
      form was opened from a scan (fromScan), "Save as Draft" is the primary
      button so scanned orders default to draft for operator review. */
+  const templateOnly = Boolean(quoteTemplateId) && lines.every((l) => l.itemCode.trim() === '');
   const quoteSections = quoteView ? sectionsFromForm(renoRooms, lines, renoLineRoom, quoteSources.current, renoPageBreaks) : [];
   const quoteHeaderNow = (): { header: DocHeader | null; problems: string[] } => {
     const { patch, problems } = headerFromParty(partyFromBlock(blockRef.current));
@@ -1693,9 +1693,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     }
     setQuoteBusy(true);
     try {
-      const filled = lines.filter((l) => l.itemCode.trim() !== '');
-      /* A package template brings its own sections when no line was entered here. */
-      const formSections = quoteTemplateId && filled.length === 0 ? undefined : sectionsFromForm(renoRooms, lines, renoLineRoom, quoteSources.current, renoPageBreaks);
+      const formSections = templateOnly ? undefined : sectionsFromForm(renoRooms, lines, renoLineRoom, quoteSources.current, renoPageBreaks);
       const discounted = formSections ? discountLinesToHeader(formSections, { docDiscountSen: 0, docDiscountLabel: '' }) : null;
       const sections = discounted?.sections;
       const num = (t: string) => (t.trim() === '' || Number.isNaN(Number(t.replace(/,/g, ''))) ? null : Number(t.replace(/,/g, '')));
@@ -2811,7 +2809,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
               setRenoPageBreaks((m) => marksAfterRoomChange(m, next, quoteSources.current, rename && { ...rename, on: newPageFor(rename.from, m, quoteSources.current) }));
               if (rename) setRenoLineRoom((m) => Object.fromEntries(Object.entries(m).map(([k, r]) => [k, r === rename.from ? rename.to : r])));
             }}
-            pageBreak={asQuotation && !(quoteTemplateId && lines.every((l) => l.itemCode.trim() === '')) ? {
+            pageBreak={asQuotation && !templateOnly ? {
               isNewPage: (room) => newPageFor(room, renoPageBreaks, quoteSources.current),
               set: (room, on) => setRenoPageBreaks((m) => ({ ...m, [room]: on })),
             } : undefined}
