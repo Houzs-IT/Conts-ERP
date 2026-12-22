@@ -12,7 +12,7 @@ import { AlertTriangle, Landmark, Link2, Search } from 'lucide-react';
 import { useBookBankReceipt, useMatchBankLine, type BankLine, type LedgerEntry } from './bank-queries';
 import { BookAllMatched, DepWd, DoneLine, OpenLine, certainAllocation, decisionKey } from './BankStatementTab';
 import { useReconcilePick } from './bank-reconcile-pick';
-import { EntryDocument, entryDocText } from './bank-entry-doc';
+import { EntryDocument, EntryNumber, entryDocText } from './bank-entry-doc';
 import { ICON, fmt, refusalText } from './settlement-ui';
 import { monthShort } from './BankStatementsTop';
 import { fmtDate, fmtDateOrDash } from '../../vendor/shared/format';
@@ -112,9 +112,9 @@ function ToMatchRow({ line, locked, onNotThis }: { line: BankLine; locked: boole
         <div className={grid.sub} style={{ wordBreak: 'break-word' }}>{line.description}</div>
       </td>
       <DepWd amountSen={line.amount_sen} />
-      <td>{report ? <b>{report.fileName ?? `report ${report.id}`}</b> : <b>{entry ? <EntryDocument text={entryDocText(entry)} /> : '—'}</b>}</td>
+      <td>{report ? <b>{report.fileName ?? `report ${report.id}`}</b> : <b>{entry ? <EntryDocument text={entryDocText(entry)} entry={entry} /> : '—'}</b>}</td>
       <td>{report ? `${line.acquirer_code ?? ''} card payout` : entry?.who ?? entry?.partyName ?? '—'}</td>
-      <td>{entry ? <>{entry.jeNo}{entry.daysApart > 0 && <span className={grid.sub}> · {entry.daysApart}d apart</span>}</> : <span className={grid.sub}>posted on Money received</span>}</td>
+      <td>{entry ? <><EntryNumber entry={entry} />{entry.daysApart > 0 && <span className={grid.sub}> · {entry.daysApart}d apart</span>}</> : <span className={grid.sub}>posted on Money received</span>}</td>
       <td className={look.actionsCell}>
         {!locked && (
           <span className={look.actions}>
@@ -163,11 +163,11 @@ function NotOnBankYet({ entries, older, open, chooseAnyway, periodTo }: { entrie
             <tr key={e.jeNo} className={pick.pickedEntries.includes(e.jeNo) ? look.picked : undefined}>
               <td><input type="checkbox" checked={pick.pickedEntries.includes(e.jeNo)} onChange={() => pick.toggleEntry(e.jeNo)} aria-label={`Entry ${e.jeNo} for the picked movements`} /></td>
               <td className={look.dateCell}>{fmtDateOrDash(e.entryDate)}</td>
-              <td><b><EntryDocument text={entryDocText(e)} /></b></td>
+              <td><b><EntryDocument text={entryDocText(e)} entry={e} /></b></td>
               <td>{e.who ?? e.partyName ?? e.notes ?? '—'}</td>
               <td className={grid.num}>{e.debitSen > 0 ? fmt(e.debitSen) : ''}</td>
               <td className={grid.num}>{e.creditSen > 0 ? fmt(e.creditSen) : ''}</td>
-              <td>{e.jeNo}</td>
+              <td><EntryNumber entry={e} /></td>
               <td>{st && <span className={`${look.pill} ${st.startsWith('Offered') ? look.toneInfo : look.toneCalm}`}>{st}</span>}</td>
             </tr>
           );
@@ -231,13 +231,13 @@ function OlderVouchers({ older }: { older: LedgerEntry[] }) {
               <tr key={e.jeNo} className={pick.pickedEntries.includes(e.jeNo) ? look.picked : undefined}>
                 <td><input type="checkbox" checked={pick.pickedEntries.includes(e.jeNo)} onChange={() => pick.toggleEntry(e.jeNo)} aria-label={`Older entry ${e.jeNo} for the picked movements`} /></td>
                 <td className={look.dateCell}>{fmtDateOrDash(e.entryDate)}</td>
-                <td><b><EntryDocument text={entryDocText(e)} /></b></td>
+                <td><b><EntryDocument text={entryDocText(e)} entry={e} /></b></td>
                 <td>
                   <div>{e.who ?? e.partyName ?? '—'}</div>
                   {e.detail && <div className={grid.sub}>{e.detail}</div>}
                 </td>
                 <td className={grid.num}>{fmt(e.creditSen - e.debitSen)}</td>
-                <td>{e.jeNo}</td>
+                <td><EntryNumber entry={e} /></td>
               </tr>
             ))}
           </tbody>

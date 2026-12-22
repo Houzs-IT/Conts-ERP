@@ -16,7 +16,7 @@
 // what is loaded.
 // ----------------------------------------------------------------------------
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Button } from '@2990s/design-system';
 import { Download } from 'lucide-react';
@@ -157,6 +157,7 @@ export const JournalTab = () => {
     setPageIndex(0);
     const q = new URLSearchParams(params);
     q.set('tab', 'je');
+    q.delete('entry');
     q.set('from', next.from);
     q.set('to', next.to);
     if (next.sourceType) q.set('source', next.sourceType); else q.delete('source');
@@ -165,7 +166,9 @@ export const JournalTab = () => {
   };
 
   const rangeOk = p.from <= p.to;
-  const [search, setSearch] = useState('');
+  /* ?entry=JE-… : a link to one entry. It is searched for by its number, and its card opens once it has loaded. */
+  const askedEntry = params.get('entry') ?? '';
+  const [search, setSearch] = useState(askedEntry);
   const { requestTerm } = useDebouncedSearchTerm(search);
   const [pageIndex, setPageIndex] = useState(0);
   const [pageSize, setPageSize] = useLocalStorage<number>('scm:perpage:journal-entries', 50);
@@ -193,6 +196,19 @@ export const JournalTab = () => {
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [toOpen, setToOpen] = useState(askedEntry);
+  useEffect(() => {
+    if (!askedEntry) return;
+    setSearch(askedEntry);
+    setToOpen(askedEntry);
+    setPageIndex(0);
+  }, [askedEntry]);
+  const askedId = toOpen ? rows.find((r) => r.je_no === toOpen)?.id ?? null : null;
+  useEffect(() => {
+    if (!askedId) return;
+    setSelectedId(askedId);
+    setToOpen('');
+  }, [askedId]);
   /* A copy of an opened manual journal: the seed the draft form opens with,
      and a fresh key so a second Copy starts a fresh form (docs/bugs/0920).
      An EDIT carries the entry as well — the form then saves to it (docs/bugs/0932). */

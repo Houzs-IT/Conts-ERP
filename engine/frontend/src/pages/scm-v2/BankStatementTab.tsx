@@ -37,7 +37,7 @@ import { BankAccountTabs, currentAccount } from './BankAccountTabs';
 import { fmtDateOrDash } from '../../vendor/shared/format';
 import { DataTable } from '../../components/DataTable';
 import { ReconcilePickProvider, byDateThenLine, useReconcilePick } from './bank-reconcile-pick';
-import { EntryDocument, entryDocText } from './bank-entry-doc';
+import { EntryDocument, EntryNumber, entryDocText } from './bank-entry-doc';
 import { useReturnScroll } from '../../lib/returnScroll';
 
 export const BankStatementTab = ({ onUpload }: { onUpload?: () => void }) => {
@@ -282,9 +282,9 @@ export const BooksNotOnBank = ({ entries }: { entries: LedgerEntry[] }) => {
                 <input type="checkbox" checked={pick.pickedEntries.includes(e.jeNo)} onChange={() => pick.toggleEntry(e.jeNo)}
                   aria-label={`Entry ${e.jeNo} for the picked movements`} />
               </td>
-              <td>{e.jeNo}{e.carried ? <span className={grid.sub}> · earlier month</span> : null}</td>
+              <td><EntryNumber entry={e} />{e.carried ? <span className={grid.sub}> · earlier month</span> : null}</td>
               <td>{fmtDateOrDash(e.entryDate)}</td>
-              <td><EntryDocument text={entryDocText(e)} /></td>
+              <td><EntryDocument text={entryDocText(e)} entry={e} /></td>
               <td>{e.who ?? e.partyName ?? e.notes ?? '—'}</td>
               <DrCr debitSen={e.debitSen} creditSen={e.creditSen} />
             </tr>
@@ -840,12 +840,12 @@ export const OpenLine = ({ line, isPicked = false, onPick, onRecordJournal }: {
                   onChange={() => setEntry(e.jeNo)}
                   aria-label={`Entry ${e.jeNo} for line ${line.line_no}`} />
                 <span>
-                  <b>{e.jeNo}</b> · {fmtDateOrDash(e.entryDate)}
+                  <b><EntryNumber entry={e} /></b> · {fmtDateOrDash(e.entryDate)}
                   {e.daysApart > 0 && <span className={grid.sub}> ({e.daysApart}d {e.late ? 'before the bank paid' : 'apart'})</span>}
                   {e.numberAgrees && <span className={`${look.pill} ${look.toneInfo}`} style={{ marginLeft: 6 }}>account no. agrees</span>}
                   {(e.reference ?? e.who ?? e.sourceType ?? e.sourceDocNo ?? e.partyName) && (
                     <div className={grid.sub}>
-                      <EntryDocument text={e.reference ?? [e.sourceType, e.sourceDocNo].filter(Boolean).join(' · ')} />
+                      <EntryDocument text={e.reference ?? [e.sourceType, e.sourceDocNo].filter(Boolean).join(' · ')} entry={e} />
                       {(e.who ?? e.partyName) ? ` · ${e.who ?? e.partyName}` : ''}
                     </div>
                   )}
