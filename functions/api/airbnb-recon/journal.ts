@@ -133,7 +133,8 @@ async function postEntry(env: Env, session: Session, p: PayoutRow & { month: str
 
 /** Every settled payout of the month from 1 November 2026 with no entry yet, posted, oldest first, at most `limit`
  *  (the rest at the next confirm or upload, or one by one from the payout). For after a confirm or an upload, once the
- *  answer has gone (db.ts afterResponse). Stops at the first refusal from the books; a payout not ready is skipped. */
+ *  answer has gone (db.ts afterResponse). A payout not ready, or one the books refuse, is skipped; it stops when the
+ *  books cannot be reached or the person may not post. */
 export async function postSettledPayouts(env: Env, session: Session, month: string, limit = 20): Promise<{ posted: number; left: number }> {
   if (!(await hasAirbnbRecon(env)) || !(await hasIncomeTypes(env)) || !(await hasPayoutJournals(env))) return { posted: 0, left: 0 };
   if (`${month}-31` < FIRST_PAYOUT_DAY) return { posted: 0, left: 0 };
@@ -151,7 +152,12 @@ export async function postSettledPayouts(env: Env, session: Session, month: stri
     const entry = entryOf(p, m.breakdowns.get(p.id), m, units);
     if (!entry.ok) continue;
     const out = await postEntry(env, session, { ...p, month }, await journalDocNo(p.txn_date, p.dedupe_key), entry.lines, true);
-    if (!out.ok) { console.error('Airbnb payout journal refused', p.id, out.res.status); break; }
+    if (!out.ok) {
+      // This entry's own refusal (400, 409): the next payouts still go. Anything else (no access, the books down): stop.
+      console.error('Airbnb payout journal refused', p.id, out.res.status);
+      if (out.res.status === 400 || out.res.status === 409) continue;
+      break;
+    }
     posted++;
   }
   return { posted, left: due.length - posted };
