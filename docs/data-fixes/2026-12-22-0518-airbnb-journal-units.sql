@@ -1,3 +1,9 @@
+-- APPLIED to production on 22 Dec 2026 (17:28 Malaysian time) as migration 0518_airbnb_journal_units
+-- (migrate-production.yml, --only=0518, the dry run first, which had it as the only one pending), after #1868 was
+-- merged and Property OS had published it. Kept here, not in migrations-pg: a one-off change of production rows;
+-- public.pos_migrations keeps its row. The run ended green: "0518: 820 line(s) given their unit, 2 moved guest(s) split
+-- into two lines; 0 booking line(s) left without a unit". Checked the same day: every entry still adds up, no Airbnb
+-- booking line without its unit, every unit named is one the system holds.
 -- 0518_airbnb_journal_units: the Airbnb payout entries already in the books (source ABNB) get the unit on each booking's
 -- line, as the system writes it from now on (functions/_lib/airbnbJournal.ts, functions/api/airbnb-recon/journal.ts
 -- unitSharesOf). Finance, 21 Dec 2026: the payout entries are made by the system "with units", so the books can be read
