@@ -68,7 +68,7 @@ import {
 import {
   bankSetup, bankUpload, bankStatements, bankStatementDetail,
   bankRulesList, bankRuleCreate, bankRuleUpdate,
-  bankLineReceipt, bankLineMatch, bankLineIgnore, bankLineUndo, bankLinesMatchGroup, bankStatementPeriod, bankStatementAutoMatch,
+  bankLineReceipt, bankLineMatch, bankLineConfirmReceipt, bankLineIgnore, bankLineUndo, bankLinesMatchGroup, bankStatementPeriod, bankStatementAutoMatch,
   bankStatementRepeats,
 } from './accounting-bank';
 import { bankMonths, bankMonthDetail, bankMonthClosing } from './accounting-bank-months';
@@ -114,7 +114,7 @@ import { performanceReport, savePerformanceSettingsHandler } from './accounting-
 import { forecastFiguresHandler, forecastGetHandler, forecastPutHandler } from './accounting-forecast';
 import { dashboardHandler } from './accounting-dashboard';
 import { numberingGet, numberingPut } from './accounting-numbering';
-import { receiptsList, receiptEnsure, receiptFormalise, receiptConfirmBanks } from './accounting-receipts';
+import { receiptsList, receiptEnsure, receiptFormalise, receiptConfirmBanks, receiptDraftEntriesPlan, receiptDraftEntriesRun } from './accounting-receipts';
 import { receiptsCheck } from './accounting-receipts-check';
 import { receiptsBackfillPlan, receiptsBackfillRun } from './accounting-receipts-backfill';
 import { unmatchedBankLinesHandler, unmatchedPaymentsHandler } from './accounting-unmatched-payments';
@@ -248,6 +248,8 @@ accounting.get('/receipts/backfill', receiptsBackfillPlan);
 accounting.get('/receipts/check', receiptsCheck);
 accounting.get('/receipts/banks', receiptConfirmBanks);
 accounting.post('/receipts/backfill', receiptsBackfillRun);
+accounting.get('/receipts/draft-entries', receiptDraftEntriesPlan);
+accounting.post('/receipts/draft-entries', receiptDraftEntriesRun);
 accounting.post('/receipts/:id/formalise', receiptFormalise);
 /* Unmatched payments (ported from Houzs): customer payments not confirmed or not on the bank yet, and the bank lines
    nothing is matched to. Handlers in accounting-unmatched-payments.ts. */
@@ -395,6 +397,7 @@ accounting.post('/bank/months/:accountCode/:month/unlock', bankMonthUnlock);
 accounting.post('/bank/months/:accountCode/:month/closing', bankMonthClosing);
 accounting.post('/bank/lines/:id/receipt', bankLineReceipt);
 accounting.post('/bank/lines/:id/match', bankLineMatch);
+accounting.post('/bank/lines/:id/confirm-receipt', bankLineConfirmReceipt);
 accounting.post('/bank/lines/:id/ignore', bankLineIgnore);
 accounting.post('/bank/lines/:id/undo', bankLineUndo);
 /* Several movements are one entry, or one movement is several (docs/bugs/0803). */

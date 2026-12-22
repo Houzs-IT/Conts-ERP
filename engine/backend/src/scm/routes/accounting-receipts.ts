@@ -12,7 +12,9 @@
 import { canReadBooks, hasHouzsPerm } from '../lib/houzs-perms';
 import { requireActiveCompanyId } from '../lib/companyScope';
 import { confirmBankRefusal, confirmBanks, ensureReceiptForPayment, formaliseReceipt, loadReceiptParties, withApprovalCodes, withReceiptParty } from '../../acc/receipts';
-import { bankChangeRefusal, nextInstalmentOffer, postConfirmedPayment, soOfPayment } from '../../acc/receipt-confirm';
+import { nextInstalmentOffer, soOfPayment } from '../../acc/receipt-confirm';
+import { confirmReceiptMoney } from '../../acc/receipt-confirm-money';
+import { draftEntryForPayment, receiptsWithoutDraftEntry } from '../../acc/receipt-draft-entry';
 import { resolveRoles } from '../../acc/rules';
 import { linkReceiptInvoiceBestEffort } from '../../acc/receipt-invoice';
 import { companyCodeById } from '../lib/doc-no';
@@ -127,73 +129,62 @@ export const receiptFormalise = async (c: any): Promise<Response> => {
   try { body = await c.req.json(); } catch { /* empty body = default bank */ }
   const sb = c.get('supabase');
 
-  /* The receipt and the payment behind it, before anything is written: money
-     that is gone cannot be confirmed, and finance confirms the amount it saw. */
-  const { data: recRaw, error: recErr } = await sb.from('acc_official_receipts')
-    .select('id, status, payment_source, payment_id, amount_sen').eq('id', id).eq('company_id', co.companyId).maybeSingle();
-  if (recErr) return c.json({ error: 'load_failed', reason: recErr.message }, 500);
-  if (!recRaw) return c.json({ error: 'not_found', message: `Receipt ${id} not found.` }, 404);
-  const rec = recRaw as { status: string; payment_source: string; payment_id: string; amount_sen: number };
-  const source = rec.payment_source === 'SIPAY' ? 'SIPAY' : 'SOPAY';
-  const { data: payRaw, error: payErr } = await sb.from(source === 'SIPAY' ? 'sales_invoice_payments' : 'mfg_sales_order_payments')
-    .select('id, amount_sen, method').eq('id', rec.payment_id).eq('company_id', co.companyId).maybeSingle();
-  if (payErr) return c.json({ error: 'load_failed', reason: payErr.message }, 500);
-  if (!payRaw) return c.json({ error: 'payment_gone', message: 'The payment behind this receipt was deleted, so there is nothing to confirm.' }, 409);
-  const paySen = Number((payRaw as { amount_sen: number }).amount_sen);
-  if (rec.status !== 'FORMAL' && Number(rec.amount_sen) !== paySen) {
-    return c.json({
-      error: 'payment_edited',
-      message: `The payment was edited since this receipt was made (receipt ${fmtSen(Number(rec.amount_sen))}, payment ${fmtSen(paySen)}). Refresh and check it before confirming.`,
-    }, 409);
-  }
-
-  const roles = await resolveRoles(sb, co.companyId);
-  const accountCode = String(body?.accountCode ?? '').trim() || roles.BANK_DEFAULT;
-  const allowed = await confirmBankRefusal(sb, co.companyId, accountCode);
-  if (!allowed.ok) return c.json({ error: 'load_failed', reason: allowed.reason }, 500);
-  if (allowed.refusal) return c.json({ error: 'bank_not_allowed', message: allowed.refusal }, 400);
-  /* Posted before confirmation existed onto another account, and already
-     reconciled there: it is not moved — confirm it where it sits. */
-  if (rec.status !== 'FORMAL') {
-    const moving = await bankChangeRefusal(sb, {
-      source, paymentId: String(rec.payment_id), companyId: co.companyId, method: String((payRaw as { method?: string }).method ?? ''), bank: accountCode,
-    });
-    if (!moving.ok) return c.json({ error: moving.status, message: moving.reason }, 500);
-    if (moving.refusal) return c.json({ error: 'payment_reconciled', message: moving.refusal }, 409);
-  }
-  const code = await companyCodeById(sb, co.companyId);
-  if (!code) return c.json({ error: 'load_failed', reason: `company ${co.companyId} has no code` }, 500);
-
+  /* The checks, the formal number and the posting are the one door bank reconciliation confirms through too
+     (acc/receipt-confirm-money; finance, 21 Dec 2026). */
   const actor = (c.get('houzsUser') as { name?: string } | undefined)?.name ?? null;
-  const r = await formaliseReceipt(sb, { companyId: co.companyId, companyCode: code, receiptId: id, accountCode, actor });
+  const r = await confirmReceiptMoney(sb, { companyId: co.companyId, receiptId: id, accountCode: String(body?.accountCode ?? '').trim() || null, actor });
   if (!r.ok) {
-    return c.json({ error: r.status, message: r.reason }, r.status === 'bank_letter_missing' ? 409 : r.status === 'not_found' ? 404 : 500);
+    const shaped = r.error === 'load_failed' ? { error: r.error, reason: r.message } : { error: r.error, message: r.message };
+    return c.json(shaped, r.http);
   }
-
-  /* The invoice the money is for, worked out again now it is confirmed: one may have been issued since it was
-     recorded (acc/receipt-invoice). Only on the confirm that made it formal; a formal receipt keeps its invoice. */
-  if (r.already !== true && source === 'SOPAY') await linkReceiptInvoiceBestEffort(sb, id, { includeFormal: true });
-
-  /* Confirmed = received: post the payment now (an already-formal receipt
-     re-runs the post, which echoes or heals). */
-  let posting: { status: string; jeNo?: string; reason?: string };
-  try {
-    const p = await postConfirmedPayment(sb, source, String(rec.payment_id), co.companyId, { newlyConfirmed: r.already !== true });
-    posting = p.ok
-      ? { status: p.status, ...('jeNo' in p ? { jeNo: p.jeNo } : {}) }
-      : { status: p.status, ...(p.reason ? { reason: p.reason } : {}) };
-  } catch (e) {
-    posting = { status: 'not_posted', reason: e instanceof Error ? e.message : String(e) };
-  }
+  const posting = r.posting;
   /* A renovation payment ahead of its invoice (spec 7.6): more confirmed than invoiced offers the next instalment,
      which the screen bills through the renovation bill route at this amount, or leaves for later. Only on the confirm
      that made the receipt formal, and only to someone who may also bill (the bill route's own permission). */
   let billNext = null;
   if (r.already !== true && hasHouzsPerm(c, 'scm.renovation.bill')) {
     try {
-      const soDocNo = await soOfPayment(sb, source, String(rec.payment_id), co.companyId);
+      const soDocNo = await soOfPayment(sb, r.source, r.paymentId, co.companyId);
       if (soDocNo) billNext = await nextInstalmentOffer(sb, co.companyId, soDocNo);
     } catch { billNext = null; }
   }
   return c.json({ ok: true, orNumber: r.orNumber, already: r.already === true, posting, ...(billNext ? { billNext } : {}) });
+};
+
+/* ── GET / POST /accounting/receipts/draft-entries ───────────────────────────
+   Finance, 21 Dec 2026: money in is drafted as a journal entry when it is recorded (acc/receipt-draft-entry). The
+   receipts already waiting before that have none: GET counts them, POST drafts them, a batch at a time. Body
+   { skip }: how many the earlier batches could not draft (a customer with no account yet, a payment dated before the
+   books start), stepped past so the run moves on; call again while `remaining` is above nought. Idempotent: a
+   receipt that has its draft is never touched. */
+const DRAFT_BATCH = 60;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the Hono context, as every handler in this file takes it
+export const receiptDraftEntriesPlan = async (c: any): Promise<Response> => {
+  if (!requireConfirmPerm(c)) return c.json({ error: "You don't have permission to confirm receipts." }, 403);
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  const r = await receiptsWithoutDraftEntry(c.get('supabase'), co.companyId);
+  if (!r.ok) return c.json({ error: 'load_failed', reason: r.reason }, 500);
+  return c.json({ missing: r.missing.length });
+};
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the Hono context, as every handler in this file takes it
+export const receiptDraftEntriesRun = async (c: any): Promise<Response> => {
+  if (!requireConfirmPerm(c)) return c.json({ error: "Only finance can do this." }, 403);
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  let body: { skip?: unknown } = {};
+  try { body = (await c.req.json()) as { skip?: unknown }; } catch { /* no body: start at the first */ }
+  const skip = Math.max(0, Math.floor(Number(body.skip ?? 0)) || 0);
+  const sb = c.get('supabase');
+  const r = await receiptsWithoutDraftEntry(sb, co.companyId);
+  if (!r.ok) return c.json({ error: 'load_failed', reason: r.reason }, 500);
+  let drafted = 0;
+  const notDrafted: Array<{ paymentId: string; reason: string }> = [];
+  const batch = r.missing.slice(skip, skip + DRAFT_BATCH);
+  for (const m of batch) {
+    const d = await draftEntryForPayment(sb, m.source, m.paymentId, co.companyId);
+    if (d.ok && d.status === 'drafted') drafted += 1;
+    else notDrafted.push({ paymentId: m.paymentId, reason: d.ok ? d.status : (d.reason ?? d.status) });
+  }
+  return c.json({ drafted, notDrafted, remaining: Math.max(0, r.missing.length - skip - batch.length) });
 };

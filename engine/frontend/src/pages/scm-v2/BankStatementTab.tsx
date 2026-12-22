@@ -26,7 +26,7 @@ import { useState } from 'react';
 import { AlertTriangle, ArrowLeft, CheckCheck, Landmark, Link2, Plus, Undo2, Upload } from 'lucide-react';
 import {
   useBankStatements, useBankStatement,
-  useBookBankReceipt, useMatchBankLine, useMatchBankGroup, useIgnoreBankLine, useUndoBankLine, useSetStatementPeriod, useAutoMatchStatement,
+  useBookBankReceipt, useConfirmBankReceipt, useMatchBankLine, useMatchBankGroup, useIgnoreBankLine, useUndoBankLine, useSetStatementPeriod, useAutoMatchStatement,
   type BankLine, type BankQrSales, type BankStatement, type Reconciliation, type LedgerEntry } from './bank-queries';
 import { useChargeChoices } from './settlement-queries';
 import { ICON, fmt, btn, softText, danger, good, panel, refusalText } from './settlement-ui';
@@ -611,7 +611,11 @@ export const OpenLine = ({ line, isPicked = false, onPick, onRecordJournal }: {
 }) => {
   const book = useBookBankReceipt();
   const match = useMatchBankLine();
+  const confirmReceipt = useConfirmBankReceipt();
   const ignore = useIgnoreBankLine();
+  /* Which waiting receipt this money in is (finance, 21 Dec 2026). Nothing pre-picked, as with entries. */
+  const [receipt, setReceipt] = useState<number | null>(null);
+  const receipts = line.receiptCandidates ?? [];
   /* Seeded from what the MATCHER decided, never from "the first candidate" —
      the two are different answers, and the wrong one books money against the
      wrong statement while looking exactly as confident.
@@ -672,6 +676,7 @@ export const OpenLine = ({ line, isPicked = false, onPick, onRecordJournal }: {
   const olderHidden = line.entryCandidates.length - shownEntries.length;
   const failed = book.isError ? book.error
     : match.isError ? match.error
+    : confirmReceipt.isError ? confirmReceipt.error
       : ignore.isError ? ignore.error : null;
 
   return (
@@ -799,6 +804,34 @@ export const OpenLine = ({ line, isPicked = false, onPick, onRecordJournal }: {
             booked by hand, and refusing to show the entry because of what the
             movement LOOKS like would be the screen second-guessing the person
             holding the statement. */}
+        {/* MONEY IN A RECEIPT IS WAITING FOR (finance, 21 Dec 2026: draft the entry when the money is recorded, and
+            confirm it from the bank — on its own when only one fits and the bank names the customer, picked here
+            otherwise). Confirming gives the receipt its number on this bank, posts its entry, and matches the line. */}
+        {receipts.length > 0 && !asking && (
+          <div style={{ display: 'grid', gap: 4, marginTop: 4 }}>
+            <span className={grid.sub}>Official receipt{receipts.length === 1 ? '' : 's'} waiting for this money:</span>
+            {receipts.map((r) => (
+              <label key={r.id} style={{ display: 'flex', gap: 6, alignItems: 'baseline', fontSize: 'var(--fs-12)' }}>
+                <input type="radio" name={`receipt-${line.id}`} checked={receipt === r.id}
+                  onChange={() => setReceipt(r.id)}
+                  aria-label={`Receipt ${r.orNumber} for line ${line.line_no}`} />
+                <span>
+                  <b>{r.orNumber}</b> · {fmtDateOrDash(r.paidAt ?? '')}
+                  {r.daysApart > 0 && <span className={grid.sub}> ({r.daysApart}d apart)</span>}
+                  {r.named && <span className={`${look.pill} ${look.toneInfo}`} style={{ marginLeft: 6 }}>name agrees</span>}
+                  <div className={grid.sub}>{[r.docNo, r.customerName, r.method].filter(Boolean).join(' · ')}</div>
+                </span>
+              </label>
+            ))}
+            <button type="button" style={btn(true, receipt === null || confirmReceipt.isPending)}
+              disabled={receipt === null || confirmReceipt.isPending}
+              title="Confirms the receipt on this bank, posts its drafted entry, and matches this line to it"
+              onClick={() => { if (receipt != null) confirmReceipt.mutate({ lineId: line.id, receiptId: receipt }); }}>
+              <CheckCheck {...ICON} /> {confirmReceipt.isPending ? 'Confirming…' : 'This is it, confirm'}
+            </button>
+            {confirmReceipt.data?.note && <span className={grid.sub}>{confirmReceipt.data.note}</span>}
+          </div>
+        )}
         {line.entryCandidates.length > 0 && !asking && (
           <div style={{ display: 'grid', gap: 4, marginTop: 4 }}>
             {shownEntries.map((e) => (
