@@ -1,9 +1,10 @@
-import { type Env, all, run, json, fail, nowIso, transaction } from '../../_lib/db';
+import { type Env, all, run, json, fail, nowIso, transaction, afterResponse } from '../../_lib/db';
 import { auditMany } from '../../_lib/history';
 import { requireSession, hasColumn } from '../../_lib/auth';
 import { can } from '../../_lib/access';
 import { payoutKeysOf, readAirbnbRows, type AirbnbTxn } from '../../_lib/airbnbCsv';
 import { MONTH, hasAirbnbRecon } from './index';
+import { postSettledPayouts } from './journal';
 
 const MAX_FILES = 10, MAX_LINES = 20000;
 const COLS = ['id', 'file_id', 'month', 'dedupe_key', 'txn_date', 'arriving_by', 'type', 'code', 'booking_date', 'start_date', 'end_date', 'nights',
@@ -23,7 +24,7 @@ const rowOf = (t: AirbnbTxn, payoutKey: string | null, fileId: string, at: strin
  *  rows keyed by their header line. Every file is checked first and nothing is kept if one cannot be read. A line
  *  already uploaded (in this file, another file, or before) is not recorded again (chew: "duplicate 的不要录到两次"):
  *  the answer says how many lines were new and how many were already there. Uploading changes no reservation. */
-export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
+export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUntil }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!can(session, 'airbnbRecon', 'edit')) return fail('FORBIDDEN', 'Only people who can edit Airbnb reconciliation upload Airbnb files.', 403);
@@ -102,6 +103,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   // Which months the lines are dated in, so the page can open the right one.
   const byMonth: Record<string, number> = {};
   for (const t of read.flatMap(f => f.txns)) byMonth[t.txnDate.slice(0, 7)] = (byMonth[t.txnDate.slice(0, 7)] ?? 0) + 1;
+  // A payout settled already (nothing in it to confirm) goes into the books (finance, 21 Dec 2026), after the answer.
+  void afterResponse(waitUntil, async () => { for (const m of Object.keys(byMonth).sort()) await postSettledPayouts(env, session, m); });
   return json({
     files: done, added: done.reduce((n, f) => n + f.added, 0), duplicates: done.reduce((n, f) => n + f.duplicates, 0),
     months: Object.entries(byMonth).sort((a, b) => b[1] - a[1]).map(([m, lines]) => ({ month: m, lines })),

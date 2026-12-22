@@ -7,8 +7,10 @@
 // Dated on the payout date (finance, 18 Dec 2026: "payout date should be the same as bank arrival date"). One entry per
 // payout: the payout's own key is the entry's source document, so sending it twice gives the same entry. It is posted at
 // once and shows on the bank's statement as a candidate for the deposit (same amount, within days), matched there.
+// Each booking's line names its unit (finance, 21 Dec 2026: entries "with units"; Property OS's units.id, as other Rental
+// lines name theirs), so the books read unit by unit; the bank line and a line with no booking name none.
 // Office staff only (Property OS lets in whoever may edit Airbnb reconciliation):
-//   POST /airbnb-journals  { docNo, entryDate, narration, lines: [{ accountCode, debitSen, creditSen, notes? }] }
+//   POST /airbnb-journals  { docNo, entryDate, narration, lines: [{ accountCode, debitSen, creditSen, notes?, unitId? }] }
 //                          -> { jeNo, jeId, totalSen, status: posted | already_posted }
 
 import { requireActiveCompanyId } from '../scm/lib/companyScope';
@@ -23,6 +25,7 @@ export const AIRBNB_SOURCE = 'ABNB';
 const DOC_NO = /^ABNB-\d{4}-\d{2}-\d{2}-[0-9a-f]{8,16}$/;
 const DAY = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const CODE = /^[0-9A-Z][0-9A-Z-]{1,19}$/;
+const UNIT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_LINES = 400;
 
 const text = (v: unknown, max: number): string => String(v ?? '').trim().replace(/\s+/g, ' ').slice(0, max);
@@ -47,7 +50,9 @@ export function airbnbJournalOf(raw: unknown): { ok: true; journal: AirbnbJourna
     if (!Number.isSafeInteger(debitSen) || !Number.isSafeInteger(creditSen) || debitSen < 0 || creditSen < 0 || (debitSen > 0) === (creditSen > 0)) {
       return { ok: false, message: `${accountCode}: a line is a debit or a credit, in whole sen.` };
     }
-    lines.push({ accountCode, debitSen, creditSen, notes: text(r?.notes, 300) || null, department: 'rental' });
+    const unit = text(r?.unitId, 40);
+    if (unit && !UNIT.test(unit)) return { ok: false, message: `${accountCode}: a line names a unit that is not one.` };
+    lines.push({ accountCode, debitSen, creditSen, notes: text(r?.notes, 300) || null, department: 'rental', ...(unit ? { unitId: unit.toLowerCase() } : {}) });
   }
   const dr = lines.reduce((n, l) => n + l.debitSen, 0), cr = lines.reduce((n, l) => n + l.creditSen, 0);
   if (dr !== cr) return { ok: false, message: 'Debits and credits do not agree.' };
