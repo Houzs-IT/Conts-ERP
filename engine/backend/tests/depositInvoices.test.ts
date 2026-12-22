@@ -101,7 +101,8 @@ const linesOf = (sb: ReturnType<typeof harness>['sb'], jeNo: string) => {
     .map((l) => ({ code: l.account_code, dr: Number(l.debit_sen), cr: Number(l.credit_sen), party: l.party_code ?? null }));
 };
 const dis = (sb: ReturnType<typeof harness>['sb']) => sb.tables.acc_deposit_invoices as Row[];
-const jes = (sb: ReturnType<typeof harness>['sb']) => sb.tables.journal_entries as Row[];
+/* POSTED entries: money waiting for finance carries only a draft (finance, 21 Dec 2026). */
+const jes = (sb: ReturnType<typeof harness>['sb']) => (sb.tables.journal_entries as Row[]).filter((j) => j.posted === true);
 
 describe('the birth of a deposit invoice', () => {
   test('the switch off: a booked payment gets no deposit invoice', async () => {

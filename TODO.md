@@ -643,7 +643,7 @@ Suggested order. Items 1-3 together are about 2 days and close the biggest gaps.
 - OPEN, any time (not needed before merge): apply migration 0206 (trigram indexes for the search) on staging, then production. The search works without it, only slower on large tables.
 - Check: scripts/api-checks/global-search.mjs.
 
-- Engine database pool (owner, needs the Supabase or Cloudflare dashboard): the session pooler behind Hyperdrive allows 15 connections, the real ceiling behind the 504s; raise the pool size or point Hyperdrive at the transaction pooler (port 6543). #610 retries through bursts (0 of 96 reads failed, was 19 of 96) but does not raise the limit.
+- Engine database pool (owner, needs the Supabase or Cloudflare dashboard): the session pooler behind Hyperdrive allows 15 connections, the real ceiling behind the 504s; raise the pool size or point Hyperdrive at the transaction pooler (port 6543). #610 retries through bursts (0 of 96 reads failed, was 19 of 96), and since 21 Dec 2026 so do the renovation order routes and the order command transactions (`db/retryingSql.ts`), but neither raises the limit.
 
 - Engine deploy gap: a queued "Deploy engine to production" run is cancelled by a newer merge (#613's was) and the newer run publishes only what its own merge changed, so a server or screens change can be left unpublished. Make the run diff against the last successful deploy.
 

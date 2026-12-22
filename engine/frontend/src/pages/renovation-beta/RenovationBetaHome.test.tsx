@@ -1,7 +1,7 @@
 /* Home and Calendar render from a board answer: the words the mockup shows, the step filter and its counts, the row opening a project,
    the Deadlines groups, and + Add project going to the New project form. */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { BetaBoard } from "./renovationBetaBoardApi";
@@ -10,6 +10,8 @@ const h = vi.hoisted(() => ({
   board: null as unknown, can: true, puts: [] as Array<{ path: string; body: unknown }>,
   // Per-project overrides of the board row (stage, categories) and the catalog categories the server lists.
   row: {} as Record<number, Record<string, unknown>>, cats: [] as Array<{ code: string; label: string }>,
+  // What reading the board rows (each project's stage) does instead of answering.
+  stages: null as null | (() => Promise<unknown>),
 }));
 
 vi.mock("../../api/client", async (importOriginal) => {
@@ -20,7 +22,7 @@ vi.mock("../../api/client", async (importOriginal) => {
       ...actual.api,
       // The list's stage per project comes from the project board rows; every project here is in Design.
       get: async (path: string) => (String(path).includes("board-rows")
-        ? { data: (h.board as { projects: Array<{ id: number }> }).projects.map((p) => ({ id: p.id, step: { key: "design", label: "Design" }, sla: null, renoPic: { id: null, name: null }, ...(h.row[p.id] ?? {}) })), categories: h.cats }
+        ? (await h.stages?.()) ?? { data: (h.board as { projects: Array<{ id: number }> }).projects.map((p) => ({ id: p.id, step: { key: "design", label: "Design" }, sla: null, renoPic: { id: null, name: null }, ...(h.row[p.id] ?? {}) })), categories: h.cats }
         : h.board),
       put: async (path: string, body: unknown) => { h.puts.push({ path, body }); return { ok: true }; },
     },
@@ -64,6 +66,7 @@ beforeEach(() => {
   h.puts = [];
   h.row = {};
   h.cats = [];
+  h.stages = null;
   window.matchMedia = ((query: string) => ({
     matches: phone && query.includes("719px"), media: query, addEventListener: () => undefined, removeEventListener: () => undefined,
   })) as unknown as typeof window.matchMedia;
@@ -76,8 +79,9 @@ function Spy(): null {
   return null;
 }
 
+let qc: QueryClient;
 function renderAt(url: string): void {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={[url]}>
@@ -208,6 +212,42 @@ describe("Beta Home", () => {
     expect(names().length).toBe(2);
   });
 
+  const stageButtons = () => screen.getAllByRole<HTMLButtonElement>("button", { name: /^(Sales order|Design|Ordering|Renovation|Handover|Closed): / });
+  const noAnswer = () => Promise.reject(new Error("The server took too long to respond."));
+
+  it("leaves the stages uncounted until they are read, not at 0 projects", async () => {
+    h.stages = () => new Promise(() => undefined);
+    renderAt("/renovation/projects");
+    await screen.findByRole("heading", { name: "All projects" });
+    expect(stageButtons()).toHaveLength(6);
+    expect(stageButtons().every((b) => b.disabled && b.getAttribute("aria-label")?.endsWith(": not counted"))).toBe(true);
+    expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Stage filter" }).disabled).toBe(true);
+    expect(screen.queryByText("0 projects")).toBeNull();
+    // Who is in charge comes with the stages, so it is not known either.
+    expect(screen.queryByText("Unassigned")).toBeNull();
+  });
+
+  it("says when the stages could not be read, and counts them after Try again", async () => {
+    h.stages = noAnswer;
+    renderAt("/renovation/projects");
+    expect((await screen.findByRole("alert")).textContent).toContain("The stages could not be read, so the projects are not counted by stage: The server took too long to respond.");
+    expect(stageButtons().every((b) => b.disabled)).toBe(true);
+    h.stages = null;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect((await screen.findByRole<HTMLButtonElement>("button", { name: "Design: 4 projects" })).disabled).toBe(false);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getAllByText("Unassigned")).toHaveLength(4);
+  });
+
+  it("keeps the last counts when reading the stages again fails, and says so", async () => {
+    renderAt("/renovation/projects");
+    await screen.findByRole("button", { name: "Design: 4 projects" });
+    h.stages = noAnswer;
+    await act(async () => { await qc.refetchQueries(); });
+    expect((await screen.findByRole("alert")).textContent).toContain("The stages could not be refreshed, so they may be out of date");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Design: 4 projects" }).disabled).toBe(false);
+  });
+
   it("keeps a column set per filter: hiding a column on 3D leaves All projects alone", async () => {
     window.localStorage.clear();
     window.localStorage.setItem("dt:hidden:projects-home-step-w3d", JSON.stringify(["created"]));
@@ -264,6 +304,12 @@ describe("Beta Calendar", () => {
     renderAt("/renovation/calendar");
     expect(await screen.findByRole("heading", { name: "Jia Xin's deadlines" })).toBeTruthy();
     await waitFor(() => expect(screen.queryByText("Next 7 days · 1")).toBeNull());
+  });
+
+  it("says when the stages could not be read, as projects past Design then still show", async () => {
+    h.stages = () => Promise.reject(new Error("The server took too long to respond."));
+    renderAt("/renovation/calendar");
+    expect((await screen.findByRole("alert")).textContent).toContain("The stages could not be read, so a project past Design may still show its deadlines: The server took too long to respond.");
   });
 
   it("hides the write buttons from people without projects.write", async () => {

@@ -44,6 +44,7 @@ import { lockedRefusal, lockMonthOf } from '../../acc/bank-lock';
 import { undoBatchReceipt } from '../../acc/settlement';
 import { postBankCredit } from '../../acc/bank-receive';
 import { formaliseReceiptsForBankMatch } from '../../acc/receipts';
+import { applyObviousReceiptConfirms, confirmReceiptForLine } from '../../acc/bank-receipt-match';
 import { withJournalRefs } from '../../acc/journal-refs';
 import { fmtSen } from '../shared/format';
 /* A bank's code as people say it (from Houzs's finance to-do). */
@@ -447,6 +448,11 @@ export const bankUpload = guard(async (c) => {
     ? { ok: true as const, matched: 0 }
     : await applyMerchantAgreedMatches(sb, co.companyId, { statementIds: [statementId], bookedFrom: null }, userName(c));
   if (!merchant.ok) return c.json({ error: 'match_failed', reason: merchant.reason, message: `The file was read, but the merchant matches could not be applied: ${merchant.reason}` }, 500);
+  /* And customer money whose waiting receipt is obvious: confirmed and matched (finance, 21 Dec 2026). */
+  const receipts = decisions.length === 0
+    ? { ok: true as const, confirmed: 0, jeNos: [] as string[], left: [] as string[] }
+    : await applyObviousReceiptConfirms(sb, co.companyId, { id: statementId, account_code: accountCode }, userName(c));
+  if (!receipts.ok) return c.json({ error: 'match_failed', reason: receipts.reason, message: `The file was read, but the waiting receipts could not be confirmed: ${receipts.reason}` }, 500);
 
   const counts = decisions.reduce<Record<string, number>>((acc, d, idx) => {
     const kind = alreadyRecorded[idx] ? 'DUPLICATE' : d.kind;
@@ -466,7 +472,10 @@ export const bankUpload = guard(async (c) => {
     alreadyRecorded: counts.DUPLICATE ?? 0,
     /* Matched by amount and name on the way in (docs/bugs/0814), and the
        merchant money its report already agrees with (owner 2026-11-17). */
-    autoMatched: obvious.matched + merchant.matched,
+    autoMatched: obvious.matched + merchant.matched + receipts.confirmed,
+    /* Receipts confirmed by their bank line on the way in, and what was left for a person. */
+    receiptsConfirmed: receipts.confirmed,
+    receiptsLeft: receipts.left,
     /* Pairs the bank itself reversed, left out on the way in (docs/bugs/0817). */
     contraPairs: obvious.contraPairs,
     periodFrom,
@@ -745,7 +754,12 @@ export const bankStatementAutoMatch = guard(async (c) => {
   await formaliseReceiptsForBankMatch(sb, co.companyId, statement.account_code, r.jeNos, userName(c));
   const merchant = await applyMerchantAgreedMatches(sb, co.companyId, { statementIds: [statement.id], bookedFrom: null }, userName(c));
   if (!merchant.ok) return c.json({ error: 'match_failed', reason: merchant.reason, message: `The merchant matches could not be applied: ${merchant.reason}` }, 500);
-  return c.json({ ok: true, matched: r.matched + merchant.matched, jeNos: [...r.jeNos, ...merchant.jeNos], contraPairs: r.contraPairs });
+  const receipts = await applyObviousReceiptConfirms(sb, co.companyId, statement, userName(c));
+  if (!receipts.ok) return c.json({ error: 'match_failed', reason: receipts.reason, message: `The waiting receipts could not be confirmed: ${receipts.reason}` }, 500);
+  return c.json({
+    ok: true, matched: r.matched + merchant.matched + receipts.confirmed, jeNos: [...r.jeNos, ...merchant.jeNos, ...receipts.jeNos],
+    contraPairs: r.contraPairs, receiptsConfirmed: receipts.confirmed, receiptsLeft: receipts.left,
+  });
 });
 
 /* ── The bank's merchant money, once the merchant side agrees ─────────────────
@@ -1578,6 +1592,35 @@ export const bankLineMatch = guard(async (c) => {
   await formaliseReceiptsForBankMatch(sb, co.companyId, account.accountCode, [jeNo], userName(c));
 
   return c.json({ ok: true, status: 'matched', jeNo });
+});
+
+/* ── POST /bank/lines/:id/confirm-receipt — this money is that waiting receipt ──
+   Finance, 21 Dec 2026: a customer's money on the statement and the DRAFT receipt recorded for it. Confirms the
+   receipt on this line's bank, posts the payment, and matches the line to the entry it posted, in one press
+   (acc/bank-receipt-match). Body: { receiptId }. A closed month refuses it. */
+export const bankLineConfirmReceipt = guard(async (c) => {
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  const lineId = Number(c.req.param('id'));
+  if (!Number.isInteger(lineId)) return c.json({ error: 'bad_id' }, 400);
+  {
+    const shut = await refuseIfLineLocked(c, co.companyId, lineId, 'confirming a receipt against this movement');
+    if (shut) return shut;
+  }
+  let body: Record<string, unknown>;
+  try { body = await c.req.json(); } catch { return c.json({ error: 'invalid_json' }, 400); }
+  const receiptId = Number(body.receiptId);
+  if (!Number.isInteger(receiptId)) return c.json({ error: 'no_receipt', message: 'Say which receipt this money is.' }, 400);
+  const sb = c.get('supabase');
+  const { data: lineRaw, error } = await sb.from('acc_bank_statement_lines')
+    .select('statement_id').eq('id', lineId).eq('company_id', co.companyId).maybeSingle();
+  if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
+  if (!lineRaw) return c.json({ error: 'not_found' }, 404);
+  const account = await accountOfStatement(sb, co.companyId, Number((lineRaw as { statement_id: number }).statement_id));
+  if (!account.ok) return c.json({ error: 'load_failed', reason: account.reason }, 500);
+  const r = await confirmReceiptForLine(sb, { companyId: co.companyId, lineId, receiptId, accountCode: account.accountCode, actor: userName(c), reason: 'receipt' });
+  if (!r.ok) return c.json({ error: r.error, message: r.message }, r.http);
+  return c.json({ ok: true, status: r.matched ? 'matched' : 'confirmed', orNumber: r.orNumber, jeNo: r.jeNo, note: r.note });
 });
 
 /* ── POST /bank/lines/match-group — several movements are one entry, or one

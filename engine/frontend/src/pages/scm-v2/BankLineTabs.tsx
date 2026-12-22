@@ -33,7 +33,9 @@ export function bankLineTab(l: BankLine, chooseAnyway: ReadonlySet<number>): Lin
   if (certainAllocation(l) != null) return 'to-match';
   /* One entry in the week. A voucher from months before is a person's to choose (owner 2026-12-15). */
   if (l.kind === 'OTHER' && l.entryCandidates.length === 1 && l.entryCandidates[0]?.late !== true) return 'to-match';
-  if ((l.kind === 'OTHER' || l.kind === 'PAYOUT_NO_BATCH') && l.entryCandidates.length === 0 && l.candidates.length === 0) return 'no-entry';
+  /* Money in that a receipt waiting for the bank could be: a person picks it (finance, 21 Dec 2026). */
+  if ((l.kind === 'OTHER' || l.kind === 'PAYOUT_NO_BATCH') && l.entryCandidates.length === 0 && l.candidates.length === 0
+    && (l.receiptCandidates ?? []).length === 0) return 'no-entry';
   return 'to-choose';
 }
 

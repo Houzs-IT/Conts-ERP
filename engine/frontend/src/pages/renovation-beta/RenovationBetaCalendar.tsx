@@ -155,6 +155,7 @@ function CalendarScreen(): ReactElement {
       </section>
 
       {q.error && <ErrorBanner text={`The calendar could not be refreshed: ${q.error}`} onRetry={q.reload} />}
+      {steps.error && <ErrorBanner text={`The stages could not be read, so a project past Design may still show its deadlines: ${steps.error}`} onRetry={steps.reload} />}
       {actionError && <ErrorBanner text={actionError} />}
 
       {tab === "design" && (

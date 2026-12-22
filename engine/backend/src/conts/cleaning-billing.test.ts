@@ -106,13 +106,14 @@ describe('recording what the client paid', () => {
 
   test('a cash payment waits for finance: a draft receipt, nothing posted', async () => {
     const { sb, a, id } = await billed();
-    const before = (sb.tables.journal_entry_lines as Row[]).length;
+    const postedLines = () => (sb.tables.journal_entry_lines as Row[]).filter((l) => (sb.tables.journal_entries as Row[]).some((j) => j.id === l.journal_entry_id && j.posted === true)).length;
+    const before = postedLines();
     const r = await call(a, 'POST', `/cleaning-invoices/${id}/payments`, { paidAt: today, method: 'cash', amountSen: 20_000 });
     expect(r.status).toBe(201);
     const { invoice } = await r.json() as any;
     expect(invoice).toMatchObject({ recordedSen: 20_000, confirmedSen: 0, outstandingSen: 28_000 });
     expect(invoice.payments[0]).toMatchObject({ method: 'cash', amountSen: 20_000, confirmed: false });
-    expect((sb.tables.journal_entry_lines as Row[]).length).toBe(before);
+    expect(postedLines()).toBe(before);
   });
 
   test('a transfer needs its slip; more than is open is refused', async () => {
@@ -162,7 +163,9 @@ describe('a package and an invoice that follows its jobs (chew, 27 Nov 2026)', (
     const { invoice } = await (await call(a, 'POST', '/cleaning-invoices', body)).json() as any;
     return { sb, a, invoice };
   };
-  const ar = (sb: ReturnType<typeof world>) => (sb.tables.journal_entry_lines as Row[]).filter((l) => l.account_code === '300-0000')
+  /* The books: POSTED entries only — money waiting for the bank carries a draft (finance, 21 Dec 2026). */
+  const ar = (sb: ReturnType<typeof world>) => (sb.tables.journal_entry_lines as Row[])
+    .filter((l) => l.account_code === '300-0000' && (sb.tables.journal_entries as Row[]).some((j) => j.id === l.journal_entry_id && j.posted === true))
     .reduce((n, l) => n + Number(l.debit_sen) - Number(l.credit_sen), 0);
 
   test('a lump sum is one line for every job, booked at its total', async () => {

@@ -15,6 +15,7 @@ vi.mock('./bank-queries', () => ({
   useMatchBankGroup: () => ({ mutate: groupMutate, isPending: false, isError: false, error: null }),
   useBookBankReceipt: () => ({ mutate: vi.fn(), isPending: false, isError: false, error: null }),
   useMatchBankLine: () => ({ mutate: vi.fn(), isPending: false, isError: false, error: null }),
+  useConfirmBankReceipt: () => ({ mutate: vi.fn(), isPending: false, isError: false, error: null, data: undefined }),
 }));
 vi.mock('./BankStatementTab', () => ({
   BookAllMatched: () => null, DepWd: () => null, DoneLine: () => null, certainAllocation: () => null,
@@ -91,5 +92,18 @@ describe('older vouchers', () => {
     expect(screen.getByText('JE-2610-0715')).toBeTruthy();
     fireEvent.click(within(bar).getByRole('button', { name: /These are that entry/ }));
     expect(groupMutate).toHaveBeenCalledWith({ lineIds: [35, 44], jeNos: ['JE-2610-0715'] }, expect.anything());
+  });
+});
+
+/* Money in a receipt is waiting for (finance, 21 Dec 2026): never "No entry" — a person picks the receipt. */
+describe('a credit with a waiting receipt', () => {
+  test('sits under To choose, not No entry', async () => {
+    const { bankLineTab } = await import('./BankLineTabs');
+    const credit = { ...line(7, 100_000), description: 'MS LEE Fund Transfer' };
+    expect(bankLineTab(credit, new Set())).toBe('no-entry');
+    expect(bankLineTab({ ...credit, receiptCandidates: [{
+      id: 41, orNumber: '2990-DraftOR-2612-009', docNo: 'TC-SO-2612-001', customerName: 'MS LEE', amountSen: 100_000,
+      paidAt: '2026-12-20', method: 'transfer', daysApart: 1, named: true,
+    }] }, new Set())).toBe('to-choose');
   });
 });
