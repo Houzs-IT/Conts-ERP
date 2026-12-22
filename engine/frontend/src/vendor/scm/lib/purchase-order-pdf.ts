@@ -98,6 +98,8 @@ type PoHeader = {
   status:        string;
   po_date:       string;
   expected_at:   string | null;
+  /* CONTS-0138 — no date yet; prints ASAP when no revised date is set either. */
+  expected_asap?: boolean;
   /* Migration 0180 — supplier-revised header delivery dates. The printed
      "Delivery Date" uses the EFFECTIVE (latest) of these + expected_at. */
   supplier_delivery_date_2?: string | null;
@@ -184,6 +186,13 @@ const fmtMoney = (centi: number, currency: string): string => fmtMoneySen(centi,
 
 const fmtAmount = (centi: number): string =>
   (centi / 100).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** CONTS-0138: the printed "Delivery Date" cell. A date prints as a date; with no
+    date at all, an ASAP PO prints ASAP instead of a blank. */
+export function deliveryDateCell(effectiveDate: string | null, expectedAsap: boolean | undefined): string {
+  if (effectiveDate) return fmtDocDate(effectiveDate);
+  return expectedAsap ? 'ASAP' : '';
+}
 
 /** DEV-65 (Sim 2026-10-09): delivery under 2 weeks after the PO date prints
     "URGENT", under 1 week "TOP URGENT". Compared on MYT calendar days, the
@@ -431,7 +440,7 @@ async function renderPurchaseOrderInto(
     ...renoDetailRows(opts?.renovation).slice(0, 3),
     ['Date', fmtDocDate(header.po_date)],
     /* Migration 0180 — print the EFFECTIVE (latest revised) delivery date. */
-    ['Delivery Date', effDelivery ? fmtDocDate(effDelivery) : ''],
+    ['Delivery Date', deliveryDateCell(effDelivery, header.expected_asap)],
   ];
   const infoTop = y;
   y = drawInfoColumns(doc, y,

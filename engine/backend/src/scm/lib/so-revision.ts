@@ -1639,6 +1639,7 @@ export async function reviseBoundPo(
       subtotal_sen: subtotal,
       total_sen:    subtotal,
       expected_at:    dates[0] ?? null,
+      ...(dates[0] ? { expected_asap: false } : {}), // CONTS-0138 — a dated PO is not ASAP
       revision:       nextRevision,
       updated_at:     new Date().toISOString(),
     }).eq('id', po.id);

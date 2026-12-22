@@ -1221,10 +1221,10 @@ function PurchaseOrderDetailV2ReadOnly() {
                 </span>
                 <Divider />
                 <span>PO date {fmtDate(purchaseOrder.po_date)}</span>
-                {purchaseOrder.expected_at && (
+                {(purchaseOrder.expected_asap || purchaseOrder.expected_at) && (
                   <>
                     <Divider />
-                    <span>Expected {fmtDate(purchaseOrder.expected_at)}</span>
+                    <span>Expected {purchaseOrder.expected_asap ? "ASAP" : fmtDate(purchaseOrder.expected_at)}</span>
                   </>
                 )}
                 <Divider />
@@ -1415,11 +1415,13 @@ function PurchaseOrderDetailV2ReadOnly() {
                 <Field
                   label="Expected"
                   value={
-                    purchaseOrder.expected_at
-                      ? fmtDate(purchaseOrder.expected_at)
-                      : "Not set"
+                    purchaseOrder.expected_asap
+                      ? "ASAP"
+                      : purchaseOrder.expected_at
+                        ? fmtDate(purchaseOrder.expected_at)
+                        : "Not set"
                   }
-                  muted={!purchaseOrder.expected_at}
+                  muted={!purchaseOrder.expected_asap && !purchaseOrder.expected_at}
                 />
                 <Field label="Currency" value={purchaseOrder.currency} />
                 <Field
@@ -1523,8 +1525,8 @@ function PurchaseOrderDetailV2ReadOnly() {
                 <KeyDateRow k="PO date" v={fmtDate(purchaseOrder.po_date)} />
                 <KeyDateRow
                   k="Expected"
-                  v={purchaseOrder.expected_at ? fmtDate(purchaseOrder.expected_at) : "Not set"}
-                  muted={!purchaseOrder.expected_at}
+                  v={purchaseOrder.expected_asap ? "ASAP" : purchaseOrder.expected_at ? fmtDate(purchaseOrder.expected_at) : "Not set"}
+                  muted={!purchaseOrder.expected_asap && !purchaseOrder.expected_at}
                 />
                 {/* Owner 2026-08-06 — supplier-revised dates, mirrored from the
                     PO info card so the aside tells the same story. */}
@@ -1713,7 +1715,7 @@ function PurchaseOrderDetailV2ReadOnly() {
           { label: "PO date", value: fmtDate(purchaseOrder.po_date) },
           {
             label: "Expected",
-            value: purchaseOrder.expected_at ? fmtDate(purchaseOrder.expected_at) : "Not set",
+            value: purchaseOrder.expected_asap ? "ASAP" : purchaseOrder.expected_at ? fmtDate(purchaseOrder.expected_at) : "Not set",
           },
           { label: "Items", value: `${items.length} line${items.length === 1 ? "" : "s"}` },
           {

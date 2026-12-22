@@ -202,6 +202,8 @@ export const PurchaseOrderNew = () => {
   const [supplierId, setSupplierId]   = useState<string>('');
   const [poDate, setPoDate]           = useState<string>(() => todayMyt());
   const [expectedAt, setExpectedAt]   = useState<string>('');
+  // CONTS-0138: the delivery date is not known yet. Saved as ASAP, with no date.
+  const [expectedAsap, setExpectedAsap] = useState(false);
   /* Mig 0026 — supplier-revised header delivery dates. Fan down to lines that
      don't carry their own revised date. */
   const [supplierDeliveryDate2, setSupplierDeliveryDate2] = useState<string>('');
@@ -550,7 +552,7 @@ export const PurchaseOrderNew = () => {
        the draft on Cancel was the original complaint. The draft is cleared
        once it's been read so a fresh /new visit (no draft) starts blank. */
     const draft = readScmHandoff<{
-      supplierId?: string; poDate?: string; expectedAt?: string;
+      supplierId?: string; poDate?: string; expectedAt?: string; expectedAsap?: boolean;
       purchaseLocationId?: string; projectId?: number | null; notes?: string; lines?: DraftLine[];
     }>('poNewDraft');
     removeScmHandoff('poNewDraft');
@@ -562,6 +564,7 @@ export const PurchaseOrderNew = () => {
         if (draft.supplierId)         setSupplierId(draft.supplierId);
         if (draft.poDate)             setPoDate(draft.poDate);
         if (draft.expectedAt)         setExpectedAt(draft.expectedAt);
+        if (draft.expectedAsap)       setExpectedAsap(true);
         if (draft.purchaseLocationId) setPurchaseLocationId(draft.purchaseLocationId);
         if (draft.projectId != null)  setProjectId(draft.projectId);
         if (draft.notes)              setNotes(draft.notes);
@@ -697,7 +700,7 @@ export const PurchaseOrderNew = () => {
      what's already here instead of resetting the form. */
   const goToFromSo = () => {
     if (!writeScmHandoff('poNewDraft', {
-      supplierId, poDate, expectedAt, purchaseLocationId, projectId, notes, lines,
+      supplierId, poDate, expectedAt, expectedAsap, purchaseLocationId, projectId, notes, lines,
     })) {
       notify({ title: 'Unable to continue', body: 'This browser could not safely store the current Purchase Order draft. Nothing was discarded; free some browser storage and try again.', tone: 'error' });
       return;
@@ -1120,6 +1123,7 @@ export const PurchaseOrderNew = () => {
       currency,
       poDate,
       expectedAt,
+      expectedAsap,
       /* Mig 0026 — supplier-revised header delivery dates. */
       supplierDeliveryDate2: supplierDeliveryDate2 || undefined,
       supplierDeliveryDate3: supplierDeliveryDate3 || undefined,
@@ -1260,6 +1264,12 @@ export const PurchaseOrderNew = () => {
         currency={currency}
         dates={{ poDate, expectedAt, supplierDate2: supplierDeliveryDate2, supplierDate3: supplierDeliveryDate3, supplierDate4: supplierDeliveryDate4 }}
         onDateChange={(key, iso) => headerDateSetters[key](iso)}
+        expectedAsap={expectedAsap}
+        onExpectedAsapChange={(asap) => {
+          setExpectedAsap(asap);
+          // ASAP has no date, so the header date and every line's date go blank.
+          if (asap) { setExpectedAt(''); setLines((prev) => prev.map((l) => ({ ...l, deliveryDate: undefined }))); }
+        }}
         purchaseLocationId={purchaseLocationId}
         warehouseOptions={warehouseOptions}
         onPurchaseLocationChange={setPurchaseLocationId}
@@ -1820,7 +1830,7 @@ export const PurchaseOrderNew = () => {
         meta={{
           creditorLabel: supplier ? `${supplier.code} · ${supplier.name}` : null,
           poDate,
-          expectedAt,
+          expectedAt: expectedAsap ? 'ASAP' : expectedAt,
           purchaseLocationLabel: warehouseOptions.find((option) => option.value === purchaseLocationId)?.label ?? null,
           currency,
         }}
