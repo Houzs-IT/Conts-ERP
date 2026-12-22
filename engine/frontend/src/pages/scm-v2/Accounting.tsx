@@ -59,6 +59,7 @@ import { JournalTab } from './JournalEntries';
 import { CancelledWithMoneyCard } from './CancelledWithMoneyCard';
 import { ReceiptBackfillCard } from './ReceiptBackfillCard';
 import { ReceiptDraftEntriesCard } from './ReceiptDraftEntriesCard';
+import { OrdersToSignCard } from './OrdersToSignCard';
 import { PageHeader } from '../../components/Layout';
 import { humaniseStatusKey } from '../../vendor/scm/lib/status-pill';
 import { DateField } from "../../vendor/scm/components/DateField";
@@ -357,6 +358,7 @@ const SelfCheckTab = () => {
       {/* Money on cancelled orders with no exit taken yet (docs/bugs/0931). */}
       <CancelledWithMoneyCard />
       <ReceiptBackfillCard />
+      <OrdersToSignCard />
       <ReceiptDraftEntriesCard />
     </div>
   );

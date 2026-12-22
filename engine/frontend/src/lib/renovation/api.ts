@@ -10,6 +10,7 @@ import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
 import type { RenoLineKind } from '../../vendor/shared/renovation-money';
 import type { PrintFormat } from './print-formats';
 import { setDocLetterhead } from './renovation-doc-theme';
+import type { ContractOutcome } from '../../conts/newContract';
 
 export type Highlight = 'NONE' | 'GREY' | 'PINK';
 
@@ -448,7 +449,8 @@ export function instalmentsFromTermLines(lines: TermTemplate['lines']): Instalme
   }));
 }
 
-export function saveSoInstalments(docNo: string, rows: Instalment[]): Promise<{ soDocNo: string; instalments: Instalment[] }> {
+/** `contract`: an ordinary order on a renovation project is signed as its contract once its terms are in (22 Dec 2026). */
+export function saveSoInstalments(docNo: string, rows: Instalment[]): Promise<{ soDocNo: string; instalments: Instalment[]; contract?: ContractOutcome }> {
   return renoSend(`/sales-orders/${encodeURIComponent(docNo)}/instalments`, 'PUT', { instalments: instalmentsForSave(rows) });
 }
 
