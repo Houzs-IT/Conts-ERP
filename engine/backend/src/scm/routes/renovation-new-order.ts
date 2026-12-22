@@ -3,7 +3,7 @@
    call these functions; nothing is mounted here. */
 
 import type { Context } from 'hono';
-import type { Sql } from 'postgres';
+import type { RetryingSql } from '../../db/retryingSql';
 import { markIdempotencyNoWrite } from '../../middleware/idempotency';
 import type { Db } from '../../services/renovation/load';
 import { renovationMode } from '../../services/renovation/customerProperty';
@@ -49,7 +49,7 @@ export function renovationFormProblems(body: Body, block: RenovationSoInput, o: 
 export type ContractOutcome = { signed: true; payments: RebookResult; posting: { status: string; reason?: string } } | { signed: false; reason: string };
 
 /** Signs an order that is saved and confirmed, then books it. Never throws: whatever happens here, the order is saved. */
-async function signOrder(c: C, sql: Sql, docNo: string): Promise<ContractOutcome> {
+async function signOrder(c: C, sql: RetryingSql, docNo: string): Promise<ContractOutcome> {
   const actor = actorOf(c);
   let signed: Signed;
   try {
@@ -83,7 +83,7 @@ async function saveOrderInformation(c: C, docNo: string, block: RenovationSoInpu
   }
 }
 
-async function saveTerms(c: C, sql: Sql, docNo: string, instalments: NormInstalment[]): Promise<boolean> {
+async function saveTerms(c: C, sql: RetryingSql, docNo: string, instalments: NormInstalment[]): Promise<boolean> {
   try {
     await inRenoTx(sql, (db) => setContractInstalments(db, actorOf(c), docNo, instalments));
     return true;

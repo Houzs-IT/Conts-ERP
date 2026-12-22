@@ -100,7 +100,7 @@ function MobileRenovationProjects({ onBack, initialProjectId, initialView }: { o
       <div className="p-3 space-y-2">
         {board.loading && <p className="text-sm text-ink-secondary text-center py-8">Loading projects...</p>}
         {board.error && <p role="alert" className="text-sm text-err">{board.error}</p>}
-        {!board.loading && rows.length === 0 && <p className="text-sm text-ink-secondary text-center py-8">No renovation projects yet.</p>}
+        {!board.loading && !board.error && rows.length === 0 && <p className="text-sm text-ink-secondary text-center py-8">No renovation projects yet.</p>}
         {rows.map((r) => (
           <button key={r.id} type="button" onClick={() => setProjectId(r.id)} className="w-full text-left rounded-lg border border-border bg-surface p-3">
             <div className="font-medium text-ink truncate">{r.name}</div>
