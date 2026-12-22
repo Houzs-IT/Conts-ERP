@@ -749,6 +749,7 @@ export function apiWriteRoutes(): ApiRoute[] {
     { path: '/api/employees/renovators/:id', method: 'PATCH', handler: r82.onRequestPatch },
     { path: '/api/housekeeping/cleaners/:id', method: 'PATCH', handler: r143.onRequestPatch },
     { path: '/api/housekeeping/tasks/:id', method: 'PATCH', handler: r161.onRequestPatch },
+    { path: '/api/it-support/tickets/:code', method: 'PATCH', handler: r181.onRequestPatch },
     { path: '/api/maintenance/issues/:id', method: 'PATCH', handler: r193.onRequestPatch },
     { path: '/api/maintenance/issues/:id', method: 'DELETE', handler: r193.onRequestDelete },
     { path: '/api/maintenance/skus/:id', method: 'PATCH', handler: r213.onRequestPatch },
