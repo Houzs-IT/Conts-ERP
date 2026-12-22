@@ -1,0 +1,365 @@
+/**
+ * The AI Connector: what the owner opened, route by route (owner, 22 Dec 2026: open everything).
+ *
+ * Until now the connector could not take anything away, touch an account, send a guest or owner anything, sign a job
+ * off, move money or run an import: the 15 Dec 2026 rule said "no delete, ever", and whole groups (accounts, access,
+ * sends, imports, anything that replaces a list) were shut with no way to say yes to one of them. Staff did all of it
+ * by hand every day. This file is the one place that says yes, and the one place that says never.
+ *
+ *   MUST_NEVER_OPEN   the red line. Sign-ins, two-step codes, password and invite links, tokens, OAuth, device and
+ *                     channel pairing, signing in as someone else, public / portal / machine addresses (webhooks,
+ *                     cron, server-to-server doors), the ERP's own AI, the AI Connector's own switches, access,
+ *                     tokens and approvals, and reading a full identity number. NOTHING here can be opened: no entry
+ *                     in OPEN_RULES, no switch, no setting and no override lifts it (mcpCatalog.ts applyWriteRules,
+ *                     checked again on every request in mcpActions.ts connectorDecision).
+ *
+ *   OPEN_RULES        one line per route the owner opened. Every one of them is HIGH, whatever its tier was: it is
+ *                     never done from the chat. confirm_action only sends it to the person's own approval page in the
+ *                     ERP (System > AI Connector, "AI actions waiting for your approval"), where they click Approve,
+ *                     and it then runs through the ERP's own route as them, with their own permissions and company
+ *                     scope checked again.
+ *
+ *       removal       the route takes something away (a row, a line, a payment, a file, a whole record). The card
+ *                     must read that row and show it first: `takes` says in plain words what goes, `permanent` says
+ *                     whether it can be found again in the ERP afterwards. A removal with no read, or whose row
+ *                     cannot be read as the person, is never proposed (mcpRemoval.ts), and Approve reads it again.
+ *       secret        the route sets a password, PIN or door code. The AI never sends one: `key` is refused in a
+ *                     proposal, the person types it on the approval card itself, and it is used for that one write
+ *                     only — never on the pending row, never in the audit trail, never back to the AI app
+ *                     (mcpTypedSecret.ts).
+ *       replySecret   the route's own answer can carry a PIN or code: the AI app is told the status and the record's
+ *                     id only.
+ *       showsSentOnly there is no single record to read before it (a run, an import, a new list). The card shows
+ *                     exactly what will be sent, field by field, and nothing else.
+ *
+ * Pure: unit-tested in src/lib/mcpOpenActions.test.mjs. Kept in step with the catalog by src/lib/mcpCatalog.test.mjs.
+ */
+
+/** What a removal takes away, for its card. */
+export interface RemovalRule {
+  /** Plain words: "the expense, and the owner's share of it". */
+  readonly takes: string;
+  /** true: it cannot be found again in the ERP. false: it is kept and can be found again (a cancel, an archive). */
+  readonly permanent: boolean;
+}
+
+/** A password, PIN or door code the person types on the approval card. */
+export interface SecretRule {
+  readonly kind: 'password' | 'pin' | 'code';
+  /** The body key the typed value fills on the one write. */
+  readonly key: string;
+  /** What the field is called on the card. */
+  readonly label: string;
+  /** The shortest value the field accepts. */
+  readonly min: number;
+}
+
+export interface OpenRule {
+  readonly open: true;
+  /** Why the owner opened it, in one plain line (the record of the 22 Dec 2026 decision). */
+  readonly why: string;
+  readonly removal?: RemovalRule;
+  readonly secret?: SecretRule;
+  readonly replySecret?: true;
+  readonly showsSentOnly?: true;
+}
+
+/* ---------- the red line: never, whatever anything else says ---------- */
+
+/** Addresses no setting, switch, override or owner decision can open, each with the reason shown instead. A path is
+ *  on the red line when it is one of these or sits under it. Kept byte-identical with the run-time check: both read
+ *  this list (mcpCatalog.ts, mcpActions.ts), so the generator and the door can never drift apart. */
+export const MUST_NEVER_OPEN: ReadonlyArray<readonly [string, string]> = [
+  ['/api/auth', 'Signing in, two-step codes, PINs, passwords, reset links and signing in as someone else: never through an AI app, whatever the settings say.'],
+  ['/api/account', 'The sign-in settings of the person\'s own account (password, two-step code): never through an AI app, whatever the settings say.'],
+  ['/api/connect/verify-login', 'A server-to-server sign-in check: not a staff action, and never through an AI app.'],
+  ['/api/mcp', 'The AI Connector\'s own address, its OAuth and its cron: an AI app never changes how it signs in.'],
+  ['/api/ai-connector', 'The AI Connector\'s own switches, access, tokens, brief and approvals: only a person in the ERP, never the AI app itself.'],
+  ['/api/supply-chain/mcp-consent', 'The engine AI Connector\'s OAuth consent: the person decides in the ERP.'],
+  ['/api/supply-chain/mcp-recheck', 'A server-to-server check: not a staff action.'],
+  ['/api/supply-chain/pnl-rental-split', 'A server-to-server read: not a staff action.'],
+  ['/api/public', 'A public address where the link itself is the credential: not a staff action, and never through an AI app.'],
+  ['/api/integrations/channex-webhook', 'Updates sent in by another system: a machine feed, not a staff action.'],
+  ['/api/integrations/channex-webhook-setup', 'The machine feed\'s own set-up: never through an AI app.'],
+  ['/api/integrations/hostplatform-webhook', 'Updates sent in by another system: a machine feed, not a staff action.'],
+  ['/api/system/health/hub-report', 'A cron address where the IT Hub key is the credential: not a staff action.'],
+  ['/api/units/:id/channels/airbnb-link', 'Pairing a unit with Airbnb is an OAuth sign-in at Airbnb: the person does it in the ERP.'],
+  ['/api/integrations/:provider/connect', 'Pairing the ERP with a channel provider carries that provider\'s credentials: the person does it in the ERP.'],
+  ['/api/guests/:id/reveal', 'It reveals a full identity number: the AI Connector never carries an ID, card or bank number.'],
+];
+
+const under = (path: string, prefix: string) => path === prefix || path.startsWith(`${prefix}/`);
+
+/** Why `path` is on the red line, or null. Takes a route pattern or a real address. */
+export function mustNeverOpen(path: string): string | null {
+  const p = String(path ?? '').split('?')[0].replace(/\/+$/, '') || '/';
+  for (const [prefix, why] of MUST_NEVER_OPEN) {
+    if (under(p, prefix)) return why;
+    // A real address matches a pattern prefix too (/api/units/u-7/channels/airbnb-link).
+    if (prefix.includes(':') && patternCovers(prefix, p)) return why;
+  }
+  return null;
+}
+
+/** Whether a red-line pattern covers a real address, one plain segment per ":name". A longer address under it is
+ *  covered too, as a plain prefix is (/api/units/u-7/channels/airbnb-link/anything). */
+function patternCovers(pattern: string, path: string): boolean {
+  const a = pattern.split('/');
+  const b = path.split('/');
+  if (b.length < a.length) return false;
+  return a.every((seg, i) => (seg.startsWith(':') ? !!b[i] : seg === b[i]));
+}
+
+/* ---------- what the owner opened ---------- */
+
+const PERMANENT = true;
+const KEPT = false;
+/** The six groups of the 22 Dec 2026 decision, for the reason line. */
+const WHY = {
+  removal: 'Owner, 22 Dec 2026: staff take these off records every day; the card reads and shows the row first.',
+  accounts: 'Owner, 22 Dec 2026: accounts, roles and access are opened; the person approves each one as themselves.',
+  messages: 'Owner, 22 Dec 2026: messages to guests and owners are opened; the card shows every recipient.',
+  signoff: 'Owner, 22 Dec 2026: job sign-off is opened; the card shows the job it closes.',
+  money: 'Owner, 22 Dec 2026: money (payouts, statements, refunds, pay, bank details) is opened; the card shows every amount.',
+  imports: 'Owner, 22 Dec 2026: the imports and bulk runs are opened; the card shows exactly what will be sent.',
+} as const;
+
+const removal = (takes: string, permanent: boolean, why: string = WHY.removal): OpenRule => ({ open: true, why, removal: { takes, permanent } });
+const action = (why: string): OpenRule => ({ open: true, why });
+const run = (why: string): OpenRule => ({ open: true, why, showsSentOnly: true });
+
+/**
+ * "METHOD /path" -> the rule. The path is the route pattern exactly as the catalog writes it.
+ * Nothing here can reach the red line above: applyWriteRules checks that first, and the test proves it.
+ */
+export const OPEN_RULES: Readonly<Record<string, OpenRule>> = {
+  /* ----- 1. removals: taking a row, a line, a payment, a file or a record off a record ----- */
+  // cleaning
+  // finance
+  'DELETE /api/expenses/:id': removal('the expense, and the owner\'s share of it on the statement', PERMANENT),
+  'DELETE /api/expenses/utilities/bills/:id/split': removal('the split of this utility bill, putting it back on one unit', KEPT),
+  // growth
+  'DELETE /api/messages/saved-replies/:id': removal('the saved reply', PERMANENT),
+  'DELETE /api/reviews/guest-rules/:id': removal('the guest review rule', PERMANENT),
+  'DELETE /api/reviews/guest-templates/:id': removal('the guest review template', PERMANENT),
+  // hr
+  'DELETE /api/attendance/:id': removal('the attendance record for that day (clock in and clock out)', PERMANENT),
+  'DELETE /api/holidays/:id': removal('the public holiday, for everyone', PERMANENT),
+  'DELETE /api/payroll/advances/:id': removal('the salary advance, so it is no longer deducted', PERMANENT),
+  'DELETE /api/penalties/:id': removal('the penalty, so it is no longer deducted', PERMANENT),
+  // maintenance
+  'DELETE /api/maintenance/issues/:id': removal('the maintenance job, its items and its costs', PERMANENT),
+  'DELETE /api/maintenance/issues/:id/support': removal('the second technician from this job', KEPT),
+  'DELETE /api/maintenance/issues/:id/windows/:wid': removal('this visit window from the job', KEPT),
+  'DELETE /api/maintenance/task-types/:id/prices': removal('this service\'s own prices, so it falls back to the standard price', KEPT),
+  'DELETE /api/maintenance/issues/:id/documents/:docId': removal('this document from the maintenance job (the file itself is deleted)', PERMANENT),
+  // owners
+  'DELETE /api/owners/:id': removal('the owner, if no unit or statement still points at them', PERMANENT),
+  'DELETE /api/owners/:id/adjustments/:adjId': removal('this adjustment line from the owner\'s statement', PERMANENT),
+  'DELETE /api/owners/:id/accounts/:accountId': { ...removal('this owner bank account from the file (its number is never shown or sent)', PERMANENT, WHY.money), replySecret: true },
+  // reservations
+  'POST /api/guests/:id/merge': removal('the other guest record, whose stays and messages move onto this one', PERMANENT),
+  'DELETE /api/reservations/:id/late-checkout': removal('the late checkout, and its charge', KEPT),
+  'DELETE /api/reservations/:id/payments/:paymentId': removal('this payment from the reservation, so it is owed again', PERMANENT),
+  'DELETE /api/reservations/:id/unit-move': removal('the unit move, putting the stay back on its first unit', KEPT),
+  // supply chain
+  'DELETE /api/categories/:id': removal('the category', PERMANENT),
+  'DELETE /api/customers/:id': removal('the customer', PERMANENT),
+  'DELETE /api/delivery-zones/:id': removal('the delivery zone', PERMANENT),
+  'DELETE /api/driver-leave/:id': removal('this driver leave day', PERMANENT),
+  'DELETE /api/drivers/:id': removal('the driver', PERMANENT),
+  'DELETE /api/fabrics/:id': removal('the fabric', PERMANENT),
+  'DELETE /api/fleet-health/:id': removal('this fleet health record', PERMANENT),
+  'DELETE /api/product-models/:id': removal('the product model', PERMANENT),
+  'DELETE /api/rate-cards/:id': removal('the rate card and its rules', PERMANENT),
+  'DELETE /api/suppliers/:id': removal('the supplier', PERMANENT),
+  'DELETE /api/threepl-companies/:id': removal('the third-party logistics company', PERMANENT),
+  'DELETE /api/vehicles/:id': removal('the vehicle', PERMANENT),
+  // units
+  'DELETE /api/properties/:id': removal('the building, if it has no unit left', PERMANENT),
+  'DELETE /api/residence-rules/:id': removal('the residence rule', PERMANENT),
+  'DELETE /api/units/:id': removal('the unit, its own prices, expenses and parking bays', PERMANENT),
+  'DELETE /api/units/:id/channels/:rowId': removal('this channel connection, so the unit no longer updates on that channel', KEPT),
+  'DELETE /api/table-layouts/:id': removal('this saved column layout of yours', PERMANENT),
+  // meetings (passed on to the Meetings hub)
+  'POST /api/meetings/meetings/:id/cancel': removal('the meeting, and the hub tells everyone invited', KEPT, WHY.messages),
+
+  /* ----- 2. accounts, roles, access, PINs and door codes ----- */
+  'POST /api/users': action(WHY.accounts),
+  'PATCH /api/users/:id': action(WHY.accounts),
+  'PUT /api/users/access': action(WHY.accounts),
+  'PUT /api/users/:id/access': action(WHY.accounts),
+  'PUT /api/users/:id/category-access': action(WHY.accounts),
+  'PUT /api/users/org-chart': run(WHY.accounts),
+  'POST /api/users/:id/resend-invite': { ...run(WHY.accounts), replySecret: true },
+  'POST /api/users/:id/reset-link': { ...run(WHY.accounts), replySecret: true },
+  'POST /api/users/:id/security': { ...run(WHY.accounts), replySecret: true },
+  'POST /api/departments': action(WHY.accounts),
+  'PATCH /api/departments/:id': action(WHY.accounts),
+  'DELETE /api/departments/:id': removal('the department, and the access rules written on it', PERMANENT, WHY.accounts),
+  'POST /api/departments/:id/positions': action(WHY.accounts),
+  'PATCH /api/departments/positions/:id': run(WHY.accounts),
+  'PUT /api/departments/:id/category-access': action(WHY.accounts),
+  'POST /api/owners/:id/invite': { ...run(WHY.accounts), replySecret: true },
+  'POST /api/owners/:id/resend-invite': { ...run(WHY.accounts), replySecret: true },
+  'POST /api/owners/:id/reset-email': { ...run(WHY.accounts), replySecret: true },
+  'PUT /api/settings': action(WHY.accounts),
+  // Unit access codes and field PINs: the code is typed on the approval card, never by the AI.
+  'POST /api/access-credentials': {
+    open: true, why: WHY.accounts, replySecret: true,
+    secret: { kind: 'code', key: 'secret', label: 'Door code or pass key', min: 3 },
+  },
+  'PATCH /api/access-credentials/:id': {
+    open: true, why: WHY.accounts, replySecret: true,
+    secret: { kind: 'code', key: 'secret', label: 'New door code or pass key', min: 3 },
+  },
+  'DELETE /api/access-credentials/:id': { ...removal('this access code for the unit (its code is never shown or sent)', PERMANENT, WHY.accounts), replySecret: true },
+  'POST /api/housekeeping/cleaners/:id/access': { ...run(WHY.accounts), replySecret: true },
+  'POST /api/employees/renovators/:id/access': { ...run(WHY.accounts), replySecret: true },
+  'POST /api/maintenance/technicians/:id/access': { ...run(WHY.accounts), replySecret: true },
+
+  /* ----- 3. messages to guests and owners ----- */
+  'POST /api/statements/send': action(WHY.messages),
+  'POST /api/reviews/guest-reviews': action(WHY.messages),
+  'POST /api/reviews/guest-reviews/bad-guest': action(WHY.messages),
+  'POST /api/reviews/guest-reviews/run': run(WHY.messages),
+  'POST /api/it-support/tickets': run(WHY.messages),
+  'POST /api/it-support/tickets/:code/replies': action(WHY.messages),
+  'PATCH /api/it-support/tickets/:code': action(WHY.messages),
+  'POST /api/meetings/links': action(WHY.messages),
+  'PATCH /api/meetings/links/:id': action(WHY.messages),
+  'POST /api/meetings/meet-link': action(WHY.messages),
+  'POST /api/meetings/meetings': action(WHY.messages),
+  'PATCH /api/meetings/meetings/:id': action(WHY.messages),
+  'POST /api/meetings/meetings/:id/end': action(WHY.messages),
+  'POST /api/meetings/meetings/:id/start': action(WHY.messages),
+  'POST /api/meetings/notifications/read': action(WHY.messages),
+  'POST /api/meetings/rooms': action(WHY.messages),
+  'PATCH /api/meetings/rooms/:id': action(WHY.messages),
+
+  /* ----- 4. job sign-off (from the desk; the phone's own buttons are not a desk account's to press) ----- */
+  'POST /api/maintenance/issues/:id/complete': action(WHY.signoff),
+  'PUT /api/maintenance/issues/:id/items': action(WHY.signoff),
+
+  /* ----- 5. money: payouts, statements, refunds, pay and bank details ----- */
+  'POST /api/payouts': run(WHY.money),
+  'PATCH /api/payouts': run(WHY.money),
+  'POST /api/payouts/run': run(WHY.money),
+  'POST /api/statements/generate': run(WHY.money),
+  'POST /api/statements/finalise': run(WHY.money),
+  'POST /api/statements/unlock-final': run(WHY.money),
+  'POST /api/owner-close/lock': run(WHY.money),
+  'POST /api/owner-close/unlock': run(WHY.money),
+  'POST /api/airbnb-recon/decisions': run(WHY.money),
+  'POST /api/airbnb-recon/undo': run(WHY.money),
+  'POST /api/airbnb-recon/journal': action(WHY.money),
+  'POST /api/airbnb-recon/journal-accounts': run(WHY.money),
+  'POST /api/airbnb-recon/income-types': run(WHY.money),
+  'POST /api/airbnb-recon/upload': run(WHY.money),
+  'POST /api/expenses': run(WHY.money),
+  'POST /api/expenses/clean-charges': run(WHY.money),
+  'POST /api/expenses/utilities': run(WHY.money),
+  'POST /api/expenses/utilities/payment-requests': run(WHY.money),
+  'POST /api/expenses/utilities/scan': run(WHY.money),
+  'POST /api/expenses/utilities/scan/record': run(WHY.money),
+  'POST /api/finance/payables': run(WHY.money),
+  'PUT /api/finance/unit-pnl-limits': run(WHY.money),
+  'POST /api/reservations/mark-paid-out': run(WHY.money),
+  'POST /api/reservations': run(WHY.money),
+  'POST /api/blocks': run(WHY.money),
+  'POST /api/contracts': run(WHY.money),
+  'POST /api/payment-vouchers': run(WHY.money),
+  'POST /api/purchase-invoices': run(WHY.money),
+  'POST /api/payroll/generate': run(WHY.money),
+  'PUT /api/payroll/rules': action(WHY.money),
+  'PUT /api/employees': run(WHY.money),
+  'POST /api/penalties': run(WHY.money),
+  'POST /api/holidays': run(WHY.money),
+  'POST /api/holidays/load': run(WHY.money),
+  'PUT /api/leaves/holidays': run(WHY.money),
+  'PUT /api/penalties/:id': action(WHY.money),
+  'PUT /api/working-hours': run(WHY.money),
+  // An owner's bank account number is never sent by the AI: the person types it on the approval card.
+  'POST /api/owners/:id/accounts': {
+    open: true, why: WHY.money, replySecret: true,
+    secret: { kind: 'code', key: 'accountNumber', label: 'Bank account number', min: 5 },
+  },
+  'PATCH /api/owners/:id/accounts/:accountId': {
+    open: true, why: WHY.money, replySecret: true,
+    secret: { kind: 'code', key: 'accountNumber', label: 'Bank account number', min: 5 },
+  },
+  'PATCH /api/units/:id/bank-account': action(WHY.money),
+  'POST /api/housekeeping/cleaning-invoices': run(WHY.money),
+  'POST /api/housekeeping/clean-prices': run(WHY.money),
+  'PUT /api/housekeeping/prices': run(WHY.money),
+  'PUT /api/housekeeping/unit-prices': run(WHY.money),
+  'POST /api/housekeeping/price-raise': run(WHY.money),
+  'POST /api/housekeeping/plan': run(WHY.money),
+  'POST /api/housekeeping/assign-building': run(WHY.money),
+  'POST /api/tasks/bulk-assign': run(WHY.money),
+  'POST /api/operations/service-prices': run(WHY.money),
+  'PUT /api/maintenance/approval-rules': action(WHY.money),
+  'PATCH /api/automations': run(WHY.money),
+  'POST /api/pricing/batch': run(WHY.money),
+  'POST /api/rates/bulk': run(WHY.money),
+  'PUT /api/rates': run(WHY.money),
+
+  /* ----- 6. the imports and the channel syncs ----- */
+  'POST /api/reservations/import': run(WHY.imports),
+  'POST /api/import/hostplatform': run(WHY.imports),
+  'POST /api/import/hostplatform-api': run(WHY.imports),
+  'POST /api/operations/service-prices/import': run(WHY.imports),
+  'PATCH /api/integrations': run(WHY.imports),
+  'POST /api/integrations/sync': run(WHY.imports),
+  'POST /api/integrations/:provider/sync': run(WHY.imports),
+  'POST /api/integrations/channex/full-sync': run(WHY.imports),
+};
+
+/** The rule for one route, or null. */
+export function openRuleFor(method: string, path: string): OpenRule | null {
+  if (mustNeverOpen(path)) return null;
+  return OPEN_RULES[`${String(method ?? '').toUpperCase()} ${path}`] ?? null;
+}
+
+/**
+ * The field app's own buttons. These are not shut by the connector: the ERP's own routes refuse anyone but the cleaner
+ * or technician whose job it is (functions/api/field/*: `session.role !== 'technician'`, and the same for cleaners), so
+ * a desk account the AI connects as can never run them, approval or not. Signing a job off from the desk is open
+ * instead: POST /api/maintenance/issues/:id/complete, PUT /api/maintenance/issues/:id/items and POST /api/tasks/:id/complete.
+ */
+export const FIELD_APP_ONLY: readonly string[] = [
+  'PATCH /api/field/tasks/:id/kind',
+  'POST /api/field/tasks/:id/pick',
+  'POST /api/field/repairs/:id/pick',
+  'POST /api/field/repairs/:id/drop',
+  'POST /api/field/repairs/:id/note',
+  'POST /api/field/clock',
+  'POST /api/field/leave',
+  'POST /api/field/leave/:id/cancel',
+];
+
+/**
+ * Opened in spirit but still shut, because no page shows the AI which row would go, so it could not be read and put in
+ * front of the person before it ran (owner, 22 Dec 2026: a removal is only ever proposed when the row can be shown).
+ * Each keeps its own reason in the catalog. Give any of them a read that finds the row and it can be opened here.
+ */
+export const STAYS_SHUT_FLUSHES_ROWS: ReadonlyArray<readonly [string, string]> = [
+  ['POST /api/units/:id/channex-setup', 'Setting a unit up on Channex also empties the channel queue and the call log for every unit, not only this one. Nothing can be read and shown first, so it stays shut.'],
+];
+
+export const REMOVALS_WITH_NO_READABLE_ROW: ReadonlyArray<readonly [string, string]> = [
+  // vocab-ok: the routes' own addresses
+  ['POST /api/housekeeping/cancel', 'it takes away a list of cleaning jobs at once, and no page reads those jobs back as one row'],
+  // vocab-ok: the route's own address
+  ['POST /api/housekeeping/overdue', 'it closes or takes away a list of overdue cleaning jobs at once, with no row to read'],
+  ['DELETE /api/housekeeping/unit-prices', 'the scheduled price is found by unit, item and date in the address, not by an id any page reads'],
+  ['DELETE /api/departments/positions/:id', 'positions are read inside their department, so the position row itself cannot be read and shown'],
+  ['DELETE /api/employees', 'it takes away a list of employees at once, with no row to read'],
+  ['DELETE /api/operations/job-invoices/:id', 'there is no page that reads one job invoice back'],
+  ['DELETE /api/tasks/:id/photos/:docId', 'there is no page that reads a cleaning job\'s photos back'],
+  ['DELETE /api/maintenance/issues/:id/photos/:docId', 'there is no page that reads a maintenance job\'s photos back'],
+  ['POST /api/field/leave/:id/cancel', 'there is no page that reads one field leave request back'],
+];
+
+/** Every key in OPEN_RULES, for the catalog test. */
+export const OPEN_KEYS: readonly string[] = Object.keys(OPEN_RULES);

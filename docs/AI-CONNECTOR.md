@@ -1,0 +1,91 @@
+# The Conts ERP AI Connector: what staff can ask it to do
+
+The AI Connector is an MCP server inside The Conts ERP. It reads whatever the signed-in person may read, and it
+proposes changes. It never acts on its own.
+
+How a change happens, every time:
+
+1. The AI calls a `propose_*` tool. Nothing is written. The ERP reads the record as that person, through the ERP's own
+   page, and answers with every field before and after, plus a confirmation id.
+2. The person says yes in the chat, and the AI calls `confirm_action`.
+3. A **normal** action runs there and then. A **high** action does not: `confirm_action` only arms it. It appears on
+   that person's own approval page in the ERP (System > AI Connector), where they click Approve within 24 hours.
+4. The write goes through the ERP's own route, as that person, with their own permissions and company scope checked
+   again, and the whole thing is written to the audit trail with `via: ai_connector`.
+
+## Owner decision, 22 December 2026: open everything
+
+Until 22 December 2026 six groups of work were refused outright, so staff still had to do them by hand. The owner
+asked for all six to be opened. They are now proposable, **each one at high tier**, so each waits for the person's own
+Approve in the ERP:
+
+| What | Examples |
+| --- | --- |
+| Removals | an expense, a utility bill split, a cleaning job's price, a maintenance job, an owner and their adjustments, a saved reply, a guest merge, a unit, a building, a department, a meeting |
+| Accounts, roles and access | create and change a user, access and category access, the org chart, invites and reset links, a door code or pass key, a cleaner's or technician's field access |
+| Messages to guests and owners | sending an owner statement, a guest review request, an IT support ticket and its replies, every Meetings write (the hub emails everyone invited) |
+| Job sign-off | completing a maintenance job and setting the items on it |
+| Money | payouts, statements, the Airbnb reconciliation, expenses and utility bills, payables, payment vouchers, purchase invoices, payroll, penalties, holidays, working hours, cleaning prices and invoices, pricing and rates, an owner's payout bank account |
+| Imports and bulk runs | the reservations import, the host platform import, the service price import, the channel syncs |
+
+Three rules hold all of it together.
+
+### 1. One red line that nothing can lift
+
+`functions/_lib/mcpOpenActions.ts` names the addresses that can never be opened, whatever any other file says:
+signing in, two-step codes, password and PIN changes on the person's own account, device pairing and provider OAuth,
+signing in as someone else, public and portal and machine addresses, the ERP's own AI, the AI Connector's own switches
+and approvals, and the address that reveals a full identity number. `mustNeverOpen` is checked when the catalogue is
+built, again by the write fence, and again on every request that arrives. An override cannot lift it and a rule
+marked `open` cannot lift it.
+
+### 2. A removal shows the row first
+
+`functions/_lib/mcpRemoval.ts`. A removal is proposed only where a page reads the row back. The row is read as the
+person, its own fields are stored on the proposal, and the approval card shows:
+
+- **This takes away:** what goes, in plain words.
+- Whether it is gone for good or the record itself stays.
+- Every field of the row as it is now.
+
+At Approve the row is read again. Gone, or changed by somebody else, and nothing is done. Where no page reads the row
+back, the removal stays shut and says so (`REMOVALS_WITH_NO_READABLE_ROW`).
+
+### 3. A password, PIN or door code is typed by the person
+
+`functions/_lib/mcpTypedSecret.ts`. The AI never sends one. A proposal body carrying a password, PIN, token, code or
+an account number is refused outright, so the pending row, the audit trail and the AI app's own copy of the summary
+never hold one. The approval card shows the field with its own label, Approve stays switched off until what is typed
+fits, and the typed value fills the route's own key for that one write and goes nowhere else. Where the ERP's own
+answer can carry a PIN, a code or a reset link, the AI app is told the status and the record id only.
+
+## What stays shut, and why
+
+- Anything on the red line above.
+- A removal with no page that reads its row (cancelling a whole run of cleaning jobs, a photo on a job, one position
+  inside a department, a list of employees at once).
+- Setting a unit up on Channex: it also empties the channel queue and the call log for every unit, with nothing that
+  can be shown first.
+- Field app routes: the ERP's own handlers refuse anyone but the cleaner or technician whose job it is, so a desk
+  account could never run them.
+- File uploads, demo mode, and machine feeds.
+
+## Switches
+
+Nothing is on until management turns it on, in System > AI Connector: one switch per module
+(`mcp.write.<module>`), plus `mcp.write.high` for every high action, plus the main "Allow AI actions". A high action
+needs both its module and the high switch, at proposal and again at Approve. Each person has a daily limit of 30
+normal and 10 high actions.
+
+## Where the code is
+
+| File | What it holds |
+| --- | --- |
+| `functions/_lib/mcpCatalogData.ts` | one entry per write route under `functions/api` |
+| `functions/_lib/mcpCatalog.ts` | the rules: the red line, the open rules, tiers, the fence, where a request may land |
+| `functions/_lib/mcpOpenActions.ts` | what is open and why, what can never be, and what stays shut |
+| `functions/_lib/mcpRemoval.ts` | the removal card |
+| `functions/_lib/mcpTypedSecret.ts` | the typed password, PIN or code |
+| `functions/_lib/mcpChange.ts` | propose, confirm, approve, run |
+| `functions/api/ai-connector/approvals/` | the approval page's own routes |
+| `src/pages/AiApprovals.tsx` | the approval page, on the desk and on the phone |

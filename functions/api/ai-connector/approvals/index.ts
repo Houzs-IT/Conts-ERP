@@ -34,9 +34,10 @@ export function namedMessage(kind: string, payload: unknown) {
   return null;
 }
 
-/** A change as rows of field / now / after (a delete: every field of the record, after "(deleted)"). */
-export function changeFields(method: string, before: unknown, after: unknown): { field: string; now: unknown; after: unknown }[] | null {
+/** A change as rows of field / now / after (a removal: every field of the row, after "(removed)"). */
+export function changeFields(method: string, before: unknown, after: unknown, removal = false): { field: string; now: unknown; after: unknown }[] | null {
   const b = before && typeof before === 'object' && !Array.isArray(before) ? before as Obj : null;
+  if (removal) return Object.entries(b ?? {}).map(([field, now]) => ({ field, now, after: '(removed)' }));
   if (method === 'DELETE') return Object.entries(b ?? {}).map(([field, now]) => ({ field, now, after: '(deleted)' }));
   if (Array.isArray(after)) return null;
   return Object.entries(obj(after)).map(([field, a]) => ({ field, now: b ? (field in b ? b[field] : null) : '(new record)', after: a }));
@@ -53,7 +54,11 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   return json({
     data: rows.map(r => {
       const e = catalogEntry(r.actionId ?? '');
-      const p = obj(r.payload) as { method?: string; path?: string; body?: unknown; before?: unknown; label?: string };
+      const p = obj(r.payload) as {
+        method?: string; path?: string; body?: unknown; before?: unknown; label?: string;
+        removal?: { takes: string; permanent: boolean; afterwards: string } | null;
+        secret?: { kind: string; label: string; min: number } | null;
+      };
       const named = NAMED[r.kind];
       const status = r.usedAt ? (r.outcome === 'cancelled' ? 'rejected' : r.outcome === 'failed' ? 'failed' : r.outcome === 'done' ? 'approved' : 'running') : r.expiresAt <= now ? 'expired' : 'waiting';
       const message = named ? namedMessage(r.kind, r.payload) : null;
@@ -62,7 +67,11 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
         id: r.id, kind: r.kind, status, action: named ?? e?.summary ?? r.actionId ?? 'Unknown action', actionId: r.actionId,
         target: named ? '' : s(p.label), request: named ? '' : `${method} ${s(p.path)}`.trim(),
         message, outside: message ? outsideAddresses(message.to, 'cc' in message ? message.cc : [], 'bcc' in message ? message.bcc : []) : [],
-        fields: named ? null : changeFields(method, p.before, p.body), list: !named && Array.isArray(p.body) ? p.body : null,
+        fields: named ? null : changeFields(method, p.before, p.body, !!p.removal), list: !named && Array.isArray(p.body) ? p.body : null,
+        // A removal: what it takes away, and whether it can be found again afterwards (owner, 22 Dec 2026).
+        removal: named ? null : p.removal ?? null,
+        // A password, PIN or door code the person types here; the AI never sent one. Approve needs it.
+        needsSecret: named ? null : p.secret ?? null,
         // The same fields the card shows and the approval checks (mcpChange.ts approvalTextRefusal).
         unsafe: approvalTextRefusal(r.kind, r.payload) !== null,
         app: appNameFor(r.redirectUsed, r.redirectUris, r.clientId ?? ''), proposedAt: r.proposedAt, sentAt: r.sentAt, expiresAt: r.expiresAt,
