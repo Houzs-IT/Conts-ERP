@@ -87,6 +87,6 @@ export const GLOSSARY: HowToTerm[] = [
     definition: "The supplier's bill recorded in the ERP: what the company owes them." },
   { term: 'Payment voucher', aliases: ['PV'], keywords: ['付款单'], company: 'both', labels: ['New Payment Voucher'], page: '/finance/payment-vouchers', guides: ['dc-pay-supplier'],
     definition: 'The record of a payment out to a supplier or contractor; checked, approved and posted by Full on the Ledger.' },
-  { term: 'Claim', aliases: ['expense claim', 'reimbursement', 'direct pay'], keywords: ['报销'], company: 'both', labels: ['My claims', 'Hand in'], page: '/my-claims', guides: ['hand-in-claim'],
-    definition: 'Money you paid for the company and want back (Claim to me), or a request for finance to pay a supplier directly (Direct pay).' },
+  { term: 'Claim', aliases: ['expense claim', 'reimbursement', 'direct pay', 'request payment'], keywords: ['报销'], company: 'both', labels: ['My claims', 'Hand in'], page: '/my-claims', guides: ['hand-in-claim'],
+    definition: 'Money you paid for the company and want back (Claim to me), or a request for finance to pay a supplier directly (Request payment).' },
 ];
