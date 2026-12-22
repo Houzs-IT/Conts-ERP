@@ -1,7 +1,10 @@
 /* Renovation mode (Conts, mig 0112): a sales order's lines room by room, for its page and its print. Pure. */
 
-/** Renovation mode: the order's room list and each line's room by item id. */
-export interface SoPrintRooms { order: string[]; byItem: Record<string, string> }
+export interface SoPrintRooms { order: string[]; byItem: Record<string, string>; breakBefore?: string[] }
+
+export function newPageRooms(sections: ReadonlyArray<{ heading: string; pageBreakBefore?: boolean }>): string[] {
+  return sections.filter((s) => s.pageBreakBefore).map((s) => s.heading.trim());
+}
 
 export const NOT_IN_A_ROOM = 'Other items';
 export function roomLabel(rooms: SoPrintRooms, itemId: string): string {

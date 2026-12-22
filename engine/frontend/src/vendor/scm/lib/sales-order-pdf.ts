@@ -745,11 +745,13 @@ export async function renderSalesOrderInto(
       { content: fmtRm(roomSubtotal, header.currency), styles: { fontStyle: 'bold', halign: 'right', fontSize: 7.5 } },
     ]);
   };
+  const pageStarts: number[] = [];
   orderedItems.forEach((it, itIdx) => {
     if (rooms) {
       const room = roomLabel(rooms, it.id);
       if (room !== lastGroup) {
         pushRoomSubtotal();
+        if (bodyRows.length > 0 && rooms.breakBefore?.some((x) => x.toLowerCase() === room.toLowerCase())) pageStarts.push(bodyRows.length);
         bodyRows.push([{ content: room.toUpperCase(), colSpan: cols, styles: sectionRowStyles }]);
         lastGroup = room;
         roomSubtotal = 0;
@@ -773,17 +775,21 @@ export async function renderSalesOrderInto(
   });
   pushRoomSubtotal();
 
-  autoTable(doc, {
-    startY: y,
-    head: [columns.map((column) => column.label)],
-    body: bodyRows,
-    theme: 'plain',
-    rowPageBreak: 'avoid',
-    styles: { ...DOC_TABLE_STYLES, fontSize: 8 },
-    headStyles: DOC_TABLE_HEAD_STYLES,
-    columnStyles: Object.fromEntries(columns.map((column, index) => [index, column.style])),
-    margin: { left: margin, right: margin },
-  });
+  const cuts = [0, ...pageStarts, bodyRows.length];
+  for (let i = 0; i < cuts.length - 1; i += 1) {
+    if (i > 0) doc.addPage();
+    autoTable(doc, {
+      startY: i > 0 ? margin : y,
+      head: [columns.map((column) => column.label)],
+      body: bodyRows.slice(cuts[i], cuts[i + 1]),
+      theme: 'plain',
+      rowPageBreak: 'avoid',
+      styles: { ...DOC_TABLE_STYLES, fontSize: 8 },
+      headStyles: DOC_TABLE_HEAD_STYLES,
+      columnStyles: Object.fromEntries(columns.map((column, index) => [index, column.style])),
+      margin: { left: margin, right: margin },
+    });
+  }
   // jspdf-autotable mutates doc by assigning the finished Table to
   // `doc.lastAutoTable`, whose `finalY` is the y the table ended on. jsPDF's
   // own types do not declare it, so read it off the shim. Verified against

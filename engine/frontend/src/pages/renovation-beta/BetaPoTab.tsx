@@ -369,7 +369,7 @@ export function BetaPoTab(p: BetaTabProps): ReactElement {
     try {
       const dates = timetable ? Object.fromEntries(lines.map((l) => [l.id, { orderOn: l.plan.orderOn, deliverOn: l.plan.deliverOn }])) : undefined;
       const itemOrder = tree.flatMap((c) => c.subs.flatMap((sub) => sub.items.map((l) => l.id)));
-      await downloadSoPdfs(d.sos, { rooms: shownRooms(), itemOrder, timetable: dates });
+      await downloadSoPdfs(d.sos, { rooms: shownRooms(), roomsAreSections: view === "area", itemOrder, timetable: dates });
     } catch (e) { p.onError(refusalText(e)); } finally { setExporting(false); }
   };
 

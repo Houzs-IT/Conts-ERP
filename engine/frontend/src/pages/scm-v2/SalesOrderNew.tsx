@@ -143,7 +143,7 @@ import { useStartingTerms } from '../../lib/renovation/paymentTerms';
 import { contractNotice, type ContractOutcome } from '../../conts/newContract';
 import { headerFromParty } from '../renovation/QuotationCustomerCard';
 import { QuotationCards, QuotationNotices } from './renovationQuotationChrome';
-import { blockFromQuote, discountLinesToHeader, grossSen, packageIntoForm, partyFromBlock, sectionsFromForm, seedQuoteForm, soFieldsFromBlock, withoutPackageRows, type QuoteSources } from './renovationQuotationForm';
+import { blockFromQuote, discountLinesToHeader, grossSen, marksAfterRoomChange, newPageFor, packageIntoForm, partyFromBlock, sectionsFromForm, seedQuoteForm, soFieldsFromBlock, withoutPackageRows, type QuoteSources } from './renovationQuotationForm';
 import { PaymentTermPicker } from './renovationSoInstalments';
 import { PackageConfirmDialog, PackagePickerDialog, type PackageAdd } from '../renovation/renovationPackagePick';
 import { usePackages } from '../../lib/renovation/renovationPackagesApi';
@@ -382,6 +382,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
   /* Rooms: the order's room list and each line's room by its rid. */
   const [renoRooms, setRenoRooms] = useState<string[]>([]);
   const [renoLineRoom, setRenoLineRoom] = useState<Record<string, string>>({});
+  const [renoPageBreaks, setRenoPageBreaks] = useState<Record<string, boolean>>({});
 
   // ── Items state ────────────────────────────────────────────────────
   /* HOOKKA pattern — each line is an inline editable card. First card is
@@ -475,6 +476,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
       }));
       if (copyRooms.data?.roomSections.length) {
         setRenoRooms(copyRooms.data.roomSections);
+        setRenoPageBreaks({});
         setRenoLineRoom(copiedLineRoom);
       }
     }
@@ -495,6 +497,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     setQuoteInstalments(revision.instalments);
     setQuoteBrandId(quotation.brandId);
     setRenoRooms(seed.rooms);
+    setRenoPageBreaks({});
     setRenoLineRoom(seed.lineRoom);
     setLines(seed.lines.map((l) => ({ ...newLine(), ...l, itemGroup: 'others', priceAuthored: true })));
     const b = blockFromQuote(revision.header, quotation.projectId);
@@ -1659,7 +1662,8 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
      The two header buttons both call onSave; only the flag differs. When the
      form was opened from a scan (fromScan), "Save as Draft" is the primary
      button so scanned orders default to draft for operator review. */
-  const quoteSections = quoteView ? sectionsFromForm(renoRooms, lines, renoLineRoom, quoteSources.current) : [];
+  const templateOnly = Boolean(quoteTemplateId) && lines.every((l) => l.itemCode.trim() === '');
+  const quoteSections = quoteView ? sectionsFromForm(renoRooms, lines, renoLineRoom, quoteSources.current, renoPageBreaks) : [];
   const quoteHeaderNow = (): { header: DocHeader | null; problems: string[] } => {
     const { patch, problems } = headerFromParty(partyFromBlock(blockRef.current));
     return { header: quoteHeader ? { ...quoteHeader, ...patch, ...soFieldsFromBlock(blockRef.current) } : null, problems };
@@ -1689,9 +1693,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     }
     setQuoteBusy(true);
     try {
-      const filled = lines.filter((l) => l.itemCode.trim() !== '');
-      /* A package template brings its own sections when no line was entered here. */
-      const formSections = quoteTemplateId && filled.length === 0 ? undefined : sectionsFromForm(renoRooms, lines, renoLineRoom, quoteSources.current);
+      const formSections = templateOnly ? undefined : sectionsFromForm(renoRooms, lines, renoLineRoom, quoteSources.current, renoPageBreaks);
       const discounted = formSections ? discountLinesToHeader(formSections, { docDiscountSen: 0, docDiscountLabel: '' }) : null;
       const sections = discounted?.sections;
       const num = (t: string) => (t.trim() === '' || Number.isNaN(Number(t.replace(/,/g, ''))) ? null : Number(t.replace(/,/g, '')));
@@ -2067,13 +2069,13 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
      filling the form after it loads, so only the person's own typing, picking or
      clicking inside the form marks it changed (quoteTouchedFor, per seed). */
   type QuoteDraft = {
-    lines: DraftLine[]; renoRooms: string[]; renoLineRoom: Record<string, string>;
+    lines: DraftLine[]; renoRooms: string[]; renoLineRoom: Record<string, string>; renoPageBreaks?: Record<string, boolean>;
     quoteHeader: DocHeader | null; quoteInstalments: Instalment[]; quoteBrandId: number | null; block: CustomerPropertyValue;
     /* The saved line behind each row, by row id: restored with the rows so they keep their saved lines. */
     sources: QuoteSources;
   };
   const quoteDraftJson = quoteView ? JSON.stringify({
-    lines, renoRooms, renoLineRoom, quoteHeader, quoteInstalments, quoteBrandId, block: blockValue, sources: quoteSources.current,
+    lines, renoRooms, renoLineRoom, renoPageBreaks, quoteHeader, quoteInstalments, quoteBrandId, block: blockValue, sources: quoteSources.current,
   } satisfies QuoteDraft) : '';
   const [quoteTouchedFor, setQuoteTouchedFor] = useState('');
   const quoteDirty = quoteView !== undefined && quoteTouchedFor === quoteSeedKey;
@@ -2093,7 +2095,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
       const d = quoteDraft.offered ? JSON.parse(quoteDraft.offered.v) as QuoteDraft : null;
       if (d && Array.isArray(d.lines) && d.sources) {
         quoteSources.current = d.sources;
-        setLines(d.lines); setRenoRooms(d.renoRooms); setRenoLineRoom(d.renoLineRoom);
+        setLines(d.lines); setRenoRooms(d.renoRooms); setRenoLineRoom(d.renoLineRoom); setRenoPageBreaks(d.renoPageBreaks ?? {});
         setQuoteHeader(d.quoteHeader); setQuoteInstalments(d.quoteInstalments); setQuoteBrandId(d.quoteBrandId);
         applyBlock(d.block);
         /* The project is editable on a draft now, so the restored one may differ from the saved one. */
@@ -2804,8 +2806,13 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
             rooms={renoRooms}
             onRoomsChange={(next, rename) => {
               setRenoRooms(next);
+              setRenoPageBreaks((m) => marksAfterRoomChange(m, next, quoteSources.current, rename && { ...rename, on: newPageFor(rename.from, m, quoteSources.current) }));
               if (rename) setRenoLineRoom((m) => Object.fromEntries(Object.entries(m).map(([k, r]) => [k, r === rename.from ? rename.to : r])));
             }}
+            pageBreak={asQuotation && !templateOnly ? {
+              isNewPage: (room) => newPageFor(room, renoPageBreaks, quoteSources.current),
+              set: (room, on) => setRenoPageBreaks((m) => ({ ...m, [room]: on })),
+            } : undefined}
             rows={lines.map((line) => ({ key: line.rid, room: renoLineRoom[line.rid] ?? '', amountSen: Math.max(0, grossSen(line.qty, line.unitPriceSen) - line.discountSen), render: (n: number, move?: ReactNode) => renderNewLine(line, n, move) }))}
             onRowRoom={(rid, room) => setRenoLineRoom((m) => ({ ...m, [rid]: room }))}
             onRowMove={(movedRid, targetRid, room, place) => {
