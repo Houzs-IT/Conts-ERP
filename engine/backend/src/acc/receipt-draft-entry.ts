@@ -63,20 +63,33 @@ export async function draftEntryBestEffort(
   }
 }
 
+/** A receipt waiting for the bank with no draft entry yet, as a person reads it (finance, 22 Dec 2026: the card named
+    only the payment's record id). */
+export type MissingDraft = {
+  source: 'SOPAY' | 'SIPAY'; paymentId: string;
+  orNumber: string | null; docNo: string | null; customerName: string | null; amountSen: number; paidAt: string | null;
+};
+
 /** The cash and transfer receipts still waiting for the bank that carry no draft entry yet: the ones recorded before
     drafts existed, and any whose draft a hiccup missed. Oldest first. */
 export async function receiptsWithoutDraftEntry(
   sb: Db, companyId: number,
-): Promise<{ ok: true; missing: Array<{ source: 'SOPAY' | 'SIPAY'; paymentId: string }> } | { ok: false; reason: string }> {
-  const waiting: Array<{ source: 'SOPAY' | 'SIPAY'; paymentId: string }> = [];
+): Promise<{ ok: true; missing: MissingDraft[] } | { ok: false; reason: string }> {
+  const waiting: MissingDraft[] = [];
   for (let lo = 0; ; lo += 1000) {
-    const { data, error } = await sb.from('acc_official_receipts').select('payment_source, payment_id, method, amount_sen')
+    const { data, error } = await sb.from('acc_official_receipts').select('payment_source, payment_id, method, amount_sen, or_number, doc_no, customer_name, paid_at')
       .eq('company_id', companyId).eq('status', 'DRAFT').order('id').range(lo, lo + 999);
     if (error) return { ok: false, reason: error.message };
-    const rows = (data ?? []) as Array<{ payment_source: string; payment_id: string; method: string; amount_sen: number }>;
+    const rows = (data ?? []) as Array<{
+      payment_source: string; payment_id: string; method: string; amount_sen: number;
+      or_number: string | null; doc_no: string | null; customer_name: string | null; paid_at: string | null;
+    }>;
     for (const r of rows) {
       if (!draftsWhileWaiting(r.method, r.amount_sen) || !r.payment_id) continue;
-      waiting.push({ source: r.payment_source === 'SIPAY' ? 'SIPAY' : 'SOPAY', paymentId: String(r.payment_id) });
+      waiting.push({
+        source: r.payment_source === 'SIPAY' ? 'SIPAY' : 'SOPAY', paymentId: String(r.payment_id),
+        orNumber: r.or_number, docNo: r.doc_no, customerName: r.customer_name, amountSen: Number(r.amount_sen), paidAt: r.paid_at,
+      });
     }
     if (rows.length < 1000) break;
   }
