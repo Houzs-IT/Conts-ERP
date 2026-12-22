@@ -29,11 +29,18 @@ const fetched: string[] = [];
 // The Unit report's totals for a month (Rental by contract type, finance 18 Dec 2026); splitDown makes it fail.
 const SPLIT = { ps: { income: 30_000, units: 2 }, lt: { income: 50_000, cost: 40_000, units: 1 }, r2r: { income: 10_000, cost: 12_000, units: 1 } };
 let splitDown = false;
+// Cleaning's cleans for Rental at their internal cost, from the records (chew, 22 Dec 2026); chargeDown makes it fail.
+const CHARGE = {
+  chargeSen: 30_000, cleans: 4, noCost: 1, ownerStay: 0,
+  kinds: [{ kind: "turnover", label: "Basic clean", cleans: 3, chargeSen: 21_000 }, { kind: "deep_clean", label: "Deep clean", cleans: 1, chargeSen: 9_000 }],
+};
+let chargeDown = false;
 vi.mock("../vendor/scm/lib/authed-fetch", () => ({
   authedFetch: vi.fn(async (url: string) => {
     fetched.push(url);
     if (url.startsWith("/accounting/sub-departments")) return SUBS;
     if (url.startsWith("/accounting/reports/rental-split")) { if (splitDown) throw new Error("The Unit report could not be reached."); return SPLIT; }
+    if (url.startsWith("/accounting/reports/cleaning-charge")) { if (chargeDown) throw new Error("The cleans could not be read."); return CHARGE; }
     if (url.includes("subDepartment=c")) return pnl(0, 20_000, 5_000);
     if (url.includes("department=rental")) return pnl(100_000, 20_000, 60_000);
     return pnl(150_000, 20_000, 70_000);
@@ -100,6 +107,44 @@ describe("profit and loss by department", () => {
     const table = await screen.findByRole("table", { name: "Profit and loss · Overall (whole company)" });
     await waitFor(() => expect(within(table).getAllByRole("columnheader")).toHaveLength(5));
     expect(within(table).getAllByRole("columnheader")[1]!.textContent).toMatch(/^Total /);
+  });
+
+  it("shows Cleaning from the records: its cleans for Rental at their internal cost, added to its income", async () => {
+    draw("cleaning");
+    expect(screen.getByRole("button", { name: "Records" }).getAttribute("aria-pressed")).toBe("true");
+    const table = await screen.findByRole("table", { name: "Profit and loss · Airbnb › Cleaning" });
+    const row = (label: string) => within(table).getByText(label).closest("tr")!;
+    await waitFor(() => expect(within(row("Cleans for Rental, at internal cost")).getByText("300.00")).toBeTruthy());
+    expect(within(row("Basic clean")).getByText("210.00")).toBeTruthy();
+    expect(within(row("Deep clean")).getByText("90.00")).toBeTruthy();
+    // The ledger's own income 200.00 (570-0000), and 300.00 from the records; the cost of sales 50.00.
+    expect(within(row("Total income")).getByText("500.00")).toBeTruthy();
+    expect(within(row("Gross profit")).getByText("450.00")).toBeTruthy();
+    expect(within(screen.getByRole("group", { name: "Total income" })).getByText("500.00")).toBeTruthy();
+    expect(screen.getByText(/is not booked in the ledger/)).toBeTruthy();
+    expect(screen.getByText(/1 finished clean on a unit has no internal cost/)).toBeTruthy();
+    expect(fetched.some((u) => u.startsWith("/accounting/reports/cleaning-charge?from="))).toBe(true);
+  });
+
+  it("shows Cleaning from the ledger alone when asked, and when the records do not load", async () => {
+    draw("cleaning");
+    fireEvent.click(screen.getByRole("button", { name: "Ledger" }));
+    const table = await screen.findByRole("table", { name: "Profit and loss · Airbnb › Cleaning" });
+    const row = (label: string) => within(table).getByText(label).closest("tr")!;
+    await waitFor(() => expect(within(row("Total income")).getByText("200.00")).toBeTruthy());
+    expect(within(table).queryByText("Cleans for Rental, at internal cost")).toBeNull();
+    expect(screen.getByText(/What Rental pays Cleaning for its cleans is not booked/)).toBeTruthy();
+  });
+
+  it("says so, and shows the ledger alone, when the cleaning records do not load", async () => {
+    chargeDown = true;
+    draw("cleaning");
+    expect(await screen.findByText(/did not load \(The cleans could not be read\.\), so this is the ledger alone/)).toBeTruthy();
+    const table = await screen.findByRole("table", { name: "Profit and loss · Airbnb › Cleaning" });
+    const row = (label: string) => within(table).getByText(label).closest("tr")!;
+    await waitFor(() => expect(within(row("Total income")).getByText("200.00")).toBeTruthy());
+    expect(within(table).queryByText("Cleans for Rental, at internal cost")).toBeNull();
+    chargeDown = false;
   });
 
   it("says so when the ledger has no Maintenance team", async () => {
