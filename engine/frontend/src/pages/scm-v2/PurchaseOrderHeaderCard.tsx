@@ -57,6 +57,9 @@ export interface PurchaseOrderHeaderCardProps {
   project: PoHeaderProject;
   notes: string;
   onNotesChange: (notes: string) => void;
+  /* CONTS-0138: the delivery date is not known yet. Ticked, the date gives way to ASAP. */
+  expectedAsap?: boolean;
+  onExpectedAsapChange?: (asap: boolean) => void;
 }
 
 const SUPPLIER_DATE_SLOTS = [
@@ -97,6 +100,7 @@ function RequiredLabel({ text }: { text: string }): ReactElement {
 export function PurchaseOrderHeaderCard({
   supplierId, creditorOptions, onCreditorChange, supplier, currency, dates, onDateChange,
   purchaseLocationId, warehouseOptions, onPurchaseLocationChange, project, notes, onNotesChange,
+  expectedAsap = false, onExpectedAsapChange,
 }: PurchaseOrderHeaderCardProps): ReactElement {
   const control = `${styles.fieldInput} ${layout.control}`;
   const dateControl = `${styles.fieldInput} ${layout.dateControl}`;
@@ -134,11 +138,18 @@ export function PurchaseOrderHeaderCard({
                 <RequiredLabel text="Date" />
                 <DateField fullWidth value={dates.poDate} onChange={(iso) => onDateChange('poDate', iso)} className={dateControl} />
               </label>
-              <label className={styles.field}>
+              <div className={styles.field}>
                 <span className={styles.fieldLabel}>Expected Delivery</span>
-                <DateField fullWidth value={dates.expectedAt} onChange={(iso) => onDateChange('expectedAt', iso)} className={dateControl} />
-                <span className={layout.caption}>Defaults to today</span>
-              </label>
+                {expectedAsap
+                  ? <input type="text" readOnly aria-label="Expected Delivery" value="ASAP" className={dateControl} />
+                  : <DateField fullWidth aria-label="Expected Delivery" value={dates.expectedAt} onChange={(iso) => onDateChange('expectedAt', iso)} className={dateControl} />}
+                {onExpectedAsapChange && (
+                  <label className={layout.caption}>
+                    <input type="checkbox" checked={expectedAsap} onChange={(e) => onExpectedAsapChange(e.target.checked)} /> ASAP
+                  </label>
+                )}
+                {!expectedAsap && <span className={layout.caption}>Defaults to today</span>}
+              </div>
             </div>
             <div className={styles.field}>
               <span className={styles.fieldLabel}>Project</span>

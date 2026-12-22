@@ -165,6 +165,8 @@ export type PoHeaderRow = PoHoldFields & {
   status: PoStatus;
   po_date: string;
   expected_at: string | null;
+  /** CONTS-0138 — the delivery date is not known yet (expected_at is then null). */
+  expected_asap?: boolean;
   /** Mig 0026 — supplier-revised header delivery dates. */
   supplier_delivery_date_2?: string | null;
   supplier_delivery_date_3?: string | null;

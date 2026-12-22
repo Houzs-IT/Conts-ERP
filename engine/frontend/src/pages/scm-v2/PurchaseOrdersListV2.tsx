@@ -403,9 +403,9 @@ function CardsGrid({ rows, onOpen }: { rows: PoHeaderRow[]; onOpen: (r: PoHeader
             </div>
             <div className="mt-1 flex items-center gap-2">
               <span className="text-[11.5px] text-ink-muted">{fmtDate(r.po_date)}</span>
-              {r.expected_at && (
+              {(r.expected_asap || r.expected_at) && (
                 <span className="text-[11.5px] text-ink-muted">
-                  · Expected {fmtDate(r.expected_at)}
+                  · Expected {r.expected_asap ? "ASAP" : fmtDate(r.expected_at)}
                 </span>
               )}
             </div>
@@ -511,7 +511,7 @@ function DetailDrawer({
                 <MetaItem k="PO date" v={fmtDate(row.po_date)} />
                 <MetaItem
                   k="Expected"
-                  v={row.expected_at ? fmtDate(row.expected_at) : "—"}
+                  v={row.expected_asap ? "ASAP" : row.expected_at ? fmtDate(row.expected_at) : "—"}
                 />
                 <MetaItem k="Currency" v={row.currency} />
                 <MetaItem k="Lines" v={row.items?.length ?? "—"} />
@@ -1345,7 +1345,7 @@ export function PurchaseOrdersListV2() {
         const late = isPastDue(r.expected_at, bucket === "open" || bucket === "partial");
         return (
           <span className={cn("text-[12.5px]", late ? OVERDUE_CLASS : "text-ink-secondary")} title={late ? "Expected date passed, goods not all received" : undefined}>
-            {fmtDate(r.expected_at)}
+            {r.expected_asap ? "ASAP" : fmtDate(r.expected_at)}
           </span>
         );
       },
