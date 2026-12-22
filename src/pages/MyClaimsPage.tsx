@@ -36,6 +36,7 @@ import { balanceSen, billLabel, canAskBalance, onBill, quoteTotalOfNote, updated
 import { depositSen, percentOf } from '../lib/deposit';
 import { paidBackBy } from '../lib/claimBank';
 import { MAX_CLAIM_FILES, poGoesTo, poNote, posOfAddress } from '../lib/claimPos';
+import { addReceipts, removeReceipt } from '../lib/claimReceipts';
 import { smallerPhotos } from '../lib/smallerPhoto';
 import { LinesEditor, blankLine, toLines, type LineDraft } from './claims/ClaimLines';
 import { ClaimPos, useClaimPos, useOnePo } from './claims/ClaimPos';
@@ -256,11 +257,12 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
   };
 
   async function pick(list: FileList) {
-    /* Several POs bring a receipt each, picked together or one by one: they add up, and the amounts are the POs' own. */
-    if (several) {
-      const all = [...files, ...Array.from(list)];
-      setProblem(all.length > MAX_CLAIM_FILES ? `One claim takes ${MAX_CLAIM_FILES} receipts at most.` : null);
-      setFiles(all.slice(0, MAX_CLAIM_FILES));
+    /* Receipts add up on one claim: a receipt for each of several POs (their amounts are the POs' own), or a photo picked
+       after the first for one PO. The amount is read from the first receipt only; a photo added later is kept, not read. */
+    if (kind === 'claim' && (several || files.length > 0)) {
+      const { files: all, refused } = addReceipts(files, Array.from(list), MAX_CLAIM_FILES);
+      setProblem(refused ? `One claim takes ${MAX_CLAIM_FILES} receipts at most.` : null);
+      setFiles(all);
       return;
     }
     /* The papers picked replace the ones before ("Click or drop to replace"); every page of one bill is picked together. */
@@ -340,7 +342,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
         const made = await postWithFiles<{ receiptNo: string; route: 'float' | 'finance' }>('/claims/receipts',
           { spendDate, amountSen: askedSen, note: note.trim() || undefined, lines: built.lines, ...bill,
             ...(several ? {} : { vendorName: vendorName.trim() || undefined, supplierId: supplier?.id, purchaseOrderId: poId || undefined }),
-            ...(paidTo ? { payBack: 'finance', ...paidTo.send } : {}) }, several ? await smallerPhotos(files) : files);
+            ...(paidTo ? { payBack: 'finance', ...paidTo.send } : {}) }, await smallerPhotos(files));
         toast({ tone: 'success', title: `Receipt ${made.receiptNo} handed in`, body: made.route === 'float' ? 'Your department\'s petty cash pays you back.' : `Finance pays ${paidTo?.name ?? 'you'} back by transfer.` });
       } else {
         const body = {
@@ -373,7 +375,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
       <FileDropRow label={kept.length ? 'Add more papers (optional)' : label} hint={hint} accept="image/*,application/pdf" multiple onPick={l => void pick(l)}
         busy={reading} compact />
       <ClaimPapers saved={kept} hrefOf={keptHref} picked={files} onRemoveSaved={fileId => setKept(k => k.filter(x => x.id !== fileId))}
-        onRemovePicked={index => setFiles(list => list.filter((_, position) => position !== index))} />
+        onRemovePicked={index => setFiles(list => removeReceipt(list, index))} />
     </>
   );
   const summary = (
@@ -437,7 +439,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
           )}
           <ClaimSection title={several ? 'Receipts' : 'Receipt'}>
             {several ? papersRow(files.length ? 'Add more receipts' : 'Add the receipts', `Photos or PDFs, ${MAX_CLAIM_FILES} at most on one claim.`)
-              : papersRow('Add the receipt', 'Photos or a PDF. The amount is read from it; check it before you send.')}
+              : papersRow(files.length ? 'Add more receipts' : 'Add the receipt', 'Photos or a PDF. The amount is read from it; check it before you send.')}
             <GridRow>
               <DateField label={several ? 'Date paid' : 'Date on the receipt'} required value={spendDate} onChange={v => { setSpendDate(v); dateTyped.current = true; }} max={todayMyt()} />
               {several ? <p className="m-0 min-w-0 text-meta text-muted-ink sm:col-span-2 sm:self-end sm:min-h-[var(--control-height)] sm:flex sm:items-center">When the receipts have different dates, use the latest.</p> : (
