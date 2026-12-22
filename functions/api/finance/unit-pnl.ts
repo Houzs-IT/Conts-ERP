@@ -69,6 +69,15 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     WHERE record_only AND category = 'electricity' AND incurred_on >= ? AND incurred_on < ? GROUP BY 1, 2`, `${all6[0]}-01`, monthEndExclusive(to)))
     .map(x => [`${x.unit_id}|${x.month}`, Number(x.amount)]));
 
+  // Costs of a unit the company bears itself (Paid by The Conts), by the month they count in: the owner's statement leaves
+  // them out (chew, 21 Dec 2026: "如果是公司承担的，就不应该算入业主报告里面吧"), so they come off what the company keeps,
+  // below the owner's portion.
+  const companyPaid = new Map((await all<{ unit_id: string; month: string; amount: number }>(env, `
+    SELECT unit_id, COALESCE(deduct_month, substr(incurred_on, 1, 7)) AS month, sum(amount)::int AS amount FROM expenses
+    WHERE charge_to = 'the_conts' AND NOT record_only AND unit_id IS NOT NULL
+      AND COALESCE(deduct_month, substr(incurred_on, 1, 7)) >= ? AND COALESCE(deduct_month, substr(incurred_on, 1, 7)) <= ? GROUP BY 1, 2`, all6[0], to))
+    .map(x => [`${x.unit_id}|${x.month}`, Number(x.amount)]));
+
   const units = new Map<string, { id: string; building: string; number: string; owner: string; contract: PnlContract; listings?: string[] }>();
   const rows: UnitMonthInput[] = [];
   const active = new Set<string>();
@@ -83,7 +92,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       // A rent to rent earns the contract's rent-out amount from its tenant as well as any stays (owner, 19 Nov 2026).
       const rentIn = contract === 'RTR' ? rentOut.get(`${m.unitId}|${month}`) ?? 0 : 0;
       const lateHere = late.get(`${m.unitId}|${month}`)?.amount ?? 0;
-      if (hasActivity(f) || rentIn || lateHere) active.add(m.unitId);
+      const paidHere = companyPaid.get(`${m.unitId}|${month}`) ?? 0;
+      if (hasActivity(f) || rentIn || lateHere || paidHere) active.add(m.unitId);
       const u = unitOf.get(m.unitId)!;
       const sum = (pick: (c: string) => boolean) => f.deductionGroups.filter(g => pick(g.category)).reduce((n, g) => n + g.amount, 0);
       // The statement's own income for each reservation this month: it stands in where a reservation has no guest total.
@@ -105,7 +115,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
         // tenancy's days, as locked), a fixed rent or rent to rent's rent, a guarantee; a yearly guarantee is checked once
         // a year, not month by month.
         ltGrr: isTenancy(m.terms.model) ? m.payoutBeforeAdjustments : contract !== 'PS' ? f.fixedRent : m.terms.model === 'management_guarantee' ? m.guarantee : 0,
-        nights: f.nights, days: f.days, recordOnlyElectricity: recordOnly.get(`${m.unitId}|${month}`) ?? 0, late: lateHere,
+        nights: f.nights, days: f.days, recordOnlyElectricity: recordOnly.get(`${m.unitId}|${month}`) ?? 0, late: lateHere, companyPaid: paidHere,
       });
     }
   }

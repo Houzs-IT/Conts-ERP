@@ -146,7 +146,7 @@ export function foldPnlRows(rows: readonly UnitMonthInput[], parentOf: ReadonlyM
       cleaning: add(r => r.cleaning), electricity: add(r => r.electricity), water: add(r => r.water), internet: add(r => r.internet),
       sewerage: add(r => r.sewerage), other: add(r => r.other), misc: add(r => r.misc), ltGrr: add(r => r.ltGrr),
       nights: add(r => r.nights), days: Math.max(...all.map(r => r.days)), recordOnlyElectricity: add(r => r.recordOnlyElectricity),
-      late: add(r => r.late),
+      late: add(r => r.late), companyPaid: add(r => r.companyPaid),
       ownerBaseSen: foldedOwnerBase(lead.contract, all.map(r => ({ o1: pnlShare(r), ltGrr: r.ltGrr }))),
     };
   });
