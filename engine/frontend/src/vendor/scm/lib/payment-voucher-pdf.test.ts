@@ -120,6 +120,18 @@ describe('the payment voucher sheet', () => {
     expect(has(draws, '2990-PI-2609-001')).toBe(true);
   });
 
+  test('a draft prints how far it has been signed: Draft, Prepared, Checked (finance, 22 Dec 2026)', async () => {
+    const unsigned = { status: 'DRAFT', submitted_at: null, checked_at: null, approved_at: null };
+    const says = async (over: Partial<PvPdfHeader>) => {
+      const draws = await render({ ...unsigned, ...over });
+      return ['Draft', 'Prepared', 'Checked', 'Approved', 'Cancelled'].filter((w) => draws.some((d) => d.text.replace(/^:\s*/, '') === w));
+    };
+    expect(await says({})).toEqual(['Draft']);
+    expect(await says({ submitted_at: '2026-12-22T01:00:00Z' })).toEqual(['Prepared']);
+    expect(await says({ submitted_at: '2026-12-22T01:00:00Z', checked_at: '2026-12-22T02:00:00Z' })).toEqual(['Checked']);
+    expect(await says({ status: 'CANCELLED', checked_at: '2026-12-22T02:00:00Z' })).toEqual(['Cancelled']);
+  });
+
   test('MYR spells the total in words; a foreign voucher must NOT, and shows the posted-to-GL line instead', async () => {
     const myr = await render();
     expect(has(myr, 'RINGGIT MALAYSIA')).toBe(true);
