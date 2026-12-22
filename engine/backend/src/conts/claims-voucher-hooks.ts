@@ -8,7 +8,7 @@
 // refund hooks beside it: a failure is logged and never undoes the voucher.
 import { linkedRequestStatus, requestStatus } from './payment-requests';
 import { postedPaid } from './request-vouchers';
-import { utilityAccrualBestEffort } from './utility-accrual';
+import { syncUtilityCostBestEffort } from './utility-accrual';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped as in the voucher routes */
 type Db = any;
@@ -57,8 +57,9 @@ export async function settleRequest(sb: Db, requestId: string): Promise<void> {
     : requestStatus(Number(req.amount_sen), paid, String(req.status));
   const was = String(req.status);
   if (next !== was) must(await sb.from('payment_requests').update({ status: next, updated_at: stamp() }).eq('id', requestId));
-  /* A utility bill's expense, against its accrual on the bill's own date, once it is paid (utility-accrual.ts). */
-  if (next === 'PAID' || was === 'PAID') await utilityAccrualBestEffort(sb, requestId, was, next);
+  /* A utility bill's cost stands from the day it is sent, paid or not (utility-accrual.ts): a payment, or a cancelled one,
+     changes nothing there, and a request from before that rule is brought in line. */
+  if (next !== was) await syncUtilityCostBestEffort(sb, requestId);
 }
 
 /** Every request paid through this AP invoice, settled again: its paid, status or total just moved (a voucher allocating

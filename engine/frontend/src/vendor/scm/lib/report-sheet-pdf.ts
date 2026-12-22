@@ -44,7 +44,7 @@ export const printedColumns = (t: SheetTable): PrintedColumn[] => {
     `beside` is that %, drawn small and grey to the amount's right, or null. */
 export function printedTable(t: SheetTable, fmt: (sen: number) => string = fmtSenPlain): { head: string[]; body: string[][]; beside: Array<Array<string | null>>; printed: PrintedColumn[] } {
   const printed = printedColumns(t);
-  const head = ['', ...printed.map((p) => p.label)];
+  const head = [t.title ?? '', ...printed.map((p) => p.label)];
   const cellText = (r: SheetRow, ci: number): string => sheetText(t.columns[ci]!, r.cells[ci] ?? null, fmt);
   const body = t.rows.map((r) => [r.label, ...printed.map((p) => (r.cells.length === 0 ? '' : cellText(r, p.cols[0]!)))]);
   const beside = t.rows.map((r) => [null, ...printed.map((p) => (r.cells.length === 0 || p.cols.length < 2 ? null : cellText(r, p.cols[1]!)))]);
@@ -67,15 +67,38 @@ export const printedStyle = (kind: SheetRowKind): PrintedStyle => {
 
 /** The page a sheet prints on: portrait A4 for a narrow statement, landscape
     A4 once a table prints more than four figure columns, landscape A3 past
-    eight — the paper grows, the type stays readable. */
+    eight — the paper grows, the type stays readable. Conts: past seven where a
+    % rides beside the amounts (a fiscal year to its seventh month prints
+    eight): the two do not fit an eighth of A4. */
 export type PrintedPage = { format: 'a4' | 'a3'; orientation: 'portrait' | 'landscape'; fontSize: number; labelW: number };
 export const pageFor = (sheet: ReportSheet): PrintedPage => {
-  const widest = Math.max(0, ...sheet.tables.map((t) => printedColumns(t).length));
+  const own = sheet.tables.filter((t) => !t.side);
+  const widest = Math.max(0, ...own.map((t) => printedColumns(t).length));
+  const most = own.some((t) => t.columns.some((c) => c.beside)) ? 7 : 8;
   if (widest <= 4) return { format: 'a4', orientation: 'portrait', fontSize: 8.5, labelW: Math.max(55, Math.min(110, 182 - widest * 30)) };
-  if (widest <= 8) return { format: 'a4', orientation: 'landscape', fontSize: 7, labelW: 80 };
+  if (widest <= most) return { format: 'a4', orientation: 'landscape', fontSize: 7, labelW: 80 };
   return { format: 'a3', orientation: 'landscape', fontSize: 6.5, labelW: 70 };
 };
 export const isLandscape = (sheet: ReportSheet): boolean => pageFor(sheet).orientation === 'landscape';
+
+/** Conts: how a side table prints on the page its report chose: its figures at the right edge, 38 mm each at most, the
+    name in the rest; smaller type past four figure columns, so that they fit upright. */
+export const sideFit = (t: SheetTable, page: PrintedPage, avail: number): { fontSize: number; labelW: number; figureW: number } => {
+  const n = Math.max(1, printedColumns(t).length);
+  const figureW = Math.min(38, (avail - 42) / n);
+  return { fontSize: n > 4 ? Math.min(7, page.fontSize) : page.fontSize, labelW: avail - n * figureW, figureW };
+};
+
+/** Conts: the name column's width, and each figure column's sideways (every one gets an equal share; upright the content
+    decides). `need` is what each figure column's widest amount, the % beside it and the padding take, in mm: where the
+    page's own share is less, an amount would break onto a second line, so the names give way, to 45 mm at the least. */
+export const columnRoom = (page: PrintedPage, avail: number, need: number[]): { labelW: number; figureW?: number } => {
+  const n = need.length;
+  const sideways = page.orientation === 'landscape' && n > 0;
+  const figures = sideways ? n * Math.max(...need) : need.reduce((sum, w) => sum + w, 0);
+  const labelW = Math.max(45, Math.min(page.labelW, avail - figures));
+  return sideways ? { labelW, figureW: (avail - labelW) / n } : { labelW };
+};
 
 type Lines = { top: number; right: number; bottom: number; left: number };
 const lines = (over: Partial<Lines>): Lines => ({ top: 0, right: 0, bottom: 0, left: 0, ...over });
@@ -93,9 +116,13 @@ export async function generateReportPdf(sheet: ReportSheet, opts: { fileName: st
   const pageW = doc.internal.pageSize.getWidth();
   const margin = 14;
   const avail = pageW - margin * 2;
-  /* A % beside its amount: a size and a half smaller, in the room `slot` keeps free at the cell's right. */
+  /* A % beside its amount: a size and a half smaller, in the room `slots` keeps free at the cell's right: a size's
+     worth, or what the column's widest % takes (Conts: a loss many times the income runs to five figures). */
   const pctFont = page.fontSize - 1.5;
-  const slot = page.fontSize * 1.05;
+  const widest = (texts: Array<string | null | undefined>, size: number): number => {
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(size);
+    return Math.max(0, ...texts.map((x) => (x ? doc.getTextWidth(x) : 0)));
+  };
   let y = drawHeader(doc, {
     docTitle: sheet.title.toUpperCase(),
     rightMeta: [...sheet.meta, { label: 'Printed', value: fmtDocStamp() }],
@@ -107,19 +134,20 @@ export async function generateReportPdf(sheet: ReportSheet, opts: { fileName: st
 
   for (const t of sheet.tables) {
     const p = printedTable(t, fmt);
-    const n = p.printed.length;
-    /* Sideways, every figure column gets an equal share; upright, the widest content decides. */
-    const figureW = page.orientation === 'landscape' && n > 0 ? (avail - page.labelW) / n : undefined;
+    const fit = t.side ? sideFit(t, page, avail) : null;
+    const fontSize = fit ? fit.fontSize : page.fontSize;
+    const slots = p.printed.map((c, i) => (c.cols.length > 1 ? Math.max(page.fontSize * 1.05, widest(p.beside.map((r) => r[i + 1]), pctFont) + 0.8) : 0));
+    const { labelW, figureW } = fit ?? columnRoom(page, avail, slots.map((slot, i) => widest(p.body.map((r) => r[i + 1]), fontSize) + slot + 3));
     autoTable(doc, {
       startY: y,
       head: [p.head],
       body: p.body,
       theme: 'plain',
       rowPageBreak: 'avoid',
-      styles: { ...DOC_TABLE_STYLES, fontSize: page.fontSize, cellPadding: { top: 1.2, bottom: 1.2, left: 1.5, right: 1.5 } },
+      styles: { ...DOC_TABLE_STYLES, fontSize, cellPadding: { top: 1.2, bottom: 1.2, left: 1.5, right: 1.5 } },
       headStyles: { ...DOC_TABLE_HEAD_STYLES, halign: 'right' },
       columnStyles: {
-        0: { cellWidth: page.labelW, halign: 'left' },
+        0: { cellWidth: labelW, halign: 'left' },
         ...Object.fromEntries(p.printed.map((_, i) => [i + 1, { halign: 'right' as const, ...(figureW ? { cellWidth: figureW } : {}) }])),
       },
       margin: { left: margin, right: margin },
@@ -142,7 +170,7 @@ export async function generateReportPdf(sheet: ReportSheet, opts: { fileName: st
           data.cell.styles.cellPadding = { top: row.kind === 'block' ? 3.5 : 1.2, bottom: 1.2, left: 1.5 + 3 * row.depth, right: 1.5 };
         } else if (pc && pc.cols.length > 1) {
           /* The amount keeps to the left of the slot the % is drawn in. */
-          data.cell.styles.cellPadding = { top: 1.2, bottom: 1.2, left: 1.5, right: 1.5 + slot };
+          data.cell.styles.cellPadding = { top: 1.2, bottom: 1.2, left: 1.5, right: 1.5 + slots[data.column.index - 1]! };
         }
       },
       didDrawCell: (data) => {

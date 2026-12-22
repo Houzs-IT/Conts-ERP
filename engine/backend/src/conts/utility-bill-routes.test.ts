@@ -247,3 +247,26 @@ describe('a waiting utility request taken back by the office when the owner paid
     expect(sb.tables.payment_requests[0].status).toBe('PART_PAID');
   });
 });
+
+describe("a bill's cost from the day it is sent (chew: 水电费的月份就跟回正确的月份，付款就跟回付款的月份)", () => {
+  const books = () => {
+    const sb = world();
+    sb.tables.accounts = ['420-0010', '650-0020'].map(code => ({ company_id: CO, account_code: code, account_name: code, account_type: 'X', parent_code: null, is_active: true }));
+    sb.tables.acc_company_settings = [{ company_id: CO, ledger_start_date: null, fiscal_year_end_month: 8 }];
+    return sb;
+  };
+  const live = (sb: ReturnType<typeof world>) => sb.tables.journal_entries.filter(j => j.source_type === 'UTA' && !j.reversed).map(j => [j.source_doc_no, j.entry_date]);
+  test("sent: booked against the accrual in the bill's month; taken back: reversed on its own day", async () => {
+    const sb = books();
+    const r = await ask(appFor(sb, FIN), { bills: [{ ...BILLS[0], billDate: '2026-10-31' }, { ...BILLS[1], billDate: '2026-11-14' }] });
+    expect(r.status).toBe(201);
+    const { id, requestNo } = await r.json() as { id: string; requestNo: string };
+    expect(live(sb)).toEqual([[`${requestNo}/2026-10-31`, '2026-10-31']]);
+    expect(sb.tables.journal_entry_lines.map(l => [l.account_code, l.debit_sen, l.credit_sen, l.unit_id])).toEqual([
+      ['650-0020', 13_118, 0, 'U1'], ['420-0010', 0, 13_118, 'U1'], ['650-0020', 4_510, 0, 'U2'], ['420-0010', 0, 4_510, 'U2'],
+    ]);
+    expect((await post(appFor(sb, FIN), `/utility-bills/payment-request/${id}/withdraw`, {})).status).toBe(200);
+    expect(live(sb)).toEqual([]);
+    expect(sb.tables.journal_entries.filter(j => j.source_type === 'UTA_REVERSAL').map(j => j.entry_date)).toEqual(['2026-10-31']);
+  });
+});
