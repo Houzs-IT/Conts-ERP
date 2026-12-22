@@ -112,3 +112,86 @@ describe('sales order PDF: column ticks', () => {
     expect(drawn.some((text) => text.includes('RM 1,500.00'))).toBe(true);
   });
 });
+
+/* A quotation with a header discount: one sofa at RM 26,600 and a RENO-DISCOUNT row of -RM 6,600 (renovation-so.ts:203-208). */
+async function printedQuote(
+  unticked: Partial<SoPdfColumns> = {},
+  pricedLineIds: string[] = [],
+): Promise<string[]> {
+  setBrandingCache({ ...DEFAULT_BRANDING, logoR2Key: '' }, 'HOUZS');
+  const [{ jsPDF }, { default: autoTable }, { renderSalesOrderInto }] = await Promise.all([
+    import('jspdf'),
+    import('jspdf-autotable'),
+    import('./sales-order-pdf'),
+  ]);
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const drawn = captureText(doc);
+  const line = (id: string, item_code: string, description: string, amount: number) => ({
+    id, item_group: 'RENOVATION', item_code, description, uom: 'LOT', qty: 1,
+    unit_price_sen: amount, discount_sen: 0, total_sen: amount, variants: null,
+  });
+  await renderSalesOrderInto(doc, autoTable, {
+    doc_no: 'QT-TEST-1', so_date: '2026-12-21', status: 'DRAFT',
+    debtor_code: 'C-1', debtor_name: 'Test Customer', agent: null,
+    branding: null, venue: null, ref: null, po_doc_no: null, phone: null,
+    address1: '1 Jalan Test', address2: null, address3: null, address4: null,
+    mattress_sofa_sen: 0, bedframe_sen: 0, accessories_sen: 0, others_sen: 0,
+    local_total_sen: 2000000, line_count: 2, currency: 'MYR', note: null, paid_sen_total: 0,
+  }, [
+    line('sofa', 'RN-SOFA', 'Three-seater sofa', 2660000),
+    line('disc', 'RENO-DISCOUNT', 'Discount', -660000),
+  ], [], [], {
+    quotation: true,
+    columns: { ...ALL_SO_PDF_COLUMNS, ...unticked },
+    pricedLineIds,
+  });
+  return drawn;
+}
+
+describe('sales order PDF: original total and per-line price (0129, 0130)', () => {
+  test('original total off by default: no Original total row, the net Total prints', async () => {
+    const drawn = await printedQuote();
+    expect(drawn).not.toContain('Original total');
+    expect(drawn.some((text) => text.includes('RM 20,000.00'))).toBe(true);
+  });
+
+  test('original total row prints the sum before the discount row when price and amount are unticked', async () => {
+    const drawn = await printedQuote({ original: true, price: false, discount: false, amount: false });
+    expect(drawn).toContain('Original total');
+    expect(drawn.some((text) => text.includes('RM 26,600.00'))).toBe(true);
+    expect(drawn.some((text) => text.includes('RM 20,000.00'))).toBe(true);
+    expect(drawn).not.toContain('Unit Price');
+    expect(drawn.some((text) => text.includes('Three-seater sofa'))).toBe(true);
+  });
+
+  test('a line discount (discount_sen, no header row) is summed back: original is the pre-discount sum', async () => {
+    setBrandingCache({ ...DEFAULT_BRANDING, logoR2Key: '' }, 'HOUZS');
+    const [{ jsPDF }, { default: autoTable }, { renderSalesOrderInto }] = await Promise.all([
+      import('jspdf'), import('jspdf-autotable'), import('./sales-order-pdf'),
+    ]);
+    const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+    const drawn = captureText(doc);
+    await renderSalesOrderInto(doc, autoTable, {
+      doc_no: 'SO-TEST-2', so_date: '2026-12-21', status: 'DRAFT', debtor_code: 'C-1', debtor_name: 'Test Customer', agent: null,
+      branding: null, venue: null, ref: null, po_doc_no: null, phone: null,
+      address1: null, address2: null, address3: null, address4: null,
+      mattress_sofa_sen: 0, bedframe_sen: 0, accessories_sen: 0, others_sen: 0,
+      local_total_sen: 2000000, line_count: 1, currency: 'MYR', note: null, paid_sen_total: 0,
+    }, [{
+      id: 'sofa', item_group: 'SOFA', item_code: 'SOFA-A', description: 'Sofa A', uom: 'UNIT', qty: 1,
+      unit_price_sen: 2660000, discount_sen: 660000, total_sen: 2000000, variants: null,
+    }], [], [], {
+      columns: { ...ALL_SO_PDF_COLUMNS, price: false, discount: false, amount: false, original: true },
+    });
+    expect(drawn).toContain('Original total');
+    expect(drawn.some((text) => text.includes('RM 26,600.00'))).toBe(true);
+    expect(drawn.some((text) => text.includes('RM 20,000.00'))).toBe(true);
+  });
+
+  test('pricedLineIds shows the unit price on that line only: the discount line keeps its price, the sofa loses it', async () => {
+    const drawn = await printedQuote({ price: false, discount: false, amount: false }, ['disc']);
+    expect(drawn).toContain('Unit Price');
+    expect(drawn.some((text) => text.includes('6,600.00'))).toBe(true);
+    expect(drawn.some((text) => text.includes('26,600.00') && !text.includes('Original'))).toBe(false);
+  });
+});
