@@ -251,6 +251,9 @@ const totalOf = (h: SiHeader, items: SiItem[]): number =>
 type OrderDeposit = {
   so_doc_no: string;
   order_collected_sen: number;
+  /** On a renovation contract AutoCount had: paid there beyond what AutoCount had billed, or (below 0) billed there and
+      not paid, which the order's money pays first. No row of its own. */
+  autocount_sen?: number;
   applied_sen: number;
   transactions: Array<{
     id: string;
@@ -1761,6 +1764,18 @@ export function SalesInvoiceDetailV2() {
                   .
                 </p>
                 <div className="divide-y divide-border">
+                  {(orderDeposit.autocount_sen ?? 0) !== 0 && (
+                    <div className="flex items-center justify-between gap-3 px-1 py-2 text-[13px]">
+                      <span className="text-ink-muted">
+                        {(orderDeposit.autocount_sen ?? 0) > 0
+                          ? "Paid in AutoCount before go-live, beyond what AutoCount had billed"
+                          : "Billed in AutoCount and not paid before go-live, so paid first"}
+                      </span>
+                      <span className="font-money font-semibold text-ink">
+                        {fmtMoney(orderDeposit.autocount_sen ?? 0, salesInvoice.currency)}
+                      </span>
+                    </div>
+                  )}
                   {orderDeposit.transactions.map((t) => (
                     <div key={t.id} className="flex items-center justify-between gap-3 px-1 py-2 text-[13px]">
                       <span className="text-ink-muted">

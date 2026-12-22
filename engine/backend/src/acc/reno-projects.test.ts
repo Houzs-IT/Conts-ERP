@@ -1,9 +1,12 @@
 /* Renovation project status rows (SOP 4.2.3; plan 2026-10-31-renovation-completion-dashboard.md Task 6). Pinned: the
    example contract's money, work, cost and margins; work ahead of money at 20 points; the gaps between instalments by
-   invoice and by payment; the old-contract flag passes through; another company's contracts never show. */
+   invoice and by payment; the old-contract flag passes through; another company's contracts never show; a contract
+   AutoCount had billed counts as invoiced, and its next instalment is the sales order page's. */
 import { describe, expect, it } from 'vitest';
 import { withPoLineProjects } from '../scm/lib/fake-po-line-projects';
 import { fakeSb, type Row } from '../scm/lib/fake-postgrest';
+import { assembleView } from '../scm/lib/renovation-billing';
+import { billedBeforeGoLiveOf } from './reno-paid-before-golive';
 import { renoProjectRows } from './reno-projects';
 
 const CO = 2;
@@ -213,6 +216,18 @@ describe('renovation project status rows', () => {
     expect(r).toMatchObject({ invoicedSen: 0, nextInstalment: { seq: 1, label: 'Deposit', amountSen: 1_500_000, trigger: 'manual' }, gapsByInvoiceDays: [null, null, null] });
   });
 
+  it('a last instalment given back by credit note is billed; once that note is cancelled it is due again', async () => {
+    /* RM 50,000 invoiced, then a VO takes the contract down to RM 40,000: the last instalment gives RM 10,000 back. */
+    const w = (status: string) => world({
+      mfg_sales_order_items: world().tables.mfg_sales_order_items.map((i) => (i.id === 'vo' ? { ...i, total_sen: -6_000_000 } : i)),
+      reno_instalment_bills: [...world().tables.reno_instalment_bills,
+        { so_doc_no: SO, seq: 3, kind: 'CREDIT_NOTE', amount_sen: -1_000_000, invoice_date: '2026-11-25', sales_invoice_id: null, credit_note_id: 'cn3' }],
+      acc_credit_notes: [{ id: 'cn3', company_id: CO, note_date: '2026-11-25', status }],
+    });
+    expect((await renoProjectRows(w('POSTED'), CO, '2026-11-30'))[0]).toMatchObject({ invoicedSen: 4_000_000, nextInstalment: null });
+    expect((await renoProjectRows(w('CANCELLED'), CO, '2026-11-30'))[0]).toMatchObject({ invoicedSen: 5_000_000, nextInstalment: { seq: 3, amountSen: -1_000_000 } });
+  });
+
   it('work ahead of money is flagged at 20 points', async () => {
     const [r] = await renoProjectRows(world(), CO, '2026-11-30');
     expect(r!.workAheadOfMoney).toBe(true); // 78.2% done, 18.2% collected
@@ -338,5 +353,95 @@ describe('close-out of a contract signed before go-live', () => {
     w.tables.journal_entries.push({ id: 'op', company_id: CO, source_type: 'OPENING', entry_date: '2026-10-31', posted: true });
     w.tables.journal_entry_lines.push({ id: 'o1', company_id: CO, journal_entry_id: 'op', account_code: '310-0001', debit_sen: 100, credit_sen: 0 });
     expect((await renoProjectRows(w, CO, '2026-11-30'))[0]!.closeOut!.checks[2]!.ok).toBe(true);
+  });
+});
+
+/* What AutoCount had taken of a contract before go-live (acc/reno-paid-before-golive billedBeforeGoLiveOf; 21 Dec 2026).
+   A contract whose figure is blank, one AutoCount had finished, showed 0.00 invoiced, no GP to date, "not yet invoiced"
+   on Close-out and its first instalment as the next to bill. The sales order page counts the whole of it. */
+describe('a contract AutoCount had billed before go-live', () => {
+  /** RM 100,000 on 10/40/50, signed before go-live, RM 65,500 spent, nothing invoiced here. */
+  const carried = (contract: Row, over: Record<string, Row[]> = {}) => {
+    const t = world().tables;
+    return world({
+      reno_so_contracts: [{ ...t.reno_so_contracts[0], doc_date: '2026-08-01', golive_contract_sen: 10_000_000, billed_before_golive_sen: null, golive_cost_sen: 1_000_000, ...contract }],
+      mfg_sales_order_items: [{ ...t.mfg_sales_order_items[0], created_at: '2026-08-01T03:00:00Z' }],
+      reno_instalment_bills: [], sales_invoices: [], sales_invoice_payments: [],
+      ...over,
+    });
+  };
+  const row = async (w: ReturnType<typeof world>, asOf = '2026-11-30') => (await renoProjectRows(w, CO, asOf))[0]!;
+  const nextOf = async (w: ReturnType<typeof world>, asOf?: string) => { const n = (await row(w, asOf)).nextInstalment; return n && [n.seq, n.amountSen]; };
+  const vo = (total: number, on: string): Row => ({ id: 'vo', doc_no: SO, company_id: CO, item_code: 'RN-VO', total_sen: total, line_cost_sen: 0, cancelled: false, created_at: `${on}T03:00:00Z` });
+
+  it('blank: the whole contract is invoiced, its GP to date shows, and nothing is left to bill', async () => {
+    expect(await row(carried({}))).toMatchObject({ invoicedSen: 10_000_000, nextInstalment: null, gpToDateBp: 3450 });
+  });
+
+  it('blank and handed over: Close-out says it is invoiced', async () => {
+    const w = carried({});
+    w.tables.projects[0]!.handed_over_at = '2026-11-28T04:00:00Z';
+    expect((await row(w)).closeOut!.checks.find((c) => c.key === 'billed')).toEqual({ key: 'billed', ok: true, text: 'Done' });
+  });
+
+  it('a figure given covers the instalments it reaches: the next one bills what is left of it', async () => {
+    const cases: Array<[number, [number, number] | null]> = [
+      [0, [1, 1_000_000]],            // none of it: from the start
+      [1_000_000, [2, 4_000_000]],    // the 1st, to the sen
+      [2_500_000, [2, 2_500_000]],    // part of the 2nd: the rest of the 2nd
+      [5_000_000, [3, 5_000_000]],    // the 1st and the 2nd
+      [10_000_000, null],
+    ];
+    for (const [sen, want] of cases) expect(await nextOf(carried({ billed_before_golive_sen: sen }))).toEqual(want);
+  });
+
+  it('a VO after go-live on a finished contract is all that is left to bill, from its own day', async () => {
+    const w = () => carried({}, { mfg_sales_order_items: [...carried({}).tables.mfg_sales_order_items, vo(1_000_000, '2026-11-20')] });
+    expect(await nextOf(w(), '2026-11-19')).toBeNull();
+    expect(await nextOf(w())).toEqual([3, 1_000_000]);
+    expect(await row(w())).toMatchObject({ invoicedSen: 10_000_000, revisedContractSen: 11_000_000 });
+  });
+
+  it('carries on from the invoices issued here; one cancelled is due again', async () => {
+    const billed = (status: string) => carried({ billed_before_golive_sen: 1_000_000 }, {
+      reno_instalment_bills: [{ so_doc_no: SO, seq: 2, kind: 'INVOICE', amount_sen: 4_000_000, invoice_date: '2026-11-13', sales_invoice_id: 'si2' }],
+      sales_invoices: [{ id: 'si2', company_id: CO, so_doc_no: SO, invoice_date: '2026-11-13', total_sen: 4_000_000, status }],
+    });
+    expect(await nextOf(billed('SENT'))).toEqual([3, 5_000_000]);
+    expect(await nextOf(billed('CANCELLED'))).toEqual([2, 4_000_000]);
+  });
+
+  it('a credit note comes off what counts as billed', async () => {
+    const w = carried({ billed_before_golive_sen: 1_000_000 }, {
+      mfg_sales_order_items: [...carried({}).tables.mfg_sales_order_items, { ...vo(-200_000, '2026-11-24'), item_code: 'RENO-CREDIT' }],
+      reno_contract_credits: [{ so_doc_no: SO, credit_note_id: 'cn1', amount_sen: 200_000 }],
+      acc_credit_notes: [{ id: 'cn1', company_id: CO, note_date: '2026-11-24', status: 'POSTED' }],
+    });
+    /* Half of RM 98,000 is due by the 2nd: RM 49,000 less the RM 8,000 still billed. */
+    expect(await nextOf(w)).toEqual([2, 4_100_000]);
+  });
+
+  it('is the sales order page\'s next instalment, whatever was billed where', async () => {
+    const schedule = world().tables.reno_doc_instalments.map((i) => ({ id: `i${i.seq}`, seq: i.seq, label: i.label, pctBp: i.pct_bp, description: '', stageCode: null, trigger: i.trigger }));
+    const amounts: Record<number, number> = { 1: 1_000_000, 2: 4_000_000, 3: 5_000_000 };
+    for (const before of [null, 0, 600_000, 1_000_000, 2_500_000, 5_000_000, 9_999_999, 10_000_000]) {
+      for (const here of [[], [1], [2], [1, 2], [2, 3]]) {
+        for (const change of [0, 1_000_000, -1_000_000]) {
+          const contract = { golive_contract_sen: 10_000_000, billed_before_golive_sen: before };
+          const w = carried(contract, {
+            mfg_sales_order_items: [...carried({}).tables.mfg_sales_order_items, vo(change, '2026-11-20')],
+            reno_instalment_bills: here.map((seq) => ({ so_doc_no: SO, seq, kind: 'INVOICE', amount_sen: amounts[seq], invoice_date: '2026-11-13', sales_invoice_id: `si${seq}` })),
+            sales_invoices: here.map((seq) => ({ id: `si${seq}`, company_id: CO, so_doc_no: SO, invoice_date: '2026-11-13', total_sen: amounts[seq], status: 'SENT' })),
+          });
+          const view = assembleView(SO, 'RENO_CONFIRMED', null, 10_000_000 + change, schedule, here.map((seq) => ({
+            instalment_id: `i${seq}`, seq, kind: 'INVOICE' as const, amount_sen: amounts[seq]!, invoice_date: '2026-11-13', invoice_number: null, sales_invoice_id: `si${seq}`,
+            note_number: null, credit_note_id: null, paid_sen: 0, si_status: 'SENT', cn_status: null,
+          })), 0, [], billedBeforeGoLiveOf(contract));
+          const r = await row(w);
+          const want = view.nextSeq == null ? null : [view.nextSeq, view.instalments.find((i) => i.seq === view.nextSeq)!.amountSen];
+          expect([before, here, change, r.nextInstalment && [r.nextInstalment.seq, r.nextInstalment.amountSen], r.invoicedSen]).toEqual([before, here, change, want, view.billedSen]);
+        }
+      }
+    }
   });
 });

@@ -140,9 +140,12 @@ export const useDuplicateSupplierBills = () => useQuery({
   retry: retryUnlessClientError,
 });
 
+/** A payment voucher that pays this bill (server: vouchersPaying); `amountSen` is what it put on this bill. */
+export type ApInvoicePayment = { id: string; pvNumber: string; voucherDate: string | null; status: string; amountSen: number; voucherTotalSen: number };
+
 export const useApInvoiceDetail = (id: string | null) => useQuery({
   queryKey: ['ap-invoice', id],
-  queryFn: () => authedFetch<{ invoice: ApInvoiceHeader; lines: ApInvoiceLine[]; supplier: { id: string; code: string; name: string } | null; requests?: ApInvoiceRequest[]; projects?: string[]; units?: string[] }>(`/ap-invoices/${id}`),
+  queryFn: () => authedFetch<{ invoice: ApInvoiceHeader; lines: ApInvoiceLine[]; supplier: { id: string; code: string; name: string } | null; requests?: ApInvoiceRequest[]; projects?: string[]; units?: string[]; payments?: ApInvoicePayment[] }>(`/ap-invoices/${id}`),
   enabled: !!id,
 });
 

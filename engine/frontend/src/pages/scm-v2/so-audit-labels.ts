@@ -15,6 +15,7 @@ const ACTIONS: Record<string, string> = {
   ADD_PAYMENT:    'Added payment',
   UPDATE_PAYMENT: 'Edited payment',
   DELETE_PAYMENT: 'Removed payment',
+  turned_into_contract: 'Turned into a renovation contract',
 };
 
 const FIELDS: Record<string, string> = {

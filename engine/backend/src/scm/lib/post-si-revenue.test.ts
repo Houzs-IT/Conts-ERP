@@ -295,6 +295,64 @@ describe('resyncSiRevenue — keeping the GL equal to the invoice', () => {
   });
 });
 
+/* Cleaning billed to an outside client named no department, so its income read as the renovation side's and showed on
+   that P&L (owner, 19 Dec 2026). */
+describe('cleaning billed to an outside client is Rental\'s Cleaning team\'s (Conts)', () => {
+  const TEAMS: Row[] = [
+    { id: 'sd-general', company_id: 1, department: 'rental', name: 'Rental (general)', fixed_key: 'rental_general', active: true, sort: 10 },
+    { id: 'sd-clean', company_id: 1, department: 'rental', name: 'Cleaning', fixed_key: null, active: true, sort: 30 },
+    { id: 'sd-dc', company_id: 1, department: 'supply', name: 'Renovation (Dream Crafter)', fixed_key: 'dreamcrafter', active: true, sort: 10 },
+  ];
+  const cleaning = (teams: Row[] = TEAMS, missing: Record<string, string[]> = {}) => {
+    const sb = world({
+      items: [{ id: 'l-1', sales_invoice_id: 'si-1', item_group: 'cleaning', line_total_sen: 388800 }],
+      binds: [...BINDS, { company_id: 1, group_code: 'CLEANING', sales_account: '570-0000', purchase_account: '670-0000' }],
+      missing,
+    });
+    sb.tables.acc_sub_departments = teams;
+    return sb;
+  };
+  const placed = (sb: ReturnType<typeof fakeSb>) =>
+    sb.tables.journal_entry_lines.map((l) => [l.account_code, l.debit_sen, l.credit_sen, l.department, l.sub_department_id ?? null]);
+
+  it('its income is the team\'s, and what the client owes is Rental\'s', async () => {
+    const sb = cleaning();
+    expect(await postSiRevenue(sb, INV)).toMatchObject({ ok: true, status: 'posted' });
+    expect(placed(sb)).toEqual([['300-0000', 388800, 0, 'rental', null], ['570-0000', 0, 388800, 'rental', 'sd-clean']]);
+  });
+
+  it('an edited invoice is voided and posted again in the same team', async () => {
+    const sb = cleaning();
+    await postSiRevenue(sb, INV);
+    sb.tables.sales_invoices[0]!.total_sen = 400000;
+    expect(await resyncSiRevenue(sb, INV)).toMatchObject({ ok: true, status: 'resynced' });
+    const income = placed(sb).filter((l) => l[0] === '570-0000');
+    expect(income).toHaveLength(3);
+    expect(income.every((l) => l[3] === 'rental' && l[4] === 'sd-clean')).toBe(true);
+    expect(income.reduce((n, l) => n + l[2] - l[1], 0)).toBe(400000);
+  });
+
+  it('with no Cleaning team it reads as Rental (general)', async () => {
+    const sb = cleaning(TEAMS.filter((t) => t.id !== 'sd-clean'));
+    expect(await postSiRevenue(sb, INV)).toMatchObject({ ok: true, status: 'posted' });
+    expect(placed(sb).map((l) => l.slice(3))).toEqual([['rental', null], ['rental', null]]);
+  });
+
+  it('teams that cannot be read: nothing is posted, so it is never booked to the wrong side', async () => {
+    const sb = cleaning(TEAMS, { acc_sub_departments: ['name'] });
+    const out = await postSiRevenue(sb, INV);
+    expect(out).toMatchObject({ ok: false, status: 'post_failed' });
+    expect(String((out as { reason?: string }).reason)).toContain('sub-departments');
+    expect(sb.tables.journal_entries).toHaveLength(0);
+  });
+
+  it('every other invoice stays in Supply chain and never waits for the teams', async () => {
+    const sb = world({ missing: { acc_sub_departments: ['name'] } });
+    expect(await postSiRevenue(sb, INV)).toMatchObject({ ok: true, status: 'posted' });
+    expect(placed(sb)).toEqual([['300-0000', 388800, 0, 'supply', null], ['500-0003', 0, 388800, 'supply', null]]);
+  });
+});
+
 describe('the ledger start date (Conts)', () => {
   const started = (over: World = {}) => {
     const sb = world(over);

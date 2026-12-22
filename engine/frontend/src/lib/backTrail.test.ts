@@ -35,6 +35,12 @@ describe('finance: Back opens the page\'s own list (finance, 10 Dec 2026)', () =
     const t = walk(['/scm/payment-vouchers?status=DRAFT', '/scm/payment-vouchers/new?type=ap', '/scm/payment-vouchers/pv-9']);
     expect(backTo(t, '/scm/payment-vouchers/pv-9')?.to).toBe('/scm/payment-vouchers?status=DRAFT');
   });
+  test('a voucher opened by its id that then shows its number: Back keeps the list\'s search (finance, 21 Dec 2026)', () => {
+    let t = walk(['/scm/payment-vouchers', '/scm/payment-vouchers?q=LIM+WEI', '/scm/payment-vouchers/f2755862-8e38-479b-ad03-2703cc17d215']);
+    t = recordVisit(t, '/scm/payment-vouchers/TC-Draft-2612-328', true);
+    expect(t).toEqual(['/scm/payment-vouchers?q=LIM+WEI', '/scm/payment-vouchers/TC-Draft-2612-328']);
+    expect(backTo(t, '/scm/payment-vouchers/TC-Draft-2612-328')?.to).toBe('/scm/payment-vouchers?q=LIM+WEI');
+  });
   test('an AP invoice opened from a voucher goes back to the voucher', () => {
     const t = walk(['/scm/payment-vouchers', '/scm/payment-vouchers/pv-1', '/scm/ap-invoices?open=ap-7']);
     expect(backTo(t, '/scm/ap-invoices?open=ap-7')?.to).toBe('/scm/payment-vouchers/pv-1');

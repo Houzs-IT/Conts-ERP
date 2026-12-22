@@ -103,6 +103,21 @@ export type BankEntryCandidate = {
   who?: string | null;
 };
 
+/** An official receipt still waiting for the bank that this money in could be (finance, 21 Dec 2026): the same amount
+    to the sen, recorded within a week. Confirming it posts its drafted entry on this bank and matches the line. */
+export type BankReceiptCandidate = {
+  id: number;
+  orNumber: string;
+  docNo: string | null;
+  customerName: string | null;
+  amountSen: number;
+  paidAt: string | null;
+  method: string | null;
+  daysApart: number;
+  /** The bank's text carries the customer's name, or the order / receipt number. */
+  named: boolean;
+};
+
 export type BankLine = {
   id: number;
   line_no: number;
@@ -130,6 +145,8 @@ export type BankLine = {
   matches: Array<{ je_no: string; amount_sen: number; match_reason: string | null }>;
   candidates: BankCandidate[];
   entryCandidates: BankEntryCandidate[];
+  /** Receipts waiting for the bank this credit could confirm. Absent from older servers. */
+  receiptCandidates?: BankReceiptCandidate[];
   /** On a DuitNow QR credit only (kind QR). */
   qr_sales?: BankQrSales;
 };
@@ -284,6 +301,22 @@ export const useBookBankReceipt = () => {
         `/accounting/bank/lines/${lineId}/receipt`, { method: 'POST', body: JSON.stringify(charge ? { allocations, charge } : { allocations }) },
       ),
     onSuccess: () => invalidateAfterBankPosting(qc),
+  });
+};
+
+/** "This money in is that receipt": the receipt is confirmed on this bank, its entry posts, and the line is matched. */
+export const useConfirmBankReceipt = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ lineId, receiptId }: { lineId: number; receiptId: number }) =>
+      authedFetch<{ ok: boolean; status: 'matched' | 'confirmed'; orNumber: string; jeNo: string | null; note?: string | null }>(
+        `/accounting/bank/lines/${lineId}/confirm-receipt`, { method: 'POST', body: JSON.stringify({ receiptId }) },
+      ),
+    onSuccess: () => {
+      invalidateAfterBankPosting(qc);
+      void qc.invalidateQueries({ queryKey: ['official-receipts'] });
+      void qc.invalidateQueries({ queryKey: ['official-receipts-check'] });
+    },
   });
 };
 

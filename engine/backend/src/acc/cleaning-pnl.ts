@@ -31,7 +31,7 @@ import { requireActiveCompanyId } from '../scm/lib/companyScope';
 import { canReadBooks } from '../scm/lib/houzs-perms';
 import { paginateAll } from '../scm/lib/paginate-all';
 import { countedLines, pnlTypes } from './sub-department-spend';
-import { defaultSubDepartment, loadSubDepartments, type SubDepartment } from '../conts/sub-departments';
+import { cleaningTeam, defaultSubDepartment, loadSubDepartments, type SubDepartment } from '../conts/sub-departments';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- Hono context and PostgREST client, untyped throughout the acc layer */
 type Ctx = any;
@@ -107,10 +107,6 @@ export function splitCleans(jobs: readonly CleanJob[]): Pick<CleaningPnl, 'rows'
     checks: { noPrice, noPay, notCharged },
   };
 }
-
-/** The ledger's Cleaning sub-department: a rental team named for cleaning. */
-export const cleaningTeam = (list: readonly SubDepartment[]): SubDepartment | null =>
-  list.filter((s) => s.department === 'rental' && !s.fixedKey && /\bclean/i.test(s.name)).sort((a, b) => Number(b.active) - Number(a.active) || a.sort - b.sort)[0] ?? null;
 
 /** The Cleaning team's expense lines in [from, to] with the laundry left under Rental (general), and the other
  *  cleaning lines left there. With no Cleaning team, the laundry is only listed too. */

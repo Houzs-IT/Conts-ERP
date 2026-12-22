@@ -128,6 +128,7 @@ vi.mock('./bank-queries', () => ({
   useBookBankReceipt: () => ({ mutate: state.book, mutateAsync: vi.fn(), isPending: false, isError: false, error: null }),
   useMatchBankGroup: () => ({ mutate: vi.fn(), isPending: false, isError: false, error: null }),
   useMatchBankLine: () => ({ mutate: state.match, mutateAsync: vi.fn(), isPending: false, isError: false, error: null }),
+  useConfirmBankReceipt: () => ({ mutate: vi.fn(), isPending: false, isError: false, error: null, data: undefined }),
   fetchBankMonth: vi.fn(),
   invalidateAfterBankPosting: vi.fn(),
   useIgnoreBankLine: () => ({ mutate: vi.fn(), isPending: false, isError: false, error: null }),

@@ -25,10 +25,11 @@ import {
   setQuotationStatus, type QuotationStatus, type RenoActor,
 } from '../lib/renovation-quotation';
 import { convertQuotationToSo, patchContract, readContract, setContractStatus, type RenoSoStatus } from '../lib/renovation-so';
+import { readTurnFacts, suggestAccounts, turnOrderIntoContract, turnPreview, type TurnInput } from '../lib/renovation-from-order';
 import { previewPoSplit, raisePos } from '../lib/renovation-po-split';
 import { billingView, billInstalment, creditContract } from '../lib/renovation-billing';
 import { applyCustomerCreditToSi } from '../lib/customer-credits';
-import { recomputeSiPaid } from '../lib/si-order-deposit';
+import { recomputeSiPaid, recomputeSiPaidForOrder } from '../lib/si-order-deposit';
 import { approveVo, createVoWithEdits, listPoFlags, quickVo, readVo, resolvePoFlag, saveVo, saveVoEdits, setVoStatus, type QuickLineEdit, type QuickLineAdd } from '../lib/renovation-vo';
 import { voucherForPoPayment } from '../lib/renovation-po-voucher';
 import { applyDefaultPoSchedule, readPoSchedule, recordPoPayment, releasePoInstalment, savePoSchedule, takeBackPoPayment } from '../lib/renovation-po-schedule';
@@ -37,6 +38,7 @@ import { normaliseHeader, normaliseInstalments, normalisePoSchedule, normaliseSe
 import { onRenovationSoLinesChanged } from '../lib/renovation-hooks';
 import { postSiRevenue } from '../lib/post-si-revenue';
 import { cancelGate, contractPostingState, postContractCancel, postContractChange } from '../../acc/reno-ledger';
+import { bookPaymentsOnCustomer, type RebookResult } from '../../acc/reno-order-payments';
 import { applyGoLiveCorrection, goLiveCorrectionPreview, goLiveCorrectionProblems, readGoLiveCorrectionState } from '../../acc/reno-golive-correction';
 import { paidBeforeGoLiveOf } from '../../acc/reno-paid-before-golive';
 import { CREDIT_NOTE_HEADER, postCreditNote } from '../../acc/credit-notes';
@@ -225,6 +227,18 @@ async function postContractAfterCommit(c: C, actor: RenoActor, soDocNo: string, 
   }
 }
 
+/** After an order became a contract: its payments move to the contract's customer and the contract posts. After the
+    commit, so a refusal here never reads as "nothing was saved": each is reported on its own. */
+export async function bookNewContract(c: C, actor: RenoActor, soDocNo: string, soDate: string): Promise<{ payments: RebookResult; posting: { status: string; reason?: string } }> {
+  let payments: RebookResult;
+  try {
+    payments = await bookPaymentsOnCustomer(c.get('supabase'), { companyId: actor.companyId, soDocNo });
+  } catch (err) {
+    payments = { ok: false, reason: err instanceof Error ? err.message : String(err) };
+  }
+  return { payments, posting: await postContractAfterCommit(c, actor, soDocNo, soDate) };
+}
+
 renovation.post('/quotations/:id/save-as-template', handle(PERM.quote, async (c, { tx, sqlRead }) => {
   const b = await json(c);
   const q = await getQuotation(sqlRead, param(c, 'id'), actorOf(c).companyId, b.revNo ? intParam(b.revNo, 'revNo') : undefined);
@@ -384,6 +398,9 @@ async function cancelContract(c: C, tx: <T>(f: (db: RenoDb) => Promise<T>) => Pr
   } catch (err) {
     posting = { status: 'post_failed', reason: err instanceof Error ? err.message : String(err) };
   }
+  /* What was paid in AutoCount no longer counts on the contract: it is the customer's credit again
+     (acc/reno-paid-before-golive). Its invoices may not go on reading PAID by it. */
+  await recomputeSiPaidForOrder(c.get('supabase'), docNo, actor.companyId);
   return { ...out, posting };
 }
 
@@ -442,7 +459,20 @@ renovation.get('/sales-orders/:docNo/billing', handle(null, async (c, { sqlRead 
   c.json(await billingView(sqlRead, param(c, 'docNo'), actorOf(c).companyId))));
 
 /* A paid invoice that was cancelled left its money as customer credit, and a new bill spends it as every other invoice does.
-   After commit, because a failure must not undo the bill: the credit stands and the invoice reads unpaid. */
+   Then its status, as every other invoice gets it: money already on the contract, what was paid in AutoCount included
+   (lib/si-order-deposit), pays it from the start. After commit, because a failure must not undo the bill: the credit
+   stands and the invoice reads unpaid. */
+async function settleNewBill(c: Context<{ Bindings: Env; Variables: Variables }>, siId: string): Promise<number> {
+  const sb = c.get('supabase');
+  const applied = await spendCustomerCredit(c, siId);
+  try {
+    await recomputeSiPaid(sb, siId);
+  } catch (e) {
+    console.error('[si-recompute-paid] a new bill was not rolled', siId, e);
+  }
+  return applied;
+}
+
 async function spendCustomerCredit(c: Context<{ Bindings: Env; Variables: Variables }>, siId: string): Promise<number> {
   const sb = c.get('supabase');
   try {
@@ -454,7 +484,6 @@ async function spendCustomerCredit(c: Context<{ Bindings: Env; Variables: Variab
       debtorCode: si.debtor_code, debtorName: si.debtor_name, siId, siNumber: si.invoice_number,
       remainingDueSen: Math.max(0, Number(si.total_sen) - Number(si.paid_sen ?? 0)), createdBy: c.get('user')?.id,
     });
-    if (res.applied > 0) await recomputeSiPaid(sb, siId);
     return res.applied;
   } catch (e) {
     console.error('[customer-credit] apply-on-bill failed', siId, e);
@@ -526,7 +555,7 @@ renovation.post('/sales-orders/:docNo/instalments/:id/bill', handle(null, async 
   } catch (err) {
     posting = { status: 'post_failed', reason: err instanceof Error ? err.message : String(err) };
   }
-  const creditApplied = result.kind === 'INVOICE' && result.salesInvoiceId ? await spendCustomerCredit(c, result.salesInvoiceId) : 0;
+  const creditApplied = result.kind === 'INVOICE' && result.salesInvoiceId ? await settleNewBill(c, result.salesInvoiceId) : 0;
   const einvoice = result.kind === 'INVOICE' ? await warningAfterPosting(c, actor, 'INVOICE', result.invoiceNumber)
     : result.kind === 'CREDIT_NOTE' ? await warningAfterPosting(c, actor, 'CREDIT_NOTE', result.noteNumber) : null;
   return c.json({ ...result, posting, creditApplied, einvoiceWarning: einvoice }, 201);
@@ -649,6 +678,37 @@ renovation.post('/sales-orders/:docNo/golive-correction', handle(PERM.voApply, a
   /* The contract now equals its seeded amount: 'in_step', nothing to post. */
   const posting = await contractPostingState(sb, { companyId: actor.companyId, soDocNo: input.soDocNo });
   return c.json({ ok: true, contractSen: input.contractSen, paidSen: paidAfter, posting });
+}));
+
+/* An ordinary sales order turned into the renovation contract it should have been (lib/renovation-from-order; owner,
+   19 Dec 2026). { customerCode?, advanceAccountCode?, receivedSen?, version, dryRun? } → dryRun: { ok, preview }; else
+   the order becomes a contract in one transaction, then its payments move to the contract's customer and the contract
+   posts. Each of those can be refused on its own and is reported; sending it again on an order turned here finishes
+   only what is left. Finance's alone (the ledger's post permission). */
+const TURN_BODY = z.object({
+  customerCode: z.string().nullish(), advanceAccountCode: z.string().nullish(), receivedSen: z.number().int().nullish(),
+  version: z.number().int().optional(), dryRun: z.boolean().optional(),
+});
+
+renovation.post('/sales-orders/:docNo/turn-into-contract', handle(FINANCE_POST, async (c, { tx, sqlRead }) => {
+  const s = TURN_BODY.safeParse(await json(c));
+  if (!s.success) throw new RenoError(400, 'invalid_body', 'Send customerCode, advanceAccountCode, receivedSen (in sen) and the version of the order.');
+  const actor = actorOf(c);
+  const input: TurnInput = {
+    soDocNo: param(c, 'docNo'), customerCode: s.data.customerCode?.trim() || null, advanceAccountCode: s.data.advanceAccountCode?.trim() || null,
+    receivedSen: s.data.receivedSen ?? null,
+  };
+  const facts = await readTurnFacts(sqlRead, actor.companyId, input);
+  const preview = turnPreview(facts, input, await suggestAccounts(sqlRead, actor.companyId, facts));
+  if (s.data.dryRun) return c.json({ ok: true, preview });
+  if (preview.problems.length) return c.json({ error: 'order_not_ready', message: `Nothing was changed: ${preview.problems.join(' ')}`, preview }, 409);
+  if (!preview.turned) {
+    if (s.data.version === undefined) throw new RenoError(400, 'invalid_body', 'Send the version of the order that was checked.');
+    const version = s.data.version;
+    await tx((db) => turnOrderIntoContract(db, actor, input, version));
+    await onRenovationSoLinesChanged(input.soDocNo, sqlRead);
+  }
+  return c.json({ ok: true, soDocNo: input.soDocNo, ...await bookNewContract(c, actor, input.soDocNo, preview.soDate) });
 }));
 
 async function runQuickVo(

@@ -4,7 +4,7 @@
 // list or ledger it was started from, not to the blank form. Opened with nothing behind it (a link, a fresh tab), Back
 // falls to the page's own list as before. sessionStorage, per tab, same-origin paths only.
 import { useEffect } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigationType } from "react-router-dom";
 
 export const BACK_TRAIL_KEY = "conts.backTrail.v1";
 const MAX = 40;
@@ -30,11 +30,14 @@ export function isPassThrough(p: string): boolean {
   return /\/(new|scan)$/.test(path) || /\/new\//.test(path) || q.has("edit") || q.has("copyFrom") || q.has("print");
 }
 
-/** Keep the trail: a new page is added; the same page with another query (a filter, a tab) replaces its own entry. */
-export function recordVisit(trail: string[], here: string): string[] {
+/** Keep the trail: a new page is added; the same page with another query (a filter, a tab) replaces its own entry, and
+ *  so does a page that only renamed its own address (`replaced`: a voucher opened by its id that then shows its number,
+ *  /scm/payment-vouchers/<id> → /TC-HPV-…). Kept as two pages, Back from the number went to the id, not the list it was
+ *  opened from, and finance's list lost its search (finance, 21 Dec 2026). */
+export function recordVisit(trail: string[], here: string, replaced = false): string[] {
   const last = trail.at(-1);
   if (last === here) return trail;
-  if (last != null && pathOf(last) === pathOf(here)) return [...trail.slice(0, -1), here];
+  if (last != null && (replaced || pathOf(last) === pathOf(here))) return [...trail.slice(0, -1), here];
   return [...trail, here];
 }
 
@@ -76,7 +79,8 @@ export function takeBack(here: string): string | null {
 /** Records every page this tab opens; mounted once, inside the router. */
 export function BackTrailRecorder(): null {
   const loc = useLocation();
+  const replaced = useNavigationType() === "REPLACE";
   const here = `${loc.pathname}${loc.search}`;
-  useEffect(() => { write(recordVisit(read(), here)); }, [here]);
+  useEffect(() => { write(recordVisit(read(), here, replaced)); }, [here]); // eslint-disable-line react-hooks/exhaustive-deps
   return null;
 }

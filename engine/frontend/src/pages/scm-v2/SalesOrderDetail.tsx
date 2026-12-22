@@ -49,10 +49,13 @@ import { roomOrdered } from '../../vendor/scm/lib/so-print-rooms';
 import { addLineHref } from '../../vendor/scm/lib/add-line-handoff';
 import { RenovationSoOrderInfo } from './RenovationSoOrderInfo';
 import { SoAreaLines, SoLinesViewToggle, type SoLinesView } from './renovationSoAreaLines';
+import { confirmDraftQuestion } from '../../conts/newContract';
 import { SoInstalments, SoInstalmentsEdit, instalmentRows, nextInstalmentSen, paymentSlots, useSoInstalments } from './renovationSoInstalments';
+import { ContractProjectCard } from '../renovation/ContractProjectCard';
 import { ContractQuickLinks, ContractSections, InstalmentBillDialog } from '../renovation/RenovationSalesOrder';
 import { useBrands, useContract } from '../../lib/renovation/api';
 import { SaveAsPackageDialog } from '../renovation/renovationPackagePick';
+import { TurnOrderButton } from '../../conts/TurnOrderIntoContract';
 import { SPEC_LOCKED_NOTE } from '../renovation-beta/renovationBetaLines';
 import {
   Field, SoAddressFields, SoCustomerFields, SoDetailAsideCards, SoDetailHeader, SoEmergencyFields, SoOrderInfoFields, SoRecentActivityCard,
@@ -196,7 +199,7 @@ import styles from './SalesOrderDetail.module.css';
 import { CustomerBlock } from '../projects/renovation/CustomerBlock';
 import { soInfoApi, useSoInfoLists, useSoRooms } from '../projects/renovation/customerPropertyApi';
 import {
-  EMPTY_CUSTOMER_PROPERTY, mergeProjectIntoSo, missingFields, toRenovationBlock,
+  EMPTY_CUSTOMER_PROPERTY, mergeProjectIntoSo, missingFields, quoteBrandFor, toRenovationBlock,
   type CustomerPropertyValue, type ProjectShared,
 } from '../projects/renovation/customerPropertyModel';
 import { soInfoErrorText } from '../projects/renovation/customerPropertyApi';
@@ -2225,6 +2228,9 @@ export const SalesOrderDetail = () => {
     && !instalmentsQ.data.instalments.some((instalment) => instalment.bill || instalment.billedBeforeGoLive)
     && (instalmentsQ.data.instalments.length === 0 || (instalmentsQ.data.orderPaidSen ?? 0) + (instalmentsQ.data.orderWaitingSen ?? 0) === 0)
     && (can('scm.renovation.terms') || can('scm.renovation.quote'));
+  /* The brand whose payment terms are offered: the contract's, else its project's, else the one written on the order. */
+  const termsBrandId = printLayoutState.renoRooms?.brand?.id
+    ?? quoteBrandFor({ brand: printLayoutState.renoRooms?.project?.brand ?? header.branding }, brandsQ.data?.brands ?? []);
   const canOfferPayEdit  = !migratedLocked && !isDraftSo && !isCancelled && !isEditing;
   const canEditPayments  = !migratedLocked && (isDraftSo || (!isCancelled && (isEditing || payEditing)));
 
@@ -2510,6 +2516,10 @@ export const SalesOrderDetail = () => {
             <Button variant="ghost" icon={<History size={14} />} onClick={() => setHistoryOpen(true)}>History</Button>
             <Button variant="ghost" icon={<Share2 size={14} />} onClick={() => setRelMapOpen(true)}>Relationship Map</Button>
             <Button variant="secondary" icon={<Printer size={14} />} onClick={print.openPreview}>Print PDF</Button>
+            {!isEditing && (
+              <TurnOrderButton docNo={header.doc_no} soKind={header.so_kind} status={header.status}
+                turned={(auditQ.data ?? []).some((e) => e.action === 'turned_into_contract')} />
+            )}
             {header.so_kind === 'RENOVATION' && contractQ.data && can('scm.renovation.quote') && (
               <>
                 <Button variant="secondary" icon={<FileDown size={14} />} onClick={() => setIsSavingPackage(true)}>Save as package</Button>
@@ -2630,7 +2640,9 @@ export const SalesOrderDetail = () => {
               <FileText {...ICON} />
               <span>
                 <strong>Draft — not yet confirmed.</strong>{' '}
-                Review and Confirm to make it a live order (it stays out of MRP / PO / DO until then).
+                {printLayoutState.renoMode
+                  ? 'Confirm it and it becomes its project\'s contract. It needs its project, payment terms and price first.'
+                  : 'Review and Confirm to make it a live order (it stays out of MRP / PO / DO until then).'}
               </span>
             </span>
             <div className="flex shrink-0 items-center gap-2">
@@ -2647,7 +2659,7 @@ export const SalesOrderDetail = () => {
               </Button>
               <Button variant="primary"
                 onClick={async () => {
-                  if (!(await askConfirm({
+                  if (!(await askConfirm(printLayoutState.renoMode ? confirmDraftQuestion(header.doc_no) : {
                     title: `Confirm ${header.doc_no}?`,
                     body: 'This turns the draft into a live, confirmed sales order — it will appear in MRP / PO / DO flows and KPIs.',
                     confirmLabel: 'Confirm Order',
@@ -2659,6 +2671,11 @@ export const SalesOrderDetail = () => {
               </Button>
             </div>
           </div>
+        )}
+
+        {/* Conts: a renovation draft needs its project before it can be confirmed (owner, 21 Dec 2026). */}
+        {isDraftSo && !isEditing && printLayoutState.renoRooms?.project === null && (
+          <ContractProjectCard docNo={header.doc_no} projectId={null} canWrite={can('projects.write')} />
         )}
 
         {/* ── Lock banner ─────────────────────────────────────────── */}
@@ -2998,7 +3015,7 @@ export const SalesOrderDetail = () => {
               aboveRows={<>
                 {canEditInstalments && (isEditingInstalments
                   ? <SoInstalmentsEdit docNo={header.doc_no} view={instalmentsQ.data} totalSen={instalmentsQ.data.revisedContractSen}
-                      canCustomise={can('scm.renovation.terms')} onClose={() => setIsEditingInstalments(false)}
+                      brandId={termsBrandId} canCustomise={can('scm.renovation.terms')} onClose={() => setIsEditingInstalments(false)}
                       onError={(message) => { void notify({ title: 'Payment percentages did not save', body: message, tone: 'error' }); }} />
                   : <div className="mb-2 flex justify-end"><Button variant="secondary" className="min-h-11 md:h-7 md:min-h-0" onClick={() => setIsEditingInstalments(true)}>Change payment term</Button></div>)}
                 {!isEditingInstalments && <SoInstalments
