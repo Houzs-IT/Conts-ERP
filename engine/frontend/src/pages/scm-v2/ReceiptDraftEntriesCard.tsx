@@ -4,13 +4,19 @@
 // confirmed — by hand, or from the bank statement.
 
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
 import { retryUnlessClientError } from '../../lib/retryPolicy';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
 
 type Plan = { missing: number };
-type Batch = { drafted: number; notDrafted: Array<{ paymentId: string; reason: string }>; remaining: number };
+type NotDrafted = {
+  paymentId: string; source: 'SOPAY' | 'SIPAY'; orNumber: string | null; docNo: string | null; customerName: string | null;
+  amountSen: number; paidAt: string | null; kind: 'no_account' | 'nothing_to_draft' | 'other'; reason: string;
+};
+type Batch = { drafted: number; notDrafted: NotDrafted[]; remaining: number };
+const rm = (sen: number) => `RM ${(sen / 100).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 const PLAN_KEY = ['receipt-draft-entries-plan'] as const;
 
@@ -92,11 +98,30 @@ export const ReceiptDraftEntriesCard = () => {
       )}
       {run.data && (
         <div style={{ fontSize: 'var(--fs-13)', color: run.data.notDrafted.length > 0 ? bad : good, fontWeight: 600 }}>
-          Drafted {run.data.drafted}{run.data.notDrafted.length > 0 ? `, not drafted ${run.data.notDrafted.length}` : ''}.
+          Drafted {run.data.drafted}{run.data.notDrafted.length > 0 ? `, not drafted ${run.data.notDrafted.length}:` : '.'}
           {run.data.notDrafted.length > 0 && (
-            <ul style={{ fontWeight: 400, marginTop: 4 }}>
-              {run.data.notDrafted.map((f) => <li key={f.paymentId}>{f.paymentId}: {f.reason}</li>)}
-            </ul>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 'var(--fs-13)', fontWeight: 400, marginTop: 6, color: 'var(--c-ink)' }}>
+              <thead>
+                <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--c-line)' }}>
+                  <th>Receipt</th><th>{run.data.notDrafted.some((f) => f.source === 'SIPAY') ? 'Order / invoice' : 'Sales order'}</th><th>Customer</th><th style={{ textAlign: 'right' }}>Amount</th><th>Why</th>
+                </tr>
+              </thead>
+              <tbody>
+                {run.data.notDrafted.map((f) => (
+                  <tr key={f.paymentId} style={{ borderBottom: '1px solid var(--c-line)', verticalAlign: 'top' }}>
+                    <td>{f.orNumber ?? '—'}</td>
+                    <td>
+                      {f.docNo && f.source === 'SOPAY'
+                        ? <Link to={`/scm/sales-orders/${encodeURIComponent(f.docNo)}`}>{f.docNo}</Link>
+                        : (f.docNo ?? '—')}
+                    </td>
+                    <td>{f.customerName ?? '—'}</td>
+                    <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{rm(f.amountSen)}</td>
+                    <td style={{ color: f.kind === 'nothing_to_draft' ? good : bad }}>{f.reason}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           )}
         </div>
       )}

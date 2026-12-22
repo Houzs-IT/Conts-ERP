@@ -14,7 +14,7 @@ import { requireActiveCompanyId } from '../lib/companyScope';
 import { confirmBankRefusal, confirmBanks, ensureReceiptForPayment, formaliseReceipt, loadReceiptParties, withApprovalCodes, withReceiptParty } from '../../acc/receipts';
 import { nextInstalmentOffer, soOfPayment } from '../../acc/receipt-confirm';
 import { confirmReceiptMoney } from '../../acc/receipt-confirm-money';
-import { draftEntryForPayment, receiptsWithoutDraftEntry } from '../../acc/receipt-draft-entry';
+import { draftEntryForPayment, receiptsWithoutDraftEntry, type MissingDraft } from '../../acc/receipt-draft-entry';
 import { resolveRoles } from '../../acc/rules';
 import { linkReceiptInvoiceBestEffort } from '../../acc/receipt-invoice';
 import { companyCodeById } from '../lib/doc-no';
@@ -158,6 +158,23 @@ export const receiptFormalise = async (c: any): Promise<Response> => {
    books start), stepped past so the run moves on; call again while `remaining` is above nought. Idempotent: a
    receipt that has its draft is never touched. */
 const DRAFT_BATCH = 60;
+
+/** A receipt the run could not draft, as finance reads it: the receipt, the document, the customer, the amount, and
+    why in plain words with what to do (finance, 22 Dec 2026: the card named only record ids). */
+export type NotDrafted = {
+  paymentId: string; source: 'SOPAY' | 'SIPAY'; orNumber: string | null; docNo: string | null; customerName: string | null;
+  amountSen: number; paidAt: string | null; kind: 'no_account' | 'nothing_to_draft' | 'other'; reason: string;
+};
+export function notDraftedRow(m: MissingDraft, raw: string): NotDrafted {
+  const base = { paymentId: m.paymentId, source: m.source, orNumber: m.orNumber, docNo: m.docNo, customerName: m.customerName, amountSen: m.amountSen, paidAt: m.paidAt };
+  if (/has no account/i.test(raw)) {
+    return { ...base, kind: 'no_account', reason: `The customer has no debtor account. Give the ${m.source === 'SIPAY' ? 'invoice' : 'order'} a customer under 301-0000, 302-0000 or 303-0000, then press again.` };
+  }
+  if (raw === 'skipped_no_draft') {
+    return { ...base, kind: 'nothing_to_draft', reason: 'Its payment does not wait for the bank (card money, already confirmed, or removed), so there is nothing to draft. Nothing to do.' };
+  }
+  return { ...base, kind: 'other', reason: raw };
+}
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the Hono context, as every handler in this file takes it
 export const receiptDraftEntriesPlan = async (c: any): Promise<Response> => {
   if (!requireConfirmPerm(c)) return c.json({ error: "You don't have permission to confirm receipts." }, 403);
@@ -179,12 +196,12 @@ export const receiptDraftEntriesRun = async (c: any): Promise<Response> => {
   const r = await receiptsWithoutDraftEntry(sb, co.companyId);
   if (!r.ok) return c.json({ error: 'load_failed', reason: r.reason }, 500);
   let drafted = 0;
-  const notDrafted: Array<{ paymentId: string; reason: string }> = [];
+  const notDrafted: Array<NotDrafted> = [];
   const batch = r.missing.slice(skip, skip + DRAFT_BATCH);
   for (const m of batch) {
     const d = await draftEntryForPayment(sb, m.source, m.paymentId, co.companyId);
     if (d.ok && d.status === 'drafted') drafted += 1;
-    else notDrafted.push({ paymentId: m.paymentId, reason: d.ok ? d.status : (d.reason ?? d.status) });
+    else notDrafted.push(notDraftedRow(m, d.ok ? d.status : (d.reason ?? d.status)));
   }
   return c.json({ drafted, notDrafted, remaining: Math.max(0, r.missing.length - skip - batch.length) });
 };
