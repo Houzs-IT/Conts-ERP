@@ -17,7 +17,7 @@ import { useToast } from '../components/Toast';
 import { useApi } from '../lib/useApi';
 import { api, ApiFailure, errorMessage } from '../lib/api';
 import { pageBeforeItSupport, refreshItUnread } from '../lib/itSupport';
-import { canEditRequest } from '../lib/itRequestEdit';
+import { canEditRequest, editRequestCall } from '../lib/itRequestEdit';
 import { IT_MODULES, itModuleFor } from '../lib/itSupportModule';
 import { statusLabel } from '../lib/status';
 import { dateTime, relative } from '../lib/format';
@@ -273,7 +273,8 @@ function OneRequest({ code }: { code: string }) {
     if (!editTitle.trim()) { setFailed('Say in a few words what the problem is.'); return; }
     setFailed(null); setBusy('edit');
     try {
-      await api.patch(`/it-support/tickets/${encodeURIComponent(code)}`, { title: editTitle.trim(), description: editDetails.trim() });
+      const call = editRequestCall(code, editTitle, editDetails);
+      await api.patch(call.path, call.body);
       setEditing(false);
       toast({ tone: 'success', title: `${code} is changed.`, body: 'IT sees the new text.' });
       reload();
