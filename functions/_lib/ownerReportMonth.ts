@@ -116,6 +116,8 @@ export async function ownerReportMonth(env: Env, month: string) {
       group, contractCode: code,
       // No contract: the company's part is not claimed until the contract is added, so it reads 0 (the owner's for now).
       contract: share || none ? 'PS' as const : 'LT' as const, revenue: f.gross + rentIn,
+      // Of the revenue, a rent to rent's rent from its tenant: the P&L leaves the same rent in the ledger out (rentalSplit.ts).
+      rentIn,
       cleaning: sum(c => c.startsWith('cleaning')), utilities: sum(c => UTILITIES.has(c)),
       electricity: sum(c => c === 'electricity'), water: sum(c => c === 'water'), internet: sum(c => c === 'internet'), sewerage: sum(c => c === 'sewerage'),
       additional: sum(c => c === 'additional'), misc: sum(c => c === 'misc'),

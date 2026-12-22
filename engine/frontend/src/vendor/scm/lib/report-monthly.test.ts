@@ -37,6 +37,18 @@ describe('months', () => {
     expect(monthColumns('2026-09', 2, false).map((c) => c.key)).toEqual(['2026-09', '2026-08']);
     expect(monthLabel('2026-01')).toBe('01/2026');
   });
+
+  /* Conts: the day before the books start holds the opening entry, last year's whole P&L on one date, which must never
+     read as the month it is dated in. */
+  test('no month before the day the books start, and the month they start in is read from that day', () => {
+    expect(monthsBack('2026-11', 6, '2026-09-01')).toEqual(['2026-11', '2026-10', '2026-09']);
+    expect(monthsBack('2026-11', 3, '2026-09-01')).toEqual(['2026-11', '2026-10', '2026-09']);
+    expect(monthsBack('2026-11', 6, null)).toHaveLength(6);
+    expect(monthsBack('2026-08', 3, '2026-09-01')).toEqual(['2026-08']);
+    expect(monthColumns('2026-11', 12, true, '2026-09-01')[0]).toMatchObject({ from: '2026-09-01', to: '2026-11-30', cumulative: true });
+    const midMonth = monthColumns('2026-11', 6, true, '2026-09-15');
+    expect(midMonth.map((c) => [c.key, c.from])).toEqual([['cumulative', '2026-09-15'], ['2026-11', '2026-11-01'], ['2026-10', '2026-10-01'], ['2026-09', '2026-09-15']]);
+  });
 });
 
 describe('mergeColumns', () => {

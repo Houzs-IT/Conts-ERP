@@ -1,3 +1,12 @@
+-- APPLIED to production on 22 Dec 2026 (10:46 Malaysian time) as migration 0516_join_three_customer_codes
+-- (migrate-production.yml, --only, the dry run first, which had it as the only one pending), after #1863 was merged. Kept
+-- here, not in migrations-pg: a one-off change of production rows; public.pos_migrations keeps its row. The run ended green:
+-- "0516: 3 customers joined; 1 journal, 3 documents moved". Nothing to publish: #1863 changed no code.
+-- Confirmed before it ran: the owner, 22 Dec 2026, to joining the three pairs once each was shown to be one customer, and
+-- to merging #1863.
+-- Checked after (read only): one DMERGE journal (JE-2612-0675, two lines on the control account), the two credits and the
+-- invoice on the kept codes, the three merged codes switched off and holding nothing, the contracts as before. The Debtor
+-- ageing shows each of the three customers once; its total and its difference to the books are as before.
 -- 0516_join_three_customer_codes: three renovation customers, each filed under two customer codes, are joined into one code,
 -- the way the engine's customer merge does it (engine/backend/src/acc/debtor-merge.ts mergeDebtors, behind
 -- POST /api/scm/accounting/debtors/merge). The owner, 22 Dec 2026: "要，并成一个", provided each pair is one customer
