@@ -1,4 +1,4 @@
-import { type Env, all, run, json, fail, mytToday, nowIso, transaction } from '../../_lib/db';
+import { type Env, all, run, json, fail, mytToday, nowIso, transaction, afterResponse } from '../../_lib/db';
 import { requireSession } from '../../_lib/auth';
 import { can } from '../../_lib/access';
 import { auditMany, type AuditEntry } from '../../_lib/history';
@@ -8,6 +8,7 @@ import { confirmContext, planWith, setsAirbnbFigure } from '../../_lib/airbnbCon
 import { MONTH, hasAirbnbRecon, loadMonth } from './index';
 import { hasIncomeTypes, loadIncomeTypes } from './income-types';
 import { syncLate } from '../../_lib/ownerLocks';
+import { postSettledPayouts } from './journal';
 
 /* Airbnb reconciliation, step 2 (chew, 11 Nov 2026): finance confirms a reservation's line, or keeps it as it is.
    Confirming writes what the confirm window listed, all together or nothing:
@@ -45,8 +46,9 @@ function readItems(raw: unknown): Item[] | string {
 }
 
 /** POST /api/airbnb-recon/decisions { month, items: [{ code, decision: 'confirm'|'keep', setAmount?, note?,
- *  income?: [{ key, typeId, subTypeId }] }] } — setAmount: a line to check takes Airbnb's figure. Edit access. */
-export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
+ *  income?: [{ key, typeId, subTypeId }] }] } — setAmount: a line to check takes Airbnb's figure. Edit access.
+ *  Once answered, the month's payouts this settled get their journal entries (journal.ts postSettledPayouts). */
+export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUntil }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!can(session, 'airbnbRecon', 'edit')) return fail('FORBIDDEN', 'Confirming needs edit access to Airbnb reconciliation.', 403);
@@ -195,6 +197,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   // The late difference of a locked month goes on the next open month: that statement is the one to generate again.
   if (changedUnits.size) (await syncLate(env, { unitIds: [...changedUnits] })).months.forEach(m => regenerate.add(m));
+  // A payout whose last line this settled goes into the books (finance, 21 Dec 2026), after the answer.
+  void afterResponse(waitUntil, () => postSettledPayouts(env, session, month));
 
   return json({
     ok: true, confirmed: decisions.filter(d => d.action !== 'keep').length, kept: decisions.filter(d => d.action === 'keep').length,

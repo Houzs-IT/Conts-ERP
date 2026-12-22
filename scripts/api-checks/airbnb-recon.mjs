@@ -247,6 +247,9 @@ check('AirCover active again', r.status === 200 && lineOf(await month(), 'HMCHEC
   const jl = (je?.lines ?? []).map(l => [l.accountCode, l.debitSen, l.creditSen]);
   check('… its journal entry: Dr bank the transfer, Cr the booking, AirCover, the rebate', je?.ready === true && /^ABNB-2026-12-05-[0-9a-f]{12}$/.test(je.docNo ?? '')
     && JSON.stringify(jl) === JSON.stringify([['310-0010', 152_500, 0], ['550-0010', 0, 120_000], ['800-0020', 0, 10_000], ['810-0030', 0, 22_500]]), JSON.stringify(je));
+  // Every booking's line names its unit (finance, 21 Dec 2026: the entry is made "with units"); the bank and the rebate none.
+  check('… the booking’s lines name its unit, the bank and the rebate none', JSON.stringify((je?.lines ?? []).map(l => l.unitId))
+    === JSON.stringify([null, u2.id, u2.id, null]), JSON.stringify(je?.lines?.map(l => [l.accountCode, l.unitId])));
   const accounts = (await call('GET', '/api/airbnb-recon/journal-accounts')).json;
   check('the accounts finance gave are listed, each part and income type', accounts?.ready === true
     && accounts.accounts.find(a => a.key === 'ait-early-late')?.accountCode === '800-0010' && accounts.accounts.find(a => a.key === 'other')?.accountCode === '810-0030', JSON.stringify(accounts));

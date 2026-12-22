@@ -817,11 +817,13 @@ interface JournalPlan {
   payoutId: string; date: string; paidOut: number; docNo: string; mayPost: boolean;
   journal: { jeNo: string; totalSen: number; postedAt: string } | null;
   ready: boolean; reason: string | null;
-  lines: { accountCode: string; debitSen: number; creditSen: number; notes: string; key: string }[];
+  lines: { accountCode: string; debitSen: number; creditSen: number; notes: string; key: string; unit: string | null }[];
 }
 
-/** One bank transfer's journal entry (finance, 18 Dec 2026: the button in the payout's popup): the lines it posts, and
- *  the button, once every line in the transfer is settled; the entry's number once it is made. */
+/** One bank transfer's journal entry (finance, 18 Dec 2026: the button in the payout's popup): the lines it posts, each
+ *  booking's with its unit, and the button, once every line in the transfer is settled; the entry's number once it is
+ *  made. The system makes it by itself at the next confirm or upload in the month (finance, 21 Dec 2026), so the button
+ *  is for one that has to go at once. */
 function PayoutJournal({ payout, onClose, onPosted }: { payout: NonNullable<Payload['payouts']>[number]; onClose: () => void; onPosted: () => void }) {
   const toast = useToast();
   const { data, loading, error, reload } = useApi<JournalPlan>(`/airbnb-recon/journal?payoutId=${encodeURIComponent(payout.id)}`);
@@ -861,13 +863,14 @@ function PayoutJournal({ payout, onClose, onPosted }: { payout: NonNullable<Payl
             ? <p className="m-0 text-copy">In the books as <span className="font-semibold">{posted.jeNo}</span>, made {dateTime(posted.postedAt)}.</p>
             : !data.ready
               ? <p className="m-0 text-copy text-muted-ink">No journal entry yet. {data.reason}</p>
-              : <p className="m-0 text-copy text-muted-ink">The journal entry this transfer makes, dated {date(data.date)}. Nothing is posted until you create it.</p>}
+              : <p className="m-0 text-copy text-muted-ink">The journal entry this transfer makes, dated {date(data.date)}. The system makes it at the next confirm or upload in this month, or create it now.</p>}
           {data.ready && !posted && (
             <div className="overflow-x-auto">
               <table className="w-full text-copy border-collapse">
                 <thead>
                   <tr className="text-meta text-muted-ink text-left [border-bottom:1px_solid_var(--color-line-soft)]">
                     <th className="py-2 pr-3 font-medium">Account</th>
+                    <th className="py-2 pr-3 font-medium">Unit</th>
                     <th className="py-2 pr-3 font-medium">Description</th>
                     <th className="py-2 pr-3 font-medium text-right">Debit</th>
                     <th className="py-2 font-medium text-right">Credit</th>
@@ -877,6 +880,7 @@ function PayoutJournal({ payout, onClose, onPosted }: { payout: NonNullable<Payl
                   {data.lines.map((l, n) => (
                     <tr key={n} className="[border-bottom:1px_solid_var(--color-line-soft)] align-top">
                       <td className="py-2 pr-3 font-semibold whitespace-nowrap">{l.accountCode}</td>
+                      <td className="py-2 pr-3 whitespace-nowrap">{l.unit ?? ''}</td>
                       <td className="py-2 pr-3">{l.notes}</td>
                       <td className="py-2 pr-3 text-right tabular-nums whitespace-nowrap">{l.debitSen ? rm(l.debitSen) : ''}</td>
                       <td className="py-2 text-right tabular-nums whitespace-nowrap">{l.creditSen ? rm(l.creditSen) : ''}</td>
@@ -885,7 +889,7 @@ function PayoutJournal({ payout, onClose, onPosted }: { payout: NonNullable<Payl
                 </tbody>
                 <tfoot>
                   <tr className="font-semibold">
-                    <td className="py-2 pr-3" colSpan={2}>Total</td>
+                    <td className="py-2 pr-3" colSpan={3}>Total</td>
                     <td className="py-2 pr-3 text-right tabular-nums whitespace-nowrap">{rm(debit)}</td>
                     <td className="py-2 text-right tabular-nums whitespace-nowrap">{rm(credit)}</td>
                   </tr>
