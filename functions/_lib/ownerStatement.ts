@@ -603,8 +603,8 @@ export function computeUnitMonth(month: string, unit: UnitRow, terms: Terms, sta
   // Lines, in the order the report shows them. A fixed-rent owner's statement carries the rent, not the unit's trading.
   const label = `${unit.property_name} ${unit.unit_number}`;
   if (isTenancy(terms.model)) {
-    // A month locked when the rent went by its days keeps the rent it was locked with, by the days the tenancy covered: its line still
-    // says so. A first month that starts after the 1st is paid in full, and its line says from when.
+    // A month locked while the rent went by its days keeps that rent, and its line still says so. A first month that
+    // starts after the 1st is paid in full, and its line says from when.
     const from = terms.activeFrom?.slice(0, 10);
     const note = tenancyDays !== days ? ` (${tenancyDays} of ${days} days)` : from && from.slice(0, 7) === month && from > start ? ` (from ${from}, the first month in full)` : '';
     if (gross) lines.push({ type: 'gross', category: 'long_term_rent', unitId: unit.id, quantity: tenancyDays, amount: gross, occurredOn: start,
