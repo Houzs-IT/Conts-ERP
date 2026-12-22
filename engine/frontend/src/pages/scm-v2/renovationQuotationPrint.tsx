@@ -36,6 +36,12 @@ export function QuotationSoPrint({ open, onClose, docNo, status, header, section
   const { rows, rooms } = useMemo(() => quotationLines(sections), [sections]);
   const [printLayout, setPrintLayout] = useState<SoLinesView>('area');
   const [columns, setColumns] = useState<SoPdfColumns>(ALL_SO_PDF_COLUMNS);
+  /* CONTS-0130: lines whose unit price still prints with the Price tick off. The discount line is listed too (id 'quote-discount', run() below). */
+  const [pricedLineIds, setPricedLineIds] = useState<string[]>([]);
+  const printLines = [
+    ...rows.map((r) => ({ id: r.id, item_code: r.item_code, description: r.description })),
+    ...(header.docDiscountSen !== 0 ? [{ id: 'quote-discount', item_code: 'RENO-DISCOUNT', description: header.docDiscountLabel || 'Discount' }] : []),
+  ];
   const catalogQ = useMfgProducts({ enabled: open });
   const catalogNames = useRenovationCatalog();
   const categoryView = useMemo(() => {
@@ -82,7 +88,7 @@ export function QuotationSoPrint({ open, onClose, docNo, status, header, section
     const { generateSalesOrderPdf } = await import('../../vendor/scm/lib/sales-order-pdf');
     await generateSalesOrderPdf(soHeader, items, [], action, [], {
       docTitle: kind === 'VARIATION_ORDER' ? 'VARIATION ORDER' : 'QUOTATION', docNoun: kind === 'VARIATION_ORDER' ? 'variation order' : 'quotation',
-      rooms: pdfRooms, contract, quotation: true, columns,
+      rooms: pdfRooms, contract, quotation: true, columns, pricedLineIds,
     });
   };
 
@@ -99,7 +105,7 @@ export function QuotationSoPrint({ open, onClose, docNo, status, header, section
         { label: 'Items', value: `${rows.length} line${rows.length === 1 ? '' : 's'}` },
         { label: kind === 'VARIATION_ORDER' ? 'Contract changes by' : 'Quotation total', value: fmtMoney(totalSen, 'MYR') },
       ]}
-      layout={{ printRooms, printLayout, setPrintLayout, columns, setColumns }}
+      layout={{ printRooms, printLayout, setPrintLayout, columns, setColumns, pricedLineIds, setPricedLineIds, lines: printLines }}
       onViewPdf={() => run('preview')}
       onPrint={() => run('print')}
       onDownload={() => run('save')}

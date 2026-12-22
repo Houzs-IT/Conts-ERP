@@ -15,7 +15,8 @@ import { inRenoTx, renoDbOf, RenoError, sqlFor } from '../lib/renovation-db';
 import { onRenovationSoLinesChanged } from '../lib/renovation-hooks';
 import { setContractInstalments } from '../lib/renovation-terms';
 import { normaliseInstalments, type NormInstalment } from '../lib/renovation-validate';
-import { contractProjectProblems, customTermsProblems, draftContractProblems, newOrderProblems, signNewOrder, type Signed } from '../lib/renovation-new-order';
+import { contractProjectProblems, customTermsProblems, draftContractProblems, newOrderProblems, ordersToSign, signNewOrder, type OrderToSign, type Signed } from '../lib/renovation-new-order';
+import { draftEntryBestEffort } from '../../acc/receipt-draft-entry';
 import { validationFailedBody, type SaveProblem } from '../shared/so-save-problems';
 import { actorOf, bookNewContract } from './renovation';
 import {
@@ -60,7 +61,40 @@ async function signOrder(c: C, sql: RetryingSql, docNo: string): Promise<Contrac
   }
   if (!signed.signed) return signed;
   await onRenovationSoLinesChanged(docNo, renoDbOf(sql));
-  return { signed: true, ...await bookNewContract(c, actor, docNo, signed.soDate) };
+  const booked = await bookNewContract(c, actor, docNo, signed.soDate);
+  await draftWaitingReceipts(c, sql, docNo);
+  return { signed: true, ...booked };
+}
+
+/** The money in still waiting for the bank gets its draft entry under the contract's own customer now that it has one
+    (finance, 22 Dec 2026: receipts of an order with no customer account could not be drafted). One already drafted is
+    written again with that customer. Never throws. */
+async function draftWaitingReceipts(c: C, sql: RetryingSql, docNo: string): Promise<void> {
+  try {
+    const companyId = actorOf(c).companyId;
+    const ids = await renoDbOf(sql).q<{ id: string }>('select id::text as id from scm.mfg_sales_order_payments where company_id = $1 and so_doc_no = $2', [companyId, docNo]);
+    for (const { id } of ids) await draftEntryBestEffort(c.get('supabase'), 'SOPAY', id, companyId, { again: true });
+  } catch (err) {
+    console.error(`[renovation-new-order] drafting the receipts of ${docNo} failed:`, err);
+  }
+}
+
+/** Signs an ordinary confirmed order on a renovation project now: when its payment terms are saved later (finance, 22
+    Dec 2026: the terms of a job are not always known when it is keyed), and from Self-check. Null when this install
+    signs no contracts or the order is not such an order; else what came of it. Never throws. */
+export async function signOrderNow(c: C, docNo: string): Promise<ContractOutcome | null> {
+  const sql = await signsContracts(c) ? sqlFor(c.env) : null;
+  if (!sql) return null;
+  const [o]: Array<{ so_kind: string | null; status: string; project_id: number | null } | undefined> = await renoDbOf(sql).q(
+    'select so_kind, status::text as status, project_id from scm.mfg_sales_orders where company_id = $1 and doc_no = $2', [actorOf(c).companyId, docNo]);
+  if (!o || o.so_kind === 'RENOVATION' || o.project_id === null || !['CONFIRMED', 'READY_TO_SHIP'].includes(o.status)) return null;
+  return signOrder(c, sql, docNo);
+}
+
+/** Self-check's list of such orders (lib/renovation-new-order ordersToSign); null when this install signs no contracts. */
+export async function listOrdersToSign(c: C): Promise<OrderToSign[] | null> {
+  const sql = await signsContracts(c) ? sqlFor(c.env) : null;
+  return sql ? ordersToSign(renoDbOf(sql), actorOf(c).companyId) : null;
 }
 
 /** The project, property, rooms and line dates the form sent, on the order just written. */

@@ -151,7 +151,7 @@ export const LEDGER_PURPOSE: Record<string, string> = {
   'to-do': "Finance's to-do: everything waiting for finance.",
   'payment-listing': 'Every payment made, listed.',
   'unmatched-payments': 'Payments received not yet matched to an invoice.',
-  'payment-requests': 'Requests to pay (claims and direct pay) waiting for finance.',
+  'payment-requests': 'Requests to pay (claims and request payments) waiting for finance.',
   'staff-banks': "Staff bank details for paying claims.",
   'staff-emails': 'Each staff member\'s email for finance to refer to.',
   'limit-requests': 'Requests to raise a project spending limit.',
