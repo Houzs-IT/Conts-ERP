@@ -15,6 +15,8 @@ import { Field, inputCls } from "../renovation/shared";
 import { cn } from "../../lib/utils";
 import { instalmentsFromTermLines, refusalOf, saveSoInstalments, useTerms, type Instalment } from "../../lib/renovation/api";
 import { customerTerms, findMatchingTerm } from "../../lib/renovation/paymentTerms";
+import { contractNotice, refreshAfterContract } from "../../conts/newContract";
+import { serviceNotify } from "../../vendor/scm/lib/dialog-service";
 
 interface BillingInstalment {
   id: string; seq: number; label: string; pctBp: number; amountSen: number; isNext?: boolean;
@@ -232,9 +234,14 @@ export function SoInstalmentsEdit({ docNo, view, totalSen, brandId, canCustomise
   const save = async (): Promise<void> => {
     setIsSaving(true);
     try {
-      await saveSoInstalments(docNo, rows);
+      const saved = await saveSoInstalments(docNo, rows);
       await queryClient.invalidateQueries({ queryKey: ["renovation-so-billing", docNo] });
       onClose();
+      /* Its terms were what it still needed: the order is now its project's contract, or the page says why not. */
+      refreshAfterContract(queryClient, saved.contract);
+      const left = contractNotice(docNo, saved.contract);
+      if (left) void serviceNotify(left);
+      else if (saved.contract?.signed) void serviceNotify({ title: `${docNo} is now a renovation contract`, body: "It has its own customer account and advance account, and its money in is drafted for the bank." });
     } catch (err) {
       onError(refusalOf(err).message);
     } finally {

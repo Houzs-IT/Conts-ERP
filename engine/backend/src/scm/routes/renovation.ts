@@ -536,7 +536,31 @@ renovation.put('/sales-orders/:docNo/instalments', handle(null, async (c, { tx }
   if (afterPayment && !(hasHouzsPerm(c, PERM.terms) && hasHouzsPerm(c, 'scm.payment_voucher.post'))) {
     return c.json({ error: 'forbidden', message: 'Changing the payment terms after a payment needs the "scm.renovation.terms" and "scm.payment_voucher.post" permissions.' }, 403);
   }
-  return c.json(await tx((db) => setContractInstalments(db, actorOf(c), param(c, 'docNo'), rows, hasHouzsPerm(c, PERM.terms), afterPayment)));
+  const saved = await tx((db) => setContractInstalments(db, actorOf(c), param(c, 'docNo'), rows, hasHouzsPerm(c, PERM.terms), afterPayment));
+  /* An ordinary order on a renovation project becomes its contract once its terms are in (finance, 22 Dec 2026): the
+     terms of a job keyed before they were known are set here later. Imported here: renovation-new-order imports this file. */
+  const { signOrderNow } = await import('./renovation-new-order');
+  const contract = await signOrderNow(c, param(c, 'docNo'));
+  return c.json({ ...saved, ...(contract ? { contract } : {}) });
+}));
+
+/* Self-check (finance, 22 Dec 2026): the ordinary orders on a renovation project that are not contracts yet, with why
+   each waits, and signing the ones nothing stops. The same step as saving them (routes/renovation-new-order). */
+renovation.get('/orders-to-sign', handle(FINANCE_POST, async (c) => {
+  const { listOrdersToSign } = await import('./renovation-new-order');
+  const orders = await listOrdersToSign(c);
+  return c.json({ orders: orders ?? [], signsContracts: orders !== null });
+}));
+
+renovation.post('/orders-to-sign/run', handle(FINANCE_POST, async (c) => {
+  const { listOrdersToSign, signOrderNow } = await import('./renovation-new-order');
+  const ready = (await listOrdersToSign(c) ?? []).filter((o) => o.waits === null);
+  const results: Array<{ docNo: string; signed: boolean; reason: string | null }> = [];
+  for (const o of ready) {
+    const r = await signOrderNow(c, o.docNo);
+    results.push({ docNo: o.docNo, signed: r?.signed === true, reason: r && !r.signed ? r.reason : null });
+  }
+  return c.json({ results });
 }));
 
 renovation.post('/sales-orders/:docNo/instalments/:id/bill', handle(null, async (c, { tx }) => {
