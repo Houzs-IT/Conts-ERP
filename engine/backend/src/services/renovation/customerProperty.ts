@@ -29,7 +29,20 @@ export interface Layout { id: number; label: string; bedrooms: number; bathrooms
 /** True once migration 0112 is in this database (both lists and the SO copy columns). */
 /* Columns and tables never disappear once their migration is in, so a true answer is kept for the isolate's life
    (pg_stat_statements, 19 Nov 2026: the information_schema count below had run 31,510 times at 5.4 ms each). */
-const schemaKnown = { property: false, structured: false };
+const schemaKnown = { property: false, structured: false, bedroomsText: false };
+
+/** The bedrooms_text columns (migration 0521, CONTS-0127) on the project and the SO. Until both exist the text is not
+    written, so an engine deployed before the SQL keeps saving projects and orders. */
+export async function bedroomsTextReady(db: Db): Promise<boolean> {
+  if (schemaKnown.bedroomsText) return true;
+  const r = await db.prepare(
+    `SELECT count(*)::int AS n FROM information_schema.columns
+      WHERE column_name = 'bedrooms_text'
+        AND ((table_schema = 'public' AND table_name = 'projects') OR (table_schema = 'scm' AND table_name = 'mfg_sales_orders'))`,
+  ).first<{ n: number }>();
+  schemaKnown.bedroomsText = Number(r?.n ?? 0) === 2;
+  return schemaKnown.bedroomsText;
+}
 
 export async function propertyColumnsReady(db: Db): Promise<boolean> {
   if (schemaKnown.property) return true;
@@ -98,7 +111,8 @@ const bindOf = (v: unknown): string => (v == null ? "" : String(v).trim());
 /** The shared fields this database can store on a project (all of them once 0115 is in). */
 async function projectFields(db: Db) {
   const ready = await structuredProjectColumnsReady(db);
-  return SHARED_FIELDS.filter((f) => ready || !STRUCTURED_PROJECT_COLUMNS.includes(f.project));
+  const text = await bedroomsTextReady(db);
+  return SHARED_FIELDS.filter((f) => (ready || !STRUCTURED_PROJECT_COLUMNS.includes(f.project)) && (text || f.project !== 'bedrooms_text'));
 }
 
 /** One shared value read off a row by its column. */
@@ -248,6 +262,9 @@ export async function writeSoPropertyColumns(db: Db, docNo: string, projectId: n
             land_area_sqft = coalesce(?::numeric, land_area_sqft), land_size = coalesce(nullif(?, ''), land_size), updated_at = now()
       WHERE doc_no = ?`,
   ).bind(projectId, so.building, so.unitNo, so.propertyType, so.layoutLabel, so.bedrooms, so.bathrooms, so.builtUpSqft, so.landAreaSqft ?? null, so.landSize ?? '', docNo).run();
+  if (await bedroomsTextReady(db)) {
+    await db.prepare(`UPDATE scm.mfg_sales_orders SET bedrooms_text = nullif(?, '') WHERE doc_no = ?`).bind(so.bedroomsText ?? '', docNo).run();
+  }
 }
 
 /** The SO's rooms: its ordered room list and each live line's room (lines of another order are never touched). */

@@ -29,6 +29,7 @@ import { usePickableStaff } from "../../../vendor/scm/lib/admin-queries";
 import { soInfoApi } from "./customerPropertyApi";
 import {
   applyLayout,
+  cleanBedroomsTyped,
   layoutFor,
   OTHER_LAYOUT_VALUE,
   projectGaps,
@@ -416,8 +417,8 @@ export function CustomerBlock({
                       placeholder="e.g. Penthouse duplex" onChange={(e) => set({ layoutLabel: e.target.value })} />
                   </Cell>
                   <Cell label="Bedrooms" required missing={miss("Bedrooms")} htmlFor={id("bedrooms")}>
-                    <input id={id("bedrooms")} inputMode="numeric" className={cn(input, miss("Bedrooms") && ring)} value={value.bedrooms}
-                      disabled={off("layoutLabel")} placeholder="0" onChange={(e) => set({ bedrooms: e.target.value.replace(/\D/g, "").slice(0, 2) })} />
+                    <input id={id("bedrooms")} inputMode="text" className={cn(input, miss("Bedrooms") && ring)} value={value.bedrooms}
+                      disabled={off("layoutLabel")} placeholder="0" onChange={(e) => set({ bedrooms: cleanBedroomsTyped(e.target.value) })} />
                   </Cell>
                   <Cell label="Bathrooms" required missing={miss("Bathrooms")} htmlFor={id("bathrooms")}>
                     <input id={id("bathrooms")} inputMode="numeric" className={cn(input, miss("Bathrooms") && ring)} value={value.bathrooms}
