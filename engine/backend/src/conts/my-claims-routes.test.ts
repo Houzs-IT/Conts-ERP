@@ -45,7 +45,7 @@ const world = () => publicTablesOnly(fakeSb(withPoLineProjects<Record<string, Ro
   accounts: ['601-0001', '906-0000'].map(code => ({ company_id: CO, account_code: code, account_name: code, account_type: 'EXPENSE', is_active: true, acc_money: false, parent_code: null, special_type: null, everyday_expense: false })),
 })), ['conts_maintenance_jobs', 'conts_units', 'conts_staff', 'projects', 'conts_employee_bank']);
 
-const bucket = () => { const m = new Map<string, ArrayBuffer>(); return { m, put: async (k: string, v: ArrayBuffer) => { m.set(k, v); }, get: async (k: string) => (m.has(k) ? { body: m.get(k) } : null), delete: async (k: string) => { m.delete(k); } }; };
+const bucket = () => { const m = new Map<string, ArrayBuffer>(); return { m, put: async (k: string, v: ArrayBuffer) => { m.set(k, v); }, get: async (k: string) => (m.has(k) ? { body: m.get(k), arrayBuffer: async () => m.get(k)! } : null), delete: async (k: string) => { m.delete(k); } }; };
 const appFor = (sb: ReturnType<typeof world>, staff: Staff, source: 'session' | 'forward' = 'forward') => {
   const a = new Hono<{ Variables: Record<string, unknown> }>();
   a.use('*', async (c, next) => { c.set('supabase', sb); c.set('companyId', CO); c.set('staff', staff); await next(); });
@@ -72,6 +72,18 @@ describe('handing in a receipt', () => {
     await handIn(appFor(sb, TECH));
     expect(sb.tables.staff_receipts.map(r => [r.bill_no, r.bill_no_key, r.bill_date, r.bill_items])).toEqual([
       ['LLM 3412-987', 'LLM3412987', '2026-10-03', 'Delivery Cheras to Mont Kiara'], [undefined, undefined, undefined, undefined]]);
+  });
+  test('the same photo handed in again is asked about, though no shop is named (chew, 21 Dec 2026)', async () => {
+    const sb = world();
+    await handIn(appFor(sb, TECH));
+    const bytes = Uint8Array.from(atob(PNG.dataBase64), c => c.charCodeAt(0));
+    const files = [{ size: bytes.byteLength, sha256: [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(n => n.toString(16).padStart(2, '0')).join('') }];
+    const asked = async (who: Staff, body: Record<string, unknown>) => ((await (await post(appFor(sb, who), '/already-booked', { amountSen: 4500, date: '2026-10-03', ...body })).json()) as { matches: unknown[] }).matches;
+    const like = { source: 'Petty cash', docNo: sb.tables.staff_receipts[0]!.receipt_no, date: '2026-10-03', same: ['photo or file', 'amount', 'date'] };
+    expect(await asked(OPS, { files })).toEqual([expect.objectContaining({ ...like, amountSen: 4500, status: 'HANDED_IN' })]);
+    /* The phone is told which paper and when, never another person's amount or who was paid. */
+    expect(await asked(CLEAN, { files })).toEqual([{ ...like, id: null, amountSen: null, party: null, status: null, billNo: null, todo: null }]);
+    expect(await asked(OPS, {})).toEqual([]);
   });
   test('a person pointed at another float uses that one', async () => {
     const sb = world();

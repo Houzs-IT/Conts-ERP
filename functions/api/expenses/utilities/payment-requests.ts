@@ -1,7 +1,7 @@
 import { type Env, fail, json, audit } from '../../../_lib/db';
 import { requireSession } from '../../../_lib/auth';
 import { forwardClaims } from '../../../_lib/claimsForward';
-import { billsToRequest, linkRequest, requestKey } from '../../../_lib/utilityRequests';
+import { billsToRequest, linkRequest, payBill, requestKey } from '../../../_lib/utilityRequests';
 
 /** POST /api/expenses/utilities/payment-requests { expenseIds, provider }
  *  Utility bills entered by hand ("Enter this month's bills", "Add utility bill") that the company pays go to finance as
@@ -22,7 +22,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const sent = group.bills.map(x => x.expenseId);
   const res = await forwardClaims(env, session, 'POST', '/utility-bills/payment-request', {
     provider, scanBatchId: await requestKey(sent), note: `${sent.length} ${provider} bills entered on the Utility bills screen.`,
-    bills: group.bills.map(({ unitId, kind, billMonth, billDate, dueDate, accountNo, amountSen }) => ({ unitId, kind, billMonth, billDate, dueDate, accountNo, amountSen })),
+    bills: group.bills.map(payBill),
   });
   if (!res.ok) return res;
   const made = await res.json<{ id?: string; requestNo?: string; amountSen?: number }>().catch(() => null);

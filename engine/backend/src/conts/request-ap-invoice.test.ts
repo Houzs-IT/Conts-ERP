@@ -10,9 +10,9 @@
 import { Hono } from 'hono';
 import { describe, expect, test, vi } from 'vitest';
 import { fakeSb, publicTablesOnly } from '../scm/lib/fake-postgrest';
-import { linkedRequestStatus, spreadSen } from './payment-requests';
+import { linkedRequestStatus, quoteTotalOfNote, spreadSen } from './payment-requests';
 import { settleRequest } from './claims-voucher-hooks';
-import { afterBillSavedBestEffort, balanceLine, balanceNote, quoteTotalOfNote, releaseRequestsOfBillBestEffort } from './request-ap-invoice';
+import { afterBillSavedBestEffort, balanceLine, balanceNote, releaseRequestsOfBillBestEffort } from './request-ap-invoice';
 import { myClaimsRouter } from './my-claims-routes';
 import { makeRequestApInvoiceHandler, rejectRequestHandler, requestVoucherHandler } from './payment-request-routes';
 import { EDIT_KEY, FULL_KEY } from './petty-cash-routes';

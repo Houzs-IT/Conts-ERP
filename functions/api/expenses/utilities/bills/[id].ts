@@ -4,7 +4,7 @@ import { rmText } from '../../../../_lib/format';
 import { isExpenseLocked, isUtility } from '../../../../_lib/expenses';
 import { approvalSettings, approvalsEnabled } from '../../../../_lib/approvals';
 import { DEMO_NOTHING_SENT, forwardClaims } from '../../../../_lib/claimsForward';
-import { billsOnRequest, ownerOwnPart, ownerPaidCredit, requestState, RETURNED } from '../../../../_lib/utilityRequests';
+import { billsOnRequest, ownerOwnPart, ownerPaidCredit, payBill, requestState, RETURNED } from '../../../../_lib/utilityRequests';
 import { editNotices } from '../../../../_lib/lockGuards';
 import { costStageOf } from '../../../../_lib/stageLocks';
 import { billEdit, billEditProblem, partNow, shareNow } from '../../../../../src/lib/utilityBillEdit';
@@ -90,7 +90,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     const others = (await billsOnRequest(env, state.id)).bills.filter(x => x.expenseId !== id);
     const res = others.length
       ? await forwardClaims(env, session, 'POST', `/utility-bills/payment-request/${encodeURIComponent(state.id)}/bills`, {
-          bills: others.map(({ unitId, kind, billMonth, billDate, dueDate, accountNo, amountSen }) => ({ unitId, kind, billMonth, billDate, dueDate, accountNo, amountSen })) })
+          bills: others.map(payBill) })
       : await forwardClaims(env, session, 'POST', `/utility-bills/payment-request/${encodeURIComponent(state.id)}/withdraw`, {});
     if (!res.ok) return res;
     withdrawn = others.length ? null : state.requestNo ?? state.id;
@@ -101,8 +101,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     if (inDemo()) return fail('DEMO_MODE', DEMO_NOTHING_SENT, 409);
     const { bills } = await billsOnRequest(env, state.id);
     const res = await forwardClaims(env, session, 'POST', `/utility-bills/payment-request/${encodeURIComponent(state.id)}/bills`, {
-      bills: bills.map(({ expenseId, unitId, kind, billMonth, billDate, dueDate, accountNo, amountSen }) =>
-        ({ unitId, kind, billMonth, billDate, dueDate, accountNo, amountSen: expenseId === id ? total : amountSen })),
+      bills: bills.map(b => ({ ...payBill(b), amountSen: b.expenseId === id ? total : b.amountSen })),
     });
     if (!res.ok) return res;
     resentTo = state.requestNo ?? state.id;

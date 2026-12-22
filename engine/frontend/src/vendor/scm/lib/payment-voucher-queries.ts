@@ -20,6 +20,7 @@ import { idempotentInit } from '../../../lib/idempotency';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
 import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
 import { reportInBandFailure, type InBandFailure } from './mutation-error';
+import { serviceNotify } from './dialog-service';
 
 // baseQuery is a custom-hook factory — only ever called from use* hooks below.
 // eslint-disable-next-line react-hooks/rules-of-hooks
@@ -311,8 +312,18 @@ export const useApplyAdvance = () => {
 export const useCancelPaymentVoucher = () => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => authedFetch<InBandFailure>(`/payment-vouchers/${id}/cancel`, { method: 'POST' }),
-    onSuccess: (d, id) => { reportInBandFailure('Voucher cancelled, but not every step finished', d); invalidatePvSettlement(qc, id); },
+    mutationFn: (id: string) => authedFetch<InBandFailure & {
+      /** Conts (chew, 21 Dec 2026): its live copy pays the requests and claims it paid. */
+      handedOver?: { pvNumber: string; papers: string[] };
+    }>(`/payment-vouchers/${id}/cancel`, { method: 'POST' }),
+    onSuccess: (d, id) => {
+      reportInBandFailure('Voucher cancelled, but not every step finished', d);
+      if (d.handedOver) {
+        const { pvNumber, papers } = d.handedOver;
+        void serviceNotify({ title: `${pvNumber} pays ${papers.join(', ')} now`, body: `${pvNumber} is a copy of this voucher, so it takes over what this one paid. Do not pay it again.`, tone: 'info' });
+      }
+      invalidatePvSettlement(qc, id);
+    },
   });
 };
 

@@ -856,12 +856,12 @@ purchaseInvoices.post('/', async (c) => {
     const rateGuard = await assertForeignRatePostable(sb, { currency: piCurrency, operatorRate: body.exchangeRate, docLabel: 'purchase invoice' });
     if (!rateGuard.ok) return refuseWithoutWriting(c, rateGuard.body, 422);
   }
-  /* One supplier bill is owed once (ported from Houzs): a live invoice of this supplier with the same bill number
-     refuses, naming it. */
+  /* One supplier bill is owed once (ported from Houzs): a live bill of this supplier with the same bill number, here or
+     on AP invoices, refuses, naming it. */
   {
     const companyId = activeCompanyId(c);
     if (companyId != null) {
-      const dup = await findDuplicateSupplierBill(sb, 'purchase_invoices', { companyId, supplierId: String(body.supplierId), ref: body.supplierInvoiceRef, excludeId: null, quotation: null });
+      const dup = await findDuplicateSupplierBill(sb, { companyId, supplierId: String(body.supplierId), ref: body.supplierInvoiceRef, excludeId: null, quotation: false });
       if (!dup.ok) return refuseWithoutWriting(c, { error: 'lookup_failed', reason: dup.reason }, 500);
       if (dup.duplicate) return refuseWithoutWriting(c, duplicateBillRefusal(body.supplierInvoiceRef, dup.duplicate), 409);
     }
@@ -1675,14 +1675,21 @@ purchaseInvoices.post('/from-grn', createPurchaseInvoiceFromGrnHandler);
 purchaseInvoices.patch('/:id', async (c) => {
   const id = c.req.param('id');
   // company-scope: the header write below keys on the caller's uuid alone.
-  const { data: own, error: ownErr } = await scopeToCompany(c.get('supabase').from('purchase_invoices').select('id, opening_balance').eq('id', id), c).maybeSingle();
+  const { data: own, error: ownErr } = await scopeToCompany(c.get('supabase').from('purchase_invoices').select('id, opening_balance, supplier_id, currency, exchange_rate').eq('id', id), c).maybeSingle();
   if (ownErr) return c.json({ error: 'lookup_failed', reason: ownErr.message }, 500);
   if (!own) return c.json({ error: 'not_found' }, 404);
   let body: Record<string, unknown>;
   try { body = (await c.req.json()) as Record<string, unknown>; } catch { return c.json({ error: 'invalid_json' }, 400); }
-  // An opening bill's amount is in ringgit, as AutoCount's list gave it (see piLocked).
-  if ((own as { opening_balance?: boolean | null }).opening_balance === true && (body.currency !== undefined || body.exchangeRate !== undefined)) {
-    return c.json({ error: 'pi_opening_balance', message: OPENING_BILL_MESSAGE }, 409);
+  /* An opening bill is its supplier's, in ringgit, as AutoCount's list gave it (see piLocked). The page sends its whole
+     header, so only a change to one of these refuses: the formal invoice's number may be put on it (chew, 21 Dec 2026). */
+  const bill = own as { opening_balance?: boolean | null; supplier_id?: string | null; currency?: string | null; exchange_rate?: string | number | null };
+  const opening = bill.opening_balance === true;
+  if (opening) {
+    const moved = (body.supplierId !== undefined && String(body.supplierId) !== String(bill.supplier_id))
+      || (body.currency !== undefined && normalizeCurrency(body.currency) !== normalizeCurrency(bill.currency))
+      || (body.exchangeRate !== undefined && Number(body.exchangeRate) !== Number(bill.exchange_rate ?? 1));
+    if (moved) return c.json({ error: 'pi_opening_balance', message: OPENING_BILL_MESSAGE }, 409);
+    delete body.currency; delete body.exchangeRate;
   }
   const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
   /* exchangeRate is in PI_AUDIT_FIELDS but NOT written here — it is derived from
@@ -1703,7 +1710,7 @@ purchaseInvoices.patch('/:id', async (c) => {
     const ref = updates.supplier_invoice_ref !== undefined ? updates.supplier_invoice_ref : row.supplier_invoice_ref;
     const supplierId = String((updates.supplier_id !== undefined ? updates.supplier_id : row.supplier_id) ?? '');
     if (row.company_id != null) {
-      const dup = await findDuplicateSupplierBill(sb, 'purchase_invoices', { companyId: Number(row.company_id), supplierId, ref, excludeId: id, quotation: null });
+      const dup = await findDuplicateSupplierBill(sb, { companyId: Number(row.company_id), supplierId, ref, excludeId: id, quotation: opening ? null : false });
       if (!dup.ok) return c.json({ error: 'lookup_failed', reason: dup.reason }, 500);
       if (dup.duplicate) return c.json(duplicateBillRefusal(ref, dup.duplicate), 409);
     }

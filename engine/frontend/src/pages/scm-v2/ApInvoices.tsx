@@ -68,6 +68,7 @@ import { conditionDateRange } from '../../components/dataTableConditionFilters';
 import { cancelledDocNoClass, cancelledRowClass } from '../../lib/scm';
 import { departmentOf } from '../../conts/department';
 import { UnitName } from '../../conts/Pickers';
+import { billIsNew, itemsOf, placesOf } from '../../conts/alreadyBooked';
 import { ApInvoiceForm, emptyApForm, formFromExtraction, scanNoteFor, type ApFormMode, type ApFormSubmit, type ApFormValues} from './ApInvoiceForm';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
@@ -247,6 +248,7 @@ export const ApInvoices = () => {
 
   /* The one form — New, Edit, Copy — in its own pop-out over the list. */
   const [form, setForm] = useState<FormState | null>(null);
+  const [asking, setAsking] = useState(false);
   const createKeys = useContentBoundIdempotencyKeyFor(form);
   const openNew = () => setForm({ mode: 'new', initial: emptyApForm() });
 
@@ -337,6 +339,13 @@ export const ApInvoices = () => {
         return;
       }
       const body = form.fromRequest ? { ...values, paymentRequestId: form.fromRequest.request.id } : values;
+      /* Conts: in the books already, on the supplier's order or from AutoCount? (chew, 21 Dec 2026) */
+      setAsking(true);
+      const isNew = await billIsNew({
+        supplierId: values.supplierId, invoiceNumber: values.supplierInvoiceRef, date: values.invoiceDate, amountSen: values.lines.reduce((n, l) => n + l.amountSen, 0),
+        items: itemsOf([{ description: values.notes }, ...values.lines]), ...placesOf(values.lines), quotation: values.provisional, excludeRequestId: form.fromRequest?.request.id, files: pendingFiles,
+      }).finally(() => setAsking(false));
+      if (!isNew) return;
       const sent = await sendWithContentKey(createKeys, body,
         () => askConfirm(unansweredSaveQuestion('AP invoice', 'the AP invoice list')),
         (idempotencyKey) => create.mutateAsync({ ...body, idempotencyKey }));
@@ -654,7 +663,7 @@ export const ApInvoices = () => {
             lineAccounts={lineAccounts}
             posted={form.posted}
             paidSen={form.paidSen}
-            saving={create.isPending || update.isPending || uploadFile.isPending}
+            saving={asking || create.isPending || update.isPending || uploadFile.isPending}
             onSubmit={submitForm}
             onCancel={() => { setForm(null); setRequestQueue([]); }}
           />

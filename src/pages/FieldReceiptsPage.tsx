@@ -8,6 +8,7 @@ import { MoneyInput, DateField } from '../components/inputs';
 import { FileDropRow } from '../components/Attachments';
 import { ChoiceChips } from '../components/ChoiceChips';
 import { ClaimBankFields, useSavedBank } from '../components/ops/ClaimBankFields';
+import { useBookedBefore } from '../components/ops/BookedBefore';
 import { useToast } from '../components/Toast';
 import { useApi } from '../lib/useApi';
 import { api, errorMessage } from '../lib/api';
@@ -24,10 +25,12 @@ import { smallerPhotos } from '../lib/smallerPhoto';
  * Portal > Receipts (finance, 28-29 Oct 2026; SOP 6): a cleaner or technician who paid for something for work hands
  * the receipt in from the phone, and sees what became of it. Three ways (chew, 12 Nov 2026): Petty Cash (Claim), the
  * default; Direct Claim to Me, paid back by finance to the bank confirmed on the claim; Direct Pay to Supplier, a payment
- * request finance pays to the supplier named on the bill. A job's own claim is handed in on the job (FieldRepairsPage). The person who keeps their department's petty cash also sees the float here: what they should
- * hold, the receipts on it this month, and a way to ask finance for a top-up. Amounts are their own receipts' and,
- * for a keeper, their float's; never a job's quote or cost. A formal invoice finance needs for one of theirs (marked by
- * finance, or paid on a quotation) is listed first, to be sent from here (chew, 18 Dec 2026).
+ * request finance pays to the supplier named on the bill. A job's own claim is handed in on the job (FieldRepairsPage).
+ * Before one goes, the person is asked about a paper already in that looks like it (BookedBefore.tsx). The person who
+ * keeps their department's petty cash also sees the float here: what they should hold, the receipts on it this month,
+ * and a way to ask finance for a top-up. Amounts are their own receipts' and, for a keeper, their float's; never a
+ * job's quote or cost. A formal invoice finance needs for one of theirs (marked by finance, or paid on a quotation) is
+ * listed first, to be sent from here (chew, 18 Dec 2026).
  * ------------------------------------------------------------------ */
 export default function FieldReceiptsPage() {
   const t = usePortalText();
@@ -200,9 +203,13 @@ function HandIn({ me, onClose, onDone }: { me: Me; onClose: () => void; onDone: 
   const [wrongBank, setWrongBank] = useState<keyof ClaimBank | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  /* One id for this form's request: sent again after a lost reply, the finance system finds the first request instead
-     of making a second, so the supplier is not paid twice. */
-  const [requestId] = useState(() => crypto.randomUUID());
+  /* One id for this form's request and one for its receipt: sent again after a lost reply, the finance system finds the
+     first one instead of making a second, so nothing is paid twice. */
+  const [ids] = useState(() => ({ request: crypto.randomUUID(), receipt: crypto.randomUUID() }));
+  /* What the photo says beyond the amount: the bill's own number, its date and its items. Nothing to fill in; checked
+     against the papers already in before sending, and handed in with it, as on My claims. */
+  const billRead = useRef<{ no?: string; date?: string; items?: string }>({});
+  const [bookedDialog, isNew] = useBookedBefore(t);
 
   /* The photo is read in the background (the bill reader for a supplier's bill): the person may type and send
      meanwhile, and only the fields still empty are filled, so nothing typed is overwritten. */
@@ -215,6 +222,7 @@ function HandIn({ me, onClose, onDone }: { me: Me; onClose: () => void; onDone: 
     void (async () => {
       if (way === 'supplier') {
         const read = await readRequestBill(all);
+        if (n === reads.current) billRead.current = { no: read.invoiceNumber ?? undefined, date: read.date ?? undefined, items: read.items ?? undefined };
         if (read.amountSen != null && read.amountSen > 0) setAmountSen(cur => cur ?? read.amountSen);
         const named = read.supplier?.name ?? read.vendorName;
         if (named) setPayeeName(cur => (cur.trim() ? cur : named.slice(0, 200)));
@@ -222,6 +230,7 @@ function HandIn({ me, onClose, onDone }: { me: Me; onClose: () => void; onDone: 
         if (read.summary) { const what = read.summary.slice(0, 300); setNote(cur => (cur.trim() ? cur : what)); }
       } else {
         const read = await readReceipt(all);
+        if (n === reads.current) billRead.current = { no: read.invoiceNumber ?? undefined, date: read.date ?? undefined, items: read.items ?? undefined };
         if (read.amountSen != null) setAmountSen(cur => cur ?? read.amountSen);
         if (read.date && read.date <= today && !dateTouched.current) setSpendDate(read.date);
         if (read.vendorName) { const shop = read.vendorName; setVendorName(cur => cur || shop); setPayeeName(cur => (cur.trim() ? cur : shop.slice(0, 200))); }
@@ -244,15 +253,20 @@ function HandIn({ me, onClose, onDone }: { me: Me; onClose: () => void; onDone: 
     if (badBank) return setWrongBank(badBank);
     setBusy(true);
     try {
+      const said = billRead.current;
+      const bill = { billNo: said.no, billDate: said.date, billItems: said.items };
+      const id = way === 'supplier' ? ids.request : ids.receipt;
+      if (!await isNew({ amountSen, name: (way === 'supplier' ? payeeName : vendorName).trim() || undefined, date: way === 'supplier' ? said.date : spendDate,
+        invoiceNumber: said.no, items: said.items, excludeRequestId: id, lines, files })) return;
       if (way === 'supplier') {
         // A field worker names the supplier as on the bill; finance matches it to the list when it pays.
         const asked = await postWithFiles<{ renoReview: boolean }>('/claims/requests', {
-          id: requestId, type: 'PAYMENT', payeeName: payeeName.trim(), amountSen, wantedOn: wantedOn || undefined, note: note.trim() || undefined, lines,
+          id, type: 'PAYMENT', payeeName: payeeName.trim(), amountSen, wantedOn: wantedOn || undefined, note: note.trim() || undefined, lines, ...bill,
         }, files);
         toast({ tone: 'success', title: tr.supplierSent, body: asked.renoReview ? p.renoSent : undefined });
       } else {
         const made = await postWithFiles<{ route: 'float' | 'finance' }>('/claims/receipts', {
-          spendDate, amountSen, vendorName: vendorName.trim() || undefined, note: note.trim() || undefined, lines,
+          id, spendDate, amountSen, vendorName: vendorName.trim() || undefined, note: note.trim() || undefined, lines, ...bill,
           ...(way === 'finance' ? { payBack: 'finance', bank } : {}),
         }, files);
         toast({ tone: 'success', title: tr.sent, body: way === 'finance' ? p.directSent : made.route === 'float' ? tr.paidFromFloat : tr.paidByFinance });
@@ -269,6 +283,7 @@ function HandIn({ me, onClose, onDone }: { me: Me; onClose: () => void; onDone: 
   const wayNote = way === 'supplier' ? p.supplierNote : way === 'finance' ? (pettyCashOffered ? p.directNote : p.noFloatNote) : p.pettyCashNote;
   return (
     <section className="bg-card rounded-card border border-solid border-line px-4 py-4 flex flex-col gap-3">
+      {bookedDialog}
       <ChoiceChips label={p.label} options={ways} value={way} help={wayNote} onChange={v => { setChosen(v); setProblem(null); setWrongBank(null); }} />
       <FileDropRow label={reading ? tr.reading : way === 'supplier' ? tr.billPhoto : tr.photo} hint={way === 'supplier' ? tr.billHint : tr.photoHint}
         accept="image/*,application/pdf" multiple onPick={pick} busy={reading} chosen={files.length ? files.map(f => f.name).join(', ') : null} tall />

@@ -90,6 +90,13 @@ describe('a payment request for a provider', () => {
     expect((await ask(appFor(sb, FIN), { bills: [{ ...BILLS[0], billDate: '2026-10-24' }, { ...BILLS[1], billDate: '24/10/2026' }] })).status).toBe(201);
     expect(sb.tables.payment_request_lines.map(l => l.bill_date)).toEqual(['2026-10-24', null]);
   });
+  test("the request of one bill keeps the bill's own number, so the same bill handed in by staff is asked about; one of several bills keeps none", async () => {
+    const sb = world();
+    expect((await ask(appFor(sb, FIN), { bills: [{ ...BILLS[0], billNo: 'INV 0077-120' }] })).status).toBe(201);
+    expect((await ask(appFor(sb, FIN), { scanBatchId: 'B2', bills: BILLS.map(x => ({ ...x, billNo: 'INV 0077-121' })) })).status).toBe(201);
+    expect((await ask(appFor(sb, FIN), { scanBatchId: 'B3', bills: [BILLS[1]] })).status).toBe(201);
+    expect(sb.tables.payment_requests.map(r => [r.bill_no ?? null, r.bill_no_key ?? null])).toEqual([['INV 0077-120', 'INV0077120'], [null, null], [null, null]]);
+  });
   test("the provider's supplier when one is on the list (this company's only)", async () => {
     const sb = world();
     expect((await ask(appFor(sb, FIN), { provider: 'Indah Water', bills: [{ ...BILLS[0], kind: 'sewerage' }] })).status).toBe(201);
@@ -138,9 +145,9 @@ describe('a withdrawn or rejected utility request is sent again with its bills a
     const sb = world();
     const first = await sent(sb);
     sb.tables.payment_requests[0].status = 'WITHDRAWN';
-    expect((await again(appFor(sb, FIN), first.id, [BILLS[0]])).status).toBe(200);
+    expect((await again(appFor(sb, FIN), first.id, [{ ...BILLS[0], billNo: 'INV 0077-120' }])).status).toBe(200);
     expect(sb.tables.payment_request_lines.map((l: any) => l.unit_id)).toEqual(['U1']);
-    expect(sb.tables.payment_requests[0]).toMatchObject({ status: 'SUBMITTED', amount_sen: 13_118 });
+    expect(sb.tables.payment_requests[0]).toMatchObject({ status: 'SUBMITTED', amount_sen: 13_118, bill_no: 'INV 0077-120', bill_no_key: 'INV0077120' });
   });
 
   test('two people press Send again at once: one goes, the other is told; one set of lines (review, 13 Nov 2026)', async () => {
@@ -194,6 +201,15 @@ describe('a waiting utility request takes its changed bills until it is paid (ch
     expect(await r.json()).toEqual({ id: first.id, requestNo: first.requestNo, amountSen: 13_118 + 45_100, filesAdded: 0 });
     expect(sb.tables.payment_requests[0]).toMatchObject({ status: 'SUBMITTED', amount_sen: 58_218 });
     expect(sb.tables.payment_request_lines.map((l: any) => [l.unit_id, l.amount_sen])).toEqual([['U1', 13_118], ['U2', 45_100]]);
+  });
+  test("left with one bill it carries that bill's own number, and none again with two", async () => {
+    const sb = world();
+    const first = await sent(sb);
+    const [one, two] = BILLS.map((x, i) => ({ ...x, billNo: `INV 0077-12${i}` }));
+    expect((await change(appFor(sb, FIN), first.id, [one])).status).toBe(200);
+    expect(sb.tables.payment_requests[0]).toMatchObject({ bill_no: 'INV 0077-120', bill_no_key: 'INV0077120' });
+    expect((await change(appFor(sb, FIN), first.id, [one, two])).status).toBe(200);
+    expect(sb.tables.payment_requests[0]).toMatchObject({ bill_no: null, bill_no_key: null });
   });
   test('a request with no file takes the remaining bill page; one with files keeps its own (chew, 20 Nov 2026)', async () => {
     const sb = world();

@@ -3,7 +3,7 @@
 // strong ones that no other account shares; a building or owner name alone is never green.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { matchBill, accountNoMatches } from './utilityMatch.ts';
+import { matchBill, accountNoMatches, billNoKey, sameBill } from './utilityMatch.ts';
 
 const read = (o = {}) => ({ kind: 'electricity', billMonth: '2026-10', currentChargesSen: 13118, accountNoVisible: null, accountNoFull: null, depositSen: null, buildingName: null, ownerName: null, meterPrevious: null, ...o });
 const acct = (id, o = {}) => ({ accountId: id, unitId: `U-${id}`, kind: 'electricity', accountNo: null, depositSen: null, building: null, ownerName: null, lastMeterReading: null, ...o });
@@ -71,4 +71,27 @@ test('an amount due without current charges -> red', () => {
 test('a credit (current charges below 0) -> amber, never green', () => {
   const m = matchBill(read({ accountNoFull: '210401094502', currentChargesSen: -1230 }), [A], []);
   assert.equal(m.colour, 'amber'); assert.match(m.reasons.join(' '), /0 or a credit/i);
+});
+test('a bill number is compared on its letters and digits; too little of one is none', () => {
+  assert.equal(billNoKey('INV 2026-1104 0001'), 'INV202611040001');
+  assert.equal(billNoKey('inv202611040001'), 'INV202611040001');
+  for (const none of [null, undefined, '', 'A-12', 'INVOICE', 12345]) assert.equal(billNoKey(none), null);
+});
+test('the same bill under another month -> Already recorded, naming the unit and the month it went in under', () => {
+  const on = [{ no: '700112233', unitId: 'U-A', label: 'Agile A-01-02', kind: 'electricity', billMonth: '2026-09', amountSen: 13118 }];
+  const m = matchBill(read({ accountNoFull: '210401094502', invoiceNo: '7001 12233' }), [A], [], on);
+  assert.equal(m.alreadyRecorded, true); assert.equal(m.colour, 'green');
+  assert.ok(m.reasons.includes('Already recorded')); assert.ok(m.reasons.includes('Same bill number as Agile A-01-02, Sep 2026'));
+  assert.equal(matchBill(read({ accountNoFull: '210401094502', invoiceNo: '700112234' }), [A], [], on).alreadyRecorded, false);
+  assert.equal(matchBill(read({ accountNoFull: '210401094502' }), [A], [], on).alreadyRecorded, false, 'no number printed');
+});
+test('the same bill is its number and kind, on the same unit or for the same amount', () => {
+  const on = [{ no: 'IN0040001', unitId: 'U-A', label: 'Agile A-01-02', kind: 'water', billMonth: '2026-09', amountSen: 3830 }];
+  const bill = (o = {}) => ({ no: 'IN0040001', kind: 'water', unitId: 'U-A', amountSen: 3830, ...o });
+  assert.equal(sameBill(bill(), on), on[0]);
+  assert.equal(sameBill(bill({ amountSen: 4000 }), on), on[0], 'the amount corrected by hand');
+  assert.equal(sameBill(bill({ unitId: 'U-B' }), on), on[0], 'the unit picked wrongly the first time');
+  assert.equal(sameBill(bill({ unitId: 'U-B', amountSen: 4000 }), on), null, "another building's own IN0040001");
+  assert.equal(sameBill(bill({ kind: 'sewerage' }), on), null);
+  assert.equal(sameBill(bill({ no: null }), on), null);
 });

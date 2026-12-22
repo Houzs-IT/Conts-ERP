@@ -41,6 +41,7 @@ import { useServerColumnFunnels, funnelValues } from '../../hooks/useServerColum
 import { conditionDateRange } from '../../components/dataTableConditionFilters';
 import { monthLabel, shiftMonth, validMonth, withMonth } from './pvMonth';
 import { todayMyt } from '../../vendor/scm/lib/dates';
+import { cancelVoucherAsk } from '../../conts/cancelVoucherAsk';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -499,7 +500,7 @@ export const PaymentVouchers = () => {
   };
 
   const doCancelPv = async (r: PaymentVoucherRow) => {
-    if (!(await askConfirm({ title: `Cancel voucher ${r.pv_number}?`, body: 'This sets status to CANCELLED and reverses the GL entry if it was posted.', confirmLabel: 'Cancel voucher', danger: true }))) return;
+    if (!(await askConfirm(cancelVoucherAsk(r)))) return;
     cancelPv.mutate(r.id, {
       onError: (e) => notify({ title: 'Cancel failed', body: `${e instanceof Error ? e.message : 'Something went wrong.'}`, tone: 'error' }),
     });

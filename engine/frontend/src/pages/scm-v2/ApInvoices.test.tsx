@@ -56,6 +56,9 @@ vi.mock('../../conts/subDepartmentQueries', () => ({
   ] } }),
 }));
 vi.mock('../../components/doc-attachments/DocAttachments', () => ({ DocAttachments: () => null, LineFilesButton: () => null })); // has its own tests and API check
+/* In the books already? (chew, 21 Dec 2026) The question has its own tests; here, what the form asks and what it does with the answer. */
+const billIsNew = vi.fn(async (_ask: unknown) => true);
+vi.mock('../../conts/alreadyBooked', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../conts/alreadyBooked')>()), billIsNew: (ask: unknown) => billIsNew(ask) }));
 vi.mock('../../conts/projectLimitQueries', () => ({
   useProjectOptions: () => ({ data: { projects: [{ id: 7, code: 'P7', name: 'SKYLINE D-25-13', funding: 'customer' }] } }),
   /* A line's unit (chew, 15 Nov 2026: a bill made from a payment request keeps its units). */
@@ -381,6 +384,29 @@ describe('the bill pile hands one bill over as one AP invoice', () => {
     fireEvent.click(within(d).getByText('Save as draft'));
     await waitFor(() => expect(createAsync).toHaveBeenCalledTimes(2));
     expect(createAsync.mock.calls[1]![0]).toMatchObject({ paymentRequestId: 'Q2', supplierId: 'sup-h' });
+  });
+
+  test('a bill like one already in: asked before it is saved; going back keeps the form as it was', async () => {
+    createAsync.mockClear();
+    billIsNew.mockClear();
+    const req = { id: 'Q1', requestNo: 'PRQ-2611-001', type: 'DEPOSIT', supplierId: 'sup-h', payeeName: 'Houzs Venture', wantedOn: null, note: null,
+      lines: [{ id: 'Q1-L1', description: 'Sofa', amountSen: 150_000, department: 'rental', projectId: 7, unitId: 'u-1', subDepartmentId: 's-gen' }] };
+    render(<MemoryRouter initialEntries={[{ pathname: '/scm/ap-invoices', state: { fromRequests: [req] } }]}><ApInvoices /></MemoryRouter>);
+    const d = dialog();
+    fireEvent.change(within(d).getByLabelText('Supplier invoice ref'), { target: { value: 'IV-40' } });
+    fireEvent.focus(within(d).getAllByRole('combobox').find((el) => (el as HTMLInputElement).placeholder.includes('account this line'))!);
+    fireEvent.mouseDown(screen.getByText('900-A001 · RENTAL'));
+    let answer: (isNew: boolean) => void = () => {};
+    billIsNew.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    fireEvent.click(within(d).getByText('Save as draft'));
+    await waitFor(() => expect(billIsNew).toHaveBeenCalledTimes(1));
+    expect(billIsNew.mock.calls[0]![0]).toMatchObject({ supplierId: 'sup-h', invoiceNumber: 'IV-40', amountSen: 150_000, projects: [7], units: ['u-1'], excludeRequestId: 'Q1', files: [] });
+    /* Not saved twice while the question is open. */
+    expect((await within(d).findByText('Saving…')).closest('button')!.disabled).toBe(true);
+    answer(false);
+    fireEvent.click(await within(d).findByText('Save as draft'));
+    await waitFor(() => expect(createAsync).toHaveBeenCalledTimes(1));
+    expect(createAsync.mock.calls[0]![0]).toMatchObject({ supplierInvoiceRef: 'IV-40', paymentRequestId: 'Q1' });
   });
 
   test("a request's papers are read as the form opens: number, date and descriptions from the bill (chew, 16 Nov 2026)", async () => {

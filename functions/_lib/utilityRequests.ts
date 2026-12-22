@@ -18,9 +18,16 @@ const HAS_PARTS = 'EXISTS (SELECT 1 FROM expenses p WHERE p.split_of = e.id)';
 const PAY_SEN = `(CASE WHEN ${HAS_PARTS} THEN (SELECT coalesce(sum(${PART_SEN('x')}), 0) FROM expenses x WHERE (x.id = e.id OR x.split_of = e.id) AND NOT coalesce(x.owner_paid, false))
   ELSE coalesce(s.bill_sen, e.amount + coalesce((SELECT -sum(o.amount) FROM owner_adjustments o WHERE o.expense_id = e.id AND o.kind = 'charge'), 0)) END)`;
 
+/** The bill's own number, as its scan (`s`) read it; some reads are kept as text. */
+export const BILL_NO = `(s.read #>> '{}')::jsonb ->> 'invoiceNo'`;
+
 /** billDate: the day the bill's expense belongs to: the end of its printed period, else its bill date as entered (chew,
- *  16 Nov 2026: the engine books the expense against the accrual on it when the bill is paid). */
-export interface RequestBill { expenseId: string; unitId: string; kind: string; billMonth: string; billDate: string | null; dueDate: string | null; accountNo: string | null; amountSen: number }
+ *  16 Nov 2026: the engine books the expense against the accrual on it when the bill is paid). billNo: its own number, so
+ *  the same bill handed in by staff too is asked about (chew, 21 Dec 2026; engine conts/already-booked.ts). */
+export interface RequestBill { expenseId: string; unitId: string; kind: string; billMonth: string; billDate: string | null; dueDate: string | null; accountNo: string | null; billNo: string | null; amountSen: number }
+/** A bill as the engine takes it, without the expense it is kept as here. */
+export type PayBill = Omit<RequestBill, 'expenseId'>;
+export const payBill = ({ expenseId: _kept, ...bill }: RequestBill): PayBill => bill;
 
 /** The bills among `expenseIds` still to be sent for payment, by provider: utility bills not paid by the owner, above
  *  zero, not on a request yet and not paid already (expenses.paid_at: "Already paid" on Add a bill, chew, 8 Dec 2026,
@@ -29,8 +36,8 @@ export interface RequestBill { expenseId: string; unitId: string; kind: string; 
  *  The provider is the scan's, else the bill's account's, else the kind ("Indah Water"); `provider` keeps one group. */
 export async function billsToRequest(env: Env, expenseIds: string[], provider?: string): Promise<{ provider: string; bills: RequestBill[] }[]> {
   if (!expenseIds.length) return [];
-  const rows = await all<{ id: string; unit_id: string; category: string; incurred_on: string; bill_date: string | null; due_date: string | null; reference: string | null; amount: number; provider: string | null }>(env, `
-    SELECT e.id, e.unit_id, e.category, e.incurred_on, left(coalesce(e.period_to::text, e.incurred_on::text), 10) AS bill_date, left(s.due_date::text, 10) AS due_date, e.reference, ${PAY_SEN} AS amount,
+  const rows = await all<{ id: string; unit_id: string; category: string; incurred_on: string; bill_date: string | null; due_date: string | null; reference: string | null; bill_no: string | null; amount: number; provider: string | null }>(env, `
+    SELECT e.id, e.unit_id, e.category, e.incurred_on, left(coalesce(e.period_to::text, e.incurred_on::text), 10) AS bill_date, left(s.due_date::text, 10) AS due_date, e.reference, ${BILL_NO} AS bill_no, ${PAY_SEN} AS amount,
            coalesce(nullif(s.provider, ''), (SELECT a.provider FROM unit_utility_accounts a WHERE a.unit_id = e.unit_id AND a.kind = e.category AND a.account_no = e.reference
              AND coalesce(a.provider, '') <> '' ORDER BY a.created_at LIMIT 1)) AS provider
     FROM expenses e LEFT JOIN utility_bill_scans s ON s.expense_id = e.id
@@ -43,7 +50,7 @@ export async function billsToRequest(env: Env, expenseIds: string[], provider?: 
     const p = (r.provider ?? '').trim() || KIND_LABEL[r.category];
     if (provider && p !== provider) continue;
     const list = out.get(p) ?? [];
-    list.push({ expenseId: r.id, unitId: r.unit_id, kind: r.category, billMonth: String(r.incurred_on).slice(0, 7), billDate: r.bill_date ?? null, dueDate: r.due_date ?? null, accountNo: r.reference || null, amountSen: Number(r.amount) });
+    list.push({ expenseId: r.id, unitId: r.unit_id, kind: r.category, billMonth: String(r.incurred_on).slice(0, 7), billDate: r.bill_date ?? null, dueDate: r.due_date ?? null, accountNo: r.reference || null, billNo: r.bill_no, amountSen: Number(r.amount) });
     out.set(p, list);
   }
   return [...out].map(([p, bills]) => ({ provider: p, bills }));
@@ -71,8 +78,8 @@ export async function requestState(env: Env, requestId: string): Promise<{ id: s
  *  their full bills as billsToRequest sends them. `off` names the ones the owner now pays (or at nothing), which are let
  *  go of the request once it has gone out again. */
 export async function billsOnRequest(env: Env, requestId: string): Promise<{ bills: RequestBill[]; off: string[] }> {
-  const rows = await all<{ id: string; unit_id: string; category: string; incurred_on: string; bill_date: string | null; due_date: string | null; reference: string | null; amount: number; owner_paid: boolean; split_of: string | null }>(env, `
-    SELECT e.id, e.unit_id, e.category, e.incurred_on, left(coalesce(e.period_to::text, e.incurred_on::text), 10) AS bill_date, left(s.due_date::text, 10) AS due_date, e.reference, ${PAY_SEN} AS amount, (NOT ${HAS_PARTS} AND e.owner_paid) AS owner_paid, e.split_of
+  const rows = await all<{ id: string; unit_id: string; category: string; incurred_on: string; bill_date: string | null; due_date: string | null; reference: string | null; bill_no: string | null; amount: number; owner_paid: boolean; split_of: string | null }>(env, `
+    SELECT e.id, e.unit_id, e.category, e.incurred_on, left(coalesce(e.period_to::text, e.incurred_on::text), 10) AS bill_date, left(s.due_date::text, 10) AS due_date, e.reference, ${BILL_NO} AS bill_no, ${PAY_SEN} AS amount, (NOT ${HAS_PARTS} AND e.owner_paid) AS owner_paid, e.split_of
     FROM expenses e LEFT JOIN utility_bill_scans s ON s.expense_id = e.id
     WHERE e.payment_request_id = ? ORDER BY e.incurred_on, e.unit_id, e.category, e.id`, requestId);
   const bills: RequestBill[] = [], off: string[] = [];
@@ -80,7 +87,7 @@ export async function billsOnRequest(env: Env, requestId: string): Promise<{ bil
     /* A part split to another unit rides on its bill (utility_bill_scans.payable_sen counts it there): neither a bill of its own nor let go. */
     if (r.split_of) continue;
     if (r.owner_paid || !(Number(r.amount) > 0) || !KINDS.includes(r.category)) { off.push(r.id); continue; }
-    bills.push({ expenseId: r.id, unitId: r.unit_id, kind: r.category, billMonth: String(r.incurred_on).slice(0, 7), billDate: r.bill_date ?? null, dueDate: r.due_date ?? null, accountNo: r.reference || null, amountSen: Number(r.amount) });
+    bills.push({ expenseId: r.id, unitId: r.unit_id, kind: r.category, billMonth: String(r.incurred_on).slice(0, 7), billDate: r.bill_date ?? null, dueDate: r.due_date ?? null, accountNo: r.reference || null, billNo: r.bill_no, amountSen: Number(r.amount) });
   }
   return { bills, off };
 }

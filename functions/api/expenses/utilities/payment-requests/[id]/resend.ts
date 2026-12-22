@@ -1,7 +1,7 @@
 import { type Env, fail, json, audit, inDemo } from '../../../../../_lib/db';
 import { requireSession } from '../../../../../_lib/auth';
 import { DEMO_NOTHING_SENT, forwardClaims } from '../../../../../_lib/claimsForward';
-import { billsOnRequest, requestState, RETURNED, unlinkRequest } from '../../../../../_lib/utilityRequests';
+import { billsOnRequest, payBill, requestState, RETURNED, unlinkRequest } from '../../../../../_lib/utilityRequests';
 
 /** POST /api/expenses/utilities/payment-requests/:id/resend
  *  "Send again" on Utility bills: a utility payment request that finance rejected, or that was withdrawn, goes back to
@@ -24,7 +24,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   const unlinked = await unlinkRequest(env, off);
   if (!bills.length) return fail('VALIDATION', `No bill on ${state.requestNo ?? 'this request'} is left for the company to pay, so it is not sent again.`, 422);
   const res = await forwardClaims(env, session, 'POST', `/utility-bills/payment-request/${encodeURIComponent(id)}/resubmit`, {
-    bills: bills.map(({ unitId, kind, billMonth, billDate, dueDate, accountNo, amountSen }) => ({ unitId, kind, billMonth, billDate, dueDate, accountNo, amountSen })),
+    bills: bills.map(payBill),
   });
   if (!res.ok) return res;
   const sent = await res.json<{ id?: string; requestNo?: string; amountSen?: number }>().catch(() => null);

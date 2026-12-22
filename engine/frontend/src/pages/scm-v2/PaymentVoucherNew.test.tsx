@@ -17,7 +17,7 @@ const extractAsync = vi.fn(async () => ({ bills: [] }));
 const uploadPvAsync = vi.fn(async (_v: { pvId: string; file: { name: string } }) => ({ ok: true, file: { id: 'f1' } }));
 /* Set by the copy-as-new test; undefined everywhere else (no ?copyFrom → the
    detail hook is disabled and the page never sees it). */
-let copySourceDetail: { paymentVoucher: Record<string, unknown>; lines: Array<Record<string, unknown>>; allocations: unknown[] } | undefined;
+let copySourceDetail: { paymentVoucher: Record<string, unknown>; lines: Array<Record<string, unknown>>; allocations: unknown[]; lineSources?: Record<string, string> } | undefined;
 /* What other unposted vouchers already applied (docs/bugs/0653) — empty
    everywhere but the reservations test, which sets and restores it. */
 let reservations: { byPi: Record<string, number>; byApInvoice: Record<string, number>; holders: Record<string, string[]> } = { byPi: {}, byApInvoice: {}, holders: {} };
@@ -28,6 +28,11 @@ vi.mock('../../conts/ProjectLimitField', () => ({
   ProjectLimitField: ({ onChange }: { onChange: (id: number | null) => void }) => <button type="button" onClick={() => onChange(7)}>pick project 7</button>,
 }));
 vi.mock('../../vendor/scm/components/ConfirmDialog', () => ({ useConfirm: () => vi.fn(async () => true) }));
+/* Paid already? (chew, 21 Dec 2026) The question has its own tests; here, what the form asks and what it does with the answer. */
+const paymentIsNew = vi.fn(async (_typed: unknown, _paying: unknown) => true);
+vi.mock('../../conts/alreadyBooked', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../conts/alreadyBooked')>()), paymentIsNew: (typed: unknown, paying: unknown) => paymentIsNew(typed, paying),
+}));
 /* The pickers' field is a combobox input, like the real one (it comes before the account on a line). */
 /* The sub-departments a line names (SOP 1.1; chew 4 Nov 2026). */
 vi.mock('../../conts/subDepartmentQueries', () => ({
@@ -771,8 +776,55 @@ describe('each line says what it is for', () => {
     }
   });
 
+  /* chew, 21 Dec 2026: a voucher paying a request was copied, then cancelled; the copy named no request, and it was paid again. */
+  test('a copy of a cancelled voucher pays what that one paid; of a standing one it says how to replace it', async () => {
+    const copyOf = async (status: string) => {
+      mutateAsync.mockClear();
+      copySourceDetail = {
+        paymentVoucher: { id: 'pv-9', pv_number: 'PV-2611-009', payee_name: 'TNB', voucher_date: '2026-11-10', credit_account_code: '320-1000', notes: 'PRQ-2611-004 TNB', currency: 'MYR', exchange_rate: 1, purpose: 'OTHER', status },
+        lines: [{ id: 'l1', description: 'Electricity', debit_account_code: '900-A002', amount_sen: 5000, department: 'shared', unit_id: null, project_id: null, payment_request_id: 'Q4', staff_receipt_id: null }],
+        allocations: [], lineSources: { l1: 'PRQ-2611-004' },
+      };
+      const page = draw('/scm/payment-vouchers/new?copyFrom=pv-9');
+      await waitFor(() => expect(screen.getByDisplayValue('Electricity')).toBeTruthy());
+      const note = screen.getByText(/Copied from PV-2611-009/).textContent;
+      save();
+      await waitFor(() => expect(mutateAsync).toHaveBeenCalled());
+      page.unmount();
+      return { note, links: sent().claimLinks };
+    };
+    try {
+      const instead = await copyOf('CANCELLED');
+      expect(instead.note).toContain('It pays PRQ-2611-004, as PV-2611-009 did.');
+      expect(instead.links).toEqual([{ paymentRequestId: 'Q4', staffReceiptId: null }]);
+      const beside = await copyOf('POSTED');
+      expect(beside.note).toContain('PV-2611-009 still pays PRQ-2611-004. If this one replaces it, save this, then cancel PV-2611-009');
+      expect(beside.links).toBeUndefined();
+    } finally {
+      copySourceDetail = undefined;
+    }
+  });
+
+  test('a payment like one already in: asked before it is saved, and going back saves nothing', async () => {
+    mutateAsync.mockClear();
+    paymentIsNew.mockClear();
+    const bill = { name: 'bill.pdf', mime: 'application/pdf', dataBase64: 'YmlsbA==' };
+    stashPvFiles([bill]);
+    scanned();
+    setDept(1, 's-co');
+    paymentIsNew.mockResolvedValueOnce(false);
+    save();
+    await waitFor(() => expect(paymentIsNew).toHaveBeenCalledTimes(1));
+    expect(paymentIsNew.mock.calls[0]).toEqual([expect.objectContaining({ amountSen: 15_000, name: 'TNB', date: todayMyt(), projects: [], units: [], files: [bill] }), []]);
+    await waitFor(() => expect((screen.getByText('Create Voucher').closest('button') as HTMLButtonElement).disabled).toBe(false));
+    expect(mutateAsync).not.toHaveBeenCalled();
+    save();
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalled());
+  });
+
   test('an AP payment keeps its one project for the voucher, and no line For', async () => {
     mutateAsync.mockClear();
+    paymentIsNew.mockClear();
     draw('/scm/payment-vouchers/new?type=ap');
     expect(screen.queryByRole('radiogroup', { name: 'Line 1 for' })).toBeNull();
     fireEvent.focus(screen.getByLabelText(/Supplier \*/));
@@ -782,6 +834,8 @@ describe('each line says what it is for', () => {
     fireEvent.click(screen.getByText('Create AP Payment'));
     await waitFor(() => expect(mutateAsync).toHaveBeenCalled());
     expect(sent().projectId).toBe(7);
+    /* It names the bills it pays: nothing to ask. */
+    expect(paymentIsNew).not.toHaveBeenCalled();
   });
 });
 
@@ -817,6 +871,7 @@ describe('opened from claims: a line added pays what the line above it pays', ()
   const pays = () => screen.queryAllByLabelText(/^Line \d+ pays$/).map((s) => (s as HTMLSelectElement).selectedOptions[0]!.textContent);
 
   test('one claim: its added lines are its own, and there is nothing to choose', async () => {
+    paymentIsNew.mockClear();
     open(claimLine('R1', 'CLM-2612-056', 44_330, 'TC-PO-2612-061'));
     fill(1, '120.00', '7');
     fireEvent.click(screen.getByLabelText('Add a line below line 1'));
@@ -827,6 +882,8 @@ describe('opened from claims: a line added pays what the line above it pays', ()
     await waitFor(() => expect(mutateAsync).toHaveBeenCalled());
     expect(sent().lines.map((l) => [l.amountSen, l.projectId])).toEqual([[12_000, 7], [32_330, null]]);
     expect(sent().claimLinks).toEqual([{ paymentRequestId: null, staffReceiptId: 'R1' }, { paymentRequestId: null, staffReceiptId: 'R1' }]);
+    /* Asked about the claim it pays, not about the voucher as typed. */
+    expect(paymentIsNew.mock.calls[0]![1]).toEqual(sent().claimLinks);
   });
 
   test('several: each line says which it pays; one added under a line takes its claim, one at the end the last, and each can be changed', async () => {

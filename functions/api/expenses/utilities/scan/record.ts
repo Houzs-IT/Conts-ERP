@@ -5,7 +5,7 @@ import { recordScannedBills, type RecordRow } from '../../../../_lib/utilityScan
 /** POST /api/expenses/utilities/scan/record { batchId, rows: [{ scanId, unitId, accountId?, kind, billMonth, periodFrom?,
  *  periodTo?, amountSen, chargeTo?, ownerPaid? }] } — records the checked pages of a scan in one go (functions/_lib/
  *  utilityScan.ts recordScannedBills). Finance and management only. A page already recorded, or a bill already on file
- *  for that unit, kind and month, refuses the whole save (409) and names the page. */
+ *  for that unit, kind and month or with that page's own number, refuses the whole save (409) and names the page. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

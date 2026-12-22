@@ -5,21 +5,42 @@
  *    supporting  the building or the owner's name.
  *  Green: one account with a decisive clue, or two strong ones, and no other account with a strong clue. Amber: any
  *  other clue (a building or owner name alone is never green). Red: nothing, or a page with no current charges or month.
- *  The amount is Caj Semasa, this period's charges (chew, 3 Nov 2026), never the amount due; 0 or a credit is never green. */
+ *  The amount is Caj Semasa, this period's charges (chew, 3 Nov 2026), never the amount due; 0 or a credit is never green.
+ *  A bill goes in once (chew, 21 Dec 2026): a page whose own number is on a bill already recorded says so, whatever month
+ *  that one went in under. */
 export type BillReadLite = {
   kind: string; billMonth: string | null; currentChargesSen: number | null; accountNoVisible: string | null; accountNoFull: string | null;
   depositSen: number | null; buildingName: string | null; ownerName: string | null; meterPrevious: number | null;
+  /** The bill's own number, as printed. */
+  invoiceNo?: string | null;
 };
 export type AccountMark = {
   accountId: string; unitId: string; kind: string; accountNo: string | null; depositSen: number | null;
   building: string | null; ownerName: string | null; lastMeterReading: number | null;
 };
 export type RecentBill = { unitId: string; kind: string; billMonth: string; amountSen: number };
+/** A recorded bill that was scanned: `no` is its own number (billNoKey), `amountSen` the whole bill. */
+export type NumberedBill = RecentBill & { no: string; label: string };
 export type Match = {
   colour: 'green' | 'amber' | 'red'; accountId: string | null; alreadyRecorded: boolean;
   candidates: { accountId: string; clues: string[] }[]; reasons: string[];
 };
 
+/** A bill's own number as two are compared: its letters and digits, in capitals ("INV 2026-1104" is "INV20261104"). Null
+ *  when too little is printed to tell two bills apart. */
+export function billNoKey(billNo: unknown): string | null {
+  const key = (typeof billNo === 'string' ? billNo : '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return key.length >= 5 && /[0-9]/.test(key) ? key : null;
+}
+
+/** The recorded bill a page is the same paper as: its number and kind, on the same unit or for the same amount. The
+ *  number alone is not enough: two buildings' offices can both number a bill IN0040001. */
+export function sameBill<T extends NumberedBill>(bill: { no: string | null; kind: string; unitId: string | null; amountSen: number | null }, recorded: T[]): T | null {
+  if (!bill.no) return null;
+  return recorded.find(r => r.no === bill.no && r.kind === bill.kind && (r.unitId === bill.unitId || (bill.amountSen != null && r.amountSen === bill.amountSen))) ?? null;
+}
+
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const digits = (s: string) => s.replace(/[^0-9X]/gi, '').toUpperCase();
 const words = (s: string | null) => (s ?? '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
 
@@ -38,7 +59,7 @@ const nameMatches = (printed: string | null, onFile: string | null) => {
   return !!a && !!b && (a.includes(b) || b.includes(a));
 };
 
-export function matchBill(read: BillReadLite, accounts: AccountMark[], recent: RecentBill[]): Match {
+export function matchBill(read: BillReadLite, accounts: AccountMark[], recent: RecentBill[], numbered: NumberedBill[] = []): Match {
   const scored = accounts.filter(a => a.kind === read.kind).map(a => {
     const decisive: string[] = [], strong: string[] = [], supporting: string[] = [];
     if (read.accountNoFull && a.accountNo && digits(read.accountNoFull) === digits(a.accountNo)) decisive.push(`account ${read.accountNoFull}`);
@@ -78,6 +99,11 @@ export function matchBill(read: BillReadLite, accounts: AccountMark[], recent: R
       if (usual > 0 && read.currentChargesSen > usual * 1.5) { reasons.push('Much higher than usual'); if (colour === 'green') colour = 'amber'; }
       else if (usual > 0 && read.currentChargesSen < usual * 0.5) { reasons.push('Much lower than usual'); if (colour === 'green') colour = 'amber'; }
     }
+  }
+  const same = sameBill({ no: billNoKey(read.invoiceNo), kind: read.kind, unitId: pick?.a.unitId ?? null, amountSen: read.currentChargesSen }, numbered);
+  if (same) {
+    if (!alreadyRecorded) { alreadyRecorded = true; reasons.push('Already recorded'); }
+    reasons.push(`Same bill number as ${same.label}, ${MONTH_NAMES[Number(same.billMonth.slice(5, 7)) - 1]} ${same.billMonth.slice(0, 4)}`);
   }
   return {
     colour, accountId: pick?.a.accountId ?? null, alreadyRecorded,

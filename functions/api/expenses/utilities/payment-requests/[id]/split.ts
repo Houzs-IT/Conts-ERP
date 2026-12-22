@@ -1,7 +1,7 @@
 import { type Env, fail, json, audit, inDemo } from '../../../../../_lib/db';
 import { requireSession } from '../../../../../_lib/auth';
 import { DEMO_NOTHING_SENT, forwardClaims } from '../../../../../_lib/claimsForward';
-import { billPages, billsOnRequest, moveRequest, providersOf, requestKey, requestState, RETURNED } from '../../../../../_lib/utilityRequests';
+import { billPages, billsOnRequest, moveRequest, payBill, providersOf, requestKey, requestState, RETURNED } from '../../../../../_lib/utilityRequests';
 
 /** Bills made into requests of their own per call; the rest wait for the next call, which goes on where this one ended. */
 const PER_CALL = 10;
@@ -32,11 +32,10 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   const [keep, ...others] = bills;
   const rest = others.slice(0, PER_CALL);
   const [providers, pages] = await Promise.all([providersOf(env, rest.map(b => b.expenseId)), billPages(env, [keep!.expenseId, ...rest.map(b => b.expenseId)])]);
-  const line = ({ unitId, kind, billMonth, billDate, dueDate, accountNo, amountSen }: typeof keep) => ({ unitId, kind, billMonth, billDate, dueDate, accountNo, amountSen });
   const page = (expenseId: string) => (pages.has(expenseId) ? [pages.get(expenseId)!] : undefined);
 
   if (waiting) {
-    const res = await forwardClaims(env, session, 'POST', `/utility-bills/payment-request/${encodeURIComponent(id)}/bills`, { bills: [line(keep!)], files: page(keep!.expenseId) });
+    const res = await forwardClaims(env, session, 'POST', `/utility-bills/payment-request/${encodeURIComponent(id)}/bills`, { bills: [payBill(keep!)], files: page(keep!.expenseId) });
     if (!res.ok) return res;
   }
   /* One at a time: each answer names the request its bill moves to, and a refusal stops here with the rest unmoved. */
@@ -46,7 +45,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     const res = await forwardClaims(env, session, 'POST', '/utility-bills/payment-request', {
       provider: providers.get(b.expenseId) ?? KIND_LABEL[b.kind] ?? 'Utility', scanBatchId: `split-${(await requestKey([id, b.expenseId])).slice(6)}`,
       note: `${KIND_LABEL[b.kind] ?? 'Utility'} bill ${b.billMonth}, split from ${state.requestNo ?? 'a grouped request'}: one request per bill.`,
-      bills: [line(b)], files: page(b.expenseId),
+      bills: [payBill(b)], files: page(b.expenseId),
     });
     const made = res.ok ? await res.json<{ id?: string; requestNo?: string }>().catch(() => null) : null;
     if (!made?.id) { refused = res.ok ? fail('ENGINE_REFUSED', 'The finance system did not say which request it made. Try again.', 424) : res; break; }

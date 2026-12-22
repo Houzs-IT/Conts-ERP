@@ -3,6 +3,7 @@
 // customer (SDR) and supplier (SCR) as a sub-account of its control; here the control is the only account, the
 // customer is a row of scm.debtors and the supplier a row of scm.suppliers, each naming its control.
 import { paginateAll } from '../scm/lib/paginate-all';
+import { normalizeVendor } from '../acc/bill-extract';
 import { apControlOf, DEFAULT_ROLE_CODES, resolveRoles, type RoleCodes } from '../acc/rules';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped as everywhere in acc/ */
@@ -343,6 +344,16 @@ export async function nextSupplierCode(sb: Db, companyId: number | null, name: s
   const { data, error } = await q;
   if (error) return { ok: false, error: error.message };
   return { ok: true, code: nextPartyCode(control.slice(0, 3), letter, ((data ?? []) as Array<{ code: string }>).map((r) => r.code)) };
+}
+
+/** The supplier already on the list under this name, give or take case, spaces, punctuation and "Sdn Bhd" (chew,
+    21 Dec 2026): on the list twice, what is owed to it is split and one bill can be booked on both. A list that cannot
+    be read finds none. */
+export async function supplierNamed(sb: Db, companyId: number, name: string): Promise<{ code: string; name: string } | null> {
+  const key = (n: string) => normalizeVendor(n).replace(/ /g, '');
+  const mine = key(name);
+  const list = mine ? await supplierRows(sb, companyId) : null;
+  return (list?.ok && list.rows.find((s) => key(s.name) === mine)) || null;
 }
 
 /** What a party still has on a control: the sum of its lines there (a reversal and its original cancel out). A party

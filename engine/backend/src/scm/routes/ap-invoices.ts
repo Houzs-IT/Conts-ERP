@@ -57,6 +57,7 @@ import { duplicateBillRefusal, findDuplicateSupplierBill } from '../lib/duplicat
 import { listDuplicateSupplierBillsHandler } from './ap-duplicate-bills';
 import { afterBillSavedBestEffort, billableRequest, linkBillToRequest, releaseRequestsOfBillBestEffort } from '../../conts/request-ap-invoice';
 import { formalInvoiceBookedBestEffort } from '../../conts/formal-invoice';
+import { findBooked, papersBooked, readAsk } from '../../conts/already-booked';
 
 const isUniqueClash = (e: { code?: string; message?: string } | null | undefined) => !!e && (e.code === '23505' || /duplicate key/i.test(String(e.message ?? '')));
 
@@ -477,6 +478,27 @@ export async function vouchersPaying(c: any, sb: any, invoiceId: string): Promis
   return { rows };
 }
 
+/* ── POST /already-booked — Conts (chew, 21 Dec 2026): is this bill in the books already? ──
+   Finance's New AP invoice and New payment voucher ask before they save, with what the form says; a voucher paying
+   requests or claims, with their ids (conts/already-booked.ts). Reads only; the person decides. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the Hono context is untyped in every handler here
+export const alreadyBookedHandler = async (c: any): Promise<Response> => {
+  if (!hasHouzsPerm(c, 'scm.payment_voucher.create') && !hasHouzsPerm(c, 'scm.payment_voucher.write')) {
+    return c.json(NO_PERM('raise a bill or a voucher'), 403);
+  }
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  let body: Record<string, unknown> | null;
+  try { body = (await c.req.json()) as Record<string, unknown> | null; } catch { return c.json({ error: 'invalid_json' }, 400); }
+  const sb = c.get('supabase');
+  if (body?.requestIds || body?.receiptIds) {
+    return c.json({ matches: await papersBooked(sb, co.companyId, body, todayMyt(), c.env?.SLIPS) });
+  }
+  const ask = readAsk(body ?? {}, todayMyt());
+  if (!ask) return c.json({ error: 'validation', message: 'Send the amount, or the requests or claims.' }, 422);
+  return c.json({ matches: await findBooked(sb, co.companyId, ask, { kept: c.env?.SLIPS }) });
+};
+
 /* ── POST / — raise a DRAFT ──────────────────────────────────────────────── */
 export const createApInvoiceHandler = async (c: any): Promise<Response> => {
   if (!hasHouzsPerm(c, 'scm.payment_voucher.create') && !hasHouzsPerm(c, 'scm.payment_voucher.write')) {
@@ -538,10 +560,10 @@ export async function createApInvoiceCore(c: any, body: any, from: { paymentRequ
   }
 
   const sb = c.get('supabase');
-  /* One supplier bill is owed once (ported from Houzs): a live bill of this supplier with the same bill number refuses,
-     naming it. A quotation and a formal invoice never pair (lib/duplicate-supplier-bill.ts). */
+  /* One supplier bill is owed once (ported from Houzs): a live bill of this supplier with the same bill number, here or
+     on Purchase invoices, refuses, naming it. A quotation and a formal invoice never pair (lib/duplicate-supplier-bill.ts). */
   {
-    const dup = await findDuplicateSupplierBill(sb, 'ap_invoices', { companyId: co.companyId, supplierId: String(sup.supplier.id), ref: body.supplierInvoiceRef, excludeId: null, quotation: body.provisional === true });
+    const dup = await findDuplicateSupplierBill(sb, { companyId: co.companyId, supplierId: String(sup.supplier.id), ref: body.supplierInvoiceRef, excludeId: null, quotation: body.provisional === true });
     if (!dup.ok) return c.json({ error: 'lookup_failed', reason: dup.reason }, 500);
     if (dup.duplicate) return c.json(duplicateBillRefusal(body.supplierInvoiceRef, dup.duplicate), 409);
   }
@@ -648,7 +670,7 @@ export const updateApInvoiceHandler = async (c: any): Promise<Response> => {
   if (patch.supplier_id !== undefined || patch.supplier_invoice_ref !== undefined || patch.provisional !== undefined) {
     const ref = patch.supplier_invoice_ref !== undefined ? patch.supplier_invoice_ref : inv.supplier_invoice_ref;
     const quotation = patch.provisional !== undefined ? patch.provisional === true : inv.provisional === true;
-    const dup = await findDuplicateSupplierBill(sb, 'ap_invoices', { companyId: co.companyId, supplierId: String(patch.supplier_id ?? inv.supplier_id), ref, excludeId: String(inv.id), quotation });
+    const dup = await findDuplicateSupplierBill(sb, { companyId: co.companyId, supplierId: String(patch.supplier_id ?? inv.supplier_id), ref, excludeId: String(inv.id), quotation });
     if (!dup.ok) return c.json({ error: 'lookup_failed', reason: dup.reason }, 500);
     if (dup.duplicate) return c.json(duplicateBillRefusal(ref, dup.duplicate), 409);
   }
@@ -827,6 +849,7 @@ apInvoices.get('/', listApInvoicesHandler);
 apInvoices.post('/', createApInvoiceHandler);
 /* Before /:id, so the detail matcher never takes it. */
 apInvoices.get('/duplicate-bills', listDuplicateSupplierBillsHandler);
+apInvoices.post('/already-booked', alreadyBookedHandler);
 apInvoices.get('/facets', apInvoiceFacetsHandler);
 /* Files before /:id, as the PV mounts them — the evidence paths never fall
    into the detail matcher. */

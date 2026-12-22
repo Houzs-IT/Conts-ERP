@@ -65,3 +65,14 @@ export function linesStillOwed<L extends { amount_sen: number }>(lines: L[], pai
   }
   return out;
 }
+
+/** The bill or quotation total a deposit request was asked against, from the note its form writes ("Deposit 50% of
+ *  RM 1,580.00", or "Deposit of RM 1,580.00" when the amount was typed); null when the note says none. The deposit is a
+ *  share of it, so its quotation is booked at this total and the balance is the rest (finance, 7 Dec 2026: three
+ *  quotations were booked at the 50% deposit alone, and their balance could not be asked for). */
+export function quoteTotalOfNote(note: string | null | undefined): number | null {
+  const m = /^\s*Deposit (?:[\d.]+% )?of RM\s?([\d,]+(?:\.\d{1,2})?)/i.exec(note ?? '');
+  if (!m) return null;
+  const sen = Math.round(Number(m[1]!.replace(/,/g, '')) * 100);
+  return Number.isFinite(sen) && sen > 0 ? sen : null;
+}

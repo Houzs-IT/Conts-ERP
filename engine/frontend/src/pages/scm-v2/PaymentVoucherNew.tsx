@@ -56,8 +56,9 @@ import { fmtMoneySen } from '../../vendor/shared/format';
 import { ProjectLimitField } from '../../conts/ProjectLimitField';
 import { UnitPicker } from '../../conts/Pickers';
 import { newTabAddress } from '../../conts/embed';
+import { itemsOf, paymentIsNew, placesOf } from '../../conts/alreadyBooked';
 import {
-  DepartmentTag, LinePaysSelect, LineSubSelect, LineTarget, claimLinksOf, lineDepartment, missingAccount, missingTarget, paidByLines, purposeOfNew, purposeOfSaved, purposePayload,
+  DepartmentTag, LinePaysSelect, LineSubSelect, LineTarget, claimLinksOf, lineDepartment, missingAccount, missingTarget, paidByLines, paysOfSaved, purposeOfNew, purposeOfSaved, purposePayload,
   repurpose, useProjectSides, voucherLineCss, type LinePays, type PurposeDraft,
 } from '../../conts/VoucherLineFor';
 import { useSubDepartments } from '../../conts/subDepartmentQueries';
@@ -167,7 +168,8 @@ export const PaymentVoucherNew = () => {
      replay is the right answer, and the dialog names the FIRST pvNumber rather
      than failing silently. */
   const pvKeys   = useContentBoundIdempotencyKey();
-  const saving   = create.isPending;
+  const [asking, setAsking] = useState(false);
+  const saving   = asking || create.isPending;
 
   const accountsQ = useAccounts();
   /* The whole chart goes in: a header whose children are all retired is still
@@ -407,21 +409,33 @@ export const PaymentVoucherNew = () => {
       const rate = v.exchange_rate == null ? '' : String(v.exchange_rate);
       if (rate) { setExchangeRate(rate); setRateSource('rate'); }
     }
+    /* The requests and claims the source pays (chew, 21 Dec 2026: a copy that names none let one be paid twice). From a
+       cancelled source, this voucher pays them; a standing one keeps them until it is cancelled (conts/copied-voucher.ts). */
+    const savedLines = copyQ.data.lines as Array<Record<string, unknown>>;
+    const pays = paysOfSaved(savedLines, copyQ.data.lineSources);
+    const cancelled = v.status === 'CANCELLED';
     /* Each line keeps what it was for: its unit, its project, or the company. */
-    const copied = (copyQ.data.lines as Array<Record<string, unknown>>)
-      .map((l) => ({
+    const copied = savedLines
+      .map((l, i) => ({
         ...newLine(purposeOfSaved({
           department: departmentOf(l.department),
           unitId: l.unit_id ? String(l.unit_id) : null,
           projectId: l.project_id == null ? null : Number(l.project_id),
           subDepartmentId: l.sub_department_id ? String(l.sub_department_id) : null,
-        })),
+        }), cancelled ? pays[i] : undefined),
         description: String(l.description ?? ''),
         amountSen: Number(l.amount_sen ?? 0),
         debitAccountCode: String(l.debit_account_code ?? ''),
       }));
     if (copied.length > 0) setLines(copied);
-    setScanNote(`Copied from ${String(v.pv_number ?? 'voucher')} — new number, today's date, approvals restart; nothing is applied to bills yet.`);
+    if (cancelled) setPaying(paidByLines(pays));
+    const from = String(v.pv_number ?? 'voucher');
+    const papers = paidByLines(pays).map((p) => p.no).filter(Boolean).join(', ');
+    setScanNote([
+      `Copied from ${from} — new number, today's date, approvals restart; nothing is applied to bills yet.`,
+      papers && (cancelled ? `It pays ${papers}, as ${from} did.` : `${from} still pays ${papers}. If this one replaces it, save this, then cancel ${from}: ${papers} moves here and is not paid twice.`),
+      v.petty_cash_float_id && 'It does not top petty cash up: raise a top-up on Petty cash instead.',
+    ].filter(Boolean).join(' '));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [copyFrom, copyQ.data]);
 
@@ -774,6 +788,15 @@ export const PaymentVoucherNew = () => {
         /* What each line pays, when opened from payment requests or claims. */
         ...(!isAp && !transferMode && !isRefund ? claimLinksOf(realLines) : {}),
       };
+      /* Conts: paid already? (chew, 21 Dec 2026) An AP payment names its bills; a transfer and a refund pay no bill. */
+      if (!isAp && !transferMode && !isRefund) {
+        setAsking(true);
+        const isNew = await paymentIsNew({
+          amountSen: realLines.reduce((n, l) => n + l.amountSen, 0), name: payeeName.trim(), supplierId: supplierId || undefined, date: voucherDate,
+          items: itemsOf([{ description: notes }, ...realLines]), ...placesOf(realLines), files: pendingFiles,
+        }, claimLinksOf(realLines).claimLinks ?? []).finally(() => setAsking(false));
+        if (!isNew) return;
+      }
       const sent = await sendWithContentKey(
         pvKeys, payload,
         () => serviceConfirm(unansweredSaveQuestion('voucher', 'Finance > Payment Vouchers')),

@@ -2,7 +2,7 @@
 // functions/_lib/utilityScan.ts) on a throwaway database (scripts/dev-pglite.mjs: every migration and the demo data).
 // Pinned: a page becomes an expense with its period and its page as the receipt; a period crossing the contract start is
 // split by days (the SOP example: RM 310 -> RM 40 shared, RM 270 the owner's alone); "Owner paid" gives the full bill
-// back; the account learns its marks; a page or a unit/kind/month already recorded is refused; the payment request
+// back; the account learns its marks; a page, a unit/kind/month or a bill number already recorded is refused; the payment request
 // lists only the bills the company pays, at the full bill; a bill scanned after its month stays in it until it is closed.
 //
 // Run: node scripts/api-checks/utility-scan.mjs           (PORT defaults to 55479)
@@ -101,6 +101,32 @@ check('the same save again records nothing twice and still lists what finance pa
 const s3 = await scan(READ);
 const twin = await M.recordScannedBills(env, session, BATCH, [{ scanId: s3, unitId: A.id, kind: 'electricity', billMonth: '2027-09', amountSen: 31000 }]);
 check('another page for the same unit, kind and month is refused', !twin.ok && twin.code === 'ALREADY_RECORDED', twin);
+
+// The same paper again (chew, 21 Dec 2026: one bill goes in once): its own number is on a recorded bill, so changing the
+// month by hand no longer lets it in. Another building's bill that happens to have the number goes in.
+const WIFI = { kind: 'internet', provider: 'TIME', billMonth: '2028-03', invoiceNo: '7001 12233', accountNoVisible: '4400229911XX55' };
+const [n1, n2, n3, n4, n5, n6] = [await scan(WIFI), await scan({ ...WIFI, invoiceNo: '700112233' }), await scan(WIFI), await scan(WIFI), await scan({ ...WIFI, invoiceNo: null }), await scan({ ...WIFI, invoiceNo: null })];
+const wifi = (scanId, o = {}) => M.recordScannedBills(env, session, BATCH, [{ scanId, unitId: B.id, kind: 'internet', billMonth: '2028-03', amountSen: 10495, ...o }]);
+const first = await wifi(n1);
+const moved = await wifi(n2, { billMonth: '2028-04' });
+check('the same bill under another month is refused, and says where and when it went in', first.ok && !moved.ok && moved.status === 409 && moved.code === 'ALREADY_RECORDED' && /700112233/.test(moved.message) && /Mar 2028/.test(moved.message) && !!moved.fields?.[n2], { first, moved });
+const elsewhere = await wifi(n3, { unitId: A.id, billMonth: '2028-04' });
+check('the same bill on another unit, at the same amount, is refused too', !elsewhere.ok && elsewhere.code === 'ALREADY_RECORDED', elsewhere);
+const other = await wifi(n4, { unitId: A.id, billMonth: '2028-04', amountSen: 8800 });
+check('the same number on another unit at another amount is another bill', other.ok && other.recorded === 1, other);
+const none = [await wifi(n5, { billMonth: '2028-05' }), await wifi(n6, { billMonth: '2028-06' })];
+check('two bills that print no number are two bills', none.every(x => x.ok && x.recorded === 1), none);
+const [p1, p2] = [await scan({ ...WIFI, invoiceNo: '700112299' }), await scan({ ...WIFI, invoiceNo: '700112299' })];
+const both = await M.recordScannedBills(env, session, BATCH, [p1, p2].map((scanId, i) => ({ scanId, unitId: B.id, kind: 'internet', billMonth: `2028-0${7 + i}`, amountSen: 10495 })));
+const [kept] = await sql`select count(*)::int n from utility_bill_scans where id in (${p1}, ${p2}) and expense_id is not null`;
+check('the same bill twice in one save: nothing of the save is kept', !both.ok && both.code === 'ALREADY_RECORDED' && kept.n === 0, { both, kept });
+const [asObject] = await sql`select jsonb_typeof(read) t from utility_bill_scans where id = ${n1}`;
+await sql`update utility_bill_scans set read = to_jsonb(read::text) where id = ${n1}`;
+const asText = await wifi(n2, { billMonth: '2028-04' });
+check('the same when the page read is kept as text, as production keeps it', asObject.t === 'object' && !asText.ok && asText.code === 'ALREADY_RECORDED', { asObject, asText });
+const numbers = (await M.billsToPay(env, BATCH, [n1, n4, n5])).flatMap(g => g.bills.map(b => b.billNo)).sort();
+check("to pay: each bill goes with its own number, for finance's already-booked check; one that prints none goes without", numbers.length === 3 && numbers[0] === '7001 12233' && numbers[1] === '7001 12233' && numbers[2] == null, numbers);
+
 const bad = await M.recordScannedBills(env, session, BATCH, [{ scanId: s3, unitId: A.id, kind: 'electricity', billMonth: '2027-10', amountSen: 0 }]);
 check('no amount is refused before anything is written', !bad.ok && bad.status === 422, bad);
 

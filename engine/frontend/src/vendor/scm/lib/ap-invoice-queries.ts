@@ -120,16 +120,17 @@ export const fetchAllApInvoices = async (filters: ApListFilters): Promise<ApList
 
 /** A supplier bill number booked on more than one live invoice of the same
     supplier (server: routes/ap-duplicate-bills.ts, ported from Houzs).
-    Read-only; Finance cancels the wrong copy on its own page. `quotation`: the
-    copies are quotations booked before the formal invoice (Conts) — a quotation
-    never pairs with a formal invoice. */
+    Read-only; Finance cancels the wrong copy on its own page. Each copy says
+    what it is (Conts): an AP invoice or a purchase invoice, one booked on a
+    quotation, which never pairs with a formal invoice, or one from AutoCount. */
 export type DuplicateBillSettlement = { kind: 'PV' | 'CN'; id: string; number: string; status: string; amountSen: number };
 export type DuplicateBillCopy = {
-  id: string; invoiceNumber: string; supplierInvoiceRef: string | null; invoiceDate: string | null;
+  id: string; kind: 'API' | 'PI'; quotation: boolean; fromAutoCount: boolean;
+  invoiceNumber: string; supplierInvoiceRef: string | null; invoiceDate: string | null;
   currency: string; totalSen: number; paidSen: number; status: string; settlements: DuplicateBillSettlement[];
 };
 export type DuplicateBillGroup = {
-  kind: 'API' | 'PI'; quotation: boolean; supplierId: string; supplierCode: string | null; supplierName: string | null;
+  supplierId: string; supplierCode: string | null; supplierName: string | null;
   billKey: string; paidMoreThanOnce: boolean; copies: DuplicateBillCopy[];
 };
 

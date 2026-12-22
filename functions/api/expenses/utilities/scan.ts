@@ -1,8 +1,8 @@
 import { type Env, one, run, json, fail, nowIso, audit } from '../../../_lib/db';
 import { requireSession } from '../../../_lib/auth';
 import { forwardClaims } from '../../../_lib/claimsForward';
-import { recentBills, scanContext } from '../../../_lib/utilityScan';
-import { matchBill, type BillReadLite } from '../../../../src/lib/utilityMatch';
+import { numberedBills, recentBills, scanContext } from '../../../_lib/utilityScan';
+import { billNoKey, matchBill, type BillReadLite } from '../../../../src/lib/utilityMatch';
 
 /** Scan bills (plan docs/superpowers/plans/2026-11-02-utility-bill-scan.md Task 4): finance and management only.
  *    GET  /api/expenses/utilities/scan          every unit with its contracts, for the unit picker and the split preview
@@ -38,8 +38,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { read, model } = await res.json<{ read: BillReadLite & Record<string, unknown>; model: string }>();
   // A later page read only for what page 1 left out (its period; chew, 19 Nov 2026): nothing is kept or matched.
   if (b?.peek === true) return json({ read, model });
-  const [{ accounts }, recent] = await Promise.all([scanContext(env), read.billMonth ? recentBills(env, read.kind, read.billMonth) : Promise.resolve([])]);
-  const match = matchBill(read, accounts, recent);
+  const [{ accounts }, recent, numbered] = await Promise.all([scanContext(env), read.billMonth ? recentBills(env, read.kind, read.billMonth) : Promise.resolve([]), numberedBills(env, [billNoKey(read.invoiceNo)])]);
+  const match = matchBill(read, accounts, recent, numbered);
   const scanId = crypto.randomUUID();
   await run(env, `INSERT INTO utility_bill_scans (id, batch_id, document_id, model, read, proposed_account_id, colour, created_by, created_at)
     VALUES (?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?)`, scanId, batchId, documentId, model, JSON.stringify(read), match.accountId, match.colour, session.userId, nowIso());

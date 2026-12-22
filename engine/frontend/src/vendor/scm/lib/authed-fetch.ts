@@ -250,6 +250,19 @@ async function confirmNotReady(raw: string): Promise<boolean> {
   }
 }
 
+/* Conts (chew, 21 Dec 2026): a new supplier whose name is on the list already.
+   Returns true on confirm; replays with confirmSameName:true. */
+type SameName = { message?: string; supplier?: { code: string; name: string } };
+const readSameName = (raw: string): SameName => {
+  try { return JSON.parse(raw.slice(raw.indexOf('{'))) as SameName; } catch { return {}; }
+};
+const confirmSameName = (b: SameName): Promise<boolean> => serviceConfirm({
+  title: 'Is this supplier on the list already?',
+  body: b.message ?? 'A supplier with this name is on the list already.',
+  confirmLabel: 'Add a second one',
+  cancelLabel: 'Go back',
+});
+
 /* Edge #J — render the shortage detail out of a 409 short_stock body and ask
    the operator whether to ship anyway (stock goes negative). Returns true on
    confirm; replays the request with confirmShortStock:true. */
@@ -408,6 +421,15 @@ export async function authedFetch<T>(path: string, init?: RequestInit): Promise<
           );
         }
         mergedBody = { ...mergedBody, confirmNotReady: true };
+      } else if (text.includes('"same_supplier_name"') && mergedBody.confirmSameName !== true) {
+        const same = readSameName(text);
+        if (!(await confirmSameName(same))) {
+          throw correlateError(
+            new Error(`No second supplier was added.${same.supplier ? ` Use ${same.supplier.code} ${same.supplier.name}.` : ''}`),
+            requestIdFromResponse(res),
+          );
+        }
+        mergedBody = { ...mergedBody, confirmSameName: true };
       } else if (text.includes('"short_stock"') && mergedBody.confirmShortStock !== true) {
         /* ASK ONCE (2026-07-31). "Ship as drop-ship?" and "Ship anyway?" are the
            same question — the goods are not here — and the operator has already

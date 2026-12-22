@@ -39,7 +39,7 @@ import { netUnitSen, planPriceRefresh, type BindingForRefresh, type PaidLine } f
 import { apControlOf, resolveRoles } from '../../acc/rules';
 import { hasHouzsPerm } from '../lib/houzs-perms';
 import { holdsLedger } from '../../conts/ledger-access';
-import { nextSupplierCode, partyBalanceOn } from '../../conts/parties';
+import { nextSupplierCode, partyBalanceOn, supplierNamed } from '../../conts/parties';
 
 /* Task #91 — small helper: normalize a body field to E.164 phone storage,
    passing through nullish + non-string values untouched. */
@@ -501,6 +501,12 @@ export const createSupplierHandler = async (c: any): Promise<Response> => {
   const typedCode = (body.code as string | undefined)?.trim();
   const control = await supplierControlOrRefusal(c, controlRaw || null, typedCode || null);
   if ('resp' in control) return control.resp;
+  const companyId = activeCompanyId(c);
+  const twin = body.confirmSameName === true || companyId == null ? null : await supplierNamed(c.get('supabase'), companyId, name);
+  if (twin) {
+    return c.json({ error: 'same_supplier_name', supplier: { code: twin.code, name: twin.name },
+      message: `${twin.code} ${twin.name} is on the list already. With two records, what is owed to one supplier is split, and the same bill can be booked on both.` }, 409);
+  }
   let code = typedCode ?? '';
   if (!code) {
     const next = await nextSupplierCode(c.get('supabase'), activeCompanyId(c) ?? null, name, control.code);

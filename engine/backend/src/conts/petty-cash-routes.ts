@@ -32,6 +32,7 @@ import { MAX_LINES, topUpAmount } from './petty-cash';
 import { linkTopUpRequest, openTopUpRequests } from './petty-cash-topup';
 import { postReceiptJournal, postWriteOffJournal } from './petty-cash-ledger';
 import { reverseJournal } from '../acc/engine';
+import { sameName } from './same-name';
 import { checkProjectsFit, resolveLinesSub } from './sub-departments';
 import { fileResponse } from './claims-files';
 import { withTargetLabels } from './claims-lines';
@@ -843,10 +844,6 @@ export function payBackBank(r: Pick<ReceiptRow, 'payee_bank_name' | 'payee_accou
   }
   return saved ? { ...saved, fromClaim: false, differsFromSaved: false } : null;
 }
-
-/** Two names alike but for case, spaces and punctuation. */
-const lettersOf = (v: string) => v.replace(/[^\p{L}]/gu, '').toUpperCase();
-export const sameName = (a: string, b: string): boolean => lettersOf(a) === lettersOf(b);
 
 /** Who a claim's money goes to: the person who handed it in, or the name on the account when the claim gives one that is
  *  not theirs (chew, 16 Dec 2026: KENG hands claims in for others, so the money goes to another person's account). */

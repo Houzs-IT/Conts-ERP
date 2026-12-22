@@ -13,7 +13,7 @@ import { docMonthTag, insertWithDocNoRetry, mintMonthlyDocNo } from '../scm/lib/
 import { todayMyt } from '../scm/lib/my-time';
 import { decodeFiles, removeFiles, storeFiles } from './claims-files';
 import { settleRequest, settleRequestsOfBillBestEffort } from './claims-voucher-hooks';
-import { spreadSen } from './payment-requests';
+import { quoteTotalOfNote, spreadSen } from './payment-requests';
 import { requestPayments } from './request-vouchers';
 import { copyPapers, toBill } from './copy-papers';
 import type { Staff } from './staff-identity';
@@ -30,17 +30,6 @@ const bodyOf = async (c: Ctx): Promise<Record<string, unknown> | null> => { try 
 type ReqLine = { id: string; department: string; sub_department_id?: string | null; unit_id: string | null; maintenance_issue_id: string | null; project_id: number | null; account_code: string | null; amount_sen: number; description: string | null; sort: number };
 type BillLine = { id: string; line_no: number; description: string | null; debit_account_code: string; amount_sen: number; department: string | null; project_id: number | null; sub_department_id: string | null; unit_id: string | null; source_request_line_id: string | null };
 const BILL_LINE = 'id, line_no, description, debit_account_code, amount_sen, department, project_id, sub_department_id, unit_id, source_request_line_id';
-
-/** The bill or quotation total a deposit request was asked against, from the note its form writes ("Deposit 50% of
- *  RM 1,580.00", or "Deposit of RM 1,580.00" when the amount was typed); null when the note says none. The deposit is a
- *  share of it, so its quotation is booked at this total and the balance is the rest (finance, 7 Dec 2026: three GL
- *  Glass quotations were booked at the 50% deposit alone, and their balance could not be asked for). */
-export function quoteTotalOfNote(note: string | null | undefined): number | null {
-  const m = /^\s*Deposit (?:[\d.]+% )?of RM\s?([\d,]+(?:\.\d{1,2})?)/i.exec(note ?? '');
-  if (!m) return null;
-  const sen = Math.round(Number(m[1]!.replace(/,/g, '')) * 100);
-  return Number.isFinite(sen) && sen > 0 ? sen : null;
-}
 
 /** The remark a balance request carries, so finance and the voucher it is paid by say it is the balance (finance,
  *  7 Dec 2026): "Balance payment for PRQ-2611-258 — RM 1,020.43 of RM 2,040.87, deposit RM 1,020.44 paid · PLASTER
