@@ -255,9 +255,8 @@ export function ygrrSpan(asOf: UnitRow): { from: string | null; to: string | nul
   return { from, to: open ? null : to, ids };
 }
 
-/** A long-term let's rent for `month`: the days of the month the tenancy covers and that share of the monthly rent.
- *  A contract that ended before the month and was never replaced keeps paying (owner, 19 Nov 2026: the workbook pays
- *  CONTINEW-A2005 and B17-03A their rent though their contracts ran out in 2025): a month inside or after the end
+/** A long-term let that ended and was never replaced keeps paying after its end date (owner, 19 Nov 2026: the workbook
+ *  pays CONTINEW-A2005 and B17-03A their rent though their contracts ran out in 2025): a month inside or after the end
  *  month of a later contract would have read that one instead (unitForMonth), so this only runs on a lapsed contract.
  *  One marked not renewed (0450c) stops at its end date instead (chew, 7 Dec 2026, of 8TH-A2907: "付到7月罢了"). */
 export const rentRunsOn = (month: string, terms: Pick<Terms, 'activeTo' | 'notRenewed'>): boolean =>
@@ -265,9 +264,28 @@ export const rentRunsOn = (month: string, terms: Pick<Terms, 'activeTo' | 'notRe
 /** The contract ended for good (not renewed, 0450c) before `month`: no rent that month, whatever its model. */
 export const endedBefore = (month: string, terms: Pick<Terms, 'activeTo' | 'notRenewed'>): boolean =>
   !!terms.notRenewed && !!terms.activeTo && terms.activeTo.slice(0, 10) < `${month}-01`;
+/** A long-term let's rent for `month`: a whole month's rent or none, never a part of one. `tenancyDays` is the days it
+ *  pays for. Each month of the term is paid in full, as the owner is paid and the ledger books it (chew agreed on 21 Dec
+ *  2026; the owner workbook paid a new let in full from its first month too). Before, a month the tenancy covered in
+ *  part was paid by its days, so a let starting part way through a month read less than the owner was paid.
+ *  - The first month is paid in full, whatever day the tenancy starts.
+ *  - A contract marked not renewed has no rent in its last month when that month is cut short, so a contract of 24
+ *    months is paid 24 times (lastPartMonth); a whole last month is paid.
+ *  - A contract that ends and is not marked runs on (rentRunsOn), its end month in full too.
+ *  A month whose income is locked keeps the rent it was locked with (FrozenIncome), by its days if locked before. */
 export function tenancyRentFor(month: string, terms: Terms): { tenancyDays: number; rentExact: number } {
-  const tenancyDays = daysCovered(month, terms.activeFrom, rentRunsOn(month, terms) ? null : terms.activeTo);
-  return { tenancyDays, rentExact: (terms.fixedRent * tenancyDays) / daysInMonth(month) };
+  const days = daysInMonth(month);
+  const covered = daysCovered(month, terms.activeFrom, rentRunsOn(month, terms) ? null : terms.activeTo);
+  if (!covered || lastPartMonth(month, terms)) return { tenancyDays: 0, rentExact: 0 };
+  return { tenancyDays: days, rentExact: terms.fixedRent };
+}
+/** `month` is the cut-short last month of a long-term let marked not renewed, and not also its first month: it has no
+ *  rent (tenancyRentFor). */
+export function lastPartMonth(month: string, terms: Pick<Terms, 'activeFrom' | 'activeTo' | 'notRenewed'>): boolean {
+  const to = terms.activeTo?.slice(0, 10);
+  if (!terms.notRenewed || !to || to.slice(0, 7) !== month || terms.activeFrom?.slice(0, 7) === month) return false;
+  const lastDay = new Date(Date.parse(`${monthEndExclusive(month)}T00:00:00Z`) - 864e5).toISOString().slice(0, 10);
+  return to < lastDay;
 }
 
 /** What a lock keeps of a unit's month (FrozenIncome): its stays that touch the month, exactly as loaded (payment
@@ -585,8 +603,12 @@ export function computeUnitMonth(month: string, unit: UnitRow, terms: Terms, sta
   // Lines, in the order the report shows them. A fixed-rent owner's statement carries the rent, not the unit's trading.
   const label = `${unit.property_name} ${unit.unit_number}`;
   if (isTenancy(terms.model)) {
+    // A month locked when the rent went by its days keeps the rent it was locked with, by the days the tenancy covered: its line still
+    // says so. A first month that starts after the 1st is paid in full, and its line says from when.
+    const from = terms.activeFrom?.slice(0, 10);
+    const note = tenancyDays !== days ? ` (${tenancyDays} of ${days} days)` : from && from.slice(0, 7) === month && from > start ? ` (from ${from}, the first month in full)` : '';
     if (gross) lines.push({ type: 'gross', category: 'long_term_rent', unitId: unit.id, quantity: tenancyDays, amount: gross, occurredOn: start,
-      description: `${label} · monthly rent${terms.tenantName ? ` from ${terms.tenantName}` : ''}${tenancyDays !== days ? ` (${tenancyDays} of ${days} days)` : ''}` });
+      description: `${label} · monthly rent${terms.tenantName ? ` from ${terms.tenantName}` : ''}${note}` });
     for (const c of myCosts) lines.push({
       type: 'expense', category: classifyCost(c), unitId: unit.id, expenseId: c.id, quantity: 1, amount: -Number(c.amount), occurredOn: c.incurred_on,
       description: costLabel(c), reference: c.reference,
@@ -623,7 +645,11 @@ export function computeUnitMonth(month: string, unit: UnitRow, terms: Terms, sta
   const warnings: string[] = [];
   const unpaid = mine.filter(x => !(x.paid > 0));
   if (unpaid.length) warnings.push(`${unpaid.length} ${unpaid.length === 1 ? 'reservation has' : 'reservations have'} no host payout recorded (${unpaid.reduce((n, x) => n + x.n, 0)} nights counted at RM 0): ${unpaid.map(x => `${x.s.check_in} to ${x.s.check_out}`).join(', ')}.`);
-  if (isTenancy(terms.model) && !gross && !endedBefore(month, terms)) warnings.push('Long-term let with no rent this month: check the tenancy dates on the contract.');
+  if (isTenancy(terms.model) && !gross && !endedBefore(month, terms)) {
+    warnings.push(lastPartMonth(month, terms)
+      ? `The contract ends on ${terms.activeTo!.slice(0, 10)} and was not renewed: its last month is cut short, so there is no rent (its first month was paid in full).`
+      : 'Long-term let with no rent this month: check the tenancy dates on the contract.');
+  }
   if (isTenancy(terms.model) && rentRunsOn(month, terms)) warnings.push(`Long-term let: the contract ended on ${terms.activeTo!.slice(0, 10)} and has not been renewed, so the rent runs on as before. Renew the contract on the unit.`);
   if ((isTenancy(terms.model) || terms.basis === 'fixed_rent') && endedBefore(month, terms)) {
     const kept = isTenancy(terms.model) ? rentExact > 0 : fixedRent > 0;

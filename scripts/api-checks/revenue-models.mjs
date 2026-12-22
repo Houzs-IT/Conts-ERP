@@ -95,8 +95,19 @@ const costs = [cost('e1', 'electricity', 30000), cost('c1', 'cleaning', 8000), c
     m.gross === 300000 && m.nights === 0 && m.deductions === 0 && m.operatorShare === 30000 && m.payoutBeforeAdjustments === 300000 - 30000 && adds(m) && M.hasActivity(m),
     `income ${rm(m.gross)} costs ${rm(m.deductions)} fee ${rm(m.operatorShare)} payout ${rm(m.payoutBeforeAdjustments)}`);
   check('long_term: one rent line names the tenant', m.lines.some(l => l.type === 'gross' && l.category === 'long_term_rent' && /Tenant A/.test(l.description)));
+  // Each month of the term is paid in full, the first one too, as the owner is paid and the ledger books it (chew agreed
+  // on 21 Dec 2026); it was paid by its days before.
   const half = month({ ...u, starts_on: '2026-09-16' }, [], []);
-  check('long_term: tenancy from 16 Sep -> 15 of 30 days of rent', half.gross === 150000 && half.operatorShare === 15000, `income ${rm(half.gross)}`);
+  const halfLine = half.lines.find(l => l.category === 'long_term_rent');
+  check('long_term: tenancy from 16 Sep -> its first month is paid in full, and its line says from when',
+    half.gross === 300000 && half.operatorShare === 30000 && /from 2026-09-16, the first month in full/.test(halfLine?.description ?? '') && !/ of 30 days/.test(halfLine?.description ?? ''),
+    `income ${rm(half.gross)} :: ${halfLine?.description}`);
+  const before = month({ ...u, starts_on: '2026-10-16' }, [], []);
+  check('long_term: a month before the tenancy starts has no rent', before.gross === 0, `income ${rm(before.gross)}`);
+  const lockedByDays = M.computeUnitMonth('2026-09', { ...u, starts_on: '2026-09-16' }, M.termsFor({ ...u, starts_on: '2026-09-16' }, 25), [], [], [], 10000,
+    { stays: [], rent: { rentExact: 150000, tenancyDays: 15 } });
+  check('long_term: a month locked when the rent went by its days keeps that rent, and its line still says so',
+    lockedByDays.gross === 150000 && lockedByDays.lines.some(l => l.category === 'long_term_rent' && /\(15 of 30 days\)/.test(l.description)), `income ${rm(lockedByDays.gross)}`);
   check('long_term: no miscellaneous charge even if flagged', month({ ...u, contract_misc: 1 }, [], []).deductionGroups.find(g => g.category === 'misc').amount === 0);
 }
 
@@ -116,8 +127,17 @@ console.log('\n3b. Not renewed: the rent stops at the end date (0450c)');
   check('long_term not renewed: a clean after the end is the company\'s, as every long-term cost, so nothing to list',
     clean.gross === 0 && clean.deductions === 0 && clean.netPayout === 0 && !M.hasActivity(clean) && adds(clean), `payout ${rm(clean.netPayout)}`);
   check('long_term not renewed: no "check the tenancy dates" line', !ended.warnings.some(w => /check the tenancy dates/.test(w)));
+  // A contract of 24 months is paid 24 times: a cut-short last month has no rent (chew agreed on 21 Dec 2026).
   const mid = month({ ...lt, ends_on: '2026-09-15', not_renewed: 1 }, [], []);
-  check('long_term not renewed, ending 15 Sep: 15 of 30 days of rent, as before', mid.gross === 125000, `income ${rm(mid.gross)}`);
+  check('long_term not renewed, ending 15 Sep: no rent in its cut-short last month, and a line says why',
+    mid.gross === 0 && !M.hasActivity(mid) && mid.warnings.some(w => /ends on 2026-09-15 and was not renewed: its last month is cut short/.test(w)) && !mid.warnings.some(w => /check the tenancy dates/.test(w)),
+    `income ${rm(mid.gross)} :: ${mid.warnings.join(' | ')}`);
+  const lastDay = month({ ...lt, ends_on: '2026-09-30', not_renewed: 1 }, [], []);
+  check('long_term not renewed, ending 30 Sep: its whole last month is paid', lastDay.gross === 250000, `income ${rm(lastDay.gross)}`);
+  const lapsed = month({ ...lt, ends_on: '2026-09-15' }, [], []);
+  check('long_term ending 15 Sep, not marked: the rent runs on, so September is paid in full', lapsed.gross === 250000, `income ${rm(lapsed.gross)}`);
+  const oneMonth = month({ ...lt, starts_on: '2026-09-05', ends_on: '2026-09-20', not_renewed: 1 }, [], []);
+  check('long_term not renewed, starting and ending in September: its one month is paid in full', oneMonth.gross === 250000, `income ${rm(oneMonth.gross)}`);
   const july = M.computeUnitMonth('2026-07', { ...lt, not_renewed: 1 }, M.termsFor({ ...lt, not_renewed: 1 }, 25), [], [], [], 10000);
   check('long_term not renewed: July, its last month, keeps its whole rent', july.gross === 250000, `income ${rm(july.gross)}`);
   check('not renewed without an end date changes nothing', !M.termsFor({ ...lt, ends_on: null, not_renewed: 1 }, 25).notRenewed);
