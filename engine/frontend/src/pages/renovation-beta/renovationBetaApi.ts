@@ -49,6 +49,7 @@ export interface BetaInstalment {
   method?: string | null;
   /** Renovation: money recorded for this payment that finance has not confirmed yet (not in paidSen); absent = none. */
   waitingSen?: number;
+  stepMoney?: "received" | "recorded";
   /** Renovation: invoiced by AutoCount before go-live; paidBeforeGoLive = paid in full there (chew, 23 Nov 2026). */
   billedBeforeGoLive?: boolean;
   paidBeforeGoLive?: boolean;

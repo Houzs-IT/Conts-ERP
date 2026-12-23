@@ -25,6 +25,12 @@ describe("Beta board: payment label", () => {
     expect(paymentLabel({ state: "ok", contractSen: 10000, receivedSen: 2500, instalments: [inst(1, "paid"), inst(2, "not_billed")] })).toEqual({ state: "ok", label: "1 of 2 paid", outstandingSen: 7500, paid: 1 });
     expect(paymentLabel({ state: "ok", contractSen: 10000, receivedSen: 12000, instalments: [inst(1, "paid")] })).toEqual({ state: "ok", label: "Fully paid", outstandingSen: 0, paid: 1 });
   });
+  test("the second payment is in once recorded, and stays out of the paid count until finance confirms it", () => {
+    const recorded = { ...inst(2, "billed"), waitingSen: 1000 };
+    expect(paymentLabel(ok(inst(1, "paid"), recorded, inst(3, "not_billed")))).toMatchObject({ label: "Pending 2nd payment", paid: 1, secondPayment: "recorded" });
+    expect(paymentLabel(ok(inst(1, "paid"), inst(2, "paid"), inst(3, "not_billed")))).toMatchObject({ paid: 2, secondPayment: "received" });
+    expect(paymentLabel(ok(inst(1, "paid"), inst(2, "billed")))).not.toHaveProperty("secondPayment");
+  });
   test("all paid reads Fully paid", () => {
     expect(paymentLabel(ok(inst(1, "paid"), inst(2, "paid")))).toMatchObject({ state: "ok", label: "Fully paid" });
   });

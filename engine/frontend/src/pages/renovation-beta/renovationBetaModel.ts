@@ -200,7 +200,7 @@ export function todoList(input: TodoInput): TodoRow[] {
 
   const strip = paymentStrip(workspace.payments);
   // Plain sales order payments have no amount or step to chase yet, so only contract instalments become a to-do.
-  const next = strip?.rows.find((r) => r.status !== "paid" && !(r.trigger === "manual" && !r.stageCode));
+  const next = strip?.rows.find((r) => r.status !== "paid" && !r.stepMoney && !(r.trigger === "manual" && !r.stageCode));
   if (next) {
     const reach = stageReach(next.stageCode, currentStage);
     if (reach !== "later") {
@@ -561,10 +561,12 @@ export function emptyPaymentRows(): PaymentRow[] {
   }));
 }
 
-export function paymentCard(r: Pick<PaymentRow, "status" | "stageCode" | "unlocks"> & Partial<Pick<PaymentRow, "trigger" | "paidOn" | "method" | "waitingSen" | "billedBeforeGoLive" | "paidBeforeGoLive">>, currentStage: string, handoverOn: string | null): PaymentCardView {
+export function paymentCard(r: Pick<PaymentRow, "status" | "stageCode" | "unlocks"> & Partial<Pick<PaymentRow, "trigger" | "paidOn" | "method" | "waitingSen" | "stepMoney" | "billedBeforeGoLive" | "paidBeforeGoLive">>, currentStage: string, handoverOn: string | null): PaymentCardView {
   const { unlocks } = r;
   // A renovation instalment AutoCount invoiced, and was paid, before go-live (chew, 23 Nov 2026).
   if (r.status === "paid" && r.paidBeforeGoLive) return { look: "paid", badge: "Paid", note: "Paid before go-live" };
+  if (r.stepMoney === "recorded") return { look: "quiet", badge: "Not confirmed", note: `${money(r.waitingSen ?? 0)} recorded, finance to confirm` };
+  if (r.stepMoney === "received") return { look: "quiet", badge: "Part paid", note: `Does not hold ${unlocks ?? "the next step"}` };
   if (r.billedBeforeGoLive && r.status !== "paid") return { look: "alert", badge: "Not confirmed", note: "Billed before go-live, waiting for payment" };
   // A plain sales order payment (no contract schedule): received or not, with the day and method it came in.
   if (r.trigger === "manual" && !r.stageCode) {

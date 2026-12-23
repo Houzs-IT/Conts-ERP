@@ -2,7 +2,7 @@
    section 10; routes/renovationBeta.ts). Pure rules: input checks for the board writes, the payment label, and the
    grouping that turns one query per data set into the BetaBoard answer. No database here. */
 
-import { BETA_NOTE_MAX, isIsoDay, type BetaPayments, type BetaRefusal } from "./beta";
+import { BETA_NOTE_MAX, countStepMoney, isIsoDay, secondPaymentMoney, type BetaPayments, type BetaRefusal, type StepMoney } from "./beta";
 
 const no = (error: string, message: string): { ok: false; error: string; message: string } => ({ ok: false, error, message });
 type Json = Record<string, unknown>;
@@ -244,8 +244,8 @@ export function ordinal(n: number): string {
 }
 
 /** outstandingSen = the sales order total less the money received on it, never below zero. */
-/** paid: instalments fully received (the Second payment design work reads it). */
-export type BoardPayment = { state: "hidden" } | { state: "none" } | { state: "ok"; label: string; outstandingSen: number; paid: number };
+/** paid: instalments fully received. secondPayment: the Second payment design work is done; absent = still open. */
+export type BoardPayment = { state: "hidden" } | { state: "none" } | { state: "ok"; label: string; outstandingSen: number; paid: number; secondPayment?: StepMoney };
 
 /** "2 of 4 paid", "Fully paid", or "Pending 2nd payment" while a bill waits for money. A contract without
     instalments has nothing to pay, so it reads as none. */
@@ -254,10 +254,13 @@ export function paymentLabel(p: BetaPayments): BoardPayment {
   if (p.instalments.length === 0) return { state: "none" };
   const outstandingSen = Math.max(0, p.contractSen - p.receivedSen);
   const paid = p.instalments.filter((i) => i.status === "paid").length;
-  if (paid === p.instalments.length) return { state: "ok", label: "Fully paid", outstandingSen, paid };
+  const counts = countStepMoney(p.instalments);
+  const second = secondPaymentMoney(counts.received, counts.recorded);
+  const money = { outstandingSen, paid, ...(second ? { secondPayment: second } : {}) };
+  if (paid === p.instalments.length) return { state: "ok", label: "Fully paid", ...money };
   const next = p.instalments.find((i) => i.status !== "paid");
-  if (next?.status === "billed") return { state: "ok", label: `Pending ${ordinal(next.seq)} payment`, outstandingSen, paid };
-  return { state: "ok", label: `${paid} of ${p.instalments.length} paid`, outstandingSen, paid };
+  if (next?.status === "billed") return { state: "ok", label: `Pending ${ordinal(next.seq)} payment`, ...money };
+  return { state: "ok", label: `${paid} of ${p.instalments.length} paid`, ...money };
 }
 
 /** Rows grouped by their project_id, each group in the order the rows came. */

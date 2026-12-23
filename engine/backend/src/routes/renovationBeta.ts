@@ -685,7 +685,8 @@ app.get("/board", requirePageAccess("projects.list"), async (c) => {
         const raw = payments.get(id);
         return {
           ...buildBoardProject(p, sets, paymentOf(id)),
-          secondPaymentReceived: raw?.state === "ok" && raw.paid >= 2,
+          secondPaymentReceived: raw?.state === "ok" && raw.secondPayment != null,
+          secondPaymentWaitingFinance: raw?.state === "ok" && raw.secondPayment === "recorded",
           ...(designExtras.get(id) ?? NO_DESIGN_EXTRAS),
           works: (designEvents.results ?? []).filter((e) => Number(e.project_id) === id).map((e) => ({ type: e.type, onDate: e.on_date, atTime: e.at_time, done: !!e.done })),
           variants: { lines: lines.length, missing: open.length, pending: open.slice(0, 200) },
