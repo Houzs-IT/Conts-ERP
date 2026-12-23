@@ -1427,9 +1427,10 @@ const AdvanceCard = ({ pvId, supplierId }: { pvId: string; supplierId: string })
 
 /* ── The files of the AP invoices this voucher pays (finance, 18 and 23 Dec 2026): in its Files card, under its line's
    paperclip and in its print, so nobody opens each invoice. Nothing is copied: they stay the invoice's, view only. */
-const useBillFiles = (allocations: Array<Record<string, any>>) => {
+type BillRef = { apInvoiceId?: string | null; ap_invoice_id?: string | null; invoiceNumber?: string | null; invoice_number?: string | null };
+const useBillFiles = (allocations: BillRef[]) => {
   const bills = [...new Map(allocations
-    .map((a) => [String(a.apInvoiceId ?? a.ap_invoice_id ?? ''), String(a.invoiceNumber ?? a.invoice_number ?? '')] as const)
+    .map((a) => [a.apInvoiceId ?? a.ap_invoice_id ?? '', a.invoiceNumber ?? a.invoice_number ?? ''] as const)
     .filter(([apId]) => apId)).entries()].map(([apId, no]) => ({ apId, from: `AP invoice ${no || apId}` }));
   const queries = useFilesOfApInvoices(bills.map((b) => b.apId));
   const rows = bills.flatMap((b, i) => (queries[i]?.data?.files ?? []).map((file) => ({ ...b, file })));
@@ -1444,7 +1445,7 @@ const useBillFiles = (allocations: Array<Record<string, any>>) => {
   /** How many files the bills have, asking again for any not read yet; refuses rather than print without them. */
   const load = async (): Promise<number> => {
     const counts = await Promise.all(bills.map(async (b, i) => {
-      const got = queries[i]?.data ?? (await queries[i]?.refetch())?.data;
+      const got = queries[i].data ?? (await queries[i].refetch()).data;
       if (!got) throw new Error(`The files of ${b.from} could not be loaded — nothing was printed. Try again.`);
       return got.files.length;
     }));
