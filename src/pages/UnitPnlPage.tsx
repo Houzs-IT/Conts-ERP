@@ -22,7 +22,7 @@ import { useUrlState, FilterSelect, shiftMonth } from './finance/listKit';
 import { ListToolbar } from '../components/ListToolbar';
 import {
   LINE_LABEL, COST_KEYS, pnl, sumPnl, pctOfIncome, bracketMoney, checks, gaps,
-  type CostKey, type LineKey, type Limits, type Pnl, type UnitMonthInput, type Flag, type Gap, PNL_CONTRACT_LABEL, type PnlContract,
+  type CostKey, type LineKey, type Limits, type Pnl, type UnitMonthInput, type Flag, type Gap, PNL_CONTRACTS, PNL_CONTRACT_LABEL, type PnlContract,
 } from '../lib/unitPnl';
 import { listingsNote } from '../lib/listingFold';
 
@@ -99,7 +99,7 @@ export default function UnitPnlPage() {
         { key: 'building', label: 'Building', value: building, onChange: v => url.set({ building: v }), allLabel: 'All buildings',
           options: buildings.map(b => ({ ...b, count: (data?.units ?? []).filter(u => u.building === b.value).length })) },
         { key: 'contract', label: 'Contract', value: contract, onChange: v => url.set({ contract: v }), allLabel: 'All contracts',
-          options: (['PS', 'LT', 'RTR'] as const).map(c => ({ value: c, label: PNL_CONTRACT_LABEL[c] })) },
+          options: PNL_CONTRACTS.map(c => ({ value: c, label: PNL_CONTRACT_LABEL[c] })) },
       ]}
       date={{ label: 'Months', value: String(range), def: '6', onChange: v => url.set({ range: v === '6' ? null : v }), presets: RANGES.map(r => ({ value: String(r), label: `Last ${r} months` })) }}
       after={<Segmented label="This month" value={toDate ? '1' : '0'} onChange={v => url.set({ toDate: v === '1' ? '1' : null })}

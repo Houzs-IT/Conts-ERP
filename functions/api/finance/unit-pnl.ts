@@ -1,7 +1,7 @@
 import { type Env, all, one, json, fail, nowIso } from '../../_lib/db';
 import { requireSession } from '../../_lib/auth';
 import { todayMyt } from '../../_lib/ops';
-import { loadInputs, computeMonth, computeMonthsWithYearToDate, statementSettings, hasActivity, type Query, type UnitMonth } from '../../_lib/ownerStatement';
+import { loadInputs, computeMonth, computeMonthsWithYearToDate, statementSettings, hasActivity, letByMonth, type Query, type UnitMonth } from '../../_lib/ownerStatement';
 import { isTenancy } from '../../_lib/revenueModel';
 import { monthEndExclusive } from '../../_lib/revenue';
 import { companyLateFor } from '../../_lib/ownerLocks';
@@ -15,7 +15,8 @@ import { asTrading, isTraded, nonRentalUnits, secondListings, tenantRent } from 
  *  (reservations.gross_booking_value spread by night). A long-term let and a rent to rent are the company's trading
  *  against the owner's rent, as the Unit report reads them: their stays (and a rent to rent's rent from its tenant)
  *  are the income, every cost of the unit is the company's (chew, 21 Dec 2026: "照理，它的清洁费、水电费全部都是我们公司
- *  自己承担"), and the owner is paid the rent. Showrooms and warehouses are the company's own use and stay out (chew,
+ *  自己承担"), and the owner is paid the rent. A managed unit let by the month reads as its statement does: the tenant's
+ *  rent (or our fee on a rent the owner collects) is the income, and what is left after the owner is our fee. Showrooms and warehouses are the company's own use and stay out (chew,
  *  22 Dec 2026). Only inputs are sent; every line, layer, check and gap is worked out by src/lib/unitPnl.ts. Up to 12
  *  months; default the six months before this one. */
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -88,7 +89,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       if (nonRental.has(m.unitId)) { if (month === to && hasActivity(m)) excluded++; continue; }
       // The figures the row is read from: a long-term let's or rent to rent's trading, else its statement.
       const f = isTraded(m.terms.model) ? trading.get(`${m.unitId}|${month}`) ?? m : m;
-      const contract: PnlContract = m.terms.model === 'master_lease' ? 'RTR' : isTenancy(m.terms.model) || m.terms.basis === 'fixed_rent' ? 'LT' : 'PS';
+      const contract: PnlContract = m.terms.model === 'master_lease' ? 'RTR' : m.managed ? 'MANAGE' : isTenancy(m.terms.model) || m.terms.basis === 'fixed_rent' ? 'LT' : 'PS';
       // The rent from its tenants comes in as well as any stays, as on the Unit report: a rent to rent's by its contract
       // (owner, 19 Nov 2026), a long-term let's as the books received it (unitReport.ts tenantRent).
       const rentIn = rentOf(m.unitId, m.terms.model, month).amount;
@@ -100,8 +101,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       // The statement's own income for each reservation this month: it stands in where a reservation has no guest total.
       const stmt = new Map<string, number>();
       for (const l of f.lines) if (l.type === 'gross' && l.reservationId) stmt.set(l.reservationId, (stmt.get(l.reservationId) ?? 0) + l.amount);
-      let guestPaid = rentIn, guestPaidMissing = false;
-      for (const s of stays.get(m.unitId) ?? []) {
+      // A managed unit let by the month has its rent (or our fee on it) here, and no stays are counted on it.
+      let guestPaid = m.managed ? f.gross : rentIn, guestPaidMissing = false;
+      for (const s of m.managed ? [] : stays.get(m.unitId) ?? []) {
         const paid = Number(s.gross_booking_value) || 0;
         if (paid) guestPaid += spreadGuestPaid(String(s.check_in), String(s.check_out), paid, month);
         else if (stmt.get(s.id)) { guestPaid += stmt.get(s.id)!; guestPaidMissing = true; }
@@ -113,10 +115,10 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
         internet: sum(c => c === 'internet'), sewerage: sum(c => c === 'sewerage'), other: sum(c => c === 'additional'), misc: sum(c => c === 'misc'),
         ownerPct: contract === 'PS' ? m.terms.ownerPct ?? 0 : 0,
         // The owner's base, as the Overall unit report's: a long-term let's rent as its statement pays it (by the
-        // tenancy's days, as locked), a fixed rent or rent to rent's rent, a guarantee; a yearly guarantee is checked once
-        // a year, not month by month.
-        ltGrr: isTenancy(m.terms.model) ? m.payoutBeforeAdjustments : contract !== 'PS' ? f.fixedRent : m.terms.model === 'management_guarantee' ? m.guarantee : 0,
-        nights: f.nights, days: f.days, recordOnlyElectricity: recordOnly.get(`${m.unitId}|${month}`) ?? 0, late: lateHere, companyPaid: paidHere,
+        // tenancy's days, as locked), what a managed unit's statement pays of the tenant's rent, a fixed rent or rent to
+        // rent's rent, a guarantee; a yearly guarantee is checked once a year, not month by month.
+        ltGrr: letByMonth(m.terms) ? m.payoutBeforeAdjustments : contract !== 'PS' ? f.fixedRent : m.terms.model === 'management_guarantee' ? m.guarantee : 0,
+        nights: m.managed ? 0 : f.nights, days: m.managed ? 0 : f.days, recordOnlyElectricity: recordOnly.get(`${m.unitId}|${month}`) ?? 0, late: lateHere, companyPaid: paidHere,
       });
     }
   }

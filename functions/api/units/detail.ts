@@ -55,7 +55,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
            o.id AS owner_id, o.display_name AS owner_name, o.email AS owner_email, o.phone AS owner_phone,
            ${ownerAddress ? 'o.address_lines, o.address_postcode, o.address_city, o.address_state, o.address_country,' : ''}
            c.management_fee_pct, c.renews_on, c.starts_on, c.id AS c_id, c.revenue_model, c.model, c.minimum_guarantee, c.grr_amount,
-           c.agent_fee_pct, c.agent_name, c.tenant_name, c.deposit_amount, c.ends_on, c.guarantee_starts_on, c.guarantee_ends_on, c.misc_charges AS c_misc, c.minimum_guarantee_annual${purposeCols ? ', c.contract_code' : ''}
+           c.agent_fee_pct, c.agent_name, c.tenant_name, c.deposit_amount, c.ends_on, c.guarantee_starts_on, c.guarantee_ends_on, c.misc_charges AS c_misc, c.minimum_guarantee_annual, to_jsonb(c)->>'rent_collected_by' AS rent_collected_by${purposeCols ? ', c.contract_code' : ''}
     FROM units u
     JOIN properties p ON p.id = u.property_id
     JOIN owners o ON o.id = u.owner_id

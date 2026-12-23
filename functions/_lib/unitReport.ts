@@ -2,7 +2,7 @@
  *  same income (owner, 19 Nov 2026). */
 import { type Env, all, one } from './db';
 import { hasColumn } from './auth';
-import { unitForMonth, classifyCost, costLabel, type UnitRow, type UnitMonth, type StayMoved } from './ownerStatement';
+import { unitForMonth, classifyCost, costLabel, type Line, type UnitRow, type UnitMonth, type StayMoved } from './ownerStatement';
 import { type RevenueModel, isTenancy } from './revenueModel';
 import { codeOf } from './unitPurpose';
 import type { ContractTypeRow } from './contractTypes';
@@ -143,20 +143,25 @@ export function itemMoved(unitId: string, m: StayMoved): ItemMoved {
   };
 }
 
+/** The one income line of a unit let by the month: the rent, or our fee on a rent the owner collects. */
+export const isRentLine = (l: Line): boolean => l.type === 'gross' && (l.category === 'long_term_rent' || l.category === 'rent_fee');
+/** Its words without the unit, which is plain where they are shown: "Lock Court K-01 · monthly rent from Ali (20 of 31
+ *  days)" as "Monthly rent from Ali (20 of 31 days)". */
+export function rentLineText(l: Pick<Line, 'description'>): string {
+  const text = l.description.split(' · ').slice(1).join(' · ') || 'Monthly rent';
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 /** What is in each amount of a unit's row, for the drawer (chew, 3 Dec 2026: open a line to see all its income or
  *  deductions). `f` is the month the row's income and deductions come from (a traded unit's trading), `m` the owner's
  *  statement month its O2 comes from, `rentIn` the rent from its tenants (tenantRent): a rent to rent's from its contract,
  *  a long-term let's as received, each receipt in `received`. Each list adds up to its amount on the row: the stays (or
- *  a long-term let's rent) and `rentIn` to revenue, each charge to its category, the misc charge to misc, the owner's
+ *  a long-term let's rent, a managed unit's rent or our fee on it) and `rentIn` to revenue, each charge to its category, the misc charge to misc, the owner's
  *  credits and charges to O2. */
 export function reportItems(f: UnitMonth, m: UnitMonth, rentIn: number, miscMonthly: number, received?: readonly RentReceived[] | null): ReportItems {
   const items = Object.fromEntries(ITEM_KEYS.map(k => [k, [] as ReportItem[]])) as ReportItems;
-  const rent = f.lines.find(l => l.type === 'gross' && l.category === 'long_term_rent');
-  if (rent) {
-    // "Lock Court K-01 · monthly rent from Ali (20 of 31 days)": the unit is plain from the drawer.
-    const text = rent.description.split(' · ').slice(1).join(' · ') || 'Monthly rent';
-    items.income.push({ on: rent.occurredOn, label: text.charAt(0).toUpperCase() + text.slice(1), amount: rent.amount });
-  }
+  const rent = f.lines.find(isRentLine);
+  if (rent) items.income.push({ on: rent.occurredOn, label: rentLineText(rent), amount: rent.amount });
   for (const s of f.stayIncome) {
     const all = nightsBetween(s.checkIn, s.checkOut), cut = s.nights !== all;
     const nights = cut ? `${s.nights} of ${all} nights` : `${s.nights} ${s.nights === 1 ? 'night' : 'nights'}`;

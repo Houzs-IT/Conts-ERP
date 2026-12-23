@@ -90,6 +90,28 @@ for (const [model, kind] of [['long_term', 'LT'], ['master_lease', 'RTR']]) {
       !!a && !!b && a.operating === b.gp && a.owner === b.ownerBase && a.company === b.gainLoss, JSON.stringify({ a, gp: b?.gp, ownerBase: b?.ownerBase, gainLoss: b?.gainLoss }));
   }
 }
+// A managed unit let by the month (0527): the tenant's rent when we collect it, our share of it when the owner does, the
+// owner's part and what the company keeps as on the Unit report. Its reservations are not counted, and a bill the tenant
+// pays is not a cost. RM 4,000.00 a month at 5%, with an electricity bill of RM 50.00 in March.
+const [{ contract_code: codeBefore } = {}] = await db(`SELECT contract_code FROM owner_contracts WHERE id = $1`, CONTRACT);
+await db(`UPDATE owner_contracts SET revenue_model = 'management', contract_code = 'MANAGE', grr_amount = 400000, rent_out_amount = 0, management_fee_pct = 5 WHERE id = $1`, CONTRACT);
+for (const [by, tenantPays, want] of [['company', null, { rent: 400_000, electricity: 5_000, owner: 375_000 }], ['company', 'electricity,water', { rent: 400_000, electricity: 0, owner: 380_000 }],
+  ['owner', null, { rent: 20_000, electricity: 0, owner: 0 }]]) {
+  await db(`UPDATE owner_contracts SET rent_collected_by = $2, tenant_pays = $3 WHERE id = $1`, CONTRACT, by, tenantPays);
+  const said = `MANAGE, rent collected by ${by === 'company' ? 'us' : 'the owner'}${tenantPays ? ', the tenant pays electricity' : ''}`;
+  const t = await call('GET', '/api/finance/unit-pnl?from=2029-03&to=2029-04');
+  const mine = (t.json?.rows ?? []).filter(x => x.unitId === unit.id), march = mine.find(x => x.month === '2029-03');
+  check(`${said}: the rent, the bill and the owner's part`, mine.length === 2 && mine.every(x => x.contract === 'MANAGE' && x.nights === 0 && x.days === 0) && march?.guestPaid === want.rent && march?.gross === want.rent
+    && march?.electricity === want.electricity && march?.ltGrr === want.owner && pnl(march).company === 20_000, JSON.stringify(mine));
+  for (const m of ['2029-03', '2029-04']) {
+    const o = await call('GET', `/api/portfolio/owner-report?month=${m}`);
+    const ours = mine.find(x => x.month === m), theirs = (o.json?.rows ?? []).find(x => x.unitId === unit.id);
+    const a = ours && pnl(ours), b = theirs && overallFigures(theirs);
+    check(`${said}, ${m}: in the Listing management group, with the same figures as the Overall unit report`, theirs?.group === 'MANAGE' && !!a && !!b && a.operating === b.gp && a.owner === b.ownerBase && a.company === b.gainLoss,
+      JSON.stringify({ a, group: theirs?.group, gp: b?.gp, ownerBase: b?.ownerBase, gainLoss: b?.gainLoss }));
+  }
+}
+await db(`UPDATE owner_contracts SET contract_code = $2, rent_collected_by = NULL, tenant_pays = NULL, management_fee_pct = 20 WHERE id = $1`, CONTRACT, codeBefore ?? null);
 await dropReceipt();
 if (madeAccounts.length) await db(`DELETE FROM scm.accounts WHERE company_id = $1 AND account_code = ANY($2)`, CO, madeAccounts);
 await db(`UPDATE owner_contracts SET revenue_model = 'management', grr_amount = 0, rent_out_amount = 0 WHERE id = $1`, CONTRACT);

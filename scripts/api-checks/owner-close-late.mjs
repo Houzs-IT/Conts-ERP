@@ -3,6 +3,8 @@
 // the company's own figures in the month the owner's share goes to (chew's choice A, 11 Nov 2026: "A：算进下个月"):
 //   - the company's share: one row per lock per month in company_late_changes, posted once, split between the income
 //     and deductions locks as the owner's is, skipping a month whose O2 is locked, carried back on unlock;
+//   - a managed unit's rent filled in after a month was locked without it (0527): the locked month stays as it was and
+//     posts nothing late; unlocked, locked and made final again, it has the rent.
 // Needs a fresh local database (see harness.mjs) and DB_URL pointing at it, e.g.
 //   DB_URL=postgres://pos_app:local@127.0.0.1:55442/postgres API_BASE=http://localhost:8788 node scripts/api-checks/owner-close-late.mjs
 import postgres from 'postgres';
@@ -27,6 +29,11 @@ if (r.status !== 200) done();
 // lists only units with a contract (#909), so the check's units that it reads have one.
 const OWNER = 'ocl-owner', PROP = 'ocl-prop', UNIT = 'ocl-u';
 const dropAll = async () => {
+  for (const o of ['ocl-mo1', 'ocl-mo2']) await dropOwner(o);
+  await dropOwner(OWNER);
+  await db(`DELETE FROM properties WHERE id = $1`, PROP);
+};
+const dropOwner = async (OWNER) => {
   const ofOwner = 'SELECT id FROM units WHERE owner_id = $1';
   await db(`DELETE FROM company_late_changes WHERE unit_id IN (${ofOwner})`, OWNER);
   await db(`DELETE FROM statement_lines WHERE statement_id IN (SELECT id FROM owner_statements WHERE owner_id = $1)`, OWNER);
@@ -36,7 +43,6 @@ const dropAll = async () => {
   for (const table of ['owner_report_locks', 'expenses', 'reservations', 'owner_contracts']) await db(`DELETE FROM ${table} WHERE unit_id IN (${ofOwner})`, OWNER);
   await db(`UPDATE units SET contract_id = NULL WHERE owner_id = $1`, OWNER);
   await db(`DELETE FROM units WHERE owner_id = $1`, OWNER);
-  await db(`DELETE FROM properties WHERE id = $1`, PROP);
   await db(`DELETE FROM owners WHERE id = $1`, OWNER);
 };
 await dropAll();
@@ -248,6 +254,92 @@ check('C6: the late update after an unlock writes nothing more for it',
   r = await call('DELETE', `/api/reservations/${paid}/payments/${pid}`);
   check('N4: … and removing it', r.status === 200 && r.json?.notice === want, r.text);
   await db(`DELETE FROM booking_payments WHERE reservation_id IN (SELECT id FROM reservations WHERE unit_id = $1)`, N);
+}
+
+// ── M: a managed unit's rent, filled in after a month was locked without it (0527) ──
+// Two listing-management units with November locked and final while nothing said who collects their rent: the first one's
+// rent is collected by us (RM 4,000.00 at 5%, the tenant pays electricity), the second one's by its owner (RM 3,000.00 at
+// 10%). November came out below zero on both: the bills, and no rent.
+{
+  const M1 = 'ocl-m1', M2 = 'ocl-m2', DEC = '2026-12', units = [M1, M2], owners = ['ocl-mo1', 'ocl-mo2'], STEPS = ['income', 'cleaning', 'utilities', 'additional', 'misc', 'o2'];
+  for (const [i, id] of units.entries()) {
+    await db(`INSERT INTO owners (id, display_name, legal_name, email, ic_number, address_lines, bank_name, bank_account_number, bank_account_holder, created_at, updated_at)
+      VALUES ($1, $2, $2, $3, 'CHECK', 'Jalan 1', 'Check Bank', 'CHECK', $2, $4, $4)`, owners[i], `Managed Owner ${i + 1}`, `managed-${i + 1}@example.invalid`, now);
+    await db(`INSERT INTO units (id, property_id, owner_id, unit_number, base_rate, misc_charges, created_at, updated_at) VALUES ($1, $2, $3, $4, 0, 0, $5, $5)`, id, PROP, owners[i], `M-0${i + 1}`, now);
+    await db(`INSERT INTO owner_contracts (id, owner_id, unit_id, contract_code, management_fee_pct, starts_on, ends_on, created_at, model, revenue_model, grr_amount, minimum_guarantee, misc_charges)
+      VALUES ($1, $2, $3, 'MANAGE', $4, '2026-08-15', NULL, '2026-08-01T00:00:00.000Z', 'management', 'management', $5, 0, 0)`, `ocl-c${id}`, owners[i], id, i ? 10 : 5, i ? 300000 : 400000);
+    await db('UPDATE units SET contract_id = $1 WHERE id = $2', `ocl-c${id}`, id);
+    for (const m of ['11', '12']) await db(`INSERT INTO expenses (id, unit_id, category, description, amount, currency, incurred_on, charge_to, created_at)
+      VALUES ($1, $3, 'electricity', 'Check: electricity', 16000, 'MYR', $4, 'owner', $5), ($2, $3, 'internet', 'Check: internet', 9000, 'MYR', $4, 'owner', $5)`, `${id}-e${m}`, `${id}-i${m}`, id, `2026-${m}-08`, now);
+  }
+  const report = async month => { const j = (await call('GET', `/api/portfolio/owner-report?month=${month}`)).json; return units.map(id => j?.rows?.find(x => x.unitId === id)); };
+  const close = async (what, month, extra = {}) => { const out = []; for (const stage of STEPS) out.push(await call('POST', `/api/owner-close/${what}`, { month, stage, unitIds: units, ...extra })); return out; };
+  const drafts = month => call('POST', '/api/statements/generate', { period: month, ownerIds: owners });
+  const statements = month => db(`SELECT id, owner_id, state, gross_booking_value AS gross, net_payout FROM owner_statements WHERE owner_id = ANY($1) AND period_start = $2 ORDER BY owner_id`, owners, `${month}-01`);
+  const finalise = async month => call('POST', '/api/statements/finalise', { statementIds: (await statements(month)).map(s => s.id) });
+  const late = async () => ({ owner: await db(`SELECT unit_id, amount, occurred_on FROM owner_adjustments WHERE unit_id = ANY($1) AND source = 'stage_lock' ORDER BY unit_id`, units),
+    company: await db(`SELECT unit_id, amount, month FROM company_late_changes WHERE unit_id = ANY($1) ORDER BY unit_id`, units) });
+  const figures = x => x && { group: x.group, contract: x.contract, revenue: x.revenue, utilities: x.utilities, ownerPct: x.ownerPct, ltGrr: x.ltGrr, days: x.days, late: x.late, locks: Object.keys(x.locks).length };
+
+  const locked = await close('lock', NOV);
+  check('M1: November is locked on both units', locked.every(x => x.status === 201 && x.json?.locked?.length === 2), locked.map(x => x.text).join(' | ').slice(0, 400));
+  await drafts(NOV);
+  r = await finalise(NOV);
+  const before = await report(NOV), finals = await statements(NOV);
+  check('M1: … and final below zero: the bills and no rent', r.json?.finalised === 2 && before.every(x => x?.group === 'MANAGE' && x.revenue === 0 && x.utilities === 25000) && finals.every(s => s.net_payout < 0), JSON.stringify({ finals, before: before.map(figures) }));
+
+  // As migration 0527 fills them in.
+  await db(`UPDATE owner_contracts SET rent_collected_by = 'company', tenant_pays = 'electricity,water' WHERE id = $1`, `ocl-c${M1}`);
+  await db(`UPDATE owner_contracts SET rent_collected_by = 'owner' WHERE id = $1`, `ocl-c${M2}`);
+  const after = await report(NOV);
+  check('M2: filling in who collects the rent leaves the locked month as it was', JSON.stringify(after) === JSON.stringify(before), JSON.stringify({ before: before.map(figures), after: after.map(figures) }));
+  await drafts(DEC);
+  let l = await late();
+  check('M2: … and nothing of it is posted as a late change', l.owner.length === 0 && l.company.length === 0, JSON.stringify(l));
+  const dec = await report(DEC), decSt = await statements(DEC);
+  // 4,000.00 - 5% - internet 90.00 (the electricity is the tenant's); 10% of 3,000.00, the bills the owner's own.
+  check('M3: the next month has the rent: we collect it, the owner is paid what is left', dec[0]?.revenue === 400000 && dec[0].utilities === 9000 && dec[0].ltGrr === 371000 && decSt[0]?.net_payout === 371000 && decSt[0].gross === 400000,
+    JSON.stringify({ row: figures(dec[0]), st: decSt[0] }));
+  check('M3: … the owner collects it: only the operator share, nothing to pay, a statement all the same', dec[1]?.revenue === 30000 && dec[1].utilities === 0 && dec[1].ltGrr === 0 && decSt[1]?.net_payout === 0 && decSt[1].gross === 30000,
+    JSON.stringify({ row: figures(dec[1]), st: decSt[1] }));
+  check('M3: what is left out is named', /Not deducted, as the tenant pays: .*160\.00/.test(dec[0]?.hints?.utilities ?? '') && /The owner collects the rent and pays the bills/.test(dec[1]?.hints?.utilities ?? ''), JSON.stringify(dec.map(x => x?.hints?.utilities)));
+  const [d1, d2] = await Promise.all(decSt.map(s => call('GET', `/api/statements/${s.id}`)));
+  check('M3: the statement says what its income is', d1.json?.data?.units?.[0]?.incomeKind === 'rent' && d2.json?.data?.units?.[0]?.incomeKind === 'fee', JSON.stringify([d1.json?.data?.units, d2.json?.data?.units]).slice(0, 400));
+  const [p1, p2] = await Promise.all(decSt.map(s => call('GET', `/api/statements/${s.id}/report`)));
+  const [q1, q2] = [p1, p2].map(x => x.json?.data?.units?.[0]);
+  check('M3: … and so does the Owner Income Report', q1?.incomeKind === 'rent' && q1.gross === 400000 && q1.netPayout === 371000 && q2?.incomeKind === 'fee' && q2.gross === 30000 && q2.netPayout === 0, JSON.stringify([q1, q2]).slice(0, 400));
+  const TERMS = ['Rent RM 4,000/mo, operator 5%', 'Rent RM 3,000/mo to the owner, operator 10%'];
+  const [list, contracts, yearly] = (await Promise.all(['/api/properties', '/api/contracts', '/api/finance/yearly-report?year=2026'].map(path => call('GET', path)))).map(x => x.json);
+  const [pages, ofOwners, agreements] = await Promise.all([units.map(id => `/api/units/detail?unitId=${id}`), owners.map(id => `/api/owners?id=${id}&month=${DEC}`), units.map(id => `/api/units/${id}/agreement`)]
+    .map(paths => Promise.all(paths.map(path => call('GET', path)))));
+  // Each of these reads the contract with a query of its own.
+  const says = units.map((id, i) => ({ list: list?.units?.find(u => u.id === id)?.termsLabel, unit: pages[i].json?.unit?.termsLabel, owner: ofOwners[i].json?.data?.[0]?.units?.[0]?.termsLabel, contracts: contracts?.data?.find(c => c.id === `ocl-c${id}`)?.termsLabel }));
+  check('M3: the units list, the unit, its owner and Contracts say who collects the rent', says.every((x, i) => Object.values(x).every(v => v === TERMS[i])), JSON.stringify(says));
+  check('M3: … and the agreement has the rent', agreements.every((x, i) => x.status === 200 && x.text.includes(i ? 'RM 3,000.00 a month' : 'RM 4,000.00 a month')), agreements.map(x => x.text.slice(0, 200)).join(' | '));
+  const ofYear = units.map(id => yearly?.rows?.find(x => x.unitId === id && x.month === DEC)), sum = x => x && [x.contract, x.revenue, x.internet, x.electricity, x.ltGrr, x.ownerPct, x.days].join();
+  check('M3: the yearly report has the same month', ofYear.every((x, i) => x && sum(x) === sum(dec[i])), JSON.stringify({ year: ofYear.map(sum), month: dec.map(sum) }));
+
+  // November opened again: Unlock final, unlock the steps, generate, lock, Make final.
+  for (const s of finals) await call('POST', '/api/statements/unlock-final', { statementId: s.id, reason: 'Check: the rent goes in' });
+  const opened = await close('unlock', NOV, { reason: 'Check: the rent goes in' });
+  check('M4: November is unlocked', opened.every(x => x.status === 200), opened.map(x => x.text).join(' | ').slice(0, 400));
+  await drafts(NOV);
+  await close('lock', NOV);
+  await drafts(NOV);
+  r = await finalise(NOV);
+  const again = await report(NOV), redone = await statements(NOV);
+  check('M4: … and has the rent once locked and made final again', r.json?.finalised === 2 && again[0]?.revenue === 400000 && again[0].ltGrr === 371000 && again[1]?.revenue === 30000 && again[1].ltGrr === 0
+    && redone[0].net_payout === 371000 && redone[1].net_payout === 0, `${r.text} ${JSON.stringify({ again: again.map(figures), redone })}`);
+
+  // The lock now keeps the rent: a rent corrected afterwards leaves November alone and goes to the next open month, the
+  // owner's part and ours, as on a long-term let.
+  await db(`UPDATE owner_contracts SET grr_amount = grr_amount + 50000 WHERE id = ANY($1)`, units.map(id => `ocl-c${id}`));
+  await drafts(DEC);
+  l = await late();
+  const kept = await report(NOV);
+  check('M5: a rent corrected after the lock leaves the locked month alone', kept[0]?.revenue === 400000 && kept[1]?.revenue === 30000, JSON.stringify(kept.map(figures)));
+  check('M5: … and the difference goes to December: 95% to the owner and 5% to us, or 10% to us alone', l.owner.length === 1 && l.owner[0].unit_id === M1 && Number(l.owner[0].amount) === 47500 && String(l.owner[0].occurred_on).startsWith(DEC)
+    && l.company.length === 2 && Number(l.company[0].amount) === 2500 && Number(l.company[1].amount) === 5000 && l.company.every(x => x.month === DEC), JSON.stringify(l));
 }
 
 // ── P: the lock and unlock powers are given one by one ──

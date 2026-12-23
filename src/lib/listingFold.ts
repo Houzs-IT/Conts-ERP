@@ -17,7 +17,7 @@ import { ownerShareOf as yearlyShare, type YearlyRow } from './yearlyReport';
 import { ownerShareOf as pnlShare, type UnitMonthInput } from './unitPnl';
 
 type Lock = { by: string; at: string };
-type Contract = 'PS' | 'LT' | 'RTR';
+type Contract = 'PS' | 'LT' | 'MANAGE' | 'RTR';
 
 /** "2 listings" beside a unit that stands for two listings; empty for a unit of one. */
 export const listingsNote = (u: { listings?: readonly string[] }): string => ((u.listings?.length ?? 0) > 1 ? `${u.listings!.length} listings` : '');
@@ -91,6 +91,7 @@ function fold<T extends ListingRow>(lead: T, others: T[]): T {
     electricity: add(r => r.electricity), water: add(r => r.water), internet: add(r => r.internet), sewerage: add(r => r.sewerage),
     additional: add(r => r.additional), misc: add(r => r.misc), ltGrr: add(r => r.ltGrr), topUp: add(r => r.topUp), o2: add(r => r.o2),
     late: add(r => r.late), nights: add(r => r.nights), days: Math.max(...all.map(r => r.days)),
+    ...(all.some(r => r.agentSen) ? { agentSen: add(r => r.agentSen) } : {}),
     o1Sen: parts.reduce((n, p) => n + p.o1, 0), ownerBaseSen: foldedOwnerBase(lead.contract, parts),
     grrTracker: all.find(r => r.grrTracker)?.grrTracker ?? lead.grrTracker,
     steps, locks, hints, items, toConfirm: add(r => r.toConfirm),
