@@ -63,6 +63,8 @@ const SEARCH_ALIAS: Record<string, string> = {
   US: '美国 加拿大 美',
 };
 
+const ABOVE_DIALOGS_Z_INDEX = 3002;
+
 // Theme tokens (index.css light, embed.css night), so the country menu follows the page theme.
 const C = {
   surface: 'rgb(var(--eng-surface))',
@@ -240,6 +242,7 @@ export const PhoneInput = ({
           role="listbox"
           style={{
             ...anchoredPanelStyle(panelPos),
+            zIndex: ABOVE_DIALOGS_Z_INDEX,
             // The trigger is a 96px chip; the list needs room for a country
             // name, so it keeps its own width rather than the anchor's.
             width: 250,
