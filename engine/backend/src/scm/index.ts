@@ -441,7 +441,7 @@ scm.use("/mfg-sales-orders/*", migratedSoReadonly());
 // computes on its critical path (READY source-PO chips + readiness/planning
 // verdicts). Mounted BEFORE the main router so its static `/list-mrp-enrichment`
 // path resolves ahead of `/:docNo`. Shares the guard above via the path prefix.
-scm.route("/mfg-sales-orders/ir-quote", irCrmOrderRoutes); // Conts: a quotation from the IR CRM (mig 0529), before /:docNo
+scm.route("/mfg-sales-orders/ir-quote", irQuoteOrders); // Conts: a quotation from the IR CRM (mig 0529), before /:docNo
 scm.route("/mfg-sales-orders", salesOrderAttachments); // photos and documents (mig 0119)
 scm.route("/mfg-sales-orders", mfgSalesOrdersListEnrichment);
 // The list's line export (every page the filters match) — a static /export/...
@@ -1072,7 +1072,7 @@ import {
   paymentVoucherAttachments, apInvoiceAttachments,
 } from "./routes/doc-attachments";
 import { renovationDoInfo, renovationGrInfo, renovationPoInfo, renovationSiInfo } from "./routes/renovation-doc-flow";
-import { irCrmOrderRoutes } from "../conts/ir-crm/routes";
+import { irQuoteOrders } from "./routes/ir-quote-orders"; // Conts
 import { irCrmKick } from "../conts/ir-crm/push";
 import { ACCOUNTING_OPEN_PATHS, PAYMENT_VOUCHER_OPEN_PATHS, requireLedgerAccess } from "../conts/ledger-access";
 // Import document files (mig 0119): the check that turns document numbers into documents. Reads only; each upload

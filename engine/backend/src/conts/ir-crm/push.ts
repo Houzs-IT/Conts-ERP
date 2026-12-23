@@ -13,7 +13,7 @@ const ROUNDS = 20;
 
 export interface ChangeStore {
   take(limit: number): Promise<Array<{ code: string; seq: number }>>;
-  /** Forgets these, unless they changed again since. */
+  /** Marks these as told, unless they changed again since. */
   done(codes: string[], upTo: number): Promise<void>;
 }
 
@@ -37,12 +37,12 @@ async function push(env: Env): Promise<void> {
   const scm = createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } }).schema("scm");
   await sendChanges({
     async take(limit) {
-      const { data, error } = await scm.from("ir_crm_sku_changes").select("code, seq").order("seq", { ascending: true }).limit(limit);
+      const { data, error } = await scm.from("ir_crm_sku_changes").select("code, seq").eq("pending", true).order("seq", { ascending: true }).limit(limit);
       if (error) throw new Error(error.message);
       return data as Array<{ code: string; seq: number }>;
     },
     async done(codes, upTo) {
-      const { error } = await scm.from("ir_crm_sku_changes").delete().in("code", codes).lte("seq", upTo);
+      const { error } = await scm.from("ir_crm_sku_changes").update({ pending: false }).in("code", codes).lte("seq", upTo);
       if (error) throw new Error(error.message);
     },
   }, async (codes) => {
