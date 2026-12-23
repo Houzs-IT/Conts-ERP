@@ -35,7 +35,7 @@ import { canResubmit, fixOnUtilityBills, lineDraftOf, reasonNote, wantedOnAgain 
 import { balanceSen, billLabel, canAskBalance, onBill, quoteTotalOfNote, updatedFromBill } from '../lib/requestApInvoice';
 import { depositSen, percentOf } from '../lib/deposit';
 import { paidBackBy } from '../lib/claimBank';
-import { MAX_CLAIM_FILES, poGoesTo, poNote, posOfAddress } from '../lib/claimPos';
+import { MAX_CLAIM_FILES, MAX_READ_FILES, MAX_REQUEST_FILES, poGoesTo, poNote, posOfAddress } from '../lib/claimPos';
 import { addReceipts, removeReceipt } from '../lib/claimReceipts';
 import { smallerPhotos } from '../lib/smallerPhoto';
 import { LinesEditor, blankLine, toLines, type LineDraft } from './claims/ClaimLines';
@@ -265,10 +265,12 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
       setFiles(all);
       return;
     }
-    /* The papers picked replace the ones before ("Click or drop to replace"); every page of one bill is picked together. */
-    const chosen = Array.from(list).slice(0, 8);
+    const isRequest = kind === 'direct';
+    const { files: chosen, refused } = addReceipts(files, Array.from(list), isRequest ? MAX_REQUEST_FILES - kept.length : MAX_CLAIM_FILES);
+    setProblem(!refused ? null : isRequest ? `One request takes ${MAX_REQUEST_FILES} files at most.` : `One claim takes ${MAX_CLAIM_FILES} receipts at most.`);
+    if (chosen.length === files.length) return;
     setFiles(chosen);
-    if (kind === 'direct') {
+    if (isRequest) {
       /* The bill fills what is still empty (Houzs payment-request-bill.ts): amount, the supplier it names, pay by,
          what it is for. A read still running when the kind is switched or files are picked again does not land. */
       const mine = ++readNo.current;
@@ -289,7 +291,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
     }
     const mine = ++readNo.current;
     setReading(true);
-    const read = await readReceipt(chosen);
+    const read = await readReceipt(chosen.slice(0, MAX_READ_FILES));
     if (mine !== readNo.current) return;
     setReading(false);
     billRead.current = { no: read.invoiceNumber ?? null, date: read.date, items: read.items ?? null };
@@ -468,7 +470,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
               {!supplier && type === 'PAYMENT' && <RowHelp>Finance checks the payee before paying.</RowHelp>}
             </ClaimSection>
             <ClaimSection title="Money and papers">
-              {papersRow('Add the invoice, receipt or quotation', 'Photos or a PDF. Empty fields are filled from it; check them before you send.')}
+              {papersRow(files.length ? 'Add more papers' : 'Add the invoice, receipt or quotation', `Photos or PDFs, ${MAX_REQUEST_FILES} at most. Empty fields are filled from them; check before you send.`)}
               <GridRow>
                 <MoneyInput label="Bill or quotation total" required valueSen={billTotalSen} onChangeSen={v => { setBillTotalSen(v); shareOf(v, depositPct); }} />
                 <Field label="Deposit % (optional)" numeric inputMode="decimal" value={depositPct} trailing="%" placeholder="e.g. 50"

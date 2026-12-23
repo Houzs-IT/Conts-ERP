@@ -6,7 +6,7 @@
 /** Adds the picked files after the ones on the claim; those past `max` (MAX_CLAIM_FILES) are dropped and `refused` says so. */
 export function addReceipts(current: readonly File[], picked: readonly File[], max: number): { files: File[]; refused: boolean } {
   const all = [...current, ...picked];
-  return { files: all.slice(0, max), refused: all.length > max };
+  return { files: all.slice(0, Math.max(max, current.length)), refused: all.length > max };
 }
 
 /** The receipts without the one at `index`; the list it came from is not changed. */
