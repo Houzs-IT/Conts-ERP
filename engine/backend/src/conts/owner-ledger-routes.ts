@@ -1,0 +1,125 @@
+// ----------------------------------------------------------------------------
+// What owners are owed, from Property OS to the ledger (forwarded calls only; office staff). Property OS knows the owners'
+// statements and bills, the engine the books, so Property OS sends them whole and the engine works out what to write:
+//   POST /owner-ledger/bills  { credits: [{ id, unitId, amountSen, on, text, bill }], check? } -> { booked, takenBack, left }
+//        every bill an owner paid for us, from November 2026 (owner-bills.ts); asked again while `left` is not 0
+//   POST /owner-ledger/month  { month, lines: [{ kind: PS | LT, statementId, unitId, payoutSen, o2: [{ id, amountSen, text,
+//        bill, late }] }], waitingStatements, waitingUnits, check? } -> { month, kinds: Standing[] }
+//        a month's two AP invoices to owners (owner-invoices.ts)
+// With `check` nothing is written: `left` is how many bills are still to record, `kinds` how the invoices stand.
+// ----------------------------------------------------------------------------
+import { MONTH_RE } from '../acc/dashboard';
+import { loadLedgerSettings } from '../acc/ledger-settings';
+import { companyDocPrefix, requireActiveCompanyId } from '../scm/lib/companyScope';
+import { todayMyt } from '../scm/lib/my-time';
+import { runScmPgCommand } from '../scm/lib/pg-supabase-transaction';
+import { plannedBills, saveOwnerBills, type OwnerCredit } from './owner-bills';
+import { OWNERS_OWED_FROM, planOwnerMonth, saveOwnerMonth, standingOf, type OwnerKind, type OwnerMonth } from './owner-invoices';
+import type { O2Item } from './owner-o2';
+import type { Staff } from './staff-identity';
+
+/* eslint-disable @typescript-eslint/no-explicit-any -- Hono context, untyped as in the routes it sits beside */
+type Ctx = any;
+type Raw = Record<string, unknown>;
+
+const DAY = /^20\d{2}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+const ID = /^[A-Za-z0-9_:.-]{1,80}$/;
+/** Far above a month's units or a year's bills: a call with more is not one Property OS makes. */
+const MAX_ROWS = 5_000;
+/** One owners' entry is written at a time: two calls at once would each take the same entry back. */
+const LOCK = 4_050_005;
+
+class BadCall extends Error {}
+const id = (v: unknown, what: string): string => { if (typeof v === 'string' && ID.test(v)) return v; throw new BadCall(`${what} is not named.`); };
+const list = (v: unknown, what: string): Raw[] => { if (Array.isArray(v) && v.length <= MAX_ROWS) return v as Raw[]; throw new BadCall(`${what}: a list of up to ${MAX_ROWS} is expected.`); };
+const sen = (v: unknown): number => { if (Number.isSafeInteger(v)) return v as number; throw new BadCall('An amount is not in whole sen.'); };
+const words = (v: unknown, max: number): string | null => (typeof v === 'string' && v.trim() ? v.trim().replace(/\s+/g, ' ').slice(0, max) : null);
+
+function creditsOf(b: Raw): OwnerCredit[] {
+  const credits = list(b.credits, 'Credits').map((x) => {
+    const on = String(x.on ?? ''), amount = sen(x.amountSen);
+    if (!DAY.test(on)) throw new BadCall('A credit has no day.');
+    if (amount <= 0) throw new BadCall('A credit is above zero.');
+    return { id: id(x.id, 'A credit'), unitId: id(x.unitId, "A credit's unit"), amount, on, text: words(x.text, 300), bill: words(x.bill, 40) };
+  });
+  if (new Set(credits.map((c) => c.id)).size !== credits.length) throw new BadCall('A credit is sent twice.');
+  return credits;
+}
+
+function monthOf(b: Raw): OwnerMonth {
+  const month = String(b.month ?? '');
+  if (!MONTH_RE.test(month) || month < OWNERS_OWED_FROM) throw new BadCall(`Owners are recorded here from ${OWNERS_OWED_FROM} on.`);
+  const lines = list(b.lines, 'Units').map((l) => {
+    const unitId = id(l.unitId, 'A unit'), payoutSen = sen(l.payoutSen);
+    if (l.kind !== 'PS' && l.kind !== 'LT') throw new BadCall('A unit is a share or a rent.');
+    if (payoutSen < 0) throw new BadCall('An owner is not paid less than nothing.');
+    const o2 = list(l.o2, 'O2').map((x): O2Item => ({
+      id: x.id == null ? null : id(x.id, 'An O2'), unitId, amount: sen(x.amountSen), text: words(x.text, 300), bill: words(x.bill, 40), late: x.late === true,
+    }));
+    return { kind: l.kind as OwnerKind, statementId: l.statementId == null ? null : id(l.statementId, 'A statement'), unitId, payoutSen, o2 };
+  });
+  if (new Set(lines.map((l) => `${l.statementId ?? ''}|${l.unitId}`)).size !== lines.length) throw new BadCall('A unit is sent twice.');
+  return { month, lines, waitingStatements: list(b.waitingStatements, 'Waiting').map((v) => id(v, 'A statement')), waitingUnits: list(b.waitingUnits, 'Waiting').map((v) => id(v, 'A unit')) };
+}
+
+/** Reads the call, or says what is wrong with it; field staff keep no books. */
+async function readCall<T>(c: Ctx, parse: (b: Raw) => T): Promise<{ call: T; raw: Raw; companyId: number } | { no: Response }> {
+  if ((c.get('staff') as Staff).field) return { no: c.json({ error: 'forbidden', message: "Owners' entries are made by the office." }, 403) };
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return { no: c.json(co.refusal, 409) };
+  try {
+    const raw = ((await c.req.json()) as Raw | null) ?? {};
+    return { call: parse(raw), raw, companyId: co.companyId };
+  } catch (e) {
+    return { no: c.json({ error: 'bad_call', message: e instanceof BadCall ? e.message : 'The call could not be read.' }, 400) };
+  }
+}
+
+/** One at a time and all or nothing. The ledger's reason comes back when it refuses. */
+const inTurn = (c: Ctx, work: (tx: any) => Promise<object>): Promise<Response> => runScmPgCommand(c, async (tx) => {
+  const turn = await (tx as any).rpc('pg_try_advisory_lock', { key: LOCK });
+  if (turn.data !== true) return c.json({ error: 'busy', message: 'What owners are owed is being recorded now. Try again in a moment.' }, 409);
+  try {
+    return c.json(await work(tx));
+  } catch (e) {
+    // eslint-disable-next-line no-console
+    console.error('[owner-ledger] nothing written:', (e as Error).message);
+    return c.json({ error: 'not_booked', message: `Nothing was recorded. ${(e as Error).message}` }, 409);
+  }
+});
+
+export async function ownerBillsHandler(c: Ctx): Promise<Response> {
+  const got = await readCall(c, creditsOf);
+  if ('no' in got) return got.no;
+  const sb = c.get('supabase');
+  const settings = await loadLedgerSettings(sb, got.companyId);
+  if (!settings.ok) return c.json({ error: 'read_failed', message: 'The ledger settings could not be read.' }, 500);
+  let planned;
+  try { planned = await plannedBills(sb, got.companyId, got.call, todayMyt(), settings.settings.ledgerStartDate); } catch (e) {
+    return c.json({ error: 'read_failed', message: (e as Error).message }, 500);
+  }
+  if (got.raw.check === true) {
+    try { return c.json(await saveOwnerBills(sb, got.companyId, planned, 0)); } catch (e) { return c.json({ error: 'read_failed', message: (e as Error).message }, 500); }
+  }
+  return inTurn(c, (tx) => saveOwnerBills(tx, got.companyId, planned));
+}
+
+export async function ownerMonthHandler(c: Ctx): Promise<Response> {
+  const got = await readCall(c, monthOf);
+  if ('no' in got) return got.no;
+  const { call, companyId } = got;
+  const answer = (plans: Awaited<ReturnType<typeof planOwnerMonth>>) => ({ month: call.month, kinds: plans.map(standingOf) });
+  if (got.raw.check === true) {
+    try { return c.json(answer(await planOwnerMonth(c.get('supabase'), companyId, call))); } catch (e) { return c.json({ error: 'read_failed', message: (e as Error).message }, 500); }
+  }
+  return inTurn(c, async (tx) => {
+    const plans = await planOwnerMonth(tx, companyId, call);
+    await saveOwnerMonth(tx, companyId, plans, c.get('staff') as Staff, companyDocPrefix(c));
+    return answer(plans);
+  });
+}
+
+export function ownerLedgerRoutes(r: { post: (p: string, h: (c: Ctx) => Promise<Response>) => unknown }): void {
+  r.post('/owner-ledger/bills', ownerBillsHandler);
+  r.post('/owner-ledger/month', ownerMonthHandler);
+}

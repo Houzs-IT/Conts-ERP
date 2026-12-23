@@ -219,6 +219,8 @@ export const ApInvoices = () => {
   };
   const detailQ = useApInvoiceDetail(detailId);
   const detail = detailQ.data;
+  /* What owners are owed for a month follows the Unit report (Conts): paid here, never changed here. */
+  const byHand = !detail?.invoice.owner_month;
 
   /* The supplier filter (owner: supplier 筛选): the whole registry, since the list is paged and one page no longer shows every supplier. */
   const allSuppliersQ = useSuppliers();
@@ -563,10 +565,10 @@ export const ApInvoices = () => {
           actions={(
             <>
               <span style={soft}>{detail.invoice.status}</span>
-              {canCreate && detail.invoice.status !== 'CANCELLED' && (
+              {canCreate && byHand && detail.invoice.status !== 'CANCELLED' && (
                 <Button variant="secondary" size="sm" onClick={() => openEdit(detail)}>Edit</Button>
               )}
-              {canCreate && (
+              {canCreate && byHand && (
                 <Button variant="secondary" size="sm" onClick={() => openCopy(detail)}>Copy</Button>
               )}
               {canPost && detail.invoice.status === 'DRAFT' && (
@@ -574,7 +576,7 @@ export const ApInvoices = () => {
                   {post.isPending ? 'Posting…' : 'Post'}
                 </Button>
               )}
-              {canCancel && detail.invoice.status !== 'CANCELLED' && Number(detail.invoice.paid_sen) === 0 && (
+              {canCancel && byHand && detail.invoice.status !== 'CANCELLED' && Number(detail.invoice.paid_sen) === 0 && (
                 <Button variant="ghost" size="sm" onClick={() => void onCancel(detail.invoice.id, detail.invoice.invoice_number, detail.invoice.status !== 'DRAFT')} disabled={cancel.isPending}>
                   Cancel bill
                 </Button>

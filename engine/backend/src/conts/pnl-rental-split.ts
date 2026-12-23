@@ -12,8 +12,9 @@
 //   cleaning    what the columns' cleans cost inside the company (each clean's internal cost: acc/cleaning-charge.ts)
 //   repairsSen  of the columns' additional deductions, contractors' repairs: Maintenance's income (acc/maintenance-charge.ts)
 //   jobsSen     the technicians' jobs at the Job list's department charge: Maintenance's income too
-//   paidBack    the payments owners paid back (O2), by the payment's account (o2-paid-back.ts); o2Left, the owner charges
-//               and credits that take back no payment of Rental's
+//   paidBack    the payments owners paid back (O2), less the ones they made for us, by the payment's account
+//               (o2-paid-back.ts); o2Left, the owner charges and credits that are for no payment of Rental's; booked, what
+//               the month's own entries for them have on those accounts already
 //
 // Property OS is asked server to server, signed with the single sign-on secret both servers hold, for the person asking
 // (by email). It answers only if that person is active and may open the Unit report there; here they must also be able to
@@ -26,7 +27,7 @@ import { chargeOf as maintenanceChargeOf, chargesIn } from '../acc/maintenance-c
 import { requireActiveCompanyId } from '../scm/lib/companyScope';
 import { canReadBooks } from '../scm/lib/houzs-perms';
 import { signStatement } from './mcp/propertyOs';
-import { o2PaidBack, type OwnerItem } from './o2-paid-back';
+import { o2Booked, o2PaidBack, type OwnerItem } from './o2-paid-back';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- Hono context, and an answer read before it is checked */
 type Ctx = any;
@@ -128,7 +129,7 @@ export const rentalSplitHandler = async (c: Ctx): Promise<Response> => {
   const sb = c.get('supabase');
   const [from, to] = [`${month}-01`, monthEnd(month)];
   try {
-    const [cleans, charges, back] = await Promise.all([cleansIn(sb, from, to), chargesIn(sb, from, to), o2PaidBack(sb, co.companyId, o2)]);
+    const [cleans, charges, back, booked] = await Promise.all([cleansIn(sb, from, to), chargesIn(sb, from, to), o2PaidBack(sb, co.companyId, o2), o2Booked(sb, co.companyId, from, to)]);
     const clean = cleaningChargeOf(cleans.filter((j) => j.unit_id != null && isColumn(units[j.unit_id])));
     const repairs = charges.filter((r) => r.source === 'repair');
     return c.json({
@@ -137,7 +138,7 @@ export const rentalSplitHandler = async (c: Ctx): Promise<Response> => {
       /* At the Unit report's own amounts, so the two parts add up to its column. */
       repairsSen: repairs.reduce((n, r) => n + (additional[r.id ?? ''] ?? 0), 0),
       jobsSen: maintenanceChargeOf(charges.filter((r) => r.source !== 'repair')).chargeSen,
-      paidBack: back.paidBack, o2Left: back.left,
+      paidBack: back.paidBack, o2Left: back.left, booked,
     });
   } catch (e) {
     return c.json({ error: 'load_failed', message: `What the engine adds to the Unit report could not be read: ${(e as Error).message}` }, 500);

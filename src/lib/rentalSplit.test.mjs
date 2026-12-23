@@ -89,7 +89,7 @@ test("a fixed rent's late change is the company's, in the unit's column this mon
   assert.deepEqual(s.o2, []);
 });
 
-test('the charges and credits that may take back a payment are listed, on any unit, bills left out', () => {
+test('the charges and credits that may be for a payment are listed with their words, on any unit, bills left out', () => {
   const s = rentalSplitOf(rows, [
     { id: 'c1', unitId: 'share', amount: -42000, description: 'AIRCON SERVICE', reference: 'PRQ-1' },
     { id: 'c2', unitId: 'store', amount: -8000, description: 'DOOR LOCK' },
@@ -97,7 +97,7 @@ test('the charges and credits that may take back a payment are listed, on any un
     { id: 'c4', unitId: 'let', amount: -7000, description: 'ELECTRICITY', fromBill: true },
   ], []);
   assert.deepEqual(s.o2, [
-    { id: 'c1', unitId: 'share', amount: -42000 }, { id: 'c2', unitId: 'store', amount: -8000 }, { id: 'c3', unitId: 'let', amount: 6000 },
+    { id: 'c1', unitId: 'share', amount: -42000, text: 'AIRCON SERVICE' }, { id: 'c2', unitId: 'store', amount: -8000, text: 'DOOR LOCK' }, { id: 'c3', unitId: 'let', amount: 6000, text: 'REFUND' },
   ]);
   assert.deepEqual(s.columns, rentalSplitOf(rows, [], []).columns);
 });

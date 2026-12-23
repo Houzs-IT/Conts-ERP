@@ -13,8 +13,9 @@
  *               22 Dec 2026);
  *    late       a late change to a locked month of a unit whose owner is paid a fixed rent (LT, R2R): all of it is the
  *               company's, and the report's Late changes has only what a share leaves the company.
- *  A charge that takes back a payment of the company's own comes off that payment's account on the page, so the ones that
- *  may be are listed (`o2`): the engine finds the payment (engine/backend/src/conts/o2-paid-back.ts).
+ *  A charge that takes back a payment of the company's own comes off that payment's account on the page, and a credit for a
+ *  cost the owner paid goes onto it, so the ones that may be are listed (`o2`), with their words: the engine finds the
+ *  payment, or the kind the words name (engine/backend/src/conts/owner-o2.ts).
  *
  *  Units kept for the company's own use and units with no contract that month are in no column (`leftOut` counts them).
  *  Amounts in sen. */
@@ -37,8 +38,8 @@ export interface RentalSplit {
   /** The columns' additional deductions, charge by charge (expense id to amount): the engine tells a contractor's repair,
    *  which is Maintenance's income, from the rest. */
   additional: Record<string, number>;
-  /** The owners' credits and charges that may take back a payment, on any unit: a charge is below zero. */
-  o2: { id: string; unitId: string; amount: number }[];
+  /** The owners' credits and charges that may be for a payment, on any unit: a charge is below zero. */
+  o2: { id: string; unitId: string; amount: number; text: string }[];
 }
 
 /** What the split reads on a Unit report row. `unitIds`: a row standing for one unit's two listings (listingFold.ts). */
@@ -79,7 +80,7 @@ export function rentalSplitOf(rows: readonly SplitRow[], o2: readonly OwnerItem[
     const kind = o2Kind(a), place = placeOf.get(a.unitId);
     if (kind === 'rentBack') s.columns.lt.rentBack -= a.amount;
     else if (kind === 'late') { if (isColumn(place)) s.columns[place].late -= a.amount; }
-    else if (kind === 'other') s.o2.push({ id: a.id, unitId: a.unitId, amount: a.amount });
+    else if (kind === 'other') s.o2.push({ id: a.id, unitId: a.unitId, amount: a.amount, text: a.description });
   }
   for (const c of costs) if (isColumn(placeOf.get(c.unitId))) s.additional[c.id] = (s.additional[c.id] ?? 0) + c.amount;
   return s;

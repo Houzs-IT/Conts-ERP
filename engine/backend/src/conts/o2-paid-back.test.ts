@@ -4,10 +4,13 @@
      · a charge above its line, a markup, comes off in full; one on a request comes off the unit's lines in order, a
        maintenance job's line never;
      · a charge with no payment behind it, a credit, and a charge for another department's or team's payment, are left;
-     · a payment on a balance sheet account was no cost: taking it back is neither. */
+     · a payment on a balance sheet account was no cost: taking it back is neither;
+     · a credit for a cost the owner paid for us goes onto its account, by its words;
+     · what the ledger's own entries did on those accounts is told apart, by the entry's day. */
 import { describe, expect, test } from 'vitest';
 import { fakeSb, type Row } from '../scm/lib/fake-postgrest';
-import { o2PaidBack, placeCharge } from './o2-paid-back';
+import { o2Booked, o2PaidBack } from './o2-paid-back';
+import { placeCharge } from './owner-o2';
 
 const CO = 1;
 const CLEANING = 'sub-cleaning', MAINTENANCE = 'sub-maintenance', GENERAL = 'sub-general';
@@ -82,6 +85,26 @@ describe('the payments owners paid back', () => {
       { id: 'team', unitId: 'u-1', amount: -9_000 }, { id: 'gone', unitId: 'u-1', amount: -30 }, { id: 'deposit', unitId: 'u-1', amount: -50_000 },
       { id: 'no-account', unitId: 'u-1', amount: -700 }, { id: 'income', unitId: 'u-1', amount: -60 },
     ])).toEqual({ paidBack: [], left: { chargesSen: 1_000 + 5_000 + 9_000 + 30 + 700 + 60, creditsSen: 2_500 } });
+  });
+
+  test('a cost the owner paid for us goes onto its account, against what others paid back of it', async () => {
+    const accounts = [...world().tables.accounts, account('650-0010', 'EXPENSE', 'WATER'), account('900-P006', 'EXPENSE', 'PENALTY')];
+    const said = await o2PaidBack(world({ accounts }), CO, [
+      { id: 'c-1', unitId: 'u-1', amount: 4_000, text: 'WATER BILL SEPT' }, { id: 'c-2', unitId: 'u-2', amount: -1_500, text: 'WATER SEPT' }, { id: 'c-3', unitId: 'u-2', amount: 700, text: 'COUNCIL COMPOUND' },
+    ]);
+    expect(said).toEqual({ paidBack: [{ code: '650-0010', name: 'WATER', amountSen: -2_500 }, { code: '900-P006', name: 'PENALTY', amountSen: -700 }], left: { chargesSen: 0, creditsSen: 0 } });
+  });
+
+  test("what the ledger has of them already: the owners' entries on Rental's costs, in the days asked for", async () => {
+    const own = (line_id: string, source_type: string, entry_date: string, account_code: string, account_type: string, sides: [number, number], over: Row = {}) =>
+      entry(line_id, account_code, sides[0], { source_type, entry_date, account_name: account_code, account_type, credit_sen: sides[1], posted: true, reversed: false, reversed_by_je: null, ...over });
+    const sb = world({ v_gl_entries: [
+      own('1', 'OWO', '2026-11-30', '601-0001', 'EXPENSE', [0, 9_000]), own('2', 'OWO', '2026-11-30', '601-0001', 'EXPENSE', [0, 1_000]), own('3', 'OWB', '2026-11-08', '900-P006', 'EXPENSE', [700, 0]),
+      // Not a cost, another team's, taken back, another month's, another kind of entry's.
+      own('4', 'OWB', '2026-11-08', '405-0005', 'LIABILITY', [0, 700]), own('5', 'OWO', '2026-11-30', '601-0001', 'EXPENSE', [0, 50], { sub_department_id: MAINTENANCE }),
+      own('6', 'OWO', '2026-11-30', '601-0001', 'EXPENSE', [0, 60], { reversed: true, reversed_by_je: 'x' }), own('7', 'OWO', '2026-12-01', '601-0001', 'EXPENSE', [0, 70]), own('8', 'PV', '2026-11-30', '601-0001', 'EXPENSE', [80, 0]),
+    ] });
+    expect(await o2Booked(sb, CO, '2026-11-01', '2026-11-30')).toEqual([{ code: '601-0001', name: '601-0001', amountSen: 10_000 }, { code: '900-P006', name: '900-P006', amountSen: -700 }]);
   });
 
   test('nothing to place reads nothing; a read that fails is an error, never a figure without it', async () => {

@@ -21,7 +21,9 @@ import { overallFigures, overallTotals, occupancyLabel, reportWords, GROUP_NAME,
 import { GainLoss, LEVELS, OwnerOverallDetail, money, unitStatus, type Level, type ReportRow } from './OwnerOverallDetail';
 import { listingsNote } from '../lib/listingFold';
 import { STAGES, STAGE_LABEL, type Stage } from '../lib/lockStages';
+import { OWNERS_OWED_FROM } from '../lib/ownersInBooks';
 import { PickBox, useBulkPick } from './bulkPaymentPick';
+import { OwnersInBooksBar } from './OwnersInBooksBar';
 import { ColumnButtons, FinalCell, LockCell, LockIcon, STAGE_OF, cellTone, useReportLocks, type CellState, type LockMay, type OwnerFinal } from './ownerReportLocks';
 
 /** /portfolio/owner-report — the overall owner report (the owner workbook's overall report sheet) for one month: every
@@ -232,6 +234,9 @@ export default function OwnerOverallReportPage() {
   // A month not yet ended shows no locks and no Final (chew, 13 Nov 2026): nothing in it can be locked yet.
   const showClose = !!data?.lockFrom && month >= data.lockFrom && !data.lockProblem;
   const notYet = !!data?.lockFrom && month >= data.lockFrom && !!data.lockProblem;
+  // What the month owes owners goes into the books at Make final, from November 2026 on: said to whoever may make it final.
+  const finals = Object.values(owners).filter(o => o.state === 'final');
+  const inBooks = showClose && month >= OWNERS_OWED_FROM && !!data?.may?.makeFinal && data.may.generate && finals.length > 0;
   const firstOfOwner = new Set<string>();
   { const seen = new Set<string>(); for (const r of order) if (r.ownerId && !seen.has(r.ownerId)) { seen.add(r.ownerId); firstOfOwner.add(r.unitId); } }
   const label = monthLabel(month, { long: true });
@@ -618,6 +623,8 @@ export default function OwnerOverallReportPage() {
           <span>No Airbnb payout file is uploaded for {label} yet, so Revenue has nothing to confirm and can be locked. Upload the file on Airbnb reconciliation first to check the reservations against it.</span>
         </p>
       )}
+      {inBooks && <OwnersInBooksBar key={month} month={month} readAt={data.generatedAt} finalAt={finals.reduce<string | null>((last, o) => (o.at && (!last || o.at > last) ? o.at : last), null)}
+        codeOf={id => all.find(r => r.unitId === id || !!r.unitIds?.includes(id))?.code ?? 'a unit not on this report'} />}
 
       {/* The table fills the screen below the tiles and scrolls on its own, and keeps at least about 12 rows (chew,
           13 Nov 2026: 3 rows was too small): 680px, or the screen below the top bar when that is less, so the whole table

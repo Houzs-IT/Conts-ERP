@@ -64,7 +64,7 @@ type Row = Record<string, any>;
 
 const NO_PERM = (what: string) => ({ error: `You don't have permission to ${what}.` });
 
-const HEADER = 'id, company_id, invoice_number, supplier_id, supplier_invoice_ref, invoice_date, due_date, currency, exchange_rate, total_sen, paid_sen, status, notes, created_at, created_by, posted_at, posted_by, cancelled_at, cancelled_by, payment_request_id, provisional';
+const HEADER = 'id, company_id, invoice_number, supplier_id, supplier_invoice_ref, invoice_date, due_date, currency, exchange_rate, total_sen, paid_sen, status, notes, created_at, created_by, posted_at, posted_by, cancelled_at, cancelled_by, payment_request_id, provisional, owner_month, owner_kind';
 const LINE = 'id, line_no, description, debit_account_code, amount_sen, department, project_id, sub_department_id, unit_id, source_request_line_id, item_group';
 
 /* Conts: each line's department (finance phase 1, spec 3.5); none is Supply chain. The unit, and the payment request line
@@ -143,6 +143,12 @@ async function loadInvoice(c: any, id: string): Promise<{ inv: Row } | { resp: R
   return { inv: data as Row };
 }
 
+/** Conts: what a month's Make final owes owners is kept as the Unit report has it (conts/owner-invoices.ts), so it is not
+    changed, posted or cancelled here; paying it is a voucher's work as for any bill. Null = an ordinary bill. */
+const followsUnitReport = (c: { json: (body: object, status: 409) => Response }, inv: Row): Response | null => (inv.owner_month == null ? null : c.json({
+  error: 'follows_unit_report', message: `${inv.invoice_number} follows the Unit report of ${inv.owner_month}. Correct the owner's statement there and make it final again: this bill changes with it.`,
+}, 409));
+
 async function loadSupplier(c: any, supplierId: string): Promise<{ supplier: { id: string; code: string | null; name: string | null } } | { resp: Response }> {
   const sb = c.get('supabase');
   const { data, error } = await scopeToCompany(sb.from('suppliers').select('id, code, name, control_account').eq('id', supplierId), c).maybeSingle();
@@ -215,8 +221,12 @@ async function withTags(sb: ApSupabase, companyId: number, rows: Row[]): Promise
     const un = l.unit_id ? unit.get(String(l.unit_id)) ?? 'Unit' : undefined;
     if (un && !(r.units as string[]).includes(un)) (r.units as string[]).push(un);
   }
+  for (const r of api) if (r.ownerMonth) r.units = countOf(r.units as string[]);
   return { ok: true };
 }
+
+/** Conts: the bill to owners has every unit on it, so its header says how many. */
+const countOf = (units: string[]): string[] => (units.length > 1 ? [`${units.length} units`] : units);
 
 /** The names of the projects and units some AP invoice lines point at: a project by name, a unit as building and
     unit, as the ledger names them. Shared by the list's Project / unit column and the bill's own page. */
@@ -418,6 +428,8 @@ function shape(kind: 'API' | 'PI', r: Row): Row {
     status: String(r.status ?? ''),
     /* A quotation booked before its formal invoice (chew, 15 Nov 2026; SOP 3.8). */
     provisional: r.provisional === true,
+    /* What a month's Make final owes owners, kept as the Unit report has it (Conts; conts/owner-invoices.ts). */
+    ownerMonth: r.owner_month ?? null,
   };
 }
 
@@ -452,7 +464,7 @@ export const apInvoiceDetailHandler = async (c: any): Promise<Response> => {
   });
   const payments = await vouchersPaying(c, sb, String(found.inv.id));
   if ('error' in payments) return c.json({ error: 'load_failed', reason: payments.error }, 500);
-  return c.json({ invoice: found.inv, lines: named, supplier: sup.data ?? null, requests, projects, units, payments: payments.rows });
+  return c.json({ invoice: found.inv, lines: named, supplier: sup.data ?? null, requests, projects, units: found.inv.owner_month ? countOf(units) : units, payments: payments.rows });
 };
 
 export type ApInvoicePayment = { id: string; pvNumber: string; voucherDate: string | null; status: string; amountSen: number; voucherTotalSen: number };
@@ -619,6 +631,8 @@ export const updateApInvoiceHandler = async (c: any): Promise<Response> => {
   if (inv.status === 'CANCELLED') {
     return c.json({ error: 'cancelled', message: `${inv.invoice_number} is cancelled — raise it again instead.` }, 409);
   }
+  const follows = followsUnitReport(c, inv);
+  if (follows) return follows;
   const posted = inv.status !== 'DRAFT';
   const paid = Number(inv.paid_sen ?? 0);
   /* Snapshot what the contra needs BEFORE the update: a client that hands out
@@ -757,6 +771,8 @@ export const postApInvoiceHandler = async (c: any): Promise<Response> => {
   if ('resp' in found) return found.resp;
   const inv = found.inv;
   if (inv.status === 'CANCELLED') return c.json({ error: 'cancelled', message: `${inv.invoice_number} is cancelled.` }, 409);
+  const follows = followsUnitReport(c, inv);
+  if (follows) return follows;
   const sb = c.get('supabase');
   const { data: lineRows, error: lErr } = await scopeToCompany(sb.from('ap_invoice_lines').select(LINE).eq('invoice_id', inv.id), c).order('line_no');
   if (lErr) return c.json({ error: 'load_failed', reason: lErr.message }, 500);
@@ -795,6 +811,8 @@ export const cancelApInvoiceHandler = async (c: any): Promise<Response> => {
   if ('resp' in found) return found.resp;
   const inv = found.inv;
   if (inv.status === 'CANCELLED') return c.json({ ok: true, already: true });
+  const follows = followsUnitReport(c, inv);
+  if (follows) return follows;
   if (Number(inv.paid_sen ?? 0) > 0) {
     return c.json({ error: 'has_payments', message: `${inv.invoice_number} has ${fmtSen(Number(inv.paid_sen))} paid against it — cancel the payment first.` }, 409);
   }
