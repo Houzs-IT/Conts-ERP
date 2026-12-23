@@ -19,7 +19,7 @@ import { keepLineCosts, previousLines, stripLineCosts } from '../lib/renovation-
 import { soDocOutOfScope } from '../lib/salesScope';
 import { activeCompanyId, companyDocPrefix } from '../lib/companyScope';
 import type { Env, Variables } from '../env';
-import { isConnFailure } from '../../db/d1-compat';
+import { isConnFailure } from '../../db/retryingSql';
 import { inRenoTx, qtyCapRefusalOf, renoDbOf, RenoError, sqlFor, type RenoDb } from '../lib/renovation-db';
 import {
   createQuotation, createTemplate, getQuotation, getTemplate, listQuotations, listTemplates, newRevision, saveRevision, saveTemplate,

@@ -5,7 +5,7 @@
 // backend/src/scm/routes/ap-invoices.ts.
 // ----------------------------------------------------------------------------
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
 import { idempotentInit } from '../../../lib/idempotency';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
@@ -202,12 +202,15 @@ export const useCancelApInvoice = () => {
    row shape (scm.acc_ap_invoice_files), same R2 bucket, same reader; only the
    path differs. The AP Payment's print bundle appends these after the
    voucher's own files. Server: backend/src/scm/routes/ap-invoice-files.ts. */
-export const useApInvoiceFiles = (invoiceId: string | null) => useQuery({
+const apInvoiceFilesQuery = (invoiceId: string | null) => ({
   queryKey: ['ap-invoice-files', invoiceId],
   queryFn: () => authedFetch<{ files: PvFile[] }>(`/ap-invoices/${invoiceId}/files`),
   enabled: !!invoiceId,
   retry: retryUnlessClientError,
 });
+export const useApInvoiceFiles = (invoiceId: string | null) => useQuery(apInvoiceFilesQuery(invoiceId));
+/** The files of several AP invoices at once, in the order asked: a voucher shows those of every bill it pays. */
+export const useFilesOfApInvoices = (invoiceIds: string[]) => useQueries({ queries: invoiceIds.map(apInvoiceFilesQuery) });
 
 export const useUploadApInvoiceFile = () => {
   const qc = useQueryClient();
