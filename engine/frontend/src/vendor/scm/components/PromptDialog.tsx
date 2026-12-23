@@ -20,7 +20,7 @@
 // ----------------------------------------------------------------------------
 
 import {
-  createContext, useCallback, useContext, useState,
+  createContext, useCallback, useContext, useRef, useState,
   type CSSProperties, type ReactNode,
 } from 'react';
 
@@ -135,9 +135,12 @@ const PromptContext = createContext<PromptFn | null>(null);
    PromptDialog resets its internal field state for each new prompt. */
 export function PromptProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<(PromptOpts & { id: number; resolve: (v: string | null) => void }) | null>(null);
+  const lastPromptId = useRef(0);
   const prompt = useCallback<PromptFn>(
     (opts) => new Promise<string | null>((resolve) => {
-      setState((prev) => { prev?.resolve(null); return { ...opts, id: (prev?.id ?? 0) + 1, resolve }; });
+      lastPromptId.current += 1;
+      const id = lastPromptId.current;
+      setState((prev) => { prev?.resolve(null); return { ...opts, id, resolve }; });
     }),
     [],
   );

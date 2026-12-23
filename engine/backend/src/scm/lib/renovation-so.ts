@@ -21,6 +21,7 @@ import { stampContractFromQuotation } from './renovation-doc-flow';
 import { formatMeasure, lineCostSen, soMirrorRow } from '../shared/renovation-money';
 import { isStageKey } from '../shared/renovation-stages';
 import { isServiceLine } from '../shared/service-sku';
+import { normalizePhone } from '../shared/phone';
 
 export const RENO_LIVE_STATUSES = ['RENO_CONFIRMED', 'RENO_IN_PROGRESS', 'RENO_COMPLETED'] as const;
 export type RenoSoStatus = (typeof RENO_LIVE_STATUSES)[number] | 'CLOSED' | 'CANCELLED';
@@ -168,7 +169,7 @@ export async function convertQuotationToSo(
   db: RenoDb,
   actor: RenoActor,
   quotationId: string,
-  body: { version: number; soDate?: string | null },
+  body: { version: number; soDate?: string | null; customerName?: string; customerPhone?: string },
 ): Promise<{ docNo: string; contractSen: number; soDate: string }> {
   const q = await lockQuotation(db, quotationId, actor.companyId);
   if (q.version !== body.version) throw refuse(409, 'stale_version', 'Someone else saved this quotation first. Reload to see their changes.', { version: q.version });
@@ -179,6 +180,11 @@ export async function convertQuotationToSo(
   const [revRow] = await db.q<{ id: string }>(`select id from scm.reno_quotation_revisions where quotation_id = $1 and rev_no = $2`, [quotationId, q.acceptedRev]);
   const rev = await readRevision(db, revRow.id);
   if (rev.instalments.length === 0) throw refuse(422, 'no_payment_terms', 'Add the payment terms before converting.');
+  const debtorName = rev.header.customerName.trim() || rev.header.attention.trim() || (body.customerName ?? '').trim();
+  const debtorPhone = rev.header.customerPhone.trim() || normalizePhone(body.customerPhone) || '';
+  if (!debtorName || !debtorPhone) {
+    throw refuse(422, 'customer_details_missing', `Add the customer ${!debtorName ? (debtorPhone ? 'name' : 'name and phone') : 'phone'} to convert this quotation to a sales order.`);
+  }
 
   const priced = rev.sections.flatMap((s) => s.lines.filter((l) => l.kind === 'ITEM' || l.kind === 'CHILD'));
   const noSku = priced.filter((l) => !l.itemCode);
@@ -211,7 +217,6 @@ export async function convertQuotationToSo(
   if (contractSen !== rev.totals.finalSen) throw new Error(`convert ${q.quoteNo}: mirrored rows sum ${contractSen} but the quotation totals ${rev.totals.finalSen}`);
 
   const brand = await contractBrand(db, q.brandId ?? null, q.projectId ?? null);
-  const debtorName = h.customerName || h.attention || 'Customer';
   /* Conts (finance phase 1.5; SOP 2.1): the contract's customer as a debtor under its control — renovation 301-0000
      or inhouse renovation 302-0000, by the project's kind else the brand's (contractOrderKind) — so its invoices and
      payments name the customer and post to its control. The project's customer, when it has one. */
@@ -226,7 +231,7 @@ export async function convertQuotationToSo(
   const orderKind = await contractOrderKind(db, q.projectId ?? null, q.brandId ?? null);
   const unitLabel = [h.building, h.unitNo].map((s) => (s ?? '').trim()).filter(Boolean).join(' ');
   const debtorCode = await ensureDebtorSql(db, actor.companyId, {
-    name: debtorName, phone: h.customerPhone || null, email: h.customerEmail || null, customerId, orderKind, perProject: true, unitLabel,
+    name: debtorName, phone: debtorPhone, email: h.customerEmail || null, customerId, orderKind, perProject: true, unitLabel,
   });
   if (!debtorCode) {
     throw refuse(422, 'no_customer_control',
@@ -251,7 +256,7 @@ export async function convertQuotationToSo(
     `insert into scm.mfg_sales_orders (doc_no, so_date, so_kind, status, debtor_name, debtor_code, customer_id, project_id, branding, ref, phone, email,
         address1, address2, note, created_by, company_id, sales_location, warehouse_id, customer_state, salesperson_id)
      values ($1, $2::date, 'RENOVATION', 'RENO_CONFIRMED', $3, $14, $15, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $16, $17, $18, $19::uuid)`,
-    [docNo, soDate, debtorName, q.projectId, brand?.name ?? null, rev.docNo, h.customerPhone || null, h.customerEmail || null,
+    [docNo, soDate, debtorName, q.projectId, brand?.name ?? null, rev.docNo, debtorPhone, h.customerEmail || null,
       h.building || null, h.unitNo || null, `Renovation contract from quotation ${rev.docNo}`, actor.staffId, actor.companyId, debtorCode, customerId,
       wh?.code ?? null, wh?.id ?? null, state, salespersonId],
   );
