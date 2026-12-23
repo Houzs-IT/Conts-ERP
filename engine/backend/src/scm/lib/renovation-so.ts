@@ -13,6 +13,7 @@
 import { fillSlaDates } from './renovation-sla';
 import { auditEntity, auditSo, mintDocNo, refuse, todayKl, yymmOf, type RenoDb } from './renovation-db';
 import { contractOrderKind, ensureDebtorSql } from '../../conts/parties';
+import { advanceKindOf, convertChecklist, convertProblems, customerProblem, noCustomerControl } from './renovation-convert-check';
 import { openAdvanceAccountSql } from '../../acc/reno-advance-account';
 import { cloneSections, insertInstalments, insertSections, readInstalments, readSections, totalsOf, toMoneyLine } from './renovation-doc-lines';
 import { lockQuotation, readRevision, type RenoActor } from './renovation-quotation';
@@ -179,22 +180,17 @@ export async function convertQuotationToSo(
 
   const [revRow] = await db.q<{ id: string }>(`select id from scm.reno_quotation_revisions where quotation_id = $1 and rev_no = $2`, [quotationId, q.acceptedRev]);
   const rev = await readRevision(db, revRow.id);
-  if (rev.instalments.length === 0) throw refuse(422, 'no_payment_terms', 'Add the payment terms before converting.');
   const debtorName = rev.header.customerName.trim() || rev.header.attention.trim() || (body.customerName ?? '').trim();
   const debtorPhone = rev.header.customerPhone.trim() || normalizePhone(body.customerPhone) || '';
-  if (!debtorName || !debtorPhone) {
-    throw refuse(422, 'customer_details_missing', `Add the customer ${!debtorName ? (debtorPhone ? 'name' : 'name and phone') : 'phone'} to convert this quotation to a sales order.`);
-  }
-
   const priced = rev.sections.flatMap((s) => s.lines.filter((l) => l.kind === 'ITEM' || l.kind === 'CHILD'));
-  const noSku = priced.filter((l) => !l.itemCode);
-  if (noSku.length) {
-    throw refuse(422, 'lines_without_sku', `${noSku.length} priced line(s) have no product picked. Every priced line needs one (use the generic RN- product for free text).`,
-      { lines: noSku.map((l) => l.description).slice(0, 20) });
-  }
-  const products = await productNames(db, actor.companyId, [...new Set(priced.map((l) => l.itemCode!))]);
-  const unknown = [...new Set(priced.map((l) => l.itemCode!).filter((c) => !products.has(c)))];
-  if (unknown.length) throw refuse(422, 'unknown_products', `Products not in the catalog: ${unknown.join(', ')}.`, { codes: unknown });
+  const products = await productNames(db, actor.companyId, [...new Set(priced.flatMap((l) => (l.itemCode ? [l.itemCode] : [])))]);
+  const orderKind = await contractOrderKind(db, q.projectId ?? null, q.brandId ?? null);
+  const missingCustomer = customerProblem(debtorName, debtorPhone);
+  const problems = [
+    ...await convertProblems(db, actor.companyId, { instalmentCount: rev.instalments.length, pricedLines: priced, catalogCodes: products, orderKind }),
+    ...(missingCustomer ? [missingCustomer] : []),
+  ];
+  if (problems.length) throw refuse(422, problems[0].code, convertChecklist(problems));
 
   const soDate = body.soDate || todayKl();
   const docNo = await mintDocNo(db, 'mfg_sales_orders', 'doc_no', `${actor.docPrefix}SO-${yymmOf(soDate)}`);
@@ -228,18 +224,16 @@ export async function convertQuotationToSo(
   const customerId = proj?.customer_id ?? null;
   /* One customer account per project and its own advance sub-account (spec 2.5; chew 30 Oct 2026): never reused,
      and no guessing — a kind with no control mapped refuses the conversion until finance maps it. */
-  const orderKind = await contractOrderKind(db, q.projectId ?? null, q.brandId ?? null);
   const unitLabel = [h.building, h.unitNo].map((s) => (s ?? '').trim()).filter(Boolean).join(' ');
   const debtorCode = await ensureDebtorSql(db, actor.companyId, {
     name: debtorName, phone: debtorPhone, email: h.customerEmail || null, customerId, orderKind, perProject: true, unitLabel,
   });
   if (!debtorCode) {
-    throw refuse(422, 'no_customer_control',
-      `No customer control account is mapped for ${orderKind === 'INHOUSE_RENOVATION' ? 'inhouse renovation' : 'renovation'} contracts (normally ${orderKind === 'INHOUSE_RENOVATION' ? '302-0000' : '301-0000'}). Ask finance to map it before converting this quotation.`,
-      { orderKind });
+    const unmapped = noCustomerControl(orderKind);
+    throw refuse(422, unmapped.code, unmapped.message);
   }
   const advanceAccountCode = await openAdvanceAccountSql(db, actor.companyId, {
-    kind: orderKind === 'INHOUSE_RENOVATION' ? 'INHOUSE_RENOVATION' : 'RENOVATION',
+    kind: advanceKindOf(orderKind),
     projectName: (proj?.name ?? '').trim() || unitLabel || debtorName,
   });
   /* The warehouse follows the address like any SO (state_warehouse_mappings), else the company's default; a contract

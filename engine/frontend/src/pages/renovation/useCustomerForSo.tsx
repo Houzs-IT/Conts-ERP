@@ -1,12 +1,27 @@
 import { PhoneInput } from '../../vendor/scm/components/PhoneInput';
 import { usePrompt } from '../../vendor/scm/components/PromptDialog';
-import type { DocHeader } from '../../lib/renovation/api';
+import { refusalOf, type DocHeader } from '../../lib/renovation/api';
 import { customerPhoneForSo } from './customerPhoneForSo';
 import { inputCls } from './shared';
 
 export interface CustomerForSo { customerName: string; customerPhone: string }
 
-export function useCustomerForSo(): (header: Pick<DocHeader, 'attention' | 'customerName' | 'customerPhone'>) => Promise<CustomerForSo | null> {
+type CustomerHeader = Pick<DocHeader, 'attention' | 'customerName' | 'customerPhone'>;
+
+export function useConvertAskingCustomer(): <Converted>(header: CustomerHeader, convert: (customer?: CustomerForSo) => Promise<Converted>) => Promise<Converted | null> {
+  const askCustomer = useCustomerForSo();
+  return async (header, convert) => {
+    try {
+      return await convert();
+    } catch (error) {
+      if (refusalOf(error).code !== 'customer_details_missing') throw error;
+    }
+    const customer = await askCustomer(header);
+    return customer && convert(customer);
+  };
+}
+
+function useCustomerForSo(): (header: CustomerHeader) => Promise<CustomerForSo | null> {
   const prompt = usePrompt();
   return async (header) => {
     const savedName = header.customerName.trim() || header.attention.trim();

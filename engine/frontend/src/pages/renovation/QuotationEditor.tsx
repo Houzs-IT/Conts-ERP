@@ -24,7 +24,7 @@ import { DocAttachments } from '../../components/doc-attachments/DocAttachments'
 import { useQuery } from '@tanstack/react-query';
 import { soInfoApi, useSoInfoLists } from '../projects/renovation/customerPropertyApi';
 import { HeaderForm, InstalmentEditor, totalsOfSections, TotalsCard } from './DocParts';
-import { useCustomerForSo } from './useCustomerForSo';
+import { useConvertAskingCustomer } from './useCustomerForSo';
 import { QuotationCustomerCard } from './QuotationCustomerCard';
 import { useRenovationDraft } from '../../lib/renovation/renovationFormDraft';
 import { RenovationDraftBanner } from './renovationDraftBanner';
@@ -50,7 +50,7 @@ export function QuotationEditor() {
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [printOpen, setPrintOpen] = useState(false);
-  const askCustomerForSo = useCustomerForSo();
+  const convertAskingCustomer = useConvertAskingCustomer();
   const [isSavingPackage, setIsSavingPackage] = useState(false);
   /* What keeps the customer + property block from saving (an invalid sq ft), [] when fine. */
   const [partyProblems, setPartyProblems] = useState<string[]>([]);
@@ -140,11 +140,11 @@ export function QuotationEditor() {
   };
   const convert = async () => {
     if (!(await serviceConfirm({ title: 'Convert to the sales order?', body: `Every line of ${revision.docNo} becomes the contract of this project, and the quotation locks.`, confirmLabel: 'Convert' }))) return;
-    const customer = await askCustomerForSo(revision.header);
-    if (!customer) return;
     setError(null);
     try {
-      const r = await run.mutateAsync(() => renoSend<{ docNo: string; posting?: ContractPosting }>(`/quotations/${quotation.id}/convert`, 'POST', { version, soDate: todayIso(), ...customer })) as { docNo: string; posting?: ContractPosting };
+      const r = await run.mutateAsync(() => convertAskingCustomer(revision.header, (customer) => (
+        renoSend<{ docNo: string; posting?: ContractPosting }>(`/quotations/${quotation.id}/convert`, 'POST', { version, soDate: todayIso(), ...customer })))) as { docNo: string; posting?: ContractPosting } | null;
+      if (!r) return;
       const warning = contractPostingWarning(r.posting);
       if (warning) toast.warning(warning);
       navigate(`/scm/renovation/contracts/${encodeURIComponent(r.docNo)}`);
