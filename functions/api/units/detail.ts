@@ -14,6 +14,19 @@ import { unitMonthPnl, cachedQuery } from '../../_lib/unitPnl';
 import { addressOf, ownerDetailsReady } from '../../_lib/ownerDetails';
 import { taskCleanersReady, cleanerNamesSql } from '../../_lib/taskCleaners';
 
+interface UnitRecords {
+  channels: { channel: string }[];
+  stays: any[];
+  tasks: any[];
+  maintenance: any[];
+  inventory: any[];
+  access: any[];
+  documents: any[];
+  activity: any[];
+  rating: { avg: number | null; n: number };
+  open_jobs: number;
+}
+
 /**
  * The whole unit record in one request. Seven tabs of a detail page firing seven
  * round-trips is worse than one query set — an operations manager opens this
@@ -74,73 +87,87 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const money = session.manage || can(session, 'finance', 'view');
   const month = mytToday().slice(0, 7);
 
-  // Independent reads, so they go out together: each one is its own connection (db.ts).
   // Occupancy, ADR and RevPAR as everywhere else (functions/_lib/revenue.ts): gross value and nights split by night
   // into the month. The money chain is the month so far worked out the way the owner statement will be.
   const monthEndEx = monthEndExclusive(month), daysInMonth = daysInMonthOf(month);
   // The P and L and the settings read the same settings and month inputs: asked once per request.
   const q = cachedQuery(env);
   const ready = await taskCleanersReady(env);
-  const [channels, stays, tasks, maintenance, inventory, access, documents, activity, perfRows, rating, money2, settings, openJobs] = await Promise.all([
-    all<{ channel: string }>(env,
-      'SELECT channel FROM unit_channels WHERE unit_id = ? AND is_active = 1', unitId),
+  const [[records], perfRows, money2, settings, types] = await Promise.all([
+    // The unit's own lists in one statement: each statement with a value costs two waits (PER_REQUEST in db.ts).
+    // stays: the one in the unit now and the next few; the full history is paged by /api/units/stays.
+    // documents: statements, invoices and payout advice carry money, so they follow the same rule as the P and L,
+    // and an owner sees only what has been released to them.
+    // open_jobs: every open job, not only the latest 12 in maintenance (the Overview's "Open maintenance jobs").
+    all<UnitRecords>(env, `
+      SELECT
+        (SELECT COALESCE(json_agg(found), '[]'::json) FROM (
+          SELECT channel FROM unit_channels WHERE unit_id = target.unit_id AND is_active = 1
+        ) AS found) AS channels,
 
-    // The stay in the unit now and the next few. The full history is paged by /api/units/stays.
-    all<any>(env, `
-      SELECT r.id, r.channel, r.state, r.check_in, r.check_out, r.guests_count, r.block_reason,
-             r.external_ref, r.gross_booking_value, COALESCE(g.full_name,'') AS guest_name
-      FROM reservations r LEFT JOIN guests g ON g.id = r.guest_id
-      WHERE r.unit_id = ? AND r.state NOT IN ('cancelled')
-        AND r.check_out >= to_char(now() AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD')
-      ORDER BY r.check_in ASC LIMIT 6`, unitId),
+        (SELECT COALESCE(json_agg(found), '[]'::json) FROM (
+          SELECT r.id, r.channel, r.state, r.check_in, r.check_out, r.guests_count, r.block_reason,
+                 r.external_ref, r.gross_booking_value, COALESCE(g.full_name,'') AS guest_name
+          FROM reservations r LEFT JOIN guests g ON g.id = r.guest_id
+          WHERE r.unit_id = target.unit_id AND r.state NOT IN ('cancelled')
+            AND r.check_out >= to_char(now() AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD')
+          ORDER BY r.check_in ASC LIMIT 6
+        ) AS found) AS stays,
 
-    all<any>(env, `
-      SELECT t.id, t.title, t.kind, t.state, t.due_at, t.completed_at,
-             COALESCE(${cleanerNamesSql(ready)}, cl.full_name, a.full_name, '') AS assignee_name
-      FROM tasks t LEFT JOIN users a ON a.id = t.assignee_id LEFT JOIN cleaners cl ON cl.id = t.cleaner_id
-      WHERE t.unit_id = ? ORDER BY COALESCE(t.due_at, t.created_at) DESC LIMIT 12`, unitId),
+        (SELECT COALESCE(json_agg(found), '[]'::json) FROM (
+          SELECT t.id, t.title, t.kind, t.state, t.due_at, t.completed_at,
+                 COALESCE(${cleanerNamesSql(ready)}, cl.full_name, a.full_name, '') AS assignee_name
+          FROM tasks t LEFT JOIN users a ON a.id = t.assignee_id LEFT JOIN cleaners cl ON cl.id = t.cleaner_id
+          WHERE t.unit_id = target.unit_id ORDER BY COALESCE(t.due_at, t.created_at) DESC LIMIT 12
+        ) AS found) AS tasks,
 
-    all<any>(env, `
-      SELECT id, title, detail, state, vendor_name, quoted_amount, final_amount,
-             owner_approval_required, blocks_unit, charge_to, reported_at, resolved_at
-      FROM maintenance_issues WHERE unit_id = ?
-      ORDER BY reported_at DESC LIMIT 12`, unitId),
+        (SELECT COALESCE(json_agg(found), '[]'::json) FROM (
+          SELECT id, title, detail, state, vendor_name, quoted_amount, final_amount,
+                 owner_approval_required, blocks_unit, charge_to, reported_at, resolved_at
+          FROM maintenance_issues WHERE unit_id = target.unit_id
+          ORDER BY reported_at DESC LIMIT 12
+        ) AS found) AS maintenance,
 
-    all<any>(env, `
-      SELECT id, name, quantity, condition, supplied_in_house, purchase_cost, installed_on, last_checked
-      FROM inventory_items WHERE unit_id = ? ORDER BY name`, unitId),
+        (SELECT COALESCE(json_agg(found), '[]'::json) FROM (
+          SELECT id, name, quantity, condition, supplied_in_house, purchase_cost, installed_on, last_checked
+          FROM inventory_items WHERE unit_id = target.unit_id ORDER BY name
+        ) AS found) AS inventory,
 
-    all<any>(env, `
-      SELECT id, kind, label, instruction, rotates_after_stay, updated_at
-      FROM access_credentials WHERE unit_id = ?`, unitId),
+        (SELECT COALESCE(json_agg(found), '[]'::json) FROM (
+          SELECT id, kind, label, instruction, rotates_after_stay, updated_at
+          FROM access_credentials WHERE unit_id = target.unit_id
+        ) AS found) AS access,
 
-    // Statements, invoices and payout advice carry money, so they follow the same rule as the P and L.
-    // An owner sees only what has been released to them.
-    all<any>(env, `
-      SELECT id, kind, file_name, byte_size, created_at, maintenance_id, task_id, mime_type
-      FROM documents
-      WHERE unit_id = ?
-        ${money ? '' : "AND kind NOT IN ('statement','invoice','payout_advice')"}
-        ${session.role === 'owner' ? 'AND visible_to_owner = 1' : ''}
-      ORDER BY created_at DESC LIMIT 100`, unitId),
+        (SELECT COALESCE(json_agg(found), '[]'::json) FROM (
+          SELECT id, kind, file_name, byte_size, created_at, maintenance_id, task_id, mime_type
+          FROM documents
+          WHERE unit_id = target.unit_id
+            ${money ? '' : "AND kind NOT IN ('statement','invoice','payout_advice')"}
+            ${session.role === 'owner' ? 'AND visible_to_owner = 1' : ''}
+          ORDER BY created_at DESC LIMIT 100
+        ) AS found) AS documents,
 
-    all<any>(env, `
-      SELECT actor_label, action, before_state, after_state, source, occurred_at
-      FROM audit_log WHERE entity_id = ?
-      ORDER BY occurred_at DESC LIMIT 20`, unitId),
+        (SELECT COALESCE(json_agg(found), '[]'::json) FROM (
+          SELECT actor_label, action, before_state, after_state, source, occurred_at
+          FROM audit_log WHERE entity_id = target.unit_id
+          ORDER BY occurred_at DESC LIMIT 20
+        ) AS found) AS activity,
+
+        (SELECT row_to_json(found) FROM (
+          SELECT AVG(rating) AS avg, COUNT(*) AS n FROM reviews WHERE unit_id = target.unit_id
+        ) AS found) AS rating,
+
+        (SELECT COUNT(*)::int FROM maintenance_issues WHERE unit_id = target.unit_id AND state != 'resolved') AS open_jobs
+      FROM (SELECT ?::text AS unit_id) AS target`, unitId),
 
     stayMonths(env, `${month}-01`, monthEndEx, { unitId }),
-
-    one<{ avg: number | null; n: number }>(env,
-      'SELECT AVG(rating) AS avg, COUNT(*) AS n FROM reviews WHERE unit_id = ?', unitId),
 
     // The month to date as the owner statement will work it out (functions/_lib/unitPnl.ts); any month on /units/financials.
     money ? unitMonthPnl(env, q, unitId, month) : Promise.resolve(null),
     statementSettings(q),
-
-    // Every open job, not only the latest 12 listed above (the Overview's "Open maintenance jobs").
-    one<{ n: number }>(env, `SELECT COUNT(*)::int AS n FROM maintenance_issues WHERE unit_id = ? AND state != 'resolved'`, unitId),
+    contractTypes(env),
   ]);
+  const { channels, stays, tasks, maintenance, inventory, access, documents, activity, rating } = records;
   const perf = metrics(perfRows, daysInMonth);
 
   const pnl = money2?.pnl, companyPnl = money2?.companyPnl;
@@ -148,7 +175,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const row = unit.c_id ? { ...unit, id: unit.c_id, misc_charges: unit.c_misc } : null;
   const later = row && String(row.starts_on ?? '').slice(0, 10) > mytToday()
     ? heldContract(row, await all<any>(env, 'SELECT * FROM owner_contracts WHERE unit_id = ?', unitId), mytToday()) : null;
-  const terms = contractView(later ?? row, unit, settings.defaultFeePct, 0, await contractTypes(env));
+  const terms = contractView(later ?? row, unit, settings.defaultFeePct, 0, types);
 
   return json({
     generatedAt: new Date().toISOString(),
@@ -196,8 +223,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       occupiedNights: perf.nights,
       adr: perf.adr,
       revpar: perf.revpar,
-      rating: rating?.avg != null ? Number(rating.avg.toFixed(2)) : null,
-      reviewCount: rating?.n ?? 0,
+      rating: rating.avg != null ? Number(rating.avg.toFixed(2)) : null,
+      reviewCount: rating.n,
       ...(money ? { revenue: perf.collected, gross: perf.gross } : {}),
     },
     pnl,
@@ -212,7 +239,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       id: t.id, title: t.title, kind: t.kind, state: t.state,
       dueAt: stampMyt(t.due_at), completedAt: stampMyt(t.completed_at), assigneeName: t.assignee_name || null,
     })),
-    openMaintenanceCount: Number(openJobs?.n ?? 0),
+    openMaintenanceCount: records.open_jobs,
     maintenance: maintenance.map(m => ({
       id: m.id, title: m.title, detail: m.detail, state: m.state,
       vendorName: m.vendor_name, ownerApprovalRequired: !!m.owner_approval_required,

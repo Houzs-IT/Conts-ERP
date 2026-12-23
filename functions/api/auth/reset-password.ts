@@ -2,7 +2,7 @@ import { type Env, one, run, json, fail, nowIso, audit } from '../../_lib/db';
 import { endEngineAccess } from '../../_lib/engineAccessEnd';
 import { signSession, cookie, hashPassword, sessionLimits, securitySettings, revokeSessions, startSession } from '../../_lib/auth';
 import { logLogin, signChallenge, twoFactorAvailable, twoFactorTables } from '../../_lib/twoFactor';
-import { doorFor, doorRefusal, homeFor } from '../../_lib/door';
+import { doorFor, doorRefusal, hasViewAsHere, homeFor } from '../../_lib/door';
 import { placeOf } from '../../_lib/userSide';
 import { notify } from '../../_lib/notify';
 
@@ -117,7 +117,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   }, ttlHours, absoluteDays);
 
   return json({
-    user: { id: user.id, fullName: user.full_name, email: user.email, role: user.role, mustChangePassword: false, locale: 'en-MY' },
+    user: { id: user.id, fullName: user.full_name, email: user.email, role: user.role, mustChangePassword: false, locale: 'en-MY', ...(hasViewAsHere(env, request) && { hasViewAs: true }) },
     home: homeFor({ role: user.role, kind, side, department: place.department }, request),
   }, 200, { 'set-cookie': cookie(request, sessionToken, ttlHours * 3600) });
 };
