@@ -69,6 +69,25 @@ describe("a connection that asks again (21 Dec 2026)", () => {
     expect(inside.asked).toEqual([["begin"]]);
   });
 
+  it("gives up on a read that hangs and asks a new client, but waits for a write", async () => {
+    const HANG_LIMIT_MS = 12_000;
+    let opened = 0;
+    const open = () => {
+      const isHung = opened++ === 0;
+      return { unsafe: () => (isHung ? new Promise(() => undefined) : Promise.resolve([{ client: opened }])) } as unknown as Sql;
+    };
+    const read = retryingSql(open).unsafe("select 1");
+    await vi.advanceTimersByTimeAsync(HANG_LIMIT_MS);
+    expect(await read).toEqual([{ client: 2 }]);
+
+    opened = 0;
+    let hasAnswered = false;
+    void retryingSql(open).unsafe("update t set a = 1").finally(() => { hasAnswered = true; });
+    await vi.advanceTimersByTimeAsync(HANG_LIMIT_MS * 2);
+    expect(hasAnswered).toBe(false);
+    expect(opened).toBe(1);
+  });
+
   it("gives up after three more tries, and never repeats a query error", async () => {
     const full = clients([FULL], [FULL], [FULL], [FULL], []);
     expect(await settle(full.sql.unsafe("select 1"))).toBe(FULL.message);

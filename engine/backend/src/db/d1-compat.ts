@@ -246,6 +246,19 @@ export const isConnFailure = (e: unknown): boolean => TRANSIENT_CONN_RE.test(mes
 /** The session pooler turned the connection away, so what was asked never ran. */
 export const isPoolFull = (e: unknown): boolean => POOL_FULL_RE.test(messageOf(e));
 
+// A hung connection never errors by itself, so it is given up on here.
+export async function withinFirstAttempt<T>(work: PromiseLike<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(FIRST_ATTEMPT_TIMEOUT_MARKER)), FIRST_ATTEMPT_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([work, timedOut]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 const RETRIES = 3;
 const pause = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
@@ -430,21 +443,7 @@ class PreparedStatement {
       // First attempt: capped at FIRST_ATTEMPT_TIMEOUT_MS so a hung connection
       // (postgres.js promise never settles) fails fast and falls into the retry
       // path below instead of dragging the request to a Workers hang-kill.
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const timedOut = new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error(FIRST_ATTEMPT_TIMEOUT_MARKER)),
-          FIRST_ATTEMPT_TIMEOUT_MS,
-        );
-      });
-      try {
-        res = (await Promise.race([
-          this.sql.unsafe(text, this.args as never[]),
-          timedOut,
-        ])) as unknown as T[] & { count?: number };
-      } finally {
-        if (timer !== undefined) clearTimeout(timer);
-      }
+      res = (await withinFirstAttempt(this.sql.unsafe(text, this.args as never[]))) as unknown as T[] & { count?: number };
     } catch (e) {
       if (!isConnFailure(e)) throw e;
       // Cold/dead/hung Hyperdrive connection — retry on a FRESH client (its own
