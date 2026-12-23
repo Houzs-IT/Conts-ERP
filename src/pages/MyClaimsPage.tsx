@@ -619,7 +619,7 @@ function WrappedFact({ text }: { text: string }) {
 }
 
 function Problem({ text }: { text: string }) {
-  return <div role="note" className={cx('px-3 py-2 rounded-control text-copy', TONE.critical.bg, TONE.critical.text)}>{text}</div>;
+  return <div role="note" className={cx('px-3 py-2 rounded-control text-copy [overflow-wrap:anywhere]', TONE.critical.bg, TONE.critical.text)}>{text}</div>;
 }
 
 /** One receipt in full, for looking back at it: what was paid, what for, how it is paid back, and the photos. */
@@ -732,6 +732,17 @@ function BalanceDialog({ request, onClose, onSent }: { request: PaymentRequest; 
   );
 }
 
+const REASON_COLUMN_WIDTH_PX = 200;
+
+function receiptRejectionAlert(receipt: Receipt): string | null {
+  return receipt.status === 'REJECTED' && receipt.rejectReason ? `Reason: ${receipt.rejectReason}` : null;
+}
+
+function requestReasonAlert(request: PaymentRequest): string | null {
+  const note = reasonNote(request);
+  return note?.now ? `Reason: ${note.text}` : null;
+}
+
 function Mine({ month, onMonthChange, onHandIn, onEdit }: { month: string; onMonthChange: (month: string) => void; onHandIn: (kind: Kind) => void; onEdit: (q: PaymentRequest) => void }) {
   const receipts = useApi<{ receipts: Receipt[] }>(`/claims/receipts?month=${month}`);
   const requests = useApi<{ requests: PaymentRequest[] }>('/claims/requests');
@@ -746,7 +757,7 @@ function Mine({ month, onMonthChange, onHandIn, onEdit }: { month: string; onMon
     { key: 'no', label: 'Receipt', value: r => r.receiptNo, sub: r => r.poNumber ?? null },
     { key: 'shop', label: 'Shop', value: r => r.vendorName ?? '', sub: r => r.lines.map(l => l.description).filter(Boolean).join('; '), phone: 'title' },
     { key: 'amount', label: 'Amount', type: 'money', value: r => r.amountSen, struck: r => !isPaidBack(r) },
-    { key: 'status', label: 'Status', type: 'status', status: receiptStatus, sub: r => r.rejectReason ?? paybackTo(r) },
+    { key: 'status', label: 'Status', type: 'status', status: receiptStatus, width: REASON_COLUMN_WIDTH_PX, alert: receiptRejectionAlert, sub: r => (receiptRejectionAlert(r) ? null : r.rejectReason ?? paybackTo(r)) },
     {
       key: 'act', label: '', value: () => '', phone: 'hide', noExport: true, align: 'right', width: 112,
       render: receipt => (canDeleteReceipt(receipt) ? (
@@ -759,10 +770,10 @@ function Mine({ month, onMonthChange, onHandIn, onEdit }: { month: string; onMon
     { key: 'no', label: 'Request', value: q => q.requestNo, sub: q => q.poNumber ?? null },
     { key: 'pay', label: 'Paid to', value: q => q.payeeName, sub: q => (q.type === 'DEPOSIT' ? 'Deposit' : null), phone: 'title' },
     { key: 'amount', label: 'Amount', type: 'money', value: q => q.amountSen },
-    { key: 'status', label: 'Status', type: 'status', status: requestStatus, sub: q => {
+    { key: 'status', label: 'Status', type: 'status', status: requestStatus, width: REASON_COLUMN_WIDTH_PX, alert: requestReasonAlert, sub: q => {
       // The reason now while rejected; once sent again, its vouchers, else "Rejected before" (review, 13 Nov 2026).
       const note = reasonNote(q), pvs = q.vouchers.filter(v => v.status !== 'CANCELLED').map(v => v.pvNumber).join(', ');
-      return note?.now ? note.text : pvs || billLabel(q) || note?.text || '';
+      return note?.now ? null : pvs || billLabel(q) || note?.text || '';
     } },
     {
       key: 'act', label: '', value: () => '', phone: 'action', noExport: true, align: 'right', width: 190,
@@ -906,7 +917,7 @@ function KeptFloat() {
     { key: 'by', label: 'Handed in by', value: r => r.submitterName },
     { key: 'shop', label: 'Shop', value: r => r.vendorName ?? '', sub: r => r.lines.map(l => l.description).filter(Boolean).join('; ') },
     { key: 'amount', label: 'Amount', type: 'money', value: r => r.amountSen },
-    { key: 'status', label: 'Status', type: 'status', status: receiptStatus, sub: r => r.rejectReason },
+    { key: 'status', label: 'Status', type: 'status', status: receiptStatus, width: REASON_COLUMN_WIDTH_PX, alert: receiptRejectionAlert, sub: r => (receiptRejectionAlert(r) ? null : r.rejectReason) },
     { key: 'files', label: 'Receipt', value: r => r.files.length, render: r => <Files r={r} /> },
   ];
   return (
