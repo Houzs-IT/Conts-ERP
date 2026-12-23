@@ -100,6 +100,23 @@ check('a showroom is not in the report, and is counted as left out', r.status ==
   && !(r.json?.units ?? []).some(x => x.id === unit.id) && (r.json?.excluded ?? 0) >= 1, JSON.stringify({ excluded: r.json?.excluded }));
 await db(`UPDATE units SET purpose = $2 WHERE id = $1`, unit.id, purposeBefore ?? 'rental');
 
+// A cost the company bears itself (Paid by The Conts) is not on the owner's statement: it has its own line below the
+// owner's portion and comes off what the company keeps (chew, 21 Dec 2026). A record-only one is neither.
+await db(`INSERT INTO expenses (id, unit_id, category, description, amount, currency, incurred_on, deduct_month, charge_to, created_at)
+  VALUES ($1, $2, 'cleaning', 'Unit P&L check, paid by the company', 8_500, 'MYR', '2029-03-20', '2029-03', 'the_conts', now())`, randomUUID(), unit.id);
+await db(`INSERT INTO expenses (id, unit_id, category, description, amount, currency, incurred_on, deduct_month, charge_to, record_only, created_at)
+  VALUES ($1, $2, 'water', 'Unit P&L check, record only', 1_200, 'MYR', '2029-03-21', '2029-03', 'the_conts', true, now())`, randomUUID(), unit.id);
+{
+  const t = await call('GET', '/api/finance/unit-pnl?from=2029-03&to=2029-04');
+  const paidMar = (t.json?.rows ?? []).find(x => x.unitId === unit.id && x.month === '2029-03');
+  const o = await call('GET', '/api/portfolio/owner-report?month=2029-03');
+  const theirs = (o.json?.rows ?? []).find(x => x.unitId === unit.id);
+  const a = paidMar && pnl(paidMar), b = theirs && overallFigures(theirs);
+  check('a cost paid by the company is on its own line, off what the company keeps; the owner report does not take it',
+    paidMar?.companyPaid === 8_500 && paidMar?.cleaning === 0 && !!a && !!b && a.operating === b.gp && a.owner === b.ownerBase && a.company === b.gainLoss - 8_500,
+    JSON.stringify({ companyPaid: paidMar?.companyPaid, cleaning: paidMar?.cleaning, company: a?.company, gainLoss: b?.gainLoss }));
+}
+
 const r0 = await call('GET', '/api/finance/unit-pnl?from=2029-03&to=2029-04');
 r = await call('GET', '/api/finance/unit-pnl?from=2028-01&to=2029-04');
 check('the three months before the range come for the checks', Array.isArray(r0.json?.lookBack), JSON.stringify(Object.keys(r0.json ?? {})));

@@ -4,12 +4,13 @@
  *  The owner's portion follows the Overall unit report's rule (ownerOverall.ts overallFigures; unitPnl.test.mjs checks
  *  the two agree), written out here because node --test cannot load a sibling module imported without its extension. */
 
-export const LINE_KEYS = ['guestPaid', 'fees', 'cleaning', 'electricity', 'water', 'internet', 'sewerage', 'other', 'misc', 'operating', 'owner', 'late', 'company'] as const;
+export const LINE_KEYS = ['guestPaid', 'fees', 'cleaning', 'electricity', 'water', 'internet', 'sewerage', 'other', 'misc', 'operating', 'owner', 'late', 'companyPaid', 'company'] as const;
 export type LineKey = typeof LINE_KEYS[number];
 export const LINE_LABEL: Record<LineKey, string> = {
   guestPaid: 'Guest total', fees: 'Service fees and taxes', cleaning: 'Cleaning', electricity: 'Electricity', water: 'Water',
   internet: 'Internet', sewerage: 'Indah Water', other: 'Other costs', misc: 'Misc charge',
-  operating: 'Operating profit', owner: "Owner's portion", late: "Late changes (company's share)", company: 'Company keeps',
+  operating: 'Operating profit', owner: "Owner's portion", late: "Late changes (company's share)", companyPaid: 'Paid by the company',
+  company: 'Company keeps',
 };
 /** The cost lines between guest paid and operating profit, in order. */
 export const COST_KEYS = ['fees', 'cleaning', 'electricity', 'water', 'internet', 'sewerage', 'other', 'misc'] as const;
@@ -34,6 +35,9 @@ export interface UnitMonthInput {
   recordOnlyElectricity?: number;
   /** The company's share of late changes to an earlier, locked month that counts this month (part 2b). 0 when absent. */
   late?: number;
+  /** Costs of the unit the company bears itself (Paid by The Conts), by their deduction month: the owner's statement
+   *  leaves them out, so they come off what the company keeps, below the owner's portion. 0 when absent. */
+  companyPaid?: number;
   /** A row standing for one unit's two listings: the owner's portion the statement pays for the two together
    *  (listingFold.ts foldedOwnerBase). Absent: the higher of GP x owner % and the guarantee (PS), or the rent (LT, RTR). */
   ownerBaseSen?: number;
@@ -54,7 +58,7 @@ export function pnl(i: UnitMonthInput): Pnl {
   return {
     guestPaid: i.guestPaid, fees: i.guestPaid - i.gross, cleaning: i.cleaning, electricity: i.electricity, water: i.water,
     internet: i.internet, sewerage: i.sewerage, other: i.other, misc: i.misc,
-    operating: gp, owner, late: i.late ?? 0, company: gp - owner + (i.late ?? 0),
+    operating: gp, owner, late: i.late ?? 0, companyPaid: i.companyPaid ?? 0, company: gp - owner + (i.late ?? 0) - (i.companyPaid ?? 0),
   };
 }
 
