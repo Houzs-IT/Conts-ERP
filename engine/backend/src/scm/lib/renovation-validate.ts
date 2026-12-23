@@ -261,6 +261,7 @@ const headerSchema = z.object({
   propertyType: z.string().max(80).optional(),
   layoutLabel: z.string().max(80).optional(),
   bedrooms: int.min(0).max(20).nullable().optional(),
+  bedroomsText: z.string().regex(/^(\d{1,2}(\+\d{1,2})?)?$/).optional(),
   bathrooms: int.min(0).max(20).nullable().optional(),
   landAreaSqft: z.number().positive().lt(100_000_000).nullable().optional(),
   landSize: z.string().max(40).optional(),
