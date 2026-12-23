@@ -10,8 +10,8 @@ const pnl = (incomeSen: number, cleaningSen: number, costSen: number) => ({
   tradingIncome: [], costOfSales: [], otherIncome: [], expenses: [],
   layout: {
     stored: true, baseSen: incomeSen + cleaningSen,
-    tradingIncome: [acct("550-0010", "AIRBNB", incomeSen), acct("570-0000", "CLEANING SERVICES INCOME", cleaningSen)],
-    costOfSales: [acct("600-0000", "ABNB - COST OF GOOD SOLD", costSen)],
+    tradingIncome: [...(incomeSen ? [acct("550-0010", "AIRBNB", incomeSen)] : []), ...(cleaningSen ? [acct("570-0000", "CLEANING SERVICES INCOME", cleaningSen)] : [])],
+    costOfSales: costSen ? [acct("600-0000", "ABNB - COST OF GOOD SOLD", costSen)] : [],
     otherIncome: [], expenses: [], taxation: [],
   },
   totals: {
@@ -32,13 +32,23 @@ const part = (department: string, subDepartmentId: string | null, incomeSen: num
 });
 const PARTS = [part("rental", "g", 100_000, 55_000), part("rental", "c", 20_000, 5_000), part("supply", null, 50_000, 10_000), part("shared", null, 0, 0, 4_000)];
 const fetched: string[] = [];
-// The Unit report's totals for a month (Rental by contract type, finance 18 Dec 2026); splitDown makes it fail.
+// The Unit report's figures for a month by contract type (finance, 18 Dec 2026; chew, 22 Dec 2026); splitDown makes it fail.
+const nil = { income: 0, cleaning: 0, utilities: 0, additional: 0, misc: 0, ownerBase: 0, topUp: 0, rentBack: 0, late: 0 };
 const SPLIT = {
-  ps: { income: 30_000, units: 2 }, lt: { income: 50_000, cost: 40_000, units: 1 }, r2r: { income: 10_000, cost: 12_000, units: 1 },
-  cleaning: 2_000, rent: { lt: 0, r2r: 0, counted: 0 },
+  columns: {
+    ps: { ...nil, income: 60_000, cleaning: 6_000, utilities: 4_000, ownerBase: 30_000 },
+    lt: { ...nil, income: 50_000, cleaning: 2_000, ownerBase: 52_000, rentBack: 1_000 },
+    lm: nil,
+    r2r: { ...nil, income: 10_000, misc: 500, ownerBase: 8_000 },
+  },
+  leftOut: { own: 1, none: 0 }, cleaning: { internalSen: 7_000, cleans: 9, noCost: 0 }, repairsSen: 0, jobsSen: 0,
+  paidBack: [{ code: "600-0000", name: "ABNB - COST OF GOOD SOLD", amountSen: 5_000 }], o2Left: { chargesSen: 0, creditsSen: 0 },
 };
-let split: typeof SPLIT;
 let splitDown = false;
+// The ledger's Rental lines by contract type, for the period; typesDown makes it fail.
+const side = (incomeSen: number, costSen: number) => ({ incomeSen, costSen });
+const BY_TYPE = { columns: { ps: pnl(70_000, 0, 30_000), lt: pnl(30_000, 0, 24_000), lm: pnl(0, 0, 0), r2r: pnl(0, 0, 0) }, left: { noUnit: side(0, 1_000), own: side(0, 0), none: side(0, 0) } };
+let typesDown = false;
 // Cleaning's cleans for Rental at their internal cost, from the records (chew, 22 Dec 2026); chargeDown makes it fail.
 const CHARGE = {
   chargeSen: 30_000, cleans: 4, noCost: 1, ownerStay: 0,
@@ -65,7 +75,8 @@ vi.mock("../vendor/scm/lib/authed-fetch", () => ({
     fetched.push(url);
     if (url.startsWith("/accounting/sub-departments")) return maintenanceTeam ? { subDepartments: [...SUBS.subDepartments, { ...SUBS.subDepartments[1]!, id: "m", name: "Maintenance", sort: 2 }] } : SUBS;
     if (url === "/accounting/settings/ledger") { if (!settings) throw new Error("no answer"); return settings; }
-    if (url.startsWith("/accounting/reports/rental-split")) { if (splitDown) throw new Error("The Unit report could not be reached."); return split; }
+    if (url.startsWith("/accounting/reports/rental-split")) { if (splitDown) throw new Error("The Unit report could not be reached."); return SPLIT; }
+    if (url.startsWith("/accounting/reports/rental-ledger")) { if (typesDown) throw new Error("The Unit report could not be reached."); return BY_TYPE; }
     if (url.startsWith("/accounting/reports/cleaning-charge")) { if (chargeDown) throw new Error("The cleans could not be read."); return CHARGE; }
     if (url.startsWith("/accounting/reports/cleaning-checks")) { if (checksDown) throw new Error("no answer"); return CHECKS; }
     if (url.startsWith("/accounting/reports/maintenance-charge")) return JOBS;
@@ -84,8 +95,8 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-21T04:00:00Z") });
   fetched.length = 0;
   saved.sheets.length = 0;
-  split = SPLIT;
   splitDown = false;
+  typesDown = false;
   chargeDown = false;
   checksDown = false;
   maintenanceTeam = false;
@@ -100,21 +111,30 @@ const draw = (view: string) => render(
 );
 
 describe("profit and loss by department", () => {
-  it("splits Rental by contract type from the Unit report, with the ledger's lines below Gross profit", async () => {
+  it("splits Rental by contract type from the Unit report, down to Operator income, then its own lines in the ledger", async () => {
     draw("rental");
     const table = await screen.findByRole("table", { name: "Profit and loss · Airbnb › Rental" });
     const heads = within(table).getAllByRole("columnheader").map((h) => h.textContent);
     [/^PS/, /^LT/, /^LM/, /^R2R/, /^Total rental/].forEach((re, i) => expect(heads[i + 1]).toMatch(re));
     expect(heads).toHaveLength(6);
     const row = (label: string) => within(table).getByText(label).closest("tr")!;
-    // Income 300.00 + 500.00 + 0 (no 550-0060 in this ledger) + 100.00 = 900.00; cost 400.00 + 120.00 = 520.00.
-    await waitFor(() => expect(within(row("Unit Managing Income")).getByText("900.00")).toBeTruthy());
-    expect(within(row("Rental (Cost)")).getByText("520.00")).toBeTruthy();
-    expect(within(row("Rental (Cost)")).getAllByText("–")).toHaveLength(2);
-    expect(within(row("Gross profit")).getByText("380.00")).toBeTruthy();
-    expect(within(row("Gross profit")).getByText("(20.00)")).toBeTruthy();
-    expect(within(screen.getByRole("group", { name: "Gross profit" })).getByText("380.00")).toBeTruthy();
-    expect(fetched.some((u) => u.startsWith("/accounting/reports/rental-split?month="))).toBe(true);
+    // Income 600.00 + 500.00 + 0 + 100.00; Operator income 200.00 - 30.00 + 0 + 15.00 = 185.00.
+    await waitFor(() => expect(within(row("Income")).getByText("1,200.00")).toBeTruthy());
+    expect(within(row("Net income")).getByText("1,075.00")).toBeTruthy();
+    expect(within(row("Rent taken back from an owner (O2)")).getAllByText("–")).toHaveLength(3);
+    expect(within(row("Total owners' part")).getByText("890.00")).toBeTruthy();
+    expect(within(row("Operator income")).getByText("185.00")).toBeTruthy();
+    expect(within(row("Operator income")).getByText("(30.00)")).toBeTruthy();
+    // The ledger's cost 550.00, less the 50.00 an owner paid back; its Airbnb income is the units', so it is not here again.
+    expect(within(row("600-0000 · ABNB - COST OF GOOD SOLD")).getByText("500.00")).toBeTruthy();
+    expect(within(table).queryByText("550-0010 · AIRBNB")).toBeNull();
+    expect(within(row("Net profit")).getByText("(315.00)")).toBeTruthy();
+    expect(within(row("Net profit after add-backs")).getByText("(300.00)")).toBeTruthy();
+    expect(within(screen.getByRole("group", { name: "Operator income" })).getByText("185.00")).toBeTruthy();
+    expect(within(screen.getByRole("group", { name: "Deductions and owners' part" })).getByText("1,015.00")).toBeTruthy();
+    expect(screen.getByText(/In no column: 1 unit kept for the company's own use\./)).toBeTruthy();
+    expect(fetched).toContain("/accounting/reports/rental-split?month=2026-11");
+    expect(fetched.some((u) => u.startsWith("/accounting/reports/rental-ledger"))).toBe(false);
   });
 
   it("shows the ledger's ordinary Rental statement when the Unit report's figures do not load", async () => {
@@ -128,7 +148,7 @@ describe("profit and loss by department", () => {
     expect(screen.queryByRole("table", { name: "Compared with the ledger" })).toBeNull();
   });
 
-  it("shows Rental from the ledger alone when asked, as the Rental department less the Cleaning team", async () => {
+  it("shows Rental from the ledger alone when asked, by contract type: the Rental department less the Cleaning team", async () => {
     draw("rental");
     expect(screen.getByRole("heading", { name: "Profit and loss · Airbnb › Rental" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Records" }).getAttribute("aria-pressed")).toBe("true");
@@ -140,15 +160,36 @@ describe("profit and loss by department", () => {
     await waitFor(() => expect(within(row("550-0010 · AIRBNB")).getByText("1,000.00")).toBeTruthy());
     // The Cleaning team's own account is not a line of Rental at 0.00 (finance, 21 Dec 2026).
     expect(within(table).queryByText("570-0000 · CLEANING SERVICES INCOME")).toBeNull();
+    const heads = () => within(screen.getByRole("table")).getAllByRole("columnheader").slice(1).map((h) => h.firstChild!.textContent);
+    expect(heads()).toEqual(["PS", "LT", "LM", "R2R", "Total rental"]);
+    const cells = (label: string) => within(row(label)).getAllByRole("cell").slice(1).filter((_, i) => i % 2 === 0).map((c) => c.textContent);
+    // 10.00 of the cost has no unit: in Total rental alone, and the page says so.
+    expect(cells("600-0000 · ABNB - COST OF GOOD SOLD")).toEqual(["300.00", "240.00", "", "", "550.00"]);
+    expect(cells("Gross profit")).toEqual(["400.00", "60.00", "0.00", "0.00", "450.00"]);
+    expect(screen.getByText(/In Total rental alone: costs of RM 10\.00 with no unit\./)).toBeTruthy();
     expect(within(row("Total income")).getByText("1,000.00")).toBeTruthy();
-    expect(within(row("Gross profit")).getByText("450.00")).toBeTruthy();
     expect(within(screen.getByRole("group", { name: "Gross margin" })).getByText("45.0%")).toBeTruthy();
     expect(fetched.some((u) => u.includes("department=rental"))).toBe(true);
     expect(fetched.some((u) => u.includes("subDepartment=c"))).toBe(true);
+    expect(fetched).toContain("/accounting/reports/rental-ledger?from=2026-11-01&to=2026-11-30");
     expect(screen.queryByRole("table", { name: "Compared with the ledger" })).toBeNull();
-    // Month by month, as the other pages (the records' figures are the period's alone).
+    // The contract types are the period's; then month by month, as the other pages.
     fireEvent.click(screen.getByRole("button", { name: "3 months" }));
-    await waitFor(() => expect(within(screen.getByRole("table")).getAllByRole("columnheader").slice(1).map((h) => h.textContent)).toEqual(["Total Sep–Nov 2026", "Nov 2026", "Oct 2026", "Sep 2026"]));
+    await waitFor(() => expect(heads()).toEqual(["PS", "LT", "LM", "R2R", "Total rental", "Nov 2026", "Oct 2026", "Sep 2026"]));
+    expect(fetched).toContain("/accounting/reports/rental-ledger?from=2026-09-01&to=2026-11-30");
+  });
+
+  it("shows Rental's statement without the contract types when they do not load, and says so", async () => {
+    typesDown = true;
+    draw("rental");
+    fireEvent.click(screen.getByRole("button", { name: "Ledger" }));
+    expect(await screen.findByText(/The contract types for Nov 2026 did not load \(The Unit report could not be reached\.\)/)).toBeTruthy();
+    const table = await screen.findByRole("table", { name: "Profit and loss · Airbnb › Rental" });
+    await waitFor(() => expect(within(table).getAllByRole("columnheader").slice(1).map((h) => h.textContent)).toEqual(["Nov 2026"]));
+    expect(within(within(table).getByText("Gross profit").closest("tr")!).getByText("450.00")).toBeTruthy();
+    typesDown = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(within(screen.getByRole("table")).getAllByRole("columnheader")).toHaveLength(6));
   });
 
   it("shows the months together, then each month, when more months are asked for", async () => {
@@ -325,17 +366,15 @@ describe("profit and loss by department", () => {
   });
 
   it("says on Rental what sets its profit apart from the ledger's", async () => {
-    split = { ...SPLIT, rent: { lt: 1_500, r2r: 0, counted: 2_500 } };
     draw("rental");
     const table = await screen.findByRole("table", { name: "Compared with the ledger" });
     const amounts = Object.fromEntries(within(table).getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell").map((c) => c.textContent) as [string, string]));
-    // LM is what 550-0060 (none here) leaves once the units' rent is out: (40.00). Page 355.00; the ledger 450.00.
-    expect(amounts["Net profit on this page"]).toBe("355.00");
-    expect(amounts["600-0000 · ABNB - COST OF GOOD SOLD"]).toBe("(550.00)");
-    expect(amounts["Cleaning charged to the units: the cleaners' pay is on the Cleaning page"]).toBe("20.00");
-    expect(amounts["Rental's net profit in the ledger, as on Overall"]).toBe("450.00");
-    expect(screen.getByText(/LT has RM 15\.00 of its tenants' rent from 550-0060/)).toBeTruthy();
-    expect(screen.getByText(/RM 25\.00 of LT and R2R rent on 550-0060 is not added again/)).toBeTruthy();
+    // (300.00) - 200.00 + 40.00 + 890.00 + 70.00 - 50.00 = 450.00.
+    expect(amounts).toMatchObject({
+      "Net profit after add-backs, on this page": "(300.00)", Income: "(200.00)", Utilities: "40.00", "Owners' part, with late changes": "890.00",
+      "The cleans' internal cost, which is not booked": "70.00", "Payments owners paid back (O2), off the expenses here": "(50.00)",
+      "Rental's net profit in the ledger, as on Overall": "450.00",
+    });
   });
 
   it("exports what the page shows: the same tables, a % on the profits alone, and its notes", async () => {

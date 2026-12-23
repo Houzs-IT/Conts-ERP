@@ -23,8 +23,8 @@ import { periodProblem } from './cleaning-charge';
 /* eslint-disable @typescript-eslint/no-explicit-any -- Hono context and PostgREST client, untyped throughout the acc layer */
 type Ctx = any;
 
-/** A charge as public.conts_maintenance_charges gives it. Money in sen. */
-export type ChargeRow = { source: 'job' | 'check' | 'repair'; kind: string | null; charge_sen: number | string | null };
+/** A charge as public.conts_maintenance_charges gives it. Money in sen. A repair's id is its deduction's (pos.expenses). */
+export type ChargeRow = { source: 'job' | 'check' | 'repair'; id?: string; kind: string | null; charge_sen: number | string | null };
 export type JobKind = { kind: string; jobs: number; chargeSen: number };
 export type MaintenanceCharge = {
   from: string; to: string;
@@ -60,12 +60,17 @@ export function chargeOf(rows: readonly ChargeRow[]): Omit<MaintenanceCharge, 'f
   return { chargeSen: jobs.chargeSen + repairs.chargeSen, jobs, repairs, noKind, noPrice };
 }
 
-export async function maintenanceCharge(sb: any, from: string, to: string): Promise<MaintenanceCharge> {
+/** The charges dated in [from, to]. */
+export async function chargesIn(sb: any, from: string, to: string): Promise<ChargeRow[]> {
   const r = await paginateAll((f: number, t: number) => sb.schema('public').from('conts_maintenance_charges')
     .select('source, id, kind, charge_sen')
     .gte('day', from).lte('day', to).order('source').order('id').range(f, t));
   if (r.error) throw new Error(`maintenance charge: ${(r.error as { message?: string }).message ?? 'failed'}`);
-  return { from, to, ...chargeOf((r.data ?? []) as ChargeRow[]) };
+  return (r.data ?? []) as ChargeRow[];
+}
+
+export async function maintenanceCharge(sb: any, from: string, to: string): Promise<MaintenanceCharge> {
+  return { from, to, ...chargeOf(await chargesIn(sb, from, to)) };
 }
 
 export const maintenanceChargeHandler = async (c: Ctx): Promise<Response> => {
