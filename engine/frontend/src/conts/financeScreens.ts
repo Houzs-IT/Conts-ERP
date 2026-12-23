@@ -9,7 +9,6 @@ export const FINANCE_ENGINE_PATHS: readonly string[] = [
   "/scm/ap-invoices",
   "/scm/bank-recon",
   "/scm/chart-of-accounts",
-  "/scm/cleaning-pnl",
   "/scm/commission",
   "/scm/credit-notes",
   "/scm/daily-bank",

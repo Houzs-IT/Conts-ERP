@@ -11,7 +11,8 @@
 // to any other Rental sub-department, or to none, stays in Rental. Every figure is linear (amounts, subtotals, totals),
 // so taking one P&L from another, line by line, is exact.
 // Rental is also split by contract type (PS, LT, LM, R2R) from the Unit report: rentalSplitLines, at the end; so its
-// profit is not the ledger's, and ledgerComparison says by what.
+// profit is not the ledger's, and ledgerComparison says by what. Cleaning and Maintenance have figures from their records
+// too: pnlRecords.ts, with the switch between the records and the ledger.
 import type { Department } from "./department";
 import type { SubDepartment } from "./subDepartmentQueries";
 import { monthColumns, monthsBack, type FlatLine, type MonthColumn, type MonthlyLine } from "../vendor/scm/lib/report-monthly";
@@ -20,10 +21,11 @@ import type { SheetTable, SheetValue } from "../vendor/scm/lib/report-sheet";
 export type PnlView = "overall" | "rental" | "cleaning" | "maintenance" | "renovation" | "company";
 export type Team = "cleaning" | "maintenance";
 
+/** `description`: the ledger's figures; Rental, Cleaning and Maintenance have the records' too (pnlRecords.ts). */
 export type PnlViewInfo = { id: PnlView; label: string; title: string; description: string };
 export const PNL_VIEWS: readonly PnlViewInfo[] = [
   { id: "overall", label: "Overall", title: "Profit and loss · Overall (whole company)", description: "The Conts as a whole: every department, and the company's own lines that belong to none." },
-  { id: "rental", label: "Rental", title: "Profit and loss · Airbnb › Rental", description: "Split by contract type: profit sharing, long term, listing management and rent to rent." },
+  { id: "rental", label: "Rental", title: "Profit and loss · Airbnb › Rental", description: "The Rental department's lines in the ledger, without the Cleaning and Maintenance teams'." },
   { id: "cleaning", label: "Cleaning", title: "Profit and loss · Airbnb › Cleaning", description: "The Cleaning team's lines in the ledger." },
   { id: "maintenance", label: "Maintenance", title: "Profit and loss · Airbnb › Maintenance", description: "The Maintenance team's lines in the ledger." },
   { id: "renovation", label: "Renovation", title: "Profit and loss · Renovation", description: "Renovation revenue, less fixtures, furniture and set-up costs." },
@@ -36,7 +38,7 @@ export const viewInfo = (v: PnlView): PnlViewInfo => PNL_VIEWS.find((x) => x.id 
 
 const TEAM_NAME: Record<Team, RegExp> = { cleaning: /\bclean/i, maintenance: /\bmainten/i };
 
-/** A Rental team by its name (as the Cleaning P&L finds Cleaning, backend acc/cleaning-pnl.ts cleaningTeam): an
+/** A Rental team by its name (as the backend finds Cleaning, conts/sub-departments.ts cleaningTeam): an
     active one before a retired one, then the list's order. */
 export const teamOf = (list: readonly SubDepartment[], team: Team): SubDepartment | null =>
   list.filter((s) => s.department === "rental" && !s.fixedKey && TEAM_NAME[team].test(s.name))

@@ -6,13 +6,15 @@
 // The page: a month (‹ month year ›), how many months back (1, 3, 6, 12, or the fiscal year to date), the level (L1–L5)
 // and Excel / PDF; four figures for the period (gross profit, income, cost of sales, gross margin); on Overall, each
 // department's totals; then the statement, one column for one month, or the months together first and then each month,
-// newest first; on Rental, what sets its profit apart from the ledger's. Each column is the ledger's own P&L for its
-// period, so it never argues with the General Ledger. No month before the books start (Ledger setup): the day before
-// holds the opening entry, last year's whole figures (finance, 21 Dec 2026). A figure is the positive amount it is; only a
-// line whose credits beat its debits prints in parentheses (fmtSenPlain, as every Finance report).
+// newest first; on Rental, what sets its profit apart from the ledger's. Rental, Cleaning and Maintenance have a switch
+// (chew, 22 Dec 2026): from the records, which they open on, or from the ledger (pnlRecords.ts); from the records, a team's
+// page ends with what finance should check. Every other column is the ledger's own P&L for its period, so it never argues
+// with the General Ledger. No month before the books start (Ledger setup): the day before holds the opening entry, last
+// year's whole figures (finance, 21 Dec 2026). A figure is the positive amount it is; only a line whose credits beat its
+// debits prints in parentheses (fmtSenPlain, as every Finance report).
 import { useMemo, useState, type CSSProperties } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { useQueries } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Download, Printer } from "lucide-react";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 import { fmtSenPlain } from "../vendor/shared/format";
@@ -22,7 +24,8 @@ import { downloadReportXlsx } from "../vendor/scm/lib/report-sheet-xlsx";
 import { generateReportPdf } from "../vendor/scm/lib/report-sheet-pdf";
 import { fiscalYearStart, useLedgerSettings } from "./ledgerSettings";
 import { useSubDepartments } from "./subDepartmentQueries";
-import { BASES, LEDGER_NOTE, RECORDS_DESCRIPTION, recordsNotes, withCleaningCharge, type Basis, type CleaningCharge } from "./cleaningRecords";
+import { shiftMonth, thisMonth } from "./months";
+import { BASIS_LABEL, CHECKS_PATH, LEDGER_TITLE, TEAM_RECORDS, checkLines, recordsSideOf, withRecordsIncome, type Basis, type CheckedLine, type CleaningChecks } from "./pnlRecords";
 import {
   COMPARISON_COLUMN, LEVELS, MONTH_NAMES, SPANS, addSplits, cellOf, departmentRows, ledgerComparison, lessLines, monthWords, periodColumns, planFor,
   queryString, rentalSplitLines, sideSheet, spanLabel, spanMonths, splitColumns, splitTilesOf, statementSheet, tilesOf, viewInfo, viewOf,
@@ -30,13 +33,6 @@ import {
 } from "./profitAndLoss";
 
 type PnlResponse = Parameters<typeof pnlLines>[0] & { departments?: PnlPart[] };
-
-/** This month in Malaysia, YYYY-MM. */
-const thisMonth = (): string => new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 7);
-const shift = (ym: string, by: number): string => {
-  const n = Number(ym.slice(0, 4)) * 12 + Number(ym.slice(5, 7)) - 1 + by;
-  return `${Math.floor(n / 12)}-${String((n % 12) + 1).padStart(2, "0")}`;
-};
 
 /* The design's look (finance, 18 Dec 2026: the P&L canvas), on the engine's own colours, so night mode follows. */
 const C = {
@@ -102,17 +98,48 @@ function SideTable({ title, columns, rows }: { title: string; columns: readonly 
   );
 }
 
+/** Costs worth a look, one by one, under the Checks. */
+function CheckedLines({ title, lines }: { title: string; lines: readonly CheckedLine[] }) {
+  const left: CSSProperties = { ...td, textAlign: "left", paddingRight: 12 };
+  return (
+    <div style={{ overflowX: "auto", maxHeight: 420, marginTop: 12 }}>
+      <table aria-label={title} style={{ width: "100%", borderCollapse: "collapse", minWidth: 640 }}>
+        <thead>
+          <tr>
+            {["Date", "Entry", "Document", "Account"].map((h) => <th key={h} style={{ ...th, textAlign: "left" }}>{h}</th>)}
+            <th style={th}>Amount</th>
+          </tr>
+        </thead>
+        <tbody>
+          {lines.map((l, i) => (
+            <tr key={`${l.jeNo}-${i}`}>
+              <td style={left}>{l.date}</td>
+              <td style={left}>{l.jeNo}</td>
+              <td style={{ ...left, whiteSpace: "normal" }}>{l.source}{l.notes ? <span style={{ color: C.muted }}> · {l.notes}</span> : null}</td>
+              <td style={left}>{l.accountCode} · {l.accountName}</td>
+              <td style={{ ...td, paddingRight: 12 }}>{fmtSenPlain(l.amountSen)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export function ProfitAndLoss() {
   const [params] = useSearchParams();
   const view = viewOf(params.get("view"));
   const info = viewInfo(view);
   const latestOpen = thisMonth();
-  const [picked, setPicked] = useState(shift(latestOpen, -1));
+  const [picked, setPicked] = useState(shiftMonth(latestOpen, -1));
   const [span, setSpan] = useState<Span>(1);
   const [level, setLevel] = useState<number>(5);
   const [exportOpen, setExportOpen] = useState(false);
-  /* Cleaning's figures from the records or from the ledger (chew, 22 Dec 2026: 照记录, 照总账): cleaningRecords.ts. */
+  /* Rental's, Cleaning's and Maintenance's figures from the records or from the ledger (chew, 22 Dec 2026: 照记录, 照总账):
+     pnlRecords.ts. */
   const [basis, setBasis] = useState<Basis>("records");
+  const recordsSide = recordsSideOf(view);
+  const onRecords = recordsSide !== null && basis === "records";
 
   /* The day the books start and the fiscal year's end: nothing is asked of the ledger before they are known. */
   const settings = useLedgerSettings();
@@ -131,10 +158,10 @@ export function ProfitAndLoss() {
   const periodColumnsAll = useMemo(() => periodColumns(latest, asked, start), [latest, asked, start]);
   const reads: PnlQuery[] = settings.data && plan && !("missing" in plan) ? [plan.plus, ...plan.minus] : [];
 
-  /* Rental by contract type (finance, 18 Dec 2026): the Unit report's totals, month by month, added up for the period;
-     the ledger is read for the period alone (its lines below Gross profit, and LM's account). If the Unit report's
-     figures cannot be had, the page says why and shows the ledger's ordinary Rental statement instead. */
-  const split = view === "rental";
+  /* Rental from the records, by contract type (finance, 18 Dec 2026): the Unit report's totals, month by month, added up
+     for the period; the ledger is read for the period alone (its lines below Gross profit, and LM's account). If the Unit
+     report's figures cannot be had, the page says why and shows the ledger's ordinary Rental statement instead. */
+  const split = view === "rental" && onRecords;
   const splitMonths = split && settings.data ? months : [];
   const splitReads = useQueries({
     queries: splitMonths.map((m) => ({
@@ -149,21 +176,28 @@ export function ProfitAndLoss() {
   const splitOn = split && !splitFailed;
   const columns = splitOn ? periodColumnsAll.slice(0, 1) : periodColumnsAll;
 
-  /* Cleaning from the records: its cleans for Rental at their internal cost, from the cleaning records, one request per
-     column, added to the team's own lines in the ledger. If they cannot be had, the page says why and shows the ledger
-     alone. */
-  const bases = view === "cleaning";
-  const chargeReads = useQueries({
-    queries: (bases && basis === "records" && settings.data ? columns : []).map((col) => ({
-      queryKey: ["conts-cleaning-charge", col.from, col.to],
-      queryFn: () => authedFetch<CleaningCharge>(`/accounting/reports/cleaning-charge?from=${col.from}&to=${col.to}`),
+  /* A team from the records: what its work earns inside the company, one request per column, added to the team's own lines
+     in the ledger. If it cannot be had, the page says why and shows the ledger alone. */
+  const team = view === "cleaning" || view === "maintenance" ? TEAM_RECORDS[view] : null;
+  const teamReads = useQueries({
+    queries: (team && onRecords && reads.length > 0 ? columns : []).map((col) => ({
+      queryKey: ["conts-pnl-records", view, col.from, col.to],
+      queryFn: () => authedFetch<unknown>(`${team!.path}?from=${col.from}&to=${col.to}`),
       staleTime: 60_000,
       retry: false,
     })),
   });
-  const chargeFailed = chargeReads.find((r) => r.isError);
-  const chargeLoading = chargeReads.some((r) => r.isLoading);
-  const recordsOn = bases && basis === "records" && !chargeFailed;
+  const teamFailed = teamReads.find((r) => r.isError);
+  const teamLoading = teamReads.some((r) => r.isLoading);
+  const teamOn = team !== null && onRecords && !teamFailed;
+  /* Cleaning's checks for the period (the old Cleaning P&L page's). */
+  const checksRead = useQuery({
+    queryKey: ["conts-cleaning-checks", columns[0]!.from, columns[0]!.to],
+    queryFn: () => authedFetch<CleaningChecks>(`${CHECKS_PATH}?from=${columns[0]!.from}&to=${columns[0]!.to}`),
+    enabled: view === "cleaning" && teamOn && reads.length > 0,
+    staleTime: 60_000,
+    retry: false,
+  });
 
   /* One request per column and per P&L the view reads: the view's own, then each it is less. */
   const results = useQueries({
@@ -173,7 +207,7 @@ export function ProfitAndLoss() {
       staleTime: 30_000,
     }))),
   });
-  const loading = subs.isLoading || settings.isLoading || results.some((r) => r.isLoading) || (splitOn && splitLoading) || (recordsOn && chargeLoading);
+  const loading = subs.isLoading || settings.isLoading || results.some((r) => r.isLoading) || (splitOn && splitLoading) || (teamOn && teamLoading);
   const failed = subs.isError || settings.isError || results.some((r) => r.isError);
   const ledgerColumns: Array<{ key: string; lines: FlatLine[] }> = columns.flatMap((col, i) => {
     const got = reads.map((_, j) => results[i * reads.length + j]?.data);
@@ -181,10 +215,10 @@ export function ProfitAndLoss() {
     const [own, ...less] = (got as PnlResponse[]).map(pnlLines);
     return [{ key: col.key, lines: lessLines(own!, less) }];
   });
-  const chargeFor = new Map(columns.map((col, i) => [col.key, chargeReads[i]?.data]));
-  const perColumn = !recordsOn ? ledgerColumns : chargeLoading ? [] : ledgerColumns.flatMap((c) => {
-    const charge = chargeFor.get(c.key);
-    return charge ? [{ key: c.key, lines: withCleaningCharge(c.lines, charge) }] : [];
+  const teamRecords = new Map(columns.flatMap((col, i) => { const got = teamReads[i]?.data; return team && got !== undefined ? [[col.key, team.read(got)] as const] : []; }));
+  const perColumn = !teamOn ? ledgerColumns : teamLoading ? [] : ledgerColumns.flatMap((c) => {
+    const records = teamRecords.get(c.key);
+    return records ? [{ key: c.key, lines: withRecordsIncome(c.lines, records.income) }] : [];
   });
   const splitData = splitOn && !splitLoading ? splitReads.map((r) => r.data).filter((d): d is RentalSplit => !!d) : [];
   const periodLines = perColumn.find((c) => c.key === columns[0]!.key)?.lines;
@@ -204,8 +238,14 @@ export function ProfitAndLoss() {
   const byDepartment = parts && subs.data ? departmentRows(parts, subs.data.subDepartments) : null;
   const comparison = splitSum && splitLines && periodLines ? monthlyLinesAtLevel(ledgerComparison(splitSum, splitLines, periodLines), level) : null;
 
+  /* What finance should check beside a team's figures from the records: what they leave out, then Cleaning's own checks. */
+  const periodRecords = teamOn ? teamRecords.get(columns[0]!.key) : undefined;
+  const cleaningChecks = view === "cleaning" && periodRecords ? checksRead : null;
+  const elsewhere = cleaningChecks?.data?.elsewhere.lines ?? [];
+  const checks = periodRecords ? [...periodRecords.checks, ...(cleaningChecks?.data ? checkLines(cleaningChecks.data) : [])] : [];
+
   const cut = months.length < asked ? `The books start in ${monthWords(startMonth)}, so earlier months are not shown.` : null;
-  const partsNote = "Rental here is the ledger's own. Its page takes the income and the owner payout from the Unit report, so its profit is another figure: the end of that page says why.";
+  const partsNote = "From the ledger, as every page's Ledger figures. Rental, Cleaning and Maintenance open on Records, so their profit there is another figure: Rental's income and owner payout are the Unit report's, and the teams have what their work earns inside the company.";
   const rent = splitSum?.rent;
   const notes: string[] = [
     ...(latest === latestOpen ? [`${monthWords(latest)} is still open: its figures are to date.`] : []),
@@ -215,13 +255,14 @@ export function ProfitAndLoss() {
       ...(rent?.r2r ? [`R2R has RM ${fmtSenPlain(rent.r2r)} of its tenants' rent from 550-0060, which the Unit report does not have.`] : []),
       ...(rent?.counted ? [`RM ${fmtSenPlain(rent.counted)} of LT and R2R rent on 550-0060 is not added again: the Unit report has it already, LT's as received and R2R's from the contracts.`] : []),
       "Below Gross profit: Rental's own ledger lines, in Total rental.",
-    ] : recordsOn ? recordsNotes(chargeFor.get(columns[0]!.key)) : bases ? [LEDGER_NOTE] : [
+    ] : teamOn ? [team!.note, ...(periodRecords?.notes ?? [])] : team ? [team.ledgerNote] : [
       "From the ledger: a voucher counts in the department and team it is tagged to.",
+      ...(view === "rental" ? ["The Cleaning and Maintenance teams' lines are on their own pages."] : []),
       ...(view === "overall" || view === "renovation" ? ["Opening and closing stock come from the stock records, not from vouchers."] : []),
     ]),
   ];
 
-  const basisName = bases ? (recordsOn ? "Records" : "Ledger") : null;
+  const basisName = recordsSide ? BASIS_LABEL[splitOn || teamOn ? "records" : "ledger"] : null;
   const fileBase = `pnl-${view}${basisName ? `-${basisName.toLowerCase()}` : ""}-${months[months.length - 1]!}-to-${latest}`;
   const sheet = (): ReportSheet => ({
     title: info.title,
@@ -235,15 +276,16 @@ export function ProfitAndLoss() {
     notes: [
       ...(cut ? [cut] : []),
       ...(splitFailed ? ["The Unit report figures did not load: this is the ledger's ordinary Rental statement."] : []),
-      ...(chargeFailed ? ["The cleaning records did not load: this is the ledger alone."] : []),
+      ...(teamFailed ? [`The ${team!.name} did not load: this is the ledger alone.`] : []),
       ...(byDepartment ? [partsNote] : []),
+      ...checks,
       ...notes,
     ],
     fmt: fmtSenPlain,
   });
   const retry = () => { if (settings.isError) void settings.refetch(); void subs.refetch(); results.forEach((r) => { if (r.isError) void r.refetch(); }); };
   const retrySplit = () => splitReads.forEach((r) => { if (r.isError) void r.refetch(); });
-  const retryCharge = () => chargeReads.forEach((r) => { if (r.isError) void r.refetch(); });
+  const retryTeam = () => teamReads.forEach((r) => { if (r.isError) void r.refetch(); });
 
   const name = info.title.replace(/^Profit and loss · /, "");
   const firstYear = Number(first.slice(0, 4));
@@ -262,16 +304,18 @@ export function ProfitAndLoss() {
       <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "12px 20px" }}>
         <div>
           <h1 style={{ margin: 0, fontSize: 24, fontWeight: 600 }}>Profit and loss <span style={{ color: C.muted, fontWeight: 400 }}>· {name}</span></h1>
-          <div style={{ fontSize: 14, color: C.muted, marginTop: 2 }}>{recordsOn ? RECORDS_DESCRIPTION : info.description}</div>
+          <div style={{ fontSize: 14, color: C.muted, marginTop: 2 }}>{recordsSide && (splitOn || teamOn) ? recordsSide.description : info.description}</div>
         </div>
         <div role="toolbar" aria-label="Period and level" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10, fontSize: 13 }}>
-          {bases && (
+          {recordsSide && (
             <div role="group" aria-label="Figures from" style={{ ...box, padding: 2 }}>
-              {BASES.map((b) => <button key={b.id} type="button" style={seg(b.id === basis)} aria-pressed={b.id === basis} title={b.title} onClick={() => setBasis(b.id)}>{b.label}</button>)}
+              {(["records", "ledger"] as const).map((b) => (
+                <button key={b} type="button" style={seg(b === basis)} aria-pressed={b === basis} title={b === "records" ? recordsSide.title : LEDGER_TITLE} onClick={() => setBasis(b)}>{BASIS_LABEL[b]}</button>
+              ))}
             </div>
           )}
           <div style={box}>
-            <button type="button" style={arrowBtn} aria-label="Previous month" disabled={latest <= first} onClick={() => setMonth(shift(latest, -1))}><ChevronLeft size={14} strokeWidth={2.5} /></button>
+            <button type="button" style={arrowBtn} aria-label="Previous month" disabled={latest <= first} onClick={() => setMonth(shiftMonth(latest, -1))}><ChevronLeft size={14} strokeWidth={2.5} /></button>
             <select aria-label="Month" style={pickStyle} value={Number(latest.slice(5, 7))} onChange={(e) => setMonth(`${latest.slice(0, 4)}-${e.target.value.padStart(2, "0")}`)}>
               {MONTH_NAMES.map((m, i) => (
                 <option key={m} value={i + 1} disabled={outside(`${latest.slice(0, 4)}-${String(i + 1).padStart(2, "0")}`)}>{m}</option>
@@ -280,7 +324,7 @@ export function ProfitAndLoss() {
             <select aria-label="Year" style={{ ...pickStyle, borderLeft: `1px solid ${C.rule}`, paddingLeft: 8 }} value={latest.slice(0, 4)} onChange={(e) => setMonth(`${e.target.value}-${latest.slice(5, 7)}`)}>
               {years.map((y) => <option key={y} value={y}>{y}</option>)}
             </select>
-            <button type="button" style={arrowBtn} aria-label="Next month" disabled={latest >= latestOpen} onClick={() => setMonth(shift(latest, 1))}><ChevronRight size={14} strokeWidth={2.5} /></button>
+            <button type="button" style={arrowBtn} aria-label="Next month" disabled={latest >= latestOpen} onClick={() => setMonth(shiftMonth(latest, 1))}><ChevronRight size={14} strokeWidth={2.5} /></button>
           </div>
           <div role="group" aria-label="Months shown" style={{ ...box, padding: 2 }}>
             {SPANS.map((n) => (
@@ -337,9 +381,9 @@ export function ProfitAndLoss() {
               The Unit report figures for {periodName} did not load ({splitFailed.error instanceof Error ? splitFailed.error.message : "no answer"}), so this is the ledger's ordinary Rental statement. <button type="button" onClick={retrySplit}>Retry</button>
             </div>
           )}
-          {chargeFailed && (
+          {teamFailed && (
             <div role="alert" style={{ color: C.bad }}>
-              The cleaning records for {periodName} did not load ({chargeFailed.error instanceof Error ? chargeFailed.error.message : "no answer"}), so this is the ledger alone. <button type="button" onClick={retryCharge}>Retry</button>
+              The {team!.name} for {periodName} did not load ({teamFailed.error instanceof Error ? teamFailed.error.message : "no answer"}), so this is the ledger alone. <button type="button" onClick={retryTeam}>Retry</button>
             </div>
           )}
           {failed && (
@@ -382,10 +426,15 @@ export function ProfitAndLoss() {
             </div>
           )}
           {comparison && <SideTable title="Compared with the ledger" columns={[COMPARISON_COLUMN]} rows={comparison} />}
-          {view === "cleaning" && (
-            <p style={{ margin: 0, color: C.muted, fontSize: 13 }}>
-              The cleans themselves, one by one, are on the <Link to="/scm/cleaning-pnl">Cleaning jobs report</Link>.
-            </p>
+          {periodRecords && (
+            <section aria-label="Checks" style={{ ...card, padding: "14px 18px 16px", fontSize: 13 }}>
+              <h2 style={{ margin: "0 0 8px", fontSize: 14, fontWeight: 600 }}>Checks</h2>
+              {checks.length > 0 && <ul style={{ margin: 0, paddingLeft: 18, listStyle: "disc", display: "flex", flexDirection: "column", gap: 6 }}>{checks.map((c) => <li key={c}>{c}</li>)}</ul>}
+              {cleaningChecks?.isLoading && <p style={{ margin: 0, color: C.muted }}>Loading…</p>}
+              {cleaningChecks?.isError && <div role="alert" style={{ color: C.bad }}>The rest of the checks did not load. <button type="button" onClick={() => void cleaningChecks.refetch()}>Retry</button></div>}
+              {checks.length === 0 && !cleaningChecks?.isLoading && !cleaningChecks?.isError && <p style={{ margin: 0, color: C.muted }}>Nothing to check for {periodName}.</p>}
+              {elsewhere.length > 0 && <CheckedLines title="Cleaning costs under Rental (general)" lines={elsewhere} />}
+            </section>
           )}
           <p style={{ margin: 0, color: C.muted, fontSize: 12 }}>{notes.join(" ")}</p>
         </>

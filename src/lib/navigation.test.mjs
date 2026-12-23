@@ -79,7 +79,7 @@ test('Maintenance spend opens from Maintenance: Ledger decides who opens it, the
   assert.deepEqual(findNav(path), { group: 'Operations', item: 'Maintenance', label: 'Maintenance', page: 'Spend' });
   // Opened from Maintenance it stays there; opened from Finance it is Finance's own screen.
   assert.equal(menuPathFor('/scm/maintenance-spend', path), path);
-  assert.equal(menuPathFor('/scm/maintenance-spend', '/finance/cleaning-pnl'), '/finance/maintenance-spend');
+  assert.equal(menuPathFor('/scm/maintenance-spend', '/finance/department-spend'), '/finance/maintenance-spend');
 });
 
 test('Deductions is a Unit report tab beside Airbnb reconciliation, no longer an Owners tab', () => {
