@@ -38,7 +38,7 @@
 import { CATALOG as RAW_CATALOG } from './mcpCatalogData';
 import { DELETE_SCAN } from './mcpDeleteScanData';
 import { WRITE_OVERRIDES, type OwnLines } from './mcpWriteOverrides';
-import { NO_RECORD_PAGE_REASON, isAccountRule, mustNeverOpen, openRuleFor, type RemovalRule, type SecretRule } from './mcpOpenActions';
+import { NO_RECORD_PAGE_REASON, UNCARDED_DELETE_REASON, isAccountRule, mustNeverOpen, openRuleFor, type RemovalRule, type SecretRule } from './mcpOpenActions';
 import { classifyPath, pathIsCanonical } from './mcpAccess';
 
 export type Tier = 'normal' | 'high' | 'excluded';
@@ -213,6 +213,10 @@ export function applyWriteRules(e: CatalogEntry): CatalogEntry {
     // An account, its access, its password or its PIN, on ONE named record, with no page to read it first: shut, and
     // the before-read check is never stood aside to open it (owner, 23 Dec 2026).
     if (isAccountRule(rule) && e.path.includes(':') && !e.read) return { ...rest, tier: 'excluded', reason: NO_RECORD_PAGE_REASON };
+    // Its handler deletes rows, it carries no removal card, and mcpWriteOverrides.ts does not vet those tables: shut
+    // (owner, 23 Dec 2026). Nothing on the card would say what disappears, so nobody could approve it with their eyes
+    // open. Giving it a card, or an override, opens it again; weakening either is not the way.
+    if (!rule.removal && deletesRowsUnallowed(e.method, e.path)) return { ...rest, tier: 'excluded', reason: UNCARDED_DELETE_REASON };
     // An opened route with no single record to read before it shows exactly what will be sent, and nothing else.
     const nothingToRead = !(e.path.includes(':') ? !!e.read : !!(e.create || e.read));
     return {

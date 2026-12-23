@@ -36,7 +36,7 @@ test('the approval card keeps every field of the row a removal would take away',
 
 test('owner, 23 Dec 2026: a sensitive route with no page to read first stays shut, it is not let through', () => {
   const sensitive = C.CATALOG.filter(e => e.open && (e.secret || e.replySecret || /accounts, roles and access/.test(e.why ?? '')));
-  assert.ok(sensitive.length >= 20, 'the accounts group is open');
+  assert.ok(sensitive.length >= 12, 'the accounts group is open');
   for (const e of sensitive) {
     // A route that names ONE record must read that record first. A create, or a whole set sent in full, has no single
     // record to read and shows every field it sends.
@@ -240,4 +240,25 @@ test('where the route keeps what it has, an empty box keeps it: nothing is overw
   assert.equal(r.ok, true, r.message);
   assert.match(r.body.summary, /Leave that box empty/i);
   assert.equal([...st.pending.values()][0].payload.secret.optional, true);
+});
+
+/* ---------- 9. nothing is offered that deletes rows behind the person's back ---------- */
+
+test('owner, 23 Dec 2026: an opened route whose handler deletes rows with no card stays shut', () => {
+  const open = C.CATALOG.filter(e => e.tier !== 'excluded');
+  const silent = open.filter(e => C.deletesRowsUnallowed(e.method, e.path) && !e.removal);
+  assert.deepEqual(silent.map(e => e.id), [], 'every one of these must be excluded, not opened');
+  // The worst of them, by name: the national holidays, the owner adjustments, the whole account set.
+  for (const id of ['leaves_holidays_set', 'statements_unlock_final', 'airbnb_recon_undo', 'users_update', 'users_access_set', 'departments_update']) {
+    const e = C.catalogEntry(id);
+    assert.equal(e.tier, 'excluded', id);
+    assert.equal(e.reason, O.UNCARDED_DELETE_REASON, id);
+  }
+  // A route whose deletes ARE vetted in mcpWriteOverrides.ts, and one that carries a removal card, stay open.
+  assert.equal(C.catalogEntry('units_update').tier, 'high', 'a vetted delete-and-put-back is not caught by this');
+  assert.equal(C.catalogEntry('expenses_delete').tier, 'high', 'a removal with a card is not caught by this');
+  // Owner, 23 Dec 2026: the sign-in security route is shut on its own account as well.
+  const sec = C.catalogEntry('users_security');
+  assert.equal(sec.tier, 'excluded');
+  assert.ok(!O.openRuleFor('POST', '/api/users/:id/security'), 'it is not opened anywhere');
 });

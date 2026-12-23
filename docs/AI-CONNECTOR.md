@@ -70,6 +70,55 @@ this reason, because no page lists those rows.
 The same rule decides which row a removal card shows: the one the address names LAST. A visit window on a maintenance
 job is its own row with no page of its own, so that removal is shut too, rather than showing the job above it.
 
+## Deletes rows with no card to show them (owner, 23 Dec 2026)
+
+An opened route whose handler deletes rows is shut again unless it carries a removal card, or `mcpWriteOverrides.ts`
+vets exactly those tables with a reason. The person approving would otherwise never see what disappears: the plainest
+case, `PUT /api/leaves/holidays`, deletes every national holiday that is not in the list the AI sends. The check is in
+`mcpCatalog.ts` `applyWriteRules`, so a route opened later cannot slip past it, and the reason the person reads is
+`UNCARDED_DELETE_REASON` in `mcpOpenActions.ts`. Giving one of these a removal card, or an override that names its
+tables, opens it again; weakening either is not the way. These 33 went shut this way:
+
+CLOSED BY THE 23 DEC RULE:
+- `POST /api/housekeeping/assign-building`
+- `POST /api/housekeeping/cleaners/:id/access`
+- `PUT /api/housekeeping/unit-prices`
+- `POST /api/tasks/bulk-assign`
+- `POST /api/airbnb-recon/decisions`
+- `POST /api/airbnb-recon/undo`
+- `POST /api/expenses/utilities`
+- `POST /api/owner-close/unlock`
+- `POST /api/statements/generate`
+- `POST /api/statements/unlock-final`
+- `POST /api/pricing/batch`
+- `PUT /api/rates`
+- `PUT /api/leaves/holidays`
+- `POST /api/penalties`
+- `PUT /api/penalties/:id`
+- `PUT /api/working-hours`
+- `POST /api/maintenance/issues/:id/complete`
+- `PUT /api/maintenance/issues/:id/items`
+- `POST /api/maintenance/technicians/:id/access`
+- `POST /api/reservations`
+- `POST /api/reservations/import`
+- `PATCH /api/departments/:id`
+- `PUT /api/departments/:id/category-access`
+- `POST /api/import/hostplatform`
+- `POST /api/import/hostplatform-api`
+- `POST /api/integrations/:provider/sync`
+- `POST /api/integrations/channex/full-sync`
+- `POST /api/integrations/sync`
+- `POST /api/users`
+- `PATCH /api/users/:id`
+- `PUT /api/users/:id/access`
+- `PUT /api/users/:id/category-access`
+- `PUT /api/users/access`
+
+`POST /api/users/:id/security` is shut on its own account as well (owner, 23 Dec 2026): it clears someone's two-step
+verification and puts a temporary password on their account, and that password is masked out of the reply, so it
+reaches nobody and the account is locked with no way to open it from here. Reopening it means one line in
+`mcpOpenActions.ts` and a way to hand the password over.
+
 ## What stays shut, and why
 
 - Anything on the red line above.

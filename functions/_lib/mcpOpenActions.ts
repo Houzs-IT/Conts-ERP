@@ -137,6 +137,14 @@ const WHY = {
  * make such a route reachable. mcpCatalog.ts applyWriteRules excludes any such entry that has no read, whatever this
  * file says about it, so it cannot be opened by accident later.
  */
+/**
+ * Owner, 23 Dec 2026: an opened route whose handler deletes rows, with no removal card and no vetted allowance in
+ * mcpWriteOverrides.ts, STAYS SHUT. The person approving it would never see what disappears: the worst of them,
+ * PUT /api/leaves/holidays, deletes every national holiday that is not in the list the AI sends. Carding these
+ * properly is its own piece of work; until then the ERP is where they are done. docs/AI-CONNECTOR.md lists them.
+ */
+export const UNCARDED_DELETE_REASON = 'Its handler deletes rows and there is no card to show you which ones, so what would disappear could not be put in front of you before it ran. Do it in the ERP.';
+
 export const NO_RECORD_PAGE_REASON = 'It changes one account, its access or its PIN, and no page shows the AI that record, so it could not be read and put in front of you before it ran. Do it in the ERP.';
 
 /** Whether an opened rule touches an account, its access, its password or its PIN. */
@@ -222,7 +230,10 @@ export const OPEN_RULES: Readonly<Record<string, OpenRule>> = {
   'PUT /api/users/org-chart': run(WHY.accounts),
   'POST /api/users/:id/resend-invite': { ...run(WHY.accounts), replySecret: true },
   'POST /api/users/:id/reset-link': { ...run(WHY.accounts), replySecret: true },
-  'POST /api/users/:id/security': { ...run(WHY.accounts), replySecret: true },
+  // Owner, 23 Dec 2026: SHUT. It clears someone's two-step verification and puts a temporary password on their
+  // account, and that password is masked out of the reply, so it reaches nobody: the account is locked and no one can
+  // open it again from here. Do it in the ERP. (Reopening it means one line here, and a way to hand the password over.)
+  // 'POST /api/users/:id/security': { ...run(WHY.accounts), replySecret: true },
   'POST /api/departments': action(WHY.accounts),
   'PATCH /api/departments/:id': action(WHY.accounts),
   'DELETE /api/departments/:id': removal('the department, and the access rules written on it', PERMANENT, WHY.accounts),

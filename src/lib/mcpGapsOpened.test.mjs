@@ -176,9 +176,14 @@ test('opened entries: the route\'s own refusal stands, and a record changed sinc
 });
 
 test('owner 22 Dec 2026: outside sends, channel syncs, whole-set replaces and removals are open, each high', () => {
+  // Owner, 23 Dec 2026: the three sync runs are SHUT again. Their handlers delete rows (the channel outbox, a unit's
+  // planned jobs) and no card says which, so nobody could approve them with their eyes open
+  // (src/lib/mcpRecheck.test.mjs test 11 holds the rule; docs/AI-CONNECTOR.md lists every route it shut).
+  for (const id of ['integrations_provider_sync', 'integrations_channex_full_sync', 'integrations_sync']) {
+    assert.equal(C.catalogEntry(id).tier, 'excluded', id);
+  }
   for (const id of ['statements_send', 'reviews_guest_reviews_run', 'reviews_guest_reviews_create', 'integrations_update',
-    'integrations_provider_sync', 'integrations_channex_full_sync', 'integrations_sync', 'finance_unit_pnl_limits_set',
-    'payroll_rules_set', 'attendance_delete', 'payroll_advances_delete']) {
+    'finance_unit_pnl_limits_set', 'payroll_rules_set', 'attendance_delete', 'payroll_advances_delete']) {
     const e = C.catalogEntry(id);
     assert.ok(e, id);
     assert.equal(e.tier, 'high', id);

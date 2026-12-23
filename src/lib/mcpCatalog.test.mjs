@@ -144,21 +144,29 @@ test('owner 22 Dec 2026: accounts, access, PINs, bank details and money are OPEN
   const tierOf = (m, p) => C.CATALOG.find(e => e.method === m && e.path === p)?.tier;
   // Opened: each is high, so it is never done from the chat and waits for the person's own Approve in the ERP.
   for (const [m, p] of [
-    ['POST', '/api/users'], ['PATCH', '/api/users/:id'], ['PUT', '/api/users/:id/access'], ['PUT', '/api/users/access'], ['PUT', '/api/users/:id/category-access'],
-    ['POST', '/api/users/:id/security'], ['POST', '/api/users/:id/reset-link'], ['POST', '/api/users/:id/resend-invite'], ['PUT', '/api/users/org-chart'],
+    ['POST', '/api/users/:id/reset-link'], ['POST', '/api/users/:id/resend-invite'], ['PUT', '/api/users/org-chart'],
     ['PUT', '/api/settings'], ['PUT', '/api/maintenance/approval-rules'],
-    ['POST', '/api/departments'], ['PATCH', '/api/departments/:id'], ['DELETE', '/api/departments/:id'], ['PUT', '/api/departments/:id/category-access'],
-    ['POST', '/api/access-credentials'], ['PATCH', '/api/access-credentials/:id'], ['POST', '/api/housekeeping/cleaners/:id/access'],
-    ['POST', '/api/maintenance/technicians/:id/access'],
+    ['POST', '/api/departments'], ['DELETE', '/api/departments/:id'],
+    ['POST', '/api/access-credentials'], ['PATCH', '/api/access-credentials/:id'],
     ['POST', '/api/owners/:id/invite'], ['POST', '/api/owners/:id/resend-invite'], ['POST', '/api/owners/:id/reset-email'],
     ['POST', '/api/owners/:id/accounts'], ['PATCH', '/api/owners/:id/accounts/:accountId'], ['DELETE', '/api/owners/:id/accounts/:accountId'],
     ['PATCH', '/api/units/:id/bank-account'], ['PUT', '/api/employees'],
     ['POST', '/api/payouts'], ['PATCH', '/api/payouts'], ['POST', '/api/payouts/run'], ['POST', '/api/reservations/mark-paid-out'],
     ['POST', '/api/payroll/generate'], ['POST', '/api/payment-vouchers'], ['POST', '/api/statements/send'],
     ['DELETE', '/api/reservations/:id/payments/:paymentId'], ['DELETE', '/api/expenses/:id'],
-    ['POST', '/api/reservations/import'], ['POST', '/api/import/hostplatform'],
   ]) assert.equal(tierOf(m, p), 'high', `${m} ${p}`);
-  for (const id of ['user_access_set', 'department_category_access_set']) assert.equal(C.catalogEntry(id)?.tier, 'high', id);
+  // Owner, 23 Dec 2026: an opened route whose handler deletes rows, with no card to show which ones and no vetted
+  // allowance in mcpWriteOverrides.ts, is SHUT again. src/lib/mcpRecheck.test.mjs holds the whole rule.
+  for (const id of ['users_create', 'users_update', 'user_access_set', 'users_access_set', 'user_category_access_set',
+    'departments_update', 'department_category_access_set', 'housekeeping_cleaners_access',
+    'maintenance_technicians_access', 'reservations_import', 'import_hostplatform_create', 'leaves_holidays_set']) {
+    const e = C.catalogEntry(id);
+    assert.equal(e.tier, 'excluded', id);
+    assert.equal(e.reason, O.UNCARDED_DELETE_REASON, id);
+  }
+  // Owner, 23 Dec 2026: the sign-in security route is shut outright, so it falls back to the 15 Dec rule's reason.
+  assert.equal(C.catalogEntry('users_security').tier, 'excluded');
+  assert.equal(C.catalogEntry('users_security').reason, C.ROWS_DELETE_REASON);
   // Owner, 23 Dec 2026: an account route that names one record and has no page to read it first stays SHUT. The
   // before-read check is never stood aside to open one (src/lib/mcpRecheck.test.mjs).
   for (const id of ['employees_renovators_access', 'departments_positions_update']) {
@@ -756,7 +764,10 @@ test('independent review item 6: a high entry is offered only with a read that f
   // Ratchet: every offered high entry can show what it changes.
   for (const e of C.CATALOG.filter(x => x.tier === 'high')) assert.ok(C.hasBeforeRead(e), `${e.id}: high with no usable read (exclude it or give it a by-id read)`);
   // Owner, 22 Dec 2026: money runs, bulk re-pricing and removals are open, and every one of them is high.
-  for (const id of ['payouts_run', 'payroll_generate', 'statements_generate', 'statements_send', 'rates_bulk', 'pricing_batch', 'attendance_delete', 'payroll_advances_delete']) {
+  // Owner, 23 Dec 2026: these were opened on 22 Dec and are SHUT again, because their handlers delete rows with no
+  // card to show which ones (src/lib/mcpRecheck.test.mjs test 11 holds the rule).
+  for (const id of ['statements_generate', 'pricing_batch']) assert.equal(C.catalogEntry(id).tier, 'excluded', id);
+  for (const id of ['payouts_run', 'payroll_generate', 'statements_send', 'rates_bulk', 'attendance_delete', 'payroll_advances_delete']) {
     const e = C.catalogEntry(id) ?? C.CATALOG.find(x => x.id.startsWith(id));
     assert.equal(e?.tier ?? 'excluded', 'high', id);
     assert.equal(e.open, true, id);
@@ -888,7 +899,10 @@ test('re-review 2 and 5: cleaner pay, re-pricing, reinstating and guest review r
     assert.notEqual(C.catalogEntry(id).tier, 'normal', id);
   }
   // Owner, 22 Dec 2026: the whole-run ones are open, and every one of them is high (never done from the chat).
-  for (const id of ['housekeeping_plan', 'tasks_bulk_assign', 'housekeeping_assign_building']) assert.equal(C.catalogEntry(id).tier, 'high', id);
+  // Owner, 23 Dec 2026: these were opened on 22 Dec and are SHUT again, because their handlers delete rows with no
+  // card to show which ones (src/lib/mcpRecheck.test.mjs test 11 holds the rule).
+  for (const id of ['tasks_bulk_assign', 'housekeeping_assign_building']) assert.equal(C.catalogEntry(id).tier, 'excluded', id);
+  for (const id of ['housekeeping_plan']) assert.equal(C.catalogEntry(id).tier, 'high', id);
   const job = C.catalogEntry('cleaning_job_update');
   for (const k of ['kind', 'day', 'scheduledFor', 'dueAt', 'amount', 'chargeTo', 'completedAt']) assert.equal(C.tierFor(job, { [k]: 'x' }), 'high', k);
   assert.equal(C.tierFor(job, { instructions: 'ZZTEST' }), 'normal');
@@ -932,11 +946,14 @@ test('re-review 4: every offered "create" only adds a record; ones that change e
   assert.deepEqual(C.CATALOG.filter(e => e.create && e.tier !== 'excluded').map(e => e.id).sort(), [...REVIEWED_CREATES].sort(), 'a new create: check it changes no existing record, then list it');
   // These touch records that already exist (money, pricing, a reservation's dates). Open since 22 Dec 2026, always high.
   for (const id of ['finance_payables_create', 'housekeeping_clean_prices_create', 'expenses_utilities_payment_requests_create', 'housekeeping_cleaning_invoices_create',
-    'payment_vouchers_create', 'purchase_invoices_create', 'contracts_create', 'blocks', 'reservations_create', 'reviews_guest_reviews_create', 'expenses_utilities_create',
-    'expenses_create', 'holidays_create', 'penalties_create', 'operations_service_prices_create', 'airbnb_recon_income_types_create']) {
+    'payment_vouchers_create', 'purchase_invoices_create', 'contracts_create', 'blocks', 'reviews_guest_reviews_create',
+    'expenses_create', 'holidays_create', 'operations_service_prices_create', 'airbnb_recon_income_types_create']) {
     assert.equal(C.catalogEntry(id).tier, 'high', id);
     assert.equal(C.catalogEntry(id).open, true, id);
   }
+  // Owner, 23 Dec 2026: these were opened on 22 Dec and are SHUT again, because their handlers delete rows with no
+  // card to show which ones (src/lib/mcpRecheck.test.mjs test 11 holds the rule).
+  for (const id of ['penalties_create', 'reservations_create', 'expenses_utilities_create']) assert.equal(C.catalogEntry(id).tier, 'excluded', id);
   assert.equal(X.NAMED.some(w => w.entry === 'blocks'), false, 'no wrapper for an excluded entry');
 });
 
@@ -1058,17 +1075,22 @@ test('no delete: every handler that runs DELETE FROM or a soft delete is never, 
     if (e.tier !== 'excluded' && !covered && !e.open) bad.push(`${k}: deletes ${scan.tables.join(', ')}${scan.soft ? ' (soft)' : ''} with no override`);
     if (!covered && !e.open) {
       assert.equal(C.fenceAdmits(e), false, k);
-      if (!C.isDeleteRoute(m, p) && RAW.find(x => x.method === m && x.path === p)?.tier !== 'excluded') assert.equal(e.reason, C.ROWS_DELETE_REASON, k);
+      // Either reason says the same thing: it deletes rows and nobody could see which. The second is the owner's
+      // 23 Dec 2026 rule, which shuts a route that was opened on 22 Dec and never got a card.
+      if (!C.isDeleteRoute(m, p) && RAW.find(x => x.method === m && x.path === p)?.tier !== 'excluded') {
+        assert.ok([C.ROWS_DELETE_REASON, O.UNCARDED_DELETE_REASON].includes(e.reason), `${k}: ${e.reason}`);
+      }
     }
   }
   assert.deepEqual(bad, []);
   // Spot checks: these rewrite rows of their own as they save (holidays, working hours, a job's items). Open since
   // 22 Dec 2026, so each is high and waits for the person's own Approve in the ERP.
+  // Owner, 23 Dec 2026: and they are shut again, because nothing on the card says which of those rows disappear.
   for (const k of ['PUT /api/leaves/holidays', 'PUT /api/working-hours', 'PUT /api/penalties/:id', 'POST /api/maintenance/issues/:id/complete']) {
     const [m, p] = k.split(' ');
     const e = C.CATALOG.find(x => x.method === m && x.path === p);
-    assert.equal(e.tier, 'high', k);
-    assert.equal(e.open, true, k);
+    assert.equal(e.tier, 'excluded', k);
+    assert.equal(e.reason, O.UNCARDED_DELETE_REASON, k);
   }
   // What still flushes rows for every unit with nothing to show stays shut, by name and with its reason.
   for (const [k, why] of O.STAYS_SHUT_FLUSHES_ROWS) {
