@@ -53,7 +53,7 @@ import { useConfirmRenovationDraft } from '../../conts/useConfirmRenovationDraft
 import { SoInstalments, SoInstalmentsEdit, instalmentRows, nextInstalmentSen, paymentSlots, useSoInstalments } from './renovationSoInstalments';
 import { ContractProjectCard } from '../renovation/ContractProjectCard';
 import { ContractQuickLinks, ContractSections, InstalmentBillDialog } from '../renovation/RenovationSalesOrder';
-import { useBrands, useContract } from '../../lib/renovation/api';
+import { soPromoLines, useBrands, useContract } from '../../lib/renovation/api';
 import { SaveAsPackageDialog } from '../renovation/renovationPackagePick';
 import { TurnOrderButton } from '../../conts/TurnOrderIntoContract';
 import { SPEC_LOCKED_NOTE } from '../renovation-beta/renovationBetaLines';
@@ -2353,7 +2353,7 @@ export const SalesOrderDetail = () => {
     const pdfBrand = pickedSoBrand(brandsQ.data?.brands, header.branding);
     /* Loaded here, not at the top: the PDF library has no business on a page that may never print. */
     return import('../../vendor/scm/lib/sales-order-pdf')
-      .then(({ generateSalesOrderPdf }) => generateSalesOrderPdf(header, lineRows, payments, action, pwpCodes, { ...printLayoutState.pdfOpts, contract: pdfContract, brand: pdfBrand }))
+      .then(async ({ generateSalesOrderPdf }) => generateSalesOrderPdf(header, lineRows, payments, action, pwpCodes, { ...printLayoutState.pdfOpts, contract: pdfContract, brand: pdfBrand, promoLines: contract?.header.promoLines ?? await soPromoLines(header) }))
       .catch((e) => {
         // eslint-disable-next-line no-console
         console.error('PDF generation failed:', e);

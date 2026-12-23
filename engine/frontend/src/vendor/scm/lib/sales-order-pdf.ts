@@ -338,6 +338,8 @@ export type { SoPrintRooms };
 type JsPdf = import('jspdf').jsPDF;
 type AutoTableFn = (typeof import('jspdf-autotable'))['default'];
 
+export interface SoPdfPromoLine { text: string; color?: string | null }
+
 export interface SoPdfOptions {
   docTitle?: string;
   docNoLabel?: string;
@@ -356,6 +358,7 @@ export interface SoPdfOptions {
   columns?: SoPdfColumns;
   /* Line ids whose Unit Price still prints when the Price tick is off (owner, 21 Dec 2026: CONTS-0130 "show certain item price only"). */
   pricedLineIds?: string[];
+  promoLines?: readonly SoPdfPromoLine[];
 }
 
 /* subtotal: the per-room / per-category "Subtotal - X" rows. With Amount also off, the blank SubTotal (RM) column goes too.
@@ -367,6 +370,38 @@ export const ALL_SO_PDF_COLUMNS: SoPdfColumns = { qty: true, unit: true, price: 
 /* The header discount row (renovation-so.ts:206, item_code 'RENO-DISCOUNT', total negative). */
 const DOC_DISCOUNT_CODE = 'RENO-DISCOUNT';
 const DISCOUNT_TEXT_COLOR: [number, number, number] = [180, 30, 30];
+
+const CLOSING_BOTTOM_MM = 282;
+const SIGNATURE_BLOCK_MM = 34;
+const LAST_SIGNATURE_START_MM = 220;
+const PROMO_HEADING_MM = 6;
+const PROMO_TEXT_LINE_MM = 4.4;
+const PROMO_GAP_MM = 1.8;
+const TERM_TEXT_LINE_MM = 3.2;
+const TERM_GAP_MM = 0.8;
+
+function drawPromoLines(doc: JsPdf, promoLines: readonly SoPdfPromoLine[], box: { left: number; width: number; top: number; termTexts: readonly string[]; pageTop: number }): number {
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5);
+  const termsMm = box.termTexts.reduce((sumMm, term) => sumMm + (doc.splitTextToSize(term, box.width) as string[]).length * TERM_TEXT_LINE_MM + TERM_GAP_MM, 4);
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(9);
+  const promos = promoLines.map((promo) => ({ color: promo.color, wrapped: doc.splitTextToSize(promo.text.trim(), box.width - 4) as string[] }));
+  const promosMm = promos.reduce((sumMm, promo) => sumMm + promo.wrapped.length * PROMO_TEXT_LINE_MM + PROMO_GAP_MM, PROMO_HEADING_MM + 4);
+  let top = box.top;
+  const lastPromoBottomMm = Math.min(LAST_SIGNATURE_START_MM, CLOSING_BOTTOM_MM - SIGNATURE_BLOCK_MM - termsMm);
+  if (top + promosMm > lastPromoBottomMm) { doc.addPage(); top = box.pageTop; }
+  doc.setFontSize(10);
+  doc.text('PROMOTIONS', box.left, top);
+  top += PROMO_HEADING_MM;
+  doc.setFontSize(9);
+  for (const promo of promos) {
+    const heightMm = promo.wrapped.length * PROMO_TEXT_LINE_MM;
+    if (top + heightMm > lastPromoBottomMm) { doc.addPage(); top = box.pageTop; }
+    if (/^#[0-9a-f]{6}$/i.test(promo.color ?? '')) { doc.setFillColor(promo.color ?? ''); doc.rect(box.left, top - 3.6, box.width, heightMm + 0.8, 'F'); }
+    doc.text(promo.wrapped, box.left + 2, top, { lineHeightFactor: PROMO_TEXT_LINE_MM / (9 * 0.352778) });
+    top += heightMm + PROMO_GAP_MM;
+  }
+  return top + 4;
+}
 
 interface PrintedLine { item: SoItem; rowNumber: number; description: string }
 interface LineColumn { label: string; style: Partial<Styles>; cell: (line: PrintedLine) => string }
@@ -528,7 +563,7 @@ export async function renderSalesOrderInto(
      rule (pdf-item-photos.ts header) — a CJK char there re-fonts every
      photo-carrying document, which the owner refused on his first print. */
   await ensurePdfCjkFont(doc, [
-    header, items, payments, fabricDescMap, fabricExtMap,
+    header, items, payments, fabricDescMap, fabricExtMap, opts?.promoLines ?? [],
   ]);
 
   const pageW = doc.internal.pageSize.getWidth();
@@ -951,6 +986,18 @@ export async function renderSalesOrderInto(
   doc.setTextColor(0);
   }
 
+  /* A contract printed from the list or the phone has no brand terms to hand: the furniture receipt terms are not its terms. */
+  const noTerms = !!opts?.timetable || (!opts?.contract && (header as { so_kind?: string | null }).so_kind === 'RENOVATION');
+  const contract = opts?.contract;
+  const termTexts = noTerms ? []
+    : contract ? [...contract.instalments.map((i) => `${i.label} - ${i.percent} - ${i.description}`), contract.bankLine, ...contract.termsLines].filter(Boolean)
+      : receiptTerms(opts?.docNoun ?? 'sales order').map((term, i) => `${i + 1}. ${term}`);
+
+  const promoLines = (opts?.promoLines ?? []).filter((promo) => promo.text.trim());
+  if (promoLines.length > 0 && !opts?.timetable) {
+    ty = drawPromoLines(doc, promoLines, { left: margin, width: pageW - margin * 2, top: ty, termTexts, pageTop: margin });
+  }
+
   // ── Signature boxes — customer (with stored POS signature) + company ──
   /* The timetable is a schedule, not a document anyone signs (owner, 18 Nov 2026). */
   if (!opts?.timetable) {
@@ -987,24 +1034,18 @@ export async function renderSalesOrderInto(
   }
 
   // ── Numbered terms (POS RECEIPT_TERMS wording) ────────────────────
-  /* A contract printed from the list or the phone has no brand terms to hand: the furniture receipt terms are not its terms. */
-  const noTerms = !!opts?.timetable || (!opts?.contract && (header as { so_kind?: string | null }).so_kind === 'RENOVATION');
   if (!noTerms) {
   if (ty > 255) { doc.addPage(); ty = margin; }
   doc.setFont('helvetica', 'bold'); doc.setFontSize(8);
-  doc.text(opts?.contract ? 'Payment Terms' : 'Terms & Conditions', margin, ty);
+  doc.text(contract ? 'Payment Terms' : 'Terms & Conditions', margin, ty);
   ty += 4;
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
   doc.setTextColor(110);
-  const contract = opts?.contract;
-  const printed = contract
-    ? [...contract.instalments.map((i) => `${i.label} - ${i.percent} - ${i.description}`), contract.bankLine, ...contract.termsLines].filter(Boolean)
-    : receiptTerms(opts?.docNoun ?? 'sales order');
-  printed.forEach((t, i) => {
-    const wrapped = doc.splitTextToSize(contract ? t : `${i + 1}. ${t}`, pageW - margin * 2) as string[];
+  termTexts.forEach((term) => {
+    const wrapped = doc.splitTextToSize(term, pageW - margin * 2) as string[];
     doc.text(wrapped, margin, ty);
-    ty += wrapped.length * 3.2 + 0.8;
+    ty += wrapped.length * TERM_TEXT_LINE_MM + TERM_GAP_MM;
   });
   doc.setTextColor(0);
   }
@@ -1069,7 +1110,7 @@ export async function generateSalesOrderPdf(
    batch "Export PDF" action on the SO list (one combined attachment). Each SO's
    footer numbers its own pages; the whole file saves once. */
 export async function generateCombinedSalesOrderPdf(
-  docs: Array<{ header: SoHeader; items: SoItem[]; payments?: SoPayment[]; pwpCodes?: SoPwpCodeRow[] }>,
+  docs: Array<{ header: SoHeader; items: SoItem[]; payments?: SoPayment[]; pwpCodes?: SoPwpCodeRow[]; promoLines?: readonly SoPdfPromoLine[] }>,
   opts?: { fileName?: string; docTitle?: string; docNoLabel?: string; docNoun?: string; action?: PdfAction },
 ): Promise<void> {
   const { jsPDF } = await import('jspdf');
@@ -1081,7 +1122,7 @@ export async function generateCombinedSalesOrderPdf(
       doc, autoTable,
       docs[i]!.header, docs[i]!.items,
       docs[i]!.payments ?? [], docs[i]!.pwpCodes ?? [],
-      opts,
+      { ...opts, promoLines: docs[i]?.promoLines },
     );
   }
   deliverPdf(doc, opts?.fileName ?? 'sales-orders.pdf', opts?.action);

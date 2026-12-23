@@ -197,6 +197,12 @@ export interface ContractView {
   billing: BillingView;
 }
 
+export async function soPromoLines(order: unknown): Promise<DocHeader['promoLines']> {
+  const { doc_no: docNo, so_kind: soKind } = (order ?? {}) as { doc_no?: unknown; so_kind?: unknown };
+  if (soKind !== 'RENOVATION' || typeof docNo !== 'string') return [];
+  return (await renoGet<ContractView>(`/sales-orders/${encodeURIComponent(docNo)}`)).header.promoLines;
+}
+
 export type VoStatus = 'DRAFT' | 'SENT' | 'APPROVED' | 'CANCELLED';
 
 export interface VoView {

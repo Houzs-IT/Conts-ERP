@@ -88,7 +88,7 @@ export function QuotationSoPrint({ open, onClose, docNo, status, header, section
     const { generateSalesOrderPdf } = await import('../../vendor/scm/lib/sales-order-pdf');
     await generateSalesOrderPdf(soHeader, items, [], action, [], {
       docTitle: kind === 'VARIATION_ORDER' ? 'VARIATION ORDER' : 'QUOTATION', docNoun: kind === 'VARIATION_ORDER' ? 'variation order' : 'quotation',
-      rooms: pdfRooms, contract, quotation: true, columns, pricedLineIds,
+      rooms: pdfRooms, contract, quotation: true, columns, pricedLineIds, promoLines: header.promoLines,
     });
   };
 

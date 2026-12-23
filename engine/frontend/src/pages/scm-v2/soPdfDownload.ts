@@ -71,6 +71,7 @@ export async function downloadSoPdf(docNo: string, renovation: boolean | null, a
     ...(layout?.timetable ? { docTitle: "TIMETABLE" } : {}),
     projectDates: { start: pdfText(dates.start), end: pdfText(dates.end) },
     contract,
+    promoLines: view?.header.promoLines,
     brand: pickedSoBrand(brands, (bundle.header as { branding?: string | null }).branding),
   });
 }
