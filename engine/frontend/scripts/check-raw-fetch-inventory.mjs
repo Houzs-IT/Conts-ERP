@@ -53,6 +53,14 @@ export const EXPECTED_RAW_FETCH_CALLS = [
     argument: "`/index.html?_=${Date.now()}`",
   },
   {
+    // Reads a blob: URL that its callers already downloaded with the session;
+    // no network request is made.
+    file: "lib/pdfFirstPage.ts",
+    functionName: "pdfFirstPageImage",
+    callee: "fetch",
+    argument: "url",
+  },
+  {
     file: "lib/requestCorrelation.ts",
     functionName: "correlatedFetch",
     callee: "fetch",
@@ -66,14 +74,6 @@ export const EXPECTED_RAW_FETCH_CALLS = [
     // chunkUrlFrom() constrains the URL to our own origin.
     file: "lib/staleBuild.ts",
     functionName: "probeChunk",
-    callee: "fetch",
-    argument: "url",
-  },
-  {
-    // Reads a blob: URL that api.fetchBlobUrl already downloaded with the session;
-    // no network request is made.
-    file: "pages/renovation-beta/BetaDrawingSheets.tsx",
-    functionName: "pdfThumb",
     callee: "fetch",
     argument: "url",
   },

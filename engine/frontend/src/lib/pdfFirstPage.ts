@@ -16,7 +16,7 @@ export async function pdfFirstPageImage(url: string): Promise<string> {
     canvas.height = Math.ceil(viewport.height);
     const canvasContext = canvas.getContext("2d");
     if (!canvasContext) throw new Error("no canvas");
-    canvasContext.fillStyle = "#FFFFFF";
+    canvasContext.fillStyle = "white";
     canvasContext.fillRect(0, 0, canvas.width, canvas.height);
     await page.render({ canvasContext, viewport }).promise;
     return canvas.toDataURL("image/png");
