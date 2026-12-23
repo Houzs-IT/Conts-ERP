@@ -30,7 +30,7 @@ import {
 } from "./ChargeOwnerDialog";
 import { FileButtons } from "./ClaimsParts";
 import { RECEIPT_STATUS, financeReceiptFileUrl } from "./claimsQueries";
-import { monthName, shiftMonth } from "./CleaningPnl";
+import { monthName, shiftMonth, thisMonth } from "./months";
 import { CONTS_EMBEDDED, openInPropertyOs } from "./embed";
 
 /** Where a job stands, as Property OS shows it. */
@@ -80,8 +80,6 @@ const dash = <span style={{ color: MUTED }}>—</span>;
 type Tab = "claims" | "finance";
 const TAB_LABEL: Record<Tab, string> = { claims: "Staff claims", finance: "Paid by finance" };
 
-/** This month in Malaysia, YYYY-MM. */
-const thisMonth = (): string => new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 7);
 export const lineCount = (n: number): string => `${n} ${n === 1 ? "receipt line" : "receipt lines"}`;
 /** A receipt's status in words, as on Petty cash. */
 export const statusLabel = (s: string): string => (RECEIPT_STATUS as Record<string, string>)[s] ?? s;

@@ -149,7 +149,7 @@ export const GUIDES: HowToGuide[] = [
     sidebar: 'SUPPLY CHAIN > Sales order > Quotations',
     steps: [
       { do: 'Open SUPPLY CHAIN > Sales order > Quotations and open the accepted quotation.' },
-      { do: 'Click "Convert to sales order".', highlight: 'Convert to sales order', then: 'The sales order is created from the accepted revision; the quotation is locked and shows the sales order number. Finance\'s journal for the contract is posted after it.' },
+      { do: 'Click "Convert to sales order".', highlight: 'Convert to sales order', then: 'If anything else is missing, a list shows all of it. If only the customer name or phone is missing, one box asks for what is missing. The sales order is then created from the accepted revision; the quotation is locked and shows the sales order number. Finance\'s journal for the contract is posted after it.' },
       { do: 'Open the sales order: it lists "Progress billing" (the instalments from the payment terms) and "Variation orders".', page: '/sales/orders' },
     ],
     checkBefore: ['It is the revision the customer signed.', 'The contract total equals the quotation total.'],

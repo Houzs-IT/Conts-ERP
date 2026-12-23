@@ -68,7 +68,7 @@ const LEDGER_ICON: Record<string, string> = {
   'not-yet-billed': 'hourglass', 'e-invoice': 'badge-check', 'official-receipts': 'receipt-text', 'debtors': 'contact',
   'customer-ledger': 'book-user', 'outstanding': 'clock', 'daily-bank': 'calendar-days', 'merchant-recon': 'credit-card',
   'to-do': 'list-checks', 'branding': 'stamp', 'payment-listing': 'list-ordered', 'unmatched-payments': 'search-x',
-  'rental-unit-costs': 'building-2', 'department-spend': 'chart-pie', 'cleaning-pnl': 'spray-can', 'maintenance-spend': 'wrench', 'renovation-projects': 'hammer', 'commission': 'percent', 'ai-usage': 'sparkles',
+  'rental-unit-costs': 'building-2', 'department-spend': 'chart-pie', 'maintenance-spend': 'wrench', 'renovation-projects': 'hammer', 'commission': 'percent', 'ai-usage': 'sparkles',
 };
 
 /** The Finance groups, in order, each by its screens: finance's own desk screens by key, the ledger's by slug
@@ -84,7 +84,7 @@ const FINANCE_LAYOUT: Array<[part: string, entries: string[]]> = [
   ['Collections', ['money-received', 'official-receipts', 'debtors', 'customer-ledger', 'outstanding', 'debtor-ageing']],
   ['Bank', ['daily-bank', 'bank-reconciliation', 'merchant-recon', 'unmatched-payments', 'desk:airbnbRecon']],
   ['Books', ['journal-entries', 'general-ledger']],
-  // 'pnl': the Profit and loss list (PNL_TREE). The Cleaning jobs report opens from the Cleaning P&L (finance, 18 Dec 2026).
+  // 'pnl': the Profit and loss list (PNL_TREE).
   ['Reports', ['pnl', 'balance-sheet', 'trial-balance', 'desk:unitPnl', 'rental-unit-costs', 'department-spend', 'renovation-projects']],
   ['Setup', ['chart-of-accounts', 'item-group-accounts', 'ledger-setup', 'branding', 'staff-banks', 'staff-emails']],
 ];
@@ -115,8 +115,8 @@ export function foldedChildren(children: readonly NavChild[], openHeads: Readonl
 }
 
 /** Profit and loss by department (finance, 18 Dec 2026): Overall; Airbnb, which is three departments (Rental, Cleaning,
- *  Maintenance); Renovation. Each entry is a ledger screen's slug and the words the menu gives it; a null slug is a
- *  heading that opens the entry under it. */
+ *  Maintenance); Renovation; Company, what no department carries (21 Dec 2026). Each entry is a ledger screen's slug and
+ *  the words the menu gives it; a null slug is a heading that opens the entry under it. */
 const PNL_TREE: Array<{ slug: string | null; label: string; indent?: 1 | 2; opens?: string }> = [
   { slug: null, label: 'Profit and loss', opens: 'profit-and-loss' },
   { slug: 'profit-and-loss', label: 'Overall', indent: 1 },
@@ -125,6 +125,7 @@ const PNL_TREE: Array<{ slug: string | null; label: string; indent?: 1 | 2; open
   { slug: 'profit-and-loss-cleaning', label: 'Cleaning', indent: 2 },
   { slug: 'profit-and-loss-maintenance', label: 'Maintenance', indent: 2 },
   { slug: 'profit-and-loss-renovation', label: 'Renovation', indent: 1 },
+  { slug: 'profit-and-loss-company', label: 'Company', indent: 1 },
 ];
 
 /** A ledger screen's menu entry in one sidebar: /finance/<slug> in Rental, /supply/finance/<slug> in Dream Crafter. */

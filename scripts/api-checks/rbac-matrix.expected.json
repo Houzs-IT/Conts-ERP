@@ -321,6 +321,7 @@
  "PATCH /api/housekeeping/tasks/[id]": "AAAFFFFU",
  "PATCH /api/integrations": "AAFAFFFU",
  "PATCH /api/inventory": "AAAFFFFU",
+ "PATCH /api/it-support/tickets/[code]": "EEEEFFFU",
  "PATCH /api/lettings/[id]": "AAFFFFFU",
  "PATCH /api/maintenance/issues/[id]": "AAAFFFFU",
  "PATCH /api/maintenance/skus/[id]": "AAAFFFFU",

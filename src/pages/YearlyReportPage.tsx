@@ -114,7 +114,7 @@ function Grid({ parts, units, months, toDate, showGroups, codeOf }: { parts: Par
 function blockNote(key: BlockKey, view: ReportView): string | undefined {
   const w = reportWords(view);
   switch (key) {
-    case 'revenue': return view === 'all' ? 'What each unit brings in for the month: stays, and a rent to rent\'s rent from its tenant.' : `What the month brings in, as on Monthly.`;
+    case 'revenue': return view === 'all' ? 'What each unit brings in for the month: stays, and the rent from its tenants (a rent to rent\'s as its contract says, a long-term unit\'s as received).' : `What the month brings in, as on Monthly.`;
     case 'gp': return `${w.income} less cleaning, utilities, additional deductions and the monthly misc charge.`;
     case 'payout': return REPORT_RULES.ownerPayoutIncludesO2 ? 'What the owner is paid: the share, the guarantee or the fixed rent, plus the owner\'s credits and charges (O2).' : 'What the owner is paid, before O2.';
     case 'company': return `${w.net} less what the owner is paid (before O2), plus any late changes below: what The Conts keeps.`;

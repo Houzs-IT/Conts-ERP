@@ -98,9 +98,9 @@ export const ERRORS: HowToError[] = [
   // ── Dream Crafter (engine) ──────────────────────────────────────────────────
   { id: 'reno-not-accepted', module: 'Sales (Dream Crafter)', match: 'Mark the quotation accepted before converting it.',
     meaning: 'Only an accepted quotation converts to a sales order.', cause: 'The quotation is draft or sent.', fix: 'Mark sent, then Accepted, then Convert to sales order.' },
-  { id: 'reno-no-terms', module: 'Sales (Dream Crafter)', match: 'Add the payment terms before converting.',
+  { id: 'reno-no-terms', module: 'Sales (Dream Crafter)', match: 'Add the payment terms.',
     meaning: 'The quotation has no payment terms.', cause: 'The contract bills by its payment terms.', fix: 'Add the payment terms to the quotation, then convert.' },
-  { id: 'reno-no-sku', module: 'Sales (Dream Crafter)', match: 'priced line(s) have no product picked',
+  { id: 'reno-no-sku', module: 'Sales (Dream Crafter)', match: 'Use an RN- product for free text.',
     meaning: 'Some priced lines have no product.', cause: 'Every priced line needs a product (the generic RN- product for free text).', fix: 'Pick a product on each priced line.' },
   { id: 'reno-already-converted', module: 'Sales (Dream Crafter)', match: 'This quotation is already sales order',
     meaning: 'The quotation was converted before.', cause: 'A quotation converts once.', fix: 'Open that sales order; changes now go through a VO.' },

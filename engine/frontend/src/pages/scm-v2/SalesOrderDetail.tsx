@@ -49,7 +49,7 @@ import { roomOrdered } from '../../vendor/scm/lib/so-print-rooms';
 import { addLineHref } from '../../vendor/scm/lib/add-line-handoff';
 import { RenovationSoOrderInfo } from './RenovationSoOrderInfo';
 import { SoAreaLines, SoLinesViewToggle, type SoLinesView } from './renovationSoAreaLines';
-import { confirmDraftQuestion } from '../../conts/newContract';
+import { useConfirmRenovationDraft } from '../../conts/useConfirmRenovationDraft';
 import { SoInstalments, SoInstalmentsEdit, instalmentRows, nextInstalmentSen, paymentSlots, useSoInstalments } from './renovationSoInstalments';
 import { ContractProjectCard } from '../renovation/ContractProjectCard';
 import { ContractQuickLinks, ContractSections, InstalmentBillDialog } from '../renovation/RenovationSalesOrder';
@@ -607,6 +607,7 @@ export const SalesOrderDetail = () => {
   const detail = useMfgSalesOrderDetail(docNo ?? null);
   const updateHeader = useUpdateMfgSalesOrderHeader();
   const updateStatus = useUpdateMfgSalesOrderStatus();
+  const confirmRenovationDraft = useConfirmRenovationDraft();
   const { cancelSo, isPending: isCancelPending } = useSoCancelAction();
   const deleteDraft = useDeleteMfgSalesOrder();
   const askConfirm = useConfirm();
@@ -2629,7 +2630,7 @@ export const SalesOrderDetail = () => {
             stored value is read off a string view for the comparison. */}
         {(header.status as string) === 'DRAFT' && (
           <div style={{
-            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 'var(--space-3)',
             padding: 'var(--space-3) var(--space-4)',
             background: 'rgba(232, 107, 58, 0.08)',
             border: '1px solid var(--c-orange)',
@@ -2659,7 +2660,7 @@ export const SalesOrderDetail = () => {
               </Button>
               <Button variant="primary"
                 onClick={async () => {
-                  if (!(await askConfirm(printLayoutState.renoMode ? confirmDraftQuestion(header.doc_no) : {
+                  if (!(printLayoutState.renoMode ? await confirmRenovationDraft(header) : await askConfirm({
                     title: `Confirm ${header.doc_no}?`,
                     body: 'This turns the draft into a live, confirmed sales order — it will appear in MRP / PO / DO flows and KPIs.',
                     confirmLabel: 'Confirm Order',

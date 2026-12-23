@@ -79,7 +79,7 @@ test('Maintenance spend opens from Maintenance: Ledger decides who opens it, the
   assert.deepEqual(findNav(path), { group: 'Operations', item: 'Maintenance', label: 'Maintenance', page: 'Spend' });
   // Opened from Maintenance it stays there; opened from Finance it is Finance's own screen.
   assert.equal(menuPathFor('/scm/maintenance-spend', path), path);
-  assert.equal(menuPathFor('/scm/maintenance-spend', '/finance/cleaning-pnl'), '/finance/maintenance-spend');
+  assert.equal(menuPathFor('/scm/maintenance-spend', '/finance/department-spend'), '/finance/maintenance-spend');
 });
 
 test('Deductions is a Unit report tab beside Airbnb reconciliation, no longer an Owners tab', () => {
@@ -106,12 +106,12 @@ test('Profit and loss and Airbnb fold: open on one of their own pages, then as t
   // On another page both are closed: one Profit and loss line, the rest of Reports after it.
   assert.deepEqual(labels({}, '/finance/balance-sheet').slice(0, 2), ['Profit and loss', 'Balance sheet']);
   // On Cleaning both open, and Cleaning's neighbours show.
-  assert.deepEqual(labels({}, '/finance/profit-and-loss-cleaning').slice(0, 8),
-    ['Profit and loss', 'Overall', 'Airbnb', 'Rental', 'Cleaning', 'Maintenance', 'Renovation', 'Balance sheet']);
+  assert.deepEqual(labels({}, '/finance/profit-and-loss-cleaning').slice(0, 9),
+    ['Profit and loss', 'Overall', 'Airbnb', 'Rental', 'Cleaning', 'Maintenance', 'Renovation', 'Company', 'Balance sheet']);
   // On Overall, Airbnb stays closed until opened.
-  assert.deepEqual(labels({}, '/finance/profit-and-loss').slice(0, 5), ['Profit and loss', 'Overall', 'Airbnb', 'Renovation', 'Balance sheet']);
+  assert.deepEqual(labels({}, '/finance/profit-and-loss').slice(0, 6), ['Profit and loss', 'Overall', 'Airbnb', 'Renovation', 'Company', 'Balance sheet']);
   const airbnb = reports.children.find(c => c.heading && c.label === 'Airbnb').key;
-  assert.deepEqual(labels({ [airbnb]: true }, '/finance/profit-and-loss').slice(0, 7), ['Profit and loss', 'Overall', 'Airbnb', 'Rental', 'Cleaning', 'Maintenance', 'Renovation']);
+  assert.deepEqual(labels({ [airbnb]: true }, '/finance/profit-and-loss').slice(0, 8), ['Profit and loss', 'Overall', 'Airbnb', 'Rental', 'Cleaning', 'Maintenance', 'Renovation', 'Company']);
   // Closed by the person on its own page: hidden all the same.
   const pnl = reports.children.find(c => c.heading && c.label === 'Profit and loss').key;
   assert.deepEqual(labels({ [pnl]: false }, '/finance/profit-and-loss-rental').slice(0, 2), ['Profit and loss', 'Balance sheet']);

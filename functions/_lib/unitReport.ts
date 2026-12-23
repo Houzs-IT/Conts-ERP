@@ -1,9 +1,9 @@
 /** What the Unit report's Monthly and Yearly views share, so the two list the same units under the same kinds with the
  *  same income (owner, 19 Nov 2026). */
-import { type Env, all } from './db';
+import { type Env, all, one } from './db';
 import { hasColumn } from './auth';
 import { unitForMonth, classifyCost, costLabel, type UnitRow, type UnitMonth, type StayMoved } from './ownerStatement';
-import { type RevenueModel } from './revenueModel';
+import { type RevenueModel, isTenancy } from './revenueModel';
 import { codeOf } from './unitPurpose';
 import type { ContractTypeRow } from './contractTypes';
 import { monthEndExclusive } from './revenue';
@@ -90,6 +90,47 @@ export async function rentOutIncome(env: Env, months: readonly string[]): Promis
   return out;
 }
 
+/** One receipt of a long-term unit's rent as the books have it: the day it is booked, its document, the amount in sen. */
+export interface RentReceived { on: string; doc: string; amount: number }
+
+/** A long-term unit's rent from its tenants as the books have it (chew, 22 Dec 2026, of a long-term unit let to tenants:
+ *  "A 实际收到的钱", the money actually received, not an amount in its contract): what is booked on Long Term Income
+ *  (550-0060) for the unit, each document by the day it is booked (migration 0525, pos.ledger_unit_rent). Rent paid
+ *  ahead counts in the month it was received, as the books count it. Key: `unitId|yyyy-mm`. None before 0525 is applied. */
+export async function ledgerUnitRent(env: Env, months: readonly string[]): Promise<Map<string, RentReceived[]>> {
+  const out = new Map<string, RentReceived[]>();
+  if (!months.length) return out;
+  // Asked each time, not kept: dropping the function (0525's reversal) then only takes the rent away.
+  if ((await one<{ ok: boolean }>(env, `SELECT to_regprocedure('pos.ledger_unit_rent(date,date)') IS NOT NULL AS ok`))?.ok !== true) return out;
+  const asked = new Set(months);
+  const sorted = [...asked].sort();
+  const rows = await all<{ unit_id: string; entry_date: string; doc_no: string; amount_sen: number | string }>(env,
+    `SELECT unit_id, entry_date::text AS entry_date, doc_no, amount_sen FROM pos.ledger_unit_rent(?::date, ?::date) ORDER BY entry_date, doc_no`,
+    `${sorted[0]}-01`, monthEndExclusive(sorted[sorted.length - 1]!));
+  for (const r of rows) {
+    const month = r.entry_date.slice(0, 7);
+    if (!asked.has(month)) continue;
+    const key = `${r.unit_id}|${month}`;
+    out.set(key, [...(out.get(key) ?? []), { on: r.entry_date.slice(0, 10), doc: r.doc_no, amount: Number(r.amount_sen) }]);
+  }
+  return out;
+}
+
+/** A unit's rent from its tenants in a month, part of its revenue on the Unit report and its Yearly view: a rent to
+ *  rent's is its contract's rent-out amount (rentOutIncome; owner, 19 Nov 2026), a long-term let's what the books have
+ *  received (ledgerUnitRent, each receipt listed in `received`). Any other unit has none. */
+export interface TenantRent { amount: number; received: readonly RentReceived[] | null }
+export async function tenantRent(env: Env, months: readonly string[]): Promise<(unitId: string, model: string | null | undefined, month: string) => TenantRent> {
+  const [contract, books] = await Promise.all([rentOutIncome(env, months), ledgerUnitRent(env, months)]);
+  return (unitId, model, month) => {
+    const key = `${unitId}|${month}`;
+    if (model === 'master_lease') return { amount: contract.get(key) ?? 0, received: null };
+    if (!isTenancy(model as RevenueModel)) return { amount: 0, received: null };
+    const received = books.get(key) ?? [];
+    return { amount: received.reduce((n, r) => n + r.amount, 0), received };
+  };
+}
+
 const nightsBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 864e5);
 
 /** A moved stay's part as the drawer shows it: this unit left ('from') or moved to ('to'), the other unit's code, and
@@ -104,10 +145,11 @@ export function itemMoved(unitId: string, m: StayMoved): ItemMoved {
 
 /** What is in each amount of a unit's row, for the drawer (chew, 3 Dec 2026: open a line to see all its income or
  *  deductions). `f` is the month the row's income and deductions come from (a traded unit's trading), `m` the owner's
- *  statement month its O2 comes from, `rentIn` a rent to rent's rent from its tenant. Each list adds up to its amount on
- *  the row: the stays (or a long-term let's rent) and `rentIn` to revenue, each charge to its category, the misc charge
- *  to misc, the owner's credits and charges to O2. */
-export function reportItems(f: UnitMonth, m: UnitMonth, rentIn: number, miscMonthly: number): ReportItems {
+ *  statement month its O2 comes from, `rentIn` the rent from its tenants (tenantRent): a rent to rent's from its contract,
+ *  a long-term let's as received, each receipt in `received`. Each list adds up to its amount on the row: the stays (or
+ *  a long-term let's rent) and `rentIn` to revenue, each charge to its category, the misc charge to misc, the owner's
+ *  credits and charges to O2. */
+export function reportItems(f: UnitMonth, m: UnitMonth, rentIn: number, miscMonthly: number, received?: readonly RentReceived[] | null): ReportItems {
   const items = Object.fromEntries(ITEM_KEYS.map(k => [k, [] as ReportItem[]])) as ReportItems;
   const rent = f.lines.find(l => l.type === 'gross' && l.category === 'long_term_rent');
   if (rent) {
@@ -124,7 +166,9 @@ export function reportItems(f: UnitMonth, m: UnitMonth, rentIn: number, miscMont
       note: `${nights} · ${(CHANNEL_LABEL as Record<string, string>)[s.channel] ?? s.channel}`, amount: s.amount,
       ...(cut && s.pieces.length ? { pieces: s.pieces } : {}), stayId: s.id, ...(s.moved ? { moved: itemMoved(f.unitId, s.moved) } : {}) });
   }
-  if (rentIn) items.income.push({ on: `${f.month}-01`, label: 'Rent from the tenant', note: 'rent to rent', amount: rentIn });
+  // A long-term let's rent, each receipt with its document (finance finds it in the ledger); a rent to rent's, one line.
+  if (received?.length) for (const r of received) items.income.push({ on: r.on, label: 'Rent received', note: r.doc, amount: r.amount });
+  else if (rentIn) items.income.push({ on: `${f.month}-01`, label: 'Rent from the tenant', note: 'rent to rent', amount: rentIn });
   const costs = Object.values(f.stageCosts).flat().sort((a, b) => a.incurred_on.localeCompare(b.incurred_on));
   for (const c of costs) {
     const category = classifyCost(c);

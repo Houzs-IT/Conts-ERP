@@ -1,3 +1,13 @@
+-- APPLIED to production on 22 Dec 2026 (13:13 Malaysian time) as migration 0517_join_codes_move_receipt
+-- (migrate-production.yml, --only, the dry run first, which had it as the only one pending), after #1865 was merged. Kept
+-- here, not in migrations-pg: a one-off change of production rows; public.pos_migrations keeps its row. The run ended green:
+-- "0517: 3 customer codes joined, OR-003030 moved to the contract's customer; 2 journals, 2 documents moved". Nothing to
+-- publish: #1865 changed no code. Its fingerprint was read on production again just before the run: still the one checked.
+-- Confirmed before it ran: the owner, 22 Dec 2026, to the fix as shown ("帮我改") and to merging #1865 ("合并").
+-- Checked after (read only): one DMERGE journal (JE-2612-0685) and one RECLASS journal (JE-2612-0686), each two posted lines
+-- dated 22 Dec 2026; the opening invoice and the opening credit on the kept codes; the three merged codes switched off and
+-- holding nothing; the contracts as before. The Debtor ageing shows each of the two customers once and the receipt on the
+-- contract's customer; its total and its difference to the books are as before.
 -- 0517_join_codes_move_receipt: two renovation customers filed under more than one customer code are joined into the
 -- contract's code, as 0516 joined three (the engine's customer merge, engine/backend/src/acc/debtor-merge.ts
 -- mergeDebtors); and a receipt AutoCount booked to the catch-all renovation customer is moved to the customer whose

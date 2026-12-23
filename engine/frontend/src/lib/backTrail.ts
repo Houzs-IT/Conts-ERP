@@ -55,7 +55,7 @@ export function backFrom(trail: string[], here: string): { to: string; trail: st
    last action page"): Back from a finance page opens that page's own list (keeping the list's filter if it was the page
    before), never another page. Two exceptions: an AP invoice opened from a payment voucher goes back to the voucher, and a
    voucher or journal entry opened from the bank reconciliation goes back to the reconciliation (finance, 22 Dec 2026). */
-const FINANCE = /^\/scm\/(accounting|ai-usage|ap-invoices|bank-recon|chart-of-accounts|cleaning-pnl|credit-notes|daily-bank|debtors|department-spend|deposit-invoices|einvoice|finance-dashboard|finance|forecast|ledger-setup|limit-requests|maintenance-spend|merchant-recon|official-receipts|other-debtors|outstanding|party-ledger|payment-listing|payment-requests|payment-vouchers|petty-cash|receipts|reno-projects|rental-unit-costs|settlement-setup|staff-banks|staff-emails|unbilled-deliveries|unmatched-payments)(\/|$)/;
+const FINANCE = /^\/scm\/(accounting|ai-usage|ap-invoices|bank-recon|chart-of-accounts|credit-notes|daily-bank|debtors|department-spend|deposit-invoices|einvoice|finance-dashboard|finance|forecast|ledger-setup|limit-requests|maintenance-spend|merchant-recon|official-receipts|other-debtors|outstanding|party-ledger|payment-listing|payment-requests|payment-vouchers|petty-cash|receipts|reno-projects|rental-unit-costs|settlement-setup|staff-banks|staff-emails|unbilled-deliveries|unmatched-payments)(\/|$)/;
 const financeHome = (p: string): string | null => FINANCE.exec(pathOf(p))?.[1] ?? null;
 const isVoucher = (p: string) => /^\/scm\/payment-vouchers\/[^/]+$/.test(pathOf(p)) && !isPassThrough(p);
 const isJournalEntry = (p: string) => pathOf(p) === '/scm/accounting' && /[?&]entry=/.test(p);

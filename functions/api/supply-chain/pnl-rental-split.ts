@@ -12,7 +12,8 @@ import { rentalSplitOf, type RentalSplit } from '../../../src/lib/rentalSplit';
  * statement, signed with the single sign-on secret only the two servers hold, marked for this and at most a minute old,
  * is the credential, and it names the person asking. They must still be active here and may open the Unit report
  * (the same rule as GET /api/portfolio/owner-report), so the P&L shows no more than the Unit report would show them.
- * Each month is worked out exactly as the Unit report works it (functions/_lib/ownerReportMonth.ts).
+ * Each month is worked out exactly as the Unit report works it (functions/_lib/ownerReportMonth.ts), and names its LT and
+ * R2R units (ids only), so the engine can tell their tenants' rent in the ledger from listing management's.
  */
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 export const MAX_MONTHS = 12;

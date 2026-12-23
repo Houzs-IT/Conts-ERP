@@ -285,7 +285,7 @@ class Refused extends Error { constructor(public scanId: string, message: string
 /** The bills of one save (`scanIds`) the company pays (not ticked "Owner paid"), by provider, for the payment requests. */
 export async function billsToPay(env: Env, batchId: string, scanIds: string[], provider?: string): Promise<{ provider: string; scanIds: string[]; expenseIds: string[]; bills: { unitId: string; kind: string; billMonth: string; billDate: string | null; dueDate: string | null; accountNo: string | null; amountSen: number }[] }[]> {
   const rows = await all<{ id: string; expense_id: string; provider: string; unit_id: string; category: string; incurred_on: string; bill_date: string | null; due_date: string | null; account_no: string | null; bill_sen: number; parts: string[] | string }>(env, `
-    SELECT s.id, s.expense_id, s.provider, e.unit_id, e.category, e.incurred_on, left(coalesce(e.period_to::text, e.incurred_on::text), 10) AS bill_date, left(s.due_date::text, 10) AS due_date, s.account_no,
+    SELECT s.id, s.expense_id, s.provider, e.unit_id, e.category, e.incurred_on, left(e.incurred_on::text, 10) AS bill_date, left(s.due_date::text, 10) AS due_date, s.account_no,
       coalesce(s.payable_sen, s.bill_sen) AS bill_sen,
       coalesce((SELECT json_agg(x.id) FROM expenses x WHERE x.split_of = s.expense_id), '[]') AS parts
     FROM utility_bill_scans s JOIN expenses e ON e.id = s.expense_id

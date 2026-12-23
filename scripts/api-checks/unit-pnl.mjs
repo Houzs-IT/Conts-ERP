@@ -52,6 +52,71 @@ if (mar && apr) {
       JSON.stringify({ a, gp: b?.gp, ownerBase: b?.ownerBase }));
   }
 }
+// A long-term let and a rent to rent are in the report too, as the company's trading against the owner's rent, read as
+// the Unit report reads them: the costs are the company's, the owner gets the rent, and the rent from the tenants is
+// income: a rent to rent's by its contract, a long-term let's as the books received it (chew, 22 Dec 2026: "A 实际收到的钱";
+// 0525). A showroom or warehouse is the company's own use and stays out.
+const CO = 1, RENT = '550-0060', BANK = '310-0010', RECEIPT = 'UP-LT-1', RECEIVED = 64_500;
+const dropReceipt = () => db(`DELETE FROM scm.journal_entries WHERE company_id = $1 AND source_doc_no = $2`, CO, RECEIPT);
+await dropReceipt();
+const madeAccounts = [];
+for (const [code, name, type] of [[RENT, 'LONG TERM INCOME', 'INCOME'], [BANK, 'BANK', 'ASSET']]) {
+  const made = await db(`INSERT INTO scm.accounts (company_id, account_code, account_name, account_type) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING RETURNING account_code`, CO, code, name, type);
+  if (made.length) madeAccounts.push(code);
+}
+const receipt = randomUUID();
+await db(`INSERT INTO scm.journal_entries (id, je_no, entry_date, source_type, source_doc_no, total_debit_sen, total_credit_sen, posted, company_id)
+  VALUES ($1, $2, '2029-03-10'::date, 'RCT', $3, $4, $4, true, $5)`, receipt, `UP-LT-JE-${receipt.slice(0, 8)}`, RECEIPT, RECEIVED, CO);
+for (const [i, l] of [{ a: BANK, d: RECEIVED, c: 0, u: null }, { a: RENT, d: 0, c: RECEIVED, u: unit.id }].entries())
+  await db(`INSERT INTO scm.journal_entry_lines (journal_entry_id, line_no, account_code, debit_sen, credit_sen, department, unit_id, company_id)
+    VALUES ($1, $2, $3, $4, $5, 'rental', $6, $7)`, receipt, i + 1, l.a, l.d, l.c, l.u, CO);
+for (const [model, kind] of [['long_term', 'LT'], ['master_lease', 'RTR']]) {
+  await db(`UPDATE owner_contracts SET revenue_model = $2, grr_amount = 150000, rent_out_amount = $3 WHERE id = $1`, CONTRACT, model, kind === 'RTR' ? 100_000 : 0);
+  const t = await call('GET', '/api/finance/unit-pnl?from=2029-03&to=2029-04');
+  const mine = (t.json?.rows ?? []).filter(x => x.unitId === unit.id);
+  const listed = (t.json?.units ?? []).find(x => x.id === unit.id);
+  check(`${kind}: the unit is in the report as ${kind}`, mine.length === 2 && mine.every(x => x.contract === kind) && listed?.contract === kind,
+    JSON.stringify({ rows: mine.map(x => x.contract), listed: listed?.contract }));
+  const tMar = mine.find(x => x.month === '2029-03');
+  check(`${kind}: its electricity is the company's cost`, tMar?.electricity === 5_000 && tMar?.ownerPct === 0, JSON.stringify(tMar));
+  const rentIn = kind === 'RTR' ? 100_000 : RECEIVED;
+  check(`${kind}: the tenant's rent is in the guest total and the income, ${kind === 'RTR' ? 'as its contract says' : 'as the books received it'}`,
+    tMar?.guestPaid === 30_001 + rentIn && tMar?.gross >= rentIn, JSON.stringify(tMar));
+  for (const m of ['2029-03', '2029-04']) {
+    const o = await call('GET', `/api/portfolio/owner-report?month=${m}`);
+    const ours = mine.find(x => x.month === m), theirs = (o.json?.rows ?? []).find(x => x.unitId === unit.id);
+    const a = ours && pnl(ours), b = theirs && overallFigures(theirs);
+    check(`${kind} ${m}: operating profit, the owner's rent and company result equal the Overall unit report`,
+      !!a && !!b && a.operating === b.gp && a.owner === b.ownerBase && a.company === b.gainLoss, JSON.stringify({ a, gp: b?.gp, ownerBase: b?.ownerBase, gainLoss: b?.gainLoss }));
+  }
+}
+await dropReceipt();
+if (madeAccounts.length) await db(`DELETE FROM scm.accounts WHERE company_id = $1 AND account_code = ANY($2)`, CO, madeAccounts);
+await db(`UPDATE owner_contracts SET revenue_model = 'management', grr_amount = 0, rent_out_amount = 0 WHERE id = $1`, CONTRACT);
+const [{ purpose: purposeBefore } = {}] = await db(`SELECT purpose FROM units WHERE id = $1`, unit.id);
+await db(`UPDATE units SET purpose = 'showroom' WHERE id = $1`, unit.id);
+r = await call('GET', '/api/finance/unit-pnl?from=2029-03&to=2029-04');
+check('a showroom is not in the report, and is counted as left out', r.status === 200 && !(r.json?.rows ?? []).some(x => x.unitId === unit.id)
+  && !(r.json?.units ?? []).some(x => x.id === unit.id) && (r.json?.excluded ?? 0) >= 1, JSON.stringify({ excluded: r.json?.excluded }));
+await db(`UPDATE units SET purpose = $2 WHERE id = $1`, unit.id, purposeBefore ?? 'rental');
+
+// A cost the company bears itself (Paid by The Conts) is not on the owner's statement: it has its own line below the
+// owner's portion and comes off what the company keeps (chew, 21 Dec 2026). A record-only one is neither.
+await db(`INSERT INTO expenses (id, unit_id, category, description, amount, currency, incurred_on, deduct_month, charge_to, created_at)
+  VALUES ($1, $2, 'cleaning', 'Unit P&L check, paid by the company', 8_500, 'MYR', '2029-03-20', '2029-03', 'the_conts', now())`, randomUUID(), unit.id);
+await db(`INSERT INTO expenses (id, unit_id, category, description, amount, currency, incurred_on, deduct_month, charge_to, record_only, created_at)
+  VALUES ($1, $2, 'water', 'Unit P&L check, record only', 1_200, 'MYR', '2029-03-21', '2029-03', 'the_conts', true, now())`, randomUUID(), unit.id);
+{
+  const t = await call('GET', '/api/finance/unit-pnl?from=2029-03&to=2029-04');
+  const paidMar = (t.json?.rows ?? []).find(x => x.unitId === unit.id && x.month === '2029-03');
+  const o = await call('GET', '/api/portfolio/owner-report?month=2029-03');
+  const theirs = (o.json?.rows ?? []).find(x => x.unitId === unit.id);
+  const a = paidMar && pnl(paidMar), b = theirs && overallFigures(theirs);
+  check('a cost paid by the company is on its own line, off what the company keeps; the owner report does not take it',
+    paidMar?.companyPaid === 8_500 && paidMar?.cleaning === 0 && !!a && !!b && a.operating === b.gp && a.owner === b.ownerBase && a.company === b.gainLoss - 8_500,
+    JSON.stringify({ companyPaid: paidMar?.companyPaid, cleaning: paidMar?.cleaning, company: a?.company, gainLoss: b?.gainLoss }));
+}
+
 const r0 = await call('GET', '/api/finance/unit-pnl?from=2029-03&to=2029-04');
 r = await call('GET', '/api/finance/unit-pnl?from=2028-01&to=2029-04');
 check('the three months before the range come for the checks', Array.isArray(r0.json?.lookBack), JSON.stringify(Object.keys(r0.json ?? {})));

@@ -17,7 +17,7 @@ import { ownerShareOf as yearlyShare, type YearlyRow } from './yearlyReport';
 import { ownerShareOf as pnlShare, type UnitMonthInput } from './unitPnl';
 
 type Lock = { by: string; at: string };
-type Contract = 'PS' | 'LT';
+type Contract = 'PS' | 'LT' | 'RTR';
 
 /** "2 listings" beside a unit that stands for two listings; empty for a unit of one. */
 export const listingsNote = (u: { listings?: readonly string[] }): string => ((u.listings?.length ?? 0) > 1 ? `${u.listings!.length} listings` : '');
@@ -37,7 +37,7 @@ export function foldedOwnerBase(contract: Contract, parts: readonly { o1: number
 
 /** What the fold reads on a Monthly row (functions/api/portfolio/owner-report.ts). */
 export interface ListingRow extends OverallInput {
-  unitId: string; ownerId?: string; code: string; group: string;
+  unitId: string; ownerId?: string; code: string; group: string; rentIn?: number;
   steps?: Stage[]; locks?: Partial<Record<Stage, Lock>>; toConfirm?: number; hints?: Partial<Record<Stage, string>>;
   lateItems?: { label: string; amount: number }[]; items?: ReportItems | null;
   /** The units (listings) a folded row stands for, its main listing first; absent on a row of one. */
@@ -87,7 +87,7 @@ function fold<T extends ListingRow>(lead: T, others: T[]): T {
   return {
     ...lead,
     unitIds: all.map(r => r.unitId), listings: all.map(r => r.code),
-    revenue: add(r => r.revenue), cleaning: add(r => r.cleaning), utilities: add(r => r.utilities),
+    revenue: add(r => r.revenue), rentIn: add(r => r.rentIn), cleaning: add(r => r.cleaning), utilities: add(r => r.utilities),
     electricity: add(r => r.electricity), water: add(r => r.water), internet: add(r => r.internet), sewerage: add(r => r.sewerage),
     additional: add(r => r.additional), misc: add(r => r.misc), ltGrr: add(r => r.ltGrr), topUp: add(r => r.topUp), o2: add(r => r.o2),
     late: add(r => r.late), nights: add(r => r.nights), days: Math.max(...all.map(r => r.days)),
@@ -146,7 +146,7 @@ export function foldPnlRows(rows: readonly UnitMonthInput[], parentOf: ReadonlyM
       cleaning: add(r => r.cleaning), electricity: add(r => r.electricity), water: add(r => r.water), internet: add(r => r.internet),
       sewerage: add(r => r.sewerage), other: add(r => r.other), misc: add(r => r.misc), ltGrr: add(r => r.ltGrr),
       nights: add(r => r.nights), days: Math.max(...all.map(r => r.days)), recordOnlyElectricity: add(r => r.recordOnlyElectricity),
-      late: add(r => r.late),
+      late: add(r => r.late), companyPaid: add(r => r.companyPaid),
       ownerBaseSen: foldedOwnerBase(lead.contract, all.map(r => ({ o1: pnlShare(r), ltGrr: r.ltGrr }))),
     };
   });
