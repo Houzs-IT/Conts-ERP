@@ -4,8 +4,7 @@ import {
 import type { Sql } from 'postgres';
 import { parsePgrestInList } from './pgrest-in-list';
 import { getSql, resolveDatabaseUrl } from '../../db/pg';
-import { retryingSql } from '../../db/retryingSql';
-import { isConnFailure } from '../../db/d1-compat';
+import { isConnFailure, retryingSql } from '../../db/retryingSql';
 
 type QueryResult<T = unknown> = { data: T | null; error: { message: string } | null; count?: number | null };
 type Predicate = { sql: string; values: unknown[] };

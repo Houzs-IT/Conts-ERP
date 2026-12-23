@@ -30,30 +30,26 @@ function requireConfig(env: Env): { url: string; serviceKey: string } {
 /* Transient-retry wrapper for the SCM PostgREST calls. supabase-js uses the
    global fetch, which has NO retry — a cold/blip on the Supabase REST edge would
    surface as an error where a retry would have succeeded (the same transient
-   class the d1-compat path already retries for env.DB). Conservative to avoid
-   double-writes: retry when the request almost certainly never reached the
-   server — a network THROW (any method; nothing applied) and a 502/503/504
-   gateway status on GET (idempotent). A 5xx on a write is returned as-is so a
-   possibly-applied mutation is never re-sent. Up to 3 retries with backoff. */
+   class the d1-compat path already retries for env.DB). Reads only: a dropped
+   connection or a 5xx on a write may mean the write was applied and only its
+   answer was lost, so a write is never re-sent. Up to 3 retries with backoff. */
 const REST_RETRIES = 3;
 async function retryingFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  const method = (init?.method ?? "GET").toUpperCase();
-  let lastErr: unknown;
+  const isRead = ["GET", "HEAD"].includes((init?.method ?? "GET").toUpperCase());
   for (let i = 0; ; i++) {
     try {
       const res = await fetch(input, init);
-      if ((res.status === 502 || res.status === 503 || res.status === 504) && method === "GET" && i < REST_RETRIES) {
+      if ((res.status === 502 || res.status === 503 || res.status === 504) && isRead && i < REST_RETRIES) {
         await new Promise((r) => setTimeout(r, 300 + i * 500));
         continue;
       }
       return res;
     } catch (e) {
-      lastErr = e;
-      if (i < REST_RETRIES) {
+      if (isRead && i < REST_RETRIES) {
         await new Promise((r) => setTimeout(r, 300 + i * 500));
         continue;
       }
-      throw lastErr;
+      throw e;
     }
   }
 }
