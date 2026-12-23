@@ -37,6 +37,7 @@ import { listUnitsHandler } from '../../conts/units-route';
 import { rentalUnitCostsHandler } from '../../acc/rental-unit-costs';
 import { noUnitCostsHandler, subDepartmentSpendHandler } from '../../acc/sub-department-spend';
 import { cleaningPnlHandler } from '../../acc/cleaning-pnl';
+import { cleaningChargeHandler } from '../../acc/cleaning-charge';
 import { rentalSplitHandler } from '../../conts/pnl-rental-split';
 import { setFinanceChargesHandler } from '../../conts/finance-payments';
 import { chooseJobHandler, maintenanceSpendHandler } from '../../conts/maintenance-spend';
@@ -277,6 +278,9 @@ accounting.get('/reports/sub-departments', subDepartmentSpendHandler);
 accounting.get('/no-unit-costs', noUnitCostsHandler);
 /* Cleaning P&L: the month's cleans less the Cleaning team's costs (chew 2 Dec 2026) — acc/cleaning-pnl.ts. */
 accounting.get('/reports/cleaning-pnl', cleaningPnlHandler);
+/* Cleaning's income from Rental: each clean at its internal cost, from the records, never booked (chew 22 Dec 2026) —
+   acc/cleaning-charge.ts. */
+accounting.get('/reports/cleaning-charge', cleaningChargeHandler);
 /* Profit and loss · Rental by contract type: the Unit report's totals, from Property OS (finance, 18 Dec 2026). */
 accounting.get('/reports/rental-split', rentalSplitHandler);
 /* Maintenance spend: the month's receipt lines for maintenance jobs or on Maintenance (chew 4 Dec 2026) — conts/maintenance-spend.ts. */
