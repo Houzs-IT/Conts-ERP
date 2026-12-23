@@ -2,17 +2,16 @@
 // 18 Dec 2026) so the Profit and loss · Rental page reads the very same rows (functions/api/supply-chain/pnl-rental-split.ts).
 // What each figure means: functions/api/portfolio/owner-report.ts and src/lib/ownerOverall.ts.
 import { type Env, all } from './db';
-import { loadInputs, withYearToDate, computeMonth, statementSettings, hasActivity, GRR_MONTHLY_FROM, type Query, type UnitMonth } from './ownerStatement';
+import { loadInputs, withYearToDate, computeMonth, statementSettings, hasActivity, letByMonth, GRR_MONTHLY_FROM, type Query, type UnitMonth } from './ownerStatement';
 import { unitCode } from './ownerReport';
-import { isTenancy } from './revenueModel';
-import { asTrading, isTraded, reportGroupOf, nonRentalUnits, tenantRent, reportItems, secondListings } from './unitReport';
+import { asTrading, isTraded, reportGroupOf, nonRentalUnits, tenantRent, reportItems, isRentLine, rentLineText, secondListings } from './unitReport';
 import { contractTypes } from './contractTypes';
 import { monthEndExclusive } from './revenue';
 import { companyLateFor, finalReadiness, monthSteps } from './ownerLocks';
 import { unconfirmedRevenue } from './lockReadiness';
 import { foldListings } from '../../src/lib/listingFold';
 import {
-  LOCK_FROM, STAGES, cleaningChecks, utilitiesChecks, o2Checks, notReadyText, monthLabel, type FinalUnit, type Stage,
+  LOCK_FROM, STAGES, cleaningChecks, costStageOf, utilitiesChecks, o2Checks, notReadyText, monthLabel, type CostStage, type FinalUnit, type Stage,
 } from './stageLocks';
 
 const rmText = (sen: number) => `RM ${(sen / 100).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -83,13 +82,24 @@ export async function ownerReportMonth(env: Env, month: string) {
     const o2 = m.lines.filter(l => l.type === 'adjustment' && (l.category === 'owner_credit' || l.category === 'owner_charge'));
     const same = (unitId: string, l: { amount: number; description: string }) => before.has(`${m.ownerId}|${unitId}|${l.amount}|${said(l.description)}`);
     const join = (...parts: (string | null | undefined | false)[]) => parts.filter(Boolean).join(' ');
+    // A managed unit let by the month: its income is the rent (or our fee on it), and the costs its statement leaves off
+    // are named, so a bill that is on the unit but not on the report is not looked for.
+    const rentLine = m.managed && m.lines.find(isRentLine);
+    const leftOff = (stage: CostStage) => {
+      const costs = (m.managed?.leftOff ?? []).filter(c => costStageOf(c.category, c.description) === stage);
+      const names = costs.map(c => `${BILL[c.category] ?? (stage === 'utilities' ? 'Indah Water' : c.description || c.category)} ${rmText(c.amount)}`);
+      return costs.length > 0 && `Not deducted, as the ${m.terms.rentBy === 'owner' ? 'owner collects the rent' : 'tenant pays'}: ${some(names)}.`;
+    };
     return {
-      income: join(`${stays} ${stays === 1 ? 'reservation' : 'reservations'}, ${m.nights} ${m.nights === 1 ? 'night' : 'nights'}.`, rentHint(m), notReadyText(toConfirm), m.warnings[0]),
-      cleaning: join(cleans.length ? `${cleans.length} ${cleans.length === 1 ? 'clean' : 'cleans'}, ${rmText(total(cleans))}.` : 'No cleaning charged.',
+      income: join(m.managed ? (rentLine ? `${rentLineText(rentLine)}: ${rmText(rentLine.amount)}.` : 'No rent this month.') : `${stays} ${stays === 1 ? 'reservation' : 'reservations'}, ${m.nights} ${m.nights === 1 ? 'night' : 'nights'}.`,
+        rentHint(m), notReadyText(toConfirm), m.warnings[0]),
+      cleaning: join(cleans.length ? `${cleans.length} ${cleans.length === 1 ? 'clean' : 'cleans'}, ${rmText(total(cleans))}.` : 'No cleaning charged.', leftOff('cleaning'),
         ...cleaningChecks({ checkouts, cleaning: total(cleans) }).map(c => `${c}.`)),
-      utilities: join(bills.length ? `${some(bills.map(c => `${BILL[c.category] ?? 'Indah Water'} ${rmText(c.amount)}`))}.` : 'No bills yet. They can still be locked: a bill that comes late goes to the next month.',
+      utilities: join(bills.length ? `${some(bills.map(c => `${BILL[c.category] ?? 'Indah Water'} ${rmText(c.amount)}`))}.`
+        : m.terms.rentBy === 'owner' ? 'The owner collects the rent and pays the bills, so none are deducted.'
+        : 'No bills yet. They can still be locked: a bill that comes late goes to the next month.', m.terms.rentBy === 'company' && leftOff('utilities'),
         ...utilitiesChecks({ utilities: total(bills), contractEnd: m.terms.activeTo, monthEnd }).map(c => `${c}.`)),
-      additional: other.length ? `${some(other.map(c => `${c.description || c.category} ${rmText(c.amount)}`))}.` : 'Nothing this month.',
+      additional: join(other.length ? `${some(other.map(c => `${c.description || c.category} ${rmText(c.amount)}`))}.` : 'Nothing this month.', leftOff('additional')),
       misc: m.miscCharge.amount ? `RM ${(settings.miscMonthly / 100).toFixed(2)} at ${(m.miscCharge.occupancy * 100).toFixed(2)}% occupancy.`
         : m.terms.miscCharges ? 'No nights this month, so no misc charge.' : 'No misc charge on this contract.',
       o2: join(o2.length ? `${some(o2.map(l => `${l.description} ${rmText(l.amount)} (${dayOf(l.occurredOn)})`))}.` : 'Nothing this month.',
@@ -118,7 +128,9 @@ export async function ownerReportMonth(env: Env, month: string) {
     // A showroom or warehouse is the company's own use: listed on its own, as Own use (reportGroupOf).
     const { group, code } = reportGroupOf(types, u, m, month, nonRental);
     const none = group === 'NONE';
-    const share = f.terms.basis === 'share' && !isTenancy(f.terms.model) && !none;
+    // A managed unit let by the month reads like a fixed rent (LT): the owner base is what its statement pays of the rent,
+    // and what is left is our fee.
+    const share = f.terms.basis === 'share' && !letByMonth(f.terms) && !none;
     const sum = (pick: (category: string) => boolean) => f.deductionGroups.filter(g => pick(g.category)).reduce((n, g) => n + g.amount, 0);
     const locks = step?.locks.get(m.unitId) ?? {};
     return [{
@@ -137,15 +149,17 @@ export async function ownerReportMonth(env: Env, month: string) {
       // PS YGRR from November 2026 rounds the operator's share, as its statement does, so O1 is the statement's share to the sen.
       operatorRounds: share && f.terms.model === 'management_yearly_guarantee' && month >= GRR_MONTHLY_FROM,
       // The agent's part of the operator's share (Agent = GP x agent %, part 3); a long-term let or fixed rent has none.
-      agentPct: share ? Number(f.terms.agentPct ?? 0) : 0,
+      // On a managed unit let by the month it is a % of the rent (agentSen).
+      agentPct: share ? Number(f.terms.agentPct ?? 0) : 0, ...(m.managed?.agent ? { agentSen: m.managed.agent } : {}),
       // Unit report locks (13 Nov 2026): the categories that list the unit, who locked each and when, its Airbnb
       // reservations still to confirm (Revenue waits for them), and what is in each amount, shown when pointing at it.
       steps: STAGES.filter(s => onStep.get(m.unitId)?.has(s)),
       locks: Object.fromEntries(Object.entries(locks).map(([s, l]) => [s, { by: l!.locked_by_name, at: l!.locked_at }])),
       toConfirm: revenue.byUnit.get(m.unitId) ?? 0,
       hints: lockable ? hintsFor(m, f) : {},
-      // A long-term let's owner base is the rent its statement pays (by the tenancy's days, as locked); a master lease's, the fixed rent.
-      ltGrr: none ? 0 : isTenancy(m.terms.model) ? m.payoutBeforeAdjustments : !share ? f.fixedRent : f.terms.model === 'management_guarantee' ? f.guarantee : 0,
+      // A long-term let's owner base is the rent its statement pays (by the tenancy's days, as locked), a managed unit's the
+      // rent less the owner's costs and our fee; a master lease's, the fixed rent.
+      ltGrr: none ? 0 : letByMonth(m.terms) ? m.payoutBeforeAdjustments : !share ? f.fixedRent : f.terms.model === 'management_guarantee' ? f.guarantee : 0,
       // A yearly guarantee (PS YGRR): the top-up its tracker pays this month, in its own Top-up column, so Owner payout (and
       // the bulk payment file) is the statement's (finance, 10 Dec 2026). SKYLINE-A3901 Nov 2026: earned Jun to Nov 17,463.33
       // less received before 14,363.33 = 3,100.00; share 2,174.97, so top-up 925.03 and payout 3,100.00. A pair's lead carries it.
@@ -153,7 +167,7 @@ export async function ownerReportMonth(env: Env, month: string) {
       grrTracker: share && m.yearly?.cumulative != null && m.yearly.lastTotal != null ? { earned: m.yearly.cumulative, before: m.yearly.lastTotal, from: m.yearly.yearFrom } : null,
       // A tenancy is let by the month, not by the night, so it stays out of occupancy. The statement's nights leave out
       // owner stays and HostPlatform free stays (both owner_stay), so occupancy matches the misc charge (owner, 4 Nov 2026).
-      o2: m.adjustmentsTotal, nights: f.nights, days: f.days,
+      o2: m.adjustmentsTotal, nights: m.managed ? 0 : f.nights, days: m.managed ? 0 : f.days,
       late: lateOf?.amount ?? 0, lateItems: lateOf?.items ?? [],
       // What is in each amount, for the drawer (chew, 3 Dec 2026): each list adds up to its amount above.
       items: reportItems(f, m, rentIn, settings.miscMonthly, rentOfUnit(m).received),

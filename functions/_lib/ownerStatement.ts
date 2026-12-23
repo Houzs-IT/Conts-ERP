@@ -18,6 +18,9 @@
  *    - fixed rent (GRR): the owner gets the monthly rent; the income and costs are the company's.
  *    - long-term let (revenue model long_term, no bookings): the income is the tenant's monthly rent, prorated by the
  *      tenancy days in the month; owner-paid costs come off it, and the management fee is a percentage of the rent.
+ *    - listing management let by the month (rent_collected_by on the contract, 0527; src/lib/managedRent.ts), from Nov
+ *      2026 (MANAGED_RENT_FROM). We collect the rent: the income is the rent, less the costs the owner bears (not the
+ *      bills the tenant pays) and our fee. The owner collects it: the income is our fee alone and the owner gets nothing.
  *    - yearly guarantee (PS YGRR, management_yearly_guarantee; staff sheet, 17 Oct 2026): a share every month as above,
  *      with no monthly minimum. The guarantee is for each contract year (12 months from the contract's start month).
  *      On the statement of the year's last month (or the contract's end month, when it ends earlier, with the
@@ -38,7 +41,8 @@
  *  and the statement adds up to the sen. */
 import { prorate, nightsInWindow, daysInMonth, monthEndExclusive, NET_INCOME_FROM } from './revenue';
 import { modelOf, isTenancy, type RevenueModel } from './revenueModel';
-import { DEDUCTION_TERMS } from '../../src/lib/statementTerms';
+import { DEDUCTION_TERMS, type IncomeKind } from '../../src/lib/statementTerms';
+import { MANAGED_RENT_FROM, isRentBy, tenantBillsOf, type RentBy, type TenantBill } from '../../src/lib/managedRent';
 import type { StayPiece } from '../../src/lib/ownerOverall';
 import { COST_STAGES, costStageOf, type CostStage, type Stage } from './stageLocks';
 import { byNights, movesReady } from './unitMoves';
@@ -66,6 +70,12 @@ export interface UnitRow {
   contract_code?: string | null;
   /** 0450c: 1 when the contract ended for good on its end date (not renewed), so no rent runs on after it. */
   not_renewed?: number | null;
+  /** 0527, listing management: who collects the tenant's rent ('company', 'owner'; null: not let by the month) and the
+   *  bills the tenant pays (a comma list). */
+  rent_collected_by?: string | null; tenant_pays?: string | null;
+  /** The months of such a unit whose income was locked before the rent was worked out here (their lock keeps no rent):
+   *  they stay as they were locked (unitForMonth). Filled by loadInputs. */
+  locked_without_rent?: string[];
   /** PS YGRR: what the owner has received before this month in the contract year (shares and top-ups, before O2),
    *  filled by withYearToDate (grrLastTotals). Absent: no top-up is worked out (the statement says so). */
   grr_last_total?: number;
@@ -91,7 +101,7 @@ export interface ContractRow {
   id: string; unit_id: string; revenue_model: string | null; model: string | null; management_fee_pct: number | null; grr_amount: number | null;
   starts_on: string | null; ends_on: string | null; minimum_guarantee: number | null; guarantee_starts_on: string | null; guarantee_ends_on: string | null;
   misc_charges: number | null; tenant_name: string | null; agent_fee_pct: number | null; minimum_guarantee_annual?: number | null;
-  not_renewed?: number | null;
+  not_renewed?: number | null; rent_collected_by?: string | null; tenant_pays?: string | null;
 }
 export interface StayRow {
   id: string; unit_id: string; check_in: string; check_out: string; collected_revenue: number; channel: string; external_ref: string | null; guest_name: string | null;
@@ -152,7 +162,15 @@ export interface Terms {
   yearlyGuarantee?: number;
   /** The contract ended for good on activeTo (not renewed, 0450c): no rent after it (rentRunsOn, endedBefore). */
   notRenewed?: boolean;
+  /** Listing management let by the month (0527): who collects the rent (`fixedRent` is the month's), our fee on it, and the
+   *  bills the tenant pays. Unset on every other contract, and on one that does not say who collects. */
+  rentBy?: RentBy; rentFeePct?: number; tenantPays?: TenantBill[];
 }
+/** Let by the month to one tenant: a long-term let, or a managed unit whose contract says who collects the rent. Its
+ *  month is worked out from the rent, never from reservations. */
+export const letByMonth = (t: Pick<Terms, 'model' | 'rentBy'>): boolean => isTenancy(t.model) || !!t.rentBy;
+/** What the unit's income is under these terms, for the screens' words. */
+export const incomeKind = (t: Pick<Terms, 'model' | 'rentBy'>): IncomeKind => (t.rentBy === 'owner' ? 'fee' : letByMonth(t) ? 'rent' : 'stays');
 export interface YearlyGuarantee {
   /** The guarantee for the whole year, and the part that applies (prorated when the contract ends early). */
   annual: number; due: number;
@@ -203,6 +221,12 @@ export function termsFor(u: UnitRow, defaultFeePct: number): Terms {
       return { ...base, model, agentPct, basis: 'share', source: 'contract', ownerPct: 100 - Number(u.management_fee_pct ?? defaultFeePct), fixedRent: 0, guarantee: 0, yearlyGuarantee: annual };
     }
     if (isTenancy(model)) return { ...base, model, basis: 'share', source: 'contract', ownerPct: 100 - Number(u.management_fee_pct ?? 0), fixedRent: Number(u.grr_amount ?? 0), guarantee: 0, miscCharges: false, tenantName: u.tenant_name ?? null };
+    if (model === 'management' && isRentBy(u.rent_collected_by)) {
+      const rentBy = u.rent_collected_by, fee = Number(u.management_fee_pct ?? defaultFeePct);
+      // An owner who collects the rent is paid nothing: the month's income is our fee alone, all of it the operator's.
+      return { ...base, model, agentPct, basis: 'share', source: 'contract', ownerPct: rentBy === 'owner' ? 0 : 100 - fee, fixedRent: Number(u.grr_amount ?? 0), guarantee: 0, miscCharges: false,
+        rentBy, rentFeePct: fee, tenantPays: rentBy === 'company' ? tenantBillsOf(u.tenant_pays) : [] };
+    }
     // A management share never carries a guarantee; one with a guarantee is management_guarantee (modelOf reads a
     // contract with a minimum as that, so the figures are the ones the statement always gave).
     return { ...base, model, agentPct, basis: 'share', source: 'contract', ownerPct: 100 - Number(u.management_fee_pct ?? defaultFeePct), fixedRent: 0,
@@ -217,8 +241,14 @@ export function termsFor(u: UnitRow, defaultFeePct: number): Terms {
 }
 
 /** The unit as it stood under the contract in force in `month`. The current contract applies unless it starts after
- *  the month and an earlier contract of the unit covers it (a unit's history, kept since 0093). */
+ *  the month and an earlier contract of the unit covers it (a unit's history, kept since 0093). A managed unit's rent is
+ *  left out of the months before MANAGED_RENT_FROM and of a month whose income was locked without it, which read as they
+ *  always did (as locked and from the live figures alike, so nothing of it is carried on as a late change). */
 export function unitForMonth(u: UnitRow, month: string): UnitRow {
+  const asOf = underContractOf(u, month);
+  return asOf.rent_collected_by && (month < MANAGED_RENT_FROM || u.locked_without_rent?.includes(month)) ? { ...asOf, rent_collected_by: null } : asOf;
+}
+function underContractOf(u: UnitRow, month: string): UnitRow {
   const start = `${month}-01`, endEx = monthEndExclusive(month);
   if (!u.history?.length || !u.starts_on || u.starts_on.slice(0, 10) < endEx) return u;
   const c = u.history.find(h => h.id !== u.contract_id && h.starts_on && h.starts_on.slice(0, 10) < endEx && (!h.ends_on || h.ends_on.slice(0, 10) >= start));
@@ -228,6 +258,7 @@ export function unitForMonth(u: UnitRow, month: string): UnitRow {
     starts_on: c.starts_on, ends_on: c.ends_on, minimum_guarantee: c.minimum_guarantee, guarantee_starts_on: c.guarantee_starts_on,
     guarantee_ends_on: c.guarantee_ends_on, contract_misc: c.misc_charges, tenant_name: c.tenant_name, agent_fee_pct: c.agent_fee_pct,
     minimum_guarantee_annual: c.minimum_guarantee_annual ?? null, not_renewed: c.not_renewed ?? null,
+    rent_collected_by: c.rent_collected_by ?? null, tenant_pays: c.tenant_pays ?? null,
   };
 }
 
@@ -264,7 +295,7 @@ export const rentRunsOn = (month: string, terms: Pick<Terms, 'activeTo' | 'notRe
 /** The contract ended for good (not renewed, 0450c) before `month`: no rent that month, whatever its model. */
 export const endedBefore = (month: string, terms: Pick<Terms, 'activeTo' | 'notRenewed'>): boolean =>
   !!terms.notRenewed && !!terms.activeTo && terms.activeTo.slice(0, 10) < `${month}-01`;
-/** A long-term let's rent for `month`: a whole month's rent or none, never a part of one. `tenancyDays` is the days it
+/** A long-term let's rent for `month` (and a managed unit's, letByMonth): a whole month's rent or none, never a part of one. `tenancyDays` is the days it
  *  pays for. Each month of the term is paid in full, as the owner is paid and the ledger books it (chew agreed on 21 Dec
  *  2026; the owner workbook paid a new let in full from its first month too). Before, a month the tenancy covered in
  *  part was paid by its days, so a let starting part way through a month read less than the owner was paid.
@@ -289,12 +320,13 @@ export function lastPartMonth(month: string, terms: Pick<Terms, 'activeFrom' | '
 }
 
 /** What a lock keeps of a unit's month (FrozenIncome): its stays that touch the month, exactly as loaded (payment
- *  pieces and host payout included), and the rent when the contract is a long-term let. */
+ *  pieces and host payout included), and the rent when the unit is let by the month (the whole rent, also of a managed
+ *  unit whose owner collects it: the fee is worked out from it). */
 export function freezeIncome(unitId: string, month: string, stays: StayRow[], terms: Terms): FrozenIncome {
   const start = `${month}-01`, endEx = monthEndExclusive(month);
   return {
     stays: stays.filter(s => s.unit_id === unitId && s.check_in < endEx && s.check_out > start),
-    rent: isTenancy(terms.model) ? tenancyRentFor(month, terms) : null,
+    rent: letByMonth(terms) ? tenancyRentFor(month, terms) : null,
   };
 }
 
@@ -367,6 +399,10 @@ export interface UnitMonth {
    *  chew 3 Dec 2026). A long-term let has none: its income is the rent. `pieces`: the payments the part is worked out
    *  from that have nights in the month and money on them (the drawer shows the sum on a stay the month cuts). */
   stayIncome: Array<{ id: string; checkIn: string; checkOut: string; guestName: string | null; channel: string; nights: number; amount: number; pieces: StayPiece[]; moved?: StayMoved }>;
+  /** A managed unit let by the month (terms.rentBy): the rent of the month and the days it is for, the agent's % of that
+   *  rent (part of our fee), the costs charged to the owner that its statement leaves off (the tenant's bills; all of them
+   *  when the owner collects the rent), and the nights of any reservations on it, which are not counted. */
+  managed?: { rent: number; rentDays: number; agent: number; leftOff: CostRow[]; bookedNights: number };
 }
 
 const ymd = (d: string) => d.slice(0, 10);
@@ -459,10 +495,11 @@ export function computeUnitMonth(month: string, unit: UnitRow, terms: Terms, sta
   const start = `${month}-01`, endEx = monthEndExclusive(month), days = daysInMonth(month), end = new Date(Date.parse(`${endEx}T00:00:00Z`) - 864e5).toISOString().slice(0, 10);
   const lines: Line[] = [];
 
-  // Income: each stay's nights in the month and that share of its payout. A long-term let or a master lease has no
+  // Income: each stay's nights in the month and that share of its payout. A unit let by the month or a master lease has no
   // stays that belong to the owner (the tenant's rent is the income; under a master lease all trading is the company's).
   // A month whose income is locked is worked out from the stays as they were when it was locked.
-  const ownTrading = !isTenancy(terms.model) && terms.model !== 'master_lease';
+  const byMonth = letByMonth(terms);
+  const ownTrading = !byMonth && terms.model !== 'master_lease';
   const mine = (frozen ? frozen.stays : stays).filter(s => s.unit_id === unit.id && ownTrading).map(s => {
     const n = nightsInWindow(ymd(s.check_in), ymd(s.check_out), start, endEx);
     // Each payment piece is split by night over the nights it covers, so a long stay paid in monthly instalments is
@@ -473,9 +510,10 @@ export function computeUnitMonth(month: string, unit: UnitRow, terms: Terms, sta
     return { s, n, exact, paid: parts.reduce((sum, p) => sum + p.amount, 0), pieces: pieces.filter(p => p.nights > 0 && p.of > 0 && p.amount !== 0) };
   }).filter(x => x.n > 0).sort((a, b) => a.s.check_in.localeCompare(b.s.check_in));
   const nights = mine.reduce((n, x) => n + x.n, 0);
-  // Long-term let: the month's rent, for the days of the month the tenancy covers (as locked, when the income is).
-  const { tenancyDays, rentExact } = isTenancy(terms.model) ? (frozen?.rent ?? tenancyRentFor(month, terms)) : { tenancyDays: 0, rentExact: 0 };
-  const grossExact = mine.reduce((n, x) => n + x.exact, 0) + rentExact;
+  // Let by the month: the month's rent, for the days of the month the tenancy covers (as locked, when the income is).
+  // When the owner collects the rent, our fee on it is all that comes in.
+  const { tenancyDays, rentExact } = byMonth ? (frozen?.rent ?? tenancyRentFor(month, terms)) : { tenancyDays: 0, rentExact: 0 };
+  const grossExact = mine.reduce((n, x) => n + x.exact, 0) + (terms.rentBy === 'owner' ? (rentExact * (terms.rentFeePct ?? 0)) / 100 : rentExact);
   const gross = roundSen(grossExact);
   // Each stay's line is rounded so that the lines add up to the rounded total (largest remainder).
   const floors = mine.map(x => Math.floor(x.exact));
@@ -489,13 +527,19 @@ export function computeUnitMonth(month: string, unit: UnitRow, terms: Terms, sta
   // owner gets the whole rent (owner, 19 Nov 2026: "long term 是我们自己出的", as the workbook's LT rows). A cost category whose lock is
   // on takes the costs that lock kept, as they were; an open one takes today's costs of the category, less any cost a
   // lock of this month keeps (a cost re-categorised after a lock still counts once, where it was kept). The misc charge
-  // likewise, when misc is locked.
+  // likewise, when misc is locked. A managed unit deducts nothing when its owner collects the rent (the owner pays the
+  // bills), and never a bill its tenant pays: that is a term of the contract, so it holds for a kept cost too.
   const thisMonth = (c: CostRow) => c.unit_id === unit.id && deductMonthOf(c) === month;
   const keptIds = new Set(COST_STAGES.flatMap(s => kept?.[s]?.costs.map(c => c.id) ?? []));
-  const companyCosts = terms.basis === 'none' || isTenancy(terms.model);
-  const stageCosts = Object.fromEntries(COST_STAGES.map(s => [s, companyCosts ? []
-    : kept?.[s] ? kept[s]!.costs.filter(thisMonth)
-    : costs.filter(c => thisMonth(c) && !keptIds.has(c.id) && costStageOf(c.category, c.description) === s)])) as Record<CostStage, CostRow[]>;
+  const companyCosts = terms.basis === 'none' || isTenancy(terms.model) || terms.rentBy === 'owner';
+  const costsOf = (s: CostStage) => (kept?.[s] ? kept[s]!.costs.filter(thisMonth)
+    : costs.filter(c => thisMonth(c) && !keptIds.has(c.id) && costStageOf(c.category, c.description) === s));
+  const tenantsBill = (c: CostRow) => !!terms.tenantPays?.some(bill => bill === classifyCost(c));
+  const stageCosts = Object.fromEntries(COST_STAGES.map(s => [s, companyCosts ? [] : costsOf(s).filter(c => !tenantsBill(c))])) as Record<CostStage, CostRow[]>;
+  const managed: UnitMonth['managed'] = terms.rentBy ? {
+    rent: roundSen(rentExact), rentDays: tenancyDays, agent: roundSen((rentExact * (terms.agentPct ?? 0)) / 100), leftOff: COST_STAGES.flatMap(costsOf).filter(c => companyCosts || tenantsBill(c)),
+    bookedNights: stays.filter(s => s.unit_id === unit.id).reduce((n, s) => n + nightsInWindow(ymd(s.check_in), ymd(s.check_out), start, endEx), 0),
+  } : undefined;
   const myCosts = COST_STAGES.flatMap(s => stageCosts[s]).sort((a, b) => a.incurred_on.localeCompare(b.incurred_on));
   const occupancy = nights / days;
   // RM 100 (the setting) times the occupancy rate, never more than the RM 100 (staff sheet UNIT, 26 Oct 2026). The
@@ -534,8 +578,9 @@ export function computeUnitMonth(month: string, unit: UnitRow, terms: Terms, sta
   let yearly: UnitMonth['yearly'];
   if (terms.basis === 'none') {
     // Master lease: nothing earned or owed by the owner through a statement.
-  } else if (isTenancy(terms.model)) {
-    // The management fee is the operator's percentage of the rent; the owner gets the rest of the net.
+  } else if (byMonth) {
+    // The management fee is the operator's percentage of the rent; the owner gets the rest of the net. On a managed unit
+    // whose owner collects the rent the income is the fee itself, so nothing is left for the owner.
     operatorShare = roundSen((gross * (100 - (terms.ownerPct ?? 100))) / 100);
     ownerShare = payoutBeforeAdjustments = net - operatorShare;
   } else if (terms.basis === 'fixed_rent') {
@@ -602,19 +647,21 @@ export function computeUnitMonth(month: string, unit: UnitRow, terms: Terms, sta
 
   // Lines, in the order the report shows them. A fixed-rent owner's statement carries the rent, not the unit's trading.
   const label = `${unit.property_name} ${unit.unit_number}`;
-  if (isTenancy(terms.model)) {
+  if (byMonth) {
     // A month locked while the rent went by its days keeps that rent, and its line still says so. A first month that
     // starts after the 1st is paid in full, and its line says from when.
     const from = terms.activeFrom?.slice(0, 10);
     const note = tenancyDays !== days ? ` (${tenancyDays} of ${days} days)` : from && from.slice(0, 7) === month && from > start ? ` (from ${from}, the first month in full)` : '';
-    if (gross) lines.push({ type: 'gross', category: 'long_term_rent', unitId: unit.id, quantity: tenancyDays, amount: gross, occurredOn: start,
-      description: `${label} · monthly rent${terms.tenantName ? ` from ${terms.tenantName}` : ''}${note}` });
+    // A managed unit's line is there at RM 0 too (no Owner (RM) on the contract yet): the statement says what it is for.
+    if (gross || (terms.rentBy && tenancyDays)) lines.push({ type: 'gross', category: terms.rentBy === 'owner' ? 'rent_fee' : 'long_term_rent', unitId: unit.id, quantity: tenancyDays, amount: gross, occurredOn: start,
+      description: terms.rentBy === 'owner' ? `${label} · ${fmtPct(terms.rentFeePct ?? 0)} of the monthly rent ${rmText(rentExact)}, which the owner collects${note}`
+        : `${label} · monthly rent${terms.tenantName ? ` from ${terms.tenantName}` : ''}${note}` });
     for (const c of myCosts) lines.push({
       type: 'expense', category: classifyCost(c), unitId: unit.id, expenseId: c.id, quantity: 1, amount: -Number(c.amount), occurredOn: c.incurred_on,
       description: costLabel(c), reference: c.reference,
     });
     if (operatorShare) lines.push({ type: 'management_fee', category: 'operator_share', unitId: unit.id, quantity: null, amount: -operatorShare, occurredOn: end,
-      description: `${fmtPct(100 - (terms.ownerPct ?? 100))} To Operator (of the rent)` });
+      description: terms.rentBy === 'owner' ? 'To Operator' : `${fmtPct(100 - (terms.ownerPct ?? 100))} To Operator (of the rent)` });
   } else if (terms.basis === 'share') {
     mine.forEach((x, i) => lines.push({
       type: 'gross', category: 'hospitality', unitId: unit.id, reservationId: x.s.id, quantity: x.n, amount: floors[i], occurredOn: x.s.check_in > start ? ymd(x.s.check_in) : start,
@@ -645,14 +692,23 @@ export function computeUnitMonth(month: string, unit: UnitRow, terms: Terms, sta
   const warnings: string[] = [];
   const unpaid = mine.filter(x => !(x.paid > 0));
   if (unpaid.length) warnings.push(`${unpaid.length} ${unpaid.length === 1 ? 'reservation has' : 'reservations have'} no host payout recorded (${unpaid.reduce((n, x) => n + x.n, 0)} nights counted at RM 0): ${unpaid.map(x => `${x.s.check_in} to ${x.s.check_out}`).join(', ')}.`);
-  if (isTenancy(terms.model) && !gross && !endedBefore(month, terms)) {
+  const kind = terms.rentBy ? 'Listing management' : 'Long-term let';
+  if (byMonth && !rentExact && !endedBefore(month, terms)) {
     warnings.push(lastPartMonth(month, terms)
       ? `The contract ends on ${terms.activeTo!.slice(0, 10)} and was not renewed: its last month is cut short, so there is no rent (its first month was paid in full).`
-      : 'Long-term let with no rent this month: check the tenancy dates on the contract.');
+      : terms.rentBy && tenancyDays ? (terms.fixedRent > 0 ? `${kind}: this month's income was locked before the monthly rent was on the contract, so there is none in it.`
+        : `${kind}: the contract has no Owner (RM) amount, so no ${terms.rentBy === 'owner' ? 'operator share' : 'rent'} is worked out. Enter the monthly rent on the contract.`)
+      : `${kind} with no rent this month: check the ${terms.rentBy ? '' : 'tenancy '}dates on the contract.`);
   }
-  if (isTenancy(terms.model) && rentRunsOn(month, terms)) warnings.push(`Long-term let: the contract ended on ${terms.activeTo!.slice(0, 10)} and has not been renewed, so the rent runs on as before. Renew the contract on the unit.`);
-  if ((isTenancy(terms.model) || terms.basis === 'fixed_rent') && endedBefore(month, terms)) {
-    const kept = isTenancy(terms.model) ? rentExact > 0 : fixedRent > 0;
+  if (byMonth && rentRunsOn(month, terms)) warnings.push(`${kind}: the contract ended on ${terms.activeTo!.slice(0, 10)} and has not been renewed, so the rent runs on as before. Renew the contract on the unit.`);
+  if (managed?.bookedNights) warnings.push(`${kind}: ${managed.bookedNights} ${managed.bookedNights === 1 ? 'night' : 'nights'} of reservations on this unit are not counted, as the contract lets it by the month.`);
+  if (terms.rentBy === 'owner') {
+    // The owner pays the utilities; anything else put on the owner (a repair we paid) has no rent here to come off.
+    const other = managed!.leftOff.filter(c => costStageOf(c.category, c.description) !== 'utilities').reduce((n, c) => n + Number(c.amount), 0);
+    if (other) warnings.push(`${kind}: ${rmText(other)} of cleaning and other costs put on the owner is not on the statement, as the owner collects the rent. Bill the owner for it.`);
+  }
+  if ((byMonth || terms.basis === 'fixed_rent') && endedBefore(month, terms)) {
+    const kept = byMonth ? rentExact > 0 : fixedRent > 0;
     warnings.push(`The contract ended on ${terms.activeTo!.slice(0, 10)} and was not renewed, ${kept ? 'but this month\'s income was locked with the rent in it.' : 'so there is no rent.'}`);
   }
   if (yearly && yearly.lastTotal === null) warnings.push(`Yearly guarantee: the earlier months of the contract year (from ${yearly.yearFrom}) were not worked out here, so no top-up is shown.`);
@@ -667,16 +723,18 @@ export function computeUnitMonth(month: string, unit: UnitRow, terms: Terms, sta
     unpaidStays: unpaid.map(x => ({ id: x.s.id, checkIn: x.s.check_in, checkOut: x.s.check_out, nights: x.n, guestName: x.s.guest_name })),
     stayIncome: mine.map((x, i) => ({ id: x.s.id, checkIn: ymd(x.s.check_in), checkOut: ymd(x.s.check_out), guestName: x.s.guest_name, channel: x.s.channel, nights: x.n, amount: floors[i], pieces: x.pieces,
       ...(x.s.moved ? { moved: x.s.moved } : {}) })),
-    stageCosts, miscCharge: { amount: misc, exact: miscExact, occupancy: miscOccupancy },
+    stageCosts, miscCharge: { amount: misc, exact: miscExact, occupancy: miscOccupancy }, managed,
   };
 }
 
 export const fmtPct = (p: number) => `${Number(p.toFixed(2))}%`;
+const rmText = (sen: number) => `RM ${(sen / 100).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-/** Does this unit belong on a statement this month: anything earned, charged, owed or guaranteed. */
+/** Does this unit belong on a statement this month: anything earned, charged, owed or guaranteed. A managed unit let by the
+ *  month does in every month its contract covers, also with nothing to pay (the owner collects the rent). */
 export const hasActivity = (m: UnitMonth) => m.terms.basis === 'none'
   ? m.adjustmentIds.length > 0
-  : m.nights > 0 || m.gross !== 0 || m.deductions !== 0 || m.adjustmentIds.length > 0 || m.fixedRent !== 0 || m.guarantee !== 0;
+  : m.nights > 0 || m.gross !== 0 || m.deductions !== 0 || m.adjustmentIds.length > 0 || m.fixedRent !== 0 || m.guarantee !== 0 || (m.managed?.rentDays ?? 0) > 0;
 
 /* ------------------------------------------------------------------ */
 /* Loading                                                             */
@@ -728,15 +786,15 @@ export async function hasCompanyLateTable(q: Query): Promise<boolean> {
   return companyLateTable;
 }
 
-/** Each unit with its current contract, as the statement reads it. not_renewed (0450c) is read through to_jsonb, so
- *  this runs before that column exists (null then). */
+/** Each unit with its current contract, as the statement reads it. not_renewed (0450c), rent_collected_by and tenant_pays
+ *  (0527) are read through to_jsonb, so this runs before those columns exist (null then). */
 export const UNIT_SQL = `
   SELECT u.id, u.owner_id, o.display_name AS owner_name, COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit_number, u.unit_code, p.name AS property_name, u.address,
          u.package, u.term, u.split_kind, u.split_value, u.misc_charges AS unit_misc,
          c.id AS contract_id, c.model, c.management_fee_pct, c.grr_amount, c.starts_on, c.ends_on,
          c.minimum_guarantee, c.guarantee_starts_on, c.guarantee_ends_on, c.misc_charges AS contract_misc,
          c.revenue_model, c.tenant_name, c.agent_fee_pct, c.minimum_guarantee_annual, c.contract_code,
-         (to_jsonb(c)->>'not_renewed')::int AS not_renewed
+         (to_jsonb(c)->>'not_renewed')::int AS not_renewed, to_jsonb(c)->>'rent_collected_by' AS rent_collected_by, to_jsonb(c)->>'tenant_pays' AS tenant_pays
   FROM units u JOIN properties p ON p.id = u.property_id JOIN owners o ON o.id = u.owner_id
   LEFT JOIN owner_contracts c ON c.id = u.contract_id`;
 
@@ -779,7 +837,7 @@ export async function loadInputs(q: Query, from: string, toExclusive: string, sc
       (SELECT json_agg(x ORDER BY c.starts_on DESC, c.created_at DESC) FROM owner_contracts c CROSS JOIN LATERAL (
         SELECT c.id, c.unit_id, c.revenue_model, c.model, c.management_fee_pct, c.grr_amount, c.starts_on, c.ends_on, c.minimum_guarantee,
                c.guarantee_starts_on, c.guarantee_ends_on, c.misc_charges, c.tenant_name, c.agent_fee_pct, c.minimum_guarantee_annual,
-               (to_jsonb(c)->>'not_renewed')::int AS not_renewed) x
+               (to_jsonb(c)->>'not_renewed')::int AS not_renewed, to_jsonb(c)->>'rent_collected_by' AS rent_collected_by, to_jsonb(c)->>'tenant_pays' AS tenant_pays) x
         WHERE c.unit_id IN (SELECT id FROM su)) AS history,
       -- The payments recorded against these stays (migration 0091).
       (SELECT json_agg(x) FROM (
@@ -812,6 +870,7 @@ export async function loadInputs(q: Query, from: string, toExclusive: string, sc
   const frozen = new Map<string, FrozenIncome & { lockId: string }>();
   const deductions = new Map<string, KeptDeductions>();
   const o2 = new Map<string, FrozenO2 & { lockId: string }>();
+  const lockedWithoutRent = new Map<string, string[]>(); // unit -> its months whose income lock keeps no rent
   for (const l of loaded.locks ?? []) {
     const key = `${l.unit_id}|${l.month}`;
     if (l.stage === 'cleaning' || l.stage === 'utilities' || l.stage === 'additional') {
@@ -831,6 +890,7 @@ export async function loadInputs(q: Query, from: string, toExclusive: string, sc
       o2.set(key, { lockId: l.id, adjustments: (l.frozen.adjustments ?? []).map(a => ({ ...a, amount: Number(a.amount) })) });
       continue;
     }
+    if (!l.frozen.rent) lockedWithoutRent.set(l.unit_id, [...(lockedWithoutRent.get(l.unit_id) ?? []), l.month]);
     frozen.set(key, {
       lockId: l.id,
       stays: (l.frozen.stays ?? []).map(s => ({
@@ -848,7 +908,11 @@ export async function loadInputs(q: Query, from: string, toExclusive: string, sc
   const moveOf = new Map((loaded.moves ?? []).map(m => [m.reservation_id, m]));
   const loadedUnits = new Set(units.map(u => u.id));
   return {
-    units: units.map(u => (historyOf.get(u.id)?.length ? { ...u, history: historyOf.get(u.id) } : u)),
+    units: units.map(u => {
+      const earlier = historyOf.get(u.id), months = lockedWithoutRent.get(u.id);
+      const managed = !!months && (!!u.rent_collected_by || !!earlier?.some(c => c.rent_collected_by));
+      return earlier?.length || managed ? { ...u, ...(earlier?.length ? { history: earlier } : {}), ...(managed ? { locked_without_rent: months } : {}) } : u;
+    }),
     stays: stays.flatMap(s => {
       const row = { ...s, check_in: ymd(s.check_in), check_out: ymd(s.check_out), collected_revenue: Number(s.collected_revenue), host_payout: Number(s.host_payout) };
       const parts = stayParts(row, piecesOf.get(s.id) ?? []);

@@ -99,6 +99,12 @@ export const GUIDES: HowToGuide[] = [
       {
         do: 'Step "Contract": pick the "Package" and fill the boxes it asks for, then click "Add unit".',
         page: '/properties/units/new',
+        fields: [
+          // functions/_lib/revenueModel.ts invalidDraft: a type with a fixed owner amount (MANAGE) needs both
+          { label: 'Owner (RM)', required: false, value: "Listing management only (needed there): the tenant's monthly rent. The operator share is Management % of it.", example: "'3,000.00'" },
+          { label: 'Rent collected by', required: false, value: 'Listing management only (needed there): The Conts, and the owner is paid the rent less the operator share and owner-paid costs; or Owner, and only the operator share is income.', example: "'The Conts'" },
+          { label: 'Bills the tenant pays', required: false, value: 'Asked when The Conts collects the rent. A ticked bill is never deducted from the owner.', example: "'Electricity, Water'" },
+        ],
         highlight: 'Add unit',
         then: 'The unit is created and its contract saved. If the contract fails, the page says "The unit is added. Only its contract is left to save." and the button becomes "Save contract".',
       },

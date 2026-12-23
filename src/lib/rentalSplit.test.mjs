@@ -51,6 +51,7 @@ test("the LT and R2R units are named, each with whether its rent is in the split
     { ...row('LT', 'LT', 0, 0, 0, 80000), unitId: 'main', unitIds: ['main', 'second'] },
     // Listing management is LM's own rent, and a share is no tenant's: neither is named.
     { ...row('MANAGE', 'PS', 50000, 0, 100, 0), unitId: 'managed' },
+    { ...row('MANAGE', 'LT', 400000, 0, 0, 380000), unitId: 'managed-let' },
     { ...row('PS', 'PS', 50000, 0, 70, 0), unitId: 'shared' },
   ]);
   assert.deepEqual(s.rentUnits, [

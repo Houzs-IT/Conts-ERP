@@ -52,13 +52,15 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   // Same terms, new period. The guarantee window of the old period does not carry over. The rent-to-rent deposits and
   // rent-out figures (0161) carry over where the database has them.
   const r2r = (await hasColumn(env, 'owner_contracts', 'rent_out_amount')) ? Object.values(RENT_TO_RENT).map(k => `, ${k}`).join('') : '';
+  // So do who collects a managed unit's rent and the bills its tenant pays (0527).
+  const managed = (await hasColumn(env, 'owner_contracts', 'rent_collected_by')) ? ', rent_collected_by, tenant_pays' : '';
   await run(env, `
     INSERT INTO owner_contracts (id, owner_id, unit_id, created_at, starts_on, ends_on, renews_on, agreement_document_id, contract_code,
       revenue_model, model, management_fee_pct, agent_fee_pct, agent_name, minimum_guarantee, minimum_guarantee_annual, grr_amount,
-      deposit_amount, tenant_name, misc_charges${r2r})
+      deposit_amount, tenant_name, misc_charges${r2r}${managed})
     SELECT ?, owner_id, ?, ?, ?, ?, ?, ?, ?,
       ?, model, management_fee_pct, agent_fee_pct, agent_name, minimum_guarantee, minimum_guarantee_annual, grr_amount,
-      deposit_amount, tenant_name, misc_charges${r2r}
+      deposit_amount, tenant_name, misc_charges${r2r}${managed}
     FROM owner_contracts WHERE id = ?`,
     newId, id, now, b.startsOn, b.endsOn || null, b.renewsOn || null, doc.id, code, modelOf({ ...cur, contract_id: cur.id, package: u.package }), cur.id);
   if (!shared) {

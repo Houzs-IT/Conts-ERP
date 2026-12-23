@@ -3,12 +3,13 @@ import { requireSession, hasColumn } from '../../../_lib/auth';
 import { can } from '../../../_lib/access';
 import { todayMyt } from '../../../_lib/ops';
 import { statementSettings, type Query } from '../../../_lib/ownerStatement';
-import { invalidDraft, draftColumns, notRenewedColumn, rentToRentColumns, modelOf, isRevenueModel, termsDiffer, MODEL_LABEL, type ContractDraft } from '../../../_lib/revenueModel';
+import { invalidDraft, draftColumns, managedColumns, notRenewedColumn, rentToRentColumns, modelOf, isRevenueModel, termsDiffer, MODEL_LABEL, type ContractDraft } from '../../../_lib/revenueModel';
 import { contractView, unitExample, lastMonth } from '../../../_lib/unitContract';
 import { heldContract } from '../../../_lib/datedRows';
 import { purposeReady, codeOf, offeredTypes, type Purpose } from '../../../_lib/unitPurpose';
 import { contractTypes, optionsOfType, NO_GRR, type ContractTypeRow, type ContractTypeOptions } from '../../../_lib/contractTypes';
 import { isPlaceholderOwner } from '../../../_lib/placeholderOwner';
+import { tenantBillsOf } from '../../../../src/lib/managedRent';
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 /** A statement in these states keeps the figures it was made with. */
@@ -27,6 +28,8 @@ function termsOf(r: Record<string, unknown>): Record<string, unknown> {
     rent: num(r.grr_amount), guarantee: num(r.minimum_guarantee), yearlyGuarantee: num(r.minimum_guarantee_annual),
     tenantName: r.tenant_name ?? null, startsOn: day(r.starts_on), endsOn: day(r.ends_on), renewsOn: day(r.renews_on),
     notRenewed: r.not_renewed == null ? null : Number(r.not_renewed) === 1,
+    // Only a managed unit's contract says who collects the rent (0527).
+    ...(r.rent_collected_by ? { rentCollectedBy: r.rent_collected_by, tenantPays: r.rent_collected_by === 'company' ? tenantBillsOf(r.tenant_pays as string | null) : null } : {}),
   };
 }
 
@@ -98,7 +101,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   if (isPlaceholderOwner(u.owner_name)) return fail('VALIDATION', PICK_OWNER, 422);
   const month = MONTH.test(b.month ?? '') ? b.month! : lastMonth(todayMyt());
   const columns = draftColumns(draft, options);
-  const example = await unitExample((sql, ...args) => all(env, sql, ...args), id, month, { ...columns, not_renewed: notRenewedColumn(draft, columns) });
+  const example = await unitExample((sql, ...args) => all(env, sql, ...args), id, month, { ...columns, ...managedColumns(draft, options), not_renewed: notRenewedColumn(draft, columns, options) });
   return json({ month, example });
 };
 
@@ -146,7 +149,9 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env, params })
     ...columns, ...((await purposeReady(env)) ? { contract_code: code } : {}),
     ...((await hasColumn(env, 'owner_contracts', 'rent_out_amount')) ? rentToRentColumns(b) : {}),
     // Not renewed (0450c): a rent stops at the end date.
-    ...((await hasColumn(env, 'owner_contracts', 'not_renewed')) ? { not_renewed: notRenewedColumn(b, columns) } : {}),
+    ...((await hasColumn(env, 'owner_contracts', 'not_renewed')) ? { not_renewed: notRenewedColumn(b, columns, options) } : {}),
+    // Who collects a managed unit's rent, and the bills its tenant pays (0527).
+    ...((await hasColumn(env, 'owner_contracts', 'rent_collected_by')) ? managedColumns(b, options) : {}),
   }, now = nowIso();
   const shared = cur ? Number((await one<{ n: number }>(env, 'SELECT COUNT(*) AS n FROM units WHERE contract_id = ? AND id <> ?', cur.id, id))?.n ?? 0) : 0;
   const mode = b.mode === 'new' ? 'new' : 'update';

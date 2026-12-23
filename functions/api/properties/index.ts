@@ -28,7 +28,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     SELECT u.id, u.property_id, u.parent_unit_id, u.unit_number, u.bedrooms, u.bathrooms, u.size_sqft, u.layout_type, u.owner_id, u.base_rate, u.listing_name, u.unit_code, u.address, u.package, u.term, u.split_kind, u.split_value, u.guarantee_period,
            p.state, p.address_line, o.display_name AS owner_name, o.ic_number, o.bank_name, o.bank_account_number, o.bank_account_holder,
            c.management_fee_pct, c.starts_on, c.renews_on, c.minimum_guarantee, c.minimum_guarantee_annual, c.guarantee_starts_on, c.guarantee_ends_on,
-           c.id AS c_id, c.revenue_model, c.model, c.grr_amount, c.agent_fee_pct, c.minimum_guarantee_annual AS c_annual, u.misc_charges,${ready ? ' c.contract_code,' : ''}
+           c.id AS c_id, c.revenue_model, c.model, c.grr_amount, c.agent_fee_pct, c.minimum_guarantee_annual AS c_annual, to_jsonb(c)->>'rent_collected_by' AS rent_collected_by, u.misc_charges,${ready ? ' c.contract_code,' : ''}
            -- The standard cleaning price cleanPrice() uses (functions/_lib/cleaning.ts): the unit's first 'cleaning' monthly cost.
            (SELECT e.amount FROM unit_expenses e WHERE e.unit_id = u.id AND e.category = 'cleaning' AND e.amount > 0 ORDER BY e.sort_order LIMIT 1) AS cleaning_price,
            (SELECT e.amount FROM unit_expenses e WHERE e.unit_id = u.id AND e.category = 'cleaning_deep' AND e.amount > 0 ORDER BY e.sort_order LIMIT 1) AS deep_cleaning_price,

@@ -61,6 +61,17 @@ test('a change to the share, rent, minimum, type or misc asks; dates and names d
   assert.equal(F.termsChanged(body, { ...body, revenueModel: 'long_term', contractCode: 'LT', monthlyRent: 310000 }), true);
 });
 
+test('a managed unit: who collects the rent and the bills the tenant pays ask too', () => {
+  const body = { revenueModel: 'management', contractCode: 'MANAGE', ownerPct: 95, managementPct: 5, agentPct: 0, miscCharges: false, ownerAmount: 400000,
+    rentCollectedBy: 'company', tenantPays: ['electricity', 'water'], startsOn: '2026-07-02', endsOn: null, renewsOn: null };
+  // The form makes the list anew each time: the same bills are no change.
+  assert.equal(F.termsChanged(body, { ...body, tenantPays: ['electricity', 'water'] }), false);
+  assert.equal(F.termsChanged(body, { ...body, tenantPays: ['electricity'] }), true);
+  assert.equal(F.termsChanged(body, { ...body, tenantPays: [] }), true);
+  assert.equal(F.termsChanged(body, { ...body, rentCollectedBy: 'owner' }), true);
+  assert.equal(F.termsChanged(body, { ...body, ownerAmount: 450000 }), true);
+});
+
 // owner_contracts as the server reads them: A-11-06's 30% share.
 const row = { id: 'c-old', revenue_model: 'management', model: 'management', management_fee_pct: 30, agent_fee_pct: null, grr_amount: 0,
   minimum_guarantee: 0, misc_charges: 1, starts_on: '2026-07-02', ends_on: '2028-07-01', guarantee_starts_on: null, guarantee_ends_on: null };
@@ -74,6 +85,19 @@ test('termsDiffer: the share, rent, minimums, type or misc box change the terms;
   assert.equal(R.termsDiffer(row, 'management', 'PS', cols({ revenue_model: 'long_term', grr_amount: 310000 }), 'LT'), true);
   assert.equal(R.termsDiffer({ ...row, revenue_model: 'management_yearly_guarantee', minimum_guarantee_annual: 3720000 }, 'management_yearly_guarantee', 'PS YGRR',
     cols({ revenue_model: 'management_yearly_guarantee', minimum_guarantee_annual: 4000000 }), 'PS YGRR'), true);
+});
+
+test('termsDiffer: who collects a managed unit\'s rent and its tenant\'s bills are terms; a save that leaves them out is no change', () => {
+  const managed = { ...row, management_fee_pct: 5, grr_amount: 400000, misc_charges: 0, rent_collected_by: 'company', tenant_pays: 'electricity,water' };
+  const save = (o) => cols({ management_fee_pct: 5, grr_amount: 400000, misc_charges: 0, ...o });
+  const differ = (o, cur = managed) => R.termsDiffer(cur, 'management', 'MANAGE', save(o), 'MANAGE');
+  assert.equal(differ({ rent_collected_by: 'company', tenant_pays: 'electricity,water' }), false);
+  assert.equal(differ({}), false);
+  assert.equal(differ({ rent_collected_by: 'owner', tenant_pays: null }), true);
+  assert.equal(differ({ rent_collected_by: 'company', tenant_pays: 'electricity' }), true);
+  assert.equal(differ({ rent_collected_by: 'company', tenant_pays: null }, { ...managed, rent_collected_by: null, tenant_pays: null }), true);
+  // A contract of another type, before and after the columns are there.
+  assert.equal(R.termsDiffer(row, 'management', 'PS', cols({ rent_collected_by: null, tenant_pays: null }), 'PS'), false);
 });
 
 // A unit as the statement engine loads it: its contract in force and its earlier ones (history).
